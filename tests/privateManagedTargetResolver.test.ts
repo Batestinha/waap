@@ -17,16 +17,18 @@ import { assistantManifest } from '../src/plugins/official/nl-assistant/manifest
 describe('PrivateManagedTargetResolver', () => {
   it('returns no targets for an actor with zero current managed groups', async () => {
     const resolver = resolverFixture([]).resolver;
-    await expect(resolver.list({ actorWids: ['person@c.us'] })).resolves.toEqual([]);
+    await expect(resolver.list({ actorIdentityId: 'identity-person' })).resolves.toEqual([]);
   });
 
   it('resolves one target by a multiword group name without a scope ID', async () => {
     const fixture = resolverFixture([
       group('group-family', 'family@g.us', 'Family Dinner', 'scope-family')
     ]);
-    const targets = await fixture.resolver.list({ actorWids: ['person@lid', 'person@c.us'] });
+    const targets = await fixture.resolver.list({ actorIdentityId: 'identity-person' });
 
     expect(targets).toHaveLength(1);
+    expect(fixture.access.managedGroupTargetsForIdentityId).toHaveBeenCalledOnce();
+    expect(fixture.access.managedGroupTargetsForIdentityId).toHaveBeenCalledWith('identity-person');
     expect(selectPrivateManagedTargetPrefix(targets, 'Family Dinner: what can I do?')).toMatchObject({
       kind: 'selected',
       target: { displayName: 'Family Dinner' },
@@ -47,7 +49,7 @@ describe('PrivateManagedTargetResolver', () => {
       group('team', 'team@g.us', 'Project Team', 'scope-team')
     ], ['child-a', 'child-b', 'team']);
     const targets = await fixture.resolver.list({
-      actorWids: ['person@c.us'],
+      actorIdentityId: 'identity-person',
       collapseCommunities: true
     });
 
@@ -76,7 +78,7 @@ describe('PrivateManagedTargetResolver', () => {
     ], ['child-a', 'child-b']);
 
     const targets = await fixture.resolver.list({
-      actorWids: ['person@c.us'],
+      actorIdentityId: 'identity-person',
       collapseCommunities: false,
       qualifyWithCommunity: true
     });
@@ -108,7 +110,7 @@ describe('PrivateManagedTargetResolver', () => {
       group('community', 'community@g.us', 'Neighbourhood', 'scope-community')
     ], ['child-alpha', 'child-beta']);
     const targets = await fixture.resolver.list({
-      actorWids: ['person@c.us'],
+      actorIdentityId: 'identity-person',
       collapseCommunities: true
     });
 
@@ -155,7 +157,7 @@ describe('PrivateManagedTargetResolver', () => {
     ]);
 
     const targets = await fixture.resolver.list({
-      actorWids: ['person@c.us'],
+      actorIdentityId: 'identity-person',
       collapseCommunities: true
     });
     expect(privateManagedTargetSelection(targets).choices.map((choice) => choice.label)).toEqual([
@@ -184,7 +186,7 @@ describe('PrivateManagedTargetResolver', () => {
     ]);
     const available = vi.fn(async (candidate: PrivateManagedTarget) => candidate.scopeId === 'scope-beta');
     const targets = await fixture.resolver.list({
-      actorWids: ['person@c.us'],
+      actorIdentityId: 'identity-person',
       pluginId: 'official.nl-assistant',
       enabledFor: async (_pluginId, scopeId) => scopeId !== 'scope-disabled',
       available
@@ -202,7 +204,7 @@ describe('managed assistant access parity', () => {
       reasons: []
     }));
     const denied = await explainManagedAssistantAccess({
-      actorWids: ['person@c.us'],
+      actorIdentityId: 'identity-person',
       scopeId: 'scope-family',
       groupId: 'group-family',
       groupWid: 'family@g.us',
@@ -226,7 +228,7 @@ describe('managed assistant access parity', () => {
       reasons: []
     }));
     const allowed = await explainManagedAssistantAccess({
-      actorWids: ['person@lid', 'person@c.us'],
+      actorIdentityId: 'identity-person',
       scopeId: 'scope-family',
       groupId: 'group-family',
       groupWid: 'family@g.us',
@@ -235,20 +237,22 @@ describe('managed assistant access parity', () => {
     });
     expect(allowed.allowed).toBe(true);
     expect(managedAssistantPermissionInput({
-      actorWid: 'person@c.us',
+      actorIdentityId: 'identity-person',
       scopeId: 'scope-family',
       config: { access: { allowScopeMemberMentions: true } }
     })).toMatchObject({
       action: 'assistant.allowed',
       allowCurrentManagedGroupMember: true,
-      requiresCurrentManagedGroupMembership: true
+      requiresCurrentManagedGroupMembership: true,
+      currentManagedGroupMembershipMode: 'effective_scope'
     });
 
+    const hasCurrentManagedGroupMembership = vi.fn(async () => true);
     const baseAvailability = {
       surface: 'private' as const,
       knownType: 'bot_group' as const,
       accessPlanes: ['group_member' as const],
-      actorWids: ['person@c.us'],
+      actorIdentityId: 'identity-person',
       scopeId: 'scope-family',
       groupId: 'group-family',
       groupWid: 'family@g.us',
@@ -261,11 +265,12 @@ describe('managed assistant access parity', () => {
         })
       },
       explainPermission,
-      hasCurrentManagedGroupMembership: async () => true
+      hasCurrentManagedGroupMembership
     };
     const askTopic = assistantManifest.help?.topics?.find((topic) => topic.topicId === 'ask-assistant');
     expect(askTopic?.availability).toMatchObject({
       requiresCurrentManagedGroupMembership: true,
+      currentManagedGroupMembershipMode: 'effective_scope',
       allowCurrentManagedGroupMemberConfigPath: 'access.allowScopeMemberMentions'
     });
     await expect(instructionTopicAvailable(
@@ -273,6 +278,11 @@ describe('managed assistant access parity', () => {
       'official.nl-assistant',
       baseAvailability
     )).resolves.toBe(true);
+    expect(hasCurrentManagedGroupMembership).toHaveBeenCalledWith(expect.objectContaining({
+      actorIdentityId: 'identity-person',
+      scopeId: 'scope-family',
+      mode: 'effective_scope'
+    }));
     await expect(instructionTopicAvailable(askTopic?.availability, 'official.nl-assistant', {
       ...baseAvailability,
       catalog: {
@@ -287,7 +297,7 @@ describe('managed assistant access parity', () => {
 
   it('fails closed when the permission service is unavailable', async () => {
     await expect(explainManagedAssistantAccess({
-      actorWids: ['person@c.us'],
+      actorIdentityId: 'identity-person',
       scopeId: 'scope-family',
       config: { access: { allowScopeMemberMentions: true } }
     })).resolves.toEqual({
@@ -333,7 +343,7 @@ function resolverFixture(
     }
   };
   const access = {
-    managedGroupTargetsForWids: vi.fn(async () => groups
+    managedGroupTargetsForIdentityId: vi.fn(async () => groups
       .filter((candidate) => accessibleIds.includes(candidate.id))
       .map((candidate) => ({
         groupId: candidate.id,

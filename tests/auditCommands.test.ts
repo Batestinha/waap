@@ -5,6 +5,7 @@ import { CommandRouter } from '../src/adminBot/router/commandRouter';
 import { parseCommand } from '../src/adminBot/router/commandParser';
 import { buildHelpMessages } from '../src/adminBot/router/help';
 import { MockTransportAdapter, type NormalizedMessage } from './support/transportTypes';
+import { testMessageActor } from './identityAddressTestDouble';
 
 describe('audit commands', () => {
   it('registers private audit help entries only for eligible audit readers', () => {
@@ -213,7 +214,7 @@ async function route(router: CommandRouter, body: string, mentionedWids: string[
     message: message(body, mentionedWids),
     command,
     transport: new MockTransportAdapter(),
-    actor: { wid: 'admin@c.us', aliases: ['admin@c.us'], fromMe: false }
+    actor: testMessageActor('admin@c.us')
   });
 }
 
@@ -283,7 +284,7 @@ function auditDb() {
     })
   ];
 
-  return {
+  const db = {
     auditLog: {
       findMany: vi.fn(async ({ where, skip = 0, take = 50 }: {
         where?: {
@@ -323,8 +324,12 @@ function auditDb() {
     },
     waIdentityAlias: {
       findUnique: vi.fn(async () => null)
-    }
+    },
+    $executeRaw: vi.fn(async () => 1)
   };
+  return Object.assign(db, {
+    $transaction: vi.fn(async (operation: (tx: typeof db) => Promise<unknown>) => operation(db))
+  });
 }
 
 function row(input: Partial<{

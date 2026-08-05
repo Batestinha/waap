@@ -131,6 +131,7 @@ describe('ChatArchiveExportService', () => {
       waMsgId: 'image-message',
       authorWid: 'sender@c.us',
       authorIdentity: {
+        identityId: 'identity-sender',
         displayName: 'Diogo Batista',
         wids: ['sender@c.us'],
         lids: ['118000720031768@lid'],
@@ -142,6 +143,7 @@ describe('ChatArchiveExportService', () => {
         start: 0,
         length: 15,
         identity: {
+          identityId: 'identity-david',
           displayName: 'David Vieira',
           wids: ['david@c.us'],
           lids: ['87217984778477@lid'],
@@ -152,6 +154,7 @@ describe('ChatArchiveExportService', () => {
         messageId: 'question-message',
         authorWid: 'diogo@c.us',
         authorIdentity: {
+          identityId: 'identity-diogo',
           displayName: 'Diogo Felicíssimo',
           wids: ['diogo@c.us'],
           lids: [],
@@ -165,6 +168,7 @@ describe('ChatArchiveExportService', () => {
         sourceMessageId: 'reaction-message',
         reactorWid: 'david@c.us',
         reactorIdentity: {
+          identityId: 'identity-david',
           displayName: 'David Vieira',
           wids: ['david@c.us'],
           lids: ['87217984778477@lid'],
@@ -201,8 +205,8 @@ describe('ChatArchiveExportService', () => {
       listChats: vi.fn(async () => [{ chatId: 'group@g.us', chatDisplayName: 'Topo & Maré' }]),
       listMessages: vi.fn(async () => [archived, legacyStickerReply]),
       avatarDataUrlsForMessages: vi.fn(async () => new Map([
-        ['sender@c.us', 'data:image/jpeg;base64,c2VuZGVy'],
-        ['david@c.us', 'data:image/jpeg;base64,ZGF2aWQ=']
+        ['identity-sender', 'data:image/jpeg;base64,c2VuZGVy'],
+        ['identity-david', 'data:image/jpeg;base64,ZGF2aWQ=']
       ])),
       getMediaDownload: vi.fn(async () => ({
         media: archived.media?.[0],
@@ -266,7 +270,13 @@ describe('ChatArchiveExportService', () => {
           targetWaMsgId: 'poll-1',
           eventKind: 'POLL_VOTE',
           actorWid: 'bob@c.us',
-          actorIdentity: { displayName: 'Bob', wids: ['bob@c.us'], lids: [], aliases: ['bob@c.us'] },
+          actorIdentity: {
+            identityId: 'identity-bob',
+            displayName: 'Bob',
+            wids: ['bob@c.us'],
+            lids: [],
+            aliases: ['bob@c.us']
+          },
           payload: { version: 1, kind: 'poll_vote', selectedOptions: [{ id: 'beach', name: 'Beach', ordinal: 1 }] },
           occurredAt: new Date('2026-06-01T10:01:00.000Z'),
           removed: false
@@ -277,7 +287,13 @@ describe('ChatArchiveExportService', () => {
           targetWaMsgId: 'poll-1',
           eventKind: 'POLL_VOTE',
           actorWid: 'bob@c.us',
-          actorIdentity: { displayName: 'Bob', wids: ['bob@c.us'], lids: [], aliases: ['bob@c.us'] },
+          actorIdentity: {
+            identityId: 'identity-bob',
+            displayName: 'Bob',
+            wids: ['bob@c.us'],
+            lids: [],
+            aliases: ['bob@c.us']
+          },
           payload: { version: 1, kind: 'poll_vote', selectedOptions: [{ id: 'park', name: 'Park', ordinal: 2 }] },
           occurredAt: new Date('2026-06-01T10:02:00.000Z'),
           removed: false
@@ -288,7 +304,13 @@ describe('ChatArchiveExportService', () => {
           targetWaMsgId: 'poll-1',
           eventKind: 'POLL_VOTE',
           actorWid: 'bob@c.us',
-          actorIdentity: { displayName: 'Bob', wids: ['bob@c.us'], lids: [], aliases: ['bob@c.us'] },
+          actorIdentity: {
+            identityId: 'identity-bob',
+            displayName: 'Bob',
+            wids: ['bob@c.us'],
+            lids: [],
+            aliases: ['bob@c.us']
+          },
           payload: { version: 1, kind: 'poll_vote', selectedOptions: [] },
           occurredAt: new Date('2026-06-01T10:03:00.000Z'),
           removed: true
@@ -361,7 +383,13 @@ describe('ChatArchiveExportService', () => {
     const poll = message('Private vote', {
       waMsgId: 'poll-private',
       authorWid: 'bot@c.us',
-      authorIdentity: { displayName: 'Bot', wids: ['bot@c.us'], lids: [], aliases: ['bot@c.us'] },
+      authorIdentity: {
+        identityId: 'identity-bot',
+        displayName: 'Bot',
+        wids: ['bot@c.us'],
+        lids: [],
+        aliases: ['bot@c.us']
+      },
       fromMe: true,
       messageType: 'poll_creation',
       payload: {
@@ -381,7 +409,13 @@ describe('ChatArchiveExportService', () => {
         targetWaMsgId: 'poll-private',
         eventKind: 'POLL_VOTE',
         actorWid: 'alice@c.us',
-        actorIdentity: { displayName: 'Alice', wids: ['alice@c.us'], lids: [], aliases: ['alice@c.us'] },
+        actorIdentity: {
+          identityId: 'identity-alice',
+          displayName: 'Alice',
+          wids: ['alice@c.us'],
+          lids: [],
+          aliases: ['alice@c.us']
+        },
         payload: { version: 1, kind: 'poll_vote', selectedOptions: [{ id: 'yes', name: 'Yes', ordinal: 1 }] },
         occurredAt: new Date('2026-06-01T10:01:00.000Z'),
         removed: false
@@ -545,6 +579,7 @@ function message(bodyText: string, overrides: Partial<ChatArchiveSearchResult> =
     groupId: 'group-1',
     authorWid: 'alice@c.us',
     authorIdentity: {
+      identityId: 'identity-alice',
       displayName: 'Alice Display',
       wids: ['alice@c.us'],
       lids: ['alice-device@lid'],

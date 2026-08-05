@@ -5,6 +5,7 @@ import type { GroupManager } from '../src/platform/governance/groups/groupManage
 import { CommandRouter } from '../src/adminBot/router/commandRouter';
 import { parseCommand } from '../src/adminBot/router/commandParser';
 import { MockTransportAdapter, type NormalizedMessage } from './support/transportTypes';
+import { testMessageActor } from './identityAddressTestDouble';
 
 const TARGET_GROUP_ID = '120363427548927966@g.us';
 
@@ -230,7 +231,7 @@ async function route(
     message: { ...message, body },
     command,
     transport,
-    actor: { wid: message.senderWid, aliases: [message.senderWid], fromMe: message.fromMe }
+    actor: testMessageActor(message.senderWid, [message.senderWid], { fromMe: message.fromMe })
   });
 }
 

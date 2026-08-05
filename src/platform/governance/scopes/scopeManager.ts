@@ -374,7 +374,7 @@ export interface ScopeDumpFlowSession {
 }
 
 export interface ScopeDumpActionRateLimit {
-  actorWid: string;
+  actorIdentityId: string;
   action: string;
   scopeKey: string;
   lastAttemptAt: Date;
@@ -848,7 +848,7 @@ export class ScopeManager {
         where: { scopeId: { in: scopeIds } },
         orderBy: [
           { action: 'asc' },
-          { actorWid: 'asc' }
+          { actorIdentityId: 'asc' }
         ]
       })
       : [];
@@ -1007,7 +1007,7 @@ function toDump(
       updatedAt: session.updatedAt
     })),
     actionRateLimits: actionRateLimits.map((rateLimit) => ({
-      actorWid: rateLimit.actorWid,
+      actorIdentityId: rateLimit.actorIdentityId,
       action: rateLimit.action,
       scopeKey: rateLimit.scopeKey,
       lastAttemptAt: rateLimit.lastAttemptAt,

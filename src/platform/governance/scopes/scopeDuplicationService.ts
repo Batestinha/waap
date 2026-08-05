@@ -50,6 +50,7 @@ export interface ScopeDuplicationResult {
 }
 
 export interface ScopeDuplicationContext {
+  actorIdentityId: string;
   actorWid: string;
   archivePolicy: ChatArchivePolicy;
 }
@@ -112,8 +113,20 @@ export class ScopeDuplicationService {
       throw new ScopeDuplicationGlobalSourceError(input.sourceScopeId);
     }
 
+    const actorIdentityId = context.actorIdentityId.trim();
+    if (!actorIdentityId) {
+      throw new Error('Scope duplication requires an authoritative actor identity id.');
+    }
+    const actor = await this.db.waIdentity.findUnique({
+      where: { id: actorIdentityId },
+      select: { id: true }
+    });
+    if (!actor) {
+      throw new Error(`Scope duplication actor identity ${actorIdentityId} is unavailable.`);
+    }
+
     const rateLimit = await this.rateLimiter.attempt({
-      actorWid: context.actorWid,
+      actorIdentityId,
       action: 'scope.duplicate',
       scopeId: source.id
     });
@@ -141,26 +154,20 @@ export class ScopeDuplicationService {
       }
 
       const now = this.now();
-      const actor = await tx.waIdentity.upsert({
-        where: { wid: context.actorWid },
-        create: {
-          wid: context.actorWid,
-          displayName: context.actorWid === 'operator-console@system' ? 'Operator Console' : null,
-          firstSeenAt: now,
-          lastSeenAt: now
-        },
-        update: {
-          lastSeenAt: now
-        },
+      const transactionActor = await tx.waIdentity.findUnique({
+        where: { id: actorIdentityId },
         select: { id: true }
       });
+      if (!transactionActor) {
+        throw new Error(`Scope duplication actor identity ${actorIdentityId} disappeared during the transaction.`);
+      }
       const destination = await tx.scope.create({
         data: {
           whatsAppAccountId: this.whatsAppAccountId,
           parentScopeId: transactionSource.parentScopeId,
           kind: transactionSource.kind,
           name: input.name,
-          createdByIdentityId: actor.id
+          createdByIdentityId: transactionActor.id
         },
         select: {
           id: true,
@@ -403,7 +410,7 @@ export class ScopeDuplicationService {
       const options = duplicationOptions(input);
       await tx.auditLog.create({
         data: {
-          actorIdentityId: actor.id,
+          actorIdentityId: transactionActor.id,
           scopeId: destination.id,
           action: 'scope.duplicated',
           targetJson: {

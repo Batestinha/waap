@@ -3,13 +3,14 @@ import type { AssistantConfig } from '../../../platform/nlAssistant';
 export const ASSISTANT_ALLOWED_PERMISSION = 'assistant.allowed';
 
 export interface ManagedAssistantPermissionInput {
-  actorWid: string;
+  actorIdentityId: string;
   action: typeof ASSISTANT_ALLOWED_PERMISSION;
   scopeId: string;
   pluginId: 'official.nl-assistant';
   groupId?: string | undefined;
   groupWid?: string | undefined;
   requiresCurrentManagedGroupMembership: true;
+  currentManagedGroupMembershipMode: 'effective_scope';
   allowCurrentManagedGroupMember?: true | undefined;
 }
 
@@ -28,20 +29,21 @@ export type ExplainManagedAssistantPermission = (
  * its existing member-assistant allowance. The schema default is false, so missing config fails closed.
  */
 export function managedAssistantPermissionInput(input: {
-  actorWid: string;
+  actorIdentityId: string;
   scopeId: string;
   groupId?: string | undefined;
   groupWid?: string | undefined;
   config: Pick<AssistantConfig, 'access'>;
 }): ManagedAssistantPermissionInput {
   return {
-    actorWid: input.actorWid,
+    actorIdentityId: input.actorIdentityId,
     action: ASSISTANT_ALLOWED_PERMISSION,
     scopeId: input.scopeId,
     pluginId: 'official.nl-assistant',
     ...(input.groupId ? { groupId: input.groupId } : {}),
     ...(input.groupWid ? { groupWid: input.groupWid } : {}),
     requiresCurrentManagedGroupMembership: true,
+    currentManagedGroupMembershipMode: 'effective_scope',
     ...(input.config.access.allowScopeMemberMentions
       ? { allowCurrentManagedGroupMember: true as const }
       : {})
@@ -49,7 +51,7 @@ export function managedAssistantPermissionInput(input: {
 }
 
 export async function explainManagedAssistantAccess(input: {
-  actorWids: string[];
+  actorIdentityId: string;
   scopeId: string;
   groupId?: string | undefined;
   groupWid?: string | undefined;
@@ -59,23 +61,18 @@ export async function explainManagedAssistantAccess(input: {
   if (!input.explainPermission) {
     return { allowed: false, reasons: ['Permission explanation is unavailable.'] };
   }
-  let firstDenied: ManagedAssistantPermissionDecision | undefined;
-  for (const actorWid of [...new Set(input.actorWids.filter(Boolean))]) {
-    try {
-      const decision = await input.explainPermission(managedAssistantPermissionInput({
-        actorWid,
-        scopeId: input.scopeId,
-        ...(input.groupId ? { groupId: input.groupId } : {}),
-        ...(input.groupWid ? { groupWid: input.groupWid } : {}),
-        config: input.config
-      }));
-      if (decision.allowed) {
-        return decision;
-      }
-      firstDenied ??= decision;
-    } catch {
-      firstDenied ??= { allowed: false, reasons: ['Permission explanation failed.'] };
-    }
+  if (!input.actorIdentityId.trim()) {
+    return { allowed: false, reasons: ['No caller identity is available.'] };
   }
-  return firstDenied ?? { allowed: false, reasons: ['No caller identity is available.'] };
+  try {
+    return await input.explainPermission(managedAssistantPermissionInput({
+      actorIdentityId: input.actorIdentityId,
+      scopeId: input.scopeId,
+      ...(input.groupId ? { groupId: input.groupId } : {}),
+      ...(input.groupWid ? { groupWid: input.groupWid } : {}),
+      config: input.config
+    }));
+  } catch {
+    return { allowed: false, reasons: ['Permission explanation failed.'] };
+  }
 }

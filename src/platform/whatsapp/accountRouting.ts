@@ -1,13 +1,11 @@
 import { type PrismaClient, WhatsAppSessionRole } from '@prisma/client';
-import { prisma } from '../db/prisma';
 import type {
   NormalizedMessage,
   ObjectStateUpdate,
   PollVoteEvent,
   TransportMessageObservation
 } from '../transport/transportTypes';
-import { resolveWhatsAppAccountId, resolveRuntimeBindingId, resolveWhatsAppSessionId } from '../tenancy/accountTenant';
-import { normalizedIdentityAddress } from '../identity/identityAddressService';
+import type { IdentityAddressService, StableIdentityAddressResolution } from '../identity/identityAddressService';
 
 export type AccountRouteDisposition = 'process' | 'archive-only' | 'ignore';
 
@@ -41,7 +39,10 @@ interface RuntimeSessionContext {
   role?: WhatsAppSessionRole | undefined;
   sessionWid?: string | null | undefined;
   accountWid?: string | null | undefined;
+  sessionIdentityId?: string | null | undefined;
+  accountIdentityId?: string | null | undefined;
   widOwnerAccountId?: string | null | undefined;
+  identityConflictReason?: string | undefined;
 }
 
 interface RoutableSession {
@@ -63,10 +64,11 @@ export class WhatsAppAccountRoutingService {
   private sessionContextLoad: Promise<RuntimeSessionContext> | undefined;
 
   constructor(
-    private readonly db: PrismaClient = prisma,
-    private readonly whatsAppAccountId: string = resolveWhatsAppAccountId(),
-    private readonly runtimeBindingId: string = resolveRuntimeBindingId(undefined, whatsAppAccountId),
-    private readonly whatsAppSessionId: string = resolveWhatsAppSessionId(undefined, whatsAppAccountId),
+    private readonly db: PrismaClient,
+    private readonly whatsAppAccountId: string,
+    private readonly runtimeBindingId: string,
+    private readonly whatsAppSessionId: string,
+    private readonly identityAddresses: Pick<IdentityAddressService, 'resolveStableIdentity'>,
     private readonly options: WhatsAppAccountRoutingOptions = {}
   ) {}
 
@@ -306,15 +308,12 @@ export class WhatsAppAccountRoutingService {
         : Promise.resolve(null)
     ]);
     const sessionWid = session?.wid?.trim() || null;
-    const normalizedSessionWid = normalizedIdentityAddress(sessionWid) ?? sessionWid;
-    const widOwner = normalizedSessionWid && this.db.whatsAppAccount?.findFirst
-      ? await this.db.whatsAppAccount.findFirst({
-          where: {
-            OR: uniqueStrings([sessionWid, normalizedSessionWid]).map((wid) => ({ wid }))
-          },
-          select: { id: true }
-        })
-      : null;
+    const accountWid = session?.account?.wid?.trim() || null;
+    const identities = await this.resolveRuntimeAccountIdentities({
+      sessionWid,
+      accountWid,
+      accountId: session?.whatsAppAccountId ?? null
+    });
     return {
       sessionId: this.whatsAppSessionId,
       bindingId: binding?.id,
@@ -324,8 +323,74 @@ export class WhatsAppAccountRoutingService {
       accountId: session?.whatsAppAccountId,
       role: session?.role,
       sessionWid,
-      accountWid: session?.account?.wid ?? null,
-      widOwnerAccountId: widOwner?.id ?? null
+      accountWid,
+      ...identities
+    };
+  }
+
+  private async resolveRuntimeAccountIdentities(input: {
+    sessionWid: string | null;
+    accountWid: string | null;
+    accountId: string | null;
+  }): Promise<Pick<RuntimeSessionContext,
+    'sessionIdentityId' | 'accountIdentityId' | 'widOwnerAccountId' | 'identityConflictReason'
+  >> {
+    if (!input.sessionWid) {
+      return {};
+    }
+    let sessionIdentity: StableIdentityAddressResolution;
+    try {
+      sessionIdentity = await this.identityAddresses.resolveStableIdentity(input.sessionWid);
+    } catch {
+      return { identityConflictReason: 'session-identity-unavailable' };
+    }
+    let accountIdentityId: string | null = null;
+    if (input.accountWid) {
+      try {
+        accountIdentityId = (await this.identityAddresses.resolveStableIdentity(input.accountWid)).identityId;
+      } catch {
+        return {
+          sessionIdentityId: sessionIdentity.identityId,
+          identityConflictReason: 'account-identity-unavailable'
+        };
+      }
+    }
+    let accounts: Array<{ id: string; wid: string | null }>;
+    try {
+      accounts = await this.db.whatsAppAccount.findMany({
+        where: { wid: { not: null } },
+        select: { id: true, wid: true }
+      });
+    } catch {
+      return {
+        sessionIdentityId: sessionIdentity.identityId,
+        accountIdentityId,
+        identityConflictReason: 'account-identity-ownership-unavailable'
+      };
+    }
+    const owners: Array<{ id: string }> = [];
+    for (const account of accounts) {
+      if (!account.wid) {
+        continue;
+      }
+      try {
+        const ownerIdentity = await this.identityAddresses.resolveStableIdentity(account.wid);
+        if (ownerIdentity.identityId === sessionIdentity.identityId) {
+          owners.push({ id: account.id });
+        }
+      } catch {
+        return {
+          sessionIdentityId: sessionIdentity.identityId,
+          accountIdentityId,
+          identityConflictReason: 'account-identity-ownership-unavailable'
+        };
+      }
+    }
+    const conflictingOwner = owners.find((owner) => owner.id !== input.accountId);
+    return {
+      sessionIdentityId: sessionIdentity.identityId,
+      accountIdentityId,
+      widOwnerAccountId: conflictingOwner?.id ?? owners[0]?.id ?? null
     };
   }
 
@@ -339,22 +404,25 @@ export class WhatsAppAccountRoutingService {
 }
 
 function sessionWidConflictReason(session: RuntimeSessionContext): string | undefined {
-  const sessionWid = normalizedIdentityAddress(session.sessionWid) ?? session.sessionWid?.trim();
-  if (!sessionWid) {
+  if (session.identityConflictReason) {
+    return session.identityConflictReason;
+  }
+  if (!session.sessionWid) {
     return undefined;
   }
-  const accountWid = normalizedIdentityAddress(session.accountWid) ?? session.accountWid?.trim();
-  if (accountWid && accountWid !== sessionWid) {
+  if (!session.sessionIdentityId) {
+    return 'session-identity-unavailable';
+  }
+  if (session.accountWid && !session.accountIdentityId) {
+    return 'account-identity-unavailable';
+  }
+  if (session.accountIdentityId && session.accountIdentityId !== session.sessionIdentityId) {
     return 'session-wid-mismatch';
   }
   if (session.widOwnerAccountId && session.accountId && session.widOwnerAccountId !== session.accountId) {
     return 'session-wid-owned-by-different-account';
   }
   return undefined;
-}
-
-function uniqueStrings(values: Array<string | null | undefined>): string[] {
-  return [...new Set(values.map((value) => value?.trim()).filter((value): value is string => Boolean(value)))];
 }
 
 function pollVoteProcessingKey(vote: PollVoteEvent): string {

@@ -6,10 +6,11 @@ import {
   type ChatArchiveMediaSummary,
   type ChatArchiveSearchResult
 } from './chatArchiveService';
-import type {
-  ChatArchiveObjectStateEvent,
-  ChatArchivePollState,
-  PollVoteStateEventPayload
+import {
+  archiveObjectStateActorKey,
+  type ChatArchiveObjectStateEvent,
+  type ChatArchivePollState,
+  type PollVoteStateEventPayload
 } from './chatArchiveObjectState';
 import type { ChatArchiveObjectView } from './chatArchiveObjectView';
 
@@ -128,7 +129,7 @@ export function buildChatArchiveTranscript(
       .flatMap((event): ChatArchiveTranscriptMessage[] => {
         const pollTransition = pollVoteTransition(event, latestPollVoteByActor);
         if (event.eventKind === 'POLL_VOTE' && event.actorWid) {
-          latestPollVoteByActor.set(event.actorWid, event);
+          latestPollVoteByActor.set(archiveObjectStateActorKey(event), event);
         }
         if (!timestampInTranscriptWindow(event.occurredAt, options)) {
           return [];
@@ -307,7 +308,7 @@ function pollVoteTransition(
   if (event.removed || event.payload.selectedOptions.length === 0) {
     return 'cleared';
   }
-  const previous = event.actorWid ? latestByActor.get(event.actorWid) : undefined;
+  const previous = event.actorWid ? latestByActor.get(archiveObjectStateActorKey(event)) : undefined;
   if (
     !previous
     || previous.eventKind !== 'POLL_VOTE'
@@ -414,20 +415,14 @@ function groupReactions(message: ChatArchiveSearchResult): ChatArchiveTranscript
 }
 
 function avatarDataUrl(
-  wid: string | null | undefined,
+  _wid: string | null | undefined,
   identity: ChatArchiveAuthorIdentity | undefined,
   avatarDataUrls: Map<string, string> | undefined
 ): string | undefined {
-  if (!avatarDataUrls) {
+  if (!avatarDataUrls || !identity?.identityId) {
     return undefined;
   }
-  for (const candidate of [wid ?? '', ...(identity?.aliases ?? [])]) {
-    const avatar = avatarDataUrls.get(candidate);
-    if (avatar) {
-      return avatar;
-    }
-  }
-  return undefined;
+  return avatarDataUrls.get(identity.identityId);
 }
 
 function stableIdentityReference(

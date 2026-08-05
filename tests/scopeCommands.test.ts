@@ -7,6 +7,7 @@ import { parseCommand } from '../src/adminBot/router/commandParser';
 import { buildHelpMessages } from '../src/adminBot/router/help';
 import type { TranslateFn } from '../src/platform/i18n';
 import { MockTransportAdapter, type NormalizedMessage } from './support/transportTypes';
+import { testMessageActor } from './identityAddressTestDouble';
 
 describe('scope inspection commands', () => {
   it('registers visible bot-admin help entries only for eligible callers', () => {
@@ -305,7 +306,7 @@ async function route(router: CommandRouter, body: string) {
     message: message(body),
     command,
     transport: new MockTransportAdapter(),
-    actor: { wid: 'admin@c.us', aliases: ['admin@c.us'], fromMe: false }
+    actor: testMessageActor('admin@c.us')
   });
 }
 

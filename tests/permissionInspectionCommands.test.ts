@@ -7,6 +7,7 @@ import { parseCommand } from '../src/adminBot/router/commandParser';
 import { buildHelpMessages } from '../src/adminBot/router/help';
 import type { TranslateFn } from '../src/platform/i18n';
 import { MockTransportAdapter, type NormalizedMessage } from './support/transportTypes';
+import { testMessageActor } from './identityAddressTestDouble';
 
 describe('permission inspection commands', () => {
   it('registers visible bot-admin help entries only for eligible callers', () => {
@@ -250,6 +251,10 @@ describe('permission inspection commands', () => {
         findFirst: vi.fn(async () => null)
       }
     };
+    Object.assign(db, {
+      $executeRaw: vi.fn(async () => 1),
+      $transaction: vi.fn(async (operation: (tx: typeof db) => Promise<unknown>) => operation(db))
+    });
     const manager = new PermissionManager(db as never);
 
     await expect(manager.effectivePermissions('user@c.us', 'scope-1')).resolves.toMatchObject({
@@ -304,6 +309,10 @@ describe('permission inspection commands', () => {
         findFirst: vi.fn(async () => ({ id: 'access-1' }))
       }
     };
+    Object.assign(db, {
+      $executeRaw: vi.fn(async () => 1),
+      $transaction: vi.fn(async (operation: (tx: typeof db) => Promise<unknown>) => operation(db))
+    });
     const manager = new PermissionManager(db as never);
 
     await expect(manager.effectivePermissions('admin@c.us', 'scope-1')).resolves.toMatchObject({
@@ -356,6 +365,7 @@ function assignment(input: Partial<{
 
 function override(input: Partial<{
   id: string;
+  principalIdentityId: string;
   principalWid: string;
   principalDisplayName: string;
   permissionAction: string;
@@ -366,6 +376,7 @@ function override(input: Partial<{
 }>) {
   return {
     id: input.id ?? 'override-1',
+    principalIdentityId: input.principalIdentityId ?? 'identity-user',
     principalWid: input.principalWid ?? 'user@c.us',
     principalDisplayName: input.principalDisplayName,
     permissionAction: input.permissionAction ?? 'permission.inspect',
@@ -406,7 +417,7 @@ async function route(router: CommandRouter, body: string) {
     message: message(body),
     command,
     transport: new MockTransportAdapter(),
-    actor: { wid: 'admin@c.us', aliases: ['admin@c.us'], fromMe: false }
+    actor: testMessageActor('admin@c.us')
   });
 }
 

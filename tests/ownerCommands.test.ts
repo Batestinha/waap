@@ -7,7 +7,7 @@ import {
   registerOwnerCommands
 } from '../src/adminBot/commands/ownerCommands';
 import { MockTransportAdapter, type NormalizedMessage } from './support/transportTypes';
-import { identityAddressResolution } from './identityAddressTestDouble';
+import { testMessageActor } from './identityAddressTestDouble';
 import { formatUserLabel } from '../src/platform/identity/userLabel';
 import { I18nService } from '../src/platform/i18n';
 
@@ -17,7 +17,7 @@ describe('owner manager commands', () => {
   });
 
   it('falls back to phone number followed by WID when no display name is available', () => {
-    expect(formatUserLabel('351912345678@c.us')).toBe('+351912345678 (351912345678@c.us)');
+    expect(formatUserLabel('351912345678@c.us')).toBe('351912345678@c.us');
   });
 
   it('does not duplicate WID when no friendlier label is available', () => {
@@ -54,6 +54,7 @@ describe('owner manager commands', () => {
       purpose: 'owner.onboarding',
       subjectType: 'OwnerOtpSession',
       subjectId: 'session-1',
+      voterIdentityId: 'identity:owner@c.us',
       voterWid: 'owner@c.us',
       selectedOptions: [{ id: 'approve', label: 'Approve', number: 1 }],
       selectionRule: PollSelectionRule.SINGLE
@@ -73,19 +74,13 @@ describe('owner manager commands', () => {
       message: messageFor('owner@c.us'),
       command,
       transport,
-      actor: {
-        wid: 'owner@c.us',
-        aliases: ['owner@c.us'],
-        identityAddress: identityAddressResolution('owner@c.us'),
-        fromMe: false
-      }
+      actor: testMessageActor('owner@c.us')
     });
 
     expect(flowEngine.lockPromptBySubject).toHaveBeenCalledWith({
       purpose: 'owner.onboarding',
       subjectId: 'session-1',
       voterWid: 'owner@c.us',
-      voterWids: ['owner@c.us'],
       optionIds: ['approve'],
       transport,
       source: 'command',

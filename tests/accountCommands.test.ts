@@ -4,6 +4,7 @@ import { ACCESS_INVENTORY_HEADER, type AccountManager } from '../src/platform/go
 import { CommandRouter } from '../src/adminBot/router/commandRouter';
 import { parseCommand } from '../src/adminBot/router/commandParser';
 import { MockTransportAdapter, type NormalizedMessage } from './support/transportTypes';
+import { testMessageActor } from './identityAddressTestDouble';
 
 describe('account manager commands', () => {
   it('lists the full access inventory when /am list has no arguments', async () => {
@@ -27,7 +28,7 @@ describe('account manager commands', () => {
       message: message('/am list'),
       command,
       transport: new MockTransportAdapter(),
-      actor: { wid: 'admin@c.us', aliases: ['admin@c.us'], fromMe: false }
+      actor: testMessageActor('admin@c.us')
     })).resolves.toMatchObject({
       handled: true,
       response: {

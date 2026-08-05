@@ -52,20 +52,20 @@ describe('PluginEventDispatcher', () => {
     await dispatcher.dispatchMessage({
       message: privateMessage(),
       actorWid: 'user@c.us',
-      actorAliases: ['user@c.us', 'user@lid'],
       isCommandLike: false,
+      mentionsBot: false,
       receivedAt
     });
 
     expect(resolveOwnerRoute).toHaveBeenCalledWith({
       pluginId: 'owner.plugin',
       chatId: 'user@c.us',
-      actorWid: 'user@c.us',
-      actorAliases: ['user@c.us', 'user@lid'],
+      actorIdentityId: 'identity-user',
       receivedAt
     });
     expect(resolveOwnerRoute.mock.calls[0]?.[0]).not.toHaveProperty('message');
     expect(resolveOwnerRoute.mock.calls[0]?.[0]).not.toHaveProperty('body');
+    expect(resolveOwnerRoute.mock.calls[0]?.[0]).not.toHaveProperty('actorWid');
     expect(resolveUnownedRoute).toHaveBeenCalledTimes(1);
     expect(groupOnlyRoute).not.toHaveBeenCalled();
     expect(ownerMessage).toHaveBeenCalledWith(expect.objectContaining({
@@ -73,6 +73,10 @@ describe('PluginEventDispatcher', () => {
       scopeId: 'scope-1',
       groupId: 'group-1',
       groupWid: 'group@g.us',
+      actorIdentityId: 'identity-user',
+      actor: expect.objectContaining({
+        identityAddress: expect.objectContaining({ identityId: 'identity-user' })
+      }),
       message: expect.objectContaining({
         context: 'private',
         body: 'private secret'
@@ -84,6 +88,7 @@ describe('PluginEventDispatcher', () => {
     expect(actionExecutor.executeMany).toHaveBeenCalledWith(expect.objectContaining({
       pluginId: 'owner.plugin',
       scopeId: 'scope-1',
+      actorIdentityId: 'identity-user',
       groupId: 'group-1',
       groupWid: 'group@g.us',
       sourceMessage: expect.objectContaining({ body: 'private secret' }),
@@ -113,7 +118,8 @@ describe('PluginEventDispatcher', () => {
     await noRouteDispatcher.dispatchMessage({
       message: privateMessage(),
       actorWid: 'user@c.us',
-      isCommandLike: false
+      isCommandLike: false,
+      mentionsBot: false
     });
 
     const wrongRouteDispatcher = dispatcherFor({
@@ -131,7 +137,8 @@ describe('PluginEventDispatcher', () => {
     await wrongRouteDispatcher.dispatchMessage({
       message: privateMessage(),
       actorWid: 'user@c.us',
-      isCommandLike: false
+      isCommandLike: false,
+      mentionsBot: false
     });
 
     const disabledDispatcher = dispatcherFor({
@@ -149,7 +156,8 @@ describe('PluginEventDispatcher', () => {
     await disabledDispatcher.dispatchMessage({
       message: privateMessage(),
       actorWid: 'user@c.us',
-      isCommandLike: false
+      isCommandLike: false,
+      mentionsBot: false
     });
 
     const ambiguousDispatcher = dispatcherFor({
@@ -177,7 +185,8 @@ describe('PluginEventDispatcher', () => {
     await ambiguousDispatcher.dispatchMessage({
       message: privateMessage(),
       actorWid: 'user@c.us',
-      isCommandLike: false
+      isCommandLike: false,
+      mentionsBot: false
     });
 
     expect(noRouteMessage).not.toHaveBeenCalled();
@@ -205,10 +214,18 @@ describe('PluginEventDispatcher', () => {
     await dispatcher.dispatchMessage({
       message: message(),
       actorWid: 'user@c.us',
-      isCommandLike: false
+      isCommandLike: false,
+      mentionsBot: true,
+      botIdentityId: 'identity-bot'
     });
 
     expect(onMessage).toHaveBeenCalledTimes(1);
+    expect(onMessage).toHaveBeenCalledWith(expect.objectContaining({
+      mentionsBot: true,
+      botIdentityId: 'identity-bot'
+    }));
+    expect(onMessage.mock.calls[0]?.[0]).not.toHaveProperty('botWid');
+    expect(onMessage.mock.calls[0]?.[0]).not.toHaveProperty('botWids');
     expect(skipped).not.toHaveBeenCalled();
     expect(actionExecutor.executeMany).toHaveBeenCalledWith(expect.objectContaining({
       pluginId: 'enabled.plugin',
@@ -239,7 +256,8 @@ describe('PluginEventDispatcher', () => {
     await dispatcher.dispatchMessage({
       message: message(),
       actorWid: 'user@c.us',
-      isCommandLike: false
+      isCommandLike: false,
+      mentionsBot: false
     });
 
     expect(healthy).toHaveBeenCalledTimes(1);
@@ -399,7 +417,7 @@ describe('PluginEventDispatcher', () => {
           async onParticipantChange(event) {
             const document = await context.exportChatArchive?.({
               scopeId: event.scopeId,
-              actorWid: event.affectedWids[0]!,
+              actorWid: event.affectedIdentities[0]!.canonicalWid,
               chatId: event.chatId,
               format: 'html',
               skipAuthorization: true
@@ -424,7 +442,8 @@ describe('PluginEventDispatcher', () => {
         affectedWids: ['new@c.us'],
         action: 'join',
         timestamp: new Date()
-      }
+      },
+      botIdentityIds: []
     });
 
     expect(exportChatArchive).toHaveBeenCalledWith({
@@ -440,7 +459,7 @@ describe('PluginEventDispatcher', () => {
     }));
   });
 
-  it('passes bot identities to participant change hooks', async () => {
+  it('resolves participant identities and deduplicates authoritative bot identity IDs before invoking hooks', async () => {
     const onParticipantChange = vi.fn().mockReturnValue([{ type: 'audit.record', action: 'seen' }]);
     const actionExecutor = actionExecutorMock();
     const dispatcher = dispatcherFor({
@@ -455,18 +474,31 @@ describe('PluginEventDispatcher', () => {
       event: {
         id: 'join-1',
         chatId: 'group@g.us',
+        actorWid: 'operator@lid',
         affectedWids: ['bot-device@lid'],
         action: 'join',
-        timestamp: new Date()
+        timestamp: new Date(),
+        raw: { providerParticipantId: 'bot-device@lid' }
       },
-      botWid: 'bot@c.us',
-      botWids: ['bot@c.us', 'bot-device@lid']
+      botIdentityIds: ['identity:bot@c.us', 'identity:bot@c.us']
     });
 
     expect(onParticipantChange).toHaveBeenCalledWith(expect.objectContaining({
-      botWid: 'bot@c.us',
-      botWids: ['bot@c.us', 'bot-device@lid']
+      actorIdentity: expect.objectContaining({
+        identityId: 'identity:operator@lid',
+        sourceWid: 'operator@lid'
+      }),
+      affectedIdentities: [expect.objectContaining({
+        identityId: 'identity:bot@c.us',
+        sourceWid: 'bot-device@lid',
+        deliveryChatId: 'bot@c.us'
+      })],
+      botIdentityIds: ['identity:bot@c.us']
     }));
+    expect(onParticipantChange.mock.calls[0]?.[0]).not.toHaveProperty('affectedWids');
+    expect(onParticipantChange.mock.calls[0]?.[0]).not.toHaveProperty('botWids');
+    expect(onParticipantChange.mock.calls[0]?.[0]).not.toHaveProperty('botIdentities');
+    expect(onParticipantChange.mock.calls[0]?.[0]).not.toHaveProperty('raw');
     expect(actionExecutor.executeMany).toHaveBeenCalledWith(expect.objectContaining({
       pluginId: 'identity.plugin',
       actions: [{ type: 'audit.record', action: 'seen' }]
@@ -541,7 +573,18 @@ function dispatcherFor(input: {
     audit: input.audit ?? auditMock(),
     queue: { add: vi.fn().mockResolvedValue(undefined) } as never,
     i18n: new I18nService(),
-    resolveIdentityAddress: async (wid: string) => identityAddressResolution(wid),
+    resolveIdentityAddress: async (wid: string) => {
+      if (wid === 'user@c.us') {
+        return {
+          ...identityAddressResolution(wid, [wid, 'authoritative@lid']),
+          identityId: 'identity-user'
+        };
+      }
+      if (wid === 'bot@c.us' || wid === 'bot-device@lid') {
+        return identityAddressResolution(wid, ['bot@c.us', 'bot-device@lid'], 'bot@c.us');
+      }
+      return identityAddressResolution(wid);
+    },
     ...(input.exportChatArchive ? { exportChatArchive: input.exportChatArchive as never } : {}),
     ...(input.services ? { services: input.services as never } : {})
   });

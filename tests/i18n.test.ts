@@ -7,6 +7,10 @@ import { I18nService } from '../src/platform/i18n';
 import type { LocalePreferenceSubjectKind } from '../src/platform/i18n';
 import { isNaturalDateParserReadyForLocale } from '../src/platform/naturalDate/chronoLocale';
 import type { NormalizedMessage } from '../src/platform/transport/transportTypes';
+import { identityAddressResolution } from './identityAddressTestDouble';
+
+const USER_IDENTITY_ID = 'identity-user';
+const MEMBER_IDENTITY_ID = 'identity-member';
 
 describe('I18nService', () => {
   it('installs a local language pack directory and uses its catalog', async () => {
@@ -56,16 +60,17 @@ describe('I18nService', () => {
       'router.unknownCommand': 'Comando desconocido.'
     });
     await i18n.setLocalePreference('GLOBAL', 'global', 'es');
-    await i18n.setLocalePreference('IDENTITY', 'user@c.us', 'pt');
+    await i18n.setLocalePreference('IDENTITY', USER_IDENTITY_ID, 'pt');
 
     const resolved = await i18n.resolveLocale({
-      message: message('user@c.us')
+      message: message('user@c.us'),
+      actor: actor('user@c.us', USER_IDENTITY_ID)
     });
 
     expect(resolved).toMatchObject({
       locale: 'pt',
       source: 'IDENTITY',
-      subjectId: 'user@c.us'
+      subjectId: USER_IDENTITY_ID
     });
   });
 
@@ -124,7 +129,7 @@ describe('I18nService', () => {
     await i18n.installFromDirectory(sourcePath, { kind: 'SCOPE', subjectId: 'scope-1' });
     await i18n.setLocalePreference('SCOPE', 'scope-1', 'pt');
 
-    const t = await i18n.translatorForIdentity('member@c.us', 'scope-1');
+    const t = await i18n.translatorForIdentity(MEMBER_IDENTITY_ID, 'scope-1');
     expect(t('core.router.unknownCommand')).toBe('Comando desconhecido.');
   });
 
@@ -243,16 +248,18 @@ describe('I18nService', () => {
       }
     });
 
-    await i18n.installFromDirectory(identityPackPath, { kind: 'IDENTITY', subjectId: 'member@c.us' });
+    await i18n.installFromDirectory(identityPackPath, { kind: 'IDENTITY', subjectId: MEMBER_IDENTITY_ID });
     await i18n.installFromDirectory(groupPackPath, { kind: 'GROUP', subjectId: 'group@g.us' });
-    await i18n.setLocalePreference('IDENTITY', 'member@c.us', 'pt');
+    await i18n.setLocalePreference('IDENTITY', MEMBER_IDENTITY_ID, 'pt');
     await i18n.setLocalePreference('GROUP', 'group@g.us', 'es');
 
     const privateLocale = await i18n.resolveLocale({
-      message: message('member@c.us')
+      message: message('member@c.us'),
+      actor: actor('member@c.us', MEMBER_IDENTITY_ID)
     });
     const groupLocale = await i18n.resolveLocale({
-      message: message('member@c.us', 'group@g.us', 'group')
+      message: message('member@c.us', 'group@g.us', 'group'),
+      actor: actor('member@c.us', MEMBER_IDENTITY_ID)
     });
 
     expect(privateLocale).toMatchObject({
@@ -268,6 +275,15 @@ describe('I18nService', () => {
     });
     expect(i18n.translate(groupLocale.locale, 'core.router.unknownCommand', {}, groupLocale.languagePackScopes))
       .toBe('Comando desconocido.');
+  });
+
+  it('rejects WhatsApp addresses as identity locale subjects', async () => {
+    const i18n = new I18nService({ db: createI18nDb() });
+    i18n.registerCatalog('pt', 'core', { 'router.unknownCommand': 'Comando desconhecido.' });
+
+    await expect(i18n.setLocalePreference('IDENTITY', 'member@c.us', 'pt')).rejects.toThrow(
+      'Authoritative identity member@c.us is unavailable.'
+    );
   });
 });
 
@@ -309,6 +325,10 @@ function createI18nDb(): PrismaClient {
     subjectId: string;
     locale: string;
   }> = [];
+  const identities = new Map([
+    [USER_IDENTITY_ID, { id: USER_IDENTITY_ID, wid: 'user@c.us', displayName: 'User' }],
+    [MEMBER_IDENTITY_ID, { id: MEMBER_IDENTITY_ID, wid: 'member@c.us', displayName: 'Member' }]
+  ]);
 
   return {
     languagePackInstallation: {
@@ -408,8 +428,25 @@ function createI18nDb(): PrismaClient {
           preference.subjectId === key.subjectId
         ) ?? null;
       })
+    },
+    waIdentity: {
+      findUnique: vi.fn(async ({ where }: { where: { id?: string; wid?: string } }) => {
+        const identity = where.id
+          ? identities.get(where.id)
+          : [...identities.values()].find((candidate) => candidate.wid === where.wid);
+        return identity ? { ...identity, aliases: [] } : null;
+      })
     }
   } as unknown as PrismaClient;
+}
+
+function actor(wid: string, identityId: string) {
+  return {
+    wid,
+    aliases: [wid],
+    identityAddress: identityAddressResolution(wid, [wid], wid, undefined, identityId),
+    fromMe: false
+  };
 }
 
 function message(senderWid: string, chatId = senderWid, context: 'private' | 'group' = 'private'): NormalizedMessage {

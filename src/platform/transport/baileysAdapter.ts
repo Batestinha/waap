@@ -61,7 +61,6 @@ import type {
   TransportStatusSnapshot
 } from './transportTypes';
 import { quotedMessageIdFromQuotePolicy } from './transportTypes';
-import { normalizedIdentityAddress } from '../identity/identityAddressService';
 
 type BaileysModule = typeof import('@whiskeysockets/baileys');
 type BaileysSocketConfig = Parameters<BaileysModule['makeWASocket']>[0];
@@ -1502,7 +1501,7 @@ function platformWid(jid: string | null | undefined): string {
   const withoutDevice = trimmed
     .replace(/^(\d+):\d+@s\.whatsapp\.net$/i, '$1@s.whatsapp.net')
     .replace(/^(\d+):\d+@lid$/i, '$1@lid');
-  return normalizedIdentityAddress(withoutDevice) ?? withoutDevice;
+  return withoutDevice;
 }
 
 function observedBaileysJid(jid: string | null | undefined): string {

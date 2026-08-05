@@ -1,12 +1,75 @@
 import { EnrollmentStatus, KnownAccessSourceKind, ManagementMode, type PrismaClient } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
 import {
-  assertPiwigoGalleryEligibleWid,
-  isPiwigoGalleryEligibleWid
+  assertPiwigoGalleryEligibleIdentity,
+  isPiwigoGalleryEligibleIdentity,
+  listConfiguredPiwigoGalleryEligibleScopes
 } from '../src/plugins/official/piwigo-gallery/eligibility';
 import { PIWIGO_GALLERY_PLUGIN_ID } from '../src/plugins/official/piwigo-gallery/manifest';
 
 describe('Piwigo gallery WhatsApp eligibility', () => {
+  it('discovers configured scopes from the authoritative identity ID without resolving aliases again', async () => {
+    const db = {
+      waIdentity: {
+        findFirst: vi.fn(() => {
+          throw new Error('Configured-scope discovery must not resolve a WID locally.');
+        })
+      },
+      identityAccessRecord: {
+        findMany: vi.fn(async () => [])
+      }
+    };
+
+    await expect(listConfiguredPiwigoGalleryEligibleScopes('identity-1', {
+      db: db as unknown as PrismaClient,
+      whatsAppAccountId: 'bot-1',
+      runtimeBindingId: 'runtime-1'
+    })).resolves.toEqual([]);
+
+    expect(db.waIdentity.findFirst).not.toHaveBeenCalled();
+    expect(db.identityAccessRecord.findMany).toHaveBeenCalledWith({
+      where: {
+        runtimeBindingId: 'runtime-1',
+        identityId: 'identity-1',
+        active: true,
+        sourceKind: {
+          in: [
+            KnownAccessSourceKind.MANAGED_GROUP_ADMIN,
+            KnownAccessSourceKind.MANAGED_GROUP_MEMBER
+          ]
+        },
+        group: {
+          is: {
+            runtimeBindingId: 'runtime-1',
+            enrollmentStatus: EnrollmentStatus.ENROLLED
+          }
+        }
+      },
+      select: {
+        group: {
+          select: {
+            id: true,
+            chatId: true,
+            displayName: true,
+            communityMetadata: {
+              select: {
+                linkedParentChatId: true
+              }
+            }
+          }
+        }
+      },
+      orderBy: { id: 'asc' }
+    });
+
+    await expect(listConfiguredPiwigoGalleryEligibleScopes('   ', {
+      db: db as unknown as PrismaClient,
+      whatsAppAccountId: 'bot-1',
+      runtimeBindingId: 'runtime-1'
+    })).resolves.toEqual([]);
+    expect(db.identityAccessRecord.findMany).toHaveBeenCalledOnce();
+  });
+
   it('allows managed group members when Piwigo is enabled on an ancestor scope', async () => {
     const findScope = vi.fn(async ({ where }: { where: { id: string } }) => {
       if (where.id === 'group-scope') {
@@ -63,16 +126,13 @@ describe('Piwigo gallery WhatsApp eligibility', () => {
       }
     };
 
-    await expect(isPiwigoGalleryEligibleWid('user@c.us', db as unknown as PrismaClient, 'bot-1', 'bot-1')).resolves.toBe(true);
-    expect(db.waIdentity.findFirst).toHaveBeenCalledWith({
-      where: {
-        OR: [
-          { wid: 'user@c.us' },
-          { aliases: { some: { wid: 'user@c.us' } } }
-        ]
-      },
-      select: { id: true }
-    });
+    await expect(isPiwigoGalleryEligibleIdentity(
+      'identity-1',
+      db as unknown as PrismaClient,
+      'bot-1',
+      'bot-1'
+    )).resolves.toBe(true);
+    expect(db.waIdentity.findFirst).not.toHaveBeenCalled();
     expect(db.identityAccessRecord.findMany).toHaveBeenCalledWith(expect.objectContaining({
       where: expect.objectContaining({
         runtimeBindingId: 'bot-1',
@@ -152,8 +212,16 @@ describe('Piwigo gallery WhatsApp eligibility', () => {
       }
     };
 
-    await expect(isPiwigoGalleryEligibleWid('user@c.us', db as unknown as PrismaClient, 'bot-1')).resolves.toBe(false);
-    await expect(assertPiwigoGalleryEligibleWid('user@c.us', db as unknown as PrismaClient, 'bot-1'))
+    await expect(isPiwigoGalleryEligibleIdentity(
+      'identity-1',
+      db as unknown as PrismaClient,
+      'bot-1'
+    )).resolves.toBe(false);
+    await expect(assertPiwigoGalleryEligibleIdentity(
+      'identity-1',
+      db as unknown as PrismaClient,
+      'bot-1'
+    ))
       .rejects.toThrow('WhatsApp identity is not a member of a Piwigo-enabled group.');
   });
 });

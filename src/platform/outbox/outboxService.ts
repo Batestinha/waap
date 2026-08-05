@@ -150,7 +150,7 @@ export class OutboxService {
     return sent;
   }
 
-  async retryOutboxMessage(input: { id: string; actorWid?: string | undefined }): Promise<OutboxRetryResult> {
+  async retryOutboxMessage(input: { id: string; actorIdentityId?: string | undefined }): Promise<OutboxRetryResult> {
     const row = await this.db.outboxMessage.findUnique({
       where: { id: input.id }
     });
@@ -233,9 +233,8 @@ export class OutboxService {
             };
     }
 
-    const actorIdentityId = input.actorWid ? await this.resolveActorIdentityId(input.actorWid) : null;
     await this.audit.record({
-      ...(actorIdentityId ? { actorIdentityId } : {}),
+      ...(input.actorIdentityId ? { actorIdentityId: input.actorIdentityId } : {}),
       action: 'ops.outbox.retry',
       targetJson: {
         outboxId: row.id,
@@ -264,13 +263,6 @@ export class OutboxService {
     };
   }
 
-  private async resolveActorIdentityId(actorWid: string): Promise<string | null> {
-    const identity = await this.db.waIdentity.findUnique({
-      where: { wid: actorWid },
-      select: { id: true }
-    });
-    return identity?.id ?? null;
-  }
 }
 
 function readOutboxPayload(row: Pick<OutboxMessage, 'payloadJson'>): OutboxPayload {

@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { memberDisplayName, memberOptionsForNativeControl } from '../src/platform/operatorConsole/client/src/pages/groups/memberOptions';
 
@@ -10,18 +11,17 @@ describe('operator-console member options', () => {
         memberOptionRules: [{ path: '', eligibility: 'non-admin-participants' }]
       },
       {
-        botWid: 'bot@c.us',
         participants: [
-          { wid: '111@c.us', isAdmin: false, isSuperAdmin: false },
-          { wid: '222@c.us', displayName: '222@c.us', isAdmin: true, isSuperAdmin: false },
-          { wid: '333@c.us', isAdmin: true, isSuperAdmin: true },
-          { wid: 'bot@c.us', isAdmin: true, isSuperAdmin: false }
+          participant('111@c.us', false, false),
+          participant('222@c.us', true, false, false, '222@c.us'),
+          participant('333@c.us', true, true),
+          participant('118000720031768@lid', true, false, true)
         ],
         contacts: [
-          { wid: '111@c.us', displayName: 'Alex Ramos' },
-          { wid: '222@c.us', displayName: 'Bea Costa' },
-          { wid: '333@c.us', displayName: 'Chris Owner' },
-          { wid: '444@c.us', displayName: 'Contact Only' }
+          contact('111@c.us', 'Alex Ramos'),
+          contact('222@c.us', 'Bea Costa'),
+          contact('333@c.us', 'Chris Owner'),
+          contact('444@c.us', 'Contact Only')
         ]
       }
     );
@@ -40,11 +40,11 @@ describe('operator-console member options', () => {
       },
       {
         participants: [
-          { wid: '111@c.us', isAdmin: false, isSuperAdmin: false }
+          participant('111@c.us', false, false)
         ],
         contacts: [
-          { wid: '111@c.us', displayName: 'Alex Ramos' },
-          { wid: '333@c.us', displayName: 'Contact Only' }
+          contact('111@c.us', 'Alex Ramos'),
+          contact('333@c.us', 'Contact Only')
         ]
       }
     );
@@ -62,15 +62,14 @@ describe('operator-console member options', () => {
         memberOptionRules: [{ path: '', eligibility: 'participants' }]
       },
       {
-        botWid: 'bot@c.us',
         participants: [
-          { wid: '111@c.us', isAdmin: false, isSuperAdmin: false },
-          { wid: '222@c.us', isAdmin: true, isSuperAdmin: false },
-          { wid: 'bot@c.us', isAdmin: true, isSuperAdmin: false }
+          participant('111@c.us', false, false),
+          participant('222@c.us', true, false),
+          participant('118000720031768@lid', true, false, true)
         ],
         contacts: [
-          { wid: '111@c.us', displayName: 'Alex Ramos' },
-          { wid: '333@c.us', displayName: 'Contact Only' }
+          contact('111@c.us', 'Alex Ramos'),
+          contact('333@c.us', 'Contact Only')
         ]
       }
     );
@@ -89,16 +88,15 @@ describe('operator-console member options', () => {
         memberOptionRules: [{ path: '', eligibility: 'admin-participants' }]
       },
       {
-        botWid: 'bot@c.us',
         participants: [
-          { wid: '111@c.us', isAdmin: false, isSuperAdmin: false },
-          { wid: '222@c.us', isAdmin: true, isSuperAdmin: false },
-          { wid: '333@c.us', isAdmin: true, isSuperAdmin: true },
-          { wid: 'bot@c.us', isAdmin: true, isSuperAdmin: false }
+          participant('111@c.us', false, false),
+          participant('222@c.us', true, false),
+          participant('333@c.us', true, true),
+          participant('118000720031768@lid', true, false, true)
         ],
         contacts: [
-          { wid: '222@c.us', displayName: 'Bea Costa' },
-          { wid: '333@c.us', displayName: 'Chris Owner' }
+          contact('222@c.us', 'Bea Costa'),
+          contact('333@c.us', 'Chris Owner')
         ]
       }
     );
@@ -120,12 +118,12 @@ describe('operator-console member options', () => {
     };
     const live = {
       participants: [
-        { wid: '111@c.us', isAdmin: false, isSuperAdmin: false },
-        { wid: '222@c.us', isAdmin: true, isSuperAdmin: false }
+        participant('111@c.us', false, false),
+        participant('222@c.us', true, false)
       ],
       contacts: [
-        { wid: '111@c.us', displayName: 'Alex Ramos' },
-        { wid: '222@c.us', displayName: 'Bea Costa' }
+        contact('111@c.us', 'Alex Ramos'),
+        contact('222@c.us', 'Bea Costa')
       ]
     };
 
@@ -148,16 +146,16 @@ describe('operator-console member options', () => {
         {
           status: { chatId: 'one@g.us', displayName: 'One' },
           participants: [
-            { wid: '111@c.us', isAdmin: false, isSuperAdmin: false },
-            { wid: '222@c.us', isAdmin: false, isSuperAdmin: false },
-            { wid: '333@c.us', isAdmin: false, isSuperAdmin: false }
+            participant('111@c.us', false, false),
+            participant('222@c.us', false, false),
+            participant('333@c.us', false, false)
           ]
         },
         {
           status: { chatId: 'two@g.us', displayName: 'Two' },
           participants: [
-            { wid: '111@c.us', isAdmin: false, isSuperAdmin: false },
-            { wid: '222@c.us', isAdmin: true, isSuperAdmin: false }
+            participant('111@c.us', false, false),
+            participant('222@c.us', true, false)
           ]
         }
       ]
@@ -166,6 +164,61 @@ describe('operator-console member options', () => {
     expect(options).toEqual([
       { value: '111@c.us', label: '111@c.us / One: member, Two: member' }
     ]);
+  });
+
+  it('intersects bulk participants by stable identity across PN and LID aliases', () => {
+    const options = memberOptionsForNativeControl(
+      {
+        id: 'group.admins.promote',
+        mutationKind: 'members',
+        memberOptionRules: [{ path: '', eligibility: 'non-admin-participants' }]
+      },
+      [
+        {
+          status: { chatId: 'one@g.us', displayName: 'One' },
+          participants: [
+            participant('351911111111@c.us', false, false, false, undefined, 'identity:alex')
+          ],
+          contacts: [contact('351911111111@c.us', 'Alex Ramos', 'identity:alex')]
+        },
+        {
+          status: { chatId: 'two@g.us', displayName: 'Two' },
+          participants: [
+            participant('118000720031768@lid', false, false, false, undefined, 'identity:alex')
+          ],
+          contacts: [contact('118000720031768@lid', 'Alex Ramos', 'identity:alex')]
+        }
+      ]
+    );
+
+    expect(options).toEqual([{
+      value: '351911111111@c.us',
+      label: 'Alex Ramos / 351911111111@c.us / One: member, Two: member'
+    }]);
+  });
+
+  it('does not offer a contact alias for a stable identity already in the group', () => {
+    const options = memberOptionsForNativeControl(
+      {
+        id: 'group.members.add',
+        mutationKind: 'members',
+        memberOptionRules: [{ path: '', eligibility: 'known-non-participants' }]
+      },
+      {
+        participants: [
+          participant('118000720031768@lid', false, false, false, undefined, 'identity:alex')
+        ],
+        contacts: [
+          contact('351911111111@c.us', 'Alex Ramos', 'identity:alex'),
+          contact('351922222222@c.us', 'Bea Costa', 'identity:bea')
+        ]
+      }
+    );
+
+    expect(options).toEqual([{
+      value: '351922222222@c.us',
+      label: 'Bea Costa / 351922222222@c.us / known contact'
+    }]);
   });
 
   it('does not duplicate the WID when no readable name is available', () => {
@@ -177,10 +230,10 @@ describe('operator-console member options', () => {
       },
       {
         participants: [
-          { wid: '111@c.us', isAdmin: false, isSuperAdmin: false }
+          participant('111@c.us', false, false)
         ],
         contacts: [
-          { wid: '111@c.us', displayName: '111@c.us' }
+          contact('111@c.us', '111@c.us')
         ]
       }
     );
@@ -190,10 +243,66 @@ describe('operator-console member options', () => {
     ]);
   });
 
+  it('excludes an explicit bot participant without comparing its LID to the bot phone WID', () => {
+    const options = memberOptionsForNativeControl(
+      {
+        id: 'group.members.remove',
+        mutationKind: 'members',
+        memberOptionRules: [{ path: '', eligibility: 'participants' }]
+      },
+      {
+        participants: [
+          participant('118000720031768@lid', true, false, true),
+          participant('351911111111@c.us', false, false)
+        ]
+      }
+    );
+
+    expect(options).toEqual([
+      { value: '351911111111@c.us', label: '351911111111@c.us / member' }
+    ]);
+  });
+
+  it('has no raw-WID bot inference path in the member selector', () => {
+    const source = readFileSync(
+      'src/platform/operatorConsole/client/src/pages/groups/memberOptions.ts',
+      'utf8'
+    );
+
+    expect(source).toContain('participant.isBot');
+    expect(source).not.toContain('botWid');
+  });
+
   it('uses contact names in the visible members list fallback', () => {
     expect(memberDisplayName(
-      { wid: '111@c.us' },
-      [{ wid: '111@c.us', displayName: 'Alex Ramos' }]
+      { wid: '118000720031768@lid', identityId: 'identity:alex' },
+      [contact('111@c.us', 'Alex Ramos', 'identity:alex')]
     )).toBe('Alex Ramos');
   });
 });
+
+function participant(
+  wid: string,
+  isAdmin: boolean,
+  isSuperAdmin: boolean,
+  isBot = false,
+  displayName?: string,
+  identityId?: string
+) {
+  return {
+    wid,
+    identityId: identityId ?? (isBot ? 'identity:bot' : `identity:${wid}`),
+    isBot,
+    isAdmin,
+    isSuperAdmin,
+    ...(displayName ? { displayName } : {})
+  };
+}
+
+function contact(wid: string, displayName?: string, identityId = `identity:${wid}`) {
+  return {
+    wid,
+    identityId,
+    ...(displayName ? { displayName } : {})
+  };
+}

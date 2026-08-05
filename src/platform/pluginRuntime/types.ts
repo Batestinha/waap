@@ -1,16 +1,16 @@
-import type { PrismaClient } from '@prisma/client';
 import type { Logger } from 'pino';
 import type { AuditLogger } from '../audit/auditLog';
 import type { ChatArchivePolicy, ChatArchiveReplayResult } from '../chatArchive';
 import type { AppConfig } from '../config/runtimeConfig';
 import type { DismantleManagedGroupResult, DismantleManagedGroupStep } from '../governance/groups/groupLifecycle';
+import type { CurrentManagedGroupMembershipMode } from '../governance/authz/accessPlanes';
 import type { MessageActor } from '../identity/messageActor';
-import type { IdentityAddressResolution } from '../identity/identityAddressService';
+import type { StableIdentityAddressResolution } from '../identity/identityAddressService';
 import type { I18nService } from '../i18n';
 import type { PermissionManager } from '../governance/permissions/permissionManager';
 import type { FlowEngine, FlowSessionSnapshot } from '../../adminBot/flows/flowEngine';
 import type { BotJobQueue } from '../jobs/queue';
-import type { CommandContext, CommandResult, CommandRouter } from '../../adminBot/router/commandRouter';
+import type { CommandRouter } from '../../adminBot/router/commandRouter';
 import type {
   CommunityLinkedGroup,
   CreatedGroup,
@@ -66,20 +66,20 @@ export interface PluginCommandContext {
   mediaStore?: PluginMediaStore | undefined;
   databases?: PluginDatabaseRegistry | undefined;
   services?: PluginServiceCaller | undefined;
-  configFor?(scopeId: string, actorWid?: string | undefined): Promise<Record<string, unknown>>;
+  configFor?(scopeId: string, actorIdentityId?: string | undefined): Promise<Record<string, unknown>>;
   enabledFor?(scopeId: string): Promise<boolean>;
   setConfig?(scopeId: string, config: Record<string, unknown>): Promise<void>;
   configureIdentity?(
     scopeId: string,
-    targetWid: string,
+    targetIdentityId: string,
     config: Record<string, unknown>,
-    actorWid: string
+    actorIdentityId: string
   ): Promise<PluginIdentityConfigMutationResult>;
   unsetIdentityConfig?(
     scopeId: string,
-    targetWid: string,
+    targetIdentityId: string,
     key: string,
-    actorWid: string
+    actorIdentityId: string
   ): Promise<PluginIdentityConfigMutationResult>;
   catalog?: PluginRuntimeCatalog | undefined;
   botCapabilitiesFor?(groupWid: string): Promise<GroupCapabilities | undefined>;
@@ -88,6 +88,9 @@ export interface PluginCommandContext {
   getGroupParticipants?(groupWid: string): Promise<GroupParticipant[]>;
   isKnownContact?(wid: string): Promise<boolean>;
   getCurrentBotWid?(): Promise<string | undefined>;
+  resolveIdentityAddress?(wid: string): Promise<StableIdentityAddressResolution>;
+  resolveIdentityReference?(reference: string): Promise<StableIdentityAddressResolution>;
+  resolveStableIdentityById?(identityId: string): Promise<StableIdentityAddressResolution>;
   protectedWidsForActions?(): Promise<string[]>;
   pollVoteReadbackFor?(pollWaMsgId: string): Promise<PollVoteReadback>;
   communityGroupWidForScope?(scopeId: string): Promise<string | undefined>;
@@ -120,14 +123,16 @@ export interface PluginCommandContext {
     reason?: string | undefined;
   }): Promise<PluginGroupDismantleResult>;
   explainPermission?(input: {
-    actorWid: string;
+    actorIdentityId: string;
     action: string;
     scopeId: string;
     pluginId?: string | undefined;
     groupId?: string | undefined;
     groupWid?: string | undefined;
     requiresCurrentManagedGroupMembership?: boolean | undefined;
+    currentManagedGroupMembershipMode?: CurrentManagedGroupMembershipMode | undefined;
     allowCurrentManagedGroupMember?: boolean | undefined;
+    targetIdentityId?: string | undefined;
   }): Promise<PluginPermissionExplanation>;
   enqueuePluginJob?(input: {
     jobName: string;
@@ -140,9 +145,9 @@ export interface PluginCommandContext {
     dedupeKey?: string | undefined;
   }): Promise<void>;
   executeCommand?(input: PluginCommandExecutionInput): Promise<PluginCommandExecutionResult>;
-  handleGroupTitleChangeIntent?(input: PluginGroupTitleChangeIntent): Promise<CommandResult | undefined>;
   executeAssistantToolPluginActions?(input: {
     tool: AssistantTool;
+    actorIdentityId: string;
     scopeId: string;
     groupId?: string | undefined;
     groupWid?: string | undefined;
@@ -191,7 +196,7 @@ export interface PluginServiceRegistrationContext {
   queue: BotJobQueue;
   i18n: I18nService;
   services?: PluginServiceCaller | undefined;
-  configFor(scopeId: string, actorWid?: string | undefined): Promise<Record<string, unknown>>;
+  configFor(scopeId: string, actorIdentityId?: string | undefined): Promise<Record<string, unknown>>;
   enabledFor(scopeId: string): Promise<boolean>;
   setConfig?(scopeId: string, config: Record<string, unknown>): Promise<void>;
   catalog?: PluginRuntimeCatalog | undefined;
@@ -199,6 +204,8 @@ export interface PluginServiceRegistrationContext {
   getGroupParticipants?(groupWid: string): Promise<GroupParticipant[]>;
   isKnownContact?(wid: string): Promise<boolean>;
   getCurrentBotWid?(): Promise<string | undefined>;
+  resolveIdentityAddress?(wid: string): Promise<StableIdentityAddressResolution>;
+  resolveIdentityReference?(reference: string): Promise<StableIdentityAddressResolution>;
   protectedWidsForActions?(): Promise<string[]>;
   pollVoteReadbackFor?(pollWaMsgId: string): Promise<PollVoteReadback>;
   communityGroupWidForScope?(scopeId: string): Promise<string | undefined>;
@@ -231,14 +238,16 @@ export interface PluginServiceRegistrationContext {
     reason?: string | undefined;
   }): Promise<PluginGroupDismantleResult>;
   explainPermission?(input: {
-    actorWid: string;
+    actorIdentityId: string;
     action: string;
     scopeId: string;
     pluginId?: string | undefined;
     groupId?: string | undefined;
     groupWid?: string | undefined;
     requiresCurrentManagedGroupMembership?: boolean | undefined;
+    currentManagedGroupMembershipMode?: CurrentManagedGroupMembershipMode | undefined;
     allowCurrentManagedGroupMember?: boolean | undefined;
+    targetIdentityId?: string | undefined;
   }): Promise<PluginPermissionExplanation>;
   platform: {
     transport: Pick<TransportAdapter, 'getGroupCapabilities' | 'sendPoll'>;
@@ -256,7 +265,7 @@ export interface PluginExternalActionMessaging {
 }
 
 export interface PluginExternalActionContacts {
-  resolveIdentityAddress(wid: string, signal?: AbortSignal | undefined): Promise<IdentityAddressResolution>;
+  resolveIdentityReference(reference: string, signal?: AbortSignal | undefined): Promise<StableIdentityAddressResolution>;
   getKnownContacts(signal?: AbortSignal | undefined): Promise<KnownContact[]>;
   isKnownContact(wid: string, signal?: AbortSignal | undefined): Promise<boolean>;
 }
@@ -270,12 +279,6 @@ export interface PluginExternalActionRegistrationContext
     contacts: PluginExternalActionContacts;
     communityOperations?: PluginCommunityOperations | undefined;
   };
-}
-
-export interface PluginGroupTitleChangeIntent {
-  sourcePluginId: string;
-  requestedTitle: string;
-  commandContext: CommandContext;
 }
 
 export interface PluginGroupDismantleResult {
@@ -301,7 +304,8 @@ export interface PluginGroupDismantleResult {
 export interface PluginCancellationRequest {
   message: NormalizedMessage;
   actor: MessageActor;
-  actorWids: string[];
+  actorIdentityId: string;
+  actorWid: string;
   scopeIds: string[];
   cancelledFlows: FlowSessionSnapshot[];
 }
@@ -343,12 +347,12 @@ export interface PluginBaseEvent {
 export interface PluginMessageEvent extends PluginBaseEvent {
   message: NormalizedMessage;
   actor: MessageActor;
+  actorIdentityId: string;
   actorWid: string;
-  actorAliases?: string[] | undefined;
   isCommandLike: boolean;
+  mentionsBot: boolean;
   isQuoteReplyToBot?: boolean | undefined;
-  botWid?: string | undefined;
-  botWids?: string[] | undefined;
+  botIdentityId?: string | undefined;
 }
 
 /**
@@ -359,8 +363,7 @@ export interface PluginMessageEvent extends PluginBaseEvent {
 export interface PluginPrivateMessageRoutingEnvelope {
   pluginId: string;
   chatId: string;
-  actorWid: string;
-  actorAliases?: string[] | undefined;
+  actorIdentityId: string;
   receivedAt: Date;
 }
 
@@ -370,14 +373,27 @@ export interface PluginPrivateMessageRoute {
   groupId?: string | undefined;
 }
 
+/**
+ * An identity principal resolved by the platform before a participant event is
+ * exposed to plugins. Addresses are delivery metadata only; plugins must use
+ * identityId for equality, authorization, and deduplication.
+ */
+export interface PluginParticipantIdentity {
+  identityId: string;
+  sourceWid: string;
+  deliveryChatId: string;
+  canonicalWid: string;
+  mentionWid: string;
+  addressBookWid: string;
+}
+
 export interface PluginParticipantChangeEvent extends PluginBaseEvent {
   eventId: string;
   chatId: string;
   groupDisplayName?: string | undefined;
-  actorWid?: string | undefined;
-  affectedWids: string[];
-  botWid?: string | undefined;
-  botWids?: string[] | undefined;
+  actorIdentity?: PluginParticipantIdentity | undefined;
+  affectedIdentities: PluginParticipantIdentity[];
+  botIdentityIds: string[];
   action:
     | 'join'
     | 'leave'
@@ -389,7 +405,6 @@ export interface PluginParticipantChangeEvent extends PluginBaseEvent {
     | 'membership_approved'
     | 'membership_rejected'
     | 'unknown';
-  raw?: unknown | undefined;
 }
 
 export interface PluginGroupScopeCoveredEvent extends PluginBaseEvent {
@@ -405,7 +420,16 @@ export interface PluginGroupScopeCoveredEvent extends PluginBaseEvent {
 }
 
 export interface PluginPollVotePluginEvent extends PluginBaseEvent {
-  vote: PollVoteUpdate;
+  vote: PluginPollVote;
+}
+
+/**
+ * A poll vote whose principal and delivery address were projected by the
+ * platform identity service. Plugins must key voter state by voterIdentityId;
+ * voterWid is delivery metadata only.
+ */
+export interface PluginPollVote extends PollVoteUpdate {
+  voterIdentityId: string;
 }
 
 export interface PluginJobEvent extends PluginBaseEvent {
@@ -450,7 +474,8 @@ export interface PluginLifecycleContext {
   logger: Logger;
   pluginDataStore: PluginDataStore;
   databases?: PluginDatabaseRegistry | undefined;
-  prisma?: PrismaClient | undefined;
+  /** Exact persisted lookup owned by the platform identity service. */
+  resolvePersistedIdentityId?(wid: string): Promise<string>;
   config?: Record<string, unknown> | undefined;
 }
 

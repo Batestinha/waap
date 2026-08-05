@@ -23,7 +23,7 @@ export interface PluginCommunityOperationsDeps {
   runtimeConfig: RuntimeConfigService;
   groups: GroupManager;
   transport: TransportAdapter;
-  identityAddresses: Pick<IdentityAddressService, 'resolve'>;
+  identityAddresses: Pick<IdentityAddressService, 'resolveStableIdentity'>;
   chatArchive: ChatArchiveService;
 }
 
@@ -34,7 +34,6 @@ export interface ManagedCommunitySubgroupProvisioningResult {
 
 export interface ResumeManagedCommunitySubgroupInput {
   scopeId: string;
-  actorWid: string;
   chatId: string;
   title: string;
   description?: string | undefined;
@@ -100,7 +99,6 @@ export interface PluginCommunityOperations {
   ensureChatArchivePolicyForScope(scopeId: string): Promise<ChatArchivePolicy>;
   createManagedCommunitySubgroup(input: {
     scopeId: string;
-    actorWid: string;
     title: string;
     description?: string | undefined;
     participantWids: string[];
@@ -362,6 +360,7 @@ export function createPluginCommunityOperations(
         chatArchive: deps.chatArchive,
         groups: deps.groups,
         transport: deps.transport,
+        identityAddresses: deps.identityAddresses,
         scopeId: input.scopeId,
         chatId: input.chatId
       });
@@ -446,6 +445,7 @@ async function provisionManagedCommunitySubgroup(
     provisioning,
     () => ensureSubgroupAttendees(
       deps.transport,
+      deps.identityAddresses,
       created.chatId,
       participantTargets,
       input.attendeeMode === 'allow_invited',
@@ -632,44 +632,52 @@ function sameStringSet(left: string[], right: string[]): boolean {
 }
 
 async function groupCreateParticipantWids(
-  identityAddresses: Pick<IdentityAddressService, 'resolve'>,
+  identityAddresses: Pick<IdentityAddressService, 'resolveStableIdentity'>,
   participantWids: string[]
 ): Promise<string[]> {
   return uniqueStrings((await groupCreateParticipantTargets(identityAddresses, participantWids)).map((target) => target.createWid));
 }
 
 interface GroupCreateParticipantTarget {
-  requestedWid: string;
+  identityId: string;
+  sourceWid: string;
   createWid: string;
-  aliases: string[];
 }
 
 async function groupCreateParticipantTargets(
-  identityAddresses: Pick<IdentityAddressService, 'resolve'>,
+  identityAddresses: Pick<IdentityAddressService, 'resolveStableIdentity'>,
   participantWids: string[]
 ): Promise<GroupCreateParticipantTarget[]> {
   const requestedWids = uniqueStrings(participantWids);
   if (requestedWids.length === 0) {
     return [];
   }
-  return Promise.all(requestedWids.map(async (wid) => {
-    const resolved = await identityAddresses.resolve(wid);
+  const resolved = await Promise.all(requestedWids.map(async (wid) => {
+    const identity = await identityAddresses.resolveStableIdentity(wid);
     return {
-      requestedWid: wid,
-      createWid: resolved.deliveryChatId,
-      aliases: resolved.aliases
+      identityId: identity.identityId,
+      sourceWid: wid,
+      createWid: identity.deliveryChatId
     };
   }));
+  const byIdentityId = new Map<string, GroupCreateParticipantTarget>();
+  for (const target of resolved) {
+    if (!byIdentityId.has(target.identityId)) {
+      byIdentityId.set(target.identityId, target);
+    }
+  }
+  return [...byIdentityId.values()];
 }
 
 async function ensureSubgroupAttendees(
   transport: Pick<TransportAdapter, 'addParticipant' | 'getGroupParticipants'>,
+  identityAddresses: Pick<IdentityAddressService, 'resolveStableIdentity'>,
   chatId: string,
   targets: GroupCreateParticipantTarget[],
   allowInvited = false,
   persistedParticipants: CreatedGroup['participants'] = {}
 ): Promise<SubgroupAttendeeReconciliation> {
-  const initial = await waitForSubgroupAttendees(transport, chatId, targets, 1, 500);
+  const initial = await waitForSubgroupAttendees(transport, identityAddresses, chatId, targets, 1, 500);
   if (initial.missing.length === 0) {
     return {
       matchedWids: initial.matchedWids,
@@ -682,7 +690,7 @@ async function ensureSubgroupAttendees(
   const targetsRequiringPresence: GroupCreateParticipantTarget[] = [];
   for (const target of initial.missing) {
     const persistedInvite = allowInvited
-      ? persistedInvitationOutcome(persistedParticipants, target)
+      ? await persistedInvitationOutcome(identityAddresses, persistedParticipants, target)
       : undefined;
     if (persistedInvite) {
       outcomes.push({
@@ -706,14 +714,14 @@ async function ensureSubgroupAttendees(
   }
 
   const final = targetsRequiringPresence.length > 0
-    ? await waitForSubgroupAttendees(transport, chatId, targetsRequiringPresence, 6, 500)
+    ? await waitForSubgroupAttendees(transport, identityAddresses, chatId, targetsRequiringPresence, 6, 500)
     : {
         matchedWids: [],
         matchedTargets: [],
         missing: []
       };
   if (final.missing.length > 0) {
-    throw new Error(`Subgroup ${chatId} is missing attendee(s): ${final.missing.map((target) => target.requestedWid).join(', ')}`);
+    throw new Error(`Subgroup ${chatId} is missing attendee(s): ${final.missing.map((target) => target.sourceWid).join(', ')}`);
   }
   return {
     matchedWids: uniqueStrings([...initial.matchedWids, ...final.matchedWids]),
@@ -724,6 +732,7 @@ async function ensureSubgroupAttendees(
 
 async function waitForSubgroupAttendees(
   transport: Pick<TransportAdapter, 'getGroupParticipants'>,
+  identityAddresses: Pick<IdentityAddressService, 'resolveStableIdentity'>,
   chatId: string,
   targets: GroupCreateParticipantTarget[],
   attempts: number,
@@ -739,7 +748,7 @@ async function waitForSubgroupAttendees(
       await sleep(delayMs);
     }
     const participantWids = (await transport.getGroupParticipants(chatId)).map((participant) => participant.wid);
-    verification = verifySubgroupAttendees(participantWids, targets);
+    verification = await verifySubgroupAttendees(identityAddresses, participantWids, targets);
     if (verification.missing.length === 0) {
       return verification;
     }
@@ -753,14 +762,23 @@ interface SubgroupAttendeeVerification {
   missing: GroupCreateParticipantTarget[];
 }
 
-function verifySubgroupAttendees(participantWids: string[], targets: GroupCreateParticipantTarget[]): SubgroupAttendeeVerification {
-  const current = new Set(participantWids);
+async function verifySubgroupAttendees(
+  identityAddresses: Pick<IdentityAddressService, 'resolveStableIdentity'>,
+  participantWids: string[],
+  targets: GroupCreateParticipantTarget[]
+): Promise<SubgroupAttendeeVerification> {
+  const currentByIdentityId = new Map<string, string>();
+  for (const participantWid of uniqueStrings(participantWids)) {
+    const identity = await identityAddresses.resolveStableIdentity(participantWid);
+    if (!currentByIdentityId.has(identity.identityId)) {
+      currentByIdentityId.set(identity.identityId, participantWid);
+    }
+  }
   const matchedWids: string[] = [];
   const matchedTargets: GroupCreateParticipantTarget[] = [];
   const missing: GroupCreateParticipantTarget[] = [];
   for (const target of targets) {
-    const matchedWid = target.aliases.find((alias) => current.has(alias)) ??
-      (current.has(target.createWid) ? target.createWid : undefined);
+    const matchedWid = currentByIdentityId.get(target.identityId);
     if (matchedWid) {
       matchedWids.push(matchedWid);
       matchedTargets.push(target);
@@ -795,11 +813,11 @@ function withReconciledCreatedGroupParticipants(
     participants[participantWid] = presentParticipantResult(participants[participantWid]);
   }
   for (const target of reconciliation.presentTargets) {
-    participants[target.requestedWid] = presentParticipantResult(participants[target.requestedWid]);
+    participants[target.sourceWid] = presentParticipantResult(participants[target.sourceWid]);
   }
   for (const outcome of reconciliation.outcomes) {
-    const current = participants[outcome.target.requestedWid];
-    participants[outcome.target.requestedWid] = {
+    const current = participants[outcome.target.sourceWid];
+    participants[outcome.target.sourceWid] = {
       ...outcome.participant,
       isGroupCreator: current?.isGroupCreator ?? outcome.participant.isGroupCreator
     };
@@ -844,13 +862,17 @@ function createdParticipantResultFromAdd(
   };
 }
 
-function persistedInvitationOutcome(
+async function persistedInvitationOutcome(
+  identityAddresses: Pick<IdentityAddressService, 'resolveStableIdentity'>,
   participants: CreatedGroup['participants'],
   target: GroupCreateParticipantTarget
-): CreatedGroupParticipantResult | undefined {
-  for (const alias of uniqueStrings([target.requestedWid, target.createWid, ...target.aliases])) {
-    const participant = participants[alias];
-    if (participant?.isInviteV4Sent) {
+): Promise<CreatedGroupParticipantResult | undefined> {
+  for (const [participantWid, participant] of Object.entries(participants)) {
+    if (!participant?.isInviteV4Sent) {
+      continue;
+    }
+    const identity = await identityAddresses.resolveStableIdentity(participantWid);
+    if (identity.identityId === target.identityId) {
       return participant;
     }
   }

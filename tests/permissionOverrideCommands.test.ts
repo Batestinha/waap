@@ -8,6 +8,7 @@ import { parseCommand } from '../src/adminBot/router/commandParser';
 import { CommandRouter } from '../src/adminBot/router/commandRouter';
 import { buildHelpMessages } from '../src/adminBot/router/help';
 import { MockTransportAdapter, type NormalizedMessage } from './support/transportTypes';
+import { testMessageActor } from './identityAddressTestDouble';
 
 vi.mock('../src/platform/db/prisma', () => ({
   prisma: {
@@ -348,6 +349,7 @@ describe('permission override mutation commands', () => {
 
     await expect(manager.listOverrides({ kind: 'identity', value: 'target@c.us' })).resolves.toMatchObject([
       {
+        principalIdentityId: 'identity-target',
         principalWid: 'target@c.us',
         permissionAction: 'plugin.enable',
         effect: PermissionEffect.ALLOW,
@@ -370,6 +372,7 @@ describe('permission override mutation commands', () => {
 
     await expect(manager.listOverrides({ kind: 'identity', value: 'target@c.us' })).resolves.toMatchObject([
       {
+        principalIdentityId: 'identity-target',
         principalWid: 'target@c.us',
         permissionAction: 'plugin.enable',
         effect: PermissionEffect.DENY,
@@ -418,6 +421,198 @@ describe('permission override mutation commands', () => {
     expect(db.permissionOverride.upsert).not.toHaveBeenCalled();
     expect(audit.record).not.toHaveBeenCalled();
   });
+
+  it('atomically reconciles a desired allow set and makes identical retries write-free', async () => {
+    const audit = { record: vi.fn(async () => undefined) };
+    const db = permissionOverrideDb();
+    const manager = new PermissionManager(db as never, audit as AuditLogger);
+
+    await manager.setOverride({
+      actorWid: 'admin@c.us',
+      targetWid: 'target@c.us',
+      action: 'plugin.enable',
+      effect: PermissionEffect.ALLOW,
+      scopeId: 'scope-1'
+    });
+    audit.record.mockClear();
+    db.permissionOverride.createMany.mockClear();
+    db.permissionOverride.updateMany.mockClear();
+    db.permissionOverride.deleteMany.mockClear();
+    db.$transaction.mockClear();
+
+    await expect(manager.reconcileAllows({
+      actorWid: 'admin@c.us',
+      action: 'plugin.enable',
+      scopeId: 'scope-1',
+      identityIds: ['identity-owner', 'identity-target', 'identity-owner'],
+      reason: 'Event creation access'
+    })).resolves.toMatchObject({
+      ok: true,
+      identityIds: ['identity-owner', 'identity-target'],
+      desiredCount: 2,
+      createdCount: 1,
+      updatedCount: 0,
+      clearedCount: 0,
+      unchangedCount: 1,
+      changed: true
+    });
+    // One atomic reconciliation plus the authoritative audit-actor lookup.
+    expect(db.$transaction).toHaveBeenCalledTimes(2);
+    expect(db.permissionOverride.createMany).toHaveBeenCalledWith({
+      data: [{
+        identityId: 'identity-owner',
+        permissionId: 'permission-plugin-enable',
+        scopeId: 'scope-1',
+        effect: PermissionEffect.ALLOW
+      }]
+    });
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'permission.overrides.reconciled',
+      targetJson: expect.objectContaining({
+        identityIds: ['identity-owner', 'identity-target'],
+        createdCount: 1,
+        clearedCount: 0
+      })
+    }));
+
+    db.$transaction.mockClear();
+    db.permissionOverride.createMany.mockClear();
+    db.permissionOverride.updateMany.mockClear();
+    db.permissionOverride.deleteMany.mockClear();
+    audit.record.mockClear();
+    await expect(manager.reconcileAllows({
+      actorWid: 'admin@c.us',
+      action: 'plugin.enable',
+      scopeId: 'scope-1',
+      identityIds: ['identity-target', 'identity-owner']
+    })).resolves.toMatchObject({
+      ok: true,
+      changed: false,
+      unchangedCount: 2
+    });
+    // One atomic reconciliation; unchanged retries emit no audit identity lookup.
+    expect(db.$transaction).toHaveBeenCalledOnce();
+    expect(db.permissionOverride.createMany).not.toHaveBeenCalled();
+    expect(db.permissionOverride.updateMany).not.toHaveBeenCalled();
+    expect(db.permissionOverride.deleteMany).not.toHaveBeenCalled();
+    expect(audit.record).not.toHaveBeenCalled();
+
+    await expect(manager.reconcileAllows({
+      actorWid: 'admin@c.us',
+      action: 'plugin.enable',
+      scopeId: 'scope-1',
+      identityIds: ['identity-owner']
+    })).resolves.toMatchObject({
+      ok: true,
+      changed: true,
+      clearedCount: 1,
+      unchangedCount: 1
+    });
+  });
+
+  it('rejects unknown canonical identity ids without permission writes or audit', async () => {
+    const audit = { record: vi.fn(async () => undefined) };
+    const db = permissionOverrideDb();
+    const manager = new PermissionManager(db as never, audit as AuditLogger);
+
+    await expect(manager.reconcileAllows({
+      actorWid: 'admin@c.us',
+      action: 'plugin.enable',
+      scopeId: 'scope-1',
+      identityIds: ['identity-missing']
+    })).resolves.toEqual({
+      ok: false,
+      reason: 'identity-not-found',
+      identityIds: ['identity-missing']
+    });
+    expect(db.permissionOverride.createMany).not.toHaveBeenCalled();
+    expect(db.permissionOverride.updateMany).not.toHaveBeenCalled();
+    expect(db.permissionOverride.deleteMany).not.toHaveBeenCalled();
+    expect(audit.record).not.toHaveBeenCalled();
+  });
+
+  it('reconciles a permission action rename in one transaction', async () => {
+    const audit = { record: vi.fn(async () => undefined) };
+    const db = permissionOverrideDb();
+    const manager = new PermissionManager(db as never, audit as AuditLogger);
+    await manager.setOverride({
+      actorWid: 'admin@c.us',
+      targetWid: 'target@c.us',
+      action: 'plugin.previous',
+      effect: PermissionEffect.ALLOW,
+      scopeId: 'scope-1'
+    });
+    await manager.setOverride({
+      actorWid: 'admin@c.us',
+      targetWid: 'owner@c.us',
+      action: 'plugin.previous',
+      effect: PermissionEffect.ALLOW,
+      scopeId: 'scope-1'
+    });
+    db.$transaction.mockClear();
+    audit.record.mockClear();
+
+    await expect(manager.reconcileAllows({
+      actorWid: 'admin@c.us',
+      action: 'plugin.enable',
+      previousAction: 'plugin.previous',
+      scopeId: 'scope-1',
+      identityIds: ['identity-target']
+    })).resolves.toMatchObject({
+      ok: true,
+      action: 'plugin.enable',
+      previousAction: 'plugin.previous',
+      createdCount: 1,
+      updatedCount: 0,
+      clearedCount: 2,
+      currentActionClearedCount: 0,
+      previousActionClearedCount: 2,
+      changed: true
+    });
+    // One atomic reconciliation plus the authoritative audit-actor lookup.
+    expect(db.$transaction).toHaveBeenCalledTimes(2);
+    await expect(db.permissionOverride.findMany({
+      where: { permissionId: 'permission-plugin-previous', scopeId: 'scope-1' }
+    })).resolves.toEqual([]);
+    await expect(db.permissionOverride.findMany({
+      where: { permissionId: 'permission-plugin-enable', scopeId: 'scope-1' }
+    })).resolves.toMatchObject([{
+      identityId: 'identity-target',
+      effect: PermissionEffect.ALLOW
+    }]);
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'permission.overrides.reconciled',
+      targetJson: expect.objectContaining({
+        permission: 'plugin.enable',
+        previousPermission: 'plugin.previous',
+        clearedCount: 2,
+        previousActionClearedCount: 2
+      })
+    }));
+  });
+
+  it('validates a previous permission action before starting reconciliation', async () => {
+    const audit = { record: vi.fn(async () => undefined) };
+    const db = permissionOverrideDb();
+    const manager = new PermissionManager(db as never, audit as AuditLogger);
+
+    await expect(manager.reconcileAllows({
+      actorWid: 'admin@c.us',
+      action: 'plugin.enable',
+      previousAction: 'plugin.missing',
+      scopeId: 'scope-1',
+      identityIds: ['identity-target']
+    })).resolves.toEqual({
+      ok: false,
+      reason: 'unknown-permission',
+      action: 'plugin.missing'
+    });
+    expect(db.$transaction).not.toHaveBeenCalled();
+    expect(db.permissionOverride.createMany).not.toHaveBeenCalled();
+    expect(db.permissionOverride.updateMany).not.toHaveBeenCalled();
+    expect(db.permissionOverride.deleteMany).not.toHaveBeenCalled();
+    expect(audit.record).not.toHaveBeenCalled();
+  });
 });
 
 function permissionRouter(overrides: Partial<PermissionManager>): CommandRouter {
@@ -451,7 +646,7 @@ async function route(router: CommandRouter, body: string, mentionedWids: string[
     message: message(body, mentionedWids),
     command,
     transport: new MockTransportAdapter(),
-    actor: { wid: 'admin@c.us', aliases: ['admin@c.us'], fromMe: false }
+    actor: testMessageActor('admin@c.us')
   });
 }
 
@@ -510,6 +705,7 @@ function permissionOverrideDb() {
   const identitiesByWid = new Map([...identities.values()].map((row) => [row.wid, row]));
   const permissions = new Map([
     ['plugin.enable', { id: 'permission-plugin-enable', action: 'plugin.enable' }],
+    ['plugin.previous', { id: 'permission-plugin-previous', action: 'plugin.previous' }],
     ['permission.grant', { id: 'permission-grant', action: 'permission.grant' }]
   ]);
   const permissionsById = new Map([...permissions.values()].map((row) => [row.id, row]));
@@ -527,7 +723,8 @@ function permissionOverrideDb() {
     createdAt: Date;
   }> = [];
 
-  return {
+  const db = {
+    $executeRaw: vi.fn(async () => 1),
     permission: {
       findUnique: vi.fn(async ({ where }: { where: { action: string } }) => permissions.get(where.action) ?? null)
     },
@@ -546,6 +743,9 @@ function permissionOverrideDb() {
         const row = where.id ? identities.get(where.id) : identitiesByWid.get(where.wid ?? '');
         return row ? { ...row, aliases: [] } : null;
       }),
+      findMany: vi.fn(async ({ where }: { where: { id?: { in?: string[] } } }) =>
+        (where.id?.in ?? []).flatMap((id) => identities.has(id) ? [{ id }] : [])
+      ),
       update: vi.fn(async ({ where }: { where: { id: string } }) => identities.get(where.id)),
       create: vi.fn(async ({ data }: { data: { wid: string; displayName?: string | null } }) => {
         const row = identity(`identity-${data.wid}`, data.wid, data.displayName ?? null);
@@ -557,7 +757,12 @@ function permissionOverrideDb() {
     waIdentityAlias: {
       findFirst: vi.fn(async () => null),
       findUnique: vi.fn(async () => null),
-      upsert: vi.fn(async () => undefined)
+      upsert: vi.fn(async () => undefined),
+      create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => ({
+        id: `alias-${String(data.wid)}`,
+        ...data
+      })),
+      update: vi.fn(async () => undefined)
     },
     permissionOverride: {
       upsert: vi.fn(async (input: {
@@ -585,16 +790,51 @@ function permissionOverrideDb() {
         overrides.push(row);
         return row;
       }),
+      createMany: vi.fn(async ({ data }: {
+        data: Array<{ identityId: string; permissionId: string; scopeId: string; effect: PermissionEffect }>;
+      }) => {
+        for (const input of data) {
+          overrides.push({
+            id: `override-${overrides.length + 1}`,
+            ...input,
+            expiresAt: null,
+            createdAt: new Date('2026-06-10T00:00:00.000Z')
+          });
+        }
+        return { count: data.length };
+      }),
+      updateMany: vi.fn(async ({ where, data }: {
+        where: { identityId?: { in?: string[] }; permissionId?: string; scopeId?: string };
+        data: { effect: PermissionEffect; expiresAt: Date | null };
+      }) => {
+        const matching = overrides.filter((row) =>
+          (!where.identityId?.in || where.identityId.in.includes(row.identityId)) &&
+          (!where.permissionId || row.permissionId === where.permissionId) &&
+          (!where.scopeId || row.scopeId === where.scopeId)
+        );
+        for (const row of matching) {
+          row.effect = data.effect;
+          row.expiresAt = data.expiresAt;
+        }
+        return { count: matching.length };
+      }),
       deleteMany: vi.fn(async ({ where }: {
-        where: { identityId: string; permissionId: string; scopeId: string };
+        where: {
+          id?: { in?: string[] };
+          identityId?: string;
+          permissionId?: string;
+          scopeId?: string;
+        };
       }) => {
         const before = overrides.length;
         for (let index = overrides.length - 1; index >= 0; index -= 1) {
           const row = overrides[index];
           if (
-            row?.identityId === where.identityId &&
-            row.permissionId === where.permissionId &&
-            row.scopeId === where.scopeId
+            row &&
+            (!where.id?.in || where.id.in.includes(row.id)) &&
+            (!where.identityId || row.identityId === where.identityId) &&
+            (!where.permissionId || row.permissionId === where.permissionId) &&
+            (!where.scopeId || row.scopeId === where.scopeId)
           ) {
             overrides.splice(index, 1);
           }
@@ -602,11 +842,12 @@ function permissionOverrideDb() {
         return { count: before - overrides.length };
       }),
       findMany: vi.fn(async ({ where }: {
-        where: { identityId?: string; permissionId?: string; scopeId?: string };
+        where: { identityId?: string; permissionId?: string; scopeId?: string; effect?: PermissionEffect };
       }) => overrides
         .filter((row) => !where.identityId || row.identityId === where.identityId)
         .filter((row) => !where.permissionId || row.permissionId === where.permissionId)
         .filter((row) => !where.scopeId || row.scopeId === where.scopeId)
+        .filter((row) => !where.effect || row.effect === where.effect)
         .map((row) => ({
           ...row,
           identity: identities.get(row.identityId),
@@ -627,6 +868,9 @@ function permissionOverrideDb() {
       findFirst: vi.fn(async () => null)
     }
   };
+  return Object.assign(db, {
+    $transaction: vi.fn(async (operation: (tx: typeof db) => Promise<unknown>) => operation(db))
+  });
 }
 
 function identity(id: string, wid: string, displayName: string | null) {

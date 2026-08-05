@@ -1,5 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createLatestAsyncQueue } from '../src/platform/operatorConsole/client/src/app/latestAsyncQueue';
+import {
+  createLatestAsyncQueue,
+  createStructuralMutationBarrier
+} from '../src/platform/operatorConsole/client/src/app/latestAsyncQueue';
 
 describe('operator console latest async queue', () => {
   it('keeps only the newest pending autosave while a save is running', async () => {
@@ -52,6 +55,84 @@ describe('operator console latest async queue', () => {
     await expect(second).rejects.toBe(error);
     await expect(third).rejects.toBe(error);
     expect(run).toHaveBeenCalledTimes(2);
+  });
+
+  it('waits for both the running and latest pending save before becoming idle', async () => {
+    const firstSave = deferred<void>();
+    const queue = createLatestAsyncQueue<number, string>();
+    const seen: number[] = [];
+    const run = vi.fn(async (value: number) => {
+      seen.push(value);
+      if (value === 1) {
+        await firstSave.promise;
+      }
+      return `saved:${value}`;
+    });
+
+    const first = queue.enqueue(1, run);
+    const second = queue.enqueue(2, run);
+    let idle = false;
+    const wait = queue.waitForIdle().then(() => {
+      idle = true;
+    });
+
+    await Promise.resolve();
+    expect(idle).toBe(false);
+
+    firstSave.resolve(undefined);
+    await Promise.all([first, second, wait]);
+
+    expect(seen).toEqual([1, 2]);
+    expect(idle).toBe(true);
+  });
+
+  it('prevents a stale autosave from restoring an old key after a structural rename', async () => {
+    vi.useFakeTimers();
+    try {
+      const firstSave = deferred<void>();
+      const queue = createLatestAsyncQueue<string, void>();
+      const barrier = createStructuralMutationBarrier(queue);
+      const saves: string[] = [];
+      let persistedKey = 'place';
+      let saveCount = 0;
+      const save = vi.fn(async (key: string) => {
+        saveCount += 1;
+        if (saveCount === 1) {
+          await firstSave.promise;
+        }
+        saves.push(key);
+        persistedKey = key;
+      });
+
+      const runningSave = queue.enqueue('style', save);
+      const pendingSave = queue.enqueue('style', save);
+      const timer = setTimeout(() => {
+        if (barrier.allowsRoutineWork()) {
+          void queue.enqueue('style', save);
+        }
+      }, 700);
+
+      const rename = barrier.run(
+        () => clearTimeout(timer),
+        async () => {
+          expect(barrier.allowsRoutineWork()).toBe(false);
+          persistedKey = 'activity';
+          await vi.advanceTimersByTimeAsync(700);
+        }
+      );
+
+      expect(barrier.allowsRoutineWork()).toBe(false);
+      expect(persistedKey).toBe('place');
+
+      firstSave.resolve(undefined);
+      await Promise.all([runningSave, pendingSave, rename]);
+
+      expect(saves).toEqual(['style', 'style']);
+      expect(persistedKey).toBe('activity');
+      expect(barrier.allowsRoutineWork()).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

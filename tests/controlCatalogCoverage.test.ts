@@ -125,6 +125,7 @@ describe('operator console control catalog coverage', () => {
         .find((entry) => entry.pluginId === plugin.manifest.pluginId)
         ?.versions.find((version) => version.version === packageManifest.version);
       expect(registryVersion).toBeTruthy();
+      expect(registryVersion?.dataVersion).toBe(packageManifest.dataVersion);
       expect(registryVersion?.backgroundJobs).toEqual(packageManifest.backgroundJobs);
       expect(registryVersion?.externalActions).toEqual(packageManifest.externalActions);
       expect(packageManifest.operatorConsole.controls.map((control) => control.id).sort()).toEqual(
@@ -169,5 +170,40 @@ describe('operator console control catalog coverage', () => {
         }
       }
     }
+  });
+
+  it('advertises only the explicit Community Events command family from operator controls', () => {
+    const expectedConfigCommands = ['/event new', '/event edit', '/event status'];
+    const expectedPanelCommands = ['/event list', '/event edit', '/event cancel'];
+    const sourceControls = OFFICIAL_PLUGIN_CONTROLS.filter((control) =>
+      control.storage.kind === 'plugin-scope-config' &&
+      control.storage.pluginId === 'official.community-events'
+    );
+    const eventPanel = OFFICIAL_PLUGIN_CONTROLS.find((control) =>
+      control.id === 'plugin.official.community-events.eventsPanel'
+    );
+    const packageManifest = pluginPackageManifestSchema.parse(JSON.parse(readFileSync(
+      path.join(process.cwd(), 'src/plugins/official-catalog/community-events/wa-plugin.json'),
+      'utf8'
+    )));
+    const registry = pluginRegistryIndexSchema.parse(JSON.parse(readFileSync(
+      path.join(process.cwd(), 'src/plugins/official-catalog/index.json'),
+      'utf8'
+    )));
+    const registryVersion = registry.plugins
+      .find((plugin) => plugin.pluginId === 'official.community-events')
+      ?.versions.find((version) => version.version === packageManifest.version);
+
+    expect(sourceControls).not.toHaveLength(0);
+    expect(sourceControls.every((control) =>
+      JSON.stringify(control.relatedCommandIds) === JSON.stringify(expectedConfigCommands)
+    )).toBe(true);
+    expect(eventPanel?.relatedCommandIds).toEqual(expectedPanelCommands);
+    expect(packageManifest.operatorConsole.controls.every((control) =>
+      JSON.stringify(control.relatedCommandIds) === JSON.stringify(expectedConfigCommands)
+    )).toBe(true);
+    expect(registryVersion?.operatorConsole?.controls.every((control) =>
+      JSON.stringify(control.relatedCommandIds) === JSON.stringify(expectedConfigCommands)
+    )).toBe(true);
   });
 });

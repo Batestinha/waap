@@ -27,6 +27,9 @@ export interface VerifiedAdminRoleMutationResult {
 
 export interface ExecuteVerifiedAdminRoleMutationInput {
   transport: Pick<TransportAdapter, 'promoteParticipant' | 'demoteParticipant' | 'getGroupParticipants'>;
+  identities: {
+    resolveStableIdentity(wid: string): Promise<{ identityId: string }>;
+  };
   chatId: string;
   controlId: string;
   participantWids: string[];
@@ -48,6 +51,23 @@ export async function executeVerifiedAdminRoleMutation(
 
   for (const participantWid of participantWids) {
     const desiredAdmin = input.operation === 'promote';
+    let participantIdentityId: string;
+    try {
+      participantIdentityId = requireIdentityId(
+        await input.identities.resolveStableIdentity(participantWid),
+        participantWid
+      );
+    } catch (error) {
+      results.push({
+        participantWid,
+        operation: input.operation,
+        status: 'failed',
+        desiredAdmin,
+        attempts: 0,
+        message: `Identity resolution failed: ${errorMessage(error)}`
+      });
+      continue;
+    }
     try {
       if (input.operation === 'promote') {
         await input.transport.promoteParticipant(input.chatId, participantWid);
@@ -68,8 +88,10 @@ export async function executeVerifiedAdminRoleMutation(
 
     results.push(await verifyParticipantAdminRole({
       transport: input.transport,
+      identities: input.identities,
       chatId: input.chatId,
       participantWid,
+      participantIdentityId,
       operation: input.operation,
       desiredAdmin,
       verifyAttempts,
@@ -93,8 +115,12 @@ export async function executeVerifiedAdminRoleMutation(
 
 async function verifyParticipantAdminRole(input: {
   transport: Pick<TransportAdapter, 'getGroupParticipants'>;
+  identities: {
+    resolveStableIdentity(wid: string): Promise<{ identityId: string }>;
+  };
   chatId: string;
   participantWid: string;
+  participantIdentityId: string;
   operation: AdminRoleOperation;
   desiredAdmin: boolean;
   verifyAttempts: number;
@@ -106,7 +132,11 @@ async function verifyParticipantAdminRole(input: {
   for (let attempt = 1; attempt <= input.verifyAttempts; attempt += 1) {
     try {
       const participants = await input.transport.getGroupParticipants(input.chatId);
-      lastParticipant = participants.find((participant) => participant.wid === input.participantWid);
+      lastParticipant = await participantForIdentity(
+        participants,
+        input.participantIdentityId,
+        input.identities
+      );
       if (lastParticipant && isGroupAdmin(lastParticipant) === input.desiredAdmin) {
         return participantResult(input, 'succeeded', attempt, lastParticipant);
       }
@@ -126,6 +156,33 @@ async function verifyParticipantAdminRole(input: {
     lastParticipant,
     verificationFailureMessage(input.operation, input.desiredAdmin, lastParticipant, lastError)
   );
+}
+
+async function participantForIdentity(
+  participants: GroupParticipant[],
+  targetIdentityId: string,
+  identities: {
+    resolveStableIdentity(wid: string): Promise<{ identityId: string }>;
+  }
+): Promise<GroupParticipant | undefined> {
+  for (const participant of participants) {
+    const identityId = requireIdentityId(
+      await identities.resolveStableIdentity(participant.wid),
+      participant.wid
+    );
+    if (identityId === targetIdentityId) {
+      return participant;
+    }
+  }
+  return undefined;
+}
+
+function requireIdentityId(resolution: { identityId: string }, wid: string): string {
+  const identityId = resolution.identityId.trim();
+  if (!identityId) {
+    throw new Error(`Authoritative identity resolution did not return an identity ID for ${wid}.`);
+  }
+  return identityId;
 }
 
 function participantResult(

@@ -127,7 +127,7 @@ export function pollStateAt(
     ) {
       continue;
     }
-    const actorKey = stateActorKey(event);
+    const actorKey = archiveObjectStateActorKey(event);
     const existing = latestByActor.get(actorKey);
     if (
       !existing
@@ -198,7 +198,7 @@ export function eventResponseStateAt(
     ) {
       continue;
     }
-    const actorKey = stateActorKey(event);
+    const actorKey = archiveObjectStateActorKey(event);
     const existing = latestByActor.get(actorKey);
     if (!existing || stateEventIsLater(event, existing)) {
       latestByActor.set(actorKey, event as ChatArchiveObjectStateEvent & {
@@ -254,12 +254,12 @@ export function liveLocationStateAt(
   };
 }
 
-function stateActorKey(event: Pick<ChatArchiveObjectStateEvent, 'actorWid' | 'actorIdentity'>): string {
-  return event.actorIdentity?.wids[0]
-    ?? event.actorIdentity?.lids[0]
-    ?? event.actorIdentity?.aliases[0]
-    ?? event.actorWid
-    ?? '';
+export function archiveObjectStateActorKey(
+  event: Pick<ChatArchiveObjectStateEvent, 'actorWid' | 'actorIdentity'>
+): string {
+  return event.actorIdentity?.identityId
+    ? `identity:${event.actorIdentity.identityId}`
+    : `unresolved-observation:${event.actorWid ?? ''}`;
 }
 
 function matchingPollOptionKey(

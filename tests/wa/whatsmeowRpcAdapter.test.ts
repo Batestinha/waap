@@ -175,7 +175,7 @@ describe('WhatsmeowRpcAdapter', () => {
     await expect(adapter.sendText('user@c.us', 'hello')).rejects.toBeInstanceOf(TransportProviderUnavailableError);
   });
 
-  it('normalizes whatsmeow account JIDs to platform phone WIDs', async () => {
+  it('preserves the provider-native whatsmeow account JID after removing its device suffix', async () => {
     const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
       providerId: 'whatsmeow',
       ready: true,
@@ -184,13 +184,13 @@ describe('WhatsmeowRpcAdapter', () => {
     }));
     const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
 
-    await expect(adapter.getCurrentBotWid()).resolves.toBe('351920121402@c.us');
+    await expect(adapter.getCurrentBotWid()).resolves.toBe('351920121402@s.whatsapp.net');
     await expect(adapter.getTransportStatus()).resolves.toMatchObject({
       components: [
         {
           providerId: 'whatsmeow',
           ready: true,
-          userWid: '351920121402@c.us'
+          userWid: '351920121402@s.whatsapp.net'
         }
       ]
     });
@@ -209,7 +209,7 @@ describe('WhatsmeowRpcAdapter', () => {
 
     await adapter.start({ onReady });
 
-    expect(onReady).toHaveBeenCalledWith('351920121402@c.us', { displayName: 'Magnelson' });
+    expect(onReady).toHaveBeenCalledWith('351920121402@s.whatsapp.net', { displayName: 'Magnelson' });
   });
 
   it('requests one fresh auth reset when a primary relinker starts', async () => {
@@ -285,7 +285,7 @@ describe('WhatsmeowRpcAdapter', () => {
       displayName: 'Magnelson'
     });
 
-    expect(onReady).toHaveBeenCalledWith('351920121402@c.us', { displayName: 'Magnelson' });
+    expect(onReady).toHaveBeenCalledWith('351920121402@s.whatsapp.net', { displayName: 'Magnelson' });
   });
 
   it('returns pairing codes from the daemon RPC API', async () => {
@@ -1427,7 +1427,7 @@ describe('WhatsmeowRpcAdapter', () => {
       botWid: '351920121402:25@s.whatsapp.net'
     });
 
-    expect(onReady).toHaveBeenCalledWith('351920121402@c.us');
+    expect(onReady).toHaveBeenCalledWith('351920121402@s.whatsapp.net');
   });
 
   it('emits daemon participant lifecycle events to handlers', async () => {

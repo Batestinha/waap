@@ -15,6 +15,7 @@ import {
   PLUGIN_EXTERNAL_ACTION_SCOPES,
   type PluginExternalActionDeclaration
 } from './pluginExternalActions';
+import type { CurrentManagedGroupMembershipMode } from '../governance/authz/accessPlanes';
 
 export type PluginKind = 'managed_group';
 
@@ -68,6 +69,7 @@ export interface HelpAvailabilityMetadata {
   requiredPrincipal?: HelpPrincipal | HelpPrincipal[] | undefined;
   permission?: string | undefined;
   requiresCurrentManagedGroupMembership?: boolean | undefined;
+  currentManagedGroupMembershipMode?: CurrentManagedGroupMembershipMode | undefined;
   allowCurrentManagedGroupMember?: boolean | undefined;
   allowCurrentManagedGroupMemberConfigPath?: string | undefined;
   requiredConfigBooleanPath?: string | undefined;
@@ -352,6 +354,12 @@ function validateServiceDeclarations(manifest: PluginManifest): void {
       }
       if (!(PLUGIN_SERVICE_ACCESS as readonly string[]).includes(method.access)) {
         throw new Error(`Invalid service method access for ${manifest.pluginId}: ${service.serviceId}.${method.name}`);
+      }
+      if (method.availability === 'installed' && method.access !== 'read') {
+        throw new Error(`Installed-available service method must be read-only for ${manifest.pluginId}: ${service.serviceId}.${method.name}`);
+      }
+      if (method.availability === 'installed' && (method.requiredPermissions?.length ?? 0) > 0) {
+        throw new Error(`Installed-available service method cannot require permissions for ${manifest.pluginId}: ${service.serviceId}.${method.name}`);
       }
       const methodKey = pluginServiceMethodKey(service.serviceId, method.name);
       if (methodKeys.has(methodKey)) {

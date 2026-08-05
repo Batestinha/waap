@@ -3,26 +3,26 @@ import type { PrismaClient, WaIdentity } from '@prisma/client';
 import { z } from 'zod';
 import { prisma } from '../db/prisma';
 import type { TransportProviderRuntimeId } from '../transport/transportTypes';
-import { IdentityRepository, type IdentityAddressInput } from '../governance/owners/identityRepository';
-
-export type IdentityAddressRef =
-  | string
-  | readonly string[]
-  | { wid: string; aliases: string[]; fromMe?: boolean }
-  | undefined
-  | null;
+import {
+  IdentityRepository,
+  type IdentityAddressInput,
+  type IdentityWithAliases
+} from './identityRepository';
 
 export interface IdentityAddressSource {
   getContactAliases(wid: string): Promise<string[]>;
 }
 
 export interface IdentityAddressResolution {
+  displayName?: string | undefined;
   originalWid: string;
   deliveryChatId: string;
   canonicalWid: string;
   mentionWid: string;
   addressBookWid: string;
   phoneWid?: string | undefined;
+  /** Digits-only phone projection selected by the authoritative identity service. */
+  phoneNumber?: string | undefined;
   lidWid?: string | undefined;
   phoneWids: string[];
   lidWids: string[];
@@ -31,13 +31,19 @@ export interface IdentityAddressResolution {
   identityId?: string | undefined;
 }
 
+export type StableIdentityAddressResolution = IdentityAddressResolution & {
+  identityId: string;
+};
+
 export const identityAddressResolutionSchema = z.object({
+  displayName: z.string().optional(),
   originalWid: z.string(),
   deliveryChatId: z.string(),
   canonicalWid: z.string(),
   mentionWid: z.string(),
   addressBookWid: z.string(),
   phoneWid: z.string().optional(),
+  phoneNumber: z.string().optional(),
   lidWid: z.string().optional(),
   phoneWids: z.array(z.string()),
   lidWids: z.array(z.string()),
@@ -46,11 +52,13 @@ export const identityAddressResolutionSchema = z.object({
   identityId: z.string().optional()
 });
 
-export type ConfiguredAccountAddressMatch =
-  | { ok: true; normalizedWid: string; phoneNumber: string | null }
-  | { ok: false; expected: string; actual: string };
+export const stableIdentityAddressResolutionSchema = identityAddressResolutionSchema.extend({
+  identityId: z.string().min(1)
+});
 
-type IdentityWithAliases = WaIdentity & { aliases: Array<{ wid: string }> };
+export type ConfiguredAccountAddressMatch =
+  | { ok: true; identityId: string; accountWid: string; phoneNumber: string | null }
+  | { ok: false; expected: string; actual: string };
 
 /**
  * Authoritative owner of WhatsApp private identity/address mapping.
@@ -78,17 +86,42 @@ export class IdentityAddressService {
   }
 
   findByWid(wid: string): Promise<WaIdentity | null> {
-    return this.identities.findByWid(normalizeDeviceWid(wid));
+    const normalizedWid = normalizeDeviceWid(wid);
+    return this.identities.findIdentityWithAliases(normalizedAliases([wid, normalizedWid]));
   }
 
-  async findWithAliases(wid: string): Promise<IdentityWithAliases | null> {
-    const identity = await this.findByWid(wid);
-    return identity
-      ? this.db.waIdentity.findUnique({
-          where: { id: identity.id },
-          include: { aliases: { select: { wid: true } } }
-        })
-      : null;
+  async ensureIdentity(
+    wid: string,
+    displayName?: string
+  ): Promise<WaIdentity> {
+    const normalizedWid = normalizeDeviceWid(wid);
+    if (isSyntheticPrincipalWid(normalizedWid)) {
+      return this.identities.ensureIdentity(
+        normalizedWid,
+        displayName,
+        [aliasInput(normalizedWid, 'identity_address_service')]
+      );
+    }
+    if (!isPrivateWid(normalizedWid)) {
+      throw new Error(`Authoritative identity is unavailable for WhatsApp address ${normalizedWid || wid}.`);
+    }
+    let observedAliases: string[];
+    try {
+      observedAliases = await this.discoverAliases(normalizedWid);
+    } catch (error) {
+      const existing = await this.findIdentityWithAliases([normalizedWid]);
+      if (!existing) {
+        throw error;
+      }
+      observedAliases = [existing.wid, ...existing.aliases.map((alias) => alias.wid)];
+    }
+    const aliases = normalizedAliases([normalizedWid, ...observedAliases]);
+    const canonicalWid = canonicalIdentityWid(aliases, normalizedWid);
+    return this.identities.ensureIdentity(
+      canonicalWid,
+      displayName,
+      aliases.map((alias) => aliasInput(alias, 'identity_address_service'))
+    );
   }
 
   async resolve(
@@ -99,8 +132,33 @@ export class IdentityAddressService {
     if (!originalWid || isGroupWid(originalWid)) {
       return unresolvedAddress(originalWid);
     }
+    if (!isPrivateWid(originalWid)) {
+      const syntheticIdentity = await this.findIdentityWithAliases([originalWid]);
+      return syntheticIdentity
+        ? resolvedStableAddress(
+            originalWid,
+            [syntheticIdentity.wid, ...syntheticIdentity.aliases.map((alias) => alias.wid)],
+            syntheticIdentity.id,
+            providerId,
+            syntheticIdentity.displayName
+          )
+        : unresolvedAddress(originalWid);
+    }
 
-    const observedAliases = await this.discoverAliases(originalWid);
+    const exactIdentity = await this.findIdentityWithAliases([originalWid]);
+    let observedAliases: string[];
+    try {
+      observedAliases = await this.discoverAliases(originalWid);
+    } catch (error) {
+      if (!exactIdentity) {
+        throw error;
+      }
+      observedAliases = [
+        originalWid,
+        exactIdentity.wid,
+        ...exactIdentity.aliases.map((alias) => alias.wid)
+      ];
+    }
     const identity = await this.findIdentityWithAliases(observedAliases);
     const aliases = normalizedAliases([
       originalWid,
@@ -121,15 +179,19 @@ export class IdentityAddressService {
     const phoneWids = [...new Set(allAliases.filter(isPhoneWid).map((alias) => projectPhoneWid(alias, 'web')))];
     const lidWids = allAliases.filter(isLidWid);
     const phoneWid = phoneWids[0];
+    const phoneNumber = identityPhoneNumber(phoneWid);
     const lidWid = lidWids[0];
+    const displayName = cleanIdentityDisplayName(persistedIdentity?.displayName ?? identity?.displayName);
 
     return {
+      ...(displayName ? { displayName } : {}),
       originalWid,
       deliveryChatId,
       canonicalWid,
       mentionWid,
       addressBookWid,
       ...(phoneWid ? { phoneWid: projectPhoneWid(phoneWid, 'web') } : {}),
+      ...(phoneNumber ? { phoneNumber } : {}),
       ...(lidWid ? { lidWid } : {}),
       phoneWids,
       lidWids,
@@ -139,6 +201,114 @@ export class IdentityAddressService {
     };
   }
 
+  async resolveStableIdentity(
+    wid: string,
+    providerId: TransportProviderRuntimeId = this.defaultProviderId
+  ): Promise<StableIdentityAddressResolution> {
+    const resolution = await this.resolve(wid, providerId);
+    if (!resolution.identityId) {
+      throw new Error(`Authoritative identity is unavailable for WhatsApp address ${resolution.originalWid || wid}.`);
+    }
+    return resolution as StableIdentityAddressResolution;
+  }
+
+  /**
+   * Resolve a user-supplied private identity reference without requiring
+   * callers to manufacture a WhatsApp address from a phone number.
+   */
+  async resolveStableIdentityReference(
+    reference: string,
+    providerId: TransportProviderRuntimeId = this.defaultProviderId
+  ): Promise<StableIdentityAddressResolution> {
+    const trimmed = reference.trim();
+    const wid = trimmed.includes('@') ? trimmed : identityAddressFromPhone(trimmed);
+    if (!wid) {
+      throw new Error('A valid WhatsApp identity reference is required.');
+    }
+    return this.resolveStableIdentity(wid, providerId);
+  }
+
+  /**
+   * Return the service-ranked addresses that may be used to look up passive
+   * contact metadata such as a saved display name. Callers must not merge raw
+   * alias collections themselves.
+   */
+  contactLookupAddresses(address: IdentityAddressResolution): string[] {
+    if (!address.identityId) {
+      return [];
+    }
+    return normalizedAliases([
+      address.addressBookWid,
+      address.canonicalWid,
+      address.originalWid,
+      ...address.phoneWids,
+      ...address.lidWids,
+      ...address.aliases
+    ]).filter(isPrivateWid);
+  }
+
+  async matchConfiguredAccount(
+    account: { identityId?: string | null | undefined; wid: string | null; phoneNumber: string | null },
+    actualWid: string
+  ): Promise<ConfiguredAccountAddressMatch> {
+    const normalizedWid = normalizeDeviceWid(actualWid);
+    const actual = await this.resolveStableIdentity(normalizedWid);
+    if (account.identityId && account.identityId !== actual.identityId) {
+      const expected = await this.resolveStableIdentityById(account.identityId);
+      return {
+        ok: false,
+        expected: expected.canonicalWid,
+        actual: actual.canonicalWid
+      };
+    }
+    const expectedWids = normalizedAliases([
+      account.wid,
+      identityAddressFromPhone(account.phoneNumber)
+    ]);
+    for (const expectedWid of expectedWids) {
+      const expected = await this.resolveStableIdentity(expectedWid);
+      if (expected.identityId !== actual.identityId) {
+        return {
+          ok: false,
+          expected: expected.canonicalWid,
+          actual: actual.canonicalWid
+        };
+      }
+    }
+    return {
+      ok: true,
+      identityId: actual.identityId,
+      accountWid: actual.addressBookWid,
+      phoneNumber: actual.phoneNumber ?? account.phoneNumber
+    };
+  }
+
+  /**
+   * Resolve current delivery/display addresses from an already-authoritative
+   * identity. The identity id remains the principal throughout this path.
+   */
+  async resolveStableIdentityById(
+    identityId: string,
+    providerId: TransportProviderRuntimeId = this.defaultProviderId
+  ): Promise<StableIdentityAddressResolution> {
+    const cleanIdentityId = identityId.trim();
+    if (!cleanIdentityId) {
+      throw new Error(`Authoritative identity ${cleanIdentityId || identityId} is unavailable.`);
+    }
+    const identity = await this.identities.findById(cleanIdentityId);
+    if (!identity) {
+      throw new Error(`Authoritative identity ${cleanIdentityId} is unavailable.`);
+    }
+    return resolvedStableAddress(
+      identity.wid,
+      [identity.wid, ...identity.aliases.map((alias) => alias.wid)],
+      cleanIdentityId,
+      providerId,
+      identity.displayName
+    );
+  }
+
+  /** Resolve the current provider delivery address for an observed private WID. */
   async resolveDeliveryAddress(wid: string, providerId: TransportProviderRuntimeId): Promise<string> {
     if (!isPrivateWid(wid)) {
       return wid;
@@ -153,37 +323,13 @@ export class IdentityAddressService {
     return (await this.resolve(wid, providerId)).mentionWid;
   }
 
-  async aliasesFor(ref: IdentityAddressRef): Promise<string[]> {
-    const inputWids = identityAddressWids(ref);
-    const aliases = new Set(inputWids.map(normalizeDeviceWid).filter(Boolean));
-    for (const wid of inputWids) {
-      const resolved = await this.resolve(wid);
-      for (const alias of resolved.aliases) aliases.add(alias);
-    }
-    return [...aliases];
-  }
-
-  async matches(left: IdentityAddressRef, right: IdentityAddressRef): Promise<boolean> {
-    const [leftAliases, rightAliases] = await Promise.all([this.aliasesFor(left), this.aliasesFor(right)]);
-    const rightSet = new Set(rightAliases);
-    return leftAliases.some((wid) => rightSet.has(wid));
-  }
-
-  async matchesAny(wid: string, candidates: Iterable<string>): Promise<boolean> {
-    const aliases = new Set((await this.resolve(wid)).aliases);
-    for (const candidate of candidates) {
-      if (aliases.has(normalizeDeviceWid(candidate))) return true;
-    }
-    return false;
-  }
-
   private async discoverAliases(wid: string): Promise<string[]> {
     if (!this.source) return [wid];
     try {
       return normalizedAliases([wid, ...await this.source.getContactAliases(wid)]);
     } catch (error) {
       this.logger?.debug({ error, wid }, 'Unable to refresh authoritative WhatsApp identity addresses');
-      return [wid];
+      throw new Error(`Unable to refresh authoritative WhatsApp identity addresses for ${wid}.`, { cause: error });
     }
   }
 
@@ -193,12 +339,10 @@ export class IdentityAddressService {
   ): Promise<IdentityWithAliases | null> {
     const privateAliases = aliases.filter(isPrivateWid);
     if (privateAliases.length === 0) return identity;
-    if (!identityPersistenceAvailable(this.db)) return identity;
     if (identity) {
       await this.identities.rememberAliases(identity.id, privateAliases.map((wid) => aliasInput(wid)));
       return await this.findIdentityWithAliases(privateAliases) ?? identity;
     }
-    if (privateAliases.length <= 1) return null;
     const canonicalWid = canonicalIdentityWid(privateAliases, privateAliases[0] ?? '');
     const created = await this.identities.ensureIdentity(
       canonicalWid,
@@ -211,19 +355,7 @@ export class IdentityAddressService {
   private async findIdentityWithAliases(wids: string[]): Promise<IdentityWithAliases | null> {
     const cleanWids = normalizedAliases(wids);
     if (cleanWids.length === 0) return null;
-    if (!identityLookupAvailable(this.db)) return null;
-    const direct = await this.db.waIdentity.findFirst({
-      where: { wid: { in: cleanWids } },
-      include: { aliases: { select: { wid: true } } },
-      orderBy: { firstSeenAt: 'asc' }
-    });
-    if (direct) return direct;
-    const alias = await this.db.waIdentityAlias.findFirst({
-      where: { wid: { in: cleanWids } },
-      include: { identity: { include: { aliases: { select: { wid: true } } } } },
-      orderBy: { firstSeenAt: 'asc' }
-    });
-    return alias?.identity ?? null;
+    return await this.identities.findIdentityWithAliases(cleanWids);
   }
 }
 
@@ -237,6 +369,7 @@ function unresolvedAddress(wid: string): IdentityAddressResolution {
     mentionWid: wid,
     addressBookWid: wid,
     ...(phoneWids[0] ? { phoneWid: phoneWids[0] } : {}),
+    ...(phoneWids[0] ? { phoneNumber: identityPhoneNumber(phoneWids[0]) ?? undefined } : {}),
     ...(lidWids[0] ? { lidWid: lidWids[0] } : {}),
     phoneWids,
     lidWids,
@@ -245,13 +378,46 @@ function unresolvedAddress(wid: string): IdentityAddressResolution {
   };
 }
 
-function identityAddressWids(ref: IdentityAddressRef): string[] {
-  if (!ref) return [];
-  if (typeof ref === 'string') return ref ? [ref] : [];
-  if (typeof ref === 'object' && 'wid' in ref) {
-    return [...new Set([ref.wid, ...ref.aliases].filter(Boolean))];
-  }
-  return [...new Set(ref.filter(Boolean))];
+function resolvedStableAddress(
+  originalWid: string,
+  observedAliases: string[],
+  identityId: string,
+  providerId: TransportProviderRuntimeId,
+  displayName?: string | null | undefined
+): StableIdentityAddressResolution {
+  const normalizedOriginalWid = normalizeDeviceWid(originalWid);
+  const aliases = normalizedAliases([normalizedOriginalWid, ...observedAliases]);
+  const canonicalWid = canonicalIdentityWid(aliases, normalizedOriginalWid);
+  const deliveryChatId = providerDeliveryWid(aliases, normalizedOriginalWid, providerId);
+  const mentionWid = providerMentionWid(aliases, deliveryChatId, providerId);
+  const addressBookWid = addressBookIdentityWid(aliases, canonicalWid);
+  const phoneWids = [...new Set(aliases.filter(isPhoneWid).map((alias) => projectPhoneWid(alias, 'web')))];
+  const lidWids = aliases.filter(isLidWid);
+  const phoneWid = phoneWids[0];
+  const phoneNumber = identityPhoneNumber(phoneWid);
+  const lidWid = lidWids[0];
+  const cleanDisplayName = cleanIdentityDisplayName(displayName);
+  return {
+    ...(cleanDisplayName ? { displayName: cleanDisplayName } : {}),
+    originalWid: normalizedOriginalWid,
+    deliveryChatId,
+    canonicalWid,
+    mentionWid,
+    addressBookWid,
+    ...(phoneWid ? { phoneWid } : {}),
+    ...(phoneNumber ? { phoneNumber } : {}),
+    ...(lidWid ? { lidWid } : {}),
+    phoneWids,
+    lidWids,
+    aliases,
+    dedupeKey: `identity:${identityId}`,
+    identityId
+  };
+}
+
+function cleanIdentityDisplayName(value: string | null | undefined): string | undefined {
+  const trimmed = value?.trim();
+  return trimmed || undefined;
 }
 
 function aliasInput(wid: string, source?: string): IdentityAddressInput {
@@ -310,44 +476,15 @@ function normalizeDeviceWid(wid: string): string {
   return wid.trim().replace(/^([^:@]+):\d+@(lid|c\.us|s\.whatsapp\.net)$/i, '$1@$2');
 }
 
-export function identityPhoneNumber(wid: string | null | undefined): string | null {
+function identityPhoneNumber(wid: string | null | undefined): string | null {
   const normalized = normalizeDeviceWid(wid ?? '');
   const match = /^(\d+)@(?:c\.us|s\.whatsapp\.net)$/i.exec(normalized);
   return match?.[1] ?? null;
 }
 
-export function identityAddressFromPhone(rawPhoneNumber: unknown): string | null {
+function identityAddressFromPhone(rawPhoneNumber: unknown): string | null {
   const phoneNumber = String(rawPhoneNumber ?? '').replace(/\D/g, '');
-  return phoneNumber ? `${phoneNumber}@c.us` : null;
-}
-
-export function normalizedIdentityAddress(wid: string | null | undefined): string | null {
-  const normalized = normalizeDeviceWid(wid ?? '');
-  if (!normalized) return null;
-  const phoneNumber = identityPhoneNumber(normalized);
-  return phoneNumber ? `${phoneNumber}@c.us` : normalized;
-}
-
-export function configuredAccountMatchesAddress(
-  account: { wid: string | null; phoneNumber: string | null },
-  actualWid: string
-): ConfiguredAccountAddressMatch {
-  const normalizedWid = normalizedIdentityAddress(actualWid) ?? actualWid.trim();
-  const actualPhone = identityPhoneNumber(normalizedWid);
-  if (account.wid) {
-    const expected = normalizedIdentityAddress(account.wid) ?? account.wid;
-    if (expected !== normalizedWid) {
-      return { ok: false, expected, actual: normalizedWid };
-    }
-  }
-  if (account.phoneNumber && actualPhone !== account.phoneNumber) {
-    return {
-      ok: false,
-      expected: identityAddressFromPhone(account.phoneNumber) ?? account.phoneNumber,
-      actual: normalizedWid
-    };
-  }
-  return { ok: true, normalizedWid, phoneNumber: actualPhone };
+  return /^\d{7,15}$/.test(phoneNumber) ? `${phoneNumber}@c.us` : null;
 }
 
 function isPrivateWid(wid: string): boolean {
@@ -366,21 +503,6 @@ function isGroupWid(wid: string): boolean {
   return wid.endsWith('@g.us');
 }
 
-function identityLookupAvailable(db: PrismaClient): boolean {
-  const models = db as unknown as {
-    waIdentity?: { findFirst?: unknown };
-    waIdentityAlias?: { findFirst?: unknown };
-  };
-  return typeof models.waIdentity?.findFirst === 'function'
-    && typeof models.waIdentityAlias?.findFirst === 'function';
-}
-
-function identityPersistenceAvailable(db: PrismaClient): boolean {
-  const models = db as unknown as {
-    waIdentity?: { create?: unknown; update?: unknown };
-    waIdentityAlias?: { upsert?: unknown };
-  };
-  return typeof models.waIdentity?.create === 'function'
-    && typeof models.waIdentity?.update === 'function'
-    && typeof models.waIdentityAlias?.upsert === 'function';
+function isSyntheticPrincipalWid(wid: string): boolean {
+  return /^[a-z0-9][a-z0-9._-]{1,127}@system$/i.test(wid);
 }

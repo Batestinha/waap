@@ -48,6 +48,7 @@ export const assistantManifest: PluginManifest = {
           requiredAccessPlane: 'group_member',
           permission: 'assistant.allowed',
           requiresCurrentManagedGroupMembership: true,
+          currentManagedGroupMembershipMode: 'effective_scope',
           allowCurrentManagedGroupMemberConfigPath: 'access.allowScopeMemberMentions',
           requiredConfigBooleanPath: 'enabled'
         },

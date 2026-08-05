@@ -2,9 +2,9 @@ import { PollSelectionRule } from '@prisma/client';
 import type { CommandRouter } from '../router/commandRouter';
 import type { FlowEngine, FlowPromptLockHandler } from '../flows/flowEngine';
 import { UserLabelService } from '../../platform/identity/userLabel';
-import { actorIdentityWids, type MessageActor } from '../../platform/identity/messageActor';
 import type { TranslateFn } from '../../platform/i18n';
 import { OWNER_ONBOARDING_DECISION_PURPOSE, type OwnerManager } from '../../platform/governance/owners/ownerManager';
+import { requireStableIdentityAddress, type MessageActor } from '../../platform/identity/messageActor';
 
 export function registerOwnerCommands(
   router: CommandRouter,
@@ -58,7 +58,7 @@ export function registerOwnerCommands(
     }
 
     const { session } = result;
-    const ownerRecipients = await ownerManager.listOwnerDecisionRecipientWids();
+    const ownerRecipients = await ownerManager.listOwnerDecisionRecipients();
     const requesterLabel = await userLabels.label({
       wid: message.senderWid,
       displayName: message.senderDisplayName,
@@ -80,8 +80,8 @@ export function registerOwnerCommands(
         { id: 'refuse', label: t('core.owner.pollRefuse') },
         { id: 'block', label: t('core.owner.pollBlock') }
       ],
-      recipientWids: ownerRecipients,
-      eligibleVoterWids: ownerRecipients,
+      recipientWids: ownerRecipients.map((recipient) => recipient.wid),
+      eligibleVoterIdentityIds: ownerRecipients.map((recipient) => recipient.identityId),
       selectionRule: PollSelectionRule.SINGLE,
       minSelections: 1,
       maxSelections: 1,
@@ -106,7 +106,7 @@ export function registerOwnerCommands(
       usage: '/om accept sessionId',
       descriptionKey: 'core.help.description.ownerAccept'
     }
-  }, async ({ message, command, transport, actor, t }) => {
+  }, async ({ message, command, transport, t }) => {
     const sessionId = command.args[0];
     if (!sessionId) {
       return { handled: true, text: t('core.owner.usageAccept') };
@@ -115,7 +115,6 @@ export function registerOwnerCommands(
       purpose: OWNER_ONBOARDING_DECISION_PURPOSE,
       subjectId: sessionId,
       voterWid: message.senderWid,
-      voterWids: actorIdentityWids(actor ?? message.senderWid),
       optionIds: ['approve'],
       transport,
       source: 'command',
@@ -146,7 +145,7 @@ export function registerOwnerCommands(
       usage: '/om refuse sessionId',
       descriptionKey: 'core.help.description.ownerRefuse'
     }
-  }, async ({ message, command, transport, actor, t }) => {
+  }, async ({ message, command, transport, t }) => {
     const sessionId = command.args[0];
     if (!sessionId) {
       return { handled: true, text: t('core.owner.usageRefuse') };
@@ -155,7 +154,6 @@ export function registerOwnerCommands(
       purpose: OWNER_ONBOARDING_DECISION_PURPOSE,
       subjectId: sessionId,
       voterWid: message.senderWid,
-      voterWids: actorIdentityWids(actor ?? message.senderWid),
       optionIds: ['refuse'],
       transport,
       source: 'command',
@@ -186,7 +184,7 @@ export function registerOwnerCommands(
       usage: '/om block sessionId',
       descriptionKey: 'core.help.description.ownerBlock'
     }
-  }, async ({ message, command, transport, actor, t }) => {
+  }, async ({ message, command, transport, t }) => {
     const sessionId = command.args[0];
     if (!sessionId) {
       return { handled: true, text: t('core.owner.usageBlock') };
@@ -195,7 +193,6 @@ export function registerOwnerCommands(
       purpose: OWNER_ONBOARDING_DECISION_PURPOSE,
       subjectId: sessionId,
       voterWid: message.senderWid,
-      voterWids: actorIdentityWids(actor ?? message.senderWid),
       optionIds: ['block'],
       transport,
       source: 'command',
@@ -226,12 +223,12 @@ export function registerOwnerCommands(
       usage: '/om unblock @user',
       descriptionKey: 'core.help.description.ownerUnblock'
     }
-  }, async ({ message, command, transport, actor, t }) => {
+  }, async ({ command, transport, actor, t }) => {
     const targetWid = command.mentions[0] ?? command.args[0];
     if (!targetWid) {
       return { handled: true, text: t('core.owner.usageUnblock') };
     }
-    const unblocked = await ownerManager.unblockNewOwnerRequester(actor ?? message.senderWid, targetWid);
+    const unblocked = await ownerManager.unblockNewOwnerRequester(ownerIdentityId(actor), targetWid);
     const targetLabel = await userLabels.label({ wid: targetWid, transport });
     return { handled: true, text: unblocked ? t('core.owner.unblocked', { targetLabel }) : t('core.owner.targetNotBlocked') };
   });
@@ -270,16 +267,23 @@ export function registerOwnerCommands(
       usage: '/om revoke @user',
       descriptionKey: 'core.help.description.ownerRevoke'
     }
-  }, async ({ message, command, transport, actor, t }) => {
+  }, async ({ command, transport, actor, t }) => {
     const targetWid = command.mentions[0] ?? command.args[0];
     if (!targetWid) {
       return { handled: true, text: t('core.owner.usageRevoke') };
     }
-    const revoked = await ownerManager.revokeSubownerByOwner(actor ?? message.senderWid, targetWid);
+    const revoked = await ownerManager.revokeSubownerByOwner(ownerIdentityId(actor), targetWid);
     const targetLabel = await userLabels.label({ wid: targetWid, transport });
     return { handled: true, text: revoked ? t('core.owner.revoked', { targetLabel }) : t('core.owner.targetNotSubowner') };
   });
 
+}
+
+function ownerIdentityId(actor: MessageActor | undefined): string {
+  if (!actor) {
+    throw new Error('Authoritative owner identity is required.');
+  }
+  return requireStableIdentityAddress(actor).identityId;
 }
 
 export function buildOwnerFlowPromptQuestion(input: {

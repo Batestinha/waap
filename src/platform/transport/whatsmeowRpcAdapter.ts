@@ -81,7 +81,6 @@ import {
   TransportProviderUnavailableError
 } from './transportErrors';
 import { splitTransportText, transportIdempotencyKeyForPart } from './textChunking';
-import { normalizedIdentityAddress } from '../identity/identityAddressService';
 
 interface WhatsmeowRpcAdapterOptions {
   baseUrl?: string | undefined;
@@ -1395,7 +1394,7 @@ function platformBotWidFromUserJid(value: string | undefined): string | undefine
   if (!trimmed) {
     return undefined;
   }
-  return normalizedIdentityAddress(trimmed) ?? trimmed;
+  return trimmed.replace(/^([^:@]+):\d+@(lid|c\.us|s\.whatsapp\.net)$/i, '$1@$2');
 }
 
 async function readJsonResponse(response: Response): Promise<unknown> {

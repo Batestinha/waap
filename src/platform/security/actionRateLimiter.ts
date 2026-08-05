@@ -15,7 +15,7 @@ export class ActionRateLimiter {
   ) {}
 
   async attempt(input: {
-    actorWid: string;
+    actorIdentityId: string;
     action: string;
     scopeId?: string | undefined;
     groupId?: string | undefined;
@@ -25,9 +25,9 @@ export class ActionRateLimiter {
     const scopeKey = input.scopeId ?? input.groupId ?? 'global';
     const existing = await this.db.actionRateLimit.findUnique({
       where: {
-        runtimeBindingId_actorWid_action_scopeKey: {
+        runtimeBindingId_actorIdentityId_action_scopeKey: {
           runtimeBindingId: this.runtimeBindingId,
-          actorWid: input.actorWid,
+          actorIdentityId: input.actorIdentityId,
           action: input.action,
           scopeKey
         }
@@ -46,16 +46,16 @@ export class ActionRateLimiter {
 
     await this.db.actionRateLimit.upsert({
       where: {
-        runtimeBindingId_actorWid_action_scopeKey: {
+        runtimeBindingId_actorIdentityId_action_scopeKey: {
           runtimeBindingId: this.runtimeBindingId,
-          actorWid: input.actorWid,
+          actorIdentityId: input.actorIdentityId,
           action: input.action,
           scopeKey
         }
       },
       create: {
         runtimeBindingId: this.runtimeBindingId,
-        actorWid: input.actorWid,
+        actorIdentityId: input.actorIdentityId,
         action: input.action,
         scopeId: input.scopeId ?? null,
         scopeKey,

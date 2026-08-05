@@ -1,7 +1,7 @@
 import { Prisma, type PrismaClient } from '@prisma/client';
 import type { AuditLogger } from '../audit/auditLog';
 import { PrismaAuditLogger } from '../audit/auditLog';
-import { IdentityRepository } from '../governance/owners/identityRepository';
+import { IdentityAddressService } from '../identity/identityAddressService';
 import { CORE_EN_MESSAGES, CORE_MESSAGE_NAMESPACE } from './defaultCatalog';
 import { localeFallbacks, normalizeLocale } from './locale';
 import { readLanguagePackDirectory } from './languagePackLoader';
@@ -86,14 +86,14 @@ export class I18nService {
   private readonly defaultCatalogs: Array<{ locale: string; namespace: string; catalog: MessageCatalog }> = [];
   private readonly defaultLocale: string;
   private readonly audit?: AuditLogger | undefined;
-  private readonly identities?: IdentityRepository | undefined;
+  private readonly identityAddresses?: IdentityAddressService | undefined;
   private readonly whatsAppAccountId: string;
 
   constructor(private readonly options: I18nServiceOptions = {}) {
     this.defaultLocale = normalizeLocale(options.defaultLocale ?? 'en');
     this.whatsAppAccountId = resolveWhatsAppAccountId(options.whatsAppAccountId);
     this.audit = options.audit ?? (options.db ? new PrismaAuditLogger(options.db) : undefined);
-    this.identities = options.db ? new IdentityRepository(options.db) : undefined;
+    this.identityAddresses = options.db ? new IdentityAddressService(options.db) : undefined;
     this.defaultCatalogs.push({
       locale: this.defaultLocale,
       namespace: CORE_MESSAGE_NAMESPACE,
@@ -204,6 +204,7 @@ export class I18nService {
     const db = this.requireDb();
     await ensureWhatsAppAccount(db, this.whatsAppAccountId);
     const normalizedScope = normalizeLanguagePackScope(scope);
+    await this.assertIdentitySubject(normalizedScope.kind, normalizedScope.subjectId);
     const definition = await readLanguagePackDirectory(sourcePath);
     await db.languagePackInstallation.upsert({
       where: {
@@ -251,6 +252,7 @@ export class I18nService {
     scope: LanguagePackScope = GLOBAL_LANGUAGE_PACK_SCOPE
   ): Promise<number> {
     const normalizedScope = normalizeLanguagePackScope(scope);
+    await this.assertIdentitySubject(normalizedScope.kind, normalizedScope.subjectId);
     const normalizedLocale = normalizeLocale(locale);
     const updated = await this.requireDb().languagePackInstallation.updateMany({
       where: {
@@ -268,10 +270,11 @@ export class I18nService {
   async uninstallLanguagePack(input: {
     locale: string;
     scope?: LanguagePackScope | undefined;
-    actorWid?: string | undefined;
+    actorIdentityId?: string | undefined;
   }): Promise<LanguagePackUninstallResult> {
     const db = this.requireDb();
     const scope = normalizeLanguagePackScope(input.scope ?? GLOBAL_LANGUAGE_PACK_SCOPE);
+    await this.assertIdentitySubject(scope.kind, scope.subjectId);
     const locale = normalizeLocale(input.locale);
 
     if (locale === this.defaultLocale) {
@@ -334,7 +337,7 @@ export class I18nService {
     }
 
     await this.recordLifecycleAudit({
-      actorWid: input.actorWid,
+      actorIdentityId: input.actorIdentityId,
       action: 'language.uninstalled',
       targetJson: {
         locale,
@@ -359,7 +362,7 @@ export class I18nService {
 
   async reloadLanguagePacks(input: {
     locale?: string | undefined;
-    actorWid?: string | undefined;
+    actorIdentityId?: string | undefined;
   } = {}): Promise<LanguagePackReloadResult> {
     const requestedLocale = input.locale ? normalizeLocale(input.locale) : undefined;
     if (requestedLocale && !(await this.isReloadableLocale(requestedLocale))) {
@@ -380,7 +383,7 @@ export class I18nService {
 
     const locales = this.installedLocales();
     await this.recordLifecycleAudit({
-      actorWid: input.actorWid,
+      actorIdentityId: input.actorIdentityId,
       action: 'language.reloaded',
       targetJson: {
         requestedLocale,
@@ -455,6 +458,7 @@ export class I18nService {
     subjectId: string,
     locale: string
   ): Promise<void> {
+    await this.assertIdentitySubject(subjectKind, subjectId);
     const normalizedLocale = normalizeLocale(locale);
     if (!this.hasLocaleForSubject(subjectKind, subjectId, normalizedLocale)) {
       throw new Error(`Locale ${normalizedLocale} is not available for ${subjectKind}:${subjectId}.`);
@@ -503,9 +507,13 @@ export class I18nService {
     return this.readyResolvedLocale({ locale: this.defaultLocale, source: 'DEFAULT', languagePackScopes });
   }
 
-  async resolveIdentityLocale(wid: string, scopeId?: string | undefined): Promise<ResolvedLocale> {
+  async resolveIdentityLocale(identityId: string, scopeId?: string | undefined): Promise<ResolvedLocale> {
+    const stableIdentityId = identityId.trim();
+    if (!stableIdentityId) {
+      throw new Error('Identity locale resolution requires an authoritative identity id.');
+    }
     const languagePackScopes = uniqueScopes([
-      ...this.scopeCandidatesForSubject('IDENTITY', wid),
+      ...this.scopeCandidatesForSubject('IDENTITY', stableIdentityId),
       ...(scopeId ? [{ kind: 'SCOPE' as const, subjectId: scopeId }] : [])
     ]);
     if (!this.options.db) {
@@ -517,7 +525,7 @@ export class I18nService {
         whatsAppAccountId_subjectKind_subjectId: {
           whatsAppAccountId: this.whatsAppAccountId,
           subjectKind: 'IDENTITY',
-          subjectId: wid
+          subjectId: stableIdentityId
         }
       }
     });
@@ -525,7 +533,7 @@ export class I18nService {
       return this.readyResolvedLocale({
         locale: normalizeLocale(identityPreference.locale),
         source: 'IDENTITY',
-        subjectId: wid,
+        subjectId: stableIdentityId,
         languagePackScopes
       });
     }
@@ -571,8 +579,8 @@ export class I18nService {
     return this.readyResolvedLocale({ locale: this.defaultLocale, source: 'DEFAULT', languagePackScopes });
   }
 
-  async translatorForIdentity(wid: string, scopeId?: string | undefined): Promise<TranslateFn> {
-    const locale = await this.resolveIdentityLocale(wid, scopeId);
+  async translatorForIdentity(identityId: string, scopeId?: string | undefined): Promise<TranslateFn> {
+    const locale = await this.resolveIdentityLocale(identityId, scopeId);
     return this.translator(locale.locale, locale.languagePackScopes);
   }
 
@@ -646,9 +654,9 @@ export class I18nService {
       return uniqueScopes([...scopes, GLOBAL_LANGUAGE_PACK_SCOPE]);
     }
 
-    const identitySubjectIds = [...new Set([...(input.actor?.aliases ?? []), input.message.senderWid])];
-    for (const subjectId of identitySubjectIds) {
-      scopes.push({ kind: 'IDENTITY', subjectId });
+    const actorIdentityId = input.actor?.identityAddress?.identityId?.trim();
+    if (actorIdentityId) {
+      scopes.push({ kind: 'IDENTITY', subjectId: actorIdentityId });
     }
     if (input.scopeId) {
       scopes.push({ kind: 'SCOPE', subjectId: input.scopeId });
@@ -674,22 +682,19 @@ export class I18nService {
         candidates.push(groupPreference as LocalePreferenceRecord);
       }
     } else {
-      const identitySubjectIds = [...new Set([...(input.actor?.aliases ?? []), input.message.senderWid])];
-      if (identitySubjectIds.length > 0) {
-        const rows = await db.localePreference.findMany({
+      const actorIdentityId = input.actor?.identityAddress?.identityId?.trim();
+      if (actorIdentityId) {
+        const row = await db.localePreference.findUnique({
           where: {
-            whatsAppAccountId: this.whatsAppAccountId,
-            subjectKind: 'IDENTITY',
-            subjectId: { in: identitySubjectIds }
+            whatsAppAccountId_subjectKind_subjectId: {
+              whatsAppAccountId: this.whatsAppAccountId,
+              subjectKind: 'IDENTITY',
+              subjectId: actorIdentityId
+            }
           }
         });
-        const bySubject = new Map(rows.map((row) => [row.subjectId, row]));
-        for (const subjectId of identitySubjectIds) {
-          const row = bySubject.get(subjectId);
-          if (row) {
-            candidates.push(row as LocalePreferenceRecord);
-            break;
-          }
+        if (row) {
+          candidates.push(row as LocalePreferenceRecord);
         }
       }
     }
@@ -795,7 +800,7 @@ export class I18nService {
   }
 
   private async recordLifecycleAudit(input: {
-    actorWid?: string | undefined;
+    actorIdentityId?: string | undefined;
     action: string;
     targetJson: unknown;
     scopeId?: string | undefined;
@@ -804,13 +809,8 @@ export class I18nService {
       return;
     }
 
-    let actorIdentityId: string | undefined;
-    if (input.actorWid && this.identities && hasIdentityTables(this.options.db)) {
-      actorIdentityId = (await this.identities.ensureIdentity(input.actorWid)).id;
-    }
-
     await this.audit.record({
-      ...(actorIdentityId ? { actorIdentityId } : {}),
+      ...(input.actorIdentityId ? { actorIdentityId: input.actorIdentityId } : {}),
       ...(input.scopeId ? { scopeId: input.scopeId } : {}),
       action: input.action,
       targetJson: input.targetJson
@@ -850,6 +850,24 @@ export class I18nService {
       return [GLOBAL_LANGUAGE_PACK_SCOPE];
     }
     return uniqueScopes([normalizedScope, GLOBAL_LANGUAGE_PACK_SCOPE]);
+  }
+
+  private async assertIdentitySubject(subjectKind: LocalePreferenceSubjectKind, subjectId: string): Promise<void> {
+    if (subjectKind !== 'IDENTITY') {
+      return;
+    }
+    const identityId = subjectId.trim();
+    if (!identityId) {
+      throw new Error('Identity locale subjects require an authoritative identity id.');
+    }
+    try {
+      if (!this.identityAddresses) {
+        throw new Error('Identity address service is unavailable.');
+      }
+      await this.identityAddresses.resolveStableIdentityById(identityId);
+    } catch {
+      throw new Error(`Authoritative identity ${identityId} is unavailable.`);
+    }
   }
 }
 
@@ -903,10 +921,6 @@ function restoreFlatStore(target: Map<string, string>, snapshot: Map<string, str
   for (const [key, value] of snapshot.entries()) {
     target.set(key, value);
   }
-}
-
-function hasIdentityTables(db: PrismaClient | undefined): db is PrismaClient {
-  return Boolean(db && 'waIdentity' in db && 'waIdentityAlias' in db);
 }
 
 function toJsonInput(value: unknown): Prisma.InputJsonValue {

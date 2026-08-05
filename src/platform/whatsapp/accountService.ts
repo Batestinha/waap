@@ -1,14 +1,12 @@
 import type { PrismaClient } from '@prisma/client';
-import {
-  identityPhoneNumber,
-  normalizedIdentityAddress
-} from '../identity/identityAddressService';
+import type { IdentityAddressService } from '../identity/identityAddressService';
 
 type WhatsAppAccountModel = PrismaClient['whatsAppAccount'];
 type WhatsAppSessionModel = PrismaClient['whatsAppSession'];
 
 export interface WhatsAppAccountRef {
   id: string;
+  identityId: string | null;
   wid: string | null;
   displayName: string | null;
   phoneNumber?: string | null | undefined;
@@ -16,6 +14,7 @@ export interface WhatsAppAccountRef {
 
 export interface WhatsAppAccountIdentity {
   id: string;
+  identityId: string | null;
   wid: string | null;
   phoneNumber: string | null;
   displayName: string | null;
@@ -23,70 +22,43 @@ export interface WhatsAppAccountIdentity {
 
 export async function ensureWhatsAppAccountForWid(
   db: PrismaClient,
+  identityAddresses: Pick<IdentityAddressService, 'resolveStableIdentity'>,
   wid: string,
   displayName?: string | null | undefined
 ): Promise<WhatsAppAccountRef | null> {
-  const cleanWid = wid.trim();
-  if (!cleanWid) {
+  if (!wid.trim()) {
     return null;
   }
+  const identity = await identityAddresses.resolveStableIdentity(wid, 'web');
+  const cleanWid = identity.addressBookWid;
   const accounts = (db as PrismaClient & { whatsAppAccount?: WhatsAppAccountModel }).whatsAppAccount;
   if (!accounts?.upsert) {
     return null;
   }
-  const phoneNumber = identityPhoneNumber(cleanWid);
+  const phoneNumber = identity.phoneNumber ?? null;
   const cleanDisplayName = cleanWhatsAppAccountDisplayName(displayName, phoneNumber, cleanWid);
-  if (!accounts.findFirst || !accounts.update || !accounts.create) {
-    return accounts.upsert({
-      where: { wid: cleanWid },
-      create: {
-        wid: cleanWid,
-        ...(phoneNumber ? { phoneNumber } : {}),
-        ...(cleanDisplayName ? { displayName: cleanDisplayName } : {})
-      },
-      update: {
-        ...(cleanDisplayName ? { displayName: cleanDisplayName } : {}),
-        ...(phoneNumber ? { phoneNumber, phoneNumberVerifiedAt: new Date() } : {}),
-        lastReadyAt: new Date()
-      },
-      select: { id: true, wid: true, displayName: true, phoneNumber: true }
-    });
-  }
-  const existing = await accounts.findFirst({
-    where: {
-      OR: [
-        { wid: cleanWid },
-        ...(phoneNumber ? [{ phoneNumber }] : [])
-      ]
-    },
-    select: { id: true }
-  });
-  const update = {
-    wid: cleanWid,
-    ...(cleanDisplayName ? { displayName: cleanDisplayName } : {}),
-    ...(phoneNumber ? { phoneNumber, phoneNumberVerifiedAt: new Date() } : {}),
-    lastReadyAt: new Date()
-  };
-  if (existing) {
-    return accounts.update({
-      where: { id: existing.id },
-      data: update,
-      select: { id: true, wid: true, displayName: true, phoneNumber: true }
-    });
-  }
-  return accounts.create({
-    data: {
+  return accounts.upsert({
+    where: { identityId: identity.identityId },
+    create: {
+      identityId: identity.identityId,
       wid: cleanWid,
       ...(phoneNumber ? { phoneNumber, phoneNumberVerifiedAt: new Date() } : {}),
       ...(cleanDisplayName ? { displayName: cleanDisplayName } : {}),
       lastReadyAt: new Date()
     },
-    select: { id: true, wid: true, displayName: true, phoneNumber: true }
+    update: {
+      wid: cleanWid,
+      ...(cleanDisplayName ? { displayName: cleanDisplayName } : {}),
+      ...(phoneNumber ? { phoneNumber, phoneNumberVerifiedAt: new Date() } : {}),
+      lastReadyAt: new Date()
+    },
+    select: { id: true, identityId: true, wid: true, displayName: true, phoneNumber: true }
   });
 }
 
 export async function ensureWhatsAppAccountForPhone(
   db: PrismaClient,
+  identityAddresses: Pick<IdentityAddressService, 'resolveStableIdentityReference'>,
   rawPhoneNumber: string,
   displayName?: string | null | undefined
 ): Promise<WhatsAppAccountIdentity> {
@@ -95,18 +67,21 @@ export async function ensureWhatsAppAccountForPhone(
     throw new Error('WhatsApp account phone number is required.');
   }
   const cleanDisplayName = cleanWhatsAppAccountDisplayName(displayName, phoneNumber);
+  const identity = await identityAddresses.resolveStableIdentityReference(phoneNumber, 'web');
   const accounts = (db as PrismaClient & { whatsAppAccount?: WhatsAppAccountModel }).whatsAppAccount;
   if (!accounts?.upsert) {
     throw new Error('WhatsApp account storage is unavailable.');
   }
   return accounts.upsert({
-    where: { phoneNumber },
+    where: { identityId: identity.identityId },
     create: {
+      identityId: identity.identityId,
+      wid: identity.addressBookWid,
       phoneNumber,
       ...(cleanDisplayName ? { displayName: cleanDisplayName } : {})
     },
     update: cleanDisplayName ? { displayName: cleanDisplayName } : {},
-    select: { id: true, wid: true, phoneNumber: true, displayName: true }
+    select: { id: true, identityId: true, wid: true, phoneNumber: true, displayName: true }
   });
 }
 
@@ -149,13 +124,14 @@ export function formattedPhoneNumber(phoneNumber: string | null | undefined): st
 
 export async function attachWhatsAppSessionToAccount(
   db: PrismaClient,
+  identityAddresses: Pick<IdentityAddressService, 'resolveStableIdentity'>,
   input: {
     sessionId: string;
     wid: string;
     displayName?: string | null | undefined;
   }
 ): Promise<WhatsAppAccountRef | null> {
-  const account = await ensureWhatsAppAccountForWid(db, input.wid, input.displayName);
+  const account = await ensureWhatsAppAccountForWid(db, identityAddresses, input.wid, input.displayName);
   const sessions = (db as PrismaClient & { whatsAppSession?: WhatsAppSessionModel }).whatsAppSession;
   if (!sessions?.update || !account) {
     return account;

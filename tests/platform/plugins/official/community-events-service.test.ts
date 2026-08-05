@@ -16,12 +16,15 @@ import {
   EVENT_ALBUM_SOURCE_LIST_METHOD,
   EVENT_ALBUM_SOURCE_RESOLVE_METHOD,
   EVENT_ALBUM_SOURCE_SERVICE_ID,
+  EVENT_SUBGROUP_OWNERSHIP_RESOLVE_METHOD,
+  EVENT_SUBGROUP_OWNERSHIP_SERVICE_ID,
   type EventAlbumSourceListOutput,
   type EventAlbumSourceResolveOutput
 } from '../../../../src/plugins/official/community-events/serviceApi';
 import {
   eventsDatabase,
   insertEvent,
+  type NewStoredEventRecord,
   type StoredEventRecord
 } from '../../../../src/plugins/official/community-events/store';
 
@@ -129,6 +132,30 @@ describe('official.community-events album-source service', () => {
     )).rejects.toThrow('official.community-events is disabled for this scope');
   });
 
+  it('resolves stored subgroup ownership while events are disabled', async () => {
+    const registry = await database();
+    insertEvent(eventsDatabase(registry), event({
+      id: 'owned-disabled',
+      subgroupChatId: 'owned-child@g.us',
+      groupLifecycleStatus: 'poll_closed'
+    }));
+    const method = serviceMethod(
+      registry,
+      EVENT_SUBGROUP_OWNERSHIP_RESOLVE_METHOD,
+      false,
+      EVENT_SUBGROUP_OWNERSHIP_SERVICE_ID
+    );
+
+    await expect(method.handler(
+      method.inputSchema.parse({ subgroupChatId: 'owned-child@g.us' }),
+      callContext(EVENT_SUBGROUP_OWNERSHIP_RESOLVE_METHOD, EVENT_SUBGROUP_OWNERSHIP_SERVICE_ID)
+    )).resolves.toEqual({ kind: 'owned', eventId: 'owned-disabled' });
+    await expect(method.handler(
+      method.inputSchema.parse({ subgroupChatId: 'ordinary-child@g.us' }),
+      callContext(EVENT_SUBGROUP_OWNERSHIP_RESOLVE_METHOD, EVENT_SUBGROUP_OWNERSHIP_SERVICE_ID)
+    )).resolves.toEqual({ kind: 'unowned' });
+  });
+
   async function database(): Promise<PluginDatabaseRegistry> {
     const rootDir = await mkdtemp(path.join(os.tmpdir(), 'community-events-album-source-'));
     roots.push(rootDir);
@@ -146,7 +173,12 @@ describe('official.community-events album-source service', () => {
   }
 });
 
-function serviceMethod(registry: PluginDatabaseRegistry, name: string, enabled = true) {
+function serviceMethod(
+  registry: PluginDatabaseRegistry,
+  name: string,
+  enabled = true,
+  serviceId = EVENT_ALBUM_SOURCE_SERVICE_ID
+) {
   const registrations = eventsPlugin.registerServices?.({
     pluginId: eventsPlugin.manifest.pluginId,
     manifest: eventsPlugin.manifest,
@@ -162,30 +194,32 @@ function serviceMethod(registry: PluginDatabaseRegistry, name: string, enabled =
     enabledFor: vi.fn(async () => enabled),
     platform: { transport: {} as never }
   });
-  const method = registrations?.[0]?.methods.find((candidate) => candidate.name === name);
+  const method = registrations?.find((registration) => registration.serviceId === serviceId)
+    ?.methods.find((candidate) => candidate.name === name);
   if (!method) {
     throw new Error(`Expected event album-source service method ${name}.`);
   }
   return method;
 }
 
-function callContext(method: string) {
+function callContext(method: string, serviceId = EVENT_ALBUM_SOURCE_SERVICE_ID) {
   return {
     callerPluginId: 'official.piwigo-gallery',
     providerPluginId: EVENTS_PLUGIN_ID,
-    serviceId: EVENT_ALBUM_SOURCE_SERVICE_ID,
+    serviceId,
     method,
     scopeId: 'scope-1',
     actorWid: 'user@c.us'
   };
 }
 
-function event(overrides: Partial<StoredEventRecord> = {}): StoredEventRecord {
+function event(overrides: Partial<StoredEventRecord> = {}): NewStoredEventRecord {
   const id = overrides.id ?? 'event-1';
   return {
     id,
     scopeId: 'scope-1',
     profileId: 'climbing',
+    profileRevision: 'profile-revision-test',
     profileLabel: 'Climbing',
     origin: 'created',
     eventStatus: 'active',
@@ -209,6 +243,7 @@ function event(overrides: Partial<StoredEventRecord> = {}): StoredEventRecord {
     calendarDurationMinutes: 180,
     createdAt: '2026-08-01T09:00:00.000Z',
     updatedAt: '2026-08-01T09:00:00.000Z',
-    ...overrides
+    ...overrides,
+    actorIdentityId: overrides.actorIdentityId ?? 'identity-creator'
   };
 }

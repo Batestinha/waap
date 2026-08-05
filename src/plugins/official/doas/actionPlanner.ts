@@ -64,7 +64,8 @@ export interface DoasPlanInput {
   title?: string | undefined;
   description?: string | undefined;
   participantWids?: string[] | undefined;
-  botWid?: string | undefined;
+  userIdentityId?: string | undefined;
+  botIdentityId?: string | undefined;
   parentCommunityWid?: string | undefined;
 }
 
@@ -338,11 +339,13 @@ function targetlessAction(actionName: DoasActionName): boolean {
 }
 
 function isProtectedBotTarget(input: DoasPlanInput): boolean {
-  return Boolean(
-    input.botWid &&
-    input.userWid === input.botWid &&
-    isDestructiveBotTargetAction(input.actionName)
-  );
+  if (!isDestructiveBotTargetAction(input.actionName)) {
+    return false;
+  }
+  if (!input.userIdentityId || !input.botIdentityId) {
+    throw new Error('Authoritative target and bot identities are required for destructive Do As actions.');
+  }
+  return input.userIdentityId === input.botIdentityId;
 }
 
 function requiresConfirmation(input: DoasPlanInput): boolean {

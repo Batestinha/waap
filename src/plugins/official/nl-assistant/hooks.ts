@@ -9,7 +9,6 @@ import {
   type AssistantQuotaStore
 } from '../../../platform/nlAssistant';
 import { askAssistant } from './service';
-import { mentionWids } from '../../../platform/transport/transportTypes';
 import { explainManagedAssistantAccess } from './accessPolicy';
 
 const pluginId = 'official.nl-assistant';
@@ -26,14 +25,14 @@ export function createAssistantHooks(
 ): PluginRuntimeHooks {
   return {
     async onMessage(event) {
-      const config = parseAssistantConfig(await context.configFor(event.scopeId, event.actorWid));
+      const config = parseAssistantConfig(await context.configFor(event.scopeId, event.actorIdentityId));
       const invocation = groupAssistantInvocation(event);
       if (!config.enabled || !config.respondToMentions || event.isCommandLike || !invocation) {
         return;
       }
 
       const permission = await explainManagedAssistantAccess({
-        actorWids: [event.actorWid, ...(event.actorAliases ?? [])],
+        actorIdentityId: event.actorIdentityId,
         scopeId: event.scopeId,
         ...(event.groupId ? { groupId: event.groupId } : {}),
         ...(event.groupWid ? { groupWid: event.groupWid } : {}),
@@ -120,8 +119,8 @@ export function createAssistantHooks(
         model: options.model,
         quotaStore: options.quotaStore,
         now: options.now?.() ?? event.receivedAt,
-        ...(event.botWid ? { botWid: event.botWid } : {}),
-        ...(event.botWids ? { botWids: event.botWids } : {}),
+        ...(event.botIdentityId ? { botIdentityId: event.botIdentityId } : {}),
+        mentionsBot: event.mentionsBot,
         ...(event.isQuoteReplyToBot !== undefined ? { isQuoteReplyToBot: event.isQuoteReplyToBot } : {})
       });
 
@@ -139,13 +138,8 @@ export function createAssistantHooks(
   };
 }
 
-function isBotMention(event: PluginMessageEvent): boolean {
-  const botWids = uniqueWids([event.botWid, ...(event.botWids ?? [])]);
-  return botWids.length > 0 && mentionWids(event.message).some((wid) => botWids.includes(wid));
-}
-
 function groupAssistantInvocation(event: PluginMessageEvent): AssistantInvocationKind | undefined {
-  if (!isBotMention(event)) {
+  if (!event.mentionsBot) {
     return undefined;
   }
   return event.isQuoteReplyToBot ? 'quote' : 'mention';
@@ -160,8 +154,4 @@ function questionFromMention(event: PluginMessageEvent): string {
     .replace(/@\S+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
-}
-
-function uniqueWids(wids: Array<string | undefined>): string[] {
-  return [...new Set(wids.filter((wid): wid is string => Boolean(wid)))];
 }

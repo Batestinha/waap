@@ -5,6 +5,7 @@ import {
   type ResolveScopedAssistantHelp
 } from '../src/adminBot/router/help';
 import { MockTransportAdapter, type NormalizedMessage } from './support/transportTypes';
+import { testMessageActor } from './identityAddressTestDouble';
 
 describe('HelpCommand assistant selection boundary', () => {
   it('keeps exact deterministic paths authoritative and does not call AI', async () => {
@@ -147,13 +148,13 @@ function fixture(resolveNaturalLanguageHelp: ResolveScopedAssistantHelp): HelpCo
 
   const db = {
     whatsAppSession: { findFirst: vi.fn(async () => null) },
-    waIdentity: { findFirst: vi.fn(async () => null) }
+    waIdentity: { findUnique: vi.fn(async () => null) }
   };
   return new HelpCommand(router, {
     db: db as never,
     access: {} as never,
     knownAccounts: {
-      classify: vi.fn(async () => ({
+      classifyIdentity: vi.fn(async () => ({
         known: true,
         type: 'bot_admin',
         accessPlanes: ['bot_admin']
@@ -173,7 +174,7 @@ function fixture(resolveNaturalLanguageHelp: ResolveScopedAssistantHelp): HelpCo
 function context(args: string[], t = translate) {
   return {
     message: message(),
-    actor: { wid: 'owner@c.us', aliases: ['owner@c.us'], fromMe: false },
+    actor: testMessageActor('owner@c.us'),
     command: {
       namespace: 'help',
       args,

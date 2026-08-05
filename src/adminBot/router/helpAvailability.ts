@@ -1,4 +1,4 @@
-import type { AccessPlane } from '../../platform/governance/authz/accessPlanes';
+import type { AccessPlane, CurrentManagedGroupMembershipMode } from '../../platform/governance/authz/accessPlanes';
 import type { KnownAccountType } from '../../platform/governance/authz/knownAccounts';
 import type { HelpAvailabilityMetadata } from '../../platform/pluginRuntime/manifest';
 import type {
@@ -10,13 +10,14 @@ import type { CommandPrincipal, InvocationMode } from './commandMetadata';
 import type { RegisteredCommand } from './commandRouter';
 
 export interface HelpPermissionInput {
-  actorWid: string;
+  actorIdentityId: string;
   action: string;
   scopeId: string;
   pluginId?: string | undefined;
   groupId?: string | undefined;
   groupWid?: string | undefined;
   requiresCurrentManagedGroupMembership?: boolean | undefined;
+  currentManagedGroupMembershipMode?: CurrentManagedGroupMembershipMode | undefined;
   allowCurrentManagedGroupMember?: boolean | undefined;
 }
 
@@ -25,7 +26,7 @@ export interface HelpAvailabilityContext {
   knownType?: KnownAccountType | undefined;
   accessPlanes: AccessPlane[];
   principals?: CommandPrincipal[] | undefined;
-  actorWids: string[];
+  actorIdentityId: string;
   scopeId?: string | undefined;
   groupId?: string | undefined;
   groupWid?: string | undefined;
@@ -33,10 +34,11 @@ export interface HelpAvailabilityContext {
   botCapabilities?: GroupCapabilities | undefined;
   explainPermission?: ((input: HelpPermissionInput) => Promise<PluginPermissionExplanation>) | undefined;
   hasCurrentManagedGroupMembership?: ((input: {
-    wid: string;
+    actorIdentityId: string;
     scopeId?: string | undefined;
     groupId?: string | undefined;
     groupWid?: string | undefined;
+    mode?: CurrentManagedGroupMembershipMode | undefined;
   }) => Promise<boolean>) | undefined;
 }
 
@@ -172,13 +174,14 @@ class HelpAvailabilityEvaluator {
 
     const requiresMembership = metadata.requiresCurrentManagedGroupMembership ??
       Boolean(metadata.pluginId && requiresManagedGroup);
-    if (requiresMembership && !(await this.hasCurrentMembership())) {
+    if (requiresMembership && !(await this.hasCurrentMembership(metadata.currentManagedGroupMembershipMode))) {
       return false;
     }
     if (metadata.permission && !(await this.permissionAvailable({
       permission: metadata.permission,
       pluginId: metadata.pluginId,
       requiresMembership,
+      membershipMode: metadata.currentManagedGroupMembershipMode,
       allowMember: metadata.allowCurrentManagedGroupMember,
       allowMemberConfigPath: metadata.allowCurrentManagedGroupMemberConfigPath
     }))) {
@@ -210,13 +213,17 @@ class HelpAvailabilityEvaluator {
     if (!accessPlaneAvailable(availability.requiredAccessPlane, undefined, this.context.accessPlanes)) {
       return false;
     }
-    if (availability.requiresCurrentManagedGroupMembership && !(await this.hasCurrentMembership())) {
+    if (
+      availability.requiresCurrentManagedGroupMembership &&
+      !(await this.hasCurrentMembership(availability.currentManagedGroupMembershipMode))
+    ) {
       return false;
     }
     if (availability.permission && !(await this.permissionAvailable({
       permission: availability.permission,
       pluginId,
       requiresMembership: Boolean(availability.requiresCurrentManagedGroupMembership),
+      membershipMode: availability.currentManagedGroupMembershipMode,
       allowMember: availability.allowCurrentManagedGroupMember,
       allowMemberConfigPath: availability.allowCurrentManagedGroupMemberConfigPath
     }))) {
@@ -232,12 +239,7 @@ class HelpAvailabilityEvaluator {
   }
 
   private async configBooleanAvailable(pluginId: string, path: string): Promise<boolean> {
-    for (const actorWid of this.context.actorWids) {
-      if (nestedConfigBoolean(await this.pluginConfig(pluginId, actorWid), path) === true) {
-        return true;
-      }
-    }
-    return false;
+    return nestedConfigBoolean(await this.pluginConfig(pluginId), path) === true;
   }
 
   private async isPluginEnabled(pluginId: string): Promise<boolean> {
@@ -254,76 +256,77 @@ class HelpAvailabilityEvaluator {
     return read;
   }
 
-  private async hasCurrentMembership(): Promise<boolean> {
-    if (!this.context.hasCurrentManagedGroupMembership || this.context.actorWids.length === 0) {
+  private async hasCurrentMembership(mode?: CurrentManagedGroupMembershipMode | undefined): Promise<boolean> {
+    if (!this.context.hasCurrentManagedGroupMembership || !this.context.actorIdentityId.trim()) {
       return false;
     }
-    for (const wid of this.context.actorWids) {
-      try {
-        if (await this.context.hasCurrentManagedGroupMembership({
-          wid,
-          ...(this.context.scopeId ? { scopeId: this.context.scopeId } : {}),
-          ...(this.context.groupId ? { groupId: this.context.groupId } : {}),
-          ...(this.context.groupWid ? { groupWid: this.context.groupWid } : {})
-        })) {
-          return true;
-        }
-      } catch {
-        // Availability checks fail closed.
-      }
+    try {
+      return await this.context.hasCurrentManagedGroupMembership({
+        actorIdentityId: this.context.actorIdentityId,
+        ...(this.context.scopeId ? { scopeId: this.context.scopeId } : {}),
+        ...(this.context.groupId ? { groupId: this.context.groupId } : {}),
+        ...(this.context.groupWid ? { groupWid: this.context.groupWid } : {}),
+        ...(mode ? { mode } : {})
+      });
+    } catch {
+      // Availability checks fail closed.
+      return false;
     }
-    return false;
   }
 
   private async permissionAvailable(input: {
     permission: string;
     pluginId?: string | undefined;
     requiresMembership: boolean;
+    membershipMode?: CurrentManagedGroupMembershipMode | undefined;
     allowMember?: boolean | undefined;
     allowMemberConfigPath?: string | undefined;
   }): Promise<boolean> {
     if (!this.context.explainPermission || !this.context.scopeId) {
       return false;
     }
-    for (const actorWid of this.context.actorWids) {
-      const allowCurrentManagedGroupMember = input.allowMember === true ||
-        (input.pluginId && input.allowMemberConfigPath
-          ? nestedConfigBoolean(
-              await this.pluginConfig(input.pluginId, actorWid),
-              input.allowMemberConfigPath
-            ) === true
-          : false);
-      try {
-        const decision = await this.context.explainPermission({
-          actorWid,
-          action: input.permission,
-          scopeId: this.context.scopeId,
-          ...(input.pluginId ? { pluginId: input.pluginId } : {}),
-          ...(this.context.groupId ? { groupId: this.context.groupId } : {}),
-          ...(this.context.groupWid ? { groupWid: this.context.groupWid } : {}),
-          requiresCurrentManagedGroupMembership: input.requiresMembership,
-          ...(allowCurrentManagedGroupMember ? { allowCurrentManagedGroupMember: true } : {})
-        });
-        if (decision.allowed) {
-          return true;
-        }
-      } catch {
-        // Availability checks fail closed.
-      }
+    const allowCurrentManagedGroupMember = input.allowMember === true ||
+      (input.pluginId && input.allowMemberConfigPath
+        ? nestedConfigBoolean(
+            await this.pluginConfig(input.pluginId),
+            input.allowMemberConfigPath
+          ) === true
+        : false);
+    try {
+      const decision = await this.context.explainPermission({
+        actorIdentityId: this.context.actorIdentityId,
+        action: input.permission,
+        scopeId: this.context.scopeId,
+        ...(input.pluginId ? { pluginId: input.pluginId } : {}),
+        ...(this.context.groupId ? { groupId: this.context.groupId } : {}),
+        ...(this.context.groupWid ? { groupWid: this.context.groupWid } : {}),
+        requiresCurrentManagedGroupMembership: input.requiresMembership,
+        ...(input.membershipMode
+          ? { currentManagedGroupMembershipMode: input.membershipMode }
+          : {}),
+        ...(allowCurrentManagedGroupMember ? { allowCurrentManagedGroupMember: true } : {})
+      });
+      return decision.allowed;
+    } catch {
+      // Availability checks fail closed.
+      return false;
     }
-    return false;
   }
 
-  private async pluginConfig(pluginId: string, actorWid: string): Promise<Record<string, unknown>> {
+  private async pluginConfig(pluginId: string): Promise<Record<string, unknown>> {
     if (!this.context.catalog || !this.context.scopeId) {
       return {};
     }
-    const key = `${pluginId}:${this.context.scopeId}:${actorWid}`;
+    const key = `${pluginId}:${this.context.scopeId}:${this.context.actorIdentityId}`;
     const existing = this.configs.get(key);
     if (existing) {
       return existing;
     }
-    const read = this.context.catalog.configFor(pluginId, this.context.scopeId, actorWid).catch(() => ({}));
+    const read = this.context.catalog.configFor(
+      pluginId,
+      this.context.scopeId,
+      this.context.actorIdentityId
+    ).catch(() => ({}));
     this.configs.set(key, read);
     return read;
   }

@@ -12,7 +12,7 @@ import {
 } from '../src/adminBot/flows/flowEngine';
 import type { FlowDefinition } from '../src/adminBot/flows/flowTypes';
 import { MockTransportAdapter, type NormalizedMessage } from './support/transportTypes';
-import { IdentityAddressTestDouble, identityAddressResolution } from './identityAddressTestDouble';
+import { IdentityAddressTestDouble, identityAddressResolution, testMessageActor } from './identityAddressTestDouble';
 
 describe('PrivateManagedTargetFlow', () => {
   it('presents a deferred private help target selection as a single-answer WhatsApp poll', async () => {
@@ -36,12 +36,7 @@ describe('PrivateManagedTargetFlow', () => {
 
     await flow.start({
       message: message('/help status'),
-      actor: {
-        wid: 'owner@c.us',
-        aliases: ['owner@c.us', 'owner@lid'],
-        identityAddress: identityAddressResolution('owner@c.us', ['owner@c.us', 'owner@lid']),
-        fromMe: false
-      },
+      actor: testMessageActor('owner@c.us', ['owner@c.us', 'owner@lid']),
       command,
       selection: {
         choices: [
@@ -76,7 +71,6 @@ describe('PrivateManagedTargetFlow', () => {
       message: message(),
       actor: {
         wid: 'owner@c.us',
-        aliases: ['owner@c.us', 'owner@lid'],
         identityAddress: identityAddressResolution('owner@c.us', ['owner@c.us', 'owner@lid']),
         fromMe: false
       },
@@ -158,7 +152,6 @@ describe('PrivateManagedTargetFlow', () => {
       }),
       actor: {
         wid: 'owner@c.us',
-        aliases: ['owner@c.us', 'owner@lid'],
         identityAddress: identityAddressResolution('owner@c.us', ['owner@c.us', 'owner@lid']),
         fromMe: false
       },
@@ -336,7 +329,6 @@ function completedSnapshot(): NonNullable<Awaited<ReturnType<FlowEngine['getSess
           ],
           actor: {
             wid: 'owner@c.us',
-            aliases: ['owner@c.us', 'owner@lid'],
             identityAddress: identityAddressResolution('owner@c.us', ['owner@c.us', 'owner@lid']),
             fromMe: false
           },
@@ -371,6 +363,7 @@ function promptLock(): FlowPromptLock {
     stepId: 'target',
     subjectType: 'FlowSession',
     subjectId: 'flow-session-1',
+    voterIdentityId: 'identity:owner@c.us',
     voterWid: 'owner@c.us',
     selectedOptions: [{
       id: 'option-2',

@@ -18,9 +18,19 @@ export interface MemberOptionRule {
 
 export interface MemberOptionLiveDetail {
   status?: { chatId?: string; displayName?: string } | null | undefined;
-  participants?: Array<{ wid: string; displayName?: string | undefined; isAdmin: boolean; isSuperAdmin: boolean }> | undefined;
-  contacts?: Array<{ wid: string; displayName?: string | undefined }> | undefined;
-  botWid?: string | undefined;
+  participants?: Array<{
+    wid: string;
+    identityId: string;
+    isBot: boolean;
+    displayName?: string | undefined;
+    isAdmin: boolean;
+    isSuperAdmin: boolean;
+  }> | undefined;
+  contacts?: Array<{
+    wid: string;
+    identityId: string;
+    displayName?: string | undefined;
+  }> | undefined;
 }
 
 export interface WidSelectOption {
@@ -29,6 +39,7 @@ export interface WidSelectOption {
 }
 
 interface WidOptionEntry {
+  identityId: string;
   wid: string;
   displayName?: string | undefined;
   details: Set<string>;
@@ -49,20 +60,29 @@ export function memberOptionsForNativeControl(
     return [];
   }
   const multiTarget = liveDetails.length > 1;
-  const contactNames = contactNamesByWid(liveDetails);
+  const contactNames = contactNamesByIdentityId(liveDetails);
   const rows = new Map<string, WidOptionEntry>();
-  const eligibleParticipantWids = eligibleParticipantWidsForLiveDetails(liveDetails, rule.eligibility);
-  const participantWids = participantWidsForLiveDetails(liveDetails);
+  const eligibleParticipantIdentityIds = eligibleParticipantIdentityIdsForLiveDetails(liveDetails, rule.eligibility);
+  const participantIdentityIds = participantIdentityIdsForLiveDetails(liveDetails);
 
   for (const detail of liveDetails) {
     const targetName = detail.status?.displayName || detail.status?.chatId;
     for (const participant of detail.participants ?? []) {
-      if (!eligibleParticipantWids.has(participant.wid)) {
+      if (!participant.identityId) {
         continue;
       }
-      const row = rows.get(participant.wid) ?? { wid: participant.wid, details: new Set<string>() };
-      row.displayName = readableName(row.displayName, participant.wid) ?? readableName(participant.displayName, participant.wid) ?? contactNames.get(participant.wid);
-      const role = participant.wid === detail.botWid
+      if (!eligibleParticipantIdentityIds.has(participant.identityId)) {
+        continue;
+      }
+      const row = rows.get(participant.identityId) ?? {
+        identityId: participant.identityId,
+        wid: participant.wid,
+        details: new Set<string>()
+      };
+      row.displayName = readableName(row.displayName, row.wid) ??
+        readableName(participant.displayName, participant.wid) ??
+        contactNames.get(participant.identityId);
+      const role = participant.isBot
         ? 'bot'
         : participant.isSuperAdmin
           ? 'super admin'
@@ -70,26 +90,27 @@ export function memberOptionsForNativeControl(
             ? 'admin'
             : 'member';
       row.details.add(multiTarget && targetName ? `${targetName}: ${role}` : role);
-      rows.set(participant.wid, row);
+      rows.set(participant.identityId, row);
     }
   }
 
   for (const detail of liveDetails) {
     for (const contact of detail.contacts ?? []) {
-      if (!contact.wid) {
+      if (!contact.wid || !contact.identityId) {
         continue;
       }
-      const row = rows.get(contact.wid);
+      const row = rows.get(contact.identityId);
       if (row) {
         row.displayName = readableName(row.displayName, row.wid) ?? readableName(contact.displayName, row.wid);
-        rows.set(contact.wid, row);
+        rows.set(contact.identityId, row);
         continue;
       }
-      if (rule.eligibility !== 'known-non-participants' || participantWids.has(contact.wid)) {
+      if (rule.eligibility !== 'known-non-participants' || participantIdentityIds.has(contact.identityId)) {
         continue;
       }
       const displayName = readableName(contact.displayName, contact.wid);
-      rows.set(contact.wid, {
+      rows.set(contact.identityId, {
+        identityId: contact.identityId,
         wid: contact.wid,
         ...(displayName ? { displayName } : {}),
         details: new Set(['known contact'])
@@ -110,10 +131,12 @@ export function memberOptionPathsForNativeControl(control: MemberOptionControl):
 }
 
 export function memberDisplayName(
-  participant: { wid: string; displayName?: string | undefined },
-  contacts: Array<{ wid: string; displayName?: string | undefined }> | undefined
+  participant: { wid: string; identityId: string; displayName?: string | undefined },
+  contacts: Array<{ wid: string; identityId: string; displayName?: string | undefined }> | undefined
 ): string {
-  return readableName(participant.displayName, participant.wid) ?? contactNamesByWid([{ contacts }]).get(participant.wid) ?? participant.wid;
+  return readableName(participant.displayName, participant.wid) ??
+    contactNamesByIdentityId([{ contacts }]).get(participant.identityId) ??
+    participant.wid;
 }
 
 function memberOptionRuleForPath(rules: MemberOptionRule[] | undefined, path: string, draft: unknown): MemberOptionRule | undefined {
@@ -139,17 +162,20 @@ function valueAtPath(value: unknown, path: string): string | undefined {
   return typeof current === 'string' ? current : undefined;
 }
 
-function participantWidsForLiveDetails(liveDetails: MemberOptionLiveDetail[]): Set<string> {
-  const wids = new Set<string>();
+function participantIdentityIdsForLiveDetails(liveDetails: MemberOptionLiveDetail[]): Set<string> {
+  const identityIds = new Set<string>();
   for (const detail of liveDetails) {
     for (const participant of detail.participants ?? []) {
-      wids.add(participant.wid);
+      identityIds.add(participant.identityId);
     }
   }
-  return wids;
+  return identityIds;
 }
 
-function eligibleParticipantWidsForLiveDetails(liveDetails: MemberOptionLiveDetail[], eligibility: MemberOptionEligibility): Set<string> {
+function eligibleParticipantIdentityIdsForLiveDetails(
+  liveDetails: MemberOptionLiveDetail[],
+  eligibility: MemberOptionEligibility
+): Set<string> {
   if (eligibility === 'known-non-participants') {
     return new Set<string>();
   }
@@ -157,25 +183,24 @@ function eligibleParticipantWidsForLiveDetails(liveDetails: MemberOptionLiveDeta
   for (const detail of liveDetails) {
     const eligibleInDetail = new Set<string>();
     for (const participant of detail.participants ?? []) {
-      if (participantIsEligible(participant, detail.botWid, eligibility)) {
-        eligibleInDetail.add(participant.wid);
+      if (participantIsEligible(participant, eligibility)) {
+        eligibleInDetail.add(participant.identityId);
       }
     }
-    for (const wid of eligibleInDetail) {
-      eligibleCounts.set(wid, (eligibleCounts.get(wid) ?? 0) + 1);
+    for (const identityId of eligibleInDetail) {
+      eligibleCounts.set(identityId, (eligibleCounts.get(identityId) ?? 0) + 1);
     }
   }
   return new Set([...eligibleCounts.entries()]
     .filter(([, count]) => count === liveDetails.length)
-    .map(([wid]) => wid));
+    .map(([identityId]) => identityId));
 }
 
 function participantIsEligible(
-  participant: { wid: string; isAdmin: boolean; isSuperAdmin: boolean },
-  botWid: string | undefined,
+  participant: { isBot: boolean; isAdmin: boolean; isSuperAdmin: boolean },
   eligibility: MemberOptionEligibility
 ): boolean {
-  if (participant.wid === botWid) {
+  if (participant.isBot) {
     return false;
   }
   switch (eligibility) {
@@ -190,13 +215,13 @@ function participantIsEligible(
   }
 }
 
-function contactNamesByWid(liveDetails: MemberOptionLiveDetail[]): Map<string, string> {
+function contactNamesByIdentityId(liveDetails: MemberOptionLiveDetail[]): Map<string, string> {
   const contactNames = new Map<string, string>();
   for (const detail of liveDetails) {
     for (const contact of detail.contacts ?? []) {
       const displayName = readableName(contact.displayName, contact.wid);
-      if (contact.wid && displayName && !contactNames.has(contact.wid)) {
-        contactNames.set(contact.wid, displayName);
+      if (contact.identityId && displayName && !contactNames.has(contact.identityId)) {
+        contactNames.set(contact.identityId, displayName);
       }
     }
   }

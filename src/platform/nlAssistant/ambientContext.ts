@@ -15,8 +15,8 @@ export interface AssistantAmbientMessageRecord {
   waMsgId: string;
   authorWid: string;
   senderWid: string;
+  authorIdentityId?: string | undefined;
   authorDisplayName?: string | undefined;
-  authorAliases?: string[] | undefined;
   fromMe: boolean;
   timestamp: string;
   type: string;
@@ -37,11 +37,11 @@ export class MemoryAssistantAmbientContextStore {
 
   constructor(private readonly maxRecordsPerChat = DEFAULT_MAX_RECORDS_PER_CHAT) {}
 
-  remember(message: NormalizedMessage): AssistantAmbientMessageRecord | undefined {
+  remember(message: NormalizedMessage, authorIdentityId?: string | undefined): AssistantAmbientMessageRecord | undefined {
     if (!ambientMessageEligible(message)) {
       return undefined;
     }
-    const record = ambientRecordFromMessage(message);
+    const record = ambientRecordFromMessage(message, authorIdentityId);
     const existing = this.recordsByChatId.get(record.chatId) ?? [];
     const deduped = existing.filter((candidate) => candidate.waMsgId !== record.waMsgId);
     const retained = [...deduped, record]
@@ -110,14 +110,17 @@ function ambientMessageEligible(message: NormalizedMessage): boolean {
     messageText(message).length > 0;
 }
 
-function ambientRecordFromMessage(message: NormalizedMessage): AssistantAmbientMessageRecord {
+function ambientRecordFromMessage(
+  message: NormalizedMessage,
+  authorIdentityId?: string | undefined
+): AssistantAmbientMessageRecord {
   return {
     chatId: message.chatId,
     waMsgId: message.id,
     authorWid: message.authorWid,
     senderWid: message.senderWid,
+    ...(authorIdentityId?.trim() ? { authorIdentityId: authorIdentityId.trim() } : {}),
     ...(message.senderDisplayName ? { authorDisplayName: message.senderDisplayName } : {}),
-    authorAliases: uniqueStrings([message.authorWid, message.senderWid]),
     fromMe: message.fromMe,
     timestamp: message.timestamp.toISOString(),
     type: message.type,
@@ -135,8 +138,8 @@ function ambientConversationMessage(
     waMsgId: record.waMsgId,
     chatId: record.chatId,
     authorWid: record.authorWid,
+    ...(record.authorIdentityId ? { authorIdentityId: record.authorIdentityId } : {}),
     ...(record.authorDisplayName ? { authorDisplayName: record.authorDisplayName } : {}),
-    ...(record.authorAliases?.length ? { authorAliases: record.authorAliases } : {}),
     fromMe: record.fromMe,
     timestamp: record.timestamp,
     ageMinutes: messageAgeMinutes(record.timestamp, referenceTime),
@@ -154,14 +157,7 @@ function mergeAmbientRecords(
     ...existing,
     ...incoming,
     authorDisplayName: incoming.authorDisplayName ?? existing.authorDisplayName,
-    authorAliases: uniqueStrings([
-      ...(existing.authorAliases ?? []),
-      ...(incoming.authorAliases ?? []),
-      existing.authorWid,
-      existing.senderWid,
-      incoming.authorWid,
-      incoming.senderWid
-    ])
+    authorIdentityId: incoming.authorIdentityId ?? existing.authorIdentityId
   };
 }
 
@@ -185,10 +181,6 @@ function truncateAmbientText(text: string, maxCharacters: number): string {
 function messageAgeMinutes(timestamp: string, referenceTime: Date): number {
   const ageMs = referenceTime.getTime() - new Date(timestamp).getTime();
   return Math.max(0, Math.floor(ageMs / 60_000));
-}
-
-function uniqueStrings(values: string[]): string[] {
-  return [...new Set(values.map((value) => value.trim()).filter(Boolean))];
 }
 
 function boundedInteger(value: number, min: number, max: number): number {

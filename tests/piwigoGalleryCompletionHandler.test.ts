@@ -133,7 +133,6 @@ describe('Piwigo gallery upload-flow completion handler', () => {
       chatId: exactGroupWid,
       collectionChatId: privateChatWid,
       actorWid: '118000720031768@lid',
-      actorAliases: ['118000720031768@lid', privateChatWid],
       actorIdentityId: 'identity-diogo',
       piwigoLinkedWid: privateChatWid,
       actorLabel: 'Diogo Batista',
@@ -268,7 +267,7 @@ describe('Piwigo gallery upload-flow completion handler', () => {
         chatId: privateChatWid,
         kind: 'text',
         payload: {
-          text: 'Upload collection is active here for Topo & Maré. Send photos/videos in this chat as WhatsApp documents, not normal media. Use /upload when finished, or I will upload automatically 30 minutes after the last accepted document.',
+          text: 'Upload collection is active here for Topo & Maré. Send photos/videos in this chat as WhatsApp documents, not normal media. Use /gallery upload when finished, or I will upload automatically 30 minutes after the last accepted document.',
           options: {
             idempotencyKey: `piwigo-gallery:flow:${flowSessionId}:collecting-ready`
           }
@@ -289,6 +288,103 @@ describe('Piwigo gallery upload-flow completion handler', () => {
     expect(enqueuePluginJob).toHaveBeenCalledTimes(2);
     expect(getGroupMetadataSnapshot).not.toHaveBeenCalled();
     expect(transport.sentMessages).toHaveLength(1);
+  });
+
+  it('fails closed and acknowledges a confirmed flow whose identity-bound draft was invalidated', async () => {
+    const flowSessionId = 'flow-invalidated-by-identity-migration';
+    const scopeId = 'scope-topo-mar';
+    const privateChatWid = '351928338869@c.us';
+    const databaseRegistry = await migratedRegistry();
+    const registerPromptHandler = vi.fn();
+    const acknowledgePromptLock = vi.fn(async () => true);
+    const flowEngine = {
+      register: vi.fn(),
+      registerPromptHandler,
+      getLockedPromptLock: vi.fn(async () => ({})),
+      acknowledgePromptLock,
+      getSessionSnapshot: vi.fn(async () => ({
+        id: flowSessionId,
+        flowType: PIWIGO_GALLERY_UPLOAD_FLOW_TYPE,
+        status: 'COMPLETED',
+        chatId: privateChatWid,
+        conversationChatId: privateChatWid,
+        identityId: 'identity-diogo',
+        scopeId,
+        state: {
+          currentStepId: 'confirmar',
+          history: ['onde', 'quando', 'com', 'confirmar'],
+          data: {
+            gallery: {
+              copy: {
+                where: 'Where did you go?',
+                when: 'When was it?',
+                with: 'Who was there?',
+                confirm: 'Start collecting?',
+                yes: 'Yes',
+                no: 'No'
+              },
+              people: [{ id: 4, label: 'Diogo Batista' }],
+              eventCandidates: [],
+              targetLabel: 'Topo & Maré'
+            },
+            onde: 'Sintra',
+            quando: '03-08-2026',
+            com: [4],
+            confirmar: ['yes']
+          }
+        },
+        expiresAt: new Date('2026-08-03T10:00:00.000Z')
+      }))
+    };
+
+    piwigoGalleryPlugin.registerCommands?.({
+      router: { register: vi.fn() } as never,
+      permissions: {} as never,
+      config: {} as never,
+      flowEngine: flowEngine as never,
+      queue: { add: vi.fn().mockResolvedValue(undefined) } as never,
+      i18n: {
+        getDefaultLocale: () => 'en',
+        translator: () => translatePiwigoMessage,
+        translatorForIdentity: vi.fn(async () => translatePiwigoMessage)
+      } as never,
+      pluginId: PIWIGO_GALLERY_PLUGIN_ID,
+      manifest: piwigoGalleryPlugin.manifest,
+      dataStore: new MemoryPluginDataStore(),
+      databases: databaseRegistry,
+      ephemeralStore: new MemoryPluginEphemeralStore(PIWIGO_GALLERY_PLUGIN_ID),
+      configFor: vi.fn(async () => ({ enabled: true })),
+      enabledFor: vi.fn(async () => true),
+      setConfig: vi.fn(async () => undefined),
+      enqueuePluginJob: vi.fn(async () => undefined)
+    });
+
+    const handler = registeredCompletionHandler(registerPromptHandler);
+    const transport = new MockTransportAdapter();
+    await expect(handler({
+      flowPromptId: 'prompt-invalidated',
+      purpose: galleryConfirmPurpose(),
+      flowSessionId,
+      stepId: 'confirmar',
+      voterWid: privateChatWid,
+      selectedOptions: [{ id: 'yes', label: 'Yes', number: 1 }],
+      selectionRule: { minSelections: 1, maxSelections: 1 }
+    } as never, transport)).resolves.toBe(true);
+
+    expect(acknowledgePromptLock).toHaveBeenCalledWith('prompt-invalidated');
+    expect(transport.sentMessages).toEqual([{
+      chatId: privateChatWid,
+      kind: 'text',
+      payload: {
+        text: piwigoGalleryMessages['official.piwigo-gallery.flowInvalid'],
+        options: {
+          idempotencyKey: `piwigo-gallery:flow:${flowSessionId}:missing-identity-state`
+        }
+      }
+    }]);
+    expect(galleryDatabase(databaseRegistry).get<{ count: number }>(
+      'SELECT COUNT(*) AS count FROM gallery_upload_batches'
+    )).toEqual({ count: 0 });
   });
 
   async function migratedRegistry(): Promise<PluginDatabaseRegistry> {

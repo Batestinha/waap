@@ -4,12 +4,14 @@ import { logger } from '../../../src/platform/logging/logger';
 import { PluginServiceRegistry } from '../../../src/platform/pluginRuntime/runtime/pluginServiceRegistry';
 import type { PluginManifest } from '../../../src/platform/pluginRuntime/manifest';
 import type { PluginServiceRegistration } from '../../../src/platform/pluginRuntime/pluginServices';
+import { identityAddressResolution } from '../../identityAddressTestDouble';
 
 describe('PluginServiceRegistry', () => {
   it('calls registered services with validated input and output', async () => {
     const audit = auditMock();
     const registry = new PluginServiceRegistry({
       pluginManager: managerMock({ 'provider.plugin': true, 'caller.plugin': true }),
+      identityAddresses: identityAddressesMock(),
       audit,
       logger
     });
@@ -40,10 +42,58 @@ describe('PluginServiceRegistry', () => {
     expect(audit.record).not.toHaveBeenCalledWith(expect.objectContaining({ action: 'plugin.service.called' }));
   });
 
+  it('projects service actor addresses from the authoritative identity id and rejects caller-supplied WIDs', async () => {
+    const handler = vi.fn(async () => ({ ok: true }));
+    const identityAddresses = {
+      resolveStableIdentityById: vi.fn(async (identityId: string) => identityAddressResolution(
+        '351900000001@c.us',
+        ['351900000001@c.us', 'actor@lid'],
+        'actor@lid',
+        undefined,
+        identityId
+      ))
+    };
+    const registry = new PluginServiceRegistry({
+      pluginManager: managerMock({ 'provider.plugin': true, 'caller.plugin': true }),
+      identityAddresses,
+      audit: auditMock(),
+      logger
+    });
+    registry.register({ manifest: manifest() }, [{
+      ...registration(),
+      methods: [{
+        ...registration().methods[0]!,
+        handler
+      }]
+    }]);
+
+    await registry.forPlugin('caller.plugin').call({
+      serviceId: 'provider.plugin.v1',
+      method: 'echo',
+      scopeId: 'scope-1',
+      actorIdentityId: 'identity-actor',
+      input: {}
+    });
+
+    expect(handler).toHaveBeenCalledWith({}, expect.objectContaining({
+      actorIdentityId: 'identity-actor',
+      actorWid: '351900000001@c.us'
+    }));
+    await expect(registry.forPlugin('caller.plugin').call({
+      serviceId: 'provider.plugin.v1',
+      method: 'echo',
+      scopeId: 'scope-1',
+      actorIdentityId: 'identity-actor',
+      actorWid: 'different-person@c.us',
+      input: {}
+    } as never)).rejects.toThrow('actor addresses are platform-owned');
+  });
+
   it('audits mutation service calls and failures', async () => {
     const audit = auditMock();
     const registry = new PluginServiceRegistry({
       pluginManager: managerMock({ 'provider.plugin': true, 'caller.plugin': true }),
+      identityAddresses: identityAddressesMock(),
       audit,
       logger
     });
@@ -99,6 +149,7 @@ describe('PluginServiceRegistry', () => {
   it('rejects undeclared runtime service methods', () => {
     const registry = new PluginServiceRegistry({
       pluginManager: managerMock({ 'provider.plugin': true, 'caller.plugin': true }),
+      identityAddresses: identityAddressesMock(),
       audit: auditMock(),
       logger
     });
@@ -118,6 +169,7 @@ describe('PluginServiceRegistry', () => {
   it('enforces provider and caller scope enablement', async () => {
     const registry = new PluginServiceRegistry({
       pluginManager: managerMock({ 'provider.plugin': true, 'caller.plugin': false }),
+      identityAddresses: identityAddressesMock(),
       audit: auditMock(),
       logger
     });
@@ -129,6 +181,30 @@ describe('PluginServiceRegistry', () => {
       scopeId: 'scope-1',
       input: {}
     })).rejects.toThrow('caller caller.plugin is not enabled');
+  });
+
+  it('keeps explicitly installed-available invariant reads callable when the provider is disabled', async () => {
+    const registry = new PluginServiceRegistry({
+      pluginManager: managerMock({ 'provider.plugin': false, 'caller.plugin': true }),
+      identityAddresses: identityAddressesMock(),
+      audit: auditMock(),
+      logger
+    });
+    registry.register({
+      manifest: manifest({
+        services: [{
+          serviceId: 'provider.plugin.v1',
+          methods: [{ name: 'echo', access: 'read', availability: 'installed' }]
+        }]
+      })
+    }, [registration()]);
+
+    await expect(registry.forPlugin('caller.plugin').call({
+      serviceId: 'provider.plugin.v1',
+      method: 'echo',
+      scopeId: 'scope-1',
+      input: {}
+    })).resolves.toEqual({ ok: true });
   });
 });
 
@@ -179,5 +255,12 @@ function managerMock(enabled: Record<string, boolean>) {
 function auditMock() {
   return {
     record: vi.fn().mockResolvedValue(undefined)
+  };
+}
+
+function identityAddressesMock() {
+  return {
+    resolveStableIdentityById: vi.fn(async (identityId: string) =>
+      identityAddressResolution(`${identityId}@lid`, [`${identityId}@lid`], undefined, undefined, identityId))
   };
 }

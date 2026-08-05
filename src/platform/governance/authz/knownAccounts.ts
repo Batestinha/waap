@@ -53,10 +53,47 @@ export class KnownAccountService {
       return { known: true, type: 'bot_group', accessPlanes };
     }
 
-    if (await this.contacts.isKnownContact(input.wid, input.transport)) {
+    const address = await this.identityAddresses.resolve(input.wid);
+    if (await this.contacts.isKnownContact(address.addressBookWid, input.transport)) {
       return { known: true, type: 'bot_contact', accessPlanes: [] };
     }
 
+    return { known: false, accessPlanes: [] };
+  }
+
+  async classifyIdentity(input: {
+    identityId: string;
+    transport?: TransportAdapter | undefined;
+    scopeId?: string | undefined;
+    groupId?: string | undefined;
+  }): Promise<KnownAccountClassification> {
+    const identityId = input.identityId.trim();
+    if (!identityId) {
+      return { known: false, accessPlanes: [] };
+    }
+    let address;
+    try {
+      address = await this.identityAddresses.resolveStableIdentityById(identityId);
+    } catch {
+      return { known: false, accessPlanes: [] };
+    }
+    const accessPlanes = await this.access.getAccessPlanesForIdentity({
+      identityId,
+      ...(input.scopeId ? { scopeId: input.scopeId } : {}),
+      ...(input.groupId ? { groupId: input.groupId } : {})
+    });
+    if (accessPlanes.includes('bot_admin')) {
+      return { known: true, type: 'bot_admin', accessPlanes };
+    }
+    if (accessPlanes.includes('group_admin') || accessPlanes.includes('group_member')) {
+      return { known: true, type: 'bot_group', accessPlanes };
+    }
+    if (await this.hasManagedGroupRecordForIdentity(identityId, input.groupId)) {
+      return { known: true, type: 'bot_group', accessPlanes };
+    }
+    if (await this.contacts.isKnownContact(address.addressBookWid, input.transport)) {
+      return { known: true, type: 'bot_contact', accessPlanes: [] };
+    }
     return { known: false, accessPlanes: [] };
   }
 
@@ -79,5 +116,22 @@ export class KnownAccountService {
         }
       })
     );
+  }
+
+  private async hasManagedGroupRecordForIdentity(
+    identityId: string,
+    groupId?: string | undefined
+  ): Promise<boolean> {
+    return Boolean(await this.db.identityAccessRecord.findFirst({
+      where: {
+        runtimeBindingId: this.runtimeBindingId,
+        identityId,
+        active: true,
+        sourceKind: {
+          in: [KnownAccessSourceKind.MANAGED_GROUP_ADMIN, KnownAccessSourceKind.MANAGED_GROUP_MEMBER]
+        },
+        ...(groupId ? { groupId } : {})
+      }
+    }));
   }
 }

@@ -7,13 +7,13 @@ import {
   type PrismaClient
 } from '@prisma/client';
 import { prisma } from '../../db/prisma';
-import { IdentityRepository } from '../owners/identityRepository';
 import { IdentityAddressService } from '../../identity/identityAddressService';
 import type { GroupParticipant } from '../../transport/transportTypes';
 import { ensureRuntimeBinding, resolveRuntimeBindingId, resolveWhatsAppAccountId, resolveWhatsAppSessionId } from '../../tenancy/accountTenant';
 import { PluginScopeResolver } from '../../pluginRuntime/runtime/pluginScopeResolver';
 
 export type AccessPlane = 'bot_admin' | 'group_admin' | 'group_member';
+export type CurrentManagedGroupMembershipMode = 'current_group' | 'effective_scope';
 
 export interface ManagedGroupAccessTarget {
   groupId: string;
@@ -31,7 +31,6 @@ const GROUP_ADMIN_PERMISSION_PREFIXES = ['group.', 'plugin.', 'permission.'];
 const MANAGED_GROUP_SOURCE_KINDS = [KnownAccessSourceKind.MANAGED_GROUP_ADMIN, KnownAccessSourceKind.MANAGED_GROUP_MEMBER];
 
 export class IdentityAccessService {
-  private readonly identities: IdentityRepository;
   private readonly identityAddresses: IdentityAddressService;
   private readonly scopeResolver: PluginScopeResolver;
 
@@ -41,7 +40,6 @@ export class IdentityAccessService {
     private readonly runtimeBindingId: string = resolveRuntimeBindingId(undefined, whatsAppAccountId),
     private readonly whatsAppSessionId: string = resolveWhatsAppSessionId()
   ) {
-    this.identities = new IdentityRepository(db);
     this.identityAddresses = new IdentityAddressService(db);
     this.scopeResolver = new PluginScopeResolver(db, whatsAppAccountId, this.runtimeBindingId);
   }
@@ -55,50 +53,57 @@ export class IdentityAccessService {
     return this.isDirectlyKnown(wid);
   }
 
+  async mayReceivePrivateMessageForIdentity(identityId: string): Promise<boolean> {
+    const planes = await this.getAccessPlanesForIdentity({ identityId });
+    return planes.includes('bot_admin') || planes.includes('group_admin');
+  }
+
   async hasPlane(input: { wid: string; plane: AccessPlane; scopeId?: string | undefined; groupId?: string | undefined }): Promise<boolean> {
     const planes = await this.getAccessPlanes(input);
     return planes.includes(input.plane);
   }
 
-  async getAccessPlanes(input: {
-    wid: string;
+  async hasPlaneForIdentity(input: {
+    identityId: string;
+    plane: AccessPlane;
+    scopeId?: string | undefined;
+    groupId?: string | undefined;
+  }): Promise<boolean> {
+    const planes = await this.getAccessPlanesForIdentity(input);
+    return planes.includes(input.plane);
+  }
+
+  async getAccessPlanesForIdentity(input: {
+    identityId: string;
     scopeId?: string | undefined;
     groupId?: string | undefined;
   }): Promise<AccessPlane[]> {
+    const identityId = input.identityId.trim();
+    if (!identityId) {
+      return [];
+    }
     const planes = new Set<AccessPlane>();
-    const identityBase = await this.identityAddresses.findByWid(input.wid);
-    const identity = identityBase
-      ? await this.db.waIdentity.findUnique({
-          where: { id: identityBase.id },
-          include: {
-            subowners: {
-              where: { whatsAppAccountId: this.whatsAppAccountId },
-              take: 1
-            },
-            aliases: true
-          }
-        })
-      : null;
-    const candidateWids = unique([input.wid, identity?.wid, ...(identity?.aliases.map((alias) => alias.wid) ?? [])]);
-
-    const whatsAppSession = (this.db as PrismaClient & { whatsAppSession?: PrismaClient['whatsAppSession'] }).whatsAppSession;
-    const boundOwner = whatsAppSession?.findFirst
-      ? await whatsAppSession.findFirst({
-        where: { runtimeBindings: { some: { id: this.runtimeBindingId } }, wid: { in: candidateWids } }
-      })
-      : null;
-    if (boundOwner || activeSubownerStatus(identity) === 'ACTIVE') {
-      planes.add('bot_admin');
+    const identity = await this.db.waIdentity.findUnique({
+      where: { id: identityId },
+      include: {
+        subowners: {
+          where: { whatsAppAccountId: this.whatsAppAccountId },
+          take: 1
+        }
+      }
+    });
+    if (!identity) {
+      return [];
     }
 
-    if (!identity) {
-      return [...planes];
+    if (await this.isBoundOwnerIdentity(identityId) || activeSubownerStatus(identity) === 'ACTIVE') {
+      planes.add('bot_admin');
     }
 
     const now = new Date();
     const roleAssignments = await this.db.roleAssignment.findMany({
       where: {
-        identityId: identity.id,
+        identityId,
         revokedAt: null,
         ...(input.scopeId ? { scopeId: input.scopeId } : {}),
         scope: { whatsAppAccountId: this.whatsAppAccountId },
@@ -116,7 +121,7 @@ export class IdentityAccessService {
 
     const adminOverride = await this.db.permissionOverride.findFirst({
       where: {
-        identityId: identity.id,
+        identityId,
         effect: PermissionEffect.ALLOW,
         ...(input.scopeId ? { scopeId: input.scopeId } : {}),
         scope: { whatsAppAccountId: this.whatsAppAccountId },
@@ -137,11 +142,10 @@ export class IdentityAccessService {
     if (input.groupId) {
       accessScopeFilters.push({ OR: [{ groupId: input.groupId }, { groupId: null }] });
     }
-
     const accessRecords = await this.db.identityAccessRecord.findMany({
       where: {
         runtimeBindingId: this.runtimeBindingId,
-        identityId: identity.id,
+        identityId,
         active: true,
         ...(accessScopeFilters.length > 0 ? { AND: accessScopeFilters } : {})
       }
@@ -149,33 +153,41 @@ export class IdentityAccessService {
     for (const record of accessRecords) {
       planes.add(fromDbPlane(record.plane));
     }
-
     return [...planes];
   }
 
-  async managedGroupTargetsForWids(wids: string[]): Promise<ManagedGroupAccessTarget[]> {
-    const uniqueWids = unique(wids);
-    if (uniqueWids.length === 0) {
+  async getAccessPlanes(input: {
+    wid: string;
+    scopeId?: string | undefined;
+    groupId?: string | undefined;
+  }): Promise<AccessPlane[]> {
+    const identityBase = await this.identityAddresses.findByWid(input.wid);
+    if (!identityBase) {
       return [];
     }
-    const identities = await this.db.waIdentity.findMany({
-      where: {
-        OR: [
-          { wid: { in: uniqueWids } },
-          { aliases: { some: { wid: { in: uniqueWids } } } }
-        ]
-      },
+    return this.getAccessPlanesForIdentity({
+      identityId: identityBase.id,
+      ...(input.scopeId ? { scopeId: input.scopeId } : {}),
+      ...(input.groupId ? { groupId: input.groupId } : {})
+    });
+  }
+
+  async managedGroupTargetsForIdentityId(identityId: string): Promise<ManagedGroupAccessTarget[]> {
+    const normalizedIdentityId = identityId.trim();
+    if (!normalizedIdentityId) {
+      return [];
+    }
+    const identity = await this.db.waIdentity.findUnique({
+      where: { id: normalizedIdentityId },
       select: { id: true }
     });
-    const identityIds = unique(identities.map((identity) => identity.id));
-    if (identityIds.length === 0) {
+    if (!identity) {
       return [];
     }
-
     const records = await this.db.identityAccessRecord.findMany({
       where: {
         runtimeBindingId: this.runtimeBindingId,
-        identityId: { in: identityIds },
+        identityId: normalizedIdentityId,
         active: true,
         sourceKind: { in: MANAGED_GROUP_SOURCE_KINDS },
         group: {
@@ -196,17 +208,15 @@ export class IdentityAccessService {
       },
       orderBy: { id: 'asc' }
     });
-
     const targets = new Map<string, ManagedGroupAccessTarget>();
     for (const record of records) {
-      if (!record.group) {
-        continue;
+      if (record.group) {
+        targets.set(record.group.id, {
+          groupId: record.group.id,
+          groupWid: record.group.chatId,
+          displayName: record.group.displayName
+        });
       }
-      targets.set(record.group.id, {
-        groupId: record.group.id,
-        groupWid: record.group.chatId,
-        displayName: record.group.displayName
-      });
     }
     return [...targets.values()].sort((left, right) =>
       left.displayName.localeCompare(right.displayName) || left.groupWid.localeCompare(right.groupWid)
@@ -218,24 +228,51 @@ export class IdentityAccessService {
     scopeId?: string | undefined;
     groupId?: string | undefined;
     groupWid?: string | undefined;
+    mode?: CurrentManagedGroupMembershipMode | undefined;
   }): Promise<boolean> {
     const identity = await this.identityAddresses.findByWid(input.wid);
     if (!identity) {
       return false;
     }
 
+    return this.hasCurrentManagedGroupMembershipForIdentity({
+      identityId: identity.id,
+      ...(input.scopeId ? { scopeId: input.scopeId } : {}),
+      ...(input.groupId ? { groupId: input.groupId } : {}),
+      ...(input.groupWid ? { groupWid: input.groupWid } : {}),
+      ...(input.mode ? { mode: input.mode } : {})
+    });
+  }
+
+  async hasCurrentManagedGroupMembershipForIdentity(input: {
+    identityId: string;
+    scopeId?: string | undefined;
+    groupId?: string | undefined;
+    groupWid?: string | undefined;
+    mode?: CurrentManagedGroupMembershipMode | undefined;
+  }): Promise<boolean> {
+    const identityId = input.identityId.trim();
+    if (!identityId) {
+      return false;
+    }
+    const identity = await this.db.waIdentity.findUnique({ where: { id: identityId }, select: { id: true } });
+    if (!identity) {
+      return false;
+    }
+
+    const effectiveScopeMembership = input.mode === 'effective_scope' && Boolean(input.scopeId);
     const records = await this.db.identityAccessRecord.findMany({
       where: {
         runtimeBindingId: this.runtimeBindingId,
-        identityId: identity.id,
+        identityId,
         active: true,
         sourceKind: { in: MANAGED_GROUP_SOURCE_KINDS },
         group: {
           is: {
             runtimeBindingId: this.runtimeBindingId,
             enrollmentStatus: EnrollmentStatus.ENROLLED,
-            ...(input.groupId ? { id: input.groupId } : {}),
-            ...(input.groupWid ? { chatId: input.groupWid } : {})
+            ...(!effectiveScopeMembership && input.groupId ? { id: input.groupId } : {}),
+            ...(!effectiveScopeMembership && input.groupWid ? { chatId: input.groupWid } : {})
           }
         }
       },
@@ -251,6 +288,16 @@ export class IdentityAccessService {
 
     if (!input.scopeId) {
       return records.some((record) => Boolean(record.group));
+    }
+
+    if (effectiveScopeMembership) {
+      const effectiveGroups = await this.scopeResolver.resolveGroupsForEffectiveScope(input.scopeId);
+      const effectiveGroupIds = new Set(effectiveGroups.map((group) => group.groupId));
+      const effectiveGroupWids = new Set(effectiveGroups.map((group) => group.groupWid));
+      return records.some((record) => Boolean(
+        record.group &&
+        (effectiveGroupIds.has(record.group.id) || effectiveGroupWids.has(record.group.chatId))
+      ));
     }
 
     for (const record of records) {
@@ -269,10 +316,8 @@ export class IdentityAccessService {
     return false;
   }
 
-  async rememberManagedGroupParticipant(input: {
-    wid: string;
-    aliases?: string[] | undefined;
-    displayName?: string | undefined;
+  async rememberManagedGroupParticipantForIdentity(input: {
+    identityId: string;
     chatId: string;
     isAdmin?: boolean | undefined;
     isSuperAdmin?: boolean | undefined;
@@ -285,11 +330,13 @@ export class IdentityAccessService {
       return;
     }
 
-    const identity = await this.identities.ensureIdentity(
-      input.wid,
-      input.displayName,
-      (input.aliases ?? []).map((wid) => ({ wid, source: 'managed_group' }))
-    );
+    const identity = await this.db.waIdentity.findUnique({
+      where: { id: input.identityId },
+      select: { id: true }
+    });
+    if (!identity) {
+      throw new Error(`Authoritative identity ${input.identityId} is unavailable.`);
+    }
     const sourceKind =
       input.isAdmin || input.isSuperAdmin ? KnownAccessSourceKind.MANAGED_GROUP_ADMIN : KnownAccessSourceKind.MANAGED_GROUP_MEMBER;
     const plane = input.isAdmin || input.isSuperAdmin ? KnownAccessPlane.GROUP_ADMIN : KnownAccessPlane.GROUP_MEMBER;
@@ -344,7 +391,7 @@ export class IdentityAccessService {
     const scopeId = group.scopes[0]?.scopeId;
     const currentIdentityIds: string[] = [];
     for (const participant of participants) {
-      const identity = await this.identities.ensureIdentity(participant.wid, participant.displayName);
+      const identity = await this.identityAddresses.ensureIdentity(participant.wid, participant.displayName);
       currentIdentityIds.push(identity.id);
       const isAdmin = participant.isAdmin || participant.isSuperAdmin;
       await this.rememberAccessRecord({
@@ -395,26 +442,25 @@ export class IdentityAccessService {
     sourceKind: typeof KnownAccessSourceKind.OWNER | typeof KnownAccessSourceKind.SUBOWNER;
     sourceId?: string | undefined;
   }): Promise<void> {
-    const identity = await this.identities.ensureIdentity(input.wid);
-    await this.rememberAccessRecord({
+    const identity = await this.identityAddresses.ensureIdentity(input.wid);
+    await this.rememberBotAdminForIdentity({
       identityId: identity.id,
+      sourceKind: input.sourceKind,
+      ...(input.sourceId ? { sourceId: input.sourceId } : {})
+    });
+  }
+
+  async rememberBotAdminForIdentity(input: {
+    identityId: string;
+    sourceKind: typeof KnownAccessSourceKind.OWNER | typeof KnownAccessSourceKind.SUBOWNER;
+    sourceId?: string | undefined;
+  }): Promise<void> {
+    await this.rememberAccessRecord({
+      identityId: input.identityId,
       plane: KnownAccessPlane.BOT_ADMIN,
       sourceKind: input.sourceKind,
       sourceId: input.sourceId
     });
-  }
-
-  async rememberIdentityAliases(input: {
-    wid: string;
-    aliases: string[];
-    displayName?: string | undefined;
-    source?: string | undefined;
-  }): Promise<void> {
-    await this.identities.ensureIdentity(
-      input.wid,
-      input.displayName,
-      input.aliases.map((wid) => ({ wid, source: input.source ?? 'message_actor' }))
-    );
   }
 
   async rememberRoleAccess(input: {
@@ -423,7 +469,21 @@ export class IdentityAccessService {
     scopeId: string;
     sourceId?: string | undefined;
   }): Promise<void> {
-    const identity = await this.identities.ensureIdentity(input.wid);
+    const identity = await this.identityAddresses.ensureIdentity(input.wid);
+    await this.rememberRoleAccessForIdentity({
+      identityId: identity.id,
+      roleName: input.roleName,
+      scopeId: input.scopeId,
+      ...(input.sourceId ? { sourceId: input.sourceId } : {})
+    });
+  }
+
+  async rememberRoleAccessForIdentity(input: {
+    identityId: string;
+    roleName: string;
+    scopeId: string;
+    sourceId?: string | undefined;
+  }): Promise<void> {
     const plane = GROUP_ADMIN_ROLES.has(input.roleName)
       ? KnownAccessPlane.GROUP_ADMIN
       : GROUP_MEMBER_ROLES.has(input.roleName)
@@ -433,7 +493,7 @@ export class IdentityAccessService {
       return;
     }
     await this.rememberAccessRecord({
-      identityId: identity.id,
+      identityId: input.identityId,
       plane,
       sourceKind: KnownAccessSourceKind.ROLE_ASSIGNMENT,
       sourceId: input.sourceId,
@@ -446,9 +506,19 @@ export class IdentityAccessService {
     if (!identity) {
       return;
     }
+    await this.deactivateBotAdminForIdentity({
+      identityId: identity.id,
+      sourceKind: input.sourceKind
+    });
+  }
+
+  async deactivateBotAdminForIdentity(input: {
+    identityId: string;
+    sourceKind: typeof KnownAccessSourceKind.SUBOWNER;
+  }): Promise<void> {
     await this.db.identityAccessRecord.updateMany({
       where: {
-        identityId: identity.id,
+        identityId: input.identityId,
         runtimeBindingId: this.runtimeBindingId,
         plane: KnownAccessPlane.BOT_ADMIN,
         sourceKind: input.sourceKind,
@@ -513,6 +583,22 @@ export class IdentityAccessService {
         lastSeenAt: new Date()
       }
     });
+  }
+
+  private async isBoundOwnerIdentity(identityId: string): Promise<boolean> {
+    const whatsAppSession = (this.db as PrismaClient & { whatsAppSession?: PrismaClient['whatsAppSession'] }).whatsAppSession;
+    if (!whatsAppSession?.findFirst) {
+      return false;
+    }
+    const session = await whatsAppSession.findFirst({
+      where: { runtimeBindings: { some: { id: this.runtimeBindingId } }, wid: { not: null } },
+      select: { wid: true }
+    });
+    if (!session?.wid) {
+      return false;
+    }
+    const ownerIdentity = await this.identityAddresses.findByWid(session.wid);
+    return ownerIdentity?.id === identityId;
   }
 
   private async ensureAccessRuntimeBinding(): Promise<void> {

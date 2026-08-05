@@ -6,7 +6,10 @@ import { HelpNavigationPrompt, HELP_NAVIGATION_PROMPT_PURPOSE } from '../src/adm
 import type { FlowEngine, FlowPromptLock } from '../src/adminBot/flows/flowEngine';
 import { PrivateManagedTargetResolver } from '../src/adminBot/router/privateManagedTargetResolver';
 import { MockTransportAdapter, type NormalizedMessage } from './support/transportTypes';
-import { identityAddressResolution } from './identityAddressTestDouble';
+import { IdentityAddressTestDouble, testMessageActor } from './identityAddressTestDouble';
+
+const identityAddresses = new IdentityAddressTestDouble([{ wid: 'person@c.us' }]);
+const resolveStableIdentityById = (identityId: string) => identityAddresses.resolveStableIdentityById(identityId);
 
 describe('private scoped help target selection', () => {
   it('keeps deterministic core help available with zero managed targets', async () => {
@@ -174,7 +177,7 @@ describe('private scoped help target selection', () => {
         actor: input.actor,
         command: wildcardCommand
       });
-    }, 'runtime-1');
+    }, 'runtime-1', resolveStableIdentityById);
     helper = helpFixture([
       group('family', 'family@g.us', 'Family Dinner', 'scope-family'),
       group('work', 'work@g.us', 'Work Team', 'scope-work')
@@ -198,6 +201,7 @@ describe('private scoped help target selection', () => {
       purpose: HELP_NAVIGATION_PROMPT_PURPOSE,
       subjectType: rootPrompt?.subjectType,
       subjectId: rootPrompt?.subjectId,
+      voterIdentityId: 'identity:person@c.us',
       voterWid: 'person@c.us',
       selectedOptions: [{
         id: '--feature status',
@@ -207,7 +211,7 @@ describe('private scoped help target selection', () => {
       }],
       selectionRule: PollSelectionRule.SINGLE
     };
-    await promptHandler?.(persistedLock, new MockTransportAdapter());
+    await promptHandler?.(persistedLock!, new MockTransportAdapter());
 
     expect(navigatedTargets).toEqual(['scope-work:work@g.us']);
     expect(promptChoice).toHaveBeenCalledTimes(2);
@@ -265,7 +269,7 @@ function helpFixture(
   const byChatId = new Map(groups.map((candidate) => [candidate.chatId, candidate]));
   const db = {
     whatsAppSession: { findFirst: vi.fn(async () => null) },
-    waIdentity: { findFirst: vi.fn(async () => null) },
+    waIdentity: { findUnique: vi.fn(async () => null) },
     groupRegistry: {
       findUnique: vi.fn(async ({ where }: { where: { runtimeBindingId_chatId: { chatId: string } } }) => {
         const candidate = byChatId.get(where.runtimeBindingId_chatId.chatId);
@@ -283,15 +287,16 @@ function helpFixture(
     }
   };
   const access = {
-    managedGroupTargetsForWids: vi.fn(async () => groups
+    managedGroupTargetsForIdentityId: vi.fn(async () => groups
       .filter((candidate) => accessibleIds.includes(candidate.id))
       .map((candidate) => ({
         groupId: candidate.id,
         groupWid: candidate.chatId,
         displayName: candidate.displayName
-      }))),
+    }))),
     hasCurrentManagedGroupMembership: vi.fn(async () => true),
-    rememberManagedGroupParticipant: vi.fn(async () => undefined)
+    syncManagedGroupParticipants: vi.fn(async () => undefined),
+    rememberManagedGroupParticipantForIdentity: vi.fn(async () => undefined)
   };
   const scopes = {
     resolveGroupScopes: vi.fn(async (groupWid: string) => {
@@ -321,7 +326,7 @@ function helpFixture(
     db: db as never,
     access: access as never,
     knownAccounts: {
-      classify: vi.fn(async () => ({
+      classifyIdentity: vi.fn(async () => ({
         known: true,
         type: 'bot_group',
         accessPlanes
@@ -340,16 +345,9 @@ function helpFixture(
 function context(args: string[], privateManagedTargetId?: string): CommandContext {
   return {
     message: message(),
-    actor: {
-      wid: 'person@c.us',
-      aliases: ['person@lid', 'person@c.us'],
-      identityAddress: identityAddressResolution(
-        'person@c.us',
-        ['person@lid', 'person@c.us'],
-        'person@c.us'
-      ),
-      fromMe: false
-    },
+    actor: testMessageActor('person@c.us', ['person@lid', 'person@c.us'], {
+      deliveryChatId: 'person@c.us'
+    }),
     command: {
       namespace: 'help',
       args,

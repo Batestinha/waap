@@ -11,6 +11,7 @@ import { parseCommand } from '../src/adminBot/router/commandParser';
 import { buildHelpMessages } from '../src/adminBot/router/help';
 import type { PluginManifest } from '../src/platform/pluginRuntime/manifest';
 import { MockTransportAdapter, type NormalizedMessage } from './support/transportTypes';
+import { identityAddressResolution } from './identityAddressTestDouble';
 
 const TEST_MANIFEST: PluginManifest = {
   pluginId: 'example.plugin',
@@ -135,7 +136,7 @@ describe('plugin config reset commands', () => {
         text: 'Removed explicit config override apiKey for example.plugin in scope scope-global. It now falls back to inherited or default config.'
       }
     });
-    expect(unsetConfig).toHaveBeenLastCalledWith('example.plugin', 'scope-global', 'apiKey', 'admin@c.us');
+    expect(unsetConfig).toHaveBeenLastCalledWith('example.plugin', 'scope-global', 'apiKey', 'identity-admin');
   });
 
   it('uses explicit scope targets for plugin config mutations', async () => {
@@ -169,7 +170,7 @@ describe('plugin config reset commands', () => {
         text: 'Removed explicit config override apiKey for example.plugin in scope scope-explicit. It now falls back to inherited or default config.'
       }
     });
-    expect(unsetConfig).toHaveBeenCalledWith('example.plugin', 'scope-explicit', 'apiKey', 'admin@c.us');
+    expect(unsetConfig).toHaveBeenCalledWith('example.plugin', 'scope-explicit', 'apiKey', 'identity-admin');
     expect(ensureGlobalScope).not.toHaveBeenCalled();
   });
 
@@ -218,7 +219,7 @@ describe('plugin config reset commands', () => {
         text: 'Removed 2 explicit config override(s) for example.plugin in scope scope-global. It now uses inherited or default config.'
       }
     });
-    expect(resetConfig).toHaveBeenLastCalledWith('example.plugin', 'scope-global', 'admin@c.us');
+    expect(resetConfig).toHaveBeenLastCalledWith('example.plugin', 'scope-global', 'identity-admin');
   });
 
   it('unsets one explicit key, preserves others, falls back to defaults, redacts status, and audits', async () => {
@@ -239,7 +240,7 @@ describe('plugin config reset commands', () => {
     });
     const manager = new PluginManager(db as unknown as PrismaClient, [TEST_MANIFEST], audit as AuditLogger);
 
-    await expect(manager.unsetConfig('example.plugin', 'scope-global', 'apiKey', 'admin@c.us')).resolves.toEqual({
+    await expect(manager.unsetConfig('example.plugin', 'scope-global', 'apiKey', 'identity-admin')).resolves.toEqual({
       kind: 'updated',
       pluginId: 'example.plugin',
       scopeId: 'scope-global',
@@ -287,7 +288,7 @@ describe('plugin config reset commands', () => {
     });
     const manager = new PluginManager(db as unknown as PrismaClient, [TEST_MANIFEST], audit as AuditLogger);
 
-    await expect(manager.resetConfig('example.plugin', 'scope-global', 'admin@c.us')).resolves.toEqual({
+    await expect(manager.resetConfig('example.plugin', 'scope-global', 'identity-admin')).resolves.toEqual({
       kind: 'updated',
       pluginId: 'example.plugin',
       scopeId: 'scope-global',
@@ -332,13 +333,13 @@ describe('plugin config reset commands', () => {
     });
     const manager = new PluginManager(db as unknown as PrismaClient, [requiredManifest], { record: vi.fn() } as never);
 
-    await expect(manager.unsetConfig('example.plugin', 'scope-global', 'missing', 'admin@c.us')).resolves.toEqual({
+    await expect(manager.unsetConfig('example.plugin', 'scope-global', 'missing', 'identity-admin')).resolves.toEqual({
       kind: 'unknown-key',
       pluginId: 'example.plugin',
       key: 'missing',
       knownKeys: ['apiKey', 'authMode']
     });
-    await expect(manager.unsetConfig('example.plugin', 'scope-global', 'apiKey', 'admin@c.us')).resolves.toMatchObject({
+    await expect(manager.unsetConfig('example.plugin', 'scope-global', 'apiKey', 'identity-admin')).resolves.toMatchObject({
       kind: 'invalid-config',
       pluginId: 'example.plugin'
     });
@@ -350,7 +351,7 @@ describe('plugin config reset commands', () => {
     const db = pluginDb({ pluginInstances: [] });
     const manager = new PluginManager(db as unknown as PrismaClient, [TEST_MANIFEST], { record: vi.fn() } as never);
 
-    await expect(manager.unsetConfig('example.plugin', 'scope-global', 'apiKey', 'admin@c.us')).resolves.toEqual({
+    await expect(manager.unsetConfig('example.plugin', 'scope-global', 'apiKey', 'identity-admin')).resolves.toEqual({
       kind: 'noop',
       reason: 'key-not-set',
       pluginId: 'example.plugin',
@@ -358,7 +359,7 @@ describe('plugin config reset commands', () => {
       key: 'apiKey',
       removedKeys: 0
     });
-    await expect(manager.resetConfig('example.plugin', 'scope-global', 'admin@c.us')).resolves.toEqual({
+    await expect(manager.resetConfig('example.plugin', 'scope-global', 'identity-admin')).resolves.toEqual({
       kind: 'noop',
       reason: 'already-default',
       pluginId: 'example.plugin',
@@ -428,7 +429,17 @@ async function route(router: CommandRouter, body: string) {
     message: message(body),
     command,
     transport: new MockTransportAdapter(),
-    actor: { wid: 'admin@c.us', aliases: ['admin@c.us'], fromMe: false }
+    actor: {
+      wid: 'admin@c.us',
+      identityAddress: identityAddressResolution(
+        'admin@c.us',
+        ['admin@c.us'],
+        'admin@c.us',
+        'Admin',
+        'identity-admin'
+      ),
+      fromMe: false
+    }
   });
 }
 
@@ -491,6 +502,10 @@ function pluginDb(input: {
       })
     },
     waIdentity: {
+      findUnique: vi.fn(async ({ where }: { where: { id?: string; wid?: string } }) => {
+        const row = where.id ? identities.get(where.id) : where.wid ? identitiesByWid.get(where.wid) : undefined;
+        return row ? { ...row, aliases: [] } : null;
+      }),
       findFirst: vi.fn(async ({ where }: { where: { wid?: { in?: string[] } } }) => {
         const wid = where.wid?.in?.find((candidate) => identitiesByWid.has(candidate));
         return wid ? identitiesByWid.get(wid) : null;

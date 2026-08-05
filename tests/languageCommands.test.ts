@@ -3,7 +3,7 @@ import { CommandRouter } from '../src/adminBot/router/commandRouter';
 import { parseCommand } from '../src/adminBot/router/commandParser';
 import { registerLanguageCommands } from '../src/platform/i18n';
 import { MockTransportAdapter, type NormalizedMessage } from './support/transportTypes';
-import { identityAddressResolution } from './identityAddressTestDouble';
+import { testMessageActor } from './identityAddressTestDouble';
 
 describe('language commands', () => {
   it('uses validate-specific usage text when /language validate is missing a path', async () => {
@@ -20,12 +20,7 @@ describe('language commands', () => {
       message: message('/language validate'),
       command: requiredCommand('/language validate'),
       transport: new MockTransportAdapter(),
-      actor: {
-        wid: 'owner@c.us',
-        aliases: ['owner@c.us'],
-        identityAddress: identityAddressResolution('owner@c.us'),
-        fromMe: false
-      }
+      actor: testMessageActor('owner@c.us')
     });
 
     expect(result.response).toEqual({

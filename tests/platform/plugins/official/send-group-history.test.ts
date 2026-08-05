@@ -3,6 +3,7 @@ import type { ChatArchiveExportFormat } from '../../../../src/platform/chatArchi
 import type { PluginAction } from '../../../../src/platform/pluginRuntime/runtime/pluginActionTypes';
 import type { PluginParticipantChangeEvent } from '../../../../src/platform/pluginRuntime/types';
 import { MemoryPluginEphemeralStore } from '../../../../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
+import { pluginParticipantIdentity } from '../../../../src/platform/pluginRuntime/runtime/pluginParticipantIdentity';
 import { createSendGroupHistoryHooks } from '../../../../src/plugins/official/send-group-history/hooks';
 import { sendGroupHistoryManifest } from '../../../../src/plugins/official/send-group-history/manifest';
 import { parseSendGroupHistoryConfig } from '../../../../src/plugins/official/send-group-history/config';
@@ -11,6 +12,7 @@ import {
   sendableGroupHistoryMessageCount
 } from '../../../../src/plugins/official/send-group-history/systemMessages';
 import { runtimeContext } from './testUtils';
+import { identityAddressResolution } from '../../../identityAddressTestDouble';
 
 describe('official.send-group-history', () => {
   it('defaults policy preparation on without enabling delivery', () => {
@@ -389,9 +391,16 @@ describe('official.send-group-history', () => {
     }));
 
     const actions = await hookActions(hooks.onParticipantChange?.(participantEvent({
-      affectedWids: ['bot-device@lid'],
-      botWid: 'bot@c.us',
-      botWids: ['bot@c.us', 'bot-device@lid']
+      affectedIdentities: [participantIdentity(
+        'bot-device@lid',
+        ['bot@c.us', 'bot-device@lid'],
+        'bot@c.us'
+      )],
+      botIdentityIds: [participantIdentity(
+        'bot@c.us',
+        ['bot@c.us', 'bot-device@lid'],
+        'bot@c.us'
+      ).identityId]
     })));
 
     expect(exportChatArchive).not.toHaveBeenCalled();
@@ -474,35 +483,30 @@ describe('official.send-group-history', () => {
     expect(exportChatArchive).toHaveBeenCalledTimes(1);
   });
 
-  it('uses the authoritative private address for delivery, export, audit, and dedupe', async () => {
+  it('uses the boundary-resolved identity for delivery, export, audit, and dedupe', async () => {
     const exportChatArchive = vi.fn(async () => archiveDocument());
     const ephemeralStore = new MemoryPluginEphemeralStore(sendGroupHistoryManifest.pluginId);
-    const resolveIdentityAddress = vi.fn(async (wid: string) => ({
-      originalWid: wid,
-      deliveryChatId: '75570285142027@lid',
-      canonicalWid: '351962326736@c.us',
-      mentionWid: '351962326736@c.us',
-      addressBookWid: '351962326736@c.us',
-      phoneWids: ['351962326736@c.us'],
-      lidWids: ['75570285142027@lid'],
-      aliases: ['351962326736@c.us', '75570285142027@lid'],
-      dedupeKey: 'identity:ivo-id',
-      identityId: 'ivo-id'
-    }));
     const hooks = createSendGroupHistoryHooks(runtimeContext({
       pluginId: sendGroupHistoryManifest.pluginId,
       manifest: sendGroupHistoryManifest,
       config: { enabled: true, introText: 'Catch up here.' },
       ephemeralStore,
-      exportChatArchive,
-      resolveIdentityAddress
+      exportChatArchive
     }));
 
     const first = await hookActions(hooks.onParticipantChange?.(participantEvent({
-      affectedWids: ['75570285142027@lid']
+      affectedIdentities: [participantIdentity(
+        '75570285142027@lid',
+        ['351962326736@c.us', '75570285142027@lid'],
+        '75570285142027@lid'
+      )]
     })));
     const second = await hookActions(hooks.onParticipantChange?.(participantEvent({
-      affectedWids: ['351962326736@c.us']
+      affectedIdentities: [participantIdentity(
+        '351962326736@c.us',
+        ['351962326736@c.us', '75570285142027@lid'],
+        '75570285142027@lid'
+      )]
     })));
 
     expect(exportChatArchive).toHaveBeenCalledWith({
@@ -522,9 +526,9 @@ describe('official.send-group-history', () => {
           action: 'send-group-history.sent',
           targetJson: expect.objectContaining({
             userWid: '351962326736@c.us',
-            eventUserWid: '75570285142027@lid',
+            sourceWid: '75570285142027@lid',
             deliveryChatId: '75570285142027@lid',
-            aliases: ['351962326736@c.us', '75570285142027@lid']
+            identityId: 'identity:351962326736@c.us'
           })
         })
       })
@@ -577,10 +581,15 @@ function participantEvent(overrides: Partial<PluginParticipantChangeEvent> = {})
     eventId: 'join-1',
     chatId: 'group@g.us',
     groupDisplayName: 'Launch Group',
-    affectedWids: ['new@c.us'],
+    affectedIdentities: [participantIdentity('new@c.us')],
+    botIdentityIds: [],
     action: 'join',
     ...overrides
   };
+}
+
+function participantIdentity(wid: string, aliases: string[] = [wid], deliveryChatId = aliases[0] ?? wid) {
+  return pluginParticipantIdentity(identityAddressResolution(wid, aliases, deliveryChatId));
 }
 
 function archiveDocument(overrides: Partial<{

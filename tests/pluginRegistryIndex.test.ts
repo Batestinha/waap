@@ -24,7 +24,7 @@ describe('plugin registry index', () => {
     expect(index.registryName).toBe('local');
     expect(selectCompatibleRegistryVersion([index], 'vendor.plugin')).toMatchObject({
       plugin: { pluginId: 'vendor.plugin' },
-      version: { version: '1.2.3' },
+      version: { version: '1.2.3', dataVersion: '7' },
       compatible: true
     });
   });
@@ -154,6 +154,7 @@ function versionEntry(overrides: Record<string, unknown> = {}) {
   return {
     version: '1.2.3',
     coreApiRange: '>=0.1.0',
+    dataVersion: '7',
     source: { kind: 'archive', uri: 'file:///tmp/vendor-plugin.tgz' },
     checksumSha256: 'a'.repeat(64),
     signature: {

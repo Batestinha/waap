@@ -11,6 +11,8 @@ import type {
 import type { PermissionManager } from '../../platform/governance/permissions/permissionManager';
 import { validatePluginManifest } from '../../platform/pluginRuntime/manifest';
 import type { TranslateFn } from '../../platform/i18n';
+import { requireStableIdentityAddress } from '../../platform/identity/messageActor';
+import type { MessageActor } from '../../platform/identity/messageActor';
 
 function parseKeyValueArgs(args: string[]): Record<string, unknown> {
   const parsed: Record<string, unknown> = {};
@@ -35,6 +37,13 @@ function coerceValue(value: string): unknown {
   }
   const numeric = Number(value);
   return Number.isFinite(numeric) && value.trim() !== '' ? numeric : value;
+}
+
+function pluginCommandActorIdentityId(actor: MessageActor | undefined): string {
+  if (!actor) {
+    throw new Error('Plugin lifecycle mutation requires an authoritative message actor.');
+  }
+  return requireStableIdentityAddress(actor).identityId;
 }
 
 const PLUGIN_TARGET: CommandTargetSpec = { kind: 'plugin', position: 0 };
@@ -97,12 +106,12 @@ export function registerPluginCommands(router: CommandRouter, plugins: PluginMan
       usage: '/plugin install plugin.id [version]',
       descriptionKey: 'core.help.description.pluginInstall'
     }
-  }, async ({ command, message, t }) => {
+  }, async ({ command, actor, t }) => {
     const pluginId = command.args[0];
     if (!pluginId) {
       return { handled: true, text: t('core.plugin.usageInstall') };
     }
-    return { handled: true, text: formatLifecycleSummary(await plugins.install(pluginId, command.args[1], message.senderWid), t, 'installed') };
+    return { handled: true, text: formatLifecycleSummary(await plugins.install(pluginId, command.args[1], pluginCommandActorIdentityId(actor)), t, 'installed') };
   });
 
   router.register('plugin', 'install-source', {
@@ -118,7 +127,7 @@ export function registerPluginCommands(router: CommandRouter, plugins: PluginMan
       usage: '/plugin install-source sourceKind sourceUri [trustLevel]',
       descriptionKey: 'core.help.description.pluginInstallSource'
     }
-  }, async ({ command, message, t }) => {
+  }, async ({ command, actor, t }) => {
     const sourceKind = command.args[0];
     const sourceUri = command.args[1];
     if (!sourceKind || !sourceUri) {
@@ -130,7 +139,7 @@ export function registerPluginCommands(router: CommandRouter, plugins: PluginMan
     }
     return {
       handled: true,
-      text: formatLifecycleSummary(await plugins.installSource(sourceKind, sourceUri, trustLevel, message.senderWid), t, 'installed')
+      text: formatLifecycleSummary(await plugins.installSource(sourceKind, sourceUri, trustLevel, pluginCommandActorIdentityId(actor)), t, 'installed')
     };
   });
 
@@ -147,12 +156,12 @@ export function registerPluginCommands(router: CommandRouter, plugins: PluginMan
       usage: '/plugin update plugin.id [version]',
       descriptionKey: 'core.help.description.pluginUpdate'
     }
-  }, async ({ command, message, t }) => {
+  }, async ({ command, actor, t }) => {
     const pluginId = command.args[0];
     if (!pluginId) {
       return { handled: true, text: t('core.plugin.usageUpdate') };
     }
-    return { handled: true, text: formatLifecycleSummary(await plugins.update(pluginId, command.args[1], message.senderWid), t, 'updated') };
+    return { handled: true, text: formatLifecycleSummary(await plugins.update(pluginId, command.args[1], pluginCommandActorIdentityId(actor)), t, 'updated') };
   });
 
   router.register('plugin', 'remove', {
@@ -168,7 +177,7 @@ export function registerPluginCommands(router: CommandRouter, plugins: PluginMan
       usage: '/plugin remove plugin.id [force] [purge-data]',
       descriptionKey: 'core.help.description.pluginRemove'
     }
-  }, async ({ command, message, t }) => {
+  }, async ({ command, actor, t }) => {
     const pluginId = command.args[0];
     if (!pluginId) {
       return { handled: true, text: t('core.plugin.usageRemove') };
@@ -176,7 +185,11 @@ export function registerPluginCommands(router: CommandRouter, plugins: PluginMan
     const flags = new Set(command.args.slice(1).map((arg) => arg.toLowerCase()));
     const force = flags.has('force');
     const purgeData = flags.has('purge-data') || flags.has('--purge-data');
-    return { handled: true, text: formatRemoveResult(await plugins.remove(pluginId, { force, purgeData, actorWid: message.senderWid }), t) };
+    return { handled: true, text: formatRemoveResult(await plugins.remove(pluginId, {
+      force,
+      purgeData,
+      actorIdentityId: pluginCommandActorIdentityId(actor)
+    }), t) };
   });
 
   router.register('plugin', 'enable', {
@@ -270,14 +283,22 @@ export function registerPluginCommands(router: CommandRouter, plugins: PluginMan
     },
     targets: [PLUGIN_TARGET, SCOPE_FLAG_TARGET]
   }, async (context) => {
-    const { message, t } = context;
+    const { actor, t } = context;
     const pluginId = pluginTargetId(context);
     const key = pluginRestArgs(context)[0];
     if (!pluginId || !key) {
       return { handled: true, text: t('core.plugin.usageConfigUnset') };
     }
     const effectiveScopeId = await effectivePluginScopeId(context, permissions);
-    const result = await plugins.unsetConfig(pluginId, effectiveScopeId, key, message.senderWid);
+    if (!actor) {
+      throw new Error('Plugin config mutation requires an authoritative message actor.');
+    }
+    const result = await plugins.unsetConfig(
+      pluginId,
+      effectiveScopeId,
+      key,
+      requireStableIdentityAddress(actor).identityId
+    );
     return { handled: true, text: formatPluginConfigMutation(result, t) };
   });
 
@@ -296,13 +317,16 @@ export function registerPluginCommands(router: CommandRouter, plugins: PluginMan
     },
     targets: [PLUGIN_TARGET, SCOPE_AT_POSITION_1]
   }, async (context) => {
-    const { message, t } = context;
+    const { actor, t } = context;
     const pluginId = pluginTargetId(context);
     if (!pluginId) {
       return { handled: true, text: t('core.plugin.usageConfigReset') };
     }
     const effectiveScopeId = await effectivePluginScopeId(context, permissions);
-    const result = await plugins.resetConfig(pluginId, effectiveScopeId, message.senderWid);
+    if (!actor) {
+      throw new Error('Plugin config mutation requires an authoritative message actor.');
+    }
+    const result = await plugins.resetConfig(pluginId, effectiveScopeId, requireStableIdentityAddress(actor).identityId);
     return { handled: true, text: formatPluginConfigMutation(result, t) };
   });
 
@@ -339,12 +363,12 @@ export function registerPluginCommands(router: CommandRouter, plugins: PluginMan
       usage: '/plugin verify plugin.id',
       descriptionKey: 'core.help.description.pluginVerify'
     }
-  }, async ({ command, message, t }) => {
+  }, async ({ command, actor, t }) => {
     const pluginId = command.args[0];
     if (!pluginId) {
       return { handled: true, text: t('core.plugin.usageVerify') };
     }
-    return { handled: true, text: formatVerifyResult(await plugins.verify(pluginId, message.senderWid), t) };
+    return { handled: true, text: formatVerifyResult(await plugins.verify(pluginId, pluginCommandActorIdentityId(actor)), t) };
   });
 
   router.register('plugin', 'trust', {
@@ -360,13 +384,13 @@ export function registerPluginCommands(router: CommandRouter, plugins: PluginMan
       usage: '/plugin trust plugin.id verified|local-dev|unsafe',
       descriptionKey: 'core.help.description.pluginTrust'
     }
-  }, async ({ command, message, t }) => {
+  }, async ({ command, actor, t }) => {
     const pluginId = command.args[0];
     const trustLevel = parseTrustLevel(command.args[1]);
     if (!pluginId || !trustLevel) {
       return { handled: true, text: t('core.plugin.usageTrust') };
     }
-    return { handled: true, text: formatTrustResult(await plugins.trust(pluginId, trustLevel, message.senderWid), t) };
+    return { handled: true, text: formatTrustResult(await plugins.trust(pluginId, trustLevel, pluginCommandActorIdentityId(actor)), t) };
   });
 
   router.register('plugin', 'reload', {

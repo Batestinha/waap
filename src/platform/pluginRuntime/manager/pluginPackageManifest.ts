@@ -64,6 +64,7 @@ export const helpAvailabilityMetadataSchema: z.ZodType<HelpAvailabilityMetadata>
   ]).optional(),
   permission: z.string().trim().min(1).optional(),
   requiresCurrentManagedGroupMembership: z.boolean().optional(),
+  currentManagedGroupMembershipMode: z.enum(['current_group', 'effective_scope']).optional(),
   allowCurrentManagedGroupMember: z.boolean().optional(),
   allowCurrentManagedGroupMemberConfigPath: z.string().trim().min(1).optional(),
   requiredConfigBooleanPath: z.string().trim().min(1).optional(),
@@ -168,6 +169,7 @@ export const pluginDatabaseManifestSchema: z.ZodType<PluginDatabaseManifest> = z
 export const pluginServiceMethodSchema = z.object({
   name: z.string().regex(PLUGIN_SERVICE_METHOD_PATTERN, 'Invalid service method'),
   access: z.enum(PLUGIN_SERVICE_ACCESS),
+  availability: z.enum(['enabled', 'installed']).optional(),
   description: z.string().min(1).max(1000).optional(),
   requiredPermissions: z.array(z.string().min(1)).default([]),
   timeoutMs: z.number().int().min(1).max(300000).optional()
@@ -188,6 +190,20 @@ export const pluginServiceDeclarationSchema = z.object({
       });
     }
     methodNames.add(method.name);
+    if (method.availability === 'installed' && method.access !== 'read') {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: `Installed-available service method ${method.name} must be read-only`,
+        path: ['methods', index, 'availability']
+      });
+    }
+    if (method.availability === 'installed' && method.requiredPermissions.length > 0) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: `Installed-available service method ${method.name} cannot require permissions`,
+        path: ['methods', index, 'requiredPermissions']
+      });
+    }
   }
 });
 

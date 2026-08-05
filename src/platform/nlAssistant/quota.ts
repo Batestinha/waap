@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Prisma, PrismaClient } from '@prisma/client';
 import { prisma } from '../db/prisma';
-import { IdentityRepository } from '../governance/owners/identityRepository';
 import type { AssistantConfig, AssistantQuotaConfig } from './config';
 import type { AssistantPlane } from './context';
 import type { TranslateFn } from '../i18n';
@@ -32,7 +31,7 @@ export interface AssistantQuotaObservation extends AssistantQuotaUsageRecord {
 
 export interface AssistantQuotaReservationInput {
   quotaKey: string;
-  actorWid: string;
+  actorIdentityId: string;
   scopeId: string;
   provider: string;
   quota: AssistantQuotaConfig;
@@ -74,7 +73,6 @@ export type AssistantQuotaCheckResult =
     };
 
 export class PrismaAssistantQuotaStore implements AssistantQuotaStore {
-  private readonly identities: IdentityRepository;
   private readonly fallbackWhatsAppAccountId: string;
   private readonly runtimeBindingId: string;
 
@@ -83,7 +81,6 @@ export class PrismaAssistantQuotaStore implements AssistantQuotaStore {
     whatsAppAccountId?: string | undefined,
     runtimeBindingId?: string | undefined
   ) {
-    this.identities = new IdentityRepository(db);
     this.fallbackWhatsAppAccountId = resolveWhatsAppAccountId(whatsAppAccountId);
     this.runtimeBindingId = resolveRuntimeBindingId(runtimeBindingId, this.fallbackWhatsAppAccountId) || this.fallbackWhatsAppAccountId;
   }
@@ -91,7 +88,7 @@ export class PrismaAssistantQuotaStore implements AssistantQuotaStore {
   async reserve(input: AssistantQuotaReservationInput): Promise<AssistantQuotaReservation> {
     const whatsAppAccountId = await this.resolveQuotaWhatsAppAccountId(input.scopeId);
     await ensureRuntimeBinding(this.db, this.runtimeBindingId, undefined, whatsAppAccountId);
-    const identity = await this.identities.ensureIdentity(input.actorWid);
+    const actorIdentityId = requiredIdentityId(input.actorIdentityId);
     const dimensions = assistantQuotaDimensions(input.scopeId, input.quota, input.now);
 
     if (input.quota.mode === 'audit') {
@@ -99,14 +96,14 @@ export class PrismaAssistantQuotaStore implements AssistantQuotaStore {
         Promise.all(dimensions.map((dimension) => incrementUsage(tx, {
           pluginId: input.quotaKey,
           runtimeBindingId: this.runtimeBindingId,
-          identityId: identity.id,
+          identityId: actorIdentityId,
           provider: input.provider,
           dimension
         })))
       );
       return {
         kind: 'allowed',
-        identityId: identity.id,
+        identityId: actorIdentityId,
         records,
         overLimit: records
           .filter((record) => record.requestCount > record.limit)
@@ -121,7 +118,7 @@ export class PrismaAssistantQuotaStore implements AssistantQuotaStore {
           reserved.push(await incrementUsage(tx, {
             pluginId: input.quotaKey,
             runtimeBindingId: this.runtimeBindingId,
-            identityId: identity.id,
+            identityId: actorIdentityId,
             provider: input.provider,
             dimension,
             enforceLimit: true
@@ -131,7 +128,7 @@ export class PrismaAssistantQuotaStore implements AssistantQuotaStore {
       });
       return {
         kind: 'allowed',
-        identityId: identity.id,
+        identityId: actorIdentityId,
         records,
         overLimit: []
       };
@@ -139,7 +136,7 @@ export class PrismaAssistantQuotaStore implements AssistantQuotaStore {
       if (error instanceof AssistantQuotaBlockedError) {
         return {
           kind: 'blocked',
-          identityId: identity.id,
+          identityId: actorIdentityId,
           blocked: error.observation
         };
       }
@@ -159,7 +156,7 @@ export class PrismaAssistantQuotaStore implements AssistantQuotaStore {
 export async function checkAssistantQuota(input: {
   quotaKey: string;
   config: AssistantConfig;
-  actorWid: string;
+  actorIdentityId: string;
   scopeId: string;
   invocation: AssistantInvocationKind;
   chatSurface: AssistantChatSurface;
@@ -179,7 +176,7 @@ export async function checkAssistantQuota(input: {
 
   const store = input.store ?? new PrismaAssistantQuotaStore();
   const reservation = await store.reserve({
-    actorWid: input.actorWid,
+    actorIdentityId: input.actorIdentityId,
     scopeId: input.scopeId,
     quotaKey: input.quotaKey,
     provider,
@@ -530,6 +527,14 @@ function quotaDimensionLabel(kind: AssistantQuotaDimensionKind): string {
 
 function scopeKey(scopeId: string | null): string {
   return scopeId ?? globalScopeKey;
+}
+
+function requiredIdentityId(value: string): string {
+  const identityId = value.trim();
+  if (!identityId) {
+    throw new Error('Assistant quota identity ID is required.');
+  }
+  return identityId;
 }
 
 function utcDayKey(date: Date): string {

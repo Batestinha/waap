@@ -2,6 +2,7 @@ import type { CommandMetadata, CommandTargetSpec } from '../../../adminBot/route
 import type { CommandContext } from '../../../adminBot/router/commandRouter';
 import type { PluginCommandContext } from '../../../platform/pluginRuntime/types';
 import type { GroupCapabilities, GroupHistoryMessageCount, TransportFile } from '../../../platform/transport/transportTypes';
+import { requireStableIdentityAddress } from '../../../platform/identity/messageActor';
 import { requireOfficialCommandRuntime, requireScopeId } from '../shared';
 import { isDestructiveBotTargetAction, planDoasActions, type DoasActionName, type DoasExecutionTarget, type DoasPlanRejection } from './actionPlanner';
 import { parseDoasConfig, type DoasConfig } from './config';
@@ -465,7 +466,7 @@ export function registerDoasCommands(context: PluginCommandContext): void {
       return { handled: true, text: ctx.t('official.doas.groupChatFlagPrivateOnly') };
     }
     const scopeId = requireScopeId(ctx);
-    const config = parseDoasConfig(await runtime.configFor(scopeId, ctx.message.senderWid));
+    const config = parseDoasConfig(await runtime.configFor(scopeId, doasCommandIdentityId(ctx)));
     const target = primaryTarget(ctx);
     const capabilities = target && context.botCapabilitiesFor
       ? await context.botCapabilitiesFor(target.groupWid)
@@ -491,7 +492,7 @@ export function registerDoasCommands(context: PluginCommandContext): void {
       }
 
       const scopeId = requireScopeId(ctx);
-      const config = parseDoasConfig(await runtime.configFor(scopeId, ctx.message.senderWid));
+      const config = parseDoasConfig(await runtime.configFor(scopeId, doasCommandIdentityId(ctx)));
       if (!config.enabled) {
         return { handled: true, text: ctx.t('official.doas.disabled') };
       }
@@ -541,13 +542,14 @@ export function registerDoasCommands(context: PluginCommandContext): void {
       }
 
       const actionInput = actionInputFor(ctx, actionName, parsed.args);
+      const botProtection = await botProtectionInput(context, actionName, actionInput.userWid);
       const plan = planDoasActions({
         actionName,
         targets: targetResolution.targets,
         config,
         confirmed: parsed.confirmed,
         fanout: targetResolution.fanout,
-        ...(await botProtectionInput(context, actionName)),
+        ...botProtection,
         ...(await parentCommunityInput(context, scopeId, actionName)),
         ...actionInput
       });
@@ -733,7 +735,7 @@ async function resolveTargets(input: {
   }
 
   const fanoutPermission = await input.context.explainPermission?.({
-    actorWid: input.commandContext.message.senderWid,
+    actorIdentityId: doasCommandIdentityId(input.commandContext),
     action: DOAS_PERMISSIONS.communityFanout,
     scopeId: input.scopeId,
     pluginId: DOAS_PLUGIN_ID,
@@ -760,6 +762,13 @@ async function resolveTargets(input: {
     };
   }
   return { ok: true, targets, fanout: true };
+}
+
+function doasCommandIdentityId(context: CommandContext): string {
+  if (!context.actor) {
+    throw new Error('DoAS commands require an authoritative message actor.');
+  }
+  return requireStableIdentityAddress(context.actor).identityId;
 }
 
 function parseDoasArgs(args: string[]): ParsedDoasArgs {
@@ -1197,13 +1206,27 @@ async function parentCommunityInput(
 
 async function botProtectionInput(
   context: PluginCommandContext,
-  actionName: DoasActionName
-): Promise<{ botWid?: string | undefined }> {
-  if (!isDestructiveBotTargetAction(actionName)) {
+  actionName: DoasActionName,
+  userWid: string | undefined
+): Promise<{ userIdentityId?: string | undefined; botIdentityId?: string | undefined }> {
+  if (!isDestructiveBotTargetAction(actionName) || !userWid) {
     return {};
   }
-  const botWid = await context.getCurrentBotWid?.().catch(() => undefined);
-  return botWid ? { botWid } : {};
+  if (!context.getCurrentBotWid || !context.resolveIdentityAddress) {
+    throw new Error('Authoritative identity resolution is unavailable for destructive Do As actions.');
+  }
+  const botWid = await context.getCurrentBotWid();
+  if (!botWid) {
+    throw new Error('The WhatsApp session identity is unavailable for destructive Do As actions.');
+  }
+  const [userIdentity, botIdentity] = await Promise.all([
+    context.resolveIdentityAddress(userWid),
+    context.resolveIdentityAddress(botWid)
+  ]);
+  return {
+    userIdentityId: userIdentity.identityId,
+    botIdentityId: botIdentity.identityId
+  };
 }
 
 function targetResolutionText(ctx: CommandContext, resolution: Exclude<TargetResolution, { ok: true }>): string {

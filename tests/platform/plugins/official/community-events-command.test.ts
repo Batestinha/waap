@@ -13,10 +13,10 @@ import { createPluginDatabaseRegistry, migratePluginDatabases } from '../../../.
 import { MemoryPluginEphemeralStore } from '../../../../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
 import { MockTransportAdapter } from '../../../support/transportTypes';
 import { eventsPlugin } from '../../../../src/plugins/official/community-events';
-import { handleEventGroupTitleChangeIntent } from '../../../../src/plugins/official/community-events/commands';
 import { parseEventsConfig } from '../../../../src/plugins/official/community-events/config';
 import { eventJsonLogPath } from '../../../../src/plugins/official/community-events/log';
 import { eventsManifest, EVENTS_JOBS, EVENTS_PLUGIN_ID, eventsDatabases } from '../../../../src/plugins/official/community-events/manifest';
+import { materializeEventLifecycle } from '../../../../src/plugins/official/community-events/materialize';
 import {
   eventsDatabase,
   getEvent,
@@ -24,6 +24,7 @@ import {
   insertEvent,
   listCalendarEvents,
   listCreatedGroupParticipants,
+  listEventAnnouncementMessages,
   markEventCleaned,
   newEventId,
   type StoredEventRecord
@@ -41,17 +42,35 @@ import {
 import { MemoryPluginDataStore, normalizedMessage } from './testUtils';
 import { identityAddressResolution } from '../../../identityAddressTestDouble';
 
-function testActor(wid: string, aliases: string[] = [wid]) {
+function testIdentityId(wid: string): string {
+  return `identity-${wid.split('@')[0]}`;
+}
+
+function testIdentityAddress(wid: string, aliases: string[] = [wid]) {
+  return {
+    ...identityAddressResolution(wid, aliases, wid),
+    identityId: testIdentityId(wid)
+  };
+}
+
+function testActor(
+  wid: string,
+  aliases: string[] = [wid],
+  identityId = testIdentityId(wid)
+) {
   return {
     wid,
     aliases,
-    identityAddress: identityAddressResolution(wid, aliases, wid),
+    identityAddress: {
+      ...identityAddressResolution(wid, aliases, wid),
+      identityId
+    },
     fromMe: false
   };
 }
 
 describe('official.community-events command flow startup', () => {
-  it('starts private event setup without a redundant started reply', async () => {
+  it('shows usage for bare /event and starts private setup only with /event new', async () => {
     const router = new CommandRouter({
       authorize: vi.fn().mockResolvedValue({
         allowed: true,
@@ -86,14 +105,38 @@ describe('official.community-events command flow startup', () => {
       enqueuePluginJob: vi.fn().mockResolvedValue(undefined)
     });
 
-    const message = normalizedMessage({
+    const usageMessage = normalizedMessage({
       body: '/event',
       chatId: 'creator@c.us',
       senderWid: 'creator@c.us',
       authorWid: 'creator@c.us',
       context: 'private'
     });
-    const command = parseCommand('/event', message.mentions.map((mention) => mention.wid));
+    const usageCommand = parseCommand('/event', []);
+    if (!usageCommand) {
+      throw new Error('Expected /event to parse as a command.');
+    }
+    await expect(router.route({
+      message: usageMessage,
+      command: usageCommand,
+      transport: new MockTransportAdapter(),
+      actor: testActor('creator@c.us')
+    })).resolves.toMatchObject({
+      response: {
+        kind: 'text',
+        text: eventsManifest.defaultMessages['official.community-events.usage']
+      }
+    });
+    expect(flowEngine.startFlow).not.toHaveBeenCalled();
+
+    const message = normalizedMessage({
+      body: '/event new',
+      chatId: 'creator@c.us',
+      senderWid: 'creator@c.us',
+      authorWid: 'creator@c.us',
+      context: 'private'
+    });
+    const command = parseCommand('/event new', message.mentions.map((mention) => mention.wid));
     if (!command) {
       throw new Error('Expected /event to parse as a command.');
     }
@@ -132,6 +175,16 @@ describe('official.community-events command flow startup', () => {
       allowed: false,
       reasons: ['Current managed group membership is required for this action.']
     }));
+    const actorAliases = ['118000720031768@lid', '351928338869@c.us'];
+    const actorIdentityId = 'identity-lid-actor';
+    const resolveIdentityAddress = vi.fn(async (wid: string) => ({
+      ...identityAddressResolution(wid, actorAliases, '118000720031768@lid'),
+      identityId: actorIdentityId
+    }));
+    const resolveStableIdentityById = vi.fn(async () => ({
+      ...identityAddressResolution('118000720031768@lid', actorAliases, '118000720031768@lid'),
+      identityId: actorIdentityId
+    }));
 
     eventsPlugin.registerCommands?.({
       router,
@@ -148,18 +201,20 @@ describe('official.community-events command flow startup', () => {
       enabledFor: vi.fn().mockResolvedValue(true),
       setConfig: vi.fn().mockResolvedValue(undefined),
       communityAnnouncementGroupWidForScope: vi.fn().mockResolvedValue('announce@g.us'),
+      resolveIdentityAddress,
+      resolveStableIdentityById,
       explainPermission,
       enqueuePluginJob: vi.fn().mockResolvedValue(undefined)
     });
 
     const message = normalizedMessage({
-      body: '/event',
+      body: '/event new',
       chatId: 'group@g.us',
       senderWid: '118000720031768@lid',
       authorWid: '118000720031768@lid',
       context: 'group'
     });
-    const command = parseCommand('/event', message.mentions.map((mention) => mention.wid));
+    const command = parseCommand('/event new', message.mentions.map((mention) => mention.wid));
     if (!command) {
       throw new Error('Expected /event to parse as a command.');
     }
@@ -168,7 +223,7 @@ describe('official.community-events command flow startup', () => {
       message,
       command,
       transport: new MockTransportAdapter(),
-      actor: testActor('118000720031768@lid', ['118000720031768@lid', '351928338869@c.us'])
+      actor: testActor('118000720031768@lid', actorAliases, actorIdentityId)
     });
 
     expect(result.response).toMatchObject({
@@ -199,9 +254,10 @@ describe('official.community-events command flow startup', () => {
     expect(dataStore.values()[0]).toMatchObject({
       flowSessionId: 'flow-session-1',
       chatId: '118000720031768@lid',
-      actorWid: '118000720031768@lid',
-      actorAliases: ['118000720031768@lid', '351928338869@c.us']
+      actorWid: '351928338869@c.us',
+      actorIdentityId
     });
+    expect(dataStore.values()[0]).not.toHaveProperty('actorAliases');
 
     const startInput = flowEngine.startFlow.mock.calls[0]?.[0];
     const definition = startInput.definition;
@@ -226,13 +282,18 @@ describe('official.community-events command flow startup', () => {
     const activeTransport = new MockTransportAdapter();
     await expect(handler({ flowSessionId: 'flow-session-1' }, activeTransport)).resolves.toBe(true);
 
+    expect(resolveStableIdentityById).toHaveBeenCalledOnce();
+    expect(resolveStableIdentityById).toHaveBeenCalledWith(actorIdentityId);
+    expect(resolveIdentityAddress).not.toHaveBeenCalled();
+
     expect(explainPermission).toHaveBeenCalledWith(expect.objectContaining({
-      actorWid: '118000720031768@lid',
+      actorIdentityId,
       action: 'events.create.climbing',
       scopeId: 'scope-1',
       groupId: 'group-1',
       groupWid: 'group@g.us',
-      requiresCurrentManagedGroupMembership: true
+      requiresCurrentManagedGroupMembership: true,
+      currentManagedGroupMembershipMode: 'effective_scope'
     }));
     expect(activeTransport.sentMessages[0]).toMatchObject({
       chatId: '118000720031768@lid',
@@ -241,6 +302,82 @@ describe('official.community-events command flow startup', () => {
         text: eventsManifest.defaultMessages['official.community-events.permissionDenied']
       }
     });
+  });
+
+  it('lists only active future events in chronological order with their stable event ids', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-08-05T12:00:00.000Z'));
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-list-command-db-'));
+    try {
+      const harness = await createCreationHarness(rootDir, parseEventsConfig({
+        enabled: true,
+        timezone: 'Europe/Lisbon'
+      }));
+      try {
+        const db = eventsDatabase(harness.registry);
+        insertEventFixture(db, {
+          id: 'evt-list-second',
+          pollWaMsgId: 'poll-list-second',
+          groupTitle: 'Second planned event',
+          startsAt: '2026-08-07T09:00:00.000Z'
+        });
+        insertEventFixture(db, {
+          id: 'evt-list-first',
+          pollWaMsgId: 'poll-list-first',
+          groupTitle: 'First planned event',
+          startsAt: '2026-08-06T09:00:00.000Z'
+        });
+        insertEventFixture(db, {
+          id: 'evt-list-past',
+          pollWaMsgId: 'poll-list-past',
+          groupTitle: 'Past active event',
+          startsAt: '2026-08-04T09:00:00.000Z'
+        });
+        insertEventFixture(db, {
+          id: 'evt-list-completed',
+          pollWaMsgId: 'poll-list-completed',
+          eventStatus: 'completed',
+          groupTitle: 'Completed future event',
+          startsAt: '2026-08-08T09:00:00.000Z'
+        });
+        insertEventFixture(db, {
+          id: 'evt-list-cancelled',
+          pollWaMsgId: 'poll-list-cancelled',
+          eventStatus: 'cancelled',
+          groupTitle: 'Cancelled future event',
+          startsAt: '2026-08-09T09:00:00.000Z'
+        });
+        insertEventFixture(db, {
+          id: 'evt-list-other-scope',
+          pollWaMsgId: 'poll-list-other-scope',
+          scopeId: 'scope-other',
+          groupTitle: 'Other scope event',
+          startsAt: '2026-08-05T13:00:00.000Z'
+        });
+
+        const result = await harness.run('/event list', {
+          chatId: 'creator@c.us',
+          senderWid: 'creator@c.us',
+          authorWid: 'creator@c.us',
+          context: 'private'
+        });
+        expect(result.response).toMatchObject({ kind: 'text' });
+        const text = result.response?.kind === 'text' ? result.response.text : '';
+
+        expect(text).toContain('evt-list-first');
+        expect(text).toContain('evt-list-second');
+        expect(text.indexOf('evt-list-first')).toBeLessThan(text.indexOf('evt-list-second'));
+        expect(text).not.toContain('evt-list-past');
+        expect(text).not.toContain('evt-list-completed');
+        expect(text).not.toContain('evt-list-cancelled');
+        expect(text).not.toContain('evt-list-other-scope');
+      } finally {
+        harness.registry.closeAll();
+      }
+    } finally {
+      vi.useRealTimers();
+      rmSync(rootDir, { recursive: true, force: true });
+    }
   });
 
   it('acknowledges group fallback when private event setup cannot be delivered', async () => {
@@ -288,13 +425,13 @@ describe('official.community-events command flow startup', () => {
     });
 
     const message = normalizedMessage({
-      body: '/event',
+      body: '/event new',
       chatId: 'group@g.us',
       senderWid: 'creator@c.us',
       authorWid: 'creator@c.us',
       context: 'group'
     });
-    const command = parseCommand('/event', message.mentions.map((mention) => mention.wid));
+    const command = parseCommand('/event new', message.mentions.map((mention) => mention.wid));
     if (!command) {
       throw new Error('Expected /event to parse as a command.');
     }
@@ -403,11 +540,19 @@ describe('official.community-events command flow startup', () => {
           communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us'),
           ensureChatArchivePolicyForScope,
           getGroupInviteCode,
+          resolveIdentityAddress: vi.fn(async (wid: string) => testIdentityAddress(
+            wid,
+            ['creator@lid', 'creator@c.us']
+          )),
+          resolveStableIdentityById: vi.fn(async () => testIdentityAddress(
+            'creator@lid',
+            ['creator@lid', 'creator@c.us']
+          )),
           explainPermission: vi.fn(async () => ({ allowed: true, reasons: [] })),
           enqueuePluginJob
         });
 
-        const body = '/event';
+        const body = '/event new';
         const message = normalizedMessage({
           body,
           chatId: 'group@g.us',
@@ -459,11 +604,11 @@ describe('official.community-events command flow startup', () => {
           serviceId: COMMUNITY_SUBGROUPS_SERVICE_ID,
           method: COMMUNITY_SUBGROUPS_CREATE_METHOD,
           scopeId: 'scope-1',
-          actorWid: 'creator@lid',
+          actorIdentityId: 'identity-creator',
           groupWid: 'community@g.us',
           input: expect.objectContaining({
             title: expect.stringContaining('Bouldering in Sintra'),
-            participantWids: ['creator@lid'],
+            participantWids: ['creator@c.us'],
             parentCommunityWid: 'community@g.us'
           })
         }));
@@ -498,9 +643,9 @@ describe('official.community-events command flow startup', () => {
           expect.objectContaining({
             chatId: 'announce@g.us',
             kind: 'text',
-            payload: {
+            payload: expect.objectContaining({
               text: expect.stringContaining('Alice created')
-            }
+            })
           }),
           expect.objectContaining({
             chatId: 'creator@lid',
@@ -759,9 +904,9 @@ describe('official.community-events command flow startup', () => {
           expect.objectContaining({
             chatId: 'announce@g.us',
             kind: 'text',
-            payload: {
+            payload: expect.objectContaining({
               text: 'Subscribe to Events: https://operator.example/api/v1/plugins/official.community-events/calendar/runtime-1/scope-1/events.ics?token=calendar-token'
-            }
+            })
           }),
           expect.objectContaining({
             chatId: 'creator@lid',
@@ -993,6 +1138,69 @@ describe('official.community-events command flow startup', () => {
     }
   });
 
+  it('authorizes a pending location reply by identity ID, not overlapping aliases', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-command-db-'));
+    try {
+      const harness = await createCreationHarness(
+        rootDir,
+        eventsConfigWithCalendarHint({ sendOnPollPublished: false })
+      );
+      try {
+        const { promptInput } = await harness.startEventFlowToLocationPrompt(24);
+        harness.pluginContext.resolveIdentityAddress.mockImplementation(async (wid: string) => wid === 'intruder@lid'
+          ? {
+              ...identityAddressResolution(wid, ['intruder@lid', 'creator@c.us']),
+              identityId: 'identity-intruder'
+            }
+          : testIdentityAddress(wid, ['creator@lid', 'creator@c.us']));
+        harness.pluginContext.resolveIdentityAddress.mockClear();
+        const handler = locationSelectionHandler(harness.flowEngine);
+        const selection = {
+          flowPromptId: 'location-prompt',
+          purpose: 'official.community-events.location.select',
+          subjectType: 'CommunityEventLocation',
+          subjectId: promptInput.subjectId,
+          selectedOptions: [{
+            id: '0',
+            label: 'Sintra, Lisbon, Portugal',
+            number: 1
+          }],
+          selectionRule: PollSelectionRule.SINGLE
+        } as const;
+
+        await expect(handler({
+          ...selection,
+          voterIdentityId: 'identity-intruder',
+          voterWid: 'intruder@lid'
+        }, harness.activeTransport))
+          .resolves.toBe(true);
+        expect(harness.activeTransport.sentMessages).toContainEqual(expect.objectContaining({
+          chatId: 'creator@lid',
+          kind: 'text',
+          payload: {
+            text: eventsManifest.defaultMessages['official.community-events.location.wrongRequester']
+          }
+        }));
+        expect(await harness.ephemeralStore.get(`event-location-selection:${promptInput.subjectId}`))
+          .toBeDefined();
+        expect(harness.doasPollServiceCall).not.toHaveBeenCalled();
+
+        await expect(handler({
+          ...selection,
+          voterIdentityId: 'identity-creator',
+          voterWid: 'creator@lid'
+        }, harness.activeTransport))
+          .resolves.toBe(true);
+        expect(harness.doasPollServiceCall).toHaveBeenCalledTimes(1);
+        expect(harness.pluginContext.resolveIdentityAddress).not.toHaveBeenCalled();
+      } finally {
+        harness.registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
   it('cancels pending location confirmation instead of geocoding slash replies', async () => {
     const rootDir = mkdtempSync(path.join(tmpdir(), 'events-command-db-'));
     try {
@@ -1012,13 +1220,14 @@ describe('official.community-events command flow startup', () => {
         const result = await cancellation?.cancel({
           message: normalizedMessage({
             body: '/cancel',
-            chatId: 'creator@lid',
-            senderWid: 'creator@lid',
-            authorWid: 'creator@lid',
+            chatId: 'creator@c.us',
+            senderWid: 'creator@c.us',
+            authorWid: 'creator@c.us',
             context: 'private'
           }),
-          actor: testActor('creator@lid', ['creator@lid', 'creator@c.us']),
-          actorWids: ['creator@lid', 'creator@c.us'],
+          actor: testActor('creator@c.us', ['creator@c.us']),
+          actorIdentityId: 'identity-creator',
+          actorWid: 'creator@c.us',
           scopeIds: [],
           cancelledFlows: []
         });
@@ -1033,7 +1242,7 @@ describe('official.community-events command flow startup', () => {
           subjectId: promptInput.subjectId
         });
         expect(await harness.ephemeralStore.get(`event-location-selection:${promptInput.subjectId}`)).toBeUndefined();
-        expect(await harness.ephemeralStore.get('event-location-selection-active:creator@lid')).toBeUndefined();
+        expect(await harness.ephemeralStore.get('event-location-selection-active-identity:identity-creator')).toBeUndefined();
 
         const handler = locationSelectionHandler(harness.flowEngine);
         await expect(handler({
@@ -1041,6 +1250,7 @@ describe('official.community-events command flow startup', () => {
           purpose: 'official.community-events.location.select',
           subjectType: 'CommunityEventLocation',
           subjectId: promptInput.subjectId,
+          voterIdentityId: 'identity-creator',
           voterWid: 'creator@lid',
           selectedOptions: [{
             id: 'location-query',
@@ -1101,9 +1311,9 @@ describe('official.community-events command flow startup', () => {
           expect.objectContaining({
             chatId: 'announce@g.us',
             kind: 'text',
-            payload: {
+            payload: expect.objectContaining({
               text: 'Subscribe to Events: https://topomare.example/plugins/local_event_calendar/feed.php?token=feed-token'
-            }
+            })
           })
         ]));
       } finally {
@@ -1272,6 +1482,82 @@ describe('official.community-events command flow startup', () => {
     }
   });
 
+  it('authorizes cancellation by durable identity across a creator address change', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-command-db-'));
+    try {
+      const explainPermission = vi.fn(async () => ({ allowed: false, reasons: ['denied'] }));
+      const harness = await createCancellationHarness(rootDir, { explainPermission });
+      try {
+        const eventId = insertEventFixture(harness.db, {
+          actorWid: 'creator@c.us',
+          pollWaMsgId: 'poll-creator-address-change'
+        });
+
+        const result = await harness.run(`/event cancel ${eventId}`, {
+          senderWid: 'creator@lid',
+          authorWid: 'creator@lid'
+        }, testActor('creator@lid', ['creator@lid', 'creator@c.us']));
+
+        expect(result.response).toMatchObject({
+          kind: 'text',
+          text: eventsManifest.defaultMessages['official.community-events.cancel.started']
+        });
+        expect(explainPermission).not.toHaveBeenCalled();
+        expect(harness.dataStore.values()[0]).toMatchObject({
+          actorWid: 'creator@c.us',
+          actorIdentityId: 'identity-creator',
+          creatorIdentityIds: { [eventId]: 'identity-creator' }
+        });
+        expect(harness.dataStore.values()[0]).not.toHaveProperty('actorAliases');
+
+        await completeCancelFlow(harness);
+        expect(explainPermission).not.toHaveBeenCalled();
+        expect(getEvent(harness.db, eventId)).toMatchObject({
+          eventStatus: 'cancelled',
+          cancelledByWid: 'creator@c.us'
+        });
+      } finally {
+        harness.registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('does not treat actor aliases as event ownership and checks manager permission once', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-command-db-'));
+    try {
+      const explainPermission = vi.fn(async () => ({ allowed: false, reasons: ['denied'] }));
+      const harness = await createCancellationHarness(rootDir, { explainPermission });
+      try {
+        const eventId = insertEventFixture(harness.db, {
+          actorWid: 'creator@c.us',
+          pollWaMsgId: 'poll-alias-is-not-ownership'
+        });
+
+        const result = await harness.run(`/event cancel ${eventId}`, {
+          senderWid: 'other@c.us',
+          authorWid: 'other@c.us'
+        }, testActor('other@c.us', ['other@c.us', 'creator@c.us'], 'identity-other'));
+
+        expect(result.response).toMatchObject({
+          kind: 'text',
+          text: eventsManifest.defaultMessages['official.community-events.cancel.permissionDenied']
+        });
+        expect(explainPermission).toHaveBeenCalledTimes(1);
+        expect(explainPermission).toHaveBeenCalledWith(expect.objectContaining({
+          actorIdentityId: 'identity-other',
+          action: 'events.manage'
+        }));
+        expect(harness.flowEngine.startFlow).not.toHaveBeenCalled();
+      } finally {
+        harness.registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
   it('requires creator or events.manage permission to cancel by event id', async () => {
     const rootDir = mkdtempSync(path.join(tmpdir(), 'events-command-db-'));
     try {
@@ -1327,7 +1613,7 @@ describe('official.community-events command flow startup', () => {
         await completeCancelFlow(harness);
 
         expect(explainPermission).toHaveBeenCalledWith(expect.objectContaining({
-          actorWid: 'admin@c.us',
+          actorIdentityId: 'identity-admin',
           action: 'events.manage',
           scopeId: 'scope-1',
           requiresCurrentManagedGroupMembership: false
@@ -1444,7 +1730,320 @@ describe('official.community-events command flow startup', () => {
     }
   });
 
-  it('disambiguates a changed /title location before mutating the exact event', async () => {
+  it('authorizes event edits by durable identity and persists only canonical authorization state', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-command-db-'));
+    try {
+      const harness = await createCreationHarness(rootDir, parseEventsConfig({ enabled: true }));
+      try {
+        const db = eventsDatabase(harness.registry);
+        insertEventFixture(db, {
+          actorWid: 'creator@c.us',
+          groupLifecycleStatus: 'poll_closed',
+          pollWaMsgId: 'poll-edit-address-change',
+          subgroupChatId: 'event-group@g.us',
+          closedAt: '2026-07-11T00:30:00.000Z'
+        });
+
+        const result = await harness.run('/event edit', {
+          chatId: 'event-group@g.us',
+          senderWid: 'creator@lid',
+          authorWid: 'creator@lid',
+          context: 'group'
+        });
+
+        expect(result.response).toMatchObject({
+          kind: 'text',
+          text: eventsManifest.defaultMessages['official.community-events.update.startedPrivate']
+        });
+        expect(harness.pluginContext.explainPermission).not.toHaveBeenCalled();
+        expect(harness.dataStore.values()[0]).toMatchObject({
+          actorWid: 'creator@c.us',
+          actorIdentityId: 'identity-creator',
+          creatorIdentityId: 'identity-creator'
+        });
+        expect(harness.dataStore.values()[0]).not.toHaveProperty('actorAliases');
+      } finally {
+        harness.registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it.each([
+    { label: 'cancelled', eventStatus: 'cancelled', groupLifecycleStatus: 'poll_closed' },
+    { label: 'failed', eventStatus: 'failed', groupLifecycleStatus: 'poll_closed' },
+    { label: 'missed', eventStatus: 'failed', groupLifecycleStatus: 'missed' }
+  ] as const)(
+    'does not select a $label event for a subgroup-originated /event edit',
+    async ({ eventStatus, groupLifecycleStatus }) => {
+      const rootDir = mkdtempSync(path.join(tmpdir(), 'events-command-db-'));
+      try {
+        const harness = await createCreationHarness(rootDir, parseEventsConfig({ enabled: true }));
+        try {
+          const db = eventsDatabase(harness.registry);
+          insertEventFixture(db, {
+            eventStatus,
+            groupLifecycleStatus,
+            pollWaMsgId: `poll-edit-${eventStatus}`,
+            subgroupChatId: 'event-group@g.us',
+            closedAt: '2026-07-11T00:30:00.000Z'
+          });
+
+          const result = await harness.run('/event edit', {
+            chatId: 'event-group@g.us',
+            senderWid: 'creator@c.us',
+            authorWid: 'creator@c.us',
+            context: 'group'
+          });
+
+          expect(result).toMatchObject({
+            handled: true,
+            response: {
+              kind: 'text',
+              text: eventsManifest.defaultMessages['official.community-events.edit.noEvents']
+            }
+          });
+          expect(harness.flowEngine.startFlow).not.toHaveBeenCalled();
+        } finally {
+          harness.registry.closeAll();
+        }
+      } finally {
+        rmSync(rootDir, { recursive: true, force: true });
+      }
+    }
+  );
+
+  it('rejects an /event edit when the event becomes non-editable during location disambiguation', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-08-03T12:00:00.000Z'));
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-edit-status-race-db-'));
+    try {
+      const harness = await createCreationHarness(rootDir, parseEventsConfig({ enabled: true }));
+      try {
+        const db = eventsDatabase(harness.registry);
+        const eventId = insertEventFixture(db, {
+          groupLifecycleStatus: 'poll_closed',
+          pollWaMsgId: 'poll-edit-status-race',
+          subgroupChatId: 'event-group@g.us',
+          groupTitle: 'Bouldering in Sintra: Saturday, 11-07-26',
+          subgroupTitle: 'Bouldering in Sintra: Saturday, 11-07-26',
+          closedAt: '2026-07-11T00:30:00.000Z',
+          eventLocation: {
+            source: 'question',
+            displayLabel: 'Sintra',
+            resolvedLabel: 'Sintra, Lisbon, Portugal',
+            latitude: 38.8029,
+            longitude: -9.3817,
+            timezone: 'Europe/Lisbon',
+            query: 'Sintra',
+            provider: 'nominatim',
+            providerRef: '12345'
+          }
+        });
+        const before = getEvent(db, eventId)!;
+        const { activeTransport } = await startTitleUpdateToLocationPrompt(harness, {
+          subgroupChatId: 'event-group@g.us',
+          place: 'Cascais',
+          localDate: '2026-08-04',
+          localTime: '15:30',
+          style: 'Trad'
+        });
+
+        db.run(
+          `UPDATE event_records
+              SET event_status = 'cancelled'
+            WHERE id = ?`,
+          eventId
+        );
+        expect(getEvent(db, eventId)).toMatchObject({
+          eventStatus: 'cancelled',
+          updatedAt: before.updatedAt
+        });
+
+        await completeLocationSelection(harness.flowEngine, activeTransport, [{
+          id: '0',
+          label: 'Cascais, Lisbon, Portugal',
+          number: 1
+        }], {
+          place: 'Cascais',
+          optionLabels: ['Cascais, Lisbon, Portugal']
+        });
+
+        expect(getEvent(db, eventId)).toMatchObject({
+          eventStatus: 'cancelled',
+          groupTitle: before.groupTitle,
+          subgroupTitle: before.subgroupTitle,
+          answers: before.answers,
+          eventLocation: before.eventLocation,
+          updatedAt: before.updatedAt
+        });
+        expect(activeTransport.sentMessages).toContainEqual({
+          chatId: 'creator@lid',
+          kind: 'text',
+          payload: {
+            text: eventsManifest.defaultMessages['official.community-events.update.invalid']
+          }
+        });
+        expect(activeTransport.sentMessages).not.toContainEqual(expect.objectContaining({ kind: 'setGroupSubject' }));
+        expect(harness.enqueuePluginJob).not.toHaveBeenCalled();
+      } finally {
+        harness.registry.closeAll();
+      }
+    } finally {
+      vi.useRealTimers();
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('announces one changed /event edit durably and suppresses retry and no-op duplicates', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-08-05T12:00:00.000Z'));
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-edit-announcement-command-db-'));
+    try {
+      const baseConfig = parseEventsConfig({ enabled: true, timezone: 'Europe/Lisbon' });
+      const baseProfile = baseConfig.eventProfiles[0]!;
+      const announcementTemplate = 'EDIT {eventId}: {previousGroupDisplayName} -> {groupDisplayName} by {editorDisplayName}';
+      const harness = await createCreationHarness(rootDir, parseEventsConfig({
+        enabled: true,
+        timezone: 'Europe/Lisbon',
+        calendars: baseConfig.calendars,
+        eventProfiles: [{
+          ...baseProfile,
+          eventEditAnnouncement: {
+            enabled: true,
+            template: announcementTemplate
+          }
+        }]
+      }));
+      try {
+        const db = eventsDatabase(harness.registry);
+        const eventId = insertEventFixture(db, {
+          id: 'evt-edit-announcement',
+          pollWaMsgId: 'poll-edit-announcement',
+          groupLifecycleStatus: 'poll_closed',
+          subgroupChatId: 'event-group@g.us',
+          groupTitle: 'Bouldering in Sintra: Monday, 10-08-26',
+          subgroupTitle: 'Bouldering in Sintra: Monday, 10-08-26',
+          answers: {
+            place: 'Sintra',
+            startDate: '2026-08-10',
+            startTime: '09:30',
+            style: 'Bouldering'
+          },
+          eventLocation: {
+            source: 'question',
+            displayLabel: 'Sintra',
+            resolvedLabel: 'Sintra, Lisbon, Portugal',
+            latitude: 38.8029,
+            longitude: -9.3817,
+            timezone: 'Europe/Lisbon',
+            query: 'Sintra',
+            provider: 'nominatim',
+            providerRef: '12345'
+          },
+          startsAt: '2026-08-10T08:30:00.000Z',
+          startsAtUtc: '2026-08-10T08:30:00.000Z',
+          localDate: '2026-08-10',
+          localTime: '09:30',
+          place: 'Sintra',
+          closeAt: '2026-08-10T00:30:00.000Z',
+          cleanupAt: '2026-08-12T08:30:00.000Z',
+          calendarDurationMinutes: 240,
+          calendarLocation: 'Sintra',
+          closedAt: '2026-08-10T00:30:00.000Z'
+        });
+        harness.flowEngine.startFlow
+          .mockReset()
+          .mockResolvedValueOnce({ flowSessionId: 'flow-edit-changed' })
+          .mockResolvedValueOnce({ flowSessionId: 'flow-edit-noop' });
+        const activeTransport = new MockTransportAdapter();
+
+        const completeEdit = async (flowSessionId: string, style: string) => {
+          const started = await harness.run('/event edit', {
+            chatId: 'event-group@g.us',
+            senderWid: 'creator@lid',
+            authorWid: 'creator@lid',
+            senderDisplayName: 'Alice',
+            context: 'group'
+          });
+          expect(started).toMatchObject({ handled: true });
+
+          const startInput = harness.flowEngine.startFlow.mock.calls.at(-1)?.[0];
+          const definition = startInput.definition;
+          let state: any = {
+            currentStepId: definition.initialStepId,
+            history: [],
+            data: startInput.initialData
+          };
+          for (const answer of ['Sintra', '2026-08-10', '09:30', style]) {
+            const resolution = resolveFlowStepInput(definition, state, answer);
+            expect(resolution.status).toBe('continue');
+            state = resolution.state;
+          }
+          const confirmation = resolveFlowStepInput(definition, state, '1');
+          expect(confirmation.status).toBe('complete');
+          harness.flowEngine.getSessionSnapshot.mockResolvedValue({
+            id: flowSessionId,
+            flowType: definition.flowType,
+            scopeId: 'scope-1',
+            chatId: 'creator@lid',
+            state: confirmation.state
+          });
+          const handler = flowCompletionHandler(harness.flowEngine, definition.flowType);
+          await expect(handler({ flowSessionId }, activeTransport)).resolves.toBe(true);
+          return handler;
+        };
+
+        const changedHandler = await completeEdit('flow-edit-changed', 'Trad');
+        const expectedAnnouncement =
+          `EDIT ${eventId}: Bouldering in Sintra: Monday, 10-08-26 -> Trad in Sintra: Monday, 10-08-26 by Alice`;
+        const announcements = () => activeTransport.sentMessages.filter((entry) =>
+          entry.chatId === 'announce@g.us' && entry.kind === 'text'
+        );
+        expect(announcements()).toEqual([{
+          chatId: 'announce@g.us',
+          kind: 'text',
+          payload: {
+            text: expectedAnnouncement,
+            options: {
+              idempotencyKey: `community-events:event_edit:${eventId}:flow-edit-changed`
+            }
+          }
+        }]);
+        expect(listEventAnnouncementMessages(db, eventId)).toEqual([
+          expect.objectContaining({
+            eventId,
+            kind: 'event_edit',
+            deliveryKey: 'flow-edit-changed',
+            chatId: 'announce@g.us'
+          })
+        ]);
+
+        await expect(changedHandler(
+          { flowSessionId: 'flow-edit-changed' },
+          activeTransport
+        )).resolves.toBe(false);
+        expect(announcements()).toHaveLength(1);
+
+        await completeEdit('flow-edit-noop', 'Trad');
+        expect(announcements()).toHaveLength(1);
+        expect(listEventAnnouncementMessages(db, eventId)).toHaveLength(1);
+        expect(activeTransport.sentMessages.some((entry) =>
+          entry.chatId === 'creator@lid' &&
+          entry.kind === 'text' &&
+          sentTextIncludes(entry, 'No event changes were needed')
+        )).toBe(true);
+      } finally {
+        harness.registry.closeAll();
+      }
+    } finally {
+      vi.useRealTimers();
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('disambiguates a changed /event edit location before mutating the exact event', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-08-03T12:00:00.000Z'));
     const rootDir = mkdtempSync(path.join(tmpdir(), 'events-title-location-db-'));
@@ -1490,7 +2089,7 @@ describe('official.community-events command flow startup', () => {
           serviceId: GEOCODER_SERVICE_ID,
           method: GEOCODER_GEOCODE_METHOD,
           scopeId: 'scope-1',
-          actorWid: 'creator@lid',
+          actorIdentityId: 'identity-creator',
           groupId: 'group-1',
           groupWid: 'group@g.us',
           input: expect.objectContaining({ query: 'Cascais' })
@@ -1510,7 +2109,7 @@ describe('official.community-events command flow startup', () => {
             label: eventsManifest.defaultMessages['official.community-events.location.freeText']
           },
           recipientWids: ['creator@lid'],
-          eligibleVoterWids: ['creator@lid', 'creator@c.us']
+          eligibleVoterIdentityIds: ['identity-creator']
         });
         expect(promptInput).not.toHaveProperty('presentation');
         expect(promptInput.privateDeliveryFallback).toEqual({
@@ -1526,8 +2125,7 @@ describe('official.community-events command flow startup', () => {
           searchQuery: 'Cascais',
           candidates: [{ label: 'Cascais, Lisbon, Portugal' }]
         });
-        expect(await ephemeralStore.get('event-location-selection-active:creator@lid')).toBe(promptInput.subjectId);
-        expect(await ephemeralStore.get('event-location-selection-active:creator@c.us')).toBe(promptInput.subjectId);
+        expect(await ephemeralStore.get('event-location-selection-active-identity:identity-creator')).toBe(promptInput.subjectId);
         expect(getEvent(db, eventId)).toEqual(before);
         expect(activeTransport.sentMessages).not.toContainEqual(expect.objectContaining({ kind: 'setGroupSubject' }));
 
@@ -1573,7 +2171,7 @@ describe('official.community-events command flow startup', () => {
     }
   });
 
-  it('keeps the /title display place while refining a non-empty geocoder search', async () => {
+  it('keeps the /event edit display place while refining a non-empty geocoder search', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-08-03T12:00:00.000Z'));
     const rootDir = mkdtempSync(path.join(tmpdir(), 'events-title-location-refine-db-'));
@@ -1684,7 +2282,7 @@ describe('official.community-events command flow startup', () => {
     }
   });
 
-  it('keeps a changed /title location open for free-text retry after zero geocoder results', async () => {
+  it('keeps a changed /event edit location open for free-text retry after zero geocoder results', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-08-03T12:00:00.000Z'));
     const rootDir = mkdtempSync(path.join(tmpdir(), 'events-title-location-empty-db-'));
@@ -1734,7 +2332,7 @@ describe('official.community-events command flow startup', () => {
             label: eventsManifest.defaultMessages['official.community-events.location.freeText']
           },
           recipientWids: ['creator@lid'],
-          eligibleVoterWids: ['creator@lid', 'creator@c.us']
+          eligibleVoterIdentityIds: ['identity-creator']
         });
         expect(promptInput).not.toHaveProperty('presentation');
         expect(promptInput.privateDeliveryFallback).toEqual({
@@ -1820,9 +2418,26 @@ describe('official.community-events command flow startup', () => {
     }
   });
 
-  it('renames an event in the past after confirmation and queues canonical completion cleanup', async () => {
+  it.each([
+    {
+      label: 'already-expired cleanup deadline',
+      now: '2026-08-03T12:00:00.000Z',
+      expectedRunAt: undefined,
+      expectedDedupePart: 'past-update:'
+    },
+    {
+      label: 'past start with a future cleanup deadline',
+      now: '2026-07-12T08:00:00.000Z',
+      expectedRunAt: '2026-07-13T08:30:00.000Z',
+      expectedDedupePart: 'updated:2026-07-13T08:30:00.000Z'
+    }
+  ])('marks an edited past event completed and queues canonical cleanup for $label', async ({
+    now,
+    expectedRunAt,
+    expectedDedupePart
+  }) => {
     vi.useFakeTimers();
-    vi.setSystemTime(new Date('2026-08-03T12:00:00.000Z'));
+    vi.setSystemTime(new Date(now));
     const rootDir = mkdtempSync(path.join(tmpdir(), 'events-title-update-db-'));
     try {
       const harness = await createCreationHarness(rootDir, parseEventsConfig({ enabled: true }));
@@ -1834,6 +2449,7 @@ describe('official.community-events command flow startup', () => {
           subgroupChatId: 'event-group@g.us',
           groupTitle: 'Old event title',
           subgroupTitle: 'Old event title',
+          updatedAt: now,
           closedAt: '2026-07-11T00:30:00.000Z',
           eventLocation: {
             source: 'question',
@@ -1847,32 +2463,11 @@ describe('official.community-events command flow startup', () => {
             providerRef: '12345'
           }
         });
-        const message = normalizedMessage({
-          body: '/title Trad in Sintra: Saturday, 11-07-26',
+        const started = await harness.run('/event edit', {
           chatId: 'event-group@g.us',
           senderWid: 'creator@c.us',
           authorWid: 'creator@c.us',
           context: 'group'
-        });
-        const command = parseCommand(message.body, message.mentions.map((mention) => mention.wid));
-        if (!command) throw new Error('Expected /title to parse as a command.');
-        const i18n = i18nForEvents();
-        const commandTransport = new MockTransportAdapter();
-        const started = await handleEventGroupTitleChangeIntent(harness.pluginContext as never, {
-          sourcePluginId: 'official.community-subgroups',
-          requestedTitle: command.rawArgs,
-          commandContext: {
-            message,
-            command,
-            transport: commandTransport,
-            actor: testActor('creator@c.us'),
-            scopeId: 'scope-1',
-            groupId: 'event-group-id',
-            groupWid: 'event-group@g.us',
-            managementMode: 'MANAGE',
-            locale: 'en',
-            t: i18n.translator('en')
-          }
         });
         expect(started).toMatchObject({ handled: true });
 
@@ -1889,7 +2484,9 @@ describe('official.community-events command flow startup', () => {
           state = resolution.state;
         }
         expect(definition.steps['confirm-climbing'].promptForState(state))
-          .toContain('immediately start managed subgroup cleanup');
+          .toContain('Managed subgroup cleanup:');
+        expect(definition.steps['confirm-climbing'].promptForState(state))
+          .toContain('Confirming marks the event completed now');
         const confirmation = resolveFlowStepInput(definition, state, '1');
         expect(confirmation.status).toBe('complete');
         state = confirmation.state;
@@ -1911,18 +2508,22 @@ describe('official.community-events command flow startup', () => {
           payload: { subject: 'Trad in Sintra: Saturday, 11-07-26' }
         });
         expect(activeTransport.sentMessages.some((entry) =>
-          entry.kind === 'text' && sentTextIncludes(entry, 'Completion and subgroup cleanup were queued.')
+          entry.kind === 'text' && sentTextIncludes(entry, 'Event marked completed now') &&
+          sentTextIncludes(entry, 'managed subgroup remains live until cleanup')
         )).toBe(true);
         expect(getEvent(db, eventId)).toMatchObject({
-          eventStatus: 'active',
+          eventStatus: 'completed',
           groupLifecycleStatus: 'poll_closed',
           calendarStatus: 'included',
           subgroupChatId: 'event-group@g.us',
           groupTitle: 'Trad in Sintra: Saturday, 11-07-26',
           subgroupTitle: 'Trad in Sintra: Saturday, 11-07-26',
           answers: expect.objectContaining({ style: 'Trad' }),
-          cleanupAt: '2026-08-03T12:00:00.000Z'
+          cleanupAt: '2026-07-13T08:30:00.000Z'
         });
+        expect(getEvent(db, eventId)?.updatedAt).toBe(
+          new Date(new Date(now).getTime() + 1).toISOString()
+        );
         expect(listCalendarEvents(db, 'scope-1')).toContainEqual(expect.objectContaining({
           id: eventId,
           groupTitle: 'Trad in Sintra: Saturday, 11-07-26',
@@ -1935,9 +2536,13 @@ describe('official.community-events command flow startup', () => {
           jobName: EVENTS_JOBS.cleanup,
           scopeId: 'scope-1',
           payload: { eventId, attempt: 0 },
-          dedupeKey: expect.stringContaining(`${EVENTS_JOBS.cleanup}:${eventId}:past-update:`)
+          dedupeKey: expect.stringContaining(`${EVENTS_JOBS.cleanup}:${eventId}:${expectedDedupePart}`)
         }));
-        expect(Object.hasOwn(cleanupRequest ?? {}, 'runAt')).toBe(false);
+        if (expectedRunAt) {
+          expect(cleanupRequest?.runAt).toEqual(new Date(expectedRunAt));
+        } else {
+          expect(Object.hasOwn(cleanupRequest ?? {}, 'runAt')).toBe(false);
+        }
         expect(harness.enqueuePluginJob).not.toHaveBeenCalledWith(expect.objectContaining({
           jobName: EVENTS_JOBS.weatherForecast
         }));
@@ -1951,7 +2556,177 @@ describe('official.community-events command flow startup', () => {
     }
   });
 
-  it('requires restarting /title when an ordinarily confirmed event becomes past before completion', async () => {
+  it('treats confirmed past completion as a change when every structured field is unchanged', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-07-12T08:00:00.000Z'));
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-unchanged-past-completion-db-'));
+    try {
+      const config = parseEventsConfig({ enabled: true, timezone: 'Europe/Lisbon' });
+      const harness = await createCreationHarness(rootDir, config);
+      try {
+        const db = eventsDatabase(harness.registry);
+        const profile = config.eventProfiles.find((candidate) => candidate.id === 'climbing')!;
+        const rawAnswers = {
+          place: 'Sintra',
+          startDate: '2026-07-11',
+          startTime: '09:30',
+          style: 'Bouldering'
+        };
+        const answers = {
+          profileId: profile.id,
+          answers: rawAnswers,
+          startsAt: new Date('2026-07-11T08:30:00.000Z'),
+          localDate: '2026-07-11',
+          localTime: '09:30'
+        };
+        const eventLocation = {
+          source: 'question' as const,
+          displayLabel: 'Sintra',
+          resolvedLabel: 'Sintra, Lisbon, Portugal',
+          latitude: 38.8029,
+          longitude: -9.3817,
+          timezone: 'Europe/Lisbon',
+          query: 'Sintra',
+          provider: 'nominatim',
+          providerRef: '12345'
+        };
+        const materialized = materializeEventLifecycle({
+          profile,
+          answers,
+          timezone: config.timezone,
+          locale: 'en',
+          creatorDisplayName: 'creator@c.us',
+          eventLocation
+        });
+        const eventId = insertEventFixture(db, {
+          groupLifecycleStatus: 'poll_closed',
+          subgroupChatId: 'event-group@g.us',
+          subgroupTitle: materialized.groupTitle,
+          closedAt: materialized.closeAt.toISOString(),
+          pollQuestion: materialized.pollQuestion,
+          pollOptions: materialized.pollOptions,
+          responseClasses: materialized.responseClasses,
+          answers: materialized.answers,
+          eventLocation,
+          startsAt: materialized.startsAt.toISOString(),
+          startsAtUtc: materialized.startsAt.toISOString(),
+          timezone: config.timezone,
+          localDate: materialized.localDate,
+          localTime: materialized.localTime,
+          place: materialized.place,
+          closeAt: materialized.closeAt.toISOString(),
+          cleanupAt: materialized.cleanupAt.toISOString(),
+          groupTitle: materialized.groupTitle,
+          calendarDurationMinutes: materialized.calendarDurationMinutes,
+          calendarLocation: materialized.calendarLocation,
+          calendarDescription: materialized.calendarDescription,
+          updatedAt: '2026-07-11T00:30:00.000Z'
+        });
+
+        await harness.run('/event edit', {
+          chatId: 'event-group@g.us',
+          senderWid: 'creator@c.us',
+          authorWid: 'creator@c.us',
+          context: 'group'
+        });
+        const startInput = harness.flowEngine.startFlow.mock.calls.at(-1)?.[0];
+        const definition = startInput.definition;
+        let state: any = {
+          currentStepId: definition.initialStepId,
+          history: [],
+          data: startInput.initialData
+        };
+        for (const answer of ['Sintra', '2026-07-11', '09:30', 'Bouldering']) {
+          const resolution = resolveFlowStepInput(definition, state, answer);
+          expect(resolution.status).toBe('continue');
+          state = resolution.state;
+        }
+        const confirmation = resolveFlowStepInput(definition, state, '1');
+        expect(confirmation.status).toBe('complete');
+        state = confirmation.state;
+        harness.flowEngine.getSessionSnapshot.mockResolvedValue({
+          id: 'flow-session-1',
+          flowType: definition.flowType,
+          scopeId: 'scope-1',
+          chatId: 'creator@c.us',
+          state
+        });
+        const activeTransport = new MockTransportAdapter();
+        await expect(flowCompletionHandler(harness.flowEngine, definition.flowType)({
+          flowSessionId: 'flow-session-1'
+        }, activeTransport)).resolves.toBe(true);
+
+        expect(getEvent(db, eventId)).toMatchObject({
+          eventStatus: 'completed',
+          groupLifecycleStatus: 'poll_closed',
+          subgroupChatId: 'event-group@g.us',
+          cleanupAt: materialized.cleanupAt.toISOString()
+        });
+        expect(activeTransport.sentMessages.some((entry) =>
+          entry.kind === 'text' && sentTextIncludes(entry, 'Event marked completed now')
+        )).toBe(true);
+        expect(activeTransport.sentMessages.some((entry) =>
+          entry.kind === 'text' && sentTextIncludes(entry, 'No event fields changed')
+        )).toBe(false);
+
+        harness.flowEngine.startFlow.mockClear();
+        harness.flowEngine.startFlow.mockResolvedValueOnce({ flowSessionId: 'flow-session-2' });
+        const completedEdit = await harness.run('/event edit', {
+          chatId: 'event-group@g.us',
+          senderWid: 'creator@c.us',
+          authorWid: 'creator@c.us',
+          context: 'group'
+        });
+        expect(completedEdit).toMatchObject({ handled: true });
+        expect(harness.flowEngine.startFlow).toHaveBeenCalledOnce();
+        const completedStartInput = harness.flowEngine.startFlow.mock.calls[0]?.[0];
+        const completedDefinition = completedStartInput.definition;
+        let completedState: any = {
+          currentStepId: completedDefinition.initialStepId,
+          history: [],
+          data: completedStartInput.initialData
+        };
+        for (const answer of ['Sintra', '2026-07-11', '09:30', 'Trad']) {
+          const resolution = resolveFlowStepInput(completedDefinition, completedState, answer);
+          expect(resolution.status).toBe('continue');
+          completedState = resolution.state;
+        }
+        const completedConfirmation = resolveFlowStepInput(completedDefinition, completedState, '1');
+        expect(completedConfirmation.status).toBe('complete');
+        completedState = completedConfirmation.state;
+        harness.flowEngine.getSessionSnapshot.mockResolvedValue({
+          id: 'flow-session-2',
+          flowType: completedDefinition.flowType,
+          scopeId: 'scope-1',
+          chatId: 'creator@c.us',
+          state: completedState
+        });
+        const completedTransport = new MockTransportAdapter();
+        await expect(flowCompletionHandler(harness.flowEngine, completedDefinition.flowType)({
+          flowSessionId: 'flow-session-2'
+        }, completedTransport)).resolves.toBe(true);
+        expect(getEvent(db, eventId)).toMatchObject({
+          eventStatus: 'completed',
+          groupLifecycleStatus: 'poll_closed',
+          subgroupChatId: 'event-group@g.us',
+          groupTitle: 'Trad in Sintra: Saturday, 11-07-26'
+        });
+        expect(completedTransport.sentMessages.some((entry) =>
+          entry.kind === 'text' && sentTextIncludes(entry, 'Event updated:')
+        )).toBe(true);
+        expect(completedTransport.sentMessages.some((entry) =>
+          entry.kind === 'text' && sentTextIncludes(entry, 'Start /event edit again')
+        )).toBe(false);
+      } finally {
+        harness.registry.closeAll();
+      }
+    } finally {
+      vi.useRealTimers();
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('requires restarting /event edit when an ordinarily confirmed event becomes past before completion', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-08-03T12:00:00.000Z'));
     const rootDir = mkdtempSync(path.join(tmpdir(), 'events-title-time-crossing-db-'));
@@ -1978,31 +2753,11 @@ describe('official.community-events command flow startup', () => {
           }
         });
         const before = getEvent(db, eventId);
-        const message = normalizedMessage({
-          body: '/title Bouldering in Sintra: Monday, 03-08-26',
+        await harness.run('/event edit', {
           chatId: 'event-group@g.us',
           senderWid: 'creator@c.us',
           authorWid: 'creator@c.us',
           context: 'group'
-        });
-        const command = parseCommand(message.body, message.mentions.map((mention) => mention.wid));
-        if (!command) throw new Error('Expected /title to parse as a command.');
-        const i18n = i18nForEvents();
-        await handleEventGroupTitleChangeIntent(harness.pluginContext as never, {
-          sourcePluginId: 'official.community-subgroups',
-          requestedTitle: command.rawArgs,
-          commandContext: {
-            message,
-            command,
-            transport: new MockTransportAdapter(),
-            actor: testActor('creator@c.us'),
-            scopeId: 'scope-1',
-            groupId: 'event-group-id',
-            groupWid: 'event-group@g.us',
-            managementMode: 'MANAGE',
-            locale: 'en',
-            t: i18n.translator('en')
-          }
         });
 
         const startInput = harness.flowEngine.startFlow.mock.calls.at(-1)?.[0];
@@ -2018,7 +2773,7 @@ describe('official.community-events command flow startup', () => {
           state = resolution.state;
         }
         const confirmStep = definition.steps['confirm-climbing'];
-        expect(confirmStep.promptForState(state)).not.toContain('immediately start managed subgroup cleanup');
+        expect(confirmStep.promptForState(state)).not.toContain('Cleanup will start at the exact deadline');
         expect(confirmStep.optionsForState(state)).toContainEqual({ label: 'Yes', value: 'yes' });
 
         vi.setSystemTime(new Date('2026-08-03T12:02:00.000Z'));
@@ -2098,7 +2853,7 @@ describe('official.community-events command flow startup', () => {
     }
   });
 
-  it('blocks /title when the requested scope contains multiple eligible events for the subgroup', async () => {
+  it('blocks /event edit when the requested scope contains multiple eligible events for the subgroup', async () => {
     const rootDir = mkdtempSync(path.join(tmpdir(), 'events-subgroup-ambiguity-db-'));
     try {
       const harness = await createCreationHarness(rootDir, parseEventsConfig({ enabled: true }));
@@ -2124,34 +2879,18 @@ describe('official.community-events command flow startup', () => {
           'scope-1',
           'ambiguous-event-group@g.us'
         )).toHaveLength(2);
-        const message = normalizedMessage({
-          body: '/title Corrected title',
+        const result = await harness.run('/event edit', {
           chatId: 'ambiguous-event-group@g.us',
           senderWid: 'creator@c.us',
           authorWid: 'creator@c.us',
           context: 'group'
         });
-        const command = parseCommand(message.body, []);
-        if (!command) throw new Error('Expected /title to parse as a command.');
-        const result = await handleEventGroupTitleChangeIntent(harness.pluginContext as never, {
-          sourcePluginId: 'official.community-subgroups',
-          requestedTitle: command.rawArgs,
-          commandContext: {
-            message,
-            command,
-            transport: new MockTransportAdapter(),
-            actor: testActor('creator@c.us'),
-            scopeId: 'scope-1',
-            groupId: 'event-group-id',
-            groupWid: 'ambiguous-event-group@g.us',
-            managementMode: 'MANAGE',
-            locale: 'en',
-            t: i18nForEvents().translator('en')
-          }
-        });
-        expect(result).toEqual({
+        expect(result).toMatchObject({
           handled: true,
-          text: eventsManifest.defaultMessages['official.community-events.update.ambiguous']
+          response: {
+            kind: 'text',
+            text: eventsManifest.defaultMessages['official.community-events.edit.ambiguous']
+          }
         });
         expect(harness.flowEngine.startFlow).not.toHaveBeenCalled();
       } finally {
@@ -2238,13 +2977,13 @@ async function createCreationHarness(
     declarations: eventsDatabases
   });
   const router = new CommandRouter({
-    authorize: vi.fn().mockResolvedValue({
+    authorize: vi.fn(async (context: { message: { context: string; chatId: string } }) => ({
       allowed: true,
       scopeId: 'scope-1',
       groupId: 'group-1',
-      groupWid: 'group@g.us',
+      groupWid: context.message.context === 'group' ? context.message.chatId : 'group@g.us',
       managementMode: 'MANAGE'
-    })
+    }))
   } as never, undefined, false, i18nForEvents());
   const flowEngine = {
     startFlow: vi.fn().mockResolvedValue({ flowSessionId: 'flow-session-1' }),
@@ -2325,6 +3064,9 @@ async function createCreationHarness(
     communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us'),
     ensureChatArchivePolicyForScope: vi.fn().mockResolvedValue({ scopeIds: ['scope-1'] }),
     getGroupInviteCode: vi.fn().mockResolvedValue('invite-code'),
+    resolveIdentityAddress: vi.fn(async (wid: string) => testIdentityAddress(wid)),
+    resolveStableIdentityById: vi.fn(async (identityId: string) =>
+      testIdentityAddress(`${identityId.replace(/^identity-/, '')}@c.us`)),
     explainPermission: vi.fn(async () => ({ allowed: true, reasons: [] })),
     enqueuePluginJob
   };
@@ -2337,7 +3079,7 @@ async function createCreationHarness(
     expectedLocationOptions?: string[] | undefined;
     expectedLocationQuestionKey?: string | undefined;
   } = {}) => {
-    const body = '/event';
+    const body = '/event new';
     const message = normalizedMessage({
       body,
       chatId: 'group@g.us',
@@ -2402,7 +3144,9 @@ async function createCreationHarness(
       freeTextOption: {
         id: 'location-query',
         label: eventsManifest.defaultMessages['official.community-events.location.freeText']
-      }
+      },
+      recipientWids: ['creator@lid'],
+      eligibleVoterIdentityIds: ['identity-creator']
     });
     expect(promptInput).not.toHaveProperty('presentation');
     expect(promptInput.privateDeliveryFallback).toEqual({
@@ -2445,7 +3189,22 @@ async function createCreationHarness(
     enqueuePluginJob,
     pluginContext,
     startEventFlowToLocationPrompt,
-    completeEventFlow
+    completeEventFlow,
+    async run(body: string, messageOverrides: Parameters<typeof normalizedMessage>[0] = {}) {
+      const message = normalizedMessage({ body, ...messageOverrides });
+      const command = parseCommand(body, message.mentions.map((mention) => mention.wid));
+      if (!command) {
+        throw new Error(`Expected ${body} to parse as a command.`);
+      }
+      return router.route({
+        message,
+        command,
+        transport: new MockTransportAdapter(),
+        actor: testActor(message.senderWid, message.senderWid.endsWith('@lid')
+          ? [message.senderWid, 'creator@c.us']
+          : [message.senderWid])
+      });
+    }
   };
 }
 
@@ -2492,6 +3251,7 @@ async function createCancellationHarness(rootDir: string, overrides: {
     allowed: false,
     reasons: ['denied']
   }));
+  const resolveIdentityAddress = vi.fn(async (wid: string) => testIdentityAddress(wid));
 
   eventsPlugin.registerCommands?.({
     router,
@@ -2512,6 +3272,9 @@ async function createCancellationHarness(rootDir: string, overrides: {
     enabledFor: vi.fn().mockResolvedValue(true),
     setConfig: vi.fn().mockResolvedValue(undefined),
     communityAnnouncementGroupWidForScope: vi.fn().mockResolvedValue('announce@g.us'),
+    resolveIdentityAddress,
+    resolveStableIdentityById: vi.fn(async (identityId: string) =>
+      testIdentityAddress(`${identityId.replace(/^identity-/, '')}@c.us`)),
     explainPermission,
     enqueuePluginJob: vi.fn().mockResolvedValue(undefined),
     ...(overrides.dismantleManagedGroup ? { dismantleManagedGroup: overrides.dismantleManagedGroup } : {})
@@ -2522,7 +3285,14 @@ async function createCancellationHarness(rootDir: string, overrides: {
     db: eventsDatabase(registry),
     flowEngine,
     activeTransport,
-    async run(body: string, messageOverrides: Parameters<typeof normalizedMessage>[0] = {}) {
+    explainPermission,
+    resolveIdentityAddress,
+    dataStore,
+    async run(
+      body: string,
+      messageOverrides: Parameters<typeof normalizedMessage>[0] = {},
+      actor?: ReturnType<typeof testActor>
+    ) {
       const message = normalizedMessage({ body, ...messageOverrides });
       const command = parseCommand(body, message.mentions.map((mention) => mention.wid));
       if (!command) {
@@ -2532,7 +3302,7 @@ async function createCancellationHarness(rootDir: string, overrides: {
         message,
         command,
         transport: new MockTransportAdapter(),
-        actor: testActor(message.senderWid)
+        actor: actor ?? testActor(message.senderWid)
       });
     }
   };
@@ -2571,39 +3341,19 @@ async function startTitleUpdateToLocationPrompt(
     style: string;
   }
 ) {
-  const body = `/title ${input.style} in ${input.place}`;
-  const message = normalizedMessage({
-    body,
+  const started = await harness.run('/event edit', {
     chatId: input.subgroupChatId,
     senderWid: 'creator@lid',
     authorWid: 'creator@lid',
     senderDisplayName: 'Alice',
     context: 'group'
   });
-  const command = parseCommand(body, message.mentions.map((mention) => mention.wid));
-  if (!command) {
-    throw new Error('Expected /title to parse as a command.');
-  }
-  const i18n = i18nForEvents();
-  const started = await handleEventGroupTitleChangeIntent(harness.pluginContext as never, {
-    sourcePluginId: 'official.community-subgroups',
-    requestedTitle: command.rawArgs,
-    commandContext: {
-      message,
-      command,
-      transport: new MockTransportAdapter(),
-      actor: testActor('creator@lid', ['creator@lid', 'creator@c.us']),
-      scopeId: 'scope-1',
-      groupId: 'event-group-id',
-      groupWid: input.subgroupChatId,
-      managementMode: 'MANAGE',
-      locale: 'en',
-      t: i18n.translator('en')
-    }
-  });
   expect(started).toMatchObject({
     handled: true,
-    text: eventsManifest.defaultMessages['official.community-events.update.startedPrivate']
+    response: {
+      kind: 'text',
+      text: eventsManifest.defaultMessages['official.community-events.update.startedPrivate']
+    }
   });
 
   const startInput = harness.flowEngine.startFlow.mock.calls.at(-1)?.[0];
@@ -2698,6 +3448,7 @@ async function completeLocationSelection(
     purpose: 'official.community-events.location.select',
     subjectType: 'CommunityEventLocation',
     subjectId: promptInput.subjectId,
+    voterIdentityId: 'identity-creator',
     voterWid: 'creator@lid',
     selectedOptions,
     selectionRule: PollSelectionRule.SINGLE
@@ -2835,6 +3586,7 @@ function insertEventFixture(db: ReturnType<typeof eventsDatabase>, overrides: Pa
     groupId: 'group-1',
     groupWid: 'group@g.us',
     profileId: 'climbing',
+    profileRevision: 'profile-revision-test',
     profileLabel: 'Climbing',
     eventStatus: 'active',
     groupLifecycleStatus: 'poll_open',
@@ -2861,6 +3613,7 @@ function insertEventFixture(db: ReturnType<typeof eventsDatabase>, overrides: Pa
     createdAt: '2026-07-01T00:00:00.000Z',
     updatedAt: '2026-07-01T00:00:00.000Z',
     ...overrides,
+    actorIdentityId: overrides.actorIdentityId ?? 'identity-creator',
     id: eventId,
     origin: overrides.origin ?? 'created'
   });

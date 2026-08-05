@@ -1,15 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import {
   NATIVE_CONTROL_CATALOG,
+  assertNativeControlTargetsExcludeBot,
   implementedNativeControlIds,
   nativeControlById,
   nativeControlAvailability,
   nativeControlRoleSnapshot,
   nativeControlStates,
   nativeControlTargetKind,
-  parseNativeControlValue
+  parseNativeControlValue,
+  resolveNativeControlIdentitySnapshot
 } from '../src/platform/whatsappControls/nativeControls';
 import type { GroupCapabilities, GroupMetadataSnapshot, GroupParticipant } from '../src/platform/transport/transportTypes';
+import { identityAddressResolution } from './identityAddressTestDouble';
 
 describe('native WhatsApp controls', () => {
   it('catalogs the full group and community surface with implemented controls marked', () => {
@@ -90,8 +93,7 @@ describe('native WhatsApp controls', () => {
   it('disables owner-only controls for community admins that are not owners', () => {
     const role = nativeControlRoleSnapshot({
       targetKind: 'community',
-      botWid: 'bot@c.us',
-      participants: [participant('bot@c.us', true, false)],
+      identity: identitySnapshot([participant('bot@c.us', true, false)]),
       capabilities: capabilities()
     });
     const descriptor = nativeControlById('community.dismantle');
@@ -111,8 +113,7 @@ describe('native WhatsApp controls', () => {
   it('enables owner-only controls when super-admin evidence is present', () => {
     const role = nativeControlRoleSnapshot({
       targetKind: 'community',
-      botWid: 'bot@c.us',
-      participants: [participant('bot@c.us', true, true)],
+      identity: identitySnapshot([participant('bot@c.us', true, true)]),
       capabilities: capabilities()
     });
     const descriptor = nativeControlById('community.dismantle');
@@ -127,6 +128,116 @@ describe('native WhatsApp controls', () => {
     });
   });
 
+  it('infers bot membership and community ownership across PN/LID aliases by stable identity', async () => {
+    const identities = identityResolver({
+      '351920121402@c.us': 'identity:bot',
+      '118000720031768@lid': 'identity:bot'
+    });
+    const identity = await resolveNativeControlIdentitySnapshot({
+      botWid: '351920121402@c.us',
+      participants: [participant('118000720031768@lid', true, false)],
+      metadata: {
+        chatId: 'community@g.us',
+        isCommunity: true,
+        metadataKeys: [],
+        source: 'whatsmeow.GetGroupInfo',
+        raw: { ownerWid: '118000720031768@lid' }
+      },
+      identities
+    });
+
+    expect(identity.participants).toEqual([
+      expect.objectContaining({
+        wid: '118000720031768@lid',
+        identityId: 'identity:bot',
+        isBot: true
+      })
+    ]);
+    expect(nativeControlRoleSnapshot({
+      targetKind: 'community',
+      identity,
+      capabilities: capabilities()
+    })).toMatchObject({
+      botIdentityId: 'identity:bot',
+      botIsMember: true,
+      botGroupRole: 'admin',
+      botCommunityRole: 'owner'
+    });
+  });
+
+  it('projects and deduplicates known contacts by stable identity while omitting unresolved contacts', async () => {
+    const resolved = identityResolver({
+      '351911111111@c.us': 'identity:alex',
+      '118000720031768@lid': 'identity:alex'
+    });
+    const identity = await resolveNativeControlIdentitySnapshot({
+      contacts: [
+        { wid: '351911111111@c.us', displayName: 'Alex Ramos' },
+        { wid: '118000720031768@lid', displayName: 'Alex Ramos' },
+        { wid: '351933333333@c.us', displayName: 'Unresolved' }
+      ],
+      identities: {
+        resolveStableIdentity: async (wid: string) => {
+          if (wid === '351933333333@c.us') {
+            throw new Error('not mapped');
+          }
+          return resolved.resolveStableIdentity(wid);
+        }
+      }
+    });
+
+    expect(identity.contacts).toEqual([{
+      wid: '118000720031768@lid',
+      identityId: 'identity:alex',
+      displayName: 'Alex Ramos'
+    }]);
+    expect(identity.resolutionErrors).toContainEqual(
+      expect.stringContaining('contact 351933333333@c.us')
+    );
+  });
+
+  it('rejects destructive targeting of the bot through any authoritative alias', async () => {
+    const identities = identityResolver({
+      '351920121402@c.us': 'identity:bot',
+      '118000720031768@lid': 'identity:bot',
+      '351911111111@c.us': 'identity:member'
+    });
+
+    await expect(assertNativeControlTargetsExcludeBot({
+      targetWids: ['118000720031768@lid'],
+      botIdentityId: 'identity:bot',
+      identities
+    })).rejects.toThrow('Refusing to target the bot account');
+    await expect(assertNativeControlTargetsExcludeBot({
+      targetWids: ['351911111111@c.us'],
+      botIdentityId: 'identity:bot',
+      identities
+    })).resolves.toBeUndefined();
+    await expect(assertNativeControlTargetsExcludeBot({
+      targetWids: ['351911111111@c.us'],
+      botIdentityId: undefined,
+      identities
+    })).rejects.toThrow('Authoritative bot identity is unavailable');
+  });
+
+  it('fails role inference closed when capabilities claim admin but no stable bot participant exists', () => {
+    expect(nativeControlRoleSnapshot({
+      targetKind: 'community',
+      identity: {
+        botIdentityId: 'identity:bot',
+        participants: [],
+        contacts: [],
+        ownerIdentityIds: [],
+        resolutionErrors: []
+      },
+      capabilities: capabilities()
+    })).toMatchObject({
+      botIsMember: false,
+      botGroupRole: 'none',
+      botCommunityRole: 'none'
+    });
+  });
+
   it('filters controls by target kind and reports unsupported experimental controls', () => {
     const metadata: GroupMetadataSnapshot = {
       chatId: 'group@g.us',
@@ -137,8 +248,7 @@ describe('native WhatsApp controls', () => {
     const states = nativeControlStates({
       targetKind: 'community',
       metadata,
-      botWid: 'bot@c.us',
-      participants: [participant('bot@c.us', true, true)],
+      identity: identitySnapshot([participant('bot@c.us', true, true)]),
       capabilities: capabilities()
     });
 
@@ -154,8 +264,7 @@ describe('native WhatsApp controls', () => {
   it('gates private-backed controls on probe health', () => {
     const role = nativeControlRoleSnapshot({
       targetKind: 'group',
-      botWid: 'bot@c.us',
-      participants: [participant('bot@c.us', true, false)],
+      identity: identitySnapshot([participant('bot@c.us', true, false)]),
       capabilities: capabilities()
     });
     const descriptor = nativeControlById('group.joinApproval');
@@ -200,8 +309,7 @@ describe('native WhatsApp controls', () => {
   it('disables add-with-history when the target group history sender gate is off', () => {
     const role = nativeControlRoleSnapshot({
       targetKind: 'group',
-      botWid: 'bot@c.us',
-      participants: [participant('bot@c.us', true, false)],
+      identity: identitySnapshot([participant('bot@c.us', true, false)]),
       capabilities: capabilities()
     });
     const descriptor = nativeControlById('group.messageHistoryOnAdd');
@@ -246,8 +354,7 @@ describe('native WhatsApp controls', () => {
     const states = nativeControlStates({
       targetKind: 'group',
       metadata,
-      botWid: 'bot@c.us',
-      participants: [participant('bot@c.us', true, false)],
+      identity: identitySnapshot([participant('bot@c.us', true, false)]),
       capabilities: capabilities()
     });
     const values = new Map(states.controls.map((state) => [state.descriptor.id, state.currentValue]));
@@ -297,6 +404,38 @@ describe('native WhatsApp controls', () => {
 
 function participant(wid: string, isAdmin: boolean, isSuperAdmin: boolean): GroupParticipant {
   return { wid, isAdmin, isSuperAdmin };
+}
+
+function identitySnapshot(participants: GroupParticipant[]) {
+  return {
+    botIdentityId: 'identity:bot',
+    participants: participants.map((entry) => ({
+      ...entry,
+      identityId: entry.wid === 'bot@c.us' ? 'identity:bot' : `identity:${entry.wid}`,
+      isBot: entry.wid === 'bot@c.us'
+    })),
+    contacts: [],
+    ownerIdentityIds: [],
+    resolutionErrors: []
+  };
+}
+
+function identityResolver(identityIds: Record<string, string>) {
+  return {
+    resolveStableIdentity: async (wid: string) => {
+      const identityId = identityIds[wid] ?? `identity:${wid}`;
+      const aliases = Object.entries(identityIds)
+        .filter(([, identityId]) => identityId === (identityIds[wid] ?? `identity:${wid}`))
+        .map(([alias]) => alias);
+      return identityAddressResolution(
+        wid,
+        aliases,
+        aliases.find((alias) => alias.endsWith('@lid')) ?? wid,
+        undefined,
+        identityId
+      );
+    }
+  };
 }
 
 function capabilities(): GroupCapabilities {

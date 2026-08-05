@@ -278,7 +278,7 @@ export class PluginStoreService {
     return this.loadRegistryIndexForSource(source, true);
   }
 
-  async install(pluginId: string, version?: string | undefined) {
+  async install(pluginId: string, actorIdentityId: string, version?: string | undefined) {
     const manager = await this.createPluginManager();
     await this.syncBundledDefinitions(manager);
     const bundledInstallation = await this.bundledInstallation(pluginId, version);
@@ -290,44 +290,49 @@ export class PluginStoreService {
         trustLevel: bundledInstallation.trustLevel,
         sourceKind: bundledInstallation.sourceKind
       };
-      await this.auditOperatorConsole('plugin.install.noop_bundled', { pluginId, version, result });
+      await this.auditOperatorConsole('plugin.install.noop_bundled', { pluginId, version, result }, undefined, actorIdentityId);
       return result;
     }
-    const result = await manager.install(pluginId, version);
-    await this.auditOperatorConsole('plugin.installed', { pluginId, version, result });
+    const result = await manager.install(pluginId, version, actorIdentityId);
+    await this.auditOperatorConsole('plugin.installed', { pluginId, version, result }, undefined, actorIdentityId);
     return result;
   }
 
-  async update(pluginId: string, version?: string | undefined) {
+  async update(pluginId: string, actorIdentityId: string, version?: string | undefined) {
     const manager = await this.createPluginManager();
-    const result = await manager.update(pluginId, version);
-    await this.auditOperatorConsole('plugin.updated', { pluginId, version, result });
+    const result = await manager.update(pluginId, version, actorIdentityId);
+    await this.auditOperatorConsole('plugin.updated', { pluginId, version, result }, undefined, actorIdentityId);
     return result;
   }
 
-  async remove(pluginId: string, force?: boolean | undefined, purgeData?: boolean | undefined) {
+  async remove(pluginId: string, actorIdentityId: string, force?: boolean | undefined, purgeData?: boolean | undefined) {
     const manager = await this.createPluginManager();
-    const result = await manager.remove(pluginId, { force, purgeData });
+    const result = await manager.remove(pluginId, { force, purgeData, actorIdentityId });
     if (result.kind === 'removed') {
-      await this.auditOperatorConsole('plugin.removed', { pluginId, force: force ?? false, purgeData: purgeData ?? false, result });
+      await this.auditOperatorConsole(
+        'plugin.removed',
+        { pluginId, force: force ?? false, purgeData: purgeData ?? false, result },
+        undefined,
+        actorIdentityId
+      );
     }
     return result;
   }
 
-  async verify(pluginId: string) {
+  async verify(pluginId: string, actorIdentityId: string) {
     const manager = await this.createPluginManager();
-    const result = await manager.verify(pluginId);
+    const result = await manager.verify(pluginId, actorIdentityId);
     if (result.kind === 'verified') {
-      await this.auditOperatorConsole('plugin.verified', { pluginId, result });
+      await this.auditOperatorConsole('plugin.verified', { pluginId, result }, undefined, actorIdentityId);
     }
     return result;
   }
 
-  async trust(pluginId: string, trustLevel: Exclude<PluginTrustLevel, 'OFFICIAL'>) {
+  async trust(pluginId: string, actorIdentityId: string, trustLevel: Exclude<PluginTrustLevel, 'OFFICIAL'>) {
     const manager = await this.createPluginManager();
-    const result = await manager.trust(pluginId, trustLevel);
+    const result = await manager.trust(pluginId, trustLevel, actorIdentityId);
     if (result.kind === 'updated') {
-      await this.auditOperatorConsole('plugin.trust.updated', { pluginId, trustLevel, result });
+      await this.auditOperatorConsole('plugin.trust.updated', { pluginId, trustLevel, result }, undefined, actorIdentityId);
     }
     return result;
   }
@@ -336,18 +341,18 @@ export class PluginStoreService {
     sourceKind: string;
     sourceUri: string;
     trustLevel?: Exclude<PluginTrustLevel, 'OFFICIAL'> | undefined;
-  }) {
+  }, actorIdentityId: string) {
     if (input.sourceKind === 'directory' && !this.config.PLUGIN_ALLOW_LOCAL_DEV) {
       throw new Error('Directory sideloading requires PLUGIN_ALLOW_LOCAL_DEV=true.');
     }
     const manager = await this.createPluginManager();
-    const result = await manager.installSource(input.sourceKind, input.sourceUri, input.trustLevel ?? 'UNSAFE');
+    const result = await manager.installSource(input.sourceKind, input.sourceUri, input.trustLevel ?? 'UNSAFE', actorIdentityId);
     await this.auditOperatorConsole('plugin.sideloaded', {
       sourceKind: input.sourceKind,
       sourceUri: input.sourceUri,
       trustLevel: input.trustLevel ?? 'UNSAFE',
       result
-    });
+    }, undefined, actorIdentityId);
     return result;
   }
 
@@ -581,8 +586,14 @@ export class PluginStoreService {
     };
   }
 
-  private async auditOperatorConsole(action: string, targetJson: Record<string, unknown>, scopeId?: string | undefined): Promise<void> {
+  private async auditOperatorConsole(
+    action: string,
+    targetJson: Record<string, unknown>,
+    scopeId?: string | undefined,
+    actorIdentityId?: string | undefined
+  ): Promise<void> {
     await this.audit.record({
+      ...(actorIdentityId ? { actorIdentityId } : {}),
       ...(scopeId ? { scopeId } : {}),
       action,
       targetJson,

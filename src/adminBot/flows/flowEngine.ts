@@ -16,7 +16,7 @@ import { normalizePrivateDeliveryFallback } from '../../platform/transport/priva
 import { CORE_EN_MESSAGES } from '../../platform/i18n/defaultCatalog';
 import type { TranslateFn } from '../../platform/i18n';
 import { IdentityAddressService } from '../../platform/identity/identityAddressService';
-import { actorIdentityWids, type MessageActor } from '../../platform/identity/messageActor';
+import { requireStableIdentityAddress, type MessageActor } from '../../platform/identity/messageActor';
 import { parseNumberedChoices } from './choiceParser';
 import {
   FlowPromptManager,
@@ -188,7 +188,10 @@ export class FlowEngine {
     runtimeBindingId?: string | undefined,
     private readonly fallbackT: TranslateFn = defaultCoreT,
     private readonly resolveSessionTranslator?: FlowSessionTranslator | undefined,
-    private readonly identityAddresses: Pick<IdentityAddressService, 'resolve' | 'aliasesFor'> = new IdentityAddressService(db)
+    private readonly identityAddresses: Pick<
+      IdentityAddressService,
+      'contactLookupAddresses' | 'findByWid' | 'resolve' | 'resolveStableIdentity' | 'resolveStableIdentityById'
+    > = new IdentityAddressService(db)
   ) {
     this.runtimeBindingId = resolveRuntimeBindingId(runtimeBindingId);
     this.prompts = new FlowPromptManager(
@@ -439,7 +442,6 @@ export class FlowEngine {
     purpose: string;
     subjectId: string;
     voterWid: string;
-    voterWids?: string[] | undefined;
     optionIds: string[];
     transport?: TransportAdapter | undefined;
     source?: string | undefined;
@@ -625,7 +627,7 @@ export class FlowEngine {
 
   async startFlow(input: FlowStartInput): Promise<FlowStartResult> {
     assertContext(input.definition, input.message.context);
-    const actorAddress = await this.identityAddresses.resolve(input.message.senderWid);
+    const actorAddress = await this.identityAddresses.resolveStableIdentity(input.message.senderWid);
     const requestedConversationChatId = input.conversationChatId ?? input.message.chatId;
     const conversationChatId = (input.conversationContext ?? input.message.context) === 'private'
       ? (await this.identityAddresses.resolve(requestedConversationChatId)).deliveryChatId
@@ -636,7 +638,7 @@ export class FlowEngine {
       originMessage: input.message,
       conversationChatId,
       conversationContext: input.conversationContext ?? input.message.context,
-      identityId: actorAddress.canonicalWid,
+      identityId: actorAddress.identityId,
       ...(input.scopeId ? { scopeId: input.scopeId } : {}),
       ...(input.initialData ? { initialData: input.initialData } : {}),
       ...(input.initialHistory ? { initialHistory: input.initialHistory } : {}),
@@ -649,16 +651,13 @@ export class FlowEngine {
   async startPrivateContinuation(input: FlowPrivateContinuationStartInput): Promise<FlowStartResult> {
     assertContext(input.definition, 'private');
     const requestedRecipientWid = normalizePrivateFlowRecipient(input.recipientWid);
-    const recipientAddress = await this.identityAddresses.resolve(requestedRecipientWid);
+    const recipientAddress = await this.identityAddresses.resolveStableIdentity(requestedRecipientWid);
     const recipientWid = recipientAddress.deliveryChatId;
-    const identityWids = recipientAddress.aliases;
-    const startKeys = identityWids.map((wid) => wid.toLowerCase());
-    if (startKeys.some((key) => this.startingPrivateContinuations.has(key))) {
+    const startKey = recipientAddress.identityId;
+    if (this.startingPrivateContinuations.has(startKey)) {
       throw new Error('A private flow continuation is already being started for this recipient.');
     }
-    for (const key of startKeys) {
-      this.startingPrivateContinuations.add(key);
-    }
+    this.startingPrivateContinuations.add(startKey);
     try {
       const existing = await this.db.flowSession.findMany({
         where: {
@@ -666,10 +665,7 @@ export class FlowEngine {
           status: FlowSessionStatus.ACTIVE,
           conversationContext: ChatContext.PRIVATE,
           expiresAt: { gt: new Date() },
-          OR: [
-            { chatId: { in: identityWids } },
-            { identityId: { in: identityWids } }
-          ]
+          identityId: recipientAddress.identityId
         },
         orderBy: [
           { updatedAt: 'desc' },
@@ -686,7 +682,7 @@ export class FlowEngine {
         originMessage: input.originMessage,
         conversationChatId: recipientWid,
         conversationContext: 'private',
-        identityId: recipientAddress.canonicalWid,
+        identityId: recipientAddress.identityId,
         ...(input.scopeId ? { scopeId: input.scopeId } : {}),
         ...(input.initialData ? { initialData: input.initialData } : {}),
         ...(input.initialHistory ? { initialHistory: input.initialHistory } : {}),
@@ -695,9 +691,7 @@ export class FlowEngine {
         ...(input.onSessionStartFailed ? { onSessionStartFailed: input.onSessionStartFailed } : {})
       });
     } finally {
-      for (const key of startKeys) {
-        this.startingPrivateContinuations.delete(key);
-      }
+      this.startingPrivateContinuations.delete(startKey);
     }
   }
 
@@ -963,16 +957,17 @@ export class FlowEngine {
   }
 
   private async findLatestActiveSession(message: NormalizedMessage, context?: FlowLookupContext | undefined) {
-    const lookup = flowSessionLookup(message, context?.actor);
+    const actorAddress = context?.actor
+      ? requireStableIdentityAddress(context.actor)
+      : await this.identityAddresses.resolveStableIdentity(message.senderWid);
+    const conversationContext = message.context === 'private' ? ChatContext.PRIVATE : ChatContext.GROUP;
     const sessions = await this.db.flowSession.findMany({
       where: {
         runtimeBindingId: this.runtimeBindingId,
         status: FlowSessionStatus.ACTIVE,
-        conversationContext: lookup.conversationContext,
-        OR: [
-          { chatId: { in: lookup.chatIds } },
-          { identityId: { in: lookup.identityIds } }
-        ]
+        conversationContext,
+        identityId: actorAddress.identityId,
+        ...(message.context === 'group' ? { chatId: message.chatId } : {})
       },
       orderBy: [
         { expiresAt: 'desc' },
@@ -1495,7 +1490,7 @@ export class FlowEngine {
         ...(questionSendOptions ? { questionSendOptions } : {}),
         ...(mentionedWids.length ? { mentionedWids } : {}),
         ...(privateDeliveryFallback ? { privateDeliveryFallback } : {}),
-        eligibleVoterWids: [session.identityId],
+        eligibleVoterIdentityIds: [session.identityId],
         selectionRule: (step.maxSelections ?? 1) > 1 ? PollSelectionRule.MULTIPLE : PollSelectionRule.SINGLE,
         minSelections: step.minSelections,
         maxSelections: step.maxSelections,
@@ -1903,35 +1898,6 @@ function parseFlowStepPromptDelivery(value: unknown): FlowStepPromptDelivery | u
 
 function flowStepPromptPurpose(flowType: string, stepId: string): string {
   return `flow.${flowType}.${stepId}`;
-}
-
-function flowSessionLookup(message: NormalizedMessage, actor: MessageActor | undefined): {
-  conversationContext: ChatContext;
-  chatIds: string[];
-  identityIds: string[];
-} {
-  const identityIds = uniqueFlowWids([
-    message.senderWid,
-    message.authorWid,
-    ...actorIdentityWids(actor)
-  ]);
-  if (message.context === 'private') {
-    const aliases = uniqueFlowWids([
-      message.chatId,
-      ...identityIds
-    ]).filter((wid) => !wid.endsWith('@g.us'));
-    return {
-      conversationContext: ChatContext.PRIVATE,
-      chatIds: aliases,
-      identityIds: aliases
-    };
-  }
-
-  return {
-    conversationContext: ChatContext.GROUP,
-    chatIds: [message.chatId],
-    identityIds
-  };
 }
 
 const FLOW_PRIVATE_DELIVERY_FALLBACK_KEY = '__privateDeliveryFallback';

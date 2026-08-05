@@ -5,7 +5,7 @@ import { IdentityAccessService } from '../src/platform/governance/authz/accessPl
 describe('IdentityAccessService', () => {
   it('keeps scope and group filters when resolving access records', async () => {
     const findAccessRecords = vi.fn(async () => []);
-    const db = {
+    const db = identityTransactionDb({
       waIdentity: {
         findUnique: vi.fn(async () => ({
           id: 'identity-1',
@@ -32,7 +32,7 @@ describe('IdentityAccessService', () => {
       identityAccessRecord: {
         findMany: findAccessRecords
       }
-    };
+    });
     const service = new IdentityAccessService(db as never);
 
     await service.getAccessPlanes({
@@ -53,8 +53,8 @@ describe('IdentityAccessService', () => {
     });
   });
 
-  it('lists enrolled managed groups for actor aliases', async () => {
-    const findIdentities = vi.fn(async () => [{ id: 'identity-1' }]);
+  it('lists enrolled managed groups from an authoritative identity id', async () => {
+    const findIdentity = vi.fn(async () => ({ id: 'identity-1' }));
     const findAccessRecords = vi.fn(async () => [
       {
         group: {
@@ -64,17 +64,17 @@ describe('IdentityAccessService', () => {
         }
       }
     ]);
-    const db = {
+    const db = identityTransactionDb({
       waIdentity: {
-        findMany: findIdentities
+        findUnique: findIdentity
       },
       identityAccessRecord: {
         findMany: findAccessRecords
       }
-    };
+    });
     const service = new IdentityAccessService(db as never, 'bot-1', 'bot-1');
 
-    await expect(service.managedGroupTargetsForWids(['user@lid', 'user@c.us'])).resolves.toEqual([
+    await expect(service.managedGroupTargetsForIdentityId('identity-1')).resolves.toEqual([
       {
         groupId: 'group-1',
         groupWid: 'team@g.us',
@@ -82,19 +82,14 @@ describe('IdentityAccessService', () => {
       }
     ]);
 
-    expect(findIdentities).toHaveBeenCalledWith({
-      where: {
-        OR: [
-          { wid: { in: ['user@lid', 'user@c.us'] } },
-          { aliases: { some: { wid: { in: ['user@lid', 'user@c.us'] } } } }
-        ]
-      },
+    expect(findIdentity).toHaveBeenCalledWith({
+      where: { id: 'identity-1' },
       select: { id: true }
     });
     expect(findAccessRecords).toHaveBeenCalledWith(expect.objectContaining({
       where: expect.objectContaining({
         runtimeBindingId: 'bot-1',
-        identityId: { in: ['identity-1'] },
+        identityId: 'identity-1',
         active: true
       }),
       include: expect.objectContaining({
@@ -146,6 +141,119 @@ describe('IdentityAccessService', () => {
     })).resolves.toBe(true);
   });
 
+  it('can resolve membership through any enrolled group in the effective scope', async () => {
+    const siblingGroup = { id: 'group-sibling', chatId: 'sibling@g.us' };
+    const findAccessRecords = vi.fn(async ({ where }: {
+      where: { group?: { is?: { id?: string; chatId?: string } } };
+    }) => {
+      if (where.group?.is?.id && where.group.is.id !== siblingGroup.id) {
+        return [];
+      }
+      if (where.group?.is?.chatId && where.group.is.chatId !== siblingGroup.chatId) {
+        return [];
+      }
+      return [{
+        id: 'access-sibling',
+        identityId: 'identity-1',
+        plane: KnownAccessPlane.GROUP_MEMBER,
+        sourceKind: KnownAccessSourceKind.MANAGED_GROUP_MEMBER,
+        scopeId: 'scope-sibling',
+        groupId: siblingGroup.id,
+        active: true,
+        group: siblingGroup
+      }];
+    });
+    const db = identityTransactionDb({
+      waIdentity: {
+        findUnique: vi.fn(async ({ where }: { where: { wid?: string; id?: string } }) =>
+          where.wid === 'user@c.us' || where.id === 'identity-1'
+            ? identity('identity-1', 'user@c.us')
+            : null
+        )
+      },
+      waIdentityAlias: { findUnique: vi.fn(async () => null) },
+      identityAccessRecord: { findMany: findAccessRecords }
+    });
+    const service = new IdentityAccessService(db as never, 'bot-1', 'runtime-1');
+    const effectiveGroups = vi.fn(async () => [{
+      groupId: siblingGroup.id,
+      groupWid: siblingGroup.chatId,
+      managementMode: ManagementMode.MANAGE,
+      scopeId: 'scope-community'
+    }]);
+    (service as unknown as {
+      scopeResolver: { resolveGroupsForEffectiveScope: typeof effectiveGroups };
+    }).scopeResolver.resolveGroupsForEffectiveScope = effectiveGroups;
+
+    await expect(service.hasCurrentManagedGroupMembership({
+      wid: 'user@c.us',
+      scopeId: 'scope-community',
+      groupId: 'group-current',
+      groupWid: 'current@g.us'
+    })).resolves.toBe(false);
+
+    await expect(service.hasCurrentManagedGroupMembership({
+      wid: 'user@c.us',
+      scopeId: 'scope-community',
+      groupId: 'group-current',
+      groupWid: 'current@g.us',
+      mode: 'effective_scope'
+    })).resolves.toBe(true);
+    expect(effectiveGroups).toHaveBeenCalledWith('scope-community');
+    expect(findAccessRecords).toHaveBeenLastCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        group: {
+          is: expect.not.objectContaining({ id: 'group-current', chatId: 'current@g.us' })
+        }
+      })
+    }));
+  });
+
+  it('records managed-group membership only for an authoritative identity id', async () => {
+    const createAccessRecord = vi.fn(async () => ({}));
+    const db = {
+      groupRegistry: {
+        findUnique: vi.fn(async () => ({
+          id: 'group-1',
+          enrollmentStatus: EnrollmentStatus.ENROLLED,
+          scopes: [{ scopeId: 'scope-1' }]
+        }))
+      },
+      waIdentity: {
+        findUnique: vi.fn(async ({ where }: { where: { id: string } }) =>
+          where.id === 'identity-1' ? { id: 'identity-1' } : null
+        )
+      },
+      identityAccessRecord: {
+        findFirst: vi.fn(async () => null),
+        create: createAccessRecord
+      }
+    };
+    const service = new IdentityAccessService(db as never, 'account-1', 'runtime-1');
+
+    await service.rememberManagedGroupParticipantForIdentity({
+      identityId: 'identity-1',
+      chatId: 'group@g.us',
+      isAdmin: true
+    });
+
+    expect(createAccessRecord).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        runtimeBindingId: 'runtime-1',
+        identityId: 'identity-1',
+        plane: KnownAccessPlane.GROUP_ADMIN,
+        sourceKind: KnownAccessSourceKind.MANAGED_GROUP_ADMIN,
+        groupId: 'group-1',
+        scopeId: 'scope-1',
+        active: true
+      })
+    });
+    await expect(service.rememberManagedGroupParticipantForIdentity({
+      identityId: 'identity-missing',
+      chatId: 'group@g.us'
+    })).rejects.toThrow('Authoritative identity identity-missing is unavailable.');
+  });
+
   it('fails access writes with a clear error when the runtime binding is not configured', async () => {
     const db = createAccessWriteDb();
     const service = new IdentityAccessService(db as never, 'bot-1', '', 'session-1');
@@ -158,26 +266,45 @@ describe('IdentityAccessService', () => {
 });
 
 function createAccessWriteDb() {
-  return {
+  return identityTransactionDb({
     waIdentity: {
-      findFirst: vi.fn(async () => null),
+      findUnique: vi.fn(async () => null),
       create: vi.fn(async () => ({
         id: 'identity-1',
         wid: 'owner@c.us',
         displayName: null,
         firstSeenAt: new Date('2026-06-10T00:00:00.000Z'),
         lastSeenAt: new Date('2026-06-10T00:00:00.000Z')
-      }))
+      })),
+      update: vi.fn(async () => undefined)
     },
     waIdentityAlias: {
-      findFirst: vi.fn(async () => null),
-      upsert: vi.fn(async () => ({}))
+      findUnique: vi.fn(async () => null),
+      create: vi.fn(async () => ({})),
+      update: vi.fn(async () => ({}))
     },
     identityAccessRecord: {
       findFirst: vi.fn(async () => null),
       create: vi.fn(async () => ({}))
     }
+  });
+}
+
+function identity(id: string, wid: string) {
+  return {
+    id,
+    wid,
+    displayName: null,
+    firstSeenAt: new Date('2026-06-10T00:00:00.000Z'),
+    lastSeenAt: new Date('2026-06-10T00:00:00.000Z')
   };
+}
+
+function identityTransactionDb<T extends object>(db: T) {
+  return Object.assign(db, {
+    $executeRaw: vi.fn(async () => 1),
+    $transaction: vi.fn(async (operation: (tx: T) => Promise<unknown>) => operation(db))
+  });
 }
 
 function currentMembershipDb(records: Array<{
@@ -199,7 +326,7 @@ function currentMembershipDb(records: Array<{
     communityMetadata: null,
     scopes: [{ scopeId: 'scope-1' }]
   };
-  return {
+  return identityTransactionDb({
     records,
     waIdentity: {
       findUnique: vi.fn(async ({ where }: { where: { wid?: string; id?: string } }) =>
@@ -243,5 +370,5 @@ function currentMembershipDb(records: Array<{
     scopeGroup: {
       findMany: vi.fn(async () => [])
     }
-  };
+  });
 }

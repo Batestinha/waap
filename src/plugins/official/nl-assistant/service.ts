@@ -1,6 +1,6 @@
 import type { FlowEngine } from '../../../adminBot/flows/flowEngine';
 import type { CommandRouter } from '../../../adminBot/router/commandRouter';
-import type { MessageActor } from '../../../platform/identity/messageActor';
+import { requireStableIdentityAddress, type MessageActor } from '../../../platform/identity/messageActor';
 import {
   assistantFailureAuditRecord,
   assistantInteractionAuditRecord,
@@ -84,13 +84,14 @@ export interface AssistantConversationRuntime {
   catalog?: PluginRuntimeCatalog | undefined;
   botCapabilitiesFor?: ((groupWid: string) => Promise<GroupCapabilities | undefined>) | undefined;
   explainPermission?: ((input: {
-    actorWid: string;
+    actorIdentityId: string;
     action: string;
     scopeId: string;
     pluginId?: string | undefined;
     groupId?: string | undefined;
     groupWid?: string | undefined;
     requiresCurrentManagedGroupMembership?: boolean | undefined;
+    currentManagedGroupMembershipMode?: 'current_group' | 'effective_scope' | undefined;
     allowCurrentManagedGroupMember?: boolean | undefined;
   }) => Promise<PluginPermissionExplanation>) | undefined;
   assistantPlatformContext?: (() => Promise<AssistantPlatformContext>) | undefined;
@@ -142,8 +143,8 @@ export interface AssistantConversationInput {
   model?: AssistantModel | undefined;
   quotaStore?: AssistantQuotaStore | undefined;
   now?: Date | undefined;
-  botWid?: string | undefined;
-  botWids?: string[] | undefined;
+  botIdentityId?: string | undefined;
+  mentionsBot?: boolean | undefined;
   isQuoteReplyToBot?: boolean | undefined;
   signal?: AbortSignal | undefined;
   helpSnapshot?: AssistantHelpSnapshot | undefined;
@@ -224,7 +225,7 @@ export async function askAssistantHelp(
 
   const permission = input.plane === 'managed_group'
     ? await explainManagedAssistantAccess({
-        actorWids: actorWids(input.actor),
+        actorIdentityId: requireStableIdentityAddress(input.actor).identityId,
         scopeId: input.scopeId,
         ...(input.groupId ? { groupId: input.groupId } : {}),
         ...(input.groupWid ? { groupWid: input.groupWid } : {}),
@@ -234,7 +235,7 @@ export async function askAssistantHelp(
           : {})
       })
     : await input.runtime.explainPermission?.({
-        actorWid: input.actor.wid,
+        actorIdentityId: requireStableIdentityAddress(input.actor).identityId,
         action: 'ops.read',
         scopeId: input.scopeId,
         ...(input.groupId ? { groupId: input.groupId } : {}),
@@ -286,7 +287,7 @@ export async function askAssistantHelp(
   const quota = await checkAssistantQuota({
     quotaKey: pluginId,
     config: assistantConfig,
-    actorWid: input.actor.wid,
+    actorIdentityId: requireAssistantActorIdentityId(input.actor),
     scopeId: input.scopeId,
     invocation: input.invocation,
     chatSurface: input.chatSurface,
@@ -306,7 +307,7 @@ export async function askAssistantHelp(
   const runHandle = input.runtime.runRegistry?.start({
     runtimeBindingId: input.runtime.config.RUNTIME_BINDING_ID,
     chatId: input.message.chatId,
-    actorWids: actorWids(input.actor),
+    actorIdentityId: requireAssistantActorIdentityId(input.actor),
     scopeId: input.scopeId,
     ...(input.groupId ? { groupId: input.groupId } : {}),
     ...(input.groupWid ? { groupWid: input.groupWid } : {}),
@@ -446,7 +447,7 @@ export async function askAssistant(input: AssistantConversationInput): Promise<A
   const runHandle = input.runtime.runRegistry?.start({
     runtimeBindingId: input.runtime.config.RUNTIME_BINDING_ID,
     chatId: input.message.chatId,
-    actorWids: actorWids(input.actor),
+    actorIdentityId: requireAssistantActorIdentityId(input.actor),
     scopeId: input.scopeId,
     ...(input.groupId ? { groupId: input.groupId } : {}),
     ...(input.groupWid ? { groupWid: input.groupWid } : {}),
@@ -526,7 +527,7 @@ async function askAssistantWithSignal(
   const permissionAction = input.plane === 'platform_admin' ? 'ops.read' : 'assistant.allowed';
   const permission = input.plane === 'managed_group'
     ? await explainManagedAssistantAccess({
-        actorWids: actorWids(input.actor),
+        actorIdentityId: requireStableIdentityAddress(input.actor).identityId,
         scopeId: input.scopeId,
         ...(input.groupId ? { groupId: input.groupId } : {}),
         ...(input.groupWid ? { groupWid: input.groupWid } : {}),
@@ -536,7 +537,7 @@ async function askAssistantWithSignal(
           : {})
       })
     : await input.runtime.explainPermission?.({
-        actorWid: input.actor.wid,
+        actorIdentityId: requireStableIdentityAddress(input.actor).identityId,
         action: permissionAction,
         scopeId: input.scopeId,
         ...(input.groupId ? { groupId: input.groupId } : {}),
@@ -573,7 +574,7 @@ async function askAssistantWithSignal(
   const commandInventory = await commandInventoryForAssistant({
     commands: input.runtime.commandInventory?.() ?? [],
     plane: input.plane,
-    actorWid: input.actor.wid,
+    actorIdentityId: requireStableIdentityAddress(input.actor).identityId,
     scopeId: input.scopeId,
     ...(input.groupId ? { groupId: input.groupId } : {}),
     ...(input.plane === 'managed_group' && groupWid ? { groupWid } : {}),
@@ -611,8 +612,8 @@ async function askAssistantWithSignal(
     message: input.message,
     ...(quoteThread ? { conversation: quoteThread } : {}),
     ...(ambientConversation ? { ambientConversation } : {}),
-    ...(input.botWid ? { botWid: input.botWid } : {}),
-    ...(input.botWids ? { botWids: input.botWids } : {}),
+    ...(input.botIdentityId ? { botIdentityId: input.botIdentityId } : {}),
+    mentionsBot: Boolean(input.mentionsBot),
     ...(input.isQuoteReplyToBot !== undefined ? { isQuoteReplyToBot: input.isQuoteReplyToBot } : {}),
     ...(responseLocale ? { responseLocale } : {}),
     tools,
@@ -627,7 +628,7 @@ async function askAssistantWithSignal(
   const quota = await checkAssistantQuota({
     quotaKey: pluginId,
     config: assistantConfig,
-    actorWid: input.actor.wid,
+    actorIdentityId: requireAssistantActorIdentityId(input.actor),
     scopeId: input.scopeId,
     invocation: input.invocation,
     chatSurface: input.chatSurface,
@@ -968,8 +969,12 @@ async function resolveAmbientConversation(
   }
 }
 
-function actorWids(actor: MessageActor): string[] {
-  return [...new Set([actor.wid, ...actor.aliases].filter(Boolean))];
+function requireAssistantActorIdentityId(actor: MessageActor): string {
+  const identityId = actor.identityAddress?.identityId?.trim();
+  if (!identityId) {
+    throw new Error(`Authoritative identity is unavailable for assistant actor ${actor.wid}.`);
+  }
+  return identityId;
 }
 
 function assistantThreadRole(invocation: AssistantInvocationKind): AssistantThreadRole {

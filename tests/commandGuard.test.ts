@@ -3,17 +3,22 @@ import { describe, expect, it, vi } from 'vitest';
 import { CommandGuard } from '../src/adminBot/router/commandGuard';
 import { resolveCommandMetadata } from '../src/adminBot/router/commandMetadata';
 import { MockTransportAdapter, type NormalizedMessage } from './support/transportTypes';
+import { IdentityAddressTestDouble, identityAddressResolution } from './identityAddressTestDouble';
 
 describe('CommandGuard principal authorization', () => {
-  it('allows bound-owner principal through actor aliases', async () => {
+  it('allows a bound-owner principal through the authoritative stable identity', async () => {
     const db = principalDb({
-      boundOwner: { id: 'bot-1' },
+      boundOwner: { id: 'bot-1', wid: 'owner@c.us' },
       activeSubownerIdentity: null
     });
-    const guard = new CommandGuard(db as never, 'test-bot', 'test-bot');
+    const guard = new CommandGuard(db as never, 'test-bot', 'test-bot', new IdentityAddressTestDouble([{
+      wid: 'owner-lid@lid',
+      aliases: ['owner-lid@lid', 'owner@c.us'],
+      identityId: 'identity-owner'
+    }]));
 
     await expect(guard.authorize(context({
-      actor: { wid: 'owner-lid@lid', aliases: ['owner-lid@lid', 'owner@c.us'], fromMe: false }
+      actor: { wid: 'owner-lid@lid', addresses: ['owner-lid@lid', 'owner@c.us'], fromMe: false }
     }), resolveCommandMetadata({
       plane: 'system',
       mutation: 'none',
@@ -21,24 +26,24 @@ describe('CommandGuard principal authorization', () => {
     }))).resolves.toMatchObject({ allowed: true });
 
     expect(db.whatsAppSession.findFirst).toHaveBeenCalledWith({
-      where: { runtimeBindings: { some: { id: 'test-bot' } }, wid: { in: ['owner-lid@lid', 'owner@c.us'] } }
+      where: { runtimeBindings: { some: { id: 'test-bot' } } },
+      select: { wid: true }
     });
   });
 
-  it('allows bound-owner principal through stored identity aliases', async () => {
+  it('allows a device address already resolved to the bound-owner identity', async () => {
     const db = principalDb({
-      boundOwner: (args: { where: { wid: { in: string[] } } }) =>
-        args.where.wid.in.includes('owner@c.us') ? { id: 'bot-1' } : null,
-      activeSubownerIdentity: {
-        wid: 'owner@c.us',
-        aliases: [{ wid: 'owner-lid@lid' }],
-        subowner: null
-      }
+      boundOwner: { id: 'bot-1', wid: 'owner@c.us' },
+      activeSubownerIdentity: null
     });
-    const guard = new CommandGuard(db as never, 'test-bot', 'test-bot');
+    const guard = new CommandGuard(db as never, 'test-bot', 'test-bot', new IdentityAddressTestDouble([{
+      wid: 'owner-lid@lid',
+      aliases: ['owner-lid@lid', 'owner@c.us'],
+      identityId: 'identity-owner'
+    }]));
 
     await expect(guard.authorize(context({
-      actor: { wid: 'owner-lid@lid', aliases: ['owner-lid@lid'], fromMe: false }
+      actor: { wid: 'owner-lid@lid', addresses: ['owner-lid@lid'], fromMe: false }
     }), resolveCommandMetadata({
       plane: 'system',
       mutation: 'none',
@@ -46,19 +51,20 @@ describe('CommandGuard principal authorization', () => {
     }))).resolves.toMatchObject({ allowed: true });
 
     expect(db.whatsAppSession.findFirst).toHaveBeenCalledWith({
-      where: { runtimeBindings: { some: { id: 'test-bot' } }, wid: { in: ['owner-lid@lid', 'owner@c.us'] } }
+      where: { runtimeBindings: { some: { id: 'test-bot' } } },
+      select: { wid: true }
     });
   });
 
   it('allows active-subowner principal through identity aliases', async () => {
     const db = principalDb({
       boundOwner: null,
-      activeSubownerIdentity: { subowner: { status: 'ACTIVE' } }
+      activeSubownerIdentity: { id: 'identity-subowner', subowner: { status: 'ACTIVE' } }
     });
     const guard = new CommandGuard(db as never, 'test-bot', 'test-bot');
 
     await expect(guard.authorize(context({
-      actor: { wid: 'subowner@lid', aliases: ['subowner@lid', 'subowner@c.us'], fromMe: false }
+      actor: { wid: 'subowner@lid', addresses: ['subowner@lid', 'subowner@c.us'], fromMe: false }
     }), resolveCommandMetadata({
       plane: 'system',
       mutation: 'none',
@@ -94,7 +100,7 @@ describe('CommandGuard permission authorization', () => {
     const guard = new CommandGuard(db as never, 'test-bot', 'test-bot');
 
     await expect(guard.authorize(context({
-      actor: { wid: 'admin@lid', aliases: ['admin@lid'], fromMe: false }
+      actor: { wid: 'admin@lid', addresses: ['admin@lid'], fromMe: false }
     }), resolveCommandMetadata(botAdminPermissionMetadata())))
       .resolves.toMatchObject({ allowed: true, scopeId: 'scope-global' });
 
@@ -687,7 +693,7 @@ describe('CommandGuard handler-owned private scope authorization', () => {
 });
 
 function principalDb(input: {
-  boundOwner: unknown | ((args: { where: { wid: { in: string[] } } }) => unknown);
+  boundOwner: unknown | ((args: unknown) => unknown);
   activeSubownerIdentity: unknown;
 }) {
   return {
@@ -700,7 +706,10 @@ function principalDb(input: {
       )
     },
     waIdentity: {
-      findFirst: vi.fn(async () => input.activeSubownerIdentity)
+      findUnique: vi.fn(async ({ where }: { where: { id: string } }) => {
+        const row = input.activeSubownerIdentity as { id?: string } | null;
+        return row?.id === where.id ? row : null;
+      })
     }
   };
 }
@@ -1065,7 +1074,7 @@ function identity(input: { id: string; wid: string }) {
 
 function privatePluginContext(args: string[] = []) {
   const base = context({
-    actor: { wid: 'user@c.us', aliases: ['user@c.us'], fromMe: false }
+    actor: { wid: 'user@c.us', addresses: ['user@c.us'], fromMe: false }
   });
   return {
     ...base,
@@ -1081,8 +1090,17 @@ function privatePluginContext(args: string[] = []) {
 }
 
 function context(input: {
-  actor?: { wid: string; aliases: string[]; fromMe: boolean } | undefined;
+  actor?: { wid: string; addresses: string[]; fromMe: boolean; identityId?: string | undefined } | undefined;
 } = {}) {
+  const rawActor = input.actor ?? { wid: 'user@c.us', addresses: ['user@c.us'], fromMe: false };
+  const actorIdentityId = rawActor.identityId ?? testActorIdentityId(rawActor.wid);
+  const actorAddress = identityAddressResolution(
+    rawActor.wid,
+    rawActor.addresses,
+    rawActor.wid,
+    undefined,
+    actorIdentityId
+  );
   return {
     message: message(),
     command: {
@@ -1094,10 +1112,21 @@ function context(input: {
       rawBody: '/test principal'
     },
     transport: new MockTransportAdapter(),
-    actor: input.actor,
+    actor: {
+      wid: actorAddress.canonicalWid,
+      identityAddress: actorAddress,
+      fromMe: rawActor.fromMe
+    },
     locale: 'en',
     t: (key: string) => key
   };
+}
+
+function testActorIdentityId(wid: string): string {
+  if (wid.includes('subowner')) return 'identity-subowner';
+  if (wid.includes('owner')) return 'identity-owner';
+  if (wid.includes('admin')) return 'identity-admin';
+  return 'identity-user';
 }
 
 function groupContext() {

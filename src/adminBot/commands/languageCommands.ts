@@ -2,6 +2,7 @@ import type { CommandRouter } from '../router/commandRouter';
 import type { I18nService } from '../../platform/i18n/i18nService';
 import { normalizeLocale } from '../../platform/i18n/locale';
 import type { LanguagePackScope, LocalePreferenceSubjectKind } from '../../platform/i18n/types';
+import { requireStableIdentityAddress, type MessageActor } from '../../platform/identity/messageActor';
 
 export function registerLanguageCommands(router: CommandRouter, i18n: I18nService): void {
   const admin = {
@@ -21,8 +22,8 @@ export function registerLanguageCommands(router: CommandRouter, i18n: I18nServic
       usage: '/language list [global|group|me|scope] [scopeId]',
       descriptionKey: 'core.help.description.languageList'
     }
-  }, async ({ command, message, scopeId, t }) => {
-    const scope = resolveOptionalLanguagePackScope(command.args, 0, message.senderWid, message.chatId, message.context, scopeId);
+  }, async ({ command, message, actor, scopeId, t }) => {
+    const scope = resolveOptionalLanguagePackScope(command.args, 0, languageIdentityId(actor), message.chatId, message.context, scopeId);
     if (scope?.errorKey) {
       return { handled: true, text: t(scope.errorKey) };
     }
@@ -54,12 +55,12 @@ export function registerLanguageCommands(router: CommandRouter, i18n: I18nServic
       usage: '/language install /path/to/language-pack [global|group|me|scope] [scopeId]',
       descriptionKey: 'core.help.description.languageInstall'
     }
-  }, async ({ command, message, scopeId, t }) => {
+  }, async ({ command, message, actor, scopeId, t }) => {
     const sourcePath = command.args[0];
     if (!sourcePath) {
       return { handled: true, text: t('core.language.usageInstall') };
     }
-    const scope = resolveOptionalLanguagePackScope(command.args, 1, message.senderWid, message.chatId, message.context, scopeId) ??
+    const scope = resolveOptionalLanguagePackScope(command.args, 1, languageIdentityId(actor), message.chatId, message.context, scopeId) ??
       { scope: { kind: 'GLOBAL' as const, subjectId: 'global' } };
     if (scope.errorKey) {
       return { handled: true, text: t(scope.errorKey) };
@@ -115,12 +116,12 @@ export function registerLanguageCommands(router: CommandRouter, i18n: I18nServic
       usage: '/language enable locale [global|group|me|scope] [scopeId]',
       descriptionKey: 'core.help.description.languageEnable'
     }
-  }, async ({ command, message, scopeId, t }) => {
+  }, async ({ command, message, actor, scopeId, t }) => {
     const locale = command.args[0];
     if (!locale) {
       return { handled: true, text: t('core.language.usageEnable') };
     }
-    const scope = resolveOptionalLanguagePackScope(command.args, 1, message.senderWid, message.chatId, message.context, scopeId) ??
+    const scope = resolveOptionalLanguagePackScope(command.args, 1, languageIdentityId(actor), message.chatId, message.context, scopeId) ??
       { scope: { kind: 'GLOBAL' as const, subjectId: 'global' } };
     if (scope.errorKey) {
       return { handled: true, text: t(scope.errorKey) };
@@ -143,12 +144,12 @@ export function registerLanguageCommands(router: CommandRouter, i18n: I18nServic
       usage: '/language disable locale [global|group|me|scope] [scopeId]',
       descriptionKey: 'core.help.description.languageDisable'
     }
-  }, async ({ command, message, scopeId, t }) => {
+  }, async ({ command, message, actor, scopeId, t }) => {
     const locale = command.args[0];
     if (!locale) {
       return { handled: true, text: t('core.language.usageDisable') };
     }
-    const scope = resolveOptionalLanguagePackScope(command.args, 1, message.senderWid, message.chatId, message.context, scopeId) ??
+    const scope = resolveOptionalLanguagePackScope(command.args, 1, languageIdentityId(actor), message.chatId, message.context, scopeId) ??
       { scope: { kind: 'GLOBAL' as const, subjectId: 'global' } };
     if (scope.errorKey) {
       return { handled: true, text: t(scope.errorKey) };
@@ -173,7 +174,7 @@ export function registerLanguageCommands(router: CommandRouter, i18n: I18nServic
       usage: '/language uninstall locale [global|group|me|scope] [scopeId]',
       descriptionKey: 'core.help.description.languageUninstall'
     }
-  }, async ({ command, message, scopeId, t }) => {
+  }, async ({ command, message, actor, scopeId, t }) => {
     const localeInput = command.args[0];
     if (!localeInput) {
       return { handled: true, text: t('core.language.usageUninstall') };
@@ -186,7 +187,8 @@ export function registerLanguageCommands(router: CommandRouter, i18n: I18nServic
       return { handled: true, text: t('core.language.invalidLocale', { locale: localeInput }) };
     }
 
-    const scope = resolveOptionalLanguagePackScope(command.args, 1, message.senderWid, message.chatId, message.context, scopeId) ??
+    const actorIdentityId = languageIdentityId(actor);
+    const scope = resolveOptionalLanguagePackScope(command.args, 1, actorIdentityId, message.chatId, message.context, scopeId) ??
       { scope: { kind: 'GLOBAL' as const, subjectId: 'global' } };
     if (scope.errorKey) {
       return { handled: true, text: t(scope.errorKey) };
@@ -198,7 +200,7 @@ export function registerLanguageCommands(router: CommandRouter, i18n: I18nServic
     const result = await i18n.uninstallLanguagePack({
       locale,
       scope: scope.scope,
-      actorWid: message.senderWid
+      actorIdentityId
     });
     if (result.kind === 'not-installed') {
       return {
@@ -251,13 +253,13 @@ export function registerLanguageCommands(router: CommandRouter, i18n: I18nServic
       usage: '/language set me|group|global|scope locale [scopeId]',
       descriptionKey: 'core.help.description.languageSet'
     }
-  }, async ({ command, message, scopeId, t }) => {
+  }, async ({ command, message, actor, scopeId, t }) => {
     const target = command.args[0]?.toLowerCase();
     const locale = command.args[1];
     if (!target || !locale) {
       return { handled: true, text: t('core.language.usageSet') };
     }
-    const subject = resolvePreferenceSubject(target, message.senderWid, message.chatId, message.context, scopeId, command.args[2]);
+    const subject = resolvePreferenceSubject(target, languageIdentityId(actor), message.chatId, message.context, scopeId, command.args[2]);
     if (subject.errorKey) {
       return { handled: true, text: t(subject.errorKey) };
     }
@@ -290,7 +292,7 @@ export function registerLanguageCommands(router: CommandRouter, i18n: I18nServic
       usage: '/language reload [locale]',
       descriptionKey: 'core.help.description.languageReload'
     }
-  }, async ({ command, message, t }) => {
+  }, async ({ command, actor, t }) => {
     const localeInput = command.args[0];
     if (localeInput) {
       try {
@@ -302,7 +304,7 @@ export function registerLanguageCommands(router: CommandRouter, i18n: I18nServic
 
     const result = await i18n.reloadLanguagePacks({
       ...(localeInput ? { locale: localeInput } : {}),
-      actorWid: message.senderWid
+      actorIdentityId: languageIdentityId(actor)
     });
     if (result.kind === 'not-found') {
       return { handled: true, text: t('core.language.reloadNotFound', { locale: result.locale }) };
@@ -354,7 +356,7 @@ export function registerLanguageCommands(router: CommandRouter, i18n: I18nServic
 
 function resolvePreferenceSubject(
   target: string,
-  senderWid: string,
+  identityId: string,
   chatId: string,
   context: string,
   scopeId?: string | undefined,
@@ -362,7 +364,7 @@ function resolvePreferenceSubject(
 ): { kind?: LocalePreferenceSubjectKind | undefined; subjectId?: string | undefined; errorKey?: string | undefined } {
   switch (target) {
     case 'me':
-      return { kind: 'IDENTITY', subjectId: senderWid };
+      return { kind: 'IDENTITY', subjectId: identityId };
     case 'group':
       return context === 'group'
         ? { kind: 'GROUP', subjectId: chatId }
@@ -383,7 +385,7 @@ function resolvePreferenceSubject(
 function resolveOptionalLanguagePackScope(
   args: string[],
   targetIndex: number,
-  senderWid: string,
+  identityId: string,
   chatId: string,
   context: string,
   scopeId?: string | undefined
@@ -392,12 +394,12 @@ function resolveOptionalLanguagePackScope(
   if (!target) {
     return undefined;
   }
-  return resolveLanguagePackScope(target, senderWid, chatId, context, scopeId, args[targetIndex + 1]);
+  return resolveLanguagePackScope(target, identityId, chatId, context, scopeId, args[targetIndex + 1]);
 }
 
 function resolveLanguagePackScope(
   target: string,
-  senderWid: string,
+  identityId: string,
   chatId: string,
   context: string,
   scopeId?: string | undefined,
@@ -405,7 +407,7 @@ function resolveLanguagePackScope(
 ): { scope?: LanguagePackScope | undefined; errorKey?: string | undefined } {
   switch (target) {
     case 'me':
-      return { scope: { kind: 'IDENTITY', subjectId: senderWid } };
+      return { scope: { kind: 'IDENTITY', subjectId: identityId } };
     case 'group':
       return context === 'group'
         ? { scope: { kind: 'GROUP', subjectId: chatId } }
@@ -425,4 +427,11 @@ function resolveLanguagePackScope(
 
 function formatLanguagePackScope(scope: LanguagePackScope): string {
   return `${scope.kind}:${scope.subjectId}`;
+}
+
+function languageIdentityId(actor: MessageActor | undefined): string {
+  if (!actor) {
+    throw new Error('Language identity operations require an authoritative message actor.');
+  }
+  return requireStableIdentityAddress(actor).identityId;
 }

@@ -1,11 +1,12 @@
 import { EnrollmentStatus } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
 import { ChatArchiveAccessService } from '../src/platform/chatArchive';
+import { IdentityAddressTestDouble } from './identityAddressTestDouble';
 
 describe('ChatArchiveAccessService', () => {
   it('allows bot admins to read every archived chat', async () => {
     const db = accessDbHarness();
-    const service = new ChatArchiveAccessService(db as never, 'bot-a');
+    const service = accessService(db);
 
     await expect(service.readableChatsForActor('admin@c.us')).resolves.toEqual({
       kind: 'all',
@@ -18,7 +19,7 @@ describe('ChatArchiveAccessService', () => {
       memberships: [membership('community@g.us')],
       communityChildren: [{ chatId: 'child@g.us' }, { chatId: 'retired-child@g.us' }]
     });
-    const service = new ChatArchiveAccessService(db as never, 'bot-a');
+    const service = accessService(db);
 
     await expect(service.readableChatsForActor('member@c.us')).resolves.toEqual({
       kind: 'some',
@@ -29,6 +30,9 @@ describe('ChatArchiveAccessService', () => {
         enrollmentStatus: { in: [EnrollmentStatus.ENROLLED, EnrollmentStatus.LEFT] }
       })
     }));
+    expect(db.identityAccessRecord.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ identityId: 'identity-member' })
+    }));
   });
 
   it('can disable community child archive access without removing direct access', async () => {
@@ -36,7 +40,7 @@ describe('ChatArchiveAccessService', () => {
       memberships: [membership('community@g.us')],
       communityChildren: [{ chatId: 'child@g.us' }]
     });
-    const service = new ChatArchiveAccessService(db as never, 'bot-a');
+    const service = accessService(db);
 
     await expect(service.readableChatsForActor('member@c.us', { communityMemberAccess: false })).resolves.toEqual({
       kind: 'some',
@@ -56,7 +60,7 @@ describe('ChatArchiveAccessService', () => {
         { chatId: 'other-child@g.us', parentChatId: 'other-community@g.us' }
       ]
     });
-    const service = new ChatArchiveAccessService(db as never, 'bot-a');
+    const service = accessService(db);
 
     await expect(service.readableChatsForActor('member@c.us', {
       communityMemberAccess: false,
@@ -77,7 +81,30 @@ describe('ChatArchiveAccessService', () => {
       })
     }));
   });
+
+  it('fails closed before authorization queries when the authoritative identity is unavailable', async () => {
+    const db = accessDbHarness({ memberships: [membership('community@g.us')] });
+    const service = new ChatArchiveAccessService(db as never, 'bot-a', 'bot-a', {
+      resolveStableIdentity: vi.fn(async () => {
+        throw new Error('identity unavailable');
+      })
+    });
+
+    await expect(service.readableChatsForActor('unknown@lid')).resolves.toEqual({
+      kind: 'some',
+      chatIds: []
+    });
+    expect(db.identityAccessRecord.findMany).not.toHaveBeenCalled();
+    expect(db.groupRegistry.findMany).not.toHaveBeenCalled();
+  });
 });
+
+function accessService(db: ReturnType<typeof accessDbHarness>): ChatArchiveAccessService {
+  return new ChatArchiveAccessService(db as never, 'bot-a', 'bot-a', new IdentityAddressTestDouble([
+    { wid: 'admin@c.us', identityId: 'identity-admin' },
+    { wid: 'member@c.us', identityId: 'identity-member' }
+  ]));
+}
 
 function accessDbHarness(input: {
   memberships?: unknown[] | undefined;

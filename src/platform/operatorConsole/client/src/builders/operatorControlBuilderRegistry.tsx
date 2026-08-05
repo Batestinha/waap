@@ -10,6 +10,7 @@ import type { ControlValueResponse } from '../types';
 
 export interface OperatorControlBuilderSaveOptions {
   reloadControls?: boolean | undefined;
+  changedConfigPaths?: readonly string[] | undefined;
 }
 
 export interface OperatorControlBuilderProps {

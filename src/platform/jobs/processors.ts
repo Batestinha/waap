@@ -90,6 +90,19 @@ async function main(): Promise<void> {
     { ...pluginManagerOptionsFromConfig(config), runtimeBindingId: config.RUNTIME_BINDING_ID }
   );
   const pluginPolicy = new PolicyEngine(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
+  const explainPluginPermission = async (
+    input: Parameters<NonNullable<PluginServiceRegistrationContext['explainPermission']>>[0]
+  ) => {
+    const { actorIdentityId, targetIdentityId, ...permissionInput } = input;
+    const targetAddress = targetIdentityId
+      ? await identityAddresses.resolveStableIdentityById(targetIdentityId)
+      : undefined;
+    return pluginPolicy.explainIdentity({
+      actorIdentityId,
+      ...permissionInput,
+      ...(targetAddress ? { targetWid: targetAddress.canonicalWid } : {})
+    });
+  };
   const pluginMediaStore = new LocalPluginMediaStore({
     rootDir: config.MEDIA_STORAGE_DIR,
     transport,
@@ -131,9 +144,10 @@ async function main(): Promise<void> {
     : undefined;
   const pluginServiceRegistry = new PluginServiceRegistry({
     pluginManager,
+    identityAddresses,
     audit: new PrismaAuditLogger(prisma),
     logger,
-    explainPermission: (input) => pluginPolicy.explain(input)
+    explainPermission: explainPluginPermission
   });
   const pluginServiceRegistrationContextFor = (plugin: (typeof pluginRuntime.plugins)[number]): PluginServiceRegistrationContext => {
     const pluginId = plugin.manifest.pluginId;
@@ -153,8 +167,8 @@ async function main(): Promise<void> {
       services: pluginServiceRegistry.forPlugin(pluginId),
       queue,
       i18n,
-      configFor: async (scopeId: string, actorWid?: string | undefined) =>
-        (await pluginManager.resolveConfig(pluginId, scopeId, actorWid)).config,
+      configFor: async (scopeId: string, actorIdentityId?: string | undefined) =>
+        (await pluginManager.resolveConfig(pluginId, scopeId, actorIdentityId)).config,
       enabledFor: (scopeId: string) => pluginManager.isEnabled(pluginId, scopeId),
       setConfig: async (scopeId: string, patch: Record<string, unknown>) => {
         const current = (await pluginManager.resolveConfig(pluginId, scopeId)).config;
@@ -163,8 +177,8 @@ async function main(): Promise<void> {
       catalog: {
         listManifests: () => pluginRuntime.plugins.map((candidate) => candidate.manifest),
         enabledFor: (candidatePluginId: string, scopeId: string) => pluginManager.isEnabled(candidatePluginId, scopeId),
-        configFor: async (candidatePluginId: string, scopeId: string, actorWid?: string | undefined) =>
-          (await pluginManager.resolveConfig(candidatePluginId, scopeId, actorWid)).config
+        configFor: async (candidatePluginId: string, scopeId: string, actorIdentityId?: string | undefined) =>
+          (await pluginManager.resolveConfig(candidatePluginId, scopeId, actorIdentityId)).config
       },
       botCapabilitiesFor: (groupWid: string) => transport.getGroupCapabilities(groupWid),
       getGroupParticipants: (groupWid: string) => transport.getGroupParticipants(groupWid),
@@ -183,7 +197,7 @@ async function main(): Promise<void> {
       leaveGroup: pluginCommunityOperations.leaveGroup,
       dismantleManagedGroup: pluginCommunityOperations.dismantleManagedGroup,
       getGroupInviteCode: (groupWid: string) => transport.getGroupInviteCode(groupWid),
-      explainPermission: (input) => pluginPolicy.explain(input),
+      explainPermission: explainPluginPermission,
       platform: {
         transport,
         communityOperations: pluginCommunityOperations
@@ -220,7 +234,10 @@ async function main(): Promise<void> {
     botCapabilitiesFor: (groupWid) => transport.getGroupCapabilities(groupWid),
     getGroupParticipants: (groupWid) => transport.getGroupParticipants(groupWid),
     isKnownContact: (wid) => transport.isKnownContact(wid),
-    resolveIdentityAddress: (wid) => identityAddresses.resolve(wid),
+    sendText: (chatId, text, options) => transport.sendText(chatId, text, options),
+    setGroupSubject: (chatId, subject) => transport.setGroupSubject(chatId, subject),
+    resolveIdentityAddress: (wid) => identityAddresses.resolveStableIdentity(wid),
+    resolveStableIdentityById: (identityId) => identityAddresses.resolveStableIdentityById(identityId),
     pollVoteReadbackFor: (pollWaMsgId) => transport.getPollVotes(pollWaMsgId),
     communityGroupWidForScope: pluginCommunityOperations.communityGroupWidForScope,
     communityAnnouncementGroupWidForScope: pluginCommunityOperations.communityAnnouncementGroupWidForScope,
@@ -233,7 +250,7 @@ async function main(): Promise<void> {
     removeParticipant: pluginCommunityOperations.removeParticipant,
     leaveGroup: pluginCommunityOperations.leaveGroup,
     dismantleManagedGroup: pluginCommunityOperations.dismantleManagedGroup,
-    explainPermission: (input) => pluginPolicy.explain(input)
+    explainPermission: explainPluginPermission
   });
   await pluginEvents.initialize();
   const startupRecovery = await recoverStartupJobs(queue, prisma, config.RUNTIME_BINDING_ID);

@@ -6,13 +6,20 @@ import {
 } from '../src/adminBot/router/helpNavigationPrompt';
 import type { FlowEngine, FlowPromptLock } from '../src/adminBot/flows/flowEngine';
 import { MockTransportAdapter, type NormalizedMessage } from './support/transportTypes';
-import { identityAddressResolution } from './identityAddressTestDouble';
+import { IdentityAddressTestDouble, testMessageActor } from './identityAddressTestDouble';
+
+const identityAddresses = new IdentityAddressTestDouble([{
+  wid: 'owner@c.us',
+  aliases: ['owner@c.us', 'owner@lid'],
+  deliveryChatId: 'owner@c.us'
+}]);
+const resolveStableIdentityById = (identityId: string) => identityAddresses.resolveStableIdentityById(identityId);
 
 describe('HelpNavigationPrompt', () => {
   it('persists scoped navigation and resumes the selected deterministic help query through a reloaded handler', async () => {
     const fixture = flowEngineStub();
     const firstExecute = vi.fn();
-    const first = new HelpNavigationPrompt(fixture.engine, firstExecute, 'runtime-1');
+    const first = new HelpNavigationPrompt(fixture.engine, firstExecute, 'runtime-1', resolveStableIdentityById);
 
     await first.start({
       message: message('/help'),
@@ -43,6 +50,7 @@ describe('HelpNavigationPrompt', () => {
         { id: 'events', label: 'Community events — Plan events.' }
       ],
       recipientWids: ['owner@c.us'],
+      eligibleVoterIdentityIds: ['identity:owner@c.us'],
       selectionRule: PollSelectionRule.SINGLE,
       combineTextEntries: true,
       announceLock: false,
@@ -51,12 +59,13 @@ describe('HelpNavigationPrompt', () => {
     expect(prompt).not.toHaveProperty('flowSessionId');
 
     const execute = vi.fn().mockResolvedValue(undefined);
-    new HelpNavigationPrompt(fixture.engine, execute, 'runtime-1');
+    new HelpNavigationPrompt(fixture.engine, execute, 'runtime-1', resolveStableIdentityById);
     const lock: FlowPromptLock = {
       flowPromptId: 'help-prompt-1',
       purpose: HELP_NAVIGATION_PROMPT_PURPOSE,
       subjectType: prompt?.subjectType,
       subjectId: prompt?.subjectId,
+      voterIdentityId: 'identity:owner@c.us',
       voterWid: 'owner@c.us',
       selectedOptions: [{
         id: 'assistant',
@@ -92,7 +101,7 @@ describe('HelpNavigationPrompt', () => {
   it('preserves the original group surface while delivering navigation privately', async () => {
     const fixture = flowEngineStub();
     const execute = vi.fn().mockResolvedValue(undefined);
-    const navigation = new HelpNavigationPrompt(fixture.engine, execute, 'runtime-1');
+    const navigation = new HelpNavigationPrompt(fixture.engine, execute, 'runtime-1', resolveStableIdentityById);
 
     await navigation.start({
       message: message('/help doas', {
@@ -122,6 +131,7 @@ describe('HelpNavigationPrompt', () => {
       purpose: HELP_NAVIGATION_PROMPT_PURPOSE,
       subjectType: prompt?.subjectType,
       subjectId: prompt?.subjectId,
+      voterIdentityId: 'identity:owner@c.us',
       voterWid: 'owner@c.us',
       selectedOptions: [{ id: 'doas members', label: 'Members', number: 1 }],
       selectionRule: PollSelectionRule.SINGLE
@@ -146,7 +156,7 @@ describe('HelpNavigationPrompt', () => {
         flowPromptId: 'help-text-prompt',
         messageIds: ['help-text-message']
       });
-    const navigation = new HelpNavigationPrompt(fixture.engine, vi.fn(), 'runtime-1');
+    const navigation = new HelpNavigationPrompt(fixture.engine, vi.fn(), 'runtime-1', resolveStableIdentityById);
 
     await navigation.start({
       message: message('/help'),
@@ -181,12 +191,13 @@ describe('HelpNavigationPrompt', () => {
         lock: {
           flowPromptId: 'open-help-1',
           purpose: HELP_NAVIGATION_PROMPT_PURPOSE,
+          voterIdentityId: 'identity:owner@c.us',
           voterWid: 'owner@c.us',
           selectedOptions: [{ id: 'assistant', label: 'Assistant', number: 1 }],
           selectionRule: PollSelectionRule.SINGLE
         }
       }]);
-    const navigation = new HelpNavigationPrompt(fixture.engine, vi.fn(), 'runtime-1');
+    const navigation = new HelpNavigationPrompt(fixture.engine, vi.fn(), 'runtime-1', resolveStableIdentityById);
 
     await expect(navigation.recoverPending()).resolves.toBe(1);
 
@@ -211,7 +222,7 @@ describe('HelpNavigationPrompt', () => {
     const execute = vi.fn()
       .mockRejectedValueOnce(new Error('runtime stopped'))
       .mockResolvedValueOnce(undefined);
-    const navigation = new HelpNavigationPrompt(fixture.engine, execute, 'runtime-1');
+    const navigation = new HelpNavigationPrompt(fixture.engine, execute, 'runtime-1', resolveStableIdentityById);
 
     await navigation.start({
       message: message('/help'),
@@ -232,6 +243,7 @@ describe('HelpNavigationPrompt', () => {
       purpose: HELP_NAVIGATION_PROMPT_PURPOSE,
       subjectType: prompt?.subjectType,
       subjectId: prompt?.subjectId,
+      voterIdentityId: 'identity:owner@c.us',
       voterWid: 'owner@c.us',
       selectedOptions: [{ id: 'assistant', label: 'Assistant', number: 1 }],
       selectionRule: PollSelectionRule.SINGLE
@@ -252,7 +264,7 @@ describe('HelpNavigationPrompt', () => {
   it('ignores a stale locked snapshot after another dispatch acknowledged it', async () => {
     const fixture = flowEngineStub();
     const execute = vi.fn().mockResolvedValue(undefined);
-    const navigation = new HelpNavigationPrompt(fixture.engine, execute, 'runtime-1');
+    const navigation = new HelpNavigationPrompt(fixture.engine, execute, 'runtime-1', resolveStableIdentityById);
     await navigation.start({
       message: message('/help'),
       actor: actor(),
@@ -271,6 +283,7 @@ describe('HelpNavigationPrompt', () => {
       purpose: HELP_NAVIGATION_PROMPT_PURPOSE,
       subjectType: prompt?.subjectType,
       subjectId: prompt?.subjectId,
+      voterIdentityId: 'identity:owner@c.us',
       voterWid: 'owner@c.us',
       selectedOptions: [{ id: 'assistant', label: 'Assistant', number: 1 }],
       selectionRule: PollSelectionRule.SINGLE
@@ -305,7 +318,7 @@ describe('HelpNavigationPrompt', () => {
         t: translate
       });
     });
-    navigation = new HelpNavigationPrompt(fixture.engine, execute, 'runtime-1');
+    navigation = new HelpNavigationPrompt(fixture.engine, execute, 'runtime-1', resolveStableIdentityById);
     const initialInput = {
       message: message('/help'),
       actor: actor(),
@@ -325,6 +338,7 @@ describe('HelpNavigationPrompt', () => {
       purpose: HELP_NAVIGATION_PROMPT_PURPOSE,
       subjectType: prompt?.subjectType,
       subjectId: prompt?.subjectId,
+      voterIdentityId: 'identity:owner@c.us',
       voterWid: 'owner@c.us',
       selectedOptions: [{ id: 'assistant', label: 'Assistant', number: 1 }],
       selectionRule: PollSelectionRule.SINGLE
@@ -387,7 +401,7 @@ describe('HelpNavigationPrompt', () => {
       },
       t: translate
     }));
-    navigation = new HelpNavigationPrompt(fixture.engine, execute, 'runtime-1');
+    navigation = new HelpNavigationPrompt(fixture.engine, execute, 'runtime-1', resolveStableIdentityById);
     const initialInput = {
       message: message('/help'),
       actor: actor(),
@@ -407,6 +421,7 @@ describe('HelpNavigationPrompt', () => {
       purpose: HELP_NAVIGATION_PROMPT_PURPOSE,
       subjectType: prompt?.subjectType,
       subjectId: prompt?.subjectId,
+      voterIdentityId: 'identity:owner@c.us',
       voterWid: 'owner@c.us',
       selectedOptions: [{ id: 'assistant', label: 'Assistant', number: 1 }],
       selectionRule: PollSelectionRule.SINGLE
@@ -508,16 +523,9 @@ function flowEngineStub() {
 }
 
 function actor() {
-  return {
-    wid: 'owner@c.us',
-    aliases: ['owner@c.us', 'owner@lid'],
-    identityAddress: identityAddressResolution(
-      'owner@c.us',
-      ['owner@c.us', 'owner@lid'],
-      'owner@c.us'
-    ),
-    fromMe: false
-  };
+  return testMessageActor('owner@c.us', ['owner@c.us', 'owner@lid'], {
+    deliveryChatId: 'owner@c.us'
+  });
 }
 
 function message(

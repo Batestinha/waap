@@ -46,7 +46,7 @@ describe('PrismaAssistantQuotaStore', () => {
     const store = new PrismaAssistantQuotaStore(db as never, 'profile-fallback', 'runtime-1');
 
     await expect(store.reserve({
-      actorWid: 'actor@c.us',
+      actorIdentityId: 'identity-1',
       scopeId: 'scope-1',
       quotaKey: 'official.nl-assistant',
       provider: 'openai',

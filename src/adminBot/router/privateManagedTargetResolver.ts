@@ -26,7 +26,7 @@ export interface PrivateManagedTargetSelection {
 }
 
 export interface PrivateManagedTargetListInput {
-  actorWids: string[];
+  actorIdentityId: string;
   pluginId?: string | undefined;
   collapseCommunities?: boolean | undefined;
   qualifyWithCommunity?: boolean | undefined;
@@ -47,13 +47,17 @@ export type PrivateManagedArgsTargetSelection =
 export class PrivateManagedTargetResolver {
   constructor(
     private readonly db: PrismaClient,
-    private readonly access: Pick<IdentityAccessService, 'managedGroupTargetsForWids'>,
+    private readonly access: Pick<IdentityAccessService, 'managedGroupTargetsForIdentityId'>,
     private readonly scopes: Pick<PluginScopeResolver, 'resolveGroupScopes'>,
     private readonly runtimeBindingId: string
   ) {}
 
   async list(input: PrivateManagedTargetListInput): Promise<PrivateManagedTarget[]> {
-    const groupTargets = await this.access.managedGroupTargetsForWids(unique(input.actorWids));
+    const actorIdentityId = input.actorIdentityId.trim();
+    if (!actorIdentityId) {
+      return [];
+    }
+    const groupTargets = await this.access.managedGroupTargetsForIdentityId(actorIdentityId);
     const targets = new Map<string, PrivateManagedTarget>();
     for (const groupTarget of groupTargets) {
       const group = await this.groupRecord(groupTarget.groupWid);

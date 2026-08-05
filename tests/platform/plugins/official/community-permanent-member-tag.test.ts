@@ -5,6 +5,8 @@ import {
 } from '../../../../src/plugins/official/community-permanent-member-tag/hooks';
 import { communityPermanentMemberTagManifest } from '../../../../src/plugins/official/community-permanent-member-tag/manifest';
 import { runtimeContext } from './testUtils';
+import { identityAddressResolution } from '../../../identityAddressTestDouble';
+import { pluginParticipantIdentity } from '../../../../src/platform/pluginRuntime/runtime/pluginParticipantIdentity';
 
 describe('official.community-permanent-member-tag', () => {
   it('sets the configured member tag when a group becomes covered by a scope', async () => {
@@ -123,8 +125,8 @@ describe('official.community-permanent-member-tag', () => {
       receivedAt: new Date('2026-07-13T10:00:00Z'),
       eventId: 'join-1',
       chatId: 'group@g.us',
-      affectedWids: ['bot@c.us'],
-      botWid: 'bot@c.us',
+      affectedIdentities: [participantIdentity('bot@c.us')],
+      botIdentityIds: [participantIdentity('bot@c.us').identityId],
       action: 'join'
     })).resolves.toEqual([{
       type: 'group.setMemberTag',
@@ -153,8 +155,8 @@ describe('official.community-permanent-member-tag', () => {
       receivedAt: new Date('2026-07-13T10:00:00Z'),
       eventId: 'join-1',
       chatId: 'group@g.us',
-      affectedWids: ['user@c.us'],
-      botWid: 'bot@c.us',
+      affectedIdentities: [participantIdentity('user@c.us')],
+      botIdentityIds: [participantIdentity('bot@c.us').identityId],
       action: 'join'
     })).resolves.toBeUndefined();
 
@@ -166,9 +168,13 @@ describe('official.community-permanent-member-tag', () => {
       receivedAt: new Date('2026-07-13T10:00:00Z'),
       eventId: 'join-2',
       chatId: 'exempt@g.us',
-      affectedWids: ['bot@c.us'],
-      botWid: 'bot@c.us',
+      affectedIdentities: [participantIdentity('bot@c.us')],
+      botIdentityIds: [participantIdentity('bot@c.us').identityId],
       action: 'join'
     })).resolves.toBeUndefined();
   });
 });
+
+function participantIdentity(wid: string) {
+  return pluginParticipantIdentity(identityAddressResolution(wid));
+}

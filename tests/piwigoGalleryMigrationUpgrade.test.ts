@@ -13,10 +13,11 @@ import {
   piwigoGalleryDatabases
 } from '../src/plugins/official/piwigo-gallery/manifest';
 import {
-  getActiveBatchForActorWidsAcrossScopes,
   getAlbumAnnouncement,
   getBatch,
-  getDraft
+  getDraft,
+  getLinkRequest,
+  getRegistrationOtp
 } from '../src/plugins/official/piwigo-gallery/store';
 
 describe('Piwigo gallery SQLite migration upgrade', () => {
@@ -28,7 +29,7 @@ describe('Piwigo gallery SQLite migration upgrade', () => {
     await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
   });
 
-  it('upgrades live v1 upload and announcement rows without losing their state', async () => {
+  it('fails legacy active uploads closed while preserving unrelated announcement state', async () => {
     const rootDir = await mkdtemp(path.join(os.tmpdir(), 'piwigo-gallery-migration-upgrade-'));
     const v1PackageDir = await mkdtemp(path.join(os.tmpdir(), 'piwigo-gallery-v1-package-'));
     roots.push(rootDir, v1PackageDir);
@@ -133,6 +134,37 @@ describe('Piwigo gallery SQLite migration upgrade', () => {
       ) VALUES (?, 0, 42, NULL, NULL, ?, ?)`,
       'announcement-v1', 'uploaded.jpg', 'image/jpeg'
     );
+    v1.run(
+      `INSERT INTO gallery_link_requests (
+        token_key, request_token, request_id, phone, phone_digits, whatsapp_jid,
+        site_label, link_choice_count, created_at, expires_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+      'LEGACYTOKEN',
+      'LEGACYTOKEN',
+      'legacy-request',
+      '+351 910 000 000',
+      '351910000000',
+      '351910000000@c.us',
+      'gallery.example',
+      '2026-08-03T10:00:00.000Z',
+      '2026-08-03T10:10:00.000Z'
+    );
+    v1.run(
+      `INSERT INTO gallery_link_request_aliases (wid, token_key) VALUES (?, ?)`,
+      '118000000000000@lid',
+      'LEGACYTOKEN'
+    );
+    v1.run(
+      `INSERT INTO gallery_registration_otps (
+        request_id, wid, display_name, otp_hash, expires_at, attempts, created_at
+      ) VALUES (?, ?, ?, ?, ?, 0, ?)`,
+      'legacy-otp',
+      '351910000000@c.us',
+      'Actor',
+      'legacy-hash',
+      '2026-08-03T10:10:00.000Z',
+      '2026-08-03T10:00:00.000Z'
+    );
     v1Registry.closeAll();
 
     await migratePluginDatabases({
@@ -167,38 +199,120 @@ describe('Piwigo gallery SQLite migration upgrade', () => {
       'SELECT name FROM _plugin_database_migrations WHERE name = ?',
       '007_file_failures.sql'
     )).toEqual({ name: '007_file_failures.sql' });
-    expect(getBatch(upgraded, 'scope-1', 'batch-v1')).toMatchObject({
-      status: 'finalizing',
-      albumSource: { kind: 'manual' },
-      groupWid: 'target@g.us',
-      chatId: 'target@g.us',
-      collectionChatId: 'target@g.us',
-      files: [
-        expect.objectContaining({ messageId: 'message-staged', status: 'staged' }),
-        expect.objectContaining({
-          messageId: 'message-uploaded',
-          status: 'uploaded',
-          uploadAttemptId: 'legacy:batch-v1:message-uploaded',
-          uploadStartedAt: '2026-08-03T10:00:30.000Z',
-          uploadedAt: '2026-08-03T10:00:30.000Z'
-        })
-      ]
+    expect(upgraded.get(
+      'SELECT name FROM _plugin_database_migrations WHERE name = ?',
+      '008_canonical_active_batch_identity.sql'
+    )).toEqual({ name: '008_canonical_active_batch_identity.sql' });
+    expect(upgraded.get(
+      'SELECT name FROM _plugin_database_migrations WHERE name = ?',
+      '009_canonical_link_request_identity.sql'
+    )).toEqual({ name: '009_canonical_link_request_identity.sql' });
+    expect(upgraded.get(
+      `SELECT status, group_wid, chat_id, collection_chat_id, actor_identity_id,
+              deadline_generation, version, error
+         FROM gallery_upload_batches WHERE id = ?`,
+      'batch-v1'
+    )).toEqual({
+      status: 'failed',
+      group_wid: 'target@g.us',
+      chat_id: 'target@g.us',
+      collection_chat_id: 'target@g.us',
+      actor_identity_id: null,
+      deadline_generation: 2,
+      version: 2,
+      error: 'Upload batch invalidated while migrating active ownership to canonical identities; start a new upload.',
     });
-    expect(getDraft(upgraded, 'scope-1', 'flow-v1')).toMatchObject({
-      groupWid: 'target@g.us',
-      chatId: 'target@g.us',
-      collectionChatId: 'target@g.us'
+    expect(() => getBatch(upgraded, 'scope-1', 'batch-v1'))
+      .toThrow(/requires an authoritative actor identity ID/);
+    expect(upgraded.get<{
+      finalization_claim_id: string | null;
+      finalization_claimed_at: string | null;
+      finalization_claim_expires_at: string | null;
+    }>(
+      `SELECT finalization_claim_id, finalization_claimed_at, finalization_claim_expires_at
+         FROM gallery_upload_batches
+        WHERE id = ?`,
+      'batch-v1'
+    )).toEqual({
+      finalization_claim_id: null,
+      finalization_claimed_at: null,
+      finalization_claim_expires_at: null
     });
-    expect(getActiveBatchForActorWidsAcrossScopes(upgraded, 'target@g.us', ['actor@c.us']))
-      .toMatchObject({ id: 'batch-v1', scopeId: 'scope-1' });
-    expect(upgraded.all<{ name: string }>('PRAGMA table_info(gallery_active_batch_actors)'))
-      .toEqual(expect.arrayContaining([
-        expect.objectContaining({ name: 'collection_chat_id' })
-      ]));
-    expect(upgraded.all<{ name: string }>('PRAGMA table_info(gallery_active_batch_actors)'))
-      .not.toEqual(expect.arrayContaining([
-        expect.objectContaining({ name: 'chat_id' })
-      ]));
+    expect(getDraft(upgraded, 'scope-1', 'flow-v1')).toBeUndefined();
+    expect(upgraded.all<{ name: string }>(
+      'PRAGMA table_info(gallery_upload_drafts)'
+    ).map((column) => column.name)).not.toContain('actor_aliases_json');
+    expect(upgraded.all<{ name: string }>(
+      'PRAGMA table_info(gallery_upload_batches)'
+    ).map((column) => column.name)).not.toContain('actor_aliases_json');
+    expect(upgraded.get(
+      `SELECT name FROM sqlite_master
+        WHERE type = 'table' AND name = 'gallery_active_batch_actors'`
+    )).toBeUndefined();
+    expect(upgraded.all<{
+      name: string;
+      type: string;
+      notnull: number;
+      pk: number;
+    }>('PRAGMA table_info(gallery_active_batch_identities)').map((column) => ({
+      name: column.name,
+      type: column.type,
+      notnull: column.notnull,
+      pk: column.pk
+    }))).toEqual([
+      { name: 'scope_id', type: 'TEXT', notnull: 1, pk: 1 },
+      { name: 'collection_chat_id', type: 'TEXT', notnull: 1, pk: 2 },
+      { name: 'actor_identity_id', type: 'TEXT', notnull: 1, pk: 3 },
+      { name: 'batch_id', type: 'TEXT', notnull: 1, pk: 0 },
+      { name: 'created_at', type: 'TEXT', notnull: 1, pk: 0 }
+    ]);
+    expect(upgraded.all<{ batch_id: string }>(
+      'SELECT batch_id FROM gallery_active_batch_identities'
+    )).toEqual([]);
+    expect(getLinkRequest(upgraded, 'LEGACYTOKEN')).toBeUndefined();
+    expect(upgraded.get(
+      `SELECT name FROM sqlite_master
+        WHERE type = 'table' AND name = 'gallery_link_request_aliases'`
+    )).toBeUndefined();
+    expect(upgraded.all<{ name: string; notnull: number }>(
+      'PRAGMA table_info(gallery_link_requests)'
+    )).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: 'identity_id', notnull: 1 }),
+      expect.objectContaining({ name: 'whatsapp_jid', notnull: 1 })
+    ]));
+    expect(getRegistrationOtp(upgraded, 'legacy-otp')).toBeUndefined();
+    expect(upgraded.all<{ name: string; notnull: number }>(
+      'PRAGMA table_info(gallery_registration_otps)'
+    )).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: 'identity_id', notnull: 1 }),
+      expect.objectContaining({ name: 'whatsapp_jid', notnull: 1 })
+    ]));
+    expect(upgraded.all<{ name: string }>(
+      'PRAGMA table_info(gallery_registration_otps)'
+    ).map((column) => column.name)).not.toContain('wid');
+    expect(upgraded.all<{
+      table: string;
+      from: string;
+      to: string;
+      on_delete: string;
+    }>('PRAGMA foreign_key_list(gallery_active_batch_identities)')).toEqual([
+      expect.objectContaining({
+        table: 'gallery_upload_batches',
+        from: 'batch_id',
+        to: 'id',
+        on_delete: 'CASCADE'
+      })
+    ]);
+    expect(upgraded.all<{ name: string; unique: number }>(
+      'PRAGMA index_list(gallery_active_batch_identities)'
+    )).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: 'gallery_active_batch_identities_batch_idx', unique: 0 }),
+      expect.objectContaining({ name: 'gallery_active_private_batch_identity_idx', unique: 1 })
+    ]));
+    expect(upgraded.get<{ sql: string }>(
+      `SELECT sql FROM sqlite_master
+        WHERE type = 'index' AND name = 'gallery_active_private_batch_identity_idx'`
+    )?.sql).toContain("WHERE collection_chat_id NOT LIKE '%@g.us'");
     expect(getAlbumAnnouncement(upgraded, 'scope-1', 'announcement-v1')).toMatchObject({
       status: 'pending',
       downloadRetryCount: 0,

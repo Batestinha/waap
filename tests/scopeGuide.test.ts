@@ -112,7 +112,7 @@ describe('scope newcomer guide', () => {
       scopeId: 'scope-1',
       groupId: 'group-1',
       groupWid: 'group@g.us',
-      actorWid: 'new@c.us',
+      actorIdentityId: 'identity-new',
       t,
       catalog: {
         listManifests: () => [],
@@ -127,7 +127,7 @@ describe('scope newcomer guide', () => {
       'Reader\n2. /reader show - Read scoped data.'
     ]);
     expect(explainPermission).toHaveBeenCalledWith(expect.objectContaining({
-      actorWid: 'new@c.us',
+      actorIdentityId: 'identity-new',
       action: 'reader.use',
       scopeId: 'scope-1',
       pluginId: 'official.reader',
@@ -153,7 +153,7 @@ describe('scope newcomer guide', () => {
       ],
       scopeId: 'scope-1',
       groupWid: 'group@g.us',
-      actorWid: 'new@c.us',
+      actorIdentityId: 'identity-new',
       t,
       catalog: {
         listManifests: () => [],
@@ -207,7 +207,7 @@ describe('scope newcomer guide', () => {
       ],
       scopeId: 'scope-1',
       groupWid: 'group@g.us',
-      actorWid: 'new@c.us',
+      actorIdentityId: 'identity-new',
       t,
       catalog: {
         listManifests: () => [],
@@ -269,7 +269,7 @@ describe('scope newcomer guide', () => {
       ],
       scopeId: 'scope-1',
       groupWid: 'group@g.us',
-      actorWid: 'new@c.us',
+      actorIdentityId: 'identity-new',
       t,
       catalog: {
         listManifests: () => [],
@@ -307,7 +307,7 @@ describe('scope newcomer guide', () => {
       ],
       scopeId: 'scope-1',
       groupWid: 'group@g.us',
-      actorWid: 'new@c.us',
+      actorIdentityId: 'identity-new',
       t,
       catalog: {
         listManifests: () => [],

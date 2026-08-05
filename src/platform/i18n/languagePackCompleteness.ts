@@ -130,5 +130,9 @@ async function readJson(filePath: string): Promise<unknown> {
 }
 
 function isSourcePlaceholder(value: string, sourceValue: string): boolean {
-  return value.trim() === sourceValue.trim() && /[A-Za-z]/.test(sourceValue);
+  const source = sourceValue.trim();
+  if (/^\/[A-Za-z][A-Za-z0-9_-]*$/.test(source)) {
+    return false;
+  }
+  return value.trim() === source && /[A-Za-z]/.test(source);
 }

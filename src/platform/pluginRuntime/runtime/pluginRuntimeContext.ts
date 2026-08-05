@@ -9,8 +9,9 @@ import type {
 import type { AppConfig } from '../../config/runtimeConfig';
 import type { PluginServiceCaller } from '../pluginServices';
 import type { DismantleManagedGroupStep } from '../../governance/groups/groupLifecycle';
+import type { CurrentManagedGroupMembershipMode } from '../../governance/authz/accessPlanes';
 import type { MessageActor } from '../../identity/messageActor';
-import type { IdentityAddressResolution } from '../../identity/identityAddressService';
+import type { StableIdentityAddressResolution } from '../../identity/identityAddressService';
 import type { I18nService } from '../../i18n';
 import type { BotJobQueue } from '../../jobs/queue';
 import type { FlowEngine } from '../../../adminBot/flows/flowEngine';
@@ -20,8 +21,10 @@ import type {
   GroupCapabilities,
   GroupParticipant,
   NormalizedMessage,
+  OutboundSendResult,
   PollVoteReadback,
-  QuotePolicy
+  QuotePolicy,
+  SendTextOptions
 } from '../../transport/transportTypes';
 import type { PluginManifest } from '../manifest';
 import type { PluginDataStore } from '../manager/pluginDataStore';
@@ -78,7 +81,7 @@ export type PluginIdentityConfigMutationResult =
 export interface PluginRuntimeCatalog {
   listManifests(): PluginManifest[];
   enabledFor(pluginId: string, scopeId: string): Promise<boolean>;
-  configFor(pluginId: string, scopeId: string, actorWid?: string | undefined): Promise<Record<string, unknown>>;
+  configFor(pluginId: string, scopeId: string, actorIdentityId?: string | undefined): Promise<Record<string, unknown>>;
 }
 
 export interface PluginCoveredGroup {
@@ -114,7 +117,7 @@ export interface PluginRuntimeContext {
   i18n: I18nService;
   flowEngine?: FlowEngine | undefined;
 
-  configFor(scopeId: string, actorWid?: string | undefined): Promise<Record<string, unknown>>;
+  configFor(scopeId: string, actorIdentityId?: string | undefined): Promise<Record<string, unknown>>;
   enabledFor(scopeId: string): Promise<boolean>;
   setConfig?(scopeId: string, config: Record<string, unknown>): Promise<void>;
   catalog?: PluginRuntimeCatalog | undefined;
@@ -122,7 +125,8 @@ export interface PluginRuntimeContext {
   getGroupParticipants?(groupWid: string): Promise<GroupParticipant[]>;
   isKnownContact?(wid: string): Promise<boolean>;
   getCurrentBotWid?(): Promise<string | undefined>;
-  resolveIdentityAddress?(wid: string): Promise<IdentityAddressResolution>;
+  resolveIdentityAddress?(wid: string): Promise<StableIdentityAddressResolution>;
+  resolveStableIdentityById?(identityId: string): Promise<StableIdentityAddressResolution>;
   protectedWidsForActions?(): Promise<string[]>;
   pollVoteReadbackFor?(pollWaMsgId: string): Promise<PollVoteReadback>;
   communityGroupWidForScope?(scopeId: string): Promise<string | undefined>;
@@ -156,18 +160,21 @@ export interface PluginRuntimeContext {
     reason?: string | undefined;
   }): Promise<PluginGroupDismantleResult>;
   explainPermission?(input: {
-    actorWid: string;
+    actorIdentityId: string;
     action: string;
     scopeId: string;
     pluginId?: string | undefined;
     groupId?: string | undefined;
     groupWid?: string | undefined;
     requiresCurrentManagedGroupMembership?: boolean | undefined;
+    currentManagedGroupMembershipMode?: CurrentManagedGroupMembershipMode | undefined;
     allowCurrentManagedGroupMember?: boolean | undefined;
+    targetIdentityId?: string | undefined;
   }): Promise<PluginPermissionExplanation>;
   executeCommand?(input: PluginCommandExecutionInput): Promise<PluginCommandExecutionResult>;
   executeAssistantToolPluginActions?(input: {
     tool: AssistantTool;
+    actorIdentityId: string;
     scopeId: string;
     groupId?: string | undefined;
     groupWid?: string | undefined;
@@ -214,6 +221,8 @@ export interface PluginRuntimeContext {
     quotePolicy?: QuotePolicy | undefined;
     quotedMessageId?: string | undefined;
   }): Promise<void>;
+  sendText?(chatId: string, text: string, options?: SendTextOptions | undefined): Promise<OutboundSendResult>;
+  setGroupSubject?(chatId: string, subject: string): Promise<void>;
 }
 
 export interface PluginGroupDismantleResult {

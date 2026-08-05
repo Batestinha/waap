@@ -28,6 +28,7 @@ describe('FlowPromptManager', () => {
       question: 'Choose options',
       options: numberedOptions(12),
       recipientWids: ['owner@c.us'],
+      eligibleVoterIdentityIds: ['identity:owner@c.us'],
       selectionRule: PollSelectionRule.MULTIPLE,
       minSelections: 2,
       maxSelections: 3,
@@ -83,6 +84,7 @@ describe('FlowPromptManager', () => {
       question: 'Choose one',
       options: numberedOptions(2),
       recipientWids: ['owner@c.us'],
+      eligibleVoterIdentityIds: ['identity:owner@c.us'],
       selectionRule: PollSelectionRule.SINGLE
     }, transport);
 
@@ -106,6 +108,7 @@ describe('FlowPromptManager', () => {
       question: 'Choose one',
       options: numberedOptions(2),
       recipientWids: ['owner@c.us'],
+      eligibleVoterIdentityIds: ['identity:owner@c.us'],
       selectionRule: PollSelectionRule.SINGLE,
       scheduleReconciliation: false
     }, new MockTransportAdapter());
@@ -128,6 +131,7 @@ describe('FlowPromptManager', () => {
       question: 'Choose one',
       options: numberedOptions(2),
       recipientWids: ['owner@c.us'],
+      eligibleVoterIdentityIds: ['identity:owner@c.us'],
       selectionRule: PollSelectionRule.SINGLE,
       t: (key) => key
     }, new DroppingTransport())).rejects.toThrow(/did not return a WhatsApp message id/);
@@ -155,6 +159,7 @@ describe('FlowPromptManager', () => {
       question: 'Choose one',
       options: numberedOptions(2),
       recipientWids: ['owner@c.us'],
+      eligibleVoterIdentityIds: ['identity:owner@c.us'],
       selectionRule: PollSelectionRule.SINGLE,
       t: (key) => key
     }, new ThrowingTransport())).rejects.toThrow('transport dispatch failed');
@@ -179,6 +184,7 @@ describe('FlowPromptManager', () => {
       question: 'Choose one',
       options: numberedOptions(2),
       recipientWids: ['owner@c.us'],
+      eligibleVoterIdentityIds: ['identity:owner@c.us'],
       selectionRule: PollSelectionRule.SINGLE,
       t: (key) => key
     }, new MockTransportAdapter())).rejects.toThrow('message persistence failed');
@@ -205,6 +211,7 @@ describe('FlowPromptManager', () => {
       question: 'Choose one',
       options: numberedOptions(2),
       recipientWids: ['owner@c.us'],
+      eligibleVoterIdentityIds: ['identity:owner@c.us'],
       selectionRule: PollSelectionRule.SINGLE,
       t: (key) => key
     }, new MockTransportAdapter());
@@ -234,6 +241,7 @@ describe('FlowPromptManager', () => {
       question: 'Choose options',
       options: numberedOptions(12),
       recipientWids: ['351920121402@c.us'],
+      eligibleVoterIdentityIds: ['identity:351920121402@c.us'],
       selectionRule: PollSelectionRule.MULTIPLE,
       minSelections: 3,
       maxSelections: 3,
@@ -260,6 +268,7 @@ describe('FlowPromptManager', () => {
     });
     expect(fixture.flowPrompts[0]).toMatchObject({
       status: FlowPromptStatus.LOCKED,
+      lockedByIdentityId: 'identity:351920121402@c.us',
       lockedByWid: '351920121402@c.us',
       lockedOptionIdsJson: ['o2', 'o7', 'o12'],
       lockedOptionLabelsJson: ['Option 2', 'Option 7', 'Option 12']
@@ -283,6 +292,7 @@ describe('FlowPromptManager', () => {
       question: 'Choose options',
       options: numberedOptions(3),
       recipientWids: ['owner@c.us'],
+      eligibleVoterIdentityIds: ['identity:owner@c.us'],
       selectionRule: PollSelectionRule.MULTIPLE,
       minSelections: 1,
       maxSelections: 3
@@ -321,6 +331,7 @@ describe('FlowPromptManager', () => {
       ],
       freeTextOption: { id: 'location-query' },
       recipientWids: ['owner@c.us'],
+      eligibleVoterIdentityIds: ['identity:owner@c.us'],
       selectionRule: PollSelectionRule.SINGLE
     }, transport);
 
@@ -359,6 +370,7 @@ describe('FlowPromptManager', () => {
       ],
       freeTextOption: { id: 'location-query' },
       recipientWids: ['owner@c.us'],
+      eligibleVoterIdentityIds: ['identity:owner@c.us'],
       selectionRule: PollSelectionRule.SINGLE
     }, transport);
 
@@ -396,6 +408,7 @@ describe('FlowPromptManager', () => {
       ],
       freeTextOption: { id: 'location-query' },
       recipientWids: ['owner@c.us'],
+      eligibleVoterIdentityIds: ['identity:owner@c.us'],
       selectionRule: PollSelectionRule.SINGLE
     }, transport);
 
@@ -427,6 +440,7 @@ describe('FlowPromptManager', () => {
       ],
       freeTextOption: { id: 'location-query' },
       recipientWids: ['owner@c.us'],
+      eligibleVoterIdentityIds: ['identity:owner@c.us'],
       selectionRule: PollSelectionRule.SINGLE
     }, transport);
 
@@ -455,6 +469,7 @@ describe('FlowPromptManager', () => {
       question: 'Choose one',
       options: numberedOptions(2),
       recipientWids: ['owner@c.us'],
+      eligibleVoterIdentityIds: ['identity:owner@c.us'],
       selectionRule: PollSelectionRule.SINGLE
     }, transport);
 
@@ -476,6 +491,7 @@ describe('FlowPromptManager', () => {
       question: 'Choose one',
       options: numberedOptions(2),
       recipientWids: ['owner@c.us'],
+      eligibleVoterIdentityIds: ['identity:owner@c.us'],
       selectionRule: PollSelectionRule.SINGLE,
       t: (key, params) => key === 'core.flow.choiceLocked'
         ? `${params?.voter} bloqueou a escolha: ${params?.choices}.`
@@ -520,6 +536,7 @@ describe('FlowPromptManager', () => {
       question: 'Choose one',
       options: numberedOptions(2),
       recipientWids: ['owner@c.us'],
+      eligibleVoterIdentityIds: ['identity:owner@c.us'],
       selectionRule: PollSelectionRule.SINGLE,
       t: (key, params) => key === 'core.flow.choiceLocked'
         ? `${params?.voter} locked choice: ${params?.choices}.`
@@ -550,6 +567,7 @@ describe('FlowPromptManager', () => {
       question: longQuestion,
       options: numberedOptions(2),
       recipientWids: ['owner@c.us'],
+      eligibleVoterIdentityIds: ['identity:owner@c.us'],
       selectionRule: PollSelectionRule.SINGLE
     }, transport);
 
@@ -595,6 +613,7 @@ describe('FlowPromptManager', () => {
         { id: 'short', label: 'Short option' }
       ],
       recipientWids: ['owner@c.us'],
+      eligibleVoterIdentityIds: ['identity:owner@c.us'],
       selectionRule: PollSelectionRule.SINGLE
     }, transport);
 
@@ -667,6 +686,7 @@ describe('FlowPromptManager', () => {
       options: [{ id: '0', label: 'Sintra, Lisbon, Portugal' }],
       freeTextOption: { id: 'location-query' },
       recipientWids: ['owner@c.us'],
+      eligibleVoterIdentityIds: ['identity:owner@c.us'],
       selectionRule: PollSelectionRule.SINGLE
     }, transport);
 
@@ -707,7 +727,7 @@ describe('FlowPromptManager', () => {
         { id: 'events', label: 'Community events' }
       ],
       recipientWids: ['owner@c.us'],
-      eligibleVoterWids: ['owner@c.us'],
+      eligibleVoterIdentityIds: ['identity:owner@c.us'],
       selectionRule: PollSelectionRule.SINGLE,
       presentation: 'text',
       combineTextEntries: true,
@@ -757,7 +777,7 @@ describe('FlowPromptManager', () => {
       question: 'Help',
       options: numberedOptions(2),
       recipientWids: ['owner@c.us'],
-      eligibleVoterWids: ['owner@c.us'],
+      eligibleVoterIdentityIds: ['identity:owner@c.us'],
       selectionRule: PollSelectionRule.SINGLE
     }, new MockTransportAdapter());
 
@@ -780,6 +800,7 @@ describe('FlowPromptManager', () => {
       options: [],
       freeTextOption: { id: 'location-query', label: 'Another location' },
       recipientWids: ['owner@c.us'],
+      eligibleVoterIdentityIds: ['identity:owner@c.us'],
       selectionRule: PollSelectionRule.SINGLE
     }, transport);
 
@@ -828,6 +849,7 @@ describe('FlowPromptManager', () => {
         { id: 'short', label: 'Short option' }
       ],
       recipientWids: ['owner@c.us'],
+      eligibleVoterIdentityIds: ['identity:owner@c.us'],
       selectionRule: PollSelectionRule.SINGLE
     }, transport);
 
@@ -857,6 +879,7 @@ describe('FlowPromptManager', () => {
       question: 'Choose one',
       options: numberedOptions(2),
       recipientWids: ['owner@c.us'],
+      eligibleVoterIdentityIds: ['identity:owner@c.us'],
       selectionRule: PollSelectionRule.SINGLE
     }, transport);
 
@@ -891,7 +914,7 @@ describe('FlowPromptManager', () => {
       options: numberedOptions(2),
       recipientWids: ['group@g.us'],
       questionSendOptions: { quotedMessageId: 'source-command-1' },
-      eligibleVoterWids: ['owner@c.us'],
+      eligibleVoterIdentityIds: ['identity:owner@c.us'],
       selectionRule: PollSelectionRule.SINGLE
     }, transport);
 
@@ -955,6 +978,7 @@ describe('FlowPromptManager', () => {
       question: 'Choose one',
       options: numberedOptions(2),
       recipientWids: ['owner@c.us'],
+      eligibleVoterIdentityIds: ['identity:owner@c.us'],
       questionSendOptions: { idempotencyKey: 'prompt-with-fallback' },
       privateDeliveryFallback: {
         chatId: 'group@g.us',
@@ -1016,6 +1040,7 @@ describe('FlowPromptManager', () => {
       question: 'Choose one',
       options: numberedOptions(2),
       recipientWids: ['owner@c.us'],
+      eligibleVoterIdentityIds: ['identity:owner@c.us'],
       questionSendOptions: { idempotencyKey: 'definite-private-failure' },
       privateDeliveryFallback: {
         chatId: 'group@g.us',
@@ -1078,6 +1103,7 @@ describe('FlowPromptManager', () => {
       question: 'Choose one',
       options: numberedOptions(2),
       recipientWids: ['owner@c.us'],
+      eligibleVoterIdentityIds: ['identity:owner@c.us'],
       questionSendOptions: { idempotencyKey: 'ambiguous-private-failure' },
       privateDeliveryFallback: {
         chatId: 'group@g.us',
@@ -1120,6 +1146,7 @@ describe('FlowPromptManager', () => {
       question: 'Choose options',
       options: numberedOptions(12),
       recipientWids: ['owner@c.us'],
+      eligibleVoterIdentityIds: ['identity:owner@c.us'],
       questionSendOptions: { idempotencyKey: 'partial-primary-delivery' },
       privateDeliveryFallback: {
         chatId: 'group@g.us',
@@ -1210,6 +1237,7 @@ describe('FlowPromptManager', () => {
       question: 'Choose one',
       options: numberedOptions(2),
       recipientWids: ['owner@c.us'],
+      eligibleVoterIdentityIds: ['identity:owner@c.us'],
       questionSendOptions: { idempotencyKey: 'completed-delivery' },
       selectionRule: PollSelectionRule.SINGLE
     };
@@ -1232,8 +1260,9 @@ describe('FlowPromptManager', () => {
     expect(fixture.auditRecords).toHaveLength(1);
   });
 
-  it('maps from-me private replies to the current bot WID for self-addressed flow prompts', async () => {
+  it('uses the authoritative identity service for from-me private flow replies', async () => {
     const fixture = createFlowPromptFixture();
+    fixture.identityAddresses.set('owner-device@lid', ['owner-device@lid', 'owner@c.us']);
     const transport = new MockTransportAdapter('owner@c.us');
 
     await fixture.manager.prompt({
@@ -1242,7 +1271,7 @@ describe('FlowPromptManager', () => {
       question: 'Choose one',
       options: numberedOptions(2),
       recipientWids: ['owner@c.us'],
-      eligibleVoterWids: ['owner@c.us'],
+      eligibleVoterIdentityIds: ['identity:owner@c.us'],
       selectionRule: PollSelectionRule.SINGLE
     }, transport);
 
@@ -1264,8 +1293,9 @@ describe('FlowPromptManager', () => {
     });
   });
 
-  it('maps quoted from-me private replies to the current bot WID for eligibility checks', async () => {
+  it('uses the authoritative identity service for quoted from-me eligibility checks', async () => {
     const fixture = createFlowPromptFixture();
+    fixture.identityAddresses.set('owner-device@lid', ['owner-device@lid', 'owner@c.us']);
     const transport = new MockTransportAdapter('owner@c.us');
 
     await fixture.manager.prompt({
@@ -1274,12 +1304,12 @@ describe('FlowPromptManager', () => {
       question: 'Choose one',
       options: numberedOptions(2),
       recipientWids: ['owner@c.us'],
-      eligibleVoterWids: ['owner@c.us'],
+      eligibleVoterIdentityIds: ['identity:owner@c.us'],
       selectionRule: PollSelectionRule.SINGLE
     }, transport);
 
     const result = await fixture.manager.observeQuotedReply({
-      quotedMessageId: mockMessageId('owner@c.us', 'mock-poll-1'),
+      quotedMessageId: mockMessageId('owner-device@lid', 'mock-poll-1'),
       voterWid: 'owner-device@lid',
       body: '1',
       fromMe: true,
@@ -1296,8 +1326,9 @@ describe('FlowPromptManager', () => {
     });
   });
 
-  it('maps from-me poll vote updates to the current bot WID for self-addressed flow prompts', async () => {
+  it('uses the authoritative identity service for from-me poll voters', async () => {
     const fixture = createFlowPromptFixture();
+    fixture.identityAddresses.set('owner-device@lid', ['owner-device@lid', 'owner@c.us']);
     const transport = new MockTransportAdapter('owner@c.us');
 
     await fixture.manager.prompt({
@@ -1306,12 +1337,12 @@ describe('FlowPromptManager', () => {
       question: 'Choose one',
       options: numberedOptions(2),
       recipientWids: ['owner@c.us'],
-      eligibleVoterWids: ['owner@c.us'],
+      eligibleVoterIdentityIds: ['identity:owner@c.us'],
       selectionRule: PollSelectionRule.SINGLE
     }, transport);
 
     const result = await fixture.manager.observeVote({
-      ...pollVote(mockMessageId('owner@c.us', 'mock-poll-1'), 'owner-device@lid', '2) Option 2', 2),
+      ...pollVote(mockMessageId('owner-device@lid', 'mock-poll-1'), 'owner-device@lid', '2) Option 2', 2),
       fromMe: true
     }, transport);
 
@@ -1336,7 +1367,7 @@ describe('FlowPromptManager', () => {
       question: 'Choose one',
       options: numberedOptions(2),
       recipientWids: ['owner@c.us'],
-      eligibleVoterWids: ['owner@c.us'],
+      eligibleVoterIdentityIds: ['identity:owner@c.us'],
       selectionRule: PollSelectionRule.SINGLE
     }, transport);
 
@@ -1368,7 +1399,7 @@ describe('FlowPromptManager', () => {
         { id: 'scope-b', label: 'Topo & Maré' }
       ],
       recipientWids: ['118000720031768@lid'],
-      eligibleVoterWids: ['118000720031768:12@lid'],
+      eligibleVoterIdentityIds: ['identity:118000720031768@lid'],
       selectionRule: PollSelectionRule.SINGLE
     }, transport);
 
@@ -1402,6 +1433,7 @@ describe('FlowPromptManager', () => {
       question: 'Choose one',
       options: numberedOptions(3),
       recipientWids: ['owner@c.us'],
+      eligibleVoterIdentityIds: ['identity:owner@c.us'],
       selectionRule: PollSelectionRule.SINGLE
     }, transport);
 
@@ -1426,6 +1458,7 @@ describe('FlowPromptManager', () => {
       question: 'Choose one',
       options: numberedOptions(3),
       recipientWids: ['owner@c.us'],
+      eligibleVoterIdentityIds: ['identity:owner@c.us'],
       selectionRule: PollSelectionRule.SINGLE
     }, transport);
     await transport.injectPollVote(pollVote(prompt.messageIds[0] ?? '', 'owner@c.us', '2) Option 2', 2));
@@ -1458,6 +1491,7 @@ describe('FlowPromptManager', () => {
       question: 'Choose one',
       options: numberedOptions(2),
       recipientWids: ['owner@c.us'],
+      eligibleVoterIdentityIds: ['identity:owner@c.us'],
       selectionRule: PollSelectionRule.SINGLE
     }, transport);
     await fixture.manager.observeQuotedReply({
@@ -1505,6 +1539,7 @@ describe('FlowPromptManager', () => {
       question: 'Choose one',
       options: numberedOptions(3),
       recipientWids: ['owner@c.us'],
+      eligibleVoterIdentityIds: ['identity:owner@c.us'],
       selectionRule: PollSelectionRule.SINGLE
     }, transport);
 
@@ -1535,6 +1570,7 @@ function createFlowPromptFixture(
           status: FlowPromptStatus.OPEN,
           createdAt: new Date('2026-06-10T00:00:00.000Z'),
           expiresAt: null,
+          lockedByIdentityId: null,
           lockedByWid: null,
           lockedAt: null,
           lockedOptionIdsJson: null,
@@ -1698,10 +1734,10 @@ function createFlowPromptFixture(
         return row;
       },
       upsert: async (args: any) => {
-        const where = args.where.flowPromptMessageId_voterWid;
+        const where = args.where.flowPromptMessageId_voterIdentityId;
         const existing = votes.find((vote) => (
           vote.flowPromptMessageId === where.flowPromptMessageId &&
-          vote.voterWid === where.voterWid
+          vote.voterIdentityId === where.voterIdentityId
         ));
         if (existing) {
           Object.assign(existing, args.update);
@@ -1721,7 +1757,7 @@ function createFlowPromptFixture(
           const where = args.where ?? {};
           return (
             (!where.flowPromptId || vote.flowPromptId === where.flowPromptId) &&
-            (!where.voterWid || vote.voterWid === where.voterWid)
+            (!where.voterIdentityId || vote.voterIdentityId === where.voterIdentityId)
           );
         })
         .sort((left, right) => left.observedAt.getTime() - right.observedAt.getTime())

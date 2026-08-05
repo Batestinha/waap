@@ -295,7 +295,7 @@ describe('BaileysAdapter', () => {
 
     expect((baileys as { makeWASocket: ReturnType<typeof vi.fn> }).makeWASocket).toHaveBeenCalledTimes(2);
     expect(onDisconnected).toHaveBeenCalledWith('Baileys requested a post-pairing socket restart.');
-    expect(onReady).toHaveBeenCalledWith('351111111111@c.us');
+    expect(onReady).toHaveBeenCalledWith('351111111111@s.whatsapp.net');
   });
 
   it('reports the current push name from the open Baileys socket user', async () => {
@@ -313,7 +313,7 @@ describe('BaileysAdapter', () => {
     await adapter.start({ onReady });
     await waitUntil(() => onReady.mock.calls.length > 0);
 
-    expect(onReady).toHaveBeenCalledWith('351111111111@c.us', { displayName: 'Magnelson' });
+    expect(onReady).toHaveBeenCalledWith('351111111111@s.whatsapp.net', { displayName: 'Magnelson' });
   });
 
   it('falls back to the Baileys auth credentials contact name', async () => {
@@ -335,7 +335,7 @@ describe('BaileysAdapter', () => {
     await adapter.start({ onReady });
     await waitUntil(() => onReady.mock.calls.length > 0);
 
-    expect(onReady).toHaveBeenCalledWith('351111111111@c.us', { displayName: 'Magnelson Creds' });
+    expect(onReady).toHaveBeenCalledWith('351111111111@s.whatsapp.net', { displayName: 'Magnelson Creds' });
   });
 
   it('clears registered auth before relinking a connected but non-ready provider', async () => {

@@ -38,6 +38,7 @@ import {
   type GalleryUploadBatch
 } from '../src/plugins/official/piwigo-gallery/store';
 import { MemoryPluginDataStore } from './platform/plugins/official/testUtils';
+import { identityAddressResolution } from './identityAddressTestDouble';
 
 const NOW = new Date('2026-08-03T12:00:00.000Z');
 
@@ -995,6 +996,13 @@ function createHooks(
   const translator = () => (key: string, params: Record<string, unknown> = {}) => (
     piwigoGalleryMessages[key] ?? key
   ).replace(/\{([^}]+)\}/g, (_, name: string) => String(params[name] ?? ''));
+  const actorIdentity = identityAddressResolution(
+    'actor@c.us',
+    ['actor@c.us'],
+    'actor@c.us',
+    undefined,
+    'identity-actor'
+  );
   const hooks = createPiwigoGalleryHooks({
     pluginId: PIWIGO_GALLERY_PLUGIN_ID,
     manifest: piwigoGalleryPlugin.manifest,
@@ -1016,12 +1024,20 @@ function createHooks(
     } as never,
     configFor: vi.fn(async () => pluginConfig),
     enabledFor: vi.fn(async () => true),
+    resolveStableIdentityById: vi.fn(async (identityId: string) => {
+      if (identityId !== actorIdentity.identityId) throw new Error(`Unknown test identity ${identityId}.`);
+      return actorIdentity;
+    }),
+    resolveIdentityAddress: vi.fn(async (wid: string) => {
+      if (!actorIdentity.aliases.includes(wid)) throw new Error(`Unknown test address ${wid}.`);
+      return actorIdentity;
+    }),
     ...contextPatch
   } as never);
   return { hooks, queueAdd };
 }
 
-function uploadBatch(): GalleryUploadBatch {
+function uploadBatch(): GalleryUploadBatch & { actorIdentityId: string } {
   return {
     id: 'batch-1',
     status: 'collecting',
@@ -1029,8 +1045,9 @@ function uploadBatch(): GalleryUploadBatch {
     groupId: 'group-1',
     groupWid: 'target@g.us',
     chatId: 'target@g.us',
+    collectionChatId: 'target@g.us',
     actorWid: 'actor@c.us',
-    actorAliases: ['actor@lid'],
+    actorIdentityId: 'identity-actor',
     actorLabel: 'Actor',
     albumSource: { kind: 'manual' },
     onde: 'Sintra',

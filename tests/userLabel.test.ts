@@ -1,25 +1,24 @@
-import { describe, expect, it } from 'vitest';
-import type { PrismaClient } from '@prisma/client';
+import { describe, expect, it, vi } from 'vitest';
 import { UserLabelService } from '../src/platform/identity/userLabel';
+import { IdentityAddressTestDouble } from './identityAddressTestDouble';
 
 describe('UserLabelService', () => {
   it('resolves display names through persisted WhatsApp identity aliases', async () => {
-    const service = new UserLabelService(fakeDbWithIdentities([{
+    const service = userLabelService([{
       wid: '118000720031768:6@lid',
       displayName: 'Diogo Batista',
       aliases: ['118000720031768@lid', '351928338869@c.us']
-    }]));
+    }]);
 
     await expect(service.label({ wid: '118000720031768@lid' }))
       .resolves.toBe('Diogo Batista (118000720031768@lid)');
   });
 
   it('uses a sibling alias contact name when the identity itself has no display name', async () => {
-    const service = new UserLabelService(fakeDbWithIdentities([{
+    const service = userLabelService([{
       wid: '118000720031768:6@lid',
-      displayName: null,
       aliases: ['118000720031768@lid', '351928338869@c.us']
-    }]));
+    }]);
 
     const labels = await service.labels(['118000720031768@lid'], {
       getKnownContacts: async () => [
@@ -29,40 +28,40 @@ describe('UserLabelService', () => {
 
     expect(labels.get('118000720031768@lid')).toBe('Diogo Batista (118000720031768@lid)');
   });
+
+  it('delegates persisted lookup and alias expansion exclusively to IdentityAddressService', async () => {
+    const identities = new IdentityAddressTestDouble([{
+      wid: '351928338869@c.us',
+      aliases: ['351928338869@c.us', '118000720031768@lid'],
+      displayName: 'Diogo Batista',
+      identityId: 'diogo-id'
+    }]);
+    const findByWid = vi.spyOn(identities, 'findByWid');
+    const resolveStableIdentityById = vi.spyOn(identities, 'resolveStableIdentityById');
+    const forbiddenDb = new Proxy({}, {
+      get: () => {
+        throw new Error('UserLabelService must not query identity persistence directly.');
+      }
+    });
+    const service = new UserLabelService(forbiddenDb as never, identities);
+
+    await expect(service.label({ wid: '118000720031768@lid' }))
+      .resolves.toBe('Diogo Batista (118000720031768@lid)');
+    expect(findByWid).toHaveBeenCalledWith('118000720031768@lid');
+    expect(resolveStableIdentityById).toHaveBeenCalledWith('diogo-id', 'web');
+  });
 });
 
-function fakeDbWithIdentities(identities: Array<{
+function userLabelService(identities: Array<{
   wid: string;
-  displayName: string | null;
+  displayName?: string | undefined;
   aliases: string[];
-}>): PrismaClient {
-  return {
-    waIdentity: {
-      findMany: async (args: { where?: { OR?: Array<Record<string, unknown>> } }) => {
-        const requested = requestedWids(args.where?.OR ?? []);
-        return identities
-          .filter((identity) => requested.has(identity.wid) || identity.aliases.some((wid) => requested.has(wid)))
-          .map((identity) => ({
-            wid: identity.wid,
-            displayName: identity.displayName,
-            aliases: identity.aliases.map((wid) => ({ wid }))
-          }));
-      }
-    }
-  } as unknown as PrismaClient;
-}
-
-function requestedWids(conditions: Array<Record<string, unknown>>): Set<string> {
-  const wids = new Set<string>();
-  for (const condition of conditions) {
-    const direct = condition.wid as { in?: unknown } | undefined;
-    if (Array.isArray(direct?.in)) {
-      direct.in.forEach((wid) => wids.add(String(wid)));
-    }
-    const alias = condition.aliases as { some?: { wid?: { in?: unknown } } } | undefined;
-    if (Array.isArray(alias?.some?.wid?.in)) {
-      alias.some.wid.in.forEach((wid) => wids.add(String(wid)));
-    }
-  }
-  return wids;
+}>): UserLabelService {
+  const identitiesService = new IdentityAddressTestDouble(identities.map((identity, index) => ({
+    wid: identity.wid,
+    aliases: identity.aliases,
+    ...(identity.displayName ? { displayName: identity.displayName } : {}),
+    identityId: `identity-${index + 1}`
+  })));
+  return new UserLabelService({} as never, identitiesService);
 }

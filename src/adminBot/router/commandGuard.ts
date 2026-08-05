@@ -2,7 +2,8 @@ import { SubownerStatus, type PrismaClient } from '@prisma/client';
 import { prisma } from '../../platform/db/prisma';
 import { PolicyEngine } from '../../platform/governance/authz/policyEngine';
 import { IdentityAccessService } from '../../platform/governance/authz/accessPlanes';
-import { actorIdentityWids } from '../../platform/identity/messageActor';
+import { requireStableIdentityAddress } from '../../platform/identity/messageActor';
+import { IdentityAddressService } from '../../platform/identity/identityAddressService';
 import type { CommandContext } from './commandRouter';
 import type { CommandPrincipal, ResolvedCommandMetadata } from './commandMetadata';
 import { ActionRateLimiter } from '../../platform/security/actionRateLimiter';
@@ -55,6 +56,10 @@ type PrivateManagedTargetDecision =
   | { kind: 'selection_required'; selection: PrivateManagedTargetSelection }
   | { kind: 'denied'; reason: string; reasonKey?: string | undefined; reasonParams?: MessageParams | undefined };
 
+interface CommandActorPrincipal {
+  identityId: string;
+}
+
 export class CommandGuard {
   private readonly policy: PolicyEngine;
   private readonly access: IdentityAccessService;
@@ -62,12 +67,15 @@ export class CommandGuard {
   private readonly scopeResolver: PluginScopeResolver;
   private readonly pluginManager: PluginManager;
   private readonly privateManagedTargets: PrivateManagedTargetResolver;
+  private readonly identityAddresses: Pick<IdentityAddressService, 'resolveStableIdentity'>;
 
   constructor(
     private readonly db: PrismaClient = prisma,
     private readonly whatsAppAccountId: string = resolveWhatsAppAccountId(),
-    private readonly runtimeBindingId: string = resolveRuntimeBindingId(undefined, whatsAppAccountId)
+    private readonly runtimeBindingId: string = resolveRuntimeBindingId(undefined, whatsAppAccountId),
+    identityAddresses: Pick<IdentityAddressService, 'resolveStableIdentity'> = new IdentityAddressService(db)
   ) {
+    this.identityAddresses = identityAddresses;
     this.policy = new PolicyEngine(db, whatsAppAccountId, this.runtimeBindingId);
     this.access = new IdentityAccessService(db, whatsAppAccountId, this.runtimeBindingId);
     this.rateLimiter = new ActionRateLimiter(db, 60_000, this.runtimeBindingId);
@@ -106,8 +114,19 @@ export class CommandGuard {
       };
     }
 
+    const actor = commandActorPrincipal(context);
+    if (!actor) {
+      return {
+        allowed: false,
+        reason: context.t('core.guard.senderIdentityUnknown'),
+        reasonKey: 'core.guard.senderIdentityUnknown'
+      };
+    }
+
     if (context.message.context === 'private' && metadata.plane !== 'system' && !metadata.pluginId) {
-      const mayReceivePrivateMessage = await this.anyActorWid(context, (wid) => this.access.mayReceivePrivateMessage(wid));
+      const mayReceivePrivateMessage = await this.access.mayReceivePrivateMessageForIdentity(
+        actor.identityId
+      );
       if (!mayReceivePrivateMessage) {
         return { allowed: false, silent: true };
       }
@@ -145,6 +164,7 @@ export class CommandGuard {
     if (context.message.context === 'private' && metadata.pluginId && metadata.privateManagedTarget) {
       const privateTarget = await this.resolvePrivateManagedTarget(
         context,
+        actor,
         metadata.pluginId,
         metadata.privateManagedTarget,
         remainingArgs,
@@ -193,14 +213,12 @@ export class CommandGuard {
     }
 
     if (metadata.requiredAccessPlane) {
-      const hasPlane = await this.anyActorWid(context, (wid) =>
-        this.access.hasPlane({
-          wid,
-          plane: metadata.requiredAccessPlane!,
-          scopeId,
-          groupId
-        })
-      );
+      const hasPlane = await this.access.hasPlaneForIdentity({
+        identityId: actor.identityId,
+        plane: metadata.requiredAccessPlane,
+        ...(scopeId ? { scopeId } : {}),
+        ...(groupId ? { groupId } : {})
+      });
       if (!hasPlane) {
         return {
           allowed: false,
@@ -213,14 +231,15 @@ export class CommandGuard {
     const requiresCurrentManagedGroupMembership =
       metadata.requiresCurrentManagedGroupMembership ?? Boolean(metadata.pluginId && requiresManagedGroup);
     if (requiresCurrentManagedGroupMembership && !handlerAuthorizesPrivateScope) {
-      const currentMember = await this.anyActorWid(context, (wid) =>
-        this.access.hasCurrentManagedGroupMembership({
-          wid,
-          ...(scopeId ? { scopeId } : {}),
-          ...(groupId ? { groupId } : {}),
-          ...(groupWid ? { groupWid } : {})
-        })
-      );
+      const currentMember = await this.access.hasCurrentManagedGroupMembershipForIdentity({
+        identityId: actor.identityId,
+        ...(scopeId ? { scopeId } : {}),
+        ...(groupId ? { groupId } : {}),
+        ...(groupWid ? { groupWid } : {}),
+        ...(metadata.currentManagedGroupMembershipMode
+          ? { mode: metadata.currentManagedGroupMembershipMode }
+          : {})
+      });
       if (!currentMember) {
         return {
           allowed: false,
@@ -231,7 +250,12 @@ export class CommandGuard {
     }
 
     if (metadata.requiredPrincipal) {
-      const allowedByPrincipal = await this.hasAnyRequiredPrincipal(context, metadata.requiredPrincipal, scopeId, groupId);
+      const allowedByPrincipal = await this.hasAnyRequiredPrincipal(
+        actor,
+        metadata.requiredPrincipal,
+        scopeId,
+        groupId
+      );
       if (!allowedByPrincipal) {
         return {
           allowed: false,
@@ -253,33 +277,29 @@ export class CommandGuard {
     }
 
     if (metadata.permission && scopeId && !handlerAuthorizesPrivateScope) {
-      let firstReasons: string[] | undefined;
-      let firstReasonMessages: GuardReasonMessage[] | undefined;
-      let permissionAllowed = false;
-      for (const actorWid of actorIdentityWids(context.actor ?? context.message.senderWid)) {
-        const allowCurrentManagedGroupMember = await this.allowCurrentManagedGroupMember(metadata, scopeId, actorWid);
-        const decision = await this.policy.explain({
-          actorWid,
-          action: metadata.permission,
-          scopeId,
-          pluginId: metadata.pluginId,
-          ...(groupId ? { groupId } : {}),
-          ...(groupWid ? { groupWid } : {}),
-          requiresCurrentManagedGroupMembership,
-          ...(allowCurrentManagedGroupMember ? { allowCurrentManagedGroupMember } : {})
-        });
-        if (decision.allowed) {
-          permissionAllowed = true;
-          break;
-        }
-        firstReasons ??= decision.reasons;
-        firstReasonMessages ??= decision.reasonMessages;
-      }
-      if (!permissionAllowed) {
+      const allowCurrentManagedGroupMember = await this.allowCurrentManagedGroupMember(
+        metadata,
+        scopeId,
+        actor.identityId
+      );
+      const decision = await this.policy.explainIdentity({
+        actorIdentityId: actor.identityId,
+        action: metadata.permission,
+        scopeId,
+        pluginId: metadata.pluginId,
+        ...(groupId ? { groupId } : {}),
+        ...(groupWid ? { groupWid } : {}),
+        requiresCurrentManagedGroupMembership,
+        ...(metadata.currentManagedGroupMembershipMode
+          ? { currentManagedGroupMembershipMode: metadata.currentManagedGroupMembershipMode }
+          : {}),
+        ...(allowCurrentManagedGroupMember ? { allowCurrentManagedGroupMember } : {})
+      });
+      if (!decision.allowed) {
         return {
           allowed: false,
-          reason: firstReasons?.join('\n') ?? context.t('core.router.notAuthorized'),
-          ...(firstReasonMessages?.length ? { reasonMessages: firstReasonMessages } : {}),
+          reason: decision.reasons.join('\n') || context.t('core.router.notAuthorized'),
+          ...(decision.reasonMessages?.length ? { reasonMessages: decision.reasonMessages } : {}),
           scopeId,
           ...(groupId ? { groupId } : {}),
           ...(groupWid ? { groupWid } : {}),
@@ -306,32 +326,30 @@ export class CommandGuard {
 
     if (metadata.dangerous) {
       const action = metadata.auditAction ?? metadata.permission ?? `${metadata.plane}.dangerous`;
-      for (const actorWid of actorIdentityWids(context.actor ?? context.message.senderWid)) {
-        const rateLimit = await this.rateLimiter.attempt({
-          actorWid,
-          action,
-          scopeId,
-          groupId
-        });
-        if (!rateLimit.allowed) {
-          const retryAfterSeconds = Math.max(1, Math.ceil((rateLimit.retryAfterMs ?? 0) / 1000));
-          return {
-            allowed: false,
-            reason: context.t('core.guard.rateLimitExceeded', { retryAfterSeconds }),
-            reasonKey: 'core.guard.rateLimitExceeded',
-            reasonParams: { retryAfterSeconds }
-          };
-        }
+      const rateLimit = await this.rateLimiter.attempt({
+        actorIdentityId: actor.identityId,
+        action,
+        scopeId,
+        groupId
+      });
+      if (!rateLimit.allowed) {
+        const retryAfterSeconds = Math.max(1, Math.ceil((rateLimit.retryAfterMs ?? 0) / 1000));
         return {
-          allowed: true,
-          scopeId,
-          groupId,
-          groupWid,
-          managementMode,
-          targets,
-          remainingArgs
+          allowed: false,
+          reason: context.t('core.guard.rateLimitExceeded', { retryAfterSeconds }),
+          reasonKey: 'core.guard.rateLimitExceeded',
+          reasonParams: { retryAfterSeconds }
         };
       }
+      return {
+        allowed: true,
+        scopeId,
+        groupId,
+        groupWid,
+        managementMode,
+        targets,
+        remainingArgs
+      };
     }
 
     return {
@@ -348,7 +366,7 @@ export class CommandGuard {
   private async allowCurrentManagedGroupMember(
     metadata: ResolvedCommandMetadata,
     scopeId: string | undefined,
-    actorWid: string
+    actorIdentityId: string
   ): Promise<boolean> {
     if (metadata.allowCurrentManagedGroupMember === true) {
       return true;
@@ -357,31 +375,22 @@ export class CommandGuard {
       return false;
     }
     try {
-      const resolved = await this.pluginManager.resolveConfig(metadata.pluginId, scopeId, actorWid);
+      const resolved = await this.pluginManager.resolveConfig(metadata.pluginId, scopeId, actorIdentityId);
       return nestedConfigBoolean(resolved.config, metadata.allowCurrentManagedGroupMemberConfigPath) === true;
     } catch {
       return false;
     }
   }
 
-  private async anyActorWid(context: CommandContext, predicate: (wid: string) => Promise<boolean>): Promise<boolean> {
-    for (const wid of actorIdentityWids(context.actor ?? context.message.senderWid)) {
-      if (await predicate(wid)) {
-        return true;
-      }
-    }
-    return false;
-  }
-
   private async hasAnyRequiredPrincipal(
-    context: CommandContext,
+    actor: CommandActorPrincipal,
     requiredPrincipal: CommandPrincipal | readonly CommandPrincipal[],
     scopeId: string | undefined,
     groupId: string | undefined
   ): Promise<boolean> {
     const principals = Array.isArray(requiredPrincipal) ? requiredPrincipal : [requiredPrincipal];
     for (const principal of principals) {
-      if (await this.hasPrincipal(context, principal, scopeId, groupId)) {
+      if (await this.hasPrincipal(actor, principal, scopeId, groupId)) {
         return true;
       }
     }
@@ -389,55 +398,43 @@ export class CommandGuard {
   }
 
   private async hasPrincipal(
-    context: CommandContext,
+    actor: CommandActorPrincipal,
     principal: CommandPrincipal,
     scopeId: string | undefined,
     groupId: string | undefined
   ): Promise<boolean> {
-    const actorWids = actorIdentityWids(context.actor ?? context.message.senderWid);
-    if (actorWids.length === 0) {
-      return false;
-    }
-
     switch (principal) {
       case 'bot_admin':
-        return this.anyActorWid(context, (wid) =>
-          this.access.hasPlane({ wid, plane: 'bot_admin', scopeId, groupId })
-        );
-      case 'bound_owner': {
-        const identity = await this.findActorIdentityForPrincipal(actorWids);
-        const candidateWids = unique([
-          ...actorWids,
-          identity?.wid,
-          ...(identity?.aliases.map((alias) => alias.wid) ?? [])
-        ].filter((wid): wid is string => Boolean(wid)));
-        return Boolean(await this.db.whatsAppSession.findFirst({
-          where: { runtimeBindings: { some: { id: this.runtimeBindingId } }, wid: { in: candidateWids } }
-        }));
-      }
+        return this.access.hasPlaneForIdentity({
+          identityId: actor.identityId,
+          plane: 'bot_admin',
+          ...(scopeId ? { scopeId } : {}),
+          ...(groupId ? { groupId } : {})
+        });
+      case 'bound_owner':
+        {
+          const session = await this.db.whatsAppSession.findFirst({
+            where: { runtimeBindings: { some: { id: this.runtimeBindingId } } },
+            select: { wid: true }
+          });
+          const ownerIdentity = session?.wid
+            ? await this.identityAddresses.resolveStableIdentity(session.wid).catch(() => null)
+            : null;
+          return ownerIdentity?.identityId === actor.identityId;
+        }
       case 'active_subowner': {
-        const identity = await this.findActorIdentityForPrincipal(actorWids);
+        const identity = await this.db.waIdentity.findUnique({
+          where: { id: actor.identityId },
+          include: {
+            subowners: {
+              where: { whatsAppAccountId: this.whatsAppAccountId },
+              take: 1
+            }
+          }
+        });
         return activeSubownerStatus(identity) === SubownerStatus.ACTIVE;
       }
     }
-  }
-
-  private async findActorIdentityForPrincipal(actorWids: string[]) {
-    return this.db.waIdentity.findFirst({
-      where: {
-        OR: [
-          { wid: { in: actorWids } },
-          { aliases: { some: { wid: { in: actorWids } } } }
-        ]
-      },
-      include: {
-        aliases: true,
-        subowners: {
-          where: { whatsAppAccountId: this.whatsAppAccountId },
-          take: 1
-        }
-      }
-    });
   }
 
   private async resolveBotCapabilities(
@@ -506,6 +503,7 @@ export class CommandGuard {
 
   private async resolvePrivateManagedTarget(
     context: CommandContext,
+    actor: CommandActorPrincipal,
     pluginId: string,
     spec: NonNullable<ResolvedCommandMetadata['privateManagedTarget']>,
     remainingArgs: string[],
@@ -513,9 +511,8 @@ export class CommandGuard {
   ): Promise<PrivateManagedTargetDecision> {
     switch (spec.mode) {
       case 'infer_group_or_community': {
-        const actorWids = actorIdentityWids(context.actor ?? context.message.senderWid);
         const logicalTargets = await this.privateManagedTargets.list({
-          actorWids,
+          actorIdentityId: actor.identityId,
           pluginId,
           collapseCommunities: Boolean(spec.collapseCommunities),
           qualifyWithCommunity: Boolean(spec.qualifyWithCommunity),
@@ -641,8 +638,16 @@ function consumePrivateManagedTargetArgs(args: string[], position: number, count
   return args.filter((_, index) => index < position || index >= position + count);
 }
 
-function unique<T>(values: T[]): T[] {
-  return [...new Set(values)];
+function commandActorPrincipal(context: CommandContext): CommandActorPrincipal | undefined {
+  if (!context.actor) {
+    return undefined;
+  }
+  try {
+    const address = requireStableIdentityAddress(context.actor);
+    return { identityId: address.identityId };
+  } catch {
+    return undefined;
+  }
 }
 
 function activeSubownerStatus(identity: unknown): string | undefined {

@@ -3,7 +3,7 @@ import type { AuditLogger } from '../../audit/auditLog';
 import type { ChatArchiveExportDocument, ChatArchivePolicy } from '../../chatArchive';
 import type { I18nService } from '../../i18n';
 import type { MessageActor } from '../../identity/messageActor';
-import type { IdentityAddressResolution } from '../../identity/identityAddressService';
+import type { StableIdentityAddressResolution } from '../../identity/identityAddressService';
 import type { AppConfig } from '../../config/runtimeConfig';
 import type { BotJobQueue } from '../../jobs/queue';
 import type {
@@ -50,6 +50,12 @@ import type {
   AssistantTool
 } from '../../nlAssistant';
 import type { DismantleManagedGroupResult } from '../../governance/groups/groupLifecycle';
+import type { CurrentManagedGroupMembershipMode } from '../../governance/authz/accessPlanes';
+import {
+  pluginParticipantIdentity,
+  resolvePluginParticipantIdentities
+} from './pluginParticipantIdentity';
+import { projectPluginPollVote } from './pluginPollVoteIdentity';
 
 type HookName = Exclude<keyof PluginRuntimeHooks, 'resolvePrivateMessageRoute'>;
 
@@ -106,6 +112,8 @@ export interface PluginEventDispatcherDeps {
     storeText?: boolean | undefined;
   }) => Promise<void>) | undefined;
   sendAssistantStatusText?: NonNullable<PluginRuntimeContext['sendAssistantStatusText']> | undefined;
+  sendText?: NonNullable<PluginRuntimeContext['sendText']> | undefined;
+  setGroupSubject?: NonNullable<PluginRuntimeContext['setGroupSubject']> | undefined;
   dataStoreFactory?: ((pluginId: string) => PluginDataStore) | undefined;
   ephemeralStoreFactory?: ((pluginId: string) => PluginEphemeralStore) | undefined;
   mediaStoreFactory?: ((pluginId: string) => PluginMediaStore) | undefined;
@@ -115,7 +123,8 @@ export interface PluginEventDispatcherDeps {
   getGroupParticipants?: NonNullable<PluginRuntimeContext['getGroupParticipants']> | undefined;
   isKnownContact?: NonNullable<PluginRuntimeContext['isKnownContact']> | undefined;
   pollVoteReadbackFor?: ((pollWaMsgId: string) => Promise<PollVoteReadback>) | undefined;
-  resolveIdentityAddress: (wid: string) => Promise<IdentityAddressResolution>;
+  resolveIdentityAddress: (wid: string) => Promise<StableIdentityAddressResolution>;
+  resolveStableIdentityById?: NonNullable<PluginRuntimeContext['resolveStableIdentityById']> | undefined;
   communityGroupWidForScope?: ((scopeId: string) => Promise<string | undefined>) | undefined;
   communityAnnouncementGroupWidForScope?: ((scopeId: string) => Promise<string | undefined>) | undefined;
   communityParentGroupWidForGroup?: NonNullable<PluginRuntimeContext['communityParentGroupWidForGroup']> | undefined;
@@ -143,13 +152,14 @@ export interface PluginEventDispatcherDeps {
   leaveGroup?: ((chatId: string) => Promise<void>) | undefined;
   dismantleManagedGroup?: NonNullable<PluginRuntimeContext['dismantleManagedGroup']> | undefined;
   explainPermission?: ((input: {
-    actorWid: string;
+    actorIdentityId: string;
     action: string;
     scopeId: string;
     pluginId?: string | undefined;
     groupId?: string | undefined;
     groupWid?: string | undefined;
     requiresCurrentManagedGroupMembership?: boolean | undefined;
+    currentManagedGroupMembershipMode?: CurrentManagedGroupMembershipMode | undefined;
     allowCurrentManagedGroupMember?: boolean | undefined;
   }) => Promise<PluginPermissionExplanation>) | undefined;
 }
@@ -157,18 +167,16 @@ export interface PluginEventDispatcherDeps {
 export interface DispatchPluginMessageInput {
   message: NormalizedMessage;
   actorWid: string;
-  actorAliases?: string[] | undefined;
   isCommandLike: boolean;
+  mentionsBot: boolean;
   isQuoteReplyToBot?: boolean | undefined;
-  botWid?: string | undefined;
-  botWids?: string[] | undefined;
+  botIdentityId?: string | undefined;
   receivedAt?: Date | undefined;
 }
 
 export interface DispatchPluginParticipantChangeInput {
   event: NormalizedParticipantChangeEvent;
-  botWid?: string | undefined;
-  botWids?: string[] | undefined;
+  botIdentityIds: string[];
   receivedAt?: Date | undefined;
 }
 
@@ -260,6 +268,7 @@ export class PluginEventDispatcher {
       subscription: 'message',
       hookName: 'onMessage',
       scopes,
+      actorIdentityId: actor.identityAddress!.identityId!,
       sourceMessage: input.message,
       buildEvent: (plugin, scope): PluginMessageEvent => ({
         pluginId: plugin.manifest.pluginId,
@@ -270,12 +279,12 @@ export class PluginEventDispatcher {
         receivedAt: input.receivedAt ?? new Date(),
         message: input.message,
         actor,
+        actorIdentityId: actor.identityAddress!.identityId!,
         actorWid: actor.wid,
-        actorAliases: actor.aliases,
         isCommandLike: input.isCommandLike,
+        mentionsBot: input.mentionsBot,
         ...(input.isQuoteReplyToBot !== undefined ? { isQuoteReplyToBot: input.isQuoteReplyToBot } : {}),
-        ...(input.botWid ? { botWid: input.botWid } : {}),
-        ...(input.botWids ? { botWids: input.botWids } : {})
+        ...(input.botIdentityId ? { botIdentityId: input.botIdentityId } : {})
       })
     });
   }
@@ -303,8 +312,7 @@ export class PluginEventDispatcher {
         const route = await resolveRoute({
           pluginId,
           chatId: input.message.chatId,
-          actorWid: actor.wid,
-          actorAliases: [...actor.aliases],
+          actorIdentityId: actor.identityAddress!.identityId!,
           receivedAt: input.receivedAt ?? new Date()
         });
         if (!route) {
@@ -353,6 +361,7 @@ export class PluginEventDispatcher {
       hookName: 'onMessage',
       scopes: [owner.scope],
       targetPluginId: owner.pluginId,
+      actorIdentityId: actor.identityAddress!.identityId!,
       sourceMessage: input.message,
       buildEvent: (plugin, scope): PluginMessageEvent => ({
         pluginId: plugin.manifest.pluginId,
@@ -363,12 +372,12 @@ export class PluginEventDispatcher {
         receivedAt: input.receivedAt ?? new Date(),
         message: input.message,
         actor,
+        actorIdentityId: actor.identityAddress!.identityId!,
         actorWid: actor.wid,
-        actorAliases: actor.aliases,
         isCommandLike: input.isCommandLike,
+        mentionsBot: input.mentionsBot,
         ...(input.isQuoteReplyToBot !== undefined ? { isQuoteReplyToBot: input.isQuoteReplyToBot } : {}),
-        ...(input.botWid ? { botWid: input.botWid } : {}),
-        ...(input.botWids ? { botWids: input.botWids } : {})
+        ...(input.botIdentityId ? { botIdentityId: input.botIdentityId } : {})
       })
     });
   }
@@ -377,18 +386,34 @@ export class PluginEventDispatcher {
     const identityAddress = await this.deps.resolveIdentityAddress(input.actorWid);
     return {
       wid: identityAddress.canonicalWid,
-      aliases: [...new Set([...identityAddress.aliases, ...(input.actorAliases ?? [])])],
       identityAddress,
       fromMe: input.message.fromMe
     };
   }
 
   async dispatchParticipantChange(input: DispatchPluginParticipantChangeInput): Promise<void> {
+    const identityBySourceWid = new Map<string, Promise<StableIdentityAddressResolution>>();
+    const resolveIdentityOnce = (wid: string): Promise<StableIdentityAddressResolution> => {
+      const sourceWid = wid.trim();
+      const existing = identityBySourceWid.get(sourceWid);
+      if (existing) return existing;
+      const resolution = this.deps.resolveIdentityAddress(sourceWid);
+      identityBySourceWid.set(sourceWid, resolution);
+      return resolution;
+    };
+    const [actorIdentity, affectedIdentities] = await Promise.all([
+      input.event.actorWid
+        ? resolveIdentityOnce(input.event.actorWid).then(pluginParticipantIdentity)
+        : undefined,
+      resolvePluginParticipantIdentities(input.event.affectedWids, resolveIdentityOnce)
+    ]);
+    const botIdentityIds = [...new Set(input.botIdentityIds.map((identityId) => identityId.trim()).filter(Boolean))];
     const scopes = await this.resolveGroupScopes(input.event.chatId);
     await this.dispatchToPlugins({
       subscription: 'participant.change',
       hookName: 'onParticipantChange',
       scopes,
+      ...(actorIdentity ? { actorIdentityId: actorIdentity.identityId } : {}),
       buildEvent: (plugin, scope): PluginParticipantChangeEvent => ({
         pluginId: plugin.manifest.pluginId,
         scopeId: scope.scopeId,
@@ -399,12 +424,10 @@ export class PluginEventDispatcher {
         receivedAt: input.receivedAt ?? new Date(),
         eventId: input.event.id,
         chatId: input.event.chatId,
-        ...(input.event.actorWid ? { actorWid: input.event.actorWid } : {}),
-        affectedWids: input.event.affectedWids,
-        ...(input.botWid ? { botWid: input.botWid } : {}),
-        ...(input.botWids ? { botWids: input.botWids } : {}),
-        action: input.event.action,
-        raw: input.event.raw
+        ...(actorIdentity ? { actorIdentity } : {}),
+        affectedIdentities,
+        botIdentityIds,
+        action: input.event.action
       })
     });
   }
@@ -445,11 +468,15 @@ export class PluginEventDispatcher {
     if (!input.vote.pollChatId) {
       return;
     }
-    const scopes = await this.resolveGroupScopes(input.vote.pollChatId);
+    const [scopes, voterIdentity] = await Promise.all([
+      this.resolveGroupScopes(input.vote.pollChatId),
+      this.deps.resolveIdentityAddress(input.vote.voterWid)
+    ]);
     await this.dispatchToPlugins({
       subscription: 'poll.vote',
       hookName: 'onPollVote',
       scopes,
+      actorIdentityId: voterIdentity.identityId,
       buildEvent: (plugin, scope): PluginPollVotePluginEvent => ({
         pluginId: plugin.manifest.pluginId,
         scopeId: scope.scopeId,
@@ -457,7 +484,7 @@ export class PluginEventDispatcher {
         ...(scope.groupWid ? { groupWid: scope.groupWid } : {}),
         ...(scope.managementMode ? { managementMode: scope.managementMode } : {}),
         receivedAt: input.receivedAt ?? new Date(),
-        vote: input.vote
+        vote: projectPluginPollVote(input.vote, voterIdentity)
       })
     });
   }
@@ -511,6 +538,7 @@ export class PluginEventDispatcher {
     subscription: PluginEventSubscription;
     hookName: HookName;
     scopes: DispatchScope[];
+    actorIdentityId?: string | undefined;
     targetPluginId?: string | undefined;
     throwOnHookError?: boolean | undefined;
     sourceMessage?: NormalizedMessage | undefined;
@@ -556,6 +584,7 @@ export class PluginEventDispatcher {
             pluginId,
             manifest: plugin.manifest,
             scopeId: scope.scopeId,
+            ...(input.actorIdentityId ? { actorIdentityId: input.actorIdentityId } : {}),
             ...(scope.groupId ? { groupId: scope.groupId } : {}),
             ...(scope.groupWid ? { groupWid: scope.groupWid } : {}),
             ...(scope.managementMode ? { managementMode: scope.managementMode } : {}),
@@ -565,6 +594,7 @@ export class PluginEventDispatcher {
         } catch (error) {
           this.deps.logger.error({ error, pluginId, hook: input.hookName }, 'Plugin hook failed');
           await this.deps.audit.record({
+            ...(input.actorIdentityId ? { actorIdentityId: input.actorIdentityId } : {}),
             scopeId: scope.scopeId,
             ...(scope.groupId ? { groupId: scope.groupId } : {}),
             action: 'plugin.hook.failed',
@@ -659,8 +689,10 @@ export class PluginEventDispatcher {
       ...(this.deps.resolveAssistantAmbientConversation ? { resolveAssistantAmbientConversation: this.deps.resolveAssistantAmbientConversation } : {}),
       ...(this.deps.rememberAssistantQuoteThreadMessage ? { rememberAssistantQuoteThreadMessage: this.deps.rememberAssistantQuoteThreadMessage } : {}),
       ...(this.deps.sendAssistantStatusText ? { sendAssistantStatusText: this.deps.sendAssistantStatusText } : {}),
-      configFor: async (scopeId: string, actorWid?: string | undefined) =>
-        (await this.deps.pluginManager.resolveConfig(pluginId, scopeId, actorWid)).config,
+      ...(this.deps.sendText ? { sendText: this.deps.sendText } : {}),
+      ...(this.deps.setGroupSubject ? { setGroupSubject: this.deps.setGroupSubject } : {}),
+      configFor: async (scopeId: string, actorIdentityId?: string | undefined) =>
+        (await this.deps.pluginManager.resolveConfig(pluginId, scopeId, actorIdentityId)).config,
       enabledFor: (scopeId: string) => this.deps.pluginManager.isEnabled(pluginId, scopeId),
       setConfig: async (scopeId: string, patch: Record<string, unknown>) => {
         const current = (await this.deps.pluginManager.resolveConfig(pluginId, scopeId)).config;
@@ -670,14 +702,17 @@ export class PluginEventDispatcher {
         listManifests: () => this.deps.plugins.map((candidate) => candidate.manifest),
         enabledFor: (candidatePluginId: string, scopeId: string) =>
           this.deps.pluginManager.isEnabled(candidatePluginId, scopeId),
-        configFor: async (candidatePluginId: string, scopeId: string, actorWid?: string | undefined) =>
-          (await this.deps.pluginManager.resolveConfig(candidatePluginId, scopeId, actorWid)).config
+        configFor: async (candidatePluginId: string, scopeId: string, actorIdentityId?: string | undefined) =>
+          (await this.deps.pluginManager.resolveConfig(candidatePluginId, scopeId, actorIdentityId)).config
       },
       ...(this.deps.botCapabilitiesFor ? { botCapabilitiesFor: this.deps.botCapabilitiesFor } : {}),
       ...(this.deps.getGroupParticipants ? { getGroupParticipants: this.deps.getGroupParticipants } : {}),
       ...(this.deps.isKnownContact ? { isKnownContact: this.deps.isKnownContact } : {}),
       ...(this.deps.pollVoteReadbackFor ? { pollVoteReadbackFor: this.deps.pollVoteReadbackFor } : {}),
       resolveIdentityAddress: this.deps.resolveIdentityAddress,
+      ...(this.deps.resolveStableIdentityById
+        ? { resolveStableIdentityById: this.deps.resolveStableIdentityById }
+        : {}),
       ...(this.deps.communityGroupWidForScope ? { communityGroupWidForScope: this.deps.communityGroupWidForScope } : {}),
       ...(this.deps.communityAnnouncementGroupWidForScope ? { communityAnnouncementGroupWidForScope: this.deps.communityAnnouncementGroupWidForScope } : {}),
       ...(this.deps.communityParentGroupWidForGroup ? { communityParentGroupWidForGroup: this.deps.communityParentGroupWidForGroup } : {}),

@@ -9,6 +9,9 @@ import type {
   SendTextOptions
 } from '../src/platform/transport/transportTypes';
 import { MockTransportAdapter } from './support/mockTransport';
+import { IdentityAddressTestDouble } from './identityAddressTestDouble';
+
+const identityAddresses = new IdentityAddressTestDouble();
 
 const definition: FlowDefinition = {
   flowType: 'test.prompt-delivery-recovery.v1',
@@ -45,7 +48,10 @@ describe('FlowEngine active-step prompt delivery recovery', () => {
       fixture.db as never,
       undefined,
       undefined,
-      'runtime-1'
+      'runtime-1',
+      undefined,
+      undefined,
+      identityAddresses
     );
     let resolved = false;
     void engine.whenTransportReady().then(() => {
@@ -65,7 +71,16 @@ describe('FlowEngine active-step prompt delivery recovery', () => {
   it('persists a distinct stable idempotency key for every delivered text step', async () => {
     const transport = new IdempotencyCapturingTransport();
     const fixture = flowDbFixture();
-    const engine = new FlowEngine(transport, fixture.db as never, undefined, undefined, 'runtime-1');
+    const engine = new FlowEngine(
+      transport,
+      fixture.db as never,
+      undefined,
+      undefined,
+      'runtime-1',
+      undefined,
+      undefined,
+      identityAddresses
+    );
 
     await engine.startFlow({ definition, message: privateMessage('/start') });
     await engine.handleFlowInput(privateMessage('answer'), 'answer');
@@ -89,7 +104,16 @@ describe('FlowEngine active-step prompt delivery recovery', () => {
     vi.setSystemTime(new Date('2026-08-03T10:00:00.000Z'));
     const transport = new IdempotencyCapturingTransport();
     const fixture = flowDbFixture();
-    const engine = new FlowEngine(transport, fixture.db as never, undefined, undefined, 'runtime-1');
+    const engine = new FlowEngine(
+      transport,
+      fixture.db as never,
+      undefined,
+      undefined,
+      'runtime-1',
+      undefined,
+      undefined,
+      identityAddresses
+    );
 
     await engine.startFlow({ definition, message: privateMessage('/start') });
     engine.markTransportReady();
@@ -146,7 +170,10 @@ describe('FlowEngine active-step prompt delivery recovery', () => {
       fixture.db as never,
       undefined,
       undefined,
-      'runtime-1'
+      'runtime-1',
+      undefined,
+      undefined,
+      identityAddresses
     );
 
     engineAfterRestart.register(definition);
@@ -176,7 +203,16 @@ describe('FlowEngine active-step prompt delivery recovery', () => {
       }
     }));
     const transport = new IdempotencyCapturingTransport(1);
-    const engine = new FlowEngine(transport, fixture.db as never, undefined, undefined, 'runtime-1');
+    const engine = new FlowEngine(
+      transport,
+      fixture.db as never,
+      undefined,
+      undefined,
+      'runtime-1',
+      undefined,
+      undefined,
+      identityAddresses
+    );
 
     engine.register(definition);
     await vi.advanceTimersByTimeAsync(0);
@@ -215,7 +251,10 @@ describe('FlowEngine active-step prompt delivery recovery', () => {
       fixture.db as never,
       undefined,
       undefined,
-      'runtime-1'
+      'runtime-1',
+      undefined,
+      undefined,
+      identityAddresses
     );
 
     engineAfterRestart.register(definition);
@@ -266,7 +305,10 @@ describe('FlowEngine active-step prompt delivery recovery', () => {
       fixture.db as never,
       undefined,
       undefined,
-      'runtime-1'
+      'runtime-1',
+      undefined,
+      undefined,
+      identityAddresses
     );
     const promptChoice = vi.spyOn(engineAfterRestart, 'promptChoice').mockResolvedValue({
       flowPromptId: 'flow-prompt-1',
@@ -325,7 +367,10 @@ describe('FlowEngine active-step prompt delivery recovery', () => {
       fixture.db as never,
       undefined,
       undefined,
-      'runtime-1'
+      'runtime-1',
+      undefined,
+      undefined,
+      identityAddresses
     );
     const promptChoice = vi.spyOn(engine, 'promptChoice').mockResolvedValue({
       flowPromptId: 'partial-prompt',
@@ -367,7 +412,16 @@ describe('FlowEngine active-step prompt delivery recovery', () => {
     };
     const fixture = flowDbFixture();
     const transport = new IdempotencyCapturingTransport();
-    const engine = new FlowEngine(transport, fixture.db as never, undefined, undefined, 'runtime-1');
+    const engine = new FlowEngine(
+      transport,
+      fixture.db as never,
+      undefined,
+      undefined,
+      'runtime-1',
+      undefined,
+      undefined,
+      identityAddresses
+    );
     const promptChoice = vi.spyOn(engine, 'promptChoice').mockResolvedValue({
       flowPromptId: 'flow-prompt-1',
       messageIds: ['message-1'],
@@ -413,7 +467,16 @@ describe('FlowEngine active-step prompt delivery recovery', () => {
   it('recovers and acknowledges a locked intermediate choice after restart', async () => {
     const locked = lockedChoiceFixture();
     const transport = new IdempotencyCapturingTransport();
-    const engine = new FlowEngine(transport, locked.db as never, undefined, undefined, 'runtime-1');
+    const engine = new FlowEngine(
+      transport,
+      locked.db as never,
+      undefined,
+      undefined,
+      'runtime-1',
+      undefined,
+      undefined,
+      identityAddresses
+    );
 
     engine.register(locked.definition);
     engine.markTransportReady();
@@ -440,7 +503,10 @@ describe('FlowEngine active-step prompt delivery recovery', () => {
       fixture.db as never,
       undefined,
       undefined,
-      'runtime-2'
+      'runtime-2',
+      undefined,
+      undefined,
+      identityAddresses
     );
     const lock: FlowPromptLock = {
       flowPromptId: 'foreign-prompt',
@@ -452,6 +518,7 @@ describe('FlowEngine active-step prompt delivery recovery', () => {
         subjectType: 'FlowSession'
       }),
       subjectId: 'flow-session-1',
+      voterIdentityId: 'identity:owner@c.us',
       voterWid: 'owner@c.us',
       selectedOptions: [{ id: 'option-1', label: 'One', number: 1 }],
       selectionRule: PollSelectionRule.SINGLE
@@ -508,8 +575,8 @@ function flowDbFixture(
         if (!row || row.status !== FlowSessionStatus.ACTIVE) {
           return [];
         }
-        if ('OR' in where) {
-          return [row];
+        if ('identityId' in where) {
+          return where.identityId === row.identityId ? [row] : [];
         }
         const status = (row.stateJson as FlowState).promptDelivery?.status;
         return status && ['preparing', 'preparation-failed', 'pending', 'dispatching'].includes(status)
@@ -569,7 +636,7 @@ function flowSession(state: FlowState) {
     conversationChatId: 'owner@c.us',
     conversationContext: ChatContext.PRIVATE,
     scopeId: null,
-    identityId: 'owner@c.us',
+    identityId: 'identity:owner@c.us',
     stateJson: state,
     expiresAt: new Date(Date.now() + 10 * 60_000),
     createdAt: new Date('2026-08-03T00:00:00.000Z'),
@@ -605,7 +672,7 @@ function lockedChoiceFixture() {
     subjectId: session.id,
     question: 'Choose',
     optionsJson: [{ id: 'option-1', label: 'One', number: 1 }],
-    eligibleVoterWidsJson: ['owner@c.us'],
+    eligibleVoterIdentityIdsJson: ['identity:owner@c.us'],
     selectionRule: PollSelectionRule.SINGLE,
     minSelections: 1,
     maxSelections: 1,
@@ -613,6 +680,7 @@ function lockedChoiceFixture() {
     expiresAt: session.expiresAt,
     lockedOptionIdsJson: ['option-1'],
     lockedOptionLabelsJson: ['One'],
+    lockedByIdentityId: 'identity:owner@c.us',
     lockedByWid: 'owner@c.us',
     lockedAt: new Date('2026-08-03T09:59:00.000Z'),
     createdAt: new Date('2026-08-03T09:58:00.000Z')

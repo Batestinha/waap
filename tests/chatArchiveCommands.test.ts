@@ -3,6 +3,7 @@ import { registerChatArchiveCommands } from '../src/adminBot/commands/chatArchiv
 import { parseCommand } from '../src/adminBot/router/commandParser';
 import { CommandRouter } from '../src/adminBot/router/commandRouter';
 import { MockTransportAdapter, type NormalizedMessage } from './support/transportTypes';
+import { testMessageActor } from './identityAddressTestDouble';
 
 describe('chat archive commands', () => {
   it('sends export documents through the same readable-chat access path', async () => {
@@ -233,11 +234,7 @@ async function route(
     message: message(body, overrides),
     command,
     transport,
-    actor: {
-      wid: 'member@c.us',
-      aliases: ['member@c.us'],
-      fromMe: false
-    }
+    actor: testMessageActor('member@c.us')
   });
 }
 

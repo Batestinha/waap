@@ -331,7 +331,7 @@ describe('ScopeDuplicationService', () => {
         retryAfterMs: 30_000
       });
     expect(harness.rateLimiter.attempt).toHaveBeenCalledWith({
-      actorWid: 'operator-console@system',
+      actorIdentityId: 'operator-identity',
       action: 'scope.duplicate',
       scopeId: SOURCE_ID
     });
@@ -399,7 +399,8 @@ function createHarness(options: HarnessOptions = {}) {
       })
     },
     waIdentity: {
-      upsert: vi.fn(async () => ({ id: 'operator-identity' }))
+      findUnique: vi.fn(async ({ where }: { where: { id: string } }) =>
+        where.id === 'operator-identity' ? { id: 'operator-identity' } : null)
     },
     pluginInstance: createMany(options.pluginInstances),
     pluginIdentityConfig: createMany(options.pluginIdentityConfigs),
@@ -425,6 +426,10 @@ function createHarness(options: HarnessOptions = {}) {
     scope: {
       findFirst: vi.fn(async ({ where }: { where: { id: string; whatsAppAccountId: string } }) =>
         source?.id === where.id && source.whatsAppAccountId === where.whatsAppAccountId ? source : null)
+    },
+    waIdentity: {
+      findUnique: vi.fn(async ({ where }: { where: { id: string } }) =>
+        where.id === 'operator-identity' ? { id: 'operator-identity' } : null)
     },
     $transaction: vi.fn(async (callback: (transaction: typeof tx) => Promise<unknown>) => {
       transactionDestination = undefined;
@@ -483,10 +488,12 @@ function defaultInput(): ScopeDuplicationInput {
 }
 
 function defaultContext(policy: ChatArchivePolicy = {}): {
+  actorIdentityId: string;
   actorWid: string;
   archivePolicy: ChatArchivePolicy;
 } {
   return {
+    actorIdentityId: 'operator-identity',
     actorWid: 'operator-console@system',
     archivePolicy: policy
   };

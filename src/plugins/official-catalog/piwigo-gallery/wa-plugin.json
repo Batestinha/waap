@@ -4,7 +4,7 @@
   "name": "Piwigo Gallery",
   "description": "WhatsApp document upload workflow for managed Piwigo galleries, with optional community-event album sources.",
   "kind": "managed_group",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "coreApiRange": ">=0.2.0",
   "entrypoint": "index.js",
   "messageNamespace": "official.piwigo-gallery",
@@ -13,8 +13,7 @@
     "/gallery status",
     "/gallery configure",
     "/gallery download",
-    "/send gallery",
-    "/upload",
+    "/gallery upload",
     "/accept",
     "/refuse",
     "/register gallery"
@@ -42,14 +41,15 @@
         "titleKey": "official.piwigo-gallery.help.upload.title",
         "summaryKey": "official.piwigo-gallery.help.upload.summary",
         "order": 20,
-        "commands": ["/send gallery", "/upload"],
+        "commands": ["/gallery upload"],
         "instructionKeys": ["official.piwigo-gallery.help.upload.instruction"],
-        "exampleKeys": ["official.piwigo-gallery.help.send.example", "official.piwigo-gallery.help.upload.example"],
+        "exampleKeys": ["official.piwigo-gallery.help.upload.example"],
         "keywords": ["upload", "send", "documents", "photos"],
         "availability": {
           "invocation": "either",
           "permission": "piwigo-gallery.upload",
           "requiresCurrentManagedGroupMembership": true,
+          "currentManagedGroupMembershipMode": "effective_scope",
           "allowCurrentManagedGroupMemberConfigPath": "access.allowScopeMemberUploads"
         }
       },
@@ -66,6 +66,7 @@
           "invocation": "group_only",
           "permission": "piwigo-gallery.download",
           "requiresCurrentManagedGroupMembership": true,
+          "currentManagedGroupMembershipMode": "effective_scope",
           "allowCurrentManagedGroupMemberConfigPath": "access.allowScopeMemberDownloads"
         }
       },
@@ -151,7 +152,7 @@
       "migrations": "migrations/gallery"
     }
   ],
-  "dataVersion": "7",
+  "dataVersion": "9",
   "cancellation": {
     "workflows": [
       {
@@ -160,7 +161,7 @@
         "mode": "core-flow",
         "scope": "actor-chat",
         "commands": [
-          "/send gallery"
+          "/gallery upload"
         ],
         "cancellableStates": [
           "active"
@@ -180,8 +181,7 @@
         "mode": "plugin-handler",
         "scope": "actor-chat",
         "commands": [
-          "/send gallery",
-          "/upload"
+          "/gallery upload"
         ],
         "cancellableStates": [
           "collecting"
@@ -240,8 +240,7 @@
         "intent": "gallery_upload",
         "description": "Start, finalize, or cancel a guided gallery upload batch.",
         "commands": [
-          "/send gallery",
-          "/upload"
+          "/gallery upload"
         ]
       },
       {

@@ -10,17 +10,16 @@ import type {
 import { MemoryPluginEphemeralStore } from '../../../../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
 import type {
   PluginGroupCapabilities,
-  PluginPermissionExplanation,
   PluginRuntimeCatalog,
   PluginRuntimeContext
 } from '../../../../src/platform/pluginRuntime/runtime/pluginRuntimeContext';
-import type { IdentityAddressResolution } from '../../../../src/platform/identity/identityAddressService';
+import type { StableIdentityAddressResolution } from '../../../../src/platform/identity/identityAddressService';
 import type { BotPlugin } from '../../../../src/platform/pluginRuntime/types';
 import type { CommandRouter, RegisteredCommand } from '../../../../src/adminBot/router/commandRouter';
 import { CommandRouter as Router } from '../../../../src/adminBot/router/commandRouter';
 import { parseCommand } from '../../../../src/adminBot/router/commandParser';
 import { MockTransportAdapter, type NormalizedMessage } from '../../../support/transportTypes';
-import { identityAddressResolution } from '../../../identityAddressTestDouble';
+import { identityAddressResolution, testMessageActor } from '../../../identityAddressTestDouble';
 
 export class MemoryPluginDataStore implements PluginDataStore {
   private readonly records = new Map<string, PluginDataStoreRecord>();
@@ -68,7 +67,8 @@ export function runtimeContext(input: {
   ephemeralStore?: MemoryPluginEphemeralStore | undefined;
   audit?: PluginRuntimeContext['audit'] | undefined;
   exportChatArchive?: PluginRuntimeContext['exportChatArchive'] | undefined;
-  resolveIdentityAddress?: ((wid: string) => Promise<IdentityAddressResolution>) | undefined;
+  resolveIdentityAddress?: ((wid: string) => Promise<StableIdentityAddressResolution>) | undefined;
+  resolveStableIdentityById?: PluginRuntimeContext['resolveStableIdentityById'] | undefined;
   commandInventory?: (() => RegisteredCommand[]) | undefined;
   catalog?: PluginRuntimeCatalog | undefined;
   configFor?: PluginRuntimeContext['configFor'] | undefined;
@@ -76,16 +76,7 @@ export function runtimeContext(input: {
   botCapabilitiesFor?: ((groupWid: string) => Promise<PluginGroupCapabilities | undefined>) | undefined;
   getGroupParticipants?: PluginRuntimeContext['getGroupParticipants'] | undefined;
   isKnownContact?: PluginRuntimeContext['isKnownContact'] | undefined;
-  explainPermission?: ((input: {
-    actorWid: string;
-    action: string;
-    scopeId: string;
-    pluginId?: string | undefined;
-    groupId?: string | undefined;
-    groupWid?: string | undefined;
-    requiresCurrentManagedGroupMembership?: boolean | undefined;
-    allowCurrentManagedGroupMember?: boolean | undefined;
-  }) => Promise<PluginPermissionExplanation>) | undefined;
+  explainPermission?: PluginRuntimeContext['explainPermission'] | undefined;
 }): PluginRuntimeContext {
   const i18n = new I18nService();
   i18n.registerDefaultCatalog(i18n.getDefaultLocale(), input.manifest.messageNamespace, input.manifest.defaultMessages);
@@ -101,7 +92,8 @@ export function runtimeContext(input: {
     i18n,
     configFor: input.configFor ?? vi.fn().mockResolvedValue(input.config ?? {}),
     enabledFor: vi.fn().mockResolvedValue(true),
-    resolveIdentityAddress: input.resolveIdentityAddress ?? (async (wid) => identityAddressResolution(wid)),
+    resolveIdentityAddress: (input.resolveIdentityAddress ?? (async (wid) => identityAddressResolution(wid))) as NonNullable<PluginRuntimeContext['resolveIdentityAddress']>,
+    ...(input.resolveStableIdentityById ? { resolveStableIdentityById: input.resolveStableIdentityById } : {}),
     ...(input.exportChatArchive ? { exportChatArchive: input.exportChatArchive } : {}),
     ...(input.commandInventory ? { commandInventory: input.commandInventory } : {}),
     ...(input.catalog ? { catalog: input.catalog } : {}),
@@ -113,7 +105,14 @@ export function runtimeContext(input: {
   };
 }
 
-export function commandHarness(plugin: BotPlugin, initialConfig: Record<string, unknown> = {}): {
+export function commandHarness(
+  plugin: BotPlugin,
+  initialConfig: Record<string, unknown> = {},
+  identityOverrides: {
+    getCurrentBotWid?: (() => Promise<string | undefined>) | undefined;
+    resolveIdentityAddress?: ((wid: string) => Promise<StableIdentityAddressResolution>) | undefined;
+  } = {}
+): {
   router: CommandRouter;
   dataStore: MemoryPluginDataStore;
   config: Record<string, unknown>;
@@ -148,7 +147,8 @@ export function commandHarness(plugin: BotPlugin, initialConfig: Record<string, 
     configFor: async () => config,
     enabledFor: async () => true,
     communityGroupWidForScope: async () => 'community@g.us',
-    getCurrentBotWid: async () => 'bot@mock',
+    getCurrentBotWid: identityOverrides.getCurrentBotWid ?? (async () => 'bot@mock'),
+    resolveIdentityAddress: identityOverrides.resolveIdentityAddress ?? (async (wid) => identityAddressResolution(wid)),
     getGroupInviteCode: async () => 'mock-invite-code',
     setConfig: async (_scopeId, patch) => {
       config = deepMerge(config, patch);
@@ -171,7 +171,9 @@ export function commandHarness(plugin: BotPlugin, initialConfig: Record<string, 
         message,
         command,
         transport: new MockTransportAdapter(),
-        actor: { wid: 'admin@c.us', aliases: ['admin@c.us'], fromMe: false }
+        actor: testMessageActor('admin@c.us', ['admin@c.us'], {
+          identityId: 'identity-admin'
+        })
       });
     }
   };

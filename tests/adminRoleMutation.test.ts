@@ -20,6 +20,7 @@ describe('admin role mutation verification', () => {
 
     const result = await executeVerifiedAdminRoleMutation({
       transport,
+      identities: stableIdentities(),
       chatId: 'group@g.us',
       controlId: 'native.group.admins.demote',
       participantWids: ['ok@c.us', 'ignored@c.us'],
@@ -62,6 +63,7 @@ describe('admin role mutation verification', () => {
 
     const result = await executeVerifiedAdminRoleMutation({
       transport,
+      identities: stableIdentities(),
       chatId: 'group@g.us',
       controlId: 'native.group.admins.demote',
       participantWids: ['throws@c.us', 'ok@c.us'],
@@ -94,6 +96,7 @@ describe('admin role mutation verification', () => {
 
     const result = await executeVerifiedAdminRoleMutation({
       transport,
+      identities: stableIdentities(),
       chatId: 'group@g.us',
       controlId: 'native.group.admins.demote',
       participantWids: ['ignored@c.us'],
@@ -110,7 +113,45 @@ describe('admin role mutation verification', () => {
       message: 'Participant is still a group admin after demote.'
     }));
   });
+
+  it('verifies an admin mutation by stable identity when WhatsApp returns a different address alias', async () => {
+    const transport = {
+      demoteParticipant: vi.fn(async () => undefined),
+      promoteParticipant: vi.fn(async () => undefined),
+      getGroupParticipants: vi.fn(async () => [participant('15551234567:3@lid', true, 'Alias User')])
+    };
+    const identities = stableIdentities(new Map([
+      ['15551234567@c.us', 'identity-alias-user'],
+      ['15551234567:3@lid', 'identity-alias-user']
+    ]));
+
+    const result = await executeVerifiedAdminRoleMutation({
+      transport,
+      identities,
+      chatId: 'group@g.us',
+      controlId: 'native.group.admins.promote',
+      participantWids: ['15551234567@c.us'],
+      operation: 'promote',
+      verifyAttempts: 1,
+      verifyDelayMs: 0
+    });
+
+    expect(result.status).toBe('succeeded');
+    expect(result.results[0]).toEqual(expect.objectContaining({
+      participantWid: '15551234567@c.us',
+      displayName: 'Alias User',
+      currentAdmin: true
+    }));
+  });
 });
+
+function stableIdentities(identityIds = new Map<string, string>()) {
+  return {
+    resolveStableIdentity: vi.fn(async (wid: string) => ({
+      identityId: identityIds.get(wid) ?? `identity:${wid}`
+    }))
+  };
+}
 
 function participant(wid: string, isAdmin: boolean, displayName?: string): GroupParticipant {
   return {

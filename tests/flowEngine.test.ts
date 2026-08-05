@@ -3,7 +3,7 @@ import { FlowSessionStatus } from '@prisma/client';
 import { FlowEngine, resolveFlowStepInput } from '../src/adminBot/flows/flowEngine';
 import type { FlowDefinition, FlowState } from '../src/adminBot/flows/flowTypes';
 import { MockTransportAdapter, type NormalizedMessage } from './support/transportTypes';
-import { IdentityAddressTestDouble, identityAddressResolution } from './identityAddressTestDouble';
+import { IdentityAddressTestDouble, testMessageActor } from './identityAddressTestDouble';
 
 const t = (key: string, params?: Record<string, unknown>) => {
   if (key === 'core.flow.cancelled') return 'Flow cancelled.';
@@ -262,7 +262,8 @@ describe('flow step resolution', () => {
       purpose: 'test.direct-choice',
       question: 'Choose directly:',
       options: ['A', 'B'],
-      recipientWids: ['owner@c.us']
+      recipientWids: ['owner@c.us'],
+      eligibleVoterIdentityIds: ['identity:owner@c.us']
     });
 
     expect(fixture.transport.sentMessages).toMatchObject([{
@@ -282,7 +283,7 @@ describe('flow step resolution', () => {
       flowType: definition.flowType,
       status: FlowSessionStatus.ACTIVE,
       chatId: 'owner@c.us',
-      identityId: 'owner@c.us',
+      identityId: 'identity:owner@c.us',
       stateJson: state,
       expiresAt: new Date('2026-07-07T12:00:00.000Z')
     };
@@ -295,7 +296,16 @@ describe('flow step resolution', () => {
         updateMany: async () => ({ count: 1 })
       }
     };
-    const engine = new FlowEngine(transport, db as never, undefined, undefined, 'runtime-1');
+    const engine = new FlowEngine(
+      transport,
+      db as never,
+      undefined,
+      undefined,
+      'runtime-1',
+      undefined,
+      undefined,
+      new IdentityAddressTestDouble()
+    );
     engine.register(definition);
 
     await expect(engine.hasActiveFlow(message('Sintra'))).resolves.toBe(true);
@@ -314,7 +324,7 @@ describe('flow step resolution', () => {
       flowType: definition.flowType,
       status: FlowSessionStatus.ACTIVE,
       chatId: 'owner@c.us',
-      identityId: 'owner@c.us',
+      identityId: 'identity:owner@c.us',
       scopeId: 'scope-pt',
       stateJson: state,
       expiresAt: new Date(Date.now() + 10 * 60_000)
@@ -334,7 +344,8 @@ describe('flow step resolution', () => {
       undefined,
       'runtime-1',
       undefined,
-      resolveSessionTranslator
+      resolveSessionTranslator,
+      new IdentityAddressTestDouble()
     );
     engine.register(definition);
 
@@ -384,7 +395,16 @@ describe('flow step resolution', () => {
         createMany: async () => ({ count: 0 })
       }
     };
-    const engine = new FlowEngine(transport, db as never, undefined, queue as never, 'runtime-1');
+    const engine = new FlowEngine(
+      transport,
+      db as never,
+      undefined,
+      queue as never,
+      'runtime-1',
+      undefined,
+      undefined,
+      new IdentityAddressTestDouble()
+    );
 
     await engine.startFlow({
       definition: textDefinition,
@@ -411,7 +431,7 @@ describe('flow step resolution', () => {
       flowType: definition.flowType,
       status: FlowSessionStatus.ACTIVE,
       chatId: 'owner@c.us',
-      identityId: 'owner@c.us',
+      identityId: 'identity:owner@c.us',
       stateJson: state,
       expiresAt: new Date('2026-07-07T12:00:00.000Z')
     };
@@ -427,7 +447,16 @@ describe('flow step resolution', () => {
         updateMany: expirePrompts
       }
     };
-    const engine = new FlowEngine(transport, db as never, undefined, undefined, 'runtime-1');
+    const engine = new FlowEngine(
+      transport,
+      db as never,
+      undefined,
+      undefined,
+      'runtime-1',
+      undefined,
+      undefined,
+      new IdentityAddressTestDouble()
+    );
     engine.register(definition);
 
     await expect(engine.expireSessionIfDue('flow-session-1', {
@@ -462,7 +491,7 @@ describe('flow step resolution', () => {
       flowType: definition.flowType,
       status: FlowSessionStatus.ACTIVE,
       chatId: 'owner@c.us',
-      identityId: 'owner@c.us',
+      identityId: 'identity:owner@c.us',
       stateJson: state,
       expiresAt: new Date('2026-07-07T12:10:00.000Z')
     };
@@ -474,7 +503,16 @@ describe('flow step resolution', () => {
         }
       }
     };
-    const engine = new FlowEngine(transport, db as never, undefined, queue as never, 'runtime-1');
+    const engine = new FlowEngine(
+      transport,
+      db as never,
+      undefined,
+      queue as never,
+      'runtime-1',
+      undefined,
+      undefined,
+      new IdentityAddressTestDouble()
+    );
 
     await expect(engine.expireSessionIfDue('flow-session-1', {
       now: new Date('2026-07-07T12:05:00.000Z')
@@ -502,7 +540,7 @@ describe('flow step resolution', () => {
       flowType: definition.flowType,
       status: FlowSessionStatus.ACTIVE,
       chatId: 'owner@c.us',
-      identityId: 'owner@c.us',
+      identityId: 'identity:owner@c.us',
       stateJson: state,
       expiresAt: new Date(Date.now() + 10 * 60_000)
     };
@@ -535,20 +573,14 @@ describe('flow step resolution', () => {
     });
 
     await expect(engine.hasActiveFlow(aliasMessage, {
-      actor: {
-        wid: 'owner@lid',
-        aliases: ['owner@lid', 'owner@c.us'],
-        identityAddress: identityAddressResolution('owner@lid', ['owner@lid', 'owner@c.us'], 'owner@lid'),
-        fromMe: false
-      }
+      actor: testMessageActor('owner@lid', ['owner@lid', 'owner@c.us'], {
+        deliveryChatId: 'owner@lid'
+      })
     })).resolves.toBe(true);
     await engine.handleFlowInput(aliasMessage, 'Sintra', {
-      actor: {
-        wid: 'owner@lid',
-        aliases: ['owner@lid', 'owner@c.us'],
-        identityAddress: identityAddressResolution('owner@lid', ['owner@lid', 'owner@c.us'], 'owner@lid'),
-        fromMe: false
-      }
+      actor: testMessageActor('owner@lid', ['owner@lid', 'owner@c.us'], {
+        deliveryChatId: 'owner@lid'
+      })
     });
 
     expect(JSON.stringify(whereClause)).toContain('owner@c.us');
@@ -564,7 +596,7 @@ describe('flow step resolution', () => {
       flowType: 'missing.definition',
       status: FlowSessionStatus.ACTIVE,
       chatId: 'owner@lid',
-      identityId: 'owner@lid',
+      identityId: 'identity:owner@c.us',
       stateJson: state,
       expiresAt: new Date('2026-07-07T12:00:00.000Z')
     };
@@ -577,7 +609,18 @@ describe('flow step resolution', () => {
         updateMany: async () => ({ count: 1 })
       }
     };
-    const engine = new FlowEngine(transport, db as never, undefined, undefined, 'runtime-1');
+    const engine = new FlowEngine(
+      transport,
+      db as never,
+      undefined,
+      undefined,
+      'runtime-1',
+      undefined,
+      undefined,
+      new IdentityAddressTestDouble([
+        { wid: 'owner@lid', aliases: ['owner@lid', 'owner@c.us'], deliveryChatId: 'owner@lid' }
+      ])
+    );
     const pt = (key: string) => key === 'core.flow.expired' ? 'Fluxo expirado traduzido.' : key;
 
     await engine.handleFlowInput(message('Sintra', {
@@ -644,7 +687,16 @@ describe('flow step resolution', () => {
         createMany: async () => ({ count: 0 })
       }
     };
-    const engine = new FlowEngine(transport, db as never, undefined, undefined, 'runtime-1');
+    const engine = new FlowEngine(
+      transport,
+      db as never,
+      undefined,
+      undefined,
+      'runtime-1',
+      undefined,
+      undefined,
+      new IdentityAddressTestDouble()
+    );
 
     const result = await engine.startFlow({
       definition: textDefinition,

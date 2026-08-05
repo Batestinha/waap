@@ -381,6 +381,16 @@ function platformSettingsModule(): OperatorConsoleModule {
           ...(request.params as Record<string, unknown>),
           ...(request.query as Record<string, unknown>)
         })));
+      server.post('/api/v1/plugins/official.community-events/profiles/:scopeId/questions/rename', async (request) =>
+        deps.operations.renameOfficialEventProfileQuestion({
+          ...eventProfileOptionsScopeContextSchema.parse({
+            ...(request.params as Record<string, unknown>),
+            ...(request.query as Record<string, unknown>)
+          }),
+          ...(request.body && typeof request.body === 'object' && !Array.isArray(request.body)
+            ? request.body as Record<string, unknown>
+            : {})
+        }));
       server.get('/api/v1/plugins/official.community-events/events/:scopeId', async (request) =>
         deps.operations.officialEventsForScope(eventProfileOptionsScopeContextSchema.parse({
           ...(request.params as Record<string, unknown>),

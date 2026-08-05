@@ -312,7 +312,7 @@ function formatFlowSession(session: ScopeDumpFlowSession): string {
 
 function formatActionRateLimit(rateLimit: ScopeDumpActionRateLimit): string {
   return [
-    `actor=${rateLimit.actorWid}`,
+    `actorIdentityId=${rateLimit.actorIdentityId}`,
     `action=${rateLimit.action}`,
     `scopeKey=${rateLimit.scopeKey}`,
     `lastAttempt=${rateLimit.lastAttemptAt.toISOString()}`,

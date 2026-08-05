@@ -48,7 +48,7 @@ describe('preparedGalleryDatabase legacy import', () => {
     await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
   });
 
-  it('imports supported memory records, ignores unrelated keys, and preserves the exact group target', async () => {
+  it('consumes unsafe legacy upload drafts without recreating them and ignores unrelated keys', async () => {
     const store = new MemoryPluginDataStore();
     const targetGroupWid = '120363000000111@g.us';
     const siblingGroupWid = '120363000000222@g.us';
@@ -58,14 +58,7 @@ describe('preparedGalleryDatabase legacy import', () => {
 
     const database = await preparedGalleryDatabase(store, registry);
 
-    expect(getDraft(database, 'scope-topo-mar', 'legacy-flow')).toMatchObject({
-      flowSessionId: 'legacy-flow',
-      scopeId: 'scope-topo-mar',
-      groupId: 'group-cordas',
-      groupWid: targetGroupWid,
-      chatId: targetGroupWid,
-      actorWid: 'diogo@c.us'
-    });
+    expect(getDraft(database, 'scope-topo-mar', 'legacy-flow')).toBeUndefined();
     expect(database.all<{
       record_id: string;
       record_key: string;
@@ -84,8 +77,11 @@ describe('preparedGalleryDatabase legacy import', () => {
 
   it('shares one cached, idempotent preparation for concurrent and repeated callers', async () => {
     const store = new MemoryPluginDataStore();
-    const originalTarget = '120363000000333@g.us';
-    await store.set('upload-draft:legacy-flow', legacyDraft(originalTarget), 'scope-topo-mar');
+    await store.set(
+      'upload-draft:legacy-flow',
+      legacyDraft('120363000000333@g.us'),
+      'scope-topo-mar'
+    );
     const list = vi.spyOn(store, 'list');
     const { registry } = await migratedRegistry();
 
@@ -100,15 +96,11 @@ describe('preparedGalleryDatabase legacy import', () => {
     expect(repeated).toBe(first);
     expect(list).toHaveBeenCalledTimes(1);
     expect(first.get<{ count: number }>('SELECT COUNT(*) AS count FROM gallery_legacy_imports')).toEqual({ count: 1 });
-    expect(first.get<{ count: number }>('SELECT COUNT(*) AS count FROM gallery_upload_drafts')).toEqual({ count: 1 });
-    expect(getDraft(first, 'scope-topo-mar', 'legacy-flow')).toMatchObject({
-      groupWid: originalTarget,
-      chatId: originalTarget,
-      version: 1
-    });
+    expect(first.get<{ count: number }>('SELECT COUNT(*) AS count FROM gallery_upload_drafts')).toEqual({ count: 0 });
+    expect(getDraft(first, 'scope-topo-mar', 'legacy-flow')).toBeUndefined();
   });
 
-  it('assigns global link requests by owned scope while skipping ambiguous global OTPs', async () => {
+  it('consumes legacy global link requests without recreating identity authorization state', async () => {
     const store = new MemoryPluginDataStore() as MemoryPluginDataStore & {
       accountScopeIds(): Promise<string[] | undefined>;
     };
@@ -124,12 +116,9 @@ describe('preparedGalleryDatabase legacy import', () => {
 
     const database = await preparedGalleryDatabase(store, registry);
 
-    expect(getLinkRequest(database, 'OWNEDTOKEN')).toMatchObject({
-      linkChoiceCount: 1,
-      scopeOptions: [{ scopeId: 'scope-topo-mar', label: 'Topo do Mar' }]
-    });
+    expect(getLinkRequest(database, 'OWNEDTOKEN')).toBeUndefined();
     expect(getRegistrationOtp(database, 'ambiguous')).toBeUndefined();
-    expect(getRegistrationOtp(database, 'owned')).toMatchObject({ requestId: 'owned' });
+    expect(getRegistrationOtp(database, 'owned')).toBeUndefined();
     expect(getDraft(database, 'scope-foreign', 'foreign-flow')).toBeUndefined();
   });
 
@@ -148,7 +137,6 @@ describe('preparedGalleryDatabase legacy import', () => {
       groupWid: 'cascais@g.us',
       chatId: 'cascais@g.us',
       actorWid: 'other@c.us',
-      actorAliases: [],
       autoFinalizeAt: '2026-08-03T12:20:00.000Z'
     }));
     expect(claimBatchFinalization(database, {
@@ -538,8 +526,8 @@ function legacyDraft(targetGroupWid: string) {
     groupId: 'group-cordas',
     groupWid: targetGroupWid,
     chatId: targetGroupWid,
+    collectionChatId: targetGroupWid,
     actorWid: 'diogo@c.us',
-    actorAliases: ['diogo@lid'],
     actorIdentityId: 'identity-diogo',
     piwigoLinkedWid: 'diogo@c.us',
     actorLabel: 'Diogo Batista',
@@ -577,7 +565,9 @@ function legacyOtp(requestId: string) {
   };
 }
 
-function uploadBatch(overrides: Partial<GalleryUploadBatch> = {}): GalleryUploadBatch {
+function uploadBatch(
+  overrides: Partial<GalleryUploadBatch> = {}
+): GalleryUploadBatch & { actorIdentityId: string } {
   return {
     id: 'batch-1',
     status: 'collecting',
@@ -585,8 +575,8 @@ function uploadBatch(overrides: Partial<GalleryUploadBatch> = {}): GalleryUpload
     groupId: 'group-cordas',
     groupWid: '120363000000111@g.us',
     chatId: '120363000000111@g.us',
+    collectionChatId: '120363000000111@g.us',
     actorWid: 'diogo@c.us',
-    actorAliases: ['diogo@lid'],
     actorIdentityId: 'identity-diogo',
     piwigoLinkedWid: 'diogo@c.us',
     actorLabel: 'Diogo Batista',
@@ -602,7 +592,7 @@ function uploadBatch(overrides: Partial<GalleryUploadBatch> = {}): GalleryUpload
     updatedAt: '2026-08-03T12:00:00.000Z',
     autoFinalizeAt: '2026-08-03T12:30:00.000Z',
     ...overrides
-  };
+  } as GalleryUploadBatch & { actorIdentityId: string };
 }
 
 function albumAnnouncement(overrides: Record<string, unknown> = {}) {

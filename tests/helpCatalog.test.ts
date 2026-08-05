@@ -147,7 +147,7 @@ function availability(overrides: Record<string, unknown> = {}) {
     surface: 'group' as const,
     knownType: 'bot_group' as const,
     accessPlanes: ['group_admin' as const],
-    actorWids: ['member@c.us'],
+    actorIdentityId: 'identity-member',
     scopeId: 'scope-child',
     groupId: 'group-1',
     groupWid: 'group@g.us',
@@ -255,7 +255,7 @@ describe('hierarchical help catalog', () => {
         surface: 'group',
         knownType: 'bot_group',
         accessPlanes: ['group_member'],
-        actorWids: ['member@c.us']
+        actorIdentityId: 'identity-member'
       }
     });
 
@@ -328,6 +328,7 @@ describe('help availability', () => {
     expect(visible.map((item) => item.subcommand)).toEqual(['remove']);
     expect(enabledFor).toHaveBeenCalledWith('official.doas', 'scope-child');
     expect(explainPermission).toHaveBeenCalledWith(expect.objectContaining({
+      actorIdentityId: 'identity-member',
       allowCurrentManagedGroupMember: true
     }));
 

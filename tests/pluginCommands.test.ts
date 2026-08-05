@@ -5,7 +5,7 @@ import { parseCommand } from '../src/adminBot/router/commandParser';
 import { registerPluginCommands } from '../src/adminBot/commands/pluginCommands';
 import { MockTransportAdapter, type NormalizedMessage } from './support/transportTypes';
 import type { PluginManifest } from '../src/platform/pluginRuntime/manifest';
-import { identityAddressResolution } from './identityAddressTestDouble';
+import { testMessageActor } from './identityAddressTestDouble';
 
 const TEST_MANIFEST: PluginManifest = {
   pluginId: 'test.plugin',
@@ -76,12 +76,7 @@ describe('plugin commands', () => {
 });
 
 function testActor() {
-  return {
-    wid: 'owner@c.us',
-    aliases: ['owner@c.us'],
-    identityAddress: identityAddressResolution('owner@c.us'),
-    fromMe: false
-  };
+  return testMessageActor('owner@c.us');
 }
 
 function requiredCommand(body: string) {

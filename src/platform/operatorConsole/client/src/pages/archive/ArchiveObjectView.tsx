@@ -48,12 +48,12 @@ function ObjectStateTimeline(props: { message: Record<string, unknown>; hidePoll
   if (events.length === 0) {
     return null;
   }
-  const latestPollVoteByActor = new Map<string, Record<string, unknown>>();
+  const latestPollVoteByIdentity = new Map<string, Record<string, unknown>>();
   const items = events.map((event) => {
-    const transition = pollVoteTransition(event, latestPollVoteByActor);
-    const actorWid = stringValue(event.actorWid);
-    if (stringValue(event.eventKind) === 'POLL_VOTE' && actorWid) {
-      latestPollVoteByActor.set(actorWid, event);
+    const transition = pollVoteTransition(event, latestPollVoteByIdentity);
+    const actorIdentityId = stringValue(asRecord(event.actorIdentity).identityId);
+    if (stringValue(event.eventKind) === 'POLL_VOTE' && actorIdentityId) {
+      latestPollVoteByIdentity.set(actorIdentityId, event);
     }
     return {
       children: (
@@ -109,17 +109,17 @@ function objectStateEventText(
 
 function pollVoteTransition(
   event: Record<string, unknown>,
-  latestByActor: ReadonlyMap<string, Record<string, unknown>>
+  latestByIdentity: ReadonlyMap<string, Record<string, unknown>>
 ): 'voted' | 'changed' | 'cleared' | undefined {
   if (stringValue(event.eventKind) !== 'POLL_VOTE') {
     return undefined;
   }
-  const actorWid = stringValue(event.actorWid);
+  const actorIdentityId = stringValue(asRecord(event.actorIdentity).identityId);
   const selected = pollSelectionKeys(asRecord(event.payload));
   if (event.removed === true || selected.length === 0) {
     return 'cleared';
   }
-  const previous = actorWid ? latestByActor.get(actorWid) : undefined;
+  const previous = actorIdentityId ? latestByIdentity.get(actorIdentityId) : undefined;
   if (!previous || previous.removed === true) {
     return 'voted';
   }

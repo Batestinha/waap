@@ -11,6 +11,7 @@ import { parseCommand } from '../src/adminBot/router/commandParser';
 import { buildHelpMessages } from '../src/adminBot/router/help';
 import type { TranslateFn } from '../src/platform/i18n';
 import { MockTransportAdapter, type NormalizedMessage } from './support/transportTypes';
+import { testMessageActor } from './identityAddressTestDouble';
 
 const GROUP_CHAT_ID = '120363427548927966@g.us';
 
@@ -314,7 +315,9 @@ describe('group inspection commands', () => {
     const updateMany = vi.fn(async () => ({ count: 1 }));
     const deleteMany = vi.fn(async () => ({ count: 2 }));
     const db = {
+      $executeRaw: vi.fn(async () => 1),
       waIdentity: {
+        findUnique: vi.fn(async () => null),
         findFirst: vi.fn(async () => null),
         create: vi.fn(async () => ({
           id: 'actor-1',
@@ -326,8 +329,11 @@ describe('group inspection commands', () => {
         update: vi.fn()
       },
       waIdentityAlias: {
+        findUnique: vi.fn(async () => null),
         findFirst: vi.fn(async () => null),
-        upsert: vi.fn(async () => ({}))
+        upsert: vi.fn(async () => ({})),
+        create: vi.fn(async () => ({})),
+        update: vi.fn(async () => ({}))
       },
       groupRegistry: {
         findUnique: vi.fn(async () => ({
@@ -355,6 +361,9 @@ describe('group inspection commands', () => {
         findMany: vi.fn(async () => [])
       }
     };
+    Object.assign(db, {
+      $transaction: vi.fn(async (operation: (tx: typeof db) => Promise<unknown>) => operation(db))
+    });
     const manager = new GroupManager(db as never, { record: vi.fn(async () => undefined) } as never, 'test-bot', 'test-bot');
 
     await expect(manager.setCommunityInheritanceEnabled(GROUP_CHAT_ID, false, 'admin@c.us')).resolves.toMatchObject({
@@ -1226,7 +1235,9 @@ describe('group inspection commands', () => {
     const observedAt = new Date('2026-06-10T04:00:00.000Z');
     const audit = { record: vi.fn(async () => undefined) };
     const db = {
+      $executeRaw: vi.fn(async () => 1),
       waIdentity: {
+        findUnique: vi.fn(async () => null),
         findFirst: vi.fn(async () => null),
         create: vi.fn(async () => ({
           id: 'actor-1',
@@ -1238,8 +1249,11 @@ describe('group inspection commands', () => {
         update: vi.fn()
       },
       waIdentityAlias: {
+        findUnique: vi.fn(async () => null),
         findFirst: vi.fn(async () => null),
-        upsert: vi.fn(async () => ({}))
+        upsert: vi.fn(async () => ({})),
+        create: vi.fn(async () => ({})),
+        update: vi.fn(async () => ({}))
       },
       groupRegistry: {
         findMany: vi.fn(async () => [{
@@ -1309,6 +1323,9 @@ describe('group inspection commands', () => {
         upsert: vi.fn(async () => ({}))
       }
     };
+    Object.assign(db, {
+      $transaction: vi.fn(async (operation: (tx: typeof db) => Promise<unknown>) => operation(db))
+    });
     const manager = new GroupManager(db as never, audit as never, 'test-bot', 'test-bot');
 
     await manager.setCommunityInheritanceEnabled(communityChatId, true, 'admin@c.us');
@@ -1704,7 +1721,7 @@ async function route(router: CommandRouter, body: string, message: NormalizedMes
     message: { ...message, body },
     command,
     transport: new MockTransportAdapter(),
-    actor: { wid: message.senderWid, aliases: [message.senderWid], fromMe: message.fromMe }
+    actor: testMessageActor(message.senderWid, [message.senderWid], { fromMe: message.fromMe })
   });
 }
 

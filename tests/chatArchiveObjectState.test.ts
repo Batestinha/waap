@@ -40,6 +40,7 @@ describe('chat archive object state', () => {
 
   it('counts PN and LID observations for one identity as a single current vote', () => {
     const identity = {
+      identityId: 'identity-alice',
       displayName: 'Alice',
       wids: ['351900000000@c.us'],
       lids: ['123456789@lid'],
@@ -461,6 +462,7 @@ describe('chat archive object state', () => {
       {
         ...voteEvent('vote-a-1', 'alice@c.us', ['option-a'], '2026-08-01T10:01:00.000Z'),
         actorIdentity: {
+          identityId: 'identity-alice',
           displayName: 'Alice',
           wids: ['alice@c.us'],
           lids: [],

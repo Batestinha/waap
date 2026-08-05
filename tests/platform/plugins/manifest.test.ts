@@ -75,6 +75,13 @@ describe('plugin manifest v0.2 validation', () => {
         methods: []
       }]
     }))).toThrow('must declare at least one method');
+
+    expect(() => validatePluginManifest(manifest({
+      services: [{
+        serviceId: 'test.plugin.v1',
+        methods: [{ name: 'mutate', access: 'mutation', availability: 'installed' }]
+      }]
+    }))).toThrow('Installed-available service method must be read-only');
   });
 
   it('requires cancellation declarations and rejects reserved cancel commands', () => {

@@ -95,10 +95,17 @@ interface ScopeOption {
 interface LiveDetail {
   status?: GroupSummary | null | undefined;
   metadata?: JsonRecord | undefined;
-  participants?: Array<{ wid: string; displayName?: string; isAdmin: boolean; isSuperAdmin: boolean }> | undefined;
+  participants?: Array<{
+    wid: string;
+    identityId: string;
+    isBot: boolean;
+    displayName?: string;
+    isAdmin: boolean;
+    isSuperAdmin: boolean;
+  }> | undefined;
   capabilities?: JsonRecord | undefined;
-  contacts?: Array<{ wid: string; displayName?: string }> | undefined;
-  botWid?: string | undefined;
+  contacts?: Array<{ wid: string; identityId: string; displayName?: string }> | undefined;
+  botIdentityId?: string | undefined;
   nativeControls?: NativeControlsState | undefined;
   liveError?: string | undefined;
 }
@@ -1363,7 +1370,7 @@ function MembersTab(props: {
           {participants.map((participant) => {
             const displayName = memberDisplayName(participant, props.live?.contacts);
             return (
-              <article className="member-row" key={participant.wid}>
+              <article className="member-row" key={participant.identityId}>
                 <div>
                   <Typography.Text strong>{displayName}</Typography.Text>
                   {displayName !== participant.wid ? <Typography.Text type="secondary">{participant.wid}</Typography.Text> : null}

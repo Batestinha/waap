@@ -3,25 +3,60 @@ import {
   ensureWhatsAppAccountForPhone,
   ensureWhatsAppAccountForWid
 } from '../src/platform/whatsapp/accountService';
+import { IdentityAddressTestDouble } from './identityAddressTestDouble';
 
 describe('WhatsApp account service', () => {
   it('does not store phone, WID, or generated session IDs as account display names', async () => {
     const db = fakeDb();
+    const identities = new IdentityAddressTestDouble();
 
-    await expect(ensureWhatsAppAccountForPhone(db as never, '+351 920 121 402', '+351920121402')).resolves.toMatchObject({
+    await expect(ensureWhatsAppAccountForPhone(
+      db as never,
+      identities,
+      '+351 920 121 402',
+      '+351920121402'
+    )).resolves.toMatchObject({
       phoneNumber: '351920121402',
       displayName: null
     });
-    await expect(ensureWhatsAppAccountForWid(db as never, '351920121402@c.us', '351920121402@c.us')).resolves.toMatchObject({
+    await expect(ensureWhatsAppAccountForWid(db as never, identities, '351920121402@c.us', '351920121402@c.us')).resolves.toMatchObject({
       wid: '351920121402@c.us',
       phoneNumber: '351920121402',
       displayName: null
     });
-    await expect(ensureWhatsAppAccountForWid(db as never, '351920121402@c.us', 'wa-link-f87919')).resolves.toMatchObject({
+    await expect(ensureWhatsAppAccountForWid(db as never, identities, '351920121402@c.us', 'wa-link-f87919')).resolves.toMatchObject({
       displayName: null
     });
-    await expect(ensureWhatsAppAccountForWid(db as never, '351920121402@c.us', 'Magnelson')).resolves.toMatchObject({
+    await expect(ensureWhatsAppAccountForWid(db as never, identities, '351920121402@c.us', 'Magnelson')).resolves.toMatchObject({
       displayName: 'Magnelson'
+    });
+  });
+
+  it('selects an account from the service principal instead of matching raw PN/LID aliases', async () => {
+    const db = fakeDb();
+    const identities = new IdentityAddressTestDouble([{
+      wid: '118000720031768@lid',
+      aliases: ['118000720031768@lid', '351920121402@c.us'],
+      identityId: 'bot-identity'
+    }]);
+
+    const fromPhone = await ensureWhatsAppAccountForWid(
+      db as never,
+      identities,
+      '351920121402@c.us',
+      'Magnelson'
+    );
+    const fromLid = await ensureWhatsAppAccountForWid(
+      db as never,
+      identities,
+      '118000720031768@lid',
+      'Magnelson'
+    );
+
+    expect(fromLid?.id).toBe(fromPhone?.id);
+    expect(fromLid).toMatchObject({
+      wid: '351920121402@c.us',
+      phoneNumber: '351920121402'
     });
   });
 });
@@ -29,6 +64,7 @@ describe('WhatsApp account service', () => {
 function fakeDb() {
   const accounts: Array<{
     id: string;
+    identityId: string | null;
     wid: string | null;
     phoneNumber: string | null;
     displayName: string | null;
@@ -38,13 +74,14 @@ function fakeDb() {
   return {
     whatsAppAccount: {
       upsert: async (input: {
-        where: { phoneNumber?: string | undefined; wid?: string | undefined };
-        create: { wid?: string | null; phoneNumber?: string | null; displayName?: string | null };
+        where: { identityId?: string | undefined; phoneNumber?: string | undefined; wid?: string | undefined };
+        create: { identityId?: string | null; wid?: string | null; phoneNumber?: string | null; displayName?: string | null };
         update: { wid?: string | null; phoneNumber?: string | null; displayName?: string | null; phoneNumberVerifiedAt?: Date; lastReadyAt?: Date };
       }) => {
         const existing = accounts.find((account) =>
           (input.where.phoneNumber !== undefined && account.phoneNumber === input.where.phoneNumber) ||
-          (input.where.wid !== undefined && account.wid === input.where.wid)
+          (input.where.wid !== undefined && account.wid === input.where.wid) ||
+          (input.where.identityId !== undefined && account.identityId === input.where.identityId)
         );
         if (existing) {
           applyAccountUpdate(existing, input.update);
@@ -52,6 +89,7 @@ function fakeDb() {
         }
         const created = {
           id: `wa-${accounts.length + 1}`,
+          identityId: input.create.identityId ?? null,
           wid: input.create.wid ?? input.where.wid ?? null,
           phoneNumber: input.create.phoneNumber ?? input.where.phoneNumber ?? null,
           displayName: input.create.displayName ?? null,
@@ -82,6 +120,7 @@ function fakeDb() {
       }) => {
         const created = {
           id: `wa-${accounts.length + 1}`,
+          identityId: null,
           wid: input.data.wid ?? null,
           phoneNumber: input.data.phoneNumber ?? null,
           displayName: input.data.displayName ?? null,

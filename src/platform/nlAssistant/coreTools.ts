@@ -247,7 +247,7 @@ function messageInspectTool(): AssistantTool<Record<string, never>, z.infer<type
             lines: [
               message.context === 'group' ? 'This is a group message.' : 'This is a private message.',
               message.hasMedia ? `It includes media${message.mediaMimeType ? ` (${message.mediaMimeType})` : ''}.` : 'It does not include media.',
-              message.mentionedBot ? 'It mentions me.' : 'It does not mention me directly.',
+              message.mentionsBot ? 'It mentions me.' : 'It does not mention me directly.',
               message.isQuoteReplyToBot ? 'It replies to one of my messages.' : 'It is not a reply to one of my messages.',
               `Links found: ${message.linkHostnames.join(', ') || 'none'}.`
             ]
@@ -261,7 +261,7 @@ function messageInspectTool(): AssistantTool<Record<string, never>, z.infer<type
             `type=${message.type}`,
             `hasMedia=${message.hasMedia}`,
             message.mediaMimeType ? `mediaMimeType=${message.mediaMimeType}` : 'mediaMimeType=unavailable',
-            `mentionedBot=${message.mentionedBot}`,
+            `mentionsBot=${message.mentionsBot}`,
             `isQuoteReplyToBot=${message.isQuoteReplyToBot}`,
             `linkHostnames=${message.linkHostnames.join(',') || 'none'}`
           ]

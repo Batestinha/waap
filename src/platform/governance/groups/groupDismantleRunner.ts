@@ -2,6 +2,7 @@ import type { ChatArchivePolicy, ChatArchiveReplayResult, ChatArchiveService } f
 import type { RuntimeConfigService } from '../../config/configModel';
 import type { AppConfig } from '../../config/runtimeConfig';
 import type { TransportAdapter } from '../../transport/transportTypes';
+import type { IdentityAddressService } from '../../identity/identityAddressService';
 import {
   dismantleCommunity,
   dismantleManagedGroup,
@@ -24,6 +25,7 @@ export async function dismantleManagedGroupWithArchiveReplay(input: {
   chatArchive: ChatArchiveService;
   groups: DismantleGroupManagementRegistry;
   transport: TransportAdapter;
+  identityAddresses: Pick<IdentityAddressService, 'resolveStableIdentity'>;
   chatId: string;
   scopeId?: string | undefined;
 }): Promise<DismantleManagedGroupWithArchiveReplayResult> {
@@ -31,6 +33,7 @@ export async function dismantleManagedGroupWithArchiveReplay(input: {
 
   const lifecycle = await dismantleManagedGroup({
     transport: input.transport,
+    identityAddresses: input.identityAddresses,
     chatId: input.chatId,
     beforeGroupDismantle: replayBeforeMutation
   });
@@ -48,6 +51,7 @@ export async function dismantleCommunityWithArchiveReplay(input: {
   chatArchive: ChatArchiveService;
   groups: DismantleGroupManagementRegistry;
   transport: TransportAdapter;
+  identityAddresses: Pick<IdentityAddressService, 'resolveStableIdentity'>;
   chatId: string;
   scopeId?: string | undefined;
 }): Promise<DismantleManagedGroupWithArchiveReplayResult> {
@@ -55,6 +59,7 @@ export async function dismantleCommunityWithArchiveReplay(input: {
 
   const lifecycle = await dismantleCommunity({
     transport: input.transport,
+    identityAddresses: input.identityAddresses,
     chatId: input.chatId,
     beforeGroupDismantle: replayBeforeMutation
   });

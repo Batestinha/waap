@@ -102,8 +102,6 @@ var supportedMethods = []string{
 	"deleteGroupPicture",
 	"getGroupInviteCode",
 	"revokeGroupInvite",
-	"linkCommunityGroup",
-	"unlinkCommunityGroup",
 	"leaveGroup",
 }
 

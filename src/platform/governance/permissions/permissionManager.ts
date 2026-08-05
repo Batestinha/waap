@@ -1,7 +1,6 @@
 import { KnownAccessPlane, PermissionEffect, Prisma, ScopeKind, type PrismaClient } from '@prisma/client';
 import { prisma } from '../../db/prisma';
 import { DEFAULT_PERMISSION_ACTIONS, DEFAULT_ROLES, ROLE_DESCRIPTIONS, ROLE_PERMISSION_GRANTS } from '../authz/permissions';
-import { IdentityRepository } from '../owners/identityRepository';
 import type { AuditLogger } from '../../audit/auditLog';
 import { PrismaAuditLogger } from '../../audit/auditLog';
 import { PolicyEngine } from '../authz/policyEngine';
@@ -30,6 +29,7 @@ export interface RoleAssignmentSummary {
 
 export interface PermissionOverrideSummary {
   id: string;
+  principalIdentityId: string;
   principalWid: string;
   principalDisplayName?: string | null | undefined;
   permissionAction: string;
@@ -78,6 +78,15 @@ export interface PermissionOverrideClearInput {
   scopeId?: string | undefined;
 }
 
+export interface PermissionAllowReconcileInput {
+  actorWid: string;
+  action: string;
+  previousAction?: string | undefined;
+  scopeId: string;
+  identityIds: string[];
+  reason?: string | undefined;
+}
+
 export type PermissionOverrideMutationResult =
   | {
       ok: true;
@@ -107,6 +116,28 @@ export type PermissionOverrideClearResult =
   | { ok: false; reason: 'unknown-permission'; action: string }
   | { ok: false; reason: 'scope-not-found'; scopeId: string };
 
+export type PermissionAllowReconcileResult =
+  | {
+      ok: true;
+      action: string;
+      previousAction?: string | undefined;
+      scopeId: string;
+      scopeName: string;
+      identityIds: string[];
+      desiredCount: number;
+      createdCount: number;
+      updatedCount: number;
+      clearedCount: number;
+      currentActionClearedCount: number;
+      previousActionClearedCount: number;
+      unchangedCount: number;
+      changed: boolean;
+      reasonStored: boolean;
+    }
+  | { ok: false; reason: 'unknown-permission'; action: string }
+  | { ok: false; reason: 'scope-not-found'; scopeId: string }
+  | { ok: false; reason: 'identity-not-found'; identityIds: string[] };
+
 const OWNER_CRITICAL_PERMISSION_ACTIONS = new Set([
   'permission.grant',
   'permission.revoke',
@@ -114,7 +145,6 @@ const OWNER_CRITICAL_PERMISSION_ACTIONS = new Set([
 ]);
 
 export class PermissionManager {
-  private readonly identities: IdentityRepository;
   private readonly identityAddresses: IdentityAddressService;
   private readonly policy: PolicyEngine;
   private readonly access: IdentityAccessService;
@@ -125,7 +155,6 @@ export class PermissionManager {
     private readonly whatsAppAccountId: string = resolveWhatsAppAccountId(),
     private readonly runtimeBindingId: string = resolveRuntimeBindingId(undefined, whatsAppAccountId)
   ) {
-    this.identities = new IdentityRepository(db);
     this.identityAddresses = new IdentityAddressService(db);
     this.policy = new PolicyEngine(db, whatsAppAccountId, this.runtimeBindingId);
     this.access = new IdentityAccessService(db, whatsAppAccountId, this.runtimeBindingId);
@@ -150,13 +179,13 @@ export class PermissionManager {
     }
 
     const [actor, target] = await Promise.all([
-      this.identities.ensureIdentity(input.actorWid),
-      this.identities.ensureIdentity(input.targetWid)
+      this.identityAddresses.ensureIdentity(input.actorWid),
+      this.identityAddresses.ensureIdentity(input.targetWid)
     ]);
     if (
       input.effect === PermissionEffect.DENY &&
       OWNER_CRITICAL_PERMISSION_ACTIONS.has(permission.action) &&
-      await this.isBoundOwner(target.id, input.targetWid)
+      await this.isBoundOwner(target.id)
     ) {
       return { ok: false, reason: 'unsafe-owner-deny', targetWid: target.wid, action: permission.action };
     }
@@ -235,7 +264,7 @@ export class PermissionManager {
       }
     });
     if (deleted.count > 0) {
-      const actor = await this.identities.ensureIdentity(input.actorWid);
+      const actor = await this.identityAddresses.ensureIdentity(input.actorWid);
       await this.audit.record({
         actorIdentityId: actor.id,
         scopeId: scope.id,
@@ -256,6 +285,188 @@ export class PermissionManager {
       action: permission.action,
       scopeId: scope.id,
       scopeName: scope.name
+    };
+  }
+
+  async reconcileAllows(input: PermissionAllowReconcileInput): Promise<PermissionAllowReconcileResult> {
+    const identityIds = unique(input.identityIds.map((identityId) => identityId.trim()).filter(Boolean)).sort();
+    const action = input.action.trim();
+    const requestedPreviousAction = input.previousAction?.trim();
+    const previousAction = requestedPreviousAction && requestedPreviousAction !== action
+      ? requestedPreviousAction
+      : undefined;
+    const [permission, previousPermission] = await Promise.all([
+      this.db.permission.findUnique({
+        where: { action },
+        select: { id: true, action: true }
+      }),
+      previousAction
+        ? this.db.permission.findUnique({
+            where: { action: previousAction },
+            select: { id: true, action: true }
+          })
+        : Promise.resolve(null)
+    ]);
+    if (!permission) {
+      return { ok: false, reason: 'unknown-permission', action };
+    }
+    if (previousAction && !previousPermission) {
+      return { ok: false, reason: 'unknown-permission', action: previousAction };
+    }
+
+    const scope = await this.findOwnedScopeById(input.scopeId);
+    if (!scope) {
+      return { ok: false, reason: 'scope-not-found', scopeId: input.scopeId };
+    }
+
+    const now = new Date();
+    const reconciled = await runSerializablePermissionTransaction(this.db, async (tx) => {
+      const identities = identityIds.length > 0
+        ? await tx.waIdentity.findMany({
+            where: { id: { in: identityIds } },
+            select: { id: true }
+          })
+        : [];
+      const foundIdentityIds = new Set(identities.map((identity) => identity.id));
+      const missingIdentityIds = identityIds.filter((identityId) => !foundIdentityIds.has(identityId));
+      if (missingIdentityIds.length > 0) {
+        return { kind: 'identity-not-found' as const, identityIds: missingIdentityIds };
+      }
+
+      const existing = await tx.permissionOverride.findMany({
+        where: {
+          permissionId: permission.id,
+          scopeId: scope.id
+        },
+        select: {
+          id: true,
+          identityId: true,
+          effect: true,
+          expiresAt: true
+        }
+      });
+      const previousExisting = previousPermission
+        ? await tx.permissionOverride.findMany({
+            where: {
+              permissionId: previousPermission.id,
+              scopeId: scope.id,
+              effect: PermissionEffect.ALLOW
+            },
+            select: {
+              id: true,
+              identityId: true,
+              effect: true,
+              expiresAt: true
+            }
+          })
+        : [];
+      const desired = new Set(identityIds);
+      const existingByIdentityId = new Map(existing.map((override) => [override.identityId, override]));
+      const createIdentityIds: string[] = [];
+      const updateIdentityIds: string[] = [];
+      let unchangedCount = 0;
+
+      for (const identityId of identityIds) {
+        const override = existingByIdentityId.get(identityId);
+        if (!override) {
+          createIdentityIds.push(identityId);
+          continue;
+        }
+        const active = override.expiresAt === null || override.expiresAt > now;
+        if (override.effect === PermissionEffect.ALLOW && active) {
+          unchangedCount += 1;
+        } else {
+          updateIdentityIds.push(identityId);
+        }
+      }
+
+      const currentActionClearIds = existing
+        .filter((override) => override.effect === PermissionEffect.ALLOW && !desired.has(override.identityId))
+        .map((override) => override.id);
+      const previousActionClearIds = previousExisting.map((override) => override.id);
+      const clearIds = [...currentActionClearIds, ...previousActionClearIds];
+
+      if (clearIds.length > 0) {
+        await tx.permissionOverride.deleteMany({ where: { id: { in: clearIds } } });
+      }
+      if (createIdentityIds.length > 0) {
+        await tx.permissionOverride.createMany({
+          data: createIdentityIds.map((identityId) => ({
+            identityId,
+            permissionId: permission.id,
+            scopeId: scope.id,
+            effect: PermissionEffect.ALLOW
+          }))
+        });
+      }
+      if (updateIdentityIds.length > 0) {
+        await tx.permissionOverride.updateMany({
+          where: {
+            identityId: { in: updateIdentityIds },
+            permissionId: permission.id,
+            scopeId: scope.id
+          },
+          data: {
+            effect: PermissionEffect.ALLOW,
+            expiresAt: null
+          }
+        });
+      }
+
+      return {
+        kind: 'ok' as const,
+        createdCount: createIdentityIds.length,
+        updatedCount: updateIdentityIds.length,
+        clearedCount: clearIds.length,
+        currentActionClearedCount: currentActionClearIds.length,
+        previousActionClearedCount: previousActionClearIds.length,
+        unchangedCount
+      };
+    });
+
+    if (reconciled.kind === 'identity-not-found') {
+      return { ok: false, reason: 'identity-not-found', identityIds: reconciled.identityIds };
+    }
+
+    const changed = reconciled.createdCount > 0 || reconciled.updatedCount > 0 || reconciled.clearedCount > 0;
+    if (changed) {
+      const actor = await this.identityAddresses.ensureIdentity(input.actorWid);
+      await this.audit.record({
+        actorIdentityId: actor.id,
+        scopeId: scope.id,
+        action: 'permission.overrides.reconciled',
+        targetJson: {
+          permission: permission.action,
+          ...(previousPermission ? { previousPermission: previousPermission.action } : {}),
+          identityIds,
+          desiredCount: identityIds.length,
+          createdCount: reconciled.createdCount,
+          updatedCount: reconciled.updatedCount,
+          clearedCount: reconciled.clearedCount,
+          currentActionClearedCount: reconciled.currentActionClearedCount,
+          previousActionClearedCount: reconciled.previousActionClearedCount,
+          reasonStored: false,
+          ...(input.reason ? { reason: input.reason } : {})
+        }
+      });
+    }
+
+    return {
+      ok: true,
+      action: permission.action,
+      ...(previousPermission ? { previousAction: previousPermission.action } : {}),
+      scopeId: scope.id,
+      scopeName: scope.name,
+      identityIds,
+      desiredCount: identityIds.length,
+      createdCount: reconciled.createdCount,
+      updatedCount: reconciled.updatedCount,
+      clearedCount: reconciled.clearedCount,
+      currentActionClearedCount: reconciled.currentActionClearedCount,
+      previousActionClearedCount: reconciled.previousActionClearedCount,
+      unchangedCount: reconciled.unchangedCount,
+      changed,
+      reasonStored: false
     };
   }
 
@@ -347,7 +558,7 @@ export class PermissionManager {
     const rows = await this.db.permissionOverride.findMany({
       where,
       include: {
-        identity: { select: { wid: true, displayName: true } },
+        identity: { select: { id: true, wid: true, displayName: true } },
         permission: { select: { action: true } },
         scope: { select: { id: true, name: true } }
       }
@@ -355,6 +566,7 @@ export class PermissionManager {
 
     return rows.map((row) => ({
       id: row.id,
+      principalIdentityId: row.identity.id,
       principalWid: row.identity.wid,
       principalDisplayName: row.identity.displayName,
       permissionAction: row.permission.action,
@@ -376,7 +588,6 @@ export class PermissionManager {
       this.db.waIdentity.findUnique({
         where: { id: identityBase.id },
         include: {
-          aliases: { select: { wid: true } },
           subowners: {
             where: { whatsAppAccountId: this.whatsAppAccountId },
             take: 1
@@ -424,16 +635,7 @@ export class PermissionManager {
         },
         include: { permission: true }
       }),
-      ((this.db as any).whatsAppSession?.findFirst
-        ? (this.db as any).whatsAppSession.findFirst({
-          where: {
-            runtimeBindings: { some: { id: this.runtimeBindingId } },
-            wid: {
-              in: unique([targetWid, identity.wid, ...identity.aliases.map((alias) => alias.wid)])
-            }
-          }
-        })
-        : Promise.resolve(null)),
+      this.isBoundOwner(identity.id),
       this.db.identityAccessRecord.findFirst({
         where: {
           runtimeBindingId: this.runtimeBindingId,
@@ -473,7 +675,7 @@ export class PermissionManager {
       ...overrideAllows,
       ...overrideDenies
     ]).sort();
-    const actorIsOwner = Boolean(ownerBinding);
+    const actorIsOwner = ownerBinding;
     const actorIsSubowner = activeSubownerStatus(identity) === 'ACTIVE';
     const actorHasBotAdminAccessPlane = Boolean(botAdminAccessRecord);
     const broadAllow = actorIsOwner || actorIsSubowner || actorHasBotAdminAccessPlane;
@@ -558,7 +760,7 @@ export class PermissionManager {
   }
 
   async ensureGlobalScope(createdByWid?: string): Promise<string> {
-    const createdBy = createdByWid ? await this.identities.ensureIdentity(createdByWid) : null;
+    const createdBy = createdByWid ? await this.identityAddresses.ensureIdentity(createdByWid) : null;
     await ensureWhatsAppAccount(this.db, this.whatsAppAccountId);
     const existing = await this.db.scope.findFirst({
       where: { whatsAppAccountId: this.whatsAppAccountId, kind: ScopeKind.GLOBAL, name: 'Global' }
@@ -589,8 +791,8 @@ export class PermissionManager {
     await this.seedDefaults();
     const scopeId = input.scopeId ?? (await this.ensureGlobalScope(input.actorWid));
     const [actor, target, role] = await Promise.all([
-      this.identities.ensureIdentity(input.actorWid),
-      this.identities.ensureIdentity(input.targetWid),
+      this.identityAddresses.ensureIdentity(input.actorWid),
+      this.identityAddresses.ensureIdentity(input.targetWid),
       this.db.role.findUniqueOrThrow({ where: { name: input.roleName } })
     ]);
 
@@ -602,8 +804,8 @@ export class PermissionManager {
         grantedByIdentityId: actor.id
       }
     });
-    await this.access.rememberRoleAccess({
-      wid: input.targetWid,
+    await this.access.rememberRoleAccessForIdentity({
+      identityId: target.id,
       roleName: input.roleName,
       scopeId,
       sourceId: assignment.id
@@ -619,7 +821,7 @@ export class PermissionManager {
   async revokeRole(input: { actorWid: string; targetWid: string; roleName: string; scopeId?: string | undefined }): Promise<number> {
     const scopeId = input.scopeId ?? (await this.ensureGlobalScope(input.actorWid));
     const [actor, target, role] = await Promise.all([
-      this.identities.ensureIdentity(input.actorWid),
+      this.identityAddresses.ensureIdentity(input.actorWid),
       this.identityAddresses.findByWid(input.targetWid),
       this.db.role.findUnique({ where: { name: input.roleName } })
     ]);
@@ -732,20 +934,20 @@ export class PermissionManager {
     });
   }
 
-  private async isBoundOwner(identityId: string, requestedWid: string): Promise<boolean> {
-    const identity = await this.db.waIdentity.findUnique({
-      where: { id: identityId },
-      include: { aliases: { select: { wid: true } } }
-    });
-    const candidateWids = unique([
-      requestedWid,
-      identity?.wid,
-      ...(identity?.aliases.map((alias) => alias.wid) ?? [])
-    ].filter((wid): wid is string => Boolean(wid)));
+  private async isBoundOwner(identityId: string): Promise<boolean> {
     const whatsAppSession = (this.db as PrismaClient & { whatsAppSession?: PrismaClient['whatsAppSession'] }).whatsAppSession;
-    return Boolean(whatsAppSession?.findFirst && await whatsAppSession.findFirst({
-      where: { runtimeBindings: { some: { id: this.runtimeBindingId } }, wid: { in: candidateWids } }
-    }));
+    if (!whatsAppSession?.findFirst) {
+      return false;
+    }
+    const session = await whatsAppSession.findFirst({
+      where: { runtimeBindings: { some: { id: this.runtimeBindingId } }, wid: { not: null } },
+      select: { wid: true }
+    });
+    if (!session?.wid) {
+      return false;
+    }
+    const ownerIdentity = await this.identityAddresses.findByWid(session.wid);
+    return ownerIdentity?.id === identityId;
   }
 
   private async findOwnedScopeById(scopeId: string): Promise<{ id: string; name: string } | null> {
@@ -798,4 +1000,23 @@ function activeSubownerStatus(identity: unknown): string | undefined {
     subowners?: Array<{ status?: string }>;
   } | null | undefined;
   return shaped?.subowners?.[0]?.status ?? shaped?.subowner?.status;
+}
+
+async function runSerializablePermissionTransaction<T>(
+  db: PrismaClient,
+  operation: (tx: Prisma.TransactionClient) => Promise<T>
+): Promise<T> {
+  const maxAttempts = 3;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    try {
+      return await db.$transaction(operation, {
+        isolationLevel: Prisma.TransactionIsolationLevel.Serializable
+      });
+    } catch (error) {
+      if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2034' || attempt === maxAttempts) {
+        throw error;
+      }
+    }
+  }
+  throw new Error('Permission reconciliation transaction retry exhausted.');
 }

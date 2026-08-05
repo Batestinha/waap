@@ -4,9 +4,6 @@ export const DOAS_POLL_SERVICE_ID = 'official.doas.poll.v1';
 export const DOAS_POLL_PUBLISH_METHOD = 'publish';
 
 export const doasPollPublishInputSchema = z.object({
-  actorWid: z.string().trim().min(1),
-  scopeId: z.string().trim().min(1),
-  groupId: z.string().trim().min(1).optional(),
   groupWid: z.string().trim().min(1),
   question: z.string().trim().min(1),
   options: z.array(z.string().trim().min(1)).min(1),

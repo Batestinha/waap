@@ -12,6 +12,7 @@ import { MemoryPluginDataStore } from './platform/plugins/official/testUtils';
 import { MemoryPluginEphemeralStore } from '../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
 import { PluginExternalActionRegistry } from '../src/platform/pluginRuntime/runtime/pluginExternalActionRegistry';
 import type { PluginExternalActionRegistrationContext } from '../src/platform/pluginRuntime/types';
+import type { IdentityAddressResolution } from '../src/platform/identity/identityAddressService';
 import {
   createPiwigoGalleryExternalActions,
   type PiwigoGalleryRateLimitPolicy
@@ -26,7 +27,7 @@ import { piwigoGalleryMessages } from '../src/plugins/official/piwigo-gallery/me
 import {
   galleryDatabase,
   getAlbumAnnouncementByDedupeKey,
-  getLinkRequestForWid,
+  getLinkRequestForIdentity,
   getRegistrationOtp,
   saveAlbumAnnouncement
 } from '../src/plugins/official/piwigo-gallery/store';
@@ -54,7 +55,7 @@ describe('Piwigo plugin external actions', () => {
   });
 
   it('sends scoped, localized Piwigo auth codes through the registered action', async () => {
-    const translatorForIdentity = vi.fn(async (_wid: string, scopeId?: string | undefined) => (
+    const translatorForIdentity = vi.fn(async (_identityId: string, scopeId?: string | undefined) => (
       key: string,
       params: Record<string, unknown> = {}
     ) => {
@@ -79,7 +80,7 @@ describe('Piwigo plugin external actions', () => {
       purpose: 'login_otp'
     });
 
-    expect(translatorForIdentity).toHaveBeenCalledWith('351910000000@c.us', 'scope-1');
+    expect(translatorForIdentity).toHaveBeenCalledWith('identity:351910000000@c.us', 'scope-1');
     const payload = harness.transport.sentMessages[0]?.payload as {
       text: string;
       options?: { idempotencyKey?: string | undefined } | undefined;
@@ -148,7 +149,8 @@ describe('Piwigo plugin external actions', () => {
     expect(started.requestId).toBe(requestId);
     expect(started.expiresInMinutes).toBe(10);
     expect(getRegistrationOtp(harness.database, started.requestId)).toMatchObject({
-      wid: '351910000000@c.us',
+      identityId: 'identity:351910000000@c.us',
+      whatsappJid: '351910000000@c.us',
       displayName: 'Diogo',
       attempts: 0
     });
@@ -341,8 +343,10 @@ describe('Piwigo plugin external actions', () => {
       expiresInMinutes: 15,
       eligibleScopeCount: 2
     });
-    expect(getLinkRequestForWid(harness.database, '351910000000@c.us')).toMatchObject({
+    expect(getLinkRequestForIdentity(harness.database, 'identity:351910000000@c.us')).toMatchObject({
       requestToken: 'LINK-TOKEN',
+      identityId: 'identity:351910000000@c.us',
+      whatsappJid: '351910000000@c.us',
       linkChoiceCount: 2,
       scopeOptions: [
         { scopeId: 'scope-1', label: 'Topo & Maré' },
@@ -355,6 +359,87 @@ describe('Piwigo plugin external actions', () => {
     expect(harness.transport.sentMessages[0]?.payload).toMatchObject({
       options: { idempotencyKey: 'piwigo-gallery:link-request:request-1' }
     });
+    expect(harness.listEligibleScopes).toHaveBeenCalledOnce();
+    expect(harness.listEligibleScopes).toHaveBeenCalledWith(
+      'identity:351910000000@c.us',
+      expect.objectContaining({
+        whatsAppAccountId: 'account-1',
+        runtimeBindingId: 'binding-1'
+      })
+    );
+    expect(harness.isKnownContact).toHaveBeenCalledOnce();
+    expect(harness.isKnownContact).toHaveBeenCalledWith(
+      '351910000000@c.us',
+      expect.any(AbortSignal)
+    );
+    expect(harness.getKnownContacts).not.toHaveBeenCalled();
+  });
+
+  it('uses the authoritative account address for persistence and the delivery address only for messaging', async () => {
+    const sendText = vi.fn(async () => ({ messageId: 'sent-1' }));
+    const harness = await createHarness({
+      messaging: { sendText },
+      resolveIdentityAddress: async (wid) => ({
+        ...identityAddressResolution(wid, [wid, '118000000000000@lid'], '118000000000000@lid'),
+        identityId: 'identity-1',
+        canonicalWid: '351910000000@c.us',
+        addressBookWid: '351910000000@c.us',
+        deliveryChatId: '118000000000000@lid'
+      })
+    });
+
+    await harness.actions.execute(PIWIGO_GALLERY_EXTERNAL_ACTIONS.whatsappLinkRequestStart, {
+      requestId: 'request-addresses',
+      requestToken: 'link-addresses',
+      phone: '351910000000',
+      username: 'Diogo'
+    });
+
+    expect(getLinkRequestForIdentity(harness.database, 'identity-1')).toMatchObject({
+      identityId: 'identity-1',
+      whatsappJid: '351910000000@c.us'
+    });
+    expect(sendText).toHaveBeenCalledWith(
+      '118000000000000@lid',
+      expect.any(String),
+      expect.any(Object),
+      expect.any(AbortSignal)
+    );
+  });
+
+  it('fails closed before scope discovery when identity resolution has no stable identity ID', async () => {
+    const harness = await createHarness({
+      resolveIdentityAddress: async (wid) => {
+        const { identityId: _identityId, ...resolution } = identityAddressResolution(wid);
+        return resolution;
+      }
+    });
+
+    await expect(harness.actions.execute(PIWIGO_GALLERY_EXTERNAL_ACTIONS.whatsappLinkRequestStart, {
+      requestId: 'request-no-identity',
+      requestToken: 'link-no-identity',
+      phone: '351910000000',
+      username: 'Diogo'
+    })).rejects.toMatchObject({ statusCode: 404 });
+
+    expect(harness.listEligibleScopes).not.toHaveBeenCalled();
+    expect(harness.isKnownContact).not.toHaveBeenCalled();
+    expect(harness.transport.sentMessages).toEqual([]);
+  });
+
+  it('rejects an identity whose service-selected account address is not a known contact', async () => {
+    const harness = await createHarness({ contacts: [] });
+
+    await expect(harness.actions.execute(PIWIGO_GALLERY_EXTERNAL_ACTIONS.whatsappRegistrationOtpStart, {
+      requestId: 'request-unknown-contact',
+      phone: '351910000000',
+      displayName: 'Unknown'
+    })).rejects.toMatchObject({ statusCode: 404 });
+
+    expect(harness.isKnownContact).toHaveBeenCalledOnce();
+    expect(harness.getKnownContacts).not.toHaveBeenCalled();
+    expect(harness.transport.sentMessages).toEqual([]);
+    expect(getRegistrationOtp(harness.database, 'request-unknown-contact')).toBeUndefined();
   });
 
   it('keeps a prepared link request when message delivery has an ambiguous failure', async () => {
@@ -370,7 +455,7 @@ describe('Piwigo plugin external actions', () => {
       username: 'Diogo'
     })).rejects.toThrow('transport response lost');
 
-    expect(getLinkRequestForWid(harness.database, '351910000000@c.us')).toMatchObject({
+    expect(getLinkRequestForIdentity(harness.database, 'identity:351910000000@c.us')).toMatchObject({
       requestId: 'request-ambiguous',
       requestToken: 'LINK-AMBIGUOUS'
     });
@@ -608,6 +693,7 @@ interface HarnessOptions {
   defaultAnnouncementGroupWid?: string | undefined;
   translatorForIdentity?: ReturnType<typeof vi.fn> | undefined;
   messaging?: PluginExternalActionRegistrationContext['platform']['messaging'] | undefined;
+  resolveIdentityAddress?: ((wid: string) => Promise<IdentityAddressResolution>) | undefined;
   contacts?: Array<{ wid: string; displayName?: string | undefined }> | undefined;
   registrationOtpRateLimits?: Partial<PiwigoGalleryRateLimitPolicy> | undefined;
   authCodeRateLimits?: Partial<PiwigoGalleryRateLimitPolicy> | undefined;
@@ -632,6 +718,20 @@ async function createHarness(options: HarnessOptions = {}) {
   }]);
   const queue = { add: vi.fn(async () => undefined) };
   const translatorForIdentity = options.translatorForIdentity ?? vi.fn(async () => defaultTranslator);
+  const resolveIdentityAddress = vi.fn(options.resolveIdentityAddress ?? (async (wid: string) => {
+    const resolution = identityAddressResolution(wid);
+    return {
+      ...resolution,
+      identityId: `identity:${resolution.canonicalWid}`
+    };
+  }));
+  const resolveIdentityReference = vi.fn(async (reference: string) => {
+    const digits = reference.replace(/\D/g, '');
+    const wid = reference.includes('@') ? reference : `${digits}@c.us`;
+    return resolveIdentityAddress(wid);
+  });
+  const getKnownContacts = vi.fn(async () => transport.getKnownContacts());
+  const isKnownContact = vi.fn(async (wid: string) => transport.isKnownContact(wid));
   const context = {
     pluginId: PIWIGO_GALLERY_PLUGIN_ID,
     manifest: piwigoGalleryManifest,
@@ -666,9 +766,9 @@ async function createHarness(options: HarnessOptions = {}) {
     platform: {
       messaging: options.messaging ?? transport,
       contacts: {
-        resolveIdentityAddress: async (wid: string) => identityAddressResolution(wid),
-        getKnownContacts: async () => transport.getKnownContacts(),
-        isKnownContact: async (wid: string) => transport.isKnownContact(wid)
+        resolveIdentityReference,
+        getKnownContacts,
+        isKnownContact
       }
     }
   } as unknown as PluginExternalActionRegistrationContext;
@@ -693,6 +793,10 @@ async function createHarness(options: HarnessOptions = {}) {
   actions.register({ manifest: piwigoGalleryManifest }, registrations);
   return {
     actions,
+    listEligibleScopes,
+    resolveIdentityAddress,
+    getKnownContacts,
+    isKnownContact,
     registrations,
     transport,
     queue,

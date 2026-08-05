@@ -9,7 +9,7 @@ import { MockTransportAdapter, type GroupMetadataSnapshot, type NormalizedMessag
 import { MemoryPluginDataStore, normalizedMessage } from './testUtils';
 import { communitySubgroupsPlugin } from '../../../../src/plugins/official/community-subgroups';
 import { defaultCommunitySubgroupCreationPolicy } from '../../../../src/plugins/official/community-subgroups/creationPolicy';
-import { PIN_DURATION_OPTIONS, parseParticipantWids } from '../../../../src/plugins/official/community-subgroups/flow';
+import { PIN_DURATION_OPTIONS, parseParticipantReferences } from '../../../../src/plugins/official/community-subgroups/flow';
 import { transportCapabilitySet } from '../../../../src/platform/transport/capabilities';
 import { createTransportRouter } from '../../../../src/platform/transport/router';
 import {
@@ -19,6 +19,12 @@ import {
   COMMUNITY_SUBGROUPS_RESUME_TIMEOUT_MS,
   COMMUNITY_SUBGROUPS_SERVICE_ID
 } from '../../../../src/plugins/official/community-subgroups/serviceApi';
+import {
+  EVENT_SUBGROUP_OWNERSHIP_RESOLVE_METHOD,
+  EVENT_SUBGROUP_OWNERSHIP_SERVICE_ID
+} from '../../../../src/plugins/official/community-events/serviceApi';
+import { eventsMessages } from '../../../../src/plugins/official/community-events/messages';
+import { identityAddressResolution, testMessageActor } from '../../../identityAddressTestDouble';
 
 describe('official.community-subgroups', () => {
   it('declares long timeouts for managed subgroup creation and resumption', () => {
@@ -33,11 +39,11 @@ describe('official.community-subgroups', () => {
   });
 
   it('parses mentioned members, WIDs, and phone-like tokens', () => {
-    expect(parseParticipantWids('@15551234567 alice@c.us +351 912 345 678', ['mentioned@c.us'])).toEqual([
+    expect(parseParticipantReferences('@15551234567 alice@c.us +351 912 345 678', ['mentioned@c.us'])).toEqual([
       'mentioned@c.us',
-      '15551234567@c.us',
+      '+15551234567',
       'alice@c.us',
-      '351912345678@c.us'
+      '+351912345678'
     ]);
   });
 
@@ -64,24 +70,41 @@ describe('official.community-subgroups', () => {
     expect(result.pluginActions).toBeUndefined();
   });
 
-  it('delegates event-owned title changes before emitting a subject action', async () => {
-    const handleGroupTitleChangeIntent = vi.fn(async () => ({
-      handled: true,
-      text: 'event update started'
+  it('blocks raw title changes when the event ownership service owns the subgroup', async () => {
+    const eventOwnershipServiceCall = vi.fn(async () => ({
+      kind: 'owned' as const,
+      eventId: 'evt-owned'
     }));
-    const harness = createHarness({ handleGroupTitleChangeIntent });
+    const harness = createHarness({ eventOwnershipServiceCall });
 
     const result = await harness.run('/title Bloco em Eden: terca-feira 14-07-26');
 
     expect(result.pluginActions).toBeUndefined();
-    expect(result.text).toBe('event update started');
-    expect(handleGroupTitleChangeIntent).toHaveBeenCalledWith(expect.objectContaining({
-      sourcePluginId: communitySubgroupsPlugin.manifest.pluginId,
-      requestedTitle: 'Bloco em Eden: terca-feira 14-07-26',
-      commandContext: expect.objectContaining({
-        groupWid: 'group@g.us'
-      })
+    expect(result.text).toBe('This subgroup is managed by event evt-owned. Use /event edit evt-owned instead of /title.');
+    expect(eventOwnershipServiceCall).toHaveBeenCalledWith(expect.objectContaining({
+      serviceId: EVENT_SUBGROUP_OWNERSHIP_SERVICE_ID,
+      method: EVENT_SUBGROUP_OWNERSHIP_RESOLVE_METHOD,
+      scopeId: 'scope-1',
+      groupWid: 'group@g.us',
+      input: {
+        subgroupChatId: 'group@g.us'
+      }
     }));
+  });
+
+  it('keeps stored event ownership authoritative when the events plugin is disabled', async () => {
+    const eventOwnershipServiceCall = vi.fn(async () => ({
+      kind: 'owned' as const,
+      eventId: 'evt-disabled-owner'
+    }));
+    const harness = createHarness({ eventOwnershipServiceCall, eventsPluginEnabled: false });
+
+    const result = await harness.run('/title Unsafe rename');
+
+    expect(result.pluginActions).toBeUndefined();
+    expect(result.text).toContain('/event edit evt-disabled-owner');
+    expect(eventOwnershipServiceCall).toHaveBeenCalledOnce();
+    expect(harness.eventsEnabledFor).not.toHaveBeenCalled();
   });
 
   it('requires quoted replies for unpin and emits message unpin actions', async () => {
@@ -143,6 +166,7 @@ describe('official.community-subgroups', () => {
       purpose: 'flow.test.duration',
       flowSessionId: 'flow-1',
       stepId: 'duration',
+      voterIdentityId: 'identity:user@c.us',
       voterWid: 'user@c.us',
       selectedOptions: [],
       selectionRule: PollSelectionRule.SINGLE
@@ -203,6 +227,7 @@ describe('official.community-subgroups', () => {
       purpose: 'flow.test.duration',
       flowSessionId: 'flow-1',
       stepId: 'duration',
+      voterIdentityId: 'identity:user@c.us',
       voterWid: 'user@c.us',
       selectedOptions: [],
       selectionRule: PollSelectionRule.SINGLE
@@ -246,6 +271,7 @@ describe('official.community-subgroups', () => {
       purpose: 'flow.test.duration',
       flowSessionId: 'flow-1',
       stepId: 'duration',
+      voterIdentityId: 'identity:user@c.us',
       voterWid: 'user@c.us',
       selectedOptions: [],
       selectionRule: PollSelectionRule.SINGLE
@@ -298,6 +324,7 @@ describe('official.community-subgroups', () => {
       purpose: 'flow.test.confirm',
       flowSessionId: 'flow-1',
       stepId: 'confirm',
+      voterIdentityId: 'identity:user@c.us',
       voterWid: 'user@c.us',
       selectedOptions: [],
       selectionRule: PollSelectionRule.SINGLE
@@ -307,7 +334,7 @@ describe('official.community-subgroups', () => {
       serviceId: COMMUNITY_SUBGROUPS_SERVICE_ID,
       method: COMMUNITY_SUBGROUPS_CREATE_METHOD,
       scopeId: 'scope-1',
-      actorWid: 'user@c.us',
+      actorIdentityId: 'identity:user@c.us',
       input: {
         title: 'Launch Crew',
         description: 'Launch coordination',
@@ -345,6 +372,9 @@ describe('official.community-subgroups', () => {
         }
       })),
       enabledFor: vi.fn(async () => true),
+      resolveIdentityReference: vi.fn(async (reference: string) =>
+        identityAddressResolution(reference, [reference], reference)
+      ),
       platform: {
         transport: {} as never,
         communityOperations: {
@@ -367,6 +397,7 @@ describe('official.community-subgroups', () => {
       serviceId: COMMUNITY_SUBGROUPS_SERVICE_ID,
       method: COMMUNITY_SUBGROUPS_CREATE_METHOD,
       scopeId: 'scope-1',
+      actorIdentityId: 'identity:user@c.us',
       actorWid: 'user@c.us'
     })).resolves.toMatchObject({
       created: { chatId: 'child@g.us', title: 'Launch Crew' },
@@ -374,7 +405,6 @@ describe('official.community-subgroups', () => {
     });
     expect(createManagedCommunitySubgroup).toHaveBeenCalledWith({
       scopeId: 'scope-1',
-      actorWid: 'user@c.us',
       title: 'Launch Crew',
       participantWids: ['friend@c.us'],
       parentCommunityWid: 'community@g.us',
@@ -418,6 +448,9 @@ describe('official.community-subgroups', () => {
         }
       })),
       enabledFor: vi.fn(async () => true),
+      resolveIdentityReference: vi.fn(async (reference: string) =>
+        identityAddressResolution(reference, [reference], reference)
+      ),
       platform: {
         transport: {} as never,
         communityOperations: {
@@ -459,6 +492,7 @@ describe('official.community-subgroups', () => {
       serviceId: COMMUNITY_SUBGROUPS_SERVICE_ID,
       method: COMMUNITY_SUBGROUPS_RESUME_METHOD,
       scopeId: 'scope-1',
+      actorIdentityId: 'identity:user@c.us',
       actorWid: 'user@c.us'
     })).resolves.toMatchObject({
       created: { chatId: 'child@g.us', title: 'Launch Crew' },
@@ -466,7 +500,6 @@ describe('official.community-subgroups', () => {
     });
     expect(resumeManagedSubgroup).toHaveBeenCalledWith({
       scopeId: 'scope-1',
-      actorWid: 'user@c.us',
       chatId: 'child@g.us',
       title: 'Launch Crew',
       description: 'Launch coordination',
@@ -488,7 +521,8 @@ function createHarness(input: {
   config?: Record<string, unknown> | undefined;
   metadata?: GroupMetadataSnapshot | undefined;
   createSubgroupServiceCall?: ReturnType<typeof vi.fn> | undefined;
-  handleGroupTitleChangeIntent?: ReturnType<typeof vi.fn> | undefined;
+  eventOwnershipServiceCall?: ReturnType<typeof vi.fn> | undefined;
+  eventsPluginEnabled?: boolean | undefined;
 } = {}) {
   const guard = {
     authorize: vi.fn().mockResolvedValue({
@@ -505,6 +539,7 @@ function createHarness(input: {
     communitySubgroupsPlugin.manifest.messageNamespace,
     communitySubgroupsPlugin.manifest.defaultMessages
   );
+  i18n.registerDefaultCatalog(i18n.getDefaultLocale(), 'official.community-events', eventsMessages);
   const router = new CommandRouter(guard as never, undefined, false, i18n);
   const dataStore = new MemoryPluginDataStore();
   const currentMetadata = () => input.metadata ?? defaultChildMetadata();
@@ -513,6 +548,9 @@ function createHarness(input: {
     registerPromptHandler: vi.fn((_purpose: string, _handler: FlowPromptLockHandler) => undefined),
     getSessionSnapshot: vi.fn(async (): Promise<FlowSessionSnapshot | undefined> => undefined)
   };
+  const createSubgroupServiceCall = input.createSubgroupServiceCall ?? vi.fn();
+  const eventOwnershipServiceCall = input.eventOwnershipServiceCall ?? vi.fn(async () => ({ kind: 'unowned' as const }));
+  const eventsEnabledFor = vi.fn(async () => input.eventsPluginEnabled ?? true);
   communitySubgroupsPlugin.registerCommands?.({
     router,
     permissions: {} as never,
@@ -524,11 +562,22 @@ function createHarness(input: {
     manifest: communitySubgroupsPlugin.manifest,
     dataStore,
     ephemeralStore: {} as never,
-    services: { call: input.createSubgroupServiceCall ?? vi.fn() },
+    services: {
+      call: vi.fn(async (request: { serviceId: string }) => request.serviceId === EVENT_SUBGROUP_OWNERSHIP_SERVICE_ID
+        ? eventOwnershipServiceCall(request)
+        : createSubgroupServiceCall(request))
+    },
     configFor: vi.fn(async () => input.config ?? {}),
     enabledFor: vi.fn(async () => true),
     setConfig: vi.fn(),
-    ...(input.handleGroupTitleChangeIntent ? { handleGroupTitleChangeIntent: input.handleGroupTitleChangeIntent } : {}),
+    resolveIdentityReference: vi.fn(async (reference: string) =>
+      identityAddressResolution(reference, [reference], reference)
+    ),
+    catalog: {
+      listManifests: vi.fn(() => []),
+      enabledFor: eventsEnabledFor,
+      configFor: vi.fn(async () => ({}))
+    },
     enqueuePluginJob: vi.fn(),
     communityGroupWidForScope: vi.fn(async () => 'community@g.us'),
     communityParentGroupWidForGroup: vi.fn(async () => {
@@ -546,6 +595,7 @@ function createHarness(input: {
     router,
     dataStore,
     flowEngine,
+    eventsEnabledFor,
     async run(body: string, messageOverrides: Partial<NormalizedMessage> = {}) {
       const message = normalizedMessage({
         body,
@@ -565,7 +615,7 @@ function createHarness(input: {
         transport: new MockTransportAdapter('bot@mock', [], [], {}, {
           'group@g.us': currentMetadata()
         }),
-        actor: { wid: 'user@c.us', aliases: ['user@c.us'], fromMe: false }
+        actor: testMessageActor('user@c.us')
       });
     }
   };

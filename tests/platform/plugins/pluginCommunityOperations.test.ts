@@ -86,7 +86,6 @@ describe('PluginCommunityOperations', () => {
 
     await expect(ops.createManagedCommunitySubgroup({
       scopeId: 'scope-1',
-      actorWid: 'creator@c.us',
       title: ' Launch Crew ',
       description: ' Coordination ',
       participantWids: ['creator@c.us', 'friend@c.us', 'creator@c.us'],
@@ -190,7 +189,6 @@ describe('PluginCommunityOperations', () => {
 
     await ops.createManagedCommunitySubgroup({
       scopeId: 'scope-1',
-      actorWid: 'creator@c.us',
       title: 'Launch Crew',
       participantWids: ['creator@c.us', 'friend@c.us'],
       parentCommunityWid: 'community@g.us',
@@ -282,7 +280,6 @@ describe('PluginCommunityOperations', () => {
 
     await expect(ops.createManagedCommunitySubgroup({
       scopeId: 'scope-1',
-      actorWid: 'creator@c.us',
       title: 'Launch Crew',
       participantWids: ['creator@lid', 'friend@lid'],
       parentCommunityWid: 'community@g.us',
@@ -452,7 +449,6 @@ describe('PluginCommunityOperations', () => {
 
     await expect(ops.createManagedCommunitySubgroup({
       scopeId: 'scope-1',
-      actorWid: 'creator@c.us',
       title: 'Launch Crew',
       participantWids: ['creator@lid', 'friend@lid'],
       parentCommunityWid: 'community@g.us',
@@ -546,7 +542,6 @@ describe('PluginCommunityOperations', () => {
 
     await expect(ops.createManagedCommunitySubgroup({
       scopeId: 'scope-1',
-      actorWid: 'creator@c.us',
       title: 'Launch Crew',
       participantWids: ['creator@lid', 'creator@lid'],
       parentCommunityWid: 'community@g.us',
@@ -633,7 +628,6 @@ describe('PluginCommunityOperations', () => {
 
     await expect(ops.createManagedCommunitySubgroup({
       scopeId: 'scope-1',
-      actorWid: 'creator@c.us',
       title: 'Launch Crew',
       participantWids: ['creator@lid', 'friend@lid'],
       parentCommunityWid: 'community@g.us',
@@ -709,9 +703,8 @@ describe('PluginCommunityOperations', () => {
 
     await expect(ops.createManagedCommunitySubgroup({
       scopeId: 'scope-1',
-      actorWid: 'creator@c.us',
       title: 'Launch Crew',
-      participantWids: ['creator@lid', 'friend@lid', 'friend@lid'],
+      participantWids: ['creator@lid', '351100000001@c.us', 'friend@lid', 'friend@lid'],
       parentCommunityWid: 'community@g.us',
       creationPolicy: defaultCommunitySubgroupCreationPolicy
     })).resolves.toMatchObject({
@@ -783,7 +776,6 @@ describe('PluginCommunityOperations', () => {
 
     await expect(ops.createManagedCommunitySubgroup({
       scopeId: 'scope-1',
-      actorWid: 'creator@c.us',
       title: 'Launch Crew',
       participantWids: ['creator@lid'],
       parentCommunityWid: 'community@g.us',
@@ -871,7 +863,6 @@ describe('PluginCommunityOperations', () => {
 
     await expect(ops.createManagedCommunitySubgroup({
       scopeId: 'scope-1',
-      actorWid: 'creator@c.us',
       title: 'Launch Crew',
       participantWids: ['pending@lid'],
       parentCommunityWid: 'community@g.us',
@@ -964,7 +955,6 @@ describe('PluginCommunityOperations', () => {
     try {
       await ops.createManagedCommunitySubgroup({
         scopeId: 'scope-1',
-        actorWid: 'creator@c.us',
         title: 'Launch Crew',
         participantWids: ['creator@lid'],
         parentCommunityWid: 'community@g.us',
@@ -1081,7 +1071,6 @@ describe('PluginCommunityOperations', () => {
 
     await expect(ops.resumeManagedSubgroup({
       scopeId: 'scope-1',
-      actorWid: 'creator@c.us',
       chatId: 'child@g.us',
       title: 'Launch Crew',
       description: 'Coordination',
@@ -1193,7 +1182,6 @@ describe('PluginCommunityOperations', () => {
 
     await expect(ops.resumeManagedSubgroup({
       scopeId: 'scope-1',
-      actorWid: 'creator@c.us',
       chatId: 'child@g.us',
       title: 'Launch Crew',
       participantWids: ['pending@lid'],
@@ -1267,7 +1255,6 @@ describe('PluginCommunityOperations', () => {
     try {
       await ops.resumeManagedSubgroup({
         scopeId: 'scope-1',
-        actorWid: 'creator@c.us',
         chatId: 'child@g.us',
         title: 'Launch Crew',
         participantWids: ['creator@lid'],
@@ -1342,7 +1329,6 @@ describe('PluginCommunityOperations', () => {
 
     await expect(ops.createManagedCommunitySubgroup({
       scopeId: 'scope-1',
-      actorWid: 'creator@c.us',
       title: 'Launch Crew',
       participantWids: ['creator@lid'],
       parentCommunityWid: 'community@g.us',
@@ -1902,7 +1888,6 @@ function provisionPolicyTestSubgroup(
 ): Promise<unknown> {
   return ops.createManagedCommunitySubgroup({
     scopeId: 'scope-1',
-    actorWid: 'creator@c.us',
     title,
     participantWids: ['creator@c.us'],
     parentCommunityWid: 'community@g.us',

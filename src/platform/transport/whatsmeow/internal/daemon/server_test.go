@@ -243,6 +243,16 @@ func TestSupportedMethodsIncludesPollShadowRetention(t *testing.T) {
 	}
 }
 
+func TestSupportedMethodsExcludeBaileysOwnedCommunityLinking(t *testing.T) {
+	for _, baileysOnlyMethod := range []string{"linkCommunityGroup", "unlinkCommunityGroup"} {
+		for _, method := range supportedMethods {
+			if method == baileysOnlyMethod {
+				t.Fatalf("whatsmeow advertised Baileys-owned method %q", baileysOnlyMethod)
+			}
+		}
+	}
+}
+
 func TestCanonicalGroupMessageActionTargetUsesJournalLIDForPNAlias(t *testing.T) {
 	const (
 		groupID        = "120363412307436643@g.us"

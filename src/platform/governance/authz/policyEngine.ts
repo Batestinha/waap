@@ -2,7 +2,7 @@ import type { PrismaClient } from '@prisma/client';
 import { prisma } from '../../db/prisma';
 import { canActorTarget } from './roleHierarchy';
 import { IdentityAddressService } from '../../identity/identityAddressService';
-import { IdentityAccessService } from './accessPlanes';
+import { IdentityAccessService, type CurrentManagedGroupMembershipMode } from './accessPlanes';
 import { resolveRuntimeBindingId, resolveWhatsAppAccountId } from '../../tenancy/accountTenant';
 import { PluginScopeResolver } from '../../pluginRuntime/runtime/pluginScopeResolver';
 import type { MessageParams } from '../../i18n/types';
@@ -149,28 +149,72 @@ export class PolicyEngine {
     groupWid?: string | undefined;
     requiresCurrentManagedGroupMembership?: boolean | undefined;
     allowCurrentManagedGroupMember?: boolean | undefined;
+    currentManagedGroupMembershipMode?: CurrentManagedGroupMembershipMode | undefined;
     targetWid?: string | undefined;
   }): Promise<PolicyDecision> {
-    const actorHasBotAdminAccessPlane = await this.access.hasPlane({
-      wid: input.actorWid,
-      plane: 'bot_admin',
-      scopeId: input.scopeId,
-      groupId: input.groupId
-    });
     const actorBase = await this.identityAddresses.findByWid(input.actorWid);
-    const actor = actorBase
-      ? await this.db.waIdentity.findUnique({
-          where: { id: actorBase.id },
-          include: {
-            subowners: {
-              where: { whatsAppAccountId: this.whatsAppAccountId },
-              take: 1
-            },
-            aliases: true
-          }
-        })
-      : null;
+    if (!actorBase) {
+      return {
+        allowed: false,
+        reasons: ['Sender identity is unknown to the bot.'],
+        reasonMessages: [{ key: 'core.guard.senderIdentityUnknown' }]
+      };
+    }
+    return this.explainIdentity({
+      ...input,
+      actorIdentityId: actorBase.id
+    });
+  }
 
+  async explainIdentity(input: {
+    actorIdentityId: string;
+    action: string;
+    scopeId: string;
+    pluginId?: string | undefined;
+    requiredBotCapability?: string | undefined;
+    botCapabilityOk?: boolean | undefined;
+    groupId?: string | undefined;
+    groupWid?: string | undefined;
+    requiresCurrentManagedGroupMembership?: boolean | undefined;
+    allowCurrentManagedGroupMember?: boolean | undefined;
+    currentManagedGroupMembershipMode?: CurrentManagedGroupMembershipMode | undefined;
+    targetWid?: string | undefined;
+  }): Promise<PolicyDecision> {
+    const actorIdentityId = input.actorIdentityId.trim();
+    if (!actorIdentityId) {
+      return {
+        allowed: false,
+        reasons: ['Sender identity is unknown to the bot.'],
+        reasonMessages: [{ key: 'core.guard.senderIdentityUnknown' }]
+      };
+    }
+    let actorWid: string;
+    try {
+      actorWid = (await this.identityAddresses.resolveStableIdentityById(actorIdentityId)).canonicalWid;
+    } catch {
+      return {
+        allowed: false,
+        reasons: ['Sender identity is unknown to the bot.'],
+        reasonMessages: [{ key: 'core.guard.senderIdentityUnknown' }]
+      };
+    }
+    const [actorHasBotAdminAccessPlane, actor] = await Promise.all([
+      this.access.hasPlaneForIdentity({
+        identityId: actorIdentityId,
+        plane: 'bot_admin',
+        scopeId: input.scopeId,
+        ...(input.groupId ? { groupId: input.groupId } : {})
+      }),
+      this.db.waIdentity.findUnique({
+        where: { id: actorIdentityId },
+        include: {
+          subowners: {
+            where: { whatsAppAccountId: this.whatsAppAccountId },
+            take: 1
+          }
+        }
+      })
+    ]);
     if (!actor && !actorHasBotAdminAccessPlane) {
       return {
         allowed: false,
@@ -179,9 +223,7 @@ export class PolicyEngine {
       };
     }
 
-    const permission = await this.db.permission.findUnique({
-      where: { action: input.action }
-    });
+    const permission = await this.db.permission.findUnique({ where: { action: input.action } });
     if (!permission) {
       return {
         allowed: false,
@@ -192,13 +234,7 @@ export class PolicyEngine {
         }]
       };
     }
-
     const targetBase = input.targetWid ? await this.identityAddresses.findByWid(input.targetWid) : null;
-
-    const actorWids = actor
-      ? unique([input.actorWid, actor.wid, ...actor.aliases.map((alias) => alias.wid)])
-      : [input.actorWid];
-
     const [pluginInstance, overrides, assignments, target, ownerBinding, currentManagedGroupMembershipOk] = await Promise.all([
       input.pluginId
         ? this.findEnabledPluginInstance(input.pluginId, input.scopeId)
@@ -206,7 +242,7 @@ export class PolicyEngine {
       actor
         ? this.db.permissionOverride.findMany({
             where: {
-              identityId: actor.id,
+              identityId: actorIdentityId,
               scopeId: input.scopeId,
               scope: { whatsAppAccountId: this.whatsAppAccountId },
               permissionId: permission.id,
@@ -217,7 +253,7 @@ export class PolicyEngine {
       actor
         ? this.db.roleAssignment.findMany({
             where: {
-              identityId: actor.id,
+              identityId: actorIdentityId,
               scopeId: input.scopeId,
               scope: { whatsAppAccountId: this.whatsAppAccountId },
               revokedAt: null,
@@ -226,9 +262,7 @@ export class PolicyEngine {
             include: {
               role: {
                 include: {
-                  permissions: {
-                    where: { permissionId: permission.id }
-                  }
+                  permissions: { where: { permissionId: permission.id } }
                 }
               }
             }
@@ -254,19 +288,22 @@ export class PolicyEngine {
             }
           })
         : Promise.resolve(null),
-      ((this.db as any).whatsAppSession?.findFirst ? (this.db as any).whatsAppSession.findFirst({ where: { runtimeBindings: { some: { id: this.runtimeBindingId } }, wid: { in: actorWids } } }) : Promise.resolve(null)),
+      this.isBoundOwnerIdentity(actorIdentityId),
       input.requiresCurrentManagedGroupMembership
-        ? this.access.hasCurrentManagedGroupMembership({
-            wid: input.actorWid,
+        ? this.access.hasCurrentManagedGroupMembershipForIdentity({
+            identityId: actorIdentityId,
             scopeId: input.scopeId,
             ...(input.groupId ? { groupId: input.groupId } : {}),
-            ...(input.groupWid ? { groupWid: input.groupWid } : {})
+            ...(input.groupWid ? { groupWid: input.groupWid } : {}),
+            ...(input.currentManagedGroupMembershipMode
+              ? { mode: input.currentManagedGroupMembershipMode }
+              : {})
           })
         : Promise.resolve(undefined)
     ]);
 
     return evaluatePolicySnapshot({
-      actorWid: input.actorWid,
+      actorWid,
       action: input.action,
       pluginId: input.pluginId,
       pluginEnabled: input.pluginId ? Boolean(pluginInstance?.enabled) : undefined,
@@ -275,7 +312,7 @@ export class PolicyEngine {
       currentManagedGroupMembershipRequired: input.requiresCurrentManagedGroupMembership,
       currentManagedGroupMembershipOk,
       actorRoles: assignments.map((assignment) => assignment.role.name),
-      actorIsOwner: Boolean(ownerBinding),
+      actorIsOwner: ownerBinding,
       actorIsSubowner: activeSubownerStatus(actor) === 'ACTIVE',
       actorHasBotAdminAccessPlane,
       actorPermissionEffects: overrides.map((override) => override.effect),
@@ -308,10 +345,22 @@ export class PolicyEngine {
       return [scopeId];
     }
   }
-}
 
-function unique(values: Array<string | null | undefined>): string[] {
-  return [...new Set(values.filter((value): value is string => Boolean(value)))];
+  private async isBoundOwnerIdentity(identityId: string): Promise<boolean> {
+    const whatsAppSession = (this.db as PrismaClient & { whatsAppSession?: PrismaClient['whatsAppSession'] }).whatsAppSession;
+    if (!whatsAppSession?.findFirst) {
+      return false;
+    }
+    const session = await whatsAppSession.findFirst({
+      where: { runtimeBindings: { some: { id: this.runtimeBindingId } }, wid: { not: null } },
+      select: { wid: true }
+    });
+    if (!session?.wid) {
+      return false;
+    }
+    const ownerIdentity = await this.identityAddresses.findByWid(session.wid);
+    return ownerIdentity?.id === identityId;
+  }
 }
 
 function activeSubownerStatus(identity: unknown): string | undefined {

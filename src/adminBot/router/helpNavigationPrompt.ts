@@ -5,10 +5,10 @@ import type { FlowEngine, FlowPromptLock, FlowPromptPromptInput } from '../flows
 import { FLOW_PROMPT_RECONCILE_DELAYS_MS } from '../flows/flowPromptManager';
 import { runtimeBoundPromptSubjectType } from '../flows/runtimeBoundPrompt';
 import {
-  messageActorSchema,
-  requireIdentityAddress,
+  requireStableIdentityAddress,
   type MessageActor
 } from '../../platform/identity/messageActor';
+import type { StableIdentityAddressResolution } from '../../platform/identity/identityAddressService';
 import type { TranslateFn } from '../../platform/i18n';
 import type { NormalizedMessage } from '../../platform/transport/transportTypes';
 import type { ParsedCommand } from './commandParser';
@@ -20,11 +20,13 @@ const HELP_NAVIGATION_SUBJECT_TYPE = 'HelpNavigation';
 const HELP_NAVIGATION_TIMEOUT_MS = 10 * 60_000;
 
 const helpNavigationSubjectSchema = z.object({
-  version: z.literal(1),
+  version: z.literal(2),
   runtimeBindingId: z.string().min(1),
   chatId: z.string().min(1),
   context: z.enum(['private', 'group']),
-  actor: messageActorSchema,
+  actorIdentityId: z.string().min(1),
+  actorWid: z.string().min(1),
+  actorFromMe: z.boolean(),
   privateManagedTargetId: z.string().min(1).optional(),
   commandFailedText: z.string().min(1)
 });
@@ -59,7 +61,8 @@ export class HelpNavigationPrompt {
   constructor(
     private readonly flowEngine: FlowEngine,
     private readonly execute: (input: HelpNavigationPromptExecutionInput) => Promise<void>,
-    private readonly runtimeBindingId: string
+    private readonly runtimeBindingId: string,
+    private readonly resolveStableIdentityById: (identityId: string) => Promise<StableIdentityAddressResolution>
   ) {
     this.subjectType = runtimeBoundPromptSubjectType({
       runtimeBindingId,
@@ -72,15 +75,15 @@ export class HelpNavigationPrompt {
   }
 
   async start(input: HelpNavigationPromptStartInput): Promise<void> {
+    const actorAddress = requireStableIdentityAddress(input.actor);
     const subject = helpNavigationSubjectSchema.parse({
-      version: 1,
+      version: 2,
       runtimeBindingId: this.runtimeBindingId,
       chatId: input.message.chatId,
       context: input.message.context,
-      actor: {
-        ...input.actor,
-        aliases: uniqueWids([input.actor.wid, ...input.actor.aliases]).sort()
-      },
+      actorIdentityId: actorAddress.identityId,
+      actorWid: actorAddress.canonicalWid,
+      actorFromMe: input.actor.fromMe,
       ...(input.privateManagedTargetId
         ? { privateManagedTargetId: input.privateManagedTargetId }
         : {}),
@@ -113,7 +116,7 @@ export class HelpNavigationPrompt {
         includeLocked: true
       });
     }
-    const recipientWid = requireIdentityAddress(input.actor).deliveryChatId;
+    const recipientWid = actorAddress.deliveryChatId;
     const promptInput: FlowPromptPromptInput = {
       purpose: HELP_NAVIGATION_PROMPT_PURPOSE,
       subjectType: this.subjectType,
@@ -124,7 +127,7 @@ export class HelpNavigationPrompt {
         label: choice.label
       })),
       recipientWids: [recipientWid],
-      eligibleVoterWids: uniqueWids([input.actor.wid, ...input.actor.aliases]),
+      eligibleVoterIdentityIds: [actorAddress.identityId],
       selectionRule: PollSelectionRule.SINGLE,
       ...(input.message.context === 'group' ? { presentation: 'text' as const } : {}),
       combineTextEntries: true,
@@ -244,23 +247,29 @@ export class HelpNavigationPrompt {
       if (subject.runtimeBindingId !== this.runtimeBindingId) {
         return false;
       }
+      const actorAddress = await this.resolveStableIdentityById(subject.actorIdentityId);
+      const actor: MessageActor = {
+        wid: actorAddress.canonicalWid,
+        identityAddress: actorAddress,
+        fromMe: subject.actorFromMe
+      };
       if (!query) {
-        await transport?.sendText(subject.actor.identityAddress.deliveryChatId, subject.commandFailedText);
+        await transport?.sendText(actorAddress.deliveryChatId, subject.commandFailedText);
         await this.flowEngine.acknowledgePromptLock(lock.flowPromptId);
         this.clearLocalReconciliation(lock.flowPromptId);
         return true;
       }
       const command = parseCommand(`/help ${query}`);
       if (!command || command.namespace !== 'help') {
-        await transport?.sendText(subject.actor.identityAddress.deliveryChatId, subject.commandFailedText);
+        await transport?.sendText(actorAddress.deliveryChatId, subject.commandFailedText);
         await this.flowEngine.acknowledgePromptLock(lock.flowPromptId);
         this.clearLocalReconciliation(lock.flowPromptId);
         return true;
       }
 
       await this.execute({
-        message: navigationMessage(lock.flowPromptId, subject, command.rawBody),
-        actor: subject.actor,
+        message: navigationMessage(lock.flowPromptId, subject, actorAddress, command.rawBody),
+        actor,
         command,
         ...(subject.privateManagedTargetId
           ? { privateManagedTargetId: subject.privateManagedTargetId }
@@ -343,14 +352,15 @@ function selectedQuery(lock: FlowPromptLock): string | undefined {
 function navigationMessage(
   flowPromptId: string,
   subject: HelpNavigationSubject,
+  actorAddress: StableIdentityAddressResolution,
   body: string
 ): NormalizedMessage {
   return {
     id: `help-navigation:${flowPromptId}`,
     chatId: subject.chatId,
-    authorWid: subject.actor.wid,
-    senderWid: subject.actor.wid,
-    fromMe: subject.actor.fromMe,
+    authorWid: actorAddress.canonicalWid,
+    senderWid: actorAddress.canonicalWid,
+    fromMe: subject.actorFromMe,
     timestamp: new Date(),
     type: 'chat',
     body,
@@ -364,8 +374,4 @@ function navigationMessage(
 function navigationParentFlowPromptId(messageId: string): string | undefined {
   const match = /^help-navigation:([^:]+)$/.exec(messageId.trim());
   return match?.[1]?.trim() || undefined;
-}
-
-function uniqueWids(wids: string[]): string[] {
-  return [...new Set(wids.map((wid) => wid.trim()).filter(Boolean))];
 }

@@ -193,6 +193,7 @@ enum ProviderMethodWorkItemStatus {
 
 model WhatsAppAccount {
   id                        String                             @id @default(cuid())
+  identityId                String?                            @unique
   displayName               String?
   phoneNumber               String?                            @unique
   wid                       String?                            @unique
@@ -216,6 +217,7 @@ model WhatsAppAccount {
   localePreferences         LocalePreference[]
   processingReceipts        WhatsAppAccountProcessingReceipt[]
   runtimeLeases             RuntimeLease[]
+  identity                  WaIdentity?                       @relation(fields: [identityId], references: [id], onDelete: Restrict)
 
   @@index([updatedAt])
   @@index([phoneNumber])
@@ -413,6 +415,11 @@ model WaIdentity {
   pluginQuotaUsages           PluginQuotaUsage[]
   auditLogs                   AuditLog[]             @relation("AuditActor")
   accessRecords               IdentityAccessRecord[]
+  actionRateLimits            ActionRateLimit[]
+  flowPromptsLocked           FlowPrompt[]           @relation("FlowPromptLockedBy")
+  flowPromptVotes             FlowPromptVote[]
+  flowSessions                FlowSession[]
+  whatsAppAccount             WhatsAppAccount?
 
   @@index([lastSeenAt])
 }
@@ -529,17 +536,17 @@ model OtpToken {
 }
 
 model Scope {
-  id                      String                       @id @default(cuid())
+  id                      String                   @id @default(cuid())
   whatsAppAccountId       String
   parentScopeId           String?
   kind                    ScopeKind
   name                    String
   createdByIdentityId     String?
-  createdAt               DateTime                     @default(now())
-  account                 WhatsAppAccount              @relation(fields: [whatsAppAccountId], references: [id], onDelete: Cascade)
-  parent                  Scope?                       @relation("ScopeTree", fields: [parentScopeId], references: [id], onDelete: SetNull)
-  children                Scope[]                      @relation("ScopeTree")
-  createdBy               WaIdentity?                  @relation("ScopeCreatedBy", fields: [createdByIdentityId], references: [id], onDelete: SetNull)
+  createdAt               DateTime                 @default(now())
+  account                 WhatsAppAccount          @relation(fields: [whatsAppAccountId], references: [id], onDelete: Cascade)
+  parent                  Scope?                   @relation("ScopeTree", fields: [parentScopeId], references: [id], onDelete: SetNull)
+  children                Scope[]                  @relation("ScopeTree")
+  createdBy               WaIdentity?              @relation("ScopeCreatedBy", fields: [createdByIdentityId], references: [id], onDelete: SetNull)
   groups                  ScopeGroup[]
   pluginInstances         PluginInstance[]
   pluginIdentityConfigs   PluginIdentityConfig[]
@@ -1023,6 +1030,7 @@ model FlowSession {
   createdAt           DateTime          @default(now())
   updatedAt           DateTime          @updatedAt
   binding             RuntimeBinding    @relation(fields: [runtimeBindingId], references: [id], onDelete: Cascade)
+  identity            WaIdentity        @relation(fields: [identityId], references: [id], onDelete: Cascade)
   scope               Scope?            @relation(fields: [scopeId], references: [id], onDelete: SetNull)
   menuOptions         MenuOption[]
   prompts             FlowPrompt[]
@@ -1098,9 +1106,9 @@ model WaMessageReaction {
   message           WaMessage      @relation(fields: [sourceWaMessageId], references: [id], onDelete: Cascade)
   binding           RuntimeBinding @relation(fields: [runtimeBindingId], references: [id], onDelete: Cascade)
 
+  @@unique([runtimeBindingId, targetWaMsgId, reactorWid])
   @@index([runtimeBindingId, targetWaMsgId, reactedAt])
   @@index([runtimeBindingId, reactorWid, reactedAt])
-  @@unique([runtimeBindingId, targetWaMsgId, reactorWid])
 }
 
 model WaObjectStateEvent {
@@ -1252,10 +1260,10 @@ model WaMessageMention {
   id               String                  @id @default(cuid())
   searchDocumentId String
   mentionedWid     String
-  token             String
-  startOffset       Int?
-  length            Int?
-  ordinal           Int
+  token            String
+  startOffset      Int?
+  length           Int?
+  ordinal          Int
   document         WaMessageSearchDocument @relation(fields: [searchDocumentId], references: [id], onDelete: Cascade)
 
   @@unique([searchDocumentId, ordinal])
@@ -1263,39 +1271,42 @@ model WaMessageMention {
 }
 
 model FlowPrompt {
-  id                     String              @id @default(cuid())
-  flowSessionId          String?
-  stepId                 String?
-  purpose                String
-  subjectType            String?
-  subjectId              String?
-  question               String
-  optionsJson            Json
-  eligibleVoterWidsJson  Json?
-  selectionRule          PollSelectionRule   @default(SINGLE)
-  minSelections          Int                 @default(1)
-  maxSelections          Int?
-  status                 FlowPromptStatus    @default(PENDING_DELIVERY)
-  expiresAt              DateTime?
-  lockedOptionIdsJson    Json?
-  lockedOptionLabelsJson Json?
-  lockedByWid            String?
-  lockedAt               DateTime?
-  deliveryKey            String?             @unique
-  deliveryPlanJson       Json?
-  deliveryRoute          String?
-  deliveryLastOutcome    String?
-  deliveryLastError      String?
-  deliveryFailedAt       DateTime?
-  deliveryCompletedAt    DateTime?
-  createdAt              DateTime            @default(now())
-  flowSession            FlowSession?        @relation(fields: [flowSessionId], references: [id], onDelete: Cascade)
-  messages               FlowPromptMessage[]
-  votes                  FlowPromptVote[]
+  id                           String              @id @default(cuid())
+  flowSessionId                String?
+  stepId                       String?
+  purpose                      String
+  subjectType                  String?
+  subjectId                    String?
+  question                     String
+  optionsJson                  Json
+  eligibleVoterIdentityIdsJson Json?
+  selectionRule                PollSelectionRule   @default(SINGLE)
+  minSelections                Int                 @default(1)
+  maxSelections                Int?
+  status                       FlowPromptStatus    @default(PENDING_DELIVERY)
+  expiresAt                    DateTime?
+  lockedOptionIdsJson          Json?
+  lockedOptionLabelsJson       Json?
+  lockedByIdentityId           String?
+  lockedByWid                  String?
+  lockedAt                     DateTime?
+  deliveryKey                  String?             @unique
+  deliveryPlanJson             Json?
+  deliveryRoute                String?
+  deliveryLastOutcome          String?
+  deliveryLastError            String?
+  deliveryFailedAt             DateTime?
+  deliveryCompletedAt          DateTime?
+  createdAt                    DateTime            @default(now())
+  flowSession                  FlowSession?        @relation(fields: [flowSessionId], references: [id], onDelete: Cascade)
+  lockedByIdentity             WaIdentity?         @relation("FlowPromptLockedBy", fields: [lockedByIdentityId], references: [id], onDelete: SetNull)
+  messages                     FlowPromptMessage[]
+  votes                        FlowPromptVote[]
 
   @@index([flowSessionId, stepId, status])
   @@index([purpose, subjectId, status])
   @@index([status, expiresAt])
+  @@index([lockedByIdentityId])
 }
 
 model FlowPromptMessage {
@@ -1318,6 +1329,7 @@ model FlowPromptVote {
   id                        String             @id @default(cuid())
   flowPromptId              String
   flowPromptMessageId       String?
+  voterIdentityId           String
   voterWid                  String
   selectedOptionIdsJson     Json
   selectedOptionNamesJson   Json
@@ -1326,27 +1338,29 @@ model FlowPromptVote {
   observedAt                DateTime           @default(now())
   flowPrompt                FlowPrompt         @relation(fields: [flowPromptId], references: [id], onDelete: Cascade)
   flowPromptMessage         FlowPromptMessage? @relation(fields: [flowPromptMessageId], references: [id], onDelete: SetNull)
+  voter                     WaIdentity         @relation(fields: [voterIdentityId], references: [id], onDelete: Cascade)
 
-  @@unique([flowPromptMessageId, voterWid])
-  @@index([flowPromptId, voterWid])
+  @@unique([flowPromptMessageId, voterIdentityId])
+  @@index([flowPromptId, voterIdentityId])
   @@index([flowPromptMessageId])
-  @@index([voterWid])
+  @@index([voterIdentityId])
 }
 
 model ActionRateLimit {
-  id               String   @id @default(cuid())
+  id               String     @id @default(cuid())
   runtimeBindingId String
-  actorWid         String
+  actorIdentityId  String
   action           String
   scopeId          String?
-  scopeKey         String   @default("")
-  lastAttemptAt    DateTime @default(now())
-  createdAt        DateTime @default(now())
-  updatedAt        DateTime @updatedAt
+  scopeKey         String     @default("")
+  lastAttemptAt    DateTime   @default(now())
+  createdAt        DateTime   @default(now())
+  updatedAt        DateTime   @updatedAt
+  actor            WaIdentity @relation(fields: [actorIdentityId], references: [id], onDelete: Cascade)
 
-  @@unique([runtimeBindingId, actorWid, action, scopeKey])
+  @@unique([runtimeBindingId, actorIdentityId, action, scopeKey])
   @@index([lastAttemptAt])
-  @@index([runtimeBindingId, actorWid, action, createdAt])
+  @@index([runtimeBindingId, actorIdentityId, action, createdAt])
 }
 
 model OutboxMessage {

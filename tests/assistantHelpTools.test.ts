@@ -14,6 +14,7 @@ import {
 import { MemoryPluginEphemeralStore } from '../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
 import { askAssistant, askAssistantHelp } from '../src/plugins/official/nl-assistant/service';
 import { normalizedMessage } from './platform/plugins/official/testUtils';
+import { testMessageActor } from './identityAddressTestDouble';
 
 describe('assistant help tools', () => {
   it.each([
@@ -229,25 +230,22 @@ describe('assistant help tools', () => {
     expect(input.runtime.explainPermission).not.toHaveBeenCalled();
   });
 
-  it('uses the same alias-aware managed-scope authorization for help and normal execution', async () => {
-    const explainPermission = vi.fn(async (permission: { actorWid: string }) => ({
-      allowed: permission.actorWid === 'member@lid',
-      reasons: permission.actorWid === 'member@lid' ? ['Alias allowed.'] : ['Primary denied.']
+  it('uses the same authoritative identity for help and normal execution authorization', async () => {
+    const explainPermission = vi.fn(async (permission: { actorIdentityId: string }) => ({
+      allowed: permission.actorIdentityId === 'identity-member',
+      reasons: permission.actorIdentityId === 'identity-member' ? ['Identity allowed.'] : ['Identity denied.']
     }));
     const help = helpInput({ query: 'how do I remove someone?' });
-    help.actor = {
-      wid: 'member@c.us',
-      aliases: ['member@lid', 'member@c.us'],
-      fromMe: false
-    };
+    help.actor = testMessageActor('member@c.us', ['member@lid', 'member@c.us'], {
+      identityId: 'identity-member'
+    });
     help.runtime.explainPermission = explainPermission;
 
     await expect(askAssistantHelp(help)).resolves.toMatchObject({
       reason: 'provider-unavailable'
     });
-    expect(explainPermission.mock.calls.map(([permission]) => permission.actorWid)).toEqual([
-      'member@c.us',
-      'member@lid'
+    expect(explainPermission.mock.calls.map(([permission]) => permission.actorIdentityId)).toEqual([
+      'identity-member'
     ]);
 
     explainPermission.mockClear();
@@ -274,9 +272,8 @@ describe('assistant help tools', () => {
     });
 
     expect(result.text).toBe('Summary.');
-    expect(explainPermission.mock.calls.map(([permission]) => permission.actorWid)).toEqual([
-      'member@c.us',
-      'member@lid'
+    expect(explainPermission.mock.calls.map(([permission]) => permission.actorIdentityId)).toEqual([
+      'identity-member'
     ]);
   });
 
@@ -407,7 +404,7 @@ function helpInput(overrides: {
     query: overrides.query,
     snapshot: visibleSnapshot(),
     message,
-    actor: { wid: 'admin@c.us', aliases: ['admin@c.us'], fromMe: false },
+    actor: testMessageActor('admin@c.us'),
     scopeId: 'scope-1',
     groupId: 'group-1',
     groupWid: 'group@g.us',

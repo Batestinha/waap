@@ -1,13 +1,16 @@
 import { parseIncomingMessage } from './commandParser';
 import type { CommandRouter } from './commandRouter';
 import type { ParsedCommand } from './commandParser';
-import type { MessageActor } from '../../platform/identity/messageActor';
 import { dispatchCommandResponse } from './responseDispatcher';
 import type { NormalizedMessage, TransportAdapter } from '../../platform/transport/transportTypes';
 import type { FlowPromptLock } from '../flows/flowEngine';
 import type { OutboxService } from '../../platform/outbox/outboxService';
 import type { BotJobQueue } from '../../platform/jobs/queue';
-import { messageWithActor } from '../../platform/identity/messageActor';
+import {
+  messageWithActor,
+  requireStableIdentityAddress,
+  type MessageActor
+} from '../../platform/identity/messageActor';
 import type { PluginManifest } from '../../platform/pluginRuntime/manifest';
 import type { PluginActionExecutor } from '../../platform/pluginRuntime/runtime/pluginActionExecutor';
 import type { TranslateFn } from '../../platform/i18n';
@@ -197,6 +200,9 @@ export async function executeParsedCommand(input: {
         pluginId,
         manifest,
         scopeId: result.scopeId,
+        ...(input.actor
+          ? { actorIdentityId: requireStableIdentityAddress(input.actor).identityId }
+          : {}),
         ...(result.groupId ? { groupId: result.groupId } : {}),
         ...(result.groupWid ? { groupWid: result.groupWid } : {}),
         ...(result.managementMode ? { managementMode: result.managementMode } : {}),

@@ -13,6 +13,7 @@ import { parseCommand } from '../src/adminBot/router/commandParser';
 import { buildHelpMessages } from '../src/adminBot/router/help';
 import type { TranslateFn } from '../src/platform/i18n';
 import { MockTransportAdapter, type NormalizedMessage } from './support/transportTypes';
+import { testMessageActor } from './identityAddressTestDouble';
 
 const GROUP_CHAT_ID = '120363427548927966@g.us';
 const OTHER_GROUP_CHAT_ID = '120363000000000000@g.us';
@@ -315,7 +316,7 @@ async function route(router: CommandRouter, body: string, message: NormalizedMes
     message: { ...message, body },
     command,
     transport: new MockTransportAdapter(),
-    actor: { wid: message.senderWid, aliases: [message.senderWid], fromMe: message.fromMe }
+    actor: testMessageActor(message.senderWid, [message.senderWid], { fromMe: message.fromMe })
   });
 }
 
@@ -374,8 +375,10 @@ function recoveryDb() {
     ['identity-admin', identity('identity-admin', 'admin@c.us')]
   ]);
   const identitiesByWid = new Map([...identities.values()].map((row) => [row.wid, row]));
+  const identityAliases = new Map<string, { id: string; identityId: string; wid: string }>();
 
-  return {
+  const db = {
+    $executeRaw: vi.fn(async () => 1),
     groupRegistry: {
       findUnique: vi.fn(async ({ where }: { where: { id?: string; chatId?: string; runtimeBindingId_chatId?: { chatId: string } } }) => {
         const chatId = where.runtimeBindingId_chatId?.chatId ?? where.chatId ?? '';
@@ -402,6 +405,9 @@ function recoveryDb() {
       })
     },
     waIdentity: {
+      findUnique: vi.fn(async ({ where }: { where: { id?: string; wid?: string } }) =>
+        where.id ? identities.get(where.id) ?? null : identitiesByWid.get(where.wid ?? '') ?? null
+      ),
       findFirst: vi.fn(async ({ where }: { where: { wid?: { in?: string[] } } }) => {
         const wid = where.wid?.in?.find((candidate) => identitiesByWid.has(candidate));
         return wid ? identitiesByWid.get(wid) : null;
@@ -415,8 +421,20 @@ function recoveryDb() {
       })
     },
     waIdentityAlias: {
+      findUnique: vi.fn(async ({ where }: { where: { wid: string } }) => identityAliases.get(where.wid) ?? null),
       findFirst: vi.fn(async () => null),
-      upsert: vi.fn(async () => undefined)
+      upsert: vi.fn(async () => undefined),
+      create: vi.fn(async ({ data }: { data: { identityId: string; wid: string } }) => {
+        const row = { id: `alias-${identityAliases.size + 1}`, identityId: data.identityId, wid: data.wid };
+        identityAliases.set(row.wid, row);
+        return row;
+      }),
+      update: vi.fn(async ({ where, data }: { where: { id: string }; data: Record<string, unknown> }) => {
+        const row = [...identityAliases.values()].find((candidate) => candidate.id === where.id);
+        if (!row) throw new Error(`missing identity alias ${where.id}`);
+        Object.assign(row, data);
+        return row;
+      })
     },
     __setStatus: (status: EnrollmentStatus) => {
       const group = groups.get('group-1');
@@ -426,6 +444,9 @@ function recoveryDb() {
       }
     }
   };
+  return Object.assign(db, {
+    $transaction: vi.fn(async (operation: (tx: typeof db) => Promise<unknown>) => operation(db))
+  });
 }
 
 function setGroupStatus(db: ReturnType<typeof recoveryDb>, status: EnrollmentStatus): void {

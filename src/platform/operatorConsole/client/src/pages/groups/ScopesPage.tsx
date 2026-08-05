@@ -6,6 +6,7 @@ import { Copy, Eye, Pencil, Play, Plus, RefreshCw, Settings, ShieldAlert, Trash2
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData } from '../../app/hooks';
 import { useOperatorActionRunner } from '../../app/useOperatorActionRunner';
+import { hasConfigPath, mergeConfigPaths, valueAtConfigPath } from '../../app/pluginConfigAutosave';
 import { builderControlsFor, inlineBuilderControlsFor, OperatorControlBuilderHost } from '../../builders/OperatorControlBuilderHost';
 import type { OperatorControlBuilderSaveOptions } from '../../builders/operatorControlBuilderRegistry';
 import { ActionResultDrawer } from '../../components/ActionResultDrawer';
@@ -1001,9 +1002,24 @@ function PluginConfigEditor(props: { pluginId: string; scopeId: string; actions:
     options: OperatorControlBuilderSaveOptions = {}
   ) => {
     const currentConfig = configRef.current;
-    const changedControls = pluginControls.filter((control) => {
+    const requestedPaths = options.changedConfigPaths
+      ? new Set(options.changedConfigPaths.map((path) => path.trim()).filter(Boolean))
+      : undefined;
+    const eligibleControls = pluginControls.filter((control) => {
       const path = pluginConfigPath(control);
-      return Boolean(path && control.descriptor.configurable && hasConfigPath(nextConfig, path) && !sameConfigValue(valueAtConfigPath(currentConfig, path), valueAtConfigPath(nextConfig, path)));
+      return Boolean(
+        path &&
+        (!requestedPaths || requestedPaths.has(path)) &&
+        control.descriptor.configurable &&
+        hasConfigPath(nextConfig, path)
+      );
+    });
+    if (requestedPaths && eligibleControls.length !== requestedPaths.size) {
+      throw new Error('The builder requested an unknown or non-configurable config path.');
+    }
+    const changedControls = eligibleControls.filter((control) => {
+      const path = pluginConfigPath(control)!;
+      return !sameConfigValue(valueAtConfigPath(currentConfig, path), valueAtConfigPath(nextConfig, path));
     });
     if (!changedControls.length) {
       return;
@@ -1017,7 +1033,7 @@ function PluginConfigEditor(props: { pluginId: string; scopeId: string; actions:
           scopeId: props.scopeId
         }
       })));
-      const updatedConfig = configWithControlPaths(currentConfig, nextConfig, changedControls);
+      const updatedConfig = configWithControlPaths(configRef.current, nextConfig, changedControls);
       configRef.current = updatedConfig;
       setConfig(updatedConfig);
       if (successMessage !== '') {
@@ -1183,35 +1199,11 @@ function setConfigPath(config: JsonRecord, path: string, value: unknown): void {
 }
 
 function configWithControlPaths(currentConfig: JsonRecord, nextConfig: JsonRecord, controls: ControlValueResponse[]): JsonRecord {
-  const config = cloneJsonRecord(currentConfig);
-  for (const control of controls) {
-    const path = pluginConfigPath(control);
-    if (path && hasConfigPath(nextConfig, path)) {
-      setConfigPath(config, path, valueAtConfigPath(nextConfig, path));
-    }
-  }
-  return config;
-}
-
-function cloneJsonRecord(value: JsonRecord): JsonRecord {
-  return asRecord(JSON.parse(JSON.stringify(value)));
-}
-
-function valueAtConfigPath(config: JsonRecord, path: string): unknown {
-  return path.split('.').filter(Boolean).reduce<unknown>((current, segment) => asRecord(current)[segment], config);
-}
-
-function hasConfigPath(config: JsonRecord, path: string): boolean {
-  const segments = path.split('.').filter(Boolean);
-  let current: unknown = config;
-  for (const segment of segments) {
-    const record = asRecord(current);
-    if (!(segment in record)) {
-      return false;
-    }
-    current = record[segment];
-  }
-  return true;
+  return mergeConfigPaths(
+    currentConfig,
+    nextConfig,
+    controls.flatMap((control) => pluginConfigPath(control) ?? [])
+  );
 }
 
 function sameConfigValue(left: unknown, right: unknown): boolean {

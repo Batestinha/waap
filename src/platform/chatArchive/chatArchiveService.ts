@@ -35,9 +35,8 @@ import {
 } from './chatArchiveObjectState';
 import { buildChatArchiveObjectView, type ChatArchiveObjectView } from './chatArchiveObjectView';
 import {
-  identityPhoneNumber,
   IdentityAddressService,
-  type IdentityAddressResolution
+  type StableIdentityAddressResolution
 } from '../identity/identityAddressService';
 
 export type ChatArchiveSearchMode = 'literal' | 'tokens';
@@ -84,7 +83,7 @@ export interface ChatArchiveServiceOptions {
   mediaStore?: ChatArchiveMediaStore | undefined;
   runtimeBindingId?: string | undefined;
   archiveShadowStore?: Pick<TransportAdapter, 'deleteArchiveShadows'> | undefined;
-  identityAddresses?: Pick<IdentityAddressService, 'resolve'> | undefined;
+  identityAddresses?: Pick<IdentityAddressService, 'contactLookupAddresses' | 'resolveStableIdentity'> | undefined;
 }
 
 export type ChatArchiveWriteResult =
@@ -258,11 +257,15 @@ export interface ChatArchiveReaction {
 }
 
 export interface ChatArchiveAuthorIdentity {
+  /** Stable platform principal. All identity comparisons must use this field. */
+  identityId: string;
   displayName?: string | undefined;
   canonicalWid?: string | undefined;
   referenceWid?: string | undefined;
+  phoneNumber?: string | undefined;
   wids: string[];
   lids: string[];
+  /** Authoritative raw address metadata. Never use these values to rederive identity. */
   aliases: string[];
 }
 
@@ -350,7 +353,7 @@ export class ChatArchiveService {
   private readonly mediaStore: ChatArchiveMediaStore;
   private readonly runtimeBindingId: string;
   private readonly archiveShadowStore: Pick<TransportAdapter, 'deleteArchiveShadows'> | undefined;
-  private readonly identityAddresses: Pick<IdentityAddressService, 'resolve'>;
+  private readonly identityAddresses: Pick<IdentityAddressService, 'contactLookupAddresses' | 'resolveStableIdentity'>;
 
   constructor(
     private readonly db: PrismaClient = prisma,
@@ -1859,14 +1862,15 @@ export class ChatArchiveService {
   }
 
   async avatarDataUrlsForMessages(messages: ChatArchiveSearchResult[]): Promise<ChatArchiveAvatarDataUrls> {
-    const wids = archiveIdentityWids(messages);
-    if (wids.length === 0) {
+    const avatarRefs = archiveIdentityAvatarRefs(messages);
+    if (avatarRefs.length === 0) {
       return new Map();
     }
+    const identityIdByWid = new Map(avatarRefs.map((ref) => [ref.wid, ref.identityId]));
     const rows = await this.db.waArchiveAvatar.findMany({
       where: {
         runtimeBindingId: this.runtimeBindingId,
-        wid: { in: wids },
+        wid: { in: avatarRefs.map((ref) => ref.wid) },
         storageKey: { not: null },
         mimeType: { not: null }
       },
@@ -1882,8 +1886,9 @@ export class ChatArchiveService {
         return;
       }
       const buffer = await this.mediaStore.read(row.storageKey);
-      if (buffer) {
-        avatars.set(row.wid, `data:${row.mimeType};base64,${buffer.toString('base64')}`);
+      const identityId = identityIdByWid.get(row.wid);
+      if (buffer && identityId) {
+        avatars.set(identityId, `data:${row.mimeType};base64,${buffer.toString('base64')}`);
       }
     }));
     return avatars;
@@ -1928,10 +1933,12 @@ export class ChatArchiveService {
     const identities = observedWids.length > 0
       ? await this.authorIdentities(observedWids)
       : new Map<string, ChatArchiveAuthorIdentity>();
-    const wids = uniqueStrings([
-      ...observedWids,
-      ...[...identities.values()].flatMap((identity) => identity.aliases)
-    ]);
+    const identitiesById = new Map(
+      [...identities.values()].map((identity) => [identity.identityId, identity])
+    );
+    const wids = uniqueStrings(
+      [...identitiesById.values()].map((identity) => identity.referenceWid ?? '')
+    );
     for (let offset = 0; offset < wids.length; offset += ARCHIVE_AVATAR_DOWNLOAD_CONCURRENCY) {
       await Promise.all(
         wids
@@ -2550,13 +2557,6 @@ export class ChatArchiveService {
 
   private async authorIdentities(authorWids: string[]): Promise<Map<string, ChatArchiveAuthorIdentity>> {
     const db = this.db as unknown as {
-      waIdentity?: {
-        findMany(args: Prisma.WaIdentityFindManyArgs): Promise<Array<{
-          wid: string;
-          displayName: string | null;
-          aliases: Array<{ wid: string }>;
-        }>>;
-      };
       waContactSnapshot?: {
         findMany(args: Prisma.WaContactSnapshotFindManyArgs): Promise<Array<{
           wid: string;
@@ -2564,46 +2564,17 @@ export class ChatArchiveService {
         }>>;
       };
     };
-    const [identities, contacts] = await Promise.all([
-      db.waIdentity?.findMany
-        ? db.waIdentity.findMany({
-            where: {
-              OR: [
-                { wid: { in: authorWids } },
-                { aliases: { some: { wid: { in: authorWids } } } }
-              ]
-            },
-            select: {
-              wid: true,
-              displayName: true,
-              aliases: {
-                select: { wid: true },
-                orderBy: { firstSeenAt: 'asc' }
-              }
-            }
-          }).catch(() => [])
-        : Promise.resolve([]),
-      db.waContactSnapshot?.findMany
-        ? db.waContactSnapshot.findMany({
-            where: {
-              wid: { in: authorWids },
-              active: true
-            },
-            select: {
-              wid: true,
-              displayName: true
-            }
-          }).catch(() => [])
-        : Promise.resolve([])
-    ]);
-    const knownAliases = uniqueStrings([
-      ...authorWids,
-      ...identities.flatMap((identity) => [identity.wid, ...identity.aliases.map((alias) => alias.wid)])
-    ]);
-    const extraContacts = db.waContactSnapshot?.findMany
+    const resolved = await Promise.all(uniqueStrings(authorWids).map(async (authorWid) => ({
+      authorWid,
+      address: await this.identityAddresses.resolveStableIdentity(authorWid)
+    })));
+    const contactWids = uniqueStrings(resolved.flatMap(({ address }) =>
+      this.identityAddresses.contactLookupAddresses(address)
+    ));
+    const contacts = db.waContactSnapshot?.findMany
       ? await db.waContactSnapshot.findMany({
           where: {
-            wid: { in: knownAliases },
+            wid: { in: contactWids },
             active: true
           },
           select: {
@@ -2619,27 +2590,26 @@ export class ChatArchiveService {
         names.set(contact.wid, displayName);
       }
     }
-    for (const contact of extraContacts) {
-      const displayName = cleanDisplayName(contact.displayName);
-      if (displayName && !names.has(contact.wid)) {
-        names.set(contact.wid, displayName);
+    const identitiesByWid = new Map<string, ChatArchiveAuthorIdentity>();
+    const resolutionsByIdentityId = new Map<string, typeof resolved>();
+    for (const entry of resolved) {
+      resolutionsByIdentityId.set(entry.address.identityId, [
+        ...(resolutionsByIdentityId.get(entry.address.identityId) ?? []),
+        entry
+      ]);
+    }
+    for (const entries of resolutionsByIdentityId.values()) {
+      const primary = entries[0];
+      if (!primary) continue;
+      const displayName = entries
+        .map(({ address }) => cleanDisplayName(address.displayName))
+        .find(Boolean)
+        ?? firstDisplayName(this.identityAddresses.contactLookupAddresses(primary.address), names);
+      const identity = authorIdentityFromAddress(primary.address, displayName);
+      for (const entry of entries) {
+        identitiesByWid.set(entry.authorWid, identity);
       }
     }
-    const identitiesByWid = new Map<string, ChatArchiveAuthorIdentity>();
-    const persistedIdentitiesByWid = new Map<string, (typeof identities)[number]>();
-    for (const identity of identities) {
-      persistedIdentitiesByWid.set(identity.wid, identity);
-      for (const alias of identity.aliases) persistedIdentitiesByWid.set(alias.wid, identity);
-    }
-    await Promise.all(authorWids.map(async (authorWid) => {
-      const address = await this.identityAddresses.resolve(authorWid);
-      const identity = persistedIdentitiesByWid.get(authorWid)
-        ?? address.aliases.map((alias) => persistedIdentitiesByWid.get(alias)).find(Boolean);
-      const displayName = cleanDisplayName(identity?.displayName)
-        ?? firstDisplayName(address.aliases, names)
-        ?? names.get(authorWid);
-      identitiesByWid.set(authorWid, authorIdentityFromAddress(address, displayName));
-    }));
     return identitiesByWid;
   }
 
@@ -3116,22 +3086,26 @@ const LOW_INFORMATION_ARCHIVE_MESSAGE_TYPES = new Set([
   'unknown'
 ]);
 
-function archiveIdentityWids(messages: ChatArchiveSearchResult[]): string[] {
-  return uniqueStrings(messages.flatMap((message) => [
-    message.authorWid ?? '',
-    ...(message.authorIdentity?.aliases ?? []),
-    message.replyTo?.authorWid ?? '',
-    ...(message.replyTo?.authorIdentity?.aliases ?? []),
-    ...message.mentions.flatMap((mention) => [mention.wid, ...(mention.identity?.aliases ?? [])]),
-    ...message.reactions.flatMap((reaction) => [
-      reaction.reactorWid,
-      ...(reaction.reactorIdentity?.aliases ?? [])
-    ]),
-    ...(message.objectStateEvents ?? []).flatMap((event) => [
-      event.actorWid ?? '',
-      ...(event.actorIdentity?.aliases ?? [])
-    ])
-  ]));
+function archiveIdentityAvatarRefs(
+  messages: ChatArchiveSearchResult[]
+): Array<{ identityId: string; wid: string }> {
+  const identities = messages.flatMap((message) => [
+    message.authorIdentity,
+    message.replyTo?.authorIdentity,
+    ...message.mentions.map((mention) => mention.identity),
+    ...message.reactions.map((reaction) => reaction.reactorIdentity),
+    ...(message.objectStateEvents ?? []).map((event) => event.actorIdentity)
+  ]).filter((identity): identity is ChatArchiveAuthorIdentity => Boolean(identity));
+  const refsByIdentityId = new Map<string, { identityId: string; wid: string }>();
+  for (const identity of identities) {
+    if (identity.referenceWid) {
+      refsByIdentityId.set(identity.identityId, {
+        identityId: identity.identityId,
+        wid: identity.referenceWid
+      });
+    }
+  }
+  return [...refsByIdentityId.values()];
 }
 
 function earlierDate(existing: Date | null | undefined, incoming: Date): Date {
@@ -3497,13 +3471,15 @@ function firstDisplayName(wids: string[], names: Map<string, string>): string | 
 }
 
 function authorIdentityFromAddress(
-  address: IdentityAddressResolution,
+  address: StableIdentityAddressResolution,
   displayName?: string | undefined
 ): ChatArchiveAuthorIdentity {
   return {
+    identityId: address.identityId,
     ...(displayName ? { displayName } : {}),
     canonicalWid: address.canonicalWid,
     referenceWid: address.addressBookWid,
+    ...(address.phoneNumber ? { phoneNumber: address.phoneNumber } : {}),
     wids: address.phoneWids,
     lids: address.lidWids,
     aliases: address.aliases
@@ -3527,10 +3503,8 @@ export function formatChatArchiveAuthor(message: Pick<ChatArchiveSearchResult, '
   if (displayName) {
     return displayName;
   }
-  const phoneWid = identity?.wids[0];
-  if (phoneWid) {
-    const digits = identityPhoneNumber(phoneWid);
-    return digits ? `+${digits}` : phoneWid;
+  if (identity?.phoneNumber) {
+    return `+${identity.phoneNumber}`;
   }
   if (message.fromMe) {
     return 'You';

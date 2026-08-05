@@ -11,6 +11,7 @@ import {
   type PluginServiceRegistryProvider
 } from '../pluginServices';
 import type { PluginPermissionExplanation } from './pluginRuntimeContext';
+import type { IdentityAddressService } from '../../identity/identityAddressService';
 
 type PluginManagerForServices = {
   isEnabled(pluginId: string, scopeId: string): Promise<boolean>;
@@ -19,16 +20,18 @@ type PluginManagerForServices = {
 interface RegisteredPluginServiceMethod {
   providerPluginId: string;
   serviceId: string;
+  availability: 'enabled' | 'installed';
   method: PluginServiceMethodRegistration;
 }
 
 export interface PluginServiceRegistryDeps {
   pluginManager: PluginManagerForServices;
+  identityAddresses: Pick<IdentityAddressService, 'resolveStableIdentityById'>;
   audit: AuditLogger;
   logger: Logger;
   defaultTimeoutMs?: number | undefined;
   explainPermission?: ((input: {
-    actorWid: string;
+    actorIdentityId: string;
     action: string;
     scopeId: string;
     pluginId?: string | undefined;
@@ -90,6 +93,7 @@ export class PluginServiceRegistry implements PluginServiceRegistryProvider {
         this.methods.set(key, {
           providerPluginId: plugin.manifest.pluginId,
           serviceId: registration.serviceId,
+          availability: declaredMethod.availability ?? 'enabled',
           method: {
             ...method,
             requiredPermissions: method.requiredPermissions ?? declaredMethod.requiredPermissions ?? [],
@@ -113,17 +117,26 @@ export class PluginServiceRegistry implements PluginServiceRegistryProvider {
   }
 
   async call<Output = unknown>(callerPluginId: string, input: PluginServiceCallInput): Promise<Output> {
+    if ('actorWid' in input) {
+      throw new Error('Plugin service callers must supply only actorIdentityId; actor addresses are platform-owned.');
+    }
     const record = this.methods.get(pluginServiceMethodKey(input.serviceId, input.method));
     if (!record) {
       throw new Error(`Unknown plugin service method: ${input.serviceId}.${input.method}`);
     }
-    if (!(await this.deps.pluginManager.isEnabled(record.providerPluginId, input.scopeId))) {
+    if (
+      record.availability !== 'installed'
+      && !(await this.deps.pluginManager.isEnabled(record.providerPluginId, input.scopeId))
+    ) {
       throw new Error(`Plugin service provider ${record.providerPluginId} is not enabled for scope ${input.scopeId}.`);
     }
     if (!(await this.deps.pluginManager.isEnabled(callerPluginId, input.scopeId))) {
       throw new Error(`Plugin service caller ${callerPluginId} is not enabled for scope ${input.scopeId}.`);
     }
 
+    const actorAddress = input.actorIdentityId
+      ? await this.deps.identityAddresses.resolveStableIdentityById(input.actorIdentityId)
+      : undefined;
     await this.authorize(record, input);
     const context: PluginServiceCallContext = {
       callerPluginId,
@@ -131,7 +144,8 @@ export class PluginServiceRegistry implements PluginServiceRegistryProvider {
       serviceId: record.serviceId,
       method: record.method.name,
       scopeId: input.scopeId,
-      ...(input.actorWid ? { actorWid: input.actorWid } : {}),
+      ...(input.actorIdentityId ? { actorIdentityId: input.actorIdentityId } : {}),
+      ...(actorAddress ? { actorWid: actorAddress.canonicalWid } : {}),
       ...(input.groupId ? { groupId: input.groupId } : {}),
       ...(input.groupWid ? { groupWid: input.groupWid } : {}),
       ...(input.managementMode ? { managementMode: input.managementMode } : {}),
@@ -162,12 +176,12 @@ export class PluginServiceRegistry implements PluginServiceRegistryProvider {
     if (!this.deps.explainPermission) {
       throw new Error(`Service method ${input.serviceId}.${input.method} requires permissions but no permission engine is available.`);
     }
-    if (!input.actorWid) {
+    if (!input.actorIdentityId) {
       throw new Error(`Service method ${input.serviceId}.${input.method} requires an actor.`);
     }
     for (const action of requiredPermissions) {
       const explanation = await this.deps.explainPermission({
-        actorWid: input.actorWid,
+        actorIdentityId: input.actorIdentityId,
         action,
         scopeId: input.scopeId,
         pluginId: record.providerPluginId,
@@ -193,6 +207,7 @@ export class PluginServiceRegistry implements PluginServiceRegistryProvider {
     const action = status === 'called' ? 'plugin.service.called' : 'plugin.service.failed';
     try {
       await this.deps.audit.record({
+        ...(input.actorIdentityId ? { actorIdentityId: input.actorIdentityId } : {}),
         scopeId: input.scopeId,
         ...(input.groupId ? { groupId: input.groupId } : {}),
         action,

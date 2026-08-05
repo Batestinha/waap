@@ -54,7 +54,7 @@ export interface AssistantToolContext {
   ephemeralStore: PluginEphemeralStore;
   executeCommand?: ((input: PluginCommandExecutionInput) => Promise<PluginCommandExecutionResult>) | undefined;
   explainPermission?: ((input: {
-    actorWid: string;
+    actorIdentityId: string;
     action: string;
     scopeId: string;
     pluginId?: string | undefined;

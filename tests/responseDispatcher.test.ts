@@ -4,7 +4,7 @@ import { dispatchCommandResponse, type CommandResponse } from '../src/adminBot/r
 import { resolveCommandMetadata } from '../src/adminBot/router/commandMetadata';
 import type { OutboxService } from '../src/platform/outbox/outboxService';
 import type { BotJobQueue } from '../src/platform/jobs/queue';
-import { identityAddressResolution } from './identityAddressTestDouble';
+import { testMessageActor } from './identityAddressTestDouble';
 
 describe('dispatchCommandResponse', () => {
   it('enqueues text replies through the outbox when provided', async () => {
@@ -189,16 +189,11 @@ describe('dispatchCommandResponse', () => {
         authorWid: '118000720031768@lid',
         context: 'group'
       }),
-      actor: {
-        wid: '118000720031768@lid',
-        aliases: ['118000720031768@lid', '351928338869@c.us'],
-        identityAddress: identityAddressResolution(
-          '118000720031768@lid',
-          ['118000720031768@lid', '351928338869@c.us'],
-          '118000720031768@lid'
-        ),
-        fromMe: false
-      },
+      actor: testMessageActor(
+        '118000720031768@lid',
+        ['118000720031768@lid', '351928338869@c.us'],
+        { deliveryChatId: '118000720031768@lid' }
+      ),
       metadata: resolveCommandMetadata({ plane: 'group_operation', interaction: 'group_private_continuation', mutation: 'none' }),
       response: { kind: 'text', text: 'Started.' },
       transport,
@@ -236,12 +231,7 @@ describe('dispatchCommandResponse', () => {
         authorWid: 'user@c.us',
         context: 'group'
       }),
-      actor: {
-        wid: 'user@c.us',
-        aliases: ['user@c.us'],
-        identityAddress: identityAddressResolution('user@c.us'),
-        fromMe: false
-      },
+      actor: testMessageActor('user@c.us'),
       metadata: resolveCommandMetadata({
         plane: 'group_operation',
         interaction: 'group_private_continuation',

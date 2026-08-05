@@ -3,6 +3,7 @@ import type { TranslateFn } from '../../platform/i18n';
 import type { CommandRouter } from '../router/commandRouter';
 import type { ParsedCommand } from '../router/commandParser';
 import { OutboxService, type OutboxRetryResult } from '../../platform/outbox/outboxService';
+import { requireStableIdentityAddress } from '../../platform/identity/messageActor';
 import {
   formatOutboxTarget,
   OpsService,
@@ -88,7 +89,7 @@ export function registerOpsCommands(router: CommandRouter, ops: OpsService, outb
       usage: '/ops outbox-retry outboxId [CONFIRM]',
       descriptionKey: 'core.help.description.opsOutboxRetry'
     }
-  }, async ({ command, message, t }) => {
+  }, async ({ command, actor, t }) => {
     const outboxId = command.args[0];
     const confirmed = command.args.slice(1).some((arg) => arg.toUpperCase() === 'CONFIRM');
     if (!outboxId) {
@@ -106,10 +107,13 @@ export function registerOpsCommands(router: CommandRouter, ops: OpsService, outb
         text: formatOutboxRetryPreview(row, t)
       };
     }
+    if (!actor) {
+      throw new Error('Outbox retry requires an authoritative command actor.');
+    }
 
     const result = await outbox.retryOutboxMessage({
       id: outboxId,
-      actorWid: message.senderWid
+      actorIdentityId: requireStableIdentityAddress(actor).identityId
     });
     return {
       handled: true,

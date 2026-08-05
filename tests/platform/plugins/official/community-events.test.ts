@@ -12,8 +12,9 @@ import { MemoryPluginDataStore } from './testUtils';
 import { MemoryPluginEphemeralStore } from '../../../../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
 import type { PluginRuntimeContext } from '../../../../src/platform/pluginRuntime/runtime/pluginRuntimeContext';
 import { validatePluginManifest } from '../../../../src/platform/pluginRuntime/manifest';
-import type { PluginCommandContext } from '../../../../src/platform/pluginRuntime/types';
-import type { GroupCapabilities, PollVoteUpdate } from '../../../../src/platform/transport/transportTypes';
+import type { PluginCommandContext, PluginPollVote } from '../../../../src/platform/pluginRuntime/types';
+import type { GroupCapabilities } from '../../../../src/platform/transport/transportTypes';
+import { identityAddressResolution } from '../../../identityAddressTestDouble';
 import {
   COMMUNITY_SUBGROUPS_CREATE_METHOD,
   COMMUNITY_SUBGROUPS_RESUME_METHOD,
@@ -27,7 +28,12 @@ import { sendClaimedEventAnnouncement } from '../../../../src/plugins/official/c
 import { cancelEventLifecycle } from '../../../../src/plugins/official/community-events/cancellation';
 import { sendEventCalendarHint } from '../../../../src/plugins/official/community-events/calendarHint';
 import { eventsCalendarSubscriptionUrl } from '../../../../src/plugins/official/community-events/calendarSubscription';
-import { eventProfilePermission, localizeDefaultEventProfiles, parseEventsConfig } from '../../../../src/plugins/official/community-events/config';
+import {
+  EVENT_SYSTEM_TEMPLATE_TOKENS,
+  eventProfilePermission,
+  localizeDefaultEventProfiles,
+  parseEventsConfig
+} from '../../../../src/plugins/official/community-events/config';
 import {
   createEventsHooks,
   recoverEventCleanupJobs,
@@ -71,7 +77,9 @@ import {
   recordCalendarPublicationStatus,
   recordEventAnnouncementMessage,
   recordEventWeatherDelivery,
+  updateEventStructuredData,
   upsertVote,
+  type NewStoredEventRecord,
   type StoredEventRecord
 } from '../../../../src/plugins/official/community-events/store';
 import {
@@ -787,6 +795,28 @@ describe('official.community-events', () => {
     })).toThrow(/question keys must be unique/);
   });
 
+  it('rejects question keys reserved for every kind of system template data', () => {
+    const profile = parseEventsConfig({}).eventProfiles[0]!;
+    expect(EVENT_SYSTEM_TEMPLATE_TOKENS).toEqual(expect.arrayContaining([
+      'weekday',
+      'profileId',
+      'eventId',
+      'calendarSubscriptionUrl',
+      'weatherSummary'
+    ]));
+
+    for (const token of EVENT_SYSTEM_TEMPLATE_TOKENS) {
+      expect(() => parseEventsConfig({
+        eventProfiles: [{
+          ...profile,
+          questions: profile.questions.map((question) => question.key === 'style'
+            ? { ...question, key: token }
+            : question)
+        }]
+      }), token).toThrow(`question key ${token} is reserved for system template data`);
+    }
+  });
+
   it('requires poll options to map to configured response classes', () => {
     const profile = parseEventsConfig({}).eventProfiles[0]!;
     const removedAttendeeFlag = 'countsAs' + 'Attendee';
@@ -1024,12 +1054,19 @@ describe('official.community-events', () => {
           pluginId: EVENTS_PLUGIN_ID,
           scopeId: 'scope-1',
           receivedAt: new Date('2026-07-01T12:00:00.000Z'),
-          vote: pollVote('true_announce@g.us_poll-1', 'bob@lid', "I'm going ✅", 1)
+          vote: pollVote('true_announce@g.us_poll-1', 'bob@lid', "I'm going ✅", 1, undefined, 'identity-bob')
+        });
+        await hooks.onPollVote?.({
+          pluginId: EVENTS_PLUGIN_ID,
+          scopeId: 'scope-1',
+          receivedAt: new Date('2026-07-01T12:01:00.000Z'),
+          vote: pollVote('true_announce@g.us_poll-1', 'bob@c.us', "I'm going ✅", 1, undefined, 'identity-bob')
         });
 
         expect(listVotes(db, 'evt-poll-alias')).toEqual([
           expect.objectContaining({
-            voterWid: 'bob@lid',
+            voterIdentityId: 'identity-bob',
+            voterWid: 'bob@c.us',
             selectedOptionNames: ["I'm going ✅"],
             selectedOptionNumbers: [1]
           })
@@ -1528,11 +1565,13 @@ describe('official.community-events', () => {
           groupId: 'group-1',
           groupWid: 'source@g.us',
           profileId: 'climbing',
+          profileRevision: 'profile-revision-test',
           profileLabel: 'Climbing',
           origin: 'created',
           eventStatus: 'active',
           groupLifecycleStatus: 'poll_open',
           calendarStatus: 'included',
+          actorIdentityId: 'identity-alice',
           actorWid: 'alice@c.us',
           actorLabel: 'Alice',
           announcementGroupWid: 'announce@g.us',
@@ -1678,6 +1717,7 @@ describe('official.community-events', () => {
             enabledFor: vi.fn().mockResolvedValue(true),
             configFor: vi.fn().mockResolvedValue({})
           },
+          resolveIdentityAddress: async (wid) => identityAddressResolution(wid),
           pollVoteReadbackFor,
           communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us'),
           getGroupInviteCode,
@@ -1736,7 +1776,7 @@ describe('official.community-events', () => {
           serviceId: COMMUNITY_SUBGROUPS_SERVICE_ID,
           method: COMMUNITY_SUBGROUPS_CREATE_METHOD,
           scopeId: 'scope-1',
-          actorWid: 'alice@c.us',
+          actorIdentityId: 'identity-alice',
           groupWid: 'community@g.us',
           input: expect.objectContaining({
             title: 'Bouldering in Sintra: Saturday, 11-07-26',
@@ -1901,15 +1941,31 @@ describe('official.community-events', () => {
               { wid: 'bot@c.us', isAdmin: true, isSuperAdmin: true },
               { wid: '351100000001@c.us', isAdmin: false, isSuperAdmin: false }
             ]),
-            resolveIdentityAddress: vi.fn().mockResolvedValue({
-              originalWid: 'voter@lid',
-              deliveryChatId: 'voter@lid',
-              canonicalWid: '351100000001@c.us',
-              mentionWid: '351100000001@c.us',
-              addressBookWid: '351100000001@c.us',
-              aliases: ['voter@lid', '351100000001@c.us'],
-              dedupeKey: 'identity:voter'
-            }),
+            resolveIdentityAddress: vi.fn(async (wid: string) => wid === 'bot@c.us'
+              ? {
+                  originalWid: wid,
+                  deliveryChatId: wid,
+                  canonicalWid: wid,
+                  mentionWid: wid,
+                  addressBookWid: wid,
+                  phoneWids: [wid],
+                  lidWids: [],
+                  aliases: [wid],
+                  dedupeKey: 'identity:bot',
+                  identityId: 'identity-bot'
+                }
+              : {
+                  originalWid: wid,
+                  deliveryChatId: 'voter@lid',
+                  canonicalWid: '351100000001@c.us',
+                  mentionWid: '351100000001@c.us',
+                  addressBookWid: '351100000001@c.us',
+                  phoneWids: ['351100000001@c.us'],
+                  lidWids: ['voter@lid'],
+                  aliases: ['voter@lid', '351100000001@c.us'],
+                  dedupeKey: 'identity:voter',
+                  identityId: 'identity-voter'
+                }),
             getGroupInviteCode: vi.fn().mockResolvedValue('resume-invite-code'),
             pollVoteReadbackFor: vi.fn().mockResolvedValue({
               pollWaMsgId: 'poll-resume',
@@ -2171,8 +2227,11 @@ describe('official.community-events', () => {
               canonicalWid: '351100000002@c.us',
               mentionWid: '351100000002@c.us',
               addressBookWid: '351100000002@c.us',
+              phoneWids: ['351100000002@c.us'],
+              lidWids: ['bob@lid'],
               aliases: ['bob@lid', '351100000002@c.us'],
-              dedupeKey: 'identity:bob'
+              dedupeKey: 'identity:bob',
+              identityId: 'identity-bob'
             })
           }
         });
@@ -2974,6 +3033,7 @@ describe('official.community-events', () => {
         const eventId = 'evt-external-clean';
         insertEvent(db, eventFixture({
           id: eventId,
+          eventStatus: 'completed',
           groupLifecycleStatus: 'poll_closed',
           subgroupChatId: 'event-group@g.us',
           subgroupTitle: 'Bouldering in Sintra',
@@ -3131,6 +3191,7 @@ describe('official.community-events', () => {
           i18n: new I18nService(),
           configFor: vi.fn().mockResolvedValue(parseEventsConfig({ enabled: true, timezone: 'Europe/Lisbon' })),
           enabledFor: vi.fn().mockResolvedValue(true),
+          resolveIdentityAddress: async (wid) => identityAddressResolution(wid),
           pollVoteReadbackFor: vi.fn().mockResolvedValue({
             pollWaMsgId: 'poll-calendar-failure',
             coverage: 'complete',
@@ -3254,6 +3315,7 @@ describe('official.community-events', () => {
         insertEvent(db, eventFixture({
           id: 'evt-pending-cleanup',
           pollWaMsgId: 'poll-pending-cleanup',
+          eventStatus: 'completed',
           groupLifecycleStatus: 'poll_closed',
           subgroupChatId: 'event-group@g.us',
           subgroupTitle: 'Bouldering in Sintra',
@@ -3773,6 +3835,15 @@ describe('official.community-events', () => {
         });
         const botCapabilitiesFor = vi.fn().mockResolvedValue(groupCapabilities());
         const enqueuePluginJob = vi.fn().mockResolvedValue(undefined);
+        const resolveStableIdentityById = vi.fn(async (identityId: string) =>
+          identityAddressResolution(
+            '118000720031768:12@lid',
+            ['118000720031768@lid', '351920123456@c.us'],
+            '118000720031768@lid',
+            'Operator',
+            identityId
+          )
+        );
         const result = await adoptEventLifecycle({
           context: adoptionContext({
             rootDir,
@@ -3787,7 +3858,8 @@ describe('official.community-events', () => {
             },
             pollVoteReadbackFor,
             botCapabilitiesFor,
-            enqueuePluginJob
+            enqueuePluginJob,
+            resolveStableIdentityById
           }),
           adoption: {
             scopeId: 'scope-1',
@@ -3799,8 +3871,7 @@ describe('official.community-events', () => {
               style: 'Bouldering'
             },
             pollWaMsgId: 'poll-adopt',
-            actorWid: 'operator@c.us',
-            actorLabel: 'Operator'
+            actorIdentityId: 'identity-operator'
           }
         });
 
@@ -3814,6 +3885,9 @@ describe('official.community-events', () => {
           eventStatus: 'active',
           groupLifecycleStatus: 'poll_open',
           calendarStatus: 'included',
+          actorIdentityId: 'identity-operator',
+          actorWid: '351920123456@c.us',
+          actorLabel: 'Operator',
           pollWaMsgId: 'poll-adopt',
           pollQuestion: expect.stringContaining('Bouldering in Sintra')
         });
@@ -3830,6 +3904,7 @@ describe('official.community-events', () => {
           })
         ]);
         expect(pollVoteReadbackFor).toHaveBeenCalledWith('poll-adopt');
+        expect(resolveStableIdentityById).toHaveBeenCalledWith('identity-operator');
         expect(botCapabilitiesFor).not.toHaveBeenCalled();
         expect(enqueuePluginJob).toHaveBeenCalledWith(expect.objectContaining({
           jobName: EVENTS_JOBS.close,
@@ -3902,8 +3977,7 @@ describe('official.community-events', () => {
               style: 'Bouldering'
             },
             pollWaMsgId: 'poll-adopt',
-            actorWid: 'operator@c.us',
-            actorLabel: 'Operator'
+            actorIdentityId: 'identity-operator'
           }
         })).rejects.toThrow('Calendar directory cannot contain relative path segments.');
 
@@ -3963,8 +4037,7 @@ describe('official.community-events', () => {
               style: 'Bouldering'
             },
             subgroupChatId: 'event-group@g.us',
-            actorWid: 'operator@c.us',
-            actorLabel: 'Operator'
+            actorIdentityId: 'identity-operator'
           }
         });
 
@@ -4063,8 +4136,7 @@ describe('official.community-events', () => {
             },
             subgroupChatId: 'event-group@g.us',
             eventLocation,
-            actorWid: 'operator@c.us',
-            actorLabel: 'Operator'
+            actorIdentityId: 'identity-operator'
           }
         });
 
@@ -4139,8 +4211,7 @@ describe('official.community-events', () => {
               style: 'Bouldering'
             },
             subgroupChatId: 'event-group@g.us',
-            actorWid: 'operator@c.us',
-            actorLabel: 'Operator'
+            actorIdentityId: 'identity-operator'
           }
         });
 
@@ -4151,11 +4222,13 @@ describe('official.community-events', () => {
         expect(getGroupInviteCode).toHaveBeenCalledWith('event-group@g.us');
         expect(activeTransport.sendText).toHaveBeenCalledWith(
           'announce@g.us',
-          expect.stringContaining('https://chat.whatsapp.com/adopted-invite-code')
+          expect.stringContaining('https://chat.whatsapp.com/adopted-invite-code'),
+          { idempotencyKey: `community-events:event_group_hint:${result.event.id}:initial` }
         );
         expect(activeTransport.sendText).toHaveBeenCalledWith(
           'announce@g.us',
-          expect.stringContaining('Bouldering in Sintra')
+          expect.stringContaining('Bouldering in Sintra'),
+          { idempotencyKey: `community-events:event_group_hint:${result.event.id}:initial` }
         );
       } finally {
         registry.closeAll();
@@ -4266,10 +4339,10 @@ describe('official.community-events', () => {
         await expect(sendAdoptedEventGroupHint(groupHintInput)).resolves.not.toBe('sent');
         await expect(sendEventCalendarHint(calendarHintInput)).resolves.not.toBe('sent');
         expect(listEventAnnouncementMessages(db, event.id)).toEqual([]);
-        expect(getEventAnnouncementDeliveryClaim(db, event.id, 'event_group_hint')).toMatchObject({
+        expect(getEventAnnouncementDeliveryClaim(db, event.id, 'event_group_hint', 'initial')).toMatchObject({
           status: 'uncertain'
         });
-        expect(getEventAnnouncementDeliveryClaim(db, event.id, 'calendar_hint')).toMatchObject({
+        expect(getEventAnnouncementDeliveryClaim(db, event.id, 'calendar_hint', 'initial')).toMatchObject({
           status: 'uncertain'
         });
 
@@ -4326,6 +4399,7 @@ describe('official.community-events', () => {
           eventId: event.id,
           scopeId: event.scopeId,
           kind: 'calendar_hint',
+          deliveryKey: 'initial',
           chatId: 'announce@g.us',
           text: 'Subscribe',
           sender: transport
@@ -4427,6 +4501,7 @@ describe('official.community-events', () => {
           eventId,
           scopeId: 'scope-1',
           kind: 'event_group_hint',
+          deliveryKey: 'initial',
           chatId: 'announce@g.us',
           messageId: 'group-hint-existing'
         });
@@ -4490,8 +4565,7 @@ describe('official.community-events', () => {
           profileId: 'climbing',
           answers: {},
           subgroupChatId: 'event-group@g.us',
-          actorWid: 'operator@c.us',
-          actorLabel: 'Operator'
+          actorIdentityId: 'identity-operator'
         };
 
         const mismatched = await adoptEventLifecycle({
@@ -4527,7 +4601,8 @@ describe('official.community-events', () => {
         expect(activeTransport.sendText).toHaveBeenCalledOnce();
         expect(activeTransport.sendText).toHaveBeenCalledWith(
           'announce@g.us',
-          'Alice: subscribe to Events: https://operator.example/events.ics?token=calendar-token'
+          'Alice: subscribe to Events: https://operator.example/events.ics?token=calendar-token',
+          { idempotencyKey: `community-events:calendar_hint:${eventId}:initial` }
         );
         expect(getGroupInviteCode).not.toHaveBeenCalled();
         expect(enqueuePluginJob).toHaveBeenCalledOnce();
@@ -4617,8 +4692,7 @@ describe('official.community-events', () => {
               style: 'Bouldering'
             },
             subgroupChatId: 'event-group@g.us',
-            actorWid: 'operator@c.us',
-            actorLabel: 'Operator'
+            actorIdentityId: 'identity-operator'
           }
         });
 
@@ -4702,8 +4776,7 @@ describe('official.community-events', () => {
               style: 'Bouldering'
             },
             subgroupChatId: 'event-group@g.us',
-            actorWid: 'operator@c.us',
-            actorLabel: 'Operator'
+            actorIdentityId: 'identity-operator'
           }
         });
 
@@ -4801,6 +4874,7 @@ describe('official.community-events', () => {
           eventId,
           scopeId: 'scope-1',
           kind: 'poll',
+          deliveryKey: 'initial',
           chatId: 'announce@g.us',
           messageId: 'poll-message-1',
           createdAt: '2026-07-01T00:00:00.000Z'
@@ -4809,6 +4883,7 @@ describe('official.community-events', () => {
           eventId,
           scopeId: 'scope-1',
           kind: 'calendar_hint',
+          deliveryKey: 'initial',
           chatId: 'announce@g.us',
           messageId: 'hint-message-1',
           createdAt: '2026-07-01T00:01:00.000Z'
@@ -4884,11 +4959,13 @@ describe('official.community-events', () => {
           groupId: 'group-1',
           groupWid: 'source@g.us',
           profileId: 'climbing',
+          profileRevision: 'profile-revision-test',
           profileLabel: 'Climbing',
           origin: 'created',
-          eventStatus: 'active',
+          eventStatus: 'completed',
           groupLifecycleStatus: 'poll_closed',
           calendarStatus: 'included',
+          actorIdentityId: 'identity-alice',
           actorWid: 'alice@c.us',
           actorLabel: 'Alice',
           announcementGroupWid: 'announce@g.us',
@@ -4956,7 +5033,7 @@ describe('official.community-events', () => {
           reason: 'event cleanup'
         });
         expect(getEvent(db, eventId)).toMatchObject({
-          eventStatus: 'active',
+          eventStatus: 'completed',
           groupLifecycleStatus: 'cleanup_failed',
           calendarStatus: 'included',
           subgroupChatId: 'event-group@g.us',
@@ -4975,6 +5052,116 @@ describe('official.community-events', () => {
             lastFailureAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/)
           }
         });
+      } finally {
+        registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('does not dismantle a subgroup when an edit moves the cleanup deadline before the cleanup claim', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-cleanup-edit-race-db-'));
+    try {
+      await migratePluginDatabases({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases,
+        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+      });
+      const registry = createPluginDatabaseRegistry({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases
+      });
+      try {
+        const db = eventsDatabase(registry);
+        const event = eventFixture({
+          id: 'evt-cleanup-edit-race',
+          groupLifecycleStatus: 'poll_closed',
+          subgroupChatId: 'event-group@g.us',
+          subgroupTitle: 'Bouldering in Sintra',
+          localDate: '2026-07-11',
+          localTime: '09:30',
+          closedAt: '2026-07-11T00:30:00.000Z'
+        });
+        insertEvent(db, event);
+        const movedCleanupAt = '2026-09-15T08:30:00.000Z';
+        const movedUpdatedAt = '2026-08-04T12:00:00.000Z';
+        const dismantleManagedGroup = vi.fn();
+        const configFor = vi.fn(async () => {
+          const current = getEvent(db, event.id)!;
+          expect(updateEventStructuredData(db, {
+            eventId: current.id,
+            profileRevision: current.profileRevision,
+            pollQuestion: current.pollQuestion!,
+            pollOptions: current.pollOptions,
+            responseClasses: current.responseClasses,
+            answers: current.answers,
+            ...(current.eventLocation ? { eventLocation: current.eventLocation } : {}),
+            startsAt: current.startsAt,
+            startsAtUtc: current.startsAtUtc ?? current.startsAt,
+            timezone: current.timezone,
+            localDate: current.localDate!,
+            ...(current.localTime ? { localTime: current.localTime } : {}),
+            ...(current.place ? { place: current.place } : {}),
+            closeAt: current.closeAt,
+            cleanupAt: movedCleanupAt,
+            groupTitle: current.groupTitle,
+            calendarDurationMinutes: current.calendarDurationMinutes,
+            ...(current.calendarLocation ? { calendarLocation: current.calendarLocation } : {}),
+            ...(current.calendarDescription ? { calendarDescription: current.calendarDescription } : {}),
+            expectedUpdatedAt: current.updatedAt,
+            updatedAt: movedUpdatedAt
+          })).toBe(true);
+          return parseEventsConfig({ enabled: true, timezone: 'Europe/Lisbon' });
+        });
+        const context: PluginRuntimeContext = {
+          pluginId: EVENTS_PLUGIN_ID,
+          manifest: eventsManifest,
+          config: {
+            WHATSAPP_ACCOUNT_ID: 'profile-1',
+            PLUGIN_DATABASE_DIR: rootDir
+          } as never,
+          logger,
+          audit: { record: vi.fn().mockResolvedValue(undefined) },
+          dataStore: new MemoryPluginDataStore(),
+          ephemeralStore: new MemoryPluginEphemeralStore(EVENTS_PLUGIN_ID),
+          databases: registry,
+          queue: { add: vi.fn().mockResolvedValue(undefined) } as never,
+          i18n: new I18nService(),
+          configFor,
+          enabledFor: vi.fn().mockResolvedValue(true),
+          setConfig: vi.fn().mockResolvedValue(undefined),
+          dismantleManagedGroup
+        };
+        const actions = await createEventsHooks(context, { recoverJobs: false }).onPluginJob?.({
+          pluginId: EVENTS_PLUGIN_ID,
+          scopeId: event.scopeId,
+          groupId: event.groupId,
+          groupWid: event.groupWid,
+          receivedAt: new Date('2026-08-04T11:00:00.000Z'),
+          jobName: EVENTS_JOBS.cleanup,
+          payload: { eventId: event.id },
+          runAt: new Date(event.cleanupAt)
+        });
+
+        expect(configFor).toHaveBeenCalledOnce();
+        expect(dismantleManagedGroup).not.toHaveBeenCalled();
+        expect(getEvent(db, event.id)).toMatchObject({
+          cleanupAt: movedCleanupAt,
+          updatedAt: movedUpdatedAt,
+          groupLifecycleStatus: 'poll_closed'
+        });
+        expect(actions).toContainEqual(expect.objectContaining({
+          type: 'audit.record',
+          action: 'events.job.skipped',
+          metadataJson: expect.objectContaining({
+            reason: 'cleanup deadline or lifecycle changed'
+          })
+        }));
       } finally {
         registry.closeAll();
       }
@@ -5005,6 +5192,7 @@ describe('official.community-events', () => {
         insertEvent(db, eventFixture({
           id: eventId,
           pollWaMsgId: 'poll-partial-cleanup',
+          eventStatus: 'completed',
           groupLifecycleStatus: 'cleanup_failed',
           subgroupChatId: 'event-group@g.us',
           subgroupTitle: 'Bouldering in Sintra',
@@ -5121,11 +5309,13 @@ describe('official.community-events', () => {
           groupId: 'group-1',
           groupWid: 'source@g.us',
           profileId: 'climbing',
+          profileRevision: 'profile-revision-test',
           profileLabel: 'Climbing',
           origin: 'created',
           eventStatus: 'cancelled',
           groupLifecycleStatus: 'poll_closed',
           calendarStatus: 'cancelled',
+          actorIdentityId: 'identity-alice',
           actorWid: 'alice@c.us',
           actorLabel: 'Alice',
           announcementGroupWid: 'announce@g.us',
@@ -5193,6 +5383,7 @@ describe('official.community-events', () => {
           i18n: new I18nService(),
           configFor: vi.fn().mockResolvedValue(parseEventsConfig({ enabled: true, timezone: 'Europe/Lisbon' })),
           enabledFor: vi.fn().mockResolvedValue(true),
+          resolveIdentityAddress: async (wid) => identityAddressResolution(wid),
           pollVoteReadbackFor,
           dismantleManagedGroup
         }, { recoverJobs: false });
@@ -5342,6 +5533,8 @@ function adoptionContext(input: {
   pollVoteReadbackFor?: PluginCommandContext['pollVoteReadbackFor'] | undefined;
   registerManagedGroup?: PluginCommandContext['registerManagedGroup'] | undefined;
   enqueuePluginJob?: NonNullable<PluginCommandContext['enqueuePluginJob']> | undefined;
+  resolveIdentityAddress?: NonNullable<PluginCommandContext['resolveIdentityAddress']> | undefined;
+  resolveStableIdentityById?: NonNullable<PluginCommandContext['resolveStableIdentityById']> | undefined;
 }): PluginCommandContext {
   const i18n = new I18nService();
   i18n.registerDefaultCatalog(i18n.getDefaultLocale(), eventsManifest.messageNamespace, eventsManifest.defaultMessages);
@@ -5366,6 +5559,12 @@ function adoptionContext(input: {
     enabledFor: vi.fn().mockResolvedValue(true),
     setConfig: vi.fn().mockResolvedValue(undefined),
     enqueuePluginJob: input.enqueuePluginJob ?? vi.fn().mockResolvedValue(undefined),
+    resolveIdentityAddress: input.resolveIdentityAddress ?? vi.fn(async (wid: string) =>
+      identityAddressResolution(wid)
+    ),
+    resolveStableIdentityById: input.resolveStableIdentityById ?? vi.fn(async (identityId: string) =>
+      identityAddressResolution('operator@c.us', ['operator@c.us'], 'operator@c.us', 'Operator', identityId)
+    ),
     ...(input.botCapabilitiesFor ? { botCapabilitiesFor: input.botCapabilitiesFor } : {}),
     getGroupMetadataSnapshot: input.getGroupMetadataSnapshot ?? vi.fn(async (groupWid: string) =>
       groupWid === 'community@g.us'
@@ -5415,10 +5614,18 @@ function groupCapabilities(overrides: Partial<GroupCapabilities> = {}): GroupCap
   };
 }
 
-function pollVote(pollWaMsgId: string, voterWid: string, optionName: string, optionNumber: number, optionId?: string | undefined): PollVoteUpdate {
+function pollVote(
+  pollWaMsgId: string,
+  voterWid: string,
+  optionName: string,
+  optionNumber: number,
+  optionId?: string | undefined,
+  voterIdentityId = `identity:${voterWid}`
+): PluginPollVote {
   return {
     pollWaMsgId,
     pollChatId: 'announce@g.us',
+    voterIdentityId,
     voterWid,
     selectedOptions: [{ name: optionName, number: optionNumber, ...(optionId ? { id: optionId } : {}) }],
     selectedOptionIds: optionId ? [optionId] : [],
@@ -5427,13 +5634,14 @@ function pollVote(pollWaMsgId: string, voterWid: string, optionName: string, opt
   };
 }
 
-function eventFixture(overrides: Partial<StoredEventRecord> = {}): StoredEventRecord {
+function eventFixture(overrides: Partial<StoredEventRecord> = {}): NewStoredEventRecord {
   return {
     id: 'evt-fixture',
     scopeId: 'scope-1',
     groupId: 'group-1',
     groupWid: 'source@g.us',
     profileId: 'climbing',
+    profileRevision: 'profile-revision-test',
     profileLabel: 'Climbing',
     eventStatus: 'active',
     groupLifecycleStatus: 'poll_open',
@@ -5470,6 +5678,7 @@ function eventFixture(overrides: Partial<StoredEventRecord> = {}): StoredEventRe
     createdAt: '2026-07-01T00:00:00.000Z',
     updatedAt: '2026-07-01T00:00:00.000Z',
     ...overrides,
+    actorIdentityId: overrides.actorIdentityId ?? 'identity-alice',
     origin: overrides.origin ?? 'created'
   };
 }

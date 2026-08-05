@@ -4,7 +4,7 @@ import { CommandRouter } from '../src/adminBot/router/commandRouter';
 import { parseCommand } from '../src/adminBot/router/commandParser';
 import { MockTransportAdapter, type NormalizedMessage } from './support/transportTypes';
 import type { AuditRecordInput } from '../src/platform/audit/auditLog';
-import { identityAddressResolution } from './identityAddressTestDouble';
+import { testMessageActor } from './identityAddressTestDouble';
 
 describe('CommandRouter', () => {
   it('rejects duplicate namespace/subcommand registrations', () => {
@@ -429,12 +429,7 @@ async function route(router: CommandRouter, body: string) {
 }
 
 function testActor(wid = 'user@c.us') {
-  return {
-    wid,
-    aliases: [wid],
-    identityAddress: identityAddressResolution(wid),
-    fromMe: false
-  };
+  return testMessageActor(wid);
 }
 
 function message(body: string): NormalizedMessage {

@@ -102,7 +102,7 @@ function knownAccountInventoryDb(input: { runtimeBindingId: string; groupWid: st
     ...(include?.group ? { group } : {})
   });
 
-  return {
+  const db = {
     groupRegistry: {
       findMany: vi.fn(async () => [group])
     },
@@ -141,9 +141,15 @@ function knownAccountInventoryDb(input: { runtimeBindingId: string; groupWid: st
       })
     },
     waIdentityAlias: {
-      findUnique: vi.fn(async () => null)
-    }
+      findUnique: vi.fn(async () => null),
+      create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => ({ id: 'alias-1', ...data })),
+      update: vi.fn(async () => ({}))
+    },
+    $executeRaw: vi.fn(async () => 1)
   };
+  return Object.assign(db, {
+    $transaction: vi.fn(async (operation: (tx: typeof db) => Promise<unknown>) => operation(db))
+  });
 }
 
 function matchesField(value: unknown, filter: unknown): boolean {

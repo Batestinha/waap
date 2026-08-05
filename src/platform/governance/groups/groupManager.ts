@@ -1,8 +1,8 @@
 import { EnrollmentStatus, ManagementMode, Prisma, ScopeKind, type PrismaClient } from '@prisma/client';
 import { prisma } from '../../db/prisma';
 import type { CommunityLinkedGroup, GroupCapabilities, GroupMetadataSnapshot, KnownGroup, TransportAdapter } from '../../transport/transportTypes';
-import { IdentityRepository } from '../owners/identityRepository';
 import { IdentityAccessService } from '../authz/accessPlanes';
+import { IdentityAddressService } from '../../identity/identityAddressService';
 import type { AuditLogger } from '../../audit/auditLog';
 import { PrismaAuditLogger } from '../../audit/auditLog';
 import { logger } from '../../logging/logger';
@@ -204,7 +204,7 @@ export interface GroupManagerOptions {
 }
 
 export class GroupManager {
-  private readonly identities: IdentityRepository;
+  private readonly identityAddresses: IdentityAddressService;
   private readonly access: IdentityAccessService;
 
   constructor(
@@ -214,7 +214,7 @@ export class GroupManager {
     private readonly runtimeBindingId: string = resolveRuntimeBindingId(undefined, whatsAppAccountId),
     private readonly options: GroupManagerOptions = {}
   ) {
-    this.identities = new IdentityRepository(db);
+    this.identityAddresses = new IdentityAddressService(db);
     this.access = new IdentityAccessService(db, whatsAppAccountId, this.runtimeBindingId);
   }
 
@@ -594,7 +594,7 @@ export class GroupManager {
   async addCurrentGroup(actorWid: string, chatId: string, displayName?: string | undefined): Promise<string> {
     await ensureRuntimeBinding(this.db, this.runtimeBindingId, undefined, this.whatsAppAccountId);
     await this.clearDiscoverySuppression(chatId);
-    const actor = await this.identities.ensureIdentity(actorWid);
+    const actor = await this.identityAddresses.ensureIdentity(actorWid);
     const existing = await this.db.groupRegistry.findUnique({ where: this.groupChatWhere(chatId) });
     const requestedDisplayName = displayName?.trim();
     const effectiveDisplayName = requestedDisplayName || existing?.displayName || chatId;
@@ -635,7 +635,7 @@ export class GroupManager {
   async registerManagedGroup(chatId: string, actorWid: string, displayName?: string | undefined): Promise<GroupInspectionSummary> {
     await ensureRuntimeBinding(this.db, this.runtimeBindingId, undefined, this.whatsAppAccountId);
     await this.clearDiscoverySuppression(chatId);
-    const actor = await this.identities.ensureIdentity(actorWid);
+    const actor = await this.identityAddresses.ensureIdentity(actorWid);
     const existing = await this.db.groupRegistry.findUnique({
       where: this.groupChatWhere(chatId),
       select: { displayName: true }
@@ -673,7 +673,7 @@ export class GroupManager {
       return null;
     }
 
-    const actor = await this.identities.ensureIdentity(actorWid);
+    const actor = await this.identityAddresses.ensureIdentity(actorWid);
     const previousStatus = group.enrollmentStatus;
     const previousScopeIds = group.scopes.map((link) => link.scopeId);
     await this.db.scopeGroup.deleteMany({
@@ -800,7 +800,7 @@ export class GroupManager {
 
   async newScope(actorWid: string, kind: ScopeKind, name: string): Promise<string> {
     await ensureWhatsAppAccount(this.db, this.whatsAppAccountId);
-    const actor = await this.identities.ensureIdentity(actorWid);
+    const actor = await this.identityAddresses.ensureIdentity(actorWid);
     const scope = await this.db.scope.create({
       data: { whatsAppAccountId: this.whatsAppAccountId, kind, name, createdByIdentityId: actor.id }
     });
@@ -1699,7 +1699,7 @@ export class GroupManager {
     auditAction: string;
   }): Promise<GroupStateMutationResult> {
     const [actor, group] = await Promise.all([
-      this.identities.ensureIdentity(input.actorWid),
+      this.identityAddresses.ensureIdentity(input.actorWid),
       this.db.groupRegistry.update({
         where: { id: input.groupId },
         data: input.data,
@@ -1731,7 +1731,7 @@ export class GroupManager {
     action: string,
     targetJson: Record<string, unknown>
   ): Promise<void> {
-    const actor = await this.identities.ensureIdentity(actorWid);
+    const actor = await this.identityAddresses.ensureIdentity(actorWid);
     await this.audit.record({
       actorIdentityId: actor.id,
       groupId,

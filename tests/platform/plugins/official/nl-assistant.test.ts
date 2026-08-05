@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { describe, expect, it, vi } from 'vitest';
 import type { GroupCapabilities, NormalizedMessage } from '../../../support/transportTypes';
 import type { MessageActor } from '../../../../src/platform/identity/messageActor';
-import { identityAddressResolution } from '../../../identityAddressTestDouble';
+import { identityAddressResolution, testMessageActor } from '../../../identityAddressTestDouble';
 import { I18nService } from '../../../../src/platform/i18n';
 import { BUNDLED_PLUGINS } from '../../../../src/platform/pluginRuntime/registry';
 import { validatePluginManifest } from '../../../../src/platform/pluginRuntime/manifest';
@@ -160,12 +160,12 @@ describe('official.nl-assistant', () => {
     expect(model.decide).toHaveBeenCalledWith(expect.objectContaining({
       context: expect.objectContaining({
         message: expect.objectContaining({
-          mentionedBot: true
+          mentionsBot: true
         })
       })
     }));
     expect(explainPermission).toHaveBeenCalledWith(expect.objectContaining({
-      actorWid: 'admin@c.us',
+      actorIdentityId: 'identity:admin@c.us',
       action: 'assistant.allowed',
       scopeId: 'scope-1',
       pluginId: assistantManifest.pluginId,
@@ -292,6 +292,7 @@ describe('official.nl-assistant', () => {
     expect(explainPermission).toHaveBeenCalledWith(expect.objectContaining({
       action: 'assistant.allowed',
       requiresCurrentManagedGroupMembership: true,
+      currentManagedGroupMembershipMode: 'effective_scope',
       allowCurrentManagedGroupMember: true
     }));
   });
@@ -418,8 +419,8 @@ describe('official.nl-assistant', () => {
         waMsgId: 'persisted-1',
         authorWid: '256967977214104@lid',
         senderWid: '256967977214104@lid',
+        authorIdentityId: 'identity-diogo',
         authorDisplayName: 'Diogo Felicissimo',
-        authorAliases: ['256967977214104@lid', '351910070645@c.us'],
         fromMe: false,
         timestamp: '2026-06-11T12:00:00.000Z',
         type: 'chat',
@@ -434,8 +435,8 @@ describe('official.nl-assistant', () => {
     });
     expect(context?.messages[0]).toMatchObject({
       waMsgId: 'persisted-1',
+      authorIdentityId: 'identity-diogo',
       authorDisplayName: 'Diogo Felicissimo',
-      authorAliases: ['256967977214104@lid', '351910070645@c.us'],
       ageMinutes: 1440
     });
   });
@@ -715,7 +716,7 @@ describe('official.nl-assistant', () => {
     }));
   });
 
-  it('handles mention aliases for bot LID and phone WIDs', async () => {
+  it('uses the platform-resolved bot identity and mention decision', async () => {
     const model = fakeModel({ kind: 'final', text: 'assistant answer' });
     const runtime = assistantRuntime({ enabled: true });
     const resolveLocale = vi.spyOn(runtime.i18n, 'resolveLocale').mockResolvedValue({
@@ -729,8 +730,8 @@ describe('official.nl-assistant', () => {
     const actions = await enabled.onMessage?.(messageEvent({
       body: '@Magnélson como funciona o plugin de piwigo?',
       mentionedWids: ['219606660714619@lid'],
-      botWid: '351920121402@c.us',
-      botWids: ['351920121402@c.us', '219606660714619@lid']
+      botIdentityId: 'identity-bot',
+      mentionsBot: true
     }));
 
     expect(actions).toContainEqual(expect.objectContaining({
@@ -740,7 +741,8 @@ describe('official.nl-assistant', () => {
     expect(model.decide).toHaveBeenCalledWith(expect.objectContaining({
       context: expect.objectContaining({
         message: expect.objectContaining({
-          mentionedBot: true
+          botIdentityId: 'identity-bot',
+          mentionsBot: true
         }),
         responseLocale: {
           locale: 'pt-PT',
@@ -844,7 +846,7 @@ describe('official.nl-assistant', () => {
         authorWid: 'admin@c.us',
         mentions: [{ wid: 'bot@mock', token: '@bot' }]
       }),
-      actor: { wid: 'admin@c.us', aliases: ['admin@c.us'], fromMe: false },
+      actor: testMessageActor('admin@c.us'),
       scopeId: 'scope-1',
       groupId: 'group-1',
       groupWid: 'group@g.us',
@@ -885,7 +887,7 @@ describe('official.nl-assistant', () => {
       scopeId: 'scope-1',
       message: original,
       role: 'user',
-      actor: { wid: 'admin@c.us', aliases: ['admin@c.us'], fromMe: false },
+      actor: testMessageActor('admin@c.us'),
       text: original.body,
       source: 'group:mention',
       invocation: 'mention',
@@ -979,7 +981,7 @@ describe('official.nl-assistant', () => {
       scopeId: 'scope-1',
       message: original,
       role: 'user',
-      actor: { wid: 'admin@c.us', aliases: ['admin@c.us'], fromMe: false },
+      actor: testMessageActor('admin@c.us'),
       text: original.body,
       source: 'group:mention',
       invocation: 'mention',
@@ -1038,7 +1040,7 @@ describe('official.nl-assistant', () => {
     const model = fakeModel({ kind: 'final', text: 'thread and ambient answer' });
     const threadStore = new MemoryAssistantThreadStore(365 * 24 * 60 * 60);
     const ambientStore = new MemoryAssistantAmbientContextStore();
-    const actor: MessageActor = { wid: 'admin@c.us', aliases: ['admin@c.us'], fromMe: false };
+    const actor: MessageActor = testMessageActor('admin@c.us');
     const original = normalizedMessage({
       id: 'user-1',
       chatId: 'group@g.us',
@@ -1123,7 +1125,7 @@ describe('official.nl-assistant', () => {
   it('branches from the quoted assistant message instead of the latest thread message', async () => {
     const model = fakeModel({ kind: 'final', text: 'branched answer' });
     const threadStore = new MemoryAssistantThreadStore(365 * 24 * 60 * 60);
-    const actor: MessageActor = { wid: 'admin@c.us', aliases: ['admin@c.us'], fromMe: false };
+    const actor: MessageActor = testMessageActor('admin@c.us');
     const user1 = normalizedMessage({
       id: 'user-1',
       chatId: 'group@g.us',
@@ -1359,13 +1361,12 @@ describe('official.nl-assistant', () => {
   });
 
   it('shares quota across account identity aliases', async () => {
-    const quotaStore = new MemoryAssistantQuotaStore((wid) =>
-      wid === 'admin@c.us' || wid === 'alias@lid' ? 'identity-1' : wid
-    );
+    const quotaStore = new MemoryAssistantQuotaStore();
     const model = fakeModel({ kind: 'final', text: 'openai answer' });
     const harness = assistantHarness({
       model,
       quotaStore,
+      identityAddressFor: (wid) => identityAddressResolution(wid, [wid, 'admin@c.us']),
       config: openAiConfig({
         quota: {
           accountDailyLimit: 1,
@@ -1384,8 +1385,8 @@ describe('official.nl-assistant', () => {
 
   it('private direct assistant requests use actor-aware config', async () => {
     const model = fakeModel({ kind: 'final', text: 'openai answer' });
-    const configFor = vi.fn(async (_scopeId: string, actorWid?: string) =>
-      actorWid === 'actor@c.us'
+    const configFor = vi.fn(async (_scopeId: string, actorIdentityId?: string) =>
+      actorIdentityId === 'identity:actor@c.us'
         ? openAiConfig({ quota: { accountDailyLimit: 0, accountMonthlyLimit: 500, scopeDailyLimit: null } })
         : { enabled: true }
     );
@@ -1397,7 +1398,7 @@ describe('official.nl-assistant', () => {
 
     const result = await harness.ask('how should we handle spam?', { actorWid: 'actor@c.us' });
 
-    expect(configFor).toHaveBeenCalledWith('scope-1', 'actor@c.us');
+    expect(configFor).toHaveBeenCalledWith('scope-1', 'identity:actor@c.us');
     expect(result.text).toContain('Assistant request limit reached.');
     expectNoMemberInternals(result.text);
     expect(model.decide).not.toHaveBeenCalled();
@@ -1499,7 +1500,7 @@ describe('official.nl-assistant', () => {
     expect(configureIdentity).not.toHaveBeenCalled();
 
     const updated = await harness.run('/assistant quota target@c.us daily=20 monthly=500 scopeDaily=200 mode=enforce enabled=true');
-    expect(configureIdentity).toHaveBeenCalledWith('scope-1', 'target@c.us', {
+    expect(configureIdentity).toHaveBeenCalledWith('scope-1', 'identity:target@c.us', {
       quota: {
         enabled: true,
         mode: 'enforce',
@@ -1507,14 +1508,19 @@ describe('official.nl-assistant', () => {
         accountMonthlyLimit: 500,
         scopeDailyLimit: 200
       }
-    }, 'admin@c.us');
+    }, 'identity:admin@c.us');
     expect(updated.pluginActions).toContainEqual(expect.objectContaining({
       type: 'audit.record',
       action: 'assistant.quota.config.changed'
     }));
 
     const cleared = await harness.run('/assistant quota target@c.us clear');
-    expect(unsetIdentityConfig).toHaveBeenCalledWith('scope-1', 'target@c.us', 'quota', 'admin@c.us');
+    expect(unsetIdentityConfig).toHaveBeenCalledWith(
+      'scope-1',
+      'identity:target@c.us',
+      'quota',
+      'identity:admin@c.us'
+    );
     expect(cleared.pluginActions).toContainEqual(expect.objectContaining({
       type: 'audit.record',
       action: 'assistant.quota.config.changed'
@@ -1766,15 +1772,21 @@ describe('official.nl-assistant', () => {
     await expect(harness.ephemeralStore.get(`assistant-tool-execution:${pendingId}`)).resolves.toMatchObject({
       id: pendingId,
       chatId: 'admin@c.us',
-      actorWid: 'admin@c.us'
+      actorIdentityId: 'identity:admin@c.us'
     });
-    await expect(harness.ephemeralStore.get('assistant-tool-execution-index:admin@c.us:admin@c.us')).resolves.toEqual([pendingId]);
+    await expect(harness.ephemeralStore.get(`assistant-tool-execution:${pendingId}`)).resolves.not.toHaveProperty('actorWid');
+    await expect(harness.ephemeralStore.get(`assistant-tool-execution:${pendingId}`)).resolves.not.toHaveProperty('actorAliases');
+    await expect(harness.ephemeralStore.get(`assistant-tool-execution:${pendingId}`)).resolves.not.toHaveProperty('actorIdentityAddress');
+    await expect(harness.ephemeralStore.get('assistant-tool-execution-index:admin@c.us:identity:admin@c.us')).resolves.toEqual([pendingId]);
+    expect(promptChoice).toHaveBeenCalledWith(expect.objectContaining({
+      eligibleVoterIdentityIds: ['identity:admin@c.us']
+    }));
 
     const cancelled = await cancelPendingAssistantToolApprovals({
       ephemeralStore: harness.ephemeralStore,
       flowEngine: { cancelPromptBySubject } as never,
       chatId: 'admin@c.us',
-      actorWids: ['admin@c.us']
+      actorIdentityId: 'identity:admin@c.us'
     });
 
     expect(cancelled).toBeGreaterThan(0);
@@ -1783,8 +1795,33 @@ describe('official.nl-assistant', () => {
       subjectId: pendingId
     });
     await expect(harness.ephemeralStore.get(`assistant-tool-execution:${pendingId}`)).resolves.toBeUndefined();
-    await expect(harness.ephemeralStore.get('assistant-tool-execution-index:admin@c.us:admin@c.us')).resolves.toBeUndefined();
+    await expect(harness.ephemeralStore.get('assistant-tool-execution-index:admin@c.us:identity:admin@c.us')).resolves.toBeUndefined();
     expect(assistantTool.run).not.toHaveBeenCalled();
+  });
+
+  it('fails closed and deletes legacy alias-derived assistant approvals', async () => {
+    const ephemeralStore = new MemoryPluginEphemeralStore(assistantManifest.pluginId);
+    const pendingId = 'legacy-approval-1';
+    const indexKey = 'assistant-tool-execution-index:admin@c.us:identity:admin@c.us';
+    await ephemeralStore.set(`assistant-tool-execution:${pendingId}`, {
+      id: pendingId,
+      chatId: 'admin@c.us',
+      scopeId: 'scope-1',
+      actorWid: 'admin@c.us',
+      actorAliases: ['admin@c.us', 'admin@lid'],
+      actorIdentityAddress: identityAddressResolution('admin@c.us'),
+      calls: []
+    });
+    await ephemeralStore.set(indexKey, [pendingId]);
+
+    await expect(cancelPendingAssistantToolApprovals({
+      ephemeralStore,
+      chatId: 'admin@c.us',
+      actorIdentityId: 'identity:admin@c.us'
+    })).resolves.toBe(0);
+
+    await expect(ephemeralStore.get(`assistant-tool-execution:${pendingId}`)).resolves.toBeUndefined();
+    await expect(ephemeralStore.get(indexKey)).resolves.toBeUndefined();
   });
 
   it('cancels active assistant model calls through the run registry', async () => {
@@ -1821,13 +1858,13 @@ describe('official.nl-assistant', () => {
     expect(runRegistry.activeFor({
       runtimeBindingId: 'test-runtime',
       chatId: 'admin@c.us',
-      actorWids: ['admin@c.us']
+      actorIdentityId: 'identity:admin@c.us'
     })).toHaveLength(1);
 
     const cancelledRuns = runRegistry.cancel({
       runtimeBindingId: 'test-runtime',
       chatId: 'admin@c.us',
-      actorWids: ['admin@c.us'],
+      actorIdentityId: 'identity:admin@c.us',
       reason: 'Assistant request cancelled.'
     });
 
@@ -1840,7 +1877,7 @@ describe('official.nl-assistant', () => {
     expect(runRegistry.activeFor({
       runtimeBindingId: 'test-runtime',
       chatId: 'admin@c.us',
-      actorWids: ['admin@c.us']
+      actorIdentityId: 'identity:admin@c.us'
     })).toHaveLength(0);
   });
 
@@ -1908,6 +1945,7 @@ describe('official.nl-assistant', () => {
       purpose: 'official.nl-assistant.tool.confirm',
       subjectType: 'AssistantToolExecution',
       subjectId: pendingId,
+      voterIdentityId: 'identity:admin@c.us',
       voterWid: 'admin@c.us',
       selectedOptions: [{ id: 'confirm', label: 'Confirm', number: 1 }],
       selectionRule: PollSelectionRule.SINGLE
@@ -1915,6 +1953,7 @@ describe('official.nl-assistant', () => {
 
     expect(executeAssistantToolPluginActions).toHaveBeenCalledWith(expect.objectContaining({
       tool: assistantTool,
+      actorIdentityId: 'identity:admin@c.us',
       scopeId: 'scope-1',
       groupId: 'group-1',
       groupWid: 'group@g.us',
@@ -2091,7 +2130,7 @@ describe('official.nl-assistant', () => {
     await expect(commandInventoryForAssistant({
       commands,
       plane: 'managed_group',
-      actorWid: 'member@c.us',
+      actorIdentityId: 'identity-member',
       scopeId: 'scope-1',
       groupId: 'group-1',
       groupWid: 'group@g.us',
@@ -2105,7 +2144,7 @@ describe('official.nl-assistant', () => {
     await expect(commandInventoryForAssistant({
       commands,
       plane: 'platform_admin',
-      actorWid: 'admin@c.us',
+      actorIdentityId: 'identity-admin',
       scopeId: 'global-scope',
       catalog,
       explainPermission: async (input) => ({
@@ -2391,7 +2430,7 @@ function assistantHarness(input: {
   catalogConfigs?: Record<string, Record<string, unknown>> | undefined;
   model?: AssistantModel | undefined;
   quotaStore?: AssistantQuotaStore | undefined;
-  configFor?: ((scopeId: string, actorWid?: string | undefined) => Promise<Record<string, unknown>>) | undefined;
+  configFor?: ((scopeId: string, actorIdentityId?: string | undefined) => Promise<Record<string, unknown>>) | undefined;
   configureIdentity?: ReturnType<typeof vi.fn> | undefined;
   unsetIdentityConfig?: ReturnType<typeof vi.fn> | undefined;
   flowEngine?: Record<string, unknown> | undefined;
@@ -2401,6 +2440,7 @@ function assistantHarness(input: {
   assistantPlatformContext?: (() => Promise<{ summaries: string[] }>) | undefined;
   assistantRunRegistry?: AssistantRunRegistry | undefined;
   onAssistantStatusText?: (() => void) | undefined;
+  identityAddressFor?: ((wid: string) => ReturnType<typeof identityAddressResolution>) | undefined;
 } = {}) {
   const guard = {
     authorize: vi.fn().mockResolvedValue({
@@ -2417,6 +2457,12 @@ function assistantHarness(input: {
   const dataStore = new MemoryPluginDataStore();
   const ephemeralStore = new MemoryPluginEphemeralStore(assistantManifest.pluginId);
   const transport = new MockTransportAdapter('bot@mock', [], [], {}, {}, capabilities());
+  const identityAddressesById = new Map<string, ReturnType<typeof identityAddressResolution>>();
+  const resolveActorIdentity = (wid: string) => {
+    const resolution = (input.identityAddressFor ?? identityAddressResolution)(wid);
+    identityAddressesById.set(resolution.identityId, resolution);
+    return resolution;
+  };
   let config = { ...(input.config ?? {}) };
   const catalogEnabled: Record<string, boolean> = {
     'official.nl-assistant': true,
@@ -2443,6 +2489,14 @@ function assistantHarness(input: {
     manifest: assistantManifest,
     dataStore,
     ephemeralStore,
+    resolveIdentityAddress: async (wid) => resolveActorIdentity(wid),
+    resolveStableIdentityById: async (identityId) => {
+      const resolution = identityAddressesById.get(identityId);
+      if (!resolution) {
+        throw new Error(`Authoritative test identity ${identityId} is unavailable.`);
+      }
+      return resolution;
+    },
     configFor: input.configFor ?? (async () => config),
     enabledFor: async () => true,
     setConfig: async (_scopeId, patch) => {
@@ -2525,8 +2579,7 @@ function assistantHarness(input: {
         transport,
         actor: {
           wid: actorWid,
-          aliases: [actorWid],
-          identityAddress: identityAddressResolution(actorWid),
+          identityAddress: resolveActorIdentity(actorWid),
           fromMe: false
         },
         ...(options.signal ? { signal: options.signal } : {})
@@ -2538,6 +2591,7 @@ function assistantHarness(input: {
       signal?: AbortSignal | undefined;
     } = {}) {
       const actorWid = options.actorWid ?? 'admin@c.us';
+      const actorAddress = resolveActorIdentity(actorWid);
       const plane = options.plane ?? 'managed_group';
       const message = normalizedMessage({
         body: question,
@@ -2547,13 +2601,15 @@ function assistantHarness(input: {
         authorWid: actorWid,
         mentions: []
       });
-      const resolvedConfig = parseAssistantConfig(await (input.configFor ?? (async () => config))('scope-1', actorWid));
+      const resolvedConfig = parseAssistantConfig(await (input.configFor ?? (async () => config))(
+        'scope-1',
+        actorAddress.identityId
+      ));
       const result = await askAssistant({
         message,
         actor: {
           wid: actorWid,
-          aliases: [actorWid],
-          identityAddress: identityAddressResolution(actorWid),
+          identityAddress: actorAddress,
           fromMe: false
         },
         scopeId: 'scope-1',
@@ -2644,8 +2700,8 @@ function messageEvent(overrides: {
   mentionedWids: string[];
   replyToMessageId?: string | undefined;
   isQuoteReplyToBot?: boolean | undefined;
-  botWid?: string | undefined;
-  botWids?: string[] | undefined;
+  botIdentityId?: string | undefined;
+  mentionsBot?: boolean | undefined;
 }) {
   return {
     pluginId: assistantManifest.pluginId,
@@ -2659,18 +2715,18 @@ function messageEvent(overrides: {
 	      body: overrides.body,
 	      ...(overrides.replyToMessageId ? { replyTo: { messageId: overrides.replyToMessageId } } : {}),
 	      mentions: overrides.mentionedWids.map((wid) => ({ wid, token: `@${wid.split('@')[0]}` }))
-	    }),
+    }),
+    actorIdentityId: 'identity:admin@c.us',
     actorWid: 'admin@c.us',
     actor: {
       wid: 'admin@c.us',
-      aliases: ['admin@c.us'],
       identityAddress: identityAddressResolution('admin@c.us'),
       fromMe: false
     },
     isCommandLike: false,
+    mentionsBot: overrides.mentionsBot ?? (overrides.mentionedWids.length > 0),
     ...(overrides.isQuoteReplyToBot !== undefined ? { isQuoteReplyToBot: overrides.isQuoteReplyToBot } : {}),
-    botWid: overrides.botWid ?? 'bot@mock',
-    ...(overrides.botWids ? { botWids: overrides.botWids } : {})
+    botIdentityId: overrides.botIdentityId ?? 'identity-bot'
   };
 }
 
@@ -2687,10 +2743,8 @@ function openAiConfig(overrides: {
 class MemoryAssistantQuotaStore implements AssistantQuotaStore {
   private readonly counts = new Map<string, number>();
 
-  constructor(private readonly identityForWid: (wid: string) => string = (wid) => wid) {}
-
   async reserve(input: AssistantQuotaReservationInput): Promise<AssistantQuotaReservation> {
-    const identityId = this.identityForWid(input.actorWid);
+    const identityId = input.actorIdentityId;
     const dimensions = assistantQuotaDimensions(input.scopeId, input.quota, input.now);
     if (input.quota.mode === 'enforce') {
       for (const dimension of dimensions) {

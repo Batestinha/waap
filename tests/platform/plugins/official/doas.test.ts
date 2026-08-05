@@ -12,6 +12,7 @@ import { validatePluginManifest } from '../../../../src/platform/pluginRuntime/m
 import { MockTransportAdapter } from '../../../support/transportTypes';
 import { commandHarness } from './testUtils';
 import { filterAvailableHelpCommands } from '../../../../src/adminBot/router/helpAvailability';
+import { IdentityAddressTestDouble, identityAddressResolution } from '../../../identityAddressTestDouble';
 
 describe('official.doas', () => {
   it('validates its manifest and default config', () => {
@@ -69,7 +70,7 @@ describe('official.doas', () => {
       surface: 'group',
       knownType: 'bot_group',
       accessPlanes: ['group_admin'],
-      actorWids: ['admin@c.us'],
+      actorIdentityId: 'identity-admin',
       scopeId: 'scope-1',
       groupId: 'group-1',
       groupWid: 'group@g.us',
@@ -353,7 +354,38 @@ describe('official.doas', () => {
       confirmed: true,
       fanout: false,
       userWid: 'bot@mock',
-      botWid: 'bot@mock'
+      userIdentityId: 'identity-bot',
+      botIdentityId: 'identity-bot'
+    })).toEqual({ ok: false, reason: 'bot-target-protected' });
+  });
+
+  it('protects the WhatsApp session across authoritative PN and LID aliases', async () => {
+    const identities = new IdentityAddressTestDouble([
+      {
+        wid: '351920121402@c.us',
+        aliases: ['351920121402@c.us', '118000720031768@lid'],
+        identityId: 'identity-bot'
+      }
+    ]);
+    const harness = commandHarness(doasPlugin, { enabled: true }, {
+      getCurrentBotWid: async () => '351920121402@c.us',
+      resolveIdentityAddress: (wid) => identities.resolveStableIdentity(wid)
+    });
+
+    const result = await harness.run('/doas remove 118000720031768@lid --confirm');
+    expect(result).toMatchObject({
+      text: 'Refusing to demote, remove, or otherwise destructively target the WhatsApp session.'
+    });
+    expect(result.pluginActions).toBeUndefined();
+    expect(planDoasActions({
+      actionName: 'demote',
+      targets: [{ groupWid: 'group@g.us' }],
+      config: parseDoasConfig({ enabled: true }),
+      confirmed: true,
+      fanout: false,
+      userWid: '118000720031768@lid',
+      userIdentityId: 'identity-bot',
+      botIdentityId: 'identity-bot'
     })).toEqual({ ok: false, reason: 'bot-target-protected' });
   });
 
@@ -374,6 +406,20 @@ describe('official.doas', () => {
         { wid: 'member@c.us', displayName: 'Member', isAdmin: false, isSuperAdmin: false }
       ],
       getCurrentBotWid: async () => 'bot@mock',
+      resolveIdentityAddress: async (wid) => identityAddressResolution(
+        wid,
+        [wid],
+        wid,
+        undefined,
+        wid === 'admin@c.us' ? 'identity-admin' : `identity:${wid}`
+      ),
+      resolveStableIdentityById: async (identityId) => identityAddressResolution(
+        'admin@c.us',
+        ['admin@c.us'],
+        'admin@c.us',
+        undefined,
+        identityId
+      ),
       protectedWidsForActions: async () => ['owner@c.us'],
       explainPermission: async () => ({ allowed: true, reasons: ['ok'] })
     });
@@ -385,7 +431,18 @@ describe('official.doas', () => {
       scopeId: 'scope-1',
       groupId: 'group-1',
       groupWid: 'group@g.us',
-      actor: { wid: 'admin@c.us', aliases: ['admin@c.us'], fromMe: false },
+      actor: {
+        wid: 'admin@c.us',
+        aliases: ['admin@c.us'],
+        identityAddress: identityAddressResolution(
+          'admin@c.us',
+          ['admin@c.us'],
+          'admin@c.us',
+          undefined,
+          'identity-admin'
+        ),
+        fromMe: false
+      },
       message: { context: 'group', chatId: 'group@g.us' }
     } as never;
 
@@ -464,6 +521,7 @@ describe('official.doas', () => {
       configFor: vi.fn().mockResolvedValue({ enabled: true })
     }, {
       actorWid: 'admin@c.us',
+      actorIdentityId: 'identity-admin',
       scopeId: 'scope-1',
       groupId: 'group-1',
       groupWid: 'group@g.us',

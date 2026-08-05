@@ -516,6 +516,19 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
     confirmation: { required: true }
   }),
   action({
+    id: 'permission.reconcileAllows',
+    title: 'Reconcile allowed identities',
+    description: 'Atomically replace the explicit allow overrides for one permission and scope.',
+    domain: 'permissions',
+    commands: [],
+    mutation: 'durable',
+    dangerous: true,
+    permission: 'permission.grant',
+    runtime: 'operator-console',
+    status: 'implemented',
+    confirmation: { required: true }
+  }),
+  action({
     id: 'permission.deny',
     title: 'Deny permission',
     description: 'Create or update an explicit deny override.',

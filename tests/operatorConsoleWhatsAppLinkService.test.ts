@@ -9,6 +9,7 @@ import {
   baileysAuthHasRegisteredCredentials,
   OperatorConsoleWhatsAppLinkService
 } from '../src/platform/operatorConsole/whatsappLinkService';
+import { identityAddressResolution } from './identityAddressTestDouble';
 
 vi.mock('node:child_process', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:child_process')>();
@@ -660,6 +661,112 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
     expect(profiles.createBotForLinkedSession).toHaveBeenCalledWith('session-a');
   });
 
+  it('accepts a no-account ready LID when it has the session PN authoritative identity', async () => {
+    vi.mocked(fork).mockClear();
+    const child = linkerChild();
+    vi.mocked(fork).mockReturnValueOnce(child as never);
+    const db = linkDbFixture({ wid: '351111111111@c.us' });
+    const profiles = {
+      runningRuntimesForSession: vi.fn(async () => []),
+      stopBot: vi.fn(async () => undefined),
+      createBotForLinkedSession: vi.fn(async () => ({ runtimeBindingId: 'binding-alias' }))
+    };
+    const identityAddresses = identityAddressLookup({
+      '351111111111@c.us': 'identity-a',
+      '118000720031768@lid': 'identity-a'
+    });
+    const service = new OperatorConsoleWhatsAppLinkService(
+      { repoRoot: process.cwd() } as never,
+      profiles as never,
+      db as never,
+      identityAddresses as never
+    );
+
+    await service.startSessionLink('session-a');
+    child.emit('message', { type: 'ready', botWid: '118000720031768@lid' });
+    await flushPromises();
+
+    expect(db.rows.get('session-a')).toMatchObject({
+      state: WhatsAppSessionState.READY,
+      wid: '351111111111@c.us'
+    });
+    expect(profiles.createBotForLinkedSession).toHaveBeenCalledWith('session-a');
+  });
+
+  it.each([
+    {
+      label: 'different',
+      identities: {
+        '351111111111@c.us': 'identity-a',
+        '118000720031768@lid': 'identity-b'
+      }
+    },
+    {
+      label: 'unresolved',
+      identities: { '351111111111@c.us': 'identity-a' }
+    }
+  ])('rejects a $label no-account ready identity', async ({ identities, label }) => {
+    vi.mocked(fork).mockClear();
+    const child = linkerChild();
+    vi.mocked(fork).mockReturnValueOnce(child as never);
+    const db = linkDbFixture({ wid: '351111111111@c.us' });
+    const profiles = {
+      runningRuntimesForSession: vi.fn(async () => []),
+      stopBot: vi.fn(async () => undefined),
+      createBotForLinkedSession: vi.fn(async () => ({ runtimeBindingId: 'should-not-exist' }))
+    };
+    const service = new OperatorConsoleWhatsAppLinkService(
+      { repoRoot: process.cwd() } as never,
+      profiles as never,
+      db as never,
+      identityAddressLookup(identities) as never
+    );
+
+    await service.startSessionLink('session-a');
+    child.emit('message', { type: 'ready', botWid: '118000720031768@lid' });
+    await flushPromises();
+
+    expect(db.rows.get('session-a')).toMatchObject({
+      state: WhatsAppSessionState.FAILED,
+      lastError: expect.stringContaining(
+        label === 'unresolved' ? 'Authoritative identity resolution failed' : 'Refusing to link'
+      )
+    });
+    expect(profiles.createBotForLinkedSession).not.toHaveBeenCalled();
+  });
+
+  it('requires authoritative identity resolution for an exact no-account ready address', async () => {
+    vi.mocked(fork).mockClear();
+    const child = linkerChild();
+    vi.mocked(fork).mockReturnValueOnce(child as never);
+    const db = linkDbFixture({ wid: '351111111111@c.us' });
+    const profiles = {
+      runningRuntimesForSession: vi.fn(async () => []),
+      stopBot: vi.fn(async () => undefined),
+      createBotForLinkedSession: vi.fn(async () => ({ runtimeBindingId: 'binding-exact' }))
+    };
+    const identityAddresses = identityAddressLookup({
+      '351111111111@c.us': 'identity-a'
+    });
+    identityAddresses.findByWid.mockRejectedValue(new Error('identity database unavailable'));
+    const service = new OperatorConsoleWhatsAppLinkService(
+      { repoRoot: process.cwd() } as never,
+      profiles as never,
+      db as never,
+      identityAddresses as never
+    );
+
+    await service.startSessionLink('session-a');
+    child.emit('message', { type: 'ready', botWid: '351111111111@c.us' });
+    await flushPromises();
+
+    expect(db.rows.get('session-a')).toMatchObject({
+      state: WhatsAppSessionState.READY,
+      wid: '351111111111@c.us'
+    });
+    expect(identityAddresses.resolveStableIdentity).toHaveBeenCalledWith('351111111111@c.us', 'web');
+  });
+
   it('stores a provider display name for an existing placeholder-named account on ready', async () => {
     vi.mocked(fork).mockClear();
     const child = new EventEmitter() as EventEmitter & {
@@ -702,6 +809,7 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
     await flushPromises();
 
     expect(db.accounts.get('account-a')).toMatchObject({
+      identityId: 'identity-1',
       wid: '351222333444@c.us',
       phoneNumber: '351222333444',
       displayName: 'Magnelson'
@@ -1070,6 +1178,161 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
             linked: true,
             userWid: '351111111111@c.us'
           })
+        ])
+      }
+    });
+  });
+
+  it('verifies a stored provider link when its LID and the session PN have the same authoritative identity', async () => {
+    const db = linkDbFixture({
+      whatsAppAccountId: 'account-a',
+      accountWid: '351111111111@c.us'
+    });
+    db.providerLinks.set('account-a:baileys', {
+      whatsAppAccountId: 'account-a',
+      whatsAppSessionId: 'session-a',
+      providerId: 'baileys',
+      role: 'feature',
+      status: WhatsAppProviderLinkStatus.LINKED,
+      linkedWid: '118000720031768@lid',
+      lastError: null
+    });
+    const identityAddresses = identityAddressLookup({
+      '351111111111@c.us': 'identity-a',
+      '118000720031768@lid': 'identity-a'
+    });
+    const service = new OperatorConsoleWhatsAppLinkService(
+      { repoRoot: process.cwd() } as never,
+      { runningRuntimesForSession: vi.fn(async () => []) } as never,
+      db as never,
+      identityAddresses as never
+    );
+
+    await expect(service.sessionState('session-a')).resolves.toMatchObject({
+      session: {
+        providers: expect.arrayContaining([
+          expect.objectContaining({ providerId: 'baileys', status: 'linked', linked: true })
+        ])
+      }
+    });
+    expect(identityAddresses.findByWid).toHaveBeenCalledWith('351111111111@c.us');
+    expect(identityAddresses.findByWid).toHaveBeenCalledWith('118000720031768@lid');
+  });
+
+  it('verifies a ready runtime when its LID and the session PN have the same authoritative identity', async () => {
+    const db = linkDbFixture({
+      whatsAppAccountId: 'account-a',
+      accountWid: '351111111111@c.us'
+    });
+    db.providerLinks.set('account-a:baileys', {
+      whatsAppAccountId: 'account-a',
+      whatsAppSessionId: 'session-a',
+      providerId: 'baileys',
+      role: 'feature',
+      status: WhatsAppProviderLinkStatus.LINKED,
+      linkedWid: '351111111111@c.us',
+      lastError: null
+    });
+    const profiles = runtimeProviderProfiles('baileys', '118000720031768@lid');
+    const identityAddresses = identityAddressLookup({
+      '351111111111@c.us': 'identity-a',
+      '118000720031768@lid': 'identity-a'
+    });
+    const service = new OperatorConsoleWhatsAppLinkService(
+      { repoRoot: process.cwd() } as never,
+      profiles as never,
+      db as never,
+      identityAddresses as never
+    );
+
+    await expect(service.sessionState('session-a')).resolves.toMatchObject({
+      session: {
+        providers: expect.arrayContaining([
+          expect.objectContaining({ providerId: 'baileys', status: 'linked', linked: true })
+        ])
+      }
+    });
+  });
+
+  it.each([
+    {
+      label: 'different',
+      identities: {
+        '351111111111@c.us': 'identity-a',
+        '118000720031768@lid': 'identity-b'
+      }
+    },
+    {
+      label: 'unresolved',
+      identities: { '351111111111@c.us': 'identity-a' }
+    }
+  ])('fails closed for a $label stored provider-link identity', async ({ identities }) => {
+    const db = linkDbFixture({
+      whatsAppAccountId: 'account-a',
+      accountWid: '351111111111@c.us'
+    });
+    db.providerLinks.set('account-a:baileys', {
+      whatsAppAccountId: 'account-a',
+      whatsAppSessionId: 'session-a',
+      providerId: 'baileys',
+      role: 'feature',
+      status: WhatsAppProviderLinkStatus.LINKED,
+      linkedWid: '118000720031768@lid',
+      lastError: null
+    });
+    const service = new OperatorConsoleWhatsAppLinkService(
+      { repoRoot: process.cwd() } as never,
+      { runningRuntimesForSession: vi.fn(async () => []) } as never,
+      db as never,
+      identityAddressLookup(identities) as never
+    );
+
+    await expect(service.sessionState('session-a')).resolves.toMatchObject({
+      session: {
+        providers: expect.arrayContaining([
+          expect.objectContaining({ providerId: 'baileys', status: 'unlinked', linked: false })
+        ])
+      }
+    });
+  });
+
+  it.each([
+    {
+      label: 'different',
+      identities: {
+        '351111111111@c.us': 'identity-a',
+        '118000720031768@lid': 'identity-b'
+      }
+    },
+    {
+      label: 'unresolved',
+      identities: { '351111111111@c.us': 'identity-a' }
+    }
+  ])('fails closed for a $label ready-runtime identity', async ({ identities }) => {
+    const db = linkDbFixture({
+      whatsAppAccountId: 'account-a',
+      accountWid: '351111111111@c.us'
+    });
+    db.providerLinks.set('account-a:baileys', {
+      whatsAppAccountId: 'account-a',
+      whatsAppSessionId: 'session-a',
+      providerId: 'baileys',
+      role: 'feature',
+      status: WhatsAppProviderLinkStatus.LINKED,
+      linkedWid: '351111111111@c.us',
+      lastError: null
+    });
+    const service = new OperatorConsoleWhatsAppLinkService(
+      { repoRoot: process.cwd() } as never,
+      runtimeProviderProfiles('baileys', '118000720031768@lid') as never,
+      db as never,
+      identityAddressLookup(identities) as never
+    );
+
+    await expect(service.sessionState('session-a')).resolves.toMatchObject({
+      session: {
+        providers: expect.arrayContaining([
+          expect.objectContaining({ providerId: 'baileys', status: 'unlinked', linked: false })
         ])
       }
     });
@@ -1525,6 +1788,78 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
   });
 });
 
+function identityAddressLookup(identities: Record<string, string>) {
+  const resolveStableIdentity = vi.fn(async (wid: string, providerId = 'whatsmeow') => {
+    const id = identities[wid];
+    if (!id) {
+      throw new Error(`Authoritative identity is unavailable for ${wid}.`);
+    }
+    const aliases = Object.entries(identities)
+      .filter(([, identityId]) => identityId === id)
+      .map(([alias]) => alias);
+    const phoneWid = aliases.find((alias) => alias.endsWith('@c.us'));
+    const lidWid = aliases.find((alias) => alias.endsWith('@lid'));
+    const deliveryChatId = providerId === 'web'
+      ? phoneWid ?? lidWid ?? wid
+      : lidWid ?? phoneWid ?? wid;
+    return identityAddressResolution(wid, aliases, deliveryChatId, undefined, id);
+  });
+  return {
+    findByWid: vi.fn(async (wid: string) => {
+      const id = identities[wid];
+      return id ? { id } : null;
+    }),
+    matchConfiguredAccount: vi.fn(async () => {
+      throw new Error('Configured-account matching was not expected in this test.');
+    }),
+    resolveStableIdentity,
+    resolveStableIdentityReference: vi.fn(async (reference: string, providerId = 'whatsmeow') => {
+      const digits = reference.replace(/\D/g, '');
+      return resolveStableIdentity(reference.includes('@') ? reference : `${digits}@c.us`, providerId);
+    })
+  };
+}
+
+function runtimeProviderProfiles(providerId: string, userWid: string) {
+  return {
+    runningRuntimesForSession: vi.fn(async () => [{
+      envFile: '.env.session-a',
+      runtimeBindingId: 'binding-a',
+      whatsAppAccountId: 'account-a'
+    }]),
+    whatsappConnectionStatus: vi.fn(async () => ({
+      whatsAppSessionId: 'session-a',
+      runtimeStatus: {
+        whatsAppSessionId: 'session-a',
+        transport: {
+          mode: 'hybrid',
+          fallbackActive: false,
+          components: [{
+            providerId,
+            role: 'feature',
+            ready: true,
+            connected: true,
+            state: 'ready',
+            userWid
+          }]
+        }
+      }
+    }))
+  };
+}
+
+function linkerChild() {
+  const child = new EventEmitter() as EventEmitter & {
+    send: ReturnType<typeof vi.fn>;
+    exitCode: number | null;
+    signalCode: NodeJS.Signals | null;
+  };
+  child.send = vi.fn();
+  child.exitCode = null;
+  child.signalCode = null;
+  return child;
+}
+
 function linkDbFixture(options: {
   wid?: string | null;
   localAuthPath?: string | undefined;
@@ -1532,6 +1867,7 @@ function linkDbFixture(options: {
   accountPhoneNumber?: string | undefined;
   accountWid?: string | null | undefined;
   accountDisplayName?: string | null | undefined;
+  accountIdentityId?: string | null | undefined;
 } = {}) {
   const accounts = new Map<string, ReturnType<typeof accountRow>>();
   if (options.whatsAppAccountId) {
@@ -1539,7 +1875,8 @@ function linkDbFixture(options: {
       id: options.whatsAppAccountId,
       displayName: options.accountDisplayName,
       wid: options.accountWid,
-      phoneNumber: options.accountPhoneNumber
+      phoneNumber: options.accountPhoneNumber,
+      identityId: options.accountIdentityId
     }));
   }
   const providerLinks = new Map<string, Record<string, unknown>>();
@@ -1611,11 +1948,13 @@ function linkDbFixture(options: {
   };
   const whatsAppAccount = {
     findUnique: vi.fn(async ({ where, include }: {
-      where: { id?: string; wid?: string; phoneNumber?: string };
+      where: { id?: string; identityId?: string; wid?: string; phoneNumber?: string };
       include?: { sessions?: unknown; providerLinks?: unknown };
     }) => {
       const account = where.id
         ? accounts.get(where.id) ?? null
+        : where.identityId
+          ? [...accounts.values()].find((row) => row.identityId === where.identityId) ?? null
         : where.wid
           ? [...accounts.values()].find((row) => row.wid === where.wid) ?? null
           : where.phoneNumber
@@ -1650,6 +1989,7 @@ function linkDbFixture(options: {
       const id = data.id ?? `account-${accounts.size + 1}`;
       const row = accountRow({
         id,
+        identityId: data.identityId,
         displayName: data.displayName,
         wid: data.wid,
         phoneNumber: data.phoneNumber
@@ -1657,24 +1997,32 @@ function linkDbFixture(options: {
       accounts.set(id, row);
       return row;
     }),
-    update: vi.fn(async ({ where, data }: { where: { id: string }; data: Partial<ReturnType<typeof accountRow>> }) => {
+    update: vi.fn(async ({ where, data }: {
+      where: { id: string };
+      data: Partial<ReturnType<typeof accountRow>> & { identity?: { connect?: { id: string } } };
+    }) => {
       const row = accounts.get(where.id);
       if (!row) throw new Error(`Missing account ${where.id}`);
       Object.assign(row, data);
+      if (data.identity?.connect?.id) {
+        row.identityId = data.identity.connect.id;
+      }
       return row;
     }),
     upsert: vi.fn(async ({ where, create, update }: {
-      where: { id?: string; wid?: string; phoneNumber?: string };
+      where: { id?: string; identityId?: string; wid?: string; phoneNumber?: string };
       create: Partial<ReturnType<typeof accountRow>>;
       update: Partial<ReturnType<typeof accountRow>>;
     }) => {
       const existing = where.id
         ? accounts.get(where.id)
-        : where.wid
-          ? [...accounts.values()].find((account) => account.wid === where.wid)
-          : where.phoneNumber
-            ? [...accounts.values()].find((account) => account.phoneNumber === where.phoneNumber)
-            : null;
+        : where.identityId
+          ? [...accounts.values()].find((account) => account.identityId === where.identityId)
+          : where.wid
+            ? [...accounts.values()].find((account) => account.wid === where.wid)
+            : where.phoneNumber
+              ? [...accounts.values()].find((account) => account.phoneNumber === where.phoneNumber)
+              : null;
       if (existing) {
         Object.assign(existing, update);
         return existing;
@@ -1684,7 +2032,8 @@ function linkDbFixture(options: {
         id,
         displayName: create.displayName,
         wid: create.wid,
-        phoneNumber: create.phoneNumber
+        phoneNumber: create.phoneNumber,
+        identityId: create.identityId
       });
       accounts.set(id, row);
       return row;
@@ -1730,7 +2079,82 @@ function linkDbFixture(options: {
       return { count };
     })
   };
-  return { rows, accounts, providerLinks, whatsAppSession, whatsAppAccount, whatsAppProviderLink };
+  const identities: Array<{
+    id: string;
+    wid: string;
+    displayName: string | null;
+    firstSeenAt: Date;
+    lastSeenAt: Date;
+  }> = [];
+  const identityAliases: Array<{
+    id: string;
+    identityId: string;
+    wid: string;
+    kind: string | null;
+    source: string | null;
+    firstSeenAt: Date;
+    lastSeenAt: Date;
+  }> = [];
+  const waIdentity = {
+    findUnique: vi.fn(async ({ where, include }: {
+      where: { id?: string; wid?: string };
+      include?: { aliases?: unknown };
+    }) => {
+      const row = identities.find((candidate) => where.id
+        ? candidate.id === where.id
+        : candidate.wid === where.wid);
+      return row && include?.aliases
+        ? { ...row, aliases: identityAliases.filter((alias) => alias.identityId === row.id) }
+        : row ?? null;
+    }),
+    create: vi.fn(async ({ data }: { data: { wid: string; displayName?: string | null; firstSeenAt: Date; lastSeenAt: Date } }) => {
+      const row = {
+        id: `identity-${identities.length + 1}`,
+        wid: data.wid,
+        displayName: data.displayName ?? null,
+        firstSeenAt: data.firstSeenAt,
+        lastSeenAt: data.lastSeenAt
+      };
+      identities.push(row);
+      return row;
+    }),
+    update: vi.fn(async ({ where, data }: { where: { id: string }; data: Record<string, unknown> }) => {
+      const row = identities.find((candidate) => candidate.id === where.id);
+      if (!row) throw new Error(`Missing identity ${where.id}`);
+      Object.assign(row, data);
+      return row;
+    })
+  };
+  const waIdentityAlias = {
+    findUnique: vi.fn(async ({ where }: { where: { wid: string } }) =>
+      identityAliases.find((alias) => alias.wid === where.wid) ?? null
+    ),
+    create: vi.fn(async ({ data }: { data: Omit<(typeof identityAliases)[number], 'id'> }) => {
+      const row = { id: `alias-${identityAliases.length + 1}`, ...data };
+      identityAliases.push(row);
+      return row;
+    }),
+    update: vi.fn(async ({ where, data }: { where: { id: string }; data: Record<string, unknown> }) => {
+      const row = identityAliases.find((alias) => alias.id === where.id);
+      if (!row) throw new Error(`Missing identity alias ${where.id}`);
+      Object.assign(row, data);
+      return row;
+    })
+  };
+  const db = {
+    rows,
+    accounts,
+    providerLinks,
+    whatsAppSession,
+    whatsAppAccount,
+    whatsAppProviderLink,
+    waIdentity,
+    waIdentityAlias,
+    $executeRaw: vi.fn(async () => 1)
+  };
+  return Object.assign(db, {
+    $transaction: vi.fn(async (operation: (tx: typeof db) => Promise<unknown>) => operation(db))
+  });
 }
 
 function sessionRow(input: {
@@ -1765,12 +2189,14 @@ function sessionRow(input: {
 
 function accountRow(input: {
   id: string;
+  identityId?: string | null | undefined;
   displayName?: string | null | undefined;
   wid?: string | null | undefined;
   phoneNumber?: string | null | undefined;
 }) {
   return {
     id: input.id,
+    identityId: input.identityId ?? null,
     displayName: input.displayName ?? null,
     wid: input.wid ?? null,
     phoneNumber: input.phoneNumber ?? null

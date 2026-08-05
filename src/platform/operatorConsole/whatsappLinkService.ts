@@ -15,11 +15,7 @@ import {
   formattedPhoneNumber,
   normalizePhoneNumber
 } from '../whatsapp/accountService';
-import {
-  configuredAccountMatchesAddress,
-  identityPhoneNumber,
-  normalizedIdentityAddress
-} from '../identity/identityAddressService';
+import { IdentityAddressService } from '../identity/identityAddressService';
 import type {
   TransportProviderRuntimeId,
   TransportProviderStatus,
@@ -124,6 +120,7 @@ interface StartLinkSessionInput {
 
 interface LinkTargetAccount {
   id: string;
+  identityId: string | null;
   displayName: string | null;
   wid: string | null;
   phoneNumber: string | null;
@@ -147,12 +144,22 @@ interface AccountProviderLogoutResult {
 export class OperatorConsoleWhatsAppLinkService {
   private readonly managed = new Map<string, ManagedSessionLink>();
   private readonly pendingPairingCodeRequests = new Map<string, PendingPairingCodeRequest>();
+  private readonly identityAddresses: Pick<
+    IdentityAddressService,
+    'findByWid' | 'matchConfiguredAccount' | 'resolveStableIdentity' | 'resolveStableIdentityReference'
+  >;
 
   constructor(
     private readonly config: OperatorConsoleConfig,
     private readonly accountRuntimes: OperatorConsoleAccountRuntimeService,
-    private readonly db: PrismaClient = prisma
-  ) {}
+    private readonly db: PrismaClient = prisma,
+    identityAddresses?: Pick<
+      IdentityAddressService,
+      'findByWid' | 'matchConfiguredAccount' | 'resolveStableIdentity' | 'resolveStableIdentityReference'
+    > | undefined
+  ) {
+    this.identityAddresses = identityAddresses ?? new IdentityAddressService(db);
+  }
 
   async linkNewSession(rawInput: unknown): Promise<unknown> {
     const input = normalizeLinkNewSessionInput(rawInput);
@@ -163,6 +170,7 @@ export class OperatorConsoleWhatsAppLinkService {
     const account = input.phoneNumber
       ? await ensureWhatsAppAccountForPhone(
         this.db,
+        this.identityAddresses,
         input.phoneNumber,
         input.displayName
       )
@@ -213,7 +221,14 @@ export class OperatorConsoleWhatsAppLinkService {
     if (!session) {
       throw Object.assign(new Error(`Unknown WhatsApp session ${sessionId}.`), { statusCode: 404 });
     }
-    return { session: sessionView(session, this.managed.get(sessionId), runtimeTransport) };
+    return {
+      session: await sessionView(
+        session,
+        this.managed.get(sessionId),
+        runtimeTransport,
+        this.identityAddresses
+      )
+    };
   }
 
   async requestPairingCode(sessionId: string, rawInput: unknown): Promise<unknown> {
@@ -499,7 +514,10 @@ export class OperatorConsoleWhatsAppLinkService {
     if (featureProvider && !account) {
       throw new Error('Secondary provider linking requires a WhatsApp account. Link a primary provider first.');
     }
-    const accountPhoneNumber = account?.phoneNumber ?? identityPhoneNumber(account?.wid ?? session.wid);
+    const accountIdentityReference = account?.wid ?? session.wid;
+    const accountPhoneNumber = account?.phoneNumber ?? (accountIdentityReference
+      ? (await this.identityAddresses.resolveStableIdentity(accountIdentityReference)).phoneNumber
+      : undefined);
     if (input.resetAuth && featureProvider) {
       throw new Error('Fresh auth replacement is available only when relinking the primary provider.');
     }
@@ -736,6 +754,7 @@ export class OperatorConsoleWhatsAppLinkService {
               account: {
                 select: {
                   id: true,
+                  identityId: true,
                   wid: true,
                   phoneNumber: true,
                   displayName: true
@@ -743,29 +762,52 @@ export class OperatorConsoleWhatsAppLinkService {
               }
             }
           });
-          const normalizedBotWid = normalizedIdentityAddress(message.botWid) ?? message.botWid;
           const providerId = message.providerId ?? managed.providerId ?? managed.primaryProviderId;
+          let normalizedBotWid: string;
+          try {
+            normalizedBotWid = (
+              await this.identityAddresses.resolveStableIdentity(message.botWid, 'web')
+            ).addressBookWid;
+          } catch (error) {
+            await this.failSession(
+              managed,
+              `Authoritative identity resolution failed for ${message.botWid}: ${errorMessage(error)}`
+            );
+            return;
+          }
           const accountId = session?.account?.id ?? session?.whatsAppAccountId ?? managed.whatsAppAccountId;
           const account = session?.account ?? (accountId
             ? await this.db.whatsAppAccount.findUnique({
               where: { id: accountId },
-              select: { id: true, wid: true, phoneNumber: true, displayName: true }
+              select: { id: true, identityId: true, wid: true, phoneNumber: true, displayName: true }
             })
             : null);
           if (account) {
-            const match = configuredAccountMatchesAddress(account, normalizedBotWid);
+            const match = await this.identityAddresses.matchConfiguredAccount(account, message.botWid);
             if (!match.ok) {
               await this.rejectMismatchedReady(managed, account, match.expected, match.actual);
               return;
             }
             const now = new Date();
-            const readyDisplayName = cleanWhatsAppAccountDisplayName(message.displayName, match.phoneNumber, match.normalizedWid);
+            const readyDisplayName = cleanWhatsAppAccountDisplayName(message.displayName, match.phoneNumber, match.accountWid);
+            const existingIdentityAccount = await this.db.whatsAppAccount.findUnique({
+              where: { identityId: match.identityId },
+              select: { id: true }
+            });
+            if (existingIdentityAccount && existingIdentityAccount.id !== account.id) {
+              await this.failSession(
+                managed,
+                `WhatsApp identity ${match.accountWid} is already bound to WhatsApp account ${existingIdentityAccount.id}. Refusing to bind duplicate account ${account.id}.`
+              );
+              return;
+            }
             await this.db.whatsAppAccount.update({
               where: { id: account.id },
               data: {
-                wid: match.normalizedWid,
+                identity: { connect: { id: match.identityId } },
+                wid: match.accountWid,
                 ...(match.phoneNumber ? { phoneNumber: match.phoneNumber, phoneNumberVerifiedAt: now } : {}),
-                ...(!cleanWhatsAppAccountDisplayName(account.displayName, match.phoneNumber, match.normalizedWid) && readyDisplayName ? { displayName: readyDisplayName } : {}),
+                ...(!cleanWhatsAppAccountDisplayName(account.displayName, match.phoneNumber, match.accountWid) && readyDisplayName ? { displayName: readyDisplayName } : {}),
                 lastReadyAt: now
               }
             });
@@ -773,26 +815,37 @@ export class OperatorConsoleWhatsAppLinkService {
               await this.invalidateSecondaryProviderLinks(account.id, providerId);
             }
             await this.setProviderLinkStatus(managed, WhatsAppProviderLinkStatus.LINKED, {
-              linkedWid: match.normalizedWid,
+              linkedWid: match.accountWid,
               lastReadyAt: now,
               lastError: null
             });
             await this.setState(managed.sessionId, WhatsAppSessionState.READY, {
-              wid: match.normalizedWid,
+              wid: match.accountWid,
               whatsAppAccountId: account.id,
               readyAt: now,
               lastError: null,
               clearQr: true,
               clearPairingCode: true
             });
-          } else if (session?.wid && session.wid !== normalizedBotWid && !isMockWid(session.wid)) {
-            await this.failSession(managed, `WhatsApp session is bound to ${session.wid}, but current WhatsApp session is ${normalizedBotWid}. Refusing to link.`);
-            return;
-          } else if (providerId !== managed.primaryProviderId) {
-            await this.failSession(managed, 'Secondary provider ready cannot create a WhatsApp account. Link a primary provider first.');
-            return;
           } else {
-            const account = await ensureWhatsAppAccountForWid(this.db, normalizedBotWid, message.displayName ?? session?.displayName);
+            if (
+              session?.wid &&
+              !isMockWid(session.wid) &&
+              !await authoritativeAddressesMatch(this.identityAddresses, session.wid, message.botWid)
+            ) {
+              await this.failSession(managed, `WhatsApp session is bound to ${session.wid}, but current WhatsApp session is ${normalizedBotWid}. Refusing to link.`);
+              return;
+            }
+            if (providerId !== managed.primaryProviderId) {
+              await this.failSession(managed, 'Secondary provider ready cannot create a WhatsApp account. Link a primary provider first.');
+              return;
+            }
+            const account = await ensureWhatsAppAccountForWid(
+              this.db,
+              this.identityAddresses,
+              message.botWid,
+              message.displayName ?? session?.displayName
+            );
             if (account?.id) {
               managed.whatsAppAccountId = account.id;
               await this.invalidateSecondaryProviderLinks(account.id, providerId);
@@ -1026,6 +1079,7 @@ export class OperatorConsoleWhatsAppLinkService {
         account: {
           select: {
             id: true,
+            identityId: true,
             displayName: true,
             wid: true,
             phoneNumber: true
@@ -1043,6 +1097,7 @@ export class OperatorConsoleWhatsAppLinkService {
         where: { id: whatsAppAccountId },
         select: {
           id: true,
+          identityId: true,
           displayName: true,
           wid: true,
           phoneNumber: true
@@ -1146,7 +1201,7 @@ export class OperatorConsoleWhatsAppLinkService {
         whatsAppAccountId: session.whatsAppAccountId,
         providerId,
         primaryProviderId,
-        linkedWid: normalizedIdentityAddress(session.wid) ?? session.wid,
+        linkedWid: (await this.identityAddresses.resolveStableIdentity(session.wid, 'web')).addressBookWid,
         lastReadyAt: session.readyAt ?? new Date()
       });
       return true;
@@ -1507,7 +1562,7 @@ function normalizePrimaryProviderId(raw: unknown): PrimaryTransportProviderId {
   return providerId;
 }
 
-function sessionView(session: {
+async function sessionView(session: {
   id: string;
   displayName: string | null;
   wid: string | null;
@@ -1524,8 +1579,9 @@ function sessionView(session: {
   createdAt: Date;
   updatedAt: Date;
   providerLinks?: SessionProviderLinkRow[] | undefined;
-}, managed: ManagedSessionLink | undefined, runtimeTransport?: TransportStatusSnapshot | undefined): unknown {
-  const providers = sessionProviderViews(session, managed, runtimeTransport);
+}, managed: ManagedSessionLink | undefined, runtimeTransport: TransportStatusSnapshot | undefined,
+identityAddresses: Pick<IdentityAddressService, 'findByWid'>): Promise<unknown> {
+  const providers = await sessionProviderViews(session, managed, runtimeTransport, identityAddresses);
   return {
     whatsAppSessionId: session.id,
     displayName: session.displayName,
@@ -1548,7 +1604,7 @@ function sessionView(session: {
   };
 }
 
-function sessionProviderViews(
+async function sessionProviderViews(
   session: {
     id: string;
     wid: string | null;
@@ -1556,8 +1612,9 @@ function sessionProviderViews(
     providerLinks?: SessionProviderLinkRow[] | undefined;
   },
   managed: ManagedSessionLink | undefined,
-  runtimeTransport?: TransportStatusSnapshot | undefined
-): Array<Record<string, unknown>> {
+  runtimeTransport: TransportStatusSnapshot | undefined,
+  identityAddresses: Pick<IdentityAddressService, 'findByWid'>
+): Promise<Array<Record<string, unknown>>> {
   const primaryProviderId = managed?.primaryProviderId ?? DEFAULT_PRIMARY_PROVIDER_ID;
   const providerLinks = new Map((session.providerLinks ?? []).map((link) => [link.providerId, link]));
   const runtimeProviders = new Map((runtimeTransport?.components ?? []).map((provider) => [provider.providerId, provider]));
@@ -1570,13 +1627,17 @@ function sessionProviderViews(
   const webActive = providerIsActive(managed, 'web');
   const baileysAuthPath = whatsappSessionBaileysAuthPath(session.id);
   const baileysSavedCredentials = baileysAuthHasRegisteredCredentials(baileysAuthPath);
-  const baileysStoredVerification = storedProviderLinkMatchesSession(baileysLink, session.wid);
-  const baileysVerified = providerLinkIsVerified(baileysLink, session.wid, baileysRuntime);
+  const [baileysStoredVerification, webStoredVerification] = await Promise.all([
+    storedProviderLinkMatchesSession(identityAddresses, baileysLink, session.wid),
+    storedProviderLinkMatchesSession(identityAddresses, webLink, session.wid)
+  ]);
+  const [baileysVerified, webVerified] = await Promise.all([
+    providerLinkIsVerified(identityAddresses, baileysStoredVerification, session.wid, baileysRuntime),
+    providerLinkIsVerified(identityAddresses, webStoredVerification, session.wid, webRuntime)
+  ]);
   const baileysStatus = providerStoredLinkStatus(baileysLink, baileysVerified, baileysSavedCredentials, baileysActive, managed?.mode);
   const webAuthPath = session.localAuthPath || whatsappSessionLocalAuthPath(session.id);
   const webSavedCredentials = localAuthHasSavedCredentials(webAuthPath, session.id);
-  const webStoredVerification = storedProviderLinkMatchesSession(webLink, session.wid);
-  const webVerified = providerLinkIsVerified(webLink, session.wid, webRuntime);
   const webStatus = providerStoredLinkStatus(webLink, webVerified, webSavedCredentials, webActive, managed?.mode);
   const providerRows = new Map<string, Record<string, unknown>>([
     ['whatsmeow', providerView({
@@ -1600,7 +1661,7 @@ function sessionProviderViews(
       canRequestPairingCode: true,
       canUnlink: baileysVerified || baileysSavedCredentials,
       authPath: baileysAuthPath,
-      ...(baileysVerified && baileysLink?.linkedWid ? { userWid: normalizedIdentityAddress(baileysLink.linkedWid) ?? baileysLink.linkedWid } : {}),
+      ...(baileysVerified && baileysLink?.linkedWid ? { userWid: baileysLink.linkedWid } : {}),
       message: providerStoredLinkMessage(
         'baileys',
         baileysLink,
@@ -1620,7 +1681,7 @@ function sessionProviderViews(
       canRequestPairingCode: true,
       canUnlink: webVerified || webSavedCredentials,
       authPath: path.join(webAuthPath, `session-${session.id}`),
-      ...(webVerified && webLink?.linkedWid ? { userWid: normalizedIdentityAddress(webLink.linkedWid) ?? webLink.linkedWid } : {}),
+      ...(webVerified && webLink?.linkedWid ? { userWid: webLink.linkedWid } : {}),
       message: providerStoredLinkMessage(
         'web',
         webLink,
@@ -1823,12 +1884,13 @@ function providerStoredLinkStatus(
   return 'unlinked';
 }
 
-function providerLinkIsVerified(
-  link: SessionProviderLinkRow | undefined,
+async function providerLinkIsVerified(
+  identityAddresses: Pick<IdentityAddressService, 'findByWid'>,
+  storedVerification: boolean,
   sessionWid: string | null,
   runtimeProvider?: TransportProviderStatus | undefined
-): boolean {
-  if (!storedProviderLinkMatchesSession(link, sessionWid)) {
+): Promise<boolean> {
+  if (!storedVerification) {
     return false;
   }
   if (!runtimeProvider || runtimeProvider.state === 'idle') {
@@ -1838,23 +1900,46 @@ function providerLinkIsVerified(
     return false;
   }
   if (!runtimeProvider.userWid || !sessionWid) {
-    return true;
+    return false;
   }
-  const runtimeWid = normalizedIdentityAddress(runtimeProvider.userWid) ?? runtimeProvider.userWid.trim();
-  const expectedWid = normalizedIdentityAddress(sessionWid) ?? sessionWid.trim();
-  return runtimeWid === expectedWid;
+  return authoritativeAddressesMatch(identityAddresses, sessionWid, runtimeProvider.userWid);
 }
 
-function storedProviderLinkMatchesSession(link: SessionProviderLinkRow | undefined, sessionWid: string | null): boolean {
+async function storedProviderLinkMatchesSession(
+  identityAddresses: Pick<IdentityAddressService, 'findByWid'>,
+  link: SessionProviderLinkRow | undefined,
+  sessionWid: string | null
+): Promise<boolean> {
   if (link?.status !== WhatsAppProviderLinkStatus.LINKED || !link.linkedWid) {
     return false;
   }
   if (!sessionWid) {
+    return false;
+  }
+  return authoritativeAddressesMatch(identityAddresses, sessionWid, link.linkedWid);
+}
+
+async function authoritativeAddressesMatch(
+  identityAddresses: Pick<IdentityAddressService, 'findByWid'>,
+  expectedWid: string,
+  actualWid: string
+): Promise<boolean> {
+  if (expectedWid === actualWid) {
     return true;
   }
-  const linkedWid = normalizedIdentityAddress(link.linkedWid) ?? link.linkedWid.trim();
-  const expectedWid = normalizedIdentityAddress(sessionWid) ?? sessionWid.trim();
-  return linkedWid === expectedWid;
+  try {
+    const [expectedIdentity, actualIdentity] = await Promise.all([
+      identityAddresses.findByWid(expectedWid),
+      identityAddresses.findByWid(actualWid)
+    ]);
+    return Boolean(
+      expectedIdentity?.id &&
+      actualIdentity?.id &&
+      expectedIdentity.id === actualIdentity.id
+    );
+  } catch {
+    return false;
+  }
 }
 
 function providerStoredLinkMessage(

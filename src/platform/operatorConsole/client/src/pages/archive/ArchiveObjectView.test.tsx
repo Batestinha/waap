@@ -59,11 +59,10 @@ describe('operator-console archive object rendering', () => {
     expect(html).toContain('href="https://maps.example.test/place/meeting-point"');
   });
 
-  it('labels a later poll selection as a vote change', () => {
-    const baseEvent = {
+  it('labels a later poll selection through another address of the same stable identity as a vote change', () => {
+    const stableActor = {
       eventKind: 'POLL_VOTE',
-      actorWid: 'member@c.us',
-      actorIdentity: { displayName: 'Member' },
+      actorIdentity: { identityId: 'identity-member', displayName: 'Member' },
       removed: false
     };
     const html = renderToStaticMarkup(<ArchiveObjectView message={{
@@ -76,11 +75,13 @@ describe('operator-console archive object rendering', () => {
         options: []
       },
       objectStateEvents: [{
-        ...baseEvent,
+        ...stableActor,
+        actorWid: 'member@c.us',
         occurredAt: '2026-08-01T09:59:00.000Z',
         payload: { kind: 'poll_vote', selectedOptions: [{ id: 'a', name: 'Alpha' }] }
       }, {
-        ...baseEvent,
+        ...stableActor,
+        actorWid: 'member-device@lid',
         occurredAt: '2026-08-01T10:00:00.000Z',
         payload: { kind: 'poll_vote', selectedOptions: [{ id: 'b', name: 'Beta' }] }
       }]
@@ -88,5 +89,35 @@ describe('operator-console archive object rendering', () => {
 
     expect(html).toContain('Member voted: Alpha');
     expect(html).toContain('Member changed their vote: Beta');
+  });
+
+  it('does not derive poll-voter identity from a raw address when the stable identity is absent', () => {
+    const html = renderToStaticMarkup(<ArchiveObjectView message={{
+      objectView: {
+        kind: 'poll',
+        question: 'Choose',
+        selectableOptionsCount: 1,
+        hideParticipantName: false,
+        totalVoters: 1,
+        options: []
+      },
+      objectStateEvents: [{
+        eventKind: 'POLL_VOTE',
+        actorWid: 'unresolved@c.us',
+        occurredAt: '2026-08-01T09:59:00.000Z',
+        removed: false,
+        payload: { kind: 'poll_vote', selectedOptions: [{ id: 'a', name: 'Alpha' }] }
+      }, {
+        eventKind: 'POLL_VOTE',
+        actorWid: 'unresolved@c.us',
+        occurredAt: '2026-08-01T10:00:00.000Z',
+        removed: false,
+        payload: { kind: 'poll_vote', selectedOptions: [{ id: 'b', name: 'Beta' }] }
+      }]
+    }} />);
+
+    expect(html).toContain('Participant voted: Alpha');
+    expect(html).toContain('Participant voted: Beta');
+    expect(html).not.toContain('changed their vote');
   });
 });

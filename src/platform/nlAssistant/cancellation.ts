@@ -27,7 +27,7 @@ export function isAssistantCancellation(error: unknown): boolean {
 export interface AssistantRunRegistration {
   runtimeBindingId: string;
   chatId: string;
-  actorWids: string[];
+  actorIdentityId: string;
   scopeId: string;
   groupId?: string | undefined;
   groupWid?: string | undefined;
@@ -45,7 +45,7 @@ export interface AssistantRunSnapshot {
   id: string;
   runtimeBindingId: string;
   chatId: string;
-  actorWids: string[];
+  actorIdentityId: string;
   scopeId: string;
   groupId?: string | undefined;
   groupWid?: string | undefined;
@@ -70,7 +70,7 @@ export class AssistantRunRegistry {
       controller,
       runtimeBindingId: input.runtimeBindingId,
       chatId: input.chatId,
-      actorWids: uniqueNonEmpty(input.actorWids),
+      actorIdentityId: requiredIdentityId(input.actorIdentityId),
       scopeId: input.scopeId,
       ...(input.groupId ? { groupId: input.groupId } : {}),
       ...(input.groupWid ? { groupWid: input.groupWid } : {}),
@@ -90,16 +90,16 @@ export class AssistantRunRegistry {
   cancel(input: {
     runtimeBindingId: string;
     chatId: string;
-    actorWids: string[];
+    actorIdentityId: string;
     reason?: string | undefined;
   }): AssistantRunSnapshot[] {
-    const actorWids = new Set(uniqueNonEmpty(input.actorWids));
+    const actorIdentityId = requiredIdentityId(input.actorIdentityId);
     const cancelled: AssistantRunSnapshot[] = [];
     for (const entry of this.runs.values()) {
       if (entry.runtimeBindingId !== input.runtimeBindingId || entry.chatId !== input.chatId) {
         continue;
       }
-      if (!entry.actorWids.some((wid) => actorWids.has(wid))) {
+      if (entry.actorIdentityId !== actorIdentityId) {
         continue;
       }
       entry.cancelled = true;
@@ -114,14 +114,14 @@ export class AssistantRunRegistry {
   activeFor(input: {
     runtimeBindingId: string;
     chatId: string;
-    actorWids: string[];
+    actorIdentityId: string;
   }): AssistantRunSnapshot[] {
-    const actorWids = new Set(uniqueNonEmpty(input.actorWids));
+    const actorIdentityId = requiredIdentityId(input.actorIdentityId);
     return [...this.runs.values()]
       .filter((entry) =>
         entry.runtimeBindingId === input.runtimeBindingId &&
         entry.chatId === input.chatId &&
-        entry.actorWids.some((wid) => actorWids.has(wid))
+        entry.actorIdentityId === actorIdentityId
       )
       .map(snapshot);
   }
@@ -132,7 +132,7 @@ function snapshot(entry: AssistantRunEntry): AssistantRunSnapshot {
     id: entry.id,
     runtimeBindingId: entry.runtimeBindingId,
     chatId: entry.chatId,
-    actorWids: [...entry.actorWids],
+    actorIdentityId: entry.actorIdentityId,
     scopeId: entry.scopeId,
     ...(entry.groupId ? { groupId: entry.groupId } : {}),
     ...(entry.groupWid ? { groupWid: entry.groupWid } : {}),
@@ -143,6 +143,10 @@ function snapshot(entry: AssistantRunEntry): AssistantRunSnapshot {
   };
 }
 
-function uniqueNonEmpty(values: string[]): string[] {
-  return [...new Set(values.map((value) => value.trim()).filter(Boolean))];
+function requiredIdentityId(value: string): string {
+  const identityId = value.trim();
+  if (!identityId) {
+    throw new Error('Assistant run identity ID is required.');
+  }
+  return identityId;
 }

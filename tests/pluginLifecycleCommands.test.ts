@@ -3,6 +3,7 @@ import { CommandRouter } from '../src/adminBot/router/commandRouter';
 import { parseCommand } from '../src/adminBot/router/commandParser';
 import { registerPluginCommands } from '../src/adminBot/commands/pluginCommands';
 import { MockTransportAdapter, type NormalizedMessage } from './support/transportTypes';
+import { identityAddressResolution } from './identityAddressTestDouble';
 
 describe('plugin lifecycle commands', () => {
   it('does not call lifecycle services when authorization denies access', async () => {
@@ -57,13 +58,21 @@ describe('plugin lifecycle commands', () => {
       response: { kind: 'text', text: 'Reloaded plugin runtime metadata for: vendor.plugin.' }
     });
 
-    expect(plugins.install).toHaveBeenCalledWith('vendor.plugin', '1.0.0', 'admin@c.us');
-    expect(plugins.installSource).toHaveBeenCalledWith('directory', '/tmp/vendor', 'LOCAL_DEV', 'admin@c.us');
-    expect(plugins.update).toHaveBeenCalledWith('vendor.plugin', undefined, 'admin@c.us');
-    expect(plugins.remove).toHaveBeenCalledWith('vendor.plugin', { force: false, purgeData: false, actorWid: 'admin@c.us' });
-    expect(plugins.remove).toHaveBeenCalledWith('vendor.plugin', { force: true, purgeData: true, actorWid: 'admin@c.us' });
-    expect(plugins.verify).toHaveBeenCalledWith('vendor.plugin', 'admin@c.us');
-    expect(plugins.trust).toHaveBeenCalledWith('vendor.plugin', 'UNSAFE', 'admin@c.us');
+    expect(plugins.install).toHaveBeenCalledWith('vendor.plugin', '1.0.0', 'identity-admin');
+    expect(plugins.installSource).toHaveBeenCalledWith('directory', '/tmp/vendor', 'LOCAL_DEV', 'identity-admin');
+    expect(plugins.update).toHaveBeenCalledWith('vendor.plugin', undefined, 'identity-admin');
+    expect(plugins.remove).toHaveBeenCalledWith('vendor.plugin', {
+      force: false,
+      purgeData: false,
+      actorIdentityId: 'identity-admin'
+    });
+    expect(plugins.remove).toHaveBeenCalledWith('vendor.plugin', {
+      force: true,
+      purgeData: true,
+      actorIdentityId: 'identity-admin'
+    });
+    expect(plugins.verify).toHaveBeenCalledWith('vendor.plugin', 'identity-admin');
+    expect(plugins.trust).toHaveBeenCalledWith('vendor.plugin', 'UNSAFE', 'identity-admin');
     expect(plugins.reload).toHaveBeenCalledWith(undefined);
   });
 });
@@ -116,7 +125,17 @@ async function route(router: CommandRouter, body: string) {
     message: message(body),
     command,
     transport: new MockTransportAdapter(),
-    actor: { wid: 'admin@c.us', aliases: ['admin@c.us'], fromMe: false }
+    actor: {
+      wid: 'admin@c.us',
+      identityAddress: identityAddressResolution(
+        'admin@c.us',
+        ['admin@c.us'],
+        'admin@c.us',
+        undefined,
+        'identity-admin'
+      ),
+      fromMe: false
+    }
   });
 }
 

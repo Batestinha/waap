@@ -2,7 +2,6 @@ import { KnownAccessSourceKind, type PrismaClient } from '@prisma/client';
 import { prisma } from '../../db/prisma';
 import type { AuditLogger } from '../../audit/auditLog';
 import { PrismaAuditLogger } from '../../audit/auditLog';
-import { IdentityRepository } from '../owners/identityRepository';
 import { IdentityAccessService } from '../authz/accessPlanes';
 import { IdentityAddressService } from '../../identity/identityAddressService';
 import { resolveRuntimeBindingId, resolveWhatsAppAccountId } from '../../tenancy/accountTenant';
@@ -13,7 +12,6 @@ export interface RevokeSubownerResult {
 }
 
 export class SubownerManager {
-  private readonly identities: IdentityRepository;
   private readonly identityAddresses: IdentityAddressService;
   private readonly access: IdentityAccessService;
 
@@ -23,7 +21,6 @@ export class SubownerManager {
     private readonly whatsAppAccountId: string = resolveWhatsAppAccountId(),
     private readonly runtimeBindingId: string = resolveRuntimeBindingId(undefined, whatsAppAccountId)
   ) {
-    this.identities = new IdentityRepository(db);
     this.identityAddresses = new IdentityAddressService(db);
     this.access = new IdentityAccessService(db, whatsAppAccountId, this.runtimeBindingId);
   }
@@ -49,22 +46,33 @@ export class SubownerManager {
     }
   }
 
-  async listSubowners(): Promise<Array<{ wid: string; displayName: string | null; createdAt: Date }>> {
+  async listSubowners(): Promise<Array<{
+    identityId: string;
+    wid: string;
+    lid?: string | undefined;
+    displayName: string | null;
+    createdAt: Date;
+  }>> {
     const rows = await this.db.subowner.findMany({
       where: { whatsAppAccountId: this.whatsAppAccountId, status: 'ACTIVE' },
       include: { identity: true },
       orderBy: { createdAt: 'asc' }
     });
-    return rows.map((row) => ({
-      wid: row.identity.wid,
-      displayName: row.identity.displayName,
-      createdAt: row.createdAt
+    return Promise.all(rows.map(async (row) => {
+      const address = await this.identityAddresses.resolveStableIdentityById(row.identityId, 'web');
+      return {
+        identityId: address.identityId,
+        wid: address.canonicalWid,
+        ...(address.lidWid ? { lid: address.lidWid } : {}),
+        displayName: address.displayName ?? row.identity.displayName,
+        createdAt: row.createdAt
+      };
     }));
   }
 
   async revokeSubowner(revokerWid: string, targetWid: string, confirmed: boolean): Promise<RevokeSubownerResult> {
     await this.assertSubowner(revokerWid);
-    const revoker = await this.identities.ensureIdentity(revokerWid);
+    const revoker = await this.identityAddresses.ensureIdentity(revokerWid);
     const targetBase = await this.identityAddresses.findByWid(targetWid);
     const targetSubowner = targetBase
       ? await this.db.subowner.findUnique({
@@ -84,7 +92,7 @@ export class SubownerManager {
     const activeCount = await this.db.subowner.count({
       where: { whatsAppAccountId: this.whatsAppAccountId, status: 'ACTIVE' }
     });
-    const isSelf = await this.identityAddresses.matches(revokerWid, targetWid);
+    const isSelf = revoker.id === targetBase.id;
     if (isSelf && activeCount > 1) {
       return { ok: false, reason: 'A subowner cannot revoke themselves while other subowners exist.' };
     }
@@ -105,7 +113,10 @@ export class SubownerManager {
         revokedAt: new Date()
       }
     });
-    await this.access.deactivateBotAdmin({ wid: targetWid, sourceKind: KnownAccessSourceKind.SUBOWNER });
+    await this.access.deactivateBotAdminForIdentity({
+      identityId: targetBase.id,
+      sourceKind: KnownAccessSourceKind.SUBOWNER
+    });
     await this.audit.record({
       actorIdentityId: revoker.id,
       action: 'subowner.revoked',

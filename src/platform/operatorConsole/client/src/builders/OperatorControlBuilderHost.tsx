@@ -5,10 +5,10 @@ import { restrictToVerticalAxis } from '@dnd-kit/modifiers';
 import { arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { Alert, App, Button, Card, Checkbox, DatePicker, Descriptions, Drawer, Empty, Input, InputNumber, Radio, Select, Space, Statistic, Tag, Tooltip, Typography } from 'antd';
-import { Copy, ExternalLink, Eye, EyeOff, GripVertical, History, Play, Plus, RefreshCw, Settings, Trash2, Upload } from 'lucide-react';
+import { Copy, ExternalLink, Eye, EyeOff, GripVertical, History, Play, Plus, RefreshCw, Settings, ShieldAlert, Trash2, Upload } from 'lucide-react';
 import { useOptionalPageData } from '../app/hooks';
 import { ApiError, api, errorMessage, runOperatorAction, withQueryParams } from '../api/client';
-import { createLatestAsyncQueue } from '../app/latestAsyncQueue';
+import { createLatestAsyncQueue, createStructuralMutationBarrier } from '../app/latestAsyncQueue';
 import { useOperatorDraftActivity } from '../app/editActivity';
 import { AsyncBoundary } from '../components/AsyncState';
 import { BuilderItemCard, BuilderItemList, BuilderSection, BuilderTokenTemplateInput, GuidedBuilder, type BuilderTemplateVariable } from '../components/GuidedBuilder';
@@ -61,6 +61,13 @@ const EVENTS_GROUP_HINT_TEMPLATE_TOKENS = [
   { token: 'groupDisplayName', label: 'Group display name' },
   { token: 'groupJoinUrl', label: 'Group join URL' },
   { token: 'subgroupChatId', label: 'Subgroup chat ID' }
+];
+const EVENTS_EDIT_ANNOUNCEMENT_TEMPLATE_TOKENS = [
+  { token: 'eventId', label: 'Event ID' },
+  { token: 'groupDisplayName', label: 'Updated event group name' },
+  { token: 'previousGroupDisplayName', label: 'Previous event group name' },
+  { token: 'subgroupChatId', label: 'Subgroup chat ID' },
+  { token: 'editorDisplayName', label: 'Editor display name' }
 ];
 const EVENTS_CALENDAR_HINT_TEMPLATE_TOKENS = [
   ...EVENTS_GROUP_HINT_TEMPLATE_TOKENS,
@@ -152,6 +159,10 @@ interface EventsProfileDraft {
     sendForUnplannedEvents: boolean;
     sendForPlannedEvents: boolean;
     sendForAdoptedEvents: boolean;
+  };
+  eventEditAnnouncement: {
+    enabled: boolean;
+    template: string;
   };
   calendar: {
     calendarId: string;
@@ -453,6 +464,285 @@ function NlAssistantProviderPanel(props: {
   );
 }
 
+interface DesiredPermissionSelectorProps {
+  action: string;
+  previousAction?: string | undefined;
+  accounts: JsonRecord[];
+  overrides: JsonRecord[];
+  scopeId: string;
+  runtimeBindingId: string;
+  inventoryLoading: boolean;
+  allValue: string;
+  allLabel: string;
+  subjectLabel: string;
+  reason: string;
+  successMessage: string;
+  onBeforeApply?: (() => Promise<boolean>) | undefined;
+  onApplied: () => void | Promise<void>;
+}
+
+function DesiredPermissionSelector(props: DesiredPermissionSelectorProps): ReactElement {
+  const { message, modal } = App.useApp();
+  const [draftSelection, setDraftSelection] = useState<string[]>([]);
+  const [permissionSaveError, setPermissionSaveError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const permissionConfirmOpen = useRef(false);
+  const saveInFlight = useRef<Promise<void> | null>(null);
+  const previousAction = props.previousAction && props.previousAction !== props.action
+    ? props.previousAction
+    : undefined;
+  const sourceAction = previousAction ?? props.action;
+  const selectableAccounts = props.accounts.filter((account) => Boolean(eventAccountIdentityId(account)));
+  const accountValues = uniqueStrings(selectableAccounts.map(eventAccountIdentityId)).sort();
+  const allSelected = accountValues.length > 0 && accountValues.every((value) => draftSelection.includes(value));
+  const accountOptions = [
+    ...(accountValues.length ? [{
+      value: props.allValue,
+      label: props.allLabel,
+      reference: allSelected ? `Deselect ${props.allLabel.toLowerCase()}` : `Select ${props.allLabel.toLowerCase()}`,
+      searchText: `${props.allLabel} select all deselect all`,
+      key: props.allValue,
+      isAll: true
+    }] : []),
+    ...selectableAccounts.map((account, index) => ({
+      value: eventAccountIdentityId(account),
+      label: eventAccountLabel(account),
+      reference: eventAccountReferenceAddresses(account).join(' / '),
+      searchText: `${eventAccountSearchText(account)} ${eventAccountIdentityId(account)}`,
+      key: eventAccountIdentityId(account) || rowKey(account, index),
+      isAll: false
+    }))
+  ];
+  const currentSelection = eventPermissionSelection(sourceAction, selectableAccounts, props.overrides);
+  const currentSelectionKey = JSON.stringify({ sourceAction, currentSelection });
+  const desiredIdentityIds = uniqueStrings(draftSelection).sort();
+  const changed = Boolean(previousAction) || JSON.stringify(desiredIdentityIds) !== JSON.stringify(currentSelection);
+
+  useEffect(() => {
+    setDraftSelection(currentSelection);
+  }, [currentSelectionKey]);
+
+  const applyPermissionSelection = (notifyWhenUnchanged = true) => {
+    if (permissionConfirmOpen.current || saveInFlight.current) {
+      return;
+    }
+    if (!changed) {
+      if (notifyWhenUnchanged) {
+        message.info(`No ${props.subjectLabel.toLowerCase()} changes to apply.`);
+      }
+      return;
+    }
+    permissionConfirmOpen.current = true;
+    modal.confirm({
+      title: `Apply ${props.subjectLabel.toLowerCase()}`,
+      content: previousAction
+        ? `Replace explicit ALLOW overrides for ${props.action} with the ${desiredIdentityIds.length} selected identities and atomically clear overrides for ${previousAction}?`
+        : `Replace explicit ALLOW overrides for ${props.action} with the ${desiredIdentityIds.length} selected identities?`,
+      okButtonProps: { danger: true, loading: saving },
+      onCancel: () => {
+        setDraftSelection(currentSelection);
+        setPermissionSaveError('');
+      },
+      onOk: async () => {
+        if (saveInFlight.current) {
+          return saveInFlight.current;
+        }
+        const save = (async () => {
+          if (props.onBeforeApply) {
+            const saved = await props.onBeforeApply();
+            if (!saved) {
+              throw new Error('Save the related configuration before applying permissions.');
+            }
+          }
+          await runOperatorAction('permission.reconcileAllows', {
+            action: props.action,
+            ...(previousAction ? { previousAction } : {}),
+            scopeId: props.scopeId,
+            runtimeBindingId: props.runtimeBindingId,
+            identityIds: desiredIdentityIds,
+            confirm: true,
+            reason: props.reason
+          });
+          setPermissionSaveError('');
+          message.success(props.successMessage);
+          await props.onApplied();
+        })();
+        saveInFlight.current = save;
+        setSaving(true);
+        try {
+          await save;
+        } catch (error) {
+          const text = errorMessage(error);
+          setPermissionSaveError(text);
+          message.error(text);
+        } finally {
+          saveInFlight.current = null;
+          setSaving(false);
+        }
+      },
+      afterClose: () => {
+        permissionConfirmOpen.current = false;
+      }
+    });
+  };
+
+  return (
+    <Space direction="vertical" size={8} className="full-width">
+      {/* StringListInput exception: permission assignment uses a synthetic all-identities option with custom readable-account rendering. */}
+      <Select
+        mode="multiple"
+        allowClear
+        showSearch
+        className="event-permission-select full-width"
+        loading={props.inventoryLoading || saving}
+        disabled={!accountOptions.length || saving}
+        placeholder="Add users"
+        value={draftSelection}
+        options={accountOptions}
+        optionLabelProp="label"
+        optionFilterProp="searchText"
+        popupMatchSelectWidth={360}
+        maxTagCount="responsive"
+        onOpenChange={(open) => {
+          if (!open) {
+            applyPermissionSelection(false);
+          }
+        }}
+        onBlur={() => applyPermissionSelection(false)}
+        onChange={(values) => {
+          if (values.includes(props.allValue)) {
+            setDraftSelection(allSelected ? [] : accountValues);
+            return;
+          }
+          setDraftSelection(values.filter((value) => value !== props.allValue));
+        }}
+        optionRender={(option) => {
+          const data = option.data as typeof accountOptions[number];
+          return (
+            <Space direction="vertical" size={0} className={data.isAll ? 'event-permission-option event-permission-option-all' : 'event-permission-option'}>
+              <Typography.Text>{data.label}</Typography.Text>
+              {data.reference && data.reference !== data.label ? (
+                <Typography.Text type="secondary">{data.reference}</Typography.Text>
+              ) : null}
+            </Space>
+          );
+        }}
+      />
+      <Space wrap>
+        <Button
+          icon={<ShieldAlert size={15} />}
+          loading={saving}
+          disabled={!changed || props.inventoryLoading || saving}
+          onClick={() => applyPermissionSelection()}
+        >
+          Apply permission changes
+        </Button>
+        <Typography.Text type={changed ? 'warning' : 'secondary'}>
+          {draftSelection.length} {changed ? 'selected in an unapplied draft' : 'applied'}
+        </Typography.Text>
+      </Space>
+      {changed ? (
+        <Alert
+          type="warning"
+          showIcon
+          message="Permission changes are not applied"
+          description="Leave the selector to review and confirm this desired permission state, or choose Apply permission changes as a fallback."
+        />
+      ) : null}
+      {permissionSaveError ? (
+        <Alert
+          type="error"
+          showIcon
+          message="Permission changes were not saved"
+          description={permissionSaveError}
+        />
+      ) : null}
+      {!accountOptions.length ? (
+        <Empty
+          image={Empty.PRESENTED_IMAGE_SIMPLE}
+          description={props.inventoryLoading ? 'Loading accounts' : 'No scoped accounts with canonical identities found'}
+        />
+      ) : null}
+    </Space>
+  );
+}
+
+function EffectiveScopeMembershipToggle(props: {
+  checked: boolean;
+  saving?: boolean | undefined;
+  label: string;
+  successMessage: string;
+  onChange: (checked: boolean) => Promise<void>;
+}): ReactElement {
+  const { message, modal } = App.useApp();
+  const [saveError, setSaveError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const confirmOpen = useRef(false);
+  const saveInFlight = useRef<Promise<void> | null>(null);
+  const checkedValue = useRef(props.checked);
+  checkedValue.current = props.checked;
+
+  const confirmChange = (nextValue: boolean) => {
+    if (nextValue === checkedValue.current || confirmOpen.current || saveInFlight.current) {
+      return;
+    }
+    confirmOpen.current = true;
+    modal.confirm({
+      title: `${nextValue ? 'Enable' : 'Disable'} managed-scope access?`,
+      content: nextValue
+        ? 'This independently allows active members of any managed group enrolled in the effective scope. New members qualify once active; former members stop qualifying.'
+        : 'Effective-scope membership will stop granting this access. Explicit user grants remain unchanged.',
+      okText: nextValue ? 'Enable access' : 'Disable access',
+      okButtonProps: { danger: true },
+      onOk: async () => {
+        if (saveInFlight.current) {
+          return saveInFlight.current;
+        }
+        if (nextValue === checkedValue.current) {
+          return;
+        }
+        const save = props.onChange(nextValue);
+        saveInFlight.current = save;
+        setSaving(true);
+        try {
+          await save;
+          checkedValue.current = nextValue;
+          setSaveError('');
+          message.success(props.successMessage);
+        } catch (error) {
+          const text = errorMessage(error);
+          setSaveError(text);
+          message.error(text);
+        } finally {
+          saveInFlight.current = null;
+          setSaving(false);
+        }
+      },
+      afterClose: () => {
+        confirmOpen.current = false;
+      }
+    });
+  };
+
+  return (
+    <Space direction="vertical" size={2} className="full-width">
+      <Checkbox
+        checked={props.checked}
+        disabled={props.saving || saving}
+        onChange={(event) => confirmChange(event.target.checked)}
+      >
+        {props.saving || saving ? 'Saving managed-scope access…' : props.label}
+      </Checkbox>
+      <Typography.Text type="secondary">
+        Evaluated independently from explicit grants using active membership in any managed group enrolled in this effective scope. New members qualify once active; former members stop qualifying.
+      </Typography.Text>
+      {saveError ? (
+        <Alert type="error" showIcon message="Managed-scope access was not saved" description={saveError} />
+      ) : null}
+    </Space>
+  );
+}
+
 function NlAssistantAccessPanel(props: {
   config: JsonRecord;
   scopeId: string;
@@ -462,14 +752,10 @@ function NlAssistantAccessPanel(props: {
   onChanged: () => void;
   onConfigSaved: (nextConfig: JsonRecord, successMessage?: string, options?: OperatorControlBuilderSaveOptions) => void | Promise<void>;
 }): ReactElement {
-  const { message, modal } = App.useApp();
   const [inventory, setInventory] = useState<JsonRecord>({});
   const [inventoryLoading, setInventoryLoading] = useState(false);
   const [inventoryError, setInventoryError] = useState('');
   const [localRefresh, setLocalRefresh] = useState(0);
-  const [draftSelection, setDraftSelection] = useState<string[]>([]);
-  const [permissionSaveError, setPermissionSaveError] = useState('');
-  const permissionConfirmOpen = useRef(false);
   const [allowScopeMemberMentions, setAllowScopeMemberMentions] = useState(() =>
     asRecord(props.config.access).allowScopeMemberMentions === true
   );
@@ -526,99 +812,6 @@ function NlAssistantAccessPanel(props: {
       stringValue(override.permissionAction) === ASSISTANT_ALLOWED_PERMISSION
     );
   const accounts = eventPermissionAccounts(inventory, overrideRows, props.scopeId);
-  const accountValues = accounts.map(eventAccountOptionValue).filter(Boolean).sort();
-  const allSelected = accountValues.length > 0 && accountValues.every((value) => draftSelection.includes(value));
-  const accountOptions = [
-    ...(accountValues.length ? [
-      {
-        value: ASSISTANT_PERMISSION_ALL_VALUE,
-        label: 'All listed users',
-        reference: allSelected ? 'Deselect all listed users' : 'Select all listed users',
-        searchText: 'all listed users select all deselect all',
-        key: ASSISTANT_PERMISSION_ALL_VALUE,
-        isAll: true
-      }
-    ] : []),
-    ...accounts.map((account, index) => ({
-      value: eventAccountOptionValue(account),
-      label: eventAccountLabel(account),
-      reference: eventAccountAliasWids(account).join(' / '),
-      searchText: eventAccountSearchText(account),
-      key: eventAccountOptionValue(account) || rowKey(account, index),
-      isAll: false
-    })).filter((option) => option.value)
-  ];
-  const currentSelection = eventPermissionSelection(ASSISTANT_ALLOWED_PERMISSION, accounts, overrideRows);
-  const currentSelectionKey = JSON.stringify(currentSelection);
-  const pendingChanges = eventPermissionChanges({
-    selectedValues: draftSelection,
-    accounts,
-    overrides: overrideRows,
-    profileAction: ASSISTANT_ALLOWED_PERMISSION,
-    draftAction: ASSISTANT_ALLOWED_PERMISSION
-  });
-
-  useEffect(() => {
-    setDraftSelection(currentSelection);
-  }, [currentSelectionKey]);
-
-  const applyPermissionSelection = (notifyWhenUnchanged = true) => {
-    if (permissionConfirmOpen.current) {
-      return;
-    }
-    const { grants, clears } = pendingChanges;
-    if (grants.length === 0 && clears.length === 0) {
-      if (notifyWhenUnchanged) {
-        message.info('No assistant access changes to apply.');
-      }
-      return;
-    }
-    permissionConfirmOpen.current = true;
-    modal.confirm({
-      title: 'Apply assistant access',
-      content: `Apply assistant access changes? Grants: ${grants.length}. Clears: ${clears.length}.`,
-      okButtonProps: { danger: true },
-      onCancel: () => {
-        setDraftSelection(currentSelection);
-        setPermissionSaveError('');
-      },
-      onOk: async () => {
-        try {
-          for (const account of grants) {
-            await runOperatorAction('permission.allow', {
-              targetWid: eventAccountOptionValue(account),
-              action: ASSISTANT_ALLOWED_PERMISSION,
-              scopeId: props.scopeId,
-              runtimeBindingId: props.runtimeBindingId,
-              confirm: true,
-              reason: 'Natural-language assistant access'
-            });
-          }
-          for (const clear of clears) {
-            await runOperatorAction('permission.clearOverride', {
-              targetWid: clear.wid,
-              action: clear.action,
-              scopeId: props.scopeId,
-              runtimeBindingId: props.runtimeBindingId,
-              confirm: true
-            });
-          }
-          message.success('Assistant access saved.');
-          setPermissionSaveError('');
-          permissions.reload();
-          props.onChanged();
-          setLocalRefresh((value) => value + 1);
-        } catch (error) {
-          const text = errorMessage(error);
-          setPermissionSaveError(text);
-          message.error(text);
-        }
-      },
-      afterClose: () => {
-        permissionConfirmOpen.current = false;
-      }
-    });
-  };
 
   const saveScopeMemberAccess = async (nextValue: boolean) => {
     const previous = allowScopeMemberMentions;
@@ -630,9 +823,10 @@ function NlAssistantAccessPanel(props: {
           ...asRecord(props.config.access),
           allowScopeMemberMentions: nextValue
         }
-      }, nextValue ? 'Scope member assistant access enabled.' : 'Scope member assistant access disabled.');
-    } catch {
+      }, '', { reloadControls: false });
+    } catch (error) {
       setAllowScopeMemberMentions(previous);
+      throw error;
     }
   };
 
@@ -642,90 +836,34 @@ function NlAssistantAccessPanel(props: {
         <Typography.Text type="secondary">{ASSISTANT_ALLOWED_PERMISSION}</Typography.Text>
         {inventoryError ? <Alert type="error" showIcon message="Unable to load accounts" description={inventoryError} /> : null}
         <AsyncBoundary state={permissions}>
-          {() => {
-            const changed = pendingChanges.grants.length > 0 || pendingChanges.clears.length > 0;
-            return (
-              <>
-                {/* StringListInput exception: account access selection uses a synthetic all-accounts option with custom option rendering. */}
-                <Select
-                  mode="multiple"
-                  allowClear
-                  showSearch
-                  className="event-permission-select full-width"
-                  loading={inventoryLoading}
-                  disabled={!accountOptions.length}
-                  placeholder="Add users"
-                  value={draftSelection}
-                  options={accountOptions}
-                  optionLabelProp="label"
-                  optionFilterProp="searchText"
-                  popupMatchSelectWidth={360}
-                  maxTagCount="responsive"
-                  onOpenChange={(open) => {
-                    if (!open) {
-                      applyPermissionSelection(false);
-                    }
-                  }}
-                  onBlur={() => applyPermissionSelection(false)}
-                  onChange={(values) => {
-                    if (values.includes(ASSISTANT_PERMISSION_ALL_VALUE)) {
-                      setDraftSelection(allSelected ? [] : accountValues);
-                      return;
-                    }
-                    setDraftSelection(values.filter((value) => value !== ASSISTANT_PERMISSION_ALL_VALUE));
-                  }}
-                  optionRender={(option) => {
-                    const data = option.data as typeof accountOptions[number];
-                    return (
-                      <Space direction="vertical" size={0} className={data.isAll ? 'event-permission-option event-permission-option-all' : 'event-permission-option'}>
-                        <Typography.Text>{data.label}</Typography.Text>
-                        {data.reference && data.reference !== data.label ? (
-                          <Typography.Text type="secondary">{data.reference}</Typography.Text>
-                        ) : null}
-                      </Space>
-                    );
-                  }}
-                />
-                <Space wrap>
-                  <Button
-                    icon={<Play size={15} />}
-                    disabled={!changed || inventoryLoading}
-                    onClick={() => applyPermissionSelection()}
-                  >
-                    Apply permission changes
-                  </Button>
-                  <Checkbox checked={allowScopeMemberMentions} onChange={(event) => void saveScopeMemberAccess(event.target.checked)}>
-                    Allow current and future scope members
-                  </Checkbox>
-                  <Typography.Text type={changed ? 'warning' : 'secondary'}>
-                    {draftSelection.length} {changed ? 'selected in an unapplied draft' : 'applied'}
-                  </Typography.Text>
-                </Space>
-                {changed ? (
-                  <Alert
-                    type="warning"
-                    showIcon
-                    message="Permission changes are not applied"
-                    description="Leave the selector to review and confirm these changes, or choose Apply permission changes as a fallback."
-                  />
-                ) : null}
-                {permissionSaveError ? (
-                  <Alert
-                    type="error"
-                    showIcon
-                    message="Permission changes were not saved"
-                    description={permissionSaveError}
-                  />
-                ) : null}
-                {!accountOptions.length ? (
-                  <Empty
-                    image={Empty.PRESENTED_IMAGE_SIMPLE}
-                    description={inventoryLoading ? 'Loading accounts' : 'No scoped accounts found'}
-                  />
-                ) : null}
-              </>
-            );
-          }}
+          {() => (
+            <>
+              <DesiredPermissionSelector
+                action={ASSISTANT_ALLOWED_PERMISSION}
+                accounts={accounts}
+                overrides={overrideRows}
+                scopeId={props.scopeId}
+                runtimeBindingId={props.runtimeBindingId}
+                inventoryLoading={inventoryLoading}
+                allValue={ASSISTANT_PERMISSION_ALL_VALUE}
+                allLabel="All listed users"
+                subjectLabel="Assistant access"
+                reason="Natural-language assistant access"
+                successMessage="Assistant access saved."
+                onApplied={() => {
+                  permissions.reload();
+                  props.onChanged();
+                  setLocalRefresh((value) => value + 1);
+                }}
+              />
+              <EffectiveScopeMembershipToggle
+                checked={allowScopeMemberMentions}
+                label="Allow active managed-scope members to use the assistant"
+                successMessage="Assistant managed-scope access saved."
+                onChange={saveScopeMemberAccess}
+              />
+            </>
+          )}
         </AsyncBoundary>
       </Space>
     </Card>
@@ -733,6 +871,7 @@ function NlAssistantAccessPanel(props: {
 }
 
 type PiwigoScopeAccessKey = 'allowScopeMemberUploads' | 'allowScopeMemberDownloads';
+type PiwigoScopeAccessDraft = Record<PiwigoScopeAccessKey, boolean>;
 
 function PiwigoGalleryAccessPanel(props: {
   config: JsonRecord;
@@ -743,17 +882,18 @@ function PiwigoGalleryAccessPanel(props: {
   onChanged: () => void;
   onConfigSaved: (nextConfig: JsonRecord, successMessage?: string, options?: OperatorControlBuilderSaveOptions) => void | Promise<void>;
 }): ReactElement {
-  const { message } = App.useApp();
   const [inventory, setInventory] = useState<JsonRecord>({});
   const [inventoryLoading, setInventoryLoading] = useState(false);
   const [inventoryError, setInventoryError] = useState('');
   const [localRefresh, setLocalRefresh] = useState(0);
-  const [allowScopeMemberUploads, setAllowScopeMemberUploads] = useState(() =>
-    asRecord(props.config.access).allowScopeMemberUploads === true
-  );
-  const [allowScopeMemberDownloads, setAllowScopeMemberDownloads] = useState(() =>
-    asRecord(props.config.access).allowScopeMemberDownloads === true
-  );
+  const initialAccess = (): PiwigoScopeAccessDraft => ({
+    allowScopeMemberUploads: asRecord(props.config.access).allowScopeMemberUploads === true,
+    allowScopeMemberDownloads: asRecord(props.config.access).allowScopeMemberDownloads === true
+  });
+  const [allowScopeMemberUploads, setAllowScopeMemberUploads] = useState(() => initialAccess().allowScopeMemberUploads);
+  const [allowScopeMemberDownloads, setAllowScopeMemberDownloads] = useState(() => initialAccess().allowScopeMemberDownloads);
+  const accessDraftRef = useRef<PiwigoScopeAccessDraft>(initialAccess());
+  const pendingAccessKeysRef = useRef(new Set<PiwigoScopeAccessKey>());
   const permissions = useOptionalPageData<JsonRecord>(
     props.runtimeBindingId && props.scopeId
       ? withQueryParams('/api/v1/permissions', { runtimeBindingId: props.runtimeBindingId, filter: props.scopeId })
@@ -764,8 +904,16 @@ function PiwigoGalleryAccessPanel(props: {
 
   useEffect(() => {
     const access = asRecord(props.config.access);
-    setAllowScopeMemberUploads(access.allowScopeMemberUploads === true);
-    setAllowScopeMemberDownloads(access.allowScopeMemberDownloads === true);
+    const nextDraft = { ...accessDraftRef.current };
+    if (!pendingAccessKeysRef.current.has('allowScopeMemberUploads')) {
+      nextDraft.allowScopeMemberUploads = access.allowScopeMemberUploads === true;
+    }
+    if (!pendingAccessKeysRef.current.has('allowScopeMemberDownloads')) {
+      nextDraft.allowScopeMemberDownloads = access.allowScopeMemberDownloads === true;
+    }
+    accessDraftRef.current = nextDraft;
+    setAllowScopeMemberUploads(nextDraft.allowScopeMemberUploads);
+    setAllowScopeMemberDownloads(nextDraft.allowScopeMemberDownloads);
   }, [props.config]);
 
   useEffect(() => {
@@ -811,8 +959,10 @@ function PiwigoGalleryAccessPanel(props: {
   const accounts = eventPermissionAccounts(inventory, overrideRows, props.scopeId);
 
   const saveScopeMemberAccess = async (key: PiwigoScopeAccessKey, nextValue: boolean): Promise<void> => {
-    const previousUploads = allowScopeMemberUploads;
-    const previousDownloads = allowScopeMemberDownloads;
+    const previousValue = accessDraftRef.current[key];
+    const nextDraft = { ...accessDraftRef.current, [key]: nextValue };
+    accessDraftRef.current = nextDraft;
+    pendingAccessKeysRef.current.add(key);
     if (key === 'allowScopeMemberUploads') {
       setAllowScopeMemberUploads(nextValue);
     } else {
@@ -823,13 +973,24 @@ function PiwigoGalleryAccessPanel(props: {
         ...props.config,
         access: {
           ...asRecord(props.config.access),
-          [key]: nextValue
+          ...nextDraft
         }
-      }, nextValue ? 'Scope member gallery access enabled.' : 'Scope member gallery access disabled.');
-    } catch {
-      setAllowScopeMemberUploads(previousUploads);
-      setAllowScopeMemberDownloads(previousDownloads);
-      message.error('Scope-member access was not saved.');
+      }, '', {
+        reloadControls: false,
+        changedConfigPaths: [`access.${key}`]
+      });
+    } catch (error) {
+      if (accessDraftRef.current[key] === nextValue) {
+        accessDraftRef.current = { ...accessDraftRef.current, [key]: previousValue };
+        if (key === 'allowScopeMemberUploads') {
+          setAllowScopeMemberUploads(previousValue);
+        } else {
+          setAllowScopeMemberDownloads(previousValue);
+        }
+      }
+      throw error;
+    } finally {
+      pendingAccessKeysRef.current.delete(key);
     }
   };
 
@@ -907,104 +1068,6 @@ function PiwigoPermissionSelector(props: {
   onScopeMemberChange: (nextValue: boolean) => Promise<void>;
   onChanged: () => void;
 }): ReactElement {
-  const { message, modal } = App.useApp();
-  const [draftSelection, setDraftSelection] = useState<string[]>([]);
-  const [permissionSaveError, setPermissionSaveError] = useState('');
-  const permissionConfirmOpen = useRef(false);
-  const accountValues = props.accounts.map(eventAccountOptionValue).filter(Boolean).sort();
-  const allSelected = accountValues.length > 0 && accountValues.every((value) => draftSelection.includes(value));
-  const accountOptions = [
-    ...(accountValues.length ? [
-      {
-        value: props.allValue,
-        label: 'All listed users',
-        reference: allSelected ? 'Deselect all listed users' : 'Select all listed users',
-        searchText: 'all listed users select all deselect all',
-        key: props.allValue,
-        isAll: true
-      }
-    ] : []),
-    ...props.accounts.map((account, index) => ({
-      value: eventAccountOptionValue(account),
-      label: eventAccountLabel(account),
-      reference: eventAccountAliasWids(account).join(' / '),
-      searchText: eventAccountSearchText(account),
-      key: eventAccountOptionValue(account) || rowKey(account, index),
-      isAll: false
-    })).filter((option) => option.value)
-  ];
-  const currentSelection = eventPermissionSelection(props.permissionAction, props.accounts, props.overrides);
-  const currentSelectionKey = JSON.stringify(currentSelection);
-  const pendingChanges = eventPermissionChanges({
-    selectedValues: draftSelection,
-    accounts: props.accounts,
-    overrides: props.overrides,
-    profileAction: props.permissionAction,
-    draftAction: props.permissionAction
-  });
-
-  useEffect(() => {
-    setDraftSelection(currentSelection);
-  }, [currentSelectionKey]);
-
-  const applyPermissionSelection = (notifyWhenUnchanged = true) => {
-    if (permissionConfirmOpen.current) {
-      return;
-    }
-    const { grants, clears } = pendingChanges;
-    if (grants.length === 0 && clears.length === 0) {
-      if (notifyWhenUnchanged) {
-        message.info(`No ${props.title.toLowerCase()} changes to apply.`);
-      }
-      return;
-    }
-    permissionConfirmOpen.current = true;
-    modal.confirm({
-      title: `Apply ${props.title.toLowerCase()}`,
-      content: `Apply ${props.title.toLowerCase()} changes? Grants: ${grants.length}. Clears: ${clears.length}.`,
-      okButtonProps: { danger: true },
-      onCancel: () => {
-        setDraftSelection(currentSelection);
-        setPermissionSaveError('');
-      },
-      onOk: async () => {
-        try {
-          for (const account of grants) {
-            await runOperatorAction('permission.allow', {
-              targetWid: eventAccountOptionValue(account),
-              action: props.permissionAction,
-              scopeId: props.scopeId,
-              runtimeBindingId: props.runtimeBindingId,
-              confirm: true,
-              reason: props.reason
-            });
-          }
-          for (const clear of clears) {
-            await runOperatorAction('permission.clearOverride', {
-              targetWid: clear.wid,
-              action: clear.action,
-              scopeId: props.scopeId,
-              runtimeBindingId: props.runtimeBindingId,
-              confirm: true
-            });
-          }
-          message.success(`${props.title} saved.`);
-          setPermissionSaveError('');
-          props.onChanged();
-        } catch (error) {
-          const text = errorMessage(error);
-          setPermissionSaveError(text);
-          message.error(text);
-        }
-      },
-      afterClose: () => {
-        permissionConfirmOpen.current = false;
-      }
-    });
-  };
-
-  const changed = pendingChanges.grants.length > 0 || pendingChanges.clears.length > 0;
-
   return (
     <Space direction="vertical" size={8} className="event-permission-inline full-width">
       <Space direction="vertical" size={0}>
@@ -1012,85 +1075,26 @@ function PiwigoPermissionSelector(props: {
         <Typography.Text type="secondary">{props.description}</Typography.Text>
         <Typography.Text type="secondary">{props.permissionAction}</Typography.Text>
       </Space>
-      {/* StringListInput exception: gallery permission selection uses a synthetic all-accounts option with custom option rendering and permission override side effects. */}
-      <Select
-        mode="multiple"
-        allowClear
-        showSearch
-        className="event-permission-select full-width"
-        loading={props.inventoryLoading}
-        disabled={!accountOptions.length}
-        placeholder="Add users"
-        value={draftSelection}
-        options={accountOptions}
-        optionLabelProp="label"
-        optionFilterProp="searchText"
-        popupMatchSelectWidth={360}
-        maxTagCount="responsive"
-        onOpenChange={(open) => {
-          if (!open) {
-            applyPermissionSelection(false);
-          }
-        }}
-        onBlur={() => applyPermissionSelection(false)}
-        onChange={(values) => {
-          if (values.includes(props.allValue)) {
-            setDraftSelection(allSelected ? [] : accountValues);
-            return;
-          }
-          setDraftSelection(values.filter((value) => value !== props.allValue));
-        }}
-        optionRender={(option) => {
-          const data = option.data as typeof accountOptions[number];
-          return (
-            <Space direction="vertical" size={0} className={data.isAll ? 'event-permission-option event-permission-option-all' : 'event-permission-option'}>
-              <Typography.Text>{data.label}</Typography.Text>
-              {data.reference && data.reference !== data.label ? (
-                <Typography.Text type="secondary">{data.reference}</Typography.Text>
-              ) : null}
-            </Space>
-          );
-        }}
+      <DesiredPermissionSelector
+        action={props.permissionAction}
+        accounts={props.accounts}
+        overrides={props.overrides}
+        scopeId={props.scopeId}
+        runtimeBindingId={props.runtimeBindingId}
+        inventoryLoading={props.inventoryLoading}
+        allValue={props.allValue}
+        allLabel="All listed users"
+        subjectLabel={props.title}
+        reason={props.reason}
+        successMessage={`${props.title} saved.`}
+        onApplied={props.onChanged}
       />
-      <Space wrap>
-        <Button
-          icon={<Play size={15} />}
-          disabled={!changed || props.inventoryLoading}
-          onClick={() => applyPermissionSelection()}
-        >
-          Apply permission changes
-        </Button>
-        <Checkbox checked={props.scopeMemberChecked} onChange={(event) => void props.onScopeMemberChange(event.target.checked)}>
-          Allow current and future scope members
-        </Checkbox>
-        <Typography.Text type={changed ? 'warning' : 'secondary'}>
-          {draftSelection.length} {changed ? 'selected in an unapplied draft' : 'applied'}
-        </Typography.Text>
-      </Space>
-      {props.scopeMemberChecked ? (
-        <Alert
-          type="info"
-          showIcon
-          message="Current and future members of this managed scope will be allowed"
-          description={`Explicit user grants are still shown for ${props.permissionAction}.`}
-        />
-      ) : null}
-      {changed ? (
-        <Alert
-          type="warning"
-          showIcon
-          message="Permission changes are not applied"
-          description="Leave the selector to review and confirm these changes, or choose Apply permission changes as a fallback."
-        />
-      ) : null}
-      {permissionSaveError ? (
-        <Alert
-          type="error"
-          showIcon
-          message="Permission changes were not saved"
-          description={permissionSaveError}
-        />
-      ) : null}
+      <EffectiveScopeMembershipToggle
+        checked={props.scopeMemberChecked}
+        label={`Allow active managed-scope members to ${props.permissionAction === PIWIGO_UPLOAD_PERMISSION ? 'upload' : 'download'}`}
+        successMessage={`${props.title} managed-scope access saved.`}
+        onChange={props.onScopeMemberChange}
+      />
     </Space>
   );
 }
@@ -1886,6 +1890,7 @@ function OfficialEventsCard(props: {
   const canTerminate = eventCanBeTerminated(event);
   const canHideCancelledCalendarEntry = eventStatus === 'cancelled' && calendarStatus === 'cancelled';
   const canRestoreCancelledCalendarEntry = eventStatus === 'cancelled' && calendarStatus === 'hidden';
+  const answers = asRecord(event.answers);
   return (
     <article className="resource-list-item events-event-card">
       <div className="resource-list-heading">
@@ -1929,7 +1934,9 @@ function OfficialEventsCard(props: {
         <div className="resource-list-field"><dt>Profile</dt><dd>{stringValue(event.profileLabel, stringValue(event.profileId, 'Unknown'))}</dd></div>
         <div className="resource-list-field"><dt>Starts</dt><dd>{formatEventTimestamp(startsAt, stringValue(event.timezone))}</dd></div>
         <div className="resource-list-field"><dt>Place</dt><dd>{stringValue(event.place, 'None')}</dd></div>
-        <div className="resource-list-field"><dt>Style</dt><dd>{stringValue(event.style, 'None')}</dd></div>
+        {Object.entries(answers).map(([key, value]) => (
+          <div className="resource-list-field" key={key}><dt>{key}</dt><dd>{stringValue(value, 'None')}</dd></div>
+        ))}
         <div className="resource-list-field"><dt>Creator</dt><dd>{stringValue(event.actorLabel, stringValue(event.actorWid, 'Unknown'))}</dd></div>
         <div className="resource-list-field"><dt>Votes</dt><dd>{numberValue(event.voteCount)} total / {numberValue(event.attendanceCount)} attending</dd></div>
         <div className="resource-list-field"><dt>Poll</dt><dd>{stringValue(event.pollQuestion, pollWaMsgId || 'None')}</dd></div>
@@ -1976,7 +1983,7 @@ function eventMatchesEventQuery(event: JsonRecord, normalizedQuery: string): boo
     event.profileId,
     event.profileLabel,
     event.place,
-    event.style,
+    ...Object.entries(asRecord(event.answers)).flatMap(([key, value]) => [key, value]),
     event.actorLabel,
     event.actorWid,
     event.pollQuestion,
@@ -2372,6 +2379,8 @@ function OfficialEventsProfileBuilder(props: {
   const calendarBaselineJson = useRef('');
   const calendarSaveSequence = useRef(0);
   const profileSaveQueue = useRef(createLatestAsyncQueue<EventsProfileSaveRequest, boolean>());
+  const profileStructuralMutation = useRef(createStructuralMutationBarrier(profileSaveQueue.current));
+  const profileAutosaveTimer = useRef<number | undefined>(undefined);
   const selectedProfileJson = useMemo(() => JSON.stringify(selected), [selected]);
   const calendarIdSet = useMemo(() => new Set(calendars.map((calendar) => calendar.id)), [calendars]);
   const serializeProfileDraft = useCallback(
@@ -2514,6 +2523,10 @@ function OfficialEventsProfileBuilder(props: {
     ...current,
     eventGroupHint: { ...current.eventGroupHint, ...patch }
   }));
+  const updateEventEditAnnouncement = (patch: Partial<EventsProfileDraft['eventEditAnnouncement']>) => setDraft((current) => ({
+    ...current,
+    eventEditAnnouncement: { ...current.eventEditAnnouncement, ...patch }
+  }));
   const updateLocation = (patch: Partial<EventsProfileDraft['location']>) => setDraft((current) => ({
     ...current,
     location: { ...current.location, ...patch }
@@ -2629,39 +2642,116 @@ function OfficialEventsProfileBuilder(props: {
     successMessage = ''
   ): Promise<boolean> => profileSaveQueue.current.enqueue({ draft: nextDraft, successMessage }, performProfileSave), [draft, performProfileSave]);
 
-  const saveScopeMemberAccess = useCallback((allowScopeMemberCreation: boolean) => {
+  const cancelScheduledProfileAutosave = useCallback(() => {
+    if (profileAutosaveTimer.current === undefined) {
+      return;
+    }
+    window.clearTimeout(profileAutosaveTimer.current);
+    profileAutosaveTimer.current = undefined;
+  }, []);
+
+  const saveScopeMemberAccess = useCallback(async (allowScopeMemberCreation: boolean): Promise<void> => {
     const previousValue = draftRef.current.allowScopeMemberCreation;
     const nextDraft = {
       ...draftRef.current,
       allowScopeMemberCreation
     };
+    setDraft(nextDraft);
+    const saved = await saveProfileDraft(nextDraft);
+    if (saved) {
+      return;
+    }
+    setDraft((current) => current.allowScopeMemberCreation === allowScopeMemberCreation
+      ? { ...current, allowScopeMemberCreation: previousValue }
+      : current);
+    throw new Error('Event profile managed-scope access was not saved.');
+  }, [saveProfileDraft]);
+
+  const renameEventQuestion = useCallback((oldKey: string, newKeyInput: string) => {
+    const newKey = newKeyInput.trim();
+    if (newKey === oldKey) {
+      return;
+    }
+    if (!/^[A-Za-z][A-Za-z0-9_-]*$/.test(newKey)) {
+      message.error('Question keys must start with a letter and contain only letters, numbers, underscores, and hyphens.');
+      return;
+    }
+    if (draftRef.current.questions.some((question) => question.key === newKey)) {
+      message.error(`Question key already exists: ${newKey}`);
+      return;
+    }
     modal.confirm({
-      title: allowScopeMemberCreation ? 'Allow scope-member event creation?' : 'Restrict event creation?',
-      content: allowScopeMemberCreation
-        ? 'Current and future members of this managed scope will be allowed to create this event type.'
-        : 'Scope membership alone will no longer allow creation of this event type.',
-      okButtonProps: { danger: true },
+      title: `Rename ${oldKey} to ${newKey}?`,
+      content: 'This atomically rewrites every profile reference and template token, and migrates stored answers for this scope and profile. In-flight flows using the old profile revision will be rejected.',
+      okText: 'Rename question key',
       onOk: async () => {
-        setDraft(nextDraft);
-        const saved = await saveProfileDraft(nextDraft);
-        if (saved) {
-          message.success('Scope-member access saved.');
-          return;
+        try {
+          await profileStructuralMutation.current.run(cancelScheduledProfileAutosave, async () => {
+            const saved = await saveProfileDraft(draftRef.current);
+            if (!saved) {
+              throw new Error('Save the current profile changes before renaming its question key.');
+            }
+            const expectedProfile = eventProfileRecordFromDraft(
+              draftRef.current,
+              new Set(calendarsRef.current.map((calendar) => calendar.id))
+            );
+            const endpoint = withQueryParams(
+              builderEndpoint(props.control, 'renameQuestion', { scopeId: props.scopeId }),
+              { runtimeBindingId: props.runtimeBindingId }
+            );
+            const result = await api<JsonRecord>(endpoint, {
+              method: 'POST',
+              bodyJson: {
+                profileId: selectedProfileId,
+                oldKey,
+                newKey,
+                expectedProfile,
+                confirm: true
+              }
+            });
+            const nextConfig = asRecord(result.config);
+            const nextProfiles = eventProfiles(nextConfig);
+            const renamedProfile = asRecord(result.profile);
+            const nextDraft = eventProfileDraftFromRecord(renamedProfile);
+            setProfiles(nextProfiles);
+            setDraft(nextDraft);
+            draftRef.current = nextDraft;
+            profileBaselineId.current = stringValue(renamedProfile.id, selectedProfileId);
+            profileBaselineJson.current = serializeProfileDraft(nextDraft);
+            setProfileSaveError('');
+            message.success(`Question key renamed. ${numberValue(result.migratedEvents)} stored event(s) migrated.`);
+          });
+        } catch (error) {
+          const text = errorMessage(error);
+          setProfileSaveError(text);
+          message.error(text);
+          throw error;
         }
-        setDraft((current) => current.allowScopeMemberCreation === allowScopeMemberCreation
-          ? { ...current, allowScopeMemberCreation: previousValue }
-          : current);
-        message.error('Scope-member access was not saved.');
       }
     });
-  }, [message, modal, saveProfileDraft]);
+  }, [cancelScheduledProfileAutosave, message, modal, props.control, props.runtimeBindingId, props.scopeId, saveProfileDraft, selectedProfileId, serializeProfileDraft]);
 
   useEffect(() => {
+    cancelScheduledProfileAutosave();
+    if (!profileStructuralMutation.current.allowsRoutineWork()) {
+      return;
+    }
     const timer = window.setTimeout(() => {
+      if (profileAutosaveTimer.current === timer) {
+        profileAutosaveTimer.current = undefined;
+      }
+      if (!profileStructuralMutation.current.allowsRoutineWork()) {
+        return;
+      }
       void saveProfileDraft(draft);
     }, 700);
-    return () => window.clearTimeout(timer);
-  }, [draft, saveProfileDraft]);
+    profileAutosaveTimer.current = timer;
+    return () => {
+      if (profileAutosaveTimer.current === timer) {
+        cancelScheduledProfileAutosave();
+      }
+    };
+  }, [cancelScheduledProfileAutosave, draft, saveProfileDraft]);
 
   const addProfile = async () => {
     const profile = defaultEventProfile(uniqueProfileId(profiles, 'event'));
@@ -2833,7 +2923,11 @@ function OfficialEventsProfileBuilder(props: {
               <Alert key={index} type="warning" showIcon message={stringValue(warning)} />
             ))}
 
-            <EventsQuestionBuilder questions={draft.questions} onChange={(questions) => setDraft((current) => reconcileEventQuestionReferences(current, questions))} />
+            <EventsQuestionBuilder
+              questions={draft.questions}
+              onChange={(questions) => setDraft((current) => reconcileEventQuestionReferences(current, questions))}
+              onRenameKey={renameEventQuestion}
+            />
 
             <BuilderSection
               title="Event Location"
@@ -2990,6 +3084,28 @@ function OfficialEventsProfileBuilder(props: {
                     </Checkbox>
                   </Tooltip>
                 </Space>
+              </Space>
+            </BuilderSection>
+
+            <BuilderSection
+              title="Event Edit Announcement"
+              description="Optionally announces confirmed event changes in the event's persisted announcement group. Each edit is delivered at most once."
+            >
+              <Space direction="vertical" size="middle" className="full-width">
+                <Checkbox
+                  checked={draft.eventEditAnnouncement.enabled}
+                  onChange={(event) => updateEventEditAnnouncement({ enabled: event.target.checked })}
+                >
+                  Announce event edits
+                </Checkbox>
+                <EventsTemplateBuilder
+                  profile={draft}
+                  label="Edit announcement template"
+                  value={draft.eventEditAnnouncement.template}
+                  multiline
+                  extraVariables={EVENTS_EDIT_ANNOUNCEMENT_TEMPLATE_TOKENS}
+                  onChange={(template) => updateEventEditAnnouncement({ template })}
+                />
               </Space>
             </BuilderSection>
 
@@ -3164,24 +3280,27 @@ function EventsProfilePermissionAssignment(props: {
   refreshKey: number;
   onAuthLost: () => void;
   scopeMemberAccessSaving: boolean;
-  onScopeMemberAccessChange: (enabled: boolean) => void;
+  onScopeMemberAccessChange: (enabled: boolean) => Promise<void>;
   onBeforeApply: () => Promise<boolean>;
 }): ReactElement {
-  const { message, modal } = App.useApp();
   const [inventory, setInventory] = useState<JsonRecord>({});
   const [inventoryLoading, setInventoryLoading] = useState(false);
   const [inventoryError, setInventoryError] = useState('');
   const [localRefresh, setLocalRefresh] = useState(0);
-  const [draftSelection, setDraftSelection] = useState<string[]>([]);
-  const [permissionSaveError, setPermissionSaveError] = useState('');
-  const permissionConfirmOpen = useRef(false);
-  const [appliedProfileAction, setAppliedProfileAction] = useState<string | undefined>();
+  const [pendingPreviousAction, setPendingPreviousAction] = useState<string | undefined>();
+  const previousProfileKey = useRef(props.profileKey);
+  const previousPersistedAction = useRef(props.profilePermissionAction);
   const permission = {
     profileAction: props.profilePermissionAction,
     draftAction: props.draftPermissionAction,
     label: props.label || 'Event'
   };
-  const sourceProfileAction = appliedProfileAction ?? permission.profileAction;
+  const persistedActionChangedThisRender = previousProfileKey.current === props.profileKey &&
+    previousPersistedAction.current !== permission.profileAction
+    ? previousPersistedAction.current
+    : undefined;
+  const sourceProfileAction = pendingPreviousAction ?? persistedActionChangedThisRender ?? permission.profileAction;
+  const previousAction = sourceProfileAction !== permission.draftAction ? sourceProfileAction : undefined;
   const permissions = useOptionalPageData<JsonRecord>(
     props.runtimeBindingId && props.scopeId
       ? withQueryParams('/api/v1/permissions', { runtimeBindingId: props.runtimeBindingId, filter: props.scopeId })
@@ -3226,14 +3345,18 @@ function EventsProfilePermissionAssignment(props: {
   }, [props.runtimeBindingId, props.refreshKey, localRefresh, props.onAuthLost]);
 
   useEffect(() => {
-    setAppliedProfileAction(undefined);
-  }, [props.profileKey]);
-
-  useEffect(() => {
-    if (appliedProfileAction && props.profilePermissionAction === appliedProfileAction) {
-      setAppliedProfileAction(undefined);
+    if (previousProfileKey.current !== props.profileKey) {
+      previousProfileKey.current = props.profileKey;
+      previousPersistedAction.current = props.profilePermissionAction;
+      setPendingPreviousAction(undefined);
+      return;
     }
-  }, [appliedProfileAction, props.profilePermissionAction]);
+    if (previousPersistedAction.current !== props.profilePermissionAction) {
+      const priorAction = previousPersistedAction.current;
+      previousPersistedAction.current = props.profilePermissionAction;
+      setPendingPreviousAction((current) => current ?? priorAction);
+    }
+  }, [props.profileKey, props.profilePermissionAction]);
 
   const overrideRows = asArray(permissions.data?.overrides).map(asRecord)
     .filter((override) =>
@@ -3241,200 +3364,44 @@ function EventsProfilePermissionAssignment(props: {
       [sourceProfileAction, permission.draftAction].includes(stringValue(override.permissionAction))
     );
   const accounts = eventPermissionAccounts(inventory, overrideRows, props.scopeId);
-  const accountValues = accounts.map(eventAccountOptionValue).filter(Boolean).sort();
-  const allSelected = accountValues.length > 0 && accountValues.every((value) => draftSelection.includes(value));
-  const accountOptions = [
-    ...(accountValues.length ? [
-      {
-        value: EVENT_PERMISSION_ALL_VALUE,
-        label: 'All members',
-        reference: allSelected ? 'Deselect all listed members' : 'Select all listed members',
-        searchText: 'all members select all deselect all',
-        key: EVENT_PERMISSION_ALL_VALUE,
-        isAll: true
-      }
-    ] : []),
-    ...accounts.map((account, index) => ({
-      value: eventAccountOptionValue(account),
-      label: eventAccountLabel(account),
-      reference: eventAccountAliasWids(account).join(' / '),
-      searchText: eventAccountSearchText(account),
-      key: eventAccountOptionValue(account) || rowKey(account, index),
-      isAll: false
-    })).filter((option) => option.value)
-  ];
-  const currentSelection = eventPermissionSelection(sourceProfileAction, accounts, overrideRows);
-  const currentSelectionKey = JSON.stringify({
-    profileAction: sourceProfileAction,
-    selection: currentSelection
-  });
-  const pendingChanges = eventPermissionChanges({
-    selectedValues: draftSelection,
-    accounts,
-    overrides: overrideRows,
-    profileAction: sourceProfileAction,
-    draftAction: permission.draftAction
-  });
-
-  useEffect(() => {
-    setDraftSelection(currentSelection);
-  }, [currentSelectionKey]);
-
-  const applyPermissionSelection = (notifyWhenUnchanged = true) => {
-    if (permissionConfirmOpen.current) {
-      return;
-    }
-    const { grants, clears } = pendingChanges;
-    if (grants.length === 0 && clears.length === 0) {
-      if (notifyWhenUnchanged) {
-        message.info('No event permission changes to apply.');
-      }
-      return;
-    }
-    permissionConfirmOpen.current = true;
-    modal.confirm({
-      title: 'Apply event permissions',
-      content: `Apply ${permission.label} permission changes? Grants: ${grants.length}. Clears: ${clears.length}.`,
-      okButtonProps: { danger: true },
-      onCancel: () => {
-        setDraftSelection(currentSelection);
-        setPermissionSaveError('');
-      },
-      onOk: async () => {
-        try {
-          const saved = await props.onBeforeApply();
-          if (!saved) {
-            throw new Error('Save the event profile before applying permissions.');
-          }
-          for (const account of grants) {
-            await runOperatorAction('permission.allow', {
-              targetWid: eventAccountOptionValue(account),
-              action: permission.draftAction,
-              scopeId: props.scopeId,
-              runtimeBindingId: props.runtimeBindingId,
-              confirm: true,
-              reason: `Event profile permission ${permission.label}`
-            });
-          }
-          for (const clear of clears) {
-            await runOperatorAction('permission.clearOverride', {
-              targetWid: clear.wid,
-              action: clear.action,
-              scopeId: props.scopeId,
-              runtimeBindingId: props.runtimeBindingId,
-              confirm: true
-            });
-          }
-          message.success('Event permissions saved.');
-          setPermissionSaveError('');
-          setAppliedProfileAction(permission.draftAction);
-          permissions.reload();
-          setLocalRefresh((value) => value + 1);
-        } catch (error) {
-          const text = errorMessage(error);
-          setPermissionSaveError(text);
-          message.error(text);
-        }
-      },
-      afterClose: () => {
-        permissionConfirmOpen.current = false;
-      }
-    });
-  };
 
   return (
     <Space direction="vertical" size={8} className="event-permission-inline full-width">
       <Typography.Text type="secondary">{permission.draftAction}</Typography.Text>
       {inventoryError ? <Alert type="error" showIcon message="Unable to load accounts" description={inventoryError} /> : null}
       <AsyncBoundary state={permissions}>
-        {() => {
-          const changed = pendingChanges.grants.length > 0 || pendingChanges.clears.length > 0;
-          return (
-            <>
-              {/* StringListInput exception: this selector has an "All members" sentinel that toggles scoped permission grants and clears instead of editing a plain string list. */}
-              <Select
-                mode="multiple"
-                allowClear
-                showSearch
-                className="event-permission-select full-width"
-                loading={inventoryLoading}
-                disabled={!accountOptions.length}
-                placeholder="Add users"
-                value={draftSelection}
-                options={accountOptions}
-                optionLabelProp="label"
-                optionFilterProp="searchText"
-                popupMatchSelectWidth={360}
-                maxTagCount="responsive"
-                onOpenChange={(open) => {
-                  if (!open) {
-                    applyPermissionSelection(false);
-                  }
-                }}
-                onBlur={() => applyPermissionSelection(false)}
-                onChange={(values) => {
-                  if (values.includes(EVENT_PERMISSION_ALL_VALUE)) {
-                    setDraftSelection(allSelected ? [] : accountValues);
-                    return;
-                  }
-                  setDraftSelection(values.filter((value) => value !== EVENT_PERMISSION_ALL_VALUE));
-                }}
-                optionRender={(option) => {
-                  const data = option.data as typeof accountOptions[number];
-                  return (
-                    <Space direction="vertical" size={0} className={data.isAll ? 'event-permission-option event-permission-option-all' : 'event-permission-option'}>
-                      <Typography.Text>{data.label}</Typography.Text>
-                      {data.reference && data.reference !== data.label ? (
-                        <Typography.Text type="secondary">{data.reference}</Typography.Text>
-                      ) : null}
-                    </Space>
-                  );
-                }}
-              />
-              <Space wrap>
-                <Button
-                  icon={<Play size={15} />}
-                  disabled={!changed || inventoryLoading}
-                  onClick={() => applyPermissionSelection()}
-                >
-                  Apply permission changes
-                </Button>
-                <Checkbox
-                  checked={props.scopeMemberAccess}
-                  disabled={props.scopeMemberAccessSaving}
-                  onChange={(event) => props.onScopeMemberAccessChange(event.target.checked)}
-                >
-                  {props.scopeMemberAccessSaving ? 'Saving scope-member access…' : 'Allow current and future scope members'}
-                </Checkbox>
-                <Typography.Text type={changed ? 'warning' : 'secondary'}>
-                  {draftSelection.length} {changed ? 'selected in an unapplied draft' : 'applied'}
-                </Typography.Text>
-              </Space>
-              {changed ? (
-                <Alert
-                  type="warning"
-                  showIcon
-                  message="Permission changes are not applied"
-                  description="Leave the selector to review and confirm these changes, or choose Apply permission changes as a fallback."
-                />
-              ) : null}
-              {permissionSaveError ? (
-                <Alert
-                  type="error"
-                  showIcon
-                  message="Permission changes were not saved"
-                  description={permissionSaveError}
-                />
-              ) : null}
-              {!accountOptions.length ? (
-                <Empty
-                  image={Empty.PRESENTED_IMAGE_SIMPLE}
-                  description={inventoryLoading ? 'Loading accounts' : 'No scoped accounts found'}
-                />
-              ) : null}
-            </>
-          );
-        }}
+        {() => (
+          <>
+            <DesiredPermissionSelector
+              action={permission.draftAction}
+              previousAction={previousAction}
+              accounts={accounts}
+              overrides={overrideRows}
+              scopeId={props.scopeId}
+              runtimeBindingId={props.runtimeBindingId}
+              inventoryLoading={inventoryLoading}
+              allValue={EVENT_PERMISSION_ALL_VALUE}
+              allLabel="All members"
+              subjectLabel={`${permission.label} permissions`}
+              reason={`Event profile permission ${permission.label}`}
+              successMessage="Event permissions saved."
+              onBeforeApply={props.onBeforeApply}
+              onApplied={() => {
+                previousPersistedAction.current = permission.draftAction;
+                setPendingPreviousAction(undefined);
+                permissions.reload();
+                setLocalRefresh((value) => value + 1);
+              }}
+            />
+            <EffectiveScopeMembershipToggle
+              checked={props.scopeMemberAccess}
+              saving={props.scopeMemberAccessSaving}
+              label="Allow active managed-scope members to create this event type"
+              successMessage="Event creation managed-scope access saved."
+              onChange={props.onScopeMemberAccessChange}
+            />
+          </>
+        )}
       </AsyncBoundary>
     </Space>
   );
@@ -3443,7 +3410,9 @@ function EventsProfilePermissionAssignment(props: {
 function EventsQuestionBuilder(props: {
   questions: EventsQuestionDraft[];
   onChange: (questions: EventsQuestionDraft[]) => void;
+  onRenameKey: (oldKey: string, newKey: string) => void;
 }): ReactElement {
+  const [keyDrafts, setKeyDrafts] = useState<Record<string, string>>({});
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
@@ -3472,6 +3441,17 @@ function EventsQuestionBuilder(props: {
       type: nextType,
       choices: nextType === 'choice' && choices.length === 0 ? defaultQuestionChoices() : choices
     });
+  };
+  const commitKeyRename = (question: EventsQuestionDraft) => {
+    const nextKey = keyDrafts[question.draftId];
+    setKeyDrafts((current) => {
+      const next = { ...current };
+      delete next[question.draftId];
+      return next;
+    });
+    if (nextKey !== undefined && nextKey.trim() !== question.key) {
+      props.onRenameKey(question.key, nextKey);
+    }
   };
   return (
     <BuilderSection
@@ -3506,7 +3486,15 @@ function EventsQuestionBuilder(props: {
                 <div className="guided-builder-grid events-row-grid">
                   <label className="events-field">
                     <span>Key</span>
-                    <Input value={question.key} onChange={(event) => update(index, { key: event.target.value })} />
+                    <Input
+                      value={keyDrafts[question.draftId] ?? question.key}
+                      onChange={(event) => setKeyDrafts((current) => ({
+                        ...current,
+                        [question.draftId]: event.target.value
+                      }))}
+                      onBlur={() => commitKeyRename(question)}
+                      onPressEnter={(event) => event.currentTarget.blur()}
+                    />
                   </label>
                   <label className="events-field">
                     <span>Prompt</span>
@@ -3986,6 +3974,7 @@ function eventProfileDraftFromRecord(profile: JsonRecord): EventsProfileDraft {
   const poll = asRecord(profile.poll);
   const group = asRecord(profile.group);
   const eventGroupHint = asRecord(profile.eventGroupHint);
+  const eventEditAnnouncement = asRecord(profile.eventEditAnnouncement);
   const location = asRecord(profile.location);
   const calendar = asRecord(profile.calendar);
   const calendarHint = asRecord(calendar.hint);
@@ -4064,6 +4053,10 @@ function eventProfileDraftFromRecord(profile: JsonRecord): EventsProfileDraft {
       sendForPlannedEvents: eventGroupHint.sendForPlannedEvents === true,
       sendForAdoptedEvents: eventGroupHint.sendForAdoptedEvents === true
     },
+    eventEditAnnouncement: {
+      enabled: eventEditAnnouncement.enabled === true,
+      template: stringValue(eventEditAnnouncement.template, fallback.eventEditAnnouncement.template)
+    },
     calendar: {
       calendarId: stringValue(calendar.calendarId, fallback.calendar.calendarId),
       durationMinutes: Number(calendar.durationMinutes ?? fallback.calendar.durationMinutes),
@@ -4093,6 +4086,7 @@ function eventProfileRecordFromDraft(draft: EventsProfileDraft, calendarIds = ne
   const pollTitleTemplate = authoredEventText(draft.poll.titleTemplate);
   const groupTitleTemplate = authoredEventText(draft.group.titleTemplate);
   const eventGroupHintTemplate = authoredEventText(draft.eventGroupHint.template);
+  const eventEditAnnouncementTemplate = authoredEventText(draft.eventEditAnnouncement.template);
   const calendarTitleTemplate = authoredEventText(draft.calendar.titleTemplate);
   const calendarDescriptionTemplate = authoredEventText(draft.calendar.descriptionTemplate);
   const calendarHintTemplate = authoredEventText(draft.calendar.hint.template);
@@ -4169,6 +4163,10 @@ function eventProfileRecordFromDraft(draft: EventsProfileDraft, calendarIds = ne
       sendForPlannedEvents: draft.eventGroupHint.sendForPlannedEvents,
       sendForAdoptedEvents: draft.eventGroupHint.sendForAdoptedEvents
     },
+    eventEditAnnouncement: {
+      enabled: draft.eventEditAnnouncement.enabled,
+      template: eventEditAnnouncementTemplate
+    },
     calendar: {
       calendarId: draft.calendar.calendarId.trim(),
       durationMinutes: Number(draft.calendar.durationMinutes),
@@ -4240,6 +4238,10 @@ function eventProfileRecordFromDraft(draft: EventsProfileDraft, calendarIds = ne
       sendForPlannedEvents: draft.eventGroupHint.sendForPlannedEvents,
       sendForAdoptedEvents: draft.eventGroupHint.sendForAdoptedEvents
     },
+    eventEditAnnouncement: {
+      enabled: draft.eventEditAnnouncement.enabled,
+      template: eventEditAnnouncementTemplate
+    },
     calendar
   };
   record.weather = {
@@ -4295,6 +4297,10 @@ function defaultEventProfileDraft(id: string): EventsProfileDraft {
       sendForUnplannedEvents: true,
       sendForPlannedEvents: false,
       sendForAdoptedEvents: false
+    },
+    eventEditAnnouncement: {
+      enabled: false,
+      template: '{editorDisplayName} updated the event: {groupDisplayName}'
     },
     calendar: {
       calendarId: 'events',
@@ -4404,29 +4410,25 @@ function eventProfilePermissionActionFromDraft(draft: EventsProfileDraft): strin
 
 function eventPermissionAccounts(inventory: JsonRecord, overrides: JsonRecord[], scopeId: string): JsonRecord[] {
   const rows = new Map<string, JsonRecord>();
-  const candidates: JsonRecord[] = [];
   for (const account of asArray(inventory.rows).map(asRecord)) {
-    const wid = eventAccountOptionValue(account);
+    const identityId = eventAccountIdentityId(account);
     const inScope = asArray(account.scopesAndRoles)
       .map(asRecord)
       .some((scope) => stringValue(scope.scopeId) === scopeId);
-    if (wid && inScope) {
-      candidates.push(account);
+    if (identityId && inScope) {
+      mergeEventPermissionAccount(rows, account);
     }
   }
   for (const override of overrides) {
-    const wid = stringValue(override.principalWid);
-    if (wid && !eventAccountForWid(candidates, wid)) {
-      candidates.push({
-        wid,
+    const identityId = stringValue(override.principalIdentityId);
+    if (identityId) {
+      mergeEventPermissionAccount(rows, {
+        identityId,
+        wid: override.principalWid,
         displayName: override.principalDisplayName,
         scopesAndRoles: [{ scopeId }]
       });
     }
-  }
-  const aliasSplitNames = eventAliasSplitDisplayNames(candidates);
-  for (const candidate of candidates) {
-    mergeEventPermissionAccount(rows, candidate, aliasSplitNames);
   }
   return [...rows.values()].sort((left, right) =>
     eventAccountLabel(left).localeCompare(eventAccountLabel(right)) ||
@@ -4434,163 +4436,86 @@ function eventPermissionAccounts(inventory: JsonRecord, overrides: JsonRecord[],
   );
 }
 
-function mergeEventPermissionAccount(rows: Map<string, JsonRecord>, account: JsonRecord, aliasSplitNames: Set<string>): void {
-  const key = eventAccountIdentityKey(account, aliasSplitNames);
-  const existing = rows.get(key);
+function mergeEventPermissionAccount(rows: Map<string, JsonRecord>, account: JsonRecord): void {
+  const identityId = eventAccountIdentityId(account);
+  if (!identityId) {
+    return;
+  }
+  const existing = rows.get(identityId);
   if (!existing) {
-    rows.set(key, {
+    rows.set(identityId, {
       ...account,
-      aliases: eventAccountAliasWids(account)
+      identityId
     });
     return;
   }
-  rows.set(key, {
+  rows.set(identityId, {
     ...existing,
+    identityId,
     displayName: stringValue(existing.displayName) || stringValue(account.displayName),
     principalDisplayName: stringValue(existing.principalDisplayName) || stringValue(account.principalDisplayName),
-    wid: preferredEventWid([...eventAccountAliasWids(existing), ...eventAccountAliasWids(account)], 'c.us') ?? stringValue(existing.wid || account.wid),
-    lid: preferredEventWid([...eventAccountAliasWids(existing), ...eventAccountAliasWids(account)], 'lid') ?? stringValue(existing.lid || account.lid),
-    scopesAndRoles: [...asArray(existing.scopesAndRoles), ...asArray(account.scopesAndRoles)],
-    aliases: uniqueStrings([...eventAccountAliasWids(existing), ...eventAccountAliasWids(account)])
+    wid: stringValue(existing.wid) || stringValue(account.wid),
+    lid: stringValue(existing.lid) || stringValue(account.lid),
+    scopesAndRoles: [...asArray(existing.scopesAndRoles), ...asArray(account.scopesAndRoles)]
   });
 }
 
-function eventAccountIdentityKey(account: JsonRecord, aliasSplitNames: Set<string>): string {
-  const identityId = stringValue(account.identityId);
-  if (identityId) {
-    return `identity:${identityId}`;
-  }
-  const displayName = stringValue(account.displayName ?? account.principalDisplayName).trim().toLowerCase();
-  const wids = eventAccountAliasWids(account);
-  if (displayName && wids.some((wid) => wid.endsWith('@lid')) && wids.some((wid) => wid.endsWith('@c.us'))) {
-    return `name:${displayName}`;
-  }
-  if (displayName && aliasSplitNames.has(displayName)) {
-    return `name:${displayName}`;
-  }
-  return `wid:${eventAccountOptionValue(account)}`;
-}
-
-function eventAliasSplitDisplayNames(accounts: JsonRecord[]): Set<string> {
-  const byName = new Map<string, Set<string>>();
-  for (const account of accounts) {
-    const displayName = stringValue(account.displayName ?? account.principalDisplayName).trim().toLowerCase();
-    if (!displayName) {
-      continue;
-    }
-    const kinds = byName.get(displayName) ?? new Set<string>();
-    for (const wid of eventAccountAliasWids(account)) {
-      if (wid.endsWith('@lid')) kinds.add('lid');
-      if (wid.endsWith('@c.us')) kinds.add('c.us');
-    }
-    byName.set(displayName, kinds);
-  }
-  return new Set([...byName.entries()]
-    .filter(([, kinds]) => kinds.has('lid') && kinds.has('c.us'))
-    .map(([displayName]) => displayName));
-}
-
-function eventAccountForWid(accounts: JsonRecord[], wid: string): JsonRecord | undefined {
-  return accounts.find((account) => eventAccountAliasWids(account).includes(wid));
-}
-
 function eventAccountWid(account: JsonRecord): string {
-  return stringValue(account.wid ?? account.lid ?? account.principalWid ?? account.targetWid);
+  return stringValue(account.wid);
 }
 
-function eventAccountOptionValue(account: JsonRecord): string {
-  const wids = eventAccountAliasWids(account);
-  return preferredEventWid(wids, 'c.us') ?? preferredEventWid(wids, 'lid') ?? eventAccountWid(account);
+function eventAccountIdentityId(account: JsonRecord): string {
+  return stringValue(account.identityId ?? account.principalIdentityId);
 }
 
-function eventAccountAliasWids(account: JsonRecord): string[] {
+function eventAccountReferenceAddresses(account: JsonRecord): string[] {
   return uniqueStrings([
     stringValue(account.wid),
-    stringValue(account.lid),
-    stringValue(account.principalWid),
-    stringValue(account.targetWid),
-    ...asArray(account.aliases).map(String),
-    ...asArray(account.wids).map(String)
+    stringValue(account.lid)
   ]);
 }
 
 function eventAccountLabel(account: JsonRecord): string {
-  const wid = eventAccountOptionValue(account);
   const displayName = readableDisplayNameForRecord(account);
   if (displayName) {
     return displayName;
   }
-  return displayNameForRecord(account, wid || 'Unknown account');
+  return displayNameForRecord(account, eventAccountWid(account) || 'Unknown account');
 }
 
 function eventAccountSelectLabel(account: JsonRecord): string {
   const label = eventAccountLabel(account);
-  const reference = eventAccountAliasWids(account).join(' / ');
+  const reference = eventAccountReferenceAddresses(account).join(' / ');
   return reference && reference !== label ? `${label} (${reference})` : label;
 }
 
 function eventAccountSearchText(account: JsonRecord): string {
-  return [eventAccountLabel(account), eventAccountSelectLabel(account), ...eventAccountAliasWids(account)].join(' ');
+  return [eventAccountLabel(account), eventAccountSelectLabel(account), ...eventAccountReferenceAddresses(account)].join(' ');
 }
 
 function eventPermissionSelection(action: string, accounts: JsonRecord[], overrides: JsonRecord[]): string[] {
+  const allowedIdentityIds = new Set(overrides
+    .filter((override) =>
+      stringValue(override.effect) === 'ALLOW' &&
+      stringValue(override.permissionAction) === action &&
+      permissionOverrideIsActive(override)
+    )
+    .map((override) => stringValue(override.principalIdentityId))
+    .filter(Boolean));
   return accounts
-    .filter((account) => eventAllowedOverrideWids(account, action, overrides).length > 0)
-    .map(eventAccountOptionValue)
+    .map(eventAccountIdentityId)
+    .filter((identityId) => allowedIdentityIds.has(identityId))
     .filter(Boolean)
     .sort();
 }
 
-function eventPermissionChanges(input: {
-  selectedValues: string[];
-  accounts: JsonRecord[];
-  overrides: JsonRecord[];
-  profileAction: string;
-  draftAction: string;
-}): {
-  grants: JsonRecord[];
-  clears: Array<{ wid: string; action: string; account: JsonRecord }>;
-} {
-  const selected = new Set(input.selectedValues);
-  const grants = input.accounts.filter((account) => {
-    const targetWid = eventAccountOptionValue(account);
-    return targetWid &&
-      selected.has(targetWid) &&
-      eventAllowedOverrideWids(account, input.draftAction, input.overrides).length === 0;
-  });
-  const clears = input.accounts.flatMap((account) => {
-    const targetWid = eventAccountOptionValue(account);
-    const targetClears = targetWid && selected.has(targetWid)
-      ? []
-      : eventAllowedOverrideWids(account, input.draftAction, input.overrides)
-        .map((wid) => ({ wid, action: input.draftAction, account }));
-    const staleClears = input.profileAction === input.draftAction
-      ? []
-      : eventAllowedOverrideWids(account, input.profileAction, input.overrides)
-        .map((wid) => ({ wid, action: input.profileAction, account }));
-    return [...targetClears, ...staleClears];
-  });
-  return { grants, clears };
-}
-
-function eventAllowedOverrideWids(account: JsonRecord, action: string, overrides: JsonRecord[]): string[] {
-  const wids = new Set(eventAccountAliasWids(account));
-  return overrides
-    .filter((override) =>
-      stringValue(override.effect) === 'ALLOW' &&
-      stringValue(override.permissionAction) === action &&
-      wids.has(stringValue(override.principalWid))
-    )
-    .map((override) => stringValue(override.principalWid))
-    .filter(Boolean);
+function permissionOverrideIsActive(override: JsonRecord): boolean {
+  const expiresAt = stringValue(override.expiresAt);
+  return !expiresAt || Date.parse(expiresAt) > Date.now();
 }
 
 function uniqueStrings(values: string[]): string[] {
   return [...new Set(values.map((value) => value.trim()).filter(Boolean))];
-}
-
-function preferredEventWid(wids: string[], suffix: string): string | undefined {
-  return wids.find((wid) => wid.toLowerCase().endsWith(`@${suffix}`));
 }
 
 function eventQuestionType(value: unknown): EventQuestionType {
@@ -4918,6 +4843,9 @@ function validateEventProfileDraft(draft: EventsProfileDraft, responseClassIds: 
   if (!draft.eventGroupHint.template.trim()) {
     throw new Error('Event group hint template is required.');
   }
+  if (!draft.eventEditAnnouncement.template.trim()) {
+    throw new Error('Event edit announcement template is required.');
+  }
   if (!draft.poll.responseClasses.length) {
     throw new Error('Add at least one response class.');
   }
@@ -4982,6 +4910,7 @@ function validateEventProfileDraft(draft: EventsProfileDraft, responseClassIds: 
   }
   const allowedTokens = new Set([...questionKeys, ...EVENTS_PROFILE_TEMPLATE_TOKENS.map((item) => item.token), ...EVENTS_DATE_TEMPLATE_TOKENS.map((item) => item.token)]);
   const groupHintTokens = new Set([...allowedTokens, ...EVENTS_GROUP_HINT_TEMPLATE_TOKENS.map((item) => item.token)]);
+  const editAnnouncementTokens = new Set([...allowedTokens, ...EVENTS_EDIT_ANNOUNCEMENT_TEMPLATE_TOKENS.map((item) => item.token)]);
   const calendarHintTokens = new Set([...allowedTokens, ...EVENTS_CALENDAR_HINT_TEMPLATE_TOKENS.map((item) => item.token)]);
   const weatherTokens = new Set([...allowedTokens, ...EVENTS_WEATHER_TEMPLATE_TOKENS.map((item) => item.token)]);
   for (const [label, template] of [
@@ -5001,6 +4930,12 @@ function validateEventProfileDraft(draft: EventsProfileDraft, responseClassIds: 
     const tokenName = token[1] ?? '';
     if (!groupHintTokens.has(tokenName)) {
       throw new Error(`Event group hint template references unknown token {${tokenName}}.`);
+    }
+  }
+  for (const token of draft.eventEditAnnouncement.template.matchAll(/\{([A-Za-z][A-Za-z0-9_-]*)\}/g)) {
+    const tokenName = token[1] ?? '';
+    if (!editAnnouncementTokens.has(tokenName)) {
+      throw new Error(`Event edit announcement template references unknown token {${tokenName}}.`);
     }
   }
   for (const token of draft.calendar.hint.template.matchAll(/\{([A-Za-z][A-Za-z0-9_-]*)\}/g)) {

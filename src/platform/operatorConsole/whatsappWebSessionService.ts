@@ -10,11 +10,7 @@ import { PrismaAuditLogger } from '../audit/auditLog';
 import { BotSettingsService } from '../settings';
 import type { OperatorConsoleConfig } from './types';
 import { whatsappSessionLocalAuthPath } from './envFile';
-import {
-  configuredAccountMatchesAddress,
-  identityAddressFromPhone,
-  normalizedIdentityAddress
-} from '../identity/identityAddressService';
+import { IdentityAddressService } from '../identity/identityAddressService';
 
 export type WhatsAppWebControlMode = 'view_only' | 'interactive' | 'locked';
 export type WhatsAppWebSurface = 'page' | 'overlay';
@@ -149,6 +145,7 @@ const inputBodySchema = z.object({
 export class OperatorConsoleWhatsAppWebSessionService {
   private readonly settings: BotSettingsService;
   private readonly audit: PrismaAuditLogger;
+  private readonly identityAddresses: IdentityAddressService;
   private readonly viewers = new Map<string, Viewer>();
   private browser: Browser | null = null;
   private page: Page | null = null;
@@ -171,6 +168,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
   ) {
     this.settings = new BotSettingsService(db);
     this.audit = new PrismaAuditLogger(db);
+    this.identityAddresses = new IdentityAddressService(db, 'web');
   }
 
   async status(rawInput: unknown = {}): Promise<WhatsAppWebStatus> {
@@ -722,6 +720,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
         account: {
           select: {
             id: true,
+            identityId: true,
             wid: true,
             phoneNumber: true
           }
@@ -751,7 +750,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
         identityStatus: 'unknown'
       };
     }
-    const match = configuredAccountMatchesAddress(account, observedWid);
+    const match = await this.identityAddresses.matchConfiguredAccount(account, observedWid);
     if (!match.ok) {
       return {
         expectedAccountWid: match.expected,
@@ -760,6 +759,28 @@ export class OperatorConsoleWhatsAppWebSessionService {
         identityStatus: 'mismatched'
       };
     }
+    const existingIdentityAccount = await this.db.whatsAppAccount.findUnique({
+      where: { identityId: match.identityId },
+      select: { id: true }
+    });
+    if (existingIdentityAccount && existingIdentityAccount.id !== account.id) {
+      return {
+        expectedAccountWid: account.wid,
+        expectedAccountPhoneNumber: account.phoneNumber,
+        observedWid: match.accountWid,
+        identityStatus: 'mismatched'
+      };
+    }
+    const now = new Date();
+    await this.db.whatsAppAccount.update({
+      where: { id: account.id },
+      data: {
+        identity: { connect: { id: match.identityId } },
+        wid: match.accountWid,
+        ...(match.phoneNumber ? { phoneNumber: match.phoneNumber, phoneNumberVerifiedAt: now } : {}),
+        lastReadyAt: now
+      }
+    });
     await this.db.whatsAppProviderLink.upsert({
       where: {
         whatsAppAccountId_providerId: {
@@ -773,22 +794,22 @@ export class OperatorConsoleWhatsAppWebSessionService {
         providerId: 'web',
         role: 'operator-console-browser',
         status: WhatsAppProviderLinkStatus.LINKED,
-        linkedWid: match.normalizedWid,
-        lastReadyAt: new Date()
+        linkedWid: match.accountWid,
+        lastReadyAt: now
       },
       update: {
         whatsAppSessionId,
         role: 'operator-console-browser',
         status: WhatsAppProviderLinkStatus.LINKED,
-        linkedWid: match.normalizedWid,
-        lastReadyAt: new Date(),
+        linkedWid: match.accountWid,
+        lastReadyAt: now,
         lastError: null
       }
     }).catch(() => undefined);
     return {
-      expectedAccountWid: account.wid ?? match.normalizedWid,
-      expectedAccountPhoneNumber: account.phoneNumber,
-      observedWid: match.normalizedWid,
+      expectedAccountWid: match.accountWid,
+      expectedAccountPhoneNumber: match.phoneNumber,
+      observedWid: match.accountWid,
       identityStatus: 'matched'
     };
   }
@@ -833,14 +854,14 @@ export class OperatorConsoleWhatsAppWebSessionService {
           providerId: 'web',
           role: 'operator-console-browser',
           status: WhatsAppProviderLinkStatus.MISMATCHED,
-          linkedWid: observedWid ? normalizedIdentityAddress(observedWid) ?? observedWid : null,
+          linkedWid: observedWid,
           lastError: message
         },
         update: {
           whatsAppSessionId,
           role: 'operator-console-browser',
           status: WhatsAppProviderLinkStatus.MISMATCHED,
-          linkedWid: observedWid ? normalizedIdentityAddress(observedWid) ?? observedWid : null,
+          linkedWid: observedWid,
           lastError: message
         }
       }).catch(() => undefined) : Promise.resolve()
@@ -882,7 +903,15 @@ export class OperatorConsoleWhatsAppWebSessionService {
         if (typeof value !== 'object') return null;
         const record = value as Record<string, unknown>;
         if (typeof record._serialized === 'string') return record._serialized;
-        if (typeof record.user === 'string') return identityAddressFromPhone(record.user);
+        if (typeof record.user === 'string') {
+          const user = record.user.trim();
+          if (!user) return null;
+          if (user.includes('@')) return user;
+          const server = typeof record.server === 'string' && record.server.trim()
+            ? record.server.trim()
+            : 'c.us';
+          return `${user}@${server}`;
+        }
         if (typeof record.id === 'string') return record.id;
         return null;
       }

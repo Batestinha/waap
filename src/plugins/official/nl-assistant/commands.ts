@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { PluginCommandContext } from '../../../platform/pluginRuntime/types';
 import { groupPluginCommand, parseBoolean, parseUserReference, requireOfficialCommandRuntime, requireScopeId } from '../shared';
 import type { PluginAction } from '../../../platform/pluginRuntime/runtime/pluginActionTypes';
+import { requireStableIdentityAddress } from '../../../platform/identity/messageActor';
 import {
   assistantQuotaConfigSchema,
   ASSISTANT_MODEL_PROVIDERS,
@@ -49,6 +50,7 @@ export function registerAssistantCommands(
           executePluginActions: async ({ tool, pending, actions, signal }) =>
             context.executeAssistantToolPluginActions?.({
               tool,
+              actorIdentityId: pending.actorIdentityId,
               scopeId: pending.scopeId,
               ...(pending.groupId ? { groupId: pending.groupId } : {}),
               ...(pending.groupWid ? { groupWid: pending.groupWid } : {}),
@@ -112,11 +114,16 @@ export function registerAssistantCommands(
     help: assistantCommandHelp('quota', '/assistant quota @person daily=20 monthly=500 | /assistant quota @person clear')
   }), async (ctx) => {
     const scopeId = requireScopeId(ctx);
+    if (!ctx.actor) {
+      throw new Error('Assistant quota commands require an authoritative message actor.');
+    }
+    const actorIdentityId = requireStableIdentityAddress(ctx.actor).identityId;
     const target = parseUserReference(ctx);
     if (!target.userWid) {
-      const config = parseAssistantConfig(await runtime.configFor(scopeId, ctx.message.senderWid));
+      const config = parseAssistantConfig(await runtime.configFor(scopeId, actorIdentityId));
       return { handled: true, text: formatAssistantQuota(config.quota) };
     }
+    const targetIdentityId = await resolveTargetIdentityId(context, target.userWid);
 
     const args = ctx.command.args.slice(target.consumedArgs);
     if (args.length === 0) {
@@ -127,7 +134,7 @@ export function registerAssistantCommands(
       if (!runtime.unsetIdentityConfig) {
         throw new Error('Official plugin identity config mutation is unavailable.');
       }
-      const result = await runtime.unsetIdentityConfig(scopeId, target.userWid, 'quota', ctx.message.senderWid);
+      const result = await runtime.unsetIdentityConfig(scopeId, targetIdentityId, 'quota', actorIdentityId);
       if (result.kind === 'invalid-config') {
         return { handled: true, text: ctx.t('official.nl-assistant.invalidQuotaConfig', { reason: result.reason }) };
       }
@@ -144,12 +151,12 @@ export function registerAssistantCommands(
     if (!runtime.configureIdentity) {
       throw new Error('Official plugin identity config mutation is unavailable.');
     }
-    const current = parseAssistantConfig(await runtime.configFor(scopeId, target.userWid));
+    const current = parseAssistantConfig(await runtime.configFor(scopeId, targetIdentityId));
     const quota = quotaPatch(args, current.quota);
     if (!quota) {
       return { handled: true, text: ctx.t('official.nl-assistant.usageQuota') };
     }
-    const result = await runtime.configureIdentity(scopeId, target.userWid, { quota }, ctx.message.senderWid);
+    const result = await runtime.configureIdentity(scopeId, targetIdentityId, { quota }, actorIdentityId);
     if (result.kind === 'invalid-config') {
       return { handled: true, text: ctx.t('official.nl-assistant.invalidQuotaConfig', { reason: result.reason }) };
     }
@@ -199,16 +206,23 @@ async function toolContextFromPending(
   runtime: ReturnType<typeof requireOfficialCommandRuntime>,
   pending: PendingAssistantToolExecution
 ): Promise<AssistantToolContext> {
-  const config = parseAssistantConfig(await runtime.configFor(pending.scopeId, pending.actorWid));
+  if (!context.resolveStableIdentityById) {
+    throw new Error('Authoritative identity resolution is unavailable for assistant approval recovery.');
+  }
+  const actorIdentityAddress = await context.resolveStableIdentityById(pending.actorIdentityId);
+  const config = parseAssistantConfig(await runtime.configFor(pending.scopeId, pending.actorIdentityId));
   const permissionAction = pending.plane === 'platform_admin' ? 'ops.read' : 'assistant.allowed';
   const permission = await context.explainPermission?.({
-    actorWid: pending.actorWid,
+    actorIdentityId: pending.actorIdentityId,
     action: permissionAction,
     scopeId: pending.scopeId,
     ...(pending.plane === 'managed_group' ? { pluginId } : {}),
     ...(pending.groupId ? { groupId: pending.groupId } : {}),
     ...(pending.groupWid ? { groupWid: pending.groupWid } : {}),
-    ...(pending.plane === 'managed_group' ? { requiresCurrentManagedGroupMembership: true } : {}),
+    ...(pending.plane === 'managed_group' ? {
+      requiresCurrentManagedGroupMembership: true,
+      currentManagedGroupMembershipMode: 'effective_scope' as const
+    } : {}),
     ...(pending.plane === 'managed_group' && config.access.allowScopeMemberMentions ? { allowCurrentManagedGroupMember: true } : {})
   }) ?? {
     allowed: false,
@@ -221,7 +235,7 @@ async function toolContextFromPending(
   const commandInventory = await commandInventoryForAssistant({
     commands: context.commandInventory?.() ?? context.router.listCommands(),
     plane: pending.plane,
-    actorWid: pending.actorWid,
+    actorIdentityId: pending.actorIdentityId,
     scopeId: pending.scopeId,
     ...(pending.groupId ? { groupId: pending.groupId } : {}),
     ...(pending.plane === 'managed_group' && groupWid ? { groupWid } : {}),
@@ -236,9 +250,8 @@ async function toolContextFromPending(
   const responseLocale = await context.i18n.resolveLocale({
     message: pending.message,
     actor: {
-      wid: pending.actorWid,
-      aliases: pending.actorAliases,
-      identityAddress: pending.actorIdentityAddress,
+      wid: actorIdentityAddress.canonicalWid,
+      identityAddress: actorIdentityAddress,
       fromMe: false
     },
     scopeId: pending.scopeId
@@ -252,7 +265,7 @@ async function toolContextFromPending(
     ...(pending.groupId ? { groupId: pending.groupId } : {}),
     ...(pending.plane === 'managed_group' && groupWid ? { groupWid } : {}),
     ...(pending.managementMode ? { managementMode: pending.managementMode } : {}),
-    actorWid: pending.actorWid,
+    actorWid: actorIdentityAddress.canonicalWid,
     assistantConfig: config,
     permission,
     ...(context.catalog ? { catalog: context.catalog } : {}),
@@ -276,9 +289,8 @@ async function toolContextFromPending(
     threadRole: pending.threadRole,
     message: pending.message,
     actor: {
-      wid: pending.actorWid,
-      aliases: pending.actorAliases,
-      identityAddress: pending.actorIdentityAddress,
+      wid: actorIdentityAddress.canonicalWid,
+      identityAddress: actorIdentityAddress,
       fromMe: false
     },
     scopeId: pending.scopeId,
@@ -297,6 +309,18 @@ async function toolContextFromPending(
     ...(context.explainPermission ? { explainPermission: context.explainPermission } : {}),
     ...(context.assistantPlatformContext ? { assistantPlatformContext: context.assistantPlatformContext } : {})
   };
+}
+
+async function resolveTargetIdentityId(context: PluginCommandContext, targetWid: string): Promise<string> {
+  if (!context.resolveIdentityAddress) {
+    throw new Error('Authoritative identity resolution is unavailable for assistant quota configuration.');
+  }
+  const target = await context.resolveIdentityAddress(targetWid);
+  const identityId = target.identityId?.trim();
+  if (!identityId) {
+    throw new Error(`Authoritative identity is unavailable for ${targetWid}.`);
+  }
+  return identityId;
 }
 
 function formatAssistantConfig(config: AssistantConfig): string {

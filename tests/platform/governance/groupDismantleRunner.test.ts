@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { dismantleManagedGroupWithArchiveReplay } from '../../../src/platform/governance/groups/groupDismantleRunner';
 import { TransportGroupNotFoundError } from '../../../src/platform/transport/transportErrors';
+import { IdentityAddressTestDouble } from '../../identityAddressTestDouble';
 
 describe('dismantleManagedGroupWithArchiveReplay', () => {
   it('records a zero-work archive replay when the WhatsApp group is already absent', async () => {
@@ -23,6 +24,7 @@ describe('dismantleManagedGroupWithArchiveReplay', () => {
       chatArchive: { replayChatHistoryIfEligible } as never,
       groups: { markLeft },
       transport: transport as never,
+      identityAddresses: new IdentityAddressTestDouble(),
       chatId: 'missing@g.us',
       scopeId: 'scope-1'
     })).resolves.toMatchObject({

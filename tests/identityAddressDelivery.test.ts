@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { PrismaClient, WaIdentity } from '@prisma/client';
+import type { Prisma, PrismaClient, WaIdentity } from '@prisma/client';
 import { IdentityAddressService } from '../src/platform/identity/identityAddressService';
 
 describe('IdentityAddressService delivery authority', () => {
@@ -60,7 +60,8 @@ describe('IdentityAddressService delivery authority', () => {
       phoneWids: [],
       lidWids: ['unknown@lid'],
       aliases: ['unknown@lid'],
-      dedupeKey: 'wid:unknown@lid'
+      dedupeKey: 'identity:identity-1',
+      identityId: 'identity-1'
     });
   });
 
@@ -90,6 +91,81 @@ describe('IdentityAddressService delivery authority', () => {
       deliveryChatId: '75570285142027@lid'
     });
   });
+
+  it('rejects a transport-discovered PN/LID split instead of choosing or reassigning either principal', async () => {
+    const db = recipientDb({
+      identities: [
+        identity({ id: 'phone-principal', wid: '351962326736@c.us' }),
+        identity({ id: 'lid-principal', wid: '75570285142027@lid' })
+      ],
+      aliases: [
+        { identityId: 'phone-principal', wid: '351962326736@c.us' },
+        { identityId: 'lid-principal', wid: '75570285142027@lid' }
+      ]
+    });
+    const resolver = new IdentityAddressService(db);
+    resolver.bindSource({
+      getContactAliases: vi.fn(async () => ['351962326736@c.us', '75570285142027@lid'])
+    });
+
+    await expect(resolver.resolveStableIdentity('75570285142027@lid')).rejects.toThrow(
+      'belong to multiple principals (lid-principal, phone-principal)'
+    );
+    await expect(resolver.findByWid('351962326736@c.us')).resolves.toMatchObject({ id: 'phone-principal' });
+    await expect(resolver.findByWid('75570285142027@lid')).resolves.toMatchObject({ id: 'lid-principal' });
+  });
+
+  it('fails closed when alias discovery fails for an unknown private address', async () => {
+    const db = recipientDb({ identities: [], aliases: [] });
+    const resolver = new IdentityAddressService(db);
+    resolver.bindSource({
+      getContactAliases: vi.fn(async () => {
+        throw new Error('transport unavailable');
+      })
+    });
+
+    await expect(resolver.resolveStableIdentity('75570285142027@lid')).rejects.toThrow(
+      'Unable to refresh authoritative WhatsApp identity addresses'
+    );
+    await expect(resolver.findByWid('75570285142027@lid')).resolves.toBeNull();
+  });
+
+  it('uses an already-persisted principal when alias refresh temporarily fails', async () => {
+    const db = recipientDb({
+      identities: [identity({ id: 'known-id', wid: '75570285142027@lid' })],
+      aliases: [{ identityId: 'known-id', wid: '75570285142027@lid' }]
+    });
+    const resolver = new IdentityAddressService(db);
+    resolver.bindSource({
+      getContactAliases: vi.fn(async () => {
+        throw new Error('transport unavailable');
+      })
+    });
+
+    await expect(resolver.resolveStableIdentity('75570285142027@lid')).resolves.toMatchObject({
+      identityId: 'known-id',
+      canonicalWid: '75570285142027@lid'
+    });
+  });
+
+  it('serializes concurrent first observation and keeps repeated resolve/find results on one principal', async () => {
+    const db = recipientDb({ identities: [], aliases: [] });
+    const resolver = new IdentityAddressService(db);
+    resolver.bindSource({
+      getContactAliases: vi.fn(async () => ['75570285142027@lid', '351962326736@c.us'])
+    });
+
+    const [fromLid, fromPhone] = await Promise.all([
+      resolver.resolveStableIdentity('75570285142027@lid'),
+      resolver.resolveStableIdentity('351962326736@c.us')
+    ]);
+    const repeated = await resolver.resolveStableIdentity('75570285142027@lid');
+    const found = await resolver.findByWid('351962326736@s.whatsapp.net');
+
+    expect(fromPhone.identityId).toBe(fromLid.identityId);
+    expect(repeated.identityId).toBe(fromLid.identityId);
+    expect(found?.id).toBe(fromLid.identityId);
+  });
 });
 
 function identity(input: { id: string; wid: string }): WaIdentity {
@@ -103,6 +179,7 @@ function identity(input: { id: string; wid: string }): WaIdentity {
 }
 
 interface AliasRow {
+  id?: string | undefined;
   identityId: string;
   wid: string;
   kind?: string | null | undefined;
@@ -116,22 +193,45 @@ function recipientDb(input: {
   aliases: AliasRow[];
 }): PrismaClient {
   const identities = [...input.identities];
-  const aliases = input.aliases.map((alias) => ({
+  const aliases = input.aliases.map((alias, index) => ({
     ...alias,
+    id: alias.id ?? `alias-${index + 1}`,
     firstSeenAt: alias.firstSeenAt ?? new Date('2026-06-10T00:00:00.000Z'),
     lastSeenAt: alias.lastSeenAt ?? new Date('2026-06-10T00:00:00.000Z')
   }));
   let identityCounter = identities.length;
-  return {
+  let transactionTail = Promise.resolve();
+  const db = {
+    $transaction: async <T>(callback: (tx: Prisma.TransactionClient) => Promise<T>) => {
+      let release: () => void = () => undefined;
+      const previous = transactionTail;
+      transactionTail = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      await previous;
+      try {
+        return await callback(db as unknown as Prisma.TransactionClient);
+      } finally {
+        release();
+      }
+    },
+    $executeRaw: async () => 1,
     waIdentity: {
-      findFirst: async (args: { where: { wid: { in: string[] } }; include?: { aliases?: unknown } }) => {
-        const row = identities.find((candidate) => args.where.wid.in.includes(candidate.wid));
-        if (!row) {
-          return null;
-        }
-        return args.include?.aliases
+      findMany: async (args: { where: { wid: { in: string[] } } }) => {
+        return identities
+          .filter((candidate) => args.where.wid.in.includes(candidate.wid))
+          .map((row) => ({ id: row.id }));
+      },
+      findUnique: async (args: {
+        where: { id?: string; wid?: string };
+        include?: { aliases?: unknown };
+      }) => {
+        const row = identities.find((candidate) => args.where.id
+          ? candidate.id === args.where.id
+          : candidate.wid === args.where.wid);
+        return row && args.include?.aliases
           ? { ...row, aliases: aliases.filter((alias) => alias.identityId === row.id).map((alias) => ({ wid: alias.wid })) }
-          : row;
+          : row ?? null;
       },
       create: async (args: { data: { wid: string; displayName?: string | null } }) => {
         identityCounter += 1;
@@ -150,41 +250,35 @@ function recipientDb(input: {
       }
     },
     waIdentityAlias: {
-      findFirst: async (args: { where: { wid: { in: string[] } }; include?: { identity?: unknown } }) => {
-        const alias = aliases.find((row) => args.where.wid.in.includes(row.wid));
-        if (!alias) {
-          return null;
-        }
-        const foundIdentity = identities.find((row) => row.id === alias.identityId);
-        if (args.include?.identity && foundIdentity) {
-          return {
-            ...alias,
-            identity: {
-              ...foundIdentity,
-              aliases: aliases.filter((row) => row.identityId === foundIdentity.id).map((row) => ({ wid: row.wid }))
-            }
-          };
-        }
-        return alias;
+      findMany: async (args: { where: { wid: { in: string[] } } }) => {
+        return aliases
+          .filter((row) => args.where.wid.in.includes(row.wid))
+          .map((row) => ({ identityId: row.identityId }));
       },
-      upsert: async (args: {
+      findUnique: async (args: {
         where: { wid: string };
-        create: AliasRow;
-        update: Partial<AliasRow>;
       }) => {
-        const existing = aliases.find((row) => row.wid === args.where.wid);
-        if (existing) {
-          Object.assign(existing, args.update);
-          return existing;
-        }
+        return aliases.find((row) => row.wid === args.where.wid) ?? null;
+      },
+      create: async (args: { data: AliasRow }) => {
         const row = {
-          ...args.create,
-          firstSeenAt: args.create.firstSeenAt ?? new Date('2026-06-10T00:00:00.000Z'),
-          lastSeenAt: args.create.lastSeenAt ?? new Date('2026-06-10T00:00:00.000Z')
+          ...args.data,
+          id: `alias-${aliases.length + 1}`,
+          firstSeenAt: args.data.firstSeenAt ?? new Date('2026-06-10T00:00:00.000Z'),
+          lastSeenAt: args.data.lastSeenAt ?? new Date('2026-06-10T00:00:00.000Z')
         };
         aliases.push(row);
         return row;
+      },
+      update: async (args: { where: { id: string }; data: Partial<AliasRow> }) => {
+        const row = aliases.find((candidate) => candidate.id === args.where.id);
+        if (!row) {
+          throw new Error(`Unknown alias ${args.where.id}`);
+        }
+        Object.assign(row, args.data);
+        return row;
       }
     }
-  } as unknown as PrismaClient;
+  };
+  return db as unknown as PrismaClient;
 }

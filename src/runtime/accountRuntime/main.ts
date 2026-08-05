@@ -76,12 +76,22 @@ import {
   normalizeGroupFallbackMentionWids,
   textDocumentGroupFallbackKey
 } from '../../platform/pluginRuntime/runtime/groupFallbackFormatting';
-import { nativeControlById, nativeControlByRuntimeActionId, nativeControlStates, nativeControlTargetKind, parseNativeControlValue } from '../../platform/whatsappControls/nativeControls';
+import {
+  assertNativeControlTargetsExcludeBot,
+  nativeControlById,
+  nativeControlByRuntimeActionId,
+  nativeControlStates,
+  nativeControlTargetKind,
+  parseNativeControlValue,
+  resolveNativeControlIdentitySnapshot
+} from '../../platform/whatsappControls/nativeControls';
 import { createPluginCommunityOperations } from '../../platform/pluginRuntime/runtime/pluginCommunityOperations';
 import { createPluginDatabaseRegistry } from '../../platform/pluginRuntime/runtime/pluginDatabase';
 import { PluginEventDispatcher } from '../../platform/pluginRuntime/runtime/pluginEventDispatcher';
+import { resolvePluginParticipantIdentities } from '../../platform/pluginRuntime/runtime/pluginParticipantIdentity';
 import { PluginExternalActionRegistry } from '../../platform/pluginRuntime/runtime/pluginExternalActionRegistry';
 import { PluginServiceRegistry } from '../../platform/pluginRuntime/runtime/pluginServiceRegistry';
+import type { PluginRuntimeContext } from '../../platform/pluginRuntime/runtime/pluginRuntimeContext';
 import { PluginScopeResolver } from '../../platform/pluginRuntime/runtime/pluginScopeResolver';
 import { createRedisPluginEphemeralStoreFactory, type PluginEphemeralStore } from '../../platform/pluginRuntime/runtime/pluginEphemeralStore';
 import { migrateRuntimePluginDatabases } from '../../platform/pluginRuntime/runtime/pluginStartupMigrations';
@@ -92,16 +102,18 @@ import { FlowEngine, type FlowPromptLock } from '../../adminBot/flows/flowEngine
 import { ContactCacheService } from '../../platform/governance/authz/contactCache';
 import { IdentityAccessService } from '../../platform/governance/authz/accessPlanes';
 import { PolicyEngine } from '../../platform/governance/authz/policyEngine';
-import { KnownAccountService, type KnownAccountClassification } from '../../platform/governance/authz/knownAccounts';
-import { actorMatchesWid, messageWithActor, resolveMessageActor, type MessageActor } from '../../platform/identity/messageActor';
+import { KnownAccountService } from '../../platform/governance/authz/knownAccounts';
 import {
-  configuredAccountMatchesAddress,
-  IdentityAddressService,
-  normalizedIdentityAddress
-} from '../../platform/identity/identityAddressService';
+  messageWithActor,
+  requireStableIdentityAddress,
+  resolveMessageActor,
+  type MessageActor
+} from '../../platform/identity/messageActor';
+import { IdentityAddressService } from '../../platform/identity/identityAddressService';
 import { MessageLedger } from '../../platform/transport/messageLedger';
 import { WhatsAppAccountRoutingService } from '../../platform/whatsapp/accountRouting';
 import { admitInboundMessage } from './inboundMessageAdmission';
+import { messageMentionsIdentity } from './botIdentityEnvelope';
 import {
   ARCHIVE_RETENTION_SWEEP_INTERVAL_MS,
   runArchiveRetentionSweep
@@ -144,7 +156,6 @@ import { selectPrivateAssistantManagedTarget } from './privateAssistantTargetSel
 import { adoptEventLifecycle } from '../../plugins/official/community-events/adoption';
 import { cancelEventLifecycle } from '../../plugins/official/community-events/cancellation';
 import { recoverEventJobs } from '../../plugins/official/community-events/hooks';
-import { handleEventGroupTitleChangeIntent } from '../../plugins/official/community-events/commands';
 import { EVENTS_PLUGIN_ID } from '../../plugins/official/community-events/manifest';
 import { resumeEventProvisioning } from '../../plugins/official/community-events/provisioningRecovery';
 import { eventsDatabase, getEvent } from '../../plugins/official/community-events/store';
@@ -302,6 +313,19 @@ async function main(): Promise<void> {
     { ...pluginManagerOptionsFromConfig(config), runtimeBindingId: config.RUNTIME_BINDING_ID }
   );
   const pluginPolicy = new PolicyEngine(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
+  const explainPluginPermission = async (
+    input: Parameters<NonNullable<PluginRuntimeContext['explainPermission']>>[0]
+  ) => {
+    const { actorIdentityId, targetIdentityId, ...permissionInput } = input;
+    const targetAddress = targetIdentityId
+      ? await identityAddresses.resolveStableIdentityById(targetIdentityId)
+      : undefined;
+    return pluginPolicy.explainIdentity({
+      actorIdentityId,
+      ...permissionInput,
+      ...(targetAddress ? { targetWid: targetAddress.canonicalWid } : {})
+    });
+  };
   const pluginEphemeralStores = createRedisPluginEphemeralStoreFactory(config.REDIS_URL);
   const finalizeGroupDismantle = async (
     result: DismantleManagedGroupResult,
@@ -321,6 +345,7 @@ async function main(): Promise<void> {
       chatArchive,
       groups: groupManager,
       transport,
+      identityAddresses,
       chatId: input.chatId,
       ...(input.scopeId ? { scopeId: input.scopeId } : {})
     });
@@ -338,6 +363,7 @@ async function main(): Promise<void> {
       chatArchive,
       groups: groupManager,
       transport,
+      identityAddresses,
       chatId: input.chatId,
       ...(input.scopeId ? { scopeId: input.scopeId } : {})
     });
@@ -442,10 +468,12 @@ async function main(): Promise<void> {
         waMsgId: message.waMsgId,
         authorWid: message.authorWid,
         senderWid: message.authorWid,
+        ...(message.authorIdentity?.identityId
+          ? { authorIdentityId: message.authorIdentity.identityId }
+          : {}),
         ...(message.authorIdentity?.displayName
           ? { authorDisplayName: message.authorIdentity.displayName }
           : {}),
-        authorAliases: message.authorIdentity?.aliases ?? [message.authorWid],
         fromMe: message.fromMe,
         timestamp: message.timestamp.toISOString(),
         type: message.messageType,
@@ -482,8 +510,8 @@ async function main(): Promise<void> {
   const assistantCatalog = {
     listManifests: () => loadedPluginManifests,
     enabledFor: (pluginId: string, scopeId: string) => pluginManager.isEnabled(pluginId, scopeId),
-    configFor: async (pluginId: string, scopeId: string, actorWid?: string | undefined) =>
-      (await pluginManager.resolveConfig(pluginId, scopeId, actorWid)).config
+    configFor: async (pluginId: string, scopeId: string, actorIdentityId?: string | undefined) =>
+      (await pluginManager.resolveConfig(pluginId, scopeId, actorIdentityId)).config
   };
   const buildScopedAssistantHelpSnapshot = async (input: {
     message: NormalizedMessage;
@@ -493,13 +521,14 @@ async function main(): Promise<void> {
     groupWid?: string | undefined;
     surface: AssistantChatSurface;
   }) => {
-    const actorWids = uniqueNonEmptyStrings([input.actor.wid, ...input.actor.aliases]);
-    const classification = await classifyActorWids(actorWids, (wid) => knownAccounts.classify({
-      wid,
+    const actorAddress = requireStableIdentityAddress(input.actor);
+    const actorIdentityId = actorAddress.identityId;
+    const classification = await knownAccounts.classifyIdentity({
+      identityId: actorIdentityId,
       transport,
       scopeId: input.scopeId,
       ...(input.groupId ? { groupId: input.groupId } : {})
-    }));
+    });
     if (!classification.known) {
       return undefined;
     }
@@ -512,7 +541,7 @@ async function main(): Promise<void> {
       db: prisma,
       whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID,
       runtimeBindingId: config.RUNTIME_BINDING_ID,
-      actorWids,
+      actorIdentityId,
       accessPlanes: classification.accessPlanes
     });
     const botCapabilities = input.groupWid
@@ -527,15 +556,21 @@ async function main(): Promise<void> {
         knownType: classification.type,
         accessPlanes: classification.accessPlanes,
         principals,
-        actorWids,
+        actorIdentityId,
         scopeId: input.scopeId,
         ...(input.groupId ? { groupId: input.groupId } : {}),
         ...(input.groupWid ? { groupWid: input.groupWid } : {}),
         ...(botCapabilities ? { botCapabilities } : {}),
         catalog: assistantCatalog,
-        explainPermission: (permissionInput) => pluginPolicy.explain(permissionInput),
+        explainPermission: (permissionInput) => pluginPolicy.explainIdentity(permissionInput),
         hasCurrentManagedGroupMembership: (membershipInput) =>
-          identityAccess.hasCurrentManagedGroupMembership(membershipInput)
+          identityAccess.hasCurrentManagedGroupMembershipForIdentity({
+            identityId: membershipInput.actorIdentityId,
+            ...(membershipInput.scopeId ? { scopeId: membershipInput.scopeId } : {}),
+            ...(membershipInput.groupId ? { groupId: membershipInput.groupId } : {}),
+            ...(membershipInput.groupWid ? { groupWid: membershipInput.groupWid } : {}),
+            ...(membershipInput.mode ? { mode: membershipInput.mode } : {})
+          })
       }
     });
     return projectAssistantHelpSnapshot(catalog);
@@ -551,9 +586,10 @@ async function main(): Promise<void> {
     : undefined;
   const pluginServiceRegistry = new PluginServiceRegistry({
     pluginManager,
+    identityAddresses,
     audit: new PrismaAuditLogger(prisma),
     logger,
-    explainPermission: (input) => pluginPolicy.explain(input)
+    explainPermission: explainPluginPermission
   });
   const loadedPluginIds = new Set(loadedPlugins.map((plugin) => plugin.manifest.pluginId));
   const pluginExternalActionRegistry = new PluginExternalActionRegistry({
@@ -703,7 +739,8 @@ async function main(): Promise<void> {
         });
       }
     },
-    config.RUNTIME_BINDING_ID
+    config.RUNTIME_BINDING_ID,
+    (identityId) => identityAddresses.resolveStableIdentityById(identityId)
   );
   const assistantTools: AssistantTool[] = [];
   pluginEventDispatcher = new PluginEventDispatcher({
@@ -732,6 +769,8 @@ async function main(): Promise<void> {
         ...(status.quotedMessageId ? { quotedMessageId: status.quotedMessageId } : {})
       });
     },
+    sendText: (chatId, text, options) => transport.sendText(chatId, text, options),
+    setGroupSubject: (chatId, subject) => transport.setGroupSubject(chatId, subject),
     dataStoreFactory: (pluginId) => new PrismaPluginDataStore(pluginId, prisma, {
       whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID
     }),
@@ -743,7 +782,8 @@ async function main(): Promise<void> {
     getGroupParticipants: (groupWid) => transport.getGroupParticipants(groupWid),
     isKnownContact: (wid) => transport.isKnownContact(wid),
     pollVoteReadbackFor: (pollWaMsgId) => transport.getPollVotes(pollWaMsgId),
-    resolveIdentityAddress: (wid) => identityAddresses.resolve(wid),
+    resolveIdentityAddress: (wid) => identityAddresses.resolveStableIdentity(wid),
+    resolveStableIdentityById: (identityId) => identityAddresses.resolveStableIdentityById(identityId),
     coveredGroupsForScope: (scopeId) => pluginScopeResolver.resolveGroupsForEffectiveScope(scopeId),
     getGroupInviteCode: (groupWid) => transport.getGroupInviteCode(groupWid),
     exportChatArchive: (input) => chatArchiveExporter.exportChat(input),
@@ -758,34 +798,26 @@ async function main(): Promise<void> {
     removeParticipant: pluginCommunityOperations.removeParticipant,
     leaveGroup: pluginCommunityOperations.leaveGroup,
     dismantleManagedGroup: pluginCommunityOperations.dismantleManagedGroup,
-    explainPermission: (input) => pluginPolicy.explain(input)
+    explainPermission: explainPluginPermission
   });
   const messageLedger = new MessageLedger(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
-  const accountRouting = new WhatsAppAccountRoutingService(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID, config.WHATSAPP_SESSION_ID);
+  const accountRouting = new WhatsAppAccountRoutingService(
+    prisma,
+    config.WHATSAPP_ACCOUNT_ID,
+    config.RUNTIME_BINDING_ID,
+    config.WHATSAPP_SESSION_ID,
+    identityAddresses
+  );
   let currentBotWid: string | undefined;
-  let currentBotWids: string[] | undefined;
-  const resolveCurrentBotWids = async (botWid: string): Promise<string[]> => {
-    try {
-      return await identityAddresses.aliasesFor(botWid);
-    } catch (error) {
-      logger.debug({ error, botWid }, 'Unable to load current bot identity aliases');
-      return [botWid];
+  let currentBotIdentityId: string | undefined;
+  const messageMentionsCurrentBot = (message: NormalizedMessage): Promise<boolean> => messageMentionsIdentity({
+    message,
+    targetIdentityId: currentBotIdentityId,
+    resolveIdentityId: async (wid) => (await identityAddresses.resolveStableIdentity(wid)).identityId,
+    onResolutionError: (error, wid) => {
+      logger.debug({ error, wid }, 'Unable to resolve mentioned WhatsApp identity');
     }
-  };
-  const actorWithKnownAliases = async (actor: MessageActor): Promise<MessageActor> => {
-    try {
-      const identityAddress = await identityAddresses.resolve(actor.wid);
-      return {
-        ...actor,
-        wid: identityAddress.canonicalWid,
-        aliases: await identityAddresses.aliasesFor(actor),
-        identityAddress
-      };
-    } catch (error) {
-      logger.debug({ error, actorWid: actor.wid }, 'Unable to load actor identity aliases');
-      return actor;
-    }
-  };
+  });
   const runtimeStatus: RuntimeStatus = defaultRuntimeStatus(config);
   const updateRuntimeWhatsAppSession = async (data: Prisma.WhatsAppSessionUpdateInput): Promise<void> => {
     try {
@@ -810,7 +842,7 @@ async function main(): Promise<void> {
     process.exit(1);
   });
   let worker: ReturnType<typeof createBotJobWorker> | undefined;
-  let readyHandledForWid: string | undefined;
+  let readyHandledForIdentityId: string | undefined;
   let readyHooksInFlight: Promise<void> | undefined;
   let primaryProviderRefreshTimer: ReturnType<typeof setInterval> | undefined;
   let primaryProviderRefreshInFlight = false;
@@ -852,7 +884,7 @@ async function main(): Promise<void> {
       identityAddresses,
       pluginActionExecutor,
       addressBookSyncEphemeralStore: pluginEphemeralStores.create(ADDRESS_BOOK_SYNC_PLUGIN_ID),
-      currentBotWids: () => currentBotWids ?? (currentBotWid ? [currentBotWid] : undefined),
+      currentBotIdentityId: () => currentBotIdentityId,
       audit: new PrismaAuditLogger(prisma),
       queue,
       pluginExternalActions: pluginExternalActionRegistry,
@@ -884,7 +916,7 @@ async function main(): Promise<void> {
       runCommunityDismantle,
       markWhatsappUnpaired: () => {
         currentBotWid = undefined;
-        currentBotWids = undefined;
+        currentBotIdentityId = undefined;
         runtimeStatus.whatsappReady = false;
         runtimeStatus.state = 'disconnected';
         runtimeStatus.lastDisconnectedAt = new Date().toISOString();
@@ -914,13 +946,17 @@ async function main(): Promise<void> {
     logger.info('Embedded job worker started');
   };
 
-  const runTransportReadyHooksOnce = async (normalizedBotWid: string): Promise<boolean> => {
-    if (readyHandledForWid === normalizedBotWid) {
+  const runTransportReadyHooksOnce = async (
+    normalizedBotWid: string,
+    botIdentityId: string
+  ): Promise<boolean> => {
+    if (readyHandledForIdentityId === botIdentityId) {
+      await ownerManager.handleBotReady(normalizedBotWid);
       return false;
     }
     if (readyHooksInFlight) {
       await readyHooksInFlight;
-      return readyHandledForWid !== normalizedBotWid && await runTransportReadyHooksOnce(normalizedBotWid);
+      return runTransportReadyHooksOnce(normalizedBotWid, botIdentityId);
     }
 
     const readyHooks = (async () => {
@@ -929,7 +965,7 @@ async function main(): Promise<void> {
       await pluginManager.syncDefinitions();
       await scheduleCommunityMemberTagReconciliation(pluginManager, queue);
       await scheduleContactRefresh(queue);
-      readyHandledForWid = normalizedBotWid;
+      readyHandledForIdentityId = botIdentityId;
     })();
     readyHooksInFlight = readyHooks;
     try {
@@ -948,7 +984,7 @@ async function main(): Promise<void> {
       return;
     }
     currentBotWid = normalizedBotWid;
-    currentBotWids = await resolveCurrentBotWids(normalizedBotWid);
+    currentBotIdentityId = (await identityAddresses.resolveStableIdentity(normalizedBotWid)).identityId;
     runtimeStatus.whatsappReady = true;
     runtimeStatus.state = 'ready';
     runtimeStatus.botWid = normalizedBotWid;
@@ -957,7 +993,7 @@ async function main(): Promise<void> {
     delete runtimeStatus.qrCode;
     delete runtimeStatus.lastError;
     flowEngine.markTransportReady();
-    const runReadyHooks = await runTransportReadyHooksOnce(normalizedBotWid);
+    const runReadyHooks = await runTransportReadyHooksOnce(normalizedBotWid, currentBotIdentityId);
     const recoveredHelpPrompts = await helpNavigationPrompt.recoverPending().catch((error) => {
       logger.warn({ error: describeRuntimeError(error) }, 'Unable to recover pending help navigation prompts');
       return 0;
@@ -993,23 +1029,24 @@ async function main(): Promise<void> {
   };
 
   const verifyRuntimeAccountIdentity = async (botWid: string, source: string, info?: TransportReadyInfo | undefined): Promise<string> => {
-    const normalizedBotWid = normalizedIdentityAddress(botWid) ?? botWid.trim();
-    if (!normalizedBotWid) {
-      return normalizedBotWid;
+    const observedBotWid = botWid.trim();
+    if (!observedBotWid) {
+      return observedBotWid;
     }
     const account = await prisma.whatsAppAccount.findUnique({
       where: { id: config.WHATSAPP_ACCOUNT_ID },
       select: {
         id: true,
+        identityId: true,
         wid: true,
         phoneNumber: true,
         displayName: true
       }
     });
     if (!account) {
-      return normalizedBotWid;
+      return (await identityAddresses.resolveStableIdentity(observedBotWid, 'web')).addressBookWid;
     }
-    const match = configuredAccountMatchesAddress(account, normalizedBotWid);
+    const match = await identityAddresses.matchConfiguredAccount(account, observedBotWid);
     const providerId = transport.getPrimaryProviderId?.() ?? config.WA_PRIMARY_TRANSPORT_PROVIDER;
     if (!match.ok) {
       const message = `Runtime linked as ${match.actual}, but account ${account.displayName ?? formattedPhoneNumber(account.phoneNumber) ?? account.id} expects ${match.expected}. Clearing local auth and refusing to start.`;
@@ -1061,25 +1098,29 @@ async function main(): Promise<void> {
       throw new Error(message);
     }
     const now = new Date();
-    const readyDisplayName = cleanWhatsAppAccountDisplayName(info?.displayName, match.phoneNumber, match.normalizedWid);
+    const readyDisplayName = cleanWhatsAppAccountDisplayName(info?.displayName, match.phoneNumber, match.accountWid);
     const existingIdentityAccount = await prisma.whatsAppAccount.findFirst({
       where: {
         id: { not: account.id },
-        OR: [
-          { wid: match.normalizedWid },
-          ...(match.phoneNumber ? [{ phoneNumber: match.phoneNumber }] : [])
-        ]
+        identityId: match.identityId
       },
       select: { id: true }
     });
+    if (existingIdentityAccount) {
+      const message = `Runtime identity ${match.accountWid} is already bound to WhatsApp account ${existingIdentityAccount.id}; refusing to bind duplicate account ${account.id}.`;
+      runtimeStatus.whatsappReady = false;
+      runtimeStatus.state = 'failed';
+      runtimeStatus.lastError = message;
+      await transport.stop().catch((error) => {
+        logger.warn({ error, providerId, source }, 'Unable to stop duplicate WhatsApp account identity');
+      });
+      throw new Error(message);
+    }
     const accountReadyUpdate: Prisma.WhatsAppAccountUpdateInput = {
-      ...(existingIdentityAccount
-        ? {}
-        : {
-            wid: match.normalizedWid,
-            ...(match.phoneNumber ? { phoneNumber: match.phoneNumber, phoneNumberVerifiedAt: now } : {})
-          }),
-      ...(!cleanWhatsAppAccountDisplayName(account.displayName, match.phoneNumber, match.normalizedWid) && readyDisplayName ? { displayName: readyDisplayName } : {}),
+      identity: { connect: { id: match.identityId } },
+      wid: match.accountWid,
+      ...(match.phoneNumber ? { phoneNumber: match.phoneNumber, phoneNumberVerifiedAt: now } : {}),
+      ...(!cleanWhatsAppAccountDisplayName(account.displayName, match.phoneNumber, match.accountWid) && readyDisplayName ? { displayName: readyDisplayName } : {}),
       lastReadyAt: now
     };
     await Promise.all([
@@ -1091,7 +1132,7 @@ async function main(): Promise<void> {
         where: { id: config.WHATSAPP_SESSION_ID },
         data: {
           whatsAppAccountId: account.id,
-          wid: match.normalizedWid,
+          wid: match.accountWid,
           state: WhatsAppSessionState.READY,
           readyAt: now,
           lastError: null
@@ -1110,20 +1151,20 @@ async function main(): Promise<void> {
           providerId,
           role: 'primary',
           status: WhatsAppProviderLinkStatus.LINKED,
-          linkedWid: match.normalizedWid,
+          linkedWid: match.accountWid,
           lastReadyAt: now
         },
         update: {
           whatsAppSessionId: config.WHATSAPP_SESSION_ID,
           role: 'primary',
           status: WhatsAppProviderLinkStatus.LINKED,
-          linkedWid: match.normalizedWid,
+          linkedWid: match.accountWid,
           lastReadyAt: now,
           lastError: null
         }
       }).catch(() => undefined)
     ]);
-    return match.normalizedWid;
+    return match.accountWid;
   };
 
   const refreshPrimaryTransportProviderFromDb = async (reason: string): Promise<Partial<RuntimeStatus>> => {
@@ -1162,7 +1203,7 @@ async function main(): Promise<void> {
         delete runtimeStatus.lastError;
       } else {
         currentBotWid = undefined;
-        currentBotWids = undefined;
+        currentBotIdentityId = undefined;
         runtimeStatus.whatsappReady = false;
         runtimeStatus.state = 'starting';
         delete runtimeStatus.botWid;
@@ -1197,7 +1238,12 @@ async function main(): Promise<void> {
       return;
     }
     if (primary.userWid) {
-      if (!runtimeStatus.whatsappReady || runtimeStatus.botWid !== primary.userWid) {
+      const primaryIdentityId = (await identityAddresses.resolveStableIdentity(primary.userWid)).identityId;
+      if (
+        !runtimeStatus.whatsappReady ||
+        currentBotIdentityId !== primaryIdentityId ||
+        runtimeStatus.botWid !== primary.userWid
+      ) {
         await handleTransportReady(primary.userWid, `transport-status-${source}`);
       }
       return;
@@ -1489,6 +1535,7 @@ async function main(): Promise<void> {
     if (input.message.context !== 'private' || input.text.trim().startsWith('/')) {
       return false;
     }
+    const actorAddress = requireStableIdentityAddress(input.actor);
     const quotedTarget = await resolvePrivateAssistantQuoteTarget(input.message, input.actor);
     if (quotedTarget?.kind === false) {
       return false;
@@ -1503,7 +1550,11 @@ async function main(): Promise<void> {
     }
 
     const assistantConfig = parseAssistantConfig(
-      (await pluginManager.resolveConfig(assistantManifest.pluginId, target.target.scopeId, input.actor.wid)).config
+      (await pluginManager.resolveConfig(
+        assistantManifest.pluginId,
+        target.target.scopeId,
+        actorAddress.identityId
+      )).config
     );
     if (!assistantConfig.enabled) {
       return false;
@@ -1553,7 +1604,7 @@ async function main(): Promise<void> {
         commandInventory: () => router.listCommands(),
         catalog: assistantCatalog,
         botCapabilitiesFor: (groupWid) => transport.getGroupCapabilities(groupWid),
-        explainPermission: (permissionInput) => pluginPolicy.explain(permissionInput),
+        explainPermission: explainPluginPermission,
         assistantPlatformContext,
         runRegistry: assistantRunRegistry,
         resolveQuoteThread: resolveAssistantQuoteThreadForRuntime,
@@ -1573,6 +1624,7 @@ async function main(): Promise<void> {
       pluginId: assistantManifest.pluginId,
       manifest: assistantManifest,
       scopeId: target.target.scopeId,
+      actorIdentityId: actorAddress.identityId,
       ...(target.target.groupId ? { groupId: target.target.groupId } : {}),
       ...(target.target.groupWid ? { groupWid: target.target.groupWid } : {}),
       ...(target.target.managementMode ? { managementMode: target.target.managementMode } : {}),
@@ -1634,7 +1686,11 @@ async function main(): Promise<void> {
       return undefined;
     }
     const question = message.body.trim();
-    if (await anyActorWid(actor.aliases, (wid) => identityAccess.hasPlane({ wid, plane: 'bot_admin' }))) {
+    const actorAddress = requireStableIdentityAddress(actor);
+    if (await identityAccess.hasPlaneForIdentity({
+      identityId: actorAddress.identityId,
+      plane: 'bot_admin'
+    })) {
       const platformTarget = await resolvePlatformAssistantTarget();
       if (platformTarget?.scopeId === quoted.scopeId) {
         return { kind: 'target', target: platformTarget, question };
@@ -1652,7 +1708,11 @@ async function main(): Promise<void> {
     actor: MessageActor,
     text: string
   ): Promise<PrivateAssistantTargetResolution> => {
-    const botAdmin = await anyActorWid(actor.aliases, (wid) => identityAccess.hasPlane({ wid, plane: 'bot_admin' }));
+    const actorAddress = requireStableIdentityAddress(actor);
+    const botAdmin = await identityAccess.hasPlaneForIdentity({
+      identityId: actorAddress.identityId,
+      plane: 'bot_admin'
+    });
     const targets = await resolveManagedPrivateAssistantTargets(actor);
     let selection = selectPrivateAssistantManagedTarget({
       targets,
@@ -1704,9 +1764,9 @@ async function main(): Promise<void> {
   const resolveManagedPrivateAssistantTargets = async (
     actor: MessageActor
   ): Promise<ManagedPrivateAssistantTarget[]> => {
-    const actorWids = uniqueNonEmptyStrings([actor.wid, ...actor.aliases]);
+    const actorAddress = requireStableIdentityAddress(actor);
     const targets = await privateManagedTargetResolver.list({
-      actorWids,
+      actorIdentityId: actorAddress.identityId,
       pluginId: assistantManifest.pluginId,
       collapseCommunities: true,
       enabledFor: (pluginId, scopeId) => pluginManager.isEnabled(pluginId, scopeId),
@@ -1715,19 +1775,19 @@ async function main(): Promise<void> {
           (await pluginManager.resolveConfig(
             assistantManifest.pluginId,
             target.scopeId,
-            actor.wid
+            actorAddress.identityId
           )).config
         );
         if (!assistantConfig.enabled) {
           return false;
         }
         return (await explainManagedAssistantAccess({
-          actorWids,
+          actorIdentityId: actorAddress.identityId,
           scopeId: target.scopeId,
           groupId: target.groupId,
           groupWid: target.groupWid,
           config: assistantConfig,
-          explainPermission: (permissionInput) => pluginPolicy.explain(permissionInput)
+          explainPermission: explainPluginPermission
         })).allowed;
       }
     });
@@ -1805,7 +1865,8 @@ async function main(): Promise<void> {
       return false;
     }
 
-    const actorWids = [...new Set([actor.wid, ...actor.aliases].filter(Boolean))];
+    const actorAddress = requireStableIdentityAddress(actor);
+    const actorIdentityId = actorAddress.identityId;
     const cancelledFlows = await flowEngine.cancelActiveFlow(message, { actor })
       .then((flow) => flow ? [flow] : []);
     const scopeIds = uniqueNonEmptyStrings([
@@ -1815,14 +1876,14 @@ async function main(): Promise<void> {
     const cancelledRuns = assistantRunRegistry.cancel({
       runtimeBindingId: config.RUNTIME_BINDING_ID,
       chatId: message.chatId,
-      actorWids,
+      actorIdentityId,
       reason: 'Assistant request cancelled.'
     });
     const cancelledApprovals = await cancelPendingAssistantToolApprovals({
       ephemeralStore: assistantEphemeralStore,
       flowEngine,
       chatId: message.chatId,
-      actorWids
+      actorIdentityId
     });
     const pluginCancellationTexts: string[] = [];
     let cancelledPluginWork = 0;
@@ -1831,7 +1892,8 @@ async function main(): Promise<void> {
         const result = await handler.cancel({
           message,
           actor,
-          actorWids,
+          actorIdentityId,
+          actorWid: actorAddress.canonicalWid,
           scopeIds,
           cancelledFlows
         });
@@ -1897,13 +1959,13 @@ async function main(): Promise<void> {
       mediaStore: pluginMediaStore.forPlugin(pluginId),
       ...(databases ? { databases } : {}),
       services: pluginServiceRegistry.forPlugin(pluginId),
-      configFor: async (scopeId: string, actorWid?: string | undefined) => (await pluginManager.resolveConfig(pluginId, scopeId, actorWid)).config,
+      configFor: async (scopeId: string, actorIdentityId?: string | undefined) => (await pluginManager.resolveConfig(pluginId, scopeId, actorIdentityId)).config,
       enabledFor: (scopeId: string) => pluginManager.isEnabled(pluginId, scopeId),
       catalog: {
         listManifests: () => loadedPluginManifests,
         enabledFor: (candidatePluginId: string, scopeId: string) => pluginManager.isEnabled(candidatePluginId, scopeId),
-        configFor: async (candidatePluginId: string, scopeId: string, actorWid?: string | undefined) =>
-          (await pluginManager.resolveConfig(candidatePluginId, scopeId, actorWid)).config
+        configFor: async (candidatePluginId: string, scopeId: string, actorIdentityId?: string | undefined) =>
+          (await pluginManager.resolveConfig(candidatePluginId, scopeId, actorIdentityId)).config
       },
       botCapabilitiesFor: (groupWid: string) => transport.getGroupCapabilities(groupWid),
       getGroupMetadataSnapshot: (groupWid: string) => transport.getGroupMetadataSnapshot(groupWid),
@@ -1912,6 +1974,9 @@ async function main(): Promise<void> {
       getGroupParticipants: (groupWid: string) => transport.getGroupParticipants(groupWid),
       isKnownContact: (wid: string) => transport.isKnownContact(wid),
       getCurrentBotWid: async () => currentBotWid ?? await transport.getCurrentBotWid().catch(() => undefined),
+      resolveIdentityAddress: (wid: string) => identityAddresses.resolveStableIdentity(wid),
+      resolveIdentityReference: (reference: string) => identityAddresses.resolveStableIdentityReference(reference),
+      resolveStableIdentityById: (identityId: string) => identityAddresses.resolveStableIdentityById(identityId),
       pollVoteReadbackFor: (pollWaMsgId: string) => transport.getPollVotes(pollWaMsgId),
       protectedWidsForActions: async () => {
         const [ownerWid, subowners] = await Promise.all([
@@ -1936,27 +2001,11 @@ async function main(): Promise<void> {
       leaveGroup: pluginCommunityOperations.leaveGroup,
       dismantleManagedGroup: pluginCommunityOperations.dismantleManagedGroup,
       getGroupInviteCode: (groupWid: string) => transport.getGroupInviteCode(groupWid),
-      explainPermission: (input: {
-        actorWid: string;
-        action: string;
-        scopeId: string;
-        pluginId?: string | undefined;
-        groupId?: string | undefined;
-        groupWid?: string | undefined;
-        requiresCurrentManagedGroupMembership?: boolean | undefined;
-        allowCurrentManagedGroupMember?: boolean | undefined;
-      }) => pluginPolicy.explain(input),
+      explainPermission: explainPluginPermission,
       executeCommand,
-      handleGroupTitleChangeIntent: async (input) => {
-        const plugin = loadedPlugins.find((candidate) => candidate.manifest.pluginId === EVENTS_PLUGIN_ID);
-        const scopeId = input.commandContext.targets?.scope?.id ?? input.commandContext.scopeId;
-        if (!plugin || !scopeId || !(await pluginManager.isEnabled(EVENTS_PLUGIN_ID, scopeId))) {
-          return undefined;
-        }
-        return handleEventGroupTitleChangeIntent(pluginCommandContextFor(plugin, assistantTools), input);
-      },
       executeAssistantToolPluginActions: async (input: {
         tool: AssistantTool;
+        actorIdentityId: string;
         scopeId: string;
         groupId?: string | undefined;
         groupWid?: string | undefined;
@@ -1974,6 +2023,7 @@ async function main(): Promise<void> {
           pluginId: ownerPluginId,
           manifest,
           scopeId: input.scopeId,
+          actorIdentityId: input.actorIdentityId,
           ...(input.groupId ? { groupId: input.groupId } : {}),
           ...(input.groupWid ? { groupWid: input.groupWid } : {}),
           ...(input.managementMode ? { managementMode: input.managementMode } : {}),
@@ -1998,10 +2048,10 @@ async function main(): Promise<void> {
         const current = (await pluginManager.resolveConfig(pluginId, scopeId)).config;
         await pluginManager.configure(pluginId, scopeId, { ...current, ...patch });
       },
-      configureIdentity: (scopeId: string, targetWid: string, patch: Record<string, unknown>, actorWid: string) =>
-        pluginManager.configureIdentity(pluginId, scopeId, targetWid, patch, actorWid),
-      unsetIdentityConfig: (scopeId: string, targetWid: string, key: string, actorWid: string) =>
-        pluginManager.unsetIdentityConfig(pluginId, scopeId, targetWid, key, actorWid),
+      configureIdentity: (scopeId: string, targetIdentityId: string, patch: Record<string, unknown>, actorIdentityId: string) =>
+        pluginManager.configureIdentity(pluginId, scopeId, targetIdentityId, patch, actorIdentityId),
+      unsetIdentityConfig: (scopeId: string, targetIdentityId: string, key: string, actorIdentityId: string) =>
+        pluginManager.unsetIdentityConfig(pluginId, scopeId, targetIdentityId, key, actorIdentityId),
       enqueuePluginJob: (input: {
         jobName: string;
         scopeId?: string | undefined;
@@ -2036,8 +2086,8 @@ async function main(): Promise<void> {
       services: pluginServiceRegistry.forPlugin(pluginId),
       queue,
       i18n,
-      configFor: async (scopeId: string, actorWid?: string | undefined) =>
-        (await pluginManager.resolveConfig(pluginId, scopeId, actorWid)).config,
+      configFor: async (scopeId: string, actorIdentityId?: string | undefined) =>
+        (await pluginManager.resolveConfig(pluginId, scopeId, actorIdentityId)).config,
       enabledFor: (scopeId: string) => pluginManager.isEnabled(pluginId, scopeId),
       setConfig: async (scopeId: string, patch: Record<string, unknown>) => {
         const current = (await pluginManager.resolveConfig(pluginId, scopeId)).config;
@@ -2046,13 +2096,15 @@ async function main(): Promise<void> {
       catalog: {
         listManifests: () => loadedPluginManifests,
         enabledFor: (candidatePluginId: string, scopeId: string) => pluginManager.isEnabled(candidatePluginId, scopeId),
-        configFor: async (candidatePluginId: string, scopeId: string, actorWid?: string | undefined) =>
-          (await pluginManager.resolveConfig(candidatePluginId, scopeId, actorWid)).config
+        configFor: async (candidatePluginId: string, scopeId: string, actorIdentityId?: string | undefined) =>
+          (await pluginManager.resolveConfig(candidatePluginId, scopeId, actorIdentityId)).config
       },
       botCapabilitiesFor: (groupWid: string) => transport.getGroupCapabilities(groupWid),
       getGroupParticipants: (groupWid: string) => transport.getGroupParticipants(groupWid),
       isKnownContact: (wid: string) => transport.isKnownContact(wid),
       getCurrentBotWid: async () => currentBotWid ?? await transport.getCurrentBotWid().catch(() => undefined),
+      resolveIdentityAddress: (wid: string) => identityAddresses.resolveStableIdentity(wid),
+      resolveIdentityReference: (reference: string) => identityAddresses.resolveStableIdentityReference(reference),
       protectedWidsForActions: async () => {
         const [ownerWid, subowners] = await Promise.all([
           ownerManager.getOwnerWid(),
@@ -2077,7 +2129,7 @@ async function main(): Promise<void> {
       leaveGroup: pluginCommunityOperations.leaveGroup,
       dismantleManagedGroup: pluginCommunityOperations.dismantleManagedGroup,
       getGroupInviteCode: (groupWid: string) => transport.getGroupInviteCode(groupWid),
-      explainPermission: (input) => pluginPolicy.explain(input),
+      explainPermission: explainPluginPermission,
       platform: {
         transport,
         communityOperations: pluginCommunityOperations
@@ -2100,9 +2152,9 @@ async function main(): Promise<void> {
           }
         },
         contacts: {
-          resolveIdentityAddress: (wid, signal) => {
+          resolveIdentityReference: (reference, signal) => {
             signal?.throwIfAborted();
-            return identityAddresses.resolve(wid);
+            return identityAddresses.resolveStableIdentityReference(reference);
           },
           getKnownContacts: (signal) => {
             signal?.throwIfAborted();
@@ -2135,11 +2187,7 @@ async function main(): Promise<void> {
       activeTransport: {
         sendText: (chatId, text) => transport.sendText(chatId, text)
       },
-      adoption: {
-        ...parsed,
-        actorWid: parsed.actorWid || OPERATOR_CONSOLE_ACTOR_WID,
-        actorLabel: parsed.actorLabel || 'Operator Console'
-      }
+      adoption: parsed
     });
   };
   officialEventsTerminate = async (body: unknown): Promise<unknown> => {
@@ -2199,8 +2247,15 @@ async function main(): Promise<void> {
 
   registerHelpCommand(router, {
     catalog: assistantCatalog,
-    explainPermission: (input) => pluginPolicy.explain(input),
-    hasCurrentManagedGroupMembership: (input) => identityAccess.hasCurrentManagedGroupMembership(input),
+    explainPermission: (input) => pluginPolicy.explainIdentity(input),
+    hasCurrentManagedGroupMembership: (input) =>
+      identityAccess.hasCurrentManagedGroupMembershipForIdentity({
+        identityId: input.actorIdentityId,
+        ...(input.scopeId ? { scopeId: input.scopeId } : {}),
+        ...(input.groupId ? { groupId: input.groupId } : {}),
+        ...(input.groupWid ? { groupWid: input.groupWid } : {}),
+        ...(input.mode ? { mode: input.mode } : {})
+      }),
     privateManagedTargetResolver,
     presentNavigation: (input) => helpNavigationPrompt.start(input),
     resolveScopedTranslation: async ({ context, scopeId }) => {
@@ -2217,18 +2272,24 @@ async function main(): Promise<void> {
     resolveNaturalLanguageHelp: async (input) => {
       const scopeId = input.target.scopeId;
       const actor = input.context.actor;
-      if (!scopeId || !actor || actor.aliases.length === 0) {
+      if (!scopeId || !actor) {
         return undefined;
       }
+      const actorAddress = requireStableIdentityAddress(actor);
       if (!(await pluginManager.isEnabled(assistantManifest.pluginId, scopeId))) {
         return undefined;
       }
-      const platformAdmin = !input.target.groupId && !input.target.groupWid && await anyActorWid(
-        uniqueNonEmptyStrings([actor.wid, ...actor.aliases]),
-        (wid) => identityAccess.hasPlane({ wid, plane: 'bot_admin' })
-      );
+      const platformAdmin = !input.target.groupId && !input.target.groupWid &&
+        await identityAccess.hasPlaneForIdentity({
+          identityId: actorAddress.identityId,
+          plane: 'bot_admin'
+        });
       const assistantConfig = parseAssistantConfig(
-        (await pluginManager.resolveConfig(assistantManifest.pluginId, scopeId, actor.wid)).config
+        (await pluginManager.resolveConfig(
+          assistantManifest.pluginId,
+          scopeId,
+          actorAddress.identityId
+        )).config
       );
       if (input.query.trim().length > assistantConfig.maxQuestionLength) {
         return undefined;
@@ -2249,7 +2310,7 @@ async function main(): Promise<void> {
         runtime: {
           config,
           ephemeralStore: assistantEphemeralStore,
-          explainPermission: (permissionInput) => pluginPolicy.explain(permissionInput),
+          explainPermission: explainPluginPermission,
           runRegistry: assistantRunRegistry,
           resolveLocale: (localeInput) => i18n.resolveLocale(localeInput),
           translateResolvedLocale: (locale) => i18n.translator(locale.locale, locale.languagePackScopes)
@@ -2260,6 +2321,7 @@ async function main(): Promise<void> {
           pluginId: assistantManifest.pluginId,
           manifest: assistantManifest,
           scopeId,
+          actorIdentityId: actorAddress.identityId,
           ...(input.target.groupId ? { groupId: input.target.groupId } : {}),
           ...(input.target.groupWid ? { groupWid: input.target.groupWid } : {}),
           ...(input.context.managementMode ? { managementMode: input.context.managementMode } : {}),
@@ -2385,7 +2447,7 @@ async function main(): Promise<void> {
       },
       onDisconnected: async (reason) => {
         currentBotWid = undefined;
-        currentBotWids = undefined;
+        currentBotIdentityId = undefined;
         runtimeStatus.whatsappReady = false;
         runtimeStatus.state = 'disconnected';
         runtimeStatus.lastDisconnectedAt = new Date().toISOString();
@@ -2417,12 +2479,12 @@ async function main(): Promise<void> {
             });
             const actor = await resolveMessageActor(message, identityAddresses, transport);
             const actorMessage = messageWithActor(message, actor);
-            const ownerWid = await ownerManager.getOwnerWid();
+            const actorAddress = requireStableIdentityAddress(actor);
+            const ownerIdentityId = await ownerManager.getOwnerIdentityId();
             const ownerSelfMessage =
               actorMessage.fromMe &&
               actorMessage.context === 'private' &&
-              actorMatchesWid(actor, ownerWid) &&
-              (message.chatId === message.senderWid || await identityAddresses.matches(message.chatId, ownerWid));
+              actorAddress.identityId === ownerIdentityId;
             if (await observeFlowPromptReply(actorMessage)) {
               return;
             }
@@ -2430,8 +2492,16 @@ async function main(): Promise<void> {
               return;
             }
             const normalizedBody = actorMessage.body.trim().toLowerCase();
-            if (actorMessage.context === 'private' && !(await anyActorWid(actor.aliases, (wid) => identityAccess.mayReceivePrivateMessage(wid)))) {
-              const classification = await classifyActorWids(actor.aliases, (wid) => knownAccounts.classify({ wid, transport }));
+            if (
+              actorMessage.context === 'private'
+              && !(await identityAccess.mayReceivePrivateMessageForIdentity(
+                actorAddress.identityId
+              ))
+            ) {
+              const classification = await knownAccounts.classifyIdentity({
+                identityId: actorAddress.identityId,
+                transport
+              });
               if (!classification.known) {
                 return;
               }
@@ -2442,24 +2512,14 @@ async function main(): Promise<void> {
               }
             }
 
-            await identityAccess.rememberIdentityAliases({
-              wid: actorMessage.senderWid,
-              aliases: actor.aliases,
-              displayName: actorMessage.senderDisplayName,
-              source: actorMessage.fromMe ? 'self_message' : 'message'
-            });
-            const knownActor = await actorWithKnownAliases(actor);
-
-            if (await handleCancelCommand(actorMessage, knownActor)) {
+            if (await handleCancelCommand(actorMessage, actor)) {
               return;
             }
 
             if (actorMessage.context === 'group') {
               await groupManager.ensureCommunityInheritanceForGroup(actorMessage.chatId, transport);
-              await identityAccess.rememberManagedGroupParticipant({
-                wid: actorMessage.senderWid,
-                aliases: knownActor.aliases,
-                displayName: actorMessage.senderDisplayName,
+              await identityAccess.rememberManagedGroupParticipantForIdentity({
+                identityId: actorAddress.identityId,
                 chatId: actorMessage.chatId
               });
               const isQuoteReplyToBot = actorMessage.replyTo
@@ -2468,16 +2528,14 @@ async function main(): Promise<void> {
                     chatId: actorMessage.chatId
                   })
                 : false;
-              const botWids = currentBotWids ?? (currentBotWid ? [currentBotWid] : undefined);
-              assistantAmbientStore.remember(actorMessage);
+              assistantAmbientStore.remember(actorMessage, actorAddress.identityId);
               await pluginEventDispatcher.dispatchMessage({
                 message: actorMessage,
-                actorWid: knownActor.wid,
-                actorAliases: knownActor.aliases,
+                actorWid: actor.wid,
                 isCommandLike: actorMessage.body.trim().startsWith('/'),
+                mentionsBot: await messageMentionsCurrentBot(actorMessage),
                 isQuoteReplyToBot,
-                ...(currentBotWid ? { botWid: currentBotWid } : {}),
-                ...(botWids ? { botWids } : {}),
+                ...(currentBotIdentityId ? { botIdentityId: currentBotIdentityId } : {}),
                 receivedAt: new Date()
               });
             }
@@ -2488,22 +2546,20 @@ async function main(): Promise<void> {
                     chatId: actorMessage.chatId
                   })
                 : false;
-              const botWids = currentBotWids ?? (currentBotWid ? [currentBotWid] : undefined);
               await pluginEventDispatcher.dispatchMessage({
                 message: actorMessage,
-                actorWid: knownActor.wid,
-                actorAliases: knownActor.aliases,
+                actorWid: actor.wid,
                 isCommandLike: actorMessage.body.trim().startsWith('/'),
+                mentionsBot: await messageMentionsCurrentBot(actorMessage),
                 isQuoteReplyToBot,
-                ...(currentBotWid ? { botWid: currentBotWid } : {}),
-                ...(botWids ? { botWids } : {}),
+                ...(currentBotIdentityId ? { botIdentityId: currentBotIdentityId } : {}),
                 receivedAt: new Date()
               });
             }
 
             await routeReplyOrCommand({
               message: actorMessage,
-              actor: knownActor,
+              actor,
               commandRouter: router,
               flowLookup: flowEngine,
               transport,
@@ -2626,11 +2682,9 @@ async function main(): Promise<void> {
       onParticipantChange: async (event) => {
         await groupManager.ensureCommunityInheritanceForGroup(event.chatId, transport);
         await syncParticipantChangeMembership(event);
-        const botWids = currentBotWids ?? (currentBotWid ? [currentBotWid] : undefined);
         await pluginEventDispatcher.dispatchParticipantChange({
           event,
-          ...(currentBotWid ? { botWid: currentBotWid } : {}),
-          ...(botWids ? { botWids } : {}),
+          botIdentityIds: currentBotIdentityId ? [currentBotIdentityId] : [],
           receivedAt: new Date()
         });
       }
@@ -2830,8 +2884,7 @@ const runtimeActionSchemas = {
       provider: z.string().trim().min(1).optional(),
       providerRef: z.string().trim().min(1).optional()
     }).strict().optional(),
-    actorWid: z.string().trim().min(1).optional(),
-    actorLabel: z.string().trim().min(1).optional()
+    actorIdentityId: z.string().trim().min(1)
   }).strict(),
   officialEventsTerminate: z.object({
     scopeId: z.string().trim().min(1),
@@ -2876,7 +2929,7 @@ function createRuntimeAdminActions(input: {
   identityAddresses: IdentityAddressService;
   pluginActionExecutor: PluginActionExecutor;
   addressBookSyncEphemeralStore: PluginEphemeralStore;
-  currentBotWids: () => string[] | undefined;
+  currentBotIdentityId: () => string | undefined;
   audit: PrismaAuditLogger;
   queue: ReturnType<typeof createJobQueue>;
   pluginExternalActions: PluginExternalActionRegistry;
@@ -2937,19 +2990,26 @@ function createRuntimeAdminActions(input: {
             liveDetailValue('group history sender gate', input.transport.canSendGroupHistoryBundle(parsed.chatId), undefined, errors)
           ]);
           const targetKind = nativeControlTargetKind(metadata);
+          const nativeControlIdentity = await resolveNativeControlIdentitySnapshot({
+            metadata,
+            participants,
+            contacts,
+            botWid,
+            identities: input.identityAddresses
+          });
+          errors.push(...nativeControlIdentity.resolutionErrors.map((error) => `stable identity: ${error}`));
           return {
             status,
             metadata,
-            participants,
+            participants: nativeControlIdentity.participants,
             capabilities,
-            contacts,
-            botWid,
+            contacts: nativeControlIdentity.contacts,
+            ...(nativeControlIdentity.botIdentityId ? { botIdentityId: nativeControlIdentity.botIdentityId } : {}),
             nativeControls: nativeControlStates({
               targetKind,
               metadata,
-              participants,
+              identity: nativeControlIdentity,
               capabilities,
-              botWid,
               privateProbeStatuses: privateProbes?.probes,
               targetFeatures: {
                 groupHistoryBundleSend
@@ -3138,6 +3198,8 @@ function createRuntimeAdminActions(input: {
           return executeNativeControlMutation(actionId, body, {
             transport: input.transport,
             groups: input.groups,
+            identities: input.identityAddresses,
+            currentBotIdentityId: input.currentBotIdentityId,
             runGroupDismantle: input.runGroupDismantle,
             runCommunityDismantle: input.runCommunityDismantle
           });
@@ -3292,30 +3354,30 @@ function createRuntimeAdminActions(input: {
         }
         case 'owner.accept': {
           const sessionId = runtimeActionSchemas.ownerSession.parse(body).sessionId;
-          const accepted = await input.owners.acceptNewOwnerSession(await boundOwnerWid(input.owners), sessionId);
+          const accepted = await input.owners.acceptNewOwnerSession(await boundOwnerIdentityId(input.owners), sessionId);
           if (accepted) {
-            const t = await input.i18n.translatorForIdentity(accepted.requesterWid);
+            const t = await input.i18n.translatorForIdentity(accepted.requesterIdentityId);
             await input.transport.sendText(accepted.requesterWid, t('core.owner.requestApprovedNotification'));
           }
           return { accepted };
         }
         case 'owner.refuse': {
           const sessionId = runtimeActionSchemas.ownerSession.parse(body).sessionId;
-          const requesterWid = await input.owners.refuseNewOwnerSession(await boundOwnerWid(input.owners), sessionId);
-          if (requesterWid) {
-            const t = await input.i18n.translatorForIdentity(requesterWid);
-            await input.transport.sendText(requesterWid, t('core.owner.requestRefusedNotification'));
+          const requester = await input.owners.refuseNewOwnerSession(await boundOwnerIdentityId(input.owners), sessionId);
+          if (requester) {
+            const t = await input.i18n.translatorForIdentity(requester.requesterIdentityId);
+            await input.transport.sendText(requester.requesterWid, t('core.owner.requestRefusedNotification'));
           }
-          return { requesterWid };
+          return { requester };
         }
         case 'owner.block': {
           const sessionId = runtimeActionSchemas.ownerSession.parse(body).sessionId;
-          const requesterWid = await input.owners.blockNewOwnerSession(await boundOwnerWid(input.owners), sessionId);
-          if (requesterWid) {
-            const t = await input.i18n.translatorForIdentity(requesterWid);
-            await input.transport.sendText(requesterWid, t('core.owner.requestBlockedNotification'));
+          const requester = await input.owners.blockNewOwnerSession(await boundOwnerIdentityId(input.owners), sessionId);
+          if (requester) {
+            const t = await input.i18n.translatorForIdentity(requester.requesterIdentityId);
+            await input.transport.sendText(requester.requesterWid, t('core.owner.requestBlockedNotification'));
           }
-          return { requesterWid };
+          return { requester };
         }
         default:
           if (input.pluginExternalActions.handles(actionId)) {
@@ -3333,10 +3395,10 @@ async function backfillAddressBookSync(
     transport: TransportAdapter;
     pluginManager: PluginManager;
     scopeResolver: PluginScopeResolver;
-  identityAddresses: IdentityAddressService;
+    identityAddresses: IdentityAddressService;
     pluginActionExecutor: PluginActionExecutor;
     addressBookSyncEphemeralStore: PluginEphemeralStore;
-    currentBotWids: () => string[] | undefined;
+    currentBotIdentityId: () => string | undefined;
     audit: PrismaAuditLogger;
   }
 ): Promise<unknown> {
@@ -3344,8 +3406,11 @@ async function backfillAddressBookSync(
   if (!parsed.chatId && parsed.participantWids?.length) {
     throw httpError(400, 'participantWids can only be used when chatId is provided.');
   }
+  const actorIdentityId = (
+    await input.identityAddresses.resolveStableIdentity(parsed.actorWid || OPERATOR_CONSOLE_ACTOR_WID)
+  ).identityId;
   const config = parseAddressBookSyncConfig(
-    (await input.pluginManager.resolveConfig(ADDRESS_BOOK_SYNC_PLUGIN_ID, parsed.scopeId, parsed.actorWid)).config
+    (await input.pluginManager.resolveConfig(ADDRESS_BOOK_SYNC_PLUGIN_ID, parsed.scopeId, actorIdentityId)).config
   );
   const scopes = parsed.chatId
     ? [await resolveBackfillScope(input.scopeResolver, parsed.scopeId, parsed.chatId)]
@@ -3378,13 +3443,14 @@ async function backfillAddressBookSync(
       continue;
     }
 
-    groupResults.push(await backfillAddressBookSyncGroup(parsed, scope, config, input));
+    groupResults.push(await backfillAddressBookSyncGroup(parsed, scope, config, input, actorIdentityId));
   }
 
   const result = summarizeAddressBookSyncBackfill(parsed, config.enabled, groupResults);
 
   if (targetScopes.length > 0) {
     await input.audit.record({
+      actorIdentityId,
       scopeId: parsed.scopeId,
       ...(parsed.chatId && targetScopes[0]?.groupId ? { groupId: targetScopes[0].groupId } : {}),
       action: parsed.dryRun ? 'address-book-sync.backfill_dry_run' : 'address-book-sync.backfill_run',
@@ -3446,18 +3512,24 @@ async function backfillAddressBookSyncGroup(
     identityAddresses: IdentityAddressService;
     pluginActionExecutor: PluginActionExecutor;
     addressBookSyncEphemeralStore: PluginEphemeralStore;
-    currentBotWids: () => string[] | undefined;
-  }
+    currentBotIdentityId: () => string | undefined;
+  },
+  actorIdentityId: string
 ): Promise<AddressBookSyncBackfillGroupResult> {
   const participants = await input.transport.getGroupParticipants(scope.groupWid);
   const targetWids = parsed.participantWids?.length
     ? parsed.participantWids
     : participants.map((participant) => participant.wid);
+  const targetIdentities = await resolvePluginParticipantIdentities(
+    targetWids,
+    (wid) => input.identityAddresses.resolveStableIdentity(wid)
+  );
+  const botIdentityId = input.currentBotIdentityId();
   const plan = await planAddressBookSync({
     runtime: {
       ephemeralStore: input.addressBookSyncEphemeralStore,
       isKnownContact: (wid) => input.transport.isKnownContact(wid),
-      resolveIdentityAddress: (wid) => input.identityAddresses.resolve(wid)
+      resolveIdentityAddress: (wid) => input.identityAddresses.resolveStableIdentity(wid)
     },
     target: {
       scopeId: parsed.scopeId,
@@ -3466,8 +3538,8 @@ async function backfillAddressBookSyncGroup(
     },
     config,
     participants,
-    targetWids,
-    botWids: input.currentBotWids(),
+    targetIdentities,
+    botIdentityIds: botIdentityId ? [botIdentityId] : [],
     dryRun: parsed.dryRun
   });
 
@@ -3476,6 +3548,7 @@ async function backfillAddressBookSyncGroup(
       pluginId: ADDRESS_BOOK_SYNC_PLUGIN_ID,
       manifest: addressBookSyncManifest,
       scopeId: parsed.scopeId,
+      actorIdentityId,
       groupId: scope.groupId,
       groupWid: scope.groupWid,
       managementMode: scope.managementMode,
@@ -3600,7 +3673,7 @@ async function sendConfiguredGroupHistoryManually(
   const results = [];
 
   for (const requestedWid of parsed.recipientWids) {
-    const recipient = await input.identityAddresses.resolve(requestedWid);
+    const recipient = await input.identityAddresses.resolveStableIdentity(requestedWid);
     const firstFormat = pluginConfig.formats[0] ?? 'pdf';
     const remainingFormats = pluginConfig.formats.slice(1);
     const firstDocument = await input.chatArchiveExporter.exportChat({
@@ -3651,7 +3724,7 @@ async function sendConfiguredGroupHistoryManually(
     const introText = pluginConfig.introText.trim();
     let firstDocumentText: string | undefined;
     if (introText.length > 0) {
-      const t = await input.i18n.translatorForIdentity(recipient.canonicalWid, parsed.scopeId);
+      const t = await input.i18n.translatorForIdentity(recipient.identityId, parsed.scopeId);
       firstDocumentText = renderSendGroupHistoryIntroText(
         introText === DEFAULT_ARCHIVE_HISTORY_INTRO_TEXT
           ? t('official.send-group-history.introText')
@@ -3744,7 +3817,7 @@ interface ManualGroupHistoryBundleSendResult {
 
 async function sendManualGroupHistoryBundle(
   transport: TransportAdapter,
-  recipient: Awaited<ReturnType<IdentityAddressService['resolve']>>,
+  recipient: Awaited<ReturnType<IdentityAddressService['resolveStableIdentity']>>,
   file: TransportFile,
   text: string | undefined
 ): Promise<ManualGroupHistoryBundleSendResult> {
@@ -3761,16 +3834,16 @@ async function sendManualGroupHistoryBundle(
 
 function sendGroupHistoryManualTarget(
   parsed: z.infer<typeof runtimeActionSchemas.sendGroupHistoryManual>,
-  recipient: Awaited<ReturnType<IdentityAddressService['resolve']>>
+  recipient: Awaited<ReturnType<IdentityAddressService['resolveStableIdentity']>>
 ): Record<string, unknown> {
   return {
     pluginId: SEND_GROUP_HISTORY_PLUGIN_ID,
     scopeId: parsed.scopeId,
     chatId: parsed.chatId,
+    identityId: recipient.identityId,
     userWid: recipient.canonicalWid,
     requestedWid: recipient.originalWid,
-    deliveryChatId: recipient.deliveryChatId,
-    aliases: recipient.aliases
+    deliveryChatId: recipient.deliveryChatId
   };
 }
 
@@ -3782,12 +3855,12 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-async function boundOwnerWid(owners: OwnerManager): Promise<string> {
-  const ownerWid = await owners.getOwnerWid();
-  if (!ownerWid) {
+async function boundOwnerIdentityId(owners: OwnerManager): Promise<string> {
+  const ownerIdentityId = await owners.getOwnerIdentityId();
+  if (!ownerIdentityId) {
     throw httpError(409, 'No bound owner is available for this runtime action.');
   }
-  return ownerWid;
+  return ownerIdentityId;
 }
 
 async function liveDetailValue<T>(label: string, promise: Promise<T>, fallback: T, errors: string[]): Promise<T> {
@@ -3831,6 +3904,8 @@ async function executeNativeControlMutation(
   deps: {
     transport: TransportAdapter;
     groups: GroupManager;
+    identities: IdentityAddressService;
+    currentBotIdentityId: () => string | undefined;
     runGroupDismantle(input: {
       chatId: string;
       scopeId?: string | undefined;
@@ -3922,6 +3997,7 @@ async function executeNativeControlMutation(
     }
     case 'native.community.members.remove': {
       const participantWids = stringArrayValue(value);
+      await assertDestructiveNativeControlTargets(participantWids, deps);
       for (const participantWid of participantWids) {
         await deps.transport.removeParticipant(parsed.chatId, participantWid);
       }
@@ -3934,9 +4010,13 @@ async function executeNativeControlMutation(
       if (operation !== 'promote' && operation !== 'dismiss') {
         throw httpError(400, 'operation must be promote or dismiss.');
       }
+      if (operation === 'dismiss') {
+        await assertDestructiveNativeControlTargets(participantWids, deps);
+      }
       const adminOperation: AdminRoleOperation = operation === 'promote' ? 'promote' : 'demote';
       const result = await executeVerifiedAdminRoleMutation({
         transport: deps.transport,
+        identities: deps.identities,
         chatId: parsed.chatId,
         controlId: descriptor.id,
         participantWids,
@@ -3994,6 +4074,7 @@ async function executeNativeControlMutation(
     }
     case 'native.group.members.remove': {
       const participantWids = stringArrayValue(value);
+      await assertDestructiveNativeControlTargets(participantWids, deps);
       for (const participantWid of participantWids) {
         await deps.transport.removeParticipant(parsed.chatId, participantWid);
       }
@@ -4003,6 +4084,7 @@ async function executeNativeControlMutation(
       const participantWids = stringArrayValue(value);
       const result = await executeVerifiedAdminRoleMutation({
         transport: deps.transport,
+        identities: deps.identities,
         chatId: parsed.chatId,
         controlId: descriptor.id,
         participantWids,
@@ -4017,8 +4099,10 @@ async function executeNativeControlMutation(
     }
     case 'native.group.admins.demote': {
       const participantWids = stringArrayValue(value);
+      await assertDestructiveNativeControlTargets(participantWids, deps);
       const result = await executeVerifiedAdminRoleMutation({
         transport: deps.transport,
+        identities: deps.identities,
         chatId: parsed.chatId,
         controlId: descriptor.id,
         participantWids,
@@ -4064,6 +4148,24 @@ async function executeNativeControlMutation(
       return { chatId: parsed.chatId, controlId: descriptor.id, updated: true };
     default:
       throw httpError(501, `Native control runtime action is not implemented: ${actionId}`);
+  }
+}
+
+async function assertDestructiveNativeControlTargets(
+  targetWids: string[],
+  deps: {
+    identities: IdentityAddressService;
+    currentBotIdentityId: () => string | undefined;
+  }
+): Promise<void> {
+  try {
+    await assertNativeControlTargetsExcludeBot({
+      targetWids,
+      botIdentityId: deps.currentBotIdentityId(),
+      identities: deps.identities
+    });
+  } catch (error) {
+    throw httpError(409, errorMessage(error));
   }
 }
 
@@ -4222,38 +4324,4 @@ function httpError(statusCode: number, message: string): Error & { statusCode: n
   const error = new Error(message) as Error & { statusCode: number };
   error.statusCode = statusCode;
   return error;
-}
-
-async function anyActorWid(wids: string[], predicate: (wid: string) => Promise<boolean>): Promise<boolean> {
-  for (const wid of wids) {
-    if (await predicate(wid)) {
-      return true;
-    }
-  }
-  return false;
-}
-
-async function classifyActorWids(
-  wids: string[],
-  classify: (wid: string) => Promise<KnownAccountClassification>
-): Promise<KnownAccountClassification> {
-  const classifications = await Promise.all(wids.map((wid) => classify(wid)));
-  return classifications.sort(compareClassificationStrength)[0] ?? { known: false, accessPlanes: [] };
-}
-
-function compareClassificationStrength(left: KnownAccountClassification, right: KnownAccountClassification): number {
-  return classificationRank(right) - classificationRank(left);
-}
-
-function classificationRank(classification: KnownAccountClassification): number {
-  if (classification.type === 'bot_admin') {
-    return 3;
-  }
-  if (classification.type === 'bot_group') {
-    return 2;
-  }
-  if (classification.type === 'bot_contact') {
-    return 1;
-  }
-  return 0;
 }

@@ -1,7 +1,10 @@
 import type { PrismaClient } from '@prisma/client';
 import { prisma } from '../db/prisma';
 import type { TransportAdapter } from '../transport/transportTypes';
-import { identityPhoneNumber } from './identityAddressService';
+import {
+  IdentityAddressService,
+  type StableIdentityAddressResolution
+} from './identityAddressService';
 
 export interface UserLabelInput {
   wid: string;
@@ -18,14 +21,20 @@ export interface UserRefToken {
 export type UserFacingTextPart = string | UserRefToken;
 export type UserFacingText = string | UserFacingTextPart[];
 
-interface LabelIdentity {
-  wid: string;
-  displayName: string | null;
-  aliases?: Array<{ wid: string }>;
-}
+type UserLabelIdentityAddresses = Pick<
+  IdentityAddressService,
+  'contactLookupAddresses' | 'findByWid' | 'resolveStableIdentityById'
+>;
 
 export class UserLabelService {
-  constructor(private readonly db: PrismaClient = prisma) {}
+  private readonly identityAddresses: UserLabelIdentityAddresses;
+
+  constructor(
+    db: PrismaClient = prisma,
+    identityAddresses: UserLabelIdentityAddresses = new IdentityAddressService(db)
+  ) {
+    this.identityAddresses = identityAddresses;
+  }
 
   async label(input: UserLabelInput): Promise<string> {
     return formatUserLabel(input.wid, await this.resolveDisplayName(input));
@@ -64,11 +73,13 @@ export class UserLabelService {
     const contactNames = new Map(contacts.map((contact) => [contact.wid, cleanDisplayName(contact.displayName)]));
     const identityNames = new Map<string, string>();
     const identityContactNames = new Map<string, string>();
+    const identityPhoneLabels = new Map<string, string>();
     const requested = new Set(uniqueWids);
     for (const identity of identities) {
-      const aliases = identityWids(identity);
+      const aliases = this.identityAddresses.contactLookupAddresses(identity);
       const identityName = cleanDisplayName(identity.displayName);
       const contactName = aliases.map((wid) => contactNames.get(wid)).find(Boolean);
+      const phoneLabel = formattedIdentityPhone(identity);
       for (const wid of aliases) {
         if (!requested.has(wid)) {
           continue;
@@ -79,13 +90,22 @@ export class UserLabelService {
         if (contactName) {
           identityContactNames.set(wid, contactName);
         }
+        if (phoneLabel) {
+          identityPhoneLabels.set(wid, phoneLabel);
+        }
       }
     }
 
     return new Map(
       uniqueWids.map((wid) => [
         wid,
-        formatUserLabel(wid, identityNames.get(wid) ?? contactNames.get(wid) ?? identityContactNames.get(wid))
+        formatUserLabel(
+          wid,
+          identityNames.get(wid)
+            ?? contactNames.get(wid)
+            ?? identityContactNames.get(wid)
+            ?? identityPhoneLabels.get(wid)
+        )
       ])
     );
   }
@@ -103,61 +123,44 @@ export class UserLabelService {
     }
 
     if (!input.transport) {
-      return undefined;
+      return identities.map(formattedIdentityPhone).find(Boolean);
     }
     const contacts = new Map((await input.transport.getKnownContacts()).map((row) => [row.wid, cleanDisplayName(row.displayName)]));
-    const candidateWids = unique([input.wid, ...identities.flatMap(identityWids)]);
-    return candidateWids.map((wid) => contacts.get(wid)).find(Boolean);
+    const candidateWids = unique([
+      input.wid,
+      ...identities.flatMap((identity) => this.identityAddresses.contactLookupAddresses(identity))
+    ]);
+    return candidateWids.map((wid) => contacts.get(wid)).find(Boolean)
+      ?? identities.map(formattedIdentityPhone).find(Boolean);
   }
 
-  private async findIdentitiesForWids(wids: string[]): Promise<LabelIdentity[]> {
+  private async findIdentitiesForWids(wids: string[]): Promise<StableIdentityAddressResolution[]> {
     const uniqueWids = unique(wids.filter(Boolean));
     if (uniqueWids.length === 0) {
       return [];
     }
-    const identityModel = (this.db as PrismaClient & {
-      waIdentity?: {
-        findMany?: (args: {
-          where: {
-            OR: Array<
-              | { wid: { in: string[] } }
-              | { aliases: { some: { wid: { in: string[] } } } }
-            >;
-          };
-          select: {
-            wid: true;
-            displayName: true;
-            aliases: { select: { wid: true } };
-          };
-        }) => Promise<LabelIdentity[]>;
-      };
-    }).waIdentity;
-    return identityModel?.findMany
-      ? identityModel.findMany({
-          where: {
-            OR: [
-              { wid: { in: uniqueWids } },
-              { aliases: { some: { wid: { in: uniqueWids } } } }
-            ]
-          },
-          select: {
-            wid: true,
-            displayName: true,
-            aliases: { select: { wid: true } }
-          }
-        }).catch(() => [])
-      : [];
+    const resolved = await Promise.all(uniqueWids.map(async (wid) => {
+      const identity = await this.identityAddresses.findByWid(wid);
+      return identity
+        ? await this.identityAddresses.resolveStableIdentityById(identity.id, 'web')
+        : undefined;
+    }));
+    const byIdentityId = new Map<string, StableIdentityAddressResolution>();
+    for (const identity of resolved) {
+      if (identity) {
+        byIdentityId.set(identity.identityId, identity);
+      }
+    }
+    return [...byIdentityId.values()];
   }
 }
 
 export function formatUserLabel(wid: string, displayName?: string | null | undefined): string {
   const cleanName = cleanDisplayName(displayName);
-  const phoneNumber = identityPhoneNumber(wid);
-  const fallback = cleanName ?? (phoneNumber ? `+${phoneNumber}` : null);
-  if (!fallback || fallback === wid) {
+  if (!cleanName || cleanName === wid) {
     return wid;
   }
-  return `${fallback} (${wid})`;
+  return `${cleanName} (${wid})`;
 }
 
 export function userRef(wid: string, displayName?: string | null | undefined): UserRefToken {
@@ -172,8 +175,8 @@ function isUserRef(value: UserFacingTextPart): value is UserRefToken {
   return typeof value !== 'string' && value.kind === 'user_ref';
 }
 
-function identityWids(identity: LabelIdentity): string[] {
-  return unique([identity.wid, ...(identity.aliases ?? []).map((alias) => alias.wid)]);
+function formattedIdentityPhone(identity: StableIdentityAddressResolution): string | undefined {
+  return identity.phoneNumber ? `+${identity.phoneNumber}` : undefined;
 }
 
 function cleanDisplayName(value: unknown): string | undefined {

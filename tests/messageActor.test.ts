@@ -4,7 +4,7 @@ import { MockTransportAdapter, type NormalizedMessage } from './support/transpor
 import { IdentityAddressTestDouble } from './identityAddressTestDouble';
 
 describe('message actor resolution', () => {
-  it('keeps from-me private message aliases and uses the authoritative canonical actor', async () => {
+  it('uses the authoritative stable principal for a from-me private message', async () => {
     const transport = new MockTransportAdapter('owner@c.us');
     const identityAddresses = new IdentityAddressTestDouble([
       { wid: 'owner-device@lid', aliases: ['owner-device@lid', 'owner@c.us'] }
@@ -20,7 +20,7 @@ describe('message actor resolution', () => {
 
     expect(actor).toMatchObject({
       wid: 'owner@c.us',
-      aliases: ['owner-device@lid', 'owner@c.us'],
+      identityAddress: { identityId: 'identity:owner@c.us' },
       fromMe: true
     });
     expect(messageWithActor(message, actor)).toMatchObject({
@@ -45,7 +45,7 @@ describe('message actor resolution', () => {
 
     expect(actor).toMatchObject({
       wid: 'owner@c.us',
-      aliases: ['owner-device@lid', 'owner@c.us'],
+      identityAddress: { identityId: 'identity:owner@c.us' },
       fromMe: true
     });
   });
@@ -64,12 +64,12 @@ describe('message actor resolution', () => {
 
     expect(actor).toMatchObject({
       wid: 'user@c.us',
-      aliases: ['user@c.us'],
+      identityAddress: { identityId: 'identity:user@c.us' },
       fromMe: false
     });
   });
 
-  it('includes transport-resolved LID and phone aliases', async () => {
+  it('uses the identity service result instead of projecting transport aliases downstream', async () => {
     const transport = new MockTransportAdapter('bot@c.us', [], [], {
       'user-device@lid': ['351912345678@c.us']
     });
@@ -87,7 +87,7 @@ describe('message actor resolution', () => {
 
     expect(actor).toMatchObject({
       wid: '351912345678@c.us',
-      aliases: ['user-device@lid', '351912345678@c.us'],
+      identityAddress: { identityId: 'identity:351912345678@c.us' },
       fromMe: false
     });
   });

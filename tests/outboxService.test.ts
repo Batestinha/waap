@@ -273,14 +273,11 @@ describe('OutboxService', () => {
       outboxMessage: {
         findUnique: vi.fn(async ({ where }: { where: { id: string } }) => where.id === row.id ? row : null),
         updateMany: vi.fn(async () => ({ count: 1 }))
-      },
-      waIdentity: {
-        findUnique: vi.fn(async () => ({ id: 'identity-admin' }))
       }
     };
     const service = new OutboxService(db as never, audit as never);
 
-    await expect(service.retryOutboxMessage({ id: row.id, actorWid: 'admin@c.us' })).resolves.toEqual({
+    await expect(service.retryOutboxMessage({ id: row.id, actorIdentityId: 'identity-admin' })).resolves.toEqual({
       kind: 'updated',
       outboxId: row.id,
       previousStatus: OutboxStatus.FAILED,

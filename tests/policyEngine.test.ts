@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { KnownAccessPlane } from '@prisma/client';
 import { evaluatePolicySnapshot, PolicyEngine } from '../src/platform/governance/authz/policyEngine';
+import { IdentityAccessService } from '../src/platform/governance/authz/accessPlanes';
 import { canActorTarget, highestRoleLevel } from '../src/platform/governance/authz/roleHierarchy';
 
 describe('policy engine', () => {
@@ -81,7 +82,7 @@ describe('policy engine', () => {
   });
 
   it('resolves active bot-admin access records as broad permission grants', async () => {
-    const db = {
+    const db = identityReadDb({
       waIdentity: {
         findUnique: async ({ where }: { where: { wid?: string; id?: string } }) => {
           if (where.wid === 'admin@c.us' || where.id === 'identity-admin') {
@@ -120,7 +121,7 @@ describe('policy engine', () => {
       identityAccessRecord: {
         findMany: async () => [{ id: 'access-1', plane: KnownAccessPlane.BOT_ADMIN }]
       }
-    };
+    });
     const policy = new PolicyEngine(db as never);
 
     await expect(policy.explain({
@@ -133,9 +134,65 @@ describe('policy engine', () => {
     });
   });
 
+  it('passes effective-scope membership mode through permission explanations', async () => {
+    const hasPlane = vi.spyOn(IdentityAccessService.prototype, 'hasPlaneForIdentity').mockResolvedValue(false);
+    const hasMembership = vi.spyOn(IdentityAccessService.prototype, 'hasCurrentManagedGroupMembershipForIdentity').mockResolvedValue(true);
+    const db = identityReadDb({
+      waIdentity: {
+        findUnique: vi.fn(async ({ where }: { where: { wid?: string; id?: string } }) =>
+          where.wid === 'member@c.us' || where.id === 'identity-member'
+            ? {
+                id: 'identity-member',
+                wid: 'member@c.us',
+                displayName: null,
+                aliases: [],
+                subowners: []
+              }
+            : null
+        )
+      },
+      waIdentityAlias: { findUnique: vi.fn(async () => null) },
+      permission: {
+        findUnique: vi.fn(async () => ({ id: 'permission-events-create', action: 'events.create.climbing' }))
+      },
+      permissionOverride: { findMany: vi.fn(async () => []) },
+      roleAssignment: { findMany: vi.fn(async () => []) },
+      whatsAppSession: { findFirst: vi.fn(async () => null) }
+    });
+    const policy = new PolicyEngine(db as never, 'account-1', 'runtime-1');
+
+    await expect(policy.explain({
+      actorWid: 'member@c.us',
+      action: 'events.create.climbing',
+      scopeId: 'scope-community',
+      groupId: 'group-current',
+      groupWid: 'current@g.us',
+      requiresCurrentManagedGroupMembership: true,
+      currentManagedGroupMembershipMode: 'effective_scope',
+      allowCurrentManagedGroupMember: true
+    })).resolves.toMatchObject({ allowed: true });
+    expect(hasMembership).toHaveBeenCalledWith({
+      identityId: 'identity-member',
+      scopeId: 'scope-community',
+      groupId: 'group-current',
+      groupWid: 'current@g.us',
+      mode: 'effective_scope'
+    });
+
+    hasPlane.mockRestore();
+    hasMembership.mockRestore();
+  });
+
   it('protects equal or higher role targets unless actor is subowner', () => {
     expect(canActorTarget({ actorRoles: ['member'], targetRoles: ['scope_admin'] })).toBe(false);
     expect(canActorTarget({ actorRoles: ['member'], targetRoles: ['scope_admin'], actorIsSubowner: true })).toBe(true);
     expect(highestRoleLevel(['member'])).toBeLessThan(highestRoleLevel(['scope_admin']));
   });
 });
+
+function identityReadDb<T extends object>(db: T): T {
+  return Object.assign(db, {
+    $executeRaw: vi.fn(async () => 1),
+    $transaction: vi.fn(async (operation: (tx: T) => Promise<unknown>) => operation(db))
+  });
+}

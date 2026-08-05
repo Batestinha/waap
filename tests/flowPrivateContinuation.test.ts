@@ -28,7 +28,7 @@ describe('FlowEngine private continuations', () => {
 
     const started = await fixture.engine.startPrivateContinuation({
       definition: privateDefinition,
-      originMessage: groupMessage('/send gallery'),
+      originMessage: groupMessage('/gallery upload'),
       recipientWid: 'diogo@c.us',
       scopeId: 'scope-topo-mar',
       initialData: { targetGroupWid: 'cordas@g.us' }
@@ -43,7 +43,7 @@ describe('FlowEngine private continuations', () => {
       originContext: 'GROUP',
       conversationChatId: 'diogo@c.us',
       conversationContext: 'PRIVATE',
-      identityId: 'diogo@c.us',
+      identityId: 'identity:diogo@c.us',
       scopeId: 'scope-topo-mar',
       stateJson: {
         currentStepId: 'album',
@@ -63,10 +63,7 @@ describe('FlowEngine private continuations', () => {
       where: expect.objectContaining({
         runtimeBindingId: 'runtime-1',
         conversationContext: 'PRIVATE',
-        OR: expect.arrayContaining([
-          { chatId: { in: ['diogo@c.us'] } },
-          { identityId: { in: ['diogo@c.us'] } }
-        ])
+        identityId: 'identity:diogo@c.us'
       })
     }));
     await expect(fixture.engine.getSessionSnapshot(started.flowSessionId)).resolves.toMatchObject({
@@ -74,7 +71,7 @@ describe('FlowEngine private continuations', () => {
       chatId: 'diogo@c.us',
       originChatId: 'cordas@g.us',
       conversationChatId: 'diogo@c.us',
-      identityId: 'diogo@c.us',
+      identityId: 'identity:diogo@c.us',
       state: {
         currentStepId: 'album',
         history: ['album'],
@@ -104,7 +101,7 @@ describe('FlowEngine private continuations', () => {
     await fixture.engine.startPrivateContinuation({
       definition,
       startStepId: 'source',
-      originMessage: groupMessage('/send gallery'),
+      originMessage: groupMessage('/gallery upload'),
       recipientWid: 'diogo@c.us'
     });
 
@@ -121,7 +118,7 @@ describe('FlowEngine private continuations', () => {
     await expect(invalidFixture.engine.startPrivateContinuation({
       definition,
       startStepId: 'missing',
-      originMessage: groupMessage('/send gallery'),
+      originMessage: groupMessage('/gallery upload'),
       recipientWid: 'diogo@c.us'
     })).rejects.toThrow(`Flow ${definition.flowType} has no start step missing`);
   });
@@ -131,7 +128,7 @@ describe('FlowEngine private continuations', () => {
 
     await expect(fixture.engine.startFlow({
       definition: privateDefinition,
-      message: groupMessage('/send gallery'),
+      message: groupMessage('/gallery upload'),
       conversationChatId: 'diogo@c.us',
       conversationContext: 'private'
     })).rejects.toThrow('This flow must be started in a private chat.');
@@ -146,7 +143,7 @@ describe('FlowEngine private continuations', () => {
 
     const started = await fixture.engine.startPrivateContinuation({
       definition: privateDefinition,
-      originMessage: groupMessage('/send gallery'),
+      originMessage: groupMessage('/gallery upload'),
       recipientWid: 'diogo@c.us',
       privateDeliveryFallback: {
         chatId: 'cordas@g.us',
@@ -170,14 +167,14 @@ describe('FlowEngine private continuations', () => {
       originContext: 'GROUP',
       conversationChatId: 'diogo@c.us',
       conversationContext: 'PRIVATE',
-      identityId: 'diogo@c.us'
+      identityId: 'identity:diogo@c.us'
     });
     await expect(fixture.engine.getSessionSnapshot(started.flowSessionId)).resolves.toMatchObject({
       status: FlowSessionStatus.ACTIVE,
       chatId: 'cordas@g.us',
       originChatId: 'cordas@g.us',
       conversationChatId: 'cordas@g.us',
-      identityId: 'diogo@c.us'
+      identityId: 'identity:diogo@c.us'
     });
     expect(fixture.update).toHaveBeenCalledWith({
       where: { id: 'flow-session-1' },
@@ -194,7 +191,7 @@ describe('FlowEngine private continuations', () => {
 
     await expect(fixture.engine.startPrivateContinuation({
       definition: privateDefinition,
-      originMessage: groupMessage('/send gallery'),
+      originMessage: groupMessage('/gallery upload'),
       recipientWid: 'another-group@g.us'
     })).rejects.toThrow('A private flow continuation requires a private recipient WID.');
 
@@ -206,13 +203,13 @@ describe('FlowEngine private continuations', () => {
 
     await fixture.engine.startPrivateContinuation({
       definition: privateDefinition,
-      originMessage: groupMessage('/send gallery'),
+      originMessage: groupMessage('/gallery upload'),
       recipientWid: 'diogo@c.us'
     });
 
     await expect(fixture.engine.startPrivateContinuation({
       definition: privateDefinition,
-      originMessage: { ...groupMessage('/send gallery'), chatId: 'other-origin@g.us' },
+      originMessage: { ...groupMessage('/gallery upload'), chatId: 'other-origin@g.us' },
       recipientWid: 'diogo@c.us'
     })).rejects.toThrow('An active private flow already exists for this recipient.');
 
@@ -221,10 +218,7 @@ describe('FlowEngine private continuations', () => {
         runtimeBindingId: 'runtime-1',
         status: FlowSessionStatus.ACTIVE,
         conversationContext: 'PRIVATE',
-        OR: [
-          { chatId: { in: ['diogo@c.us', 'diogo@lid'] } },
-          { identityId: { in: ['diogo@c.us', 'diogo@lid'] } }
-        ]
+        identityId: 'identity:diogo@c.us'
       }),
       take: 1
     }));
@@ -241,12 +235,12 @@ describe('FlowEngine private continuations', () => {
     const starts = await Promise.allSettled([
       fixture.engine.startPrivateContinuation({
         definition: privateDefinition,
-        originMessage: groupMessage('/send gallery'),
+        originMessage: groupMessage('/gallery upload'),
         recipientWid: 'diogo@c.us'
       }),
       fixture.engine.startPrivateContinuation({
         definition: privateDefinition,
-        originMessage: { ...groupMessage('/send gallery'), chatId: 'other-origin@g.us' },
+        originMessage: { ...groupMessage('/gallery upload'), chatId: 'other-origin@g.us' },
         recipientWid: 'diogo@c.us'
       })
     ]);
@@ -273,7 +267,7 @@ describe('FlowEngine private continuations', () => {
 
     await fixture.engine.startPrivateContinuation({
       definition: privateDefinition,
-      originMessage: groupMessage('/send gallery'),
+      originMessage: groupMessage('/gallery upload'),
       recipientWid: 'diogo@c.us',
       onSessionCreated: async (session) => {
         expect(session).toMatchObject({
@@ -295,7 +289,7 @@ describe('FlowEngine private continuations', () => {
 
     await expect(fixture.engine.startPrivateContinuation({
       definition: privateDefinition,
-      originMessage: groupMessage('/send gallery'),
+      originMessage: groupMessage('/gallery upload'),
       recipientWid: 'diogo@c.us',
       onSessionCreated: async () => {
         throw new Error('draft database unavailable');
@@ -319,7 +313,7 @@ describe('FlowEngine private continuations', () => {
 
     await expect(fixture.engine.startPrivateContinuation({
       definition: privateDefinition,
-      originMessage: groupMessage('/send gallery'),
+      originMessage: groupMessage('/gallery upload'),
       recipientWid: 'diogo@c.us',
       onSessionCreated: async () => undefined,
       onSessionStartFailed: rollback
@@ -355,7 +349,7 @@ describe('FlowEngine private continuations', () => {
 
     await expect(fixture.engine.startPrivateContinuation({
       definition: privateDefinition,
-      originMessage: groupMessage('/send gallery'),
+      originMessage: groupMessage('/gallery upload'),
       recipientWid: 'diogo@c.us',
       onSessionCreated: async () => undefined,
       onSessionStartFailed: async () => {

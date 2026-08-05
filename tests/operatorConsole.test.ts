@@ -25,6 +25,7 @@ import { createPluginDatabaseRegistry, migratePluginDatabases } from '../src/pla
 import type { ChatArchivePolicy } from '../src/platform/chatArchive/chatArchiveService';
 import {
   DEFAULT_EVENT_CALENDAR_HINT_TEMPLATE,
+  DEFAULT_EVENT_EDIT_ANNOUNCEMENT_TEMPLATE,
   DEFAULT_EVENT_WEATHER_TEMPLATE,
   parseEventsConfig
 } from '../src/plugins/official/community-events/config';
@@ -32,10 +33,19 @@ import { EVENTS_PLUGIN_ID, eventsDatabases } from '../src/plugins/official/commu
 import {
   eventsDatabase,
   insertEvent,
+  type NewStoredEventRecord,
   type StoredEventRecord
 } from '../src/plugins/official/community-events/store';
+import { IdentityAddressTestDouble } from './identityAddressTestDouble';
 
 const tempDirs: string[] = [];
+
+function operatorConsoleIdentityAddresses(): IdentityAddressTestDouble {
+  return new IdentityAddressTestDouble([{
+    wid: 'operator-console@system',
+    identityId: 'operator-console-actor'
+  }]);
+}
 
 describe('operator console', () => {
   afterEach(() => {
@@ -1116,6 +1126,10 @@ describe('operator console', () => {
     const expectedProfile = eventProfiles[0]!;
     expect(response.effectiveValue).toEqual([{
       ...expectedProfile,
+      eventEditAnnouncement: {
+        enabled: false,
+        template: DEFAULT_EVENT_EDIT_ANNOUNCEMENT_TEMPLATE
+      },
       calendar: {
         ...expectedProfile.calendar,
         hint: {
@@ -1665,7 +1679,9 @@ describe('operator console', () => {
         create: vi.fn(async () => ({}))
       }
     };
-    const operations = new OperatorConsoleOperationsService(db as never, {} as never);
+    const operations = new OperatorConsoleOperationsService(db as never, {} as never, process.cwd(), {
+      identityAddresses: operatorConsoleIdentityAddresses()
+    });
 
     await expect(operations.executeOperatorConsoleAction('account.list', { runtimeBindingId: 'docker-local' })).resolves.toMatchObject({
       ok: true,
@@ -1702,7 +1718,7 @@ describe('operator console', () => {
   });
 
   it('grants and revokes selected subowners without legacy owner action paths', async () => {
-    const getOwnerWid = vi.spyOn(OwnerManager.prototype, 'getOwnerWid').mockResolvedValue('owner@c.us');
+    const getOwnerIdentityId = vi.spyOn(OwnerManager.prototype, 'getOwnerIdentityId').mockResolvedValue('identity-owner');
     const grantSubowner = vi.spyOn(OwnerManager.prototype, 'grantSubownerByOwner').mockResolvedValue(true);
     const revokeSubowner = vi.spyOn(OwnerManager.prototype, 'revokeSubownerByOwner')
       .mockResolvedValueOnce(true)
@@ -1716,7 +1732,9 @@ describe('operator console', () => {
         create: vi.fn(async () => ({}))
       }
     };
-    const operations = new OperatorConsoleOperationsService(db as never, {} as never);
+    const operations = new OperatorConsoleOperationsService(db as never, {} as never, process.cwd(), {
+      identityAddresses: operatorConsoleIdentityAddresses()
+    });
 
     await expect(operations.executeOperatorConsoleAction('subowner.grant', {
       targetWids: ['b@c.us', 'a@c.us', 'a@c.us'],
@@ -1758,11 +1776,11 @@ describe('operator console', () => {
       confirm: true
     })).rejects.toMatchObject({ statusCode: 404 });
 
-    expect(getOwnerWid).toHaveBeenCalledTimes(2);
-    expect(grantSubowner).toHaveBeenNthCalledWith(1, 'owner@c.us', 'a@c.us');
-    expect(grantSubowner).toHaveBeenNthCalledWith(2, 'owner@c.us', 'b@c.us');
-    expect(revokeSubowner).toHaveBeenNthCalledWith(1, 'owner@c.us', 'c@c.us');
-    expect(revokeSubowner).toHaveBeenNthCalledWith(2, 'owner@c.us', 'd@c.us');
+    expect(getOwnerIdentityId).toHaveBeenCalledTimes(2);
+    expect(grantSubowner).toHaveBeenNthCalledWith(1, 'identity-owner', 'a@c.us');
+    expect(grantSubowner).toHaveBeenNthCalledWith(2, 'identity-owner', 'b@c.us');
+    expect(revokeSubowner).toHaveBeenNthCalledWith(1, 'identity-owner', 'c@c.us');
+    expect(revokeSubowner).toHaveBeenNthCalledWith(2, 'identity-owner', 'd@c.us');
   });
 
   it('saves remote access settings without echoing the admin token', async () => {
@@ -2162,7 +2180,10 @@ describe('operator console', () => {
         PLUGIN_DATABASE_DIR: repoRoot
       }),
       repoRoot,
-      { publicOrigin: 'https://console.example.test' }
+      {
+        publicOrigin: 'https://console.example.test',
+        identityAddresses: operatorConsoleIdentityAddresses()
+      }
     );
 
     await expect(operations.eventsCalendarSubscriptionInfo({ scopeId: 'scope-1', calendarId: 'events', runtimeBindingId: 'runtime-1' })).resolves.toMatchObject({
@@ -2316,7 +2337,8 @@ describe('operator console', () => {
         WHATSAPP_ACCOUNT_ID: 'operator-console',
         PLUGIN_DATABASE_DIR: repoRoot
       }),
-      repoRoot
+      repoRoot,
+      { identityAddresses: operatorConsoleIdentityAddresses() }
     );
 
     await expect(operations.officialEventsAdoptionOptions({
@@ -2391,7 +2413,8 @@ describe('operator console', () => {
         WHATSAPP_ACCOUNT_ID: 'operator-console',
         PLUGIN_DATABASE_DIR: repoRoot
       }),
-      repoRoot
+      repoRoot,
+      { identityAddresses: operatorConsoleIdentityAddresses() }
     );
 
     await expect(operations.setOfficialEventCalendarDisposition({
@@ -2995,17 +3018,17 @@ describe('operator console', () => {
     expect(assistantControls).toContain("test: '/api/v1/plugins/official.nl-assistant/model-provider/test'");
     expect(builderHost).toContain('builderEndpoint(props.control');
     expect(builderHost).toContain("type EventAdoptionMode = 'poll' | 'group' | 'completion'");
-    expect(builderHost).toContain('Allow current and future scope members');
+    expect(builderHost).toContain('Allow active managed-scope members');
     expect(builderHost).toContain('key={operatorControlBuilderKey(builderId, props.context)}');
     expect(builderHost).toContain('const saved = await saveProfileDraft(nextDraft);');
-    expect(builderHost).toContain("message.error('Scope-member access was not saved.')");
-    expect(builderHost).toContain('Current and future members of this managed scope will be allowed');
+    expect(builderHost).toContain('Managed-scope access was not saved');
+    expect(builderHost).toContain('active members of any managed group enrolled in the effective scope');
     expect(builderHost).toContain('Permission changes are not applied');
     expect(builderHost).toContain('selected in an unapplied draft');
     expect(builderHost).toContain('Apply permission changes');
     expect(builderHost).toContain('onBlur={() => applyPermissionSelection(false)}');
     expect(builderHost).toContain('permissionConfirmOpen.current = true');
-    expect(builderHost).toContain('Leave the selector to review and confirm these changes');
+    expect(builderHost).toContain('Leave the selector to review and confirm this desired permission state');
     expect(builderHost).toContain('optionFilterProp="label"');
     expect(builderHost).toContain('Announcement group override');
     expect(builderHost).toContain('key={index}');
@@ -3480,7 +3503,7 @@ describe('operator console', () => {
     };
     const operations = new OperatorConsoleOperationsService(db as never, appConfig({
       WHATSAPP_ACCOUNT_ID: 'docker-local'
-    }));
+    }), process.cwd(), { identityAddresses: operatorConsoleIdentityAddresses() });
     (operations as unknown as {
       runtimeConfigForRuntime: () => { chatArchivePolicy: () => Promise<ChatArchivePolicy> };
     }).runtimeConfigForRuntime = () => ({
@@ -3526,6 +3549,7 @@ describe('operator console', () => {
       copyAccess: false,
       copyIdentityPluginConfig: false
     }, {
+      actorIdentityId: 'operator-console-actor',
       actorWid: 'operator-console@system',
       archivePolicy: {
         scopeIds: ['scope-source'],
@@ -3565,7 +3589,7 @@ describe('operator console', () => {
     };
     const operations = new OperatorConsoleOperationsService(db as never, appConfig({
       WHATSAPP_ACCOUNT_ID: 'docker-local'
-    }));
+    }), process.cwd(), { identityAddresses: operatorConsoleIdentityAddresses() });
 
     await expect(operations.executeOperatorConsoleAction('scope.rename', {
       scopeId: 'scope-1',
@@ -4308,7 +4332,7 @@ describe('operator console', () => {
       WHATSAPP_ACCOUNT_ID: 'docker-local',
       APP_BASE_URL: 'http://localhost:3000',
       BOT_INTERNAL_ADMIN_TOKEN: 'bridge-token'
-    } as never);
+    } as never, process.cwd(), { identityAddresses: operatorConsoleIdentityAddresses() });
 
     await expect(runtimeOperations.executeOperatorConsoleAction('group.discover', { runtimeBindingId: 'docker-local' })).resolves.toMatchObject({
       ok: true,
@@ -4593,14 +4617,19 @@ describe('operator console', () => {
       },
       waIdentity: {
         findMany: vi.fn(async () => [{
-          wid: 'member@lid',
+          id: 'identity:member@lid',
           displayName: 'Member Example',
-          aliases: [{ wid: 'member@lid' }],
           accessRecords: [{ plane: 'GROUP_MEMBER', sourceKind: 'MANAGED_GROUP_MEMBER' }]
         }])
       }
     };
-    const operations = new OperatorConsoleOperationsService(db as never, {} as never) as unknown as {
+    const identityAddresses = new IdentityAddressTestDouble([
+      { wid: 'alice@c.us' },
+      { wid: 'member@lid' }
+    ]);
+    const operations = new OperatorConsoleOperationsService(db as never, {} as never, process.cwd(), {
+      identityAddresses
+    }) as unknown as {
       archiveHistoryCandidatesForRuntime(context: { runtimeBindingId: string }): Promise<Array<Record<string, unknown>>>;
     };
 
@@ -4649,6 +4678,7 @@ describe('operator console', () => {
       APP_BASE_URL: 'http://localhost:3000',
       BOT_INTERNAL_ADMIN_TOKEN: 'default-token'
     } as never, process.cwd(), {
+      identityAddresses: operatorConsoleIdentityAddresses(),
       runtimeBridgeTarget: (envFile) => ({
         envFile,
         whatsAppSessionId: 'account-a',
@@ -4711,6 +4741,7 @@ describe('operator console', () => {
       APP_BASE_URL: 'http://localhost:3000',
       BOT_INTERNAL_ADMIN_TOKEN: 'default-token'
     } as never, process.cwd(), {
+      identityAddresses: operatorConsoleIdentityAddresses(),
       runtimeBridgeTarget: (envFile) => ({
         envFile,
         whatsAppSessionId: 'account-a',
@@ -4789,6 +4820,7 @@ describe('operator console', () => {
       APP_BASE_URL: 'http://localhost:3000',
       BOT_INTERNAL_ADMIN_TOKEN: 'default-token'
     } as never, process.cwd(), {
+      identityAddresses: operatorConsoleIdentityAddresses(),
       runtimeBridgeTarget: (envFile) => ({
         envFile,
         whatsAppSessionId: 'account-a',
@@ -4819,7 +4851,8 @@ describe('operator console', () => {
       mode: 'group',
       profileId: 'climbing',
       answers: {},
-      subgroupChatId: 'event-group@g.us'
+      subgroupChatId: 'event-group@g.us',
+      actorIdentityId: 'operator-console-actor'
     });
     expect(db.auditLog.create).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({
@@ -5014,13 +5047,14 @@ function runtimeBindingDb(input: {
   };
 }
 
-function operatorCalendarEventFixture(overrides: Partial<StoredEventRecord> = {}): StoredEventRecord {
+function operatorCalendarEventFixture(overrides: Partial<StoredEventRecord> = {}): NewStoredEventRecord {
   return {
     id: 'evt-console-calendar',
     scopeId: 'scope-1',
     groupId: 'group-1',
     groupWid: 'source@g.us',
     profileId: 'climbing',
+    profileRevision: 'profile-revision-test',
     profileLabel: 'Climbing',
     origin: 'created',
     eventStatus: 'active',
@@ -5044,7 +5078,6 @@ function operatorCalendarEventFixture(overrides: Partial<StoredEventRecord> = {}
     localDate: '2026-07-11',
     localTime: '09:30',
     place: 'Sintra',
-    style: 'Bouldering',
     closeAt: '2026-07-11T00:30:00.000Z',
     cleanupAt: '2026-07-13T08:30:00.000Z',
     groupTitle: 'Late calendar pull',
@@ -5053,7 +5086,8 @@ function operatorCalendarEventFixture(overrides: Partial<StoredEventRecord> = {}
     calendarDescription: 'Inserted after the first subscription request.',
     createdAt: '2026-07-01T00:00:00.000Z',
     updatedAt: '2026-07-01T00:00:00.000Z',
-    ...overrides
+    ...overrides,
+    actorIdentityId: overrides.actorIdentityId ?? 'identity-alice'
   };
 }
 

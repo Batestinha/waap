@@ -4,7 +4,7 @@ import {
   readdir,
   stat
 } from 'node:fs/promises';
-import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import path from 'node:path';
 import {
   ChatContext as PrismaChatContext,
@@ -14,6 +14,7 @@ import {
   ManagementMode,
   OutboxStatus,
   PermissionEffect,
+  Prisma,
   ScopeKind,
   type PrismaClient
 } from '@prisma/client';
@@ -84,6 +85,7 @@ import {
 } from '../chatArchive';
 import { loadConfig, type AppConfig } from '../config/runtimeConfig';
 import { RuntimeConfigService } from '../config/configModel';
+import { IdentityAddressService } from '../identity/identityAddressService';
 import type { OperatorConsoleCommandSummary, OperatorConsoleCommandSurfaceStatus, OperatorConsoleDatabaseStatus } from './types';
 import { PrismaAuditLogger } from '../audit/auditLog';
 import { PluginStoreService } from './pluginStoreService';
@@ -98,19 +100,30 @@ import {
 } from '../whatsappControls/nativeControls';
 import { createPluginDatabaseRegistry } from '../pluginRuntime/runtime/pluginDatabase';
 import { EVENTS_PLUGIN_ID, eventsDatabases } from '../../plugins/official/community-events/manifest';
-import { parseEventsConfig } from '../../plugins/official/community-events/config';
+import { eventProfileSchema, parseEventsConfig } from '../../plugins/official/community-events/config';
+import {
+  eventQuestionKeyRenameRecoveryDecision,
+  eventQuestionKeyRenameAuthority,
+  eventQuestionKeyRenameAuthorityRevision
+} from '../../plugins/official/community-events/questionKeyRenameRecovery';
+import { eventProfileQuestionSchemaRevision } from '../../plugins/official/community-events/profileRevision';
 import { writePublishAndRecordScopeCalendar } from '../../plugins/official/community-events/calendarStatus';
 import { calendarPublicationTarget, publishCalendarBody, type CalendarPublicationOutcome } from '../../plugins/official/community-events/calendarPublication';
 import { eventsCalendarSubscriptionUrl } from '../../plugins/official/community-events/calendarSubscription';
 import { scopeCalendarEvents, scopeCalendarPath, writeScopeCalendar } from '../../plugins/official/community-events/ics';
 import {
+  beginEventQuestionKeyRename,
+  EventQuestionKeyRenameConflictError,
   eventsDatabase,
   getEvent,
   getCalendarPublicationStatus,
   listCalendarEvents,
+  listPendingEventQuestionKeyRenames,
   listScopeEvents,
   listVotes,
   recordCalendarPublicationStatus,
+  renewEventQuestionKeyRenameLease,
+  settleEventQuestionKeyRename,
   updateEventCalendarStatus,
   type StoredCalendarPublicationStatus,
   type StoredEventRecord,
@@ -136,6 +149,7 @@ const REQUIRED_OPERATOR_CONSOLE_TABLES = [
 const OPERATOR_CONSOLE_ACTOR_WID = 'operator-console@system';
 const SEND_GROUP_HISTORY_PLUGIN_ID = 'official.send-group-history';
 const SEND_GROUP_HISTORY_DAY_MS = 24 * 60 * 60 * 1000;
+const EVENT_QUESTION_KEY_RENAME_LEASE_MS = 5 * 60 * 1000;
 
 const optionalRuntimeBindingIdSchema = z.preprocess(firstQueryValue, z.string().trim().min(1).optional())
   .transform((value) => value || undefined);
@@ -220,6 +234,13 @@ const eventProfileOptionsRuntimeParamsSchema = z.object({
   scopeId: z.string().trim().min(1)
 }).merge(selectedRuntimeSchema);
 const eventScopeRuntimeParamsSchema = eventProfileOptionsRuntimeParamsSchema;
+const eventQuestionRenameInputSchema = eventScopeRuntimeParamsSchema.extend({
+  profileId: z.string().trim().min(1),
+  oldKey: z.string().trim().regex(/^[A-Za-z][A-Za-z0-9_-]*$/),
+  newKey: z.string().trim().regex(/^[A-Za-z][A-Za-z0-9_-]*$/),
+  expectedProfile: z.record(z.unknown()),
+  confirm: z.literal(true)
+}).strict();
 const eventTerminateInputSchema = eventScopeRuntimeParamsSchema.extend({
   eventId: z.string().trim().min(1),
   confirm: z.literal(true),
@@ -283,7 +304,7 @@ interface OfficialEventsScopeEventSummary {
   localDate: string;
   localTime: string;
   place: string;
-  style: string;
+  answers: Record<string, string>;
   closeAt: string;
   cleanupAt: string;
   pollWaMsgId: string;
@@ -349,6 +370,17 @@ const actionSchemas = {
     scopeId: z.string().trim().min(1).optional(),
     reason: z.string().trim().min(1).optional()
   }),
+  permissionAllowReconcile: z.object({
+    action: z.string().trim().min(1),
+    previousAction: z.string().trim().min(1).optional(),
+    scopeId: z.string().trim().min(1),
+    identityIds: z.array(z.string().trim().min(1)).max(10_000),
+    reason: z.string().trim().min(1).optional()
+  }).transform((input) => ({
+    ...input,
+    identityIds: uniqueStrings(input.identityIds).sort(),
+    previousAction: input.previousAction === input.action ? undefined : input.previousAction
+  })),
   permissionEffective: z.object({
     targetWid: z.string().trim().min(1),
     scopeId: z.string().trim().min(1).optional()
@@ -610,6 +642,7 @@ interface PrivateHistoryCandidateIdentityDetails {
 interface OperatorConsoleOperationsServiceDeps {
   runtimeBridgeTarget?: ((envFile?: string | undefined) => RuntimeBridgeActionTarget) | undefined;
   publicOrigin?: string | undefined;
+  identityAddresses?: Pick<IdentityAddressService, 'ensureIdentity' | 'resolveStableIdentity'> | undefined;
 }
 
 export class OperatorConsoleOperationsService {
@@ -628,6 +661,7 @@ export class OperatorConsoleOperationsService {
   private readonly chatArchiveExporter: ChatArchiveExportService;
   private readonly runtimeConfig: RuntimeConfigService;
   private readonly providerMethods: OperatorConsoleProviderMethodService;
+  private readonly identityAddresses: Pick<IdentityAddressService, 'ensureIdentity' | 'resolveStableIdentity'>;
 
   constructor(
     private readonly db: PrismaClient = prisma,
@@ -656,6 +690,7 @@ export class OperatorConsoleOperationsService {
     this.chatArchiveExporter = new ChatArchiveExportService(this.chatArchive, this.chatArchiveAccess);
     this.runtimeConfig = new RuntimeConfigService(db, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
     this.providerMethods = new OperatorConsoleProviderMethodService(db, repoRoot);
+    this.identityAddresses = deps.identityAddresses ?? new IdentityAddressService(db);
   }
 
   async providerMethodCatalog(): Promise<unknown> {
@@ -1167,27 +1202,33 @@ export class OperatorConsoleOperationsService {
   }
 
   async installPlugin(input: { pluginId: string; version?: string | undefined }) {
-    return this.pluginStore.install(input.pluginId, input.version);
+    const actorIdentityId = await this.ensureOperatorConsoleActorIdentityId();
+    return this.pluginStore.install(input.pluginId, actorIdentityId, input.version);
   }
 
   async updatePlugin(input: { pluginId: string; version?: string | undefined }) {
-    return this.pluginStore.update(input.pluginId, input.version);
+    const actorIdentityId = await this.ensureOperatorConsoleActorIdentityId();
+    return this.pluginStore.update(input.pluginId, actorIdentityId, input.version);
   }
 
   async removePlugin(input: { pluginId: string; force?: boolean | undefined; purgeData?: boolean | undefined }) {
-    return this.pluginStore.remove(input.pluginId, input.force, input.purgeData);
+    const actorIdentityId = await this.ensureOperatorConsoleActorIdentityId();
+    return this.pluginStore.remove(input.pluginId, actorIdentityId, input.force, input.purgeData);
   }
 
   async verifyPlugin(input: { pluginId: string }) {
-    return this.pluginStore.verify(input.pluginId);
+    const actorIdentityId = await this.ensureOperatorConsoleActorIdentityId();
+    return this.pluginStore.verify(input.pluginId, actorIdentityId);
   }
 
   async trustPlugin(input: { pluginId: string; trustLevel: 'VERIFIED' | 'LOCAL_DEV' | 'UNSAFE' }) {
-    return this.pluginStore.trust(input.pluginId, input.trustLevel);
+    const actorIdentityId = await this.ensureOperatorConsoleActorIdentityId();
+    return this.pluginStore.trust(input.pluginId, actorIdentityId, input.trustLevel);
   }
 
   async sideloadPlugin(input: { sourceKind: string; sourceUri: string; trustLevel?: 'VERIFIED' | 'LOCAL_DEV' | 'UNSAFE' | undefined }) {
-    return this.pluginStore.sideload(input);
+    const actorIdentityId = await this.ensureOperatorConsoleActorIdentityId();
+    return this.pluginStore.sideload(input, actorIdentityId);
   }
 
   async enablePluginScope(input: { pluginId: string; scopeId: string; runtimeBindingId?: string | undefined }) {
@@ -1280,7 +1321,7 @@ export class OperatorConsoleOperationsService {
     const result = action.runtime === 'bot'
       ? await this.executeRuntimeBridgeActionForBinding(actionId, runtimeBody, (await this.resolveRuntimeContext(envelope)).runtimeBindingId)
       : await this.executeImplementedOperatorConsoleAction(actionId, actionBody);
-    if (action.mutation !== 'none') {
+    if (action.mutation !== 'none' && !isIdempotentPermissionReconcileNoop(actionId, result)) {
       await this.auditOperatorConsoleAction(actionId, actionBody);
     }
     return {
@@ -1359,9 +1400,9 @@ export class OperatorConsoleOperationsService {
         const input = actionSchemas.subownerTargets.parse(body);
         const results = [];
         const ownerManager = this.ownerManagerForRuntime(context);
-        const ownerWid = await this.boundOwnerWid(ownerManager);
+        const ownerIdentityId = await this.boundOwnerIdentityId(ownerManager);
         for (const targetWid of input.targetWids) {
-          results.push({ targetWid, granted: await ownerManager.grantSubownerByOwner(ownerWid, targetWid) });
+          results.push({ targetWid, granted: await ownerManager.grantSubownerByOwner(ownerIdentityId, targetWid) });
         }
         return { results };
       }
@@ -1370,9 +1411,9 @@ export class OperatorConsoleOperationsService {
         const input = actionSchemas.subownerTargets.parse(body);
         const results = [];
         const ownerManager = this.ownerManagerForRuntime(context);
-        const ownerWid = await this.boundOwnerWid(ownerManager);
+        const ownerIdentityId = await this.boundOwnerIdentityId(ownerManager);
         for (const targetWid of input.targetWids) {
-          results.push({ targetWid, revoked: await ownerManager.revokeSubownerByOwner(ownerWid, targetWid) });
+          results.push({ targetWid, revoked: await ownerManager.revokeSubownerByOwner(ownerIdentityId, targetWid) });
         }
         return { results };
       }
@@ -1453,6 +1494,7 @@ export class OperatorConsoleOperationsService {
       case 'scope.duplicate': {
         const input = actionSchemas.scopeDuplicate.parse(body);
         const context = await this.runtimeContextFromBody(input);
+        const actorIdentityId = await this.ensureOperatorConsoleActorIdentityId();
         const runtimeConfig = this.runtimeConfigForRuntime(context);
         const archivePolicy = await runtimeConfig.chatArchivePolicy(this.configForRuntime(context));
         try {
@@ -1470,6 +1512,7 @@ export class OperatorConsoleOperationsService {
             copyAccess: input.copyAccess,
             copyIdentityPluginConfig: input.copyIdentityPluginConfig
           }, {
+            actorIdentityId,
             actorWid: OPERATOR_CONSOLE_ACTOR_WID,
             archivePolicy
           });
@@ -1533,36 +1576,48 @@ export class OperatorConsoleOperationsService {
       case 'permission.allow': {
         const context = await this.runtimeContextFromBody(body);
         const input = actionSchemas.permissionOverride.parse(body);
-        return this.permissionManagerForRuntime(context).setOverride({
+        return permissionActionResultOrThrow(await this.permissionManagerForRuntime(context).setOverride({
           actorWid: OPERATOR_CONSOLE_ACTOR_WID,
           targetWid: input.targetWid,
           action: input.action,
           effect: PermissionEffect.ALLOW,
           ...(input.scopeId ? { scopeId: input.scopeId } : {}),
           ...(input.reason ? { reason: input.reason } : {})
-        });
+        }));
+      }
+      case 'permission.reconcileAllows': {
+        const context = await this.runtimeContextFromBody(body);
+        const input = actionSchemas.permissionAllowReconcile.parse(body);
+        return permissionActionResultOrThrow(await this.permissionManagerForRuntime(context).reconcileAllows({
+          actorWid: OPERATOR_CONSOLE_ACTOR_WID,
+          action: input.action,
+          ...(input.previousAction ? { previousAction: input.previousAction } : {}),
+          scopeId: input.scopeId,
+          identityIds: input.identityIds,
+          ...(input.reason ? { reason: input.reason } : {})
+        }));
       }
       case 'permission.deny': {
         const context = await this.runtimeContextFromBody(body);
         const input = actionSchemas.permissionOverride.parse(body);
-        return this.permissionManagerForRuntime(context).setOverride({
+        return permissionActionResultOrThrow(await this.permissionManagerForRuntime(context).setOverride({
           actorWid: OPERATOR_CONSOLE_ACTOR_WID,
           targetWid: input.targetWid,
           action: input.action,
           effect: PermissionEffect.DENY,
           ...(input.scopeId ? { scopeId: input.scopeId } : {}),
           ...(input.reason ? { reason: input.reason } : {})
-        });
+        }));
       }
       case 'permission.clearOverride': {
         const context = await this.runtimeContextFromBody(body);
         const input = actionSchemas.permissionOverride.parse(body);
-        return this.permissionManagerForRuntime(context).clearOverride({
+        return permissionActionResultOrThrow(await this.permissionManagerForRuntime(context).clearOverride({
           actorWid: OPERATOR_CONSOLE_ACTOR_WID,
           targetWid: input.targetWid,
           action: input.action,
           ...(input.scopeId ? { scopeId: input.scopeId } : {})
-        });
+        }));
       }
       case 'permission.effective': {
         const context = await this.runtimeContextFromBody(body);
@@ -1613,9 +1668,10 @@ export class OperatorConsoleOperationsService {
       }
       case 'outbox.retry': {
         const context = await this.runtimeContextFromBody(body);
+        const actorIdentityId = await this.ensureOperatorConsoleActorIdentityId();
         return this.outboxServiceForRuntime(context).retryOutboxMessage({
           id: actionSchemas.outboxShow.parse(body).id,
-          actorWid: OPERATOR_CONSOLE_ACTOR_WID
+          actorIdentityId
         });
       }
 
@@ -1645,10 +1701,11 @@ export class OperatorConsoleOperationsService {
       case 'language.uninstall': {
         const context = await this.runtimeContextFromBody(body);
         const input = actionSchemas.languageLocaleScope.parse(body);
+        const actorIdentityId = await this.ensureOperatorConsoleActorIdentityId();
         return new I18nService({ db: this.db, whatsAppAccountId: context.whatsAppAccountId }).uninstallLanguagePack({
           locale: input.locale,
           scope: languageScope(input.scope),
-          actorWid: OPERATOR_CONSOLE_ACTOR_WID
+          actorIdentityId
         });
       }
       case 'language.set': {
@@ -1661,9 +1718,10 @@ export class OperatorConsoleOperationsService {
       }
       case 'language.reload': {
         const context = await this.runtimeContextFromBody(body);
+        const actorIdentityId = await this.ensureOperatorConsoleActorIdentityId();
         return new I18nService({ db: this.db, whatsAppAccountId: context.whatsAppAccountId }).reloadLanguagePacks({
           ...actionSchemas.languageReload.parse(body),
-          actorWid: OPERATOR_CONSOLE_ACTOR_WID
+          actorIdentityId
         });
       }
       case 'language.status': {
@@ -2841,13 +2899,15 @@ export class OperatorConsoleOperationsService {
     await this.assertScopeForRuntime(context, scopeId);
     const communityGroup = await this.eventsCommunityGroupForScope(context, scopeId);
     const config = await this.eventsConfigForScope(scopeId, context);
+    const questionKeyRenameRecovery = this.inspectOfficialEventQuestionKeyRenames(context, scopeId, config);
     const [announcementGroup, childGroupOptions] = await Promise.all([
       this.eventsAnnouncementGroupForCommunity(context, communityGroup),
       this.eventsCommunityChildGroupOptions(context, communityGroup)
     ]);
     const warnings = [
       !communityGroup ? 'No scoped community group is registered for this scope.' : '',
-      communityGroup && childGroupOptions.length === 0 ? 'No child groups were found under the scoped community.' : ''
+      communityGroup && childGroupOptions.length === 0 ? 'No child groups were found under the scoped community.' : '',
+      ...questionKeyRenameRecovery.warnings
     ].filter(Boolean);
     return {
       scopeId,
@@ -2864,6 +2924,181 @@ export class OperatorConsoleOperationsService {
         tokenConfigured: Boolean(calendar.subscriptionToken.trim())
       })),
       warnings
+    };
+  }
+
+  async renameOfficialEventProfileQuestion(input: unknown = {}) {
+    const parsed = eventQuestionRenameInputSchema.parse(input ?? {});
+    if (parsed.oldKey === parsed.newKey) {
+      throw httpError(400, 'The new question key must differ from the current key.');
+    }
+    const context = await this.resolveRuntimeContext({ runtimeBindingId: parsed.runtimeBindingId });
+    await this.assertScopeForRuntime(context, parsed.scopeId);
+    const instance = await this.db.pluginInstance.findUnique({
+      where: { pluginId_scopeId: { pluginId: EVENTS_PLUGIN_ID, scopeId: parsed.scopeId } },
+      select: { id: true, configJson: true, updatedAt: true }
+    });
+    if (!instance) {
+      throw httpError(404, 'Configure the events plugin directly on this scope before renaming a question key.');
+    }
+
+    const selectedConfig = this.configForRuntime(context);
+    const registry = createPluginDatabaseRegistry({
+      rootDir: selectedConfig.PLUGIN_DATABASE_DIR,
+      whatsAppAccountId: context.whatsAppAccountId,
+      pluginId: EVENTS_PLUGIN_ID,
+      declarations: eventsDatabases
+    });
+    const eventDb = eventsDatabase(registry);
+    let currentConfig = parseEventsConfig(instance.configJson);
+    let renamedProfile: ReturnType<typeof parseEventsConfig>['eventProfiles'][number] | undefined;
+    let nextConfig: ReturnType<typeof parseEventsConfig> | undefined;
+    let operationId: string | undefined;
+    let migratedEvents = 0;
+    let recoveredCommittedMutation = false;
+    try {
+      const pending = listPendingEventQuestionKeyRenames(eventDb, { scopeId: parsed.scopeId });
+      const now = new Date();
+      for (const rename of pending) {
+        if (new Date(rename.leaseExpiresAt).getTime() > now.getTime()) {
+          throw httpError(
+            409,
+            `Question-key rename ${rename.operationId} is still in progress for event profile ${rename.profileId}.`
+          );
+        }
+        const authority = eventQuestionKeyRenameAuthority(currentConfig, rename);
+        const authorityRevision = eventQuestionKeyRenameAuthorityRevision(currentConfig, rename);
+        if (!authority || !authorityRevision) {
+          throw httpError(
+            409,
+            `Question-key rename ${rename.operationId} cannot be recovered because the authoritative profile contains both or neither key.`
+          );
+        }
+        settleEventQuestionKeyRename(eventDb, {
+          operationId: rename.operationId,
+          authority,
+          authorityRevision,
+          settledAt: now.toISOString()
+        });
+      }
+
+      const profileIndex = currentConfig.eventProfiles.findIndex((profile) => profile.id === parsed.profileId);
+      if (profileIndex < 0) {
+        throw httpError(404, `Unknown event profile: ${parsed.profileId}`);
+      }
+      const currentProfile = currentConfig.eventProfiles[profileIndex]!;
+      const expectedProfile = eventProfileSchema.parse(parsed.expectedProfile);
+      if (JSON.stringify(expectedProfile) !== JSON.stringify(currentProfile)) {
+        throw httpError(409, 'The event profile changed while the question rename was being prepared. Refresh and try again.');
+      }
+      if (!currentProfile.questions.some((question) => question.key === parsed.oldKey)) {
+        throw httpError(404, `Unknown event question key: ${parsed.oldKey}`);
+      }
+      if (currentProfile.questions.some((question) => question.key === parsed.newKey)) {
+        throw httpError(409, `Event question key already exists: ${parsed.newKey}`);
+      }
+
+      renamedProfile = eventProfileWithRenamedQuestionKey(currentProfile, parsed.oldKey, parsed.newKey);
+      nextConfig = parseEventsConfig({
+        ...currentConfig,
+        eventProfiles: currentConfig.eventProfiles.map((profile, index) => index === profileIndex ? renamedProfile : profile)
+      });
+      operationId = `evt-question-rename-${randomUUID()}`;
+      const expandedAt = new Date();
+      const rename = beginEventQuestionKeyRename(eventDb, {
+        operationId,
+        scopeId: parsed.scopeId,
+        profileId: parsed.profileId,
+        oldKey: parsed.oldKey,
+        newKey: parsed.newKey,
+        oldProfileRevision: eventProfileQuestionSchemaRevision(currentProfile),
+        newProfileRevision: eventProfileQuestionSchemaRevision(renamedProfile),
+        createdAt: expandedAt.toISOString(),
+        leaseExpiresAt: new Date(expandedAt.getTime() + EVENT_QUESTION_KEY_RENAME_LEASE_MS).toISOString()
+      });
+      migratedEvents = rename.migratedEventCount;
+      const casStartedAt = new Date();
+      if (!renewEventQuestionKeyRenameLease(eventDb, {
+        operationId,
+        updatedAt: casStartedAt.toISOString(),
+        leaseExpiresAt: new Date(casStartedAt.getTime() + EVENT_QUESTION_KEY_RENAME_LEASE_MS).toISOString()
+      })) {
+        throw httpError(409, 'The question-key rename lost its mutation lease before the profile could be updated.');
+      }
+      const configUpdate = await this.db.pluginInstance.updateMany({
+        where: { id: instance.id, updatedAt: instance.updatedAt },
+        data: { configJson: nextConfig as unknown as Prisma.InputJsonObject }
+      });
+      if (configUpdate.count !== 1) {
+        throw httpError(409, 'The event profile changed during the question rename. The expanded answers will be recovered from the authoritative profile.');
+      }
+      settleEventQuestionKeyRename(eventDb, {
+        operationId,
+        authority: 'new',
+        authorityRevision: eventProfileQuestionSchemaRevision(renamedProfile)
+      });
+    } catch (error) {
+      if (operationId) {
+        try {
+          const authoritative = await this.db.pluginInstance.findUnique({
+            where: { pluginId_scopeId: { pluginId: EVENTS_PLUGIN_ID, scopeId: parsed.scopeId } },
+            select: { configJson: true }
+          });
+          if (authoritative) {
+            currentConfig = parseEventsConfig(authoritative.configJson);
+            const pending = listPendingEventQuestionKeyRenames(eventDb, { operationId })[0];
+            const authority = pending ? eventQuestionKeyRenameAuthority(currentConfig, pending) : undefined;
+            const authorityRevision = pending
+              ? eventQuestionKeyRenameAuthorityRevision(currentConfig, pending)
+              : undefined;
+            if (authority && authorityRevision) {
+              settleEventQuestionKeyRename(eventDb, { operationId, authority, authorityRevision });
+              const authoritativeProfile = currentConfig.eventProfiles.find((profile) => profile.id === parsed.profileId);
+              recoveredCommittedMutation = authority === 'new' && Boolean(
+                renamedProfile && authoritativeProfile &&
+                JSON.stringify(authoritativeProfile) === JSON.stringify(renamedProfile)
+              );
+            }
+          }
+        } catch {
+          // Preserve the original failure. The expanded answer state remains readable
+          // through either key and startup recovery will converge it later.
+        }
+      }
+      // A lost CAS response is successful only when the re-read profile is the
+      // exact requested profile and the answer contraction also completed.
+      if (!recoveredCommittedMutation) {
+        if (error instanceof EventQuestionKeyRenameConflictError) {
+          throw httpError(409, error.message);
+        }
+        throw error;
+      }
+    } finally {
+      registry.closeAll();
+    }
+
+    if (!renamedProfile || !nextConfig) {
+      throw new Error('The event question-key rename completed without a materialized profile.');
+    }
+
+    await this.auditOperatorConsoleAction('official.community-events.profile.question_key_renamed', {
+      runtimeBindingId: parsed.runtimeBindingId,
+      scopeId: parsed.scopeId,
+      profileId: parsed.profileId,
+      oldKey: parsed.oldKey,
+      newKey: parsed.newKey,
+      operationId,
+      migratedEvents
+    });
+    return {
+      ok: true,
+      scopeId: parsed.scopeId,
+      profileId: parsed.profileId,
+      oldKey: parsed.oldKey,
+      newKey: parsed.newKey,
+      migratedEvents,
+      profile: renamedProfile,
+      config: nextConfig
     };
   }
 
@@ -3053,7 +3288,11 @@ export class OperatorConsoleOperationsService {
   async adoptOfficialEvent(input: unknown = {}) {
     const parsed = eventAdoptionInputSchema.parse(input ?? {});
     const { runtimeBindingId, ...runtimeBody } = parsed;
-    const result = await this.executeRuntimeBridgeActionForBinding('official.community-events.adopt', runtimeBody, runtimeBindingId);
+    const actorIdentityId = await this.ensureOperatorConsoleActorIdentityId();
+    const result = await this.executeRuntimeBridgeActionForBinding('official.community-events.adopt', {
+      ...runtimeBody,
+      actorIdentityId
+    }, runtimeBindingId);
     const reconciliationAuditTarget = parsed.eventId ? { eventId: parsed.eventId } : {};
     await this.auditOperatorConsoleAction('official.community-events.adopted', {
       runtimeBindingId,
@@ -3233,6 +3472,48 @@ export class OperatorConsoleOperationsService {
   private async eventsConfigForScope(scopeId: string, context?: SelectedRuntimeContext | undefined) {
     const manager = await this.pluginStore.createPluginManager(context);
     return parseEventsConfig((await manager.resolveConfig(EVENTS_PLUGIN_ID, scopeId)).config);
+  }
+
+  private inspectOfficialEventQuestionKeyRenames(
+    context: SelectedRuntimeContext,
+    scopeId: string,
+    config: ReturnType<typeof parseEventsConfig>,
+    now = new Date()
+  ): { warnings: string[] } {
+    const selectedConfig = this.configForRuntime(context);
+    const registry = createPluginDatabaseRegistry({
+      rootDir: selectedConfig.PLUGIN_DATABASE_DIR,
+      whatsAppAccountId: context.whatsAppAccountId,
+      pluginId: EVENTS_PLUGIN_ID,
+      declarations: eventsDatabases
+    });
+    const warnings: string[] = [];
+    try {
+      const db = eventsDatabase(registry);
+      for (const rename of listPendingEventQuestionKeyRenames(db, { scopeId })) {
+        const decision = eventQuestionKeyRenameRecoveryDecision(config, rename, now);
+        if (decision.status === 'leased') {
+          warnings.push(
+            `Event profile ${rename.profileId} question-key rename ${rename.operationId} is still in progress until ${rename.leaseExpiresAt}.`
+          );
+          continue;
+        }
+        if (decision.status !== 'settle') {
+          warnings.push(
+            `Event profile ${rename.profileId} question-key rename ${rename.operationId} requires operator repair: ` +
+            `the authoritative profile contains both or neither of ${rename.oldKey} and ${rename.newKey}.`
+          );
+          continue;
+        }
+        warnings.push(
+          `Event profile ${rename.profileId} question-key rename ${rename.operationId} is awaiting audited runtime recovery ` +
+          `using the authoritative ${decision.authority} key.`
+        );
+      }
+      return { warnings };
+    } finally {
+      registry.closeAll();
+    }
   }
 
   private async refreshEventsCalendarDocument(
@@ -3616,19 +3897,9 @@ export class OperatorConsoleOperationsService {
     body: unknown,
     target: Record<string, unknown> = {}
   ): Promise<void> {
-    const actor = await this.db.waIdentity.upsert({
-      where: { wid: OPERATOR_CONSOLE_ACTOR_WID },
-      create: {
-        wid: OPERATOR_CONSOLE_ACTOR_WID,
-        displayName: 'Operator Console',
-        firstSeenAt: new Date(),
-        lastSeenAt: new Date()
-      },
-      update: { lastSeenAt: new Date() },
-      select: { id: true }
-    });
+    const actorIdentityId = await this.ensureOperatorConsoleActorIdentityId();
     await new PrismaAuditLogger(this.db).record({
-      actorIdentityId: actor.id,
+      actorIdentityId,
       action: 'operator_console.action',
       targetJson: { actionId, ...target },
       metadataJson: {
@@ -3638,12 +3909,20 @@ export class OperatorConsoleOperationsService {
     });
   }
 
-  private async boundOwnerWid(ownerManager: OwnerManager = this.ownerManager): Promise<string> {
-    const ownerWid = await ownerManager.getOwnerWid();
-    if (!ownerWid) {
+  private async ensureOperatorConsoleActorIdentityId(): Promise<string> {
+    const actor = await this.identityAddresses.ensureIdentity(
+      OPERATOR_CONSOLE_ACTOR_WID,
+      'Operator Console'
+    );
+    return actor.id;
+  }
+
+  private async boundOwnerIdentityId(ownerManager: OwnerManager = this.ownerManager): Promise<string> {
+    const ownerIdentityId = await ownerManager.getOwnerIdentityId();
+    if (!ownerIdentityId) {
       throw httpError(409, 'No bound owner is available for this operator-console action.');
     }
-    return ownerWid;
+    return ownerIdentityId;
   }
 
   private cachedContactTransport(): TransportAdapter {
@@ -3838,18 +4117,45 @@ export class OperatorConsoleOperationsService {
     const requestedChatIds = uniqueStrings(privateChatIds);
     const knownTypes = new Map<string, KnownTypeFilter>();
     const displayNames = new Map<string, string>();
-    for (const chatId of requestedChatIds) {
-      if (activeContactWids.has(chatId)) {
-        knownTypes.set(chatId, 'bot_contact');
+
+    const resolutions = new Map<string, Awaited<ReturnType<IdentityAddressService['resolveStableIdentity']>>>();
+    const resolve = async (wid: string) => {
+      const cached = resolutions.get(wid);
+      if (cached) return cached;
+      const resolved = await this.identityAddresses.resolveStableIdentity(wid);
+      resolutions.set(wid, resolved);
+      return resolved;
+    };
+    const requestedByIdentityId = new Map<string, string[]>();
+    await Promise.all(requestedChatIds.map(async (chatId) => {
+      try {
+        const identity = await resolve(chatId);
+        requestedByIdentityId.set(identity.identityId, [
+          ...(requestedByIdentityId.get(identity.identityId) ?? []),
+          chatId
+        ]);
+      } catch {
+        // Unknown private archive addresses stay hidden until the platform has
+        // an authoritative identity and a known access/contact classification.
       }
-    }
+    }));
+
+    await Promise.all([...activeContactWids].map(async (wid) => {
+      try {
+        const identity = await resolve(wid);
+        for (const chatId of requestedByIdentityId.get(identity.identityId) ?? []) {
+          knownTypes.set(chatId, 'bot_contact');
+        }
+      } catch {
+        // A contact without an authoritative identity is not a safe candidate.
+      }
+    }));
 
     const db = this.db as PrismaClient & {
       waIdentity?: {
         findMany(args: PrismaClient['waIdentity']['findMany'] extends (args: infer Args) => unknown ? Args : never): Promise<Array<{
-          wid: string;
+          id: string;
           displayName: string | null;
-          aliases: Array<{ wid: string }>;
           accessRecords: Array<{ plane: KnownAccessPlane; sourceKind: KnownAccessSourceKind }>;
         }>>;
       };
@@ -3862,31 +4168,31 @@ export class OperatorConsoleOperationsService {
       ? await db.whatsAppSession.findMany({
         where: {
           runtimeBindings: { some: { id: context.runtimeBindingId } },
-          wid: { in: requestedChatIds }
+          wid: { not: null }
         },
         select: { wid: true }
       }).catch(() => [])
       : [];
-    for (const session of ownerSessions) {
-      if (session.wid) {
-        knownTypes.set(session.wid, 'bot_admin');
+    await Promise.all(ownerSessions.map(async (session) => {
+      if (!session.wid) return;
+      try {
+        const identity = await resolve(session.wid);
+        for (const chatId of requestedByIdentityId.get(identity.identityId) ?? []) {
+          knownTypes.set(chatId, 'bot_admin');
+        }
+      } catch {
+        // A session without an authoritative identity is not a safe candidate.
       }
-    }
+    }));
 
     const identities = db.waIdentity?.findMany
       ? await db.waIdentity.findMany({
         where: {
-          OR: [
-            { wid: { in: requestedChatIds } },
-            { aliases: { some: { wid: { in: requestedChatIds } } } }
-          ]
+          id: { in: [...requestedByIdentityId.keys()] }
         },
         select: {
-          wid: true,
+          id: true,
           displayName: true,
-          aliases: {
-            select: { wid: true }
-          },
           accessRecords: {
             where: {
               runtimeBindingId: context.runtimeBindingId,
@@ -3901,24 +4207,23 @@ export class OperatorConsoleOperationsService {
       }).catch(() => [])
       : [];
 
-    const requestedSet = new Set(requestedChatIds);
     for (const identity of identities) {
-      const aliases = [identity.wid, ...identity.aliases.map((alias) => alias.wid)].filter((wid) => requestedSet.has(wid));
-      if (aliases.length === 0) {
+      const chatIds = requestedByIdentityId.get(identity.id) ?? [];
+      if (chatIds.length === 0) {
         continue;
       }
       const displayName = identity.displayName?.trim();
       if (displayName) {
-        for (const wid of aliases) {
-          displayNames.set(wid, displayName);
+        for (const chatId of chatIds) {
+          displayNames.set(chatId, displayName);
         }
       }
       const accessType = knownTypeFromAccessRecords(identity.accessRecords);
       if (!accessType) {
         continue;
       }
-      for (const wid of aliases) {
-        knownTypes.set(wid, strongerKnownType(knownTypes.get(wid), accessType));
+      for (const chatId of chatIds) {
+        knownTypes.set(chatId, strongerKnownType(knownTypes.get(chatId), accessType));
       }
     }
 
@@ -4336,7 +4641,7 @@ function officialEventsScopeEventSummary(
     localDate: event.localDate ?? '',
     localTime: event.localTime ?? '',
     place: event.place ?? '',
-    style: event.style ?? '',
+    answers: event.answers,
     closeAt: event.closeAt,
     cleanupAt: event.cleanupAt,
     pollWaMsgId: event.pollWaMsgId ?? '',
@@ -4426,6 +4731,60 @@ function eventsProfileOrThrow(config: ReturnType<typeof parseEventsConfig>, prof
   return profile;
 }
 
+function eventProfileWithRenamedQuestionKey(
+  profile: ReturnType<typeof parseEventsConfig>['eventProfiles'][number],
+  oldKey: string,
+  newKey: string
+): ReturnType<typeof parseEventsConfig>['eventProfiles'][number] {
+  const renameTemplateToken = (template: string | undefined): string | undefined => template === undefined
+    ? undefined
+    : template.split(`{${oldKey}}`).join(`{${newKey}}`);
+  const renamed = eventProfileSchema.safeParse({
+    ...profile,
+    startsAtDateQuestionKey: profile.startsAtDateQuestionKey === oldKey ? newKey : profile.startsAtDateQuestionKey,
+    startsAtTimeQuestionKey: profile.startsAtTimeQuestionKey === oldKey ? newKey : profile.startsAtTimeQuestionKey,
+    location: profile.location.source === 'question' && profile.location.questionKey === oldKey
+      ? { ...profile.location, questionKey: newKey }
+      : profile.location,
+    questions: profile.questions.map((question) => question.key === oldKey
+      ? { ...question, key: newKey }
+      : question),
+    poll: {
+      ...profile.poll,
+      titleTemplate: renameTemplateToken(profile.poll.titleTemplate)
+    },
+    group: {
+      ...profile.group,
+      titleTemplate: renameTemplateToken(profile.group.titleTemplate)
+    },
+    eventGroupHint: {
+      ...profile.eventGroupHint,
+      template: renameTemplateToken(profile.eventGroupHint.template)
+    },
+    eventEditAnnouncement: {
+      ...profile.eventEditAnnouncement,
+      template: renameTemplateToken(profile.eventEditAnnouncement.template)
+    },
+    calendar: {
+      ...profile.calendar,
+      titleTemplate: renameTemplateToken(profile.calendar.titleTemplate),
+      descriptionTemplate: renameTemplateToken(profile.calendar.descriptionTemplate),
+      hint: {
+        ...profile.calendar.hint,
+        template: renameTemplateToken(profile.calendar.hint.template)
+      }
+    },
+    weather: {
+      ...profile.weather,
+      template: renameTemplateToken(profile.weather.template)
+    }
+  });
+  if (!renamed.success) {
+    throw httpError(400, renamed.error.issues[0]?.message ?? 'The renamed event profile is invalid.');
+  }
+  return renamed.data;
+}
+
 function eventsCalendarOrThrow(config: ReturnType<typeof parseEventsConfig>, calendarId: string): ReturnType<typeof parseEventsConfig>['calendars'][number] {
   const calendar = config.calendars.find((candidate) => candidate.id === calendarId);
   if (!calendar) {
@@ -4474,6 +4833,40 @@ function groupStateMutationOrThrow<T extends { kind: string; chatId?: string }>(
     throw httpError(409, `Group state transition rejected: ${reason}.`);
   }
   return result;
+}
+
+function permissionActionResultOrThrow<T extends { ok: boolean }>(result: T): T {
+  if (result.ok) {
+    return result;
+  }
+  const failure = result as T & {
+    reason?: string | undefined;
+    action?: string | undefined;
+    scopeId?: string | undefined;
+    targetWid?: string | undefined;
+    identityIds?: string[] | undefined;
+  };
+  switch (failure.reason) {
+    case 'unknown-permission':
+      throw httpError(404, `Unknown permission action: ${failure.action ?? 'unknown'}.`);
+    case 'scope-not-found':
+      throw httpError(404, `Unknown scope: ${failure.scopeId ?? 'global'}.`);
+    case 'principal-not-found':
+      throw httpError(404, `Unknown identity: ${failure.targetWid ?? 'unknown'}.`);
+    case 'identity-not-found':
+      throw httpError(404, `Unknown identities: ${(failure.identityIds ?? []).join(', ') || 'unknown'}.`);
+    case 'unsafe-owner-deny':
+      throw httpError(
+        409,
+        `Refusing to deny owner-critical permission ${failure.action ?? 'unknown'} for bound owner ${failure.targetWid ?? 'unknown'}.`
+      );
+    default:
+      throw httpError(409, `Permission action rejected: ${failure.reason ?? 'unknown failure'}.`);
+  }
+}
+
+function isIdempotentPermissionReconcileNoop(actionId: string, result: unknown): boolean {
+  return actionId === 'permission.reconcileAllows' && isRecord(result) && result.changed === false;
 }
 
 function httpError(statusCode: number, message: string): Error & { statusCode: number } {

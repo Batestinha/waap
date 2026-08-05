@@ -26,7 +26,8 @@ describe('checked-in language packs', () => {
       namespaces: ['core'],
       catalogs: {
         core: {
-          hello: 'Hello.'
+          hello: 'Hello.',
+          commandOnly: '/event'
         }
       }
     });
@@ -35,7 +36,8 @@ describe('checked-in language packs', () => {
       languagePacksDir: root,
       sourceCatalogs: {
         core: {
-          hello: 'Hello.'
+          hello: 'Hello.',
+          commandOnly: '/event'
         }
       }
     });

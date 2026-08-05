@@ -1,8 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { PollSelectionRule } from '@prisma/client';
 import type { FlowEngine } from '../../../adminBot/flows/flowEngine';
-import { requireIdentityAddress, type MessageActor } from '../../../platform/identity/messageActor';
-import type { IdentityAddressResolution } from '../../../platform/identity/identityAddressService';
+import { requireStableIdentityAddress, type MessageActor } from '../../../platform/identity/messageActor';
 import type {
   AssistantConfig,
   AssistantChatSurface,
@@ -72,9 +71,7 @@ export interface PendingAssistantToolExecution {
   calls: AssistantToolCall[];
   chatId: string;
   message: NormalizedMessage;
-  actorWid: string;
-  actorAliases: string[];
-  actorIdentityAddress: IdentityAddressResolution;
+  actorIdentityId: string;
   scopeId: string;
   groupId?: string | undefined;
   groupWid?: string | undefined;
@@ -169,7 +166,7 @@ export async function executeAssistantToolCall(input: AssistantToolExecutionInpu
           { id: 'cancel', label: translate(input.toolContext, 'official.nl-assistant.approval.cancel', {}, 'Cancel') }
         ],
         recipientWids: [input.message.chatId],
-        eligibleVoterWids: pending.actorAliases,
+        eligibleVoterIdentityIds: [pending.actorIdentityId],
         selectionRule: PollSelectionRule.SINGLE,
         minSelections: 1,
         maxSelections: 1,
@@ -217,7 +214,7 @@ export function registerAssistantToolApprovalPromptHandler(runtime: AssistantToo
   }
   runtime.flowEngine.registerPromptHandler(ASSISTANT_TOOL_APPROVAL_PURPOSE, async (lock, activeTransport) => {
     const pending = lock.subjectId
-      ? await runtime.ephemeralStore.get<PendingAssistantToolExecution>(pendingKey(lock.subjectId))
+      ? await readPendingToolExecution(runtime.ephemeralStore, lock.subjectId)
       : undefined;
     if (!pending) {
       return false;
@@ -233,7 +230,7 @@ export function registerAssistantToolApprovalPromptHandler(runtime: AssistantToo
       );
       return true;
     }
-    if (!pending.actorAliases.includes(lock.voterWid)) {
+    if (pending.actorIdentityId !== lock.voterIdentityId) {
       await activeTransport.sendText(
         pending.chatId,
         translate(
@@ -372,20 +369,15 @@ export async function cancelPendingAssistantToolApprovals(input: {
   ephemeralStore: PluginEphemeralStore;
   flowEngine?: FlowEngine | undefined;
   chatId: string;
-  actorWids: string[];
+  actorIdentityId: string;
 }): Promise<number> {
-  const pendingIds = new Set<string>();
-  for (const actorWid of uniqueNonEmpty(input.actorWids)) {
-    const ids = await input.ephemeralStore.get<string[]>(pendingIndexKey(input.chatId, actorWid));
-    for (const id of ids ?? []) {
-      pendingIds.add(id);
-    }
-    await input.ephemeralStore.delete(pendingIndexKey(input.chatId, actorWid));
-  }
+  const indexKey = pendingIndexKey(input.chatId, input.actorIdentityId);
+  const pendingIds = new Set(await input.ephemeralStore.get<string[]>(indexKey) ?? []);
+  await input.ephemeralStore.delete(indexKey);
 
   let cancelled = 0;
   for (const pendingId of pendingIds) {
-    const pending = await input.ephemeralStore.get<PendingAssistantToolExecution>(pendingKey(pendingId));
+    const pending = await readPendingToolExecution(input.ephemeralStore, pendingId);
     if (pending) {
       await input.ephemeralStore.delete(pendingKey(pendingId));
       await clearPendingToolExecutionIndexes(input.ephemeralStore, pending);
@@ -425,7 +417,7 @@ async function permissionForTool(
     return { allowed: true, reasons: ['Tool declares no standalone permission.'] };
   }
   return context.explainPermission?.({
-    actorWid: context.actor.wid,
+    actorIdentityId: requireStableIdentityAddress(context.actor).identityId,
     action: tool.descriptor.permission,
     scopeId: context.scopeId,
     ...(tool.descriptor.pluginId ? { pluginId: tool.descriptor.pluginId } : {}),
@@ -457,6 +449,7 @@ async function requiresApproval(
 }
 
 function pendingToolExecution(input: AssistantToolExecutionInput): PendingAssistantToolExecution {
+  const actorAddress = requireStableIdentityAddress(input.actor);
   return {
     id: randomUUID(),
     plane: input.plane,
@@ -466,9 +459,7 @@ function pendingToolExecution(input: AssistantToolExecutionInput): PendingAssist
     calls: [input.call],
     chatId: input.message.chatId,
     message: input.message,
-    actorWid: input.actor.wid,
-    actorAliases: input.actor.aliases.length > 0 ? input.actor.aliases : [input.actor.wid],
-    actorIdentityAddress: requireIdentityAddress(input.actor),
+    actorIdentityId: actorAddress.identityId,
     scopeId: input.scopeId,
     ...(input.groupId ? { groupId: input.groupId } : {}),
     ...(input.groupWid ? { groupWid: input.groupWid } : {}),
@@ -548,37 +539,58 @@ function pendingKey(id: string): string {
   return `assistant-tool-execution:${id}`;
 }
 
+async function readPendingToolExecution(
+  store: PluginEphemeralStore,
+  id: string
+): Promise<PendingAssistantToolExecution | undefined> {
+  const value = await store.get<unknown>(pendingKey(id));
+  if (isPendingToolExecution(value)) {
+    return value;
+  }
+  if (value !== undefined) {
+    await store.delete(pendingKey(id));
+  }
+  return undefined;
+}
+
+function isPendingToolExecution(value: unknown): value is PendingAssistantToolExecution {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return false;
+  }
+  const record = value as Record<string, unknown>;
+  return typeof record.id === 'string' && Boolean(record.id.trim())
+    && typeof record.actorIdentityId === 'string' && Boolean(record.actorIdentityId.trim())
+    && typeof record.chatId === 'string' && Boolean(record.chatId.trim())
+    && typeof record.scopeId === 'string' && Boolean(record.scopeId.trim())
+    && Array.isArray(record.calls)
+    && !('actorWid' in record)
+    && !('actorAliases' in record)
+    && !('actorIdentityAddress' in record);
+}
+
 async function indexPendingToolExecution(
   store: PluginEphemeralStore,
   pending: PendingAssistantToolExecution
 ): Promise<void> {
-  for (const actorWid of uniqueNonEmpty(pending.actorAliases)) {
-    const key = pendingIndexKey(pending.chatId, actorWid);
-    const existing = await store.get<string[]>(key) ?? [];
-    await store.set(key, [...new Set([...existing, pending.id])], PENDING_TOOL_TTL_SECONDS);
-  }
+  const key = pendingIndexKey(pending.chatId, pending.actorIdentityId);
+  const existing = await store.get<string[]>(key) ?? [];
+  await store.set(key, [...new Set([...existing, pending.id])], PENDING_TOOL_TTL_SECONDS);
 }
 
 async function clearPendingToolExecutionIndexes(
   store: PluginEphemeralStore,
   pending: PendingAssistantToolExecution
 ): Promise<void> {
-  for (const actorWid of uniqueNonEmpty(pending.actorAliases)) {
-    const key = pendingIndexKey(pending.chatId, actorWid);
-    const existing = await store.get<string[]>(key) ?? [];
-    const next = existing.filter((id) => id !== pending.id);
-    if (next.length > 0) {
-      await store.set(key, next, PENDING_TOOL_TTL_SECONDS);
-    } else {
-      await store.delete(key);
-    }
+  const key = pendingIndexKey(pending.chatId, pending.actorIdentityId);
+  const existing = await store.get<string[]>(key) ?? [];
+  const next = existing.filter((id) => id !== pending.id);
+  if (next.length > 0) {
+    await store.set(key, next, PENDING_TOOL_TTL_SECONDS);
+  } else {
+    await store.delete(key);
   }
 }
 
-function pendingIndexKey(chatId: string, actorWid: string): string {
-  return `assistant-tool-execution-index:${chatId}:${actorWid}`;
-}
-
-function uniqueNonEmpty(values: string[]): string[] {
-  return [...new Set(values.map((value) => value.trim()).filter(Boolean))];
+function pendingIndexKey(chatId: string, actorIdentityId: string): string {
+  return `assistant-tool-execution-index:${chatId}:${actorIdentityId}`;
 }

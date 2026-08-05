@@ -14,6 +14,7 @@ import {
   type WeatherQueryOutput
 } from '../../../../src/plugins/official/weather/serviceApi';
 import { MemoryPluginDataStore, normalizedMessage } from './testUtils';
+import { testMessageActor } from '../../../identityAddressTestDouble';
 
 describe('official.weather', () => {
   afterEach(() => {
@@ -62,7 +63,7 @@ describe('official.weather', () => {
       serviceId: WEATHER_SERVICE_ID,
       method: WEATHER_QUERY_METHOD,
       scopeId: 'scope-1',
-      actorWid: 'user@c.us',
+      actorIdentityId: 'identity:user@c.us',
       groupId: 'group-1',
       groupWid: 'group@g.us',
       managementMode: 'MANAGE',
@@ -756,7 +757,7 @@ function commandHarness(services: { call: <Output = unknown>(input: PluginServic
         message,
         command,
         transport: new MockTransportAdapter(),
-        actor: { wid: 'user@c.us', aliases: ['user@c.us'], fromMe: false }
+        actor: testMessageActor('user@c.us')
       });
     }
   };
@@ -792,7 +793,7 @@ function assistantToolHarness(services: { call: <Output = unknown>(input: Plugin
       groupId: 'group-1',
       groupWid: 'group@g.us',
       managementMode: 'MANAGE',
-      actor: { wid: 'user@c.us', aliases: ['user@c.us'], fromMe: false },
+      actor: testMessageActor('user@c.us'),
       context: {
         responseLocale: { locale: 'en', source: 'DEFAULT' }
       },

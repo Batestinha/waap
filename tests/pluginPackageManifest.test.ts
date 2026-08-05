@@ -262,6 +262,7 @@ describe('plugin package manifest', () => {
           requiredPrincipal: ['active_subowner'],
           permission: 'vendor.run',
           requiresCurrentManagedGroupMembership: true,
+          currentManagedGroupMembershipMode: 'effective_scope',
           allowCurrentManagedGroupMemberConfigPath: 'access.allowMembers',
           requiredBotCapabilities: ['canSend']
         }

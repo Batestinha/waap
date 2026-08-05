@@ -153,7 +153,9 @@ function SubownerPanel(props: {
   const accounts = asArray(props.inventory.rows).map(asRecord).filter((account) => isSubownerTargetWid(accountWid(account)));
   const [filter, setFilter] = useState('');
   const [selectedWids, setSelectedWids] = useState<string[]>([]);
-  const activeSubowners = useMemo(() => new Set(props.rows.map((row) => accountWid(asRecord(row))).filter(Boolean)), [props.rows]);
+  const activeSubownerIdentityIds = useMemo(() => new Set(
+    props.rows.map((row) => accountIdentityId(asRecord(row))).filter(Boolean)
+  ), [props.rows]);
   const filteredAccounts = accounts.filter((account) => accountMatchesFilter(account, filter));
 
   const toggle = (wid: string, checked: boolean) => {
@@ -185,10 +187,11 @@ function SubownerPanel(props: {
           <div className="account-picker-list">
             {filteredAccounts.map((account, index) => {
               const wid = accountWid(account);
+              const identityId = accountIdentityId(account);
               const label = accountDisplayLabel(account);
               const reference = accountReference(account);
               return (
-                <label className="account-picker-row" key={wid || rowKey(account, index)}>
+                <label className="account-picker-row" key={identityId || wid || rowKey(account, index)}>
                   <Checkbox disabled={!wid} checked={Boolean(wid && selectedWids.includes(wid))} onChange={(event) => wid ? toggle(wid, event.target.checked) : undefined} />
                   <span className="account-picker-main">
                     <Typography.Text strong>{label}</Typography.Text>
@@ -197,7 +200,7 @@ function SubownerPanel(props: {
                   <Space wrap size={4}>
                     {account.knownType ? <Typography.Text code>{stringValue(account.knownType)}</Typography.Text> : null}
                     {account.accessPlane ? <Typography.Text code>{stringValue(account.accessPlane)}</Typography.Text> : null}
-                    {activeSubowners.has(wid) ? <Typography.Text type="success">subowner</Typography.Text> : null}
+                    {identityId && activeSubownerIdentityIds.has(identityId) ? <Typography.Text type="success">subowner</Typography.Text> : null}
                   </Space>
                 </label>
               );
@@ -407,6 +410,10 @@ function accountWid(account: JsonRecord): string {
   return stringValue(account.wid || account.lid || account.targetWid || account.principalWid);
 }
 
+function accountIdentityId(account: JsonRecord): string {
+  return stringValue(account.identityId || account.principalIdentityId);
+}
+
 function accountReference(account: JsonRecord): string {
   return [account.wid, account.lid].filter(Boolean).map(String).join(' / ');
 }
@@ -414,7 +421,7 @@ function accountReference(account: JsonRecord): string {
 function accountMatchesFilter(account: JsonRecord, filter: string): boolean {
   const query = filter.trim().toLowerCase();
   if (!query) return true;
-  return [accountDisplayLabel(account), account.displayName, account.wid, account.lid, account.knownType, account.accessPlane].filter(Boolean).some((value) => String(value).toLowerCase().includes(query));
+  return [accountDisplayLabel(account), account.displayName, account.phoneNumber, account.wid, account.lid, account.knownType, account.accessPlane].filter(Boolean).some((value) => String(value).toLowerCase().includes(query));
 }
 
 function accountDisplayLabel(account: JsonRecord): string {
@@ -422,18 +429,12 @@ function accountDisplayLabel(account: JsonRecord): string {
   if (displayName) {
     return displayName;
   }
-  return phoneLabelFromWid(accountWid(account)) ?? groupLabelFromWid(accountWid(account)) ?? displayNameForRecord(account, 'Unknown account');
+  return phoneLabel(account.phoneNumber) ?? groupLabelFromWid(accountWid(account)) ?? displayNameForRecord(account, 'Unknown account');
 }
 
-function phoneLabelFromWid(wid: string): string | undefined {
-  const [user = '', server = ''] = wid.split('@', 2);
-  if (server !== 'c.us') {
-    return undefined;
-  }
-  if (!/^\d{7,15}$/.test(user)) {
-    return undefined;
-  }
-  return `+${user}`;
+function phoneLabel(value: unknown): string | undefined {
+  const phoneNumber = stringValue(value).replace(/^\+/, '');
+  return /^\d{7,15}$/.test(phoneNumber) ? `+${phoneNumber}` : undefined;
 }
 
 function groupLabelFromWid(wid: string): string | undefined {

@@ -194,6 +194,28 @@ describe('OperatorConsoleWhatsAppWebSessionService', () => {
     });
   });
 
+  it('extracts the browser identity without depending on server-module closures', async () => {
+    const db = whatsappWebDbFixture();
+    const service = new OperatorConsoleWhatsAppWebSessionService({} as never, db as never);
+    const evaluate = vi.fn(async (callback: () => unknown) => {
+      const browserWindow = {
+        Store: {
+          Conn: {
+            wid: { user: '351912345678', server: 'c.us' }
+          }
+        }
+      };
+      return Function('window', `return (${callback.toString()})();`)(browserWindow);
+    });
+    const internals = service as unknown as {
+      page: { evaluate: typeof evaluate } | null;
+      readCurrentWhatsAppWebWid(): Promise<string | null>;
+    };
+    internals.page = { evaluate };
+
+    await expect(internals.readCurrentWhatsAppWebWid()).resolves.toBe('351912345678@c.us');
+  });
+
   it('repairs an existing browser when active session state was cleared', async () => {
     const db = whatsappWebDbFixture();
     const service = new OperatorConsoleWhatsAppWebSessionService({} as never, db as never);

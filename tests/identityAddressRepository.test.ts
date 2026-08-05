@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { PrismaClient, WaIdentity } from '@prisma/client';
+import type { Prisma, PrismaClient, WaIdentity } from '@prisma/client';
 import { IdentityAddressService } from '../src/platform/identity/identityAddressService';
 
 describe('IdentityAddressService repository integration', () => {
@@ -14,24 +14,19 @@ describe('IdentityAddressService repository integration', () => {
     await expect(resolver.findByWid('owner-device@lid')).resolves.toMatchObject({ id: 'owner-id' });
   });
 
-  it('expands aliases through persisted identity aliases', async () => {
+  it('normalizes a durable device-scoped WID inside the authoritative persisted lookup', async () => {
     const db = identityDb({
-      identities: [identity({ id: 'owner-id', wid: 'owner@c.us' })],
-      aliases: [
-        { identityId: 'owner-id', wid: 'owner@c.us' },
-        { identityId: 'owner-id', wid: 'owner-device@lid' }
-      ]
+      identities: [identity({ id: 'voter-id', wid: '351900000001@c.us' })],
+      aliases: [{ identityId: 'voter-id', wid: '219606660714619@lid' }]
     });
     const resolver = new IdentityAddressService(db);
 
-    await expect(resolver.aliasesFor('owner-device@lid')).resolves.toEqual([
-      'owner-device@lid',
-      'owner@c.us',
-      'owner@s.whatsapp.net'
-    ]);
+    await expect(resolver.findByWid('219606660714619:46@lid')).resolves.toMatchObject({
+      id: 'voter-id'
+    });
   });
 
-  it('matches any two refs that belong to the same identity', async () => {
+  it('resolves an observed device address to the persisted stable principal', async () => {
     const db = identityDb({
       identities: [identity({ id: 'owner-id', wid: 'owner@c.us' })],
       aliases: [
@@ -41,17 +36,117 @@ describe('IdentityAddressService repository integration', () => {
     });
     const resolver = new IdentityAddressService(db);
 
-    await expect(resolver.matches('owner-device@lid', 'owner@c.us')).resolves.toBe(true);
-    await expect(resolver.matches({ wid: 'owner-device@lid', aliases: [], fromMe: true }, 'owner@c.us')).resolves.toBe(true);
-    await expect(resolver.matches('other@c.us', 'owner@c.us')).resolves.toBe(false);
+    await expect(resolver.resolveStableIdentity('owner-device@lid')).resolves.toMatchObject({
+      identityId: 'owner-id',
+      canonicalWid: 'owner@c.us',
+      deliveryChatId: 'owner-device@lid'
+    });
+  });
+
+  it('returns the same stable identity id for every observed address of one principal', async () => {
+    const db = identityDb({
+      identities: [identity({ id: 'owner-id', wid: 'owner@c.us' })],
+      aliases: [
+        { identityId: 'owner-id', wid: 'owner@c.us' },
+        { identityId: 'owner-id', wid: 'owner-device@lid' }
+      ]
+    });
+    const resolver = new IdentityAddressService(db);
+
+    const [device, phone] = await Promise.all([
+      resolver.resolveStableIdentity('owner-device@lid'),
+      resolver.resolveStableIdentity('owner@c.us')
+    ]);
+    expect(device.identityId).toBe('owner-id');
+    expect(phone.identityId).toBe('owner-id');
+  });
+
+  it('matches configured accounts by authoritative identity across phone and LID addresses', async () => {
+    const db = identityDb({
+      identities: [identity({ id: 'bot-id', wid: '351920121402@c.us' })],
+      aliases: [
+        { identityId: 'bot-id', wid: '351920121402@c.us' },
+        { identityId: 'bot-id', wid: '118000720031768@lid' }
+      ]
+    });
+    const resolver = new IdentityAddressService(db);
+
+    await expect(resolver.matchConfiguredAccount({
+      wid: '351920121402@c.us',
+      phoneNumber: '351920121402'
+    }, '118000720031768@lid')).resolves.toEqual({
+      ok: true,
+      identityId: 'bot-id',
+      accountWid: '351920121402@c.us',
+      phoneNumber: '351920121402'
+    });
+  });
+
+  it('resolves durable principals by identity id without deriving them from a stored wid', async () => {
+    const db = identityDb({
+      identities: [identity({ id: 'owner-id', wid: 'owner-device@lid', displayName: ' Owner ' })],
+      aliases: [
+        { identityId: 'owner-id', wid: 'owner-device@lid' },
+        { identityId: 'owner-id', wid: '351900000000@c.us' }
+      ]
+    });
+    const resolver = new IdentityAddressService(db);
+
+    await expect(resolver.resolveStableIdentityById('owner-id')).resolves.toMatchObject({
+      identityId: 'owner-id',
+      canonicalWid: '351900000000@c.us',
+      deliveryChatId: 'owner-device@lid',
+      dedupeKey: 'identity:owner-id',
+      displayName: 'Owner'
+    });
+    await expect(resolver.resolveStableIdentityById('missing-id')).rejects.toThrow(
+      'Authoritative identity missing-id is unavailable.'
+    );
+  });
+
+  it('creates and resolves an explicitly validated platform system principal', async () => {
+    const db = identityDb({ identities: [], aliases: [] });
+    const resolver = new IdentityAddressService(db);
+
+    const created = await resolver.ensureIdentity('operator-console@system', 'Operator Console');
+
+    expect(created).toMatchObject({
+      wid: 'operator-console@system',
+      displayName: 'Operator Console'
+    });
+    await expect(resolver.resolveStableIdentity('operator-console@system')).resolves.toMatchObject({
+      identityId: created.id,
+      canonicalWid: 'operator-console@system'
+    });
+    await expect(resolver.ensureIdentity('invalid@internal')).rejects.toThrow(
+      'Authoritative identity is unavailable'
+    );
+  });
+
+  it('fails closed when the same WID is split between a primary and another identity alias', async () => {
+    const db = identityDb({
+      identities: [
+        identity({ id: 'primary-owner', wid: '351900000001@c.us' }),
+        identity({ id: 'alias-owner', wid: 'alias-owner@lid' })
+      ],
+      aliases: [{ identityId: 'alias-owner', wid: '351900000001@c.us' }]
+    });
+    const resolver = new IdentityAddressService(db);
+
+    await expect(resolver.findByWid('351900000001@c.us')).rejects.toThrow(
+      'belong to multiple principals (alias-owner, primary-owner)'
+    );
+    await expect(resolver.findByWid('351900000001@s.whatsapp.net')).rejects.toThrow(
+      'belong to multiple principals (alias-owner, primary-owner)'
+    );
   });
 });
 
-function identity(input: { id: string; wid: string }): WaIdentity {
+function identity(input: { id: string; wid: string; displayName?: string | null }): WaIdentity {
   return {
     id: input.id,
     wid: input.wid,
-    displayName: null,
+    displayName: input.displayName ?? null,
     firstSeenAt: new Date('2026-06-10T00:00:00.000Z'),
     lastSeenAt: new Date('2026-06-10T00:00:00.000Z')
   };
@@ -61,14 +156,17 @@ function identityDb(input: {
   identities: WaIdentity[];
   aliases: Array<{ identityId: string; wid: string }>;
 }): PrismaClient {
-  return {
+  const aliases = input.aliases.map((alias, index) => ({ ...alias, id: `alias-${index + 1}` }));
+  const db = {
+    $transaction: async <T>(callback: (tx: Prisma.TransactionClient) => Promise<T>) => {
+      return await callback(db as unknown as Prisma.TransactionClient);
+    },
+    $executeRaw: async () => 1,
     waIdentity: {
-      findFirst: async (args: { where: { wid: { in: string[] } }; include?: { aliases?: unknown } }) => {
-        const row = input.identities.find((identityRow) => args.where.wid.in.includes(identityRow.wid));
-        if (!row) return null;
-        return args.include?.aliases
-          ? { ...row, aliases: input.aliases.filter((alias) => alias.identityId === row.id).map((alias) => ({ wid: alias.wid })) }
-          : row;
+      findMany: async (args: { where: { wid: { in: string[] } } }) => {
+        return input.identities
+          .filter((identityRow) => args.where.wid.in.includes(identityRow.wid))
+          .map((row) => ({ id: row.id }));
       },
       findUnique: async (args: { where: { id?: string; wid?: string }; include?: { aliases?: unknown } }) => {
         const row = args.where.id
@@ -78,29 +176,46 @@ function identityDb(input: {
           return null;
         }
         return args.include?.aliases
-          ? { ...row, aliases: input.aliases.filter((alias) => alias.identityId === row.id).map((alias) => ({ wid: alias.wid })) }
+          ? { ...row, aliases: aliases.filter((alias) => alias.identityId === row.id).map((alias) => ({ wid: alias.wid })) }
           : row;
+      },
+      update: async (args: { where: { id: string }; data: Partial<WaIdentity> }) => {
+        const row = input.identities.find((candidate) => candidate.id === args.where.id);
+        if (!row) throw new Error(`Unknown identity ${args.where.id}`);
+        Object.assign(row, args.data);
+        return row;
+      },
+      create: async (args: { data: { wid: string; displayName?: string | null } }) => {
+        const row = identity({
+          id: `identity-${input.identities.length + 1}`,
+          wid: args.data.wid,
+          ...(args.data.displayName !== undefined ? { displayName: args.data.displayName } : {})
+        });
+        input.identities.push(row);
+        return row;
       }
     },
     waIdentityAlias: {
-      findFirst: async (args: { where: { wid: { in: string[] } }; include?: { identity?: unknown } }) => {
-        const alias = input.aliases.find((row) => args.where.wid.in.includes(row.wid));
-        const foundIdentity = alias ? input.identities.find((row) => row.id === alias.identityId) : null;
-        return alias && foundIdentity && args.include?.identity
-          ? {
-              ...alias,
-              identity: {
-                ...foundIdentity,
-                aliases: input.aliases.filter((row) => row.identityId === foundIdentity.id).map((row) => ({ wid: row.wid }))
-              }
-            }
-          : alias ?? null;
+      findMany: async (args: { where: { wid: { in: string[] } } }) => {
+        return aliases
+          .filter((row) => args.where.wid.in.includes(row.wid))
+          .map((row) => ({ identityId: row.identityId }));
       },
-      findUnique: async (args: { where: { wid: string }; include?: { identity?: boolean } }) => {
-        const alias = input.aliases.find((row) => row.wid === args.where.wid);
-        const foundIdentity = alias ? input.identities.find((row) => row.id === alias.identityId) : null;
-        return alias && foundIdentity && args.include?.identity ? { ...alias, identity: foundIdentity } : alias ?? null;
+      findUnique: async (args: { where: { wid: string } }) => {
+        return aliases.find((row) => row.wid === args.where.wid) ?? null;
+      },
+      update: async (args: { where: { id: string }; data: Record<string, unknown> }) => {
+        const alias = aliases.find((row) => row.id === args.where.id);
+        if (!alias) throw new Error(`Unknown alias ${args.where.id}`);
+        Object.assign(alias, args.data);
+        return alias;
+      },
+      create: async (args: { data: { identityId: string; wid: string } }) => {
+        const alias = { ...args.data, id: `alias-${aliases.length + 1}` };
+        aliases.push(alias);
+        return alias;
       }
     }
-  } as unknown as PrismaClient;
+  };
+  return db as unknown as PrismaClient;
 }

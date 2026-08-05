@@ -4,13 +4,16 @@
   "name": "Community Events",
   "description": "Guided event polls, unplanned event groups, event subgroup lifecycle, and scoped calendar export for managed communities.",
   "kind": "managed_group",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "coreApiRange": ">=0.2.0",
   "entrypoint": "index.js",
   "messageNamespace": "official.community-events",
   "descriptionKey": "official.community-events.description",
   "commands": [
     "/event",
+    "/event new",
+    "/event edit",
+    "/event list",
     "/event status",
     "/event cancel"
   ],
@@ -22,20 +25,49 @@
     "aliases": ["event", "calendar", "activities"],
     "topics": [
       {
+        "topicId": "overview-events",
+        "titleKey": "official.community-events.help.feature.title",
+        "summaryKey": "official.community-events.help.feature.summary",
+        "order": 5,
+        "commands": ["/event"],
+        "exampleKeys": ["official.community-events.help.overview.example"],
+        "keywords": ["event", "help", "usage"]
+      },
+      {
         "topicId": "create-events",
         "titleKey": "official.community-events.help.create.title",
         "summaryKey": "official.community-events.help.create.summary",
         "order": 10,
-        "commands": ["/event"],
+        "commands": ["/event new"],
         "instructionKeys": ["official.community-events.help.create.instruction"],
         "exampleKeys": ["official.community-events.help.create.example"],
         "keywords": ["create", "poll", "activity", "calendar"]
       },
       {
+        "topicId": "edit-events",
+        "titleKey": "official.community-events.help.edit.title",
+        "summaryKey": "official.community-events.help.edit.summary",
+        "order": 20,
+        "commands": ["/event edit"],
+        "instructionKeys": ["official.community-events.help.edit.instruction"],
+        "exampleKeys": ["official.community-events.help.edit.example"],
+        "keywords": ["edit", "update", "rename", "date"]
+      },
+      {
+        "topicId": "list-events",
+        "titleKey": "official.community-events.help.list.title",
+        "summaryKey": "official.community-events.help.list.summary",
+        "order": 30,
+        "commands": ["/event list"],
+        "instructionKeys": ["official.community-events.help.list.instruction"],
+        "exampleKeys": ["official.community-events.help.list.example"],
+        "keywords": ["list", "future", "upcoming"]
+      },
+      {
         "topicId": "inspect-events",
         "titleKey": "official.community-events.help.inspect.title",
         "summaryKey": "official.community-events.help.inspect.summary",
-        "order": 20,
+        "order": 40,
         "commands": ["/event status"],
         "exampleKeys": ["official.community-events.help.status.example"],
         "keywords": ["status", "configuration"]
@@ -44,7 +76,7 @@
         "topicId": "cancel-events",
         "titleKey": "official.community-events.help.cancel.title",
         "summaryKey": "official.community-events.help.cancel.summary",
-        "order": 30,
+        "order": 50,
         "commands": ["/event cancel"],
         "instructionKeys": ["official.community-events.help.cancel.instruction"],
         "exampleKeys": ["official.community-events.help.cancel.example"],
@@ -71,6 +103,17 @@
           "access": "read"
         }
       ]
+    },
+    {
+      "serviceId": "official.community-events.subgroup-ownership.v1",
+      "description": "Resolve whether a managed subgroup is owned by an event lifecycle.",
+      "methods": [
+        {
+          "name": "resolve",
+          "access": "read",
+          "availability": "installed"
+        }
+      ]
     }
   ],
   "requiredPermissions": [
@@ -84,7 +127,9 @@
     "event.close",
     "event.provisioningRecovery",
     "event.cleanup",
-    "event.weatherForecast"
+    "event.editRepair",
+    "event.weatherForecast",
+    "event.questionKeyRenameRecovery"
   ],
   "cancellation": {
     "workflows": [
@@ -94,7 +139,7 @@
         "mode": "core-flow",
         "scope": "actor-chat",
         "commands": [
-          "/event"
+          "/event new"
         ],
         "cancellableStates": [
           "active"
@@ -106,6 +151,26 @@
         ],
         "effects": [
           "discard-event-draft"
+        ]
+      },
+      {
+        "id": "event-edit",
+        "description": "Guided structured update of an existing event lifecycle.",
+        "mode": "core-flow",
+        "scope": "actor-chat",
+        "commands": [
+          "/event edit"
+        ],
+        "cancellableStates": [
+          "active"
+        ],
+        "terminalStates": [
+          "completed",
+          "cancelled",
+          "expired"
+        ],
+        "effects": [
+          "discard-event-update-draft"
         ]
       },
       {
@@ -134,7 +199,8 @@
         "mode": "plugin-handler",
         "scope": "actor-chat",
         "commands": [
-          "/event"
+          "/event new",
+          "/event edit"
         ],
         "cancellableStates": [
           "active"
@@ -187,7 +253,7 @@
       "migrations": "migrations/events"
     }
   ],
-  "dataVersion": "3",
+  "dataVersion": "8",
   "assistant": {
     "summary": "Guided event creation with scoped polls, unplanned attendee subgroups, and calendar export.",
     "useCases": [
@@ -212,7 +278,21 @@
         "intent": "event_create",
         "description": "Start a guided event creation flow.",
         "commands": [
-          "/event"
+          "/event new"
+        ]
+      },
+      {
+        "intent": "event_edit",
+        "description": "Update an event by ID, title, or current event subgroup.",
+        "commands": [
+          "/event edit"
+        ]
+      },
+      {
+        "intent": "event_list",
+        "description": "List future active events in chronological order.",
+        "commands": [
+          "/event list"
         ]
       },
       {
@@ -256,7 +336,12 @@
         "ui": {
           "widget": "toggle",
           "helpText": "Enable guided event creation in this scope."
-        }
+        },
+        "relatedCommandIds": [
+          "/event new",
+          "/event edit",
+          "/event status"
+        ]
       },
       {
         "id": "plugin.official.community-events.timezone",
@@ -272,7 +357,12 @@
         "ui": {
           "widget": "select",
           "helpText": "IANA timezone used when combining event date and time answers."
-        }
+        },
+        "relatedCommandIds": [
+          "/event new",
+          "/event edit",
+          "/event status"
+        ]
       },
       {
         "id": "plugin.official.community-events.eventProfiles",
@@ -292,13 +382,19 @@
           "builderId": "official.community-events.event-profiles.v1",
           "builderEndpoints": {
             "options": "/api/v1/plugins/official.community-events/profiles/:scopeId/options",
+            "renameQuestion": "/api/v1/plugins/official.community-events/profiles/:scopeId/questions/rename",
             "calendarState": "/api/v1/plugins/official.community-events/calendar/:scopeId/:calendarId",
             "setFunnel": "/api/v1/plugins/official.community-events/calendar/:scopeId/:calendarId/funnel",
             "publish": "/api/v1/plugins/official.community-events/calendar/:scopeId/:calendarId/publish",
             "rotateToken": "/api/v1/plugins/official.community-events/calendar/:scopeId/:calendarId/token"
           },
           "helpText": "Event profile definitions, canonical locations, calendars, and event forecast delivery managed by the event profile builder."
-        }
+        },
+        "relatedCommandIds": [
+          "/event new",
+          "/event edit",
+          "/event status"
+        ]
       },
       {
         "id": "plugin.official.community-events.calendars",
@@ -318,7 +414,12 @@
           "builderId": "official.community-events.event-profiles.v1",
           "hideWhenBuilderMounted": true,
           "helpText": "Reusable calendar export resources managed by the event profile builder."
-        }
+        },
+        "relatedCommandIds": [
+          "/event new",
+          "/event edit",
+          "/event status"
+        ]
       },
       {
         "id": "plugin.official.community-events.adoption",
@@ -340,7 +441,12 @@
           },
           "hideWhenBuilderMounted": true,
           "helpText": "Adopt an existing WhatsApp poll or event group into official.community-events lifecycle management."
-        }
+        },
+        "relatedCommandIds": [
+          "/event new",
+          "/event edit",
+          "/event status"
+        ]
       },
       {
         "id": "plugin.official.community-events.cleanup.retryDelaysMinutes",
@@ -358,7 +464,12 @@
         "ui": {
           "widget": "number",
           "helpText": "Retry delays, in minutes, for subgroup transcript capture or deletion failures."
-        }
+        },
+        "relatedCommandIds": [
+          "/event new",
+          "/event edit",
+          "/event status"
+        ]
       },
       {
         "id": "plugin.official.community-events.cleanup.lastFailureMessage",
@@ -373,7 +484,12 @@
         "ui": {
           "widget": "text",
           "helpText": "Most recent subgroup transcript capture or deletion failure."
-        }
+        },
+        "relatedCommandIds": [
+          "/event new",
+          "/event edit",
+          "/event status"
+        ]
       },
       {
         "id": "plugin.official.community-events.cleanup.lastFailureAt",
@@ -388,7 +504,12 @@
         "ui": {
           "widget": "text",
           "helpText": "ISO timestamp for the most recent subgroup cleanup failure."
-        }
+        },
+        "relatedCommandIds": [
+          "/event new",
+          "/event edit",
+          "/event status"
+        ]
       }
     ],
     "internalConfigPaths": []

@@ -1,7 +1,7 @@
 import { copyFile, mkdir, mkdtemp, readdir, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   createPluginDatabaseRegistry,
   migratePluginDatabases
@@ -14,10 +14,13 @@ import {
   eventsDatabase,
   getEvent,
   insertEvent,
+  listVotes,
   type EventGroupLifecycleStatus,
   type EventStatus,
-  type StoredEventRecord
+  type NewStoredEventRecord
 } from '../../../../src/plugins/official/community-events/store';
+import { finalizeEventIdentityMigration } from '../../../../src/plugins/official/community-events/identityMigration';
+import { eventsPlugin } from '../../../../src/plugins/official/community-events';
 
 describe('official.community-events event-record migrations', () => {
   const roots: string[] = [];
@@ -194,7 +197,276 @@ describe('official.community-events event-record migrations', () => {
     )).toBeDefined();
     migratedRegistry.closeAll();
   });
+
+  it('losslessly finalizes pre-migration actor and voter identities and fails closed before changing unresolved rows', async () => {
+    const rootDir = await mkdtemp(path.join(os.tmpdir(), 'community-events-actor-identity-'));
+    const preIdentityPackageDir = await mkdtemp(path.join(os.tmpdir(), 'community-events-pre-identity-'));
+    roots.push(rootDir, preIdentityPackageDir);
+    const sourceMigrationDir = path.resolve(
+      'src/plugins/official/community-events/migrations/events'
+    );
+    const preIdentityMigrationDir = path.join(preIdentityPackageDir, 'migrations', 'events');
+    await mkdir(preIdentityMigrationDir, { recursive: true });
+    const preIdentityMigrations = (await readdir(sourceMigrationDir))
+      .filter((name) => name.endsWith('.sql') && name < '021_');
+    await Promise.all(preIdentityMigrations.map((name) => copyFile(
+      path.join(sourceMigrationDir, name),
+      path.join(preIdentityMigrationDir, name)
+    )));
+    const migrationOptions = {
+      rootDir,
+      whatsAppAccountId: 'profile-1',
+      pluginId: EVENTS_PLUGIN_ID,
+      declarations: eventsDatabases
+    };
+    await migratePluginDatabases({ ...migrationOptions, packageDir: preIdentityPackageDir });
+    const registry = createPluginDatabaseRegistry(migrationOptions);
+    const db = eventsDatabase(registry);
+    insertPreIdentityEvent(db, 'pre-identity-row');
+    db.run(
+      `INSERT INTO event_votes (
+         event_id, voter_wid, selected_option_ids_json, selected_option_names_json,
+         selected_option_numbers_json, interacted_at, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      'pre-identity-row',
+      '351900000001@c.us',
+      '["yes"]',
+      '["Yes"]',
+      '[1]',
+      '2026-07-10T10:01:00.000Z',
+      '2026-07-10T10:01:01.000Z'
+    );
+    db.run(
+      `INSERT INTO event_votes (
+         event_id, voter_wid, selected_option_ids_json, selected_option_names_json,
+         selected_option_numbers_json, interacted_at, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      'pre-identity-row',
+      '987654321@lid',
+      '["no"]',
+      '["No"]',
+      '[2]',
+      '2026-07-10T10:02:00.000Z',
+      '2026-07-10T10:02:01.000Z'
+    );
+    registry.closeAll();
+
+    await migratePluginDatabases({
+      ...migrationOptions,
+      packageDir: path.resolve('src/plugins/official/community-events')
+    });
+    const migratedRegistry = createPluginDatabaseRegistry(migrationOptions);
+    const migratedDb = eventsDatabase(migratedRegistry);
+
+    expect(migratedDb.get(
+      `SELECT id, actor_wid, actor_identity_id
+         FROM event_records
+        WHERE id = ?`,
+      'pre-identity-row'
+    )).toEqual({
+      id: 'pre-identity-row',
+      actor_wid: 'creator@c.us',
+      actor_identity_id: null
+    });
+    expect(migratedDb.all(
+      `SELECT event_id, voter_wid, voter_identity_id,
+              selected_option_ids_json, selected_option_names_json,
+              selected_option_numbers_json, interacted_at, updated_at
+         FROM event_votes
+        ORDER BY voter_wid ASC`
+    )).toEqual([
+      {
+        event_id: 'pre-identity-row',
+        voter_wid: '351900000001@c.us',
+        voter_identity_id: null,
+        selected_option_ids_json: '["yes"]',
+        selected_option_names_json: '["Yes"]',
+        selected_option_numbers_json: '[1]',
+        interacted_at: '2026-07-10T10:01:00.000Z',
+        updated_at: '2026-07-10T10:01:01.000Z'
+      },
+      {
+        event_id: 'pre-identity-row',
+        voter_wid: '987654321@lid',
+        voter_identity_id: null,
+        selected_option_ids_json: '["no"]',
+        selected_option_names_json: '["No"]',
+        selected_option_numbers_json: '[2]',
+        interacted_at: '2026-07-10T10:02:00.000Z',
+        updated_at: '2026-07-10T10:02:01.000Z'
+      }
+    ]);
+
+    await expect(finalizeEventIdentityMigration(migratedDb, async (wid) => {
+      if (wid === '987654321@lid') {
+        throw new Error('authoritative identity unavailable');
+      }
+      return wid === 'creator@c.us' ? 'identity-creator' : 'identity-voter';
+    })).rejects.toThrow('authoritative identity unavailable');
+    expect(migratedDb.get<{ actor_identity_id: string | null }>(
+      'SELECT actor_identity_id FROM event_records WHERE id = ?',
+      'pre-identity-row'
+    )?.actor_identity_id).toBeNull();
+    expect(migratedDb.all<{ voter_identity_id: string | null }>(
+      'SELECT voter_identity_id FROM event_votes ORDER BY voter_wid ASC'
+    )).toEqual([
+      { voter_identity_id: null },
+      { voter_identity_id: null }
+    ]);
+
+    const migrationInfo = vi.fn();
+    await expect(eventsPlugin.lifecycle?.migrateData?.({
+      pluginId: EVENTS_PLUGIN_ID,
+      fromVersion: '0.5.0',
+      toVersion: eventsPlugin.manifest.version,
+      fromDataVersion: '7',
+      toDataVersion: '8',
+      logger: { info: migrationInfo } as never,
+      pluginDataStore: {} as never,
+      databases: migratedRegistry,
+      resolvePersistedIdentityId: async (wid) => (
+        wid === 'creator@c.us' ? 'identity-creator' : 'identity-voter'
+      )
+    })).resolves.toBeUndefined();
+    expect(migrationInfo).toHaveBeenCalledWith({
+      actorRowsBackfilled: 1,
+      voteRowsBefore: 2,
+      voteRowsAfter: 1,
+      voteTableRebuilt: true
+    }, 'Finalized official.community-events authoritative identity data');
+    expect(getEvent(migratedDb, 'pre-identity-row')).toMatchObject({
+      id: 'pre-identity-row',
+      actorIdentityId: 'identity-creator',
+      actorWid: 'creator@c.us'
+    });
+    expect(listVotes(migratedDb, 'pre-identity-row')).toEqual([
+      expect.objectContaining({
+        voterIdentityId: 'identity-voter',
+        voterWid: '987654321@lid',
+        selectedOptionIds: ['no'],
+        selectedOptionNames: ['No'],
+        selectedOptionNumbers: [2]
+      })
+    ]);
+    expect(migratedDb.all<{ name: string; notnull: number; pk: number }>(
+      'PRAGMA table_info(event_votes)'
+    )).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: 'voter_identity_id', notnull: 1, pk: 2 })
+    ]));
+    expect(() => migratedDb.run(
+      'UPDATE event_records SET updated_at = ? WHERE id = ?',
+      '2026-07-10T10:03:00.000Z',
+      'pre-identity-row'
+    )).not.toThrow();
+    expect(() => migratedDb.run(
+      'UPDATE event_records SET actor_identity_id = NULL WHERE id = ?',
+      'pre-identity-row'
+    )).toThrow('event actor identity is required');
+    expect(() => insertEvent(migratedDb, {
+      ...migrationEvent('missing-stable-id'),
+      actorIdentityId: ''
+    })).toThrow('authoritative actor identity id');
+
+    expect(() => insertPreIdentityEvent(migratedDb, 'missing-db-actor'))
+      .toThrow('event actor identity is required');
+    expect(() => migratedDb.run(
+      `INSERT INTO event_votes (
+         event_id, voter_wid, selected_option_ids_json, selected_option_names_json,
+         selected_option_numbers_json, interacted_at, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      'pre-identity-row',
+      'missing-identity@lid',
+      '["yes"]',
+      '["Yes"]',
+      '[1]',
+      '2026-07-10T10:04:00.000Z',
+      '2026-07-10T10:04:01.000Z'
+    )).toThrow(/NOT NULL constraint failed: event_votes[.]voter_identity_id/);
+    expect(() => migratedDb.run(
+      `UPDATE event_votes
+          SET voter_identity_id = NULL
+        WHERE event_id = ? AND voter_identity_id = ?`,
+      'pre-identity-row',
+      'identity-voter'
+    )).toThrow(/NOT NULL constraint failed: event_votes[.]voter_identity_id/);
+
+    let insertedDuringResolution = false;
+    await expect(finalizeEventIdentityMigration(migratedDb, async (wid) => {
+      if (!insertedDuringResolution) {
+        insertedDuringResolution = true;
+        migratedDb.run(
+          `INSERT INTO event_votes (
+             event_id, voter_identity_id, voter_wid,
+             selected_option_ids_json, selected_option_names_json,
+             selected_option_numbers_json, interacted_at, updated_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          'pre-identity-row',
+          'identity-late-voter',
+          'late-voter@lid',
+          '["yes"]',
+          '["Yes"]',
+          '[1]',
+          '2026-07-10T10:05:00.000Z',
+          '2026-07-10T10:05:01.000Z'
+        );
+      }
+      return wid === 'creator@c.us' ? 'identity-creator' : 'identity-voter';
+    })).rejects.toThrow('changed while authoritative identities were resolving');
+    expect(listVotes(migratedDb, 'pre-identity-row')).toEqual([
+      expect.objectContaining({ voterIdentityId: 'identity-late-voter', voterWid: 'late-voter@lid' }),
+      expect.objectContaining({ voterIdentityId: 'identity-voter', voterWid: '987654321@lid' })
+    ]);
+
+    await expect(finalizeEventIdentityMigration(migratedDb, async (wid) => {
+      if (wid === 'creator@c.us') return 'identity-creator';
+      if (wid === 'late-voter@lid') return 'identity-late-voter';
+      return 'identity-voter';
+    })).resolves.toEqual({
+      actorRowsBackfilled: 0,
+      voteRowsBefore: 2,
+      voteRowsAfter: 2,
+      voteTableRebuilt: false
+    });
+    expect(eventsPlugin.manifest.dataVersion).toBe('8');
+    migratedRegistry.closeAll();
+  });
 });
+
+function insertPreIdentityEvent(
+  db: ReturnType<typeof eventsDatabase>,
+  id: string
+): void {
+  db.run(
+    `INSERT INTO event_records (
+      id, scope_id, profile_id, profile_revision, profile_label, origin,
+      event_status, group_lifecycle_status, calendar_status,
+      actor_wid, actor_label, response_classes_json, answers_json,
+      starts_at, timezone, close_at, cleanup_at, group_title,
+      calendar_duration_minutes, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    id,
+    'scope-1',
+    'climbing',
+    'profile-revision-test',
+    'Climbing',
+    'created',
+    'active',
+    'poll_open',
+    'included',
+    'creator@c.us',
+    'Creator',
+    '[]',
+    '{}',
+    '2026-07-11T09:00:00.000Z',
+    'Europe/Lisbon',
+    '2026-07-10T23:30:00.000Z',
+    '2026-07-12T09:00:00.000Z',
+    `Event ${id}`,
+    180,
+    '2026-07-10T10:00:00.000Z',
+    '2026-07-10T10:00:00.000Z'
+  );
+}
 
 function insertMigrationFixture(
   db: ReturnType<typeof eventsDatabase>,
@@ -203,16 +475,27 @@ function insertMigrationFixture(
   groupLifecycleStatus: EventGroupLifecycleStatus,
   error?: string
 ): void {
+  insertEvent(db, migrationEvent(id, eventStatus, groupLifecycleStatus, error));
+}
+
+function migrationEvent(
+  id: string,
+  eventStatus: EventStatus = 'active',
+  groupLifecycleStatus: EventGroupLifecycleStatus = 'poll_open',
+  error?: string
+): NewStoredEventRecord {
   const now = '2026-07-10T10:00:00.000Z';
-  const event: StoredEventRecord = {
+  return {
     id,
     scopeId: 'scope-1',
     profileId: 'climbing',
+    profileRevision: 'profile-revision-test',
     profileLabel: 'Climbing',
     origin: 'created',
     eventStatus,
     groupLifecycleStatus,
     calendarStatus: eventStatus === 'cancelled' || eventStatus === 'failed' ? 'hidden' : 'included',
+    actorIdentityId: 'identity-creator',
     actorWid: 'creator@c.us',
     actorLabel: 'Creator',
     pollOptions: [],
@@ -230,5 +513,4 @@ function insertMigrationFixture(
     ...(groupLifecycleStatus === 'cleaned' ? { cleanedAt: now } : {}),
     ...(error ? { error } : {})
   };
-  insertEvent(db, event);
 }

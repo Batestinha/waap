@@ -7,6 +7,7 @@ import { addressBookSyncManifest } from '../../../../src/plugins/official/addres
 import { parseAddressBookSyncConfig } from '../../../../src/plugins/official/address-book-sync/config';
 import { planAddressBookSync } from '../../../../src/plugins/official/address-book-sync/sync';
 import { MemoryPluginEphemeralStore } from '../../../../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
+import { pluginParticipantIdentity } from '../../../../src/platform/pluginRuntime/runtime/pluginParticipantIdentity';
 import { runtimeContext } from './testUtils';
 
 describe('official.address-book-sync', () => {
@@ -36,7 +37,23 @@ describe('official.address-book-sync', () => {
     expect(getGroupParticipants).not.toHaveBeenCalled();
   });
 
+  it('uses the boundary-resolved actor identity for scoped configuration', async () => {
+    const configFor = vi.fn().mockResolvedValue({ enabled: false });
+    const hooks = createAddressBookSyncHooks(runtimeContext({
+      pluginId: addressBookSyncManifest.pluginId,
+      manifest: addressBookSyncManifest,
+      configFor
+    }));
+
+    await expect(hooks.onParticipantChange?.(participantEvent({
+      actorIdentity: participantIdentity('admin@lid')
+    }))).resolves.toBeUndefined();
+
+    expect(configFor).toHaveBeenCalledWith('scope-1', 'identity:admin@lid');
+  });
+
   it('saves unknown joining members with participant display names', async () => {
+    const isKnownContact = vi.fn(async () => false);
     const hooks = createAddressBookSyncHooks(runtimeContext({
       pluginId: addressBookSyncManifest.pluginId,
       manifest: addressBookSyncManifest,
@@ -44,21 +61,21 @@ describe('official.address-book-sync', () => {
       getGroupParticipants: vi.fn(async () => [
         { wid: 'member@lid', displayName: 'Ana Rocha', isAdmin: false, isSuperAdmin: false }
       ]),
-      isKnownContact: vi.fn(async () => false),
-      resolveIdentityAddress: vi.fn(async () => ({
-        originalWid: 'member@lid',
-        deliveryChatId: 'member@lid',
-        canonicalWid: '351900000001@c.us',
-        mentionWid: '351900000001@c.us',
-        addressBookWid: '351900000001@c.us',
-        phoneWids: ['351900000001@c.us'],
-        lidWids: ['member@lid'],
-        aliases: ['member@lid', '351900000001@c.us'],
-        dedupeKey: 'identity:member'
-      }))
+      isKnownContact,
+      resolveIdentityAddress: vi.fn(async () => identityAddressResolution(
+        'member@lid',
+        ['member@lid', '351900000001@c.us'],
+        'member@lid'
+      ))
     }));
 
-    await expect(hookActions(hooks.onParticipantChange?.(participantEvent({ affectedWids: ['member@lid'] })))).resolves.toEqual([
+    await expect(hookActions(hooks.onParticipantChange?.(participantEvent({
+      affectedIdentities: [participantIdentity(
+        'member@lid',
+        ['member@lid', '351900000001@c.us'],
+        'member@lid'
+      )]
+    })))).resolves.toEqual([
       {
         type: 'contact.saveToAddressBook',
         wid: '351900000001@c.us',
@@ -67,6 +84,8 @@ describe('official.address-book-sync', () => {
         reason: 'official.address-book-sync'
       }
     ]);
+    expect(isKnownContact).toHaveBeenCalledTimes(1);
+    expect(isKnownContact).toHaveBeenCalledWith('351900000001@c.us');
   });
 
   it('uses the target wid when no participant display name is available', async () => {
@@ -80,7 +99,9 @@ describe('official.address-book-sync', () => {
       isKnownContact: vi.fn(async () => false)
     }));
 
-    const actions = await hookActions(hooks.onParticipantChange?.(participantEvent({ affectedWids: ['new@c.us'] })));
+    const actions = await hookActions(hooks.onParticipantChange?.(participantEvent({
+      affectedIdentities: [participantIdentity('new@c.us')]
+    })));
 
     expect(actions).toMatchObject([
       {
@@ -105,10 +126,10 @@ describe('official.address-book-sync', () => {
     }));
 
     const first = await hookActions(hooks.onParticipantChange?.(participantEvent({
-      affectedWids: ['known@c.us', 'new@c.us']
+      affectedIdentities: [participantIdentity('known@c.us'), participantIdentity('new@c.us')]
     })));
     const second = await hookActions(hooks.onParticipantChange?.(participantEvent({
-      affectedWids: ['new@c.us']
+      affectedIdentities: [participantIdentity('new@c.us')]
     })));
 
     expect(first).toEqual([
@@ -164,7 +185,7 @@ describe('official.address-book-sync', () => {
         { wid: 'ana@c.us', displayName: 'Ana Rocha', isAdmin: false, isSuperAdmin: false },
         { wid: 'bea@c.us', displayName: 'Bea Costa', isAdmin: false, isSuperAdmin: false }
       ],
-      targetWids: ['ana@c.us', 'bea@c.us']
+      targetIdentities: [participantIdentity('ana@c.us'), participantIdentity('bea@c.us')]
     };
 
     const dryRun = await planAddressBookSync({ ...input, dryRun: true });
@@ -197,8 +218,12 @@ describe('official.address-book-sync', () => {
         { wid: 'bot@c.us', displayName: 'Bot', isAdmin: true, isSuperAdmin: false },
         { wid: 'new@c.us', displayName: 'New', isAdmin: false, isSuperAdmin: false }
       ],
-      targetWids: ['known@c.us', 'bot@c.us', 'new@c.us'],
-      botWids: ['bot@c.us']
+      targetIdentities: [
+        participantIdentity('known@c.us'),
+        participantIdentity('bot@c.us'),
+        participantIdentity('new@c.us')
+      ],
+      botIdentityIds: [participantIdentity('bot@c.us').identityId]
     });
 
     expect(plan.actions).toEqual([
@@ -231,8 +256,13 @@ function participantEvent(overrides: Partial<PluginParticipantChangeEvent> = {})
     receivedAt: new Date('2026-07-19T12:00:00.000Z'),
     eventId: 'event-1',
     chatId: 'group@g.us',
-    affectedWids: ['new@c.us'],
+    affectedIdentities: [participantIdentity('new@c.us')],
+    botIdentityIds: [],
     action: 'join',
     ...overrides
   };
+}
+
+function participantIdentity(wid: string, aliases: string[] = [wid], deliveryChatId = aliases[0] ?? wid) {
+  return pluginParticipantIdentity(identityAddressResolution(wid, aliases, deliveryChatId));
 }

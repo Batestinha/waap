@@ -18,10 +18,10 @@ import { validatePluginManifest, type PluginDependency } from '../manifest';
 import type { TranslateFn } from '../../i18n';
 import type { AuditLogger } from '../../audit/auditLog';
 import { PrismaAuditLogger } from '../../audit/auditLog';
-import { IdentityRepository } from '../../governance/owners/identityRepository';
 import { logger as defaultLogger } from '../../logging/logger';
 import type { BotPlugin, PluginLifecycleContext } from '../types';
 import type { PluginIdentityConfigMutationResult } from '../runtime/pluginRuntimeContext';
+import { IdentityAddressService } from '../../identity/identityAddressService';
 import { satisfiesSemverRange } from '../semver';
 import { PLUGIN_CORE_API_VERSION } from '../coreApiVersion';
 import {
@@ -168,7 +168,7 @@ export type PluginTrustResult =
   | { kind: 'updated'; pluginId: string; trustLevel: PluginTrustLevel };
 
 export class PluginManager {
-  private readonly identities: IdentityRepository;
+  private readonly identityAddresses: IdentityAddressService;
   private readonly policy: PluginLoadPolicy;
   private readonly packageSource: PluginPackageSourceService;
   private readonly whatsAppAccountId: string;
@@ -182,7 +182,7 @@ export class PluginManager {
     private readonly audit: AuditLogger = new PrismaAuditLogger(db),
     private readonly options: PluginManagerOptions = {}
   ) {
-    this.identities = new IdentityRepository(db);
+    this.identityAddresses = new IdentityAddressService(db);
     this.policy = {
       allowLocalDev: options.allowLocalDev ?? false,
       allowUnverifiedLoad: options.allowUnverifiedLoad ?? false,
@@ -436,33 +436,33 @@ export class PluginManager {
     });
   }
 
-  async install(pluginId: string, version?: string | undefined, actorWid?: string | undefined): Promise<PluginLifecycleSummary> {
-    return this.installFromRegistry(pluginId, version, actorWid, []);
+  async install(pluginId: string, version?: string | undefined, actorIdentityId?: string | undefined): Promise<PluginLifecycleSummary> {
+    return this.installFromRegistry(pluginId, version, actorIdentityId, []);
   }
 
   async installSource(
     sourceKind: string,
     sourceUri: string,
     trustLevel?: PluginTrustLevel | undefined,
-    actorWid?: string | undefined
+    actorIdentityId?: string | undefined
   ): Promise<PluginLifecycleSummary> {
     const source = parseInstallSource(sourceKind, sourceUri);
     const prepared = await this.packageSource.prepare({ source, trustLevel });
-    return this.installPreparedPackage(prepared, actorWid);
+    return this.installPreparedPackage(prepared, actorIdentityId);
   }
 
-  async update(pluginId: string, version?: string | undefined, actorWid?: string | undefined): Promise<PluginLifecycleSummary> {
+  async update(pluginId: string, version?: string | undefined, actorIdentityId?: string | undefined): Promise<PluginLifecycleSummary> {
     const previous = await this.activeInstallation(pluginId);
     if (!previous) {
-      return this.install(pluginId, version, actorWid);
+      return this.install(pluginId, version, actorIdentityId);
     }
-    return this.installFromRegistry(pluginId, version, actorWid, []);
+    return this.installFromRegistry(pluginId, version, actorIdentityId, []);
   }
 
   async remove(pluginId: string, input: {
     force?: boolean | undefined;
     purgeData?: boolean | undefined;
-    actorWid?: string | undefined;
+    actorIdentityId?: string | undefined;
   } = {}): Promise<PluginRemoveResult> {
     const installation = await this.activeInstallation(pluginId);
     if (!installation) {
@@ -494,7 +494,7 @@ export class PluginManager {
       ? await this.purgeDatabaseFiles(pluginId, this.databaseDeclarationsFor(pluginId, installation))
       : { filesRemoved: 0, bytesRemoved: 0 };
     await this.recordLifecycleAudit({
-      actorWid: input.actorWid,
+      actorIdentityId: input.actorIdentityId,
       action: 'plugin.removed',
       targetJson: {
         pluginId,
@@ -515,7 +515,7 @@ export class PluginManager {
     };
   }
 
-  async verify(pluginId: string, actorWid?: string | undefined): Promise<PluginVerifyResult> {
+  async verify(pluginId: string, actorIdentityId?: string | undefined): Promise<PluginVerifyResult> {
     const installation = await this.activeInstallation(pluginId);
     if (!installation) {
       return { kind: 'not-installed', pluginId };
@@ -536,14 +536,14 @@ export class PluginManager {
       }
     });
     await this.recordLifecycleAudit({
-      actorWid,
+      actorIdentityId,
       action: 'plugin.verified',
       targetJson: { pluginId, checksumSha256, trustLevel }
     });
     return { kind: 'verified', pluginId, checksumSha256, trustLevel };
   }
 
-  async trust(pluginId: string, trustLevel: Exclude<PluginTrustLevel, 'OFFICIAL'>, actorWid?: string | undefined): Promise<PluginTrustResult> {
+  async trust(pluginId: string, trustLevel: Exclude<PluginTrustLevel, 'OFFICIAL'>, actorIdentityId?: string | undefined): Promise<PluginTrustResult> {
     const installation = await this.activeInstallation(pluginId);
     if (!installation) {
       return { kind: 'not-installed', pluginId };
@@ -553,7 +553,7 @@ export class PluginManager {
       data: { trustLevel }
     });
     await this.recordLifecycleAudit({
-      actorWid,
+      actorIdentityId,
       action: 'plugin.trust.updated',
       targetJson: { pluginId, previousTrustLevel: installation.trustLevel, trustLevel }
     });
@@ -656,9 +656,9 @@ export class PluginManager {
   async configureIdentity(
     pluginId: string,
     scopeId: string,
-    targetWid: string,
+    targetIdentityId: string,
     config: Record<string, unknown>,
-    actorWid: string
+    actorIdentityId: string
   ): Promise<PluginIdentityConfigMutationResult> {
     await this.assertScopeBelongsToInstance(scopeId);
     const manifest = this.getManifest(pluginId);
@@ -672,7 +672,7 @@ export class PluginManager {
       }
     }
 
-    const target = await this.identities.ensureIdentity(targetWid);
+    const target = await this.requireIdentity(targetIdentityId);
     const current = await this.db.pluginIdentityConfig.findFirst({
       where: { whatsAppAccountId: this.whatsAppAccountId, pluginId, identityId: target.id, scopeId }
     });
@@ -704,7 +704,7 @@ export class PluginManager {
       }
     });
     await this.auditPluginIdentityConfigMutation({
-      actorWid,
+      actorIdentityId,
       scopeId,
       action: 'plugin.identity_config.updated',
       pluginId,
@@ -730,9 +730,9 @@ export class PluginManager {
   async unsetIdentityConfig(
     pluginId: string,
     scopeId: string,
-    targetWid: string,
+    targetIdentityId: string,
     key: string,
-    actorWid: string
+    actorIdentityId: string
   ): Promise<PluginIdentityConfigMutationResult> {
     await this.assertScopeBelongsToInstance(scopeId);
     const manifest = this.getManifest(pluginId);
@@ -744,7 +744,7 @@ export class PluginManager {
       return { kind: 'unknown-key', pluginId, key, knownKeys };
     }
 
-    const target = await this.identities.ensureIdentity(targetWid);
+    const target = await this.requireIdentity(targetIdentityId);
     const current = await this.db.pluginIdentityConfig.findFirst({
       where: { whatsAppAccountId: this.whatsAppAccountId, pluginId, identityId: target.id, scopeId }
     });
@@ -779,7 +779,7 @@ export class PluginManager {
       });
     }
     await this.auditPluginIdentityConfigMutation({
-      actorWid,
+      actorIdentityId,
       scopeId,
       action: 'plugin.identity_config.unset',
       pluginId,
@@ -804,7 +804,7 @@ export class PluginManager {
     };
   }
 
-  async unsetConfig(pluginId: string, scopeId: string, key: string, actorWid: string): Promise<PluginConfigMutationResult> {
+  async unsetConfig(pluginId: string, scopeId: string, key: string, actorIdentityId: string): Promise<PluginConfigMutationResult> {
     await this.assertScopeBelongsToInstance(scopeId);
     const manifest = this.getManifest(pluginId);
     if (!manifest) {
@@ -841,7 +841,7 @@ export class PluginManager {
       update: { configJson: nextConfig as Prisma.InputJsonObject }
     });
     await this.auditPluginConfigMutation({
-      actorWid,
+      actorIdentityId,
       scopeId,
       action: 'plugin.config.unset',
       pluginId,
@@ -856,7 +856,7 @@ export class PluginManager {
     return { kind: 'updated', pluginId, scopeId, removedKeys: 1, removedKey: key };
   }
 
-  async resetConfig(pluginId: string, scopeId: string, actorWid: string): Promise<PluginConfigMutationResult> {
+  async resetConfig(pluginId: string, scopeId: string, actorIdentityId: string): Promise<PluginConfigMutationResult> {
     await this.assertScopeBelongsToInstance(scopeId);
     const manifest = this.getManifest(pluginId);
     if (!manifest) {
@@ -893,7 +893,7 @@ export class PluginManager {
       update: { configJson: {} }
     });
     await this.auditPluginConfigMutation({
-      actorWid,
+      actorIdentityId,
       scopeId,
       action: 'plugin.config.reset',
       pluginId,
@@ -946,7 +946,7 @@ export class PluginManager {
     return lines.join('\n');
   }
 
-  async resolveConfig(pluginId: string, scopeId: string, actorWid?: string | undefined): Promise<{ config: Record<string, unknown>; sources: ConfigEntry[] }> {
+  async resolveConfig(pluginId: string, scopeId: string, actorIdentityId?: string | undefined): Promise<{ config: Record<string, unknown>; sources: ConfigEntry[] }> {
     await this.assertScopeBelongsToInstance(scopeId);
     const manifest = this.getManifest(pluginId);
     if (!manifest) {
@@ -972,32 +972,30 @@ export class PluginManager {
       sources.push({ scopeId: inheritedScopeId, config });
     }
 
-    if (actorWid) {
-      const identity = await this.identities.findByWid(actorWid);
-      if (identity) {
-        const identityConfigs = await this.db.pluginIdentityConfig.findMany({
-          where: {
-            whatsAppAccountId: this.whatsAppAccountId,
-            pluginId,
-            identityId: identity.id,
-            OR: [
-              { scopeId: null },
-              { scopeId }
-            ]
-          }
-        });
-        const userWide = identityConfigs.find((config) => config.scopeId === null);
-        if (userWide) {
-          const config = asConfigRecord(userWide.configJson);
-          mergeConfigRecords(merged, config);
-          sources.push({ identityId: identity.id, scopeId: null, config });
+    if (actorIdentityId) {
+      const identity = await this.requireIdentity(actorIdentityId);
+      const identityConfigs = await this.db.pluginIdentityConfig.findMany({
+        where: {
+          whatsAppAccountId: this.whatsAppAccountId,
+          pluginId,
+          identityId: identity.id,
+          OR: [
+            { scopeId: null },
+            { scopeId }
+          ]
         }
-        const scoped = identityConfigs.find((config) => config.scopeId === scopeId);
-        if (scoped) {
-          const config = asConfigRecord(scoped.configJson);
-          mergeConfigRecords(merged, config);
-          sources.push({ identityId: identity.id, scopeId, config });
-        }
+      });
+      const userWide = identityConfigs.find((config) => config.scopeId === null);
+      if (userWide) {
+        const config = asConfigRecord(userWide.configJson);
+        mergeConfigRecords(merged, config);
+        sources.push({ identityId: identity.id, scopeId: null, config });
+      }
+      const scoped = identityConfigs.find((config) => config.scopeId === scopeId);
+      if (scoped) {
+        const config = asConfigRecord(scoped.configJson);
+        mergeConfigRecords(merged, config);
+        sources.push({ identityId: identity.id, scopeId, config });
       }
     }
 
@@ -1010,7 +1008,7 @@ export class PluginManager {
   private async installFromRegistry(
     pluginId: string,
     version: string | undefined,
-    actorWid: string | undefined,
+    actorIdentityId: string | undefined,
     stack: string[]
   ): Promise<PluginLifecycleSummary> {
     if (stack.includes(pluginId)) {
@@ -1039,7 +1037,7 @@ export class PluginManager {
       if (!satisfiesSemverRange(dependencySelection.version.version, dependency.versionRange)) {
         throw new Error(`Plugin ${pluginId} requires ${dependency.pluginId}@${dependency.versionRange}, but registry offers ${dependencySelection.version.version}.`);
       }
-      await this.installFromRegistry(dependency.pluginId, dependencySelection.version.version, actorWid, [...stack, pluginId]);
+      await this.installFromRegistry(dependency.pluginId, dependencySelection.version.version, actorIdentityId, [...stack, pluginId]);
     }
 
     const prepared = await this.packageSource.prepare({
@@ -1047,10 +1045,10 @@ export class PluginManager {
       registryVersion: selection.version,
       trustLevel: registryTrustToInstallationTrust(selection.plugin.trust)
     });
-    return this.installPreparedPackage(prepared, actorWid);
+    return this.installPreparedPackage(prepared, actorIdentityId);
   }
 
-  private async installPreparedPackage(prepared: PreparedPluginPackage, actorWid?: string | undefined): Promise<PluginLifecycleSummary> {
+  private async installPreparedPackage(prepared: PreparedPluginPackage, actorIdentityId?: string | undefined): Promise<PluginLifecycleSummary> {
     const previous = await this.activeInstallation(prepared.packageManifest.pluginId);
     const runtimePlugin = await this.loadPreparedRuntimePlugin(prepared);
     if (runtimePlugin) {
@@ -1085,7 +1083,7 @@ export class PluginManager {
     });
     await this.upsertDefinitionFromPackage(prepared);
     await this.recordLifecycleAudit({
-      actorWid,
+      actorIdentityId,
       action: previous ? 'plugin.updated' : 'plugin.installed',
       targetJson: {
         pluginId: installation.pluginId,
@@ -1237,7 +1235,6 @@ export class PluginManager {
     prepared: PreparedPluginPackage,
     previous: PluginInstallation | undefined
   ): PluginLifecycleContext {
-    const trustAllowsPrisma = prepared.trustLevel === 'OFFICIAL' || prepared.trustLevel === 'VERIFIED';
     return {
       pluginId: prepared.packageManifest.pluginId,
       ...(previous?.version ? { fromVersion: previous.version } : {}),
@@ -1255,7 +1252,15 @@ export class PluginManager {
           logger: defaultLogger.child({ pluginId: plugin.manifest.pluginId })
         })
       } : {}),
-      ...(trustAllowsPrisma ? { prisma: this.db } : {})
+      ...(prepared.trustLevel === 'OFFICIAL' ? {
+        resolvePersistedIdentityId: async (wid: string) => {
+          const identity = await this.identityAddresses.findByWid(wid);
+          if (!identity) {
+            throw new Error(`Authoritative persisted identity is unavailable for WhatsApp address ${wid}.`);
+          }
+          return identity.id;
+        }
+      } : {})
     };
   }
 
@@ -1737,15 +1742,14 @@ export class PluginManager {
   }
 
   private async auditPluginConfigMutation(input: {
-    actorWid: string;
+    actorIdentityId: string;
     scopeId: string;
     action: string;
     pluginId: string;
     targetJson: Record<string, unknown>;
   }): Promise<void> {
-    const actor = await this.identities.ensureIdentity(input.actorWid);
     await this.audit.record({
-      actorIdentityId: actor.id,
+      actorIdentityId: await this.requireActorIdentityId(input.actorIdentityId),
       scopeId: input.scopeId,
       action: input.action,
       targetJson: input.targetJson
@@ -1769,16 +1773,15 @@ export class PluginManager {
   }
 
   private async auditPluginIdentityConfigMutation(input: {
-    actorWid: string;
+    actorIdentityId: string;
     scopeId: string;
     action: string;
     pluginId: string;
     targetIdentityId: string;
     targetJson: Record<string, unknown>;
   }): Promise<void> {
-    const actor = await this.identities.ensureIdentity(input.actorWid);
     await this.audit.record({
-      actorIdentityId: actor.id,
+      actorIdentityId: await this.requireActorIdentityId(input.actorIdentityId),
       scopeId: input.scopeId,
       action: input.action,
       targetJson: input.targetJson,
@@ -1789,19 +1792,35 @@ export class PluginManager {
   }
 
   private async recordLifecycleAudit(input: {
-    actorWid?: string | undefined;
+    actorIdentityId?: string | undefined;
     action: string;
     targetJson: Record<string, unknown>;
   }): Promise<void> {
-    if (!input.actorWid) {
+    if (!input.actorIdentityId) {
       return;
     }
-    const actor = await this.identities.ensureIdentity(input.actorWid);
     await this.audit.record({
-      actorIdentityId: actor.id,
+      actorIdentityId: await this.requireActorIdentityId(input.actorIdentityId),
       action: input.action,
       targetJson: input.targetJson
     });
+  }
+
+  private async requireIdentity(identityId: string): Promise<{ id: string }> {
+    const cleanIdentityId = identityId.trim();
+    if (!cleanIdentityId) {
+      throw new Error('Plugin identity config requires an authoritative identity id.');
+    }
+    try {
+      const identity = await this.identityAddresses.resolveStableIdentityById(cleanIdentityId);
+      return { id: identity.identityId };
+    } catch {
+      throw new Error(`Authoritative identity ${cleanIdentityId} is unavailable.`);
+    }
+  }
+
+  private async requireActorIdentityId(identityId: string): Promise<string> {
+    return (await this.requireIdentity(identityId)).id;
   }
 
   explain(pluginId: string): string {

@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { WhatsAppSessionRole } from '@prisma/client';
 import { WhatsAppAccountRoutingService } from '../src/platform/whatsapp/accountRouting';
@@ -9,9 +10,18 @@ import type {
 } from '../src/platform/transport/transportTypes';
 
 describe('WhatsAppAccountRoutingService', () => {
+  it('has no downstream raw-address account matching path', () => {
+    const source = readFileSync('src/platform/whatsapp/accountRouting.ts', 'utf8');
+
+    expect(source).toContain('resolveStableIdentity');
+    expect(source).not.toContain('normalizedIdentityAddress');
+    expect(source).not.toContain('accountWid !== sessionWid');
+    expect(source).not.toContain('sessionIdentity.aliases');
+  });
+
   it('classifies active routed content without claiming it', async () => {
     const db = routingDbFixture();
-    const service = new WhatsAppAccountRoutingService(db as never, 'account-a', 'binding-a', 'session-a');
+    const service = routingService(db);
 
     await expect(service.classifyMessage(observation('content', message({ body: '/gallery upload' })))).resolves.toEqual({
       disposition: 'process-candidate',
@@ -22,7 +32,7 @@ describe('WhatsAppAccountRoutingService', () => {
 
   it('claims classified content immediately before processing', async () => {
     const db = routingDbFixture();
-    const service = new WhatsAppAccountRoutingService(db as never, 'account-a', 'binding-a', 'session-a');
+    const service = routingService(db);
 
     await expect(service.claimMessageProcessing(message({}), 'account-a')).resolves.toEqual({
       claimed: true,
@@ -41,7 +51,7 @@ describe('WhatsAppAccountRoutingService', () => {
 
   it('reports a duplicate content claim without processing it', async () => {
     const db = routingDbFixture({ duplicateReceipt: true });
-    const service = new WhatsAppAccountRoutingService(db as never, 'account-a', 'binding-a', 'session-a');
+    const service = routingService(db);
 
     await expect(service.claimMessageProcessing(message({ body: 'hello' }), 'account-a')).resolves.toEqual({
       claimed: false,
@@ -53,7 +63,7 @@ describe('WhatsAppAccountRoutingService', () => {
 
   it.each(['update', 'system'] as const)('routes active %s observations to archive only without claiming them', async (kind) => {
     const db = routingDbFixture();
-    const service = new WhatsAppAccountRoutingService(db as never, 'account-a', 'binding-a', 'session-a');
+    const service = routingService(db);
 
     await expect(service.classifyMessage(observation(kind))).resolves.toEqual({
       disposition: 'archive-only',
@@ -67,7 +77,7 @@ describe('WhatsAppAccountRoutingService', () => {
     const db = routingDbFixture({
       session: sessionFixture({ role: WhatsAppSessionRole.ARCHIVE_ONLY })
     });
-    const service = new WhatsAppAccountRoutingService(db as never, 'account-a', 'binding-a', 'session-a');
+    const service = routingService(db);
 
     await expect(service.classifyMessage(observation('content'))).resolves.toEqual({
       disposition: 'archive-only',
@@ -81,7 +91,7 @@ describe('WhatsAppAccountRoutingService', () => {
     const db = routingDbFixture({
       session: sessionFixture({ role: WhatsAppSessionRole.DISABLED })
     });
-    const service = new WhatsAppAccountRoutingService(db as never, 'account-a', 'binding-a', 'session-a');
+    const service = routingService(db);
 
     await expect(service.classifyMessage(observation('content'))).resolves.toEqual({
       disposition: 'ignore',
@@ -93,7 +103,7 @@ describe('WhatsAppAccountRoutingService', () => {
 
   it('fails closed for a different WhatsApp account', async () => {
     const db = routingDbFixture();
-    const service = new WhatsAppAccountRoutingService(db as never, 'account-b', 'binding-a', 'session-a');
+    const service = routingService(db, { accountId: 'account-b' });
 
     await expect(service.classifyMessage(observation('content'))).resolves.toEqual({
       disposition: 'ignore',
@@ -105,7 +115,7 @@ describe('WhatsAppAccountRoutingService', () => {
 
   it('fails closed when the configured runtime binding is missing', async () => {
     const db = routingDbFixture({ binding: null });
-    const service = new WhatsAppAccountRoutingService(db as never, 'account-a', 'binding-a', 'session-a');
+    const service = routingService(db);
 
     await expect(service.classifyMessage(observation('content'))).resolves.toEqual({
       disposition: 'ignore',
@@ -116,7 +126,7 @@ describe('WhatsAppAccountRoutingService', () => {
 
   it('fails closed when the configured WhatsApp session is missing', async () => {
     const db = routingDbFixture({ session: null });
-    const service = new WhatsAppAccountRoutingService(db as never, 'account-a', 'binding-a', 'session-a');
+    const service = routingService(db);
 
     await expect(service.classifyMessage(observation('content'))).resolves.toEqual({
       disposition: 'ignore',
@@ -129,7 +139,7 @@ describe('WhatsAppAccountRoutingService', () => {
     const db = routingDbFixture({
       binding: bindingFixture({ whatsAppSessionId: 'session-b' })
     });
-    const service = new WhatsAppAccountRoutingService(db as never, 'account-a', 'binding-a', 'session-a');
+    const service = routingService(db);
 
     await expect(service.classifyMessage(observation('content'))).resolves.toEqual({
       disposition: 'ignore',
@@ -143,7 +153,7 @@ describe('WhatsAppAccountRoutingService', () => {
     const db = routingDbFixture({
       session: sessionFixture({ whatsAppAccountId: 'account-b' })
     });
-    const service = new WhatsAppAccountRoutingService(db as never, 'account-a', 'binding-a', 'session-a');
+    const service = routingService(db);
 
     await expect(service.classifyMessage(observation('content'))).resolves.toEqual({
       disposition: 'ignore',
@@ -158,7 +168,7 @@ describe('WhatsAppAccountRoutingService', () => {
       session: sessionFixture({ wid: '351920121402@c.us' }),
       widOwnerAccountId: 'managed-magnelson'
     });
-    const service = new WhatsAppAccountRoutingService(db as never, 'account-a', 'binding-a', 'session-a');
+    const service = routingService(db);
 
     await expect(service.classifyMessage(observation('content', message({ body: '/event' })))).resolves.toEqual({
       disposition: 'ignore',
@@ -168,9 +178,91 @@ describe('WhatsAppAccountRoutingService', () => {
     expect(db.whatsAppAccountProcessingReceipt.createMany).not.toHaveBeenCalled();
   });
 
+  it.each([
+    {
+      label: 'device-qualified phone address',
+      sessionWid: '351920121402:17@c.us',
+      accountWid: '351920121402@c.us'
+    },
+    {
+      label: 'LID address',
+      sessionWid: '118000720031768@lid',
+      accountWid: '351920121402@c.us'
+    }
+  ])('routes a $label as the same account only when the platform identity agrees', async ({ sessionWid, accountWid }) => {
+    const db = routingDbFixture({
+      session: sessionFixture({ wid: sessionWid, account: { wid: accountWid } })
+    });
+    const service = routingService(db, {
+      identities: identityAddressesFixture({
+        [sessionWid]: 'identity:bot',
+        [accountWid]: 'identity:bot'
+      })
+    });
+
+    await expect(service.classifyMessage(observation('content'))).resolves.toEqual({
+      disposition: 'process-candidate',
+      accountId: 'account-a'
+    });
+  });
+
+  it('fails closed when session and account addresses resolve to different stable identities', async () => {
+    const db = routingDbFixture({
+      session: sessionFixture({
+        wid: '118000720031768@lid',
+        account: { wid: '351920121402@c.us' }
+      })
+    });
+    const service = routingService(db, {
+      identities: identityAddressesFixture({
+        '118000720031768@lid': 'identity:other',
+        '351920121402@c.us': 'identity:bot'
+      })
+    });
+
+    await expect(service.classifyMessage(observation('content'))).resolves.toEqual({
+      disposition: 'ignore',
+      accountId: 'account-a',
+      reason: 'session-wid-mismatch'
+    });
+  });
+
+  it('fails closed when authoritative session identity resolution is unavailable', async () => {
+    const db = routingDbFixture({
+      session: sessionFixture({ wid: '118000720031768@lid' })
+    });
+    const service = routingService(db, {
+      identities: {
+        resolveStableIdentity: async () => {
+          throw new Error('identity service unavailable');
+        }
+      }
+    });
+
+    await expect(service.classifyMessage(observation('content'))).resolves.toEqual({
+      disposition: 'ignore',
+      accountId: 'account-a',
+      reason: 'session-identity-unavailable'
+    });
+  });
+
+  it('fails closed when authoritative account ownership cannot be checked', async () => {
+    const db = routingDbFixture({
+      session: sessionFixture({ wid: '351920121402@c.us' }),
+      ownerLookupError: true
+    });
+    const service = routingService(db);
+
+    await expect(service.classifyMessage(observation('content'))).resolves.toEqual({
+      disposition: 'ignore',
+      accountId: 'account-a',
+      reason: 'account-identity-ownership-unavailable'
+    });
+  });
+
   it('claims poll votes only for an active routed, bound session', async () => {
     const db = routingDbFixture();
-    const service = new WhatsAppAccountRoutingService(db as never, 'account-a', 'binding-a', 'session-a');
+    const service = routingService(db);
 
     await expect(service.routePollVote(pollVote())).resolves.toEqual({
       disposition: 'process',
@@ -189,7 +281,7 @@ describe('WhatsAppAccountRoutingService', () => {
 
   it('routes duplicate poll votes away from processing', async () => {
     const db = routingDbFixture({ duplicateReceipt: true });
-    const service = new WhatsAppAccountRoutingService(db as never, 'account-a', 'binding-a', 'session-a');
+    const service = routingService(db);
 
     await expect(service.routePollVote(pollVote({
       interactedAt: new Date('2026-07-31T09:37:40.000Z')
@@ -209,7 +301,7 @@ describe('WhatsAppAccountRoutingService', () => {
     const db = routingDbFixture({
       session: sessionFixture({ role: WhatsAppSessionRole.ARCHIVE_ONLY })
     });
-    const service = new WhatsAppAccountRoutingService(db as never, 'account-a', 'binding-a', 'session-a');
+    const service = routingService(db);
 
     await expect(service.routePollVote(pollVote())).resolves.toEqual({
       disposition: 'archive-only',
@@ -221,7 +313,7 @@ describe('WhatsAppAccountRoutingService', () => {
 
   it('deduplicates the same poll update message while admitting a distinct update message', async () => {
     const db = routingDbFixture();
-    const service = new WhatsAppAccountRoutingService(db as never, 'account-a', 'binding-a', 'session-a');
+    const service = routingService(db);
 
     await service.routePollVote(pollVote({ selectedOptionIds: ['option-a'] }));
     await service.routePollVote(pollVote({ selectedOptionIds: ['option-a'] }));
@@ -239,7 +331,7 @@ describe('WhatsAppAccountRoutingService', () => {
 
   it('ignores poll votes without a chat id instead of using a legacy session path', async () => {
     const db = routingDbFixture();
-    const service = new WhatsAppAccountRoutingService(db as never, 'account-a', 'binding-a', 'session-a');
+    const service = routingService(db);
 
     await expect(service.routePollVote(pollVote({ pollChatId: undefined }))).resolves.toEqual({
       disposition: 'ignore',
@@ -250,7 +342,7 @@ describe('WhatsAppAccountRoutingService', () => {
 
   it('routes mutable object state from the active session without claiming command processing', async () => {
     const db = routingDbFixture();
-    const service = new WhatsAppAccountRoutingService(db as never, 'account-a', 'binding-a', 'session-a');
+    const service = routingService(db);
 
     await expect(service.routeObjectStateUpdate(objectStateUpdate())).resolves.toEqual({
       disposition: 'process',
@@ -263,7 +355,7 @@ describe('WhatsAppAccountRoutingService', () => {
     const db = routingDbFixture({
       session: sessionFixture({ role: WhatsAppSessionRole.ARCHIVE_ONLY })
     });
-    const service = new WhatsAppAccountRoutingService(db as never, 'account-a', 'binding-a', 'session-a');
+    const service = routingService(db);
 
     await expect(service.routeObjectStateUpdate(objectStateUpdate())).resolves.toEqual({
       disposition: 'archive-only',
@@ -276,9 +368,11 @@ describe('WhatsAppAccountRoutingService', () => {
   it('reuses runtime binding and session context inside the cache window', async () => {
     let now = 1_000;
     const db = routingDbFixture();
-    const service = new WhatsAppAccountRoutingService(db as never, 'account-a', 'binding-a', 'session-a', {
-      sessionContextCacheTtlMs: 1_000,
-      now: () => now
+    const service = routingService(db, {
+      options: {
+        sessionContextCacheTtlMs: 1_000,
+        now: () => now
+      }
     });
 
     await expect(service.classifyMessage(observation('content', message({ id: 'message-1' })))).resolves.toMatchObject({
@@ -335,6 +429,7 @@ function routingDbFixture(input: {
   session?: FixtureSession | null | undefined;
   binding?: FixtureBinding | null | undefined;
   widOwnerAccountId?: string | null | undefined;
+  ownerLookupError?: boolean | undefined;
 } = {}) {
   const session = input.session === undefined ? sessionFixture() : input.session;
   const binding = input.binding === undefined ? bindingFixture() : input.binding;
@@ -343,9 +438,14 @@ function routingDbFixture(input: {
       findUnique: vi.fn(async () => session)
     },
     whatsAppAccount: {
-      findFirst: vi.fn(async () => (
-        input.widOwnerAccountId ? { id: input.widOwnerAccountId } : null
-      ))
+      findMany: vi.fn(async () => {
+        if (input.ownerLookupError) {
+          throw new Error('owner lookup unavailable');
+        }
+        return input.widOwnerAccountId
+          ? [{ id: input.widOwnerAccountId, wid: session?.wid ?? '351920121402@c.us' }]
+          : [];
+      })
     },
     runtimeBinding: {
       findUnique: vi.fn(async () => binding)
@@ -355,6 +455,45 @@ function routingDbFixture(input: {
         count: input.duplicateReceipt ? 0 : 1
       }))
     }
+  };
+}
+
+function routingService(
+  db: ReturnType<typeof routingDbFixture>,
+  input: {
+    accountId?: string | undefined;
+    identities?: ReturnType<typeof identityAddressesFixture> | {
+      resolveStableIdentity(wid: string): Promise<never>;
+    } | undefined;
+    options?: { sessionContextCacheTtlMs?: number; now?: () => number } | undefined;
+  } = {}
+) {
+  return new WhatsAppAccountRoutingService(
+    db as never,
+    input.accountId ?? 'account-a',
+    'binding-a',
+    'session-a',
+    (input.identities ?? identityAddressesFixture()) as never,
+    input.options
+  );
+}
+
+function identityAddressesFixture(identityIds: Record<string, string> = {}) {
+  return {
+    resolveStableIdentity: vi.fn(async (wid: string) => {
+      const identityId = identityIds[wid] ?? `identity:${wid.replace(/:\d+@/, '@')}`;
+      const aliases = [...new Set([
+        wid,
+        ...Object.entries(identityIds)
+          .filter(([, candidateIdentityId]) => candidateIdentityId === identityId)
+          .map(([alias]) => alias)
+      ])];
+      return {
+        identityId,
+        originalWid: wid,
+        aliases
+      } as never;
+    })
   };
 }
 

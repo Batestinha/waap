@@ -9,6 +9,7 @@ import { PluginManager } from '../src/platform/pluginRuntime/manager/pluginManag
 import { createArchiveFromDirectory, createPluginDb, createPluginPackage } from './pluginLifecycleTestUtils';
 
 const tempDirs: string[] = [];
+const OPERATOR_IDENTITY_ID = 'identity-operator-console';
 
 describe('PluginStoreService', () => {
   afterEach(() => {
@@ -112,12 +113,18 @@ describe('PluginStoreService', () => {
     addPluginStoreDbModels(store);
     const service = new PluginStoreService(store.db, config());
 
-    await expect(service.install('official.doas', '0.2.0')).resolves.toMatchObject({
+    await expect(service.install('official.doas', OPERATOR_IDENTITY_ID, '0.2.0')).resolves.toMatchObject({
       pluginId: 'official.doas',
       version: '0.2.0',
       status: 'INSTALLED',
       trustLevel: 'OFFICIAL',
       sourceKind: 'BUNDLED'
+    });
+    expect((store.db as any).auditLog.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        actorIdentityId: OPERATOR_IDENTITY_ID,
+        action: 'plugin.install.noop_bundled'
+      })
     });
   });
 
@@ -139,7 +146,7 @@ describe('PluginStoreService', () => {
     expect(store.pluginInstallations.find((row) => row.pluginId === 'official.piwigo-gallery'))
       .toMatchObject({ status: 'INSTALLED', sourceKind: 'BUNDLED', removedAt: null });
     expect(response.plugins.find((plugin) => plugin.pluginId === 'official.piwigo-gallery'))
-      .toMatchObject({ installed: true, sourceSummary: 'mixed', latestCompatibleVersion: '0.9.0' });
+      .toMatchObject({ installed: true, sourceSummary: 'mixed', latestCompatibleVersion: '0.10.0' });
   });
 
   it('enables installed official catalog plugins through local runtime manifests', async () => {
@@ -213,7 +220,7 @@ describe('PluginStoreService', () => {
       sourceKind: 'archive',
       sourceUri: archivePath,
       trustLevel: 'UNSAFE'
-    })).resolves.toMatchObject({
+    }, OPERATOR_IDENTITY_ID)).resolves.toMatchObject({
       pluginId: 'vendor.sideload',
       version: '1.0.0',
       status: 'INSTALLED',
@@ -290,6 +297,19 @@ function addPluginStoreDbModels(store: ReturnType<typeof createPluginDb>): void 
   };
   (store.db as any).auditLog = {
     create: vi.fn(async ({ data }: { data: any }) => ({ id: 'audit-1', createdAt: new Date(), ...data }))
+  };
+  (store.db as any).waIdentity = {
+    findUnique: vi.fn(async ({ where }: { where: { id?: string | undefined } }) =>
+      where.id === OPERATOR_IDENTITY_ID
+        ? {
+            id: OPERATOR_IDENTITY_ID,
+            wid: 'operator-console@system',
+            displayName: 'Operator Console',
+            firstSeenAt: new Date(),
+            lastSeenAt: new Date(),
+            aliases: []
+          }
+        : null)
   };
 }
 

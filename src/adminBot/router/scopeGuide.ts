@@ -1,4 +1,5 @@
 import type { TranslateFn } from '../../platform/i18n';
+import type { CurrentManagedGroupMembershipMode } from '../../platform/governance/authz/accessPlanes';
 import type {
   PluginGroupCapabilities,
   PluginPermissionExplanation,
@@ -30,25 +31,27 @@ export interface ScopeNewcomerGuideInput {
   scopeId: string;
   groupId?: string | undefined;
   groupWid?: string | undefined;
-  actorWid: string;
+  actorIdentityId: string;
   t: TranslateFn;
   catalog?: PluginRuntimeCatalog | undefined;
   botCapabilities?: PluginGroupCapabilities | undefined;
   explainPermission?: ((input: {
-    actorWid: string;
+    actorIdentityId: string;
     action: string;
     scopeId: string;
     pluginId?: string | undefined;
     groupId?: string | undefined;
     groupWid?: string | undefined;
     requiresCurrentManagedGroupMembership?: boolean | undefined;
+    currentManagedGroupMembershipMode?: CurrentManagedGroupMembershipMode | undefined;
     allowCurrentManagedGroupMember?: boolean | undefined;
   }) => Promise<PluginPermissionExplanation>) | undefined;
   hasCurrentManagedGroupMembership?: ((input: {
-    wid: string;
+    actorIdentityId: string;
     scopeId?: string | undefined;
     groupId?: string | undefined;
     groupWid?: string | undefined;
+    mode?: CurrentManagedGroupMembershipMode | undefined;
   }) => Promise<boolean>) | undefined;
   maxEntries?: number | undefined;
   exposure?: NewcomerGuideExposureFilter | undefined;
@@ -69,7 +72,7 @@ export async function buildScopeNewcomerGuideMessages(input: ScopeNewcomerGuideI
       knownType: 'bot_group',
       accessPlanes: ['group_member'],
       principals: [],
-      actorWids: [input.actorWid],
+      actorIdentityId: input.actorIdentityId,
       scopeId: input.scopeId,
       ...(input.groupId ? { groupId: input.groupId } : {}),
       ...(input.groupWid ? { groupWid: input.groupWid } : {}),

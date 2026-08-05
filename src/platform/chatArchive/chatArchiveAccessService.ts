@@ -24,15 +24,16 @@ const MANAGED_GROUP_SOURCE_KINDS = [
 ];
 
 export class ChatArchiveAccessService {
-  private readonly identityAddresses: IdentityAddressService;
+  private readonly identityAddresses: Pick<IdentityAddressService, 'resolveStableIdentity'>;
   private readonly access: IdentityAccessService;
 
   constructor(
     private readonly db: PrismaClient = prisma,
     private readonly whatsAppAccountId: string = resolveWhatsAppAccountId(),
-    private readonly runtimeBindingId: string = resolveRuntimeBindingId(undefined, whatsAppAccountId)
+    private readonly runtimeBindingId: string = resolveRuntimeBindingId(undefined, whatsAppAccountId),
+    identityAddresses?: Pick<IdentityAddressService, 'resolveStableIdentity'>
   ) {
-    this.identityAddresses = new IdentityAddressService(db);
+    this.identityAddresses = identityAddresses ?? new IdentityAddressService(db);
     this.access = new IdentityAccessService(db, whatsAppAccountId, this.runtimeBindingId);
   }
 
@@ -40,19 +41,22 @@ export class ChatArchiveAccessService {
     actorWid: string,
     policy: ChatArchiveAccessPolicy = {}
   ): Promise<ChatArchiveReadableChatSet> {
-    if (await this.access.hasPlane({ wid: actorWid, plane: 'bot_admin' })) {
-      return { kind: 'all', reason: 'bot-admin' };
-    }
-
-    const identity = await this.identityAddresses.findByWid(actorWid);
+    const identity = await this.identityAddresses.resolveStableIdentity(actorWid).catch(() => null);
     if (!identity) {
       return { kind: 'some', chatIds: [] };
+    }
+
+    if (await this.access.hasPlaneForIdentity({
+      identityId: identity.identityId,
+      plane: 'bot_admin'
+    })) {
+      return { kind: 'all', reason: 'bot-admin' };
     }
 
     const memberships = await this.db.identityAccessRecord.findMany({
       where: {
         runtimeBindingId: this.runtimeBindingId,
-        identityId: identity.id,
+        identityId: identity.identityId,
         active: true,
         sourceKind: { in: MANAGED_GROUP_SOURCE_KINDS },
         group: {

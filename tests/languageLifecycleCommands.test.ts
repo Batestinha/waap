@@ -14,6 +14,9 @@ import { CommandRouter } from '../src/adminBot/router/commandRouter';
 import { parseCommand } from '../src/adminBot/router/commandParser';
 import { buildHelpMessages } from '../src/adminBot/router/help';
 import { MockTransportAdapter, type NormalizedMessage } from './support/transportTypes';
+import { testMessageActor } from './identityAddressTestDouble';
+
+const ADMIN_IDENTITY_ID = 'identity-admin';
 
 describe('language lifecycle commands', () => {
   it('registers lifecycle help entries only for eligible bot-admin callers', () => {
@@ -122,7 +125,7 @@ describe('language lifecycle commands', () => {
     expect(uninstallLanguagePack).toHaveBeenLastCalledWith({
       locale: 'pt',
       scope: { kind: 'GLOBAL', subjectId: 'global' },
-      actorWid: 'admin@c.us'
+      actorIdentityId: ADMIN_IDENTITY_ID
     });
   });
 
@@ -171,7 +174,7 @@ describe('language lifecycle commands', () => {
     await expect(route(router, '/language reload')).resolves.toMatchObject({
       response: { kind: 'text', text: 'Reloaded runtime language catalogs for locales: en, pt.' }
     });
-    expect(reloadLanguagePacks).toHaveBeenLastCalledWith({ actorWid: 'admin@c.us' });
+    expect(reloadLanguagePacks).toHaveBeenLastCalledWith({ actorIdentityId: ADMIN_IDENTITY_ID });
   });
 
   it('uninstalls a custom locale, preserves source files, applies safe fallback, and audits', async () => {
@@ -193,7 +196,7 @@ describe('language lifecycle commands', () => {
     await expect(i18n.uninstallLanguagePack({
       locale: 'pt',
       scope: { kind: 'GLOBAL', subjectId: 'global' },
-      actorWid: 'admin@c.us'
+      actorIdentityId: ADMIN_IDENTITY_ID
     })).resolves.toEqual({
       kind: 'updated',
       locale: 'pt',
@@ -253,7 +256,7 @@ describe('language lifecycle commands', () => {
     await expect(i18n.listInstalledPacks({ kind: 'GROUP', subjectId: 'group@g.us' })).resolves.toEqual([]);
     await expect(i18n.resolveLocale({
       message: groupMessage(),
-      actor: { wid: 'admin@c.us', aliases: ['admin@c.us'], fromMe: false }
+      actor: testMessageActor('admin@c.us', ['admin@c.us'], { identityId: ADMIN_IDENTITY_ID })
     })).resolves.toMatchObject({
       locale: 'en',
       source: 'GROUP'
@@ -288,7 +291,7 @@ describe('language lifecycle commands', () => {
       'router.unknownCommand': 'Comando atualizado.'
     }), 'utf8');
 
-    await expect(i18n.reloadLanguagePacks({ locale: 'pt', actorWid: 'admin@c.us' })).resolves.toEqual({
+    await expect(i18n.reloadLanguagePacks({ locale: 'pt', actorIdentityId: ADMIN_IDENTITY_ID })).resolves.toEqual({
       kind: 'reloaded',
       locales: ['en', 'pt'],
       requestedLocale: 'pt',
@@ -305,7 +308,7 @@ describe('language lifecycle commands', () => {
     }));
 
     await writeFile(path.join(sourcePath, 'language-pack.json'), '{', 'utf8');
-    await expect(i18n.reloadLanguagePacks({ actorWid: 'admin@c.us' })).resolves.toMatchObject({
+    await expect(i18n.reloadLanguagePacks({ actorIdentityId: ADMIN_IDENTITY_ID })).resolves.toMatchObject({
       kind: 'failed',
       preservedPreviousCatalogs: true
     });
@@ -357,7 +360,11 @@ async function route(router: CommandRouter, body: string, message: NormalizedMes
     message: { ...message, body },
     command,
     transport: new MockTransportAdapter(),
-    actor: { wid: message.senderWid, aliases: [message.senderWid], fromMe: message.fromMe }
+    actor: testMessageActor(message.senderWid, [message.senderWid], {
+      deliveryChatId: message.senderWid,
+      identityId: ADMIN_IDENTITY_ID,
+      fromMe: message.fromMe
+    })
   });
 }
 

@@ -15,7 +15,7 @@ import {
 } from '../../transport/transportTypes';
 import { dismantleCommunity, dismantleManagedGroup, type DismantleManagedGroupResult } from '../../governance/groups/groupLifecycle';
 import type { GroupManager } from '../../governance/groups/groupManager';
-import type { IdentityAddressResolution } from '../../identity/identityAddressService';
+import type { StableIdentityAddressResolution } from '../../identity/identityAddressService';
 import { isPrivateAddressUnavailableTransportError } from '../../transport/transportErrors';
 import type { PluginManifest } from '../manifest';
 import type { PluginGroupDismantleSource } from '../types';
@@ -44,7 +44,7 @@ export interface PluginActionExecutorDeps {
   audit: AuditLogger;
   outbox?: OutboxService | undefined;
   groups: Pick<GroupManager, 'registerLinkedCommunityChild'>;
-  identityAddresses: { resolve(wid: string): Promise<IdentityAddressResolution> };
+  identityAddresses: { resolveStableIdentity(wid: string): Promise<StableIdentityAddressResolution> };
   dismantleManagedGroup?: ((input: {
     scopeId: string;
     chatId: string;
@@ -72,6 +72,7 @@ export interface ExecutePluginActionInput {
   pluginId: string;
   manifest: PluginManifest;
   scopeId: string;
+  actorIdentityId?: string | undefined;
   groupId?: string | undefined;
   groupWid?: string | undefined;
   managementMode?: ManagementMode | undefined;
@@ -89,8 +90,7 @@ interface PluginActionRecipientResolutionAudit {
   originalChatId: string;
   resolvedChatId: string;
   canonicalWid: string;
-  aliases: string[];
-  identityId?: string | undefined;
+  identityId: string;
 }
 
 interface TextAndDocumentSendResult {
@@ -411,7 +411,7 @@ export class PluginActionExecutor {
       return input;
     }
 
-    const recipient = await this.deps.identityAddresses.resolve(action.chatId);
+    const recipient = await this.deps.identityAddresses.resolveStableIdentity(action.chatId);
     const requiredRemoteChatId = 'requiredRemoteChatId' in action
       && action.requiredRemoteChatId === action.chatId
       ? recipient.deliveryChatId
@@ -423,15 +423,12 @@ export class PluginActionExecutor {
           chatId: recipient.deliveryChatId,
           ...(requiredRemoteChatId ? { requiredRemoteChatId } : {})
         } as PluginAction;
-    const recipientResolution = recipient.deliveryChatId === action.chatId && recipient.aliases.length <= 1
-      ? undefined
-      : {
-          originalChatId: recipient.originalWid,
-          resolvedChatId: recipient.deliveryChatId,
-          canonicalWid: recipient.canonicalWid,
-          aliases: recipient.aliases,
-          ...(recipient.identityId ? { identityId: recipient.identityId } : {})
-        };
+    const recipientResolution = {
+      originalChatId: recipient.originalWid,
+      resolvedChatId: recipient.deliveryChatId,
+      canonicalWid: recipient.canonicalWid,
+      identityId: recipient.identityId
+    };
 
     return {
       ...input,
@@ -898,6 +895,7 @@ export class PluginActionExecutor {
       return;
     }
     await this.deps.audit.record({
+      ...(input.actorIdentityId ? { actorIdentityId: input.actorIdentityId } : {}),
       scopeId: input.scopeId,
       ...(input.groupId ? { groupId: input.groupId } : {}),
       action: action.successAudit.action,
@@ -937,6 +935,7 @@ export class PluginActionExecutor {
     }
     const result = await dismantleManagedGroup({
       transport: this.deps.transport,
+      identityAddresses: this.deps.identityAddresses,
       chatId: input.chatId
     });
     await this.deps.afterGroupDismantle?.(result, input.source);
@@ -953,6 +952,7 @@ export class PluginActionExecutor {
     }
     const result = await dismantleCommunity({
       transport: this.deps.transport,
+      identityAddresses: this.deps.identityAddresses,
       chatId: input.chatId
     });
     await this.deps.afterGroupDismantle?.(result, input.source);
@@ -1018,6 +1018,7 @@ export class PluginActionExecutor {
     reason?: string | undefined
   ): Promise<void> {
     await this.deps.audit.record({
+      ...(input.actorIdentityId ? { actorIdentityId: input.actorIdentityId } : {}),
       scopeId: input.scopeId,
       ...(input.groupId ? { groupId: input.groupId } : {}),
       action: `plugin.action.${status}`,

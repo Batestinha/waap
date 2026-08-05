@@ -3,7 +3,7 @@ import type { CommandRouteIdentity } from '../../adminBot/router/commandRoute';
 import type { CommandAssistantMetadata, CommandHelpMetadata } from '../../adminBot/router/commandMetadata';
 import type { PluginAssistantMetadata, PluginManifest } from '../pluginRuntime/manifest';
 import type { ControlDescriptor } from '../operatorConsole/controlCatalog/types';
-import { mentionWids, type NormalizedMessage } from '../transport/transportTypes';
+import type { NormalizedMessage } from '../transport/transportTypes';
 import type { ResolvedLocale } from '../i18n/types';
 import type {
   PluginGroupCapabilities,
@@ -72,8 +72,8 @@ export interface AssistantConversationMessage {
   replyToMessageId?: string | undefined;
   chatId: string;
   authorWid?: string | undefined;
+  authorIdentityId?: string | undefined;
   authorDisplayName?: string | undefined;
-  authorAliases?: string[] | undefined;
   fromMe: boolean;
   timestamp: string;
   ageMinutes?: number | undefined;
@@ -144,7 +144,8 @@ export interface AssistantMessageSummary {
   type: string;
   hasMedia: boolean;
   mediaMimeType?: string | undefined;
-  mentionedBot: boolean;
+  botIdentityId?: string | undefined;
+  mentionsBot: boolean;
   isQuoteReplyToBot: boolean;
   linkHostnames: string[];
 }
@@ -173,8 +174,8 @@ export async function buildAssistantContext(input: {
   message?: NormalizedMessage | undefined;
   conversation?: AssistantConversationContext | undefined;
   ambientConversation?: AssistantAmbientConversationContext | undefined;
-  botWid?: string | undefined;
-  botWids?: string[] | undefined;
+  botIdentityId?: string | undefined;
+  mentionsBot?: boolean | undefined;
   isQuoteReplyToBot?: boolean | undefined;
   responseLocale?: Pick<ResolvedLocale, 'locale' | 'source' | 'subjectId'> | undefined;
   tools?: AssistantToolDescriptor[] | undefined;
@@ -204,7 +205,14 @@ export async function buildAssistantContext(input: {
       model: input.assistantConfig.model,
       invocationPolicy: assistantInvocationPolicy(input.assistantConfig)
     },
-    ...(input.message ? { message: summarizeMessage(input.message, input.botWid, input.botWids, input.isQuoteReplyToBot) } : {}),
+    ...(input.message ? {
+      message: summarizeMessage(
+        input.message,
+        input.botIdentityId,
+        Boolean(input.mentionsBot),
+        input.isQuoteReplyToBot
+      )
+    } : {}),
     ...(input.conversation ? { conversation: input.conversation } : {}),
     ...(input.ambientConversation ? { ambientConversation: input.ambientConversation } : {}),
     ...(input.responseLocale ? { responseLocale: summarizeResponseLocale(input.responseLocale) } : {}),
@@ -254,14 +262,14 @@ export function commandInventoryFromRouter(commands: RegisteredCommand[]): Assis
 export async function commandInventoryForAssistant(input: {
   commands: RegisteredCommand[];
   plane: AssistantPlane;
-  actorWid: string;
+  actorIdentityId: string;
   scopeId?: string | undefined;
   groupId?: string | undefined;
   groupWid?: string | undefined;
   catalog?: PluginRuntimeCatalog | undefined;
   botCapabilities?: PluginGroupCapabilities | undefined;
   explainPermission?: ((input: {
-    actorWid: string;
+    actorIdentityId: string;
     action: string;
     scopeId: string;
     pluginId?: string | undefined;
@@ -281,7 +289,7 @@ export async function commandInventoryForAssistant(input: {
     }
     if (command.metadata.permission && input.scopeId && input.explainPermission) {
       const permission = await input.explainPermission({
-        actorWid: input.actorWid,
+        actorIdentityId: input.actorIdentityId,
         action: command.metadata.permission,
         scopeId: input.scopeId,
         ...(command.metadata.pluginId ? { pluginId: command.metadata.pluginId } : {}),
@@ -322,11 +330,10 @@ function summarizeCommandHelp(help: CommandHelpMetadata): CommandHelpSummary {
 
 function summarizeMessage(
   message: NormalizedMessage,
-  botWid: string | undefined,
-  botWids: string[] | undefined,
+  botIdentityId: string | undefined,
+  mentionsBot: boolean,
   isQuoteReplyToBot: boolean | undefined
 ): AssistantMessageSummary {
-  const knownBotWids = uniqueWids([botWid, ...(botWids ?? [])]);
   return {
     context: message.context,
     chatId: message.chatId,
@@ -335,14 +342,11 @@ function summarizeMessage(
     type: message.type,
     hasMedia: message.hasMedia,
     ...(message.mediaMimeType ? { mediaMimeType: message.mediaMimeType } : {}),
-    mentionedBot: knownBotWids.length > 0 && mentionWids(message).some((wid) => knownBotWids.includes(wid)),
+    ...(botIdentityId ? { botIdentityId } : {}),
+    mentionsBot,
     isQuoteReplyToBot: Boolean(isQuoteReplyToBot),
     linkHostnames: message.links.map((link) => link.hostname).filter((hostname): hostname is string => Boolean(hostname))
   };
-}
-
-function uniqueWids(wids: Array<string | undefined>): string[] {
-  return [...new Set(wids.filter((wid): wid is string => Boolean(wid)))];
 }
 
 function commandVisibleForPlane(command: RegisteredCommand, plane: AssistantPlane): boolean {

@@ -3,11 +3,9 @@ import type { AppConfig } from '../../config/runtimeConfig';
 import { prisma } from '../../db/prisma';
 import type { AuditLogger } from '../../audit/auditLog';
 import { PrismaAuditLogger } from '../../audit/auditLog';
-import { IdentityRepository } from './identityRepository';
 import { IdentityAccessService } from '../authz/accessPlanes';
 import type { TransportAdapter } from '../../transport/transportTypes';
 import { formatUserLabel } from '../../identity/userLabel';
-import { actorIdentityWids, type ActorIdentityRef } from '../../identity/messageActor';
 import { IdentityAddressService } from '../../identity/identityAddressService';
 import { I18nService } from '../../i18n';
 import { ensureWhatsAppSession, ensureRuntimeBinding } from '../../tenancy/accountTenant';
@@ -18,11 +16,22 @@ const NEW_OWNER_REQUEST_COOLDOWN_MINUTES = 15;
 
 export interface OwnerAuthSessionRequest {
   sessionId: string;
+  requesterIdentityId: string;
   requesterWid: string;
   expiresAt: Date;
 }
 
 export type OwnerAcceptedSession = OwnerAuthSessionRequest;
+
+export interface OwnerDecisionRequester {
+  requesterIdentityId: string;
+  requesterWid: string;
+}
+
+export interface OwnerDecisionRecipient {
+  identityId: string;
+  wid: string;
+}
 
 export type NewOwnerSessionRequestResult =
   | { status: 'created'; session: OwnerAuthSessionRequest }
@@ -37,6 +46,7 @@ interface OwnerOnboardingPromptLock {
   purpose: string;
   subjectType?: string | undefined;
   subjectId?: string | undefined;
+  voterIdentityId: string;
   voterWid: string;
   selectedOptions: Array<{ id: string; label: string; number?: number | undefined }>;
   selectionRule?: unknown;
@@ -45,7 +55,6 @@ interface OwnerOnboardingPromptLock {
 export const OWNER_ONBOARDING_DECISION_PURPOSE = 'owner.onboarding';
 
 export class OwnerManager {
-  private readonly identities: IdentityRepository;
   private readonly identityAddresses: IdentityAddressService;
   private readonly access: IdentityAccessService;
 
@@ -55,7 +64,6 @@ export class OwnerManager {
     private readonly audit: AuditLogger = new PrismaAuditLogger(db),
     private readonly i18n: I18nService = new I18nService()
   ) {
-    this.identities = new IdentityRepository(db);
     this.identityAddresses = new IdentityAddressService(db);
     this.access = new IdentityAccessService(db, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID, config.WHATSAPP_SESSION_ID);
   }
@@ -71,8 +79,11 @@ export class OwnerManager {
     }
 
     await ensureRuntimeBinding(this.db, this.config.RUNTIME_BINDING_ID, this.config.WHATSAPP_SESSION_ID, this.config.WHATSAPP_ACCOUNT_ID);
-    await this.identities.ensureIdentity(botWid);
-    await this.access.rememberBotAdmin({ wid: botWid, sourceKind: KnownAccessSourceKind.OWNER });
+    const botIdentity = await this.identityAddresses.ensureIdentity(botWid);
+    await this.access.rememberBotAdminForIdentity({
+      identityId: botIdentity.id,
+      sourceKind: KnownAccessSourceKind.OWNER
+    });
     const now = new Date();
     const existing = await this.db.whatsAppSession.findUnique({ where: { id: this.config.WHATSAPP_SESSION_ID } });
 
@@ -81,13 +92,18 @@ export class OwnerManager {
     }
 
     const session = existing ?? await this.db.whatsAppSession.findUniqueOrThrow({ where: { id: this.config.WHATSAPP_SESSION_ID } });
-    const account = await ensureWhatsAppAccountForWid(this.db, botWid, session.displayName ?? undefined);
+    const account = await ensureWhatsAppAccountForWid(
+      this.db,
+      this.identityAddresses,
+      botWid,
+      session.displayName ?? undefined
+    );
 
     if (session.wid && session.wid !== botWid) {
       const previousWid = session.wid;
-      const canReplaceMockBinding = isMockWid(previousWid);
-      const canRebind = canReplaceMockBinding;
-      if (!canRebind) {
+      const previousIdentity = await this.identityAddresses.findByWid(previousWid);
+      const sameIdentityRebind = previousIdentity?.id === botIdentity.id;
+      if (!sameIdentityRebind) {
         throw new Error(
           `WhatsApp session is bound to ${previousWid}, but current WhatsApp session is ${botWid}. Refusing to start.`
         );
@@ -107,7 +123,7 @@ export class OwnerManager {
         data: { lastReadyAt: now }
       });
       await this.audit.record({
-        action: canReplaceMockBinding ? 'owner.rebound.from_mock' : 'owner.rebound.development',
+        action: 'owner.rebound.identity_alias',
         targetJson: { previousWid, botWid },
         metadataJson: { whatsAppSessionId: this.config.WHATSAPP_SESSION_ID, whatsAppAccountId: this.config.WHATSAPP_ACCOUNT_ID }
       });
@@ -151,6 +167,13 @@ export class OwnerManager {
     return account?.wid ?? null;
   }
 
+  async getOwnerIdentityId(): Promise<string | null> {
+    const ownerWid = await this.getOwnerWid();
+    return ownerWid
+      ? (await this.identityAddresses.resolveStableIdentity(ownerWid)).identityId
+      : null;
+  }
+
   async clearWhatsAppSessionBinding(actorWid?: string): Promise<string | null> {
     const existing = await this.db.whatsAppSession.findUnique({ where: { id: this.config.WHATSAPP_SESSION_ID } });
     if (!existing?.wid) {
@@ -173,52 +196,51 @@ export class OwnerManager {
     return previousWid;
   }
 
-  async assertBoundOwner(actor: ActorIdentityRef): Promise<void> {
-    const ownerWid = await this.getOwnerWid();
-    if (!ownerWid || !(await this.identityAddresses.matches(actor, ownerWid))) {
+  async assertBoundOwnerIdentity(actorIdentityId: string): Promise<void> {
+    const ownerIdentityId = await this.getOwnerIdentityId();
+    if (!ownerIdentityId || actorIdentityId.trim() !== ownerIdentityId) {
       throw new Error('Only the bound owner account can run this owner-manager command.');
     }
   }
 
-  async assertOwnerActor(actor: ActorIdentityRef): Promise<string> {
-    const wids = actorIdentityWids(actor);
-    const ownerWid = await this.getOwnerWid();
-    if (ownerWid && await this.identityAddresses.matches(actor, ownerWid)) {
-      return ownerWid;
+  async assertOwnerIdentity(actorIdentityId: string): Promise<string> {
+    const identityId = actorIdentityId.trim();
+    const ownerIdentityId = await this.getOwnerIdentityId();
+    if (identityId && identityId === ownerIdentityId) {
+      return identityId;
     }
-
-    for (const wid of wids) {
-      const identityBase = await this.identities.findByWid(wid);
-      const identity = identityBase
-        ? await this.db.waIdentity.findUnique({
-            where: { id: identityBase.id },
-            select: { id: true }
-          })
-        : null;
-      if (identity && await this.isActiveSubowner(identity.id)) {
-        return wid;
-      }
+    if (identityId && await this.isActiveSubowner(identityId)) {
+      return identityId;
     }
 
     throw new Error('Only the bound owner account or active subowners can run this owner-manager command.');
   }
 
-  async listOwnerDecisionRecipientWids(): Promise<string[]> {
+  async listOwnerDecisionRecipients(): Promise<OwnerDecisionRecipient[]> {
     const ownerWid = await this.getOwnerWid();
     const subowners = await this.db.subowner.findMany({
       where: { whatsAppAccountId: this.config.WHATSAPP_ACCOUNT_ID, status: 'ACTIVE' },
       include: { identity: true },
       orderBy: { createdAt: 'asc' }
     });
-    return uniqueWids([
-      ...(ownerWid ? [ownerWid] : []),
-      ...subowners.map((subowner) => subowner.identity.wid)
-    ]);
+    const owner = ownerWid ? await this.identityAddresses.resolveStableIdentity(ownerWid) : undefined;
+    const subownerAddresses = await Promise.all(
+      subowners.map((subowner) => this.identityAddresses.resolveStableIdentityById(subowner.identityId))
+    );
+    const recipients = [
+      ...(owner ? [{ identityId: owner.identityId, wid: owner.deliveryChatId }] : []),
+      ...subownerAddresses.map((address) => ({
+        identityId: address.identityId,
+        wid: address.deliveryChatId
+      }))
+    ];
+    return [...new Map(recipients.map((recipient) => [recipient.identityId, recipient])).values()];
   }
 
   async requestNewOwnerSession(requesterWid: string): Promise<NewOwnerSessionRequestResult> {
     await ensureRuntimeBinding(this.db, this.config.RUNTIME_BINDING_ID, this.config.WHATSAPP_SESSION_ID, this.config.WHATSAPP_ACCOUNT_ID);
-    const requester = await this.identities.ensureIdentity(requesterWid);
+    const requester = await this.identityAddresses.ensureIdentity(requesterWid);
+    const requesterAddress = await this.identityAddresses.resolveStableIdentityById(requester.id);
     const now = new Date();
 
     const block = await this.db.ownerOnboardingBlock.findFirst({
@@ -247,7 +269,8 @@ export class OwnerManager {
         status: 'duplicate',
         session: {
           sessionId: existingSession.id,
-          requesterWid,
+          requesterIdentityId: requester.id,
+          requesterWid: requesterAddress.deliveryChatId,
           expiresAt: existingSession.expiresAt
         }
       };
@@ -278,22 +301,33 @@ export class OwnerManager {
     await this.audit.record({
       actorIdentityId: requester.id,
       action: 'owner.new_owner_session.requested',
-      targetJson: { sessionId: session.id, requesterWid },
+      targetJson: { sessionId: session.id, requesterWid: requesterAddress.deliveryChatId },
       metadataJson: { whatsAppAccountId: this.config.WHATSAPP_ACCOUNT_ID, expiresAt }
     });
     return {
       status: 'created',
-      session: { sessionId: session.id, requesterWid, expiresAt }
+      session: {
+        sessionId: session.id,
+        requesterIdentityId: requester.id,
+        requesterWid: requesterAddress.deliveryChatId,
+        expiresAt
+      }
     };
   }
 
-  async acceptNewOwnerSession(ownerActor: ActorIdentityRef, sessionId: string): Promise<OwnerAcceptedSession | null> {
-    const ownerWid = await this.assertOwnerActor(ownerActor);
+  async acceptNewOwnerSession(ownerIdentityId: string, sessionId: string): Promise<OwnerAcceptedSession | null> {
+    const authorizedOwnerIdentityId = await this.assertOwnerIdentity(ownerIdentityId);
+    return this.acceptNewOwnerSessionByIdentityId(authorizedOwnerIdentityId, sessionId);
+  }
+
+  private async acceptNewOwnerSessionByIdentityId(
+    ownerIdentityId: string,
+    sessionId: string
+  ): Promise<OwnerAcceptedSession | null> {
     const session = await this.activeRequestedSession(sessionId);
     if (!session) {
       return null;
     }
-    const owner = await this.identities.ensureIdentity(ownerWid);
     const now = new Date();
     let granted = false;
     await this.db.$transaction(async (tx) => {
@@ -319,11 +353,11 @@ export class OwnerManager {
         create: {
           whatsAppAccountId: this.config.WHATSAPP_ACCOUNT_ID,
           identityId: session.requesterIdentityId,
-          grantedByIdentityId: owner.id,
+          grantedByIdentityId: ownerIdentityId,
           status: 'ACTIVE'
         },
         update: {
-          grantedByIdentityId: owner.id,
+          grantedByIdentityId: ownerIdentityId,
           status: 'ACTIVE',
           revokedAt: null
         }
@@ -332,22 +366,32 @@ export class OwnerManager {
     if (!granted) {
       return null;
     }
-    await this.access.rememberBotAdmin({
-      wid: session.requester.wid,
+    const requesterAddress = await this.identityAddresses.resolveStableIdentityById(session.requesterIdentityId);
+    await this.access.rememberBotAdminForIdentity({
+      identityId: session.requesterIdentityId,
       sourceKind: KnownAccessSourceKind.SUBOWNER,
       sourceId: session.id
     });
     await this.audit.record({
-      actorIdentityId: owner.id,
+      actorIdentityId: ownerIdentityId,
       action: 'owner.new_owner_session.accepted',
-      targetJson: { sessionId, requesterWid: session.requester.wid },
+      targetJson: { sessionId, requesterWid: requesterAddress.deliveryChatId },
       metadataJson: { whatsAppAccountId: this.config.WHATSAPP_ACCOUNT_ID, directGrant: true }
     });
-    return { sessionId, requesterWid: session.requester.wid, expiresAt: session.expiresAt };
+    return {
+      sessionId,
+      requesterIdentityId: session.requesterIdentityId,
+      requesterWid: requesterAddress.deliveryChatId,
+      expiresAt: session.expiresAt
+    };
   }
 
-  async refuseNewOwnerSession(ownerActor: ActorIdentityRef, sessionId: string): Promise<string | null> {
-    await this.assertOwnerActor(ownerActor);
+  async refuseNewOwnerSession(ownerIdentityId: string, sessionId: string): Promise<OwnerDecisionRequester | null> {
+    await this.assertOwnerIdentity(ownerIdentityId);
+    return this.refuseNewOwnerSessionByIdentityId(sessionId);
+  }
+
+  private async refuseNewOwnerSessionByIdentityId(sessionId: string): Promise<OwnerDecisionRequester | null> {
     const session = await this.activeRequestedSession(sessionId);
     if (!session) {
       return null;
@@ -359,16 +403,26 @@ export class OwnerManager {
     if (locked.count !== 1) {
       return null;
     }
-    return session.requester.wid;
+    const requesterAddress = await this.identityAddresses.resolveStableIdentityById(session.requesterIdentityId);
+    return {
+      requesterIdentityId: session.requesterIdentityId,
+      requesterWid: requesterAddress.deliveryChatId
+    };
   }
 
-  async blockNewOwnerSession(ownerActor: ActorIdentityRef, sessionId: string): Promise<string | null> {
-    const ownerWid = await this.assertOwnerActor(ownerActor);
+  async blockNewOwnerSession(ownerIdentityId: string, sessionId: string): Promise<OwnerDecisionRequester | null> {
+    const authorizedOwnerIdentityId = await this.assertOwnerIdentity(ownerIdentityId);
+    return this.blockNewOwnerSessionByIdentityId(authorizedOwnerIdentityId, sessionId);
+  }
+
+  private async blockNewOwnerSessionByIdentityId(
+    ownerIdentityId: string,
+    sessionId: string
+  ): Promise<OwnerDecisionRequester | null> {
     const session = await this.activeRequestedSession(sessionId);
     if (!session) {
       return null;
     }
-    const owner = await this.identities.ensureIdentity(ownerWid);
     let locked = false;
     await this.db.$transaction(async (tx) => {
       const updated = await tx.ownerOtpSession.updateMany({
@@ -389,12 +443,12 @@ export class OwnerManager {
         create: {
           whatsAppAccountId: this.config.WHATSAPP_ACCOUNT_ID,
           identityId: session.requesterIdentityId,
-          blockedByIdentityId: owner.id,
+          blockedByIdentityId: ownerIdentityId,
           sessionId: session.id
         },
         update: {
           active: true,
-          blockedByIdentityId: owner.id,
+          blockedByIdentityId: ownerIdentityId,
           sessionId: session.id,
           reason: null
         }
@@ -404,49 +458,67 @@ export class OwnerManager {
       return null;
     }
     await this.audit.record({
-      actorIdentityId: owner.id,
+      actorIdentityId: ownerIdentityId,
       action: 'owner.new_owner_requester.blocked',
-      targetJson: { requesterWid: session.requester.wid, sessionId: session.id },
+      targetJson: {
+        requesterWid: (await this.identityAddresses.resolveStableIdentityById(session.requesterIdentityId)).deliveryChatId,
+        sessionId: session.id
+      },
       metadataJson: { whatsAppAccountId: this.config.WHATSAPP_ACCOUNT_ID }
     });
-    return session.requester.wid;
+    const requesterAddress = await this.identityAddresses.resolveStableIdentityById(session.requesterIdentityId);
+    return {
+      requesterIdentityId: session.requesterIdentityId,
+      requesterWid: requesterAddress.deliveryChatId
+    };
   }
 
   async handleFlowPromptLock(lock: OwnerOnboardingPromptLock, transport: TransportAdapter): Promise<boolean> {
     if (lock.purpose !== OWNER_ONBOARDING_DECISION_PURPOSE || !lock.subjectId) {
       return false;
     }
+    const voterIdentityId = await this.assertOwnerIdentityId(lock.voterIdentityId);
     const selected = resolveOwnerDecision(lock);
     if (selected === 'approve') {
-      const accepted = await this.acceptNewOwnerSession(lock.voterWid, lock.subjectId);
+      const accepted = await this.acceptNewOwnerSessionByIdentityId(voterIdentityId, lock.subjectId);
       if (accepted) {
-        const t = await this.i18n.translatorForIdentity(accepted.requesterWid);
+        const t = await this.i18n.translatorForIdentity(accepted.requesterIdentityId);
         await transport.sendText(accepted.requesterWid, t('core.owner.requestApprovedNotification'));
       }
       return true;
     }
     if (selected === 'refuse') {
-      const requesterWid = await this.refuseNewOwnerSession(lock.voterWid, lock.subjectId);
-      if (requesterWid) {
-        const t = await this.i18n.translatorForIdentity(requesterWid);
-        await transport.sendText(requesterWid, t('core.owner.requestRefusedNotification'));
+      const requester = await this.refuseNewOwnerSessionByIdentityId(lock.subjectId);
+      if (requester) {
+        const t = await this.i18n.translatorForIdentity(requester.requesterIdentityId);
+        await transport.sendText(requester.requesterWid, t('core.owner.requestRefusedNotification'));
       }
       return true;
     }
     if (selected === 'block') {
-      const requesterWid = await this.blockNewOwnerSession(lock.voterWid, lock.subjectId);
-      if (requesterWid) {
-        const t = await this.i18n.translatorForIdentity(requesterWid);
-        await transport.sendText(requesterWid, t('core.owner.requestBlockedNotification'));
+      const requester = await this.blockNewOwnerSessionByIdentityId(voterIdentityId, lock.subjectId);
+      if (requester) {
+        const t = await this.i18n.translatorForIdentity(requester.requesterIdentityId);
+        await transport.sendText(requester.requesterWid, t('core.owner.requestBlockedNotification'));
       }
       return true;
     }
     return true;
   }
 
-  async unblockNewOwnerRequester(ownerActor: ActorIdentityRef, requesterWid: string): Promise<boolean> {
-    const ownerWid = await this.assertOwnerActor(ownerActor);
-    const requester = await this.identities.findByWid(requesterWid);
+  private async assertOwnerIdentityId(identityId: string): Promise<string> {
+    if (await this.getOwnerIdentityId() === identityId) {
+      return identityId;
+    }
+    if (await this.isActiveSubowner(identityId)) {
+      return identityId;
+    }
+    throw new Error('Only the bound owner account or active subowners can decide owner onboarding prompts.');
+  }
+
+  async unblockNewOwnerRequester(ownerIdentityId: string, requesterWid: string): Promise<boolean> {
+    const authorizedOwnerIdentityId = await this.assertOwnerIdentity(ownerIdentityId);
+    const requester = await this.identityAddresses.findByWid(requesterWid);
     if (!requester) {
       return false;
     }
@@ -470,9 +542,8 @@ export class OwnerManager {
       },
       data: { active: false }
     });
-    const owner = await this.identities.ensureIdentity(ownerWid);
     await this.audit.record({
-      actorIdentityId: owner.id,
+      actorIdentityId: authorizedOwnerIdentityId,
       action: 'owner.new_owner_requester.unblocked',
       targetJson: { requesterWid },
       metadataJson: { whatsAppAccountId: this.config.WHATSAPP_ACCOUNT_ID }
@@ -510,9 +581,9 @@ export class OwnerManager {
     ];
   }
 
-  async revokeSubownerByOwner(ownerActor: ActorIdentityRef, targetWid: string): Promise<boolean> {
-    await this.assertBoundOwner(ownerActor);
-    const targetBase = await this.identities.findByWid(targetWid);
+  async revokeSubownerByOwner(ownerIdentityId: string, targetWid: string): Promise<boolean> {
+    await this.assertBoundOwnerIdentity(ownerIdentityId);
+    const targetBase = await this.identityAddresses.findByWid(targetWid);
     const targetSubowner = targetBase
       ? await this.db.subowner.findUnique({
           where: {
@@ -535,7 +606,10 @@ export class OwnerManager {
       },
       data: { status: 'REVOKED', revokedAt: new Date() }
     });
-    await this.access.deactivateBotAdmin({ wid: targetWid, sourceKind: KnownAccessSourceKind.SUBOWNER });
+    await this.access.deactivateBotAdminForIdentity({
+      identityId: targetBase.id,
+      sourceKind: KnownAccessSourceKind.SUBOWNER
+    });
     await this.audit.record({
       action: 'owner.subowner.revoked',
       targetJson: { targetWid },
@@ -544,15 +618,15 @@ export class OwnerManager {
     return true;
   }
 
-  async grantSubownerByOwner(ownerActor: ActorIdentityRef, targetWid: string): Promise<boolean> {
-    await this.assertBoundOwner(ownerActor);
+  async grantSubownerByOwner(ownerIdentityId: string, targetWid: string): Promise<boolean> {
+    await this.assertBoundOwnerIdentity(ownerIdentityId);
     const ownerWid = await this.getOwnerWid();
     if (!ownerWid) {
       throw new Error('No bound owner account is available.');
     }
     const [owner, target] = await Promise.all([
-      this.identities.ensureIdentity(ownerWid),
-      this.identities.ensureIdentity(targetWid)
+      this.identityAddresses.ensureIdentity(ownerWid),
+      this.identityAddresses.ensureIdentity(targetWid)
     ]);
     const subowner = await this.db.subowner.upsert({
       where: {
@@ -573,8 +647,8 @@ export class OwnerManager {
         revokedAt: null
       }
     });
-    await this.access.rememberBotAdmin({
-      wid: targetWid,
+    await this.access.rememberBotAdminForIdentity({
+      identityId: target.id,
       sourceKind: KnownAccessSourceKind.SUBOWNER,
       sourceId: subowner.id
     });
@@ -634,12 +708,4 @@ function resolveOwnerDecision(lock: OwnerOnboardingPromptLock): OwnerDecision | 
 
 function addMinutes(date: Date, minutes: number): Date {
   return new Date(date.getTime() + minutes * 60_000);
-}
-
-function uniqueWids(wids: string[]): string[] {
-  return [...new Set(wids.filter(Boolean))];
-}
-
-function isMockWid(wid: string): boolean {
-  return wid === 'bot@mock' || wid.endsWith('@mock');
 }

@@ -38,6 +38,7 @@ export const pluginSignatureSchema = z.object({
 export const registryPluginVersionSchema = z.object({
   version: semverSchema,
   coreApiRange: semverRangeSchema,
+  dataVersion: z.string().min(1).optional(),
   source: registrySourceSchema,
   checksumSha256: z.string().regex(/^[a-f0-9]{64}$/i).optional(),
   signature: pluginSignatureSchema.optional(),

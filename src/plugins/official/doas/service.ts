@@ -2,6 +2,7 @@ import type { AuditLogger } from '../../../platform/audit/auditLog';
 import { validatePollContent } from '../../../platform/transport/pollContract';
 import type { GroupCapabilities, OutboundSendResult, SendPollConfig } from '../../../platform/transport/transportTypes';
 import type { PluginServiceRegistrationContext } from '../../../platform/pluginRuntime/types';
+import type { PluginServiceCallContext } from '../../../platform/pluginRuntime/pluginServices';
 import { parseDoasConfig } from './config';
 import { DOAS_PLUGIN_ID } from './manifest';
 import {
@@ -19,17 +20,22 @@ export interface DoasPollPublisherDeps {
   };
   audit: AuditLogger;
   enabledFor(pluginId: string, scopeId: string): Promise<boolean>;
-  configFor(pluginId: string, scopeId: string, actorWid?: string | undefined): Promise<Record<string, unknown>>;
+  configFor(pluginId: string, scopeId: string, actorIdentityId?: string | undefined): Promise<Record<string, unknown>>;
 }
 
 export async function publishDoasPoll(
   deps: DoasPollPublisherDeps,
-  input: DoasPollPublishInput
+  input: DoasPollPublishInput & {
+    actorIdentityId: string;
+    actorWid: string;
+    scopeId: string;
+    groupId?: string | undefined;
+  }
 ): Promise<OutboundSendResult> {
   if (!(await deps.enabledFor(DOAS_PLUGIN_ID, input.scopeId))) {
     throw new Error('official.doas is not enabled for this scope.');
   }
-  const config = parseDoasConfig(await deps.configFor(DOAS_PLUGIN_ID, input.scopeId, input.actorWid));
+  const config = parseDoasConfig(await deps.configFor(DOAS_PLUGIN_ID, input.scopeId, input.actorIdentityId));
   if (!config.enabled) {
     throw new Error('official.doas is disabled for this scope.');
   }
@@ -52,6 +58,7 @@ export async function publishDoasPoll(
   });
 
   await deps.audit.record({
+    actorIdentityId: input.actorIdentityId,
     scopeId: input.scopeId,
     ...(input.groupId ? { groupId: input.groupId } : {}),
     action: 'doas.poll.published',
@@ -62,6 +69,7 @@ export async function publishDoasPoll(
       messageId: sent.messageId
     },
     metadataJson: {
+      actorIdentityId: input.actorIdentityId,
       actorWid: input.actorWid,
       reason: input.reason,
       allowMultipleAnswers: input.allowMultipleAnswers ?? false,
@@ -80,13 +88,23 @@ export function registerDoasServices(context: PluginServiceRegistrationContext) 
       access: 'mutation' as const,
       inputSchema: doasPollPublishInputSchema,
       outputSchema: doasPollPublishOutputSchema,
-      handler: (input: DoasPollPublishInput) =>
-        publishDoasPoll({
+      handler: (input: DoasPollPublishInput, call: PluginServiceCallContext) => {
+        if (!call.actorIdentityId || !call.actorWid) {
+          throw new Error('Doas poll publishing requires an authoritative actor.');
+        }
+        return publishDoasPoll({
           sender: context.platform.transport,
           audit: context.audit,
           enabledFor: (_pluginId, scopeId) => context.enabledFor(scopeId),
-          configFor: (_pluginId, scopeId, actorWid) => context.configFor(scopeId, actorWid)
-        }, input)
+          configFor: (_pluginId, scopeId, actorIdentityId) => context.configFor(scopeId, actorIdentityId)
+        }, {
+          ...input,
+          actorIdentityId: call.actorIdentityId,
+          actorWid: call.actorWid,
+          scopeId: call.scopeId,
+          ...(call.groupId ? { groupId: call.groupId } : {})
+        });
+      }
     }]
   }];
 }

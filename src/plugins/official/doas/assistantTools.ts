@@ -4,6 +4,7 @@ import { jsonSchemaForZodObject, throwIfAborted } from '../../../platform/nlAssi
 import type { PluginAction } from '../../../platform/pluginRuntime/runtime/pluginActionTypes';
 import type { PluginCommandContext } from '../../../platform/pluginRuntime/types';
 import type { GroupParticipant } from '../../../platform/transport/transportTypes';
+import { requireStableIdentityAddress } from '../../../platform/identity/messageActor';
 import { parseDoasConfig } from './config';
 import { DOAS_PERMISSIONS, DOAS_PLUGIN_ID } from './manifest';
 import { resolveDoasFanoutTargets, type DoasFanoutMode } from './targetResolver';
@@ -138,6 +139,8 @@ interface ParticipantSelection {
   group: ResolvedGroupTarget;
   participantCount: number;
   selected: GroupParticipant[];
+  selectedIdentityIds: string[];
+  requestedIdentityIds: string[];
   excluded: Array<{ participant: GroupParticipant; reason: string }>;
   missingWids: string[];
 }
@@ -205,7 +208,10 @@ function participantExecuteTool(
           reasons: permission.reasons.join('; ')
         }, `Permission denied for ${permission.action}: ${permission.reasons.join('; ')}`)) };
       }
-      const config = parseDoasConfig(await pluginContext.configFor?.(toolContext.scopeId, toolContext.actor.wid) ?? {});
+      const config = parseDoasConfig(await pluginContext.configFor?.(
+        toolContext.scopeId,
+        requireStableIdentityAddress(toolContext.actor).identityId
+      ) ?? {});
       throwIfAborted(toolContext.signal);
       if (!config.enabled) {
         return { content: emptyExecution(t(toolContext, 'official.doas.toolDisabled', {
@@ -280,7 +286,15 @@ async function destructiveBotTarget(
   if (!botWid) {
     return undefined;
   }
-  return targets.some((target) => target.userWids.includes(botWid)) ? botWid : undefined;
+  const botIdentityId = await authoritativeIdentityIdForWid(pluginContext, botWid);
+  for (const target of targets) {
+    for (const userWid of target.userWids) {
+      if (await authoritativeIdentityIdForWid(pluginContext, userWid) === botIdentityId) {
+        return userWid;
+      }
+    }
+  }
+  return undefined;
 }
 
 function groupExecuteTool(
@@ -310,7 +324,10 @@ function groupExecuteTool(
           reasons: permission.reasons.join('; ')
         }, `Permission denied for ${permission.action}: ${permission.reasons.join('; ')}`)) };
       }
-      const config = parseDoasConfig(await pluginContext.configFor?.(toolContext.scopeId, toolContext.actor.wid) ?? {});
+      const config = parseDoasConfig(await pluginContext.configFor?.(
+        toolContext.scopeId,
+        requireStableIdentityAddress(toolContext.actor).identityId
+      ) ?? {});
       throwIfAborted(toolContext.signal);
       if (!config.enabled) {
         return { content: emptyExecution(t(toolContext, 'official.doas.toolDisabled', {
@@ -386,7 +403,10 @@ async function resolveGroups(
     throw new Error('DoAS assistant tools require a managed group target.');
   }
 
-  const config = parseDoasConfig(await pluginContext.configFor?.(toolContext.scopeId, toolContext.actor.wid) ?? {});
+  const config = parseDoasConfig(await pluginContext.configFor?.(
+    toolContext.scopeId,
+    requireStableIdentityAddress(toolContext.actor).identityId
+  ) ?? {});
   throwIfAborted(toolContext.signal);
   let targets: ResolvedGroupTarget[];
   if (fanout === 'none') {
@@ -400,7 +420,7 @@ async function resolveGroups(
       throw new Error('Community fan-out is disabled for this scope.');
     }
     const permission = await pluginContext.explainPermission?.({
-      actorWid: toolContext.actor.wid,
+      actorIdentityId: requireStableIdentityAddress(toolContext.actor).identityId,
       action: DOAS_PERMISSIONS.communityFanout,
       scopeId: toolContext.scopeId,
       pluginId: DOAS_PLUGIN_ID,
@@ -449,7 +469,7 @@ async function selectParticipants(
   if (!pluginContext.getGroupParticipants) {
     throw new Error('Group participant lookup is unavailable in this runtime.');
   }
-  const protectedWids = await excludedWids(pluginContext, toolContext, input.exclude);
+  const excludedIdentityIds = await excludedIdentities(pluginContext, toolContext, input.exclude);
   throwIfAborted(toolContext.signal);
   const explicitGlobal = new Set(input.userWids ?? []);
 
@@ -459,30 +479,49 @@ async function selectParticipants(
     const participants = await pluginContext.getGroupParticipants(group.groupWid);
     throwIfAborted(toolContext.signal);
     const explicitForGroup = explicitWidsByGroup?.get(group.groupWid) ?? explicitGlobal;
+    const explicitIdentityIdsByWid = await authoritativeIdentityIdsForWids(pluginContext, explicitForGroup);
+    const requestedIdentityIds = [...new Set(explicitIdentityIdsByWid.values())];
     const selected: GroupParticipant[] = [];
+    const selectedIdentityIds: string[] = [];
     const excluded: Array<{ participant: GroupParticipant; reason: string }> = [];
-    const available = new Set(participants.map((participant) => participant.wid));
-    const missingWids = [...explicitForGroup].filter((wid) => !available.has(wid));
+    const participantIdentityIds = await Promise.all(participants.map(async (participant) => ({
+      participant,
+      identityId: await authoritativeIdentityIdForWid(pluginContext, participant.wid)
+    })));
+    const availableIdentityIds = new Set(participantIdentityIds.map(({ identityId }) => identityId));
+    const missingWids = [...explicitForGroup].filter((wid) => {
+      const identityId = explicitIdentityIdsByWid.get(wid);
+      return !identityId || !availableIdentityIds.has(identityId);
+    });
 
-    for (const participant of participants) {
-      if (!matchesParticipantFilter(participant, input.filter, explicitForGroup) || !eligibility(participant)) {
+    for (const { participant, identityId } of participantIdentityIds) {
+      if (!matchesParticipantFilter(participant, identityId, input.filter, new Set(requestedIdentityIds)) || !eligibility(participant)) {
         continue;
       }
-      const exclusion = protectedWids.get(participant.wid) ?? (
+      const exclusion = excludedIdentityIds.get(identityId) ?? (
         input.exclude.superAdmins && participant.isSuperAdmin ? 'super-admin' : undefined
       );
       if (exclusion) {
         excluded.push({ participant, reason: exclusion });
       } else {
         selected.push(participant);
+        selectedIdentityIds.push(identityId);
       }
     }
-    result.push({ group, participantCount: participants.length, selected, excluded, missingWids });
+    result.push({
+      group,
+      participantCount: participants.length,
+      selected,
+      selectedIdentityIds,
+      requestedIdentityIds,
+      excluded,
+      missingWids
+    });
   }
   return result;
 }
 
-async function excludedWids(
+async function excludedIdentities(
   pluginContext: PluginCommandContext,
   toolContext: AssistantToolContext,
   exclude: z.infer<typeof exclusionsSchema>
@@ -491,17 +530,16 @@ async function excludedWids(
   if (exclude.bot) {
     const botWid = await pluginContext.getCurrentBotWid?.();
     if (botWid) {
-      excluded.set(botWid, 'bot');
+      excluded.set(await authoritativeIdentityIdForWid(pluginContext, botWid), 'bot');
     }
   }
   if (exclude.requester) {
-    for (const wid of [toolContext.actor.wid, ...toolContext.actor.aliases]) {
-      excluded.set(wid, 'requester');
-    }
+    const actorIdentityId = requireStableIdentityAddress(toolContext.actor).identityId;
+    excluded.set(actorIdentityId, 'requester');
   }
   if (exclude.protectedOwners) {
     for (const wid of await pluginContext.protectedWidsForActions?.() ?? []) {
-      excluded.set(wid, 'protected-owner');
+      excluded.set(await authoritativeIdentityIdForWid(pluginContext, wid), 'protected-owner');
     }
   }
   return excluded;
@@ -509,11 +547,12 @@ async function excludedWids(
 
 function matchesParticipantFilter(
   participant: GroupParticipant,
+  participantIdentityId: string,
   filter: z.infer<typeof participantFilterSchema>,
-  explicitWids: Set<string>
+  explicitIdentityIds: Set<string>
 ): boolean {
-  if (explicitWids.size > 0 || filter === 'explicit') {
-    return explicitWids.has(participant.wid);
+  if (explicitIdentityIds.size > 0 || filter === 'explicit') {
+    return explicitIdentityIds.has(participantIdentityId);
   }
   switch (filter) {
     case 'admins':
@@ -548,20 +587,49 @@ function actionEligibilityForParticipantAction(action: z.infer<typeof participan
 }
 
 function exactTargetMismatch(expected: ParticipantExecuteInput['targets'], actual: ParticipantSelection[]): string | undefined {
-  const actualByGroup = new Map(actual.map((entry) => [entry.group.groupWid, new Set(entry.selected.map((participant) => participant.wid))]));
+  const actualByGroup = new Map(actual.map((entry) => [entry.group.groupWid, {
+    selected: new Set(entry.selectedIdentityIds),
+    requested: new Set(entry.requestedIdentityIds)
+  }]));
   for (const target of expected) {
-    const actualWids = actualByGroup.get(target.groupWid) ?? new Set<string>();
-    const expectedWids = new Set(target.userWids);
-    if (actualWids.size !== expectedWids.size) {
-      return `${target.groupWid} expected=${[...expectedWids].join(',')} actual=${[...actualWids].join(',')}`;
+    const resolved = actualByGroup.get(target.groupWid);
+    const actualIdentityIds = resolved?.selected ?? new Set<string>();
+    const expectedIdentityIds = resolved?.requested ?? new Set<string>();
+    if (actualIdentityIds.size !== expectedIdentityIds.size) {
+      return `${target.groupWid} expected=${target.userWids.join(',')} actual=${actualIdentityIds.size}`;
     }
-    for (const wid of expectedWids) {
-      if (!actualWids.has(wid)) {
-        return `${target.groupWid} missing ${wid}`;
+    for (const identityId of expectedIdentityIds) {
+      if (!actualIdentityIds.has(identityId)) {
+        return `${target.groupWid} missing authoritative identity ${identityId}`;
       }
     }
   }
   return undefined;
+}
+
+async function authoritativeIdentityIdsForWids(
+  pluginContext: PluginCommandContext,
+  wids: Iterable<string>
+): Promise<Map<string, string>> {
+  const entries = await Promise.all([...wids].map(async (wid) => [
+    wid,
+    await authoritativeIdentityIdForWid(pluginContext, wid)
+  ] as const));
+  return new Map(entries);
+}
+
+async function authoritativeIdentityIdForWid(
+  pluginContext: PluginCommandContext,
+  wid: string
+): Promise<string> {
+  if (!pluginContext.resolveIdentityAddress) {
+    throw new Error('Authoritative identity-address resolution is unavailable.');
+  }
+  const identityId = (await pluginContext.resolveIdentityAddress(wid)).identityId?.trim();
+  if (!identityId) {
+    throw new Error(`Authoritative identity is unavailable for ${wid}.`);
+  }
+  return identityId;
 }
 
 function participantAction(
@@ -605,7 +673,7 @@ async function dynamicPermission(
   action: string
 ): Promise<{ action: string; allowed: boolean; reasons: string[] }> {
   const permission = await pluginContext.explainPermission?.({
-    actorWid: toolContext.actor.wid,
+    actorIdentityId: requireStableIdentityAddress(toolContext.actor).identityId,
     action,
     scopeId: toolContext.scopeId,
     pluginId: DOAS_PLUGIN_ID,

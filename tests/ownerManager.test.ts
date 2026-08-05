@@ -108,7 +108,8 @@ describe('OwnerManager owner onboarding gate', () => {
       status: 'duplicate',
       session: {
         sessionId: fixture.sessions[0]?.id,
-        requesterWid: 'requester@c.us'
+        requesterIdentityId: 'identity-1',
+        requesterWid: 'requester@s.whatsapp.net'
       }
     });
     expect(fixture.sessions).toHaveLength(1);
@@ -136,7 +137,10 @@ describe('OwnerManager owner onboarding gate', () => {
       throw new Error('expected created session');
     }
 
-    await expect(fixture.manager.blockNewOwnerSession('owner@c.us', requested.session.sessionId)).resolves.toBe('requester@c.us');
+    await expect(fixture.manager.blockNewOwnerSession('identity-2', requested.session.sessionId)).resolves.toEqual({
+      requesterIdentityId: 'identity-1',
+      requesterWid: 'requester@s.whatsapp.net'
+    });
     const blocked = await fixture.manager.requestNewOwnerSession('requester@c.us');
 
     expect(blocked.status).toBe('blocked');
@@ -157,9 +161,9 @@ describe('OwnerManager owner onboarding gate', () => {
     if (requested.status !== 'created') {
       throw new Error('expected created session');
     }
-    await fixture.manager.blockNewOwnerSession('owner@c.us', requested.session.sessionId);
+    await fixture.manager.blockNewOwnerSession('identity-2', requested.session.sessionId);
 
-    await expect(fixture.manager.unblockNewOwnerRequester('owner@c.us', 'requester@c.us')).resolves.toBe(true);
+    await expect(fixture.manager.unblockNewOwnerRequester('identity-2', 'requester@c.us')).resolves.toBe(true);
     const retried = await fixture.manager.requestNewOwnerSession('requester@c.us');
 
     expect(fixture.blocks[0]?.active).toBe(false);
@@ -167,21 +171,12 @@ describe('OwnerManager owner onboarding gate', () => {
     expect(fixture.auditRecords.some((row) => row.action === 'owner.new_owner_requester.unblocked')).toBe(true);
   });
 
-  it('accepts a bound-owner alias when revoking a subowner', async () => {
+  it('uses the stable bound-owner identity when revoking a subowner', async () => {
     const fixture = createOwnerManagerFixture();
     const owner = fixture.ensureIdentity('owner@c.us');
-    fixture.identityAliases.push({
-      id: 'alias-owner-lid',
-      identityId: owner.id,
-      wid: 'owner-device@lid',
-      kind: 'lid',
-      source: 'test',
-      firstSeenAt: new Date(),
-      lastSeenAt: new Date()
-    });
     const target = fixture.addSubowner('target@c.us');
 
-    await expect(fixture.manager.revokeSubownerByOwner(['owner-device@lid'], 'target@c.us')).resolves.toBe(true);
+    await expect(fixture.manager.revokeSubownerByOwner(owner.id, 'target@c.us')).resolves.toBe(true);
 
     expect(owner.wid).toBe('owner@c.us');
     expect(target.status).toBe('REVOKED');
@@ -192,7 +187,11 @@ describe('OwnerManager owner onboarding gate', () => {
     const fixture = createOwnerManagerFixture();
     fixture.addSubowner('subowner@c.us');
 
-    await expect(fixture.manager.listOwnerDecisionRecipientWids()).resolves.toEqual(['owner@c.us', 'subowner@c.us']);
+    await expect(fixture.manager.getOwnerIdentityId()).resolves.toBe('identity-2');
+    await expect(fixture.manager.listOwnerDecisionRecipients()).resolves.toEqual([
+      { identityId: 'identity-2', wid: 'owner@s.whatsapp.net' },
+      { identityId: 'identity-1', wid: 'subowner@s.whatsapp.net' }
+    ]);
   });
 
   it('applies a generic owner onboarding decision lock and grants subowner access', async () => {
@@ -209,6 +208,7 @@ describe('OwnerManager owner onboarding gate', () => {
       purpose: 'owner.onboarding',
       subjectType: 'OwnerOtpSession',
       subjectId: requested.session.sessionId,
+      voterIdentityId: 'identity-1',
       voterWid: 'subowner@c.us',
       selectedOptions: [{ id: 'approve', label: 'Approve', number: 1 }],
       selectionRule: PollSelectionRule.SINGLE
@@ -234,7 +234,7 @@ describe('OwnerManager owner onboarding gate', () => {
     ]);
     expect(transport.sentMessages).toHaveLength(1);
     expect(transport.sentMessages[0]).toMatchObject({
-      chatId: 'requester@c.us',
+      chatId: 'requester@s.whatsapp.net',
       kind: 'text',
       payload: { text: 'Subowner request approved. You are now an active subowner.' }
     });
@@ -250,6 +250,7 @@ describe('OwnerManager owner onboarding gate', () => {
       purpose: 'owner.onboarding',
       subjectType: 'OwnerOtpSession',
       subjectId: requested.session.sessionId,
+      voterIdentityId: 'identity-3',
       voterWid: 'owner@c.us',
       selectedOptions: [{ id: 'block', label: 'Block', number: 3 }],
       selectionRule: PollSelectionRule.SINGLE
@@ -259,10 +260,10 @@ describe('OwnerManager owner onboarding gate', () => {
     expect(fixture.blocks).toHaveLength(0);
   });
 
-  it('binds the reported transport account without mock special-casing', async () => {
+  it('binds the reported authoritative transport account', async () => {
     const fixture = createBotReadyFixture();
 
-    await fixture.manager.handleBotReady('bot@mock');
+    await fixture.manager.handleBotReady('351920121402@c.us');
 
     expect(fixture.runtimeBindings.find((row) => row.id === 'test-bot')).toMatchObject({
       id: 'test-bot',
@@ -272,7 +273,7 @@ describe('OwnerManager owner onboarding gate', () => {
     expect(fixture.runtimeEvents[0]).toBe('runtimeBinding.upsert:test-bot');
     expect(fixture.whatsAppSessions.find((row) => row.id === 'test-bot')).toMatchObject({
       id: 'test-bot',
-      wid: 'bot@mock',
+      wid: '351920121402@c.us',
       firstSeenAt: null,
       readyAt: NOW,
       state: 'READY'
@@ -295,7 +296,7 @@ describe('OwnerManager owner onboarding gate', () => {
     await expect(fixture.manager.handleBotReady('351920121402@c.us')).rejects.toThrow('RUNTIME_BINDING_ID');
   });
 
-  it('replaces an old mock owner binding when real WhatsApp runtime is enabled', async () => {
+  it('does not keep a runtime path for replacing obsolete mock owner bindings', async () => {
     const fixture = createBotReadyFixture({
       whatsAppSession: {
         id: 'test-bot',
@@ -313,15 +314,53 @@ describe('OwnerManager owner onboarding gate', () => {
       }
     });
 
-    await fixture.manager.handleBotReady('351920121402@c.us');
+    await expect(fixture.manager.handleBotReady('351920121402@c.us')).rejects.toThrow(
+      'WhatsApp session is bound to bot@mock'
+    );
+    expect(fixture.whatsAppSessions[0]?.wid).toBe('bot@mock');
+    expect(fixture.auditRecords).toEqual([]);
+  });
 
-    expect(fixture.whatsAppSessions[0]?.wid).toBe('351920121402@c.us');
-    expect(fixture.auditRecords).toEqual([
-      expect.objectContaining({
-        action: 'owner.rebound.from_mock',
-        targetJson: { previousWid: 'bot@mock', botWid: '351920121402@c.us' }
-      })
-    ]);
+  it('rebinds the session when the transport reports another address for the same authoritative identity', async () => {
+    const fixture = createBotReadyFixture({
+      whatsAppSession: {
+        id: 'test-bot',
+        wid: '351920121402@c.us',
+        createdAt: NOW,
+        firstSeenAt: NOW,
+        lastReadyAt: NOW
+      },
+      whatsAppAccount: {
+        id: 'test-bot',
+        whatsAppSessionId: 'test-bot',
+        createdAt: NOW,
+        firstSeenAt: NOW,
+        lastReadyAt: NOW
+      }
+    });
+    await fixture.manager.handleBotReady('351920121402@c.us');
+    const botIdentity = fixture.identities.find((identity) => identity.wid === '351920121402@c.us');
+    if (!botIdentity) throw new Error('expected bot identity fixture');
+    fixture.identityAliases.push({
+      id: 'alias-lid',
+      identityId: botIdentity.id,
+      wid: '118000720031768@lid',
+      kind: 'lid',
+      source: 'whatsmeow',
+      firstSeenAt: NOW,
+      lastSeenAt: NOW
+    });
+
+    await expect(fixture.manager.handleBotReady('118000720031768@lid')).resolves.toBeUndefined();
+
+    expect(fixture.whatsAppSessions[0]?.wid).toBe('118000720031768@lid');
+    expect(fixture.auditRecords).toContainEqual(expect.objectContaining({
+      action: 'owner.rebound.identity_alias',
+      targetJson: {
+        previousWid: '351920121402@c.us',
+        botWid: '118000720031768@lid'
+      }
+    }));
   });
 
   it('allows a live WhatsApp binding already claimed by another account', async () => {
@@ -470,6 +509,7 @@ function createOwnerManagerFixture() {
   }
 
   const db: any = {
+    $executeRaw: async () => 1,
     waIdentity: {
       upsert: async (args: any) => ensureIdentity(args.where.wid, args.create.displayName),
       create: async (args: any) => ensureIdentity(args.data.wid, args.data.displayName),
@@ -534,6 +574,20 @@ function createOwnerManagerFixture() {
           lastSeenAt: args.create.lastSeenAt
         };
         identityAliases.push(alias);
+        return alias;
+      },
+      create: async (args: any) => {
+        const alias = {
+          id: `alias-${identityAliases.length + 1}`,
+          ...args.data
+        };
+        identityAliases.push(alias);
+        return alias;
+      },
+      update: async (args: any) => {
+        const alias = identityAliases.find((row) => row.id === args.where.id);
+        if (!alias) throw new Error(`Missing fake alias ${args.where.id}`);
+        Object.assign(alias, args.data);
         return alias;
       }
     },
@@ -780,6 +834,7 @@ function createBotReadyFixture(input: {
   }
 
   const db: any = {
+    $executeRaw: async () => 1,
     waIdentity: {
       upsert: async (args: any) => ensureIdentity(args.where.wid, args.create.displayName),
       create: async (args: any) => ensureIdentity(args.data.wid, args.data.displayName),
@@ -825,6 +880,20 @@ function createBotReadyFixture(input: {
           lastSeenAt: args.create.lastSeenAt
         };
         identityAliases.push(alias);
+        return alias;
+      },
+      create: async (args: any) => {
+        const alias = {
+          id: `alias-${identityAliases.length + 1}`,
+          ...args.data
+        };
+        identityAliases.push(alias);
+        return alias;
+      },
+      update: async (args: any) => {
+        const alias = identityAliases.find((row) => row.id === args.where.id);
+        if (!alias) throw new Error(`Missing fake alias ${args.where.id}`);
+        Object.assign(alias, args.data);
         return alias;
       }
     },
@@ -947,7 +1016,8 @@ function createBotReadyFixture(input: {
         Object.assign(binding, args.data);
         return binding;
       }
-    }
+    },
+    $transaction: async (callback: (tx: unknown) => Promise<unknown>) => callback(db)
   };
 
   const audit: AuditLogger = {

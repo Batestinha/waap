@@ -507,7 +507,7 @@ describe('PluginManager', () => {
     });
     const manager = new PluginManager(db, TEST_PLUGIN_MANIFESTS);
 
-    await expect(manager.resolveConfig('example.plugin', 'group', 'user@c.us')).resolves.toEqual({
+    await expect(manager.resolveConfig('example.plugin', 'group', 'identity-1')).resolves.toEqual({
       config: {
         baseUrl: 'https://photos.example.test/',
         authMode: 'session_login',
@@ -582,7 +582,7 @@ describe('PluginManager', () => {
     });
     const manager = new PluginManager(db, [assistantManifest]);
 
-    await expect(manager.resolveConfig(assistantManifest.pluginId, 'group', 'user@c.us')).resolves.toMatchObject({
+    await expect(manager.resolveConfig(assistantManifest.pluginId, 'group', 'identity-1')).resolves.toMatchObject({
       config: {
         enabled: true,
         model: { provider: 'openai' },
@@ -644,7 +644,7 @@ describe('PluginManager', () => {
     });
     const manager = new PluginManager(db, [assistantManifest]);
 
-    await expect(manager.resolveConfig(assistantManifest.pluginId, 'group', 'user@c.us')).resolves.toMatchObject({
+    await expect(manager.resolveConfig(assistantManifest.pluginId, 'group', 'identity-1')).resolves.toMatchObject({
       config: {
         enabled: true,
         acknowledgement: {
@@ -720,9 +720,9 @@ describe('PluginManager', () => {
     await expect(manager.configureIdentity(
       'example.plugin',
       'group',
-      'user@c.us',
+      'identity-1',
       { defaultCloseMinutes: 15 },
-      'admin@c.us'
+      'identity-admin'
     )).resolves.toMatchObject({
       kind: 'updated',
       pluginId: 'example.plugin',
@@ -730,12 +730,15 @@ describe('PluginManager', () => {
       identityId: 'identity-1',
       updatedKeys: ['defaultCloseMinutes']
     });
-    await expect(manager.resolveConfig('example.plugin', 'group', 'user@c.us')).resolves.toMatchObject({
+    await expect(manager.resolveConfig('example.plugin', 'group', 'identity-1')).resolves.toMatchObject({
       config: {
         authMode: 'api_key',
         defaultCloseMinutes: 15
       }
     });
+    await expect(manager.resolveConfig('example.plugin', 'group', 'user@c.us')).rejects.toThrow(
+      'Authoritative identity user@c.us is unavailable.'
+    );
     expect(db.auditLog.create).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({
         actorIdentityId: 'identity-admin',
@@ -1019,9 +1022,13 @@ function createDb(input: {
       })
     },
     waIdentity: {
-      findUnique: vi.fn(async ({ where }: { where: { wid: string } }) =>
-        identities.find((identity) => identity.wid === where.wid) ?? null
-      ),
+      findUnique: vi.fn(async ({ where }: { where: { id?: string; wid?: string } }) => {
+        const identity = identities.find((candidate) =>
+          (where.id !== undefined && candidate.id === where.id) ||
+          (where.wid !== undefined && candidate.wid === where.wid)
+        );
+        return identity ? { ...identity, aliases: [] } : null;
+      }),
       findFirst: vi.fn(async ({ where }: { where: { wid: { in: string[] } } }) =>
         identities.find((identity) => where.wid.in.includes(identity.wid)) ?? null
       ),

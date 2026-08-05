@@ -5,8 +5,10 @@ import type {
   GroupMetadataSnapshot,
   GroupParticipant,
   JsonValue,
+  KnownContact,
   TransportPrivateProbeStatus
 } from '../transport/transportTypes';
+import type { StableIdentityAddressResolution } from '../identity/identityAddressService';
 
 export type NativeControlTargetKind =
   | 'group'
@@ -81,11 +83,32 @@ export interface NativeControlAvailability {
 }
 
 export interface NativeControlRoleSnapshot {
-  botWid?: string | undefined;
+  botIdentityId?: string | undefined;
   botIsMember: boolean;
   botGroupRole: 'none' | 'member' | 'admin' | 'super_admin';
   botCommunityRole: 'none' | 'member' | 'admin' | 'owner';
   evidence: string[];
+}
+
+export interface NativeControlStableParticipant extends GroupParticipant {
+  identityId: string;
+  isBot: boolean;
+}
+
+export interface NativeControlStableContact extends KnownContact {
+  identityId: string;
+}
+
+export interface NativeControlIdentitySnapshot {
+  botIdentityId?: string | undefined;
+  participants: NativeControlStableParticipant[];
+  contacts: NativeControlStableContact[];
+  ownerIdentityIds: string[];
+  resolutionErrors: string[];
+}
+
+export interface NativeControlIdentityResolver {
+  resolveStableIdentity(wid: string): Promise<StableIdentityAddressResolution>;
 }
 
 export interface NativeControlTargetFeatures {
@@ -510,9 +533,8 @@ export function nativeControlTargetKind(metadata: GroupMetadataSnapshot | undefi
 export function nativeControlStates(input: {
   targetKind: NativeControlTargetKind;
   metadata?: GroupMetadataSnapshot | undefined;
-  participants?: GroupParticipant[] | undefined;
+  identity: NativeControlIdentitySnapshot;
   capabilities?: GroupCapabilities | undefined;
-  botWid?: string | undefined;
   privateProbeStatuses?: TransportPrivateProbeStatus[] | undefined;
   targetFeatures?: NativeControlTargetFeatures | undefined;
 }): { targetKind: NativeControlTargetKind; role: NativeControlRoleSnapshot; controls: NativeControlState[] } {
@@ -541,28 +563,27 @@ export function nativeControlStates(input: {
 
 export function nativeControlRoleSnapshot(input: {
   targetKind: NativeControlTargetKind;
-  metadata?: GroupMetadataSnapshot | undefined;
-  participants?: GroupParticipant[] | undefined;
+  identity: NativeControlIdentitySnapshot;
   capabilities?: GroupCapabilities | undefined;
-  botWid?: string | undefined;
 }): NativeControlRoleSnapshot {
-  const botWid = input.botWid;
-  const botParticipant = botWid
-    ? input.participants?.find((participant) => participant.wid === botWid)
+  const botIdentityId = input.identity.botIdentityId;
+  const botParticipant = botIdentityId
+    ? input.identity.participants.find((participant) => participant.identityId === botIdentityId && participant.isBot)
     : undefined;
-  const botIsMember = Boolean(botParticipant) || input.capabilities?.botIsMember === true;
-  const botIsSuperAdmin = botParticipant?.isSuperAdmin === true || input.capabilities?.botIsSuperAdmin === true;
-  const botIsAdmin = botIsSuperAdmin || botParticipant?.isAdmin === true || input.capabilities?.botIsAdmin === true;
+  const botIsMember = Boolean(botParticipant);
+  const botIsSuperAdmin = botParticipant?.isSuperAdmin === true;
+  const botIsAdmin = botIsSuperAdmin || botParticipant?.isAdmin === true;
   const evidence = [
-    botParticipant ? 'participant-list' : undefined,
-    input.capabilities ? 'capability-snapshot' : undefined,
+    botParticipant ? 'stable-identity-participant-list' : undefined,
     botIsSuperAdmin ? 'participant.isSuperAdmin' : undefined,
-    input.metadata?.source ? `metadata.${input.metadata.source}` : undefined
+    botIdentityId && input.identity.ownerIdentityIds.includes(botIdentityId) ? 'stable-identity-metadata-owner' : undefined
   ].filter((value): value is string => Boolean(value));
 
-  const communityOwner = input.targetKind === 'community' && (botIsSuperAdmin || metadataOwnerMatches(input.metadata?.raw, botWid));
+  const communityOwner = input.targetKind === 'community' && (
+    botIsSuperAdmin || Boolean(botIdentityId && input.identity.ownerIdentityIds.includes(botIdentityId))
+  );
   return {
-    ...(botWid ? { botWid } : {}),
+    ...(botIdentityId ? { botIdentityId } : {}),
     botIsMember,
     botGroupRole: botIsSuperAdmin ? 'super_admin' : botIsAdmin ? 'admin' : botIsMember ? 'member' : 'none',
     botCommunityRole: communityOwner
@@ -574,6 +595,84 @@ export function nativeControlRoleSnapshot(input: {
           : 'none',
     evidence
   };
+}
+
+export async function resolveNativeControlIdentitySnapshot(input: {
+  metadata?: GroupMetadataSnapshot | undefined;
+  participants?: GroupParticipant[] | undefined;
+  contacts?: KnownContact[] | undefined;
+  botWid?: string | undefined;
+  identities: NativeControlIdentityResolver;
+}): Promise<NativeControlIdentitySnapshot> {
+  const resolutionErrors: string[] = [];
+  const botResolution = input.botWid
+    ? await resolveStableControlIdentity(input.identities, input.botWid, 'bot', resolutionErrors)
+    : undefined;
+  const botIdentityId = botResolution?.identityId;
+  const participants = (await Promise.all((input.participants ?? []).map(async (participant) => {
+    const resolution = await resolveStableControlIdentity(
+      input.identities,
+      participant.wid,
+      `participant ${participant.wid}`,
+      resolutionErrors
+    );
+    return resolution
+      ? {
+          ...participant,
+          identityId: resolution.identityId,
+          isBot: resolution.identityId === botIdentityId
+        }
+      : undefined;
+  }))).filter((participant): participant is NativeControlStableParticipant => Boolean(participant));
+  const resolvedContacts = (await Promise.all((input.contacts ?? []).map(async (
+    contact
+  ): Promise<NativeControlStableContact | undefined> => {
+    const resolution = await resolveStableControlIdentity(
+      input.identities,
+      contact.wid,
+      `contact ${contact.wid}`,
+      resolutionErrors
+    );
+    return resolution
+      ? {
+          wid: resolution.deliveryChatId,
+          identityId: resolution.identityId,
+          ...(contact.displayName ? { displayName: contact.displayName } : {})
+        }
+      : undefined;
+  }))).filter((contact): contact is NativeControlStableContact => Boolean(contact));
+  const contacts = [...new Map(resolvedContacts.map((contact) => [contact.identityId, contact])).values()];
+  const ownerResolutions = await Promise.all(metadataOwnerWids(input.metadata?.raw).map((ownerWid) => (
+    resolveStableControlIdentity(input.identities, ownerWid, `metadata owner ${ownerWid}`, resolutionErrors)
+  )));
+  return {
+    ...(botIdentityId ? { botIdentityId } : {}),
+    participants,
+    contacts,
+    ownerIdentityIds: [...new Set(ownerResolutions
+      .map((resolution) => resolution?.identityId)
+      .filter((identityId): identityId is string => Boolean(identityId)))],
+    resolutionErrors
+  };
+}
+
+export async function assertNativeControlTargetsExcludeBot(input: {
+  targetWids: string[];
+  botIdentityId: string | undefined;
+  identities: NativeControlIdentityResolver;
+}): Promise<void> {
+  if (input.targetWids.length === 0) {
+    return;
+  }
+  if (!input.botIdentityId) {
+    throw new Error('Authoritative bot identity is unavailable; refusing a participant mutation.');
+  }
+  for (const targetWid of input.targetWids) {
+    const target = await input.identities.resolveStableIdentity(targetWid);
+    if (target.identityId === input.botIdentityId) {
+      throw new Error(`Refusing to target the bot account through WhatsApp address ${targetWid}.`);
+    }
+  }
 }
 
 export function nativeControlAvailability(descriptor: NativeControlDescriptor, input: {
@@ -853,9 +952,23 @@ function defaultForSchema(schema: ControlSchemaMetadata): unknown {
   }
 }
 
-function metadataOwnerMatches(raw: JsonValue | undefined, botWid: string | undefined): boolean {
-  if (!botWid || !raw || !isRecord(raw)) {
-    return false;
+async function resolveStableControlIdentity(
+  identities: NativeControlIdentityResolver,
+  wid: string,
+  label: string,
+  resolutionErrors: string[]
+): Promise<StableIdentityAddressResolution | undefined> {
+  try {
+    return await identities.resolveStableIdentity(wid);
+  } catch (error) {
+    resolutionErrors.push(`${label}: ${error instanceof Error ? error.message : String(error)}`);
+    return undefined;
+  }
+}
+
+function metadataOwnerWids(raw: JsonValue | undefined): string[] {
+  if (!raw || !isRecord(raw)) {
+    return [];
   }
   const candidates = [
     raw.owner,
@@ -866,7 +979,9 @@ function metadataOwnerMatches(raw: JsonValue | undefined, botWid: string | undef
     raw.superadmin,
     raw.superAdmin
   ];
-  return candidates.some((candidate) => serializedWid(candidate) === botWid);
+  return [...new Set(candidates
+    .map((candidate) => serializedWid(candidate))
+    .filter((candidate): candidate is string => Boolean(candidate)))];
 }
 
 function serializedWid(value: unknown): string | undefined {

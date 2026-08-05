@@ -37,18 +37,16 @@ import {
 import { piwigoGalleryMessages } from '../src/plugins/official/piwigo-gallery/messages';
 import { PiwigoGalleryClient } from '../src/plugins/official/piwigo-gallery/piwigoClient';
 import {
+  claimBatchFinalization,
   clearActiveBatch,
   createBatch,
   deleteLinkRequest,
-  digitsFromPhoneLike,
   galleryDatabase,
-  getActiveBatchForActorWids,
+  getActiveBatch,
   getAlbumAnnouncement,
   getBatch,
   getDraft,
-  getLinkRequestForPhoneDigits,
-  getLinkRequestForWid,
-  getLinkRequestForWids,
+  getLinkRequestForIdentity,
   resolveGalleryConnection,
   saveAlbumAnnouncement,
   saveLinkRequest,
@@ -59,6 +57,7 @@ import { MemoryPluginDataStore } from './platform/plugins/official/testUtils';
 let databaseRoot: string;
 let databases: PluginDatabaseRegistry;
 let galleryDb: PluginDatabase;
+const TEST_ACTOR_IDENTITY_ID = 'identity-diogo';
 
 describe('Piwigo gallery scoped contract', () => {
   beforeEach(async () => {
@@ -264,12 +263,12 @@ describe('Piwigo gallery scoped contract', () => {
     await expect(client.acceptedTypes()).resolves.toEqual({ extensions: ['jpg'] });
   });
 
-  it('indexes pending link requests by WhatsApp sender', async () => {
+  it('indexes pending link requests by stable identity', async () => {
     saveLinkRequest(galleryDb, {
       requestId: 'request-1',
       requestToken: 'abc123',
+      identityId: TEST_ACTOR_IDENTITY_ID,
       whatsappJid: '351910000000@c.us',
-      whatsappAliases: ['118000000000000@lid'],
       siteLabel: 'topomare.de',
       linkChoiceCount: 1,
       scopeOptions: [{ scopeId: 'scope-1', label: 'Family' }],
@@ -277,42 +276,44 @@ describe('Piwigo gallery scoped contract', () => {
       expiresAt: new Date('2026-07-06T12:10:00.000Z').toISOString()
     });
 
-    expect(getLinkRequestForWid(galleryDb, '351910000000@c.us')).toMatchObject({
+    expect(getLinkRequestForIdentity(galleryDb, TEST_ACTOR_IDENTITY_ID)).toMatchObject({
       requestToken: 'abc123',
-      siteLabel: 'topomare.de'
-    });
-    expect(getLinkRequestForWids(galleryDb, ['118000000000000@lid'])).toMatchObject({
-      requestToken: 'abc123',
+      siteLabel: 'topomare.de',
       whatsappJid: '351910000000@c.us'
     });
 
     deleteLinkRequest(galleryDb, 'abc123');
-    expect(getLinkRequestForWid(galleryDb, '351910000000@c.us')).toBeUndefined();
-    expect(getLinkRequestForWid(galleryDb, '118000000000000@lid')).toBeUndefined();
+    expect(getLinkRequestForIdentity(galleryDb, TEST_ACTOR_IDENTITY_ID)).toBeUndefined();
   });
 
-  it('indexes pending link requests by normalized phone without treating LIDs as phone numbers', async () => {
+  it('replaces a pending link request for the same stable identity without alias indexes', async () => {
     saveLinkRequest(galleryDb, {
       requestId: 'request-1',
-      requestToken: 'phone123',
-      phone: '+351 910 000 000',
+      requestToken: 'first123',
+      identityId: TEST_ACTOR_IDENTITY_ID,
       whatsappJid: '118000000000000@lid',
-      whatsappAliases: [],
       siteLabel: 'topomare.de',
       linkChoiceCount: 1,
       scopeOptions: [{ scopeId: 'scope-1', label: 'Family' }],
       createdAt: new Date('2026-07-06T12:00:00.000Z').toISOString(),
       expiresAt: new Date('2026-07-06T12:10:00.000Z').toISOString()
     });
-
-    expect(digitsFromPhoneLike('118000000000000@lid')).toBe('');
-    expect(getLinkRequestForPhoneDigits(galleryDb, '351910000000')).toMatchObject({
-      requestToken: 'phone123',
-      whatsappJid: '118000000000000@lid'
+    saveLinkRequest(galleryDb, {
+      requestId: 'request-2',
+      requestToken: 'second123',
+      identityId: TEST_ACTOR_IDENTITY_ID,
+      whatsappJid: '351910000000@c.us',
+      siteLabel: 'topomare.de',
+      linkChoiceCount: 1,
+      scopeOptions: [{ scopeId: 'scope-1', label: 'Family' }],
+      createdAt: new Date('2026-07-06T12:01:00.000Z').toISOString(),
+      expiresAt: new Date('2026-07-06T12:11:00.000Z').toISOString()
     });
 
-    deleteLinkRequest(galleryDb, 'phone123');
-    expect(getLinkRequestForPhoneDigits(galleryDb, '+351 910 000 000')).toBeUndefined();
+    expect(getLinkRequestForIdentity(galleryDb, TEST_ACTOR_IDENTITY_ID)).toMatchObject({
+      requestToken: 'second123',
+      whatsappJid: '351910000000@c.us'
+    });
   });
 
   it('uses the pending request scope translator for tokenless accept replies', async () => {
@@ -320,16 +321,15 @@ describe('Piwigo gallery scoped contract', () => {
     saveLinkRequest(galleryDb, {
       requestId: 'request-1',
       requestToken: 'accept123',
-      phone: '+351 910 000 000',
+      identityId: TEST_ACTOR_IDENTITY_ID,
       whatsappJid: '351910000000@c.us',
-      whatsappAliases: [],
       siteLabel: 'topomare.de',
       linkChoiceCount: 1,
       scopeOptions: [{ scopeId: 'scope-pt', label: 'Familia' }],
       createdAt: new Date().toISOString(),
       expiresAt: new Date(Date.now() + 600_000).toISOString()
     });
-    const translatorForIdentity = vi.fn(async (_wid: string, scopeId?: string | undefined) => (
+    const translatorForIdentity = vi.fn(async (_identityId: string, scopeId?: string | undefined) => (
       key: string,
       params: Record<string, unknown> = {}
     ) => {
@@ -379,7 +379,8 @@ describe('Piwigo gallery scoped contract', () => {
       context: 'private'
     });
 
-    expect(translatorForIdentity).toHaveBeenCalledWith('351910000000@c.us', 'scope-pt');
+    expect(translatorForIdentity).toHaveBeenCalledWith(TEST_ACTOR_IDENTITY_ID, 'scope-pt');
+    expect(translatorForIdentity.mock.calls.every(([identityId]) => identityId === TEST_ACTOR_IDENTITY_ID)).toBe(true);
     expect(result.response).toMatchObject({ kind: 'text', text: 'Ligacao scope-pt: Diogo Batista' });
   });
 
@@ -409,22 +410,20 @@ describe('Piwigo gallery scoped contract', () => {
     });
 
     const commands = router.listCommands();
+    const galleryUpload = commands.find((command) => command.namespace === 'gallery' && command.subcommand === 'upload');
     const sendGallery = commands.find((command) => command.namespace === 'send' && command.subcommand === 'gallery');
-    const upload = commands.find((command) => command.namespace === 'upload' && command.subcommand === '*');
+    const standaloneUpload = commands.find((command) => command.namespace === 'upload' && command.subcommand === '*');
     const loginGallery = commands.find((command) => command.namespace === 'login' && command.subcommand === 'gallery');
 
-    expect(sendGallery?.metadata).toMatchObject({
+    expect(galleryUpload?.metadata).toMatchObject({
       invocation: 'either',
       conversation: 'same_chat',
       privateScopeAuthorization: 'handler',
       targets: [{ kind: 'scope' }]
     });
-    expect(sendGallery?.metadata.privateManagedTarget).toBeUndefined();
-    expect(upload?.metadata).toMatchObject({
-      invocation: 'either',
-      conversation: 'same_chat',
-      privateScopeAuthorization: 'handler'
-    });
+    expect(galleryUpload?.metadata.privateManagedTarget).toBeUndefined();
+    expect(sendGallery).toBeUndefined();
+    expect(standaloneUpload).toBeUndefined();
     expect(loginGallery).toBeUndefined();
   });
 
@@ -489,7 +488,7 @@ describe('Piwigo gallery scoped contract', () => {
     });
     vi.stubGlobal('fetch', fetchMock);
 
-    const result = await routePiwigoCommand(router, '/send gallery', {
+    const result = await routePiwigoCommand(router, '/gallery upload', {
       chatId: '118000720031768@lid',
       senderWid: '118000720031768@lid',
       authorWid: '118000720031768@lid',
@@ -503,8 +502,8 @@ describe('Piwigo gallery scoped contract', () => {
       collectionChatId: '118000720031768@lid',
       groupId: 'group-1',
       groupWid: 'group@g.us',
-      actorWid: '118000720031768@lid',
-      actorAliases: ['118000720031768@lid', '351928338869@c.us'],
+      actorWid: '351928338869@c.us',
+      actorIdentityId: TEST_ACTOR_IDENTITY_ID,
       piwigoLinkedWid: '351928338869@c.us'
     });
     expect(startFlow).toHaveBeenCalledWith(expect.objectContaining({
@@ -617,7 +616,7 @@ describe('Piwigo gallery scoped contract', () => {
     });
     vi.stubGlobal('fetch', fetchMock);
 
-    const result = await routePiwigoCommand(router, '/send gallery', {
+    const result = await routePiwigoCommand(router, '/gallery upload', {
       chatId: 'group@g.us',
       senderWid: '118000720031768@lid',
       authorWid: '118000720031768@lid',
@@ -634,8 +633,8 @@ describe('Piwigo gallery scoped contract', () => {
       collectionChatId: 'group@g.us',
       groupId: 'group-1',
       groupWid: 'group@g.us',
-      actorWid: '118000720031768@lid',
-      actorAliases: ['118000720031768@lid', '351928338869@c.us'],
+      actorWid: '351928338869@c.us',
+      actorIdentityId: TEST_ACTOR_IDENTITY_ID,
       piwigoLinkedWid: '351928338869@c.us'
     });
     expect(startFlow).toHaveBeenCalledWith(expect.objectContaining({
@@ -726,7 +725,7 @@ describe('Piwigo gallery scoped contract', () => {
     });
     vi.stubGlobal('fetch', fetchMock);
 
-    const result = await routePiwigoCommand(router, '/send gallery', {
+    const result = await routePiwigoCommand(router, '/gallery upload', {
       chatId: '351928338869@c.us',
       senderWid: '351928338869@c.us',
       authorWid: '351928338869@c.us',
@@ -824,15 +823,16 @@ describe('Piwigo gallery scoped contract', () => {
     }]);
   });
 
-  it('indexes active upload batches under actor aliases', async () => {
-    const batch: GalleryUploadBatch = {
+  it('indexes active upload batches under the authoritative actor identity', async () => {
+    const batch: GalleryUploadBatch & { actorIdentityId: string } = {
       id: 'batch-1',
       status: 'collecting',
       scopeId: 'scope-1',
       groupWid: 'group@g.us',
       chatId: 'group@g.us',
+      collectionChatId: 'group@g.us',
       actorWid: '118000720031768@lid',
-      actorAliases: ['118000720031768@lid', '351928338869@c.us'],
+      actorIdentityId: TEST_ACTOR_IDENTITY_ID,
       piwigoLinkedWid: '351928338869@c.us',
       actorLabel: 'Diogo Batista',
       albumSource: { kind: 'manual' },
@@ -850,10 +850,12 @@ describe('Piwigo gallery scoped contract', () => {
 
     createBatch(galleryDb, batch);
 
-    expect(getActiveBatchForActorWids(galleryDb, 'scope-1', 'group@g.us', ['351928338869@c.us']))
+    expect(getActiveBatch(galleryDb, 'scope-1', 'group@g.us', TEST_ACTOR_IDENTITY_ID))
       .toMatchObject({ id: 'batch-1', groupWid: 'group@g.us', deadlineGeneration: 1 });
+    expect(getActiveBatch(galleryDb, 'scope-1', 'group@g.us', '351928338869@c.us'))
+      .toBeUndefined();
     clearActiveBatch(galleryDb, batch);
-    expect(getActiveBatchForActorWids(galleryDb, 'scope-1', 'group@g.us', ['351928338869@c.us']))
+    expect(getActiveBatch(galleryDb, 'scope-1', 'group@g.us', TEST_ACTOR_IDENTITY_ID))
       .toBeUndefined();
   });
 
@@ -869,7 +871,7 @@ describe('Piwigo gallery scoped contract', () => {
       chatId: 'group@g.us',
       collectionChatId: privateChatId,
       actorWid: '118000720031768@lid',
-      actorAliases: ['118000720031768@lid', privateChatId],
+      actorIdentityId: TEST_ACTOR_IDENTITY_ID,
       piwigoLinkedWid: privateChatId,
       actorLabel: 'Diogo Batista',
       albumSource: { kind: 'manual' },
@@ -908,8 +910,7 @@ describe('Piwigo gallery scoped contract', () => {
     await expect(hooks.resolvePrivateMessageRoute?.({
       pluginId: PIWIGO_GALLERY_PLUGIN_ID,
       chatId: privateChatId,
-      actorWid: privateChatId,
-      actorAliases: ['118000720031768@lid', privateChatId],
+      actorIdentityId: TEST_ACTOR_IDENTITY_ID,
       receivedAt: now
     })).resolves.toEqual({
       scopeId: 'scope-1',
@@ -919,8 +920,7 @@ describe('Piwigo gallery scoped contract', () => {
     await expect(hooks.resolvePrivateMessageRoute?.({
       pluginId: PIWIGO_GALLERY_PLUGIN_ID,
       chatId: privateChatId,
-      actorWid: 'wrong@c.us',
-      actorAliases: ['wrong@c.us'],
+      actorIdentityId: 'identity-other',
       receivedAt: now
     })).resolves.toBeUndefined();
 
@@ -955,7 +955,7 @@ describe('Piwigo gallery scoped contract', () => {
     ]));
   });
 
-  it('resumes a private collection with /upload without requiring a physical group target', async () => {
+  it('finalizes a private collection with /gallery upload without requiring a physical group target', async () => {
     const privateChatId = '351928338869@c.us';
     createBatch(galleryDb, privateUploadBatch({
       id: 'batch-private-upload',
@@ -982,7 +982,7 @@ describe('Piwigo gallery scoped contract', () => {
       explainPermission
     }));
 
-    const result = await routePiwigoCommand(router, '/upload', {
+    const result = await routePiwigoCommand(router, '/gallery upload', {
       chatId: privateChatId,
       senderWid: privateChatId,
       authorWid: privateChatId,
@@ -997,10 +997,11 @@ describe('Piwigo gallery scoped contract', () => {
       deadlineGeneration: 2
     });
     expect(explainPermission).toHaveBeenCalledWith(expect.objectContaining({
-      actorWid: privateChatId,
+      actorIdentityId: TEST_ACTOR_IDENTITY_ID,
       scopeId: 'scope-1',
       groupId: 'group-1',
-      groupWid: 'group@g.us'
+      groupWid: 'group@g.us',
+      currentManagedGroupMembershipMode: 'effective_scope'
     }));
     expect(result.pluginActions).toEqual([
       expect.objectContaining({
@@ -1022,6 +1023,202 @@ describe('Piwigo gallery scoped contract', () => {
       })
     ]);
     expect(enqueuePluginJob).not.toHaveBeenCalled();
+
+    const repeated = await routePiwigoCommand(router, '/gallery upload', {
+      chatId: privateChatId,
+      senderWid: privateChatId,
+      authorWid: privateChatId,
+      context: 'private'
+    }, ['118000720031768@lid', privateChatId]);
+
+    expect(repeated.response).toEqual({
+      kind: 'text',
+      text: piwigoGalleryMessages['official.piwigo-gallery.finalizeAlreadyQueued']
+    });
+    expect(repeated.pluginActions).toBeUndefined();
+    expect(getBatch(galleryDb, 'scope-1', 'batch-private-upload')).toMatchObject({
+      status: 'collecting',
+      deadlineGeneration: 2
+    });
+  });
+
+  it('reports a finalizing gallery upload without enqueueing another job', async () => {
+    const privateChatId = '351928338869@c.us';
+    createBatch(galleryDb, privateUploadBatch({
+      id: 'batch-private-finalizing',
+      collectionChatId: privateChatId,
+      files: [{
+        mediaId: 'media-private-finalizing',
+        messageId: 'document-private-finalizing',
+        filename: 'photo.jpg',
+        mimeType: 'image/jpeg',
+        sizeBytes: 10,
+        status: 'staged'
+      }]
+    }));
+    expect(claimBatchFinalization(galleryDb, {
+      scopeId: 'scope-1',
+      batchId: 'batch-private-finalizing',
+      deadlineGeneration: 1,
+      claimId: 'worker-1',
+      claimedAt: '2026-07-06T12:01:00.000Z',
+      claimExpiresAt: '2026-07-06T12:06:00.000Z',
+      forced: true
+    })).toMatchObject({ kind: 'claimed' });
+    const router = new CommandRouter(
+      { authorize: vi.fn(async () => ({ allowed: true })) } as never,
+      undefined,
+      false,
+      new I18nService()
+    );
+    piwigoGalleryPlugin.registerCommands?.(piwigoCommandRuntimeContext(router, {
+      explainPermission: vi.fn(async () => ({ allowed: true }))
+    }));
+
+    const result = await routePiwigoCommand(router, '/gallery upload', {
+      chatId: privateChatId,
+      senderWid: privateChatId,
+      authorWid: privateChatId,
+      context: 'private'
+    }, ['118000720031768@lid', privateChatId]);
+
+    expect(result.response).toEqual({
+      kind: 'text',
+      text: piwigoGalleryMessages['official.piwigo-gallery.finalizeInProgress']
+    });
+    expect(result.pluginActions).toBeUndefined();
+    expect(getBatch(galleryDb, 'scope-1', 'batch-private-finalizing')).toMatchObject({
+      status: 'finalizing',
+      deadlineGeneration: 1,
+      finalizationClaimId: 'worker-1'
+    });
+  });
+
+  it('fails closed when an active group upload belongs to another scope', async () => {
+    createBatch(galleryDb, privateUploadBatch({
+      id: 'batch-other-scope',
+      scopeId: 'scope-2',
+      groupId: 'group-2',
+      collectionChatId: 'group@g.us'
+    }));
+    const startPrivateContinuation = vi.fn();
+    const router = new CommandRouter(
+      {
+        authorize: vi.fn(async () => ({
+          allowed: true,
+          scopeId: 'scope-1',
+          groupId: 'group-1',
+          groupWid: 'group@g.us',
+          managementMode: 'MANAGE'
+        }))
+      } as never,
+      undefined,
+      false,
+      new I18nService()
+    );
+    piwigoGalleryPlugin.registerCommands?.(piwigoCommandRuntimeContext(router, {
+      flowEngine: {
+        register: vi.fn(),
+        registerPromptHandler: vi.fn(),
+        startPrivateContinuation
+      }
+    }));
+
+    const result = await routePiwigoCommand(router, '/gallery upload', {
+      chatId: 'group@g.us',
+      senderWid: '351928338869@c.us',
+      authorWid: '351928338869@c.us',
+      context: 'group'
+    }, ['118000720031768@lid', '351928338869@c.us']);
+
+    expect(result.response).toEqual({
+      kind: 'text',
+      text: piwigoGalleryMessages['official.piwigo-gallery.uploadScopeMismatch']
+    });
+    expect(result.pluginActions).toContainEqual(expect.objectContaining({
+      type: 'audit.record',
+      action: 'piwigo-gallery.upload.scope-mismatch'
+    }));
+    expect(startPrivateContinuation).not.toHaveBeenCalled();
+    expect(getBatch(galleryDb, 'scope-2', 'batch-other-scope')).toMatchObject({
+      status: 'collecting',
+      deadlineGeneration: 1
+    });
+  });
+
+  it('fails closed when active upload lookup finds conflicting scope claims', async () => {
+    createBatch(galleryDb, privateUploadBatch({
+      id: 'batch-conflict-1',
+      scopeId: 'scope-1',
+      groupId: 'group-1',
+      collectionChatId: 'group@g.us'
+    }));
+    createBatch(galleryDb, privateUploadBatch({
+      id: 'batch-conflict-2',
+      scopeId: 'scope-2',
+      groupId: 'group-2',
+      collectionChatId: 'group@g.us'
+    }));
+    const startPrivateContinuation = vi.fn();
+    const router = new CommandRouter(
+      {
+        authorize: vi.fn(async () => ({
+          allowed: true,
+          scopeId: 'scope-1',
+          groupId: 'group-1',
+          groupWid: 'group@g.us',
+          managementMode: 'MANAGE'
+        }))
+      } as never,
+      undefined,
+      false,
+      new I18nService()
+    );
+    piwigoGalleryPlugin.registerCommands?.(piwigoCommandRuntimeContext(router, {
+      flowEngine: {
+        register: vi.fn(),
+        registerPromptHandler: vi.fn(),
+        startPrivateContinuation
+      }
+    }));
+
+    const result = await routePiwigoCommand(router, '/gallery upload', {
+      chatId: 'group@g.us',
+      senderWid: '351928338869@c.us',
+      authorWid: '351928338869@c.us',
+      context: 'group'
+    }, ['118000720031768@lid', '351928338869@c.us']);
+
+    expect(result.response).toEqual({
+      kind: 'text',
+      text: piwigoGalleryMessages['official.piwigo-gallery.uploadStateUnavailable']
+    });
+    expect(result.pluginActions).toContainEqual(expect.objectContaining({
+      type: 'audit.record',
+      action: 'piwigo-gallery.upload.state-lookup-failed',
+      metadataJson: expect.objectContaining({ stage: 'active-batch-lookup' })
+    }));
+    expect(startPrivateContinuation).not.toHaveBeenCalled();
+  });
+
+  it('does not register the removed gallery upload command paths', async () => {
+    const router = new CommandRouter(
+      { authorize: vi.fn(async () => ({ allowed: true })) } as never,
+      undefined,
+      false,
+      new I18nService()
+    );
+    piwigoGalleryPlugin.registerCommands?.(piwigoCommandRuntimeContext(router));
+
+    const legacySend = await routePiwigoCommand(router, ['/send', 'gallery'].join(' '), {
+      context: 'group'
+    });
+    const legacyUpload = await routePiwigoCommand(router, `/${'upload'}`, {
+      context: 'group'
+    });
+
+    expect(legacySend.handled).toBe(false);
+    expect(legacyUpload.handled).toBe(false);
   });
 
   it('cancels an active private collection even when the generic cancel route has no scope', async () => {
@@ -1072,8 +1269,17 @@ describe('Piwigo gallery scoped contract', () => {
 
     const result = await cancellation?.cancel({
       message,
-      actor: { wid: privateChatId, aliases: ['118000720031768@lid', privateChatId], fromMe: false },
-      actorWids: ['118000720031768@lid', privateChatId],
+      actor: {
+        wid: privateChatId,
+        identityAddress: piwigoTestIdentityAddress(
+          privateChatId,
+          ['118000720031768@lid', privateChatId],
+          privateChatId
+        ),
+        fromMe: false
+      },
+      actorIdentityId: TEST_ACTOR_IDENTITY_ID,
+      actorWid: privateChatId,
       scopeIds: [],
       cancelledFlows: []
     });
@@ -1091,7 +1297,8 @@ describe('Piwigo gallery scoped contract', () => {
     expect(explainPermission).toHaveBeenCalledWith(expect.objectContaining({
       scopeId: 'scope-1',
       groupId: 'group-1',
-      groupWid: 'group@g.us'
+      groupWid: 'group@g.us',
+      currentManagedGroupMembershipMode: 'effective_scope'
     }));
     expect(deleteMedia).toHaveBeenCalledWith('media-private-cancel');
   });
@@ -1148,11 +1355,22 @@ describe('Piwigo gallery scoped contract', () => {
       payload: {
         chatId: 'group@g.us',
         messageId: 'album-message-1',
-        actorWid: '118000720031768@lid',
-        actorAliases: ['118000720031768@lid', '351928338869@c.us']
+        actorIdentityId: TEST_ACTOR_IDENTITY_ID
       },
-      dedupeKey: `${PIWIGO_GALLERY_MEDIA_DUMP_HINT_JOB}:scope-1:group@g.us:album-message-1`
+      dedupeKey: `${PIWIGO_GALLERY_MEDIA_DUMP_HINT_JOB}:scope-1:group@g.us:${TEST_ACTOR_IDENTITY_ID}:album-message-1`
     }]);
+  });
+
+  it('does not enqueue a media dump hint when the authoritative identity id is unavailable', async () => {
+    const hooks = createPiwigoMessageHooks();
+    const event = piwigoMediaEvent('album-message-without-identity', 'album');
+
+    const actions = await hooks.onMessage?.({
+      ...event,
+      actorIdentityId: ''
+    });
+
+    expect(actions).toBeUndefined();
   });
 
   it('quote-replies with the localized document hint when the delayed album media dump job runs', async () => {
@@ -1175,6 +1393,48 @@ describe('Piwigo gallery scoped contract', () => {
     }]);
   });
 
+  it('rejects legacy alias-only media dump hint jobs', async () => {
+    const hooks = createPiwigoMessageHooks();
+
+    const actions = await hooks.onPluginJob?.(piwigoMediaDumpHintJob('legacy-album-message', {
+      actorIdentityId: undefined,
+      actorWid: '118000720031768@lid',
+      actorAliases: ['118000720031768@lid', '351928338869@c.us']
+    }));
+
+    expect(actions).toEqual([{
+      type: 'audit.record',
+      action: 'piwigo-gallery.media-dump-hint.skipped',
+      metadataJson: { reason: 'invalid payload' }
+    }]);
+  });
+
+  it('keys media dump reminder cooldowns by durable identity rather than canonical wid', async () => {
+    const ephemeralStore = new MemoryPluginEphemeralStore(piwigoGalleryPlugin.manifest.pluginId);
+    const hooks = createPiwigoMessageHooks({ ephemeralStore });
+
+    const first = await hooks.onPluginJob?.(piwigoMediaDumpHintJob('album-message-1', {
+      actorWid: '351900000001@c.us'
+    }));
+    const sameIdentityNewCanonicalWid = await hooks.onPluginJob?.(piwigoMediaDumpHintJob('album-message-2'));
+    const differentIdentity = await hooks.onPluginJob?.(piwigoMediaDumpHintJob('album-message-3', {
+      actorIdentityId: 'identity-other'
+    }));
+
+    expect(first).toEqual([expect.objectContaining({
+      type: 'message.sendText',
+      quotedMessageId: 'album-message-1'
+    })]);
+    expect(sameIdentityNewCanonicalWid).toBeUndefined();
+    expect(differentIdentity).toEqual([expect.objectContaining({
+      type: 'message.sendText',
+      quotedMessageId: 'album-message-3'
+    })]);
+    await expect(ephemeralStore.get(
+      `media-dump-reminder:scope-1:group@g.us:${TEST_ACTOR_IDENTITY_ID}`
+    )).resolves.toMatchObject({ messageId: 'album-message-1' });
+  });
+
   it('enqueues a delayed document hint for album wrappers without downloadable media', async () => {
     const hooks = createPiwigoMessageHooks();
 
@@ -1189,10 +1449,9 @@ describe('Piwigo gallery scoped contract', () => {
       payload: {
         chatId: 'group@g.us',
         messageId: 'album-message-1',
-        actorWid: '118000720031768@lid',
-        actorAliases: ['118000720031768@lid', '351928338869@c.us']
+        actorIdentityId: TEST_ACTOR_IDENTITY_ID
       },
-      dedupeKey: `${PIWIGO_GALLERY_MEDIA_DUMP_HINT_JOB}:scope-1:group@g.us:album-message-1`
+      dedupeKey: `${PIWIGO_GALLERY_MEDIA_DUMP_HINT_JOB}:scope-1:group@g.us:${TEST_ACTOR_IDENTITY_ID}:album-message-1`
     }]);
   });
 
@@ -1241,14 +1500,15 @@ describe('Piwigo gallery scoped contract', () => {
 
   it('uses a single-file document reminder for active upload media sent outside documents', async () => {
     const store = new MemoryPluginDataStore();
-    const batch: GalleryUploadBatch = {
+    const batch: GalleryUploadBatch & { actorIdentityId: string } = {
       id: 'batch-1',
       status: 'collecting',
       scopeId: 'scope-1',
       groupWid: 'group@g.us',
       chatId: 'group@g.us',
+      collectionChatId: 'group@g.us',
       actorWid: '118000720031768@lid',
-      actorAliases: ['118000720031768@lid', '351928338869@c.us'],
+      actorIdentityId: TEST_ACTOR_IDENTITY_ID,
       piwigoLinkedWid: '351928338869@c.us',
       actorLabel: 'Diogo Batista',
       albumSource: { kind: 'manual' },
@@ -1292,8 +1552,9 @@ describe('Piwigo gallery scoped contract', () => {
       scopeId: 'scope-1',
       groupWid: 'group@g.us',
       chatId: 'group@g.us',
+      collectionChatId: 'group@g.us',
       actorWid: '118000720031768@lid',
-      actorAliases: ['118000720031768@lid', '351928338869@c.us'],
+      actorIdentityId: TEST_ACTOR_IDENTITY_ID,
       piwigoLinkedWid: '351928338869@c.us',
       actorLabel: 'Diogo Batista',
       albumSource: { kind: 'manual' },
@@ -1371,7 +1632,8 @@ describe('Piwigo gallery scoped contract', () => {
       queue: { add: vi.fn().mockResolvedValue(undefined) } as never,
       i18n: piwigoTestI18n(),
       configFor: vi.fn(async () => ({ enabled: true })),
-      enabledFor: vi.fn(async () => true)
+      enabledFor: vi.fn(async () => true),
+      ...piwigoIdentityRuntime()
     } as never);
 
     const actions = await hooks.onPluginJob?.({
@@ -1400,8 +1662,9 @@ describe('Piwigo gallery scoped contract', () => {
       scopeId: 'scope-1',
       groupWid: 'group@g.us',
       chatId: 'group@g.us',
+      collectionChatId: 'group@g.us',
       actorWid: '118000720031768@lid',
-      actorAliases: ['118000720031768@lid', '351928338869@c.us'],
+      actorIdentityId: TEST_ACTOR_IDENTITY_ID,
       piwigoLinkedWid: '351928338869@c.us',
       actorLabel: 'Diogo Batista',
       albumSource: { kind: 'manual' },
@@ -1490,7 +1753,8 @@ describe('Piwigo gallery scoped contract', () => {
       queue: { add: vi.fn().mockResolvedValue(undefined) } as never,
       i18n: piwigoTestI18n(),
       configFor: vi.fn(async () => ({ enabled: true })),
-      enabledFor: vi.fn(async () => true)
+      enabledFor: vi.fn(async () => true),
+      ...piwigoIdentityRuntime()
     } as never);
 
     const actions = await hooks.onPluginJob?.({
@@ -1687,14 +1951,15 @@ describe('Piwigo gallery scoped contract', () => {
 
   it('preserves concurrent document appends for the same active batch', async () => {
     const store = new MemoryPluginDataStore();
-    const batch: GalleryUploadBatch = {
+    const batch: GalleryUploadBatch & { actorIdentityId: string } = {
       id: 'batch-1',
       status: 'collecting',
       scopeId: 'scope-1',
       groupWid: 'group@g.us',
       chatId: 'group@g.us',
+      collectionChatId: 'group@g.us',
       actorWid: '118000720031768@lid',
-      actorAliases: ['118000720031768@lid', '351928338869@c.us'],
+      actorIdentityId: TEST_ACTOR_IDENTITY_ID,
       piwigoLinkedWid: '351928338869@c.us',
       actorLabel: 'Diogo Batista',
       albumSource: { kind: 'manual' },
@@ -1793,8 +2058,9 @@ describe('Piwigo gallery scoped contract', () => {
       scopeId: 'scope-1',
       groupWid: 'group@g.us',
       chatId: 'group@g.us',
+      collectionChatId: 'group@g.us',
       actorWid: '118000720031768@lid',
-      actorAliases: ['118000720031768@lid', '351928338869@c.us'],
+      actorIdentityId: TEST_ACTOR_IDENTITY_ID,
       actorLabel: 'Diogo Batista',
       albumSource: { kind: 'manual' },
       onde: 'Praia',
@@ -1929,7 +2195,9 @@ describe('Piwigo gallery scoped contract', () => {
   });
 });
 
-function privateUploadBatch(patch: Partial<GalleryUploadBatch> = {}): GalleryUploadBatch {
+function privateUploadBatch(
+  patch: Partial<GalleryUploadBatch> = {}
+): GalleryUploadBatch & { actorIdentityId: string } {
   const privateChatId = '351928338869@c.us';
   return {
     id: 'batch-private',
@@ -1940,7 +2208,7 @@ function privateUploadBatch(patch: Partial<GalleryUploadBatch> = {}): GalleryUpl
     chatId: 'group@g.us',
     collectionChatId: privateChatId,
     actorWid: '118000720031768@lid',
-    actorAliases: ['118000720031768@lid', privateChatId],
+    actorIdentityId: TEST_ACTOR_IDENTITY_ID,
     piwigoLinkedWid: privateChatId,
     actorLabel: 'Diogo Batista',
     albumSource: { kind: 'manual' },
@@ -1955,7 +2223,7 @@ function privateUploadBatch(patch: Partial<GalleryUploadBatch> = {}): GalleryUpl
     updatedAt: '2026-07-06T12:00:00.000Z',
     autoFinalizeAt: '2026-07-06T12:30:00.000Z',
     ...patch
-  };
+  } as GalleryUploadBatch & { actorIdentityId: string };
 }
 
 function piwigoCommandRuntimeContext(
@@ -1989,7 +2257,7 @@ async function routePiwigoCommand(
   router: CommandRouter,
   body: string,
   messagePatch: Partial<NormalizedMessage>,
-  actorAliases?: string[] | undefined
+  actorAddresses?: string[] | undefined
 ) {
   const message = {
     id: 'msg-1',
@@ -2016,10 +2284,9 @@ async function routePiwigoCommand(
     transport: new MockTransportAdapter(),
     actor: {
       wid: message.senderWid,
-      aliases: actorAliases ?? [message.senderWid],
-      identityAddress: identityAddressResolution(
+      identityAddress: piwigoTestIdentityAddress(
         message.senderWid,
-        actorAliases ?? [message.senderWid],
+        actorAddresses ?? [message.senderWid],
         message.senderWid
       ),
       fromMe: false
@@ -2034,18 +2301,18 @@ function piwigoDocumentEvent(messageId: string): PluginMessageEvent {
     groupId: 'group-1',
     groupWid: 'group@g.us',
     receivedAt: new Date('2026-07-06T12:01:00.000Z'),
-    actorWid: '118000720031768@lid',
-    actorAliases: ['118000720031768@lid', '351928338869@c.us'],
+    actorIdentityId: TEST_ACTOR_IDENTITY_ID,
+    actorWid: '351928338869@c.us',
     actor: {
       wid: '351928338869@c.us',
-      aliases: ['118000720031768@lid', '351928338869@c.us'],
-      identityAddress: identityAddressResolution(
+      identityAddress: piwigoTestIdentityAddress(
         '118000720031768@lid',
         ['118000720031768@lid', '351928338869@c.us']
       ),
       fromMe: false
     },
     isCommandLike: false,
+    mentionsBot: false,
     message: {
       id: messageId,
       chatId: 'group@g.us',
@@ -2081,18 +2348,18 @@ function piwigoMediaEvent(
     groupId: 'group-1',
     groupWid: 'group@g.us',
     receivedAt: new Date('2026-07-06T12:01:00.000Z'),
-    actorWid: '118000720031768@lid',
-    actorAliases: ['118000720031768@lid', '351928338869@c.us'],
+    actorIdentityId: TEST_ACTOR_IDENTITY_ID,
+    actorWid: '351928338869@c.us',
     actor: {
       wid: '351928338869@c.us',
-      aliases: ['118000720031768@lid', '351928338869@c.us'],
-      identityAddress: identityAddressResolution(
+      identityAddress: piwigoTestIdentityAddress(
         '118000720031768@lid',
         ['118000720031768@lid', '351928338869@c.us']
       ),
       fromMe: false
     },
     isCommandLike: false,
+    mentionsBot: false,
     message: {
       id: messageId,
       chatId: 'group@g.us',
@@ -2124,8 +2391,7 @@ function piwigoMediaDumpHintJob(messageId: string, payloadPatch: Record<string, 
     payload: {
       chatId: 'group@g.us',
       messageId,
-      actorWid: '118000720031768@lid',
-      actorAliases: ['118000720031768@lid', '351928338869@c.us'],
+      actorIdentityId: TEST_ACTOR_IDENTITY_ID,
       ...payloadPatch
     },
     runAt: new Date('2026-07-06T12:01:05.000Z')
@@ -2152,8 +2418,42 @@ function createPiwigoMessageHooks(input: {
     queue: { add: vi.fn().mockResolvedValue(undefined) } as never,
     i18n: (input.i18n ?? piwigoTestI18n()) as never,
     configFor: vi.fn(async () => input.config ?? { enabled: true }),
-    enabledFor: vi.fn(async () => true)
+    enabledFor: vi.fn(async () => true),
+    ...piwigoIdentityRuntime()
   } as never);
+}
+
+function piwigoIdentityRuntime() {
+  const identity = piwigoTestIdentityAddress(
+    '118000720031768@lid',
+    ['118000720031768@lid', '351928338869@c.us'],
+    '118000720031768@lid'
+  );
+  return {
+    resolveStableIdentityById: vi.fn(async (identityId: string) => {
+      if (identityId !== TEST_ACTOR_IDENTITY_ID) {
+        throw new Error(`Unknown test identity ${identityId}.`);
+      }
+      return identity;
+    }),
+    resolveIdentityAddress: vi.fn(async (wid: string) => {
+      if (!identity.aliases.includes(wid)) {
+        throw new Error(`Unknown test address ${wid}.`);
+      }
+      return identity;
+    })
+  };
+}
+
+function piwigoTestIdentityAddress(
+  wid: string,
+  aliases: string[] = [wid],
+  deliveryChatId = aliases[0] ?? wid
+) {
+  return {
+    ...identityAddressResolution(wid, aliases, deliveryChatId),
+    identityId: TEST_ACTOR_IDENTITY_ID
+  };
 }
 
 function piwigoOk(result: unknown): Response {

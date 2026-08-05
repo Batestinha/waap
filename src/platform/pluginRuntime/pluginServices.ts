@@ -9,6 +9,11 @@ export const PLUGIN_SERVICE_METHOD_PATTERN = /^[A-Za-z][A-Za-z0-9_.-]*$/;
 export interface PluginServiceMethodDeclaration {
   name: string;
   access: PluginServiceAccess;
+  /**
+   * `installed` is reserved for read-only lifecycle invariants that must remain
+   * queryable after the provider is disabled (for example, stored ownership).
+   */
+  availability?: 'enabled' | 'installed' | undefined;
   description?: string | undefined;
   requiredPermissions?: string[] | undefined;
   timeoutMs?: number | undefined;
@@ -26,6 +31,7 @@ export interface PluginServiceCallContext {
   serviceId: string;
   method: string;
   scopeId: string;
+  actorIdentityId?: string | undefined;
   actorWid?: string | undefined;
   groupId?: string | undefined;
   groupWid?: string | undefined;
@@ -52,7 +58,7 @@ export interface PluginServiceCallInput {
   serviceId: string;
   method: string;
   scopeId: string;
-  actorWid?: string | undefined;
+  actorIdentityId?: string | undefined;
   groupId?: string | undefined;
   groupWid?: string | undefined;
   managementMode?: 'OBSERVE' | 'ASSIST' | 'MANAGE' | undefined;

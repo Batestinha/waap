@@ -12,7 +12,6 @@ import type { TransportAdapter } from '../../transport/transportTypes';
 import { UserLabelService, formatUserLabel } from '../../identity/userLabel';
 import { IdentityAddressService } from '../../identity/identityAddressService';
 import { ContactCacheService } from '../authz/contactCache';
-import { IdentityRepository } from '../owners/identityRepository';
 import { ensureRuntimeBinding, resolveRuntimeBindingId, resolveWhatsAppAccountId } from '../../tenancy/accountTenant';
 
 export const KNOWN_TYPES = ['bot_admin', 'bot_group', 'bot_contact'] as const;
@@ -56,8 +55,9 @@ export interface KnownAccountScopeRole {
 }
 
 export interface KnownAccountInventoryRow {
-  identityId?: string | undefined;
+  identityId: string;
   displayName: string;
+  phoneNumber?: string | undefined;
   wid: string;
   lid: string;
   knownType: KnownAccountType;
@@ -90,7 +90,6 @@ export class AccountManager {
   private readonly knownAccounts: KnownAccountService;
   private readonly userLabels: UserLabelService;
   private readonly identityAddresses: IdentityAddressService;
-  private readonly identities: IdentityRepository;
   private readonly contacts: ContactCacheService;
 
   constructor(
@@ -103,14 +102,14 @@ export class AccountManager {
     this.knownAccounts = new KnownAccountService(db, this.access, this.contacts);
     this.userLabels = new UserLabelService(db);
     this.identityAddresses = new IdentityAddressService(db);
-    this.identities = new IdentityRepository(db);
   }
 
   async profile(input: AccessProfileInput): Promise<AccessProfile> {
+    const identityAddress = await this.identityAddresses.resolve(input.wid);
     const [identity, classification, isBotContact] = await Promise.all([
       this.identityAddresses.findByWid(input.wid),
       this.knownAccounts.classify(input),
-      this.contacts.isKnownContact(input.wid, input.transport)
+      this.contacts.isKnownContact(identityAddress.addressBookWid, input.transport)
     ]);
 
     const knownTypes: KnownAccountType[] = [];
@@ -164,7 +163,6 @@ export class AccountManager {
               where: { whatsAppAccountId: this.whatsAppAccountId },
               take: 1
             },
-            aliases: { select: { wid: true } },
             accessRecords: {
               where: { runtimeBindingId: this.runtimeBindingId },
               include: { scope: true, group: true },
@@ -189,10 +187,7 @@ export class AccountManager {
     }
 
     const lines: string[] = [];
-    const candidateWids = [...new Set([wid, identity.wid, ...identity.aliases.map((alias) => alias.wid)])];
-    const owner = await this.db.whatsAppSession.findFirst({
-      where: { runtimeBindings: { some: { id: this.runtimeBindingId } }, wid: { in: candidateWids } }
-    });
+    const owner = await this.boundOwnerSessionForIdentity(identity.id);
     if (owner) {
       lines.push(`active bot_admin via owner whatsAppAccount=${owner.id}`);
     }
@@ -249,7 +244,7 @@ export class AccountManager {
     const rows: string[] = [];
     for (const candidate of candidates) {
       const identityAddress = await this.identityAddresses.resolve(candidate.wid);
-      if (accountIdentityWids(identityAddress.aliases).length === 0) {
+      if (!identityAddress.identityId) {
         continue;
       }
       const profile = await this.profile({ wid: candidate.wid, transport });
@@ -284,13 +279,12 @@ export class AccountManager {
       }
 
       const identityAddress = await this.identityAddresses.resolve(profile.wid);
-      const identityKey = identityAddress.identityId ?? identityAddress.dedupeKey;
-      if (seen.has(identityKey)) {
+      if (!identityAddress.identityId || seen.has(identityAddress.identityId)) {
         continue;
       }
-      seen.add(identityKey);
+      seen.add(identityAddress.identityId);
 
-      const accountWids = accountIdentityWids(identityAddress.aliases);
+      const accountWids = this.identityAddresses.contactLookupAddresses(identityAddress);
       if (accountWids.length === 0) {
         continue;
       }
@@ -335,25 +329,25 @@ export class AccountManager {
       }
 
       const identityAddress = await this.identityAddresses.resolve(profile.wid);
-      const identityKey = identityAddress.identityId ?? identityAddress.dedupeKey;
-      if (seen.has(identityKey)) {
+      if (!identityAddress.identityId || seen.has(identityAddress.identityId)) {
         continue;
       }
-      seen.add(identityKey);
+      seen.add(identityAddress.identityId);
 
-      const accountWids = accountIdentityWids(identityAddress.aliases);
+      const accountWids = this.identityAddresses.contactLookupAddresses(identityAddress);
       if (accountWids.length === 0) {
         continue;
       }
       rows.push({
         identityId: identityAddress.identityId,
         displayName: accountInventoryDisplayName(profile.displayName, profile.wid, accountWids, contactNames),
+        ...(identityAddress.phoneNumber ? { phoneNumber: identityAddress.phoneNumber } : {}),
         wid: identityAddress.addressBookWid,
         lid: identityAddress.lidWid ?? '',
         knownType: profile.strongestKnownType,
         accessPlane: strongestAccessPlane(profile.accessPlanes),
         accessPlanes: profile.accessPlanes,
-        scopesAndRoles: identityAddress.identityId ? await this.scopesAndRoles(identityAddress.identityId) : [],
+        scopesAndRoles: await this.scopesAndRoles(identityAddress.identityId),
         botContact: profile.isBotContact
       });
     }
@@ -368,7 +362,7 @@ export class AccountManager {
   }
 
   async setKnownType(input: { wid: string; knownType: KnownTypeFilter }): Promise<AccessProfile> {
-    const identity = await this.identities.ensureIdentity(input.wid);
+    const identity = await this.identityAddresses.ensureIdentity(input.wid);
     switch (input.knownType) {
       case 'bot_contact':
         await this.clearGovernanceForIdentity(identity.id);
@@ -385,7 +379,7 @@ export class AccountManager {
   }
 
   async setAccessPlane(input: { wid: string; accessPlane: EditableAccessPlane }): Promise<AccessProfile> {
-    const identity = await this.identities.ensureIdentity(input.wid);
+    const identity = await this.identityAddresses.ensureIdentity(input.wid);
     if (input.accessPlane === 'none') {
       await this.clearGovernanceForIdentity(identity.id);
       await this.contacts.rememberContact({ wid: input.wid, displayName: identity.displayName ?? undefined });
@@ -601,6 +595,18 @@ export class AccountManager {
     );
   }
 
+  private async boundOwnerSessionForIdentity(identityId: string): Promise<{ id: string } | null> {
+    const session = await this.db.whatsAppSession.findFirst({
+      where: { runtimeBindings: { some: { id: this.runtimeBindingId } }, wid: { not: null } },
+      select: { id: true, wid: true }
+    });
+    if (!session?.wid) {
+      return null;
+    }
+    const ownerIdentity = await this.identityAddresses.findByWid(session.wid);
+    return ownerIdentity?.id === identityId ? { id: session.id } : null;
+  }
+
   private async scopesAndRoles(identityId: string): Promise<KnownAccountScopeRole[]> {
     const [records, assignments] = await Promise.all([
       this.db.identityAccessRecord.findMany({
@@ -763,10 +769,6 @@ function firstDisplayName(wids: string[], contactNames: Map<string, string | und
     }
   }
   return undefined;
-}
-
-function accountIdentityWids(wids: string[]): string[] {
-  return [...new Set(wids.filter((wid) => !isGroupChatWid(wid)))];
 }
 
 function accountInventoryDisplayName(

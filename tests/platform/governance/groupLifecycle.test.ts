@@ -2,13 +2,35 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   CommunityDismantlePreflightError,
   GroupDismantlePreflightError,
-  dismantleCommunity,
-  dismantleManagedGroup,
+  dismantleCommunity as dismantleCommunityWithIdentity,
+  dismantleManagedGroup as dismantleManagedGroupWithIdentity,
   markDismantledGroupsLeftForArchiveLineage
 } from '../../../src/platform/governance/groups/groupLifecycle';
 import { TransportCapabilityError } from '../../../src/platform/transport/router';
 import { TransportGroupNotFoundError } from '../../../src/platform/transport/transportErrors';
 import { MockTransportAdapter, type GroupCapabilities } from '../../support/transportTypes';
+import { IdentityAddressTestDouble } from '../../identityAddressTestDouble';
+
+type ManagedDismantleInput = Parameters<typeof dismantleManagedGroupWithIdentity>[0];
+type CommunityDismantleInput = Parameters<typeof dismantleCommunityWithIdentity>[0];
+
+function dismantleManagedGroup(
+  input: Omit<ManagedDismantleInput, 'identityAddresses'> & Partial<Pick<ManagedDismantleInput, 'identityAddresses'>>
+) {
+  return dismantleManagedGroupWithIdentity({
+    identityAddresses: new IdentityAddressTestDouble(),
+    ...input
+  });
+}
+
+function dismantleCommunity(
+  input: Omit<CommunityDismantleInput, 'identityAddresses'> & Partial<Pick<CommunityDismantleInput, 'identityAddresses'>>
+) {
+  return dismantleCommunityWithIdentity({
+    identityAddresses: new IdentityAddressTestDouble(),
+    ...input
+  });
+}
 
 describe('dismantleManagedGroup', () => {
   it('returns an explicit already-absent outcome without attempting mutations', async () => {
@@ -272,6 +294,44 @@ describe('dismantleManagedGroup', () => {
       'leaveGroup',
       'deleteChat'
     ]);
+  });
+
+  it('never removes the bot when group participants expose a LID alias for its PN identity', async () => {
+    class AliasedBotParticipantTransport extends MockTransportAdapter {
+      override async getGroupParticipants() {
+        return [
+          { wid: '118000720031768@lid', isAdmin: true, isSuperAdmin: false },
+          { wid: '351911111111@c.us', isAdmin: false, isSuperAdmin: false }
+        ];
+      }
+    }
+    const transport = new AliasedBotParticipantTransport(
+      '351920121402@c.us',
+      [{ chatId: 'group@g.us', displayName: 'Managed Group' }]
+    );
+    const identityAddresses = new IdentityAddressTestDouble([
+      {
+        wid: '351920121402@c.us',
+        aliases: ['351920121402@c.us', '118000720031768@lid'],
+        identityId: 'identity-bot'
+      },
+      { wid: '351911111111@c.us', identityId: 'identity-member' }
+    ]);
+
+    await expect(dismantleManagedGroup({
+      transport,
+      identityAddresses,
+      chatId: 'group@g.us'
+    })).resolves.toMatchObject({
+      removedParticipantWids: ['351911111111@c.us'],
+      failedParticipantRemovals: []
+    });
+
+    expect(transport.sentMessages.filter((entry) => entry.kind === 'removeParticipant'))
+      .toEqual([expect.objectContaining({
+        chatId: 'group@g.us',
+        payload: { participantWid: '351911111111@c.us' }
+      })]);
   });
 
   it('runs the pre-dismantle hook before mutating each child and the community root group', async () => {

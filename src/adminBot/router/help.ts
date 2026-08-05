@@ -1,6 +1,10 @@
 import { EnrollmentStatus, type PrismaClient } from '@prisma/client';
 import { prisma } from '../../platform/db/prisma';
-import { IdentityAccessService, type AccessPlane } from '../../platform/governance/authz/accessPlanes';
+import {
+  IdentityAccessService,
+  type AccessPlane,
+  type CurrentManagedGroupMembershipMode
+} from '../../platform/governance/authz/accessPlanes';
 import { KnownAccountService, type KnownAccountClassification, type KnownAccountType } from '../../platform/governance/authz/knownAccounts';
 import type { CommandContext, CommandResult, CommandRouter, RegisteredCommand } from './commandRouter';
 import type { TranslateFn } from '../../platform/i18n';
@@ -34,7 +38,8 @@ import {
   type ParsedHelpQuery
 } from './helpQuery';
 import { helpNavigationPage, renderHelpSelection } from './helpRenderer';
-import { actorIdentityWids, type MessageActor } from '../../platform/identity/messageActor';
+import { requireStableIdentityAddress, type MessageActor } from '../../platform/identity/messageActor';
+import { IdentityAddressService } from '../../platform/identity/identityAddressService';
 import { accessPlaneAvailable, requiredPrincipalAvailable } from './helpAvailability';
 import {
   privateManagedTargetSelection,
@@ -51,7 +56,7 @@ interface HelpVisibility {
   accessPlanes: AccessPlane[];
   principals: CommandPrincipal[];
   surface: 'private' | 'group';
-  actorWids: string[];
+  actorIdentityId: string;
   query: ParsedHelpQuery;
   scopeId?: string | undefined;
   groupId?: string | undefined;
@@ -60,6 +65,10 @@ interface HelpVisibility {
   unavailableReason?: string | undefined;
   privateManagedTargetSelection?: PrivateManagedTargetSelection | undefined;
   privateManagedTargetId?: string | undefined;
+}
+
+interface HelpActorPrincipal {
+  identityId: string;
 }
 
 export interface HelpAudience {
@@ -109,20 +118,22 @@ export interface HelpCommandOptions {
   runtimeBindingId?: string | undefined;
   catalog?: PluginRuntimeCatalog | undefined;
   explainPermission?: ((input: {
-    actorWid: string;
+    actorIdentityId: string;
     action: string;
     scopeId: string;
     pluginId?: string | undefined;
     groupId?: string | undefined;
     groupWid?: string | undefined;
     requiresCurrentManagedGroupMembership?: boolean | undefined;
+    currentManagedGroupMembershipMode?: CurrentManagedGroupMembershipMode | undefined;
     allowCurrentManagedGroupMember?: boolean | undefined;
   }) => Promise<PluginPermissionExplanation>) | undefined;
   hasCurrentManagedGroupMembership?: ((input: {
-    wid: string;
+    actorIdentityId: string;
     scopeId?: string | undefined;
     groupId?: string | undefined;
     groupWid?: string | undefined;
+    mode?: CurrentManagedGroupMembershipMode | undefined;
   }) => Promise<boolean>) | undefined;
   privateManagedTargetResolver?: PrivateManagedTargetResolver | undefined;
   resolveNaturalLanguageHelp?: ResolveScopedAssistantHelp | undefined;
@@ -274,7 +285,8 @@ export class HelpCommand {
   }
 
   async handle(context: CommandContext): Promise<CommandResult> {
-    const visibility = await this.resolveVisibility(context);
+    const actor = helpActorPrincipal(context.actor);
+    const visibility = await this.resolveVisibility(context, actor);
     if (!visibility.classification.known) {
       return { handled: true, response: { kind: 'none' } };
     }
@@ -300,15 +312,21 @@ export class HelpCommand {
         knownType: visibility.classification.type,
         accessPlanes: visibility.accessPlanes,
         principals: visibility.principals,
-        actorWids: visibility.actorWids,
+        actorIdentityId: visibility.actorIdentityId,
         ...(visibility.scopeId ? { scopeId: visibility.scopeId } : {}),
         ...(visibility.groupId ? { groupId: visibility.groupId } : {}),
         ...(visibility.groupWid ? { groupWid: visibility.groupWid } : {}),
         ...(visibility.botCapabilities ? { botCapabilities: visibility.botCapabilities } : {}),
         ...(this.options.catalog ? { catalog: this.options.catalog } : {}),
-        explainPermission: this.options.explainPermission ?? ((input) => this.policy.explain(input)),
+        explainPermission: this.options.explainPermission ?? ((input) => this.policy.explainIdentity(input)),
         hasCurrentManagedGroupMembership: this.options.hasCurrentManagedGroupMembership ??
-          ((input) => this.access.hasCurrentManagedGroupMembership(input))
+          ((input) => this.access.hasCurrentManagedGroupMembershipForIdentity({
+            identityId: input.actorIdentityId,
+            ...(input.scopeId ? { scopeId: input.scopeId } : {}),
+            ...(input.groupId ? { groupId: input.groupId } : {}),
+            ...(input.groupWid ? { groupWid: input.groupWid } : {}),
+            ...(input.mode ? { mode: input.mode } : {})
+          }))
       }
     });
     const deterministicSelection = resolveHelpQuery(catalog, visibility.query);
@@ -430,25 +448,28 @@ export class HelpCommand {
     };
   }
 
-  private async resolveVisibility(context: CommandContext): Promise<HelpVisibility> {
+  private async resolveVisibility(
+    context: CommandContext,
+    actor: HelpActorPrincipal
+  ): Promise<HelpVisibility> {
     const query = parseHelpQuery(context.command.args);
-    const actorWids = actorIdentityWids(context.actor ?? context.message.senderWid);
+    const actorVisibility = helpVisibilityActor(actor);
     if (context.message.context === 'private') {
-      const classification = await this.classifyActor(context);
+      const classification = await this.classifyActor(context, actor);
       if (!classification.known) {
         return {
           classification,
           accessPlanes: classification.accessPlanes,
-          principals: await this.resolvePrincipals(context, classification.accessPlanes),
+          principals: await this.resolvePrincipals(actor, classification.accessPlanes),
           surface: 'private',
-          actorWids,
+          ...actorVisibility,
           query,
           ...(context.scopeId ? { scopeId: context.scopeId } : {})
         };
       }
 
       const targets = await this.privateManagedTargets.list({
-        actorWids,
+        actorIdentityId: actor.identityId,
         collapseCommunities: true
       });
       const explicitTarget = selectPrivateManagedTargetPrefix(targets, query.query);
@@ -459,7 +480,7 @@ export class HelpCommand {
               explicitTarget.targets.some((target) => target.id === selectedTarget.id)
             ? selectPrivateManagedTargetPrefix([selectedTarget], query.query)
             : undefined;
-          return this.privateManagedTargetVisibility(context, selectedTarget, {
+          return this.privateManagedTargetVisibility(context, actor, selectedTarget, {
             ...query,
             query: selectedPrefix?.kind === 'selected'
               ? selectedPrefix.remainingText
@@ -469,15 +490,15 @@ export class HelpCommand {
         return {
           classification,
           accessPlanes: classification.accessPlanes,
-          principals: await this.resolvePrincipals(context, classification.accessPlanes),
+          principals: await this.resolvePrincipals(actor, classification.accessPlanes),
           surface: 'private',
-          actorWids,
+          ...actorVisibility,
           query,
           unavailableReason: context.t('core.guard.privateManagedTargetUnavailable')
         };
       }
       if (explicitTarget.kind === 'selected') {
-        return this.privateManagedTargetVisibility(context, explicitTarget.target, {
+        return this.privateManagedTargetVisibility(context, actor, explicitTarget.target, {
           ...query,
           query: explicitTarget.remainingText
         });
@@ -486,9 +507,9 @@ export class HelpCommand {
         return {
           classification,
           accessPlanes: classification.accessPlanes,
-          principals: await this.resolvePrincipals(context, classification.accessPlanes),
+          principals: await this.resolvePrincipals(actor, classification.accessPlanes),
           surface: 'private',
-          actorWids,
+          ...actorVisibility,
           query,
           privateManagedTargetSelection: privateManagedTargetSelection(explicitTarget.targets)
         };
@@ -500,23 +521,23 @@ export class HelpCommand {
         return {
           classification,
           accessPlanes: classification.accessPlanes,
-          principals: await this.resolvePrincipals(context, classification.accessPlanes),
+          principals: await this.resolvePrincipals(actor, classification.accessPlanes),
           surface: 'private',
-          actorWids,
+          ...actorVisibility,
           query,
           ...(context.scopeId ? { scopeId: context.scopeId } : {})
         };
       }
       if (targets.length === 1) {
-        return this.privateManagedTargetVisibility(context, targets[0]!, query);
+        return this.privateManagedTargetVisibility(context, actor, targets[0]!, query);
       }
       if (targets.length > 1) {
         return {
           classification,
           accessPlanes: classification.accessPlanes,
-          principals: await this.resolvePrincipals(context, classification.accessPlanes),
+          principals: await this.resolvePrincipals(actor, classification.accessPlanes),
           surface: 'private',
-          actorWids,
+          ...actorVisibility,
           query,
           privateManagedTargetSelection: privateManagedTargetSelection(targets)
         };
@@ -524,9 +545,9 @@ export class HelpCommand {
       return {
         classification,
         accessPlanes: classification.accessPlanes,
-        principals: await this.resolvePrincipals(context, classification.accessPlanes),
+        principals: await this.resolvePrincipals(actor, classification.accessPlanes),
         surface: 'private',
-        actorWids,
+        ...actorVisibility,
         query
       };
     }
@@ -542,13 +563,13 @@ export class HelpCommand {
     });
 
     if (!group || group.enrollmentStatus !== EnrollmentStatus.ENROLLED) {
-      const classification = await this.classifyActor(context);
+      const classification = await this.classifyActor(context, actor);
       return {
         classification,
         accessPlanes: [],
-        principals: await this.resolvePrincipals(context, classification.accessPlanes),
+        principals: await this.resolvePrincipals(actor, classification.accessPlanes),
         surface: 'group',
-        actorWids,
+        ...actorVisibility,
         query,
         unavailableReason: classification.known
           ? context.t('core.help.unavailableInGroup')
@@ -561,7 +582,7 @@ export class HelpCommand {
     const scopeId = context.scopeId ?? group.scopes[0]?.scopeId;
     const groupId = context.groupId ?? group.id;
     const groupWid = context.groupWid ?? group.chatId;
-    const classification = await this.classifyActor(context, {
+    const classification = await this.classifyActor(context, actor, {
       groupId,
       ...(scopeId ? { scopeId } : {})
     });
@@ -570,9 +591,9 @@ export class HelpCommand {
     return {
       classification,
       accessPlanes: classification.accessPlanes,
-      principals: await this.resolvePrincipals(context, classification.accessPlanes),
+      principals: await this.resolvePrincipals(actor, classification.accessPlanes),
       surface: 'group',
-      actorWids,
+      ...actorVisibility,
       query,
       ...(scopeId ? { scopeId } : {}),
       groupId,
@@ -583,10 +604,11 @@ export class HelpCommand {
 
   private async privateManagedTargetVisibility(
     context: CommandContext,
+    actor: HelpActorPrincipal,
     target: PrivateManagedTarget,
     query: ParsedHelpQuery
   ): Promise<HelpVisibility> {
-    const classification = await this.classifyActor(context, {
+    const classification = await this.classifyActor(context, actor, {
       scopeId: target.scopeId,
       groupId: target.groupId
     });
@@ -594,9 +616,9 @@ export class HelpCommand {
     return {
       classification,
       accessPlanes: classification.accessPlanes,
-      principals: await this.resolvePrincipals(context, classification.accessPlanes),
+      principals: await this.resolvePrincipals(actor, classification.accessPlanes),
       surface: 'private',
-      actorWids: actorIdentityWids(context.actor ?? context.message.senderWid),
+      ...helpVisibilityActor(actor),
       query,
       scopeId: target.scopeId,
       groupId: target.groupId,
@@ -627,20 +649,14 @@ export class HelpCommand {
 
   private async classifyActor(
     context: CommandContext,
+    actor: HelpActorPrincipal,
     scope: { scopeId?: string | undefined; groupId?: string | undefined } = {}
   ): Promise<KnownAccountClassification> {
-    const wids = actorIdentityWids(context.actor ?? context.message.senderWid);
-    const classifications = await Promise.all(
-      wids.map((wid) =>
-        this.knownAccounts.classify({
-          wid,
-          transport: context.transport,
-          ...scope
-        })
-      )
-    );
-
-    return classifications.sort(compareClassificationStrength)[0] ?? { known: false, accessPlanes: [] };
+    return this.knownAccounts.classifyIdentity({
+      identityId: actor.identityId,
+      transport: context.transport,
+      ...scope
+    });
   }
 
   private async rememberGroupCaller(context: CommandContext): Promise<void> {
@@ -652,18 +668,22 @@ export class HelpCommand {
       // Fall back to recording the caller as a managed-group member when participant lookup is unavailable.
     }
 
-    await this.access.rememberManagedGroupParticipant({
-      wid: context.message.senderWid,
+    const actor = requireStableIdentityAddress(requiredHelpActor(context.actor));
+    await this.access.rememberManagedGroupParticipantForIdentity({
+      identityId: actor.identityId,
       chatId: context.message.chatId
     });
   }
 
-  private async resolvePrincipals(context: CommandContext, accessPlanes: AccessPlane[]): Promise<CommandPrincipal[]> {
+  private async resolvePrincipals(
+    actor: HelpActorPrincipal,
+    accessPlanes: AccessPlane[]
+  ): Promise<CommandPrincipal[]> {
     return resolveHelpPrincipals({
       db: this.db,
       whatsAppAccountId: this.whatsAppAccountId,
       runtimeBindingId: this.runtimeBindingId,
-      actorWids: actorIdentityWids(context.actor ?? context.message.senderWid),
+      actorIdentityId: actor.identityId,
       accessPlanes
     });
   }
@@ -676,34 +696,47 @@ function requiredHelpActor(actor: MessageActor | undefined): MessageActor {
   return actor;
 }
 
+function helpActorPrincipal(actor: MessageActor | undefined): HelpActorPrincipal {
+  if (!actor) {
+    throw new Error('Authoritative identity is required for help authorization.');
+  }
+  const address = requireStableIdentityAddress(actor);
+  return { identityId: address.identityId };
+}
+
+function helpVisibilityActor(actor: HelpActorPrincipal): Pick<HelpVisibility, 'actorIdentityId'> {
+  return {
+    actorIdentityId: actor.identityId
+  };
+}
+
 export async function resolveHelpPrincipals(input: {
   db: PrismaClient;
   whatsAppAccountId: string;
   runtimeBindingId: string;
-  actorWids: string[];
+  actorIdentityId: string;
   accessPlanes: AccessPlane[];
 }): Promise<CommandPrincipal[]> {
-  const actorWids = [...new Set(input.actorWids.map((wid) => wid.trim()).filter(Boolean))];
+  const actorIdentityId = input.actorIdentityId.trim();
   const principals = new Set<CommandPrincipal>();
   if (input.accessPlanes.includes('bot_admin')) {
     principals.add('bot_admin');
   }
-  if (actorWids.length > 0 && await input.db.whatsAppSession.findFirst({
+  const boundSession = await input.db.whatsAppSession.findFirst({
     where: {
-      runtimeBindings: { some: { id: input.runtimeBindingId } },
-      wid: { in: actorWids }
-    }
-  })) {
+      runtimeBindings: { some: { id: input.runtimeBindingId } }
+    },
+    select: { wid: true }
+  });
+  const boundIdentity = boundSession?.wid
+    ? await new IdentityAddressService(input.db).resolveStableIdentity(boundSession.wid).catch(() => null)
+    : null;
+  if (boundIdentity?.identityId === actorIdentityId) {
     principals.add('bound_owner');
   }
-  const identity = actorWids.length > 0
-    ? await input.db.waIdentity.findFirst({
-        where: {
-          OR: [
-            { wid: { in: actorWids } },
-            { aliases: { some: { wid: { in: actorWids } } } }
-          ]
-        },
+  const identity = actorIdentityId
+    ? await input.db.waIdentity.findUnique({
+        where: { id: actorIdentityId },
         include: {
           subowners: {
             where: { whatsAppAccountId: input.whatsAppAccountId },
@@ -716,23 +749,6 @@ export async function resolveHelpPrincipals(input: {
     principals.add('active_subowner');
   }
   return [...principals];
-}
-
-function compareClassificationStrength(left: KnownAccountClassification, right: KnownAccountClassification): number {
-  return classificationRank(right) - classificationRank(left);
-}
-
-function classificationRank(classification: KnownAccountClassification): number {
-  if (classification.type === 'bot_admin') {
-    return 3;
-  }
-  if (classification.type === 'bot_group') {
-    return 2;
-  }
-  if (classification.type === 'bot_contact') {
-    return 1;
-  }
-  return 0;
 }
 
 function activeSubownerStatus(identity: unknown): string | undefined {

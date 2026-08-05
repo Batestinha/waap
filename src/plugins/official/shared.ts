@@ -16,7 +16,7 @@ export interface OfficialPluginCommandRuntime {
   ephemeralStore: PluginEphemeralStore;
   databases?: PluginDatabaseRegistry | undefined;
   mediaStore?: PluginMediaStore | undefined;
-  configFor(scopeId: string, actorWid?: string | undefined): Promise<Record<string, unknown>>;
+  configFor(scopeId: string, actorIdentityId?: string | undefined): Promise<Record<string, unknown>>;
   setConfig(scopeId: string, config: Record<string, unknown>): Promise<void>;
   configureIdentity?: NonNullable<PluginCommandContext['configureIdentity']> | undefined;
   unsetIdentityConfig?: NonNullable<PluginCommandContext['unsetIdentityConfig']> | undefined;

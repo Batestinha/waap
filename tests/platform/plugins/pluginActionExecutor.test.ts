@@ -8,6 +8,23 @@ import type { PluginManifest } from '../../../src/platform/pluginRuntime/manifes
 import { MockTransportAdapter, type GroupCapabilities } from '../../support/transportTypes';
 
 describe('PluginActionExecutor', () => {
+  it('attributes plugin action audits to the authoritative actor identity', async () => {
+    const transport = new MockTransportAdapter();
+    const audit = auditMock();
+    const executor = executorFor({ transport, audit });
+
+    await executor.execute({
+      ...baseInput([]),
+      actorIdentityId: 'identity-actor',
+      action: { type: 'message.sendText', chatId: 'group@g.us', text: 'hello' }
+    });
+
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
+      actorIdentityId: 'identity-actor',
+      action: 'plugin.action.executed'
+    }));
+  });
+
   it('rejects destructive actions in OBSERVE mode', async () => {
     const transport = new MockTransportAdapter();
     const audit = auditMock();
@@ -330,7 +347,7 @@ describe('PluginActionExecutor', () => {
     const transport = new MockTransportAdapter();
     const audit = auditMock();
     const identityAddresses = {
-      resolve: vi.fn(async () => ({
+      resolveStableIdentity: vi.fn(async () => ({
         originalWid: '75570285142027@lid',
         deliveryChatId: '75570285142027@lid',
         canonicalWid: '351962326736@c.us',
@@ -383,7 +400,6 @@ describe('PluginActionExecutor', () => {
           originalChatId: '75570285142027@lid',
           resolvedChatId: '75570285142027@lid',
           canonicalWid: '351962326736@c.us',
-          aliases: ['351962326736@c.us', '75570285142027@lid'],
           identityId: 'ivo-id'
         }
       })
@@ -1197,7 +1213,7 @@ describe('PluginActionExecutor', () => {
     const transport = new DeliveryMetadataTransport();
     const audit = auditMock();
     const identityAddresses = {
-      resolve: vi.fn(async () => ({
+      resolveStableIdentity: vi.fn(async () => ({
         originalWid: '351962326736@c.us',
         deliveryChatId: '75570285142027@lid',
         canonicalWid: '351962326736@c.us',
@@ -1468,7 +1484,7 @@ function executorFor(input: {
     queue: (input.queue ?? { add: vi.fn().mockResolvedValue(undefined) }) as never,
     ...(input.outbox ? { outbox: input.outbox as never } : {}),
     identityAddresses: input.identityAddresses ?? {
-      resolve: vi.fn(async (wid: string) => identityAddressResolution(wid))
+      resolveStableIdentity: vi.fn(async (wid: string) => identityAddressResolution(wid))
     },
     groups: input.groups ?? groupsMock(),
     ...(input.dismantleManagedGroup ? { dismantleManagedGroup: input.dismantleManagedGroup } : {}),

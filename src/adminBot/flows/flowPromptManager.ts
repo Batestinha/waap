@@ -23,7 +23,6 @@ import {
 } from '../../platform/transport/pollContract';
 import { enqueueJob, type BotJobQueue } from '../../platform/jobs/queue';
 import { UserLabelService } from '../../platform/identity/userLabel';
-import { resolveActorAliases } from '../../platform/identity/messageActor';
 import { IdentityAddressService } from '../../platform/identity/identityAddressService';
 import { CORE_EN_MESSAGES } from '../../platform/i18n/defaultCatalog';
 import type { TranslateFn } from '../../platform/i18n/types';
@@ -89,7 +88,7 @@ export interface FlowPromptPromptInput {
   mentionedWids?: string[] | undefined;
   questionSendOptions?: SendTextOptions | undefined;
   privateDeliveryFallback?: PrivateDeliveryFallback | undefined;
-  eligibleVoterWids?: string[] | undefined;
+  eligibleVoterIdentityIds: string[];
   selectionRule?: PollSelectionRule | undefined;
   minSelections?: number | undefined;
   maxSelections?: number | undefined;
@@ -117,6 +116,7 @@ export interface FlowPromptLock {
   stepId?: string | undefined;
   subjectType?: string | undefined;
   subjectId?: string | undefined;
+  voterIdentityId: string;
   voterWid: string;
   selectedOptions: FlowPromptOption[];
   selectionRule: PollSelectionRule;
@@ -148,7 +148,7 @@ interface NormalizedFlowPromptPromptInput {
   mentionedWids: string[];
   questionSendOptions?: SendTextOptions | undefined;
   privateDeliveryFallback?: PrivateDeliveryFallback | undefined;
-  eligibleVoterWids: string[];
+  eligibleVoterIdentityIds: string[];
   selectionRule: PollSelectionRule;
   minSelections: number;
   maxSelections: number;
@@ -178,10 +178,13 @@ export class FlowPromptManager {
     private readonly queue?: BotJobQueue | undefined,
     private readonly fallbackT: TranslateFn = defaultCoreT,
     private readonly runtimeBindingId?: string | undefined,
-    private readonly identityAddresses: Pick<IdentityAddressService, 'resolve' | 'aliasesFor'> = new IdentityAddressService(db),
+    private readonly identityAddresses: Pick<
+      IdentityAddressService,
+      'contactLookupAddresses' | 'findByWid' | 'resolve' | 'resolveStableIdentity' | 'resolveStableIdentityById'
+    > = new IdentityAddressService(db),
     private readonly resolveFlowSessionTranslator?: FlowPromptTranslatorResolver | undefined
   ) {
-    this.userLabels = new UserLabelService(db);
+    this.userLabels = new UserLabelService(db, identityAddresses);
   }
 
   async prompt(input: FlowPromptPromptInput, transport: TransportAdapter): Promise<FlowPromptPromptResult> {
@@ -206,7 +209,7 @@ export class FlowPromptManager {
             ...(normalized.stepId ? { stepId: normalized.stepId } : {}),
             question: normalized.question,
             optionsJson: normalized.options as unknown as Prisma.InputJsonValue,
-            eligibleVoterWidsJson: normalized.eligibleVoterWids as unknown as Prisma.InputJsonValue,
+            eligibleVoterIdentityIdsJson: normalized.eligibleVoterIdentityIds as unknown as Prisma.InputJsonValue,
             selectionRule: normalized.selectionRule,
             minSelections: normalized.minSelections,
             maxSelections: normalized.maxSelections,
@@ -477,19 +480,12 @@ export class FlowPromptManager {
     if (message.flowPrompt.selectionRule === PollSelectionRule.MULTIPLE) {
       return { handled: true, locked: false, reason: 'unsupported_multiple_poll' };
     }
-    const context = message.chatId.endsWith('@g.us') ? 'group' : 'private';
-    const voter = await resolveActorAliases({
-      wid: vote.voterWid,
-      chatId: message.chatId,
-      context,
-      fromMe: vote.fromMe,
-      identityAddresses: this.identityAddresses,
-      transport
-    });
-    return this.consumeSelectionForVoterAliases({
+    const voter = await this.identityAddresses.resolveStableIdentity(vote.voterWid);
+    return this.consumeSelection({
       flowPrompt: message.flowPrompt,
       message,
-      voterWids: voter.aliases,
+      voterIdentityId: voter.identityId,
+      voterWid: voter.canonicalWid,
       selectedOptions: resolveSelectedOptions(message.flowPrompt, vote),
       rawSelection: {
         ids: vote.selectedOptionIds,
@@ -505,7 +501,6 @@ export class FlowPromptManager {
     purpose: string;
     subjectId: string;
     voterWid: string;
-    voterWids?: string[] | undefined;
     optionIds: string[];
     transport?: TransportAdapter | undefined;
     source?: string | undefined;
@@ -530,10 +525,12 @@ export class FlowPromptManager {
       return option ? [option] : [];
     });
     const message = flowPrompt.messages[0];
-    return this.consumeSelectionForVoterAliases({
+    const voter = await this.identityAddresses.resolveStableIdentity(input.voterWid);
+    return this.consumeSelection({
       flowPrompt,
       message,
-      voterWids: unique([input.voterWid, ...(input.voterWids ?? [])]),
+      voterIdentityId: voter.identityId,
+      voterWid: voter.canonicalWid,
       selectedOptions,
       rawSelection: {
         ids: selectedOptions.map((option) => option.id),
@@ -703,10 +700,12 @@ export class FlowPromptManager {
     if (!parsed.handled) {
       return { handled: false };
     }
-    return this.consumeSelectionForVoterAliases({
+    const voter = await this.identityAddresses.resolveStableIdentity(input.voterWid);
+    return this.consumeSelection({
       flowPrompt: message.flowPrompt,
       message,
-      voterWids: await this.resolveVoterWids(input),
+      voterIdentityId: voter.identityId,
+      voterWid: voter.canonicalWid,
       selectedOptions: parsed.selectedOptions,
       rawSelection: {
         ids: parsed.selectedOptions.map((option) => option.id),
@@ -767,10 +766,12 @@ export class FlowPromptManager {
       if (!parsed.handled) {
         continue;
       }
-      return this.consumeSelectionForVoterAliases({
+      const voter = await this.identityAddresses.resolveStableIdentity(input.voterWid);
+      return this.consumeSelection({
         flowPrompt: message.flowPrompt,
         message,
-        voterWids: await this.resolveVoterWids(input),
+        voterIdentityId: voter.identityId,
+        voterWid: voter.canonicalWid,
         selectedOptions: parsed.selectedOptions,
         rawSelection: {
           ids: parsed.selectedOptions.map((option) => option.id),
@@ -802,55 +803,14 @@ export class FlowPromptManager {
     fromMe?: boolean | undefined;
     transport?: TransportAdapter | undefined;
   }): Promise<string[]> {
-    const actor = await resolveActorAliases({
-      wid: input.voterWid,
-      chatId: input.chatId,
-      context: 'private',
-      fromMe: input.fromMe,
-      identityAddresses: this.identityAddresses,
-      transport: input.transport
-    });
-    return unique([input.chatId, ...actor.aliases]);
-  }
-
-  private async resolveVoterWids(input: {
-    voterWid: string;
-    fromMe?: boolean | undefined;
-    transport?: TransportAdapter | undefined;
-  }): Promise<string[]> {
-    const actor = await resolveActorAliases({
-      wid: input.voterWid,
-      fromMe: input.fromMe,
-      identityAddresses: this.identityAddresses,
-      transport: input.transport
-    });
-    return actor.aliases;
-  }
-
-  private consumeSelectionForVoterAliases(input: {
-    flowPrompt: FlowPrompt;
-    message?: FlowPromptMessage | undefined;
-    voterWids: string[];
-    selectedOptions: FlowPromptOption[];
-    rawSelection: {
-      ids: string[];
-      names: string[];
-      numbers: number[];
-    };
-    source: string;
-    transport?: TransportAdapter | undefined;
-    t?: TranslateFn | undefined;
-  }): Promise<FlowPromptObservationResult> {
-    const voterWid = input.voterWids.find((wid) => isEligibleVoter(input.flowPrompt, wid)) ?? input.voterWids[0] ?? '';
-    return this.consumeSelection({
-      ...input,
-      voterWid
-    });
+    const voter = await this.identityAddresses.resolveStableIdentity(input.voterWid);
+    return unique([input.chatId, voter.deliveryChatId]);
   }
 
   private async consumeSelection(input: {
     flowPrompt: FlowPrompt;
     message?: FlowPromptMessage | undefined;
+    voterIdentityId: string;
     voterWid: string;
     selectedOptions: FlowPromptOption[];
     rawSelection: {
@@ -872,12 +832,16 @@ export class FlowPromptManager {
       });
       return { handled: true, locked: false, reason: 'expired' };
     }
-    if (!isEligibleVoter(input.flowPrompt, input.voterWid)) {
+    if (!isEligibleVoterIdentity(input.flowPrompt, input.voterIdentityId)) {
       return { handled: true, locked: false, reason: 'ineligible_voter' };
     }
 
     await this.recordVote(input);
-    const selectedOptions = await this.aggregateSelectedOptions(input.flowPrompt.id, input.voterWid, readOptions(input.flowPrompt));
+    const selectedOptions = await this.aggregateSelectedOptions(
+      input.flowPrompt.id,
+      input.voterIdentityId,
+      readOptions(input.flowPrompt)
+    );
     if (!isSelectionValid(input.flowPrompt, selectedOptions.length)) {
       return { handled: true, locked: false, reason: 'invalid_selection' };
     }
@@ -888,6 +852,7 @@ export class FlowPromptManager {
       where: { id: input.flowPrompt.id, status: FlowPromptStatus.OPEN },
       data: {
         status: FlowPromptStatus.LOCKED,
+        lockedByIdentityId: input.voterIdentityId,
         lockedByWid: input.voterWid,
         lockedAt: new Date(),
         lockedOptionIdsJson: selectedOptionIds as unknown as Prisma.InputJsonValue,
@@ -902,7 +867,12 @@ export class FlowPromptManager {
       where: { id: input.flowPrompt.id },
       include: { messages: true }
     }) as FlowPromptWithMessages | null;
-    const lock = buildLock(persisted ?? { ...input.flowPrompt, messages: input.message ? [input.message] : [] }, input.voterWid, selectedOptions);
+    const lock = buildLock(
+      persisted ?? { ...input.flowPrompt, messages: input.message ? [input.message] : [] },
+      input.voterIdentityId,
+      input.voterWid,
+      selectedOptions
+    );
     const sessionT = !input.t && lock.flowSessionId
       ? await this.translatorForFlowSession(lock.flowSessionId)
       : undefined;
@@ -921,6 +891,7 @@ export class FlowPromptManager {
         subjectId: lock.subjectId
       },
       metadataJson: {
+        voterIdentityId: lock.voterIdentityId,
         voterWid: lock.voterWid,
         selectedOptionIds,
         selectedOptionLabels,
@@ -942,6 +913,7 @@ export class FlowPromptManager {
   private async recordVote(input: {
     flowPrompt: FlowPrompt;
     message?: FlowPromptMessage | undefined;
+    voterIdentityId: string;
     voterWid: string;
     selectedOptions: FlowPromptOption[];
     rawSelection: {
@@ -954,6 +926,7 @@ export class FlowPromptManager {
     const data = {
       flowPromptId: input.flowPrompt.id,
       ...(input.message ? { flowPromptMessageId: input.message.id } : {}),
+      voterIdentityId: input.voterIdentityId,
       voterWid: input.voterWid,
       selectedOptionIdsJson: input.selectedOptions.map((option) => option.id) as unknown as Prisma.InputJsonValue,
       selectedOptionNamesJson: input.selectedOptions.map((option) => option.label) as unknown as Prisma.InputJsonValue,
@@ -968,9 +941,9 @@ export class FlowPromptManager {
 
     await this.db.flowPromptVote.upsert({
       where: {
-        flowPromptMessageId_voterWid: {
+        flowPromptMessageId_voterIdentityId: {
           flowPromptMessageId: input.message.id,
-          voterWid: input.voterWid
+          voterIdentityId: input.voterIdentityId
         }
       },
       create: data,
@@ -986,11 +959,11 @@ export class FlowPromptManager {
 
   private async aggregateSelectedOptions(
     flowPromptId: string,
-    voterWid: string,
+    voterIdentityId: string,
     options: FlowPromptOption[]
   ): Promise<FlowPromptOption[]> {
     const votes = await this.db.flowPromptVote.findMany({
-      where: { flowPromptId, voterWid },
+      where: { flowPromptId, voterIdentityId },
       orderBy: { observedAt: 'asc' }
     });
     const selected = new Map<string, FlowPromptOption>();
@@ -1030,6 +1003,7 @@ function normalizePromptInput(input: FlowPromptPromptInput): NormalizedFlowPromp
   const purpose = input.purpose.trim();
   const question = input.question.trim();
   const recipientWids = unique(input.recipientWids);
+  const eligibleVoterIdentityIds = unique(input.eligibleVoterIdentityIds);
   if (!purpose) {
     throw new Error('FlowPrompt purpose is required.');
   }
@@ -1038,6 +1012,9 @@ function normalizePromptInput(input: FlowPromptPromptInput): NormalizedFlowPromp
   }
   if (recipientWids.length === 0) {
     throw new Error('FlowPrompt requires at least one recipient.');
+  }
+  if (eligibleVoterIdentityIds.length === 0) {
+    throw new Error('FlowPrompt requires at least one eligible voter identity.');
   }
 
   const suppressLockNotice = input.announceLock === false;
@@ -1066,7 +1043,7 @@ function normalizePromptInput(input: FlowPromptPromptInput): NormalizedFlowPromp
     mentionedWids: unique(input.mentionedWids ?? []),
     ...(input.questionSendOptions ? { questionSendOptions: input.questionSendOptions } : {}),
     ...(input.privateDeliveryFallback ? { privateDeliveryFallback: input.privateDeliveryFallback } : {}),
-    eligibleVoterWids: unique(input.eligibleVoterWids ?? recipientWids),
+    eligibleVoterIdentityIds,
     selectionRule,
     minSelections,
     maxSelections,
@@ -1186,24 +1163,9 @@ function isSelectionValid(flowPrompt: FlowPrompt, selectionCount: number): boole
   return selectionCount >= flowPrompt.minSelections && selectionCount <= (flowPrompt.maxSelections ?? selectionCount);
 }
 
-function isEligibleVoter(flowPrompt: FlowPrompt, voterWid: string): boolean {
-  const eligible = flowPrompt.eligibleVoterWidsJson;
-  if (!Array.isArray(eligible) || eligible.length === 0) {
-    return true;
-  }
-  return eligible
-    .filter((wid): wid is string => typeof wid === 'string')
-    .some((eligibleWid) => sameWhatsAppIdentityWid(eligibleWid, voterWid));
-}
-
-function sameWhatsAppIdentityWid(left: string, right: string): boolean {
-  const normalizedLeft = canonicalDeviceScopedWid(left);
-  const normalizedRight = canonicalDeviceScopedWid(right);
-  return Boolean(normalizedLeft && normalizedRight && normalizedLeft === normalizedRight);
-}
-
-function canonicalDeviceScopedWid(value: string): string {
-  return value.trim().replace(/^([^@:]+):\d+@(.+)$/, '$1@$2');
+function isEligibleVoterIdentity(flowPrompt: FlowPrompt, voterIdentityId: string): boolean {
+  const eligible = flowPrompt.eligibleVoterIdentityIdsJson;
+  return Array.isArray(eligible) && eligible.some((identityId) => identityId === voterIdentityId);
 }
 
 function readOptions(flowPrompt: Pick<FlowPrompt, 'optionsJson'>): FlowPromptOption[] {
@@ -1319,12 +1281,14 @@ function readNumberArray(value: unknown): number[] {
 
 function buildLock(
   flowPrompt: Pick<FlowPrompt, 'id' | 'purpose' | 'flowSessionId' | 'stepId' | 'subjectType' | 'subjectId' | 'selectionRule'>,
+  voterIdentityId: string,
   voterWid: string,
   selectedOptions: FlowPromptOption[]
 ): FlowPromptLock {
   return {
     flowPromptId: flowPrompt.id,
     purpose: flowPrompt.purpose,
+    voterIdentityId,
     voterWid,
     selectedOptions,
     selectionRule: flowPrompt.selectionRule,
@@ -1336,8 +1300,9 @@ function buildLock(
 }
 
 function lockFromPersistedPrompt(flowPrompt: FlowPrompt): FlowPromptLock | undefined {
+  const voterIdentityId = flowPrompt.lockedByIdentityId?.trim();
   const voterWid = flowPrompt.lockedByWid?.trim();
-  if (!voterWid) {
+  if (!voterIdentityId || !voterWid) {
     return undefined;
   }
   const options = readOptions(flowPrompt);
@@ -1357,7 +1322,7 @@ function lockFromPersistedPrompt(flowPrompt: FlowPrompt): FlowPromptLock | undef
   if (selectedOptions.length === 0) {
     return undefined;
   }
-  return buildLock(flowPrompt, voterWid, selectedOptions);
+  return buildLock(flowPrompt, voterIdentityId, voterWid, selectedOptions);
 }
 
 async function buildFlowPromptDeliveryPlan(

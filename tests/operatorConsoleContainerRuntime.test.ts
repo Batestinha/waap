@@ -7,6 +7,7 @@ import { parseAppConfigInput } from '../src/platform/config/runtimeConfig';
 import { loadOperatorConsoleConfig } from '../src/platform/operatorConsole/config';
 import { ControlCatalogService } from '../src/platform/operatorConsole/controlCatalog';
 import { OperatorConsoleAccountRuntimeService } from '../src/platform/operatorConsole/accountRuntimeService';
+import { IdentityAddressTestDouble } from './identityAddressTestDouble';
 
 const tempDirs: string[] = [];
 const originalBotEnvFile = process.env.BOT_ENV_FILE;
@@ -1422,6 +1423,7 @@ function fixtureInstances(input: {
   return {
     accountRuntimes: new OperatorConsoleAccountRuntimeService(config, {
       db: (input.db ?? fakeDb()) as never,
+      identityAddresses: new IdentityAddressTestDouble(),
       ...(input.healthResponding ? { healthResponding: input.healthResponding as never } : {}),
       ...(input.spawnProcess ? { spawnProcess: input.spawnProcess } : {})
     }),
@@ -1603,7 +1605,7 @@ function fakeDb(seed: {
     })),
     pluginInstances: seed.pluginInstances ?? []
   };
-  return {
+  const db = {
     state,
     whatsAppSession: {
       upsert: async (input: {
@@ -2025,6 +2027,9 @@ function fakeDb(seed: {
         )
     }
   };
+  return Object.assign(db, {
+    $transaction: async <T>(callback: (tx: typeof db) => Promise<T>): Promise<T> => callback(db)
+  });
 }
 
 function generatedAccountId(wid: string): string {

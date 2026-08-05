@@ -1,5 +1,8 @@
 import type { CommunityLinkedGroup, GroupCapabilities, GroupMetadataSnapshot, TransportAdapter } from '../../transport/transportTypes';
 import { isTransportGroupNotFoundError } from '../../transport/transportErrors';
+import type { IdentityAddressService } from '../../identity/identityAddressService';
+
+export type DismantleIdentityAddressResolver = Pick<IdentityAddressService, 'resolveStableIdentity'>;
 
 export type DismantleManagedGroupStepName =
   | 'listCommunityChildren'
@@ -58,6 +61,7 @@ export interface DismantleGroupManagementRegistry {
 
 export async function dismantleManagedGroup(input: {
   transport: TransportAdapter;
+  identityAddresses: DismantleIdentityAddressResolver;
   chatId: string;
   beforeGroupDismantle?: ((chatId: string) => Promise<void>) | undefined;
 }): Promise<DismantleManagedGroupResult> {
@@ -102,13 +106,14 @@ export async function dismantleManagedGroup(input: {
   await input.beforeGroupDismantle?.(input.chatId);
 
   let botWidLookupFailed: string | undefined;
-  const botWid = await input.transport.getCurrentBotWid().then((wid) => {
+  const botIdentityId = await input.transport.getCurrentBotWid().then(async (wid) => {
     if (!wid) {
       steps.push({ name: 'resolveBotIdentity', status: 'failed', message: 'Bot identity could not be resolved.' });
       return null;
     }
-    steps.push({ name: 'resolveBotIdentity', status: 'succeeded' });
-    return wid;
+    const identity = await input.identityAddresses.resolveStableIdentity(wid);
+    steps.push({ name: 'resolveBotIdentity', status: 'succeeded', details: { identityId: identity.identityId } });
+    return identity.identityId;
   }).catch((error) => {
     botWidLookupFailed = errorMessage(error);
     steps.push({ name: 'resolveBotIdentity', status: 'failed', message: botWidLookupFailed });
@@ -123,7 +128,7 @@ export async function dismantleManagedGroup(input: {
   if (!canAttemptParticipantRemoval) {
     participantRemovalSkippedReason = 'Bot cannot remove group members.';
     steps.push({ name: 'removeParticipants', status: 'skipped', message: participantRemovalSkippedReason });
-  } else if (!botWid) {
+  } else if (!botIdentityId) {
     participantRemovalSkippedReason = 'Bot identity could not be resolved.';
     steps.push({ name: 'removeParticipants', status: 'skipped', message: participantRemovalSkippedReason });
   } else {
@@ -139,7 +144,20 @@ export async function dismantleManagedGroup(input: {
       steps.push({ name: 'removeParticipants', status: 'skipped', message: 'Participant fetch failed.' });
     } else {
       for (const participant of participants) {
-        if (!participant.wid || participant.wid === botWid) {
+        if (!participant.wid) {
+          continue;
+        }
+        let participantIdentityId: string;
+        try {
+          participantIdentityId = (await input.identityAddresses.resolveStableIdentity(participant.wid)).identityId;
+        } catch (error) {
+          failedParticipantRemovals.push({
+            wid: participant.wid,
+            message: `Authoritative identity resolution failed: ${errorMessage(error)}`
+          });
+          continue;
+        }
+        if (participantIdentityId === botIdentityId) {
           continue;
         }
         try {
@@ -262,6 +280,7 @@ export class CommunityDismantlePreflightError extends Error {
 
 export async function dismantleCommunity(input: {
   transport: TransportAdapter;
+  identityAddresses: DismantleIdentityAddressResolver;
   chatId: string;
   beforeGroupDismantle?: ((chatId: string) => Promise<void>) | undefined;
 }): Promise<DismantleManagedGroupResult> {
@@ -315,6 +334,7 @@ export async function dismantleCommunity(input: {
   for (const child of children) {
     const childResult = await dismantleManagedGroup({
       transport: input.transport,
+      identityAddresses: input.identityAddresses,
       chatId: child.chatId,
       ...(input.beforeGroupDismantle ? { beforeGroupDismantle: input.beforeGroupDismantle } : {})
     });
@@ -364,6 +384,7 @@ export async function dismantleCommunity(input: {
 
   const rootResult = await dismantleManagedGroup({
     transport: input.transport,
+    identityAddresses: input.identityAddresses,
     chatId: input.chatId
   });
   const rootCompleted = groupDismantleCompleted(rootResult);

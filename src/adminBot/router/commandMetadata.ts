@@ -1,4 +1,4 @@
-import type { AccessPlane } from '../../platform/governance/authz/accessPlanes';
+import type { AccessPlane, CurrentManagedGroupMembershipMode } from '../../platform/governance/authz/accessPlanes';
 import type { KnownAccountType } from '../../platform/governance/authz/knownAccounts';
 
 export type CommandPlane = 'bot_admin' | 'group_operation' | 'system';
@@ -126,6 +126,7 @@ export interface CommandMetadata {
   requiredPrincipal?: CommandPrincipal | readonly CommandPrincipal[] | undefined;
   requiresManagedGroup?: boolean | undefined;
   requiresCurrentManagedGroupMembership?: boolean | undefined;
+  currentManagedGroupMembershipMode?: CurrentManagedGroupMembershipMode | undefined;
   allowCurrentManagedGroupMember?: boolean | undefined;
   allowCurrentManagedGroupMemberConfigPath?: string | undefined;
   privateManagedTarget?: PrivateManagedTargetSpec | undefined;

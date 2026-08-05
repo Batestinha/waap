@@ -234,7 +234,7 @@ async function resolvedHelpTopicConfig(
     return {};
   }
   try {
-    return await availability.catalog.configFor(pluginId, availability.scopeId, availability.actorWids[0]);
+    return await availability.catalog.configFor(pluginId, availability.scopeId, availability.actorIdentityId);
   } catch {
     return {};
   }

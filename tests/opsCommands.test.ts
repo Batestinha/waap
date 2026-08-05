@@ -8,6 +8,7 @@ import { parseCommand } from '../src/adminBot/router/commandParser';
 import { CommandRouter } from '../src/adminBot/router/commandRouter';
 import { buildHelpMessages } from '../src/adminBot/router/help';
 import { MockTransportAdapter, type NormalizedMessage } from './support/transportTypes';
+import { testMessageActor } from './identityAddressTestDouble';
 
 describe('ops commands', () => {
   it('registers visible bot-admin help entries only for eligible callers', () => {
@@ -138,7 +139,7 @@ describe('ops commands', () => {
         lastError: '[redacted]'
       });
     });
-    const retryOutboxMessage = vi.fn(async (input: { id: string; actorWid?: string }): Promise<OutboxRetryResult> => {
+    const retryOutboxMessage = vi.fn(async (input: { id: string; actorIdentityId?: string }): Promise<OutboxRetryResult> => {
       if (input.id === 'pending') {
         return { kind: 'noop', reason: 'already-pending', outboxId: input.id, status: OutboxStatus.PENDING, attempts: 1 };
       }
@@ -191,7 +192,10 @@ describe('ops commands', () => {
         text: 'Outbox retry queued for failed-1: FAILED -> PENDING, target=Ops Group(120363000000000000@g.us). The normal outbox worker will pick it up.'
       }
     });
-    expect(retryOutboxMessage).toHaveBeenLastCalledWith({ id: 'failed-1', actorWid: 'admin@c.us' });
+    expect(retryOutboxMessage).toHaveBeenLastCalledWith({
+      id: 'failed-1',
+      actorIdentityId: 'identity:admin@c.us'
+    });
   });
 
   it('queries persisted outbox rows with deterministic ordering and safe summaries', async () => {
@@ -294,7 +298,7 @@ async function route(router: CommandRouter, body: string) {
     message: privateMessage(body),
     command,
     transport: new MockTransportAdapter(),
-    actor: { wid: 'admin@c.us', aliases: ['admin@c.us'], fromMe: false }
+    actor: testMessageActor('admin@c.us')
   });
 }
 
