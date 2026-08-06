@@ -97,9 +97,18 @@ interface ManagedRuntime {
   startedAt: string | null;
   exit: ManagedExitState | null;
   lifecycleAction: BotLifecycleAction | null;
+  lifecycleFinalTask: string | null;
   lifecycleRequestedAt: string | null;
   generation: number;
   logs: string[];
+}
+
+export interface BotRuntimeRecycleOptions {
+  /** Wait for the restarted process to answer its lightweight /health probe. */
+  waitForHealth?: boolean | undefined;
+  healthTimeoutMs?: number | undefined;
+  healthPollIntervalMs?: number | undefined;
+  composeStopTimeoutSeconds?: number | undefined;
 }
 
 interface OperatorConsoleAccountRuntimeServiceDeps {
@@ -903,7 +912,7 @@ export class OperatorConsoleAccountRuntimeService {
       await this.saveSettings(envFile, rawSettings);
     }
     const runtime = this.ensureRuntime(envFile);
-    if (runtime.process) {
+    if (runtime.process || runtime.label) {
       throw lifecycleConflict(`Bot lifecycle operation ${runtime.label ?? 'unknown'} is already running.`);
     }
     beginLifecycle(runtime, 'start');
@@ -1023,7 +1032,7 @@ export class OperatorConsoleAccountRuntimeService {
   async restartBot(envFile: string): Promise<void> {
     this.assertKnownEnvFile(envFile);
     const runtime = this.ensureRuntime(envFile);
-    if (runtime.process) {
+    if (runtime.process || runtime.label) {
       throw lifecycleConflict(`Docker lifecycle command ${runtime.label ?? 'unknown'} is already running.`);
     }
     beginLifecycle(runtime, 'restart');
@@ -1042,6 +1051,84 @@ export class OperatorConsoleAccountRuntimeService {
       this.composeProcessEnv(envFile),
       generation
     );
+  }
+
+  /**
+   * Restarts the existing bot container without rebuilding its image or
+   * recreating its container. This is intended for runtime state that lives in
+   * shared volumes, such as installed plugin packages. Use restartBot when
+   * image, source, or Compose configuration changes must be applied.
+   */
+  async recycleBotRuntime(envFile: string, options: BotRuntimeRecycleOptions = {}): Promise<void> {
+    this.assertKnownEnvFile(envFile);
+    const runtime = this.ensureRuntime(envFile);
+    if (runtime.process || runtime.label) {
+      throw lifecycleConflict(`Docker lifecycle command ${runtime.label ?? 'unknown'} is already running.`);
+    }
+
+    const finalTask = 'docker recycle bot runtime';
+    beginLifecycle(runtime, 'restart', finalTask);
+    const envMap = this.readEnvMap(envFile);
+    const metadata = this.metadataFor(envFile, this.envForFile(envFile), envMap);
+    this.prepareLocalAuthPermissions(envFile, metadata, envMap);
+
+    const generation = runtime.generation + 1;
+    runtime.generation = generation;
+    runtime.exit = null;
+    runtime.startedAt = new Date().toISOString();
+    const stopTimeoutSeconds = positiveIntegerValue(options.composeStopTimeoutSeconds, 30);
+    let child: ChildProcess;
+    try {
+      child = this.runManagedProcess(
+        envFile,
+        finalTask,
+        this.composeCommand(envFile, ['restart', '--timeout', String(stopTimeoutSeconds), 'bot']),
+        this.composeProcessEnv(envFile),
+        generation
+      );
+    } catch (error) {
+      failLifecycle(runtime, finalTask, error instanceof Error ? error.message : String(error));
+      throw error;
+    }
+
+    const result = await waitForChildResult(child);
+    if (result.code !== 0 || result.signal) {
+      throw new Error(
+        `Plugin runtime recycle failed (${result.signal ? `signal ${result.signal}` : `exit code ${result.code ?? 'unknown'}`}).`
+      );
+    }
+    if (runtime.generation !== generation) {
+      throw new Error(`Plugin runtime recycle for ${metadata.runtimeBindingId} was superseded by another lifecycle operation.`);
+    }
+    if (options.waitForHealth === false) {
+      return;
+    }
+
+    runtime.label = 'plugin runtime health check';
+    runtime.exit = null;
+    try {
+      const target = await this.waitForRuntimeHealth(metadata, generation, {
+        timeoutMs: positiveIntegerValue(options.healthTimeoutMs, 30_000),
+        pollIntervalMs: positiveIntegerValue(options.healthPollIntervalMs, 250)
+      });
+      if (runtime.generation !== generation) {
+        throw new Error(`Plugin runtime recycle for ${metadata.runtimeBindingId} was superseded by another lifecycle operation.`);
+      }
+      runtime.label = null;
+      runtime.exit = {
+        task: finalTask,
+        code: 0,
+        signal: null,
+        exitedAt: new Date().toISOString()
+      };
+      this.appendRuntimeLog(envFile, `Recycled plugin runtime is healthy at ${target.label}.`);
+    } catch (error) {
+      if (runtime.generation === generation) {
+        runtime.label = null;
+        failLifecycle(runtime, 'plugin runtime health check', error instanceof Error ? error.message : String(error));
+      }
+      throw error;
+    }
   }
 
   async runningRuntimeForSession(whatsAppSessionId: string): Promise<{ envFile: string; runtimeBindingId: string; whatsAppAccountId: string } | null> {
@@ -1415,7 +1502,7 @@ export class OperatorConsoleAccountRuntimeService {
     childEnv: NodeJS.ProcessEnv,
     generation: number,
     onExit?: ((code: number | null, signal: NodeJS.Signals | null, generation: number) => Promise<void> | void) | undefined
-  ): void {
+  ): ChildProcess {
     const runtime = this.ensureRuntime(envFile);
     const child = this.spawnProcess(commandSpec.command, commandSpec.args, {
       cwd: this.config.repoRoot,
@@ -1455,6 +1542,7 @@ export class OperatorConsoleAccountRuntimeService {
         exitResult.catch((error: unknown) => this.appendRuntimeLog(envFile, error instanceof Error ? error.message : String(error)));
       }
     });
+    return child;
   }
 
   private async findExternalBot(
@@ -1521,6 +1609,32 @@ export class OperatorConsoleAccountRuntimeService {
     return null;
   }
 
+  private async waitForRuntimeHealth(
+    metadata: AccountRuntimeMetadata,
+    generation: number,
+    options: { timeoutMs: number; pollIntervalMs: number }
+  ): Promise<HealthProbeTarget> {
+    const deadline = Date.now() + options.timeoutMs;
+    while (Date.now() <= deadline) {
+      const runtime = this.ensureRuntime(metadata.envFile);
+      if (runtime.generation !== generation) {
+        throw new Error(`Plugin runtime recycle for ${metadata.runtimeBindingId} was superseded by another lifecycle operation.`);
+      }
+      const target = await this.findRespondingHealthTarget(metadata);
+      if (target) {
+        return target;
+      }
+      const remainingMs = deadline - Date.now();
+      if (remainingMs <= 0) {
+        break;
+      }
+      await sleep(Math.min(options.pollIntervalMs, remainingMs));
+    }
+    throw new Error(
+      `Timed out waiting ${options.timeoutMs}ms for recycled plugin runtime ${metadata.runtimeBindingId} to answer /health.`
+    );
+  }
+
   private waitForProcessExit(child: ChildProcess, timeoutMs: number): Promise<boolean> {
     return new Promise((resolve) => {
       if (child.exitCode !== null || child.signalCode !== null) {
@@ -1545,6 +1659,7 @@ export class OperatorConsoleAccountRuntimeService {
         startedAt: null,
         exit: null,
         lifecycleAction: null,
+        lifecycleFinalTask: null,
         lifecycleRequestedAt: null,
         generation: 0,
         logs: []
@@ -2199,8 +2314,9 @@ function botContainerStatus(bot: BotRuntimeState): BotContainerStatus {
   return bot.managed && bot.task && bot.task !== 'docker up bot' ? 'starting' : 'running';
 }
 
-function beginLifecycle(runtime: ManagedRuntime, action: BotLifecycleAction): void {
+function beginLifecycle(runtime: ManagedRuntime, action: BotLifecycleAction, finalTask = lifecycleFinalTask(action)): void {
   runtime.lifecycleAction = action;
+  runtime.lifecycleFinalTask = finalTask;
   runtime.lifecycleRequestedAt = new Date().toISOString();
   runtime.exit = null;
 }
@@ -2236,7 +2352,7 @@ function managedLifecycleState(runtime: ManagedRuntime | undefined): BotLifecycl
   const phase = lifecyclePhase(task);
   const blocked = Boolean(exit?.reason && BLOCKED_LIFECYCLE_TASKS.has(exit.task));
   const failed = Boolean(exit && !blocked && (exit.reason || exit.code !== 0 || exit.signal));
-  const succeeded = Boolean(exit && !blocked && !failed && lifecycleFinalTask(action) === exit.task);
+  const succeeded = Boolean(exit && !blocked && !failed && (runtime.lifecycleFinalTask ?? lifecycleFinalTask(action)) === exit.task);
   const status: BotLifecycleOperationState['status'] = runtime.process
     ? 'pending'
     : blocked
@@ -2272,7 +2388,8 @@ function lifecycleFinalTask(action: BotLifecycleAction): string {
 function lifecyclePhase(task: string): string {
   if (task === 'docker infrastructure') return 'infrastructure';
   if (task === 'migration') return 'migration';
-  if (task === 'docker up bot' || task === 'docker recreate bot' || task === 'docker stop bot') return 'container';
+  if (task === 'plugin runtime health check') return 'readiness';
+  if (task === 'docker up bot' || task === 'docker recreate bot' || task === 'docker recycle bot runtime' || task === 'docker stop bot') return 'container';
   return 'preflight';
 }
 
@@ -2302,9 +2419,11 @@ function lifecycleMessage(
     ? 'starting infrastructure services'
     : phase === 'migration'
       ? 'applying database migrations'
-      : phase === 'container'
-        ? `${action === 'stop' ? 'stopping' : 'building and starting'} the bot container`
-        : 'running preflight checks';
+      : phase === 'readiness'
+        ? 'waiting for the bot process health check'
+        : phase === 'container'
+          ? `${action === 'stop' ? 'stopping' : 'building and starting'} the bot container`
+          : 'running preflight checks';
   return `${actionLabel} requested — ${progress}.`;
 }
 
@@ -2412,6 +2531,33 @@ function defaultRuntimeSettings(): Omit<AccountRuntimeSettings, 'envExists'> {
 
 async function sleep(ms: number): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function waitForChildResult(child: ChildProcess): Promise<{
+  code: number | null;
+  signal: NodeJS.Signals | null;
+}> {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const settle = (result: { code: number | null; signal: NodeJS.Signals | null }): void => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      resolve(result);
+    };
+    child.once('error', (error) => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      reject(error);
+    });
+    child.once('exit', (code, signal) => settle({ code, signal }));
+    if (child.exitCode !== null || child.signalCode !== null) {
+      settle({ code: child.exitCode, signal: child.signalCode });
+    }
+  });
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

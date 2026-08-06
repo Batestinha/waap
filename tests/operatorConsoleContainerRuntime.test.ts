@@ -1043,6 +1043,86 @@ describe('operator console container runtime catalog', () => {
     });
   });
 
+  it('recycles plugin runtimes with the current image and waits for process health', async () => {
+    const commands: Array<{ command: string; args: string[]; env?: NodeJS.ProcessEnv }> = [];
+    let healthProbes = 0;
+    const { accountRuntimes } = fixtureInstances({
+      envFile: '.env.bot-a',
+      envText: 'WHATSAPP_SESSION_ID=account-a\nRUNTIME_BINDING_ID=binding-a\nWHATSAPP_ACCOUNT_ID=wa-account-a\nAPP_PORT=3210\nAPP_BASE_URL=http://host.docker.internal:3210\n',
+      healthResponding: async () => {
+        healthProbes += 1;
+        return healthProbes >= 4;
+      },
+      spawnProcess: recordingSpawn(commands)
+    });
+
+    await accountRuntimes.recycleBotRuntime('.env.bot-a', {
+      composeStopTimeoutSeconds: 45,
+      healthTimeoutMs: 100,
+      healthPollIntervalMs: 1
+    });
+
+    expect(commands).toHaveLength(1);
+    expect(commands[0]).toMatchObject({
+      command: 'docker',
+      args: [
+        'compose',
+        '-f',
+        'docker-compose.yml',
+        '-f',
+        'docker-compose.external-infra.yml',
+        '--env-file',
+        '.env.bot-a',
+        '-p',
+        'wa-bot-binding-a',
+        'restart',
+        '--timeout',
+        '45',
+        'bot'
+      ]
+    });
+    expect(commands[0]?.args).not.toContain('--build');
+    expect(commands[0]?.args).not.toContain('--force-recreate');
+    expect(healthProbes).toBeGreaterThanOrEqual(4);
+    await expect(accountRuntimes.runtimeState('.env.bot-a')).resolves.toMatchObject({
+      bot: {
+        lifecycle: {
+          action: 'restart',
+          status: 'succeeded',
+          phase: 'container'
+        }
+      },
+      logs: expect.stringContaining('Recycled plugin runtime is healthy')
+    });
+  });
+
+  it('reports a failed plugin-runtime recycle when process health does not recover', async () => {
+    const commands: Array<{ command: string; args: string[]; env?: NodeJS.ProcessEnv }> = [];
+    const { accountRuntimes } = fixtureInstances({
+      envFile: '.env.bot-a',
+      envText: 'WHATSAPP_SESSION_ID=account-a\nRUNTIME_BINDING_ID=binding-a\nWHATSAPP_ACCOUNT_ID=wa-account-a\nAPP_PORT=3210\nAPP_BASE_URL=http://host.docker.internal:3210\n',
+      healthResponding: async () => false,
+      spawnProcess: recordingSpawn(commands)
+    });
+
+    await expect(accountRuntimes.recycleBotRuntime('.env.bot-a', {
+      healthTimeoutMs: 5,
+      healthPollIntervalMs: 1
+    })).rejects.toThrow('Timed out waiting 5ms for recycled plugin runtime binding-a to answer /health.');
+
+    expect(commands).toHaveLength(1);
+    await expect(accountRuntimes.runtimeState('.env.bot-a')).resolves.toMatchObject({
+      bot: {
+        lifecycle: {
+          action: 'restart',
+          status: 'failed',
+          phase: 'readiness',
+          message: expect.stringContaining('Timed out waiting 5ms')
+        }
+      }
+    });
+  });
+
   it('skips local Compose infrastructure in external mode', async () => {
     const commands: Array<{ command: string; args: string[] }> = [];
     const { accountRuntimes } = fixtureInstances({
