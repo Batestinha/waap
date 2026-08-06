@@ -17,9 +17,11 @@ import { parseEventsConfig } from '../../../../src/plugins/official/community-ev
 import { eventJsonLogPath } from '../../../../src/plugins/official/community-events/log';
 import { eventsManifest, EVENTS_JOBS, EVENTS_PLUGIN_ID, eventsDatabases } from '../../../../src/plugins/official/community-events/manifest';
 import { materializeEventLifecycle } from '../../../../src/plugins/official/community-events/materialize';
+import { resumeEventProvisioning } from '../../../../src/plugins/official/community-events/provisioningRecovery';
 import {
   eventsDatabase,
   getEvent,
+  getUnplannedEventFinalization,
   listEventsBySubgroupChatId,
   insertEvent,
   listCalendarEvents,
@@ -642,6 +644,10 @@ describe('official.community-events command flow startup', () => {
         });
         expect(event.pollWaMsgId).toBeUndefined();
         expect(event.pollOptions).toEqual([]);
+        expect(getUnplannedEventFinalization(eventsDatabase(registry), event.id)).toMatchObject({
+          status: 'completed',
+          attempt: 1
+        });
         expect(enqueuePluginJob).toHaveBeenCalledWith(expect.objectContaining({
           jobName: EVENTS_JOBS.cleanup,
           scopeId: 'scope-1',
@@ -676,7 +682,7 @@ describe('official.community-events command flow startup', () => {
     }
   });
 
-  it('persists the exact unplanned subgroup when link provisioning and its resume both fail', async () => {
+  it('persists the exact unplanned subgroup and schedules durable recovery without a blind hot retry', async () => {
     const rootDir = mkdtempSync(path.join(tmpdir(), 'events-command-db-'));
     const exactCreated = {
       chatId: 'exact-failed-event-group@g.us',
@@ -703,25 +709,9 @@ describe('official.community-events command flow startup', () => {
       },
       new Error('link verification failed')
     );
-    const resumeFailure = new ManagedCommunitySubgroupProvisioningError(
-      'link_parent',
-      {
-        scopeId: 'scope-1',
-        parentCommunityWid: 'community@g.us',
-        created: exactCreated,
-        standaloneRegistered: true,
-        attendeesVerified: true,
-        communityLinkConfirmed: false,
-        linkedChildRegistered: false
-      },
-      new Error('link still not confirmed')
-    );
     const subgroupServiceCall = vi.fn(async (request: PluginServiceCallInput) => {
       if (request.method === COMMUNITY_SUBGROUPS_CREATE_METHOD) {
         throw createFailure;
-      }
-      if (request.method === COMMUNITY_SUBGROUPS_RESUME_METHOD) {
-        throw resumeFailure;
       }
       throw new Error(`Unexpected subgroup service method ${request.method}.`);
     });
@@ -736,18 +726,8 @@ describe('official.community-events command flow startup', () => {
         await harness.completeEventFlow(2);
 
         expect(subgroupServiceCall.mock.calls.map(([request]) => request.method)).toEqual([
-          COMMUNITY_SUBGROUPS_CREATE_METHOD,
-          COMMUNITY_SUBGROUPS_RESUME_METHOD
+          COMMUNITY_SUBGROUPS_CREATE_METHOD
         ]);
-        expect(subgroupServiceCall.mock.calls[1]?.[0]).toMatchObject({
-          method: COMMUNITY_SUBGROUPS_RESUME_METHOD,
-          input: {
-            chatId: exactCreated.chatId,
-            title: exactCreated.title,
-            participants: exactCreated.participants,
-            parentCommunityWid: 'community@g.us'
-          }
-        });
         const db = eventsDatabase(harness.registry);
         const rows = db.all<{ id: string }>('SELECT id FROM event_records');
         expect(rows).toHaveLength(1);
@@ -758,7 +738,10 @@ describe('official.community-events command flow startup', () => {
           calendarStatus: 'hidden',
           subgroupChatId: exactCreated.chatId,
           subgroupTitle: exactCreated.title,
-          error: expect.stringContaining('link still not confirmed')
+          error: expect.stringContaining('link verification failed'),
+          provisioningRecoveryGeneration: expect.any(String),
+          provisioningRecoveryAttempt: 1,
+          provisioningRecoveryNextRunAt: expect.any(String)
         });
         expect(listCreatedGroupParticipants(db, rows[0]!.id)).toEqual([
           expect.objectContaining({ wid: 'creator@lid', ...exactCreated.participants['creator@lid'] })
@@ -769,13 +752,25 @@ describe('official.community-events command flow startup', () => {
             WHERE event_id = ? AND action = 'events.unplanned.provisioning_failed'`,
           rows[0]!.id
         );
-        expect(failureLogs).toHaveLength(2);
+        expect(failureLogs).toHaveLength(1);
         expect(failureLogs.map((row) => JSON.parse(row.metadata_json))).toEqual(expect.arrayContaining([
           expect.objectContaining({
             subgroupChatId: exactCreated.chatId,
             stage: 'link_parent'
           })
         ]));
+        expect(harness.enqueuePluginJob).toHaveBeenCalledWith(expect.objectContaining({
+          jobName: EVENTS_JOBS.provisioningRecovery,
+          scopeId: 'scope-1',
+          payload: expect.objectContaining({
+            eventId: rows[0]!.id,
+            subgroupChatId: exactCreated.chatId,
+            attempt: 1
+          }),
+          dedupeKey: expect.stringContaining(
+            `${EVENTS_JOBS.provisioningRecovery}:scope-1:${rows[0]!.id}:${exactCreated.chatId}`
+          )
+        }));
         expect(harness.activeTransport.sentMessages.some((entry) =>
           entry.chatId === 'creator@lid' &&
           sentTextIncludes(entry, 'Could not create the unplanned event group:')
@@ -846,6 +841,51 @@ describe('official.community-events command flow startup', () => {
         await harness.completeEventFlow(2);
 
         expect(subgroupServiceCall.mock.calls.map(([request]) => request.method)).toEqual([
+          COMMUNITY_SUBGROUPS_CREATE_METHOD
+        ]);
+        const db = eventsDatabase(harness.registry);
+        const rows = db.all<{ id: string }>('SELECT id FROM event_records');
+        expect(rows).toHaveLength(1);
+        const failedEvent = getEvent(db, rows[0]!.id)!;
+        expect(failedEvent).toMatchObject({
+          eventStatus: 'failed',
+          subgroupChatId: checkpointedCreated.chatId
+        });
+
+        const recoveryResult = await resumeEventProvisioning({
+          context: {
+            ...harness.pluginContext,
+            logger: {
+              debug: vi.fn(),
+              info: vi.fn(),
+              warn: vi.fn(),
+              error: vi.fn()
+            },
+            audit: { record: vi.fn().mockResolvedValue(undefined) },
+            botCapabilitiesFor: vi.fn().mockResolvedValue({
+              botIsMember: true,
+              botIsAdmin: true,
+              botIsSuperAdmin: false,
+              canRemoveMembers: true
+            }),
+            communityParentGroupWidForGroup: vi.fn().mockResolvedValue(undefined),
+            sendText: (chatId: string, text: string, options?: object) =>
+              harness.activeTransport.sendText(chatId, text, options as never)
+          } as never,
+          scopeId: failedEvent.scopeId,
+          eventId: failedEvent.id,
+          subgroupChatId: checkpointedCreated.chatId,
+          subgroupTitle: checkpointedCreated.title,
+          actorLabel: 'Test recovery'
+        });
+        expect(recoveryResult).toMatchObject({
+          status: 'completed',
+          event: {
+            id: failedEvent.id,
+            subgroupChatId: checkpointedCreated.chatId
+          }
+        });
+        expect(subgroupServiceCall.mock.calls.map(([request]) => request.method)).toEqual([
           COMMUNITY_SUBGROUPS_CREATE_METHOD,
           COMMUNITY_SUBGROUPS_RESUME_METHOD
         ]);
@@ -858,9 +898,6 @@ describe('official.community-events command flow startup', () => {
             parentCommunityWid: 'community@g.us'
           }
         });
-        const db = eventsDatabase(harness.registry);
-        const rows = db.all<{ id: string }>('SELECT id FROM event_records');
-        expect(rows).toHaveLength(1);
         expect(getEvent(db, rows[0]!.id)).toMatchObject({
           origin: 'unplanned',
           eventStatus: 'active',
@@ -872,17 +909,18 @@ describe('official.community-events command flow startup', () => {
         });
         expect(getEvent(db, rows[0]!.id)?.error).toBeUndefined();
         expect(listCreatedGroupParticipants(db, rows[0]!.id)).toEqual([
-          expect.objectContaining({ wid: 'creator@lid', ...completedCreated.participants['creator@lid'] })
-        ]);
-        expect(harness.activeTransport.sentMessages).toEqual(expect.arrayContaining([
           expect.objectContaining({
-            chatId: 'creator@lid',
-            kind: 'text',
-            payload: {
-              text: eventsManifest.defaultMessages['official.community-events.unplannedPublished']
-            }
+            wid: 'creator@lid',
+            statusCode: 200,
+            message: 'added',
+            isGroupCreator: false,
+            isInviteV4Sent: true
           })
-        ]));
+        ]);
+        expect(getUnplannedEventFinalization(db, rows[0]!.id)).toMatchObject({
+          status: 'completed',
+          attempt: 1
+        });
       } finally {
         harness.registry.closeAll();
       }

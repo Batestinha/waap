@@ -966,7 +966,7 @@
       ],
       "versions": [
         {
-          "version": "0.8.0",
+          "version": "0.8.1",
           "coreApiRange": ">=0.2.0",
           "dataVersion": "8",
           "source": {
@@ -1151,6 +1151,7 @@
           "backgroundJobs": [
             "event.close",
             "event.provisioningRecovery",
+            "event.unplannedFinalization",
             "event.cleanup",
             "event.editRepair",
             "event.weatherForecast",

@@ -7,11 +7,15 @@ import {
   migratePluginDatabases
 } from '../../../../src/platform/pluginRuntime/runtime/pluginDatabase';
 import {
+  advanceUnplannedEventFinalization,
+  completeUnplannedEventFinalization,
   completeUnplannedEventProvisioning,
   checkpointUnplannedEventProvisioningFailure,
   eventsDatabase,
   getEvent,
+  getUnplannedEventFinalization,
   insertEvent,
+  listPendingUnplannedEventFinalizations,
   listCreatedGroupParticipants
 } from '../../../../src/plugins/official/community-events/store';
 import {
@@ -90,7 +94,10 @@ describe('official.community-events unplanned provisioning store', () => {
             linkedChildRegistered: false
           },
           reason: 'link verification failed',
-          failedAt: '2026-07-31T12:31:00.000Z'
+          failedAt: '2026-07-31T12:31:00.000Z',
+          recoveryGeneration: 'recovery-generation-1',
+          recoveryAttempt: 1,
+          recoveryNextRunAt: '2026-07-31T12:31:05.000Z'
         })).toBe(true);
         expect(getEvent(db, 'evt-unplanned-intent')).toMatchObject({
           eventStatus: 'failed',
@@ -98,7 +105,10 @@ describe('official.community-events unplanned provisioning store', () => {
           calendarStatus: 'hidden',
           subgroupChatId: 'exact-event-group@g.us',
           subgroupTitle: 'Exact Climbing Group',
-          error: 'link verification failed'
+          error: 'link verification failed',
+          provisioningRecoveryGeneration: 'recovery-generation-1',
+          provisioningRecoveryAttempt: 1,
+          provisioningRecoveryNextRunAt: '2026-07-31T12:31:05.000Z'
         });
         expect(listCreatedGroupParticipants(db, 'evt-unplanned-intent')).toEqual([
           expect.objectContaining({ wid: 'creator@lid', ...failedParticipants['creator@lid'] })
@@ -158,9 +168,50 @@ describe('official.community-events unplanned provisioning store', () => {
           closedAt: '2026-07-31T12:33:00.000Z'
         });
         expect(getEvent(db, 'evt-unplanned-intent')?.error).toBeUndefined();
+        expect(getEvent(db, 'evt-unplanned-intent')).not.toHaveProperty('provisioningRecoveryGeneration');
+        expect(getUnplannedEventFinalization(db, 'evt-unplanned-intent')).toMatchObject({
+          eventId: 'evt-unplanned-intent',
+          scopeId: 'scope-1',
+          status: 'pending',
+          attempt: 1,
+          nextRunAt: '2026-07-31T12:33:00.000Z'
+        });
         expect(listCreatedGroupParticipants(db, 'evt-unplanned-intent')).toEqual([
           expect.objectContaining({ wid: 'creator@lid', ...completedParticipants['creator@lid'] })
         ]);
+        const pending = getUnplannedEventFinalization(db, 'evt-unplanned-intent')!;
+        expect(listPendingUnplannedEventFinalizations(db)).toEqual([
+          expect.objectContaining({ eventId: 'evt-unplanned-intent', status: 'pending' })
+        ]);
+        expect(advanceUnplannedEventFinalization(db, {
+          eventId: pending.eventId,
+          scopeId: pending.scopeId,
+          generation: pending.generation,
+          expectedAttempt: 1,
+          nextAttempt: 2,
+          nextRunAt: '2026-07-31T12:34:00.000Z',
+          reason: 'weather enqueue unavailable',
+          updatedAt: '2026-07-31T12:33:01.000Z'
+        })).toBe(true);
+        expect(getUnplannedEventFinalization(db, pending.eventId)).toMatchObject({
+          status: 'pending',
+          attempt: 2,
+          nextRunAt: '2026-07-31T12:34:00.000Z',
+          lastError: 'weather enqueue unavailable'
+        });
+        expect(completeUnplannedEventFinalization(db, {
+          eventId: pending.eventId,
+          scopeId: pending.scopeId,
+          generation: pending.generation,
+          attempt: 2,
+          completedAt: '2026-07-31T12:35:00.000Z'
+        })).toBe(true);
+        expect(listPendingUnplannedEventFinalizations(db)).toEqual([]);
+        expect(getUnplannedEventFinalization(db, pending.eventId)).toMatchObject({
+          status: 'completed',
+          attempt: 2,
+          completedAt: '2026-07-31T12:35:00.000Z'
+        });
       } finally {
         registry.closeAll();
       }

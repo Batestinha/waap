@@ -4,7 +4,7 @@
   "name": "Community Events",
   "description": "Guided event polls, unplanned event groups, event subgroup lifecycle, and scoped calendar export for managed communities.",
   "kind": "managed_group",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "coreApiRange": ">=0.2.0",
   "entrypoint": "index.js",
   "messageNamespace": "official.community-events",
@@ -126,6 +126,7 @@
   "backgroundJobs": [
     "event.close",
     "event.provisioningRecovery",
+    "event.unplannedFinalization",
     "event.cleanup",
     "event.editRepair",
     "event.weatherForecast",

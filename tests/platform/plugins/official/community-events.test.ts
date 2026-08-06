@@ -40,7 +40,8 @@ import {
   createEventsHooks,
   recoverEventCleanupJobs,
   recoverEventCloseJobs,
-  recoverEventProvisioningJobs
+  recoverEventProvisioningJobs,
+  recoverEventWeatherForecastJobs
 } from '../../../../src/plugins/official/community-events/hooks';
 import { eventsManifest, EVENTS_DATABASE, EVENTS_JOBS, EVENTS_PLUGIN_ID, eventsDatabases } from '../../../../src/plugins/official/community-events/manifest';
 import {
@@ -54,7 +55,10 @@ import { parseEventDateTime } from '../../../../src/plugins/official/community-e
 import { eventJsonLogPath } from '../../../../src/plugins/official/community-events/log';
 import { renderIcs, renderScopeCalendar } from '../../../../src/plugins/official/community-events/ics';
 import { materializeEventLifecycle } from '../../../../src/plugins/official/community-events/materialize';
-import { resumeEventProvisioning } from '../../../../src/plugins/official/community-events/provisioningRecovery';
+import {
+  attemptUnplannedEventFinalization,
+  resumeEventProvisioning
+} from '../../../../src/plugins/official/community-events/provisioningRecovery';
 import {
   eventLocationQuery,
   fixedEventLocation,
@@ -65,10 +69,14 @@ import {
   renderEventWeatherForecast
 } from '../../../../src/plugins/official/community-events/weather';
 import {
+  claimEventWeatherDelivery,
+  completeEventWeatherDelivery,
   eventsDatabase,
+  completeUnplannedEventProvisioning,
   getEvent,
   getEventAnnouncementDeliveryClaim,
   getEventByPoll,
+  getUnplannedEventFinalization,
   getEventWeatherDelivery,
   insertEvent,
   listCalendarEvents,
@@ -76,9 +84,9 @@ import {
   listVotes,
   markEventAnnouncementMessageDeleted,
   newEventId,
+  prepareEventWeatherDelivery,
   recordCalendarPublicationStatus,
   recordEventAnnouncementMessage,
-  recordEventWeatherDelivery,
   updateEventStructuredData,
   upsertVote,
   type NewStoredEventRecord,
@@ -2142,6 +2150,7 @@ describe('official.community-events', () => {
           jobName: EVENTS_JOBS.weatherForecast,
           payload: expect.objectContaining({
             eventId: 'evt-resume',
+            eventUpdatedAt: getEvent(db, 'evt-resume')!.updatedAt,
             scheduleKind: 'poll-close'
           })
         }));
@@ -2420,15 +2429,17 @@ describe('official.community-events', () => {
           payload: { eventId, subgroupChatId, generation: recoveryGeneration, attempt: 1 }
         });
 
-        const attemptTwoAction = firstRecoveryActions?.find(
-          (action) => action.type === 'plugin.enqueueJob'
-        );
-        expect(attemptTwoAction).toEqual(expect.objectContaining({
-          type: 'plugin.enqueueJob',
-          pluginId: EVENTS_PLUGIN_ID,
-          jobName: EVENTS_JOBS.provisioningRecovery,
-          scopeId: 'scope-1',
-          payload: { eventId, subgroupChatId, generation: recoveryGeneration, attempt: 2 }
+        expect(firstRecoveryActions?.some((action) => action.type === 'plugin.enqueueJob')).toBe(false);
+        expect(queueAdd).toHaveBeenCalledWith('plugin.job', {
+          type: 'plugin.job',
+          payload: expect.objectContaining({
+            pluginId: EVENTS_PLUGIN_ID,
+            jobName: EVENTS_JOBS.provisioningRecovery,
+            scopeId: 'scope-1',
+            payload: { eventId, subgroupChatId, generation: recoveryGeneration, attempt: 2 }
+          })
+        }, expect.objectContaining({
+          jobId: expect.stringContaining(`${recoveryGeneration}%3A2`)
         }));
         expect(firstRecoveryActions).toContainEqual(expect.objectContaining({
           type: 'audit.record',
@@ -2447,13 +2458,6 @@ describe('official.community-events', () => {
           provisioningRecoveryAttempt: 2,
           provisioningRecoveryNextRunAt: expect.any(String)
         });
-        if (!attemptTwoAction || attemptTwoAction.type !== 'plugin.enqueueJob') {
-          throw new Error('Expected the persisted attempt-two recovery action.');
-        }
-        expect(attemptTwoRecord?.provisioningRecoveryNextRunAt).toBe(
-          attemptTwoAction.runAt?.toISOString()
-        );
-
         queueAdd.mockClear();
         const recoveredAfterRestart = await recoverEventProvisioningJobs(context, {
           now: new Date('2026-07-12T00:00:00.000Z')
@@ -2473,7 +2477,7 @@ describe('official.community-events', () => {
             }
           })
         }, expect.objectContaining({
-          jobId: attemptTwoAction.dedupeKey?.replace(/%/g, '%25').replace(/:/g, '%3A')
+          jobId: expect.stringContaining(`${recoveryGeneration}%3A2`)
         }));
         expect(getEvent(db, eventId)).toMatchObject({
           provisioningRecoveryGeneration: recoveryGeneration,
@@ -2548,6 +2552,7 @@ describe('official.community-events', () => {
           jobName: EVENTS_JOBS.weatherForecast,
           payload: expect.objectContaining({
             eventId,
+            eventUpdatedAt: getEvent(db, eventId)!.updatedAt,
             scheduleKind: 'poll-close'
           })
         }));
@@ -2712,6 +2717,9 @@ describe('official.community-events', () => {
           selection: { startDay: 0, endDay: 0 },
           report: forecast
         }));
+        const sendText = vi.fn(async (_chatId: string, _text: string, options?: { idempotencyKey?: string }) => ({
+          messageId: options?.idempotencyKey?.endsWith(':marine') ? 'weather-marine-1' : 'weather-meteorological-1'
+        }));
         const i18n = new I18nService();
         i18n.registerDefaultCatalog(i18n.getDefaultLocale(), eventsManifest.messageNamespace, eventsManifest.defaultMessages);
         i18n.registerDefaultCatalog(i18n.getDefaultLocale(), weatherManifest.messageNamespace, weatherManifest.defaultMessages);
@@ -2733,6 +2741,7 @@ describe('official.community-events', () => {
           },
           queue: { add: vi.fn().mockResolvedValue(undefined) } as never,
           i18n,
+          sendText,
           configFor: vi.fn().mockResolvedValue(config),
           enabledFor: vi.fn().mockResolvedValue(true)
         };
@@ -2740,6 +2749,7 @@ describe('official.community-events', () => {
 
         const pollClosePayload = {
           eventId,
+          eventUpdatedAt: getEvent(db, eventId)!.updatedAt,
           deliveryKind: EVENT_WEATHER_FORECAST_POLL_CLOSE_KIND,
           scheduleKind: 'poll-close' as const,
           scheduledAt: '2026-07-11T00:30:00.000Z'
@@ -2780,29 +2790,49 @@ describe('official.community-events', () => {
             }
           }
         }));
-        const textActions = actions?.filter((action) => action.type === 'message.sendText') ?? [];
-        expect(textActions).toHaveLength(2);
-        expect(textActions[0]).toMatchObject({
-          type: 'message.sendText',
-          chatId: 'event-group@g.us',
-          text: expect.stringContaining(`Forecast ${localDate} Sintra`)
-        });
+        expect(sendText).toHaveBeenCalledTimes(2);
+        expect(sendText).toHaveBeenNthCalledWith(
+          1,
+          'event-group@g.us',
+          expect.stringContaining(`Forecast ${localDate} Sintra`),
+          {
+            idempotencyKey: `community-events:weather:${eventId}:${getEvent(db, eventId)!.updatedAt}:forecast.poll-close:meteorological`
+          }
+        );
         const [year, month, day] = localDate.split('-');
-        expect(textActions[1]).toEqual({
-          type: 'message.sendText',
-          chatId: 'event-group@g.us',
-          text: [
+        expect(sendText).toHaveBeenNthCalledWith(
+          2,
+          'event-group@g.us',
+          [
             `Tide times for Sintra, ${day}-${month}-${year}:`,
             'High Tide 02h08 (2.73 m)',
             'Low Tide 08h08 (1.21 m)',
             'High Tide 14h23 (2.99 m)',
             'Low Tide 20h42 (1.07 m)'
-          ].join('\n')
+          ].join('\n'),
+          {
+            idempotencyKey: `community-events:weather:${eventId}:${getEvent(db, eventId)!.updatedAt}:forecast.poll-close:marine`
+          }
+        );
+        expect(actions).toContainEqual(expect.objectContaining({
+          type: 'audit.record',
+          action: 'events.weather_forecast.sent'
+        }));
+        expect(getEventWeatherDelivery(
+          db,
+          eventId,
+          EVENT_WEATHER_FORECAST_POLL_CLOSE_KIND,
+          getEvent(db, eventId)!.updatedAt
+        )).toMatchObject({
+          status: 'sent',
+          meteorologicalMessageId: 'weather-meteorological-1',
+          marineMessageId: 'weather-marine-1'
         });
-        expect(getEventWeatherDelivery(db, eventId, EVENT_WEATHER_FORECAST_POLL_CLOSE_KIND)).toMatchObject({
-          status: 'queued'
-        });
-        expect(duplicateActions).not.toContainEqual(expect.objectContaining({ type: 'message.sendText' }));
+        expect(sendText).toHaveBeenCalledTimes(2);
+        expect(duplicateActions).toContainEqual(expect.objectContaining({
+          type: 'audit.record',
+          metadataJson: expect.objectContaining({ reason: 'already_sent' })
+        }));
       } finally {
         registry.closeAll();
       }
@@ -2811,7 +2841,239 @@ describe('official.community-events', () => {
     }
   });
 
-  it('suppresses an in-flight weather result when event cleanup becomes due during the provider query', async () => {
+  it('recovers a persisted weather intent when the send and retry enqueue both fail', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-08-06T12:00:00.000Z'));
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-db-'));
+    try {
+      await migratePluginDatabases({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases,
+        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+      });
+      const registry = createPluginDatabaseRegistry({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases
+      });
+      try {
+        const db = eventsDatabase(registry);
+        const eventId = 'evt-weather-durable-retry';
+        const closeAt = '2026-08-06T11:59:00.000Z';
+        insertEvent(db, eventFixture({
+          id: eventId,
+          groupLifecycleStatus: 'poll_closed',
+          subgroupChatId: 'event-group@g.us',
+          subgroupTitle: 'Bouldering in Sintra',
+          startsAt: '2026-08-06T14:00:00.000Z',
+          startsAtUtc: '2026-08-06T14:00:00.000Z',
+          localDate: '2026-08-06',
+          localTime: '15:00',
+          closeAt,
+          cleanupAt: '2026-08-07T14:00:00.000Z',
+          closedAt: closeAt,
+          updatedAt: closeAt
+        }));
+        const baseConfig = parseEventsConfig({ enabled: true, timezone: 'Europe/Lisbon' });
+        const profile = baseConfig.eventProfiles[0]!;
+        const config = parseEventsConfig({
+          ...baseConfig,
+          eventProfiles: [{
+            ...profile,
+            weather: {
+              ...profile.weather,
+              enabled: true,
+              template: 'Forecast {weatherDate} {weatherLocation}: {weatherSummary}'
+            }
+          }]
+        });
+        const weatherServiceCall = vi.fn(async () => ({
+          kind: 'forecast' as const,
+          selection: { startDay: 0, endDay: 0 },
+          report: {
+            provider: 'open-meteo',
+            fetchedAt: '2026-08-06T12:00:00.000Z',
+            location: {
+              label: 'Sintra',
+              latitude: 38.8029,
+              longitude: -9.3817,
+              timezone: 'Europe/Lisbon'
+            },
+            units: {
+              temperatureUnit: 'celsius' as const,
+              windSpeedUnit: 'kmh' as const,
+              precipitationUnit: 'mm' as const
+            },
+            days: [{
+              date: '2026-08-06',
+              temperatureMax: { value: 25, unit: '°C' }
+            }]
+          }
+        }));
+        const sendText = vi.fn()
+          .mockRejectedValueOnce(new Error('transport disconnected after submit'))
+          .mockResolvedValue({ messageId: 'weather-retry-confirmed' });
+        const queueAdd = vi.fn().mockRejectedValueOnce(new Error('redis unavailable'));
+        const configFor = vi.fn().mockResolvedValue(config);
+        const i18n = new I18nService();
+        i18n.registerDefaultCatalog(i18n.getDefaultLocale(), eventsManifest.messageNamespace, eventsManifest.defaultMessages);
+        const context: PluginRuntimeContext = {
+          pluginId: EVENTS_PLUGIN_ID,
+          manifest: eventsManifest,
+          config: {
+            WHATSAPP_ACCOUNT_ID: 'profile-1',
+            PLUGIN_DATABASE_DIR: rootDir
+          } as never,
+          logger,
+          audit: { record: vi.fn().mockResolvedValue(undefined) },
+          dataStore: new MemoryPluginDataStore(),
+          ephemeralStore: new MemoryPluginEphemeralStore(EVENTS_PLUGIN_ID),
+          databases: registry,
+          services: {
+            call: <Output = unknown>(): Promise<Output> => weatherServiceCall() as Promise<Output>
+          },
+          queue: { add: queueAdd } as never,
+          i18n,
+          sendText,
+          configFor,
+          enabledFor: vi.fn().mockResolvedValue(true)
+        };
+        const hooks = createEventsHooks(context, { recoverJobs: false });
+        const job = {
+          pluginId: EVENTS_PLUGIN_ID,
+          scopeId: 'scope-1',
+          groupId: 'group-1',
+          groupWid: 'source@g.us',
+          receivedAt: new Date(),
+          jobName: EVENTS_JOBS.weatherForecast,
+          payload: {
+            eventId,
+            eventUpdatedAt: getEvent(db, eventId)!.updatedAt,
+            deliveryKind: EVENT_WEATHER_FORECAST_POLL_CLOSE_KIND,
+            scheduleKind: 'poll-close',
+            scheduledAt: closeAt
+          },
+          runAt: new Date()
+        } as const;
+
+        const wrongScopeActions = await hooks.onPluginJob?.({
+          ...job,
+          scopeId: 'scope-other'
+        });
+        expect(wrongScopeActions).toEqual([{
+          type: 'audit.record',
+          action: 'events.weather_forecast.skipped',
+          metadataJson: {
+            jobName: EVENTS_JOBS.weatherForecast,
+            eventId,
+            eventScopeId: 'scope-1',
+            jobScopeId: 'scope-other',
+            reason: 'scope_mismatch'
+          }
+        }]);
+        expect(configFor).not.toHaveBeenCalled();
+        expect(weatherServiceCall).not.toHaveBeenCalled();
+        expect(sendText).not.toHaveBeenCalled();
+        expect(queueAdd).not.toHaveBeenCalled();
+        expect(getEventWeatherDelivery(
+          db,
+          eventId,
+          EVENT_WEATHER_FORECAST_POLL_CLOSE_KIND,
+          getEvent(db, eventId)!.updatedAt
+        )).toBeUndefined();
+
+        await expect(hooks.onPluginJob?.(job)).rejects.toThrow('redis unavailable');
+        const pending = getEventWeatherDelivery(
+          db,
+          eventId,
+          EVENT_WEATHER_FORECAST_POLL_CLOSE_KIND,
+          getEvent(db, eventId)!.updatedAt
+        );
+        expect(pending).toMatchObject({
+          status: 'pending',
+          attempt: 1,
+          chatId: 'event-group@g.us',
+          meteorologicalText: expect.stringContaining('Forecast 2026-08-06 Sintra'),
+          meteorologicalIdempotencyKey: `community-events:weather:${eventId}:${getEvent(db, eventId)!.updatedAt}:forecast.poll-close:meteorological`,
+          error: 'transport disconnected after submit'
+        });
+
+        const currentJobRetryActions = await hooks.onPluginJob?.({
+          ...job,
+          receivedAt: new Date(),
+          runAt: new Date()
+        });
+        const persistedRetryAction = currentJobRetryActions?.find(
+          (action) => action.type === 'plugin.enqueueJob'
+        );
+        expect(persistedRetryAction).toMatchObject({
+          type: 'plugin.enqueueJob',
+          jobName: EVENTS_JOBS.weatherForecast,
+          runAt: new Date(pending!.nextRunAt!),
+          dedupeKey: [
+            EVENTS_JOBS.weatherForecast,
+            eventId,
+            getEvent(db, eventId)!.updatedAt,
+            EVENT_WEATHER_FORECAST_POLL_CLOSE_KIND,
+            closeAt,
+            'retry',
+            '1',
+            pending!.nextRunAt
+          ].join(':')
+        });
+        expect(persistedRetryAction).not.toMatchObject({
+          dedupeKey: `${EVENTS_JOBS.weatherForecast}:${eventId}:${getEvent(db, eventId)!.updatedAt}:${EVENT_WEATHER_FORECAST_POLL_CLOSE_KIND}:${closeAt}`
+        });
+
+        queueAdd.mockResolvedValue(undefined);
+        queueAdd.mockClear();
+        expect(await recoverEventWeatherForecastJobs(context)).toBe(1);
+        expect(queueAdd).toHaveBeenCalledOnce();
+        expect(queueAdd).toHaveBeenCalledWith(
+          'plugin.job',
+          expect.objectContaining({
+            type: 'plugin.job',
+            payload: expect.objectContaining({
+              pluginId: EVENTS_PLUGIN_ID,
+              jobName: EVENTS_JOBS.weatherForecast,
+              payload: expect.objectContaining({ eventId })
+            })
+          }),
+          expect.any(Object)
+        );
+
+        vi.setSystemTime(new Date(pending!.nextRunAt!));
+        const retryActions = await hooks.onPluginJob?.({ ...job, receivedAt: new Date(), runAt: new Date() });
+        expect(weatherServiceCall).toHaveBeenCalledOnce();
+        expect(sendText).toHaveBeenCalledTimes(2);
+        expect(sendText.mock.calls[0]?.[2]).toEqual(sendText.mock.calls[1]?.[2]);
+        expect(retryActions).toContainEqual(expect.objectContaining({
+          type: 'audit.record',
+          action: 'events.weather_forecast.sent'
+        }));
+        expect(getEventWeatherDelivery(
+          db,
+          eventId,
+          EVENT_WEATHER_FORECAST_POLL_CLOSE_KIND,
+          getEvent(db, eventId)!.updatedAt
+        )).toMatchObject({
+          status: 'sent',
+          attempt: 1,
+          meteorologicalMessageId: 'weather-retry-confirmed'
+        });
+      } finally {
+        registry.closeAll();
+      }
+    } finally {
+      vi.useRealTimers();
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('fences an edited event between multipart weather sends and allows its new version', async () => {
     const rootDir = mkdtempSync(path.join(tmpdir(), 'events-db-'));
     try {
       await migratePluginDatabases({
@@ -2867,25 +3129,38 @@ describe('official.community-events', () => {
           units: { temperatureUnit: 'celsius', windSpeedUnit: 'kmh', precipitationUnit: 'mm' },
           days: [{
             date: localDate,
-            temperatureMax: { value: 28, unit: '°C' }
+            temperatureMax: { value: 28, unit: '°C' },
+            marine: {
+              requested: ['tide'],
+              unavailable: [],
+              tideEvents: [
+                { type: 'high', time: `${localDate}T02:08`, height: { value: 2.73, unit: 'm' } },
+                { type: 'low', time: `${localDate}T08:08`, height: { value: 1.21, unit: 'm' } }
+              ]
+            }
           }]
         };
-        let markProviderStarted!: () => void;
-        let releaseProvider!: () => void;
-        const providerStarted = new Promise<void>((resolve) => {
-          markProviderStarted = resolve;
+        const weatherServiceCall = vi.fn(async (_request: PluginServiceCallInput) => ({
+          kind: 'forecast' as const,
+          selection: { startDay: 0, endDay: 0 },
+          report: forecast
+        }));
+        let markFirstSendStarted!: () => void;
+        let releaseFirstSend!: () => void;
+        const firstSendStarted = new Promise<void>((resolve) => {
+          markFirstSendStarted = resolve;
         });
-        const providerReleased = new Promise<void>((resolve) => {
-          releaseProvider = resolve;
+        const firstSendReleased = new Promise<void>((resolve) => {
+          releaseFirstSend = resolve;
         });
-        const weatherServiceCall = vi.fn(async (_request: PluginServiceCallInput) => {
-          markProviderStarted();
-          await providerReleased;
-          return {
-            kind: 'forecast' as const,
-            selection: { startDay: 0, endDay: 0 },
-            report: forecast
-          };
+        const sendText = vi.fn(async (
+          _chatId: string,
+          _text: string,
+          _options?: { idempotencyKey?: string }
+        ) => {
+          markFirstSendStarted();
+          await firstSendReleased;
+          return { messageId: 'weather-meteorological-before-edit' };
         });
         const i18n = new I18nService();
         i18n.registerDefaultCatalog(i18n.getDefaultLocale(), eventsManifest.messageNamespace, eventsManifest.defaultMessages);
@@ -2907,6 +3182,7 @@ describe('official.community-events', () => {
           },
           queue: { add: vi.fn().mockResolvedValue(undefined) } as never,
           i18n,
+          sendText,
           configFor: vi.fn().mockResolvedValue(config),
           enabledFor: vi.fn().mockResolvedValue(true)
         };
@@ -2921,39 +3197,259 @@ describe('official.community-events', () => {
           jobName: EVENTS_JOBS.weatherForecast,
           payload: {
             eventId,
+            eventUpdatedAt: getEvent(db, eventId)!.updatedAt,
             deliveryKind: EVENT_WEATHER_FORECAST_POLL_CLOSE_KIND,
             scheduleKind: 'poll-close',
             scheduledAt: closeAt
           },
           runAt: new Date()
         });
-        await providerStarted;
+        await firstSendStarted;
 
-        const cleanupAt = new Date(Date.now() - 1_000).toISOString();
+        const editedAt = new Date(Date.now() + 1_000).toISOString();
         db.run(
-          'UPDATE event_records SET cleanup_at = ?, updated_at = ? WHERE id = ?',
-          cleanupAt,
-          cleanupAt,
+          'UPDATE event_records SET group_title = ?, updated_at = ? WHERE id = ?',
+          'Edited while weather was loading',
+          editedAt,
           eventId
         );
-        releaseProvider();
+        releaseFirstSend();
         const actions = await pendingActions;
 
         expect(weatherServiceCall).toHaveBeenCalledOnce();
+        expect(sendText).toHaveBeenCalledOnce();
         expect(actions).toEqual([{
           type: 'audit.record',
           action: 'events.weather_forecast.skipped',
           metadataJson: {
             eventId,
             deliveryKind: EVENT_WEATHER_FORECAST_POLL_CLOSE_KIND,
-            reason: 'cleanup_due_or_past'
+            eventUpdatedAt: closeAt,
+            reason: 'event_version_changed'
           }
         }]);
         expect(actions).not.toContainEqual(expect.objectContaining({ type: 'message.sendText' }));
-        expect(getEventWeatherDelivery(db, eventId, EVENT_WEATHER_FORECAST_POLL_CLOSE_KIND)).toMatchObject({
+        expect(getEventWeatherDelivery(
+          db,
+          eventId,
+          EVENT_WEATHER_FORECAST_POLL_CLOSE_KIND,
+          closeAt
+        )).toMatchObject({
+          eventUpdatedAt: closeAt,
           status: 'skipped',
-          error: 'cleanup_due_or_past'
+          error: 'event_version_changed'
         });
+        expect(getEventWeatherDelivery(
+          db,
+          eventId,
+          EVENT_WEATHER_FORECAST_POLL_CLOSE_KIND,
+          closeAt
+        )).not.toHaveProperty('meteorologicalMessageId');
+        expect(getEventWeatherDelivery(
+          db,
+          eventId,
+          EVENT_WEATHER_FORECAST_POLL_CLOSE_KIND,
+          closeAt
+        )).not.toHaveProperty('marineMessageId');
+        expect(getEventWeatherDelivery(
+          db,
+          eventId,
+          EVENT_WEATHER_FORECAST_POLL_CLOSE_KIND,
+          getEvent(db, eventId)!.updatedAt
+        )).toBeUndefined();
+
+        sendText.mockReset();
+        sendText.mockImplementation(async (
+          _chatId: string,
+          _text: string,
+          options?: { idempotencyKey?: string }
+        ) => ({
+          messageId: options?.idempotencyKey?.endsWith(':marine')
+            ? 'weather-marine-after-edit'
+            : 'weather-meteorological-after-edit'
+        }));
+        const editedActions = await hooks.onPluginJob?.({
+          pluginId: EVENTS_PLUGIN_ID,
+          scopeId: 'scope-1',
+          groupId: 'group-1',
+          groupWid: 'source@g.us',
+          receivedAt: new Date(),
+          jobName: EVENTS_JOBS.weatherForecast,
+          payload: {
+            eventId,
+            eventUpdatedAt: editedAt,
+            deliveryKind: EVENT_WEATHER_FORECAST_POLL_CLOSE_KIND,
+            scheduleKind: 'poll-close',
+            scheduledAt: closeAt
+          },
+          runAt: new Date()
+        });
+
+        expect(editedActions).toContainEqual(expect.objectContaining({
+          type: 'audit.record',
+          action: 'events.weather_forecast.sent'
+        }));
+        expect(sendText).toHaveBeenCalledTimes(2);
+        expect(sendText.mock.calls.map((call) => call[2])).toEqual([
+          {
+            idempotencyKey: `community-events:weather:${eventId}:${editedAt}:forecast.poll-close:meteorological`
+          },
+          {
+            idempotencyKey: `community-events:weather:${eventId}:${editedAt}:forecast.poll-close:marine`
+          }
+        ]);
+        expect(getEventWeatherDelivery(
+          db,
+          eventId,
+          EVENT_WEATHER_FORECAST_POLL_CLOSE_KIND,
+          editedAt
+        )).toMatchObject({
+          eventUpdatedAt: editedAt,
+          status: 'sent',
+          meteorologicalMessageId: 'weather-meteorological-after-edit',
+          marineMessageId: 'weather-marine-after-edit'
+        });
+      } finally {
+        registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('terminally fences a prepared weather delivery when the event is cancelled before the job', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-db-'));
+    try {
+      await migratePluginDatabases({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases,
+        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+      });
+      const registry = createPluginDatabaseRegistry({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases
+      });
+      try {
+        const db = eventsDatabase(registry);
+        const eventId = 'evt-weather-cancel-race';
+        const eventUpdatedAt = '2026-08-06T11:59:00.000Z';
+        insertEvent(db, eventFixture({
+          id: eventId,
+          groupLifecycleStatus: 'poll_closed',
+          subgroupChatId: 'event-group@g.us',
+          subgroupTitle: 'Bouldering in Sintra',
+          updatedAt: eventUpdatedAt
+        }));
+        prepareEventWeatherDelivery(db, {
+          eventId,
+          eventUpdatedAt,
+          kind: EVENT_WEATHER_FORECAST_POLL_CLOSE_KIND,
+          scheduleKind: 'poll-close',
+          scheduledAt: eventUpdatedAt,
+          chatId: 'event-group@g.us',
+          meteorologicalText: 'Must not be sent after cancellation',
+          meteorologicalIdempotencyKey: `community-events:weather:${eventId}:${eventUpdatedAt}:forecast.poll-close:meteorological`,
+          preparedAt: eventUpdatedAt
+        });
+        const cancelledAt = '2026-08-06T12:00:00.000Z';
+        db.run(
+          `UPDATE event_records
+              SET event_status = 'cancelled', updated_at = ?
+            WHERE id = ?`,
+          cancelledAt,
+          eventId
+        );
+
+        const baseConfig = parseEventsConfig({ enabled: true, timezone: 'Europe/Lisbon' });
+        const profile = baseConfig.eventProfiles[0]!;
+        const config = parseEventsConfig({
+          ...baseConfig,
+          eventProfiles: [{
+            ...profile,
+            weather: { ...profile.weather, enabled: true }
+          }]
+        });
+        const weatherServiceCall = vi.fn();
+        const sendText = vi.fn();
+        const queueAdd = vi.fn();
+        const i18n = new I18nService();
+        i18n.registerDefaultCatalog(
+          i18n.getDefaultLocale(),
+          eventsManifest.messageNamespace,
+          eventsManifest.defaultMessages
+        );
+        const context: PluginRuntimeContext = {
+          pluginId: EVENTS_PLUGIN_ID,
+          manifest: eventsManifest,
+          config: {
+            WHATSAPP_ACCOUNT_ID: 'profile-1',
+            PLUGIN_DATABASE_DIR: rootDir
+          } as never,
+          logger,
+          audit: { record: vi.fn().mockResolvedValue(undefined) },
+          dataStore: new MemoryPluginDataStore(),
+          ephemeralStore: new MemoryPluginEphemeralStore(EVENTS_PLUGIN_ID),
+          databases: registry,
+          services: { call: weatherServiceCall },
+          queue: { add: queueAdd } as never,
+          i18n,
+          sendText,
+          configFor: vi.fn().mockResolvedValue(config),
+          enabledFor: vi.fn().mockResolvedValue(true)
+        };
+        const hooks = createEventsHooks(context, { recoverJobs: false });
+        const actions = await hooks.onPluginJob?.({
+          pluginId: EVENTS_PLUGIN_ID,
+          scopeId: 'scope-1',
+          groupId: 'group-1',
+          groupWid: 'source@g.us',
+          receivedAt: new Date(),
+          jobName: EVENTS_JOBS.weatherForecast,
+          payload: {
+            eventId,
+            eventUpdatedAt,
+            deliveryKind: EVENT_WEATHER_FORECAST_POLL_CLOSE_KIND,
+            scheduleKind: 'poll-close',
+            scheduledAt: eventUpdatedAt
+          },
+          runAt: new Date()
+        });
+
+        expect(actions).toEqual([{
+          type: 'audit.record',
+          action: 'events.weather_forecast.skipped',
+          metadataJson: {
+            jobName: EVENTS_JOBS.weatherForecast,
+            eventId,
+            deliveryKind: EVENT_WEATHER_FORECAST_POLL_CLOSE_KIND,
+            expectedEventUpdatedAt: eventUpdatedAt,
+            currentEventUpdatedAt: cancelledAt,
+            reason: 'event_version_changed'
+          }
+        }]);
+        expect(weatherServiceCall).not.toHaveBeenCalled();
+        expect(sendText).not.toHaveBeenCalled();
+        expect(queueAdd).not.toHaveBeenCalled();
+        expect(getEventWeatherDelivery(
+          db,
+          eventId,
+          EVENT_WEATHER_FORECAST_POLL_CLOSE_KIND,
+          eventUpdatedAt
+        )).toMatchObject({
+          eventUpdatedAt,
+          status: 'skipped',
+          error: 'event_version_changed'
+        });
+        expect(getEventWeatherDelivery(
+          db,
+          eventId,
+          EVENT_WEATHER_FORECAST_POLL_CLOSE_KIND,
+          cancelledAt
+        )).toBeUndefined();
       } finally {
         registry.closeAll();
       }
@@ -3027,6 +3523,7 @@ describe('official.community-events', () => {
           selection: { startDay: 0, endDay: 1 },
           report: forecast
         }));
+        const sendText = vi.fn().mockResolvedValue({ messageId: 'weather-daily-source-1' });
         const i18n = new I18nService();
         i18n.registerDefaultCatalog(i18n.getDefaultLocale(), eventsManifest.messageNamespace, eventsManifest.defaultMessages);
         const context: PluginRuntimeContext = {
@@ -3047,6 +3544,7 @@ describe('official.community-events', () => {
           },
           queue: { add: vi.fn().mockResolvedValue(undefined) } as never,
           i18n,
+          sendText,
           configFor: vi.fn().mockResolvedValue(config),
           enabledFor: vi.fn().mockResolvedValue(true)
         };
@@ -3061,6 +3559,7 @@ describe('official.community-events', () => {
           jobName: EVENTS_JOBS.weatherForecast,
           payload: {
             eventId,
+            eventUpdatedAt: getEvent(db, eventId)!.updatedAt,
             deliveryKind: EVENT_WEATHER_FORECAST_POLL_CLOSE_KIND,
             scheduleKind: 'poll-close',
             scheduledAt: '2026-07-10T08:30:00.000Z'
@@ -3074,10 +3573,13 @@ describe('official.community-events', () => {
             includeMarine: true
           })
         }));
-        expect(actions).toContainEqual(expect.objectContaining({
-          type: 'message.sendText',
-          chatId: 'event-group@g.us'
-        }));
+        expect(sendText).toHaveBeenCalledWith(
+          'event-group@g.us',
+          expect.stringContaining('Forecast 2026-07-11 Lisbon'),
+          {
+            idempotencyKey: `community-events:weather:${eventId}:${getEvent(db, eventId)!.updatedAt}:forecast.poll-close:meteorological`
+          }
+        );
         expect(actions).toContainEqual(expect.objectContaining({
           type: 'plugin.enqueueJob',
           jobName: EVENTS_JOBS.weatherForecast,
@@ -4324,7 +4826,7 @@ describe('official.community-events', () => {
     }
   });
 
-  it('keeps adopted hint deliveries uncertain and does not resend when message ids are missing', async () => {
+  it('keeps adopted hints uncertain while calendar hints retry through transport idempotency', async () => {
     const rootDir = mkdtempSync(path.join(tmpdir(), 'events-db-'));
     try {
       await migratePluginDatabases({
@@ -4433,9 +4935,346 @@ describe('official.community-events', () => {
         });
 
         await expect(sendAdoptedEventGroupHint(groupHintInput)).resolves.toBe('already_claimed');
-        await expect(sendEventCalendarHint(calendarHintInput)).resolves.toBe('already_claimed');
+        await expect(sendEventCalendarHint(calendarHintInput)).resolves.toBe('failed');
         expect(listEventAnnouncementMessages(db, event.id)).toEqual([]);
-        expect(activeTransport.sendText).toHaveBeenCalledTimes(2);
+        expect(activeTransport.sendText).toHaveBeenCalledTimes(3);
+        expect(activeTransport.sendText).toHaveBeenLastCalledWith(
+          'announce@g.us',
+          expect.stringContaining('Subscribe to'),
+          { idempotencyKey: `community-events:calendar_hint:${event.id}:initial` }
+        );
+      } finally {
+        registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps finalization pending behind an active calendar-hint lease and completes after reacquisition', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-db-'));
+    try {
+      await migratePluginDatabases({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases,
+        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+      });
+      const registry = createPluginDatabaseRegistry({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases
+      });
+      try {
+        const db = eventsDatabase(registry);
+        const base = parseEventsConfig({ enabled: true, timezone: 'Europe/Lisbon' });
+        const baseProfile = base.eventProfiles[0]!;
+        const profile = {
+          ...baseProfile,
+          eventGroupHint: { ...baseProfile.eventGroupHint, sendForUnplannedEvents: false },
+          calendar: {
+            ...baseProfile.calendar,
+            hint: {
+              ...baseProfile.calendar.hint,
+              sendOnUnplannedCreated: true,
+              template: 'Subscribe: {calendarSubscriptionUrl}'
+            }
+          }
+        };
+        const config = {
+          ...base,
+          calendars: [{ ...base.calendars[0]!, subscriptionToken: 'calendar-token' }],
+          eventProfiles: [profile]
+        };
+        const event = pendingUnplannedEvent(db);
+        const context = adoptionContext({ rootDir, registry, config });
+        const runtime = eventsRuntime({ rootDir, registry, config });
+        let releaseSend!: () => void;
+        let markSendStarted!: () => void;
+        const sendStarted = new Promise<void>((resolve) => { markSendStarted = resolve; });
+        const sendReleased = new Promise<void>((resolve) => { releaseSend = resolve; });
+        const activeTransport = {
+          sendText: vi.fn(async () => {
+            markSendStarted();
+            await sendReleased;
+            return { messageId: 'calendar-hint-message' };
+          })
+        };
+        const hint = sendEventCalendarHint({
+          context,
+          runtime,
+          activeTransport,
+          trigger: 'unplanned_recovery',
+          scopeId: event.scopeId,
+          announcementGroupWid: event.announcementGroupWid!,
+          event,
+          profile,
+          calendars: config.calendars,
+          timezone: event.timezone,
+          locale: 'en',
+          creatorDisplayName: event.actorLabel,
+          subgroupChatId: event.subgroupChatId
+        });
+        await sendStarted;
+
+        await expect(attemptUnplannedEventFinalization({
+          context,
+          runtime,
+          activeTransport,
+          event,
+          profile,
+          config,
+          locale: 'en',
+          creatorDisplayName: event.actorLabel,
+          trigger: 'unplanned_recovery',
+          now: new Date('2026-08-06T20:01:00.000Z')
+        })).resolves.toMatchObject({ status: 'retry_scheduled' });
+        expect(getUnplannedEventFinalization(db, event.id)).toMatchObject({
+          status: 'pending',
+          attempt: 2
+        });
+        expect(activeTransport.sendText).toHaveBeenCalledOnce();
+
+        releaseSend();
+        await expect(hint).resolves.toBe('sent');
+        const retry = getUnplannedEventFinalization(db, event.id)!;
+        await expect(attemptUnplannedEventFinalization({
+          context,
+          runtime,
+          activeTransport,
+          event,
+          profile,
+          config,
+          locale: 'en',
+          creatorDisplayName: event.actorLabel,
+          trigger: 'unplanned_recovery',
+          expected: retry,
+          now: new Date('2026-08-06T20:02:00.000Z')
+        })).resolves.toMatchObject({ status: 'completed' });
+        expect(getUnplannedEventFinalization(db, event.id)).toMatchObject({ status: 'completed' });
+        expect(activeTransport.sendText).toHaveBeenCalledOnce();
+      } finally {
+        registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it.each([
+    ['edit', `UPDATE event_records SET group_title = 'Edited title', updated_at = ? WHERE id = ?`],
+    ['cancellation', `UPDATE event_records SET event_status = 'cancelled', calendar_status = 'cancelled', updated_at = ? WHERE id = ?`]
+  ])('fences stale creation effects after concurrent event %s', async (_kind, mutationSql) => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-db-'));
+    try {
+      await migratePluginDatabases({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases,
+        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+      });
+      const registry = createPluginDatabaseRegistry({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases
+      });
+      try {
+        const db = eventsDatabase(registry);
+        const baseConfig = parseEventsConfig({ enabled: true, timezone: 'Europe/Lisbon' });
+        const baseCalendar = baseConfig.calendars[0]!;
+        const config = _kind === 'cancellation'
+          ? {
+              ...baseConfig,
+              calendars: [{
+                ...baseCalendar,
+                publication: {
+                  ...baseCalendar.publication,
+                  enabled: true,
+                  endpointUrl: 'https://calendar.example/publish',
+                  secret: 'secret'
+                }
+              }]
+            }
+          : baseConfig;
+        const fetchMock = vi.fn(async () => new Response(JSON.stringify({
+          ok: true,
+          scope_id: 'scope-1',
+          calendar_id: baseCalendar.id,
+          updated_on: '2026-08-06 20:01:00'
+        })));
+        if (_kind === 'cancellation') {
+          vi.stubGlobal('fetch', fetchMock);
+        }
+        const profile = config.eventProfiles[0]!;
+        const event = pendingUnplannedEvent(db, { id: `evt-fenced-${_kind}` });
+        const context = adoptionContext({
+          rootDir,
+          registry,
+          config,
+          getGroupInviteCode: vi.fn().mockResolvedValue('invite-code')
+        });
+        const activeTransport = { sendText: vi.fn().mockResolvedValue({ messageId: 'stale-message' }) };
+        let lifecycleChanged = _kind === 'edit';
+        if (_kind === 'edit') {
+          db.run(
+            `UPDATE unplanned_event_finalizations
+                SET attempt = 2, next_run_at = ?, updated_at = ?
+              WHERE event_id = ?`,
+            '2026-08-06T20:00:30.000Z',
+            '2026-08-06T20:00:30.000Z',
+            event.id
+          );
+          db.run(mutationSql, '2026-08-06T20:01:00.000Z', event.id);
+        }
+        const runtime = {
+          ...eventsRuntime({ rootDir, registry, config }),
+          enqueuePluginJob: vi.fn(async (request: { jobName: string }) => {
+            if (!lifecycleChanged && request.jobName === EVENTS_JOBS.cleanup) {
+              lifecycleChanged = true;
+              db.run(mutationSql, '2026-08-06T20:01:00.000Z', event.id);
+            }
+          })
+        };
+
+        await expect(attemptUnplannedEventFinalization({
+          context,
+          runtime,
+          activeTransport,
+          event: getEvent(db, event.id)!,
+          profile,
+          config,
+          locale: 'en',
+          creatorDisplayName: event.actorLabel,
+          trigger: 'unplanned_recovery',
+          now: new Date('2026-08-06T20:00:30.000Z')
+        })).resolves.toMatchObject({ status: 'superseded' });
+        expect(activeTransport.sendText).not.toHaveBeenCalled();
+        expect(getUnplannedEventFinalization(db, event.id)).toMatchObject({ status: 'completed' });
+        if (_kind === 'cancellation') {
+          expect(fetchMock).toHaveBeenCalledTimes(2);
+        }
+      } finally {
+        vi.unstubAllGlobals();
+        registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('durably resolves pending finalization when its event profile was removed', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-db-'));
+    try {
+      await migratePluginDatabases({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases,
+        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+      });
+      const registry = createPluginDatabaseRegistry({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases
+      });
+      try {
+        const db = eventsDatabase(registry);
+        const event = pendingUnplannedEvent(db, {
+          id: 'evt-removed-profile-finalization',
+          profileId: 'removed-profile'
+        });
+        const finalization = getUnplannedEventFinalization(db, event.id)!;
+        const context = eventRecoveryRuntimeContext({ rootDir, registry });
+
+        const actions = await createEventsHooks(context, { recoverJobs: false }).onPluginJob?.({
+          pluginId: EVENTS_PLUGIN_ID,
+          scopeId: event.scopeId,
+          receivedAt: new Date(),
+          runAt: new Date(),
+          jobName: EVENTS_JOBS.unplannedFinalization,
+          payload: {
+            eventId: event.id,
+            generation: finalization.generation,
+            attempt: finalization.attempt
+          }
+        });
+
+        expect(actions).toContainEqual(expect.objectContaining({
+          type: 'audit.record',
+          action: 'events.unplanned.finalization_completed',
+          metadataJson: expect.objectContaining({ status: 'resolved_profile_removed' })
+        }));
+        expect(getUnplannedEventFinalization(db, event.id)).toMatchObject({ status: 'completed' });
+      } finally {
+        registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps the current finalization cursor valid when retry enqueue fails', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-db-'));
+    try {
+      await migratePluginDatabases({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases,
+        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+      });
+      const registry = createPluginDatabaseRegistry({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases
+      });
+      try {
+        const db = eventsDatabase(registry);
+        const base = parseEventsConfig({ enabled: true, timezone: 'Europe/Lisbon' });
+        const profile = base.eventProfiles[0]!;
+        const config = {
+          ...base,
+          eventProfiles: [{
+            ...profile,
+            eventGroupHint: { ...profile.eventGroupHint, sendForUnplannedEvents: false }
+          }]
+        };
+        const event = pendingUnplannedEvent(db, { id: 'evt-finalization-enqueue-failure' });
+        const finalization = getUnplannedEventFinalization(db, event.id)!;
+        const queueAdd = vi.fn().mockRejectedValue(new Error('redis unavailable'));
+        const context = eventRecoveryRuntimeContext({ rootDir, registry, config, queueAdd });
+        const job = {
+          pluginId: EVENTS_PLUGIN_ID,
+          scopeId: event.scopeId,
+          receivedAt: new Date(),
+          runAt: new Date(),
+          jobName: EVENTS_JOBS.unplannedFinalization,
+          payload: {
+            eventId: event.id,
+            generation: finalization.generation,
+            attempt: finalization.attempt
+          }
+        };
+        const hooks = createEventsHooks(context, { recoverJobs: false });
+
+        await expect(hooks.onPluginJob?.(job)).rejects.toThrow('redis unavailable');
+        expect(getUnplannedEventFinalization(db, event.id)).toMatchObject({
+          status: 'pending',
+          attempt: finalization.attempt
+        });
+
+        queueAdd.mockResolvedValue(undefined);
+        await expect(hooks.onPluginJob?.(job)).resolves.toContainEqual(expect.objectContaining({
+          type: 'audit.record',
+          action: 'events.unplanned.finalization_completed'
+        }));
+        expect(getUnplannedEventFinalization(db, event.id)).toMatchObject({ status: 'completed' });
       } finally {
         registry.closeAll();
       }
@@ -4607,13 +5446,32 @@ describe('official.community-events', () => {
             updatedAt: '2026-07-31T14:00:00.000Z'
           }
         });
-        recordEventWeatherDelivery(db, {
+        const weatherEventUpdatedAt = getEvent(db, eventId)!.updatedAt;
+        prepareEventWeatherDelivery(db, {
           eventId,
+          eventUpdatedAt: weatherEventUpdatedAt,
           kind: EVENT_WEATHER_FORECAST_POLL_CLOSE_KIND,
+          scheduleKind: 'poll-close',
           scheduledAt: '2026-07-29T23:00:00.000Z',
-          status: 'queued',
-          at: '2026-07-31T14:00:01.000Z'
+          chatId: 'event-group@g.us',
+          meteorologicalText: 'Already delivered forecast',
+          meteorologicalIdempotencyKey: `community-events:weather:${eventId}:${weatherEventUpdatedAt}:forecast.poll-close:meteorological`,
+          preparedAt: '2026-07-31T14:00:01.000Z'
         });
+        const weatherClaim = claimEventWeatherDelivery(db, {
+          eventId,
+          eventUpdatedAt: weatherEventUpdatedAt,
+          kind: EVENT_WEATHER_FORECAST_POLL_CLOSE_KIND,
+          claimedAt: '2026-07-31T14:00:02.000Z'
+        })!;
+        expect(completeEventWeatherDelivery(db, {
+          eventId,
+          eventUpdatedAt: weatherEventUpdatedAt,
+          kind: EVENT_WEATHER_FORECAST_POLL_CLOSE_KIND,
+          claimId: weatherClaim.claimId,
+          meteorologicalMessageId: 'weather-existing',
+          completedAt: '2026-07-31T14:00:03.000Z'
+        })).toBe(true);
         const getGroupInviteCode = vi.fn().mockResolvedValue('must-not-be-requested');
         const enqueuePluginJob = vi.fn().mockResolvedValue(undefined);
         const registerManagedGroup = vi.fn().mockResolvedValue(undefined);
@@ -4680,7 +5538,7 @@ describe('official.community-events', () => {
             calendarPublication: 'published',
             eventGroupHint: 'already_sent',
             calendarHint: 'sent',
-            weather: 'already_queued',
+            weather: 'not_scheduled',
             cleanup: 'ensured'
           }
         });
@@ -4719,7 +5577,7 @@ describe('official.community-events', () => {
             calendarPublication: 'published',
             eventGroupHint: 'already_sent',
             calendarHint: 'already_sent',
-            weather: 'already_queued',
+            weather: 'not_scheduled',
             cleanup: 'ensured'
           }
         });
@@ -5767,4 +6625,45 @@ function eventFixture(overrides: Partial<StoredEventRecord> = {}): NewStoredEven
     actorIdentityId: overrides.actorIdentityId ?? 'identity-alice',
     origin: overrides.origin ?? 'created'
   };
+}
+
+function pendingUnplannedEvent(
+  db: ReturnType<typeof eventsDatabase>,
+  overrides: Partial<StoredEventRecord> = {}
+): StoredEventRecord {
+  const intent = eventFixture({
+    id: 'evt-unplanned-finalization',
+    origin: 'unplanned',
+    eventStatus: 'failed',
+    groupLifecycleStatus: 'none',
+    calendarStatus: 'hidden',
+    pollWaMsgId: undefined,
+    pollQuestion: undefined,
+    pollOptions: [],
+    eventLocation: undefined,
+    subgroupChatId: undefined,
+    subgroupTitle: undefined,
+    ...overrides
+  });
+  insertEvent(db, intent);
+  const completedAt = '2026-08-06T20:00:00.000Z';
+  expect(completeUnplannedEventProvisioning(db, {
+    eventId: intent.id,
+    scopeId: intent.scopeId,
+    subgroupChatId: 'unplanned-event-group@g.us',
+    subgroupTitle: intent.groupTitle,
+    participants: {
+      [intent.actorWid]: {
+        statusCode: 200,
+        isGroupCreator: false,
+        isInviteV4Sent: false
+      }
+    },
+    completedAt
+  })).toBe(true);
+  const event = getEvent(db, intent.id);
+  if (!event) {
+    throw new Error(`Expected pending unplanned event ${intent.id}.`);
+  }
+  return event;
 }

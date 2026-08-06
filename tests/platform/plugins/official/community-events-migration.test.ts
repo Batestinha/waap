@@ -8,17 +8,21 @@ import {
 } from '../../../../src/platform/pluginRuntime/runtime/pluginDatabase';
 import {
   eventsDatabases,
+  EVENTS_JOBS,
   EVENTS_PLUGIN_ID
 } from '../../../../src/plugins/official/community-events/manifest';
 import {
   eventsDatabase,
   getEvent,
+  getUnplannedEventFinalization,
   insertEvent,
+  listRecoverableEventWeatherDeliveries,
   listVotes,
   type EventGroupLifecycleStatus,
   type EventStatus,
   type NewStoredEventRecord
 } from '../../../../src/plugins/official/community-events/store';
+import { recoverUnplannedEventFinalizationJobs } from '../../../../src/plugins/official/community-events/hooks';
 import { finalizeEventIdentityMigration } from '../../../../src/plugins/official/community-events/identityMigration';
 import { eventsPlugin } from '../../../../src/plugins/official/community-events';
 
@@ -195,6 +199,246 @@ describe('official.community-events event-record migrations', () => {
       'SELECT name FROM _plugin_database_migrations WHERE name = ?',
       '015_drop_legacy_provisioning_retries.sql'
     )).toBeDefined();
+    migratedRegistry.closeAll();
+  });
+
+  it('migrates legacy weather delivery outcomes without replaying uncertain queued sends', async () => {
+    const rootDir = await mkdtemp(path.join(os.tmpdir(), 'community-events-weather-migration-'));
+    const preDurableWeatherPackageDir = await mkdtemp(path.join(
+      os.tmpdir(),
+      'community-events-pre-durable-weather-'
+    ));
+    roots.push(rootDir, preDurableWeatherPackageDir);
+    const sourceMigrationDir = path.resolve(
+      'src/plugins/official/community-events/migrations/events'
+    );
+    const preDurableWeatherMigrationDir = path.join(
+      preDurableWeatherPackageDir,
+      'migrations',
+      'events'
+    );
+    await mkdir(preDurableWeatherMigrationDir, { recursive: true });
+    const preDurableWeatherMigrations = (await readdir(sourceMigrationDir))
+      .filter((name) => name.endsWith('.sql') && name < '027_');
+    await Promise.all(preDurableWeatherMigrations.map((name) => copyFile(
+      path.join(sourceMigrationDir, name),
+      path.join(preDurableWeatherMigrationDir, name)
+    )));
+    const migrationOptions = {
+      rootDir,
+      whatsAppAccountId: 'profile-1',
+      pluginId: EVENTS_PLUGIN_ID,
+      declarations: eventsDatabases
+    };
+    await migratePluginDatabases({
+      ...migrationOptions,
+      packageDir: preDurableWeatherPackageDir
+    });
+    const legacyRegistry = createPluginDatabaseRegistry(migrationOptions);
+    const legacyDb = eventsDatabase(legacyRegistry);
+    insertMigrationFixture(legacyDb, 'legacy-weather-queued', 'active', 'poll_closed');
+    insertMigrationFixture(legacyDb, 'legacy-weather-failed', 'active', 'poll_closed');
+    insertMigrationFixture(legacyDb, 'legacy-weather-skipped', 'active', 'poll_closed');
+    legacyDb.run(
+      `INSERT INTO event_weather_deliveries (
+         event_id, kind, scheduled_at, status, queued_at, skipped_at,
+         failed_at, error, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      'legacy-weather-queued',
+      'forecast.poll-close',
+      '2026-08-07T06:00:00.000Z',
+      'queued',
+      '2026-08-07T06:00:01.000Z',
+      null,
+      null,
+      null,
+      '2026-08-07T06:00:01.000Z'
+    );
+    legacyDb.run(
+      `INSERT INTO event_weather_deliveries (
+         event_id, kind, scheduled_at, status, queued_at, skipped_at,
+         failed_at, error, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      'legacy-weather-failed',
+      'forecast.daily.2026-08-07',
+      '2026-08-07T07:00:00.000Z',
+      'failed',
+      null,
+      null,
+      '2026-08-07T07:00:02.000Z',
+      'weather provider unavailable',
+      '2026-08-07T07:00:02.000Z'
+    );
+    legacyDb.run(
+      `INSERT INTO event_weather_deliveries (
+         event_id, kind, scheduled_at, status, queued_at, skipped_at,
+         failed_at, error, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      'legacy-weather-skipped',
+      'forecast.poll-close',
+      '2026-08-07T08:00:00.000Z',
+      'skipped',
+      null,
+      '2026-08-07T08:00:03.000Z',
+      null,
+      'outside delivery window',
+      '2026-08-07T08:00:03.000Z'
+    );
+    legacyRegistry.closeAll();
+
+    await migratePluginDatabases({
+      ...migrationOptions,
+      packageDir: path.resolve('src/plugins/official/community-events')
+    });
+    const migratedRegistry = createPluginDatabaseRegistry(migrationOptions);
+    const migratedDb = eventsDatabase(migratedRegistry);
+
+    expect(migratedDb.all<{
+      event_id: string;
+      event_updated_at: string;
+      kind: string;
+      schedule_kind: string;
+      status: string;
+      attempt: number;
+      next_run_at: string | null;
+      skipped_at: string | null;
+      error: string | null;
+    }>(
+      `SELECT event_id, event_updated_at, kind, schedule_kind, status, attempt,
+              next_run_at, skipped_at, error
+         FROM event_weather_deliveries
+        ORDER BY event_id ASC`
+    )).toEqual([
+      {
+        event_id: 'legacy-weather-failed',
+        event_updated_at: '2026-07-10T10:00:00.000Z',
+        kind: 'forecast.daily.2026-08-07',
+        schedule_kind: 'daily',
+        status: 'pending',
+        attempt: 0,
+        next_run_at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[.]\d{3}Z$/),
+        skipped_at: null,
+        error: 'weather provider unavailable'
+      },
+      {
+        event_id: 'legacy-weather-queued',
+        event_updated_at: '2026-07-10T10:00:00.000Z',
+        kind: 'forecast.poll-close',
+        schedule_kind: 'poll-close',
+        status: 'skipped',
+        attempt: 0,
+        next_run_at: null,
+        skipped_at: '2026-08-07T06:00:01.000Z',
+        error: 'Legacy queued delivery has an uncertain outcome and was not replayed automatically.'
+      },
+      {
+        event_id: 'legacy-weather-skipped',
+        event_updated_at: '2026-07-10T10:00:00.000Z',
+        kind: 'forecast.poll-close',
+        schedule_kind: 'poll-close',
+        status: 'skipped',
+        attempt: 0,
+        next_run_at: null,
+        skipped_at: '2026-08-07T08:00:03.000Z',
+        error: 'outside delivery window'
+      }
+    ]);
+    expect(listRecoverableEventWeatherDeliveries(migratedDb)).toEqual([
+      expect.objectContaining({
+        eventId: 'legacy-weather-failed',
+        eventUpdatedAt: '2026-07-10T10:00:00.000Z',
+        status: 'pending'
+      })
+    ]);
+    expect(migratedDb.get(
+      'SELECT name FROM _plugin_database_migrations WHERE name = ?',
+      '027_durable_weather_delivery.sql'
+    )).toBeDefined();
+    migratedRegistry.closeAll();
+  });
+
+  it('backfills and schedules durable finalization for pre-026 completed unplanned provisioning', async () => {
+    const rootDir = await mkdtemp(path.join(os.tmpdir(), 'community-events-finalization-migration-'));
+    const preFinalizationPackageDir = await mkdtemp(path.join(
+      os.tmpdir(),
+      'community-events-pre-finalization-'
+    ));
+    roots.push(rootDir, preFinalizationPackageDir);
+    const sourceMigrationDir = path.resolve(
+      'src/plugins/official/community-events/migrations/events'
+    );
+    const preFinalizationMigrationDir = path.join(
+      preFinalizationPackageDir,
+      'migrations',
+      'events'
+    );
+    await mkdir(preFinalizationMigrationDir, { recursive: true });
+    const preFinalizationMigrations = (await readdir(sourceMigrationDir))
+      .filter((name) => name.endsWith('.sql') && name < '026_');
+    await Promise.all(preFinalizationMigrations.map((name) => copyFile(
+      path.join(sourceMigrationDir, name),
+      path.join(preFinalizationMigrationDir, name)
+    )));
+    const migrationOptions = {
+      rootDir,
+      whatsAppAccountId: 'profile-1',
+      pluginId: EVENTS_PLUGIN_ID,
+      declarations: eventsDatabases
+    };
+    await migratePluginDatabases({
+      ...migrationOptions,
+      packageDir: preFinalizationPackageDir
+    });
+    const legacyRegistry = createPluginDatabaseRegistry(migrationOptions);
+    const legacyDb = eventsDatabase(legacyRegistry);
+    insertEvent(legacyDb, {
+      ...migrationEvent('legacy-unplanned-finalization', 'active', 'poll_closed'),
+      origin: 'unplanned',
+      announcementGroupWid: 'announcement@g.us',
+      subgroupChatId: 'legacy-event-group@g.us',
+      subgroupTitle: 'Legacy unplanned event'
+    });
+    legacyRegistry.closeAll();
+
+    await migratePluginDatabases({
+      ...migrationOptions,
+      packageDir: path.resolve('src/plugins/official/community-events')
+    });
+    const migratedRegistry = createPluginDatabaseRegistry(migrationOptions);
+    const migratedDb = eventsDatabase(migratedRegistry);
+    const finalization = getUnplannedEventFinalization(
+      migratedDb,
+      'legacy-unplanned-finalization'
+    );
+    expect(finalization).toMatchObject({
+      eventId: 'legacy-unplanned-finalization',
+      scopeId: 'scope-1',
+      eventUpdatedAt: '2026-07-10T10:00:00.000Z',
+      generation: expect.stringMatching(/^migration-[a-f0-9]{32}$/),
+      attempt: 1,
+      nextRunAt: '2026-07-10T10:00:00.000Z',
+      status: 'pending',
+      lastError: expect.stringContaining('Backfilled durable finalization')
+    });
+
+    const queueAdd = vi.fn().mockResolvedValue(undefined);
+    await expect(recoverUnplannedEventFinalizationJobs({
+      databases: migratedRegistry,
+      queue: { add: queueAdd }
+    } as never)).resolves.toBe(1);
+    expect(queueAdd).toHaveBeenCalledWith('plugin.job', {
+      type: 'plugin.job',
+      payload: expect.objectContaining({
+        pluginId: EVENTS_PLUGIN_ID,
+        jobName: EVENTS_JOBS.unplannedFinalization,
+        scopeId: 'scope-1',
+        payload: {
+          eventId: 'legacy-unplanned-finalization',
+          generation: finalization?.generation,
+          attempt: 1
+        }
+      })
+    }, expect.any(Object));
     migratedRegistry.closeAll();
   });
 
