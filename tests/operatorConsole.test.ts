@@ -179,7 +179,8 @@ describe('operator console', () => {
       renderer: 'overview',
       apiPath: '/api/v1/operator-console/overview',
       path: '/operator-console/overview',
-      mutation: 'none'
+      mutation: 'none',
+      refreshIntervalMs: 2000
     });
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).not.toContain('overview');
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).not.toContain('audit-ops');

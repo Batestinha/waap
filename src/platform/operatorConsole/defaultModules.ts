@@ -210,7 +210,7 @@ function overviewModule(): OperatorConsoleModule {
           apiPath: '/api/v1/operator-console/overview',
           renderer: 'overview',
           order: 1,
-          refreshIntervalMs: 10000,
+          refreshIntervalMs: 2000,
           mutation: 'none',
           permission: 'operator_console.read'
         },
