@@ -106,6 +106,7 @@ export interface PluginChatArchiveExportInput {
   since?: Date | undefined;
   until?: Date | undefined;
   skipAuthorization?: boolean | undefined;
+  maxBytes?: number | undefined;
 }
 
 export interface PluginRuntimeContext {

@@ -26,6 +26,10 @@ import { preparePollContent } from './pollContract';
 import { splitTransportText } from './textChunking';
 import { whatsappOutboundMimeType } from './mediaMimeType';
 import { TransportProviderUnavailableError } from './transportErrors';
+import {
+  loadTransportFileBuffer,
+  OUTBOUND_DOCUMENT_MAX_BYTES
+} from './transportFileLoader';
 import type {
   AddParticipantsWithHistoryOptions,
   AddParticipantsWithHistoryResult,
@@ -319,8 +323,14 @@ export class BaileysAdapter implements TransportAdapter {
   }
 
   async sendMedia(chatId: string, file: TransportFile, options?: SendMediaOptions): Promise<OutboundSendResult> {
-    const buffer = await transportFileBuffer(file);
     const mimeType = whatsappOutboundMimeType(file.mimeType);
+    const isNativeMedia = mimeType.startsWith('image/')
+      || mimeType.startsWith('video/')
+      || mimeType.startsWith('audio/');
+    const buffer = await loadTransportFileBuffer(file, {
+      operation: isNativeMedia ? 'sendMedia' : 'sendDocument',
+      ...(!isNativeMedia ? { maxBytes: OUTBOUND_DOCUMENT_MAX_BYTES } : {})
+    });
     const base = {
       mimetype: mimeType,
       ...(options?.caption ? { caption: options.caption } : {})
@@ -334,12 +344,15 @@ export class BaileysAdapter implements TransportAdapter {
     if (mimeType.startsWith('audio/')) {
       return this.sendMessage(chatId, { audio: buffer, mimetype: mimeType }, options);
     }
-    return this.sendDocument(chatId, file, options);
+    return this.sendDocument(chatId, { ...file, buffer }, options);
   }
 
   async sendDocument(chatId: string, file: TransportFile, options?: SendDocumentOptions): Promise<OutboundSendResult> {
     return this.sendMessage(chatId, {
-      document: await transportFileBuffer(file),
+      document: await loadTransportFileBuffer(file, {
+        operation: 'sendDocument',
+        maxBytes: OUTBOUND_DOCUMENT_MAX_BYTES
+      }),
       mimetype: whatsappOutboundMimeType(file.mimeType),
       fileName: file.filename,
       ...(options?.caption ? { caption: options.caption } : {})
@@ -656,8 +669,12 @@ export class BaileysAdapter implements TransportAdapter {
   }
 
   async setGroupPicture(chatId: string, file: TransportFile): Promise<void> {
+    const buffer = await loadTransportFileBuffer(file, { operation: 'setGroupPicture' });
     const socket = await this.requireReadySocket();
-    await socket.updateProfilePicture(requireBaileysJid(chatId), await transportFileBuffer(file));
+    await socket.updateProfilePicture(
+      requireBaileysJid(chatId),
+      buffer
+    );
   }
 
   async deleteGroupPicture(chatId: string): Promise<void> {
@@ -1619,17 +1636,6 @@ function longToNumber(value: LongLike | null | undefined): number | undefined {
     return record.high * 0x100000000 + (record.low >>> 0);
   }
   return undefined;
-}
-
-async function transportFileBuffer(file: TransportFile): Promise<Buffer> {
-  if (file.buffer) {
-    return file.buffer;
-  }
-  if (!file.path) {
-    throw new Error(`Transport file ${file.filename} has no buffer or path.`);
-  }
-  const { readFile } = await import('node:fs/promises');
-  return readFile(file.path);
 }
 
 function cleanDisplayName(value: string | null | undefined): string | undefined {

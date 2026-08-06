@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import type { AppConfig } from '../src/platform/config/runtimeConfig';
 import { logger } from '../src/platform/logging/logger';
 import { TRANSPORT_TEXT_CHUNK_CHARACTER_LIMIT } from '../src/platform/transport/textChunking';
+import { OUTBOUND_DOCUMENT_MAX_BYTES } from '../src/platform/transport/transportFileLoader';
 import { WhatsappWebJsAdapter } from '../src/platform/transport/whatsappAdapter';
 
 const fake = vi.hoisted(() => ({
@@ -1583,6 +1584,29 @@ describe('WhatsappWebJsAdapter', () => {
         sendMediaAsDocument: true
       }
     });
+  });
+
+  it('rejects oversized documents before Web addressing or private fallback', async () => {
+    fake.client = new FakeWhatsappClient();
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+
+    await expect(adapter.sendDocument('member@lid', {
+      filename: 'oversized.pdf',
+      mimeType: 'application/pdf',
+      buffer: { length: OUTBOUND_DOCUMENT_MAX_BYTES + 1 } as unknown as Buffer
+    }, {
+      privateDeliveryFallback: {
+        chatId: 'group@g.us',
+        mentionedWids: ['member@lid']
+      }
+    })).rejects.toMatchObject({
+      certainty: 'not_sent',
+      code: 'file_too_large',
+      sizeBytes: OUTBOUND_DOCUMENT_MAX_BYTES + 1,
+      maxBytes: OUTBOUND_DOCUMENT_MAX_BYTES
+    });
+
+    expect(fake.client.sentMessages).toEqual([]);
   });
 
   it('verifies required private phone remotes for document sends', async () => {

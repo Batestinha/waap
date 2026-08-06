@@ -26,6 +26,7 @@ export interface ChatArchiveExportInput {
   since?: Date | undefined;
   until?: Date | undefined;
   skipAuthorization?: boolean | undefined;
+  maxBytes?: number | undefined;
 }
 
 export interface ChatArchiveExportDocument {
@@ -46,6 +47,39 @@ export interface ChatArchiveExportSummary {
   messageCount: number;
   chatTitle: string;
   format: ChatArchiveExportFormat;
+}
+
+export interface ChatArchiveExportTooLargeDetails extends ChatArchiveExportSummary {
+  maxBytes: number;
+}
+
+export class ChatArchiveExportTooLargeError extends Error {
+  readonly code = 'archive_export_too_large' as const;
+  readonly filename: string;
+  readonly mimeType: string;
+  readonly sizeBytes: number;
+  readonly maxBytes: number;
+  readonly messageCount: number;
+  readonly chatTitle: string;
+  readonly format: ChatArchiveExportFormat;
+
+  constructor(details: ChatArchiveExportTooLargeDetails) {
+    super(
+      `Archive export ${details.filename} is ${details.sizeBytes} bytes and exceeds the ${details.maxBytes}-byte limit.`
+    );
+    this.name = 'ChatArchiveExportTooLargeError';
+    this.filename = details.filename;
+    this.mimeType = details.mimeType;
+    this.sizeBytes = details.sizeBytes;
+    this.maxBytes = details.maxBytes;
+    this.messageCount = details.messageCount;
+    this.chatTitle = details.chatTitle;
+    this.format = details.format;
+  }
+}
+
+export function isChatArchiveExportTooLargeError(error: unknown): error is ChatArchiveExportTooLargeError {
+  return error instanceof ChatArchiveExportTooLargeError;
 }
 
 export class ChatArchiveExportService {
@@ -107,7 +141,7 @@ export class ChatArchiveExportService {
     const buffer = format === 'pdf'
       ? await this.pdfRenderer(renderPdfHtmlExport(renderInput))
       : Buffer.from(renderExport(renderInput), 'utf8');
-    return {
+    const document: ChatArchiveExportDocument = {
       filename: `${safeFilename(chatTitle)}-archive.${format}`,
       mimeType: mimeTypeForFormat(format),
       buffer,
@@ -117,6 +151,8 @@ export class ChatArchiveExportService {
       chatTitle,
       format
     };
+    assertChatArchiveExportSize(summaryForDocument(document), input.maxBytes);
+    return document;
   }
 
   async describeChatExport(input: ChatArchiveExportInput): Promise<ChatArchiveExportSummary> {
@@ -153,6 +189,33 @@ export class ChatArchiveExportService {
     }));
     return embedded;
   }
+}
+
+export function assertChatArchiveExportSize(
+  summary: ChatArchiveExportSummary,
+  maxBytes: number | undefined
+): void {
+  if (maxBytes === undefined) {
+    return;
+  }
+  if (!Number.isSafeInteger(maxBytes) || maxBytes < 0) {
+    throw new RangeError('Archive export maximum size must be a non-negative safe integer.');
+  }
+  if (summary.sizeBytes <= maxBytes) {
+    return;
+  }
+  throw new ChatArchiveExportTooLargeError({ ...summary, maxBytes });
+}
+
+function summaryForDocument(document: ChatArchiveExportDocument): ChatArchiveExportSummary {
+  return {
+    filename: document.filename,
+    mimeType: document.mimeType,
+    sizeBytes: document.buffer.length,
+    messageCount: document.messageCount,
+    chatTitle: document.chatTitle,
+    format: document.format
+  };
 }
 
 function countMessageTypes(messages: ChatArchiveSearchResult[]): Record<string, number> {

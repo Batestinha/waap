@@ -1,7 +1,59 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ChatArchiveExportService, type ChatArchiveSearchResult } from '../src/platform/chatArchive';
+import {
+  assertChatArchiveExportSize,
+  ChatArchiveExportService,
+  ChatArchiveExportTooLargeError,
+  type ChatArchiveExportSummary,
+  type ChatArchiveSearchResult
+} from '../src/platform/chatArchive';
+import { OUTBOUND_DOCUMENT_MAX_BYTES } from '../src/platform/transport/transportFileLoader';
 
 describe('ChatArchiveExportService', () => {
+  it('accepts exactly 100 MiB and rejects one byte more without allocating export fixtures', () => {
+    const summary: ChatArchiveExportSummary = {
+      filename: 'launch-group-archive.html',
+      mimeType: 'text/html; charset=utf-8',
+      sizeBytes: OUTBOUND_DOCUMENT_MAX_BYTES,
+      messageCount: 42,
+      chatTitle: 'Launch Group',
+      format: 'html'
+    };
+
+    expect(() => assertChatArchiveExportSize(summary, OUTBOUND_DOCUMENT_MAX_BYTES)).not.toThrow();
+    expect(() => assertChatArchiveExportSize({
+      ...summary,
+      sizeBytes: OUTBOUND_DOCUMENT_MAX_BYTES + 1
+    }, OUTBOUND_DOCUMENT_MAX_BYTES)).toThrow(ChatArchiveExportTooLargeError);
+  });
+
+  it('reports rendered export metadata on typed oversized failures', async () => {
+    const archive = {
+      listChats: vi.fn(async () => [{ chatId: 'group@g.us', chatDisplayName: 'Launch Group' }]),
+      listMessages: vi.fn(async () => [message('one'), message('two')])
+    };
+    const service = new ChatArchiveExportService(
+      archive as never,
+      { canReadChat: vi.fn(async () => true) } as never,
+      vi.fn(async () => Buffer.from('12345'))
+    );
+
+    await expect(service.exportChat({
+      actorWid: 'member@c.us',
+      chatId: 'group@g.us',
+      format: 'pdf',
+      maxBytes: 4
+    })).rejects.toMatchObject({
+      code: 'archive_export_too_large',
+      filename: 'launch-group-archive.pdf',
+      mimeType: 'application/pdf',
+      sizeBytes: 5,
+      maxBytes: 4,
+      messageCount: 2,
+      chatTitle: 'Launch Group',
+      format: 'pdf'
+    });
+  });
+
   it('exports the full retained chat as readable PDF by default', async () => {
     const archive = {
       listChats: vi.fn(async (_input: unknown) => [{

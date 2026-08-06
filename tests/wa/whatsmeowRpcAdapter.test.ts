@@ -18,6 +18,7 @@ import {
 } from '../support/transportTypes';
 import { WhatsmeowRpcAdapter, whatsmeowStoreDsn } from '../../src/platform/transport/whatsmeowRpcAdapter';
 import { TRANSPORT_TEXT_CHUNK_CHARACTER_LIMIT } from '../../src/platform/transport/textChunking';
+import { OUTBOUND_DOCUMENT_MAX_BYTES } from '../../src/platform/transport/transportFileLoader';
 
 describe('WhatsmeowRpcAdapter', () => {
   it('defaults the daemon store DSN to a dedicated whatsmeow schema', () => {
@@ -685,6 +686,29 @@ describe('WhatsmeowRpcAdapter', () => {
         forceDocument: true
       })
     }));
+  });
+
+  it('rejects oversized documents before RPC addressing or private fallback', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({ messageId: 'must-not-send' }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.sendDocument('member@lid', {
+      filename: 'oversized.html',
+      mimeType: 'text/html',
+      buffer: { length: OUTBOUND_DOCUMENT_MAX_BYTES + 1 } as unknown as Buffer
+    }, {
+      privateDeliveryFallback: {
+        chatId: 'group@g.us',
+        mentionedWids: ['member@lid']
+      }
+    })).rejects.toMatchObject({
+      certainty: 'not_sent',
+      code: 'file_too_large',
+      sizeBytes: OUTBOUND_DOCUMENT_MAX_BYTES + 1,
+      maxBytes: OUTBOUND_DOCUMENT_MAX_BYTES
+    });
+
+    expect(fetchImpl).not.toHaveBeenCalled();
   });
 
   it('reads chat messages through the daemon RPC API', async () => {

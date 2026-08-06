@@ -1,4 +1,4 @@
-import { mkdir, readFile, rm } from 'node:fs/promises';
+import { mkdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { AppConfig } from '../config/runtimeConfig';
 import { logger } from '../logging/logger';
@@ -18,6 +18,11 @@ import { preparePollContent } from './pollContract';
 import { recordTransportRawError } from './rawErrorLog';
 import { whatsappOutboundMimeType } from './mediaMimeType';
 import { splitTransportText } from './textChunking';
+import {
+  loadTransportFileBuffer,
+  NODE_BASE64_MAX_INPUT_BYTES,
+  OUTBOUND_DOCUMENT_MAX_BYTES
+} from './transportFileLoader';
 import {
   isDefinitelyNotSentTransportError,
   isPrivateAddressUnavailableTransportError,
@@ -746,7 +751,11 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
   }
 
   async sendDocument(chatId: string, file: TransportFile, options?: SendDocumentOptions): Promise<OutboundSendResult> {
-    const media = await this.messageMediaFromTransportFile(file, 'sendDocument');
+    const media = await this.messageMediaFromTransportFile(
+      file,
+      'sendDocument',
+      Math.min(OUTBOUND_DOCUMENT_MAX_BYTES, NODE_BASE64_MAX_INPUT_BYTES)
+    );
     return this.sendMessageWithPrivateDeliveryFallback({
       operation: 'sendDocument',
       requestedChatId: chatId,
@@ -1724,15 +1733,16 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     };
   }
 
-  private async messageMediaFromTransportFile(file: TransportFile, operation: string): Promise<unknown> {
+  private async messageMediaFromTransportFile(
+    file: TransportFile,
+    operation: string,
+    maxBytes = NODE_BASE64_MAX_INPUT_BYTES
+  ): Promise<unknown> {
+    const buffer = await loadTransportFileBuffer(file, { operation, maxBytes });
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const wwebjs = require('whatsapp-web.js') as {
       MessageMedia: new (mimeType: string, data: string, filename?: string) => unknown;
     };
-    const buffer = file.buffer ?? (file.path ? await readFile(file.path) : undefined);
-    if (!buffer) {
-      throw new Error(`${operation} requires either an in-memory buffer or a file path.`);
-    }
     return new wwebjs.MessageMedia(whatsappOutboundMimeType(file.mimeType), buffer.toString('base64'), file.filename);
   }
 

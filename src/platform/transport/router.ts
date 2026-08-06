@@ -12,7 +12,8 @@ import type {
   TransportQrCode,
   TransportReadyInfo,
   TransportRuntimeMode,
-  TransportStatusSnapshot
+  TransportStatusSnapshot,
+  TransportFile
 } from './transportTypes';
 import {
   OPTIONAL_TRANSPORT_METHOD_NAME_SET,
@@ -37,6 +38,10 @@ import { isTransportProviderUnavailableError } from './transportErrors';
 import { logger } from '../logging/logger';
 import { acknowledgedPairingCodeValue } from './pairingCode';
 import type { TransportProviderMethodPolicy } from './methodPolicy';
+import {
+  loadTransportFileBuffer,
+  OUTBOUND_DOCUMENT_MAX_BYTES
+} from './transportFileLoader';
 
 const PRIVATE_ADDRESS_FIRST_ARGUMENT_METHODS = new Set<TransportMethodName>([
   'sendText',
@@ -359,6 +364,9 @@ class TransportRouterCore {
     const providers = this.providersFor(methodName);
     if (providers.length === 0) {
       throw new TransportCapabilityError(methodName, this.providers.map((entry) => entry.id));
+    }
+    if (methodName === 'sendDocument') {
+      args = await preflightDocumentArguments(args);
     }
     if (methodName === 'getPollVotes') {
       return this.collectPollVotes(args);
@@ -1194,6 +1202,20 @@ class TransportRouterCore {
     }
     return this.compareProviderEntries(left, right);
   }
+}
+
+async function preflightDocumentArguments(args: readonly unknown[]): Promise<readonly unknown[]> {
+  const file = args[1] as TransportFile | undefined;
+  if (!file || typeof file !== 'object') {
+    return args;
+  }
+  const buffer = await loadTransportFileBuffer(file, {
+    operation: 'sendDocument',
+    maxBytes: OUTBOUND_DOCUMENT_MAX_BYTES
+  });
+  const preflightedArgs = [...args];
+  preflightedArgs[1] = { ...file, buffer };
+  return preflightedArgs;
 }
 
 function normalizeDisabledProviderMethods(

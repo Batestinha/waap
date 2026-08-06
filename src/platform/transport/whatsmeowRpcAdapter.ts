@@ -1,6 +1,6 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { createWriteStream } from 'node:fs';
-import { readFile, rm } from 'node:fs/promises';
+import { rm } from 'node:fs/promises';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -83,6 +83,11 @@ import {
   TransportProviderUnavailableError
 } from './transportErrors';
 import { splitTransportText, transportIdempotencyKeyForPart } from './textChunking';
+import {
+  loadTransportFileBuffer,
+  NODE_BASE64_MAX_INPUT_BYTES,
+  OUTBOUND_DOCUMENT_MAX_BYTES
+} from './transportFileLoader';
 
 interface WhatsmeowRpcAdapterOptions {
   baseUrl?: string | undefined;
@@ -577,7 +582,10 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
   }
 
   async sendMedia(chatId: string, file: TransportFile, options?: SendMediaOptions): Promise<OutboundSendResult> {
-    const dataBase64 = (await transportFileBuffer(file)).toString('base64');
+    const dataBase64 = (await loadTransportFileBuffer(file, {
+      operation: 'sendMedia',
+      maxBytes: NODE_BASE64_MAX_INPUT_BYTES
+    })).toString('base64');
     return this.sendWithPrivateDeliveryFallback({
       operation: 'sendMedia',
       requestedChatId: chatId,
@@ -608,7 +616,10 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
   }
 
   async sendDocument(chatId: string, file: TransportFile, options?: SendDocumentOptions): Promise<OutboundSendResult> {
-    const dataBase64 = (await transportFileBuffer(file)).toString('base64');
+    const dataBase64 = (await loadTransportFileBuffer(file, {
+      operation: 'sendDocument',
+      maxBytes: Math.min(OUTBOUND_DOCUMENT_MAX_BYTES, NODE_BASE64_MAX_INPUT_BYTES)
+    })).toString('base64');
     return this.sendWithPrivateDeliveryFallback({
       operation: 'sendDocument',
       requestedChatId: chatId,
@@ -927,11 +938,15 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
   }
 
   async setGroupPicture(chatId: string, file: TransportFile): Promise<void> {
+    const buffer = await loadTransportFileBuffer(file, {
+      operation: 'setGroupPicture',
+      maxBytes: NODE_BASE64_MAX_INPUT_BYTES
+    });
     await this.postOk('/v1/groups/picture', {
       chatId,
       filename: file.filename,
       mimeType: whatsappOutboundMimeType(file.mimeType),
-      dataBase64: (await transportFileBuffer(file)).toString('base64')
+      dataBase64: buffer.toString('base64')
     });
   }
 
@@ -1798,14 +1813,4 @@ function deliveryUnknownError(message: string, cause: unknown): TransportDeliver
 
 function remoteVerificationError(message: string): TransportDeliveryError {
   return new TransportDeliveryError(message, 'unknown', 'remote_verification_failed');
-}
-
-async function transportFileBuffer(file: TransportFile): Promise<Buffer> {
-  if (file.buffer) {
-    return file.buffer;
-  }
-  if (file.path) {
-    return readFile(file.path);
-  }
-  throw new Error(`Transport file ${file.filename} does not include a buffer or path.`);
 }

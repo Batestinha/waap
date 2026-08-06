@@ -17,6 +17,7 @@ export class TransportProviderUnavailableError extends Error {
 export type TransportDeliveryCertainty = 'not_sent' | 'unknown';
 
 export type TransportDeliveryErrorCode =
+  | 'file_too_large'
   | 'poll_content_invalid'
   | 'private_address_unavailable'
   | 'remote_verification_failed'
@@ -57,6 +58,37 @@ export class TransportGroupNotFoundError extends TransportDeliveryError {
     super(message, 'not_sent', 'group_not_found');
     this.name = 'TransportGroupNotFoundError';
   }
+}
+
+export interface TransportFileTooLargeDetails {
+  filename: string;
+  operation: string;
+  sizeBytes: number;
+  maxBytes: number;
+}
+
+export class TransportFileTooLargeError extends TransportDeliveryError {
+  readonly filename: string;
+  readonly operation: string;
+  readonly sizeBytes: number;
+  readonly maxBytes: number;
+
+  constructor(details: TransportFileTooLargeDetails) {
+    super(
+      `${details.operation} rejected ${details.filename}: ${details.sizeBytes} bytes exceeds the ${details.maxBytes}-byte limit.`,
+      'not_sent',
+      'file_too_large'
+    );
+    this.name = 'TransportFileTooLargeError';
+    this.filename = details.filename;
+    this.operation = details.operation;
+    this.sizeBytes = details.sizeBytes;
+    this.maxBytes = details.maxBytes;
+  }
+}
+
+export function isTransportFileTooLargeError(error: unknown): error is TransportFileTooLargeError {
+  return error instanceof TransportFileTooLargeError;
 }
 
 export function isTransportGroupNotFoundError(error: unknown): error is TransportGroupNotFoundError {

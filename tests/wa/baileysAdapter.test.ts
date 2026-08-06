@@ -3,8 +3,27 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { BaileysAdapter } from '../../src/platform/transport/baileysAdapter';
+import { OUTBOUND_DOCUMENT_MAX_BYTES } from '../../src/platform/transport/transportFileLoader';
 
 describe('BaileysAdapter', () => {
+  it('rejects oversized documents before requiring a socket or sending', async () => {
+    const importBaileys = vi.fn(async () => fakeBaileysModule([]));
+    const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, { importBaileys });
+
+    await expect(adapter.sendDocument('group@g.us', {
+      filename: 'oversized.pdf',
+      mimeType: 'application/pdf',
+      buffer: { length: OUTBOUND_DOCUMENT_MAX_BYTES + 1 } as unknown as Buffer
+    })).rejects.toMatchObject({
+      certainty: 'not_sent',
+      code: 'file_too_large',
+      sizeBytes: OUTBOUND_DOCUMENT_MAX_BYTES + 1,
+      maxBytes: OUTBOUND_DOCUMENT_MAX_BYTES
+    });
+
+    expect(importBaileys).not.toHaveBeenCalled();
+  });
+
   it('owns community link and unlink mutations', async () => {
     const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
     const baileys = fakeBaileysModule([], { connectionUpdates: [{ connection: 'open' }] });

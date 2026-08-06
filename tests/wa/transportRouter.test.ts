@@ -8,6 +8,7 @@ import {
   type TransportRouterOptions
 } from '../../src/platform/transport/router';
 import { TransportPairingCodeNotAcknowledgedError, TransportProviderUnavailableError } from '../../src/platform/transport/transportErrors';
+import { OUTBOUND_DOCUMENT_MAX_BYTES } from '../../src/platform/transport/transportFileLoader';
 import {
   MockTransportAdapter,
   type ChatMessageFetchOptions,
@@ -36,6 +37,38 @@ function createTransportRouter(
 }
 
 describe('createTransportRouter', () => {
+  it('rejects oversized documents before identity addressing or provider invocation', async () => {
+    const provider = new MockTransportAdapter();
+    const resolveDeliveryAddress = vi.fn(async (wid: string) => wid);
+    const resolveMentionAddress = vi.fn(async (wid: string) => wid);
+    const transport = createPlatformTransportRouter([{
+      id: 'whatsmeow',
+      adapter: provider,
+      capabilities: transportCapabilitySet(['sendDocument'])
+    }], {
+      mode: 'hybrid',
+      identityAddresses: { resolveDeliveryAddress, resolveMentionAddress }
+    });
+
+    await expect(transport.sendDocument('member@lid', {
+      filename: 'oversized.pdf',
+      mimeType: 'application/pdf',
+      buffer: { length: OUTBOUND_DOCUMENT_MAX_BYTES + 1 } as unknown as Buffer
+    }, {
+      privateDeliveryFallback: {
+        chatId: 'group@g.us',
+        mentionedWids: ['member@lid']
+      }
+    })).rejects.toMatchObject({
+      certainty: 'not_sent',
+      code: 'file_too_large'
+    });
+
+    expect(resolveDeliveryAddress).not.toHaveBeenCalled();
+    expect(resolveMentionAddress).not.toHaveBeenCalled();
+    expect(provider.sentMessages).toEqual([]);
+  });
+
   it('fails closed before identity-sensitive calls when the authoritative service is absent', async () => {
     const provider = new MockTransportAdapter();
     const transport = createPlatformTransportRouter([{
