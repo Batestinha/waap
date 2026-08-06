@@ -136,6 +136,18 @@ enum PluginInstallationStatus {
   REMOVED
 }
 
+enum PluginRuntimeConsumerKind {
+  ACCOUNT_RUNTIME
+  STANDALONE_WORKER
+}
+
+enum PluginRuntimeActivationState {
+  LOADING
+  ACTIVE
+  FAILED
+  STOPPED
+}
+
 enum PluginMigrationStatus {
   PENDING
   RUNNING
@@ -862,6 +874,50 @@ model PluginInstallation {
   @@index([pluginId, status])
   @@index([trustLevel])
   @@index([sourceKind])
+}
+
+model PluginRuntimeRevision {
+  id                 String   @id
+  revision           Int
+  desiredFingerprint String
+  reason             String
+  changeMetadataJson Json     @default("{}")
+  requestedBy        String?
+  requestedAt        DateTime @default(now())
+  activateAfter      DateTime @default(now())
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  @@index([activateAfter])
+  @@index([updatedAt])
+}
+
+model PluginRuntimeActivation {
+  consumerKey          String                       @id
+  consumerKind         PluginRuntimeConsumerKind
+  runtimeBindingId     String?
+  whatsAppAccountId    String?
+  processInstanceId    String
+  targetRevision       Int
+  targetFingerprint    String
+  loadedRevision       Int?
+  loadedFingerprint    String?
+  effectiveFingerprint String?
+  state                PluginRuntimeActivationState
+  startedAt            DateTime                     @default(now())
+  heartbeatAt          DateTime                     @default(now())
+  activatedAt          DateTime?
+  failedAt             DateTime?
+  stoppedAt            DateTime?
+  lastError            String?
+  createdAt            DateTime                     @default(now())
+  updatedAt            DateTime                     @updatedAt
+
+  @@index([consumerKind, state])
+  @@index([runtimeBindingId])
+  @@index([whatsAppAccountId])
+  @@index([loadedRevision])
+  @@index([heartbeatAt])
 }
 
 model PluginRegistrySource {
