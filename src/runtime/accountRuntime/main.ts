@@ -13,7 +13,6 @@ import {
   mentionsFromWids,
   type NormalizedMessage,
   type NormalizedParticipantChangeEvent,
-  type OutboundSendResult,
   quotedMessageIdFromQuotePolicy,
   requiredQuotePolicy,
   type TransportAdapter,
@@ -124,7 +123,6 @@ import {
   createChatArchiveTransport,
   LocalChatArchiveMediaStore,
   type ChatArchiveEligibleWriteResult,
-  type ChatArchiveExportDocument,
   type ChatArchiveExportFormat,
   type ChatArchiveReplayResult
 } from '../../platform/chatArchive';
@@ -159,11 +157,8 @@ import { EVENTS_PLUGIN_ID } from '../../plugins/official/community-events/manife
 import { resumeEventProvisioning } from '../../plugins/official/community-events/provisioningRecovery';
 import { eventsDatabase, getEvent } from '../../plugins/official/community-events/store';
 import { requireOfficialCommandRuntime } from '../../plugins/official/shared';
-import {
-  DEFAULT_ARCHIVE_HISTORY_INTRO_TEXT,
-  parseSendGroupHistoryConfig
-} from '../../plugins/official/send-group-history/config';
-import { sendableGroupHistoryMessageCount } from '../../plugins/official/send-group-history/systemMessages';
+import { parseSendGroupHistoryConfig } from '../../plugins/official/send-group-history/config';
+import { deliverConfiguredGroupHistoryManually } from './sendGroupHistoryManualDelivery';
 import { addressBookSyncManifest } from '../../plugins/official/address-book-sync/manifest';
 import { parseAddressBookSyncConfig, type AddressBookSyncConfig } from '../../plugins/official/address-book-sync/config';
 import { ADDRESS_BOOK_SYNC_PLUGIN_ID, planAddressBookSync } from '../../plugins/official/address-book-sync/sync';
@@ -181,7 +176,6 @@ import { cleanWhatsAppAccountDisplayName, formattedPhoneNumber } from '../../pla
 const SEND_GROUP_HISTORY_PLUGIN_ID = 'official.send-group-history';
 const COMMUNITY_PERMANENT_MEMBER_TAG_PLUGIN_ID = 'official.community-permanent-member-tag';
 const COMMUNITY_MEMBER_TAG_RECONCILE_JOB = 'reconcile-covered-groups';
-const SEND_GROUP_HISTORY_DAY_MS = 24 * 60 * 60 * 1000;
 const ADDRESS_BOOK_SYNC_BACKFILL_RESULT_LIMIT = 200;
 const PRIMARY_TRANSPORT_PROVIDER_REFRESH_INTERVAL_MS = 10_000;
 const GROUP_CAPABILITY_REFRESH_INTERVAL_MS = 60_000;
@@ -3672,188 +3666,17 @@ async function sendConfiguredGroupHistoryManually(
   const pluginConfig = parseSendGroupHistoryConfig(
     (await input.pluginManager.resolveConfig(SEND_GROUP_HISTORY_PLUGIN_ID, parsed.scopeId)).config
   );
-  const since = pluginConfig.historyDays
-    ? new Date(Date.now() - pluginConfig.historyDays * SEND_GROUP_HISTORY_DAY_MS)
-    : undefined;
-  const results = [];
-
-  for (const requestedWid of parsed.recipientWids) {
-    const recipient = await input.identityAddresses.resolveStableIdentity(requestedWid);
-    const firstFormat = pluginConfig.formats[0] ?? 'pdf';
-    const remainingFormats = pluginConfig.formats.slice(1);
-    const firstDocument = await input.chatArchiveExporter.exportChat({
-      actorWid: recipient.canonicalWid,
-      chatId: parsed.chatId,
-      format: firstFormat,
-      ...(since ? { since } : {}),
-      skipAuthorization: true
-    });
-
-    const sendableMessageCount = sendableGroupHistoryMessageCount(firstDocument);
-    if (sendableMessageCount === 0) {
-      const reason = firstDocument.messageCount === 0 ? 'empty-archive' : 'system-only-archive';
-      await input.audit.record({
-        scopeId: parsed.scopeId,
-        action: 'send-group-history.manual_skipped',
-        targetJson: sendGroupHistoryManualTarget(parsed, recipient),
-        metadataJson: {
-          reason,
-          messageCount: firstDocument.messageCount,
-          sendableMessageCount,
-          ...(firstDocument.messageTypeCounts ? { messageTypeCounts: firstDocument.messageTypeCounts } : {}),
-          ...(firstDocument.placeholderMessageTypeCounts
-            ? { placeholderMessageTypeCounts: firstDocument.placeholderMessageTypeCounts }
-            : {})
-        }
-      });
-      results.push({
-        requestedWid,
-        deliveryChatId: recipient.deliveryChatId,
-        canonicalWid: recipient.canonicalWid,
-        skipped: true,
-        reason
-      });
-      continue;
-    }
-
-    const documents: ChatArchiveExportDocument[] = [
-      firstDocument,
-      ...await Promise.all(remainingFormats.map((format) => input.chatArchiveExporter.exportChat({
-        actorWid: recipient.canonicalWid,
-        chatId: parsed.chatId,
-        format,
-        ...(since ? { since } : {}),
-        skipAuthorization: true
-      })))
-    ];
-    const introText = pluginConfig.introText.trim();
-    let firstDocumentText: string | undefined;
-    if (introText.length > 0) {
-      const t = await input.i18n.translatorForIdentity(recipient.identityId, parsed.scopeId);
-      firstDocumentText = renderSendGroupHistoryIntroText(
-        introText === DEFAULT_ARCHIVE_HISTORY_INTRO_TEXT
-          ? t('official.send-group-history.introText')
-          : introText,
-        firstDocument.chatTitle || parsed.chatId
-      );
-    }
-
-    for (const [index, document] of documents.entries()) {
-      const text = index === 0 ? firstDocumentText : undefined;
-      const file = {
-        filename: document.filename,
-        mimeType: document.mimeType,
-        buffer: document.buffer
-      };
-
-      try {
-        const sent = await sendManualGroupHistoryBundle(input.transport, recipient, file, text);
-
-        await input.audit.record({
-          scopeId: parsed.scopeId,
-          action: 'send-group-history.manual_sent',
-          targetJson: sendGroupHistoryManualTarget(parsed, recipient),
-          metadataJson: {
-            format: document.format,
-            filename: document.filename,
-            sizeBytes: document.buffer.length,
-            messageCount: document.messageCount,
-            sendableMessageCount,
-            ...(document.messageTypeCounts ? { messageTypeCounts: document.messageTypeCounts } : {}),
-            ...(document.placeholderMessageTypeCounts
-              ? { placeholderMessageTypeCounts: document.placeholderMessageTypeCounts }
-              : {}),
-            deliveryChatId: sent.deliveryChatId,
-            ...(sent.documentSent.messageId ? { messageId: sent.documentSent.messageId } : {}),
-            ...(sent.documentSent.remoteChatId ? { remoteChatId: sent.documentSent.remoteChatId } : {}),
-            ...(sent.documentSent.ack !== undefined ? { ack: sent.documentSent.ack } : {})
-          }
-        });
-        results.push({
-          requestedWid,
-          deliveryChatId: sent.deliveryChatId,
-          canonicalWid: recipient.canonicalWid,
-          format: document.format,
-          filename: document.filename,
-          sizeBytes: document.buffer.length,
-          messageCount: document.messageCount,
-          sendableMessageCount,
-          ...(document.messageTypeCounts ? { messageTypeCounts: document.messageTypeCounts } : {}),
-          ...(document.placeholderMessageTypeCounts
-            ? { placeholderMessageTypeCounts: document.placeholderMessageTypeCounts }
-            : {}),
-          ...(sent.documentSent.messageId ? { messageId: sent.documentSent.messageId } : {}),
-          ...(sent.documentSent.remoteChatId ? { remoteChatId: sent.documentSent.remoteChatId } : {}),
-          ...(sent.documentSent.ack !== undefined ? { ack: sent.documentSent.ack } : {})
-        });
-      } catch (error) {
-        const reason = errorMessage(error);
-        await input.audit.record({
-          scopeId: parsed.scopeId,
-          action: 'send-group-history.manual_failed',
-          targetJson: sendGroupHistoryManualTarget(parsed, recipient),
-          metadataJson: { reason, format: document.format }
-        });
-        results.push({
-          requestedWid,
-          deliveryChatId: recipient.deliveryChatId,
-          canonicalWid: recipient.canonicalWid,
-          failed: true,
-          reason,
-          format: document.format
-        });
-      }
-    }
-  }
-
-  return {
+  return deliverConfiguredGroupHistoryManually({
     scopeId: parsed.scopeId,
     chatId: parsed.chatId,
-    historySince: since?.toISOString() ?? null,
-    formats: pluginConfig.formats,
-    results
-  };
-}
-
-interface ManualGroupHistoryBundleSendResult {
-  deliveryChatId: string;
-  documentSent: OutboundSendResult;
-}
-
-async function sendManualGroupHistoryBundle(
-  transport: TransportAdapter,
-  recipient: Awaited<ReturnType<IdentityAddressService['resolveStableIdentity']>>,
-  file: TransportFile,
-  text: string | undefined
-): Promise<ManualGroupHistoryBundleSendResult> {
-  const caption = text?.trim() ? text : undefined;
-  const documentSent = await transport.sendDocument(recipient.deliveryChatId, file, {
-    waitForServerAck: true,
-    ...(caption ? { caption } : {})
+    recipientWids: parsed.recipientWids,
+    config: pluginConfig,
+    i18n: input.i18n,
+    transport: input.transport,
+    chatArchiveExporter: input.chatArchiveExporter,
+    identityAddresses: input.identityAddresses,
+    audit: input.audit
   });
-  return {
-    deliveryChatId: documentSent.deliveryChatId ?? recipient.deliveryChatId,
-    documentSent
-  };
-}
-
-function sendGroupHistoryManualTarget(
-  parsed: z.infer<typeof runtimeActionSchemas.sendGroupHistoryManual>,
-  recipient: Awaited<ReturnType<IdentityAddressService['resolveStableIdentity']>>
-): Record<string, unknown> {
-  return {
-    pluginId: SEND_GROUP_HISTORY_PLUGIN_ID,
-    scopeId: parsed.scopeId,
-    chatId: parsed.chatId,
-    identityId: recipient.identityId,
-    userWid: recipient.canonicalWid,
-    requestedWid: recipient.originalWid,
-    deliveryChatId: recipient.deliveryChatId
-  };
-}
-
-function renderSendGroupHistoryIntroText(text: string, groupDisplayName: string): string {
-  return text.replace(/\{groupDisplayName\}/g, groupDisplayName.trim() || groupDisplayName);
 }
 
 function errorMessage(error: unknown): string {

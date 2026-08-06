@@ -150,6 +150,11 @@ const sendGroupHistoryScopeParamsSchema = z.object({
   scopeId: z.string().trim().min(1)
 });
 const sendGroupHistoryScopeContextSchema = sendGroupHistoryScopeParamsSchema.merge(runtimeBindingQuerySchema);
+const sendGroupHistoryPreflightBodySchema = runtimeBindingQuerySchema.extend({
+  chatId: z.string().trim().regex(/^[^\s@]+@g\.us$/i),
+  formats: z.array(z.enum(['pdf', 'html', 'txt', 'json'])).min(1),
+  historyDays: z.number().int().positive().max(3650).nullable()
+}).strict();
 
 const assistantProviderTestSchema = z.object({
   provider: z.enum(ASSISTANT_MODEL_PROVIDERS),
@@ -1062,6 +1067,12 @@ function pluginsModule(): OperatorConsoleModule {
           ...(request.params as Record<string, unknown>),
           ...(request.query as Record<string, unknown>)
         }))
+      );
+      server.post('/api/v1/plugins/official.send-group-history/:scopeId/preflight', async (request) =>
+        deps.operations.sendGroupHistoryExportPreflight({
+          ...(request.params as Record<string, unknown>),
+          ...sendGroupHistoryPreflightBodySchema.parse(request.body ?? {})
+        })
       );
       server.post('/api/v1/plugins/official.nl-assistant/model-provider/test', async (request) => {
         const body = assistantProviderTestSchema.parse(request.body ?? {});

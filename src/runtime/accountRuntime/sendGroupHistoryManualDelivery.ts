@@ -1,0 +1,253 @@
+import type { AuditLogger } from '../../platform/audit/auditLog';
+import type { ChatArchiveExportService } from '../../platform/chatArchive/chatArchiveExportService';
+import type { I18nService } from '../../platform/i18n';
+import type {
+  IdentityAddressService,
+  StableIdentityAddressResolution
+} from '../../platform/identity/identityAddressService';
+import { isTransportFileTooLargeError } from '../../platform/transport/transportErrors';
+import { OUTBOUND_DOCUMENT_MAX_BYTES } from '../../platform/transport/transportFileLoader';
+import type { OutboundSendResult, TransportAdapter, TransportFile } from '../../platform/transport/transportTypes';
+import {
+  DEFAULT_ARCHIVE_HISTORY_INTRO_TEXT,
+  type SendGroupHistoryConfig
+} from '../../plugins/official/send-group-history/config';
+import {
+  ARCHIVE_DOCUMENT_TOO_LARGE_REASON,
+  appendSendGroupHistoryOmissionNotice,
+  prepareSendGroupHistoryDocuments,
+  sendGroupHistoryOmissionAuditMetadata
+} from '../../plugins/official/send-group-history/delivery';
+import { sendableGroupHistoryMessageCount } from '../../plugins/official/send-group-history/systemMessages';
+
+const PLUGIN_ID = 'official.send-group-history';
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+export async function deliverConfiguredGroupHistoryManually(input: {
+  scopeId: string;
+  chatId: string;
+  recipientWids: string[];
+  config: SendGroupHistoryConfig;
+  i18n: Pick<I18nService, 'translatorForIdentity'>;
+  transport: TransportAdapter;
+  chatArchiveExporter: Pick<ChatArchiveExportService, 'exportChat'>;
+  identityAddresses: Pick<IdentityAddressService, 'resolveStableIdentity'>;
+  audit: AuditLogger;
+  now?: Date | undefined;
+}): Promise<Record<string, unknown>> {
+  const since = input.config.historyDays
+    ? new Date((input.now ?? new Date()).getTime() - input.config.historyDays * DAY_MS)
+    : undefined;
+  const results = [];
+
+  for (const requestedWid of input.recipientWids) {
+    const recipient = await input.identityAddresses.resolveStableIdentity(requestedWid);
+    const preparation = await prepareSendGroupHistoryDocuments({
+      formats: input.config.formats,
+      maxBytes: OUTBOUND_DOCUMENT_MAX_BYTES,
+      exportFormat: (format) => input.chatArchiveExporter.exportChat({
+        actorWid: recipient.canonicalWid,
+        chatId: input.chatId,
+        format,
+        ...(since ? { since } : {}),
+        maxBytes: OUTBOUND_DOCUMENT_MAX_BYTES,
+        skipAuthorization: true
+      })
+    });
+    for (const omission of preparation.omissions) {
+      const omissionMetadata = sendGroupHistoryOmissionAuditMetadata(omission);
+      await input.audit.record({
+        scopeId: input.scopeId,
+        action: omission.status === 'too_large'
+          ? 'send-group-history.manual_skipped'
+          : 'send-group-history.manual_failed',
+        targetJson: manualTarget(input, recipient),
+        metadataJson: omissionMetadata
+      });
+      results.push({
+        requestedWid,
+        deliveryChatId: recipient.deliveryChatId,
+        canonicalWid: recipient.canonicalWid,
+        omitted: true,
+        status: omission.status,
+        ...omissionMetadata
+      });
+    }
+
+    const firstDocument = preparation.documents[0];
+    if (!firstDocument) {
+      continue;
+    }
+
+    const sendableMessageCount = sendableGroupHistoryMessageCount(firstDocument);
+    if (sendableMessageCount === 0) {
+      const reason = firstDocument.messageCount === 0 ? 'empty-archive' : 'system-only-archive';
+      await input.audit.record({
+        scopeId: input.scopeId,
+        action: 'send-group-history.manual_skipped',
+        targetJson: manualTarget(input, recipient),
+        metadataJson: {
+          reason,
+          messageCount: firstDocument.messageCount,
+          sendableMessageCount,
+          ...(firstDocument.messageTypeCounts ? { messageTypeCounts: firstDocument.messageTypeCounts } : {}),
+          ...(firstDocument.placeholderMessageTypeCounts
+            ? { placeholderMessageTypeCounts: firstDocument.placeholderMessageTypeCounts }
+            : {})
+        }
+      });
+      results.push({
+        requestedWid,
+        deliveryChatId: recipient.deliveryChatId,
+        canonicalWid: recipient.canonicalWid,
+        skipped: true,
+        reason
+      });
+      continue;
+    }
+
+    const t = await input.i18n.translatorForIdentity(recipient.identityId, input.scopeId);
+    const introText = input.config.introText.trim();
+    const configuredText = introText.length > 0
+      ? renderIntroText(
+          introText === DEFAULT_ARCHIVE_HISTORY_INTRO_TEXT
+            ? t('official.send-group-history.introText')
+            : introText,
+          firstDocument.chatTitle || input.chatId
+        )
+      : undefined;
+    const firstDocumentText = appendSendGroupHistoryOmissionNotice(
+      configuredText,
+      preparation.omissions,
+      t
+    );
+
+    for (const [index, document] of preparation.documents.entries()) {
+      const text = index === 0 ? firstDocumentText : undefined;
+      const file = {
+        filename: document.filename,
+        mimeType: document.mimeType,
+        buffer: document.buffer
+      };
+
+      try {
+        const sent = await sendManualBundle(input.transport, recipient, file, text);
+        await input.audit.record({
+          scopeId: input.scopeId,
+          action: 'send-group-history.manual_sent',
+          targetJson: manualTarget(input, recipient),
+          metadataJson: {
+            format: document.format,
+            filename: document.filename,
+            sizeBytes: document.buffer.length,
+            messageCount: document.messageCount,
+            sendableMessageCount,
+            ...(document.messageTypeCounts ? { messageTypeCounts: document.messageTypeCounts } : {}),
+            ...(document.placeholderMessageTypeCounts
+              ? { placeholderMessageTypeCounts: document.placeholderMessageTypeCounts }
+              : {}),
+            deliveryChatId: sent.deliveryChatId,
+            ...(sent.documentSent.messageId ? { messageId: sent.documentSent.messageId } : {}),
+            ...(sent.documentSent.remoteChatId ? { remoteChatId: sent.documentSent.remoteChatId } : {}),
+            ...(sent.documentSent.ack !== undefined ? { ack: sent.documentSent.ack } : {})
+          }
+        });
+        results.push({
+          requestedWid,
+          deliveryChatId: sent.deliveryChatId,
+          canonicalWid: recipient.canonicalWid,
+          format: document.format,
+          filename: document.filename,
+          sizeBytes: document.buffer.length,
+          messageCount: document.messageCount,
+          sendableMessageCount,
+          ...(document.messageTypeCounts ? { messageTypeCounts: document.messageTypeCounts } : {}),
+          ...(document.placeholderMessageTypeCounts
+            ? { placeholderMessageTypeCounts: document.placeholderMessageTypeCounts }
+            : {}),
+          ...(sent.documentSent.messageId ? { messageId: sent.documentSent.messageId } : {}),
+          ...(sent.documentSent.remoteChatId ? { remoteChatId: sent.documentSent.remoteChatId } : {}),
+          ...(sent.documentSent.ack !== undefined ? { ack: sent.documentSent.ack } : {})
+        });
+      } catch (error) {
+        const tooLarge = isTransportFileTooLargeError(error);
+        const reason = tooLarge ? ARCHIVE_DOCUMENT_TOO_LARGE_REASON : errorMessage(error);
+        const failureMetadata = {
+          reason,
+          phase: 'send',
+          format: document.format,
+          filename: tooLarge ? error.filename : document.filename,
+          sizeBytes: tooLarge ? error.sizeBytes : document.buffer.length,
+          maxBytes: tooLarge ? error.maxBytes : OUTBOUND_DOCUMENT_MAX_BYTES,
+          messageCount: document.messageCount
+        };
+        await input.audit.record({
+          scopeId: input.scopeId,
+          action: tooLarge ? 'send-group-history.manual_skipped' : 'send-group-history.manual_failed',
+          targetJson: manualTarget(input, recipient),
+          metadataJson: failureMetadata
+        });
+        results.push({
+          requestedWid,
+          deliveryChatId: recipient.deliveryChatId,
+          canonicalWid: recipient.canonicalWid,
+          ...(tooLarge ? { omitted: true, status: 'too_large' } : { failed: true }),
+          ...failureMetadata
+        });
+      }
+    }
+  }
+
+  return {
+    scopeId: input.scopeId,
+    chatId: input.chatId,
+    historySince: since?.toISOString() ?? null,
+    formats: input.config.formats,
+    results
+  };
+}
+
+interface ManualBundleSendResult {
+  deliveryChatId: string;
+  documentSent: OutboundSendResult;
+}
+
+async function sendManualBundle(
+  transport: TransportAdapter,
+  recipient: StableIdentityAddressResolution,
+  file: TransportFile,
+  text: string | undefined
+): Promise<ManualBundleSendResult> {
+  const caption = text?.trim() ? text : undefined;
+  const documentSent = await transport.sendDocument(recipient.deliveryChatId, file, {
+    waitForServerAck: true,
+    ...(caption ? { caption } : {})
+  });
+  return {
+    deliveryChatId: documentSent.deliveryChatId ?? recipient.deliveryChatId,
+    documentSent
+  };
+}
+
+function manualTarget(
+  input: { scopeId: string; chatId: string },
+  recipient: StableIdentityAddressResolution
+): Record<string, unknown> {
+  return {
+    pluginId: PLUGIN_ID,
+    scopeId: input.scopeId,
+    chatId: input.chatId,
+    identityId: recipient.identityId,
+    userWid: recipient.canonicalWid,
+    requestedWid: recipient.originalWid,
+    deliveryChatId: recipient.deliveryChatId
+  };
+}
+
+function renderIntroText(text: string, groupDisplayName: string): string {
+  return text.replace(/\{groupDisplayName\}/g, groupDisplayName.trim() || groupDisplayName);
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}

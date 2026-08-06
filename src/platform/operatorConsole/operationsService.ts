@@ -80,6 +80,7 @@ import {
   ChatArchiveExportService,
   ChatArchiveService,
   LocalChatArchiveMediaStore,
+  isChatArchiveExportTooLargeError,
   type ChatArchivePolicy,
   type ChatArchiveExportFormat
 } from '../chatArchive';
@@ -129,9 +130,13 @@ import {
   type StoredEventRecord,
   type StoredEventVote
 } from '../../plugins/official/community-events/store';
-import { parseSendGroupHistoryConfig } from '../../plugins/official/send-group-history/config';
+import {
+  SEND_GROUP_HISTORY_EXPORT_FORMATS,
+  parseSendGroupHistoryConfig
+} from '../../plugins/official/send-group-history/config';
 import { sendableGroupHistoryMessageCount } from '../../plugins/official/send-group-history/systemMessages';
 import { migrateOfficialPluginIds } from '../pluginRuntime/manager/officialPluginIdMigration';
+import { OUTBOUND_DOCUMENT_MAX_BYTES } from '../transport/transportFileLoader';
 
 const REQUIRED_OPERATOR_CONSOLE_TABLES = [
   'GroupRegistry',
@@ -273,6 +278,12 @@ const sendGroupHistoryScopeParamsSchema = z.object({
   scopeId: z.string().trim().min(1)
 });
 const sendGroupHistoryScopeContextSchema = sendGroupHistoryScopeParamsSchema.merge(selectedRuntimeSchema);
+const sendGroupHistoryPreflightInputSchema = sendGroupHistoryScopeContextSchema.extend({
+  chatId: groupChatIdSchema,
+  formats: z.array(z.enum(SEND_GROUP_HISTORY_EXPORT_FORMATS)).min(1)
+    .transform((formats) => [...new Set(formats)]),
+  historyDays: z.number().int().positive().max(3650).nullable()
+}).strict();
 
 type ChatArchiveBrowseInput = z.infer<typeof chatArchiveBrowseInputSchema>;
 type ChatArchiveDeleteInput = z.infer<typeof chatArchiveDeleteInputSchema>;
@@ -3353,6 +3364,7 @@ export class OperatorConsoleOperationsService {
         enabled: false,
         ensureArchivePolicy: true,
         archivePolicy: { active: false, source: 'database-unavailable' },
+        maxDocumentBytes: OUTBOUND_DOCUMENT_MAX_BYTES,
         groups: [],
         warnings: ['Archive database is unavailable.'],
         database
@@ -3420,12 +3432,92 @@ export class OperatorConsoleOperationsService {
       scopeId: parsed.scopeId,
       enabled: await manager.isEnabled(SEND_GROUP_HISTORY_PLUGIN_ID, parsed.scopeId),
       ensureArchivePolicy: config.ensureArchivePolicy,
+      formats: config.formats,
       historyDays: config.historyDays,
       historySince: historySince?.toISOString() ?? null,
+      maxDocumentBytes: OUTBOUND_DOCUMENT_MAX_BYTES,
       archivePolicy: policyStatus,
       groups: groupRows,
       warnings: archiveHistoryPreparationWarnings(policyStatus.active === true, groupRows),
       database
+    };
+  }
+
+  async sendGroupHistoryExportPreflight(input: unknown = {}) {
+    const parsed = sendGroupHistoryPreflightInputSchema.parse(input ?? {});
+    const context = await this.resolveRuntimeContext(parsed);
+    const database = await this.databaseStatus();
+    if (!database.ok) {
+      throw httpError(503, 'Archive database is unavailable.');
+    }
+
+    const targetScopeIds = await this.scopeDescendantIds(context, parsed.scopeId);
+    const group = (await this.sendGroupHistoryGroups(context, targetScopeIds))
+      .find((candidate) => candidate.chatId === parsed.chatId);
+    if (!group) {
+      throw httpError(404, `Managed group ${parsed.chatId} is not covered by scope ${parsed.scopeId}.`);
+    }
+
+    const historySince = sendGroupHistorySince(parsed.historyDays);
+    const exporter = new ChatArchiveExportService(
+      this.chatArchiveForRuntime(context),
+      this.chatArchiveAccessForRuntime(context)
+    );
+    const results = [];
+    for (const format of parsed.formats) {
+      try {
+        const document = await exporter.exportChat({
+          actorWid: OPERATOR_CONSOLE_ACTOR_WID,
+          chatId: parsed.chatId,
+          format,
+          ...(historySince ? { since: historySince } : {}),
+          maxBytes: OUTBOUND_DOCUMENT_MAX_BYTES,
+          skipAuthorization: true
+        });
+        results.push({
+          status: 'ready',
+          format: document.format,
+          filename: document.filename,
+          sizeBytes: document.buffer.length,
+          maxBytes: OUTBOUND_DOCUMENT_MAX_BYTES,
+          messageCount: document.messageCount
+        });
+      } catch (error) {
+        if (isChatArchiveExportTooLargeError(error)) {
+          results.push({
+            status: 'too_large',
+            reason: 'archive-document-too-large',
+            phase: 'preflight',
+            format: error.format,
+            filename: error.filename,
+            sizeBytes: error.sizeBytes,
+            maxBytes: error.maxBytes,
+            messageCount: error.messageCount
+          });
+          continue;
+        }
+        results.push({
+          status: 'failed',
+          phase: 'export',
+          format,
+          filename: null,
+          sizeBytes: null,
+          maxBytes: OUTBOUND_DOCUMENT_MAX_BYTES,
+          messageCount: null,
+          reason: errorMessageText(error)
+        });
+      }
+    }
+
+    return {
+      pluginId: SEND_GROUP_HISTORY_PLUGIN_ID,
+      scopeId: parsed.scopeId,
+      chatId: parsed.chatId,
+      displayName: group.displayName,
+      historyDays: parsed.historyDays,
+      historySince: historySince?.toISOString() ?? null,
+      maxDocumentBytes: OUTBOUND_DOCUMENT_MAX_BYTES,
+      results
     };
   }
 

@@ -206,7 +206,7 @@
       ],
       "versions": [
         {
-          "version": "0.3.0",
+          "version": "0.3.1",
           "coreApiRange": ">=0.2.0",
           "source": {
             "kind": "directory",
@@ -255,6 +255,7 @@
                   "builderId": "official.send-group-history.prepare-history.v1",
                   "builderEndpoints": {
                     "state": "/api/v1/plugins/official.send-group-history/:scopeId/preparation",
+                    "preflight": "/api/v1/plugins/official.send-group-history/:scopeId/preflight",
                     "ensurePolicy": "/api/v1/operator-console/actions/official.send-group-history.ensureArchivePolicy",
                     "replay": "/api/v1/operator-console/actions/chatArchive.replayNow"
                   },
@@ -401,7 +402,7 @@
                 "id": "plugin.official.send-group-history.introText",
                 "path": "introText",
                 "label": "Archive caption",
-                "description": "Caption sent with the first selected archive document. Leave blank to send only the documents.",
+                "description": "Caption sent with the first successfully prepared, within-limit archive document. Leave blank to send only the documents unless an omission notice is needed.",
                 "section": "Send Group History",
                 "order": 60,
                 "schema": {
@@ -410,7 +411,7 @@
                 "ui": {
                   "widget": "builder",
                   "builderId": "official.send-group-history.prepare-history.v1",
-                  "helpText": "Caption sent with the first selected archive document. Leave blank to send only the documents."
+                  "helpText": "Caption sent with the first successfully prepared, within-limit archive document. Leave blank to send only the documents unless an omission notice is needed."
                 }
               },
               {

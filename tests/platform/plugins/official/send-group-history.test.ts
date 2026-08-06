@@ -1,5 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { ChatArchiveExportFormat } from '../../../../src/platform/chatArchive/chatArchiveExportService';
+import {
+  ChatArchiveExportTooLargeError,
+  type ChatArchiveExportFormat
+} from '../../../../src/platform/chatArchive/chatArchiveExportService';
 import type { PluginAction } from '../../../../src/platform/pluginRuntime/runtime/pluginActionTypes';
 import type { PluginParticipantChangeEvent } from '../../../../src/platform/pluginRuntime/types';
 import { MemoryPluginEphemeralStore } from '../../../../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
@@ -13,6 +16,7 @@ import {
 } from '../../../../src/plugins/official/send-group-history/systemMessages';
 import { runtimeContext } from './testUtils';
 import { identityAddressResolution } from '../../../identityAddressTestDouble';
+import { OUTBOUND_DOCUMENT_MAX_BYTES } from '../../../../src/platform/transport/transportFileLoader';
 
 describe('official.send-group-history', () => {
   it('defaults policy preparation on without enabling delivery', () => {
@@ -107,6 +111,7 @@ describe('official.send-group-history', () => {
       actorWid: 'new@c.us',
       chatId: 'group@g.us',
       format: 'pdf',
+      maxBytes: OUTBOUND_DOCUMENT_MAX_BYTES,
       skipAuthorization: true
     });
     expect(actions).toEqual([
@@ -124,11 +129,11 @@ describe('official.send-group-history', () => {
           action: 'send-group-history.sent',
           metadataJson: expect.objectContaining({ messageCount: 12 })
         }),
-        failureAudit: {
+        failureAudit: expect.objectContaining({
           action: 'send-group-history.failed',
           targetJson: expect.any(Object),
-          metadataJson: { format: 'pdf' }
-        }
+          metadataJson: expect.objectContaining({ phase: 'send', format: 'pdf' })
+        })
       }
     ]);
   });
@@ -165,6 +170,149 @@ describe('official.send-group-history', () => {
     ]);
     expect(actions.slice(1).map((action) => action.type === 'message.sendTextAndDocument' ? action.file.filename : ''))
       .toEqual(['group-archive.pdf', 'group-archive.txt', 'group-archive.json']);
+  });
+
+  it('omits oversized HTML, continues with PDF, and moves the localized caption', async () => {
+    const exportChatArchive = vi.fn(async (input: { format: ChatArchiveExportFormat }) => {
+      if (input.format === 'html') {
+        throw archiveTooLargeError('html', 441 * 1024 * 1024);
+      }
+      return archiveDocument({ format: input.format });
+    });
+    const hooks = createSendGroupHistoryHooks(runtimeContext({
+      pluginId: sendGroupHistoryManifest.pluginId,
+      manifest: sendGroupHistoryManifest,
+      config: {
+        enabled: true,
+        introText: 'HTML and PDF history follows.',
+        formats: ['html', 'pdf']
+      },
+      exportChatArchive
+    }));
+
+    const actions = await hookActions(hooks.onParticipantChange?.(participantEvent()));
+
+    expect(exportChatArchive.mock.calls.map(([input]) => input.format)).toEqual(['html', 'pdf']);
+    expect(actions).toEqual([
+      expect.objectContaining({
+        type: 'audit.record',
+        action: 'send-group-history.skipped',
+        metadataJson: {
+          reason: 'archive-document-too-large',
+          phase: 'preflight',
+          format: 'html',
+          filename: 'group-archive.html',
+          sizeBytes: 441 * 1024 * 1024,
+          maxBytes: OUTBOUND_DOCUMENT_MAX_BYTES,
+          messageCount: 3
+        }
+      }),
+      expect.objectContaining({
+        type: 'message.sendTextAndDocument',
+        file: expect.objectContaining({ filename: 'group-archive.pdf' }),
+        text: 'HTML and PDF history follows.\n\nSome requested archive formats were omitted because they could not be prepared or exceeded the delivery limit: HTML.'
+      })
+    ]);
+  });
+
+  it('continues past oversized middle and last formats in configured order', async () => {
+    const exportChatArchive = vi.fn(async (input: { format: ChatArchiveExportFormat }) => {
+      if (input.format === 'html') {
+        throw archiveTooLargeError('html', OUTBOUND_DOCUMENT_MAX_BYTES + 1);
+      }
+      if (input.format === 'json') {
+        throw archiveTooLargeError('json', OUTBOUND_DOCUMENT_MAX_BYTES + 1);
+      }
+      return archiveDocument({ format: input.format });
+    });
+    const hooks = createSendGroupHistoryHooks(runtimeContext({
+      pluginId: sendGroupHistoryManifest.pluginId,
+      manifest: sendGroupHistoryManifest,
+      config: {
+        enabled: true,
+        introText: '',
+        formats: ['pdf', 'html', 'txt', 'json']
+      },
+      exportChatArchive
+    }));
+
+    const actions = await hookActions(hooks.onParticipantChange?.(participantEvent()));
+    const sends = actions.filter((action) => action.type === 'message.sendTextAndDocument');
+
+    expect(exportChatArchive.mock.calls.map(([input]) => input.format)).toEqual(['pdf', 'html', 'txt', 'json']);
+    expect(sends.map((action) => action.file.filename)).toEqual(['group-archive.pdf', 'group-archive.txt']);
+    expect(sends[0]).toEqual(expect.objectContaining({
+      text: 'Some requested archive formats were omitted because they could not be prepared or exceeded the delivery limit: HTML, JSON.'
+    }));
+    expect(actions).toContainEqual(expect.objectContaining({
+      action: 'send-group-history.skipped',
+      metadataJson: expect.objectContaining({
+        phase: 'preflight',
+        format: 'html',
+        reason: 'archive-document-too-large'
+      })
+    }));
+    expect(actions).toContainEqual(expect.objectContaining({
+      action: 'send-group-history.skipped',
+      metadataJson: expect.objectContaining({
+        phase: 'preflight',
+        format: 'json',
+        reason: 'archive-document-too-large'
+      })
+    }));
+  });
+
+  it('continues after an independent format export failure', async () => {
+    const exportChatArchive = vi.fn(async (input: { format: ChatArchiveExportFormat }) => {
+      if (input.format === 'html') {
+        throw new Error('HTML renderer unavailable');
+      }
+      return archiveDocument({ format: input.format });
+    });
+    const hooks = createSendGroupHistoryHooks(runtimeContext({
+      pluginId: sendGroupHistoryManifest.pluginId,
+      manifest: sendGroupHistoryManifest,
+      config: { enabled: true, introText: '', formats: ['html', 'pdf'] },
+      exportChatArchive
+    }));
+
+    const actions = await hookActions(hooks.onParticipantChange?.(participantEvent()));
+
+    expect(exportChatArchive.mock.calls.map(([input]) => input.format)).toEqual(['html', 'pdf']);
+    expect(actions).toContainEqual(expect.objectContaining({
+      action: 'send-group-history.failed',
+      metadataJson: expect.objectContaining({ phase: 'export', format: 'html', reason: 'HTML renderer unavailable' })
+    }));
+    expect(actions).toContainEqual(expect.objectContaining({
+      type: 'message.sendTextAndDocument',
+      file: expect.objectContaining({ filename: 'group-archive.pdf' })
+    }));
+  });
+
+  it('keeps the dedupe marker when every configured format is oversized', async () => {
+    const exportChatArchive = vi.fn(async (input: { format: ChatArchiveExportFormat }) => {
+      throw archiveTooLargeError(input.format, OUTBOUND_DOCUMENT_MAX_BYTES + 1);
+    });
+    const ephemeralStore = new MemoryPluginEphemeralStore(sendGroupHistoryManifest.pluginId);
+    const hooks = createSendGroupHistoryHooks(runtimeContext({
+      pluginId: sendGroupHistoryManifest.pluginId,
+      manifest: sendGroupHistoryManifest,
+      config: { enabled: true, formats: ['html', 'pdf'] },
+      ephemeralStore,
+      exportChatArchive
+    }));
+    const event = participantEvent();
+
+    const first = await hookActions(hooks.onParticipantChange?.(event));
+    const second = await hookActions(hooks.onParticipantChange?.(event));
+
+    expect(first.filter((action) => action.type === 'message.sendTextAndDocument')).toHaveLength(0);
+    expect(first.filter((action) => action.type === 'audit.record')).toHaveLength(2);
+    expect(second).toEqual([expect.objectContaining({
+      action: 'send-group-history.skipped',
+      metadataJson: expect.objectContaining({ reason: 'duplicate-event' })
+    })]);
+    expect(exportChatArchive).toHaveBeenCalledTimes(2);
   });
 
   it('sends on approved membership requests without sending on request events', async () => {
@@ -235,6 +383,7 @@ describe('official.send-group-history', () => {
       chatId: 'group@g.us',
       format: 'pdf',
       since: new Date('2026-06-30T10:00:00.000Z'),
+      maxBytes: OUTBOUND_DOCUMENT_MAX_BYTES,
       skipAuthorization: true
     });
   });
@@ -410,8 +559,8 @@ describe('official.send-group-history', () => {
     })]);
   });
 
-  it('sends archive documents without applying a plugin size ceiling', async () => {
-    const buffer = Buffer.from('%PDF-large');
+  it('passes the platform document ceiling to archive export', async () => {
+    const buffer = Buffer.from('%PDF-bounded');
     const exportChatArchive = vi.fn(async () => archiveDocument({ buffer }));
     const hooks = createSendGroupHistoryHooks(runtimeContext({
       pluginId: sendGroupHistoryManifest.pluginId,
@@ -422,6 +571,9 @@ describe('official.send-group-history', () => {
 
     const actions = await hookActions(hooks.onParticipantChange?.(participantEvent()));
 
+    expect(exportChatArchive).toHaveBeenCalledWith(expect.objectContaining({
+      maxBytes: OUTBOUND_DOCUMENT_MAX_BYTES
+    }));
     expect(actions).toEqual([
       expect.objectContaining({
         type: 'message.sendTextAndDocument',
@@ -514,6 +666,7 @@ describe('official.send-group-history', () => {
       actorWid: '351962326736@c.us',
       chatId: 'group@g.us',
       format: 'pdf',
+      maxBytes: OUTBOUND_DOCUMENT_MAX_BYTES,
       skipAuthorization: true
     });
     expect(first).toEqual([
@@ -559,7 +712,11 @@ describe('official.send-group-history', () => {
 
     expect(first).toEqual([expect.objectContaining({
       action: 'send-group-history.failed',
-      metadataJson: { reason: 'export failed' }
+      metadataJson: expect.objectContaining({
+        reason: 'export failed',
+        phase: 'export',
+        format: 'pdf'
+      })
     })]);
     expect(second.some((action) => action.type === 'message.sendTextAndDocument')).toBe(true);
     expect(exportChatArchive).toHaveBeenCalledTimes(2);
@@ -613,6 +770,18 @@ function archiveDocument(overrides: Partial<{
     chatTitle: overrides.chatTitle ?? 'Group',
     format
   };
+}
+
+function archiveTooLargeError(format: ChatArchiveExportFormat, sizeBytes: number): ChatArchiveExportTooLargeError {
+  return new ChatArchiveExportTooLargeError({
+    filename: `group-archive.${format}`,
+    mimeType: archiveMimeType(format),
+    sizeBytes,
+    maxBytes: OUTBOUND_DOCUMENT_MAX_BYTES,
+    messageCount: 3,
+    chatTitle: 'Group',
+    format
+  });
 }
 
 function archiveMimeType(format: ChatArchiveExportFormat): string {

@@ -24,6 +24,11 @@ import { ScopeDuplicationService } from '../src/platform/governance/scopes/scope
 import { createPluginDatabaseRegistry, migratePluginDatabases } from '../src/platform/pluginRuntime/runtime/pluginDatabase';
 import type { ChatArchivePolicy } from '../src/platform/chatArchive/chatArchiveService';
 import {
+  ChatArchiveExportService,
+  ChatArchiveExportTooLargeError
+} from '../src/platform/chatArchive/chatArchiveExportService';
+import { OUTBOUND_DOCUMENT_MAX_BYTES } from '../src/platform/transport/transportFileLoader';
+import {
   DEFAULT_EVENT_CALENDAR_HINT_TEMPLATE,
   DEFAULT_EVENT_EDIT_ANNOUNCEMENT_TEMPLATE,
   DEFAULT_EVENT_WEATHER_TEMPLATE,
@@ -3432,6 +3437,16 @@ describe('operator console', () => {
     expect(controls).toContain("control('formats'");
     expect(controls).toContain("control('ensureArchivePolicy'");
     expect(modules).toContain('/api/v1/plugins/official.send-group-history/:scopeId/preparation');
+    expect(modules).toContain('/api/v1/plugins/official.send-group-history/:scopeId/preflight');
+    expect(controls).toContain("preflight: '/api/v1/plugins/official.send-group-history/:scopeId/preflight'");
+    expect(app).toContain('Check sizes');
+    expect(app).toContain('Search groups by name or chat ID');
+    expect(app).toContain('sendGroupHistoryFilteredGroups(groups, groupSearch)');
+    expect(app).toContain('setPreflightResults({});');
+    expect(app).toContain('function SendGroupHistoryPreflightResult');
+    expect(app).toContain('exceeds ${formatSendGroupHistoryBytes(maxBytes)}');
+    expect(app).toContain("builderEndpoint(props.control, 'preflight'");
+    expect(app).not.toContain('Promise.all(groups.map');
     expect(app).not.toContain('historyDisplayNameTemplate');
     expect(controls).not.toContain("control('historyDisplayNameTemplate'");
     expect(app).not.toContain('/api/v1/groups?filter=ENROLLED');
@@ -3452,6 +3467,113 @@ describe('operator console', () => {
     expect(css).toContain('.archive-chat-card');
     expect(css).toContain('.archive-replay-summary');
     expect(css).not.toContain('.archive-managed-group-row');
+  });
+
+  it('preflights configured history formats sequentially for groups covered by the selected scope', async () => {
+    const operations = new OperatorConsoleOperationsService(
+      {} as never,
+      appConfig({ WHATSAPP_ACCOUNT_ID: 'docker-local' })
+    );
+    const internals = operations as unknown as {
+      resolveRuntimeContext(input: unknown): Promise<{ runtimeBindingId: string }>;
+      scopeDescendantIds(context: unknown, scopeId: string): Promise<string[]>;
+      sendGroupHistoryGroups(context: unknown, scopeIds: string[]): Promise<Array<{ chatId: string; displayName: string }>>;
+      chatArchiveForRuntime(context: unknown): unknown;
+      chatArchiveAccessForRuntime(context: unknown): unknown;
+    };
+    vi.spyOn(operations, 'databaseStatus').mockResolvedValue({ ok: true } as never);
+    vi.spyOn(internals, 'resolveRuntimeContext').mockResolvedValue({ runtimeBindingId: 'runtime-1' });
+    vi.spyOn(internals, 'scopeDescendantIds').mockResolvedValue(['scope-1', 'scope-child']);
+    vi.spyOn(internals, 'sendGroupHistoryGroups').mockResolvedValue([{
+      chatId: 'group@g.us',
+      displayName: 'Principal'
+    }]);
+    vi.spyOn(internals, 'chatArchiveForRuntime').mockReturnValue({});
+    vi.spyOn(internals, 'chatArchiveAccessForRuntime').mockReturnValue({});
+    const renderedFormats: string[] = [];
+    vi.spyOn(ChatArchiveExportService.prototype, 'exportChat').mockImplementation(async (input) => {
+      renderedFormats.push(input.format ?? 'pdf');
+      if (input.format === 'html') {
+        throw new ChatArchiveExportTooLargeError({
+          filename: 'principal-archive.html',
+          mimeType: 'text/html; charset=utf-8',
+          sizeBytes: 441 * 1024 * 1024,
+          maxBytes: OUTBOUND_DOCUMENT_MAX_BYTES,
+          messageCount: 23,
+          chatTitle: 'Principal',
+          format: 'html'
+        });
+      }
+      return {
+        filename: 'principal-archive.pdf',
+        mimeType: 'application/pdf',
+        buffer: Buffer.from('%PDF-ready'),
+        messageCount: 23,
+        chatTitle: 'Principal',
+        format: 'pdf'
+      };
+    });
+
+    const result = await operations.sendGroupHistoryExportPreflight({
+      runtimeBindingId: 'runtime-1',
+      scopeId: 'scope-1',
+      chatId: 'group@g.us',
+      formats: ['html', 'pdf'],
+      historyDays: 7
+    });
+
+    expect(renderedFormats).toEqual(['html', 'pdf']);
+    expect(result).toMatchObject({
+      chatId: 'group@g.us',
+      displayName: 'Principal',
+      maxDocumentBytes: OUTBOUND_DOCUMENT_MAX_BYTES,
+      results: [
+        {
+          status: 'too_large',
+          format: 'html',
+          sizeBytes: 441 * 1024 * 1024,
+          maxBytes: OUTBOUND_DOCUMENT_MAX_BYTES,
+          messageCount: 23
+        },
+        {
+          status: 'ready',
+          format: 'pdf',
+          sizeBytes: Buffer.byteLength('%PDF-ready'),
+          maxBytes: OUTBOUND_DOCUMENT_MAX_BYTES,
+          messageCount: 23
+        }
+      ]
+    });
+    expect(ChatArchiveExportService.prototype.exportChat).toHaveBeenCalledWith(expect.objectContaining({
+      maxBytes: OUTBOUND_DOCUMENT_MAX_BYTES,
+      since: expect.any(Date)
+    }));
+  });
+
+  it('refuses send-history preflight outside the selected scope before rendering exports', async () => {
+    const operations = new OperatorConsoleOperationsService(
+      {} as never,
+      appConfig({ WHATSAPP_ACCOUNT_ID: 'docker-local' })
+    );
+    const internals = operations as unknown as {
+      resolveRuntimeContext(input: unknown): Promise<{ runtimeBindingId: string }>;
+      scopeDescendantIds(context: unknown, scopeId: string): Promise<string[]>;
+      sendGroupHistoryGroups(context: unknown, scopeIds: string[]): Promise<Array<{ chatId: string; displayName: string }>>;
+    };
+    vi.spyOn(operations, 'databaseStatus').mockResolvedValue({ ok: true } as never);
+    vi.spyOn(internals, 'resolveRuntimeContext').mockResolvedValue({ runtimeBindingId: 'runtime-1' });
+    vi.spyOn(internals, 'scopeDescendantIds').mockResolvedValue(['scope-1']);
+    vi.spyOn(internals, 'sendGroupHistoryGroups').mockResolvedValue([]);
+    const exportChat = vi.spyOn(ChatArchiveExportService.prototype, 'exportChat');
+
+    await expect(operations.sendGroupHistoryExportPreflight({
+      runtimeBindingId: 'runtime-1',
+      scopeId: 'scope-1',
+      chatId: 'outside@g.us',
+      formats: ['pdf'],
+      historyDays: null
+    })).rejects.toMatchObject({ statusCode: 404 });
+    expect(exportChat).not.toHaveBeenCalled();
   });
 
   it('keeps archive viewing separate and folds downloads into one format selector', () => {

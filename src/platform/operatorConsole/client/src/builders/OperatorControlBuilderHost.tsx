@@ -5,7 +5,7 @@ import { restrictToVerticalAxis } from '@dnd-kit/modifiers';
 import { arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { Alert, App, Button, Card, Checkbox, DatePicker, Descriptions, Drawer, Empty, Input, InputNumber, Radio, Select, Space, Statistic, Tag, Tooltip, Typography } from 'antd';
-import { Copy, ExternalLink, Eye, EyeOff, GripVertical, History, Play, Plus, RefreshCw, Settings, ShieldAlert, Trash2, Upload } from 'lucide-react';
+import { Copy, ExternalLink, Eye, EyeOff, GripVertical, History, Play, Plus, RefreshCw, Search, Settings, ShieldAlert, Trash2, Upload } from 'lucide-react';
 import { useOptionalPageData } from '../app/hooks';
 import { ApiError, api, errorMessage, runOperatorAction, withQueryParams } from '../api/client';
 import { createLatestAsyncQueue, createStructuralMutationBarrier } from '../app/latestAsyncQueue';
@@ -2040,11 +2040,19 @@ function SendGroupHistoryPreparePanel(props: {
   const [ensuring, setEnsuring] = useState(false);
   const [replaying, setReplaying] = useState(false);
   const [groupStatusOpen, setGroupStatusOpen] = useState(false);
+  const [groupSearch, setGroupSearch] = useState('');
+  const [preflightResults, setPreflightResults] = useState<Record<string, JsonRecord[]>>({});
+  const [preflightLoadingChatId, setPreflightLoadingChatId] = useState('');
+  const preflightRevision = useRef(0);
   const statePath = props.scopeId && props.runtimeBindingId
     ? withQueryParams(builderEndpoint(props.control, 'state', { scopeId: props.scopeId }), { runtimeBindingId: props.runtimeBindingId })
     : null;
   const state = useOptionalPageData<JsonRecord>(statePath, props.refreshKey, props.onAuthLost);
   const groups = useMemo(() => asArray(state.data?.groups).map(asRecord), [state.data]);
+  const filteredGroups = useMemo(
+    () => sendGroupHistoryFilteredGroups(groups, groupSearch),
+    [groups, groupSearch]
+  );
   const exemptGroupOptions = useMemo(() => sendGroupHistoryGroupOptions(groups, exemptGroupChatIds), [groups, exemptGroupChatIds]);
   const historySelectionOptions = useMemo(() => sendGroupHistoryGroupOptions(groups, selectedChatIds), [groups, selectedChatIds]);
   const introTextPreview = renderSendGroupHistoryIntroPreview(introText, groups);
@@ -2061,6 +2069,11 @@ function SendGroupHistoryPreparePanel(props: {
     setExemptGroupChatIds(configStringArray(props.config.exemptGroupChatIds));
     setHistoryDays(configPositiveNumberOrNull(props.config.historyDays));
   }, [props.config.enabled, props.config.formats, props.config.introText, props.config.exemptGroupChatIds, props.config.historyDays]);
+
+  useEffect(() => {
+    preflightRevision.current += 1;
+    setPreflightResults({});
+  }, [props.config.formats, props.config.historyDays, props.runtimeBindingId, props.scopeId]);
 
   const allChatIds = groups.map((group) => stringValue(group.chatId)).filter(Boolean);
   const policy = asRecord(state.data?.archivePolicy);
@@ -2102,6 +2115,8 @@ function SendGroupHistoryPreparePanel(props: {
       return;
     }
     setFormats(selectedFormats);
+    preflightRevision.current += 1;
+    setPreflightResults({});
     void saveSettings({ formats: selectedFormats }, 'Archive formats saved.');
   };
 
@@ -2114,7 +2129,37 @@ function SendGroupHistoryPreparePanel(props: {
   const saveHistoryDays = (value: number | string | null) => {
     const nextHistoryDays = typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.trunc(value) : null;
     setHistoryDays(nextHistoryDays);
+    preflightRevision.current += 1;
+    setPreflightResults({});
     void saveSettings({ historyDays: nextHistoryDays }, 'History window saved.');
+  };
+
+  const checkSizes = async (chatId: string) => {
+    const requestRevision = preflightRevision.current;
+    setPreflightLoadingChatId(chatId);
+    try {
+      const result = await api<JsonRecord>(builderEndpoint(props.control, 'preflight', { scopeId: props.scopeId }), {
+        method: 'POST',
+        bodyJson: {
+          runtimeBindingId: props.runtimeBindingId,
+          chatId,
+          formats,
+          historyDays
+        }
+      });
+      if (preflightRevision.current === requestRevision) {
+        setPreflightResults((current) => ({
+          ...current,
+          [chatId]: asArray(result.results).map(asRecord)
+        }));
+      }
+    } catch (error) {
+      if (preflightRevision.current === requestRevision) {
+        message.error(errorMessage(error));
+      }
+    } finally {
+      setPreflightLoadingChatId('');
+    }
   };
 
   const ensurePolicy = async () => {
@@ -2180,9 +2225,16 @@ function SendGroupHistoryPreparePanel(props: {
       <AsyncBoundary state={state}>
         {(data) => {
           const warnings = asArray(data.warnings).map((warning) => stringValue(warning)).filter(Boolean);
+          const maxDocumentBytes = numberValue(data.maxDocumentBytes);
           return (
             <Space direction="vertical" size="middle" className="full-width">
               {warnings.map((warning) => <Alert key={warning} type="warning" showIcon message={warning} />)}
+              <Alert
+                type="info"
+                showIcon
+                message={`Outbound archive documents are limited to ${formatSendGroupHistoryBytes(maxDocumentBytes)} each.`}
+                description="Use Check sizes for a group to render only its configured formats. Oversized or failed formats are omitted independently during delivery."
+              />
               <BuilderSection
                 title="Delivery Settings"
                 description="Controls whether group history delivery is enabled, which archive formats and caption are sent, which groups are exempt, and how many days of history are included."
@@ -2215,7 +2267,7 @@ function SendGroupHistoryPreparePanel(props: {
                       options={SEND_GROUP_HISTORY_FORMAT_OPTIONS}
                       onChange={saveFormats}
                     />
-                    <Typography.Text type="secondary">The caption is attached only to the first selected document.</Typography.Text>
+                    <Typography.Text type="secondary">The caption and any omission notice are attached to the first successfully prepared, within-limit document.</Typography.Text>
                   </label>
                   <label className="events-field">
                     <span>Exempt groups</span>
@@ -2295,7 +2347,22 @@ function SendGroupHistoryPreparePanel(props: {
                 width={920}
                 extra={<Button size="small" icon={<RefreshCw size={15} />} onClick={state.reload}>Refresh</Button>}
               >
-                <SendGroupHistoryGroupStatusList groups={groups} />
+                <Space direction="vertical" size="middle" className="full-width">
+                  <Input
+                    allowClear
+                    prefix={<Search size={15} />}
+                    placeholder="Search groups by name or chat ID"
+                    value={groupSearch}
+                    onChange={(event) => setGroupSearch(event.target.value)}
+                  />
+                  <SendGroupHistoryGroupStatusList
+                    groups={filteredGroups}
+                    preflightResults={preflightResults}
+                    preflightLoadingChatId={preflightLoadingChatId}
+                    maxDocumentBytes={maxDocumentBytes}
+                    onCheckSizes={(chatId) => void checkSizes(chatId)}
+                  />
+                </Space>
               </Drawer>
             </Space>
           );
@@ -2305,7 +2372,13 @@ function SendGroupHistoryPreparePanel(props: {
   );
 }
 
-function SendGroupHistoryGroupStatusList(props: { groups: JsonRecord[] }): ReactElement {
+function SendGroupHistoryGroupStatusList(props: {
+  groups: JsonRecord[];
+  preflightResults: Record<string, JsonRecord[]>;
+  preflightLoadingChatId: string;
+  maxDocumentBytes: number;
+  onCheckSizes(chatId: string): void;
+}): ReactElement {
   if (!props.groups.length) {
     return <Empty description="No managed groups found." />;
   }
@@ -2314,6 +2387,7 @@ function SendGroupHistoryGroupStatusList(props: { groups: JsonRecord[] }): React
     <div className="resource-list">
       {props.groups.map((group) => {
         const chatId = stringValue(group.chatId);
+        const results = props.preflightResults[chatId] ?? [];
         return (
           <article className="resource-list-item" key={chatId}>
             <div className="resource-list-heading">
@@ -2331,10 +2405,52 @@ function SendGroupHistoryGroupStatusList(props: { groups: JsonRecord[] }): React
               <div className="resource-list-field"><dt>First</dt><dd>{stringValue(group.firstMessageAt, 'None')}</dd></div>
               <div className="resource-list-field"><dt>Last</dt><dd>{stringValue(group.lastMessageAt, 'None')}</dd></div>
             </dl>
+            <Space direction="vertical" size="small" className="full-width">
+              <Button
+                size="small"
+                icon={<Search size={15} />}
+                loading={props.preflightLoadingChatId === chatId}
+                disabled={Boolean(props.preflightLoadingChatId) && props.preflightLoadingChatId !== chatId}
+                aria-label={`Check archive sizes for ${stringValue(group.displayName, chatId)}`}
+                onClick={() => props.onCheckSizes(chatId)}
+              >
+                Check sizes
+              </Button>
+              {results.map((result) => (
+                <SendGroupHistoryPreflightResult
+                  key={`${chatId}:${stringValue(result.format)}`}
+                  result={result}
+                  maxDocumentBytes={props.maxDocumentBytes}
+                />
+              ))}
+            </Space>
           </article>
         );
       })}
     </div>
+  );
+}
+
+function SendGroupHistoryPreflightResult(props: {
+  result: JsonRecord;
+  maxDocumentBytes: number;
+}): ReactElement {
+  const status = stringValue(props.result.status, 'failed');
+  const format = stringValue(props.result.format).toUpperCase();
+  const sizeBytes = numberOrNull(props.result.sizeBytes);
+  const maxBytes = numberValue(props.result.maxBytes, props.maxDocumentBytes);
+  const size = sizeBytes === null ? '' : ` · ${formatSendGroupHistoryBytes(sizeBytes)}`;
+  const detail = status === 'too_large'
+    ? `exceeds ${formatSendGroupHistoryBytes(maxBytes)}`
+    : status === 'ready'
+      ? 'ready'
+      : stringValue(props.result.reason, 'failed');
+  return (
+    <Alert
+      type={status === 'ready' ? 'success' : status === 'too_large' ? 'warning' : 'error'}
+      showIcon
+      message={`${format}${size} · ${detail}`}
+    />
   );
 }
 
@@ -3893,6 +4009,33 @@ function sendGroupHistoryGroupOptions(groups: JsonRecord[], selectedChatIds: str
     }
   }
   return options;
+}
+
+function sendGroupHistoryFilteredGroups(groups: JsonRecord[], query: string): JsonRecord[] {
+  const normalizedQuery = query.trim().toLowerCase();
+  if (!normalizedQuery) {
+    return groups;
+  }
+  return groups.filter((group) => {
+    const chatId = stringValue(group.chatId);
+    const displayName = stringValue(group.displayName, chatId);
+    return `${displayName} ${chatId}`.toLowerCase().includes(normalizedQuery);
+  });
+}
+
+function formatSendGroupHistoryBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes < 0) {
+    return 'Unknown size';
+  }
+  const units = ['B', 'KiB', 'MiB', 'GiB'];
+  let value = bytes;
+  let unitIndex = 0;
+  while (value >= 1024 && unitIndex < units.length - 1) {
+    value /= 1024;
+    unitIndex += 1;
+  }
+  const rounded = Number.isInteger(value) ? value.toFixed(0) : value.toFixed(1);
+  return `${rounded} ${units[unitIndex]}`;
 }
 
 function renderSendGroupHistoryIntroPreview(template: string, groups: JsonRecord[]): string {
