@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { PluginManager } from '../src/platform/pluginRuntime/manager/pluginManager';
+import type { PluginManifest } from '../src/platform/pluginRuntime/manifest';
 import { cleanupDir, createPluginDb, createPluginPackage, makeTempDir } from './pluginLifecycleTestUtils';
 
 const tempDirs: string[] = [];
@@ -66,6 +67,46 @@ describe('plugin update migrations', () => {
     expect(active).toHaveLength(1);
     expect(active[0]?.version).toBe('1.0.0');
     expect(store.pluginDataMigrations.find((row) => row.toDataVersion === '2')?.status).toBe('FAILED');
+  });
+
+  it('keeps the supplied active manifest snapshot unchanged while tracking installed candidates locally', async () => {
+    const installDir = tempDir();
+    const v1 = tempDir();
+    const v2 = tempDir();
+    const added = tempDir();
+    createPluginPackage(v1, { pluginId: 'vendor.snapshot', version: '1.0.0' });
+    createPluginPackage(v2, { pluginId: 'vendor.snapshot', version: '2.0.0' });
+    createPluginPackage(added, { pluginId: 'vendor.added', version: '1.0.0' });
+    const store = createPluginDb();
+    const options = {
+      installDir,
+      allowSideload: true,
+      allowLocalDev: true
+    };
+    const seedManager = new PluginManager(store.db, [], { record: async () => undefined }, options);
+    await seedManager.installSource('directory', v1);
+    const activeManifests: PluginManifest[] = [seedManager.listManifests()[0]!];
+    const manager = new PluginManager(store.db, activeManifests, { record: async () => undefined }, options);
+
+    await manager.installSource('directory', added);
+
+    expect(activeManifests.map(({ pluginId, version }) => ({ pluginId, version }))).toEqual([
+      { pluginId: 'vendor.snapshot', version: '1.0.0' }
+    ]);
+    expect(manager.listManifests()).toEqual(expect.arrayContaining([
+      expect.objectContaining({ pluginId: 'vendor.snapshot', version: '1.0.0' }),
+      expect.objectContaining({ pluginId: 'vendor.added', version: '1.0.0' })
+    ]));
+
+    await manager.installSource('directory', v2);
+
+    expect(activeManifests.map(({ pluginId, version }) => ({ pluginId, version }))).toEqual([
+      { pluginId: 'vendor.snapshot', version: '1.0.0' }
+    ]);
+    expect(manager.listManifests()).toEqual(expect.arrayContaining([
+      expect.objectContaining({ pluginId: 'vendor.snapshot', version: '2.0.0' }),
+      expect.objectContaining({ pluginId: 'vendor.added', version: '1.0.0' })
+    ]));
   });
 });
 

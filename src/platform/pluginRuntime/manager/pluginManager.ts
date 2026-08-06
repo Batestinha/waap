@@ -184,11 +184,11 @@ export class PluginManager {
 
   constructor(
     private readonly db: PrismaClient = prisma,
-    manifests: PluginManifest[] = PLUGIN_MANIFESTS,
+    manifests: readonly PluginManifest[] = PLUGIN_MANIFESTS,
     private readonly audit: AuditLogger = new PrismaAuditLogger(db),
     private readonly options: PluginManagerOptions = {}
   ) {
-    this.manifests = manifests;
+    this.manifests = [...manifests];
     this.runtimePluginSources = new Map(
       (options.runtimePluginSources ?? []).map((source) => [source.plugin.manifest.pluginId, source])
     );
