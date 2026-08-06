@@ -16,6 +16,7 @@ import type {
   OperatorConsoleOverviewAuditEvent,
   OperatorConsoleOverviewIncident,
   OperatorConsoleOverviewPlugin,
+  PluginRuntimeActivationSnapshot,
   OperatorConsoleOverviewRuntime,
   OperatorConsoleOverviewSeverity,
   OperatorConsoleOverviewState,
@@ -58,6 +59,7 @@ export type {
   OperatorConsoleOverviewAuditEvent,
   OperatorConsoleOverviewIncident,
   OperatorConsoleOverviewPlugin,
+  PluginRuntimeActivationSnapshot,
   OperatorConsoleOverviewRuntime,
   OperatorConsoleOverviewSeverity,
   OperatorConsoleOverviewState,
@@ -67,6 +69,34 @@ export type {
 };
 
 export type JsonObject = Record<string, unknown>;
+
+export interface PluginStoreRuntimeActivationConsumer {
+  consumerKey: string;
+  consumerKind: 'ACCOUNT_RUNTIME' | 'STANDALONE_WORKER';
+  label: string;
+  runtimeBindingId: string | null;
+  whatsAppAccountId: string | null;
+  state: 'LOADING' | 'ACTIVE' | 'FAILED' | 'STOPPED';
+  loadedRevision: number | null;
+  targetRevision: number;
+  lastError: string | null;
+  pending: boolean;
+}
+
+export interface PluginStoreRuntimeActivationSummary {
+  desiredRevision: number | null;
+  reason: string | null;
+  requestedAt: string | null;
+  activateAfter: string | null;
+  pending: boolean;
+  failed: boolean;
+  consumers: PluginStoreRuntimeActivationConsumer[];
+}
+
+export type PluginStoreResponse = JsonObject & {
+  plugins: unknown[];
+  runtimeActivation?: PluginStoreRuntimeActivationSummary;
+};
 
 export interface AuthStatus {
   required: boolean;
@@ -505,6 +535,7 @@ export interface WhatsappConnectionState {
     whatsappEnabled: boolean;
     whatsappReady: boolean;
     state: string;
+    pluginRuntime?: PluginRuntimeActivationSnapshot;
     botWid?: string;
     pairingCode?: { code: string; providerId?: string; receivedAt: string; expiresAt?: string };
     qrCode?: { value: string; providerId?: string; receivedAt: string; matrix: string[] };

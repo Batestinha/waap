@@ -400,6 +400,23 @@ export interface TransportStatusSnapshot {
   components: TransportProviderStatus[];
 }
 
+export interface PluginRuntimeActivationSnapshot {
+  consumerKey: string;
+  processInstanceId: string;
+  state: 'LOADING' | 'ACTIVE' | 'FAILED' | 'STOPPED';
+  targetRevision: number;
+  loadedRevision: number | null;
+  desiredRevision: number;
+  activationPending: boolean;
+  requestedAt: string;
+  activateAfter: string;
+  reason: string;
+  effectiveFingerprint: string | null;
+  loadedPlugins: Array<{ pluginId: string; version: string }>;
+  skippedPlugins: Array<{ pluginId: string; reason: string }>;
+  lastError: string | null;
+}
+
 export interface BotRuntimeConnectionStatus {
   ok: boolean;
   runtime: 'hybrid';
@@ -410,6 +427,7 @@ export interface BotRuntimeConnectionStatus {
   whatsappEnabled: boolean;
   whatsappReady: boolean;
   state: 'starting' | 'ready' | 'disconnected' | 'failed';
+  pluginRuntime?: PluginRuntimeActivationSnapshot | undefined;
   botWid?: string | undefined;
   pairingCode?: RuntimePairingCodeStatus | undefined;
   qrCode?: RuntimeQrCodeStatus | undefined;

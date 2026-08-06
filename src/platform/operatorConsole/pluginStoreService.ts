@@ -2,6 +2,7 @@ import {
   PluginInstallationStatus,
   type PluginInstallation,
   type PluginRegistrySource,
+  type PluginRuntimeActivation,
   type PluginTrustLevel,
   type PrismaClient
 } from '@prisma/client';
@@ -38,6 +39,8 @@ import {
 } from '../pluginRuntime/manager/pluginConfig';
 import { isTrustLevelLoadable, parseTrustedPublicKeys } from '../pluginRuntime/manager/pluginTrust';
 import { migrateOfficialPluginIds } from '../pluginRuntime/manager/officialPluginIdMigration';
+import { createPluginRuntimeActivationRequester } from '../pluginRuntime/runtime/pluginRuntimeActivationSession';
+import { PluginRuntimeRevisionService } from '../pluginRuntime/runtime/pluginRuntimeRevisionService';
 
 type RegistrySourceType = 'official' | 'bootstrap' | 'custom';
 type SourceSummary = 'bundled' | 'registry' | 'installed-only' | 'mixed';
@@ -75,6 +78,30 @@ export interface PluginStoreResponse {
   installations: PluginInstallation[];
   instances: Array<Record<string, unknown>>;
   skippedRuntimePlugins: Array<{ pluginId: string; reason: string }>;
+  runtimeActivation: OperatorConsolePluginRuntimeActivationSummary;
+}
+
+export interface OperatorConsolePluginRuntimeActivationSummary {
+  desiredRevision: number | null;
+  reason: string | null;
+  requestedAt: string | null;
+  activateAfter: string | null;
+  pending: boolean;
+  failed: boolean;
+  consumers: OperatorConsolePluginRuntimeActivationConsumer[];
+}
+
+export interface OperatorConsolePluginRuntimeActivationConsumer {
+  consumerKey: string;
+  consumerKind: 'ACCOUNT_RUNTIME' | 'STANDALONE_WORKER';
+  label: string;
+  runtimeBindingId: string | null;
+  whatsAppAccountId: string | null;
+  state: 'LOADING' | 'ACTIVE' | 'FAILED' | 'STOPPED';
+  loadedRevision: number | null;
+  targetRevision: number;
+  lastError: string | null;
+  pending: boolean;
 }
 
 export interface StorePluginRow {
@@ -142,14 +169,15 @@ export class PluginStoreService {
   async getStore(context?: PluginStoreRuntimeContext | undefined): Promise<PluginStoreResponse> {
     await this.migrateOfficialPluginIds(context);
     await this.syncBundledDefinitions();
-    const [registries, installations, instances, runtime] = await Promise.all([
+    const [registries, installations, instances, runtime, runtimeActivation] = await Promise.all([
       this.loadRegistryIndexes(),
       this.activeInstallations(),
       this.db.pluginInstance.findMany({
         ...(context ? { where: { scope: { whatsAppAccountId: context.whatsAppAccountId } } } : {}),
         orderBy: [{ pluginId: 'asc' }, { scopeId: 'asc' }]
       }),
-      this.loadRuntimeCatalog(context)
+      this.loadRuntimeCatalog(context),
+      this.pluginRuntimeActivationSummary(context)
     ]);
     return {
       generatedAt: new Date().toISOString(),
@@ -166,7 +194,8 @@ export class PluginStoreService {
       }),
       installations,
       instances: instances as unknown as Array<Record<string, unknown>>,
-      skippedRuntimePlugins: runtime.skipped
+      skippedRuntimePlugins: runtime.skipped,
+      runtimeActivation
     };
   }
 
@@ -391,9 +420,48 @@ export class PluginStoreService {
       {
         ...pluginManagerOptionsFromConfig(this.configForContext(context)),
         registryIndexPaths: await this.enabledRegistryUrls(),
-        runtimePluginSources: runtime.pluginSources
+        runtimePluginSources: runtime.pluginSources,
+        requestRuntimeActivation: createPluginRuntimeActivationRequester({ db: this.db })
       }
     );
+  }
+
+  private async pluginRuntimeActivationSummary(
+    context?: PluginStoreRuntimeContext | undefined
+  ): Promise<OperatorConsolePluginRuntimeActivationSummary> {
+    const activationService = new PluginRuntimeRevisionService(this.db);
+    const [desired, activations] = await Promise.all([
+      activationService.current(),
+      activationService.listActivations(context ? { runtimeBindingId: context.runtimeBindingId } : {})
+    ]);
+    const consumers = activations.map((activation): OperatorConsolePluginRuntimeActivationConsumer => {
+      const pending = Boolean(desired) && (
+        activation.state !== 'ACTIVE' ||
+        activation.loadedRevision !== desired?.revision ||
+        activation.targetRevision !== desired?.revision
+      );
+      return {
+        consumerKey: activation.consumerKey,
+        consumerKind: activation.consumerKind,
+        label: pluginRuntimeConsumerLabel(activation),
+        runtimeBindingId: activation.runtimeBindingId,
+        whatsAppAccountId: activation.whatsAppAccountId,
+        state: activation.state,
+        loadedRevision: activation.loadedRevision,
+        targetRevision: activation.targetRevision,
+        lastError: activation.lastError,
+        pending
+      };
+    });
+    return {
+      desiredRevision: desired?.revision ?? null,
+      reason: desired?.reason ?? null,
+      requestedAt: desired?.requestedAt.toISOString() ?? null,
+      activateAfter: desired?.activateAfter.toISOString() ?? null,
+      pending: consumers.some((consumer) => consumer.pending),
+      failed: consumers.some((consumer) => consumer.state === 'FAILED'),
+      consumers
+    };
   }
 
   private async syncBundledDefinitions(manager?: PluginManager | undefined): Promise<void> {
@@ -865,6 +933,15 @@ function registryTrustToConsole(trust: string | undefined): string | undefined {
     default:
       return undefined;
   }
+}
+
+function pluginRuntimeConsumerLabel(activation: PluginRuntimeActivation): string {
+  const binding = activation.runtimeBindingId?.trim();
+  const account = activation.whatsAppAccountId?.trim();
+  if (activation.consumerKind === 'ACCOUNT_RUNTIME') {
+    return `Account runtime ${binding || account || activation.consumerKey}`;
+  }
+  return `Standalone worker ${binding || activation.consumerKey}`;
 }
 
 function asRecord(value: unknown): Record<string, unknown> {

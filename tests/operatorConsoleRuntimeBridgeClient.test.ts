@@ -24,7 +24,13 @@ describe('operator-console runtime bridge client', () => {
     await expect(fetchRuntimeBridgeStatus(target)).resolves.toMatchObject({
       whatsappReady: true,
       runtimeBindingId: 'runtime-a',
-      whatsAppAccountId: 'account-a'
+      whatsAppAccountId: 'account-a',
+      pluginRuntime: {
+        consumerKey: 'account-runtime:runtime-a',
+        desiredRevision: 4,
+        loadedRevision: 4,
+        activationPending: false
+      }
     });
     expect(fetchMock).toHaveBeenCalledWith(
       new URL('http://runtime-a:3200/internal/runtime/status'),
@@ -60,6 +66,20 @@ describe('operator-console runtime bridge client', () => {
       message: expect.stringContaining(message)
     }));
   });
+
+  it('rejects a malformed plugin runtime activation snapshot', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(runtimeStatus({
+      pluginRuntime: {
+        ...pluginRuntimeStatus(),
+        desiredRevision: '4'
+      }
+    }))));
+
+    await expect(fetchRuntimeBridgeStatus(target)).rejects.toMatchObject({
+      kind: 'runtime_status_invalid',
+      statusCode: 502
+    });
+  });
 });
 
 function runtimeStatus(overrides: Record<string, unknown> = {}): Record<string, unknown> {
@@ -84,7 +104,27 @@ function runtimeStatus(overrides: Record<string, unknown> = {}): Record<string, 
     whatsappEnabled: true,
     whatsappReady: true,
     state: 'ready',
+    pluginRuntime: pluginRuntimeStatus(),
     ...overrides
+  };
+}
+
+function pluginRuntimeStatus(): Record<string, unknown> {
+  return {
+    consumerKey: 'account-runtime:runtime-a',
+    processInstanceId: 'process-a',
+    state: 'ACTIVE',
+    targetRevision: 4,
+    loadedRevision: 4,
+    desiredRevision: 4,
+    activationPending: false,
+    requestedAt: '2026-08-06T12:00:00.000Z',
+    activateAfter: '2026-08-06T12:00:05.000Z',
+    reason: 'plugin.install',
+    effectiveFingerprint: 'effective-fingerprint',
+    loadedPlugins: [{ pluginId: 'vendor.weather', version: '2.0.0' }],
+    skippedPlugins: [{ pluginId: 'vendor.blocked', reason: 'Trust policy blocked loading.' }],
+    lastError: null
   };
 }
 

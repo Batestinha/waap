@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react';
 import { useEffect, useState } from 'react';
-import { App, Button, Card, Checkbox, Descriptions, Drawer, Form, Input, Select, Space, Tabs, Tag, Typography } from 'antd';
+import { Alert, App, Button, Card, Checkbox, Descriptions, Drawer, Form, Input, List, Select, Space, Tabs, Tag, Typography } from 'antd';
 import { CheckCircle2, Download, Plus, RefreshCw, Settings, ShieldCheck, Trash2 } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData, usePageData } from '../../app/hooks';
@@ -9,11 +9,12 @@ import { ResourceList } from '../../components/ResourceList';
 import { StatusTag } from '../../components/StatusTag';
 import { asArray, asRecord, stringValue, type JsonRecord } from '../../components/value';
 import { api, errorMessage } from '../../api/client';
+import type { PluginStoreResponse, PluginStoreRuntimeActivationSummary } from '../../types';
 
 const TRUST_LEVELS = ['VERIFIED', 'LOCAL_DEV', 'UNSAFE'];
 
 export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'installed' }): ReactElement {
-  const store = usePageData<Record<string, unknown>>('/api/v1/plugin-store', props.refreshKey, props.onAuthLost);
+  const store = usePageData<PluginStoreResponse>('/api/v1/plugin-store', props.refreshKey, props.onAuthLost);
   const [selectedPluginId, setSelectedPluginId] = useState('');
   const [registriesOpen, setRegistriesOpen] = useState(false);
 
@@ -25,6 +26,7 @@ export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'instal
         const rows = props.mode === 'catalog' ? plugins : installed;
         return (
           <Space direction="vertical" size="large" className="full-width">
+            <PluginRuntimeActivationPanel summary={data.runtimeActivation} />
             <Card
               title={props.mode === 'catalog' ? 'Plugin Catalog' : 'Installed Plugins'}
               extra={props.mode === 'catalog' ? <Button icon={<Settings size={15} />} onClick={() => setRegistriesOpen(true)}>Registries</Button> : null}
@@ -53,6 +55,90 @@ export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'instal
       }}
     </AsyncBoundary>
   );
+}
+
+function PluginRuntimeActivationPanel(props: {
+  summary?: PluginStoreRuntimeActivationSummary | undefined;
+}): ReactElement {
+  const summary = props.summary;
+  if (!summary || summary.desiredRevision === null) {
+    return (
+      <Card title="Plugin runtime activation">
+        <Alert
+          showIcon
+          type="info"
+          message="Activation tracking is waiting for a plugin runtime to start."
+          description="Installed packages are visible here, but no desired runtime revision has been recorded yet."
+        />
+      </Card>
+    );
+  }
+
+  const noConsumers = summary.consumers.length === 0;
+  const alert = summary.failed
+    ? {
+        type: 'error' as const,
+        message: 'A plugin runtime failed to activate this revision.',
+        description: 'The failed process did not partially merge the plugin graph. Review the error below while the supervisor retries activation.'
+      }
+    : summary.pending
+      ? {
+          type: 'warning' as const,
+          message: 'Plugin changes are being applied.',
+          description: 'One or more runtime processes have not loaded the desired revision yet.'
+        }
+      : noConsumers
+        ? {
+            type: 'info' as const,
+            message: 'No plugin runtime consumers have reported yet.',
+            description: 'The desired revision will be loaded when an account runtime or standalone worker starts.'
+          }
+        : {
+            type: 'success' as const,
+            message: 'Plugin runtimes are up to date.',
+            description: 'Every reported runtime consumer has loaded the desired revision.'
+          };
+
+  return (
+    <Card title="Plugin runtime activation" extra={<Tag>Revision {summary.desiredRevision}</Tag>}>
+      <Space direction="vertical" size="middle" className="full-width">
+        <Alert showIcon type={alert.type} message={alert.message} description={alert.description} />
+        <Typography.Text type="secondary">
+          {summary.reason || 'Plugin inventory changed'}
+          {summary.requestedAt ? ` · requested ${formatActivationTime(summary.requestedAt)}` : ''}
+          {summary.activateAfter ? ` · eligible ${formatActivationTime(summary.activateAfter)}` : ''}
+        </Typography.Text>
+        <List
+          dataSource={summary.consumers}
+          locale={{ emptyText: 'No runtime consumers have reported.' }}
+          renderItem={(consumer) => (
+            <List.Item extra={<StatusTag value={consumer.state} />}>
+              <List.Item.Meta
+                title={consumer.label}
+                description={(
+                  <Space direction="vertical" size={2}>
+                    <Typography.Text type="secondary" copyable={{ text: consumer.consumerKey }}>
+                      {consumer.consumerKey}
+                    </Typography.Text>
+                    <Typography.Text type="secondary">
+                      Loaded revision {consumer.loadedRevision ?? 'none'} · target revision {consumer.targetRevision}
+                      {consumer.pending ? ` · waiting for revision ${summary.desiredRevision}` : ''}
+                    </Typography.Text>
+                    {consumer.lastError ? <Typography.Text type="danger">{consumer.lastError}</Typography.Text> : null}
+                  </Space>
+                )}
+              />
+            </List.Item>
+          )}
+        />
+      </Space>
+    </Card>
+  );
+}
+
+function formatActivationTime(value: string): string {
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.getTime()) ? value : parsed.toLocaleString();
 }
 
 function PluginRowActions(props: { plugin: JsonRecord; onChanged: () => void }): ReactElement {

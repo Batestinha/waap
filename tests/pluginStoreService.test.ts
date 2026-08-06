@@ -224,7 +224,67 @@ describe('PluginStoreService', () => {
       pluginId: 'vendor.sideload',
       version: '1.0.0',
       status: 'INSTALLED',
-      trustLevel: 'UNSAFE'
+      trustLevel: 'UNSAFE',
+      runtimeActivation: {
+        desiredRevision: 1,
+        revisionChanged: true
+      }
+    });
+  });
+
+  it('reports desired and loaded plugin revisions for the selected runtime', async () => {
+    const store = createPluginDb();
+    addPluginStoreDbModels(store);
+    const state = (store as any).pluginRuntimeState as {
+      revision: any;
+      activations: any[];
+    };
+    state.revision = {
+      id: 'global',
+      revision: 7,
+      desiredFingerprint: 'desired-7',
+      reason: 'plugin.update',
+      changeMetadataJson: { pluginIds: ['vendor.weather'] },
+      requestedBy: OPERATOR_IDENTITY_ID,
+      requestedAt: new Date('2026-08-06T12:00:00.000Z'),
+      activateAfter: new Date('2026-08-06T12:00:05.000Z'),
+      createdAt: new Date('2026-08-06T11:00:00.000Z'),
+      updatedAt: new Date('2026-08-06T12:00:00.000Z')
+    };
+    state.activations.push(
+      pluginRuntimeActivation('account-runtime:binding-a', 'binding-a', {
+        state: 'ACTIVE',
+        loadedRevision: 6,
+        targetRevision: 6
+      }),
+      pluginRuntimeActivation('account-runtime:binding-b', 'binding-b', {
+        state: 'ACTIVE',
+        loadedRevision: 7,
+        targetRevision: 7
+      })
+    );
+    const service = new PluginStoreService(store.db, config());
+
+    const response = await service.getStore({
+      whatsAppAccountId: 'account-a',
+      runtimeBindingId: 'binding-a'
+    });
+
+    expect(response.runtimeActivation).toEqual({
+      desiredRevision: 7,
+      reason: 'plugin.update',
+      requestedAt: '2026-08-06T12:00:00.000Z',
+      activateAfter: '2026-08-06T12:00:05.000Z',
+      pending: true,
+      failed: false,
+      consumers: [expect.objectContaining({
+        consumerKey: 'account-runtime:binding-a',
+        label: 'Account runtime binding-a',
+        runtimeBindingId: 'binding-a',
+        loadedRevision: 6,
+        targetRevision: 6,
+        pending: true
+      })]
     });
   });
 
@@ -266,7 +326,12 @@ describe('PluginStoreService', () => {
 
 function addPluginStoreDbModels(store: ReturnType<typeof createPluginDb>): void {
   const sources: any[] = [];
+  const pluginRuntimeState: { revision: any; activations: any[] } = {
+    revision: null,
+    activations: []
+  };
   (store as any).pluginRegistrySources = sources;
+  (store as any).pluginRuntimeState = pluginRuntimeState;
   (store.db as any).pluginRegistrySource = {
     findMany: vi.fn(async () => sources),
     create: vi.fn(async ({ data }: { data: any }) => {
@@ -310,6 +375,67 @@ function addPluginStoreDbModels(store: ReturnType<typeof createPluginDb>): void 
             aliases: []
           }
         : null)
+  };
+  (store.db as any).pluginRuntimeRevision = {
+    findUnique: vi.fn(async () => pluginRuntimeState.revision),
+    create: vi.fn(async ({ data }: { data: any }) => {
+      const now = new Date();
+      pluginRuntimeState.revision = {
+        createdAt: now,
+        updatedAt: now,
+        ...data
+      };
+      return pluginRuntimeState.revision;
+    }),
+    update: vi.fn(async ({ data }: { data: any }) => {
+      if (!pluginRuntimeState.revision) throw new Error('missing plugin runtime revision');
+      const revision = typeof data.revision?.increment === 'number'
+        ? pluginRuntimeState.revision.revision + data.revision.increment
+        : data.revision ?? pluginRuntimeState.revision.revision;
+      pluginRuntimeState.revision = {
+        ...pluginRuntimeState.revision,
+        ...data,
+        revision,
+        updatedAt: new Date()
+      };
+      return pluginRuntimeState.revision;
+    })
+  };
+  (store.db as any).pluginRuntimeActivation = {
+    findMany: vi.fn(async ({ where }: { where?: { runtimeBindingId?: string } } = {}) =>
+      pluginRuntimeState.activations.filter((activation) =>
+        !where?.runtimeBindingId || activation.runtimeBindingId === where.runtimeBindingId
+      ))
+  };
+}
+
+function pluginRuntimeActivation(
+  consumerKey: string,
+  runtimeBindingId: string,
+  overrides: Record<string, unknown> = {}
+) {
+  const now = new Date('2026-08-06T12:00:10.000Z');
+  return {
+    consumerKey,
+    consumerKind: 'ACCOUNT_RUNTIME',
+    runtimeBindingId,
+    whatsAppAccountId: `account-${runtimeBindingId}`,
+    processInstanceId: `process-${runtimeBindingId}`,
+    targetRevision: 1,
+    targetFingerprint: 'target',
+    loadedRevision: null,
+    loadedFingerprint: null,
+    effectiveFingerprint: null,
+    state: 'LOADING',
+    startedAt: now,
+    heartbeatAt: now,
+    activatedAt: null,
+    failedAt: null,
+    stoppedAt: null,
+    lastError: null,
+    createdAt: now,
+    updatedAt: now,
+    ...overrides
   };
 }
 

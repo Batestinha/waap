@@ -122,7 +122,38 @@ function isBotRuntimeConnectionStatus(value: unknown): value is BotRuntimeConnec
     typeof value.whatsappEnabled === 'boolean' &&
     typeof value.whatsappReady === 'boolean' &&
     ['starting', 'ready', 'disconnected', 'failed'].includes(String(value.state)) &&
+    (value.pluginRuntime === undefined || isPluginRuntimeActivationSnapshot(value.pluginRuntime)) &&
     (value.qrCode === undefined || isRuntimeQrCodeStatus(value.qrCode));
+}
+
+function isPluginRuntimeActivationSnapshot(value: unknown): boolean {
+  return isRecord(value) &&
+    typeof value.consumerKey === 'string' &&
+    typeof value.processInstanceId === 'string' &&
+    ['LOADING', 'ACTIVE', 'FAILED', 'STOPPED'].includes(String(value.state)) &&
+    isPositiveRevision(value.targetRevision) &&
+    (value.loadedRevision === null || isPositiveRevision(value.loadedRevision)) &&
+    isPositiveRevision(value.desiredRevision) &&
+    typeof value.activationPending === 'boolean' &&
+    typeof value.requestedAt === 'string' &&
+    typeof value.activateAfter === 'string' &&
+    typeof value.reason === 'string' &&
+    (value.effectiveFingerprint === null || typeof value.effectiveFingerprint === 'string') &&
+    Array.isArray(value.loadedPlugins) &&
+    value.loadedPlugins.every((plugin) => isPluginRuntimeListEntry(plugin, 'version')) &&
+    Array.isArray(value.skippedPlugins) &&
+    value.skippedPlugins.every((plugin) => isPluginRuntimeListEntry(plugin, 'reason')) &&
+    (value.lastError === null || typeof value.lastError === 'string');
+}
+
+function isPluginRuntimeListEntry(value: unknown, detailKey: 'version' | 'reason'): boolean {
+  return isRecord(value) &&
+    typeof value.pluginId === 'string' &&
+    typeof value[detailKey] === 'string';
+}
+
+function isPositiveRevision(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
 }
 
 function isTransportStatusSnapshot(value: unknown): boolean {
