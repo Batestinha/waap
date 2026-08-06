@@ -993,6 +993,7 @@ function pluginsModule(): OperatorConsoleModule {
           order: 90,
           navGroup: NAV_GROUPS.platform,
           navSection: NAV_SECTIONS.platformPlugins,
+          refreshIntervalMs: 5000,
           mutation: 'durable',
           permission: 'plugin.inspect'
         },

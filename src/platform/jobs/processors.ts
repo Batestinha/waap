@@ -1,3 +1,4 @@
+import { PluginRuntimeActivationState, PluginRuntimeConsumerKind } from '@prisma/client';
 import { loadConfigWithDbOverrides, RuntimeConfigService } from '../config/configModel';
 import { ensureRuntimeBinding } from '../tenancy/accountTenant';
 import { logger } from '../logging/logger';
@@ -17,6 +18,11 @@ import { createPluginCommunityOperations } from '../pluginRuntime/runtime/plugin
 import { createPluginDatabaseRegistry } from '../pluginRuntime/runtime/pluginDatabase';
 import { PluginEventDispatcher } from '../pluginRuntime/runtime/pluginEventDispatcher';
 import { PluginServiceRegistry } from '../pluginRuntime/runtime/pluginServiceRegistry';
+import {
+  PluginRuntimeActivationSession,
+  createPluginRuntimeActivationRequester
+} from '../pluginRuntime/runtime/pluginRuntimeActivationSession';
+import { standaloneWorkerPluginConsumerKey } from '../pluginRuntime/runtime/pluginRuntimeRevisionService';
 import { createRedisPluginEphemeralStoreFactory } from '../pluginRuntime/runtime/pluginEphemeralStore';
 import { LocalPluginMediaStore } from '../pluginRuntime/runtime/pluginMediaStore';
 import { PluginScopeResolver } from '../pluginRuntime/runtime/pluginScopeResolver';
@@ -36,6 +42,8 @@ import { assertContainerRuntime } from '../runtime/containerRuntime';
 import { ChatArchiveService, createChatArchiveTransport, LocalChatArchiveMediaStore } from '../chatArchive';
 import { PrismaPluginDataStore } from '../pluginRuntime/manager/pluginDataStore';
 import type { PluginServiceRegistrationContext } from '../pluginRuntime/types';
+
+let startupPluginRuntimeActivation: PluginRuntimeActivationSession | undefined;
 
 async function main(): Promise<void> {
   assertContainerRuntime('Standalone worker', 'docker compose --profile worker up worker');
@@ -73,6 +81,15 @@ async function main(): Promise<void> {
   });
   await i18n.refreshSourceBackedLanguagePacks({ allAccounts: true });
   await i18n.loadInstalledLanguagePacks();
+  const activePluginRuntime = await PluginRuntimeActivationSession.begin({
+    db: prisma,
+    consumerKey: standaloneWorkerPluginConsumerKey(config.RUNTIME_BINDING_ID),
+    consumerKind: PluginRuntimeConsumerKind.STANDALONE_WORKER,
+    runtimeBindingId: config.RUNTIME_BINDING_ID,
+    whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID,
+    logger
+  });
+  startupPluginRuntimeActivation = activePluginRuntime;
   const officialCatalogPlugins = await installedOfficialCatalogPluginSources(prisma);
   const pluginRuntime = await new PluginRuntimeLoader({
     db: prisma,
@@ -90,7 +107,8 @@ async function main(): Promise<void> {
       ...pluginManagerOptionsFromConfig(config),
       runtimeBindingId: config.RUNTIME_BINDING_ID,
       runtimePluginSources: pluginRuntime.pluginRecords,
-      runSourceBackedDataMigrations: true
+      runSourceBackedDataMigrations: true,
+      requestRuntimeActivation: createPluginRuntimeActivationRequester({ db: prisma })
     }
   );
   await pluginManager.prepareSourceBackedDatabases();
@@ -290,6 +308,10 @@ async function main(): Promise<void> {
     contacts: new ContactCacheService(),
     pluginEvents
   });
+  await activePluginRuntime.markActive(
+    pluginRuntime.plugins.map((plugin) => plugin.manifest),
+    pluginRuntime.skipped
+  );
 
   let shuttingDown = false;
   const shutdown = () => {
@@ -297,16 +319,29 @@ async function main(): Promise<void> {
       return;
     }
     shuttingDown = true;
-    void Promise.all([worker.close(), queue.close(), pluginEphemeralStores.close(), transport.stop()]).finally(() => {
+    void Promise.all([
+      worker.close(),
+      queue.close(),
+      pluginEphemeralStores.close(),
+      transport.stop(),
+      activePluginRuntime.markStopped()
+    ]).finally(() => {
       process.exit(0);
     });
   };
+
+  activePluginRuntime.startMonitor(() => shutdown());
 
   process.once('SIGINT', shutdown);
   process.once('SIGTERM', shutdown);
 }
 
-void main().catch((error) => {
+void main().catch(async (error) => {
+  if (startupPluginRuntimeActivation?.snapshot().state === PluginRuntimeActivationState.LOADING) {
+    await startupPluginRuntimeActivation.markFailed(error).catch((activationError) => {
+      logger.warn({ error: activationError }, 'Failed to record standalone worker plugin activation failure');
+    });
+  }
   logger.error({ error }, 'Worker failed');
   process.exitCode = 1;
 });

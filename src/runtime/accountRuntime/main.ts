@@ -1,6 +1,12 @@
 import { basename, extname } from 'node:path';
 import { z } from 'zod';
-import { Prisma, WhatsAppProviderLinkStatus, WhatsAppSessionState } from '@prisma/client';
+import {
+  PluginRuntimeActivationState,
+  PluginRuntimeConsumerKind,
+  Prisma,
+  WhatsAppProviderLinkStatus,
+  WhatsAppSessionState
+} from '@prisma/client';
 import { loadConfigWithDbOverrides, RuntimeConfigService } from '../../platform/config/configModel';
 import { loadRuntimeEnv } from '../../platform/config/env';
 import {
@@ -95,6 +101,11 @@ import { PluginExternalActionRegistry } from '../../platform/pluginRuntime/runti
 import { PluginServiceRegistry } from '../../platform/pluginRuntime/runtime/pluginServiceRegistry';
 import type { PluginRuntimeContext } from '../../platform/pluginRuntime/runtime/pluginRuntimeContext';
 import { PluginScopeResolver } from '../../platform/pluginRuntime/runtime/pluginScopeResolver';
+import {
+  PluginRuntimeActivationSession,
+  createPluginRuntimeActivationRequester
+} from '../../platform/pluginRuntime/runtime/pluginRuntimeActivationSession';
+import { accountRuntimePluginConsumerKey } from '../../platform/pluginRuntime/runtime/pluginRuntimeRevisionService';
 import { createRedisPluginEphemeralStoreFactory, type PluginEphemeralStore } from '../../platform/pluginRuntime/runtime/pluginEphemeralStore';
 import { LocalPluginMediaStore } from '../../platform/pluginRuntime/runtime/pluginMediaStore';
 import { PrismaPluginDataStore } from '../../platform/pluginRuntime/manager/pluginDataStore';
@@ -198,6 +209,8 @@ type RuntimePluginCancellationRegistration = PluginCancellationRegistration & {
   pluginId: string;
 };
 
+let startupPluginRuntimeActivation: PluginRuntimeActivationSession | undefined;
+
 async function main(): Promise<void> {
   assertContainerRuntime('Bot instance runtime', 'managed account runtime or docker compose up bot with explicit account env');
   const loadedEnv = loadRuntimeEnv().env;
@@ -243,6 +256,15 @@ async function main(): Promise<void> {
   });
   await i18n.refreshSourceBackedLanguagePacks({ allAccounts: true });
   await i18n.loadInstalledLanguagePacks();
+  const activePluginRuntime = await PluginRuntimeActivationSession.begin({
+    db: prisma,
+    consumerKey: accountRuntimePluginConsumerKey(config.RUNTIME_BINDING_ID),
+    consumerKind: PluginRuntimeConsumerKind.ACCOUNT_RUNTIME,
+    runtimeBindingId: config.RUNTIME_BINDING_ID,
+    whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID,
+    logger
+  });
+  startupPluginRuntimeActivation = activePluginRuntime;
   const officialCatalogPlugins = await installedOfficialCatalogPluginSources(prisma);
   const pluginRuntime = await new PluginRuntimeLoader({
     db: prisma,
@@ -259,7 +281,8 @@ async function main(): Promise<void> {
       ...pluginManagerOptionsFromConfig(config),
       runtimeBindingId: config.RUNTIME_BINDING_ID,
       runtimePluginSources: pluginRuntime.pluginRecords,
-      runSourceBackedDataMigrations: true
+      runSourceBackedDataMigrations: true,
+      requestRuntimeActivation: createPluginRuntimeActivationRequester({ db: prisma })
     }
   );
   await pluginManager.prepareSourceBackedDatabases();
@@ -823,7 +846,10 @@ async function main(): Promise<void> {
       logger.debug({ error, wid }, 'Unable to resolve mentioned WhatsApp identity');
     }
   });
-  const runtimeStatus: RuntimeStatus = defaultRuntimeStatus(config);
+  const runtimeStatus: RuntimeStatus = {
+    ...defaultRuntimeStatus(config),
+    pluginRuntime: activePluginRuntime.snapshot()
+  };
   const updateRuntimeWhatsAppSession = async (data: Prisma.WhatsAppSessionUpdateInput): Promise<void> => {
     try {
       await prisma.whatsAppSession.update({
@@ -871,6 +897,7 @@ async function main(): Promise<void> {
       await reconcileRuntimeReadinessFromTransportStatus(transportStatus, 'status');
       return {
         ...runtimeStatus,
+        pluginRuntime: activePluginRuntime.snapshot(),
         ...(transportStatus ? { transport: transportStatus } : {})
       };
     },
@@ -2385,6 +2412,7 @@ async function main(): Promise<void> {
   assertHelpCoverage(router.listCommands(), loadedPluginManifests);
 
   await server.listen({ host: config.APP_HOST, port: config.APP_PORT });
+  await activePluginRuntime.markActive(loadedPluginManifests, pluginRuntime.skipped);
   logger.info({ url: `${config.APP_BASE_URL}/health` }, 'HTTP server started');
 
   try {
@@ -2730,17 +2758,25 @@ async function main(): Promise<void> {
       Promise.resolve(stopObjectStateArchiveRecoveryTimer()),
       Promise.resolve(stopArchiveRetentionTimer()),
       transport.stop(),
+      activePluginRuntime.markStopped(),
       server.close()
     ]).finally(() => {
       process.exit(0);
     });
   };
 
+  activePluginRuntime.startMonitor(() => shutdown());
+
   process.once('SIGINT', shutdown);
   process.once('SIGTERM', shutdown);
 }
 
-void main().catch((error) => {
+void main().catch(async (error) => {
+  if (startupPluginRuntimeActivation?.snapshot().state === PluginRuntimeActivationState.LOADING) {
+    await startupPluginRuntimeActivation.markFailed(error).catch((activationError) => {
+      logger.warn({ error: activationError }, 'Failed to record plugin runtime activation failure');
+    });
+  }
   logger.error({ error: describeRuntimeError(error) }, 'Application failed');
   process.exit(1);
 });

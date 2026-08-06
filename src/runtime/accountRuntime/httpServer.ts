@@ -11,6 +11,7 @@ import {
   type TransportProviderMetadata
 } from '../../platform/transport/providerRegistry';
 import { transportFeatureMethodNames } from '../../platform/transport/capabilities';
+import type { PluginRuntimeActivationSnapshot } from '../../platform/pluginRuntime/runtime/pluginRuntimeActivationSession';
 
 const runtimeActionParamsSchema = z.object({
   actionId: z.string().min(1)
@@ -32,6 +33,7 @@ export interface RuntimeStatus {
   whatsappEnabled: boolean;
   whatsappReady: boolean;
   state: RuntimeReadinessState;
+  pluginRuntime?: PluginRuntimeActivationSnapshot | undefined;
   botWid?: string | undefined;
   pairingCode?: RuntimePairingCodeStatus | undefined;
   qrCode?: RuntimeQrCodeStatus | undefined;
