@@ -4,7 +4,12 @@ import path from 'node:path';
 import { ConfigRestartRequirement } from '@prisma/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { loadRuntimeEnv, resolveBotEnvPath } from '../src/platform/config/env';
-import { assertExplicitAccountRuntimeIdentity, loadConfig, resetConfigForTests } from '../src/platform/config/runtimeConfig';
+import {
+  assertExplicitAccountRuntimeIdentity,
+  loadConfig,
+  resolveRuntimeAdminTokenForStartup,
+  resetConfigForTests
+} from '../src/platform/config/runtimeConfig';
 import {
   CHAT_ARCHIVE_POLICY_SETTING_KEY,
   RuntimeConfigService,
@@ -205,6 +210,43 @@ describe('runtime env loading', () => {
 
     const config = loadConfig(loadRuntimeEnv({ NODE_ENV: 'test' }, dir).env);
     expect(config.BOT_INTERNAL_ADMIN_TOKEN).toBe('runtime-admin-token-from-file');
+  });
+
+  it('fails when a configured runtime admin token file cannot be read', () => {
+    const dir = makeTempDir();
+    const missingTokenPath = path.join(dir, 'missing-runtime-admin-token.txt');
+    writeFileSync(
+      path.join(dir, '.env'),
+      [
+        'DATABASE_URL=postgresql://user:pass@localhost:5432/bot_a',
+        'REDIS_URL=redis://localhost:6379/2',
+        'SECRET_ENCRYPTION_KEY=test-secret-key-material',
+        'BOT_INTERNAL_ADMIN_TOKEN=',
+        `BOT_INTERNAL_ADMIN_TOKEN_FILE=${missingTokenPath}`
+      ].join('\n')
+    );
+
+    expect(() => resolveRuntimeAdminTokenForStartup(loadRuntimeEnv({ NODE_ENV: 'test' }, dir).env))
+      .toThrow(`BOT_INTERNAL_ADMIN_TOKEN_FILE is configured but cannot be read at ${missingTokenPath}`);
+  });
+
+  it('fails when a configured runtime admin token file is empty', () => {
+    const dir = makeTempDir();
+    const tokenPath = path.join(dir, 'empty-runtime-admin-token.txt');
+    writeFileSync(tokenPath, '\n');
+    writeFileSync(
+      path.join(dir, '.env'),
+      [
+        'DATABASE_URL=postgresql://user:pass@localhost:5432/bot_a',
+        'REDIS_URL=redis://localhost:6379/2',
+        'SECRET_ENCRYPTION_KEY=test-secret-key-material',
+        'BOT_INTERNAL_ADMIN_TOKEN=',
+        `BOT_INTERNAL_ADMIN_TOKEN_FILE=${tokenPath}`
+      ].join('\n')
+    );
+
+    expect(() => resolveRuntimeAdminTokenForStartup(loadRuntimeEnv({ NODE_ENV: 'test' }, dir).env))
+      .toThrow(`BOT_INTERNAL_ADMIN_TOKEN_FILE is configured but empty at ${tokenPath}`);
   });
 
   it('applies account bootstrap and no-restart runtime config from the database', async () => {

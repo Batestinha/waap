@@ -550,7 +550,7 @@ export interface OperatorConsoleOverviewRuntime {
   relinkRequired: boolean;
   bridgeReachable: boolean;
   bridgeActionsAvailable: boolean;
-  whatsappReady: boolean;
+  whatsappReady: boolean | null;
   whatsappEnabled: boolean;
   transportState: string | null;
   activeProviderId: string | null;

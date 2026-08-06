@@ -60,6 +60,7 @@ interface RuntimeControlContext {
 interface ControlCatalogServiceDeps {
   setBootServiceEnabled?: typeof setOperatorConsoleBootServiceEnabled | undefined;
   getBootServiceState?: typeof getOperatorConsoleBootServiceState | undefined;
+  operations?: Pick<OperatorConsoleOperationsService, 'commandInventory' | 'recoverCommunityEventJobs'> | undefined;
 }
 
 const PLATFORMS = [
@@ -81,6 +82,7 @@ export class ControlCatalogService {
   private readonly actions: ActionDescriptor[];
   private readonly setBootServiceEnabled: typeof setOperatorConsoleBootServiceEnabled;
   private readonly getBootServiceState: typeof getOperatorConsoleBootServiceState;
+  private readonly operations: ControlCatalogServiceDeps['operations'];
 
   constructor(
     private readonly config: OperatorConsoleConfig,
@@ -91,6 +93,7 @@ export class ControlCatalogService {
     this.appConfig = appConfig;
     this.setBootServiceEnabled = deps.setBootServiceEnabled ?? setOperatorConsoleBootServiceEnabled;
     this.getBootServiceState = deps.getBootServiceState ?? getOperatorConsoleBootServiceState;
+    this.operations = deps.operations;
     this.staticControls = [...builtinControls, ...BUNDLED_OFFICIAL_PLUGIN_CONTROLS].sort(byOrder);
     this.actions = [...builtinActions].sort(byOrder);
   }
@@ -558,11 +561,12 @@ export class ControlCatalogService {
   }
 
   private async commandInventoryForOptions(runtime: RuntimeControlContext) {
-    return new OperatorConsoleOperationsService(
+    const operations = this.operations ?? new OperatorConsoleOperationsService(
       this.db,
       this.appConfigForRuntime(runtime),
       this.config.repoRoot
-    ).commandInventory({ runtimeBindingId: runtime.runtimeBindingId }).catch(() => []);
+    );
+    return operations.commandInventory({ runtimeBindingId: runtime.runtimeBindingId }).catch(() => []);
   }
 
   private valueResponse(
@@ -775,11 +779,10 @@ export class ControlCatalogService {
   }
 
   private async recoverCommunityEventJobs(runtime: RuntimeControlContext): Promise<void> {
-    await new OperatorConsoleOperationsService(
-      this.db,
-      this.appConfigForRuntime(runtime),
-      this.config.repoRoot
-    ).recoverCommunityEventJobs(runtime.runtimeBindingId);
+    if (!this.operations) {
+      throw httpError(503, 'Community Events recovery requires the selected account runtime bridge resolver.');
+    }
+    await this.operations.recoverCommunityEventJobs(runtime.runtimeBindingId);
   }
 
   private async assertScopeBelongsToInstance(scopeId: string, whatsAppAccountId: string): Promise<void> {

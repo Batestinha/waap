@@ -136,6 +136,11 @@ describe('app server runtime admin actions', () => {
       url: '/internal/runtime/status',
       headers: { 'x-wa-bot-admin-token': 'secret-token' }
     });
+    const retiredAlias = await server.inject({
+      method: 'GET',
+      url: '/internal/whatsapp/connection',
+      headers: { 'x-wa-bot-admin-token': 'secret-token' }
+    });
     await server.close();
 
     expect(missingToken.statusCode).toBe(401);
@@ -151,6 +156,7 @@ describe('app server runtime admin actions', () => {
         matrix: ['101', '010', '101']
       }
     });
+    expect(retiredAlias.statusCode).toBe(404);
   });
 
   it('describes the hybrid default status as whatsmeow primary plus Baileys and Web feature coverage', () => {

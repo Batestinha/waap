@@ -85,14 +85,6 @@ export function createServer(input: {
     };
   });
 
-  server.get('/internal/whatsapp/connection', async (request) => {
-    assertInternalAdminRequest(request, input.config);
-    return {
-      ok: true,
-      ...(await runtimeStatusFor(input.config, input.runtimeStatus))
-    };
-  });
-
   server.post('/internal/admin/actions/:actionId', async (request, reply) => {
     assertInternalAdminRequest(request, input.config);
     if (!input.runtimeActions) {

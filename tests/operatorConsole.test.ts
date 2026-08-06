@@ -8,7 +8,8 @@ import { OperatorConsoleAuth } from '../src/platform/operatorConsole/auth';
 import { createDefaultOperatorConsoleModules } from '../src/platform/operatorConsole/defaultModules';
 import { OperatorConsoleModuleRegistry } from '../src/platform/operatorConsole/moduleRegistry';
 import { createOperatorConsoleServer } from '../src/platform/operatorConsole/server';
-import { OperatorConsoleOperationsService, runtimeBridgeErrorMessage } from '../src/platform/operatorConsole/operationsService';
+import { OperatorConsoleOperationsService } from '../src/platform/operatorConsole/operationsService';
+import { runtimeBridgeErrorMessage } from '../src/platform/operatorConsole/runtimeBridgeClient';
 import { OPERATOR_CONSOLE_ACTIONS } from '../src/platform/operatorConsole/actionDefinitions';
 import { OperatorConsoleAccountRuntimeService } from '../src/platform/operatorConsole/accountRuntimeService';
 import { getOperatorConsoleBootServiceState, setOperatorConsoleBootServiceEnabled } from '../src/platform/operatorConsole/bootService';
@@ -552,6 +553,125 @@ describe('operator console', () => {
       actorLabel: 'Operator',
       targetLabel: 'Ops bot'
     });
+  });
+
+  it('shows an authenticated bridge failure instead of reporting the bridge available', () => {
+    const runtime = {
+      envFile: '.env.bot-a',
+      runtimeBindingId: 'runtime-a',
+      whatsAppSessionId: 'session-a',
+      whatsAppAccountId: 'account-a',
+      appBaseUrl: 'http://host.docker.internal:3210',
+      runtimeBindingDisplayName: 'Runtime A',
+      whatsAppSessionState: 'READY',
+      whatsAppSessionLastReadyAt: null,
+      whatsappSession: { relinkRequired: false },
+      bot: { running: true, managed: false, task: 'health', startedAt: null, exit: null }
+    };
+    const authError = {
+      kind: 'runtime_bridge_auth_failed',
+      message: 'Runtime admin actions require BOT_INTERNAL_ADMIN_TOKEN for non-loopback callers.'
+    };
+    const overview = buildOperatorConsoleOverview({
+      database: { ok: true, connected: true, migrated: true },
+      launcher: {
+        selectedEnvFile: runtime.envFile,
+        accounts: [],
+        runtimes: [runtime],
+        sessions: [],
+        transportProviders: [],
+        launcher: {}
+      } as never,
+      pluginStore: { plugins: [], registries: [], skippedRuntimePlugins: [] },
+      auditEvents: [],
+      connections: [{
+        envFile: runtime.envFile,
+        connection: {
+          bridge: {
+            healthReachable: true,
+            bridgeActionAvailability: 'unavailable',
+            lastBridgeError: authError
+          },
+          runtimeStatus: null,
+          runtimeStatusError: authError,
+          whatsappSession: runtime.whatsappSession
+        } as never
+      }]
+    });
+
+    expect(overview.summary).toMatchObject({
+      runningRuntimes: 1,
+      whatsappReadyRuntimes: 0
+    });
+    expect(overview.health.runtimeBridge).toEqual({ available: 0, unavailable: 1 });
+    expect(overview.runtimes[0]).toMatchObject({
+      running: true,
+      bridgeActionsAvailable: false,
+      whatsappReady: null,
+      lastError: authError.message
+    });
+    expect(overview.incidents).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        id: 'runtime-bridge-unavailable-runtime-a',
+        detail: authError.message
+      })
+    ]));
+    expect(overview.incidents.some((incident) => incident.id === 'whatsapp-not-ready-runtime-a')).toBe(false);
+  });
+
+  it('does not surface an old lifecycle exit reason after live runtime readiness succeeds', () => {
+    const runtime = {
+      envFile: '.env.bot-a',
+      runtimeBindingId: 'runtime-a',
+      whatsAppSessionId: 'session-a',
+      whatsAppAccountId: 'account-a',
+      appBaseUrl: 'http://host.docker.internal:3210',
+      runtimeBindingDisplayName: 'Runtime A',
+      whatsAppSessionState: 'READY',
+      whatsAppSessionLastReadyAt: null,
+      whatsappSession: { relinkRequired: false },
+      bot: {
+        running: true,
+        managed: false,
+        task: 'health',
+        startedAt: null,
+        exit: { reason: 'Bot appears to already be running.', task: 'duplicate-check' }
+      }
+    };
+    const overview = buildOperatorConsoleOverview({
+      database: { ok: true, connected: true, migrated: true },
+      launcher: {
+        selectedEnvFile: runtime.envFile,
+        accounts: [],
+        runtimes: [runtime],
+        sessions: [],
+        transportProviders: [],
+        launcher: {}
+      } as never,
+      pluginStore: { plugins: [], registries: [], skippedRuntimePlugins: [] },
+      auditEvents: [],
+      connections: [{
+        envFile: runtime.envFile,
+        connection: {
+          bridge: {
+            healthReachable: true,
+            bridgeActionAvailability: 'available',
+            lastBridgeError: null
+          },
+          runtimeStatus: runtimeBridgeStatusFixture('session-a', 'runtime-a', 'account-a'),
+          runtimeStatusError: null,
+          whatsappSession: runtime.whatsappSession
+        } as never
+      }]
+    });
+
+    expect(overview.runtimes[0]).toMatchObject({
+      running: true,
+      whatsappReady: true,
+      bridgeActionsAvailable: true,
+      lastError: null
+    });
+    expect(overview.incidents.filter((incident) => incident.referenceId === 'runtime-a')).toEqual([]);
   });
 
   it('prefers account display names over phone-shaped runtime labels in the overview', () => {
@@ -1154,7 +1274,12 @@ describe('operator console', () => {
         upsert: permissionUpsert
       }
     };
-    const service = new ControlCatalogService(config, db as never);
+    const service = new ControlCatalogService(config, db as never, undefined, {
+      operations: {
+        commandInventory: vi.fn(async () => []),
+        recoverCommunityEventJobs: vi.fn(async () => ({ ok: true }))
+      } as never
+    });
     const eventProfiles = [{
       id: 'night-climb',
       label: 'Night Climb',
@@ -1940,6 +2065,7 @@ describe('operator console', () => {
       'WABP_POSTGRES_NETWORK_ALIAS=wabp-whatsapp-bot-platform-postgres',
       'WABP_REDIS_NETWORK_ALIAS=wabp-whatsapp-bot-platform-redis',
       'PIWIGO_WABP_CONFIG_DIR=/absolute/path/to/piwigo/local/config',
+      'PIWIGO_WABP_CONFIG_GID=1001',
       'BOT_INTERNAL_ADMIN_TOKEN_FILE=/run/piwigo-wabp/wabp-bot-admin-token.txt'
     ].join('\n'), 'utf8');
     vi.stubEnv('DATABASE_URL', 'postgresql://custom_user:custom_pass@postgres:5432/custom_db?schema=public');
@@ -1949,6 +2075,7 @@ describe('operator console', () => {
     vi.stubEnv('WABP_POSTGRES_NETWORK_ALIAS', 'wabp-live-postgres');
     vi.stubEnv('WABP_REDIS_NETWORK_ALIAS', 'wabp-live-redis');
     vi.stubEnv('PIWIGO_WABP_CONFIG_DIR', '/srv/piwigo/piwigo-data/piwigo/local/config');
+    vi.stubEnv('PIWIGO_WABP_CONFIG_GID', '1001');
 
     const config = loadOperatorConsoleConfig({
       repoRoot,
@@ -1980,6 +2107,7 @@ describe('operator console', () => {
 
     const envText = readFileSync(path.join(repoRoot, '.env.bot-a'), 'utf8');
     expect(envText).toContain('PIWIGO_WABP_CONFIG_DIR=/srv/piwigo/piwigo-data/piwigo/local/config');
+    expect(envText).toContain('PIWIGO_WABP_CONFIG_GID=1001');
     expect(envText).not.toContain('/absolute/path/to/piwigo/local/config');
     expect(envText).toContain('@wabp-live-postgres:5432/custom_db');
     expect(envText).toContain('REDIS_URL=redis://wabp-live-redis:6379/2');
@@ -4463,7 +4591,7 @@ describe('operator console', () => {
     const fetchMock = vi.fn(async (url: URL) => {
       const urlText = String(url);
       const payload = urlText.includes('/internal/runtime/status')
-        ? { ok: true, whatsAppSessionId: 'docker-local', runtimeBindingId: 'docker-local', whatsAppAccountId: 'docker-local' }
+        ? runtimeBridgeStatusFixture('docker-local', 'docker-local', 'docker-local')
         : urlText.includes('/internal/admin/actions/group.attach')
           ? {
               ok: true,
@@ -4529,7 +4657,16 @@ describe('operator console', () => {
       WHATSAPP_ACCOUNT_ID: 'docker-local',
       APP_BASE_URL: 'http://localhost:3000',
       BOT_INTERNAL_ADMIN_TOKEN: 'bridge-token'
-    } as never, process.cwd(), { identityAddresses: operatorConsoleIdentityAddresses() });
+    } as never, process.cwd(), {
+      identityAddresses: operatorConsoleIdentityAddresses(),
+      runtimeBridgeTarget: () => ({
+        whatsAppSessionId: 'docker-local',
+        runtimeBindingId: 'docker-local',
+        whatsAppAccountId: 'docker-local',
+        appBaseUrl: 'http://localhost:3000',
+        token: 'bridge-token'
+      })
+    });
 
     await expect(runtimeOperations.executeOperatorConsoleAction('group.discover', { runtimeBindingId: 'docker-local' })).resolves.toMatchObject({
       ok: true,
@@ -4847,7 +4984,7 @@ describe('operator console', () => {
   it('routes runtime actions to the selected account bridge', async () => {
     const fetchMock = vi.fn(async (url: URL) => new Response(JSON.stringify(
       String(url).includes('/internal/runtime/status')
-        ? { ok: true, whatsAppSessionId: 'account-a', runtimeBindingId: 'binding-a', whatsAppAccountId: 'bot-a' }
+        ? runtimeBridgeStatusFixture('account-a', 'binding-a', 'bot-a')
         : { ok: true, actionId: 'group.discover', result: [{ chatId: '123@g.us', displayName: 'Group' }] }
     ), {
       status: 200,
@@ -4903,7 +5040,7 @@ describe('operator console', () => {
   it('terminates official events through the selected account bridge', async () => {
     const fetchMock = vi.fn(async (url: URL) => new Response(JSON.stringify(
       String(url).includes('/internal/runtime/status')
-        ? { ok: true, whatsAppSessionId: 'account-a', runtimeBindingId: 'binding-a', whatsAppAccountId: 'bot-a' }
+        ? runtimeBridgeStatusFixture('account-a', 'binding-a', 'bot-a')
         : {
             ok: true,
             actionId: 'official.community-events.terminate',
@@ -4981,7 +5118,7 @@ describe('operator console', () => {
   it('sends and audits the exact event ID when completing an adopted event lifecycle', async () => {
     const fetchMock = vi.fn(async (url: URL, _init?: RequestInit) => new Response(JSON.stringify(
       String(url).includes('/internal/runtime/status')
-        ? { ok: true, whatsAppSessionId: 'account-a', runtimeBindingId: 'binding-a', whatsAppAccountId: 'bot-a' }
+        ? runtimeBridgeStatusFixture('account-a', 'binding-a', 'bot-a')
         : {
             ok: true,
             actionId: 'official.community-events.adopt',
@@ -5096,7 +5233,15 @@ describe('operator console', () => {
       WHATSAPP_ACCOUNT_ID: 'docker-local',
       APP_BASE_URL: 'http://localhost:3000',
       BOT_INTERNAL_ADMIN_TOKEN: 'bridge-token'
-    } as never);
+    } as never, process.cwd(), {
+      runtimeBridgeTarget: () => ({
+        whatsAppSessionId: 'docker-local',
+        runtimeBindingId: 'docker-local',
+        whatsAppAccountId: 'docker-local',
+        appBaseUrl: 'http://localhost:3000',
+        token: 'bridge-token'
+      })
+    });
 
     await expect(runtimeOperations.executeOperatorConsoleAction('group.discover', { runtimeBindingId: 'docker-local' }))
       .rejects.toMatchObject({
@@ -5108,7 +5253,55 @@ describe('operator console', () => {
         message: expect.stringContaining('http://localhost:3000')
       });
   });
+
+  it('does not fall back to the global AppConfig runtime bridge target', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    const runtimeOperations = new OperatorConsoleOperationsService(runtimeBindingDb({ envFile: '.env.docker-local' }) as never, {
+      WHATSAPP_SESSION_ID: 'docker-local',
+      RUNTIME_BINDING_ID: 'docker-local',
+      WHATSAPP_ACCOUNT_ID: 'docker-local',
+      APP_BASE_URL: 'http://localhost:3000',
+      BOT_INTERNAL_ADMIN_TOKEN: 'bridge-token'
+    } as never);
+
+    await expect(runtimeOperations.executeOperatorConsoleAction('group.discover', { runtimeBindingId: 'docker-local' }))
+      .rejects.toMatchObject({
+        statusCode: 503,
+        message: 'The selected account runtime bridge resolver is unavailable.'
+      });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
 });
+
+function runtimeBridgeStatusFixture(
+  whatsAppSessionId: string,
+  runtimeBindingId: string,
+  whatsAppAccountId: string
+): Record<string, unknown> {
+  return {
+    ok: true,
+    runtime: 'hybrid',
+    transport: {
+      mode: 'hybrid',
+      activeProviderId: 'whatsmeow',
+      fallbackActive: false,
+      components: [{
+        providerId: 'whatsmeow',
+        role: 'primary',
+        ready: true,
+        connected: true,
+        state: 'ready'
+      }]
+    },
+    whatsAppSessionId,
+    runtimeBindingId,
+    whatsAppAccountId,
+    whatsappEnabled: true,
+    whatsappReady: true,
+    state: 'ready'
+  };
+}
 
 function consoleEnv(overrides: Record<string, string> = {}): NodeJS.ProcessEnv {
   return {

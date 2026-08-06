@@ -148,7 +148,11 @@ function RuntimeRow(props: { runtime: OperatorConsoleOverviewRuntime; reload: ()
         <Typography.Text type="secondary">{props.runtime.whatsAppAccountLabel}</Typography.Text>
         <Space size={[4, 4]} wrap>
           <StatusTag value={props.runtime.running ? 'running' : 'stopped'} />
-          <StatusTag value={props.runtime.whatsappReady ? 'ready' : 'not ready'} positive={['ready']} negative={['not ready', 'stopped']} />
+          <StatusTag
+            value={props.runtime.whatsappReady === null ? 'readiness unknown' : props.runtime.whatsappReady ? 'ready' : 'not ready'}
+            positive={['ready']}
+            negative={['not ready', 'stopped']}
+          />
           <StatusTag value={props.runtime.bridgeActionsAvailable ? 'bridge available' : 'bridge unavailable'} positive={['bridge available']} negative={['bridge unavailable']} />
         </Space>
         {props.runtime.lastError ? <Typography.Text type="danger">{props.runtime.lastError}</Typography.Text> : null}

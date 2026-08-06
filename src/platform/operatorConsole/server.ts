@@ -62,7 +62,12 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
   });
   const staticRoot = path.join(deps.config.repoRoot, 'dist', 'operator-console-client');
   const frontendBuild = readFrontendBuildMetadata(staticRoot);
-  const catalog = deps.controlCatalog ?? new ControlCatalogService(deps.config);
+  const catalog = deps.controlCatalog ?? new ControlCatalogService(
+    deps.config,
+    undefined,
+    undefined,
+    { operations: deps.operations }
+  );
   const tailscale = deps.tailscale ?? new TailscaleAccessService(deps.config);
   const whatsappLinks = deps.whatsappLinks ?? new OperatorConsoleWhatsAppLinkService(deps.config, deps.accountRuntimes);
   const whatsappWeb = deps.whatsappWeb ?? new OperatorConsoleWhatsAppWebSessionService(deps.config);

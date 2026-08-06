@@ -3,7 +3,10 @@ import { z } from 'zod';
 import { Prisma, WhatsAppProviderLinkStatus, WhatsAppSessionState } from '@prisma/client';
 import { loadConfigWithDbOverrides, RuntimeConfigService } from '../../platform/config/configModel';
 import { loadRuntimeEnv } from '../../platform/config/env';
-import { assertExplicitAccountRuntimeIdentity } from '../../platform/config/runtimeConfig';
+import {
+  assertExplicitAccountRuntimeIdentity,
+  resolveRuntimeAdminTokenForStartup
+} from '../../platform/config/runtimeConfig';
 import { ensureRuntimeBinding } from '../../platform/tenancy/accountTenant';
 import { logger } from '../../platform/logging/logger';
 import { createServer, defaultRuntimeStatus, type RuntimeAdminActionRegistry, type RuntimeStatus } from './httpServer';
@@ -199,7 +202,10 @@ async function main(): Promise<void> {
   assertContainerRuntime('Bot instance runtime', 'managed account runtime or docker compose up bot with explicit account env');
   const loadedEnv = loadRuntimeEnv().env;
   assertExplicitAccountRuntimeIdentity(loadedEnv);
-  const config = await loadConfigWithDbOverrides(loadedEnv);
+  const config = await loadConfigWithDbOverrides({
+    ...loadedEnv,
+    BOT_INTERNAL_ADMIN_TOKEN: resolveRuntimeAdminTokenForStartup(loadedEnv)
+  });
   await ensureRuntimeBinding(prisma, config.RUNTIME_BINDING_ID, config.WHATSAPP_SESSION_ID, config.WHATSAPP_ACCOUNT_ID);
   const runtimeConfig = new RuntimeConfigService(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
   const identityAddresses = new IdentityAddressService(prisma, config.WA_PRIMARY_TRANSPORT_PROVIDER, logger);

@@ -20,6 +20,7 @@ async function main(): Promise<void> {
   const auth = new OperatorConsoleAuth(config);
   const accountRuntimes = new OperatorConsoleAccountRuntimeService(config);
   const restoredRuntimeEnvFiles = await accountRuntimes.restoreMissingRuntimeBindingEnvFiles();
+  const reconciledRuntimeEnvFiles = await accountRuntimes.reconcileSharedRuntimeDeploymentEnvFiles();
   await accountRuntimes.reconcileOperatorConsoleBootService();
   const whatsappLinks = new OperatorConsoleWhatsAppLinkService(config, accountRuntimes);
   const whatsappWeb = new OperatorConsoleWhatsAppWebSessionService(config);
@@ -38,6 +39,9 @@ async function main(): Promise<void> {
   accountRuntimes.appendLauncherLog(`Operator console: ${url}`);
   if (restoredRuntimeEnvFiles) {
     accountRuntimes.appendLauncherLog(`[operator-console] Restored ${restoredRuntimeEnvFiles} runtime binding env file${restoredRuntimeEnvFiles === 1 ? '' : 's'} from database.`);
+  }
+  if (reconciledRuntimeEnvFiles) {
+    accountRuntimes.appendLauncherLog(`[operator-console] Reconciled shared deployment settings in ${reconciledRuntimeEnvFiles} runtime env file${reconciledRuntimeEnvFiles === 1 ? '' : 's'}.`);
   }
   if (recoveredLinks) {
     accountRuntimes.appendLauncherLog(`[operator-console] Recovered ${recoveredLinks} stale WhatsApp link session${recoveredLinks === 1 ? '' : 's'}.`);

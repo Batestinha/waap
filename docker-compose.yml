@@ -38,6 +38,7 @@ x-wa-bot-app: &wa-bot-app
     WABP_POSTGRES_NETWORK_ALIAS: ${WABP_POSTGRES_NETWORK_ALIAS:-wabp-${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}-postgres}
     WABP_REDIS_NETWORK_ALIAS: ${WABP_REDIS_NETWORK_ALIAS:-wabp-${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}-redis}
     PIWIGO_WABP_CONFIG_DIR: ${PIWIGO_WABP_CONFIG_DIR:-}
+    PIWIGO_WABP_CONFIG_GID: ${PIWIGO_WABP_CONFIG_GID:?PIWIGO_WABP_CONFIG_GID is required for shared Piwigo secret access}
     PIWIGO_GALLERY_DEFAULT_BASE_URL: ${PIWIGO_GALLERY_DEFAULT_BASE_URL:-}
     PIWIGO_GALLERY_DEFAULT_BOT_SECRET: ${PIWIGO_GALLERY_DEFAULT_BOT_SECRET:-}
     PIWIGO_GALLERY_DEFAULT_BOT_SECRET_FILE: ${PIWIGO_GALLERY_DEFAULT_BOT_SECRET_FILE:-}
@@ -120,6 +121,8 @@ services:
 
   bot:
     <<: *wa-bot-app
+    group_add:
+      - "${PIWIGO_WABP_CONFIG_GID:?PIWIGO_WABP_CONFIG_GID is required for shared Piwigo secret access}"
     command: ["node", "--expose-gc", "dist/src/runtime/accountRuntime/main.js"]
     profiles:
       - account-runtime
@@ -173,6 +176,7 @@ services:
       WABP_POSTGRES_NETWORK_ALIAS: ${WABP_POSTGRES_NETWORK_ALIAS:-wabp-${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}-postgres}
       WABP_REDIS_NETWORK_ALIAS: ${WABP_REDIS_NETWORK_ALIAS:-wabp-${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}-redis}
       PIWIGO_WABP_CONFIG_DIR: ${PIWIGO_WABP_CONFIG_DIR:-}
+      PIWIGO_WABP_CONFIG_GID: ${PIWIGO_WABP_CONFIG_GID:?PIWIGO_WABP_CONFIG_GID is required for shared Piwigo secret access}
       PIWIGO_GALLERY_DEFAULT_BASE_URL: ${PIWIGO_GALLERY_DEFAULT_BASE_URL:-}
       PIWIGO_GALLERY_DEFAULT_BOT_SECRET: ${PIWIGO_GALLERY_DEFAULT_BOT_SECRET:-}
       PIWIGO_GALLERY_DEFAULT_BOT_SECRET_FILE: ${PIWIGO_GALLERY_DEFAULT_BOT_SECRET_FILE:-}
@@ -259,6 +263,8 @@ services:
 
   worker:
     <<: *wa-bot-app
+    group_add:
+      - "${PIWIGO_WABP_CONFIG_GID:?PIWIGO_WABP_CONFIG_GID is required for shared Piwigo secret access}"
     command: ["node", "dist/src/platform/jobs/processors.js"]
     networks:
       default:

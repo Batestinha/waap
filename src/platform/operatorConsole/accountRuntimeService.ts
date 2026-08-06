@@ -73,6 +73,10 @@ import {
   isPrimaryEligibleTransportProviderId,
   normalizeTransportProviderId
 } from '../transport/providerRegistry';
+import {
+  fetchRuntimeBridgeStatus,
+  RuntimeBridgeClientError
+} from './runtimeBridgeClient';
 
 const START_ON_OPERATOR_CONSOLE_BOOT_KEY = 'START_ON_OPERATOR_CONSOLE_BOOT';
 const SHARED_INFRA_COMPOSE_MODE = 'external';
@@ -114,6 +118,12 @@ interface RuntimeBridgeTarget {
   whatsAppAccountId: string;
   appBaseUrl: string;
   token: string;
+}
+
+interface RuntimeBridgeProbe {
+  bridge: RuntimeBridgeStatus;
+  runtimeStatus: BotRuntimeConnectionStatus | null;
+  runtimeStatusError: WhatsappConnectionState['runtimeStatusError'];
 }
 
 export class OperatorConsoleAccountRuntimeService {
@@ -332,27 +342,7 @@ export class OperatorConsoleAccountRuntimeService {
       }
       throw error;
     }
-    const tokenConfigured = Boolean(target.token);
-    const url = new URL(target.appBaseUrl);
-    const healthReachable = await this.healthResponding({
-      host: url.hostname === 'localhost' ? '127.0.0.1' : url.hostname,
-      port: Number(url.port || 80)
-    });
-    return {
-      envFile: target.envFile,
-      whatsAppSessionId: target.whatsAppSessionId,
-      runtimeBindingId: target.runtimeBindingId,
-      whatsAppAccountId: target.whatsAppAccountId,
-      appBaseUrl: target.appBaseUrl,
-      healthReachable,
-      internalAdminToken: tokenConfigured ? 'configured' : 'missing',
-      bridgeActionAvailability: healthReachable && tokenConfigured ? 'available' : 'unavailable',
-      lastBridgeError: healthReachable ? null : {
-        kind: 'runtime_bridge_unavailable',
-        message: `Bot /health is not reachable at ${target.appBaseUrl}. Live WhatsApp actions require the running bot service.`
-      },
-      liveWhatsappActionsAvailable: healthReachable && tokenConfigured
-    };
+    return (await this.probeRuntimeBridge(target)).bridge;
   }
 
   private noBotRuntimeBridgeStatus(message: string): RuntimeBridgeStatus {
@@ -375,23 +365,10 @@ export class OperatorConsoleAccountRuntimeService {
 
   async whatsappConnectionStatus(envFile?: string | undefined): Promise<WhatsappConnectionState> {
     const target = this.runtimeBridgeTarget(envFile);
-    const [instance, bridge] = await Promise.all([
+    const [instance, probe] = await Promise.all([
       this.runtimeState(target.envFile),
-      this.runtimeBridgeStatus(target.envFile)
+      this.probeRuntimeBridge(target)
     ]);
-    let runtimeStatus: BotRuntimeConnectionStatus | null = null;
-    let runtimeStatusError: WhatsappConnectionState['runtimeStatusError'] = bridge.lastBridgeError;
-    if (bridge.healthReachable) {
-      try {
-        runtimeStatus = await this.fetchRuntimeStatus(target);
-        runtimeStatusError = null;
-      } catch (error) {
-        runtimeStatusError = {
-          kind: 'runtime_status_unavailable',
-          message: error instanceof Error ? error.message : String(error)
-        };
-      }
-    }
     return {
       envFile: target.envFile,
       whatsAppSessionId: target.whatsAppSessionId,
@@ -401,9 +378,9 @@ export class OperatorConsoleAccountRuntimeService {
       whatsappSession: instance.whatsappSession,
       settings: instance.settings,
       bot: instance.bot,
-      bridge,
-      runtimeStatus,
-      runtimeStatusError
+      bridge: probe.bridge,
+      runtimeStatus: probe.runtimeStatus,
+      runtimeStatusError: probe.runtimeStatusError
     };
   }
 
@@ -419,45 +396,70 @@ export class OperatorConsoleAccountRuntimeService {
       runtimeBindingId: metadata.runtimeBindingId,
       whatsAppAccountId: metadata.whatsAppAccountId,
       appBaseUrl: metadata.appBaseUrl,
-      token: envMap.BOT_INTERNAL_ADMIN_TOKEN || readEnvSecretFile(envMap.BOT_INTERNAL_ADMIN_TOKEN_FILE) || process.env.BOT_INTERNAL_ADMIN_TOKEN || readEnvSecretFile(process.env.BOT_INTERNAL_ADMIN_TOKEN_FILE) || ''
+      token: runtimeBridgeToken(envMap)
     };
   }
 
-  private async fetchRuntimeStatus(target: RuntimeBridgeTarget): Promise<BotRuntimeConnectionStatus> {
-    const url = new URL('/internal/runtime/status', target.appBaseUrl);
-    const headers: Record<string, string> = {};
-    if (target.token.trim()) {
-      headers['x-wa-bot-admin-token'] = target.token.trim();
+  private async probeRuntimeBridge(target: RuntimeBridgeTarget): Promise<RuntimeBridgeProbe> {
+    const tokenConfigured = Boolean(target.token.trim());
+    const url = new URL(target.appBaseUrl);
+    const healthReachable = await this.healthResponding({
+      host: url.hostname === 'localhost' ? '127.0.0.1' : url.hostname,
+      port: Number(url.port || 80)
+    });
+    const base = {
+      envFile: target.envFile,
+      whatsAppSessionId: target.whatsAppSessionId,
+      runtimeBindingId: target.runtimeBindingId,
+      whatsAppAccountId: target.whatsAppAccountId,
+      appBaseUrl: target.appBaseUrl,
+      healthReachable,
+      internalAdminToken: tokenConfigured ? 'configured' as const : 'missing' as const
+    };
+    if (!healthReachable) {
+      const error = {
+        kind: 'runtime_bridge_unavailable',
+        message: `Bot /health is not reachable at ${target.appBaseUrl}. Live WhatsApp actions require the running bot service.`
+      };
+      return {
+        bridge: {
+          ...base,
+          bridgeActionAvailability: 'unavailable',
+          lastBridgeError: error,
+          liveWhatsappActionsAvailable: false
+        },
+        runtimeStatus: null,
+        runtimeStatusError: error
+      };
     }
 
-    let response: Response;
     try {
-      response = await fetch(url, { headers });
+      const runtimeStatus = await fetchRuntimeBridgeStatus(target);
+      return {
+        bridge: {
+          ...base,
+          bridgeActionAvailability: 'available',
+          lastBridgeError: null,
+          liveWhatsappActionsAvailable: true
+        },
+        runtimeStatus,
+        runtimeStatusError: null
+      };
     } catch (error) {
-      throw new Error(`Unable to reach bot runtime status: ${error instanceof Error ? error.message : String(error)}`);
+      const normalized = error instanceof RuntimeBridgeClientError
+        ? { kind: error.kind, message: error.message }
+        : { kind: 'runtime_status_unavailable', message: error instanceof Error ? error.message : String(error) };
+      return {
+        bridge: {
+          ...base,
+          bridgeActionAvailability: 'unavailable',
+          lastBridgeError: normalized,
+          liveWhatsappActionsAvailable: false
+        },
+        runtimeStatus: null,
+        runtimeStatusError: normalized
+      };
     }
-
-    const payload = await response.json().catch(() => null) as unknown;
-    if (!response.ok) {
-      throw new Error(
-        isRecord(payload) && typeof payload.error === 'string'
-          ? payload.error
-          : `Bot runtime status returned HTTP ${response.status}.`
-      );
-    }
-    if (!isBotRuntimeConnectionStatus(payload)) {
-      throw new Error('Bot runtime status returned an invalid response.');
-    }
-    if (payload.whatsAppSessionId !== target.whatsAppSessionId) {
-      throw new Error(`Bot runtime WhatsApp session mismatch: expected ${target.whatsAppSessionId}, got ${payload.whatsAppSessionId}.`);
-    }
-    if (payload.runtimeBindingId !== target.runtimeBindingId) {
-      throw new Error(`Bot runtime binding mismatch: expected ${target.runtimeBindingId}, got ${payload.runtimeBindingId}.`);
-    }
-    if (payload.whatsAppAccountId !== target.whatsAppAccountId) {
-      throw new Error(`Bot runtime status mismatch: expected ${target.whatsAppAccountId}, got ${payload.whatsAppAccountId}.`);
-    }
-    return payload;
   }
 
   listEnvFiles(): string[] {
@@ -702,6 +704,39 @@ export class OperatorConsoleAccountRuntimeService {
       this.appendLauncherLog(`[operator-console] Restored runtime binding env file ${binding.envFile} from database.`);
     }
     return restored;
+  }
+
+  async reconcileSharedRuntimeDeploymentEnvFiles(): Promise<number> {
+    const updates: Record<string, string> = {};
+    for (const key of SHARED_RUNTIME_DEPLOYMENT_KEYS) {
+      if (process.env[key] !== undefined) {
+        updates[key] = process.env[key] ?? '';
+      }
+    }
+    if (updates.PIWIGO_WABP_CONFIG_GID) {
+      updates.PIWIGO_WABP_CONFIG_GID = normalizeSupplementalGroupId(updates.PIWIGO_WABP_CONFIG_GID);
+    }
+
+    let reconciled = 0;
+    for (const envFile of this.listEnvFiles()) {
+      if (envFile === DEFAULT_BOT_ENV_FILE) {
+        continue;
+      }
+      const current = this.readEnvMap(envFile);
+      const changed = Object.entries(updates).some(([key, value]) => current[key] !== value);
+      if (!changed) {
+        continue;
+      }
+      writeEnvFile(
+        this.envPathForFile(envFile),
+        this.readEnvText(envFile),
+        updates,
+        EDITABLE_ENV_KEYS
+      );
+      reconciled += 1;
+      this.appendLauncherLog(`[operator-console] Reconciled shared deployment settings in ${envFile}.`);
+    }
+    return reconciled;
   }
 
   async startConfiguredRuntimesOnBoot(): Promise<void> {
@@ -1652,7 +1687,9 @@ export class OperatorConsoleAccountRuntimeService {
       }
       const value = sharedRuntimeValue(envMap[key], process.env[key], sharedRuntimePlaceholderValue(key));
       if (value) {
-        sharedEnv[key] = value;
+        sharedEnv[key] = key === 'PIWIGO_WABP_CONFIG_GID'
+          ? normalizeSupplementalGroupId(value)
+          : value;
       }
     }
     return sharedEnv;
@@ -2264,58 +2301,8 @@ function stringArrayInput(value: unknown): string[] {
   return value.filter((item): item is string => typeof item === 'string');
 }
 
-function isRuntimeProviderId(value: unknown): value is string {
-  return typeof value === 'string' && value.trim().length > 0;
-}
-
 function isHttpStatus(error: unknown, statusCode: number): boolean {
   return isRecord(error) && error.statusCode === statusCode;
-}
-
-function isBotRuntimeConnectionStatus(value: unknown): value is BotRuntimeConnectionStatus {
-  if (!isRecord(value)) {
-    return false;
-  }
-  return value.ok === true &&
-    value.runtime === 'hybrid' &&
-    isTransportStatusSnapshot(value.transport) &&
-    typeof value.whatsAppSessionId === 'string' &&
-    typeof value.whatsAppAccountId === 'string' &&
-    typeof value.runtimeBindingId === 'string' &&
-    typeof value.whatsappEnabled === 'boolean' &&
-    typeof value.whatsappReady === 'boolean' &&
-    ['starting', 'ready', 'disconnected', 'failed'].includes(String(value.state)) &&
-    (value.qrCode === undefined || isRuntimeQrCodeStatus(value.qrCode));
-}
-
-function isTransportStatusSnapshot(value: unknown): boolean {
-  return isRecord(value) &&
-    value.mode === 'hybrid' &&
-    (value.activeProviderId === undefined || isRuntimeProviderId(value.activeProviderId)) &&
-    typeof value.fallbackActive === 'boolean' &&
-    (value.fallbackReason === undefined || typeof value.fallbackReason === 'string') &&
-    Array.isArray(value.components) &&
-    value.components.length > 0 &&
-    value.components.every(isTransportProviderStatus);
-}
-
-function isTransportProviderStatus(value: unknown): boolean {
-  return isRecord(value) &&
-    isRuntimeProviderId(value.providerId) &&
-    ['primary', 'fallback', 'feature'].includes(String(value.role)) &&
-    typeof value.ready === 'boolean' &&
-    typeof value.connected === 'boolean' &&
-    ['ready', 'starting', 'idle', 'unavailable', 'disconnected'].includes(String(value.state)) &&
-    (value.userWid === undefined || typeof value.userWid === 'string') &&
-    (value.message === undefined || typeof value.message === 'string');
-}
-
-function isRuntimeQrCodeStatus(value: unknown): boolean {
-  return isRecord(value) &&
-    typeof value.value === 'string' &&
-    typeof value.receivedAt === 'string' &&
-    Array.isArray(value.matrix) &&
-    value.matrix.every((row) => typeof row === 'string' && /^[01]+$/.test(row));
 }
 
 export function botHealthProbeTargets(metadata: AccountRuntimeMetadata): HealthProbeTarget[] {
@@ -2363,16 +2350,30 @@ function runtimePortProbeHosts(): string[] {
   return ['host.docker.internal', '127.0.0.1', 'localhost'];
 }
 
-function readEnvSecretFile(filePath?: string | undefined): string {
-  const trimmedPath = filePath?.trim();
-  if (!trimmedPath) {
+function runtimeBridgeToken(envMap: Record<string, string>): string {
+  const directToken = envMap.BOT_INTERNAL_ADMIN_TOKEN?.trim() ?? '';
+  if (directToken) {
+    return directToken;
+  }
+  const filePath = envMap.BOT_INTERNAL_ADMIN_TOKEN_FILE?.trim() ?? '';
+  if (!filePath) {
     return '';
   }
+  return readConfiguredSecretFile(filePath, 'BOT_INTERNAL_ADMIN_TOKEN_FILE');
+}
+
+function readConfiguredSecretFile(filePath: string, settingName: string): string {
+  let value: string;
   try {
-    return readFileSync(trimmedPath, 'utf8').trim();
-  } catch {
-    return '';
+    value = readFileSync(filePath, 'utf8').trim();
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new Error(`${settingName} points to an unreadable file at ${filePath}: ${detail}`);
   }
+  if (!value) {
+    throw new Error(`${settingName} points to an empty file at ${filePath}.`);
+  }
+  return value;
 }
 
 function sharedRuntimeValue(
@@ -2396,4 +2397,16 @@ function sharedRuntimePlaceholderValue(key: typeof SHARED_RUNTIME_DEPLOYMENT_KEY
     default:
       return '';
   }
+}
+
+function normalizeSupplementalGroupId(value: string): string {
+  const trimmed = value.trim();
+  if (!/^[1-9][0-9]*$/.test(trimmed)) {
+    throw new Error('PIWIGO_WABP_CONFIG_GID must be a positive numeric group ID.');
+  }
+  const parsed = Number(trimmed);
+  if (!Number.isSafeInteger(parsed) || parsed > 2_147_483_647) {
+    throw new Error('PIWIGO_WABP_CONFIG_GID must be at most 2147483647.');
+  }
+  return String(parsed);
 }

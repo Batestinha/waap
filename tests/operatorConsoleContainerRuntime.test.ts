@@ -17,12 +17,21 @@ type SpawnProcess = NonNullable<ConstructorParameters<typeof OperatorConsoleAcco
 describe('operator console container runtime catalog', () => {
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.unstubAllEnvs();
     for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
     if (originalBotEnvFile === undefined) {
       delete process.env.BOT_ENV_FILE;
     } else {
       process.env.BOT_ENV_FILE = originalBotEnvFile;
     }
+  });
+
+  it('grants the configured Piwigo secret group to non-root bot and worker services', () => {
+    const compose = readFileSync(path.join(process.cwd(), 'docker-compose.yml'), 'utf8');
+    const supplementalGroup = '- "${PIWIGO_WABP_CONFIG_GID:?PIWIGO_WABP_CONFIG_GID is required for shared Piwigo secret access}"';
+
+    expect(compose).toContain(`  bot:\n    <<: *wa-bot-app\n    group_add:\n      ${supplementalGroup}`);
+    expect(compose).toContain(`  worker:\n    <<: *wa-bot-app\n    group_add:\n      ${supplementalGroup}`);
   });
 
   it('reads a RuntimeBindingConfig control with env fallback and DB override', async () => {
@@ -146,10 +155,19 @@ describe('operator console container runtime catalog', () => {
   });
 
   it('persists the strict Community Events subgroup suggestion conversion policy per scope', async () => {
-    const recoverJobs = vi.spyOn(
-      OperatorConsoleOperationsService.prototype,
-      'recoverCommunityEventJobs'
-    ).mockResolvedValue({ enqueued: 1 });
+    const fetchMock = vi.fn(async (url: URL) => new Response(JSON.stringify(
+      String(url).includes('/internal/runtime/status')
+        ? runtimeBridgeStatusFixture()
+        : {
+            ok: true,
+            actionId: 'official.community-events.recoverJobs',
+            result: { enqueued: 1 }
+          }
+    ), {
+      status: 200,
+      headers: { 'content-type': 'application/json' }
+    }));
+    vi.stubGlobal('fetch', fetchMock);
     const db = fakeDb({
       scopes: [{ id: 'scope-1', whatsAppAccountId: 'docker-local' }],
       pluginInstallations: [{
@@ -157,7 +175,16 @@ describe('operator console container runtime catalog', () => {
         packageManifestJson: JSON.parse(readFileSync(path.resolve('src/plugins/official-catalog/community-events/wa-plugin.json'), 'utf8'))
       }]
     });
-    const { service } = fixture({ db });
+    const { service } = fixture({
+      db,
+      runtimeBridgeTarget: () => ({
+        whatsAppSessionId: 'docker-local',
+        runtimeBindingId: 'docker-local',
+        whatsAppAccountId: 'docker-local',
+        appBaseUrl: 'http://localhost:3000',
+        token: 'bridge-token'
+      })
+    });
     const controlId = 'plugin.official.community-events.subgroupSuggestionConversion.policy';
     const noticeEnabledControlId = 'plugin.official.community-events.subgroupSuggestionConversion.preFlowNotice.enabled';
     const noticeTemplateControlId = 'plugin.official.community-events.subgroupSuggestionConversion.preFlowNotice.template';
@@ -238,7 +265,13 @@ describe('operator console container runtime catalog', () => {
       })
     });
     expect(db.state.pluginInstances[0]?.configJson).not.toHaveProperty('suggestedTitle');
-    expect(recoverJobs).toHaveBeenCalledWith('docker-local');
+    expect(fetchMock).toHaveBeenCalledWith(
+      new URL('http://localhost:3000/internal/admin/actions/official.community-events.recoverJobs'),
+      expect.objectContaining({
+        method: 'POST',
+        headers: expect.objectContaining({ 'x-wa-bot-admin-token': 'bridge-token' })
+      })
+    );
     await expect(service.patchControl(controlId, {
       ...SELECTED_RUNTIME,
       scopeId: 'scope-1',
@@ -545,6 +578,46 @@ describe('operator console container runtime catalog', () => {
         kind: 'bot_unconfigured'
       },
       liveWhatsappActionsAvailable: false
+    });
+  });
+
+  it('marks the bridge unavailable when public health succeeds but authenticated status fails', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
+      statusCode: 403,
+      error: 'Forbidden',
+      message: 'Runtime admin actions require BOT_INTERNAL_ADMIN_TOKEN for non-loopback callers.'
+    }), {
+      status: 403,
+      headers: { 'content-type': 'application/json' }
+    })));
+    const { accountRuntimes } = fixtureInstances({
+      envFile: '.env.bot-a',
+      envText: [
+        'WHATSAPP_SESSION_ID=session-a',
+        'RUNTIME_BINDING_ID=runtime-a',
+        'WHATSAPP_ACCOUNT_ID=account-a',
+        'APP_PORT=3210',
+        'APP_BASE_URL=http://host.docker.internal:3210',
+        'BOT_INTERNAL_ADMIN_TOKEN=bridge-token'
+      ].join('\n'),
+      healthResponding: async () => true
+    });
+
+    await expect(accountRuntimes.whatsappConnectionStatus('.env.bot-a')).resolves.toMatchObject({
+      bridge: {
+        healthReachable: true,
+        bridgeActionAvailability: 'unavailable',
+        liveWhatsappActionsAvailable: false,
+        lastBridgeError: {
+          kind: 'runtime_bridge_auth_failed',
+          message: 'Runtime admin actions require BOT_INTERNAL_ADMIN_TOKEN for non-loopback callers.'
+        }
+      },
+      runtimeStatus: null,
+      runtimeStatusError: {
+        kind: 'runtime_bridge_auth_failed',
+        message: 'Runtime admin actions require BOT_INTERNAL_ADMIN_TOKEN for non-loopback callers.'
+      }
     });
   });
 
@@ -1093,6 +1166,7 @@ describe('operator console container runtime catalog', () => {
       'WABP_POSTGRES_NETWORK_ALIAS=wabp-whatsapp-bot-platform-postgres',
       'WABP_REDIS_NETWORK_ALIAS=wabp-whatsapp-bot-platform-redis',
       'PIWIGO_WABP_CONFIG_DIR=/var/lib/piwigo/local/config',
+      'PIWIGO_WABP_CONFIG_GID=1001',
       ''
     ].join('\n'), 'utf8');
     const db = fakeDb({
@@ -1143,10 +1217,79 @@ describe('operator console container runtime catalog', () => {
     expect(readFileSync(envPath, 'utf8')).toContain('WABP_POSTGRES_NETWORK_ALIAS=wabp-whatsapp-bot-platform-postgres');
     expect(readFileSync(envPath, 'utf8')).toContain('WABP_REDIS_NETWORK_ALIAS=wabp-whatsapp-bot-platform-redis');
     expect(readFileSync(envPath, 'utf8')).toContain('PIWIGO_WABP_CONFIG_DIR=/var/lib/piwigo/local/config');
+    expect(readFileSync(envPath, 'utf8')).toContain('PIWIGO_WABP_CONFIG_GID=1001');
     await expect(accountRuntimes.launcherState()).resolves.toMatchObject({
       runtimes: expect.arrayContaining([expect.objectContaining({ envFile })]),
       sessions: expect.arrayContaining([expect.objectContaining({ whatsAppSessionId: 'account-a' })])
     });
+  });
+
+  it('reconciles shared token and supplemental-group settings into existing named runtimes', async () => {
+    const repoRoot = makeTempDir();
+    const envFile = '.env.bot-a';
+    writeFileSync(path.join(repoRoot, '.env.docker.example'), [
+      'BOT_INTERNAL_ADMIN_TOKEN=example-token-must-not-be-used',
+      'BOT_INTERNAL_ADMIN_TOKEN_FILE=/example/token.txt',
+      'PIWIGO_WABP_CONFIG_DIR=/absolute/path/to/piwigo/local/config',
+      'PIWIGO_WABP_CONFIG_GID=9999',
+      ''
+    ].join('\n'), 'utf8');
+    writeFileSync(path.join(repoRoot, envFile), [
+      'WHATSAPP_SESSION_ID=session-a',
+      'RUNTIME_BINDING_ID=runtime-a',
+      'WHATSAPP_ACCOUNT_ID=account-a',
+      'APP_PORT=3210',
+      'APP_BASE_URL=http://host.docker.internal:3210',
+      'PIWIGO_WABP_CONFIG_GID=2000',
+      ''
+    ].join('\n'), 'utf8');
+    vi.stubEnv('BOT_INTERNAL_ADMIN_TOKEN', '');
+    vi.stubEnv('BOT_INTERNAL_ADMIN_TOKEN_FILE', '/run/piwigo-wabp/wabp-bot-admin-token.txt');
+    vi.stubEnv('PIWIGO_WABP_CONFIG_DIR', '/var/lib/piwigo/local/config');
+    vi.stubEnv('PIWIGO_WABP_CONFIG_GID', '1001');
+    const config = loadOperatorConsoleConfig({
+      repoRoot,
+      env: { OPERATOR_CONSOLE_HOST: '127.0.0.1' } as NodeJS.ProcessEnv
+    });
+    const accountRuntimes = new OperatorConsoleAccountRuntimeService(config, {
+      db: fakeDb() as never,
+      healthResponding: async () => false
+    });
+
+    await expect(accountRuntimes.reconcileSharedRuntimeDeploymentEnvFiles()).resolves.toBe(1);
+
+    const reconciled = readFileSync(path.join(repoRoot, envFile), 'utf8');
+    expect(reconciled).toContain('BOT_INTERNAL_ADMIN_TOKEN=');
+    expect(reconciled).not.toContain('example-token-must-not-be-used');
+    expect(reconciled).toContain('BOT_INTERNAL_ADMIN_TOKEN_FILE=/run/piwigo-wabp/wabp-bot-admin-token.txt');
+    expect(reconciled).toContain('PIWIGO_WABP_CONFIG_DIR=/var/lib/piwigo/local/config');
+    expect(reconciled).toContain('PIWIGO_WABP_CONFIG_GID=1001');
+    expect(reconciled).not.toContain('PIWIGO_WABP_CONFIG_GID=2000');
+    await expect(accountRuntimes.reconcileSharedRuntimeDeploymentEnvFiles()).resolves.toBe(0);
+  });
+
+  it('rejects an invalid shared supplemental-group setting during reconciliation', async () => {
+    const repoRoot = makeTempDir();
+    writeFileSync(path.join(repoRoot, '.env.bot-a'), [
+      'WHATSAPP_SESSION_ID=session-a',
+      'RUNTIME_BINDING_ID=runtime-a',
+      'WHATSAPP_ACCOUNT_ID=account-a',
+      'APP_PORT=3210',
+      'APP_BASE_URL=http://host.docker.internal:3210',
+      ''
+    ].join('\n'), 'utf8');
+    vi.stubEnv('PIWIGO_WABP_CONFIG_GID', 'not-a-gid');
+    const config = loadOperatorConsoleConfig({
+      repoRoot,
+      env: { OPERATOR_CONSOLE_HOST: '127.0.0.1' } as NodeJS.ProcessEnv
+    });
+    const accountRuntimes = new OperatorConsoleAccountRuntimeService(config, {
+      db: fakeDb() as never,
+      healthResponding: async () => false
+    });
+
+    await expect(accountRuntimes.reconcileSharedRuntimeDeploymentEnvFiles())
+      .rejects.toThrow('PIWIGO_WABP_CONFIG_GID must be a positive numeric group ID.');
   });
 
   it('blocks bot runtime start while the session linker owns the WhatsApp session', async () => {
@@ -1220,6 +1363,7 @@ describe('operator console container runtime catalog', () => {
         'WABP_POSTGRES_NETWORK_ALIAS=wabp-whatsapp-bot-platform-postgres',
         'WABP_REDIS_NETWORK_ALIAS=wabp-whatsapp-bot-platform-redis',
         'PIWIGO_WABP_CONFIG_DIR=/var/lib/piwigo/local/config',
+        'PIWIGO_WABP_CONFIG_GID=1001',
         ''
       ].join('\n'),
       db,
@@ -1266,6 +1410,7 @@ describe('operator console container runtime catalog', () => {
     expect(botEnv).toContain('WABP_POSTGRES_NETWORK_ALIAS=wabp-whatsapp-bot-platform-postgres');
     expect(botEnv).toContain('WABP_REDIS_NETWORK_ALIAS=wabp-whatsapp-bot-platform-redis');
     expect(botEnv).toContain('PIWIGO_WABP_CONFIG_DIR=/var/lib/piwigo/local/config');
+    expect(botEnv).toContain('PIWIGO_WABP_CONFIG_GID=1001');
   });
 
   it('does not persist phone placeholders as linked account display names when creating a bot', async () => {
@@ -1504,7 +1649,17 @@ describe('operator console container runtime catalog', () => {
   });
 });
 
-function fixture(input: { envText?: string; db?: ReturnType<typeof fakeDb> } = {}) {
+function fixture(input: {
+  envText?: string;
+  db?: ReturnType<typeof fakeDb>;
+  runtimeBridgeTarget?: ((envFile?: string | undefined) => {
+    whatsAppSessionId: string;
+    runtimeBindingId: string;
+    whatsAppAccountId: string;
+    appBaseUrl: string;
+    token: string;
+  }) | undefined;
+} = {}) {
   const repoRoot = makeTempDir();
   process.env.BOT_ENV_FILE = '.env.bot-a';
   writeFileSync(path.join(repoRoot, '.env'), 'WHATSAPP_ACCOUNT_ID=operator-console\nAPP_PORT=3000\nAPP_BASE_URL=http://localhost:3000\n', 'utf8');
@@ -1540,8 +1695,41 @@ function fixture(input: { envText?: string; db?: ReturnType<typeof fakeDb> } = {
     });
   }
   return {
-    service: new ControlCatalogService(config, db as never, appConfig),
+    service: new ControlCatalogService(config, db as never, appConfig, {
+      ...(input.runtimeBridgeTarget
+        ? {
+            operations: new OperatorConsoleOperationsService(db as never, appConfig, repoRoot, {
+              runtimeBridgeTarget: input.runtimeBridgeTarget
+            })
+          }
+        : {})
+    }),
     repoRoot
+  };
+}
+
+function runtimeBridgeStatusFixture(): Record<string, unknown> {
+  return {
+    ok: true,
+    runtime: 'hybrid',
+    transport: {
+      mode: 'hybrid',
+      activeProviderId: 'whatsmeow',
+      fallbackActive: false,
+      components: [{
+        providerId: 'whatsmeow',
+        role: 'primary',
+        ready: true,
+        connected: true,
+        state: 'ready'
+      }]
+    },
+    whatsAppSessionId: 'docker-local',
+    runtimeBindingId: 'docker-local',
+    whatsAppAccountId: 'docker-local',
+    whatsappEnabled: true,
+    whatsappReady: true,
+    state: 'ready'
   };
 }
 

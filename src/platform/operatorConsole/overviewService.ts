@@ -115,7 +115,7 @@ function overviewRuntime(
     ?? connection?.runtimeStatusError?.message
     ?? connection?.runtimeStatus?.lastError
     ?? connection?.bridge.lastBridgeError?.message
-    ?? runtime.bot.exit?.reason
+    ?? (runtime.bot.running ? null : runtime.bot.exit?.reason)
     ?? null;
   return {
     runtimeBindingId: runtime.runtimeBindingId,
@@ -135,7 +135,7 @@ function overviewRuntime(
     relinkRequired: runtime.whatsappSession.relinkRequired,
     bridgeReachable: connection?.bridge.healthReachable ?? false,
     bridgeActionsAvailable: connection?.bridge.bridgeActionAvailability === 'available',
-    whatsappReady: connection?.runtimeStatus?.whatsappReady ?? false,
+    whatsappReady: connection?.runtimeStatus?.whatsappReady ?? null,
     whatsappEnabled: true,
     transportState: connection?.runtimeStatus?.state ?? null,
     activeProviderId: connection?.runtimeStatus?.transport.activeProviderId ?? null,
@@ -230,7 +230,7 @@ function runtimeIncidents(runtimes: OperatorConsoleOverviewRuntime[]): OperatorC
         ]
       });
     }
-    if (runtime.whatsappEnabled && !runtime.whatsappReady) {
+    if (runtime.whatsappEnabled && runtime.whatsappReady === false) {
       incidents.push({
         id: `whatsapp-not-ready-${runtime.runtimeBindingId}`,
         severity: runtime.hasQrCode || runtime.hasPairingCode ? 'warning' : 'info',

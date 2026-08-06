@@ -178,9 +178,9 @@ export function parseAppConfigInput(input: Record<string, unknown>): AppConfig {
   const whatsAppSessionId = parsed.WHATSAPP_SESSION_ID.trim() || parsed.WHATSAPP_ACCOUNT_ID;
   const runtimeBindingId = parsed.RUNTIME_BINDING_ID.trim() || whatsAppSessionId;
   const piwigoDefaultBotSecret = parsed.PIWIGO_GALLERY_DEFAULT_BOT_SECRET.trim()
-    || readSecretFile(parsed.PIWIGO_GALLERY_DEFAULT_BOT_SECRET_FILE);
+    || readOptionalSecretFile(parsed.PIWIGO_GALLERY_DEFAULT_BOT_SECRET_FILE);
   const botInternalAdminToken = parsed.BOT_INTERNAL_ADMIN_TOKEN.trim()
-    || readSecretFile(parsed.BOT_INTERNAL_ADMIN_TOKEN_FILE);
+    || readOptionalSecretFile(parsed.BOT_INTERNAL_ADMIN_TOKEN_FILE);
   return {
     ...parsed,
     PIWIGO_GALLERY_DEFAULT_BOT_SECRET: piwigoDefaultBotSecret,
@@ -206,7 +206,19 @@ export function assertExplicitAccountRuntimeIdentity(env: NodeJS.ProcessEnv): vo
   );
 }
 
-function readSecretFile(filePath: string): string {
+export function resolveRuntimeAdminTokenForStartup(env: NodeJS.ProcessEnv): string {
+  const directToken = env.BOT_INTERNAL_ADMIN_TOKEN?.trim() ?? '';
+  if (directToken) {
+    return directToken;
+  }
+  const filePath = env.BOT_INTERNAL_ADMIN_TOKEN_FILE?.trim() ?? '';
+  if (!filePath) {
+    return '';
+  }
+  return readConfiguredTokenFile(filePath);
+}
+
+function readOptionalSecretFile(filePath: string): string {
   const trimmedPath = filePath.trim();
   if (!trimmedPath) {
     return '';
@@ -216,6 +228,24 @@ function readSecretFile(filePath: string): string {
   } catch {
     return '';
   }
+}
+
+function readConfiguredTokenFile(filePath: string): string {
+  const trimmedPath = filePath.trim();
+  if (!trimmedPath) {
+    return '';
+  }
+  let value: string;
+  try {
+    value = readFileSync(trimmedPath, 'utf8').trim();
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new Error(`BOT_INTERNAL_ADMIN_TOKEN_FILE is configured but cannot be read at ${trimmedPath}: ${detail}`);
+  }
+  if (!value) {
+    throw new Error(`BOT_INTERNAL_ADMIN_TOKEN_FILE is configured but empty at ${trimmedPath}.`);
+  }
+  return value;
 }
 
 function whatsappSessionLocalAuthPath(whatsAppSessionId: string): string {

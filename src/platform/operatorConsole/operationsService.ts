@@ -88,6 +88,11 @@ import { loadConfig, type AppConfig } from '../config/runtimeConfig';
 import { RuntimeConfigService } from '../config/configModel';
 import { IdentityAddressService } from '../identity/identityAddressService';
 import type { OperatorConsoleCommandSummary, OperatorConsoleCommandSurfaceStatus, OperatorConsoleDatabaseStatus } from './types';
+import {
+  fetchRuntimeBridgeStatus,
+  RuntimeBridgeClientError,
+  runtimeBridgeErrorMessage
+} from './runtimeBridgeClient';
 import { PrismaAuditLogger } from '../audit/auditLog';
 import { PluginStoreService } from './pluginStoreService';
 import { OPERATOR_CONSOLE_ACTIONS, operatorConsoleActionsByCommand } from './actionDefinitions';
@@ -1869,13 +1874,10 @@ export class OperatorConsoleOperationsService {
   }
 
   private runtimeBridgeActionTarget(envFile?: string | undefined): RuntimeBridgeActionTarget {
-    return this.deps.runtimeBridgeTarget?.(envFile) ?? {
-      whatsAppSessionId: this.config.WHATSAPP_SESSION_ID,
-      runtimeBindingId: this.config.RUNTIME_BINDING_ID,
-      whatsAppAccountId: this.config.WHATSAPP_ACCOUNT_ID,
-      appBaseUrl: this.config.APP_BASE_URL,
-      token: this.config.BOT_INTERNAL_ADMIN_TOKEN ?? ''
-    };
+    if (!this.deps.runtimeBridgeTarget) {
+      throw httpError(503, 'The selected account runtime bridge resolver is unavailable.');
+    }
+    return this.deps.runtimeBridgeTarget(envFile);
   }
 
   private async runtimeContextFromBody(body: unknown): Promise<SelectedRuntimeContext> {
@@ -2484,43 +2486,13 @@ export class OperatorConsoleOperationsService {
   }
 
   private async assertRuntimeBridgeTarget(target: RuntimeBridgeActionTarget): Promise<void> {
-    const url = new URL('/internal/runtime/status', target.appBaseUrl);
-    const headers: Record<string, string> = {};
-    const token = target.token?.trim();
-    if (token) {
-      headers['x-wa-bot-admin-token'] = token;
-    }
-    let response: Response;
     try {
-      response = await fetch(url, { headers });
+      await fetchRuntimeBridgeStatus(target);
     } catch (error) {
-      const detail = error instanceof Error ? error.message : String(error);
-      throw httpError(
-        502,
-        `Bot runtime bridge is not reachable at ${target.appBaseUrl}: ${detail}. Start or restart the selected account and try again.`
-      );
-    }
-    const payload = await response.json().catch(() => null) as { whatsAppSessionId?: unknown; runtimeBindingId?: unknown; whatsAppAccountId?: unknown; error?: string } | null;
-    if (!response.ok) {
-      throw httpError(response.status, payload?.error ?? `Bot runtime bridge status returned HTTP ${response.status}.`);
-    }
-    if (payload?.whatsAppSessionId !== target.whatsAppSessionId) {
-      throw httpError(
-        409,
-        `Bot runtime bridge account mismatch: expected ${target.whatsAppSessionId}, got ${String(payload?.whatsAppSessionId ?? 'unknown')}.`
-      );
-    }
-    if (payload?.runtimeBindingId !== target.runtimeBindingId) {
-      throw httpError(
-        409,
-        `Bot runtime bridge binding mismatch: expected ${target.runtimeBindingId}, got ${String(payload?.runtimeBindingId ?? 'unknown')}.`
-      );
-    }
-    if (payload?.whatsAppAccountId !== target.whatsAppAccountId) {
-      throw httpError(
-        409,
-        `Bot runtime bridge target mismatch: expected ${target.whatsAppAccountId}, got ${String(payload?.whatsAppAccountId ?? 'unknown')}.`
-      );
+      if (error instanceof RuntimeBridgeClientError) {
+        throw httpError(error.statusCode, error.message);
+      }
+      throw httpError(502, error instanceof Error ? error.message : String(error));
     }
   }
 
@@ -4627,18 +4599,6 @@ function summarizeNativeBulkResults(results: Array<{ status?: unknown }>): Recor
 
 function errorMessageText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
-}
-
-export function runtimeBridgeErrorMessage(payload: unknown): string | undefined {
-  if (!isRecord(payload)) {
-    return undefined;
-  }
-  const message = typeof payload.message === 'string' ? payload.message.trim() : '';
-  if (message) {
-    return message;
-  }
-  const error = typeof payload.error === 'string' ? payload.error.trim() : '';
-  return error || undefined;
 }
 
 function parseKnownType(value: string | undefined): KnownTypeFilter | undefined {
