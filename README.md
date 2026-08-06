@@ -322,6 +322,8 @@ RBAC roles include `subowner`, `scope_admin`, `trusted_member`, `member`, and `g
 
 `FlowPrompt` is FlowEngine's transactional choice primitive. Use it when a flow or command needs one or more humans to choose option(s), whether the result advances a flow step or commits a system action. Private single-choice prompts prefer native WhatsApp polls; multiple-choice prompts require one submitted numbered text reply because WhatsApp multiple-answer polls have no final-submit event.
 
+Durable FlowEngine sessions expose `/cancel` when their first prompt is delivered. Choice-first sessions use a localized, durable preface so the escape instruction survives retry and restart; text and confirmation starts include it in their existing prompt help. Standalone `FlowPrompt` calls do not receive flow-session guidance automatically.
+
 FlowPrompt rules:
 
 - Entries are always numbered and stored with stable option IDs.

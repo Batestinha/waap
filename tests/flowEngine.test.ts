@@ -6,6 +6,7 @@ import { MockTransportAdapter, type NormalizedMessage } from './support/transpor
 import { IdentityAddressTestDouble, testMessageActor } from './identityAddressTestDouble';
 
 const t = (key: string, params?: Record<string, unknown>) => {
+  if (key === 'core.flow.startHelp') return 'To leave this guided setup before it finishes, send /cancel.';
   if (key === 'core.flow.cancelled') return 'Flow cancelled.';
   if (key === 'core.flow.expired') return 'Flow expired localized.';
   if (key === 'core.flow.definitionMissing') return 'Flow definition missing localized.';
@@ -205,6 +206,11 @@ describe('flow step resolution', () => {
       {
         chatId: 'owner@c.us',
         kind: 'text',
+        payload: { text: 'To leave this guided setup before it finishes, send /cancel.' }
+      },
+      {
+        chatId: 'owner@c.us',
+        kind: 'text',
         payload: { text: 'Choose:' }
       },
       {
@@ -230,6 +236,11 @@ describe('flow step resolution', () => {
     });
 
     expect(fixture.transport.sentMessages).toMatchObject([
+      {
+        chatId: 'group@g.us',
+        kind: 'text',
+        payload: { text: 'To leave this guided setup before it finishes, send /cancel.' }
+      },
       {
         chatId: 'group@g.us',
         kind: 'text',
@@ -274,6 +285,85 @@ describe('flow step resolution', () => {
         options: ['1) A', '2) B']
       }
     }]);
+  });
+
+  it('uses the requested initial translator without replacing the registered definition', async () => {
+    const fixture = createChoiceFlowEngineFixture();
+    const initialT = (key: string) => key === 'core.flow.startHelp'
+      ? 'Para sair deste fluxo, envia /cancel.'
+      : key;
+
+    await fixture.engine.startFlow({
+      definition,
+      initialPromptTranslator: initialT,
+      message: message('/choose'),
+      scopeId: 'scope-pt'
+    });
+
+    expect(fixture.transport.sentMessages[0]).toMatchObject({
+      chatId: 'owner@c.us',
+      kind: 'text',
+      payload: { text: 'Para sair deste fluxo, envia /cancel.' }
+    });
+    expect(fixture.transport.sentMessages).toContainEqual(expect.objectContaining({
+      kind: 'poll',
+      payload: expect.objectContaining({ question: 'Choose:' })
+    }));
+  });
+
+  it('does not repeat start guidance when a later step is a choice', async () => {
+    const fixture = createChoiceFlowEngineFixture();
+    const laterChoiceDefinition: FlowDefinition = {
+      ...definition,
+      initialStepId: 'confirm',
+      steps: {
+        confirm: {
+          id: 'confirm',
+          kind: 'confirmation',
+          prompt: 'Confirm?',
+          nextStepId: 'menu'
+        },
+        menu: definition.steps.menu!
+      }
+    };
+
+    await fixture.engine.startFlow({
+      definition: laterChoiceDefinition,
+      message: message('/choose')
+    });
+    await fixture.engine.handleFlowInput(message('CONFIRM'), 'CONFIRM');
+
+    const sentTexts = fixture.transport.sentMessages
+      .filter((sent) => sent.kind === 'text')
+      .map((sent) => (sent.payload as { text: string }).text);
+    expect(sentTexts.filter((text) => text.includes('guided setup'))).toHaveLength(0);
+    expect(sentTexts.filter((text) => text.includes('/cancel'))).toHaveLength(1);
+  });
+
+  it('keeps cancellation guidance exactly once on text and confirmation starts', async () => {
+    for (const [kind, expectedHelp] of [
+      ['text', 'Reply with your answer, /cancel, or /stop.'],
+      ['confirmation', 'Reply CONFIRM, /cancel, or /stop.']
+    ] as const) {
+      const fixture = createChoiceFlowEngineFixture();
+      await fixture.engine.startFlow({
+        definition: {
+          ...definition,
+          flowType: `test.${kind}-start`,
+          initialStepId: 'start',
+          steps: {
+            start: { id: 'start', kind, prompt: 'Answer:' }
+          }
+        },
+        message: message('/start')
+      });
+
+      const sentTexts = fixture.transport.sentMessages
+        .filter((sent) => sent.kind === 'text')
+        .map((sent) => (sent.payload as { text: string }).text);
+      expect(sentTexts).toEqual([`Answer:\n\n${expectedHelp}`]);
+      expect(sentTexts[0]?.match(/\/cancel/g)).toHaveLength(1);
+    }
   });
 
   it('consumes expired active sessions and sends the catalog expiry text', async () => {
@@ -789,6 +879,7 @@ function createChoiceFlowEngineFixture() {
         };
         return session;
       },
+      findMany: async () => session ? [session] : [],
       findUnique: async ({ where }: { where: { id: string } }) => (
         session?.id === where.id ? session : null
       ),

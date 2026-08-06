@@ -4,6 +4,7 @@
   "router.commandFailed": "O comando falhou. Consulta os registos do bot para obter detalhes.",
   "cancel.cancelled": "Trabalho ativo cancelado.",
   "cancel.nothing": "Não há nada ativo para cancelar.",
+  "flow.startHelp": "Para sair desta configuração guiada antes de terminar, envia /cancel.",
   "flow.menuHelp": "Responde com 1, 2, 3, 1/2/3, all, none, /cancel ou /stop.",
   "flow.confirmHelp": "Responde CONFIRM, /cancel ou /stop.",
   "flow.textHelp": "Responde com a tua resposta, /cancel ou /stop.",

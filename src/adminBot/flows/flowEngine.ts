@@ -147,6 +147,8 @@ export interface FlowStartOptions {
   definition: FlowDefinition;
   /** Optional validated entry step for a new session using this definition. */
   startStepId?: string | undefined;
+  /** Translator for the first prompt; later delivery resolves from the durable session. */
+  initialPromptTranslator?: TranslateFn | undefined;
   /** Immutable text delivered immediately before the first prompt. */
   initialPromptPreface?: string | undefined;
   scopeId?: string | undefined;
@@ -900,6 +902,9 @@ export class FlowEngine {
     return this.startFlowSession({
       definition: input.definition,
       ...(input.startStepId ? { startStepId: input.startStepId } : {}),
+      ...(input.initialPromptTranslator
+        ? { initialPromptTranslator: input.initialPromptTranslator }
+        : {}),
       ...(input.initialPromptPreface !== undefined
         ? { initialPromptPreface: input.initialPromptPreface }
         : {}),
@@ -1011,6 +1016,9 @@ export class FlowEngine {
       return await this.startFlowSession({
         definition: input.definition,
         ...(input.startStepId ? { startStepId: input.startStepId } : {}),
+        ...(input.initialPromptTranslator
+          ? { initialPromptTranslator: input.initialPromptTranslator }
+          : {}),
         ...(input.initialPromptPreface !== undefined
           ? { initialPromptPreface: input.initialPromptPreface }
           : {}),
@@ -1076,6 +1084,9 @@ export class FlowEngine {
       return await this.startFlowSession({
         definition: input.definition,
         ...(input.startStepId ? { startStepId: input.startStepId } : {}),
+        ...(input.initialPromptTranslator
+          ? { initialPromptTranslator: input.initialPromptTranslator }
+          : {}),
         ...(input.initialPromptPreface !== undefined
           ? { initialPromptPreface: input.initialPromptPreface }
           : {}),
@@ -1200,7 +1211,11 @@ export class FlowEngine {
     if (!rawStep) {
       throw new Error(`Flow ${input.definition.flowType} has no start step ${startStepId}`);
     }
-    const initialPromptPreface = nonBlankExactText(input.initialPromptPreface);
+    const initialPromptT = input.initialPromptTranslator ?? input.definition.t;
+    const callerPromptPreface = nonBlankExactText(input.initialPromptPreface);
+    const initialPromptPreface = rawStep.kind === 'choice'
+      ? choiceFlowStartPreface(initialPromptT('core.flow.startHelp'), callerPromptPreface)
+      : callerPromptPreface;
     if (
       initialPromptPreface
       && rawStep.kind !== 'choice'
@@ -1269,7 +1284,9 @@ export class FlowEngine {
       this.preparingPromptSessions.delete(session.id);
       const delivered = await this.deliverStepPrompt(
         session,
-        input.definition,
+        initialPromptT === input.definition.t
+          ? input.definition
+          : { ...input.definition, t: initialPromptT },
         step,
         promptState,
         this.transport,
@@ -2971,6 +2988,15 @@ function parseFlowInitialPromptDelivery(value: unknown): FlowInitialPromptDelive
 
 function nonBlankExactText(value: string | undefined): string | undefined {
   return value && value.trim() ? value : undefined;
+}
+
+function choiceFlowStartPreface(
+  startHelp: string,
+  callerPreface: string | undefined
+): string {
+  return callerPreface === undefined
+    ? startHelp
+    : `${startHelp}\n\n${callerPreface}`;
 }
 
 function flowStepPromptPurpose(flowType: string, stepId: string): string {

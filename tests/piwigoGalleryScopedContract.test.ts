@@ -431,6 +431,7 @@ describe('Piwigo gallery scoped contract', () => {
   it('starts uploads with the Piwigo-linked WhatsApp alias when the sender is a LID', async () => {
     const store = new MemoryPluginDataStore();
     const startFlow = vi.fn(async (input: {
+      initialPromptTranslator?: ((key: string) => string) | undefined;
       onSessionCreated?: ((session: { id: string }) => void | Promise<void>) | undefined;
     }) => {
       await input.onSessionCreated?.({ id: 'flow-1' });
@@ -511,6 +512,7 @@ describe('Piwigo gallery scoped contract', () => {
       recipientWid: '118000720031768@lid',
       scopeId: 'scope-1',
       startStepId: 'onde',
+      initialPromptTranslator: expect.any(Function),
       onSessionCreated: expect.any(Function),
       onSessionStartFailed: expect.any(Function),
       originMessage: expect.objectContaining({
@@ -518,6 +520,8 @@ describe('Piwigo gallery scoped contract', () => {
         context: 'private'
       })
     }));
+    expect(startFlow.mock.calls[0]?.[0].initialPromptTranslator?.('core.flow.startHelp'))
+      .toBe('To leave this guided setup before it finishes, send /cancel.');
     expect(startFlow).toHaveBeenCalledOnce();
     expect(registerPromptHandler).toHaveBeenCalledOnce();
   });

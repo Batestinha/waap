@@ -47,15 +47,24 @@ describe('PrivateManagedTargetFlow', () => {
       t: translate
     });
 
-    expect(transport.sentMessages).toMatchObject([{
-      chatId: 'owner@c.us',
-      kind: 'poll',
-      payload: {
-        question: 'Which target for /help status?',
-        options: ['1) Testing community', '2) Topo & Maré'],
-        config: { allowMultipleAnswers: false }
+    expect(transport.sentMessages).toMatchObject([
+      {
+        chatId: 'owner@c.us',
+        kind: 'text',
+        payload: {
+          text: 'To leave this guided setup before it finishes, send /cancel.'
+        }
+      },
+      {
+        chatId: 'owner@c.us',
+        kind: 'poll',
+        payload: {
+          question: 'Which target for /help status?',
+          options: ['1) Testing community', '2) Topo & Maré'],
+          config: { allowMultipleAnswers: false }
+        }
       }
-    }]);
+    ]);
   });
 
   it('persists the command and resumes it from a selected target after restart', async () => {
@@ -375,6 +384,9 @@ function promptLock(): FlowPromptLock {
 }
 
 function translate(key: string, params?: Record<string, unknown>): string {
+  if (key === 'core.flow.startHelp') {
+    return 'To leave this guided setup before it finishes, send /cancel.';
+  }
   if (key === 'core.guard.privateManagedTargetQuestion') {
     return `Which target for ${params?.command}?`;
   }

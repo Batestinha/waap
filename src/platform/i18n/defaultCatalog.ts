@@ -9,6 +9,7 @@ export const CORE_EN_MESSAGES: MessageCatalog = {
   'cancel.cancelled': 'Cancelled active work.',
   'cancel.nothing': 'Nothing active to cancel.',
 
+  'flow.startHelp': 'To leave this guided setup before it finishes, send /cancel.',
   'flow.menuHelp': 'Reply with 1, 2, 3, 1/2/3, all, none, /cancel, or /stop.',
   'flow.confirmHelp': 'Reply CONFIRM, /cancel, or /stop.',
   'flow.textHelp': 'Reply with your answer, /cancel, or /stop.',

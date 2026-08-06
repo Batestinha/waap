@@ -19,9 +19,15 @@ const identityAddresses = new IdentityAddressTestDouble();
 
 const definition: FlowDefinition = {
   flowType: 'test.prompt-delivery-recovery.v1',
-  t: (key) => key === 'core.flow.expired'
-    ? 'The interrupted flow was closed. Start again when ready.'
-    : key,
+  t: (key) => {
+    if (key === 'core.flow.expired') {
+      return 'The interrupted flow was closed. Start again when ready.';
+    }
+    if (key === 'core.flow.startHelp') {
+      return 'To leave this guided setup before it finishes, send /cancel.';
+    }
+    return key;
+  },
   initialStepId: 'first',
   context: 'private',
   timeoutMinutes: 10,
@@ -100,12 +106,12 @@ describe('FlowEngine active-step prompt delivery recovery', () => {
 
     expect(fixture.row?.stateJson).toMatchObject({
       promptDelivery: {
-        prefaceText: '  Exact operator text.\n',
+        prefaceText: 'To leave this guided setup before it finishes, send /cancel.\n\n  Exact operator text.\n',
         status: 'delivered'
       }
     });
     expect(promptChoice).toHaveBeenCalledWith(expect.objectContaining({
-      prefaceText: '  Exact operator text.\n'
+      prefaceText: 'To leave this guided setup before it finishes, send /cancel.\n\n  Exact operator text.\n'
     }), expect.anything());
 
     const directFixture = flowDbFixture();
@@ -485,7 +491,7 @@ describe('FlowEngine active-step prompt delivery recovery', () => {
       stateJson: {
         promptDelivery: {
           status: 'dispatching',
-          prefaceText: 'The suggestion was declined.'
+          prefaceText: 'To leave this guided setup before it finishes, send /cancel.\n\nThe suggestion was declined.'
         }
       }
     });
@@ -497,7 +503,7 @@ describe('FlowEngine active-step prompt delivery recovery', () => {
     });
     expect(promptChoice).toHaveBeenCalledTimes(2);
     expect(promptChoice.mock.calls[1]?.[0]).toMatchObject({
-      prefaceText: 'The suggestion was declined.'
+      prefaceText: 'To leave this guided setup before it finishes, send /cancel.\n\nThe suggestion was declined.'
     });
     expect(fixture.row?.stateJson).toMatchObject({
       promptDelivery: { status: 'delivered' }
