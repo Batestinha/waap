@@ -72,6 +72,19 @@ export interface BotRuntimeState {
   task: string | null;
   startedAt: string | null;
   exit: ManagedExitState | null;
+  lifecycle: BotLifecycleOperationState | null;
+}
+
+export type BotLifecycleAction = 'start' | 'stop' | 'restart';
+export type BotLifecycleOperationStatus = 'pending' | 'succeeded' | 'failed' | 'blocked';
+
+export interface BotLifecycleOperationState {
+  action: BotLifecycleAction;
+  status: BotLifecycleOperationStatus;
+  phase: string;
+  requestedAt: string;
+  completedAt: string | null;
+  message: string;
 }
 
 export interface ExternalBotState {

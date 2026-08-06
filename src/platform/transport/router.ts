@@ -128,13 +128,10 @@ export function createTransportRouter(providers: readonly TransportProviderBindi
 
 function readyInfoForProvider(providerId: TransportProviderRuntimeId, info?: TransportReadyInfo | undefined): TransportReadyInfo | undefined {
   const displayName = info?.displayName?.trim();
-  const routedProviderId = info?.providerId ?? (displayName ? providerId : undefined);
-  if (!displayName && !routedProviderId) {
-    return undefined;
-  }
+  const routedProviderId = info?.providerId ?? providerId;
   return {
     ...(displayName ? { displayName } : {}),
-    ...(routedProviderId ? { providerId: routedProviderId } : {})
+    providerId: routedProviderId
   };
 }
 

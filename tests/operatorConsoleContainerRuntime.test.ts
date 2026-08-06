@@ -676,7 +676,10 @@ describe('operator console container runtime catalog', () => {
       healthResponding: async (input) => input.host === 'bot' && input.port === 3000
     });
 
-    await accountRuntimes.startBot('.env.bot-a');
+    await expect(accountRuntimes.startBot('.env.bot-a')).rejects.toMatchObject({
+      statusCode: 409,
+      message: expect.stringContaining('already be running')
+    });
     const state = await accountRuntimes.runtimeState('.env.bot-a');
 
     expect(state.bot.running).toBe(true);
@@ -684,6 +687,12 @@ describe('operator console container runtime catalog', () => {
     expect(state.bot.exit).toMatchObject({
       task: 'duplicate-check',
       reason: expect.stringContaining('http://bot:3000')
+    });
+    expect(state.bot.lifecycle).toMatchObject({
+      action: 'start',
+      status: 'blocked',
+      phase: 'preflight',
+      message: expect.stringContaining('already be running')
     });
   });
 
@@ -834,6 +843,15 @@ describe('operator console container runtime catalog', () => {
       ['compose', '-f', 'docker-compose.yml', '-f', 'docker-compose.external-infra.yml', '--env-file', '.env.bot-a', '-p', 'wa-bot-bot-a', '--profile', 'tools', 'run', '--rm', 'migrate'],
       ['compose', '-f', 'docker-compose.yml', '-f', 'docker-compose.external-infra.yml', '--env-file', '.env.bot-a', '-p', 'wa-bot-bot-a', 'up', '-d', '--build', '--force-recreate', 'bot']
     ]);
+    await expect(accountRuntimes.runtimeState('.env.bot-a')).resolves.toMatchObject({
+      bot: {
+        lifecycle: {
+          action: 'start',
+          status: 'succeeded',
+          phase: 'container'
+        }
+      }
+    });
   });
 
   it('interrupts an active Docker lifecycle command before stopping a bot', async () => {
@@ -891,6 +909,13 @@ describe('operator console container runtime catalog', () => {
       'bot'
     ]);
     await expect(accountRuntimes.runtimeState('.env.bot-a')).resolves.toMatchObject({
+      bot: {
+        lifecycle: {
+          action: 'stop',
+          status: 'succeeded',
+          phase: 'container'
+        }
+      },
       logs: expect.stringContaining('Stopping active Docker lifecycle command migration before bot stop.')
     });
   });
@@ -1006,6 +1031,15 @@ describe('operator console container runtime catalog', () => {
         RUNTIME_BINDING_ID: 'binding-a',
         DATABASE_URL: 'postgresql://wa_bot:wa_bot@wabp-whatsapp-bot-platform-postgres:5432/wa_bot?schema=public'
       })
+    });
+    await expect(accountRuntimes.runtimeState('.env.bot-a')).resolves.toMatchObject({
+      bot: {
+        lifecycle: {
+          action: 'restart',
+          status: 'succeeded',
+          phase: 'container'
+        }
+      }
     });
   });
 
@@ -1301,13 +1335,22 @@ describe('operator console container runtime catalog', () => {
     });
     accountRuntimes.setSessionLinkActiveChecker((sessionId) => sessionId === 'account-a');
 
-    await accountRuntimes.startBot('.env.bot-a');
+    await expect(accountRuntimes.startBot('.env.bot-a')).rejects.toMatchObject({
+      statusCode: 409,
+      message: expect.stringContaining('currently being linked')
+    });
     const state = await accountRuntimes.runtimeState('.env.bot-a');
 
     expect(state.bot.running).toBe(false);
     expect(state.bot.exit).toMatchObject({
       task: 'session-link-check',
       reason: expect.stringContaining('currently being linked')
+    });
+    expect(state.bot.lifecycle).toMatchObject({
+      action: 'start',
+      status: 'blocked',
+      phase: 'preflight',
+      message: expect.stringContaining('currently being linked')
     });
     expect(state.logs).toContain('currently being linked');
   });

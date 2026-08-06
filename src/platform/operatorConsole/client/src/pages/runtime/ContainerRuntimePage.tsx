@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react';
 import { useEffect, useState } from 'react';
-import { App, Button, Card, Descriptions, Empty, Input, Space, Switch, Typography } from 'antd';
+import { Alert, App, Button, Card, Descriptions, Empty, Input, Space, Switch, Typography } from 'antd';
 import { Play, RotateCw, Search, Settings, Square } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { usePageData } from '../../app/hooks';
@@ -65,10 +65,11 @@ function AccountBotCard(props: {
   const [bootStartDraft, setBootStartDraft] = useState<boolean | null>(null);
   const runtime = props.account.runtime;
   const status: BotContainerStatus = runtime?.status ?? 'not-configured';
-  const busy = busyAction !== null;
-  const canStart = Boolean(runtime && !runtime.bot.running && !busy);
-  const canStop = Boolean(runtime && runtime.bot.running && !busy);
-  const canRestart = Boolean(runtime && runtime.bot.running && !busy);
+  const pendingAction = runtime?.bot.lifecycle?.status === 'pending' ? runtime.bot.lifecycle.action : null;
+  const locallyBusy = busyAction !== null;
+  const canStart = Boolean(runtime && !runtime.bot.running && !locallyBusy && !pendingAction);
+  const canStop = Boolean(runtime && runtime.bot.running && !locallyBusy && pendingAction !== 'stop');
+  const canRestart = Boolean(runtime && runtime.bot.running && !locallyBusy && !pendingAction);
   const bootStartEnabled = bootStartDraft ?? runtime?.settings.startOnOperatorConsoleBoot ?? false;
 
   useEffect(() => {
@@ -76,18 +77,18 @@ function AccountBotCard(props: {
   }, [runtime?.runtimeBindingId, runtime?.settings.startOnOperatorConsoleBoot]);
 
   const requestRuntimeAction = async (action: LifecycleAction) => {
-    if (!runtime || busy) {
+    if (!runtime || locallyBusy) {
       return;
     }
     setBusyAction(action);
     try {
       await api(`/api/v1/runtimes/${encodeURIComponent(runtime.envFile)}/${action}`, { method: 'POST' });
       message.success(lifecycleSuccessMessage(action));
-      props.onChanged();
     } catch (error) {
       message.error(errorMessage(error));
     } finally {
       setBusyAction(null);
+      props.onChanged();
     }
   };
 
@@ -123,6 +124,7 @@ function AccountBotCard(props: {
     >
       <Space direction="vertical" size="middle" className="full-width">
         <AccountReference account={props.account} />
+        {runtime?.bot.lifecycle ? <LifecycleNotice lifecycle={runtime.bot.lifecycle} /> : null}
         <Descriptions bordered size="small" column={1}>
           <Descriptions.Item label="Bot">{runtimeBotLabel(props.account)}</Descriptions.Item>
           <Descriptions.Item label="Container"><StatusTag value={statusLabel(status)} positive={['running']} negative={['stopped', 'not configured']} /></Descriptions.Item>
@@ -159,7 +161,7 @@ function AccountBotCard(props: {
             type="primary"
             icon={<Play size={15} />}
             disabled={!canStart}
-            loading={busyAction === 'start'}
+            loading={busyAction === 'start' || pendingAction === 'start'}
             onClick={() => void requestRuntimeAction('start')}
           >
             Start
@@ -167,7 +169,7 @@ function AccountBotCard(props: {
           <Button
             icon={<Square size={15} />}
             disabled={!canStop}
-            loading={busyAction === 'stop'}
+            loading={busyAction === 'stop' || pendingAction === 'stop'}
             onClick={() => void requestRuntimeAction('stop')}
           >
             Stop
@@ -175,7 +177,7 @@ function AccountBotCard(props: {
           <Button
             icon={<RotateCw size={15} />}
             disabled={!canRestart}
-            loading={busyAction === 'restart'}
+            loading={busyAction === 'restart' || pendingAction === 'restart'}
             onClick={() => void requestRuntimeAction('restart')}
           >
             Restart
@@ -184,6 +186,43 @@ function AccountBotCard(props: {
       </Space>
     </Card>
   );
+}
+
+function LifecycleNotice(props: {
+  lifecycle: NonNullable<ContainerRuntimeAccountState['runtime']>['bot']['lifecycle'];
+}): ReactElement | null {
+  const lifecycle = props.lifecycle;
+  if (!lifecycle) {
+    return null;
+  }
+  const type = lifecycle.status === 'failed'
+    ? 'error'
+    : lifecycle.status === 'blocked'
+      ? 'warning'
+      : lifecycle.status === 'succeeded'
+        ? 'success'
+        : 'info';
+  return (
+    <Alert
+      showIcon
+      type={type}
+      message={`${lifecycleActionLabel(lifecycle.action)} ${lifecycle.status}`}
+      description={(
+        <Space direction="vertical" size={0}>
+          <Typography.Text>{lifecycle.message}</Typography.Text>
+          <Typography.Text type="secondary">
+            Requested {new Date(lifecycle.requestedAt).toLocaleString()}
+          </Typography.Text>
+        </Space>
+      )}
+    />
+  );
+}
+
+function lifecycleActionLabel(action: LifecycleAction): string {
+  if (action === 'restart') return 'Restart';
+  if (action === 'stop') return 'Stop';
+  return 'Start';
 }
 
 function AccountReference(props: { account: ContainerRuntimeAccountState }): ReactElement {

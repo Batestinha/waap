@@ -464,7 +464,8 @@ describe('operator console', () => {
             pid: null,
             task: null,
             startedAt: null,
-            exit: null
+            exit: null,
+            lifecycle: null
           },
           logs: ''
         }],
@@ -756,7 +757,8 @@ describe('operator console', () => {
             pid: null,
             task: null,
             startedAt: null,
-            exit: null
+            exit: null,
+            lifecycle: null
           },
           logs: ''
         }],
@@ -3065,6 +3067,8 @@ describe('operator console', () => {
     expect(page).toContain('/api/v1/operator-console/controls/');
     expect(page).toContain('runtime-action-row');
     expect(page).toContain('runtime-boot-action');
+    expect(page).toContain('function LifecycleNotice');
+    expect(page).toContain("bot.lifecycle?.status === 'pending'");
     expect(page).toContain('<Switch');
     expect(page).toContain('Manage bot');
     expect(page).toContain('onManage={props.runtimeContext.setSelectedRuntimeBindingId}');

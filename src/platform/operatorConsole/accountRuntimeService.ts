@@ -10,6 +10,8 @@ import type {
   WhatsAppSessionSummary,
   BotRuntimeState,
   BotContainerStatus,
+  BotLifecycleAction,
+  BotLifecycleOperationState,
   BotRuntimeConnectionStatus,
   ContainerRuntimeState,
   AccountRuntimeNamesInput,
@@ -94,6 +96,8 @@ interface ManagedRuntime {
   label: string | null;
   startedAt: string | null;
   exit: ManagedExitState | null;
+  lifecycleAction: BotLifecycleAction | null;
+  lifecycleRequestedAt: string | null;
   generation: number;
   logs: string[];
 }
@@ -504,7 +508,8 @@ export class OperatorConsoleAccountRuntimeService {
         pid: runtime?.process?.pid ?? external?.pid ?? null,
         task: runtime?.label ?? external?.source ?? null,
         startedAt: runtime?.startedAt ?? null,
-        exit: runtime?.exit ?? null
+        exit: runtime?.exit ?? null,
+        lifecycle: managedLifecycleState(runtime)
       },
       logs: this.runtimeLogs(envFile)
     };
@@ -899,68 +904,58 @@ export class OperatorConsoleAccountRuntimeService {
     }
     const runtime = this.ensureRuntime(envFile);
     if (runtime.process) {
-      this.appendRuntimeLog(envFile, 'Bot is already running.');
-      return;
+      throw lifecycleConflict(`Bot lifecycle operation ${runtime.label ?? 'unknown'} is already running.`);
     }
+    beginLifecycle(runtime, 'start');
 
-    const env = this.envForFile(envFile);
-    const envMap = this.readEnvMap(envFile);
-    const metadata = this.metadataFor(envFile, env, envMap);
-    this.prepareLocalAuthPermissions(envFile, metadata, envMap);
-    if (this.sessionLinkActive(metadata.whatsAppSessionId)) {
-      const message = `WhatsApp session ${metadata.whatsAppSessionId} is currently being linked. Stop the WhatsApp linker before starting a bot runtime for this session.`;
-      runtime.exit = {
-        task: 'session-link-check',
-        code: null,
-        signal: null,
-        exitedAt: new Date().toISOString(),
-        reason: message
-      };
-      this.appendRuntimeLog(envFile, message);
-      return;
-    }
-    const sessionDuplicate = await this.findRunningBotForSession(metadata, envFile);
-    if (sessionDuplicate) {
-      runtime.exit = {
-        task: 'session-runtime-check',
-        code: null,
-        signal: null,
-        exitedAt: new Date().toISOString(),
-        reason: sessionDuplicate.message
-      };
-      this.appendRuntimeLog(envFile, sessionDuplicate.message);
-      return;
-    }
-    const duplicate = await this.findExternalBot(metadata, true, envFile);
-    if (duplicate) {
-      runtime.exit = {
-        task: 'duplicate-check',
-        code: null,
-        signal: null,
-        exitedAt: new Date().toISOString(),
-        reason: duplicate.message
-      };
-      this.appendRuntimeLog(envFile, duplicate.message);
-      return;
-    }
+    try {
+      const env = this.envForFile(envFile);
+      const envMap = this.readEnvMap(envFile);
+      const metadata = this.metadataFor(envFile, env, envMap);
+      this.prepareLocalAuthPermissions(envFile, metadata, envMap);
+      if (this.sessionLinkActive(metadata.whatsAppSessionId)) {
+        const message = `WhatsApp session ${metadata.whatsAppSessionId} is currently being linked. Stop the WhatsApp linker before starting a bot runtime for this session.`;
+        blockLifecycle(runtime, 'session-link-check', message);
+        this.appendRuntimeLog(envFile, message);
+        throw lifecycleConflict(message);
+      }
+      const sessionDuplicate = await this.findRunningBotForSession(metadata, envFile);
+      if (sessionDuplicate) {
+        blockLifecycle(runtime, 'session-runtime-check', sessionDuplicate.message);
+        this.appendRuntimeLog(envFile, sessionDuplicate.message);
+        throw lifecycleConflict(sessionDuplicate.message);
+      }
+      const duplicate = await this.findExternalBot(metadata, true, envFile);
+      if (duplicate) {
+        blockLifecycle(runtime, 'duplicate-check', duplicate.message);
+        this.appendRuntimeLog(envFile, duplicate.message);
+        throw lifecycleConflict(duplicate.message);
+      }
 
-    const childEnv = this.composeProcessEnv(envFile);
-    const generation = runtime.generation + 1;
-    runtime.generation = generation;
-    runtime.exit = null;
-    runtime.startedAt = new Date().toISOString();
-    this.appendRuntimeLog(envFile, `Using ${metadata.composeInfraMode} Compose infrastructure mode.`);
-    if (metadata.composeInfraMode === 'external') {
-      this.appendRuntimeLog(envFile, 'Skipping local Docker infrastructure services; DATABASE_URL and REDIS_URL must point to reachable external services.');
-      this.runMigrationThenBot(envFile, metadata, childEnv, generation);
-      return;
+      const childEnv = this.composeProcessEnv(envFile);
+      const generation = runtime.generation + 1;
+      runtime.generation = generation;
+      runtime.exit = null;
+      runtime.startedAt = new Date().toISOString();
+      this.appendRuntimeLog(envFile, `Using ${metadata.composeInfraMode} Compose infrastructure mode.`);
+      if (metadata.composeInfraMode === 'external') {
+        this.appendRuntimeLog(envFile, 'Skipping local Docker infrastructure services; DATABASE_URL and REDIS_URL must point to reachable external services.');
+        this.runMigrationThenBot(envFile, metadata, childEnv, generation);
+        return;
+      }
+      this.runInfrastructureThenMigration(envFile, metadata, childEnv, generation);
+    } catch (error) {
+      if (!runtime.process && !runtime.exit) {
+        failLifecycle(runtime, 'preflight', error instanceof Error ? error.message : String(error));
+      }
+      throw error;
     }
-    this.runInfrastructureThenMigration(envFile, metadata, childEnv, generation);
   }
 
   async stopBot(envFile: string): Promise<void> {
     this.assertKnownEnvFile(envFile);
     const runtime = this.ensureRuntime(envFile);
+    beginLifecycle(runtime, 'stop');
     if (runtime.process) {
       await this.interruptManagedProcess(envFile, runtime, 'bot stop');
     }
@@ -1029,9 +1024,9 @@ export class OperatorConsoleAccountRuntimeService {
     this.assertKnownEnvFile(envFile);
     const runtime = this.ensureRuntime(envFile);
     if (runtime.process) {
-      this.appendRuntimeLog(envFile, `Docker lifecycle command ${runtime.label ?? 'unknown'} is already running.`);
-      return;
+      throw lifecycleConflict(`Docker lifecycle command ${runtime.label ?? 'unknown'} is already running.`);
     }
+    beginLifecycle(runtime, 'restart');
     const envMap = this.readEnvMap(envFile);
     const metadata = this.metadataFor(envFile, this.envForFile(envFile), envMap);
     this.prepareLocalAuthPermissions(envFile, metadata, envMap);
@@ -1436,6 +1431,17 @@ export class OperatorConsoleAccountRuntimeService {
     child.stderr?.on('data', (chunk) => this.appendRuntimeLog(envFile, chunk.toString()));
     child.on('error', (error) => {
       this.appendRuntimeLog(envFile, `${label} failed to start: ${error.message}`);
+      runtime.exit = {
+        task: label,
+        code: null,
+        signal: null,
+        exitedAt: new Date().toISOString(),
+        reason: error.message
+      };
+      if (runtime.process === child) {
+        runtime.process = null;
+        runtime.label = null;
+      }
     });
     child.on('exit', (code, signal) => {
       runtime.exit = { task: label, code, signal, exitedAt: new Date().toISOString() };
@@ -1533,7 +1539,16 @@ export class OperatorConsoleAccountRuntimeService {
   private ensureRuntime(envFile: string): ManagedRuntime {
     let runtime = this.managed.get(envFile);
     if (!runtime) {
-      runtime = { process: null, label: null, startedAt: null, exit: null, generation: 0, logs: [] };
+      runtime = {
+        process: null,
+        label: null,
+        startedAt: null,
+        exit: null,
+        lifecycleAction: null,
+        lifecycleRequestedAt: null,
+        generation: 0,
+        logs: []
+      };
       this.managed.set(envFile, runtime);
     }
     return runtime;
@@ -2182,6 +2197,119 @@ function botContainerStatus(bot: BotRuntimeState): BotContainerStatus {
     return 'stopping';
   }
   return bot.managed && bot.task && bot.task !== 'docker up bot' ? 'starting' : 'running';
+}
+
+function beginLifecycle(runtime: ManagedRuntime, action: BotLifecycleAction): void {
+  runtime.lifecycleAction = action;
+  runtime.lifecycleRequestedAt = new Date().toISOString();
+  runtime.exit = null;
+}
+
+function blockLifecycle(runtime: ManagedRuntime, task: string, message: string): void {
+  runtime.exit = {
+    task,
+    code: null,
+    signal: null,
+    exitedAt: new Date().toISOString(),
+    reason: message
+  };
+}
+
+function failLifecycle(runtime: ManagedRuntime, task: string, message: string): void {
+  runtime.exit = {
+    task,
+    code: 1,
+    signal: null,
+    exitedAt: new Date().toISOString(),
+    reason: message
+  };
+}
+
+function managedLifecycleState(runtime: ManagedRuntime | undefined): BotLifecycleOperationState | null {
+  const action = runtime?.lifecycleAction;
+  const requestedAt = runtime?.lifecycleRequestedAt;
+  if (!runtime || !action || !requestedAt) {
+    return null;
+  }
+  const exit = runtime.exit;
+  const task = runtime.label ?? exit?.task ?? 'preflight';
+  const phase = lifecyclePhase(task);
+  const blocked = Boolean(exit?.reason && BLOCKED_LIFECYCLE_TASKS.has(exit.task));
+  const failed = Boolean(exit && !blocked && (exit.reason || exit.code !== 0 || exit.signal));
+  const succeeded = Boolean(exit && !blocked && !failed && lifecycleFinalTask(action) === exit.task);
+  const status: BotLifecycleOperationState['status'] = runtime.process
+    ? 'pending'
+    : blocked
+      ? 'blocked'
+      : failed
+        ? 'failed'
+        : succeeded
+          ? 'succeeded'
+          : 'pending';
+  const completedAt = status === 'pending' ? null : exit?.exitedAt ?? null;
+  return {
+    action,
+    status,
+    phase,
+    requestedAt,
+    completedAt,
+    message: lifecycleMessage(action, status, phase, exit)
+  };
+}
+
+const BLOCKED_LIFECYCLE_TASKS = new Set([
+  'session-link-check',
+  'session-runtime-check',
+  'duplicate-check'
+]);
+
+function lifecycleFinalTask(action: BotLifecycleAction): string {
+  if (action === 'start') return 'docker up bot';
+  if (action === 'restart') return 'docker recreate bot';
+  return 'docker stop bot';
+}
+
+function lifecyclePhase(task: string): string {
+  if (task === 'docker infrastructure') return 'infrastructure';
+  if (task === 'migration') return 'migration';
+  if (task === 'docker up bot' || task === 'docker recreate bot' || task === 'docker stop bot') return 'container';
+  return 'preflight';
+}
+
+function lifecycleMessage(
+  action: BotLifecycleAction,
+  status: BotLifecycleOperationState['status'],
+  phase: string,
+  exit: ManagedExitState | null
+): string {
+  const actionLabel = action === 'restart' ? 'Restart' : action === 'stop' ? 'Stop' : 'Start';
+  if (status === 'blocked') {
+    return exit?.reason ?? `${actionLabel} request was blocked.`;
+  }
+  if (status === 'failed') {
+    if (exit?.reason) {
+      return exit.reason;
+    }
+    const result = exit?.signal
+      ? `signal ${exit.signal}`
+      : `exit code ${exit?.code ?? 'unknown'}`;
+    return `${actionLabel} failed during ${phase} (${result}).`;
+  }
+  if (status === 'succeeded') {
+    return `${actionLabel} command completed.`;
+  }
+  const progress = phase === 'infrastructure'
+    ? 'starting infrastructure services'
+    : phase === 'migration'
+      ? 'applying database migrations'
+      : phase === 'container'
+        ? `${action === 'stop' ? 'stopping' : 'building and starting'} the bot container`
+        : 'running preflight checks';
+  return `${actionLabel} requested — ${progress}.`;
+}
+
+function lifecycleConflict(message: string): Error & { statusCode: number } {
+  return Object.assign(new Error(message), { statusCode: 409 });
 }
 
 function positiveIntegerValue(value: unknown, fallback: number): number {

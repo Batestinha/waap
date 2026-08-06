@@ -510,6 +510,7 @@ function containerRuntimeModule(): OperatorConsoleModule {
         order: 31,
         navGroup: NAV_GROUPS.platform,
         navParentId: WHATSAPP_ACCOUNTS_PROVIDERS_PAGE_ID,
+        refreshIntervalMs: 2000,
         mutation: 'durable',
         dangerous: true,
         permission: 'bot.runtime.manage',

@@ -180,7 +180,7 @@ describe('createTransportRouter', () => {
     await transport.setGroupMemberTag('chat@g.us', 'speaker');
     await transport.deleteChat('chat@g.us');
 
-    expect(onReady).toHaveBeenCalledWith('primary@mock');
+    expect(onReady).toHaveBeenCalledWith('primary@mock', { providerId: 'whatsmeow' });
     expect(primary.calls).toEqual(['start', 'sendText:chat@g.us:hello']);
     expect(webFeatures.calls).toEqual(['start', 'setGroupMemberTag:chat@g.us:speaker', 'deleteChat:chat@g.us']);
   });
@@ -1495,7 +1495,7 @@ describe('createTransportRouter', () => {
     await transport.start({ onReady });
     const status = await transport.getTransportStatus?.();
 
-    expect(onReady).toHaveBeenCalledWith('primary@mock');
+    expect(onReady).toHaveBeenCalledWith('primary@mock', { providerId: 'whatsmeow' });
     expect(webFeatures.calls).toEqual([]);
     expect(status).toMatchObject({
       mode: 'hybrid',
@@ -1600,8 +1600,8 @@ describe('createTransportRouter', () => {
     const status = await transport.getTransportStatus?.();
 
     expect(transport.getPrimaryProviderId?.()).toBe('baileys');
-    expect(onReady).toHaveBeenCalledWith('whatsmeow@mock');
-    expect(onReady).toHaveBeenCalledWith('baileys@mock');
+    expect(onReady).toHaveBeenCalledWith('whatsmeow@mock', { providerId: 'whatsmeow' });
+    expect(onReady).toHaveBeenCalledWith('baileys@mock', { providerId: 'baileys' });
     expect(whatsmeowPrimary.calls).toEqual(['start', 'stop']);
     expect(baileysPrimary.calls).toEqual(['start', 'sendText:chat@g.us:hello from baileys']);
     expect(status).toMatchObject({

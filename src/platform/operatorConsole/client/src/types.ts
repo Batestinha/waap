@@ -1,4 +1,5 @@
 import type {
+  BotLifecycleOperationState,
   OperatorConsoleActionDescriptor,
   OperatorConsoleControlFilter,
   OperatorConsoleManifest,
@@ -40,6 +41,7 @@ export type {
   ControlUiHint,
   ControlValueOption,
   ControlValueResponse,
+  BotLifecycleOperationState,
   OperatorConsoleActionDescriptor,
   OperatorConsoleControlFilter,
   OperatorConsoleManifest,
@@ -314,6 +316,7 @@ export interface AccountRuntimeState {
     task: string | null;
     startedAt: string | null;
     exit: unknown;
+    lifecycle: BotLifecycleOperationState | null;
   };
   logs: string;
 }
