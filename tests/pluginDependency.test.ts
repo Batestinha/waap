@@ -1,5 +1,10 @@
-import { afterEach, describe, expect, it } from 'vitest';
-import { PluginManager } from '../src/platform/pluginRuntime/manager/pluginManager';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  PluginManager,
+  type PluginRuntimeActivationRequester
+} from '../src/platform/pluginRuntime/manager/pluginManager';
+import type { PluginManifest } from '../src/platform/pluginRuntime/manifest';
+import { PluginRuntimeLoader } from '../src/platform/pluginRuntime/manager/pluginRuntimeLoader';
 import { cleanupDir, createPluginDb, createPluginPackage, makeTempDir } from './pluginLifecycleTestUtils';
 
 const tempDirs: string[] = [];
@@ -23,6 +28,37 @@ describe('plugin dependencies', () => {
     expect(fixture.store.pluginInstallations.map((row) => row.pluginId)).toEqual(['vendor.dep', 'vendor.app']);
   });
 
+  it('coalesces recursive registry installs into one activation request and labels updates', async () => {
+    const fixture = dependencyFixture();
+    const requestRuntimeActivation = vi.fn<PluginRuntimeActivationRequester>(async () => ({
+      desiredRevision: 4,
+      activateAfter: new Date('2026-08-06T12:00:05.000Z'),
+      revisionChanged: true,
+      coalesced: false
+    }));
+    const manager = fixture.manager([
+      registryPlugin('vendor.dep', fixture.depDir),
+      registryPlugin('vendor.app', fixture.appDir, [{ pluginId: 'vendor.dep', versionRange: '^1.0.0', optional: false }])
+    ], requestRuntimeActivation);
+
+    await manager.install('vendor.app');
+
+    expect(requestRuntimeActivation).toHaveBeenCalledTimes(1);
+    expect(requestRuntimeActivation).toHaveBeenLastCalledWith({
+      reason: 'plugin.install',
+      pluginIds: ['vendor.dep', 'vendor.app']
+    });
+
+    requestRuntimeActivation.mockClear();
+    await manager.update('vendor.app');
+
+    expect(requestRuntimeActivation).toHaveBeenCalledTimes(1);
+    expect(requestRuntimeActivation).toHaveBeenLastCalledWith({
+      reason: 'plugin.update',
+      pluginIds: ['vendor.app']
+    });
+  });
+
   it('fails on missing dependencies, version mismatch, and cycles', async () => {
     const fixture = dependencyFixture();
     await expect(fixture.manager([
@@ -42,11 +78,21 @@ describe('plugin dependencies', () => {
 
   it('blocks enable when a required dependency is disabled in the same scope', async () => {
     const fixture = dependencyFixture();
-    const manager = fixture.manager([
+    const registryPlugins = [
       registryPlugin('vendor.dep', fixture.depDir),
       registryPlugin('vendor.app', fixture.appDir, [{ pluginId: 'vendor.dep', versionRange: '^1.0.0', optional: false }])
-    ]);
-    await manager.install('vendor.app');
+    ];
+    const installer = fixture.manager(registryPlugins);
+    await installer.install('vendor.app');
+    const loaded = await new PluginRuntimeLoader({
+      db: fixture.store.db,
+      policy: { allowLocalDev: true, allowUnverifiedLoad: false, trustedPublicKeys: [] }
+    }).loadPlugins();
+    const manager = fixture.manager(
+      registryPlugins,
+      undefined,
+      loaded.plugins.map((plugin) => plugin.manifest)
+    );
 
     await expect(manager.setEnabled('vendor.app', 'scope-1', true)).rejects.toThrow('must be enabled in the effective scope');
     await manager.setEnabled('vendor.dep', 'scope-1', true);
@@ -89,9 +135,14 @@ function dependencyFixture() {
     depDir,
     appDir,
     store,
-    manager: (plugins: any[]) => new PluginManager(store.db, [], { record: async () => undefined }, {
+    manager: (
+      plugins: any[],
+      requestRuntimeActivation?: PluginRuntimeActivationRequester,
+      manifests: readonly PluginManifest[] = []
+    ) => new PluginManager(store.db, manifests, { record: async () => undefined }, {
       installDir,
       allowLocalDev: true,
+      requestRuntimeActivation,
       registryIndexes: [{
         schemaVersion: 1,
         registryName: 'test',

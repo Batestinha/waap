@@ -58,7 +58,7 @@ const EXPECTED_MUTATING_COMMANDS = new Map<string, CommandMutation>([
   ['plugin:config-reset', 'durable'],
   ['plugin:verify', 'durable'],
   ['plugin:trust', 'durable'],
-  ['plugin:reload', 'cache'],
+  ['plugin:reload', 'durable'],
   ['language:install', 'durable'],
   ['language:enable', 'durable'],
   ['language:disable', 'durable'],
@@ -355,10 +355,10 @@ describe('command metadata policy', () => {
     });
     expect(commands.get('plugin:reload')).toMatchObject({
       permission: 'plugin.update',
-      auditAction: 'plugin.reloaded',
-      mutation: 'cache'
+      auditAction: 'plugin.reload.requested',
+      mutation: 'durable',
+      dangerous: true
     });
-    expect(commands.get('plugin:reload')?.dangerous).toBeFalsy();
   });
 
   it('keeps language lifecycle commands intentional and centrally authorized', () => {

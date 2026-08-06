@@ -1,9 +1,12 @@
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { PluginManager } from '../src/platform/pluginRuntime/manager/pluginManager';
+import {
+  PluginManager,
+  type PluginRuntimeActivationRequest
+} from '../src/platform/pluginRuntime/manager/pluginManager';
 import { PluginPackageSourceService } from '../src/platform/pluginRuntime/manager/pluginPackageSource';
 import { createPluginDatabaseRegistry } from '../src/platform/pluginRuntime/runtime/pluginDatabase';
 import { createArchiveFromDirectory, cleanupDir, createPluginDb, createPluginPackage, createTarGzArchive, makeTempDir } from './pluginLifecycleTestUtils';
@@ -38,6 +41,55 @@ describe('plugin install lifecycle', () => {
     expect(store.pluginInstallations).toHaveLength(1);
     expect(store.pluginDefinitions).toHaveLength(1);
     expect(store.pluginInstances).toHaveLength(0);
+  });
+
+  it('requests durable runtime activation after each successful structural lifecycle change', async () => {
+    const sourceDir = tempDir();
+    const installDir = tempDir();
+    createPluginPackage(sourceDir, { pluginId: 'vendor.activation', version: '1.0.0' });
+    const store = createPluginDb();
+    const requests: PluginRuntimeActivationRequest[] = [];
+    const requestRuntimeActivation = vi.fn(async (input: PluginRuntimeActivationRequest) => {
+      requests.push(input);
+      return {
+        desiredRevision: requests.length,
+        activateAfter: new Date('2026-08-06T12:00:05.000Z'),
+        revisionChanged: true,
+        coalesced: false
+      };
+    });
+    const manager = new PluginManager(store.db, [], { record: async () => undefined }, {
+      installDir,
+      allowSideload: true,
+      allowLocalDev: true,
+      requestRuntimeActivation
+    });
+
+    await expect(manager.installSource('directory', sourceDir)).resolves.toMatchObject({
+      runtimeActivation: { desiredRevision: 1 }
+    });
+    await expect(manager.verify('vendor.activation')).resolves.toMatchObject({
+      runtimeActivation: { desiredRevision: 2 }
+    });
+    await expect(manager.trust('vendor.activation', 'VERIFIED')).resolves.toMatchObject({
+      runtimeActivation: { desiredRevision: 3 }
+    });
+    await expect(manager.reload()).resolves.toMatchObject({
+      pluginIds: ['vendor.activation'],
+      runtimeActivation: { desiredRevision: 4 }
+    });
+    await expect(manager.remove('vendor.activation')).resolves.toMatchObject({
+      kind: 'removed',
+      runtimeActivation: { desiredRevision: 5 }
+    });
+
+    expect(requests).toEqual([
+      { reason: 'plugin.install-source', pluginIds: ['vendor.activation'] },
+      { reason: 'plugin.verify', pluginIds: ['vendor.activation'] },
+      { reason: 'plugin.trust', pluginIds: ['vendor.activation'] },
+      { reason: 'plugin.reload', pluginIds: ['vendor.activation'], force: true },
+      { reason: 'plugin.remove', pluginIds: ['vendor.activation'] }
+    ]);
   });
 
   it('requires package operator-console metadata to match trusted runtime config defaults', async () => {
@@ -134,8 +186,7 @@ describe('plugin install lifecycle', () => {
       purgedDatabaseFiles: expect.any(Number),
       purgedDatabaseBytes: expect.any(Number)
     });
-    const afterPurge = await manager.pluginDatabaseSummaries('vendor.catalog');
-    expect(afterPurge[0]?.exists).toBe(false);
+    expect(existsSync(beforePurge[0]!.path)).toBe(false);
   });
 
   it('rejects trusted runtime plugins when operator-console metadata omits config paths', async () => {

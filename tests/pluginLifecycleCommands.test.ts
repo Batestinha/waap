@@ -5,6 +5,8 @@ import { registerPluginCommands } from '../src/adminBot/commands/pluginCommands'
 import { MockTransportAdapter, type NormalizedMessage } from './support/transportTypes';
 import { identityAddressResolution } from './identityAddressTestDouble';
 
+const ACTIVATION_REPLY = 'Runtime recycle requested for plugin revision 7. Commands stay on the currently loaded revision until recycling completes.';
+
 describe('plugin lifecycle commands', () => {
   it('does not call lifecycle services when authorization denies access', async () => {
     const install = vi.fn();
@@ -31,31 +33,49 @@ describe('plugin lifecycle commands', () => {
       response: { kind: 'text', text: 'Usage: /plugin install plugin.id [version]' }
     });
     await expect(route(router, '/plugin install vendor.plugin 1.0.0')).resolves.toMatchObject({
-      response: { kind: 'text', text: 'Installed vendor.plugin@1.0.0 from ARCHIVE with trust VERIFIED. It is not enabled in any scope until /plugin enable is used.' }
+      response: {
+        kind: 'text',
+        text: `Installed vendor.plugin@1.0.0 from ARCHIVE with trust VERIFIED. It is not enabled in any scope until /plugin enable is used.\n${ACTIVATION_REPLY}`
+      }
     });
     await expect(route(router, '/plugin install-source directory /tmp/vendor local-dev')).resolves.toMatchObject({
-      response: { kind: 'text', text: 'Installed vendor.plugin@1.0.0 from DIRECTORY with trust LOCAL_DEV. It is not enabled in any scope until /plugin enable is used.' }
+      response: {
+        kind: 'text',
+        text: `Installed vendor.plugin@1.0.0 from DIRECTORY with trust LOCAL_DEV. It is not enabled in any scope until /plugin enable is used.\n${ACTIVATION_REPLY}`
+      }
     });
     await expect(route(router, '/plugin update vendor.plugin')).resolves.toMatchObject({
-      response: { kind: 'text', text: 'Updated vendor.plugin@1.0.0 from ARCHIVE with trust VERIFIED. Existing scope config was preserved.' }
+      response: {
+        kind: 'text',
+        text: `Updated vendor.plugin@1.0.0 from ARCHIVE with trust VERIFIED. Existing scope config was preserved.\n${ACTIVATION_REPLY}`
+      }
     });
     await expect(route(router, '/plugin remove vendor.plugin')).resolves.toMatchObject({
-      response: { kind: 'text', text: 'Removed plugin vendor.plugin. Disabled plugins: none. Scope config was preserved. Purged database files: 0 (0 bytes).' }
+      response: {
+        kind: 'text',
+        text: `Removed plugin vendor.plugin. Disabled plugins: none. Scope config was preserved. Purged database files: 0 (0 bytes).\n${ACTIVATION_REPLY}`
+      }
     });
     await expect(route(router, '/plugin remove vendor.plugin force purge-data')).resolves.toMatchObject({
-      response: { kind: 'text', text: 'Removed plugin vendor.plugin. Disabled plugins: none. Scope config was preserved. Purged database files: 0 (0 bytes).' }
+      response: {
+        kind: 'text',
+        text: `Removed plugin vendor.plugin. Disabled plugins: none. Scope config was preserved. Purged database files: 0 (0 bytes).\n${ACTIVATION_REPLY}`
+      }
     });
     await expect(route(router, '/plugin verify vendor.plugin')).resolves.toMatchObject({
-      response: { kind: 'text', text: 'Verified vendor.plugin. checksum=abc trust=VERIFIED.' }
+      response: { kind: 'text', text: `Verified vendor.plugin. checksum=abc trust=VERIFIED.\n${ACTIVATION_REPLY}` }
     });
     await expect(route(router, '/plugin trust vendor.plugin official')).resolves.toMatchObject({
       response: { kind: 'text', text: 'Usage: /plugin trust plugin.id verified|local-dev|unsafe' }
     });
     await expect(route(router, '/plugin trust vendor.plugin unsafe')).resolves.toMatchObject({
-      response: { kind: 'text', text: 'Updated trust for vendor.plugin: UNSAFE.' }
+      response: { kind: 'text', text: `Updated trust for vendor.plugin: UNSAFE.\n${ACTIVATION_REPLY}` }
     });
     await expect(route(router, '/plugin reload all')).resolves.toMatchObject({
-      response: { kind: 'text', text: 'Reloaded plugin runtime metadata for: vendor.plugin.' }
+      response: {
+        kind: 'text',
+        text: 'Runtime recycle requested for plugin revision 7. Target plugins: vendor.plugin. Commands stay on the currently loaded revision until recycling completes.'
+      }
     });
 
     expect(plugins.install).toHaveBeenCalledWith('vendor.plugin', '1.0.0', 'identity-admin');
@@ -73,7 +93,7 @@ describe('plugin lifecycle commands', () => {
     });
     expect(plugins.verify).toHaveBeenCalledWith('vendor.plugin', 'identity-admin');
     expect(plugins.trust).toHaveBeenCalledWith('vendor.plugin', 'UNSAFE', 'identity-admin');
-    expect(plugins.reload).toHaveBeenCalledWith(undefined);
+    expect(plugins.reload).toHaveBeenCalledWith(undefined, 'identity-admin');
   });
 });
 
@@ -89,11 +109,23 @@ function lifecyclePlugins(overrides: Record<string, unknown> = {}) {
       pluginId: 'vendor.plugin',
       disabledPlugins: [],
       purgedDatabaseFiles: 0,
-      purgedDatabaseBytes: 0
+      purgedDatabaseBytes: 0,
+      runtimeActivation: activation()
     })),
-    verify: vi.fn(async () => ({ kind: 'verified', pluginId: 'vendor.plugin', checksumSha256: 'abc', trustLevel: 'VERIFIED' })),
-    trust: vi.fn(async () => ({ kind: 'updated', pluginId: 'vendor.plugin', trustLevel: 'UNSAFE' })),
-    reload: vi.fn(async () => ({ pluginIds: ['vendor.plugin'] })),
+    verify: vi.fn(async () => ({
+      kind: 'verified',
+      pluginId: 'vendor.plugin',
+      checksumSha256: 'abc',
+      trustLevel: 'VERIFIED',
+      runtimeActivation: activation()
+    })),
+    trust: vi.fn(async () => ({
+      kind: 'updated',
+      pluginId: 'vendor.plugin',
+      trustLevel: 'UNSAFE',
+      runtimeActivation: activation()
+    })),
+    reload: vi.fn(async () => ({ pluginIds: ['vendor.plugin'], runtimeActivation: activation() })),
     listManifests: vi.fn(() => []),
     describe: vi.fn(() => ''),
     setEnabled: vi.fn(),
@@ -112,7 +144,17 @@ function summary(sourceKind: string, trustLevel: string) {
     version: '1.0.0',
     status: 'INSTALLED',
     trustLevel,
-    sourceKind
+    sourceKind,
+    runtimeActivation: activation()
+  };
+}
+
+function activation() {
+  return {
+    desiredRevision: 7,
+    activateAfter: new Date('2026-06-10T00:00:05.000Z'),
+    revisionChanged: true,
+    coalesced: false
   };
 }
 

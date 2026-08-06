@@ -396,8 +396,9 @@ export function registerPluginCommands(router: CommandRouter, plugins: PluginMan
   router.register('plugin', 'reload', {
     ...admin,
     permission: 'plugin.update',
-    auditAction: 'plugin.reloaded',
-    mutation: 'cache',
+    auditAction: 'plugin.reload.requested',
+    mutation: 'durable',
+    dangerous: true,
     help: {
       familyKey: 'core.help.family.plugins',
       familyOrder: 60,
@@ -405,10 +406,19 @@ export function registerPluginCommands(router: CommandRouter, plugins: PluginMan
       usage: '/plugin reload [plugin.id|all]',
       descriptionKey: 'core.help.description.pluginReload'
     }
-  }, async ({ command, t }) => {
+  }, async ({ command, actor, t }) => {
     const target = command.args[0];
-    const result = await plugins.reload(!target || target === 'all' ? undefined : target);
-    return { handled: true, text: t('core.plugin.reloaded', { pluginIds: result.pluginIds.join(', ') || 'none' }) };
+    const result = await plugins.reload(
+      !target || target === 'all' ? undefined : target,
+      pluginCommandActorIdentityId(actor)
+    );
+    return {
+      handled: true,
+      text: t('core.plugin.reloadRequested', {
+        desiredRevision: String(result.runtimeActivation.desiredRevision),
+        pluginIds: result.pluginIds.join(', ') || 'none'
+      })
+    };
   });
 
   router.register('plugin', 'test', {
@@ -504,12 +514,13 @@ async function formatPluginList(plugins: PluginManager, t: TranslateFn, scopeId?
 }
 
 function formatLifecycleSummary(result: PluginLifecycleSummary, t: TranslateFn, action: 'installed' | 'updated'): string {
-  return t(action === 'installed' ? 'core.plugin.installed' : 'core.plugin.updated', {
+  const message = t(action === 'installed' ? 'core.plugin.installed' : 'core.plugin.updated', {
     pluginId: result.pluginId,
     version: result.version,
     trustLevel: result.trustLevel,
     sourceKind: result.sourceKind
   });
+  return appendRuntimeActivation(message, result, t);
 }
 
 function formatRemoveResult(result: PluginRemoveResult, t: TranslateFn): string {
@@ -527,12 +538,12 @@ function formatRemoveResult(result: PluginRemoveResult, t: TranslateFn): string 
         dependents: result.dependents.join(', ')
       });
     case 'removed':
-      return t('core.plugin.removed', {
+      return appendRuntimeActivation(t('core.plugin.removed', {
         pluginId: result.pluginId,
         disabledPlugins: result.disabledPlugins.join(', ') || 'none',
         purgedDatabaseFiles: String(result.purgedDatabaseFiles),
         purgedDatabaseBytes: String(result.purgedDatabaseBytes)
-      });
+      }), result, t);
   }
 }
 
@@ -541,11 +552,11 @@ function formatVerifyResult(result: PluginVerifyResult, t: TranslateFn): string 
     case 'not-installed':
       return t('core.plugin.notInstalled', { pluginId: result.pluginId });
     case 'verified':
-      return t('core.plugin.verified', {
+      return appendRuntimeActivation(t('core.plugin.verified', {
         pluginId: result.pluginId,
         checksumSha256: result.checksumSha256,
         trustLevel: result.trustLevel
-      });
+      }), result, t);
   }
 }
 
@@ -554,11 +565,27 @@ function formatTrustResult(result: PluginTrustResult, t: TranslateFn): string {
     case 'not-installed':
       return t('core.plugin.notInstalled', { pluginId: result.pluginId });
     case 'updated':
-      return t('core.plugin.trustUpdated', {
+      return appendRuntimeActivation(t('core.plugin.trustUpdated', {
         pluginId: result.pluginId,
         trustLevel: result.trustLevel
-      });
+      }), result, t);
   }
+}
+
+function appendRuntimeActivation(
+  message: string,
+  result: { runtimeActivation?: { desiredRevision: number } | undefined },
+  t: TranslateFn
+): string {
+  if (!result.runtimeActivation) {
+    return message;
+  }
+  return [
+    message,
+    t('core.plugin.runtimeActivationRequested', {
+      desiredRevision: String(result.runtimeActivation.desiredRevision)
+    })
+  ].join('\n');
 }
 
 function parseTrustLevel(input: string | undefined): 'VERIFIED' | 'LOCAL_DEV' | 'UNSAFE' | undefined {

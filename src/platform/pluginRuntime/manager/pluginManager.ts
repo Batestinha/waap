@@ -109,7 +109,35 @@ export interface PluginManagerOptions {
   pluginDatabaseDir?: string | undefined;
   runtimePluginSources?: readonly PluginRuntimeSource[] | undefined;
   runSourceBackedDataMigrations?: boolean | undefined;
+  requestRuntimeActivation?: PluginRuntimeActivationRequester | undefined;
 }
+
+export type PluginRuntimeActivationReason =
+  | 'plugin.install'
+  | 'plugin.install-source'
+  | 'plugin.update'
+  | 'plugin.remove'
+  | 'plugin.verify'
+  | 'plugin.trust'
+  | 'plugin.reload';
+
+export interface PluginRuntimeActivationRequest {
+  reason: PluginRuntimeActivationReason;
+  pluginIds: string[];
+  requestedBy?: string | undefined;
+  force?: boolean | undefined;
+}
+
+export interface PluginRuntimeActivationRequestResult {
+  desiredRevision: number;
+  activateAfter: Date;
+  revisionChanged: boolean;
+  coalesced: boolean;
+}
+
+export type PluginRuntimeActivationRequester = (
+  input: PluginRuntimeActivationRequest
+) => Promise<PluginRuntimeActivationRequestResult>;
 
 export type PluginConfigMutationResult =
   | { kind: 'unknown-plugin'; pluginId: string }
@@ -137,6 +165,7 @@ export interface PluginLifecycleSummary {
   status: string;
   trustLevel: PluginTrustLevel;
   sourceKind: string;
+  runtimeActivation?: PluginRuntimeActivationRequestResult | undefined;
 }
 
 export interface EnabledPluginScope {
@@ -149,7 +178,14 @@ export type PluginRemoveResult =
   | { kind: 'not-installed'; pluginId: string }
   | { kind: 'enabled'; pluginId: string; enabledScopes: string[] }
   | { kind: 'required-by'; pluginId: string; dependents: string[] }
-  | { kind: 'removed'; pluginId: string; disabledPlugins: string[]; purgedDatabaseFiles: number; purgedDatabaseBytes: number };
+  | {
+      kind: 'removed';
+      pluginId: string;
+      disabledPlugins: string[];
+      purgedDatabaseFiles: number;
+      purgedDatabaseBytes: number;
+      runtimeActivation?: PluginRuntimeActivationRequestResult | undefined;
+    };
 
 export interface PluginDatabaseFileSummary {
   name: string;
@@ -165,14 +201,30 @@ export interface PluginDatabaseFileSummary {
 
 export type PluginVerifyResult =
   | { kind: 'not-installed'; pluginId: string }
-  | { kind: 'verified'; pluginId: string; checksumSha256: string; trustLevel: PluginTrustLevel };
+  | {
+      kind: 'verified';
+      pluginId: string;
+      checksumSha256: string;
+      trustLevel: PluginTrustLevel;
+      runtimeActivation?: PluginRuntimeActivationRequestResult | undefined;
+    };
 
 export type PluginTrustResult =
   | { kind: 'not-installed'; pluginId: string }
-  | { kind: 'updated'; pluginId: string; trustLevel: PluginTrustLevel };
+  | {
+      kind: 'updated';
+      pluginId: string;
+      trustLevel: PluginTrustLevel;
+      runtimeActivation?: PluginRuntimeActivationRequestResult | undefined;
+    };
+
+export interface PluginReloadResult {
+  pluginIds: string[];
+  runtimeActivation: PluginRuntimeActivationRequestResult;
+}
 
 export class PluginManager {
-  private readonly manifests: PluginManifest[];
+  private readonly manifests: readonly PluginManifest[];
   private readonly runtimePluginSources: Map<string, PluginRuntimeSource>;
   private readonly identityAddresses: IdentityAddressService;
   private readonly policy: PluginLoadPolicy;
@@ -275,7 +327,7 @@ export class PluginManager {
   }
 
   listManifests(): PluginManifest[] {
-    return this.manifests;
+    return [...this.manifests];
   }
 
   async isEnabled(pluginId: string, scopeId: string): Promise<boolean> {
@@ -475,7 +527,15 @@ export class PluginManager {
   }
 
   async install(pluginId: string, version?: string | undefined, actorIdentityId?: string | undefined): Promise<PluginLifecycleSummary> {
-    return this.installFromRegistry(pluginId, version, actorIdentityId, []);
+    const changedPluginIds = new Set<string>();
+    let result: PluginLifecycleSummary;
+    try {
+      result = await this.installFromRegistry(pluginId, version, actorIdentityId, [], changedPluginIds);
+    } catch (error) {
+      await this.requestPartialInstallActivation('plugin.install', changedPluginIds, actorIdentityId);
+      throw error;
+    }
+    return this.withRuntimeActivation(result, 'plugin.install', [...changedPluginIds], actorIdentityId);
   }
 
   async installSource(
@@ -486,15 +546,20 @@ export class PluginManager {
   ): Promise<PluginLifecycleSummary> {
     const source = parseInstallSource(sourceKind, sourceUri);
     const prepared = await this.packageSource.prepare({ source, trustLevel });
-    return this.installPreparedPackage(prepared, actorIdentityId);
+    const result = await this.installPreparedPackage(prepared, actorIdentityId);
+    return this.withRuntimeActivation(result, 'plugin.install-source', [result.pluginId], actorIdentityId);
   }
 
   async update(pluginId: string, version?: string | undefined, actorIdentityId?: string | undefined): Promise<PluginLifecycleSummary> {
-    const previous = await this.activeInstallation(pluginId);
-    if (!previous) {
-      return this.install(pluginId, version, actorIdentityId);
+    const changedPluginIds = new Set<string>();
+    let result: PluginLifecycleSummary;
+    try {
+      result = await this.installFromRegistry(pluginId, version, actorIdentityId, [], changedPluginIds);
+    } catch (error) {
+      await this.requestPartialInstallActivation('plugin.update', changedPluginIds, actorIdentityId);
+      throw error;
     }
-    return this.installFromRegistry(pluginId, version, actorIdentityId, []);
+    return this.withRuntimeActivation(result, 'plugin.update', [...changedPluginIds], actorIdentityId);
   }
 
   async remove(pluginId: string, input: {
@@ -544,12 +609,18 @@ export class PluginManager {
         purgedDatabaseBytes: purge.bytesRemoved
       }
     });
+    const runtimeActivation = await this.requestRuntimeActivation(
+      'plugin.remove',
+      disabledPlugins,
+      input.actorIdentityId
+    );
     return {
       kind: 'removed',
       pluginId,
       disabledPlugins: input.force ? disabledPlugins : [],
       purgedDatabaseFiles: purge.filesRemoved,
-      purgedDatabaseBytes: purge.bytesRemoved
+      purgedDatabaseBytes: purge.bytesRemoved,
+      ...(runtimeActivation ? { runtimeActivation } : {})
     };
   }
 
@@ -578,7 +649,18 @@ export class PluginManager {
       action: 'plugin.verified',
       targetJson: { pluginId, checksumSha256, trustLevel }
     });
-    return { kind: 'verified', pluginId, checksumSha256, trustLevel };
+    const runtimeActivation = await this.requestRuntimeActivation(
+      'plugin.verify',
+      [pluginId],
+      actorIdentityId
+    );
+    return {
+      kind: 'verified',
+      pluginId,
+      checksumSha256,
+      trustLevel,
+      ...(runtimeActivation ? { runtimeActivation } : {})
+    };
   }
 
   async trust(pluginId: string, trustLevel: Exclude<PluginTrustLevel, 'OFFICIAL'>, actorIdentityId?: string | undefined): Promise<PluginTrustResult> {
@@ -595,10 +677,23 @@ export class PluginManager {
       action: 'plugin.trust.updated',
       targetJson: { pluginId, previousTrustLevel: installation.trustLevel, trustLevel }
     });
-    return { kind: 'updated', pluginId, trustLevel };
+    const runtimeActivation = await this.requestRuntimeActivation(
+      'plugin.trust',
+      [pluginId],
+      actorIdentityId
+    );
+    return {
+      kind: 'updated',
+      pluginId,
+      trustLevel,
+      ...(runtimeActivation ? { runtimeActivation } : {})
+    };
   }
 
-  async reload(pluginId?: string | undefined): Promise<{ pluginIds: string[] }> {
+  async reload(
+    pluginId?: string | undefined,
+    actorIdentityId?: string | undefined
+  ): Promise<PluginReloadResult> {
     const installed = await this.db.pluginInstallation.findMany({
       where: {
         status: PluginInstallationStatus.INSTALLED,
@@ -606,7 +701,17 @@ export class PluginManager {
       },
       orderBy: [{ pluginId: 'asc' }]
     });
-    return { pluginIds: installed.map((installation) => installation.pluginId) };
+    const pluginIds = installed.map((installation) => installation.pluginId);
+    const runtimeActivation = await this.requestRuntimeActivation(
+      'plugin.reload',
+      pluginIds,
+      actorIdentityId,
+      true
+    );
+    if (!runtimeActivation) {
+      throw new Error('Plugin runtime activation requester is not configured.');
+    }
+    return { pluginIds, runtimeActivation };
   }
 
   async pluginDatabaseSummaries(pluginId: string): Promise<PluginDatabaseFileSummary[]> {
@@ -1047,7 +1152,8 @@ export class PluginManager {
     pluginId: string,
     version: string | undefined,
     actorIdentityId: string | undefined,
-    stack: string[]
+    stack: string[],
+    changedPluginIds: Set<string>
   ): Promise<PluginLifecycleSummary> {
     if (stack.includes(pluginId)) {
       throw new Error(`Plugin dependency cycle detected: ${[...stack, pluginId].join(' -> ')}`);
@@ -1075,7 +1181,13 @@ export class PluginManager {
       if (!satisfiesSemverRange(dependencySelection.version.version, dependency.versionRange)) {
         throw new Error(`Plugin ${pluginId} requires ${dependency.pluginId}@${dependency.versionRange}, but registry offers ${dependencySelection.version.version}.`);
       }
-      await this.installFromRegistry(dependency.pluginId, dependencySelection.version.version, actorIdentityId, [...stack, pluginId]);
+      await this.installFromRegistry(
+        dependency.pluginId,
+        dependencySelection.version.version,
+        actorIdentityId,
+        [...stack, pluginId],
+        changedPluginIds
+      );
     }
 
     const prepared = await this.packageSource.prepare({
@@ -1083,7 +1195,9 @@ export class PluginManager {
       registryVersion: selection.version,
       trustLevel: registryTrustToInstallationTrust(selection.plugin.trust)
     });
-    return this.installPreparedPackage(prepared, actorIdentityId);
+    const result = await this.installPreparedPackage(prepared, actorIdentityId);
+    changedPluginIds.add(result.pluginId);
+    return result;
   }
 
   private async installPreparedPackage(prepared: PreparedPluginPackage, actorIdentityId?: string | undefined): Promise<PluginLifecycleSummary> {
@@ -1091,7 +1205,6 @@ export class PluginManager {
     const runtimePlugin = await this.loadPreparedRuntimePlugin(prepared);
     if (runtimePlugin) {
       await this.runLifecycleHooks(runtimePlugin, prepared, previous);
-      this.rememberManifest(runtimePlugin.manifest);
     }
     await this.markPreviousInstallationsRemoved(prepared.packageManifest.pluginId);
     const installation = await this.db.pluginInstallation.create({
@@ -2033,13 +2146,43 @@ export class PluginManager {
     return this.manifests.find((manifest) => manifest.pluginId === pluginId);
   }
 
-  private rememberManifest(manifest: PluginManifest): void {
-    const index = this.manifests.findIndex((candidate) => candidate.pluginId === manifest.pluginId);
-    if (index >= 0) {
-      this.manifests[index] = manifest;
+  private async withRuntimeActivation(
+    result: PluginLifecycleSummary,
+    reason: PluginRuntimeActivationReason,
+    pluginIds: string[],
+    requestedBy?: string | undefined
+  ): Promise<PluginLifecycleSummary> {
+    const runtimeActivation = await this.requestRuntimeActivation(reason, pluginIds, requestedBy);
+    return runtimeActivation ? { ...result, runtimeActivation } : result;
+  }
+
+  private async requestPartialInstallActivation(
+    reason: 'plugin.install' | 'plugin.update',
+    changedPluginIds: Set<string>,
+    requestedBy?: string | undefined
+  ): Promise<void> {
+    if (changedPluginIds.size === 0) {
       return;
     }
-    this.manifests.push(manifest);
+    await this.requestRuntimeActivation(reason, [...changedPluginIds], requestedBy);
+  }
+
+  private requestRuntimeActivation(
+    reason: PluginRuntimeActivationReason,
+    pluginIds: string[],
+    requestedBy?: string | undefined,
+    force?: boolean | undefined
+  ): Promise<PluginRuntimeActivationRequestResult | undefined> {
+    const requester = this.options.requestRuntimeActivation;
+    if (!requester) {
+      return Promise.resolve(undefined);
+    }
+    return requester({
+      reason,
+      pluginIds: unique(pluginIds),
+      ...(requestedBy ? { requestedBy } : {}),
+      ...(force === undefined ? {} : { force })
+    });
   }
 
   private defaultDescription(manifest: PluginManifest): string {
