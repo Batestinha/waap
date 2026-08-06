@@ -101,6 +101,10 @@ describe('plugin update migrations', () => {
     expect(manager.listManifests().map(({ pluginId, version }) => ({ pluginId, version }))).toEqual([
       { pluginId: 'vendor.snapshot', version: '1.0.0' }
     ]);
+    manager.listManifests().splice(0);
+    expect(manager.listManifests().map(({ pluginId, version }) => ({ pluginId, version }))).toEqual([
+      { pluginId: 'vendor.snapshot', version: '1.0.0' }
+    ]);
 
     await manager.installSource('directory', v2);
 
