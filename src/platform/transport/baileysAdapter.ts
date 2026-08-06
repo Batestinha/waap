@@ -88,9 +88,24 @@ const pollOptionNumberPattern = /^\s*(\d+)[).:-]\s+/;
 const BAILEYS_PAIRING_QR_WAIT_TIMEOUT_MS = 30_000;
 const BAILEYS_PAIRING_QUERY_TIMEOUT_MS = 30_000;
 const BAILEYS_READY_WAIT_TIMEOUT_MS = 20_000;
+const BAILEYS_CONNECT_WATCHDOG_TIMEOUT_MS = 10_000;
 const BAILEYS_VERSION_FETCH_TIMEOUT_MS = 5_000;
-const BAILEYS_RESTART_REQUIRED_RECONNECT_LIMIT = 2;
+const BAILEYS_RECONNECT_BASE_DELAY_MS = 250;
+const BAILEYS_RECONNECT_MAX_DELAY_MS = 10_000;
 const BAILEYS_BROWSER_NAME = 'Chrome';
+const BAILEYS_RECONNECTABLE_DISCONNECT_STATUS_CODES = new Set([
+  408, // connectionLost / timedOut
+  428, // connectionClosed
+  503, // unavailableService
+  515 // restartRequired
+]);
+const BAILEYS_TERMINAL_DISCONNECT_STATUS_CODES = new Set([
+  401, // loggedOut
+  403, // forbidden
+  411, // multideviceMismatch
+  440, // connectionReplaced
+  500 // badSession
+]);
 
 let loadedBaileys: Promise<BaileysModule> | undefined;
 const loadedPasskeySigners = new Map<string, Promise<BaileysPasskeyAssertionSigner>>();
@@ -102,9 +117,29 @@ interface PairingQrWaiter {
 }
 
 interface ReadySocketWaiter {
-  socket: WASocket;
   resolve(): void;
   reject(error: Error): void;
+  timer: ReturnType<typeof setTimeout>;
+}
+
+type BaileysReconnectTrigger = 'disconnect' | 'connect_timeout';
+
+interface BaileysReconnectRequest {
+  generation: number;
+  socket: WASocket;
+  error: unknown;
+  trigger: BaileysReconnectTrigger;
+}
+
+interface BaileysReconnectOperation {
+  generation: number;
+  sourceSocket: WASocket;
+  promise: Promise<void>;
+}
+
+interface BaileysConnectionWatchdog {
+  generation: number;
+  socket: WASocket;
   timer: ReturnType<typeof setTimeout>;
 }
 
@@ -120,8 +155,15 @@ export class BaileysAdapter implements TransportAdapter {
   private currentWid: string | undefined;
   private lastStatusMessage: string | undefined;
   private passkeyPairingMessage: string | undefined;
-  private restartRequiredReconnects = 0;
-  private restartRequiredReconnecting = false;
+  private running = false;
+  private lifecycleGeneration = 0;
+  private reconnectAttempts = 0;
+  private reconnectTimer: ReturnType<typeof setTimeout> | undefined;
+  private reconnectInFlight: BaileysReconnectOperation | undefined;
+  private pendingReconnect: BaileysReconnectRequest | undefined;
+  private connectionWatchdog: BaileysConnectionWatchdog | undefined;
+  private terminalDisconnectError: Error | undefined;
+  private readonly socketRetirements = new WeakMap<WASocket, Promise<void>>();
   private pairingQrReady = false;
   private readonly pairingQrWaiters = new Set<PairingQrWaiter>();
   private readonly readySocketWaiters = new Set<ReadySocketWaiter>();
@@ -140,19 +182,48 @@ export class BaileysAdapter implements TransportAdapter {
   }
 
   async start(handlers: TransportEventHandlers): Promise<void> {
-    this.handlers = handlers;
     if (!this.authPath) {
       throw new TransportProviderUnavailableError('baileys', 'WA_BAILEYS_AUTH_PATH is not configured.');
     }
+    if (this.running || this.socket || this.reconnectTimer || this.reconnectInFlight) {
+      await this.stop();
+    }
+    this.handlers = handlers;
+    this.running = true;
+    const generation = ++this.lifecycleGeneration;
+    this.clearReconnectTimer();
+    this.clearConnectionWatchdog();
+    this.pendingReconnect = undefined;
+    this.reconnectAttempts = 0;
+    this.terminalDisconnectError = undefined;
+    this.lastStatusMessage = undefined;
+    try {
+      await this.startSocket(generation);
+    } catch (error) {
+      if (this.lifecycleGeneration === generation) {
+        this.running = false;
+      }
+      throw error;
+    }
+  }
+
+  private async startSocket(generation: number): Promise<void> {
     await mkdir(this.authPath, { recursive: true });
-    this.pairingQrReady = false;
     const baileys = await this.importBaileys();
     const { state, saveCreds } = await baileys.useMultiFileAuthState(this.authPath);
-    this.saveCreds = saveCreds;
     const webVersion = await latestBaileysWebVersion(baileys);
     const browser = baileys.Browsers.ubuntu(BAILEYS_BROWSER_NAME);
     const signPasskeyAssertion = this.configuredPasskeySigner
       ?? await loadConfiguredBaileysPasskeySigner(this.config.WA_BAILEYS_PASSKEY_SIGNER_MODULE);
+    if (
+      !this.running ||
+      generation !== this.lifecycleGeneration ||
+      this.terminalDisconnectError
+    ) {
+      return;
+    }
+    this.pairingQrReady = false;
+    this.saveCreds = saveCreds;
     const socket = baileys.makeWASocket({
       auth: state,
       ...(webVersion ? { version: webVersion } : {}),
@@ -164,46 +235,115 @@ export class BaileysAdapter implements TransportAdapter {
       markOnlineOnConnect: false,
       syncFullHistory: false
     });
+    const previousSocket = this.socket;
+    this.clearConnectionWatchdog(previousSocket);
     this.socket = socket;
-    socket.ev.on('creds.update', () => {
-      void saveCreds().catch((error) => logger.warn({ error }, 'Unable to persist Baileys credentials'));
-    });
-    socket.ev.on('connection.update', (update) => {
-      void this.handleConnectionUpdate(socket, update).catch((error) => logger.warn({ error }, 'Baileys connection update failed'));
-    });
-    socket.ev.on('pairing.update', (update) => {
-      void this.handlePairingUpdate(update).catch((error) => logger.warn({ error }, 'Baileys pairing update failed'));
-    });
-    socket.ev.on('messages.upsert', (event) => {
-      void this.handleMessagesUpsert(event).catch((error) => logger.warn({ error }, 'Baileys message event handling failed'));
-    });
-    socket.ev.on('messages.update', (updates) => {
-      void this.handleMessageUpdates(updates).catch((error) => logger.warn({ error }, 'Baileys message update handling failed'));
-    });
-    socket.ev.on('messaging-history.set', (event) => {
-      this.rememberContacts(event.contacts);
-      this.rememberMessages(event.messages);
-    });
-    socket.ev.on('contacts.upsert', (contacts) => this.rememberContacts(contacts));
-    socket.ev.on('contacts.update', (contacts) => this.rememberContacts(contacts));
-    socket.ev.on('groups.upsert', (groups) => this.rememberGroups(groups));
-    socket.ev.on('groups.update', (groups) => this.rememberGroups(groups));
-    socket.ev.on('group-participants.update', (event) => {
-      void this.handlers.onParticipantChange?.(normalizeParticipantChange(event));
-    });
+    try {
+      socket.ev.on('creds.update', () => {
+        if (socket === this.socket) {
+          void saveCreds().catch((error) => logger.warn({ error }, 'Unable to persist Baileys credentials'));
+        }
+      });
+      socket.ev.on('connection.update', (update) => {
+        void this.handleConnectionUpdate(socket, update).catch((error) => logger.warn({ error }, 'Baileys connection update failed'));
+      });
+      socket.ev.on('pairing.update', (update) => {
+        if (socket === this.socket) {
+          void this.handlePairingUpdate(update).catch((error) => logger.warn({ error }, 'Baileys pairing update failed'));
+        }
+      });
+      socket.ev.on('messages.upsert', (event) => {
+        if (socket === this.socket) {
+          void this.handleMessagesUpsert(event).catch((error) => logger.warn({ error }, 'Baileys message event handling failed'));
+        }
+      });
+      socket.ev.on('messages.update', (updates) => {
+        if (socket === this.socket) {
+          void this.handleMessageUpdates(updates).catch((error) => logger.warn({ error }, 'Baileys message update handling failed'));
+        }
+      });
+      socket.ev.on('messaging-history.set', (event) => {
+        if (socket === this.socket) {
+          this.rememberContacts(event.contacts);
+          this.rememberMessages(event.messages);
+        }
+      });
+      socket.ev.on('contacts.upsert', (contacts) => {
+        if (socket === this.socket) this.rememberContacts(contacts);
+      });
+      socket.ev.on('contacts.update', (contacts) => {
+        if (socket === this.socket) this.rememberContacts(contacts);
+      });
+      socket.ev.on('groups.upsert', (groups) => {
+        if (socket === this.socket) this.rememberGroups(groups);
+      });
+      socket.ev.on('groups.update', (groups) => {
+        if (socket === this.socket) this.rememberGroups(groups);
+      });
+      socket.ev.on('group-participants.update', (event) => {
+        if (socket === this.socket) {
+          void this.handlers.onParticipantChange?.(normalizeParticipantChange(event));
+        }
+      });
+    } catch (error) {
+      if (this.socket === socket) {
+        this.socket = previousSocket;
+      }
+      this.clearConnectionWatchdog(socket);
+      if (this.pendingReconnect?.socket === socket) {
+        this.pendingReconnect = undefined;
+      }
+      this.clearReconnectTimer();
+      this.ready = false;
+      this.connected = false;
+      await socket.end(undefined).catch(() => undefined);
+      throw error;
+    }
+    if (
+      this.socket === socket &&
+      socket.authState.creds.registered === true &&
+      !this.ready &&
+      !this.terminalDisconnectError &&
+      !this.recoveryScheduledFor(socket)
+    ) {
+      this.startConnectionWatchdog(socket, generation);
+    }
+    if (previousSocket && previousSocket !== socket) {
+      await this.retireSocket(previousSocket).catch((error) => {
+        logger.debug({ error }, 'Unable to close superseded Baileys socket');
+      });
+    }
   }
 
   async stop(): Promise<void> {
+    const reconnect = this.reconnectInFlight;
+    this.running = false;
+    this.lifecycleGeneration += 1;
+    this.clearReconnectTimer();
+    this.clearConnectionWatchdog();
+    this.pendingReconnect = undefined;
+    this.reconnectAttempts = 0;
+    this.terminalDisconnectError = undefined;
     const socket = this.socket;
     this.socket = undefined;
     this.ready = false;
     this.connected = false;
     this.pairingQrReady = false;
     this.passkeyPairingMessage = undefined;
+    this.saveCreds = undefined;
     this.rejectPairingQrWaiters(new Error('Baileys connection closed before a login QR was received.'));
-    this.rejectReadySocketWaiters(new Error('Baileys connection closed before it became ready.'), socket);
-    if (socket) {
-      await socket.end(undefined);
+    this.rejectReadySocketWaiters(new Error('Baileys connection closed before it became ready.'));
+    try {
+      if (socket) {
+        await this.retireSocket(socket);
+      }
+    } finally {
+      if (reconnect) {
+        await reconnect.promise.catch(() => undefined);
+        if (this.reconnectInFlight === reconnect) {
+          this.reconnectInFlight = undefined;
+        }
+      }
     }
   }
 
@@ -220,7 +360,13 @@ export class BaileysAdapter implements TransportAdapter {
           role: 'feature',
           ready: this.ready,
           connected: this.connected,
-          state: this.ready ? 'ready' : this.socket ? 'starting' : 'disconnected',
+          state: this.ready
+            ? 'ready'
+            : this.terminalDisconnectError
+              ? 'unavailable'
+              : this.socket
+                ? 'starting'
+                : 'disconnected',
           ...(this.currentWid ? { userWid: this.currentWid } : {}),
           ...(message ? { message } : {})
         }
@@ -793,18 +939,29 @@ export class BaileysAdapter implements TransportAdapter {
   }
 
   private async requireReadySocket(): Promise<WASocket> {
-    const socket = this.requireSocket();
-    if (!this.ready && socket.authState.creds.registered === true) {
-      await this.waitForReadySocket(socket);
+    if (this.terminalDisconnectError) {
+      throw this.terminalDisconnectError;
     }
-    if (!this.ready || this.socket !== socket) {
+    const initialSocket = this.requireSocket();
+    if (!this.ready && initialSocket.authState.creds.registered === true) {
+      await this.waitForReadySocket();
+    }
+    if (this.terminalDisconnectError) {
+      throw this.terminalDisconnectError;
+    }
+    const readySocket = this.socket;
+    if (!this.ready || !readySocket) {
       throw new TransportProviderUnavailableError('baileys', this.lastStatusMessage ?? 'Baileys feature provider is not linked yet.');
     }
-    return socket;
+    return readySocket;
   }
 
   private async handleConnectionUpdate(socket: WASocket, update: Partial<ConnectionState>): Promise<void> {
-    if (socket !== this.socket) {
+    if (
+      socket !== this.socket ||
+      this.socketRetirements.has(socket) ||
+      this.terminalDisconnectError
+    ) {
       return;
     }
     if (update.qr) {
@@ -817,14 +974,16 @@ export class BaileysAdapter implements TransportAdapter {
       });
     }
     if (update.connection === 'open') {
+      this.clearConnectionWatchdog(socket);
       this.connected = true;
       this.ready = true;
       this.passkeyPairingMessage = undefined;
-      this.restartRequiredReconnects = 0;
-      this.restartRequiredReconnecting = false;
+      this.reconnectAttempts = 0;
+      this.terminalDisconnectError = undefined;
+      this.clearReconnectTimer();
       this.currentWid = platformWid(socket.user?.id ?? this.currentWid ?? '');
       this.lastStatusMessage = undefined;
-      this.resolveReadySocketWaiters(socket);
+      this.resolveReadySocketWaiters();
       if (this.currentWid) {
         const displayName = this.currentSocketDisplayName();
         if (displayName) {
@@ -836,26 +995,35 @@ export class BaileysAdapter implements TransportAdapter {
     } else if (update.connection === 'connecting') {
       this.connected = true;
       this.ready = false;
+      this.terminalDisconnectError = undefined;
       this.lastStatusMessage = 'Baileys is connecting.';
     } else if (update.connection === 'close') {
+      this.clearConnectionWatchdog(socket);
       this.connected = false;
       this.ready = false;
-      this.lastStatusMessage = update.lastDisconnect?.error?.message ?? 'Baileys connection closed.';
-      this.rejectReadySocketWaiters(
-        new Error(`Baileys connection closed before it became ready: ${this.lastStatusMessage}`),
-        socket
-      );
-      this.rejectPairingQrWaiters(new Error(`Baileys connection closed before a login QR was received: ${this.lastStatusMessage}`));
-      if (this.shouldReconnectAfterRestartRequired(update.lastDisconnect?.error)) {
-        const message = 'Baileys requested a post-pairing socket restart.';
-        this.lastStatusMessage = message;
-        await this.handlers.onDisconnected?.(message);
-        if (this.socket === socket) {
-          this.restartAfterRequiredDisconnect();
-        }
+      const disconnectError = update.lastDisconnect?.error;
+      const disconnectMessage = errorMessage(disconnectError ?? 'Baileys connection closed.');
+      this.lastStatusMessage = disconnectMessage;
+      this.rejectPairingQrWaiters(new Error(`Baileys connection closed before a login QR was received: ${disconnectMessage}`));
+      if (this.shouldReconnect(socket, disconnectError, 'disconnect')) {
+        this.scheduleReconnect(socket, disconnectError, 'disconnect');
+        await this.handlers.onDisconnected?.(this.lastStatusMessage);
         return;
       }
-      await this.handlers.onDisconnected?.(this.lastStatusMessage);
+      const statusCode = baileysDisconnectStatusCode(disconnectError);
+      const terminalMessage = BAILEYS_TERMINAL_DISCONNECT_STATUS_CODES.has(statusCode ?? -1)
+        ? `Baileys connection cannot recover without operator action (${statusCode}): ${disconnectMessage}`
+        : `Baileys automatic recovery is disabled for an unclassified disconnect${
+            statusCode === undefined ? '' : ` (${statusCode})`
+          }: ${disconnectMessage}`;
+      const terminalError = new TransportProviderUnavailableError('baileys', terminalMessage);
+      this.clearReconnectTimer();
+      this.clearConnectionWatchdog(socket);
+      this.pendingReconnect = undefined;
+      this.lastStatusMessage = terminalMessage;
+      this.terminalDisconnectError = terminalError;
+      this.rejectReadySocketWaiters(terminalError);
+      await this.handlers.onDisconnected?.(terminalMessage);
     }
   }
 
@@ -867,27 +1035,200 @@ export class BaileysAdapter implements TransportAdapter {
     }
   }
 
-  private shouldReconnectAfterRestartRequired(error: unknown): boolean {
-    if (this.restartRequiredReconnecting || this.restartRequiredReconnects >= BAILEYS_RESTART_REQUIRED_RECONNECT_LIMIT) {
+  private shouldReconnect(
+    socket: WASocket,
+    error: unknown,
+    trigger: BaileysReconnectTrigger
+  ): boolean {
+    if (
+      !this.running ||
+      this.terminalDisconnectError ||
+      this.socket !== socket ||
+      socket.authState.creds.registered !== true
+    ) {
       return false;
     }
-    if (!isBaileysRestartRequiredDisconnect(error)) {
-      return false;
+    if (trigger === 'connect_timeout') {
+      return true;
     }
-    return this.socket?.authState.creds.registered === true;
+    const statusCode = baileysDisconnectStatusCode(error);
+    return statusCode !== undefined && BAILEYS_RECONNECTABLE_DISCONNECT_STATUS_CODES.has(statusCode);
   }
 
-  private restartAfterRequiredDisconnect(): void {
-    this.restartRequiredReconnecting = true;
-    this.restartRequiredReconnects += 1;
-    void this.restartSocketForPairing({ clearRegisteredAuth: false })
-      .catch((error) => {
-        this.lastStatusMessage = `Baileys post-pairing restart failed: ${errorMessage(error)}`;
-        logger.warn({ error }, 'Unable to restart Baileys after restart-required disconnect');
-      })
-      .finally(() => {
-        this.restartRequiredReconnecting = false;
-      });
+  private scheduleReconnect(
+    socket: WASocket,
+    error: unknown,
+    trigger: BaileysReconnectTrigger
+  ): void {
+    if (!this.shouldReconnect(socket, error, trigger)) {
+      return;
+    }
+    const generation = this.lifecycleGeneration;
+    const inFlight = this.reconnectInFlight;
+    if (inFlight?.generation === generation) {
+      this.pendingReconnect = { generation, socket, error, trigger };
+      return;
+    }
+    if (this.reconnectTimer) {
+      return;
+    }
+    const attempt = this.reconnectAttempts + 1;
+    this.reconnectAttempts = attempt;
+    const delayMs = baileysReconnectDelayMs(attempt);
+    const statusCode = baileysDisconnectStatusCode(error);
+    const disconnectMessage = errorMessage(error ?? 'Baileys connection closed.');
+    this.lastStatusMessage = trigger === 'connect_timeout'
+      ? `Baileys reconnecting because the registered socket did not become ready: ${disconnectMessage}`
+      : `Baileys reconnecting after transient disconnect (${statusCode}): ${disconnectMessage}`;
+    logger.warn(
+      { error, statusCode, attempt, delayMs },
+      'Baileys feature provider disconnected; scheduling socket recovery'
+    );
+    const timer = setTimeout(() => {
+      if (this.reconnectTimer === timer) {
+        this.reconnectTimer = undefined;
+      }
+      if (
+        !this.running ||
+        generation !== this.lifecycleGeneration ||
+        this.socket !== socket
+      ) {
+        return;
+      }
+      const reconnect = this.recreateSocket(generation, socket, trigger);
+      const operation: BaileysReconnectOperation = {
+        generation,
+        sourceSocket: socket,
+        promise: reconnect
+      };
+      this.reconnectInFlight = operation;
+      let restartError: unknown;
+      void reconnect
+        .catch((caught) => {
+          restartError = caught;
+          if (
+            this.running &&
+            generation === this.lifecycleGeneration &&
+            this.socket === socket
+          ) {
+            const terminalError = new TransportProviderUnavailableError(
+              'baileys',
+              `Baileys socket recovery failed and requires operator action: ${errorMessage(caught)}`
+            );
+            this.lastStatusMessage = terminalError.message;
+            this.terminalDisconnectError = terminalError;
+            this.rejectReadySocketWaiters(terminalError);
+          }
+          logger.warn(
+            { error: caught, attempt },
+            'Unable to recreate disconnected Baileys feature-provider socket'
+          );
+        })
+        .finally(() => {
+          if (this.reconnectInFlight === operation) {
+            this.reconnectInFlight = undefined;
+          }
+          const pending = this.pendingReconnect;
+          if (pending?.generation === generation) {
+            this.pendingReconnect = undefined;
+          }
+          if (
+            !restartError &&
+            pending &&
+            pending.generation === generation &&
+            this.running &&
+            generation === this.lifecycleGeneration &&
+            this.socket === pending.socket
+          ) {
+            this.scheduleReconnect(pending.socket, pending.error, pending.trigger);
+          }
+        });
+    }, delayMs);
+    if (typeof timer === 'object' && typeof timer.unref === 'function') {
+      timer.unref();
+    }
+    this.reconnectTimer = timer;
+  }
+
+  private async recreateSocket(
+    generation: number,
+    sourceSocket: WASocket,
+    trigger: BaileysReconnectTrigger
+  ): Promise<void> {
+    if (trigger === 'connect_timeout') {
+      await this.retireSocket(sourceSocket);
+      if (
+        !this.running ||
+        this.terminalDisconnectError ||
+        generation !== this.lifecycleGeneration ||
+        this.socket !== sourceSocket
+      ) {
+        return;
+      }
+    }
+    await this.startSocket(generation);
+  }
+
+  private retireSocket(socket: WASocket): Promise<void> {
+    const existing = this.socketRetirements.get(socket);
+    if (existing) {
+      return existing;
+    }
+    const retirement = Promise.resolve().then(() => socket.end(undefined));
+    this.socketRetirements.set(socket, retirement);
+    return retirement;
+  }
+
+  private recoveryScheduledFor(socket: WASocket): boolean {
+    return Boolean(
+      this.reconnectTimer ||
+      (this.reconnectInFlight?.generation === this.lifecycleGeneration &&
+        this.reconnectInFlight.sourceSocket === socket) ||
+      (this.pendingReconnect?.generation === this.lifecycleGeneration &&
+        this.pendingReconnect.socket === socket)
+    );
+  }
+
+  private startConnectionWatchdog(socket: WASocket, generation: number): void {
+    this.clearConnectionWatchdog();
+    const timer = setTimeout(() => {
+      if (
+        !this.running ||
+        generation !== this.lifecycleGeneration ||
+        this.socket !== socket ||
+        this.ready ||
+        socket.authState.creds.registered !== true
+      ) {
+        return;
+      }
+      const error = new Error(
+        `Registered Baileys socket did not become ready within ${BAILEYS_CONNECT_WATCHDOG_TIMEOUT_MS}ms.`
+      );
+      this.connected = false;
+      this.scheduleReconnect(socket, error, 'connect_timeout');
+      void this.handlers.onDisconnected?.(this.lastStatusMessage ?? error.message);
+    }, BAILEYS_CONNECT_WATCHDOG_TIMEOUT_MS);
+    if (typeof timer === 'object' && typeof timer.unref === 'function') {
+      timer.unref();
+    }
+    this.connectionWatchdog = { generation, socket, timer };
+  }
+
+  private clearConnectionWatchdog(socket?: WASocket | undefined): void {
+    const watchdog = this.connectionWatchdog;
+    if (!watchdog || (socket && watchdog.socket !== socket)) {
+      return;
+    }
+    clearTimeout(watchdog.timer);
+    this.connectionWatchdog = undefined;
+  }
+
+  private clearReconnectTimer(): void {
+    if (!this.reconnectTimer) {
+      return;
+    }
+    clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = undefined;
   }
 
   private waitForPairingQr(): Promise<void> {
@@ -921,13 +1262,12 @@ export class BaileysAdapter implements TransportAdapter {
     }
   }
 
-  private waitForReadySocket(socket: WASocket): Promise<void> {
-    if (this.ready && this.socket === socket) {
+  private waitForReadySocket(): Promise<void> {
+    if (this.ready && this.socket) {
       return Promise.resolve();
     }
     return new Promise((resolve, reject) => {
       const waiter: ReadySocketWaiter = {
-        socket,
         resolve: () => {
           clearTimeout(waiter.timer);
           this.readySocketWaiters.delete(waiter);
@@ -950,22 +1290,15 @@ export class BaileysAdapter implements TransportAdapter {
     });
   }
 
-  private resolveReadySocketWaiters(socket: WASocket | undefined): void {
-    if (!socket) {
-      return;
-    }
+  private resolveReadySocketWaiters(): void {
     for (const waiter of [...this.readySocketWaiters]) {
-      if (waiter.socket === socket) {
-        waiter.resolve();
-      }
+      waiter.resolve();
     }
   }
 
-  private rejectReadySocketWaiters(error: Error, socket: WASocket | undefined): void {
+  private rejectReadySocketWaiters(error: Error): void {
     for (const waiter of [...this.readySocketWaiters]) {
-      if (!socket || waiter.socket === socket) {
-        waiter.reject(error);
-      }
+      waiter.reject(error);
     }
   }
 
@@ -1581,24 +1914,22 @@ function isConnectionClosedError(error: unknown): boolean {
   return /connection closed/i.test(message);
 }
 
-function isBaileysRestartRequiredDisconnect(error: unknown): boolean {
-  if (!error) {
-    return false;
-  }
-  const statusCode = isRecord(error) && isRecord(error.output) && typeof error.output.statusCode === 'number'
+function baileysDisconnectStatusCode(error: unknown): number | undefined {
+  return isRecord(error) && isRecord(error.output) && typeof error.output.statusCode === 'number'
     ? error.output.statusCode
     : isRecord(error) && typeof error.statusCode === 'number'
       ? error.statusCode
       : undefined;
-  if (statusCode === 515) {
-    return true;
+}
+
+function baileysReconnectDelayMs(attempt: number): number {
+  if (attempt <= 1) {
+    return 0;
   }
-  const message = error instanceof Error
-    ? error.message
-    : isRecord(error) && typeof error.message === 'string'
-      ? error.message
-      : String(error);
-  return /stream errored/i.test(message) && /restart required/i.test(message);
+  return Math.min(
+    BAILEYS_RECONNECT_BASE_DELAY_MS * (2 ** Math.min(attempt - 2, 16)),
+    BAILEYS_RECONNECT_MAX_DELAY_MS
+  );
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

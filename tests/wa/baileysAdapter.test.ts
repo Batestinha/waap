@@ -324,7 +324,11 @@ describe('BaileysAdapter', () => {
     );
   });
 
-  it('restarts a registered Baileys socket after a restart-required close', async () => {
+  it.each([
+    [408, 'Connection Lost'],
+    [503, 'Service Unavailable'],
+    [515, 'Stream Errored (restart required)']
+  ])('restarts a registered Baileys socket after reconnectable status %s', async (statusCode, message) => {
     const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
     writeFileSync(path.join(authPath, 'creds.json'), JSON.stringify({
       me: { id: '351111111111@s.whatsapp.net' },
@@ -335,8 +339,8 @@ describe('BaileysAdapter', () => {
         [{
           connection: 'close',
           lastDisconnect: {
-            error: Object.assign(new Error('Stream Errored (restart required)'), {
-              output: { statusCode: 515 }
+            error: Object.assign(new Error(message), {
+              output: { statusCode }
             })
           }
         }],
@@ -354,8 +358,422 @@ describe('BaileysAdapter', () => {
     await waitUntil(() => onReady.mock.calls.length > 0);
 
     expect((baileys as { makeWASocket: ReturnType<typeof vi.fn> }).makeWASocket).toHaveBeenCalledTimes(2);
-    expect(onDisconnected).toHaveBeenCalledWith('Baileys requested a post-pairing socket restart.');
+    expect(onDisconnected).toHaveBeenCalledWith(
+      `Baileys reconnecting after transient disconnect (${statusCode}): ${message}`
+    );
     expect(onReady).toHaveBeenCalledWith('351111111111@s.whatsapp.net');
+  });
+
+  it('keeps pending community operations alive across a reconnectable socket close', async () => {
+    const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
+    writeFileSync(path.join(authPath, 'creds.json'), JSON.stringify({
+      me: { id: '351111111111@s.whatsapp.net' },
+      registered: true
+    }));
+    const baileys = fakeBaileysModule([], {
+      connectionUpdates: [
+        [{ connection: 'connecting' }],
+        []
+      ]
+    });
+    const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, {
+      authPath,
+      importBaileys: async () => baileys
+    });
+
+    await adapter.start({});
+    const firstSocket = (baileys as { makeWASocket: ReturnType<typeof vi.fn> }).makeWASocket.mock.results[0]?.value as {
+      ev: { emit: (event: string, value: unknown) => void };
+    };
+    const firstLink = adapter.linkCommunityGroup('child-1@g.us', 'community@g.us');
+    const secondLink = adapter.linkCommunityGroup('child-2@g.us', 'community@g.us');
+    await Promise.resolve();
+
+    firstSocket.ev.emit('connection.update', {
+      connection: 'close',
+      lastDisconnect: {
+        error: Object.assign(new Error('Connection Terminated'), {
+          output: { statusCode: 428 }
+        })
+      }
+    });
+    await expect(adapter.getTransportStatus()).resolves.toMatchObject({
+      components: [expect.objectContaining({
+        providerId: 'baileys',
+        ready: false,
+        state: 'starting',
+        message: 'Baileys reconnecting after transient disconnect (428): Connection Terminated'
+      })]
+    });
+    await waitUntil(() => (baileys as { makeWASocket: ReturnType<typeof vi.fn> }).makeWASocket.mock.calls.length === 2);
+    const replacementSocket = (baileys as { makeWASocket: ReturnType<typeof vi.fn> }).makeWASocket.mock.results[1]?.value as {
+      communityLinkGroup: ReturnType<typeof vi.fn>;
+      ev: { emit: (event: string, value: unknown) => void };
+    };
+    replacementSocket.ev.emit('connection.update', { connection: 'open' });
+
+    await expect(Promise.all([firstLink, secondLink])).resolves.toEqual([undefined, undefined]);
+    expect((baileys as { makeWASocket: ReturnType<typeof vi.fn> }).makeWASocket).toHaveBeenCalledTimes(2);
+    expect(replacementSocket.communityLinkGroup).toHaveBeenCalledTimes(2);
+    expect(replacementSocket.communityLinkGroup).toHaveBeenNthCalledWith(1, 'child-1@g.us', 'community@g.us');
+    expect(replacementSocket.communityLinkGroup).toHaveBeenNthCalledWith(2, 'child-2@g.us', 'community@g.us');
+  });
+
+  it('recovers again when a replacement socket closes before construction settles', async () => {
+    const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
+    writeFileSync(path.join(authPath, 'creds.json'), JSON.stringify({
+      me: { id: '351111111111@s.whatsapp.net' },
+      registered: true
+    }));
+    const reconnectableClose = {
+      connection: 'close',
+      lastDisconnect: {
+        error: Object.assign(new Error('Connection Terminated'), {
+          output: { statusCode: 428 }
+        })
+      }
+    };
+    const baileys = fakeBaileysModule([], {
+      connectionUpdates: [
+        [{ connection: 'connecting' }],
+        [reconnectableClose],
+        [{ connection: 'open' }]
+      ]
+    });
+    const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, {
+      authPath,
+      importBaileys: async () => baileys
+    });
+
+    await adapter.start({});
+    const firstSocket = (baileys as { makeWASocket: ReturnType<typeof vi.fn> }).makeWASocket.mock.results[0]?.value as {
+      ev: { emit: (event: string, value: unknown) => void };
+    };
+    const linking = adapter.linkCommunityGroup('child@g.us', 'community@g.us');
+    firstSocket.ev.emit('connection.update', reconnectableClose);
+
+    await waitUntil(() => (baileys as { makeWASocket: ReturnType<typeof vi.fn> }).makeWASocket.mock.calls.length === 3, 1_500);
+    await expect(linking).resolves.toBeUndefined();
+    const finalSocket = (baileys as { makeWASocket: ReturnType<typeof vi.fn> }).makeWASocket.mock.results[2]?.value as {
+      communityLinkGroup: ReturnType<typeof vi.fn>;
+    };
+    expect(finalSocket.communityLinkGroup).toHaveBeenCalledWith('child@g.us', 'community@g.us');
+  });
+
+  it('recovers a registered socket that remains connecting without an open or close event', async () => {
+    vi.useFakeTimers();
+    const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
+    try {
+      writeFileSync(path.join(authPath, 'creds.json'), JSON.stringify({
+        me: { id: '351111111111@s.whatsapp.net' },
+        registered: true
+      }));
+      const baileys = fakeBaileysModule([], {
+        connectionUpdates: [
+          [{ connection: 'connecting' }],
+          [{ connection: 'open' }]
+        ]
+      });
+      const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, {
+        authPath,
+        importBaileys: async () => baileys
+      });
+
+      await adapter.start({});
+      const sourceSocket = (baileys as { makeWASocket: ReturnType<typeof vi.fn> }).makeWASocket.mock.results[0]?.value as {
+        end: ReturnType<typeof vi.fn>;
+        ev: { emit: (event: string, value: unknown) => void };
+      };
+      sourceSocket.end.mockImplementation(async () => {
+        sourceSocket.ev.emit('connection.update', {
+          connection: 'close',
+          lastDisconnect: {
+            error: Object.assign(new Error('Connection Replaced'), {
+              output: { statusCode: 440 }
+            })
+          }
+        });
+      });
+      const linking = adapter.linkCommunityGroup('child@g.us', 'community@g.us');
+      await vi.advanceTimersByTimeAsync(10_250);
+
+      await expect(linking).resolves.toBeUndefined();
+      expect((baileys as { makeWASocket: ReturnType<typeof vi.fn> }).makeWASocket).toHaveBeenCalledTimes(2);
+      expect(sourceSocket.end).toHaveBeenCalledTimes(1);
+      expect(sourceSocket.end.mock.invocationCallOrder[0]).toBeLessThan(
+        (baileys as { makeWASocket: ReturnType<typeof vi.fn> }).makeWASocket.mock.invocationCallOrder[1]!
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not reconnect terminal Baileys session failures', async () => {
+    const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
+    writeFileSync(path.join(authPath, 'creds.json'), JSON.stringify({
+      me: { id: '351111111111@s.whatsapp.net' },
+      registered: true
+    }));
+    const baileys = fakeBaileysModule([], {
+      connectionUpdates: [{ connection: 'connecting' }]
+    });
+    const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, {
+      authPath,
+      importBaileys: async () => baileys
+    });
+
+    await adapter.start({});
+    const socket = (baileys as { makeWASocket: ReturnType<typeof vi.fn> }).makeWASocket.mock.results[0]?.value as {
+      ev: { emit: (event: string, value: unknown) => void };
+    };
+    const linking = adapter.linkCommunityGroup('child@g.us', 'community@g.us');
+    await Promise.resolve();
+    socket.ev.emit('connection.update', {
+      connection: 'close',
+      lastDisconnect: {
+        error: Object.assign(new Error('Logged Out'), {
+          output: { statusCode: 401 }
+        })
+      }
+    });
+
+    await expect(linking).rejects.toMatchObject({
+      name: 'TransportProviderUnavailableError',
+      providerId: 'baileys',
+      message: 'Baileys connection cannot recover without operator action (401): Logged Out'
+    });
+    await expect(adapter.getTransportStatus()).resolves.toMatchObject({
+      components: [expect.objectContaining({ state: 'unavailable' })]
+    });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect((baileys as { makeWASocket: ReturnType<typeof vi.fn> }).makeWASocket).toHaveBeenCalledTimes(1);
+  });
+
+  it('latches a terminal disconnect and cancels an already scheduled transient recovery', async () => {
+    vi.useFakeTimers();
+    const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
+    try {
+      writeFileSync(path.join(authPath, 'creds.json'), JSON.stringify({
+        me: { id: '351111111111@s.whatsapp.net' },
+        registered: true
+      }));
+      const baileys = fakeBaileysModule([], {
+        connectionUpdates: [{ connection: 'connecting' }]
+      });
+      const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, {
+        authPath,
+        importBaileys: async () => baileys
+      });
+
+      await adapter.start({});
+      const socket = (baileys as { makeWASocket: ReturnType<typeof vi.fn> }).makeWASocket.mock.results[0]?.value as {
+        ev: { emit: (event: string, value: unknown) => void };
+      };
+      socket.ev.emit('connection.update', {
+        connection: 'close',
+        lastDisconnect: {
+          error: Object.assign(new Error('Connection Terminated'), {
+            output: { statusCode: 428 }
+          })
+        }
+      });
+      socket.ev.emit('connection.update', {
+        connection: 'close',
+        lastDisconnect: {
+          error: Object.assign(new Error('Logged Out'), {
+            output: { statusCode: 401 }
+          })
+        }
+      });
+      socket.ev.emit('connection.update', { connection: 'connecting' });
+      socket.ev.emit('connection.update', { connection: 'open' });
+      await vi.advanceTimersByTimeAsync(1_000);
+
+      expect((baileys as { makeWASocket: ReturnType<typeof vi.fn> }).makeWASocket).toHaveBeenCalledTimes(1);
+      await expect(adapter.getTransportStatus()).resolves.toMatchObject({
+        components: [expect.objectContaining({
+          ready: false,
+          state: 'unavailable',
+          message: 'Baileys connection cannot recover without operator action (401): Logged Out'
+        })]
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not revive a replacement that becomes terminal while its construction is in flight', async () => {
+    const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
+    writeFileSync(path.join(authPath, 'creds.json'), JSON.stringify({
+      me: { id: '351111111111@s.whatsapp.net' },
+      registered: true
+    }));
+    const reconnectableClose = {
+      connection: 'close',
+      lastDisconnect: {
+        error: Object.assign(new Error('Connection Terminated'), {
+          output: { statusCode: 428 }
+        })
+      }
+    };
+    const terminalClose = {
+      connection: 'close',
+      lastDisconnect: {
+        error: Object.assign(new Error('Logged Out'), {
+          output: { statusCode: 401 }
+        })
+      }
+    };
+    const baileys = fakeBaileysModule([], {
+      connectionUpdates: [
+        [{ connection: 'connecting' }],
+        [reconnectableClose, terminalClose, { connection: 'open' }]
+      ]
+    });
+    const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, {
+      authPath,
+      importBaileys: async () => baileys
+    });
+
+    await adapter.start({});
+    const sourceSocket = (baileys as { makeWASocket: ReturnType<typeof vi.fn> }).makeWASocket.mock.results[0]?.value as {
+      ev: { emit: (event: string, value: unknown) => void };
+    };
+    sourceSocket.ev.emit('connection.update', reconnectableClose);
+    await waitUntil(() => (
+      baileys as { makeWASocket: ReturnType<typeof vi.fn> }
+    ).makeWASocket.mock.calls.length === 2);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+
+    expect((baileys as { makeWASocket: ReturnType<typeof vi.fn> }).makeWASocket).toHaveBeenCalledTimes(2);
+    await expect(adapter.getTransportStatus()).resolves.toMatchObject({
+      components: [expect.objectContaining({
+        ready: false,
+        state: 'unavailable',
+        message: 'Baileys connection cannot recover without operator action (401): Logged Out'
+      })]
+    });
+  });
+
+  it('does not guess that an unknown disconnect status is transient', async () => {
+    const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
+    writeFileSync(path.join(authPath, 'creds.json'), JSON.stringify({
+      me: { id: '351111111111@s.whatsapp.net' },
+      registered: true
+    }));
+    const baileys = fakeBaileysModule([], {
+      connectionUpdates: [{ connection: 'connecting' }]
+    });
+    const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, {
+      authPath,
+      importBaileys: async () => baileys
+    });
+
+    await adapter.start({});
+    const socket = (baileys as { makeWASocket: ReturnType<typeof vi.fn> }).makeWASocket.mock.results[0]?.value as {
+      ev: { emit: (event: string, value: unknown) => void };
+    };
+    const linking = adapter.linkCommunityGroup('child@g.us', 'community@g.us');
+    socket.ev.emit('connection.update', {
+      connection: 'close',
+      lastDisconnect: {
+        error: Object.assign(new Error('Future disconnect'), {
+          output: { statusCode: 599 }
+        })
+      }
+    });
+
+    await expect(linking).rejects.toThrow(
+      'Baileys automatic recovery is disabled for an unclassified disconnect (599): Future disconnect'
+    );
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect((baileys as { makeWASocket: ReturnType<typeof vi.fn> }).makeWASocket).toHaveBeenCalledTimes(1);
+  });
+
+  it('cancels scheduled socket recovery when the feature provider stops', async () => {
+    const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
+    writeFileSync(path.join(authPath, 'creds.json'), JSON.stringify({
+      me: { id: '351111111111@s.whatsapp.net' },
+      registered: true
+    }));
+    const baileys = fakeBaileysModule([], {
+      connectionUpdates: [{ connection: 'open' }]
+    });
+    const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, {
+      authPath,
+      importBaileys: async () => baileys
+    });
+
+    await adapter.start({});
+    const socket = (baileys as { makeWASocket: ReturnType<typeof vi.fn> }).makeWASocket.mock.results[0]?.value as {
+      ev: { emit: (event: string, value: unknown) => void };
+    };
+    socket.ev.emit('connection.update', {
+      connection: 'close',
+      lastDisconnect: {
+        error: Object.assign(new Error('Connection Terminated'), {
+          output: { statusCode: 428 }
+        })
+      }
+    });
+    await adapter.stop();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    expect((baileys as { makeWASocket: ReturnType<typeof vi.fn> }).makeWASocket).toHaveBeenCalledTimes(1);
+  });
+
+  it('waits for in-flight socket construction before completing stop and starting a new lifecycle', async () => {
+    const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
+    writeFileSync(path.join(authPath, 'creds.json'), JSON.stringify({
+      me: { id: '351111111111@s.whatsapp.net' },
+      registered: true
+    }));
+    let releaseReconnect!: () => void;
+    const reconnectGate = new Promise<void>((resolve) => {
+      releaseReconnect = resolve;
+    });
+    const baileys = fakeBaileysModule([], {
+      authStateGates: [undefined, reconnectGate, undefined],
+      connectionUpdates: [
+        [{ connection: 'open' }],
+        [{ connection: 'open' }]
+      ]
+    });
+    const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, {
+      authPath,
+      importBaileys: async () => baileys
+    });
+
+    await adapter.start({});
+    const socket = (baileys as { makeWASocket: ReturnType<typeof vi.fn> }).makeWASocket.mock.results[0]?.value as {
+      ev: { emit: (event: string, value: unknown) => void };
+    };
+    socket.ev.emit('connection.update', {
+      connection: 'close',
+      lastDisconnect: {
+        error: Object.assign(new Error('Connection Terminated'), {
+          output: { statusCode: 428 }
+        })
+      }
+    });
+    await waitUntil(() => (
+      baileys as { useMultiFileAuthState: ReturnType<typeof vi.fn> }
+    ).useMultiFileAuthState.mock.calls.length === 2);
+
+    let stopped = false;
+    const stopping = adapter.stop().then(() => {
+      stopped = true;
+    });
+    await Promise.resolve();
+    expect(stopped).toBe(false);
+    releaseReconnect();
+    await stopping;
+
+    await adapter.start({});
+    expect((baileys as { makeWASocket: ReturnType<typeof vi.fn> }).makeWASocket).toHaveBeenCalledTimes(2);
+    await expect(adapter.getTransportStatus()).resolves.toMatchObject({
+      components: [expect.objectContaining({ ready: true, state: 'ready' })]
+    });
   });
 
   it('reports the current push name from the open Baileys socket user', async () => {
@@ -659,6 +1077,7 @@ function fakeBaileysModule(
   seenAuthState: Array<{ exists: boolean; registered?: unknown }>,
   options: {
     connectionUpdates?: unknown[] | unknown[][] | undefined;
+    authStateGates?: Array<Promise<void> | undefined> | undefined;
     pairingUpdates?: unknown[] | undefined;
     requestPairingCode?: (phoneNumber: string, requestOptions: unknown, creds: Record<string, unknown>) => Promise<string>;
     fetchLatestWaWebVersion?: () => Promise<{ version: [number, number, number]; isLatest: boolean; error?: unknown }>;
@@ -668,6 +1087,7 @@ function fakeBaileysModule(
 ) {
   const connectionUpdates = options.connectionUpdates ?? [{ qr: 'qr-for-pairing' }];
   let socketStartCount = 0;
+  let authReadCount = 0;
   return {
     Browsers: {
       ubuntu: vi.fn(() => ['Ubuntu', 'Chrome', '110'])
@@ -679,6 +1099,7 @@ function fakeBaileysModule(
       }))
     },
     useMultiFileAuthState: vi.fn(async (authPath: string) => {
+      await options.authStateGates?.[authReadCount++];
       mkdirSync(authPath, { recursive: true });
       const credsPath = path.join(authPath, 'creds.json');
       let creds: Record<string, unknown>;
@@ -737,6 +1158,7 @@ function fakeBaileysModule(
           subject: 'Group',
           participants: []
         }),
+        communityLinkGroup: vi.fn(async () => undefined),
         requestPairingCode: vi.fn(async (phoneNumber: string, requestOptions: unknown) => {
           const code = options.requestPairingCode
             ? await options.requestPairingCode(phoneNumber, requestOptions, config.auth.creds)
