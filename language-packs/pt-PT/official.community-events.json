@@ -23,6 +23,8 @@
   "official.community-events.location.wrongRequester": "O local do evento nao foi confirmado por quem iniciou o pedido.",
   "official.community-events.pollPublished": "Sondagem do evento publicada.",
   "official.community-events.unplannedPublished": "Grupo de evento nao planeado criado.",
+  "official.community-events.unplannedProvisioningPending": "O grupo de evento «{title}» foi criado, mas a sua configuração ainda não terminou. Vou tentar novamente de forma automática e confirmar quando estiver pronto. ID do evento: {eventId}.",
+  "official.community-events.unplannedProvisioningRecovered": "O grupo de evento está pronto e ligado à comunidade: {title} ({eventId}).",
   "official.community-events.publishFailed": "Nao foi possivel publicar a sondagem do evento: {reason}",
   "official.community-events.unplannedPublishFailed": "Nao foi possivel criar o grupo de evento nao planeado: {reason}",
   "official.community-events.status": "events ativo={enabled} perfis={profiles} fusoHorario={timezone}",

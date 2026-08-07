@@ -773,8 +773,11 @@ describe('official.community-events command flow startup', () => {
         }));
         expect(harness.activeTransport.sentMessages.some((entry) =>
           entry.chatId === 'creator@lid' &&
-          sentTextIncludes(entry, 'Could not create the unplanned event group:')
+          sentTextIncludes(entry, 'was created, but its setup has not finished yet')
         )).toBe(true);
+        expect(harness.activeTransport.sentMessages.some((entry) =>
+          sentTextIncludes(entry, 'Could not create the unplanned event group:')
+        )).toBe(false);
       } finally {
         harness.registry.closeAll();
       }
@@ -869,6 +872,14 @@ describe('official.community-events command flow startup', () => {
               canRemoveMembers: true
             }),
             communityParentGroupWidForGroup: vi.fn().mockResolvedValue(undefined),
+            resolveStableIdentityById: vi.fn(async (identityId: string) =>
+              identityAddressResolution(
+                'creator@c.us',
+                ['creator@c.us', 'creator-delivery@lid'],
+                'creator-delivery@lid',
+                'Alice',
+                identityId
+              )),
             sendText: (chatId: string, text: string, options?: object) =>
               harness.activeTransport.sendText(chatId, text, options as never)
           } as never,
@@ -921,6 +932,18 @@ describe('official.community-events command flow startup', () => {
           status: 'completed',
           attempt: 1
         });
+        expect(harness.activeTransport.sentMessages).toEqual(expect.arrayContaining([
+          expect.objectContaining({
+            chatId: 'creator-delivery@lid',
+            kind: 'text',
+            payload: expect.objectContaining({
+              text: expect.stringContaining('is ready and linked to the community'),
+              options: {
+                idempotencyKey: `community-events:unplanned-provisioning-recovered:${failedEvent.id}`
+              }
+            })
+          })
+        ]));
       } finally {
         harness.registry.closeAll();
       }

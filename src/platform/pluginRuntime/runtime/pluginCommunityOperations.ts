@@ -694,16 +694,26 @@ function existingCreatedGroup(
 }
 
 async function ensureExpectedCommunityParent(
-  transport: Pick<TransportAdapter, 'getGroupMetadataSnapshot' | 'linkCommunityGroup'>,
+  transport: Pick<
+    TransportAdapter,
+    'getGroupMetadataSnapshot' | 'getCommunityLinkedGroups' | 'linkCommunityGroup'
+  >,
   chatId: string,
   expectedParentCommunityWid: string
 ): Promise<void> {
-  const before = await transport.getGroupMetadataSnapshot(chatId);
-  const currentParent = linkedParentForSubgroup(before.linkedParent, chatId);
-  if (currentParent) {
-    assertExpectedCommunityParent(chatId, currentParent, expectedParentCommunityWid);
+  const before = await readCommunityParentEvidence(
+    transport,
+    chatId,
+    expectedParentCommunityWid
+  );
+  if (communityParentEvidenceConfirmsExpected(
+    before,
+    chatId,
+    expectedParentCommunityWid
+  )) {
     return;
   }
+  assertCommunityParentEvidenceReadable(before, chatId, expectedParentCommunityWid);
 
   try {
     await transport.linkCommunityGroup(chatId, expectedParentCommunityWid);
@@ -711,18 +721,89 @@ async function ensureExpectedCommunityParent(
     // the parent community's linked-group list. Child metadata can lag that readback.
     return;
   } catch (linkError) {
-    let observedParent: string | undefined;
-    try {
-      const after = await transport.getGroupMetadataSnapshot(chatId);
-      observedParent = linkedParentForSubgroup(after.linkedParent, chatId);
-    } catch {
-      throw linkError;
-    }
-    if (observedParent) {
-      assertExpectedCommunityParent(chatId, observedParent, expectedParentCommunityWid);
+    const after = await readCommunityParentEvidence(
+      transport,
+      chatId,
+      expectedParentCommunityWid
+    );
+    if (communityParentEvidenceConfirmsExpected(
+      after,
+      chatId,
+      expectedParentCommunityWid
+    )) {
       return;
     }
     throw linkError;
+  }
+}
+
+interface CommunityParentEvidence {
+  observedChildParent?: string | undefined;
+  parentListsChild?: boolean | undefined;
+  childMetadataError?: unknown;
+  parentLinkedGroupsError?: unknown;
+}
+
+async function readCommunityParentEvidence(
+  transport: Pick<TransportAdapter, 'getGroupMetadataSnapshot' | 'getCommunityLinkedGroups'>,
+  chatId: string,
+  expectedParentCommunityWid: string
+): Promise<CommunityParentEvidence> {
+  const [childMetadata, parentLinkedGroups] = await Promise.allSettled([
+    transport.getGroupMetadataSnapshot(chatId),
+    transport.getCommunityLinkedGroups(expectedParentCommunityWid)
+  ]);
+  return {
+    ...(childMetadata.status === 'fulfilled'
+      ? {
+          observedChildParent: linkedParentForSubgroup(
+            childMetadata.value.linkedParent,
+            chatId
+          )
+        }
+      : { childMetadataError: childMetadata.reason }),
+    ...(parentLinkedGroups.status === 'fulfilled'
+      ? {
+          parentListsChild: parentLinkedGroups.value.some((group) => group.chatId === chatId)
+        }
+      : { parentLinkedGroupsError: parentLinkedGroups.reason })
+  };
+}
+
+function communityParentEvidenceConfirmsExpected(
+  evidence: CommunityParentEvidence,
+  chatId: string,
+  expectedParentCommunityWid: string
+): boolean {
+  if (evidence.observedChildParent) {
+    assertExpectedCommunityParent(
+      chatId,
+      evidence.observedChildParent,
+      expectedParentCommunityWid
+    );
+    return true;
+  }
+  return evidence.parentListsChild === true;
+}
+
+function assertCommunityParentEvidenceReadable(
+  evidence: CommunityParentEvidence,
+  chatId: string,
+  expectedParentCommunityWid: string
+): void {
+  const failures = [
+    evidence.childMetadataError === undefined
+      ? undefined
+      : `child metadata: ${errorMessage(evidence.childMetadataError)}`,
+    evidence.parentLinkedGroupsError === undefined
+      ? undefined
+      : `parent linked-group list: ${errorMessage(evidence.parentLinkedGroupsError)}`
+  ].filter((failure): failure is string => Boolean(failure));
+  if (failures.length > 0) {
+    throw new Error(
+      `Cannot safely determine whether subgroup ${chatId} is already linked to ` +
+      `${expectedParentCommunityWid}: ${failures.join('; ')}`
+    );
   }
 }
 

@@ -104,6 +104,68 @@ export class TransportCapabilityError extends Error {
   }
 }
 
+export type CommunityLinkVerificationObservedState = 'linked' | 'unlinked' | 'unavailable';
+
+export interface CommunityLinkVerificationReadEvidence {
+  source: 'group_metadata' | 'parent_linked_groups';
+  state: CommunityLinkVerificationObservedState;
+  providerId: TransportProviderId | null;
+  attemptedProviderIds: readonly TransportProviderId[];
+  failedProviderIds: readonly TransportProviderId[];
+}
+
+export interface CommunityLinkVerificationAttemptEvidence {
+  attempt: number;
+  metadata: CommunityLinkVerificationReadEvidence;
+  parentList: CommunityLinkVerificationReadEvidence;
+}
+
+export interface TransportCommunityLinkVerificationPendingDetails {
+  methodName: 'linkCommunityGroup' | 'unlinkCommunityGroup';
+  providerId: TransportProviderId;
+  childGroupJid: string;
+  parentCommunityJid: string;
+  expectedLinked: boolean;
+  elapsedMs: number;
+  attempts: readonly CommunityLinkVerificationAttemptEvidence[];
+}
+
+/**
+ * The mutation-owning provider accepted a community link mutation, but the
+ * authoritative read paths did not observe its result within the bounded
+ * verification window. The mutation may still converge asynchronously, so
+ * callers must not treat this as proof that WhatsApp rejected it or blindly
+ * reissue the mutation.
+ */
+export class TransportCommunityLinkVerificationPendingError extends Error {
+  readonly code = 'community_link_verification_pending';
+  readonly providerAcknowledged = true;
+  readonly methodName: 'linkCommunityGroup' | 'unlinkCommunityGroup';
+  readonly providerId: TransportProviderId;
+  readonly childGroupJid: string;
+  readonly parentCommunityJid: string;
+  readonly expectedLinked: boolean;
+  readonly elapsedMs: number;
+  readonly attempts: readonly CommunityLinkVerificationAttemptEvidence[];
+
+  constructor(details: TransportCommunityLinkVerificationPendingDetails) {
+    super(communityLinkVerificationPendingMessage(
+      details.childGroupJid,
+      details.parentCommunityJid,
+      details.expectedLinked,
+      details.providerId
+    ));
+    this.name = 'TransportCommunityLinkVerificationPendingError';
+    this.methodName = details.methodName;
+    this.providerId = details.providerId;
+    this.childGroupJid = details.childGroupJid;
+    this.parentCommunityJid = details.parentCommunityJid;
+    this.expectedLinked = details.expectedLinked;
+    this.elapsedMs = details.elapsedMs;
+    this.attempts = details.attempts;
+  }
+}
+
 export function createTransportRouter(providers: readonly TransportProviderBinding[], options: TransportRouterOptions = {}): TransportAdapter {
   const core = new TransportRouterCore(providers, options);
   return new Proxy(core, {
@@ -563,6 +625,7 @@ class TransportRouterCore {
     }
     const childGroupJid = String(args[0] ?? '');
     const parentCommunityJid = String(args[1] ?? '');
+    const verificationStartedAt = Date.now();
     let operationError: unknown;
     try {
       await this.invokeProviderMethod<void>(
@@ -578,13 +641,54 @@ class TransportRouterCore {
         'WhatsApp community link owner returned an error; verifying the resulting state'
       );
     }
-    if (await this.verifyCommunityLinkState(childGroupJid, parentCommunityJid, shouldBeLinked)) {
+    const verification = await this.verifyCommunityLinkState(
+      childGroupJid,
+      parentCommunityJid,
+      shouldBeLinked
+    );
+    if (verification.confirmed) {
       return;
     }
     if (operationError) {
+      logger.warn(
+        {
+          error: operationError,
+          providerId: provider.id,
+          methodName,
+          childGroupJid,
+          parentCommunityJid,
+          expectedLinked: shouldBeLinked,
+          elapsedMs: Math.max(0, Date.now() - verificationStartedAt),
+          verificationAttempts: verification.attempts
+        },
+        'WhatsApp community link owner error remained unconfirmed by authoritative readback'
+      );
       throw operationError;
     }
-    throw new Error(communityLinkVerificationMessage(childGroupJid, parentCommunityJid, shouldBeLinked));
+    const pendingError = new TransportCommunityLinkVerificationPendingError({
+      methodName,
+      providerId: provider.id,
+      childGroupJid,
+      parentCommunityJid,
+      expectedLinked: shouldBeLinked,
+      elapsedMs: Math.max(0, Date.now() - verificationStartedAt),
+      attempts: verification.attempts
+    });
+    logger.warn(
+      {
+        errorCode: pendingError.code,
+        providerAcknowledged: pendingError.providerAcknowledged,
+        providerId: pendingError.providerId,
+        methodName: pendingError.methodName,
+        childGroupJid: pendingError.childGroupJid,
+        parentCommunityJid: pendingError.parentCommunityJid,
+        expectedLinked: pendingError.expectedLinked,
+        elapsedMs: pendingError.elapsedMs,
+        verificationAttempts: pendingError.attempts
+      },
+      'WhatsApp community link mutation was acknowledged but authoritative verification remains pending'
+    );
+    throw pendingError;
   }
 
   private serializeCommunityLinkMutation(operation: () => Promise<void>): Promise<void> {
@@ -600,7 +704,11 @@ class TransportRouterCore {
     childGroupJid: string,
     parentCommunityJid: string,
     shouldBeLinked: boolean
-  ): Promise<boolean> {
+  ): Promise<{
+    confirmed: boolean;
+    attempts: readonly CommunityLinkVerificationAttemptEvidence[];
+  }> {
+    const attempts: CommunityLinkVerificationAttemptEvidence[] = [];
     for (let attempt = 0; attempt < 8; attempt += 1) {
       if (attempt > 0) {
         await sleep(500);
@@ -609,25 +717,38 @@ class TransportRouterCore {
         childGroupJid,
         parentCommunityJid
       );
-      if (metadataLinked === shouldBeLinked) {
-        return true;
+      if (observedCommunityLinkState(metadataLinked.state) === shouldBeLinked) {
+        attempts.push({
+          attempt: attempt + 1,
+          metadata: metadataLinked,
+          parentList: unreadCommunityLinkEvidence('parent_linked_groups')
+        });
+        return { confirmed: true, attempts };
       }
       const parentListLinked = await this.readCommunityLinkStateFromParent(
         parentCommunityJid,
         childGroupJid
       );
-      if (parentListLinked === shouldBeLinked) {
-        return true;
+      attempts.push({
+        attempt: attempt + 1,
+        metadata: metadataLinked,
+        parentList: parentListLinked
+      });
+      if (observedCommunityLinkState(parentListLinked.state) === shouldBeLinked) {
+        return { confirmed: true, attempts };
       }
     }
-    return false;
+    return { confirmed: false, attempts };
   }
 
   private async readCommunityLinkStateFromMetadata(
     childGroupJid: string,
     parentCommunityJid: string
-  ): Promise<boolean | undefined> {
+  ): Promise<CommunityLinkVerificationReadEvidence> {
+    const attemptedProviderIds: TransportProviderId[] = [];
+    const failedProviderIds: TransportProviderId[] = [];
     for (const provider of this.communityLinkReadProviders('getGroupMetadataSnapshot')) {
+      attemptedProviderIds.push(provider.id);
       try {
         const metadata = await this.invokeProviderMethod<GroupMetadataSnapshot>(
           provider,
@@ -635,22 +756,37 @@ class TransportRouterCore {
           'getGroupMetadataSnapshot',
           [childGroupJid]
         );
-        const linked = metadata.linkedParent === parentCommunityJid;
-        return linked;
+        return {
+          source: 'group_metadata',
+          state: metadata.linkedParent === parentCommunityJid ? 'linked' : 'unlinked',
+          providerId: provider.id,
+          attemptedProviderIds,
+          failedProviderIds
+        };
       } catch (error) {
+        failedProviderIds.push(provider.id);
         if (!isTransportProviderUnavailableError(error)) {
           logger.warn({ error, providerId: provider.id, childGroupJid }, 'Unable to verify WhatsApp community link from group metadata');
         }
       }
     }
-    return undefined;
+    return {
+      source: 'group_metadata',
+      state: 'unavailable',
+      providerId: null,
+      attemptedProviderIds,
+      failedProviderIds
+    };
   }
 
   private async readCommunityLinkStateFromParent(
     parentCommunityJid: string,
     childGroupJid: string
-  ): Promise<boolean | undefined> {
+  ): Promise<CommunityLinkVerificationReadEvidence> {
+    const attemptedProviderIds: TransportProviderId[] = [];
+    const failedProviderIds: TransportProviderId[] = [];
     for (const provider of this.communityLinkReadProviders('getCommunityLinkedGroups')) {
+      attemptedProviderIds.push(provider.id);
       try {
         const linkedGroups = await this.invokeProviderMethod<CommunityLinkedGroup[]>(
           provider,
@@ -658,15 +794,27 @@ class TransportRouterCore {
           'getCommunityLinkedGroups',
           [parentCommunityJid]
         );
-        const linked = linkedGroups.some((group) => group.chatId === childGroupJid);
-        return linked;
+        return {
+          source: 'parent_linked_groups',
+          state: linkedGroups.some((group) => group.chatId === childGroupJid) ? 'linked' : 'unlinked',
+          providerId: provider.id,
+          attemptedProviderIds,
+          failedProviderIds
+        };
       } catch (error) {
+        failedProviderIds.push(provider.id);
         if (!isTransportProviderUnavailableError(error)) {
           logger.warn({ error, providerId: provider.id, parentCommunityJid }, 'Unable to verify WhatsApp community link from parent linked-group list');
         }
       }
     }
-    return undefined;
+    return {
+      source: 'parent_linked_groups',
+      state: 'unavailable',
+      providerId: null,
+      attemptedProviderIds,
+      failedProviderIds
+    };
   }
 
   private communityLinkReadProviders(
@@ -1306,14 +1454,33 @@ function providerMetadataForBinding(provider: TransportProviderBinding): Transpo
   };
 }
 
-function communityLinkVerificationMessage(
+function communityLinkVerificationPendingMessage(
   childGroupJid: string,
   parentCommunityJid: string,
-  shouldBeLinked: boolean
+  shouldBeLinked: boolean,
+  providerId: TransportProviderId
 ): string {
   return shouldBeLinked
-    ? `WhatsApp community link verification failed: ${childGroupJid} is not linked to ${parentCommunityJid}.`
-    : `WhatsApp community unlink verification failed: ${childGroupJid} is still linked to ${parentCommunityJid}.`;
+    ? `WhatsApp community link is pending verification after ${providerId} acknowledged the mutation: ${childGroupJid} has not yet been observed as linked to ${parentCommunityJid}.`
+    : `WhatsApp community unlink is pending verification after ${providerId} acknowledged the mutation: ${childGroupJid} has not yet been observed as unlinked from ${parentCommunityJid}.`;
+}
+
+function observedCommunityLinkState(state: CommunityLinkVerificationObservedState): boolean | undefined {
+  if (state === 'linked') return true;
+  if (state === 'unlinked') return false;
+  return undefined;
+}
+
+function unreadCommunityLinkEvidence(
+  source: CommunityLinkVerificationReadEvidence['source']
+): CommunityLinkVerificationReadEvidence {
+  return {
+    source,
+    state: 'unavailable',
+    providerId: null,
+    attemptedProviderIds: [],
+    failedProviderIds: []
+  };
 }
 
 function isGroupChatId(chatId: string): boolean {

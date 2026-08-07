@@ -5802,7 +5802,23 @@ describe('official.community-events', () => {
         const event = pendingUnplannedEvent(db, { id: 'evt-finalization-enqueue-failure' });
         const finalization = getUnplannedEventFinalization(db, event.id)!;
         const queueAdd = vi.fn().mockRejectedValue(new Error('redis unavailable'));
-        const context = eventRecoveryRuntimeContext({ rootDir, registry, config, queueAdd });
+        const context = eventRecoveryRuntimeContext({
+          rootDir,
+          registry,
+          config,
+          queueAdd,
+          overrides: {
+            resolveStableIdentityById: vi.fn(async (identityId: string) =>
+              identityAddressResolution(
+                'creator@c.us',
+                ['creator@c.us'],
+                'creator@c.us',
+                'Creator',
+                identityId
+              )),
+            sendText: vi.fn().mockResolvedValue({ messageId: 'recovery-notice' })
+          }
+        });
         const job = {
           pluginId: EVENTS_PLUGIN_ID,
           scopeId: event.scopeId,

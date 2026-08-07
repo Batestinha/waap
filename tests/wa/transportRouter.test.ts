@@ -4,6 +4,7 @@ import { acceptedPairingCode } from '../../src/platform/transport/pairingCode';
 import {
   createTransportRouter as createPlatformTransportRouter,
   TransportCapabilityError,
+  TransportCommunityLinkVerificationPendingError,
   type TransportProviderBinding,
   type TransportRouterOptions
 } from '../../src/platform/transport/router';
@@ -774,7 +775,7 @@ describe('createTransportRouter', () => {
       await transport.start({});
       const linked = expect(
         transport.linkCommunityGroup('child@g.us', 'community@g.us')
-      ).rejects.toThrow('is not linked to');
+      ).rejects.toBeInstanceOf(TransportCommunityLinkVerificationPendingError);
       await vi.advanceTimersByTimeAsync(4_000);
       await linked;
     } finally {
@@ -843,7 +844,7 @@ describe('createTransportRouter', () => {
       await transport.start({});
       const unlinked = expect(
         transport.unlinkCommunityGroup('child@g.us', 'community@g.us')
-      ).rejects.toThrow('is still linked to');
+      ).rejects.toBeInstanceOf(TransportCommunityLinkVerificationPendingError);
       await vi.advanceTimersByTimeAsync(4_000);
       await unlinked;
     } finally {
@@ -905,7 +906,7 @@ describe('createTransportRouter', () => {
     expect(stableReader.calls).toContain('start');
   });
 
-  it('fails closed after a single Baileys community link remains unapplied', async () => {
+  it('reports provider acknowledgement as pending with authoritative readback evidence', async () => {
     vi.useFakeTimers();
     const stableReader = new StableCommunityReadTransport('whatsmeow@mock');
     const primary = new RecordingTransport('primary@mock', {
@@ -951,11 +952,42 @@ describe('createTransportRouter', () => {
 
     try {
       await transport.start({});
-      const linked = expect(
-        transport.linkCommunityGroup('child@g.us', 'community@g.us')
-      ).rejects.toThrow('is not linked to');
+      const linked = transport
+        .linkCommunityGroup('child@g.us', 'community@g.us')
+        .catch((error: unknown) => error);
       await vi.advanceTimersByTimeAsync(4_000);
-      await linked;
+      const error = await linked;
+      expect(error).toBeInstanceOf(TransportCommunityLinkVerificationPendingError);
+      expect(error).toMatchObject({
+        code: 'community_link_verification_pending',
+        providerAcknowledged: true,
+        methodName: 'linkCommunityGroup',
+        providerId: 'baileys',
+        childGroupJid: 'child@g.us',
+        parentCommunityJid: 'community@g.us',
+        expectedLinked: true,
+        elapsedMs: 3_500
+      });
+      const pending = error as TransportCommunityLinkVerificationPendingError;
+      expect(pending.attempts).toHaveLength(8);
+      expect(pending.attempts[0]).toEqual({
+        attempt: 1,
+        metadata: {
+          source: 'group_metadata',
+          state: 'unlinked',
+          providerId: 'whatsmeow',
+          attemptedProviderIds: ['whatsmeow'],
+          failedProviderIds: []
+        },
+        parentList: {
+          source: 'parent_linked_groups',
+          state: 'unlinked',
+          providerId: 'whatsmeow',
+          attemptedProviderIds: ['whatsmeow'],
+          failedProviderIds: []
+        }
+      });
+      expect(pending.attempts[7]?.attempt).toBe(8);
     } finally {
       await transport.stop();
       vi.useRealTimers();

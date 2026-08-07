@@ -1265,6 +1265,10 @@ describe('PluginCommunityOperations', () => {
           source: 'whatsmeow.GetGroupInfo'
         };
       }),
+      getCommunityLinkedGroups: vi.fn(async () => {
+        calls.push('linked-groups');
+        return [];
+      }),
       linkCommunityGroup: vi.fn(),
       setGroupDescription: vi.fn(async () => {
         calls.push('description');
@@ -1369,6 +1373,7 @@ describe('PluginCommunityOperations', () => {
       'attach',
       'participants',
       'metadata',
+      'linked-groups',
       'register',
       'description',
       'disappearing',
@@ -1380,7 +1385,7 @@ describe('PluginCommunityOperations', () => {
     ]);
   });
 
-  it('trusts a parent-list-verified router link while resumed subgroup metadata remains stale', async () => {
+  it('does not reissue an eventually-applied link confirmed by the parent linked-group list', async () => {
     const calls: string[] = [];
     const transport = {
       createGroup: vi.fn(),
@@ -1406,6 +1411,10 @@ describe('PluginCommunityOperations', () => {
           metadataKeys: [],
           source: 'whatsmeow.GetGroupInfo'
         };
+      }),
+      getCommunityLinkedGroups: vi.fn(async () => {
+        calls.push('linked-groups');
+        return [{ chatId: 'child@g.us', displayName: 'Launch Crew' }];
       }),
       linkCommunityGroup: vi.fn(async () => {
         calls.push('link');
@@ -1461,15 +1470,153 @@ describe('PluginCommunityOperations', () => {
 
     expect(transport.createGroup).not.toHaveBeenCalled();
     expect(transport.addParticipant).toHaveBeenCalledTimes(1);
-    expect(transport.linkCommunityGroup).toHaveBeenCalledWith('child@g.us', 'community@g.us');
+    expect(transport.getGroupMetadataSnapshot).toHaveBeenCalledWith('child@g.us');
+    expect(transport.getCommunityLinkedGroups).toHaveBeenCalledWith('community@g.us');
+    expect(transport.linkCommunityGroup).not.toHaveBeenCalled();
     expect(calls).toEqual([
       'attach',
       'participants',
       'invite:pending@lid',
       'metadata',
-      'link',
+      'linked-groups',
       'register'
     ]);
+  });
+
+  it('issues one link mutation then returns control for durable backoff while both readbacks remain absent', async () => {
+    const calls: string[] = [];
+    const linkError = new Error('community link verification pending');
+    const transport = {
+      createGroup: vi.fn(),
+      getGroupParticipants: vi.fn(async () => participants('creator@lid')),
+      addParticipant: vi.fn(),
+      getGroupMetadataSnapshot: vi.fn(async () => {
+        calls.push('metadata');
+        return {
+          chatId: 'child@g.us',
+          metadataKeys: [],
+          source: 'whatsmeow.GetGroupInfo'
+        };
+      }),
+      getCommunityLinkedGroups: vi.fn(async () => {
+        calls.push('linked-groups');
+        return [];
+      }),
+      linkCommunityGroup: vi.fn(async () => {
+        calls.push('link');
+        throw linkError;
+      }),
+      setGroupDescription: vi.fn(),
+      setGroupDisappearingMessages: vi.fn(),
+      setGroupInfoAdminsOnly: vi.fn(),
+      setGroupMessagesAdminsOnly: vi.fn(),
+      setGroupAddMembersAdminsOnly: vi.fn(),
+      setGroupMembershipApprovalMode: vi.fn()
+    };
+    const groups = {
+      attach: vi.fn(async () => {
+        calls.push('attach');
+      }),
+      registerLinkedCommunityChild: vi.fn(),
+      syncCurrentGroupMembers: vi.fn()
+    };
+    const ops = createPluginCommunityOperations({
+      db: {} as never,
+      whatsAppAccountId: 'profile-1',
+      config: {} as never,
+      runtimeConfig: {
+        chatArchivePolicy: vi.fn(),
+        setChatArchivePolicy: vi.fn()
+      } as never,
+      groups: groups as never,
+      transport: transport as never,
+      chatArchive: {} as never
+    });
+
+    await expect(ops.resumeManagedSubgroup({
+      scopeId: 'scope-1',
+      chatId: 'child@g.us',
+      title: 'Launch Crew',
+      participantWids: ['creator@lid'],
+      parentCommunityWid: 'community@g.us',
+      creationPolicy: defaultCommunitySubgroupCreationPolicy
+    })).rejects.toMatchObject({
+      stage: 'link_parent',
+      cause: linkError
+    });
+
+    expect(transport.getGroupMetadataSnapshot).toHaveBeenCalledTimes(2);
+    expect(transport.getCommunityLinkedGroups).toHaveBeenCalledTimes(2);
+    expect(transport.linkCommunityGroup).toHaveBeenCalledTimes(1);
+    expect(groups.registerLinkedCommunityChild).not.toHaveBeenCalled();
+    expect(calls).toEqual([
+      'attach',
+      'metadata',
+      'linked-groups',
+      'link',
+      'metadata',
+      'linked-groups'
+    ]);
+  });
+
+  it('accepts parent-list convergence immediately after a pending link result without reissuing', async () => {
+    const linkError = new Error('community link verification pending');
+    const transport = {
+      createGroup: vi.fn(),
+      getGroupParticipants: vi.fn(async () => participants('creator@lid')),
+      addParticipant: vi.fn(),
+      getGroupMetadataSnapshot: vi.fn(async () => ({
+        chatId: 'child@g.us',
+        metadataKeys: [],
+        source: 'whatsmeow.GetGroupInfo'
+      })),
+      getCommunityLinkedGroups: vi.fn()
+        .mockResolvedValueOnce([])
+        .mockResolvedValue([{ chatId: 'child@g.us', displayName: 'Launch Crew' }]),
+      linkCommunityGroup: vi.fn(async () => {
+        throw linkError;
+      }),
+      setGroupDescription: vi.fn(),
+      setGroupDisappearingMessages: vi.fn(),
+      setGroupInfoAdminsOnly: vi.fn(),
+      setGroupMessagesAdminsOnly: vi.fn(),
+      setGroupAddMembersAdminsOnly: vi.fn(),
+      setGroupMembershipApprovalMode: vi.fn()
+    };
+    const groups = {
+      attach: vi.fn(),
+      registerLinkedCommunityChild: vi.fn(),
+      syncCurrentGroupMembers: vi.fn().mockResolvedValue(1)
+    };
+    const ops = createPluginCommunityOperations({
+      db: {} as never,
+      whatsAppAccountId: 'profile-1',
+      config: {} as never,
+      runtimeConfig: {
+        chatArchivePolicy: vi.fn(),
+        setChatArchivePolicy: vi.fn()
+      } as never,
+      groups: groups as never,
+      transport: transport as never,
+      chatArchive: {} as never
+    });
+
+    await expect(ops.resumeManagedSubgroup({
+      scopeId: 'scope-1',
+      chatId: 'child@g.us',
+      title: 'Launch Crew',
+      participantWids: ['creator@lid'],
+      parentCommunityWid: 'community@g.us',
+      creationPolicy: defaultCommunitySubgroupCreationPolicy
+    })).resolves.toMatchObject({
+      created: { chatId: 'child@g.us', title: 'Launch Crew' },
+      participantCount: 1
+    });
+
+    expect(transport.linkCommunityGroup).toHaveBeenCalledTimes(1);
+    expect(transport.getGroupMetadataSnapshot).toHaveBeenCalledTimes(2);
+    expect(transport.getCommunityLinkedGroups).toHaveBeenCalledTimes(2);
+    expect(groups.registerLinkedCommunityChild).toHaveBeenCalledTimes(1);
   });
 
   it('rejects resuming a subgroup linked to a different parent without relinking it', async () => {
@@ -1484,6 +1631,7 @@ describe('PluginCommunityOperations', () => {
         metadataKeys: ['linkedParent'],
         source: 'whatsmeow.GetGroupInfo'
       })),
+      getCommunityLinkedGroups: vi.fn(async () => []),
       linkCommunityGroup: vi.fn(),
       setGroupDescription: vi.fn(),
       setGroupDisappearingMessages: vi.fn(),
@@ -1543,6 +1691,7 @@ describe('PluginCommunityOperations', () => {
     );
     expect(groups.attach).toHaveBeenCalledWith('scope-1', 'child@g.us', 'Launch Crew');
     expect(transport.createGroup).not.toHaveBeenCalled();
+    expect(transport.getCommunityLinkedGroups).toHaveBeenCalledWith('community@g.us');
     expect(transport.linkCommunityGroup).not.toHaveBeenCalled();
     expect(groups.registerLinkedCommunityChild).not.toHaveBeenCalled();
   });
