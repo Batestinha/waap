@@ -417,6 +417,14 @@ function platformSettingsModule(): OperatorConsoleModule {
           }),
           ...(request.body && typeof request.body === 'object' && !Array.isArray(request.body) ? request.body as Record<string, unknown> : {})
         }));
+      server.post('/api/v1/plugins/official.community-events/events/:scopeId/:eventId/calendar-ownership', async (request) =>
+        deps.operations.assignOfficialEventCalendarOwnership({
+          ...eventTerminateScopeContextSchema.parse({
+            ...(request.params as Record<string, unknown>),
+            ...(request.query as Record<string, unknown>)
+          }),
+          ...(request.body && typeof request.body === 'object' && !Array.isArray(request.body) ? request.body as Record<string, unknown> : {})
+        }));
       server.get('/api/v1/plugins/official.community-events/calendar/:scopeId/:calendarId', async (request) => {
         const context = eventCalendarScopeContextSchema.parse({
           ...(request.params as Record<string, unknown>),

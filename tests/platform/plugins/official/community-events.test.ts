@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -793,8 +793,8 @@ describe('official.community-events', () => {
     ]);
   });
 
-  it('ignores legacy root announcement and calendar settings', () => {
-    const config = parseEventsConfig({
+  it('rejects removed calendar configuration paths instead of preserving legacy shims', () => {
+    expect(() => parseEventsConfig({
       enabled: true,
       announcementGroupWid: 'legacy-announce@g.us',
       calendar: {
@@ -802,22 +802,33 @@ describe('official.community-events', () => {
         directory: 'legacy-calendar',
         subscriptionToken: 'legacy-token'
       }
-    });
+    })).toThrow();
 
-    expect(config).not.toHaveProperty('announcementGroupWid');
-    expect(config).not.toHaveProperty('calendar');
-    expect(config.eventProfiles[0]).toMatchObject({
-      announcementGroupWid: '',
-      calendar: {
-        calendarId: 'events'
-      }
-    });
-    expect(config.calendars[0]).toMatchObject({
-      id: 'events',
-      enabled: true,
-      directory: 'calendar',
-      subscriptionToken: ''
-    });
+    const calendar = parseEventsConfig({}).calendars[0]!;
+    expect(() => parseEventsConfig({
+      calendars: [{
+        ...calendar,
+        piwigo: { enabled: true, calendarId: 'events' }
+      }]
+    })).toThrow();
+    expect(() => parseEventsConfig({
+      calendars: [{
+        ...calendar,
+        publication: {
+          ...calendar.publication,
+          downloadUrl: 'https://calendar.example/legacy-download'
+        }
+      }]
+    })).toThrow();
+    expect(() => parseEventsConfig({
+      eventProfiles: [{
+        ...parseEventsConfig({}).eventProfiles[0]!,
+        calendar: {
+          ...parseEventsConfig({}).eventProfiles[0]!.calendar,
+          directory: 'legacy-profile-calendar'
+        }
+      }]
+    })).toThrow();
   });
 
   it('rejects event profile templates that reference undeclared variables', () => {
@@ -1055,7 +1066,7 @@ describe('official.community-events', () => {
     expect(ics).toContain('\r\n ');
   });
 
-  it('uses short style/place calendar titles for legacy profiles without calendar title templates', () => {
+  it('uses the persisted event title when a profile has no calendar title template', () => {
     const baseConfig = parseEventsConfig({});
     const baseProfile = baseConfig.eventProfiles[0]!;
     const { titleTemplate: _removedTitleTemplate, ...legacyCalendar } = baseProfile.calendar;
@@ -1081,8 +1092,9 @@ describe('official.community-events', () => {
       }
     })]);
 
-    expect(ics).toContain('SUMMARY:Bloco em Praia da Califórnia');
-    expect(ics).not.toContain('sexta-feira');
+    expect(ics.replace(/\r\n /g, '')).toContain(
+      "SUMMARY:Bloco em 'Praia da Califórnia': sexta-feira\\, 31-07-26"
+    );
   });
 
   it('keeps historical events in their persisted calendar after profile rename or removal', () => {
@@ -1142,13 +1154,16 @@ describe('official.community-events', () => {
       calendarId: 'archive',
       groupTitle: 'Archived by persisted ownership'
     });
-    const unresolvedEvent = eventFixture({
-      id: 'evt-un',
-      profileId: baseConfig.eventProfiles[0]!.id,
+    const unresolvedEvent: StoredEventRecord = {
+      ...eventFixture({
+        id: 'evt-un',
+        profileId: baseConfig.eventProfiles[0]!.id,
+        calendarId: null,
+        groupTitle: 'Unresolved legacy ownership'
+      }),
       calendarId: null,
-      calendarOwnershipStatus: 'unresolved',
-      groupTitle: 'Unresolved legacy ownership'
-    });
+      calendarOwnershipStatus: 'unresolved'
+    };
 
     const primaryIcs = renderScopeCalendar(
       config,
@@ -2026,6 +2041,120 @@ describe('official.community-events', () => {
         } as never, 'scope-1'), 'utf8');
         expect(jsonLog).toContain('"action":"event.closed"');
         expect(jsonLog).toContain('"action":"event.cleaned"');
+      } finally {
+        registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('does not let unresolved migrated calendar ownership suppress planned close side effects', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-unresolved-close-db-'));
+    try {
+      await migratePluginDatabases({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases,
+        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+      });
+      const registry = createPluginDatabaseRegistry({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases
+      });
+      try {
+        const db = eventsDatabase(registry);
+        const now = new Date();
+        const startsAt = new Date(now.getTime() + 24 * 3_600_000);
+        const eventId = 'evt-unresolved-calendar-close';
+        insertEvent(db, eventFixture({
+          id: eventId,
+          pollWaMsgId: 'poll-unresolved-calendar-close',
+          subgroupChatId: 'legacy-event-group@g.us',
+          subgroupTitle: 'Bouldering in Sintra',
+          startsAt: startsAt.toISOString(),
+          startsAtUtc: startsAt.toISOString(),
+          localDate: startsAt.toISOString().slice(0, 10),
+          closeAt: new Date(now.getTime() - 3_600_000).toISOString(),
+          cleanupAt: new Date(now.getTime() + 72 * 3_600_000).toISOString()
+        }));
+        simulateMigratedUnresolvedCalendarOwnership(db, eventId);
+
+        const baseConfig = parseEventsConfig({ enabled: true, timezone: 'Europe/Lisbon' });
+        const baseProfile = baseConfig.eventProfiles[0]!;
+        const config = parseEventsConfig({
+          ...baseConfig,
+          eventProfiles: [{
+            ...baseProfile,
+            eventGroupHint: {
+              ...baseProfile.eventGroupHint,
+              sendForPlannedEvents: true
+            },
+            weather: {
+              ...baseProfile.weather,
+              enabled: true,
+              sendOnPollClose: true
+            }
+          }]
+        });
+        const context = eventRecoveryRuntimeContext({
+          rootDir,
+          registry,
+          config,
+          overrides: {
+            getGroupInviteCode: vi.fn().mockResolvedValue('legacy-event-invite'),
+            pollVoteReadbackFor: vi.fn().mockResolvedValue({
+              pollWaMsgId: 'poll-unresolved-calendar-close',
+              coverage: 'complete',
+              source: 'mock',
+              votes: []
+            }),
+            resolveIdentityAddress: vi.fn(async (wid: string) => identityAddressResolution(wid))
+          }
+        });
+
+        const actions = await createEventsHooks(context, { recoverJobs: false }).onPluginJob?.({
+          pluginId: EVENTS_PLUGIN_ID,
+          scopeId: 'scope-1',
+          groupId: 'group-1',
+          groupWid: 'source@g.us',
+          receivedAt: now,
+          jobName: EVENTS_JOBS.close,
+          payload: { eventId },
+          runAt: now
+        });
+
+        expect(getEvent(db, eventId)).toMatchObject({
+          groupLifecycleStatus: 'poll_closed',
+          calendarId: null,
+          calendarOwnershipStatus: 'unresolved'
+        });
+        expect(actions).toContainEqual(expect.objectContaining({
+          type: 'message.sendText',
+          chatId: 'announce@g.us',
+          text: expect.stringContaining('https://chat.whatsapp.com/legacy-event-invite')
+        }));
+        expect(actions).toContainEqual(expect.objectContaining({
+          type: 'plugin.enqueueJob',
+          jobName: EVENTS_JOBS.weatherForecast,
+          payload: expect.objectContaining({ eventId })
+        }));
+        expect(actions).toContainEqual(expect.objectContaining({
+          type: 'plugin.enqueueJob',
+          jobName: EVENTS_JOBS.cleanup,
+          payload: { eventId, attempt: 0 }
+        }));
+        expect(actions).toContainEqual(expect.objectContaining({
+          type: 'audit.record',
+          action: 'events.closed'
+        }));
+        expect(actions).not.toContainEqual(expect.objectContaining({
+          type: 'audit.record',
+          action: 'events.close.side_effect_failed'
+        }));
       } finally {
         registry.closeAll();
       }
@@ -4599,7 +4728,7 @@ describe('official.community-events', () => {
     }
   });
 
-  it('does not reserve a poll when poll-only adoption cannot export the calendar', async () => {
+  it('keeps poll adoption durable when its initial calendar export fails', async () => {
     const rootDir = mkdtempSync(path.join(tmpdir(), 'events-db-'));
     try {
       await migratePluginDatabases({
@@ -4625,8 +4754,17 @@ describe('official.community-events', () => {
           votes: [pollVote('poll-adopt', 'bob@c.us', "I'm going ✅", 1, 'going')]
         });
         const enqueuePluginJob = vi.fn().mockResolvedValue(undefined);
+        const blockedCalendarDirectory = path.join(
+          rootDir,
+          'profile-1',
+          'official.community-events',
+          'calendar-exports',
+          'blocked-calendar'
+        );
+        mkdirSync(path.dirname(blockedCalendarDirectory), { recursive: true });
+        writeFileSync(blockedCalendarDirectory, 'not a directory', 'utf8');
 
-        await expect(adoptEventLifecycle({
+        const result = await adoptEventLifecycle({
           context: adoptionContext({
             rootDir,
             registry,
@@ -4634,7 +4772,7 @@ describe('official.community-events', () => {
               ...baseConfig,
               calendars: [{
                 ...baseConfig.calendars[0]!,
-                directory: '../calendar'
+                directory: 'blocked-calendar'
               }],
               eventProfiles: [{
                 ...baseConfig.eventProfiles[0]!,
@@ -4656,15 +4794,152 @@ describe('official.community-events', () => {
             pollWaMsgId: 'poll-adopt',
             actorIdentityId: 'identity-operator'
           }
-        })).rejects.toThrow('Calendar directory cannot contain relative path segments.');
+        });
 
-        expect(getEventByPoll(db, 'poll-adopt')).toBeUndefined();
+        expect(result.status).toBe('adopted');
+        if (result.status !== 'adopted') {
+          throw new Error(result.reason);
+        }
+        expect(getEventByPoll(db, 'poll-adopt')).toMatchObject({
+          id: result.event.id,
+          origin: 'adopted_poll',
+          calendarId: 'events',
+          calendarOwnershipStatus: 'assigned'
+        });
+        const failureLog = db.get<{ metadata_json: string }>(
+          `SELECT metadata_json
+             FROM event_logs
+            WHERE event_id = ? AND action = ?`,
+          result.event.id,
+          'events.adopted.calendar_failed'
+        );
+        expect(JSON.parse(failureLog?.metadata_json ?? '{}')).toMatchObject({
+          reason: expect.stringMatching(/ENOTDIR|not a directory/i)
+        });
         expect(pollVoteReadbackFor).toHaveBeenCalledWith('poll-adopt');
-        expect(enqueuePluginJob).not.toHaveBeenCalled();
+        expect(enqueuePluginJob).toHaveBeenCalledWith(expect.objectContaining({
+          jobName: EVENTS_JOBS.close,
+          scopeId: 'scope-1',
+          payload: { eventId: result.event.id }
+        }));
       } finally {
         registry.closeAll();
       }
     } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('does not publish an intentionally calendar-less adopted event', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-db-'));
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockRejectedValue(
+      new Error('calendar publisher must not be called')
+    );
+    try {
+      await migratePluginDatabases({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases,
+        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+      });
+      const registry = createPluginDatabaseRegistry({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases
+      });
+      try {
+        const db = eventsDatabase(registry);
+        const baseConfig = parseEventsConfig({});
+        const profile = baseConfig.eventProfiles[0]!;
+        const pollVoteReadbackFor = vi.fn().mockResolvedValue({
+          pollWaMsgId: 'poll-no-calendar',
+          coverage: 'complete',
+          source: 'mock',
+          votes: [pollVote('poll-no-calendar', 'bob@c.us', "I'm going ✅", 1, 'going')]
+        });
+        const enqueuePluginJob = vi.fn().mockResolvedValue(undefined);
+        const result = await adoptEventLifecycle({
+          context: adoptionContext({
+            rootDir,
+            registry,
+            config: {
+              ...baseConfig,
+              calendars: baseConfig.calendars.map((calendar) => ({
+                ...calendar,
+                publication: {
+                  ...calendar.publication,
+                  enabled: true,
+                  endpointUrl: 'https://calendar.example/publish',
+                  secret: 'test-secret'
+                }
+              })),
+              eventProfiles: [{
+                ...profile,
+                announcementGroupWid: 'announce@g.us',
+                calendar: {
+                  ...profile.calendar,
+                  calendarId: ''
+                }
+              }]
+            },
+            pollVoteReadbackFor,
+            enqueuePluginJob
+          }),
+          adoption: {
+            scopeId: 'scope-1',
+            mode: 'poll',
+            profileId: 'climbing',
+            answers: {
+              place: 'Sintra',
+              ...eventInputDateHoursFromNow(24),
+              style: 'Bouldering'
+            },
+            pollWaMsgId: 'poll-no-calendar',
+            actorIdentityId: 'identity-operator'
+          }
+        });
+
+        expect(result.status).toBe('adopted');
+        if (result.status !== 'adopted') {
+          throw new Error(result.reason);
+        }
+        expect(result.event).toMatchObject({
+          calendarId: null,
+          calendarOwnershipStatus: 'none'
+        });
+        expect(getEvent(db, result.event.id)).toMatchObject({
+          calendarId: null,
+          calendarOwnershipStatus: 'none'
+        });
+        expect(fetchMock).not.toHaveBeenCalled();
+        expect(db.get(
+          `SELECT scope_id
+             FROM event_calendar_publication_status
+            WHERE scope_id = ?`,
+          'scope-1'
+        )).toBeUndefined();
+        const calendarPath = path.join(
+          rootDir,
+          'profile-1',
+          'official.community-events',
+          'calendar-exports',
+          'calendar',
+          'scope-1',
+          'events.ics'
+        );
+        expect(existsSync(calendarPath)).toBe(false);
+        expect(enqueuePluginJob).toHaveBeenCalledWith(expect.objectContaining({
+          jobName: EVENTS_JOBS.close,
+          scopeId: 'scope-1',
+          payload: { eventId: result.event.id }
+        }));
+      } finally {
+        registry.closeAll();
+      }
+    } finally {
+      fetchMock.mockRestore();
       rmSync(rootDir, { recursive: true, force: true });
     }
   });
@@ -5040,6 +5315,191 @@ describe('official.community-events', () => {
     }
   });
 
+  it('completes unplanned non-calendar effects while migrated calendar ownership awaits repair', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-unresolved-unplanned-db-'));
+    try {
+      await migratePluginDatabases({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases,
+        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+      });
+      const registry = createPluginDatabaseRegistry({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases
+      });
+      try {
+        const db = eventsDatabase(registry);
+        const now = new Date('2026-08-07T08:00:00.000Z');
+        const baseConfig = parseEventsConfig({ enabled: true, timezone: 'Europe/Lisbon' });
+        const baseProfile = baseConfig.eventProfiles[0]!;
+        const profile = {
+          ...baseProfile,
+          eventGroupHint: {
+            ...baseProfile.eventGroupHint,
+            sendForUnplannedEvents: true
+          },
+          calendar: {
+            ...baseProfile.calendar,
+            hint: {
+              ...baseProfile.calendar.hint,
+              sendOnUnplannedCreated: false
+            }
+          },
+          weather: {
+            ...baseProfile.weather,
+            enabled: true,
+            sendOnPollClose: true
+          }
+        };
+        const config = parseEventsConfig({
+          ...baseConfig,
+          eventProfiles: [profile]
+        });
+        const location = eventFixture().eventLocation;
+        const initialEvent = pendingUnplannedEvent(db, {
+          id: 'evt-unresolved-calendar-unplanned',
+          startsAt: '2026-08-08T09:00:00.000Z',
+          startsAtUtc: '2026-08-08T09:00:00.000Z',
+          localDate: '2026-08-08',
+          closeAt: '2026-08-07T08:00:00.000Z',
+          cleanupAt: '2026-08-10T09:00:00.000Z',
+          ...(location ? { eventLocation: location } : {})
+        });
+        simulateMigratedUnresolvedCalendarOwnership(db, initialEvent.id);
+        const event = getEvent(db, initialEvent.id)!;
+        const context = adoptionContext({
+          rootDir,
+          registry,
+          config,
+          getGroupInviteCode: vi.fn().mockResolvedValue('unplanned-invite')
+        });
+        const runtime = eventsRuntime({ rootDir, registry, config });
+        const activeTransport = {
+          sendText: vi.fn().mockResolvedValue({ messageId: 'unplanned-group-hint' })
+        };
+
+        await expect(attemptUnplannedEventFinalization({
+          context,
+          runtime,
+          activeTransport,
+          event,
+          profile,
+          config,
+          locale: 'en',
+          creatorDisplayName: event.actorLabel,
+          trigger: 'unplanned_recovery',
+          now
+        })).resolves.toMatchObject({ status: 'retry_scheduled' });
+
+        expect(getUnplannedEventFinalization(db, event.id)).toMatchObject({
+          status: 'pending',
+          attempt: 2
+        });
+        expect(runtime.enqueuePluginJob).toHaveBeenCalledWith(expect.objectContaining({
+          jobName: EVENTS_JOBS.cleanup,
+          scopeId: event.scopeId,
+          payload: { eventId: event.id, attempt: 0 }
+        }));
+        expect(runtime.enqueuePluginJob).toHaveBeenCalledWith(expect.objectContaining({
+          jobName: EVENTS_JOBS.weatherForecast,
+          scopeId: event.scopeId,
+          payload: expect.objectContaining({ eventId: event.id })
+        }));
+        expect(activeTransport.sendText).toHaveBeenCalledWith(
+          'announce@g.us',
+          expect.stringContaining('https://chat.whatsapp.com/unplanned-invite'),
+          { idempotencyKey: `community-events:event_group_hint:${event.id}:initial` }
+        );
+        expect(getEvent(db, event.id)).toMatchObject({
+          calendarId: null,
+          calendarOwnershipStatus: 'unresolved'
+        });
+      } finally {
+        registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('does not advertise a scoped calendar while any event ownership remains unresolved', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-unresolved-calendar-hint-db-'));
+    try {
+      await migratePluginDatabases({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases,
+        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+      });
+      const registry = createPluginDatabaseRegistry({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases
+      });
+      try {
+        const db = eventsDatabase(registry);
+        const base = parseEventsConfig({ enabled: true, timezone: 'Europe/Lisbon' });
+        const baseProfile = base.eventProfiles[0]!;
+        const profile = {
+          ...baseProfile,
+          calendar: {
+            ...baseProfile.calendar,
+            hint: {
+              ...baseProfile.calendar.hint,
+              sendOnPollPublished: true,
+              template: 'Subscribe: {calendarSubscriptionUrl}'
+            }
+          }
+        };
+        const config = {
+          ...base,
+          calendars: [{ ...base.calendars[0]!, subscriptionToken: 'calendar-token' }],
+          eventProfiles: [profile]
+        };
+        const event = eventFixture({
+          id: 'evt-calendar-hint-assigned',
+          pollWaMsgId: 'poll-calendar-hint-assigned'
+        });
+        const unresolved = eventFixture({
+          id: 'evt-calendar-hint-unresolved',
+          pollWaMsgId: 'poll-calendar-hint-unresolved'
+        });
+        insertEvent(db, event);
+        insertEvent(db, unresolved);
+        simulateMigratedUnresolvedCalendarOwnership(db, unresolved.id);
+        const activeTransport = {
+          sendText: vi.fn().mockResolvedValue({ messageId: 'stale-calendar-hint' })
+        };
+
+        await expect(sendEventCalendarHint({
+          context: adoptionContext({ rootDir, registry, config }),
+          runtime: eventsRuntime({ rootDir, registry, config }),
+          activeTransport,
+          trigger: 'poll_published',
+          scopeId: event.scopeId,
+          announcementGroupWid: event.announcementGroupWid!,
+          event,
+          profile,
+          calendars: config.calendars,
+          timezone: event.timezone,
+          locale: 'en',
+          creatorDisplayName: event.actorLabel
+        })).resolves.toBe('failed');
+        expect(activeTransport.sendText).not.toHaveBeenCalled();
+      } finally {
+        registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
   it('keeps finalization pending behind an active calendar-hint lease and completes after reacquisition', async () => {
     const rootDir = mkdtempSync(path.join(tmpdir(), 'events-db-'));
     try {
@@ -5189,12 +5649,17 @@ describe('official.community-events', () => {
               }]
             }
           : baseConfig;
-        const fetchMock = vi.fn(async () => new Response(JSON.stringify({
-          ok: true,
-          scope_id: 'scope-1',
-          calendar_id: baseCalendar.id,
-          updated_on: '2026-08-06 20:01:00'
-        })));
+        const fetchMock = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+          const requestBody = init?.body as URLSearchParams;
+          return new Response(JSON.stringify({
+            ok: true,
+            scope_id: 'scope-1',
+            calendar_id: baseCalendar.id,
+            generation: Number(requestBody.get('generation')),
+            body_sha256: requestBody.get('body_sha256'),
+            updated_on: '2026-08-06 20:01:00'
+          }));
+        });
         if (_kind === 'cancellation') {
           vi.stubGlobal('fetch', fetchMock);
         }
@@ -5522,10 +5987,12 @@ describe('official.community-events', () => {
         recordCalendarPublicationStatus(db, {
           scopeId: 'scope-1',
           calendarId: baseProfile.calendar.calendarId,
+          generation: 1,
           generatedAt: '2026-07-31T14:00:00.000Z',
           generatedEventCount: 1,
           publication: {
             enabled: true,
+            generation: 1,
             attempted: true,
             ok: true,
             endpointUrl: 'https://operator.example/publish',
@@ -5577,6 +6044,8 @@ describe('official.community-events', () => {
             result: {
               scope_id: 'scope-1',
               calendar_id: 'events',
+              generation: Number(body.get('generation')),
+              body_sha256: body.get('body_sha256'),
               subscription_url: 'https://operator.example/events.ics?token=calendar-token'
             }
           }));
@@ -5824,6 +6293,55 @@ describe('official.community-events', () => {
         expect(registerManagedGroup).not.toHaveBeenCalled();
         expect(enqueuePluginJob).not.toHaveBeenCalled();
         expect(activeTransport.sendText).not.toHaveBeenCalled();
+      } finally {
+        registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('reports cancellation complete when migrated calendar ownership is unresolved', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-unresolved-cancel-db-'));
+    try {
+      await migratePluginDatabases({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases,
+        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+      });
+      const registry = createPluginDatabaseRegistry({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases
+      });
+      try {
+        const db = eventsDatabase(registry);
+        const eventId = 'evt-unresolved-calendar-cancel';
+        insertEvent(db, eventFixture({ id: eventId }));
+        simulateMigratedUnresolvedCalendarOwnership(db, eventId);
+
+        await expect(cancelEventLifecycle({
+          context: adoptionContext({ rootDir, registry }),
+          runtime: eventsRuntime({ rootDir, registry }),
+          db,
+          event: getEvent(db, eventId)!,
+          actor: { wid: 'operator@c.us', label: 'Operator' },
+          calendarDisposition: 'cancelled',
+          reason: 'operator cancelled migrated event'
+        })).resolves.toMatchObject({
+          status: 'cancelled',
+          calendarDisposition: 'cancelled'
+        });
+        expect(getEvent(db, eventId)).toMatchObject({
+          eventStatus: 'cancelled',
+          calendarStatus: 'cancelled',
+          calendarId: null,
+          calendarOwnershipStatus: 'unresolved',
+          cancelReason: 'operator cancelled migrated event'
+        });
       } finally {
         registry.closeAll();
       }
@@ -6720,11 +7238,31 @@ function eventFixture(
     updatedAt: '2026-07-01T00:00:00.000Z',
     ...overrides,
     calendarId,
-    calendarOwnershipStatus: overrides.calendarOwnershipStatus
-      ?? (calendarId ? 'assigned' : 'none'),
+    calendarOwnershipStatus: calendarId ? 'assigned' : 'none',
     actorIdentityId: overrides.actorIdentityId ?? 'identity-alice',
     origin: overrides.origin ?? 'created'
   };
+}
+
+function simulateMigratedUnresolvedCalendarOwnership(
+  db: ReturnType<typeof eventsDatabase>,
+  eventId: string
+): void {
+  // Migration 028 is the sole production writer of unresolved ownership. Its
+  // migration semantics have dedicated coverage; lifecycle tests inject the
+  // same post-migration row state without duplicating that migration harness.
+  db.exec('DROP TRIGGER event_records_require_immutable_calendar_ownership_update;');
+  db.run(
+    `UPDATE event_records
+        SET calendar_id = NULL,
+            calendar_ownership_status = 'unresolved'
+      WHERE id = ?`,
+    eventId
+  );
+  expect(getEvent(db, eventId)).toMatchObject({
+    calendarId: null,
+    calendarOwnershipStatus: 'unresolved'
+  });
 }
 
 function pendingUnplannedEvent(

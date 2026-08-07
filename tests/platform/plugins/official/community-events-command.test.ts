@@ -29,7 +29,7 @@ import {
   listEventAnnouncementMessages,
   markEventCleaned,
   newEventId,
-  type StoredEventRecord
+  type NewStoredEventRecord
 } from '../../../../src/plugins/official/community-events/store';
 import {
   COMMUNITY_SUBGROUPS_CREATE_METHOD,
@@ -625,7 +625,7 @@ describe('official.community-events command flow startup', () => {
         }));
         expect(ensureChatArchivePolicyForScope).toHaveBeenCalledWith('scope-1');
         expect(getGroupInviteCode).toHaveBeenCalledWith('event-group@g.us');
-        const event = listCalendarEvents(eventsDatabase(registry), 'scope-1')[0]!;
+        const event = listCalendarEvents(eventsDatabase(registry), 'scope-1', 'events')[0]!;
         expect(event).toMatchObject({
           origin: 'unplanned',
           eventStatus: 'active',
@@ -1026,7 +1026,7 @@ describe('official.community-events command flow startup', () => {
           }]
         });
 
-        const event = listCalendarEvents(eventsDatabase(harness.registry), 'scope-1')[0]!;
+        const event = listCalendarEvents(eventsDatabase(harness.registry), 'scope-1', 'events')[0]!;
         expect(event.eventLocation).toMatchObject({
           source: 'question',
           query: 'Sintra',
@@ -1091,7 +1091,7 @@ describe('official.community-events command flow startup', () => {
             question: expect.stringContaining('Nowhere')
           })
         }));
-        const event = listCalendarEvents(eventsDatabase(harness.registry), 'scope-1')[0]!;
+        const event = listCalendarEvents(eventsDatabase(harness.registry), 'scope-1', 'events')[0]!;
         expect(event).toMatchObject({
           answers: expect.objectContaining({ place: 'Nowhere' }),
           eventLocation: {
@@ -1162,7 +1162,7 @@ describe('official.community-events command flow startup', () => {
             }
           })
         ]));
-        const event = listCalendarEvents(eventsDatabase(harness.registry), 'scope-1')[0]!;
+        const event = listCalendarEvents(eventsDatabase(harness.registry), 'scope-1', 'events')[0]!;
         expect(event).toMatchObject({
           answers: expect.objectContaining({ place: 'Baía do Mexilhoeiro' }),
           eventLocation: {
@@ -1323,14 +1323,19 @@ describe('official.community-events command flow startup', () => {
 
   it('prefers hosted calendar publication subscription URLs in event hints', async () => {
     const rootDir = mkdtempSync(path.join(tmpdir(), 'events-command-db-'));
-    const fetchMock = vi.fn(async () => new Response(JSON.stringify({
-      ok: true,
-      scope_id: 'scope-1',
-      calendar_id: 'events',
-      subscription_url: 'https://topomare.example/plugins/local_event_calendar/feed.php?token=feed-token',
-      calendar_url: 'https://topomare.example/index.php?/calendar',
-      updated_on: '2026-07-16 21:18:54'
-    })));
+    const fetchMock = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      const requestBody = init?.body as URLSearchParams;
+      return new Response(JSON.stringify({
+        ok: true,
+        scope_id: 'scope-1',
+        calendar_id: 'events',
+        generation: Number(requestBody.get('generation')),
+        body_sha256: requestBody.get('body_sha256'),
+        subscription_url: 'https://topomare.example/plugins/local_event_calendar/feed.php?token=feed-token',
+        calendar_url: 'https://topomare.example/index.php?/calendar',
+        updated_on: '2026-07-16 21:18:54'
+      }));
+    });
     vi.stubGlobal('fetch', fetchMock);
     try {
       const baseConfig = eventsConfigWithCalendarHint({
@@ -2571,7 +2576,7 @@ describe('official.community-events command flow startup', () => {
         expect(getEvent(db, eventId)?.updatedAt).toBe(
           new Date(new Date(now).getTime() + 1).toISOString()
         );
-        expect(listCalendarEvents(db, 'scope-1')).toContainEqual(expect.objectContaining({
+        expect(listCalendarEvents(db, 'scope-1', 'events')).toContainEqual(expect.objectContaining({
           id: eventId,
           groupTitle: 'Trad in Sintra: Saturday, 11-07-26',
           calendarStatus: 'included'
@@ -3664,7 +3669,7 @@ function eventFlowStartMock(result: {
   });
 }
 
-function insertEventFixture(db: ReturnType<typeof eventsDatabase>, overrides: Partial<StoredEventRecord> = {}): string {
+function insertEventFixture(db: ReturnType<typeof eventsDatabase>, overrides: Partial<NewStoredEventRecord> = {}): string {
   const eventId = overrides.id ?? newEventId();
   insertEvent(db, {
     scopeId: 'scope-1',
@@ -3676,6 +3681,8 @@ function insertEventFixture(db: ReturnType<typeof eventsDatabase>, overrides: Pa
     eventStatus: 'active',
     groupLifecycleStatus: 'poll_open',
     calendarStatus: 'included',
+    calendarId: 'events',
+    calendarOwnershipStatus: 'assigned',
     actorWid: 'creator@c.us',
     actorLabel: 'creator@c.us',
     announcementGroupWid: 'announce@g.us',

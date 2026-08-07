@@ -508,6 +508,8 @@ function failedUnplannedEvent(): NewStoredEventRecord {
     eventStatus: 'failed',
     groupLifecycleStatus: 'none',
     calendarStatus: 'hidden',
+    calendarId: 'events',
+    calendarOwnershipStatus: 'assigned',
     actorIdentityId: CREATOR_IDENTITY_ID,
     actorWid: STALE_CREATOR_WID,
     actorLabel: 'Creator',

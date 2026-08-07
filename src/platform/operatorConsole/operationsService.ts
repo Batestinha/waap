@@ -1,6 +1,5 @@
 import type { Dirent } from 'node:fs';
 import {
-  readFile,
   readdir,
   stat
 } from 'node:fs/promises';
@@ -113,21 +112,27 @@ import {
   eventQuestionKeyRenameAuthorityRevision
 } from '../../plugins/official/community-events/questionKeyRenameRecovery';
 import { eventProfileQuestionSchemaRevision } from '../../plugins/official/community-events/profileRevision';
-import { writePublishAndRecordScopeCalendar } from '../../plugins/official/community-events/calendarStatus';
-import { calendarPublicationTarget, publishCalendarBody, type CalendarPublicationOutcome } from '../../plugins/official/community-events/calendarPublication';
-import { eventsCalendarSubscriptionUrl } from '../../plugins/official/community-events/calendarSubscription';
-import { scopeCalendarEvents, scopeCalendarPath, writeScopeCalendar } from '../../plugins/official/community-events/ics';
 import {
+  renderCurrentScopeCalendarDocument,
+  writePublishAndRecordScopeCalendar
+} from '../../plugins/official/community-events/calendarStatus';
+import { calendarPublicationTarget, type CalendarPublicationOutcome } from '../../plugins/official/community-events/calendarPublication';
+import { eventsCalendarSubscriptionUrl } from '../../plugins/official/community-events/calendarSubscription';
+import { scopeCalendarPath } from '../../plugins/official/community-events/ics';
+import {
+  assertScopeEventCalendarOwnershipResolved,
+  assignUnassignedEventCalendarOwnership,
   beginEventQuestionKeyRename,
   EventQuestionKeyRenameConflictError,
   eventsDatabase,
   getEvent,
   getCalendarPublicationStatus,
   listCalendarEvents,
+  listUnassignedEventCalendarOwnership,
   listPendingEventQuestionKeyRenames,
   listScopeEvents,
   listVotes,
-  recordCalendarPublicationStatus,
+  resolvedEventCalendarId,
   renewEventQuestionKeyRenameLease,
   settleEventQuestionKeyRename,
   updateEventCalendarStatus,
@@ -263,6 +268,11 @@ const eventCalendarDispositionInputSchema = eventScopeRuntimeParamsSchema.extend
   calendarDisposition: z.enum(['cancelled', 'hidden']),
   reason: z.string().trim().min(1).max(500).optional()
 }).strict();
+const eventCalendarOwnershipInputSchema = eventScopeRuntimeParamsSchema.extend({
+  eventId: z.string().trim().min(1),
+  calendarId: z.string().trim().min(1).max(128).nullable(),
+  confirm: z.literal(true)
+}).strict();
 const eventAdoptionRuntimeParamsSchema = eventProfileOptionsRuntimeParamsSchema.extend({
   profileId: z.preprocess(firstQueryValue, z.string().trim().min(1))
 });
@@ -312,6 +322,8 @@ interface OfficialEventsScopeEventSummary {
   eventStatus: string;
   groupLifecycleStatus: string;
   calendarStatus: string;
+  calendarId: string;
+  calendarOwnershipStatus: string;
   actorLabel: string;
   actorWid: string;
   startsAt: string;
@@ -2817,28 +2829,42 @@ export class OperatorConsoleOperationsService {
     const context = await this.resolveRuntimeContext({ runtimeBindingId });
     const config = await this.eventsConfigForScope(scopeId, context);
     const calendar = eventsCalendarOrThrow(config, calendarId);
-    const document = await this.refreshEventsCalendarDocumentState(context, config, scopeId, calendarId);
-    const publishResult = await this.publishEventsCalendarBody(scopeId, calendar, document.body);
-    await this.recordEventsCalendarPublicationStatus(context, {
-      scopeId,
-      calendarId,
-      generatedAt: document.generatedAt,
-      generatedEventCount: document.eventCount,
-      publication: publishResult.outcome
+    const selectedConfig = this.configForRuntime(context);
+    const registry = createPluginDatabaseRegistry({
+      rootDir: selectedConfig.PLUGIN_DATABASE_DIR,
+      whatsAppAccountId: context.whatsAppAccountId,
+      pluginId: EVENTS_PLUGIN_ID,
+      declarations: eventsDatabases
     });
-    const publication = {
-      ...publishResult.state,
-      lastSuccessAt: publishResult.outcome.ok
-        ? publishResult.outcome.updatedAt || document.generatedAt
-        : publishResult.state.lastSuccessAt,
-      lastErrorAt: publishResult.outcome.ok ? '' : document.generatedAt,
-      lastError: publishResult.outcome.ok ? null : publishResult.outcome.error ?? publishResult.state.lastError
-    };
+    let outcome: CalendarPublicationOutcome | undefined;
+    try {
+      outcome = await writePublishAndRecordScopeCalendar({
+        appConfig: selectedConfig,
+        db: eventsDatabase(registry),
+        config,
+        scopeId,
+        calendarId
+      });
+    } finally {
+      registry.closeAll();
+    }
+    if (!outcome) {
+      throw httpError(400, 'Calendar publication is not enabled for this calendar.');
+    }
+    if (!outcome.ok) {
+      throw httpError(outcome.attempted ? 502 : 400, outcome.error || 'Calendar publication failed.');
+    }
+    const exportStatus = await this.eventsCalendarExportStatus(context, config, scopeId, calendarId);
+    const publication = this.eventsCalendarPublicationState(
+      scopeId,
+      calendar,
+      publicationStateFromStored(exportStatus.publicationStatus)
+    );
     await this.auditOperatorConsoleAction('official.community-events.calendar.published', {
       scopeId,
       calendarId,
       runtimeBindingId,
-      feedId: publication.feedId,
+      feedId: outcome.feedId,
       endpointUrl: publication.endpointUrl,
       subscriptionUrl: publication.subscriptionUrl
     });
@@ -2851,11 +2877,7 @@ export class OperatorConsoleOperationsService {
       tokenConfigured: Boolean(token),
       subscriptionToken: token,
       url: token ? this.eventsCalendarSubscriptionUrl(scopeId, calendarId, runtimeBindingId, token) : '',
-      exportStatus: {
-        generatedAt: document.generatedAt,
-        generatedEventCount: document.eventCount,
-        icsFileUpdatedAt: document.generatedAt
-      },
+      exportStatus,
       publication
     };
   }
@@ -3128,6 +3150,12 @@ export class OperatorConsoleOperationsService {
         }
       }
       const rows = events.map((event) => officialEventsScopeEventSummary(event, votesByEvent.get(event.id) ?? []));
+      const unresolvedCalendarOwnership = listUnassignedEventCalendarOwnership(db, scopeId);
+      if (unresolvedCalendarOwnership.length > 0) {
+        warnings.push(
+          `${unresolvedCalendarOwnership.length} event(s) require an explicit calendar ownership assignment before this scope can be published.`
+        );
+      }
       return {
         pluginId: EVENTS_PLUGIN_ID,
         scopeId,
@@ -3137,6 +3165,11 @@ export class OperatorConsoleOperationsService {
         generatedAt: new Date().toISOString(),
         eventCount: rows.length,
         events: rows,
+        calendars: config.calendars.map((calendar) => ({
+          id: calendar.id,
+          label: calendar.label || calendar.id,
+          enabled: calendar.enabled
+        })),
         warnings
       };
     } finally {
@@ -3194,12 +3227,16 @@ export class OperatorConsoleOperationsService {
       if (event.eventStatus !== 'cancelled') {
         throw httpError(400, 'Only cancelled events can switch between hidden and cancelled calendar entries.');
       }
-      const profile = config.eventProfiles.find((candidate) => candidate.id === event.profileId);
-      calendarId = profile?.calendar.calendarId ?? '';
+      try {
+        calendarId = resolvedEventCalendarId(event) ?? '';
+      } catch (error) {
+        throw httpError(409, error instanceof Error ? error.message : String(error));
+      }
       if (!calendarId) {
-        throw httpError(400, 'Event profile does not resolve a calendar.');
+        throw httpError(400, 'This event is intentionally not assigned to a calendar.');
       }
       eventsCalendarOrThrow(config, calendarId);
+      assertScopeEventCalendarOwnershipResolved(db, scopeId);
       const updatedAt = new Date().toISOString();
       if (event.calendarStatus !== calendarDisposition) {
         updateEventCalendarStatus(db, { eventId, calendarStatus: calendarDisposition, updatedAt });
@@ -3210,8 +3247,7 @@ export class OperatorConsoleOperationsService {
         db,
         config,
         scopeId,
-        calendarId,
-        events: listCalendarEvents(db, scopeId)
+        calendarId
       });
     } finally {
       registry.closeAll();
@@ -3234,6 +3270,107 @@ export class OperatorConsoleOperationsService {
       calendarDisposition,
       changed,
       ...(publication ? { publication } : {})
+    };
+  }
+
+  async assignOfficialEventCalendarOwnership(input: unknown = {}) {
+    const parsed = eventCalendarOwnershipInputSchema.parse(input ?? {});
+    const context = await this.resolveRuntimeContext({ runtimeBindingId: parsed.runtimeBindingId });
+    const config = await this.eventsConfigForScope(parsed.scopeId, context);
+    const selectedConfig = this.configForRuntime(context);
+    const requestedCalendarId = parsed.calendarId?.trim() || null;
+    if (requestedCalendarId) {
+      eventsCalendarOrThrow(config, requestedCalendarId);
+    }
+    const registry = createPluginDatabaseRegistry({
+      rootDir: selectedConfig.PLUGIN_DATABASE_DIR,
+      whatsAppAccountId: context.whatsAppAccountId,
+      pluginId: EVENTS_PLUGIN_ID,
+      declarations: eventsDatabases
+    });
+    let changed = false;
+    let unresolvedCount = 0;
+    const publications: Array<{
+      calendarId: string;
+      publication?: CalendarPublicationOutcome | undefined;
+      error?: string | undefined;
+    }> = [];
+    try {
+      const db = eventsDatabase(registry);
+      const event = getEvent(db, parsed.eventId);
+      if (!event || event.scopeId !== parsed.scopeId) {
+        throw httpError(404, `Unknown event: ${parsed.eventId}`);
+      }
+      if (event.calendarOwnershipStatus === 'unresolved') {
+        changed = assignUnassignedEventCalendarOwnership(db, {
+          eventId: event.id,
+          scopeId: event.scopeId,
+          profileId: event.profileId,
+          calendarId: requestedCalendarId,
+          source: 'operator-console-explicit-calendar-ownership'
+        });
+        if (!changed) {
+          const current = getEvent(db, event.id);
+          const currentCalendarId = current ? resolvedEventCalendarId(current) ?? null : undefined;
+          if (currentCalendarId !== requestedCalendarId) {
+            throw httpError(409, 'Event calendar ownership changed concurrently. Refresh and try again.');
+          }
+        }
+      } else {
+        const currentCalendarId = resolvedEventCalendarId(event) ?? null;
+        if (currentCalendarId !== requestedCalendarId) {
+          throw httpError(409, 'Event calendar ownership is already resolved and immutable.');
+        }
+      }
+
+      unresolvedCount = listUnassignedEventCalendarOwnership(db, parsed.scopeId).length;
+      if (unresolvedCount === 0) {
+        for (const calendar of config.calendars.filter((candidate) => candidate.enabled)) {
+          try {
+            const publication = await writePublishAndRecordScopeCalendar({
+              appConfig: selectedConfig,
+              db,
+              config,
+              scopeId: parsed.scopeId,
+              calendarId: calendar.id
+            });
+            publications.push({
+              calendarId: calendar.id,
+              ...(publication ? { publication } : {})
+            });
+          } catch (error) {
+            publications.push({
+              calendarId: calendar.id,
+              error: error instanceof Error ? error.message : String(error)
+            });
+          }
+        }
+      }
+    } finally {
+      registry.closeAll();
+    }
+    await this.auditOperatorConsoleAction('official.community-events.event.calendar_ownership_assigned', {
+      scopeId: parsed.scopeId,
+      eventId: parsed.eventId,
+      runtimeBindingId: parsed.runtimeBindingId,
+      calendarId: requestedCalendarId,
+      changed,
+      unresolvedCount,
+      publications
+    });
+    const publicationFailures = publications.filter((entry) =>
+      Boolean(entry.error) || entry.publication?.ok === false
+    );
+    return {
+      ok: publicationFailures.length === 0,
+      scopeId: parsed.scopeId,
+      eventId: parsed.eventId,
+      runtimeBindingId: parsed.runtimeBindingId,
+      calendarId: requestedCalendarId,
+      changed,
+      unresolvedCount,
+      publicationFailures: publicationFailures.length,
+      publications
     };
   }
 
@@ -3309,7 +3446,7 @@ export class OperatorConsoleOperationsService {
     if (!expected || !constantTimeEqual(expected, token)) {
       throw httpError(403, 'Invalid calendar subscription token.');
     }
-    const body = await this.refreshEventsCalendarDocument(context, config, scopeId, calendarId);
+    const body = await this.renderEventsCalendarDocument(context, config, scopeId, calendarId);
     return {
       filename: `${safeFilename(scopeId)}-${safeFilename(calendarId)}.ics`,
       mimeType: 'text/calendar; charset=utf-8',
@@ -3587,16 +3724,16 @@ export class OperatorConsoleOperationsService {
     }
   }
 
-  private async refreshEventsCalendarDocument(
+  private async renderEventsCalendarDocument(
     context: SelectedRuntimeContext,
     config: ReturnType<typeof parseEventsConfig>,
     scopeId: string,
     calendarId: string
   ): Promise<string> {
-    return (await this.refreshEventsCalendarDocumentState(context, config, scopeId, calendarId)).body;
+    return (await this.renderEventsCalendarDocumentState(context, config, scopeId, calendarId)).body;
   }
 
-  private async refreshEventsCalendarDocumentState(
+  private async renderEventsCalendarDocumentState(
     context: SelectedRuntimeContext,
     config: ReturnType<typeof parseEventsConfig>,
     scopeId: string,
@@ -3610,37 +3747,13 @@ export class OperatorConsoleOperationsService {
       declarations: eventsDatabases
     });
     try {
-      const events = calendarEventsOrEmpty(registry, scopeId);
-      const eventCount = scopeCalendarEvents(config, scopeId, calendarId, events).length;
-      const filePath = await writeScopeCalendar({
-        appConfig: selectedConfig,
+      const db = eventsDatabase(registry);
+      return renderCurrentScopeCalendarDocument({
+        db,
         config,
         scopeId,
-        calendarId,
-        events
+        calendarId
       });
-      if (!filePath) {
-        throw httpError(404, 'Calendar subscription is disabled for this calendar.');
-      }
-      const generatedAt = new Date().toISOString();
-      const db = eventsDatabase(registry);
-      try {
-        recordCalendarPublicationStatus(db, {
-          scopeId,
-          calendarId,
-          generatedAt,
-          generatedEventCount: eventCount
-        });
-      } catch (error) {
-        if (!isMissingPluginDatabaseTable(error)) {
-          throw error;
-        }
-      }
-      return {
-        body: await readFile(filePath, 'utf8'),
-        generatedAt,
-        eventCount
-      };
     } finally {
       registry.closeAll();
     }
@@ -3693,38 +3806,6 @@ export class OperatorConsoleOperationsService {
     };
   }
 
-  private async publishEventsCalendarBody(
-    scopeId: string,
-    calendar: ReturnType<typeof parseEventsConfig>['calendars'][number],
-    icsBody: string
-  ) {
-    const outcome = await publishCalendarBody({ scopeId, calendar, icsBody });
-    if (!outcome) {
-      throw httpError(400, 'Calendar publication is not enabled for this calendar.');
-    }
-    if (!outcome.ok) {
-      throw httpError(outcome.attempted ? 502 : 400, outcome.error || 'Calendar publication failed.');
-    }
-    const published: Partial<{ endpointUrl: string; feedId: string; label: string; subscriptionUrl: string; calendarUrl: string; updatedAt: string }> = {
-      endpointUrl: outcome.endpointUrl,
-      feedId: outcome.feedId,
-      label: outcome.label
-    };
-    if (outcome.updatedAt) {
-      published.updatedAt = outcome.updatedAt;
-    }
-    if (outcome.subscriptionUrl) {
-      published.subscriptionUrl = outcome.subscriptionUrl;
-    }
-    if (outcome.calendarUrl) {
-      published.calendarUrl = outcome.calendarUrl;
-    }
-    return {
-      state: this.eventsCalendarPublicationState(scopeId, calendar, published),
-      outcome
-    };
-  }
-
   private async eventsCalendarExportStatus(
     context: SelectedRuntimeContext,
     config: ReturnType<typeof parseEventsConfig>,
@@ -3744,7 +3825,7 @@ export class OperatorConsoleOperationsService {
       declarations: eventsDatabases
     });
     try {
-      const events = calendarEventsOrEmpty(registry, scopeId);
+      const events = calendarEventsOrEmpty(registry, scopeId, calendarId);
       let publicationStatus: StoredCalendarPublicationStatus | undefined;
       try {
         publicationStatus = getCalendarPublicationStatus(eventsDatabase(registry), scopeId, calendarId);
@@ -3756,45 +3837,10 @@ export class OperatorConsoleOperationsService {
       const fileUpdatedAt = await calendarFileUpdatedAt(selectedConfig, config, scopeId, calendarId);
       return {
         generatedAt: publicationStatus?.generatedAt ?? fileUpdatedAt,
-        generatedEventCount: publicationStatus?.generatedEventCount ?? scopeCalendarEvents(
-          config,
-          scopeId,
-          calendarId,
-          events
-        ).length,
+        generatedEventCount: publicationStatus?.generatedEventCount ?? events.length,
         icsFileUpdatedAt: fileUpdatedAt,
         ...(publicationStatus ? { publicationStatus } : {})
       };
-    } finally {
-      registry.closeAll();
-    }
-  }
-
-  private async recordEventsCalendarPublicationStatus(
-    context: SelectedRuntimeContext,
-    input: {
-      scopeId: string;
-      calendarId: string;
-      generatedAt: string;
-      generatedEventCount: number;
-      publication: CalendarPublicationOutcome;
-    }
-  ): Promise<void> {
-    const selectedConfig = this.configForRuntime(context);
-    const registry = createPluginDatabaseRegistry({
-      rootDir: selectedConfig.PLUGIN_DATABASE_DIR,
-      whatsAppAccountId: context.whatsAppAccountId,
-      pluginId: EVENTS_PLUGIN_ID,
-      declarations: eventsDatabases
-    });
-    try {
-      try {
-        recordCalendarPublicationStatus(eventsDatabase(registry), input);
-      } catch (error) {
-        if (!isMissingPluginDatabaseTable(error)) {
-          throw error;
-        }
-      }
     } finally {
       registry.closeAll();
     }
@@ -4688,10 +4734,10 @@ function constantTimeEqual(left: string, right: string): boolean {
 function calendarEventsOrEmpty(
   registry: ReturnType<typeof createPluginDatabaseRegistry>,
   scopeId: string,
-  profileId?: string | undefined
+  calendarId: string
 ) {
   try {
-    return listCalendarEvents(eventsDatabase(registry), scopeId, profileId);
+    return listCalendarEvents(eventsDatabase(registry), scopeId, calendarId);
   } catch (error) {
     if (isMissingPluginDatabaseTable(error)) {
       return [];
@@ -4722,6 +4768,8 @@ function officialEventsScopeEventSummary(
     eventStatus: event.eventStatus,
     groupLifecycleStatus: event.groupLifecycleStatus,
     calendarStatus: event.calendarStatus,
+    calendarId: event.calendarId ?? '',
+    calendarOwnershipStatus: event.calendarOwnershipStatus,
     actorLabel: event.actorLabel,
     actorWid: event.actorWid,
     startsAt: event.startsAt,

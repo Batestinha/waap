@@ -24,8 +24,7 @@ import {
 import {
   eventsDatabase,
   insertEvent,
-  type NewStoredEventRecord,
-  type StoredEventRecord
+  type NewStoredEventRecord
 } from '../../../../src/plugins/official/community-events/store';
 
 describe('official.community-events album-source service', () => {
@@ -213,7 +212,7 @@ function callContext(method: string, serviceId = EVENT_ALBUM_SOURCE_SERVICE_ID) 
   };
 }
 
-function event(overrides: Partial<StoredEventRecord> = {}): NewStoredEventRecord {
+function event(overrides: Partial<NewStoredEventRecord> = {}): NewStoredEventRecord {
   const id = overrides.id ?? 'event-1';
   return {
     id,
@@ -225,6 +224,8 @@ function event(overrides: Partial<StoredEventRecord> = {}): NewStoredEventRecord
     eventStatus: 'active',
     groupLifecycleStatus: 'poll_open',
     calendarStatus: 'included',
+    calendarId: 'events',
+    calendarOwnershipStatus: 'assigned',
     actorWid: 'creator@c.us',
     actorLabel: 'Creator',
     pollQuestion: `Event ${id}`,

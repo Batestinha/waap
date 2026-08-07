@@ -19,8 +19,7 @@ import {
   listPendingEventQuestionKeyRenames,
   settleEventQuestionKeyRename,
   updateEventStructuredData,
-  type NewStoredEventRecord,
-  type StoredEventRecord
+  type NewStoredEventRecord
 } from '../src/plugins/official/community-events/store';
 import { recoverEventQuestionKeyRenames } from '../src/plugins/official/community-events/questionKeyRenameRecovery';
 import { IdentityAddressTestDouble } from './identityAddressTestDouble';
@@ -582,7 +581,7 @@ function profileTemplates(profile: EventsConfig['eventProfiles'][number]): strin
   ];
 }
 
-function eventFixture(overrides: Partial<StoredEventRecord> = {}): NewStoredEventRecord {
+function eventFixture(overrides: Partial<NewStoredEventRecord> = {}): NewStoredEventRecord {
   return {
     id: 'matching-event',
     scopeId: 'scope-1',
@@ -593,6 +592,8 @@ function eventFixture(overrides: Partial<StoredEventRecord> = {}): NewStoredEven
     eventStatus: 'active',
     groupLifecycleStatus: 'poll_closed',
     calendarStatus: 'included',
+    calendarId: 'events',
+    calendarOwnershipStatus: 'assigned',
     actorWid: 'creator@c.us',
     actorLabel: 'Creator',
     pollOptions: [],

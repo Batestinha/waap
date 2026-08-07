@@ -23,8 +23,6 @@ import {
 import {
   eventsDatabase,
   claimEventAnnouncementDelivery,
-  EVENT_CALENDAR_REPAIR_LEASE_MS,
-  eventCalendarRepairLeaseExpiry,
   getEventEditRepair,
   getEventAnnouncementDeliveryClaim,
   insertEvent,
@@ -371,125 +369,78 @@ describe('official.community-events edit-announcement persistence', () => {
       .toMatchObject({ status: 'superseded' });
   });
 
-  it('serializes peer-event calendar repairs and finishes with the current aggregate snapshot', async () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date('2026-08-04T12:00:00.000Z'));
+  it('delegates calendar repair serialization to the central publication writer', async () => {
     const rootDir = await mkdtemp(path.join(os.tmpdir(), 'community-events-calendar-repair-'));
     roots.push(rootDir);
-    try {
-      const options = {
-        rootDir,
-        whatsAppAccountId: 'account-1',
-        pluginId: EVENTS_PLUGIN_ID,
-        declarations: eventsDatabases
-      };
-      await migratePluginDatabases({
-        ...options,
-        packageDir: path.resolve('src/plugins/official/community-events')
-      });
-      const registry = createPluginDatabaseRegistry(options);
-      registries.push(registry);
-      const db = eventsDatabase(registry);
-      const firstEvent = { ...eventFixture(), id: 'event-calendar-first', groupTitle: 'Old first title' };
-      const secondEvent = {
-        ...eventFixture(),
-        id: 'event-calendar-second',
-        groupTitle: 'Old second title',
-        createdAt: '2026-08-01T09:01:00.000Z',
-        updatedAt: '2026-08-01T09:01:00.000Z'
-      };
-      insertEvent(db, firstEvent);
-      insertEvent(db, secondEvent);
-      persistRepairOnlyEdit(db, firstEvent, {
-        operationId: 'calendar-repair-first',
-        groupTitle: 'New first title',
-        updatedAt: '2026-08-04T11:00:00.000Z'
-      });
+    const options = {
+      rootDir,
+      whatsAppAccountId: 'account-1',
+      pluginId: EVENTS_PLUGIN_ID,
+      declarations: eventsDatabases
+    };
+    await migratePluginDatabases({
+      ...options,
+      packageDir: path.resolve('src/plugins/official/community-events')
+    });
+    const registry = createPluginDatabaseRegistry(options);
+    registries.push(registry);
+    const db = eventsDatabase(registry);
+    const firstEvent = { ...eventFixture(), id: 'event-calendar-first', groupTitle: 'Old first title' };
+    const secondEvent = { ...eventFixture(), id: 'event-calendar-second', groupTitle: 'Old second title' };
+    insertEvent(db, firstEvent);
+    insertEvent(db, secondEvent);
+    persistRepairOnlyEdit(db, firstEvent, {
+      operationId: 'calendar-repair-first',
+      groupTitle: 'New first title',
+      updatedAt: '2026-08-04T11:00:00.000Z'
+    });
+    persistRepairOnlyEdit(db, secondEvent, {
+      operationId: 'calendar-repair-second',
+      groupTitle: 'New second title',
+      updatedAt: '2026-08-04T11:01:00.000Z'
+    });
 
-      let releaseFirstPublisher!: () => void;
-      let markFirstPublisherStarted!: () => void;
-      const firstPublisherStarted = new Promise<void>((resolve) => {
-        markFirstPublisherStarted = resolve;
-      });
-      const firstPublisherRelease = new Promise<void>((resolve) => {
-        releaseFirstPublisher = resolve;
-      });
-      const publishedSnapshots: string[][] = [];
-      const firstPublisher = vi.fn(async (input: { events: StoredEventRecord[] }) => {
-        publishedSnapshots.push(input.events.map((event) => `${event.id}:${event.groupTitle}`));
-        markFirstPublisherStarted();
-        await firstPublisherRelease;
-        return undefined;
-      });
-      const sender = {
-        sendText: vi.fn().mockResolvedValue({ messageId: 'unused' }),
-        setGroupSubject: vi.fn().mockResolvedValue(undefined)
-      };
-      const config = disabledCalendarConfig();
-      const calendarId = config.eventProfiles.find((profile) => profile.id === 'climbing')!.calendar.calendarId;
-      const firstRepair = repairEventEdit({
-        appConfig: appConfig(rootDir),
-        db,
-        operationId: 'calendar-repair-first',
-        configFor: async () => config,
-        sender,
-        publishCalendar: firstPublisher
-      });
-      await firstPublisherStarted;
+    let releaseFirstPublisher!: () => void;
+    let markFirstPublisherStarted!: () => void;
+    const firstPublisherStarted = new Promise<void>((resolve) => {
+      markFirstPublisherStarted = resolve;
+    });
+    const firstPublisherRelease = new Promise<void>((resolve) => {
+      releaseFirstPublisher = resolve;
+    });
+    const firstPublisher = vi.fn(async () => {
+      markFirstPublisherStarted();
+      await firstPublisherRelease;
+      return undefined;
+    });
+    const secondPublisher = vi.fn().mockResolvedValue(undefined);
+    const sender = {
+      sendText: vi.fn().mockResolvedValue({ messageId: 'unused' }),
+      setGroupSubject: vi.fn().mockResolvedValue(undefined)
+    };
+    const config = disabledCalendarConfig();
+    const firstRepair = repairEventEdit({
+      appConfig: appConfig(rootDir),
+      db,
+      operationId: 'calendar-repair-first',
+      configFor: async () => config,
+      sender,
+      publishCalendar: firstPublisher
+    });
+    await firstPublisherStarted;
 
-      const initialLeaseExpiry = eventCalendarRepairLeaseExpiry(db, 'scope-1', calendarId);
-      expect(initialLeaseExpiry).toBeDefined();
-      await vi.advanceTimersByTimeAsync(Math.floor(EVENT_CALENDAR_REPAIR_LEASE_MS / 3) + 1);
-      const renewedLeaseExpiry = eventCalendarRepairLeaseExpiry(db, 'scope-1', calendarId);
-      expect(new Date(renewedLeaseExpiry!).getTime()).toBeGreaterThan(
-        new Date(initialLeaseExpiry!).getTime()
-      );
+    await expect(repairEventEdit({
+      appConfig: appConfig(rootDir),
+      db,
+      operationId: 'calendar-repair-second',
+      configFor: async () => config,
+      sender,
+      publishCalendar: secondPublisher
+    })).resolves.toEqual({ status: 'completed', failures: [] });
+    expect(secondPublisher).toHaveBeenCalledOnce();
 
-      persistRepairOnlyEdit(db, secondEvent, {
-        operationId: 'calendar-repair-second',
-        groupTitle: 'New second title',
-        updatedAt: '2026-08-04T11:01:00.000Z'
-      });
-      const secondPublisher = vi.fn(async (input: { events: StoredEventRecord[] }) => {
-        publishedSnapshots.push(input.events.map((event) => `${event.id}:${event.groupTitle}`));
-        return undefined;
-      });
-      const blockedSecond = await repairEventEdit({
-        appConfig: appConfig(rootDir),
-        db,
-        operationId: 'calendar-repair-second',
-        configFor: async () => config,
-        sender,
-        publishCalendar: secondPublisher
-      });
-      expect(blockedSecond).toMatchObject({
-        status: 'pending',
-        failures: ['calendar: another repair is publishing this calendar']
-      });
-      expect(secondPublisher).not.toHaveBeenCalled();
-
-      releaseFirstPublisher();
-      await expect(firstRepair).resolves.toEqual({ status: 'completed', failures: [] });
-      expect(eventCalendarRepairLeaseExpiry(db, 'scope-1', calendarId)).toBeUndefined();
-      await expect(repairEventEdit({
-        appConfig: appConfig(rootDir),
-        db,
-        operationId: 'calendar-repair-second',
-        configFor: async () => config,
-        sender,
-        publishCalendar: secondPublisher
-      })).resolves.toEqual({ status: 'completed', failures: [] });
-
-      expect(publishedSnapshots).toHaveLength(2);
-      expect(publishedSnapshots[0]).toContain('event-calendar-second:Old second title');
-      expect(publishedSnapshots[1]).toEqual(expect.arrayContaining([
-        'event-calendar-first:New first title',
-        'event-calendar-second:New second title'
-      ]));
-      expect(secondPublisher).toHaveBeenCalledOnce();
-    } finally {
-      vi.useRealTimers();
-    }
+    releaseFirstPublisher();
+    await expect(firstRepair).resolves.toEqual({ status: 'completed', failures: [] });
   });
 });
 
@@ -516,7 +467,7 @@ function persistRepairOnlyEdit(
       event.scopeId,
       input.updatedAt,
       input.groupTitle,
-      'climbing',
+      'events',
       input.updatedAt,
       input.updatedAt
     );
@@ -564,7 +515,7 @@ function structuredUpdate(event: StoredEventRecord, input: {
       scopeId: event.scopeId,
       ...(event.subgroupChatId ? { subgroupChatId: event.subgroupChatId } : {}),
       targetGroupTitle: input.groupTitle,
-      calendarId: 'climbing',
+      calendarId: 'events',
       announcementDeliveryKey: input.operationId
     }
   };
@@ -596,6 +547,8 @@ function eventFixture(): NewStoredEventRecord {
     eventStatus: 'active',
     groupLifecycleStatus: 'poll_closed',
     calendarStatus: 'included',
+    calendarId: 'events',
+    calendarOwnershipStatus: 'assigned',
     actorIdentityId: 'identity-creator',
     actorWid: 'creator@c.us',
     actorLabel: 'Creator',

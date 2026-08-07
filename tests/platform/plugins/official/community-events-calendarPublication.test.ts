@@ -19,6 +19,8 @@ describe('official.community-events scoped calendar publication', () => {
         result: {
           scope_id: 'scope-topo',
           calendar_id: 'events',
+          generation: Number(body.get('generation')),
+          body_sha256: body.get('body_sha256'),
           subscription_url: 'https://calendar.example/feed'
         }
       }));
@@ -28,7 +30,8 @@ describe('official.community-events scoped calendar publication', () => {
     await expect(publishCalendarBody({
       scopeId: 'scope-topo',
       calendar,
-      icsBody: 'BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n'
+      icsBody: 'BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n',
+      generation: 7
     })).resolves.toMatchObject({ ok: true, feedId: 'events' });
     expect(fetchMock).toHaveBeenCalledOnce();
   });
@@ -45,11 +48,92 @@ describe('official.community-events scoped calendar publication', () => {
     await expect(publishCalendarBody({
       scopeId: 'scope-topo',
       calendar: configuredCalendar(),
-      icsBody: 'BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n'
+      icsBody: 'BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n',
+      generation: 7
     })).resolves.toMatchObject({
       ok: false,
       error: expect.stringContaining('did not confirm scoped target scope-topo/events')
     });
+  });
+
+  it('rejects duplicate calendar resource ids', () => {
+    const calendar = parseEventsConfig({}).calendars[0]!;
+
+    expect(() => parseEventsConfig({
+      calendars: [
+        calendar,
+        { ...calendar, label: 'Duplicate events calendar' }
+      ]
+    })).toThrow(/calendar ids must be unique/i);
+  });
+
+  it('rejects colliding enabled publication targets using effective feed ids', () => {
+    const calendar = parseEventsConfig({}).calendars[0]!;
+
+    expect(() => parseEventsConfig({
+      calendars: [
+        {
+          ...calendar,
+          publication: {
+            ...calendar.publication,
+            enabled: true,
+            endpointUrl: 'https://calendar.example/publish',
+            feedId: ''
+          }
+        },
+        {
+          ...calendar,
+          id: 'secondary',
+          label: 'Secondary',
+          publication: {
+            ...calendar.publication,
+            enabled: true,
+            endpointUrl: 'https://calendar.example/publish',
+            feedId: calendar.id
+          }
+        }
+      ]
+    })).toThrow(/publication targets must be unique per endpoint and feed id/i);
+  });
+
+  it('allows matching feed ids when publication endpoints differ or one target is disabled', () => {
+    const calendar = parseEventsConfig({}).calendars[0]!;
+
+    expect(() => parseEventsConfig({
+      calendars: [
+        {
+          ...calendar,
+          publication: {
+            ...calendar.publication,
+            enabled: true,
+            endpointUrl: 'https://calendar-a.example/publish',
+            feedId: 'shared'
+          }
+        },
+        {
+          ...calendar,
+          id: 'secondary',
+          label: 'Secondary',
+          publication: {
+            ...calendar.publication,
+            enabled: true,
+            endpointUrl: 'https://calendar-b.example/publish',
+            feedId: 'shared'
+          }
+        },
+        {
+          ...calendar,
+          id: 'disabled',
+          label: 'Disabled',
+          publication: {
+            ...calendar.publication,
+            enabled: false,
+            endpointUrl: 'https://calendar-a.example/publish',
+            feedId: 'shared'
+          }
+        }
+      ]
+    })).not.toThrow();
   });
 });
 

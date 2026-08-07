@@ -133,19 +133,10 @@ describe('Piwigo gallery scoped contract', () => {
       const method = new URL(url).searchParams.get('method');
       return new Response(JSON.stringify({
         stat: 'ok',
-        result: method === 'wabp.piwigo.calendar.publish'
-          ? {
-              scope_id: 'scope-1',
-              calendar_id: 'events',
-              label: 'Events',
-              subscription_url: 'https://gallery.example/plugins/local_event_calendar/feed.php?token=calendar-token',
-              calendar_url: 'https://gallery.example/index.php?/calendar',
-              updated_on: '2026-07-12 12:00:00'
-            }
-          : {
-              extensions: ['jpg'],
-              max_file_size: 0
-            }
+        result: {
+          extensions: ['jpg'],
+          max_file_size: 0
+        }
       }));
     });
     vi.stubGlobal('fetch', fetchMock);
@@ -155,30 +146,10 @@ describe('Piwigo gallery scoped contract', () => {
       botSecret: 'secret'
     });
     await expect(client.acceptedTypes()).resolves.toEqual({ extensions: ['jpg'], max_file_size: 0 });
-    await expect(client.publishCalendar({
-      scopeId: 'scope-1',
-      calendarId: 'events',
-      label: 'Events',
-      icsBody: 'BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n'
-    })).resolves.toMatchObject({
-      scope_id: 'scope-1',
-      calendar_id: 'events',
-      subscription_url: expect.stringContaining('token=')
-    });
-
     expect(fetchMock).toHaveBeenCalledWith(
       'https://gallery.example/ws.php?format=json&method=wabp.piwigo.media.acceptedTypes',
       expect.objectContaining({ method: 'POST' })
     );
-    expect(fetchMock).toHaveBeenCalledWith(
-      'https://gallery.example/ws.php?format=json&method=wabp.piwigo.calendar.publish',
-      expect.objectContaining({ method: 'POST' })
-    );
-    const publishInit = fetchMock.mock.calls.find(([url]) => String(url).includes('wabp.piwigo.calendar.publish'))?.[1] as RequestInit | undefined;
-    const publishBody = publishInit?.body as URLSearchParams;
-    expect(publishBody.get('scope_id')).toBe('scope-1');
-    expect(publishBody.get('calendar_id')).toBe('events');
-    expect(publishBody.get('ics_body')).toContain('BEGIN:VCALENDAR');
   });
 
   it('rejects upload idempotency keys outside the strict server contract before sending', () => {

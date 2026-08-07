@@ -1706,6 +1706,7 @@ function OfficialEventsCardsPanel(props: {
   const [query, setQuery] = useState('');
   const [terminatingEventId, setTerminatingEventId] = useState('');
   const [updatingCalendarEventId, setUpdatingCalendarEventId] = useState('');
+  const [assigningCalendarEventId, setAssigningCalendarEventId] = useState('');
   const statePath = props.scopeId && props.runtimeBindingId
     ? withQueryParams(builderEndpoint(props.control, 'state', { scopeId: props.scopeId }), { runtimeBindingId: props.runtimeBindingId })
     : null;
@@ -1814,6 +1815,93 @@ function OfficialEventsCardsPanel(props: {
       }
     });
   };
+  const assignCalendarOwnership = (event: JsonRecord, calendars: JsonRecord[]) => {
+    const eventId = stringValue(event.id);
+    if (!eventId || !props.scopeId || !props.runtimeBindingId) {
+      return;
+    }
+    const title = eventDisplayTitleFromRecord(event);
+    const configuredOptions = calendars.map((calendar) => ({
+      value: stringValue(calendar.id),
+      label: stringValue(calendar.label, stringValue(calendar.id))
+    })).filter((option) => option.value);
+    let selected = '';
+    let dialog: ReturnType<typeof modal.confirm>;
+    dialog = modal.confirm({
+      title: 'Assign calendar ownership',
+      content: (
+        <Space direction="vertical" size="middle" className="full-width">
+          <Alert
+            type="warning"
+            showIcon
+            message="This is an immutable historical assignment. Choose only from verified event history."
+          />
+          <Typography.Text>{title}</Typography.Text>
+          <Select
+            className="full-width"
+            placeholder="Choose a verified calendar assignment"
+            options={[
+              ...configuredOptions,
+              { value: '__none__', label: 'No calendar (intentional)' }
+            ]}
+            onChange={(value) => {
+              selected = value;
+              dialog.update({ okButtonProps: { disabled: false } });
+            }}
+          />
+        </Space>
+      ),
+      okText: 'Assign',
+      okButtonProps: { disabled: true },
+      onOk: async () => {
+        if (!selected) {
+          message.error('Choose a verified calendar assignment first.');
+          return Promise.reject(new Error('Calendar ownership selection is required.'));
+        }
+        setAssigningCalendarEventId(eventId);
+        try {
+          const result = await api<JsonRecord>(
+            withQueryParams(builderEndpoint(props.control, 'calendarOwnership', { scopeId: props.scopeId, eventId }), { runtimeBindingId: props.runtimeBindingId }),
+            {
+              method: 'POST',
+              bodyJson: {
+                confirm: true,
+                calendarId: selected === '__none__' ? null : selected
+              }
+            }
+          );
+          const unresolvedCount = numberValue(result.unresolvedCount);
+          if (unresolvedCount > 0) {
+            message.warning(`Ownership saved. ${unresolvedCount} event(s) still require assignment before publication.`);
+          } else {
+            const publications = asArray(result.publications);
+            const failedPublications = publications
+              .map((publication) => asRecord(publication))
+              .filter((publication) => {
+                const outcome = asRecord(publication.publication);
+                return Boolean(stringValue(publication.error)) || outcome.ok === false;
+              });
+            if (publications.length === 0) {
+              message.warning('Calendar ownership saved. No enabled scoped calendars were available to rebuild.');
+            } else if (failedPublications.length > 0) {
+              message.error(
+                `Calendar ownership saved, but ${failedPublications.length} scoped calendar rebuild(s) failed. ` +
+                'Inspect publication status and retry before relying on the hosted feeds.'
+              );
+            } else {
+              message.success('Calendar ownership saved and scoped calendars rebuilt.');
+            }
+          }
+          await state.reload();
+          props.onChanged();
+        } catch (error) {
+          message.error(errorMessage(error));
+        } finally {
+          setAssigningCalendarEventId('');
+        }
+      }
+    });
+  };
   return (
     <Space direction="vertical" size="middle" className="full-width">
       <div className="events-cards-toolbar">
@@ -1826,6 +1914,7 @@ function OfficialEventsCardsPanel(props: {
       <AsyncBoundary state={state}>
         {(data) => {
           const events = asArray(data.events).map(asRecord);
+          const calendars = asArray(data.calendars).map(asRecord);
           const warnings = asArray(data.warnings).map((warning) => stringValue(warning)).filter(Boolean);
           const normalizedQuery = query.trim().toLowerCase();
           const visibleEvents = normalizedQuery
@@ -1855,8 +1944,10 @@ function OfficialEventsCardsPanel(props: {
                       event={event}
                       terminating={terminatingEventId === stringValue(event.id)}
                       calendarUpdating={updatingCalendarEventId === stringValue(event.id)}
+                      calendarOwnershipAssigning={assigningCalendarEventId === stringValue(event.id)}
                       onTerminate={terminateEvent}
                       onCalendarDispositionChange={setCalendarDisposition}
+                      onCalendarOwnershipAssign={(candidate) => assignCalendarOwnership(candidate, calendars)}
                     />
                   ))}
                 </div>
@@ -1875,8 +1966,10 @@ function OfficialEventsCard(props: {
   event: JsonRecord;
   terminating: boolean;
   calendarUpdating: boolean;
+  calendarOwnershipAssigning: boolean;
   onTerminate: (event: JsonRecord) => void;
   onCalendarDispositionChange: (event: JsonRecord, calendarDisposition: EventTerminationCalendarDisposition) => void;
+  onCalendarOwnershipAssign: (event: JsonRecord) => void;
 }): ReactElement {
   const event = props.event;
   const id = stringValue(event.id);
@@ -1886,6 +1979,8 @@ function OfficialEventsCard(props: {
   const eventStatus = stringValue(event.eventStatus, 'unknown');
   const lifecycle = stringValue(event.groupLifecycleStatus, 'unknown');
   const calendarStatus = stringValue(event.calendarStatus, 'unknown');
+  const calendarId = stringValue(event.calendarId);
+  const calendarOwnershipStatus = stringValue(event.calendarOwnershipStatus, 'unresolved');
   const startsAt = stringValue(event.startsAt);
   const canTerminate = eventCanBeTerminated(event);
   const canHideCancelledCalendarEntry = eventStatus === 'cancelled' && calendarStatus === 'cancelled';
@@ -1902,6 +1997,24 @@ function OfficialEventsCard(props: {
           <EventStatusTag value={eventStatus} />
           <StatusTag value={lifecycle} positive={['poll_open', 'poll_closed', 'cleaned']} negative={['cleanup_failed', 'missed']} />
           <Tag>{calendarStatus}</Tag>
+          <StatusTag
+            value={calendarOwnershipStatus}
+            positive={['assigned', 'none']}
+            negative={['unresolved']}
+          />
+          {calendarOwnershipStatus === 'unresolved' ? (
+            <Tooltip title="Assign verified historical calendar ownership">
+              <Button
+                size="small"
+                icon={<Settings size={15} />}
+                loading={props.calendarOwnershipAssigning}
+                aria-label={`Assign calendar ownership for ${title}`}
+                onClick={() => props.onCalendarOwnershipAssign(event)}
+              >
+                Assign calendar
+              </Button>
+            </Tooltip>
+          ) : null}
           <Tooltip title={canTerminate ? 'Terminate event' : 'Only active event lifecycles can be terminated'}>
             <Button
               danger
@@ -1932,6 +2045,7 @@ function OfficialEventsCard(props: {
       </div>
       <dl className="resource-list-fields events-event-card-fields">
         <div className="resource-list-field"><dt>Profile</dt><dd>{stringValue(event.profileLabel, stringValue(event.profileId, 'Unknown'))}</dd></div>
+        <div className="resource-list-field"><dt>Calendar</dt><dd>{calendarOwnershipStatus === 'none' ? 'None' : calendarId || 'Requires assignment'}</dd></div>
         <div className="resource-list-field"><dt>Starts</dt><dd>{formatEventTimestamp(startsAt, stringValue(event.timezone))}</dd></div>
         <div className="resource-list-field"><dt>Place</dt><dd>{stringValue(event.place, 'None')}</dd></div>
         {Object.entries(answers).map(([key, value]) => (
@@ -4072,7 +4186,6 @@ function eventCalendarDrafts(config: JsonRecord): EventCalendarDraft[] {
 
 function eventCalendarDraftFromRecord(calendar: JsonRecord): EventCalendarDraft {
   const fallback = defaultEventCalendarDraft(stringValue(calendar.id, 'events'), stringValue(calendar.label, 'Events'));
-  const legacyPiwigo = asRecord(calendar.piwigo);
   const publication = asRecord(calendar.publication);
   return {
     id: stringValue(calendar.id, fallback.id),
@@ -4081,12 +4194,12 @@ function eventCalendarDraftFromRecord(calendar: JsonRecord): EventCalendarDraft 
     directory: stringValue(calendar.directory, fallback.directory),
     subscriptionToken: stringValue(calendar.subscriptionToken, fallback.subscriptionToken),
     publication: {
-      enabled: publication.enabled === true || legacyPiwigo.enabled === true,
+      enabled: publication.enabled === true,
       endpointUrl: stringValue(publication.endpointUrl, fallback.publication.endpointUrl),
       secret: stringValue(publication.secret, fallback.publication.secret),
       secretFieldName: stringValue(publication.secretFieldName, fallback.publication.secretFieldName),
-      feedId: stringValue(publication.feedId, stringValue(legacyPiwigo.calendarId, fallback.publication.feedId)),
-      label: stringValue(publication.label, stringValue(legacyPiwigo.label, fallback.publication.label)),
+      feedId: stringValue(publication.feedId, fallback.publication.feedId),
+      label: stringValue(publication.label, fallback.publication.label),
       calendarUrl: stringValue(publication.calendarUrl, fallback.publication.calendarUrl)
     }
   };

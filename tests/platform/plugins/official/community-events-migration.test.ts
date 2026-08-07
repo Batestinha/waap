@@ -12,7 +12,9 @@ import {
   EVENTS_PLUGIN_ID
 } from '../../../../src/plugins/official/community-events/manifest';
 import {
+  assignUnassignedEventCalendarOwnershipBatch,
   eventsDatabase,
+  getEventCalendarPublicationGeneration,
   getEvent,
   getUnplannedEventFinalization,
   insertEvent,
@@ -481,6 +483,14 @@ describe('official.community-events event-record migrations', () => {
           SET calendar_id = ?,
               calendar_ownership_status = 'assigned'
         WHERE id = ?`,
+      ' events ',
+      'legacy-calendar-included'
+    )).toThrow('event_records calendar ownership is immutable once resolved');
+    expect(() => migratedDb.run(
+      `UPDATE event_records
+          SET calendar_id = ?,
+              calendar_ownership_status = 'assigned'
+        WHERE id = ?`,
       'events',
       'legacy-calendar-included'
     )).not.toThrow();
@@ -491,6 +501,58 @@ describe('official.community-events event-record migrations', () => {
         WHERE id = ?`,
       'legacy-calendar-included'
     )).toThrow('event_records calendar ownership is immutable once resolved');
+    const repairAssignments = [
+      {
+        eventId: 'legacy-calendar-cancelled',
+        scopeId: 'scope-1',
+        profileId: 'removed-profile',
+        calendarId: 'events'
+      },
+      {
+        eventId: 'legacy-calendar-hidden',
+        scopeId: 'scope-1',
+        profileId: 'renamed-profile',
+        calendarId: 'events'
+      }
+    ];
+    expect(() => assignUnassignedEventCalendarOwnershipBatch(migratedDb, {
+      assignments: repairAssignments.map((assignment, index) => index === 1
+        ? { ...assignment, profileId: 'wrong-profile' }
+        : assignment),
+      source: 'migration-test-explicit-map'
+    })).toThrow('Event calendar ownership preflight failed for legacy-calendar-hidden.');
+    expect(migratedDb.all<{ id: string; calendar_ownership_status: string }>(
+      `SELECT id, calendar_ownership_status
+         FROM event_records
+        WHERE id IN ('legacy-calendar-cancelled', 'legacy-calendar-hidden')
+        ORDER BY id ASC`
+    )).toEqual([
+      { id: 'legacy-calendar-cancelled', calendar_ownership_status: 'unresolved' },
+      { id: 'legacy-calendar-hidden', calendar_ownership_status: 'unresolved' }
+    ]);
+    expect(getEventCalendarPublicationGeneration(migratedDb, 'scope-1', 'events'))
+      .toMatchObject({ requestedGeneration: 1, completedGeneration: 0 });
+    expect(assignUnassignedEventCalendarOwnershipBatch(migratedDb, {
+      assignments: repairAssignments,
+      source: 'migration-test-explicit-map'
+    })).toEqual({
+      assigned: ['legacy-calendar-cancelled', 'legacy-calendar-hidden'],
+      alreadyAssigned: []
+    });
+    expect(getEventCalendarPublicationGeneration(migratedDb, 'scope-1', 'events')).toMatchObject({
+      requestedGeneration: 2,
+      localGeneration: 0,
+      completedGeneration: 0
+    });
+    expect(assignUnassignedEventCalendarOwnershipBatch(migratedDb, {
+      assignments: repairAssignments,
+      source: 'migration-test-explicit-map'
+    })).toEqual({
+      assigned: [],
+      alreadyAssigned: ['legacy-calendar-cancelled', 'legacy-calendar-hidden']
+    });
+    expect(getEventCalendarPublicationGeneration(migratedDb, 'scope-1', 'events'))
+      .toMatchObject({ requestedGeneration: 2 });
     migratedRegistry.closeAll();
   });
 
@@ -812,7 +874,7 @@ describe('official.community-events event-record migrations', () => {
       voteRowsAfter: 2,
       voteTableRebuilt: false
     });
-    expect(eventsPlugin.manifest.dataVersion).toBe('8');
+    expect(eventsPlugin.manifest.dataVersion).toBe('10');
     migratedRegistry.closeAll();
   });
 });

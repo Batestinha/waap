@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { ScopeKind } from '@prisma/client';
@@ -38,6 +38,7 @@ import {
 import { EVENTS_PLUGIN_ID, eventsDatabases } from '../src/plugins/official/community-events/manifest';
 import {
   eventsDatabase,
+  getEvent,
   insertEvent,
   type NewStoredEventRecord,
   type StoredEventRecord
@@ -2328,20 +2329,32 @@ describe('operator console', () => {
 
   it('serves official events calendar subscriptions through scoped tokens', async () => {
     const repoRoot = makeTempDir();
+    await migratePluginDatabases({
+      rootDir: repoRoot,
+      whatsAppAccountId: 'account-1',
+      pluginId: EVENTS_PLUGIN_ID,
+      declarations: eventsDatabases,
+      packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+    });
     const calendarPath = path.join(repoRoot, 'account-1', 'official.community-events', 'calendar-exports', 'calendar', 'scope-1', 'events.ics');
     mkdirSync(path.dirname(calendarPath), { recursive: true });
     writeFileSync(calendarPath, 'BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n', 'utf8');
-    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => new Response(JSON.stringify({
-      stat: 'ok',
-      result: {
-        scope_id: 'scope-1',
-        calendar_id: 'events-published',
-        label: 'Events Feed',
-        subscription_url: 'https://receiver.example/feed.php?token=feed-token',
-        calendar_url: 'https://receiver.example/calendar',
-        updated_on: '2026-07-12 12:00:00'
-      }
-    })));
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+      const requestBody = init?.body as URLSearchParams;
+      return new Response(JSON.stringify({
+        stat: 'ok',
+        result: {
+          scope_id: 'scope-1',
+          calendar_id: 'events-published',
+          generation: Number(requestBody.get('generation')),
+          body_sha256: requestBody.get('body_sha256'),
+          label: 'Events Feed',
+          subscription_url: 'https://receiver.example/feed.php?token=feed-token',
+          calendar_url: 'https://receiver.example/calendar',
+          updated_on: '2026-07-12 12:00:00'
+        }
+      }));
+    });
     vi.stubGlobal('fetch', fetchMock);
     const eventsConfig = parseEventsConfig({ enabled: true, timezone: 'UTC' });
     const climbingProfile = eventsConfig.eventProfiles[0]!;
@@ -2413,8 +2426,16 @@ describe('operator console', () => {
       .resolves.toMatchObject({ mimeType: 'text/calendar; charset=utf-8', body: expect.stringContaining('BEGIN:VCALENDAR') });
     await expect(operations.eventsCalendarSubscriptionDocument({ scopeId: 'scope-empty', calendarId: 'events', runtimeBindingId: 'runtime-1' }, { token: 'calendar-token' }))
       .resolves.toMatchObject({ mimeType: 'text/calendar; charset=utf-8', body: expect.stringContaining('BEGIN:VCALENDAR') });
-    expect(readFileSync(path.join(repoRoot, 'account-1', 'official.community-events', 'calendar-exports', 'calendar', 'scope-empty', 'events.ics'), 'utf8'))
-      .toContain('END:VCALENDAR');
+    expect(existsSync(path.join(
+      repoRoot,
+      'account-1',
+      'official.community-events',
+      'calendar-exports',
+      'calendar',
+      'scope-empty',
+      'events.ics'
+    ))).toBe(false);
+    expect(fetchMock).not.toHaveBeenCalled();
     await expect(operations.eventsCalendarSubscriptionDocument({ scopeId: 'scope-1', calendarId: 'events', runtimeBindingId: 'runtime-1' }, { token: 'wrong' }))
       .rejects.toMatchObject({ statusCode: 403 });
     await expect(operations.rotateEventsCalendarSubscriptionToken({ scopeId: 'scope-1', calendarId: 'events', runtimeBindingId: 'runtime-1' }))
@@ -2454,6 +2475,170 @@ describe('operator console', () => {
         subscriptionToken: expect.any(String)
       })]
     }));
+  });
+
+  it('fails closed without overwriting a calendar when its authoritative event schema is unavailable', async () => {
+    const repoRoot = makeTempDir();
+    const calendarPath = path.join(
+      repoRoot,
+      'account-1',
+      'official.community-events',
+      'calendar-exports',
+      'calendar',
+      'scope-1',
+      'events.ics'
+    );
+    mkdirSync(path.dirname(calendarPath), { recursive: true });
+    writeFileSync(calendarPath, 'SENTINEL-CALENDAR', 'utf8');
+    const operations = new OperatorConsoleOperationsService(
+      {} as never,
+      appConfig({
+        WHATSAPP_ACCOUNT_ID: 'operator-console',
+        PLUGIN_DATABASE_DIR: repoRoot
+      }),
+      repoRoot
+    );
+    const refresh = operations as unknown as {
+      renderEventsCalendarDocumentState(
+        context: {
+          runtimeBindingId: string;
+          whatsAppSessionId: string;
+          whatsAppAccountId: string;
+        },
+        config: ReturnType<typeof parseEventsConfig>,
+        scopeId: string,
+        calendarId: string
+      ): Promise<unknown>;
+    };
+
+    await expect(refresh.renderEventsCalendarDocumentState(
+      {
+        runtimeBindingId: 'runtime-1',
+        whatsAppSessionId: 'session-1',
+        whatsAppAccountId: 'account-1'
+      },
+      parseEventsConfig({ enabled: true, timezone: 'UTC' }),
+      'scope-1',
+      'events'
+    )).rejects.toThrow(/no such table/i);
+    expect(readFileSync(calendarPath, 'utf8')).toBe('SENTINEL-CALENDAR');
+  });
+
+  it('assigns unresolved event calendar ownership idempotently and rejects conflicting reassignment', async () => {
+    const { operations, repoRoot } = await legacyOperatorCalendarOwnershipHarness([
+      'evt-calendar-assignment'
+    ]);
+
+    await expect(operations.assignOfficialEventCalendarOwnership({
+      scopeId: 'scope-1',
+      eventId: 'evt-calendar-assignment',
+      runtimeBindingId: 'runtime-1',
+      calendarId: 'events',
+      confirm: true
+    })).resolves.toMatchObject({
+      ok: true,
+      eventId: 'evt-calendar-assignment',
+      calendarId: 'events',
+      changed: true,
+      unresolvedCount: 0,
+      publications: [expect.objectContaining({ calendarId: 'events' })]
+    });
+    expect(readOperatorCalendarOwnershipEvent(repoRoot, 'evt-calendar-assignment')).toMatchObject({
+      calendarId: 'events',
+      calendarOwnershipStatus: 'assigned'
+    });
+
+    await expect(operations.assignOfficialEventCalendarOwnership({
+      scopeId: 'scope-1',
+      eventId: 'evt-calendar-assignment',
+      runtimeBindingId: 'runtime-1',
+      calendarId: 'events',
+      confirm: true
+    })).resolves.toMatchObject({
+      changed: false,
+      unresolvedCount: 0
+    });
+
+    await expect(operations.assignOfficialEventCalendarOwnership({
+      scopeId: 'scope-1',
+      eventId: 'evt-calendar-assignment',
+      runtimeBindingId: 'runtime-1',
+      calendarId: null,
+      confirm: true
+    })).rejects.toMatchObject({
+      statusCode: 409,
+      message: 'Event calendar ownership is already resolved and immutable.'
+    });
+  });
+
+  it('supports intentional no-calendar ownership and blocks publication until every legacy event is resolved', async () => {
+    const { operations, repoRoot } = await legacyOperatorCalendarOwnershipHarness([
+      'evt-calendar-none',
+      'evt-calendar-pending'
+    ]);
+
+    await expect(operations.publishEventsCalendar({
+      scopeId: 'scope-1',
+      calendarId: 'events',
+      runtimeBindingId: 'runtime-1'
+    })).rejects.toThrow(
+      'Calendar publication for scope scope-1 is blocked until authoritative ownership is assigned'
+    );
+
+    await expect(operations.assignOfficialEventCalendarOwnership({
+      scopeId: 'scope-1',
+      eventId: 'evt-calendar-none',
+      runtimeBindingId: 'runtime-1',
+      calendarId: null,
+      confirm: true
+    })).resolves.toMatchObject({
+      changed: true,
+      calendarId: null,
+      unresolvedCount: 1,
+      publications: []
+    });
+    expect(readOperatorCalendarOwnershipEvent(repoRoot, 'evt-calendar-none')).toMatchObject({
+      calendarId: null,
+      calendarOwnershipStatus: 'none'
+    });
+
+    await expect(operations.publishEventsCalendar({
+      scopeId: 'scope-1',
+      calendarId: 'events',
+      runtimeBindingId: 'runtime-1'
+    })).rejects.toThrow('evt-calendar-pending');
+
+    await expect(operations.assignOfficialEventCalendarOwnership({
+      scopeId: 'scope-1',
+      eventId: 'evt-calendar-pending',
+      runtimeBindingId: 'runtime-1',
+      calendarId: 'events',
+      confirm: true
+    })).resolves.toMatchObject({
+      changed: true,
+      unresolvedCount: 0,
+      publications: [expect.objectContaining({ calendarId: 'events' })]
+    });
+    await expect(operations.eventsCalendarSubscriptionInfo({
+      scopeId: 'scope-1',
+      calendarId: 'events',
+      runtimeBindingId: 'runtime-1'
+    })).resolves.toMatchObject({
+      calendarId: 'events',
+      exportStatus: { generatedEventCount: 1 }
+    });
+
+    const feed = readFileSync(path.join(
+      repoRoot,
+      'account-1',
+      'official.community-events',
+      'calendar-exports',
+      'calendar',
+      'scope-1',
+      'events.ics'
+    ), 'utf8');
+    expect(feed).toContain('evt-calendar-pending@official.community-events.whatsapp-bot-platform');
+    expect(feed).not.toContain('evt-calendar-none@official.community-events.whatsapp-bot-platform');
   });
 
   it('marks only exact active adopted child groups as lifecycle completion options', async () => {
@@ -5442,7 +5627,140 @@ function runtimeBindingDb(input: {
   };
 }
 
-function operatorCalendarEventFixture(overrides: Partial<StoredEventRecord> = {}): NewStoredEventRecord {
+async function legacyOperatorCalendarOwnershipHarness(eventIds: string[]): Promise<{
+  operations: OperatorConsoleOperationsService;
+  repoRoot: string;
+}> {
+  const repoRoot = makeTempDir();
+  const preOwnershipPackageDir = makeTempDir();
+  const sourceMigrationsDir = path.resolve(
+    'src/plugins/official/community-events/migrations/events'
+  );
+  const preOwnershipMigrationsDir = path.join(
+    preOwnershipPackageDir,
+    'migrations',
+    'events'
+  );
+  mkdirSync(preOwnershipMigrationsDir, { recursive: true });
+  for (const name of readdirSync(sourceMigrationsDir)
+    .filter((candidate) => candidate.endsWith('.sql') && candidate < '028_')) {
+    copyFileSync(
+      path.join(sourceMigrationsDir, name),
+      path.join(preOwnershipMigrationsDir, name)
+    );
+  }
+
+  const migrationOptions = {
+    rootDir: repoRoot,
+    whatsAppAccountId: 'account-1',
+    pluginId: EVENTS_PLUGIN_ID,
+    declarations: eventsDatabases
+  };
+  await migratePluginDatabases({
+    ...migrationOptions,
+    packageDir: preOwnershipPackageDir
+  });
+  const legacyRegistry = createPluginDatabaseRegistry(migrationOptions);
+  try {
+    const db = eventsDatabase(legacyRegistry);
+    for (const eventId of eventIds) {
+      insertLegacyOperatorCalendarEvent(db, eventId);
+    }
+  } finally {
+    legacyRegistry.closeAll();
+  }
+  await migratePluginDatabases({
+    ...migrationOptions,
+    packageDir: path.resolve('src/plugins/official/community-events')
+  });
+
+  const eventsConfig = parseEventsConfig({ enabled: true, timezone: 'UTC' });
+  vi.spyOn(PluginStoreService.prototype, 'createPluginManager').mockResolvedValue({
+    resolveConfig: vi.fn(async () => ({ config: eventsConfig }))
+  } as never);
+  const db = {
+    runtimeBinding: {
+      findUnique: vi.fn(async () => ({
+        id: 'runtime-1',
+        whatsAppSessionId: 'session-1',
+        whatsAppAccountId: 'account-1',
+        envFile: null
+      }))
+    },
+    waIdentity: {
+      upsert: vi.fn(async () => ({ id: 'operator-console-actor' }))
+    },
+    auditLog: {
+      create: vi.fn(async () => ({}))
+    }
+  };
+  return {
+    repoRoot,
+    operations: new OperatorConsoleOperationsService(
+      db as never,
+      appConfig({
+        WHATSAPP_ACCOUNT_ID: 'operator-console',
+        PLUGIN_DATABASE_DIR: repoRoot
+      }),
+      repoRoot,
+      { identityAddresses: operatorConsoleIdentityAddresses() }
+    )
+  };
+}
+
+function insertLegacyOperatorCalendarEvent(
+  db: ReturnType<typeof eventsDatabase>,
+  eventId: string
+): void {
+  db.run(
+    `INSERT INTO event_records (
+      id, scope_id, profile_id, profile_revision, profile_label, origin,
+      event_status, group_lifecycle_status, calendar_status,
+      actor_identity_id, actor_wid, actor_label,
+      response_classes_json, answers_json,
+      starts_at, timezone, close_at, cleanup_at, group_title,
+      calendar_duration_minutes, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    eventId,
+    'scope-1',
+    'climbing',
+    'profile-revision-test',
+    'Climbing',
+    'created',
+    'active',
+    'poll_open',
+    'included',
+    'identity-creator',
+    'creator@c.us',
+    'Creator',
+    '[]',
+    '{}',
+    '2026-07-11T09:00:00.000Z',
+    'UTC',
+    '2026-07-10T23:30:00.000Z',
+    '2026-07-12T09:00:00.000Z',
+    `Event ${eventId}`,
+    180,
+    '2026-07-10T10:00:00.000Z',
+    '2026-07-10T10:00:00.000Z'
+  );
+}
+
+function readOperatorCalendarOwnershipEvent(repoRoot: string, eventId: string): StoredEventRecord | undefined {
+  const registry = createPluginDatabaseRegistry({
+    rootDir: repoRoot,
+    whatsAppAccountId: 'account-1',
+    pluginId: EVENTS_PLUGIN_ID,
+    declarations: eventsDatabases
+  });
+  try {
+    return getEvent(eventsDatabase(registry), eventId);
+  } finally {
+    registry.closeAll();
+  }
+}
+
+function operatorCalendarEventFixture(overrides: Partial<NewStoredEventRecord> = {}): NewStoredEventRecord {
   return {
     id: 'evt-console-calendar',
     scopeId: 'scope-1',
@@ -5455,6 +5773,8 @@ function operatorCalendarEventFixture(overrides: Partial<StoredEventRecord> = {}
     eventStatus: 'active',
     groupLifecycleStatus: 'poll_open',
     calendarStatus: 'included',
+    calendarId: 'events',
+    calendarOwnershipStatus: 'assigned',
     actorWid: 'alice@c.us',
     actorLabel: 'Alice',
     announcementGroupWid: 'announce@g.us',

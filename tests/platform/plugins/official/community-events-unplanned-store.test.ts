@@ -54,6 +54,8 @@ describe('official.community-events unplanned provisioning store', () => {
           eventStatus: 'failed',
           groupLifecycleStatus: 'none',
           calendarStatus: 'hidden',
+          calendarId: 'events',
+          calendarOwnershipStatus: 'assigned',
           actorIdentityId: 'identity-creator',
           actorWid: 'creator@lid',
           actorLabel: 'Alice',
