@@ -72,6 +72,24 @@ function testActor(
 }
 
 describe('official.community-events command flow startup', () => {
+  it('declares every plugin-handled cancellation workflow in the plugin manifest', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-cancellation-manifest-db-'));
+    try {
+      const harness = await createCreationHarness(rootDir, parseEventsConfig({ enabled: true }));
+      try {
+        expect(harness.cancellationRegistrations.map((registration) => registration.workflowId).sort())
+          .toEqual(eventsManifest.cancellation.workflows
+            .filter((workflow) => workflow.mode === 'plugin-handler')
+            .map((workflow) => workflow.id)
+            .sort());
+      } finally {
+        harness.registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
   it('shows usage for bare /event and starts private setup only with /event new', async () => {
     const router = new CommandRouter({
       authorize: vi.fn().mockResolvedValue({
