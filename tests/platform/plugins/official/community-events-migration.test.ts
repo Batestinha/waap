@@ -357,6 +357,143 @@ describe('official.community-events event-record migrations', () => {
     migratedRegistry.closeAll();
   });
 
+  it('leaves pre-028 event calendar ownership unresolved instead of guessing from profiles', async () => {
+    const rootDir = await mkdtemp(path.join(os.tmpdir(), 'community-events-calendar-ownership-'));
+    const preCalendarOwnershipPackageDir = await mkdtemp(path.join(
+      os.tmpdir(),
+      'community-events-pre-calendar-ownership-'
+    ));
+    roots.push(rootDir, preCalendarOwnershipPackageDir);
+    const sourceMigrationDir = path.resolve(
+      'src/plugins/official/community-events/migrations/events'
+    );
+    const preCalendarOwnershipMigrationDir = path.join(
+      preCalendarOwnershipPackageDir,
+      'migrations',
+      'events'
+    );
+    await mkdir(preCalendarOwnershipMigrationDir, { recursive: true });
+    const preCalendarOwnershipMigrations = (await readdir(sourceMigrationDir))
+      .filter((name) => name.endsWith('.sql') && name < '028_');
+    await Promise.all(preCalendarOwnershipMigrations.map((name) => copyFile(
+      path.join(sourceMigrationDir, name),
+      path.join(preCalendarOwnershipMigrationDir, name)
+    )));
+    const migrationOptions = {
+      rootDir,
+      whatsAppAccountId: 'profile-1',
+      pluginId: EVENTS_PLUGIN_ID,
+      declarations: eventsDatabases
+    };
+    await migratePluginDatabases({
+      ...migrationOptions,
+      packageDir: preCalendarOwnershipPackageDir
+    });
+    const legacyRegistry = createPluginDatabaseRegistry(migrationOptions);
+    const legacyDb = eventsDatabase(legacyRegistry);
+    insertPreCalendarOwnershipEvent(legacyDb, {
+      id: 'legacy-calendar-included',
+      profileId: 'climbing',
+      eventStatus: 'active',
+      groupLifecycleStatus: 'poll_open',
+      calendarStatus: 'included'
+    });
+    insertPreCalendarOwnershipEvent(legacyDb, {
+      id: 'legacy-calendar-cancelled',
+      profileId: 'removed-profile',
+      eventStatus: 'cancelled',
+      groupLifecycleStatus: 'poll_closed',
+      calendarStatus: 'cancelled'
+    });
+    insertPreCalendarOwnershipEvent(legacyDb, {
+      id: 'legacy-calendar-hidden',
+      profileId: 'renamed-profile',
+      eventStatus: 'failed',
+      groupLifecycleStatus: 'none',
+      calendarStatus: 'hidden'
+    });
+    legacyRegistry.closeAll();
+
+    await migratePluginDatabases({
+      ...migrationOptions,
+      packageDir: path.resolve('src/plugins/official/community-events')
+    });
+    const migratedRegistry = createPluginDatabaseRegistry(migrationOptions);
+    const migratedDb = eventsDatabase(migratedRegistry);
+
+    expect(migratedDb.all<{
+      id: string;
+      profile_id: string;
+      calendar_id: string | null;
+      calendar_ownership_status: string;
+    }>(
+      `SELECT id, profile_id, calendar_id, calendar_ownership_status
+         FROM event_records
+        ORDER BY id ASC`
+    )).toEqual([
+      {
+        id: 'legacy-calendar-cancelled',
+        profile_id: 'removed-profile',
+        calendar_id: null,
+        calendar_ownership_status: 'unresolved'
+      },
+      {
+        id: 'legacy-calendar-hidden',
+        profile_id: 'renamed-profile',
+        calendar_id: null,
+        calendar_ownership_status: 'unresolved'
+      },
+      {
+        id: 'legacy-calendar-included',
+        profile_id: 'climbing',
+        calendar_id: null,
+        calendar_ownership_status: 'unresolved'
+      }
+    ]);
+    expect(migratedDb.all<{ name: string; notnull: number }>(
+      'PRAGMA table_info(event_records)'
+    )).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: 'calendar_id', notnull: 0 })
+    ]));
+    expect(migratedDb.get(
+      `SELECT name
+         FROM _plugin_database_migrations
+        WHERE name = ?`,
+      '028_authoritative_event_calendar.sql'
+    )).toBeDefined();
+
+    expect(() => insertPreCalendarOwnershipEvent(migratedDb, {
+      id: 'new-event-without-calendar',
+      profileId: 'climbing',
+      eventStatus: 'active',
+      groupLifecycleStatus: 'poll_open',
+      calendarStatus: 'included'
+    })).toThrow('event_records calendar ownership must be resolved');
+    expect(() => migratedDb.run(
+      `UPDATE event_records
+          SET group_title = ?
+        WHERE id = ?`,
+      'Still unresolved but editable',
+      'legacy-calendar-included'
+    )).not.toThrow();
+    expect(() => migratedDb.run(
+      `UPDATE event_records
+          SET calendar_id = ?,
+              calendar_ownership_status = 'assigned'
+        WHERE id = ?`,
+      'events',
+      'legacy-calendar-included'
+    )).not.toThrow();
+    expect(() => migratedDb.run(
+      `UPDATE event_records
+          SET calendar_id = NULL,
+              calendar_ownership_status = 'unresolved'
+        WHERE id = ?`,
+      'legacy-calendar-included'
+    )).toThrow('event_records calendar ownership is immutable once resolved');
+    migratedRegistry.closeAll();
+  });
+
   it('backfills and schedules durable finalization for pre-026 completed unplanned provisioning', async () => {
     const rootDir = await mkdtemp(path.join(os.tmpdir(), 'community-events-finalization-migration-'));
     const preFinalizationPackageDir = await mkdtemp(path.join(
@@ -391,8 +528,12 @@ describe('official.community-events event-record migrations', () => {
     });
     const legacyRegistry = createPluginDatabaseRegistry(migrationOptions);
     const legacyDb = eventsDatabase(legacyRegistry);
-    insertEvent(legacyDb, {
-      ...migrationEvent('legacy-unplanned-finalization', 'active', 'poll_closed'),
+    insertPreCalendarOwnershipEvent(legacyDb, {
+      id: 'legacy-unplanned-finalization',
+      profileId: 'climbing',
+      eventStatus: 'active',
+      groupLifecycleStatus: 'poll_closed',
+      calendarStatus: 'included',
       origin: 'unplanned',
       announcementGroupWid: 'announcement@g.us',
       subgroupChatId: 'legacy-event-group@g.us',
@@ -680,6 +821,44 @@ function insertPreIdentityEvent(
   db: ReturnType<typeof eventsDatabase>,
   id: string
 ): void {
+  const hasCalendarId = db.all<{ name: string }>('PRAGMA table_info(event_records)')
+    .some((column) => column.name === 'calendar_id');
+  if (hasCalendarId) {
+    db.run(
+      `INSERT INTO event_records (
+        id, scope_id, profile_id, profile_revision, profile_label, origin,
+        event_status, group_lifecycle_status, calendar_status, calendar_id,
+        calendar_ownership_status,
+        actor_wid, actor_label, response_classes_json, answers_json,
+        starts_at, timezone, close_at, cleanup_at, group_title,
+        calendar_duration_minutes, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      id,
+      'scope-1',
+      'climbing',
+      'profile-revision-test',
+      'Climbing',
+      'created',
+      'active',
+      'poll_open',
+      'included',
+      'events',
+      'assigned',
+      'creator@c.us',
+      'Creator',
+      '[]',
+      '{}',
+      '2026-07-11T09:00:00.000Z',
+      'Europe/Lisbon',
+      '2026-07-10T23:30:00.000Z',
+      '2026-07-12T09:00:00.000Z',
+      `Event ${id}`,
+      180,
+      '2026-07-10T10:00:00.000Z',
+      '2026-07-10T10:00:00.000Z'
+    );
+    return;
+  }
   db.run(
     `INSERT INTO event_records (
       id, scope_id, profile_id, profile_revision, profile_label, origin,
@@ -712,6 +891,60 @@ function insertPreIdentityEvent(
   );
 }
 
+function insertPreCalendarOwnershipEvent(
+  db: ReturnType<typeof eventsDatabase>,
+  input: {
+    id: string;
+    profileId: string;
+    eventStatus: EventStatus;
+    groupLifecycleStatus: EventGroupLifecycleStatus;
+    calendarStatus: 'included' | 'cancelled' | 'hidden';
+    origin?: 'created' | 'unplanned';
+    announcementGroupWid?: string;
+    subgroupChatId?: string;
+    subgroupTitle?: string;
+    error?: string;
+  }
+): void {
+  db.run(
+    `INSERT INTO event_records (
+      id, scope_id, profile_id, profile_revision, profile_label, origin,
+      event_status, group_lifecycle_status, calendar_status,
+      actor_identity_id, actor_wid, actor_label,
+      announcement_group_wid, response_classes_json, answers_json,
+      starts_at, timezone, close_at, cleanup_at, group_title,
+      calendar_duration_minutes, subgroup_chat_id, subgroup_title,
+      created_at, updated_at, error
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    input.id,
+    'scope-1',
+    input.profileId,
+    `profile-revision-${input.profileId}`,
+    input.profileId,
+    input.origin ?? 'created',
+    input.eventStatus,
+    input.groupLifecycleStatus,
+    input.calendarStatus,
+    'identity-creator',
+    'creator@c.us',
+    'Creator',
+    input.announcementGroupWid ?? null,
+    '[]',
+    '{}',
+    '2026-07-11T09:00:00.000Z',
+    'Europe/Lisbon',
+    '2026-07-10T23:30:00.000Z',
+    '2026-07-12T09:00:00.000Z',
+    `Event ${input.id}`,
+    180,
+    input.subgroupChatId ?? null,
+    input.subgroupTitle ?? null,
+    '2026-07-10T10:00:00.000Z',
+    '2026-07-10T10:00:00.000Z',
+    input.error ?? null
+  );
+}
+
 function insertMigrationFixture(
   db: ReturnType<typeof eventsDatabase>,
   id: string,
@@ -719,7 +952,19 @@ function insertMigrationFixture(
   groupLifecycleStatus: EventGroupLifecycleStatus,
   error?: string
 ): void {
-  insertEvent(db, migrationEvent(id, eventStatus, groupLifecycleStatus, error));
+  if (db.all<{ name: string }>('PRAGMA table_info(event_records)')
+    .some((column) => column.name === 'calendar_id')) {
+    insertEvent(db, migrationEvent(id, eventStatus, groupLifecycleStatus, error));
+    return;
+  }
+  insertPreCalendarOwnershipEvent(db, {
+    id,
+    profileId: 'climbing',
+    eventStatus,
+    groupLifecycleStatus,
+    calendarStatus: eventStatus === 'cancelled' || eventStatus === 'failed' ? 'hidden' : 'included',
+    ...(error ? { error } : {})
+  });
 }
 
 function migrationEvent(
@@ -739,6 +984,8 @@ function migrationEvent(
     eventStatus,
     groupLifecycleStatus,
     calendarStatus: eventStatus === 'cancelled' || eventStatus === 'failed' ? 'hidden' : 'included',
+    calendarId: 'events',
+    calendarOwnershipStatus: 'assigned',
     actorIdentityId: 'identity-creator',
     actorWid: 'creator@c.us',
     actorLabel: 'Creator',

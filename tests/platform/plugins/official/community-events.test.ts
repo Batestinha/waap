@@ -989,6 +989,7 @@ describe('official.community-events', () => {
           eventStatus: 'active',
           groupLifecycleStatus: 'poll_open',
           calendarStatus: 'included',
+          calendarId: 'events',
           groupTitle: 'Active climb'
         }));
         insertEvent(db, eventFixture({
@@ -1020,7 +1021,7 @@ describe('official.community-events', () => {
           groupTitle: 'Hidden failed climb'
         }));
 
-        const calendarEvents = listCalendarEvents(db, 'scope-1');
+        const calendarEvents = listCalendarEvents(db, 'scope-1', 'events');
         expect(calendarEvents.map((event) => event.id)).toEqual(['evt-active', 'evt-cancelled', 'evt-completed']);
 
         const ics = renderIcs(calendarEvents, new Date('2026-07-01T00:00:00.000Z'));
@@ -1084,17 +1085,103 @@ describe('official.community-events', () => {
     expect(ics).not.toContain('sexta-feira');
   });
 
+  it('keeps historical events in their persisted calendar after profile rename or removal', () => {
+    const baseConfig = parseEventsConfig({});
+    const originalProfile = baseConfig.eventProfiles[0]!;
+    const renamedProfileConfig = parseEventsConfig({
+      ...baseConfig,
+      eventProfiles: [{
+        ...originalProfile,
+        id: 'renamed-climbing-profile',
+        label: 'Renamed climbing profile'
+      }]
+    });
+    const removedProfileConfig = parseEventsConfig({
+      ...baseConfig,
+      eventProfiles: [{
+        ...originalProfile,
+        id: 'unrelated-hiking-profile',
+        label: 'Unrelated hiking profile'
+      }]
+    });
+    const historicalEvent = eventFixture({
+      id: 'evt-old',
+      profileId: originalProfile.id,
+      calendarId: 'events',
+      groupTitle: 'Historical climbing event'
+    });
+
+    for (const config of [renamedProfileConfig, removedProfileConfig]) {
+      const ics = renderScopeCalendar(config, 'scope-1', 'events', [historicalEvent]);
+      expect(ics).toContain(
+        'evt-old@official.community-events.whatsapp-bot-platform'
+      );
+      expect(ics).toContain('SUMMARY:Historical climbing event');
+    }
+  });
+
+  it('never rederives calendar ownership from the current event profile', () => {
+    const baseConfig = parseEventsConfig({});
+    const primaryCalendar = baseConfig.calendars[0]!;
+    const config = parseEventsConfig({
+      ...baseConfig,
+      calendars: [
+        primaryCalendar,
+        {
+          ...primaryCalendar,
+          id: 'archive',
+          label: 'Archive',
+          directory: 'archive',
+          subscriptionToken: 'archive-token'
+        }
+      ]
+    });
+    const event = eventFixture({
+      id: 'evt-arch',
+      profileId: baseConfig.eventProfiles[0]!.id,
+      calendarId: 'archive',
+      groupTitle: 'Archived by persisted ownership'
+    });
+    const unresolvedEvent = eventFixture({
+      id: 'evt-un',
+      profileId: baseConfig.eventProfiles[0]!.id,
+      calendarId: null,
+      calendarOwnershipStatus: 'unresolved',
+      groupTitle: 'Unresolved legacy ownership'
+    });
+
+    const primaryIcs = renderScopeCalendar(
+      config,
+      'scope-1',
+      'events',
+      [event, unresolvedEvent]
+    );
+    const archiveIcs = renderScopeCalendar(config, 'scope-1', 'archive', [event]);
+
+    expect(primaryIcs).not.toContain(
+      'evt-arch@official.community-events.whatsapp-bot-platform'
+    );
+    expect(primaryIcs).not.toContain(
+      'evt-un@official.community-events.whatsapp-bot-platform'
+    );
+    expect(archiveIcs).toContain(
+      'evt-arch@official.community-events.whatsapp-bot-platform'
+    );
+  });
+
   it('excludes events from other scopes even when a caller supplies a mixed event list', () => {
     const config = parseEventsConfig({});
     const ics = renderScopeCalendar(config, 'scope-topo', 'events', [
       eventFixture({
         id: 'evt-topo',
         scopeId: 'scope-topo',
+        calendarId: 'events',
         groupTitle: 'Topo event'
       }),
       eventFixture({
         id: 'evt-testing',
         scopeId: 'scope-testing',
+        calendarId: 'events',
         groupTitle: 'Testing event'
       })
     ]);
@@ -1665,6 +1752,8 @@ describe('official.community-events', () => {
           eventStatus: 'active',
           groupLifecycleStatus: 'poll_open',
           calendarStatus: 'included',
+          calendarId: 'events',
+          calendarOwnershipStatus: 'assigned',
           actorIdentityId: 'identity-alice',
           actorWid: 'alice@c.us',
           actorLabel: 'Alice',
@@ -5785,7 +5874,8 @@ describe('official.community-events', () => {
           calendarStatus: 'hidden',
           cancelReason: 'operator requested removal from calendar'
         });
-        expect(listCalendarEvents(db, 'scope-1').map((event) => event.id)).not.toContain(eventId);
+        expect(listCalendarEvents(db, 'scope-1', 'events').map((event) => event.id))
+          .not.toContain(eventId);
       } finally {
         registry.closeAll();
       }
@@ -5909,6 +5999,8 @@ describe('official.community-events', () => {
           eventStatus: 'completed',
           groupLifecycleStatus: 'poll_closed',
           calendarStatus: 'included',
+          calendarId: 'events',
+          calendarOwnershipStatus: 'assigned',
           actorIdentityId: 'identity-alice',
           actorWid: 'alice@c.us',
           actorLabel: 'Alice',
@@ -6259,6 +6351,8 @@ describe('official.community-events', () => {
           eventStatus: 'cancelled',
           groupLifecycleStatus: 'poll_closed',
           calendarStatus: 'cancelled',
+          calendarId: 'events',
+          calendarOwnershipStatus: 'assigned',
           actorIdentityId: 'identity-alice',
           actorWid: 'alice@c.us',
           actorLabel: 'Alice',
@@ -6578,7 +6672,10 @@ function pollVote(
   };
 }
 
-function eventFixture(overrides: Partial<StoredEventRecord> = {}): NewStoredEventRecord {
+function eventFixture(
+  overrides: Partial<StoredEventRecord> = {}
+): NewStoredEventRecord & StoredEventRecord {
+  const calendarId = overrides.calendarId === undefined ? 'events' : overrides.calendarId;
   return {
     id: 'evt-fixture',
     scopeId: 'scope-1',
@@ -6622,6 +6719,9 @@ function eventFixture(overrides: Partial<StoredEventRecord> = {}): NewStoredEven
     createdAt: '2026-07-01T00:00:00.000Z',
     updatedAt: '2026-07-01T00:00:00.000Z',
     ...overrides,
+    calendarId,
+    calendarOwnershipStatus: overrides.calendarOwnershipStatus
+      ?? (calendarId ? 'assigned' : 'none'),
     actorIdentityId: overrides.actorIdentityId ?? 'identity-alice',
     origin: overrides.origin ?? 'created'
   };
