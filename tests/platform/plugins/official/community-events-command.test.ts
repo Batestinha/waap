@@ -2030,8 +2030,8 @@ describe('official.community-events command flow startup', () => {
         });
         harness.flowEngine.startFlow
           .mockReset()
-          .mockResolvedValueOnce({ flowSessionId: 'flow-edit-changed' })
-          .mockResolvedValueOnce({ flowSessionId: 'flow-edit-noop' });
+          .mockImplementationOnce(eventFlowStartMock({ flowSessionId: 'flow-edit-changed' }).getMockImplementation()!)
+          .mockImplementationOnce(eventFlowStartMock({ flowSessionId: 'flow-edit-noop' }).getMockImplementation()!);
         const activeTransport = new MockTransportAdapter();
 
         const completeEdit = async (flowSessionId: string, style: string) => {
@@ -2745,7 +2745,9 @@ describe('official.community-events command flow startup', () => {
         )).toBe(false);
 
         harness.flowEngine.startFlow.mockClear();
-        harness.flowEngine.startFlow.mockResolvedValueOnce({ flowSessionId: 'flow-session-2' });
+        harness.flowEngine.startFlow.mockImplementationOnce(
+          eventFlowStartMock({ flowSessionId: 'flow-session-2' }).getMockImplementation()!
+        );
         const completedEdit = await harness.run('/event edit', {
           chatId: 'event-group@g.us',
           senderWid: 'creator@c.us',
@@ -2928,6 +2930,289 @@ describe('official.community-events command flow startup', () => {
     }
   });
 
+  it('interactively selects the exact authorized event before starting /event edit', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-edit-selection-db-'));
+    try {
+      const harness = await createCreationHarness(rootDir, parseEventsConfig({ enabled: true }));
+      try {
+        const db = eventsDatabase(harness.registry);
+        insertEventFixture(db, {
+          id: 'evt-edit-older',
+          pollWaMsgId: 'poll-edit-older',
+          groupLifecycleStatus: 'poll_closed',
+          groupTitle: 'Bouldering in Sintra',
+          subgroupTitle: 'Bouldering in Sintra',
+          startsAt: '2026-07-11T08:30:00.000Z'
+        });
+        insertEventFixture(db, {
+          id: 'evt-edit-newer',
+          pollWaMsgId: 'poll-edit-newer',
+          groupLifecycleStatus: 'poll_closed',
+          groupTitle: 'Trad in Cascais',
+          subgroupTitle: 'Trad in Cascais',
+          startsAt: '2026-07-12T08:30:00.000Z'
+        });
+
+        const result = await harness.run('/event edit', {
+          chatId: 'creator@lid',
+          senderWid: 'creator@lid',
+          authorWid: 'creator@lid',
+          senderDisplayName: 'Alice',
+          context: 'private'
+        });
+
+        expect(result.response).toEqual({ kind: 'none' });
+        expect(harness.flowEngine.startFlow).not.toHaveBeenCalled();
+        const promptInput = harness.flowEngine.promptChoice.mock.calls.at(-1)?.[0];
+        expect(promptInput).toMatchObject({
+          purpose: 'official.community-events.edit.select',
+          subjectType: 'CommunityEventEditSelection',
+          subjectId: expect.any(String),
+          question: eventsManifest.defaultMessages['official.community-events.edit.select'],
+          recipientWids: ['creator@lid'],
+          eligibleVoterIdentityIds: ['identity-creator'],
+          selectionRule: PollSelectionRule.SINGLE,
+          minSelections: 1,
+          maxSelections: 1,
+          freeTextOption: {
+            id: 'event-query',
+            label: eventsManifest.defaultMessages['official.community-events.edit.refine']
+          },
+          expiresAt: expect.any(Date),
+          t: expect.any(Function)
+        });
+        expect(promptInput.options.map((option: { id: string }) => option.id)).toEqual([
+          'evt-edit-newer',
+          'evt-edit-older'
+        ]);
+        expect(promptInput.options.every((option: { id: string; label: string }) =>
+          option.label.includes(option.id) && Array.from(option.label).length <= 100
+        )).toBe(true);
+
+        const handler = eventEditSelectionHandler(harness.flowEngine);
+        await expect(handler({
+          flowPromptId: 'event-edit-selection-prompt',
+          purpose: 'official.community-events.edit.select',
+          subjectType: 'CommunityEventEditSelection',
+          subjectId: promptInput.subjectId,
+          voterIdentityId: 'identity-creator',
+          voterWid: 'creator@lid',
+          selectedOptions: [{
+            id: 'evt-edit-older',
+            label: promptInput.options[1].label,
+            number: 2
+          }],
+          selectionRule: PollSelectionRule.SINGLE
+        }, harness.activeTransport)).resolves.toBe(true);
+
+        expect(harness.flowEngine.startFlow).toHaveBeenCalledTimes(1);
+        expect(harness.flowEngine.startFlow).toHaveBeenCalledWith(expect.objectContaining({
+          actorIdentityId: 'identity-creator',
+          externalIdempotencyKey: expect.stringContaining(`:${promptInput.subjectId}:evt-edit-older`),
+          origin: {
+            chatId: 'creator@lid',
+            context: 'private'
+          }
+        }));
+        expect(harness.dataStore.values()).toContainEqual(expect.objectContaining({
+          eventId: 'evt-edit-older',
+          actorIdentityId: 'identity-creator'
+        }));
+        expect(harness.flowEngine.acknowledgePromptLock)
+          .toHaveBeenCalledWith('event-edit-selection-prompt');
+        expect(await harness.ephemeralStore.get(`event-edit-selection:${promptInput.subjectId}`))
+          .toBeUndefined();
+      } finally {
+        harness.registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('filters unauthorized /event edit matches before deciding whether disambiguation is needed', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-edit-authorization-db-'));
+    try {
+      const harness = await createCreationHarness(rootDir, parseEventsConfig({ enabled: true }));
+      try {
+        const db = eventsDatabase(harness.registry);
+        insertEventFixture(db, {
+          id: 'evt-edit-owned',
+          pollWaMsgId: 'poll-edit-owned',
+          groupLifecycleStatus: 'poll_closed',
+          groupTitle: 'Owned event',
+          startsAt: '2026-07-11T08:30:00.000Z'
+        });
+        insertEventFixture(db, {
+          id: 'evt-edit-private',
+          pollWaMsgId: 'poll-edit-private',
+          groupLifecycleStatus: 'poll_closed',
+          actorWid: 'other@c.us',
+          actorIdentityId: 'identity-other',
+          groupTitle: 'Someone else event',
+          startsAt: '2026-07-12T08:30:00.000Z'
+        });
+        harness.pluginContext.explainPermission.mockResolvedValue({
+          allowed: false,
+          reasons: []
+        });
+
+        const result = await harness.run('/event edit', {
+          chatId: 'creator@lid',
+          senderWid: 'creator@lid',
+          authorWid: 'creator@lid',
+          context: 'private'
+        });
+
+        expect(result.response).toEqual({ kind: 'none' });
+        expect(harness.flowEngine.promptChoice).not.toHaveBeenCalled();
+        expect(harness.flowEngine.startFlow).toHaveBeenCalledTimes(1);
+        expect(harness.dataStore.values()).toContainEqual(expect.objectContaining({
+          eventId: 'evt-edit-owned'
+        }));
+        expect(harness.pluginContext.explainPermission).toHaveBeenCalledTimes(1);
+        expect(harness.pluginContext.explainPermission).toHaveBeenCalledWith(expect.objectContaining({
+          actorIdentityId: 'identity-creator'
+        }));
+      } finally {
+        harness.registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps /event edit selection open when free-text refinement has no matches', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-edit-refinement-db-'));
+    try {
+      const harness = await createCreationHarness(rootDir, parseEventsConfig({ enabled: true }));
+      try {
+        const db = eventsDatabase(harness.registry);
+        for (const [id, title, startsAt] of [
+          ['evt-edit-refine-one', 'Bouldering in Sintra', '2026-07-11T08:30:00.000Z'],
+          ['evt-edit-refine-two', 'Trad in Cascais', '2026-07-12T08:30:00.000Z']
+        ] as const) {
+          insertEventFixture(db, {
+            id,
+            pollWaMsgId: `poll-${id}`,
+            groupLifecycleStatus: 'poll_closed',
+            groupTitle: title,
+            startsAt
+          });
+        }
+        await harness.run('/event edit', {
+          chatId: 'creator@lid',
+          senderWid: 'creator@lid',
+          authorWid: 'creator@lid',
+          context: 'private'
+        });
+        const initialPrompt = harness.flowEngine.promptChoice.mock.calls.at(-1)?.[0];
+        const handler = eventEditSelectionHandler(harness.flowEngine);
+
+        await expect(handler({
+          flowPromptId: 'event-edit-initial-prompt',
+          purpose: 'official.community-events.edit.select',
+          subjectType: 'CommunityEventEditSelection',
+          subjectId: initialPrompt.subjectId,
+          voterIdentityId: 'identity-creator',
+          voterWid: 'creator@lid',
+          selectedOptions: [{
+            id: 'event-query',
+            label: 'Prison Break & Talismã',
+            number: 3,
+            isFreeText: true
+          }],
+          selectionRule: PollSelectionRule.SINGLE
+        }, harness.activeTransport)).resolves.toBe(true);
+
+        const refinedPrompt = harness.flowEngine.promptChoice.mock.calls.at(-1)?.[0];
+        expect(refinedPrompt.subjectId).not.toBe(initialPrompt.subjectId);
+        expect(refinedPrompt).toMatchObject({
+          question: (eventsManifest.defaultMessages['official.community-events.edit.noMatches'] ?? '')
+            .replace('{query}', 'Prison Break & Talismã'),
+          options: [],
+          freeTextOption: {
+            id: 'event-query',
+            label: eventsManifest.defaultMessages['official.community-events.edit.refine']
+          },
+          eligibleVoterIdentityIds: ['identity-creator']
+        });
+        expect(harness.flowEngine.startFlow).not.toHaveBeenCalled();
+        expect(harness.flowEngine.acknowledgePromptLock)
+          .toHaveBeenCalledWith('event-edit-initial-prompt');
+        expect(await harness.ephemeralStore.get(`event-edit-selection:${initialPrompt.subjectId}`))
+          .toBeUndefined();
+        expect(await harness.ephemeralStore.get(`event-edit-selection:${refinedPrompt.subjectId}`))
+          .toBeDefined();
+      } finally {
+        harness.registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('cancels an active /event edit selector even when its prompt is already terminal', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-edit-selection-cancel-db-'));
+    try {
+      const harness = await createCreationHarness(rootDir, parseEventsConfig({ enabled: true }));
+      try {
+        const db = eventsDatabase(harness.registry);
+        for (const id of ['evt-edit-cancel-one', 'evt-edit-cancel-two']) {
+          insertEventFixture(db, {
+            id,
+            pollWaMsgId: `poll-${id}`,
+            groupLifecycleStatus: 'poll_closed'
+          });
+        }
+        await harness.run('/event edit', {
+          chatId: 'creator@lid',
+          senderWid: 'creator@lid',
+          authorWid: 'creator@lid',
+          context: 'private'
+        });
+        const promptInput = harness.flowEngine.promptChoice.mock.calls.at(-1)?.[0];
+        harness.flowEngine.cancelPromptBySubject.mockResolvedValueOnce(0);
+        const cancellation = harness.cancellationRegistrations.find((registration) =>
+          registration.workflowId === 'event-edit-selection'
+        );
+
+        const result = await cancellation?.cancel({
+          message: normalizedMessage({
+            body: '/cancel',
+            chatId: 'creator@lid',
+            senderWid: 'creator@lid',
+            authorWid: 'creator@lid',
+            context: 'private'
+          }),
+          actor: testActor('creator@lid', ['creator@lid', 'creator@c.us']),
+          actorIdentityId: 'identity-creator',
+          actorWid: 'creator@lid',
+          scopeIds: [],
+          cancelledFlows: []
+        });
+
+        expect(result).toMatchObject({
+          workflowId: 'event-edit-selection',
+          cancelled: true,
+          text: eventsManifest.defaultMessages['official.community-events.cancelled']
+        });
+        expect(harness.flowEngine.cancelPromptBySubject).toHaveBeenCalledWith({
+          purpose: 'official.community-events.edit.select',
+          subjectId: promptInput.subjectId
+        });
+        expect(await harness.ephemeralStore.get(`event-edit-selection:${promptInput.subjectId}`))
+          .toBeUndefined();
+        expect(await harness.ephemeralStore.get('event-edit-selection-active-identity:identity-creator'))
+          .toBeUndefined();
+      } finally {
+        harness.registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
   it('blocks /event edit when the requested scope contains multiple eligible events for the subgroup', async () => {
     const rootDir = mkdtempSync(path.join(tmpdir(), 'events-subgroup-ambiguity-db-'));
     try {
@@ -2964,7 +3249,7 @@ describe('official.community-events command flow startup', () => {
           handled: true,
           response: {
             kind: 'text',
-            text: eventsManifest.defaultMessages['official.community-events.edit.ambiguous']
+            text: eventsManifest.defaultMessages['official.community-events.update.ambiguous']
           }
         });
         expect(harness.flowEngine.startFlow).not.toHaveBeenCalled();
@@ -3066,6 +3351,7 @@ async function createCreationHarness(
     startFlowForIdentity: startFlow,
     registerPromptHandler: vi.fn(),
     getSessionSnapshot: vi.fn(),
+    acknowledgePromptLock: vi.fn().mockResolvedValue(true),
     cancelPromptBySubject: vi.fn().mockResolvedValue(1),
     promptChoice: vi.fn().mockResolvedValue({
       flowPromptId: 'location-prompt',
@@ -3551,6 +3837,17 @@ function locationSelectionHandler(flowEngine: {
     purpose === 'official.community-events.location.select'
   );
   expect(handlerCall).toBeDefined();
+  return handlerCall?.[1] as (...args: any[]) => Promise<boolean>;
+}
+
+function eventEditSelectionHandler(flowEngine: {
+  registerPromptHandler: ReturnType<typeof vi.fn>;
+}) {
+  const handlerCall = flowEngine.registerPromptHandler.mock.calls.find(([purpose]) =>
+    purpose === 'official.community-events.edit.select'
+  );
+  expect(handlerCall).toBeDefined();
+  expect(handlerCall?.[2]).toEqual({ recoverLocked: true });
   return handlerCall?.[1] as (...args: any[]) => Promise<boolean>;
 }
 
