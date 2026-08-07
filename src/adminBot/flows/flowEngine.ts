@@ -21,6 +21,7 @@ import { requireStableIdentityAddress, type MessageActor } from '../../platform/
 import { parseNumberedChoices } from './choiceParser';
 import {
   FlowPromptManager,
+  type FlowPromptExpirationResult,
   type FlowPromptLock,
   type FlowPromptObservationResult,
   type FlowPromptPromptInput,
@@ -663,6 +664,14 @@ export class FlowEngine {
 
   promptChoice(input: FlowPromptPromptInput, transport: TransportAdapter = this.transport): Promise<FlowPromptPromptResult> {
     return this.prompts.prompt(input, transport);
+  }
+
+  expirePromptIfDue(
+    flowPromptId: string,
+    transport: TransportAdapter = this.transport,
+    now = new Date()
+  ): Promise<FlowPromptExpirationResult> {
+    return this.prompts.expireIfDue(flowPromptId, transport, now);
   }
 
   lockPromptBySubject(input: {

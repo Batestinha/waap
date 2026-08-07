@@ -100,6 +100,8 @@ export interface FlowPromptPromptInput {
   announceLock?: boolean | undefined;
   scheduleReconciliation?: boolean | undefined;
   expiresAt?: Date | undefined;
+  /** Persisted localized notice for standalone prompt expiry. False disables it. */
+  expirationNoticeText?: string | false | undefined;
   t?: TranslateFn | undefined;
 }
 
@@ -110,6 +112,13 @@ export interface FlowPromptPromptResult {
   deliveryCompletedNow: boolean;
   privateDeliveryFallback?: PrivateDeliveryFallbackResult | undefined;
 }
+
+export type FlowPromptExpirationResult =
+  | { status: 'expired'; flowPromptId: string; noticeSent: boolean }
+  | { status: 'deferred'; flowPromptId: string; expiresAt: Date }
+  | { status: 'inactive'; flowPromptId: string }
+  | { status: 'session-owned'; flowPromptId: string }
+  | { status: 'missing'; flowPromptId: string };
 
 export interface FlowPromptLock {
   flowPromptId: string;
@@ -160,6 +169,7 @@ interface NormalizedFlowPromptPromptInput {
   combineTextEntries: boolean;
   scheduleReconciliation: boolean;
   expiresAt?: Date | undefined;
+  expirationNoticeText?: string | false | undefined;
   t?: TranslateFn | undefined;
 }
 
@@ -192,6 +202,7 @@ export class FlowPromptManager {
 
   async prompt(input: FlowPromptPromptInput, transport: TransportAdapter): Promise<FlowPromptPromptResult> {
     const normalized = normalizePromptInput(input);
+    const expirationNoticeText = resolvedExpirationNoticeText(normalized, this.fallbackT);
     const deliveryKey = normalized.questionSendOptions?.idempotencyKey?.trim() || `flow-prompt:${randomUUID()}`;
     let flowPrompt = await this.db.flowPrompt.findUnique({
       where: { deliveryKey },
@@ -222,7 +233,8 @@ export class FlowPromptManager {
             deliveryRoute: 'primary',
             ...(normalized.subjectType ? { subjectType: normalized.subjectType } : {}),
             ...(normalized.subjectId ? { subjectId: normalized.subjectId } : {}),
-            ...(normalized.expiresAt ? { expiresAt: normalized.expiresAt } : {})
+            ...(normalized.expiresAt ? { expiresAt: normalized.expiresAt } : {}),
+            ...(expirationNoticeText ? { expirationNoticeText } : {})
           },
           include: { messages: true }
         });
@@ -237,7 +249,10 @@ export class FlowPromptManager {
         flowPrompt = raced;
       }
     }
-    assertMatchingFlowPromptDelivery(flowPrompt, normalized, deliveryKey);
+    assertMatchingFlowPromptDelivery(flowPrompt, normalized, deliveryKey, expirationNoticeText);
+    if (!flowPrompt.flowSessionId && flowPrompt.expiresAt) {
+      await scheduleFlowPromptExpirationJob(this.queue, flowPrompt.id, flowPrompt.expiresAt);
+    }
     const plan = parseFlowPromptDeliveryPlan(flowPrompt.deliveryPlanJson);
     if (!plan) {
       throw new Error(`FlowPrompt ${flowPrompt.id} is missing a valid durable delivery plan.`);
@@ -573,6 +588,118 @@ export class FlowPromptManager {
       data: { status: FlowPromptStatus.CANCELLED }
     });
     return result.count;
+  }
+
+  async expireIfDue(
+    flowPromptId: string,
+    transport: TransportAdapter,
+    now = new Date()
+  ): Promise<FlowPromptExpirationResult> {
+    let flowPrompt = await this.db.flowPrompt.findUnique({
+      where: { id: flowPromptId }
+    });
+    if (!flowPrompt) {
+      return { status: 'missing', flowPromptId };
+    }
+    if (!promptSubjectBelongsToRuntime(flowPrompt.subjectType, this.runtimeBindingId)) {
+      return { status: 'inactive', flowPromptId };
+    }
+    if (flowPrompt.flowSessionId) {
+      return { status: 'session-owned', flowPromptId };
+    }
+    if (!flowPrompt.expiresAt) {
+      return { status: 'inactive', flowPromptId };
+    }
+    if (flowPrompt.expiresAt > now) {
+      await scheduleFlowPromptExpirationJob(this.queue, flowPrompt.id, flowPrompt.expiresAt);
+      return { status: 'deferred', flowPromptId, expiresAt: flowPrompt.expiresAt };
+    }
+    if (
+      flowPrompt.status === FlowPromptStatus.PENDING_DELIVERY
+      || flowPrompt.status === FlowPromptStatus.OPEN
+    ) {
+      const expired = await this.db.flowPrompt.updateMany({
+        where: {
+          id: flowPrompt.id,
+          status: { in: [FlowPromptStatus.PENDING_DELIVERY, FlowPromptStatus.OPEN] },
+          expiresAt: { lte: now }
+        },
+        data: { status: FlowPromptStatus.EXPIRED }
+      });
+      if (expired.count === 1) {
+        flowPrompt = { ...flowPrompt, status: FlowPromptStatus.EXPIRED };
+      } else {
+        const raced = await this.db.flowPrompt.findUnique({ where: { id: flowPrompt.id } });
+        if (!raced) {
+          return { status: 'missing', flowPromptId };
+        }
+        flowPrompt = raced;
+      }
+    }
+    if (flowPrompt.status !== FlowPromptStatus.EXPIRED) {
+      return { status: 'inactive', flowPromptId };
+    }
+    if (flowPrompt.expirationNoticeSentAt || !flowPrompt.expirationNoticeText) {
+      return {
+        status: 'expired',
+        flowPromptId,
+        noticeSent: Boolean(flowPrompt.expirationNoticeSentAt)
+      };
+    }
+    if (!flowPrompt.deliveryCompletedAt) {
+      await this.db.flowPrompt.updateMany({
+        where: {
+          id: flowPrompt.id,
+          status: FlowPromptStatus.EXPIRED,
+          expirationNoticeSentAt: null
+        },
+        data: {
+          expirationNoticeSentAt: now,
+          expirationNoticeLastError: null
+        }
+      });
+      return { status: 'expired', flowPromptId, noticeSent: false };
+    }
+
+    try {
+      const plan = parseFlowPromptDeliveryPlan(flowPrompt.deliveryPlanJson);
+      if (!plan) {
+        throw new Error(`FlowPrompt ${flowPrompt.id} is missing a valid durable delivery plan.`);
+      }
+      const route = flowPromptDeliveryRoute(flowPrompt.deliveryRoute);
+      const chatIds = unique(activeFlowPromptDeliveryParts(plan, route).map((part) => part.chatId));
+      if (chatIds.length === 0) {
+        throw new Error(`FlowPrompt ${flowPrompt.id} has no active expiry-notice destination.`);
+      }
+      for (const [index, chatId] of chatIds.entries()) {
+        await transport.sendText(chatId, flowPrompt.expirationNoticeText, {
+          idempotencyKey: `flow-prompt:${flowPrompt.id}:expired:${index}`,
+          requiredRemoteChatId: chatId
+        });
+      }
+      await this.db.flowPrompt.updateMany({
+        where: {
+          id: flowPrompt.id,
+          status: FlowPromptStatus.EXPIRED,
+          expirationNoticeSentAt: null
+        },
+        data: {
+          expirationNoticeSentAt: now,
+          expirationNoticeLastError: null
+        }
+      });
+      return { status: 'expired', flowPromptId, noticeSent: true };
+    } catch (error) {
+      await this.db.flowPrompt.updateMany({
+        where: {
+          id: flowPrompt.id,
+          status: FlowPromptStatus.EXPIRED,
+          expirationNoticeSentAt: null
+        },
+        data: { expirationNoticeLastError: errorMessage(error) }
+      });
+      throw error;
+    }
   }
 
   async reconcile(flowPromptId: string, transport: TransportAdapter): Promise<FlowPromptObservationResult[]> {
@@ -1063,8 +1190,25 @@ function normalizePromptInput(input: FlowPromptPromptInput): NormalizedFlowPromp
     ...(input.stepId ? { stepId: input.stepId } : {}),
     ...(input.subjectType ? { subjectType: input.subjectType } : {}),
     ...(input.subjectId ? { subjectId: input.subjectId } : {}),
-    ...(input.expiresAt ? { expiresAt: input.expiresAt } : {})
+    ...(input.expiresAt ? { expiresAt: input.expiresAt } : {}),
+    ...(input.expirationNoticeText !== undefined
+      ? { expirationNoticeText: input.expirationNoticeText }
+      : {})
   };
+}
+
+function resolvedExpirationNoticeText(
+  input: NormalizedFlowPromptPromptInput,
+  fallbackT: TranslateFn
+): string | undefined {
+  if (!input.expiresAt || input.flowSessionId || input.expirationNoticeText === false) {
+    return undefined;
+  }
+  return nonBlankExactText(
+    typeof input.expirationNoticeText === 'string'
+      ? input.expirationNoticeText
+      : (input.t ?? fallbackT)('core.flow.expired')
+  );
 }
 
 function normalizeOptions(
@@ -1560,7 +1704,8 @@ async function sendFlowPromptDeliveryPart(
 function assertMatchingFlowPromptDelivery(
   flowPrompt: FlowPrompt,
   input: NormalizedFlowPromptPromptInput,
-  deliveryKey: string
+  deliveryKey: string,
+  expirationNoticeText: string | undefined
 ): void {
   if (
     flowPrompt.deliveryKey !== deliveryKey ||
@@ -1568,7 +1713,9 @@ function assertMatchingFlowPromptDelivery(
     (flowPrompt.flowSessionId ?? undefined) !== input.flowSessionId ||
     (flowPrompt.stepId ?? undefined) !== input.stepId ||
     (flowPrompt.subjectType ?? undefined) !== input.subjectType ||
-    (flowPrompt.subjectId ?? undefined) !== input.subjectId
+    (flowPrompt.subjectId ?? undefined) !== input.subjectId ||
+    (flowPrompt.expiresAt?.getTime() ?? undefined) !== input.expiresAt?.getTime() ||
+    (flowPrompt.expirationNoticeText ?? undefined) !== expirationNoticeText
   ) {
     throw new Error(`FlowPrompt delivery key ${deliveryKey} is already bound to a different prompt.`);
   }
@@ -1731,6 +1878,20 @@ export async function scheduleFlowPromptReconciliationJobs(
       }
     );
   }
+}
+
+export async function scheduleFlowPromptExpirationJob(
+  queue: BotJobQueue | undefined,
+  flowPromptId: string,
+  expiresAt: Date
+): Promise<void> {
+  if (!queue) {
+    return;
+  }
+  await enqueueJob(queue, 'flowPrompt.expire', { flowPromptId }, {
+    delay: Math.max(0, expiresAt.getTime() - Date.now()),
+    jobId: `flowPrompt.expire:${flowPromptId}:${expiresAt.getTime()}`
+  });
 }
 
 function unique(values: string[]): string[] {

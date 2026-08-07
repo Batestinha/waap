@@ -20,4 +20,27 @@ describe('processBotJob', () => {
 
     expect(flowEngine.expireSessionIfDue).toHaveBeenCalledWith('flow-session-1');
   });
+
+  it('dispatches standalone flow prompt expiration jobs through the flow engine', async () => {
+    const flowEngine = {
+      expirePromptIfDue: vi.fn().mockResolvedValue({
+        status: 'expired',
+        flowPromptId: 'flow-prompt-1',
+        noticeSent: true
+      })
+    };
+    const transport = {};
+
+    await processBotJob({
+      data: {
+        type: 'flowPrompt.expire',
+        payload: { flowPromptId: 'flow-prompt-1' }
+      }
+    } as Job<BotJob, void, JobType>, {
+      flowEngine,
+      transport
+    } as never);
+
+    expect(flowEngine.expirePromptIfDue).toHaveBeenCalledWith('flow-prompt-1', transport);
+  });
 });

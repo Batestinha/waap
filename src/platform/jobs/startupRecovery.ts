@@ -1,6 +1,7 @@
 import { FlowPromptStatus, FlowSessionStatus, OutboxStatus, type PrismaClient } from '@prisma/client';
 import { prisma } from '../db/prisma';
 import {
+  scheduleFlowPromptExpirationJob,
   scheduleFlowPromptReconciliationJobs
 } from '../../adminBot/flows/flowPromptManager';
 import { scheduleFlowSessionExpirationJob } from '../../adminBot/flows/flowEngine';
@@ -13,6 +14,7 @@ import {
 export interface StartupRecoveryResult {
   pendingOutboxMessages: number;
   openFlowPrompts: number;
+  expiringStandaloneFlowPrompts: number;
   expiredFlowSessions: number;
 }
 
@@ -22,7 +24,7 @@ export async function recoverStartupJobs(
   runtimeBindingId?: string | undefined
 ): Promise<StartupRecoveryResult> {
   const now = new Date();
-  const [pendingOutboxMessages, openFlowPrompts, activeFlowSessions] = await Promise.all([
+  const [pendingOutboxMessages, openFlowPrompts, expiringStandaloneFlowPrompts, activeFlowSessions] = await Promise.all([
     db.outboxMessage.count({
       where: {
         ...(runtimeBindingId ? { runtimeBindingId } : {}),
@@ -35,6 +37,25 @@ export async function recoverStartupJobs(
         OR: [
           { expiresAt: null },
           { expiresAt: { gt: now } }
+        ]
+      },
+      select: {
+        id: true,
+        expiresAt: true,
+        subjectType: true
+      }
+    }),
+    db.flowPrompt.findMany({
+      where: {
+        flowSessionId: null,
+        expiresAt: { not: null },
+        OR: [
+          { status: { in: [FlowPromptStatus.PENDING_DELIVERY, FlowPromptStatus.OPEN] } },
+          {
+            status: FlowPromptStatus.EXPIRED,
+            expirationNoticeText: { not: null },
+            expirationNoticeSentAt: null
+          }
         ]
       },
       select: {
@@ -57,6 +78,10 @@ export async function recoverStartupJobs(
     promptSubjectBelongsToRuntime(flowPrompt.subjectType, runtimeBindingId) &&
     !promptUsesLocalReconciliation(flowPrompt.subjectType)
   );
+  const recoverableExpiringFlowPrompts = expiringStandaloneFlowPrompts.filter((flowPrompt) =>
+    Boolean(flowPrompt.expiresAt)
+    && promptSubjectBelongsToRuntime(flowPrompt.subjectType, runtimeBindingId)
+  );
 
   if (pendingOutboxMessages > 0) {
     await enqueueJob(queue, 'outbox.send', { limit: 25 }, {
@@ -71,6 +96,10 @@ export async function recoverStartupJobs(
     await scheduleFlowPromptReconciliationJobs(queue, flowPrompt.id, flowPrompt.expiresAt ?? undefined);
   }
 
+  for (const flowPrompt of recoverableExpiringFlowPrompts) {
+    await scheduleFlowPromptExpirationJob(queue, flowPrompt.id, flowPrompt.expiresAt!);
+  }
+
   for (const flowSession of activeFlowSessions) {
     await scheduleFlowSessionExpirationJob(queue, flowSession.id, flowSession.expiresAt);
   }
@@ -78,6 +107,7 @@ export async function recoverStartupJobs(
   return {
     pendingOutboxMessages,
     openFlowPrompts: recoverableFlowPrompts.length,
+    expiringStandaloneFlowPrompts: recoverableExpiringFlowPrompts.length,
     expiredFlowSessions: activeFlowSessions.filter((session) => session.expiresAt < now).length
   };
 }

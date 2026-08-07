@@ -27,6 +27,9 @@ export async function processBotJob(job: Job<BotJob, void, JobType>, deps: BotJo
     case 'flowSession.expire':
       await deps.flowEngine.expireSessionIfDue(job.data.payload.flowSessionId);
       break;
+    case 'flowPrompt.expire':
+      await deps.flowEngine.expirePromptIfDue(job.data.payload.flowPromptId, deps.transport);
+      break;
     case 'flowPrompt.reconcile': {
       const results = await deps.flowEngine.reconcilePrompt(job.data.payload.flowPromptId, deps.transport);
       await deps.flowEngine.dispatchPromptObservationResults(results, deps.transport);

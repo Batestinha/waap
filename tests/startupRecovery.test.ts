@@ -21,7 +21,12 @@ describe('recoverStartupJobs', () => {
 
     const result = await recoverStartupJobs(queue as unknown as BotJobQueue, db as unknown as PrismaClient);
 
-    expect(result).toEqual({ pendingOutboxMessages: 0, openFlowPrompts: 0, expiredFlowSessions: 0 });
+    expect(result).toEqual({
+      pendingOutboxMessages: 0,
+      openFlowPrompts: 0,
+      expiringStandaloneFlowPrompts: 0,
+      expiredFlowSessions: 0
+    });
     expect(queue.add).not.toHaveBeenCalled();
     expect(db.outboxMessage.count).toHaveBeenCalledWith({
       where: {
@@ -63,7 +68,12 @@ describe('recoverStartupJobs', () => {
 
     const result = await recoverStartupJobs(queue as unknown as BotJobQueue, db as unknown as PrismaClient);
 
-    expect(result).toEqual({ pendingOutboxMessages: 3, openFlowPrompts: 1, expiredFlowSessions: 1 });
+    expect(result).toEqual({
+      pendingOutboxMessages: 3,
+      openFlowPrompts: 1,
+      expiringStandaloneFlowPrompts: 1,
+      expiredFlowSessions: 1
+    });
     expect(queue.add).toHaveBeenCalledWith(
       'outbox.send',
       { type: 'outbox.send', payload: { limit: 25 } },
@@ -80,6 +90,13 @@ describe('recoverStartupJobs', () => {
       expect.objectContaining({
         delay: 5_000,
         jobId: 'flowPrompt.reconcile%3Aflow-prompt-1%3A0'
+      })
+    );
+    expect(queue.add).toHaveBeenCalledWith(
+      'flowPrompt.expire',
+      { type: 'flowPrompt.expire', payload: { flowPromptId: 'flow-prompt-1' } },
+      expect.objectContaining({
+        jobId: `flowPrompt.expire%3Aflow-prompt-1%3A${expiresAt.getTime()}`
       })
     );
     expect(queue.add).toHaveBeenCalledWith(

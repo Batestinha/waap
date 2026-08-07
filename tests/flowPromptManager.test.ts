@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FlowPromptStatus, PollSelectionRule, type PrismaClient } from '@prisma/client';
 import type { AuditLogger, AuditRecordInput } from '../src/platform/audit/auditLog';
 import { FlowPromptManager } from '../src/adminBot/flows/flowPromptManager';
@@ -18,6 +18,9 @@ import { IdentityAddressTestDouble } from './identityAddressTestDouble';
 import type { TranslateFn } from '../src/platform/i18n';
 
 describe('FlowPromptManager', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
   it('uses submitted numbered text instead of polls for private multiple-choice prompts', async () => {
     const fixture = createFlowPromptFixture();
     const transport = new MockTransportAdapter();
@@ -96,6 +99,79 @@ describe('FlowPromptManager', () => {
         jobId: `flowPrompt.reconcile%3A${prompt.flowPromptId}%3A0`
       })
     );
+  });
+
+  it('durably expires a standalone prompt and sends one localized idempotent notice', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-08-07T21:00:00.000Z'));
+    const queue = { add: vi.fn().mockResolvedValue(undefined) };
+    const fixture = createFlowPromptFixture(queue);
+    const transport = new MockTransportAdapter();
+    const expiresAt = new Date('2026-08-07T21:30:00.000Z');
+
+    const prompt = await fixture.manager.prompt({
+      purpose: 'test.expiring',
+      subjectId: 'subject-expiring',
+      question: 'Choose one',
+      options: numberedOptions(2),
+      recipientWids: ['owner@c.us'],
+      eligibleVoterIdentityIds: ['identity:owner@c.us'],
+      expiresAt,
+      t: (key) => key === 'core.flow.expired' ? 'Localized expiry.' : key
+    }, transport);
+
+    expect(fixture.flowPrompts[0]).toMatchObject({
+      expirationNoticeText: 'Localized expiry.',
+      expirationNoticeSentAt: null
+    });
+    expect(queue.add).toHaveBeenCalledWith(
+      'flowPrompt.expire',
+      { type: 'flowPrompt.expire', payload: { flowPromptId: prompt.flowPromptId } },
+      expect.objectContaining({
+        delay: 30 * 60_000,
+        jobId: `flowPrompt.expire%3A${prompt.flowPromptId}%3A${expiresAt.getTime()}`
+      })
+    );
+
+    vi.setSystemTime(expiresAt);
+    await expect(fixture.manager.expireIfDue(prompt.flowPromptId, transport, expiresAt))
+      .resolves.toEqual({ status: 'expired', flowPromptId: prompt.flowPromptId, noticeSent: true });
+    await expect(fixture.manager.expireIfDue(prompt.flowPromptId, transport, expiresAt))
+      .resolves.toEqual({ status: 'expired', flowPromptId: prompt.flowPromptId, noticeSent: true });
+
+    expect(fixture.flowPrompts[0]).toMatchObject({
+      status: FlowPromptStatus.EXPIRED,
+      expirationNoticeSentAt: expiresAt,
+      expirationNoticeLastError: null
+    });
+    expect(transport.sentMessages.filter((message) => (
+      message.kind === 'text' && (message.payload as { text: string }).text === 'Localized expiry.'
+    ))).toHaveLength(1);
+  });
+
+  it('leaves session-owned prompt expiry to its FlowSession', async () => {
+    const fixture = createFlowPromptFixture();
+    const transport = new MockTransportAdapter();
+    const expiresAt = new Date('2026-08-07T21:30:00.000Z');
+
+    const prompt = await fixture.manager.prompt({
+      purpose: 'test.session-owned',
+      flowSessionId: 'flow-session-1',
+      stepId: 'choice',
+      question: 'Choose one',
+      options: numberedOptions(2),
+      recipientWids: ['owner@c.us'],
+      eligibleVoterIdentityIds: ['identity:owner@c.us'],
+      expiresAt,
+      t: (key) => key === 'core.flow.expired' ? 'Must not be persisted.' : key
+    }, transport);
+
+    expect(fixture.flowPrompts[0]?.expirationNoticeText).toBeNull();
+    await expect(fixture.manager.expireIfDue(prompt.flowPromptId, transport, expiresAt))
+      .resolves.toEqual({ status: 'session-owned', flowPromptId: prompt.flowPromptId });
+    expect(transport.sentMessages.some((message) => (
+      message.kind === 'text' && (message.payload as { text: string }).text === 'Must not be persisted.'
+    ))).toBe(false);
   });
 
   it('does not enqueue generic reconciliation when a prompt owns local readback', async () => {
@@ -1707,6 +1783,9 @@ function createFlowPromptFixture(
           deliveryLastError: null,
           deliveryFailedAt: null,
           deliveryCompletedAt: null,
+          expirationNoticeText: null,
+          expirationNoticeSentAt: null,
+          expirationNoticeLastError: null,
           ...args.data
         };
         flowPromptSequence += 1;
@@ -1723,11 +1802,15 @@ function createFlowPromptFixture(
           );
           const routeMatches = !where.deliveryRoute || row.deliveryRoute === where.deliveryRoute;
           const completedMatches = where.deliveryCompletedAt !== null || row.deliveryCompletedAt === null;
+          const noticeSentMatches = where.expirationNoticeSentAt !== null || row.expirationNoticeSentAt === null;
+          const expiresAtMatches = !where.expiresAt?.lte || (
+            row.expiresAt && row.expiresAt.getTime() <= where.expiresAt.lte.getTime()
+          );
           const relationMatches = !where.messages?.none || !messages.some((message) => (
             message.flowPromptId === row.id &&
             (!where.messages.none.deliveryPartKey?.in || where.messages.none.deliveryPartKey.in.includes(message.deliveryPartKey))
           ));
-          return (!where.id || row.id === where.id) && statusMatches && routeMatches && completedMatches && relationMatches;
+          return (!where.id || row.id === where.id) && statusMatches && routeMatches && completedMatches && noticeSentMatches && expiresAtMatches && relationMatches;
         });
         for (const row of rows) {
           Object.assign(row, args.data);

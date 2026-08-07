@@ -1356,6 +1356,9 @@ model FlowPrompt {
   deliveryLastError            String?
   deliveryFailedAt             DateTime?
   deliveryCompletedAt          DateTime?
+  expirationNoticeText         String?
+  expirationNoticeSentAt       DateTime?
+  expirationNoticeLastError    String?
   createdAt                    DateTime            @default(now())
   flowSession                  FlowSession?        @relation(fields: [flowSessionId], references: [id], onDelete: Cascade)
   lockedByIdentity             WaIdentity?         @relation("FlowPromptLockedBy", fields: [lockedByIdentityId], references: [id], onDelete: SetNull)
@@ -1365,6 +1368,7 @@ model FlowPrompt {
   @@index([flowSessionId, stepId, status])
   @@index([purpose, subjectId, status])
   @@index([status, expiresAt])
+  @@index([flowSessionId, status, expiresAt, expirationNoticeSentAt])
   @@index([lockedByIdentityId])
 }
 
