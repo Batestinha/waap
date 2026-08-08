@@ -2577,7 +2577,7 @@ describe('official.community-events command flow startup', () => {
           state = resolution.state;
         }
         expect(definition.steps['confirm-climbing'].promptForState(state))
-          .toContain('Managed subgroup cleanup:');
+          .not.toContain('Managed subgroup cleanup:');
         expect(definition.steps['confirm-climbing'].promptForState(state))
           .toContain('Confirming marks the event completed now');
         const confirmation = resolveFlowStepInput(definition, state, '1');

@@ -62,7 +62,7 @@
   "official.piwigo-gallery.flow.event.choice": "{title} — {date}, em {place} — {eventId}",
   "official.piwigo-gallery.flow.where": "Onde foste?",
   "official.piwigo-gallery.flow.when": "Quando foi? Usa dd-mm-aaaa.",
-  "official.piwigo-gallery.flow.with": "Quem esteve presente? Responde com um ou mais números.",
+  "official.piwigo-gallery.flow.with": "Quem esteve presente?",
   "official.piwigo-gallery.flow.confirm": "Começar a recolher documentos para a galeria com estas respostas?",
   "official.piwigo-gallery.flow.confirm.where": "Onde",
   "official.piwigo-gallery.flow.confirm.when": "Quando",

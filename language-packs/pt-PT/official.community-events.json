@@ -76,7 +76,7 @@
   "official.community-events.lifecycle.group.none": "Nao iniciado",
   "official.community-events.flow.profile": "Que tipo de evento?",
   "official.community-events.flow.confirm": "Criar este evento?\n\n{summary}",
-  "official.community-events.flow.confirmSummary": "{profile}\nQuando: {startsAt}\nLimpeza do subgrupo gerido: {cleanupAt}",
+  "official.community-events.flow.confirmSummary": "{profile}\nQuando: {startsAt}",
   "official.community-events.flow.complete": "A criar o evento.",
   "official.community-events.flow.yes": "Sim",
   "official.community-events.flow.no": "Nao",
