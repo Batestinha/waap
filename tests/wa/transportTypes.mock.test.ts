@@ -13,9 +13,7 @@ describe('MockTransportAdapter plugin runtime support', () => {
   it('records new group and message operations', async () => {
     const transport = new MockTransportAdapter();
 
-    await expect(transport.createGroup('Created Group', ['user@c.us'], {
-      parentGroupId: 'community@g.us'
-    })).resolves.toMatchObject({
+    await expect(transport.createGroup('Created Group', ['user@c.us'])).resolves.toMatchObject({
       chatId: 'mock-created-group-1@g.us',
       title: 'Created Group',
       participants: {
@@ -71,9 +69,7 @@ describe('MockTransportAdapter plugin runtime support', () => {
       'deleteChat'
     ]);
     expect(transport.sentMessages[0]).toMatchObject({
-      payload: {
-        options: { parentGroupId: 'community@g.us' }
-      }
+      payload: { options: undefined }
     });
     await expect(transport.getKnownGroups()).resolves.toContainEqual({
       chatId: 'mock-created-group-1@g.us',

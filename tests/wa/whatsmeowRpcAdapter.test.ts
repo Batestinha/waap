@@ -603,7 +603,7 @@ describe('WhatsmeowRpcAdapter', () => {
     }));
   });
 
-  it('creates child groups through the daemon RPC API', async () => {
+  it('creates only standalone groups through the daemon RPC API', async () => {
     const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
       chatId: 'child@g.us',
       title: 'Child',
@@ -612,7 +612,6 @@ describe('WhatsmeowRpcAdapter', () => {
     const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
 
     await expect(adapter.createGroup('Child', ['member@lid'], {
-      parentGroupId: 'community@g.us',
       autoSendInviteV4: true,
       memberAddMode: true
     })).resolves.toMatchObject({ chatId: 'child@g.us' });
@@ -622,7 +621,6 @@ describe('WhatsmeowRpcAdapter', () => {
       body: JSON.stringify({
         title: 'Child',
         participantWids: ['member@lid'],
-        parentGroupId: 'community@g.us',
         autoSendInviteV4: true,
         memberAddMode: true
       })

@@ -25,7 +25,12 @@ import { qrCodeMatrix } from './qrCodeMatrix';
 import { preparePollContent } from './pollContract';
 import { splitTransportText } from './textChunking';
 import { whatsappOutboundMimeType } from './mediaMimeType';
-import { TransportProviderUnavailableError } from './transportErrors';
+import {
+  TransportCommunityLinkError,
+  TransportCommunitySubgroupCreationError,
+  TransportProviderUnavailableError,
+  type TransportCommunityLinkVerificationEvidence
+} from './transportErrors';
 import {
   loadTransportFileBuffer,
   OUTBOUND_DOCUMENT_MAX_BYTES
@@ -42,6 +47,7 @@ import type {
   CommunityLinkedGroup,
   CreateCommunityOptions,
   CreatedCommunity,
+  CreatedCommunitySubgroup,
   CreatedGroup,
   DownloadedMedia,
   GroupCapabilities,
@@ -92,6 +98,8 @@ const BAILEYS_CONNECT_WATCHDOG_TIMEOUT_MS = 10_000;
 const BAILEYS_VERSION_FETCH_TIMEOUT_MS = 5_000;
 const BAILEYS_RECONNECT_BASE_DELAY_MS = 250;
 const BAILEYS_RECONNECT_MAX_DELAY_MS = 10_000;
+const BAILEYS_COMMUNITY_LINK_VERIFICATION_ATTEMPTS = 8;
+const BAILEYS_COMMUNITY_LINK_VERIFICATION_DELAY_MS = 500;
 const BAILEYS_BROWSER_NAME = 'Chrome';
 const BAILEYS_RECONNECTABLE_DISCONNECT_STATUS_CODES = new Set([
   408, // connectionLost / timedOut
@@ -171,6 +179,7 @@ export class BaileysAdapter implements TransportAdapter {
   private readonly groups = new Map<string, GroupMetadata>();
   private readonly messages = new Map<string, WAMessage>();
   private readonly chatMessages = new Map<string, WAMessage[]>();
+  private communityMutationTail: Promise<void> = Promise.resolve();
 
   constructor(
     private readonly config: AppConfig,
@@ -625,14 +634,41 @@ export class BaileysAdapter implements TransportAdapter {
     const socket = await this.requireReadySocket();
     const created = await socket.groupCreate(title, participantWids.map(requireBaileysJid));
     this.rememberGroups([created]);
-    return {
-      chatId: platformWid(created.id),
-      title: created.subject || title,
-      participants: Object.fromEntries(participantWids.map((wid) => [wid, {
-        isGroupCreator: false,
-        isInviteV4Sent: false
-      }]))
-    };
+    return createdGroupResult(created, title, participantWids);
+  }
+
+  async createCommunitySubgroup(
+    title: string,
+    participantWids: string[],
+    parentCommunityJid: string
+  ): Promise<CreatedCommunitySubgroup> {
+    return this.serializeCommunityMutation(async () => {
+      const socket = await this.requireReadySocket();
+      const parentJid = requireBaileysJid(parentCommunityJid);
+      const metadata = await socket.groupCreate(title, participantWids.map(requireBaileysJid));
+      this.rememberGroups([metadata]);
+      const created = createdGroupResult(metadata, title, participantWids);
+      try {
+        await this.performVerifiedCommunityLinkMutation(
+          socket,
+          'link',
+          created.chatId,
+          parentJid
+        );
+      } catch (error) {
+        throw new TransportCommunitySubgroupCreationError(
+          'baileys',
+          platformWid(parentJid),
+          created,
+          error
+        );
+      }
+      return {
+        ...created,
+        parentCommunityJid: platformWid(parentJid),
+        linkVerified: true
+      };
+    });
   }
 
   async createCommunity(title: string, options?: CreateCommunityOptions): Promise<CreatedCommunity> {
@@ -839,13 +875,27 @@ export class BaileysAdapter implements TransportAdapter {
   }
 
   async linkCommunityGroup(childGroupJid: string, parentCommunityJid: string): Promise<void> {
-    const socket = await this.requireReadySocket();
-    await socket.communityLinkGroup(requireBaileysJid(childGroupJid), requireBaileysJid(parentCommunityJid));
+    await this.serializeCommunityMutation(async () => {
+      const socket = await this.requireReadySocket();
+      await this.performVerifiedCommunityLinkMutation(
+        socket,
+        'link',
+        childGroupJid,
+        parentCommunityJid
+      );
+    });
   }
 
   async unlinkCommunityGroup(childGroupJid: string, parentCommunityJid: string): Promise<void> {
-    const socket = await this.requireReadySocket();
-    await socket.communityUnlinkGroup(requireBaileysJid(childGroupJid), requireBaileysJid(parentCommunityJid));
+    await this.serializeCommunityMutation(async () => {
+      const socket = await this.requireReadySocket();
+      await this.performVerifiedCommunityLinkMutation(
+        socket,
+        'unlink',
+        childGroupJid,
+        parentCommunityJid
+      );
+    });
   }
 
   async leaveGroup(chatId: string): Promise<void> {
@@ -1418,9 +1468,141 @@ export class BaileysAdapter implements TransportAdapter {
     await socket.groupRequestParticipantsUpdate(requireBaileysJid(chatId), participantWids.map(requireBaileysJid), action);
   }
 
+  private serializeCommunityMutation<T>(operation: () => Promise<T>): Promise<T> {
+    const current = this.communityMutationTail.then(operation, operation);
+    this.communityMutationTail = current.then(
+      () => undefined,
+      () => undefined
+    );
+    return current;
+  }
+
+  private async performVerifiedCommunityLinkMutation(
+    socket: WASocket,
+    operation: 'link' | 'unlink',
+    childGroupJid: string,
+    parentCommunityJid: string
+  ): Promise<void> {
+    const childJid = requireBaileysJid(childGroupJid);
+    const parentJid = requireBaileysJid(parentCommunityJid);
+    let mutationAcknowledged = false;
+    let mutationError: unknown;
+    try {
+      if (operation === 'link') {
+        await socket.communityLinkGroup(childJid, parentJid);
+      } else {
+        await socket.communityUnlinkGroup(childJid, parentJid);
+      }
+      mutationAcknowledged = true;
+    } catch (error) {
+      mutationError = error;
+      logger.warn(
+        { error, operation, childGroupJid: childJid, parentCommunityJid: parentJid },
+        'Baileys community mutation returned an error; verifying authoritative Baileys state'
+      );
+    }
+
+    const verification = await this.verifyCommunityLinkWithBaileys(
+      socket,
+      childJid,
+      parentJid,
+      operation === 'link'
+    );
+    if (verification.confirmed) {
+      return;
+    }
+    throw new TransportCommunityLinkError(
+      operation,
+      'baileys',
+      platformWid(childJid),
+      platformWid(parentJid),
+      mutationAcknowledged,
+      verification.attempts,
+      mutationError
+    );
+  }
+
+  private async verifyCommunityLinkWithBaileys(
+    socket: WASocket,
+    childGroupJid: string,
+    parentCommunityJid: string,
+    expectedLinked: boolean
+  ): Promise<{
+    confirmed: boolean;
+    attempts: readonly TransportCommunityLinkVerificationEvidence[];
+  }> {
+    const attempts: TransportCommunityLinkVerificationEvidence[] = [];
+    for (let attempt = 1; attempt <= BAILEYS_COMMUNITY_LINK_VERIFICATION_ATTEMPTS; attempt += 1) {
+      if (attempt > 1) {
+        await delay(BAILEYS_COMMUNITY_LINK_VERIFICATION_DELAY_MS);
+      }
+      const [childResult, parentResult] = await Promise.allSettled([
+        socket.groupMetadata(childGroupJid),
+        socket.communityFetchLinkedGroups(parentCommunityJid)
+      ]);
+      const childParentCommunityJid = childResult.status === 'fulfilled'
+        ? platformWid(childResult.value.linkedParent) || null
+        : null;
+      if (childResult.status === 'fulfilled') {
+        this.rememberGroups([childResult.value]);
+      }
+      const parentListsChild = parentResult.status === 'fulfilled'
+        ? parentResult.value.linkedGroups.some((group) => platformWid(group.id) === platformWid(childGroupJid))
+        : null;
+      const evidence: TransportCommunityLinkVerificationEvidence = {
+        attempt,
+        childParentCommunityJid,
+        parentListsChild,
+        ...(childResult.status === 'rejected'
+          ? { childMetadataError: errorMessage(childResult.reason) }
+          : {}),
+        ...(parentResult.status === 'rejected'
+          ? { parentLinkedGroupsError: errorMessage(parentResult.reason) }
+          : {})
+      };
+      attempts.push(evidence);
+      if (
+        expectedLinked &&
+        childParentCommunityJid &&
+        childParentCommunityJid !== platformWid(parentCommunityJid)
+      ) {
+        return { confirmed: false, attempts };
+      }
+      const childMatches = expectedLinked
+        ? childParentCommunityJid === platformWid(parentCommunityJid)
+        : childResult.status === 'fulfilled' && childParentCommunityJid !== platformWid(parentCommunityJid);
+      const parentMatches = expectedLinked
+        ? parentListsChild === true
+        : parentListsChild === false;
+      if (childMatches && parentMatches) {
+        return { confirmed: true, attempts };
+      }
+    }
+    return { confirmed: false, attempts };
+  }
+
   private unsupported(method: string): Promise<never> {
     return Promise.reject(new Error(`Baileys transport does not support ${method} yet.`));
   }
+}
+
+function createdGroupResult(
+  metadata: GroupMetadata,
+  fallbackTitle: string,
+  participantWids: readonly string[]
+): CreatedGroup {
+  return {
+    chatId: platformWid(metadata.id),
+    title: metadata.subject || fallbackTitle,
+    participants: Object.fromEntries(participantWids.map((wid) => [wid, {
+      isGroupCreator: false,
+      isInviteV4Sent: false
+    }]))
+  };
+}
+
+async function delay(ms: number): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 async function loadBaileys(): Promise<BaileysModule> {

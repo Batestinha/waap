@@ -12,6 +12,7 @@ import type {
   CommunityLinkedGroup,
   CreateCommunityOptions,
   CreatedCommunity,
+  CreatedCommunitySubgroup,
   CreatedGroup,
   CreateGroupOptions,
   DownloadMediaToFileOptions,
@@ -418,6 +419,43 @@ export class MockTransportAdapter implements TransportAdapter {
           isInviteV4Sent: false
         }
       ]))
+    };
+  }
+
+  async createCommunitySubgroup(
+    title: string,
+    participantWids: string[],
+    parentCommunityJid: string
+  ): Promise<CreatedCommunitySubgroup> {
+    this.createdGroupCounter += 1;
+    const chatId = `mock-created-community-subgroup-${this.createdGroupCounter}@g.us`;
+    this.groups.push({ chatId, displayName: title });
+    this.groupMetadataSnapshots[chatId] = {
+      chatId,
+      linkedParent: parentCommunityJid,
+      metadataKeys: ['linkedParent'],
+      source: 'chat.groupMetadata'
+    };
+    const participants = Object.fromEntries(participantWids.map((participantWid) => [
+      participantWid,
+      {
+        statusCode: 200,
+        message: 'The participant was added successfully',
+        isGroupCreator: false,
+        isInviteV4Sent: false
+      }
+    ]));
+    this.sent.push({
+      chatId: parentCommunityJid,
+      kind: 'createCommunitySubgroup',
+      payload: { childGroupJid: chatId, title, participantWids }
+    });
+    return {
+      chatId,
+      title,
+      participants,
+      parentCommunityJid,
+      linkVerified: true
     };
   }
 

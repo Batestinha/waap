@@ -4,7 +4,6 @@ import { acceptedPairingCode } from '../../src/platform/transport/pairingCode';
 import {
   createTransportRouter as createPlatformTransportRouter,
   TransportCapabilityError,
-  TransportCommunityLinkVerificationPendingError,
   type TransportProviderBinding,
   type TransportRouterOptions
 } from '../../src/platform/transport/router';
@@ -725,7 +724,51 @@ describe('createTransportRouter', () => {
     expect(baileysFeatures.calls).toEqual(['start', 'createGroup:Event Crew:voter@lid']);
   });
 
-  it('does not hot-reissue a Baileys community link when verification remains unchanged', async () => {
+  it('routes createCommunitySubgroup exclusively to Baileys with authoritative participant addresses', async () => {
+    const stablePrimary = new RecordingTransport('whatsmeow@mock');
+    const baileysOwner = new RecordingTransport('baileys@mock');
+    const resolveDeliveryAddress = vi.fn(async (wid: string, providerId: TransportProviderRuntimeId) =>
+      providerId === 'baileys' && wid === 'member@lid' ? 'member@s.whatsapp.net' : wid
+    );
+    const transport = createPlatformTransportRouter([
+      {
+        id: 'whatsmeow',
+        adapter: stablePrimary,
+        capabilities: transportCapabilitySet(['start', 'stop', 'createCommunitySubgroup']),
+        eventMode: 'full'
+      },
+      {
+        id: 'baileys',
+        adapter: baileysOwner,
+        capabilities: transportCapabilitySet(['start', 'stop', 'createCommunitySubgroup']),
+        eventMode: 'silent'
+      }
+    ], {
+      mode: 'hybrid',
+      identityAddresses: {
+        resolveDeliveryAddress,
+        resolveMentionAddress: async (wid) => wid
+      }
+    });
+
+    await expect(transport.createCommunitySubgroup(
+      'Event Crew',
+      ['member@lid'],
+      'community@g.us'
+    )).resolves.toMatchObject({
+      parentCommunityJid: 'community@g.us',
+      linkVerified: true
+    });
+
+    expect(resolveDeliveryAddress).toHaveBeenCalledWith('member@lid', 'baileys');
+    expect(stablePrimary.calls).toEqual([]);
+    expect(baileysOwner.calls).toEqual([
+      'start',
+      'createCommunitySubgroup:Event Crew:member@s.whatsapp.net:community@g.us'
+    ]);
+  });
+
+  it('delegates a community link exactly once to its Baileys owner without router readback', async () => {
     vi.useFakeTimers();
     const stableReader = new StableCommunityReadTransport('whatsmeow@mock');
     const primary = new RecordingTransport('primary@mock', {
@@ -773,11 +816,9 @@ describe('createTransportRouter', () => {
 
     try {
       await transport.start({});
-      const linked = expect(
+      await expect(
         transport.linkCommunityGroup('child@g.us', 'community@g.us')
-      ).rejects.toBeInstanceOf(TransportCommunityLinkVerificationPendingError);
-      await vi.advanceTimersByTimeAsync(4_000);
-      await linked;
+      ).resolves.toBeUndefined();
     } finally {
       await transport.stop();
       vi.useRealTimers();
@@ -791,7 +832,7 @@ describe('createTransportRouter', () => {
     expect(webFeatures.calls).toEqual([]);
   });
 
-  it('does not hot-reissue a Baileys community unlink when verification remains unchanged', async () => {
+  it('delegates a community unlink exactly once to its Baileys owner without router readback', async () => {
     vi.useFakeTimers();
     const stableReader = new StableCommunityReadTransport('whatsmeow@mock');
     stableReader.observeLink('child@g.us', 'community@g.us');
@@ -842,11 +883,9 @@ describe('createTransportRouter', () => {
 
     try {
       await transport.start({});
-      const unlinked = expect(
+      await expect(
         transport.unlinkCommunityGroup('child@g.us', 'community@g.us')
-      ).rejects.toBeInstanceOf(TransportCommunityLinkVerificationPendingError);
-      await vi.advanceTimersByTimeAsync(4_000);
-      await unlinked;
+      ).resolves.toBeUndefined();
     } finally {
       await transport.stop();
       vi.useRealTimers();
@@ -860,7 +899,7 @@ describe('createTransportRouter', () => {
     expect(webFeatures.calls).toEqual([]);
   });
 
-  it('accepts stable whatsmeow verification while keeping the community mutation Baileys-only', async () => {
+  it('does not consult whatsmeow while invoking a Baileys-owned community mutation', async () => {
     const stableReader = new RecordingTransport('whatsmeow@mock');
     await stableReader.linkCommunityGroup('child@g.us', 'community@g.us');
     stableReader.calls.length = 0;
@@ -903,10 +942,10 @@ describe('createTransportRouter', () => {
     expect(baileysOwner.calls.filter((call) => call.startsWith('linkCommunityGroup:'))).toEqual([
       'linkCommunityGroup:child@g.us:community@g.us'
     ]);
-    expect(stableReader.calls).toContain('start');
+    expect(stableReader.calls).toEqual(['start', 'stop']);
   });
 
-  it('reports provider acknowledgement as pending with authoritative readback evidence', async () => {
+  it('returns the Baileys owner result without reconstructing link verification in the router', async () => {
     vi.useFakeTimers();
     const stableReader = new StableCommunityReadTransport('whatsmeow@mock');
     const primary = new RecordingTransport('primary@mock', {
@@ -952,42 +991,9 @@ describe('createTransportRouter', () => {
 
     try {
       await transport.start({});
-      const linked = transport
-        .linkCommunityGroup('child@g.us', 'community@g.us')
-        .catch((error: unknown) => error);
-      await vi.advanceTimersByTimeAsync(4_000);
-      const error = await linked;
-      expect(error).toBeInstanceOf(TransportCommunityLinkVerificationPendingError);
-      expect(error).toMatchObject({
-        code: 'community_link_verification_pending',
-        providerAcknowledged: true,
-        methodName: 'linkCommunityGroup',
-        providerId: 'baileys',
-        childGroupJid: 'child@g.us',
-        parentCommunityJid: 'community@g.us',
-        expectedLinked: true,
-        elapsedMs: 3_500
-      });
-      const pending = error as TransportCommunityLinkVerificationPendingError;
-      expect(pending.attempts).toHaveLength(8);
-      expect(pending.attempts[0]).toEqual({
-        attempt: 1,
-        metadata: {
-          source: 'group_metadata',
-          state: 'unlinked',
-          providerId: 'whatsmeow',
-          attemptedProviderIds: ['whatsmeow'],
-          failedProviderIds: []
-        },
-        parentList: {
-          source: 'parent_linked_groups',
-          state: 'unlinked',
-          providerId: 'whatsmeow',
-          attemptedProviderIds: ['whatsmeow'],
-          failedProviderIds: []
-        }
-      });
-      expect(pending.attempts[7]?.attempt).toBe(8);
+      await expect(
+        transport.linkCommunityGroup('child@g.us', 'community@g.us')
+      ).resolves.toBeUndefined();
     } finally {
       await transport.stop();
       vi.useRealTimers();
@@ -1047,7 +1053,7 @@ describe('createTransportRouter', () => {
     ]);
   });
 
-  it('serializes community link and unlink mutations without blocking unrelated methods', async () => {
+  it('leaves community mutation serialization to the authoritative Baileys adapter', async () => {
     let releaseLink!: () => void;
     const linkGate = new Promise<void>((resolve) => {
       releaseLink = resolve;
@@ -1096,7 +1102,10 @@ describe('createTransportRouter', () => {
     await expect(transport.sendText('other@g.us', 'unrelated')).resolves.toBeDefined();
     expect(baileysOwner.calls.filter((call) =>
       call.startsWith('linkCommunityGroup:') || call.startsWith('unlinkCommunityGroup:')
-    )).toEqual(['linkCommunityGroup:child@g.us:community@g.us']);
+    )).toEqual([
+      'linkCommunityGroup:child@g.us:community@g.us',
+      'unlinkCommunityGroup:child@g.us:community@g.us'
+    ]);
 
     releaseLink();
     await expect(linking).resolves.toBeUndefined();
@@ -1112,7 +1121,7 @@ describe('createTransportRouter', () => {
     expect(stableReader.calls).toContain('sendText:other@g.us:unrelated');
   });
 
-  it('releases the serialized community mutation lane after a rate-limit failure', async () => {
+  it('forwards consecutive community mutations independently to Baileys', async () => {
     vi.useFakeTimers();
     const stableReader = new StableCommunityReadTransport('whatsmeow@mock');
     const rateLimit = Object.assign(new Error('rate-overlimit'), { data: 429 });
@@ -1144,14 +1153,12 @@ describe('createTransportRouter', () => {
 
     try {
       await transport.start({});
-      const first = transport.linkCommunityGroup('child@g.us', 'community@g.us');
-      const firstRejection = expect(first).rejects.toBe(rateLimit);
-      const second = transport.linkCommunityGroup('child@g.us', 'community@g.us');
-      await vi.advanceTimersByTimeAsync(3_000);
-      expect(baileysOwner.calls.filter((call) => call.startsWith('linkCommunityGroup:'))).toHaveLength(1);
-      await vi.advanceTimersByTimeAsync(1_000);
-      await firstRejection;
-      await expect(second).resolves.toBeUndefined();
+      await expect(
+        transport.linkCommunityGroup('child@g.us', 'community@g.us')
+      ).rejects.toBe(rateLimit);
+      await expect(
+        transport.linkCommunityGroup('child@g.us', 'community@g.us')
+      ).resolves.toBeUndefined();
     } finally {
       await transport.stop();
       vi.useRealTimers();
@@ -1160,7 +1167,7 @@ describe('createTransportRouter', () => {
     expect(baileysOwner.calls.filter((call) => call.startsWith('linkCommunityGroup:'))).toHaveLength(2);
   });
 
-  it('accepts an ambiguous Baileys link error when owner readback confirms the mutation', async () => {
+  it('does not reinterpret an error returned by the Baileys community-link owner', async () => {
     const stableReader = new StableCommunityReadTransport('whatsmeow@mock');
     const primary = new RecordingTransport('primary@mock', {
       linkCommunityGroupError: new Error('request aborted after mutation'),
@@ -1205,14 +1212,16 @@ describe('createTransportRouter', () => {
     ], { mode: 'hybrid' });
 
     await transport.start({});
-    await expect(transport.linkCommunityGroup('child@g.us', 'community@g.us')).resolves.toBeUndefined();
+    await expect(transport.linkCommunityGroup('child@g.us', 'community@g.us')).rejects.toThrow(
+      'request aborted after mutation'
+    );
     await transport.stop();
 
     expect(primary.calls).toEqual(['start', 'linkCommunityGroup:child@g.us:community@g.us', 'stop']);
     expect(webFeatures.calls).toEqual([]);
   });
 
-  it('accepts an ambiguous Baileys unlink error when owner readback confirms the mutation', async () => {
+  it('does not reinterpret an error returned by the Baileys community-unlink owner', async () => {
     const stableReader = new StableCommunityReadTransport('whatsmeow@mock');
     stableReader.observeLink('child@g.us', 'community@g.us');
     const primary = new RecordingTransport('primary@mock', {
@@ -1262,7 +1271,9 @@ describe('createTransportRouter', () => {
     ], { mode: 'hybrid' });
 
     await transport.start({});
-    await expect(transport.unlinkCommunityGroup('child@g.us', 'community@g.us')).resolves.toBeUndefined();
+    await expect(transport.unlinkCommunityGroup('child@g.us', 'community@g.us')).rejects.toThrow(
+      'request aborted after mutation'
+    );
     await transport.stop();
 
     expect(primary.calls).toEqual(['start', 'unlinkCommunityGroup:child@g.us:community@g.us', 'stop']);
@@ -1958,6 +1969,22 @@ class RecordingTransport extends MockTransportAdapter {
       throw this.options.createGroupError;
     }
     return super.createGroup(...args);
+  }
+
+  override async createCommunitySubgroup(
+    ...args: Parameters<MockTransportAdapter['createCommunitySubgroup']>
+  ): ReturnType<MockTransportAdapter['createCommunitySubgroup']> {
+    const [title, participantWids, parentCommunityJid] = args;
+    this.calls.push(
+      `createCommunitySubgroup:${title}:${participantWids.join(',')}:${parentCommunityJid}`
+    );
+    return {
+      chatId: 'mock-community-child@g.us',
+      title,
+      participants: {},
+      parentCommunityJid,
+      linkVerified: true
+    };
   }
 
   override async linkCommunityGroup(...args: Parameters<MockTransportAdapter['linkCommunityGroup']>): ReturnType<MockTransportAdapter['linkCommunityGroup']> {

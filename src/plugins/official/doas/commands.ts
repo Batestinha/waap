@@ -380,7 +380,7 @@ export const DOAS_COMMAND_METADATA = {
   },
   'create-child-group': {
     topic: 'communities',
-    usage: '/doas create-child-group --title <title> [--members <person,...>] [--invite|--no-invite] [--chat <community>] [--confirm]',
+    usage: '/doas create-child-group --title <title> [--members <person,...>] [--chat <community>] [--confirm]',
     descriptionKey: 'official.doas.help.create-child-group.description',
     exampleKey: 'official.doas.help.create-child-group.example',
     mutation: 'durable',
@@ -895,8 +895,11 @@ function actionInputFor(
       ...(text ? { text } : {})
     };
   }
-  if (actionName === 'create-group' || actionName === 'create-child-group') {
+  if (actionName === 'create-group') {
     return createGroupInputFor(args);
+  }
+  if (actionName === 'create-child-group') {
+    return createChildGroupInputFor(args);
   }
   if (actionName === 'create-community') {
     return createCommunityInputFor(args);
@@ -957,6 +960,16 @@ function createGroupInputFor(args: string[]): DoasActionInput {
     ...(title ? { title } : {}),
     participantWids: members,
     ...(autoSendInviteV4 !== undefined ? { autoSendInviteV4 } : {})
+  };
+}
+
+function createChildGroupInputFor(args: string[]): DoasActionInput {
+  const parsed = parseFlaggedArgs(args);
+  const members = splitList(parsed.flags.get('members') ?? parsed.flags.get('member'));
+  const title = parsed.flags.get('title')?.trim() || parsed.positionals.join(' ').trim();
+  return {
+    ...(title ? { title } : {}),
+    participantWids: members
   };
 }
 

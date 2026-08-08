@@ -143,7 +143,6 @@ type ChatPictureRequest struct {
 type CreateGroupRequest struct {
 	Title            string   `json:"title"`
 	ParticipantWIDs  []string `json:"participantWids"`
-	ParentGroupID    string   `json:"parentGroupId,omitempty"`
 	MessageTimer     int      `json:"messageTimer,omitempty"`
 	AutoSendInviteV4 bool     `json:"autoSendInviteV4,omitempty"`
 	MemberAddMode    *bool    `json:"memberAddMode,omitempty"`

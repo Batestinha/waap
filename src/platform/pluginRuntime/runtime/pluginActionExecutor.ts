@@ -297,16 +297,7 @@ export class PluginActionExecutor {
     }
 
     if (input.action.type === 'group.create') {
-      if (!input.action.parentGroupWid) {
-        return { ok: true };
-      }
-      const capabilities = await this.deps.transport.getGroupCapabilities(input.action.parentGroupWid);
-      if (!capabilities.botIsAdmin) {
-        return { ok: false, reason: 'Bot is not a community admin' };
-      }
-      return capabilities.canAddMembers
-        ? { ok: true }
-        : { ok: false, reason: 'Bot capability missing: canAddMembers' };
+      return { ok: true };
     }
 
     if (input.action.type === 'community.create') {
@@ -664,20 +655,9 @@ export class PluginActionExecutor {
         return {};
       case 'group.create': {
         const created = await this.deps.transport.createGroup(action.title, action.participantWids, {
-          ...(action.parentGroupWid ? { parentGroupId: action.parentGroupWid } : {}),
           ...(action.autoSendInviteV4 !== undefined ? { autoSendInviteV4: action.autoSendInviteV4 } : {}),
           isRestrict: true
         });
-        if (action.parentGroupWid) {
-          await this.deps.groups.registerLinkedCommunityChild({
-            childChatId: created.chatId,
-            parentCommunityChatId: action.parentGroupWid,
-            displayName: created.title,
-            scopeId: input.scopeId,
-            metadataSource: 'plugin.action.group.create',
-            transport: this.deps.transport
-          });
-        }
         return {};
       }
       case 'community.create':
@@ -686,11 +666,11 @@ export class PluginActionExecutor {
         });
         return {};
       case 'community.createChildGroup': {
-        const created = await this.deps.transport.createGroup(action.title, action.participantWids, {
-          parentGroupId: action.parentCommunityWid,
-          ...(action.autoSendInviteV4 !== undefined ? { autoSendInviteV4: action.autoSendInviteV4 } : {}),
-          isRestrict: true
-        });
+        const created = await this.deps.transport.createCommunitySubgroup(
+          action.title,
+          action.participantWids,
+          action.parentCommunityWid
+        );
         await this.deps.groups.registerLinkedCommunityChild({
           childChatId: created.chatId,
           parentCommunityChatId: action.parentCommunityWid,

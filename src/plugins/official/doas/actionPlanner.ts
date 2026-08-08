@@ -313,7 +313,6 @@ export function planDoasActions(input: DoasPlanInput): DoasPlanResult {
           parentCommunityWid,
           title: input.title,
           participantWids: uniqueStrings(input.participantWids ?? []),
-          ...(input.autoSendInviteV4 !== undefined ? { autoSendInviteV4: input.autoSendInviteV4 } : {}),
           reason: input.text || 'doas create-child-group'
         }]
       };

@@ -4503,13 +4503,6 @@ func createGroupRequestFromRPC(request rpc.CreateGroupRequest) (whatsmeow.ReqCre
 		Name:         request.Title,
 		Participants: participants,
 	}
-	if request.ParentGroupID != "" {
-		parent, err := parseJID(request.ParentGroupID)
-		if err != nil {
-			return whatsmeow.ReqCreateGroup{}, err
-		}
-		req.GroupLinkedParent = types.GroupLinkedParent{LinkedParentJID: parent}
-	}
 	if request.MessageTimer > 0 {
 		req.GroupEphemeral = types.GroupEphemeral{
 			IsEphemeral:       true,

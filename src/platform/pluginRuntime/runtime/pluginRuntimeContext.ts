@@ -158,7 +158,6 @@ export interface PluginRuntimeContext {
   createGroup?(input: {
     title: string;
     participantWids: string[];
-    parentGroupWid?: string | undefined;
     autoSendInviteV4?: boolean | undefined;
   }): Promise<CreatedGroup>;
   registerManagedGroup?(input: {

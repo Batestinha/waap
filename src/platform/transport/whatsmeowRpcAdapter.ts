@@ -31,6 +31,7 @@ import type {
   CommunityGroupSuggestionRejectionResult,
   CreateCommunityOptions,
   CreatedCommunity,
+  CreatedCommunitySubgroup,
   CreatedGroup,
   CreateGroupOptions,
   DownloadMediaToFileOptions,
@@ -807,7 +808,6 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     return this.request<CreatedGroup>('POST', '/v1/groups/create', {
       title,
       participantWids,
-      parentGroupId: options?.parentGroupId,
       messageTimer: options?.messageTimer,
       autoSendInviteV4: options?.autoSendInviteV4,
       memberAddMode: options?.memberAddMode,
@@ -815,6 +815,14 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
       isRestrict: options?.isRestrict,
       isAnnounce: options?.isAnnounce
     });
+  }
+
+  createCommunitySubgroup(
+    _title: string,
+    _participantWids: string[],
+    _parentCommunityJid: string
+  ): Promise<CreatedCommunitySubgroup> {
+    return this.unsupported('createCommunitySubgroup (owned by baileys)');
   }
 
   createCommunity(title: string, options?: CreateCommunityOptions): Promise<CreatedCommunity> {

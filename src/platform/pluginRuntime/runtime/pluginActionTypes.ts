@@ -222,7 +222,6 @@ export type PluginAction =
       type: 'group.create';
       title: string;
       participantWids: string[];
-      parentGroupWid?: string | undefined;
       autoSendInviteV4?: boolean | undefined;
       reason: string;
     }
@@ -237,7 +236,6 @@ export type PluginAction =
       parentCommunityWid: string;
       title: string;
       participantWids: string[];
-      autoSendInviteV4?: boolean | undefined;
       reason: string;
     }
   | {

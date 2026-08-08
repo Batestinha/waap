@@ -1142,9 +1142,8 @@ describe('WhatsappWebJsAdapter', () => {
 
     await adapter.start({});
 
-    await expect(adapter.createGroup('BOT-SOAK-20260614-0037-A', ['tester@c.us'], {
-      parentGroupId: 'community@g.us'
-    })).resolves.toEqual({
+    await expect(adapter.createGroup('BOT-SOAK-20260614-0037-A', ['tester@c.us']))
+      .resolves.toEqual({
       chatId: 'created-group@g.us',
       title: 'BOT-SOAK-20260614-0037-A',
       participants: {
@@ -1160,7 +1159,7 @@ describe('WhatsappWebJsAdapter', () => {
       {
         title: 'BOT-SOAK-20260614-0037-A',
         participants: ['tester@c.us'],
-        options: { parentGroupId: 'community@g.us' }
+        options: {}
       }
     ]);
   });
@@ -1443,7 +1442,7 @@ describe('WhatsappWebJsAdapter', () => {
     try {
       await adapter.start({});
 
-      await expect(adapter.createGroup('Launch Crew', ['user@lid'], { parentGroupId: 'community@g.us' }))
+      await expect(adapter.createGroup('Launch Crew', ['user@lid']))
         .rejects
         .toThrow('WhatsApp createGroup failed: CreateGroupError: could not add [wid]');
 
@@ -1461,7 +1460,7 @@ describe('WhatsappWebJsAdapter', () => {
               titleLength: 11,
               participantWids: ['user@lid'],
               resolvedParticipantWids: ['user@lid'],
-              options: { parentGroupId: 'community@g.us' }
+              options: {}
             })
           })
         }),
@@ -1546,13 +1545,13 @@ describe('WhatsappWebJsAdapter', () => {
     const adapter = new WhatsappWebJsAdapter({} as AppConfig);
 
     await adapter.start({});
-    await adapter.createGroup('Launch Crew', ['user@lid'], { parentGroupId: 'community@g.us' });
+    await adapter.createGroup('Launch Crew', ['user@lid']);
 
     expect(fake.client.createGroupCalls).toEqual([
       {
         title: 'Launch Crew',
         participants: ['user@lid'],
-        options: { parentGroupId: 'community@g.us' }
+        options: {}
       }
     ]);
   });

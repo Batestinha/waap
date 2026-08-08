@@ -1,3 +1,5 @@
+import type { CreatedGroup } from './transportTypes';
+
 export class TransportProviderUnavailableError extends Error {
   constructor(
     readonly providerId: string,
@@ -93,6 +95,64 @@ export function isTransportFileTooLargeError(error: unknown): error is Transport
 
 export function isTransportGroupNotFoundError(error: unknown): error is TransportGroupNotFoundError {
   return error instanceof TransportGroupNotFoundError;
+}
+
+export interface TransportCommunityLinkVerificationEvidence {
+  attempt: number;
+  childParentCommunityJid: string | null;
+  parentListsChild: boolean | null;
+  childMetadataError?: string | undefined;
+  parentLinkedGroupsError?: string | undefined;
+}
+
+export class TransportCommunityLinkError extends Error {
+  readonly code = 'community_link_failed';
+  readonly cause: unknown;
+
+  constructor(
+    readonly operation: 'link' | 'unlink',
+    readonly providerId: string,
+    readonly childGroupJid: string,
+    readonly parentCommunityJid: string,
+    readonly mutationAcknowledged: boolean,
+    readonly attempts: readonly TransportCommunityLinkVerificationEvidence[],
+    cause?: unknown
+  ) {
+    const action = operation === 'link' ? 'link' : 'unlink';
+    const detail = cause instanceof Error ? `: ${cause.message}` : '';
+    super(
+      `${providerId} could not verify that WhatsApp ${action}ed ${childGroupJid} ` +
+      `${operation === 'link' ? 'to' : 'from'} ${parentCommunityJid}${detail}`
+    );
+    this.name = 'TransportCommunityLinkError';
+    this.cause = cause;
+  }
+}
+
+export class TransportCommunitySubgroupCreationError extends Error {
+  readonly code = 'community_subgroup_creation_failed';
+  readonly stage = 'link_parent' as const;
+  readonly cause: unknown;
+
+  constructor(
+    readonly providerId: string,
+    readonly parentCommunityJid: string,
+    readonly created: CreatedGroup,
+    cause: unknown
+  ) {
+    super(
+      `${providerId} created standalone group ${created.chatId}, but did not verify its ` +
+      `community link to ${parentCommunityJid}: ${cause instanceof Error ? cause.message : String(cause)}`
+    );
+    this.name = 'TransportCommunitySubgroupCreationError';
+    this.cause = cause;
+  }
+}
+
+export function isTransportCommunitySubgroupCreationError(
+  error: unknown
+): error is TransportCommunitySubgroupCreationError {
+  return error instanceof TransportCommunitySubgroupCreationError;
 }
 
 export class TransportPairingCodeNotAcknowledgedError extends Error {

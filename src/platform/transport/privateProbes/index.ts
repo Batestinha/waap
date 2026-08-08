@@ -1175,9 +1175,6 @@ export async function runPrivateProbeInPage(
         : requestedParticipantWids.every((participantWid) => participantWid.endsWith('@c.us'))
           ? 'pn'
           : 'lid');
-    const parentGroupId = typeof options.parentGroupId === 'string' && options.parentGroupId.trim()
-      ? widFactory.createWid(options.parentGroupId.trim())
-      : undefined;
     const messageTimer = Number(options.messageTimer ?? 0);
     const createOptions = {
       ...(addressingModeOverride ? { addressingModeOverride } : {}),
@@ -1186,7 +1183,6 @@ export async function runPrivateProbeInPage(
       announce: options.isAnnounce ?? options.announce ?? false,
       restrict: options.isRestrict !== undefined ? !options.isRestrict : false,
       ephemeralDuration: Number.isFinite(messageTimer) ? messageTimer : 0,
-      ...(parentGroupId ? { parentGroupId } : {}),
       title
     };
 

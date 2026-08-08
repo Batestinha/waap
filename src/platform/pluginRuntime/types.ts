@@ -103,7 +103,6 @@ export interface PluginCommandContext {
   createGroup?(input: {
     title: string;
     participantWids: string[];
-    parentGroupWid?: string | undefined;
     autoSendInviteV4?: boolean | undefined;
   }): Promise<CreatedGroup>;
   registerManagedGroup?(input: {
@@ -218,7 +217,6 @@ export interface PluginServiceRegistrationContext {
   createGroup?(input: {
     title: string;
     participantWids: string[];
-    parentGroupWid?: string | undefined;
     autoSendInviteV4?: boolean | undefined;
   }): Promise<CreatedGroup>;
   registerManagedGroup?(input: {

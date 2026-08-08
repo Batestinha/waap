@@ -103,9 +103,16 @@ const BAILEYS_PLATFORM_METHODS: MethodMatcher = {
   updateMediaMessage: ['downloadMedia'],
   readMessages: [],
   profilePictureUrl: ['downloadProfilePicture'],
-  groupCreate: ['createGroup'],
+  groupCreate: ['createGroup', 'createCommunitySubgroup'],
   groupLeave: ['leaveGroup'],
-  groupMetadata: ['getGroupMetadataSnapshot', 'getGroupParticipants', 'getGroupCapabilities'],
+  groupMetadata: [
+    'createCommunitySubgroup',
+    'getGroupMetadataSnapshot',
+    'getGroupParticipants',
+    'getGroupCapabilities',
+    'linkCommunityGroup',
+    'unlinkCommunityGroup'
+  ],
   groupFetchAllParticipating: ['getKnownGroups'],
   groupParticipantsUpdate: ['addParticipant', 'removeParticipant', 'promoteParticipant', 'demoteParticipant'],
   groupRequestParticipantsUpdate: ['approveMembershipRequest', 'rejectMembershipRequest'],
@@ -119,7 +126,12 @@ const BAILEYS_PLATFORM_METHODS: MethodMatcher = {
   removeProfilePicture: ['deleteGroupPicture'],
   groupInviteCode: ['getGroupInviteCode'],
   groupRevokeInvite: ['revokeGroupInvite'],
-  communityLinkGroup: ['linkCommunityGroup'],
+  communityLinkGroup: ['createCommunitySubgroup', 'linkCommunityGroup'],
+  communityFetchLinkedGroups: [
+    'createCommunitySubgroup',
+    'linkCommunityGroup',
+    'unlinkCommunityGroup'
+  ],
   communityUnlinkGroup: ['unlinkCommunityGroup'],
   updateProfileName: ['setAccountDisplayName'],
   onWhatsApp: ['isKnownContact', 'getKnownContacts'],

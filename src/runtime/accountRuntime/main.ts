@@ -3062,10 +3062,17 @@ function createRuntimeAdminActions(input: {
         }
         case 'group.create': {
           const parsed = runtimeActionSchemas.groupCreate.parse(body);
-          const created = await input.transport.createGroup(parsed.title, parsed.participantWids, {
-            ...(parsed.parentCommunityChatId ? { parentGroupId: parsed.parentCommunityChatId } : {}),
-            ...(parsed.autoSendInviteV4 !== undefined ? { autoSendInviteV4: parsed.autoSendInviteV4 } : {})
-          });
+          const created = parsed.parentCommunityChatId
+            ? await input.transport.createCommunitySubgroup(
+                parsed.title,
+                parsed.participantWids,
+                parsed.parentCommunityChatId
+              )
+            : await input.transport.createGroup(parsed.title, parsed.participantWids, {
+                ...(parsed.autoSendInviteV4 !== undefined
+                  ? { autoSendInviteV4: parsed.autoSendInviteV4 }
+                  : {})
+              });
           let group;
           if (parsed.parentCommunityChatId) {
             group = await input.groups.registerLinkedCommunityChild({
@@ -3828,10 +3835,11 @@ async function executeNativeControlMutation(
       if (!title.trim()) {
         throw httpError(400, 'Child group title is required.');
       }
-      const created = await deps.transport.createGroup(title, stringArrayValue(input.participantWids), {
-        parentGroupId: parsed.chatId,
-        autoSendInviteV4: input.autoSendInviteV4 === true
-      });
+      const created = await deps.transport.createCommunitySubgroup(
+        title,
+        stringArrayValue(input.participantWids),
+        parsed.chatId
+      );
       const group = await deps.groups.registerLinkedCommunityChild({
         childChatId: created.chatId,
         parentCommunityChatId: parsed.chatId,

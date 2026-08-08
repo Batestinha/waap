@@ -327,6 +327,11 @@ export interface CreatedGroup {
   participants: Record<string, CreatedGroupParticipantResult>;
 }
 
+export interface CreatedCommunitySubgroup extends CreatedGroup {
+  parentCommunityJid: string;
+  linkVerified: true;
+}
+
 export type GroupHistoryMessageCount = 25 | 50 | 100;
 
 export interface AddParticipantsWithHistoryOptions {
@@ -362,7 +367,6 @@ export interface CreatedCommunity {
 }
 
 export interface CreateGroupOptions {
-  parentGroupId?: string | undefined;
   messageTimer?: number | undefined;
   autoSendInviteV4?: boolean | undefined;
   comment?: string | undefined;
@@ -865,6 +869,11 @@ export interface TransportAdapter {
   isKnownContact(wid: string): Promise<boolean>;
   saveContactToAddressBook(wid: string, displayName: string): Promise<void>;
   createGroup(title: string, participantWids: string[], options?: CreateGroupOptions): Promise<CreatedGroup>;
+  createCommunitySubgroup(
+    title: string,
+    participantWids: string[],
+    parentCommunityJid: string
+  ): Promise<CreatedCommunitySubgroup>;
   createCommunity(title: string, options?: CreateCommunityOptions): Promise<CreatedCommunity>;
   deactivateCommunity(chatId: string): Promise<void>;
   getGroupMetadataSnapshot(chatId: string): Promise<GroupMetadataSnapshot>;

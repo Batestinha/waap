@@ -765,7 +765,6 @@ describe('PluginActionExecutor', () => {
           parentCommunityWid: 'community@g.us',
           title: 'Child Crew',
           participantWids: ['child@c.us'],
-          autoSendInviteV4: true,
           reason: 'child'
         },
         { type: 'community.setGroupCreateEveryoneAllowed', communityWid: 'community@g.us', enabled: true, reason: 'setting' },
@@ -795,15 +794,14 @@ describe('PluginActionExecutor', () => {
       expect.objectContaining({ kind: 'createGroup', payload: expect.objectContaining({ title: 'Launch Crew' }) }),
       expect.objectContaining({ kind: 'createCommunity', payload: expect.objectContaining({ title: 'Launch Community' }) }),
       expect.objectContaining({
-        kind: 'createGroup',
+        kind: 'createCommunitySubgroup',
         payload: expect.objectContaining({
-          title: 'Child Crew',
-          options: expect.objectContaining({ parentGroupId: 'community@g.us', autoSendInviteV4: true })
+          title: 'Child Crew'
         })
       })
     ]));
     expect(groups.registerLinkedCommunityChild).toHaveBeenCalledWith({
-      childChatId: 'mock-created-group-3@g.us',
+      childChatId: 'mock-created-community-subgroup-3@g.us',
       parentCommunityChatId: 'community@g.us',
       displayName: 'Child Crew',
       scopeId: 'scope-1',

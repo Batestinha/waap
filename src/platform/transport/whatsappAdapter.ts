@@ -67,6 +67,7 @@ import type {
   CreateCommunityOptions,
   CreateGroupOptions,
   CreatedCommunity,
+  CreatedCommunitySubgroup,
   CreatedGroup,
   CreatedGroupParticipantResult,
   DownloadedMedia,
@@ -1064,6 +1065,14 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       };
     };
     return attemptCreateGroup(resolvedParticipantWids, 'authoritative');
+  }
+
+  createCommunitySubgroup(
+    _title: string,
+    _participantWids: string[],
+    _parentCommunityJid: string
+  ): Promise<CreatedCommunitySubgroup> {
+    return Promise.reject(new Error('createCommunitySubgroup is owned by baileys.'));
   }
 
   async createCommunity(title: string, options: CreateCommunityOptions = {}): Promise<CreatedCommunity> {

@@ -9,10 +9,12 @@ import type { DismantleManagedGroupResult } from '../../governance/groups/groupL
 import type { GroupManager } from '../../governance/groups/groupManager';
 import type {
   AddParticipantResult,
+  CreatedCommunitySubgroup,
   CreatedGroup,
   CreatedGroupParticipantResult,
   TransportAdapter
 } from '../../transport/transportTypes';
+import { isTransportCommunitySubgroupCreationError } from '../../transport/transportErrors';
 import type { IdentityAddressService } from '../../identity/identityAddressService';
 
 export interface PluginCommunityOperationsDeps {
@@ -122,7 +124,6 @@ export interface PluginCommunityOperations {
   createGroup(input: {
     title: string;
     participantWids: string[];
-    parentGroupWid?: string | undefined;
     autoSendInviteV4?: boolean | undefined;
   }): Promise<CreatedGroup>;
   registerManagedGroup(input: {
@@ -372,7 +373,6 @@ export function createPluginCommunityOperations(
     async createGroup(input) {
       const participantWids = await groupCreateParticipantWids(deps.identityAddresses, input.participantWids);
       return deps.transport.createGroup(input.title, participantWids, {
-        ...(input.parentGroupWid ? { parentGroupId: input.parentGroupWid } : {}),
         ...(input.autoSendInviteV4 !== undefined ? { autoSendInviteV4: input.autoSendInviteV4 } : {}),
         isRestrict: true
       });
@@ -392,28 +392,36 @@ export function createPluginCommunityOperations(
       }
 
       const policy = input.creationPolicy;
-      const disappearingSeconds = disappearingMessagesSeconds(policy.disappearingMessages);
-      const infoAdminsOnly = policy.infoEditPermission === 'admins_only';
-      const messagesAdminsOnly = policy.sendMessagesPermission === 'admins_only';
-      const memberAddAdminsOnly = policy.memberAddPermission === 'admins_only';
-
       const participantTargets = await groupCreateParticipantTargets(deps.identityAddresses, input.participantWids);
       if (participantTargets.length === 0) {
         throw new Error('At least one subgroup participant is required.');
       }
       const participantWids = uniqueStrings(participantTargets.map((target) => target.createWid));
-      const childGroupOptions = {
-        messageTimer: disappearingSeconds,
-        autoSendInviteV4: policy.autoSendInviteV4,
-        memberAddMode: memberAddAdminsOnly,
-        membershipApprovalMode: policy.joinApproval,
-        isRestrict: infoAdminsOnly,
-        isAnnounce: messagesAdminsOnly
-      };
-      let created = await createSubgroupStage(
-        'creating standalone attendee group',
-        () => deps.transport.createGroup(title, participantWids, childGroupOptions)
-      );
+      let created: CreatedCommunitySubgroup;
+      try {
+        created = await deps.transport.createCommunitySubgroup(
+          title,
+          participantWids,
+          input.parentCommunityWid
+        );
+      } catch (error) {
+        if (isTransportCommunitySubgroupCreationError(error)) {
+          return checkpointIncompleteCommunitySubgroup(deps, {
+            scopeId: input.scopeId,
+            parentCommunityWid: input.parentCommunityWid,
+            created: error.created,
+            participantTargets,
+            cause: error
+          });
+        }
+        throw new Error(`Failed while creating community subgroup: ${errorMessage(error)}`, { cause: error });
+      }
+      if (created.parentCommunityJid !== input.parentCommunityWid || created.linkVerified !== true) {
+        throw new Error(
+          `Baileys returned an invalid community subgroup result for ${created.chatId}: ` +
+          `expected verified parent ${input.parentCommunityWid}.`
+        );
+      }
       if (!created.title.trim()) {
         created = { ...created, title };
       }
@@ -424,7 +432,7 @@ export function createPluginCommunityOperations(
         participantTargets,
         creationPolicy: policy,
         ...(input.description ? { description: input.description } : {}),
-        linkMode: 'new',
+        linkMode: 'verified_create',
         attendeeMode: 'allow_invited',
         reconcileParentCommunityPolicy: () => reconcileParentCommunityPolicy(
           input.parentCommunityWid,
@@ -526,7 +534,7 @@ interface ManagedCommunitySubgroupProvisioningRunInput {
   participantWids?: string[] | undefined;
   description?: string | undefined;
   creationPolicy: ManagedCommunitySubgroupCreationPolicy;
-  linkMode: 'new' | 'resume';
+  linkMode: 'verified_create' | 'resume';
   attendeeMode: 'require_present' | 'allow_invited';
   reconcileParentCommunityPolicy: () => Promise<void>;
 }
@@ -542,7 +550,7 @@ async function provisionManagedCommunitySubgroup(
     created,
     standaloneRegistered: false,
     attendeesVerified: false,
-    communityLinkConfirmed: false,
+    communityLinkConfirmed: input.linkMode === 'verified_create',
     linkedChildRegistered: false
   };
   await createPostCreateSubgroupStage(
@@ -586,17 +594,17 @@ async function provisionManagedCommunitySubgroup(
     attendeesVerified: true
   };
 
-  await createPostCreateSubgroupStage(
-    'link_parent',
-    provisioning,
-    () => input.linkMode === 'resume'
-      ? ensureExpectedCommunityParent(deps.transport, created.chatId, input.parentCommunityWid)
-      : deps.transport.linkCommunityGroup(created.chatId, input.parentCommunityWid)
-  );
-  provisioning = {
-    ...provisioning,
-    communityLinkConfirmed: true
-  };
+  if (input.linkMode === 'resume') {
+    await createPostCreateSubgroupStage(
+      'link_parent',
+      provisioning,
+      () => ensureExpectedCommunityParent(deps.transport, created.chatId, input.parentCommunityWid)
+    );
+    provisioning = {
+      ...provisioning,
+      communityLinkConfirmed: true
+    };
+  }
   await createPostCreateSubgroupStage(
     'register_linked_child',
     provisioning,
@@ -671,6 +679,62 @@ async function provisionManagedCommunitySubgroup(
   };
 }
 
+interface IncompleteCommunitySubgroupCheckpointInput {
+  scopeId: string;
+  parentCommunityWid: string;
+  created: CreatedGroup;
+  participantTargets: GroupCreateParticipantTarget[];
+  cause: unknown;
+}
+
+async function checkpointIncompleteCommunitySubgroup(
+  deps: PluginCommunityOperationsDeps,
+  input: IncompleteCommunitySubgroupCheckpointInput
+): Promise<never> {
+  let created = input.created;
+  let provisioning: ManagedCommunitySubgroupProvisioningContext = {
+    scopeId: input.scopeId,
+    parentCommunityWid: input.parentCommunityWid,
+    created,
+    standaloneRegistered: false,
+    attendeesVerified: false,
+    communityLinkConfirmed: false,
+    linkedChildRegistered: false
+  };
+  await createPostCreateSubgroupStage(
+    'register_standalone',
+    provisioning,
+    () => deps.groups.attach(input.scopeId, created.chatId, created.title)
+  );
+  provisioning = {
+    ...provisioning,
+    standaloneRegistered: true
+  };
+  const attendees = await createPostCreateSubgroupStage(
+    'verify_attendees',
+    provisioning,
+    () => ensureSubgroupAttendees(
+      deps.transport,
+      deps.identityAddresses,
+      created.chatId,
+      input.participantTargets,
+      true,
+      created.participants
+    )
+  );
+  created = withReconciledCreatedGroupParticipants(created, attendees);
+  provisioning = {
+    ...provisioning,
+    created,
+    attendeesVerified: true
+  };
+  throw new ManagedCommunitySubgroupProvisioningError(
+    'link_parent',
+    snapshotManagedCommunitySubgroupProvisioningContext(provisioning),
+    input.cause
+  );
+}
+
 function existingCreatedGroup(
   chatId: string,
   title: string,
@@ -715,26 +779,7 @@ async function ensureExpectedCommunityParent(
   }
   assertCommunityParentEvidenceReadable(before, chatId, expectedParentCommunityWid);
 
-  try {
-    await transport.linkCommunityGroup(chatId, expectedParentCommunityWid);
-    // The transport router resolves only after verifying either the child metadata or
-    // the parent community's linked-group list. Child metadata can lag that readback.
-    return;
-  } catch (linkError) {
-    const after = await readCommunityParentEvidence(
-      transport,
-      chatId,
-      expectedParentCommunityWid
-    );
-    if (communityParentEvidenceConfirmsExpected(
-      after,
-      chatId,
-      expectedParentCommunityWid
-    )) {
-      return;
-    }
-    throw linkError;
-  }
+  await transport.linkCommunityGroup(chatId, expectedParentCommunityWid);
 }
 
 interface CommunityParentEvidence {

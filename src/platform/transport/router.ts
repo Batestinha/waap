@@ -1,6 +1,4 @@
 import type {
-  CommunityLinkedGroup,
-  GroupMetadataSnapshot,
   NormalizedMessage,
   PollVoteReadback,
   PollVoteUpdate,
@@ -66,6 +64,7 @@ const PRIVATE_ADDRESS_SECOND_ARGUMENT_METHODS = new Set<TransportMethodName>([
 ]);
 const PRIVATE_ADDRESS_ARRAY_SECOND_ARGUMENT_METHODS = new Set<TransportMethodName>([
   'createGroup',
+  'createCommunitySubgroup',
   'addParticipantsWithHistory'
 ]);
 
@@ -101,68 +100,6 @@ export class TransportCapabilityError extends Error {
   ) {
     super(`No configured WhatsApp transport provider supports ${methodName}.`);
     this.name = 'TransportCapabilityError';
-  }
-}
-
-export type CommunityLinkVerificationObservedState = 'linked' | 'unlinked' | 'unavailable';
-
-export interface CommunityLinkVerificationReadEvidence {
-  source: 'group_metadata' | 'parent_linked_groups';
-  state: CommunityLinkVerificationObservedState;
-  providerId: TransportProviderId | null;
-  attemptedProviderIds: readonly TransportProviderId[];
-  failedProviderIds: readonly TransportProviderId[];
-}
-
-export interface CommunityLinkVerificationAttemptEvidence {
-  attempt: number;
-  metadata: CommunityLinkVerificationReadEvidence;
-  parentList: CommunityLinkVerificationReadEvidence;
-}
-
-export interface TransportCommunityLinkVerificationPendingDetails {
-  methodName: 'linkCommunityGroup' | 'unlinkCommunityGroup';
-  providerId: TransportProviderId;
-  childGroupJid: string;
-  parentCommunityJid: string;
-  expectedLinked: boolean;
-  elapsedMs: number;
-  attempts: readonly CommunityLinkVerificationAttemptEvidence[];
-}
-
-/**
- * The mutation-owning provider accepted a community link mutation, but the
- * authoritative read paths did not observe its result within the bounded
- * verification window. The mutation may still converge asynchronously, so
- * callers must not treat this as proof that WhatsApp rejected it or blindly
- * reissue the mutation.
- */
-export class TransportCommunityLinkVerificationPendingError extends Error {
-  readonly code = 'community_link_verification_pending';
-  readonly providerAcknowledged = true;
-  readonly methodName: 'linkCommunityGroup' | 'unlinkCommunityGroup';
-  readonly providerId: TransportProviderId;
-  readonly childGroupJid: string;
-  readonly parentCommunityJid: string;
-  readonly expectedLinked: boolean;
-  readonly elapsedMs: number;
-  readonly attempts: readonly CommunityLinkVerificationAttemptEvidence[];
-
-  constructor(details: TransportCommunityLinkVerificationPendingDetails) {
-    super(communityLinkVerificationPendingMessage(
-      details.childGroupJid,
-      details.parentCommunityJid,
-      details.expectedLinked,
-      details.providerId
-    ));
-    this.name = 'TransportCommunityLinkVerificationPendingError';
-    this.methodName = details.methodName;
-    this.providerId = details.providerId;
-    this.childGroupJid = details.childGroupJid;
-    this.parentCommunityJid = details.parentCommunityJid;
-    this.expectedLinked = details.expectedLinked;
-    this.elapsedMs = details.elapsedMs;
-    this.attempts = details.attempts;
   }
 }
 
@@ -226,7 +163,6 @@ class TransportRouterCore {
   private readonly stoppingProviders = new Map<TransportProviderBinding, Promise<void>>();
   private readonly activeProviderInvocations = new Map<TransportProviderBinding, number>();
   private readonly lazyProviderIdleTimers = new Map<TransportProviderBinding, ReturnType<typeof setTimeout>>();
-  private communityLinkMutationTail: Promise<void> = Promise.resolve();
   private handlers: TransportEventHandlers = {};
 
   constructor(providers: readonly TransportProviderBinding[], options: TransportRouterOptions) {
@@ -436,12 +372,6 @@ class TransportRouterCore {
     if (methodName === 'createGroup') {
       return this.createGroupWithSocketFallback(args);
     }
-    if (methodName === 'linkCommunityGroup') {
-      return this.communityLinkWithOwnedProvider(methodName, args, true);
-    }
-    if (methodName === 'unlinkCommunityGroup') {
-      return this.communityLinkWithOwnedProvider(methodName, args, false);
-    }
     let unavailableError: unknown;
     for (const provider of providers) {
       const index = this.providers.indexOf(provider);
@@ -602,230 +532,6 @@ class TransportRouterCore {
       /info query returned status (?:400|429): (?:bad-request|rate-overlimit)/i.test(message) ||
       /CreateGroupError/i.test(message) ||
       /account_reachout_restricted/i.test(message);
-  }
-
-  private async communityLinkWithOwnedProvider(
-    methodName: 'linkCommunityGroup' | 'unlinkCommunityGroup',
-    args: readonly unknown[],
-    shouldBeLinked: boolean
-  ): Promise<void> {
-    return this.serializeCommunityLinkMutation(async () => {
-      await this.executeCommunityLinkWithOwnedProvider(methodName, args, shouldBeLinked);
-    });
-  }
-
-  private async executeCommunityLinkWithOwnedProvider(
-    methodName: 'linkCommunityGroup' | 'unlinkCommunityGroup',
-    args: readonly unknown[],
-    shouldBeLinked: boolean
-  ): Promise<void> {
-    const provider = this.providersFor(methodName)[0];
-    if (!provider) {
-      throw new TransportCapabilityError(methodName, this.providers.map((entry) => entry.id));
-    }
-    const childGroupJid = String(args[0] ?? '');
-    const parentCommunityJid = String(args[1] ?? '');
-    const verificationStartedAt = Date.now();
-    let operationError: unknown;
-    try {
-      await this.invokeProviderMethod<void>(
-        provider,
-        this.providers.indexOf(provider),
-        methodName,
-        args.slice(0, 2)
-      );
-    } catch (error) {
-      operationError = error;
-      logger.warn(
-        { error, providerId: provider.id, childGroupJid, parentCommunityJid },
-        'WhatsApp community link owner returned an error; verifying the resulting state'
-      );
-    }
-    const verification = await this.verifyCommunityLinkState(
-      childGroupJid,
-      parentCommunityJid,
-      shouldBeLinked
-    );
-    if (verification.confirmed) {
-      return;
-    }
-    if (operationError) {
-      logger.warn(
-        {
-          error: operationError,
-          providerId: provider.id,
-          methodName,
-          childGroupJid,
-          parentCommunityJid,
-          expectedLinked: shouldBeLinked,
-          elapsedMs: Math.max(0, Date.now() - verificationStartedAt),
-          verificationAttempts: verification.attempts
-        },
-        'WhatsApp community link owner error remained unconfirmed by authoritative readback'
-      );
-      throw operationError;
-    }
-    const pendingError = new TransportCommunityLinkVerificationPendingError({
-      methodName,
-      providerId: provider.id,
-      childGroupJid,
-      parentCommunityJid,
-      expectedLinked: shouldBeLinked,
-      elapsedMs: Math.max(0, Date.now() - verificationStartedAt),
-      attempts: verification.attempts
-    });
-    logger.warn(
-      {
-        errorCode: pendingError.code,
-        providerAcknowledged: pendingError.providerAcknowledged,
-        providerId: pendingError.providerId,
-        methodName: pendingError.methodName,
-        childGroupJid: pendingError.childGroupJid,
-        parentCommunityJid: pendingError.parentCommunityJid,
-        expectedLinked: pendingError.expectedLinked,
-        elapsedMs: pendingError.elapsedMs,
-        verificationAttempts: pendingError.attempts
-      },
-      'WhatsApp community link mutation was acknowledged but authoritative verification remains pending'
-    );
-    throw pendingError;
-  }
-
-  private serializeCommunityLinkMutation(operation: () => Promise<void>): Promise<void> {
-    const current = this.communityLinkMutationTail.then(operation, operation);
-    this.communityLinkMutationTail = current.then(
-      () => undefined,
-      () => undefined
-    );
-    return current;
-  }
-
-  private async verifyCommunityLinkState(
-    childGroupJid: string,
-    parentCommunityJid: string,
-    shouldBeLinked: boolean
-  ): Promise<{
-    confirmed: boolean;
-    attempts: readonly CommunityLinkVerificationAttemptEvidence[];
-  }> {
-    const attempts: CommunityLinkVerificationAttemptEvidence[] = [];
-    for (let attempt = 0; attempt < 8; attempt += 1) {
-      if (attempt > 0) {
-        await sleep(500);
-      }
-      const metadataLinked = await this.readCommunityLinkStateFromMetadata(
-        childGroupJid,
-        parentCommunityJid
-      );
-      if (observedCommunityLinkState(metadataLinked.state) === shouldBeLinked) {
-        attempts.push({
-          attempt: attempt + 1,
-          metadata: metadataLinked,
-          parentList: unreadCommunityLinkEvidence('parent_linked_groups')
-        });
-        return { confirmed: true, attempts };
-      }
-      const parentListLinked = await this.readCommunityLinkStateFromParent(
-        parentCommunityJid,
-        childGroupJid
-      );
-      attempts.push({
-        attempt: attempt + 1,
-        metadata: metadataLinked,
-        parentList: parentListLinked
-      });
-      if (observedCommunityLinkState(parentListLinked.state) === shouldBeLinked) {
-        return { confirmed: true, attempts };
-      }
-    }
-    return { confirmed: false, attempts };
-  }
-
-  private async readCommunityLinkStateFromMetadata(
-    childGroupJid: string,
-    parentCommunityJid: string
-  ): Promise<CommunityLinkVerificationReadEvidence> {
-    const attemptedProviderIds: TransportProviderId[] = [];
-    const failedProviderIds: TransportProviderId[] = [];
-    for (const provider of this.communityLinkReadProviders('getGroupMetadataSnapshot')) {
-      attemptedProviderIds.push(provider.id);
-      try {
-        const metadata = await this.invokeProviderMethod<GroupMetadataSnapshot>(
-          provider,
-          this.providers.indexOf(provider),
-          'getGroupMetadataSnapshot',
-          [childGroupJid]
-        );
-        return {
-          source: 'group_metadata',
-          state: metadata.linkedParent === parentCommunityJid ? 'linked' : 'unlinked',
-          providerId: provider.id,
-          attemptedProviderIds,
-          failedProviderIds
-        };
-      } catch (error) {
-        failedProviderIds.push(provider.id);
-        if (!isTransportProviderUnavailableError(error)) {
-          logger.warn({ error, providerId: provider.id, childGroupJid }, 'Unable to verify WhatsApp community link from group metadata');
-        }
-      }
-    }
-    return {
-      source: 'group_metadata',
-      state: 'unavailable',
-      providerId: null,
-      attemptedProviderIds,
-      failedProviderIds
-    };
-  }
-
-  private async readCommunityLinkStateFromParent(
-    parentCommunityJid: string,
-    childGroupJid: string
-  ): Promise<CommunityLinkVerificationReadEvidence> {
-    const attemptedProviderIds: TransportProviderId[] = [];
-    const failedProviderIds: TransportProviderId[] = [];
-    for (const provider of this.communityLinkReadProviders('getCommunityLinkedGroups')) {
-      attemptedProviderIds.push(provider.id);
-      try {
-        const linkedGroups = await this.invokeProviderMethod<CommunityLinkedGroup[]>(
-          provider,
-          this.providers.indexOf(provider),
-          'getCommunityLinkedGroups',
-          [parentCommunityJid]
-        );
-        return {
-          source: 'parent_linked_groups',
-          state: linkedGroups.some((group) => group.chatId === childGroupJid) ? 'linked' : 'unlinked',
-          providerId: provider.id,
-          attemptedProviderIds,
-          failedProviderIds
-        };
-      } catch (error) {
-        failedProviderIds.push(provider.id);
-        if (!isTransportProviderUnavailableError(error)) {
-          logger.warn({ error, providerId: provider.id, parentCommunityJid }, 'Unable to verify WhatsApp community link from parent linked-group list');
-        }
-      }
-    }
-    return {
-      source: 'parent_linked_groups',
-      state: 'unavailable',
-      providerId: null,
-      attemptedProviderIds,
-      failedProviderIds
-    };
-  }
-
-  private communityLinkReadProviders(
-    methodName: 'getGroupMetadataSnapshot' | 'getCommunityLinkedGroups'
-  ): TransportProviderBinding[] {
-    const providers = this.providersFor(methodName);
-    const stableReader = providers.find((provider) => provider.id === 'whatsmeow');
-    const socketReaders = providers.filter((provider) =>
-      provider !== stableReader && providerPrimaryEligible(provider)
-    );
-    return stableReader ? [stableReader, ...socketReaders] : socketReaders;
   }
 
   private pollVoteReadbackProviders(): TransportProviderBinding[] {
@@ -1454,39 +1160,6 @@ function providerMetadataForBinding(provider: TransportProviderBinding): Transpo
   };
 }
 
-function communityLinkVerificationPendingMessage(
-  childGroupJid: string,
-  parentCommunityJid: string,
-  shouldBeLinked: boolean,
-  providerId: TransportProviderId
-): string {
-  return shouldBeLinked
-    ? `WhatsApp community link is pending verification after ${providerId} acknowledged the mutation: ${childGroupJid} has not yet been observed as linked to ${parentCommunityJid}.`
-    : `WhatsApp community unlink is pending verification after ${providerId} acknowledged the mutation: ${childGroupJid} has not yet been observed as unlinked from ${parentCommunityJid}.`;
-}
-
-function observedCommunityLinkState(state: CommunityLinkVerificationObservedState): boolean | undefined {
-  if (state === 'linked') return true;
-  if (state === 'unlinked') return false;
-  return undefined;
-}
-
-function unreadCommunityLinkEvidence(
-  source: CommunityLinkVerificationReadEvidence['source']
-): CommunityLinkVerificationReadEvidence {
-  return {
-    source,
-    state: 'unavailable',
-    providerId: null,
-    attemptedProviderIds: [],
-    failedProviderIds: []
-  };
-}
-
 function isGroupChatId(chatId: string): boolean {
   return chatId.trim().toLowerCase().endsWith('@g.us');
-}
-
-async function sleep(ms: number): Promise<void> {
-  await new Promise((resolve) => setTimeout(resolve, ms));
 }
