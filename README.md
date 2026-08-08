@@ -329,11 +329,13 @@ Durable FlowEngine sessions expose `/cancel` when their first prompt is delivere
 
 FlowPrompt rules:
 
-- Entries are always numbered and stored with stable option IDs.
+- Entries are always numbered and stored with stable option IDs. Text-delivered entries bold the number so the expected reply format is easy to scan.
 - Callers choose `SINGLE` or `MULTIPLE`, plus optional min/max selection counts.
 - `SINGLE` prompts may use native WhatsApp polls. If there are more options than allowed in one poll, the logical FlowPrompt is split into multiple physical polls whose later parts use a continuation title.
-- `MULTIPLE` prompts never use native polls. They render numbered text and lock only after the voter submits all choices in one reply, such as `2 3 4 11`.
+- `MULTIPLE` prompts never use native polls. They render numbered text with an explicit minimum/maximum and lock only after the voter submits all choices in one reply, such as `2 3 4 11`.
 - Poll selections and readback reconciliation are accepted for `SINGLE` prompts. Numbered text replies work for both rules and accept generous separators such as spaces, commas, semicolons, slashes, pipes, plus signs, ampersands, and `and`.
+- Every choice delivery includes localized instructions appropriate to its form: vote in the poll, send one number, or send all required numbers in one message. In groups, text instructions tell the voter to reply to the choice message so the answer is associated with the prompt.
+- Text replies may use a displayed number or an exact, uniquely matching option label. Invalid, ambiguous, out-of-range, or incomplete replies receive localized corrective guidance and leave the prompt open.
 - The first valid eligible voter selection that satisfies the selection rule locks the FlowPrompt. Later vote changes are ignored.
 - After lock, the bot echoes the locked choice(s) in each recipient chat, quoting the relevant choice message where possible. Flow-owned prompts advance the active flow; command-owned prompts dispatch through FlowEngine prompt handlers.
 

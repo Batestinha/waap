@@ -1,54 +1,73 @@
 import { describe, expect, it } from 'vitest';
-import { parseNumberedChoices } from '../src/adminBot/flows/choiceParser';
+import { parseChoiceReply, renderChoiceReplyError } from '../src/adminBot/flows/choiceParser';
 
-const t = (key: string, params?: Record<string, unknown>) => {
-  if (key === 'core.flow.choice.invalidTokens') return `Invalid choice token(s): ${params?.tokens}.`;
-  if (key === 'core.flow.choice.outOfRange') return `Out-of-range choice(s): ${params?.choices}.`;
-  if (key === 'core.flow.choice.minSelections') return `Select at least ${params?.count} option(s).`;
-  if (key === 'core.flow.choice.maxSelections') return `Select at most ${params?.count} option(s).`;
-  return key;
-};
+const options = [
+  { number: 1, label: 'First option' },
+  { number: 2, label: 'Topo & Maré' },
+  { number: 3, label: 'Third option' }
+];
 
-describe('choice parser', () => {
-  it.each(['1', '1 2 3', '1,2,3', '1.2.3', '1/2/3', '1;2;3', '1|2|3', '1 + 2 + 3', '1 and 2 and 3'])(
-    'parses %s',
-    (input) => {
-      const parsed = parseNumberedChoices(input, { optionCount: 3, t, minSelections: 1, maxSelections: 3 });
-      expect(parsed).toEqual({ ok: true, kind: 'selection', selections: input === '1' ? [1] : [1, 2, 3] });
-    }
-  );
+describe('choice reply parser', () => {
+  it.each(['1', '1 2 3', '1,2,3', '1/2/3', '1;2;3', '1|2|3', '1 + 2 + 3', '1 and 2 and 3'])
+    ('parses one complete numeric submission: %s', (input) => {
+      expect(parseChoiceReply(input, {
+        options,
+        minSelections: 1,
+        maxSelections: 3
+      })).toEqual({
+        ok: true,
+        selections: input === '1' ? [1] : [1, 2, 3]
+      });
+    });
 
-  it('expands ranges and deduplicates selections', () => {
-    expect(parseNumberedChoices('1-3 2', { optionCount: 5, t, maxSelections: 5 })).toEqual({
+  it('deduplicates numeric selections', () => {
+    expect(parseChoiceReply('1 2 1', { options, maxSelections: 3 })).toEqual({
       ok: true,
-      kind: 'selection',
-      selections: [1, 2, 3]
+      selections: [1, 2]
     });
   });
 
-  it.each(['all', 'none'] as const)('parses %s command', (command) => {
-    expect(parseNumberedChoices(command, { optionCount: 3, t })).toEqual({ ok: true, kind: 'command', command });
+  it('accepts an exact unique option label with normalized case and whitespace', () => {
+    expect(parseChoiceReply('  TOPO   & MARÉ ', { options, maxSelections: 1 })).toEqual({
+      ok: true,
+      selections: [2]
+    });
   });
 
-  it.each(['/cancel', '/stop'] as const)('parses %s as cancel command', (command) => {
-    expect(parseNumberedChoices(command, { optionCount: 3, t })).toEqual({ ok: true, kind: 'command', command: 'cancel' });
+  it('rejects ambiguous option labels', () => {
+    expect(parseChoiceReply('Same', {
+      options: [
+        { number: 1, label: 'Same' },
+        { number: 2, label: 'same' }
+      ],
+      maxSelections: 1
+    })).toEqual({ ok: false, error: { code: 'ambiguous_label' } });
   });
 
-  it.each(['cancel', 'back'] as const)('rejects %s as a bare control word', (command) => {
-    expect(parseNumberedChoices(command, { optionCount: 3, t })).toEqual({
+  it('rejects unsupported words instead of retaining legacy all/none commands', () => {
+    expect(parseChoiceReply('all', { options, maxSelections: 3 }))
+      .toEqual({ ok: false, error: { code: 'unrecognized' } });
+    expect(parseChoiceReply('none', { options, maxSelections: 3 }))
+      .toEqual({ ok: false, error: { code: 'unrecognized' } });
+  });
+
+  it('rejects out-of-range options without discarding the invalid part', () => {
+    expect(parseChoiceReply('1 4', { options, maxSelections: 3 })).toEqual({
       ok: false,
-      kind: 'error',
-      errors: [`Invalid choice token(s): ${command}.`]
+      error: { code: 'out_of_range', choices: [4], optionCount: 3 }
     });
-  });
-
-  it('rejects out-of-range options', () => {
-    const parsed = parseNumberedChoices('4', { optionCount: 3, t });
-    expect(parsed.ok).toBe(false);
   });
 
   it('enforces min and max selection counts', () => {
-    expect(parseNumberedChoices('1', { optionCount: 3, t, minSelections: 2 }).ok).toBe(false);
-    expect(parseNumberedChoices('1 2 3', { optionCount: 3, t, maxSelections: 2 }).ok).toBe(false);
+    expect(parseChoiceReply('1', { options, minSelections: 2, maxSelections: 3 }))
+      .toEqual({ ok: false, error: { code: 'min_selections', count: 2 } });
+    expect(parseChoiceReply('1 2 3', { options, minSelections: 1, maxSelections: 2 }))
+      .toEqual({ ok: false, error: { code: 'max_selections', count: 2 } });
+  });
+
+  it('renders localized structured errors', () => {
+    const t = (key: string, params?: Record<string, unknown>) => `${key}:${params?.count ?? ''}`;
+    expect(renderChoiceReplyError({ code: 'out_of_range', choices: [4], optionCount: 3 }, t))
+      .toBe('core.flow.choice.outOfRange:3');
   });
 });

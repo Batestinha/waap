@@ -107,7 +107,7 @@ export interface FlowInitialPromptDelivery {
 }
 
 export type FlowInputResolution =
-  | { status: 'continue'; state: FlowState; reply: string; nextStep: FlowStep }
+  | { status: 'continue'; state: FlowState; nextStep: FlowStep }
   | { status: 'complete'; state: FlowState; reply: string }
   | { status: 'cancelled'; state: FlowState; reply: string }
   | { status: 'error'; state: FlowState; reply: string };

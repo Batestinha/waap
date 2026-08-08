@@ -63,6 +63,13 @@ describe('PrivateManagedTargetFlow', () => {
           options: ['1) Testing community', '2) Topo & Maré'],
           config: { allowMultipleAnswers: false }
         }
+      },
+      {
+        chatId: 'owner@c.us',
+        kind: 'text',
+        payload: {
+          text: 'Vote for one option in the poll above. Your first valid choice is final. You can also reply with the option number.'
+        }
       }
     ]);
   });
@@ -389,6 +396,9 @@ function translate(key: string, params?: Record<string, unknown>): string {
   }
   if (key === 'core.guard.privateManagedTargetQuestion') {
     return `Which target for ${params?.command}?`;
+  }
+  if (key === 'core.flow.choice.instruction.poll') {
+    return 'Vote for one option in the poll above. Your first valid choice is final. You can also reply with the option number.';
   }
   if (key === 'core.router.commandFailed') {
     return 'Command failed.';

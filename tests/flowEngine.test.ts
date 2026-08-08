@@ -13,9 +13,12 @@ const t = (key: string, params?: Record<string, unknown>) => {
   if (key === 'core.flow.alreadyAtFirstStep') return 'Already at the first step.';
   if (key === 'core.flow.textHelp') return 'Reply with your answer, /cancel, or /stop.';
   if (key === 'core.flow.confirmHelp') return 'Reply CONFIRM, /cancel, or /stop.';
-  if (key === 'core.flow.menuHelp') return 'Reply with 1, 2, 3, 1/2/3, all, none, /cancel, or /stop.';
+  if (key === 'core.flow.choice.instruction.poll') return 'Vote for one option in the poll above. Your first valid choice is final. You can also reply with the option number.';
+  if (key === 'core.flow.choice.instruction.single.group') return `Reply to this message with one number, for example ${params?.example}.`;
+  if (key === 'core.flow.choice.instruction.multiple.private') return `Send between ${params?.min} and ${params?.max} numbers in one message, for example ${params?.example}.`;
+  if (key === 'core.flow.choice.unrecognized') return 'I did not recognize that choice.';
+  if (key === 'core.flow.choice.ambiguousLabel') return 'More than one option has that label. Use the option number instead.';
   if (key === 'core.flow.unknownNextStep') return `Unknown next step ${params?.stepId}.`;
-  if (key === 'core.flow.choice.invalidTokens') return `Invalid choice token(s): ${params?.tokens}.`;
   if (key === 'core.flow.choice.outOfRange') return `Out-of-range choice(s): ${params?.choices}.`;
   if (key === 'core.flow.choice.minSelections') return `Select at least ${params?.count} option(s).`;
   if (key === 'core.flow.choice.maxSelections') return `Select at most ${params?.count} option(s).`;
@@ -216,7 +219,7 @@ describe('flow step resolution', () => {
       {
         chatId: 'owner@c.us',
         kind: 'text',
-        payload: { text: '1) A\n2) B\n3) C' }
+        payload: { text: '*1*) A\n*2*) B\n*3*) C\n\nSend between 1 and 2 numbers in one message, for example 1 2.' }
       }
     ]);
     expect(fixture.transport.sentMessages.some((sent) => sent.kind === 'poll')).toBe(false);
@@ -249,7 +252,7 @@ describe('flow step resolution', () => {
       {
         chatId: 'group@g.us',
         kind: 'text',
-        payload: { text: '1) A\n2) B' }
+        payload: { text: '*1*) A\n*2*) B\n\nReply to this message with one number, for example 2.' }
       }
     ]);
     expect(fixture.transport.sentMessages.some((sent) => sent.kind === 'poll')).toBe(false);
@@ -277,14 +280,23 @@ describe('flow step resolution', () => {
       eligibleVoterIdentityIds: ['identity:owner@c.us']
     });
 
-    expect(fixture.transport.sentMessages).toMatchObject([{
-      chatId: 'owner@c.us',
-      kind: 'poll',
-      payload: {
-        question: 'Choose directly:',
-        options: ['1) A', '2) B']
+    expect(fixture.transport.sentMessages).toMatchObject([
+      {
+        chatId: 'owner@c.us',
+        kind: 'poll',
+        payload: {
+          question: 'Choose directly:',
+          options: ['1) A', '2) B']
+        }
+      },
+      {
+        chatId: 'owner@c.us',
+        kind: 'text',
+        payload: {
+          text: 'Vote for one option in the poll above. Your first valid choice is final. You can also reply with the option number.'
+        }
       }
-    }]);
+    ]);
   });
 
   it('uses the requested initial translator without replacing the registered definition', async () => {

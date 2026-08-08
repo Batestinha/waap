@@ -58,8 +58,8 @@ describe('FlowPromptManager', () => {
         kind: 'text',
         payload: {
           text: numberedOptions(12)
-            .map((option, index) => `${index + 1}) ${option.label}`)
-            .join('\n')
+            .map((option, index) => `*${index + 1}*) ${option.label}`)
+            .join('\n') + '\n\nSend between 2 and 3 numbers in one message, for example 1 2.'
         }
       }
     ]);
@@ -301,7 +301,7 @@ describe('FlowPromptManager', () => {
       deliveryRoute: 'primary',
       deliveryLastOutcome: 'accepted'
     });
-    expect(fixture.messages).toHaveLength(1);
+    expect(fixture.messages).toHaveLength(2);
     expect(fixture.auditRecords).toEqual([]);
   });
 
@@ -356,6 +356,48 @@ describe('FlowPromptManager', () => {
         text: 'Diogo Batista locked choice: Option 2, Option 7, Option 12.',
         options: { quotedMessageId: mockMessageId('351920121402@c.us', 'mock-text-1') }
       }
+    });
+  });
+
+  it('keeps a multiple-choice reply atomic and explains an incomplete submission', async () => {
+    const fixture = createFlowPromptFixture();
+    const transport = new MockTransportAdapter();
+
+    await fixture.manager.prompt({
+      purpose: 'test.decision',
+      subjectId: 'subject-1',
+      question: 'Choose options',
+      options: numberedOptions(4),
+      recipientWids: ['owner@c.us'],
+      eligibleVoterIdentityIds: ['identity:owner@c.us'],
+      selectionRule: PollSelectionRule.MULTIPLE,
+      minSelections: 2,
+      maxSelections: 3
+    }, transport);
+
+    await expect(fixture.manager.observePlainReply({
+      chatId: 'owner@c.us',
+      voterWid: 'owner@c.us',
+      body: '2',
+      transport
+    })).resolves.toEqual({ handled: true, locked: false, reason: 'invalid_selection' });
+
+    expect(fixture.votes).toEqual([]);
+    expect(transport.sentMessages.at(-1)).toMatchObject({
+      kind: 'text',
+      payload: {
+        text: 'Select at least 2 option(s).\n\nSend between 2 and 3 numbers in one message, for example 1 2.'
+      }
+    });
+
+    await expect(fixture.manager.observePlainReply({
+      chatId: 'owner@c.us',
+      voterWid: 'owner@c.us',
+      body: '2 4',
+      transport
+    })).resolves.toMatchObject({ handled: true, locked: true });
+    expect(fixture.flowPrompts[0]).toMatchObject({
+      lockedOptionIdsJson: ['o2', 'o4']
     });
   });
 
@@ -535,7 +577,7 @@ describe('FlowPromptManager', () => {
     expect(transport.sentMessages).toHaveLength(2);
   });
 
-  it('does not consume quoted free-text replies for strict choice prompts', async () => {
+  it('rejects an unknown label with actionable guidance for strict choice prompts', async () => {
     const fixture = createFlowPromptFixture();
     const transport = new MockTransportAdapter();
 
@@ -554,7 +596,66 @@ describe('FlowPromptManager', () => {
       voterWid: 'owner@c.us',
       body: 'Cascais',
       transport
-    })).resolves.toEqual({ handled: false });
+    })).resolves.toEqual({ handled: true, locked: false, reason: 'invalid_selection' });
+    expect(transport.sentMessages.at(-1)).toMatchObject({
+      kind: 'text',
+      payload: {
+        text: 'I did not recognize that choice.\n\nVote for one option in the poll above. Your first valid choice is final. You can also reply with the option number.',
+        options: { quotedMessageId: mockMessageId('owner@c.us', 'mock-poll-1') }
+      }
+    });
+    expect(fixture.messages.at(-1)).toMatchObject({
+      flowPromptId: 'flow-prompt-1',
+      pollWaMsgId: mockMessageId('owner@c.us', 'mock-text-3'),
+      messageKind: 'text'
+    });
+
+    await expect(fixture.manager.observeQuotedReply({
+      quotedMessageId: mockMessageId('owner@c.us', 'mock-text-3'),
+      voterWid: 'owner@c.us',
+      body: '2',
+      transport
+    })).resolves.toMatchObject({
+      handled: true,
+      locked: true,
+      lock: {
+        selectedOptions: [{ id: 'o2', label: 'Option 2', number: 2 }]
+      }
+    });
+  });
+
+  it('accepts an exact option label before the free-text fallback', async () => {
+    const fixture = createFlowPromptFixture();
+    const transport = new MockTransportAdapter();
+
+    await fixture.manager.prompt({
+      purpose: 'test.location',
+      subjectId: 'subject-1',
+      question: 'Choose one',
+      options: [
+        { id: 'confirm', label: 'Use Sintra' },
+        { id: 'search', label: 'Search another place' }
+      ],
+      freeTextOption: { id: 'location-query' },
+      recipientWids: ['owner@c.us'],
+      eligibleVoterIdentityIds: ['identity:owner@c.us'],
+      selectionRule: PollSelectionRule.SINGLE
+    }, transport);
+
+    const result = await fixture.manager.observePlainReply({
+      chatId: 'owner@c.us',
+      voterWid: 'owner@c.us',
+      body: '  SEARCH   ANOTHER PLACE ',
+      transport
+    });
+
+    expect(result).toMatchObject({
+      handled: true,
+      locked: true,
+      lock: {
+        selectedOptions: [{ id: 'search', label: 'Search another place', number: 2 }]
+      }
+    });
   });
 
   it('localizes locked choice announcements through the prompt translator', async () => {
@@ -649,7 +750,8 @@ describe('FlowPromptManager', () => {
 
     expect(prompt.messageIds).toEqual([
       mockMessageId('owner@c.us', 'mock-text-1'),
-      mockMessageId('owner@c.us', 'mock-poll-2')
+      mockMessageId('owner@c.us', 'mock-poll-2'),
+      mockMessageId('owner@c.us', 'mock-text-3')
     ]);
     expect(transport.sentMessages).toMatchObject([
       {
@@ -663,6 +765,13 @@ describe('FlowPromptManager', () => {
         payload: {
           question: '⬇️',
           options: ['1) Option 1', '2) Option 2']
+        }
+      },
+      {
+        chatId: 'owner@c.us',
+        kind: 'text',
+        payload: {
+          text: 'Vote for one option in the poll above. Your first valid choice is final. You can also reply with the option number.'
         }
       }
     ]);
@@ -705,7 +814,7 @@ describe('FlowPromptManager', () => {
       {
         chatId: 'owner@c.us',
         kind: 'text',
-        payload: { text: `1) ${longLabel}\n2) Short option` }
+        payload: { text: `*1*) ${longLabel}\n*2*) Short option\n\nSend one number, for example 2.` }
       }
     ]);
     expect(fixture.messages).toMatchObject([
@@ -778,7 +887,7 @@ describe('FlowPromptManager', () => {
       {
         chatId: 'owner@c.us',
         kind: 'text',
-        payload: { text: '1) Sintra, Lisbon, Portugal' }
+        payload: { text: '*1*) Sintra, Lisbon, Portugal\n\nSend one number, or type another answer.' }
       }
     ]);
     expect(fixture.auditRecords.at(-1)?.metadataJson).toMatchObject({
@@ -815,7 +924,7 @@ describe('FlowPromptManager', () => {
       chatId: 'owner@c.us',
       kind: 'text',
       payload: {
-        text: 'Help\nFeatures available here:\n1) Assistant\n2) Community events'
+        text: 'Help\nFeatures available here:\n\n*1*) Assistant\n*2*) Community events\n\nSend one number, for example 2.'
       }
     }]);
     expect(fixture.messages).toMatchObject([{
@@ -886,7 +995,7 @@ describe('FlowPromptManager', () => {
       {
         chatId: 'owner@c.us',
         kind: 'text',
-        payload: { text: 'Nothing found. Try another location.' }
+        payload: { text: 'Nothing found. Try another location.\n\nType your answer.' }
       }
     ]);
 
@@ -959,7 +1068,10 @@ describe('FlowPromptManager', () => {
       selectionRule: PollSelectionRule.SINGLE
     }, transport);
 
-    expect(prompt.messageIds).toEqual([mockMessageId('owner@c.us', 'mock-poll-1')]);
+    expect(prompt.messageIds).toEqual([
+      mockMessageId('owner@c.us', 'mock-poll-1'),
+      mockMessageId('owner@c.us', 'mock-text-2')
+    ]);
     expect(transport.sentMessages).toMatchObject([
       {
         chatId: 'owner@c.us',
@@ -967,6 +1079,13 @@ describe('FlowPromptManager', () => {
         payload: {
           question: 'Choose one',
           options: ['1) Option 1', '2) Option 2']
+        }
+      },
+      {
+        chatId: 'owner@c.us',
+        kind: 'text',
+        payload: {
+          text: 'Vote for one option in the poll above. Your first valid choice is final. You can also reply with the option number.'
         }
       }
     ]);
@@ -1009,7 +1128,7 @@ describe('FlowPromptManager', () => {
       {
         chatId: 'group@g.us',
         kind: 'text',
-        payload: { text: '1) Option 1\n2) Option 2' }
+        payload: { text: '*1*) Option 1\n*2*) Option 2\n\nReply to this message with one number, for example 2.' }
       }
     ]);
     expect(fixture.messages).toMatchObject([
@@ -1064,7 +1183,10 @@ describe('FlowPromptManager', () => {
     }, transport);
 
     expect(prompt).toMatchObject({
-      messageIds: [mockMessageId('owner@c.us', 'mock-poll-1')],
+      messageIds: [
+        mockMessageId('owner@c.us', 'mock-poll-1'),
+        mockMessageId('owner@c.us', 'mock-text-2')
+      ],
       hasPollMessages: true,
       deliveryCompletedNow: true
     });
@@ -1080,6 +1202,13 @@ describe('FlowPromptManager', () => {
             idempotencyKey: expect.any(String),
             requiredRemoteChatId: 'owner@c.us'
           }
+        }
+      },
+      {
+        chatId: 'owner@c.us',
+        kind: 'text',
+        payload: {
+          text: 'Vote for one option in the poll above. Your first valid choice is final. You can also reply with the option number.'
         }
       }
     ]);
@@ -1139,7 +1268,7 @@ describe('FlowPromptManager', () => {
       chatId: 'group@g.us',
       kind: 'text',
       payload: {
-        text: '@owner Choose one\n1) Option 1\n2) Option 2',
+        text: '@owner Choose one\n\n*1*) Option 1\n*2*) Option 2\n\nReply to this message with one number, for example 2.',
         options: {
           mentionedWids: ['owner@c.us'],
           requiredRemoteChatId: 'group@g.us',
@@ -1252,7 +1381,8 @@ describe('FlowPromptManager', () => {
       messageIds: [
         mockMessageId('owner@c.us', 'mock-poll-1'),
         mockMessageId('owner@c.us', 'mock-poll-2'),
-        mockMessageId('owner@c.us', 'mock-poll-3')
+        mockMessageId('owner@c.us', 'mock-poll-3'),
+        mockMessageId('owner@c.us', 'mock-text-4')
       ],
       hasPollMessages: true,
       deliveryCompletedNow: true
@@ -1268,7 +1398,8 @@ describe('FlowPromptManager', () => {
     expect(fixture.messages.map((message) => message.deliveryPartKey)).toEqual([
       'partial-primary-delivery|primary|0|poll:0',
       'partial-primary-delivery|primary|0|poll:1',
-      'partial-primary-delivery|primary|0|poll:2'
+      'partial-primary-delivery|primary|0|poll:2',
+      'partial-primary-delivery|primary|0|instruction'
     ]);
     expect(transport.sentMessages).toMatchObject([
       {
@@ -1294,10 +1425,16 @@ describe('FlowPromptManager', () => {
           options: ['11) Option 11', '12) Option 12'],
           config: { allowMultipleAnswers: false }
         }
+      },
+      {
+        kind: 'text',
+        payload: {
+          text: 'Vote for one option in any poll above. Your first valid choice is final. You can also reply with the option number.'
+        }
       }
     ]);
     expect(transport.sentMessages.every((message) => message.chatId === 'owner@c.us')).toBe(true);
-    expect(transport.sentMessages.map((message: any) => message.payload.config.idempotencyKey)).toEqual([
+    expect(transport.sentMessages.filter((message) => message.kind === 'poll').map((message: any) => message.payload.config.idempotencyKey)).toEqual([
       expect.any(String),
       expect.any(String),
       expect.any(String)
@@ -1348,7 +1485,8 @@ describe('FlowPromptManager', () => {
     expect(persistedPlan).toMatchObject({
       primaryParts: [
         expect.objectContaining({ messageKind: 'text', questionAnchor: false }),
-        expect.objectContaining({ messageKind: 'poll', questionAnchor: true })
+        expect.objectContaining({ messageKind: 'poll', questionAnchor: true }),
+        expect.objectContaining({ messageKind: 'text', questionAnchor: false })
       ]
     });
 
@@ -1360,10 +1498,11 @@ describe('FlowPromptManager', () => {
     const questionMessageId = mockMessageId('owner@c.us', 'mock-poll-2');
     expect(recovered.messageIds).toEqual([
       mockMessageId('owner@c.us', 'mock-text-1'),
-      questionMessageId
+      questionMessageId,
+      mockMessageId('owner@c.us', 'mock-text-3')
     ]);
     expect(fixture.flowPrompts[0]?.deliveryPlanJson).toEqual(persistedPlan);
-    expect(transport.sentMessages.map((message) => message.kind)).toEqual(['text', 'poll']);
+    expect(transport.sentMessages.map((message) => message.kind)).toEqual(['text', 'poll', 'text']);
     expect(transport.sentMessages).not.toContainEqual(expect.objectContaining({
       payload: expect.objectContaining({
         text: 'A later config value must not replace the durable plan.'
@@ -1420,7 +1559,10 @@ describe('FlowPromptManager', () => {
       deliveryCompletedNow: true
     });
 
-    const prefaceAttempts = transport.sentMessages.filter((message) => message.kind === 'text');
+    const prefaceAttempts = transport.sentMessages.filter((message) => (
+      message.kind === 'text'
+      && (message.payload as { text: string }).text === 'Context before the question.'
+    ));
     expect(prefaceAttempts).toHaveLength(2);
     expect(prefaceAttempts.map((message: any) => message.payload.options.idempotencyKey))
       .toEqual([
@@ -1455,9 +1597,9 @@ describe('FlowPromptManager', () => {
       deliveryCompletedNow: false
     });
     expect(fixture.flowPrompts).toHaveLength(1);
-    expect(fixture.messages).toHaveLength(1);
+    expect(fixture.messages).toHaveLength(2);
     expect(fixture.flowPrompts[0]?.deliveryPlanJson).toEqual(persistedPlan);
-    expect(transport.sentMessages).toHaveLength(1);
+    expect(transport.sentMessages).toHaveLength(2);
     expect(fixture.auditRecords).toHaveLength(1);
   });
 

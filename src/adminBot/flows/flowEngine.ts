@@ -18,7 +18,7 @@ import { CORE_EN_MESSAGES } from '../../platform/i18n/defaultCatalog';
 import type { TranslateFn } from '../../platform/i18n';
 import { IdentityAddressService } from '../../platform/identity/identityAddressService';
 import { requireStableIdentityAddress, type MessageActor } from '../../platform/identity/messageActor';
-import { parseNumberedChoices } from './choiceParser';
+import { parseChoiceReply, renderChoiceReplyError } from './choiceParser';
 import {
   FlowPromptManager,
   type FlowPromptExpirationResult,
@@ -1493,7 +1493,8 @@ export class FlowEngine {
         voterWid: message.senderWid,
         body: input,
         fromMe: message.fromMe,
-        transport: this.transport
+        transport: this.transport,
+        t: definition.t
       });
       if (result.handled) {
         if (result.locked) {
@@ -1501,13 +1502,6 @@ export class FlowEngine {
         }
         return;
       }
-
-      await this.refreshSessionExpiry(session, definition);
-      const sent = await this.transport.sendText(message.chatId, renderStepPrompt({
-        ...step,
-        prompt: step.promptForState?.(state) ?? step.prompt
-      }, definition.t), flowSendTextOptions(state));
-      await this.applyPrivateDeliveryFallbackResult(session.id, sent);
       return;
     }
 
@@ -1825,19 +1819,6 @@ export class FlowEngine {
       const sent = await this.transport.sendText(session.chatId, resolution.reply, flowSendTextOptions(resolution.state));
       await this.applyPrivateDeliveryFallbackResult(session.id, sent);
     }
-  }
-
-  private async refreshSessionExpiry(
-    session: { id: string },
-    definition: FlowDefinition
-  ): Promise<Date> {
-    const expiresAt = refreshedFlowExpiresAt(definition);
-    await this.db.flowSession.update({
-      where: { id: session.id },
-      data: { expiresAt }
-    });
-    await this.scheduleSessionExpiry(session.id, expiresAt);
-    return expiresAt;
   }
 
   private scheduleSessionExpiry(flowSessionId: string, expiresAt: Date): Promise<void> {
@@ -2634,21 +2615,16 @@ export function resolveFlowStepInput(
 
   if (step.kind === 'choice') {
     const options = step.options ?? [];
-    const parsed = parseNumberedChoices(normalized, {
-      optionCount: options.length,
-      t: definition.t,
+    const parsed = parseChoiceReply(normalized, {
+      options: options.map((option, index) => ({
+        label: option.label,
+        number: index + 1
+      })),
       minSelections: step.minSelections,
-      maxSelections: step.maxSelections
+      maxSelections: step.maxSelections ?? 1
     });
     if (!parsed.ok) {
-      return { status: 'error', state, reply: parsed.errors.join('\n') };
-    }
-    if (parsed.kind === 'command') {
-      if (parsed.command === 'cancel') {
-        return { status: 'cancelled', state, reply: definition.t('core.flow.cancelled') };
-      }
-      const values = parsed.command === 'all' ? options.map((option) => option.value) : [];
-      return recordStepAndAdvance(definition, state, step, values);
+      return { status: 'error', state, reply: renderChoiceReplyError(parsed.error, definition.t) };
     }
     const values = parsed.selections.map((selection) => options[selection - 1]?.value);
     return recordStepAndAdvance(definition, state, step, values);
@@ -2756,7 +2732,6 @@ function continueToStep(definition: FlowDefinition, state: FlowState, stepId: st
   return {
     status: 'continue',
     state,
-    reply: renderStepPrompt(nextStep, definition.t),
     nextStep
   };
 }
