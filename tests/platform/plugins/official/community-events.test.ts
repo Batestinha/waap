@@ -6,7 +6,10 @@ import { resolveFlowStepInput } from '../../../../src/adminBot/flows/flowEngine'
 import { I18nService } from '../../../../src/platform/i18n';
 import { logger } from '../../../../src/platform/logging/logger';
 import type { PluginServiceCallInput } from '../../../../src/platform/pluginRuntime/pluginServices';
-import { ManagedCommunitySubgroupProvisioningError } from '../../../../src/platform/pluginRuntime/runtime/pluginCommunityOperations';
+import {
+  ManagedCommunitySubgroupPreCreateError,
+  ManagedCommunitySubgroupProvisioningError
+} from '../../../../src/platform/pluginRuntime/runtime/pluginCommunityOperations';
 import { createPluginDatabaseRegistry, migratePluginDatabases } from '../../../../src/platform/pluginRuntime/runtime/pluginDatabase';
 import { MemoryPluginDataStore } from './testUtils';
 import { MemoryPluginEphemeralStore } from '../../../../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
@@ -38,6 +41,7 @@ import {
 } from '../../../../src/plugins/official/community-events/config';
 import {
   createEventsHooks,
+  recoverEventJobs,
   recoverEventCleanupJobs,
   recoverEventCloseJobs,
   recoverEventProvisioningJobs,
@@ -57,6 +61,8 @@ import { renderIcs, renderScopeCalendar } from '../../../../src/plugins/official
 import { materializeEventLifecycle } from '../../../../src/plugins/official/community-events/materialize';
 import {
   attemptUnplannedEventFinalization,
+  enqueueEventPreCreateProvisioningRecovery,
+  EVENT_PROVISIONING_PRECREATE_MAX_ATTEMPTS,
   resumeEventProvisioning
 } from '../../../../src/plugins/official/community-events/provisioningRecovery';
 import {
@@ -69,7 +75,9 @@ import {
   renderEventWeatherForecast
 } from '../../../../src/plugins/official/community-events/weather';
 import {
+  bindClaimedInitialPlannedEventProvisioningChild,
   claimEventWeatherDelivery,
+  claimInitialEventPreCreateProvisioningAttempt,
   completeEventWeatherDelivery,
   eventsDatabase,
   completeUnplannedEventProvisioning,
@@ -78,6 +86,7 @@ import {
   getEventByPoll,
   getUnplannedEventFinalization,
   getEventWeatherDelivery,
+  haltClaimedEventPreCreateProvisioning,
   insertEvent,
   listCalendarEvents,
   listEventAnnouncementMessages,
@@ -1788,7 +1797,7 @@ describe('official.community-events', () => {
           startsAt: '2026-07-11T08:30:00.000Z',
           timezone: 'Europe/Lisbon',
           closeAt: '2026-07-11T00:30:00.000Z',
-          cleanupAt: '2026-07-13T08:30:00.000Z',
+          cleanupAt: '2026-12-31T08:30:00.000Z',
           groupTitle: 'Bouldering in Sintra: Saturday, 11-07-26',
           calendarDurationMinutes: 180,
           calendarLocation: 'Sintra',
@@ -2008,6 +2017,12 @@ describe('official.community-events', () => {
         const calendarPath = path.join(rootDir, 'profile-1', 'official.community-events', 'calendar-exports', 'calendar', 'scope-1', 'events.ics');
         expect(readFileSync(calendarPath, 'utf8')).toContain('SUMMARY:Bouldering in Sintra');
 
+        db.run(
+          'UPDATE event_records SET cleanup_at = ? WHERE id = ?',
+          '2026-07-13T08:30:00.000Z',
+          eventId
+        );
+
         await hooks.onPluginJob?.({
           pluginId: EVENTS_PLUGIN_ID,
           scopeId: 'scope-1',
@@ -2016,7 +2031,7 @@ describe('official.community-events', () => {
           receivedAt: new Date(),
           jobName: EVENTS_JOBS.cleanup,
           payload: { eventId },
-          runAt: new Date('2026-07-13T08:30:00.000Z')
+          runAt: new Date('2026-12-31T08:30:00.000Z')
         });
 
         expect(dismantleManagedGroup).toHaveBeenCalledWith({
@@ -2196,6 +2211,11 @@ describe('official.community-events', () => {
           closeAt: closeAt.toISOString(),
           cleanupAt: cleanupAt.toISOString(),
           localDate: startsAt.toISOString().slice(0, 10),
+          subgroupChatId: 'existing-event-group@g.us',
+          subgroupTitle: 'Bouldering in Sintra',
+          provisioningRecoveryGeneration: 'resume-generation',
+          provisioningRecoveryAttempt: 1,
+          provisioningRecoveryNextRunAt: now.toISOString(),
           error: 'subgroup linking failed after standalone creation'
         }));
         upsertVote(db, 'evt-resume', pollVote('poll-resume', 'voter@lid', "I'm going", 1, 'going'));
@@ -2461,17 +2481,17 @@ describe('official.community-events', () => {
           }
         };
         const provisioningFailure = new ManagedCommunitySubgroupProvisioningError(
-          'link_parent',
+          'reconcile_parent_policy',
           {
             scopeId: 'scope-1',
             parentCommunityWid: 'community@g.us',
             created,
             standaloneRegistered: true,
             attendeesVerified: true,
-            communityLinkConfirmed: false,
-            linkedChildRegistered: false
+            communityLinkConfirmed: true,
+            linkedChildRegistered: true
           },
-          new Error('provider link timed out')
+          new Error('parent policy reconciliation failed')
         );
         const resumedCreated = {
           ...created,
@@ -2570,9 +2590,9 @@ describe('official.community-events', () => {
           calendarStatus: 'hidden',
           subgroupChatId,
           subgroupTitle,
-          error: expect.stringContaining('provider link timed out'),
+          error: expect.stringContaining('parent policy reconciliation failed'),
           provisioningRecoveryGeneration: expect.any(String),
-          provisioningRecoveryAttempt: 1,
+          provisioningRecoveryAttempt: 2,
           provisioningRecoveryNextRunAt: expect.any(String)
         });
         const recoveryGeneration = failedRecord?.provisioningRecoveryGeneration;
@@ -2608,12 +2628,12 @@ describe('official.community-events', () => {
           subgroupChatId,
           subgroupTitle,
           parentCommunityWid: 'community@g.us',
-          stage: 'link_parent',
+          stage: 'reconcile_parent_policy',
           progress: {
             standaloneRegistered: true,
             attendeesVerified: true,
-            communityLinkConfirmed: false,
-            linkedChildRegistered: false
+            communityLinkConfirmed: true,
+            linkedChildRegistered: true
           },
           participants: created.participants,
           checkpointPersisted: true
@@ -2624,7 +2644,7 @@ describe('official.community-events', () => {
           metadataJson: expect.objectContaining({
             eventId,
             subgroupChatId,
-            stage: 'link_parent',
+            stage: 'reconcile_parent_policy',
             checkpointPersisted: true
           })
         }));
@@ -2637,14 +2657,14 @@ describe('official.community-events', () => {
             eventId,
             subgroupChatId,
             generation: recoveryGeneration,
-            attempt: 1
+            attempt: 2
           }
         }));
 
         const firstRecoveryActions = await hooks.onPluginJob?.({
           ...closeJob,
           jobName: EVENTS_JOBS.provisioningRecovery,
-          payload: { eventId, subgroupChatId, generation: recoveryGeneration, attempt: 1 }
+          payload: { eventId, subgroupChatId, generation: recoveryGeneration, attempt: 2 }
         });
 
         expect(firstRecoveryActions?.some((action) => action.type === 'plugin.enqueueJob')).toBe(false);
@@ -2654,18 +2674,18 @@ describe('official.community-events', () => {
             pluginId: EVENTS_PLUGIN_ID,
             jobName: EVENTS_JOBS.provisioningRecovery,
             scopeId: 'scope-1',
-            payload: { eventId, subgroupChatId, generation: recoveryGeneration, attempt: 2 }
+            payload: { eventId, subgroupChatId, generation: recoveryGeneration, attempt: 3 }
           })
         }, expect.objectContaining({
-          jobId: expect.stringContaining(`${recoveryGeneration}%3A2`)
+          jobId: expect.stringContaining(`${recoveryGeneration}%3A3`)
         }));
         expect(firstRecoveryActions).toContainEqual(expect.objectContaining({
           type: 'audit.record',
           action: 'events.provisioning.recovery_retry_scheduled'
         }));
 
-        const attemptTwoRecord = getEvent(db, eventId);
-        expect(attemptTwoRecord).toMatchObject({
+        const attemptThreeRecord = getEvent(db, eventId);
+        expect(attemptThreeRecord).toMatchObject({
           eventStatus: 'failed',
           groupLifecycleStatus: 'none',
           calendarStatus: 'hidden',
@@ -2673,7 +2693,7 @@ describe('official.community-events', () => {
           subgroupTitle,
           error: expect.stringContaining('rate-overlimit after invitation'),
           provisioningRecoveryGeneration: recoveryGeneration,
-          provisioningRecoveryAttempt: 2,
+          provisioningRecoveryAttempt: 3,
           provisioningRecoveryNextRunAt: expect.any(String)
         });
         queueAdd.mockClear();
@@ -2691,16 +2711,16 @@ describe('official.community-events', () => {
               eventId,
               subgroupChatId,
               generation: recoveryGeneration,
-              attempt: 2
+              attempt: 3
             }
           })
         }, expect.objectContaining({
-          jobId: expect.stringContaining(`${recoveryGeneration}%3A2`)
+          jobId: expect.stringContaining(`${recoveryGeneration}%3A3`)
         }));
         expect(getEvent(db, eventId)).toMatchObject({
           provisioningRecoveryGeneration: recoveryGeneration,
-          provisioningRecoveryAttempt: 2,
-          provisioningRecoveryNextRunAt: attemptTwoRecord?.provisioningRecoveryNextRunAt
+          provisioningRecoveryAttempt: 3,
+          provisioningRecoveryNextRunAt: attemptThreeRecord?.provisioningRecoveryNextRunAt
         });
         expect(db.all<{ wid: string; is_invite_v4_sent: number }>(
           `SELECT wid, is_invite_v4_sent
@@ -2727,7 +2747,7 @@ describe('official.community-events', () => {
         const secondRecoveryActions = await hooks.onPluginJob?.({
           ...closeJob,
           jobName: EVENTS_JOBS.provisioningRecovery,
-          payload: { eventId, subgroupChatId, generation: recoveryGeneration, attempt: 2 }
+          payload: { eventId, subgroupChatId, generation: recoveryGeneration, attempt: 3 }
         });
 
         expect(secondRecoveryActions).toContainEqual(expect.objectContaining({
@@ -2811,6 +2831,11 @@ describe('official.community-events', () => {
           groupLifecycleStatus: 'none',
           calendarStatus: 'hidden',
           pollWaMsgId: 'poll-recovery-rejected',
+          subgroupChatId: 'existing-event-group@g.us',
+          subgroupTitle: 'Bouldering in Sintra',
+          provisioningRecoveryGeneration: 'rejected-generation',
+          provisioningRecoveryAttempt: 1,
+          provisioningRecoveryNextRunAt: new Date().toISOString(),
           error: 'partial subgroup provisioning'
         }));
         upsertVote(
@@ -2849,7 +2874,7 @@ describe('official.community-events', () => {
           calendarStatus: 'hidden',
           error: 'partial subgroup provisioning'
         });
-        expect(getEvent(db, 'evt-recovery-rejected')?.subgroupChatId).toBeUndefined();
+        expect(getEvent(db, 'evt-recovery-rejected')?.subgroupChatId).toBe('existing-event-group@g.us');
       } finally {
         registry.closeAll();
       }
@@ -3953,7 +3978,7 @@ describe('official.community-events', () => {
           id: eventId,
           pollWaMsgId: 'poll-calendar-failure',
           closeAt: '2026-07-10T00:30:00.000Z',
-          cleanupAt: '2026-07-13T08:30:00.000Z'
+          cleanupAt: '2026-12-31T08:30:00.000Z'
         }));
         const invalidPluginDatabaseDir = path.join(rootDir, 'calendar-root-is-a-file');
         writeFileSync(invalidPluginDatabaseDir, 'not a directory', 'utf8');
@@ -4092,6 +4117,1065 @@ describe('official.community-events', () => {
         expect(cleanupActions).not.toContainEqual(expect.objectContaining({
           type: 'plugin.enqueueJob'
         }));
+      } finally {
+        registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('retries a definitive pre-create failure and switches recovery to the exact child checkpoint', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-db-'));
+    try {
+      await migratePluginDatabases({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases,
+        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+      });
+      const registry = createPluginDatabaseRegistry({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases
+      });
+      try {
+        const eventId = 'evt-pre-create-recovery';
+        const pollWaMsgId = 'poll-pre-create-recovery';
+        const childChatId = 'sesimbra-event@g.us';
+        const now = new Date();
+        const startsAt = new Date(now.getTime() + 2 * 3_600_000);
+        const db = eventsDatabase(registry);
+        insertEvent(db, eventFixture({
+          id: eventId,
+          pollWaMsgId,
+          groupTitle: 'Bouldering in Sesimbra',
+          startsAt: startsAt.toISOString(),
+          startsAtUtc: startsAt.toISOString(),
+          closeAt: new Date(now.getTime() - 3_600_000).toISOString(),
+          cleanupAt: new Date(now.getTime() + 72 * 3_600_000).toISOString(),
+          localDate: startsAt.toISOString().slice(0, 10)
+        }));
+        const noChildFailure = new ManagedCommunitySubgroupPreCreateError({
+          scopeId: 'scope-1',
+          parentCommunityWid: 'community@g.us',
+          title: 'Bouldering in Sesimbra',
+          participantWids: ['bob@lid'],
+          providerId: 'baileys',
+          certainty: 'not_created',
+          details: {
+            phase: 'group_create',
+            title: 'Bouldering in Sesimbra',
+            participantCount: 1,
+            statusCode: 400,
+            serverError: 'bad-request'
+          }
+        }, new Error('bad-request'));
+        const created = {
+          chatId: childChatId,
+          title: 'Bouldering in Sesimbra',
+          participants: {
+            'bob@lid': {
+              statusCode: 200,
+              isGroupCreator: false,
+              isInviteV4Sent: false
+            }
+          }
+        };
+        const postCreateFailure = new ManagedCommunitySubgroupProvisioningError(
+          'link_parent',
+          {
+            scopeId: 'scope-1',
+            parentCommunityWid: 'community@g.us',
+            created,
+            standaloneRegistered: true,
+            attendeesVerified: true,
+            communityLinkConfirmed: false,
+            linkedChildRegistered: false
+          },
+          new Error('link verification timed out')
+        );
+        const serviceCall = vi.fn()
+          .mockRejectedValueOnce(noChildFailure)
+          .mockRejectedValueOnce(postCreateFailure)
+          .mockResolvedValueOnce({ created, participantCount: 1 });
+        const queueAdd = vi.fn().mockResolvedValue(undefined);
+        const context = eventRecoveryRuntimeContext({
+          rootDir,
+          registry,
+          queueAdd,
+          overrides: {
+            services: {
+              call: <Output = unknown>(request: PluginServiceCallInput): Promise<Output> =>
+                serviceCall(request) as Promise<Output>
+            },
+            pollVoteReadbackFor: vi.fn().mockResolvedValue({
+              pollWaMsgId,
+              coverage: 'complete',
+              source: 'mock',
+              votes: [pollVote(pollWaMsgId, 'bob@lid', "I'm going", 1, 'going')]
+            }),
+            communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us'),
+            communityParentGroupWidForGroup: vi.fn().mockResolvedValue('community@g.us'),
+            botCapabilitiesFor: vi.fn().mockResolvedValue(groupCapabilities()),
+            resolveIdentityAddress: vi.fn().mockResolvedValue({
+              originalWid: 'bob@lid',
+              deliveryChatId: 'bob@lid',
+              canonicalWid: '351100000002@c.us',
+              mentionWid: '351100000002@c.us',
+              addressBookWid: '351100000002@c.us',
+              phoneWids: ['351100000002@c.us'],
+              lidWids: ['bob@lid'],
+              aliases: ['bob@lid', '351100000002@c.us'],
+              dedupeKey: 'identity:bob',
+              identityId: 'identity-bob'
+            })
+          }
+        });
+        const hooks = createEventsHooks(context, { recoverJobs: false });
+        const closeJob = {
+          pluginId: EVENTS_PLUGIN_ID,
+          scopeId: 'scope-1',
+          groupId: 'group-1',
+          groupWid: 'source@g.us',
+          receivedAt: now,
+          jobName: EVENTS_JOBS.close,
+          payload: { eventId },
+          runAt: now
+        } as const;
+
+        const failedActions = await hooks.onPluginJob?.(closeJob);
+        const failedRecord = getEvent(db, eventId);
+        const generation = failedRecord?.provisioningRecoveryGeneration;
+
+        expect(generation).toBeTruthy();
+        expect(failedRecord).toMatchObject({
+          eventStatus: 'failed',
+          groupLifecycleStatus: 'none',
+          calendarStatus: 'hidden',
+          provisioningRecoveryAttempt: 2,
+          provisioningRecoveryNextRunAt: expect.any(String)
+        });
+        expect(failedRecord?.subgroupChatId).toBeUndefined();
+        expect(failedActions).toContainEqual(expect.objectContaining({
+          type: 'plugin.enqueueJob',
+          jobName: EVENTS_JOBS.provisioningRecovery,
+          payload: { eventId, generation, attempt: 2 }
+        }));
+
+        queueAdd.mockClear();
+        const firstRecoveryActions = await hooks.onPluginJob?.({
+          ...closeJob,
+          jobName: EVENTS_JOBS.provisioningRecovery,
+          payload: { eventId, generation, attempt: 2 }
+        });
+
+        expect(firstRecoveryActions).toContainEqual(expect.objectContaining({
+          type: 'audit.record',
+          action: 'events.provisioning.recovery_retry_scheduled',
+          metadataJson: expect.objectContaining({ subgroupChatId: childChatId })
+        }));
+        expect(getEvent(db, eventId)).toMatchObject({
+          eventStatus: 'failed',
+          groupLifecycleStatus: 'none',
+          subgroupChatId: childChatId,
+          subgroupTitle: created.title,
+          provisioningRecoveryGeneration: generation,
+          provisioningRecoveryAttempt: 3,
+          provisioningRecoveryNextRunAt: expect.any(String)
+        });
+        expect(queueAdd).toHaveBeenCalledWith('plugin.job', {
+          type: 'plugin.job',
+          payload: expect.objectContaining({
+            jobName: EVENTS_JOBS.provisioningRecovery,
+            payload: {
+              eventId,
+              subgroupChatId: childChatId,
+              generation,
+              attempt: 3
+            }
+          })
+        }, expect.objectContaining({
+          jobId: expect.stringContaining(`${childChatId}%3A${generation}%3A3`)
+        }));
+
+        const secondRecoveryActions = await hooks.onPluginJob?.({
+          ...closeJob,
+          jobName: EVENTS_JOBS.provisioningRecovery,
+          payload: { eventId, subgroupChatId: childChatId, generation, attempt: 3 }
+        });
+
+        expect(secondRecoveryActions).toContainEqual(expect.objectContaining({
+          type: 'audit.record',
+          action: 'events.provisioning.recovery_queued'
+        }));
+        expect(getEvent(db, eventId)).toMatchObject({
+          eventStatus: 'active',
+          groupLifecycleStatus: 'poll_open',
+          calendarStatus: 'included',
+          subgroupChatId: childChatId
+        });
+        expect(serviceCall).toHaveBeenNthCalledWith(1, expect.objectContaining({
+          method: COMMUNITY_SUBGROUPS_CREATE_METHOD
+        }));
+        expect(serviceCall).toHaveBeenNthCalledWith(2, expect.objectContaining({
+          method: COMMUNITY_SUBGROUPS_CREATE_METHOD
+        }));
+        expect(serviceCall).toHaveBeenNthCalledWith(3, expect.objectContaining({
+          method: COMMUNITY_SUBGROUPS_RESUME_METHOD,
+          input: expect.objectContaining({ chatId: childChatId })
+        }));
+      } finally {
+        registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('explicitly bootstraps old no-child failures with an exact revision and idempotent cursor', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-db-'));
+    try {
+      await migratePluginDatabases({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases,
+        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+      });
+      const registry = createPluginDatabaseRegistry({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases
+      });
+      try {
+        const eventId = 'evt-explicit-pre-create-bootstrap';
+        const expectedUpdatedAt = '2026-08-08T23:00:01.449Z';
+        const runAt = new Date('2026-08-09T12:00:00.000Z');
+        const db = eventsDatabase(registry);
+        insertEvent(db, eventFixture({
+          id: eventId,
+          pollWaMsgId: 'poll-explicit-pre-create-bootstrap',
+          eventStatus: 'failed',
+          groupLifecycleStatus: 'none',
+          calendarStatus: 'hidden',
+          error: 'historical untyped bad-request',
+          cleanupAt: '2026-08-10T12:00:00.000Z',
+          updatedAt: expectedUpdatedAt
+        }));
+        insertEvent(db, eventFixture({
+          id: 'evt-explicit-pre-create-stale',
+          pollWaMsgId: 'poll-explicit-pre-create-stale',
+          eventStatus: 'failed',
+          groupLifecycleStatus: 'none',
+          calendarStatus: 'hidden',
+          error: 'historical untyped bad-request',
+          cleanupAt: '2026-08-10T12:00:00.000Z',
+          updatedAt: expectedUpdatedAt
+        }));
+        const queueAdd = vi.fn().mockResolvedValue(undefined);
+        const auditRecord = vi.fn().mockResolvedValue(undefined);
+        const context = eventRecoveryRuntimeContext({
+          rootDir,
+          registry,
+          queueAdd,
+          overrides: { audit: { record: auditRecord } as never }
+        });
+
+        const first = await enqueueEventPreCreateProvisioningRecovery({
+          context,
+          scopeId: 'scope-1',
+          eventId,
+          expectedUpdatedAt,
+          now: runAt
+        });
+        const second = await enqueueEventPreCreateProvisioningRecovery({
+          context,
+          scopeId: 'scope-1',
+          eventId,
+          expectedUpdatedAt,
+          now: new Date('2026-08-09T13:00:00.000Z')
+        });
+        const stale = await enqueueEventPreCreateProvisioningRecovery({
+          context,
+          scopeId: 'scope-1',
+          eventId: 'evt-explicit-pre-create-stale',
+          expectedUpdatedAt: '2026-08-08T23:00:01.448Z',
+          now: runAt
+        });
+
+        expect(first).toMatchObject({
+          status: 'enqueued',
+          cursor: { attempt: 1, nextRunAt: runAt.toISOString() }
+        });
+        expect(second).toEqual(first);
+        expect(stale).toMatchObject({
+          status: 'rejected',
+          reason: expect.stringContaining('changed after revision')
+        });
+        expect(getEvent(db, 'evt-explicit-pre-create-stale')).not.toHaveProperty(
+          'provisioningRecoveryGeneration'
+        );
+        const initialized = getEvent(db, eventId);
+        expect(initialized).toMatchObject({
+          provisioningRecoveryGeneration: first.status === 'enqueued'
+            ? first.cursor.generation
+            : undefined,
+          provisioningRecoveryAttempt: 1,
+          provisioningRecoveryNextRunAt: runAt.toISOString()
+        });
+        const queueJobIds = queueAdd.mock.calls.map((call) => call[2]?.jobId);
+        expect(queueJobIds).toHaveLength(2);
+        expect(queueJobIds[0]).toBe(queueJobIds[1]);
+        expect(queueAdd).toHaveBeenNthCalledWith(1, 'plugin.job', {
+          type: 'plugin.job',
+          payload: expect.objectContaining({
+            jobName: EVENTS_JOBS.provisioningRecovery,
+            payload: {
+              eventId,
+              generation: first.status === 'enqueued' ? first.cursor.generation : undefined,
+              attempt: 1
+            }
+          })
+        }, expect.any(Object));
+        expect(auditRecord).toHaveBeenCalledWith(expect.objectContaining({
+          action: 'official.community-events.provisioning.precreate_recovery_requested',
+          scopeId: 'scope-1',
+          targetJson: { eventId },
+          metadataJson: expect.objectContaining({
+            expectedUpdatedAt,
+            status: 'enqueued',
+            attempt: 1
+          })
+        }));
+      } finally {
+        registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('stops no-child retries when a later group-create result is uncertain', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-db-'));
+    try {
+      await migratePluginDatabases({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases,
+        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+      });
+      const registry = createPluginDatabaseRegistry({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases
+      });
+      try {
+        const eventId = 'evt-pre-create-uncertain';
+        const pollWaMsgId = 'poll-pre-create-uncertain';
+        const generation = 'uncertain-generation';
+        const db = eventsDatabase(registry);
+        insertEvent(db, eventFixture({
+          id: eventId,
+          pollWaMsgId,
+          eventStatus: 'failed',
+          groupLifecycleStatus: 'none',
+          calendarStatus: 'hidden',
+          error: 'definitive first rejection',
+          cleanupAt: '2026-08-10T12:00:00.000Z',
+          provisioningRecoveryGeneration: generation,
+          provisioningRecoveryAttempt: 1,
+          provisioningRecoveryNextRunAt: '2026-08-09T12:00:00.000Z'
+        }));
+        upsertVote(
+          db,
+          eventId,
+          pollVote(pollWaMsgId, 'bob@lid', "I'm going", 1, 'going')
+        );
+        const unknownFailure = new ManagedCommunitySubgroupPreCreateError({
+          scopeId: 'scope-1',
+          parentCommunityWid: 'community@g.us',
+          title: 'Bouldering in Sintra',
+          participantWids: ['bob@lid'],
+          providerId: 'baileys',
+          certainty: 'unknown',
+          details: {
+            phase: 'group_create',
+            title: 'Bouldering in Sintra',
+            participantCount: 1,
+            serverError: 'Timed out waiting for group create response'
+          }
+        }, new Error('Timed out waiting for group create response'));
+        const serviceCall = vi.fn().mockRejectedValue(unknownFailure);
+        const queueAdd = vi.fn().mockResolvedValue(undefined);
+        const context = eventRecoveryRuntimeContext({
+          rootDir,
+          registry,
+          queueAdd,
+          overrides: {
+            services: {
+              call: <Output = unknown>(request: PluginServiceCallInput): Promise<Output> =>
+                serviceCall(request) as Promise<Output>
+            },
+            communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us')
+          }
+        });
+        const hooks = createEventsHooks(context, { recoverJobs: false });
+
+        const actions = await hooks.onPluginJob?.({
+          pluginId: EVENTS_PLUGIN_ID,
+          scopeId: 'scope-1',
+          groupId: 'group-1',
+          groupWid: 'source@g.us',
+          receivedAt: new Date(),
+          jobName: EVENTS_JOBS.provisioningRecovery,
+          payload: { eventId, generation, attempt: 1 },
+          runAt: new Date()
+        });
+
+        expect(actions).toContainEqual(expect.objectContaining({
+          type: 'audit.record',
+          action: 'events.provisioning.recovery_failed',
+          metadataJson: expect.objectContaining({ eventId })
+        }));
+        expect(queueAdd).not.toHaveBeenCalled();
+        expect(getEvent(db, eventId)).toMatchObject({
+          eventStatus: 'failed',
+          groupLifecycleStatus: 'none',
+          calendarStatus: 'hidden',
+          error: expect.stringContaining('Timed out waiting for group create response')
+        });
+        expect(getEvent(db, eventId)).toMatchObject({
+          provisioningRecoveryGeneration: generation,
+          provisioningRecoveryAttempt: 1
+        });
+        expect(getEvent(db, eventId)).not.toHaveProperty('provisioningRecoveryNextRunAt');
+        expect(await recoverEventProvisioningJobs(context)).toBe(0);
+        expect(serviceCall).toHaveBeenCalledTimes(1);
+      } finally {
+        registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('halts a deterministic no-child retry at the exact attempt cap and fences replay', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-precreate-attempt-cap-'));
+    try {
+      await migratePluginDatabases({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases,
+        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+      });
+      const registry = createPluginDatabaseRegistry({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases
+      });
+      try {
+        const now = new Date();
+        const eventId = 'evt-precreate-attempt-cap';
+        const pollWaMsgId = 'poll-precreate-attempt-cap';
+        const generation = 'generation-precreate-attempt-cap';
+        const db = eventsDatabase(registry);
+        insertEvent(db, eventFixture({
+          id: eventId,
+          pollWaMsgId,
+          eventStatus: 'failed',
+          groupLifecycleStatus: 'none',
+          calendarStatus: 'hidden',
+          cleanupAt: new Date(now.getTime() + 3_600_000).toISOString(),
+          provisioningRecoveryGeneration: generation,
+          provisioningRecoveryAttempt: EVENT_PROVISIONING_PRECREATE_MAX_ATTEMPTS,
+          provisioningRecoveryNextRunAt: new Date(now.getTime() - 1_000).toISOString()
+        }));
+        upsertVote(db, eventId, pollVote(
+          pollWaMsgId,
+          'bob@lid',
+          "I'm going",
+          1,
+          'going'
+        ));
+        const definitiveFailure = new ManagedCommunitySubgroupPreCreateError({
+          scopeId: 'scope-1',
+          parentCommunityWid: 'community@g.us',
+          title: 'Bouldering in Sintra',
+          participantWids: ['bob@lid'],
+          providerId: 'baileys',
+          certainty: 'not_created',
+          details: {
+            phase: 'group_create',
+            title: 'Bouldering in Sintra',
+            participantCount: 1,
+            statusCode: 400,
+            serverError: 'bad-request'
+          }
+        }, new Error('bad-request'));
+        const serviceCall = vi.fn().mockRejectedValue(definitiveFailure);
+        const queueAdd = vi.fn().mockResolvedValue(undefined);
+        const context = eventRecoveryRuntimeContext({
+          rootDir,
+          registry,
+          queueAdd,
+          overrides: {
+            services: {
+              call: <Output = unknown>(request: PluginServiceCallInput): Promise<Output> =>
+                serviceCall(request) as Promise<Output>
+            },
+            communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us')
+          }
+        });
+        const hooks = createEventsHooks(context, { recoverJobs: false });
+        const job = {
+          pluginId: EVENTS_PLUGIN_ID,
+          scopeId: 'scope-1',
+          groupId: 'group-1',
+          groupWid: 'source@g.us',
+          receivedAt: now,
+          jobName: EVENTS_JOBS.provisioningRecovery,
+          payload: {
+            eventId,
+            generation,
+            attempt: EVENT_PROVISIONING_PRECREATE_MAX_ATTEMPTS
+          },
+          runAt: now
+        } as const;
+
+        const actions = await hooks.onPluginJob!(job);
+
+        expect(actions).toContainEqual(expect.objectContaining({
+          type: 'audit.record',
+          action: 'events.provisioning.recovery_failed'
+        }));
+        expect(queueAdd).not.toHaveBeenCalled();
+        expect(serviceCall).toHaveBeenCalledTimes(1);
+        expect(getEvent(db, eventId)).toMatchObject({
+          eventStatus: 'failed',
+          groupLifecycleStatus: 'none',
+          calendarStatus: 'hidden',
+          error: expect.stringContaining(
+            `reached the maximum of ${EVENT_PROVISIONING_PRECREATE_MAX_ATTEMPTS} deterministic attempts`
+          ),
+          provisioningRecoveryGeneration: generation,
+          provisioningRecoveryAttempt: EVENT_PROVISIONING_PRECREATE_MAX_ATTEMPTS
+        });
+        expect(getEvent(db, eventId)).not.toHaveProperty('provisioningRecoveryNextRunAt');
+        const failureLog = db.get<{ metadata_json: string }>(
+          `SELECT metadata_json
+             FROM event_logs
+            WHERE event_id = ? AND action = 'events.provisioning.recovery_failed'
+            ORDER BY created_at DESC
+            LIMIT 1`,
+          eventId
+        );
+        expect(JSON.parse(failureLog!.metadata_json)).toMatchObject({
+          retryable: false,
+          retryLimitReached: true,
+          maxAttempts: EVENT_PROVISIONING_PRECREATE_MAX_ATTEMPTS
+        });
+        expect(haltClaimedEventPreCreateProvisioning(db, {
+          eventId,
+          scopeId: 'scope-1',
+          generation,
+          expectedAttempt: EVENT_PROVISIONING_PRECREATE_MAX_ATTEMPTS - 1,
+          reason: 'stale CAS loser must not overwrite the terminal reason',
+          haltedAt: new Date(now.getTime() + 1_000).toISOString()
+        })).toBe(false);
+
+        const replay = await hooks.onPluginJob!(job);
+
+        expect(replay).toContainEqual(expect.objectContaining({
+          type: 'audit.record',
+          action: 'events.provisioning.recovery_skipped'
+        }));
+        expect(serviceCall).toHaveBeenCalledTimes(1);
+        expect(queueAdd).not.toHaveBeenCalled();
+        expect(getEvent(db, eventId)?.error).toContain(
+          `reached the maximum of ${EVENT_PROVISIONING_PRECREATE_MAX_ATTEMPTS} deterministic attempts`
+        );
+      } finally {
+        registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('halts persisted over-cap no-child cursors before any provider call or recovery enqueue', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-precreate-over-cap-'));
+    try {
+      await migratePluginDatabases({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases,
+        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+      });
+      const registry = createPluginDatabaseRegistry({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases
+      });
+      try {
+        const now = new Date();
+        const attempt = EVENT_PROVISIONING_PRECREATE_MAX_ATTEMPTS + 1;
+        const generation = 'generation-precreate-over-cap';
+        const eventId = 'evt-precreate-over-cap-job';
+        const scanEventId = 'evt-precreate-over-cap-scan';
+        const nextRunAt = new Date(now.getTime() - 1_000).toISOString();
+        const db = eventsDatabase(registry);
+        for (const id of [eventId, scanEventId]) {
+          insertEvent(db, eventFixture({
+            id,
+            pollWaMsgId: `poll-${id}`,
+            eventStatus: 'failed',
+            groupLifecycleStatus: 'none',
+            calendarStatus: 'hidden',
+            cleanupAt: new Date(now.getTime() + 3_600_000).toISOString(),
+            provisioningRecoveryGeneration: generation,
+            provisioningRecoveryAttempt: attempt,
+            provisioningRecoveryNextRunAt: nextRunAt
+          }));
+          upsertVote(db, id, pollVote(`poll-${id}`, 'bob@lid', "I'm going", 1, 'going'));
+        }
+        const serviceCall = vi.fn();
+        const queueAdd = vi.fn().mockResolvedValue(undefined);
+        const context = eventRecoveryRuntimeContext({
+          rootDir,
+          registry,
+          queueAdd,
+          overrides: {
+            services: { call: serviceCall },
+            communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us')
+          }
+        });
+
+        await expect(enqueueEventPreCreateProvisioningRecovery({
+          context,
+          scopeId: 'scope-1',
+          eventId,
+          expectedUpdatedAt: getEvent(db, eventId)!.updatedAt,
+          now
+        })).resolves.toMatchObject({
+          status: 'rejected',
+          reason: expect.stringContaining(`exhausted its ${EVENT_PROVISIONING_PRECREATE_MAX_ATTEMPTS}`)
+        });
+        expect(queueAdd).not.toHaveBeenCalled();
+
+        const actions = await createEventsHooks(context, { recoverJobs: false }).onPluginJob!({
+          pluginId: EVENTS_PLUGIN_ID,
+          scopeId: 'scope-1',
+          groupId: 'group-1',
+          groupWid: 'source@g.us',
+          receivedAt: now,
+          jobName: EVENTS_JOBS.provisioningRecovery,
+          payload: { eventId, generation, attempt },
+          runAt: now
+        });
+
+        expect(actions).toContainEqual(expect.objectContaining({
+          type: 'audit.record',
+          action: 'events.provisioning.precreate_retry_limit_reached'
+        }));
+        expect(serviceCall).not.toHaveBeenCalled();
+        expect(getEvent(db, eventId)).toMatchObject({
+          eventStatus: 'failed',
+          groupLifecycleStatus: 'none',
+          calendarStatus: 'hidden',
+          provisioningRecoveryGeneration: generation,
+          provisioningRecoveryAttempt: attempt,
+          error: expect.stringContaining(`maximum of ${EVENT_PROVISIONING_PRECREATE_MAX_ATTEMPTS}`)
+        });
+        expect(getEvent(db, eventId)).not.toHaveProperty('provisioningRecoveryNextRunAt');
+
+        expect(await recoverEventProvisioningJobs(context, { now })).toBe(0);
+        expect(queueAdd).not.toHaveBeenCalled();
+        expect(serviceCall).not.toHaveBeenCalled();
+        expect(getEvent(db, scanEventId)).toMatchObject({
+          eventStatus: 'failed',
+          groupLifecycleStatus: 'none',
+          calendarStatus: 'hidden',
+          provisioningRecoveryGeneration: generation,
+          provisioningRecoveryAttempt: attempt,
+          error: expect.stringContaining(`maximum of ${EVENT_PROVISIONING_PRECREATE_MAX_ATTEMPTS}`)
+        });
+        expect(getEvent(db, scanEventId)).not.toHaveProperty('provisioningRecoveryNextRunAt');
+      } finally {
+        registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('marks a capped deterministic retry missed when its next retry crosses cleanup', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-precreate-cap-cleanup-'));
+    try {
+      await migratePluginDatabases({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases,
+        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+      });
+      const registry = createPluginDatabaseRegistry({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases
+      });
+      try {
+        const now = new Date();
+        const eventId = 'evt-precreate-cap-cleanup';
+        const pollWaMsgId = 'poll-precreate-cap-cleanup';
+        const generation = 'generation-precreate-cap-cleanup';
+        const db = eventsDatabase(registry);
+        insertEvent(db, eventFixture({
+          id: eventId,
+          pollWaMsgId,
+          eventStatus: 'failed',
+          groupLifecycleStatus: 'none',
+          calendarStatus: 'hidden',
+          cleanupAt: new Date(now.getTime() + 10_000).toISOString(),
+          provisioningRecoveryGeneration: generation,
+          provisioningRecoveryAttempt: EVENT_PROVISIONING_PRECREATE_MAX_ATTEMPTS,
+          provisioningRecoveryNextRunAt: new Date(now.getTime() - 1_000).toISOString()
+        }));
+        upsertVote(db, eventId, pollVote(
+          pollWaMsgId,
+          'bob@lid',
+          "I'm going",
+          1,
+          'going'
+        ));
+        const definitiveFailure = new ManagedCommunitySubgroupPreCreateError({
+          scopeId: 'scope-1',
+          parentCommunityWid: 'community@g.us',
+          title: 'Bouldering in Sintra',
+          participantWids: ['bob@lid'],
+          providerId: 'baileys',
+          certainty: 'not_created',
+          details: {
+            phase: 'group_create',
+            title: 'Bouldering in Sintra',
+            participantCount: 1,
+            statusCode: 400,
+            serverError: 'bad-request'
+          }
+        }, new Error('bad-request'));
+        const serviceCall = vi.fn().mockRejectedValue(definitiveFailure);
+        const queueAdd = vi.fn().mockResolvedValue(undefined);
+        const context = eventRecoveryRuntimeContext({
+          rootDir,
+          registry,
+          queueAdd,
+          overrides: {
+            services: {
+              call: <Output = unknown>(request: PluginServiceCallInput): Promise<Output> =>
+                serviceCall(request) as Promise<Output>
+            },
+            communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us')
+          }
+        });
+        const job = {
+          pluginId: EVENTS_PLUGIN_ID,
+          scopeId: 'scope-1',
+          groupId: 'group-1',
+          groupWid: 'source@g.us',
+          receivedAt: now,
+          jobName: EVENTS_JOBS.provisioningRecovery,
+          payload: {
+            eventId,
+            generation,
+            attempt: EVENT_PROVISIONING_PRECREATE_MAX_ATTEMPTS
+          },
+          runAt: now
+        } as const;
+
+        const actions = await createEventsHooks(context, { recoverJobs: false }).onPluginJob!(job);
+
+        expect(actions).toContainEqual(expect.objectContaining({
+          type: 'audit.record',
+          action: 'events.provisioning.recovery_failed'
+        }));
+        expect(serviceCall).toHaveBeenCalledTimes(1);
+        expect(queueAdd).not.toHaveBeenCalled();
+        expect(getEvent(db, eventId)).toMatchObject({
+          eventStatus: 'failed',
+          groupLifecycleStatus: 'missed',
+          calendarStatus: 'hidden',
+          error: 'Event subgroup creation retries reached the cleanup deadline.'
+        });
+        expect(getEvent(db, eventId)).not.toHaveProperty('provisioningRecoveryGeneration');
+        expect(getEvent(db, eventId)).not.toHaveProperty('provisioningRecoveryAttempt');
+        expect(getEvent(db, eventId)).not.toHaveProperty('provisioningRecoveryNextRunAt');
+
+        await createEventsHooks(context, { recoverJobs: false }).onPluginJob!(job);
+        expect(serviceCall).toHaveBeenCalledTimes(1);
+        expect(queueAdd).not.toHaveBeenCalled();
+      } finally {
+        registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('claims a scheduled no-child retry once across concurrent job delivery', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-precreate-claim-'));
+    try {
+      await migratePluginDatabases({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases,
+        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+      });
+      const registry = createPluginDatabaseRegistry({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases
+      });
+      try {
+        const now = new Date();
+        const eventId = 'evt-precreate-concurrent';
+        const generation = 'concurrent-generation';
+        const db = eventsDatabase(registry);
+        insertEvent(db, eventFixture({
+          id: eventId,
+          pollWaMsgId: 'poll-precreate-concurrent',
+          eventStatus: 'failed',
+          groupLifecycleStatus: 'none',
+          calendarStatus: 'hidden',
+          cleanupAt: new Date(now.getTime() + 86_400_000).toISOString(),
+          provisioningRecoveryGeneration: generation,
+          provisioningRecoveryAttempt: 1,
+          provisioningRecoveryNextRunAt: now.toISOString()
+        }));
+        upsertVote(db, eventId, pollVote(
+          'poll-precreate-concurrent',
+          'bob@lid',
+          "I'm going",
+          1,
+          'going'
+        ));
+        const unknownFailure = new ManagedCommunitySubgroupPreCreateError({
+          scopeId: 'scope-1',
+          parentCommunityWid: 'community@g.us',
+          title: 'Bouldering in Sintra',
+          participantWids: ['bob@lid'],
+          providerId: 'baileys',
+          certainty: 'unknown',
+          details: { phase: 'group_create', title: 'Bouldering in Sintra', participantCount: 1 }
+        }, new Error('ambiguous provider outcome'));
+        let startAttempt!: () => void;
+        const started = new Promise<void>((resolve) => { startAttempt = resolve; });
+        let rejectAttempt!: (reason: unknown) => void;
+        const pending = new Promise<never>((_resolve, reject) => { rejectAttempt = reject; });
+        const serviceCall = vi.fn((_request: PluginServiceCallInput) => {
+          startAttempt();
+          return pending;
+        });
+        const context = eventRecoveryRuntimeContext({
+          rootDir,
+          registry,
+          overrides: {
+            services: {
+              call: <Output = unknown>(request: PluginServiceCallInput): Promise<Output> =>
+                serviceCall(request) as Promise<Output>
+            },
+            communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us')
+          }
+        });
+        const hooks = createEventsHooks(context, { recoverJobs: false });
+        const job = {
+          pluginId: EVENTS_PLUGIN_ID,
+          scopeId: 'scope-1',
+          groupId: 'group-1',
+          groupWid: 'source@g.us',
+          receivedAt: now,
+          jobName: EVENTS_JOBS.provisioningRecovery,
+          payload: { eventId, generation, attempt: 1 },
+          runAt: now
+        } as const;
+
+        const first = hooks.onPluginJob!(job);
+        await started;
+        const replay = await hooks.onPluginJob!(job);
+        rejectAttempt(unknownFailure);
+        const firstActions = await first;
+
+        expect(serviceCall).toHaveBeenCalledTimes(1);
+        expect(replay).toContainEqual(expect.objectContaining({
+          type: 'audit.record',
+          action: 'events.provisioning.recovery_skipped'
+        }));
+        expect(firstActions).toContainEqual(expect.objectContaining({
+          type: 'audit.record',
+          action: 'events.provisioning.recovery_failed'
+        }));
+        expect(getEvent(db, eventId)).toMatchObject({
+          provisioningRecoveryGeneration: generation,
+          provisioningRecoveryAttempt: 1
+        });
+        expect(getEvent(db, eventId)).not.toHaveProperty('provisioningRecoveryNextRunAt');
+      } finally {
+        registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('terminally misses an expired no-child retry without calling the provider', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-precreate-expired-'));
+    try {
+      await migratePluginDatabases({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases,
+        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+      });
+      const registry = createPluginDatabaseRegistry({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases
+      });
+      try {
+        const now = new Date();
+        const eventId = 'evt-precreate-expired';
+        const generation = 'expired-generation';
+        const db = eventsDatabase(registry);
+        insertEvent(db, eventFixture({
+          id: eventId,
+          pollWaMsgId: 'poll-precreate-expired',
+          eventStatus: 'failed',
+          groupLifecycleStatus: 'none',
+          calendarStatus: 'hidden',
+          cleanupAt: new Date(now.getTime() - 1_000).toISOString(),
+          provisioningRecoveryGeneration: generation,
+          provisioningRecoveryAttempt: 1,
+          provisioningRecoveryNextRunAt: new Date(now.getTime() - 2_000).toISOString()
+        }));
+        const serviceCall = vi.fn();
+        const context = eventRecoveryRuntimeContext({
+          rootDir,
+          registry,
+          overrides: {
+            services: { call: serviceCall },
+            communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us')
+          }
+        });
+        const actions = await createEventsHooks(context, { recoverJobs: false }).onPluginJob!({
+          pluginId: EVENTS_PLUGIN_ID,
+          scopeId: 'scope-1',
+          groupId: 'group-1',
+          groupWid: 'source@g.us',
+          receivedAt: now,
+          jobName: EVENTS_JOBS.provisioningRecovery,
+          payload: { eventId, generation, attempt: 1 },
+          runAt: now
+        });
+
+        expect(serviceCall).not.toHaveBeenCalled();
+        expect(actions).toContainEqual(expect.objectContaining({
+          type: 'audit.record',
+          action: 'events.provisioning.precreate_missed'
+        }));
+        expect(getEvent(db, eventId)).toMatchObject({
+          eventStatus: 'failed',
+          groupLifecycleStatus: 'missed',
+          calendarStatus: 'hidden'
+        });
+        expect(getEvent(db, eventId)).not.toHaveProperty('provisioningRecoveryGeneration');
+      } finally {
+        registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('does not recreate a planned subgroup after an initial pre-create claim was interrupted', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-close-claim-replay-'));
+    try {
+      await migratePluginDatabases({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases,
+        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+      });
+      const registry = createPluginDatabaseRegistry({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases
+      });
+      try {
+        const now = new Date();
+        const eventId = 'evt-close-claimed';
+        const db = eventsDatabase(registry);
+        insertEvent(db, eventFixture({
+          id: eventId,
+          pollWaMsgId: 'poll-close-claimed',
+          closeAt: new Date(now.getTime() - 1_000).toISOString(),
+          cleanupAt: new Date(now.getTime() + 86_400_000).toISOString(),
+          provisioningRecoveryGeneration: 'initial-claim',
+          provisioningRecoveryAttempt: 1,
+          provisioningRecoveryNextRunAt: undefined
+        }));
+        const serviceCall = vi.fn();
+        const context = eventRecoveryRuntimeContext({
+          rootDir,
+          registry,
+          overrides: {
+            services: { call: serviceCall },
+            pollVoteReadbackFor: vi.fn().mockResolvedValue({
+              pollWaMsgId: 'poll-close-claimed',
+              coverage: 'complete',
+              source: 'mock',
+              votes: [pollVote('poll-close-claimed', 'bob@lid', "I'm going", 1, 'going')]
+            }),
+            resolveIdentityAddress: vi.fn(async (wid: string) => identityAddressResolution(wid))
+          }
+        });
+        const actions = await createEventsHooks(context, { recoverJobs: false }).onPluginJob!({
+          pluginId: EVENTS_PLUGIN_ID,
+          scopeId: 'scope-1',
+          groupId: 'group-1',
+          groupWid: 'source@g.us',
+          receivedAt: now,
+          jobName: EVENTS_JOBS.close,
+          payload: { eventId },
+          runAt: now
+        });
+
+        expect(serviceCall).not.toHaveBeenCalled();
+        expect(actions).toContainEqual(expect.objectContaining({
+          type: 'audit.record',
+          action: 'events.provisioning.precreate_skipped'
+        }));
+        expect(getEvent(db, eventId)).toMatchObject({
+          eventStatus: 'active',
+          groupLifecycleStatus: 'poll_open',
+          provisioningRecoveryGeneration: 'initial-claim',
+          provisioningRecoveryAttempt: 1
+        });
+        expect(getEvent(db, eventId)).not.toHaveProperty('provisioningRecoveryNextRunAt');
       } finally {
         registry.closeAll();
       }
@@ -4443,8 +5527,394 @@ describe('official.community-events', () => {
             payload: { eventId: 'evt-open-poll' }
           })
         }, expect.objectContaining({
-          jobId: `${EVENTS_JOBS.close}%3Aevt-open-poll%3Astartup%3A2026-07-10T08%3A30%3A00.000Z%3A2026-07-01T00%3A00%3A00.000Z`
+          jobId: `${EVENTS_JOBS.close}%3Aevt-open-poll%3Astartup%3A2026-07-10T08%3A30%3A00.000Z%3A2026-07-09T00%3A00%3A00.000Z`
         }));
+      } finally {
+        registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects cancellation and structured edits while an exact pre-create claim is active', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-claimed-mutation-db-'));
+    try {
+      await migratePluginDatabases({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases,
+        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+      });
+      const registry = createPluginDatabaseRegistry({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases
+      });
+      try {
+        const db = eventsDatabase(registry);
+        const eventId = 'evt-active-precreate-claim';
+        const generation = 'generation-active-precreate-claim';
+        const attempt = 7;
+        const claimedAt = '2026-07-02T00:00:00.000Z';
+        const initial = eventFixture({ id: eventId });
+        insertEvent(db, initial);
+        expect(claimInitialEventPreCreateProvisioningAttempt(db, {
+          eventId,
+          scopeId: initial.scopeId,
+          expectedUpdatedAt: initial.updatedAt,
+          generation,
+          attempt,
+          claimedAt
+        })).toBe(true);
+        recordEventAnnouncementMessage(db, {
+          eventId,
+          scopeId: initial.scopeId,
+          kind: 'poll',
+          deliveryKey: 'initial',
+          chatId: 'announce@g.us',
+          messageId: 'claimed-poll-message',
+          createdAt: initial.createdAt
+        });
+        const deleteMessage = vi.fn().mockResolvedValue(undefined);
+        const dismantleManagedGroup = vi.fn().mockResolvedValue(undefined);
+        const claimed = getEvent(db, eventId)!;
+
+        await expect(cancelEventLifecycle({
+          context: {
+            ...adoptionContext({ rootDir, registry }),
+            dismantleManagedGroup
+          },
+          runtime: eventsRuntime({ rootDir, registry }),
+          db,
+          event: claimed,
+          actor: { wid: 'operator@c.us', label: 'Operator' },
+          deleteAnnouncementMessages: true,
+          deleteMessage
+        })).resolves.toEqual({
+          status: 'not_cancellable',
+          reason: 'event subgroup provisioning is in progress'
+        });
+
+        expect(updateEventStructuredData(db, {
+          eventId: claimed.id,
+          profileRevision: claimed.profileRevision,
+          pollQuestion: 'Edited while claimed',
+          pollOptions: claimed.pollOptions,
+          responseClasses: claimed.responseClasses,
+          answers: claimed.answers,
+          ...(claimed.eventLocation ? { eventLocation: claimed.eventLocation } : {}),
+          startsAt: claimed.startsAt,
+          startsAtUtc: claimed.startsAtUtc ?? claimed.startsAt,
+          timezone: claimed.timezone,
+          localDate: claimed.localDate ?? claimed.answers.startDate ?? '2026-07-11',
+          ...(claimed.localTime ? { localTime: claimed.localTime } : {}),
+          ...(claimed.place ? { place: claimed.place } : {}),
+          closeAt: claimed.closeAt,
+          cleanupAt: claimed.cleanupAt,
+          groupTitle: 'Edited while claimed',
+          calendarDurationMinutes: claimed.calendarDurationMinutes,
+          ...(claimed.calendarLocation ? { calendarLocation: claimed.calendarLocation } : {}),
+          ...(claimed.calendarDescription ? { calendarDescription: claimed.calendarDescription } : {}),
+          expectedUpdatedAt: claimed.updatedAt,
+          updatedAt: '2026-07-02T00:00:01.000Z'
+        })).toBe(false);
+
+        expect(deleteMessage).not.toHaveBeenCalled();
+        expect(dismantleManagedGroup).not.toHaveBeenCalled();
+        expect(getEvent(db, eventId)).toMatchObject({
+          eventStatus: 'active',
+          groupLifecycleStatus: 'poll_open',
+          pollQuestion: initial.pollQuestion,
+          groupTitle: initial.groupTitle,
+          updatedAt: claimedAt,
+          provisioningRecoveryGeneration: generation,
+          provisioningRecoveryAttempt: attempt
+        });
+        expect(db.get<{
+          generation: string | null;
+          attempt: number | null;
+          nextRunAt: string | null;
+        }>(
+          `SELECT provisioning_recovery_generation AS generation,
+                  provisioning_recovery_attempt AS attempt,
+                  provisioning_recovery_next_run_at AS nextRunAt
+             FROM event_records
+            WHERE id = ?`,
+          eventId
+        )).toEqual({ generation, attempt, nextRunAt: null });
+      } finally {
+        registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('recovers a bound planned pre-create claim after restart and closes without provisioning again', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-bound-claim-restart-db-'));
+    try {
+      await migratePluginDatabases({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases,
+        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+      });
+      const registry = createPluginDatabaseRegistry({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases
+      });
+      try {
+        const db = eventsDatabase(registry);
+        const now = new Date();
+        const startsAt = new Date(now.getTime() + 24 * 3_600_000);
+        const eventId = 'evt-bound-precreate-restart';
+        const pollWaMsgId = 'poll-bound-precreate-restart';
+        const subgroupChatId = 'bound-event-group@g.us';
+        const attendeeWid = '351900000123@c.us';
+        const generation = 'generation-bound-precreate-restart';
+        const attempt = 3;
+        const initial = eventFixture({
+          id: eventId,
+          pollWaMsgId,
+          startsAt: startsAt.toISOString(),
+          startsAtUtc: startsAt.toISOString(),
+          localDate: startsAt.toISOString().slice(0, 10),
+          closeAt: new Date(now.getTime() - 3_600_000).toISOString(),
+          cleanupAt: new Date(now.getTime() + 72 * 3_600_000).toISOString()
+        });
+        insertEvent(db, initial);
+        const claimedAt = new Date(now.getTime() - 2_000).toISOString();
+        expect(claimInitialEventPreCreateProvisioningAttempt(db, {
+          eventId,
+          scopeId: initial.scopeId,
+          expectedUpdatedAt: initial.updatedAt,
+          generation,
+          attempt,
+          claimedAt
+        })).toBe(true);
+        const boundAt = new Date(now.getTime() - 1_000).toISOString();
+        expect(bindClaimedInitialPlannedEventProvisioningChild(db, {
+          eventId,
+          scopeId: initial.scopeId,
+          generation,
+          expectedAttempt: attempt,
+          subgroupChatId,
+          subgroupTitle: initial.groupTitle,
+          participants: {
+            [attendeeWid]: {
+              statusCode: 200,
+              isGroupCreator: false,
+              isInviteV4Sent: false
+            }
+          },
+          boundAt
+        })).toBe(true);
+        expect(getEvent(db, eventId)).toMatchObject({
+          eventStatus: 'active',
+          groupLifecycleStatus: 'poll_open',
+          subgroupChatId,
+          provisioningRecoveryGeneration: generation,
+          provisioningRecoveryAttempt: attempt
+        });
+        expect(getEvent(db, eventId)).not.toHaveProperty('provisioningRecoveryNextRunAt');
+
+        const queueAdd = vi.fn().mockResolvedValue(undefined);
+        const serviceCall = vi.fn().mockRejectedValue(new Error('provisioning must not run'));
+        const context = eventRecoveryRuntimeContext({
+          rootDir,
+          registry,
+          queueAdd,
+          overrides: {
+            services: {
+              call: <Output = unknown>(request: PluginServiceCallInput): Promise<Output> =>
+                serviceCall(request) as Promise<Output>
+            },
+            pollVoteReadbackFor: vi.fn().mockResolvedValue({
+              pollWaMsgId,
+              coverage: 'complete',
+              source: 'mock',
+              votes: [pollVote(pollWaMsgId, attendeeWid, "I'm going", 1, 'going')]
+            }),
+            getGroupParticipants: vi.fn().mockResolvedValue([
+              { wid: attendeeWid, isAdmin: false, isSuperAdmin: false }
+            ]),
+            resolveIdentityAddress: vi.fn(async (wid: string) => identityAddressResolution(wid))
+          }
+        });
+
+        expect(await recoverEventCloseJobs(context, { now })).toBe(1);
+        expect(queueAdd).toHaveBeenCalledWith('plugin.job', {
+          type: 'plugin.job',
+          payload: expect.objectContaining({
+            pluginId: EVENTS_PLUGIN_ID,
+            jobName: EVENTS_JOBS.close,
+            payload: { eventId }
+          })
+        }, expect.objectContaining({
+          jobId: `${EVENTS_JOBS.close}%3A${eventId}%3Aresume%3A${subgroupChatId}`
+        }));
+
+        const actions = await createEventsHooks(context, { recoverJobs: false }).onPluginJob?.({
+          pluginId: EVENTS_PLUGIN_ID,
+          scopeId: initial.scopeId,
+          groupId: initial.groupId,
+          groupWid: initial.groupWid,
+          receivedAt: now,
+          jobName: EVENTS_JOBS.close,
+          payload: { eventId },
+          runAt: now
+        });
+
+        expect(serviceCall).not.toHaveBeenCalled();
+        expect(actions).toContainEqual(expect.objectContaining({
+          type: 'audit.record',
+          action: 'events.closed',
+          metadataJson: expect.objectContaining({ eventId, subgroupChatId })
+        }));
+        expect(getEvent(db, eventId)).toMatchObject({
+          eventStatus: 'active',
+          groupLifecycleStatus: 'poll_closed',
+          subgroupChatId
+        });
+        expect(getEvent(db, eventId)).not.toHaveProperty('provisioningRecoveryGeneration');
+        expect(getEvent(db, eventId)).not.toHaveProperty('provisioningRecoveryAttempt');
+        expect(getEvent(db, eventId)).not.toHaveProperty('provisioningRecoveryNextRunAt');
+        expect(db.get<{
+          generation: string | null;
+          attempt: number | null;
+          nextRunAt: string | null;
+        }>(
+          `SELECT provisioning_recovery_generation AS generation,
+                  provisioning_recovery_attempt AS attempt,
+                  provisioning_recovery_next_run_at AS nextRunAt
+             FROM event_records
+            WHERE id = ?`,
+          eventId
+        )).toEqual({ generation: null, attempt: null, nextRunAt: null });
+      } finally {
+        registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('halts an interrupted no-child pre-create claim only during startup-before-worker recovery', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-interrupted-claim-startup-db-'));
+    try {
+      await migratePluginDatabases({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases,
+        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+      });
+      const registry = createPluginDatabaseRegistry({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases
+      });
+      try {
+        const db = eventsDatabase(registry);
+        const eventId = 'evt-interrupted-precreate-startup';
+        const generation = 'generation-interrupted-precreate-startup';
+        const attempt = 4;
+        const claimedAt = '2026-07-01T00:00:01.000Z';
+        const recoveryAt = new Date('2026-07-02T00:00:00.000Z');
+        const initial = eventFixture({
+          id: eventId,
+          startsAt: '2026-07-11T08:30:00.000Z',
+          startsAtUtc: '2026-07-11T08:30:00.000Z',
+          localDate: '2026-07-11',
+          closeAt: '2026-07-10T08:30:00.000Z',
+          cleanupAt: '2026-07-13T08:30:00.000Z'
+        });
+        insertEvent(db, initial);
+        expect(claimInitialEventPreCreateProvisioningAttempt(db, {
+          eventId,
+          scopeId: initial.scopeId,
+          expectedUpdatedAt: initial.updatedAt,
+          generation,
+          attempt,
+          claimedAt
+        })).toBe(true);
+        const queueAdd = vi.fn().mockResolvedValue(undefined);
+        const auditRecord = vi.fn().mockResolvedValue(undefined);
+        const context = eventRecoveryRuntimeContext({
+          rootDir,
+          registry,
+          queueAdd,
+          overrides: { audit: { record: auditRecord } }
+        });
+        const exactClaim = () => db.get<{
+          eventStatus: string;
+          groupLifecycleStatus: string;
+          calendarStatus: string;
+          generation: string | null;
+          attempt: number | null;
+          nextRunAt: string | null;
+          updatedAt: string;
+        }>(
+          `SELECT event_status AS eventStatus,
+                  group_lifecycle_status AS groupLifecycleStatus,
+                  calendar_status AS calendarStatus,
+                  provisioning_recovery_generation AS generation,
+                  provisioning_recovery_attempt AS attempt,
+                  provisioning_recovery_next_run_at AS nextRunAt,
+                  updated_at AS updatedAt
+             FROM event_records
+            WHERE id = ?`,
+          eventId
+        );
+
+        expect(await recoverEventCloseJobs(context, { now: recoveryAt })).toBe(0);
+        expect(await recoverEventJobs(context, { now: recoveryAt })).toBe(0);
+        expect(queueAdd).not.toHaveBeenCalled();
+        expect(auditRecord).not.toHaveBeenCalled();
+        expect(exactClaim()).toEqual({
+          eventStatus: 'active',
+          groupLifecycleStatus: 'poll_open',
+          calendarStatus: 'included',
+          generation,
+          attempt,
+          nextRunAt: null,
+          updatedAt: claimedAt
+        });
+
+        expect(await recoverEventJobs(context, {
+          now: recoveryAt,
+          startupBeforeWorker: true
+        })).toBe(0);
+        expect(queueAdd).not.toHaveBeenCalled();
+        expect(exactClaim()).toEqual({
+          eventStatus: 'failed',
+          groupLifecycleStatus: 'none',
+          calendarStatus: 'hidden',
+          generation,
+          attempt,
+          nextRunAt: null,
+          updatedAt: recoveryAt.toISOString()
+        });
+        expect(auditRecord).toHaveBeenCalledWith({
+          scopeId: initial.scopeId,
+          groupId: initial.groupId,
+          action: 'official.community-events.provisioning.precreate_interrupted_at_startup',
+          targetJson: { eventId },
+          metadataJson: {
+            expectedUpdatedAt: claimedAt,
+            generation,
+            attempt,
+            status: 'halted_ambiguous',
+            automaticRetry: false
+          }
+        });
       } finally {
         registry.closeAll();
       }
@@ -7300,6 +8770,15 @@ function pendingUnplannedEvent(
     ...overrides
   });
   insertEvent(db, intent);
+  const recoveryGeneration = 'unplanned-finalization-seed';
+  expect(claimInitialEventPreCreateProvisioningAttempt(db, {
+    eventId: intent.id,
+    scopeId: intent.scopeId,
+    expectedUpdatedAt: intent.updatedAt,
+    generation: recoveryGeneration,
+    attempt: 1,
+    claimedAt: '2026-07-01T00:00:01.000Z'
+  })).toBe(true);
   const completedAt = '2026-08-06T20:00:00.000Z';
   expect(completeUnplannedEventProvisioning(db, {
     eventId: intent.id,
@@ -7313,6 +8792,9 @@ function pendingUnplannedEvent(
         isInviteV4Sent: false
       }
     },
+    recoveryGeneration,
+    recoveryAttempt: 1,
+    recoveryNextRunAt: null,
     completedAt
   })).toBe(true);
   const event = getEvent(db, intent.id);

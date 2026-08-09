@@ -8,9 +8,10 @@ import {
 } from '../../../../src/platform/pluginRuntime/runtime/pluginDatabase';
 import {
   advanceUnplannedEventFinalization,
+  checkpointClaimedEventProvisioningChild,
+  claimInitialEventPreCreateProvisioningAttempt,
   completeUnplannedEventFinalization,
   completeUnplannedEventProvisioning,
-  checkpointUnplannedEventProvisioningFailure,
   eventsDatabase,
   getEvent,
   getUnplannedEventFinalization,
@@ -81,25 +82,34 @@ describe('official.community-events unplanned provisioning store', () => {
           }
         };
 
-        expect(checkpointUnplannedEventProvisioningFailure(db, {
+        expect(claimInitialEventPreCreateProvisioningAttempt(db, {
           eventId: 'evt-unplanned-intent',
           scopeId: 'scope-1',
+          expectedUpdatedAt: '2026-07-31T12:30:00.000Z',
+          generation: 'recovery-generation-1',
+          attempt: 1,
+          claimedAt: '2026-07-31T12:30:30.000Z'
+        })).toBe(true);
+        expect(claimInitialEventPreCreateProvisioningAttempt(db, {
+          eventId: 'evt-unplanned-intent',
+          scopeId: 'scope-1',
+          expectedUpdatedAt: '2026-07-31T12:30:00.000Z',
+          generation: 'competing-generation',
+          attempt: 1,
+          claimedAt: '2026-07-31T12:30:31.000Z'
+        })).toBe(false);
+        expect(checkpointClaimedEventProvisioningChild(db, {
+          eventId: 'evt-unplanned-intent',
+          scopeId: 'scope-1',
+          generation: 'recovery-generation-1',
+          expectedAttempt: 1,
+          nextAttempt: 2,
+          nextRunAt: '2026-07-31T12:31:05.000Z',
           subgroupChatId: 'exact-event-group@g.us',
           subgroupTitle: 'Exact Climbing Group',
           participants: failedParticipants,
-          parentCommunityWid: 'community@g.us',
-          stage: 'link_parent',
-          progress: {
-            standaloneRegistered: true,
-            attendeesVerified: true,
-            communityLinkConfirmed: false,
-            linkedChildRegistered: false
-          },
           reason: 'link verification failed',
-          failedAt: '2026-07-31T12:31:00.000Z',
-          recoveryGeneration: 'recovery-generation-1',
-          recoveryAttempt: 1,
-          recoveryNextRunAt: '2026-07-31T12:31:05.000Z'
+          checkpointedAt: '2026-07-31T12:31:00.000Z'
         })).toBe(true);
         expect(getEvent(db, 'evt-unplanned-intent')).toMatchObject({
           eventStatus: 'failed',
@@ -109,35 +119,21 @@ describe('official.community-events unplanned provisioning store', () => {
           subgroupTitle: 'Exact Climbing Group',
           error: 'link verification failed',
           provisioningRecoveryGeneration: 'recovery-generation-1',
-          provisioningRecoveryAttempt: 1,
+          provisioningRecoveryAttempt: 2,
           provisioningRecoveryNextRunAt: '2026-07-31T12:31:05.000Z'
         });
         expect(listCreatedGroupParticipants(db, 'evt-unplanned-intent')).toEqual([
           expect.objectContaining({ wid: 'creator@lid', ...failedParticipants['creator@lid'] })
         ]);
-        const failureLog = db.get<{ metadata_json: string }>(
-          `SELECT metadata_json
-             FROM event_logs
-            WHERE event_id = ? AND action = 'events.unplanned.provisioning_failed'
-            ORDER BY created_at DESC
-            LIMIT 1`,
-          'evt-unplanned-intent'
-        );
-        expect(JSON.parse(failureLog?.metadata_json ?? '{}')).toMatchObject({
-          subgroupChatId: 'exact-event-group@g.us',
-          stage: 'link_parent',
-          progress: {
-            communityLinkConfirmed: false
-          },
-          participants: failedParticipants
-        });
-
         expect(completeUnplannedEventProvisioning(db, {
           eventId: 'evt-unplanned-intent',
           scopeId: 'scope-1',
           subgroupChatId: 'replacement-event-group@g.us',
           subgroupTitle: 'Replacement Group',
           participants: {},
+          recoveryGeneration: 'recovery-generation-1',
+          recoveryAttempt: 2,
+          recoveryNextRunAt: '2026-07-31T12:31:05.000Z',
           completedAt: '2026-07-31T12:32:00.000Z'
         })).toBe(false);
         expect(getEvent(db, 'evt-unplanned-intent')).toMatchObject({
@@ -159,6 +155,9 @@ describe('official.community-events unplanned provisioning store', () => {
           subgroupChatId: 'exact-event-group@g.us',
           subgroupTitle: 'Exact Climbing Group',
           participants: completedParticipants,
+          recoveryGeneration: 'recovery-generation-1',
+          recoveryAttempt: 2,
+          recoveryNextRunAt: '2026-07-31T12:31:05.000Z',
           completedAt: '2026-07-31T12:33:00.000Z'
         })).toBe(true);
         expect(getEvent(db, 'evt-unplanned-intent')).toMatchObject({

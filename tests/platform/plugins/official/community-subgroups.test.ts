@@ -218,6 +218,7 @@ describe('official.community-subgroups', () => {
       mode: 'hybrid',
       identityAddresses: {
         resolveDeliveryAddress: async (wid) => wid,
+        resolveGroupParticipantAddress: async (wid) => wid,
         resolveMentionAddress: async (wid) => wid
       }
     });

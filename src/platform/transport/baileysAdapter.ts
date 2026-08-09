@@ -27,6 +27,7 @@ import { splitTransportText } from './textChunking';
 import { whatsappOutboundMimeType } from './mediaMimeType';
 import {
   TransportCommunityLinkError,
+  TransportCommunitySubgroupPreCreateError,
   TransportCommunitySubgroupCreationError,
   TransportProviderUnavailableError,
   type TransportCommunityLinkVerificationEvidence
@@ -631,10 +632,11 @@ export class BaileysAdapter implements TransportAdapter {
   }
 
   async createGroup(title: string, participantWids: string[]): Promise<CreatedGroup> {
+    const participantJids = participantWids.map(requireBaileysGroupParticipantJid);
     const socket = await this.requireReadySocket();
-    const created = await socket.groupCreate(title, participantWids.map(requireBaileysJid));
+    const created = await socket.groupCreate(title, participantJids);
     this.rememberGroups([created]);
-    return createdGroupResult(created, title, participantWids);
+    return createdGroupResult(created, title, participantJids);
   }
 
   async createCommunitySubgroup(
@@ -643,11 +645,49 @@ export class BaileysAdapter implements TransportAdapter {
     parentCommunityJid: string
   ): Promise<CreatedCommunitySubgroup> {
     return this.serializeCommunityMutation(async () => {
-      const socket = await this.requireReadySocket();
-      const parentJid = requireBaileysJid(parentCommunityJid);
-      const metadata = await socket.groupCreate(title, participantWids.map(requireBaileysJid));
+      let participantJids: string[];
+      let parentJid: string;
+      try {
+        participantJids = participantWids.map(requireBaileysGroupParticipantJid);
+        parentJid = requireBaileysJid(parentCommunityJid);
+      } catch (error) {
+        throw communitySubgroupPreCreateError({
+          title,
+          participantCount: participantWids.length,
+          parentCommunityJid,
+          phase: 'validate_request',
+          certainty: 'not_created',
+          error
+        });
+      }
+      let socket: WASocket;
+      try {
+        socket = await this.requireReadySocket();
+      } catch (error) {
+        throw communitySubgroupPreCreateError({
+          title,
+          participantCount: participantJids.length,
+          parentCommunityJid: parentJid,
+          phase: 'require_provider',
+          certainty: 'not_created',
+          error
+        });
+      }
+      let metadata: GroupMetadata;
+      try {
+        metadata = await socket.groupCreate(title, participantJids);
+      } catch (error) {
+        throw communitySubgroupPreCreateError({
+          title,
+          participantCount: participantJids.length,
+          parentCommunityJid: parentJid,
+          phase: 'group_create',
+          certainty: isDefinitiveGroupCreateRejection(error) ? 'not_created' : 'unknown',
+          error
+        });
+      }
       this.rememberGroups([metadata]);
-      const created = createdGroupResult(metadata, title, participantWids);
+      const created = createdGroupResult(metadata, title, participantJids);
       try {
         await this.performVerifiedCommunityLinkMutation(
           socket,
@@ -1459,13 +1499,15 @@ export class BaileysAdapter implements TransportAdapter {
     participantWids: string[],
     action: 'add' | 'remove' | 'promote' | 'demote'
   ): Promise<Array<{ status?: string | undefined }>> {
+    const participantJids = participantWids.map(requireBaileysGroupParticipantJid);
     const socket = await this.requireReadySocket();
-    return socket.groupParticipantsUpdate(requireBaileysJid(chatId), participantWids.map(requireBaileysJid), action);
+    return socket.groupParticipantsUpdate(requireBaileysJid(chatId), participantJids, action);
   }
 
   private async requestParticipantsUpdate(chatId: string, participantWids: string[], action: 'approve' | 'reject'): Promise<void> {
+    const participantJids = participantWids.map(requireBaileysGroupParticipantJid);
     const socket = await this.requireReadySocket();
-    await socket.groupRequestParticipantsUpdate(requireBaileysJid(chatId), participantWids.map(requireBaileysJid), action);
+    await socket.groupRequestParticipantsUpdate(requireBaileysJid(chatId), participantJids, action);
   }
 
   private serializeCommunityMutation<T>(operation: () => Promise<T>): Promise<T> {
@@ -2070,6 +2112,52 @@ function requireBaileysJid(wid: string): string {
     throw new Error('Baileys received a non-authoritative @c.us address. Route identity addresses through IdentityAddressService.');
   }
   return normalized;
+}
+
+function requireBaileysGroupParticipantJid(wid: string): string {
+  const normalized = String(wid).trim();
+  if (!/^\d+@s\.whatsapp\.net$/i.test(normalized)) {
+    throw new Error(
+      `Baileys group participant ${normalized || wid} is not an authoritative PN JID. ` +
+      'Resolve group participant addresses through IdentityAddressService.'
+    );
+  }
+  return normalized;
+}
+
+function communitySubgroupPreCreateError(input: {
+  title: string;
+  participantCount: number;
+  parentCommunityJid: string;
+  phase: 'validate_request' | 'require_provider' | 'group_create';
+  certainty: 'not_created' | 'unknown';
+  error: unknown;
+}): TransportCommunitySubgroupPreCreateError {
+  const statusCode = baileysIqErrorCode(input.error) ?? baileysDisconnectStatusCode(input.error);
+  const serverError = errorMessage(input.error).trim();
+  return new TransportCommunitySubgroupPreCreateError(
+    'baileys',
+    input.parentCommunityJid,
+    input.certainty,
+    {
+      phase: input.phase,
+      title: input.title,
+      participantCount: input.participantCount,
+      ...(statusCode !== undefined ? { statusCode } : {}),
+      ...(serverError ? { serverError } : {})
+    },
+    input.error
+  );
+}
+
+function isDefinitiveGroupCreateRejection(error: unknown): boolean {
+  return baileysIqErrorCode(error) === 400;
+}
+
+function baileysIqErrorCode(error: unknown): number | undefined {
+  return isRecord(error) && error.isBoom === true && typeof error.data === 'number'
+    ? error.data
+    : undefined;
 }
 
 async function baileysAuthRegistrationStatus(authPath: string): Promise<'registered' | 'unregistered' | 'missing' | 'invalid'> {

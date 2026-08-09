@@ -168,7 +168,10 @@ import { adoptEventLifecycle } from '../../plugins/official/community-events/ado
 import { cancelEventLifecycle } from '../../plugins/official/community-events/cancellation';
 import { recoverEventJobs } from '../../plugins/official/community-events/hooks';
 import { EVENTS_PLUGIN_ID } from '../../plugins/official/community-events/manifest';
-import { resumeEventProvisioning } from '../../plugins/official/community-events/provisioningRecovery';
+import {
+  enqueueEventPreCreateProvisioningRecovery,
+  resumeEventProvisioning
+} from '../../plugins/official/community-events/provisioningRecovery';
 import { eventsDatabase, getEvent } from '../../plugins/official/community-events/store';
 import { requireOfficialCommandRuntime } from '../../plugins/official/shared';
 import { parseSendGroupHistoryConfig } from '../../plugins/official/send-group-history/config';
@@ -888,6 +891,7 @@ async function main(): Promise<void> {
   let officialEventsAdopt: ((body: unknown) => Promise<unknown>) | undefined;
   let officialEventsTerminate: ((body: unknown) => Promise<unknown>) | undefined;
   let officialEventsResumeProvisioning: ((body: unknown) => Promise<unknown>) | undefined;
+  let officialEventsRetryPreCreateProvisioning: ((body: unknown) => Promise<unknown>) | undefined;
   let officialEventsRecoverJobs: (() => Promise<unknown>) | undefined;
   const server = createServer({
     config,
@@ -937,6 +941,12 @@ async function main(): Promise<void> {
           throw new Error('official.community-events provisioning recovery is not initialized.');
         }
         return officialEventsResumeProvisioning(body);
+      },
+      officialEventsRetryPreCreateProvisioning: async (body) => {
+        if (!officialEventsRetryPreCreateProvisioning) {
+          throw new Error('official.community-events pre-create provisioning recovery is not initialized.');
+        }
+        return officialEventsRetryPreCreateProvisioning(body);
       },
       officialEventsRecoverJobs: async () => {
         if (!officialEventsRecoverJobs) {
@@ -1032,7 +1042,8 @@ async function main(): Promise<void> {
     });
     const recoveredEventJobs = loadedPlugins.some((plugin) => plugin.manifest.pluginId === EVENTS_PLUGIN_ID)
       ? await recoverEventJobs(
-          pluginEventDispatcher.runtimeContextForPlugin(EVENTS_PLUGIN_ID)
+          pluginEventDispatcher.runtimeContextForPlugin(EVENTS_PLUGIN_ID),
+          { startupBeforeWorker: worker === undefined }
         ).catch((error) => {
           logger.warn(
             { error: describeRuntimeError(error) },
@@ -2265,6 +2276,18 @@ async function main(): Promise<void> {
       actorLabel: parsed.actorLabel || 'Operator Console'
     });
   };
+  officialEventsRetryPreCreateProvisioning = async (body: unknown): Promise<unknown> => {
+    if (!pluginEventDispatcher) {
+      throw new Error('Plugin event dispatcher is not initialized.');
+    }
+    const parsed = runtimeActionSchemas.officialEventsRetryPreCreateProvisioning.parse(body);
+    return enqueueEventPreCreateProvisioningRecovery({
+      context: pluginEventDispatcher.runtimeContextForPlugin(EVENTS_PLUGIN_ID),
+      scopeId: parsed.scopeId,
+      eventId: parsed.eventId,
+      expectedUpdatedAt: parsed.expectedUpdatedAt
+    });
+  };
   officialEventsRecoverJobs = async (): Promise<unknown> => {
     if (!pluginEventDispatcher) {
       throw new Error('Plugin event dispatcher is not initialized.');
@@ -2950,6 +2973,11 @@ const runtimeActionSchemas = {
     actorWid: z.string().trim().min(1).optional(),
     actorLabel: z.string().trim().min(1).optional()
   }).strict(),
+  officialEventsRetryPreCreateProvisioning: z.object({
+    scopeId: z.string().trim().min(1),
+    eventId: z.string().trim().min(1),
+    expectedUpdatedAt: z.string().datetime()
+  }).strict(),
   ownerSession: z.object({
     sessionId: z.string().trim().min(1)
   })
@@ -2977,6 +3005,7 @@ function createRuntimeAdminActions(input: {
   officialEventsAdopt: (body: unknown) => Promise<unknown>;
   officialEventsTerminate: (body: unknown) => Promise<unknown>;
   officialEventsResumeProvisioning: (body: unknown) => Promise<unknown>;
+  officialEventsRetryPreCreateProvisioning: (body: unknown) => Promise<unknown>;
   officialEventsRecoverJobs: () => Promise<unknown>;
   runGroupDismantle(input: {
     chatId: string;
@@ -2999,6 +3028,8 @@ function createRuntimeAdminActions(input: {
           return input.officialEventsTerminate(body);
         case 'official.community-events.resumeProvisioning':
           return input.officialEventsResumeProvisioning(body);
+        case 'official.community-events.retryPreCreateProvisioning':
+          return input.officialEventsRetryPreCreateProvisioning(body);
         case 'official.community-events.recoverJobs':
           return input.officialEventsRecoverJobs();
         case 'official.address-book-sync.backfill':

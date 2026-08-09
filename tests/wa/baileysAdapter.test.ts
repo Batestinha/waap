@@ -3,7 +3,10 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { BaileysAdapter } from '../../src/platform/transport/baileysAdapter';
-import { TransportCommunitySubgroupCreationError } from '../../src/platform/transport/transportErrors';
+import {
+  TransportCommunitySubgroupCreationError,
+  TransportCommunitySubgroupPreCreateError
+} from '../../src/platform/transport/transportErrors';
 import { OUTBOUND_DOCUMENT_MAX_BYTES } from '../../src/platform/transport/transportFileLoader';
 
 describe('BaileysAdapter', () => {
@@ -25,6 +28,46 @@ describe('BaileysAdapter', () => {
     expect(importBaileys).not.toHaveBeenCalled();
   });
 
+  it('rejects non-PN group participants before requiring a socket', async () => {
+    const importBaileys = vi.fn(async () => fakeBaileysModule([]));
+    const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, { importBaileys });
+
+    await expect(adapter.createGroup('Launch Crew', ['75570285142027@lid']))
+      .rejects.toThrow(
+        'Baileys group participant 75570285142027@lid is not an authoritative PN JID.'
+      );
+    await expect(adapter.createCommunitySubgroup(
+      'Launch Crew',
+      ['351962326736@c.us'],
+      'community@g.us'
+    )).rejects.toThrow(
+      'Baileys group participant 351962326736@c.us is not an authoritative PN JID.'
+    );
+
+    expect(importBaileys).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['add', (adapter: BaileysAdapter, participantWid: string) => adapter.addParticipant('group@g.us', participantWid)],
+    ['remove', (adapter: BaileysAdapter, participantWid: string) => adapter.removeParticipant('group@g.us', participantWid)],
+    ['promote', (adapter: BaileysAdapter, participantWid: string) => adapter.promoteParticipant('group@g.us', participantWid)],
+    ['demote', (adapter: BaileysAdapter, participantWid: string) => adapter.demoteParticipant('group@g.us', participantWid)],
+    ['approve', (adapter: BaileysAdapter, participantWid: string) => adapter.approveMembershipRequest('group@g.us', participantWid)],
+    ['reject', (adapter: BaileysAdapter, participantWid: string) => adapter.rejectMembershipRequest('group@g.us', participantWid)]
+  ])('rejects non-PN identities at the %s membership IQ boundary', async (_action, invoke) => {
+    const importBaileys = vi.fn(async () => fakeBaileysModule([]));
+    const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, { importBaileys });
+
+    await expect(invoke(adapter, '75570285142027@lid')).rejects.toThrow(
+      'Baileys group participant 75570285142027@lid is not an authoritative PN JID.'
+    );
+    await expect(invoke(adapter, '351962326736@c.us')).rejects.toThrow(
+      'Baileys group participant 351962326736@c.us is not an authoritative PN JID.'
+    );
+
+    expect(importBaileys).not.toHaveBeenCalled();
+  });
+
   it('owns community link and unlink mutations', async () => {
     const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
     const baileys = fakeBaileysModule([], { connectionUpdates: [{ connection: 'open' }] });
@@ -40,6 +83,123 @@ describe('BaileysAdapter', () => {
 
     expect(socket.communityLinkGroup).toHaveBeenCalledWith('child@g.us', 'community@g.us');
     expect(socket.communityUnlinkGroup).toHaveBeenCalledWith('child@g.us', 'community@g.us');
+  });
+
+  it('classifies a definitive group-create rejection as retryable without a child checkpoint', async () => {
+    const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
+    const baileys = fakeBaileysModule([], { connectionUpdates: [{ connection: 'open' }] });
+    const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, {
+      authPath,
+      importBaileys: async () => baileys
+    });
+
+    await adapter.start({});
+    const socket = (baileys as { makeWASocket: ReturnType<typeof vi.fn> }).makeWASocket.mock.results[0]?.value as {
+      groupCreate: ReturnType<typeof vi.fn>;
+      communityLinkGroup: ReturnType<typeof vi.fn>;
+    };
+    const rejection = Object.assign(new Error('bad-request'), {
+      isBoom: true,
+      data: 400,
+      output: {
+        statusCode: 500,
+        payload: {
+          statusCode: 500,
+          error: 'Internal Server Error',
+          message: 'An internal server error occurred'
+        },
+        headers: {}
+      }
+    });
+    expect(rejection).toMatchObject({
+      isBoom: true,
+      data: 400,
+      output: { statusCode: 500 }
+    });
+    socket.groupCreate.mockRejectedValueOnce(rejection);
+
+    const failure = await adapter.createCommunitySubgroup(
+      'Sesimbra',
+      ['351900000001@s.whatsapp.net'],
+      'community@g.us'
+    ).catch((error: unknown) => error);
+
+    expect(failure).toBeInstanceOf(TransportCommunitySubgroupPreCreateError);
+    expect(failure).toMatchObject({
+      stage: 'create_standalone',
+      providerId: 'baileys',
+      parentCommunityJid: 'community@g.us',
+      certainty: 'not_created',
+      retryableWithoutCheckpoint: true,
+      details: {
+        phase: 'group_create',
+        title: 'Sesimbra',
+        participantCount: 1,
+        statusCode: 400,
+        serverError: 'bad-request'
+      }
+    });
+    expect(socket.communityLinkGroup).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['free-text error', new Error('bad-request')],
+    ['HTTP-style output status', Object.assign(new Error('bad-request'), { output: { statusCode: 400 } })],
+    ['non-Boom data status', Object.assign(new Error('bad-request'), { data: 400 })]
+  ])('does not treat a %s as a definitive group-create rejection', async (_shape, rejection) => {
+    const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
+    const baileys = fakeBaileysModule([], { connectionUpdates: [{ connection: 'open' }] });
+    const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, {
+      authPath,
+      importBaileys: async () => baileys
+    });
+
+    await adapter.start({});
+    const socket = (baileys as { makeWASocket: ReturnType<typeof vi.fn> }).makeWASocket.mock.results[0]?.value as {
+      groupCreate: ReturnType<typeof vi.fn>;
+      communityLinkGroup: ReturnType<typeof vi.fn>;
+    };
+    socket.groupCreate.mockRejectedValueOnce(rejection);
+
+    await expect(adapter.createCommunitySubgroup(
+      'Sesimbra',
+      ['351900000001@s.whatsapp.net'],
+      'community@g.us'
+    )).rejects.toMatchObject({
+      stage: 'create_standalone',
+      certainty: 'unknown',
+      retryableWithoutCheckpoint: false,
+      details: { phase: 'group_create' }
+    });
+    expect(socket.communityLinkGroup).not.toHaveBeenCalled();
+  });
+
+  it('does not claim a timed-out group create is safe to retry without a checkpoint', async () => {
+    const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
+    const baileys = fakeBaileysModule([], { connectionUpdates: [{ connection: 'open' }] });
+    const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, {
+      authPath,
+      importBaileys: async () => baileys
+    });
+
+    await adapter.start({});
+    const socket = (baileys as { makeWASocket: ReturnType<typeof vi.fn> }).makeWASocket.mock.results[0]?.value as {
+      groupCreate: ReturnType<typeof vi.fn>;
+      communityLinkGroup: ReturnType<typeof vi.fn>;
+    };
+    socket.groupCreate.mockRejectedValueOnce(new Error('Timed out waiting for group create response'));
+
+    await expect(adapter.createCommunitySubgroup(
+      'Sesimbra',
+      ['351900000001@s.whatsapp.net'],
+      'community@g.us'
+    )).rejects.toMatchObject({
+      stage: 'create_standalone',
+      certainty: 'unknown',
+      retryableWithoutCheckpoint: false,
+      details: { phase: 'group_create' }
+    });
+    expect(socket.communityLinkGroup).not.toHaveBeenCalled();
   });
 
   it('serializes community mutations inside the authoritative Baileys adapter', async () => {
@@ -96,13 +256,13 @@ describe('BaileysAdapter', () => {
 
     await expect(adapter.createCommunitySubgroup(
       'Launch Crew',
-      ['creator@lid'],
+      ['351900000001@s.whatsapp.net'],
       'community@g.us'
     )).resolves.toEqual({
       chatId: 'created-1@g.us',
       title: 'Launch Crew',
       participants: {
-        'creator@lid': {
+        '351900000001@s.whatsapp.net': {
           isGroupCreator: false,
           isInviteV4Sent: false
         }
@@ -111,7 +271,7 @@ describe('BaileysAdapter', () => {
       linkVerified: true
     });
 
-    expect(socket.groupCreate).toHaveBeenCalledWith('Launch Crew', ['creator@lid']);
+    expect(socket.groupCreate).toHaveBeenCalledWith('Launch Crew', ['351900000001@s.whatsapp.net']);
     expect(socket.communityCreateGroup).not.toHaveBeenCalled();
     expect(socket.communityLinkGroup).toHaveBeenCalledWith('created-1@g.us', 'community@g.us');
     expect(socket.groupCreate.mock.invocationCallOrder[0]).toBeLessThan(
@@ -141,7 +301,7 @@ describe('BaileysAdapter', () => {
 
     await expect(adapter.createCommunitySubgroup(
       'Launch Crew',
-      ['creator@lid'],
+      ['351900000001@s.whatsapp.net'],
       'community@g.us'
     )).resolves.toMatchObject({
       chatId: 'created-1@g.us',
@@ -167,7 +327,7 @@ describe('BaileysAdapter', () => {
       socket.communityLinkGroup = vi.fn(async () => undefined);
       const outcome = adapter.createCommunitySubgroup(
         'Launch Crew',
-        ['creator@lid'],
+        ['351900000001@s.whatsapp.net'],
         'community@g.us'
       ).catch((error: unknown) => error);
       await vi.advanceTimersByTimeAsync(4_000);

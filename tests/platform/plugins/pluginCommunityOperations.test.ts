@@ -1,11 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   createPluginCommunityOperations as createPluginCommunityOperationsImpl,
+  ManagedCommunitySubgroupPreCreateError,
   ManagedCommunitySubgroupProvisioningError,
   type PluginCommunityOperationsDeps
 } from '../../../src/platform/pluginRuntime/runtime/pluginCommunityOperations';
 import {
   TransportCommunitySubgroupCreationError,
+  TransportCommunitySubgroupPreCreateError,
   TransportGroupNotFoundError
 } from '../../../src/platform/transport/transportErrors';
 import { defaultCommunitySubgroupCreationPolicy } from '../../../src/plugins/official/community-subgroups/creationPolicy';
@@ -559,6 +561,109 @@ describe('PluginCommunityOperations', () => {
       'parent-group-create-failed',
       'parent-member-add-failed'
     ]);
+  });
+
+  it('reports parent policy reconciliation exceptions as child-bearing provisioning failures', async () => {
+    const { ops } = managedSubgroupPolicyHarness(
+      vi.fn(async () => undefined),
+      vi.fn(async () => undefined)
+    );
+    const policy = { ...defaultCommunitySubgroupCreationPolicy };
+    Object.defineProperty(policy, 'parentGroupCreatePermission', {
+      enumerable: true,
+      get() {
+        throw new Error('parent policy state unavailable');
+      }
+    });
+
+    let failure: unknown;
+    try {
+      await ops.createManagedCommunitySubgroup({
+        scopeId: 'scope-1',
+        title: 'Launch Crew',
+        participantWids: ['creator@c.us'],
+        parentCommunityWid: 'community@g.us',
+        creationPolicy: policy
+      });
+    } catch (error) {
+      failure = error;
+    }
+
+    expect(failure).toBeInstanceOf(ManagedCommunitySubgroupProvisioningError);
+    expect(failure).toMatchObject({
+      stage: 'reconcile_parent_policy',
+      provisioning: {
+        scopeId: 'scope-1',
+        parentCommunityWid: 'community@g.us',
+        created: { chatId: 'child-1@g.us', title: 'Child 1' },
+        standaloneRegistered: true,
+        attendeesVerified: true,
+        communityLinkConfirmed: true,
+        linkedChildRegistered: true
+      }
+    });
+    expect((failure as Error).message).toContain('reconciling parent community policy');
+    expect((failure as Error).message).toContain('parent policy state unavailable');
+  });
+
+  it('reports invalid linked provider output as a child-bearing provisioning failure', async () => {
+    const invalidCreated = {
+      chatId: 'invalid-child@g.us',
+      title: 'Launch Crew',
+      participants: {},
+      parentCommunityJid: 'other-community@g.us',
+      linkVerified: true as const
+    };
+    const transport = {
+      getGroupCapabilities: vi.fn(async () => capabilities()),
+      createCommunitySubgroup: vi.fn(async () => invalidCreated)
+    };
+    const groups = {
+      attach: vi.fn(),
+      registerLinkedCommunityChild: vi.fn()
+    };
+    const ops = createPluginCommunityOperations({
+      db: {} as never,
+      whatsAppAccountId: 'profile-1',
+      config: {} as never,
+      runtimeConfig: {
+        chatArchivePolicy: vi.fn(),
+        setChatArchivePolicy: vi.fn()
+      } as never,
+      groups: groups as never,
+      transport: transport as never,
+      chatArchive: {} as never
+    });
+
+    let failure: unknown;
+    try {
+      await ops.createManagedCommunitySubgroup({
+        scopeId: 'scope-1',
+        title: 'Launch Crew',
+        participantWids: ['creator@c.us'],
+        parentCommunityWid: 'community@g.us',
+        creationPolicy: defaultCommunitySubgroupCreationPolicy
+      });
+    } catch (error) {
+      failure = error;
+    }
+
+    expect(failure).toBeInstanceOf(ManagedCommunitySubgroupProvisioningError);
+    expect(failure).toMatchObject({
+      stage: 'verify_linked_result',
+      provisioning: {
+        scopeId: 'scope-1',
+        parentCommunityWid: 'community@g.us',
+        created: invalidCreated,
+        standaloneRegistered: false,
+        attendeesVerified: false,
+        communityLinkConfirmed: false,
+        linkedChildRegistered: false
+      }
+    });
+    expect((failure as ManagedCommunitySubgroupProvisioningError).created).toEqual(invalidCreated);
+    expect(groups.attach).not.toHaveBeenCalled();
+    expect(groups.registerLinkedCommunityChild).not.toHaveBeenCalled();
   });
 
   it('tracks partially applied parent policy across A to B to A transitions', async () => {
@@ -1137,6 +1242,71 @@ describe('PluginCommunityOperations', () => {
       'member-add',
       'approval'
     ]);
+  });
+
+  it('preserves typed pre-create certainty without inventing a child checkpoint', async () => {
+    const transportError = new TransportCommunitySubgroupPreCreateError(
+      'baileys',
+      'community@g.us',
+      'not_created',
+      {
+        phase: 'group_create',
+        title: 'Sesimbra',
+        participantCount: 1,
+        statusCode: 400,
+        serverError: 'bad-request'
+      },
+      new Error('bad-request')
+    );
+    const transport = {
+      getGroupCapabilities: vi.fn(async () => capabilities()),
+      createCommunitySubgroup: vi.fn(async () => {
+        throw transportError;
+      })
+    };
+    const groups = {
+      attach: vi.fn(),
+      registerLinkedCommunityChild: vi.fn()
+    };
+    const ops = createPluginCommunityOperations({
+      db: {} as never,
+      whatsAppAccountId: 'profile-1',
+      config: {} as never,
+      runtimeConfig: {} as never,
+      groups: groups as never,
+      transport: transport as never,
+      chatArchive: {} as never
+    });
+
+    const failure = await ops.createManagedCommunitySubgroup({
+      scopeId: 'scope-1',
+      title: 'Sesimbra',
+      participantWids: ['351100000001@c.us'],
+      parentCommunityWid: 'community@g.us',
+      creationPolicy: defaultCommunitySubgroupCreationPolicy
+    }).catch((error: unknown) => error);
+
+    expect(failure).toBeInstanceOf(ManagedCommunitySubgroupPreCreateError);
+    expect(failure).toMatchObject({
+      code: 'managed_community_subgroup_pre_create_failed',
+      stage: 'create_standalone',
+      retryableWithoutCheckpoint: true,
+      provisioning: {
+        scopeId: 'scope-1',
+        parentCommunityWid: 'community@g.us',
+        title: 'Sesimbra',
+        participantWids: ['351100000001@c.us'],
+        providerId: 'baileys',
+        certainty: 'not_created',
+        details: {
+          phase: 'group_create',
+          statusCode: 400
+        }
+      }
+    });
+    expect((failure as Error).cause).toBe(transportError);
+    expect(groups.attach).not.toHaveBeenCalled();
+    expect(groups.registerLinkedCommunityChild).not.toHaveBeenCalled();
   });
 
   it('keeps a post-create failure visible and exposes typed provisioning context for resumption', async () => {

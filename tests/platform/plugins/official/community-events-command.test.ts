@@ -758,7 +758,7 @@ describe('official.community-events command flow startup', () => {
           subgroupTitle: exactCreated.title,
           error: expect.stringContaining('link verification failed'),
           provisioningRecoveryGeneration: expect.any(String),
-          provisioningRecoveryAttempt: 1,
+          provisioningRecoveryAttempt: 2,
           provisioningRecoveryNextRunAt: expect.any(String)
         });
         expect(listCreatedGroupParticipants(db, rows[0]!.id)).toEqual([
@@ -783,7 +783,7 @@ describe('official.community-events command flow startup', () => {
           payload: expect.objectContaining({
             eventId: rows[0]!.id,
             subgroupChatId: exactCreated.chatId,
-            attempt: 1
+            attempt: 2
           }),
           dedupeKey: expect.stringContaining(
             `${EVENTS_JOBS.provisioningRecovery}:scope-1:${rows[0]!.id}:${exactCreated.chatId}`

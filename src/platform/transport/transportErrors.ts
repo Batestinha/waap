@@ -105,6 +105,52 @@ export interface TransportCommunityLinkVerificationEvidence {
   parentLinkedGroupsError?: string | undefined;
 }
 
+export type TransportCommunitySubgroupPreCreateCertainty = 'not_created' | 'unknown';
+
+export interface TransportCommunitySubgroupPreCreateDetails {
+  phase: 'validate_request' | 'require_provider' | 'group_create';
+  title: string;
+  participantCount: number;
+  statusCode?: number | undefined;
+  serverError?: string | undefined;
+}
+
+/**
+ * A subgroup creation failure raised before Baileys returned a standalone
+ * group. Only `not_created` is safe to retry without a child-group checkpoint;
+ * `unknown` may represent a lost response after WhatsApp applied the create.
+ */
+export class TransportCommunitySubgroupPreCreateError extends Error {
+  readonly code = 'community_subgroup_pre_create_failed';
+  readonly stage = 'create_standalone' as const;
+  readonly cause: unknown;
+
+  constructor(
+    readonly providerId: string,
+    readonly parentCommunityJid: string,
+    readonly certainty: TransportCommunitySubgroupPreCreateCertainty,
+    readonly details: TransportCommunitySubgroupPreCreateDetails,
+    cause: unknown
+  ) {
+    super(
+      `${providerId} failed before returning a standalone group for ${parentCommunityJid} ` +
+      `during ${details.phase} (${certainty}): ${cause instanceof Error ? cause.message : String(cause)}`
+    );
+    this.name = 'TransportCommunitySubgroupPreCreateError';
+    this.cause = cause;
+  }
+
+  get retryableWithoutCheckpoint(): boolean {
+    return this.certainty === 'not_created';
+  }
+}
+
+export function isTransportCommunitySubgroupPreCreateError(
+  error: unknown
+): error is TransportCommunitySubgroupPreCreateError {
+  return error instanceof TransportCommunitySubgroupPreCreateError;
+}
+
 export class TransportCommunityLinkError extends Error {
   readonly code = 'community_link_failed';
   readonly cause: unknown;

@@ -14,7 +14,12 @@ import type {
   CreatedGroupParticipantResult,
   TransportAdapter
 } from '../../transport/transportTypes';
-import { isTransportCommunitySubgroupCreationError } from '../../transport/transportErrors';
+import {
+  isTransportCommunitySubgroupCreationError,
+  isTransportCommunitySubgroupPreCreateError,
+  type TransportCommunitySubgroupPreCreateCertainty,
+  type TransportCommunitySubgroupPreCreateDetails
+} from '../../transport/transportErrors';
 import type { IdentityAddressService } from '../../identity/identityAddressService';
 
 export interface PluginCommunityOperationsDeps {
@@ -46,6 +51,7 @@ export interface ResumeManagedCommunitySubgroupInput {
 }
 
 export type ManagedCommunitySubgroupProvisioningStage =
+  | 'verify_linked_result'
   | 'register_standalone'
   | 'verify_attendees'
   | 'link_parent'
@@ -55,7 +61,8 @@ export type ManagedCommunitySubgroupProvisioningStage =
   | 'set_info_permission'
   | 'set_message_permission'
   | 'set_member_add_permission'
-  | 'set_membership_approval';
+  | 'set_membership_approval'
+  | 'reconcile_parent_policy';
 
 export interface ManagedCommunitySubgroupProvisioningContext {
   scopeId: string;
@@ -65,6 +72,16 @@ export interface ManagedCommunitySubgroupProvisioningContext {
   attendeesVerified: boolean;
   communityLinkConfirmed: boolean;
   linkedChildRegistered: boolean;
+}
+
+export interface ManagedCommunitySubgroupPreCreateContext {
+  scopeId: string;
+  parentCommunityWid: string;
+  title: string;
+  participantWids: string[];
+  providerId: string;
+  certainty: TransportCommunitySubgroupPreCreateCertainty;
+  details: TransportCommunitySubgroupPreCreateDetails;
 }
 
 export interface CommunitySuggestionTargetInput {
@@ -97,10 +114,36 @@ export class ManagedCommunitySubgroupProvisioningError extends Error {
   }
 }
 
+export class ManagedCommunitySubgroupPreCreateError extends Error {
+  readonly code = 'managed_community_subgroup_pre_create_failed';
+  readonly stage = 'create_standalone' as const;
+
+  constructor(
+    readonly provisioning: ManagedCommunitySubgroupPreCreateContext,
+    cause: unknown
+  ) {
+    super(
+      `Managed community subgroup failed before creating a standalone group: ${errorMessage(cause)}`,
+      { cause }
+    );
+    this.name = 'ManagedCommunitySubgroupPreCreateError';
+  }
+
+  get retryableWithoutCheckpoint(): boolean {
+    return this.provisioning.certainty === 'not_created';
+  }
+}
+
 export function isManagedCommunitySubgroupProvisioningError(
   error: unknown
 ): error is ManagedCommunitySubgroupProvisioningError {
   return error instanceof ManagedCommunitySubgroupProvisioningError;
+}
+
+export function isManagedCommunitySubgroupPreCreateError(
+  error: unknown
+): error is ManagedCommunitySubgroupPreCreateError {
+  return error instanceof ManagedCommunitySubgroupPreCreateError;
 }
 
 export interface PluginCommunityOperations {
@@ -405,6 +448,17 @@ export function createPluginCommunityOperations(
           input.parentCommunityWid
         );
       } catch (error) {
+        if (isTransportCommunitySubgroupPreCreateError(error)) {
+          throw new ManagedCommunitySubgroupPreCreateError({
+            scopeId: input.scopeId,
+            parentCommunityWid: input.parentCommunityWid,
+            title,
+            participantWids,
+            providerId: error.providerId,
+            certainty: error.certainty,
+            details: error.details
+          }, error);
+        }
         if (isTransportCommunitySubgroupCreationError(error)) {
           return checkpointIncompleteCommunitySubgroup(deps, {
             scopeId: input.scopeId,
@@ -416,12 +470,26 @@ export function createPluginCommunityOperations(
         }
         throw new Error(`Failed while creating community subgroup: ${errorMessage(error)}`, { cause: error });
       }
-      if (created.parentCommunityJid !== input.parentCommunityWid || created.linkVerified !== true) {
-        throw new Error(
-          `Baileys returned an invalid community subgroup result for ${created.chatId}: ` +
-          `expected verified parent ${input.parentCommunityWid}.`
-        );
-      }
+      await createPostCreateSubgroupStage(
+        'verify_linked_result',
+        {
+          scopeId: input.scopeId,
+          parentCommunityWid: input.parentCommunityWid,
+          created,
+          standaloneRegistered: false,
+          attendeesVerified: false,
+          communityLinkConfirmed: false,
+          linkedChildRegistered: false
+        },
+        async () => {
+          if (created.parentCommunityJid !== input.parentCommunityWid || created.linkVerified !== true) {
+            throw new Error(
+              `Baileys returned an invalid community subgroup result for ${created.chatId}: ` +
+              `expected verified parent ${input.parentCommunityWid}.`
+            );
+          }
+        }
+      );
       if (!created.title.trim()) {
         created = { ...created, title };
       }
@@ -672,7 +740,11 @@ async function provisionManagedCommunitySubgroup(
   );
 
   const participantCount = await deps.groups.syncCurrentGroupMembers(created.chatId, deps.transport).catch(() => undefined);
-  await input.reconcileParentCommunityPolicy();
+  await createPostCreateSubgroupStage(
+    'reconcile_parent_policy',
+    provisioning,
+    input.reconcileParentCommunityPolicy
+  );
   return {
     created,
     ...(participantCount !== undefined ? { participantCount } : {})
@@ -1277,6 +1349,8 @@ function managedCommunitySubgroupProvisioningStageLabel(
   stage: ManagedCommunitySubgroupProvisioningStage
 ): string {
   switch (stage) {
+    case 'verify_linked_result':
+      return 'validating the verified linked subgroup result';
     case 'register_standalone':
       return 'registering standalone group in managed scope';
     case 'verify_attendees':
@@ -1297,6 +1371,8 @@ function managedCommunitySubgroupProvisioningStageLabel(
       return 'setting subgroup member-add permission';
     case 'set_membership_approval':
       return 'setting subgroup membership approval';
+    case 'reconcile_parent_policy':
+      return 'reconciling parent community policy';
   }
 }
 
