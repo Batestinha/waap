@@ -2737,16 +2737,18 @@ export class OperatorConsoleOperationsService {
     const context = await this.resolveRuntimeContext(parsed);
     const database = await this.databaseStatus();
     if (!database.ok) {
-      return { policy: null, chats: [], results: [], database };
+      return { policy: null, chats: [], historyCandidates: [], diagnostics: null, results: [], database };
     }
     const selectedConfig = this.configForRuntime(context);
-    const policy = await this.runtimeConfigForRuntime(context).chatArchivePolicy(selectedConfig);
-    const chats = await this.chatArchiveForRuntime(context).listChats();
-    const historyCandidates = await this.archiveHistoryCandidatesForRuntime(context);
-    const results = parsed.query?.trim()
-      ? await this.chatSearch(parsed)
-      : [];
-    return { policy, chats, historyCandidates, results, database };
+    const archive = this.chatArchiveForRuntime(context);
+    const [policy, chats, historyCandidates, diagnostics, results] = await Promise.all([
+      this.runtimeConfigForRuntime(context).chatArchivePolicy(selectedConfig),
+      archive.listChats(),
+      this.archiveHistoryCandidatesForRuntime(context),
+      archive.summarizeDiagnostics(),
+      parsed.query?.trim() ? this.chatSearch(parsed) : Promise.resolve([])
+    ]);
+    return { policy, chats, historyCandidates, diagnostics, results, database };
   }
 
   async chatArchiveExport(input: unknown) {

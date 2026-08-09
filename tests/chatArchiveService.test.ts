@@ -42,7 +42,7 @@ describe('ChatArchiveService', () => {
       .resolves.toMatchObject({ archived: false, reason: 'unmanaged-group' });
   });
 
-  it('archives transport-declared system and protocol messages without content inference', async () => {
+  it('retains technical rows in the ledger while projecting semantic system activity', async () => {
     const tx = transactionHarness();
     const service = new ChatArchiveService({
       groupRegistry: {
@@ -83,7 +83,63 @@ describe('ChatArchiveService', () => {
     }), policy)).resolves.toMatchObject({ archived: true });
 
     expect(tx.waMessage.upsert).toHaveBeenCalledTimes(3);
-    expect(tx.waMessageSearchDocument.upsert).toHaveBeenCalledTimes(3);
+    expect(tx.waMessageSearchDocument.upsert).toHaveBeenCalledTimes(1);
+    expect(tx.waMessageSearchDocument.deleteMany).toHaveBeenCalledTimes(2);
+    expect(tx.waMessage.upsert).toHaveBeenNthCalledWith(1, expect.objectContaining({
+      create: expect.objectContaining({ archiveDisposition: 'technical_hidden' })
+    }));
+    expect(tx.waMessage.upsert).toHaveBeenNthCalledWith(2, expect.objectContaining({
+      create: expect.objectContaining({ archiveDisposition: 'semantic_system' })
+    }));
+    expect(tx.waMessage.upsert).toHaveBeenNthCalledWith(3, expect.objectContaining({
+      create: expect.objectContaining({ archiveDisposition: 'technical_hidden' })
+    }));
+  });
+
+  it('quarantines an opaque provider object without downloading media or losing provenance', async () => {
+    const tx = transactionHarness();
+    const downloadMedia = vi.fn(async () => ({
+      buffer: Buffer.from('private-provider-bytes'),
+      mimeType: 'application/octet-stream'
+    }));
+    const service = new ChatArchiveService({
+      $transaction: vi.fn(async (callback) => callback(tx))
+    } as never, 'test-bot', { runtimeBindingId: 'test-bot' });
+
+    await expect(service.archiveMessage(message({
+      id: 'opaque-object',
+      type: 'unknown',
+      body: '',
+      hasMedia: true,
+      archive: {
+        version: 1,
+        disposition: 'unsupported_diagnostic',
+        reason: 'opaque_provider_object',
+        providerId: 'whatsmeow',
+        observationKind: 'content',
+        sourceEventId: 'event:opaque-object',
+        detectedObjectTypes: ['requestPhoneNumberMessage']
+      }
+    }), { groupId: 'group-1', downloadMedia })).resolves.toMatchObject({
+      archived: true,
+      archiveDisposition: 'unsupported_diagnostic'
+    });
+
+    expect(downloadMedia).not.toHaveBeenCalled();
+    expect(tx.waMessageSearchDocument.upsert).not.toHaveBeenCalled();
+    expect(tx.waMessageSearchDocument.deleteMany).toHaveBeenCalledWith({
+      where: { waMessageId: 'wa-message-row-1', redactedAt: null }
+    });
+    expect(tx.waMessage.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      create: expect.objectContaining({
+        archiveDisposition: 'unsupported_diagnostic',
+        archiveDiagnosticType: 'opaque_provider_object',
+        transportProviderId: 'whatsmeow',
+        archiveObservationKind: 'content',
+        archiveSourceEventId: 'event:opaque-object',
+        archiveDetectedObjectTypes: ['requestPhoneNumberMessage']
+      })
+    }));
   });
 
   it('archives a literal declared [text] body without rewriting it', async () => {
@@ -2396,7 +2452,7 @@ describe('ChatArchiveService', () => {
     expect(identityFindMany).not.toHaveBeenCalled();
   });
 
-  it('summarizes archived system and placeholder rows without omitting them', async () => {
+  it('summarizes visible archive types without treating literal bracket text as a placeholder', async () => {
     const groupBy = vi.fn()
       .mockResolvedValueOnce([
         { messageType: 'chat', _count: { _all: 2 } },
@@ -2404,9 +2460,7 @@ describe('ChatArchiveService', () => {
         { messageType: 'protocol', _count: { _all: 3 } },
         { messageType: 'e2e_notification', _count: { _all: 1 } }
       ])
-      .mockResolvedValueOnce([
-        { messageType: 'text', _count: { _all: 1 } }
-      ]);
+      .mockResolvedValueOnce([]);
     const since = new Date('2026-06-12T00:00:00.000Z');
     const service = new ChatArchiveService({
       waMessageSearchDocument: { groupBy }
@@ -2423,9 +2477,7 @@ describe('ChatArchiveService', () => {
         protocol: 3,
         e2e_notification: 1
       },
-      placeholderMessageTypeCounts: {
-        text: 1
-      }
+      placeholderMessageTypeCounts: {}
     });
 
     expect(groupBy).toHaveBeenNthCalledWith(1, expect.objectContaining({
@@ -2451,15 +2503,11 @@ describe('ChatArchiveService', () => {
             ])
           }),
           {
-            bodyText: {
-              in: ['[text]', '[unknown]'],
-              mode: 'insensitive'
-            }
-          },
-          {
             message: {
               is: {
-                hasMedia: false
+                archiveDisposition: {
+                  in: ['technical_hidden', 'unsupported_diagnostic']
+                }
               }
             }
           }
@@ -2467,6 +2515,64 @@ describe('ChatArchiveService', () => {
       },
       _count: { _all: true }
     }));
+  });
+
+  it('summarizes hidden diagnostics without exposing message bodies or authors', async () => {
+    const timestamp = new Date('2026-08-07T18:13:29.000Z');
+    const groupBy = vi.fn()
+      .mockResolvedValueOnce([{ archiveDisposition: 'unsupported_diagnostic', _count: { _all: 2 } }])
+      .mockResolvedValueOnce([{ archiveDiagnosticType: 'opaque_provider_object', _count: { _all: 2 } }])
+      .mockResolvedValueOnce([{ messageType: 'unknown', _count: { _all: 2 } }]);
+    const findMany = vi.fn(async () => [{
+      waMsgId: 'opaque-1',
+      chatId: 'group@g.us',
+      timestamp,
+      messageType: 'unknown',
+      archiveDisposition: 'unsupported_diagnostic',
+      archiveDiagnosticType: 'opaque_provider_object',
+      transportProviderId: 'whatsmeow',
+      archiveObservationKind: 'content',
+      archiveSourceEventId: 'event:opaque-1',
+      archiveDetectedObjectTypes: ['requestPhoneNumberMessage']
+    }]);
+    const service = new ChatArchiveService({
+      waMessage: {
+        count: vi.fn(async () => 2),
+        groupBy,
+        aggregate: vi.fn(async () => ({ _min: { timestamp }, _max: { timestamp } })),
+        findMany
+      },
+      waChat: {
+        findMany: vi.fn(async () => [{ chatId: 'group@g.us', displayName: 'Test Group' }])
+      }
+    } as never, 'test-bot', { runtimeBindingId: 'test-bot' });
+
+    const result = await service.summarizeDiagnostics();
+
+    expect(result).toEqual({
+      total: 2,
+      byDisposition: { unsupported_diagnostic: 2 },
+      byReason: { opaque_provider_object: 2 },
+      byMessageType: { unknown: 2 },
+      firstSeenAt: timestamp,
+      lastSeenAt: timestamp,
+      recent: [{
+        waMsgId: 'opaque-1',
+        chatId: 'group@g.us',
+        chatDisplayName: 'Test Group',
+        timestamp,
+        messageType: 'unknown',
+        disposition: 'unsupported_diagnostic',
+        reason: 'opaque_provider_object',
+        providerId: 'whatsmeow',
+        observationKind: 'content',
+        sourceEventId: 'event:opaque-1',
+        detectedObjectTypes: ['requestPhoneNumberMessage']
+      }]
+    });
+    const query = (findMany.mock.calls as unknown as Array<[{ select?: Record<string, boolean> }]>)[0]?.[0];
+    expect(query?.select).not.toHaveProperty('bodyHash');
+    expect(query?.select).not.toHaveProperty('authorWid');
   });
 
   it('lists retired archived chats with the remembered display name', async () => {

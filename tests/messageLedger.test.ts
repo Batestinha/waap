@@ -6,7 +6,7 @@ describe('MessageLedger', () => {
   it('stores a hashed inbound message body and processed timestamp', async () => {
     const upsert = vi.fn();
     const ledger = new MessageLedger({
-      waMessage: { upsert }
+      waMessage: { findUnique: vi.fn(async () => null), upsert }
     } as never, 'test-bot', 'test-bot');
 
     await ledger.remember(message());
@@ -85,7 +85,7 @@ describe('MessageLedger', () => {
   it('persists messages explicitly admitted by the runtime without applying transport semantics', async () => {
     const upsert = vi.fn();
     const ledger = new MessageLedger({
-      waMessage: { upsert }
+      waMessage: { findUnique: vi.fn(async () => null), upsert }
     } as never, 'test-bot', 'test-bot');
 
     await ledger.remember(message({

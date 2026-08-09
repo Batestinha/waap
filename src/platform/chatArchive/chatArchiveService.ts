@@ -35,6 +35,11 @@ import {
 } from './chatArchiveObjectState';
 import { buildChatArchiveObjectView, type ChatArchiveObjectView } from './chatArchiveObjectView';
 import {
+  classifyChatArchiveRow,
+  type ChatArchiveDisposition,
+  type ChatArchiveRowDisposition
+} from './chatArchiveVisibility';
+import {
   IdentityAddressService,
   type StableIdentityAddressResolution
 } from '../identity/identityAddressService';
@@ -92,6 +97,7 @@ export type ChatArchiveWriteResult =
       waMessageId: string;
       searchDocumentId?: string | undefined;
       chatId: string;
+      archiveDisposition?: ChatArchiveDisposition | undefined;
       expiresAt?: Date | undefined;
     }
   | {
@@ -216,6 +222,12 @@ export interface ChatArchiveSearchResult {
   fromMe: boolean;
   timestamp: Date;
   messageType: string;
+  archiveDisposition?: ChatArchiveDisposition | undefined;
+  archiveDiagnosticType?: string | undefined;
+  transportProviderId?: string | null | undefined;
+  archiveObservationKind?: string | null | undefined;
+  archiveSourceEventId?: string | null | undefined;
+  archiveDetectedObjectTypes?: string[] | undefined;
   bodyText: string;
   payload?: NormalizedMessagePayload | undefined;
   mentions: ChatArchiveMention[];
@@ -293,6 +305,30 @@ export interface ChatArchiveMessageTypeSummary {
   messageCount: number;
   messageTypeCounts: Record<string, number>;
   placeholderMessageTypeCounts: Record<string, number>;
+}
+
+export interface ChatArchiveDiagnosticSummary {
+  total: number;
+  byDisposition: Record<string, number>;
+  byReason: Record<string, number>;
+  byMessageType: Record<string, number>;
+  firstSeenAt?: Date | undefined;
+  lastSeenAt?: Date | undefined;
+  recent: ChatArchiveDiagnosticRecord[];
+}
+
+export interface ChatArchiveDiagnosticRecord {
+  waMsgId: string;
+  chatId: string;
+  chatDisplayName?: string | null | undefined;
+  timestamp: Date;
+  messageType: string;
+  disposition: Extract<ChatArchiveDisposition, 'technical_hidden' | 'unsupported_diagnostic'>;
+  reason?: string | null | undefined;
+  providerId?: string | null | undefined;
+  observationKind?: string | null | undefined;
+  sourceEventId?: string | null | undefined;
+  detectedObjectTypes: string[];
 }
 
 export interface ChatArchiveRedactResult {
@@ -795,8 +831,11 @@ export class ChatArchiveService {
     const groupId = options.groupId ?? (message.context === 'group' ? await this.resolveGroupId(message.chatId) : undefined);
     const context = toPrismaChatContext(message.context);
     const mentions = normalizedArchiveMentions(message.mentions);
-    const mediaPlan = message.reaction ? null : await this.prepareMediaArchive(message, options.downloadMedia);
-    const shouldReconcileMedia = Boolean(mediaPlan || message.hasMedia || message.media || message.mediaMimeType);
+    const incomingArchive = archiveMetadataForMessage(message, bodyText);
+    const mediaPlan = message.reaction || !isVisibleArchiveDisposition(incomingArchive.disposition)
+      ? null
+      : await this.prepareMediaArchive(message, options.downloadMedia);
+    const shouldReconcileMedia = Boolean(mediaPlan);
     let writtenStorageKey: string | undefined;
     const oldStorageKeys: string[] = [];
 
@@ -822,6 +861,12 @@ export class ChatArchiveService {
             fromMe: true,
             timestamp: true,
             messageType: true,
+            archiveDisposition: true,
+            archiveDiagnosticType: true,
+            transportProviderId: true,
+            archiveObservationKind: true,
+            archiveSourceEventId: true,
+            archiveDetectedObjectTypes: true,
             payloadJson: true,
             hasMedia: true,
             searchDocument: {
@@ -872,6 +917,27 @@ export class ChatArchiveService {
           existingMessage?.payloadJson,
           message.payload
         );
+        const parsedMergedPayload = normalizedMessagePayloadSchema.safeParse(mergedPayloadJson);
+        const archiveMetadata = mergeArchiveMetadata({
+          incoming: incomingArchive,
+          existing: existingMessage
+            ? {
+                disposition: parseArchiveDisposition(existingMessage.archiveDisposition),
+                diagnosticType: existingMessage.archiveDiagnosticType,
+                providerId: existingMessage.transportProviderId,
+                observationKind: existingMessage.archiveObservationKind,
+                sourceEventId: existingMessage.archiveSourceEventId,
+                detectedObjectTypes: parseArchiveDetectedObjectTypes(existingMessage.archiveDetectedObjectTypes),
+                hasVisibleProjection: Boolean(existingMessage.searchDocument)
+              }
+            : undefined,
+          merged: classifyChatArchiveRow({
+            messageType: mergedMessageType,
+            bodyText: mergedBodyText,
+            hasMedia: mergedHasMedia,
+            ...(parsedMergedPayload.success ? { payload: parsedMergedPayload.data } : {})
+          })
+        });
 
         await rememberChat(tx, {
           runtimeBindingId: this.runtimeBindingId,
@@ -897,6 +963,12 @@ export class ChatArchiveService {
             fromMe: message.fromMe,
             timestamp: mergedTimestamp,
             messageType: mergedMessageType,
+            archiveDisposition: archiveMetadata.disposition,
+            archiveDiagnosticType: archiveMetadata.diagnosticType ?? null,
+            transportProviderId: archiveMetadata.providerId ?? null,
+            archiveObservationKind: archiveMetadata.observationKind ?? null,
+            archiveSourceEventId: archiveMetadata.sourceEventId ?? null,
+            archiveDetectedObjectTypes: archiveDetectedObjectTypesJson(archiveMetadata.detectedObjectTypes),
             payloadJson: mergedPayloadJson,
             bodyHash: mergedBodyText ? hashBody(mergedBodyText) : null,
             hasMedia: mergedHasMedia,
@@ -908,6 +980,12 @@ export class ChatArchiveService {
             fromMe: existingMessage?.fromMe ?? message.fromMe,
             timestamp: mergedTimestamp,
             messageType: mergedMessageType,
+            archiveDisposition: archiveMetadata.disposition,
+            archiveDiagnosticType: archiveMetadata.diagnosticType ?? null,
+            transportProviderId: archiveMetadata.providerId ?? null,
+            archiveObservationKind: archiveMetadata.observationKind ?? null,
+            archiveSourceEventId: archiveMetadata.sourceEventId ?? null,
+            archiveDetectedObjectTypes: archiveDetectedObjectTypesJson(archiveMetadata.detectedObjectTypes),
             payloadJson: mergedPayloadJson,
             bodyHash: mergedBodyText ? hashBody(mergedBodyText) : null,
             hasMedia: mergedHasMedia,
@@ -946,11 +1024,51 @@ export class ChatArchiveService {
             archived: true as const,
             waMessageId: waMessage.id,
             chatId: message.chatId,
+            archiveDisposition: archiveMetadata.disposition,
             ...(expiresAt ? { expiresAt } : {})
           };
         }
 
         await tx.waMessageReaction.deleteMany({ where: { sourceWaMessageId: waMessage.id } });
+
+        if (message.replyTo) {
+          const snapshot = message.replyTo.snapshot;
+          await tx.waMessageReply.upsert({
+            where: { waMessageId: waMessage.id },
+            create: {
+              waMessageId: waMessage.id,
+              targetWaMsgId: message.replyTo.messageId,
+              targetAuthorWid: snapshot?.authorWid ?? existingMessage?.reply?.targetAuthorWid ?? null,
+              targetMessageType: snapshot?.type ?? existingMessage?.reply?.targetMessageType ?? null,
+              targetBodyText: snapshot ? archiveBodyText(snapshot) : existingMessage?.reply?.targetBodyText ?? null,
+              targetHasMedia: snapshot?.hasMedia ?? existingMessage?.reply?.targetHasMedia ?? null
+            },
+            update: {
+              targetWaMsgId: message.replyTo.messageId,
+              targetAuthorWid: snapshot?.authorWid ?? existingMessage?.reply?.targetAuthorWid ?? null,
+              targetMessageType: snapshot?.type ?? existingMessage?.reply?.targetMessageType ?? null,
+              targetBodyText: snapshot ? archiveBodyText(snapshot) : existingMessage?.reply?.targetBodyText ?? null,
+              targetHasMedia: snapshot?.hasMedia ?? existingMessage?.reply?.targetHasMedia ?? null
+            }
+          });
+        }
+
+        if (!isVisibleArchiveDisposition(archiveMetadata.disposition)) {
+          await tx.waMessageSearchDocument.deleteMany({
+            where: {
+              waMessageId: waMessage.id,
+              redactedAt: null
+            }
+          });
+          return {
+            archived: true as const,
+            waMessageId: waMessage.id,
+            chatId: message.chatId,
+            archiveDisposition: archiveMetadata.disposition,
+            ...(expiresAt ? { expiresAt } : {})
+          };
+        }
+
         const document = await tx.waMessageSearchDocument.upsert({
           where: { waMessageId: waMessage.id },
           create: {
@@ -1004,28 +1122,6 @@ export class ChatArchiveService {
           }
         }
 
-        if (message.replyTo) {
-          const snapshot = message.replyTo.snapshot;
-          await tx.waMessageReply.upsert({
-            where: { waMessageId: waMessage.id },
-            create: {
-              waMessageId: waMessage.id,
-              targetWaMsgId: message.replyTo.messageId,
-              targetAuthorWid: snapshot?.authorWid ?? existingMessage?.reply?.targetAuthorWid ?? null,
-              targetMessageType: snapshot?.type ?? existingMessage?.reply?.targetMessageType ?? null,
-              targetBodyText: snapshot ? archiveBodyText(snapshot) : existingMessage?.reply?.targetBodyText ?? null,
-              targetHasMedia: snapshot?.hasMedia ?? existingMessage?.reply?.targetHasMedia ?? null
-            },
-            update: {
-              targetWaMsgId: message.replyTo.messageId,
-              targetAuthorWid: snapshot?.authorWid ?? existingMessage?.reply?.targetAuthorWid ?? null,
-              targetMessageType: snapshot?.type ?? existingMessage?.reply?.targetMessageType ?? null,
-              targetBodyText: snapshot ? archiveBodyText(snapshot) : existingMessage?.reply?.targetBodyText ?? null,
-              targetHasMedia: snapshot?.hasMedia ?? existingMessage?.reply?.targetHasMedia ?? null
-            }
-          });
-        }
-
         if (shouldReconcileMedia) {
           const existingMedia = await tx.waMessageMedia.findMany({
             where: { waMessageId: waMessage.id },
@@ -1059,6 +1155,7 @@ export class ChatArchiveService {
           waMessageId: waMessage.id,
           searchDocumentId: document.id,
           chatId: message.chatId,
+          archiveDisposition: archiveMetadata.disposition,
           ...(expiresAt ? { expiresAt } : {})
         };
       });
@@ -1450,15 +1547,11 @@ export class ChatArchiveService {
           AND: [
             where,
             {
-              bodyText: {
-                in: ['[text]', '[unknown]'],
-                mode: 'insensitive'
-              }
-            },
-            {
               message: {
                 is: {
-                  hasMedia: false
+                  archiveDisposition: {
+                    in: ['technical_hidden', 'unsupported_diagnostic']
+                  }
                 }
               }
             }
@@ -1474,6 +1567,92 @@ export class ChatArchiveService {
       placeholderMessageTypeCounts: Object.fromEntries(
         placeholderRows.map((row) => [row.messageType, row._count._all])
       )
+    };
+  }
+
+  async summarizeDiagnostics(limit = 20): Promise<ChatArchiveDiagnosticSummary> {
+    const where: Prisma.WaMessageWhereInput = {
+      runtimeBindingId: this.runtimeBindingId,
+      archiveDisposition: { in: ['technical_hidden', 'unsupported_diagnostic'] }
+    };
+    const recentLimit = Math.min(Math.max(Math.trunc(limit) || 20, 1), 100);
+    const [total, dispositionRows, reasonRows, typeRows, window, recentRows] = await Promise.all([
+      this.db.waMessage.count({ where }),
+      this.db.waMessage.groupBy({
+        by: ['archiveDisposition'],
+        where,
+        _count: { _all: true }
+      }),
+      this.db.waMessage.groupBy({
+        by: ['archiveDiagnosticType'],
+        where,
+        _count: { _all: true }
+      }),
+      this.db.waMessage.groupBy({
+        by: ['messageType'],
+        where,
+        _count: { _all: true }
+      }),
+      this.db.waMessage.aggregate({
+        where,
+        _min: { timestamp: true },
+        _max: { timestamp: true }
+      }),
+      this.db.waMessage.findMany({
+        where,
+        orderBy: { timestamp: 'desc' },
+        take: recentLimit,
+        select: {
+          waMsgId: true,
+          chatId: true,
+          timestamp: true,
+          messageType: true,
+          archiveDisposition: true,
+          archiveDiagnosticType: true,
+          transportProviderId: true,
+          archiveObservationKind: true,
+          archiveSourceEventId: true,
+          archiveDetectedObjectTypes: true
+        }
+      })
+    ]);
+    const chatIds = uniqueStrings(recentRows.map((row) => row.chatId));
+    const chats = chatIds.length > 0
+      ? await this.db.waChat.findMany({
+          where: {
+            runtimeBindingId: this.runtimeBindingId,
+            chatId: { in: chatIds }
+          },
+          select: { chatId: true, displayName: true }
+        })
+      : [];
+    const chatNames = new Map(chats.map((chat) => [chat.chatId, chat.displayName]));
+    return {
+      total,
+      byDisposition: Object.fromEntries(
+        dispositionRows.map((row) => [row.archiveDisposition, row._count._all])
+      ),
+      byReason: Object.fromEntries(
+        reasonRows.map((row) => [row.archiveDiagnosticType ?? 'unspecified', row._count._all])
+      ),
+      byMessageType: Object.fromEntries(
+        typeRows.map((row) => [row.messageType, row._count._all])
+      ),
+      ...(window._min.timestamp ? { firstSeenAt: window._min.timestamp } : {}),
+      ...(window._max.timestamp ? { lastSeenAt: window._max.timestamp } : {}),
+      recent: recentRows.map((row) => ({
+        waMsgId: row.waMsgId,
+        chatId: row.chatId,
+        chatDisplayName: chatNames.get(row.chatId),
+        timestamp: row.timestamp,
+        messageType: row.messageType,
+        disposition: parseArchiveDisposition(row.archiveDisposition) as ChatArchiveDiagnosticRecord['disposition'],
+        reason: row.archiveDiagnosticType,
+        providerId: row.transportProviderId,
+        observationKind: row.archiveObservationKind,
+        sourceEventId: row.archiveSourceEventId,
+        detectedObjectTypes: parseArchiveDetectedObjectTypes(row.archiveDetectedObjectTypes)
+      }))
     };
   }
 
@@ -2765,6 +2944,13 @@ function archiveRowInclude() {
     message: {
       select: {
         waMsgId: true,
+        messageType: true,
+        archiveDisposition: true,
+        archiveDiagnosticType: true,
+        transportProviderId: true,
+        archiveObservationKind: true,
+        archiveSourceEventId: true,
+        archiveDetectedObjectTypes: true,
         hasMedia: true,
         payloadJson: true,
         reply: {
@@ -2817,6 +3003,8 @@ function toSearchResult(row: ArchiveRow): ChatArchiveSearchResult {
   const parsedPayload = normalizedMessagePayloadSchema.safeParse(row.message.payloadJson);
   const payload = parsedPayload.success ? parsedPayload.data as NormalizedMessagePayload : undefined;
   const media = (row.message.media ?? []).map(toMediaSummary);
+  const archiveDisposition = parseArchiveDisposition(row.message.archiveDisposition);
+  const archiveDetectedObjectTypes = parseArchiveDetectedObjectTypes(row.message.archiveDetectedObjectTypes);
   return {
     searchDocumentId: row.id,
     waMessageId: row.waMessageId,
@@ -2827,7 +3015,15 @@ function toSearchResult(row: ArchiveRow): ChatArchiveSearchResult {
     authorWid: row.authorWid,
     fromMe: row.fromMe,
     timestamp: row.timestamp,
-    messageType: row.messageType,
+    messageType: row.message.messageType || row.messageType,
+    ...(archiveDisposition !== 'user_content' ? { archiveDisposition } : {}),
+    ...(row.message.archiveDiagnosticType
+      ? { archiveDiagnosticType: row.message.archiveDiagnosticType }
+      : {}),
+    ...(row.message.transportProviderId ? { transportProviderId: row.message.transportProviderId } : {}),
+    ...(row.message.archiveObservationKind ? { archiveObservationKind: row.message.archiveObservationKind } : {}),
+    ...(row.message.archiveSourceEventId ? { archiveSourceEventId: row.message.archiveSourceEventId } : {}),
+    ...(archiveDetectedObjectTypes.length > 0 ? { archiveDetectedObjectTypes } : {}),
     bodyText: row.bodyText,
     mentions: row.mentions.map((mention) => ({
       wid: mention.mentionedWid,
@@ -2895,6 +3091,130 @@ function expirationPredicate(input: { includeExpired?: boolean | undefined; now?
 
 function archiveBodyText(message: Pick<NormalizedMessage, 'body'>): string {
   return message.body;
+}
+
+interface ResolvedArchiveMetadata {
+  disposition: ChatArchiveDisposition;
+  diagnosticType?: string | null | undefined;
+  providerId?: string | null | undefined;
+  observationKind?: string | null | undefined;
+  sourceEventId?: string | null | undefined;
+  detectedObjectTypes: string[];
+  providerDeclared: boolean;
+}
+
+function archiveMetadataForMessage(
+  message: NormalizedMessage,
+  bodyText: string
+): ResolvedArchiveMetadata {
+  const providerArchive = message.archive;
+  const classification = message.reaction
+    ? { disposition: 'semantic_system' as const }
+    : classifyChatArchiveRow({
+        messageType: message.type,
+        bodyText,
+        hasMedia: message.hasMedia,
+        ...(message.media ? { media: message.media } : {}),
+        ...(message.payload ? { payload: message.payload } : {}),
+        ...(providerArchive
+          ? {
+              archiveDisposition: providerArchive.disposition,
+              archiveDiagnosticType: providerArchive.reason
+            }
+          : {})
+      });
+  return {
+    disposition: classification.disposition,
+    diagnosticType: providerArchive?.reason ?? fallbackArchiveDiagnosticType(classification, message.type),
+    providerId: providerArchive?.providerId ?? null,
+    observationKind: providerArchive?.observationKind ?? null,
+    sourceEventId: providerArchive?.sourceEventId ?? null,
+    detectedObjectTypes: normalizeArchiveDetectedObjectTypes(providerArchive?.detectedObjectTypes),
+    providerDeclared: providerArchive !== undefined
+  };
+}
+
+function mergeArchiveMetadata(input: {
+  incoming: ResolvedArchiveMetadata;
+  existing?: Omit<ResolvedArchiveMetadata, 'providerDeclared'> & { hasVisibleProjection: boolean } | undefined;
+  merged: ChatArchiveRowDisposition;
+}): ResolvedArchiveMetadata {
+  if (
+    input.existing?.hasVisibleProjection
+    && isVisibleArchiveDisposition(input.existing.disposition)
+    && !isVisibleArchiveDisposition(input.incoming.disposition)
+    && isVisibleArchiveDisposition(input.merged.disposition)
+  ) {
+    return {
+      disposition: input.existing.disposition,
+      diagnosticType: input.existing.diagnosticType,
+      providerId: input.existing.providerId,
+      observationKind: input.existing.observationKind,
+      sourceEventId: input.existing.sourceEventId,
+      detectedObjectTypes: input.existing.detectedObjectTypes,
+      providerDeclared: false
+    };
+  }
+  if (!input.incoming.providerDeclared && input.merged.disposition !== input.incoming.disposition) {
+    return {
+      ...input.incoming,
+      disposition: input.merged.disposition,
+      diagnosticType: fallbackArchiveDiagnosticType(input.merged)
+    };
+  }
+  return input.incoming;
+}
+
+function fallbackArchiveDiagnosticType(
+  classification: ChatArchiveRowDisposition,
+  messageType?: string
+): string | null {
+  if (!classification.reason) {
+    return null;
+  }
+  const normalizedType = messageType?.trim().toLocaleLowerCase();
+  if (
+    normalizedType
+    && ['technical_message_type', 'missing_media', 'incomplete_structured_object'].includes(classification.reason)
+  ) {
+    return `${classification.reason}:${normalizedType}`;
+  }
+  return classification.reason;
+}
+
+function isVisibleArchiveDisposition(disposition: ChatArchiveDisposition): boolean {
+  return disposition === 'user_content' || disposition === 'semantic_system';
+}
+
+function parseArchiveDisposition(value: unknown): ChatArchiveDisposition {
+  switch (value) {
+    case 'semantic_system':
+    case 'technical_hidden':
+    case 'unsupported_diagnostic':
+      return value;
+    default:
+      return 'user_content';
+  }
+}
+
+function normalizeArchiveDetectedObjectTypes(value: readonly string[] | undefined): string[] {
+  return uniqueStrings((value ?? [])
+    .map((entry) => entry.trim())
+    .filter(Boolean))
+    .slice(0, 32);
+}
+
+function parseArchiveDetectedObjectTypes(value: unknown): string[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  return normalizeArchiveDetectedObjectTypes(value.filter((entry): entry is string => typeof entry === 'string'));
+}
+
+function archiveDetectedObjectTypesJson(
+  value: readonly string[]
+): Prisma.InputJsonValue | typeof Prisma.DbNull {
+  return value.length > 0 ? [...value] : Prisma.DbNull;
 }
 
 function archiveSearchText(message: Pick<NormalizedMessage, 'body' | 'payload'>, bodyText: string): string {

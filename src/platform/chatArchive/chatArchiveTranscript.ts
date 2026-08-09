@@ -13,6 +13,11 @@ import {
   type PollVoteStateEventPayload
 } from './chatArchiveObjectState';
 import type { ChatArchiveObjectView } from './chatArchiveObjectView';
+import {
+  classifyChatArchiveRow,
+  isChatArchiveRowVisible,
+  normalizeChatArchiveMessageType
+} from './chatArchiveVisibility';
 
 export interface ChatArchiveTranscript {
   messages: ChatArchiveTranscriptMessage[];
@@ -83,6 +88,9 @@ export function buildChatArchiveTranscript(
   } = {}
 ): ChatArchiveTranscript {
   const transcriptMessages = messages.flatMap((message) => {
+    if (!isChatArchiveRowVisible(message)) {
+      return [];
+    }
     const archivedMessage = transcriptMessage(message, options.avatarDataUrls);
     const reactionEvents = message.reactions
       .filter((reaction) => !reaction.removed && Boolean(reaction.emoji))
@@ -193,15 +201,18 @@ function transcriptMessage(
   avatarDataUrls: Map<string, string> | undefined
 ): ChatArchiveTranscriptMessage {
   const hidePollVoters = message.payload?.kind === 'poll' && message.payload.poll.hideParticipantName;
+  const archiveDisposition = classifyChatArchiveRow(message).disposition;
   return {
     id: message.waMsgId,
     timestamp: message.timestamp,
     kind: 'message',
-    direction: message.fromMe ? 'outgoing' : 'incoming',
+    direction: archiveDisposition === 'semantic_system'
+      ? 'system'
+      : message.fromMe ? 'outgoing' : 'incoming',
     author: transcriptIdentity(message.authorWid, message.authorIdentity, message.fromMe, avatarDataUrls),
     type: message.messageType,
     typeLabel: chatArchiveMessageTypeLabel(message.messageType),
-    text: displayMentions(visibleArchiveText(message.bodyText), message.mentions),
+    text: displayMentions(message.bodyText, message.mentions),
     ...(message.replyTo
       ? {
           reply: {
@@ -216,7 +227,7 @@ function transcriptMessage(
                   )
                 }
               : {}),
-            text: displayMentions(visibleArchiveText(message.replyTo.bodyText ?? ''), []),
+            text: displayMentions(archiveReplyText(message.replyTo), []),
             ...(message.replyTo.messageType
               ? { typeLabel: chatArchiveMessageTypeLabel(message.replyTo.messageType) }
               : {}),
@@ -233,8 +244,30 @@ function transcriptMessage(
     ...(message.pollState
       ? { pollState: hidePollVoters ? anonymizedPollState(message.pollState) : message.pollState }
       : {}),
-    ...(message.objectView ? { objectView: message.objectView } : {})
+    ...(message.objectView && message.objectView.kind !== 'unsupported'
+      ? { objectView: message.objectView }
+      : {})
   };
+}
+
+function archiveReplyText(reply: NonNullable<ChatArchiveSearchResult['replyTo']>): string {
+  const bodyText = reply.bodyText ?? '';
+  if (!reply.messageType || !/^\[[^\]\r\n]+\]$/.test(bodyText.trim())) {
+    return bodyText;
+  }
+  const bodyToken = normalizeChatArchiveMessageType(bodyText.slice(1, -1));
+  const messageType = normalizeChatArchiveMessageType(reply.messageType);
+  if (reply.hasMedia && (bodyToken === messageType || bodyToken === 'media')) {
+    return '';
+  }
+  const disposition = classifyChatArchiveRow({
+    messageType: reply.messageType,
+    bodyText,
+    hasMedia: false
+  }).disposition;
+  return disposition === 'technical_hidden' || disposition === 'unsupported_diagnostic'
+    ? ''
+    : bodyText;
 }
 
 function anonymizedPollState(state: ChatArchivePollState): ChatArchivePollState {
@@ -386,18 +419,6 @@ function displayMentions(
     rendered = rendered.split(mention.token).join(label);
   }
   return rendered;
-}
-
-const COLLAPSED_ARCHIVE_TEXT = new Set([
-  '[media]',
-  '[protocol]',
-  '[sticker]',
-  '[text]',
-  '[unknown]'
-]);
-
-function visibleArchiveText(value: string): string {
-  return COLLAPSED_ARCHIVE_TEXT.has(value.trim().toLowerCase()) ? '' : value;
 }
 
 function groupReactions(message: ChatArchiveSearchResult): ChatArchiveTranscriptMessage['reactions'] {

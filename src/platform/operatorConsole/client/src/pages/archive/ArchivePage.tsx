@@ -143,6 +143,7 @@ export function ArchivePage(props: RoutedPageProps): ReactElement {
                   children: (
                     <Space direction="vertical" size="large" className="full-width">
                       <ArchiveSummary data={data} />
+                      <ArchiveDiagnostics data={data.diagnostics} />
                       <ArchiveHistoryBackfillCard
                         groups={historyConversations}
                         loading={groupTree.loading}
@@ -197,6 +198,85 @@ export function ArchivePage(props: RoutedPageProps): ReactElement {
         );
       }}
     </AsyncBoundary>
+  );
+}
+
+function ArchiveDiagnostics(props: { data: unknown }): ReactElement | null {
+  const diagnostics = asRecord(props.data);
+  const total = Number(diagnostics.total ?? 0);
+  const [filter, setFilter] = useState('');
+  if (!props.data || total <= 0) {
+    return null;
+  }
+  const byDisposition = asRecord(diagnostics.byDisposition);
+  const byMessageType = asRecord(diagnostics.byMessageType);
+  const recent = asArray(diagnostics.recent).map(asRecord);
+  const needle = filter.trim().toLocaleLowerCase();
+  const filteredRecent = needle
+    ? recent.filter((row) => [
+        row.chatDisplayName,
+        row.chatId,
+        row.waMsgId,
+        row.messageType,
+        row.reason,
+        row.providerId,
+        ...asArray(row.detectedObjectTypes)
+      ].some((value) => String(value ?? '').toLocaleLowerCase().includes(needle)))
+    : recent;
+  return (
+    <Card title="Retained Technical Diagnostics">
+      <Space direction="vertical" size="middle" className="full-width">
+        <Alert
+          type="info"
+          showIcon
+          message="These rows are retained for diagnosis and replay, but are excluded from conversations, search, and exports."
+        />
+        <div className="page-grid three-column">
+          <Card size="small"><Statistic title="Retained rows" value={total} /></Card>
+          <Card size="small"><Statistic title="Technical" value={Number(byDisposition.technical_hidden ?? 0)} /></Card>
+          <Card size="small"><Statistic title="Unsupported" value={Number(byDisposition.unsupported_diagnostic ?? 0)} /></Card>
+        </div>
+        <Space wrap>
+          {Object.entries(byMessageType)
+            .sort((left, right) => Number(right[1]) - Number(left[1]))
+            .slice(0, 12)
+            .map(([messageType, count]) => <Tag key={messageType}>{messageType}: {Number(count)}</Tag>)}
+        </Space>
+        <Input
+          allowClear
+          prefix={<Search size={15} />}
+          placeholder="Filter recent diagnostics by conversation, type, reason, or ID"
+          value={filter}
+          onChange={(event) => setFilter(event.target.value)}
+        />
+        <Space direction="vertical" size="small" className="full-width">
+          {filteredRecent.map((row) => {
+            const chatName = stringValue(row.chatDisplayName, stringValue(row.chatId, 'Unknown conversation'));
+            const detectedTypes = asArray(row.detectedObjectTypes).map((value) => String(value));
+            return (
+              <Card key={stringValue(row.waMsgId)} size="small">
+                <Space direction="vertical" size={2} className="full-width">
+                  <Space wrap>
+                    <Typography.Text strong>{chatName}</Typography.Text>
+                    <Tag>{stringValue(row.messageType, 'unknown')}</Tag>
+                    <StatusTag value={stringValue(row.disposition, 'attention')} />
+                  </Space>
+                  {chatName !== row.chatId ? <Typography.Text type="secondary" copyable>{stringValue(row.chatId)}</Typography.Text> : null}
+                  <Typography.Text type="secondary">
+                    {stringValue(row.reason, 'unspecified')} · {formatCell(row.timestamp)}
+                  </Typography.Text>
+                  {detectedTypes.length > 0 ? (
+                    <Typography.Text type="secondary">Detected fields: {detectedTypes.join(', ')}</Typography.Text>
+                  ) : null}
+                  <Typography.Text type="secondary" copyable>{stringValue(row.waMsgId)}</Typography.Text>
+                </Space>
+              </Card>
+            );
+          })}
+          {filteredRecent.length === 0 ? <Typography.Text type="secondary">No recent diagnostics match this filter.</Typography.Text> : null}
+        </Space>
+      </Space>
+    </Card>
   );
 }
 

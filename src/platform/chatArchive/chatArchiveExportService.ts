@@ -11,6 +11,7 @@ import {
   type ChatArchiveTranscriptMessage
 } from './chatArchiveTranscript';
 import type { ChatArchiveLocationSummary } from './chatArchiveObjectView';
+import { isChatArchiveRowVisible } from './chatArchiveVisibility';
 import puppeteer from 'puppeteer';
 
 export type ChatArchiveExportFormat = 'html' | 'txt' | 'json' | 'pdf';
@@ -107,7 +108,8 @@ export class ChatArchiveExportService {
       includeTimelineEventTargets: true,
       order: 'asc'
     });
-    const primaryMessages = messages.filter((message) =>
+    const visibleMessages = messages.filter(isChatArchiveRowVisible);
+    const primaryMessages = visibleMessages.filter((message) =>
       (!input.since || message.timestamp >= input.since)
       && (!input.until || message.timestamp < input.until)
     );
@@ -119,7 +121,7 @@ export class ChatArchiveExportService {
         ? await this.embeddedMedia(primaryMessages, { imagesOnly: true })
         : new Map<string, EmbeddedArchiveMedia>();
     const avatarDataUrls = format === 'html' || format === 'pdf'
-      ? await this.archive.avatarDataUrlsForMessages?.(messages) ?? new Map<string, string>()
+      ? await this.archive.avatarDataUrlsForMessages?.(visibleMessages) ?? new Map<string, string>()
       : new Map<string, string>();
     const renderInput = {
       format,
@@ -131,7 +133,7 @@ export class ChatArchiveExportService {
       since: input.since,
       until: input.until,
       messageCount: primaryMessages.length,
-      messages: buildChatArchiveTranscript(messages, {
+      messages: buildChatArchiveTranscript(visibleMessages, {
         avatarDataUrls,
         ...(input.since ? { since: input.since } : {}),
         ...(input.until ? { until: input.until } : {})
@@ -229,7 +231,8 @@ function countMessageTypes(messages: ChatArchiveSearchResult[]): Record<string, 
 
 function countPlaceholderMessageTypes(messages: ChatArchiveSearchResult[]): Record<string, number> {
   return countMessageTypes(messages.filter((message) =>
-    !message.hasMedia && ['[text]', '[unknown]'].includes(message.bodyText.trim().toLowerCase())
+    message.archiveDisposition === 'technical_hidden'
+    || message.archiveDisposition === 'unsupported_diagnostic'
   ));
 }
 

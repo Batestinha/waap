@@ -1111,29 +1111,36 @@ model MenuOption {
 }
 
 model WaMessage {
-  id                String                   @id @default(cuid())
-  runtimeBindingId  String
-  waMsgId           String
-  chatId            String
-  authorWid         String?
-  fromMe            Boolean                  @default(false)
-  timestamp         DateTime
-  messageType       String
-  payloadJson       Json?
-  bodyHash          String?
-  hasMedia          Boolean                  @default(false)
-  pollId            String?
-  processedAt       DateTime?
-  binding           RuntimeBinding           @relation(fields: [runtimeBindingId], references: [id], onDelete: Cascade)
-  searchDocument    WaMessageSearchDocument?
-  media             WaMessageMedia[]
-  reply             WaMessageReply?
-  reaction          WaMessageReaction?
-  objectStateEvents WaObjectStateEvent[]
+  id                         String                   @id @default(cuid())
+  runtimeBindingId           String
+  waMsgId                    String
+  chatId                     String
+  authorWid                  String?
+  fromMe                     Boolean                  @default(false)
+  timestamp                  DateTime
+  messageType                String
+  archiveDisposition         String                   @default("user_content")
+  archiveDiagnosticType      String?
+  transportProviderId        String?
+  archiveObservationKind     String?
+  archiveSourceEventId       String?
+  archiveDetectedObjectTypes Json?
+  payloadJson                Json?
+  bodyHash                   String?
+  hasMedia                   Boolean                  @default(false)
+  pollId                     String?
+  processedAt                DateTime?
+  binding                    RuntimeBinding           @relation(fields: [runtimeBindingId], references: [id], onDelete: Cascade)
+  searchDocument             WaMessageSearchDocument?
+  media                      WaMessageMedia[]
+  reply                      WaMessageReply?
+  reaction                   WaMessageReaction?
+  objectStateEvents          WaObjectStateEvent[]
 
   @@unique([runtimeBindingId, waMsgId])
   @@index([runtimeBindingId, chatId, timestamp])
   @@index([runtimeBindingId, authorWid, timestamp])
+  @@index([runtimeBindingId, archiveDisposition, timestamp])
   @@index([runtimeBindingId, processedAt])
   @@index([chatId, timestamp])
   @@index([authorWid, timestamp])

@@ -93,12 +93,61 @@ describe('ChatArchiveExportService', () => {
     expect(archive.listMessages.mock.calls[0]?.[0]).not.toHaveProperty('limit');
   });
 
-  it('reports placeholder shell types without rendering literal transport tokens', async () => {
+  it('omits technical and incomplete rows from mixed exports and aligns summary counts', async () => {
+    const structuredPoll = message('[poll]', {
+      waMsgId: 'structured-poll',
+      messageType: 'poll_creation',
+      payload: {
+        version: 1,
+        kind: 'poll',
+        poll: {
+          question: 'Lunch?',
+          options: [{ id: 'yes', name: 'Yes', ordinal: 1 }],
+          selectableOptionsCount: 1,
+          allowAddOption: false,
+          hideParticipantName: false
+        }
+      },
+      objectView: {
+        kind: 'poll',
+        question: 'Lunch?',
+        selectableOptionsCount: 1,
+        allowAddOption: false,
+        hideParticipantName: false,
+        totalVoters: 0,
+        options: [{ id: 'yes', name: 'Yes', ordinal: 1, voteCount: 0, voters: [] }]
+      }
+    });
     const archive = {
       listChats: vi.fn(async (_input: unknown) => []),
       listMessages: vi.fn(async (_input: unknown) => [
-        message('[text]', { messageType: 'text' }),
-        message('[e2e notification]', { messageType: 'e2e_notification' })
+        message('hello', { waMsgId: 'visible-chat' }),
+        message('[protocol]', { waMsgId: 'hidden-protocol', messageType: 'protocol' }),
+        message('[message history bundle]', {
+          waMsgId: 'hidden-history-bundle',
+          messageType: 'message_history_bundle'
+        }),
+        message('[unknown]', { waMsgId: 'hidden-unknown', messageType: 'unknown' }),
+        message('[album]', { waMsgId: 'hidden-album', messageType: 'album' }),
+        message('[poll]', { waMsgId: 'hidden-poll', messageType: 'poll' }),
+        message('[poll update]', { waMsgId: 'hidden-poll-update', messageType: 'poll_update' }),
+        message('', { waMsgId: 'hidden-text', messageType: 'text' }),
+        message('[location]', { waMsgId: 'hidden-location', messageType: 'location' }),
+        message('This message was deleted', {
+          waMsgId: 'visible-deletion',
+          messageType: 'message_deleted'
+        }),
+        message('Disappearing messages were set to 7 days', {
+          waMsgId: 'visible-disappearing',
+          messageType: 'disappearing_messages'
+        }),
+        message('[pin]', { waMsgId: 'visible-pin', messageType: 'pin_in_chat' }),
+        message('Where should we meet?', {
+          waMsgId: 'visible-incomplete-poll',
+          messageType: 'poll_creation',
+          objectView: { kind: 'unsupported', detectedType: 'poll_creation' }
+        }),
+        structuredPoll
       ])
     };
     const service = new ChatArchiveExportService(
@@ -110,18 +159,62 @@ describe('ChatArchiveExportService', () => {
     const document = await service.exportChat({
       actorWid: 'member@c.us',
       chatId: 'group@g.us',
-      format: 'pdf'
+      format: 'json'
     });
 
-    expect(document.messageCount).toBe(2);
+    expect(document.messageCount).toBe(6);
     expect(document.messageTypeCounts).toEqual({
-      text: 1,
-      e2e_notification: 1
+      chat: 1,
+      message_deleted: 1,
+      disappearing_messages: 1,
+      pin_in_chat: 1,
+      poll_creation: 2
     });
-    expect(document.placeholderMessageTypeCounts).toEqual({ text: 1 });
-    expect(document.buffer.toString('utf8')).toContain('<span class="message-kind">text</span>');
-    expect(document.buffer.toString('utf8')).not.toContain('[text]');
-    expect(document.buffer.toString('utf8')).toContain('[e2e notification]');
+    expect(document.placeholderMessageTypeCounts).toEqual({});
+    const exported = JSON.parse(document.buffer.toString('utf8')) as {
+      messageCount: number;
+      timelineEntryCount: number;
+      messages: Array<{ id: string; direction: string }>;
+    };
+    expect(exported.messageCount).toBe(6);
+    expect(exported.timelineEntryCount).toBe(6);
+    expect(exported.messages.map((entry) => entry.id)).toHaveLength(6);
+    expect(exported.messages.map((entry) => entry.id)).toEqual(expect.arrayContaining([
+      'visible-chat',
+      'visible-deletion',
+      'visible-disappearing',
+      'visible-pin',
+      'visible-incomplete-poll',
+      'structured-poll'
+    ]));
+    expect(exported.messages
+      .filter((entry) => ['visible-deletion', 'visible-disappearing', 'visible-pin'].includes(entry.id))
+      .map((entry) => entry.direction)).toEqual(['system', 'system', 'system']);
+    expect(document.buffer.toString('utf8')).not.toContain('Unsupported WhatsApp object');
+    expect(document.buffer.toString('utf8')).not.toContain('hidden-');
+  });
+
+  it('preserves literal bracketed user text instead of treating it as transport metadata', async () => {
+    const archive = {
+      listChats: vi.fn(async (_input: unknown) => []),
+      listMessages: vi.fn(async (_input: unknown) => [
+        message('[text]', { waMsgId: 'literal-bracket-text', messageType: 'text' })
+      ])
+    };
+    const service = new ChatArchiveExportService(
+      archive as never,
+      { canReadChat: vi.fn(async () => true) } as never
+    );
+
+    const document = await service.exportChat({
+      actorWid: 'member@c.us',
+      chatId: 'group@g.us',
+      format: 'json'
+    });
+
+    expect(document.messageCount).toBe(1);
+    expect(document.placeholderMessageTypeCounts).toEqual({});
+    expect(document.buffer.toString('utf8')).toContain('[text]');
   });
 
   it('exports the full retained chat as readable HTML when requested', async () => {

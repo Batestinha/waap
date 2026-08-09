@@ -6,3 +6,4 @@ export * from './chatArchiveMediaStore';
 export * from './chatArchiveObjectState';
 export * from './chatArchiveObjectView';
 export * from './chatArchiveTranscript';
+export * from './chatArchiveVisibility';
