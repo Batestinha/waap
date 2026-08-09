@@ -367,26 +367,37 @@ type NormalizedMessageReaction struct {
 	SenderTimestamp string `json:"senderTimestamp,omitempty"`
 }
 
+type NormalizedMessageArchiveMetadata struct {
+	Version             int         `json:"version"`
+	Disposition         string      `json:"disposition"`
+	Reason              string      `json:"reason,omitempty"`
+	ProviderID          string      `json:"providerId,omitempty"`
+	ObservationKind     MessageKind `json:"observationKind,omitempty"`
+	SourceEventID       string      `json:"sourceEventId,omitempty"`
+	DetectedObjectTypes []string    `json:"detectedObjectTypes,omitempty"`
+}
+
 type NormalizedMessage struct {
-	ID                string                          `json:"id"`
-	ChatID            string                          `json:"chatId"`
-	AuthorWID         string                          `json:"authorWid"`
-	SenderWID         string                          `json:"senderWid"`
-	SenderDisplayName string                          `json:"senderDisplayName,omitempty"`
-	FromMe            bool                            `json:"fromMe"`
-	Timestamp         string                          `json:"timestamp"`
-	Type              string                          `json:"type"`
-	Body              string                          `json:"body"`
-	Payload           *NormalizedMessagePayload       `json:"payload,omitempty"`
-	HasMedia          bool                            `json:"hasMedia"`
-	Media             *NormalizedMessageMediaMetadata `json:"media,omitempty"`
-	Links             []NormalizedMessageLink         `json:"links"`
-	IsHistoryMessage  bool                            `json:"isHistoryMessage,omitempty"`
-	MediaMimeType     string                          `json:"mediaMimeType,omitempty"`
-	ReplyTo           *NormalizedMessageReply         `json:"replyTo,omitempty"`
-	Mentions          []NormalizedMessageMention      `json:"mentions"`
-	Reaction          *NormalizedMessageReaction      `json:"reaction,omitempty"`
-	Context           string                          `json:"context"`
+	ID                string                            `json:"id"`
+	ChatID            string                            `json:"chatId"`
+	AuthorWID         string                            `json:"authorWid"`
+	SenderWID         string                            `json:"senderWid"`
+	SenderDisplayName string                            `json:"senderDisplayName,omitempty"`
+	FromMe            bool                              `json:"fromMe"`
+	Timestamp         string                            `json:"timestamp"`
+	Type              string                            `json:"type"`
+	Body              string                            `json:"body"`
+	Payload           *NormalizedMessagePayload         `json:"payload,omitempty"`
+	HasMedia          bool                              `json:"hasMedia"`
+	Media             *NormalizedMessageMediaMetadata   `json:"media,omitempty"`
+	Links             []NormalizedMessageLink           `json:"links"`
+	IsHistoryMessage  bool                              `json:"isHistoryMessage,omitempty"`
+	MediaMimeType     string                            `json:"mediaMimeType,omitempty"`
+	ReplyTo           *NormalizedMessageReply           `json:"replyTo,omitempty"`
+	Mentions          []NormalizedMessageMention        `json:"mentions"`
+	Reaction          *NormalizedMessageReaction        `json:"reaction,omitempty"`
+	Context           string                            `json:"context"`
+	Archive           *NormalizedMessageArchiveMetadata `json:"archive,omitempty"`
 }
 
 type PollVoteSelection struct {

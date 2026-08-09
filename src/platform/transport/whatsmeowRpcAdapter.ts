@@ -72,6 +72,7 @@ import type {
   TransportStatusSnapshot
 } from './transportTypes';
 import {
+  normalizedMessageArchiveMetadataSchema,
   parseNormalizedMessagePayload,
   parseObjectStateUpdate,
   quotedMessageIdFromQuotePolicy,
@@ -1546,8 +1547,17 @@ async function delayWithAbort(ms: number, signal: AbortSignal): Promise<void> {
 
 function normalizeRpcMessage(message: RpcNormalizedMessage, fallbackChatId: string): NormalizedMessage {
   const chatId = message.chatId || fallbackChatId;
-  const { reaction, payload, ...rpcFields } = message;
-  const messageWithoutReaction = rpcFields as Omit<NormalizedMessage, 'timestamp' | 'reaction' | 'payload'>;
+  const { reaction, payload, archive, ...rpcFields } = message;
+  const messageWithoutReaction = rpcFields as Omit<
+    NormalizedMessage,
+    'timestamp' | 'reaction' | 'payload' | 'archive'
+  >;
+  const normalizedArchive = archive === undefined
+    ? undefined
+    : {
+        ...normalizedMessageArchiveMetadataSchema.parse(archive),
+        providerId: 'whatsmeow'
+      };
   const normalized: NormalizedMessage = {
     ...messageWithoutReaction,
     chatId,
@@ -1557,6 +1567,7 @@ function normalizeRpcMessage(message: RpcNormalizedMessage, fallbackChatId: stri
     mentions: Array.isArray(message.mentions) ? message.mentions : [],
     hasMedia: Boolean(message.hasMedia),
     ...(payload !== undefined ? { payload: parseNormalizedMessagePayload(payload) } : {}),
+    ...(normalizedArchive ? { archive: normalizedArchive } : {}),
     ...(reaction
       ? {
           reaction: {
@@ -1585,10 +1596,21 @@ function normalizeRpcMessageObservation(event: RpcEvent): TransportMessageObserv
   if (!event.normalizedMessage) {
     throw new Error('Whatsmeow message event is missing normalizedMessage.');
   }
+  const message = normalizeRpcMessage(event.normalizedMessage, event.normalizedMessage.chatId);
   return {
     sourceEventId,
     kind: event.messageKind,
-    message: normalizeRpcMessage(event.normalizedMessage, event.normalizedMessage.chatId)
+    message: message.archive
+      ? {
+          ...message,
+          archive: normalizedMessageArchiveMetadataSchema.parse({
+            ...message.archive,
+            providerId: 'whatsmeow',
+            observationKind: event.messageKind,
+            sourceEventId
+          })
+        }
+      : message
   };
 }
 

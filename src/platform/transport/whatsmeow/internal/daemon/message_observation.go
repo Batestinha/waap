@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"sort"
 	"strings"
 	"time"
 
@@ -322,7 +323,11 @@ func (s *Server) projectMessageObservation(event *events.Message, history bool) 
 			}
 		}
 		normalized.Type = "pin_in_chat"
-		normalized.Body = ""
+		if action == "pin" {
+			normalized.Body = "Pinned a message"
+		} else {
+			normalized.Body = "Unpinned a message"
+		}
 		normalized.Payload = nil
 		normalized.HasMedia = false
 		normalized.Media = nil
@@ -356,6 +361,7 @@ func (s *Server) projectMessageObservation(event *events.Message, history bool) 
 		mutation = messageMutationSystem
 		messageKind = rpc.MessageKindSystem
 	}
+	normalized.Archive = normalizedMessageArchiveMetadata(event, normalized, messageKind, sourceEventID)
 
 	return messageObservationProjection{
 		sourceEventID: sourceEventID,
@@ -365,6 +371,166 @@ func (s *Server) projectMessageObservation(event *events.Message, history bool) 
 		mutationAt:    authoritativeMessageMutationTimestamp(event, mutation),
 		messageKind:   messageKind,
 	}
+}
+
+func normalizedMessageArchiveMetadata(
+	event *events.Message,
+	message rpc.NormalizedMessage,
+	observationKind rpc.MessageKind,
+	sourceEventID string,
+) *rpc.NormalizedMessageArchiveMetadata {
+	metadata := &rpc.NormalizedMessageArchiveMetadata{
+		Version:         1,
+		Disposition:     "user_content",
+		ProviderID:      "whatsmeow",
+		ObservationKind: observationKind,
+		SourceEventID:   sourceEventID,
+	}
+	messageType := normalizeArchiveMessageType(message.Type)
+	switch {
+	case isSemanticArchiveSystemMessageType(messageType):
+		metadata.Disposition = "semantic_system"
+	case isTechnicalArchiveMessageType(messageType):
+		metadata.Disposition = "technical_hidden"
+		metadata.Reason = "technical_message_type:" + messageType
+	case messageType == "album" && !normalizedMessageHasArchiveContent(message):
+		metadata.Disposition = "technical_hidden"
+		metadata.Reason = "album_envelope"
+	case messageType == "poll_update":
+		metadata.Disposition = "technical_hidden"
+		metadata.Reason = "object_update_shell"
+	case messageType == "unknown" && !normalizedMessageHasArchiveContent(message):
+		metadata.Disposition = "unsupported_diagnostic"
+		metadata.Reason = "unsupported_provider_object"
+		metadata.DetectedObjectTypes = archiveDetectedObjectTypes(event)
+	case archiveStructuredMessageType(messageType) && message.Payload == nil && strings.TrimSpace(message.Body) == "":
+		metadata.Disposition = "unsupported_diagnostic"
+		metadata.Reason = "incomplete_structured_object"
+	}
+	return metadata
+}
+
+func normalizeArchiveMessageType(value string) string {
+	normalized := strings.ToLower(strings.TrimSpace(value))
+	normalized = strings.NewReplacer("-", "_", " ", "_").Replace(normalized)
+	return normalized
+}
+
+func isSemanticArchiveSystemMessageType(messageType string) bool {
+	switch messageType {
+	case "disappearing",
+		"disappearing_message",
+		"disappearing_messages",
+		"ephemeral_setting",
+		"ephemeral_setting_change",
+		"message_deleted",
+		"pin",
+		"pin_in_chat",
+		"pin_in_chat_message",
+		"pin_message",
+		"reaction",
+		"revoked",
+		"unpin",
+		"unpin_in_chat",
+		"unpin_message":
+		return true
+	default:
+		return false
+	}
+}
+
+func isTechnicalArchiveMessageType(messageType string) bool {
+	switch messageType {
+	case "app_state_sync_key_share",
+		"ciphertext",
+		"debug",
+		"device_sent",
+		"device_sent_message",
+		"e2e_notification",
+		"gp2",
+		"history_sync_notification",
+		"initial_security_notification_setting_sync",
+		"medianotify",
+		"message_history_bundle",
+		"multi_device_sync",
+		"notification",
+		"protocol",
+		"protocol_message",
+		"sender_key_distribution",
+		"sender_key_distribution_message",
+		"system":
+		return true
+	default:
+		return false
+	}
+}
+
+func archiveStructuredMessageType(messageType string) bool {
+	return strings.Contains(messageType, "poll") ||
+		strings.Contains(messageType, "event") ||
+		strings.Contains(messageType, "location") ||
+		strings.Contains(messageType, "contact") ||
+		strings.Contains(messageType, "vcard") ||
+		strings.Contains(messageType, "interactive") ||
+		strings.Contains(messageType, "button_response") ||
+		strings.Contains(messageType, "list_response") ||
+		strings.Contains(messageType, "template_response")
+}
+
+func normalizedMessageHasArchiveContent(message rpc.NormalizedMessage) bool {
+	return strings.TrimSpace(message.Body) != "" ||
+		message.Payload != nil ||
+		message.HasMedia ||
+		message.Media != nil ||
+		message.Reaction != nil
+}
+
+func archiveDetectedObjectTypes(event *events.Message) []string {
+	detected := map[string]struct{}{}
+	for _, message := range eventMessageCandidates(event) {
+		collectArchiveDetectedObjectTypes(message, detected)
+	}
+	result := make([]string, 0, len(detected))
+	for name := range detected {
+		result = append(result, name)
+	}
+	sort.Strings(result)
+	if len(result) > 32 {
+		result = result[:32]
+	}
+	return result
+}
+
+func collectArchiveDetectedObjectTypes(message *waE2E.Message, detected map[string]struct{}) {
+	if message == nil {
+		return
+	}
+	for _, wrapped := range wrappedMessages(message) {
+		collectArchiveDetectedObjectTypes(wrapped, detected)
+	}
+	message.ProtoReflect().Range(func(field protoreflect.FieldDescriptor, _ protoreflect.Value) bool {
+		name := string(field.Name())
+		switch name {
+		case "conversation",
+			"extendedTextMessage",
+			"messageContextInfo",
+			"protocolMessage",
+			"pinInChatMessage",
+			"placeholderMessage",
+			"deviceSentMessage",
+			"botInvokeMessage",
+			"ephemeralMessage",
+			"viewOnceMessage",
+			"viewOnceMessageV2",
+			"viewOnceMessageV2Extension",
+			"documentWithCaptionMessage",
+			"editedMessage":
+			return true
+		default:
+			detected[name] = struct{}{}
+			return true
+		}
+	})
 }
 
 func classifyMessageProjection(event *events.Message, normalized rpc.NormalizedMessage) messageDecodeClass {

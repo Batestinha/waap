@@ -525,6 +525,35 @@ func TestMessageObservationHistoryDoesNotConsumeLiveEmission(t *testing.T) {
 	}
 }
 
+func TestMessageObservationHistoryArchiveReadbackRetainsMetadata(t *testing.T) {
+	server := NewServer(Config{})
+	event := groupObservationEvent("history-bundle-1", "media", &waE2E.Message{
+		MessageHistoryBundle: &waE2E.MessageHistoryBundle{
+			Mimetype: proto.String("application/octet-stream"),
+		},
+	})
+
+	server.storeParsedHistoryMessages([]*events.Message{event})
+
+	messages, err := server.chatMessages(event.Info.Chat.String(), 10, false, false)
+	if err != nil {
+		t.Fatalf("read archive history: %v", err)
+	}
+	if len(messages) != 1 {
+		t.Fatalf("archive history = %#v, want one message", messages)
+	}
+	message := messages[0]
+	if !message.IsHistoryMessage || message.Archive == nil {
+		t.Fatalf("archive history message = %#v, want history metadata", message)
+	}
+	if message.Archive.Disposition != "technical_hidden" ||
+		message.Archive.Reason != "technical_message_type:message_history_bundle" ||
+		message.Archive.ProviderID != "whatsmeow" ||
+		message.Archive.ObservationKind != rpc.MessageKindSystem {
+		t.Fatalf("archive history metadata = %#v", message.Archive)
+	}
+}
+
 func TestMessageObservationOutboundDoesNotConsumeLiveEmission(t *testing.T) {
 	server := NewServer(Config{})
 	event := groupObservationEvent("outbound-live-1", "text", &waE2E.Message{Conversation: proto.String("sent text")})
@@ -541,32 +570,127 @@ func TestMessageObservationOutboundDoesNotConsumeLiveEmission(t *testing.T) {
 	}
 }
 
-func TestMessageObservationNormalizesPinInChatAsSystem(t *testing.T) {
+func TestMessageObservationNormalizesPinActionsAsFriendlySemanticSystemMessages(t *testing.T) {
+	tests := []struct {
+		name     string
+		action   waE2E.PinInChatMessage_Type
+		wantBody string
+	}{
+		{name: "pin", action: waE2E.PinInChatMessage_PIN_FOR_ALL, wantBody: "Pinned a message"},
+		{name: "unpin", action: waE2E.PinInChatMessage_UNPIN_FOR_ALL, wantBody: "Unpinned a message"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			server := NewServer(Config{})
+			event := groupObservationEvent(test.name+"-event-1", "protocol", &waE2E.Message{
+				PinInChatMessage: &waE2E.PinInChatMessage{
+					Key: &waCommon.MessageKey{
+						RemoteJID:   proto.String("120363412501842744@g.us"),
+						Participant: proto.String("56560625647847@lid"),
+						ID:          proto.String("message-to-pin"),
+					},
+					Type:              test.action.Enum(),
+					SenderTimestampMS: proto.Int64(1_754_000_000_000),
+				},
+			})
+
+			projection := server.projectMessageObservation(event, false)
+			if projection.decodeClass != messageDecodeComplete || projection.messageKind != rpc.MessageKindSystem {
+				t.Fatalf("pin action projection = %#v", projection)
+			}
+			if projection.message.Type != "pin_in_chat" || projection.message.Body != test.wantBody || projection.message.ReplyTo == nil {
+				t.Fatalf("pin action normalized message = %#v", projection.message)
+			}
+			if projection.message.Payload != nil {
+				t.Fatalf("pin action payload = %#v, want no generic protocol payload", projection.message.Payload)
+			}
+			if projection.message.Archive == nil || projection.message.Archive.Disposition != "semantic_system" {
+				t.Fatalf("pin action archive metadata = %#v", projection.message.Archive)
+			}
+			if result := server.ingestMessageObservation(event, messageObservationLive); result.action != messageIngestEmit || result.messageKind != rpc.MessageKindSystem {
+				t.Fatalf("pin action ingest = %#v", result)
+			}
+		})
+	}
+}
+
+func TestMessageObservationMarksAlbumEnvelopeHiddenWithoutChangingRoutingKind(t *testing.T) {
 	server := NewServer(Config{})
-	event := groupObservationEvent("pin-event-1", "protocol", &waE2E.Message{
-		PinInChatMessage: &waE2E.PinInChatMessage{
-			Key: &waCommon.MessageKey{
-				RemoteJID:   proto.String("120363412501842744@g.us"),
-				Participant: proto.String("56560625647847@lid"),
-				ID:          proto.String("message-to-pin"),
-			},
-			Type:              waE2E.PinInChatMessage_PIN_FOR_ALL.Enum(),
-			SenderTimestampMS: proto.Int64(1_754_000_000_000),
+	event := groupObservationEvent("album-envelope-1", "media", &waE2E.Message{
+		AlbumMessage: &waE2E.AlbumMessage{
+			ExpectedImageCount: proto.Uint32(2),
+			ExpectedVideoCount: proto.Uint32(1),
 		},
 	})
 
 	projection := server.projectMessageObservation(event, false)
+	if projection.decodeClass != messageDecodeComplete || projection.messageKind != rpc.MessageKindContent {
+		t.Fatalf("album projection = %#v, want operational content", projection)
+	}
+	if projection.message.Type != "album" || projection.message.Archive == nil {
+		t.Fatalf("album normalized message = %#v", projection.message)
+	}
+	if projection.message.Archive.Disposition != "technical_hidden" ||
+		projection.message.Archive.Reason != "album_envelope" ||
+		projection.message.Archive.ObservationKind != rpc.MessageKindContent {
+		t.Fatalf("album archive metadata = %#v", projection.message.Archive)
+	}
+	result := server.ingestMessageObservation(event, messageObservationLive)
+	if result.action != messageIngestEmit || result.messageKind != rpc.MessageKindContent {
+		t.Fatalf("album ingest = %#v, want operational content emission", result)
+	}
+}
+
+func TestMessageObservationMarksOpaqueUnknownAsSafeUnsupportedDiagnostic(t *testing.T) {
+	server := NewServer(Config{})
+	event := groupObservationEvent("opaque-request-phone-1", "unknown", &waE2E.Message{
+		MessageContextInfo:        &waE2E.MessageContextInfo{},
+		RequestPhoneNumberMessage: &waE2E.RequestPhoneNumberMessage{},
+	})
+
+	projection := server.projectMessageObservation(event, false)
+	if projection.decodeClass != messageDecodeComplete || projection.messageKind != rpc.MessageKindContent {
+		t.Fatalf("opaque projection = %#v, want operational content", projection)
+	}
+	metadata := projection.message.Archive
+	if metadata == nil || metadata.Disposition != "unsupported_diagnostic" || metadata.Reason != "unsupported_provider_object" {
+		t.Fatalf("opaque archive metadata = %#v", metadata)
+	}
+	if metadata.ProviderID != "whatsmeow" || metadata.ObservationKind != rpc.MessageKindContent {
+		t.Fatalf("opaque archive provenance = %#v", metadata)
+	}
+	if len(metadata.DetectedObjectTypes) != 1 || metadata.DetectedObjectTypes[0] != "requestPhoneNumberMessage" {
+		t.Fatalf("detected object types = %#v, want field name only", metadata.DetectedObjectTypes)
+	}
+	if projection.message.Body != "" || projection.message.Payload != nil || projection.message.HasMedia {
+		t.Fatalf("opaque normalized content leaked into diagnostic: %#v", projection.message)
+	}
+}
+
+func TestMessageObservationMarksTranslatedRevokeAsSemanticSystem(t *testing.T) {
+	server := NewServer(Config{})
+	event := privateObservationEvent("revoke-event-1", &waE2E.Message{
+		ProtocolMessage: &waE2E.ProtocolMessage{
+			Type: waE2E.ProtocolMessage_REVOKE.Enum(),
+			Key: &waCommon.MessageKey{
+				RemoteJID: proto.String("alice@s.whatsapp.net"),
+				ID:        proto.String("message-to-delete"),
+			},
+		},
+	}, time.Date(2026, 8, 9, 12, 0, 0, 0, time.UTC))
+
+	projection := server.projectMessageObservation(event, false)
 	if projection.decodeClass != messageDecodeComplete || projection.messageKind != rpc.MessageKindSystem {
-		t.Fatalf("pin projection = %#v", projection)
+		t.Fatalf("revoke projection = %#v", projection)
 	}
-	if projection.message.Type != "pin_in_chat" || projection.message.ReplyTo == nil {
-		t.Fatalf("pin normalized message = %#v", projection.message)
+	if projection.message.Type != "message_deleted" || projection.message.Body != "Message deleted" || projection.message.ReplyTo == nil {
+		t.Fatalf("translated revoke = %#v", projection.message)
 	}
-	if projection.message.Payload != nil {
-		t.Fatalf("pin payload = %#v, want no generic protocol payload", projection.message.Payload)
-	}
-	if result := server.ingestMessageObservation(event, messageObservationLive); result.action != messageIngestEmit || result.messageKind != rpc.MessageKindSystem {
-		t.Fatalf("pin ingest = %#v", result)
+	if projection.message.Archive == nil ||
+		projection.message.Archive.Disposition != "semantic_system" ||
+		projection.message.Archive.ObservationKind != rpc.MessageKindSystem {
+		t.Fatalf("revoke archive metadata = %#v", projection.message.Archive)
 	}
 }
 

@@ -231,6 +231,27 @@ export type TransportProviderRole = 'primary' | 'fallback' | 'feature';
 export type TransportProviderState = 'ready' | 'starting' | 'idle' | 'unavailable' | 'disconnected';
 export type TransportMessageObservationKind = 'content' | 'update' | 'system';
 
+export const chatArchiveDispositionSchema = z.enum([
+  'user_content',
+  'semantic_system',
+  'technical_hidden',
+  'unsupported_diagnostic'
+]);
+
+export type ChatArchiveDisposition = z.infer<typeof chatArchiveDispositionSchema>;
+
+export const normalizedMessageArchiveMetadataSchema = z.object({
+  version: z.literal(1),
+  disposition: chatArchiveDispositionSchema,
+  reason: z.string().trim().min(1).max(120).optional(),
+  providerId: z.string().trim().min(1).max(80).optional(),
+  observationKind: z.enum(['content', 'update', 'system']).optional(),
+  sourceEventId: z.string().trim().min(1).max(512).optional(),
+  detectedObjectTypes: z.array(z.string().trim().min(1).max(120)).max(32).optional()
+}).strict();
+
+export type NormalizedMessageArchiveMetadata = z.infer<typeof normalizedMessageArchiveMetadataSchema>;
+
 export interface TransportProviderStatus {
   providerId: TransportProviderRuntimeId;
   role: TransportProviderRole;
@@ -806,6 +827,7 @@ export interface NormalizedMessage {
   reaction?: NormalizedMessageReaction | undefined;
   context: ChatContext;
   transportProviderId?: TransportProviderRuntimeId | undefined;
+  archive?: NormalizedMessageArchiveMetadata | undefined;
   raw?: unknown | undefined;
 }
 

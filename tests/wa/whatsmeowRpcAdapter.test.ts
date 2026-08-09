@@ -754,6 +754,58 @@ describe('WhatsmeowRpcAdapter', () => {
     }));
   });
 
+  it('strictly parses canonical archive metadata from daemon chat history', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
+      messages: [rpcMessage({
+        id: 'false_group@g.us_unknown_member@lid',
+        type: 'unknown',
+        body: '',
+        archive: {
+          version: 1,
+          disposition: 'unsupported_diagnostic',
+          reason: 'unsupported_provider_object',
+          providerId: 'whatsmeow',
+          observationKind: 'content',
+          sourceEventId: 'false_group@g.us_unknown_member@lid',
+          detectedObjectTypes: ['requestPhoneNumberMessage']
+        }
+      })]
+    }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.getChatMessages('group@g.us')).resolves.toMatchObject([{
+      id: 'false_group@g.us_unknown_member@lid',
+      transportProviderId: 'whatsmeow',
+      archive: {
+        version: 1,
+        disposition: 'unsupported_diagnostic',
+        reason: 'unsupported_provider_object',
+        providerId: 'whatsmeow',
+        observationKind: 'content',
+        sourceEventId: 'false_group@g.us_unknown_member@lid',
+        detectedObjectTypes: ['requestPhoneNumberMessage']
+      }
+    }]);
+  });
+
+  it.each([
+    { version: 2, disposition: 'user_content' },
+    { version: 1, disposition: 'visible' },
+    { version: 1, disposition: 'user_content', providerId: '' },
+    { version: 1, disposition: 'unsupported_diagnostic', rawProtobuf: { field: 'must-not-cross-rpc' } },
+    { version: 1, disposition: 'unsupported_diagnostic', payload: { secret: 'must-not-cross-rpc' } }
+  ])('rejects unsafe or non-canonical archive metadata from chat history: %j', async (archive) => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
+      messages: [{
+        ...rpcMessage({ id: 'false_group@g.us_unsafe-archive_member@lid' }),
+        archive
+      }]
+    }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.getChatMessages('group@g.us')).rejects.toThrow();
+  });
+
   it('reads and acknowledges bounded durable object state updates', async () => {
     const fetchImpl = vi.fn<typeof fetch>(async (url, init) => {
       if (String(url).includes('/v1/object-state/pending')) {
@@ -1068,6 +1120,53 @@ describe('WhatsmeowRpcAdapter', () => {
       message: expect.objectContaining({
         id: 'false_group@g.us_msg-1_member@lid',
         timestamp: new Date('2026-07-15T12:00:00.000Z')
+      })
+    }));
+  });
+
+  it('overlays authoritative live-event provenance onto validated archive metadata', async () => {
+    const adapter = new WhatsmeowRpcAdapter(config(), {
+      spawnDaemon: false,
+      fetchImpl: vi.fn<typeof fetch>()
+    });
+    const onMessage = vi.fn();
+    (adapter as unknown as { handlers: { onMessage: typeof onMessage } }).handlers = { onMessage };
+
+    await (adapter as unknown as { handleEvent(event: unknown): Promise<void> }).handleEvent({
+      type: 'message',
+      at: '2026-07-15T12:00:00.000Z',
+      sourceEventId: 'authoritative-source-event',
+      messageKind: 'system',
+      normalizedMessage: rpcMessage({
+        id: 'false_group@g.us_pin_member@lid',
+        type: 'pin_in_chat',
+        body: 'Pinned a message',
+        archive: {
+          version: 1,
+          disposition: 'semantic_system',
+          reason: 'pin_event',
+          providerId: 'untrusted-provider-claim',
+          observationKind: 'content',
+          sourceEventId: 'stale-inner-source-event',
+          detectedObjectTypes: ['pinInChatMessage']
+        }
+      })
+    });
+
+    expect(onMessage).toHaveBeenCalledWith(expect.objectContaining({
+      sourceEventId: 'authoritative-source-event',
+      kind: 'system',
+      message: expect.objectContaining({
+        transportProviderId: 'whatsmeow',
+        archive: {
+          version: 1,
+          disposition: 'semantic_system',
+          reason: 'pin_event',
+          providerId: 'whatsmeow',
+          observationKind: 'system',
+          sourceEventId: 'authoritative-source-event',
+          detectedObjectTypes: ['pinInChatMessage']
+        }
       })
     }));
   });
