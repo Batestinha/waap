@@ -162,6 +162,27 @@ describe('official.community-events unplanned provisioning store', () => {
           closedAt: '2026-07-31T12:32:31.000Z',
           preparedAt: '2026-07-31T12:32:31.000Z'
         })).toBe(true);
+        const readyForLink = getEvent(db, 'evt-unplanned-intent')!;
+        expect(readyForLink).toMatchObject({
+          eventStatus: 'failed',
+          groupLifecycleStatus: 'poll_closed',
+          calendarStatus: 'hidden',
+          updatedAt: '2026-07-31T12:32:31.000Z'
+        });
+        expect(markClaimedEventReadyForCommunityLink(db, {
+          eventId: 'evt-unplanned-intent',
+          scopeId: 'scope-1',
+          subgroupChatId: 'exact-event-group@g.us',
+          subgroupTitle: 'Must not replace the fenced title',
+          recoveryGeneration: 'recovery-generation-1',
+          recoveryAttempt: 2,
+          closedAt: '2026-07-31T12:32:32.000Z',
+          preparedAt: '2026-07-31T12:32:32.000Z'
+        })).toBe(false);
+        expect(getEvent(db, 'evt-unplanned-intent')).toMatchObject({
+          subgroupTitle: 'Exact Climbing Group',
+          updatedAt: readyForLink.updatedAt
+        });
 
         const completedParticipants = {
           'creator@lid': {

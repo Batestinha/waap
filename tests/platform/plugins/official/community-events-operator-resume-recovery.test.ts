@@ -44,7 +44,7 @@ import {
 import { MemoryPluginDataStore } from './testUtils';
 
 describe('operator event provisioning resume recovery', () => {
-  it('durably schedules typed link reconciliation and halts the exact claim on operator-required', async () => {
+  it('configures once, then schedules link-only reconciliation and halts the exact claim', async () => {
     const rootDir = mkdtempSync(path.join(tmpdir(), 'events-operator-resume-'));
     try {
       await migratePluginDatabases({
@@ -89,20 +89,21 @@ describe('operator event provisioning resume recovery', () => {
           'operator_required'
         ];
         const queueAdd = vi.fn().mockResolvedValue(undefined);
+        const serviceCall = vi.fn(async (request: PluginServiceCallInput) => {
+          if (request.method === COMMUNITY_SUBGROUPS_CONFIGURE_METHOD) {
+            return { created: createdGroup(subgroupChatId) };
+          }
+          if (request.method === COMMUNITY_SUBGROUPS_COMPLETE_METHOD) {
+            const disposition = dispositions.shift();
+            throw linkFailure(subgroupChatId, disposition);
+          }
+          throw new Error(`Unexpected service method ${request.method}.`);
+        });
         const context = recoveryContext({
           rootDir,
           registry,
           queueAdd,
-          serviceCall: vi.fn(async (request: PluginServiceCallInput) => {
-            if (request.method === COMMUNITY_SUBGROUPS_CONFIGURE_METHOD) {
-              return { created: createdGroup(subgroupChatId) };
-            }
-            if (request.method === COMMUNITY_SUBGROUPS_COMPLETE_METHOD) {
-              const disposition = dispositions.shift();
-              throw linkFailure(subgroupChatId, disposition);
-            }
-            throw new Error(`Unexpected service method ${request.method}.`);
-          })
+          serviceCall
         });
 
         const verifyAt = initialNow;
@@ -162,6 +163,12 @@ describe('operator event provisioning resume recovery', () => {
           }
         });
         expect(getEvent(db, eventId)?.provisioningRecoveryNextRunAt).toBeUndefined();
+        expect(serviceCall.mock.calls.map(([request]) => request.method)).toEqual([
+          COMMUNITY_SUBGROUPS_CONFIGURE_METHOD,
+          COMMUNITY_SUBGROUPS_COMPLETE_METHOD,
+          COMMUNITY_SUBGROUPS_COMPLETE_METHOD,
+          COMMUNITY_SUBGROUPS_COMPLETE_METHOD
+        ]);
         expect(queueAdd).toHaveBeenCalledTimes(2);
         expect(queueAdd).toHaveBeenNthCalledWith(
           1,

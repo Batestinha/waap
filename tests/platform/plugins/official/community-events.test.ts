@@ -2676,7 +2676,7 @@ describe('official.community-events', () => {
           }
         };
         const settingsFailure = new ManagedCommunitySubgroupProvisioningError(
-          'set_description',
+        'reconcile_settings',
           {
             scopeId: 'scope-1',
             parentCommunityWid: 'community@g.us',
@@ -4204,7 +4204,7 @@ describe('official.community-events', () => {
     }
   });
 
-  it('retries a definitive pre-create failure and switches recovery to the exact child checkpoint', async () => {
+  it('switches a pre-create retry to the exact child and does not reconfigure after the link fence', async () => {
     const rootDir = mkdtempSync(path.join(tmpdir(), 'events-db-'));
     try {
       await migratePluginDatabases({
@@ -4444,10 +4444,6 @@ describe('official.community-events', () => {
           input: expect.objectContaining({ chatId: childChatId })
         }));
         expect(serviceCall).toHaveBeenNthCalledWith(5, expect.objectContaining({
-          method: COMMUNITY_SUBGROUPS_CONFIGURE_METHOD,
-          input: expect.objectContaining({ chatId: childChatId })
-        }));
-        expect(serviceCall).toHaveBeenNthCalledWith(6, expect.objectContaining({
           method: COMMUNITY_SUBGROUPS_COMPLETE_METHOD,
           input: expect.objectContaining({ chatId: childChatId })
         }));
@@ -5162,7 +5158,7 @@ describe('official.community-events', () => {
     }
   });
 
-  it('claims known-child recovery once, schedules typed verification, and halts on operator-required evidence', async () => {
+  it('configures a claimed child once, then performs link-only retries through operator-required evidence', async () => {
     const rootDir = mkdtempSync(path.join(tmpdir(), 'events-known-child-claim-'));
     try {
       await migratePluginDatabases({
@@ -5364,7 +5360,7 @@ describe('official.community-events', () => {
           payload: { eventId, subgroupChatId, generation, attempt: 5 }
         });
 
-        expect(serviceCall).toHaveBeenCalledTimes(4);
+        expect(serviceCall).toHaveBeenCalledTimes(3);
         expect(mutationTransitionActions).toContainEqual(expect.objectContaining({
           type: 'audit.record',
           action: 'events.provisioning.recovery_retry_scheduled',
@@ -5388,7 +5384,13 @@ describe('official.community-events', () => {
           payload: { eventId, subgroupChatId, generation, attempt: 6 }
         });
 
-        expect(serviceCall).toHaveBeenCalledTimes(6);
+        expect(serviceCall).toHaveBeenCalledTimes(4);
+        expect(serviceCall.mock.calls.map(([request]) => request.method)).toEqual([
+          COMMUNITY_SUBGROUPS_CONFIGURE_METHOD,
+          COMMUNITY_SUBGROUPS_COMPLETE_METHOD,
+          COMMUNITY_SUBGROUPS_COMPLETE_METHOD,
+          COMMUNITY_SUBGROUPS_COMPLETE_METHOD
+        ]);
         expect(queueAdd).not.toHaveBeenCalled();
         expect(finalActions).toContainEqual(expect.objectContaining({
           type: 'audit.record',
