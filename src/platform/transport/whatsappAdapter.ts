@@ -65,6 +65,7 @@ import type {
   CommunityGroupSuggestion,
   CommunityGroupSuggestionRejectionResult,
   CommunitySubgroupLinkProbe,
+  CommunitySubgroupLinkRearmResult,
   CreateCommunityOptions,
   CreateGroupOptions,
   CreatedCommunity,
@@ -1430,6 +1431,13 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     _expectedParticipantWids?: string[]
   ): Promise<CommunitySubgroupLinkProbe> {
     return Promise.reject(new Error('probeCommunitySubgroupLink is owned by baileys.'));
+  }
+
+  rearmNeverAttemptedCommunitySubgroupLink(
+    _childGroupJid: string,
+    _parentCommunityJid: string
+  ): Promise<CommunitySubgroupLinkRearmResult> {
+    return Promise.reject(new Error('rearmNeverAttemptedCommunitySubgroupLink is owned by baileys.'));
   }
 
   unlinkCommunityGroup(_childGroupJid: string, _parentCommunityJid: string): Promise<void> {

@@ -382,6 +382,18 @@ export interface CommunitySubgroupLinkProbe {
   };
 }
 
+export interface CommunitySubgroupLinkRearmResult {
+  childGroupJid: string;
+  parentCommunityJid: string;
+  recoveryDisposition: 'mutation_allowed';
+  mutationDisposition: 'not_attempted';
+  evidence: {
+    attempt: 1;
+    childParentCommunityJid: null;
+    parentListsChild: false;
+  };
+}
+
 export type GroupHistoryMessageCount = 25 | 50 | 100;
 
 export interface AddParticipantsWithHistoryOptions {
@@ -957,6 +969,10 @@ export interface TransportAdapter {
     parentCommunityJid: string,
     expectedParticipantWids?: string[]
   ): Promise<CommunitySubgroupLinkProbe>;
+  rearmNeverAttemptedCommunitySubgroupLink(
+    childGroupJid: string,
+    parentCommunityJid: string
+  ): Promise<CommunitySubgroupLinkRearmResult>;
   linkCommunityGroup(
     childGroupJid: string,
     parentCommunityJid: string,

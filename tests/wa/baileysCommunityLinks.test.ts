@@ -60,6 +60,46 @@ describe('Baileys community link protocol boundary', () => {
     });
   });
 
+  it('projects linked membership from the exact group row while ignoring expansion metadata', () => {
+    const response = {
+      tag: 'iq',
+      attrs: { id: 'request-read-expanded', type: 'result', from: parentJid },
+      content: [{
+        tag: 'sub_groups',
+        attrs: {},
+        content: [{
+          tag: 'group',
+          attrs: {
+            id: childJid.replace(/@g\.us$/, ''),
+            subject: 'Event',
+            creation: '1786200000',
+            creator: botJid,
+            size: '4'
+          },
+          content: [{
+            tag: 'default_sub_group',
+            attrs: {}
+          }, {
+            tag: 'participant',
+            attrs: { jid: botJid, type: 'superadmin' }
+          }, {
+            tag: 'provider_extension',
+            attrs: { version: '1' },
+            content: [{ tag: 'opaque', attrs: {} }]
+          }]
+        }]
+      }]
+    };
+
+    expect(parseBaileysCommunityLinkedGroupsReadResponse(response, {
+      requestId: 'request-read-expanded',
+      parentCommunityJid: parentJid
+    })).toEqual({
+      parentCommunityJid: parentJid,
+      linkedGroupJids: [childJid]
+    });
+  });
+
   it.each([
     ['wrong sender', { from: '120363400000000099@g.us' }, [{ tag: 'group', attrs: { id: childJid.replace(/@g\.us$/, '') } }]],
     ['missing sub_groups', {}, undefined],

@@ -6,7 +6,8 @@ import { BaileysAdapter } from '../../src/platform/transport/baileysAdapter';
 import {
   TransportCommunityLinkError,
   TransportCommunitySubgroupCandidateCreationError,
-  TransportCommunitySubgroupPreCreateError
+  TransportCommunitySubgroupPreCreateError,
+  TransportProviderUnavailableError
 } from '../../src/platform/transport/transportErrors';
 import { OUTBOUND_DOCUMENT_MAX_BYTES } from '../../src/platform/transport/transportFileLoader';
 
@@ -644,7 +645,7 @@ describe('BaileysAdapter', () => {
     });
   });
 
-  it('bounds ambiguous invite-v4 revocation retries and then requires an operator', async () => {
+  it('bounds ambiguous invite-v4 revocation retries and leaves ordinary link calls halted', async () => {
     const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
     const baileys = fakeBaileysModule([], { connectionUpdates: [{ connection: 'open' }] });
     const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, {
@@ -919,6 +920,238 @@ describe('BaileysAdapter', () => {
         mutationEpoch: 1,
         lastMutationOutcome: 'acknowledged'
       })
+    ]);
+  });
+
+  it('rearms a never-attempted epoch-zero operator halt only after strict unlinked readback', async () => {
+    const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
+    writeFileSync(
+      path.join(authPath, 'community-mutation-ledger.json'),
+      JSON.stringify({
+        version: 1,
+        entries: [{
+          operation: 'link',
+          childGroupJid: 'child@g.us',
+          parentCommunityJid: 'community@g.us',
+          state: 'operator_required',
+          mutationEpoch: 0,
+          observationCount: 3,
+          negativeObservationCount: 0,
+          lastMutationOutcome: 'not_attempted',
+          recordedAt: '2026-08-09T12:00:00.000Z'
+        }]
+      })
+    );
+    const baileys = fakeBaileysModule([], { connectionUpdates: [{ connection: 'open' }] });
+    const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, {
+      authPath,
+      importBaileys: async () => baileys
+    });
+
+    await adapter.start({});
+    const socket = (baileys as { makeWASocket: ReturnType<typeof vi.fn> }).makeWASocket.mock.results[0]?.value as {
+      query: ReturnType<typeof vi.fn>;
+      communityLinkGroup: ReturnType<typeof vi.fn>;
+    };
+
+    await expect(adapter.rearmNeverAttemptedCommunitySubgroupLink(
+      'child@g.us',
+      'community@g.us'
+    )).resolves.toMatchObject({
+      childGroupJid: 'child@g.us',
+      parentCommunityJid: 'community@g.us',
+      mutationDisposition: 'not_attempted',
+      recoveryDisposition: 'mutation_allowed',
+      evidence: {
+        childParentCommunityJid: null,
+        parentListsChild: false
+      }
+    });
+    expect(socket.query.mock.calls.filter(
+      ([request]) => request.content?.[0]?.tag === 'links'
+    )).toHaveLength(0);
+    expect(readCommunityMutationLedger(authPath).entries).toEqual([
+      expect.objectContaining({
+        state: 'mutation_allowed',
+        mutationEpoch: 0,
+        lastMutationOutcome: 'not_attempted'
+      })
+    ]);
+
+    await expect(adapter.linkCommunityGroup('child@g.us', 'community@g.us'))
+      .resolves.toBeUndefined();
+    expect(socket.communityLinkGroup).toHaveBeenCalledTimes(1);
+    expect(readCommunityMutationLedger(authPath).entries).toEqual([]);
+  });
+
+  it('does not persist an explicit rearm across a lifecycle change during parent readback', async () => {
+    const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
+    writeFileSync(
+      path.join(authPath, 'community-mutation-ledger.json'),
+      JSON.stringify({
+        version: 1,
+        entries: [{
+          operation: 'link',
+          childGroupJid: 'child@g.us',
+          parentCommunityJid: 'community@g.us',
+          state: 'operator_required',
+          mutationEpoch: 0,
+          observationCount: 3,
+          negativeObservationCount: 0,
+          lastMutationOutcome: 'not_attempted',
+          recordedAt: '2026-08-09T12:00:00.000Z'
+        }]
+      })
+    );
+    const baileys = fakeBaileysModule([], { connectionUpdates: [{ connection: 'open' }] });
+    const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, {
+      authPath,
+      importBaileys: async () => baileys
+    });
+    let releaseParentRead!: () => void;
+    const parentReadGate = new Promise<void>((resolve) => {
+      releaseParentRead = resolve;
+    });
+    let noteParentReadStarted!: () => void;
+    const parentReadStarted = new Promise<void>((resolve) => {
+      noteParentReadStarted = resolve;
+    });
+
+    await adapter.start({});
+    const socket = (baileys as { makeWASocket: ReturnType<typeof vi.fn> }).makeWASocket.mock.results[0]?.value as {
+      query: ReturnType<typeof vi.fn>;
+    };
+    const query = socket.query;
+    socket.query = vi.fn(async (request) => {
+      if (request.content?.[0]?.tag === 'sub_groups') {
+        noteParentReadStarted();
+        await parentReadGate;
+      }
+      return query(request);
+    });
+
+    const rearming = adapter.rearmNeverAttemptedCommunitySubgroupLink(
+      'child@g.us',
+      'community@g.us'
+    );
+    await parentReadStarted;
+    const stopping = adapter.stop();
+    releaseParentRead();
+
+    await expect(rearming).rejects.toBeInstanceOf(TransportProviderUnavailableError);
+    await stopping;
+    expect(readCommunityMutationLedger(authPath).entries).toEqual([
+      expect.objectContaining({
+        state: 'operator_required',
+        mutationEpoch: 0,
+        lastMutationOutcome: 'not_attempted'
+      })
+    ]);
+    expect(socket.query.mock.calls.filter(
+      ([request]) => request.content?.[0]?.tag === 'links'
+    )).toHaveLength(0);
+  });
+
+  it.each(['acknowledged', 'outcome_unknown'] as const)(
+    'keeps an epoch-zero %s operator halt immutable despite strict unlinked readback',
+    async (lastMutationOutcome) => {
+      const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
+      writeFileSync(
+        path.join(authPath, 'community-mutation-ledger.json'),
+        JSON.stringify({
+          version: 1,
+          entries: [{
+            operation: 'link',
+            childGroupJid: 'child@g.us',
+            parentCommunityJid: 'community@g.us',
+            state: 'operator_required',
+            mutationEpoch: 0,
+            observationCount: 3,
+            negativeObservationCount: 0,
+            lastMutationOutcome,
+            recordedAt: '2026-08-09T12:00:00.000Z'
+          }]
+        })
+      );
+      const baileys = fakeBaileysModule([], { connectionUpdates: [{ connection: 'open' }] });
+      const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, {
+        authPath,
+        importBaileys: async () => baileys
+      });
+
+      await adapter.start({});
+      const socket = (baileys as { makeWASocket: ReturnType<typeof vi.fn> }).makeWASocket.mock.results[0]?.value as {
+        query: ReturnType<typeof vi.fn>;
+      };
+
+      await expect(adapter.rearmNeverAttemptedCommunitySubgroupLink(
+        'child@g.us',
+        'community@g.us'
+      ))
+        .rejects.toMatchObject({ recoveryDisposition: 'operator_required' });
+      expect(socket.query.mock.calls.filter(
+        ([request]) => request.content?.[0]?.tag === 'links'
+      )).toHaveLength(0);
+      expect(readCommunityMutationLedger(authPath).entries).toEqual([
+        expect.objectContaining({ state: 'operator_required', lastMutationOutcome })
+      ]);
+    }
+  );
+
+  it('keeps a never-attempted operator halt immutable when child metadata conflicts', async () => {
+    const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
+    writeFileSync(
+      path.join(authPath, 'community-mutation-ledger.json'),
+      JSON.stringify({
+        version: 1,
+        entries: [{
+          operation: 'link',
+          childGroupJid: 'child@g.us',
+          parentCommunityJid: 'community@g.us',
+          state: 'operator_required',
+          mutationEpoch: 0,
+          observationCount: 3,
+          negativeObservationCount: 0,
+          lastMutationOutcome: 'not_attempted',
+          recordedAt: '2026-08-09T12:00:00.000Z'
+        }]
+      })
+    );
+    const baileys = fakeBaileysModule([], { connectionUpdates: [{ connection: 'open' }] });
+    const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, {
+      authPath,
+      importBaileys: async () => baileys
+    });
+
+    await adapter.start({});
+    const socket = (baileys as { makeWASocket: ReturnType<typeof vi.fn> }).makeWASocket.mock.results[0]?.value as {
+      query: ReturnType<typeof vi.fn>;
+      groupMetadata: ReturnType<typeof vi.fn>;
+    };
+    socket.groupMetadata.mockImplementation(async (jid: string) => jid === 'child@g.us'
+      ? {
+          id: 'child@g.us',
+          subject: 'Child',
+          participants: [],
+          linkedParent: 'other-community@g.us'
+        }
+      : {
+          id: 'community@g.us',
+          subject: 'Community',
+          isCommunity: true,
+          participants: []
+        });
+
+    await expect(adapter.rearmNeverAttemptedCommunitySubgroupLink(
+      'child@g.us',
+      'community@g.us'
+    ))
+      .rejects.toMatchObject({ recoveryDisposition: 'operator_required' });
+    expect(socket.query.mock.calls.filter(
+      ([request]) => request.content?.[0]?.tag === 'links'
+    )).toHaveLength(0);
+    expect(readCommunityMutationLedger(authPath).entries).toEqual([
+      expect.objectContaining({ state: 'operator_required', lastMutationOutcome: 'not_attempted' })
     ]);
   });
 

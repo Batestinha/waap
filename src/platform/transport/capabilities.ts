@@ -73,6 +73,7 @@ export const TRANSPORT_METHOD_NAMES = [
   'getGroupInviteCode',
   'revokeGroupInvite',
   'probeCommunitySubgroupLink',
+  'rearmNeverAttemptedCommunitySubgroupLink',
   'linkCommunityGroup',
   'unlinkCommunityGroup',
   'leaveGroup',
@@ -167,6 +168,7 @@ export const BAILEYS_FEATURE_TRANSPORT_METHOD_NAMES = [
   'getGroupInviteCode',
   'revokeGroupInvite',
   'probeCommunitySubgroupLink',
+  'rearmNeverAttemptedCommunitySubgroupLink',
   'linkCommunityGroup',
   'unlinkCommunityGroup',
   'leaveGroup',
@@ -368,6 +370,7 @@ export const BAILEYS_OWNED_TRANSPORT_METHOD_NAMES = [
   'rejectCommunityGroupSuggestion',
   'createCommunitySubgroupCandidate',
   'probeCommunitySubgroupLink',
+  'rearmNeverAttemptedCommunitySubgroupLink',
   'linkCommunityGroup',
   'unlinkCommunityGroup'
 ] as const satisfies readonly TransportMethodName[];

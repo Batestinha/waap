@@ -17,6 +17,7 @@ import { ensureRuntimeBinding } from '../../platform/tenancy/accountTenant';
 import { logger } from '../../platform/logging/logger';
 import { createServer, defaultRuntimeStatus, type RuntimeAdminActionRegistry, type RuntimeStatus } from './httpServer';
 import { executeCommunitySubgroupLinkProbeAction } from './communitySubgroupLinkProbeAction';
+import { executeCommunitySubgroupLinkRearmAction } from './communitySubgroupLinkRearmAction';
 import { provisionRuntimeCommunitySubgroup } from './communitySubgroupProvisioning';
 import { OutboxService } from '../../platform/outbox/outboxService';
 import { createRuntimeTransport } from '../../platform/transport/factory';
@@ -3036,6 +3037,8 @@ function createRuntimeAdminActions(input: {
           return input.officialEventsRecoverJobs();
         case 'community.subgroupLink.probe':
           return executeCommunitySubgroupLinkProbeAction(input.transport, body);
+        case 'community.subgroupLink.rearmNeverAttempted':
+          return executeCommunitySubgroupLinkRearmAction(input.transport, body);
         case 'official.address-book-sync.backfill':
           return backfillAddressBookSync(body, input);
         case 'official.send-group-history.manualSend':

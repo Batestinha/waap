@@ -858,6 +858,7 @@ describe('createTransportRouter', () => {
   it('projects community-link identities while preserving exact invite-v4 evidence', async () => {
     const provider = new MockTransportAdapter();
     const probe = vi.spyOn(provider, 'probeCommunitySubgroupLink');
+    const rearm = vi.spyOn(provider, 'rearmNeverAttemptedCommunitySubgroupLink');
     const link = vi.spyOn(provider, 'linkCommunityGroup');
     const resolveGroupParticipantAddress = vi.fn(async (
       wid: string,
@@ -868,6 +869,7 @@ describe('createTransportRouter', () => {
       adapter: provider,
       capabilities: transportCapabilitySet([
         'probeCommunitySubgroupLink',
+        'rearmNeverAttemptedCommunitySubgroupLink',
         'linkCommunityGroup'
       ])
     }], {
@@ -883,6 +885,10 @@ describe('createTransportRouter', () => {
       'community@g.us',
       ['expected@lid']
     );
+    await transport.rearmNeverAttemptedCommunitySubgroupLink(
+      'child@g.us',
+      'community@g.us'
+    );
     await transport.linkCommunityGroup(
       'child@g.us',
       'community@g.us',
@@ -895,6 +901,7 @@ describe('createTransportRouter', () => {
       'community@g.us',
       ['expected@s.whatsapp.net']
     );
+    expect(rearm).toHaveBeenCalledWith('child@g.us', 'community@g.us');
     expect(link).toHaveBeenCalledWith(
       'child@g.us',
       'community@g.us',

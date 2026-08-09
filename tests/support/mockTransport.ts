@@ -11,6 +11,7 @@ import type {
   CommunityGroupSuggestionRejectionResult,
   CommunityLinkedGroup,
   CommunitySubgroupLinkProbe,
+  CommunitySubgroupLinkRearmResult,
   CreateCommunityOptions,
   CreatedCommunity,
   CreatedCommunitySubgroupCandidate,
@@ -640,6 +641,28 @@ export class MockTransportAdapter implements TransportAdapter {
       expectedParticipantJids: [...expectedParticipantWids],
       missingExpectedParticipantJids: expectedParticipantWids.filter((wid) => !childParticipantJids.includes(wid)),
       pendingInviteV4: { serverQueryable: false, source: 'client_store_only' }
+    };
+  }
+
+  async rearmNeverAttemptedCommunitySubgroupLink(
+    childGroupJid: string,
+    parentCommunityJid: string
+  ): Promise<CommunitySubgroupLinkRearmResult> {
+    this.sent.push({
+      chatId: parentCommunityJid,
+      kind: 'rearmNeverAttemptedCommunitySubgroupLink',
+      payload: { childGroupJid }
+    });
+    return {
+      childGroupJid,
+      parentCommunityJid,
+      recoveryDisposition: 'mutation_allowed',
+      mutationDisposition: 'not_attempted',
+      evidence: {
+        attempt: 1,
+        childParentCommunityJid: null,
+        parentListsChild: false
+      }
     };
   }
 

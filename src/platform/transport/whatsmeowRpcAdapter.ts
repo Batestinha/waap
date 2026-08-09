@@ -30,6 +30,7 @@ import type {
   CommunityGroupSuggestion,
   CommunityGroupSuggestionRejectionResult,
   CommunitySubgroupLinkProbe,
+  CommunitySubgroupLinkRearmResult,
   CreateCommunityOptions,
   CreatedCommunity,
   CreatedCommunitySubgroupCandidate,
@@ -982,6 +983,13 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     _expectedParticipantWids?: string[]
   ): Promise<CommunitySubgroupLinkProbe> {
     return this.unsupported('probeCommunitySubgroupLink (owned by baileys)');
+  }
+
+  rearmNeverAttemptedCommunitySubgroupLink(
+    _childGroupJid: string,
+    _parentCommunityJid: string
+  ): Promise<CommunitySubgroupLinkRearmResult> {
+    return this.unsupported('rearmNeverAttemptedCommunitySubgroupLink (owned by baileys)');
   }
 
   unlinkCommunityGroup(_childGroupJid: string, _parentCommunityJid: string): Promise<void> {

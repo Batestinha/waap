@@ -47,6 +47,7 @@ import type {
   CommunityGroupSuggestion,
   CommunityGroupSuggestionRejectionResult,
   CommunityLinkedGroup,
+  CommunitySubgroupLinkRearmResult,
   CreateCommunityOptions,
   CreatedCommunity,
   CreatedCommunitySubgroupCandidate,
@@ -1063,6 +1064,20 @@ export class BaileysAdapter implements TransportAdapter {
     return publicProbe;
   }
 
+  async rearmNeverAttemptedCommunitySubgroupLink(
+    childGroupJid: string,
+    parentCommunityJid: string
+  ): Promise<CommunitySubgroupLinkRearmResult> {
+    const childJid = requireBaileysGroupJid(childGroupJid);
+    const parentJid = requireBaileysGroupJid(parentCommunityJid);
+    const operationGeneration = this.lifecycleGeneration;
+    return this.serializeCommunityMutation(async () => this.rearmNeverAttemptedCommunityLink(
+      childJid,
+      parentJid,
+      operationGeneration
+    ));
+  }
+
   async linkCommunityGroup(
     childGroupJid: string,
     parentCommunityJid: string,
@@ -1708,6 +1723,140 @@ export class BaileysAdapter implements TransportAdapter {
       `Baileys lifecycle changed during community mutation ` +
       `(started ${operationGeneration}, current ${this.lifecycleGeneration}).`
     );
+  }
+
+  private async rearmNeverAttemptedCommunityLink(
+    childGroupJid: string,
+    parentCommunityJid: string,
+    operationGeneration: number
+  ): Promise<CommunitySubgroupLinkRearmResult> {
+    this.assertCommunityMutationGeneration(operationGeneration);
+    const ledgerKey = communityMutationLedgerKey(childGroupJid, parentCommunityJid);
+    const entry = await this.communityMutationLedgerEntry(ledgerKey, operationGeneration);
+    if (!entry) {
+      throw new Error(
+        `No durable Baileys community-link reconciliation exists for ${childGroupJid} ` +
+        `under ${parentCommunityJid}.`
+      );
+    }
+    if (
+      entry.operation !== 'link' ||
+      entry.state !== 'operator_required' ||
+      entry.mutationEpoch !== 0 ||
+      entry.lastMutationOutcome !== 'not_attempted'
+    ) {
+      throw this.communityMutationReconciliationError(
+        entry,
+        {
+          state: 'unreadable',
+          evidence: {
+            attempt: 1,
+            childParentCommunityJid: null,
+            parentListsChild: null
+          }
+        },
+        'operator_required',
+        'This durable community mutation is not an exact never-attempted epoch-zero link halt.'
+      );
+    }
+
+    const socket = await this.requireReadySocket();
+    this.assertCommunityMutationGeneration(operationGeneration);
+    if (socket !== this.socket || !this.ready) {
+      throw this.communityMutationGenerationError(operationGeneration);
+    }
+    let readiness: BaileysCommunityLinkReady;
+    try {
+      readiness = await assertBaileysCommunityLinkReadiness(
+        socket,
+        childGroupJid,
+        parentCommunityJid
+      );
+    } catch (error) {
+      if (!isBaileysCommunityLinkPreconditionError(error)) {
+        throw error;
+      }
+      const observedParent = platformWid(error.probe.child.linkedParent);
+      throw this.communityMutationReconciliationError(
+        entry,
+        {
+          state: observedParent && observedParent !== platformWid(parentCommunityJid)
+            ? 'conflict'
+            : 'unreadable',
+          evidence: {
+            attempt: 1,
+            childParentCommunityJid: observedParent || null,
+            parentListsChild: null,
+            childMetadataError: error.message
+          }
+        },
+        'operator_required',
+        'Fresh Baileys readiness did not permit explicit link rearming.',
+        'not_attempted',
+        error
+      );
+    }
+    this.assertCommunityMutationGeneration(operationGeneration);
+    if (socket !== this.socket || !this.ready) {
+      throw this.communityMutationGenerationError(operationGeneration);
+    }
+    this.rememberGroups([readiness.childMetadata, readiness.parentMetadata]);
+    const linkedGroups = await fetchBaileysCommunityLinkedGroupJids(socket, parentCommunityJid);
+    this.assertCommunityMutationGeneration(operationGeneration);
+    if (socket !== this.socket || !this.ready) {
+      throw this.communityMutationGenerationError(operationGeneration);
+    }
+
+    const observedParent = platformWid(readiness.childMetadata.linkedParent);
+    const parentListsChild = linkedGroups.linkedGroupJids.some(
+      (groupJid) => platformWid(groupJid) === platformWid(childGroupJid)
+    );
+    if (observedParent || parentListsChild) {
+      const observation: BaileysCommunityLinkObservation = {
+        state: observedParent && observedParent !== platformWid(parentCommunityJid)
+          ? 'conflict'
+          : parentListsChild
+            ? 'linked'
+            : 'unreadable',
+        evidence: {
+          attempt: 1,
+          childParentCommunityJid: observedParent || null,
+          parentListsChild
+        }
+      };
+      throw this.communityMutationReconciliationError(
+        entry,
+        observation,
+        'operator_required',
+        'The exact child and parent do not have strict authoritative unlinked state.'
+      );
+    }
+
+    const mutationAllowed = {
+      ...entry,
+      state: 'mutation_allowed',
+      negativeObservationCount: Math.min(
+        entry.negativeObservationCount + 1,
+        BAILEYS_COMMUNITY_STABLE_NEGATIVE_OBSERVATIONS
+      ),
+      recordedAt: new Date().toISOString()
+    } satisfies BaileysCommunityMutationLedgerEntry;
+    await this.putCommunityMutationLedgerEntry(
+      ledgerKey,
+      mutationAllowed,
+      operationGeneration
+    );
+    return {
+      childGroupJid: platformWid(childGroupJid),
+      parentCommunityJid: platformWid(parentCommunityJid),
+      recoveryDisposition: 'mutation_allowed',
+      mutationDisposition: 'not_attempted',
+      evidence: {
+        attempt: 1,
+        childParentCommunityJid: null,
+        parentListsChild: false
+      }
+    };
   }
 
   private async performVerifiedCommunityLinkMutation(

@@ -99,6 +99,9 @@ describe('OperatorConsoleProviderMethodService', () => {
         methodName: 'probeCommunitySubgroupLink',
         ownerProviderId: 'baileys'
       }, {
+        methodName: 'rearmNeverAttemptedCommunitySubgroupLink',
+        ownerProviderId: 'baileys'
+      }, {
         methodName: 'linkCommunityGroup',
         ownerProviderId: 'baileys'
       }, {

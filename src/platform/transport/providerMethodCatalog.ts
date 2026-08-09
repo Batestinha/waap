@@ -98,10 +98,12 @@ const WHATSMEOW_PLATFORM_METHODS: MethodMatcher = {
 
 const BAILEYS_PLATFORM_METHODS: MethodMatcher = {
   query: [
+    'rearmNeverAttemptedCommunitySubgroupLink',
     'linkCommunityGroup',
     'unlinkCommunityGroup'
   ],
   generateMessageTag: [
+    'rearmNeverAttemptedCommunitySubgroupLink',
     'linkCommunityGroup',
     'unlinkCommunityGroup'
   ],
@@ -119,6 +121,7 @@ const BAILEYS_PLATFORM_METHODS: MethodMatcher = {
     'getGroupParticipants',
     'getGroupCapabilities',
     'probeCommunitySubgroupLink',
+    'rearmNeverAttemptedCommunitySubgroupLink',
     'linkCommunityGroup',
     'unlinkCommunityGroup'
   ],

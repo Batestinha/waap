@@ -524,16 +524,12 @@ export function parseBaileysCommunityLinkedGroupsReadResponse(
     if (row.attrs.creator !== undefined) {
       assertUserJid(row.attrs.creator, 'community linked-groups creator JID');
     }
-    const children = nodeChildren(row, 'community linked-groups row');
-    if (children.length > 1 || children.some((child) => child.tag !== 'default_sub_group')) {
-      throw new Error('WhatsApp community linked-groups row returned unexpected child metadata.');
-    }
-    if (children[0]) {
-      assertNoAttributes(children[0], 'community linked-groups default subgroup marker');
-      if (nodeChildren(children[0], 'community linked-groups default subgroup marker').length > 0) {
-        throw new Error('WhatsApp community linked-groups default subgroup marker returned children.');
-      }
-    }
+    // A sub_groups result projects membership through the exact group row JID.
+    // WhatsApp may expand that row with ordinary group metadata; neither the
+    // pinned Baileys reader nor whatsmeow's GroupLinkTarget parser treats those
+    // children as part of the parent/child relation. Validate the node content
+    // shape, but deliberately do not reinterpret or reject expansion metadata.
+    nodeChildren(row, 'community linked-groups row');
     groupJids.push(groupJid);
   }
   return {
