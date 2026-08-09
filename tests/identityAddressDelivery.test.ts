@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Prisma, PrismaClient, WaIdentity } from '@prisma/client';
 import { IdentityAddressService } from '../src/platform/identity/identityAddressService';
+import { transportCapabilitySet } from '../src/platform/transport/capabilities';
+import { createTransportRouter } from '../src/platform/transport/router';
+import { MockTransportAdapter } from './support/transportTypes';
 
 describe('IdentityAddressService delivery authority', () => {
   it('keeps a persisted phone JID canonical and pins the known LID for whatsmeow delivery', async () => {
@@ -82,6 +85,67 @@ describe('IdentityAddressService delivery authority', () => {
     await expect(withLid.resolve('351962326736@c.us', 'baileys')).resolves.toMatchObject({
       deliveryChatId: '75570285142027@lid'
     });
+  });
+
+  it('authoritatively projects a known PN for Baileys group participant IQs', async () => {
+    const resolver = new IdentityAddressService(recipientDb({
+      identities: [identity({ id: 'ivo-id', wid: '351962326736@c.us' })],
+      aliases: [
+        { identityId: 'ivo-id', wid: '351962326736@c.us' },
+        { identityId: 'ivo-id', wid: '75570285142027@lid' }
+      ]
+    }));
+
+    await expect(resolver.resolveDeliveryAddress('75570285142027@lid', 'baileys'))
+      .resolves.toBe('75570285142027@lid');
+    await expect(resolver.resolveGroupParticipantAddress('75570285142027@lid', 'baileys'))
+      .resolves.toBe('351962326736@s.whatsapp.net');
+  });
+
+  it('fails closed when Baileys group participation has no authoritative PN', async () => {
+    const resolver = new IdentityAddressService(recipientDb({
+      identities: [identity({ id: 'lid-only-id', wid: '75570285142027@lid' })],
+      aliases: [{ identityId: 'lid-only-id', wid: '75570285142027@lid' }]
+    }));
+
+    await expect(resolver.resolveGroupParticipantAddress('75570285142027@lid', 'baileys'))
+      .rejects.toThrow(
+        'Authoritative phone address is unavailable for Baileys group participant 75570285142027@lid.'
+      );
+  });
+
+  it('routes Baileys community subgroup creation through the real authoritative PN projection', async () => {
+    const resolver = new IdentityAddressService(recipientDb({
+      identities: [identity({ id: 'ivo-id', wid: '351962326736@c.us' })],
+      aliases: [
+        { identityId: 'ivo-id', wid: '351962326736@c.us' },
+        { identityId: 'ivo-id', wid: '75570285142027@lid' }
+      ]
+    }));
+    const baileys = new MockTransportAdapter();
+    const transport = createTransportRouter([{
+      id: 'baileys',
+      adapter: baileys,
+      capabilities: transportCapabilitySet(['createCommunitySubgroup'])
+    }], { identityAddresses: resolver });
+
+    await transport.createCommunitySubgroup(
+      'Event Crew',
+      ['75570285142027@lid'],
+      'community@g.us'
+    );
+
+    expect(baileys.sentMessages).toEqual([
+      {
+        chatId: 'community@g.us',
+        kind: 'createCommunitySubgroup',
+        payload: {
+          childGroupJid: 'mock-created-community-subgroup-1@g.us',
+          title: 'Event Crew',
+          participantWids: ['351962326736@s.whatsapp.net']
+        }
+      }
+    ]);
   });
 
   it('rejects a transport-discovered PN/LID split instead of choosing or reassigning either principal', async () => {

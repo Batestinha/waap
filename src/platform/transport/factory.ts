@@ -20,6 +20,7 @@ export interface CreateRuntimeTransportOptions {
   methodPolicy?: TransportProviderMethodPolicy | undefined;
   identityAddresses: {
     resolveDeliveryAddress(wid: string, providerId: import('./transportTypes').TransportProviderRuntimeId): Promise<string>;
+    resolveGroupParticipantAddress(wid: string, providerId: import('./transportTypes').TransportProviderRuntimeId): Promise<string>;
     resolveMentionAddress(wid: string, providerId: import('./transportTypes').TransportProviderRuntimeId): Promise<string>;
   };
 }

@@ -23,6 +23,7 @@ import {
 
 const testIdentityAddresses = {
   resolveDeliveryAddress: async (wid: string) => wid,
+  resolveGroupParticipantAddress: async (wid: string) => wid,
   resolveMentionAddress: async (wid: string) => wid
 };
 
@@ -40,6 +41,7 @@ describe('createTransportRouter', () => {
   it('rejects oversized documents before identity addressing or provider invocation', async () => {
     const provider = new MockTransportAdapter();
     const resolveDeliveryAddress = vi.fn(async (wid: string) => wid);
+    const resolveGroupParticipantAddress = vi.fn(async (wid: string) => wid);
     const resolveMentionAddress = vi.fn(async (wid: string) => wid);
     const transport = createPlatformTransportRouter([{
       id: 'whatsmeow',
@@ -47,7 +49,11 @@ describe('createTransportRouter', () => {
       capabilities: transportCapabilitySet(['sendDocument'])
     }], {
       mode: 'hybrid',
-      identityAddresses: { resolveDeliveryAddress, resolveMentionAddress }
+      identityAddresses: {
+        resolveDeliveryAddress,
+        resolveGroupParticipantAddress,
+        resolveMentionAddress
+      }
     });
 
     await expect(transport.sendDocument('member@lid', {
@@ -65,6 +71,7 @@ describe('createTransportRouter', () => {
     });
 
     expect(resolveDeliveryAddress).not.toHaveBeenCalled();
+    expect(resolveGroupParticipantAddress).not.toHaveBeenCalled();
     expect(resolveMentionAddress).not.toHaveBeenCalled();
     expect(provider.sentMessages).toEqual([]);
   });
@@ -85,6 +92,7 @@ describe('createTransportRouter', () => {
   it('maps private targets, pins, and mentions only through the authoritative service', async () => {
     const provider = new MockTransportAdapter();
     const resolveDeliveryAddress = vi.fn(async () => '75570285142027@lid');
+    const resolveGroupParticipantAddress = vi.fn(async (wid: string) => wid);
     const resolveMentionAddress = vi.fn(async () => '351962326736@s.whatsapp.net');
     const transport = createPlatformTransportRouter([{
       id: 'whatsmeow',
@@ -92,7 +100,11 @@ describe('createTransportRouter', () => {
       capabilities: transportCapabilitySet(['sendText'])
     }], {
       mode: 'hybrid',
-      identityAddresses: { resolveDeliveryAddress, resolveMentionAddress }
+      identityAddresses: {
+        resolveDeliveryAddress,
+        resolveGroupParticipantAddress,
+        resolveMentionAddress
+      }
     });
 
     await transport.sendText('351962326736@c.us', 'private', {
@@ -120,6 +132,7 @@ describe('createTransportRouter', () => {
       }
     }]);
     expect(resolveDeliveryAddress).toHaveBeenCalledTimes(2);
+    expect(resolveGroupParticipantAddress).not.toHaveBeenCalled();
     expect(resolveMentionAddress).toHaveBeenCalledTimes(2);
   });
 
@@ -693,7 +706,11 @@ describe('createTransportRouter', () => {
       createGroupError: new Error('info query returned status 400: bad-request')
     });
     const baileysFeatures = new RecordingTransport('baileys@mock');
-    const transport = createTransportRouter([
+    const resolveGroupParticipantAddress = vi.fn(async (
+      wid: string,
+      providerId: TransportProviderRuntimeId
+    ) => providerId === 'baileys' ? 'voter@s.whatsapp.net' : wid);
+    const transport = createPlatformTransportRouter([
       {
         id: 'whatsmeow',
         adapter: primary,
@@ -706,7 +723,14 @@ describe('createTransportRouter', () => {
         capabilities: transportCapabilitySet(['start', 'stop', 'createGroup']),
         eventMode: 'silent'
       }
-    ], { mode: 'hybrid' });
+    ], {
+      mode: 'hybrid',
+      identityAddresses: {
+        resolveDeliveryAddress: async (wid) => wid,
+        resolveGroupParticipantAddress,
+        resolveMentionAddress: async (wid) => wid
+      }
+    });
 
     await expect(transport.createGroup('Event Crew', ['voter@lid'], {
       autoSendInviteV4: true
@@ -714,22 +738,27 @@ describe('createTransportRouter', () => {
       chatId: 'mock-created-group-1@g.us',
       title: 'Event Crew',
       participants: {
-        'voter@lid': {
+        'voter@s.whatsapp.net': {
           statusCode: 200
         }
       }
     });
 
     expect(primary.calls).toEqual(['createGroup:Event Crew:voter@lid']);
-    expect(baileysFeatures.calls).toEqual(['start', 'createGroup:Event Crew:voter@lid']);
+    expect(baileysFeatures.calls).toEqual(['start', 'createGroup:Event Crew:voter@s.whatsapp.net']);
+    expect(resolveGroupParticipantAddress.mock.calls).toEqual([
+      ['voter@lid', 'whatsmeow'],
+      ['voter@lid', 'baileys']
+    ]);
   });
 
   it('routes createCommunitySubgroup exclusively to Baileys with authoritative participant addresses', async () => {
     const stablePrimary = new RecordingTransport('whatsmeow@mock');
     const baileysOwner = new RecordingTransport('baileys@mock');
-    const resolveDeliveryAddress = vi.fn(async (wid: string, providerId: TransportProviderRuntimeId) =>
+    const resolveGroupParticipantAddress = vi.fn(async (wid: string, providerId: TransportProviderRuntimeId) =>
       providerId === 'baileys' && wid === 'member@lid' ? 'member@s.whatsapp.net' : wid
     );
+    const resolveDeliveryAddress = vi.fn(async (wid: string) => wid);
     const transport = createPlatformTransportRouter([
       {
         id: 'whatsmeow',
@@ -747,6 +776,7 @@ describe('createTransportRouter', () => {
       mode: 'hybrid',
       identityAddresses: {
         resolveDeliveryAddress,
+        resolveGroupParticipantAddress,
         resolveMentionAddress: async (wid) => wid
       }
     });
@@ -760,12 +790,70 @@ describe('createTransportRouter', () => {
       linkVerified: true
     });
 
-    expect(resolveDeliveryAddress).toHaveBeenCalledWith('member@lid', 'baileys');
+    expect(resolveGroupParticipantAddress).toHaveBeenCalledWith('member@lid', 'baileys');
+    expect(resolveDeliveryAddress).not.toHaveBeenCalled();
     expect(stablePrimary.calls).toEqual([]);
     expect(baileysOwner.calls).toEqual([
       'start',
       'createCommunitySubgroup:Event Crew:member@s.whatsapp.net:community@g.us'
     ]);
+  });
+
+  it('routes group membership IQ targets through the authoritative participant projection', async () => {
+    const provider = new MockTransportAdapter();
+    const resolveGroupParticipantAddress = vi.fn(async (
+      wid: string,
+      providerId: TransportProviderRuntimeId
+    ) => `${wid.split('@')[0]}@${providerId === 'web' ? 'c.us' : 's.whatsapp.net'}`);
+    const transport = createPlatformTransportRouter([{
+      id: 'baileys',
+      adapter: provider,
+      capabilities: transportCapabilitySet([
+        'addParticipant',
+        'addParticipantsWithHistory',
+        'removeParticipant',
+        'promoteParticipant',
+        'demoteParticipant',
+        'approveMembershipRequest',
+        'rejectMembershipRequest'
+      ])
+    }], {
+      identityAddresses: {
+        resolveDeliveryAddress: async (wid) => wid,
+        resolveGroupParticipantAddress,
+        resolveMentionAddress: async (wid) => wid
+      }
+    });
+
+    await transport.addParticipant('group@g.us', 'member-1@lid');
+    await transport.addParticipantsWithHistory(
+      'group@g.us',
+      ['member-2@lid', 'member-3@lid'],
+      { selectedMessageCount: 25 }
+    );
+    await transport.removeParticipant('group@g.us', 'member-4@lid');
+    await transport.promoteParticipant('group@g.us', 'member-5@lid');
+    await transport.demoteParticipant('group@g.us', 'member-6@lid');
+    await transport.approveMembershipRequest('group@g.us', 'member-7@lid');
+    await transport.rejectMembershipRequest('group@g.us', 'member-8@lid');
+
+    expect(provider.sentMessages).toEqual([
+      expect.objectContaining({ kind: 'addParticipant', payload: { participantWid: 'member-1@s.whatsapp.net' } }),
+      expect.objectContaining({
+        kind: 'addParticipantsWithHistory',
+        payload: {
+          participantWids: ['member-2@s.whatsapp.net', 'member-3@s.whatsapp.net'],
+          options: { selectedMessageCount: 25 }
+        }
+      }),
+      expect.objectContaining({ kind: 'removeParticipant', payload: { participantWid: 'member-4@s.whatsapp.net' } }),
+      expect.objectContaining({ kind: 'promoteParticipant', payload: { participantWid: 'member-5@s.whatsapp.net' } }),
+      expect.objectContaining({ kind: 'demoteParticipant', payload: { participantWid: 'member-6@s.whatsapp.net' } }),
+      expect.objectContaining({ kind: 'approveMembershipRequest', payload: { participantWid: 'member-7@s.whatsapp.net' } }),
+      expect.objectContaining({ kind: 'rejectMembershipRequest', payload: { participantWid: 'member-8@s.whatsapp.net' } })
+    ]);
+    expect(resolveGroupParticipantAddress).toHaveBeenCalledTimes(8);
+    expect(resolveGroupParticipantAddress.mock.calls.every(([, providerId]) => providerId === 'baileys')).toBe(true);
   });
 
   it('delegates a community link exactly once to its Baileys owner without router readback', async () => {

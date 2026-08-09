@@ -54,7 +54,7 @@ const PRIVATE_ADDRESS_FIRST_ARGUMENT_METHODS = new Set<TransportMethodName>([
   'isKnownContact',
   'saveContactToAddressBook'
 ]);
-const PRIVATE_ADDRESS_SECOND_ARGUMENT_METHODS = new Set<TransportMethodName>([
+const GROUP_PARTICIPANT_ADDRESS_SECOND_ARGUMENT_METHODS = new Set<TransportMethodName>([
   'addParticipant',
   'removeParticipant',
   'promoteParticipant',
@@ -62,7 +62,7 @@ const PRIVATE_ADDRESS_SECOND_ARGUMENT_METHODS = new Set<TransportMethodName>([
   'approveMembershipRequest',
   'rejectMembershipRequest'
 ]);
-const PRIVATE_ADDRESS_ARRAY_SECOND_ARGUMENT_METHODS = new Set<TransportMethodName>([
+const GROUP_PARTICIPANT_ADDRESS_ARRAY_SECOND_ARGUMENT_METHODS = new Set<TransportMethodName>([
   'createGroup',
   'createCommunitySubgroup',
   'addParticipantsWithHistory'
@@ -89,6 +89,7 @@ export interface TransportRouterOptions {
   methodPolicy?: TransportProviderMethodPolicy | undefined;
   identityAddresses?: {
     resolveDeliveryAddress(wid: string, providerId: TransportProviderRuntimeId): Promise<string>;
+    resolveGroupParticipantAddress(wid: string, providerId: TransportProviderRuntimeId): Promise<string>;
     resolveMentionAddress(wid: string, providerId: TransportProviderRuntimeId): Promise<string>;
   } | undefined;
 }
@@ -142,8 +143,8 @@ function sendAddressOptionsIndex(methodName: TransportMethodName): number | unde
 
 function transportMethodRequiresIdentityAddresses(methodName: TransportMethodName): boolean {
   return PRIVATE_ADDRESS_FIRST_ARGUMENT_METHODS.has(methodName)
-    || PRIVATE_ADDRESS_SECOND_ARGUMENT_METHODS.has(methodName)
-    || PRIVATE_ADDRESS_ARRAY_SECOND_ARGUMENT_METHODS.has(methodName);
+    || GROUP_PARTICIPANT_ADDRESS_SECOND_ARGUMENT_METHODS.has(methodName)
+    || GROUP_PARTICIPANT_ADDRESS_ARRAY_SECOND_ARGUMENT_METHODS.has(methodName);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -900,14 +901,14 @@ class TransportRouterCore {
       const wid = String(args[0] ?? '');
       resolvedArgs[0] = await this.identityAddresses.resolveDeliveryAddress(wid, providerId);
     }
-    if (PRIVATE_ADDRESS_SECOND_ARGUMENT_METHODS.has(methodName)) {
+    if (GROUP_PARTICIPANT_ADDRESS_SECOND_ARGUMENT_METHODS.has(methodName)) {
       const wid = String(args[1] ?? '');
-      resolvedArgs[1] = await this.identityAddresses.resolveDeliveryAddress(wid, providerId);
+      resolvedArgs[1] = await this.identityAddresses.resolveGroupParticipantAddress(wid, providerId);
     }
-    if (PRIVATE_ADDRESS_ARRAY_SECOND_ARGUMENT_METHODS.has(methodName)) {
+    if (GROUP_PARTICIPANT_ADDRESS_ARRAY_SECOND_ARGUMENT_METHODS.has(methodName)) {
       const wids = Array.isArray(args[1]) ? args[1].map(String) : [];
       resolvedArgs[1] = await Promise.all(
-        wids.map((wid) => this.identityAddresses!.resolveDeliveryAddress(wid, providerId))
+        wids.map((wid) => this.identityAddresses!.resolveGroupParticipantAddress(wid, providerId))
       );
     }
     const sendOptionsIndex = sendAddressOptionsIndex(methodName);
