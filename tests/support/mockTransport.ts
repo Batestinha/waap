@@ -23,6 +23,9 @@ import type {
   GroupCapabilities,
   GroupMetadataSnapshot,
   GroupParticipant,
+  GroupSettingsPatch,
+  GroupSettingsField,
+  GroupSettingsReconciliationResult,
   KnownChat,
   KnownContact,
   KnownGroup,
@@ -565,6 +568,17 @@ export class MockTransportAdapter implements TransportAdapter {
     this.sent.push({ chatId, kind: 'setGroupDisappearingMessages', payload: { durationSeconds } });
   }
 
+  async reconcileGroupSettings(
+    chatId: string,
+    settings: GroupSettingsPatch
+  ): Promise<GroupSettingsReconciliationResult> {
+    this.sent.push({ chatId, kind: 'reconcileGroupSettings', payload: { settings } });
+    return {
+      changedFields: groupSettingsFields(settings),
+      unchangedFields: []
+    };
+  }
+
   async setGroupReportToAdminMode(chatId: string, enabled: boolean): Promise<void> {
     this.sent.push({ chatId, kind: 'setGroupReportToAdminMode', payload: { enabled } });
   }
@@ -763,6 +777,17 @@ function cleanSendOptions(options: SendDocumentOptions | undefined): SendDocumen
 
 function compareMessagesByTimestamp(left: NormalizedMessage, right: NormalizedMessage): number {
   return left.timestamp.getTime() - right.timestamp.getTime();
+}
+
+function groupSettingsFields(settings: GroupSettingsPatch): GroupSettingsField[] {
+  const fields: GroupSettingsField[] = [];
+  if (settings.description !== undefined) fields.push('description');
+  if (settings.disappearingMessagesSeconds !== undefined) fields.push('disappearing_messages');
+  if (settings.infoAdminsOnly !== undefined) fields.push('info_admins_only');
+  if (settings.messagesAdminsOnly !== undefined) fields.push('messages_admins_only');
+  if (settings.addMembersAdminsOnly !== undefined) fields.push('add_members_admins_only');
+  if (settings.membershipApproval !== undefined) fields.push('membership_approval');
+  return fields;
 }
 
 function defaultMockGroupCapabilities(): GroupCapabilities {

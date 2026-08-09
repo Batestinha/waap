@@ -133,6 +133,25 @@ type ChatTextRequest struct {
 	Text   string `json:"text"`
 }
 
+type GroupSettingsPatch struct {
+	Description                 *string `json:"description,omitempty"`
+	DisappearingMessagesSeconds *int    `json:"disappearingMessagesSeconds,omitempty"`
+	InfoAdminsOnly              *bool   `json:"infoAdminsOnly,omitempty"`
+	MessagesAdminsOnly          *bool   `json:"messagesAdminsOnly,omitempty"`
+	AddMembersAdminsOnly        *bool   `json:"addMembersAdminsOnly,omitempty"`
+	MembershipApproval          *bool   `json:"membershipApproval,omitempty"`
+}
+
+type GroupSettingsReconcileRequest struct {
+	ChatID   string             `json:"chatId"`
+	Settings GroupSettingsPatch `json:"settings"`
+}
+
+type GroupSettingsReconcileResponse struct {
+	ChangedFields   []string `json:"changedFields"`
+	UnchangedFields []string `json:"unchangedFields"`
+}
+
 type ChatPictureRequest struct {
 	ChatID     string `json:"chatId"`
 	Filename   string `json:"filename,omitempty"`

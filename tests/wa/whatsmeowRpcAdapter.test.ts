@@ -533,6 +533,81 @@ describe('WhatsmeowRpcAdapter', () => {
     }));
   });
 
+  it('reconciles group settings in one daemon-owned desired-state operation', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
+      changedFields: ['description', 'membership_approval'],
+      unchangedFields: [
+        'disappearing_messages',
+        'info_admins_only',
+        'messages_admins_only',
+        'add_members_admins_only'
+      ]
+    }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+    const settings = {
+      description: '',
+      disappearingMessagesSeconds: 0,
+      infoAdminsOnly: false,
+      messagesAdminsOnly: false,
+      addMembersAdminsOnly: false,
+      membershipApproval: false
+    };
+
+    await expect(adapter.reconcileGroupSettings('group@g.us', settings)).resolves.toEqual({
+      changedFields: ['description', 'membership_approval'],
+      unchangedFields: [
+        'disappearing_messages',
+        'info_admins_only',
+        'messages_admins_only',
+        'add_members_admins_only'
+      ]
+    });
+
+    expect(fetchImpl).toHaveBeenCalledWith(
+      'http://127.0.0.1:32145/v1/groups/settings/reconcile',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ chatId: 'group@g.us', settings })
+      })
+    );
+  });
+
+  it('preserves the direct group-setting RPC endpoint contracts', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({ ok: true }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.setGroupDescription('group@g.us', '')).resolves.toBeUndefined();
+    await expect(adapter.setGroupDisappearingMessages('group@g.us', 0)).resolves.toBeUndefined();
+    await expect(adapter.setGroupInfoAdminsOnly('group@g.us', false)).resolves.toBeUndefined();
+    await expect(adapter.setGroupMessagesAdminsOnly('group@g.us', false)).resolves.toBeUndefined();
+    await expect(adapter.setGroupAddMembersAdminsOnly('group@g.us', false)).resolves.toBeUndefined();
+    await expect(adapter.setGroupMembershipApprovalMode('group@g.us', false)).resolves.toBeUndefined();
+
+    expect(fetchImpl.mock.calls.map(([url, init]) => [String(url), init?.body])).toEqual([
+      ['http://127.0.0.1:32145/v1/groups/description', JSON.stringify({ chatId: 'group@g.us', text: '' })],
+      [
+        'http://127.0.0.1:32145/v1/groups/disappearing-messages',
+        JSON.stringify({ chatId: 'group@g.us', durationSeconds: 0 })
+      ],
+      [
+        'http://127.0.0.1:32145/v1/groups/info-admins-only',
+        JSON.stringify({ chatId: 'group@g.us', enabled: false })
+      ],
+      [
+        'http://127.0.0.1:32145/v1/groups/messages-admins-only',
+        JSON.stringify({ chatId: 'group@g.us', enabled: false })
+      ],
+      [
+        'http://127.0.0.1:32145/v1/groups/add-members-admins-only',
+        JSON.stringify({ chatId: 'group@g.us', enabled: false })
+      ],
+      [
+        'http://127.0.0.1:32145/v1/groups/membership-approval',
+        JSON.stringify({ chatId: 'group@g.us', enabled: false })
+      ]
+    ]);
+  });
+
   it('reports a privacy-blocked participant as invited instead of added', async () => {
     const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
       participantWid: 'member@lid',

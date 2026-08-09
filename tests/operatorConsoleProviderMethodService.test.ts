@@ -96,6 +96,27 @@ describe('OperatorConsoleProviderMethodService', () => {
         methodName: 'getGroupMetadataSnapshot',
         ownerProviderId: 'whatsmeow'
       }, {
+        methodName: 'setGroupMessagesAdminsOnly',
+        ownerProviderId: 'whatsmeow'
+      }, {
+        methodName: 'setGroupInfoAdminsOnly',
+        ownerProviderId: 'whatsmeow'
+      }, {
+        methodName: 'setGroupAddMembersAdminsOnly',
+        ownerProviderId: 'whatsmeow'
+      }, {
+        methodName: 'setGroupMembershipApprovalMode',
+        ownerProviderId: 'whatsmeow'
+      }, {
+        methodName: 'setGroupDisappearingMessages',
+        ownerProviderId: 'whatsmeow'
+      }, {
+        methodName: 'reconcileGroupSettings',
+        ownerProviderId: 'whatsmeow'
+      }, {
+        methodName: 'setGroupDescription',
+        ownerProviderId: 'whatsmeow'
+      }, {
         methodName: 'probeCommunitySubgroupLink',
         ownerProviderId: 'baileys'
       }, {

@@ -96,6 +96,7 @@ var supportedMethods = []string{
 	"setGroupAddMembersAdminsOnly",
 	"setGroupMembershipApprovalMode",
 	"setGroupDisappearingMessages",
+	"reconcileGroupSettings",
 	"setGroupSubject",
 	"setGroupDescription",
 	"setGroupPicture",
@@ -128,6 +129,7 @@ type Server struct {
 	started             bool
 	messages            map[string][]journalMessage
 	messageObservations map[string]*messageObservationState
+	groupSettingsMu     sync.Mutex
 }
 
 type journalMessage struct {
@@ -202,6 +204,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/groups/add-members-admins-only", s.handleSetGroupAddMembersAdminsOnly)
 	mux.HandleFunc("POST /v1/groups/membership-approval", s.handleSetGroupMembershipApprovalMode)
 	mux.HandleFunc("POST /v1/groups/disappearing-messages", s.handleSetGroupDisappearingMessages)
+	mux.HandleFunc("POST /v1/groups/settings/reconcile", s.handleReconcileGroupSettings)
 	mux.HandleFunc("POST /v1/groups/subject", s.handleSetGroupSubject)
 	mux.HandleFunc("POST /v1/groups/description", s.handleSetGroupDescription)
 	mux.HandleFunc("POST /v1/groups/picture", s.handleSetGroupPicture)
@@ -1298,30 +1301,26 @@ func (s *Server) handleRejectMembership(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Server) handleSetGroupMessagesAdminsOnly(w http.ResponseWriter, r *http.Request) {
-	s.handleGroupBoolean(w, r, func(ctx context.Context, client *whatsmeow.Client, chat types.JID, enabled bool) error {
-		return client.SetGroupAnnounce(ctx, chat, enabled)
+	s.handleGroupBooleanSetting(w, r, func(enabled *bool) rpc.GroupSettingsPatch {
+		return rpc.GroupSettingsPatch{MessagesAdminsOnly: enabled}
 	})
 }
 
 func (s *Server) handleSetGroupInfoAdminsOnly(w http.ResponseWriter, r *http.Request) {
-	s.handleGroupBoolean(w, r, func(ctx context.Context, client *whatsmeow.Client, chat types.JID, enabled bool) error {
-		return client.SetGroupLocked(ctx, chat, enabled)
+	s.handleGroupBooleanSetting(w, r, func(enabled *bool) rpc.GroupSettingsPatch {
+		return rpc.GroupSettingsPatch{InfoAdminsOnly: enabled}
 	})
 }
 
 func (s *Server) handleSetGroupAddMembersAdminsOnly(w http.ResponseWriter, r *http.Request) {
-	s.handleGroupBoolean(w, r, func(ctx context.Context, client *whatsmeow.Client, chat types.JID, enabled bool) error {
-		mode := types.GroupMemberAddModeAllMember
-		if enabled {
-			mode = types.GroupMemberAddModeAdmin
-		}
-		return client.SetGroupMemberAddMode(ctx, chat, mode)
+	s.handleGroupBooleanSetting(w, r, func(enabled *bool) rpc.GroupSettingsPatch {
+		return rpc.GroupSettingsPatch{AddMembersAdminsOnly: enabled}
 	})
 }
 
 func (s *Server) handleSetGroupMembershipApprovalMode(w http.ResponseWriter, r *http.Request) {
-	s.handleGroupBoolean(w, r, func(ctx context.Context, client *whatsmeow.Client, chat types.JID, enabled bool) error {
-		return client.SetGroupJoinApprovalMode(ctx, chat, enabled)
+	s.handleGroupBooleanSetting(w, r, func(enabled *bool) rpc.GroupSettingsPatch {
+		return rpc.GroupSettingsPatch{MembershipApproval: enabled}
 	})
 }
 
@@ -1331,15 +1330,48 @@ func (s *Server) handleSetGroupDisappearingMessages(w http.ResponseWriter, r *ht
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	settings := rpc.GroupSettingsPatch{DisappearingMessagesSeconds: &request.DurationSeconds}
+	if err := validateGroupSettingsPatch(settings); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	client, chat, ok := s.clientAndChat(w, request.ChatID)
 	if !ok {
 		return
 	}
-	if err := client.SetDisappearingTimer(r.Context(), chat, time.Duration(request.DurationSeconds)*time.Second, time.Now()); err != nil {
+	_, err := s.reconcileGroupSettings(
+		r.Context(),
+		client,
+		chat,
+		settings,
+	)
+	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	writeGroupSettingsMutationOK(w)
+}
+
+func (s *Server) handleReconcileGroupSettings(w http.ResponseWriter, r *http.Request) {
+	var request rpc.GroupSettingsReconcileRequest
+	if err := decodeRequiredJSON(r, &request); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := validateGroupSettingsPatch(request.Settings); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	client, chat, ok := s.clientAndChat(w, request.ChatID)
+	if !ok {
+		return
+	}
+	result, err := s.reconcileGroupSettings(r.Context(), client, chat, request.Settings)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
 }
 
 func (s *Server) handleSetGroupSubject(w http.ResponseWriter, r *http.Request) {
@@ -1369,10 +1401,20 @@ func (s *Server) handleSetGroupDescription(w http.ResponseWriter, r *http.Reques
 	if !ok {
 		return
 	}
-	if err := client.SetGroupDescription(r.Context(), chat, request.Text); err != nil {
+	_, err := s.reconcileGroupSettings(
+		r.Context(),
+		client,
+		chat,
+		rpc.GroupSettingsPatch{Description: &request.Text},
+	)
+	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	writeGroupSettingsMutationOK(w)
+}
+
+func writeGroupSettingsMutationOK(w http.ResponseWriter) {
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
@@ -4358,10 +4400,10 @@ func (s *Server) handleMembershipChange(w http.ResponseWriter, r *http.Request, 
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
-func (s *Server) handleGroupBoolean(
+func (s *Server) handleGroupBooleanSetting(
 	w http.ResponseWriter,
 	r *http.Request,
-	fn func(context.Context, *whatsmeow.Client, types.JID, bool) error,
+	patch func(*bool) rpc.GroupSettingsPatch,
 ) {
 	var request rpc.ChatBooleanRequest
 	if err := decodeRequiredJSON(r, &request); err != nil {
@@ -4372,11 +4414,167 @@ func (s *Server) handleGroupBoolean(
 	if !ok {
 		return
 	}
-	if err := fn(r.Context(), client, chat, request.Enabled); err != nil {
+	_, err := s.reconcileGroupSettings(r.Context(), client, chat, patch(&request.Enabled))
+	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	writeGroupSettingsMutationOK(w)
+}
+
+const (
+	groupSettingsFieldDescription          = "description"
+	groupSettingsFieldDisappearingMessages = "disappearing_messages"
+	groupSettingsFieldInfoAdminsOnly       = "info_admins_only"
+	groupSettingsFieldMessagesAdminsOnly   = "messages_admins_only"
+	groupSettingsFieldAddMembersAdminsOnly = "add_members_admins_only"
+	groupSettingsFieldMembershipApproval   = "membership_approval"
+)
+
+type groupSettingsClient interface {
+	GetGroupInfo(context.Context, types.JID) (*types.GroupInfo, error)
+	SetGroupTopicWithKnownPreviousID(context.Context, types.JID, string, string, string) error
+	SetDisappearingTimer(context.Context, types.JID, time.Duration, time.Time) error
+	SetGroupLocked(context.Context, types.JID, bool) error
+	SetGroupAnnounce(context.Context, types.JID, bool) error
+	SetGroupMemberAddMode(context.Context, types.JID, types.GroupMemberAddMode) error
+	SetGroupJoinApprovalMode(context.Context, types.JID, bool) error
+}
+
+func validateGroupSettingsPatch(settings rpc.GroupSettingsPatch) error {
+	if settings.DisappearingMessagesSeconds != nil && *settings.DisappearingMessagesSeconds < 0 {
+		return errors.New("disappearingMessagesSeconds must be zero or greater")
+	}
+	if settings.DisappearingMessagesSeconds != nil &&
+		uint64(*settings.DisappearingMessagesSeconds) > uint64(^uint32(0)) {
+		return errors.New("disappearingMessagesSeconds exceeds the provider limit")
+	}
+	if settings.Description == nil &&
+		settings.DisappearingMessagesSeconds == nil &&
+		settings.InfoAdminsOnly == nil &&
+		settings.MessagesAdminsOnly == nil &&
+		settings.AddMembersAdminsOnly == nil &&
+		settings.MembershipApproval == nil {
+		return errors.New("at least one group setting is required")
+	}
+	return nil
+}
+
+func (s *Server) reconcileGroupSettings(
+	ctx context.Context,
+	client groupSettingsClient,
+	chat types.JID,
+	settings rpc.GroupSettingsPatch,
+) (rpc.GroupSettingsReconcileResponse, error) {
+	if err := validateGroupSettingsPatch(settings); err != nil {
+		return rpc.GroupSettingsReconcileResponse{}, err
+	}
+	s.groupSettingsMu.Lock()
+	defer s.groupSettingsMu.Unlock()
+	return reconcileGroupSettingsWithClient(ctx, client, chat, settings)
+}
+
+func reconcileGroupSettingsWithClient(
+	ctx context.Context,
+	client groupSettingsClient,
+	chat types.JID,
+	settings rpc.GroupSettingsPatch,
+) (rpc.GroupSettingsReconcileResponse, error) {
+	result := rpc.GroupSettingsReconcileResponse{
+		ChangedFields:   []string{},
+		UnchangedFields: []string{},
+	}
+	info, err := client.GetGroupInfo(ctx, chat)
+	if err != nil {
+		return result, fmt.Errorf("get authoritative group settings: %w", err)
+	}
+	if info == nil {
+		return result, errors.New("get authoritative group settings: provider returned no group info")
+	}
+
+	markUnchanged := func(field string) {
+		result.UnchangedFields = append(result.UnchangedFields, field)
+	}
+	markChanged := func(field string) {
+		result.ChangedFields = append(result.ChangedFields, field)
+	}
+	if settings.Description != nil {
+		currentDescription := info.Topic
+		if info.TopicDeleted {
+			currentDescription = ""
+		}
+		if currentDescription == *settings.Description {
+			markUnchanged(groupSettingsFieldDescription)
+		} else if err := client.SetGroupTopicWithKnownPreviousID(
+			ctx,
+			chat,
+			info.TopicID,
+			"",
+			*settings.Description,
+		); err != nil {
+			return result, fmt.Errorf("reconcile group description: %w", err)
+		} else {
+			markChanged(groupSettingsFieldDescription)
+		}
+	}
+	if settings.DisappearingMessagesSeconds != nil {
+		desiredSeconds := *settings.DisappearingMessagesSeconds
+		matches := (!info.IsEphemeral && desiredSeconds == 0) ||
+			(info.IsEphemeral && desiredSeconds > 0 && info.DisappearingTimer == uint32(desiredSeconds))
+		if matches {
+			markUnchanged(groupSettingsFieldDisappearingMessages)
+		} else if err := client.SetDisappearingTimer(
+			ctx,
+			chat,
+			time.Duration(desiredSeconds)*time.Second,
+			time.Now(),
+		); err != nil {
+			return result, fmt.Errorf("reconcile group disappearing messages: %w", err)
+		} else {
+			markChanged(groupSettingsFieldDisappearingMessages)
+		}
+	}
+	if settings.InfoAdminsOnly != nil {
+		if info.IsLocked == *settings.InfoAdminsOnly {
+			markUnchanged(groupSettingsFieldInfoAdminsOnly)
+		} else if err := client.SetGroupLocked(ctx, chat, *settings.InfoAdminsOnly); err != nil {
+			return result, fmt.Errorf("reconcile group info permission: %w", err)
+		} else {
+			markChanged(groupSettingsFieldInfoAdminsOnly)
+		}
+	}
+	if settings.MessagesAdminsOnly != nil {
+		if info.IsAnnounce == *settings.MessagesAdminsOnly {
+			markUnchanged(groupSettingsFieldMessagesAdminsOnly)
+		} else if err := client.SetGroupAnnounce(ctx, chat, *settings.MessagesAdminsOnly); err != nil {
+			return result, fmt.Errorf("reconcile group message permission: %w", err)
+		} else {
+			markChanged(groupSettingsFieldMessagesAdminsOnly)
+		}
+	}
+	if settings.AddMembersAdminsOnly != nil {
+		desiredMode := types.GroupMemberAddModeAllMember
+		if *settings.AddMembersAdminsOnly {
+			desiredMode = types.GroupMemberAddModeAdmin
+		}
+		if info.MemberAddMode == desiredMode {
+			markUnchanged(groupSettingsFieldAddMembersAdminsOnly)
+		} else if err := client.SetGroupMemberAddMode(ctx, chat, desiredMode); err != nil {
+			return result, fmt.Errorf("reconcile group member-add permission: %w", err)
+		} else {
+			markChanged(groupSettingsFieldAddMembersAdminsOnly)
+		}
+	}
+	if settings.MembershipApproval != nil {
+		if info.IsJoinApprovalRequired == *settings.MembershipApproval {
+			markUnchanged(groupSettingsFieldMembershipApproval)
+		} else if err := client.SetGroupJoinApprovalMode(ctx, chat, *settings.MembershipApproval); err != nil {
+			return result, fmt.Errorf("reconcile group membership approval: %w", err)
+		} else {
+			markChanged(groupSettingsFieldMembershipApproval)
+		}
+	}
+	return result, nil
 }
 
 func (s *Server) handleInviteCode(w http.ResponseWriter, r *http.Request, reset bool) {

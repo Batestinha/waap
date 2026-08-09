@@ -56,6 +56,8 @@ import type {
   GroupCapabilities,
   GroupMetadataSnapshot,
   GroupParticipant,
+  GroupSettingsPatch,
+  GroupSettingsReconciliationResult,
   KnownContact,
   KnownGroup,
   NormalizedMessage,
@@ -989,6 +991,13 @@ export class BaileysAdapter implements TransportAdapter {
   async setGroupDisappearingMessages(chatId: string, durationSeconds: number): Promise<void> {
     const socket = await this.requireReadySocket();
     await socket.groupToggleEphemeral(requireBaileysJid(chatId), durationSeconds);
+  }
+
+  reconcileGroupSettings(
+    _chatId: string,
+    _settings: GroupSettingsPatch
+  ): Promise<GroupSettingsReconciliationResult> {
+    return this.unsupported('reconcileGroupSettings');
   }
 
   setGroupReportToAdminMode(_chatId: string, _enabled: boolean): Promise<void> {

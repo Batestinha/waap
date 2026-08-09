@@ -76,6 +76,8 @@ import type {
   GroupCapabilities,
   GroupMetadataSnapshot,
   GroupParticipant,
+  GroupSettingsPatch,
+  GroupSettingsReconciliationResult,
   JsonValue,
   KnownChat,
   KnownContact,
@@ -1342,6 +1344,13 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     await this.setVerifiedGroupProperty(chatId, ['ephemeral'], durationSeconds, (raw) =>
       Number(raw.ephemeralDuration) === durationSeconds
     );
+  }
+
+  reconcileGroupSettings(
+    _chatId: string,
+    _settings: GroupSettingsPatch
+  ): Promise<GroupSettingsReconciliationResult> {
+    return Promise.reject(new Error('WhatsApp Web transport does not own reconcileGroupSettings.'));
   }
 
   async setGroupReportToAdminMode(chatId: string, enabled: boolean): Promise<void> {

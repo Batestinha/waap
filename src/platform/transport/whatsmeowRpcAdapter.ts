@@ -42,6 +42,8 @@ import type {
   GroupCapabilities,
   GroupMetadataSnapshot,
   GroupParticipant,
+  GroupSettingsPatch,
+  GroupSettingsReconciliationResult,
   KnownContact,
   KnownGroup,
   NormalizedMessage,
@@ -925,6 +927,17 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
 
   async setGroupDisappearingMessages(chatId: string, durationSeconds: number): Promise<void> {
     await this.postOk('/v1/groups/disappearing-messages', { chatId, durationSeconds });
+  }
+
+  reconcileGroupSettings(
+    chatId: string,
+    settings: GroupSettingsPatch
+  ): Promise<GroupSettingsReconciliationResult> {
+    return this.request<GroupSettingsReconciliationResult>(
+      'POST',
+      '/v1/groups/settings/reconcile',
+      { chatId, settings }
+    );
   }
 
   setGroupReportToAdminMode(_chatId: string, _enabled: boolean): Promise<void> {

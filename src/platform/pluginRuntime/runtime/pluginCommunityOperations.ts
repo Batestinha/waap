@@ -78,12 +78,7 @@ export type ManagedCommunitySubgroupProvisioningStage =
   | 'reconcile_attendees'
   | 'link_parent'
   | 'register_linked_child'
-  | 'set_description'
-  | 'set_disappearing_messages'
-  | 'set_info_permission'
-  | 'set_message_permission'
-  | 'set_member_add_permission'
-  | 'set_membership_approval'
+  | 'reconcile_settings'
   | 'reconcile_parent_policy';
 
 export interface ManagedCommunitySubgroupProvisioningContext {
@@ -653,49 +648,20 @@ async function configureManagedCommunitySubgroup(
   };
   const policy = input.creationPolicy;
   const description = input.description?.trim();
-  if (description) {
-    await createPostCreateSubgroupStage(
-      'set_description',
-      provisioning,
-      () => deps.transport.setGroupDescription(input.created.chatId, description)
-    );
-  }
   await createPostCreateSubgroupStage(
-    'set_disappearing_messages',
+    'reconcile_settings',
     provisioning,
-    () => deps.transport.setGroupDisappearingMessages(
+    () => deps.transport.reconcileGroupSettings(
       input.created.chatId,
-      disappearingMessagesSeconds(policy.disappearingMessages)
+      {
+        ...(description ? { description } : {}),
+        disappearingMessagesSeconds: disappearingMessagesSeconds(policy.disappearingMessages),
+        infoAdminsOnly: policy.infoEditPermission === 'admins_only',
+        messagesAdminsOnly: policy.sendMessagesPermission === 'admins_only',
+        addMembersAdminsOnly: policy.memberAddPermission === 'admins_only',
+        membershipApproval: policy.joinApproval
+      }
     )
-  );
-  await createPostCreateSubgroupStage(
-    'set_info_permission',
-    provisioning,
-    () => deps.transport.setGroupInfoAdminsOnly(
-      input.created.chatId,
-      policy.infoEditPermission === 'admins_only'
-    )
-  );
-  await createPostCreateSubgroupStage(
-    'set_message_permission',
-    provisioning,
-    () => deps.transport.setGroupMessagesAdminsOnly(
-      input.created.chatId,
-      policy.sendMessagesPermission === 'admins_only'
-    )
-  );
-  await createPostCreateSubgroupStage(
-    'set_member_add_permission',
-    provisioning,
-    () => deps.transport.setGroupAddMembersAdminsOnly(
-      input.created.chatId,
-      policy.memberAddPermission === 'admins_only'
-    )
-  );
-  await createPostCreateSubgroupStage(
-    'set_membership_approval',
-    provisioning,
-    () => deps.transport.setGroupMembershipApprovalMode(input.created.chatId, policy.joinApproval)
   );
 }
 
@@ -1357,18 +1323,8 @@ function managedCommunitySubgroupProvisioningStageLabel(
       return 'linking standalone group to parent community';
     case 'register_linked_child':
       return 'registering linked community child';
-    case 'set_description':
-      return 'setting subgroup description';
-    case 'set_disappearing_messages':
-      return 'setting subgroup disappearing messages';
-    case 'set_info_permission':
-      return 'setting subgroup info permission';
-    case 'set_message_permission':
-      return 'setting subgroup message permission';
-    case 'set_member_add_permission':
-      return 'setting subgroup member-add permission';
-    case 'set_membership_approval':
-      return 'setting subgroup membership approval';
+    case 'reconcile_settings':
+      return 'reconciling subgroup settings';
     case 'reconcile_parent_policy':
       return 'reconciling parent community policy';
   }

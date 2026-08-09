@@ -286,6 +286,7 @@ describe('PluginCommunityOperations', () => {
   it('creates managed community subgroups with enforced parent and child defaults', async () => {
     const calls: string[] = [];
     const transport = {
+      reconcileGroupSettings: groupSettingsReconciler(calls),
       getGroupCapabilities: vi.fn(async () => capabilities()),
       setCommunityGroupCreateEveryoneAllowed: vi.fn(async (chatId: string, enabled: boolean) => {
         calls.push(`parent-group-create:${chatId}:${String(enabled)}`);
@@ -381,15 +382,18 @@ describe('PluginCommunityOperations', () => {
     });
     expect(groups.syncGroupCommunityMetadata).not.toHaveBeenCalled();
     expect(groups.attach).toHaveBeenCalledWith('scope-1', 'child@g.us', 'Launch Crew');
+    expect(transport.reconcileGroupSettings).toHaveBeenCalledWith('child@g.us', {
+      description: 'Coordination',
+      disappearingMessagesSeconds: 0,
+      infoAdminsOnly: true,
+      messagesAdminsOnly: false,
+      addMembersAdminsOnly: false,
+      membershipApproval: false
+    });
     expect(calls).toEqual([
       'create',
       'attach',
-      'description:child@g.us:Coordination',
-      'disappearing:child@g.us:0',
-      'info:child@g.us:true',
-      'messages:child@g.us:false',
-      'member-add:child@g.us:false',
-      'approval:child@g.us:false',
+      'settings:child@g.us',
       'attach',
       'link',
       'register',
@@ -402,6 +406,7 @@ describe('PluginCommunityOperations', () => {
   it('applies custom managed community subgroup creation policy', async () => {
     const calls: string[] = [];
     const transport = {
+      reconcileGroupSettings: groupSettingsReconciler(calls),
       getGroupCapabilities: vi.fn(async () => capabilities()),
       setCommunityGroupCreateEveryoneAllowed: vi.fn(async (chatId: string, enabled: boolean) => {
         calls.push(`parent-group-create:${chatId}:${String(enabled)}`);
@@ -482,13 +487,16 @@ describe('PluginCommunityOperations', () => {
       [],
       []
     );
+    expect(transport.reconcileGroupSettings).toHaveBeenCalledWith('child@g.us', {
+      disappearingMessagesSeconds: 604800,
+      infoAdminsOnly: false,
+      messagesAdminsOnly: true,
+      addMembersAdminsOnly: true,
+      membershipApproval: true
+    });
     expect(calls).toEqual([
       'create',
-      'disappearing:child@g.us:604800',
-      'info:child@g.us:false',
-      'messages:child@g.us:true',
-      'member-add:child@g.us:true',
-      'approval:child@g.us:true',
+      'settings:child@g.us',
       'link',
       'register',
       'parent-group-create:community@g.us:true',
@@ -499,6 +507,7 @@ describe('PluginCommunityOperations', () => {
   it('continues subgroup creation when parent community policy sync is rejected', async () => {
     const calls: string[] = [];
     const transport = {
+      reconcileGroupSettings: groupSettingsReconciler(calls),
       getGroupCapabilities: vi.fn(async () => capabilities()),
       setCommunityGroupCreateEveryoneAllowed: vi.fn(async () => {
         calls.push('parent-group-create-failed');
@@ -572,7 +581,7 @@ describe('PluginCommunityOperations', () => {
     expect(calls).toEqual([
       'create',
       'attach',
-      'member-add:child@g.us:false',
+      'settings:child@g.us',
       'attach',
       'link',
       'register',
@@ -633,6 +642,7 @@ describe('PluginCommunityOperations', () => {
 
     };
     const transport = {
+      reconcileGroupSettings: groupSettingsReconciler(),
       getGroupCapabilities: vi.fn(async () => capabilities()),
       createCommunitySubgroupCandidate: vi.fn(async () => invalidCreated)
     };
@@ -770,6 +780,7 @@ describe('PluginCommunityOperations', () => {
   it('does not gate candidate creation on generic parent capability readback', async () => {
     const calls: string[] = [];
     const transport = {
+      reconcileGroupSettings: groupSettingsReconciler(calls),
       getGroupCapabilities: vi.fn(async () => {
         calls.push('capability-failed');
         throw new Error('info query returned status 429: rate-overlimit');
@@ -849,7 +860,7 @@ describe('PluginCommunityOperations', () => {
     expect(calls).toEqual([
       'create',
       'attach',
-      'member-add:child@g.us:false',
+      'settings:child@g.us',
       'attach',
       'link',
       'register',
@@ -861,6 +872,7 @@ describe('PluginCommunityOperations', () => {
   it('creates a standalone candidate before first-class linking and attendee reconciliation', async () => {
     const calls: string[] = [];
     const transport = {
+      reconcileGroupSettings: groupSettingsReconciler(calls),
       getGroupCapabilities: vi.fn(async () => capabilities()),
       setCommunityGroupCreateEveryoneAllowed: vi.fn(async (chatId: string, enabled: boolean) => {
         calls.push(`parent-group-create:${chatId}:${String(enabled)}`);
@@ -951,11 +963,7 @@ describe('PluginCommunityOperations', () => {
     expect(calls).toEqual([
       'create-subgroup',
       'attach',
-      'disappearing:child@g.us:0',
-      'info:child@g.us:true',
-      'messages:child@g.us:false',
-      'member-add:child@g.us:false',
-      'approval:child@g.us:false',
+      'settings:child@g.us',
       'attach',
       'link',
       'register',
@@ -968,6 +976,7 @@ describe('PluginCommunityOperations', () => {
   it('keeps attendees out of candidate creation and reconciles them only after linking', async () => {
     const calls: string[] = [];
     const transport = {
+      reconcileGroupSettings: groupSettingsReconciler(),
       getGroupCapabilities: vi.fn(async () => capabilities()),
       setCommunityGroupCreateEveryoneAllowed: vi.fn(async () => undefined),
       setCommunityMemberAddEveryoneAllowed: vi.fn(async () => undefined),
@@ -1040,6 +1049,7 @@ describe('PluginCommunityOperations', () => {
 
   it('uses service-selected authoritative addresses when creating attendee groups', async () => {
     const transport = {
+      reconcileGroupSettings: groupSettingsReconciler(),
       getGroupCapabilities: vi.fn(async () => capabilities()),
       setCommunityGroupCreateEveryoneAllowed: vi.fn(async () => undefined),
       setCommunityMemberAddEveryoneAllowed: vi.fn(async () => undefined),
@@ -1113,6 +1123,7 @@ describe('PluginCommunityOperations', () => {
     const calls: string[] = [];
     let currentParticipants = participants('bot@c.us');
     const transport = {
+      reconcileGroupSettings: groupSettingsReconciler(),
       getGroupCapabilities: vi.fn(async () => capabilities()),
       setCommunityGroupCreateEveryoneAllowed: vi.fn(async () => undefined),
       setCommunityMemberAddEveryoneAllowed: vi.fn(async () => undefined),
@@ -1198,6 +1209,7 @@ describe('PluginCommunityOperations', () => {
       isInviteV4Sent: true
     };
     const transport = {
+      reconcileGroupSettings: groupSettingsReconciler(calls),
       getGroupCapabilities: vi.fn(async () => capabilities()),
       setCommunityGroupCreateEveryoneAllowed: vi.fn(async () => undefined),
       setCommunityMemberAddEveryoneAllowed: vi.fn(async () => undefined),
@@ -1300,8 +1312,7 @@ describe('PluginCommunityOperations', () => {
     expect(calls).toEqual([
       'create',
       'attach',
-      'member-add',
-      'approval',
+      'settings:child@g.us',
       'attach',
       'link',
       'invite:351100000001@c.us',
@@ -2679,6 +2690,16 @@ function participants(...wids: string[]) {
   return wids.map((wid) => ({ wid, isAdmin: false, isSuperAdmin: false }));
 }
 
+function groupSettingsReconciler(calls?: string[]) {
+  return vi.fn(async (chatId: string) => {
+    calls?.push(`settings:${chatId}`);
+    return {
+      changedFields: [],
+      unchangedFields: []
+    };
+  });
+}
+
 function verifiedCommunitySubgroup<T extends {
   chatId: string;
   title: string;
@@ -2697,6 +2718,7 @@ function managedSubgroupPolicyHarness(
 ) {
   let childSequence = 0;
   const transport = {
+    reconcileGroupSettings: groupSettingsReconciler(),
     getGroupCapabilities: vi.fn(async () => capabilities()),
     setCommunityGroupCreateEveryoneAllowed,
     setCommunityMemberAddEveryoneAllowed,

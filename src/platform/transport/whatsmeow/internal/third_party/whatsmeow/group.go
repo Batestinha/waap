@@ -372,6 +372,17 @@ func (cli *Client) SetGroupTopic(ctx context.Context, jid types.JID, previousID,
 		}
 		previousID = oldInfo.TopicID
 	}
+	return cli.setGroupTopic(ctx, jid, previousID, newID, topic)
+}
+
+// SetGroupTopicWithKnownPreviousID updates the topic using an authoritative previous topic ID
+// that was already read by the caller. Unlike SetGroupTopic, an empty previousID means that the
+// group has no previous topic and does not trigger another metadata query.
+func (cli *Client) SetGroupTopicWithKnownPreviousID(ctx context.Context, jid types.JID, previousID, newID, topic string) error {
+	return cli.setGroupTopic(ctx, jid, previousID, newID, topic)
+}
+
+func (cli *Client) setGroupTopic(ctx context.Context, jid types.JID, previousID, newID, topic string) error {
 	if newID == "" {
 		newID = cli.GenerateMessageID()
 	}

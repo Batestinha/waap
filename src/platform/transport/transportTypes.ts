@@ -463,6 +463,28 @@ export interface CreateCommunityOptions {
   description?: string | undefined;
 }
 
+export type GroupSettingsField =
+  | 'description'
+  | 'disappearing_messages'
+  | 'info_admins_only'
+  | 'messages_admins_only'
+  | 'add_members_admins_only'
+  | 'membership_approval';
+
+export interface GroupSettingsPatch {
+  description?: string | undefined;
+  disappearingMessagesSeconds?: number | undefined;
+  infoAdminsOnly?: boolean | undefined;
+  messagesAdminsOnly?: boolean | undefined;
+  addMembersAdminsOnly?: boolean | undefined;
+  membershipApproval?: boolean | undefined;
+}
+
+export interface GroupSettingsReconciliationResult {
+  changedFields: GroupSettingsField[];
+  unchangedFields: GroupSettingsField[];
+}
+
 export type JsonValue =
   | string
   | number
@@ -977,6 +999,10 @@ export interface TransportAdapter {
   setGroupAddMembersAdminsOnly(chatId: string, enabled: boolean): Promise<void>;
   setGroupMembershipApprovalMode(chatId: string, enabled: boolean): Promise<void>;
   setGroupDisappearingMessages(chatId: string, durationSeconds: number): Promise<void>;
+  reconcileGroupSettings(
+    chatId: string,
+    settings: GroupSettingsPatch
+  ): Promise<GroupSettingsReconciliationResult>;
   setGroupReportToAdminMode(chatId: string, enabled: boolean): Promise<void>;
   setCommunityMemberAddEveryoneAllowed(chatId: string, enabled: boolean): Promise<void>;
   setCommunityGroupCreateEveryoneAllowed(chatId: string, enabled: boolean): Promise<void>;
