@@ -446,9 +446,21 @@ The dependency update scheduler checks on startup by default, then every `DEPEND
 docker compose run --rm operator-console npm run typecheck
 docker compose run --rm operator-console npm run lint
 docker compose run --rm operator-console npm test
+
+# Run one test file (the operator-console build and language-pack check still run).
+docker compose run --rm operator-console npm test -- tests/commandParser.test.ts
+
+# Run one named test from that file.
+docker compose run --rm operator-console npm test -- tests/commandParser.test.ts -t "supports quoted arguments"
+
+# Limit Vitest CPU use during a targeted run.
+docker compose run --rm operator-console npm test -- tests/commandParser.test.ts --maxWorkers=1 --no-file-parallelism
+
+# Run tests affected by the current Git changes.
+docker compose run --rm operator-console npm test -- --changed
 ```
 
-Tests use mock transports and do not require a live WhatsApp session.
+Tests use mock transports and do not require a live WhatsApp session. Arguments after `npm test --` are passed to Vitest; without arguments, `npm test` runs the complete test suite.
 
 ## Troubleshooting
 
