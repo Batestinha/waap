@@ -64,10 +64,11 @@ import type {
   CommunityLinkedGroup,
   CommunityGroupSuggestion,
   CommunityGroupSuggestionRejectionResult,
+  CommunitySubgroupLinkProbe,
   CreateCommunityOptions,
   CreateGroupOptions,
   CreatedCommunity,
-  CreatedCommunitySubgroup,
+  CreatedCommunitySubgroupCandidate,
   CreatedGroup,
   CreatedGroupParticipantResult,
   DownloadedMedia,
@@ -1067,12 +1068,11 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     return attemptCreateGroup(resolvedParticipantWids, 'authoritative');
   }
 
-  createCommunitySubgroup(
+  createCommunitySubgroupCandidate(
     _title: string,
-    _participantWids: string[],
     _parentCommunityJid: string
-  ): Promise<CreatedCommunitySubgroup> {
-    return Promise.reject(new Error('createCommunitySubgroup is owned by baileys.'));
+  ): Promise<CreatedCommunitySubgroupCandidate> {
+    return Promise.reject(new Error('createCommunitySubgroupCandidate is owned by baileys.'));
   }
 
   async createCommunity(title: string, options: CreateCommunityOptions = {}): Promise<CreatedCommunity> {
@@ -1422,6 +1422,14 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
 
   linkCommunityGroup(_childGroupJid: string, _parentCommunityJid: string): Promise<void> {
     return Promise.reject(new Error('linkCommunityGroup is owned by baileys.'));
+  }
+
+  probeCommunitySubgroupLink(
+    _childGroupJid: string,
+    _parentCommunityJid: string,
+    _expectedParticipantWids?: string[]
+  ): Promise<CommunitySubgroupLinkProbe> {
+    return Promise.reject(new Error('probeCommunitySubgroupLink is owned by baileys.'));
   }
 
   unlinkCommunityGroup(_childGroupJid: string, _parentCommunityJid: string): Promise<void> {

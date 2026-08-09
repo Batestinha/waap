@@ -327,9 +327,59 @@ export interface CreatedGroup {
   participants: Record<string, CreatedGroupParticipantResult>;
 }
 
-export interface CreatedCommunitySubgroup extends CreatedGroup {
+export interface CreatedCommunitySubgroupCandidate extends CreatedGroup {
+  intendedParentCommunityJid: string;
+}
+
+export type CommunitySubgroupLinkProbeBlockerCode =
+  | 'connected_identity_unavailable'
+  | 'child_metadata_unreadable'
+  | 'child_metadata_mismatch'
+  | 'child_is_community'
+  | 'child_linked_elsewhere'
+  | 'child_bot_not_participant'
+  | 'child_bot_not_admin'
+  | 'parent_metadata_unreadable'
+  | 'parent_metadata_mismatch'
+  | 'parent_not_community'
+  | 'parent_bot_not_participant'
+  | 'parent_bot_not_admin';
+
+export interface CommunitySubgroupLinkProbeBlocker {
+  code: CommunitySubgroupLinkProbeBlockerCode;
+  message: string;
+}
+
+export interface CommunitySubgroupLinkGroupProbe {
+  requestedJid: string;
+  observedJid: string | null;
+  subject: string | null;
+  isCommunity: boolean | null;
+  isCommunityAnnounce: boolean | null;
+  linkedParent: string | null;
+  addressingMode: string | null;
+  joinApprovalMode: boolean | null;
+  participantJids: readonly string[];
+  botParticipantJid: string | null;
+  botIsAdmin: boolean | null;
+  botIsSuperAdmin: boolean | null;
+  metadataError: string | null;
+}
+
+export interface CommunitySubgroupLinkProbe {
+  observedAt: string;
+  childGroupJid: string;
   parentCommunityJid: string;
-  linkVerified: true;
+  readyForMutation: boolean;
+  blockers: readonly CommunitySubgroupLinkProbeBlocker[];
+  child: CommunitySubgroupLinkGroupProbe;
+  parent: CommunitySubgroupLinkGroupProbe;
+  expectedParticipantJids: readonly string[];
+  missingExpectedParticipantJids: readonly string[];
+  pendingInviteV4: {
+    serverQueryable: false;
+    source: 'client_store_only';
+  };
 }
 
 export type GroupHistoryMessageCount = 25 | 50 | 100;
@@ -869,11 +919,10 @@ export interface TransportAdapter {
   isKnownContact(wid: string): Promise<boolean>;
   saveContactToAddressBook(wid: string, displayName: string): Promise<void>;
   createGroup(title: string, participantWids: string[], options?: CreateGroupOptions): Promise<CreatedGroup>;
-  createCommunitySubgroup(
+  createCommunitySubgroupCandidate(
     title: string,
-    participantWids: string[],
     parentCommunityJid: string
-  ): Promise<CreatedCommunitySubgroup>;
+  ): Promise<CreatedCommunitySubgroupCandidate>;
   createCommunity(title: string, options?: CreateCommunityOptions): Promise<CreatedCommunity>;
   deactivateCommunity(chatId: string): Promise<void>;
   getGroupMetadataSnapshot(chatId: string): Promise<GroupMetadataSnapshot>;
@@ -903,7 +952,18 @@ export interface TransportAdapter {
   deleteGroupPicture(chatId: string): Promise<void>;
   getGroupInviteCode(chatId: string): Promise<string | null>;
   revokeGroupInvite(chatId: string): Promise<string | null>;
-  linkCommunityGroup(childGroupJid: string, parentCommunityJid: string): Promise<void>;
+  probeCommunitySubgroupLink(
+    childGroupJid: string,
+    parentCommunityJid: string,
+    expectedParticipantWids?: string[]
+  ): Promise<CommunitySubgroupLinkProbe>;
+  linkCommunityGroup(
+    childGroupJid: string,
+    parentCommunityJid: string,
+    expectedParticipantWids?: string[],
+    /** Exact provider JIDs from prior invite-v4 outcomes; these are transport evidence, not identity inputs. */
+    pendingInviteV4ParticipantWids?: string[]
+  ): Promise<void>;
   unlinkCommunityGroup(childGroupJid: string, parentCommunityJid: string): Promise<void>;
   leaveGroup(chatId: string): Promise<void>;
   deleteChat(chatId: string): Promise<boolean>;

@@ -794,7 +794,7 @@ describe('PluginActionExecutor', () => {
       expect.objectContaining({ kind: 'createGroup', payload: expect.objectContaining({ title: 'Launch Crew' }) }),
       expect.objectContaining({ kind: 'createCommunity', payload: expect.objectContaining({ title: 'Launch Community' }) }),
       expect.objectContaining({
-        kind: 'createCommunitySubgroup',
+        kind: 'createCommunitySubgroupCandidate',
         payload: expect.objectContaining({
           title: 'Child Crew'
         })
@@ -809,6 +809,131 @@ describe('PluginActionExecutor', () => {
       transport
     });
     expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'plugin.action.executed' }));
+  });
+
+  it('checkpoints a community child candidate before linking and leaves it standalone when linking fails', async () => {
+    const transport = new MockTransportAdapter();
+    const link = vi.spyOn(transport, 'linkCommunityGroup').mockRejectedValue(
+      new Error('semantic community link rejection')
+    );
+    const audit = auditMock();
+    const groups = groupsMock();
+    const executor = executorFor({ transport, audit, groups });
+
+    await executor.execute({
+      ...baseInput(['community.createChildGroup']),
+      managementMode: 'MANAGE',
+      action: {
+        type: 'community.createChildGroup',
+        parentCommunityWid: 'community@g.us',
+        title: 'Candidate Crew',
+        participantWids: ['member@c.us'],
+        reason: 'checkpoint-before-link'
+      }
+    });
+
+    expect(groups.attach).toHaveBeenCalledWith(
+      'scope-1',
+      'mock-created-community-subgroup-1@g.us',
+      'Candidate Crew'
+    );
+    expect(link).toHaveBeenCalledWith(
+      'mock-created-community-subgroup-1@g.us',
+      'community@g.us',
+      [],
+      []
+    );
+    expect(groups.attach.mock.invocationCallOrder[0]).toBeLessThan(link.mock.invocationCallOrder[0]!);
+    expect(groups.registerLinkedCommunityChild).not.toHaveBeenCalled();
+    expect(transport.sentMessages).not.toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: 'addParticipant' })
+    ]));
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'plugin.action.failed',
+      metadataJson: { reason: 'semantic community link rejection' }
+    }));
+  });
+
+  it('reconciles child attendees best-effort and promotes the candidate only after a successful link', async () => {
+    const transport = new MockTransportAdapter();
+    const link = vi.spyOn(transport, 'linkCommunityGroup');
+    const addParticipant = vi.spyOn(transport, 'addParticipant')
+      .mockRejectedValueOnce(new Error('invite unavailable'))
+      .mockResolvedValueOnce({
+        participantWid: 'added@c.us',
+        status: 'added',
+        statusCode: 200,
+        message: 'The participant was added successfully',
+        isInviteV4Sent: false
+      });
+    const resolveStableIdentity = vi.fn(async (reference: string) => {
+      if (reference === 'unresolved@lid') {
+        throw new Error('identity unavailable');
+      }
+      const deliveryChatId = reference === 'failed@lid' ? 'failed@c.us' : 'added@c.us';
+      return identityAddressResolution(
+        reference,
+        [reference, deliveryChatId],
+        deliveryChatId,
+        undefined,
+        `identity:${deliveryChatId}`
+      );
+    });
+    const audit = auditMock();
+    const groups = groupsMock();
+    const executor = executorFor({
+      transport,
+      audit,
+      groups,
+      identityAddresses: { resolveStableIdentity }
+    });
+
+    await executor.execute({
+      ...baseInput(['community.createChildGroup']),
+      managementMode: 'MANAGE',
+      action: {
+        type: 'community.createChildGroup',
+        parentCommunityWid: 'community@g.us',
+        title: 'Candidate Crew',
+        participantWids: ['unresolved@lid', 'failed@lid', 'added@lid'],
+        reason: 'best-effort-attendees'
+      }
+    });
+
+    expect(groups.attach.mock.invocationCallOrder[0]).toBeLessThan(link.mock.invocationCallOrder[0]!);
+    expect(link.mock.invocationCallOrder[0]).toBeLessThan(resolveStableIdentity.mock.invocationCallOrder[0]!);
+    expect(link.mock.invocationCallOrder[0]).toBeLessThan(addParticipant.mock.invocationCallOrder[0]!);
+    expect(addParticipant).toHaveBeenNthCalledWith(
+      1,
+      'mock-created-community-subgroup-1@g.us',
+      'failed@c.us'
+    );
+    expect(addParticipant).toHaveBeenNthCalledWith(
+      2,
+      'mock-created-community-subgroup-1@g.us',
+      'added@c.us'
+    );
+    expect(addParticipant.mock.invocationCallOrder.at(-1)).toBeLessThan(
+      groups.registerLinkedCommunityChild.mock.invocationCallOrder[0]!
+    );
+    expect(groups.registerLinkedCommunityChild).toHaveBeenCalledWith(expect.objectContaining({
+      childChatId: 'mock-created-community-subgroup-1@g.us',
+      parentCommunityChatId: 'community@g.us',
+      displayName: 'Candidate Crew'
+    }));
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'plugin.community.createChildGroup.attendee_reconciliation',
+      metadataJson: {
+        attendeeOutcomes: {
+          'unresolved@lid': {
+            status: 'failed',
+            reason: 'Authoritative identity resolution failed: identity unavailable'
+          },
+          'failed@lid': { status: 'failed', reason: 'invite unavailable' },
+          'added@lid': expect.objectContaining({ statusCode: 200 })
+        }
+      }
+    }));
   });
 
   it('executes community unlink actions against the parent community capability', async () => {
@@ -1494,6 +1619,7 @@ function executorFor(input: {
 
 function groupsMock() {
   return {
+    attach: vi.fn(async () => undefined),
     registerLinkedCommunityChild: vi.fn(async () => ({
       id: 'child-group',
       chatId: 'child@g.us',

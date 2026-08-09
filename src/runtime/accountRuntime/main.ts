@@ -16,6 +16,8 @@ import {
 import { ensureRuntimeBinding } from '../../platform/tenancy/accountTenant';
 import { logger } from '../../platform/logging/logger';
 import { createServer, defaultRuntimeStatus, type RuntimeAdminActionRegistry, type RuntimeStatus } from './httpServer';
+import { executeCommunitySubgroupLinkProbeAction } from './communitySubgroupLinkProbeAction';
+import { provisionRuntimeCommunitySubgroup } from './communitySubgroupProvisioning';
 import { OutboxService } from '../../platform/outbox/outboxService';
 import { createRuntimeTransport } from '../../platform/transport/factory';
 import {
@@ -170,7 +172,7 @@ import { recoverEventJobs } from '../../plugins/official/community-events/hooks'
 import { EVENTS_PLUGIN_ID } from '../../plugins/official/community-events/manifest';
 import {
   enqueueEventPreCreateProvisioningRecovery,
-  resumeEventProvisioning
+  resumeEventProvisioningFromOperator
 } from '../../plugins/official/community-events/provisioningRecovery';
 import { eventsDatabase, getEvent } from '../../plugins/official/community-events/store';
 import { requireOfficialCommandRuntime } from '../../plugins/official/shared';
@@ -2269,7 +2271,7 @@ async function main(): Promise<void> {
       throw new Error('Plugin event dispatcher is not initialized.');
     }
     const parsed = runtimeActionSchemas.officialEventsResumeProvisioning.parse(body);
-    return resumeEventProvisioning({
+    return resumeEventProvisioningFromOperator({
       context: pluginEventDispatcher.runtimeContextForPlugin(EVENTS_PLUGIN_ID),
       ...parsed,
       actorWid: parsed.actorWid || OPERATOR_CONSOLE_ACTOR_WID,
@@ -3032,6 +3034,8 @@ function createRuntimeAdminActions(input: {
           return input.officialEventsRetryPreCreateProvisioning(body);
         case 'official.community-events.recoverJobs':
           return input.officialEventsRecoverJobs();
+        case 'community.subgroupLink.probe':
+          return executeCommunitySubgroupLinkProbeAction(input.transport, body);
         case 'official.address-book-sync.backfill':
           return backfillAddressBookSync(body, input);
         case 'official.send-group-history.manualSend':
@@ -3094,11 +3098,24 @@ function createRuntimeAdminActions(input: {
         case 'group.create': {
           const parsed = runtimeActionSchemas.groupCreate.parse(body);
           const created = parsed.parentCommunityChatId
-            ? await input.transport.createCommunitySubgroup(
-                parsed.title,
-                parsed.participantWids,
-                parsed.parentCommunityChatId
-              )
+            ? await provisionRuntimeCommunitySubgroup({
+                transport: input.transport,
+                identityAddresses: input.identityAddresses,
+                title: parsed.title,
+                participantReferences: parsed.participantWids,
+                parentCommunityWid: parsed.parentCommunityChatId,
+                checkpointStandalone: async (candidate) => {
+                  if (parsed.scopeId) {
+                    await input.groups.attach(parsed.scopeId, candidate.chatId, candidate.title);
+                  } else {
+                    await input.groups.registerManagedGroup(
+                      candidate.chatId,
+                      OPERATOR_CONSOLE_ACTOR_WID,
+                      candidate.title
+                    );
+                  }
+                }
+              })
             : await input.transport.createGroup(parsed.title, parsed.participantWids, {
                 ...(parsed.autoSendInviteV4 !== undefined
                   ? { autoSendInviteV4: parsed.autoSendInviteV4 }
@@ -3866,11 +3883,20 @@ async function executeNativeControlMutation(
       if (!title.trim()) {
         throw httpError(400, 'Child group title is required.');
       }
-      const created = await deps.transport.createCommunitySubgroup(
+      const created = await provisionRuntimeCommunitySubgroup({
+        transport: deps.transport,
+        identityAddresses: deps.identities,
         title,
-        stringArrayValue(input.participantWids),
-        parsed.chatId
-      );
+        participantReferences: stringArrayValue(input.participantWids),
+        parentCommunityWid: parsed.chatId,
+        checkpointStandalone: async (candidate) => {
+          await deps.groups.registerManagedGroup(
+            candidate.chatId,
+            OPERATOR_CONSOLE_ACTOR_WID,
+            candidate.title
+          );
+        }
+      });
       const group = await deps.groups.registerLinkedCommunityChild({
         childChatId: created.chatId,
         parentCommunityChatId: parsed.chatId,

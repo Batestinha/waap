@@ -752,7 +752,7 @@ describe('createTransportRouter', () => {
     ]);
   });
 
-  it('routes createCommunitySubgroup exclusively to Baileys with authoritative participant addresses', async () => {
+  it('routes creator-only community subgroup candidate creation exclusively to Baileys without identity projection', async () => {
     const stablePrimary = new RecordingTransport('whatsmeow@mock');
     const baileysOwner = new RecordingTransport('baileys@mock');
     const resolveGroupParticipantAddress = vi.fn(async (wid: string, providerId: TransportProviderRuntimeId) =>
@@ -763,13 +763,13 @@ describe('createTransportRouter', () => {
       {
         id: 'whatsmeow',
         adapter: stablePrimary,
-        capabilities: transportCapabilitySet(['start', 'stop', 'createCommunitySubgroup']),
+        capabilities: transportCapabilitySet(['start', 'stop', 'createCommunitySubgroupCandidate']),
         eventMode: 'full'
       },
       {
         id: 'baileys',
         adapter: baileysOwner,
-        capabilities: transportCapabilitySet(['start', 'stop', 'createCommunitySubgroup']),
+        capabilities: transportCapabilitySet(['start', 'stop', 'createCommunitySubgroupCandidate']),
         eventMode: 'silent'
       }
     ], {
@@ -781,21 +781,20 @@ describe('createTransportRouter', () => {
       }
     });
 
-    await expect(transport.createCommunitySubgroup(
+    await expect(transport.createCommunitySubgroupCandidate(
       'Event Crew',
-      ['member@lid'],
       'community@g.us'
     )).resolves.toMatchObject({
-      parentCommunityJid: 'community@g.us',
-      linkVerified: true
+      intendedParentCommunityJid: 'community@g.us',
+      participants: {}
     });
 
-    expect(resolveGroupParticipantAddress).toHaveBeenCalledWith('member@lid', 'baileys');
+    expect(resolveGroupParticipantAddress).not.toHaveBeenCalled();
     expect(resolveDeliveryAddress).not.toHaveBeenCalled();
     expect(stablePrimary.calls).toEqual([]);
     expect(baileysOwner.calls).toEqual([
       'start',
-      'createCommunitySubgroup:Event Crew:member@s.whatsapp.net:community@g.us'
+      'createCommunitySubgroupCandidate:Event Crew:community@g.us'
     ]);
   });
 
@@ -854,6 +853,55 @@ describe('createTransportRouter', () => {
     ]);
     expect(resolveGroupParticipantAddress).toHaveBeenCalledTimes(8);
     expect(resolveGroupParticipantAddress.mock.calls.every(([, providerId]) => providerId === 'baileys')).toBe(true);
+  });
+
+  it('projects community-link identities while preserving exact invite-v4 evidence', async () => {
+    const provider = new MockTransportAdapter();
+    const probe = vi.spyOn(provider, 'probeCommunitySubgroupLink');
+    const link = vi.spyOn(provider, 'linkCommunityGroup');
+    const resolveGroupParticipantAddress = vi.fn(async (
+      wid: string,
+      providerId: TransportProviderRuntimeId
+    ) => providerId === 'baileys' ? `${wid.split('@')[0]}@s.whatsapp.net` : wid);
+    const transport = createPlatformTransportRouter([{
+      id: 'baileys',
+      adapter: provider,
+      capabilities: transportCapabilitySet([
+        'probeCommunitySubgroupLink',
+        'linkCommunityGroup'
+      ])
+    }], {
+      identityAddresses: {
+        resolveDeliveryAddress: async (wid) => wid,
+        resolveGroupParticipantAddress,
+        resolveMentionAddress: async (wid) => wid
+      }
+    });
+
+    await transport.probeCommunitySubgroupLink(
+      'child@g.us',
+      'community@g.us',
+      ['expected@lid']
+    );
+    await transport.linkCommunityGroup(
+      'child@g.us',
+      'community@g.us',
+      ['expected@lid'],
+      ['exact-pending@lid']
+    );
+
+    expect(probe).toHaveBeenCalledWith(
+      'child@g.us',
+      'community@g.us',
+      ['expected@s.whatsapp.net']
+    );
+    expect(link).toHaveBeenCalledWith(
+      'child@g.us',
+      'community@g.us',
+      ['expected@s.whatsapp.net'],
+      ['exact-pending@lid']
+    );
+    expect(resolveGroupParticipantAddress).toHaveBeenCalledTimes(2);
   });
 
   it('delegates a community link exactly once to its Baileys owner without router readback', async () => {
@@ -2059,19 +2107,16 @@ class RecordingTransport extends MockTransportAdapter {
     return super.createGroup(...args);
   }
 
-  override async createCommunitySubgroup(
-    ...args: Parameters<MockTransportAdapter['createCommunitySubgroup']>
-  ): ReturnType<MockTransportAdapter['createCommunitySubgroup']> {
-    const [title, participantWids, parentCommunityJid] = args;
-    this.calls.push(
-      `createCommunitySubgroup:${title}:${participantWids.join(',')}:${parentCommunityJid}`
-    );
+  override async createCommunitySubgroupCandidate(
+    ...args: Parameters<MockTransportAdapter['createCommunitySubgroupCandidate']>
+  ): ReturnType<MockTransportAdapter['createCommunitySubgroupCandidate']> {
+    const [title, parentCommunityJid] = args;
+    this.calls.push(`createCommunitySubgroupCandidate:${title}:${parentCommunityJid}`);
     return {
       chatId: 'mock-community-child@g.us',
       title,
       participants: {},
-      parentCommunityJid,
-      linkVerified: true
+      intendedParentCommunityJid: parentCommunityJid
     };
   }
 

@@ -16,7 +16,10 @@ import {
 import { dismantleCommunity, dismantleManagedGroup, type DismantleManagedGroupResult } from '../../governance/groups/groupLifecycle';
 import type { GroupManager } from '../../governance/groups/groupManager';
 import type { StableIdentityAddressResolution } from '../../identity/identityAddressService';
-import { isPrivateAddressUnavailableTransportError } from '../../transport/transportErrors';
+import {
+  isPrivateAddressUnavailableTransportError,
+  isTransportCommunitySubgroupCandidateCreationError
+} from '../../transport/transportErrors';
 import type { PluginManifest } from '../manifest';
 import type { PluginGroupDismantleSource } from '../types';
 import { isAssistantCancellation, throwIfAborted } from '../../nlAssistant/cancellation';
@@ -43,7 +46,7 @@ export interface PluginActionExecutorDeps {
   queue: BotJobQueue;
   audit: AuditLogger;
   outbox?: OutboxService | undefined;
-  groups: Pick<GroupManager, 'registerLinkedCommunityChild'>;
+  groups: Pick<GroupManager, 'attach' | 'registerLinkedCommunityChild'>;
   identityAddresses: { resolveStableIdentity(wid: string): Promise<StableIdentityAddressResolution> };
   dismantleManagedGroup?: ((input: {
     scopeId: string;
@@ -305,13 +308,7 @@ export class PluginActionExecutor {
     }
 
     if (input.action.type === 'community.createChildGroup') {
-      const capabilities = await this.deps.transport.getGroupCapabilities(input.action.parentCommunityWid);
-      if (!capabilities.botIsAdmin) {
-        return { ok: false, reason: 'Bot is not a community admin' };
-      }
-      return capabilities.canAddMembers
-        ? { ok: true }
-        : { ok: false, reason: 'Bot capability missing: canAddMembers' };
+      return { ok: true };
     }
 
     if (input.action.type === 'chat.delete') {
@@ -666,18 +663,81 @@ export class PluginActionExecutor {
         });
         return {};
       case 'community.createChildGroup': {
-        const created = await this.deps.transport.createCommunitySubgroup(
-          action.title,
-          action.participantWids,
-          action.parentCommunityWid
+        let candidate: Awaited<ReturnType<TransportAdapter['createCommunitySubgroupCandidate']>>;
+        try {
+          candidate = await this.deps.transport.createCommunitySubgroupCandidate(
+            action.title,
+            action.parentCommunityWid
+          );
+        } catch (error) {
+          if (isTransportCommunitySubgroupCandidateCreationError(error)) {
+            await this.deps.groups.attach(
+              input.scopeId,
+              error.created.chatId,
+              error.created.title
+            );
+          }
+          throw error;
+        }
+        await this.deps.groups.attach(input.scopeId, candidate.chatId, candidate.title);
+        await this.deps.transport.linkCommunityGroup(
+          candidate.chatId,
+          action.parentCommunityWid,
+          [],
+          []
         );
+        const attendeeOutcomes: Record<string, unknown> = {};
+        const reconciledIdentityIds = new Set<string>();
+        for (const participantReference of uniqueNonEmptyStrings(action.participantWids)) {
+          let participantWid: string;
+          try {
+            const identity = await this.deps.identityAddresses.resolveStableIdentity(participantReference);
+            if (reconciledIdentityIds.has(identity.identityId)) {
+              attendeeOutcomes[participantReference] = {
+                status: 'skipped',
+                reason: `Identity ${identity.identityId} was already reconciled.`
+              };
+              continue;
+            }
+            reconciledIdentityIds.add(identity.identityId);
+            participantWid = identity.deliveryChatId;
+          } catch (error) {
+            attendeeOutcomes[participantReference] = {
+              status: 'failed',
+              reason: `Authoritative identity resolution failed: ${errorMessage(error)}`
+            };
+            continue;
+          }
+          try {
+            attendeeOutcomes[participantReference] = await this.deps.transport.addParticipant(
+              candidate.chatId,
+              participantWid
+            ) ?? { status: 'added' };
+          } catch (error) {
+            attendeeOutcomes[participantReference] = {
+              status: 'failed',
+              reason: errorMessage(error)
+            };
+          }
+        }
         await this.deps.groups.registerLinkedCommunityChild({
-          childChatId: created.chatId,
+          childChatId: candidate.chatId,
           parentCommunityChatId: action.parentCommunityWid,
-          displayName: created.title,
+          displayName: candidate.title,
           scopeId: input.scopeId,
           metadataSource: 'plugin.action.community.createChildGroup',
           transport: this.deps.transport
+        });
+        await this.deps.audit.record({
+          ...(input.actorIdentityId ? { actorIdentityId: input.actorIdentityId } : {}),
+          scopeId: input.scopeId,
+          ...(input.groupId ? { groupId: input.groupId } : {}),
+          action: 'plugin.community.createChildGroup.attendee_reconciliation',
+          targetJson: {
+            childChatId: candidate.chatId,
+            parentCommunityWid: action.parentCommunityWid
+          },
+          metadataJson: { attendeeOutcomes }
         });
         return {};
       }
@@ -1068,6 +1128,10 @@ function abortActionBatch(action: PluginAction, reason: string): void {
 }
 
 class PluginActionBatchAbortError extends Error {}
+
+function uniqueNonEmptyStrings(values: string[]): string[] {
+  return [...new Set(values.map((value) => value.trim()).filter(Boolean))];
+}
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);

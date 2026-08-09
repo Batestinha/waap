@@ -9,14 +9,18 @@ import type { DismantleManagedGroupResult } from '../../governance/groups/groupL
 import type { GroupManager } from '../../governance/groups/groupManager';
 import type {
   AddParticipantResult,
-  CreatedCommunitySubgroup,
+  CreatedCommunitySubgroupCandidate,
   CreatedGroup,
   CreatedGroupParticipantResult,
   TransportAdapter
 } from '../../transport/transportTypes';
 import {
-  isTransportCommunitySubgroupCreationError,
+  communityLinkMutationDisposition,
+  communityLinkRecoveryDisposition,
+  isTransportCommunitySubgroupCandidateCreationError,
   isTransportCommunitySubgroupPreCreateError,
+  type TransportCommunityLinkMutationDisposition,
+  type TransportCommunityLinkRecoveryDisposition,
   type TransportCommunitySubgroupPreCreateCertainty,
   type TransportCommunitySubgroupPreCreateDetails
 } from '../../transport/transportErrors';
@@ -39,7 +43,15 @@ export interface ManagedCommunitySubgroupProvisioningResult {
   participantCount?: number | undefined;
 }
 
-export interface ResumeManagedCommunitySubgroupInput {
+export interface ManagedCommunitySubgroupCandidateResult {
+  created: CreatedCommunitySubgroupCandidate;
+}
+
+export interface ManagedCommunitySubgroupConfigurationResult {
+  created: CreatedGroup;
+}
+
+export interface CompleteManagedCommunitySubgroupInput {
   scopeId: string;
   chatId: string;
   title: string;
@@ -50,10 +62,20 @@ export interface ResumeManagedCommunitySubgroupInput {
   creationPolicy: ManagedCommunitySubgroupCreationPolicy;
 }
 
+export interface ConfigureManagedCommunitySubgroupInput {
+  scopeId: string;
+  chatId: string;
+  title: string;
+  description?: string | undefined;
+  participants?: CreatedGroup['participants'] | undefined;
+  parentCommunityWid: string;
+  creationPolicy: ManagedCommunitySubgroupCreationPolicy;
+}
+
 export type ManagedCommunitySubgroupProvisioningStage =
-  | 'verify_linked_result'
+  | 'create_candidate'
   | 'register_standalone'
-  | 'verify_attendees'
+  | 'reconcile_attendees'
   | 'link_parent'
   | 'register_linked_child'
   | 'set_description'
@@ -69,7 +91,7 @@ export interface ManagedCommunitySubgroupProvisioningContext {
   parentCommunityWid: string;
   created: CreatedGroup;
   standaloneRegistered: boolean;
-  attendeesVerified: boolean;
+  attendeesReconciled: boolean;
   communityLinkConfirmed: boolean;
   linkedChildRegistered: boolean;
 }
@@ -96,6 +118,8 @@ export interface CommunitySuggestionTarget {
 
 export class ManagedCommunitySubgroupProvisioningError extends Error {
   readonly code = 'managed_community_subgroup_provisioning_failed';
+  readonly recoveryDisposition: TransportCommunityLinkRecoveryDisposition | undefined;
+  readonly mutationDisposition: TransportCommunityLinkMutationDisposition | undefined;
 
   constructor(
     readonly stage: ManagedCommunitySubgroupProvisioningStage,
@@ -107,6 +131,8 @@ export class ManagedCommunitySubgroupProvisioningError extends Error {
       { cause }
     );
     this.name = 'ManagedCommunitySubgroupProvisioningError';
+    this.recoveryDisposition = communityLinkRecoveryDisposition(cause);
+    this.mutationDisposition = communityLinkMutationDisposition(cause);
   }
 
   get created(): CreatedGroup {
@@ -153,16 +179,16 @@ export interface PluginCommunityOperations {
   communityParentGroupWidForGroup(groupWid: string): Promise<string | undefined>;
   isCommunityChildGroup(groupWid: string): Promise<boolean>;
   ensureChatArchivePolicyForScope(scopeId: string): Promise<ChatArchivePolicy>;
-  createManagedCommunitySubgroup(input: {
+  createManagedCommunitySubgroupCandidate(input: {
     scopeId: string;
     title: string;
-    description?: string | undefined;
-    participantWids: string[];
     parentCommunityWid: string;
-    creationPolicy: ManagedCommunitySubgroupCreationPolicy;
-  }): Promise<ManagedCommunitySubgroupProvisioningResult>;
-  resumeManagedSubgroup(
-    input: ResumeManagedCommunitySubgroupInput
+  }): Promise<ManagedCommunitySubgroupCandidateResult>;
+  configureManagedCommunitySubgroup(
+    input: ConfigureManagedCommunitySubgroupInput
+  ): Promise<ManagedCommunitySubgroupConfigurationResult>;
+  completeManagedCommunitySubgroup(
+    input: CompleteManagedCommunitySubgroupInput
   ): Promise<ManagedCommunitySubgroupProvisioningResult>;
   createGroup(input: {
     title: string;
@@ -421,30 +447,15 @@ export function createPluginCommunityOperations(
       });
     },
 
-    async createManagedCommunitySubgroup(input) {
+    async createManagedCommunitySubgroupCandidate(input) {
       const title = input.title.trim();
       if (!title) {
         throw new Error('Subgroup title is required.');
       }
-      const parentBotIsAdmin = await createSubgroupStage(
-        'checking parent community admin capability',
-        () => parentCommunityBotIsAdminForCreate(deps, input.parentCommunityWid)
-      );
-      if (!parentBotIsAdmin) {
-        throw new Error('Bot must be a community admin before creating subgroups.');
-      }
-
-      const policy = input.creationPolicy;
-      const participantTargets = await groupCreateParticipantTargets(deps.identityAddresses, input.participantWids);
-      if (participantTargets.length === 0) {
-        throw new Error('At least one subgroup participant is required.');
-      }
-      const participantWids = uniqueStrings(participantTargets.map((target) => target.createWid));
-      let created: CreatedCommunitySubgroup;
+      let created: CreatedCommunitySubgroupCandidate;
       try {
-        created = await deps.transport.createCommunitySubgroup(
+        created = await deps.transport.createCommunitySubgroupCandidate(
           title,
-          participantWids,
           input.parentCommunityWid
         );
       } catch (error) {
@@ -453,39 +464,38 @@ export function createPluginCommunityOperations(
             scopeId: input.scopeId,
             parentCommunityWid: input.parentCommunityWid,
             title,
-            participantWids,
+            participantWids: [],
             providerId: error.providerId,
             certainty: error.certainty,
             details: error.details
           }, error);
         }
-        if (isTransportCommunitySubgroupCreationError(error)) {
-          return checkpointIncompleteCommunitySubgroup(deps, {
+        if (isTransportCommunitySubgroupCandidateCreationError(error)) {
+          return checkpointIncompleteCommunitySubgroupCandidate(deps, {
             scopeId: input.scopeId,
             parentCommunityWid: input.parentCommunityWid,
             created: error.created,
-            participantTargets,
             cause: error
           });
         }
-        throw new Error(`Failed while creating community subgroup: ${errorMessage(error)}`, { cause: error });
+        throw new Error(`Failed while creating community subgroup candidate: ${errorMessage(error)}`, { cause: error });
       }
       await createPostCreateSubgroupStage(
-        'verify_linked_result',
+        'create_candidate',
         {
           scopeId: input.scopeId,
           parentCommunityWid: input.parentCommunityWid,
           created,
           standaloneRegistered: false,
-          attendeesVerified: false,
+          attendeesReconciled: false,
           communityLinkConfirmed: false,
           linkedChildRegistered: false
         },
         async () => {
-          if (created.parentCommunityJid !== input.parentCommunityWid || created.linkVerified !== true) {
+          if (created.intendedParentCommunityJid !== input.parentCommunityWid) {
             throw new Error(
-              `Baileys returned an invalid community subgroup result for ${created.chatId}: ` +
-              `expected verified parent ${input.parentCommunityWid}.`
+              `Baileys returned an invalid community subgroup candidate for ${created.chatId}: ` +
+              `expected intended parent ${input.parentCommunityWid}.`
             );
           }
         }
@@ -493,23 +503,23 @@ export function createPluginCommunityOperations(
       if (!created.title.trim()) {
         created = { ...created, title };
       }
-      return provisionManagedCommunitySubgroup(deps, {
-        scopeId: input.scopeId,
-        parentCommunityWid: input.parentCommunityWid,
-        created,
-        participantTargets,
-        creationPolicy: policy,
-        ...(input.description ? { description: input.description } : {}),
-        linkMode: 'verified_create',
-        attendeeMode: 'allow_invited',
-        reconcileParentCommunityPolicy: () => reconcileParentCommunityPolicy(
-          input.parentCommunityWid,
-          policy
-        )
-      });
+      await createPostCreateSubgroupStage(
+        'register_standalone',
+        {
+          scopeId: input.scopeId,
+          parentCommunityWid: input.parentCommunityWid,
+          created,
+          standaloneRegistered: false,
+          attendeesReconciled: false,
+          communityLinkConfirmed: false,
+          linkedChildRegistered: false
+        },
+        () => deps.groups.attach(input.scopeId, created.chatId, created.title)
+      );
+      return { created };
     },
 
-    async resumeManagedSubgroup(input) {
+    async completeManagedCommunitySubgroup(input) {
       const chatId = input.chatId.trim();
       const title = input.title.trim();
       if (!chatId) {
@@ -519,23 +529,38 @@ export function createPluginCommunityOperations(
         throw new Error('Subgroup title is required.');
       }
       const participantWids = uniqueStrings(input.participantWids);
-      if (participantWids.length === 0) {
-        throw new Error('At least one subgroup participant is required.');
-      }
-      return provisionManagedCommunitySubgroup(deps, {
+      return completeManagedCommunitySubgroup(deps, {
         scopeId: input.scopeId,
         parentCommunityWid: input.parentCommunityWid,
         created: existingCreatedGroup(chatId, title, participantWids, input.participants),
         participantWids,
         creationPolicy: input.creationPolicy,
-        ...(input.description ? { description: input.description } : {}),
-        linkMode: 'resume',
         attendeeMode: 'allow_invited',
         reconcileParentCommunityPolicy: () => reconcileParentCommunityPolicy(
           input.parentCommunityWid,
           input.creationPolicy
         )
       });
+    },
+
+    async configureManagedCommunitySubgroup(input) {
+      const chatId = input.chatId.trim();
+      const title = input.title.trim();
+      if (!chatId) {
+        throw new Error('Existing subgroup chat ID is required.');
+      }
+      if (!title) {
+        throw new Error('Subgroup title is required.');
+      }
+      const created = existingCreatedGroup(chatId, title, [], input.participants);
+      await configureManagedCommunitySubgroup(deps, {
+        scopeId: input.scopeId,
+        parentCommunityWid: input.parentCommunityWid,
+        created,
+        creationPolicy: input.creationPolicy,
+        ...(input.description ? { description: input.description } : {})
+      });
+      return { created };
     },
 
     async registerManagedGroup(input) {
@@ -598,16 +623,83 @@ interface ManagedCommunitySubgroupProvisioningRunInput {
   scopeId: string;
   parentCommunityWid: string;
   created: CreatedGroup;
-  participantTargets?: GroupCreateParticipantTarget[] | undefined;
   participantWids?: string[] | undefined;
   description?: string | undefined;
   creationPolicy: ManagedCommunitySubgroupCreationPolicy;
-  linkMode: 'verified_create' | 'resume';
   attendeeMode: 'require_present' | 'allow_invited';
   reconcileParentCommunityPolicy: () => Promise<void>;
 }
 
-async function provisionManagedCommunitySubgroup(
+interface ManagedCommunitySubgroupConfigurationRunInput {
+  scopeId: string;
+  parentCommunityWid: string;
+  created: CreatedGroup;
+  description?: string | undefined;
+  creationPolicy: ManagedCommunitySubgroupCreationPolicy;
+}
+
+async function configureManagedCommunitySubgroup(
+  deps: PluginCommunityOperationsDeps,
+  input: ManagedCommunitySubgroupConfigurationRunInput
+): Promise<void> {
+  const provisioning: ManagedCommunitySubgroupProvisioningContext = {
+    scopeId: input.scopeId,
+    parentCommunityWid: input.parentCommunityWid,
+    created: input.created,
+    standaloneRegistered: true,
+    attendeesReconciled: false,
+    communityLinkConfirmed: false,
+    linkedChildRegistered: false
+  };
+  const policy = input.creationPolicy;
+  const description = input.description?.trim();
+  if (description) {
+    await createPostCreateSubgroupStage(
+      'set_description',
+      provisioning,
+      () => deps.transport.setGroupDescription(input.created.chatId, description)
+    );
+  }
+  await createPostCreateSubgroupStage(
+    'set_disappearing_messages',
+    provisioning,
+    () => deps.transport.setGroupDisappearingMessages(
+      input.created.chatId,
+      disappearingMessagesSeconds(policy.disappearingMessages)
+    )
+  );
+  await createPostCreateSubgroupStage(
+    'set_info_permission',
+    provisioning,
+    () => deps.transport.setGroupInfoAdminsOnly(
+      input.created.chatId,
+      policy.infoEditPermission === 'admins_only'
+    )
+  );
+  await createPostCreateSubgroupStage(
+    'set_message_permission',
+    provisioning,
+    () => deps.transport.setGroupMessagesAdminsOnly(
+      input.created.chatId,
+      policy.sendMessagesPermission === 'admins_only'
+    )
+  );
+  await createPostCreateSubgroupStage(
+    'set_member_add_permission',
+    provisioning,
+    () => deps.transport.setGroupAddMembersAdminsOnly(
+      input.created.chatId,
+      policy.memberAddPermission === 'admins_only'
+    )
+  );
+  await createPostCreateSubgroupStage(
+    'set_membership_approval',
+    provisioning,
+    () => deps.transport.setGroupMembershipApprovalMode(input.created.chatId, policy.joinApproval)
+  );
+}
+
+async function completeManagedCommunitySubgroup(
   deps: PluginCommunityOperationsDeps,
   input: ManagedCommunitySubgroupProvisioningRunInput
 ): Promise<ManagedCommunitySubgroupProvisioningResult> {
@@ -617,8 +709,8 @@ async function provisionManagedCommunitySubgroup(
     parentCommunityWid: input.parentCommunityWid,
     created,
     standaloneRegistered: false,
-    attendeesVerified: false,
-    communityLinkConfirmed: input.linkMode === 'verified_create',
+    attendeesReconciled: false,
+    communityLinkConfirmed: false,
     linkedChildRegistered: false
   };
   await createPostCreateSubgroupStage(
@@ -631,48 +723,50 @@ async function provisionManagedCommunitySubgroup(
     standaloneRegistered: true
   };
 
-  const participantTargets = input.participantTargets ?? await createPostCreateSubgroupStage(
-    'verify_attendees',
+  const revokedInviteEvidenceWids = pendingInviteV4ParticipantWids(created.participants);
+  await createPostCreateSubgroupStage(
+    'link_parent',
     provisioning,
-    () => groupCreateParticipantTargets(deps.identityAddresses, input.participantWids ?? [])
-  );
-  if (participantTargets.length === 0) {
-    throw new ManagedCommunitySubgroupProvisioningError(
-      'verify_attendees',
-      snapshotManagedCommunitySubgroupProvisioningContext(provisioning),
-      new Error('At least one subgroup participant is required.')
-    );
-  }
-  const attendeeResult = await createPostCreateSubgroupStage(
-    'verify_attendees',
-    provisioning,
-    () => ensureSubgroupAttendees(
-      deps.transport,
-      deps.identityAddresses,
+    () => deps.transport.linkCommunityGroup(
       created.chatId,
-      participantTargets,
-      input.attendeeMode === 'allow_invited',
-      created.participants
+      input.parentCommunityWid,
+      [],
+      revokedInviteEvidenceWids
     )
   );
-  created = withReconciledCreatedGroupParticipants(created, attendeeResult);
+  created = withRevokedInvitationEvidence(created, revokedInviteEvidenceWids);
   provisioning = {
     ...provisioning,
     created,
-    attendeesVerified: true
+    communityLinkConfirmed: true
   };
 
-  if (input.linkMode === 'resume') {
-    await createPostCreateSubgroupStage(
-      'link_parent',
-      provisioning,
-      () => ensureExpectedCommunityParent(deps.transport, created.chatId, input.parentCommunityWid)
-    );
-    provisioning = {
-      ...provisioning,
-      communityLinkConfirmed: true
-    };
-  }
+  const participantResolution = await bestEffortGroupCreateParticipantTargets(
+    deps.identityAddresses,
+    input.participantWids ?? []
+  );
+  const attendeeResult = await ensureSubgroupAttendees(
+    deps.transport,
+    deps.identityAddresses,
+    created.chatId,
+    participantResolution.targets,
+    input.attendeeMode === 'allow_invited',
+    created.participants
+  );
+  created = withReconciledCreatedGroupParticipants(created, attendeeResult);
+  created = {
+    ...created,
+    participants: {
+      ...created.participants,
+      ...participantResolution.failures
+    }
+  };
+  provisioning = {
+    ...provisioning,
+    created,
+    attendeesReconciled: true
+  };
+
   await createPostCreateSubgroupStage(
     'register_linked_child',
     provisioning,
@@ -681,9 +775,7 @@ async function provisionManagedCommunitySubgroup(
       parentCommunityChatId: input.parentCommunityWid,
       displayName: created.title,
       scopeId: input.scopeId,
-      metadataSource: input.linkMode === 'resume'
-        ? 'plugin.communitySubgroup.resume'
-        : 'plugin.communitySubgroup.create',
+      metadataSource: 'plugin.communitySubgroup.complete',
       transport: deps.transport
     })
   );
@@ -691,53 +783,6 @@ async function provisionManagedCommunitySubgroup(
     ...provisioning,
     linkedChildRegistered: true
   };
-
-  const policy = input.creationPolicy;
-  const description = input.description?.trim();
-  if (description) {
-    await createPostCreateSubgroupStage(
-      'set_description',
-      provisioning,
-      () => deps.transport.setGroupDescription(created.chatId, description)
-    );
-  }
-  await createPostCreateSubgroupStage(
-    'set_disappearing_messages',
-    provisioning,
-    () => deps.transport.setGroupDisappearingMessages(
-      created.chatId,
-      disappearingMessagesSeconds(policy.disappearingMessages)
-    )
-  );
-  await createPostCreateSubgroupStage(
-    'set_info_permission',
-    provisioning,
-    () => deps.transport.setGroupInfoAdminsOnly(
-      created.chatId,
-      policy.infoEditPermission === 'admins_only'
-    )
-  );
-  await createPostCreateSubgroupStage(
-    'set_message_permission',
-    provisioning,
-    () => deps.transport.setGroupMessagesAdminsOnly(
-      created.chatId,
-      policy.sendMessagesPermission === 'admins_only'
-    )
-  );
-  await createPostCreateSubgroupStage(
-    'set_member_add_permission',
-    provisioning,
-    () => deps.transport.setGroupAddMembersAdminsOnly(
-      created.chatId,
-      policy.memberAddPermission === 'admins_only'
-    )
-  );
-  await createPostCreateSubgroupStage(
-    'set_membership_approval',
-    provisioning,
-    () => deps.transport.setGroupMembershipApprovalMode(created.chatId, policy.joinApproval)
-  );
 
   const participantCount = await deps.groups.syncCurrentGroupMembers(created.chatId, deps.transport).catch(() => undefined);
   await createPostCreateSubgroupStage(
@@ -755,21 +800,20 @@ interface IncompleteCommunitySubgroupCheckpointInput {
   scopeId: string;
   parentCommunityWid: string;
   created: CreatedGroup;
-  participantTargets: GroupCreateParticipantTarget[];
   cause: unknown;
 }
 
-async function checkpointIncompleteCommunitySubgroup(
+async function checkpointIncompleteCommunitySubgroupCandidate(
   deps: PluginCommunityOperationsDeps,
   input: IncompleteCommunitySubgroupCheckpointInput
 ): Promise<never> {
-  let created = input.created;
+  const created = input.created;
   let provisioning: ManagedCommunitySubgroupProvisioningContext = {
     scopeId: input.scopeId,
     parentCommunityWid: input.parentCommunityWid,
     created,
     standaloneRegistered: false,
-    attendeesVerified: false,
+    attendeesReconciled: false,
     communityLinkConfirmed: false,
     linkedChildRegistered: false
   };
@@ -782,26 +826,8 @@ async function checkpointIncompleteCommunitySubgroup(
     ...provisioning,
     standaloneRegistered: true
   };
-  const attendees = await createPostCreateSubgroupStage(
-    'verify_attendees',
-    provisioning,
-    () => ensureSubgroupAttendees(
-      deps.transport,
-      deps.identityAddresses,
-      created.chatId,
-      input.participantTargets,
-      true,
-      created.participants
-    )
-  );
-  created = withReconciledCreatedGroupParticipants(created, attendees);
-  provisioning = {
-    ...provisioning,
-    created,
-    attendeesVerified: true
-  };
   throw new ManagedCommunitySubgroupProvisioningError(
-    'link_parent',
+    'create_candidate',
     snapshotManagedCommunitySubgroupProvisioningContext(provisioning),
     input.cause
   );
@@ -829,124 +855,37 @@ function existingCreatedGroup(
   };
 }
 
-async function ensureExpectedCommunityParent(
-  transport: Pick<
-    TransportAdapter,
-    'getGroupMetadataSnapshot' | 'getCommunityLinkedGroups' | 'linkCommunityGroup'
-  >,
-  chatId: string,
-  expectedParentCommunityWid: string
-): Promise<void> {
-  const before = await readCommunityParentEvidence(
-    transport,
-    chatId,
-    expectedParentCommunityWid
-  );
-  if (communityParentEvidenceConfirmsExpected(
-    before,
-    chatId,
-    expectedParentCommunityWid
-  )) {
-    return;
-  }
-  assertCommunityParentEvidenceReadable(before, chatId, expectedParentCommunityWid);
-
-  await transport.linkCommunityGroup(chatId, expectedParentCommunityWid);
-}
-
-interface CommunityParentEvidence {
-  observedChildParent?: string | undefined;
-  parentListsChild?: boolean | undefined;
-  childMetadataError?: unknown;
-  parentLinkedGroupsError?: unknown;
-}
-
-async function readCommunityParentEvidence(
-  transport: Pick<TransportAdapter, 'getGroupMetadataSnapshot' | 'getCommunityLinkedGroups'>,
-  chatId: string,
-  expectedParentCommunityWid: string
-): Promise<CommunityParentEvidence> {
-  const [childMetadata, parentLinkedGroups] = await Promise.allSettled([
-    transport.getGroupMetadataSnapshot(chatId),
-    transport.getCommunityLinkedGroups(expectedParentCommunityWid)
-  ]);
-  return {
-    ...(childMetadata.status === 'fulfilled'
-      ? {
-          observedChildParent: linkedParentForSubgroup(
-            childMetadata.value.linkedParent,
-            chatId
-          )
-        }
-      : { childMetadataError: childMetadata.reason }),
-    ...(parentLinkedGroups.status === 'fulfilled'
-      ? {
-          parentListsChild: parentLinkedGroups.value.some((group) => group.chatId === chatId)
-        }
-      : { parentLinkedGroupsError: parentLinkedGroups.reason })
-  };
-}
-
-function communityParentEvidenceConfirmsExpected(
-  evidence: CommunityParentEvidence,
-  chatId: string,
-  expectedParentCommunityWid: string
-): boolean {
-  if (evidence.observedChildParent) {
-    assertExpectedCommunityParent(
-      chatId,
-      evidence.observedChildParent,
-      expectedParentCommunityWid
-    );
-    return true;
-  }
-  return evidence.parentListsChild === true;
-}
-
-function assertCommunityParentEvidenceReadable(
-  evidence: CommunityParentEvidence,
-  chatId: string,
-  expectedParentCommunityWid: string
-): void {
-  const failures = [
-    evidence.childMetadataError === undefined
-      ? undefined
-      : `child metadata: ${errorMessage(evidence.childMetadataError)}`,
-    evidence.parentLinkedGroupsError === undefined
-      ? undefined
-      : `parent linked-group list: ${errorMessage(evidence.parentLinkedGroupsError)}`
-  ].filter((failure): failure is string => Boolean(failure));
-  if (failures.length > 0) {
-    throw new Error(
-      `Cannot safely determine whether subgroup ${chatId} is already linked to ` +
-      `${expectedParentCommunityWid}: ${failures.join('; ')}`
-    );
-  }
-}
-
-function linkedParentForSubgroup(
-  linkedParent: string | undefined,
-  chatId: string
-): string | undefined {
-  const normalized = linkedParent?.trim();
-  return normalized && normalized !== chatId ? normalized : undefined;
-}
-
-function assertExpectedCommunityParent(
-  chatId: string,
-  observedParentCommunityWid: string,
-  expectedParentCommunityWid: string
-): void {
-  if (observedParentCommunityWid !== expectedParentCommunityWid) {
-    throw new Error(
-      `Subgroup ${chatId} is already linked to parent community ${observedParentCommunityWid}; ` +
-      `expected ${expectedParentCommunityWid}.`
-    );
-  }
-}
-
 function uniqueStrings(values: string[]): string[] {
   return [...new Set(values.map((value) => value.trim()).filter(Boolean))].sort();
+}
+
+function pendingInviteV4ParticipantWids(
+  participants: CreatedGroup['participants']
+): string[] {
+  return uniqueStrings(Object.entries(participants).flatMap(([wid, participant]) =>
+    participant.isInviteV4Sent ? [wid] : []));
+}
+
+function withRevokedInvitationEvidence(
+  created: CreatedGroup,
+  revokedInviteEvidenceWids: string[]
+): CreatedGroup {
+  if (revokedInviteEvidenceWids.length === 0) {
+    return created;
+  }
+  const participants = { ...created.participants };
+  for (const wid of revokedInviteEvidenceWids) {
+    const current = participants[wid];
+    if (!current) {
+      continue;
+    }
+    participants[wid] = {
+      ...current,
+      message: 'Private invitation was revoked before linking; attendee reconciliation is pending.',
+      isInviteV4Sent: false
+    };
+  }
+  return { ...created, participants };
 }
 
 function sameStringSet(left: string[], right: string[]): boolean {
@@ -994,6 +933,41 @@ async function groupCreateParticipantTargets(
   return [...byIdentityId.values()];
 }
 
+async function bestEffortGroupCreateParticipantTargets(
+  identityAddresses: Pick<IdentityAddressService, 'resolveStableIdentity'>,
+  participantWids: string[]
+): Promise<{
+  targets: GroupCreateParticipantTarget[];
+  failures: CreatedGroup['participants'];
+}> {
+  const targets: GroupCreateParticipantTarget[] = [];
+  const failures: CreatedGroup['participants'] = {};
+  for (const sourceWid of uniqueStrings(participantWids)) {
+    try {
+      const identity = await identityAddresses.resolveStableIdentity(sourceWid);
+      targets.push({
+        identityId: identity.identityId,
+        sourceWid,
+        createWid: identity.deliveryChatId
+      });
+    } catch (error) {
+      failures[sourceWid] = failedParticipantResult(
+        new Error(`Authoritative identity resolution failed: ${errorMessage(error)}`)
+      );
+    }
+  }
+  const targetsByIdentityId = new Map<string, GroupCreateParticipantTarget>();
+  for (const target of targets) {
+    if (!targetsByIdentityId.has(target.identityId)) {
+      targetsByIdentityId.set(target.identityId, target);
+    }
+  }
+  return {
+    targets: [...targetsByIdentityId.values()],
+    failures
+  };
+}
+
 async function ensureSubgroupAttendees(
   transport: Pick<TransportAdapter, 'addParticipant' | 'getGroupParticipants'>,
   identityAddresses: Pick<IdentityAddressService, 'resolveStableIdentity'>,
@@ -1002,7 +976,14 @@ async function ensureSubgroupAttendees(
   allowInvited = false,
   persistedParticipants: CreatedGroup['participants'] = {}
 ): Promise<SubgroupAttendeeReconciliation> {
-  const initial = await waitForSubgroupAttendees(transport, identityAddresses, chatId, targets, 1, 500);
+  const initial = await waitForSubgroupAttendees(
+    transport,
+    identityAddresses,
+    chatId,
+    targets,
+    1,
+    500
+  ).catch(() => emptySubgroupAttendeeVerification(targets));
   if (initial.missing.length === 0) {
     return {
       matchedWids: initial.matchedWids,
@@ -1025,10 +1006,19 @@ async function ensureSubgroupAttendees(
       continue;
     }
 
-    const addResult = normalizedAddParticipantResult(
-      target.createWid,
-      await transport.addParticipant(chatId, target.createWid)
-    );
+    let addResult: AddParticipantResult;
+    try {
+      addResult = normalizedAddParticipantResult(
+        target.createWid,
+        await transport.addParticipant(chatId, target.createWid)
+      );
+    } catch (error) {
+      outcomes.push({
+        target,
+        participant: failedParticipantResult(error)
+      });
+      continue;
+    }
     outcomes.push({
       target,
       participant: createdParticipantResultFromAdd(addResult)
@@ -1039,14 +1029,30 @@ async function ensureSubgroupAttendees(
   }
 
   const final = targetsRequiringPresence.length > 0
-    ? await waitForSubgroupAttendees(transport, identityAddresses, chatId, targetsRequiringPresence, 6, 500)
-    : {
-        matchedWids: [],
-        matchedTargets: [],
-        missing: []
-      };
+    ? await waitForSubgroupAttendees(
+        transport,
+        identityAddresses,
+        chatId,
+        targetsRequiringPresence,
+        6,
+        500
+      ).catch(() => emptySubgroupAttendeeVerification(targetsRequiringPresence))
+    : emptySubgroupAttendeeVerification([]);
   if (final.missing.length > 0) {
-    throw new Error(`Subgroup ${chatId} is missing attendee(s): ${final.missing.map((target) => target.sourceWid).join(', ')}`);
+    for (const target of final.missing) {
+      const existing = outcomes.find((outcome) => outcome.target.identityId === target.identityId);
+      outcomes.push({
+        target,
+        participant: {
+          ...(existing?.participant.statusCode !== undefined
+            ? { statusCode: existing.participant.statusCode }
+            : {}),
+          message: 'Participant add was submitted but membership readback did not confirm presence.',
+          isGroupCreator: false,
+          isInviteV4Sent: existing?.participant.isInviteV4Sent ?? false
+        }
+      });
+    }
   }
   return {
     matchedWids: uniqueStrings([...initial.matchedWids, ...final.matchedWids]),
@@ -1085,6 +1091,12 @@ interface SubgroupAttendeeVerification {
   matchedWids: string[];
   matchedTargets: GroupCreateParticipantTarget[];
   missing: GroupCreateParticipantTarget[];
+}
+
+function emptySubgroupAttendeeVerification(
+  missing: GroupCreateParticipantTarget[]
+): SubgroupAttendeeVerification {
+  return { matchedWids: [], matchedTargets: [], missing };
 }
 
 async function verifySubgroupAttendees(
@@ -1187,6 +1199,14 @@ function createdParticipantResultFromAdd(
   };
 }
 
+function failedParticipantResult(error: unknown): CreatedGroupParticipantResult {
+  return {
+    message: `Participant add/invite failed: ${errorMessage(error)}`,
+    isGroupCreator: false,
+    isInviteV4Sent: false
+  };
+}
+
 async function persistedInvitationOutcome(
   identityAddresses: Pick<IdentityAddressService, 'resolveStableIdentity'>,
   participants: CreatedGroup['participants'],
@@ -1196,9 +1216,14 @@ async function persistedInvitationOutcome(
     if (!participant?.isInviteV4Sent) {
       continue;
     }
-    const identity = await identityAddresses.resolveStableIdentity(participantWid);
-    if (identity.identityId === target.identityId) {
-      return participant;
+    try {
+      const identity = await identityAddresses.resolveStableIdentity(participantWid);
+      if (identity.identityId === target.identityId) {
+        return participant;
+      }
+    } catch {
+      // A stale persisted invite key is attendee evidence for Baileys link
+      // verification, but it must never become a post-link provisioning gate.
     }
   }
   return undefined;
@@ -1264,29 +1289,6 @@ function parentCommunityPolicyReconciler(
   };
 }
 
-async function parentCommunityBotIsAdminForCreate(
-  deps: Pick<PluginCommunityOperationsDeps, 'groups' | 'transport'>,
-  parentCommunityWid: string
-): Promise<boolean> {
-  try {
-    return (await deps.transport.getGroupCapabilities(parentCommunityWid)).botIsAdmin;
-  } catch (error) {
-    const cached = await deps.groups.getGroupStatus(parentCommunityWid).catch(() => null);
-    if (cached?.latestCapability) {
-      return cached.latestCapability.botIsAdmin;
-    }
-    throw error;
-  }
-}
-
-async function createSubgroupStage<T>(stage: string, run: () => Promise<T>): Promise<T> {
-  try {
-    return await run();
-  } catch (error) {
-    throw subgroupStageError(stage, error);
-  }
-}
-
 async function createPostCreateSubgroupStage<T>(
   stage: ManagedCommunitySubgroupProvisioningStage,
   provisioning: ManagedCommunitySubgroupProvisioningContext,
@@ -1313,10 +1315,6 @@ function snapshotManagedCommunitySubgroupProvisioningContext(
       participants: { ...provisioning.created.participants }
     }
   };
-}
-
-function subgroupStageError(stage: string, error: unknown): Error {
-  return new Error(`Managed community subgroup failed while ${stage}: ${errorMessage(error)}`);
 }
 
 function requireExactValue(value: string, label: string): string {
@@ -1349,12 +1347,12 @@ function managedCommunitySubgroupProvisioningStageLabel(
   stage: ManagedCommunitySubgroupProvisioningStage
 ): string {
   switch (stage) {
-    case 'verify_linked_result':
-      return 'validating the verified linked subgroup result';
+    case 'create_candidate':
+      return 'creating the standalone subgroup candidate';
     case 'register_standalone':
       return 'registering standalone group in managed scope';
-    case 'verify_attendees':
-      return 'verifying subgroup attendees';
+    case 'reconcile_attendees':
+      return 'reconciling subgroup attendees';
     case 'link_parent':
       return 'linking standalone group to parent community';
     case 'register_linked_child':

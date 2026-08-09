@@ -97,19 +97,28 @@ const WHATSMEOW_PLATFORM_METHODS: MethodMatcher = {
 };
 
 const BAILEYS_PLATFORM_METHODS: MethodMatcher = {
+  query: [
+    'linkCommunityGroup',
+    'unlinkCommunityGroup'
+  ],
+  generateMessageTag: [
+    'linkCommunityGroup',
+    'unlinkCommunityGroup'
+  ],
   requestPairingCode: ['requestPairingCode'],
   logout: ['unpair'],
   sendMessage: ['sendText', 'sendPoll', 'sendMedia', 'sendDocument', 'sendScheduledEvent'],
   updateMediaMessage: ['downloadMedia'],
   readMessages: [],
   profilePictureUrl: ['downloadProfilePicture'],
-  groupCreate: ['createGroup', 'createCommunitySubgroup'],
+  groupCreate: ['createGroup', 'createCommunitySubgroupCandidate'],
   groupLeave: ['leaveGroup'],
   groupMetadata: [
-    'createCommunitySubgroup',
+    'createCommunitySubgroupCandidate',
     'getGroupMetadataSnapshot',
     'getGroupParticipants',
     'getGroupCapabilities',
+    'probeCommunitySubgroupLink',
     'linkCommunityGroup',
     'unlinkCommunityGroup'
   ],
@@ -126,13 +135,11 @@ const BAILEYS_PLATFORM_METHODS: MethodMatcher = {
   removeProfilePicture: ['deleteGroupPicture'],
   groupInviteCode: ['getGroupInviteCode'],
   groupRevokeInvite: ['revokeGroupInvite'],
-  communityLinkGroup: ['createCommunitySubgroup', 'linkCommunityGroup'],
-  communityFetchLinkedGroups: [
-    'createCommunitySubgroup',
-    'linkCommunityGroup',
-    'unlinkCommunityGroup'
-  ],
-  communityUnlinkGroup: ['unlinkCommunityGroup'],
+  // The rc13 helpers discard nested per-group errors from the result IQ. The
+  // platform owns these operations through raw query + strict response parsing.
+  communityLinkGroup: [],
+  communityFetchLinkedGroups: ['getCommunityLinkedGroups'],
+  communityUnlinkGroup: [],
   updateProfileName: ['setAccountDisplayName'],
   onWhatsApp: ['isKnownContact', 'getKnownContacts'],
   addOrEditContact: ['saveContactToAddressBook'],
@@ -203,9 +210,7 @@ const NOT_APPLICABLE_METHODS: Record<string, ReadonlySet<string>> = {
     'createParticipantNodes',
     'digestKeyBundle',
     'end',
-    'generateMessageTag',
     'onUnexpectedError',
-    'query',
     'refreshMediaConn',
     'registerSocketEndHandler',
     'relayMessage',

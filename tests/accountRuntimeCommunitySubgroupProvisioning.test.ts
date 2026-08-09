@@ -1,0 +1,59 @@
+import { describe, expect, it, vi } from 'vitest';
+import { provisionRuntimeCommunitySubgroup } from '../src/runtime/accountRuntime/communitySubgroupProvisioning';
+import { identityAddressResolution } from './identityAddressTestDouble';
+import { MockTransportAdapter } from './support/mockTransport';
+
+describe('account runtime community subgroup provisioning', () => {
+  it('links before authoritative attendee resolution and preserves unresolved outcomes', async () => {
+    const transport = new MockTransportAdapter();
+    const link = vi.spyOn(transport, 'linkCommunityGroup');
+    const addParticipant = vi.spyOn(transport, 'addParticipant');
+    const checkpointStandalone = vi.fn(async () => undefined);
+    const resolveStableIdentity = vi.fn(async (reference: string) => {
+      if (reference === 'unresolved@lid') {
+        throw new Error('identity unavailable');
+      }
+      return identityAddressResolution(
+        reference,
+        [reference, '351900000001@c.us'],
+        '351900000001@c.us',
+        undefined,
+        'identity-attendee'
+      );
+    });
+
+    const created = await provisionRuntimeCommunitySubgroup({
+      transport,
+      identityAddresses: { resolveStableIdentity },
+      title: 'Candidate Crew',
+      participantReferences: ['unresolved@lid', 'attendee@lid'],
+      parentCommunityWid: 'community@g.us',
+      checkpointStandalone
+    });
+
+    expect(checkpointStandalone).toHaveBeenCalledWith(expect.objectContaining({
+      chatId: 'mock-created-community-subgroup-1@g.us',
+      title: 'Candidate Crew'
+    }));
+    expect(checkpointStandalone.mock.invocationCallOrder[0]).toBeLessThan(link.mock.invocationCallOrder[0]!);
+    expect(link.mock.invocationCallOrder[0]).toBeLessThan(resolveStableIdentity.mock.invocationCallOrder[0]!);
+    expect(addParticipant).toHaveBeenCalledOnce();
+    expect(addParticipant).toHaveBeenCalledWith(
+      'mock-created-community-subgroup-1@g.us',
+      '351900000001@c.us'
+    );
+    expect(created).toMatchObject({
+      chatId: 'mock-created-community-subgroup-1@g.us',
+      participants: {
+        'unresolved@lid': {
+          message: 'Authoritative identity resolution failed: identity unavailable',
+          isInviteV4Sent: false
+        },
+        'attendee@lid': {
+          statusCode: 200,
+          isInviteV4Sent: false
+        }
+      }
+    });
+  });
+});

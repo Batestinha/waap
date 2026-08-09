@@ -13,10 +13,11 @@ import { PIN_DURATION_OPTIONS, parseParticipantReferences } from '../../../../sr
 import { transportCapabilitySet } from '../../../../src/platform/transport/capabilities';
 import { createTransportRouter } from '../../../../src/platform/transport/router';
 import {
-  COMMUNITY_SUBGROUPS_CREATE_METHOD,
-  COMMUNITY_SUBGROUPS_CREATE_TIMEOUT_MS,
-  COMMUNITY_SUBGROUPS_RESUME_METHOD,
-  COMMUNITY_SUBGROUPS_RESUME_TIMEOUT_MS,
+  COMMUNITY_SUBGROUPS_CANDIDATE_METHOD,
+  COMMUNITY_SUBGROUPS_CANDIDATE_TIMEOUT_MS,
+  COMMUNITY_SUBGROUPS_COMPLETE_METHOD,
+  COMMUNITY_SUBGROUPS_COMPLETE_TIMEOUT_MS,
+  COMMUNITY_SUBGROUPS_CONFIGURE_METHOD,
   COMMUNITY_SUBGROUPS_SERVICE_ID
 } from '../../../../src/plugins/official/community-subgroups/serviceApi';
 import {
@@ -29,12 +30,12 @@ import { identityAddressResolution, testMessageActor } from '../../../identityAd
 describe('official.community-subgroups', () => {
   it('declares long timeouts for managed subgroup creation and resumption', () => {
     expect(communitySubgroupsPlugin.manifest.services?.[0]?.methods).toContainEqual(expect.objectContaining({
-      name: COMMUNITY_SUBGROUPS_CREATE_METHOD,
-      timeoutMs: COMMUNITY_SUBGROUPS_CREATE_TIMEOUT_MS
+      name: COMMUNITY_SUBGROUPS_CANDIDATE_METHOD,
+      timeoutMs: COMMUNITY_SUBGROUPS_CANDIDATE_TIMEOUT_MS
     }));
     expect(communitySubgroupsPlugin.manifest.services?.[0]?.methods).toContainEqual(expect.objectContaining({
-      name: COMMUNITY_SUBGROUPS_RESUME_METHOD,
-      timeoutMs: COMMUNITY_SUBGROUPS_RESUME_TIMEOUT_MS
+      name: COMMUNITY_SUBGROUPS_COMPLETE_METHOD,
+      timeoutMs: COMMUNITY_SUBGROUPS_COMPLETE_TIMEOUT_MS
     }));
   });
 
@@ -292,9 +293,13 @@ describe('official.community-subgroups', () => {
       created: { chatId: 'child@g.us', title: 'Launch Crew', participants: {} },
       participantCount: 2
     }));
+    const resolveIdentityReference = vi.fn().mockRejectedValue(
+      new Error('participant identity unavailable')
+    );
     const harness = createHarness({
       config: { creationPolicy: { autoSendInviteV4: false }, maxParticipants: 5 },
-      createSubgroupServiceCall
+      createSubgroupServiceCall,
+      resolveIdentityReference
     });
 
     await harness.run('/subgroup create');
@@ -331,28 +336,35 @@ describe('official.community-subgroups', () => {
       selectionRule: PollSelectionRule.SINGLE
     }, new MockTransportAdapter())).resolves.toBe(true);
 
-    expect(createSubgroupServiceCall).toHaveBeenCalledWith(expect.objectContaining({
+    expect(createSubgroupServiceCall).toHaveBeenNthCalledWith(1, expect.objectContaining({
       serviceId: COMMUNITY_SUBGROUPS_SERVICE_ID,
-      method: COMMUNITY_SUBGROUPS_CREATE_METHOD,
+      method: COMMUNITY_SUBGROUPS_CANDIDATE_METHOD,
       scopeId: 'scope-1',
       actorIdentityId: 'identity:user@c.us',
       input: {
         title: 'Launch Crew',
-        description: 'Launch coordination',
-        participantWids: ['user@c.us', 'friend@c.us'],
-        parentCommunityWid: 'community@g.us',
-        creationPolicy: {
-          ...defaultCommunitySubgroupCreationPolicy,
-          autoSendInviteV4: false
-        }
+        parentCommunityWid: 'community@g.us'
       }
     }));
+    expect(createSubgroupServiceCall).toHaveBeenNthCalledWith(2, expect.objectContaining({
+      method: COMMUNITY_SUBGROUPS_CONFIGURE_METHOD,
+      input: expect.objectContaining({ chatId: 'child@g.us', description: 'Launch coordination' })
+    }));
+    expect(createSubgroupServiceCall).toHaveBeenNthCalledWith(3, expect.objectContaining({
+      method: COMMUNITY_SUBGROUPS_COMPLETE_METHOD,
+      input: expect.objectContaining({ participantWids: ['user@c.us', 'friend@c.us'] })
+    }));
+    expect(resolveIdentityReference).not.toHaveBeenCalled();
   });
 
   it('registers a subgroup creation service that applies scoped config policy', async () => {
-    const createManagedCommunitySubgroup = vi.fn(async (input: { title: string; participantWids: string[] }) => ({
-      created: { chatId: 'child@g.us', title: input.title, participants: {} },
-      participantCount: input.participantWids.length
+    const createManagedCommunitySubgroupCandidate = vi.fn(async (input: { title: string; parentCommunityWid: string }) => ({
+      created: {
+        chatId: 'child@g.us',
+        title: input.title,
+        participants: {},
+        intendedParentCommunityJid: input.parentCommunityWid
+      }
     }));
     const services = communitySubgroupsPlugin.registerServices?.({
       pluginId: communitySubgroupsPlugin.manifest.pluginId,
@@ -379,7 +391,7 @@ describe('official.community-subgroups', () => {
       platform: {
         transport: {} as never,
         communityOperations: {
-          createManagedCommunitySubgroup
+          createManagedCommunitySubgroupCandidate
         } as never
       }
     });
@@ -390,35 +402,27 @@ describe('official.community-subgroups', () => {
 
     await expect(method.handler(method.inputSchema.parse({
       title: 'Launch Crew',
-      participantWids: ['friend@c.us', 'friend@c.us'],
       parentCommunityWid: 'community@g.us'
     }), {
       callerPluginId: communitySubgroupsPlugin.manifest.pluginId,
       providerPluginId: communitySubgroupsPlugin.manifest.pluginId,
       serviceId: COMMUNITY_SUBGROUPS_SERVICE_ID,
-      method: COMMUNITY_SUBGROUPS_CREATE_METHOD,
+      method: COMMUNITY_SUBGROUPS_CANDIDATE_METHOD,
       scopeId: 'scope-1',
       actorIdentityId: 'identity:user@c.us',
       actorWid: 'user@c.us'
     })).resolves.toMatchObject({
-      created: { chatId: 'child@g.us', title: 'Launch Crew' },
-      participantCount: 1
+      created: { chatId: 'child@g.us', title: 'Launch Crew' }
     });
-    expect(createManagedCommunitySubgroup).toHaveBeenCalledWith({
+    expect(createManagedCommunitySubgroupCandidate).toHaveBeenCalledWith({
       scopeId: 'scope-1',
       title: 'Launch Crew',
-      participantWids: ['friend@c.us'],
-      parentCommunityWid: 'community@g.us',
-      creationPolicy: {
-        ...defaultCommunitySubgroupCreationPolicy,
-        autoSendInviteV4: false,
-        sendMessagesPermission: 'admins_only'
-      }
+      parentCommunityWid: 'community@g.us'
     });
   });
 
   it('registers a strict subgroup resume service that uses the provider policy', async () => {
-    const resumeManagedSubgroup = vi.fn(async (input: {
+    const completeManagedCommunitySubgroup = vi.fn(async (input: {
       chatId: string;
       title: string;
       participantWids: string[];
@@ -455,11 +459,11 @@ describe('official.community-subgroups', () => {
       platform: {
         transport: {} as never,
         communityOperations: {
-          resumeManagedSubgroup
+          completeManagedCommunitySubgroup
         } as never
       }
     });
-    const method = services?.[0]?.methods.find(({ name }) => name === COMMUNITY_SUBGROUPS_RESUME_METHOD);
+    const method = services?.[0]?.methods.find(({ name }) => name === COMMUNITY_SUBGROUPS_COMPLETE_METHOD);
     if (!method) {
       throw new Error('Expected subgroup resume service method.');
     }
@@ -491,7 +495,7 @@ describe('official.community-subgroups', () => {
       callerPluginId: communitySubgroupsPlugin.manifest.pluginId,
       providerPluginId: communitySubgroupsPlugin.manifest.pluginId,
       serviceId: COMMUNITY_SUBGROUPS_SERVICE_ID,
-      method: COMMUNITY_SUBGROUPS_RESUME_METHOD,
+      method: COMMUNITY_SUBGROUPS_COMPLETE_METHOD,
       scopeId: 'scope-1',
       actorIdentityId: 'identity:user@c.us',
       actorWid: 'user@c.us'
@@ -499,7 +503,7 @@ describe('official.community-subgroups', () => {
       created: { chatId: 'child@g.us', title: 'Launch Crew' },
       participantCount: 1
     });
-    expect(resumeManagedSubgroup).toHaveBeenCalledWith({
+    expect(completeManagedCommunitySubgroup).toHaveBeenCalledWith({
       scopeId: 'scope-1',
       chatId: 'child@g.us',
       title: 'Launch Crew',
@@ -524,6 +528,7 @@ function createHarness(input: {
   createSubgroupServiceCall?: ReturnType<typeof vi.fn> | undefined;
   eventOwnershipServiceCall?: ReturnType<typeof vi.fn> | undefined;
   eventsPluginEnabled?: boolean | undefined;
+  resolveIdentityReference?: ReturnType<typeof vi.fn> | undefined;
 } = {}) {
   const guard = {
     authorize: vi.fn().mockResolvedValue({
@@ -571,7 +576,7 @@ function createHarness(input: {
     configFor: vi.fn(async () => input.config ?? {}),
     enabledFor: vi.fn(async () => true),
     setConfig: vi.fn(),
-    resolveIdentityReference: vi.fn(async (reference: string) =>
+    resolveIdentityReference: input.resolveIdentityReference ?? vi.fn(async (reference: string) =>
       identityAddressResolution(reference, [reference], reference)
     ),
     catalog: {

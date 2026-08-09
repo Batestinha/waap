@@ -17,10 +17,12 @@ import type { PluginRuntimeContext } from '../../../../src/platform/pluginRuntim
 import { validatePluginManifest } from '../../../../src/platform/pluginRuntime/manifest';
 import type { PluginCommandContext, PluginPollVote } from '../../../../src/platform/pluginRuntime/types';
 import type { GroupCapabilities } from '../../../../src/platform/transport/transportTypes';
+import { TransportCommunityLinkError } from '../../../../src/platform/transport/transportErrors';
 import { identityAddressResolution } from '../../../identityAddressTestDouble';
 import {
-  COMMUNITY_SUBGROUPS_CREATE_METHOD,
-  COMMUNITY_SUBGROUPS_RESUME_METHOD,
+  COMMUNITY_SUBGROUPS_CANDIDATE_METHOD,
+  COMMUNITY_SUBGROUPS_CONFIGURE_METHOD,
+  COMMUNITY_SUBGROUPS_COMPLETE_METHOD,
   COMMUNITY_SUBGROUPS_SERVICE_ID
 } from '../../../../src/plugins/official/community-subgroups/serviceApi';
 import {
@@ -62,6 +64,8 @@ import { materializeEventLifecycle } from '../../../../src/plugins/official/comm
 import {
   attemptUnplannedEventFinalization,
   enqueueEventPreCreateProvisioningRecovery,
+  EVENT_PROVISIONING_LINK_MUTATION_ALLOWED_DELAY_MS,
+  EVENT_PROVISIONING_LINK_VERIFY_ONLY_DELAY_MS,
   EVENT_PROVISIONING_PRECREATE_MAX_ATTEMPTS,
   resumeEventProvisioning
 } from '../../../../src/plugins/official/community-events/provisioningRecovery';
@@ -76,8 +80,10 @@ import {
 } from '../../../../src/plugins/official/community-events/weather';
 import {
   bindClaimedInitialPlannedEventProvisioningChild,
+  claimScheduledKnownChildEventProvisioningAttempt,
   claimEventWeatherDelivery,
   claimInitialEventPreCreateProvisioningAttempt,
+  checkpointClaimedEventProvisioningChild,
   completeEventWeatherDelivery,
   eventsDatabase,
   completeUnplannedEventProvisioning,
@@ -92,6 +98,8 @@ import {
   listEventAnnouncementMessages,
   listVotes,
   markEventAnnouncementMessageDeleted,
+  markClaimedEventPreCreateProvisioningMissed,
+  markClaimedEventReadyForCommunityLink,
   newEventId,
   prepareEventWeatherDelivery,
   recordCalendarPublicationStatus,
@@ -1806,23 +1814,51 @@ describe('official.community-events', () => {
         });
 
         const createSubgroupServiceCall = vi.fn(async (request: PluginServiceCallInput) => {
-          const serviceInput = request.input as { title: string; participantWids: string[] };
-          return {
-            created: {
-              chatId: 'event-group@g.us',
-              title: serviceInput.title,
-              participants: Object.fromEntries(serviceInput.participantWids.map((wid) => [
-                wid,
-                {
-                  statusCode: 200,
-                  message: 'added',
-                  isGroupCreator: false,
-                  isInviteV4Sent: wid === 'bob@c.us'
-                }
-              ]))
-            },
-            participantCount: serviceInput.participantWids.length
+          const serviceInput = request.input as {
+            chatId?: string;
+            title: string;
+            participantWids?: string[];
+            parentCommunityWid: string;
           };
+          if (request.method === COMMUNITY_SUBGROUPS_CANDIDATE_METHOD) {
+            return {
+              created: {
+                chatId: 'event-group@g.us',
+                title: serviceInput.title,
+                participants: {},
+                intendedParentCommunityJid: serviceInput.parentCommunityWid
+              }
+            };
+          }
+          if (request.method === COMMUNITY_SUBGROUPS_CONFIGURE_METHOD) {
+            return {
+              created: {
+                chatId: serviceInput.chatId,
+                title: serviceInput.title,
+                participants: {}
+              }
+            };
+          }
+          if (request.method === COMMUNITY_SUBGROUPS_COMPLETE_METHOD) {
+            const participantWids = serviceInput.participantWids ?? [];
+            return {
+              created: {
+                chatId: serviceInput.chatId,
+                title: serviceInput.title,
+                participants: Object.fromEntries(participantWids.map((wid) => [
+                  wid,
+                  {
+                    statusCode: 200,
+                    message: 'added',
+                    isGroupCreator: false,
+                    isInviteV4Sent: wid === 'bob@c.us'
+                  }
+                ]))
+              },
+              participantCount: participantWids.length
+            };
+          }
+          throw new Error(`Unexpected subgroup method ${request.method}.`);
         });
         const services = {
           call: <Output = unknown>(request: PluginServiceCallInput): Promise<Output> =>
@@ -1981,12 +2017,24 @@ describe('official.community-events', () => {
         ]);
         expect(createSubgroupServiceCall).toHaveBeenCalledWith(expect.objectContaining({
           serviceId: COMMUNITY_SUBGROUPS_SERVICE_ID,
-          method: COMMUNITY_SUBGROUPS_CREATE_METHOD,
+          method: COMMUNITY_SUBGROUPS_CANDIDATE_METHOD,
           scopeId: 'scope-1',
           actorIdentityId: 'identity-alice',
           groupWid: 'community@g.us',
-          input: expect.objectContaining({
+          input: {
             title: 'Bouldering in Sintra: Saturday, 11-07-26',
+            parentCommunityWid: 'community@g.us'
+          }
+        }));
+        expect(createSubgroupServiceCall.mock.calls.map(([request]) => request.method)).toEqual([
+          COMMUNITY_SUBGROUPS_CANDIDATE_METHOD,
+          COMMUNITY_SUBGROUPS_CONFIGURE_METHOD,
+          COMMUNITY_SUBGROUPS_COMPLETE_METHOD
+        ]);
+        expect(createSubgroupServiceCall).toHaveBeenCalledWith(expect.objectContaining({
+          method: COMMUNITY_SUBGROUPS_COMPLETE_METHOD,
+          input: expect.objectContaining({
+            chatId: 'event-group@g.us',
             participantWids: ['bob@c.us'],
             parentCommunityWid: 'community@g.us'
           })
@@ -2087,6 +2135,7 @@ describe('official.community-events', () => {
         const eventId = 'evt-unresolved-calendar-close';
         insertEvent(db, eventFixture({
           id: eventId,
+          origin: 'adopted_poll',
           pollWaMsgId: 'poll-unresolved-calendar-close',
           subgroupChatId: 'legacy-event-group@g.us',
           subgroupTitle: 'Bouldering in Sintra',
@@ -2094,7 +2143,7 @@ describe('official.community-events', () => {
           startsAtUtc: startsAt.toISOString(),
           localDate: startsAt.toISOString().slice(0, 10),
           closeAt: new Date(now.getTime() - 3_600_000).toISOString(),
-          cleanupAt: new Date(now.getTime() + 72 * 3_600_000).toISOString()
+          cleanupAt: new Date(now.getTime() - 3_600_000).toISOString()
         }));
         simulateMigratedUnresolvedCalendarOwnership(db, eventId);
 
@@ -2115,11 +2164,38 @@ describe('official.community-events', () => {
             }
           }]
         });
+        const serviceCall = vi.fn(async (request: PluginServiceCallInput) => {
+          if (
+            request.method !== COMMUNITY_SUBGROUPS_CONFIGURE_METHOD &&
+            request.method !== COMMUNITY_SUBGROUPS_COMPLETE_METHOD
+          ) {
+            throw new Error(`Unexpected subgroup method ${request.method}.`);
+          }
+          const serviceInput = request.input as {
+            chatId: string;
+            title: string;
+            participants?: Record<string, unknown>;
+          };
+          return {
+            created: {
+              chatId: serviceInput.chatId,
+              title: serviceInput.title,
+              participants: serviceInput.participants ?? {}
+            },
+            ...(request.method === COMMUNITY_SUBGROUPS_COMPLETE_METHOD
+              ? { participantCount: 0 }
+              : {})
+          };
+        });
         const context = eventRecoveryRuntimeContext({
           rootDir,
           registry,
           config,
           overrides: {
+            services: {
+              call: serviceCall as never
+            },
+            communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us'),
             getGroupInviteCode: vi.fn().mockResolvedValue('legacy-event-invite'),
             pollVoteReadbackFor: vi.fn().mockResolvedValue({
               pollWaMsgId: 'poll-unresolved-calendar-close',
@@ -2143,19 +2219,26 @@ describe('official.community-events', () => {
         });
 
         expect(getEvent(db, eventId)).toMatchObject({
+          eventStatus: 'active',
           groupLifecycleStatus: 'poll_closed',
           calendarId: null,
           calendarOwnershipStatus: 'unresolved'
         });
+        expect(serviceCall.mock.calls.map(([request]) => request.method)).toEqual([
+          COMMUNITY_SUBGROUPS_CONFIGURE_METHOD,
+          COMMUNITY_SUBGROUPS_COMPLETE_METHOD
+        ]);
+        expect(serviceCall).toHaveBeenLastCalledWith(expect.objectContaining({
+          method: COMMUNITY_SUBGROUPS_COMPLETE_METHOD,
+          input: expect.objectContaining({
+            chatId: 'legacy-event-group@g.us',
+            participantWids: []
+          })
+        }));
         expect(actions).toContainEqual(expect.objectContaining({
           type: 'message.sendText',
           chatId: 'announce@g.us',
           text: expect.stringContaining('https://chat.whatsapp.com/legacy-event-invite')
-        }));
-        expect(actions).toContainEqual(expect.objectContaining({
-          type: 'plugin.enqueueJob',
-          jobName: EVENTS_JOBS.weatherForecast,
-          payload: expect.objectContaining({ eventId })
         }));
         expect(actions).toContainEqual(expect.objectContaining({
           type: 'plugin.enqueueJob',
@@ -2169,6 +2252,122 @@ describe('official.community-events', () => {
         expect(actions).not.toContainEqual(expect.objectContaining({
           type: 'audit.record',
           action: 'events.close.side_effect_failed'
+        }));
+      } finally {
+        registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('provisions and links a new event subgroup when the closed poll has no attendees', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-zero-attendee-close-'));
+    try {
+      await migratePluginDatabases({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases,
+        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+      });
+      const registry = createPluginDatabaseRegistry({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases
+      });
+      try {
+        const now = new Date();
+        const eventId = 'evt-zero-attendee-close';
+        const pollWaMsgId = 'poll-zero-attendee-close';
+        const subgroupChatId = 'zero-attendee-event@g.us';
+        const startsAt = new Date(now.getTime() - 3_600_000);
+        const db = eventsDatabase(registry);
+        insertEvent(db, eventFixture({
+          id: eventId,
+          pollWaMsgId,
+          startsAt: startsAt.toISOString(),
+          startsAtUtc: startsAt.toISOString(),
+          localDate: startsAt.toISOString().slice(0, 10),
+          closeAt: new Date(now.getTime() - 3_600_000).toISOString(),
+          cleanupAt: new Date(now.getTime() + 72 * 3_600_000).toISOString()
+        }));
+        const serviceCall = vi.fn(async (request: PluginServiceCallInput) => {
+          if (request.method === COMMUNITY_SUBGROUPS_CANDIDATE_METHOD) {
+            return {
+              created: {
+                chatId: subgroupChatId,
+                title: 'Bouldering in Sintra',
+                participants: {},
+                intendedParentCommunityJid: 'community@g.us'
+              }
+            };
+          }
+          if (
+            request.method === COMMUNITY_SUBGROUPS_CONFIGURE_METHOD ||
+            request.method === COMMUNITY_SUBGROUPS_COMPLETE_METHOD
+          ) {
+            return {
+              created: {
+                chatId: subgroupChatId,
+                title: 'Bouldering in Sintra',
+                participants: {}
+              },
+              ...(request.method === COMMUNITY_SUBGROUPS_COMPLETE_METHOD
+                ? { participantCount: 0 }
+                : {})
+            };
+          }
+          throw new Error(`Unexpected subgroup method ${request.method}.`);
+        });
+        const context = eventRecoveryRuntimeContext({
+          rootDir,
+          registry,
+          overrides: {
+            services: { call: serviceCall as never },
+            communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us'),
+            pollVoteReadbackFor: vi.fn().mockResolvedValue({
+              pollWaMsgId,
+              coverage: 'complete',
+              source: 'mock',
+              votes: []
+            }),
+            resolveIdentityAddress: vi.fn(async (wid: string) => identityAddressResolution(wid))
+          }
+        });
+
+        const actions = await createEventsHooks(context, { recoverJobs: false }).onPluginJob?.({
+          pluginId: EVENTS_PLUGIN_ID,
+          scopeId: 'scope-1',
+          groupId: 'group-1',
+          groupWid: 'source@g.us',
+          receivedAt: now,
+          jobName: EVENTS_JOBS.close,
+          payload: { eventId },
+          runAt: now
+        });
+
+        expect(serviceCall.mock.calls.map(([request]) => request.method)).toEqual([
+          COMMUNITY_SUBGROUPS_CANDIDATE_METHOD,
+          COMMUNITY_SUBGROUPS_CONFIGURE_METHOD,
+          COMMUNITY_SUBGROUPS_COMPLETE_METHOD
+        ]);
+        expect(serviceCall).toHaveBeenLastCalledWith(expect.objectContaining({
+          method: COMMUNITY_SUBGROUPS_COMPLETE_METHOD,
+          input: expect.objectContaining({ participantWids: [] })
+        }));
+        expect(getEvent(db, eventId)).toMatchObject({
+          eventStatus: 'active',
+          groupLifecycleStatus: 'poll_closed',
+          calendarStatus: 'included',
+          subgroupChatId
+        });
+        expect(getEvent(db, eventId)).not.toHaveProperty('provisioningRecoveryGeneration');
+        expect(actions).toContainEqual(expect.objectContaining({
+          type: 'audit.record',
+          action: 'events.closed',
+          metadataJson: expect.objectContaining({ eventId, attendeeCount: 0, subgroupChatId })
         }));
       } finally {
         registry.closeAll();
@@ -2238,6 +2437,7 @@ describe('official.community-events', () => {
           }]
         });
         const queueAdd = vi.fn().mockResolvedValue(undefined);
+        const sendText = vi.fn().mockResolvedValue({ messageId: 'recovered-hint' });
         let linkedParent: string | undefined;
         const serviceCall = vi.fn(async (_request: PluginServiceCallInput) => {
           linkedParent = 'community@g.us';
@@ -2299,6 +2499,7 @@ describe('official.community-events', () => {
                   identityId: 'identity-voter'
                 }),
             getGroupInviteCode: vi.fn().mockResolvedValue('resume-invite-code'),
+            sendText,
             pollVoteReadbackFor: vi.fn().mockResolvedValue({
               pollWaMsgId: 'poll-resume',
               coverage: 'complete',
@@ -2319,14 +2520,14 @@ describe('official.community-events', () => {
         });
 
         expect(recovery).toMatchObject({
-          status: 'queued',
+          status: 'completed',
           resumed: true,
           attendeeCount: 1,
           parentCommunityChatId: 'community@g.us',
           event: {
             id: 'evt-resume',
             eventStatus: 'active',
-            groupLifecycleStatus: 'poll_open',
+            groupLifecycleStatus: 'poll_closed',
             calendarStatus: 'included',
             subgroupChatId: 'existing-event-group@g.us',
             subgroupTitle: 'Bouldering in Sintra'
@@ -2335,7 +2536,7 @@ describe('official.community-events', () => {
         expect(getEvent(db, 'evt-resume')?.error).toBeUndefined();
         expect(serviceCall).toHaveBeenCalledWith(expect.objectContaining({
           serviceId: COMMUNITY_SUBGROUPS_SERVICE_ID,
-          method: COMMUNITY_SUBGROUPS_RESUME_METHOD,
+          method: COMMUNITY_SUBGROUPS_COMPLETE_METHOD,
           scopeId: 'scope-1',
           groupWid: 'community@g.us',
           input: expect.objectContaining({
@@ -2345,17 +2546,33 @@ describe('official.community-events', () => {
             parentCommunityWid: 'community@g.us'
           })
         }));
+        expect(serviceCall.mock.calls.map(([request]) => request.method)).toEqual([
+          COMMUNITY_SUBGROUPS_CONFIGURE_METHOD,
+          COMMUNITY_SUBGROUPS_COMPLETE_METHOD
+        ]);
         expect(queueAdd).toHaveBeenCalledWith('plugin.job', {
           type: 'plugin.job',
           payload: expect.objectContaining({
             pluginId: EVENTS_PLUGIN_ID,
-            jobName: EVENTS_JOBS.close,
+            jobName: EVENTS_JOBS.cleanup,
             scopeId: 'scope-1',
-            payload: { eventId: 'evt-resume' }
+            payload: { eventId: 'evt-resume', attempt: 0 }
           })
-        }, expect.objectContaining({
-          jobId: 'event.close%3Aevt-resume%3Aresume%3Aexisting-event-group@g.us'
-        }));
+        }, expect.any(Object));
+        expect(queueAdd).toHaveBeenCalledWith('plugin.job', {
+          type: 'plugin.job',
+          payload: expect.objectContaining({
+            pluginId: EVENTS_PLUGIN_ID,
+            jobName: EVENTS_JOBS.weatherForecast,
+            scopeId: 'scope-1',
+            payload: expect.objectContaining({ eventId: 'evt-resume' })
+          })
+        }, expect.any(Object));
+        expect(sendText).toHaveBeenCalledWith(
+          'announce@g.us',
+          expect.stringContaining('https://chat.whatsapp.com/resume-invite-code'),
+          { idempotencyKey: 'event:evt-resume:planned-group-hint' }
+        );
 
         const hooks = createEventsHooks(context, { recoverJobs: false });
         const closeJob = {
@@ -2370,7 +2587,7 @@ describe('official.community-events', () => {
         } as const;
         const closeActions = await hooks.onPluginJob?.(closeJob);
 
-        expect(serviceCall).toHaveBeenCalledTimes(1);
+        expect(serviceCall).toHaveBeenCalledTimes(2);
         expect(getEvent(db, 'evt-resume')).toMatchObject({
           eventStatus: 'active',
           groupLifecycleStatus: 'poll_closed',
@@ -2378,34 +2595,12 @@ describe('official.community-events', () => {
           subgroupChatId: 'existing-event-group@g.us',
           subgroupTitle: 'Bouldering in Sintra'
         });
-        expect(closeActions).toContainEqual(expect.objectContaining({
-          type: 'message.sendText',
-          chatId: 'announce@g.us',
-          text: expect.stringContaining('https://chat.whatsapp.com/resume-invite-code')
-        }));
-        expect(closeActions).toContainEqual(expect.objectContaining({
-          type: 'plugin.enqueueJob',
-          jobName: EVENTS_JOBS.weatherForecast,
-          payload: expect.objectContaining({
-            eventId: 'evt-resume',
-            eventUpdatedAt: getEvent(db, 'evt-resume')!.updatedAt,
-            scheduleKind: 'poll-close'
-          })
-        }));
-        expect(closeActions).toContainEqual(expect.objectContaining({
-          type: 'plugin.enqueueJob',
-          jobName: EVENTS_JOBS.cleanup,
-          payload: { eventId: 'evt-resume', attempt: 0 }
-        }));
-        expect(closeActions).toContainEqual(expect.objectContaining({
+        expect(closeActions).toEqual([
+          expect.objectContaining({
           type: 'audit.record',
-          action: 'events.closed',
-          metadataJson: expect.objectContaining({
-            eventId: 'evt-resume',
-            attendeeCount: 1,
-            subgroupChatId: 'existing-event-group@g.us'
+            action: 'events.job.skipped'
           })
-        }));
+        ]);
         const calendarPath = path.join(
           rootDir,
           'profile-1',
@@ -2424,7 +2619,7 @@ describe('official.community-events', () => {
             action: 'events.job.skipped'
           })
         ]);
-        expect(serviceCall).toHaveBeenCalledTimes(1);
+        expect(serviceCall).toHaveBeenCalledTimes(2);
       } finally {
         registry.closeAll();
       }
@@ -2480,18 +2675,18 @@ describe('official.community-events', () => {
             '351100000002@c.us': pendingInvite
           }
         };
-        const provisioningFailure = new ManagedCommunitySubgroupProvisioningError(
-          'reconcile_parent_policy',
+        const settingsFailure = new ManagedCommunitySubgroupProvisioningError(
+          'set_description',
           {
             scopeId: 'scope-1',
             parentCommunityWid: 'community@g.us',
             created,
             standaloneRegistered: true,
-            attendeesVerified: true,
-            communityLinkConfirmed: true,
-            linkedChildRegistered: true
+            attendeesReconciled: false,
+            communityLinkConfirmed: false,
+            linkedChildRegistered: false
           },
-          new Error('parent policy reconciliation failed')
+          new Error('child settings failed')
         );
         const resumedCreated = {
           ...created,
@@ -2500,26 +2695,29 @@ describe('official.community-events', () => {
             'bob@lid': pendingInvite
           }
         };
-        const resumeFailure = new ManagedCommunitySubgroupProvisioningError(
-          'link_parent',
-          {
-            scopeId: 'scope-1',
-            parentCommunityWid: 'community@g.us',
-            created: resumedCreated,
-            standaloneRegistered: true,
-            attendeesVerified: true,
-            communityLinkConfirmed: false,
-            linkedChildRegistered: false
-          },
-          new Error('rate-overlimit after invitation')
-        );
-        const serviceCall = vi.fn()
-          .mockRejectedValueOnce(provisioningFailure)
-          .mockRejectedValueOnce(resumeFailure)
-          .mockResolvedValueOnce({
-            created: resumedCreated,
-            participantCount: 1
-          });
+        let configureAttempts = 0;
+        const serviceCall = vi.fn(async (request: PluginServiceCallInput) => {
+          if (request.method === COMMUNITY_SUBGROUPS_CANDIDATE_METHOD) {
+            return {
+              created: {
+                ...created,
+                participants: {},
+                intendedParentCommunityJid: 'community@g.us'
+              }
+            };
+          }
+          if (request.method === COMMUNITY_SUBGROUPS_CONFIGURE_METHOD) {
+            configureAttempts += 1;
+            if (configureAttempts === 1) {
+              throw settingsFailure;
+            }
+            return { created };
+          }
+          if (request.method === COMMUNITY_SUBGROUPS_COMPLETE_METHOD) {
+            return { created: resumedCreated, participantCount: 1 };
+          }
+          throw new Error(`Unexpected subgroup method ${request.method}.`);
+        });
         const queueAdd = vi.fn().mockResolvedValue(undefined);
         const baseConfig = parseEventsConfig({ enabled: true, timezone: 'Europe/Lisbon' });
         const profile = baseConfig.eventProfiles[0]!;
@@ -2582,19 +2780,25 @@ describe('official.community-events', () => {
 
         const failedActions = await hooks.onPluginJob?.(closeJob);
 
-        expect(serviceCall).toHaveBeenCalledTimes(1);
-        const failedRecord = getEvent(db, eventId);
-        expect(failedRecord).toMatchObject({
+        expect(serviceCall.mock.calls.map(([request]) => request.method)).toEqual([
+          COMMUNITY_SUBGROUPS_CANDIDATE_METHOD,
+          COMMUNITY_SUBGROUPS_CONFIGURE_METHOD
+        ]);
+        expect(getEvent(db, eventId)).toMatchObject({
           eventStatus: 'failed',
           groupLifecycleStatus: 'none',
-          calendarStatus: 'hidden',
           subgroupChatId,
           subgroupTitle,
-          error: expect.stringContaining('parent policy reconciliation failed'),
           provisioningRecoveryGeneration: expect.any(String),
-          provisioningRecoveryAttempt: 2,
-          provisioningRecoveryNextRunAt: expect.any(String)
+          provisioningRecoveryAttempt: 1,
+          provisioningRecoveryHaltedAt: expect.any(String),
+          error: expect.stringContaining('child settings failed')
         });
+        expect(getEvent(db, eventId)).not.toHaveProperty('provisioningRecoveryNextRunAt');
+        expect(failedActions).not.toContainEqual(expect.objectContaining({
+          type: 'plugin.enqueueJob'
+        }));
+        const failedRecord = getEvent(db, eventId)!;
         const recoveryGeneration = failedRecord?.provisioningRecoveryGeneration;
         expect(recoveryGeneration).toBeTruthy();
         expect(db.all<{
@@ -2609,119 +2813,35 @@ describe('official.community-events', () => {
             WHERE event_id = ?
             ORDER BY wid ASC`,
           eventId
-        )).toEqual([{
-          wid: '351100000002@c.us',
-          status_code: 403,
-          message: 'private invitation sent',
-          is_group_creator: 0,
-          is_invite_v4_sent: 1
-        }]);
-        const failureLog = db.get<{ metadata_json: string }>(
-          `SELECT metadata_json
-             FROM event_logs
-            WHERE event_id = ? AND action = 'events.close.failed'
-            ORDER BY created_at DESC
-            LIMIT 1`,
-          eventId
-        );
-        expect(JSON.parse(failureLog!.metadata_json)).toMatchObject({
-          subgroupChatId,
-          subgroupTitle,
-          parentCommunityWid: 'community@g.us',
-          stage: 'reconcile_parent_policy',
-          progress: {
-            standaloneRegistered: true,
-            attendeesVerified: true,
-            communityLinkConfirmed: true,
-            linkedChildRegistered: true
-          },
-          participants: created.participants,
-          checkpointPersisted: true
-        });
-        expect(failedActions).toContainEqual(expect.objectContaining({
-          type: 'audit.record',
-          action: 'events.close.failed',
-          metadataJson: expect.objectContaining({
-            eventId,
-            subgroupChatId,
-            stage: 'reconcile_parent_policy',
-            checkpointPersisted: true
-          })
-        }));
-        expect(failedActions).toContainEqual(expect.objectContaining({
-          type: 'plugin.enqueueJob',
-          pluginId: EVENTS_PLUGIN_ID,
-          jobName: EVENTS_JOBS.provisioningRecovery,
-          scopeId: 'scope-1',
-          payload: {
-            eventId,
-            subgroupChatId,
-            generation: recoveryGeneration,
-            attempt: 2
+        )).toEqual([
+          {
+            wid: '351100000002@c.us',
+            status_code: 403,
+            message: 'private invitation sent',
+            is_group_creator: 0,
+            is_invite_v4_sent: 1
           }
-        }));
-
-        const firstRecoveryActions = await hooks.onPluginJob?.({
-          ...closeJob,
-          jobName: EVENTS_JOBS.provisioningRecovery,
-          payload: { eventId, subgroupChatId, generation: recoveryGeneration, attempt: 2 }
-        });
-
-        expect(firstRecoveryActions?.some((action) => action.type === 'plugin.enqueueJob')).toBe(false);
-        expect(queueAdd).toHaveBeenCalledWith('plugin.job', {
-          type: 'plugin.job',
-          payload: expect.objectContaining({
-            pluginId: EVENTS_PLUGIN_ID,
-            jobName: EVENTS_JOBS.provisioningRecovery,
-            scopeId: 'scope-1',
-            payload: { eventId, subgroupChatId, generation: recoveryGeneration, attempt: 3 }
-          })
-        }, expect.objectContaining({
-          jobId: expect.stringContaining(`${recoveryGeneration}%3A3`)
-        }));
-        expect(firstRecoveryActions).toContainEqual(expect.objectContaining({
-          type: 'audit.record',
-          action: 'events.provisioning.recovery_retry_scheduled'
-        }));
-
-        const attemptThreeRecord = getEvent(db, eventId);
-        expect(attemptThreeRecord).toMatchObject({
-          eventStatus: 'failed',
-          groupLifecycleStatus: 'none',
-          calendarStatus: 'hidden',
+        ]);
+        const firstRecovery = await resumeEventProvisioning({
+          context,
+          scopeId: 'scope-1',
+          eventId,
           subgroupChatId,
-          subgroupTitle,
-          error: expect.stringContaining('rate-overlimit after invitation'),
-          provisioningRecoveryGeneration: recoveryGeneration,
-          provisioningRecoveryAttempt: 3,
-          provisioningRecoveryNextRunAt: expect.any(String)
-        });
-        queueAdd.mockClear();
-        const recoveredAfterRestart = await recoverEventProvisioningJobs(context, {
-          now: new Date('2026-07-12T00:00:00.000Z')
+          actorWid: 'operator@system',
+          actorLabel: 'Operator'
         });
 
-        expect(recoveredAfterRestart).toBe(1);
-        expect(queueAdd).toHaveBeenCalledWith('plugin.job', {
-          type: 'plugin.job',
-          payload: expect.objectContaining({
-            pluginId: EVENTS_PLUGIN_ID,
-            jobName: EVENTS_JOBS.provisioningRecovery,
-            payload: {
-              eventId,
-              subgroupChatId,
-              generation: recoveryGeneration,
-              attempt: 3
-            }
-          })
-        }, expect.objectContaining({
-          jobId: expect.stringContaining(`${recoveryGeneration}%3A3`)
-        }));
+        expect(firstRecovery).toMatchObject({ status: 'completed' });
         expect(getEvent(db, eventId)).toMatchObject({
-          provisioningRecoveryGeneration: recoveryGeneration,
-          provisioningRecoveryAttempt: 3,
-          provisioningRecoveryNextRunAt: attemptThreeRecord?.provisioningRecoveryNextRunAt
+          eventStatus: 'active',
+          groupLifecycleStatus: 'poll_closed',
+          calendarStatus: 'included',
+          subgroupChatId,
+          subgroupTitle
         });
+        expect(getEvent(db, eventId)).not.toHaveProperty('provisioningRecoveryGeneration');
+        expect(getEvent(db, eventId)).not.toHaveProperty('provisioningRecoveryAttempt');
+        expect(getEvent(db, eventId)).not.toHaveProperty('provisioningRecoveryNextRunAt');
         expect(db.all<{ wid: string; is_invite_v4_sent: number }>(
           `SELECT wid, is_invite_v4_sent
              FROM event_group_participants
@@ -2732,73 +2852,21 @@ describe('official.community-events', () => {
           { wid: '351100000002@c.us', is_invite_v4_sent: 1 },
           { wid: 'bob@lid', is_invite_v4_sent: 1 }
         ]);
-        expect(serviceCall).toHaveBeenNthCalledWith(2, expect.objectContaining({
+        expect(serviceCall).toHaveBeenCalledWith(expect.objectContaining({
           serviceId: COMMUNITY_SUBGROUPS_SERVICE_ID,
-          method: COMMUNITY_SUBGROUPS_RESUME_METHOD,
+          method: COMMUNITY_SUBGROUPS_COMPLETE_METHOD,
           input: expect.objectContaining({
             chatId: subgroupChatId,
             participantWids: ['bob@lid'],
-            participants: {
-              '351100000002@c.us': pendingInvite
-            }
+            participants: created.participants
           })
         }));
-
-        const secondRecoveryActions = await hooks.onPluginJob?.({
-          ...closeJob,
-          jobName: EVENTS_JOBS.provisioningRecovery,
-          payload: { eventId, subgroupChatId, generation: recoveryGeneration, attempt: 3 }
-        });
-
-        expect(secondRecoveryActions).toContainEqual(expect.objectContaining({
-          type: 'audit.record',
-          action: 'events.provisioning.recovery_queued'
-        }));
-        expect(getEvent(db, eventId)).toMatchObject({
-          eventStatus: 'active',
-          groupLifecycleStatus: 'poll_open',
-          calendarStatus: 'included',
-          subgroupChatId,
-          subgroupTitle
-        });
-        expect(getEvent(db, eventId)).not.toHaveProperty('provisioningRecoveryGeneration');
-        expect(getEvent(db, eventId)).not.toHaveProperty('provisioningRecoveryAttempt');
-        expect(getEvent(db, eventId)).not.toHaveProperty('provisioningRecoveryNextRunAt');
         expect(serviceCall.mock.calls.map(([request]) => request.method)).toEqual([
-          COMMUNITY_SUBGROUPS_CREATE_METHOD,
-          COMMUNITY_SUBGROUPS_RESUME_METHOD,
-          COMMUNITY_SUBGROUPS_RESUME_METHOD
+          COMMUNITY_SUBGROUPS_CANDIDATE_METHOD,
+          COMMUNITY_SUBGROUPS_CONFIGURE_METHOD,
+          COMMUNITY_SUBGROUPS_CONFIGURE_METHOD,
+          COMMUNITY_SUBGROUPS_COMPLETE_METHOD
         ]);
-
-        const resumedActions = await hooks.onPluginJob?.(closeJob);
-
-        expect(serviceCall).toHaveBeenCalledTimes(3);
-        expect(getEvent(db, eventId)).toMatchObject({
-          eventStatus: 'active',
-          groupLifecycleStatus: 'poll_closed',
-          calendarStatus: 'included',
-          subgroupChatId,
-          subgroupTitle
-        });
-        expect(resumedActions).toContainEqual(expect.objectContaining({
-          type: 'audit.record',
-          action: 'events.closed',
-          metadataJson: expect.objectContaining({ eventId, subgroupChatId })
-        }));
-        expect(resumedActions).toContainEqual(expect.objectContaining({
-          type: 'plugin.enqueueJob',
-          jobName: EVENTS_JOBS.weatherForecast,
-          payload: expect.objectContaining({
-            eventId,
-            eventUpdatedAt: getEvent(db, eventId)!.updatedAt,
-            scheduleKind: 'poll-close'
-          })
-        }));
-        const jsonLog = readFileSync(eventJsonLogPath({
-          WHATSAPP_ACCOUNT_ID: 'profile-1',
-          PLUGIN_DATABASE_DIR: rootDir
-        } as never, 'scope-1'), 'utf8');
-        expect(jsonLog).toContain('"pendingInviteWids":["bob@lid"]');
       } finally {
         registry.closeAll();
       }
@@ -2807,7 +2875,7 @@ describe('official.community-events', () => {
     }
   });
 
-  it('leaves failed events untouched when recovery group validation fails', async () => {
+  it('leaves failed events untouched when the authoritative subgroup service is unavailable', async () => {
     const rootDir = mkdtempSync(path.join(tmpdir(), 'events-db-'));
     try {
       await migratePluginDatabases({
@@ -2856,16 +2924,16 @@ describe('official.community-events', () => {
           }
         });
 
-        const wrongParent = await resumeEventProvisioning({
+        const rejectedRecovery = await resumeEventProvisioning({
           context,
           scopeId: 'scope-1',
           eventId: 'evt-recovery-rejected',
           subgroupChatId: 'existing-event-group@g.us'
         });
 
-        expect(wrongParent).toMatchObject({
+        expect(rejectedRecovery).toMatchObject({
           status: 'rejected',
-          reason: expect.stringContaining('belongs to other-community@g.us')
+          reason: expect.stringContaining('official community subgroup service')
         });
         expect(queueAdd).not.toHaveBeenCalled();
         expect(getEvent(db, 'evt-recovery-rejected')).toMatchObject({
@@ -3982,20 +4050,27 @@ describe('official.community-events', () => {
         }));
         const invalidPluginDatabaseDir = path.join(rootDir, 'calendar-root-is-a-file');
         writeFileSync(invalidPluginDatabaseDir, 'not a directory', 'utf8');
-        const createSubgroupServiceCall = vi.fn(async (_request: PluginServiceCallInput) => ({
+        const createSubgroupServiceCall = vi.fn(async (request: PluginServiceCallInput) => ({
           created: {
             chatId: 'event-group@g.us',
             title: 'Bouldering in Sintra',
-            participants: {
-              'bob@c.us': {
-                statusCode: 200,
-                message: 'added',
-                isGroupCreator: false,
-                isInviteV4Sent: false
-              }
-            }
+            participants: request.method === COMMUNITY_SUBGROUPS_COMPLETE_METHOD
+              ? {
+                  'bob@c.us': {
+                    statusCode: 200,
+                    message: 'added',
+                    isGroupCreator: false,
+                    isInviteV4Sent: false
+                  }
+                }
+              : {},
+            ...(request.method === COMMUNITY_SUBGROUPS_CANDIDATE_METHOD
+              ? { intendedParentCommunityJid: 'community@g.us' }
+              : {})
           },
-          participantCount: 1
+          ...(request.method === COMMUNITY_SUBGROUPS_COMPLETE_METHOD
+            ? { participantCount: 1 }
+            : {})
         }));
         const services = {
           call: <Output = unknown>(request: PluginServiceCallInput): Promise<Output> =>
@@ -4046,7 +4121,11 @@ describe('official.community-events', () => {
 
         const closeActions = await hooks.onPluginJob?.(closeJob);
 
-        expect(createSubgroupServiceCall).toHaveBeenCalledTimes(1);
+        expect(createSubgroupServiceCall.mock.calls.map(([request]) => request.method)).toEqual([
+          COMMUNITY_SUBGROUPS_CANDIDATE_METHOD,
+          COMMUNITY_SUBGROUPS_CONFIGURE_METHOD,
+          COMMUNITY_SUBGROUPS_COMPLETE_METHOD
+        ]);
         expect(getEvent(db, eventId)).toMatchObject({
           eventStatus: 'active',
           groupLifecycleStatus: 'poll_closed',
@@ -4191,16 +4270,49 @@ describe('official.community-events', () => {
             parentCommunityWid: 'community@g.us',
             created,
             standaloneRegistered: true,
-            attendeesVerified: true,
+            attendeesReconciled: true,
             communityLinkConfirmed: false,
             linkedChildRegistered: false
           },
-          new Error('link verification timed out')
+          new TransportCommunityLinkError(
+            'link',
+            'baileys',
+            childChatId,
+            'community@g.us',
+            'acknowledged',
+            [],
+            new Error('link verification timed out'),
+            'verify_only'
+          )
         );
-        const serviceCall = vi.fn()
-          .mockRejectedValueOnce(noChildFailure)
-          .mockRejectedValueOnce(postCreateFailure)
-          .mockResolvedValueOnce({ created, participantCount: 1 });
+        let candidateAttempts = 0;
+        let completeAttempts = 0;
+        const serviceCall = vi.fn(async (request: PluginServiceCallInput) => {
+          if (request.method === COMMUNITY_SUBGROUPS_CANDIDATE_METHOD) {
+            candidateAttempts += 1;
+            if (candidateAttempts === 1) {
+              throw noChildFailure;
+            }
+            return {
+              created: {
+                ...created,
+                participants: {},
+                intendedParentCommunityJid: 'community@g.us'
+              }
+            };
+          }
+          if (request.method === COMMUNITY_SUBGROUPS_CONFIGURE_METHOD) {
+            return { created };
+          }
+          if (request.method === COMMUNITY_SUBGROUPS_COMPLETE_METHOD) {
+            completeAttempts += 1;
+            if (completeAttempts === 1) {
+              throw postCreateFailure;
+            }
+            return { created, participantCount: 1 };
+          }
+          throw new Error(`Unexpected subgroup method ${request.method}.`);
+        });
         const queueAdd = vi.fn().mockResolvedValue(undefined);
         const context = eventRecoveryRuntimeContext({
           rootDir,
@@ -4279,7 +4391,7 @@ describe('official.community-events', () => {
         }));
         expect(getEvent(db, eventId)).toMatchObject({
           eventStatus: 'failed',
-          groupLifecycleStatus: 'none',
+          groupLifecycleStatus: 'poll_closed',
           subgroupChatId: childChatId,
           subgroupTitle: created.title,
           provisioningRecoveryGeneration: generation,
@@ -4309,22 +4421,34 @@ describe('official.community-events', () => {
 
         expect(secondRecoveryActions).toContainEqual(expect.objectContaining({
           type: 'audit.record',
-          action: 'events.provisioning.recovery_queued'
+          action: 'events.provisioning.recovery_completed'
         }));
         expect(getEvent(db, eventId)).toMatchObject({
           eventStatus: 'active',
-          groupLifecycleStatus: 'poll_open',
+          groupLifecycleStatus: 'poll_closed',
           calendarStatus: 'included',
           subgroupChatId: childChatId
         });
         expect(serviceCall).toHaveBeenNthCalledWith(1, expect.objectContaining({
-          method: COMMUNITY_SUBGROUPS_CREATE_METHOD
+          method: COMMUNITY_SUBGROUPS_CANDIDATE_METHOD
         }));
         expect(serviceCall).toHaveBeenNthCalledWith(2, expect.objectContaining({
-          method: COMMUNITY_SUBGROUPS_CREATE_METHOD
+          method: COMMUNITY_SUBGROUPS_CANDIDATE_METHOD
         }));
         expect(serviceCall).toHaveBeenNthCalledWith(3, expect.objectContaining({
-          method: COMMUNITY_SUBGROUPS_RESUME_METHOD,
+          method: COMMUNITY_SUBGROUPS_CONFIGURE_METHOD,
+          input: expect.objectContaining({ chatId: childChatId })
+        }));
+        expect(serviceCall).toHaveBeenNthCalledWith(4, expect.objectContaining({
+          method: COMMUNITY_SUBGROUPS_COMPLETE_METHOD,
+          input: expect.objectContaining({ chatId: childChatId })
+        }));
+        expect(serviceCall).toHaveBeenNthCalledWith(5, expect.objectContaining({
+          method: COMMUNITY_SUBGROUPS_CONFIGURE_METHOD,
+          input: expect.objectContaining({ chatId: childChatId })
+        }));
+        expect(serviceCall).toHaveBeenNthCalledWith(6, expect.objectContaining({
+          method: COMMUNITY_SUBGROUPS_COMPLETE_METHOD,
           input: expect.objectContaining({ chatId: childChatId })
         }));
       } finally {
@@ -5038,6 +5162,394 @@ describe('official.community-events', () => {
     }
   });
 
+  it('claims known-child recovery once, schedules typed verification, and halts on operator-required evidence', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-known-child-claim-'));
+    try {
+      await migratePluginDatabases({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases,
+        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+      });
+      const registry = createPluginDatabaseRegistry({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases
+      });
+      try {
+        const now = new Date();
+        const eventId = 'evt-known-child-claim';
+        const pollWaMsgId = 'poll-known-child-claim';
+        const subgroupChatId = 'known-child@g.us';
+        const generation = 'known-child-generation';
+        const db = eventsDatabase(registry);
+        insertEvent(db, eventFixture({
+          id: eventId,
+          pollWaMsgId,
+          eventStatus: 'failed',
+          groupLifecycleStatus: 'none',
+          calendarStatus: 'hidden',
+          subgroupChatId,
+          subgroupTitle: 'Known child',
+          cleanupAt: new Date(now.getTime() + 86_400_000).toISOString(),
+          provisioningRecoveryGeneration: generation,
+          provisioningRecoveryAttempt: 4,
+          provisioningRecoveryNextRunAt: now.toISOString()
+        }));
+        upsertVote(db, eventId, pollVote(
+          pollWaMsgId,
+          'bob@lid',
+          "I'm going",
+          1,
+          'going'
+        ));
+        const created = {
+          chatId: subgroupChatId,
+          title: 'Known child',
+          participants: {
+            'bob@lid': {
+              statusCode: 200,
+              isGroupCreator: false,
+              isInviteV4Sent: false
+            }
+          }
+        };
+        const provisioning = {
+          scopeId: 'scope-1',
+          parentCommunityWid: 'community@g.us',
+          created,
+          standaloneRegistered: true,
+          attendeesReconciled: true,
+          communityLinkConfirmed: false,
+          linkedChildRegistered: false
+        };
+        const verifyOnlyFailure = new ManagedCommunitySubgroupProvisioningError(
+          'link_parent',
+          provisioning,
+          new TransportCommunityLinkError(
+            'link',
+            'baileys',
+            subgroupChatId,
+            'community@g.us',
+            'acknowledged',
+            [],
+            new Error('link readback remains incomplete'),
+            'verify_only'
+          )
+        );
+        const operatorRequiredFailure = new ManagedCommunitySubgroupProvisioningError(
+          'link_parent',
+          provisioning,
+          new TransportCommunityLinkError(
+            'link',
+            'baileys',
+            subgroupChatId,
+            'community@g.us',
+            'acknowledged',
+            [],
+            new Error('bounded link observation exhausted'),
+            'operator_required'
+          )
+        );
+        const mutationAllowedFailure = new ManagedCommunitySubgroupProvisioningError(
+          'link_parent',
+          provisioning,
+          new TransportCommunityLinkError(
+            'link',
+            'baileys',
+            subgroupChatId,
+            'community@g.us',
+            'not_attempted',
+            [],
+            new Error('stable negative readback permits a later mutation epoch'),
+            'mutation_allowed'
+          )
+        );
+        let startedFirst!: () => void;
+        const firstStarted = new Promise<void>((resolve) => { startedFirst = resolve; });
+        let rejectFirst!: (reason: unknown) => void;
+        const firstPending = new Promise<never>((_resolve, reject) => { rejectFirst = reject; });
+        let completeAttempts = 0;
+        const serviceCall = vi.fn((request: PluginServiceCallInput) => {
+          if (request.method === COMMUNITY_SUBGROUPS_CONFIGURE_METHOD) {
+            return Promise.resolve({ created });
+          }
+          if (request.method === COMMUNITY_SUBGROUPS_COMPLETE_METHOD) {
+            completeAttempts += 1;
+            if (completeAttempts === 1) {
+              startedFirst();
+              return firstPending;
+            }
+            return completeAttempts === 2
+              ? Promise.reject(mutationAllowedFailure)
+              : Promise.reject(operatorRequiredFailure);
+          }
+          return Promise.reject(new Error(`Unexpected subgroup method ${request.method}.`));
+        });
+        const queueAdd = vi.fn().mockResolvedValue(undefined);
+        const context = eventRecoveryRuntimeContext({
+          rootDir,
+          registry,
+          queueAdd,
+          overrides: {
+            services: {
+              call: <Output = unknown>(request: PluginServiceCallInput): Promise<Output> =>
+                serviceCall(request) as Promise<Output>
+            },
+            communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us'),
+            communityParentGroupWidForGroup: vi.fn().mockResolvedValue(undefined),
+            botCapabilitiesFor: vi.fn().mockResolvedValue(groupCapabilities())
+          }
+        });
+        const hooks = createEventsHooks(context, { recoverJobs: false });
+        const firstJob = {
+          pluginId: EVENTS_PLUGIN_ID,
+          scopeId: 'scope-1',
+          groupId: 'group-1',
+          groupWid: 'source@g.us',
+          receivedAt: now,
+          jobName: EVENTS_JOBS.provisioningRecovery,
+          payload: { eventId, subgroupChatId, generation, attempt: 4 },
+          runAt: now
+        } as const;
+
+        const first = hooks.onPluginJob!(firstJob);
+        await firstStarted;
+        const replay = await hooks.onPluginJob!(firstJob);
+        rejectFirst(verifyOnlyFailure);
+        const firstActions = await first;
+
+        expect(completeAttempts).toBe(1);
+        expect(serviceCall).toHaveBeenCalledTimes(2);
+        expect(replay).toContainEqual(expect.objectContaining({
+          type: 'audit.record',
+          action: 'events.provisioning.recovery_skipped'
+        }));
+        expect(firstActions).toContainEqual(expect.objectContaining({
+          type: 'audit.record',
+          action: 'events.provisioning.recovery_retry_scheduled',
+          metadataJson: expect.objectContaining({ recoveryDisposition: 'verify_only' })
+        }));
+        const verificationRecord = getEvent(db, eventId)!;
+        expect(verificationRecord).toMatchObject({
+          eventStatus: 'failed',
+          groupLifecycleStatus: 'poll_closed',
+          subgroupChatId,
+          provisioningRecoveryGeneration: generation,
+          provisioningRecoveryAttempt: 5,
+          provisioningRecoveryNextRunAt: expect.any(String)
+        });
+        expect(
+          new Date(verificationRecord.provisioningRecoveryNextRunAt!).getTime() -
+          new Date(verificationRecord.updatedAt).getTime()
+        ).toBe(EVENT_PROVISIONING_LINK_VERIFY_ONLY_DELAY_MS);
+        expect(queueAdd).toHaveBeenCalledWith('plugin.job', {
+          type: 'plugin.job',
+          payload: expect.objectContaining({
+            jobName: EVENTS_JOBS.provisioningRecovery,
+            payload: {
+              eventId,
+              subgroupChatId,
+              generation,
+              attempt: 5
+            }
+          })
+        }, expect.any(Object));
+
+        queueAdd.mockClear();
+        const mutationTransitionActions = await hooks.onPluginJob!({
+          ...firstJob,
+          payload: { eventId, subgroupChatId, generation, attempt: 5 }
+        });
+
+        expect(serviceCall).toHaveBeenCalledTimes(4);
+        expect(mutationTransitionActions).toContainEqual(expect.objectContaining({
+          type: 'audit.record',
+          action: 'events.provisioning.recovery_retry_scheduled',
+          metadataJson: expect.objectContaining({ recoveryDisposition: 'mutation_allowed' })
+        }));
+        const mutationRecord = getEvent(db, eventId)!;
+        expect(mutationRecord).toMatchObject({
+          subgroupChatId,
+          provisioningRecoveryGeneration: generation,
+          provisioningRecoveryAttempt: 6,
+          provisioningRecoveryNextRunAt: expect.any(String)
+        });
+        expect(
+          new Date(mutationRecord.provisioningRecoveryNextRunAt!).getTime() -
+          new Date(mutationRecord.updatedAt).getTime()
+        ).toBe(EVENT_PROVISIONING_LINK_MUTATION_ALLOWED_DELAY_MS);
+
+        queueAdd.mockClear();
+        const finalActions = await hooks.onPluginJob!({
+          ...firstJob,
+          payload: { eventId, subgroupChatId, generation, attempt: 6 }
+        });
+
+        expect(serviceCall).toHaveBeenCalledTimes(6);
+        expect(queueAdd).not.toHaveBeenCalled();
+        expect(finalActions).toContainEqual(expect.objectContaining({
+          type: 'audit.record',
+          action: 'events.provisioning.recovery_failed',
+          metadataJson: expect.objectContaining({
+            recoveryDisposition: 'operator_required',
+            automaticRetryHalted: true,
+            retryable: false
+          })
+        }));
+        expect(getEvent(db, eventId)).toMatchObject({
+          eventStatus: 'failed',
+          groupLifecycleStatus: 'poll_closed',
+          subgroupChatId,
+          provisioningRecoveryGeneration: generation,
+          provisioningRecoveryAttempt: 6,
+          provisioningRecoveryHaltedAt: expect.any(String),
+          error: expect.stringContaining('bounded link observation exhausted')
+        });
+        expect(getEvent(db, eventId)).not.toHaveProperty('provisioningRecoveryNextRunAt');
+        expect(await recoverEventProvisioningJobs(context)).toBe(0);
+        expect(db.get<{ action: string }>(
+          `SELECT action
+             FROM event_logs
+            WHERE event_id = ? AND action = 'events.provisioning.operator_required'`,
+          eventId
+        )).toEqual({ action: 'events.provisioning.operator_required' });
+      } finally {
+        registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('rearms an interrupted known-child claim after restart without rearming a durable halt', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-known-child-restart-'));
+    try {
+      await migratePluginDatabases({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases,
+        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+      });
+      const registry = createPluginDatabaseRegistry({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases
+      });
+      try {
+        const now = new Date();
+        const scheduledAt = new Date(now.getTime() - 1_000).toISOString();
+        const restartedAt = new Date(now.getTime() + 1_000);
+        const generation = 'known-child-crash-generation';
+        const subgroupChatId = 'known-child-crash@g.us';
+        const interruptedEventId = 'evt-known-child-crash';
+        const haltedEventId = 'evt-known-child-halted';
+        const cursorlessPollClosedEventId = 'evt-known-child-poll-closed-cursorless';
+        const db = eventsDatabase(registry);
+        for (const eventId of [interruptedEventId, haltedEventId]) {
+          insertEvent(db, eventFixture({
+            id: eventId,
+            pollWaMsgId: `poll-${eventId}`,
+            eventStatus: 'failed',
+            groupLifecycleStatus: 'none',
+            calendarStatus: 'hidden',
+            subgroupChatId,
+            subgroupTitle: 'Known child',
+            provisioningRecoveryGeneration: generation,
+            provisioningRecoveryAttempt: 3,
+            provisioningRecoveryNextRunAt: scheduledAt
+          }));
+        }
+        insertEvent(db, eventFixture({
+          id: cursorlessPollClosedEventId,
+          pollWaMsgId: `poll-${cursorlessPollClosedEventId}`,
+          eventStatus: 'failed',
+          groupLifecycleStatus: 'poll_closed',
+          calendarStatus: 'hidden',
+          subgroupChatId: 'known-child-poll-closed@g.us',
+          subgroupTitle: 'Known poll-closed child'
+        }));
+        expect(claimScheduledKnownChildEventProvisioningAttempt(db, {
+          eventId: interruptedEventId,
+          scopeId: 'scope-1',
+          subgroupChatId,
+          generation,
+          attempt: 3,
+          expectedNextRunAt: scheduledAt,
+          claimedAt: now.toISOString()
+        })).toBe(true);
+        expect(claimScheduledKnownChildEventProvisioningAttempt(db, {
+          eventId: haltedEventId,
+          scopeId: 'scope-1',
+          subgroupChatId,
+          generation,
+          attempt: 3,
+          expectedNextRunAt: scheduledAt,
+          claimedAt: now.toISOString()
+        })).toBe(true);
+        db.run(
+          `UPDATE event_records
+              SET provisioning_recovery_halted_at = ?
+            WHERE id = ?`,
+          now.toISOString(),
+          haltedEventId
+        );
+
+        const queueAdd = vi.fn().mockResolvedValue(undefined);
+        const context = eventRecoveryRuntimeContext({ rootDir, registry, queueAdd });
+
+        expect(await recoverEventProvisioningJobs(context, { now: restartedAt })).toBe(2);
+        expect(getEvent(db, interruptedEventId)).toMatchObject({
+          subgroupChatId,
+          provisioningRecoveryGeneration: generation,
+          provisioningRecoveryAttempt: 3,
+          provisioningRecoveryNextRunAt: restartedAt.toISOString()
+        });
+        expect(getEvent(db, interruptedEventId)).not.toHaveProperty(
+          'provisioningRecoveryHaltedAt'
+        );
+        expect(getEvent(db, haltedEventId)).toMatchObject({
+          subgroupChatId,
+          provisioningRecoveryGeneration: generation,
+          provisioningRecoveryAttempt: 3,
+          provisioningRecoveryHaltedAt: now.toISOString()
+        });
+        expect(getEvent(db, haltedEventId)).not.toHaveProperty(
+          'provisioningRecoveryNextRunAt'
+        );
+        expect(getEvent(db, cursorlessPollClosedEventId)).toMatchObject({
+          eventStatus: 'failed',
+          groupLifecycleStatus: 'poll_closed',
+          subgroupChatId: 'known-child-poll-closed@g.us',
+          provisioningRecoveryGeneration: expect.any(String),
+          provisioningRecoveryAttempt: 1,
+          provisioningRecoveryNextRunAt: restartedAt.toISOString()
+        });
+        expect(queueAdd).toHaveBeenCalledTimes(2);
+        expect(queueAdd).toHaveBeenCalledWith('plugin.job', {
+          type: 'plugin.job',
+          payload: expect.objectContaining({
+            jobName: EVENTS_JOBS.provisioningRecovery,
+            payload: {
+              eventId: interruptedEventId,
+              subgroupChatId,
+              generation,
+              attempt: 3
+            }
+          })
+        }, expect.any(Object));
+      } finally {
+        registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
   it('terminally misses an expired no-child retry without calling the provider', async () => {
     const rootDir = mkdtempSync(path.join(tmpdir(), 'events-precreate-expired-'));
     try {
@@ -5399,15 +5911,15 @@ describe('official.community-events', () => {
 
         expect(recoveryActions).toContainEqual(expect.objectContaining({
           type: 'audit.record',
-          action: 'events.provisioning.recovery_queued'
+          action: 'events.provisioning.recovery_completed'
         }));
-        expect(serviceCall).toHaveBeenCalledWith(expect.objectContaining({
-          serviceId: COMMUNITY_SUBGROUPS_SERVICE_ID,
-          method: COMMUNITY_SUBGROUPS_RESUME_METHOD
-        }));
+        expect(serviceCall.mock.calls.map(([request]) => request.method)).toEqual([
+          COMMUNITY_SUBGROUPS_CONFIGURE_METHOD,
+          COMMUNITY_SUBGROUPS_COMPLETE_METHOD
+        ]);
         expect(getEvent(db, 'evt-failed-provisioning')).toMatchObject({
           eventStatus: 'active',
-          groupLifecycleStatus: 'poll_open',
+          groupLifecycleStatus: 'poll_closed',
           calendarStatus: 'included',
           subgroupChatId: 'persisted-event-group@g.us'
         });
@@ -5424,22 +5936,13 @@ describe('official.community-events', () => {
           now: new Date('2026-07-12T00:00:00.000Z')
         });
 
-        expect(closeJobs).toBe(1);
+        expect(closeJobs).toBe(0);
         expect(getEvent(db, 'evt-failed-provisioning')).toMatchObject({
           eventStatus: 'active',
-          groupLifecycleStatus: 'poll_open',
+          groupLifecycleStatus: 'poll_closed',
           subgroupChatId: 'persisted-event-group@g.us'
         });
-        expect(queueAdd).toHaveBeenCalledWith('plugin.job', {
-          type: 'plugin.job',
-          payload: expect.objectContaining({
-            pluginId: EVENTS_PLUGIN_ID,
-            jobName: EVENTS_JOBS.close,
-            payload: { eventId: 'evt-failed-provisioning' }
-          })
-        }, expect.objectContaining({
-          jobId: 'event.close%3Aevt-failed-provisioning%3Aresume%3Apersisted-event-group@g.us'
-        }));
+        expect(queueAdd).not.toHaveBeenCalled();
       } finally {
         registry.closeAll();
       }
@@ -5725,7 +6228,30 @@ describe('official.community-events', () => {
         expect(getEvent(db, eventId)).not.toHaveProperty('provisioningRecoveryNextRunAt');
 
         const queueAdd = vi.fn().mockResolvedValue(undefined);
-        const serviceCall = vi.fn().mockRejectedValue(new Error('provisioning must not run'));
+        const serviceCall = vi.fn(async (request: PluginServiceCallInput) => {
+          if (
+            request.method !== COMMUNITY_SUBGROUPS_CONFIGURE_METHOD &&
+            request.method !== COMMUNITY_SUBGROUPS_COMPLETE_METHOD
+          ) {
+            throw new Error(`Unexpected subgroup method ${request.method}.`);
+          }
+          return {
+            created: {
+              chatId: subgroupChatId,
+              title: initial.groupTitle,
+              participants: {
+                [attendeeWid]: {
+                  statusCode: 200,
+                  isGroupCreator: false,
+                  isInviteV4Sent: false
+                }
+              }
+            },
+            ...(request.method === COMMUNITY_SUBGROUPS_COMPLETE_METHOD
+              ? { participantCount: 1 }
+              : {})
+          };
+        });
         const context = eventRecoveryRuntimeContext({
           rootDir,
           registry,
@@ -5735,6 +6261,7 @@ describe('official.community-events', () => {
               call: <Output = unknown>(request: PluginServiceCallInput): Promise<Output> =>
                 serviceCall(request) as Promise<Output>
             },
+            communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us'),
             pollVoteReadbackFor: vi.fn().mockResolvedValue({
               pollWaMsgId,
               coverage: 'complete',
@@ -5771,7 +6298,10 @@ describe('official.community-events', () => {
           runAt: now
         });
 
-        expect(serviceCall).not.toHaveBeenCalled();
+        expect(serviceCall.mock.calls.map(([request]) => request.method)).toEqual([
+          COMMUNITY_SUBGROUPS_CONFIGURE_METHOD,
+          COMMUNITY_SUBGROUPS_COMPLETE_METHOD
+        ]);
         expect(actions).toContainEqual(expect.objectContaining({
           type: 'audit.record',
           action: 'events.closed',
@@ -5845,6 +6375,37 @@ describe('official.community-events', () => {
           attempt,
           claimedAt
         })).toBe(true);
+        const failedRetryEventId = 'evt-interrupted-failed-retry';
+        const failedRetryGeneration = 'generation-interrupted-failed-retry';
+        insertEvent(db, eventFixture({
+          id: failedRetryEventId,
+          pollWaMsgId: 'poll-interrupted-failed-retry',
+          eventStatus: 'failed',
+          groupLifecycleStatus: 'none',
+          calendarStatus: 'hidden',
+          error: 'retry claimed before process exit',
+          updatedAt: claimedAt,
+          provisioningRecoveryGeneration: failedRetryGeneration,
+          provisioningRecoveryAttempt: 2,
+          provisioningRecoveryNextRunAt: undefined
+        }));
+        const unplannedEventId = 'evt-interrupted-unplanned-create';
+        const unplannedGeneration = 'generation-interrupted-unplanned-create';
+        insertEvent(db, eventFixture({
+          id: unplannedEventId,
+          origin: 'unplanned',
+          eventStatus: 'failed',
+          groupLifecycleStatus: 'none',
+          calendarStatus: 'hidden',
+          pollWaMsgId: undefined,
+          pollQuestion: undefined,
+          pollOptions: [],
+          error: 'initial unplanned create claimed before process exit',
+          updatedAt: claimedAt,
+          provisioningRecoveryGeneration: unplannedGeneration,
+          provisioningRecoveryAttempt: 1,
+          provisioningRecoveryNextRunAt: undefined
+        }));
         const queueAdd = vi.fn().mockResolvedValue(undefined);
         const auditRecord = vi.fn().mockResolvedValue(undefined);
         const context = eventRecoveryRuntimeContext({
@@ -5860,6 +6421,7 @@ describe('official.community-events', () => {
           generation: string | null;
           attempt: number | null;
           nextRunAt: string | null;
+          haltedAt: string | null;
           updatedAt: string;
         }>(
           `SELECT event_status AS eventStatus,
@@ -5868,6 +6430,7 @@ describe('official.community-events', () => {
                   provisioning_recovery_generation AS generation,
                   provisioning_recovery_attempt AS attempt,
                   provisioning_recovery_next_run_at AS nextRunAt,
+                  provisioning_recovery_halted_at AS haltedAt,
                   updated_at AS updatedAt
              FROM event_records
             WHERE id = ?`,
@@ -5885,6 +6448,7 @@ describe('official.community-events', () => {
           generation,
           attempt,
           nextRunAt: null,
+          haltedAt: null,
           updatedAt: claimedAt
         });
 
@@ -5900,7 +6464,41 @@ describe('official.community-events', () => {
           generation,
           attempt,
           nextRunAt: null,
+          haltedAt: recoveryAt.toISOString(),
           updatedAt: recoveryAt.toISOString()
+        });
+        expect(getEvent(db, failedRetryEventId)).toMatchObject({
+          eventStatus: 'failed',
+          groupLifecycleStatus: 'none',
+          provisioningRecoveryGeneration: failedRetryGeneration,
+          provisioningRecoveryAttempt: 2,
+          provisioningRecoveryHaltedAt: recoveryAt.toISOString(),
+          error: expect.stringContaining('unknown outcome')
+        });
+        expect(getEvent(db, unplannedEventId)).toMatchObject({
+          origin: 'unplanned',
+          eventStatus: 'failed',
+          groupLifecycleStatus: 'none',
+          provisioningRecoveryGeneration: unplannedGeneration,
+          provisioningRecoveryAttempt: 1,
+          provisioningRecoveryHaltedAt: recoveryAt.toISOString(),
+          error: expect.stringContaining('unknown outcome')
+        });
+        expect(auditRecord).toHaveBeenCalledTimes(3);
+        expect(markClaimedEventPreCreateProvisioningMissed(db, {
+          eventId,
+          scopeId: initial.scopeId,
+          generation,
+          expectedAttempt: attempt,
+          expectedCleanupAt: initial.cleanupAt,
+          reason: 'stale deadline worker',
+          missedAt: new Date(recoveryAt.getTime() + 1_000).toISOString()
+        })).toBe(false);
+        expect(getEvent(db, eventId)).toMatchObject({
+          groupLifecycleStatus: 'none',
+          provisioningRecoveryGeneration: generation,
+          provisioningRecoveryAttempt: attempt,
+          provisioningRecoveryHaltedAt: recoveryAt.toISOString()
         });
         expect(auditRecord).toHaveBeenCalledWith({
           scopeId: initial.scopeId,
@@ -8780,18 +9378,40 @@ function pendingUnplannedEvent(
     claimedAt: '2026-07-01T00:00:01.000Z'
   })).toBe(true);
   const completedAt = '2026-08-06T20:00:00.000Z';
+  const participants = {
+    [intent.actorWid]: {
+      statusCode: 200,
+      isGroupCreator: false,
+      isInviteV4Sent: false
+    }
+  };
+  expect(checkpointClaimedEventProvisioningChild(db, {
+    eventId: intent.id,
+    scopeId: intent.scopeId,
+    generation: recoveryGeneration,
+    expectedAttempt: 1,
+    nextAttempt: 1,
+    subgroupChatId: 'unplanned-event-group@g.us',
+    subgroupTitle: intent.groupTitle,
+    participants,
+    checkpointedAt: '2026-07-01T00:00:02.000Z'
+  })).toBe(true);
+  expect(markClaimedEventReadyForCommunityLink(db, {
+    eventId: intent.id,
+    scopeId: intent.scopeId,
+    subgroupChatId: 'unplanned-event-group@g.us',
+    subgroupTitle: intent.groupTitle,
+    recoveryGeneration,
+    recoveryAttempt: 1,
+    closedAt: '2026-07-01T00:00:03.000Z',
+    preparedAt: '2026-07-01T00:00:03.000Z'
+  })).toBe(true);
   expect(completeUnplannedEventProvisioning(db, {
     eventId: intent.id,
     scopeId: intent.scopeId,
     subgroupChatId: 'unplanned-event-group@g.us',
     subgroupTitle: intent.groupTitle,
-    participants: {
-      [intent.actorWid]: {
-        statusCode: 200,
-        isGroupCreator: false,
-        isInviteV4Sent: false
-      }
-    },
+    participants,
     recoveryGeneration,
     recoveryAttempt: 1,
     recoveryNextRunAt: null,

@@ -10,6 +10,7 @@ import {
   advanceUnplannedEventFinalization,
   checkpointClaimedEventProvisioningChild,
   claimInitialEventPreCreateProvisioningAttempt,
+  claimScheduledKnownChildEventProvisioningAttempt,
   completeUnplannedEventFinalization,
   completeUnplannedEventProvisioning,
   eventsDatabase,
@@ -17,7 +18,8 @@ import {
   getUnplannedEventFinalization,
   insertEvent,
   listPendingUnplannedEventFinalizations,
-  listCreatedGroupParticipants
+  listCreatedGroupParticipants,
+  markClaimedEventReadyForCommunityLink
 } from '../../../../src/plugins/official/community-events/store';
 import {
   EVENTS_PLUGIN_ID,
@@ -141,6 +143,26 @@ describe('official.community-events unplanned provisioning store', () => {
           subgroupChatId: 'exact-event-group@g.us'
         });
 
+        expect(claimScheduledKnownChildEventProvisioningAttempt(db, {
+          eventId: 'evt-unplanned-intent',
+          scopeId: 'scope-1',
+          subgroupChatId: 'exact-event-group@g.us',
+          generation: 'recovery-generation-1',
+          attempt: 2,
+          expectedNextRunAt: '2026-07-31T12:31:05.000Z',
+          claimedAt: '2026-07-31T12:32:30.000Z'
+        })).toBe(true);
+        expect(markClaimedEventReadyForCommunityLink(db, {
+          eventId: 'evt-unplanned-intent',
+          scopeId: 'scope-1',
+          subgroupChatId: 'exact-event-group@g.us',
+          subgroupTitle: 'Exact Climbing Group',
+          recoveryGeneration: 'recovery-generation-1',
+          recoveryAttempt: 2,
+          closedAt: '2026-07-31T12:32:31.000Z',
+          preparedAt: '2026-07-31T12:32:31.000Z'
+        })).toBe(true);
+
         const completedParticipants = {
           'creator@lid': {
             statusCode: 200,
@@ -157,7 +179,7 @@ describe('official.community-events unplanned provisioning store', () => {
           participants: completedParticipants,
           recoveryGeneration: 'recovery-generation-1',
           recoveryAttempt: 2,
-          recoveryNextRunAt: '2026-07-31T12:31:05.000Z',
+          recoveryNextRunAt: null,
           completedAt: '2026-07-31T12:33:00.000Z'
         })).toBe(true);
         expect(getEvent(db, 'evt-unplanned-intent')).toMatchObject({

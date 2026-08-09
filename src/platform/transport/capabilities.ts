@@ -43,7 +43,7 @@ export const TRANSPORT_METHOD_NAMES = [
   'isKnownContact',
   'saveContactToAddressBook',
   'createGroup',
-  'createCommunitySubgroup',
+  'createCommunitySubgroupCandidate',
   'createCommunity',
   'deactivateCommunity',
   'getGroupMetadataSnapshot',
@@ -72,6 +72,7 @@ export const TRANSPORT_METHOD_NAMES = [
   'deleteGroupPicture',
   'getGroupInviteCode',
   'revokeGroupInvite',
+  'probeCommunitySubgroupLink',
   'linkCommunityGroup',
   'unlinkCommunityGroup',
   'leaveGroup',
@@ -140,7 +141,7 @@ export const BAILEYS_FEATURE_TRANSPORT_METHOD_NAMES = [
   'getKnownContacts',
   'isKnownContact',
   'createGroup',
-  'createCommunitySubgroup',
+  'createCommunitySubgroupCandidate',
   'createCommunity',
   'deactivateCommunity',
   'getGroupParticipants',
@@ -165,6 +166,7 @@ export const BAILEYS_FEATURE_TRANSPORT_METHOD_NAMES = [
   'deleteGroupPicture',
   'getGroupInviteCode',
   'revokeGroupInvite',
+  'probeCommunitySubgroupLink',
   'linkCommunityGroup',
   'unlinkCommunityGroup',
   'leaveGroup',
@@ -364,7 +366,8 @@ export const WHATSMEOW_TARGET_TRANSPORT_METHOD_NAME_SET = new Set<TransportMetho
 export const BAILEYS_OWNED_TRANSPORT_METHOD_NAMES = [
   'listCommunityGroupSuggestions',
   'rejectCommunityGroupSuggestion',
-  'createCommunitySubgroup',
+  'createCommunitySubgroupCandidate',
+  'probeCommunitySubgroupLink',
   'linkCommunityGroup',
   'unlinkCommunityGroup'
 ] as const satisfies readonly TransportMethodName[];

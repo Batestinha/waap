@@ -64,8 +64,11 @@ const GROUP_PARTICIPANT_ADDRESS_SECOND_ARGUMENT_METHODS = new Set<TransportMetho
 ]);
 const GROUP_PARTICIPANT_ADDRESS_ARRAY_SECOND_ARGUMENT_METHODS = new Set<TransportMethodName>([
   'createGroup',
-  'createCommunitySubgroup',
   'addParticipantsWithHistory'
+]);
+const GROUP_PARTICIPANT_ADDRESS_ARRAY_THIRD_ARGUMENT_METHODS = new Set<TransportMethodName>([
+  'probeCommunitySubgroupLink',
+  'linkCommunityGroup'
 ]);
 
 export type TransportProviderEventMode = 'full' | 'silent';
@@ -890,7 +893,11 @@ class TransportRouterCore {
     args: readonly unknown[]
   ): Promise<readonly unknown[]> {
     if (!this.identityAddresses) {
-      if (transportMethodRequiresIdentityAddresses(methodName)) {
+      const thirdArgumentRequiresIdentityAddresses =
+        GROUP_PARTICIPANT_ADDRESS_ARRAY_THIRD_ARGUMENT_METHODS.has(methodName)
+        && Array.isArray(args[2])
+        && args[2].length > 0;
+      if (transportMethodRequiresIdentityAddresses(methodName) || thirdArgumentRequiresIdentityAddresses) {
         throw new Error(`Transport method ${methodName} requires IdentityAddressService.`);
       }
       return args;
@@ -908,6 +915,12 @@ class TransportRouterCore {
     if (GROUP_PARTICIPANT_ADDRESS_ARRAY_SECOND_ARGUMENT_METHODS.has(methodName)) {
       const wids = Array.isArray(args[1]) ? args[1].map(String) : [];
       resolvedArgs[1] = await Promise.all(
+        wids.map((wid) => this.identityAddresses!.resolveGroupParticipantAddress(wid, providerId))
+      );
+    }
+    if (GROUP_PARTICIPANT_ADDRESS_ARRAY_THIRD_ARGUMENT_METHODS.has(methodName)) {
+      const wids = Array.isArray(args[2]) ? args[2].map(String) : [];
+      resolvedArgs[2] = await Promise.all(
         wids.map((wid) => this.identityAddresses!.resolveGroupParticipantAddress(wid, providerId))
       );
     }

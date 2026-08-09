@@ -105,10 +105,30 @@ export interface TransportCommunityLinkVerificationEvidence {
   parentLinkedGroupsError?: string | undefined;
 }
 
+/**
+ * The transport-owned direction that callers may use after a community link
+ * operation could not be verified. These values are derived from durable
+ * provider state, never from free-form error text.
+ */
+export type TransportCommunityLinkRecoveryDisposition =
+  | 'verify_only'
+  | 'mutation_allowed'
+  | 'operator_required';
+
+/**
+ * The transport's authoritative knowledge of whether the link mutation was
+ * submitted. `outcome_unknown` includes provider responses, such as a
+ * structured 429, that do not prove whether WhatsApp applied the mutation.
+ */
+export type TransportCommunityLinkMutationDisposition =
+  | 'not_attempted'
+  | 'acknowledged'
+  | 'outcome_unknown';
+
 export type TransportCommunitySubgroupPreCreateCertainty = 'not_created' | 'unknown';
 
 export interface TransportCommunitySubgroupPreCreateDetails {
-  phase: 'validate_request' | 'require_provider' | 'group_create';
+  phase: 'validate_request' | 'require_provider' | 'validate_parent' | 'group_create';
   title: string;
   participantCount: number;
   statusCode?: number | undefined;
@@ -160,9 +180,10 @@ export class TransportCommunityLinkError extends Error {
     readonly providerId: string,
     readonly childGroupJid: string,
     readonly parentCommunityJid: string,
-    readonly mutationAcknowledged: boolean,
+    readonly mutationDisposition: TransportCommunityLinkMutationDisposition,
     readonly attempts: readonly TransportCommunityLinkVerificationEvidence[],
-    cause?: unknown
+    cause?: unknown,
+    readonly recoveryDisposition?: TransportCommunityLinkRecoveryDisposition | undefined
   ) {
     const action = operation === 'link' ? 'link' : 'unlink';
     const detail = cause instanceof Error ? `: ${cause.message}` : '';
@@ -175,30 +196,65 @@ export class TransportCommunityLinkError extends Error {
   }
 }
 
-export class TransportCommunitySubgroupCreationError extends Error {
-  readonly code = 'community_subgroup_creation_failed';
-  readonly stage = 'link_parent' as const;
+export class TransportCommunitySubgroupCandidateCreationError extends Error {
+  readonly code = 'community_subgroup_candidate_creation_failed';
+  readonly stage = 'create_candidate' as const;
   readonly cause: unknown;
+  readonly recoveryDisposition: TransportCommunityLinkRecoveryDisposition | undefined;
+  readonly mutationDisposition: TransportCommunityLinkMutationDisposition | undefined;
 
   constructor(
     readonly providerId: string,
-    readonly parentCommunityJid: string,
+    readonly intendedParentCommunityJid: string,
     readonly created: CreatedGroup,
     cause: unknown
   ) {
     super(
       `${providerId} created standalone group ${created.chatId}, but did not verify its ` +
-      `community link to ${parentCommunityJid}: ${cause instanceof Error ? cause.message : String(cause)}`
+      `candidate readiness for intended community ${intendedParentCommunityJid}: ` +
+      `${cause instanceof Error ? cause.message : String(cause)}`
     );
-    this.name = 'TransportCommunitySubgroupCreationError';
+    this.name = 'TransportCommunitySubgroupCandidateCreationError';
     this.cause = cause;
+    this.recoveryDisposition = communityLinkRecoveryDisposition(cause);
+    this.mutationDisposition = communityLinkMutationDisposition(cause);
   }
 }
 
-export function isTransportCommunitySubgroupCreationError(
+export function isTransportCommunitySubgroupCandidateCreationError(
   error: unknown
-): error is TransportCommunitySubgroupCreationError {
-  return error instanceof TransportCommunitySubgroupCreationError;
+): error is TransportCommunitySubgroupCandidateCreationError {
+  return error instanceof TransportCommunitySubgroupCandidateCreationError;
+}
+
+/**
+ * Projects the typed transport disposition through the one transport wrapper
+ * that may carry a created subgroup. This deliberately does not inspect error
+ * messages or arbitrary structural `cause` properties.
+ */
+export function communityLinkRecoveryDisposition(
+  error: unknown
+): TransportCommunityLinkRecoveryDisposition | undefined {
+  if (error instanceof TransportCommunityLinkError) {
+    return error.recoveryDisposition;
+  }
+  if (error instanceof TransportCommunitySubgroupCandidateCreationError) {
+    return error.recoveryDisposition;
+  }
+  return undefined;
+}
+
+/** Projects only authoritative typed transport mutation evidence. */
+export function communityLinkMutationDisposition(
+  error: unknown
+): TransportCommunityLinkMutationDisposition | undefined {
+  if (error instanceof TransportCommunityLinkError) {
+    return error.mutationDisposition;
+  }
+  if (error instanceof TransportCommunitySubgroupCandidateCreationError) {
+    return error.mutationDisposition;
+  }
+  return undefined;
 }
 
 export class TransportPairingCodeNotAcknowledgedError extends Error {

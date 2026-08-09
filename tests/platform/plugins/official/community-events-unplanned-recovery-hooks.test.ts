@@ -10,8 +10,9 @@ import { MemoryPluginEphemeralStore } from '../../../../src/platform/pluginRunti
 import type { PluginRuntimeContext } from '../../../../src/platform/pluginRuntime/runtime/pluginRuntimeContext';
 import type { GroupCapabilities } from '../../../../src/platform/transport/transportTypes';
 import {
-  COMMUNITY_SUBGROUPS_CREATE_METHOD,
-  COMMUNITY_SUBGROUPS_RESUME_METHOD,
+  COMMUNITY_SUBGROUPS_CANDIDATE_METHOD,
+  COMMUNITY_SUBGROUPS_COMPLETE_METHOD,
+  COMMUNITY_SUBGROUPS_CONFIGURE_METHOD,
   COMMUNITY_SUBGROUPS_SERVICE_ID
 } from '../../../../src/plugins/official/community-subgroups/serviceApi';
 import { parseEventsConfig } from '../../../../src/plugins/official/community-events/config';
@@ -66,24 +67,13 @@ describe('official.community-events unplanned recovery hooks', () => {
       insertEvent(db, failedUnplannedEvent());
       const queueAdd = vi.fn().mockResolvedValue(undefined);
       const serviceCall = vi.fn(async (request: PluginServiceCallInput) => {
-        if (request.method !== COMMUNITY_SUBGROUPS_RESUME_METHOD) {
-          throw new Error(`Unexpected subgroup service method ${request.method}.`);
+        if (request.method === COMMUNITY_SUBGROUPS_CONFIGURE_METHOD) {
+          return { created: configuredSubgroup() };
         }
-        return {
-          created: {
-            chatId: EXACT_SUBGROUP_CHAT_ID,
-            title: 'Bloco em Campo Base S',
-            participants: {
-              [CANONICAL_CREATOR_WID]: {
-                statusCode: 200,
-                message: 'added',
-                isGroupCreator: false,
-                isInviteV4Sent: false
-              }
-            }
-          },
-          participantCount: 1
-        };
+        if (request.method === COMMUNITY_SUBGROUPS_COMPLETE_METHOD) {
+          return completedSubgroup();
+        }
+        throw new Error(`Unexpected subgroup service method ${request.method}.`);
       });
       const resolveIdentityAddress = vi.fn(() => {
         throw new Error('Downstream WID rederivation must not be used.');
@@ -158,23 +148,24 @@ describe('official.community-events unplanned recovery hooks', () => {
         type: 'audit.record',
         action: 'events.provisioning.recovery_completed'
       }));
-      expect(resolveStableIdentityById).toHaveBeenCalledWith(CREATOR_IDENTITY_ID);
+      expect(resolveStableIdentityById).not.toHaveBeenCalled();
       expect(resolveIdentityAddress).not.toHaveBeenCalled();
       expect(serviceCall.mock.calls.map(([request]) => request.method)).toEqual([
-        COMMUNITY_SUBGROUPS_RESUME_METHOD
+        COMMUNITY_SUBGROUPS_CONFIGURE_METHOD,
+        COMMUNITY_SUBGROUPS_COMPLETE_METHOD
       ]);
       expect(serviceCall).not.toHaveBeenCalledWith(expect.objectContaining({
-        method: COMMUNITY_SUBGROUPS_CREATE_METHOD
+        method: COMMUNITY_SUBGROUPS_CANDIDATE_METHOD
       }));
       expect(serviceCall).toHaveBeenCalledWith(expect.objectContaining({
         serviceId: COMMUNITY_SUBGROUPS_SERVICE_ID,
-        method: COMMUNITY_SUBGROUPS_RESUME_METHOD,
+        method: COMMUNITY_SUBGROUPS_COMPLETE_METHOD,
         scopeId: SCOPE_ID,
         actorIdentityId: CREATOR_IDENTITY_ID,
         groupWid: PARENT_COMMUNITY_CHAT_ID,
         input: expect.objectContaining({
           chatId: EXACT_SUBGROUP_CHAT_ID,
-          participantWids: [CANONICAL_CREATOR_WID],
+          participantWids: [STALE_CREATOR_WID],
           parentCommunityWid: PARENT_COMMUNITY_CHAT_ID
         })
       }));
@@ -329,7 +320,8 @@ describe('official.community-events unplanned recovery hooks', () => {
       })]);
       expect(harness.finalizationAttempts).toEqual([2, 1]);
       expect(harness.serviceCall.mock.calls.map(([request]) => request.method)).toEqual([
-        COMMUNITY_SUBGROUPS_RESUME_METHOD
+        COMMUNITY_SUBGROUPS_CONFIGURE_METHOD,
+        COMMUNITY_SUBGROUPS_COMPLETE_METHOD
       ]);
       expect(getEvent(db, EVENT_ID)).toMatchObject({
         origin: 'unplanned',
@@ -387,7 +379,8 @@ describe('official.community-events unplanned recovery hooks', () => {
 
       expect(harness.finalizationAttempts).toEqual([2, 1]);
       expect(harness.serviceCall.mock.calls.map(([request]) => request.method)).toEqual([
-        COMMUNITY_SUBGROUPS_RESUME_METHOD
+        COMMUNITY_SUBGROUPS_CONFIGURE_METHOD,
+        COMMUNITY_SUBGROUPS_COMPLETE_METHOD
       ]);
       expect(getEvent(db, EVENT_ID)).toMatchObject({
         origin: 'unplanned',
@@ -436,24 +429,13 @@ function enqueueFailureHarness(input: {
     }
   });
   const serviceCall = vi.fn(async (request: PluginServiceCallInput) => {
-    if (request.method !== COMMUNITY_SUBGROUPS_RESUME_METHOD) {
-      throw new Error(`Unexpected subgroup service method ${request.method}.`);
+    if (request.method === COMMUNITY_SUBGROUPS_CONFIGURE_METHOD) {
+      return { created: configuredSubgroup() };
     }
-    return {
-      created: {
-        chatId: EXACT_SUBGROUP_CHAT_ID,
-        title: 'Bloco em Campo Base S',
-        participants: {
-          [CANONICAL_CREATOR_WID]: {
-            statusCode: 200,
-            message: 'added',
-            isGroupCreator: false,
-            isInviteV4Sent: false
-          }
-        }
-      },
-      participantCount: 1
-    };
+    if (request.method === COMMUNITY_SUBGROUPS_COMPLETE_METHOD) {
+      return completedSubgroup();
+    }
+    throw new Error(`Unexpected subgroup service method ${request.method}.`);
   });
   return {
     context: runtimeContext({
@@ -474,6 +456,31 @@ function enqueueFailureHarness(input: {
     }),
     serviceCall,
     finalizationAttempts
+  };
+}
+
+function configuredSubgroup() {
+  return {
+    chatId: EXACT_SUBGROUP_CHAT_ID,
+    title: 'Bloco em Campo Base S',
+    participants: {}
+  };
+}
+
+function completedSubgroup() {
+  return {
+    created: {
+      ...configuredSubgroup(),
+      participants: {
+        [CANONICAL_CREATOR_WID]: {
+          statusCode: 200,
+          message: 'added',
+          isGroupCreator: false,
+          isInviteV4Sent: false
+        }
+      }
+    },
+    participantCount: 1
   };
 }
 

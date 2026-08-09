@@ -29,9 +29,10 @@ import type {
   CommunityLinkedGroup,
   CommunityGroupSuggestion,
   CommunityGroupSuggestionRejectionResult,
+  CommunitySubgroupLinkProbe,
   CreateCommunityOptions,
   CreatedCommunity,
-  CreatedCommunitySubgroup,
+  CreatedCommunitySubgroupCandidate,
   CreatedGroup,
   CreateGroupOptions,
   DownloadMediaToFileOptions,
@@ -817,12 +818,11 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     });
   }
 
-  createCommunitySubgroup(
+  createCommunitySubgroupCandidate(
     _title: string,
-    _participantWids: string[],
     _parentCommunityJid: string
-  ): Promise<CreatedCommunitySubgroup> {
-    return this.unsupported('createCommunitySubgroup (owned by baileys)');
+  ): Promise<CreatedCommunitySubgroupCandidate> {
+    return this.unsupported('createCommunitySubgroupCandidate (owned by baileys)');
   }
 
   createCommunity(title: string, options?: CreateCommunityOptions): Promise<CreatedCommunity> {
@@ -974,6 +974,14 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
 
   linkCommunityGroup(_childGroupJid: string, _parentCommunityJid: string): Promise<void> {
     return this.unsupported('linkCommunityGroup (owned by baileys)');
+  }
+
+  probeCommunitySubgroupLink(
+    _childGroupJid: string,
+    _parentCommunityJid: string,
+    _expectedParticipantWids?: string[]
+  ): Promise<CommunitySubgroupLinkProbe> {
+    return this.unsupported('probeCommunitySubgroupLink (owned by baileys)');
   }
 
   unlinkCommunityGroup(_childGroupJid: string, _parentCommunityJid: string): Promise<void> {

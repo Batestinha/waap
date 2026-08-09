@@ -574,12 +574,17 @@
               "serviceId": "official.community-subgroups.v1",
               "methods": [
                 {
-                  "name": "createManagedSubgroup",
+                  "name": "createManagedSubgroupCandidate",
                   "access": "mutation",
                   "timeoutMs": 120000
                 },
                 {
-                  "name": "resumeManagedSubgroup",
+                  "name": "configureManagedSubgroup",
+                  "access": "mutation",
+                  "timeoutMs": 120000
+                },
+                {
+                  "name": "completeManagedSubgroup",
                   "access": "mutation",
                   "timeoutMs": 120000
                 }

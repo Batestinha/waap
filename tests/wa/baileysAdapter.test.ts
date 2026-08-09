@@ -1,10 +1,11 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { BaileysAdapter } from '../../src/platform/transport/baileysAdapter';
 import {
-  TransportCommunitySubgroupCreationError,
+  TransportCommunityLinkError,
+  TransportCommunitySubgroupCandidateCreationError,
   TransportCommunitySubgroupPreCreateError
 } from '../../src/platform/transport/transportErrors';
 import { OUTBOUND_DOCUMENT_MAX_BYTES } from '../../src/platform/transport/transportFileLoader';
@@ -36,15 +37,57 @@ describe('BaileysAdapter', () => {
       .rejects.toThrow(
         'Baileys group participant 75570285142027@lid is not an authoritative PN JID.'
       );
-    await expect(adapter.createCommunitySubgroup(
-      'Launch Crew',
-      ['351962326736@c.us'],
+    expect(importBaileys).not.toHaveBeenCalled();
+  });
+
+  it('rejects non-group JIDs at the community mutation boundary', async () => {
+    const importBaileys = vi.fn(async () => fakeBaileysModule([]));
+    const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, { importBaileys });
+
+    await expect(adapter.linkCommunityGroup(
+      '351900000001@s.whatsapp.net',
       'community@g.us'
-    )).rejects.toThrow(
-      'Baileys group participant 351962326736@c.us is not an authoritative PN JID.'
-    );
+    )).rejects.toThrow('community mutation requires an exact @g.us JID');
+    await expect(adapter.linkCommunityGroup(
+      'child@g.us',
+      '351900000001@s.whatsapp.net'
+    )).rejects.toThrow('community mutation requires an exact @g.us JID');
 
     expect(importBaileys).not.toHaveBeenCalled();
+  });
+
+  it('fails closed when the durable mutation ledger contains a non-group JID', async () => {
+    const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
+    writeFileSync(
+      path.join(authPath, 'community-mutation-ledger.json'),
+      JSON.stringify({
+        version: 1,
+        entries: [{
+          operation: 'link',
+          childGroupJid: '351900000001@s.whatsapp.net',
+          parentCommunityJid: 'community@g.us',
+          state: 'verify_only',
+          mutationEpoch: 1,
+          observationCount: 1,
+          negativeObservationCount: 1,
+          lastMutationOutcome: 'outcome_unknown',
+          recordedAt: '2026-08-09T12:00:00.000Z'
+        }]
+      })
+    );
+    const baileys = fakeBaileysModule([], { connectionUpdates: [{ connection: 'open' }] });
+    const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, {
+      authPath,
+      importBaileys: async () => baileys
+    });
+
+    await adapter.start({});
+    const socket = (baileys as { makeWASocket: ReturnType<typeof vi.fn> }).makeWASocket.mock.results[0]?.value as {
+      communityLinkGroup: ReturnType<typeof vi.fn>;
+    };
+    await expect(adapter.linkCommunityGroup('child@g.us', 'community@g.us'))
+      .rejects.toThrow('community mutation requires an exact @g.us JID');
+    expect(socket.communityLinkGroup).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -85,7 +128,115 @@ describe('BaileysAdapter', () => {
     expect(socket.communityUnlinkGroup).toHaveBeenCalledWith('child@g.us', 'community@g.us');
   });
 
-  it('classifies a definitive group-create rejection as retryable without a child checkpoint', async () => {
+  it('uses the bounded first-success Baileys link request plan', async () => {
+    const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
+    const baileys = fakeBaileysModule([], { connectionUpdates: [{ connection: 'open' }] });
+    const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, {
+      authPath,
+      importBaileys: async () => baileys
+    });
+
+    await adapter.start({});
+    const socket = (baileys as { makeWASocket: ReturnType<typeof vi.fn> }).makeWASocket.mock.results[0]?.value as {
+      query: ReturnType<typeof vi.fn>;
+      groupMetadata: ReturnType<typeof vi.fn>;
+    };
+
+    await adapter.linkCommunityGroup('child@g.us', 'community@g.us');
+
+    // The provider owns both sub_groups reads directly. Together with the exact
+    // child and parent readiness reads, the raw link, and the post-mutation child
+    // conflict fence, the successful path is a bounded six IQs without rc13's
+    // hidden parent-metadata duplication.
+    expect(socket.groupMetadata).toHaveBeenCalledTimes(3);
+    expect(socket.query.mock.calls.filter(
+      ([request]) => request.content?.[0]?.tag === 'sub_groups'
+    )).toHaveLength(2);
+    expect(socket.query.mock.calls.filter(
+      ([request]) => request.content?.[0]?.tag === 'links'
+    )).toHaveLength(1);
+    expect(socket.query.mock.calls.filter(
+      ([request]) => request.content?.[0]?.tag === 'revoke'
+    )).toHaveLength(0);
+  });
+
+  it('rejects an explicit different child parent even after an acknowledged link appears in the parent list', async () => {
+    const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
+    const baileys = fakeBaileysModule([], { connectionUpdates: [{ connection: 'open' }] });
+    const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, {
+      authPath,
+      importBaileys: async () => baileys
+    });
+
+    await adapter.start({});
+    const socket = (baileys as { makeWASocket: ReturnType<typeof vi.fn> }).makeWASocket.mock.results[0]?.value as {
+      groupMetadata: ReturnType<typeof vi.fn>;
+      communityFetchLinkedGroups: ReturnType<typeof vi.fn>;
+      communityLinkGroup: ReturnType<typeof vi.fn>;
+    };
+    socket.communityFetchLinkedGroups
+      .mockResolvedValueOnce({ linkedGroups: [] })
+      .mockResolvedValueOnce({ linkedGroups: [{ id: 'child@g.us', subject: 'Child' }] });
+    socket.groupMetadata
+      .mockResolvedValueOnce({
+        id: 'child@g.us',
+        subject: 'Child',
+        participants: [{ id: '351111111111@s.whatsapp.net', admin: 'admin' }]
+      })
+      .mockResolvedValueOnce({
+        id: 'community@g.us',
+        subject: 'Community',
+        isCommunity: true,
+        participants: [{ id: '351111111111@s.whatsapp.net', admin: 'admin' }]
+      })
+      .mockResolvedValueOnce({
+        id: 'child@g.us',
+        subject: 'Child',
+        linkedParent: 'other-community@g.us',
+        participants: [{ id: '351111111111@s.whatsapp.net', admin: 'admin' }]
+      });
+
+    await expect(adapter.linkCommunityGroup('child@g.us', 'community@g.us'))
+      .rejects.toMatchObject({
+        recoveryDisposition: 'operator_required',
+        mutationDisposition: 'acknowledged',
+        attempts: [{
+          childParentCommunityJid: 'other-community@g.us',
+          parentListsChild: true
+        }]
+      });
+    expect(socket.communityLinkGroup).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not send an entry-less link IQ when the parent already lists the child', async () => {
+    const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
+    const baileys = fakeBaileysModule([], { connectionUpdates: [{ connection: 'open' }] });
+    const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, {
+      authPath,
+      importBaileys: async () => baileys
+    });
+
+    await adapter.start({});
+    const socket = (baileys as { makeWASocket: ReturnType<typeof vi.fn> }).makeWASocket.mock.results[0]?.value as {
+      query: ReturnType<typeof vi.fn>;
+      communityLinkGroup: ReturnType<typeof vi.fn>;
+      communityFetchLinkedGroups: ReturnType<typeof vi.fn>;
+    };
+    socket.communityFetchLinkedGroups.mockResolvedValue({
+      linkedGroups: [{ id: 'child@g.us', subject: 'Child' }]
+    });
+
+    await expect(adapter.linkCommunityGroup('child@g.us', 'community@g.us'))
+      .resolves.toBeUndefined();
+    expect(socket.communityLinkGroup).not.toHaveBeenCalled();
+    expect(socket.query.mock.calls.filter(
+      ([request]) => request.content?.[0]?.tag === 'links'
+    )).toHaveLength(0);
+  });
+
+  it.each([400, 429])(
+    'classifies a definitive group-create rejection %s as retryable without a child checkpoint',
+    async (statusCode) => {
     const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
     const baileys = fakeBaileysModule([], { connectionUpdates: [{ connection: 'open' }] });
     const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, {
@@ -100,7 +251,7 @@ describe('BaileysAdapter', () => {
     };
     const rejection = Object.assign(new Error('bad-request'), {
       isBoom: true,
-      data: 400,
+      data: statusCode,
       output: {
         statusCode: 500,
         payload: {
@@ -113,14 +264,13 @@ describe('BaileysAdapter', () => {
     });
     expect(rejection).toMatchObject({
       isBoom: true,
-      data: 400,
+      data: statusCode,
       output: { statusCode: 500 }
     });
     socket.groupCreate.mockRejectedValueOnce(rejection);
 
-    const failure = await adapter.createCommunitySubgroup(
+    const failure = await adapter.createCommunitySubgroupCandidate(
       'Sesimbra',
-      ['351900000001@s.whatsapp.net'],
       'community@g.us'
     ).catch((error: unknown) => error);
 
@@ -134,13 +284,14 @@ describe('BaileysAdapter', () => {
       details: {
         phase: 'group_create',
         title: 'Sesimbra',
-        participantCount: 1,
-        statusCode: 400,
+        participantCount: 0,
+        statusCode,
         serverError: 'bad-request'
       }
     });
     expect(socket.communityLinkGroup).not.toHaveBeenCalled();
-  });
+    }
+  );
 
   it.each([
     ['free-text error', new Error('bad-request')],
@@ -161,9 +312,8 @@ describe('BaileysAdapter', () => {
     };
     socket.groupCreate.mockRejectedValueOnce(rejection);
 
-    await expect(adapter.createCommunitySubgroup(
+    await expect(adapter.createCommunitySubgroupCandidate(
       'Sesimbra',
-      ['351900000001@s.whatsapp.net'],
       'community@g.us'
     )).rejects.toMatchObject({
       stage: 'create_standalone',
@@ -189,9 +339,8 @@ describe('BaileysAdapter', () => {
     };
     socket.groupCreate.mockRejectedValueOnce(new Error('Timed out waiting for group create response'));
 
-    await expect(adapter.createCommunitySubgroup(
+    await expect(adapter.createCommunitySubgroupCandidate(
       'Sesimbra',
-      ['351900000001@s.whatsapp.net'],
       'community@g.us'
     )).rejects.toMatchObject({
       stage: 'create_standalone',
@@ -237,7 +386,84 @@ describe('BaileysAdapter', () => {
     expect(socket.communityUnlinkGroup).toHaveBeenCalledTimes(1);
   });
 
-  it('creates a normal group, links it, and verifies both states entirely through Baileys', async () => {
+  it('generation-fences queued community mutations before operator unpair resets auth', async () => {
+    const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
+    writeFileSync(path.join(authPath, 'creds.json'), JSON.stringify({ registered: true }));
+    const baileys = fakeBaileysModule([], { connectionUpdates: [{ connection: 'open' }] });
+    const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, {
+      authPath,
+      importBaileys: async () => baileys
+    });
+    let releaseMutation!: () => void;
+    const mutationGate = new Promise<void>((resolve) => {
+      releaseMutation = resolve;
+    });
+
+    await adapter.start({});
+    const socket = (baileys as { makeWASocket: ReturnType<typeof vi.fn> }).makeWASocket.mock.results[0]?.value as {
+      communityLinkGroup: ReturnType<typeof vi.fn>;
+      logout: ReturnType<typeof vi.fn>;
+    };
+    const applyLink = socket.communityLinkGroup;
+    socket.communityLinkGroup = vi.fn(async (...args: [string, string]) => {
+      await mutationGate;
+      await applyLink(...args);
+    });
+
+    const first = adapter.linkCommunityGroup('child-1@g.us', 'community@g.us');
+    const second = adapter.linkCommunityGroup('child-2@g.us', 'community@g.us');
+    void first.catch(() => undefined);
+    void second.catch(() => undefined);
+    await vi.waitFor(() => expect(socket.communityLinkGroup).toHaveBeenCalledTimes(1));
+    const unpairing = adapter.unpair();
+    await Promise.resolve();
+    expect(socket.logout).not.toHaveBeenCalled();
+
+    releaseMutation();
+    await expect(first).rejects.toThrow('lifecycle changed during community mutation');
+    await expect(second).rejects.toThrow('lifecycle changed during community mutation');
+    await expect(unpairing).resolves.toBeUndefined();
+    expect(socket.communityLinkGroup).toHaveBeenCalledTimes(1);
+    expect(socket.logout).toHaveBeenCalledTimes(1);
+    expect(existsSync(path.join(authPath, 'community-mutation-ledger.json'))).toBe(false);
+  });
+
+  it('generation-fences an in-flight community mutation before prepareLink resets auth', async () => {
+    const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
+    writeFileSync(path.join(authPath, 'creds.json'), JSON.stringify({ registered: true }));
+    const baileys = fakeBaileysModule([], { connectionUpdates: [{ connection: 'open' }] });
+    const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, {
+      authPath,
+      importBaileys: async () => baileys
+    });
+    let releaseMutation!: () => void;
+    const mutationGate = new Promise<void>((resolve) => {
+      releaseMutation = resolve;
+    });
+
+    await adapter.start({});
+    const socket = (baileys as { makeWASocket: ReturnType<typeof vi.fn> }).makeWASocket.mock.results[0]?.value as {
+      communityLinkGroup: ReturnType<typeof vi.fn>;
+    };
+    const applyLink = socket.communityLinkGroup;
+    socket.communityLinkGroup = vi.fn(async (...args: [string, string]) => {
+      await mutationGate;
+      await applyLink(...args);
+    });
+
+    const linking = adapter.linkCommunityGroup('child@g.us', 'community@g.us');
+    void linking.catch(() => undefined);
+    await vi.waitFor(() => expect(socket.communityLinkGroup).toHaveBeenCalledTimes(1));
+    const preparing = adapter.prepareLink();
+    releaseMutation();
+
+    await expect(linking).rejects.toThrow('lifecycle changed during community mutation');
+    await expect(preparing).resolves.toBeUndefined();
+    expect(socket.communityLinkGroup).toHaveBeenCalledTimes(1);
+    expect(existsSync(path.join(authPath, 'community-mutation-ledger.json'))).toBe(false);
+  });
+
+  it('creates a creator-only subgroup candidate after fresh parent and child validation', async () => {
     const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
     const baileys = fakeBaileysModule([], { connectionUpdates: [{ connection: 'open' }] });
     const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, {
@@ -254,31 +480,259 @@ describe('BaileysAdapter', () => {
       communityFetchLinkedGroups: ReturnType<typeof vi.fn>;
     };
 
-    await expect(adapter.createCommunitySubgroup(
+    await expect(adapter.createCommunitySubgroupCandidate(
       'Launch Crew',
-      ['351900000001@s.whatsapp.net'],
       'community@g.us'
     )).resolves.toEqual({
       chatId: 'created-1@g.us',
       title: 'Launch Crew',
-      participants: {
-        '351900000001@s.whatsapp.net': {
-          isGroupCreator: false,
-          isInviteV4Sent: false
-        }
-      },
-      parentCommunityJid: 'community@g.us',
-      linkVerified: true
+      participants: {},
+      intendedParentCommunityJid: 'community@g.us'
     });
 
-    expect(socket.groupCreate).toHaveBeenCalledWith('Launch Crew', ['351900000001@s.whatsapp.net']);
+    expect(socket.groupCreate).toHaveBeenCalledWith('Launch Crew', []);
     expect(socket.communityCreateGroup).not.toHaveBeenCalled();
-    expect(socket.communityLinkGroup).toHaveBeenCalledWith('created-1@g.us', 'community@g.us');
-    expect(socket.groupCreate.mock.invocationCallOrder[0]).toBeLessThan(
-      socket.communityLinkGroup.mock.invocationCallOrder[0] ?? Infinity
-    );
+    expect(socket.communityLinkGroup).not.toHaveBeenCalled();
+    expect(socket.communityFetchLinkedGroups).not.toHaveBeenCalled();
+    expect(socket.groupMetadata).toHaveBeenNthCalledWith(1, 'community@g.us');
     expect(socket.groupMetadata).toHaveBeenCalledWith('created-1@g.us');
-    expect(socket.communityFetchLinkedGroups).toHaveBeenCalledWith('community@g.us');
+    expect(socket.groupMetadata.mock.invocationCallOrder[0]).toBeLessThan(
+      socket.groupCreate.mock.invocationCallOrder[0] ?? Infinity
+    );
+    expect(socket.groupCreate.mock.invocationCallOrder[0]).toBeLessThan(
+      socket.groupMetadata.mock.invocationCallOrder[1] ?? Infinity
+    );
+  });
+
+  it('rejects an invalid parent before creator-only group creation', async () => {
+    const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
+    const baileys = fakeBaileysModule([], { connectionUpdates: [{ connection: 'open' }] });
+    const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, {
+      authPath,
+      importBaileys: async () => baileys
+    });
+
+    await adapter.start({});
+    const socket = (baileys as { makeWASocket: ReturnType<typeof vi.fn> }).makeWASocket.mock.results[0]?.value as {
+      groupCreate: ReturnType<typeof vi.fn>;
+    };
+    await expect(adapter.createCommunitySubgroupCandidate(
+      'Launch Crew',
+      '351900000002@s.whatsapp.net'
+    )).rejects.toMatchObject({
+      certainty: 'not_created',
+      details: { phase: 'validate_request' }
+    });
+    expect(socket.groupCreate).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['non-community parent', {
+      id: 'community@g.us',
+      subject: 'Ordinary group',
+      participants: [{ id: '351111111111@s.whatsapp.net', admin: 'admin' }]
+    }, 'parent_not_community'],
+    ['non-admin account', {
+      id: 'community@g.us',
+      subject: 'Community',
+      isCommunity: true,
+      participants: [{ id: '351111111111@s.whatsapp.net' }]
+    }, 'parent_bot_not_admin']
+  ])('fails closed on a %s before creator-only group creation', async (_label, metadata, blockerCode) => {
+    const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
+    const baileys = fakeBaileysModule([], { connectionUpdates: [{ connection: 'open' }] });
+    const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, {
+      authPath,
+      importBaileys: async () => baileys
+    });
+
+    await adapter.start({});
+    const socket = (baileys as { makeWASocket: ReturnType<typeof vi.fn> }).makeWASocket.mock.results[0]?.value as {
+      groupCreate: ReturnType<typeof vi.fn>;
+      groupMetadata: ReturnType<typeof vi.fn>;
+    };
+    socket.groupMetadata.mockResolvedValue(metadata);
+
+    await expect(adapter.createCommunitySubgroupCandidate(
+      'Launch Crew',
+      'community@g.us'
+    )).rejects.toMatchObject({
+      certainty: 'not_created',
+      details: {
+        phase: 'validate_parent',
+        serverError: expect.stringContaining(blockerCode === 'parent_not_community'
+          ? 'not a WhatsApp community parent'
+          : 'not an admin')
+      }
+    });
+    expect(socket.groupCreate).not.toHaveBeenCalled();
+  });
+
+  it('revokes only exact persisted invite-v4 evidence before the sole link IQ', async () => {
+    const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
+    const baileys = fakeBaileysModule([], { connectionUpdates: [{ connection: 'open' }] });
+    const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, {
+      authPath,
+      importBaileys: async () => baileys
+    });
+
+    await adapter.start({});
+    const socket = (baileys as { makeWASocket: ReturnType<typeof vi.fn> }).makeWASocket.mock.results[0]?.value as {
+      query: ReturnType<typeof vi.fn>;
+      communityLinkGroup: ReturnType<typeof vi.fn>;
+    };
+    await adapter.linkCommunityGroup(
+      'child@g.us',
+      'community@g.us',
+      ['351900000001@s.whatsapp.net'],
+      ['93467279667268@lid']
+    );
+
+    const mutationTags = socket.query.mock.calls
+      .map(([request]) => request.content?.[0]?.tag)
+      .filter((tag) => tag === 'revoke' || tag === 'links');
+    expect(mutationTags).toEqual(['revoke', 'links']);
+    const revokeRequest = socket.query.mock.calls.find(
+      ([request]) => request.content?.[0]?.tag === 'revoke'
+    )?.[0];
+    expect(revokeRequest).toMatchObject({
+      attrs: { to: 'child@g.us' },
+      content: [{
+        tag: 'revoke',
+        content: [{ attrs: { jid: '93467279667268@lid' } }]
+      }]
+    });
+    expect(socket.communityLinkGroup).toHaveBeenCalledTimes(1);
+  });
+
+  it('retains exact invite-v4 evidence across epoch-zero readback reconciliation', async () => {
+    const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
+    const baileys = fakeBaileysModule([], { connectionUpdates: [{ connection: 'open' }] });
+    const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, {
+      authPath,
+      importBaileys: async () => baileys
+    });
+
+    await adapter.start({});
+    const socket = (baileys as { makeWASocket: ReturnType<typeof vi.fn> }).makeWASocket.mock.results[0]?.value as {
+      query: ReturnType<typeof vi.fn>;
+      communityFetchLinkedGroups: ReturnType<typeof vi.fn>;
+    };
+    socket.communityFetchLinkedGroups.mockRejectedValueOnce(
+      new Error('parent linked-group view temporarily unavailable')
+    );
+    const invoke = () => adapter.linkCommunityGroup(
+      'child@g.us',
+      'community@g.us',
+      ['351900000001@s.whatsapp.net'],
+      ['93467279667268@lid']
+    );
+
+    await expect(invoke()).rejects.toMatchObject({ recoveryDisposition: 'verify_only' });
+    await expect(invoke()).rejects.toMatchObject({ recoveryDisposition: 'verify_only' });
+    await expect(invoke()).rejects.toMatchObject({ recoveryDisposition: 'mutation_allowed' });
+    await expect(invoke()).resolves.toBeUndefined();
+
+    const mutationTags = socket.query.mock.calls
+      .map(([request]) => request.content?.[0]?.tag)
+      .filter((tag) => tag === 'revoke' || tag === 'links');
+    expect(mutationTags).toEqual(['revoke', 'links']);
+    expect(socket.query.mock.calls.find(
+      ([request]) => request.content?.[0]?.tag === 'revoke'
+    )?.[0]).toMatchObject({
+      content: [{ content: [{ attrs: { jid: '93467279667268@lid' } }] }]
+    });
+  });
+
+  it('bounds ambiguous invite-v4 revocation retries and then requires an operator', async () => {
+    const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
+    const baileys = fakeBaileysModule([], { connectionUpdates: [{ connection: 'open' }] });
+    const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, {
+      authPath,
+      importBaileys: async () => baileys
+    });
+
+    await adapter.start({});
+    const socket = (baileys as { makeWASocket: ReturnType<typeof vi.fn> }).makeWASocket.mock.results[0]?.value as {
+      query: ReturnType<typeof vi.fn>;
+    };
+    const query = socket.query;
+    socket.query = vi.fn(async (request) => {
+      if (request.content?.[0]?.tag === 'revoke') {
+        throw new Error('revoke response lost');
+      }
+      return query(request);
+    });
+    const invoke = () => adapter.linkCommunityGroup(
+      'child@g.us',
+      'community@g.us',
+      ['351900000001@s.whatsapp.net'],
+      ['93467279667268@lid']
+    );
+
+    await expect(invoke()).rejects.toMatchObject({ recoveryDisposition: 'verify_only' });
+    await expect(invoke()).rejects.toMatchObject({ recoveryDisposition: 'verify_only' });
+    await expect(invoke()).rejects.toMatchObject({ recoveryDisposition: 'mutation_allowed' });
+    await expect(invoke()).rejects.toMatchObject({ recoveryDisposition: 'operator_required' });
+    await expect(invoke()).rejects.toMatchObject({ recoveryDisposition: 'operator_required' });
+    expect(socket.query.mock.calls.filter(
+      ([request]) => request.content?.[0]?.tag === 'revoke'
+    )).toHaveLength(2);
+    expect(socket.query.mock.calls.filter(
+      ([request]) => request.content?.[0]?.tag === 'links'
+    )).toHaveLength(0);
+  });
+
+  it('surfaces a nested link-row refusal as not attempted without a second IQ', async () => {
+    const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
+    const baileys = fakeBaileysModule([], { connectionUpdates: [{ connection: 'open' }] });
+    const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, {
+      authPath,
+      importBaileys: async () => baileys
+    });
+
+    await adapter.start({});
+    const socket = (baileys as { makeWASocket: ReturnType<typeof vi.fn> }).makeWASocket.mock.results[0]?.value as {
+      query: ReturnType<typeof vi.fn>;
+      communityLinkGroup: ReturnType<typeof vi.fn>;
+    };
+    const originalQuery = socket.query;
+    socket.query = vi.fn(async (request) => {
+      if (request.content?.[0]?.tag !== 'links') {
+        return originalQuery(request);
+      }
+      return {
+        tag: 'iq',
+        attrs: { id: request.attrs.id, type: 'result', from: 'community@g.us' },
+        content: [{
+          tag: 'links',
+          attrs: {},
+          content: [{
+            tag: 'link',
+            attrs: { link_type: 'sub_group' },
+            content: [{ tag: 'group', attrs: { jid: 'child@g.us', error: '433' } }]
+          }]
+        }]
+      };
+    });
+
+    await expect(adapter.linkCommunityGroup('child@g.us', 'community@g.us'))
+      .rejects.toMatchObject({
+        mutationDisposition: 'not_attempted',
+        recoveryDisposition: 'operator_required',
+        cause: expect.objectContaining({ statusCode: 433 })
+      });
+    expect(socket.query.mock.calls.filter(
+      ([request]) => request.content?.[0]?.tag === 'links'
+    )).toHaveLength(1);
+    expect(socket.communityLinkGroup).not.toHaveBeenCalled();
+    expect(readCommunityMutationLedger(authPath).entries).toEqual([
+      expect.objectContaining({
+        state: 'operator_required',
+        mutationEpoch: 1,
+        lastMutationOutcome: 'rejected'
+      })
+    ]);
   });
 
   it('accepts a failed link response only when Baileys readback proves the link', async () => {
@@ -299,19 +753,13 @@ describe('BaileysAdapter', () => {
       throw new Error('rate-overlimit after apply');
     });
 
-    await expect(adapter.createCommunitySubgroup(
-      'Launch Crew',
-      ['351900000001@s.whatsapp.net'],
+    await expect(adapter.linkCommunityGroup(
+      'child@g.us',
       'community@g.us'
-    )).resolves.toMatchObject({
-      chatId: 'created-1@g.us',
-      parentCommunityJid: 'community@g.us',
-      linkVerified: true
-    });
+    )).resolves.toBeUndefined();
   });
 
-  it('preserves the created standalone group when Baileys cannot verify its link', async () => {
-    vi.useFakeTimers();
+  it('preserves a created candidate when fresh Baileys metadata cannot identify it', async () => {
     const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
     const baileys = fakeBaileysModule([], { connectionUpdates: [{ connection: 'open' }] });
     const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, {
@@ -319,36 +767,367 @@ describe('BaileysAdapter', () => {
       importBaileys: async () => baileys
     });
 
-    try {
-      await adapter.start({});
-      const socket = (baileys as { makeWASocket: ReturnType<typeof vi.fn> }).makeWASocket.mock.results[0]?.value as {
-        communityLinkGroup: ReturnType<typeof vi.fn>;
-      };
-      socket.communityLinkGroup = vi.fn(async () => undefined);
-      const outcome = adapter.createCommunitySubgroup(
-        'Launch Crew',
-        ['351900000001@s.whatsapp.net'],
-        'community@g.us'
-      ).catch((error: unknown) => error);
-      await vi.advanceTimersByTimeAsync(4_000);
-      const error = await outcome;
+    await adapter.start({});
+    const socket = (baileys as { makeWASocket: ReturnType<typeof vi.fn> }).makeWASocket.mock.results[0]?.value as {
+      groupMetadata: ReturnType<typeof vi.fn>;
+      communityFetchLinkedGroups: ReturnType<typeof vi.fn>;
+      communityLinkGroup: ReturnType<typeof vi.fn>;
+    };
+    socket.groupMetadata
+      .mockResolvedValueOnce({
+        id: 'community@g.us',
+        subject: 'Community',
+        isCommunity: true,
+        participants: [{ id: '351111111111@s.whatsapp.net', admin: 'admin' }]
+      })
+      .mockRejectedValueOnce(new Error('group metadata has not propagated'));
 
-      expect(error).toBeInstanceOf(TransportCommunitySubgroupCreationError);
-      expect(error).toMatchObject({
-        providerId: 'baileys',
-        parentCommunityJid: 'community@g.us',
-        created: {
-          chatId: 'created-1@g.us',
-          title: 'Launch Crew'
-        },
-        cause: expect.objectContaining({
-          code: 'community_link_failed',
-          mutationAcknowledged: true
-        })
+    const failure = await adapter.createCommunitySubgroupCandidate(
+      'Launch Crew',
+      'community@g.us'
+    ).catch((error: unknown) => error);
+
+    expect(failure).toBeInstanceOf(TransportCommunitySubgroupCandidateCreationError);
+    expect(failure).toMatchObject({
+      created: { chatId: 'created-1@g.us' },
+      intendedParentCommunityJid: 'community@g.us'
+    });
+    expect(socket.communityLinkGroup).not.toHaveBeenCalled();
+    expect(existsSync(path.join(authPath, 'community-mutation-ledger.json'))).toBe(false);
+  });
+
+  it('persists a real 429 and never sends a second automatic mutation', async () => {
+    const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
+    const firstBaileys = fakeBaileysModule([], { connectionUpdates: [{ connection: 'open' }] });
+    const firstAdapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, {
+      authPath,
+      importBaileys: async () => firstBaileys
+    });
+
+    await firstAdapter.start({});
+    const firstSocket = (firstBaileys as { makeWASocket: ReturnType<typeof vi.fn> }).makeWASocket.mock.results[0]?.value as {
+      communityLinkGroup: ReturnType<typeof vi.fn>;
+    };
+    firstSocket.communityLinkGroup.mockRejectedValueOnce(baileysIqRejection(429, 'rate-overlimit'));
+
+    const firstFailure = await firstAdapter.linkCommunityGroup(
+      'child@g.us',
+      'community@g.us'
+    ).catch((error: unknown) => error);
+
+    expect(firstFailure).toBeInstanceOf(TransportCommunityLinkError);
+    expect(firstFailure).toMatchObject({
+      recoveryDisposition: 'verify_only',
+      mutationDisposition: 'outcome_unknown'
+    });
+    expect(firstSocket.communityLinkGroup).toHaveBeenCalledTimes(1);
+    expect(readCommunityMutationLedger(authPath).entries).toEqual([
+      expect.objectContaining({
+        state: 'verify_only',
+        mutationEpoch: 1,
+        observationCount: 1,
+        negativeObservationCount: 1,
+        lastMutationOutcome: 'rate_overlimit'
+      })
+    ]);
+
+    await firstAdapter.stop();
+    const secondBaileys = fakeBaileysModule([], { connectionUpdates: [{ connection: 'open' }] });
+    const secondAdapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, {
+      authPath,
+      importBaileys: async () => secondBaileys
+    });
+    await secondAdapter.start({});
+    const secondSocket = (secondBaileys as { makeWASocket: ReturnType<typeof vi.fn> }).makeWASocket.mock.results[0]?.value as {
+      communityLinkGroup: ReturnType<typeof vi.fn>;
+    };
+
+    const transition = await secondAdapter.linkCommunityGroup(
+      'child@g.us',
+      'community@g.us'
+    ).catch((error: unknown) => error);
+    expect(transition).toBeInstanceOf(TransportCommunityLinkError);
+    expect(transition).toMatchObject({ recoveryDisposition: 'operator_required' });
+    expect(secondSocket.communityLinkGroup).not.toHaveBeenCalled();
+    expect(readCommunityMutationLedger(authPath).entries).toEqual([
+      expect.objectContaining({ state: 'operator_required', mutationEpoch: 1 })
+    ]);
+  });
+
+  it('converges an acknowledged delayed link by readback without sending another mutation', async () => {
+    const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
+    const baileys = fakeBaileysModule([], { connectionUpdates: [{ connection: 'open' }] });
+    const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, {
+      authPath,
+      importBaileys: async () => baileys
+    });
+
+    await adapter.start({});
+    const socket = (baileys as { makeWASocket: ReturnType<typeof vi.fn> }).makeWASocket.mock.results[0]?.value as {
+      groupMetadata: ReturnType<typeof vi.fn>;
+      communityFetchLinkedGroups: ReturnType<typeof vi.fn>;
+      communityLinkGroup: ReturnType<typeof vi.fn>;
+    };
+    socket.communityLinkGroup = vi.fn(async () => undefined);
+
+    await expect(adapter.linkCommunityGroup('child@g.us', 'community@g.us'))
+      .rejects.toMatchObject({
+        recoveryDisposition: 'verify_only',
+        mutationDisposition: 'acknowledged'
       });
-    } finally {
-      vi.useRealTimers();
-    }
+    expect(socket.communityLinkGroup).toHaveBeenCalledTimes(1);
+
+    socket.groupMetadata.mockResolvedValue({
+      id: 'child@g.us',
+      subject: 'Child',
+      participants: [],
+      linkedParent: 'community@g.us'
+    });
+    socket.communityFetchLinkedGroups.mockResolvedValue({
+      linkedGroups: [{ id: 'child@g.us', subject: 'Child' }]
+    });
+    await expect(adapter.linkCommunityGroup('child@g.us', 'community@g.us'))
+      .resolves.toBeUndefined();
+    expect(socket.communityLinkGroup).toHaveBeenCalledTimes(1);
+    expect(readCommunityMutationLedger(authPath).entries).toEqual([]);
+  });
+
+  it('caps a never-applied link at one semantic mutation and then requires an operator', async () => {
+    const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
+    const baileys = fakeBaileysModule([], { connectionUpdates: [{ connection: 'open' }] });
+    const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, {
+      authPath,
+      importBaileys: async () => baileys
+    });
+
+    await adapter.start({});
+    const socket = (baileys as { makeWASocket: ReturnType<typeof vi.fn> }).makeWASocket.mock.results[0]?.value as {
+      communityLinkGroup: ReturnType<typeof vi.fn>;
+    };
+    socket.communityLinkGroup = vi.fn(async () => undefined);
+
+    await expect(adapter.linkCommunityGroup('child@g.us', 'community@g.us'))
+      .rejects.toMatchObject({ recoveryDisposition: 'verify_only' });
+    await expect(adapter.linkCommunityGroup('child@g.us', 'community@g.us'))
+      .rejects.toMatchObject({ recoveryDisposition: 'operator_required' });
+    await expect(adapter.linkCommunityGroup('child@g.us', 'community@g.us'))
+      .rejects.toMatchObject({ recoveryDisposition: 'operator_required' });
+    expect(socket.communityLinkGroup).toHaveBeenCalledTimes(1);
+    expect(readCommunityMutationLedger(authPath).entries).toEqual([
+      expect.objectContaining({
+        state: 'operator_required',
+        mutationEpoch: 1,
+        lastMutationOutcome: 'acknowledged'
+      })
+    ]);
+  });
+
+  it('never advances a verify-only link after the caller requests unlink', async () => {
+    const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
+    const baileys = fakeBaileysModule([], { connectionUpdates: [{ connection: 'open' }] });
+    const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, {
+      authPath,
+      importBaileys: async () => baileys
+    });
+
+    await adapter.start({});
+    const socket = (baileys as { makeWASocket: ReturnType<typeof vi.fn> }).makeWASocket.mock.results[0]?.value as {
+      communityLinkGroup: ReturnType<typeof vi.fn>;
+      communityUnlinkGroup: ReturnType<typeof vi.fn>;
+    };
+    socket.communityLinkGroup = vi.fn(async () => undefined);
+    await expect(adapter.linkCommunityGroup('child@g.us', 'community@g.us'))
+      .rejects.toMatchObject({ recoveryDisposition: 'verify_only' });
+    expect(socket.communityLinkGroup).toHaveBeenCalledTimes(1);
+
+    await expect(adapter.unlinkCommunityGroup('child@g.us', 'community@g.us'))
+      .resolves.toBeUndefined();
+    expect(socket.communityLinkGroup).toHaveBeenCalledTimes(1);
+    expect(socket.communityUnlinkGroup).not.toHaveBeenCalled();
+    expect(readCommunityMutationLedger(authPath).entries).toEqual([]);
+  });
+
+  it('never advances a verify-only unlink after the caller requests link', async () => {
+    const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
+    const baileys = fakeBaileysModule([], { connectionUpdates: [{ connection: 'open' }] });
+    const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, {
+      authPath,
+      importBaileys: async () => baileys
+    });
+
+    await adapter.start({});
+    const socket = (baileys as { makeWASocket: ReturnType<typeof vi.fn> }).makeWASocket.mock.results[0]?.value as {
+      communityLinkGroup: ReturnType<typeof vi.fn>;
+      communityUnlinkGroup: ReturnType<typeof vi.fn>;
+    };
+    await adapter.linkCommunityGroup('child@g.us', 'community@g.us');
+    socket.communityUnlinkGroup = vi.fn(async () => undefined);
+    await expect(adapter.unlinkCommunityGroup('child@g.us', 'community@g.us'))
+      .rejects.toMatchObject({ recoveryDisposition: 'verify_only' });
+    expect(socket.communityUnlinkGroup).toHaveBeenCalledTimes(1);
+
+    await expect(adapter.linkCommunityGroup('child@g.us', 'community@g.us'))
+      .resolves.toBeUndefined();
+    expect(socket.communityLinkGroup).toHaveBeenCalledTimes(1);
+    expect(socket.communityUnlinkGroup).toHaveBeenCalledTimes(1);
+    expect(readCommunityMutationLedger(authPath).entries).toEqual([]);
+  });
+
+  it('drops the durable mutation ledger and its cache when registered auth is missing', async () => {
+    const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
+    writeFileSync(path.join(authPath, 'creds.json'), JSON.stringify({ registered: true }));
+    const baileys = fakeBaileysModule([], {
+      connectionUpdates: [
+        [{ connection: 'open' }],
+        [{ connection: 'open' }]
+      ]
+    });
+    const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, {
+      authPath,
+      importBaileys: async () => baileys
+    });
+
+    await adapter.start({});
+    const firstSocket = (baileys as { makeWASocket: ReturnType<typeof vi.fn> }).makeWASocket.mock.results[0]?.value as {
+      communityLinkGroup: ReturnType<typeof vi.fn>;
+    };
+    firstSocket.communityLinkGroup = vi.fn(async () => undefined);
+    await expect(adapter.linkCommunityGroup('child@g.us', 'community@g.us'))
+      .rejects.toMatchObject({ recoveryDisposition: 'verify_only' });
+    expect(existsSync(path.join(authPath, 'community-mutation-ledger.json'))).toBe(true);
+
+    await adapter.stop();
+    unlinkSync(path.join(authPath, 'creds.json'));
+    await adapter.prepareLink();
+    expect(existsSync(path.join(authPath, 'community-mutation-ledger.json'))).toBe(false);
+
+    writeFileSync(path.join(authPath, 'creds.json'), JSON.stringify({ registered: true }));
+    await adapter.start({});
+    const secondSocket = (baileys as { makeWASocket: ReturnType<typeof vi.fn> }).makeWASocket.mock.results[1]?.value as {
+      communityLinkGroup: ReturnType<typeof vi.fn>;
+    };
+    await expect(adapter.linkCommunityGroup('child@g.us', 'community@g.us'))
+      .resolves.toBeUndefined();
+    expect(secondSocket.communityLinkGroup).toHaveBeenCalledTimes(1);
+  });
+
+  it('clears account-scoped identity and metadata caches when auth is replaced', async () => {
+    const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
+    writeFileSync(path.join(authPath, 'creds.json'), JSON.stringify({ registered: true }));
+    const baileys = fakeBaileysModule([], {
+      connectionUpdates: [
+        [{ connection: 'open' }],
+        [{ connection: 'open' }]
+      ]
+    });
+    const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, {
+      authPath,
+      importBaileys: async () => baileys
+    });
+
+    await adapter.start({});
+    const firstSocket = (baileys as { makeWASocket: ReturnType<typeof vi.fn> }).makeWASocket.mock.results[0]?.value as {
+      ev: { emit(event: string, value: unknown): void };
+    };
+    firstSocket.ev.emit('contacts.upsert', [{
+      id: '351922222222@s.whatsapp.net',
+      name: 'Old account contact'
+    }]);
+    firstSocket.ev.emit('groups.upsert', [{
+      id: 'old-group@g.us',
+      subject: 'Old account group',
+      participants: [{ id: '351111111111@s.whatsapp.net', admin: 'admin' }]
+    }]);
+    await expect(adapter.getKnownContacts()).resolves.toHaveLength(1);
+    await expect(adapter.getGroupCapabilities('old-group@g.us')).resolves.toMatchObject({
+      botIsAdmin: true
+    });
+
+    await adapter.prepareLink();
+    await expect(adapter.getKnownContacts()).resolves.toEqual([]);
+    await expect(adapter.getTransportStatus()).resolves.not.toMatchObject({
+      components: [expect.objectContaining({ userWid: expect.any(String) })]
+    });
+
+    await adapter.start({});
+    const secondSocket = (baileys as { makeWASocket: ReturnType<typeof vi.fn> }).makeWASocket.mock.results[1]?.value as {
+      groupMetadata: ReturnType<typeof vi.fn>;
+    };
+    secondSocket.groupMetadata.mockResolvedValue({
+      id: 'old-group@g.us',
+      subject: 'Different account view',
+      participants: [{ id: '351999999999@s.whatsapp.net', admin: 'admin' }]
+    });
+    await expect(adapter.getGroupCapabilities('old-group@g.us')).resolves.toMatchObject({
+      botIsMember: false,
+      botIsAdmin: false
+    });
+    expect(secondSocket.groupMetadata).toHaveBeenCalledWith('old-group@g.us');
+  });
+
+  it('requires the parent community list for link success and rejects an explicit different parent', async () => {
+    const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
+    const baileys = fakeBaileysModule([], { connectionUpdates: [{ connection: 'open' }] });
+    const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, {
+      authPath,
+      importBaileys: async () => baileys
+    });
+
+    await adapter.start({});
+    const socket = (baileys as { makeWASocket: ReturnType<typeof vi.fn> }).makeWASocket.mock.results[0]?.value as {
+      groupMetadata: ReturnType<typeof vi.fn>;
+      communityFetchLinkedGroups: ReturnType<typeof vi.fn>;
+      communityLinkGroup: ReturnType<typeof vi.fn>;
+    };
+    socket.communityFetchLinkedGroups.mockResolvedValueOnce({
+      linkedGroups: [{ id: 'child@g.us', subject: 'Child' }]
+    });
+    await expect(adapter.linkCommunityGroup('child@g.us', 'community@g.us'))
+      .resolves.toBeUndefined();
+    expect(socket.communityLinkGroup).not.toHaveBeenCalled();
+
+    socket.groupMetadata.mockResolvedValueOnce({
+      id: 'child-one-sided@g.us',
+      subject: 'Child one-sided',
+      participants: [{ id: '351111111111@s.whatsapp.net', admin: 'admin' }],
+      linkedParent: 'community@g.us'
+    });
+    socket.communityFetchLinkedGroups.mockResolvedValueOnce({ linkedGroups: [] });
+    await expect(adapter.linkCommunityGroup('child-one-sided@g.us', 'community@g.us'))
+      .rejects.toMatchObject({
+        recoveryDisposition: 'verify_only',
+        mutationDisposition: 'not_attempted'
+      });
+    await expect(adapter.linkCommunityGroup('child-one-sided@g.us', 'community@g.us'))
+      .rejects.toMatchObject({
+        recoveryDisposition: 'verify_only',
+        mutationDisposition: 'not_attempted'
+      });
+    await expect(adapter.linkCommunityGroup('child-one-sided@g.us', 'community@g.us'))
+      .rejects.toMatchObject({
+        recoveryDisposition: 'operator_required',
+        mutationDisposition: 'not_attempted'
+      });
+    expect(socket.communityLinkGroup).not.toHaveBeenCalled();
+
+    socket.groupMetadata.mockResolvedValueOnce({
+      id: 'child-2@g.us',
+      subject: 'Child 2',
+      participants: [{ id: '351111111111@s.whatsapp.net', admin: 'admin' }],
+      linkedParent: 'other-community@g.us'
+    });
+    socket.communityFetchLinkedGroups.mockResolvedValueOnce({
+      linkedGroups: [{ id: 'child-2@g.us', subject: 'Child 2' }]
+    });
+    await expect(adapter.linkCommunityGroup('child-2@g.us', 'community@g.us'))
+      .rejects.toMatchObject({
+        recoveryDisposition: 'operator_required',
+        attempts: [{
+          childParentCommunityJid: 'other-community@g.us',
+          parentListsChild: true
+        }]
+      });
+    expect(socket.communityLinkGroup).not.toHaveBeenCalled();
   });
 
   it('owns community suggestion enumeration and idempotent rejection readback', async () => {
@@ -1376,6 +2155,35 @@ function baileysTextMessage(id: string) {
   };
 }
 
+function readCommunityMutationLedger(authPath: string): {
+  version: number;
+  entries: Array<Record<string, unknown>>;
+} {
+  return JSON.parse(readFileSync(
+    path.join(authPath, 'community-mutation-ledger.json'),
+    'utf8'
+  )) as {
+    version: number;
+    entries: Array<Record<string, unknown>>;
+  };
+}
+
+function baileysIqRejection(code: number, message: string): Error {
+  return Object.assign(new Error(message), {
+    isBoom: true,
+    data: code,
+    output: {
+      statusCode: 500,
+      payload: {
+        statusCode: 500,
+        error: 'Internal Server Error',
+        message: 'An internal server error occurred'
+      },
+      headers: {}
+    }
+  });
+}
+
 function fakeBaileysModule(
   seenAuthState: Array<{ exists: boolean; registered?: unknown }>,
   options: {
@@ -1432,12 +2240,14 @@ function fakeBaileysModule(
       const listeners = new Map<string, Array<(value: unknown) => void>>();
       const linkedParents = new Map<string, string>();
       let createdGroupCount = 0;
+      const botJid = '351111111111@s.whatsapp.net';
       const emit = vi.fn((event: string, value: unknown) => {
         for (const listener of listeners.get(event) ?? []) {
           listener(value);
         }
       });
-      return {
+      const socket: Record<string, unknown> = {};
+      Object.assign(socket, {
         authState: config.auth,
         user: options.socketUser ?? { id: '351111111111:1@s.whatsapp.net' },
         ev: {
@@ -1456,12 +2266,17 @@ function fakeBaileysModule(
           emit
         },
         end: vi.fn(async () => undefined),
+        logout: vi.fn(async () => undefined),
         waitForSocketOpen: vi.fn(async () => undefined),
-        generateMessageTag: vi.fn(() => 'tag-1'),
+        generateMessageTag: vi.fn(() => `tag-${Date.now()}-${Math.random()}`),
         groupCreate: vi.fn(async (subject: string, participants: string[]) => ({
           id: `created-${++createdGroupCount}@g.us`,
           subject,
-          participants: participants.map((id) => ({ id }))
+          owner: botJid,
+          participants: [
+            { id: botJid, admin: 'superadmin' },
+            ...participants.map((id) => ({ id }))
+          ]
         })),
         communityCreateGroup: vi.fn(async () => {
           throw new Error('Direct community group creation must not be used.');
@@ -1469,8 +2284,10 @@ function fakeBaileysModule(
         groupMetadata: vi.fn(async (jid: string) => ({
           ...(options.groupMetadata ?? {
             id: jid,
-            subject: 'Group',
-            participants: []
+            subject: jid === 'community@g.us' ? 'Community' : 'Group',
+            owner: botJid,
+            ...(jid === 'community@g.us' ? { isCommunity: true } : {}),
+            participants: [{ id: botJid, admin: 'admin' }]
           }),
           ...(linkedParents.has(jid) ? { linkedParent: linkedParents.get(jid) } : {})
         })),
@@ -1485,6 +2302,127 @@ function fakeBaileysModule(
             .filter(([, parentJid]) => parentJid === parentCommunityJid)
             .map(([id]) => ({ id, subject: id }))
         })),
+        query: vi.fn(async (request: {
+          attrs?: Record<string, string>;
+          content?: Array<{
+            tag?: string;
+            attrs?: Record<string, string>;
+            content?: Array<{
+              tag?: string;
+              attrs?: Record<string, string>;
+              content?: Array<{ tag?: string; attrs?: Record<string, string> }>;
+            }>;
+          }>;
+        }) => {
+          if (request.attrs?.xmlns !== 'w:g2') {
+            return {
+              tag: 'iq',
+              attrs: { id: request.attrs?.id ?? 'unknown', type: 'result' }
+            };
+          }
+          const operation = request.content?.[0];
+          if (operation?.tag === 'sub_groups') {
+            const parentCommunityJid = request.attrs?.to ?? '';
+            const result = await (socket.communityFetchLinkedGroups as (
+              parentCommunityJid: string
+            ) => Promise<{ linkedGroups: Array<{ id?: string; subject?: string }> }>)(
+              parentCommunityJid
+            );
+            return {
+              tag: 'iq',
+              attrs: {
+                id: request.attrs?.id ?? '',
+                type: 'result',
+                from: parentCommunityJid
+              },
+              content: [{
+                tag: 'sub_groups',
+                attrs: {},
+                content: result.linkedGroups.map((group) => ({
+                  tag: 'group',
+                  attrs: {
+                    id: String(group.id ?? '').replace(/@g\.us$/, ''),
+                    subject: group.subject ?? ''
+                  }
+                }))
+              }]
+            };
+          }
+          if (operation?.tag === 'links') {
+            const link = operation.content?.[0];
+            const childJid = link?.content?.[0]?.attrs?.jid ?? '';
+            const parentCommunityJid = request.attrs?.to ?? '';
+            await (socket.communityLinkGroup as (
+              childGroupJid: string,
+              parentCommunityJid: string
+            ) => Promise<void>)(childJid, parentCommunityJid);
+            return {
+              tag: 'iq',
+              attrs: {
+                id: request.attrs?.id ?? '',
+                type: 'result',
+                from: parentCommunityJid
+              },
+              content: [{
+                tag: 'links',
+                attrs: {},
+                content: [{
+                  tag: 'link',
+                  attrs: { link_type: 'sub_group' },
+                  content: [{ tag: 'group', attrs: { jid: childJid } }]
+                }]
+              }]
+            };
+          }
+          if (operation?.tag === 'unlink') {
+            const childJid = operation.content?.[0]?.attrs?.jid ?? '';
+            const parentCommunityJid = request.attrs?.to ?? '';
+            await (socket.communityUnlinkGroup as (
+              childGroupJid: string,
+              parentCommunityJid: string
+            ) => Promise<void>)(childJid, parentCommunityJid);
+            return {
+              tag: 'iq',
+              attrs: {
+                id: request.attrs?.id ?? '',
+                type: 'result',
+                from: parentCommunityJid
+              },
+              content: [{
+                tag: 'unlink',
+                attrs: { unlink_type: 'sub_group' },
+                content: [{ tag: 'group', attrs: { jid: childJid } }]
+              }]
+            };
+          }
+          if (operation?.tag === 'revoke') {
+            const childGroupJid = request.attrs?.to ?? '';
+            return {
+              tag: 'iq',
+              attrs: {
+                id: request.attrs?.id ?? '',
+                type: 'result',
+                from: childGroupJid
+              },
+              content: [{
+                tag: 'revoke',
+                attrs: {},
+                content: (operation.content ?? []).map((participant) => ({
+                  tag: 'participant',
+                  attrs: { jid: participant.attrs?.jid ?? '', error: '404' }
+                }))
+              }]
+            };
+          }
+          return {
+            tag: 'iq',
+            attrs: {
+              id: request.attrs?.id ?? '',
+              type: 'result',
+              from: request.attrs?.to ?? ''
+            }
+          };
+        }),
         requestPairingCode: vi.fn(async (phoneNumber: string, requestOptions: unknown) => {
           const code = options.requestPairingCode
             ? await options.requestPairingCode(phoneNumber, requestOptions, config.auth.creds)
@@ -1493,7 +2431,8 @@ function fakeBaileysModule(
           emit('creds.update', config.auth.creds);
           return code;
         })
-      };
+      });
+      return socket;
     }),
     fetchLatestWaWebVersion: vi.fn(options.fetchLatestWaWebVersion ?? (async () => ({
       version: [2, 3000, 1035194821],

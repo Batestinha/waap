@@ -10,9 +10,10 @@ import type {
   CommunityGroupSuggestion,
   CommunityGroupSuggestionRejectionResult,
   CommunityLinkedGroup,
+  CommunitySubgroupLinkProbe,
   CreateCommunityOptions,
   CreatedCommunity,
-  CreatedCommunitySubgroup,
+  CreatedCommunitySubgroupCandidate,
   CreatedGroup,
   CreateGroupOptions,
   DownloadMediaToFileOptions,
@@ -422,40 +423,28 @@ export class MockTransportAdapter implements TransportAdapter {
     };
   }
 
-  async createCommunitySubgroup(
+  async createCommunitySubgroupCandidate(
     title: string,
-    participantWids: string[],
     parentCommunityJid: string
-  ): Promise<CreatedCommunitySubgroup> {
+  ): Promise<CreatedCommunitySubgroupCandidate> {
     this.createdGroupCounter += 1;
     const chatId = `mock-created-community-subgroup-${this.createdGroupCounter}@g.us`;
     this.groups.push({ chatId, displayName: title });
     this.groupMetadataSnapshots[chatId] = {
       chatId,
-      linkedParent: parentCommunityJid,
-      metadataKeys: ['linkedParent'],
+      metadataKeys: [],
       source: 'chat.groupMetadata'
     };
-    const participants = Object.fromEntries(participantWids.map((participantWid) => [
-      participantWid,
-      {
-        statusCode: 200,
-        message: 'The participant was added successfully',
-        isGroupCreator: false,
-        isInviteV4Sent: false
-      }
-    ]));
     this.sent.push({
       chatId: parentCommunityJid,
-      kind: 'createCommunitySubgroup',
-      payload: { childGroupJid: chatId, title, participantWids }
+      kind: 'createCommunitySubgroupCandidate',
+      payload: { childGroupJid: chatId, title }
     });
     return {
       chatId,
       title,
-      participants,
-      parentCommunityJid,
-      linkVerified: true
+      participants: {},
+      intendedParentCommunityJid: parentCommunityJid
     };
   }
 
@@ -489,7 +478,7 @@ export class MockTransportAdapter implements TransportAdapter {
     };
   }
 
-  async getGroupParticipants(): Promise<GroupParticipant[]> {
+  async getGroupParticipants(_chatId?: string): Promise<GroupParticipant[]> {
     return [];
   }
 
@@ -613,8 +602,58 @@ export class MockTransportAdapter implements TransportAdapter {
     return 'mock-invite-code';
   }
 
-  async linkCommunityGroup(childGroupJid: string, parentCommunityJid: string): Promise<void> {
-    this.sent.push({ chatId: parentCommunityJid, kind: 'linkCommunityGroup', payload: { childGroupJid } });
+  async probeCommunitySubgroupLink(
+    childGroupJid: string,
+    parentCommunityJid: string,
+    expectedParticipantWids: string[] = []
+  ): Promise<CommunitySubgroupLinkProbe> {
+    const childSnapshot = this.groupMetadataSnapshots[childGroupJid];
+    const parentSnapshot = this.groupMetadataSnapshots[parentCommunityJid];
+    const childParticipantJids = (await this.getGroupParticipants(childGroupJid)).map((participant) => participant.wid);
+    const groupProbe = (
+      requestedJid: string,
+      snapshot: GroupMetadataSnapshot | undefined,
+      participantJids: string[]
+    ) => ({
+      requestedJid,
+      observedJid: snapshot?.chatId ?? requestedJid,
+      subject: snapshot?.displayName ?? null,
+      isCommunity: snapshot?.isCommunity ?? false,
+      isCommunityAnnounce: snapshot?.isCommunityAnnounce ?? false,
+      linkedParent: snapshot?.linkedParent ?? null,
+      addressingMode: null,
+      joinApprovalMode: null,
+      participantJids,
+      botParticipantJid: this.botWid,
+      botIsAdmin: true,
+      botIsSuperAdmin: true,
+      metadataError: null
+    });
+    return {
+      observedAt: new Date().toISOString(),
+      childGroupJid,
+      parentCommunityJid,
+      readyForMutation: true,
+      blockers: [],
+      child: groupProbe(childGroupJid, childSnapshot, childParticipantJids),
+      parent: groupProbe(parentCommunityJid, parentSnapshot, []),
+      expectedParticipantJids: [...expectedParticipantWids],
+      missingExpectedParticipantJids: expectedParticipantWids.filter((wid) => !childParticipantJids.includes(wid)),
+      pendingInviteV4: { serverQueryable: false, source: 'client_store_only' }
+    };
+  }
+
+  async linkCommunityGroup(
+    childGroupJid: string,
+    parentCommunityJid: string,
+    expectedParticipantWids: string[] = [],
+    pendingInviteV4ParticipantWids: string[] = []
+  ): Promise<void> {
+    this.sent.push({
+      chatId: parentCommunityJid,
+      kind: 'linkCommunityGroup',
+      payload: { childGroupJid, expectedParticipantWids, pendingInviteV4ParticipantWids }
+    });
     const group = this.groups.find((knownGroup) => knownGroup.chatId === childGroupJid);
     if (!group) {
       this.groups.push({ chatId: childGroupJid, displayName: childGroupJid });

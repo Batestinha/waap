@@ -114,7 +114,7 @@ describe('IdentityAddressService delivery authority', () => {
       );
   });
 
-  it('routes Baileys community subgroup creation through the real authoritative PN projection', async () => {
+  it('routes Baileys community linking through the real authoritative PN projection without rewriting provider evidence', async () => {
     const resolver = new IdentityAddressService(recipientDb({
       identities: [identity({ id: 'ivo-id', wid: '351962326736@c.us' })],
       aliases: [
@@ -126,23 +126,24 @@ describe('IdentityAddressService delivery authority', () => {
     const transport = createTransportRouter([{
       id: 'baileys',
       adapter: baileys,
-      capabilities: transportCapabilitySet(['createCommunitySubgroup'])
+      capabilities: transportCapabilitySet(['linkCommunityGroup'])
     }], { identityAddresses: resolver });
 
-    await transport.createCommunitySubgroup(
-      'Event Crew',
+    await transport.linkCommunityGroup(
+      'event-child@g.us',
+      'community@g.us',
       ['75570285142027@lid'],
-      'community@g.us'
+      ['93467279667268@lid']
     );
 
     expect(baileys.sentMessages).toEqual([
       {
         chatId: 'community@g.us',
-        kind: 'createCommunitySubgroup',
+        kind: 'linkCommunityGroup',
         payload: {
-          childGroupJid: 'mock-created-community-subgroup-1@g.us',
-          title: 'Event Crew',
-          participantWids: ['351962326736@s.whatsapp.net']
+          childGroupJid: 'event-child@g.us',
+          expectedParticipantWids: ['351962326736@s.whatsapp.net'],
+          pendingInviteV4ParticipantWids: ['93467279667268@lid']
         }
       }
     ]);

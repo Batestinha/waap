@@ -8,7 +8,7 @@ describe('OperatorConsoleProviderMethodService', () => {
     ['getCommunityLinkedGroups', 'whatsmeow'],
     ['listCommunityGroupSuggestions', 'baileys'],
     ['rejectCommunityGroupSuggestion', 'baileys'],
-    ['createCommunitySubgroup', 'baileys'],
+    ['createCommunitySubgroupCandidate', 'baileys'],
     ['getGroupMetadataSnapshot', 'whatsmeow'],
     ['linkCommunityGroup', 'baileys'],
     ['unlinkCommunityGroup', 'baileys']
@@ -90,11 +90,14 @@ describe('OperatorConsoleProviderMethodService', () => {
         methodName: 'rejectCommunityGroupSuggestion',
         ownerProviderId: 'baileys'
       }, {
-        methodName: 'createCommunitySubgroup',
+        methodName: 'createCommunitySubgroupCandidate',
         ownerProviderId: 'baileys'
       }, {
         methodName: 'getGroupMetadataSnapshot',
         ownerProviderId: 'whatsmeow'
+      }, {
+        methodName: 'probeCommunitySubgroupLink',
+        ownerProviderId: 'baileys'
       }, {
         methodName: 'linkCommunityGroup',
         ownerProviderId: 'baileys'
