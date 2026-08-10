@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { EnrollmentStatus } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
 import { planDoasActions } from '../../../../src/plugins/official/doas/actionPlanner';
@@ -7,6 +8,10 @@ import { parseDoasConfig } from '../../../../src/plugins/official/doas/config';
 import { doasPlugin } from '../../../../src/plugins/official/doas';
 import { doasManifest } from '../../../../src/plugins/official/doas/manifest';
 import { publishDoasPoll } from '../../../../src/plugins/official/doas/service';
+import {
+  DOAS_POLL_IDEMPOTENCY_KEY_MAX_BYTES,
+  doasPollPublishInputSchema
+} from '../../../../src/plugins/official/doas/serviceApi';
 import { resolveDoasFanoutTargets } from '../../../../src/plugins/official/doas/targetResolver';
 import { validatePluginManifest } from '../../../../src/platform/pluginRuntime/manifest';
 import { MockTransportAdapter } from '../../../support/transportTypes';
@@ -17,6 +22,7 @@ import { IdentityAddressTestDouble, identityAddressResolution } from '../../../i
 describe('official.doas', () => {
   it('validates its manifest and default config', () => {
     expect(() => validatePluginManifest(doasManifest)).not.toThrow();
+    expect(doasManifest.version).toBe('0.2.1');
     expect(parseDoasConfig({})).toMatchObject({
       enabled: false,
       requireConfirmForHighRisk: true,
@@ -27,6 +33,31 @@ describe('official.doas', () => {
         includeParentByDefault: false
       }
     });
+  });
+
+  it('normalizes and bounds poll publish idempotency keys by UTF-8 bytes', () => {
+    const input = {
+      groupWid: 'group@g.us',
+      question: 'Climbing?',
+      options: ['Yes', 'No']
+    };
+
+    expect(doasPollPublishInputSchema.parse({
+      ...input,
+      idempotencyKey: '  poll-assistant:publish:poll-1:round:1  '
+    }).idempotencyKey).toBe('poll-assistant:publish:poll-1:round:1');
+    expect(doasPollPublishInputSchema.safeParse({
+      ...input,
+      idempotencyKey: 'x'.repeat(DOAS_POLL_IDEMPOTENCY_KEY_MAX_BYTES)
+    }).success).toBe(true);
+    expect(doasPollPublishInputSchema.safeParse({
+      ...input,
+      idempotencyKey: 'é'.repeat((DOAS_POLL_IDEMPOTENCY_KEY_MAX_BYTES / 2) + 1)
+    }).success).toBe(false);
+    expect(doasPollPublishInputSchema.safeParse({
+      ...input,
+      idempotencyKey: '   '
+    }).success).toBe(false);
   });
 
   it('registers distinct per-route help metadata without the legacy action union', async () => {
@@ -510,16 +541,17 @@ describe('official.doas', () => {
     });
   });
 
-  it('publishes polls through the doas service and returns the message id', async () => {
+  it('forwards a stable idempotency key when poll publication is retried', async () => {
     const transport = new MockTransportAdapter();
     const audit = { record: vi.fn().mockResolvedValue(undefined) };
-
-    await expect(publishDoasPoll({
+    const idempotencyKey = 'poll-assistant:publish:poll-1:round:1';
+    const deps = {
       sender: transport,
       audit,
       enabledFor: vi.fn().mockResolvedValue(true),
       configFor: vi.fn().mockResolvedValue({ enabled: true })
-    }, {
+    };
+    const input = {
       actorWid: 'admin@c.us',
       actorIdentityId: 'identity-admin',
       scopeId: 'scope-1',
@@ -527,23 +559,35 @@ describe('official.doas', () => {
       groupWid: 'group@g.us',
       question: 'Climbing?',
       options: ['Yes', 'No'],
-      sourcePluginId: 'official.community-events'
-    })).resolves.toEqual({ messageId: 'true_group@g.us_mock-poll-1_bot@mock' });
+      sourcePluginId: 'official.poll-assistant',
+      idempotencyKey
+    };
 
-    expect(transport.sentMessages).toContainEqual({
+    await expect(publishDoasPoll(deps, input))
+      .resolves.toEqual({ messageId: 'true_group@g.us_mock-poll-1_bot@mock' });
+    await expect(publishDoasPoll(deps, input))
+      .resolves.toEqual({ messageId: 'true_group@g.us_mock-poll-2_bot@mock' });
+
+    expect(transport.sentMessages).toEqual(Array.from({ length: 2 }, () => ({
       chatId: 'group@g.us',
       kind: 'poll',
       payload: {
         question: 'Climbing?',
         options: ['1) Yes', '2) No'],
-        config: { allowMultipleAnswers: false }
+        config: { idempotencyKey, allowMultipleAnswers: false }
       }
-    });
-    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
+    })));
+    expect(audit.record).toHaveBeenCalledTimes(2);
+    expect(audit.record).toHaveBeenLastCalledWith(expect.objectContaining({
       action: 'doas.poll.published',
       scopeId: 'scope-1',
-      groupId: 'group-1'
+      groupId: 'group-1',
+      metadataJson: expect.objectContaining({
+        idempotencyKeyProvided: true,
+        idempotencyKeySha256: createHash('sha256').update(idempotencyKey).digest('hex')
+      })
     }));
+    expect(JSON.stringify(audit.record.mock.calls)).not.toContain(idempotencyKey);
   });
 
   it('resolves enrolled community child groups for fan-out', async () => {

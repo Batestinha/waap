@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { AuditLogger } from '../../../platform/audit/auditLog';
 import { validatePollContent } from '../../../platform/transport/pollContract';
 import type { GroupCapabilities, OutboundSendResult, SendPollConfig } from '../../../platform/transport/transportTypes';
@@ -54,6 +55,7 @@ export async function publishDoasPoll(
   }
 
   const sent = await deps.sender.sendPoll(input.groupWid, input.question, input.options, {
+    ...(input.idempotencyKey ? { idempotencyKey: input.idempotencyKey } : {}),
     allowMultipleAnswers: input.allowMultipleAnswers ?? false
   });
 
@@ -73,7 +75,11 @@ export async function publishDoasPoll(
       actorWid: input.actorWid,
       reason: input.reason,
       allowMultipleAnswers: input.allowMultipleAnswers ?? false,
-      optionCount: input.options.length
+      optionCount: input.options.length,
+      idempotencyKeyProvided: input.idempotencyKey !== undefined,
+      ...(input.idempotencyKey
+        ? { idempotencyKeySha256: createHash('sha256').update(input.idempotencyKey).digest('hex') }
+        : {})
     }
   });
 
