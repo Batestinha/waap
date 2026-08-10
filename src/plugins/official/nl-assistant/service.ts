@@ -620,6 +620,7 @@ async function askAssistantWithSignal(
     ...(input.plane === 'platform_admin' && input.runtime.assistantPlatformContext
       ? { platform: await input.runtime.assistantPlatformContext() }
       : {}),
+    ...(translate ? { translatePluginMessage: (key) => translate(key) } : {}),
     summarizePluginConfig: summarizeOfficialPluginConfig
   });
   throwIfAborted(signal);

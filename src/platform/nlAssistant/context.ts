@@ -180,6 +180,7 @@ export async function buildAssistantContext(input: {
   responseLocale?: Pick<ResolvedLocale, 'locale' | 'source' | 'subjectId'> | undefined;
   tools?: AssistantToolDescriptor[] | undefined;
   summarizePluginConfig?: AssistantPluginConfigSummarizer | undefined;
+  translatePluginMessage?: ((key: string) => string) | undefined;
 }): Promise<AssistantContext> {
   const manifests = input.catalog?.listManifests() ?? [];
   const plane = input.plane ?? (input.groupWid ? 'managed_group' : 'platform_admin');
@@ -220,7 +221,13 @@ export async function buildAssistantContext(input: {
     ...(input.platform ? { platform: input.platform } : {}),
     tools: input.tools ?? [],
     plugins: await Promise.all(manifests.map((manifest) =>
-      summarizePlugin(manifest, input.scopeId, input.catalog, input.summarizePluginConfig)
+      summarizePlugin(
+        manifest,
+        input.scopeId,
+        input.catalog,
+        input.summarizePluginConfig,
+        input.translatePluginMessage
+      )
     )),
     commands: input.commandInventory ?? []
   };
@@ -405,7 +412,8 @@ async function summarizePlugin(
   manifest: PluginManifest,
   scopeId: string,
   catalog?: PluginRuntimeCatalog | undefined,
-  summarizeConfig?: AssistantPluginConfigSummarizer | undefined
+  summarizeConfig?: AssistantPluginConfigSummarizer | undefined,
+  translatePluginMessage?: ((key: string) => string) | undefined
 ): Promise<AssistantPluginSummary> {
   const enabled = catalog ? await safeBoolean(() => catalog.enabledFor(manifest.pluginId, scopeId)) : false;
   const config = catalog ? await safeRecord(() => catalog.configFor(manifest.pluginId, scopeId)) : {};
@@ -414,8 +422,38 @@ async function summarizePlugin(
     : summarizeUnknownPluginConfig(config);
   return {
     pluginId: manifest.pluginId,
-    description: manifest.defaultMessages[manifest.descriptionKey] ?? manifest.descriptionKey,
-    ...(manifest.assistant ? { assistant: manifest.assistant } : {}),
+    description: translatedPluginMessage(
+      manifest,
+      manifest.descriptionKey,
+      manifest.descriptionKey,
+      translatePluginMessage
+    ),
+    ...(manifest.assistant ? {
+      assistant: {
+        ...manifest.assistant,
+        summary: manifest.assistant.summaryKey
+          ? translatedPluginMessage(
+              manifest,
+              manifest.assistant.summaryKey,
+              manifest.assistant.summary,
+              translatePluginMessage
+            )
+          : manifest.assistant.summary,
+        ...(manifest.assistant.workflows ? {
+          workflows: manifest.assistant.workflows.map((workflow) => ({
+            ...workflow,
+            description: workflow.descriptionKey
+              ? translatedPluginMessage(
+                  manifest,
+                  workflow.descriptionKey,
+                  workflow.description,
+                  translatePluginMessage
+                )
+              : workflow.description
+          }))
+        } : {})
+      }
+    } : {}),
     enabled,
     commands: [...manifest.commands],
     dangerousActions: [...manifest.dangerousActions],
@@ -423,6 +461,18 @@ async function summarizePlugin(
     requiredBotCapabilities: [...manifest.requiredBotCapabilities],
     config: summary
   };
+}
+
+function translatedPluginMessage(
+  manifest: PluginManifest,
+  key: string,
+  fallback: string,
+  translatePluginMessage?: ((key: string) => string) | undefined
+): string {
+  if (translatePluginMessage) {
+    return translatePluginMessage(key);
+  }
+  return manifest.defaultMessages[key] ?? fallback;
 }
 
 export function summarizeUnknownPluginConfig(

@@ -21,6 +21,8 @@ import { nlAssistantControls } from './nl-assistant/controls';
 import { nlAssistantPlugin } from './nl-assistant';
 import { piwigoGalleryControls } from './piwigo-gallery/controls';
 import { piwigoGalleryPlugin } from './piwigo-gallery';
+import { pollAssistantControls } from './poll-assistant/controls';
+import { pollAssistantPlugin } from './poll-assistant';
 import { weatherControls } from './weather/controls';
 import { weatherPlugin } from './weather';
 
@@ -33,6 +35,7 @@ const OFFICIAL_PLUGIN_SOURCE_ENTRIES = [
   officialPluginSource(eventsPlugin, 'community-events'),
   officialPluginSource(geocoderPlugin, 'geocoder'),
   officialPluginSource(piwigoGalleryPlugin, 'piwigo-gallery'),
+  officialPluginSource(pollAssistantPlugin, 'poll-assistant'),
   officialPluginSource(nlAssistantPlugin, 'nl-assistant'),
   officialPluginSource(weatherPlugin, 'weather')
 ];
@@ -48,6 +51,7 @@ export const OFFICIAL_CATALOG_PLUGINS: BotPlugin[] = [
   eventsPlugin,
   geocoderPlugin,
   piwigoGalleryPlugin,
+  pollAssistantPlugin,
   weatherPlugin
 ];
 export const OFFICIAL_CATALOG_PLUGIN_SOURCES: PluginRuntimeSource[] = officialPluginSourcesFor(OFFICIAL_CATALOG_PLUGINS);
@@ -66,6 +70,7 @@ export const OFFICIAL_PLUGIN_CONTROLS = [
   ...eventsControls,
   ...geocoderControls,
   ...piwigoGalleryControls,
+  ...pollAssistantControls,
   ...nlAssistantControls,
   ...weatherControls
 ];
@@ -78,6 +83,7 @@ export const OFFICIAL_CATALOG_PLUGIN_CONTROLS = [
   ...eventsControls,
   ...geocoderControls,
   ...piwigoGalleryControls,
+  ...pollAssistantControls,
   ...weatherControls
 ];
 
@@ -123,6 +129,8 @@ export {
   nlAssistantPlugin,
   piwigoGalleryControls,
   piwigoGalleryPlugin,
+  pollAssistantControls,
+  pollAssistantPlugin,
   weatherControls,
   weatherPlugin
 };

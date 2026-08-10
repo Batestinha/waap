@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "registryName": "WBPG Official Plugin Registry",
-  "generatedAt": "2026-07-26T23:52:15.000Z",
+  "generatedAt": "2026-08-10T00:00:00.000Z",
   "plugins": [
     {
       "pluginId": "official.address-book-sync",
@@ -2537,6 +2537,561 @@
                 },
                 "relatedCommandIds": [
                   "/weather"
+                ]
+              }
+            ],
+            "internalConfigPaths": []
+          }
+        }
+      ]
+    },
+    {
+      "pluginId": "official.poll-assistant",
+      "name": "Poll Assistant",
+      "description": "Durable WhatsApp polls for decisions, response measurement, and structured quantity totals.",
+      "trust": "official",
+      "category": "community",
+      "tags": [
+        "polls",
+        "decisions",
+        "measurement",
+        "tally"
+      ],
+      "dataStored": [
+        "Account-scoped SQLite poll definitions, rounds, options, frozen electorates, vote events, materialized ballots, authoritative readbacks, aggregate results, deliveries, and tie resolutions. Poll Assistant working copies of voter-level data are purged after configured retention and terminal delivery; chat-archive copies follow the separate archive policy."
+      ],
+      "versions": [
+        {
+          "version": "0.1.0",
+          "coreApiRange": ">=0.2.0",
+          "dataVersion": "1",
+          "source": {
+            "kind": "directory",
+            "uri": "file:///app/src/plugins/official-catalog/poll-assistant"
+          },
+          "commands": [
+            "/poll",
+            "/poll create",
+            "/poll list",
+            "/poll status",
+            "/poll close",
+            "/poll cancel",
+            "/poll resolve"
+          ],
+          "help": {
+            "featureId": "poll-assistant",
+            "titleKey": "official.poll-assistant.help.feature.title",
+            "summaryKey": "official.poll-assistant.help.feature.summary",
+            "order": 25,
+            "topics": [
+              {
+                "topicId": "create",
+                "titleKey": "official.poll-assistant.help.create",
+                "summaryKey": "official.poll-assistant.help.create",
+                "order": 10,
+                "commands": [
+                  "/poll",
+                  "/poll create"
+                ],
+                "exampleKeys": [
+                  "official.poll-assistant.help.create.example"
+                ],
+                "keywords": [
+                  "poll",
+                  "create",
+                  "decision",
+                  "measure",
+                  "tally"
+                ],
+                "availability": {
+                  "invocation": "group_only",
+                  "requiredAccessPlane": "group_member",
+                  "permission": "polls.create",
+                  "requiresCurrentManagedGroupMembership": true,
+                  "currentManagedGroupMembershipMode": "effective_scope",
+                  "allowCurrentManagedGroupMemberConfigPath": "allowMemberCreation",
+                  "requiredConfigBooleanPath": "allowCreation",
+                  "requiredBotCapabilities": [
+                    "botIsAdmin",
+                    "canSend"
+                  ]
+                }
+              },
+              {
+                "topicId": "inspect",
+                "titleKey": "official.poll-assistant.help.status",
+                "summaryKey": "official.poll-assistant.help.list",
+                "order": 20,
+                "commands": [
+                  "/poll list",
+                  "/poll status"
+                ],
+                "exampleKeys": [
+                  "official.poll-assistant.help.list.example",
+                  "official.poll-assistant.help.status.example"
+                ],
+                "keywords": [
+                  "poll",
+                  "list",
+                  "status",
+                  "result"
+                ],
+                "availability": {
+                  "invocation": "group_only",
+                  "requiredAccessPlane": "group_member",
+                  "requiresCurrentManagedGroupMembership": true,
+                  "currentManagedGroupMembershipMode": "effective_scope"
+                }
+              },
+              {
+                "topicId": "manage",
+                "titleKey": "official.poll-assistant.help.close",
+                "summaryKey": "official.poll-assistant.help.cancel",
+                "order": 30,
+                "commands": [
+                  "/poll close",
+                  "/poll cancel",
+                  "/poll resolve"
+                ],
+                "exampleKeys": [
+                  "official.poll-assistant.help.close.example",
+                  "official.poll-assistant.help.cancel.example",
+                  "official.poll-assistant.help.resolve.example"
+                ],
+                "keywords": [
+                  "poll",
+                  "close",
+                  "cancel",
+                  "resolve",
+                  "tie"
+                ],
+                "availability": {
+                  "invocation": "group_only",
+                  "requiredAccessPlane": "group_member",
+                  "requiresCurrentManagedGroupMembership": true,
+                  "currentManagedGroupMembershipMode": "effective_scope"
+                }
+              }
+            ]
+          },
+          "eventSubscriptions": [
+            "poll.vote",
+            "plugin.job"
+          ],
+          "services": [],
+          "requiredPermissions": [
+            "polls.create",
+            "polls.manage"
+          ],
+          "requiredBotCapabilities": [],
+          "dangerousActions": [],
+          "backgroundJobs": [
+            "poll.publish",
+            "poll.finalize",
+            "poll.deliver",
+            "poll.cleanup"
+          ],
+          "backgroundJobAvailability": "installed",
+          "cancellation": {
+            "workflows": [
+              {
+                "id": "poll-assistant-create",
+                "description": "Guided poll setup before the poll lifecycle is durably created.",
+                "mode": "core-flow",
+                "scope": "actor-chat",
+                "commands": [
+                  "/poll",
+                  "/poll create"
+                ],
+                "cancellableStates": [
+                  "active"
+                ],
+                "terminalStates": [
+                  "completed",
+                  "cancelled",
+                  "expired"
+                ],
+                "effects": [
+                  "terminate-poll-setup-session"
+                ]
+              },
+              {
+                "id": "published-poll-lifecycle",
+                "description": "Durably created poll lifecycles require the explicit poll cancellation command.",
+                "mode": "not-cancellable",
+                "scope": "scope",
+                "commands": [
+                  "/poll cancel"
+                ],
+                "notCancellableReason": "A published or queued native poll may already be visible, so cancellation requires the lifecycle-specific confirmed command and durable result delivery."
+              }
+            ]
+          },
+          "externalActions": [],
+          "dependencies": [
+            {
+              "pluginId": "official.doas",
+              "versionRange": ">=0.3.0",
+              "optional": false
+            }
+          ],
+          "databases": [
+            {
+              "name": "polls",
+              "engine": "sqlite",
+              "scope": "account",
+              "migrations": "migrations/polls"
+            }
+          ],
+          "ownedData": [
+            {
+              "resource": "transport.poll-history"
+            }
+          ],
+          "operatorConsole": {
+            "configPaths": [
+              "allowCreation",
+              "allowMemberCreation",
+              "timezone",
+              "defaultClosingMode",
+              "defaultDeadlineMinutes",
+              "maxDeadlineMinutes",
+              "defaultQuorumMode",
+              "defaultAbsoluteQuorumResponses",
+              "defaultPercentageQuorumBasisPoints",
+              "maxActivePollsPerChat",
+              "ballotRetentionDays"
+            ],
+            "controls": [
+              {
+                "id": "plugin.official.poll-assistant.allowCreation",
+                "path": "allowCreation",
+                "label": "Accept new polls",
+                "description": "Allow new Poll Assistant setup flows in this scope; committed poll lifecycles continue until terminal.",
+                "section": "Poll Assistant",
+                "order": 10,
+                "schema": {
+                  "type": "boolean"
+                },
+                "ui": {
+                  "helpText": "Allow new Poll Assistant setup flows in this scope; committed poll lifecycles continue until terminal.",
+                  "widget": "toggle"
+                },
+                "relatedCommandIds": [
+                  "/poll",
+                  "/poll create",
+                  "/poll list",
+                  "/poll status",
+                  "/poll close",
+                  "/poll cancel",
+                  "/poll resolve"
+                ]
+              },
+              {
+                "id": "plugin.official.poll-assistant.allowMemberCreation",
+                "path": "allowMemberCreation",
+                "label": "Members may create polls",
+                "description": "Allow current managed-group members to start polls without a separate polls.create grant.",
+                "section": "Poll Assistant",
+                "order": 20,
+                "schema": {
+                  "type": "boolean"
+                },
+                "ui": {
+                  "helpText": "Allow current managed-group members to start polls without a separate polls.create grant.",
+                  "widget": "toggle"
+                },
+                "relatedCommandIds": [
+                  "/poll",
+                  "/poll create",
+                  "/poll list",
+                  "/poll status",
+                  "/poll close",
+                  "/poll cancel",
+                  "/poll resolve"
+                ]
+              },
+              {
+                "id": "plugin.official.poll-assistant.timezone",
+                "path": "timezone",
+                "label": "Timezone",
+                "description": "IANA timezone used to display poll deadlines and results.",
+                "section": "Poll Assistant",
+                "order": 30,
+                "schema": {
+                  "type": "string",
+                  "format": "timezone",
+                  "required": true
+                },
+                "ui": {
+                  "helpText": "IANA timezone used to display poll deadlines and results.",
+                  "widget": "select"
+                },
+                "relatedCommandIds": [
+                  "/poll",
+                  "/poll create",
+                  "/poll list",
+                  "/poll status",
+                  "/poll close",
+                  "/poll cancel",
+                  "/poll resolve"
+                ]
+              },
+              {
+                "id": "plugin.official.poll-assistant.defaultClosingMode",
+                "path": "defaultClosingMode",
+                "label": "Default closing mode",
+                "description": "Closing choice shown first in the guided poll setup flow.",
+                "section": "Poll defaults",
+                "order": 100,
+                "schema": {
+                  "type": "enum",
+                  "enum": [
+                    {
+                      "value": "deadline",
+                      "label": "Deadline"
+                    },
+                    {
+                      "value": "manual",
+                      "label": "Manual close"
+                    }
+                  ]
+                },
+                "ui": {
+                  "helpText": "Closing choice shown first in the guided poll setup flow.",
+                  "widget": "segmented",
+                  "options": [
+                    {
+                      "value": "deadline",
+                      "label": "Deadline"
+                    },
+                    {
+                      "value": "manual",
+                      "label": "Manual close"
+                    }
+                  ]
+                },
+                "relatedCommandIds": [
+                  "/poll",
+                  "/poll create",
+                  "/poll list",
+                  "/poll status",
+                  "/poll close",
+                  "/poll cancel",
+                  "/poll resolve"
+                ]
+              },
+              {
+                "id": "plugin.official.poll-assistant.defaultDeadlineMinutes",
+                "path": "defaultDeadlineMinutes",
+                "label": "Default duration",
+                "description": "Default number of minutes a deadline poll remains open after publication.",
+                "section": "Poll defaults",
+                "order": 110,
+                "schema": {
+                  "type": "number",
+                  "unit": "minutes",
+                  "min": 1,
+                  "max": 44640
+                },
+                "ui": {
+                  "helpText": "Default number of minutes a deadline poll remains open after publication.",
+                  "widget": "duration"
+                },
+                "relatedCommandIds": [
+                  "/poll",
+                  "/poll create",
+                  "/poll list",
+                  "/poll status",
+                  "/poll close",
+                  "/poll cancel",
+                  "/poll resolve"
+                ]
+              },
+              {
+                "id": "plugin.official.poll-assistant.maxDeadlineMinutes",
+                "path": "maxDeadlineMinutes",
+                "label": "Maximum duration",
+                "description": "Maximum number of minutes allowed between publication and a configured deadline.",
+                "section": "Poll defaults",
+                "order": 120,
+                "schema": {
+                  "type": "number",
+                  "unit": "minutes",
+                  "min": 1,
+                  "max": 44640
+                },
+                "ui": {
+                  "helpText": "Maximum number of minutes allowed between publication and a configured deadline.",
+                  "widget": "duration"
+                },
+                "relatedCommandIds": [
+                  "/poll",
+                  "/poll create",
+                  "/poll list",
+                  "/poll status",
+                  "/poll close",
+                  "/poll cancel",
+                  "/poll resolve"
+                ]
+              },
+              {
+                "id": "plugin.official.poll-assistant.defaultQuorumMode",
+                "path": "defaultQuorumMode",
+                "label": "Default turnout rule",
+                "description": "Minimum-turnout choice shown first in the guided poll setup flow.",
+                "section": "Turnout defaults",
+                "order": 200,
+                "schema": {
+                  "type": "enum",
+                  "enum": [
+                    {
+                      "value": "none",
+                      "label": "No minimum"
+                    },
+                    {
+                      "value": "absolute",
+                      "label": "Respondent count"
+                    },
+                    {
+                      "value": "percentage",
+                      "label": "Electorate percentage"
+                    }
+                  ]
+                },
+                "ui": {
+                  "helpText": "Minimum-turnout choice shown first in the guided poll setup flow.",
+                  "widget": "segmented",
+                  "options": [
+                    {
+                      "value": "none",
+                      "label": "No minimum"
+                    },
+                    {
+                      "value": "absolute",
+                      "label": "Respondent count"
+                    },
+                    {
+                      "value": "percentage",
+                      "label": "Electorate percentage"
+                    }
+                  ]
+                },
+                "relatedCommandIds": [
+                  "/poll",
+                  "/poll create",
+                  "/poll list",
+                  "/poll status",
+                  "/poll close",
+                  "/poll cancel",
+                  "/poll resolve"
+                ]
+              },
+              {
+                "id": "plugin.official.poll-assistant.defaultAbsoluteQuorumResponses",
+                "path": "defaultAbsoluteQuorumResponses",
+                "label": "Default respondent count",
+                "description": "Default minimum respondent count when count-based turnout is selected.",
+                "section": "Turnout defaults",
+                "order": 210,
+                "schema": {
+                  "type": "number",
+                  "unit": "items",
+                  "min": 1,
+                  "max": 100000
+                },
+                "ui": {
+                  "helpText": "Default minimum respondent count when count-based turnout is selected.",
+                  "widget": "number"
+                },
+                "relatedCommandIds": [
+                  "/poll",
+                  "/poll create",
+                  "/poll list",
+                  "/poll status",
+                  "/poll close",
+                  "/poll cancel",
+                  "/poll resolve"
+                ]
+              },
+              {
+                "id": "plugin.official.poll-assistant.defaultPercentageQuorumBasisPoints",
+                "path": "defaultPercentageQuorumBasisPoints",
+                "label": "Default turnout basis points",
+                "description": "Default electorate percentage in basis points when percentage turnout is selected; 5000 means 50%.",
+                "section": "Turnout defaults",
+                "order": 220,
+                "schema": {
+                  "type": "number",
+                  "min": 1,
+                  "max": 10000
+                },
+                "ui": {
+                  "helpText": "Default electorate percentage in basis points when percentage turnout is selected; 5000 means 50%.",
+                  "widget": "number"
+                },
+                "relatedCommandIds": [
+                  "/poll",
+                  "/poll create",
+                  "/poll list",
+                  "/poll status",
+                  "/poll close",
+                  "/poll cancel",
+                  "/poll resolve"
+                ]
+              },
+              {
+                "id": "plugin.official.poll-assistant.maxActivePollsPerChat",
+                "path": "maxActivePollsPerChat",
+                "label": "Active poll limit",
+                "description": "Maximum number of active or tie-pending polls allowed in one originating chat.",
+                "section": "Lifecycle limits",
+                "order": 300,
+                "schema": {
+                  "type": "number",
+                  "unit": "items",
+                  "min": 1,
+                  "max": 100
+                },
+                "ui": {
+                  "helpText": "Maximum number of active or tie-pending polls allowed in one originating chat.",
+                  "widget": "number"
+                },
+                "relatedCommandIds": [
+                  "/poll",
+                  "/poll create",
+                  "/poll list",
+                  "/poll status",
+                  "/poll close",
+                  "/poll cancel",
+                  "/poll resolve"
+                ]
+              },
+              {
+                "id": "plugin.official.poll-assistant.ballotRetentionDays",
+                "path": "ballotRetentionDays",
+                "label": "Ballot retention",
+                "description": "Days to retain Poll Assistant voter-level working data after terminal delivery. The independent chat archive follows its own retention policy; aggregate results remain stored.",
+                "section": "Lifecycle limits",
+                "order": 310,
+                "schema": {
+                  "type": "number",
+                  "unit": "days",
+                  "min": 1,
+                  "max": 3650
+                },
+                "ui": {
+                  "helpText": "Days to retain Poll Assistant voter-level working data after terminal delivery. The independent chat archive follows its own retention policy; aggregate results remain stored.",
+                  "widget": "duration"
+                },
+                "relatedCommandIds": [
+                  "/poll",
+                  "/poll create",
+                  "/poll list",
+                  "/poll status",
+                  "/poll close",
+                  "/poll cancel",
+                  "/poll resolve"
                 ]
               }
             ],

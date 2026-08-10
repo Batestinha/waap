@@ -183,6 +183,70 @@ describe('FlowEngine prompt lock dispatch', () => {
     await expect(engineAfterRestart.getLockedPromptLock(persistedPrompt.id)).resolves.toBeUndefined();
   });
 
+  it('persists the first recoverable lock decision and reuses it across policy changes', async () => {
+    const prompt = persistedFlowPrompt('flow.ordinary-flow.confirm');
+    const session = {
+      id: 'flow-session-1',
+      runtimeBindingId: 'runtime-1',
+      stateJson: {
+        currentStepId: 'confirm',
+        history: ['confirm'],
+        data: { confirm: ['yes'] }
+      } as Record<string, unknown>
+    };
+    const db = {
+      flowPrompt: {
+        findUnique: vi.fn(async () => ({
+          status: prompt.status,
+          flowSession: session
+        }))
+      },
+      flowSession: {
+        updateMany: vi.fn(async ({ where, data }: {
+          where: { id: string; runtimeBindingId: string; stateJson: { equals: unknown } };
+          data: { stateJson: Record<string, unknown> };
+        }) => {
+          if (
+            where.id !== session.id
+            || where.runtimeBindingId !== session.runtimeBindingId
+            || JSON.stringify(where.stateJson.equals) !== JSON.stringify(session.stateJson)
+          ) {
+            return { count: 0 };
+          }
+          session.stateJson = data.stateJson;
+          return { count: 1 };
+        })
+      }
+    };
+    const engine = new FlowEngine(
+      new MockTransportAdapter(),
+      db as never,
+      undefined,
+      undefined,
+      'runtime-1'
+    );
+
+    await expect(engine.getPromptLockDecision(prompt.id)).resolves.toBeUndefined();
+    await expect(engine.recordPromptLockDecision(prompt.id, {
+      kind: 'denied',
+      messageKey: 'poll.creationDisabled'
+    })).resolves.toEqual({
+      kind: 'denied',
+      messageKey: 'poll.creationDisabled'
+    });
+    await expect(engine.recordPromptLockDecision(prompt.id, {
+      kind: 'create'
+    })).resolves.toEqual({
+      kind: 'denied',
+      messageKey: 'poll.creationDisabled'
+    });
+    await expect(engine.getPromptLockDecision(prompt.id)).resolves.toEqual({
+      kind: 'denied',
+      messageKey: 'poll.creationDisabled'
+    });
+    expect(db.flowSession.updateMany).toHaveBeenCalledTimes(1);
+  });
+
   it('retries a live registered flow-step handler failure without a restart', async () => {
     vi.useFakeTimers();
     const persistedPrompt = {

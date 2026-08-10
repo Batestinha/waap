@@ -49,6 +49,7 @@ describe('PluginStoreService', () => {
       'official.community-permanent-member-tag',
       'official.geocoder',
       'official.piwigo-gallery',
+      'official.poll-assistant',
       'official.weather',
       'vendor.installed',
       'vendor.registry'
@@ -70,7 +71,7 @@ describe('PluginStoreService', () => {
     expect(response.plugins.find((plugin) => plugin.pluginId === 'vendor.registry')?.operatorConsole)
       .toMatchObject({ configPaths: ['enabled'] });
     expect(response.registries).toEqual(expect.arrayContaining([
-      expect.objectContaining({ type: 'official', name: 'Official Plugin Registry', ok: true, pluginCount: 8 }),
+      expect.objectContaining({ type: 'official', name: 'Official Plugin Registry', ok: true, pluginCount: 9 }),
       expect.objectContaining({ type: 'bootstrap', name: 'Bootstrap registry 1', ok: true, pluginCount: 1 }),
       expect.objectContaining({ id: 'db-failing', ok: false, lastStatus: 'error' })
     ]));
@@ -113,9 +114,9 @@ describe('PluginStoreService', () => {
     addPluginStoreDbModels(store);
     const service = new PluginStoreService(store.db, config());
 
-    await expect(service.install('official.doas', OPERATOR_IDENTITY_ID, '0.2.1')).resolves.toMatchObject({
+    await expect(service.install('official.doas', OPERATOR_IDENTITY_ID, '0.3.0')).resolves.toMatchObject({
       pluginId: 'official.doas',
-      version: '0.2.1',
+      version: '0.3.0',
       status: 'INSTALLED',
       trustLevel: 'OFFICIAL',
       sourceKind: 'BUNDLED'
@@ -147,6 +148,63 @@ describe('PluginStoreService', () => {
       .toMatchObject({ status: 'INSTALLED', sourceKind: 'BUNDLED', removedAt: null });
     expect(response.plugins.find((plugin) => plugin.pluginId === 'official.piwigo-gallery'))
       .toMatchObject({ installed: true, sourceSummary: 'mixed', latestCompatibleVersion: '0.12.0' });
+  });
+
+  it('keeps a removing installation visible with retry-safe purge metadata', async () => {
+    const store = createPluginDb();
+    addPluginStoreDbModels(store);
+    store.pluginInstallations.push(installedPlugin('vendor.removing', {
+      status: 'REMOVING',
+      removalStateJson: {
+        schemaVersion: 1,
+        generation: 'removal-1',
+        requestedAt: new Date().toISOString(),
+        purgeData: true,
+        requiresOwnedDataAcks: false,
+        force: false,
+        disabledPlugins: ['vendor.removing'],
+        accountIds: [],
+        consumers: [],
+        cleanup: { state: 'pending' },
+        abandonedConsumers: [],
+        target: { revision: 2, fingerprint: 'target-2' }
+      }
+    }));
+    const service = new PluginStoreService(store.db, config());
+
+    const response = await service.getStore();
+
+    expect(response.plugins.find((plugin) => plugin.pluginId === 'vendor.removing')).toMatchObject({
+      installed: true,
+      installationStatus: 'REMOVING',
+      removalPending: true,
+      removalPurgeData: true,
+      updateAvailable: false
+    });
+  });
+
+  it('forwards exact removal abandonment through the canonical operator identity', async () => {
+    const store = createPluginDb();
+    addPluginStoreDbModels(store);
+    const abandon = vi.spyOn(PluginManager.prototype, 'abandonRemovalConsumers').mockResolvedValue({
+      kind: 'updated',
+      pluginId: 'vendor.removing',
+      removalGeneration: 'removal-1',
+      abandonedConsumers: [{ consumerKey: 'account-runtime:binding-a', processInstanceId: 'process-old' }]
+    });
+    const service = new PluginStoreService(store.db, config());
+
+    await expect(service.abandonRemovalConsumer(
+      'vendor.removing',
+      OPERATOR_IDENTITY_ID,
+      'account-runtime:binding-a',
+      'process-old'
+    )).resolves.toMatchObject({ kind: 'updated' });
+
+    expect(abandon).toHaveBeenCalledWith('vendor.removing', {
+      consumers: [{ consumerKey: 'account-runtime:binding-a', processInstanceId: 'process-old' }],
+      actorIdentityId: OPERATOR_IDENTITY_ID
+    });
   });
 
   it('enables installed official catalog plugins through local runtime manifests', async () => {

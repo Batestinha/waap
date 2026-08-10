@@ -36,19 +36,24 @@ import {
   createPollResultInputSha256,
   getPollAggregate,
   getPollDelivery,
+  getPollRetentionAnchor,
   getPollRoundSnapshotByWhatsAppMessageId,
   getPollResult,
   listPollBallots,
   listPollCleanupCandidateIds,
   listRecoverablePollDeliveryIds,
   listRecoverablePollRounds,
+  markPollCleanupReview,
   markPollDeliveryUncertain,
   markPollDeliverySent,
   markPollRoundPublished,
+  PollActiveLimitReachedError,
+  PollTieResultDeliveryPendingError,
   pollsDatabase,
   purgePollBallotData,
   reconcileUncertainPollDelivery,
   recordPollVoteEvent,
+  startPollRoundPublicationAttempt,
   replacePollBallotsFromAuthoritativeReadback,
   requestPollRoundClose,
   resolvePollTie
@@ -106,7 +111,7 @@ describe('official.poll-assistant v1 domain and calculators', () => {
 
   it('parses a strict configuration with greenfield close and quorum defaults', () => {
     expect(parsePollAssistantConfig({})).toEqual({
-      enabled: true,
+      allowCreation: true,
       allowMemberCreation: true,
       timezone: 'UTC',
       defaultClosingMode: 'deadline',
@@ -129,6 +134,9 @@ describe('official.poll-assistant v1 domain and calculators', () => {
       defaultAbsoluteQuorumResponses: 3
     });
     expect(() => parsePollAssistantConfig({ timezone: 'Not/AZone' })).toThrow(/IANA/i);
+    expect(() => parsePollAssistantConfig({
+      defaultAbsoluteQuorumResponses: 100_001
+    })).toThrow();
     expect(() => parsePollAssistantConfig({
       defaultDeadlineMinutes: 120,
       maxDeadlineMinutes: 60
@@ -326,7 +334,7 @@ describe('official.poll-assistant account-scoped store', () => {
       roundId: 'round-limit',
       publishIdempotencyKey: 'publish-poll-limit',
       maxActivePollsPerChat: 1
-    })).toThrow(/active poll limit/i);
+    })).toThrow(PollActiveLimitReachedError);
     expect(getPollAggregate(db, 'poll-limit')).toBeUndefined();
 
     expect(() => createPoll(db, createInput(pollDefinitionSchema.parse({
@@ -400,6 +408,11 @@ describe('official.poll-assistant account-scoped store', () => {
       electorate: electorateFixture(),
       capturedAt: CREATED_AT
     });
+    startPollRoundPublicationAttempt(db, {
+      roundId: 'round-1',
+      claimToken: 'publication-in-flight',
+      startedAt: '2026-08-10T09:01:00.000Z'
+    });
     expect(cancelPoll(db, {
       pollId: 'poll-1',
       cancelledByIdentityId: 'identity-admin',
@@ -411,7 +424,7 @@ describe('official.poll-assistant account-scoped store', () => {
       roundId: 'round-1',
       claimToken: 'publication-in-flight',
       pollWaMessageId: 'wa-poll-1',
-      publishedAt: '2026-08-10T09:02:00.000Z'
+      acceptedAt: '2026-08-10T09:02:00.000Z'
     })).toBe(true);
     expect(cancelPoll(db, {
       pollId: 'poll-1',
@@ -424,6 +437,38 @@ describe('official.poll-assistant account-scoped store', () => {
       poll: { status: 'cancelled', cancelledByIdentityId: 'identity-admin' },
       rounds: [{ status: 'cancelled' }]
     });
+  });
+
+  it('gives an exact close cutoff precedence over cancellation and finalizer timing', async () => {
+    const db = await openDatabase(roots, registries);
+    createPoll(db, createInput(decideDefinition()));
+    publishPoll(db);
+
+    expect(cancelPoll(db, {
+      pollId: 'poll-1',
+      cancelledByIdentityId: 'identity-admin',
+      cancelledByWid: 'admin@s.whatsapp.net',
+      delivery: delivery('cancel-at-cutoff', 'cancelled'),
+      cancelledAt: CLOSES_AT
+    })).toBe(false);
+    expect(getPollAggregate(db, 'poll-1')).toMatchObject({
+      poll: { status: 'active' },
+      rounds: [{ status: 'open' }]
+    });
+
+    expect(claimPollRoundFinalization(db, {
+      roundId: 'round-1',
+      claimToken: 'finalizer-wins',
+      now: COMPUTED_AT,
+      leaseExpiresAt: '2026-08-10T10:06:00.000Z'
+    })).toBeDefined();
+    expect(cancelPoll(db, {
+      pollId: 'poll-1',
+      cancelledByIdentityId: 'identity-admin',
+      cancelledByWid: 'admin@s.whatsapp.net',
+      delivery: delivery('cancel-during-finalize', 'cancelled'),
+      cancelledAt: COMPUTED_AT
+    })).toBe(false);
   });
 
   it('fences finalization, commits an immutable tie result with delivery, and resolves it atomically', async () => {
@@ -510,7 +555,7 @@ describe('official.poll-assistant account-scoped store', () => {
       result,
       inputSha256,
       readbackSource: 'transport_readback',
-      delivery: delivery('tie-delivery', 'tie'),
+      delivery: delivery('poll-result:round-1', 'tie'),
       completedAt: '2026-08-10T10:02:00.000Z'
     })).toBe('completed');
     expect(getPollResult(db, 'round-1')).toEqual(result);
@@ -521,11 +566,60 @@ describe('official.poll-assistant account-scoped store', () => {
 
     expect(() => resolvePollTie(db, {
       roundId: 'round-1',
+      selectedOptionIds: ['option-a'],
+      resolverIdentityId: 'identity-admin',
+      resolverWid: 'admin@s.whatsapp.net',
+      reason: 'Declared chair decision',
+      delivery: delivery('resolution-delivery', 'result'),
+      resolvedAt: '2026-08-10T10:03:00.000Z'
+    })).toThrow(PollTieResultDeliveryPendingError);
+    expect(getPollDelivery(db, 'resolution-delivery')).toBeUndefined();
+
+    const deliveryClaim = claimNextPollDelivery(db, {
+      claimToken: 'delivery-claim-1',
+      now: '2026-08-10T10:04:00.000Z',
+      leaseExpiresAt: '2026-08-10T10:06:00.000Z'
+    });
+    expect(deliveryClaim?.delivery).toMatchObject({
+      id: 'poll-result:round-1',
+      status: 'sending',
+      attempt: 1
+    });
+    expect(markPollDeliveryUncertain(db, {
+      deliveryId: 'poll-result:round-1',
+      claimToken: 'delivery-claim-1',
+      error: 'transport acknowledgement lost',
+      updatedAt: '2026-08-10T10:04:01.000Z'
+    })).toBe(true);
+    expect(listRecoverablePollDeliveryIds(db, {
+      now: '2026-08-10T10:04:02.000Z'
+    })).toContain('poll-result:round-1');
+    expect(reconcileUncertainPollDelivery(db, {
+      deliveryId: 'poll-result:round-1',
+      resolution: 'retry',
+      reconciledAt: '2026-08-10T10:04:03.000Z'
+    })).toBe(true);
+    const retryClaim = claimPollDeliveryById(db, {
+      deliveryId: 'poll-result:round-1',
+      claimToken: 'delivery-claim-2',
+      now: '2026-08-10T10:04:04.000Z',
+      leaseExpiresAt: '2026-08-10T10:06:00.000Z'
+    });
+    expect(retryClaim?.delivery.attempt).toBe(2);
+    expect(markPollDeliverySent(db, {
+      deliveryId: 'poll-result:round-1',
+      claimToken: 'delivery-claim-2',
+      messageId: 'wa-result-1',
+      sentAt: '2026-08-10T10:04:05.000Z'
+    })).toBe(true);
+
+    expect(() => resolvePollTie(db, {
+      roundId: 'round-1',
       selectedOptionIds: ['unknown'],
       resolverIdentityId: 'identity-admin',
       resolverWid: 'admin@s.whatsapp.net',
       delivery: delivery('bad-resolution', 'result'),
-      resolvedAt: '2026-08-10T10:03:00.000Z'
+      resolvedAt: '2026-08-10T10:04:05.250Z'
     })).toThrow(/only tied options/i);
     expect(getPollDelivery(db, 'bad-resolution')).toBeUndefined();
 
@@ -536,7 +630,7 @@ describe('official.poll-assistant account-scoped store', () => {
       resolverWid: 'admin@s.whatsapp.net',
       reason: 'Declared chair decision',
       delivery: delivery('resolution-delivery', 'result'),
-      resolvedAt: '2026-08-10T10:03:00.000Z'
+      resolvedAt: '2026-08-10T10:04:05.500Z'
     });
     expect(getPollAggregate(db, 'poll-1')).toMatchObject({
       poll: { status: 'resolved' },
@@ -547,44 +641,6 @@ describe('official.poll-assistant account-scoped store', () => {
          FROM poll_resolutions WHERE round_id = ?`,
       'round-1'
     )?.selected).toBe('["option-a"]');
-
-    const deliveryClaim = claimNextPollDelivery(db, {
-      claimToken: 'delivery-claim-1',
-      now: '2026-08-10T10:04:00.000Z',
-      leaseExpiresAt: '2026-08-10T10:06:00.000Z'
-    });
-    expect(deliveryClaim?.delivery).toMatchObject({
-      id: 'tie-delivery',
-      status: 'sending',
-      attempt: 1
-    });
-    expect(markPollDeliveryUncertain(db, {
-      deliveryId: 'tie-delivery',
-      claimToken: 'delivery-claim-1',
-      error: 'transport acknowledgement lost',
-      updatedAt: '2026-08-10T10:04:01.000Z'
-    })).toBe(true);
-    expect(listRecoverablePollDeliveryIds(db, {
-      now: '2026-08-10T10:04:02.000Z'
-    })).toContain('tie-delivery');
-    expect(reconcileUncertainPollDelivery(db, {
-      deliveryId: 'tie-delivery',
-      resolution: 'retry',
-      reconciledAt: '2026-08-10T10:04:03.000Z'
-    })).toBe(true);
-    const retryClaim = claimPollDeliveryById(db, {
-      deliveryId: 'tie-delivery',
-      claimToken: 'delivery-claim-2',
-      now: '2026-08-10T10:04:04.000Z',
-      leaseExpiresAt: '2026-08-10T10:06:00.000Z'
-    });
-    expect(retryClaim?.delivery.attempt).toBe(2);
-    expect(markPollDeliverySent(db, {
-      deliveryId: 'tie-delivery',
-      claimToken: 'delivery-claim-2',
-      messageId: 'wa-result-1',
-      sentAt: '2026-08-10T10:04:05.000Z'
-    })).toBe(true);
     expect(claimPollDeliveryById(db, {
       deliveryId: 'resolution-delivery',
       claimToken: 'delivery-claim-3',
@@ -597,8 +653,22 @@ describe('official.poll-assistant account-scoped store', () => {
       messageId: 'wa-result-2',
       sentAt: '2026-08-10T10:04:07.000Z'
     })).toBe(true);
+    expect(getPollRetentionAnchor(db, 'poll-1')).toBe('2026-08-10T10:04:07.000Z');
+    expect(listPollCleanupCandidateIds(db, {
+      terminalBefore: '2026-08-10T10:04:06.999Z'
+    })).toEqual([]);
     expect(listPollCleanupCandidateIds(db, {
       terminalBefore: '2026-08-10T10:05:00.000Z'
+    })).toEqual(['poll-1']);
+    expect(markPollCleanupReview(db, {
+      pollId: 'poll-1',
+      nextReviewAt: '2026-08-10T10:10:00.000Z'
+    })).toBe(true);
+    expect(listPollCleanupCandidateIds(db, {
+      terminalBefore: '2026-08-10T10:09:59.999Z'
+    })).toEqual([]);
+    expect(listPollCleanupCandidateIds(db, {
+      terminalBefore: '2026-08-10T10:10:00.000Z'
     })).toEqual(['poll-1']);
     expect(purgePollBallotData(db, {
       pollId: 'poll-1',
@@ -611,7 +681,7 @@ describe('official.poll-assistant account-scoped store', () => {
       'round-1'
     )?.count).toBe(0);
     expect(getPollResult(db, 'round-1')).toEqual(result);
-    expect(getPollDelivery(db, 'tie-delivery')).toMatchObject({
+    expect(getPollDelivery(db, 'poll-result:round-1')).toMatchObject({
       status: 'sent',
       messageId: 'wa-result-1'
     });
@@ -665,14 +735,19 @@ describe('official.poll-assistant account-scoped store', () => {
       electorate: electorateFixture(),
       capturedAt: '2026-08-10T09:30:00.000Z'
     });
+    startPollRoundPublicationAttempt(db, {
+      roundId: 'round-1',
+      claimToken: 'publication-delayed',
+      startedAt: '2026-08-10T09:44:00.000Z'
+    });
     expect(markPollRoundPublished(db, {
       roundId: 'round-1',
       claimToken: 'publication-delayed',
       pollWaMessageId: 'wa-poll-delayed',
-      publishedAt: '2026-08-10T09:45:00.000Z'
+      acceptedAt: '2026-08-10T09:45:00.000Z'
     })).toBe(true);
     expect(getPollAggregate(db, 'poll-1')?.rounds[0]?.closesAt)
-      .toBe('2026-08-10T10:30:00.000Z');
+      .toBe('2026-08-10T10:45:00.000Z');
     expect(requestPollRoundClose(db, {
       roundId: 'round-1',
       requestedAt: '2026-08-10T10:00:00.000Z'
@@ -689,6 +764,73 @@ describe('official.poll-assistant account-scoped store', () => {
       now: '2026-08-10T10:00:00.000Z',
       leaseExpiresAt: '2026-08-10T10:05:00.000Z'
     })?.claimToken).toBe('claim-early-deadline');
+  });
+
+  it('advances cleanup recovery beyond one hundred deferred terminal polls', async () => {
+    const db = await openDatabase(roots, registries);
+    const definitionJson = JSON.stringify(decideDefinition());
+    db.transaction(() => {
+      for (let index = 0; index < 101; index += 1) {
+        const suffix = String(index).padStart(3, '0');
+        const pollId = `cleanup-poll-${suffix}`;
+        const roundId = `cleanup-round-${suffix}`;
+        db.run(
+          `INSERT INTO polls (
+             id, scope_id, chat_id, creator_identity_id, creator_wid, creator_label,
+             purpose, definition_json, status, created_at, updated_at, resolved_at
+           ) VALUES (?, 'scope-1', 'group-1@g.us', 'identity-creator',
+             'creator@s.whatsapp.net', 'Creator', 'decide', ?, 'resolved', ?, ?, ?)`,
+          pollId,
+          definitionJson,
+          CREATED_AT,
+          '2026-08-10T10:00:00.000Z',
+          '2026-08-10T10:00:00.000Z'
+        );
+        db.run(
+          `INSERT INTO poll_rounds (
+             id, poll_id, round_number, status, question, allow_multiple_answers,
+             publish_idempotency_key, publication_outcome, created_at, updated_at
+           ) VALUES (?, ?, 1, 'finalized', 'Question?', 0, ?, 'accepted', ?, ?)`,
+          roundId,
+          pollId,
+          `cleanup-publish-${suffix}`,
+          CREATED_AT,
+          '2026-08-10T10:00:00.000Z'
+        );
+        db.run(
+          `INSERT INTO poll_deliveries (
+             id, poll_id, round_id, kind, delivery_key, chat_id, text,
+             idempotency_key, status, message_id, created_at, updated_at, sent_at
+           ) VALUES (?, ?, ?, 'result', ?, 'group-1@g.us', 'Result', ?,
+             'sent', ?, ?, ?, ?)`,
+          `cleanup-delivery-${suffix}`,
+          pollId,
+          roundId,
+          `cleanup-delivery-key-${suffix}`,
+          `cleanup-idempotency-${suffix}`,
+          `wa-result-${suffix}`,
+          '2026-08-10T10:00:00.000Z',
+          '2026-08-10T10:00:00.000Z',
+          '2026-08-10T10:00:00.000Z'
+        );
+      }
+    });
+
+    const firstBatch = listPollCleanupCandidateIds(db, {
+      terminalBefore: '2026-08-10T10:01:00.000Z',
+      limit: 100
+    });
+    expect(firstBatch).toHaveLength(100);
+    for (const pollId of firstBatch) {
+      expect(markPollCleanupReview(db, {
+        pollId,
+        nextReviewAt: '2026-08-10T10:06:00.000Z'
+      })).toBe(true);
+    }
+    expect(listPollCleanupCandidateIds(db, {
+      terminalBefore: '2026-08-10T10:01:00.000Z',
+      limit: 100
+    })).toEqual(['cleanup-poll-100']);
   });
 });
 
@@ -805,11 +947,16 @@ function publishPoll(
     electorate: electorateFixture(),
     capturedAt: publishedAt
   });
+  startPollRoundPublicationAttempt(db, {
+    roundId: 'round-1',
+    claimToken,
+    startedAt: publishedAt
+  });
   return markPollRoundPublished(db, {
     roundId: 'round-1',
     claimToken,
     pollWaMessageId,
-    publishedAt
+    acceptedAt: publishedAt
   });
 }
 

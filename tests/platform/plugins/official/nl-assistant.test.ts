@@ -46,6 +46,7 @@ import {
   type AssistantQuotaUsageRecord
 } from '../../../../src/platform/nlAssistant';
 import { doasManifest } from '../../../../src/plugins/official/doas/manifest';
+import { pollAssistantManifest } from '../../../../src/plugins/official/poll-assistant/manifest';
 import { summarizeOfficialPluginConfig } from '../../../../src/plugins/official/nl-assistant/contextSummaries';
 import { cancelPendingAssistantToolApprovals } from '../../../../src/plugins/official/nl-assistant/execution';
 import { CommandRouter } from '../../../../src/adminBot/router/commandRouter';
@@ -2207,6 +2208,41 @@ describe('official.nl-assistant', () => {
         }
       })
     ]);
+  });
+
+  it('localizes key-backed plugin descriptions and assistant workflows', async () => {
+    const translations: Record<string, string> = {
+      'official.poll-assistant.description': 'Descrição localizada',
+      'official.poll-assistant.assistant.summary': 'Resumo localizado',
+      'official.poll-assistant.assistant.workflow.create': 'Criação localizada',
+      'official.poll-assistant.assistant.workflow.inspect': 'Consulta localizada',
+      'official.poll-assistant.assistant.workflow.manage': 'Gestão localizada'
+    };
+    const context = await buildAssistantContext({
+      plane: 'platform_admin',
+      scopeId: 'scope-1',
+      actorWid: 'admin@c.us',
+      assistantConfig: parseAssistantConfig({ enabled: true }),
+      permission: { allowed: true, reasons: [] },
+      catalog: {
+        listManifests: () => [pollAssistantManifest],
+        enabledFor: vi.fn().mockResolvedValue(true),
+        configFor: vi.fn().mockResolvedValue({})
+      },
+      translatePluginMessage: (key) => translations[key] ?? key
+    });
+
+    expect(context.plugins[0]).toMatchObject({
+      description: 'Descrição localizada',
+      assistant: {
+        summary: 'Resumo localizado',
+        workflows: [
+          { description: 'Criação localizada' },
+          { description: 'Consulta localizada' },
+          { description: 'Gestão localizada' }
+        ]
+      }
+    });
   });
 
   it('summarizes resolved response locale for language-biased answers', async () => {

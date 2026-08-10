@@ -277,6 +277,7 @@ async function toolContextFromPending(
     ...(pending.plane === 'platform_admin' && context.assistantPlatformContext
       ? { platform: await context.assistantPlatformContext() }
       : {}),
+    ...(translate ? { translatePluginMessage: (key) => translate(key) } : {}),
     summarizePluginConfig: summarizeOfficialPluginConfig
   });
 

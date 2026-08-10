@@ -26,6 +26,7 @@ const officialPluginIds = [
   'official.community-events',
   'official.geocoder',
   'official.piwigo-gallery',
+  'official.poll-assistant',
   'official.nl-assistant',
   'official.weather'
 ];
@@ -243,6 +244,7 @@ describe('official plugin registry', () => {
                   'official.community-events',
                   'official.geocoder',
                   'official.piwigo-gallery',
+                  'official.poll-assistant',
                   'official.weather'
                 ]
               }

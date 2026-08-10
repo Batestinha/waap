@@ -757,6 +757,88 @@ export class FlowEngine {
     return acknowledged;
   }
 
+  /**
+   * Reads an immutable decision recorded for a recoverable prompt lock.
+   *
+   * Recoverable handlers use this before consulting mutable policy so a crash
+   * after an external reply cannot make the same persisted lock choose a
+   * different terminal outcome on retry.
+   */
+  async getPromptLockDecision(flowPromptId: string): Promise<unknown | undefined> {
+    const prompt = await this.db.flowPrompt.findUnique({
+      where: { id: flowPromptId },
+      select: {
+        status: true,
+        flowSession: {
+          select: { runtimeBindingId: true, stateJson: true }
+        }
+      }
+    });
+    if (
+      prompt?.status !== FlowPromptStatus.LOCKED
+      || !prompt.flowSession
+      || prompt.flowSession.runtimeBindingId !== this.runtimeBindingId
+    ) {
+      return undefined;
+    }
+    return promptLockDecision(parseFlowState(prompt.flowSession.stateJson), flowPromptId);
+  }
+
+  /**
+   * Atomically records the first JSON decision for a recoverable prompt lock
+   * and returns the winning value. Concurrent callers may propose different
+   * values, but every retry observes the first value persisted in FlowSession.
+   */
+  async recordPromptLockDecision(flowPromptId: string, decision: unknown): Promise<unknown> {
+    const canonicalDecision = canonicalPromptLockDecision(decision);
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const prompt = await this.db.flowPrompt.findUnique({
+        where: { id: flowPromptId },
+        select: {
+          status: true,
+          flowSession: {
+            select: { id: true, runtimeBindingId: true, stateJson: true }
+          }
+        }
+      });
+      if (
+        prompt?.status !== FlowPromptStatus.LOCKED
+        || !prompt.flowSession
+        || prompt.flowSession.runtimeBindingId !== this.runtimeBindingId
+      ) {
+        throw new Error(`FlowPrompt lock ${flowPromptId} is unavailable for a durable decision.`);
+      }
+      const state = parseFlowState(prompt.flowSession.stateJson);
+      const existing = promptLockDecision(state, flowPromptId);
+      if (existing !== undefined) {
+        return existing;
+      }
+      const decisions = promptLockDecisionMap(state);
+      const nextState: FlowState = {
+        ...state,
+        data: {
+          ...state.data,
+          [FLOW_PROMPT_LOCK_DECISIONS_KEY]: {
+            ...decisions,
+            [flowPromptId]: canonicalDecision
+          }
+        }
+      };
+      const updated = await this.db.flowSession.updateMany({
+        where: {
+          id: prompt.flowSession.id,
+          runtimeBindingId: this.runtimeBindingId,
+          stateJson: { equals: prompt.flowSession.stateJson as Prisma.InputJsonValue }
+        },
+        data: { stateJson: nextState as unknown as Prisma.InputJsonValue }
+      });
+      if (updated.count === 1) {
+        return canonicalDecision;
+      }
+    }
+    throw new Error(`FlowPrompt lock ${flowPromptId} decision could not be serialized.`);
+  }
+
   async dispatchPromptObservationResults(
     results: FlowPromptObservationResult[],
     transport: TransportAdapter = this.transport
@@ -2988,6 +3070,33 @@ function flowStepPromptPurpose(flowType: string, stepId: string): string {
 }
 
 const FLOW_PRIVATE_DELIVERY_FALLBACK_KEY = '__privateDeliveryFallback';
+const FLOW_PROMPT_LOCK_DECISIONS_KEY = '__promptLockDecisions';
+
+function promptLockDecisionMap(state: FlowState): Record<string, unknown> {
+  const raw = state.data[FLOW_PROMPT_LOCK_DECISIONS_KEY];
+  return typeof raw === 'object' && raw !== null && !Array.isArray(raw)
+    ? raw as Record<string, unknown>
+    : {};
+}
+
+function promptLockDecision(state: FlowState, flowPromptId: string): unknown | undefined {
+  const decisions = promptLockDecisionMap(state);
+  return Object.prototype.hasOwnProperty.call(decisions, flowPromptId)
+    ? decisions[flowPromptId]
+    : undefined;
+}
+
+function canonicalPromptLockDecision(decision: unknown): Prisma.InputJsonValue {
+  const encoded = JSON.stringify(decision);
+  if (encoded === undefined) {
+    throw new Error('A FlowPrompt lock decision must be JSON serializable.');
+  }
+  try {
+    return JSON.parse(encoded) as Prisma.InputJsonValue;
+  } catch {
+    throw new Error('A FlowPrompt lock decision must be JSON serializable.');
+  }
+}
 
 function flowInitialData(
   initialData: Record<string, unknown> | undefined,

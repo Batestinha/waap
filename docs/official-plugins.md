@@ -202,6 +202,37 @@ Event profile JSON defines poll response classes separately from visible poll op
 
 The event state machine has four canonical event statuses. `active` covers creation through cleanup attempts, `completed` means cleanup succeeded (including when the subgroup was already absent), `cancelled` is an explicit operator or creator cancellation, and `failed` is an unrecoverable event failure. Group lifecycle remains a separate diagnostic dimension (`poll_open`, `poll_closed`, `cleanup_failed`, `cleaned`, `missed`, or `none`). Successful cleanup atomically produces `completed/cleaned` and clears the event error. Calendar history is selected only by `calendarStatus`, so completed events with `included` status remain in the feed.
 
+## `official.poll-assistant`
+
+Distribution: official catalog, not bundled.
+
+Purpose: guided, durable WhatsApp polls with three user-facing purposes: Decide selects an outcome, Measure interprets response distributions or ordered scales, and Tally totals predefined non-negative quantities.
+
+Events: `poll.vote`, `plugin.job`
+
+Dangerous actions: none directly; native poll publication uses the configured `official.doas` dependency, while lifecycle messages use the plugin runtime's idempotent text-delivery path.
+
+Jobs: `poll.publish`, `poll.finalize`, `poll.deliver`, `poll.cleanup`
+
+Safety defaults: new-poll ingress and member creation are enabled for current managed-group members, a 24-hour deadline normally starts at authoritative provider acceptance, there is no minimum turnout, the maximum deadline is 31 days, at most 20 polls may be active in one originating chat, and voter-level ballots are retained for 90 days after the latest required terminal delivery. Turning off new-poll ingress does not interrupt committed lifecycles.
+
+Commands:
+
+- `/poll` or `/poll create`
+- `/poll list`
+- `/poll status <poll ID>`
+- `/poll close <poll ID> --confirm`
+- `/poll cancel <poll ID> --confirm`
+- `/poll resolve <poll ID> <option ID or number> [more options] --confirm`
+
+Dependency: `official.doas >=0.3.0`
+
+Notes: setup begins in the managed group where the native poll will be published and continues privately when possible. Decide supports plurality, single non-transferable vote, approval, multiwinner approval, and approve/reject rules with a predeclared tie policy. Measure supports single- or multiple-choice distributions and ordered scales with median and mode. Tally maps each visible option to a configured whole-number value and reports the total. Two-round, exhaustive-ballot, and party-list seat-allocation workflows are not part of v1. V1 records and announces a decision but does not automatically execute arbitrary external effects.
+
+The account-scoped SQLite lifecycle persists stable poll, round, and option identities; publication, finalization, delivery, and retry claims; frozen electorate membership; authoritative readback; aggregate results; and tie resolutions. Native poll publication, terminal text delivery, electorate capture, and historical vote readback are pinned to whatsmeow so fallback transports cannot weaken the durability contract. A relative deadline normally starts from the provider's durable acceptance receipt. If the provider accepted a poll but the process crashed before recording the receipt, recovery reuses the same deterministic poll identity and retains the earlier first-attempt anchor as a conservative cutoff; a retry can never extend the voting window. An absolute deadline is also enforced at the provider send boundary.
+
+Deadline ballots use a bitemporal cutoff: the interaction timestamp and the platform's durable receipt timestamp must both be at or before the cutoff. This makes closure reproducible across retries and excludes updates that reach the platform late after downtime. Finalization waits for a serialized durable receipt frontier, then replaces event-derived ballots with the authoritative historical WhatsApp readback before calculating a result. Once every required terminal delivery succeeds and the configured retention period expires from the later of the terminal transition or latest delivery, cleanup removes Poll Assistant's electorate, vote-event, ballot, readback, and held transport-history identity data while retaining the poll definition, aggregate result, resolution, and delivery receipts. The independent chat archive and its state-event projection continue to follow the account's chat-archive retention and redaction policy.
+
 ## `official.doas`
 
 Purpose: scoped WhatsApp group and community administration through bot-mediated admin actions, including locks, invite revocation, membership request decisions, participant add/remove/promote/demote, and group profile updates.
