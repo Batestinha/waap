@@ -368,6 +368,13 @@ function platformSettingsModule(): OperatorConsoleModule {
         const document = await deps.operations.chatArchiveExport(request.query as Record<string, string | undefined>);
         reply.header('Content-Disposition', `${document.disposition}; filename="${document.filename}"`);
         reply.type(document.mimeType);
+        reply.header('X-Content-Type-Options', 'nosniff');
+        reply.header('Cross-Origin-Resource-Policy', 'same-origin');
+        reply.header('Referrer-Policy', 'no-referrer');
+        if (document.disposition === 'inline' && document.mimeType.startsWith('text/html')) {
+          reply.header('Content-Security-Policy', "default-src 'none'; img-src 'self' data:; media-src 'self' data:; style-src 'unsafe-inline'; script-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
+          reply.header('X-Frame-Options', 'DENY');
+        }
         return reply.send(document.buffer);
       });
       server.get('/api/v1/chat/archive/media/:mediaId/download', async (request, reply) => {
@@ -375,8 +382,11 @@ function platformSettingsModule(): OperatorConsoleModule {
           ...(request.params as Record<string, unknown>),
           ...(request.query as Record<string, unknown>)
         });
-        reply.header('Content-Disposition', `attachment; filename="${document.filename}"`);
+        reply.header('Content-Disposition', `${document.disposition}; filename="${document.filename}"`);
         reply.type(document.mimeType);
+        reply.header('X-Content-Type-Options', 'nosniff');
+        reply.header('Cross-Origin-Resource-Policy', 'same-origin');
+        reply.header('Referrer-Policy', 'no-referrer');
         return reply.send(document.buffer);
       });
       server.get('/api/v1/chat/archive-policy', async (request) => deps.operations.chatArchivePolicy(request.query ?? {}));

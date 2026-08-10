@@ -1859,6 +1859,78 @@ describe('ChatArchiveService', () => {
     }));
   });
 
+  it('loads archive avatars sequentially and stops once the export character budget is full', async () => {
+    const firstAvatar = Buffer.from('first-avatar');
+    const firstDataUrl = `data:image/jpeg;base64,${firstAvatar.toString('base64')}`;
+    const read = vi.fn(async (storageKey: string) =>
+      storageKey.includes('alice') ? firstAvatar : Buffer.from('second-avatar')
+    );
+    const service = new ChatArchiveService({
+      waArchiveAvatar: {
+        findMany: vi.fn(async () => [{
+          wid: 'alice@c.us',
+          mimeType: 'image/jpeg',
+          storageKey: 'test-bot/avatar-alice.bin'
+        }, {
+          wid: 'bob@c.us',
+          mimeType: 'image/jpeg',
+          storageKey: 'test-bot/avatar-bob.bin'
+        }])
+      }
+    } as never, 'test-bot', {
+      runtimeBindingId: 'test-bot',
+      mediaStore: {
+        write: vi.fn(async () => 'unused'),
+        read,
+        delete: vi.fn(async () => undefined)
+      }
+    });
+    const baseMessage: ChatArchiveSearchResult = {
+      searchDocumentId: 'search-1',
+      waMessageId: 'row-1',
+      waMsgId: 'message-1',
+      chatId: 'group@g.us',
+      authorWid: 'alice@c.us',
+      authorIdentity: {
+        identityId: 'identity-alice',
+        canonicalWid: 'alice@c.us',
+        referenceWid: 'alice@c.us',
+        wids: ['alice@c.us'],
+        lids: [],
+        aliases: ['alice@c.us']
+      },
+      fromMe: false,
+      timestamp: new Date('2026-06-12T10:00:00.000Z'),
+      messageType: 'chat',
+      bodyText: 'hello',
+      mentions: [],
+      reactions: [],
+      hasMedia: false
+    };
+    const bobMessage: ChatArchiveSearchResult = {
+      ...baseMessage,
+      searchDocumentId: 'search-2',
+      waMessageId: 'row-2',
+      waMsgId: 'message-2',
+      authorWid: 'bob@c.us',
+      authorIdentity: {
+        identityId: 'identity-bob',
+        canonicalWid: 'bob@c.us',
+        referenceWid: 'bob@c.us',
+        wids: ['bob@c.us'],
+        lids: [],
+        aliases: ['bob@c.us']
+      }
+    };
+
+    await expect(service.avatarDataUrlsForMessages(
+      [baseMessage, bobMessage],
+      { maxDataUrlCharacters: firstDataUrl.length }
+    )).resolves.toEqual(new Map([['identity-alice', firstDataUrl]]));
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(read).toHaveBeenCalledWith('test-bot/avatar-alice.bin');
+  });
+
   it('seeds WhatsApp history sync from the oldest archived message for the chat', async () => {
     const tx = transactionHarness();
     const oldestTimestamp = new Date('2026-06-10T09:00:00.000Z');

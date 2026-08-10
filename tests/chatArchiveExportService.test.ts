@@ -376,8 +376,8 @@ describe('ChatArchiveExportService', () => {
     expect(html).toContain('David Vieira reacted to:');
     expect(html).toContain('class="reaction-event-lead"');
     expect(html).toContain('class="reaction-event-emoji">👍');
-    expect(html).toContain('alt="Diogo Batista profile picture"');
-    expect(html).toContain('alt="David Vieira profile picture"');
+    expect(html).toContain('aria-label="Diogo Batista profile picture"');
+    expect(html).toContain('aria-label="David Vieira profile picture"');
     expect(html).toContain('data:image/jpeg;base64,');
     expect(html).toContain('porque a rocha tem este aspeto');
     expect(html).not.toContain('[reaction]');
@@ -690,7 +690,7 @@ describe('ChatArchiveExportService', () => {
     expect(html).toContain('Media (3)');
     expect(html).toContain('src="data:image/jpeg;base64,cGhvdG8="');
     expect(html).toContain('alt="Image"');
-    expect(html).toContain('<audio controls src="data:audio/ogg;base64,dm9pY2U=">');
+    expect(html).toContain('<audio controls preload="none" src="data:audio/ogg;base64,dm9pY2U=">');
     expect(html).toContain('Attachment not retained');
     expect(html).not.toContain('false_group@g.us_message.bin');
     expect(html).not.toContain('image/jpeg, 1.0 KiB');
@@ -699,6 +699,224 @@ describe('ChatArchiveExportService', () => {
     expect(html).not.toContain('metadata only');
     expect(html).not.toContain('/api/v1/chat/archive/media/media-1/download');
   });
+
+  it('links retained HTML media without reading binaries and escapes every lazy media URL', async () => {
+    const retainedMedia = [{
+      id: 'linked-image',
+      filename: 'picture.jpg',
+      mimeType: 'image/jpeg',
+      sizeBytes: 5,
+      sha256: 'image-hash',
+      retentionClass: 'INDEFINITE',
+      storedAt: messageAt(0),
+      hasBinary: true
+    }, {
+      id: 'linked-video',
+      filename: 'movie.mp4',
+      mimeType: 'video/mp4',
+      sizeBytes: 5,
+      sha256: 'video-hash',
+      retentionClass: 'INDEFINITE',
+      storedAt: messageAt(0),
+      hasBinary: true
+    }, {
+      id: 'linked-audio',
+      filename: 'voice.ogg',
+      mimeType: 'audio/ogg',
+      sizeBytes: 5,
+      sha256: 'audio-hash',
+      retentionClass: 'INDEFINITE',
+      storedAt: messageAt(0),
+      hasBinary: true
+    }, {
+      id: 'linked-document',
+      filename: 'notes.pdf',
+      mimeType: 'application/pdf',
+      sizeBytes: 5,
+      sha256: 'document-hash',
+      retentionClass: 'INDEFINITE',
+      storedAt: messageAt(0),
+      hasBinary: true
+    }, {
+      id: 'linked-svg',
+      filename: 'vector.svg',
+      mimeType: 'image/svg+xml',
+      sizeBytes: 5,
+      sha256: 'svg-hash',
+      retentionClass: 'INDEFINITE',
+      storedAt: messageAt(0),
+      hasBinary: true
+    }];
+    const getMediaDownload = vi.fn();
+    const archive = {
+      listChats: vi.fn(async () => [{ chatId: 'group@g.us', chatDisplayName: 'Launch Group' }]),
+      listMessages: vi.fn(async () => [message('linked attachments', {
+        messageType: 'document',
+        hasMedia: true,
+        media: retainedMedia
+      })]),
+      getMediaDownload
+    };
+    const linkedMediaUrlForId = vi.fn((mediaId: string) =>
+      `/archive-media/${mediaId}?runtime=a&note="<linked>"`
+    );
+    const service = new ChatArchiveExportService(
+      archive as never,
+      { canReadChat: vi.fn(async () => true) } as never
+    );
+
+    const html = (await service.exportChat({
+      actorWid: 'member@c.us',
+      chatId: 'group@g.us',
+      format: 'html',
+      linkedMediaUrlForId
+    })).buffer.toString('utf8');
+
+    expect(getMediaDownload).not.toHaveBeenCalled();
+    expect(linkedMediaUrlForId.mock.calls.map((call) => call[0])).toEqual([
+      'linked-image',
+      'linked-video',
+      'linked-audio',
+      'linked-document',
+      'linked-svg'
+    ]);
+    const linkedUrls = retainedMedia.map((media) =>
+      `/archive-media/${media.id}?runtime=a&amp;note=&quot;&lt;linked&gt;&quot;`
+    );
+    expect(html).toContain(`<img loading="lazy" decoding="async" src="${linkedUrls[0]}" alt="picture.jpg">`);
+    expect(html).toContain(`<video controls preload="none" src="${linkedUrls[1]}"></video>`);
+    expect(html).toContain(`<audio controls preload="none" src="${linkedUrls[2]}"></audio>`);
+    expect(html).toContain(`<a href="${linkedUrls[3]}" download="notes.pdf">Download notes.pdf</a>`);
+    expect(html).toContain(`<a href="${linkedUrls[4]}" download="vector.svg">Download vector.svg</a>`);
+    expect(html).not.toContain(`<img loading="lazy" decoding="async" src="${linkedUrls[4]}"`);
+    for (const linkedUrl of linkedUrls) {
+      expect(occurrences(html, linkedUrl)).toBe(1);
+    }
+  });
+
+  it('budgets portable HTML media before reads, favors non-video media, and embeds accepted payloads once', async () => {
+    const video = retainedMedia('budget-video', 'clip.mp4', 'video/mp4', 4);
+    const document = retainedMedia('budget-document', 'notes.pdf', 'application/pdf', 2);
+    const audio = retainedMedia('budget-audio', 'voice.ogg', 'audio/ogg', 2);
+    const image = retainedMedia('budget-image', 'photo.jpg', 'image/jpeg', 3);
+    const oversizedImage = retainedMedia('known-oversized', 'huge.jpg', 'image/jpeg', 20);
+    const unknownSizeImage = { ...retainedMedia('unknown-size', 'unknown.jpg', 'image/jpeg', 1), sizeBytes: null };
+    const downloads = new Map([
+      [image.id, Buffer.from('img')],
+      [audio.id, Buffer.from('au')],
+      [document.id, Buffer.from('do')],
+      [video.id, Buffer.from('vid!')],
+      [oversizedImage.id, Buffer.from('an oversized image')],
+      [unknownSizeImage.id, Buffer.from('unknown size image')]
+    ]);
+    const mediaById = new Map([video, document, audio, image, oversizedImage, unknownSizeImage].map((media) => [media.id, media]));
+    const getMediaDownload = vi.fn(async (mediaId: string) => ({
+      media: mediaById.get(mediaId),
+      chatId: 'group@g.us',
+      buffer: downloads.get(mediaId)
+    }));
+    const archive = {
+      listChats: vi.fn(async () => [{ chatId: 'group@g.us', chatDisplayName: 'Launch Group' }]),
+      listMessages: vi.fn(async () => [message('portable attachments', {
+        messageType: 'document',
+        hasMedia: true,
+        // Video comes first to prove selection is based on media priority, not transcript order.
+        media: [video, document, audio, image, oversizedImage, unknownSizeImage]
+      })]),
+      getMediaDownload
+    };
+    const service = new ChatArchiveExportService(
+      archive as never,
+      { canReadChat: vi.fn(async () => true) } as never
+    );
+
+    const html = (await service.exportChat({
+      actorWid: 'member@c.us',
+      chatId: 'group@g.us',
+      format: 'html',
+      maxEmbeddedMediaBytes: 7
+    })).buffer.toString('utf8');
+
+    expect(getMediaDownload.mock.calls.map((call) => call[0])).toEqual([
+      'budget-image',
+      'budget-audio',
+      'budget-document'
+    ]);
+    const acceptedDataUrls = [
+      'data:image/jpeg;base64,aW1n',
+      'data:audio/ogg;base64,YXU=',
+      'data:application/pdf;base64,ZG8='
+    ];
+    for (const dataUrl of acceptedDataUrls) {
+      expect(occurrences(html, dataUrl)).toBe(1);
+    }
+    expect(occurrences(html, 'Attachment retained; omitted from this export to keep it a manageable size.')).toBe(3);
+    expect(html).not.toContain('Attachment not retained.');
+    expect(occurrences(html, 'Show messages')).toBe(6);
+    expect(html).toContain('<div>photo.jpg</div>');
+    expect(html).toContain('<div>voice.ogg</div>');
+  });
+
+  it('deduplicates repeated avatar payloads while retaining accessible profile-picture labels', async () => {
+    const repeatedAvatar = 'data:image/jpeg;base64,c2FtZS1hdmF0YXI=';
+    const archive = {
+      listChats: vi.fn(async () => [{ chatId: 'group@g.us', chatDisplayName: 'Launch Group' }]),
+      listMessages: vi.fn(async () => [
+        message('one'),
+        message('two', {
+          authorWid: 'bob@c.us',
+          authorIdentity: {
+            identityId: 'identity-bob',
+            displayName: 'Bob & Co',
+            wids: ['bob@c.us'],
+            lids: [],
+            aliases: ['bob@c.us']
+          }
+        })
+      ]),
+      avatarDataUrlsForMessages: vi.fn(async () => new Map([
+        ['identity-alice', repeatedAvatar],
+        ['identity-bob', repeatedAvatar]
+      ]))
+    };
+    const service = new ChatArchiveExportService(
+      archive as never,
+      { canReadChat: vi.fn(async () => true) } as never
+    );
+
+    const html = (await service.exportChat({
+      actorWid: 'member@c.us',
+      chatId: 'group@g.us',
+      format: 'html'
+    })).buffer.toString('utf8');
+
+    expect(occurrences(html, repeatedAvatar)).toBe(1);
+    expect(html).toContain('role="img" aria-label="Alice Display profile picture"');
+    expect(html).toContain('role="img" aria-label="Bob &amp; Co profile picture"');
+  });
+
+  it.each([-1, 1.5, Number.MAX_SAFE_INTEGER + 1])(
+    'rejects invalid embedded-media budget %s',
+    async (maxEmbeddedMediaBytes) => {
+      const archive = {
+        listChats: vi.fn(async () => [{ chatId: 'group@g.us', chatDisplayName: 'Launch Group' }]),
+        listMessages: vi.fn(async () => [message('one')]),
+        getMediaDownload: vi.fn()
+      };
+      const service = new ChatArchiveExportService(
+        archive as never,
+        { canReadChat: vi.fn(async () => true) } as never
+      );
+
+      await expect(service.exportChat({
+        actorWid: 'member@c.us',
+        chatId: 'group@g.us',
+        format: 'html',
+        maxEmbeddedMediaBytes
+      })).rejects.toThrow('Archive embedded-media maximum size must be a non-negative safe integer.');
+      expect(archive.getMediaDownload).not.toHaveBeenCalled();
+    }
+  );
 
   it('rejects unreadable chats before rendering export content', async () => {
     const archive = {
@@ -744,4 +962,26 @@ function message(bodyText: string, overrides: Partial<ChatArchiveSearchResult> =
 
 function messageAt(index: number): Date {
   return new Date(`2026-06-01T10:0${index}:00.000Z`);
+}
+
+function retainedMedia(
+  id: string,
+  filename: string,
+  mimeType: string,
+  sizeBytes: number
+): NonNullable<ChatArchiveSearchResult['media']>[number] {
+  return {
+    id,
+    filename,
+    mimeType,
+    sizeBytes,
+    sha256: `${id}-hash`,
+    retentionClass: 'INDEFINITE',
+    storedAt: messageAt(0),
+    hasBinary: true
+  };
+}
+
+function occurrences(value: string, needle: string): number {
+  return value.split(needle).length - 1;
 }

@@ -79,7 +79,9 @@ import {
   ChatArchiveExportService,
   ChatArchiveService,
   LocalChatArchiveMediaStore,
+  isSafeInlineArchiveMediaMimeType,
   isChatArchiveExportTooLargeError,
+  normalizedArchiveMediaMimeType,
   type ChatArchivePolicy,
   type ChatArchiveExportFormat
 } from '../chatArchive';
@@ -237,7 +239,8 @@ const chatArchiveExportInputSchema = z.object({
 }).strict();
 const chatArchiveMediaParamsSchema = z.object({
   mediaId: z.string().trim().min(1),
-  runtimeBindingId: requiredRuntimeBindingIdSchema
+  runtimeBindingId: requiredRuntimeBindingIdSchema,
+  disposition: z.preprocess(firstQueryValue, z.enum(['inline', 'attachment']).optional()).optional()
 }).strict();
 const eventCalendarParamsSchema = z.object({
   scopeId: z.string().trim().min(1),
@@ -2756,12 +2759,16 @@ export class OperatorConsoleOperationsService {
     const context = await this.resolveRuntimeContext(parsed);
     const format = parseArchiveFormat(parsed.format);
     const exporter = new ChatArchiveExportService(this.chatArchiveForRuntime(context), this.chatArchiveAccessForRuntime(context));
+    const linkedMediaUrlForId = parsed.disposition === 'inline' && format === 'html'
+      ? (mediaId: string) => operatorConsoleArchiveMediaUrl(mediaId, context.runtimeBindingId)
+      : undefined;
     const document = await exporter.exportChat({
       actorWid: OPERATOR_CONSOLE_ACTOR_WID,
       chatId: parsed.chatId,
       format,
       ...(parsed.since ? { since: parseIsoDate(parsed.since, 'since') } : {}),
       ...(parsed.until ? { until: parseIsoDate(parsed.until, 'until') } : {}),
+      ...(linkedMediaUrlForId ? { linkedMediaUrlForId } : {}),
       skipAuthorization: true
     });
     return {
@@ -2799,10 +2806,13 @@ export class OperatorConsoleOperationsService {
     if (!download) {
       throw httpError(404, 'Archived media is not available for download.');
     }
+    const mimeType = normalizedArchiveMediaMimeType(download.media.mimeType);
+    const canRenderInline = parsed.disposition === 'inline' && isSafeInlineArchiveMediaMimeType(mimeType);
     return {
       filename: safeFilename(download.media.filename || parsed.mediaId),
-      mimeType: download.media.mimeType || 'application/octet-stream',
-      buffer: download.buffer
+      mimeType: parsed.disposition === 'inline' && !canRenderInline ? 'application/octet-stream' : mimeType,
+      buffer: download.buffer,
+      disposition: canRenderInline ? 'inline' : 'attachment'
     };
   }
 
@@ -5061,4 +5071,9 @@ function parseArchiveFormat(value: string | undefined): ChatArchiveExportFormat 
     return value || 'pdf';
   }
   throw new Error(`Unsupported archive export format: ${value}`);
+}
+
+function operatorConsoleArchiveMediaUrl(mediaId: string, runtimeBindingId: string): string {
+  const query = new URLSearchParams({ runtimeBindingId, disposition: 'inline' });
+  return `/api/v1/chat/archive/media/${encodeURIComponent(mediaId)}/download?${query.toString()}`;
 }

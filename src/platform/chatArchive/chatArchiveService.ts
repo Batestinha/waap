@@ -282,6 +282,9 @@ export interface ChatArchiveAuthorIdentity {
 }
 
 export type ChatArchiveAvatarDataUrls = Map<string, string>;
+export interface ChatArchiveAvatarLoadOptions {
+  maxDataUrlCharacters?: number | undefined;
+}
 
 export interface ChatArchiveMediaSummary {
   id: string;
@@ -2040,10 +2043,17 @@ export class ChatArchiveService {
     };
   }
 
-  async avatarDataUrlsForMessages(messages: ChatArchiveSearchResult[]): Promise<ChatArchiveAvatarDataUrls> {
+  async avatarDataUrlsForMessages(
+    messages: ChatArchiveSearchResult[],
+    options: ChatArchiveAvatarLoadOptions = {}
+  ): Promise<ChatArchiveAvatarDataUrls> {
     const avatarRefs = archiveIdentityAvatarRefs(messages);
     if (avatarRefs.length === 0) {
       return new Map();
+    }
+    const maxDataUrlCharacters = options.maxDataUrlCharacters ?? Number.MAX_SAFE_INTEGER;
+    if (!Number.isSafeInteger(maxDataUrlCharacters) || maxDataUrlCharacters < 0) {
+      throw new RangeError('Archive avatar maximum size must be a non-negative safe integer.');
     }
     const identityIdByWid = new Map(avatarRefs.map((ref) => [ref.wid, ref.identityId]));
     const rows = await this.db.waArchiveAvatar.findMany({
@@ -2057,19 +2067,29 @@ export class ChatArchiveService {
         wid: true,
         mimeType: true,
         storageKey: true
-      }
+      },
+      orderBy: { wid: 'asc' }
     });
     const avatars = new Map<string, string>();
-    await Promise.all(rows.map(async (row) => {
+    let dataUrlCharacters = 0;
+    for (const row of rows) {
+      if (dataUrlCharacters >= maxDataUrlCharacters) {
+        break;
+      }
       if (!row.storageKey || !row.mimeType) {
-        return;
+        continue;
       }
       const buffer = await this.mediaStore.read(row.storageKey);
       const identityId = identityIdByWid.get(row.wid);
       if (buffer && identityId) {
-        avatars.set(identityId, `data:${row.mimeType};base64,${buffer.toString('base64')}`);
+        const dataUrl = `data:${row.mimeType};base64,${buffer.toString('base64')}`;
+        if (dataUrlCharacters + dataUrl.length > maxDataUrlCharacters) {
+          continue;
+        }
+        avatars.set(identityId, dataUrl);
+        dataUrlCharacters += dataUrl.length;
       }
-    }));
+    }
     return avatars;
   }
 

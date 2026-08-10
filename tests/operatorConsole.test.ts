@@ -1602,7 +1602,7 @@ describe('operator console', () => {
     });
   });
 
-  it('serves chat archive HTML view inline and downloads as attachments', async () => {
+  it('serves chat archive HTML and media inline while downloads remain attachments', async () => {
     const repoRoot = makeTempDir();
     const config = loadOperatorConsoleConfig({
       repoRoot,
@@ -1613,6 +1613,12 @@ describe('operator console', () => {
         filename: 'archive.html',
         mimeType: 'text/html; charset=utf-8',
         buffer: Buffer.from('<html><body>archive</body></html>'),
+        disposition: query.disposition === 'inline' ? 'inline' : 'attachment'
+      })),
+      chatArchiveMediaDownload: vi.fn(async (query: Record<string, string | undefined>) => ({
+        filename: 'photo.jpg',
+        mimeType: 'image/jpeg',
+        buffer: Buffer.from('photo'),
         disposition: query.disposition === 'inline' ? 'inline' : 'attachment'
       }))
     };
@@ -1625,17 +1631,125 @@ describe('operator console', () => {
     });
 
     const headers = await authenticatedHeaders(server);
-    const [view, download] = await Promise.all([
+    const [view, download, mediaView, mediaDownload] = await Promise.all([
       server.inject({ method: 'GET', url: '/api/v1/chat/archive-export?chatId=123@g.us&format=html&disposition=inline', headers }),
-      server.inject({ method: 'GET', url: '/api/v1/chat/archive-export?chatId=123@g.us&format=html', headers })
+      server.inject({ method: 'GET', url: '/api/v1/chat/archive-export?chatId=123@g.us&format=html', headers }),
+      server.inject({ method: 'GET', url: '/api/v1/chat/archive/media/media-1/download?runtimeBindingId=binding-a&disposition=inline', headers }),
+      server.inject({ method: 'GET', url: '/api/v1/chat/archive/media/media-1/download?runtimeBindingId=binding-a', headers })
     ]);
     await server.close();
 
     expect(view.statusCode).toBe(200);
     expect(view.headers['content-disposition']).toBe('inline; filename="archive.html"');
+    expect(view.headers['content-security-policy']).toContain("default-src 'none'");
+    expect(view.headers['content-security-policy']).toContain("frame-ancestors 'none'");
+    expect(view.headers['x-content-type-options']).toBe('nosniff');
+    expect(view.headers['referrer-policy']).toBe('no-referrer');
     expect(download.statusCode).toBe(200);
     expect(download.headers['content-disposition']).toBe('attachment; filename="archive.html"');
+    expect(mediaView.statusCode).toBe(200);
+    expect(mediaView.headers['content-disposition']).toBe('inline; filename="photo.jpg"');
+    expect(mediaView.headers['x-content-type-options']).toBe('nosniff');
+    expect(mediaView.headers['cross-origin-resource-policy']).toBe('same-origin');
+    expect(mediaView.headers['referrer-policy']).toBe('no-referrer');
+    expect(mediaDownload.statusCode).toBe(200);
+    expect(mediaDownload.headers['content-disposition']).toBe('attachment; filename="photo.jpg"');
     expect(operations.chatArchiveExport).toHaveBeenCalledWith(expect.objectContaining({ disposition: 'inline' }));
+    expect(operations.chatArchiveMediaDownload).toHaveBeenCalledWith(expect.objectContaining({
+      mediaId: 'media-1',
+      runtimeBindingId: 'binding-a',
+      disposition: 'inline'
+    }));
+  });
+
+  it('links inline HTML media through encoded same-origin URLs and validates media disposition', async () => {
+    const operations = new OperatorConsoleOperationsService(
+      {} as never,
+      appConfig({ WHATSAPP_ACCOUNT_ID: 'docker-local' })
+    );
+    const archive = {
+      getMediaDownload: vi.fn(async (mediaId: string) => ({
+        media: mediaId === 'active-media'
+          ? { filename: 'archive.html', mimeType: 'text/html; charset=utf-8' }
+          : { filename: 'photo.jpg', mimeType: 'image/jpeg' },
+        chatId: 'group@g.us',
+        buffer: Buffer.from(mediaId === 'active-media' ? '<script>alert(1)</script>' : 'photo')
+      }))
+    };
+    const internals = operations as unknown as {
+      resolveRuntimeContext(input: unknown): Promise<{ runtimeBindingId: string }>;
+      chatArchiveForRuntime(context: unknown): typeof archive;
+      chatArchiveAccessForRuntime(context: unknown): unknown;
+    };
+    vi.spyOn(internals, 'resolveRuntimeContext').mockResolvedValue({
+      runtimeBindingId: 'binding / ?&'
+    });
+    vi.spyOn(internals, 'chatArchiveForRuntime').mockReturnValue(archive);
+    vi.spyOn(internals, 'chatArchiveAccessForRuntime').mockReturnValue({});
+    const exportChat = vi.spyOn(ChatArchiveExportService.prototype, 'exportChat')
+      .mockImplementation(async (input) => ({
+        filename: `archive.${input.format}`,
+        mimeType: input.format === 'html' ? 'text/html; charset=utf-8' : 'application/pdf',
+        buffer: Buffer.from('archive'),
+        messageCount: 1,
+        chatTitle: 'Principal',
+        format: input.format ?? 'pdf'
+      }));
+
+    const inline = await operations.chatArchiveExport({
+      runtimeBindingId: 'requested-binding',
+      chatId: 'group@g.us',
+      format: 'html',
+      disposition: 'inline'
+    });
+    const attachment = await operations.chatArchiveExport({
+      runtimeBindingId: 'requested-binding',
+      chatId: 'group@g.us',
+      format: 'html',
+      disposition: 'attachment'
+    });
+    const inlinePdf = await operations.chatArchiveExport({
+      runtimeBindingId: 'requested-binding',
+      chatId: 'group@g.us',
+      format: 'pdf',
+      disposition: 'inline'
+    });
+
+    const inlineInput = exportChat.mock.calls[0]?.[0] as {
+      linkedMediaUrlForId?: ((mediaId: string) => string) | undefined;
+    };
+    expect(inline.disposition).toBe('inline');
+    expect(inlineInput.linkedMediaUrlForId?.('media / ?# ü')).toBe(
+      '/api/v1/chat/archive/media/media%20%2F%20%3F%23%20%C3%BC/download?runtimeBindingId=binding+%2F+%3F%26&disposition=inline'
+    );
+    expect(exportChat.mock.calls[1]?.[0]).not.toHaveProperty('linkedMediaUrlForId');
+    expect(exportChat.mock.calls[2]?.[0]).not.toHaveProperty('linkedMediaUrlForId');
+    expect(attachment.disposition).toBe('attachment');
+    expect(inlinePdf.disposition).toBe('attachment');
+
+    await expect(operations.chatArchiveMediaDownload({
+      runtimeBindingId: 'requested-binding',
+      mediaId: 'media-1',
+      disposition: 'inline'
+    })).resolves.toMatchObject({ disposition: 'inline', filename: 'photo.jpg' });
+    await expect(operations.chatArchiveMediaDownload({
+      runtimeBindingId: 'requested-binding',
+      mediaId: 'media-1'
+    })).resolves.toMatchObject({ disposition: 'attachment', filename: 'photo.jpg' });
+    await expect(operations.chatArchiveMediaDownload({
+      runtimeBindingId: 'requested-binding',
+      mediaId: 'active-media',
+      disposition: 'inline'
+    })).resolves.toMatchObject({
+      disposition: 'attachment',
+      filename: 'archive.html',
+      mimeType: 'application/octet-stream'
+    });
+    await expect(operations.chatArchiveMediaDownload({
+      runtimeBindingId: 'requested-binding',
+      mediaId: 'media-1',
+      disposition: 'preview'
+    })).rejects.toThrow();
   });
 
   it('serves non-empty static operator-console assets', async () => {

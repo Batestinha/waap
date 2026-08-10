@@ -18,6 +18,42 @@ export type ChatArchiveExportFormat = 'html' | 'txt' | 'json' | 'pdf';
 export type ChatArchivePdfRenderer = (html: string) => Promise<Buffer>;
 const DEFAULT_PDF_RENDER_CONCURRENCY = 1;
 const MAX_PDF_RENDER_CONCURRENCY = 4;
+const DEFAULT_EMBEDDED_MEDIA_MAX_BYTES = 48 * 1024 * 1024;
+const MAX_EMBEDDED_AVATAR_DATA_URL_CHARS = 2 * 1024 * 1024;
+const SAFE_INLINE_ARCHIVE_MEDIA_MIME_TYPES = new Set([
+  'image/avif',
+  'image/bmp',
+  'image/gif',
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'audio/aac',
+  'audio/flac',
+  'audio/mp4',
+  'audio/mpeg',
+  'audio/ogg',
+  'audio/wav',
+  'audio/webm',
+  'audio/x-m4a',
+  'audio/x-wav',
+  'video/mp4',
+  'video/mpeg',
+  'video/ogg',
+  'video/quicktime',
+  'video/webm',
+  'video/x-m4v'
+]);
+
+export function normalizedArchiveMediaMimeType(value: string | null | undefined): string {
+  const normalized = value?.split(';', 1)[0]?.trim().toLowerCase();
+  return normalized && /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/.test(normalized)
+    ? normalized
+    : 'application/octet-stream';
+}
+
+export function isSafeInlineArchiveMediaMimeType(value: string | null | undefined): boolean {
+  return SAFE_INLINE_ARCHIVE_MEDIA_MIME_TYPES.has(normalizedArchiveMediaMimeType(value));
+}
 
 export interface ChatArchiveExportInput {
   actorWid: string;
@@ -28,6 +64,8 @@ export interface ChatArchiveExportInput {
   until?: Date | undefined;
   skipAuthorization?: boolean | undefined;
   maxBytes?: number | undefined;
+  maxEmbeddedMediaBytes?: number | undefined;
+  linkedMediaUrlForId?: ((mediaId: string) => string) | undefined;
 }
 
 export interface ChatArchiveExportDocument {
@@ -115,13 +153,16 @@ export class ChatArchiveExportService {
     );
     const chatTitle = chat?.chatDisplayName || chat?.groupDisplayName || input.chatId;
     const generatedAt = new Date();
-    const embeddedMedia = format === 'html'
-      ? await this.embeddedMedia(primaryMessages)
+    const embeddedMediaMaxBytes = normalizedEmbeddedMediaMaxBytes(input.maxEmbeddedMediaBytes);
+    const embeddedMedia = format === 'html' && !input.linkedMediaUrlForId
+      ? await this.embeddedMedia(primaryMessages, { maxBytes: embeddedMediaMaxBytes })
       : format === 'pdf'
-        ? await this.embeddedMedia(primaryMessages, { imagesOnly: true })
+        ? await this.embeddedMedia(primaryMessages, { imagesOnly: true, maxBytes: embeddedMediaMaxBytes })
         : new Map<string, EmbeddedArchiveMedia>();
     const avatarDataUrls = format === 'html' || format === 'pdf'
-      ? await this.archive.avatarDataUrlsForMessages?.(visibleMessages) ?? new Map<string, string>()
+      ? await this.archive.avatarDataUrlsForMessages?.(visibleMessages, {
+          maxDataUrlCharacters: MAX_EMBEDDED_AVATAR_DATA_URL_CHARS
+        }) ?? new Map<string, string>()
       : new Map<string, string>();
     const renderInput = {
       format,
@@ -138,7 +179,8 @@ export class ChatArchiveExportService {
         ...(input.since ? { since: input.since } : {}),
         ...(input.until ? { until: input.until } : {})
       }).messages,
-      embeddedMedia
+      embeddedMedia,
+      linkedMediaUrlForId: format === 'html' ? input.linkedMediaUrlForId : undefined
     };
     const buffer = format === 'pdf'
       ? await this.pdfRenderer(renderPdfHtmlExport(renderInput))
@@ -171,26 +213,57 @@ export class ChatArchiveExportService {
 
   private async embeddedMedia(
     messages: ChatArchiveSearchResult[],
-    options: { imagesOnly?: boolean } = {}
+    options: { imagesOnly?: boolean; maxBytes: number }
   ): Promise<Map<string, EmbeddedArchiveMedia>> {
-    const mediaIds = uniqueStrings(messages
+    const mediaById = new Map(messages
       .flatMap((message) => mediaForMessage(message))
-      .filter((media) => media.hasBinary && (!options.imagesOnly || (media.mimeType ?? '').startsWith('image/')))
-      .map((media) => media.id));
+      .filter((media) => media.hasBinary && (
+        !options.imagesOnly
+        || (isSafeInlineArchiveMediaMimeType(media.mimeType) && normalizedArchiveMediaMimeType(media.mimeType).startsWith('image/'))
+      ))
+      .map((media) => [media.id, media] as const));
+    const media = [...mediaById.values()].sort((left, right) =>
+      embeddedMediaPriority(left) - embeddedMediaPriority(right)
+    );
     const embedded = new Map<string, EmbeddedArchiveMedia>();
-    await Promise.all(mediaIds.map(async (mediaId) => {
-      const download = await this.archive.getMediaDownload(mediaId).catch(() => null);
-      if (!download) {
-        return;
+    let embeddedBytes = 0;
+    for (const entry of media) {
+      const remainingBytes = options.maxBytes - embeddedBytes;
+      if (remainingBytes <= 0 || entry.sizeBytes === null || entry.sizeBytes === undefined || entry.sizeBytes > remainingBytes) {
+        continue;
       }
-      embedded.set(mediaId, {
+      const download = await this.archive.getMediaDownload(entry.id).catch(() => null);
+      if (!download) {
+        continue;
+      }
+      if (download.buffer.length > remainingBytes) {
+        continue;
+      }
+      embeddedBytes += download.buffer.length;
+      embedded.set(entry.id, {
         filename: download.media.filename ?? undefined,
         mimeType: download.media.mimeType || 'application/octet-stream',
         dataUrl: dataUrl(download.media.mimeType || 'application/octet-stream', download.buffer)
       });
-    }));
+    }
     return embedded;
   }
+}
+
+function normalizedEmbeddedMediaMaxBytes(value: number | undefined): number {
+  const candidate = value ?? DEFAULT_EMBEDDED_MEDIA_MAX_BYTES;
+  if (!Number.isSafeInteger(candidate) || candidate < 0) {
+    throw new RangeError('Archive embedded-media maximum size must be a non-negative safe integer.');
+  }
+  return candidate;
+}
+
+function embeddedMediaPriority(media: ChatArchiveMediaSummary): number {
+  const mimeType = normalizedArchiveMediaMimeType(media.mimeType);
+  if (!isSafeInlineArchiveMediaMimeType(mimeType)) return 2;
+  if (mimeType.startsWith('image/')) return 0;
+  if (mimeType.startsWith('audio/')) return 1;
+  return 3;
 }
 
 export function assertChatArchiveExportSize(
@@ -248,6 +321,7 @@ interface ArchiveRenderInput {
   messageCount: number;
   messages: ChatArchiveTranscriptMessage[];
   embeddedMedia: Map<string, EmbeddedArchiveMedia>;
+  linkedMediaUrlForId?: ((mediaId: string) => string) | undefined;
 }
 
 function renderExport(input: ArchiveRenderInput): string {
@@ -315,6 +389,7 @@ function renderTextExport(input: ArchiveRenderInput): string {
 function renderHtmlExport(input: ArchiveRenderInput): string {
   const days = groupMessagesByDay(input.messages);
   const media = collectMediaItems(input.messages);
+  const avatarAssets = collectAvatarAssets(input.messages);
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -337,7 +412,9 @@ function renderHtmlExport(input: ArchiveRenderInput): string {
     .outgoing .message { background: var(--outgoing); }
     .system .message { max-width: min(78%, 720px); background: rgba(32,44,51,.92); border: 1px solid var(--line); }
     .avatar { width: 28px; height: 28px; flex: 0 0 28px; border-radius: 50%; object-fit: cover; background: #2a3942; }
+    .avatar-image { background-position: center; background-repeat: no-repeat; background-size: cover; }
     .avatar-fallback { display: grid; place-items: center; color: #d1d7db; font-size: 12px; font-weight: 700; }
+    ${renderAvatarAssetCss(avatarAssets)}
     .message-head { display: flex; gap: 10px; align-items: baseline; color: var(--muted); font-size: 11px; margin-bottom: 3px; }
     .author { color: #53bdeb; font-weight: 600; }
     .outgoing .author { color: #d9fdd3; }
@@ -370,6 +447,7 @@ function renderHtmlExport(input: ArchiveRenderInput): string {
     .media-preview img, .media-preview video { display: block; max-width: 100%; max-height: 70vh; border-radius: 6px; background: #111b21; }
     .media-preview audio { display: block; width: 100%; }
     .media-preview figcaption { margin-top: 6px; color: var(--muted); font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }
+    .media-conversation-link { color: #53bdeb; cursor: pointer; }
     a { color: #53bdeb; }
     @media (max-width: 680px) { main { padding-inline: 10px; } header { margin-inline: -10px; padding-inline: 14px; } .message { max-width: 88%; } }
   </style>
@@ -396,12 +474,12 @@ function renderHtmlExport(input: ArchiveRenderInput): string {
     ${days.map(([day, messages]) => `
       <section>
         <div class="day">${escapeHtml(day)}</div>
-        ${messages.map((message) => renderHtmlMessage(message, input.embeddedMedia)).join('\n')}
+        ${messages.map((message) => renderHtmlMessage(message, input.embeddedMedia, input.linkedMediaUrlForId, avatarAssets)).join('\n')}
       </section>
     `).join('\n')}
     </section>
     <section id="media-panel" class="tab-panel">
-      <div class="media-list">${media.map((entry) => renderHtmlMediaItem(entry, input.embeddedMedia)).join('\n')}</div>
+      <div class="media-list">${media.map((entry) => renderHtmlMediaItem(entry)).join('\n')}</div>
     </section>
   </main>
 </body>
@@ -410,6 +488,7 @@ function renderHtmlExport(input: ArchiveRenderInput): string {
 
 function renderPdfHtmlExport(input: ArchiveRenderInput): string {
   const days = groupMessagesByDay(input.messages);
+  const avatarAssets = collectAvatarAssets(input.messages);
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -431,7 +510,9 @@ function renderPdfHtmlExport(input: ArchiveRenderInput): string {
     .outgoing .message { background: #005c4b; }
     .system .message { max-width: 82%; border: 1px solid rgba(134,150,160,.3); background: #182229; }
     .avatar { width: 22px; height: 22px; flex: 0 0 22px; border-radius: 50%; object-fit: cover; background: #2a3942; }
+    .avatar-image { background-position: center; background-repeat: no-repeat; background-size: cover; }
     .avatar-fallback { display: grid; place-items: center; color: #d1d7db; font-size: 9px; font-weight: 700; }
+    ${renderAvatarAssetCss(avatarAssets)}
     .message-head { display: flex; gap: 8px; align-items: baseline; color: #8696a0; font-size: 9px; margin-bottom: 3px; }
     .author { color: #53bdeb; font-weight: 700; }
     .outgoing .author { color: #d9fdd3; }
@@ -473,7 +554,7 @@ function renderPdfHtmlExport(input: ArchiveRenderInput): string {
     ${days.map(([day, messages]) => `
       <section>
         <div class="day">${escapeHtml(day)}</div>
-        ${messages.map((message) => renderPdfMessage(message, input.embeddedMedia)).join('\n')}
+        ${messages.map((message) => renderPdfMessage(message, input.embeddedMedia, avatarAssets)).join('\n')}
       </section>
     `).join('\n')}
   </main>
@@ -481,24 +562,33 @@ function renderPdfHtmlExport(input: ArchiveRenderInput): string {
 </html>`;
 }
 
-function renderHtmlMessage(message: ChatArchiveTranscriptMessage, embeddedMedia: Map<string, EmbeddedArchiveMedia>): string {
+function renderHtmlMessage(
+  message: ChatArchiveTranscriptMessage,
+  embeddedMedia: Map<string, EmbeddedArchiveMedia>,
+  linkedMediaUrlForId: ((mediaId: string) => string) | undefined,
+  avatarAssets: Map<string, string>
+): string {
   if (message.reactionEvent) {
-    return renderReactionEvent(message);
+    return renderReactionEvent(message, avatarAssets);
   }
   if (message.objectStateEvent) {
-    return renderObjectStateEvent(message);
+    return renderObjectStateEvent(message, avatarAssets);
   }
-  const body = renderHtmlMessageBody(message, embeddedMedia);
+  const body = renderHtmlMessageBody(message, embeddedMedia, linkedMediaUrlForId);
   const article = `<article class="message">
     <div class="message-head"><span class="author">${escapeHtml(message.author.name)}</span><time>${escapeHtml(message.timestamp.toISOString())}</time></div>
     ${renderReply(message)}
     <div class="body">${body}</div>
     ${renderReactions(message)}
   </article>`;
-  return renderBubbleRow(message.direction, message.author, article);
+  return renderBubbleRow(message.direction, message.author, article, avatarAssets);
 }
 
-function renderHtmlMessageBody(message: ChatArchiveTranscriptMessage, embeddedMedia: Map<string, EmbeddedArchiveMedia>): string {
+function renderHtmlMessageBody(
+  message: ChatArchiveTranscriptMessage,
+  embeddedMedia: Map<string, EmbeddedArchiveMedia>,
+  linkedMediaUrlForId: ((mediaId: string) => string) | undefined
+): string {
   const blocks = message.text
     ? [linkify(escapeHtml(message.text))]
     : message.media.length === 0
@@ -508,17 +598,21 @@ function renderHtmlMessageBody(message: ChatArchiveTranscriptMessage, embeddedMe
     blocks.push(renderObjectViewHtml(message));
   }
   for (const media of mediaForMessage(message)) {
-    blocks.push(renderHtmlMedia(media, embeddedMedia.get(media.id)));
+    blocks.push(renderHtmlMedia(media, embeddedMedia.get(media.id), linkedMediaUrlForId));
   }
   return blocks.join('\n');
 }
 
-function renderPdfMessage(message: ChatArchiveTranscriptMessage, embeddedMedia: Map<string, EmbeddedArchiveMedia>): string {
+function renderPdfMessage(
+  message: ChatArchiveTranscriptMessage,
+  embeddedMedia: Map<string, EmbeddedArchiveMedia>,
+  avatarAssets: Map<string, string>
+): string {
   if (message.reactionEvent) {
-    return renderReactionEvent(message);
+    return renderReactionEvent(message, avatarAssets);
   }
   if (message.objectStateEvent) {
-    return renderObjectStateEvent(message);
+    return renderObjectStateEvent(message, avatarAssets);
   }
   const body = renderPdfMessageBody(message, embeddedMedia);
   const article = `<article class="message">
@@ -527,7 +621,7 @@ function renderPdfMessage(message: ChatArchiveTranscriptMessage, embeddedMedia: 
     <div class="body">${body}</div>
     ${renderReactions(message)}
   </article>`;
-  return renderBubbleRow(message.direction, message.author, article);
+  return renderBubbleRow(message.direction, message.author, article, avatarAssets);
 }
 
 function renderPdfMessageBody(message: ChatArchiveTranscriptMessage, embeddedMedia: Map<string, EmbeddedArchiveMedia>): string {
@@ -556,7 +650,7 @@ function renderReply(message: ChatArchiveTranscriptMessage): string {
   </div>`;
 }
 
-function renderReactionEvent(message: ChatArchiveTranscriptMessage): string {
+function renderReactionEvent(message: ChatArchiveTranscriptMessage, avatarAssets: Map<string, string>): string {
   const event = message.reactionEvent;
   if (!event) {
     return '';
@@ -571,10 +665,10 @@ function renderReactionEvent(message: ChatArchiveTranscriptMessage): string {
     </div>
     <div class="reaction-event-emoji">${escapeHtml(event.emoji)}</div>
   </article>`;
-  return renderBubbleRow('system', event.reactor, article);
+  return renderBubbleRow('system', event.reactor, article, avatarAssets);
 }
 
-function renderObjectStateEvent(message: ChatArchiveTranscriptMessage): string {
+function renderObjectStateEvent(message: ChatArchiveTranscriptMessage, avatarAssets: Map<string, string>): string {
   const event = message.objectStateEvent;
   if (!event) {
     return '';
@@ -589,7 +683,7 @@ function renderObjectStateEvent(message: ChatArchiveTranscriptMessage): string {
     </div>
     <div class="object-event-value">${escapeHtml(message.text)}</div>
   </article>`;
-  return renderBubbleRow('system', event.actor, article);
+  return renderBubbleRow('system', event.actor, article, avatarAssets);
 }
 
 function objectStateEventAction(message: ChatArchiveTranscriptMessage): string {
@@ -722,19 +816,49 @@ function locationViewText(location: ChatArchiveLocationSummary): string {
 function renderBubbleRow(
   direction: ChatArchiveTranscriptMessage['direction'],
   author: ChatArchiveTranscriptIdentity,
-  article: string
+  article: string,
+  avatarAssets: Map<string, string>
 ): string {
-  const avatar = renderAvatar(author);
+  const avatar = renderAvatar(author, avatarAssets);
   const content = direction === 'outgoing' ? `${article}${avatar}` : `${avatar}${article}`;
   return `<div class="message-row ${direction}">${content}</div>`;
 }
 
-function renderAvatar(identity: ChatArchiveTranscriptIdentity): string {
-  if (identity.avatarDataUrl) {
-    return `<img class="avatar" src="${escapeHtml(identity.avatarDataUrl)}" alt="${escapeHtml(`${identity.name} profile picture`)}">`;
+function renderAvatar(identity: ChatArchiveTranscriptIdentity, avatarAssets: Map<string, string>): string {
+  const avatarClass = identity.avatarDataUrl ? avatarAssets.get(identity.avatarDataUrl) : undefined;
+  if (avatarClass) {
+    return `<span class="avatar avatar-image ${avatarClass}" role="img" aria-label="${escapeHtml(`${identity.name} profile picture`)}"></span>`;
   }
   const initial = Array.from(identity.name.trim())[0]?.toLocaleUpperCase() ?? '?';
   return `<span class="avatar avatar-fallback" aria-label="${escapeHtml(identity.name)}">${escapeHtml(initial)}</span>`;
+}
+
+function collectAvatarAssets(messages: ChatArchiveTranscriptMessage[]): Map<string, string> {
+  const urls = uniqueStrings(messages.flatMap((message) => [
+    message.author.avatarDataUrl,
+    message.reactionEvent?.reactor.avatarDataUrl,
+    message.objectStateEvent?.actor.avatarDataUrl
+  ].filter((value): value is string => Boolean(value))));
+  const assets = new Map<string, string>();
+  let embeddedCharacters = 0;
+  for (const url of urls) {
+    if (!isSafeAvatarDataUrl(url) || embeddedCharacters + url.length > MAX_EMBEDDED_AVATAR_DATA_URL_CHARS) {
+      continue;
+    }
+    embeddedCharacters += url.length;
+    assets.set(url, `archive-avatar-${assets.size}`);
+  }
+  return assets;
+}
+
+function isSafeAvatarDataUrl(value: string): boolean {
+  return /^data:image\/(?:avif|bmp|gif|jpeg|png|webp);base64,[a-z0-9+/]*={0,2}$/i.test(value);
+}
+
+function renderAvatarAssetCss(assets: Map<string, string>): string {
+  return [...assets.entries()]
+    .map(([url, className]) => `.${className} { background-image: url("${url}"); }`)
+    .join('\n    ');
 }
 
 function replyText(reply: NonNullable<ChatArchiveTranscriptMessage['reply']>): string {
@@ -774,29 +898,36 @@ function sentenceCase(value: string): string {
 
 function renderHtmlMedia(
   media: ChatArchiveMediaSummary,
-  embedded: EmbeddedArchiveMedia | undefined
+  embedded: EmbeddedArchiveMedia | undefined,
+  linkedMediaUrlForId: ((mediaId: string) => string) | undefined
 ): string {
   const label = mediaDisplayName(media);
-  if (!embedded) {
-    return `<div class="meta">${escapeHtml(label)}<div>Attachment not retained</div></div>`;
+  const source = embedded?.dataUrl ?? (media.hasBinary ? linkedMediaUrlForId?.(media.id) : undefined);
+  const mimeType = normalizedArchiveMediaMimeType(embedded?.mimeType ?? media.mimeType);
+  const anchorId = archiveMediaAnchorId(media.id);
+  if (!source) {
+    const availability = media.hasBinary
+      ? 'Attachment retained; omitted from this export to keep it a manageable size.'
+      : 'Attachment not retained.';
+    return `<div class="meta" id="${escapeHtml(anchorId)}">${escapeHtml(label)}<div>${escapeHtml(availability)}</div></div>`;
   }
-  if (embedded.mimeType.startsWith('image/')) {
-    return `<figure class="media-preview">
-      <img src="${escapeHtml(embedded.dataUrl)}" alt="${escapeHtml(label)}">
+  if (isSafeInlineArchiveMediaMimeType(mimeType) && mimeType.startsWith('image/')) {
+    return `<figure class="media-preview" id="${escapeHtml(anchorId)}">
+      <img loading="lazy" decoding="async" src="${escapeHtml(source)}" alt="${escapeHtml(label)}">
     </figure>`;
   }
-  if (embedded.mimeType.startsWith('video/')) {
-    return `<figure class="media-preview">
-      <video controls src="${escapeHtml(embedded.dataUrl)}"></video>
+  if (isSafeInlineArchiveMediaMimeType(mimeType) && mimeType.startsWith('video/')) {
+    return `<figure class="media-preview" id="${escapeHtml(anchorId)}">
+      <video controls preload="none" src="${escapeHtml(source)}"></video>
     </figure>`;
   }
-  if (embedded.mimeType.startsWith('audio/')) {
-    return `<figure class="media-preview">
-      <audio controls src="${escapeHtml(embedded.dataUrl)}"></audio>
+  if (isSafeInlineArchiveMediaMimeType(mimeType) && mimeType.startsWith('audio/')) {
+    return `<figure class="media-preview" id="${escapeHtml(anchorId)}">
+      <audio controls preload="none" src="${escapeHtml(source)}"></audio>
     </figure>`;
   }
-  const downloadName = safeMediaFilename(media.filename ?? embedded.filename) ?? 'attachment';
-  return `<div class="meta"><a href="${escapeHtml(embedded.dataUrl)}" download="${escapeHtml(downloadName)}">Download ${escapeHtml(label)}</a></div>`;
+  const downloadName = safeMediaFilename(media.filename ?? embedded?.filename) ?? 'attachment';
+  return `<div class="meta" id="${escapeHtml(anchorId)}"><a href="${escapeHtml(source)}" download="${escapeHtml(downloadName)}">Download ${escapeHtml(label)}</a></div>`;
 }
 
 function renderPdfMedia(media: ChatArchiveMediaSummary, embedded: EmbeddedArchiveMedia | undefined): string {
@@ -812,13 +943,17 @@ function renderPdfMedia(media: ChatArchiveMediaSummary, embedded: EmbeddedArchiv
   return `<div class="media-note">${escapeHtml(label)}<div>${escapeHtml(retained)}</div></div>`;
 }
 
-function renderHtmlMediaItem(entry: ChatArchiveMediaItem, embeddedMedia: Map<string, EmbeddedArchiveMedia>): string {
-  const embedded = embeddedMedia.get(entry.media.id);
+function renderHtmlMediaItem(entry: ChatArchiveMediaItem): string {
   return `<article class="media-item">
     <div class="message-head"><span class="author">${escapeHtml(entry.message.author.name)}</span><time>${escapeHtml(entry.message.timestamp.toISOString())}</time></div>
-    <div>${renderHtmlMedia(entry.media, embedded)}</div>
+    <div>${escapeHtml(mediaDisplayName(entry.media))}</div>
+    <div><label class="media-conversation-link" for="archive-tab-messages">Show messages</label></div>
     ${entry.message.text ? `<div class="meta">Caption: ${escapeHtml(entry.message.text)}</div>` : ''}
   </article>`;
+}
+
+function archiveMediaAnchorId(mediaId: string): string {
+  return `archive-media-${encodeURIComponent(mediaId)}`;
 }
 
 interface ChatArchiveMediaItem {
