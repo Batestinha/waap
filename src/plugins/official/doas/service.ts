@@ -181,7 +181,26 @@ export async function reconcileDoasPoll(
   });
 }
 
-export function registerDoasServices(context: PluginServiceRegistrationContext) {
+type DoasPollServiceRegistration = {
+  serviceId: typeof DOAS_POLL_SERVICE_ID;
+  methods: [{
+    name: typeof DOAS_POLL_PUBLISH_METHOD;
+    access: 'mutation';
+    inputSchema: typeof doasPollPublishInputSchema;
+    outputSchema: typeof doasPollPublishOutputSchema;
+    handler(input: DoasPollPublishInput, call: PluginServiceCallContext): Promise<OutboundSendResult>;
+  }, {
+    name: typeof DOAS_POLL_RECONCILE_METHOD;
+    access: 'read';
+    inputSchema: typeof doasPollReconcileInputSchema;
+    outputSchema: typeof doasPollReconcileOutputSchema;
+    handler(input: DoasPollReconcileInput, call: PluginServiceCallContext): Promise<PollSendReceipt>;
+  }];
+};
+
+export function registerDoasServices(
+  context: PluginServiceRegistrationContext
+): DoasPollServiceRegistration[] {
   return [{
     serviceId: DOAS_POLL_SERVICE_ID,
     methods: [{

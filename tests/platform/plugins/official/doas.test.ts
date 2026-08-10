@@ -927,7 +927,7 @@ describe('official.doas', () => {
     } as never);
     const publish = registrations[0]!.methods.find((method) => method.name === 'publish')!;
     const originalPublish = publish.handler;
-    publish.handler = async (input: never, call) => {
+    publish.handler = async (input, call) => {
       call.signal?.addEventListener('abort', observedAbort, { once: true });
       return originalPublish(input, call);
     };

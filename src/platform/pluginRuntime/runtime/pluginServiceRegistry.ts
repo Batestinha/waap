@@ -433,8 +433,8 @@ export class PluginServiceRegistry implements PluginServiceRegistryProvider {
 }
 
 function settlePluginService<T>(promise: Promise<T>): Promise<PluginServiceOutcome<T>> {
-  return promise.then<PluginServiceOutcome<T>>(
-    (value) => ({ status: 'fulfilled', value }),
-    (reason: unknown) => ({ status: 'rejected', reason })
+  return promise.then(
+    (value): PluginServiceOutcome<T> => ({ status: 'fulfilled', value }),
+    (reason: unknown): PluginServiceOutcome<T> => ({ status: 'rejected', reason })
   );
 }
