@@ -18,13 +18,14 @@ const maxArchiveShadowMutationBatch = 1000
 const maxObjectStateEventReadback = 5000
 
 type pollCreationRecord struct {
-	AccountID          string
-	CanonicalMessageID string
-	StanzaID           string
-	ChatID             string
-	CreatorWID         string
-	Options            []pollOptionRecord
-	CreatedAt          time.Time
+	AccountID            string
+	CanonicalMessageID   string
+	StanzaID             string
+	ChatID               string
+	CreatorWID           string
+	Options              []pollOptionRecord
+	CreatedAt            time.Time
+	VoteHistoryStartedAt *time.Time
 }
 
 type pollOptionRecord struct {
@@ -46,7 +47,7 @@ type pollRegistry interface {
 	RegisterCreation(context.Context, pollCreationRecord) error
 	ResolveCreation(context.Context, string, string) (pollCreationRecord, bool, error)
 	StorePollVote(context.Context, string, rpc.PollVoteUpdate) error
-	ReadVotes(context.Context, string, string) (pollCreationRecord, []rpc.PollVoteUpdate, bool, error)
+	ReadVotes(context.Context, string, string, *time.Time) (pollCreationRecord, []rpc.PollVoteUpdate, bool, error)
 	StoreObjectStateEvent(context.Context, string, rpc.ObjectStateUpdate) error
 	ReadObjectStateEvents(context.Context, string, string, int) ([]rpc.PollVoteUpdate, []rpc.ObjectStateUpdate, error)
 	AcknowledgeObjectStateEvents(context.Context, string, []string) (int64, error)
@@ -91,6 +92,8 @@ func (s *sqlPollRegistry) migrate(ctx context.Context) error {
 			PRIMARY KEY (account_id, canonical_message_id),
 			UNIQUE (account_id, stanza_id)
 		)`,
+		`ALTER TABLE wabp_poll_creations
+			ADD COLUMN IF NOT EXISTS vote_history_started_at TIMESTAMPTZ`,
 		`CREATE TABLE IF NOT EXISTS wabp_poll_votes (
 			account_id TEXT NOT NULL,
 			canonical_message_id TEXT NOT NULL,
@@ -112,6 +115,28 @@ func (s *sqlPollRegistry) migrate(ctx context.Context) error {
 			ADD COLUMN IF NOT EXISTS source_wa_msg_id TEXT NOT NULL DEFAULT ''`,
 		`CREATE INDEX IF NOT EXISTS wabp_poll_votes_poll_idx
 			ON wabp_poll_votes(account_id, canonical_message_id, interacted_at)`,
+		`CREATE TABLE IF NOT EXISTS wabp_poll_vote_history (
+			account_id TEXT NOT NULL,
+			canonical_message_id TEXT NOT NULL,
+			source_wa_msg_id TEXT NOT NULL,
+			voter_wid TEXT NOT NULL,
+			poll_chat_id TEXT NOT NULL,
+			from_me BOOLEAN,
+			selected_options_json JSONB NOT NULL,
+			selected_option_ids_json JSONB NOT NULL,
+			selected_option_names_json JSONB NOT NULL,
+			selected_option_numbers_json JSONB NOT NULL,
+			interacted_at TIMESTAMPTZ NOT NULL,
+			payload_completeness INTEGER NOT NULL DEFAULT 0,
+			PRIMARY KEY (account_id, canonical_message_id, voter_wid, source_wa_msg_id),
+			FOREIGN KEY (account_id, canonical_message_id)
+				REFERENCES wabp_poll_creations(account_id, canonical_message_id)
+				ON DELETE CASCADE
+		)`,
+		`CREATE INDEX IF NOT EXISTS wabp_poll_vote_history_poll_idx
+			ON wabp_poll_vote_history(
+				account_id, canonical_message_id, voter_wid, interacted_at DESC, source_wa_msg_id DESC
+			)`,
 		`CREATE TABLE IF NOT EXISTS wabp_object_state_events (
 			account_id TEXT NOT NULL,
 			source_wa_msg_id TEXT NOT NULL,
@@ -145,14 +170,15 @@ func (s *sqlPollRegistry) RegisterCreation(ctx context.Context, creation pollCre
 	}
 	_, err = s.db.ExecContext(ctx, `
 		INSERT INTO wabp_poll_creations (
-			account_id, canonical_message_id, stanza_id, chat_id, creator_wid, options_json, created_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7)
+			account_id, canonical_message_id, stanza_id, chat_id, creator_wid, options_json,
+			created_at, vote_history_started_at
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 		ON CONFLICT (account_id, stanza_id) DO UPDATE SET
 			chat_id = EXCLUDED.chat_id,
 			creator_wid = EXCLUDED.creator_wid,
 			options_json = EXCLUDED.options_json
 	`, creation.AccountID, creation.CanonicalMessageID, creation.StanzaID, creation.ChatID,
-		creation.CreatorWID, optionsJSON, creation.CreatedAt)
+		creation.CreatorWID, optionsJSON, creation.CreatedAt, creation.VoteHistoryStartedAt)
 	if err != nil {
 		return fmt.Errorf("register poll creation %q: %w", creation.CanonicalMessageID, err)
 	}
@@ -166,7 +192,8 @@ func (s *sqlPollRegistry) ResolveCreation(
 ) (pollCreationRecord, bool, error) {
 	stanzaID := pollStanzaID(messageID)
 	row := s.db.QueryRowContext(ctx, `
-		SELECT account_id, canonical_message_id, stanza_id, chat_id, creator_wid, options_json, created_at
+		SELECT account_id, canonical_message_id, stanza_id, chat_id, creator_wid, options_json,
+			created_at, vote_history_started_at
 		FROM wabp_poll_creations
 		WHERE account_id = $1
 			AND (canonical_message_id = $2 OR stanza_id = $3)
@@ -183,6 +210,7 @@ func (s *sqlPollRegistry) ResolveCreation(
 		&creation.CreatorWID,
 		&optionsJSON,
 		&creation.CreatedAt,
+		&creation.VoteHistoryStartedAt,
 	); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return pollCreationRecord{}, false, nil
@@ -252,23 +280,98 @@ func storeCurrentPollVote(
 	return nil
 }
 
+func storeHistoricalPollVote(
+	ctx context.Context,
+	executor sqlContextExecutor,
+	accountID string,
+	vote rpc.PollVoteUpdate,
+) error {
+	optionsJSON, err := json.Marshal(vote.SelectedOptions)
+	if err != nil {
+		return fmt.Errorf("encode historical selected poll options: %w", err)
+	}
+	optionIDsJSON, err := json.Marshal(vote.SelectedOptionIDs)
+	if err != nil {
+		return fmt.Errorf("encode historical selected poll option ids: %w", err)
+	}
+	optionNamesJSON, err := json.Marshal(vote.SelectedOptionNames)
+	if err != nil {
+		return fmt.Errorf("encode historical selected poll option names: %w", err)
+	}
+	optionNumbersJSON, err := json.Marshal(vote.SelectedOptionNumbers)
+	if err != nil {
+		return fmt.Errorf("encode historical selected poll option numbers: %w", err)
+	}
+	interactedAt, err := time.Parse(time.RFC3339Nano, vote.InteractedAt)
+	if err != nil {
+		return fmt.Errorf("parse historical poll vote interaction time: %w", err)
+	}
+	_, err = executor.ExecContext(ctx, `
+		INSERT INTO wabp_poll_vote_history (
+			account_id, canonical_message_id, source_wa_msg_id, voter_wid, poll_chat_id, from_me,
+			selected_options_json, selected_option_ids_json, selected_option_names_json,
+			selected_option_numbers_json, interacted_at, payload_completeness
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+		ON CONFLICT (account_id, canonical_message_id, voter_wid, source_wa_msg_id) DO UPDATE SET
+			poll_chat_id = EXCLUDED.poll_chat_id,
+			from_me = EXCLUDED.from_me,
+			selected_options_json = EXCLUDED.selected_options_json,
+			selected_option_ids_json = EXCLUDED.selected_option_ids_json,
+			selected_option_names_json = EXCLUDED.selected_option_names_json,
+			selected_option_numbers_json = EXCLUDED.selected_option_numbers_json,
+			interacted_at = LEAST(wabp_poll_vote_history.interacted_at, EXCLUDED.interacted_at),
+			payload_completeness = EXCLUDED.payload_completeness
+		WHERE EXCLUDED.payload_completeness > wabp_poll_vote_history.payload_completeness
+	`, strings.TrimSpace(accountID), vote.PollWaMsgID, vote.SourceWaMsgID, vote.VoterWid, vote.PollChatID,
+		vote.FromMe, optionsJSON, optionIDsJSON, optionNamesJSON, optionNumbersJSON, interactedAt,
+		pollVoteEventCompleteness(vote))
+	if err != nil {
+		return fmt.Errorf("persist historical poll vote for %q: %w", vote.PollWaMsgID, err)
+	}
+	return nil
+}
+
 func (s *sqlPollRegistry) ReadVotes(
 	ctx context.Context,
 	accountID string,
 	messageID string,
+	asOf *time.Time,
 ) (pollCreationRecord, []rpc.PollVoteUpdate, bool, error) {
 	creation, found, err := s.ResolveCreation(ctx, accountID, messageID)
 	if err != nil || !found {
 		return creation, nil, found, err
 	}
-	rows, err := s.db.QueryContext(ctx, `
+	if asOf != nil && (creation.VoteHistoryStartedAt == nil || asOf.Before(*creation.VoteHistoryStartedAt)) {
+		return creation, []rpc.PollVoteUpdate{}, true, nil
+	}
+	query := `
 		SELECT source_wa_msg_id, voter_wid, poll_chat_id, from_me, selected_options_json,
 			selected_option_ids_json, selected_option_names_json,
 			selected_option_numbers_json, interacted_at
 		FROM wabp_poll_votes
 		WHERE account_id = $1 AND canonical_message_id = $2
 		ORDER BY interacted_at, voter_wid
-	`, strings.TrimSpace(accountID), creation.CanonicalMessageID)
+	`
+	args := []any{strings.TrimSpace(accountID), creation.CanonicalMessageID}
+	if asOf != nil {
+		query = `
+			SELECT source_wa_msg_id, voter_wid, poll_chat_id, from_me, selected_options_json,
+				selected_option_ids_json, selected_option_names_json,
+				selected_option_numbers_json, interacted_at
+			FROM (
+				SELECT DISTINCT ON (voter_wid)
+					source_wa_msg_id, voter_wid, poll_chat_id, from_me, selected_options_json,
+					selected_option_ids_json, selected_option_names_json,
+					selected_option_numbers_json, interacted_at
+				FROM wabp_poll_vote_history
+				WHERE account_id = $1 AND canonical_message_id = $2 AND interacted_at <= $3
+				ORDER BY voter_wid, interacted_at DESC, source_wa_msg_id DESC
+			) AS latest_votes
+			ORDER BY interacted_at, voter_wid
+		`
+		args = append(args, asOf.UTC())
+	}
+	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return pollCreationRecord{}, nil, false, fmt.Errorf("read poll votes for %q: %w", creation.CanonicalMessageID, err)
 	}
@@ -372,6 +475,9 @@ func (s *sqlPollRegistry) StorePollVote(
 	}
 	defer func() { _ = tx.Rollback() }()
 	if err := storeCurrentPollVote(ctx, tx, accountID, vote); err != nil {
+		return err
+	}
+	if err := storeHistoricalPollVote(ctx, tx, accountID, vote); err != nil {
 		return err
 	}
 	if err := storeObjectStateEvent(

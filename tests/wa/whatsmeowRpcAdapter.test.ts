@@ -1551,6 +1551,26 @@ describe('WhatsmeowRpcAdapter', () => {
     );
   });
 
+  it('requests an authoritative poll snapshot at the supplied cutoff', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
+      pollWaMsgId: 'true_group@g.us_poll_bot@lid',
+      coverage: 'complete',
+      source: 'whatsmeow',
+      votes: []
+    }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+    const asOf = new Date('2026-08-01T12:34:56.789Z');
+
+    await expect(adapter.getPollVotes('true_group@g.us_poll_bot@lid', { asOf })).resolves.toMatchObject({
+      coverage: 'complete',
+      source: 'whatsmeow'
+    });
+    expect(fetchImpl).toHaveBeenCalledWith(
+      'http://127.0.0.1:32145/v1/polls/true_group%40g.us_poll_bot%40lid/votes?asOf=2026-08-01T12%3A34%3A56.789Z',
+      expect.objectContaining({ method: 'GET' })
+    );
+  });
+
   it('accepts a current poll snapshot without an update-message ID', async () => {
     const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
       pollWaMsgId: 'true_group@g.us_poll_bot@lid',

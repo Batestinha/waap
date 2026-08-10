@@ -56,6 +56,7 @@ import type {
   OutboundSendResult,
   PollVoteEvent,
   PollVoteReadback,
+  PollVoteReadbackOptions,
   PollVoteSnapshot,
   PrivateDeliveryFallback,
   QuotedMessageChainOptions,
@@ -422,10 +423,16 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     return this.unsupported('getPrivateProbeStatuses');
   }
 
-  async getPollVotes(pollWaMsgId: string): Promise<PollVoteReadback> {
+  async getPollVotes(
+    pollWaMsgId: string,
+    options?: PollVoteReadbackOptions
+  ): Promise<PollVoteReadback> {
+    const asOfQuery = options?.asOf
+      ? `?asOf=${encodeURIComponent(options.asOf.toISOString())}`
+      : '';
     const readback = await this.request<RpcPollVoteReadback>(
       'GET',
-      `/v1/polls/${encodeURIComponent(pollWaMsgId)}/votes`
+      `/v1/polls/${encodeURIComponent(pollWaMsgId)}/votes${asOfQuery}`
     );
     return {
       ...readback,

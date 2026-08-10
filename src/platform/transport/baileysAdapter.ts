@@ -65,6 +65,7 @@ import type {
   OutboundSendResult,
   PollVoteEvent,
   PollVoteReadback,
+  PollVoteReadbackOptions,
   PollVoteSelection,
   ScheduledEventInput,
   SendDocumentOptions,
@@ -535,13 +536,18 @@ export class BaileysAdapter implements TransportAdapter {
     });
   }
 
-  async getPollVotes(pollWaMsgId: string): Promise<PollVoteReadback> {
+  async getPollVotes(
+    pollWaMsgId: string,
+    options?: PollVoteReadbackOptions
+  ): Promise<PollVoteReadback> {
     return {
       pollWaMsgId,
       coverage: 'incomplete',
       source: 'baileys',
       votes: [],
-      reason: 'public_poll_readback_unsupported'
+      reason: options?.asOf
+        ? 'historical_poll_readback_unsupported'
+        : 'public_poll_readback_unsupported'
     };
   }
 

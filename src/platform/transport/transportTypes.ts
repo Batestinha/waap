@@ -748,6 +748,10 @@ export function validateObjectStateUpdate(value: unknown): boolean {
 
 export type PollVoteReadbackCoverage = 'complete' | 'incomplete';
 
+export interface PollVoteReadbackOptions {
+  asOf?: Date | undefined;
+}
+
 export interface PollVoteReadback {
   pollWaMsgId: string;
   coverage: PollVoteReadbackCoverage;
@@ -936,7 +940,7 @@ export interface TransportAdapter {
     config?: SendPollConfig
   ): Promise<OutboundSendResult>;
   getPrivateProbeStatuses?(): Promise<TransportPrivateProbeHealthReport>;
-  getPollVotes(pollWaMsgId: string): Promise<PollVoteReadback>;
+  getPollVotes(pollWaMsgId: string, options?: PollVoteReadbackOptions): Promise<PollVoteReadback>;
   deleteArchiveShadows?(input: ArchiveShadowDeleteInput): Promise<ArchiveShadowMutationResult>;
   pruneArchiveShadows?(before: Date, limit?: number): Promise<ArchiveShadowMutationResult>;
   syncChatHistory?(chatId: string): Promise<boolean>;

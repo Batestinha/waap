@@ -25,6 +25,7 @@ import (
 type memoryPollRegistry struct {
 	creations    map[string]pollCreationRecord
 	votes        map[string]map[string]rpc.PollVoteUpdate
+	voteHistory  map[string]map[string]rpc.PollVoteUpdate
 	pollEvents   map[string]rpc.PollVoteUpdate
 	objectEvents map[string]rpc.ObjectStateUpdate
 }
@@ -33,6 +34,7 @@ func newMemoryPollRegistry() *memoryPollRegistry {
 	return &memoryPollRegistry{
 		creations:    map[string]pollCreationRecord{},
 		votes:        map[string]map[string]rpc.PollVoteUpdate{},
+		voteHistory:  map[string]map[string]rpc.PollVoteUpdate{},
 		pollEvents:   map[string]rpc.PollVoteUpdate{},
 		objectEvents: map[string]rpc.ObjectStateUpdate{},
 	}
@@ -72,6 +74,13 @@ func (m *memoryPollRegistry) StorePollVote(_ context.Context, accountID string, 
 	if !found || existingTimeErr != nil || newer {
 		m.votes[key][vote.VoterWid] = vote
 	}
+	if m.voteHistory[key] == nil {
+		m.voteHistory[key] = map[string]rpc.PollVoteUpdate{}
+	}
+	historyKey := vote.VoterWid + "|" + vote.SourceWaMsgID
+	if existingHistory, exists := m.voteHistory[key][historyKey]; !exists || pollVoteEventCompleteness(vote) > pollVoteEventCompleteness(existingHistory) {
+		m.voteHistory[key][historyKey] = vote
+	}
 	eventKey := accountID + "|" + vote.SourceWaMsgID
 	if existingEvent, exists := m.pollEvents[eventKey]; !exists || pollVoteEventCompleteness(vote) > pollVoteEventCompleteness(existingEvent) {
 		m.pollEvents[eventKey] = vote
@@ -83,12 +92,29 @@ func (m *memoryPollRegistry) ReadVotes(
 	ctx context.Context,
 	accountID string,
 	messageID string,
+	asOf *time.Time,
 ) (pollCreationRecord, []rpc.PollVoteUpdate, bool, error) {
 	creation, found, err := m.ResolveCreation(ctx, accountID, messageID)
 	if err != nil || !found {
 		return creation, nil, found, err
 	}
-	rows := m.votes[accountID+"|"+creation.CanonicalMessageID]
+	key := accountID + "|" + creation.CanonicalMessageID
+	rows := m.votes[key]
+	if asOf != nil {
+		rows = map[string]rpc.PollVoteUpdate{}
+		for _, vote := range m.voteHistory[key] {
+			interactedAt, parseErr := time.Parse(time.RFC3339Nano, vote.InteractedAt)
+			if parseErr != nil || interactedAt.After(*asOf) {
+				continue
+			}
+			existing, exists := rows[vote.VoterWid]
+			existingAt, existingParseErr := time.Parse(time.RFC3339Nano, existing.InteractedAt)
+			if !exists || existingParseErr != nil || interactedAt.After(existingAt) ||
+				(interactedAt.Equal(existingAt) && vote.SourceWaMsgID > existing.SourceWaMsgID) {
+				rows[vote.VoterWid] = vote
+			}
+		}
+	}
 	votes := make([]rpc.PollVoteUpdate, 0, len(rows))
 	for _, vote := range rows {
 		votes = append(votes, vote)
@@ -241,6 +267,7 @@ func (m *memoryPollRegistry) DeleteArchiveShadows(
 		if canonicalMatch || stanzaMatch || chatMatch {
 			delete(m.creations, key)
 			delete(m.votes, accountID+"|"+creation.CanonicalMessageID)
+			delete(m.voteHistory, accountID+"|"+creation.CanonicalMessageID)
 			result.PollCreations++
 		}
 	}
@@ -471,6 +498,160 @@ func TestPollVotesEndpointDistinguishesCompleteEmptyFromUnknown(t *testing.T) {
 	}
 }
 
+func TestPollVotesEndpointReadsLatestBallotAtExactCutoff(t *testing.T) {
+	registry := newMemoryPollRegistry()
+	server := NewServer(Config{})
+	server.polls = registry
+	server.pollAccountID = "account@c.us"
+	base := time.Date(2026, 8, 1, 12, 0, 0, 0, time.UTC)
+	creation := pollCreationRecord{
+		AccountID:            server.pollAccountID,
+		CanonicalMessageID:   "true_group@g.us_poll-1_account@c.us",
+		StanzaID:             "poll-1",
+		ChatID:               "group@g.us",
+		CreatorWID:           server.pollAccountID,
+		CreatedAt:            base,
+		VoteHistoryStartedAt: &base,
+	}
+	if err := registry.RegisterCreation(context.Background(), creation); err != nil {
+		t.Fatalf("RegisterCreation() error = %v", err)
+	}
+	vote := func(source string, at time.Time, option string) rpc.PollVoteUpdate {
+		selectedNames := []string{}
+		if option != "" {
+			selectedNames = []string{option}
+		}
+		return rpc.PollVoteUpdate{
+			SourceWaMsgID:       source,
+			PollWaMsgID:         creation.CanonicalMessageID,
+			PollChatID:          creation.ChatID,
+			VoterWid:            "member@lid",
+			SelectedOptionNames: selectedNames,
+			InteractedAt:        at.Format(time.RFC3339Nano),
+		}
+	}
+	updates := []rpc.PollVoteUpdate{
+		vote("vote-z", base.Add(2*time.Minute), "Beta"),
+		vote("vote-a", base.Add(2*time.Minute), "Alpha at same timestamp"),
+		vote("vote-first", base.Add(time.Minute), "Alpha"),
+		vote("vote-clear", base.Add(3*time.Minute), ""),
+	}
+	for _, update := range updates {
+		if err := registry.StorePollVote(context.Background(), creation.AccountID, update); err != nil {
+			t.Fatalf("StorePollVote(%q) error = %v", update.SourceWaMsgID, err)
+		}
+	}
+
+	readAt := func(at time.Time) rpc.PollVoteReadback {
+		t.Helper()
+		request := httptest.NewRequest(
+			http.MethodGet,
+			"/v1/polls/poll-1/votes?asOf="+at.Format(time.RFC3339Nano),
+			nil,
+		)
+		request.SetPathValue("messageId", "poll-1")
+		response := httptest.NewRecorder()
+		server.handlePollVotes(response, request)
+		if response.Code != http.StatusOK {
+			t.Fatalf("status = %d, body = %s", response.Code, response.Body.String())
+		}
+		var readback rpc.PollVoteReadback
+		if err := json.NewDecoder(response.Body).Decode(&readback); err != nil {
+			t.Fatalf("decode response: %v", err)
+		}
+		return readback
+	}
+
+	first := readAt(base.Add(time.Minute))
+	if first.Coverage != "complete" || len(first.Votes) != 1 || first.Votes[0].SelectedOptionNames[0] != "Alpha" {
+		t.Fatalf("first cutoff readback = %#v", first)
+	}
+	tied := readAt(base.Add(2 * time.Minute))
+	if tied.Coverage != "complete" || len(tied.Votes) != 1 || tied.Votes[0].SourceWaMsgID != "vote-z" {
+		t.Fatalf("same-time cutoff readback = %#v, want lexical source tie-break", tied)
+	}
+	cleared := readAt(base.Add(3 * time.Minute))
+	if cleared.Coverage != "complete" || len(cleared.Votes) != 1 || len(cleared.Votes[0].SelectedOptionNames) != 0 {
+		t.Fatalf("clear cutoff readback = %#v", cleared)
+	}
+
+	if _, err := registry.AcknowledgeObjectStateEvents(
+		context.Background(),
+		creation.AccountID,
+		[]string{"vote-first", "vote-a", "vote-z", "vote-clear"},
+	); err != nil {
+		t.Fatalf("AcknowledgeObjectStateEvents() error = %v", err)
+	}
+	retained := readAt(base.Add(2 * time.Minute))
+	if retained.Coverage != "complete" || len(retained.Votes) != 1 || retained.Votes[0].SourceWaMsgID != "vote-z" {
+		t.Fatalf("history after archive acknowledgement = %#v", retained)
+	}
+
+	predates := readAt(base.Add(-time.Nanosecond))
+	if predates.Coverage != "incomplete" || predates.Reason != "as_of_predates_poll_vote_history" || len(predates.Votes) != 0 {
+		t.Fatalf("pre-history cutoff readback = %#v", predates)
+	}
+}
+
+func TestPollVotesEndpointRejectsInvalidFutureAndUnavailableCutoffs(t *testing.T) {
+	registry := newMemoryPollRegistry()
+	server := NewServer(Config{})
+	server.polls = registry
+	server.pollAccountID = "account@c.us"
+	now := time.Now().UTC()
+	creation := pollCreationRecord{
+		AccountID:          server.pollAccountID,
+		CanonicalMessageID: "poll-1",
+		StanzaID:           "poll-1",
+		ChatID:             "group@g.us",
+		CreatedAt:          now.Add(-time.Hour),
+	}
+	if err := registry.RegisterCreation(context.Background(), creation); err != nil {
+		t.Fatalf("RegisterCreation() error = %v", err)
+	}
+
+	invalid := httptest.NewRequest(http.MethodGet, "/v1/polls/poll-1/votes?asOf=tomorrow", nil)
+	invalid.SetPathValue("messageId", "poll-1")
+	invalidResponse := httptest.NewRecorder()
+	server.handlePollVotes(invalidResponse, invalid)
+	if invalidResponse.Code != http.StatusBadRequest {
+		t.Fatalf("invalid asOf status = %d, body = %s", invalidResponse.Code, invalidResponse.Body.String())
+	}
+
+	unavailable := httptest.NewRequest(
+		http.MethodGet,
+		"/v1/polls/poll-1/votes?asOf="+now.Add(-30*time.Minute).Format(time.RFC3339Nano),
+		nil,
+	)
+	unavailable.SetPathValue("messageId", "poll-1")
+	unavailableResponse := httptest.NewRecorder()
+	server.handlePollVotes(unavailableResponse, unavailable)
+	var unavailableReadback rpc.PollVoteReadback
+	if err := json.NewDecoder(unavailableResponse.Body).Decode(&unavailableReadback); err != nil {
+		t.Fatalf("decode unavailable response: %v", err)
+	}
+	if unavailableResponse.Code != http.StatusOK || unavailableReadback.Coverage != "incomplete" ||
+		unavailableReadback.Reason != "poll_vote_history_unavailable" {
+		t.Fatalf("unavailable asOf response = %d %#v", unavailableResponse.Code, unavailableReadback)
+	}
+
+	future := httptest.NewRequest(
+		http.MethodGet,
+		"/v1/polls/poll-1/votes?asOf="+now.Add(time.Hour).Format(time.RFC3339Nano),
+		nil,
+	)
+	future.SetPathValue("messageId", "poll-1")
+	futureResponse := httptest.NewRecorder()
+	server.handlePollVotes(futureResponse, future)
+	var readback rpc.PollVoteReadback
+	if err := json.NewDecoder(futureResponse.Body).Decode(&readback); err != nil {
+		t.Fatalf("decode future response: %v", err)
+	}
+	if futureResponse.Code != http.StatusOK || readback.Coverage != "incomplete" || readback.Reason != "as_of_in_future" {
+		t.Fatalf("future asOf response = %d %#v", futureResponse.Code, readback)
+	}
+}
+
 func TestPollVoteRegistryReadbackRetainsSourceUpdateMessageID(t *testing.T) {
 	registry := newMemoryPollRegistry()
 	creation := pollCreationRecord{
@@ -494,7 +675,7 @@ func TestPollVoteRegistryReadbackRetainsSourceUpdateMessageID(t *testing.T) {
 	if err := registry.StorePollVote(context.Background(), creation.AccountID, vote); err != nil {
 		t.Fatalf("StorePollVote() error = %v", err)
 	}
-	_, votes, found, err := registry.ReadVotes(context.Background(), creation.AccountID, creation.CanonicalMessageID)
+	_, votes, found, err := registry.ReadVotes(context.Background(), creation.AccountID, creation.CanonicalMessageID, nil)
 	if err != nil || !found || len(votes) != 1 {
 		t.Fatalf("ReadVotes() = %#v, found %t, error %v", votes, found, err)
 	}

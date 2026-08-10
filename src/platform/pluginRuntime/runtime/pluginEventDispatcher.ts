@@ -13,6 +13,7 @@ import type {
   NormalizedMessage,
   NormalizedParticipantChangeEvent,
   PollVoteReadback,
+  PollVoteReadbackOptions,
   PollVoteUpdate,
   GroupCapabilities
 } from '../../transport/transportTypes';
@@ -124,7 +125,10 @@ export interface PluginEventDispatcherDeps {
   botCapabilitiesFor?: ((groupWid: string) => Promise<GroupCapabilities | undefined>) | undefined;
   getGroupParticipants?: NonNullable<PluginRuntimeContext['getGroupParticipants']> | undefined;
   isKnownContact?: NonNullable<PluginRuntimeContext['isKnownContact']> | undefined;
-  pollVoteReadbackFor?: ((pollWaMsgId: string) => Promise<PollVoteReadback>) | undefined;
+  pollVoteReadbackFor?: ((
+    pollWaMsgId: string,
+    options?: PollVoteReadbackOptions
+  ) => Promise<PollVoteReadback>) | undefined;
   resolveIdentityAddress: (wid: string) => Promise<StableIdentityAddressResolution>;
   resolveStableIdentityById?: NonNullable<PluginRuntimeContext['resolveStableIdentityById']> | undefined;
   communityGroupWidForScope?: ((scopeId: string) => Promise<string | undefined>) | undefined;

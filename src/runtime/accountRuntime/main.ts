@@ -809,7 +809,7 @@ async function main(): Promise<void> {
     botCapabilitiesFor: (groupWid) => transport.getGroupCapabilities(groupWid),
     getGroupParticipants: (groupWid) => transport.getGroupParticipants(groupWid),
     isKnownContact: (wid) => transport.isKnownContact(wid),
-    pollVoteReadbackFor: (pollWaMsgId) => transport.getPollVotes(pollWaMsgId),
+    pollVoteReadbackFor: (pollWaMsgId, options) => transport.getPollVotes(pollWaMsgId, options),
     resolveIdentityAddress: (wid) => identityAddresses.resolveStableIdentity(wid),
     resolveStableIdentityById: (identityId) => identityAddresses.resolveStableIdentityById(identityId),
     coveredGroupsForScope: (scopeId) => pluginScopeResolver.resolveGroupsForEffectiveScope(scopeId),
@@ -2023,7 +2023,7 @@ async function main(): Promise<void> {
       resolveIdentityAddress: (wid: string) => identityAddresses.resolveStableIdentity(wid),
       resolveIdentityReference: (reference: string) => identityAddresses.resolveStableIdentityReference(reference),
       resolveStableIdentityById: (identityId: string) => identityAddresses.resolveStableIdentityById(identityId),
-      pollVoteReadbackFor: (pollWaMsgId: string) => transport.getPollVotes(pollWaMsgId),
+      pollVoteReadbackFor: (pollWaMsgId, options) => transport.getPollVotes(pollWaMsgId, options),
       protectedWidsForActions: async () => {
         const [ownerWid, subowners] = await Promise.all([
           ownerManager.getOwnerWid(),
@@ -2161,7 +2161,7 @@ async function main(): Promise<void> {
           ...subowners.map((subowner) => subowner.wid)
         ])];
       },
-      pollVoteReadbackFor: (pollWaMsgId: string) => transport.getPollVotes(pollWaMsgId),
+      pollVoteReadbackFor: (pollWaMsgId, options) => transport.getPollVotes(pollWaMsgId, options),
       communityGroupWidForScope: pluginCommunityOperations.communityGroupWidForScope,
       communityAnnouncementGroupWidForScope: pluginCommunityOperations.communityAnnouncementGroupWidForScope,
       communityParentGroupWidForGroup: pluginCommunityOperations.communityParentGroupWidForGroup,

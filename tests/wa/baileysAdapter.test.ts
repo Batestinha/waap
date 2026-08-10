@@ -12,6 +12,22 @@ import {
 import { OUTBOUND_DOCUMENT_MAX_BYTES } from '../../src/platform/transport/transportFileLoader';
 
 describe('BaileysAdapter', () => {
+  it('fails closed for historical poll vote readback', async () => {
+    const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, {
+      importBaileys: vi.fn()
+    });
+
+    await expect(adapter.getPollVotes('poll-1', {
+      asOf: new Date('2026-08-01T12:00:00.000Z')
+    })).resolves.toEqual({
+      pollWaMsgId: 'poll-1',
+      coverage: 'incomplete',
+      source: 'baileys',
+      votes: [],
+      reason: 'historical_poll_readback_unsupported'
+    });
+  });
+
   it('rejects oversized documents before requiring a socket or sending', async () => {
     const importBaileys = vi.fn(async () => fakeBaileysModule([]));
     const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, { importBaileys });

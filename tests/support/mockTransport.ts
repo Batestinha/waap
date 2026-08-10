@@ -33,6 +33,7 @@ import type {
   NormalizedParticipantChangeEvent,
   OutboundSendResult,
   PollVoteReadback,
+  PollVoteReadbackOptions,
   PollVoteEvent,
   PollVoteUpdate,
   ScheduledEventInput,
@@ -171,7 +172,19 @@ export class MockTransportAdapter implements TransportAdapter {
     };
   }
 
-  async getPollVotes(pollWaMsgId: string): Promise<PollVoteReadback> {
+  async getPollVotes(
+    pollWaMsgId: string,
+    options?: PollVoteReadbackOptions
+  ): Promise<PollVoteReadback> {
+    if (options?.asOf) {
+      return {
+        pollWaMsgId,
+        coverage: 'incomplete',
+        source: 'mock',
+        votes: [],
+        reason: 'historical_poll_readback_unsupported'
+      };
+    }
     return {
       pollWaMsgId,
       coverage: 'complete',

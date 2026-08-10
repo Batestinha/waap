@@ -1706,16 +1706,27 @@ func TestHistoryPollVoteChangeAndClearAreChronologicalAndIdempotentWhenReplayedO
 	if err != nil || !detected || normalizedVote == nil {
 		t.Fatalf("normalizePollVote() = %#v, detected %t, error %v", normalizedVote, detected, err)
 	}
-	if len(registry.votes) != 0 || len(registry.pollEvents) != 0 {
-		t.Fatalf("normalization advanced durable poll state before atomic store: votes %#v events %#v", registry.votes, registry.pollEvents)
+	if len(registry.votes) != 0 || len(registry.voteHistory) != 0 || len(registry.pollEvents) != 0 {
+		t.Fatalf(
+			"normalization advanced durable poll state before atomic store: votes %#v history %#v events %#v",
+			registry.votes,
+			registry.voteHistory,
+			registry.pollEvents,
+		)
 	}
 	if err := server.storeDurablePollVote(normalizedVote); err != nil {
 		t.Fatalf("storeDurablePollVote() error = %v", err)
 	}
-	if len(registry.votes) != 1 || len(registry.pollEvents) != 1 {
-		t.Fatalf("atomic poll store = votes %#v events %#v", registry.votes, registry.pollEvents)
+	if len(registry.votes) != 1 || len(registry.voteHistory) != 1 || len(registry.pollEvents) != 1 {
+		t.Fatalf(
+			"atomic poll store = votes %#v history %#v events %#v",
+			registry.votes,
+			registry.voteHistory,
+			registry.pollEvents,
+		)
 	}
 	registry.votes = map[string]map[string]rpc.PollVoteUpdate{}
+	registry.voteHistory = map[string]map[string]rpc.PollVoteUpdate{}
 	registry.pollEvents = map[string]rpc.PollVoteUpdate{}
 
 	server.storeParsedHistoryMessages([]*events.Message{clear, vote, origin, change})
@@ -1732,6 +1743,7 @@ func TestHistoryPollVoteChangeAndClearAreChronologicalAndIdempotentWhenReplayedO
 		context.Background(),
 		server.pollAccountID,
 		messages[0].ID,
+		nil,
 	)
 	if err != nil || !found || len(currentVotes) != 1 {
 		t.Fatalf("ReadVotes() = %#v, found %t, error %v", currentVotes, found, err)

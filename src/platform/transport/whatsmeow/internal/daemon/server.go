@@ -442,12 +442,26 @@ func (s *Server) handlePollVotes(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "poll message id is required")
 		return
 	}
+	var asOf *time.Time
+	if values, present := r.URL.Query()["asOf"]; present {
+		if len(values) != 1 || strings.TrimSpace(values[0]) == "" {
+			writeError(w, http.StatusBadRequest, "asOf must be one RFC3339 timestamp")
+			return
+		}
+		parsed, parseErr := time.Parse(time.RFC3339Nano, strings.TrimSpace(values[0]))
+		if parseErr != nil {
+			writeError(w, http.StatusBadRequest, "asOf must be an RFC3339 timestamp")
+			return
+		}
+		parsed = parsed.UTC()
+		asOf = &parsed
+	}
 	registry, accountID, err := s.pollRegistryAndAccount()
 	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, err.Error())
 		return
 	}
-	creation, votes, found, err := registry.ReadVotes(r.Context(), accountID, messageID)
+	creation, votes, found, err := registry.ReadVotes(r.Context(), accountID, messageID, asOf)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -461,6 +475,27 @@ func (s *Server) handlePollVotes(w http.ResponseWriter, r *http.Request) {
 			Reason:      "poll_not_registered",
 		})
 		return
+	}
+	if asOf != nil {
+		reason := ""
+		switch {
+		case asOf.After(time.Now().UTC()):
+			reason = "as_of_in_future"
+		case creation.VoteHistoryStartedAt == nil:
+			reason = "poll_vote_history_unavailable"
+		case asOf.Before(*creation.VoteHistoryStartedAt):
+			reason = "as_of_predates_poll_vote_history"
+		}
+		if reason != "" {
+			writeJSON(w, http.StatusOK, rpc.PollVoteReadback{
+				PollWaMsgID: creation.CanonicalMessageID,
+				Coverage:    "incomplete",
+				Source:      providerID,
+				Votes:       []rpc.PollVoteUpdate{},
+				Reason:      reason,
+			})
+			return
+		}
 	}
 	writeJSON(w, http.StatusOK, rpc.PollVoteReadback{
 		PollWaMsgID: creation.CanonicalMessageID,
@@ -2405,7 +2440,7 @@ func (s *Server) storeParsedHistoryMessages(messages []*events.Message) {
 	// updates. History bundles are not guaranteed to be ordered oldest-first.
 	for _, parsed := range messages {
 		normalized := s.normalizeMessage(parsed, true)
-		if err := s.registerPollCreation(context.Background(), normalized, parsed, parsed.Message); err != nil {
+		if err := s.registerHistoricalPollCreation(context.Background(), normalized, parsed, parsed.Message); err != nil {
 			fmt.Fprintf(os.Stderr, "persist history poll creation: %v\n", err)
 		}
 	}
@@ -2853,6 +2888,25 @@ func (s *Server) registerPollCreation(
 	event *events.Message,
 	raw *waE2E.Message,
 ) error {
+	return s.registerPollCreationWithHistory(ctx, normalized, event, raw, true)
+}
+
+func (s *Server) registerHistoricalPollCreation(
+	ctx context.Context,
+	normalized rpc.NormalizedMessage,
+	event *events.Message,
+	raw *waE2E.Message,
+) error {
+	return s.registerPollCreationWithHistory(ctx, normalized, event, raw, false)
+}
+
+func (s *Server) registerPollCreationWithHistory(
+	ctx context.Context,
+	normalized rpc.NormalizedMessage,
+	event *events.Message,
+	raw *waE2E.Message,
+	authoritativeHistory bool,
+) error {
 	creationMessage := pollCreation(raw)
 	if creationMessage == nil && event != nil {
 		creationMessage = pollCreation(event.RawMessage)
@@ -2897,14 +2951,20 @@ func (s *Server) registerPollCreation(
 	if parsedAt, parseErr := time.Parse(time.RFC3339Nano, normalized.Timestamp); parseErr == nil {
 		createdAt = parsedAt.UTC()
 	}
+	var voteHistoryStartedAt *time.Time
+	if authoritativeHistory {
+		startedAt := createdAt
+		voteHistoryStartedAt = &startedAt
+	}
 	return registry.RegisterCreation(ctx, pollCreationRecord{
-		AccountID:          accountID,
-		CanonicalMessageID: normalized.ID,
-		StanzaID:           parsed.stanzaID,
-		ChatID:             normalized.ChatID,
-		CreatorWID:         creatorWID,
-		Options:            options,
-		CreatedAt:          createdAt,
+		AccountID:            accountID,
+		CanonicalMessageID:   normalized.ID,
+		StanzaID:             parsed.stanzaID,
+		ChatID:               normalized.ChatID,
+		CreatorWID:           creatorWID,
+		Options:              options,
+		CreatedAt:            createdAt,
+		VoteHistoryStartedAt: voteHistoryStartedAt,
 	})
 }
 

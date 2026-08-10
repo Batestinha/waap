@@ -25,6 +25,7 @@ import type {
   NormalizedMessage,
   OutboundSendResult,
   PollVoteReadback,
+  PollVoteReadbackOptions,
   QuotePolicy,
   SendTextOptions
 } from '../../transport/transportTypes';
@@ -135,7 +136,7 @@ export interface PluginRuntimeContext {
   resolveIdentityAddress?(wid: string): Promise<StableIdentityAddressResolution>;
   resolveStableIdentityById?(identityId: string): Promise<StableIdentityAddressResolution>;
   protectedWidsForActions?(): Promise<string[]>;
-  pollVoteReadbackFor?(pollWaMsgId: string): Promise<PollVoteReadback>;
+  pollVoteReadbackFor?(pollWaMsgId: string, options?: PollVoteReadbackOptions): Promise<PollVoteReadback>;
   communityGroupWidForScope?(scopeId: string): Promise<string | undefined>;
   communityAnnouncementGroupWidForScope?(scopeId: string): Promise<string | undefined>;
   resolveCommunitySuggestionTarget?(

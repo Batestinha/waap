@@ -88,6 +88,7 @@ import type {
   OutboundSendAttempt,
   OutboundSendResult,
   PollVoteReadback,
+  PollVoteReadbackOptions,
   PollVoteUpdate,
   PrivateDeliveryFallback,
   QuotePolicy,
@@ -606,7 +607,19 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     });
   }
 
-  async getPollVotes(pollWaMsgId: string): Promise<PollVoteReadback> {
+  async getPollVotes(
+    pollWaMsgId: string,
+    options?: PollVoteReadbackOptions
+  ): Promise<PollVoteReadback> {
+    if (options?.asOf) {
+      return {
+        pollWaMsgId,
+        coverage: 'incomplete',
+        source: 'whatsapp-web.js',
+        votes: [],
+        reason: 'historical_poll_readback_unsupported'
+      };
+    }
     const client = this.requireClient();
     const candidatePollWaMsgIds = whatsAppMessageIdAliases(pollWaMsgId);
     const votesByVoter = new Map<string, PollVoteUpdate>();

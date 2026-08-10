@@ -627,6 +627,26 @@ describe('WhatsappWebJsAdapter', () => {
     expect(evaluate).not.toHaveBeenCalled();
   });
 
+  it('fails closed instead of presenting current Web votes as historical coverage', async () => {
+    fake.client = new FakeWhatsappClient();
+    const pollWaMsgId = 'true_group@g.us_3EB0POLL_sender@lid';
+    fake.client.pollVotesByMessageId.set(pollWaMsgId, [{ voter: 'member@lid' }]);
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+
+    await adapter.start({});
+
+    await expect(adapter.getPollVotes(pollWaMsgId, {
+      asOf: new Date('2026-08-01T12:00:00.000Z')
+    })).resolves.toEqual({
+      pollWaMsgId,
+      coverage: 'incomplete',
+      source: 'whatsapp-web.js',
+      votes: [],
+      reason: 'historical_poll_readback_unsupported'
+    });
+    expect(fake.client.pollVoteCalls).toEqual([]);
+  });
+
   it('uses the private poll probe only after public Web readback is empty', async () => {
     fake.client = new FakeWhatsappClient();
     const storedPollId = 'true_group@g.us_3EB0PRIVATE_sender:25@lid';

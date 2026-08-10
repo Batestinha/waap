@@ -21,6 +21,7 @@ import type {
   NormalizedMessage,
   OutboundSendResult,
   PollVoteReadback,
+  PollVoteReadbackOptions,
   PollVoteUpdate,
   SendTextOptions,
   TransportAdapter
@@ -92,7 +93,7 @@ export interface PluginCommandContext {
   resolveIdentityReference?(reference: string): Promise<StableIdentityAddressResolution>;
   resolveStableIdentityById?(identityId: string): Promise<StableIdentityAddressResolution>;
   protectedWidsForActions?(): Promise<string[]>;
-  pollVoteReadbackFor?(pollWaMsgId: string): Promise<PollVoteReadback>;
+  pollVoteReadbackFor?(pollWaMsgId: string, options?: PollVoteReadbackOptions): Promise<PollVoteReadback>;
   communityGroupWidForScope?(scopeId: string): Promise<string | undefined>;
   communityAnnouncementGroupWidForScope?(scopeId: string): Promise<string | undefined>;
   communityParentGroupWidForGroup?(groupWid: string): Promise<string | undefined>;
@@ -206,7 +207,7 @@ export interface PluginServiceRegistrationContext {
   resolveIdentityAddress?(wid: string): Promise<StableIdentityAddressResolution>;
   resolveIdentityReference?(reference: string): Promise<StableIdentityAddressResolution>;
   protectedWidsForActions?(): Promise<string[]>;
-  pollVoteReadbackFor?(pollWaMsgId: string): Promise<PollVoteReadback>;
+  pollVoteReadbackFor?(pollWaMsgId: string, options?: PollVoteReadbackOptions): Promise<PollVoteReadback>;
   communityGroupWidForScope?(scopeId: string): Promise<string | undefined>;
   communityAnnouncementGroupWidForScope?(scopeId: string): Promise<string | undefined>;
   communityParentGroupWidForGroup?(groupWid: string): Promise<string | undefined>;

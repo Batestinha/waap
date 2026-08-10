@@ -207,7 +207,7 @@ async function main(): Promise<void> {
       getGroupParticipants: (groupWid: string) => transport.getGroupParticipants(groupWid),
       isKnownContact: (wid: string) => transport.isKnownContact(wid),
       getCurrentBotWid: async () => transport.getCurrentBotWid().catch(() => undefined),
-      pollVoteReadbackFor: (pollWaMsgId: string) => transport.getPollVotes(pollWaMsgId),
+      pollVoteReadbackFor: (pollWaMsgId, options) => transport.getPollVotes(pollWaMsgId, options),
       communityGroupWidForScope: pluginCommunityOperations.communityGroupWidForScope,
       communityAnnouncementGroupWidForScope: pluginCommunityOperations.communityAnnouncementGroupWidForScope,
       communityParentGroupWidForGroup: pluginCommunityOperations.communityParentGroupWidForGroup,
@@ -262,7 +262,7 @@ async function main(): Promise<void> {
     setGroupSubject: (chatId, subject) => transport.setGroupSubject(chatId, subject),
     resolveIdentityAddress: (wid) => identityAddresses.resolveStableIdentity(wid),
     resolveStableIdentityById: (identityId) => identityAddresses.resolveStableIdentityById(identityId),
-    pollVoteReadbackFor: (pollWaMsgId) => transport.getPollVotes(pollWaMsgId),
+    pollVoteReadbackFor: (pollWaMsgId, options) => transport.getPollVotes(pollWaMsgId, options),
     communityGroupWidForScope: pluginCommunityOperations.communityGroupWidForScope,
     communityAnnouncementGroupWidForScope: pluginCommunityOperations.communityAnnouncementGroupWidForScope,
     resolveCommunitySuggestionTarget:
