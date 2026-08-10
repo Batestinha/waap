@@ -4599,6 +4599,8 @@ describe('official.community-events', () => {
         const eventId = 'evt-pre-create-uncertain';
         const pollWaMsgId = 'poll-pre-create-uncertain';
         const generation = 'uncertain-generation';
+        const cleanupAt = new Date(Date.now() + 86_400_000).toISOString();
+        const recoveryRunAt = new Date(Date.now() - 86_400_000).toISOString();
         const db = eventsDatabase(registry);
         insertEvent(db, eventFixture({
           id: eventId,
@@ -4607,10 +4609,10 @@ describe('official.community-events', () => {
           groupLifecycleStatus: 'none',
           calendarStatus: 'hidden',
           error: 'definitive first rejection',
-          cleanupAt: '2026-08-10T12:00:00.000Z',
+          cleanupAt,
           provisioningRecoveryGeneration: generation,
           provisioningRecoveryAttempt: 1,
-          provisioningRecoveryNextRunAt: '2026-08-09T12:00:00.000Z'
+          provisioningRecoveryNextRunAt: recoveryRunAt
         }));
         upsertVote(
           db,

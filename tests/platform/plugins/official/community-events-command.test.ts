@@ -996,6 +996,7 @@ describe('official.community-events command flow startup', () => {
         expect(harness.doasPollServiceCall).toHaveBeenCalledWith(expect.objectContaining({
           serviceId: DOAS_POLL_SERVICE_ID,
           method: DOAS_POLL_PUBLISH_METHOD,
+          groupWid: 'announce@g.us',
           input: expect.objectContaining({
             groupWid: 'announce@g.us',
             sourcePluginId: EVENTS_PLUGIN_ID

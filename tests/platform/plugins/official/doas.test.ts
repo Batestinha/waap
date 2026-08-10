@@ -7,13 +7,18 @@ import { DOAS_ACTIONS, DOAS_COMMAND_METADATA } from '../../../../src/plugins/off
 import { parseDoasConfig } from '../../../../src/plugins/official/doas/config';
 import { doasPlugin } from '../../../../src/plugins/official/doas';
 import { doasManifest } from '../../../../src/plugins/official/doas/manifest';
-import { publishDoasPoll } from '../../../../src/plugins/official/doas/service';
+import {
+  publishDoasPoll,
+  registerDoasServices
+} from '../../../../src/plugins/official/doas/service';
 import {
   DOAS_POLL_IDEMPOTENCY_KEY_MAX_BYTES,
   doasPollPublishInputSchema
 } from '../../../../src/plugins/official/doas/serviceApi';
 import { resolveDoasFanoutTargets } from '../../../../src/plugins/official/doas/targetResolver';
 import { validatePluginManifest } from '../../../../src/platform/pluginRuntime/manifest';
+import { PluginServiceRegistry } from '../../../../src/platform/pluginRuntime/runtime/pluginServiceRegistry';
+import { logger } from '../../../../src/platform/logging/logger';
 import { MockTransportAdapter } from '../../../support/transportTypes';
 import { commandHarness } from './testUtils';
 import { filterAvailableHelpCommands } from '../../../../src/adminBot/router/helpAvailability';
@@ -22,7 +27,13 @@ import { IdentityAddressTestDouble, identityAddressResolution } from '../../../i
 describe('official.doas', () => {
   it('validates its manifest and default config', () => {
     expect(() => validatePluginManifest(doasManifest)).not.toThrow();
-    expect(doasManifest.version).toBe('0.2.1');
+    expect(doasManifest.version).toBe('0.3.0');
+    expect(doasManifest.services?.find(
+      (service) => service.serviceId === 'official.doas.poll.v1'
+    )?.methods).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: 'publish', access: 'mutation' }),
+      expect.objectContaining({ name: 'reconcilePoll', access: 'read', availability: 'installed' })
+    ]));
     expect(parseDoasConfig({})).toMatchObject({
       enabled: false,
       requireConfirmForHighRisk: true,
@@ -57,6 +68,17 @@ describe('official.doas', () => {
     expect(doasPollPublishInputSchema.safeParse({
       ...input,
       idempotencyKey: '   '
+    }).success).toBe(false);
+    expect(doasPollPublishInputSchema.safeParse({
+      ...input,
+      sourcePluginId: 'official.poll-assistant',
+      historyHoldOwner: 'official.poll-assistant'
+    }).success).toBe(false);
+    expect(doasPollPublishInputSchema.safeParse({
+      ...input,
+      idempotencyKey: 'poll-assistant:publish:poll-1:round:1',
+      sourcePluginId: 'official.somewhere-else',
+      historyHoldOwner: 'official.poll-assistant'
     }).success).toBe(false);
   });
 
@@ -560,6 +582,7 @@ describe('official.doas', () => {
       question: 'Climbing?',
       options: ['Yes', 'No'],
       sourcePluginId: 'official.poll-assistant',
+      historyHoldOwner: 'official.poll-assistant',
       idempotencyKey
     };
 
@@ -574,7 +597,12 @@ describe('official.doas', () => {
       payload: {
         question: 'Climbing?',
         options: ['1) Yes', '2) No'],
-        config: { idempotencyKey, allowMultipleAnswers: false }
+        config: {
+          idempotencyKey,
+          historyHoldOwner: 'official.poll-assistant',
+          requiredProviderId: 'whatsmeow',
+          allowMultipleAnswers: false
+        }
       }
     })));
     expect(audit.record).toHaveBeenCalledTimes(2);
@@ -584,10 +612,365 @@ describe('official.doas', () => {
       groupId: 'group-1',
       metadataJson: expect.objectContaining({
         idempotencyKeyProvided: true,
+        historyHoldOwner: 'official.poll-assistant',
         idempotencyKeySha256: createHash('sha256').update(idempotencyKey).digest('hex')
       })
     }));
     expect(JSON.stringify(audit.record.mock.calls)).not.toContain(idempotencyKey);
+  });
+
+  it('marks pre-send poll publication rejections as definitely not delivered', async () => {
+    const transport = new MockTransportAdapter();
+    await expect(publishDoasPoll({
+      sender: transport,
+      audit: { record: vi.fn().mockResolvedValue(undefined) },
+      enabledFor: vi.fn().mockResolvedValue(false),
+      configFor: vi.fn().mockResolvedValue({ enabled: true })
+    }, {
+      actorWid: 'admin@c.us',
+      actorIdentityId: 'identity-admin',
+      scopeId: 'scope-1',
+      groupWid: 'group@g.us',
+      question: 'Climbing?',
+      options: ['Yes', 'No'],
+      sourcePluginId: 'official.poll-assistant'
+    })).rejects.toMatchObject({
+      certainty: 'not_sent',
+      code: 'delivery_rejected'
+    });
+    expect(transport.sentMessages).toEqual([]);
+  });
+
+  it('classifies a failed capability preflight as definitely not delivered', async () => {
+    const transport = new MockTransportAdapter();
+    const sendPoll = vi.spyOn(transport, 'sendPoll');
+    vi.spyOn(transport, 'getGroupCapabilities').mockRejectedValue(
+      new Error('capability provider is temporarily unavailable')
+    );
+
+    await expect(publishDoasPoll({
+      sender: transport,
+      audit: { record: vi.fn().mockResolvedValue(undefined) },
+      enabledFor: vi.fn().mockResolvedValue(true),
+      configFor: vi.fn().mockResolvedValue({ enabled: true })
+    }, {
+      actorWid: 'admin@c.us',
+      actorIdentityId: 'identity-admin',
+      scopeId: 'scope-1',
+      groupWid: 'group@g.us',
+      question: 'Climbing?',
+      options: ['Yes', 'No'],
+      sourcePluginId: 'official.poll-assistant'
+    })).rejects.toMatchObject({
+      certainty: 'not_sent',
+      code: 'delivery_rejected',
+      cause: expect.any(Error)
+    });
+    expect(sendPoll).not.toHaveBeenCalled();
+  });
+
+  it('rejects forged poll history ownership before invoking the transport', async () => {
+    const transport = new MockTransportAdapter();
+    const registration = registerDoasServices({
+      platform: { transport },
+      audit: { record: vi.fn().mockResolvedValue(undefined) },
+      enabledFor: vi.fn().mockResolvedValue(true),
+      configFor: vi.fn().mockResolvedValue({ enabled: true }),
+      coveredGroupsForScope: vi.fn().mockResolvedValue([{
+        scopeId: 'scope-1',
+        groupId: 'group-id',
+        groupWid: 'group@g.us',
+        managementMode: 'MANAGE'
+      }])
+    } as never)[0];
+    const publish = registration?.methods.find((method) => method.name === 'publish');
+    expect(publish).toBeDefined();
+    const publishHandler = publish!.handler as (
+      input: unknown,
+      call: unknown
+    ) => Promise<unknown>;
+
+    await expect(Promise.resolve().then(() => publishHandler({
+      groupWid: 'group@g.us',
+      question: 'Climbing?',
+      options: ['Yes', 'No'],
+      idempotencyKey: 'poll-assistant:publish:poll-1:round:1',
+      sourcePluginId: 'official.poll-assistant',
+      historyHoldOwner: 'official.poll-assistant'
+    } as never, {
+      callerPluginId: 'official.somewhere-else',
+      providerPluginId: 'official.doas',
+      serviceId: 'official.doas.poll.v1',
+      method: 'publish',
+      scopeId: 'scope-1',
+      groupWid: 'group@g.us',
+      actorIdentityId: 'identity-admin',
+      actorWid: 'admin@c.us'
+    } as never))).rejects.toMatchObject({
+      certainty: 'not_sent',
+      code: 'delivery_rejected'
+    });
+    expect(transport.sentMessages).toEqual([]);
+  });
+
+  it('requires the authoritative caller to declare ownership of retained poll history', async () => {
+    const transport = new MockTransportAdapter();
+    const registration = registerDoasServices({
+      platform: { transport },
+      audit: { record: vi.fn().mockResolvedValue(undefined) },
+      enabledFor: vi.fn().mockResolvedValue(true),
+      configFor: vi.fn().mockResolvedValue({ enabled: true }),
+      coveredGroupsForScope: vi.fn().mockResolvedValue([{
+        scopeId: 'scope-1',
+        groupId: 'group-id',
+        groupWid: 'group@g.us',
+        managementMode: 'MANAGE'
+      }])
+    } as never)[0];
+    const publish = registration?.methods.find((method) => method.name === 'publish');
+    expect(publish).toBeDefined();
+    const input = {
+      groupWid: 'group@g.us',
+      question: 'Climbing?',
+      options: ['Yes', 'No'],
+      idempotencyKey: 'poll-assistant:publish:poll-1:round:1',
+      sourcePluginId: 'official.poll-assistant',
+      historyHoldOwner: 'official.poll-assistant'
+    };
+    const call = {
+      callerPluginId: 'official.poll-assistant',
+      providerPluginId: 'official.doas',
+      serviceId: 'official.doas.poll.v1',
+      method: 'publish',
+      scopeId: 'scope-1',
+      groupWid: 'group@g.us',
+      actorIdentityId: 'identity-admin',
+      actorWid: 'admin@c.us'
+    };
+
+    await expect(Promise.resolve().then(() => publish!.handler(input as never, call)))
+      .rejects.toMatchObject({ certainty: 'not_sent', code: 'delivery_rejected' });
+    expect(transport.sentMessages).toEqual([]);
+
+    await expect(publish!.handler(input as never, {
+      ...call,
+      callerOwnedData: [{ resource: 'transport.poll-history' }]
+    })).resolves.toMatchObject({ messageId: expect.any(String) });
+  });
+
+  it('binds poll publication and receipt reads to the authoritative service-call group', async () => {
+    const receiptRead = vi.fn();
+    const transport = Object.assign(new MockTransportAdapter(), {
+      getPollSendReceipt: receiptRead
+    });
+    const coveredGroupsForScope = vi.fn().mockResolvedValue([{
+      scopeId: 'scope-1',
+      groupId: 'authorized-group-id',
+      groupWid: 'authorized@g.us',
+      managementMode: 'MANAGE'
+    }]);
+    const registration = registerDoasServices({
+      platform: { transport },
+      audit: { record: vi.fn().mockResolvedValue(undefined) },
+      enabledFor: vi.fn().mockResolvedValue(true),
+      configFor: vi.fn().mockResolvedValue({ enabled: true }),
+      coveredGroupsForScope
+    } as never)[0];
+    const publish = registration!.methods.find((method) => method.name === 'publish')!;
+    const reconcile = registration!.methods.find((method) => method.name === 'reconcilePoll')!;
+    const call = {
+      callerPluginId: 'official.poll-assistant',
+      callerOwnedData: [{ resource: 'transport.poll-history' }],
+      providerPluginId: 'official.doas',
+      serviceId: 'official.doas.poll.v1',
+      scopeId: 'scope-1',
+      groupWid: 'authorized@g.us',
+      actorIdentityId: 'identity-admin',
+      actorWid: 'admin@c.us'
+    };
+
+    await expect(Promise.resolve().then(() => publish.handler({
+      groupWid: 'other@g.us',
+      question: 'Climbing?',
+      options: ['Yes', 'No'],
+      idempotencyKey: 'poll-assistant:publish:poll-1:round:1',
+      sourcePluginId: 'official.poll-assistant',
+      historyHoldOwner: 'official.poll-assistant'
+    } as never, { ...call, method: 'publish' } as never))).rejects.toMatchObject({
+      certainty: 'not_sent',
+      code: 'delivery_rejected'
+    });
+    await expect(Promise.resolve().then(() => reconcile.handler({
+      groupWid: 'other@g.us',
+      idempotencyKey: 'poll-assistant:publish:poll-1:round:1'
+    } as never, { ...call, method: 'reconcilePoll' } as never))).rejects.toMatchObject({
+      certainty: 'not_sent',
+      code: 'delivery_rejected'
+    });
+    expect(transport.sentMessages).toEqual([]);
+    expect(receiptRead).not.toHaveBeenCalled();
+
+    await expect(Promise.resolve().then(() => publish.handler({
+      groupWid: 'other@g.us',
+      question: 'Climbing?',
+      options: ['Yes', 'No']
+    } as never, {
+      ...call,
+      method: 'publish',
+      groupWid: 'other@g.us'
+    } as never))).rejects.toMatchObject({
+      certainty: 'not_sent',
+      code: 'delivery_rejected'
+    });
+    expect(transport.sentMessages).toEqual([]);
+
+    coveredGroupsForScope.mockResolvedValueOnce([{
+      scopeId: 'scope-1',
+      groupId: 'authorized-group-id',
+      groupWid: 'authorized@g.us',
+      managementMode: 'OBSERVE'
+    }]);
+    await expect(Promise.resolve().then(() => publish.handler({
+      groupWid: 'authorized@g.us',
+      question: 'Climbing?',
+      options: ['Yes', 'No']
+    } as never, { ...call, method: 'publish' } as never))).rejects.toMatchObject({
+      certainty: 'not_sent',
+      code: 'delivery_rejected'
+    });
+    expect(transport.sentMessages).toEqual([]);
+
+    coveredGroupsForScope.mockRejectedValueOnce(new Error('scope registry unavailable'));
+    await expect(Promise.resolve().then(() => publish.handler({
+      groupWid: 'authorized@g.us',
+      question: 'Climbing?',
+      options: ['Yes', 'No']
+    } as never, { ...call, method: 'publish' } as never))).rejects.toMatchObject({
+      certainty: 'not_sent',
+      code: 'delivery_rejected',
+      cause: expect.any(Error)
+    });
+    expect(transport.sentMessages).toEqual([]);
+  });
+
+  it('rejects a poll when asynchronous preflight crosses the immutable send cutoff', async () => {
+    const transport = new MockTransportAdapter();
+    let now = new Date('2026-08-10T09:59:59.000Z');
+    const sendPoll = vi.spyOn(transport, 'sendPoll');
+    vi.spyOn(transport, 'getGroupCapabilities').mockImplementation(async () => {
+      now = new Date('2026-08-10T10:00:00.000Z');
+      return {
+        botIsMember: true,
+        botIsAdmin: true,
+        botIsSuperAdmin: false,
+        canSend: true,
+        canChangeInfo: true,
+        canAddMembers: true,
+        canRemoveMembers: true,
+        canPromoteDemote: true,
+        canDeleteMessages: true,
+        canApproveMembers: true,
+        canManageInvite: true,
+        canSetSubject: true,
+        canSetDescription: true
+      };
+    });
+
+    await expect(publishDoasPoll({
+      sender: transport,
+      audit: { record: vi.fn().mockResolvedValue(undefined) },
+      enabledFor: vi.fn().mockResolvedValue(true),
+      configFor: vi.fn().mockResolvedValue({ enabled: true }),
+      now: () => now
+    }, {
+      actorWid: 'admin@c.us',
+      actorIdentityId: 'identity-admin',
+      scopeId: 'scope-1',
+      groupWid: 'group@g.us',
+      question: 'Climbing?',
+      options: ['Yes', 'No'],
+      idempotencyKey: 'poll-assistant:publish:poll-1:round:1',
+      notAfter: '2026-08-10T10:00:00.000Z'
+    })).rejects.toMatchObject({
+      certainty: 'not_sent',
+      code: 'send_constraint_expired'
+    });
+    expect(sendPoll).not.toHaveBeenCalled();
+  });
+
+  it('quiesces a timed-out deferred authorization preflight before poll delivery', async () => {
+    let releaseGroupLookup!: () => void;
+    const groupLookup = new Promise<void>((resolve) => {
+      releaseGroupLookup = resolve;
+    });
+    let observedAbort!: () => void;
+    const handlerAborted = new Promise<void>((resolve) => {
+      observedAbort = resolve;
+    });
+    const transport = new MockTransportAdapter();
+    const sendPoll = vi.spyOn(transport, 'sendPoll');
+    const audit = { record: vi.fn().mockResolvedValue(undefined) };
+    const registrations = registerDoasServices({
+      platform: { transport },
+      audit,
+      enabledFor: vi.fn().mockResolvedValue(true),
+      configFor: vi.fn().mockResolvedValue({ enabled: true }),
+      coveredGroupsForScope: vi.fn(async () => {
+        await groupLookup;
+        return [{
+          scopeId: 'scope-1',
+          groupId: 'group-id',
+          groupWid: 'group@g.us',
+          managementMode: 'MANAGE'
+        }];
+      })
+    } as never);
+    const publish = registrations[0]!.methods.find((method) => method.name === 'publish')!;
+    const originalPublish = publish.handler;
+    publish.handler = async (input: never, call) => {
+      call.signal?.addEventListener('abort', observedAbort, { once: true });
+      return originalPublish(input, call);
+    };
+    const registry = new PluginServiceRegistry({
+      pluginManager: { isEnabled: vi.fn().mockResolvedValue(true) },
+      identityAddresses: {
+        resolveStableIdentityById: vi.fn(async (identityId: string) =>
+          identityAddressResolution(
+            'admin@c.us',
+            ['admin@c.us'],
+            undefined,
+            undefined,
+            identityId
+          ))
+      },
+      audit,
+      logger,
+      defaultTimeoutMs: 5
+    });
+    registry.register({ manifest: doasManifest }, registrations);
+
+    const call = registry.forPlugin('official.poll-assistant').call({
+      serviceId: 'official.doas.poll.v1',
+      method: 'publish',
+      scopeId: 'scope-1',
+      actorIdentityId: 'identity-admin',
+      groupId: 'group-id',
+      groupWid: 'group@g.us',
+      input: {
+        groupWid: 'group@g.us',
+        question: 'Climbing?',
+        options: ['Yes', 'No']
+      }
+    });
+
+    await handlerAborted;
+    expect(sendPoll).not.toHaveBeenCalled();
+    releaseGroupLookup();
+    await expect(call).rejects.toMatchObject({
+      certainty: 'not_sent',
+      code: 'delivery_rejected'
+    });
+    expect(sendPoll).not.toHaveBeenCalled();
   });
 
   it('resolves enrolled community child groups for fan-out', async () => {

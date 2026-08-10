@@ -1,7 +1,11 @@
 import type { PluginManifest } from '../../../platform/pluginRuntime/manifest';
 import { doasConfigSchema } from './config';
 import { doasMessages } from './messages';
-import { DOAS_POLL_PUBLISH_METHOD, DOAS_POLL_SERVICE_ID } from './serviceApi';
+import {
+  DOAS_POLL_PUBLISH_METHOD,
+  DOAS_POLL_RECONCILE_METHOD,
+  DOAS_POLL_SERVICE_ID
+} from './serviceApi';
 
 export const DOAS_PLUGIN_ID = 'official.doas';
 
@@ -28,7 +32,7 @@ export const DOAS_PERMISSIONS = {
 export const doasManifest: PluginManifest = {
   pluginId: DOAS_PLUGIN_ID,
   kind: 'managed_group',
-  version: '0.2.1',
+  version: '0.3.0',
   coreApiRange: '>=0.2.0',
   messageNamespace: 'official.doas',
   descriptionKey: 'official.doas.description',
@@ -199,6 +203,11 @@ export const doasManifest: PluginManifest = {
       name: DOAS_POLL_PUBLISH_METHOD,
       access: 'mutation',
       description: 'Publish a WhatsApp poll after doas configuration, capability, and content-limit checks.'
+    }, {
+      name: DOAS_POLL_RECONCILE_METHOD,
+      access: 'read',
+      availability: 'installed',
+      description: 'Read the authoritative whatsmeow receipt for an idempotent poll publication.'
     }]
   }],
   assistant: {
