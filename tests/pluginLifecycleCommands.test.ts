@@ -62,6 +62,26 @@ describe('plugin lifecycle commands', () => {
         text: `Removed plugin vendor.plugin. Disabled plugins: none. Scope config was preserved. Purged database files: 0 (0 bytes).\n${ACTIVATION_REPLY}`
       }
     });
+    await expect(route(router, '/plugin removal-abandon vendor.plugin account:one process-old')).resolves.toMatchObject({
+      response: {
+        kind: 'text',
+        text: 'This permanently abandons drain proof for account:one/process-old while removing vendor.plugin. Repeat the command with CONFIRM only after verifying that exact process cannot still write plugin data.'
+      }
+    });
+    expect(plugins.abandonRemovalConsumers).not.toHaveBeenCalled();
+    await expect(route(router, '/plugin removal-abandon vendor.plugin account:one process-old CONFIRM extra')).resolves.toMatchObject({
+      response: {
+        kind: 'text',
+        text: 'Usage: /plugin removal-abandon plugin.id consumerKey processInstanceId CONFIRM'
+      }
+    });
+    expect(plugins.abandonRemovalConsumers).not.toHaveBeenCalled();
+    await expect(route(router, '/plugin removal-abandon vendor.plugin account:one process-old CONFIRM')).resolves.toMatchObject({
+      response: {
+        kind: 'text',
+        text: 'Explicitly abandoned plugin removal consumer(s) for vendor.plugin: account:one/process-old.'
+      }
+    });
     await expect(route(router, '/plugin verify vendor.plugin')).resolves.toMatchObject({
       response: { kind: 'text', text: `Verified vendor.plugin. checksum=abc trust=VERIFIED.\n${ACTIVATION_REPLY}` }
     });
@@ -91,6 +111,10 @@ describe('plugin lifecycle commands', () => {
       purgeData: true,
       actorIdentityId: 'identity-admin'
     });
+    expect(plugins.abandonRemovalConsumers).toHaveBeenCalledWith('vendor.plugin', {
+      consumers: [{ consumerKey: 'account:one', processInstanceId: 'process-old' }],
+      actorIdentityId: 'identity-admin'
+    });
     expect(plugins.verify).toHaveBeenCalledWith('vendor.plugin', 'identity-admin');
     expect(plugins.trust).toHaveBeenCalledWith('vendor.plugin', 'UNSAFE', 'identity-admin');
     expect(plugins.reload).toHaveBeenCalledWith(undefined, 'identity-admin');
@@ -111,6 +135,12 @@ function lifecyclePlugins(overrides: Record<string, unknown> = {}) {
       purgedDatabaseFiles: 0,
       purgedDatabaseBytes: 0,
       runtimeActivation: activation()
+    })),
+    abandonRemovalConsumers: vi.fn(async () => ({
+      kind: 'updated',
+      pluginId: 'vendor.plugin',
+      removalGeneration: 'removal-1',
+      abandonedConsumers: [{ consumerKey: 'account:one', processInstanceId: 'process-old' }]
     })),
     verify: vi.fn(async () => ({
       kind: 'verified',

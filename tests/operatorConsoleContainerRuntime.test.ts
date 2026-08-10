@@ -1267,6 +1267,67 @@ describe('operator console container runtime catalog', () => {
     expect(db.state.whatsAppSessions).toEqual([]);
   });
 
+  it('performs no account deletion side effects when plugin removal wins the lifecycle lock race', async () => {
+    const repoRoot = makeTempDir();
+    writeFileSync(path.join(repoRoot, '.env'), 'WHATSAPP_ACCOUNT_ID=operator-console\nAPP_PORT=3000\nAPP_BASE_URL=http://bot:3000\n', 'utf8');
+    const db = fakeDb({
+      whatsAppAccounts: [{ id: 'wa-account-a', displayName: 'Support WA' }],
+      pluginInstallations: [{
+        pluginId: 'official.poll-assistant',
+        status: 'INSTALLED',
+        packageManifestJson: { version: '0.1.0', coreApiRange: '>=0.1.0' }
+      }]
+    });
+    db.state.whatsAppSessions.push({
+      id: 'session-a',
+      displayName: 'Support WA',
+      state: 'DISCONNECTED',
+      whatsAppAccountId: 'wa-account-a'
+    });
+    let releaseLock!: () => void;
+    let lockAttempted!: () => void;
+    const lockAttempt = new Promise<void>((resolve) => { lockAttempted = resolve; });
+    const holdLock = new Promise<void>((resolve) => { releaseLock = resolve; });
+    db.$executeRaw.mockImplementationOnce(async () => {
+      lockAttempted();
+      await holdLock;
+      return 1;
+    });
+    const config = loadOperatorConsoleConfig({
+      repoRoot,
+      env: { OPERATOR_CONSOLE_HOST: '127.0.0.1' } as NodeJS.ProcessEnv
+    });
+    const accountRuntimes = new OperatorConsoleAccountRuntimeService(config, {
+      db: db as never,
+      healthResponding: async () => false
+    });
+
+    const deletion = accountRuntimes.deleteWhatsAppAccount('wa-account-a', { confirm: true });
+    await lockAttempt;
+    Object.assign(db.state.pluginInstallations[0]!, {
+      status: 'REMOVING',
+      removalStateJson: {
+        schemaVersion: 1,
+        generation: 'removal-generation-1',
+        requestedAt: new Date().toISOString(),
+        purgeData: true,
+        requiresOwnedDataAcks: true,
+        force: false,
+        disabledPlugins: ['official.poll-assistant'],
+        accountIds: ['wa-account-a'],
+        consumers: [],
+        cleanup: { state: 'pending' },
+        abandonedConsumers: [],
+        target: { revision: 2, fingerprint: 'target-2' }
+      }
+    });
+    releaseLock();
+
+    await expect(deletion).rejects.toThrow('plugin removal is pending');
+    expect(db.state.whatsAppAccounts).toHaveLength(1);
+    expect(db.state.whatsAppSessions).toHaveLength(1);
+  });
+
   it('restores missing named runtime env files from database bindings', async () => {
     const repoRoot = makeTempDir();
     const envFile = '.env.account-a-wa';
@@ -1969,6 +2030,7 @@ function fakeDb(seed: {
   pluginInstallations?: Array<{
     pluginId: string;
     packageManifestJson: Record<string, unknown>;
+    removalStateJson?: Record<string, unknown> | null | undefined;
     status?: string | undefined;
     installedAt?: Date | undefined;
   }> | undefined;
@@ -2042,6 +2104,7 @@ function fakeDb(seed: {
       trustLevel: string;
       compatibilityJson: Record<string, unknown>;
       dependencyJson: Array<Record<string, unknown>>;
+      removalStateJson: Record<string, unknown> | null;
       installedAt: Date;
     }>;
     pluginInstances: Array<{
@@ -2081,6 +2144,7 @@ function fakeDb(seed: {
       dependencyJson: Array.isArray(installation.packageManifestJson.dependencies)
         ? installation.packageManifestJson.dependencies as Array<Record<string, unknown>>
         : [],
+      removalStateJson: installation.removalStateJson ?? null,
       installedAt: installation.installedAt ?? new Date('2026-06-16T10:00:00Z')
     })),
     pluginInstances: seed.pluginInstances ?? []
@@ -2504,6 +2568,7 @@ function fakeDb(seed: {
     }
   };
   return Object.assign(db, {
+    $executeRaw: vi.fn(async () => 1),
     $transaction: async <T>(callback: (tx: typeof db) => Promise<T>): Promise<T> => callback(db)
   });
 }

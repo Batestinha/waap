@@ -53,6 +53,7 @@ const EXPECTED_MUTATING_COMMANDS = new Map<string, CommandMutation>([
   ['plugin:update', 'durable'],
   ['plugin:disable', 'durable'],
   ['plugin:remove', 'durable'],
+  ['plugin:removal-abandon', 'durable'],
   ['plugin:config', 'durable'],
   ['plugin:config-unset', 'durable'],
   ['plugin:config-reset', 'durable'],
@@ -338,6 +339,15 @@ describe('command metadata policy', () => {
     expect(commands.get('plugin:remove')).toMatchObject({
       permission: 'plugin.remove',
       auditAction: 'plugin.removed',
+      mutation: 'durable',
+      dangerous: true
+    });
+    expect(commands.get('plugin:removal-abandon')).toMatchObject({
+      plane: 'bot_admin',
+      invocation: 'private_only',
+      requiredAccessPlane: 'bot_admin',
+      permission: 'plugin.remove',
+      auditAction: 'plugin.removal.consumer_abandoned',
       mutation: 'durable',
       dangerous: true
     });

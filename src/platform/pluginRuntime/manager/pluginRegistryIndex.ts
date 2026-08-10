@@ -5,6 +5,7 @@ import {
   pluginDependencySchema,
   pluginCancellationManifestSchema,
   pluginDatabaseManifestSchema,
+  pluginOwnedDataDeclarationSchema,
   pluginExternalActionDeclarationSchema,
   pluginServiceDeclarationSchema,
   pluginHelpMetadataSchema,
@@ -15,6 +16,7 @@ import {
 import { pluginOperatorConsoleMetadataSchema } from './pluginOperatorConsoleMetadata';
 import { compareSemver, satisfiesSemverRange } from '../semver';
 import { PLUGIN_CORE_API_VERSION } from '../coreApiVersion';
+import { PLUGIN_BACKGROUND_JOB_AVAILABILITY } from '../manifest';
 
 export const pluginSourceKindSchema = z.enum(['directory', 'archive', 'signed_bundle', 'npm', 'git']);
 export type PluginSourceKind = z.infer<typeof pluginSourceKindSchema>;
@@ -48,14 +50,32 @@ export const registryPluginVersionSchema = z.object({
   requiredBotCapabilities: z.array(z.string().min(1)).default([]),
   dangerousActions: z.array(z.string().min(1)).default([]),
   backgroundJobs: z.array(z.string().min(1)).default([]),
+  backgroundJobAvailability: z.enum(PLUGIN_BACKGROUND_JOB_AVAILABILITY).default('enabled'),
   cancellation: pluginCancellationManifestSchema,
   externalActions: z.array(pluginExternalActionDeclarationSchema).default([]),
   services: z.array(pluginServiceDeclarationSchema).default([]),
   dependencies: z.array(pluginDependencySchema).default([]),
   databases: z.array(pluginDatabaseManifestSchema).default([]),
+  ownedData: z.array(pluginOwnedDataDeclarationSchema).default([]),
   help: pluginHelpMetadataSchema.optional(),
   operatorConsole: pluginOperatorConsoleMetadataSchema.optional()
 }).superRefine((version, ctx) => {
+  if (version.backgroundJobAvailability === 'installed') {
+    if (version.backgroundJobs.length === 0) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Installed-available background jobs require at least one declared job',
+        path: ['backgroundJobAvailability']
+      });
+    }
+    if (!version.eventSubscriptions.includes('plugin.job')) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Installed-available background jobs require a plugin.job subscription',
+        path: ['backgroundJobAvailability']
+      });
+    }
+  }
   for (const [topicIndex, topic] of (version.help?.topics ?? []).entries()) {
     for (const [commandIndex, command] of (topic.commands ?? []).entries()) {
       if (!version.commands.includes(command)) {

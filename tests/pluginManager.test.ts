@@ -411,7 +411,10 @@ describe('PluginManager', () => {
       workerManager.syncDefinitions()
     ]);
 
-    expect(transactionsStarted).toBe(2);
+    // Each manager takes one transaction for the account migration and one for
+    // the source-backed installation update; both now share the global plugin
+    // lifecycle lock so removal cannot race either phase.
+    expect(transactionsStarted).toBe(4);
     expect(migrateData).toHaveBeenCalledTimes(1);
     expect(store.pluginDataMigrations).toEqual([
       expect.objectContaining({

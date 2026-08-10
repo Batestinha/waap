@@ -738,6 +738,27 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
     confirmation: { required: true }
   })),
   action({
+    id: 'plugin.removalAbandon',
+    title: 'Abandon a removal consumer',
+    description: 'Explicitly abandon one exact runtime process that cannot provide its plugin-removal drain acknowledgement.',
+    domain: 'plugins',
+    commands: ['/plugin removal-abandon'],
+    mutation: 'durable',
+    dangerous: true,
+    permission: 'plugin.remove',
+    runtime: 'operator-console',
+    status: 'implemented',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        pluginId: { type: 'string', required: true },
+        consumerKey: { type: 'string', required: true },
+        processInstanceId: { type: 'string', required: true }
+      }
+    },
+    confirmation: { required: true }
+  }),
+  action({
     id: 'plugin.reload',
     title: 'Recycle plugin runtimes',
     description: 'Request a coordinated process recycle so running bots and workers load the durable plugin inventory.',

@@ -449,6 +449,7 @@ export interface PluginGroupDismantledEvent extends PluginBaseEvent {
 }
 
 export interface PluginRuntimeHooks {
+  onShutdown?(): Promise<void> | void;
   resolvePrivateMessageRoute?(
     envelope: PluginPrivateMessageRoutingEnvelope
   ): Promise<PluginPrivateMessageRoute | void> | PluginPrivateMessageRoute | void;
@@ -466,6 +467,9 @@ export interface PluginRuntimeHooks {
 
 export interface PluginLifecycleContext {
   pluginId: string;
+  whatsAppAccountId: string;
+  /** Stable removal generation used to make retried removal hooks idempotent. */
+  lifecycleOperationId?: string | undefined;
   fromVersion?: string | undefined;
   toVersion: string;
   fromDataVersion?: string | undefined;
@@ -481,6 +485,7 @@ export interface PluginLifecycleContext {
 export interface PluginLifecycleHooks {
   onInstall?(ctx: PluginLifecycleContext): Promise<void>;
   onUpdate?(ctx: PluginLifecycleContext): Promise<void>;
+  /** Must be idempotent for repeated calls with the same lifecycleOperationId. */
   onRemove?(ctx: PluginLifecycleContext): Promise<void>;
   migrateData?(ctx: PluginLifecycleContext): Promise<void>;
 }

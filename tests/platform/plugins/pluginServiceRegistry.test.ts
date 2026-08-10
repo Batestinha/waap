@@ -1,12 +1,19 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { logger } from '../../../src/platform/logging/logger';
 import { PluginServiceRegistry } from '../../../src/platform/pluginRuntime/runtime/pluginServiceRegistry';
 import type { PluginManifest } from '../../../src/platform/pluginRuntime/manifest';
-import type { PluginServiceRegistration } from '../../../src/platform/pluginRuntime/pluginServices';
+import {
+  PluginServiceNotInvokedError,
+  type PluginServiceRegistration
+} from '../../../src/platform/pluginRuntime/pluginServices';
 import { identityAddressResolution } from '../../identityAddressTestDouble';
 
 describe('PluginServiceRegistry', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it('calls registered services with validated input and output', async () => {
     const audit = auditMock();
     const registry = new PluginServiceRegistry({
@@ -16,6 +23,12 @@ describe('PluginServiceRegistry', () => {
       logger
     });
     const handler = vi.fn(async (input: { value: string }) => ({ text: input.value.toUpperCase() }));
+
+    registry.register({ manifest: manifest({
+      pluginId: 'caller.plugin',
+      ownedData: [{ resource: 'transport.poll-history' }],
+      services: []
+    }) }, undefined);
 
     registry.register({ manifest: manifest() }, [{
       serviceId: 'provider.plugin.v1',
@@ -36,6 +49,7 @@ describe('PluginServiceRegistry', () => {
     })).resolves.toEqual({ text: 'OK' });
     expect(handler).toHaveBeenCalledWith({ value: 'ok' }, expect.objectContaining({
       callerPluginId: 'caller.plugin',
+      callerOwnedData: [{ resource: 'transport.poll-history' }],
       providerPluginId: 'provider.plugin',
       scopeId: 'scope-1'
     }));
@@ -175,12 +189,36 @@ describe('PluginServiceRegistry', () => {
     });
     registry.register({ manifest: manifest() }, [registration()]);
 
-    await expect(registry.forPlugin('caller.plugin').call({
+    const call = registry.forPlugin('caller.plugin').call({
       serviceId: 'provider.plugin.v1',
       method: 'echo',
       scopeId: 'scope-1',
       input: {}
-    })).rejects.toThrow('caller caller.plugin is not enabled');
+    });
+    await expect(call).rejects.toThrow('caller caller.plugin is not enabled');
+    await expect(call).rejects.toBeInstanceOf(PluginServiceNotInvokedError);
+  });
+
+  it('allows a disabled caller only during a platform-owned installed job invocation', async () => {
+    const registry = new PluginServiceRegistry({
+      pluginManager: managerMock({ 'provider.plugin': true, 'caller.plugin': false }),
+      identityAddresses: identityAddressesMock(),
+      audit: auditMock(),
+      logger
+    });
+    registry.register({ manifest: manifest() }, [registration()]);
+    const call = () => registry.forPlugin('caller.plugin').call({
+      serviceId: 'provider.plugin.v1',
+      method: 'echo',
+      scopeId: 'scope-1',
+      input: {}
+    });
+
+    await expect(call()).rejects.toThrow('caller caller.plugin is not enabled');
+    await registry.runWithInstalledJob('caller.plugin', 'poll.publish', async () => {
+      await expect(call()).resolves.toEqual({ ok: true });
+    });
+    await expect(call()).rejects.toThrow('caller caller.plugin is not enabled');
   });
 
   it('keeps explicitly installed-available invariant reads callable when the provider is disabled', async () => {
@@ -205,6 +243,124 @@ describe('PluginServiceRegistry', () => {
       scopeId: 'scope-1',
       input: {}
     })).resolves.toEqual({ ok: true });
+  });
+
+  it('aborts a timed-out mutation and waits for its handler to quiesce', async () => {
+    let releasePreflight!: () => void;
+    const preflight = new Promise<void>((resolve) => {
+      releasePreflight = resolve;
+    });
+    let observedAbort!: () => void;
+    const handlerAborted = new Promise<void>((resolve) => {
+      observedAbort = resolve;
+    });
+    const providerMutation = vi.fn();
+    const registry = new PluginServiceRegistry({
+      pluginManager: managerMock({ 'provider.plugin': true, 'caller.plugin': true }),
+      identityAddresses: identityAddressesMock(),
+      audit: auditMock(),
+      logger,
+      defaultTimeoutMs: 5
+    });
+    registry.register({ manifest: manifest({
+      services: [{
+        serviceId: 'provider.plugin.v1',
+        methods: [{ name: 'mutate', access: 'mutation' }]
+      }]
+    }) }, [{
+      serviceId: 'provider.plugin.v1',
+      methods: [{
+        name: 'mutate',
+        access: 'mutation',
+        inputSchema: z.object({}),
+        outputSchema: z.object({ ok: z.boolean() }),
+        handler: async (_input, context) => {
+          context.signal?.addEventListener('abort', observedAbort, { once: true });
+          await preflight;
+          if (context.signal?.aborted) {
+            throw new Error('mutation handler quiesced after cancellation');
+          }
+          providerMutation();
+          return { ok: true };
+        }
+      }]
+    }]);
+
+    const call = registry.forPlugin('caller.plugin').call({
+      serviceId: 'provider.plugin.v1',
+      method: 'mutate',
+      scopeId: 'scope-1',
+      input: {}
+    });
+    let settled = false;
+    void call.then(
+      () => { settled = true; },
+      () => { settled = true; }
+    );
+
+    await handlerAborted;
+    await Promise.resolve();
+    expect(settled).toBe(false);
+    expect(providerMutation).not.toHaveBeenCalled();
+
+    releasePreflight();
+    await expect(call).rejects.toThrow('mutation handler quiesced after cancellation');
+    expect(providerMutation).not.toHaveBeenCalled();
+  });
+
+  it('applies one total deadline to preparation and never enters the handler after timeout', async () => {
+    vi.useFakeTimers();
+    let releasePreparation!: () => void;
+    const preparation = new Promise<void>((resolve) => {
+      releasePreparation = resolve;
+    });
+    let markPreparationEntered!: () => void;
+    const preparationEntered = new Promise<void>((resolve) => {
+      markPreparationEntered = resolve;
+    });
+    const handler = vi.fn(async () => ({ ok: true }));
+    const registry = new PluginServiceRegistry({
+      pluginManager: {
+        isEnabled: vi.fn(async () => {
+          markPreparationEntered();
+          await preparation;
+          return true;
+        })
+      },
+      identityAddresses: identityAddressesMock(),
+      audit: auditMock(),
+      logger,
+      defaultTimeoutMs: 5
+    });
+    registry.register({ manifest: manifest() }, [{
+      ...registration(),
+      methods: [{
+        ...registration().methods[0]!,
+        handler
+      }]
+    }]);
+
+    const call = registry.forPlugin('caller.plugin').call({
+      serviceId: 'provider.plugin.v1',
+      method: 'echo',
+      scopeId: 'scope-1',
+      input: {}
+    });
+    let settled = false;
+    void call.then(
+      () => { settled = true; },
+      () => { settled = true; }
+    );
+
+    await preparationEntered;
+    await vi.advanceTimersByTimeAsync(5);
+    expect(settled).toBe(false);
+    expect(handler).not.toHaveBeenCalled();
+
+    releasePreparation();
+    await expect(call).rejects.toBeInstanceOf(PluginServiceNotInvokedError);
+    await expect(call).rejects.toThrow('timed out after 5ms');
+    expect(handler).not.toHaveBeenCalled();
   });
 });
 

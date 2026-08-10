@@ -55,12 +55,26 @@ export class PluginRuntimeLoader {
 
   async loadPlugins(): Promise<LoadedPluginRuntime> {
     const skipped: LoadedPluginRuntime['skipped'] = [];
-    const loaded: LoadedPluginRecord[] = [...this.bundledPlugins];
-    const installations = await this.db.pluginInstallation.findMany({
-      where: { status: PluginInstallationStatus.INSTALLED },
+    const lifecycleInstallations = await this.db.pluginInstallation.findMany({
+      where: {
+        status: {
+          in: [PluginInstallationStatus.INSTALLED, PluginInstallationStatus.REMOVING]
+        }
+      },
       orderBy: [{ pluginId: 'asc' }, { installedAt: 'desc' }]
     });
-    const seen = new Set(this.bundledPlugins.map((record) => record.plugin.manifest.pluginId));
+    const removingPluginIds = new Set(
+      lifecycleInstallations
+        .filter((installation) => installation.status === PluginInstallationStatus.REMOVING)
+        .map((installation) => installation.pluginId)
+    );
+    const loaded: LoadedPluginRecord[] = this.bundledPlugins.filter(
+      (record) => !removingPluginIds.has(record.plugin.manifest.pluginId)
+    );
+    const installations = lifecycleInstallations.filter(
+      (installation) => installation.status === PluginInstallationStatus.INSTALLED
+    );
+    const seen = new Set(loaded.map((record) => record.plugin.manifest.pluginId));
     for (const installation of installations) {
       if (seen.has(installation.pluginId)) {
         continue;

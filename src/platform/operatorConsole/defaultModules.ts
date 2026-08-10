@@ -109,6 +109,13 @@ const pluginRemoveBodySchema = z.object({
   purgeData: z.boolean().optional().default(false)
 });
 
+const pluginRemovalAbandonBodySchema = z.object({
+  pluginId: z.string().trim().min(1),
+  consumerKey: z.string().trim().min(1),
+  processInstanceId: z.string().trim().min(1),
+  confirmation: z.literal('CONFIRM')
+}).strict();
+
 const pluginTrustBodySchema = z.object({
   pluginId: z.string().min(1),
   trustLevel: z.enum(['VERIFIED', 'LOCAL_DEV', 'UNSAFE'])
@@ -1064,6 +1071,10 @@ function pluginsModule(): OperatorConsoleModule {
       server.post('/api/v1/plugins/remove', async (request) =>
         deps.operations.removePlugin(pluginRemoveBodySchema.parse(request.body))
       );
+      server.post('/api/v1/plugins/removal/abandon', async (request) => {
+        const { confirmation: _confirmation, ...input } = pluginRemovalAbandonBodySchema.parse(request.body);
+        return deps.operations.abandonPluginRemovalConsumer(input);
+      });
       server.post('/api/v1/plugins/verify', async (request) =>
         deps.operations.verifyPlugin(z.object({ pluginId: z.string().min(1) }).parse(request.body))
       );

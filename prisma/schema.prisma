@@ -132,6 +132,7 @@ enum PluginTrustLevel {
 
 enum PluginInstallationStatus {
   INSTALLED
+  REMOVING
   FAILED
   REMOVED
 }
@@ -144,6 +145,7 @@ enum PluginRuntimeConsumerKind {
 enum PluginRuntimeActivationState {
   LOADING
   ACTIVE
+  DRAINING
   FAILED
   STOPPED
 }
@@ -229,7 +231,8 @@ model WhatsAppAccount {
   localePreferences         LocalePreference[]
   processingReceipts        WhatsAppAccountProcessingReceipt[]
   runtimeLeases             RuntimeLease[]
-  identity                  WaIdentity?                       @relation(fields: [identityId], references: [id], onDelete: Restrict)
+  pluginRemovalAcks         PluginRemovalAccountAck[]
+  identity                  WaIdentity?                        @relation(fields: [identityId], references: [id], onDelete: Restrict)
 
   @@index([updatedAt])
   @@index([phoneNumber])
@@ -848,10 +851,10 @@ model AssistantThreadMessage {
 }
 
 model PluginInstallation {
-  id                  String                   @id @default(cuid())
+  id                  String                    @id @default(cuid())
   pluginId            String
   version             String
-  status              PluginInstallationStatus @default(INSTALLED)
+  status              PluginInstallationStatus  @default(INSTALLED)
   sourceKind          PluginSourceKind
   sourceUri           String?
   installedPath       String?
@@ -865,15 +868,36 @@ model PluginInstallation {
   compatibilityJson   Json
   dependencyJson      Json
   dataVersion         String?
-  installedAt         DateTime                 @default(now())
-  updatedAt           DateTime                 @updatedAt
+  installedAt         DateTime                  @default(now())
+  updatedAt           DateTime                  @updatedAt
   removedAt           DateTime?
+  removalStateJson    Json?
   lastVerifiedAt      DateTime?
   lastError           String?
+  removalAccountAcks  PluginRemovalAccountAck[]
 
   @@index([pluginId, status])
   @@index([trustLevel])
   @@index([sourceKind])
+}
+
+model PluginRemovalAccountAck {
+  id                    String             @id @default(cuid())
+  pluginInstallationId  String
+  whatsAppAccountId     String
+  removalGeneration     String
+  consumerKey           String
+  processInstanceId     String
+  releasedOwnedDataRows Int                @default(0)
+  acknowledgedAt        DateTime           @default(now())
+  createdAt             DateTime           @default(now())
+  updatedAt             DateTime           @updatedAt
+  installation          PluginInstallation @relation(fields: [pluginInstallationId], references: [id], onDelete: Cascade)
+  account               WhatsAppAccount    @relation(fields: [whatsAppAccountId], references: [id], onDelete: Cascade)
+
+  @@unique([pluginInstallationId, whatsAppAccountId], map: "PluginRemovalAccountAck_pluginInstallationId_whatsAppAccountId_")
+  @@index([whatsAppAccountId, acknowledgedAt])
+  @@index([removalGeneration])
 }
 
 model PluginRuntimeRevision {
@@ -920,6 +944,24 @@ model PluginRuntimeActivation {
   @@index([heartbeatAt])
 }
 
+model PluginRuntimeDrainAck {
+  id                String                    @id @default(cuid())
+  consumerKey       String
+  consumerKind      PluginRuntimeConsumerKind
+  runtimeBindingId  String?
+  whatsAppAccountId String?
+  processInstanceId String
+  startedAt         DateTime
+  heartbeatAt       DateTime
+  drainingAt        DateTime?
+  stoppedAt         DateTime?
+  createdAt         DateTime                  @default(now())
+
+  @@unique([consumerKey, processInstanceId])
+  @@index([runtimeBindingId, stoppedAt])
+  @@index([whatsAppAccountId, stoppedAt])
+}
+
 model PluginRegistrySource {
   id            String    @id @default(cuid())
   name          String?
@@ -951,15 +993,15 @@ model PluginDataRecord {
 }
 
 model PluginDataMigration {
-  id              String                @id @default(cuid())
+  id                String                @id @default(cuid())
   whatsAppAccountId String
-  pluginId        String
-  fromDataVersion String?
-  toDataVersion   String
-  status          PluginMigrationStatus @default(PENDING)
-  error           String?
-  startedAt       DateTime?
-  appliedAt       DateTime?
+  pluginId          String
+  fromDataVersion   String?
+  toDataVersion     String
+  status            PluginMigrationStatus @default(PENDING)
+  error             String?
+  startedAt         DateTime?
+  appliedAt         DateTime?
 
   @@unique([whatsAppAccountId, pluginId, toDataVersion])
   @@index([whatsAppAccountId, pluginId, status])

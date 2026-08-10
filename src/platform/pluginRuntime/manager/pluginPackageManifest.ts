@@ -4,7 +4,12 @@ import path from 'node:path';
 import { z } from 'zod';
 import type { BotPlugin } from '../types';
 import type { HelpAvailabilityMetadata, PluginAssistantMetadata, PluginCancellationManifest, PluginCancellationWorkflow, PluginDatabaseManifest, PluginDependency, PluginHelpMetadata, PluginKind, PluginManifest } from '../manifest';
-import { PLUGIN_CANCELLATION_MODES, PLUGIN_CANCELLATION_SCOPES, PLUGIN_EVENT_SUBSCRIPTIONS } from '../manifest';
+import {
+  PLUGIN_BACKGROUND_JOB_AVAILABILITY,
+  PLUGIN_CANCELLATION_MODES,
+  PLUGIN_CANCELLATION_SCOPES,
+  PLUGIN_EVENT_SUBSCRIPTIONS
+} from '../manifest';
 import { PLUGIN_SERVICE_ACCESS, PLUGIN_SERVICE_ID_PATTERN, PLUGIN_SERVICE_METHOD_PATTERN } from '../pluginServices';
 import {
   PLUGIN_EXTERNAL_ACTION_ACCESS,
@@ -16,6 +21,10 @@ import { isSemver, isSemverRange, satisfiesSemverRange } from '../semver';
 import { PLUGIN_CORE_API_VERSION } from '../coreApiVersion';
 import { pluginOperatorConsoleMetadataSchema } from './pluginOperatorConsoleMetadata';
 import { reservedCoreCommandNamespace } from '../../commands/reservedCommands';
+import {
+  PLUGIN_OWNED_DATA_RESOURCES,
+  type PluginOwnedDataDeclaration
+} from '../pluginOwnedData';
 
 export const PLUGIN_PACKAGE_MANIFEST_FILE = 'wa-plugin.json';
 export const MAX_PLUGIN_PACKAGE_MANIFEST_BYTES = 1024 * 1024;
@@ -40,11 +49,13 @@ export const pluginDependencySchema = z.object({
 export const pluginAssistantWorkflowSchema = z.object({
   intent: z.string().min(1).max(120),
   description: z.string().min(1).max(1000),
+  descriptionKey: z.string().trim().min(1).optional(),
   commands: z.array(z.string().min(1)).min(1)
 });
 
 export const pluginAssistantMetadataSchema: z.ZodType<PluginAssistantMetadata> = z.object({
   summary: z.string().min(1).max(1000),
+  summaryKey: z.string().trim().min(1).optional(),
   useCases: z.array(z.string().min(1).max(1000)).optional(),
   prerequisites: z.array(z.string().min(1).max(1000)).optional(),
   limitations: z.array(z.string().min(1).max(1000)).optional(),
@@ -166,6 +177,10 @@ export const pluginDatabaseManifestSchema: z.ZodType<PluginDatabaseManifest> = z
   migrations: pluginEntrypointSchema
 });
 
+export const pluginOwnedDataDeclarationSchema: z.ZodType<PluginOwnedDataDeclaration> = z.object({
+  resource: z.enum(PLUGIN_OWNED_DATA_RESOURCES)
+}).strict();
+
 export const pluginServiceMethodSchema = z.object({
   name: z.string().regex(PLUGIN_SERVICE_METHOD_PATTERN, 'Invalid service method'),
   access: z.enum(PLUGIN_SERVICE_ACCESS),
@@ -232,11 +247,13 @@ export const pluginPackageManifestSchema = z.object({
   requiredBotCapabilities: z.array(z.string().min(1)).default([]),
   dangerousActions: z.array(z.string().min(1)).default([]),
   backgroundJobs: z.array(z.string().min(1)).default([]),
+  backgroundJobAvailability: z.enum(PLUGIN_BACKGROUND_JOB_AVAILABILITY).default('enabled'),
   cancellation: pluginCancellationManifestSchema,
   externalActions: z.array(pluginExternalActionDeclarationSchema).default([]),
   services: z.array(pluginServiceDeclarationSchema).default([]),
   dependencies: z.array(pluginDependencySchema).default([]),
   databases: z.array(pluginDatabaseManifestSchema).default([]),
+  ownedData: z.array(pluginOwnedDataDeclarationSchema).default([]),
   dataVersion: z.string().min(1).optional(),
   assistant: pluginAssistantMetadataSchema.optional(),
   help: pluginHelpMetadataSchema.optional(),
@@ -247,6 +264,22 @@ export const pluginPackageManifestSchema = z.object({
     internalConfigPaths: []
   })
 }).superRefine((manifest, ctx) => {
+  if (manifest.backgroundJobAvailability === 'installed') {
+    if (manifest.backgroundJobs.length === 0) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Installed-available background jobs require at least one declared job',
+        path: ['backgroundJobAvailability']
+      });
+    }
+    if (!manifest.eventSubscriptions.includes('plugin.job')) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Installed-available background jobs require a plugin.job subscription',
+        path: ['backgroundJobAvailability']
+      });
+    }
+  }
   if (
     manifest.commands.length === 0 &&
     manifest.eventSubscriptions.length === 0 &&
@@ -288,6 +321,17 @@ export const pluginPackageManifestSchema = z.object({
       });
     }
     databaseNames.add(database.name);
+  }
+  const ownedDataResources = new Set<string>();
+  for (const [index, declaration] of manifest.ownedData.entries()) {
+    if (ownedDataResources.has(declaration.resource)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: `Duplicate owned data resource ${declaration.resource}`,
+        path: ['ownedData', index, 'resource']
+      });
+    }
+    ownedDataResources.add(declaration.resource);
   }
   const serviceIds = new Set<string>();
   for (const [index, service] of manifest.services.entries()) {
@@ -397,11 +441,13 @@ export function packageManifestToStoredManifest(packageManifest: PluginPackageMa
     requiredBotCapabilities: packageManifest.requiredBotCapabilities,
     dangerousActions: packageManifest.dangerousActions,
     backgroundJobs: packageManifest.backgroundJobs,
+    backgroundJobAvailability: packageManifest.backgroundJobAvailability,
     cancellation: packageManifest.cancellation,
     externalActions: packageManifest.externalActions,
     services: packageManifest.services,
     dependencies: packageManifest.dependencies,
     databases: packageManifest.databases,
+    ownedData: packageManifest.ownedData,
     dataVersion: packageManifest.dataVersion,
     assistant: packageManifest.assistant,
     help: packageManifest.help,
@@ -437,6 +483,11 @@ export function assertRuntimeManifestMatchesPackage(
   compareArray('requiredBotCapabilities', runtimeManifest.requiredBotCapabilities, packageManifest.requiredBotCapabilities);
   compareArray('dangerousActions', runtimeManifest.dangerousActions, packageManifest.dangerousActions);
   compareArray('backgroundJobs', runtimeManifest.backgroundJobs, packageManifest.backgroundJobs);
+  compareField(
+    'backgroundJobAvailability',
+    runtimeManifest.backgroundJobAvailability ?? 'enabled',
+    packageManifest.backgroundJobAvailability
+  );
   compareJson('cancellation', normalizeCancellationManifest(runtimeManifest.cancellation), packageManifest.cancellation);
   compareJson(
     'externalActions',
@@ -446,6 +497,7 @@ export function assertRuntimeManifestMatchesPackage(
   compareJson('services', normalizeServiceDeclarations(runtimeManifest.services ?? []), normalizeServiceDeclarations(packageManifest.services));
   compareDependencies(runtimeManifest.dependencies ?? [], packageManifest.dependencies);
   compareJson('databases', runtimeManifest.databases ?? [], packageManifest.databases);
+  compareJson('ownedData', runtimeManifest.ownedData ?? [], packageManifest.ownedData);
   compareField('dataVersion', runtimeManifest.dataVersion ?? '', packageManifest.dataVersion ?? '');
   compareJson('assistant', runtimeManifest.assistant ?? null, packageManifest.assistant ?? null);
   compareJson('help', runtimeManifest.help ?? null, packageManifest.help ?? null);

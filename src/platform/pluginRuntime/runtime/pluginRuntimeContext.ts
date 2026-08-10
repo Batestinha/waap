@@ -22,6 +22,7 @@ import type {
   CreatedGroup,
   GroupCapabilities,
   GroupParticipant,
+  GroupParticipantSnapshot,
   NormalizedMessage,
   OutboundSendResult,
   PollVoteReadback,
@@ -131,12 +132,17 @@ export interface PluginRuntimeContext {
   catalog?: PluginRuntimeCatalog | undefined;
   botCapabilitiesFor?(groupWid: string): Promise<PluginGroupCapabilities | undefined>;
   getGroupParticipants?(groupWid: string): Promise<GroupParticipant[]>;
+  getAuthoritativeGroupParticipantSnapshot?(groupWid: string): Promise<GroupParticipantSnapshot>;
   isKnownContact?(wid: string): Promise<boolean>;
   getCurrentBotWid?(): Promise<string | undefined>;
   resolveIdentityAddress?(wid: string): Promise<StableIdentityAddressResolution>;
   resolveStableIdentityById?(identityId: string): Promise<StableIdentityAddressResolution>;
   protectedWidsForActions?(): Promise<string[]>;
   pollVoteReadbackFor?(pollWaMsgId: string, options?: PollVoteReadbackOptions): Promise<PollVoteReadback>;
+  releasePollSendReceipt?(
+    chatId: string,
+    idempotencyKey: string
+  ): Promise<boolean>;
   communityGroupWidForScope?(scopeId: string): Promise<string | undefined>;
   communityAnnouncementGroupWidForScope?(scopeId: string): Promise<string | undefined>;
   resolveCommunitySuggestionTarget?(

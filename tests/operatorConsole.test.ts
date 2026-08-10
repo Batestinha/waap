@@ -3465,6 +3465,10 @@ describe('operator console', () => {
     expect(pluginsPage).not.toContain("label: 'Scopes & Config'");
     expect(app).not.toContain('/api/v1/plugins/scopes/enable');
     expect(app).not.toContain('/api/v1/plugins/scopes/disable');
+    expect(pluginsPage).toContain("result.kind === 'removing'");
+    expect(pluginsPage).toContain('Plugin removal is pending runtime drain. Use Remove again to check and finalize it.');
+    expect(pluginsPage).toContain("props.plugin.removalPending === true ? 'Continue plugin removal' : 'Remove plugin'");
+    expect(pluginsPage).toContain('purgeData: props.plugin.removalPurgeData === true');
     expect(app).toContain('function PluginConfigEditor');
     expect(app).toContain("withQueryParams('/api/v1/operator-console/controls'");
     expect(app).toContain('runtimeBindingId: props.runtimeBindingId');
@@ -4497,6 +4501,46 @@ describe('operator console', () => {
 
     expect(response.statusCode).toBe(400);
     expect(operations.trustPlugin).not.toHaveBeenCalled();
+  });
+
+  it('requires exact confirmation for the plugin removal-abandon endpoint', async () => {
+    const repoRoot = makeTempDir();
+    const config = loadOperatorConsoleConfig({ repoRoot, env: consoleEnv() });
+    const operations = {
+      abandonPluginRemovalConsumer: vi.fn(async (input: unknown) => ({ kind: 'updated', input }))
+    };
+    const server = createOperatorConsoleServer({
+      config,
+      auth: new OperatorConsoleAuth(config),
+      registry: new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules()),
+      accountRuntimes: { launcherState: vi.fn() } as never,
+      operations: operations as never
+    });
+    const headers = await authenticatedHeaders(server);
+    const input = {
+      pluginId: 'vendor.removing',
+      consumerKey: 'account-runtime:binding-a',
+      processInstanceId: 'process-old'
+    };
+
+    const previewOnly = await server.inject({
+      method: 'POST',
+      url: '/api/v1/plugins/removal/abandon',
+      headers,
+      payload: input
+    });
+    const confirmed = await server.inject({
+      method: 'POST',
+      url: '/api/v1/plugins/removal/abandon',
+      headers,
+      payload: { ...input, confirmation: 'CONFIRM' }
+    });
+    await server.close();
+
+    expect(previewOnly.statusCode).toBe(400);
+    expect(confirmed.statusCode).toBe(200);
+    expect(operations.abandonPluginRemovalConsumer).toHaveBeenCalledOnce();
+    expect(operations.abandonPluginRemovalConsumer).toHaveBeenCalledWith(input);
   });
 
   it('routes generic operator-console actions through the operations service', async () => {

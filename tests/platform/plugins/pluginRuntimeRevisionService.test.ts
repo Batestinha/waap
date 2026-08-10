@@ -199,9 +199,16 @@ describe('PluginRuntimeRevisionService', () => {
         upsert: vi.fn(async () => loading),
         updateMany: vi.fn(async () => ({ count: 1 })),
         findUnique: vi.fn(async () => active)
+      },
+      pluginRuntimeDrainAck: {
+        upsert: vi.fn(async ({ create }: { create: Record<string, unknown> }) => create),
+        update: vi.fn(async ({ data }: { data: Record<string, unknown> }) => data)
       }
     };
-    const service = new PluginRuntimeRevisionService(delegates as never, () => now);
+    const service = new PluginRuntimeRevisionService({
+      ...delegates,
+      $transaction: vi.fn(async (operation: (client: typeof delegates) => Promise<unknown>) => operation(delegates))
+    } as never, () => now);
 
     await service.markLoading({
       consumerKey: 'account-runtime:binding-1',
@@ -256,6 +263,73 @@ describe('PluginRuntimeRevisionService', () => {
       processInstanceId: 'old-process',
       error: 'load failed'
     })).rejects.toBeInstanceOf(PluginRuntimeActivationOwnershipError);
+  });
+
+  it('keeps exact old-process drain acknowledgements after a replacement owns the activation row', async () => {
+    const now = new Date('2026-08-06T10:00:10.000Z');
+    const replacement = activation({
+      processInstanceId: 'replacement-process',
+      state: PluginRuntimeActivationState.ACTIVE
+    });
+    let drainAck: Record<string, unknown> | undefined = {
+      consumerKey: replacement.consumerKey,
+      consumerKind: replacement.consumerKind,
+      runtimeBindingId: replacement.runtimeBindingId,
+      whatsAppAccountId: replacement.whatsAppAccountId,
+      processInstanceId: 'old-process',
+      startedAt: new Date('2026-08-06T10:00:00.000Z'),
+      heartbeatAt: new Date('2026-08-06T10:00:00.000Z'),
+      drainingAt: null,
+      stoppedAt: null
+    };
+    const db = transactionalDrainDb({
+      activation: replacement,
+      get drainAck() { return drainAck; },
+      set drainAck(value) { drainAck = value; }
+    });
+    const service = new PluginRuntimeRevisionService(db as never, () => now);
+
+    await expect(service.markDraining({
+      consumerKey: replacement.consumerKey,
+      consumerKind: replacement.consumerKind,
+      processInstanceId: 'old-process',
+      runtimeBindingId: replacement.runtimeBindingId ?? undefined,
+      whatsAppAccountId: replacement.whatsAppAccountId ?? undefined
+    })).resolves.toBeUndefined();
+    await expect(service.markStopped(replacement.consumerKey, 'old-process')).resolves.toBeUndefined();
+
+    expect(drainAck).toEqual(expect.objectContaining({
+      consumerKey: replacement.consumerKey,
+      processInstanceId: 'old-process',
+      drainingAt: now,
+      stoppedAt: now
+    }));
+    expect(replacement).toEqual(expect.objectContaining({
+      processInstanceId: 'replacement-process',
+      state: PluginRuntimeActivationState.ACTIVE
+    }));
+  });
+
+  it('does not commit a process drain acknowledgement when its transaction fails', async () => {
+    const now = new Date('2026-08-06T10:00:10.000Z');
+    const replacement = activation({ processInstanceId: 'replacement-process' });
+    let drainAck: Record<string, unknown> | undefined = {
+      consumerKey: replacement.consumerKey,
+      processInstanceId: 'old-process',
+      drainingAt: new Date('2026-08-06T10:00:05.000Z'),
+      stoppedAt: null
+    };
+    const db = transactionalDrainDb({
+      activation: replacement,
+      get drainAck() { return drainAck; },
+      set drainAck(value) { drainAck = value; },
+      failActivationUpdate: true
+    });
+    const service = new PluginRuntimeRevisionService(db as never, () => now);
+
+    await expect(service.markStopped(replacement.consumerKey, 'old-process'))
+      .rejects.toThrow('activation write failed');
+    expect(drainAck?.stoppedAt).toBeNull();
   });
 
   it('does not expose lagging consumers to a supervisor until activateAfter', async () => {
@@ -337,6 +411,60 @@ describe('plugin runtime inventory identities', () => {
 function transactionDb(tx: object) {
   return {
     $transaction: vi.fn(async (operation: (client: object) => Promise<unknown>) => operation(tx))
+  };
+}
+
+function transactionalDrainDb(state: {
+  activation: PluginRuntimeActivation;
+  drainAck: Record<string, unknown> | undefined;
+  failActivationUpdate?: boolean | undefined;
+}) {
+  return {
+    $transaction: vi.fn(async (operation: (client: object) => Promise<unknown>) => {
+      const stagedActivation = { ...state.activation };
+      let stagedAck = state.drainAck ? { ...state.drainAck } : undefined;
+      const tx = {
+        pluginRuntimeDrainAck: {
+          upsert: vi.fn(async ({ create, update }: { create: Record<string, unknown>; update: Record<string, unknown> }) => {
+            stagedAck = stagedAck ? { ...stagedAck, ...update } : { ...create };
+            return stagedAck;
+          }),
+          update: vi.fn(async ({ where, data }: {
+            where: { consumerKey_processInstanceId: { consumerKey: string; processInstanceId: string } };
+            data: Record<string, unknown>;
+          }) => {
+            const key = where.consumerKey_processInstanceId;
+            if (!stagedAck || stagedAck.consumerKey !== key.consumerKey || stagedAck.processInstanceId !== key.processInstanceId) {
+              throw new Error('missing durable DRAINING record');
+            }
+            stagedAck = { ...stagedAck, ...data };
+            return stagedAck;
+          })
+        },
+        pluginRuntimeActivation: {
+          updateMany: vi.fn(async ({ where, data }: {
+            where: { consumerKey: string; processInstanceId: string };
+            data: Partial<PluginRuntimeActivation>;
+          }) => {
+            if (state.failActivationUpdate) {
+              throw new Error('activation write failed');
+            }
+            if (
+              stagedActivation.consumerKey !== where.consumerKey
+              || stagedActivation.processInstanceId !== where.processInstanceId
+            ) {
+              return { count: 0 };
+            }
+            Object.assign(stagedActivation, data);
+            return { count: 1 };
+          })
+        }
+      };
+      const result = await operation(tx);
+      Object.assign(state.activation, stagedActivation);
+      state.drainAck = stagedAck;
+      return result;
+    })
   };
 }
 

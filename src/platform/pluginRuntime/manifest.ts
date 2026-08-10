@@ -16,6 +16,10 @@ import {
   type PluginExternalActionDeclaration
 } from './pluginExternalActions';
 import type { CurrentManagedGroupMembershipMode } from '../governance/authz/accessPlanes';
+import {
+  PLUGIN_OWNED_DATA_RESOURCES,
+  type PluginOwnedDataDeclaration
+} from './pluginOwnedData';
 
 export type PluginKind = 'managed_group';
 
@@ -30,6 +34,10 @@ export const PLUGIN_EVENT_SUBSCRIPTIONS = [
 ] as const;
 
 export type PluginEventSubscription = (typeof PLUGIN_EVENT_SUBSCRIPTIONS)[number];
+
+export const PLUGIN_BACKGROUND_JOB_AVAILABILITY = ['enabled', 'installed'] as const;
+
+export type PluginBackgroundJobAvailability = (typeof PLUGIN_BACKGROUND_JOB_AVAILABILITY)[number];
 
 export interface PluginDependency {
   pluginId: string;
@@ -48,11 +56,13 @@ export interface PluginPackageMetadata {
 export interface PluginAssistantWorkflow {
   intent: string;
   description: string;
+  descriptionKey?: string | undefined;
   commands: string[];
 }
 
 export interface PluginAssistantMetadata {
   summary: string;
+  summaryKey?: string | undefined;
   useCases?: string[] | undefined;
   prerequisites?: string[] | undefined;
   limitations?: string[] | undefined;
@@ -149,11 +159,13 @@ export interface PluginManifest {
   configSchema: z.ZodTypeAny;
   dangerousActions: string[];
   backgroundJobs: string[];
+  backgroundJobAvailability?: PluginBackgroundJobAvailability | undefined;
   cancellation: PluginCancellationManifest;
   externalActions?: PluginExternalActionDeclaration[] | undefined;
   services?: PluginServiceDeclaration[] | undefined;
   dependencies?: PluginDependency[] | undefined;
   databases?: PluginDatabaseManifest[] | undefined;
+  ownedData?: PluginOwnedDataDeclaration[] | undefined;
   package?: PluginPackageMetadata | undefined;
   dataVersion?: string | undefined;
   assistant?: PluginAssistantMetadata | undefined;
@@ -177,6 +189,18 @@ export function validatePluginManifest(manifest: PluginManifest): PluginManifest
   for (const subscription of eventSubscriptions) {
     if (!isPluginEventSubscription(subscription)) {
       throw new Error(`Invalid event subscription for ${manifest.pluginId}: ${String(subscription)}`);
+    }
+  }
+  const backgroundJobAvailability = manifest.backgroundJobAvailability ?? 'enabled';
+  if (!(PLUGIN_BACKGROUND_JOB_AVAILABILITY as readonly string[]).includes(backgroundJobAvailability)) {
+    throw new Error(`Invalid background job availability for ${manifest.pluginId}: ${String(backgroundJobAvailability)}`);
+  }
+  if (backgroundJobAvailability === 'installed') {
+    if (manifest.backgroundJobs.length === 0) {
+      throw new Error(`Plugin ${manifest.pluginId} cannot make background jobs installed-available without declaring jobs.`);
+    }
+    if (!eventSubscriptions.includes('plugin.job')) {
+      throw new Error(`Plugin ${manifest.pluginId} cannot make background jobs installed-available without subscribing to plugin.job.`);
     }
   }
   if (
@@ -229,10 +253,28 @@ export function validatePluginManifest(manifest: PluginManifest): PluginManifest
       throw new Error(`Invalid database migrations path for ${manifest.pluginId}: ${database.migrations}`);
     }
   }
+  const ownedDataResources = new Set<string>();
+  for (const declaration of manifest.ownedData ?? []) {
+    if (!(PLUGIN_OWNED_DATA_RESOURCES as readonly string[]).includes(declaration.resource)) {
+      throw new Error(`Invalid owned data resource for ${manifest.pluginId}: ${String(declaration.resource)}`);
+    }
+    if (ownedDataResources.has(declaration.resource)) {
+      throw new Error(`Duplicate owned data resource for ${manifest.pluginId}: ${declaration.resource}`);
+    }
+    ownedDataResources.add(declaration.resource);
+  }
   validateCancellationManifest(manifest);
   if (manifest.assistant) {
     if (!manifest.assistant.summary.trim()) {
       throw new Error(`Plugin ${manifest.pluginId} assistant summary must not be empty.`);
+    }
+    if (
+      manifest.assistant.summaryKey
+      && !manifest.defaultMessages[manifest.assistant.summaryKey]
+    ) {
+      throw new Error(
+        `Plugin ${manifest.pluginId} assistant summary references missing message ${manifest.assistant.summaryKey}.`
+      );
     }
     for (const workflow of manifest.assistant.workflows ?? []) {
       if (!workflow.intent.trim()) {
@@ -240,6 +282,11 @@ export function validatePluginManifest(manifest: PluginManifest): PluginManifest
       }
       if (!workflow.description.trim()) {
         throw new Error(`Plugin ${manifest.pluginId} assistant workflow description must not be empty.`);
+      }
+      if (workflow.descriptionKey && !manifest.defaultMessages[workflow.descriptionKey]) {
+        throw new Error(
+          `Plugin ${manifest.pluginId} assistant workflow ${workflow.intent} references missing message ${workflow.descriptionKey}.`
+        );
       }
       if (workflow.commands.length === 0) {
         throw new Error(`Plugin ${manifest.pluginId} assistant workflow ${workflow.intent} must declare at least one command.`);

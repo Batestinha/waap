@@ -1,7 +1,13 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, unlinkSync } from 'node:fs';
 import { spawn, type ChildProcess } from 'node:child_process';
 import path from 'node:path';
-import { ConfigRestartRequirement, WhatsAppSessionState, type Prisma, type PrismaClient } from '@prisma/client';
+import {
+  ConfigRestartRequirement,
+  PluginInstallationStatus,
+  Prisma,
+  WhatsAppSessionState,
+  type PrismaClient
+} from '@prisma/client';
 import type {
   AccountRuntimeMetadata,
   AccountRuntimeSettings,
@@ -79,6 +85,7 @@ import {
   fetchRuntimeBridgeStatus,
   RuntimeBridgeClientError
 } from './runtimeBridgeClient';
+import { pluginRemovalStateSchema } from '../pluginRuntime/manager/pluginRemovalState';
 
 const START_ON_OPERATOR_CONSOLE_BOOT_KEY = 'START_ON_OPERATOR_CONSOLE_BOOT';
 const SHARED_INFRA_COMPOSE_MODE = 'external';
@@ -211,51 +218,87 @@ export class OperatorConsoleAccountRuntimeService {
     if (input.confirm !== true) {
       throw new Error('Confirm is required to delete a WhatsApp account.');
     }
-    const account = await this.db.whatsAppAccount.findUnique({
-      where: { id: whatsAppAccountId },
-      include: {
-        runtimeBinding: true,
-        sessions: { select: { id: true } }
-      }
-    });
-    if (!account) {
-      throw Object.assign(new Error(`Unknown WhatsApp account ${whatsAppAccountId}.`), { statusCode: 404 });
-    }
-    const sessionIdsForDeletion = uniqueStrings([
-      ...stringArrayInput(input.whatsAppSessionIds),
-      ...account.sessions.map((session) => session.id)
-    ]);
-    const deletedEnvFiles = new Set<string>();
-    if (account.runtimeBinding?.envFile) {
-      const state = await this.runtimeState(account.runtimeBinding.envFile);
-      if (state.bot.running || this.managed.get(state.envFile)?.process) {
-        if (input.stopRunningRuntime !== true) {
-          throw new Error('Stop the bot before deleting this WhatsApp account.');
+    const result = await this.db.$transaction(async (tx) => {
+      const accountLifecycleLockKey = `account-plugin-lifecycle:${whatsAppAccountId}`;
+      await tx.$executeRaw(
+        Prisma.sql`SELECT pg_advisory_xact_lock(hashtextextended(${accountLifecycleLockKey}, 8357291::bigint))`
+      );
+      const account = await tx.whatsAppAccount.findUnique({
+        where: { id: whatsAppAccountId },
+        include: {
+          runtimeBinding: true,
+          sessions: { select: { id: true } }
         }
-        await this.stopBot(state.envFile);
-        await this.waitForRuntimeStopped(state.envFile, state.runtimeBindingId);
-      }
-      if (state.envFile !== DEFAULT_BOT_ENV_FILE) {
-        await this.deleteRuntime(state.envFile);
-        deletedEnvFiles.add(state.envFile);
-      } else {
-        await this.detachDefaultRuntimeFromSession(state);
-      }
-    }
-    for (const sessionId of sessionIdsForDeletion) {
-      const cleanup = await this.deleteSessionBindings(sessionId);
-      for (const envFile of cleanup.deletedEnvFiles) {
-        deletedEnvFiles.add(envFile);
-      }
-    }
-    if (sessionIdsForDeletion.length) {
-      await this.db.whatsAppSession.deleteMany({
-        where: { id: { in: sessionIdsForDeletion } }
       });
+      if (!account) {
+        throw Object.assign(new Error(`Unknown WhatsApp account ${whatsAppAccountId}.`), { statusCode: 404 });
+      }
+      await this.assertWhatsAppAccountDeletionAllowed(tx, whatsAppAccountId);
+      const sessionIdsForDeletion = uniqueStrings([
+        ...stringArrayInput(input.whatsAppSessionIds),
+        ...account.sessions.map((session) => session.id)
+      ]);
+      const deletedEnvFiles = new Set<string>();
+      if (account.runtimeBinding?.envFile) {
+        const state = await this.runtimeState(account.runtimeBinding.envFile);
+        if (state.bot.running || this.managed.get(state.envFile)?.process) {
+          if (input.stopRunningRuntime !== true) {
+            throw new Error('Stop the bot before deleting this WhatsApp account.');
+          }
+          await this.stopBot(state.envFile);
+          await this.waitForRuntimeStopped(state.envFile, state.runtimeBindingId);
+        }
+        if (state.envFile !== DEFAULT_BOT_ENV_FILE) {
+          await this.deleteRuntime(state.envFile);
+          deletedEnvFiles.add(state.envFile);
+        } else {
+          await this.detachDefaultRuntimeFromSession(state);
+        }
+      }
+      for (const sessionId of sessionIdsForDeletion) {
+        const cleanup = await this.deleteSessionBindings(sessionId);
+        for (const envFile of cleanup.deletedEnvFiles) {
+          deletedEnvFiles.add(envFile);
+        }
+      }
+      if (sessionIdsForDeletion.length) {
+        await tx.whatsAppSession.deleteMany({
+          where: { id: { in: sessionIdsForDeletion } }
+        });
+      }
+      await tx.whatsAppAccount.delete({ where: { id: whatsAppAccountId } });
+      return {
+        whatsAppAccountId,
+        deleted: true as const,
+        deletedEnvFiles: [...deletedEnvFiles],
+        deletedSessionIds: sessionIdsForDeletion,
+        label: account.displayName ?? account.phoneNumber ?? account.wid ?? whatsAppAccountId
+      };
+    }, { maxWait: 10_000, timeout: 180_000 });
+    this.appendLauncherLog(`[operator-console] Deleted WhatsApp account ${result.label}.`);
+    const { label: _label, ...response } = result;
+    return response;
+  }
+
+  private async assertWhatsAppAccountDeletionAllowed(
+    db: PrismaClient | Prisma.TransactionClient,
+    whatsAppAccountId: string
+  ): Promise<void> {
+    const removals = await db.pluginInstallation.findMany({
+      where: { status: PluginInstallationStatus.REMOVING },
+      select: { pluginId: true, removalStateJson: true }
+    });
+    const blockingPluginIds = removals
+      .filter((installation) =>
+        pluginRemovalStateSchema.parse(installation.removalStateJson).accountIds.includes(whatsAppAccountId)
+      )
+      .map((installation) => installation.pluginId)
+      .sort();
+    if (blockingPluginIds.length > 0) {
+      throw new Error(
+        `WhatsApp account ${whatsAppAccountId} cannot be deleted while plugin removal is pending: ${blockingPluginIds.join(', ')}.`
+      );
     }
-    await this.db.whatsAppAccount.delete({ where: { id: whatsAppAccountId } });
-    this.appendLauncherLog(`[operator-console] Deleted WhatsApp account ${account.displayName ?? account.phoneNumber ?? account.wid ?? whatsAppAccountId}.`);
-    return { whatsAppAccountId, deleted: true, deletedEnvFiles: [...deletedEnvFiles], deletedSessionIds: sessionIdsForDeletion };
   }
 
   async runtimeContext(): Promise<RuntimeContextState> {

@@ -84,6 +84,14 @@ export interface MarkPluginRuntimeFailedInput {
   error: string;
 }
 
+export interface MarkPluginRuntimeDrainingInput {
+  consumerKey: string;
+  consumerKind: PluginRuntimeConsumerKind;
+  processInstanceId: string;
+  runtimeBindingId?: string | undefined;
+  whatsAppAccountId?: string | undefined;
+}
+
 export interface PluginRuntimeActivationFilter {
   consumerKind?: PluginRuntimeConsumerKind | undefined;
   runtimeBindingId?: string | undefined;
@@ -246,45 +254,68 @@ export class PluginRuntimeRevisionService {
     assertRevision(target.revision);
     const targetFingerprint = requiredText(target.desiredFingerprint, 'target desiredFingerprint');
     const now = this.now();
-    return this.db.pluginRuntimeActivation.upsert({
-      where: { consumerKey },
-      create: {
-        consumerKey,
-        consumerKind: input.consumerKind,
-        runtimeBindingId: optionalText(input.runtimeBindingId),
-        whatsAppAccountId: optionalText(input.whatsAppAccountId),
-        processInstanceId,
-        targetRevision: target.revision,
-        targetFingerprint,
-        loadedRevision: null,
-        loadedFingerprint: null,
-        effectiveFingerprint: null,
-        state: PluginRuntimeActivationState.LOADING,
-        startedAt: now,
-        heartbeatAt: now,
-        activatedAt: null,
-        failedAt: null,
-        stoppedAt: null,
-        lastError: null
-      },
-      update: {
-        consumerKind: input.consumerKind,
-        runtimeBindingId: optionalText(input.runtimeBindingId),
-        whatsAppAccountId: optionalText(input.whatsAppAccountId),
-        processInstanceId,
-        targetRevision: target.revision,
-        targetFingerprint,
-        loadedRevision: null,
-        loadedFingerprint: null,
-        effectiveFingerprint: null,
-        state: PluginRuntimeActivationState.LOADING,
-        startedAt: now,
-        heartbeatAt: now,
-        activatedAt: null,
-        failedAt: null,
-        stoppedAt: null,
-        lastError: null
-      }
+    return this.db.$transaction(async (tx) => {
+      const activation = await tx.pluginRuntimeActivation.upsert({
+        where: { consumerKey },
+        create: {
+          consumerKey,
+          consumerKind: input.consumerKind,
+          runtimeBindingId: optionalText(input.runtimeBindingId),
+          whatsAppAccountId: optionalText(input.whatsAppAccountId),
+          processInstanceId,
+          targetRevision: target.revision,
+          targetFingerprint,
+          loadedRevision: null,
+          loadedFingerprint: null,
+          effectiveFingerprint: null,
+          state: PluginRuntimeActivationState.LOADING,
+          startedAt: now,
+          heartbeatAt: now,
+          activatedAt: null,
+          failedAt: null,
+          stoppedAt: null,
+          lastError: null
+        },
+        update: {
+          consumerKind: input.consumerKind,
+          runtimeBindingId: optionalText(input.runtimeBindingId),
+          whatsAppAccountId: optionalText(input.whatsAppAccountId),
+          processInstanceId,
+          targetRevision: target.revision,
+          targetFingerprint,
+          loadedRevision: null,
+          loadedFingerprint: null,
+          effectiveFingerprint: null,
+          state: PluginRuntimeActivationState.LOADING,
+          startedAt: now,
+          heartbeatAt: now,
+          activatedAt: null,
+          failedAt: null,
+          stoppedAt: null,
+          lastError: null
+        }
+      });
+      await tx.pluginRuntimeDrainAck.upsert({
+        where: { consumerKey_processInstanceId: { consumerKey, processInstanceId } },
+        create: {
+          consumerKey,
+          consumerKind: input.consumerKind,
+          runtimeBindingId: optionalText(input.runtimeBindingId),
+          whatsAppAccountId: optionalText(input.whatsAppAccountId),
+          processInstanceId,
+          startedAt: now,
+          heartbeatAt: now,
+          drainingAt: null,
+          stoppedAt: null
+        },
+        update: {
+          consumerKind: input.consumerKind,
+          runtimeBindingId: optionalText(input.runtimeBindingId),
+          whatsAppAccountId: optionalText(input.whatsAppAccountId),
+          heartbeatAt: now
+        }
+      });
+      return activation;
     });
   }
 
@@ -292,25 +323,38 @@ export class PluginRuntimeRevisionService {
     assertRevision(input.loadedRevision);
     const loadedFingerprint = requiredText(input.loadedFingerprint, 'loadedFingerprint');
     const now = this.now();
-    return this.updateOwnedActivation(
-      input.consumerKey,
-      input.processInstanceId,
-      {
-        targetRevision: input.loadedRevision,
-        targetFingerprint: loadedFingerprint
-      },
-      {
-        loadedRevision: input.loadedRevision,
-        loadedFingerprint,
-        effectiveFingerprint: optionalText(input.effectiveFingerprint),
-        state: PluginRuntimeActivationState.ACTIVE,
-        heartbeatAt: now,
-        activatedAt: now,
-        failedAt: null,
-        stoppedAt: null,
-        lastError: null
-      }
-    );
+    return this.db.$transaction(async (tx) => {
+      const activation = await this.updateOwnedActivation(
+        input.consumerKey,
+        input.processInstanceId,
+        {
+          targetRevision: input.loadedRevision,
+          targetFingerprint: loadedFingerprint
+        },
+        {
+          loadedRevision: input.loadedRevision,
+          loadedFingerprint,
+          effectiveFingerprint: optionalText(input.effectiveFingerprint),
+          state: PluginRuntimeActivationState.ACTIVE,
+          heartbeatAt: now,
+          activatedAt: now,
+          failedAt: null,
+          stoppedAt: null,
+          lastError: null
+        },
+        tx
+      );
+      await tx.pluginRuntimeDrainAck.update({
+        where: {
+          consumerKey_processInstanceId: {
+            consumerKey: input.consumerKey,
+            processInstanceId: input.processInstanceId
+          }
+        },
+        data: { heartbeatAt: now }
+      });
+      return activation;
+    });
   }
 
   async markFailed(input: MarkPluginRuntimeFailedInput): Promise<PluginRuntimeActivation> {
@@ -324,18 +368,66 @@ export class PluginRuntimeRevisionService {
     });
   }
 
-  async markStopped(consumerKey: string, processInstanceId: string): Promise<PluginRuntimeActivation> {
+  async markDraining(input: MarkPluginRuntimeDrainingInput): Promise<void> {
+    const consumerKey = requiredText(input.consumerKey, 'consumerKey');
+    const processInstanceId = requiredText(input.processInstanceId, 'processInstanceId');
     const now = this.now();
-    return this.updateOwnedActivation(consumerKey, processInstanceId, {}, {
-      state: PluginRuntimeActivationState.STOPPED,
-      heartbeatAt: now,
-      stoppedAt: now
+    await this.db.$transaction(async (tx) => {
+      await tx.pluginRuntimeDrainAck.update({
+        where: {
+          consumerKey_processInstanceId: {
+            consumerKey,
+            processInstanceId
+          }
+        },
+        data: { heartbeatAt: now, drainingAt: now }
+      });
+      await tx.pluginRuntimeActivation.updateMany({
+        where: { consumerKey, processInstanceId },
+        data: {
+          state: PluginRuntimeActivationState.DRAINING,
+          heartbeatAt: now,
+          stoppedAt: null
+        }
+      });
+    });
+  }
+
+  async markStopped(consumerKey: string, processInstanceId: string): Promise<void> {
+    const now = this.now();
+    await this.db.$transaction(async (tx) => {
+      // The process-keyed acknowledgement is authoritative. A replacement may
+      // already own the mutable consumer activation by the time the old process
+      // finishes draining, so acknowledging the old PID must not depend on that
+      // activation row still being owned by it.
+      await tx.pluginRuntimeDrainAck.update({
+        where: {
+          consumerKey_processInstanceId: { consumerKey, processInstanceId }
+        },
+        data: { heartbeatAt: now, stoppedAt: now }
+      });
+      await tx.pluginRuntimeActivation.updateMany({
+        where: { consumerKey, processInstanceId },
+        data: {
+          state: PluginRuntimeActivationState.STOPPED,
+          heartbeatAt: now,
+          stoppedAt: now
+        }
+      });
     });
   }
 
   async heartbeat(consumerKey: string, processInstanceId: string): Promise<PluginRuntimeActivation> {
-    return this.updateOwnedActivation(consumerKey, processInstanceId, {}, {
-      heartbeatAt: this.now()
+    const now = this.now();
+    return this.db.$transaction(async (tx) => {
+      const activation = await this.updateOwnedActivation(consumerKey, processInstanceId, {}, {
+        heartbeatAt: now
+      }, tx);
+      await tx.pluginRuntimeDrainAck.update({
+        where: { consumerKey_processInstanceId: { consumerKey, processInstanceId } },
+        data: { heartbeatAt: now }
+      });
+      return activation;
     });
   }
 
@@ -387,11 +479,12 @@ export class PluginRuntimeRevisionService {
     rawConsumerKey: string,
     rawProcessInstanceId: string,
     additionalWhere: Prisma.PluginRuntimeActivationWhereInput,
-    data: Prisma.PluginRuntimeActivationUpdateManyMutationInput
+    data: Prisma.PluginRuntimeActivationUpdateManyMutationInput,
+    client: Pick<PrismaClient, 'pluginRuntimeActivation'> | Prisma.TransactionClient = this.db
   ): Promise<PluginRuntimeActivation> {
     const consumerKey = requiredText(rawConsumerKey, 'consumerKey');
     const processInstanceId = requiredText(rawProcessInstanceId, 'processInstanceId');
-    const result = await this.db.pluginRuntimeActivation.updateMany({
+    const result = await client.pluginRuntimeActivation.updateMany({
       where: {
         consumerKey,
         processInstanceId,
@@ -402,7 +495,7 @@ export class PluginRuntimeRevisionService {
     if (result.count !== 1) {
       throw new PluginRuntimeActivationOwnershipError(consumerKey, processInstanceId);
     }
-    const activation = await this.db.pluginRuntimeActivation.findUnique({ where: { consumerKey } });
+    const activation = await client.pluginRuntimeActivation.findUnique({ where: { consumerKey } });
     if (!activation || activation.processInstanceId !== processInstanceId) {
       throw new PluginRuntimeActivationOwnershipError(consumerKey, processInstanceId);
     }

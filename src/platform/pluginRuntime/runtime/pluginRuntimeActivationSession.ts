@@ -241,6 +241,21 @@ export class PluginRuntimeActivationSession {
     };
   }
 
+  async markDraining(): Promise<void> {
+    this.stopMonitor();
+    await this.service.markDraining({
+      consumerKey: this.consumerKey,
+      consumerKind: this.consumerKind,
+      processInstanceId: this.processInstanceId,
+      ...(this.runtimeBindingId ? { runtimeBindingId: this.runtimeBindingId } : {}),
+      ...(this.whatsAppAccountId ? { whatsAppAccountId: this.whatsAppAccountId } : {})
+    });
+    this.snapshotValue = {
+      ...this.snapshotValue,
+      state: PluginRuntimeActivationState.DRAINING
+    };
+  }
+
   stopMonitor(): void {
     if (this.timer) {
       clearInterval(this.timer);

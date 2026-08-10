@@ -3,6 +3,8 @@ import { z } from 'zod';
 import { I18nService } from '../../../src/platform/i18n';
 import { logger } from '../../../src/platform/logging/logger';
 import { PluginEventDispatcher } from '../../../src/platform/pluginRuntime/runtime/pluginEventDispatcher';
+import { PluginServiceRegistry } from '../../../src/platform/pluginRuntime/runtime/pluginServiceRegistry';
+import type { PluginServiceRegistryProvider } from '../../../src/platform/pluginRuntime/pluginServices';
 import type { PluginActionExecutor } from '../../../src/platform/pluginRuntime/runtime/pluginActionExecutor';
 import type { PluginScopeResolver } from '../../../src/platform/pluginRuntime/runtime/pluginScopeResolver';
 import type { BotPlugin } from '../../../src/platform/pluginRuntime/types';
@@ -292,10 +294,144 @@ describe('PluginEventDispatcher', () => {
       payload: { ok: true }
     }));
     expect(otherJob).not.toHaveBeenCalled();
+
+    await dispatcher.dispatchPluginJob({
+      pluginId: 'target.plugin',
+      jobName: 'undeclared.job',
+      scopeId: 'scope-1',
+      payload: {}
+    });
+    expect(onPluginJob).toHaveBeenCalledTimes(1);
+  });
+
+  it('continues installed-available lifecycle jobs while their scope is disabled', async () => {
+    const onPluginJob = vi.fn();
+    const lifecyclePlugin = plugin('lifecycle.plugin', ['plugin.job'], { onPluginJob });
+    lifecyclePlugin.manifest.backgroundJobs = [
+      'poll.publish',
+      'poll.finalize',
+      'poll.deliver',
+      'poll.cleanup'
+    ];
+    lifecyclePlugin.manifest.backgroundJobAvailability = 'installed';
+    const manager = managerMock({ enabled: { 'lifecycle.plugin': false } });
+    const installedJobRuns = vi.fn();
+    const runWithInstalledJob: NonNullable<PluginServiceRegistryProvider['runWithInstalledJob']> = async <T>(
+      _pluginId: string,
+      _jobName: string,
+      run: () => Promise<T>
+    ): Promise<T> => {
+      installedJobRuns(_pluginId, _jobName);
+      return run();
+    };
+    const dispatcher = dispatcherFor({
+      plugins: [lifecyclePlugin],
+      manager,
+      actionExecutor: actionExecutorMock(),
+      services: {
+        forPlugin: vi.fn(() => ({ call: vi.fn() })),
+        runWithInstalledJob
+      }
+    });
+
+    for (const jobName of lifecyclePlugin.manifest.backgroundJobs) {
+      await dispatcher.dispatchPluginJob({
+        pluginId: 'lifecycle.plugin',
+        jobName,
+        scopeId: 'scope-1',
+        payload: { jobName }
+      });
+    }
+
+    expect(onPluginJob).toHaveBeenCalledTimes(4);
+    expect(onPluginJob.mock.calls.map(([event]) => event.jobName)).toEqual([
+      'poll.publish',
+      'poll.finalize',
+      'poll.deliver',
+      'poll.cleanup'
+    ]);
+    expect(manager.resolveDispatchConfigs).toHaveBeenCalledTimes(4);
+    expect(installedJobRuns).toHaveBeenCalledTimes(4);
+    expect(installedJobRuns.mock.calls.map(([pluginId, jobName]) => [pluginId, jobName])).toEqual([
+      ['lifecycle.plugin', 'poll.publish'],
+      ['lifecycle.plugin', 'poll.finalize'],
+      ['lifecycle.plugin', 'poll.deliver'],
+      ['lifecycle.plugin', 'poll.cleanup']
+    ]);
+
+    await dispatcher.dispatchPluginJob({
+      pluginId: 'lifecycle.plugin',
+      jobName: 'undeclared.job',
+      scopeId: 'scope-1',
+      payload: {}
+    });
+    expect(onPluginJob).toHaveBeenCalledTimes(4);
+  });
+
+  it('preserves service-call provenance for a disabled installed lifecycle job', async () => {
+    const manager = managerMock({
+      enabled: { 'provider.plugin': true, 'lifecycle.plugin': false }
+    });
+    const serviceHandler = vi.fn(async () => ({ ok: true }));
+    const serviceRegistry = new PluginServiceRegistry({
+      pluginManager: manager as never,
+      identityAddresses: {
+        resolveStableIdentityById: vi.fn(async (identityId: string) =>
+          identityAddressResolution(`${identityId}@c.us`))
+      } as never,
+      audit: auditMock(),
+      logger
+    });
+    const providerManifest = manifest('provider.plugin', []);
+    providerManifest.services = [{
+      serviceId: 'provider.lifecycle.v1',
+      methods: [{ name: 'publish', access: 'mutation' }]
+    }];
+    serviceRegistry.register({ manifest: providerManifest }, [{
+      serviceId: 'provider.lifecycle.v1',
+      methods: [{
+        name: 'publish',
+        access: 'mutation',
+        inputSchema: z.object({ pollId: z.string() }),
+        outputSchema: z.object({ ok: z.boolean() }),
+        handler: serviceHandler
+      }]
+    }]);
+    const lifecycleManifest = manifest('lifecycle.plugin', ['plugin.job']);
+    lifecycleManifest.backgroundJobs = ['poll.publish'];
+    lifecycleManifest.backgroundJobAvailability = 'installed';
+    const lifecyclePlugin: BotPlugin = {
+      manifest: lifecycleManifest,
+      registerHooks: (context) => ({
+        onPluginJob: async () => {
+          await context.services!.call({
+            serviceId: 'provider.lifecycle.v1',
+            method: 'publish',
+            scopeId: 'scope-1',
+            input: { pollId: 'poll-1' }
+          });
+        }
+      })
+    };
+    const dispatcher = dispatcherFor({
+      plugins: [lifecyclePlugin],
+      manager,
+      actionExecutor: actionExecutorMock(),
+      services: serviceRegistry
+    });
+
+    await expect(dispatcher.dispatchPluginJob({
+      pluginId: 'lifecycle.plugin',
+      jobName: 'poll.publish',
+      scopeId: 'scope-1',
+      payload: { pollId: 'poll-1' }
+    })).resolves.toBeUndefined();
+    expect(serviceHandler).toHaveBeenCalledTimes(1);
   });
 
   it('passes plugin services to plugin job hooks', async () => {
     const onPluginJob = vi.fn();
+    const releasePollSendReceipt = vi.fn().mockResolvedValue(true);
     const boundServices = { call: vi.fn() };
     const services = { forPlugin: vi.fn(() => boundServices) };
     let registeredContext: unknown;
@@ -311,7 +447,8 @@ describe('PluginEventDispatcher', () => {
       ],
       manager: managerMock({ enabled: { 'target.plugin': true } }),
       actionExecutor: actionExecutorMock(),
-      services
+      services,
+      releasePollSendReceipt
     });
 
     await dispatcher.dispatchPluginJob({
@@ -322,8 +459,27 @@ describe('PluginEventDispatcher', () => {
     });
 
     expect(registeredContext).toEqual(expect.objectContaining({
-      services: boundServices
+      services: boundServices,
+      getCurrentBotWid: expect.any(Function),
+      getAuthoritativeGroupParticipantSnapshot: expect.any(Function),
+      releasePollSendReceipt: expect.any(Function)
     }));
+    await expect((registeredContext as { getCurrentBotWid(): Promise<string> }).getCurrentBotWid())
+      .resolves.toBe('bot@c.us');
+    await expect((registeredContext as {
+      getAuthoritativeGroupParticipantSnapshot(groupWid: string): Promise<unknown>;
+    }).getAuthoritativeGroupParticipantSnapshot('group@g.us')).resolves.toMatchObject({
+      providerId: 'whatsmeow',
+      botWid: 'bot@c.us'
+    });
+    await expect((registeredContext as {
+      releasePollSendReceipt(chatId: string, idempotencyKey: string): Promise<boolean>;
+    }).releasePollSendReceipt('group@g.us', 'poll-key')).resolves.toBe(true);
+    expect(releasePollSendReceipt).toHaveBeenCalledWith(
+      'group@g.us',
+      'poll-key',
+      'target.plugin'
+    );
     expect(services.forPlugin).toHaveBeenCalledWith('target.plugin');
     expect(onPluginJob).toHaveBeenCalledTimes(1);
   });
@@ -561,7 +717,8 @@ function dispatcherFor(input: {
   actionExecutor: ReturnType<typeof actionExecutorMock>;
   audit?: ReturnType<typeof auditMock> | undefined;
   exportChatArchive?: ReturnType<typeof vi.fn> | undefined;
-  services?: { forPlugin: ReturnType<typeof vi.fn> } | undefined;
+  services?: PluginServiceRegistryProvider | undefined;
+  releasePollSendReceipt?: ReturnType<typeof vi.fn> | undefined;
 }) {
   return new PluginEventDispatcher({
     plugins: input.plugins,
@@ -585,6 +742,16 @@ function dispatcherFor(input: {
       }
       return identityAddressResolution(wid);
     },
+    getCurrentBotWid: vi.fn().mockResolvedValue('bot@c.us'),
+    getAuthoritativeGroupParticipantSnapshot: vi.fn().mockResolvedValue({
+      participants: [],
+      providerId: 'whatsmeow',
+      observedAt: new Date('2026-08-10T09:00:00.000Z'),
+      botWid: 'bot@c.us'
+    }),
+    ...(input.releasePollSendReceipt
+      ? { releasePollSendReceipt: input.releasePollSendReceipt }
+      : {}),
     ...(input.exportChatArchive ? { exportChatArchive: input.exportChatArchive as never } : {}),
     ...(input.services ? { services: input.services as never } : {})
   });

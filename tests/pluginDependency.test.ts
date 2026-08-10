@@ -5,6 +5,7 @@ import {
 } from '../src/platform/pluginRuntime/manager/pluginManager';
 import type { PluginManifest } from '../src/platform/pluginRuntime/manifest';
 import { PluginRuntimeLoader } from '../src/platform/pluginRuntime/manager/pluginRuntimeLoader';
+import { createDurablePluginRemovalCoordinator } from '../src/platform/pluginRuntime/manager/pluginRemovalState';
 import { cleanupDir, createPluginDb, createPluginPackage, makeTempDir } from './pluginLifecycleTestUtils';
 
 const tempDirs: string[] = [];
@@ -116,6 +117,10 @@ describe('plugin dependencies', () => {
       enabledScopes: ['scope-1']
     });
     await expect(manager.remove('vendor.dep', { force: true })).resolves.toMatchObject({
+      kind: 'removing',
+      pluginId: 'vendor.dep'
+    });
+    await expect(manager.remove('vendor.dep', { force: true })).resolves.toMatchObject({
       kind: 'removed',
       disabledPlugins: ['vendor.dep', 'vendor.app']
     });
@@ -142,7 +147,21 @@ function dependencyFixture() {
     ) => new PluginManager(store.db, manifests, { record: async () => undefined }, {
       installDir,
       allowLocalDev: true,
-      requestRuntimeActivation,
+      coordinatePluginRemoval: createDurablePluginRemovalCoordinator(store.db),
+      requestRuntimeActivation: requestRuntimeActivation ?? (async () => {
+        const revision = Number(store.pluginRuntimeRevision?.revision ?? 0) + 1;
+        store.pluginRuntimeRevision = {
+          id: 'global',
+          revision,
+          desiredFingerprint: `dependency-fixture-${revision}`
+        };
+        return {
+          desiredRevision: revision,
+          activateAfter: new Date('2026-08-06T12:00:05.000Z'),
+          revisionChanged: true,
+          coalesced: false
+        };
+      }),
       registryIndexes: [{
         schemaVersion: 1,
         registryName: 'test',

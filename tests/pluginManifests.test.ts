@@ -60,6 +60,45 @@ describe('plugin manifests', () => {
     }))).toThrow('Invalid dependency range');
   });
 
+  it('requires installed-available background jobs to be declared and subscribed', () => {
+    expect(() => validatePluginManifest(testManifest({
+      eventSubscriptions: ['plugin.job'],
+      backgroundJobs: ['durable.work'],
+      backgroundJobAvailability: 'installed'
+    }))).not.toThrow();
+    expect(() => validatePluginManifest(testManifest({
+      eventSubscriptions: ['plugin.job'],
+      backgroundJobs: [],
+      backgroundJobAvailability: 'installed'
+    }))).toThrow(/without declaring jobs/i);
+    expect(() => validatePluginManifest(testManifest({
+      eventSubscriptions: [],
+      backgroundJobs: ['durable.work'],
+      backgroundJobAvailability: 'installed'
+    }))).toThrow(/without subscribing to plugin.job/i);
+  });
+
+  it('validates declared plugin-owned data resources', () => {
+    expect(() => validatePluginManifest(testManifest({
+      ownedData: [{ resource: 'transport.poll-history' }]
+    }))).not.toThrow();
+    expect(() => validatePluginManifest(testManifest({
+      ownedData: [
+        { resource: 'transport.poll-history' },
+        { resource: 'transport.poll-history' }
+      ]
+    }))).toThrow(/duplicate owned data resource/i);
+  });
+
+  it('requires key-backed assistant metadata to exist in the plugin catalog', () => {
+    expect(() => validatePluginManifest(testManifest({
+      assistant: {
+        summary: 'Fallback summary',
+        summaryKey: 'vendor.test.missing'
+      }
+    }))).toThrow(/assistant summary references missing message/i);
+  });
+
   it('keeps plugin manifests, registered commands, and help metadata in sync', () => {
     const router = new CommandRouter();
     const i18n = new I18nService();
@@ -78,7 +117,11 @@ describe('plugin manifests', () => {
         router,
         permissions: {} as never,
         config: {} as never,
-        flowEngine: { register: () => undefined, registerPromptHandler: () => undefined } as never,
+        flowEngine: {
+          register: () => undefined,
+          registerPromptHandler: () => undefined,
+          registerDefinitionResolver: () => undefined
+        } as never,
         queue: {} as never,
         i18n,
         pluginId: plugin.manifest.pluginId,
@@ -121,7 +164,11 @@ describe('plugin manifests', () => {
         router,
         permissions: {} as never,
         config: {} as never,
-        flowEngine: { register: () => undefined, registerPromptHandler: () => undefined } as never,
+        flowEngine: {
+          register: () => undefined,
+          registerPromptHandler: () => undefined,
+          registerDefinitionResolver: () => undefined
+        } as never,
         queue: {} as never,
         i18n,
         pluginId: plugin.manifest.pluginId,

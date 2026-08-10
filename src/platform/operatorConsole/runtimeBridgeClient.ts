@@ -130,7 +130,7 @@ function isPluginRuntimeActivationSnapshot(value: unknown): boolean {
   return isRecord(value) &&
     typeof value.consumerKey === 'string' &&
     typeof value.processInstanceId === 'string' &&
-    ['LOADING', 'ACTIVE', 'FAILED', 'STOPPED'].includes(String(value.state)) &&
+    ['LOADING', 'ACTIVE', 'DRAINING', 'FAILED', 'STOPPED'].includes(String(value.state)) &&
     isPositiveRevision(value.targetRevision) &&
     (value.loadedRevision === null || isPositiveRevision(value.loadedRevision)) &&
     isPositiveRevision(value.desiredRevision) &&

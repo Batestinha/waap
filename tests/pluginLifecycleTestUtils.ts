@@ -7,6 +7,7 @@ import { vi } from 'vitest';
 import type { PluginPackageManifestInput } from '../src/platform/pluginRuntime/manager/pluginPackageManifest';
 
 export interface TestPluginDb {
+  whatsAppAccounts: Array<{ id: string }>;
   pluginInstallations: Array<Record<string, any>>;
   pluginDefinitions: Array<Record<string, any>>;
   pluginInstances: Array<{ pluginId: string; scopeId: string; enabled: boolean; configJson: Record<string, unknown> }>;
@@ -14,12 +15,17 @@ export interface TestPluginDb {
   pluginDataMigrations: Array<Record<string, any>>;
   pluginDataRecords: Array<Record<string, any>>;
   pluginQuotaUsages: Array<Record<string, any>>;
+  pluginRuntimeActivations: Array<Record<string, any>>;
+  pluginRuntimeDrainAcks: Array<Record<string, any>>;
+  pluginRemovalAccountAcks: Array<Record<string, any>>;
+  pluginRuntimeRevision: Record<string, any> | null;
   permissions: Array<Record<string, any>>;
   db: PrismaClient;
 }
 
 export function createPluginDb(): TestPluginDb {
   const state: Omit<TestPluginDb, 'db'> = {
+    whatsAppAccounts: [],
     pluginInstallations: [],
     pluginDefinitions: [],
     pluginInstances: [],
@@ -27,9 +33,16 @@ export function createPluginDb(): TestPluginDb {
     pluginDataMigrations: [],
     pluginDataRecords: [],
     pluginQuotaUsages: [],
+    pluginRuntimeActivations: [],
+    pluginRuntimeDrainAcks: [],
+    pluginRemovalAccountAcks: [],
+    pluginRuntimeRevision: null,
     permissions: []
   };
   const db = {
+    whatsAppAccount: {
+      findMany: vi.fn(async () => state.whatsAppAccounts)
+    },
     pluginInstallation: {
       create: vi.fn(async ({ data }: { data: Record<string, any> }) => {
         const row = {
@@ -46,6 +59,9 @@ export function createPluginDb(): TestPluginDb {
       }),
       findFirst: vi.fn(async ({ where }: { where: Record<string, any> }) =>
         state.pluginInstallations.find((row) => matchesWhere(row, where)) ?? null
+      ),
+      findUnique: vi.fn(async ({ where }: { where: { id: string } }) =>
+        state.pluginInstallations.find((row) => row.id === where.id) ?? null
       ),
       findMany: vi.fn(async ({ where }: { where?: Record<string, any> } = {}) =>
         state.pluginInstallations.filter((row) => matchesWhere(row, where ?? {}))
@@ -231,6 +247,45 @@ export function createPluginDb(): TestPluginDb {
         return { count: before - state.pluginDataRecords.length };
       })
     },
+    pluginRuntimeActivation: {
+      findMany: vi.fn(async ({ where }: { where?: Record<string, any> } = {}) =>
+        state.pluginRuntimeActivations.filter((row) => matchesWhere(row, where ?? {}))
+      )
+    },
+    pluginRuntimeDrainAck: {
+      findMany: vi.fn(async ({ where }: { where?: Record<string, any> } = {}) =>
+        state.pluginRuntimeDrainAcks.filter((row) => matchesWhere(row, where ?? {}))
+      )
+    },
+    pluginRemovalAccountAck: {
+      findMany: vi.fn(async ({ where }: { where?: Record<string, any> } = {}) =>
+        state.pluginRemovalAccountAcks.filter((row) => matchesWhere(row, where ?? {}))
+      ),
+      findUnique: vi.fn(async ({ where }: { where: { pluginInstallationId_whatsAppAccountId: { pluginInstallationId: string; whatsAppAccountId: string } } }) => {
+        const key = where.pluginInstallationId_whatsAppAccountId;
+        return state.pluginRemovalAccountAcks.find((row) =>
+          row.pluginInstallationId === key.pluginInstallationId
+          && row.whatsAppAccountId === key.whatsAppAccountId
+        ) ?? null;
+      }),
+      upsert: vi.fn(async ({ where, create, update }: { where: { pluginInstallationId_whatsAppAccountId: { pluginInstallationId: string; whatsAppAccountId: string } }; create: Record<string, any>; update: Record<string, any> }) => {
+        const key = where.pluginInstallationId_whatsAppAccountId;
+        const existing = state.pluginRemovalAccountAcks.find((row) =>
+          row.pluginInstallationId === key.pluginInstallationId
+          && row.whatsAppAccountId === key.whatsAppAccountId
+        );
+        if (existing) {
+          Object.assign(existing, update);
+          return existing;
+        }
+        const row = { id: `removal-ack-${state.pluginRemovalAccountAcks.length + 1}`, ...create };
+        state.pluginRemovalAccountAcks.push(row);
+        return row;
+      })
+    },
+    pluginRuntimeRevision: {
+      findUnique: vi.fn(async () => state.pluginRuntimeRevision)
+    },
     permission: {
       upsert: vi.fn(async ({ where, create, update }: { where: { action: string }; create: any; update: any }) => {
         const row = state.permissions.find((candidate) => candidate.action === where.action);
@@ -250,10 +305,11 @@ export function createPluginDb(): TestPluginDb {
 
   Object.assign(db, {
     $executeRaw: vi.fn(async () => 1),
+    $queryRaw: vi.fn(async () => state.whatsAppAccounts),
     $transaction: vi.fn(async (operation: (client: PrismaClient) => Promise<unknown>) => operation(db))
   });
 
-  return { ...state, db };
+  return Object.assign(state, { db }) as TestPluginDb;
 }
 
 export function makeTempDir(prefix = 'wa-plugin-test-'): string {
@@ -364,6 +420,7 @@ const manifest = ${JSON.stringify({
     cancellation: manifest.cancellation,
     dependencies: manifest.dependencies,
     databases: manifest.databases,
+    ownedData: manifest.ownedData,
     dataVersion: manifest.dataVersion
   })};
 const runtimeConfigDefaults = ${JSON.stringify(runtimeConfigDefaults)};
@@ -440,6 +497,12 @@ function matchesWhere(row: Record<string, any>, where: Record<string, any>): boo
       }
       if ('notIn' in expected) {
         if (expected.notIn.includes(row[key])) {
+          return false;
+        }
+        continue;
+      }
+      if ('not' in expected) {
+        if (row[key] === expected.not) {
           return false;
         }
         continue;

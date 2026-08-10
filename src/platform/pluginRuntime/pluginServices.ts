@@ -1,4 +1,5 @@
 import type { z } from 'zod';
+import type { PluginOwnedDataDeclaration } from './pluginOwnedData';
 
 export const PLUGIN_SERVICE_ACCESS = ['read', 'mutation'] as const;
 export type PluginServiceAccess = (typeof PLUGIN_SERVICE_ACCESS)[number];
@@ -27,6 +28,7 @@ export interface PluginServiceDeclaration {
 
 export interface PluginServiceCallContext {
   callerPluginId: string;
+  callerOwnedData?: readonly PluginOwnedDataDeclaration[] | undefined;
   providerPluginId: string;
   serviceId: string;
   method: string;
@@ -70,8 +72,26 @@ export interface PluginServiceCaller {
   call<Output = unknown>(input: PluginServiceCallInput): Promise<Output>;
 }
 
+/** A service call failed before the provider handler was entered. */
+export class PluginServiceNotInvokedError extends Error {
+  override readonly name = 'PluginServiceNotInvokedError';
+  readonly cause: unknown;
+
+  constructor(message: string, cause?: unknown) {
+    super(message);
+    this.cause = cause;
+  }
+}
+
+export function isPluginServiceNotInvokedError(
+  error: unknown
+): error is PluginServiceNotInvokedError {
+  return error instanceof PluginServiceNotInvokedError;
+}
+
 export interface PluginServiceRegistryProvider {
   forPlugin(pluginId: string): PluginServiceCaller;
+  runWithInstalledJob?<T>(pluginId: string, jobName: string, run: () => Promise<T>): Promise<T>;
 }
 
 export function pluginServiceMethodKey(serviceId: string, method: string): string {

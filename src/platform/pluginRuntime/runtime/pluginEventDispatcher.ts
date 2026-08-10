@@ -124,11 +124,20 @@ export interface PluginEventDispatcherDeps {
   services?: PluginServiceRegistryProvider | undefined;
   botCapabilitiesFor?: ((groupWid: string) => Promise<GroupCapabilities | undefined>) | undefined;
   getGroupParticipants?: NonNullable<PluginRuntimeContext['getGroupParticipants']> | undefined;
+  getAuthoritativeGroupParticipantSnapshot?: NonNullable<
+    PluginRuntimeContext['getAuthoritativeGroupParticipantSnapshot']
+  > | undefined;
+  getCurrentBotWid?: NonNullable<PluginRuntimeContext['getCurrentBotWid']> | undefined;
   isKnownContact?: NonNullable<PluginRuntimeContext['isKnownContact']> | undefined;
   pollVoteReadbackFor?: ((
     pollWaMsgId: string,
     options?: PollVoteReadbackOptions
   ) => Promise<PollVoteReadback>) | undefined;
+  releasePollSendReceipt?: ((
+    chatId: string,
+    idempotencyKey: string,
+    historyHoldOwner: string
+  ) => Promise<boolean>) | undefined;
   resolveIdentityAddress: (wid: string) => Promise<StableIdentityAddressResolution>;
   resolveStableIdentityById?: NonNullable<PluginRuntimeContext['resolveStableIdentityById']> | undefined;
   communityGroupWidForScope?: ((scopeId: string) => Promise<string | undefined>) | undefined;
@@ -237,6 +246,10 @@ export interface DispatchGroupDismantledInput {
 export class PluginEventDispatcher {
   private readonly hooks = new Map<string, PluginRuntimeHooks>();
   private initialized = false;
+  private acceptingDispatches = true;
+  private activeDispatches = 0;
+  private readonly dispatchDrainWaiters = new Set<() => void>();
+  private shutdownPromise: Promise<void> | undefined;
 
   constructor(private readonly deps: PluginEventDispatcherDeps) {}
 
@@ -262,6 +275,34 @@ export class PluginEventDispatcher {
           }
         });
       }
+    }
+  }
+
+  shutdown(): Promise<void> {
+    this.shutdownPromise ??= this.performShutdown();
+    return this.shutdownPromise;
+  }
+
+  private async performShutdown(): Promise<void> {
+    this.acceptingDispatches = false;
+    if (this.activeDispatches > 0) {
+      await new Promise<void>((resolve) => this.dispatchDrainWaiters.add(resolve));
+    }
+    const results = await Promise.allSettled(
+      [...this.hooks.entries()].map(async ([pluginId, hooks]) => {
+        try {
+          await hooks.onShutdown?.();
+        } catch (error) {
+          this.deps.logger.error({ error, pluginId }, 'Plugin shutdown hook failed');
+          throw error;
+        }
+      })
+    );
+    const failures = results
+      .filter((result): result is PromiseRejectedResult => result.status === 'rejected')
+      .map((result) => result.reason);
+    if (failures.length > 0) {
+      throw new AggregateError(failures, 'One or more plugin shutdown hooks failed.');
     }
   }
 
@@ -512,6 +553,7 @@ export class PluginEventDispatcher {
       hookName: 'onPluginJob',
       scopes,
       targetPluginId: input.pluginId,
+      targetJobName: input.jobName,
       throwOnHookError: true,
       buildEvent: (plugin, scope): PluginJobEvent => ({
         pluginId: plugin.manifest.pluginId,
@@ -556,17 +598,32 @@ export class PluginEventDispatcher {
     scopes: DispatchScope[];
     actorIdentityId?: string | undefined;
     targetPluginId?: string | undefined;
+    targetJobName?: string | undefined;
     throwOnHookError?: boolean | undefined;
     sourceMessage?: NormalizedMessage | undefined;
     buildEvent(plugin: BotPlugin, scope: DispatchScope): Event;
   }): Promise<void> {
-    await this.initialize();
+    if (!this.acceptingDispatches) {
+      return;
+    }
+    this.activeDispatches += 1;
+    try {
+      await this.initialize();
     const candidatePlugins = this.deps.plugins.filter((plugin) => {
       const pluginId = plugin.manifest.pluginId;
       if (input.targetPluginId && pluginId !== input.targetPluginId) {
         return false;
       }
       if (!(plugin.manifest.eventSubscriptions ?? []).includes(input.subscription)) {
+        return false;
+      }
+      if (
+        input.subscription === 'plugin.job'
+        && (
+          typeof input.targetJobName !== 'string'
+          || !plugin.manifest.backgroundJobs.includes(input.targetJobName)
+        )
+      ) {
         return false;
       }
       const hook = this.hooks.get(pluginId)?.[input.hookName];
@@ -579,11 +636,16 @@ export class PluginEventDispatcher {
       pluginIds: candidatePlugins.map((plugin) => plugin.manifest.pluginId),
       scopeIds: input.scopes.map((scope) => scope.scopeId)
     });
-    for (const scope of input.scopes) {
+      for (const scope of input.scopes) {
       for (const plugin of candidatePlugins) {
         const pluginId = plugin.manifest.pluginId;
         const configResolution = dispatchConfigs.get(scope.scopeId)?.get(pluginId);
-        if (!configResolution) {
+        const installedJobDispatch = input.subscription === 'plugin.job'
+          && input.targetPluginId === pluginId
+          && plugin.manifest.backgroundJobAvailability === 'installed'
+          && typeof input.targetJobName === 'string'
+          && plugin.manifest.backgroundJobs.includes(input.targetJobName);
+        if (!configResolution && !installedJobDispatch) {
           continue;
         }
         const hooks = this.hooks.get(pluginId);
@@ -592,10 +654,16 @@ export class PluginEventDispatcher {
           continue;
         }
         try {
-          if (configResolution.kind === 'invalid-config') {
+          if (configResolution?.kind === 'invalid-config') {
             throw configResolution.error;
           }
-          const actions = normalizeActions(await hook(input.buildEvent(plugin, scope) as never));
+          const invokeHook = async () => hook(input.buildEvent(plugin, scope) as never);
+          const hookResult = installedJobDispatch
+            && input.targetJobName
+            && this.deps.services?.runWithInstalledJob
+            ? await this.deps.services.runWithInstalledJob(pluginId, input.targetJobName, invokeHook)
+            : await invokeHook();
+          const actions = normalizeActions(hookResult);
           await this.deps.actionExecutor.executeMany({
             pluginId,
             manifest: plugin.manifest,
@@ -627,6 +695,15 @@ export class PluginEventDispatcher {
             throw error;
           }
         }
+      }
+      }
+    } finally {
+      this.activeDispatches -= 1;
+      if (this.activeDispatches === 0) {
+        for (const resolve of this.dispatchDrainWaiters) {
+          resolve();
+        }
+        this.dispatchDrainWaiters.clear();
       }
     }
   }
@@ -723,8 +800,18 @@ export class PluginEventDispatcher {
       },
       ...(this.deps.botCapabilitiesFor ? { botCapabilitiesFor: this.deps.botCapabilitiesFor } : {}),
       ...(this.deps.getGroupParticipants ? { getGroupParticipants: this.deps.getGroupParticipants } : {}),
+      ...(this.deps.getAuthoritativeGroupParticipantSnapshot
+        ? { getAuthoritativeGroupParticipantSnapshot: this.deps.getAuthoritativeGroupParticipantSnapshot }
+        : {}),
+      ...(this.deps.getCurrentBotWid ? { getCurrentBotWid: this.deps.getCurrentBotWid } : {}),
       ...(this.deps.isKnownContact ? { isKnownContact: this.deps.isKnownContact } : {}),
       ...(this.deps.pollVoteReadbackFor ? { pollVoteReadbackFor: this.deps.pollVoteReadbackFor } : {}),
+      ...(this.deps.releasePollSendReceipt
+        ? {
+            releasePollSendReceipt: (chatId: string, idempotencyKey: string) =>
+              this.deps.releasePollSendReceipt!(chatId, idempotencyKey, pluginId)
+          }
+        : {}),
       resolveIdentityAddress: this.deps.resolveIdentityAddress,
       ...(this.deps.resolveStableIdentityById
         ? { resolveStableIdentityById: this.deps.resolveStableIdentityById }

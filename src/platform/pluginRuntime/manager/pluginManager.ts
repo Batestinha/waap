@@ -2,11 +2,14 @@ import {
   rm,
   stat
 } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import {
   PluginInstallationStatus,
   PluginMigrationStatus,
+  PluginRuntimeActivationState,
   type PluginInstallation,
+  type PluginRuntimeActivation,
   type PluginTrustLevel,
   Prisma,
   type PrismaClient,
@@ -21,6 +24,7 @@ import type { AuditLogger } from '../../audit/auditLog';
 import { PrismaAuditLogger } from '../../audit/auditLog';
 import { logger as defaultLogger } from '../../logging/logger';
 import type { BotPlugin, PluginLifecycleContext } from '../types';
+import { ownsPluginDataResource } from '../pluginOwnedData';
 import type { PluginRuntimeSource } from './pluginRuntimeLoader';
 import type { PluginIdentityConfigMutationResult } from '../runtime/pluginRuntimeContext';
 import { IdentityAddressService } from '../../identity/identityAddressService';
@@ -62,9 +66,23 @@ import {
   parseTrustedPublicKeys,
   type PluginLoadPolicy
 } from './pluginTrust';
-import { resolveRuntimeBindingId, resolveWhatsAppAccountId } from '../../tenancy/accountTenant';
+import {
+  DEFAULT_WHATSAPP_ACCOUNT_ID,
+  resolveRuntimeBindingId,
+  resolveWhatsAppAccountId
+} from '../../tenancy/accountTenant';
 import type { PluginDatabaseManifest } from '../manifest';
 import { migrateOfficialPluginIds } from './officialPluginIdMigration';
+import { GLOBAL_PLUGIN_RUNTIME_REVISION_ID } from '../runtime/pluginRuntimeRevisionService';
+import {
+  PLUGIN_RUNTIME_HEARTBEAT_FRESHNESS_MS,
+  pluginRemovalStateSchema,
+  type PluginRemovalCoordinator,
+  type PluginRemovalPendingAccount,
+  type PluginRemovalPendingConsumer,
+  type PluginRemovalQuiescenceResult,
+  type PluginRemovalState
+} from './pluginRemovalState';
 
 type ScopeConfigEntry = {
   scopeId: string;
@@ -110,6 +128,7 @@ export interface PluginManagerOptions {
   runtimePluginSources?: readonly PluginRuntimeSource[] | undefined;
   runSourceBackedDataMigrations?: boolean | undefined;
   requestRuntimeActivation?: PluginRuntimeActivationRequester | undefined;
+  coordinatePluginRemoval?: PluginRemovalCoordinator | undefined;
 }
 
 export type PluginRuntimeActivationReason =
@@ -179,12 +198,35 @@ export type PluginRemoveResult =
   | { kind: 'enabled'; pluginId: string; enabledScopes: string[] }
   | { kind: 'required-by'; pluginId: string; dependents: string[] }
   | {
+      kind: 'removal-options-conflict';
+      pluginId: string;
+      activePurgeData: boolean;
+      requestedPurgeData: boolean;
+    }
+  | {
+      kind: 'removing';
+      pluginId: string;
+      removalGeneration: string;
+      pendingConsumers: PluginRemovalPendingConsumer[];
+      pendingAccounts: PluginRemovalPendingAccount[];
+      runtimeActivation?: PluginRuntimeActivationRequestResult | undefined;
+    }
+  | {
       kind: 'removed';
       pluginId: string;
       disabledPlugins: string[];
       purgedDatabaseFiles: number;
       purgedDatabaseBytes: number;
       runtimeActivation?: PluginRuntimeActivationRequestResult | undefined;
+    };
+
+export type PluginRemovalAbandonResult =
+  | { kind: 'not-removing'; pluginId: string }
+  | {
+      kind: 'updated';
+      pluginId: string;
+      removalGeneration: string;
+      abandonedConsumers: Array<{ consumerKey: string; processInstanceId: string }>;
     };
 
 export interface PluginDatabaseFileSummary {
@@ -230,6 +272,7 @@ export class PluginManager {
   private readonly policy: PluginLoadPolicy;
   private readonly packageSource: PluginPackageSourceService;
   private readonly whatsAppAccountId: string;
+  private readonly explicitWhatsAppAccountId: string | undefined;
   private readonly runtimeBindingId: string;
   private readonly pluginDatabaseDir: string;
   private registryIndexes?: PluginRegistryIndex[] | undefined;
@@ -250,7 +293,8 @@ export class PluginManager {
       allowUnverifiedLoad: options.allowUnverifiedLoad ?? false,
       trustedPublicKeys: parseTrustedPublicKeys(options.trustedPublicKeysJson)
     };
-    this.whatsAppAccountId = resolveWhatsAppAccountId(options.whatsAppAccountId);
+    this.explicitWhatsAppAccountId = options.whatsAppAccountId?.trim() || undefined;
+    this.whatsAppAccountId = resolveWhatsAppAccountId(this.explicitWhatsAppAccountId);
     this.runtimeBindingId = resolveRuntimeBindingId(options.runtimeBindingId, this.whatsAppAccountId);
     this.pluginDatabaseDir = options.pluginDatabaseDir ?? '/app/data/plugin-databases';
     this.packageSource = options.packageSource ?? new PluginPackageSourceService({
@@ -567,9 +611,31 @@ export class PluginManager {
     purgeData?: boolean | undefined;
     actorIdentityId?: string | undefined;
   } = {}): Promise<PluginRemoveResult> {
-    const installation = await this.activeInstallation(pluginId);
+    const installation = await this.removableInstallation(pluginId);
     if (!installation) {
       return { kind: 'not-installed', pluginId };
+    }
+    if (!this.options.coordinatePluginRemoval) {
+      throw new Error(
+        `Removing plugin ${pluginId} requires the platform-wide durable removal coordinator.`
+      );
+    }
+    if (!this.options.requestRuntimeActivation) {
+      throw new Error(
+        `Removing plugin ${pluginId} requires the global plugin runtime activation coordinator.`
+      );
+    }
+    if (installation.status === PluginInstallationStatus.REMOVING) {
+      const removal = pluginRemovalStateSchema.parse(installation.removalStateJson);
+      if (input.purgeData !== undefined && input.purgeData !== removal.purgeData) {
+        return {
+          kind: 'removal-options-conflict',
+          pluginId,
+          activePurgeData: removal.purgeData,
+          requestedPurgeData: input.purgeData
+        };
+      }
+      return await this.resumeRemoval(installation, input.actorIdentityId);
     }
     const enabled = await this.db.pluginInstance.findMany({ where: { pluginId, enabled: true } });
     if (enabled.length > 0 && !input.force) {
@@ -580,47 +646,128 @@ export class PluginManager {
       return { kind: 'required-by', pluginId, dependents };
     }
     const disabledPlugins = unique([pluginId, ...dependents]);
-    if (input.force) {
-      await this.db.pluginInstance.updateMany({
-        where: { pluginId: { in: disabledPlugins }, enabled: true },
-        data: { enabled: false }
-      });
-    }
-    await this.db.pluginInstallation.update({
-      where: { id: installation.id },
-      data: {
-        status: PluginInstallationStatus.REMOVED,
-        removedAt: new Date()
-      }
+    const removal = await this.beginRemoval(installation, {
+      purgeData: input.purgeData === true,
+      force: input.force === true,
+      disabledPlugins
     });
-    const purge = input.purgeData
-      ? await this.purgeDatabaseFiles(pluginId, this.databaseDeclarationsFor(pluginId, installation))
-      : { filesRemoved: 0, bytesRemoved: 0 };
+    const targetedRemoval = await this.persistRemovalTarget(
+      installation,
+      removal,
+      input.actorIdentityId
+    );
     await this.recordLifecycleAudit({
       actorIdentityId: input.actorIdentityId,
-      action: 'plugin.removed',
+      action: 'plugin.removal.started',
       targetJson: {
         pluginId,
         version: installation.version,
-        force: input.force ?? false,
-        purgeData: input.purgeData ?? false,
+        removalGeneration: removal.generation,
+        force: removal.force,
+        purgeData: removal.purgeData,
         disabledPlugins,
-        purgedDatabaseFiles: purge.filesRemoved,
-        purgedDatabaseBytes: purge.bytesRemoved
+        expectedConsumers: removal.consumers.map((consumer) => ({
+          consumerKey: consumer.consumerKey,
+          processInstanceId: consumer.processInstanceId
+        })),
+        expectedAccounts: removal.requiresOwnedDataAcks ? removal.accountIds : []
       }
     });
-    const runtimeActivation = await this.requestRuntimeActivation(
-      'plugin.remove',
-      disabledPlugins,
-      input.actorIdentityId
-    );
     return {
-      kind: 'removed',
+      kind: 'removing',
       pluginId,
-      disabledPlugins: input.force ? disabledPlugins : [],
-      purgedDatabaseFiles: purge.filesRemoved,
-      purgedDatabaseBytes: purge.bytesRemoved,
-      ...(runtimeActivation ? { runtimeActivation } : {})
+      removalGeneration: removal.generation,
+      pendingConsumers: removal.consumers.map((consumer) => ({
+        consumerKey: consumer.consumerKey,
+        expectedProcessInstanceId: consumer.processInstanceId,
+        observedProcessInstanceId: consumer.processInstanceId,
+        detail: 'Awaiting the snapshotted runtime consumer drain acknowledgement.'
+      })),
+      pendingAccounts: removal.requiresOwnedDataAcks
+        ? removal.accountIds.map((whatsAppAccountId) => ({
+            whatsAppAccountId,
+            detail: 'Awaiting account-local plugin-owned data cleanup acknowledgement.'
+          }))
+        : [],
+      runtimeActivation: targetedRemoval.runtimeActivation
+    };
+  }
+
+  async abandonRemovalConsumers(pluginId: string, input: {
+    consumers: Array<{ consumerKey: string; processInstanceId: string }>;
+    actorIdentityId: string;
+  }): Promise<PluginRemovalAbandonResult> {
+    if (input.consumers.length === 0) {
+      throw new Error('At least one exact runtime consumer process must be selected for abandonment.');
+    }
+    const installation = await this.removingInstallation(pluginId);
+    if (!installation) {
+      return { kind: 'not-removing', pluginId };
+    }
+    const actorIdentityId = await this.requireActorIdentityId(input.actorIdentityId);
+    const requested = unique(input.consumers.map((consumer) =>
+      `${consumer.consumerKey}\0${consumer.processInstanceId}`
+    ));
+    const updated = await this.withPluginDataMigrationLock(pluginId, async (ledger) => {
+      const current = await ledger.pluginInstallation.findUnique({ where: { id: installation.id } });
+      if (!current || current.status !== PluginInstallationStatus.REMOVING) {
+        throw new Error(`Plugin ${pluginId} is no longer in REMOVING state.`);
+      }
+      const removal = pluginRemovalStateSchema.parse(current.removalStateJson);
+      const snapshotByKey = new Map(removal.consumers.map((consumer) => [
+        `${consumer.consumerKey}\0${consumer.processInstanceId}`,
+        consumer
+      ]));
+      for (const key of requested) {
+        if (!snapshotByKey.has(key)) {
+          throw new Error('A requested runtime process is not part of the durable removal snapshot.');
+        }
+      }
+      const existingKeys = new Set(removal.abandonedConsumers.map((consumer) =>
+        `${consumer.consumerKey}\0${consumer.processInstanceId}`
+      ));
+      const abandonedAt = new Date().toISOString();
+      const additions = requested
+        .filter((key) => !existingKeys.has(key))
+        .map((key) => {
+          const consumer = snapshotByKey.get(key)!;
+          return {
+            consumerKey: consumer.consumerKey,
+            processInstanceId: consumer.processInstanceId,
+            abandonedAt,
+            actorIdentityId
+          };
+        });
+      const next: PluginRemovalState = {
+        ...removal,
+        abandonedConsumers: [...removal.abandonedConsumers, ...additions]
+      };
+      await ledger.pluginInstallation.update({
+        where: { id: installation.id },
+        data: { removalStateJson: toJsonInput(next) }
+      });
+      return { removal: next, additions };
+    }, pluginRemovalStateSchema.parse(installation.removalStateJson).accountIds);
+    const abandonedConsumers = updated.additions.map((consumer) => ({
+      consumerKey: consumer.consumerKey,
+      processInstanceId: consumer.processInstanceId
+    }));
+    if (abandonedConsumers.length > 0) {
+      await this.recordLifecycleAudit({
+        actorIdentityId,
+        action: 'plugin.removal.consumer_abandoned',
+        targetJson: {
+          pluginId,
+          removalGeneration: updated.removal.generation,
+          abandonedConsumers
+        }
+      });
+    }
+    return {
+      kind: 'updated',
+      pluginId,
+      removalGeneration: updated.removal.generation,
+      abandonedConsumers
     };
   }
 
@@ -748,6 +895,9 @@ export class PluginManager {
       throw new Error(`Unknown plugin: ${pluginId}`);
     }
     if (enabled) {
+      if (await this.removingInstallation(pluginId)) {
+        throw new Error(`Plugin ${pluginId} is currently being removed and cannot be enabled.`);
+      }
       await this.assertPluginCanEnable(pluginId, scopeId);
     }
     const current = await this.db.pluginInstance.findUnique({
@@ -1201,14 +1351,38 @@ export class PluginManager {
   }
 
   private async installPreparedPackage(prepared: PreparedPluginPackage, actorIdentityId?: string | undefined): Promise<PluginLifecycleSummary> {
+    if (await this.removingInstallation(prepared.packageManifest.pluginId)) {
+      throw new Error(`Plugin ${prepared.packageManifest.pluginId} is currently being removed and cannot be installed or updated.`);
+    }
     const previous = await this.activeInstallation(prepared.packageManifest.pluginId);
     const runtimePlugin = await this.loadPreparedRuntimePlugin(prepared);
     if (runtimePlugin) {
       await this.runLifecycleHooks(runtimePlugin, prepared, previous);
     }
-    await this.markPreviousInstallationsRemoved(prepared.packageManifest.pluginId);
-    const installation = await this.db.pluginInstallation.create({
-      data: {
+    const installation = await this.withPluginDataMigrationLock(
+      prepared.packageManifest.pluginId,
+      async (ledger) => {
+        const removing = await ledger.pluginInstallation.findFirst({
+          where: {
+            pluginId: prepared.packageManifest.pluginId,
+            status: PluginInstallationStatus.REMOVING
+          }
+        });
+        if (removing) {
+          throw new Error(`Plugin ${prepared.packageManifest.pluginId} is currently being removed and cannot be installed or updated.`);
+        }
+        await ledger.pluginInstallation.updateMany({
+          where: {
+            pluginId: prepared.packageManifest.pluginId,
+            status: PluginInstallationStatus.INSTALLED
+          },
+          data: {
+            status: PluginInstallationStatus.REMOVED,
+            removedAt: new Date()
+          }
+        });
+        return await ledger.pluginInstallation.create({
+          data: {
         pluginId: prepared.packageManifest.pluginId,
         version: prepared.packageManifest.version,
         status: PluginInstallationStatus.INSTALLED,
@@ -1228,9 +1402,12 @@ export class PluginManager {
           compatible: isPackageCompatibleWithCore(prepared.packageManifest)
         }),
         dependencyJson: toJsonInput(prepared.packageManifest.dependencies),
-        dataVersion: prepared.packageManifest.dataVersion ?? null
-      }
-    });
+            dataVersion: prepared.packageManifest.dataVersion ?? null
+          }
+        });
+      },
+      []
+    );
     await this.upsertDefinitionFromPackage(prepared);
     await this.recordLifecycleAudit({
       actorIdentityId,
@@ -1431,13 +1608,29 @@ export class PluginManager {
 
   private async withPluginDataMigrationLock<T>(
     pluginId: string,
-    operation: (ledger: PrismaClient) => Promise<T>
+    operation: (ledger: PrismaClient) => Promise<T>,
+    whatsAppAccountIds: readonly string[] = [this.whatsAppAccountId]
   ): Promise<T> {
-    const lockKey = `plugin-data-migration:${this.whatsAppAccountId}:${pluginId}`;
+    const lifecycleLockKey = `plugin-data-lifecycle:${pluginId}`;
+    const sortedAccountIds = unique([...whatsAppAccountIds]).sort();
+    const accountLifecycleLockKeys = sortedAccountIds
+      .map((whatsAppAccountId) => `account-plugin-lifecycle:${whatsAppAccountId}`);
+    const accountLockKeys = sortedAccountIds
+      .map((whatsAppAccountId) => `plugin-data-migration:${whatsAppAccountId}:${pluginId}`);
     return await this.db.$transaction(async (ledger) => {
       await ledger.$executeRaw(
-        Prisma.sql`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 8357291::bigint))`
+        Prisma.sql`SELECT pg_advisory_xact_lock(hashtextextended(${lifecycleLockKey}, 8357291::bigint))`
       );
+      for (const accountLifecycleLockKey of accountLifecycleLockKeys) {
+        await ledger.$executeRaw(
+          Prisma.sql`SELECT pg_advisory_xact_lock(hashtextextended(${accountLifecycleLockKey}, 8357291::bigint))`
+        );
+      }
+      for (const accountLockKey of accountLockKeys) {
+        await ledger.$executeRaw(
+          Prisma.sql`SELECT pg_advisory_xact_lock(hashtextextended(${accountLockKey}, 8357291::bigint))`
+        );
+      }
       return await operation(ledger as PrismaClient);
     }, { maxWait: 10_000, timeout: 120_000 });
   }
@@ -1447,20 +1640,26 @@ export class PluginManager {
     prepared: PreparedPluginPackage,
     previous: PluginInstallation | undefined,
     fromDataVersion: string | undefined,
-    hasPlatformLifecycleAuthority: boolean
+    hasPlatformLifecycleAuthority: boolean,
+    whatsAppAccountId: string = this.whatsAppAccountId,
+    lifecycleOperationId?: string | undefined
   ): PluginLifecycleContext {
     return {
       pluginId: prepared.packageManifest.pluginId,
+      whatsAppAccountId,
+      ...(lifecycleOperationId ? { lifecycleOperationId } : {}),
       ...(previous?.version ? { fromVersion: previous.version } : {}),
       toVersion: prepared.packageManifest.version,
       ...(fromDataVersion ? { fromDataVersion } : {}),
       ...(prepared.packageManifest.dataVersion ? { toDataVersion: prepared.packageManifest.dataVersion } : {}),
       logger: defaultLogger.child({ pluginId: plugin.manifest.pluginId }),
-      pluginDataStore: new PrismaPluginDataStore(prepared.packageManifest.pluginId, this.db),
+      pluginDataStore: new PrismaPluginDataStore(prepared.packageManifest.pluginId, this.db, {
+        whatsAppAccountId
+      }),
       ...((plugin.manifest.databases ?? []).length > 0 ? {
         databases: createPluginDatabaseRegistry({
           rootDir: this.pluginDatabaseDir,
-          whatsAppAccountId: this.whatsAppAccountId,
+          whatsAppAccountId,
           pluginId: prepared.packageManifest.pluginId,
           declarations: plugin.manifest.databases ?? [],
           logger: defaultLogger.child({ pluginId: plugin.manifest.pluginId })
@@ -1480,11 +1679,12 @@ export class PluginManager {
 
   private async latestAppliedDataVersion(
     pluginId: string,
-    db: PrismaClient = this.db
+    db: PrismaClient = this.db,
+    whatsAppAccountId: string = this.whatsAppAccountId
   ): Promise<string | undefined> {
     const applied = await db.pluginDataMigration.findMany({
       where: {
-        whatsAppAccountId: this.whatsAppAccountId,
+        whatsAppAccountId,
         pluginId,
         status: PluginMigrationStatus.APPLIED
       }
@@ -1582,22 +1782,367 @@ export class PluginManager {
 
   private async purgeDatabaseFiles(
     pluginId: string,
-    declarations: readonly PluginDatabaseManifest[]
+    declarations: readonly PluginDatabaseManifest[],
+    whatsAppAccountIds: readonly string[]
   ): Promise<{ filesRemoved: number; bytesRemoved: number }> {
     let filesRemoved = 0;
     let bytesRemoved = 0;
-    for (const declaration of declarations) {
-      for (const filePath of pluginDatabaseFilePaths(this.pluginDatabaseDir, this.whatsAppAccountId, pluginId, declaration)) {
-        const details = await fileSummary(filePath);
-        if (!details.exists) {
-          continue;
+    for (const whatsAppAccountId of whatsAppAccountIds) {
+      for (const declaration of declarations) {
+        for (const filePath of pluginDatabaseFilePaths(this.pluginDatabaseDir, whatsAppAccountId, pluginId, declaration)) {
+          const details = await fileSummary(filePath);
+          if (!details.exists) {
+            continue;
+          }
+          await rm(filePath, { force: true });
+          filesRemoved += 1;
+          bytesRemoved += details.sizeBytes;
         }
-        await rm(filePath, { force: true });
-        filesRemoved += 1;
-        bytesRemoved += details.sizeBytes;
       }
     }
     return { filesRemoved, bytesRemoved };
+  }
+
+  private async beginRemoval(
+    installation: PluginInstallation,
+    input: {
+      purgeData: boolean;
+      force: boolean;
+      disabledPlugins: string[];
+    }
+  ): Promise<PluginRemovalState> {
+    const accountIds = await this.pluginLifecycleAccountIds();
+    return await this.withPluginDataMigrationLock(installation.pluginId, async (ledger) => {
+      const lockedAccounts = accountIds.length > 0
+        ? await ledger.$queryRaw<Array<{ id: string }>>(
+            Prisma.sql`SELECT "id" FROM "WhatsAppAccount" WHERE "id" IN (${Prisma.join(accountIds)}) ORDER BY "id" FOR UPDATE`
+          )
+        : [];
+      const lockedIds = new Set(lockedAccounts.map((account) => account.id));
+      const missingAccountId = accountIds.find((accountId) => !lockedIds.has(accountId));
+      if (missingAccountId) {
+        throw new Error(`WhatsApp account ${missingAccountId} disappeared while plugin removal was being prepared.`);
+      }
+      const current = await ledger.pluginInstallation.findUnique({ where: { id: installation.id } });
+      if (!current || current.status !== PluginInstallationStatus.INSTALLED) {
+        throw new Error(`Plugin ${installation.pluginId} is no longer available to begin removal.`);
+      }
+      const packageManifest = pluginPackageManifestSchema.parse(current.packageManifestJson);
+      const requiresOwnedDataAcks = input.purgeData && ownsPluginDataResource(
+        packageManifest.ownedData,
+        'transport.poll-history'
+      );
+      const [activations, registeredProcesses] = await Promise.all([
+        ledger.pluginRuntimeActivation.findMany({
+          orderBy: [{ consumerKind: 'asc' }, { consumerKey: 'asc' }]
+        }),
+        ledger.pluginRuntimeDrainAck.findMany({
+          where: { stoppedAt: null },
+          orderBy: [{ consumerKind: 'asc' }, { consumerKey: 'asc' }, { startedAt: 'asc' }]
+        })
+      ]);
+      // A non-purge removal only needs to drain consumers that actually exist.
+      // Owner-data purge requires each account runtime to prove its provider
+      // identity and write an account-local cleanup acknowledgement.
+      assertRemovalConsumersCanBeSnapshotted(
+        activations,
+        requiresOwnedDataAcks ? accountIds : []
+      );
+      const state: PluginRemovalState = {
+        schemaVersion: 1,
+        generation: randomUUID(),
+        requestedAt: new Date().toISOString(),
+        purgeData: input.purgeData,
+        requiresOwnedDataAcks,
+        force: input.force,
+        disabledPlugins: [...input.disabledPlugins],
+        accountIds: [...accountIds],
+        abandonedConsumers: [],
+        cleanup: { state: 'pending' },
+        consumers: registeredProcesses.map((process) => ({
+          consumerKey: process.consumerKey,
+          consumerKind: process.consumerKind,
+          processInstanceId: process.processInstanceId,
+          runtimeBindingId: process.runtimeBindingId,
+          whatsAppAccountId: process.whatsAppAccountId
+        }))
+      };
+      if (input.force) {
+        await ledger.pluginInstance.updateMany({
+          where: { pluginId: { in: input.disabledPlugins }, enabled: true },
+          data: { enabled: false }
+        });
+      }
+      await ledger.pluginInstallation.update({
+        where: { id: installation.id },
+        data: {
+          status: PluginInstallationStatus.REMOVING,
+          removalStateJson: toJsonInput(state),
+          removedAt: null
+        }
+      });
+      return state;
+    }, accountIds);
+  }
+
+  private async persistRemovalTarget(
+    installation: PluginInstallation,
+    removal: PluginRemovalState,
+    actorIdentityId?: string | undefined
+  ): Promise<{
+    removal: PluginRemovalState;
+    runtimeActivation: PluginRuntimeActivationRequestResult;
+  }> {
+    const runtimeActivation = await this.requestRuntimeActivation(
+      'plugin.remove',
+      removal.disabledPlugins,
+      actorIdentityId,
+      true
+    );
+    if (!runtimeActivation) {
+      throw new Error('Plugin runtime activation requester is not configured.');
+    }
+    const desired = await this.db.pluginRuntimeRevision.findUnique({
+      where: { id: GLOBAL_PLUGIN_RUNTIME_REVISION_ID }
+    });
+    if (!desired || desired.revision < runtimeActivation.desiredRevision) {
+      throw new Error(`Plugin removal revision ${runtimeActivation.desiredRevision} was not durably persisted.`);
+    }
+    const targetedRemoval: PluginRemovalState = {
+      ...removal,
+      target: {
+        revision: desired.revision,
+        fingerprint: desired.desiredFingerprint
+      }
+    };
+    await this.withPluginDataMigrationLock(installation.pluginId, async (ledger) => {
+      const current = await ledger.pluginInstallation.findUnique({ where: { id: installation.id } });
+      if (!current || current.status !== PluginInstallationStatus.REMOVING) {
+        throw new Error(`Plugin ${installation.pluginId} left REMOVING before its target revision was persisted.`);
+      }
+      const currentRemoval = pluginRemovalStateSchema.parse(current.removalStateJson);
+      if (currentRemoval.generation !== removal.generation) {
+        throw new Error(`Plugin ${installation.pluginId} removal generation changed unexpectedly.`);
+      }
+      await ledger.pluginInstallation.update({
+        where: { id: installation.id },
+        data: { removalStateJson: toJsonInput(targetedRemoval) }
+      });
+    }, removal.accountIds);
+    return { removal: targetedRemoval, runtimeActivation };
+  }
+
+  private async resumeRemoval(
+    installation: PluginInstallation,
+    actorIdentityId?: string | undefined
+  ): Promise<PluginRemoveResult> {
+    let removal = pluginRemovalStateSchema.parse(installation.removalStateJson);
+    let runtimeActivation: PluginRuntimeActivationRequestResult | undefined;
+    if (!removal.target) {
+      const targeted = await this.persistRemovalTarget(installation, removal, actorIdentityId);
+      removal = targeted.removal;
+      runtimeActivation = targeted.runtimeActivation;
+      return {
+        kind: 'removing',
+        pluginId: installation.pluginId,
+        removalGeneration: removal.generation,
+        pendingConsumers: removal.consumers.map((consumer) => ({
+          consumerKey: consumer.consumerKey,
+          expectedProcessInstanceId: consumer.processInstanceId,
+          observedProcessInstanceId: consumer.processInstanceId,
+          detail: 'Awaiting the snapshotted runtime consumer drain acknowledgement.'
+        })),
+        pendingAccounts: removal.requiresOwnedDataAcks
+          ? removal.accountIds.map((whatsAppAccountId) => ({
+              whatsAppAccountId,
+              detail: 'Awaiting account-local plugin-owned data cleanup acknowledgement.'
+            }))
+          : [],
+        runtimeActivation
+      };
+    }
+    let quiescence: PluginRemovalQuiescenceResult;
+    try {
+      quiescence = await this.options.coordinatePluginRemoval!({
+        pluginInstallationId: installation.id,
+        state: removal
+      });
+    } catch (error) {
+      const completed = await this.completedRemovalCleanup(installation.id, removal.generation);
+      if (completed) {
+        return this.removedResult(installation.pluginId, removal, completed);
+      }
+      throw error;
+    }
+    if (quiescence.kind === 'pending') {
+      return {
+        kind: 'removing',
+        pluginId: installation.pluginId,
+        removalGeneration: removal.generation,
+        pendingConsumers: quiescence.consumers,
+        pendingAccounts: quiescence.accounts
+      };
+    }
+    const finalized = await this.withPluginDataMigrationLock(installation.pluginId, async (ledger) => {
+      const current = await ledger.pluginInstallation.findUnique({ where: { id: installation.id } });
+      if (!current) {
+        throw new Error(`Plugin ${installation.pluginId} disappeared before cleanup completed.`);
+      }
+      const currentRemoval = pluginRemovalStateSchema.parse(current.removalStateJson);
+      if (currentRemoval.generation !== removal.generation) {
+        throw new Error(`Plugin ${installation.pluginId} removal generation changed unexpectedly.`);
+      }
+      if (current.status === PluginInstallationStatus.REMOVED) {
+        if (currentRemoval.cleanup.state !== 'completed') {
+          throw new Error(`Plugin ${installation.pluginId} was removed without a completed cleanup record.`);
+        }
+        return {
+          filesRemoved: currentRemoval.cleanup.purgedDatabaseFiles,
+          bytesRemoved: currentRemoval.cleanup.purgedDatabaseBytes,
+          didFinalize: false
+        };
+      }
+      if (current.status !== PluginInstallationStatus.REMOVING) {
+        throw new Error(`Plugin ${installation.pluginId} left REMOVING before cleanup completed.`);
+      }
+      const purge = await this.runRemovalCleanupLocked(
+        ledger,
+        current,
+        currentRemoval
+      );
+      const completedRemoval: PluginRemovalState = {
+        ...currentRemoval,
+        cleanup: {
+          state: 'completed',
+          completedAt: new Date().toISOString(),
+          purgedDatabaseFiles: purge.filesRemoved,
+          purgedDatabaseBytes: purge.bytesRemoved
+        }
+      };
+      await ledger.pluginInstallation.update({
+        where: { id: installation.id },
+        data: {
+          status: PluginInstallationStatus.REMOVED,
+          removedAt: new Date(),
+          removalStateJson: toJsonInput(completedRemoval)
+        }
+      });
+      return { ...purge, didFinalize: true };
+    }, removal.accountIds);
+    if (finalized.didFinalize) {
+      await this.recordLifecycleAudit({
+        actorIdentityId,
+        action: 'plugin.removed',
+        targetJson: {
+          pluginId: installation.pluginId,
+          version: installation.version,
+          removalGeneration: removal.generation,
+          force: removal.force,
+          purgeData: removal.purgeData,
+          disabledPlugins: removal.disabledPlugins,
+          purgedDatabaseFiles: finalized.filesRemoved,
+          purgedDatabaseBytes: finalized.bytesRemoved
+        }
+      });
+    }
+    return this.removedResult(installation.pluginId, removal, finalized);
+  }
+
+  private async runRemovalCleanupLocked(
+    ledger: PrismaClient,
+    installation: PluginInstallation,
+    removal: PluginRemovalState
+  ): Promise<{ filesRemoved: number; bytesRemoved: number }> {
+    const pluginId = installation.pluginId;
+    const runtimeSource = this.runtimePluginSources.get(pluginId);
+    if (!runtimeSource?.plugin.lifecycle?.onRemove && !removal.purgeData) {
+      return { filesRemoved: 0, bytesRemoved: 0 };
+    }
+    const packageManifest = pluginPackageManifestSchema.parse(installation.packageManifestJson);
+    if (runtimeSource?.plugin.lifecycle?.onRemove) {
+      assertRuntimeManifestMatchesPackage(runtimeSource.plugin.manifest, packageManifest);
+      const prepared: PreparedPluginPackage = {
+        packageDir: runtimeSource.packageDir,
+        packageManifest,
+        checksumSha256: installation.checksumSha256 ?? `source-backed:${pluginId}`,
+        sourceKind: installation.sourceKind,
+        sourceUri: installation.sourceUri ?? runtimeSource.packageDir,
+        trustLevel: installation.trustLevel
+      };
+      for (const whatsAppAccountId of removal.accountIds) {
+        const context = this.lifecycleContext(
+          runtimeSource.plugin,
+          prepared,
+          installation,
+          await this.latestAppliedDataVersion(pluginId, ledger, whatsAppAccountId),
+          runtimeSource.lifecycleAuthority === 'platform',
+          whatsAppAccountId,
+          removal.generation
+        );
+        try {
+          await runtimeSource.plugin.lifecycle.onRemove(context);
+        } finally {
+          context.databases?.closeAll();
+        }
+      }
+    }
+    if (!removal.purgeData) {
+      return { filesRemoved: 0, bytesRemoved: 0 };
+    }
+    return await this.purgeDatabaseFiles(
+      pluginId,
+      this.databaseDeclarationsFor(pluginId, installation),
+      removal.accountIds
+    );
+  }
+
+  private async completedRemovalCleanup(
+    installationId: string,
+    generation: string
+  ): Promise<{ filesRemoved: number; bytesRemoved: number } | undefined> {
+    const current = await this.db.pluginInstallation.findUnique({ where: { id: installationId } });
+    if (!current || current.status !== PluginInstallationStatus.REMOVED) {
+      return undefined;
+    }
+    const removal = pluginRemovalStateSchema.parse(current.removalStateJson);
+    if (removal.generation !== generation || removal.cleanup.state !== 'completed') {
+      return undefined;
+    }
+    return {
+      filesRemoved: removal.cleanup.purgedDatabaseFiles,
+      bytesRemoved: removal.cleanup.purgedDatabaseBytes
+    };
+  }
+
+  private removedResult(
+    pluginId: string,
+    removal: PluginRemovalState,
+    cleanup: { filesRemoved: number; bytesRemoved: number }
+  ): PluginRemoveResult {
+    return {
+      kind: 'removed',
+      pluginId,
+      disabledPlugins: removal.force ? removal.disabledPlugins : [],
+      purgedDatabaseFiles: cleanup.filesRemoved,
+      purgedDatabaseBytes: cleanup.bytesRemoved
+    };
+  }
+
+  private async pluginLifecycleAccountIds(): Promise<string[]> {
+    const accountModel = (this.db as PrismaClient & {
+      whatsAppAccount?: {
+        findMany(input: { select: { id: true } }): Promise<Array<{ id: string }>>;
+      } | undefined;
+    }).whatsAppAccount;
+    const accountIds = accountModel
+      ? (await accountModel.findMany({ select: { id: true } })).map((account) => account.id)
+      : [];
+    if (accountIds.length > 0) {
+      return unique(accountIds).sort();
+    }
+    return this.explicitWhatsAppAccountId && this.explicitWhatsAppAccountId !== DEFAULT_WHATSAPP_ACCOUNT_ID
+      ? [this.explicitWhatsAppAccountId]
+      : [];
   }
 
   private async activeInstallation(pluginId: string): Promise<PluginInstallation | undefined> {
@@ -1606,6 +2151,29 @@ export class PluginManager {
     }
     return (await this.db.pluginInstallation.findFirst({
       where: { pluginId, status: PluginInstallationStatus.INSTALLED },
+      orderBy: [{ installedAt: 'desc' }]
+    })) ?? undefined;
+  }
+
+  private async removingInstallation(pluginId: string): Promise<PluginInstallation | undefined> {
+    if (!this.hasInstallationModel()) {
+      return undefined;
+    }
+    return (await this.db.pluginInstallation.findFirst({
+      where: { pluginId, status: PluginInstallationStatus.REMOVING },
+      orderBy: [{ installedAt: 'desc' }]
+    })) ?? undefined;
+  }
+
+  private async removableInstallation(pluginId: string): Promise<PluginInstallation | undefined> {
+    if (!this.hasInstallationModel()) {
+      return undefined;
+    }
+    return (await this.db.pluginInstallation.findFirst({
+      where: {
+        pluginId,
+        status: { in: [PluginInstallationStatus.INSTALLED, PluginInstallationStatus.REMOVING] }
+      },
       orderBy: [{ installedAt: 'desc' }]
     })) ?? undefined;
   }
@@ -1741,47 +2309,61 @@ export class PluginManager {
     if (!this.hasInstallationModel()) {
       return;
     }
-    const existing = await this.activeInstallation(manifest.pluginId);
-    const packageManifest = await packageManifestForBundledSync(manifest, existing);
-    if (existing) {
-      if (existing.sourceKind === 'BUNDLED' || isOfficialCatalogDirectoryInstallation(existing)) {
-        const dataVersion = await this.syncedSourceBackedDataVersion(manifest, packageManifest, existing);
-        await this.db.pluginInstallation.update({
-          where: { id: existing.id },
-          data: {
-            version: packageManifest.version,
-            checksumSha256: manifest.package?.checksumSha256 ?? null,
-            manifestJson: toJsonInput(packageManifestToStoredManifest(packageManifest)),
-            packageManifestJson: toJsonInput(packageManifest),
-            compatibilityJson: toJsonInput({ coreApiVersion: PLUGIN_CORE_API_VERSION, coreApiRange: packageManifest.coreApiRange, compatible: true }),
-            dependencyJson: toJsonInput(packageManifest.dependencies),
-            dataVersion
-          }
-        });
-      }
+    if (await this.removingInstallation(manifest.pluginId)) {
       return;
     }
-    const dataVersion = await this.syncedSourceBackedDataVersion(manifest, packageManifest, undefined);
-    await this.db.pluginInstallation.create({
-      data: {
-        pluginId: manifest.pluginId,
-        version: manifest.version,
-        status: PluginInstallationStatus.INSTALLED,
-        sourceKind: 'BUNDLED',
-        sourceUri: null,
-        installedPath: null,
-        packageName: null,
-        checksumSha256: manifest.package?.checksumSha256 ?? null,
-        signatureJson: Prisma.JsonNull,
-        signerKeyId: null,
-        trustLevel: 'OFFICIAL',
-        manifestJson: toJsonInput(packageManifestToStoredManifest(packageManifest)),
-        packageManifestJson: toJsonInput(packageManifest),
-        compatibilityJson: toJsonInput({ coreApiVersion: PLUGIN_CORE_API_VERSION, coreApiRange: packageManifest.coreApiRange, compatible: true }),
-        dependencyJson: toJsonInput(packageManifest.dependencies),
-        dataVersion
+    const existing = await this.activeInstallation(manifest.pluginId);
+    const packageManifest = await packageManifestForBundledSync(manifest, existing);
+    const dataVersion = await this.syncedSourceBackedDataVersion(manifest, packageManifest, existing);
+    await this.withPluginDataMigrationLock(manifest.pluginId, async (ledger) => {
+      const removing = await ledger.pluginInstallation.findFirst({
+        where: { pluginId: manifest.pluginId, status: PluginInstallationStatus.REMOVING }
+      });
+      if (removing) {
+        return;
       }
-    });
+      const current = await ledger.pluginInstallation.findFirst({
+        where: { pluginId: manifest.pluginId, status: PluginInstallationStatus.INSTALLED },
+        orderBy: [{ installedAt: 'desc' }]
+      });
+      if (current) {
+        if (current.sourceKind === 'BUNDLED' || isOfficialCatalogDirectoryInstallation(current)) {
+          await ledger.pluginInstallation.update({
+            where: { id: current.id },
+            data: {
+              version: packageManifest.version,
+              checksumSha256: manifest.package?.checksumSha256 ?? null,
+              manifestJson: toJsonInput(packageManifestToStoredManifest(packageManifest)),
+              packageManifestJson: toJsonInput(packageManifest),
+              compatibilityJson: toJsonInput({ coreApiVersion: PLUGIN_CORE_API_VERSION, coreApiRange: packageManifest.coreApiRange, compatible: true }),
+              dependencyJson: toJsonInput(packageManifest.dependencies),
+              dataVersion
+            }
+          });
+        }
+        return;
+      }
+      await ledger.pluginInstallation.create({
+        data: {
+          pluginId: manifest.pluginId,
+          version: manifest.version,
+          status: PluginInstallationStatus.INSTALLED,
+          sourceKind: 'BUNDLED',
+          sourceUri: null,
+          installedPath: null,
+          packageName: null,
+          checksumSha256: manifest.package?.checksumSha256 ?? null,
+          signatureJson: Prisma.JsonNull,
+          signerKeyId: null,
+          trustLevel: 'OFFICIAL',
+          manifestJson: toJsonInput(packageManifestToStoredManifest(packageManifest)),
+          packageManifestJson: toJsonInput(packageManifest),
+          compatibilityJson: toJsonInput({ coreApiVersion: PLUGIN_CORE_API_VERSION, coreApiRange: packageManifest.coreApiRange, compatible: true }),
+          dependencyJson: toJsonInput(packageManifest.dependencies),
+          dataVersion
+        }
+      });
+    }, []);
   }
 
   private async syncedSourceBackedDataVersion(
@@ -2360,11 +2942,13 @@ function packageManifestFromRuntime(manifest: PluginManifest): PluginPackageMani
     requiredBotCapabilities: manifest.requiredBotCapabilities,
     dangerousActions: manifest.dangerousActions,
     backgroundJobs: manifest.backgroundJobs,
+    backgroundJobAvailability: manifest.backgroundJobAvailability ?? 'enabled',
     cancellation: manifest.cancellation,
     externalActions: manifest.externalActions ?? [],
     services: manifest.services ?? [],
     dependencies: manifest.dependencies ?? [],
     databases: manifest.databases ?? [],
+    ownedData: manifest.ownedData ?? [],
     ...(manifest.assistant ? { assistant: manifest.assistant } : {}),
     ...(manifest.help ? { help: manifest.help } : {}),
     ...(manifest.dataVersion ? { dataVersion: manifest.dataVersion } : {})
@@ -2423,10 +3007,12 @@ function storedManifestFromRuntime(manifest: PluginManifest): Record<string, unk
     requiredBotCapabilities: manifest.requiredBotCapabilities,
     dangerousActions: manifest.dangerousActions,
     backgroundJobs: manifest.backgroundJobs,
+    backgroundJobAvailability: manifest.backgroundJobAvailability ?? 'enabled',
     cancellation: manifest.cancellation,
     externalActions: manifest.externalActions ?? [],
     dependencies: manifest.dependencies ?? [],
     databases: manifest.databases ?? [],
+    ownedData: manifest.ownedData ?? [],
     dataVersion: manifest.dataVersion,
     assistant: manifest.assistant,
     help: manifest.help
@@ -2435,6 +3021,39 @@ function storedManifestFromRuntime(manifest: PluginManifest): Record<string, unk
 
 function toJsonInput(value: unknown): Prisma.InputJsonValue {
   return value as Prisma.InputJsonValue;
+}
+
+function assertRemovalConsumersCanBeSnapshotted(
+  activations: readonly PluginRuntimeActivation[],
+  accountIds: readonly string[],
+  now: Date = new Date()
+): void {
+  const freshnessCutoff = now.getTime() - PLUGIN_RUNTIME_HEARTBEAT_FRESHNESS_MS;
+  for (const activation of activations) {
+    if (activation.state === PluginRuntimeActivationState.STOPPED) {
+      continue;
+    }
+    if (activation.state === PluginRuntimeActivationState.FAILED) {
+      throw new Error(
+        `Cannot begin plugin removal while runtime consumer ${activation.consumerKey} is FAILED: ${activation.lastError ?? 'no failure detail'}.`
+      );
+    }
+    if (activation.heartbeatAt.getTime() < freshnessCutoff) {
+      throw new Error(
+        `Cannot begin plugin removal because runtime consumer ${activation.consumerKey} has a stale ${activation.state} heartbeat.`
+      );
+    }
+  }
+  for (const whatsAppAccountId of accountIds) {
+    const accountConsumer = activations.find((activation) =>
+      activation.whatsAppAccountId === whatsAppAccountId
+    );
+    if (!accountConsumer) {
+      throw new Error(
+        `Cannot begin plugin removal because WhatsApp account ${whatsAppAccountId} has no durable runtime activation record. Start its account runtime or standalone worker once and retry.`
+      );
+    }
+  }
 }
 
 function safeParseConfig(manifest: PluginManifest, config: unknown): { ok: true } | { ok: false; reason: string } {

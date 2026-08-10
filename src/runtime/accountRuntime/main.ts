@@ -73,6 +73,7 @@ import { registerScopeCommands } from '../../adminBot/commands/scopeCommands';
 import { AuditService, registerAuditCommands } from '../../platform/audit';
 import { OpsService, registerOpsCommands } from '../../platform/operations';
 import { PluginManager } from '../../platform/pluginRuntime/manager/pluginManager';
+import { createDurablePluginRemovalCoordinator } from '../../platform/pluginRuntime/manager/pluginRemovalState';
 import { registerPluginCommands } from '../../adminBot/commands/pluginCommands';
 import { registerChatArchiveCommands } from '../../adminBot/commands/chatArchiveCommands';
 import { BUNDLED_PLUGIN_SOURCES } from '../../platform/pluginRuntime/registry';
@@ -108,6 +109,9 @@ import {
   PluginRuntimeActivationSession,
   createPluginRuntimeActivationRequester
 } from '../../platform/pluginRuntime/runtime/pluginRuntimeActivationSession';
+import { reconcilePluginOwnedDataAtRuntimeStartup } from '../../platform/pluginRuntime/runtime/pluginOwnedDataStartupReconciler';
+import { RuntimeIngressDrain } from '../../platform/pluginRuntime/runtime/runtimeIngressDrain';
+import { runPluginRuntimeStartupAfterIdentityVerification } from '../../platform/pluginRuntime/runtime/verifiedRuntimeStartup';
 import { accountRuntimePluginConsumerKey } from '../../platform/pluginRuntime/runtime/pluginRuntimeRevisionService';
 import { createRedisPluginEphemeralStoreFactory, type PluginEphemeralStore } from '../../platform/pluginRuntime/runtime/pluginEphemeralStore';
 import { LocalPluginMediaStore } from '../../platform/pluginRuntime/runtime/pluginMediaStore';
@@ -250,8 +254,6 @@ async function main(): Promise<void> {
     logger
   });
   const queue = createJobQueue(config);
-  const startupRecovery = await recoverStartupJobs(queue, prisma, config.RUNTIME_BINDING_ID);
-  logger.info(startupRecovery, 'Startup job recovery completed');
   const outbox = new OutboxService(prisma, new PrismaAuditLogger(prisma), config.RUNTIME_BINDING_ID);
   const i18n = new I18nService({ db: prisma, whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID });
   const chatArchiveAccess = new ChatArchiveAccessService(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
@@ -288,6 +290,7 @@ async function main(): Promise<void> {
       runtimeBindingId: config.RUNTIME_BINDING_ID,
       runtimePluginSources: pluginRuntime.pluginRecords,
       runSourceBackedDataMigrations: true,
+      coordinatePluginRemoval: createDurablePluginRemovalCoordinator(prisma),
       requestRuntimeActivation: createPluginRuntimeActivationRequester({ db: prisma })
     }
   );
@@ -603,15 +606,21 @@ async function main(): Promise<void> {
     });
     return projectAssistantHelpSnapshot(catalog);
   };
-  const databaseRegistryFor = (plugin: (typeof loadedPlugins)[number]) => (plugin.manifest.databases ?? []).length > 0
-    ? createPluginDatabaseRegistry({
+  const pluginDatabaseRegistries = new Set<ReturnType<typeof createPluginDatabaseRegistry>>();
+  const databaseRegistryFor = (plugin: (typeof loadedPlugins)[number]) => {
+    if ((plugin.manifest.databases ?? []).length === 0) {
+      return undefined;
+    }
+    const registry = createPluginDatabaseRegistry({
         rootDir: config.PLUGIN_DATABASE_DIR,
         whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID,
         pluginId: plugin.manifest.pluginId,
         declarations: plugin.manifest.databases ?? [],
         logger
-      })
-    : undefined;
+      });
+    pluginDatabaseRegistries.add(registry);
+    return registry;
+  };
   const pluginServiceRegistry = new PluginServiceRegistry({
     pluginManager,
     identityAddresses,
@@ -808,8 +817,23 @@ async function main(): Promise<void> {
     services: pluginServiceRegistry,
     botCapabilitiesFor: (groupWid) => transport.getGroupCapabilities(groupWid),
     getGroupParticipants: (groupWid) => transport.getGroupParticipants(groupWid),
+    getAuthoritativeGroupParticipantSnapshot: (groupWid) => {
+      if (!transport.getGroupParticipantSnapshot) {
+        throw new Error('Authoritative whatsmeow group participant snapshots are unavailable.');
+      }
+      return transport.getGroupParticipantSnapshot(groupWid, { requiredProviderId: 'whatsmeow' });
+    },
+    getCurrentBotWid: async () => transport.getCurrentBotWid().catch(() => undefined),
     isKnownContact: (wid) => transport.isKnownContact(wid),
-    pollVoteReadbackFor: (pollWaMsgId, options) => transport.getPollVotes(pollWaMsgId, options),
+      pollVoteReadbackFor: (pollWaMsgId, options) => transport.getPollVotes(pollWaMsgId, options),
+    releasePollSendReceipt: (chatId, idempotencyKey, historyHoldOwner) => {
+      if (!transport.releasePollSendReceipt) {
+        throw new Error('Authoritative whatsmeow poll history release is unavailable.');
+      }
+      return transport.releasePollSendReceipt(chatId, idempotencyKey, historyHoldOwner, {
+        requiredProviderId: 'whatsmeow'
+      });
+    },
     resolveIdentityAddress: (wid) => identityAddresses.resolveStableIdentity(wid),
     resolveStableIdentityById: (identityId) => identityAddresses.resolveStableIdentityById(identityId),
     coveredGroupsForScope: (scopeId) => pluginScopeResolver.resolveGroupsForEffectiveScope(scopeId),
@@ -879,10 +903,14 @@ async function main(): Promise<void> {
     process.exit(1);
   });
   let worker: ReturnType<typeof createBotJobWorker> | undefined;
+  let runtimeDraining = false;
+  let verifiedReadyInFlight: Promise<void> | undefined;
+  let initializeVerifiedPluginRuntime: (() => Promise<void>) | undefined;
+  let pluginRuntimeMarkedActive = false;
   let readyHandledForIdentityId: string | undefined;
   let readyHooksInFlight: Promise<void> | undefined;
   let primaryProviderRefreshTimer: ReturnType<typeof setInterval> | undefined;
-  let primaryProviderRefreshInFlight = false;
+  let primaryProviderRefreshInFlight: Promise<Partial<RuntimeStatus>> | undefined;
   let capabilityRefreshTimer: ReturnType<typeof setInterval> | undefined;
   let capabilityRefreshInFlight = false;
   let participantRefreshTimer: ReturnType<typeof setInterval> | undefined;
@@ -976,7 +1004,7 @@ async function main(): Promise<void> {
   });
 
   const startEmbeddedWorker = (): void => {
-    if (worker) {
+    if (runtimeDraining || worker) {
       return;
     }
     worker = createBotJobWorker(config, {
@@ -1024,54 +1052,93 @@ async function main(): Promise<void> {
   };
 
   const handleTransportReady = async (botWid: string, source: string, info?: TransportReadyInfo | undefined): Promise<void> => {
-    const normalizedBotWid = await verifyRuntimeAccountIdentity(botWid, source, info);
-    if (!normalizedBotWid) {
+    if (runtimeDraining) {
       return;
     }
-    currentBotWid = normalizedBotWid;
-    currentBotIdentityId = (await identityAddresses.resolveStableIdentity(normalizedBotWid)).identityId;
-    runtimeStatus.whatsappReady = true;
-    runtimeStatus.state = 'ready';
-    runtimeStatus.botWid = normalizedBotWid;
-    runtimeStatus.lastReadyAt = new Date().toISOString();
-    delete runtimeStatus.pairingCode;
-    delete runtimeStatus.qrCode;
-    delete runtimeStatus.lastError;
-    flowEngine.markTransportReady();
-    const runReadyHooks = await runTransportReadyHooksOnce(normalizedBotWid, currentBotIdentityId);
-    const recoveredHelpPrompts = await helpNavigationPrompt.recoverPending().catch((error) => {
-      logger.warn({ error: describeRuntimeError(error) }, 'Unable to recover pending help navigation prompts');
-      return 0;
-    });
-    const recoveredEventJobs = loadedPlugins.some((plugin) => plugin.manifest.pluginId === EVENTS_PLUGIN_ID)
-      ? await recoverEventJobs(
-          pluginEventDispatcher.runtimeContextForPlugin(EVENTS_PLUGIN_ID),
-          { startupBeforeWorker: worker === undefined }
-        ).catch((error) => {
-          logger.warn(
-            { error: describeRuntimeError(error) },
-            'Unable to recover community event jobs after transport readiness'
-          );
-          return 0;
-        })
-      : 0;
-    startEmbeddedWorker();
-    await enqueueOutboxSendIfNeeded(queue, outbox, {
-      limit: 25,
-      reason: `transport-ready:${source}`
-    }).catch((error) => {
-      logger.warn({ error: describeRuntimeError(error), source }, 'Unable to enqueue transport-ready outbox drain');
-      return 0;
-    });
-    startCapabilityRefreshTimer();
-    startParticipantRefreshTimer();
-    logger.info({
-      botWid: normalizedBotWid,
-      source,
-      readyHooks: runReadyHooks,
-      recoveredHelpPrompts,
-      recoveredEventJobs
-    }, 'WhatsApp runtime ready');
+    if (verifiedReadyInFlight) {
+      await verifiedReadyInFlight;
+      return;
+    }
+    const ready = (async () => {
+      const normalizedBotWid = await runPluginRuntimeStartupAfterIdentityVerification({
+        verifyIdentity: async () => {
+          const verified = await verifyRuntimeAccountIdentity(botWid, source, info);
+          return verified || undefined;
+        },
+        initializeVerifiedRuntime: async () => {
+          if (!initializeVerifiedPluginRuntime) {
+            throw new Error('Verified plugin runtime initialization is unavailable.');
+          }
+          await initializeVerifiedPluginRuntime();
+        }
+      });
+      if (!normalizedBotWid || runtimeDraining) {
+        return;
+      }
+      currentBotWid = normalizedBotWid;
+      currentBotIdentityId = (await identityAddresses.resolveStableIdentity(normalizedBotWid)).identityId;
+      runtimeStatus.whatsappReady = true;
+      runtimeStatus.state = 'ready';
+      runtimeStatus.botWid = normalizedBotWid;
+      runtimeStatus.lastReadyAt = new Date().toISOString();
+      delete runtimeStatus.pairingCode;
+      delete runtimeStatus.qrCode;
+      delete runtimeStatus.lastError;
+      flowEngine.markTransportReady();
+      const runReadyHooks = await runTransportReadyHooksOnce(normalizedBotWid, currentBotIdentityId);
+      if (runtimeDraining) {
+        return;
+      }
+      const recoveredHelpPrompts = await helpNavigationPrompt.recoverPending().catch((error) => {
+        logger.warn({ error: describeRuntimeError(error) }, 'Unable to recover pending help navigation prompts');
+        return 0;
+      });
+      const recoveredEventJobs = loadedPlugins.some((plugin) => plugin.manifest.pluginId === EVENTS_PLUGIN_ID)
+        ? await recoverEventJobs(
+            pluginEventDispatcher.runtimeContextForPlugin(EVENTS_PLUGIN_ID),
+            { startupBeforeWorker: worker === undefined }
+          ).catch((error) => {
+            logger.warn(
+              { error: describeRuntimeError(error) },
+              'Unable to recover community event jobs after transport readiness'
+            );
+            return 0;
+          })
+        : 0;
+      if (runtimeDraining) {
+        return;
+      }
+      startEmbeddedWorker();
+      if (!pluginRuntimeMarkedActive) {
+        await activePluginRuntime.markActive(loadedPluginManifests, pluginRuntime.skipped);
+        pluginRuntimeMarkedActive = true;
+        inboundIngress.open();
+      }
+      await enqueueOutboxSendIfNeeded(queue, outbox, {
+        limit: 25,
+        reason: `transport-ready:${source}`
+      }).catch((error) => {
+        logger.warn({ error: describeRuntimeError(error), source }, 'Unable to enqueue transport-ready outbox drain');
+        return 0;
+      });
+      startCapabilityRefreshTimer();
+      startParticipantRefreshTimer();
+      logger.info({
+        botWid: normalizedBotWid,
+        source,
+        readyHooks: runReadyHooks,
+        recoveredHelpPrompts,
+        recoveredEventJobs
+      }, 'WhatsApp runtime ready');
+    })();
+    verifiedReadyInFlight = ready;
+    try {
+      await ready;
+    } finally {
+      if (verifiedReadyInFlight === ready) {
+        verifiedReadyInFlight = undefined;
+      }
+    }
   };
 
   const verifyRuntimeAccountIdentity = async (botWid: string, source: string, info?: TransportReadyInfo | undefined): Promise<string> => {
@@ -1090,7 +1157,9 @@ async function main(): Promise<void> {
       }
     });
     if (!account) {
-      return (await identityAddresses.resolveStableIdentity(observedBotWid, 'web')).addressBookWid;
+      throw new Error(
+        `Configured WhatsApp account ${config.WHATSAPP_ACCOUNT_ID} is unavailable; refusing provider-owned data reconciliation.`
+      );
     }
     const match = await identityAddresses.matchConfiguredAccount(account, observedBotWid);
     const providerId = transport.getPrimaryProviderId?.() ?? config.WA_PRIMARY_TRANSPORT_PROVIDER;
@@ -1138,9 +1207,6 @@ async function main(): Promise<void> {
       await transport.unpair?.().catch((error) => {
         logger.warn({ error, providerId, source }, 'Unable to unpair mismatched WhatsApp runtime identity');
       });
-      await transport.stop().catch((error) => {
-        logger.warn({ error, providerId, source }, 'Unable to stop mismatched WhatsApp runtime');
-      });
       throw new Error(message);
     }
     const now = new Date();
@@ -1157,9 +1223,6 @@ async function main(): Promise<void> {
       runtimeStatus.whatsappReady = false;
       runtimeStatus.state = 'failed';
       runtimeStatus.lastError = message;
-      await transport.stop().catch((error) => {
-        logger.warn({ error, providerId, source }, 'Unable to stop duplicate WhatsApp account identity');
-      });
       throw new Error(message);
     }
     const accountReadyUpdate: Prisma.WhatsAppAccountUpdateInput = {
@@ -1214,64 +1277,71 @@ async function main(): Promise<void> {
   };
 
   const refreshPrimaryTransportProviderFromDb = async (reason: string): Promise<Partial<RuntimeStatus>> => {
-    if (!transport.setPrimaryProviderId) {
+    const setPrimaryProviderId = transport.setPrimaryProviderId;
+    if (runtimeDraining || !setPrimaryProviderId) {
       return {};
     }
     if (primaryProviderRefreshInFlight) {
       logger.debug({ reason }, 'Skipping primary transport provider refresh already in flight');
-      return {};
+      return primaryProviderRefreshInFlight;
     }
-    primaryProviderRefreshInFlight = true;
-    try {
-      const currentProviderId = transport.getPrimaryProviderId?.() ?? config.WA_PRIMARY_TRANSPORT_PROVIDER;
-      const nextProviderId = await runtimeConfig.primaryTransportProvider(config.WA_PRIMARY_TRANSPORT_PROVIDER);
-      if (nextProviderId === currentProviderId && nextProviderId === config.WA_PRIMARY_TRANSPORT_PROVIDER) {
-        return {};
-      }
-      const previousProviderId = config.WA_PRIMARY_TRANSPORT_PROVIDER;
-      config.WA_PRIMARY_TRANSPORT_PROVIDER = nextProviderId;
+    const refresh = (async (): Promise<Partial<RuntimeStatus>> => {
       try {
-        await transport.setPrimaryProviderId(nextProviderId);
-      } catch (error) {
-        config.WA_PRIMARY_TRANSPORT_PROVIDER = previousProviderId;
-        throw error;
-      }
-      const status = await transport.getTransportStatus?.();
-      const primary = status?.components.find((component) => component.providerId === nextProviderId);
-      if (primary?.ready && primary.userWid) {
-        await handleTransportReady(primary.userWid, `primary-provider-${reason}`);
-      } else if (primary?.ready) {
-        runtimeStatus.whatsappReady = true;
-        runtimeStatus.state = 'ready';
-        runtimeStatus.lastReadyAt = new Date().toISOString();
-        delete runtimeStatus.pairingCode;
-        delete runtimeStatus.qrCode;
-        delete runtimeStatus.lastError;
-      } else {
-        currentBotWid = undefined;
-        currentBotIdentityId = undefined;
-        runtimeStatus.whatsappReady = false;
-        runtimeStatus.state = 'starting';
-        delete runtimeStatus.botWid;
-        delete runtimeStatus.pairingCode;
-        delete runtimeStatus.qrCode;
-        if (primary?.message) {
-          runtimeStatus.lastError = primary.message;
+        const currentProviderId = transport.getPrimaryProviderId?.() ?? config.WA_PRIMARY_TRANSPORT_PROVIDER;
+        const nextProviderId = await runtimeConfig.primaryTransportProvider(config.WA_PRIMARY_TRANSPORT_PROVIDER);
+        if (runtimeDraining || (nextProviderId === currentProviderId && nextProviderId === config.WA_PRIMARY_TRANSPORT_PROVIDER)) {
+          return {};
         }
-        stopCapabilityRefreshTimer();
-        stopParticipantRefreshTimer();
+        const previousProviderId = config.WA_PRIMARY_TRANSPORT_PROVIDER;
+        config.WA_PRIMARY_TRANSPORT_PROVIDER = nextProviderId;
+        try {
+          await setPrimaryProviderId.call(transport, nextProviderId);
+        } catch (error) {
+          config.WA_PRIMARY_TRANSPORT_PROVIDER = previousProviderId;
+          throw error;
+        }
+        if (runtimeDraining) {
+          return {};
+        }
+        const status = await transport.getTransportStatus?.();
+        const primary = status?.components.find((component) => component.providerId === nextProviderId);
+        if (primary?.ready && primary.userWid) {
+          await handleTransportReady(primary.userWid, `primary-provider-${reason}`);
+        } else if (primary?.ready) {
+          runtimeStatus.whatsappReady = true;
+          runtimeStatus.state = 'ready';
+          runtimeStatus.lastReadyAt = new Date().toISOString();
+          delete runtimeStatus.pairingCode;
+          delete runtimeStatus.qrCode;
+          delete runtimeStatus.lastError;
+        } else {
+          currentBotWid = undefined;
+          currentBotIdentityId = undefined;
+          runtimeStatus.whatsappReady = false;
+          runtimeStatus.state = 'starting';
+          delete runtimeStatus.botWid;
+          delete runtimeStatus.pairingCode;
+          delete runtimeStatus.qrCode;
+          if (primary?.message) {
+            runtimeStatus.lastError = primary.message;
+          }
+          stopCapabilityRefreshTimer();
+          stopParticipantRefreshTimer();
+        }
+        logger.info(
+          { previousProviderId, providerId: nextProviderId, reason, ready: primary?.ready ?? false },
+          'Applied primary WhatsApp transport provider from DB'
+        );
+        return status ? { transport: status } : {};
+      } catch (error) {
+        logger.warn({ reason, error: describeRuntimeError(error) }, 'Unable to apply primary WhatsApp transport provider from DB');
+        return {};
+      } finally {
+        primaryProviderRefreshInFlight = undefined;
       }
-      logger.info(
-        { previousProviderId, providerId: nextProviderId, reason, ready: primary?.ready ?? false },
-        'Applied primary WhatsApp transport provider from DB'
-      );
-      return status ? { transport: status } : {};
-    } catch (error) {
-      logger.warn({ reason, error: describeRuntimeError(error) }, 'Unable to apply primary WhatsApp transport provider from DB');
-      return {};
-    } finally {
-      primaryProviderRefreshInFlight = false;
-    }
+    })();
+    primaryProviderRefreshInFlight = refresh;
+    return refresh;
   };
 
   const reconcileRuntimeReadinessFromTransportStatus = async (
@@ -1305,7 +1375,7 @@ async function main(): Promise<void> {
   };
 
   const startPrimaryProviderRefreshTimer = (): void => {
-    if (!transport.setPrimaryProviderId || primaryProviderRefreshTimer) {
+    if (runtimeDraining || !transport.setPrimaryProviderId || primaryProviderRefreshTimer) {
       return;
     }
     primaryProviderRefreshTimer = setInterval(() => {
@@ -2161,7 +2231,7 @@ async function main(): Promise<void> {
           ...subowners.map((subowner) => subowner.wid)
         ])];
       },
-      pollVoteReadbackFor: (pollWaMsgId, options) => transport.getPollVotes(pollWaMsgId, options),
+    pollVoteReadbackFor: (pollWaMsgId, options) => transport.getPollVotes(pollWaMsgId, options),
       communityGroupWidForScope: pluginCommunityOperations.communityGroupWidForScope,
       communityAnnouncementGroupWidForScope: pluginCommunityOperations.communityAnnouncementGroupWidForScope,
       communityParentGroupWidForGroup: pluginCommunityOperations.communityParentGroupWidForGroup,
@@ -2434,15 +2504,49 @@ async function main(): Promise<void> {
       throw new Error(`Plugin ${plugin.manifest.pluginId} must register cancellation workflow ${missingHandler.id}.`);
     }
   }
-  await pluginEventDispatcher.initialize();
   assertHelpCoverage(router.listCommands(), loadedPluginManifests);
 
-  await server.listen({ host: config.APP_HOST, port: config.APP_PORT });
-  await activePluginRuntime.markActive(loadedPluginManifests, pluginRuntime.skipped);
-  logger.info({ url: `${config.APP_BASE_URL}/health` }, 'HTTP server started');
-
+  const inboundIngress = new RuntimeIngressDrain(false);
+  let pluginRuntimeInitializationInFlight: Promise<void> | undefined;
+  let pluginRuntimeInitialized = false;
+  initializeVerifiedPluginRuntime = async (): Promise<void> => {
+    if (pluginRuntimeInitialized) {
+      return;
+    }
+    if (pluginRuntimeInitializationInFlight) {
+      return pluginRuntimeInitializationInFlight;
+    }
+    const initialization = (async () => {
+      const ownedDataReconciliation = await reconcilePluginOwnedDataAtRuntimeStartup({
+        db: prisma,
+        transport,
+        whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID,
+        consumerKey: activePluginRuntime.snapshot().consumerKey,
+        processInstanceId: activePluginRuntime.snapshot().processInstanceId
+      });
+      logger.info(ownedDataReconciliation, 'Plugin-owned data startup reconciliation completed');
+      await pluginEventDispatcher.initialize();
+      const startupRecovery = await recoverStartupJobs(queue, prisma, config.RUNTIME_BINDING_ID);
+      logger.info(startupRecovery, 'Startup job recovery completed');
+      await recoverPendingObjectStateArchiveUpdates('post-start');
+      startObjectStateArchiveRecoveryTimer();
+      await sweepArchiveRetention('post-start');
+      startArchiveRetentionTimer();
+      pluginRuntimeInitialized = true;
+    })();
+    pluginRuntimeInitializationInFlight = initialization;
+    try {
+      await initialization;
+    } finally {
+      if (pluginRuntimeInitializationInFlight === initialization) {
+        pluginRuntimeInitializationInFlight = undefined;
+      }
+    }
+  };
   try {
-    await transport.start({
+    await server.listen({ host: config.APP_HOST, port: config.APP_PORT });
+    logger.info({ url: `${config.APP_BASE_URL}/health` }, 'HTTP server started');
+    await transport.start(inboundIngress.wrap({
       onQrCode: async (qr) => {
         const providerId = qr.providerId;
         const primaryProviderQr = !providerId || providerId === config.WA_PRIMARY_TRANSPORT_PROVIDER;
@@ -2747,7 +2851,7 @@ async function main(): Promise<void> {
           receivedAt: new Date()
         });
       }
-    });
+    }, ['onQrCode', 'onPairingCode', 'onPairingCodeError', 'onReady', 'onDisconnected']));
     if (!worker) {
       const botWid = await transport.getCurrentBotWid().catch((error) => {
         logger.warn({ error }, "Unable to confirm WhatsApp readiness after transport start");
@@ -2758,15 +2862,14 @@ async function main(): Promise<void> {
       }
     }
     startPrimaryProviderRefreshTimer();
-    await recoverPendingObjectStateArchiveUpdates('post-start');
-    startObjectStateArchiveRecoveryTimer();
-    await sweepArchiveRetention('post-start');
-    startArchiveRetentionTimer();
     void refreshPrimaryTransportProviderFromDb('post-start');
   } catch (error) {
     runtimeStatus.whatsappReady = false;
     runtimeStatus.state = 'failed';
     runtimeStatus.lastError = runtimeErrorMessage(error);
+    await transport.stop().catch((stopError) => {
+      logger.warn({ error: describeRuntimeError(stopError) }, 'Unable to stop transport after runtime startup failure');
+    });
     throw error;
   }
 
@@ -2776,19 +2879,47 @@ async function main(): Promise<void> {
       return;
     }
     shuttingDown = true;
-    void Promise.all([
-      worker?.close() ?? Promise.resolve(),
-      queue.close(),
-      pluginEphemeralStores.close(),
-      Promise.resolve(stopPrimaryProviderRefreshTimer()),
-      Promise.resolve(stopObjectStateArchiveRecoveryTimer()),
-      Promise.resolve(stopArchiveRetentionTimer()),
-      transport.stop(),
-      activePluginRuntime.markStopped(),
-      server.close()
-    ]).finally(() => {
-      process.exit(0);
-    });
+    runtimeDraining = true;
+    void (async () => {
+      let drainAcknowledged = false;
+      try {
+        await activePluginRuntime.markDraining();
+        drainAcknowledged = true;
+      } catch (error) {
+        logger.warn({ error: describeRuntimeError(error) }, 'Failed to mark plugin runtime draining');
+      }
+      try {
+        stopPrimaryProviderRefreshTimer();
+        stopCapabilityRefreshTimer();
+        stopParticipantRefreshTimer();
+        stopObjectStateArchiveRecoveryTimer();
+        stopArchiveRetentionTimer();
+        const inboundDrained = inboundIngress.beginDrain();
+        await Promise.all([
+          server.close(),
+          transport.stop(),
+          inboundDrained
+        ]);
+        await primaryProviderRefreshInFlight;
+        // Readiness and refresh ingress are now fenced and drained, so the
+        // embedded worker reference is stable and cannot be recreated after
+        // this close.
+        await worker?.close();
+        await pluginEventDispatcher?.shutdown();
+        await queue.close();
+        await pluginEphemeralStores.close();
+        for (const registry of pluginDatabaseRegistries) {
+          registry.closeAll();
+        }
+        if (drainAcknowledged) {
+          await activePluginRuntime.markStopped();
+        }
+      } catch (error) {
+        logger.warn({ error: describeRuntimeError(error) }, 'Plugin runtime shutdown did not reach a durable stopped acknowledgement');
+      } finally {
+        process.exit(0);
+      }
+    })();
   };
 
   activePluginRuntime.startMonitor(() => shutdown());

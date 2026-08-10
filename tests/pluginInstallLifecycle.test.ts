@@ -3,15 +3,22 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'no
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { z } from 'zod';
 import {
   PluginManager,
   type PluginRuntimeActivationRequest
 } from '../src/platform/pluginRuntime/manager/pluginManager';
+import { createDurablePluginRemovalCoordinator } from '../src/platform/pluginRuntime/manager/pluginRemovalState';
+import { validatePluginManifest, type PluginDatabaseManifest } from '../src/platform/pluginRuntime/manifest';
+import type { BotPlugin } from '../src/platform/pluginRuntime/types';
 import { PluginPackageSourceService } from '../src/platform/pluginRuntime/manager/pluginPackageSource';
-import { createPluginDatabaseRegistry } from '../src/platform/pluginRuntime/runtime/pluginDatabase';
+import {
+  createPluginDatabaseRegistry
+} from '../src/platform/pluginRuntime/runtime/pluginDatabase';
 import { createArchiveFromDirectory, cleanupDir, createPluginDb, createPluginPackage, createTarGzArchive, makeTempDir } from './pluginLifecycleTestUtils';
 
 const tempDirs: string[] = [];
+const POLL_HISTORY_OWNED_DATA = [{ resource: 'transport.poll-history' as const }];
 
 describe('plugin install lifecycle', () => {
   afterEach(() => {
@@ -51,6 +58,11 @@ describe('plugin install lifecycle', () => {
     const requests: PluginRuntimeActivationRequest[] = [];
     const requestRuntimeActivation = vi.fn(async (input: PluginRuntimeActivationRequest) => {
       requests.push(input);
+      store.pluginRuntimeRevision = {
+        id: 'global',
+        revision: requests.length,
+        desiredFingerprint: `fingerprint-${requests.length}`
+      };
       return {
         desiredRevision: requests.length,
         activateAfter: new Date('2026-08-06T12:00:05.000Z'),
@@ -62,6 +74,7 @@ describe('plugin install lifecycle', () => {
       installDir,
       allowSideload: true,
       allowLocalDev: true,
+      coordinatePluginRemoval: createDurablePluginRemovalCoordinator(store.db),
       requestRuntimeActivation
     });
 
@@ -79,16 +92,47 @@ describe('plugin install lifecycle', () => {
       runtimeActivation: { desiredRevision: 4 }
     });
     await expect(manager.remove('vendor.activation')).resolves.toMatchObject({
-      kind: 'removed',
+      kind: 'removing',
       runtimeActivation: { desiredRevision: 5 }
     });
+    await expect(manager.remove('vendor.activation')).resolves.toMatchObject({ kind: 'removed' });
 
     expect(requests).toEqual([
       { reason: 'plugin.install-source', pluginIds: ['vendor.activation'] },
       { reason: 'plugin.verify', pluginIds: ['vendor.activation'] },
       { reason: 'plugin.trust', pluginIds: ['vendor.activation'] },
       { reason: 'plugin.reload', pluginIds: ['vendor.activation'], force: true },
-      { reason: 'plugin.remove', pluginIds: ['vendor.activation'] }
+      { reason: 'plugin.remove', pluginIds: ['vendor.activation'], force: true }
+    ]);
+  });
+
+  it('installs and updates owned-data plugins without contacting account-local transports', async () => {
+    const versionOneDir = tempDir();
+    const versionTwoDir = tempDir();
+    const installDir = tempDir();
+    createPluginPackage(versionOneDir, {
+      pluginId: 'vendor.owner-fence',
+      version: '1.0.0',
+      ownedData: POLL_HISTORY_OWNED_DATA
+    });
+    createPluginPackage(versionTwoDir, {
+      pluginId: 'vendor.owner-fence',
+      version: '2.0.0',
+      ownedData: POLL_HISTORY_OWNED_DATA
+    });
+    const store = createPluginDb();
+    const manager = new PluginManager(store.db, [], { record: async () => undefined }, {
+      installDir,
+      allowSideload: true,
+      allowLocalDev: true
+    });
+
+    await manager.installSource('directory', versionOneDir);
+    await manager.installSource('directory', versionTwoDir);
+
+    expect(store.pluginInstallations).toEqual([
+      expect.objectContaining({ version: '1.0.0', status: 'REMOVED' }),
+      expect.objectContaining({ version: '2.0.0', status: 'INSTALLED' })
     ]);
   });
 
@@ -149,12 +193,15 @@ describe('plugin install lifecycle', () => {
       ].join('\n')
     );
     const store = createPluginDb();
+    store.whatsAppAccounts.push({ id: 'profile-1' });
+    seedStoppedAccountRuntime(store, 'profile-1');
     const manager = new PluginManager(store.db, [], { record: async () => undefined }, {
       installDir,
       pluginDatabaseDir: databaseDir,
       whatsAppAccountId: 'profile-1',
       allowSideload: true,
-      allowLocalDev: true
+      allowLocalDev: true,
+      ...removalCoordinatorOptions(store)
     });
 
     await expect(manager.installSource('directory', sourceDir)).resolves.toMatchObject({
@@ -182,11 +229,286 @@ describe('plugin install lifecycle', () => {
     expect(beforePurge[0]?.totalBytes).toBeGreaterThan(0);
 
     await expect(manager.remove('vendor.catalog', { purgeData: true })).resolves.toMatchObject({
+      kind: 'removing'
+    });
+    await expect(manager.remove('vendor.catalog', { purgeData: true })).resolves.toMatchObject({
       kind: 'removed',
       purgedDatabaseFiles: expect.any(Number),
       purgedDatabaseBytes: expect.any(Number)
     });
     expect(existsSync(beforePurge[0]!.path)).toBe(false);
+  });
+
+  it('runs trusted removal lifecycle hooks only after durable quiescence for every account', async () => {
+    const packageDir = tempDir();
+    const seenAccountIds: string[] = [];
+    const plugin = removalLifecyclePlugin([], async (context) => {
+      seenAccountIds.push(context.whatsAppAccountId);
+    });
+    const store = createPluginDb();
+    store.whatsAppAccounts.push({ id: 'account-a' }, { id: 'account-b' });
+    seedStoppedAccountRuntime(store, 'account-a');
+    seedStoppedAccountRuntime(store, 'account-b');
+    const manager = new PluginManager(store.db, [plugin.manifest], { record: async () => undefined }, {
+      whatsAppAccountId: 'account-a',
+      runtimePluginSources: [{ plugin, packageDir, lifecycleAuthority: 'platform' }],
+      ...removalCoordinatorOptions(store)
+    });
+    await manager.syncDefinitions();
+
+    await expect(manager.remove(plugin.manifest.pluginId)).resolves.toMatchObject({ kind: 'removing' });
+    expect(seenAccountIds).toEqual([]);
+    await expect(manager.remove(plugin.manifest.pluginId)).resolves.toMatchObject({ kind: 'removed' });
+
+    expect(seenAccountIds).toEqual(['account-a', 'account-b']);
+  });
+
+  it('keeps owned-data purge pending until every snapshotted account acknowledges cleanup', async () => {
+    const sourceDir = tempDir();
+    const installDir = tempDir();
+    const databaseDir = tempDir();
+    const declarations = removalDatabaseDeclarations();
+    createPluginPackage(sourceDir, {
+      pluginId: 'vendor.global-removal',
+      version: '1.0.0',
+      databases: declarations,
+      ownedData: POLL_HISTORY_OWNED_DATA
+    });
+    mkdirSync(path.join(sourceDir, 'migrations', 'catalog'), { recursive: true });
+    writeFileSync(
+      path.join(sourceDir, 'migrations', 'catalog', '001_init.sql'),
+      'CREATE TABLE global_data (id TEXT PRIMARY KEY);'
+    );
+    const store = createPluginDb();
+    store.whatsAppAccounts.push({ id: 'account-a' }, { id: 'account-b' });
+    seedStoppedAccountRuntime(store, 'account-a');
+    seedStoppedAccountRuntime(store, 'account-b');
+    const manager = new PluginManager(store.db, [], { record: async () => undefined }, {
+      installDir,
+      pluginDatabaseDir: databaseDir,
+      whatsAppAccountId: 'account-a',
+      allowSideload: true,
+      allowLocalDev: true,
+      ...removalCoordinatorOptions(store)
+    });
+    await manager.installSource('directory', sourceDir);
+    const accountAPath = (await manager.pluginDatabaseSummaries('vendor.global-removal'))[0]!.path;
+    const accountBRegistry = createPluginDatabaseRegistry({
+      rootDir: databaseDir,
+      whatsAppAccountId: 'account-b',
+      pluginId: 'vendor.global-removal',
+      declarations
+    });
+    const accountBDatabase = accountBRegistry.open('catalog');
+    accountBDatabase.exec('CREATE TABLE IF NOT EXISTS account_b_data (id TEXT PRIMARY KEY);');
+    const accountBPath = accountBDatabase.filePath;
+    accountBRegistry.closeAll();
+
+    const started = await manager.remove('vendor.global-removal', { purgeData: true });
+    expect(started).toMatchObject({
+      kind: 'removing',
+      pendingAccounts: [
+        { whatsAppAccountId: 'account-a' },
+        { whatsAppAccountId: 'account-b' }
+      ]
+    });
+    const installation = store.pluginInstallations.find((row) => row.pluginId === 'vendor.global-removal')!;
+    const generation = installation.removalStateJson.generation as string;
+    store.pluginRemovalAccountAcks.push(
+      removalAccountAck(installation.id, 'account-a', generation),
+      removalAccountAck(installation.id, 'account-b', generation)
+    );
+    await expect(manager.remove('vendor.global-removal', { purgeData: true })).resolves.toMatchObject({ kind: 'removed' });
+    expect(existsSync(accountAPath)).toBe(false);
+    expect(existsSync(accountBPath)).toBe(false);
+  });
+
+  it('retains plugin-owned provider data on non-purge removal', async () => {
+    const sourceDir = tempDir();
+    const installDir = tempDir();
+    createPluginPackage(sourceDir, { pluginId: 'vendor.reinstallable', version: '1.0.0' });
+    const store = createPluginDb();
+    store.whatsAppAccounts.push({ id: 'never-started-account' });
+    const manager = new PluginManager(store.db, [], { record: async () => undefined }, {
+      installDir,
+      allowSideload: true,
+      allowLocalDev: true,
+      ...removalCoordinatorOptions(store)
+    });
+    await manager.installSource('directory', sourceDir);
+
+    await expect(manager.remove('vendor.reinstallable')).resolves.toMatchObject({ kind: 'removing' });
+    await expect(manager.remove('vendor.reinstallable')).resolves.toMatchObject({ kind: 'removed' });
+  });
+
+  it('snapshots every overlapping process registration even when the mutable activation shows only the newest PID', async () => {
+    const sourceDir = tempDir();
+    const installDir = tempDir();
+    createPluginPackage(sourceDir, { pluginId: 'vendor.overlapping', version: '1.0.0' });
+    const store = createPluginDb();
+    const manager = new PluginManager(store.db, [], { record: async () => undefined }, {
+      installDir,
+      allowSideload: true,
+      allowLocalDev: true,
+      ...removalCoordinatorOptions(store)
+    });
+    await manager.installSource('directory', sourceDir);
+    const now = new Date();
+    store.pluginRuntimeActivations.push({
+      consumerKey: 'standalone-worker:binding-a',
+      consumerKind: 'STANDALONE_WORKER',
+      runtimeBindingId: 'binding-a',
+      whatsAppAccountId: null,
+      processInstanceId: 'new-process',
+      targetRevision: 1,
+      targetFingerprint: 'current',
+      loadedRevision: 1,
+      loadedFingerprint: 'current',
+      effectiveFingerprint: null,
+      state: 'ACTIVE',
+      startedAt: now,
+      heartbeatAt: now,
+      activatedAt: now,
+      failedAt: null,
+      stoppedAt: null,
+      lastError: null,
+      createdAt: now,
+      updatedAt: now
+    });
+    for (const processInstanceId of ['old-process', 'new-process']) {
+      store.pluginRuntimeDrainAcks.push({
+        id: `registration-${processInstanceId}`,
+        consumerKey: 'standalone-worker:binding-a',
+        consumerKind: 'STANDALONE_WORKER',
+        runtimeBindingId: 'binding-a',
+        whatsAppAccountId: null,
+        processInstanceId,
+        startedAt: now,
+        heartbeatAt: now,
+        drainingAt: null,
+        stoppedAt: null,
+        createdAt: now
+      });
+    }
+
+    await expect(manager.remove('vendor.overlapping')).resolves.toMatchObject({
+      kind: 'removing',
+      pendingConsumers: expect.arrayContaining([
+        expect.objectContaining({ expectedProcessInstanceId: 'old-process' }),
+        expect.objectContaining({ expectedProcessInstanceId: 'new-process' })
+      ])
+    });
+  });
+
+  it('keeps replacement runtimes pending without the exact old-PID ack and supports explicit audited abandonment', async () => {
+    const sourceDir = tempDir();
+    const installDir = tempDir();
+    createPluginPackage(sourceDir, { pluginId: 'vendor.abandonable', version: '1.0.0' });
+    const store = createPluginDb();
+    const now = new Date();
+    store.pluginRuntimeActivations.push({
+      consumerKey: 'standalone-worker:binding-a',
+      consumerKind: 'STANDALONE_WORKER',
+      runtimeBindingId: 'binding-a',
+      whatsAppAccountId: null,
+      processInstanceId: 'old-process',
+      targetRevision: 1,
+      targetFingerprint: 'old',
+      loadedRevision: 1,
+      loadedFingerprint: 'old',
+      effectiveFingerprint: null,
+      state: 'ACTIVE',
+      startedAt: now,
+      heartbeatAt: now,
+      activatedAt: now,
+      failedAt: null,
+      stoppedAt: null,
+      lastError: null,
+      createdAt: now,
+      updatedAt: now
+    });
+    store.pluginRuntimeDrainAcks.push({
+      id: 'drain-old-process',
+      consumerKey: 'standalone-worker:binding-a',
+      consumerKind: 'STANDALONE_WORKER',
+      runtimeBindingId: 'binding-a',
+      whatsAppAccountId: null,
+      processInstanceId: 'old-process',
+      startedAt: now,
+      heartbeatAt: now,
+      drainingAt: null,
+      stoppedAt: null,
+      createdAt: now
+    });
+    const audits: Array<Record<string, unknown>> = [];
+    Object.assign(store.db, {
+      waIdentity: {
+        findUnique: vi.fn(async ({ where }: { where: { id: string } }) => where.id === 'operator-1'
+          ? { id: 'operator-1', wid: '351900000001@c.us', displayName: 'Operator', aliases: [] }
+          : null)
+      }
+    });
+    const manager = new PluginManager(store.db, [], {
+      record: async (entry) => { audits.push(entry as unknown as Record<string, unknown>); }
+    }, {
+      installDir,
+      allowSideload: true,
+      allowLocalDev: true,
+      ...removalCoordinatorOptions(store)
+    });
+    await manager.installSource('directory', sourceDir);
+
+    const started = await manager.remove('vendor.abandonable');
+    expect(started).toMatchObject({ kind: 'removing' });
+    const removal = store.pluginInstallations[0]!.removalStateJson;
+    Object.assign(store.pluginRuntimeActivations[0]!, {
+      processInstanceId: 'replacement-process',
+      state: 'ACTIVE',
+      targetRevision: removal.target.revision,
+      targetFingerprint: removal.target.fingerprint,
+      loadedRevision: removal.target.revision,
+      loadedFingerprint: removal.target.fingerprint,
+      heartbeatAt: new Date()
+    });
+
+    await expect(manager.remove('vendor.abandonable')).resolves.toMatchObject({
+      kind: 'removing',
+      pendingConsumers: [expect.objectContaining({
+        expectedProcessInstanceId: 'old-process',
+        detail: expect.stringContaining('STOPPED')
+      })]
+    });
+    await expect(manager.abandonRemovalConsumers('vendor.abandonable', {
+      consumers: [{ consumerKey: 'standalone-worker:binding-a', processInstanceId: 'old-process' }],
+      actorIdentityId: 'missing-operator'
+    })).rejects.toThrow('Authoritative identity missing-operator is unavailable.');
+    expect(store.pluginInstallations[0]!.removalStateJson.abandonedConsumers).toEqual([]);
+    await expect(manager.abandonRemovalConsumers('vendor.abandonable', {
+      consumers: [{ consumerKey: 'standalone-worker:binding-a', processInstanceId: 'old-process' }],
+      actorIdentityId: 'operator-1'
+    })).resolves.toMatchObject({
+      kind: 'updated',
+      abandonedConsumers: [{
+        consumerKey: 'standalone-worker:binding-a',
+        processInstanceId: 'old-process'
+      }]
+    });
+    await expect(manager.abandonRemovalConsumers('vendor.abandonable', {
+      consumers: [{ consumerKey: 'standalone-worker:binding-a', processInstanceId: 'old-process' }],
+      actorIdentityId: 'operator-1'
+    })).resolves.toMatchObject({ kind: 'updated', abandonedConsumers: [] });
+    await expect(manager.remove('vendor.abandonable')).resolves.toMatchObject({ kind: 'removed' });
+    expect(audits.filter((entry) => entry.action === 'plugin.removal.consumer_abandoned')).toEqual([
+      expect.objectContaining({
+        actorIdentityId: 'operator-1',
+        targetJson: expect.objectContaining({
+          abandonedConsumers: [{
+            consumerKey: 'standalone-worker:binding-a',
+            processInstanceId: 'old-process'
+          }]
+        })
+      })
+    ]);
   });
 
   it('rejects trusted runtime plugins when operator-console metadata omits config paths', async () => {
@@ -282,11 +604,13 @@ describe('plugin install lifecycle', () => {
             requiredBotCapabilities: [],
             dangerousActions: [],
             backgroundJobs: [],
+            backgroundJobAvailability: 'enabled',
             cancellation: { workflows: [] },
             externalActions: [],
             services: [],
             dependencies: [],
-            databases: []
+            databases: [],
+            ownedData: []
           }]
         }]
       }]
@@ -365,6 +689,108 @@ function tempDir(): string {
   return dir;
 }
 
+function removalDatabaseDeclarations(): PluginDatabaseManifest[] {
+  return [{
+    name: 'catalog',
+    engine: 'sqlite',
+    scope: 'account',
+    migrations: 'migrations/catalog'
+  }];
+}
+
+function removalLifecyclePlugin(
+  databases: PluginDatabaseManifest[],
+  onRemove: NonNullable<NonNullable<BotPlugin['lifecycle']>['onRemove']>
+): BotPlugin {
+  return {
+    manifest: validatePluginManifest({
+      pluginId: 'official.removal-lifecycle',
+      kind: 'managed_group',
+      version: '1.0.0',
+      coreApiRange: '>=0.1.0',
+      messageNamespace: 'official.removal-lifecycle',
+      descriptionKey: 'official.removal-lifecycle.description',
+      defaultMessages: {
+        'official.removal-lifecycle.description': 'Removal lifecycle test plugin.'
+      },
+      commands: ['/removal-lifecycle run'],
+      requiredPermissions: [],
+      requiredBotCapabilities: [],
+      configSchema: z.object({}),
+      dangerousActions: [],
+      backgroundJobs: [],
+      cancellation: { workflows: [] },
+      databases
+    }),
+    lifecycle: { onRemove }
+  };
+}
+
+function removalCoordinatorOptions(store: ReturnType<typeof createPluginDb>) {
+  return {
+    coordinatePluginRemoval: createDurablePluginRemovalCoordinator(store.db),
+    requestRuntimeActivation: vi.fn(async () => {
+      const revision = Number(store.pluginRuntimeRevision?.revision ?? 0) + 1;
+      store.pluginRuntimeRevision = {
+        id: 'global',
+        revision,
+        desiredFingerprint: `removal-fingerprint-${revision}`
+      };
+      return {
+        desiredRevision: revision,
+        activateAfter: new Date(),
+        revisionChanged: true,
+        coalesced: false
+      };
+    })
+  };
+}
+
+function seedStoppedAccountRuntime(
+  store: ReturnType<typeof createPluginDb>,
+  whatsAppAccountId: string
+): void {
+  const now = new Date();
+  store.pluginRuntimeActivations.push({
+    consumerKey: `account-runtime:${whatsAppAccountId}`,
+    consumerKind: 'ACCOUNT_RUNTIME',
+    runtimeBindingId: `binding-${whatsAppAccountId}`,
+    whatsAppAccountId,
+    processInstanceId: `stopped-${whatsAppAccountId}`,
+    targetRevision: 1,
+    targetFingerprint: 'stopped',
+    loadedRevision: 1,
+    loadedFingerprint: 'stopped',
+    effectiveFingerprint: null,
+    state: 'STOPPED',
+    startedAt: now,
+    heartbeatAt: now,
+    activatedAt: now,
+    failedAt: null,
+    stoppedAt: now,
+    lastError: null,
+    createdAt: now,
+    updatedAt: now
+  });
+}
+
+function removalAccountAck(
+  pluginInstallationId: string,
+  whatsAppAccountId: string,
+  removalGeneration: string
+): Record<string, unknown> {
+  return {
+    id: `ack-${whatsAppAccountId}`,
+    pluginInstallationId,
+    whatsAppAccountId,
+    removalGeneration,
+    consumerKey: `account-runtime:${whatsAppAccountId}`,
+    processInstanceId: `cleanup-${whatsAppAccountId}`,
+    releasedOwnedDataRows: 0,
+    acknowledgedAt: new Date()
+  };
+}
+
 async function createUnsafeArchive(workDir: string, archivePath: string): Promise<string> {
   createTarGzArchive(archivePath, [
     { name: '../wa-plugin.json', type: 'file', content: Buffer.from('{}') }
@@ -402,11 +828,13 @@ function registryArchiveManager(input: {
           requiredBotCapabilities: [],
           dangerousActions: [],
           backgroundJobs: [],
+          backgroundJobAvailability: 'enabled',
           cancellation: { workflows: [] },
           externalActions: [],
           services: [],
           dependencies: [],
-          databases: []
+          databases: [],
+          ownedData: []
         }]
       }]
     }],

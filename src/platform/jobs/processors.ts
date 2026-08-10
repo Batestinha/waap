@@ -8,6 +8,7 @@ import type { TransportAdapter } from '../transport/transportTypes';
 import { OWNER_ONBOARDING_DECISION_PURPOSE, OwnerManager } from '../governance/owners/ownerManager';
 import { PermissionManager } from '../governance/permissions/permissionManager';
 import { PluginManager } from '../pluginRuntime/manager/pluginManager';
+import { createDurablePluginRemovalCoordinator } from '../pluginRuntime/manager/pluginRemovalState';
 import { pluginLoadPolicyFromConfig, pluginManagerOptionsFromConfig } from '../pluginRuntime/manager/pluginConfig';
 import { PluginRuntimeLoader } from '../pluginRuntime/manager/pluginRuntimeLoader';
 import { installedOfficialCatalogPluginSources } from '../pluginRuntime/manager/officialCatalogRuntime';
@@ -22,6 +23,8 @@ import {
   PluginRuntimeActivationSession,
   createPluginRuntimeActivationRequester
 } from '../pluginRuntime/runtime/pluginRuntimeActivationSession';
+import { reconcilePluginOwnedDataAtRuntimeStartup } from '../pluginRuntime/runtime/pluginOwnedDataStartupReconciler';
+import { RuntimeIngressDrain } from '../pluginRuntime/runtime/runtimeIngressDrain';
 import { standaloneWorkerPluginConsumerKey } from '../pluginRuntime/runtime/pluginRuntimeRevisionService';
 import { createRedisPluginEphemeralStoreFactory } from '../pluginRuntime/runtime/pluginEphemeralStore';
 import { LocalPluginMediaStore } from '../pluginRuntime/runtime/pluginMediaStore';
@@ -108,6 +111,7 @@ async function main(): Promise<void> {
       runtimeBindingId: config.RUNTIME_BINDING_ID,
       runtimePluginSources: pluginRuntime.pluginRecords,
       runSourceBackedDataMigrations: true,
+      coordinatePluginRemoval: createDurablePluginRemovalCoordinator(prisma),
       requestRuntimeActivation: createPluginRuntimeActivationRequester({ db: prisma })
     }
   );
@@ -156,15 +160,21 @@ async function main(): Promise<void> {
     chatArchive
   });
   const pluginEphemeralStores = createRedisPluginEphemeralStoreFactory(config.REDIS_URL);
-  const databaseRegistryFor = (plugin: (typeof pluginRuntime.plugins)[number]) => (plugin.manifest.databases ?? []).length > 0
-    ? createPluginDatabaseRegistry({
+  const pluginDatabaseRegistries = new Set<ReturnType<typeof createPluginDatabaseRegistry>>();
+  const databaseRegistryFor = (plugin: (typeof pluginRuntime.plugins)[number]) => {
+    if ((plugin.manifest.databases ?? []).length === 0) {
+      return undefined;
+    }
+    const registry = createPluginDatabaseRegistry({
         rootDir: config.PLUGIN_DATABASE_DIR,
         whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID,
         pluginId: plugin.manifest.pluginId,
         declarations: plugin.manifest.databases ?? [],
         logger
-      })
-    : undefined;
+      });
+    pluginDatabaseRegistries.add(registry);
+    return registry;
+  };
   const pluginServiceRegistry = new PluginServiceRegistry({
     pluginManager,
     identityAddresses,
@@ -172,6 +182,11 @@ async function main(): Promise<void> {
     logger,
     explainPermission: explainPluginPermission
   });
+  const pluginScopeResolver = new PluginScopeResolver(
+    prisma,
+    config.WHATSAPP_ACCOUNT_ID,
+    config.RUNTIME_BINDING_ID
+  );
   const pluginServiceRegistrationContextFor = (plugin: (typeof pluginRuntime.plugins)[number]): PluginServiceRegistrationContext => {
     const pluginId = plugin.manifest.pluginId;
     const databases = databaseRegistryFor(plugin);
@@ -212,6 +227,7 @@ async function main(): Promise<void> {
       communityAnnouncementGroupWidForScope: pluginCommunityOperations.communityAnnouncementGroupWidForScope,
       communityParentGroupWidForGroup: pluginCommunityOperations.communityParentGroupWidForGroup,
       isCommunityChildGroup: pluginCommunityOperations.isCommunityChildGroup,
+      coveredGroupsForScope: (scopeId) => pluginScopeResolver.resolveGroupsForEffectiveScope(scopeId),
       ensureChatArchivePolicyForScope: pluginCommunityOperations.ensureChatArchivePolicyForScope,
       createGroup: pluginCommunityOperations.createGroup,
       registerManagedGroup: pluginCommunityOperations.registerManagedGroup,
@@ -242,7 +258,7 @@ async function main(): Promise<void> {
       groups: groupManager,
       identityAddresses
     }),
-    scopeResolver: new PluginScopeResolver(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID),
+    scopeResolver: pluginScopeResolver,
     logger,
     audit: new PrismaAuditLogger(prisma),
     queue,
@@ -257,12 +273,27 @@ async function main(): Promise<void> {
     services: pluginServiceRegistry,
     botCapabilitiesFor: (groupWid) => transport.getGroupCapabilities(groupWid),
     getGroupParticipants: (groupWid) => transport.getGroupParticipants(groupWid),
+    getAuthoritativeGroupParticipantSnapshot: (groupWid) => {
+      if (!transport.getGroupParticipantSnapshot) {
+        throw new Error('Authoritative whatsmeow group participant snapshots are unavailable.');
+      }
+      return transport.getGroupParticipantSnapshot(groupWid, { requiredProviderId: 'whatsmeow' });
+    },
+    getCurrentBotWid: async () => transport.getCurrentBotWid().catch(() => undefined),
     isKnownContact: (wid) => transport.isKnownContact(wid),
     sendText: (chatId, text, options) => transport.sendText(chatId, text, options),
     setGroupSubject: (chatId, subject) => transport.setGroupSubject(chatId, subject),
     resolveIdentityAddress: (wid) => identityAddresses.resolveStableIdentity(wid),
     resolveStableIdentityById: (identityId) => identityAddresses.resolveStableIdentityById(identityId),
     pollVoteReadbackFor: (pollWaMsgId, options) => transport.getPollVotes(pollWaMsgId, options),
+    releasePollSendReceipt: (chatId, idempotencyKey, historyHoldOwner) => {
+      if (!transport.releasePollSendReceipt) {
+        throw new Error('Authoritative whatsmeow poll history release is unavailable.');
+      }
+      return transport.releasePollSendReceipt(chatId, idempotencyKey, historyHoldOwner, {
+        requiredProviderId: 'whatsmeow'
+      });
+    },
     communityGroupWidForScope: pluginCommunityOperations.communityGroupWidForScope,
     communityAnnouncementGroupWidForScope: pluginCommunityOperations.communityAnnouncementGroupWidForScope,
     resolveCommunitySuggestionTarget:
@@ -282,22 +313,65 @@ async function main(): Promise<void> {
     dismantleManagedGroup: pluginCommunityOperations.dismantleManagedGroup,
     explainPermission: explainPluginPermission
   });
-  await pluginEvents.initialize();
-  const startupRecovery = await recoverStartupJobs(queue, prisma, config.RUNTIME_BINDING_ID);
-  logger.info(startupRecovery, 'Startup job recovery completed');
   flowEngine.registerPromptHandler(OWNER_ONBOARDING_DECISION_PURPOSE, (lock, activeTransport) =>
     ownerManager.handleFlowPromptLock(lock, activeTransport)
   );
 
-  await transport.start({
-    onReady: async (botWid) => {
-      flowEngine.markTransportReady();
-      await ownerManager.handleBotReady(botWid);
-      await permissionManager.seedDefaults();
-      await pluginManager.syncDefinitions();
-      await scheduleContactRefresh(queue);
+  const handleTransportReady = async (botWid: string): Promise<void> => {
+    flowEngine.markTransportReady();
+    await ownerManager.handleBotReady(botWid);
+    await permissionManager.seedDefaults();
+    await pluginManager.syncDefinitions();
+    await scheduleContactRefresh(queue);
+  };
+  const inboundIngress = new RuntimeIngressDrain(false);
+  await transport.start(inboundIngress.wrap({ onReady: handleTransportReady }));
+  const refuseUnverifiedRuntime = async (message: string): Promise<never> => {
+    await activePluginRuntime.markDraining();
+    await inboundIngress.beginDrain();
+    await transport.stop();
+    await activePluginRuntime.markStopped();
+    throw new Error(message);
+  };
+  const botWid = await transport.getCurrentBotWid().catch(() => undefined);
+  if (!botWid) {
+    return refuseUnverifiedRuntime(
+      'Standalone worker cannot reconcile plugin-owned data before WhatsApp account identity is ready.'
+    );
+  }
+  const configuredAccount = await prisma.whatsAppAccount.findUnique({
+    where: { id: config.WHATSAPP_ACCOUNT_ID },
+    select: {
+      id: true,
+      identityId: true,
+      wid: true,
+      phoneNumber: true,
+      displayName: true
     }
   });
+  if (!configuredAccount) {
+    return refuseUnverifiedRuntime(
+      `Standalone worker WhatsApp account ${config.WHATSAPP_ACCOUNT_ID} is unavailable.`
+    );
+  }
+  const accountMatch = await identityAddresses.matchConfiguredAccount(configuredAccount, botWid);
+  if (!accountMatch.ok) {
+    return refuseUnverifiedRuntime(
+      `Standalone worker linked as ${accountMatch.actual}, but configured account ${configuredAccount.id} expects ${accountMatch.expected}; plugin-owned data reconciliation was refused.`
+    );
+  }
+  const ownedDataReconciliation = await reconcilePluginOwnedDataAtRuntimeStartup({
+    db: prisma,
+    transport,
+    whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID,
+    consumerKey: activePluginRuntime.snapshot().consumerKey,
+    processInstanceId: activePluginRuntime.snapshot().processInstanceId
+  });
+  logger.info(ownedDataReconciliation, 'Plugin-owned data startup reconciliation completed');
+  await pluginEvents.initialize();
+  const startupRecovery = await recoverStartupJobs(queue, prisma, config.RUNTIME_BINDING_ID);
+  logger.info(startupRecovery, 'Startup job recovery completed');
+  await handleTransportReady(accountMatch.accountWid);
 
   const worker = createBotJobWorker(config, {
     transport,
@@ -312,6 +386,7 @@ async function main(): Promise<void> {
     pluginRuntime.plugins.map((plugin) => plugin.manifest),
     pluginRuntime.skipped
   );
+  inboundIngress.open();
 
   let shuttingDown = false;
   const shutdown = () => {
@@ -319,15 +394,36 @@ async function main(): Promise<void> {
       return;
     }
     shuttingDown = true;
-    void Promise.all([
-      worker.close(),
-      queue.close(),
-      pluginEphemeralStores.close(),
-      transport.stop(),
-      activePluginRuntime.markStopped()
-    ]).finally(() => {
-      process.exit(0);
-    });
+    void (async () => {
+      let drainAcknowledged = false;
+      try {
+        await activePluginRuntime.markDraining();
+        drainAcknowledged = true;
+      } catch (error) {
+        logger.warn({ error }, 'Failed to mark standalone worker plugin runtime draining');
+      }
+      try {
+        const inboundDrained = inboundIngress.beginDrain();
+        await Promise.all([
+          transport.stop(),
+          inboundDrained
+        ]);
+        await worker.close();
+        await pluginEvents.shutdown();
+        await queue.close();
+        await pluginEphemeralStores.close();
+        for (const registry of pluginDatabaseRegistries) {
+          registry.closeAll();
+        }
+        if (drainAcknowledged) {
+          await activePluginRuntime.markStopped();
+        }
+      } catch (error) {
+        logger.warn({ error }, 'Standalone worker shutdown did not reach a durable stopped acknowledgement');
+      } finally {
+        process.exit(0);
+      }
+    })();
   };
 
   activePluginRuntime.startMonitor(() => shutdown());

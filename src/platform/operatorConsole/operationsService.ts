@@ -490,6 +490,11 @@ const actionSchemas = {
     force: z.boolean().optional(),
     purgeData: z.boolean().optional()
   }),
+  pluginRemovalAbandon: z.object({
+    pluginId: z.string().trim().min(1),
+    consumerKey: z.string().trim().min(1),
+    processInstanceId: z.string().trim().min(1)
+  }),
   pluginSource: z.object({
     sourceKind: z.string().trim().min(1),
     sourceUri: z.string().trim().min(1),
@@ -1247,6 +1252,20 @@ export class OperatorConsoleOperationsService {
     return this.pluginStore.remove(input.pluginId, actorIdentityId, input.force, input.purgeData);
   }
 
+  async abandonPluginRemovalConsumer(input: {
+    pluginId: string;
+    consumerKey: string;
+    processInstanceId: string;
+  }) {
+    const actorIdentityId = await this.ensureOperatorConsoleActorIdentityId();
+    return this.pluginStore.abandonRemovalConsumer(
+      input.pluginId,
+      actorIdentityId,
+      input.consumerKey,
+      input.processInstanceId
+    );
+  }
+
   async verifyPlugin(input: { pluginId: string }) {
     const actorIdentityId = await this.ensureOperatorConsoleActorIdentityId();
     return this.pluginStore.verify(input.pluginId, actorIdentityId);
@@ -1782,6 +1801,8 @@ export class OperatorConsoleOperationsService {
         return this.updatePlugin(actionSchemas.pluginVersion.parse(body));
       case 'plugin.remove':
         return this.removePlugin(actionSchemas.pluginRemove.parse(body));
+      case 'plugin.removalAbandon':
+        return this.abandonPluginRemovalConsumer(actionSchemas.pluginRemovalAbandon.parse(body));
       case 'plugin.enable':
         return this.enablePluginScope({ ...actionSchemas.pluginScope.parse(body), ...selectedRuntimeSchema.parse(body) });
       case 'plugin.disable':

@@ -403,7 +403,7 @@ export interface TransportStatusSnapshot {
 export interface PluginRuntimeActivationSnapshot {
   consumerKey: string;
   processInstanceId: string;
-  state: 'LOADING' | 'ACTIVE' | 'FAILED' | 'STOPPED';
+  state: 'LOADING' | 'ACTIVE' | 'DRAINING' | 'FAILED' | 'STOPPED';
   targetRevision: number;
   loadedRevision: number | null;
   desiredRevision: number;

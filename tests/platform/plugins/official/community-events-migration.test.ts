@@ -764,6 +764,7 @@ describe('official.community-events event-record migrations', () => {
     const migrationInfo = vi.fn();
     await expect(eventsPlugin.lifecycle?.migrateData?.({
       pluginId: EVENTS_PLUGIN_ID,
+      whatsAppAccountId: 'account-a',
       fromVersion: '0.5.0',
       toVersion: eventsPlugin.manifest.version,
       fromDataVersion: '7',

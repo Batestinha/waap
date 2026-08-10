@@ -11,7 +11,10 @@ import type { AppConfig } from '../config/runtimeConfig';
 import { PLUGIN_CORE_API_VERSION } from '../pluginRuntime/coreApiVersion';
 import type { PluginCancellationManifest, PluginDependency, PluginManifest } from '../pluginRuntime/manifest';
 import { BUNDLED_PLUGIN_SOURCES, BUNDLED_PLUGINS } from '../pluginRuntime/registry';
-import { OFFICIAL_CATALOG_PLUGINS } from '../../plugins/official';
+import {
+  OFFICIAL_CATALOG_PLUGINS,
+  OFFICIAL_CATALOG_PLUGIN_SOURCES
+} from '../../plugins/official';
 import { compareSemver, satisfiesSemverRange } from '../pluginRuntime/semver';
 import { PrismaAuditLogger } from '../audit/auditLog';
 import {
@@ -32,7 +35,14 @@ import {
   type LoadedPluginRecord
 } from '../pluginRuntime/manager/pluginRuntimeLoader';
 import { installedOfficialCatalogPluginSources } from '../pluginRuntime/manager/officialCatalogRuntime';
-import { PluginManager } from '../pluginRuntime/manager/pluginManager';
+import {
+  PluginManager
+} from '../pluginRuntime/manager/pluginManager';
+import {
+  createDurablePluginRemovalCoordinator,
+  pluginRemovalStateSchema,
+  type PluginRemovalCoordinator
+} from '../pluginRuntime/manager/pluginRemovalState';
 import {
   pluginLoadPolicyFromConfig,
   pluginManagerOptionsFromConfig
@@ -97,7 +107,7 @@ export interface OperatorConsolePluginRuntimeActivationConsumer {
   label: string;
   runtimeBindingId: string | null;
   whatsAppAccountId: string | null;
-  state: 'LOADING' | 'ACTIVE' | 'FAILED' | 'STOPPED';
+  state: 'LOADING' | 'ACTIVE' | 'DRAINING' | 'FAILED' | 'STOPPED';
   loadedRevision: number | null;
   targetRevision: number;
   lastError: string | null;
@@ -115,6 +125,9 @@ export interface StorePluginRow {
   compatible: boolean;
   coreApiRange?: string | undefined;
   installed: boolean;
+  installationStatus?: PluginInstallationStatus | undefined;
+  removalPending: boolean;
+  removalPurgeData?: boolean | undefined;
   installedVersion?: string | undefined;
   installedTrustLevel?: PluginTrustLevel | undefined;
   installedSourceKind?: string | undefined;
@@ -150,6 +163,10 @@ interface RuntimeCatalog {
   skipped: Array<{ pluginId: string; reason: string }>;
 }
 
+export interface PluginStoreServiceDeps {
+  coordinatePluginRemoval?: PluginRemovalCoordinator | undefined;
+}
+
 export interface PluginStoreRuntimeContext {
   whatsAppAccountId: string;
   runtimeBindingId: string;
@@ -161,7 +178,8 @@ export class PluginStoreService {
 
   constructor(
     private readonly db: PrismaClient = prisma,
-    private readonly config: AppConfig
+    private readonly config: AppConfig,
+    private readonly deps: PluginStoreServiceDeps = {}
   ) {
     this.audit = new PrismaAuditLogger(db);
   }
@@ -352,6 +370,19 @@ export class PluginStoreService {
     return result;
   }
 
+  async abandonRemovalConsumer(
+    pluginId: string,
+    actorIdentityId: string,
+    consumerKey: string,
+    processInstanceId: string
+  ) {
+    const manager = await this.createPluginManager();
+    return manager.abandonRemovalConsumers(pluginId, {
+      consumers: [{ consumerKey, processInstanceId }],
+      actorIdentityId
+    });
+  }
+
   async verify(pluginId: string, actorIdentityId: string) {
     const manager = await this.createPluginManager();
     const result = await manager.verify(pluginId, actorIdentityId);
@@ -412,15 +443,18 @@ export class PluginStoreService {
 
   async createPluginManager(context?: PluginStoreRuntimeContext | undefined): Promise<PluginManager> {
     await this.migrateOfficialPluginIds(context);
-    const runtime = await this.loadRuntimeCatalog(context);
+    const selectedConfig = this.configForContext(context);
+    const runtime = await this.loadRuntimeCatalog(context, selectedConfig);
     return new PluginManager(
       this.db,
       runtime.manifests,
       this.audit,
       {
-        ...pluginManagerOptionsFromConfig(this.configForContext(context)),
+        ...pluginManagerOptionsFromConfig(selectedConfig),
         registryIndexPaths: await this.enabledRegistryUrls(),
         runtimePluginSources: runtime.pluginSources,
+        coordinatePluginRemoval: this.deps.coordinatePluginRemoval
+          ?? createDurablePluginRemovalCoordinator(this.db),
         requestRuntimeActivation: createPluginRuntimeActivationRequester({ db: this.db })
       }
     );
@@ -621,21 +655,42 @@ export class PluginStoreService {
 
   private async activeInstallations(): Promise<PluginInstallation[]> {
     return this.db.pluginInstallation.findMany({
-      where: { status: PluginInstallationStatus.INSTALLED },
+      where: {
+        status: { in: [PluginInstallationStatus.INSTALLED, PluginInstallationStatus.REMOVING] }
+      },
       orderBy: [{ pluginId: 'asc' }, { installedAt: 'desc' }]
     });
   }
 
-  private async loadRuntimeCatalog(context?: PluginStoreRuntimeContext | undefined): Promise<RuntimeCatalog> {
+  private async loadRuntimeCatalog(
+    context?: PluginStoreRuntimeContext | undefined,
+    selectedConfig: AppConfig = this.configForContext(context)
+  ): Promise<RuntimeCatalog> {
     const officialCatalogPlugins = await installedOfficialCatalogPluginSources(this.db);
-    const runtime = await new PluginRuntimeLoader({
+    const loader = new PluginRuntimeLoader({
       db: this.db,
       bundledPlugins: [...BUNDLED_PLUGIN_SOURCES, ...officialCatalogPlugins],
-      policy: pluginLoadPolicyFromConfig(this.configForContext(context))
-    }).loadPlugins();
+      policy: pluginLoadPolicyFromConfig(selectedConfig)
+    });
+    const runtime = await loader.loadPlugins();
+    const removingInstallations = await this.db.pluginInstallation.findMany({
+      where: { status: PluginInstallationStatus.REMOVING },
+      orderBy: [{ pluginId: 'asc' }, { installedAt: 'desc' }]
+    });
+    const removingSources = (
+      await Promise.all(removingInstallations.map((installation) => loader.loadInstallation(installation)))
+    ).filter((source): source is LoadedPluginRecord => Boolean(source));
+    const lifecycleSources = new Map(
+      [
+        ...runtime.pluginRecords,
+        ...removingSources,
+        ...BUNDLED_PLUGIN_SOURCES,
+        ...OFFICIAL_CATALOG_PLUGIN_SOURCES
+      ].map((source) => [source.plugin.manifest.pluginId, source])
+    );
     return {
       manifests: runtime.plugins.map((plugin) => plugin.manifest),
-      pluginSources: runtime.pluginRecords,
+      pluginSources: [...lifecycleSources.values()],
       skipped: runtime.skipped
     };
   }
@@ -727,10 +782,13 @@ function buildPluginRows(input: {
       ? installationCompatible(installed, packageManifest)
       : latestCompatible !== undefined || (bundled ? satisfiesSemverRange(PLUGIN_CORE_API_VERSION, bundled.coreApiRange) : false);
     const updateAvailable = Boolean(
-      installed &&
+      installed?.status === PluginInstallationStatus.INSTALLED &&
       latestCompatible &&
       compareSemver(latestCompatible.version.version, installed.version) > 0
     );
+    const removal = installed?.status === PluginInstallationStatus.REMOVING
+      ? pluginRemovalStateSchema.parse(installed.removalStateJson)
+      : undefined;
     return {
       pluginId,
       name: manifestSummary.name,
@@ -742,6 +800,9 @@ function buildPluginRows(input: {
       compatible,
       coreApiRange: selectedRegistry?.version.coreApiRange ?? packageManifest?.coreApiRange ?? bundled?.coreApiRange,
       installed: Boolean(installed),
+      installationStatus: installed?.status,
+      removalPending: Boolean(removal),
+      removalPurgeData: removal?.purgeData,
       installedVersion: installed?.version,
       installedTrustLevel: installed?.trustLevel,
       installedSourceKind: installed?.sourceKind,

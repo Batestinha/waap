@@ -51,7 +51,10 @@ describe('runtime plugin startup migrations', () => {
     await manager.prepareSourceBackedDatabases();
     await manager.prepareSourceBackedDatabases();
 
-    expect(lockQueries).toHaveLength(2);
+    // Each preparation takes the plugin lifecycle, account lifecycle, and
+    // account/plugin migration locks. The second pass proves this remains
+    // idempotent while still participating in all three exclusion domains.
+    expect(lockQueries).toHaveLength(6);
 
     const registry = createPluginDatabaseRegistry({
       rootDir,

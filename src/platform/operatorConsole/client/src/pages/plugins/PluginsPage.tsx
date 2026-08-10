@@ -146,8 +146,12 @@ function PluginRowActions(props: { plugin: JsonRecord; onChanged: () => void }):
   const pluginId = stringValue(props.plugin.pluginId);
   const run = async (path: string, body: Record<string, unknown>) => {
     try {
-      await api(path, { method: 'POST', bodyJson: body });
-      message.success('Plugin operation completed.');
+      const result = await api<JsonRecord>(path, { method: 'POST', bodyJson: body });
+      if (result.kind === 'removing') {
+        message.warning('Plugin removal is pending runtime drain. Use Remove again to check and finalize it.');
+      } else {
+        message.success('Plugin operation completed.');
+      }
       props.onChanged();
     } catch (error) {
       message.error(errorMessage(error));
@@ -160,7 +164,7 @@ function PluginRowActions(props: { plugin: JsonRecord; onChanged: () => void }):
       {props.plugin.installed ? (
         <>
           <Button aria-label="Verify plugin" size="small" type="text" icon={<ShieldCheck size={15} />} onClick={() => void run('/api/v1/plugins/verify', { pluginId })} />
-          <Button aria-label="Remove plugin" size="small" danger type="text" icon={<Trash2 size={15} />} onClick={() => void run('/api/v1/plugins/remove', { pluginId, force: false, purgeData: false })} />
+          <Button aria-label={props.plugin.removalPending === true ? 'Continue plugin removal' : 'Remove plugin'} size="small" danger type="text" icon={<Trash2 size={15} />} onClick={() => void run('/api/v1/plugins/remove', { pluginId, force: false, purgeData: props.plugin.removalPurgeData === true })} />
         </>
       ) : null}
     </Space>
@@ -286,20 +290,31 @@ function PluginPackagePanel(props: { plugin: JsonRecord; onChanged: () => void }
   const [forceRemove, setForceRemove] = useState(false);
   const [purgeData, setPurgeData] = useState(false);
   useEffect(() => setTrustLevel(stringValue(props.plugin.installedTrustLevel ?? props.plugin.trust, 'UNSAFE')), [props.plugin]);
+  useEffect(() => setPurgeData(props.plugin.removalPurgeData === true), [props.plugin]);
   const run = async (endpoint: string, bodyJson: JsonRecord, success = 'Plugin action completed.') => {
     try {
-      await api(endpoint, { method: 'POST', bodyJson });
-      message.success(success);
+      const result = await api<JsonRecord>(endpoint, { method: 'POST', bodyJson });
+      if (result.kind === 'removing') {
+        message.warning('Plugin removal is pending runtime drain. Use Remove again to check and finalize it.');
+      } else {
+        message.success(success);
+      }
       props.onChanged();
     } catch (error) {
       message.error(errorMessage(error));
     }
   };
   const remove = () => modal.confirm({
-    title: 'Remove plugin',
-    content: `Remove ${pluginId}${forceRemove ? ' and affected scopes/dependents' : ''}?`,
+    title: props.plugin.removalPending === true ? 'Continue plugin removal' : 'Remove plugin',
+    content: props.plugin.removalPending === true
+      ? `Check whether ${pluginId} has drained and finalize its removal?`
+      : `Remove ${pluginId}${forceRemove ? ' and affected scopes/dependents' : ''}?`,
     okButtonProps: { danger: true },
-    onOk: () => run('/api/v1/plugins/remove', { pluginId, force: forceRemove, purgeData }, 'Plugin removed.')
+    onOk: () => run('/api/v1/plugins/remove', {
+      pluginId,
+      force: forceRemove,
+      purgeData: props.plugin.removalPending === true ? props.plugin.removalPurgeData === true : purgeData
+    }, 'Plugin removed.')
   });
   return (
     <Space direction="vertical" size="large" className="full-width">

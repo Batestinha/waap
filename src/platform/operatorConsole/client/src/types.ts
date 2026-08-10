@@ -76,7 +76,7 @@ export interface PluginStoreRuntimeActivationConsumer {
   label: string;
   runtimeBindingId: string | null;
   whatsAppAccountId: string | null;
-  state: 'LOADING' | 'ACTIVE' | 'FAILED' | 'STOPPED';
+  state: 'LOADING' | 'ACTIVE' | 'DRAINING' | 'FAILED' | 'STOPPED';
   loadedRevision: number | null;
   targetRevision: number;
   lastError: string | null;

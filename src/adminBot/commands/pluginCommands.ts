@@ -5,6 +5,7 @@ import type {
   PluginLifecycleSummary,
   PluginManager,
   PluginRemoveResult,
+  PluginRemovalAbandonResult,
   PluginTrustResult,
   PluginVerifyResult
 } from '../../platform/pluginRuntime/manager/pluginManager';
@@ -190,6 +191,39 @@ export function registerPluginCommands(router: CommandRouter, plugins: PluginMan
       purgeData,
       actorIdentityId: pluginCommandActorIdentityId(actor)
     }), t) };
+  });
+
+  router.register('plugin', 'removal-abandon', {
+    ...admin,
+    permission: 'plugin.remove',
+    auditAction: 'plugin.removal.consumer_abandoned',
+    mutation: 'durable',
+    dangerous: true,
+    help: {
+      familyKey: 'core.help.family.plugins',
+      familyOrder: 60,
+      order: 33,
+      usage: '/plugin removal-abandon plugin.id consumerKey processInstanceId CONFIRM',
+      descriptionKey: 'core.help.description.pluginRemovalAbandon'
+    }
+  }, async ({ command, actor, t }) => {
+    const [pluginId, consumerKey, processInstanceId, confirmation] = command.args;
+    if (!pluginId || !consumerKey || !processInstanceId || command.args.length > 4) {
+      return { handled: true, text: t('core.plugin.usageRemovalAbandon') };
+    }
+    if (confirmation !== 'CONFIRM') {
+      return {
+        handled: true,
+        text: t('core.plugin.removalAbandonPreview', { pluginId, consumerKey, processInstanceId })
+      };
+    }
+    return {
+      handled: true,
+      text: formatRemovalAbandonResult(await plugins.abandonRemovalConsumers(pluginId, {
+        consumers: [{ consumerKey, processInstanceId }],
+        actorIdentityId: pluginCommandActorIdentityId(actor)
+      }), t)
+    };
   });
 
   router.register('plugin', 'enable', {
@@ -537,6 +571,24 @@ function formatRemoveResult(result: PluginRemoveResult, t: TranslateFn): string 
         pluginId: result.pluginId,
         dependents: result.dependents.join(', ')
       });
+    case 'removal-options-conflict':
+      return t('core.plugin.removalOptionsConflict', {
+        pluginId: result.pluginId,
+        activePurgeData: String(result.activePurgeData),
+        requestedPurgeData: String(result.requestedPurgeData)
+      });
+    case 'removing':
+      return appendRuntimeActivation(t('core.plugin.removing', {
+        pluginId: result.pluginId,
+        pendingConsumers: String(result.pendingConsumers.length),
+        pendingAccounts: String(result.pendingAccounts.length),
+        consumerDetails: result.pendingConsumers
+          .map((consumer) => `${consumer.consumerKey}/${consumer.expectedProcessInstanceId}`)
+          .join(', ') || 'none',
+        accountDetails: result.pendingAccounts
+          .map((account) => account.whatsAppAccountId)
+          .join(', ') || 'none'
+      }), result, t);
     case 'removed':
       return appendRuntimeActivation(t('core.plugin.removed', {
         pluginId: result.pluginId,
@@ -544,6 +596,20 @@ function formatRemoveResult(result: PluginRemoveResult, t: TranslateFn): string 
         purgedDatabaseFiles: String(result.purgedDatabaseFiles),
         purgedDatabaseBytes: String(result.purgedDatabaseBytes)
       }), result, t);
+  }
+}
+
+function formatRemovalAbandonResult(result: PluginRemovalAbandonResult, t: TranslateFn): string {
+  switch (result.kind) {
+    case 'not-removing':
+      return t('core.plugin.notRemoving', { pluginId: result.pluginId });
+    case 'updated':
+      return t('core.plugin.removalAbandoned', {
+        pluginId: result.pluginId,
+        consumers: result.abandonedConsumers
+          .map((consumer) => `${consumer.consumerKey}/${consumer.processInstanceId}`)
+          .join(', ')
+      });
   }
 }
 
