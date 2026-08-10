@@ -76,6 +76,8 @@ type SendPollRequest struct {
 	Question             string   `json:"question"`
 	Options              []string `json:"options"`
 	IdempotencyKey       string   `json:"idempotencyKey,omitempty"`
+	HistoryHoldOwner     *string  `json:"historyHoldOwner,omitempty"`
+	NotAfter             string   `json:"notAfter,omitempty"`
 	AllowMultipleAnswers bool     `json:"allowMultipleAnswers,omitempty"`
 }
 
@@ -179,6 +181,31 @@ type OutboundSendResponse struct {
 	MessageID    string `json:"messageId,omitempty"`
 	RemoteChatID string `json:"remoteChatId,omitempty"`
 	AddressMode  string `json:"addressMode,omitempty"`
+	AcceptedAt   string `json:"acceptedAt,omitempty"`
+}
+
+type OutboundSendReceiptResponse struct {
+	Status       string `json:"status"`
+	ProviderID   string `json:"providerId"`
+	MessageID    string `json:"messageId,omitempty"`
+	RemoteChatID string `json:"remoteChatId,omitempty"`
+	AcceptedAt   string `json:"acceptedAt,omitempty"`
+}
+
+type OutboundSendReceiptReleaseResponse struct {
+	Released bool `json:"released"`
+}
+
+type OutboundSendReceiptsReleaseResponse struct {
+	Released int64 `json:"released"`
+}
+
+type PollHistoryOwnerRequest struct {
+	HistoryHoldOwner string `json:"historyHoldOwner"`
+}
+
+type PollHistoryOwnerReactivationResponse struct {
+	Reactivated bool `json:"reactivated"`
 }
 
 type CreatedGroupParticipantResult struct {
@@ -245,6 +272,13 @@ type GroupParticipant struct {
 	DisplayName  string `json:"displayName,omitempty"`
 	IsAdmin      bool   `json:"isAdmin"`
 	IsSuperAdmin bool   `json:"isSuperAdmin"`
+}
+
+type GroupParticipantSnapshot struct {
+	Participants []GroupParticipant `json:"participants"`
+	ProviderID   string             `json:"providerId"`
+	ObservedAt   string             `json:"observedAt"`
+	BotWID       string             `json:"botWid"`
 }
 
 type GroupMetadataSnapshot struct {
@@ -439,11 +473,12 @@ type PollVoteUpdate struct {
 }
 
 type PollVoteReadback struct {
-	PollWaMsgID string           `json:"pollWaMsgId"`
-	Coverage    string           `json:"coverage"`
-	Source      string           `json:"source"`
-	Votes       []PollVoteUpdate `json:"votes"`
-	Reason      string           `json:"reason,omitempty"`
+	PollWaMsgID     string           `json:"pollWaMsgId"`
+	Coverage        string           `json:"coverage"`
+	Source          string           `json:"source"`
+	Votes           []PollVoteUpdate `json:"votes"`
+	CompleteThrough string           `json:"completeThrough,omitempty"`
+	Reason          string           `json:"reason,omitempty"`
 }
 
 type DeleteArchiveShadowsRequest struct {

@@ -18,15 +18,22 @@ const maxArchiveShadowMutationBatch = 1000
 const maxObjectStateEventReadback = 5000
 
 type pollCreationRecord struct {
-	AccountID            string
-	CanonicalMessageID   string
-	StanzaID             string
-	ChatID               string
-	CreatorWID           string
-	Options              []pollOptionRecord
-	CreatedAt            time.Time
-	VoteHistoryStartedAt *time.Time
+	AccountID                   string
+	CanonicalMessageID          string
+	StanzaID                    string
+	ChatID                      string
+	CreatorWID                  string
+	Options                     []pollOptionRecord
+	CreatedAt                   time.Time
+	VoteHistoryStartedAt        *time.Time
+	VoteReceiptHistoryStartedAt *time.Time
+	OutboundState               string
 }
+
+const (
+	outboundPollCreationPending  = "pending"
+	outboundPollCreationAccepted = "accepted"
+)
 
 type pollOptionRecord struct {
 	ID     string `json:"id"`
@@ -39,15 +46,38 @@ type archiveShadowMutation struct {
 	ObjectStateEvents int64
 }
 
+type outboundPollSendAttempt struct {
+	Status            string
+	NewlyInserted     bool
+	ClaimToken        string
+	PayloadSHA256     string
+	ProviderMessageID string
+	HistoryHoldOwner  string
+	MessageID         string
+	RemoteChatID      string
+	AcceptedAt        *time.Time
+	ReleasedAt        *time.Time
+}
+
 func (result archiveShadowMutation) Deleted() int64 {
 	return result.PollCreations + result.ObjectStateEvents
 }
 
 type pollRegistry interface {
 	RegisterCreation(context.Context, pollCreationRecord) error
+	RegisterPendingOutboundCreation(context.Context, pollCreationRecord) error
+	PromotePendingOutboundCreation(context.Context, string, string, time.Time) error
 	ResolveCreation(context.Context, string, string) (pollCreationRecord, bool, error)
 	StorePollVote(context.Context, string, rpc.PollVoteUpdate) error
-	ReadVotes(context.Context, string, string, *time.Time) (pollCreationRecord, []rpc.PollVoteUpdate, bool, error)
+	ReadVotes(context.Context, string, string, *time.Time) (pollCreationRecord, []rpc.PollVoteUpdate, time.Time, bool, error)
+	ClaimOutboundPollSend(context.Context, string, string, string, string, string, string, string) (outboundPollSendAttempt, error)
+	AcceptOutboundPollSend(context.Context, string, string, string, string, string, string, time.Time) (outboundPollSendAttempt, error)
+	ReleaseOutboundPollSendClaim(context.Context, string, string, string, string) error
+	ReleaseOutboundPollSendReceipt(context.Context, string, string, string, string) (bool, error)
+	ReleaseOutboundPollSendReceiptsByOwner(context.Context, string, string) (int64, error)
+	ReactivateOutboundPollSendHistoryOwner(context.Context, string, string) (bool, error)
+	WithOutboundPollSendHistoryOwner(context.Context, string, string, string, string, string, func() error) error
+	ReadOutboundPollSend(context.Context, string, string, string) (outboundPollSendAttempt, bool, error)
 	StoreObjectStateEvent(context.Context, string, rpc.ObjectStateUpdate) error
 	ReadObjectStateEvents(context.Context, string, string, int) ([]rpc.PollVoteUpdate, []rpc.ObjectStateUpdate, error)
 	AcknowledgeObjectStateEvents(context.Context, string, []string) (int64, error)
@@ -57,6 +87,11 @@ type pollRegistry interface {
 
 type sqlContextExecutor interface {
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}
+
+type sqlPollQueryer interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 }
 
 type sqlPollRegistry struct {
@@ -89,11 +124,28 @@ func (s *sqlPollRegistry) migrate(ctx context.Context) error {
 			creator_wid TEXT NOT NULL,
 			options_json JSONB NOT NULL,
 			created_at TIMESTAMPTZ NOT NULL,
+			outbound_state TEXT CHECK (outbound_state IN ('pending', 'accepted')),
 			PRIMARY KEY (account_id, canonical_message_id),
 			UNIQUE (account_id, stanza_id)
 		)`,
 		`ALTER TABLE wabp_poll_creations
 			ADD COLUMN IF NOT EXISTS vote_history_started_at TIMESTAMPTZ`,
+		`ALTER TABLE wabp_poll_creations
+			ADD COLUMN IF NOT EXISTS vote_receipt_history_started_at TIMESTAMPTZ`,
+		`ALTER TABLE wabp_poll_creations
+			ADD COLUMN IF NOT EXISTS outbound_state TEXT`,
+		`DO $$
+		BEGIN
+			IF NOT EXISTS (
+				SELECT 1 FROM pg_constraint
+				WHERE conname = 'wabp_poll_creations_outbound_state_check'
+					AND conrelid = 'wabp_poll_creations'::regclass
+			) THEN
+				ALTER TABLE wabp_poll_creations
+					ADD CONSTRAINT wabp_poll_creations_outbound_state_check
+					CHECK (outbound_state IN ('pending', 'accepted'));
+			END IF;
+		END $$`,
 		`CREATE TABLE IF NOT EXISTS wabp_poll_votes (
 			account_id TEXT NOT NULL,
 			canonical_message_id TEXT NOT NULL,
@@ -116,6 +168,7 @@ func (s *sqlPollRegistry) migrate(ctx context.Context) error {
 		`CREATE INDEX IF NOT EXISTS wabp_poll_votes_poll_idx
 			ON wabp_poll_votes(account_id, canonical_message_id, interacted_at)`,
 		`CREATE TABLE IF NOT EXISTS wabp_poll_vote_history (
+			revision_id BIGSERIAL NOT NULL,
 			account_id TEXT NOT NULL,
 			canonical_message_id TEXT NOT NULL,
 			source_wa_msg_id TEXT NOT NULL,
@@ -127,16 +180,73 @@ func (s *sqlPollRegistry) migrate(ctx context.Context) error {
 			selected_option_names_json JSONB NOT NULL,
 			selected_option_numbers_json JSONB NOT NULL,
 			interacted_at TIMESTAMPTZ NOT NULL,
+			received_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
 			payload_completeness INTEGER NOT NULL DEFAULT 0,
-			PRIMARY KEY (account_id, canonical_message_id, voter_wid, source_wa_msg_id),
 			FOREIGN KEY (account_id, canonical_message_id)
 				REFERENCES wabp_poll_creations(account_id, canonical_message_id)
 				ON DELETE CASCADE
 		)`,
-		`CREATE INDEX IF NOT EXISTS wabp_poll_vote_history_poll_idx
+		`ALTER TABLE wabp_poll_vote_history
+			ADD COLUMN IF NOT EXISTS revision_id BIGSERIAL`,
+		`ALTER TABLE wabp_poll_vote_history
+			DROP CONSTRAINT IF EXISTS wabp_poll_vote_history_pkey`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS wabp_poll_vote_history_revision_idx
 			ON wabp_poll_vote_history(
-				account_id, canonical_message_id, voter_wid, interacted_at DESC, source_wa_msg_id DESC
+				account_id, canonical_message_id, voter_wid, source_wa_msg_id, revision_id
 			)`,
+		`ALTER TABLE wabp_poll_vote_history
+			ADD COLUMN IF NOT EXISTS received_at TIMESTAMPTZ`,
+		`ALTER TABLE wabp_poll_vote_history
+			ALTER COLUMN received_at SET DEFAULT clock_timestamp()`,
+		`UPDATE wabp_poll_vote_history
+			SET received_at = clock_timestamp()
+			WHERE received_at IS NULL`,
+		`ALTER TABLE wabp_poll_vote_history
+			ALTER COLUMN received_at SET NOT NULL`,
+		`CREATE INDEX IF NOT EXISTS wabp_poll_vote_history_receipt_idx
+			ON wabp_poll_vote_history(
+				account_id, canonical_message_id, received_at, voter_wid,
+				interacted_at DESC, source_wa_msg_id DESC, revision_id DESC
+			)`,
+		`CREATE TABLE IF NOT EXISTS wabp_outbound_poll_sends (
+			account_id TEXT NOT NULL,
+			chat_id TEXT NOT NULL,
+			idempotency_key TEXT NOT NULL,
+			payload_sha256 TEXT NOT NULL,
+			provider_message_id TEXT NOT NULL,
+			history_hold_owner TEXT,
+			status TEXT NOT NULL CHECK (status IN ('pending', 'accepted')),
+			claim_token TEXT,
+			lease_expires_at TIMESTAMPTZ,
+			message_id TEXT,
+			remote_chat_id TEXT,
+			accepted_at TIMESTAMPTZ,
+			released_at TIMESTAMPTZ,
+			created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+			updated_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+			PRIMARY KEY (account_id, chat_id, idempotency_key),
+			CHECK (
+				(status = 'accepted' AND message_id IS NOT NULL AND remote_chat_id IS NOT NULL
+					AND accepted_at IS NOT NULL AND claim_token IS NULL AND lease_expires_at IS NULL)
+				OR status = 'pending'
+			)
+		)`,
+		`ALTER TABLE wabp_outbound_poll_sends
+			ADD COLUMN IF NOT EXISTS history_hold_owner TEXT`,
+		`ALTER TABLE wabp_outbound_poll_sends
+			ADD COLUMN IF NOT EXISTS released_at TIMESTAMPTZ`,
+		`CREATE INDEX IF NOT EXISTS wabp_outbound_poll_sends_active_history_hold_idx
+			ON wabp_outbound_poll_sends(account_id, provider_message_id)
+			WHERE history_hold_owner IS NOT NULL AND released_at IS NULL`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS wabp_outbound_poll_sends_released_tombstone_idx
+			ON wabp_outbound_poll_sends(account_id, provider_message_id, history_hold_owner)
+			WHERE history_hold_owner IS NOT NULL AND released_at IS NOT NULL`,
+		`CREATE TABLE IF NOT EXISTS wabp_outbound_poll_history_owner_fences (
+			account_id TEXT NOT NULL,
+			history_hold_owner TEXT NOT NULL,
+			fenced_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+			PRIMARY KEY (account_id, history_hold_owner)
+		)`,
 		`CREATE TABLE IF NOT EXISTS wabp_object_state_events (
 			account_id TEXT NOT NULL,
 			source_wa_msg_id TEXT NOT NULL,
@@ -168,21 +278,188 @@ func (s *sqlPollRegistry) RegisterCreation(ctx context.Context, creation pollCre
 	if err != nil {
 		return fmt.Errorf("encode poll options: %w", err)
 	}
-	_, err = s.db.ExecContext(ctx, `
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin poll creation registration: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := lockOutboundPollProviderMessage(ctx, tx, creation.AccountID, creation.StanzaID); err != nil {
+		return err
+	}
+	released, err := outboundPollProviderMessageReleased(
+		ctx, tx, creation.AccountID, creation.StanzaID,
+	)
+	if err != nil {
+		return err
+	}
+	if released {
+		if err := tx.Commit(); err != nil {
+			return fmt.Errorf("commit suppressed released poll creation registration: %w", err)
+		}
+		return nil
+	}
+	_, err = tx.ExecContext(ctx, `
 		INSERT INTO wabp_poll_creations (
 			account_id, canonical_message_id, stanza_id, chat_id, creator_wid, options_json,
-			created_at, vote_history_started_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+			created_at, vote_history_started_at, vote_receipt_history_started_at
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 		ON CONFLICT (account_id, stanza_id) DO UPDATE SET
-			chat_id = EXCLUDED.chat_id,
-			creator_wid = EXCLUDED.creator_wid,
-			options_json = EXCLUDED.options_json
+			chat_id = CASE
+				WHEN wabp_poll_creations.outbound_state IS NULL THEN EXCLUDED.chat_id
+				ELSE wabp_poll_creations.chat_id
+			END,
+			creator_wid = CASE
+				WHEN wabp_poll_creations.outbound_state IS NULL THEN EXCLUDED.creator_wid
+				ELSE wabp_poll_creations.creator_wid
+			END,
+			options_json = CASE
+				WHEN wabp_poll_creations.outbound_state IS NULL THEN EXCLUDED.options_json
+				ELSE wabp_poll_creations.options_json
+			END
 	`, creation.AccountID, creation.CanonicalMessageID, creation.StanzaID, creation.ChatID,
-		creation.CreatorWID, optionsJSON, creation.CreatedAt, creation.VoteHistoryStartedAt)
+		creation.CreatorWID, optionsJSON, creation.CreatedAt, creation.VoteHistoryStartedAt,
+		creation.VoteReceiptHistoryStartedAt)
 	if err != nil {
 		return fmt.Errorf("register poll creation %q: %w", creation.CanonicalMessageID, err)
 	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit poll creation registration %q: %w", creation.CanonicalMessageID, err)
+	}
 	return nil
+}
+
+func (s *sqlPollRegistry) RegisterPendingOutboundCreation(
+	ctx context.Context,
+	creation pollCreationRecord,
+) error {
+	if creation.VoteHistoryStartedAt == nil || creation.VoteReceiptHistoryStartedAt == nil {
+		return errors.New("pending outbound poll creation requires authoritative vote history start markers")
+	}
+	optionsJSON, err := json.Marshal(creation.Options)
+	if err != nil {
+		return fmt.Errorf("encode pending outbound poll options: %w", err)
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin pending outbound poll creation registration: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := lockOutboundPollProviderMessage(ctx, tx, creation.AccountID, creation.StanzaID); err != nil {
+		return err
+	}
+	released, err := outboundPollProviderMessageReleased(
+		ctx, tx, creation.AccountID, creation.StanzaID,
+	)
+	if err != nil {
+		return err
+	}
+	if released {
+		if err := tx.Commit(); err != nil {
+			return fmt.Errorf("commit suppressed released pending poll creation: %w", err)
+		}
+		return nil
+	}
+	result, err := tx.ExecContext(ctx, `
+		INSERT INTO wabp_poll_creations (
+			account_id, canonical_message_id, stanza_id, chat_id, creator_wid, options_json,
+			created_at, vote_history_started_at, vote_receipt_history_started_at, outbound_state
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'pending')
+		ON CONFLICT (account_id, stanza_id) DO NOTHING
+	`, creation.AccountID, creation.CanonicalMessageID, creation.StanzaID, creation.ChatID,
+		creation.CreatorWID, optionsJSON, creation.CreatedAt, creation.VoteHistoryStartedAt,
+		creation.VoteReceiptHistoryStartedAt)
+	if err != nil {
+		return fmt.Errorf("register pending outbound poll creation %q: %w", creation.CanonicalMessageID, err)
+	}
+	inserted, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("inspect pending outbound poll creation registration: %w", err)
+	}
+	if inserted == 1 {
+		if err := tx.Commit(); err != nil {
+			return fmt.Errorf("commit pending outbound poll creation registration: %w", err)
+		}
+		return nil
+	}
+	existing, found, err := resolvePollCreation(ctx, tx, creation.AccountID, creation.StanzaID)
+	if err != nil {
+		return err
+	}
+	if !found || (existing.OutboundState != outboundPollCreationPending &&
+		existing.OutboundState != outboundPollCreationAccepted) ||
+		existing.ChatID != creation.ChatID || !pollOptionsEqual(existing.Options, creation.Options) {
+		return errors.New("deterministic poll message id is already registered with incompatible content")
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit pending outbound poll creation registration: %w", err)
+	}
+	return nil
+}
+
+func outboundPollProviderMessageReleased(
+	ctx context.Context,
+	queryer sqlPollQueryer,
+	accountID string,
+	providerMessageID string,
+) (bool, error) {
+	var released bool
+	if err := queryer.QueryRowContext(ctx, `
+		SELECT EXISTS (
+			SELECT 1
+			FROM wabp_outbound_poll_sends
+			WHERE account_id = $1 AND provider_message_id = $2 AND released_at IS NOT NULL
+		)
+	`, strings.TrimSpace(accountID), pollStanzaID(providerMessageID)).Scan(&released); err != nil {
+		return false, fmt.Errorf("read outbound poll receipt tombstone: %w", err)
+	}
+	return released, nil
+}
+
+func (s *sqlPollRegistry) PromotePendingOutboundCreation(
+	ctx context.Context,
+	accountID string,
+	messageID string,
+	acceptedAt time.Time,
+) error {
+	stanzaID := pollStanzaID(messageID)
+	result, err := s.db.ExecContext(ctx, `
+		UPDATE wabp_poll_creations
+		SET outbound_state = 'accepted', created_at = $3
+		WHERE account_id = $1 AND (canonical_message_id = $2 OR stanza_id = $4)
+			AND outbound_state = 'pending'
+			AND vote_history_started_at IS NOT NULL
+			AND vote_receipt_history_started_at IS NOT NULL
+	`, strings.TrimSpace(accountID), strings.TrimSpace(messageID), acceptedAt.UTC(), stanzaID)
+	if err != nil {
+		return fmt.Errorf("promote pending outbound poll creation %q: %w", messageID, err)
+	}
+	updated, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("inspect pending outbound poll promotion: %w", err)
+	}
+	if updated == 1 {
+		return nil
+	}
+	existing, found, err := s.ResolveCreation(ctx, accountID, messageID)
+	if err != nil {
+		return err
+	}
+	if found && existing.OutboundState == outboundPollCreationAccepted {
+		return nil
+	}
+	return fmt.Errorf("pending outbound poll creation %q is unavailable for promotion", messageID)
+}
+
+func pollOptionsEqual(left []pollOptionRecord, right []pollOptionRecord) bool {
+	if len(left) != len(right) {
+		return false
+	}
+	for index := range left {
+		if left[index] != right[index] {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *sqlPollRegistry) ResolveCreation(
@@ -190,10 +467,20 @@ func (s *sqlPollRegistry) ResolveCreation(
 	accountID string,
 	messageID string,
 ) (pollCreationRecord, bool, error) {
+	return resolvePollCreation(ctx, s.db, accountID, messageID)
+}
+
+func resolvePollCreation(
+	ctx context.Context,
+	queryer sqlPollQueryer,
+	accountID string,
+	messageID string,
+) (pollCreationRecord, bool, error) {
 	stanzaID := pollStanzaID(messageID)
-	row := s.db.QueryRowContext(ctx, `
+	row := queryer.QueryRowContext(ctx, `
 		SELECT account_id, canonical_message_id, stanza_id, chat_id, creator_wid, options_json,
-			created_at, vote_history_started_at
+			created_at, vote_history_started_at, vote_receipt_history_started_at,
+			COALESCE(outbound_state, '')
 		FROM wabp_poll_creations
 		WHERE account_id = $1
 			AND (canonical_message_id = $2 OR stanza_id = $3)
@@ -211,6 +498,8 @@ func (s *sqlPollRegistry) ResolveCreation(
 		&optionsJSON,
 		&creation.CreatedAt,
 		&creation.VoteHistoryStartedAt,
+		&creation.VoteReceiptHistoryStartedAt,
+		&creation.OutboundState,
 	); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return pollCreationRecord{}, false, nil
@@ -310,18 +599,8 @@ func storeHistoricalPollVote(
 		INSERT INTO wabp_poll_vote_history (
 			account_id, canonical_message_id, source_wa_msg_id, voter_wid, poll_chat_id, from_me,
 			selected_options_json, selected_option_ids_json, selected_option_names_json,
-			selected_option_numbers_json, interacted_at, payload_completeness
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
-		ON CONFLICT (account_id, canonical_message_id, voter_wid, source_wa_msg_id) DO UPDATE SET
-			poll_chat_id = EXCLUDED.poll_chat_id,
-			from_me = EXCLUDED.from_me,
-			selected_options_json = EXCLUDED.selected_options_json,
-			selected_option_ids_json = EXCLUDED.selected_option_ids_json,
-			selected_option_names_json = EXCLUDED.selected_option_names_json,
-			selected_option_numbers_json = EXCLUDED.selected_option_numbers_json,
-			interacted_at = LEAST(wabp_poll_vote_history.interacted_at, EXCLUDED.interacted_at),
-			payload_completeness = EXCLUDED.payload_completeness
-		WHERE EXCLUDED.payload_completeness > wabp_poll_vote_history.payload_completeness
+			selected_option_numbers_json, interacted_at, received_at, payload_completeness
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, clock_timestamp(), $12)
 	`, strings.TrimSpace(accountID), vote.PollWaMsgID, vote.SourceWaMsgID, vote.VoterWid, vote.PollChatID,
 		vote.FromMe, optionsJSON, optionIDsJSON, optionNamesJSON, optionNumbersJSON, interactedAt,
 		pollVoteEventCompleteness(vote))
@@ -336,13 +615,34 @@ func (s *sqlPollRegistry) ReadVotes(
 	accountID string,
 	messageID string,
 	asOf *time.Time,
-) (pollCreationRecord, []rpc.PollVoteUpdate, bool, error) {
+) (pollCreationRecord, []rpc.PollVoteUpdate, time.Time, bool, error) {
 	creation, found, err := s.ResolveCreation(ctx, accountID, messageID)
 	if err != nil || !found {
-		return creation, nil, found, err
+		return creation, nil, time.Time{}, found, err
 	}
-	if asOf != nil && (creation.VoteHistoryStartedAt == nil || asOf.Before(*creation.VoteHistoryStartedAt)) {
-		return creation, []rpc.PollVoteUpdate{}, true, nil
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return pollCreationRecord{}, nil, time.Time{}, false, fmt.Errorf("begin durable poll vote read transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := lockPollReceiptHistory(ctx, tx, accountID, creation.CanonicalMessageID); err != nil {
+		return pollCreationRecord{}, nil, time.Time{}, false, err
+	}
+	creation, found, err = resolvePollCreation(ctx, tx, accountID, creation.CanonicalMessageID)
+	if err != nil || !found {
+		return creation, nil, time.Time{}, found, err
+	}
+	var completeThrough time.Time
+	if err := tx.QueryRowContext(ctx, `SELECT clock_timestamp()`).Scan(&completeThrough); err != nil {
+		return pollCreationRecord{}, nil, time.Time{}, false, fmt.Errorf("read poll vote receipt watermark: %w", err)
+	}
+	completeThrough = completeThrough.UTC()
+	if asOf != nil && (creation.VoteHistoryStartedAt == nil || creation.VoteReceiptHistoryStartedAt == nil ||
+		asOf.Before(*creation.VoteHistoryStartedAt) || asOf.Before(*creation.VoteReceiptHistoryStartedAt)) {
+		if err := tx.Commit(); err != nil {
+			return pollCreationRecord{}, nil, completeThrough, false, fmt.Errorf("commit durable poll vote read transaction: %w", err)
+		}
+		return creation, []rpc.PollVoteUpdate{}, completeThrough, true, nil
 	}
 	query := `
 		SELECT source_wa_msg_id, voter_wid, poll_chat_id, from_me, selected_options_json,
@@ -363,17 +663,26 @@ func (s *sqlPollRegistry) ReadVotes(
 					source_wa_msg_id, voter_wid, poll_chat_id, from_me, selected_options_json,
 					selected_option_ids_json, selected_option_names_json,
 					selected_option_numbers_json, interacted_at
-				FROM wabp_poll_vote_history
-				WHERE account_id = $1 AND canonical_message_id = $2 AND interacted_at <= $3
+				FROM (
+					SELECT DISTINCT ON (voter_wid, source_wa_msg_id)
+						revision_id, source_wa_msg_id, voter_wid, poll_chat_id, from_me,
+						selected_options_json, selected_option_ids_json, selected_option_names_json,
+						selected_option_numbers_json, interacted_at, received_at
+					FROM wabp_poll_vote_history
+					WHERE account_id = $1 AND canonical_message_id = $2
+						AND interacted_at <= $3 AND received_at <= $3
+					ORDER BY voter_wid, source_wa_msg_id, payload_completeness DESC,
+						received_at DESC, revision_id DESC
+				) AS source_revisions
 				ORDER BY voter_wid, interacted_at DESC, source_wa_msg_id DESC
 			) AS latest_votes
 			ORDER BY interacted_at, voter_wid
 		`
 		args = append(args, asOf.UTC())
 	}
-	rows, err := s.db.QueryContext(ctx, query, args...)
+	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
-		return pollCreationRecord{}, nil, false, fmt.Errorf("read poll votes for %q: %w", creation.CanonicalMessageID, err)
+		return pollCreationRecord{}, nil, completeThrough, false, fmt.Errorf("read poll votes for %q: %w", creation.CanonicalMessageID, err)
 	}
 	defer rows.Close()
 	votes := make([]rpc.PollVoteUpdate, 0)
@@ -396,31 +705,54 @@ func (s *sqlPollRegistry) ReadVotes(
 			&optionNumbersJSON,
 			&interactedAt,
 		); err != nil {
-			return pollCreationRecord{}, nil, false, fmt.Errorf("scan poll vote for %q: %w", creation.CanonicalMessageID, err)
+			return pollCreationRecord{}, nil, completeThrough, false, fmt.Errorf("scan poll vote for %q: %w", creation.CanonicalMessageID, err)
 		}
 		if fromMe.Valid {
 			value := fromMe.Bool
 			vote.FromMe = &value
 		}
 		if err := json.Unmarshal(optionsJSON, &vote.SelectedOptions); err != nil {
-			return pollCreationRecord{}, nil, false, fmt.Errorf("decode selected poll options: %w", err)
+			return pollCreationRecord{}, nil, completeThrough, false, fmt.Errorf("decode selected poll options: %w", err)
 		}
 		if err := json.Unmarshal(optionIDsJSON, &vote.SelectedOptionIDs); err != nil {
-			return pollCreationRecord{}, nil, false, fmt.Errorf("decode selected poll option ids: %w", err)
+			return pollCreationRecord{}, nil, completeThrough, false, fmt.Errorf("decode selected poll option ids: %w", err)
 		}
 		if err := json.Unmarshal(optionNamesJSON, &vote.SelectedOptionNames); err != nil {
-			return pollCreationRecord{}, nil, false, fmt.Errorf("decode selected poll option names: %w", err)
+			return pollCreationRecord{}, nil, completeThrough, false, fmt.Errorf("decode selected poll option names: %w", err)
 		}
 		if err := json.Unmarshal(optionNumbersJSON, &vote.SelectedOptionNumbers); err != nil {
-			return pollCreationRecord{}, nil, false, fmt.Errorf("decode selected poll option numbers: %w", err)
+			return pollCreationRecord{}, nil, completeThrough, false, fmt.Errorf("decode selected poll option numbers: %w", err)
 		}
 		vote.InteractedAt = interactedAt.UTC().Format(time.RFC3339Nano)
 		votes = append(votes, vote)
 	}
 	if err := rows.Err(); err != nil {
-		return pollCreationRecord{}, nil, false, fmt.Errorf("iterate poll votes for %q: %w", creation.CanonicalMessageID, err)
+		return pollCreationRecord{}, nil, completeThrough, false, fmt.Errorf("iterate poll votes for %q: %w", creation.CanonicalMessageID, err)
 	}
-	return creation, votes, true, nil
+	if err := rows.Close(); err != nil {
+		return pollCreationRecord{}, nil, completeThrough, false, fmt.Errorf("close poll vote read for %q: %w", creation.CanonicalMessageID, err)
+	}
+	if err := tx.Commit(); err != nil {
+		return pollCreationRecord{}, nil, completeThrough, false, fmt.Errorf("commit durable poll vote read transaction: %w", err)
+	}
+	return creation, votes, completeThrough, true, nil
+}
+
+func lockPollReceiptHistory(
+	ctx context.Context,
+	executor sqlContextExecutor,
+	accountID string,
+	canonicalMessageID string,
+) error {
+	lockKey := strings.TrimSpace(accountID) + "\x00" + strings.TrimSpace(canonicalMessageID)
+	if _, err := executor.ExecContext(
+		ctx,
+		`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`,
+		lockKey,
+	); err != nil {
+		return fmt.Errorf("lock durable poll vote receipt history: %w", err)
+	}
+	return nil
 }
 
 func pollShadowDeletionKeys(messageIDs []string) ([]string, []string, error) {
@@ -461,6 +793,14 @@ func (s *sqlPollRegistry) StorePollVote(
 		strings.TrimSpace(vote.PollChatID) == "" || strings.TrimSpace(vote.VoterWid) == "" {
 		return errors.New("poll vote state event identity is incomplete")
 	}
+	creation, found, err := s.ResolveCreation(ctx, accountID, vote.PollWaMsgID)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return fmt.Errorf("poll creation %q is not registered", vote.PollWaMsgID)
+	}
+	vote.PollWaMsgID = creation.CanonicalMessageID
 	occurredAt, err := time.Parse(time.RFC3339Nano, vote.InteractedAt)
 	if err != nil {
 		return fmt.Errorf("parse poll vote state event time: %w", err)
@@ -474,6 +814,9 @@ func (s *sqlPollRegistry) StorePollVote(
 		return fmt.Errorf("begin durable poll vote transaction: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err := lockPollReceiptHistory(ctx, tx, accountID, vote.PollWaMsgID); err != nil {
+		return err
+	}
 	if err := storeCurrentPollVote(ctx, tx, accountID, vote); err != nil {
 		return err
 	}
@@ -764,12 +1107,23 @@ func (s *sqlPollRegistry) DeleteArchiveShadows(
 				)
 			RETURNING 1
 		), deleted_polls AS (
-			DELETE FROM wabp_poll_creations
-			WHERE account_id = $1
+			DELETE FROM wabp_poll_creations AS creation
+			WHERE creation.account_id = $1
 				AND (
-					canonical_message_id = ANY($2)
-					OR stanza_id = ANY($3)
-					OR chat_id = ANY($4)
+					creation.canonical_message_id = ANY($2)
+					OR creation.stanza_id = ANY($3)
+					OR creation.chat_id = ANY($4)
+				)
+				AND NOT EXISTS (
+					SELECT 1
+					FROM wabp_outbound_poll_sends AS hold
+					WHERE hold.account_id = creation.account_id
+						AND hold.history_hold_owner IS NOT NULL
+						AND hold.released_at IS NULL
+						AND (
+							hold.provider_message_id = creation.stanza_id
+							OR hold.provider_message_id = creation.canonical_message_id
+						)
 				)
 			RETURNING 1
 		)
@@ -801,9 +1155,21 @@ func (s *sqlPollRegistry) PruneArchiveShadows(
 	var result archiveShadowMutation
 	err := s.db.QueryRowContext(ctx, `
 		WITH candidates AS MATERIALIZED (
-			SELECT 'poll' AS entry_kind, canonical_message_id AS entry_id, created_at AS occurred_at
-			FROM wabp_poll_creations
-			WHERE account_id = $1 AND created_at <= $2
+			SELECT 'poll' AS entry_kind, creation.canonical_message_id AS entry_id,
+				creation.created_at AS occurred_at
+			FROM wabp_poll_creations AS creation
+			WHERE creation.account_id = $1 AND creation.created_at <= $2
+				AND NOT EXISTS (
+					SELECT 1
+					FROM wabp_outbound_poll_sends AS hold
+					WHERE hold.account_id = creation.account_id
+						AND hold.history_hold_owner IS NOT NULL
+						AND hold.released_at IS NULL
+						AND (
+							hold.provider_message_id = creation.stanza_id
+							OR hold.provider_message_id = creation.canonical_message_id
+						)
+				)
 			UNION ALL
 			SELECT 'event' AS entry_kind, source_wa_msg_id AS entry_id, occurred_at
 			FROM wabp_object_state_events
@@ -827,6 +1193,17 @@ func (s *sqlPollRegistry) PruneArchiveShadows(
 			WHERE creation.account_id = $1
 				AND creation.canonical_message_id IN (
 					SELECT entry_id FROM candidates WHERE entry_kind = 'poll'
+				)
+				AND NOT EXISTS (
+					SELECT 1
+					FROM wabp_outbound_poll_sends AS hold
+					WHERE hold.account_id = creation.account_id
+						AND hold.history_hold_owner IS NOT NULL
+						AND hold.released_at IS NULL
+						AND (
+							hold.provider_message_id = creation.stanza_id
+							OR hold.provider_message_id = creation.canonical_message_id
+						)
 				)
 			RETURNING 1
 		)

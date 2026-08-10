@@ -21,6 +21,9 @@ export type TransportDeliveryCertainty = 'not_sent' | 'unknown';
 export type TransportDeliveryErrorCode =
   | 'file_too_large'
   | 'poll_content_invalid'
+  | 'send_constraint_expired'
+  | 'history_hold_owner_fenced'
+  | 'poll_receipt_released'
   | 'private_address_unavailable'
   | 'remote_verification_failed'
   | 'delivery_rejected'
@@ -40,6 +43,13 @@ export class TransportDeliveryError extends Error {
     super(message);
     this.name = 'TransportDeliveryError';
     this.cause = options?.cause;
+  }
+}
+
+export class TransportSendConstraintExpiredError extends TransportDeliveryError {
+  constructor(message = 'The provider-bound send deadline expired before delivery began.') {
+    super(message, 'not_sent', 'send_constraint_expired');
+    this.name = 'TransportSendConstraintExpiredError';
   }
 }
 

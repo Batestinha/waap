@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -23,26 +24,369 @@ import (
 )
 
 type memoryPollRegistry struct {
-	creations    map[string]pollCreationRecord
-	votes        map[string]map[string]rpc.PollVoteUpdate
-	voteHistory  map[string]map[string]rpc.PollVoteUpdate
-	pollEvents   map[string]rpc.PollVoteUpdate
-	objectEvents map[string]rpc.ObjectStateUpdate
+	creations         map[string]pollCreationRecord
+	votes             map[string]map[string]rpc.PollVoteUpdate
+	voteHistory       map[string][]memoryPollVoteRevision
+	pollEvents        map[string]rpc.PollVoteUpdate
+	objectEvents      map[string]rpc.ObjectStateUpdate
+	outboundPollSends map[string]outboundPollSendAttempt
+	historyOwnerMu    sync.Mutex
+	historyOwnerFence map[string]bool
+	now               func() time.Time
+}
+
+type memoryPollVoteRevision struct {
+	vote       rpc.PollVoteUpdate
+	receivedAt time.Time
 }
 
 func newMemoryPollRegistry() *memoryPollRegistry {
 	return &memoryPollRegistry{
-		creations:    map[string]pollCreationRecord{},
-		votes:        map[string]map[string]rpc.PollVoteUpdate{},
-		voteHistory:  map[string]map[string]rpc.PollVoteUpdate{},
-		pollEvents:   map[string]rpc.PollVoteUpdate{},
-		objectEvents: map[string]rpc.ObjectStateUpdate{},
+		creations:         map[string]pollCreationRecord{},
+		votes:             map[string]map[string]rpc.PollVoteUpdate{},
+		voteHistory:       map[string][]memoryPollVoteRevision{},
+		pollEvents:        map[string]rpc.PollVoteUpdate{},
+		objectEvents:      map[string]rpc.ObjectStateUpdate{},
+		outboundPollSends: map[string]outboundPollSendAttempt{},
+		historyOwnerFence: map[string]bool{},
+		now:               func() time.Time { return time.Now().UTC() },
 	}
 }
 
+func (m *memoryPollRegistry) ClaimOutboundPollSend(
+	_ context.Context,
+	accountID string,
+	chatID string,
+	idempotencyKey string,
+	payloadSHA256 string,
+	providerMessageID string,
+	historyHoldOwner string,
+	claimToken string,
+) (outboundPollSendAttempt, error) {
+	historyHoldOwner = strings.TrimSpace(historyHoldOwner)
+	m.historyOwnerMu.Lock()
+	defer m.historyOwnerMu.Unlock()
+	if historyHoldOwner != "" && m.historyOwnerFence[accountID+"|"+historyHoldOwner] {
+		return outboundPollSendAttempt{}, errOutboundPollHistoryOwnerFenced
+	}
+	for receiptKey, receipt := range m.outboundPollSends {
+		if strings.HasPrefix(receiptKey, accountID+"|") && receipt.ReleasedAt != nil &&
+			receipt.ProviderMessageID == providerMessageID {
+			return outboundPollSendAttempt{}, errOutboundPollReceiptReleased
+		}
+	}
+	key := accountID + "|" + chatID + "|" + idempotencyKey
+	if existing, found := m.outboundPollSends[key]; found {
+		if existing.ReleasedAt != nil {
+			return outboundPollSendAttempt{}, errOutboundPollReceiptReleased
+		}
+		if existing.PayloadSHA256 != payloadSHA256 || existing.ProviderMessageID != providerMessageID ||
+			existing.HistoryHoldOwner != historyHoldOwner {
+			return outboundPollSendAttempt{}, errors.New("idempotency conflict")
+		}
+		existing.NewlyInserted = false
+		return existing, nil
+	}
+	record := outboundPollSendAttempt{
+		Status:            "pending",
+		NewlyInserted:     true,
+		ClaimToken:        claimToken,
+		PayloadSHA256:     payloadSHA256,
+		ProviderMessageID: providerMessageID,
+		HistoryHoldOwner:  historyHoldOwner,
+	}
+	m.outboundPollSends[key] = record
+	return record, nil
+}
+
+func (m *memoryPollRegistry) AcceptOutboundPollSend(
+	_ context.Context,
+	accountID string,
+	chatID string,
+	idempotencyKey string,
+	claimToken string,
+	messageID string,
+	remoteChatID string,
+	acceptedAt time.Time,
+) (outboundPollSendAttempt, error) {
+	key := accountID + "|" + chatID + "|" + idempotencyKey
+	record, found := m.outboundPollSends[key]
+	if !found || record.ClaimToken != claimToken {
+		return outboundPollSendAttempt{}, errors.New("outbound poll send claim was lost")
+	}
+	record.Status = "accepted"
+	record.ClaimToken = ""
+	record.MessageID = messageID
+	record.RemoteChatID = remoteChatID
+	acceptedAt = acceptedAt.UTC()
+	record.AcceptedAt = &acceptedAt
+	m.outboundPollSends[key] = record
+	return record, nil
+}
+
+func (m *memoryPollRegistry) ReadOutboundPollSend(
+	_ context.Context,
+	accountID string,
+	chatID string,
+	idempotencyKey string,
+) (outboundPollSendAttempt, bool, error) {
+	record, found := m.outboundPollSends[accountID+"|"+chatID+"|"+idempotencyKey]
+	return record, found, nil
+}
+
+func (m *memoryPollRegistry) ReleaseOutboundPollSendClaim(
+	_ context.Context,
+	accountID string,
+	chatID string,
+	idempotencyKey string,
+	claimToken string,
+) error {
+	key := accountID + "|" + chatID + "|" + idempotencyKey
+	if record, found := m.outboundPollSends[key]; found && record.Status == "pending" && record.ClaimToken == claimToken {
+		delete(m.outboundPollSends, key)
+		for creationKey, creation := range m.creations {
+			if creation.AccountID != accountID || creation.OutboundState != outboundPollCreationPending ||
+				(record.ProviderMessageID != creation.StanzaID &&
+					record.ProviderMessageID != creation.CanonicalMessageID) {
+				continue
+			}
+			for eventKey, vote := range m.pollEvents {
+				if strings.HasPrefix(eventKey, creation.AccountID+"|") &&
+					(vote.PollWaMsgID == creation.CanonicalMessageID || vote.PollWaMsgID == creation.StanzaID) {
+					delete(m.pollEvents, eventKey)
+				}
+			}
+			m.deletePollCreation(creationKey, creation)
+		}
+	}
+	return nil
+}
+
+func (m *memoryPollRegistry) ReleaseOutboundPollSendReceipt(
+	_ context.Context,
+	accountID string,
+	chatID string,
+	idempotencyKey string,
+	historyHoldOwner string,
+) (bool, error) {
+	m.historyOwnerMu.Lock()
+	defer m.historyOwnerMu.Unlock()
+	key := accountID + "|" + chatID + "|" + idempotencyKey
+	record, found := m.outboundPollSends[key]
+	if !found || record.HistoryHoldOwner != historyHoldOwner || strings.TrimSpace(historyHoldOwner) == "" ||
+		record.ReleasedAt != nil {
+		return false, nil
+	}
+	releasedAt := m.now().UTC()
+	record.ReleasedAt = &releasedAt
+	record.ClaimToken = ""
+	m.outboundPollSends[key] = record
+	for creationKey, creation := range m.creations {
+		if creation.AccountID != accountID ||
+			(record.ProviderMessageID != creation.StanzaID && record.ProviderMessageID != creation.CanonicalMessageID) ||
+			m.pollCreationHistoryHeld(creation) {
+			continue
+		}
+		for eventKey, vote := range m.pollEvents {
+			if strings.HasPrefix(eventKey, creation.AccountID+"|") &&
+				(vote.PollWaMsgID == creation.CanonicalMessageID || vote.PollWaMsgID == creation.StanzaID) {
+				delete(m.pollEvents, eventKey)
+			}
+		}
+		m.deletePollCreation(creationKey, creation)
+	}
+	return true, nil
+}
+
+func (m *memoryPollRegistry) ReleaseOutboundPollSendReceiptsByOwner(
+	_ context.Context,
+	accountID string,
+	historyHoldOwner string,
+) (int64, error) {
+	historyHoldOwner = strings.TrimSpace(historyHoldOwner)
+	if historyHoldOwner == "" {
+		return 0, errors.New("history hold owner is required")
+	}
+	m.historyOwnerMu.Lock()
+	defer m.historyOwnerMu.Unlock()
+	m.historyOwnerFence[accountID+"|"+historyHoldOwner] = true
+	providerMessageIDs := map[string]struct{}{}
+	var released int64
+	for key, receipt := range m.outboundPollSends {
+		if !strings.HasPrefix(key, accountID+"|") || receipt.HistoryHoldOwner != historyHoldOwner ||
+			receipt.ReleasedAt != nil {
+			continue
+		}
+		providerMessageIDs[receipt.ProviderMessageID] = struct{}{}
+		releasedAt := m.now().UTC()
+		receipt.ReleasedAt = &releasedAt
+		receipt.ClaimToken = ""
+		m.outboundPollSends[key] = receipt
+		released++
+	}
+	for creationKey, creation := range m.creations {
+		_, stanzaMatch := providerMessageIDs[creation.StanzaID]
+		_, canonicalMatch := providerMessageIDs[creation.CanonicalMessageID]
+		if creation.AccountID != accountID || (!stanzaMatch && !canonicalMatch) ||
+			m.pollCreationHistoryHeld(creation) {
+			continue
+		}
+		for eventKey, vote := range m.pollEvents {
+			if strings.HasPrefix(eventKey, creation.AccountID+"|") &&
+				(vote.PollWaMsgID == creation.CanonicalMessageID || vote.PollWaMsgID == creation.StanzaID) {
+				delete(m.pollEvents, eventKey)
+			}
+		}
+		m.deletePollCreation(creationKey, creation)
+	}
+	return released, nil
+}
+
+func (m *memoryPollRegistry) ReactivateOutboundPollSendHistoryOwner(
+	_ context.Context,
+	accountID string,
+	historyHoldOwner string,
+) (bool, error) {
+	historyHoldOwner = strings.TrimSpace(historyHoldOwner)
+	if historyHoldOwner == "" {
+		return false, errors.New("history hold owner is required")
+	}
+	m.historyOwnerMu.Lock()
+	defer m.historyOwnerMu.Unlock()
+	key := accountID + "|" + historyHoldOwner
+	if !m.historyOwnerFence[key] {
+		return false, nil
+	}
+	delete(m.historyOwnerFence, key)
+	return true, nil
+}
+
+func (m *memoryPollRegistry) WithOutboundPollSendHistoryOwner(
+	_ context.Context,
+	accountID string,
+	chatID string,
+	idempotencyKey string,
+	historyHoldOwner string,
+	claimToken string,
+	operation func() error,
+) error {
+	if strings.TrimSpace(historyHoldOwner) == "" {
+		return operation()
+	}
+	m.historyOwnerMu.Lock()
+	defer m.historyOwnerMu.Unlock()
+	if m.historyOwnerFence[accountID+"|"+historyHoldOwner] {
+		return errOutboundPollHistoryOwnerFenced
+	}
+	receipt, found := m.outboundPollSends[accountID+"|"+chatID+"|"+idempotencyKey]
+	if !found || receipt.HistoryHoldOwner != historyHoldOwner || receipt.Status != "pending" ||
+		receipt.ClaimToken != claimToken || receipt.ReleasedAt != nil {
+		return errors.New("outbound poll send claim disappeared before provider delivery")
+	}
+	return operation()
+}
+
+func (m *memoryPollRegistry) pollCreationHistoryHeld(creation pollCreationRecord) bool {
+	for key, receipt := range m.outboundPollSends {
+		if !strings.HasPrefix(key, creation.AccountID+"|") || strings.TrimSpace(receipt.HistoryHoldOwner) == "" ||
+			receipt.ReleasedAt != nil {
+			continue
+		}
+		if receipt.ProviderMessageID == creation.StanzaID || receipt.ProviderMessageID == creation.CanonicalMessageID {
+			return true
+		}
+	}
+	return false
+}
+
+func (m *memoryPollRegistry) deletePollCreation(key string, creation pollCreationRecord) {
+	delete(m.creations, key)
+	delete(m.votes, creation.AccountID+"|"+creation.CanonicalMessageID)
+	delete(m.voteHistory, creation.AccountID+"|"+creation.CanonicalMessageID)
+}
+
 func (m *memoryPollRegistry) RegisterCreation(_ context.Context, creation pollCreationRecord) error {
+	if m.outboundPollProviderMessageReleased(creation.AccountID, creation.StanzaID) {
+		return nil
+	}
+	for key, existing := range m.creations {
+		if existing.AccountID != creation.AccountID || existing.StanzaID != creation.StanzaID {
+			continue
+		}
+		if existing.OutboundState != "" {
+			return nil
+		}
+		m.creations[key] = creation
+		return nil
+	}
 	m.creations[creation.AccountID+"|"+creation.CanonicalMessageID] = creation
 	return nil
+}
+
+func (m *memoryPollRegistry) RegisterPendingOutboundCreation(
+	_ context.Context,
+	creation pollCreationRecord,
+) error {
+	if creation.VoteHistoryStartedAt == nil || creation.VoteReceiptHistoryStartedAt == nil {
+		return errors.New("pending outbound poll creation requires vote history start markers")
+	}
+	if m.outboundPollProviderMessageReleased(creation.AccountID, creation.StanzaID) {
+		return nil
+	}
+	for _, existing := range m.creations {
+		if existing.AccountID != creation.AccountID || existing.StanzaID != creation.StanzaID {
+			continue
+		}
+		if (existing.OutboundState != outboundPollCreationPending &&
+			existing.OutboundState != outboundPollCreationAccepted) ||
+			existing.ChatID != creation.ChatID || !pollOptionsEqual(existing.Options, creation.Options) {
+			return errors.New("deterministic poll message id has incompatible content")
+		}
+		return nil
+	}
+	creation.OutboundState = outboundPollCreationPending
+	m.creations[creation.AccountID+"|"+creation.CanonicalMessageID] = creation
+	return nil
+}
+
+func (m *memoryPollRegistry) outboundPollProviderMessageReleased(
+	accountID string,
+	providerMessageID string,
+) bool {
+	providerMessageID = pollStanzaID(providerMessageID)
+	for key, receipt := range m.outboundPollSends {
+		if strings.HasPrefix(key, accountID+"|") && receipt.ReleasedAt != nil &&
+			receipt.ProviderMessageID == providerMessageID {
+			return true
+		}
+	}
+	return false
+}
+
+func (m *memoryPollRegistry) PromotePendingOutboundCreation(
+	_ context.Context,
+	accountID string,
+	messageID string,
+	acceptedAt time.Time,
+) error {
+	for key, creation := range m.creations {
+		if creation.AccountID != accountID ||
+			(creation.CanonicalMessageID != messageID && creation.StanzaID != pollStanzaID(messageID)) {
+			continue
+		}
+		if creation.OutboundState == outboundPollCreationAccepted {
+			return nil
+		}
+		if creation.OutboundState != outboundPollCreationPending || creation.VoteHistoryStartedAt == nil ||
+			creation.VoteReceiptHistoryStartedAt == nil {
+			return errors.New("pending outbound poll creation is unavailable for promotion")
+		}
+		creation.OutboundState = outboundPollCreationAccepted
+		creation.CreatedAt = acceptedAt.UTC()
+		m.creations[key] = creation
+		return nil
+	}
+	return errors.New("pending outbound poll creation was not found")
 }
 
 func (m *memoryPollRegistry) ResolveCreation(
@@ -61,7 +405,17 @@ func (m *memoryPollRegistry) ResolveCreation(
 	return pollCreationRecord{}, false, nil
 }
 
-func (m *memoryPollRegistry) StorePollVote(_ context.Context, accountID string, vote rpc.PollVoteUpdate) error {
+func (m *memoryPollRegistry) StorePollVote(ctx context.Context, accountID string, vote rpc.PollVoteUpdate) error {
+	if m.outboundPollProviderMessageReleased(accountID, vote.PollWaMsgID) {
+		return errOutboundPollReceiptReleased
+	}
+	creation, found, err := m.ResolveCreation(ctx, accountID, vote.PollWaMsgID)
+	if err != nil {
+		return err
+	}
+	if found {
+		vote.PollWaMsgID = creation.CanonicalMessageID
+	}
 	key := accountID + "|" + vote.PollWaMsgID
 	if m.votes[key] == nil {
 		m.votes[key] = map[string]rpc.PollVoteUpdate{}
@@ -74,13 +428,10 @@ func (m *memoryPollRegistry) StorePollVote(_ context.Context, accountID string, 
 	if !found || existingTimeErr != nil || newer {
 		m.votes[key][vote.VoterWid] = vote
 	}
-	if m.voteHistory[key] == nil {
-		m.voteHistory[key] = map[string]rpc.PollVoteUpdate{}
-	}
-	historyKey := vote.VoterWid + "|" + vote.SourceWaMsgID
-	if existingHistory, exists := m.voteHistory[key][historyKey]; !exists || pollVoteEventCompleteness(vote) > pollVoteEventCompleteness(existingHistory) {
-		m.voteHistory[key][historyKey] = vote
-	}
+	m.voteHistory[key] = append(m.voteHistory[key], memoryPollVoteRevision{
+		vote:       vote,
+		receivedAt: m.now().UTC(),
+	})
 	eventKey := accountID + "|" + vote.SourceWaMsgID
 	if existingEvent, exists := m.pollEvents[eventKey]; !exists || pollVoteEventCompleteness(vote) > pollVoteEventCompleteness(existingEvent) {
 		m.pollEvents[eventKey] = vote
@@ -93,20 +444,34 @@ func (m *memoryPollRegistry) ReadVotes(
 	accountID string,
 	messageID string,
 	asOf *time.Time,
-) (pollCreationRecord, []rpc.PollVoteUpdate, bool, error) {
+) (pollCreationRecord, []rpc.PollVoteUpdate, time.Time, bool, error) {
+	completeThrough := m.now().UTC()
 	creation, found, err := m.ResolveCreation(ctx, accountID, messageID)
 	if err != nil || !found {
-		return creation, nil, found, err
+		return creation, nil, completeThrough, found, err
 	}
 	key := accountID + "|" + creation.CanonicalMessageID
 	rows := m.votes[key]
 	if asOf != nil {
 		rows = map[string]rpc.PollVoteUpdate{}
-		for _, vote := range m.voteHistory[key] {
+		latestSourceRevisions := map[string]memoryPollVoteRevision{}
+		for _, revision := range m.voteHistory[key] {
+			vote := revision.vote
 			interactedAt, parseErr := time.Parse(time.RFC3339Nano, vote.InteractedAt)
-			if parseErr != nil || interactedAt.After(*asOf) {
+			if parseErr != nil || interactedAt.After(*asOf) || revision.receivedAt.After(*asOf) {
 				continue
 			}
+			sourceKey := vote.VoterWid + "|" + vote.SourceWaMsgID
+			existing, exists := latestSourceRevisions[sourceKey]
+			if !exists || pollVoteEventCompleteness(vote) > pollVoteEventCompleteness(existing.vote) ||
+				(pollVoteEventCompleteness(vote) == pollVoteEventCompleteness(existing.vote) &&
+					revision.receivedAt.After(existing.receivedAt)) {
+				latestSourceRevisions[sourceKey] = revision
+			}
+		}
+		for _, revision := range latestSourceRevisions {
+			vote := revision.vote
+			interactedAt, _ := time.Parse(time.RFC3339Nano, vote.InteractedAt)
 			existing, exists := rows[vote.VoterWid]
 			existingAt, existingParseErr := time.Parse(time.RFC3339Nano, existing.InteractedAt)
 			if !exists || existingParseErr != nil || interactedAt.After(existingAt) ||
@@ -119,7 +484,7 @@ func (m *memoryPollRegistry) ReadVotes(
 	for _, vote := range rows {
 		votes = append(votes, vote)
 	}
-	return creation, votes, true, nil
+	return creation, votes, completeThrough, true, nil
 }
 
 func (m *memoryPollRegistry) StoreObjectStateEvent(_ context.Context, accountID string, update rpc.ObjectStateUpdate) error {
@@ -264,10 +629,8 @@ func (m *memoryPollRegistry) DeleteArchiveShadows(
 		_, canonicalMatch := messageSet[creation.CanonicalMessageID]
 		_, stanzaMatch := stanzaSet[creation.StanzaID]
 		_, chatMatch := chatSet[creation.ChatID]
-		if canonicalMatch || stanzaMatch || chatMatch {
-			delete(m.creations, key)
-			delete(m.votes, accountID+"|"+creation.CanonicalMessageID)
-			delete(m.voteHistory, accountID+"|"+creation.CanonicalMessageID)
+		if (canonicalMatch || stanzaMatch || chatMatch) && !m.pollCreationHistoryHeld(creation) {
+			m.deletePollCreation(key, creation)
 			result.PollCreations++
 		}
 	}
@@ -290,7 +653,8 @@ func (m *memoryPollRegistry) PruneArchiveShadows(
 	}
 	candidates := make([]candidate, 0)
 	for _, creation := range m.creations {
-		if creation.AccountID == accountID && !creation.CreatedAt.After(before) {
+		if creation.AccountID == accountID && !creation.CreatedAt.After(before) &&
+			!m.pollCreationHistoryHeld(creation) {
 			candidates = append(candidates, candidate{kind: "poll", id: creation.CanonicalMessageID, at: creation.CreatedAt})
 		}
 	}
@@ -504,14 +868,16 @@ func TestPollVotesEndpointReadsLatestBallotAtExactCutoff(t *testing.T) {
 	server.polls = registry
 	server.pollAccountID = "account@c.us"
 	base := time.Date(2026, 8, 1, 12, 0, 0, 0, time.UTC)
+	registry.now = func() time.Time { return base }
 	creation := pollCreationRecord{
-		AccountID:            server.pollAccountID,
-		CanonicalMessageID:   "true_group@g.us_poll-1_account@c.us",
-		StanzaID:             "poll-1",
-		ChatID:               "group@g.us",
-		CreatorWID:           server.pollAccountID,
-		CreatedAt:            base,
-		VoteHistoryStartedAt: &base,
+		AccountID:                   server.pollAccountID,
+		CanonicalMessageID:          "true_group@g.us_poll-1_account@c.us",
+		StanzaID:                    "poll-1",
+		ChatID:                      "group@g.us",
+		CreatorWID:                  server.pollAccountID,
+		CreatedAt:                   base,
+		VoteHistoryStartedAt:        &base,
+		VoteReceiptHistoryStartedAt: &base,
 	}
 	if err := registry.RegisterCreation(context.Background(), creation); err != nil {
 		t.Fatalf("RegisterCreation() error = %v", err)
@@ -541,6 +907,7 @@ func TestPollVotesEndpointReadsLatestBallotAtExactCutoff(t *testing.T) {
 			t.Fatalf("StorePollVote(%q) error = %v", update.SourceWaMsgID, err)
 		}
 	}
+	registry.now = func() time.Time { return base.Add(10 * time.Minute) }
 
 	readAt := func(at time.Time) rpc.PollVoteReadback {
 		t.Helper()
@@ -590,6 +957,805 @@ func TestPollVotesEndpointReadsLatestBallotAtExactCutoff(t *testing.T) {
 	predates := readAt(base.Add(-time.Nanosecond))
 	if predates.Coverage != "incomplete" || predates.Reason != "as_of_predates_poll_vote_history" || len(predates.Votes) != 0 {
 		t.Fatalf("pre-history cutoff readback = %#v", predates)
+	}
+}
+
+func TestPollVotesEndpointDoesNotBackdateLatePreCutoffArrival(t *testing.T) {
+	registry := newMemoryPollRegistry()
+	server := NewServer(Config{})
+	server.polls = registry
+	server.pollAccountID = "account@c.us"
+	base := time.Date(2026, 8, 1, 12, 0, 0, 0, time.UTC)
+	now := base.Add(15 * time.Minute)
+	registry.now = func() time.Time { return now }
+	creation := pollCreationRecord{
+		AccountID:                   server.pollAccountID,
+		CanonicalMessageID:          "poll-late-arrival",
+		StanzaID:                    "poll-late-arrival",
+		ChatID:                      "group@g.us",
+		CreatedAt:                   base,
+		VoteHistoryStartedAt:        &base,
+		VoteReceiptHistoryStartedAt: &base,
+	}
+	if err := registry.RegisterCreation(context.Background(), creation); err != nil {
+		t.Fatalf("RegisterCreation() error = %v", err)
+	}
+	cutoff := base.Add(10 * time.Minute)
+	readAtCutoff := func() rpc.PollVoteReadback {
+		t.Helper()
+		request := httptest.NewRequest(
+			http.MethodGet,
+			"/v1/polls/poll-late-arrival/votes?asOf="+cutoff.Format(time.RFC3339Nano),
+			nil,
+		)
+		request.SetPathValue("messageId", creation.CanonicalMessageID)
+		response := httptest.NewRecorder()
+		server.handlePollVotes(response, request)
+		if response.Code != http.StatusOK {
+			t.Fatalf("status = %d, body = %s", response.Code, response.Body.String())
+		}
+		var readback rpc.PollVoteReadback
+		if err := json.NewDecoder(response.Body).Decode(&readback); err != nil {
+			t.Fatalf("decode response: %v", err)
+		}
+		return readback
+	}
+
+	initial := readAtCutoff()
+	if initial.Coverage != "complete" || len(initial.Votes) != 0 {
+		t.Fatalf("initial cutoff readback = %#v", initial)
+	}
+
+	now = base.Add(20 * time.Minute)
+	if err := registry.StorePollVote(context.Background(), creation.AccountID, rpc.PollVoteUpdate{
+		SourceWaMsgID:       "late-update",
+		PollWaMsgID:         creation.CanonicalMessageID,
+		PollChatID:          creation.ChatID,
+		VoterWid:            "member@lid",
+		SelectedOptionNames: []string{"Option A"},
+		InteractedAt:        base.Add(5 * time.Minute).Format(time.RFC3339Nano),
+	}); err != nil {
+		t.Fatalf("StorePollVote() error = %v", err)
+	}
+
+	afterLateArrival := readAtCutoff()
+	if afterLateArrival.Coverage != "complete" || len(afterLateArrival.Votes) != 0 {
+		t.Fatalf("late pre-cutoff arrival changed finalized readback = %#v", afterLateArrival)
+	}
+}
+
+func TestHistoricalPollVoteRevisionDoesNotMutateAnEarlierReceiptCutoff(t *testing.T) {
+	registry := newMemoryPollRegistry()
+	accountID := "account@c.us"
+	base := time.Date(2026, 8, 1, 12, 0, 0, 0, time.UTC)
+	creation := pollCreationRecord{
+		AccountID:                   accountID,
+		CanonicalMessageID:          "poll-revision-history",
+		StanzaID:                    "poll-revision-history",
+		ChatID:                      "group@g.us",
+		CreatedAt:                   base,
+		VoteHistoryStartedAt:        &base,
+		VoteReceiptHistoryStartedAt: &base,
+	}
+	if err := registry.RegisterCreation(context.Background(), creation); err != nil {
+		t.Fatalf("RegisterCreation() error = %v", err)
+	}
+	cutoff := base.Add(10 * time.Minute)
+	registry.now = func() time.Time { return base.Add(5 * time.Minute) }
+	initialVote := rpc.PollVoteUpdate{
+		SourceWaMsgID:       "vote-source-1",
+		PollWaMsgID:         creation.CanonicalMessageID,
+		PollChatID:          creation.ChatID,
+		VoterWid:            "member@lid",
+		SelectedOptionNames: []string{"1) Option A"},
+		InteractedAt:        base.Add(4 * time.Minute).Format(time.RFC3339Nano),
+	}
+	if err := registry.StorePollVote(context.Background(), accountID, initialVote); err != nil {
+		t.Fatalf("StorePollVote(initial) error = %v", err)
+	}
+	registry.now = func() time.Time { return cutoff.Add(time.Second) }
+	_, before, _, found, err := registry.ReadVotes(
+		context.Background(), accountID, creation.CanonicalMessageID, &cutoff,
+	)
+	if err != nil || !found || len(before) != 1 {
+		t.Fatalf("initial historical read = %#v, found=%v, error=%v", before, found, err)
+	}
+
+	registry.now = func() time.Time { return cutoff.Add(5 * time.Minute) }
+	richerVote := initialVote
+	richerVote.SelectedOptions = []rpc.PollVoteSelection{{Name: "1) Option A", Number: 1}}
+	richerVote.SelectedOptionIDs = []string{"provider-option-a"}
+	richerVote.SelectedOptionNumbers = []int{1}
+	if err := registry.StorePollVote(context.Background(), accountID, richerVote); err != nil {
+		t.Fatalf("StorePollVote(richer duplicate) error = %v", err)
+	}
+	_, after, _, found, err := registry.ReadVotes(
+		context.Background(), accountID, creation.CanonicalMessageID, &cutoff,
+	)
+	if err != nil || !found {
+		t.Fatalf("repeated historical read found=%v, error=%v", found, err)
+	}
+	beforeJSON, _ := json.Marshal(before)
+	afterJSON, _ := json.Marshal(after)
+	if !bytes.Equal(beforeJSON, afterJSON) {
+		t.Fatalf("historical cutoff mutated after richer duplicate: before=%s after=%s", beforeJSON, afterJSON)
+	}
+}
+
+func TestPollSendReceiptEndpointDistinguishesAcceptedUnknownAndAbsent(t *testing.T) {
+	registry := newMemoryPollRegistry()
+	server := NewServer(Config{})
+	server.polls = registry
+	server.pollAccountID = "account@c.us"
+	acceptedAt := time.Date(2026, 8, 10, 9, 30, 0, 0, time.UTC)
+	registry.outboundPollSends["account@c.us|group@g.us|accepted-key"] = outboundPollSendAttempt{
+		Status:       "accepted",
+		MessageID:    "true_group@g.us_poll-1_account@c.us",
+		RemoteChatID: "group@g.us",
+		AcceptedAt:   &acceptedAt,
+	}
+	registry.outboundPollSends["account@c.us|group@g.us|unknown-key"] = outboundPollSendAttempt{
+		Status:     "pending",
+		ClaimToken: "claim-1",
+	}
+	registry.outboundPollSends["account@c.us|group@g.us|healed-key"] = outboundPollSendAttempt{
+		Status:            "pending",
+		ClaimToken:        "claim-healed",
+		ProviderMessageID: "poll-healed",
+	}
+	registry.outboundPollSends["account@c.us|group@g.us|pending-key"] = outboundPollSendAttempt{
+		Status:            "pending",
+		ClaimToken:        "claim-pending",
+		ProviderMessageID: "poll-pending",
+	}
+	if err := registry.RegisterCreation(context.Background(), pollCreationRecord{
+		AccountID:          "account@c.us",
+		CanonicalMessageID: "true_group@g.us_poll-healed_account@c.us",
+		StanzaID:           "poll-healed",
+		ChatID:             "group@g.us",
+		CreatedAt:          acceptedAt,
+		OutboundState:      outboundPollCreationAccepted,
+	}); err != nil {
+		t.Fatalf("RegisterCreation(healed receipt) error = %v", err)
+	}
+	historyStartedAt := acceptedAt.Add(-time.Second)
+	if err := registry.RegisterPendingOutboundCreation(context.Background(), pollCreationRecord{
+		AccountID:                   "account@c.us",
+		CanonicalMessageID:          "true_group@g.us_poll-pending_account@c.us",
+		StanzaID:                    "poll-pending",
+		ChatID:                      "group@g.us",
+		CreatedAt:                   historyStartedAt,
+		VoteHistoryStartedAt:        &historyStartedAt,
+		VoteReceiptHistoryStartedAt: &historyStartedAt,
+	}); err != nil {
+		t.Fatalf("RegisterPendingOutboundCreation(pending receipt) error = %v", err)
+	}
+
+	for _, test := range []struct {
+		key           string
+		status        string
+		wantMessageID string
+	}{
+		{key: "accepted-key", status: "found", wantMessageID: "true_group@g.us_poll-1_account@c.us"},
+		{key: "healed-key", status: "found", wantMessageID: "true_group@g.us_poll-healed_account@c.us"},
+		{key: "unknown-key", status: "unknown"},
+		{key: "pending-key", status: "unknown"},
+		{key: "absent-key", status: "absent"},
+	} {
+		request := httptest.NewRequest(
+			http.MethodGet,
+			"/v1/send/poll/receipt?chatId=group%40g.us&idempotencyKey="+test.key,
+			nil,
+		)
+		response := httptest.NewRecorder()
+		server.handlePollSendReceipt(response, request)
+		if response.Code != http.StatusOK {
+			t.Fatalf("%s status = %d, body = %s", test.key, response.Code, response.Body.String())
+		}
+		var receipt rpc.OutboundSendReceiptResponse
+		if err := json.NewDecoder(response.Body).Decode(&receipt); err != nil {
+			t.Fatalf("decode %s receipt: %v", test.key, err)
+		}
+		if receipt.Status != test.status || receipt.ProviderID != providerID || receipt.MessageID != test.wantMessageID {
+			t.Fatalf("%s receipt = %#v", test.key, receipt)
+		}
+		if test.status == "found" && receipt.AcceptedAt != acceptedAt.Format(time.RFC3339Nano) {
+			t.Fatalf("acceptedAt = %q, want %q", receipt.AcceptedAt, acceptedAt.Format(time.RFC3339Nano))
+		}
+	}
+}
+
+func TestOutboundPollHistoryHoldSurvivesArchiveCleanupUntilOwnedReceiptRelease(t *testing.T) {
+	registry := newMemoryPollRegistry()
+	server := NewServer(Config{})
+	server.polls = registry
+	server.pollAccountID = "account@c.us"
+	now := time.Date(2026, 8, 10, 12, 0, 0, 0, time.UTC)
+	held := pollCreationRecord{
+		AccountID:          server.pollAccountID,
+		CanonicalMessageID: "true_group@g.us_held-poll_account@c.us",
+		StanzaID:           "held-poll",
+		ChatID:             "group@g.us",
+		CreatedAt:          now.Add(-72 * time.Hour),
+	}
+	ordinary := pollCreationRecord{
+		AccountID:          server.pollAccountID,
+		CanonicalMessageID: "true_group@g.us_ordinary-poll_account@c.us",
+		StanzaID:           "ordinary-poll",
+		ChatID:             "group@g.us",
+		CreatedAt:          now.Add(-48 * time.Hour),
+	}
+	for _, creation := range []pollCreationRecord{held, ordinary} {
+		if err := registry.RegisterCreation(context.Background(), creation); err != nil {
+			t.Fatalf("RegisterCreation(%s) error = %v", creation.StanzaID, err)
+		}
+	}
+	registry.outboundPollSends[server.pollAccountID+"|group@g.us|held-key"] = outboundPollSendAttempt{
+		Status:            "accepted",
+		ProviderMessageID: held.StanzaID,
+		HistoryHoldOwner:  "official.poll-assistant",
+	}
+	registry.outboundPollSends[server.pollAccountID+"|group@g.us|ordinary-key"] = outboundPollSendAttempt{
+		Status:            "accepted",
+		ProviderMessageID: ordinary.StanzaID,
+	}
+	heldRegistryKey := server.pollAccountID + "|" + held.CanonicalMessageID
+	registry.votes[heldRegistryKey] = map[string]rpc.PollVoteUpdate{
+		"member@lid": {
+			SourceWaMsgID: "held-vote",
+			PollWaMsgID:   held.CanonicalMessageID,
+			PollChatID:    held.ChatID,
+			VoterWid:      "member@lid",
+			InteractedAt:  now.Add(-60 * time.Hour).Format(time.RFC3339Nano),
+		},
+	}
+	registry.voteHistory[heldRegistryKey] = []memoryPollVoteRevision{{
+		vote:       registry.votes[heldRegistryKey]["member@lid"],
+		receivedAt: now.Add(-60 * time.Hour),
+	}}
+	deleted, err := registry.DeleteArchiveShadows(
+		context.Background(), server.pollAccountID, []string{held.CanonicalMessageID}, nil,
+	)
+	if err != nil || deleted.PollCreations != 0 {
+		t.Fatalf("held exact deletion = %#v, error %v", deleted, err)
+	}
+	if _, found, _ := registry.ResolveCreation(context.Background(), server.pollAccountID, held.StanzaID); !found {
+		t.Fatal("history-held poll was removed by exact archive deletion")
+	}
+
+	pruned, err := registry.PruneArchiveShadows(context.Background(), server.pollAccountID, now, 1)
+	if err != nil || pruned.PollCreations != 1 {
+		t.Fatalf("bounded prune around held poll = %#v, error %v", pruned, err)
+	}
+	if _, found, _ := registry.ResolveCreation(context.Background(), server.pollAccountID, held.StanzaID); !found {
+		t.Fatal("history-held poll was removed by archive pruning")
+	}
+	if _, found, _ := registry.ResolveCreation(context.Background(), server.pollAccountID, ordinary.StanzaID); found {
+		t.Fatal("ordinary idempotent poll incorrectly inherited a history hold")
+	}
+	registry.pollEvents[server.pollAccountID+"|held-vote"] = registry.votes[heldRegistryKey]["member@lid"]
+	registry.objectEvents[server.pollAccountID+"|unrelated-event"] = rpc.ObjectStateUpdate{
+		SourceWaMsgID: "unrelated-event",
+		TargetWaMsgID: held.CanonicalMessageID,
+		ChatID:        held.ChatID,
+		OccurredAt:    now.Add(-59 * time.Hour).Format(time.RFC3339Nano),
+		Payload: rpc.ObjectStateUpdatePayload{
+			Version:  1,
+			Kind:     "event_response",
+			Response: "going",
+		},
+	}
+
+	wrongOwnerRequest := httptest.NewRequest(
+		http.MethodDelete,
+		"/v1/send/poll/receipt?chatId=group%40g.us&idempotencyKey=held-key&historyHoldOwner=another-plugin",
+		nil,
+	)
+	wrongOwnerResponse := httptest.NewRecorder()
+	server.Handler().ServeHTTP(wrongOwnerResponse, wrongOwnerRequest)
+	if wrongOwnerResponse.Code != http.StatusOK || wrongOwnerResponse.Body.String() != "{\"released\":false}\n" {
+		t.Fatalf("wrong-owner release = %d %s", wrongOwnerResponse.Code, wrongOwnerResponse.Body.String())
+	}
+	if _, found, _ := registry.ResolveCreation(context.Background(), server.pollAccountID, held.StanzaID); !found {
+		t.Fatal("wrong-owner release removed held poll history")
+	}
+
+	releaseRequest := httptest.NewRequest(
+		http.MethodDelete,
+		"/v1/send/poll/receipt?chatId=group%40g.us&idempotencyKey=held-key&historyHoldOwner=official.poll-assistant",
+		nil,
+	)
+	releaseResponse := httptest.NewRecorder()
+	server.Handler().ServeHTTP(releaseResponse, releaseRequest)
+	if releaseResponse.Code != http.StatusOK || releaseResponse.Body.String() != "{\"released\":true}\n" {
+		t.Fatalf("owned release = %d %s", releaseResponse.Code, releaseResponse.Body.String())
+	}
+	if _, found, _ := registry.ResolveCreation(context.Background(), server.pollAccountID, held.StanzaID); found {
+		t.Fatal("released poll creation still exists")
+	}
+	releasedReceipt, found := registry.outboundPollSends[server.pollAccountID+"|group@g.us|held-key"]
+	if !found || releasedReceipt.ReleasedAt == nil {
+		t.Fatal("released outbound receipt tombstone was not retained")
+	}
+	receiptResponse := httptest.NewRecorder()
+	server.Handler().ServeHTTP(receiptResponse, httptest.NewRequest(
+		http.MethodGet,
+		"/v1/send/poll/receipt?chatId=group%40g.us&idempotencyKey=held-key",
+		nil,
+	))
+	if receiptResponse.Code != http.StatusOK ||
+		receiptResponse.Body.String() != "{\"status\":\"absent\",\"providerId\":\"whatsmeow\"}\n" {
+		t.Fatalf("released receipt reconciliation = %d %s", receiptResponse.Code, receiptResponse.Body.String())
+	}
+	if _, found := registry.votes[heldRegistryKey]; found {
+		t.Fatal("released poll current votes still exist")
+	}
+	if _, found := registry.voteHistory[heldRegistryKey]; found {
+		t.Fatal("released poll immutable vote history still exists")
+	}
+	if _, found := registry.pollEvents[server.pollAccountID+"|held-vote"]; found {
+		t.Fatal("released poll pending vote shadow still exists")
+	}
+	if _, found := registry.objectEvents[server.pollAccountID+"|unrelated-event"]; !found {
+		t.Fatal("release removed an unrelated non-poll object-state row")
+	}
+
+	if err := registry.RegisterCreation(context.Background(), held); err != nil {
+		t.Fatalf("register delayed released poll replay: %v", err)
+	}
+	if _, found, _ := registry.ResolveCreation(context.Background(), server.pollAccountID, held.StanzaID); found {
+		t.Fatal("delayed poll creation replay resurrected released history")
+	}
+	historyStartedAt := now.Add(-61 * time.Hour)
+	pendingReplay := held
+	pendingReplay.VoteHistoryStartedAt = &historyStartedAt
+	pendingReplay.VoteReceiptHistoryStartedAt = &historyStartedAt
+	if err := registry.RegisterPendingOutboundCreation(context.Background(), pendingReplay); err != nil {
+		t.Fatalf("register delayed pending released poll replay: %v", err)
+	}
+	if _, found, _ := registry.ResolveCreation(context.Background(), server.pollAccountID, held.StanzaID); found {
+		t.Fatal("delayed pending poll replay resurrected released history")
+	}
+	lateVote := rpc.PollVoteUpdate{
+		SourceWaMsgID: "held-vote-after-release",
+		PollWaMsgID:   held.CanonicalMessageID,
+		PollChatID:    held.ChatID,
+		VoterWid:      "member@lid",
+		InteractedAt:  now.Format(time.RFC3339Nano),
+	}
+	if err := registry.StorePollVote(context.Background(), server.pollAccountID, lateVote); !errors.Is(
+		err, errOutboundPollReceiptReleased,
+	) {
+		t.Fatalf("delayed vote after release error = %v", err)
+	}
+	if _, found := registry.votes[heldRegistryKey]; found {
+		t.Fatal("delayed vote resurrected released current ballots")
+	}
+	if _, found := registry.voteHistory[heldRegistryKey]; found {
+		t.Fatal("delayed vote resurrected released ballot history")
+	}
+	if _, found := registry.pollEvents[server.pollAccountID+"|"+lateVote.SourceWaMsgID]; found {
+		t.Fatal("delayed vote resurrected a released poll-vote shadow")
+	}
+}
+
+func TestOwnerWidePollHistoryReleaseIsAtomicScopedAndIdempotent(t *testing.T) {
+	registry := newMemoryPollRegistry()
+	server := NewServer(Config{})
+	server.polls = registry
+	server.pollAccountID = "account@c.us"
+	now := time.Date(2026, 8, 10, 12, 0, 0, 0, time.UTC)
+	seed := func(stanzaID string, key string, owner string) pollCreationRecord {
+		t.Helper()
+		creation := pollCreationRecord{
+			AccountID:          server.pollAccountID,
+			CanonicalMessageID: "true_group@g.us_" + stanzaID + "_account@c.us",
+			StanzaID:           stanzaID,
+			ChatID:             "group@g.us",
+			CreatedAt:          now.Add(-time.Hour),
+		}
+		if err := registry.RegisterCreation(context.Background(), creation); err != nil {
+			t.Fatalf("register %s: %v", stanzaID, err)
+		}
+		registry.outboundPollSends[server.pollAccountID+"|group@g.us|"+key] = outboundPollSendAttempt{
+			Status:            "accepted",
+			ProviderMessageID: stanzaID,
+			HistoryHoldOwner:  owner,
+		}
+		registryKey := server.pollAccountID + "|" + creation.CanonicalMessageID
+		vote := rpc.PollVoteUpdate{
+			SourceWaMsgID: stanzaID + "-vote",
+			PollWaMsgID:   creation.CanonicalMessageID,
+			PollChatID:    creation.ChatID,
+			VoterWid:      stanzaID + "-member@lid",
+			InteractedAt:  now.Format(time.RFC3339Nano),
+		}
+		registry.votes[registryKey] = map[string]rpc.PollVoteUpdate{vote.VoterWid: vote}
+		registry.voteHistory[registryKey] = []memoryPollVoteRevision{{vote: vote, receivedAt: now}}
+		registry.pollEvents[server.pollAccountID+"|"+vote.SourceWaMsgID] = vote
+		return creation
+	}
+	ownedOne := seed("owned-one", "owned-key-1", "official.poll-assistant")
+	ownedTwo := seed("owned-two", "owned-key-2", "official.poll-assistant")
+	otherOwner := seed("other-owner", "other-owner-key", "official.another-plugin")
+	ordinary := seed("ordinary", "ordinary-key", "")
+	registry.objectEvents[server.pollAccountID+"|unrelated-event"] = rpc.ObjectStateUpdate{
+		SourceWaMsgID: "unrelated-event",
+		TargetWaMsgID: ownedOne.CanonicalMessageID,
+		ChatID:        ownedOne.ChatID,
+		OccurredAt:    now.Format(time.RFC3339Nano),
+		Payload: rpc.ObjectStateUpdatePayload{
+			Version: 1,
+			Kind:    "live_location",
+		},
+	}
+
+	request := httptest.NewRequest(
+		http.MethodDelete,
+		"/v1/send/poll/receipts?historyHoldOwner=official.poll-assistant",
+		nil,
+	)
+	response := httptest.NewRecorder()
+	server.Handler().ServeHTTP(response, request)
+	if response.Code != http.StatusOK || response.Body.String() != "{\"released\":2}\n" {
+		t.Fatalf("owner-wide release = %d %s", response.Code, response.Body.String())
+	}
+	for _, removed := range []pollCreationRecord{ownedOne, ownedTwo} {
+		if _, found, _ := registry.ResolveCreation(
+			context.Background(), server.pollAccountID, removed.StanzaID,
+		); found {
+			t.Fatalf("owned creation %s still exists", removed.StanzaID)
+		}
+		registryKey := server.pollAccountID + "|" + removed.CanonicalMessageID
+		if _, found := registry.votes[registryKey]; found {
+			t.Fatalf("owned current votes %s still exist", removed.StanzaID)
+		}
+		if _, found := registry.voteHistory[registryKey]; found {
+			t.Fatalf("owned vote history %s still exists", removed.StanzaID)
+		}
+		if _, found := registry.pollEvents[server.pollAccountID+"|"+removed.StanzaID+"-vote"]; found {
+			t.Fatalf("owned poll-vote shadow %s still exists", removed.StanzaID)
+		}
+	}
+	for _, key := range []string{"owned-key-1", "owned-key-2"} {
+		receipt, found := registry.outboundPollSends[server.pollAccountID+"|group@g.us|"+key]
+		if !found || receipt.ReleasedAt == nil {
+			t.Fatalf("owner-wide release did not retain tombstone for %s", key)
+		}
+	}
+	for _, preserved := range []pollCreationRecord{otherOwner, ordinary} {
+		if _, found, _ := registry.ResolveCreation(
+			context.Background(), server.pollAccountID, preserved.StanzaID,
+		); !found {
+			t.Fatalf("unrelated creation %s was deleted", preserved.StanzaID)
+		}
+	}
+	if _, found := registry.outboundPollSends[server.pollAccountID+"|group@g.us|other-owner-key"]; !found {
+		t.Fatal("another owner's receipt was deleted")
+	}
+	if _, found := registry.outboundPollSends[server.pollAccountID+"|group@g.us|ordinary-key"]; !found {
+		t.Fatal("ordinary idempotent receipt was deleted")
+	}
+	if _, found := registry.objectEvents[server.pollAccountID+"|unrelated-event"]; !found {
+		t.Fatal("owner-wide release removed an unrelated object-state row")
+	}
+
+	repeated := httptest.NewRecorder()
+	server.Handler().ServeHTTP(repeated, request.Clone(context.Background()))
+	if repeated.Code != http.StatusOK || repeated.Body.String() != "{\"released\":0}\n" {
+		t.Fatalf("repeated owner-wide release = %d %s", repeated.Code, repeated.Body.String())
+	}
+	if _, err := registry.ClaimOutboundPollSend(
+		context.Background(), server.pollAccountID, "group@g.us", "fenced-key", "payload", "fenced-stanza",
+		"official.poll-assistant", "fenced-claim",
+	); !errors.Is(err, errOutboundPollHistoryOwnerFenced) {
+		t.Fatalf("held claim after owner purge error = %v", err)
+	}
+	if _, err := registry.ClaimOutboundPollSend(
+		context.Background(), server.pollAccountID, "group@g.us", "ordinary-after-purge", "payload", "ordinary-after-purge",
+		"", "ordinary-claim",
+	); err != nil {
+		t.Fatalf("ordinary idempotent claim after owner purge: %v", err)
+	}
+
+	reactivateBody := bytes.NewBufferString(`{"historyHoldOwner":"official.poll-assistant"}`)
+	reactivate := httptest.NewRequest(
+		http.MethodPost, "/v1/send/poll/history-owner/reactivate", reactivateBody,
+	)
+	reactivate.Header.Set("Content-Type", "application/json")
+	reactivateResponse := httptest.NewRecorder()
+	server.Handler().ServeHTTP(reactivateResponse, reactivate)
+	if reactivateResponse.Code != http.StatusOK ||
+		reactivateResponse.Body.String() != "{\"reactivated\":true}\n" {
+		t.Fatalf("owner reactivation = %d %s", reactivateResponse.Code, reactivateResponse.Body.String())
+	}
+	repeatedReactivate := httptest.NewRequest(
+		http.MethodPost,
+		"/v1/send/poll/history-owner/reactivate",
+		bytes.NewBufferString(`{"historyHoldOwner":"official.poll-assistant"}`),
+	)
+	repeatedReactivate.Header.Set("Content-Type", "application/json")
+	repeatedReactivateResponse := httptest.NewRecorder()
+	server.Handler().ServeHTTP(repeatedReactivateResponse, repeatedReactivate)
+	if repeatedReactivateResponse.Code != http.StatusOK ||
+		repeatedReactivateResponse.Body.String() != "{\"reactivated\":false}\n" {
+		t.Fatalf(
+			"repeated owner reactivation = %d %s",
+			repeatedReactivateResponse.Code,
+			repeatedReactivateResponse.Body.String(),
+		)
+	}
+	if _, err := registry.ClaimOutboundPollSend(
+		context.Background(), server.pollAccountID, "group@g.us", "reactivated-key", "payload", "reactivated-stanza",
+		"official.poll-assistant", "reactivated-claim",
+	); err != nil {
+		t.Fatalf("held claim after explicit owner reactivation: %v", err)
+	}
+	if _, err := registry.ClaimOutboundPollSend(
+		context.Background(), server.pollAccountID, "group@g.us", "owned-key-1", "payload", ownedOne.StanzaID,
+		"official.poll-assistant", "released-key-claim",
+	); !errors.Is(err, errOutboundPollReceiptReleased) {
+		t.Fatalf("released key claim after reactivation error = %v", err)
+	}
+	if _, err := registry.ClaimOutboundPollSend(
+		context.Background(), server.pollAccountID, "group@g.us", "new-key-for-released-provider", "payload", ownedOne.StanzaID,
+		"official.poll-assistant", "released-provider-claim",
+	); !errors.Is(err, errOutboundPollReceiptReleased) {
+		t.Fatalf("released provider claim after reactivation error = %v", err)
+	}
+
+	historyStartedAt := now.Add(-time.Second)
+	replayed := ownedOne
+	replayed.VoteHistoryStartedAt = &historyStartedAt
+	replayed.VoteReceiptHistoryStartedAt = &historyStartedAt
+	if err := registry.RegisterCreation(context.Background(), replayed); err != nil {
+		t.Fatalf("register owner-purged creation replay: %v", err)
+	}
+	if err := registry.RegisterPendingOutboundCreation(context.Background(), replayed); err != nil {
+		t.Fatalf("register owner-purged pending replay: %v", err)
+	}
+	if _, found, _ := registry.ResolveCreation(
+		context.Background(), server.pollAccountID, replayed.StanzaID,
+	); found {
+		t.Fatal("owner-purged poll replay resurrected history after owner reactivation")
+	}
+	lateVote := rpc.PollVoteUpdate{
+		SourceWaMsgID: "owned-one-late-vote",
+		PollWaMsgID:   replayed.CanonicalMessageID,
+		PollChatID:    replayed.ChatID,
+		VoterWid:      "member@lid",
+		InteractedAt:  now.Format(time.RFC3339Nano),
+	}
+	if err := registry.StorePollVote(context.Background(), server.pollAccountID, lateVote); !errors.Is(
+		err, errOutboundPollReceiptReleased,
+	) {
+		t.Fatalf("late vote for owner-purged poll error = %v", err)
+	}
+	registryKey := server.pollAccountID + "|" + replayed.CanonicalMessageID
+	if _, found := registry.votes[registryKey]; found {
+		t.Fatal("late vote resurrected owner-purged current ballots")
+	}
+	if _, found := registry.voteHistory[registryKey]; found {
+		t.Fatal("late vote resurrected owner-purged ballot history")
+	}
+	if _, found := registry.pollEvents[server.pollAccountID+"|"+lateVote.SourceWaMsgID]; found {
+		t.Fatal("late vote resurrected owner-purged poll-vote shadow")
+	}
+}
+
+func TestOwnerPurgeWaitsForRunningHeldSendGuardThenFencesFutureClaims(t *testing.T) {
+	registry := newMemoryPollRegistry()
+	const (
+		accountID = "account@c.us"
+		chatID    = "group@g.us"
+		key       = "running-key"
+		owner     = "official.poll-assistant"
+		claim     = "running-claim"
+	)
+	if _, err := registry.ClaimOutboundPollSend(
+		context.Background(), accountID, chatID, key, "payload", "running-stanza", owner, claim,
+	); err != nil {
+		t.Fatalf("claim running held send: %v", err)
+	}
+	operationStarted := make(chan struct{})
+	finishOperation := make(chan struct{})
+	guardDone := make(chan error, 1)
+	go func() {
+		guardDone <- registry.WithOutboundPollSendHistoryOwner(
+			context.Background(), accountID, chatID, key, owner, claim,
+			func() error {
+				close(operationStarted)
+				<-finishOperation
+				return nil
+			},
+		)
+	}()
+	<-operationStarted
+	purgeStarted := make(chan struct{})
+	purgeDone := make(chan struct {
+		released int64
+		err      error
+	}, 1)
+	go func() {
+		close(purgeStarted)
+		released, err := registry.ReleaseOutboundPollSendReceiptsByOwner(
+			context.Background(), accountID, owner,
+		)
+		purgeDone <- struct {
+			released int64
+			err      error
+		}{released: released, err: err}
+	}()
+	<-purgeStarted
+	select {
+	case result := <-purgeDone:
+		t.Fatalf("owner purge crossed active send guard: %#v", result)
+	case <-time.After(20 * time.Millisecond):
+	}
+	close(finishOperation)
+	if err := <-guardDone; err != nil {
+		t.Fatalf("running held send guard: %v", err)
+	}
+	result := <-purgeDone
+	if result.err != nil || result.released != 1 {
+		t.Fatalf("owner purge after send guard = %#v", result)
+	}
+	if _, err := registry.ClaimOutboundPollSend(
+		context.Background(), accountID, chatID, "after-fence", "payload", "after-fence", owner, "claim-2",
+	); !errors.Is(err, errOutboundPollHistoryOwnerFenced) {
+		t.Fatalf("claim after concurrent owner fence error = %v", err)
+	}
+}
+
+func TestOutboundPollHistoryHoldOwnerIsFencedOnSameKeyReuse(t *testing.T) {
+	registry := newMemoryPollRegistry()
+	first, err := registry.ClaimOutboundPollSend(
+		context.Background(), "account@c.us", "group@g.us", "poll-key", "payload", "poll-stanza",
+		"official.poll-assistant", "claim-1",
+	)
+	if err != nil {
+		t.Fatalf("initial owned claim error = %v", err)
+	}
+	if !first.NewlyInserted {
+		t.Fatal("initial claim was not marked as a fresh never-invoked attempt")
+	}
+	reused, err := registry.ClaimOutboundPollSend(
+		context.Background(), "account@c.us", "group@g.us", "poll-key", "payload", "poll-stanza",
+		"official.poll-assistant", "claim-2",
+	)
+	if err != nil || reused.NewlyInserted {
+		t.Fatalf("same-key retry freshness = %v, error %v", reused.NewlyInserted, err)
+	}
+	if _, err := registry.ClaimOutboundPollSend(
+		context.Background(), "account@c.us", "group@g.us", "poll-key", "payload", "poll-stanza",
+		"", "claim-2",
+	); err == nil {
+		t.Fatal("same idempotency key reused without immutable history hold owner")
+	}
+}
+
+func TestExpiredReclaimedPollClaimRetainsAmbiguousReceiptAndHistoryHold(t *testing.T) {
+	registry := newMemoryPollRegistry()
+	key := "account@c.us|group@g.us|poll-key"
+	historyStartedAt := time.Date(2026, 8, 10, 11, 59, 0, 0, time.UTC)
+	creation := pollCreationRecord{
+		AccountID:                   "account@c.us",
+		CanonicalMessageID:          "true_group@g.us_poll-stanza_account@c.us",
+		StanzaID:                    "poll-stanza",
+		ChatID:                      "group@g.us",
+		CreatedAt:                   historyStartedAt,
+		VoteHistoryStartedAt:        &historyStartedAt,
+		VoteReceiptHistoryStartedAt: &historyStartedAt,
+	}
+	if err := registry.RegisterPendingOutboundCreation(context.Background(), creation); err != nil {
+		t.Fatalf("register pending creation: %v", err)
+	}
+	registry.outboundPollSends[key] = outboundPollSendAttempt{
+		Status:            "pending",
+		ClaimToken:        "reclaimed-claim",
+		ProviderMessageID: "poll-stanza",
+		HistoryHoldOwner:  "official.poll-assistant",
+	}
+	definitelyNotSent, err := releaseExpiredOutboundPollSendClaim(
+		context.Background(), registry, "account@c.us", "group@g.us", "poll-key", "reclaimed-claim", false,
+	)
+	if err != nil || definitelyNotSent {
+		t.Fatalf("reclaimed expired claim certainty = %v, error %v", definitelyNotSent, err)
+	}
+	if _, found := registry.outboundPollSends[key]; !found {
+		t.Fatal("expired reclaimed attempt lost its ambiguous receipt/history hold")
+	}
+	if _, found, _ := registry.ResolveCreation(context.Background(), "account@c.us", "poll-stanza"); !found {
+		t.Fatal("expired reclaimed attempt lost its pending poll creation")
+	}
+
+	definitelyNotSent, err = releaseExpiredOutboundPollSendClaim(
+		context.Background(), registry, "account@c.us", "group@g.us", "poll-key", "reclaimed-claim", true,
+	)
+	if err != nil || !definitelyNotSent {
+		t.Fatalf("fresh expired claim certainty = %v, error %v", definitelyNotSent, err)
+	}
+	if _, found := registry.outboundPollSends[key]; found {
+		t.Fatal("fresh never-invoked expired claim was not released")
+	}
+	if _, found, _ := registry.ResolveCreation(context.Background(), "account@c.us", "poll-stanza"); found {
+		t.Fatal("fresh never-invoked expired claim retained its pending poll creation")
+	}
+}
+
+func TestPendingOutboundPollCreationCapturesVoteBeforeProviderPromotion(t *testing.T) {
+	registry := newMemoryPollRegistry()
+	server := NewServer(Config{})
+	server.polls = registry
+	server.pollAccountID = "account@c.us"
+	historyStartedAt := time.Date(2026, 8, 10, 9, 29, 59, 0, time.UTC)
+	creation := pollCreationRecord{
+		AccountID:                   server.pollAccountID,
+		CanonicalMessageID:          "true_group@g.us_pending-vote-poll_account@c.us",
+		StanzaID:                    "pending-vote-poll",
+		ChatID:                      "group@g.us",
+		CreatorWID:                  server.pollAccountID,
+		Options:                     []pollOptionRecord{{ID: "option-a", Name: "A"}, {ID: "option-b", Name: "B"}},
+		CreatedAt:                   historyStartedAt,
+		VoteHistoryStartedAt:        &historyStartedAt,
+		VoteReceiptHistoryStartedAt: &historyStartedAt,
+	}
+	if err := registry.RegisterPendingOutboundCreation(context.Background(), creation); err != nil {
+		t.Fatalf("register pending creation: %v", err)
+	}
+	registry.outboundPollSends[server.pollAccountID+"|group@g.us|pending-vote-key"] = outboundPollSendAttempt{
+		Status:            "pending",
+		ClaimToken:        "pending-vote-claim",
+		ProviderMessageID: creation.StanzaID,
+		HistoryHoldOwner:  "official.poll-assistant",
+	}
+	vote := rpc.PollVoteUpdate{
+		SourceWaMsgID:       "pending-vote-update",
+		PollWaMsgID:         creation.StanzaID,
+		PollChatID:          creation.ChatID,
+		VoterWid:            "member@lid",
+		SelectedOptionIDs:   []string{"option-a"},
+		SelectedOptionNames: []string{"A"},
+		InteractedAt:        historyStartedAt.Add(2 * time.Second).Format(time.RFC3339Nano),
+	}
+	if err := registry.StorePollVote(context.Background(), server.pollAccountID, vote); err != nil {
+		t.Fatalf("store vote during pending send: %v", err)
+	}
+	_, votes, _, found, err := registry.ReadVotes(
+		context.Background(), server.pollAccountID, creation.StanzaID, nil,
+	)
+	if err != nil || !found || len(votes) != 1 || votes[0].SourceWaMsgID != vote.SourceWaMsgID {
+		t.Fatalf("pending creation vote readback = %#v, found %v, error %v", votes, found, err)
+	}
+
+	pendingRequest := httptest.NewRequest(
+		http.MethodGet,
+		"/v1/send/poll/receipt?chatId=group%40g.us&idempotencyKey=pending-vote-key",
+		nil,
+	)
+	pendingResponse := httptest.NewRecorder()
+	server.Handler().ServeHTTP(pendingResponse, pendingRequest)
+	if pendingResponse.Code != http.StatusOK || !strings.Contains(pendingResponse.Body.String(), `"status":"unknown"`) {
+		t.Fatalf("pending-only receipt = %d %s", pendingResponse.Code, pendingResponse.Body.String())
+	}
+	acceptedAt := historyStartedAt.Add(3 * time.Second)
+	if err := registry.PromotePendingOutboundCreation(
+		context.Background(), server.pollAccountID, creation.StanzaID, acceptedAt,
+	); err != nil {
+		t.Fatalf("promote pending creation: %v", err)
+	}
+	acceptedResponse := httptest.NewRecorder()
+	server.Handler().ServeHTTP(acceptedResponse, pendingRequest.Clone(context.Background()))
+	if acceptedResponse.Code != http.StatusOK ||
+		!strings.Contains(acceptedResponse.Body.String(), `"status":"found"`) ||
+		!strings.Contains(acceptedResponse.Body.String(), acceptedAt.Format(time.RFC3339Nano)) {
+		t.Fatalf("promoted receipt healing = %d %s", acceptedResponse.Code, acceptedResponse.Body.String())
+	}
+	_, votes, _, found, err = registry.ReadVotes(
+		context.Background(), server.pollAccountID, creation.StanzaID, nil,
+	)
+	if err != nil || !found || len(votes) != 1 {
+		t.Fatalf("promoted creation lost pending vote = %#v, found %v, error %v", votes, found, err)
 	}
 }
 
@@ -675,7 +1841,7 @@ func TestPollVoteRegistryReadbackRetainsSourceUpdateMessageID(t *testing.T) {
 	if err := registry.StorePollVote(context.Background(), creation.AccountID, vote); err != nil {
 		t.Fatalf("StorePollVote() error = %v", err)
 	}
-	_, votes, found, err := registry.ReadVotes(context.Background(), creation.AccountID, creation.CanonicalMessageID, nil)
+	_, votes, _, found, err := registry.ReadVotes(context.Background(), creation.AccountID, creation.CanonicalMessageID, nil)
 	if err != nil || !found || len(votes) != 1 {
 		t.Fatalf("ReadVotes() = %#v, found %t, error %v", votes, found, err)
 	}

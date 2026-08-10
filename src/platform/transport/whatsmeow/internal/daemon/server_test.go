@@ -229,7 +229,13 @@ func TestSupportedMethodsIncludesNativeMessagePinning(t *testing.T) {
 }
 
 func TestSupportedMethodsIncludesPollShadowRetention(t *testing.T) {
-	for _, want := range []string{"deleteArchiveShadows", "pruneArchiveShadows"} {
+	for _, want := range []string{
+		"deleteArchiveShadows",
+		"pruneArchiveShadows",
+		"releasePollSendReceipt",
+		"releasePollSendReceiptsByOwner",
+		"reactivatePollSendHistoryOwner",
+	} {
 		found := false
 		for _, method := range supportedMethods {
 			if method == want {
@@ -1726,7 +1732,7 @@ func TestHistoryPollVoteChangeAndClearAreChronologicalAndIdempotentWhenReplayedO
 		)
 	}
 	registry.votes = map[string]map[string]rpc.PollVoteUpdate{}
-	registry.voteHistory = map[string]map[string]rpc.PollVoteUpdate{}
+	registry.voteHistory = map[string][]memoryPollVoteRevision{}
 	registry.pollEvents = map[string]rpc.PollVoteUpdate{}
 
 	server.storeParsedHistoryMessages([]*events.Message{clear, vote, origin, change})
@@ -1739,7 +1745,7 @@ func TestHistoryPollVoteChangeAndClearAreChronologicalAndIdempotentWhenReplayedO
 	if len(messages) != 1 || messages[0].Payload == nil || messages[0].Payload.Kind != "poll" {
 		t.Fatalf("history messages = %#v, want only the original poll", messages)
 	}
-	_, currentVotes, found, err := registry.ReadVotes(
+	_, currentVotes, _, found, err := registry.ReadVotes(
 		context.Background(),
 		server.pollAccountID,
 		messages[0].ID,

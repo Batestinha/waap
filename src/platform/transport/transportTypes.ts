@@ -26,6 +26,8 @@ export interface PrivateDeliveryFallbackResult extends PrivateDeliveryFallback {
 export interface OutboundSendResult {
   messageId?: string;
   remoteChatId?: string;
+  /** Provider-authoritative acceptance time for an idempotent send receipt. */
+  acceptedAt?: string | undefined;
   ack?: number;
   addressMode?: OutboundAddressMode | undefined;
   deliveryChatId?: string | undefined;
@@ -33,9 +35,25 @@ export interface OutboundSendResult {
   privateDeliveryFallback?: PrivateDeliveryFallbackResult | undefined;
 }
 
+export type PollSendReceiptStatus = 'found' | 'absent' | 'unknown';
+
+export interface PollSendReceipt {
+  status: PollSendReceiptStatus;
+  providerId: TransportProviderRuntimeId;
+  messageId?: string | undefined;
+  remoteChatId?: string | undefined;
+  acceptedAt?: string | undefined;
+}
+
+export interface PollSendReceiptOptions {
+  requiredProviderId?: TransportProviderRuntimeId | undefined;
+}
+
 export interface SendTextOptions {
   /** Stable logical send key. Supporting transports reuse one provider message ID on retries. */
   idempotencyKey?: string | undefined;
+  /** Require one concrete provider; the router must not fall back. */
+  requiredProviderId?: TransportProviderRuntimeId | undefined;
   quotePolicy?: QuotePolicy | undefined;
   quotedMessageId?: string | undefined;
   mentionedWids?: string[] | undefined;
@@ -184,10 +202,27 @@ export interface ChatHistorySyncSeedMessage {
 export interface SendPollConfig {
   /** Stable logical send key. Supporting transports reuse one provider message ID on retries. */
   idempotencyKey?: string | undefined;
+  /** Explicit owner that keeps provider poll history until the matching receipt is released. */
+  historyHoldOwner?: string | undefined;
+  /** Require one concrete provider; the router must not fall back. */
+  requiredProviderId?: TransportProviderRuntimeId | undefined;
+  /** Provider-bound deadline checked immediately before the outbound mutation. */
+  notAfter?: Date | undefined;
   /** Pin delivery to a previously resolved WhatsApp remote address. */
   requiredRemoteChatId?: string | undefined;
   allowMultipleAnswers?: boolean;
   messageSecret?: Uint8Array;
+}
+
+export interface GroupParticipantSnapshot {
+  participants: GroupParticipant[];
+  providerId: TransportProviderRuntimeId;
+  observedAt: Date;
+  botWid: string;
+}
+
+export interface GroupParticipantSnapshotOptions {
+  requiredProviderId?: TransportProviderRuntimeId | undefined;
 }
 
 export interface PollCharacterLimits {
@@ -757,6 +792,8 @@ export interface PollVoteReadback {
   coverage: PollVoteReadbackCoverage;
   source: string;
   votes: PollVoteSnapshot[];
+  /** Provider receipt watermark through which an historical read is authoritative. */
+  completeThrough?: Date | undefined;
   reason?: string | undefined;
 }
 
@@ -939,6 +976,25 @@ export interface TransportAdapter {
     options: string[],
     config?: SendPollConfig
   ): Promise<OutboundSendResult>;
+  getPollSendReceipt?(
+    chatId: string,
+    idempotencyKey: string,
+    options?: PollSendReceiptOptions
+  ): Promise<PollSendReceipt>;
+  releasePollSendReceipt?(
+    chatId: string,
+    idempotencyKey: string,
+    historyHoldOwner: string,
+    options?: PollSendReceiptOptions
+  ): Promise<boolean>;
+  releasePollSendReceiptsByOwner?(
+    historyHoldOwner: string,
+    options?: PollSendReceiptOptions
+  ): Promise<number>;
+  reactivatePollSendHistoryOwner?(
+    historyHoldOwner: string,
+    options?: PollSendReceiptOptions
+  ): Promise<boolean>;
   getPrivateProbeStatuses?(): Promise<TransportPrivateProbeHealthReport>;
   getPollVotes(pollWaMsgId: string, options?: PollVoteReadbackOptions): Promise<PollVoteReadback>;
   deleteArchiveShadows?(input: ArchiveShadowDeleteInput): Promise<ArchiveShadowMutationResult>;
@@ -987,6 +1043,10 @@ export interface TransportAdapter {
   deactivateCommunity(chatId: string): Promise<void>;
   getGroupMetadataSnapshot(chatId: string): Promise<GroupMetadataSnapshot>;
   getGroupParticipants(chatId: string): Promise<GroupParticipant[]>;
+  getGroupParticipantSnapshot?(
+    chatId: string,
+    options?: GroupParticipantSnapshotOptions
+  ): Promise<GroupParticipantSnapshot>;
   getGroupCapabilities(chatId: string): Promise<GroupCapabilities>;
   canSendGroupHistoryBundle(chatId: string): Promise<boolean>;
   getKnownChats?(): Promise<KnownChat[]>;

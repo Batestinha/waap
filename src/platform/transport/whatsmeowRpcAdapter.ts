@@ -1,4 +1,5 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { createWriteStream } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { Readable, Transform } from 'node:stream';
@@ -42,6 +43,8 @@ import type {
   GroupCapabilities,
   GroupMetadataSnapshot,
   GroupParticipant,
+  GroupParticipantSnapshot,
+  GroupParticipantSnapshotOptions,
   GroupSettingsPatch,
   GroupSettingsReconciliationResult,
   KnownContact,
@@ -54,6 +57,8 @@ import type {
   OutboundAddressMode,
   OutboundSendAttempt,
   OutboundSendResult,
+  PollSendReceipt,
+  PollSendReceiptOptions,
   PollVoteEvent,
   PollVoteReadback,
   PollVoteReadbackOptions,
@@ -87,7 +92,8 @@ import {
   isTransportProviderUnavailableError,
   TransportDeliveryError,
   TransportGroupNotFoundError,
-  TransportProviderUnavailableError
+  TransportProviderUnavailableError,
+  TransportSendConstraintExpiredError
 } from './transportErrors';
 import { splitTransportText, transportIdempotencyKeyForPart } from './textChunking';
 import {
@@ -171,8 +177,9 @@ interface RpcPollVoteEvent extends RpcPollVoteSnapshot {
   sourceWaMsgId: string;
 }
 
-interface RpcPollVoteReadback extends Omit<PollVoteReadback, 'votes'> {
+interface RpcPollVoteReadback extends Omit<PollVoteReadback, 'votes' | 'completeThrough'> {
   votes: RpcPollVoteSnapshot[];
+  completeThrough?: string | undefined;
 }
 
 interface RpcParticipantChangeEvent extends Omit<NormalizedParticipantChangeEvent, 'timestamp'> {
@@ -235,6 +242,8 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
   private readonly fetchImpl: typeof fetch;
   private daemonProcess: ChildProcessWithoutNullStreams | undefined;
   private eventAbortController: AbortController | undefined;
+  private eventStreamTask: Promise<void> | undefined;
+  private readonly eventHandlerContext = new AsyncLocalStorage<boolean>();
   private handlers: TransportEventHandlers = {};
   private emittedReadyWid: string | undefined;
   private emittedPairingCode: string | undefined;
@@ -271,10 +280,17 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
   }
 
   async stop(): Promise<void> {
+    const eventStreamTask = this.eventStreamTask;
     this.eventAbortController?.abort();
     this.eventAbortController = undefined;
     this.ready = false;
     this.readinessKnown = false;
+    if (eventStreamTask && this.eventHandlerContext.getStore() !== true) {
+      await eventStreamTask;
+      if (this.eventStreamTask === eventStreamTask) {
+        this.eventStreamTask = undefined;
+      }
+    }
     try {
       await this.request<HealthResponse>('POST', '/v1/stop');
     } catch (error) {
@@ -414,9 +430,80 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
         question: content.question,
         options: content.options,
         ...(config?.idempotencyKey ? { idempotencyKey: config.idempotencyKey } : {}),
+        ...(config?.historyHoldOwner !== undefined ? { historyHoldOwner: config.historyHoldOwner } : {}),
+        ...(config?.notAfter ? { notAfter: config.notAfter.toISOString() } : {}),
         allowMultipleAnswers: Boolean(config?.allowMultipleAnswers)
       }, 30000, true)
     );
+  }
+
+  async getPollSendReceipt(
+    chatId: string,
+    idempotencyKey: string,
+    _options?: PollSendReceiptOptions
+  ): Promise<PollSendReceipt> {
+    const params = new URLSearchParams({ chatId, idempotencyKey });
+    const receipt = await this.request<PollSendReceipt>(
+      'GET',
+      `/v1/send/poll/receipt?${params.toString()}`
+    );
+    if (!['found', 'absent', 'unknown'].includes(receipt.status) || receipt.providerId !== 'whatsmeow') {
+      throw new Error('Whatsmeow returned an invalid outbound poll receipt.');
+    }
+    if (receipt.status === 'found' && (!receipt.messageId || !receipt.acceptedAt)) {
+      throw new Error('Whatsmeow returned an incomplete accepted poll receipt.');
+    }
+    return receipt;
+  }
+
+  async releasePollSendReceipt(
+    chatId: string,
+    idempotencyKey: string,
+    historyHoldOwner: string,
+    _options?: PollSendReceiptOptions
+  ): Promise<boolean> {
+    await this.ensureDaemon();
+    const params = new URLSearchParams({ chatId, idempotencyKey, historyHoldOwner });
+    const response = await this.request<{ released?: unknown }>(
+      'DELETE',
+      `/v1/send/poll/receipt?${params.toString()}`
+    );
+    if (typeof response.released !== 'boolean') {
+      throw new Error('Whatsmeow returned an invalid outbound poll receipt release result.');
+    }
+    return response.released;
+  }
+
+  async releasePollSendReceiptsByOwner(
+    historyHoldOwner: string,
+    _options?: PollSendReceiptOptions
+  ): Promise<number> {
+    await this.ensureDaemon();
+    const params = new URLSearchParams({ historyHoldOwner });
+    const response = await this.request<{ released?: unknown }>(
+      'DELETE',
+      `/v1/send/poll/receipts?${params.toString()}`
+    );
+    if (!Number.isSafeInteger(response.released) || Number(response.released) < 0) {
+      throw new Error('Whatsmeow returned an invalid owner-wide poll receipt release result.');
+    }
+    return Number(response.released);
+  }
+
+  async reactivatePollSendHistoryOwner(
+    historyHoldOwner: string,
+    _options?: PollSendReceiptOptions
+  ): Promise<boolean> {
+    await this.ensureDaemon();
+    const response = await this.request<{ reactivated?: unknown }>(
+      'POST',
+      '/v1/send/poll/history-owner/reactivate',
+      { historyHoldOwner }
+    );
+    if (typeof response.reactivated !== 'boolean') {
+      throw new Error('Whatsmeow returned an invalid poll history owner reactivation result.');
+    }
+    return response.reactivated;
   }
 
   getPrivateProbeStatuses(): Promise<TransportPrivateProbeHealthReport> {
@@ -435,7 +522,13 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
       `/v1/polls/${encodeURIComponent(pollWaMsgId)}/votes${asOfQuery}`
     );
     return {
-      ...readback,
+      pollWaMsgId: readback.pollWaMsgId,
+      coverage: readback.coverage,
+      source: readback.source,
+      ...(readback.reason ? { reason: readback.reason } : {}),
+      ...(readback.completeThrough
+        ? { completeThrough: parseRpcDate(readback.completeThrough, 'poll readback completeThrough') }
+        : {}),
       votes: Array.isArray(readback.votes) ? readback.votes.map(normalizeRpcPollVoteSnapshot) : []
     };
   }
@@ -855,6 +948,27 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     return this.request<GroupParticipant[]>('GET', `/v1/groups/${encodeURIComponent(chatId)}/participants`);
   }
 
+  async getGroupParticipantSnapshot(
+    chatId: string,
+    _options?: GroupParticipantSnapshotOptions
+  ): Promise<GroupParticipantSnapshot> {
+    const snapshot = await this.request<{
+      participants: GroupParticipant[];
+      providerId: string;
+      observedAt: string;
+      botWid: string;
+    }>('GET', `/v1/groups/${encodeURIComponent(chatId)}/participant-snapshot`);
+    if (snapshot.providerId !== 'whatsmeow' || !snapshot.botWid.trim()) {
+      throw new Error('Whatsmeow returned an invalid authoritative participant snapshot.');
+    }
+    return {
+      participants: Array.isArray(snapshot.participants) ? snapshot.participants : [],
+      providerId: snapshot.providerId,
+      observedAt: parseRpcDate(snapshot.observedAt, 'group participant snapshot observedAt'),
+      botWid: snapshot.botWid
+    };
+  }
+
   getGroupCapabilities(chatId: string): Promise<GroupCapabilities> {
     return this.request<GroupCapabilities>('GET', `/v1/groups/${encodeURIComponent(chatId)}/capabilities`);
   }
@@ -1185,6 +1299,10 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
 
   private async startEventStream(): Promise<void> {
     this.eventAbortController?.abort();
+    if (this.eventStreamTask) {
+      await this.eventStreamTask;
+      this.eventStreamTask = undefined;
+    }
     const controller = new AbortController();
     this.eventAbortController = controller;
     let connected = false;
@@ -1192,13 +1310,26 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     const firstConnection = new Promise<void>((resolve) => {
       resolveConnected = resolve;
     });
-    void this.consumeEventStreamLoop(controller, () => {
+    const eventStreamTask = this.consumeEventStreamLoop(controller, () => {
       if (connected) {
         return;
       }
       connected = true;
       resolveConnected?.();
     });
+    this.eventStreamTask = eventStreamTask;
+    void eventStreamTask.then(
+      () => {
+        if (this.eventStreamTask === eventStreamTask) {
+          this.eventStreamTask = undefined;
+        }
+      },
+      () => {
+        if (this.eventStreamTask === eventStreamTask) {
+          this.eventStreamTask = undefined;
+        }
+      }
+    );
     await firstConnection;
   }
 
@@ -1267,7 +1398,10 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     if (!data) {
       return;
     }
-    await this.handleEvent(JSON.parse(data) as RpcEvent);
+    await this.eventHandlerContext.run(
+      true,
+      () => this.handleEvent(JSON.parse(data) as RpcEvent)
+    );
   }
 
   private async handleEvent(event: RpcEvent): Promise<void> {
@@ -1388,6 +1522,18 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
         }
         if (deliveryOperation && isRpcErrorResponse(parsed) && parsed.code === 'poll_content_invalid') {
           throw new TransportDeliveryError(message, 'not_sent', 'poll_content_invalid');
+        }
+        if (deliveryOperation && isRpcErrorResponse(parsed) && parsed.code === 'send_constraint_expired') {
+          throw new TransportSendConstraintExpiredError(message);
+        }
+        if (deliveryOperation && isRpcErrorResponse(parsed) && parsed.code === 'history_hold_owner_fenced') {
+          throw new TransportDeliveryError(message, 'not_sent', 'history_hold_owner_fenced');
+        }
+        if (deliveryOperation && isRpcErrorResponse(parsed) && parsed.code === 'poll_receipt_released') {
+          throw new TransportDeliveryError(message, 'not_sent', 'poll_receipt_released');
+        }
+        if (deliveryOperation && isRpcErrorResponse(parsed) && parsed.code === 'delivery_outcome_unknown') {
+          throw new TransportDeliveryError(message, 'unknown', 'delivery_unknown');
         }
         if (deliveryOperation) {
           const certainty = response.status >= 400 && response.status < 500 ? 'not_sent' : 'unknown';
@@ -1648,6 +1794,14 @@ function normalizeRpcPollVoteSnapshot(vote: RpcPollVoteSnapshot): PollVoteSnapsh
     selectedOptionNumbers: Array.isArray(vote.selectedOptionNumbers) ? vote.selectedOptionNumbers : [],
     ...(interactedAt ? { interactedAt: new Date(interactedAt) } : {})
   };
+}
+
+function parseRpcDate(value: string, field: string): Date {
+  const parsed = new Date(value);
+  if (!Number.isFinite(parsed.getTime())) {
+    throw new Error(`Whatsmeow returned an invalid ${field}.`);
+  }
+  return parsed;
 }
 
 function normalizeRpcPollVoteEvent(vote: RpcPollVoteEvent): PollVoteEvent {

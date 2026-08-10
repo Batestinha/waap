@@ -7,7 +7,11 @@ import {
   type TransportProviderBinding,
   type TransportRouterOptions
 } from '../../src/platform/transport/router';
-import { TransportPairingCodeNotAcknowledgedError, TransportProviderUnavailableError } from '../../src/platform/transport/transportErrors';
+import {
+  TransportDeliveryError,
+  TransportPairingCodeNotAcknowledgedError,
+  TransportProviderUnavailableError
+} from '../../src/platform/transport/transportErrors';
 import { OUTBOUND_DOCUMENT_MAX_BYTES } from '../../src/platform/transport/transportFileLoader';
 import {
   MockTransportAdapter,
@@ -38,6 +42,112 @@ function createTransportRouter(
 }
 
 describe('createTransportRouter', () => {
+  it('never falls back when Poll Assistant operations require whatsmeow', async () => {
+    const whatsmeow = new MockTransportAdapter();
+    const fallback = new MockTransportAdapter();
+    const whatsmeowText = vi.spyOn(whatsmeow, 'sendText').mockRejectedValue(
+      new TransportProviderUnavailableError('whatsmeow', 'temporarily unavailable')
+    );
+    const fallbackText = vi.spyOn(fallback, 'sendText');
+    const whatsmeowPoll = vi.spyOn(whatsmeow, 'sendPoll').mockRejectedValue(
+      new TransportDeliveryError('provider response was lost', 'unknown', 'delivery_unknown')
+    );
+    const fallbackPoll = vi.spyOn(fallback, 'sendPoll');
+    const whatsmeowSnapshot = vi.fn().mockRejectedValue(
+      new TransportProviderUnavailableError('whatsmeow', 'temporarily unavailable')
+    );
+    const fallbackSnapshot = vi.fn().mockResolvedValue({
+      participants: [],
+      providerId: 'baileys',
+      observedAt: new Date(),
+      botWid: 'bot@mock'
+    });
+    const whatsmeowReleaseReceipt = vi.fn().mockRejectedValue(
+      new TransportProviderUnavailableError('whatsmeow', 'temporarily unavailable')
+    );
+    const fallbackReleaseReceipt = vi.fn().mockResolvedValue(true);
+    const whatsmeowReleaseReceiptsByOwner = vi.fn().mockRejectedValue(
+      new TransportProviderUnavailableError('whatsmeow', 'temporarily unavailable')
+    );
+    const fallbackReleaseReceiptsByOwner = vi.fn().mockResolvedValue(2);
+    const whatsmeowReactivateHistoryOwner = vi.fn().mockRejectedValue(
+      new TransportProviderUnavailableError('whatsmeow', 'temporarily unavailable')
+    );
+    const fallbackReactivateHistoryOwner = vi.fn().mockResolvedValue(true);
+    Object.assign(whatsmeow, {
+      getGroupParticipantSnapshot: whatsmeowSnapshot,
+      releasePollSendReceipt: whatsmeowReleaseReceipt,
+      releasePollSendReceiptsByOwner: whatsmeowReleaseReceiptsByOwner,
+      reactivatePollSendHistoryOwner: whatsmeowReactivateHistoryOwner
+    });
+    Object.assign(fallback, {
+      getGroupParticipantSnapshot: fallbackSnapshot,
+      releasePollSendReceipt: fallbackReleaseReceipt,
+      releasePollSendReceiptsByOwner: fallbackReleaseReceiptsByOwner,
+      reactivatePollSendHistoryOwner: fallbackReactivateHistoryOwner
+    });
+    const transport = createTransportRouter([{
+      id: 'whatsmeow',
+      adapter: whatsmeow,
+      capabilities: transportCapabilitySet([
+        'sendText',
+        'sendPoll',
+        'getGroupParticipantSnapshot',
+        'releasePollSendReceipt',
+        'releasePollSendReceiptsByOwner',
+        'reactivatePollSendHistoryOwner'
+      ])
+    }, {
+      id: 'baileys',
+      adapter: fallback,
+      capabilities: transportCapabilitySet([
+        'sendText',
+        'sendPoll',
+        'getGroupParticipantSnapshot',
+        'releasePollSendReceipt',
+        'releasePollSendReceiptsByOwner',
+        'reactivatePollSendHistoryOwner'
+      ])
+    }], { mode: 'hybrid', primaryProviderId: 'whatsmeow' });
+
+    await expect(transport.sendText('group@g.us', 'result', {
+      requiredProviderId: 'whatsmeow'
+    })).rejects.toBeInstanceOf(TransportProviderUnavailableError);
+    await expect(transport.sendPoll('group@g.us', 'Question?', ['A', 'B'], {
+      requiredProviderId: 'whatsmeow'
+    })).rejects.toMatchObject({ certainty: 'unknown' });
+    await expect(transport.getGroupParticipantSnapshot?.('group@g.us', {
+      requiredProviderId: 'whatsmeow'
+    })).rejects.toBeInstanceOf(TransportProviderUnavailableError);
+    await expect(transport.releasePollSendReceipt?.(
+      'group@g.us',
+      'poll-key',
+      'official.poll-assistant',
+      { requiredProviderId: 'whatsmeow' }
+    )).rejects.toBeInstanceOf(TransportProviderUnavailableError);
+    await expect(transport.releasePollSendReceiptsByOwner?.(
+      'official.poll-assistant',
+      { requiredProviderId: 'whatsmeow' }
+    )).rejects.toBeInstanceOf(TransportProviderUnavailableError);
+    await expect(transport.reactivatePollSendHistoryOwner?.(
+      'official.poll-assistant',
+      { requiredProviderId: 'whatsmeow' }
+    )).rejects.toBeInstanceOf(TransportProviderUnavailableError);
+
+    expect(whatsmeowText).toHaveBeenCalledOnce();
+    expect(whatsmeowPoll).toHaveBeenCalledOnce();
+    expect(whatsmeowSnapshot).toHaveBeenCalledOnce();
+    expect(whatsmeowReleaseReceipt).toHaveBeenCalledOnce();
+    expect(whatsmeowReleaseReceiptsByOwner).toHaveBeenCalledOnce();
+    expect(whatsmeowReactivateHistoryOwner).toHaveBeenCalledOnce();
+    expect(fallbackText).not.toHaveBeenCalled();
+    expect(fallbackPoll).not.toHaveBeenCalled();
+    expect(fallbackSnapshot).not.toHaveBeenCalled();
+    expect(fallbackReleaseReceipt).not.toHaveBeenCalled();
+    expect(fallbackReleaseReceiptsByOwner).not.toHaveBeenCalled();
+    expect(fallbackReactivateHistoryOwner).not.toHaveBeenCalled();
+  });
+
   it('rejects oversized documents before identity addressing or provider invocation', async () => {
     const provider = new MockTransportAdapter();
     const resolveDeliveryAddress = vi.fn(async (wid: string) => wid);

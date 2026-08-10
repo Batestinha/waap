@@ -271,6 +271,95 @@ describe('WhatsmeowRpcAdapter', () => {
     await adapter.stop();
   });
 
+  it('waits for an active event handler before stopping the daemon', async () => {
+    let releaseHandler: (() => void) | undefined;
+    const handlerBlocked = new Promise<void>((resolve) => {
+      releaseHandler = resolve;
+    });
+    const calls: string[] = [];
+    const fetchImpl = vi.fn<typeof fetch>(async (input) => {
+      const requestPath = String(input);
+      if (requestPath.endsWith('/v1/events')) {
+        return sseResponse([{
+          type: 'message',
+          at: '2026-07-15T12:00:00.000Z',
+          sourceEventId: 'false_group@g.us_msg-drain_member@lid',
+          messageKind: 'content',
+          normalizedMessage: rpcMessage({ id: 'false_group@g.us_msg-drain_member@lid' })
+        }]);
+      }
+      if (requestPath.endsWith('/v1/stop')) {
+        calls.push('stop');
+      }
+      return jsonResponse({
+        providerId: 'whatsmeow',
+        ready: true,
+        connected: true,
+        userJid: 'bot@s.whatsapp.net'
+      });
+    });
+    const onMessage = vi.fn(async () => {
+      calls.push('handler-started');
+      await handlerBlocked;
+      calls.push('handler-finished');
+    });
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+    await adapter.start({ onMessage });
+    await vi.waitFor(() => expect(onMessage).toHaveBeenCalledTimes(1));
+
+    let stopped = false;
+    const stopping = adapter.stop().then(() => {
+      stopped = true;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(stopped).toBe(false);
+    expect(calls).not.toContain('stop');
+
+    releaseHandler?.();
+    await stopping;
+    expect(calls).toEqual(['handler-started', 'handler-finished', 'stop']);
+  });
+
+  it('allows an event handler to stop the adapter without awaiting itself', async () => {
+    const encoder = new TextEncoder();
+    let streamController: ReadableStreamDefaultController<Uint8Array> | undefined;
+    const eventStream = new Response(new ReadableStream<Uint8Array>({
+      start(controller) {
+        streamController = controller;
+      }
+    }), {
+      status: 200,
+      headers: { 'content-type': 'text/event-stream' }
+    });
+    const fetchImpl = vi.fn<typeof fetch>(async (input) => String(input).endsWith('/v1/events')
+      ? eventStream
+      : jsonResponse({ providerId: 'whatsmeow', ready: false, connected: true }));
+    let adapter: WhatsmeowRpcAdapter;
+    let resolveHandler: (() => void) | undefined;
+    const handlerCompleted = new Promise<void>((resolve) => {
+      resolveHandler = resolve;
+    });
+    const onReady = vi.fn(async () => {
+      await adapter.stop();
+      resolveHandler?.();
+    });
+    adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+    await adapter.start({ onReady });
+
+    streamController?.enqueue(encoder.encode(`data: ${JSON.stringify({
+      type: 'ready',
+      at: '2026-07-15T12:00:00.000Z',
+      botWid: 'bot@s.whatsapp.net'
+    })}\n\n`));
+    await withTimeout(handlerCompleted, 2_000, 'Event handler deadlocked while stopping the adapter.');
+
+    expect(onReady).toHaveBeenCalledTimes(1);
+    expect(fetchImpl).toHaveBeenCalledWith(
+      'http://127.0.0.1:32145/v1/stop',
+      expect.objectContaining({ method: 'POST' })
+    );
+  });
+
   it('reports the stored whatsmeow display name from ready events', async () => {
     const fetchImpl = vi.fn<typeof fetch>();
     const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
@@ -364,14 +453,20 @@ describe('WhatsmeowRpcAdapter', () => {
     const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
       messageId: 'true_group@g.us_poll_bot@lid',
       remoteChatId: 'group@g.us',
-      addressMode: 'direct'
+      addressMode: 'direct',
+      acceptedAt: '2026-08-10T09:30:00.000Z'
     }));
     const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
 
     await expect(adapter.sendPoll('group@g.us', 'Pick one', ['Alpha', '2) Beta'], {
       idempotencyKey: 'flow-step:session-1:choice-1:poll:0',
+      historyHoldOwner: 'official.poll-assistant',
+      notAfter: new Date('2026-08-10T10:00:00.000Z'),
       allowMultipleAnswers: true
-    })).resolves.toMatchObject({ messageId: 'true_group@g.us_poll_bot@lid' });
+    })).resolves.toMatchObject({
+      messageId: 'true_group@g.us_poll_bot@lid',
+      acceptedAt: '2026-08-10T09:30:00.000Z'
+    });
 
     expect(fetchImpl).toHaveBeenCalledWith('http://127.0.0.1:32145/v1/send/poll', expect.objectContaining({
       method: 'POST',
@@ -380,6 +475,8 @@ describe('WhatsmeowRpcAdapter', () => {
         question: 'Pick one',
         options: ['1) Alpha', '2) Beta'],
         idempotencyKey: 'flow-step:session-1:choice-1:poll:0',
+        historyHoldOwner: 'official.poll-assistant',
+        notAfter: '2026-08-10T10:00:00.000Z',
         allowMultipleAnswers: true
       })
     }));
@@ -519,6 +616,153 @@ describe('WhatsmeowRpcAdapter', () => {
       code: 'poll_content_invalid'
     });
     expect(sendAttempts).toBe(1);
+  });
+
+  it('preserves provider send-constraint and unresolved-receipt certainty', async () => {
+    const expired = new WhatsmeowRpcAdapter(config(), {
+      spawnDaemon: false,
+      fetchImpl: vi.fn<typeof fetch>(async () => jsonResponse({
+        code: 'send_constraint_expired',
+        message: 'poll send deadline expired'
+      }, 409))
+    });
+    await expect(expired.sendPoll('group@g.us', 'Choose', ['Yes', 'No']))
+      .rejects.toMatchObject({ certainty: 'not_sent', code: 'send_constraint_expired' });
+
+    const unresolved = new WhatsmeowRpcAdapter(config(), {
+      spawnDaemon: false,
+      fetchImpl: vi.fn<typeof fetch>(async () => jsonResponse({
+        code: 'delivery_outcome_unknown',
+        message: 'receipt remains unresolved'
+      }, 409))
+    });
+    await expect(unresolved.sendPoll('group@g.us', 'Choose', ['Yes', 'No']))
+      .rejects.toMatchObject({ certainty: 'unknown', code: 'delivery_unknown' });
+
+    const fenced = new WhatsmeowRpcAdapter(config(), {
+      spawnDaemon: false,
+      fetchImpl: vi.fn<typeof fetch>(async () => jsonResponse({
+        code: 'history_hold_owner_fenced',
+        message: 'poll history owner is inactive'
+      }, 409))
+    });
+    await expect(fenced.sendPoll('group@g.us', 'Choose', ['Yes', 'No'], {
+      idempotencyKey: 'poll-key',
+      historyHoldOwner: 'official.poll-assistant'
+    })).rejects.toMatchObject({
+      certainty: 'not_sent',
+      code: 'history_hold_owner_fenced'
+    });
+
+    const released = new WhatsmeowRpcAdapter(config(), {
+      spawnDaemon: false,
+      fetchImpl: vi.fn<typeof fetch>(async () => jsonResponse({
+        code: 'poll_receipt_released',
+        message: 'poll receipt was durably released'
+      }, 409))
+    });
+    await expect(released.sendPoll('group@g.us', 'Choose', ['Yes', 'No'], {
+      idempotencyKey: 'poll-key',
+      historyHoldOwner: 'official.poll-assistant'
+    })).rejects.toMatchObject({
+      certainty: 'not_sent',
+      code: 'poll_receipt_released'
+    });
+  });
+
+  it('reads authoritative idempotent poll receipts without sending', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
+      status: 'found',
+      providerId: 'whatsmeow',
+      messageId: 'true_group@g.us_poll_bot@lid',
+      remoteChatId: 'group@g.us',
+      acceptedAt: '2026-08-10T09:30:00.000Z'
+    }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.getPollSendReceipt?.('group@g.us', 'poll-key', {
+      requiredProviderId: 'whatsmeow'
+    })).resolves.toMatchObject({
+      status: 'found',
+      providerId: 'whatsmeow',
+      acceptedAt: '2026-08-10T09:30:00.000Z'
+    });
+    expect(fetchImpl).toHaveBeenCalledWith(
+      'http://127.0.0.1:32145/v1/send/poll/receipt?chatId=group%40g.us&idempotencyKey=poll-key',
+      expect.objectContaining({ method: 'GET' })
+    );
+  });
+
+  it('releases an owned authoritative poll receipt without sending', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async (input) => String(input).endsWith('/v1/health')
+      ? jsonResponse({ providerId: 'whatsmeow', ready: false, connected: false })
+      : jsonResponse({ released: true }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.releasePollSendReceipt?.(
+      'group@g.us',
+      'poll-key',
+      'official.poll-assistant',
+      { requiredProviderId: 'whatsmeow' }
+    )).resolves.toBe(true);
+    expect(fetchImpl).toHaveBeenCalledWith(
+      'http://127.0.0.1:32145/v1/send/poll/receipt?chatId=group%40g.us&idempotencyKey=poll-key&historyHoldOwner=official.poll-assistant',
+      expect.objectContaining({ method: 'DELETE' })
+    );
+  });
+
+  it('releases all authoritative poll receipts owned by one plugin', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async (input) => String(input).endsWith('/v1/health')
+      ? jsonResponse({ providerId: 'whatsmeow', ready: false, connected: false })
+      : jsonResponse({ released: 3 }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.releasePollSendReceiptsByOwner?.(
+      'official.poll-assistant',
+      { requiredProviderId: 'whatsmeow' }
+    )).resolves.toBe(3);
+    expect(fetchImpl).toHaveBeenCalledWith(
+      'http://127.0.0.1:32145/v1/send/poll/receipts?historyHoldOwner=official.poll-assistant',
+      expect.objectContaining({ method: 'DELETE' })
+    );
+  });
+
+  it('reactivates an explicitly installed poll history owner', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async (input) => String(input).endsWith('/v1/health')
+      ? jsonResponse({ providerId: 'whatsmeow', ready: false, connected: false })
+      : jsonResponse({ reactivated: true }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.reactivatePollSendHistoryOwner?.(
+      'official.poll-assistant',
+      { requiredProviderId: 'whatsmeow' }
+    )).resolves.toBe(true);
+    expect(fetchImpl).toHaveBeenCalledWith(
+      'http://127.0.0.1:32145/v1/send/poll/history-owner/reactivate',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ historyHoldOwner: 'official.poll-assistant' })
+      })
+    );
+  });
+
+  it('reads a provider-stamped participant snapshot for electorate capture', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
+      participants: [{ wid: 'member@lid', isAdmin: false, isSuperAdmin: false }],
+      providerId: 'whatsmeow',
+      observedAt: '2026-08-10T09:29:59.000Z',
+      botWid: 'bot@lid'
+    }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.getGroupParticipantSnapshot?.('group@g.us', {
+      requiredProviderId: 'whatsmeow'
+    })).resolves.toEqual({
+      participants: [{ wid: 'member@lid', isAdmin: false, isSuperAdmin: false }],
+      providerId: 'whatsmeow',
+      observedAt: new Date('2026-08-10T09:29:59.000Z'),
+      botWid: 'bot@lid'
+    });
   });
 
   it('routes direct group admin mutations through the daemon RPC API', async () => {
@@ -1556,6 +1800,7 @@ describe('WhatsmeowRpcAdapter', () => {
       pollWaMsgId: 'true_group@g.us_poll_bot@lid',
       coverage: 'complete',
       source: 'whatsmeow',
+      completeThrough: '2026-08-01T12:35:00.000Z',
       votes: []
     }));
     const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
@@ -1563,7 +1808,8 @@ describe('WhatsmeowRpcAdapter', () => {
 
     await expect(adapter.getPollVotes('true_group@g.us_poll_bot@lid', { asOf })).resolves.toMatchObject({
       coverage: 'complete',
-      source: 'whatsmeow'
+      source: 'whatsmeow',
+      completeThrough: new Date('2026-08-01T12:35:00.000Z')
     });
     expect(fetchImpl).toHaveBeenCalledWith(
       'http://127.0.0.1:32145/v1/polls/true_group%40g.us_poll_bot%40lid/votes?asOf=2026-08-01T12%3A34%3A56.789Z',
@@ -1702,6 +1948,11 @@ describe('WhatsmeowRpcAdapter', () => {
     expect(provider.capabilities.has('getChatMessages')).toBe(true);
     expect(provider.capabilities.has('sendText')).toBe(true);
     expect(provider.capabilities.has('sendPoll')).toBe(true);
+    expect(provider.capabilities.has('getPollSendReceipt')).toBe(true);
+    expect(provider.capabilities.has('releasePollSendReceipt')).toBe(true);
+    expect(provider.capabilities.has('releasePollSendReceiptsByOwner')).toBe(true);
+    expect(provider.capabilities.has('reactivatePollSendHistoryOwner')).toBe(true);
+    expect(provider.capabilities.has('getGroupParticipantSnapshot')).toBe(true);
     expect(provider.capabilities.has('sendMedia')).toBe(true);
     expect(provider.capabilities.has('sendDocument')).toBe(true);
     expect(provider.capabilities.has('downloadMedia')).toBe(true);

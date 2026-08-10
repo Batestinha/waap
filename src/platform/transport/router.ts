@@ -32,7 +32,7 @@ import {
   type TransportProviderKind,
   type TransportProviderMetadata
 } from './providerRegistry';
-import { isTransportProviderUnavailableError } from './transportErrors';
+import { isTransportProviderUnavailableError, TransportProviderUnavailableError } from './transportErrors';
 import { logger } from '../logging/logger';
 import { acknowledgedPairingCodeValue } from './pairingCode';
 import type { TransportProviderMethodPolicy } from './methodPolicy';
@@ -142,6 +142,40 @@ function sendAddressOptionsIndex(methodName: TransportMethodName): number | unde
   if (methodName === 'sendPoll') return 3;
   if (methodName === 'sendText' || methodName === 'sendMedia' || methodName === 'sendDocument') return 2;
   return undefined;
+}
+
+function requiredSendProviderId(
+  methodName: TransportMethodName,
+  args: readonly unknown[]
+): TransportProviderRuntimeId | undefined {
+  if (
+    methodName !== 'sendText'
+    && methodName !== 'sendPoll'
+    && methodName !== 'getPollSendReceipt'
+    && methodName !== 'releasePollSendReceipt'
+    && methodName !== 'releasePollSendReceiptsByOwner'
+    && methodName !== 'reactivatePollSendHistoryOwner'
+    && methodName !== 'getGroupParticipantSnapshot'
+  ) {
+    return undefined;
+  }
+  const optionsIndex = methodName === 'sendPoll'
+    ? 3
+    : methodName === 'getGroupParticipantSnapshot'
+      ? 1
+      : methodName === 'releasePollSendReceipt'
+        ? 3
+        : methodName === 'releasePollSendReceiptsByOwner' || methodName === 'reactivatePollSendHistoryOwner'
+          ? 1
+          : 2;
+  const options = args[optionsIndex];
+  if (!isRecord(options)) {
+    return undefined;
+  }
+  const providerId = typeof options.requiredProviderId === 'string'
+    ? options.requiredProviderId.trim()
+    : '';
+  return providerId || undefined;
 }
 
 function transportMethodRequiresIdentityAddresses(methodName: TransportMethodName): boolean {
@@ -360,8 +394,17 @@ class TransportRouterCore {
     if (methodName === 'stop') {
       return this.stop();
     }
-    const providers = this.providersFor(methodName);
+    const requiredProviderId = requiredSendProviderId(methodName, args);
+    const providers = requiredProviderId
+      ? this.providersFor(methodName).filter((provider) => provider.id === requiredProviderId)
+      : this.providersFor(methodName);
     if (providers.length === 0) {
+      if (requiredProviderId) {
+        throw new TransportProviderUnavailableError(
+          requiredProviderId,
+          `Required WhatsApp transport provider ${requiredProviderId} is unavailable for ${methodName}.`
+        );
+      }
       throw new TransportCapabilityError(methodName, this.providers.map((entry) => entry.id));
     }
     if (methodName === 'sendDocument') {

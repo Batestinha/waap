@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	cryptorand "crypto/rand"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
@@ -56,6 +57,10 @@ var supportedMethods = []string{
 	"unpair",
 	"sendText",
 	"sendPoll",
+	"getPollSendReceipt",
+	"releasePollSendReceipt",
+	"releasePollSendReceiptsByOwner",
+	"reactivatePollSendHistoryOwner",
 	"getPollVotes",
 	"deleteArchiveShadows",
 	"pruneArchiveShadows",
@@ -82,6 +87,7 @@ var supportedMethods = []string{
 	"setAccountDisplayName",
 	"getGroupMetadataSnapshot",
 	"getGroupParticipants",
+	"getGroupParticipantSnapshot",
 	"getGroupCapabilities",
 	"createGroup",
 	"createCommunity",
@@ -165,6 +171,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/unpair", s.handleUnpair)
 	mux.HandleFunc("POST /v1/send/text", s.handleSendText)
 	mux.HandleFunc("POST /v1/send/poll", s.handleSendPoll)
+	mux.HandleFunc("GET /v1/send/poll/receipt", s.handlePollSendReceipt)
+	mux.HandleFunc("DELETE /v1/send/poll/receipt", s.handleReleasePollSendReceipt)
+	mux.HandleFunc("DELETE /v1/send/poll/receipts", s.handleReleasePollSendReceiptsByOwner)
+	mux.HandleFunc("POST /v1/send/poll/history-owner/reactivate", s.handleReactivatePollSendHistoryOwner)
 	mux.HandleFunc("GET /v1/polls/{messageId}/votes", s.handlePollVotes)
 	mux.HandleFunc("POST /v1/archive-shadows/delete", s.handleDeleteArchiveShadows)
 	mux.HandleFunc("POST /v1/archive-shadows/prune", s.handlePruneArchiveShadows)
@@ -190,6 +200,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/account/display-name", s.handleSetAccountDisplayName)
 	mux.HandleFunc("GET /v1/groups/{jid}/metadata", s.handleGroupMetadata)
 	mux.HandleFunc("GET /v1/groups/{jid}/participants", s.handleGroupParticipants)
+	mux.HandleFunc("GET /v1/groups/{jid}/participant-snapshot", s.handleGroupParticipantSnapshot)
 	mux.HandleFunc("GET /v1/groups/{jid}/capabilities", s.handleGroupCapabilities)
 	mux.HandleFunc("POST /v1/groups/create", s.handleCreateGroup)
 	mux.HandleFunc("POST /v1/communities/create", s.handleCreateCommunity)
@@ -394,6 +405,24 @@ func (s *Server) handleSendPoll(w http.ResponseWriter, r *http.Request) {
 		writeCodedError(w, http.StatusBadRequest, "poll_content_invalid", err.Error())
 		return
 	}
+	historyHoldOwner := ""
+	if request.HistoryHoldOwner != nil {
+		historyHoldOwner, err = normalizedHistoryHoldOwner(*request.HistoryHoldOwner)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
+	var notAfter *time.Time
+	if strings.TrimSpace(request.NotAfter) != "" {
+		parsed, parseErr := time.Parse(time.RFC3339Nano, strings.TrimSpace(request.NotAfter))
+		if parseErr != nil {
+			writeCodedError(w, http.StatusBadRequest, "send_constraint_invalid", "notAfter must be an RFC3339 timestamp")
+			return
+		}
+		parsed = parsed.UTC()
+		notAfter = &parsed
+	}
 	client, chat, ok := s.clientAndChat(w, request.ChatID)
 	if !ok {
 		return
@@ -416,6 +445,154 @@ func (s *Server) handleSendPoll(w http.ResponseWriter, r *http.Request) {
 	if len(pollSecret) > 0 {
 		message.MessageContextInfo.MessageSecret = pollSecret
 	}
+	idempotencyKey, err := normalizedIdempotencyKey(request.IdempotencyKey)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if historyHoldOwner != "" && idempotencyKey == "" {
+		writeError(w, http.StatusBadRequest, "historyHoldOwner requires idempotencyKey")
+		return
+	}
+	var registry pollRegistry
+	var accountID string
+	var receiptClaimToken string
+	var receiptClaimFresh bool
+	if idempotencyKey != "" {
+		registry, accountID, err = s.pollRegistryAndAccount()
+		if err != nil {
+			writeError(w, http.StatusServiceUnavailable, err.Error())
+			return
+		}
+		receiptClaimToken, err = outboundReceiptClaimToken()
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		attempt, claimErr := registry.ClaimOutboundPollSend(
+			r.Context(),
+			accountID,
+			chat.String(),
+			idempotencyKey,
+			outboundPollPayloadSHA256(question, options, request.AllowMultipleAnswers),
+			string(extra.ID),
+			historyHoldOwner,
+			receiptClaimToken,
+		)
+		if claimErr != nil {
+			if errors.Is(claimErr, errOutboundPollHistoryOwnerFenced) {
+				writeCodedError(
+					w,
+					http.StatusConflict,
+					"history_hold_owner_fenced",
+					"poll history owner is inactive after durable data purge",
+				)
+				return
+			}
+			if errors.Is(claimErr, errOutboundPollReceiptReleased) {
+				writeCodedError(
+					w,
+					http.StatusConflict,
+					"poll_receipt_released",
+					"poll receipt was durably released and cannot be reused",
+				)
+				return
+			}
+			writeCodedError(w, http.StatusConflict, "idempotency_conflict", claimErr.Error())
+			return
+		}
+		if attempt.Status == "accepted" {
+			writeJSON(w, http.StatusOK, outboundSendResponseFromReceipt(attempt))
+			return
+		}
+		receiptClaimFresh = attempt.NewlyInserted
+		if attempt.ClaimToken != receiptClaimToken {
+			writeCodedError(w, http.StatusConflict, "delivery_outcome_unknown", "an idempotent poll send attempt is still unresolved")
+			return
+		}
+		if historyHoldOwner != "" {
+			outbound, guardedErr := s.sendPollWithHistoryOwnerGuard(
+				r.Context(), registry, accountID, chat, idempotencyKey, historyHoldOwner,
+				receiptClaimToken, receiptClaimFresh, notAfter, client, message, extra,
+			)
+			if guardedErr != nil {
+				switch {
+				case errors.Is(guardedErr, errOutboundPollHistoryOwnerFenced):
+					writeCodedError(
+						w,
+						http.StatusConflict,
+						"history_hold_owner_fenced",
+						"poll history owner is inactive after durable data purge",
+					)
+				case errors.Is(guardedErr, errHeldPollPriorOutcomeUnknown):
+					writeCodedError(
+						w,
+						http.StatusConflict,
+						"delivery_outcome_unknown",
+						"a prior idempotent poll send attempt may already have reached WhatsApp",
+					)
+				case errors.Is(guardedErr, errHeldPollSendConstraintExpired):
+					writeCodedError(
+						w,
+						http.StatusConflict,
+						"send_constraint_expired",
+						"poll send deadline expired before provider delivery",
+					)
+				default:
+					writeError(w, http.StatusInternalServerError, guardedErr.Error())
+				}
+				return
+			}
+			writeJSON(w, http.StatusOK, outbound)
+			return
+		}
+		if err := registerPendingOutboundPollCreation(
+			r.Context(), registry, accountID, chat.String(), string(extra.ID), message,
+		); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		creation, creationFound, resolveErr := registry.ResolveCreation(r.Context(), accountID, string(extra.ID))
+		if resolveErr != nil {
+			writeError(w, http.StatusInternalServerError, resolveErr.Error())
+			return
+		}
+		if creationFound && creation.OutboundState == outboundPollCreationAccepted {
+			receipt, acceptErr := registry.AcceptOutboundPollSend(
+				r.Context(), accountID, chat.String(), idempotencyKey, receiptClaimToken,
+				creation.CanonicalMessageID, creation.ChatID, creation.CreatedAt,
+			)
+			if acceptErr != nil {
+				writeError(w, http.StatusInternalServerError, acceptErr.Error())
+				return
+			}
+			writeJSON(w, http.StatusOK, outboundSendResponseFromReceipt(receipt))
+			return
+		}
+	}
+	if notAfter != nil && !time.Now().UTC().Before(*notAfter) {
+		if registry != nil {
+			definitelyNotSent, releaseErr := releaseExpiredOutboundPollSendClaim(
+				r.Context(), registry, accountID, chat.String(), idempotencyKey,
+				receiptClaimToken, receiptClaimFresh,
+			)
+			if releaseErr != nil {
+				writeError(w, http.StatusInternalServerError, releaseErr.Error())
+				return
+			}
+			if !definitelyNotSent {
+				writeCodedError(
+					w,
+					http.StatusConflict,
+					"delivery_outcome_unknown",
+					"a prior idempotent poll send attempt may already have reached WhatsApp",
+				)
+				return
+			}
+		}
+		writeCodedError(w, http.StatusConflict, "send_constraint_expired", "poll send deadline expired before provider delivery")
+		return
+	}
 	response, err := client.SendMessage(r.Context(), chat, message, extra)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -433,7 +610,305 @@ func (s *Server) handleSendPoll(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	if registry != nil {
+		if response.Timestamp.IsZero() {
+			writeError(w, http.StatusInternalServerError, "WhatsApp accepted the poll without an authoritative acceptance timestamp")
+			return
+		}
+		if promoteErr := registry.PromotePendingOutboundCreation(
+			r.Context(), accountID, outbound.MessageID, response.Timestamp,
+		); promoteErr != nil {
+			writeError(w, http.StatusInternalServerError, promoteErr.Error())
+			return
+		}
+		receipt, receiptErr := registry.AcceptOutboundPollSend(
+			r.Context(), accountID, chat.String(), idempotencyKey, receiptClaimToken,
+			outbound.MessageID, outbound.RemoteChatID, response.Timestamp,
+		)
+		if receiptErr != nil {
+			writeError(w, http.StatusInternalServerError, receiptErr.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, outboundSendResponseFromReceipt(receipt))
+		return
+	}
 	writeJSON(w, http.StatusOK, outbound)
+}
+
+var (
+	errHeldPollPriorOutcomeUnknown   = errors.New("prior held poll send outcome is unknown")
+	errHeldPollSendConstraintExpired = errors.New("held poll send constraint expired")
+)
+
+func (s *Server) sendPollWithHistoryOwnerGuard(
+	ctx context.Context,
+	registry pollRegistry,
+	accountID string,
+	chat types.JID,
+	idempotencyKey string,
+	historyHoldOwner string,
+	claimToken string,
+	claimFresh bool,
+	notAfter *time.Time,
+	client *whatsmeow.Client,
+	message *waE2E.Message,
+	extra whatsmeow.SendRequestExtra,
+) (rpc.OutboundSendResponse, error) {
+	var outbound rpc.OutboundSendResponse
+	err := registry.WithOutboundPollSendHistoryOwner(
+		ctx,
+		accountID,
+		chat.String(),
+		idempotencyKey,
+		historyHoldOwner,
+		claimToken,
+		func() error {
+			if err := registerPendingOutboundPollCreation(
+				ctx, registry, accountID, chat.String(), string(extra.ID), message,
+			); err != nil {
+				return err
+			}
+			creation, found, err := registry.ResolveCreation(ctx, accountID, string(extra.ID))
+			if err != nil {
+				return err
+			}
+			if found && creation.OutboundState == outboundPollCreationAccepted {
+				receipt, err := registry.AcceptOutboundPollSend(
+					ctx, accountID, chat.String(), idempotencyKey, claimToken,
+					creation.CanonicalMessageID, creation.ChatID, creation.CreatedAt,
+				)
+				if err != nil {
+					return err
+				}
+				outbound = outboundSendResponseFromReceipt(receipt)
+				return nil
+			}
+			if notAfter != nil && !time.Now().UTC().Before(*notAfter) {
+				definitelyNotSent, err := releaseExpiredOutboundPollSendClaim(
+					ctx, registry, accountID, chat.String(), idempotencyKey, claimToken, claimFresh,
+				)
+				if err != nil {
+					return err
+				}
+				if !definitelyNotSent {
+					return errHeldPollPriorOutcomeUnknown
+				}
+				return errHeldPollSendConstraintExpired
+			}
+			response, err := client.SendMessage(ctx, chat, message, extra)
+			if err != nil {
+				return err
+			}
+			normalized, stored := s.storeOutboundMessage(chat, response.ID, message)
+			if !stored {
+				return errors.New("sent poll could not be normalized for durable readback")
+			}
+			outbound = s.outboundSendResponse(chat, response)
+			normalized.ID = outbound.MessageID
+			normalized.ChatID = outbound.RemoteChatID
+			if err := s.registerPollCreation(ctx, normalized, nil, message); err != nil {
+				return err
+			}
+			if response.Timestamp.IsZero() {
+				return errors.New("WhatsApp accepted the poll without an authoritative acceptance timestamp")
+			}
+			if err := registry.PromotePendingOutboundCreation(
+				ctx, accountID, outbound.MessageID, response.Timestamp,
+			); err != nil {
+				return err
+			}
+			receipt, err := registry.AcceptOutboundPollSend(
+				ctx, accountID, chat.String(), idempotencyKey, claimToken,
+				outbound.MessageID, outbound.RemoteChatID, response.Timestamp,
+			)
+			if err != nil {
+				return err
+			}
+			outbound = outboundSendResponseFromReceipt(receipt)
+			return nil
+		},
+	)
+	return outbound, err
+}
+
+func releaseExpiredOutboundPollSendClaim(
+	ctx context.Context,
+	registry pollRegistry,
+	accountID string,
+	chatID string,
+	idempotencyKey string,
+	claimToken string,
+	newlyInserted bool,
+) (bool, error) {
+	if !newlyInserted {
+		return false, nil
+	}
+	if err := registry.ReleaseOutboundPollSendClaim(
+		ctx, accountID, chatID, idempotencyKey, claimToken,
+	); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func (s *Server) handlePollSendReceipt(w http.ResponseWriter, r *http.Request) {
+	chat, err := parseJID(r.URL.Query().Get("chatId"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	idempotencyKey, err := normalizedIdempotencyKey(r.URL.Query().Get("idempotencyKey"))
+	if err != nil || idempotencyKey == "" {
+		if err == nil {
+			err = errors.New("idempotencyKey is required")
+		}
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	registry, accountID, err := s.pollRegistryAndAccount()
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, err.Error())
+		return
+	}
+	receipt, found, err := registry.ReadOutboundPollSend(r.Context(), accountID, chat.String(), idempotencyKey)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if !found {
+		writeJSON(w, http.StatusOK, rpc.OutboundSendReceiptResponse{Status: "absent", ProviderID: providerID})
+		return
+	}
+	if receipt.ReleasedAt != nil {
+		writeJSON(w, http.StatusOK, rpc.OutboundSendReceiptResponse{Status: "absent", ProviderID: providerID})
+		return
+	}
+	if receipt.Status == "pending" && receipt.ClaimToken != "" && receipt.ProviderMessageID != "" {
+		creation, creationFound, resolveErr := registry.ResolveCreation(
+			r.Context(), accountID, receipt.ProviderMessageID,
+		)
+		if resolveErr != nil {
+			writeError(w, http.StatusInternalServerError, resolveErr.Error())
+			return
+		}
+		if creationFound && creation.ChatID == chat.String() && !creation.CreatedAt.IsZero() &&
+			creation.OutboundState == outboundPollCreationAccepted {
+			healed, acceptErr := registry.AcceptOutboundPollSend(
+				r.Context(), accountID, chat.String(), idempotencyKey, receipt.ClaimToken,
+				creation.CanonicalMessageID, creation.ChatID, creation.CreatedAt,
+			)
+			if acceptErr == nil {
+				receipt = healed
+			} else {
+				// A concurrent send/receipt reconciliation may have accepted the same
+				// deterministic stanza after our first read. Re-read before reporting
+				// an unresolved outcome.
+				latest, latestFound, latestErr := registry.ReadOutboundPollSend(
+					r.Context(), accountID, chat.String(), idempotencyKey,
+				)
+				if latestErr != nil {
+					writeError(w, http.StatusInternalServerError, latestErr.Error())
+					return
+				}
+				if latestFound {
+					receipt = latest
+				}
+			}
+		}
+	}
+	if receipt.Status != "accepted" {
+		writeJSON(w, http.StatusOK, rpc.OutboundSendReceiptResponse{Status: "unknown", ProviderID: providerID})
+		return
+	}
+	response := outboundSendResponseFromReceipt(receipt)
+	writeJSON(w, http.StatusOK, rpc.OutboundSendReceiptResponse{
+		Status:       "found",
+		ProviderID:   providerID,
+		MessageID:    response.MessageID,
+		RemoteChatID: response.RemoteChatID,
+		AcceptedAt:   response.AcceptedAt,
+	})
+}
+
+func (s *Server) handleReleasePollSendReceipt(w http.ResponseWriter, r *http.Request) {
+	chat, err := parseJID(r.URL.Query().Get("chatId"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	idempotencyKey, err := normalizedIdempotencyKey(r.URL.Query().Get("idempotencyKey"))
+	if err != nil || idempotencyKey == "" {
+		if err == nil {
+			err = errors.New("idempotencyKey is required")
+		}
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	historyHoldOwner, err := normalizedHistoryHoldOwner(r.URL.Query().Get("historyHoldOwner"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	registry, accountID, err := s.pollRegistryAndAccount()
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, err.Error())
+		return
+	}
+	released, err := registry.ReleaseOutboundPollSendReceipt(
+		r.Context(), accountID, chat.String(), idempotencyKey, historyHoldOwner,
+	)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, rpc.OutboundSendReceiptReleaseResponse{Released: released})
+}
+
+func (s *Server) handleReleasePollSendReceiptsByOwner(w http.ResponseWriter, r *http.Request) {
+	historyHoldOwner, err := normalizedHistoryHoldOwner(r.URL.Query().Get("historyHoldOwner"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	registry, accountID, err := s.pollRegistryAndAccount()
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, err.Error())
+		return
+	}
+	released, err := registry.ReleaseOutboundPollSendReceiptsByOwner(
+		r.Context(), accountID, historyHoldOwner,
+	)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, rpc.OutboundSendReceiptsReleaseResponse{Released: released})
+}
+
+func (s *Server) handleReactivatePollSendHistoryOwner(w http.ResponseWriter, r *http.Request) {
+	var request rpc.PollHistoryOwnerRequest
+	if err := decodeRequiredJSON(r, &request); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	historyHoldOwner, err := normalizedHistoryHoldOwner(request.HistoryHoldOwner)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	registry, accountID, err := s.pollRegistryAndAccount()
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, err.Error())
+		return
+	}
+	reactivated, err := registry.ReactivateOutboundPollSendHistoryOwner(
+		r.Context(), accountID, historyHoldOwner,
+	)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, rpc.PollHistoryOwnerReactivationResponse{Reactivated: reactivated})
 }
 
 func (s *Server) handlePollVotes(w http.ResponseWriter, r *http.Request) {
@@ -461,47 +936,54 @@ func (s *Server) handlePollVotes(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, err.Error())
 		return
 	}
-	creation, votes, found, err := registry.ReadVotes(r.Context(), accountID, messageID, asOf)
+	creation, votes, completeThrough, found, err := registry.ReadVotes(r.Context(), accountID, messageID, asOf)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	if !found {
 		writeJSON(w, http.StatusOK, rpc.PollVoteReadback{
-			PollWaMsgID: messageID,
-			Coverage:    "incomplete",
-			Source:      providerID,
-			Votes:       []rpc.PollVoteUpdate{},
-			Reason:      "poll_not_registered",
+			PollWaMsgID:     messageID,
+			Coverage:        "incomplete",
+			Source:          providerID,
+			Votes:           []rpc.PollVoteUpdate{},
+			CompleteThrough: completeThrough.Format(time.RFC3339Nano),
+			Reason:          "poll_not_registered",
 		})
 		return
 	}
 	if asOf != nil {
 		reason := ""
 		switch {
-		case asOf.After(time.Now().UTC()):
+		case asOf.After(completeThrough):
 			reason = "as_of_in_future"
 		case creation.VoteHistoryStartedAt == nil:
 			reason = "poll_vote_history_unavailable"
+		case creation.VoteReceiptHistoryStartedAt == nil:
+			reason = "poll_vote_receipt_history_unavailable"
 		case asOf.Before(*creation.VoteHistoryStartedAt):
 			reason = "as_of_predates_poll_vote_history"
+		case asOf.Before(*creation.VoteReceiptHistoryStartedAt):
+			reason = "as_of_predates_poll_vote_receipt_history"
 		}
 		if reason != "" {
 			writeJSON(w, http.StatusOK, rpc.PollVoteReadback{
-				PollWaMsgID: creation.CanonicalMessageID,
-				Coverage:    "incomplete",
-				Source:      providerID,
-				Votes:       []rpc.PollVoteUpdate{},
-				Reason:      reason,
+				PollWaMsgID:     creation.CanonicalMessageID,
+				Coverage:        "incomplete",
+				Source:          providerID,
+				Votes:           []rpc.PollVoteUpdate{},
+				CompleteThrough: completeThrough.Format(time.RFC3339Nano),
+				Reason:          reason,
 			})
 			return
 		}
 	}
 	writeJSON(w, http.StatusOK, rpc.PollVoteReadback{
-		PollWaMsgID: creation.CanonicalMessageID,
-		Coverage:    "complete",
-		Source:      providerID,
-		Votes:       votes,
+		PollWaMsgID:     creation.CanonicalMessageID,
+		Coverage:        "complete",
+		Source:          providerID,
+		Votes:           votes,
+		CompleteThrough: completeThrough.Format(time.RFC3339Nano),
 	})
 }
 
@@ -1187,16 +1669,43 @@ func (s *Server) handleGroupParticipants(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
+	writeJSON(w, http.StatusOK, groupParticipants(r.Context(), client, info))
+}
+
+func (s *Server) handleGroupParticipantSnapshot(w http.ResponseWriter, r *http.Request) {
+	info, client, ok := s.groupInfoResponse(w, r)
+	if !ok {
+		return
+	}
+	botWID := strings.TrimSpace(s.currentBotWid())
+	if botWID == "" {
+		writeError(w, http.StatusServiceUnavailable, "authoritative bot identity is unavailable")
+		return
+	}
+	participants := groupParticipants(r.Context(), client, info)
+	writeJSON(w, http.StatusOK, rpc.GroupParticipantSnapshot{
+		Participants: participants,
+		ProviderID:   providerID,
+		ObservedAt:   time.Now().UTC().Format(time.RFC3339Nano),
+		BotWID:       botWID,
+	})
+}
+
+func groupParticipants(
+	ctx context.Context,
+	client *whatsmeow.Client,
+	info *types.GroupInfo,
+) []rpc.GroupParticipant {
 	participants := make([]rpc.GroupParticipant, 0, len(info.Participants))
 	for _, participant := range info.Participants {
 		participants = append(participants, rpc.GroupParticipant{
 			WID:          participant.JID.String(),
-			DisplayName:  groupParticipantDisplayName(r.Context(), client, participant),
+			DisplayName:  groupParticipantDisplayName(ctx, client, participant),
 			IsAdmin:      participant.IsAdmin,
 			IsSuperAdmin: participant.IsSuperAdmin,
 		})
 	}
-	writeJSON(w, http.StatusOK, participants)
+	return participants
 }
 
 func (s *Server) handleGroupCapabilities(w http.ResponseWriter, r *http.Request) {
@@ -2096,11 +2605,57 @@ func (s *Server) outboundSendResponse(chat types.JID, response whatsmeow.SendRes
 	if senderWid == "" {
 		senderWid = s.currentBotWid()
 	}
-	return rpc.OutboundSendResponse{
+	outbound := rpc.OutboundSendResponse{
 		MessageID:    serializeMessageID(true, chat.String(), string(response.ID), senderWid),
 		RemoteChatID: chat.String(),
 		AddressMode:  addressMode(chat),
 	}
+	if !response.Timestamp.IsZero() {
+		outbound.AcceptedAt = response.Timestamp.UTC().Format(time.RFC3339Nano)
+	}
+	return outbound
+}
+
+func outboundSendResponseFromReceipt(receipt outboundPollSendAttempt) rpc.OutboundSendResponse {
+	response := rpc.OutboundSendResponse{
+		MessageID:    receipt.MessageID,
+		RemoteChatID: receipt.RemoteChatID,
+		AddressMode:  addressModeFromRemoteChatID(receipt.RemoteChatID),
+	}
+	if receipt.AcceptedAt != nil {
+		response.AcceptedAt = receipt.AcceptedAt.UTC().Format(time.RFC3339Nano)
+	}
+	return response
+}
+
+func addressModeFromRemoteChatID(chatID string) string {
+	chat, err := parseJID(chatID)
+	if err != nil {
+		return ""
+	}
+	return addressMode(chat)
+}
+
+func outboundPollPayloadSHA256(question string, options []string, allowMultipleAnswers bool) string {
+	payload, _ := json.Marshal(struct {
+		Question             string   `json:"question"`
+		Options              []string `json:"options"`
+		AllowMultipleAnswers bool     `json:"allowMultipleAnswers"`
+	}{
+		Question:             question,
+		Options:              options,
+		AllowMultipleAnswers: allowMultipleAnswers,
+	})
+	digest := sha256.Sum256(payload)
+	return hex.EncodeToString(digest[:])
+}
+
+func outboundReceiptClaimToken() (string, error) {
+	value := make([]byte, 16)
+	if _, err := cryptorand.Read(value); err != nil {
+		return "", fmt.Errorf("generate outbound poll receipt claim: %w", err)
+	}
+	return hex.EncodeToString(value), nil
 }
 
 func idempotentSendRequestExtra(chat types.JID, rawKey string) (whatsmeow.SendRequestExtra, error) {
@@ -2131,6 +2686,17 @@ func normalizedIdempotencyKey(rawKey string) (string, error) {
 		return "", errors.New("idempotencyKey must not exceed 512 bytes")
 	}
 	return key, nil
+}
+
+func normalizedHistoryHoldOwner(rawOwner string) (string, error) {
+	owner := strings.TrimSpace(rawOwner)
+	if owner == "" {
+		return "", errors.New("historyHoldOwner is required")
+	}
+	if len(owner) > 256 {
+		return "", errors.New("historyHoldOwner must not exceed 256 bytes")
+	}
+	return owner, nil
 }
 
 type parsedSerializedMessageID struct {
@@ -2882,6 +3448,36 @@ func (s *Server) pollRegistryAndAccount() (pollRegistry, string, error) {
 	return s.polls, accountID, nil
 }
 
+func registerPendingOutboundPollCreation(
+	ctx context.Context,
+	registry pollRegistry,
+	accountID string,
+	chatID string,
+	stanzaID string,
+	raw *waE2E.Message,
+) error {
+	creationMessage := pollCreation(raw)
+	if creationMessage == nil {
+		return errors.New("outbound poll content is unavailable for pending registration")
+	}
+	createdAt := time.Now().UTC()
+	canonicalMessageID := serializeMessageID(true, chatID, stanzaID, accountID)
+	if canonicalMessageID == "" {
+		return errors.New("outbound poll identity is unavailable for pending registration")
+	}
+	return registry.RegisterPendingOutboundCreation(ctx, pollCreationRecord{
+		AccountID:                   accountID,
+		CanonicalMessageID:          canonicalMessageID,
+		StanzaID:                    stanzaID,
+		ChatID:                      chatID,
+		CreatorWID:                  accountID,
+		Options:                     pollCreationOptionRecords(creationMessage),
+		CreatedAt:                   createdAt,
+		VoteHistoryStartedAt:        &createdAt,
+		VoteReceiptHistoryStartedAt: &createdAt,
+	})
+}
+
 func (s *Server) registerPollCreation(
 	ctx context.Context,
 	normalized rpc.NormalizedMessage,
@@ -2922,6 +3518,42 @@ func (s *Server) registerPollCreationWithHistory(
 	if err != nil {
 		return fmt.Errorf("parse poll creation message id: %w", err)
 	}
+	options := pollCreationOptionRecords(creationMessage)
+	creatorWID := normalized.AuthorWID
+	if creatorWID == "" {
+		creatorWID = normalized.SenderWID
+	}
+	if creatorWID == "" && parsed.fromMe {
+		creatorWID = accountID
+	}
+	createdAt := time.Now().UTC()
+	if parsedAt, parseErr := time.Parse(time.RFC3339Nano, normalized.Timestamp); parseErr == nil {
+		createdAt = parsedAt.UTC()
+	}
+	var voteHistoryStartedAt *time.Time
+	var voteReceiptHistoryStartedAt *time.Time
+	if authoritativeHistory {
+		startedAt := createdAt
+		voteHistoryStartedAt = &startedAt
+		voteReceiptHistoryStartedAt = &startedAt
+	}
+	return registry.RegisterCreation(ctx, pollCreationRecord{
+		AccountID:                   accountID,
+		CanonicalMessageID:          normalized.ID,
+		StanzaID:                    parsed.stanzaID,
+		ChatID:                      normalized.ChatID,
+		CreatorWID:                  creatorWID,
+		Options:                     options,
+		CreatedAt:                   createdAt,
+		VoteHistoryStartedAt:        voteHistoryStartedAt,
+		VoteReceiptHistoryStartedAt: voteReceiptHistoryStartedAt,
+	})
+}
+
+func pollCreationOptionRecords(creationMessage *waE2E.PollCreationMessage) []pollOptionRecord {
+	if creationMessage == nil {
+		return []pollOptionRecord{}
+	}
 	names := make([]string, 0, len(creationMessage.GetOptions()))
 	for _, option := range creationMessage.GetOptions() {
 		if name := strings.TrimSpace(option.GetOptionName()); name != "" {
@@ -2940,32 +3572,7 @@ func (s *Server) registerPollCreationWithHistory(
 			Number: pollOptionNumber(name),
 		})
 	}
-	creatorWID := normalized.AuthorWID
-	if creatorWID == "" {
-		creatorWID = normalized.SenderWID
-	}
-	if creatorWID == "" && parsed.fromMe {
-		creatorWID = accountID
-	}
-	createdAt := time.Now().UTC()
-	if parsedAt, parseErr := time.Parse(time.RFC3339Nano, normalized.Timestamp); parseErr == nil {
-		createdAt = parsedAt.UTC()
-	}
-	var voteHistoryStartedAt *time.Time
-	if authoritativeHistory {
-		startedAt := createdAt
-		voteHistoryStartedAt = &startedAt
-	}
-	return registry.RegisterCreation(ctx, pollCreationRecord{
-		AccountID:            accountID,
-		CanonicalMessageID:   normalized.ID,
-		StanzaID:             parsed.stanzaID,
-		ChatID:               normalized.ChatID,
-		CreatorWID:           creatorWID,
-		Options:              options,
-		CreatedAt:            createdAt,
-		VoteHistoryStartedAt: voteHistoryStartedAt,
-	})
+	return options
 }
 
 func pollUpdateMessage(message *waE2E.Message) *waE2E.PollUpdateMessage {
