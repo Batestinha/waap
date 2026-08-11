@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { buildGroupParticipantIdentityEvidence } from '../../src/platform/identity/groupParticipantIdentityEvidence';
 import {
+  BaileysCommunityCandidateCreatedResponseError,
   buildBaileysCommunityCandidateCreateIq,
   parseBaileysCommunityCandidateCreateResponse
 } from '../../src/platform/transport/baileysCommunityCandidateCreate';
@@ -290,37 +291,64 @@ describe('Baileys community candidate group-create protocol boundary', () => {
   });
 
   it('rejects a creator row whose provider aliases contradict IAS evidence', () => {
-    expect(() => parseBaileysCommunityCandidateCreateResponse(
-      identityAddresses,
-      createResponse({
-        participantRows: [{
-          tag: 'participant',
-          attrs: {
-            jid: creatorLid,
-            phone_number: '351999999999@s.whatsapp.net'
-          }
-        }]
-      }),
-      expected()
-    )).toThrow(/contradicts the other authoritative aliases/);
+    const failure = parseFailure(createResponse({
+      participantRows: [{
+        tag: 'participant',
+        attrs: {
+          jid: creatorLid,
+          phone_number: '351999999999@s.whatsapp.net'
+        }
+      }]
+    }));
+
+    expect(failure).toBeInstanceOf(BaileysCommunityCandidateCreatedResponseError);
+    expect(failure).toMatchObject({
+      created: {
+        groupJid: '120363400000000001@g.us',
+        subject: 'Event group'
+      },
+      message: expect.stringMatching(/contradicts the other authoritative aliases/)
+    });
+  });
+
+  it('preserves the exact created envelope when a sibling is malformed', () => {
+    const failure = parseFailure({
+      tag: 'iq',
+      attrs: { id: 'create-request-1', type: 'result', from: '@g.us' },
+      content: [createGroupNode(), { tag: 'provider_extension', attrs: { version: 2 } }]
+    });
+
+    expect(failure).toBeInstanceOf(BaileysCommunityCandidateCreatedResponseError);
+    expect(failure).toMatchObject({
+      created: {
+        groupJid: '120363400000000001@g.us',
+        subject: 'Event group'
+      },
+      message: expect.stringContaining('malformed attributes')
+    });
   });
 
   it('rejects invite evidence that contradicts an accepted creator status', () => {
-    expect(() => parseBaileysCommunityCandidateCreateResponse(
-      identityAddresses,
-      createResponse({
-        participantRows: [{
-          tag: 'participant',
-          attrs: {
-            jid: creatorPn,
-            error: '200',
-            invite_code: 'impossible-invite-code',
-            invite_code_exp: '1786500000'
-          }
-        }]
-      }),
-      expected()
-    )).toThrow(/privacy-rejection status 403/);
+    const failure = parseFailure(createResponse({
+      participantRows: [{
+        tag: 'participant',
+        attrs: {
+          jid: creatorPn,
+          error: '200',
+          invite_code: 'impossible-invite-code',
+          invite_code_exp: '1786500000'
+        }
+      }]
+    }));
+
+    expect(failure).toBeInstanceOf(BaileysCommunityCandidateCreatedResponseError);
+    expect(failure).toMatchObject({
+      created: {
+        groupJid: '120363400000000001@g.us',
+        subject: 'Event group'
+      },
+      message: expect.stringMatching(/privacy-rejection status 403/)
+    });
   });
 
   it.each([
@@ -331,11 +359,6 @@ describe('Baileys community candidate group-create protocol boundary', () => {
       tag: 'iq',
       attrs: { id: 'create-request-1', type: 'result', from: '@g.us' },
       content: [createGroupNode(), createGroupNode()]
-    }],
-    ['malformed sibling attributes', {
-      tag: 'iq',
-      attrs: { id: 'create-request-1', type: 'result', from: '@g.us' },
-      content: [createGroupNode(), { tag: 'provider_extension', attrs: { version: 2 } }]
     }]
   ])('rejects a strict response with %s', (_label, response) => {
     expect(() => parseBaileysCommunityCandidateCreateResponse(
@@ -353,6 +376,19 @@ function expected() {
     subject: 'Event group',
     creatorEvidence
   };
+}
+
+function parseFailure(response: unknown): unknown {
+  try {
+    parseBaileysCommunityCandidateCreateResponse(
+      identityAddresses,
+      response,
+      expected()
+    );
+  } catch (error) {
+    return error;
+  }
+  throw new Error('Expected the community candidate response parser to fail.');
 }
 
 function createResponse(input: {
