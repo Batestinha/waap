@@ -545,8 +545,11 @@ describe('BaileysAdapter', () => {
       title: 'Launch Crew',
       participants: {
         '351900000001@s.whatsapp.net': {
+          statusCode: 200,
+          message: 'Fresh group metadata confirmed the initiating creator as a member.',
           isGroupCreator: false,
-          isInviteV4Sent: false
+          isInviteV4Sent: false,
+          requiredCreatorMembershipStatus: 'membership_confirmed'
         }
       },
       intendedParentCommunityJid: 'community@g.us',
@@ -727,6 +730,57 @@ describe('BaileysAdapter', () => {
     )).toHaveLength(0);
   });
 
+  it('checkpoints a technical creator outcome when the socket generation changes after raw creation', async () => {
+    const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
+    const baileys = fakeBaileysModule([], { connectionUpdates: [{ connection: 'open' }] });
+    const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, {
+      authPath,
+      importBaileys: async () => baileys
+    });
+    let releaseCreateResponse!: () => void;
+    const createResponseGate = new Promise<void>((resolve) => {
+      releaseCreateResponse = resolve;
+    });
+
+    await adapter.start({});
+    const socket = (baileys as { makeWASocket: ReturnType<typeof vi.fn> }).makeWASocket.mock.results[0]?.value as {
+      query: ReturnType<typeof vi.fn>;
+    };
+    const rawQuery = socket.query;
+    socket.query = vi.fn(async (...args: Parameters<typeof rawQuery>) => {
+      const result = await rawQuery(...args);
+      const request = args[0] as { content?: Array<{ tag?: string }> };
+      if (request.content?.[0]?.tag === 'create') {
+        await createResponseGate;
+      }
+      return result;
+    });
+
+    const candidate = adapter.createCommunitySubgroupCandidate(
+      'Launch Crew',
+      'community@g.us',
+      participantEvidence()
+    );
+    void candidate.catch(() => undefined);
+    await vi.waitFor(() => expect(rawQuery.mock.calls.some(
+      ([request]) => request.content?.[0]?.tag === 'create'
+    )).toBe(true));
+    const preparing = adapter.prepareLink();
+    releaseCreateResponse();
+
+    await expect(candidate).rejects.toMatchObject({
+      created: {
+        chatId: '120363400000000001@g.us',
+        participants: {
+          '351900000001@s.whatsapp.net': {
+            requiredCreatorMembershipStatus: 'technical_retry_pending'
+          }
+        }
+      }
+    });
+    await expect(preparing).resolves.toBeUndefined();
+  });
+
   it('uses fresh creator membership as final truth after a provisional raw 403', async () => {
     const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
     const baileys = fakeBaileysModule([], {
@@ -749,13 +803,14 @@ describe('BaileysAdapter', () => {
     );
 
     expect(candidate.participants['351900000001@s.whatsapp.net']).toEqual({
-      statusCode: 403,
-      message: expect.stringContaining('pending invite evidence'),
+      statusCode: 200,
+      message: expect.stringMatching(
+        /Fresh group metadata confirmed.*Raw create outcome:.*pending invite evidence/
+      ),
       isGroupCreator: false,
-      isInviteV4Sent: false
+      isInviteV4Sent: false,
+      requiredCreatorMembershipStatus: 'membership_confirmed'
     });
-    expect(candidate.participants['351900000001@s.whatsapp.net']?.requiredCreatorMembershipStatus)
-      .toBeUndefined();
   });
 
   it('checkpoints the exact created child when raw creator aliases contradict IAS', async () => {
@@ -1212,7 +1267,14 @@ describe('BaileysAdapter', () => {
 
     expect(failure).toBeInstanceOf(TransportCommunitySubgroupCandidateCreationError);
     expect(failure).toMatchObject({
-      created: { chatId: '120363400000000001@g.us' },
+      created: {
+        chatId: '120363400000000001@g.us',
+        participants: {
+          '351900000001@s.whatsapp.net': {
+            requiredCreatorMembershipStatus: 'technical_retry_pending'
+          }
+        }
+      },
       intendedParentCommunityJid: 'community@g.us'
     });
     expect(socket.communityLinkGroup).not.toHaveBeenCalled();

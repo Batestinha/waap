@@ -937,6 +937,7 @@ export class BaileysAdapter implements TransportAdapter {
         socket !== this.socket ||
         !this.ready
       ) {
+        created = withPendingCommunitySubgroupCreatorVerification(created, creatorEvidence);
         throw new TransportCommunitySubgroupCandidateCreationError(
           'baileys',
           platformWid(parentJid),
@@ -962,6 +963,7 @@ export class BaileysAdapter implements TransportAdapter {
             `${readiness.childMetadata.linkedParent}.`
           );
         }
+        created = withConfirmedCommunitySubgroupCreator(created, creatorEvidence);
         this.rememberGroups([readiness.childMetadata, readiness.parentMetadata]);
       } catch (error) {
         if (
@@ -975,6 +977,7 @@ export class BaileysAdapter implements TransportAdapter {
           this.rememberGroups([error.probe.childMetadata, error.probe.parentMetadata]);
           return communitySubgroupCandidateResult(created, parentJid, creatorEvidence);
         }
+        created = withPendingCommunitySubgroupCreatorVerification(created, creatorEvidence);
         throw new TransportCommunitySubgroupCandidateCreationError(
           'baileys',
           platformWid(parentJid),
@@ -2993,6 +2996,52 @@ function withMissingCommunitySubgroupCreator(
         isGroupCreator: false,
         isInviteV4Sent: false,
         requiredCreatorMembershipStatus: 'initial_create_missing'
+      }
+    }
+  };
+}
+
+function withConfirmedCommunitySubgroupCreator(
+  created: CreatedGroup,
+  creatorEvidence: GroupParticipantIdentityEvidence
+): CreatedGroup {
+  const creatorJid = creatorEvidence.providerTargets.baileys;
+  const rawOutcome = created.participants[creatorJid];
+  return {
+    ...created,
+    participants: {
+      ...created.participants,
+      [creatorJid]: {
+        statusCode: 200,
+        message: rawOutcome?.message
+          ? `Fresh group metadata confirmed the initiating creator as a member. Raw create outcome: ${rawOutcome.message}`
+          : 'Fresh group metadata confirmed the initiating creator as a member.',
+        isGroupCreator: false,
+        isInviteV4Sent: false,
+        requiredCreatorMembershipStatus: 'membership_confirmed'
+      }
+    }
+  };
+}
+
+function withPendingCommunitySubgroupCreatorVerification(
+  created: CreatedGroup,
+  creatorEvidence: GroupParticipantIdentityEvidence
+): CreatedGroup {
+  const creatorJid = creatorEvidence.providerTargets.baileys;
+  const rawOutcome = created.participants[creatorJid];
+  return {
+    ...created,
+    participants: {
+      ...created.participants,
+      [creatorJid]: {
+        ...rawOutcome,
+        message: rawOutcome?.message
+          ? `Fresh initiating-creator membership verification did not complete. Raw create outcome: ${rawOutcome.message}`
+          : 'Fresh initiating-creator membership verification did not complete.',
+        isGroupCreator: false,
+        isInviteV4Sent: false,
+        requiredCreatorMembershipStatus: 'technical_retry_pending'
       }
     }
   };
