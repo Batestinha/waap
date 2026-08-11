@@ -1,8 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  assertChatArchiveExportRenderCharacters,
   assertChatArchiveExportSize,
+  ChatArchiveExportMessageLimitError,
+  ChatArchiveExportRenderLimitError,
   ChatArchiveExportService,
   ChatArchiveExportTooLargeError,
+  MAX_CHAT_ARCHIVE_EXPORT_ESTIMATED_RENDER_CHARACTERS,
   type ChatArchiveExportSummary,
   type ChatArchiveSearchResult
 } from '../src/platform/chatArchive';
@@ -52,6 +56,284 @@ describe('ChatArchiveExportService', () => {
       chatTitle: 'Launch Group',
       format: 'pdf'
     });
+  });
+
+  it('rejects the default complete export before loading rows when the synchronous message limit is exceeded', async () => {
+    const listMessages = vi.fn();
+    const archive = {
+      listChats: vi.fn(async () => [{ chatId: 'group@g.us', chatDisplayName: 'Launch Group' }]),
+      measureMessages: vi.fn(async () => ({ messageCount: 20_001, bodyCharacterCount: 500_000 })),
+      listMessages
+    };
+    const service = new ChatArchiveExportService(
+      archive as never,
+      { canReadChat: vi.fn(async () => true) } as never
+    );
+
+    const exportPromise = service.exportChat({
+      actorWid: 'member@c.us',
+      chatId: 'group@g.us',
+      format: 'html'
+    });
+    await expect(exportPromise).rejects.toBeInstanceOf(ChatArchiveExportMessageLimitError);
+    await expect(exportPromise).rejects.toMatchObject({
+      code: 'archive_export_message_limit_exceeded',
+      statusCode: 422,
+      filename: 'launch-group-archive.html',
+      totalMessageCount: 20_001,
+      maxMessages: 20_000
+    });
+    expect(listMessages).not.toHaveBeenCalled();
+  });
+
+  it('keeps the newest bounded rows and records exact partial coverage when truncating oldest messages', async () => {
+    const archived = ['zero', 'one', 'two', 'three'].map((bodyText, index) => message(bodyText, {
+      searchDocumentId: `search-${index}`,
+      waMessageId: `row-${index}`,
+      waMsgId: `msg-${index}`,
+      timestamp: messageAt(index)
+    }));
+    const listMessages = vi.fn(async (input: { order?: 'asc' | 'desc'; limit?: number }) => {
+      const ordered = input.order === 'desc' ? [...archived].reverse() : archived;
+      return input.limit === undefined ? ordered : ordered.slice(0, input.limit);
+    });
+    const archive = {
+      listChats: vi.fn(async () => [{ chatId: 'group@g.us', chatDisplayName: 'Launch Group' }]),
+      measureMessages: vi.fn(async () => ({ messageCount: 4, bodyCharacterCount: 15 })),
+      listMessages
+    };
+    const service = new ChatArchiveExportService(
+      archive as never,
+      { canReadChat: vi.fn(async () => true) } as never
+    );
+
+    const document = await service.exportChat({
+      actorWid: 'member@c.us',
+      chatId: 'group@g.us',
+      format: 'json',
+      maxMessages: 2,
+      overflowStrategy: 'truncate_oldest'
+    });
+
+    expect(document).toMatchObject({
+      filename: 'launch-group-archive-partial.json',
+      messageCount: 2,
+      coverage: {
+        completeness: 'partial',
+        totalMessageCount: 4,
+        includedMessageCount: 2,
+        omittedMessageCount: 2,
+        includedRange: {
+          firstMessageAt: messageAt(2),
+          lastMessageAt: messageAt(3)
+        },
+        omittedRange: {
+          firstMessageAt: messageAt(0),
+          lastMessageAt: messageAt(1)
+        },
+        overflowStrategy: 'truncate_oldest'
+      }
+    });
+    const exported = JSON.parse(document.buffer.toString('utf8')) as {
+      coverage: Record<string, unknown>;
+      messages: Array<{ id: string }>;
+    };
+    expect(exported.coverage).toMatchObject({
+      completeness: 'partial',
+      totalMessageCount: 4,
+      includedMessageCount: 2,
+      omittedMessageCount: 2,
+      includedRange: {
+        firstMessageAt: messageAt(2).toISOString(),
+        lastMessageAt: messageAt(3).toISOString()
+      },
+      omittedRange: {
+        firstMessageAt: messageAt(0).toISOString(),
+        lastMessageAt: messageAt(1).toISOString()
+      },
+      overflowStrategy: 'truncate_oldest'
+    });
+    expect(exported.messages.map((entry) => entry.id)).toEqual(['msg-2', 'msg-3']);
+    expect(listMessages).toHaveBeenNthCalledWith(1, expect.objectContaining({
+      excludeHidden: true,
+      includeTimelineEventTargets: false,
+      limit: 3,
+      order: 'desc'
+    }));
+    expect(listMessages).toHaveBeenNthCalledWith(2, expect.objectContaining({ limit: 1, order: 'asc' }));
+  });
+
+  it.each(['html', 'txt', 'json', 'pdf'] as const)(
+    'labels newest-message truncation and coverage inside %s documents',
+    async (format) => {
+      const archived = ['zero', 'one', 'two', 'three'].map((bodyText, index) => message(bodyText, {
+        searchDocumentId: `search-${index}`,
+        waMessageId: `row-${index}`,
+        waMsgId: `msg-${index}`,
+        timestamp: messageAt(index)
+      }));
+      const archive = {
+        listChats: vi.fn(async () => [{ chatId: 'group@g.us', chatDisplayName: 'Launch Group' }]),
+        measureMessages: vi.fn(async () => ({ messageCount: 4, bodyCharacterCount: 15 })),
+        listMessages: vi.fn(async (input: { order?: 'asc' | 'desc'; limit?: number }) => {
+          const ordered = input.order === 'desc' ? [...archived].reverse() : archived;
+          return input.limit === undefined ? ordered : ordered.slice(0, input.limit);
+        })
+      };
+      const service = new ChatArchiveExportService(
+        archive as never,
+        { canReadChat: vi.fn(async () => true) } as never,
+        async (html) => Buffer.from(html)
+      );
+
+      const document = await service.exportChat({
+        actorWid: 'member@c.us',
+        chatId: 'group@g.us',
+        format,
+        maxMessages: 2,
+        overflowStrategy: 'truncate_newest'
+      });
+
+      expect(document.filename).toBe(`launch-group-archive-partial.${format}`);
+      expect(document.coverage).toMatchObject({
+        completeness: 'partial',
+        totalMessageCount: 4,
+        includedMessageCount: 2,
+        omittedMessageCount: 2,
+        includedRange: {
+          firstMessageAt: messageAt(0),
+          lastMessageAt: messageAt(1)
+        },
+        omittedRange: {
+          firstMessageAt: messageAt(2),
+          lastMessageAt: messageAt(3)
+        },
+        overflowStrategy: 'truncate_newest'
+      });
+      const rendered = document.buffer.toString('utf8');
+      if (format === 'json') {
+        const exported = JSON.parse(rendered) as { coverage: Record<string, unknown> };
+        expect(exported.coverage).toMatchObject({
+          completeness: 'partial',
+          includedMessageCount: 2,
+          omittedMessageCount: 2,
+          overflowStrategy: 'truncate_newest'
+        });
+      } else {
+        expect(rendered).toContain('Partial archive');
+        expect(rendered).toContain('Included messages: 2 of 4');
+        expect(rendered).toContain('Omitted messages: 2');
+        expect(rendered).toContain(`${messageAt(0).toISOString()} to ${messageAt(1).toISOString()}`);
+        expect(rendered).toContain(`${messageAt(2).toISOString()} to ${messageAt(3).toISOString()}`);
+        expect(rendered).toContain('Newest messages omitted; oldest messages included');
+      }
+    }
+  );
+
+  it.each(['html', 'txt', 'json', 'pdf'] as const)(
+    'records complete coverage inside %s documents',
+    async (format) => {
+      const archive = {
+        listChats: vi.fn(async () => [{ chatId: 'group@g.us', chatDisplayName: 'Launch Group' }]),
+        listMessages: vi.fn(async () => [message('one'), message('two')])
+      };
+      const service = new ChatArchiveExportService(
+        archive as never,
+        { canReadChat: vi.fn(async () => true) } as never,
+        async (html) => Buffer.from(html)
+      );
+
+      const document = await service.exportChat({
+        actorWid: 'member@c.us',
+        chatId: 'group@g.us',
+        format
+      });
+
+      expect(document.coverage).toMatchObject({
+        completeness: 'complete',
+        totalMessageCount: 2,
+        includedMessageCount: 2,
+        omittedMessageCount: 0,
+        omittedRange: null,
+        overflowStrategy: null
+      });
+      const rendered = document.buffer.toString('utf8');
+      if (format === 'json') {
+        expect(JSON.parse(rendered)).toMatchObject({
+          coverage: {
+            completeness: 'complete',
+            totalMessageCount: 2,
+            includedMessageCount: 2,
+            omittedMessageCount: 0
+          }
+        });
+      } else {
+        expect(rendered).toContain('Completeness: Complete');
+        expect(rendered).toContain('Included messages: 2 of 2');
+        expect(rendered).toContain('Omitted messages: 0');
+        expect(rendered).toContain('Omitted range: None');
+      }
+    }
+  );
+
+  it('rejects unsafe render estimates before loading message rows', async () => {
+    const listMessages = vi.fn();
+    const archive = {
+      listChats: vi.fn(async () => [{ chatId: 'group@g.us', chatDisplayName: 'Launch Group' }]),
+      measureMessages: vi.fn(async () => ({
+        messageCount: 1,
+        bodyCharacterCount: MAX_CHAT_ARCHIVE_EXPORT_ESTIMATED_RENDER_CHARACTERS
+      })),
+      listMessages
+    };
+    const service = new ChatArchiveExportService(
+      archive as never,
+      { canReadChat: vi.fn(async () => true) } as never
+    );
+
+    await expect(service.exportChat({
+      actorWid: 'member@c.us',
+      chatId: 'group@g.us',
+      format: 'html'
+    })).rejects.toMatchObject({
+      code: 'archive_export_render_limit_exceeded',
+      statusCode: 413,
+      messageCount: 1,
+      maxEstimatedCharacters: MAX_CHAT_ARCHIVE_EXPORT_ESTIMATED_RENDER_CHARACTERS
+    });
+    expect(listMessages).not.toHaveBeenCalled();
+  });
+
+  it('converts native string-length failures into a typed export error', async () => {
+    const archive = {
+      listChats: vi.fn(async () => [{ chatId: 'group@g.us', chatDisplayName: 'Launch Group' }]),
+      listMessages: vi.fn(async () => [message('one')])
+    };
+    const service = new ChatArchiveExportService(
+      archive as never,
+      { canReadChat: vi.fn(async () => true) } as never,
+      vi.fn(async () => {
+        throw new RangeError('Invalid string length');
+      })
+    );
+
+    await expect(service.exportChat({
+      actorWid: 'member@c.us',
+      chatId: 'group@g.us',
+      format: 'pdf'
+    })).rejects.toBeInstanceOf(ChatArchiveExportRenderLimitError);
+  });
+
+  it('validates explicit render limits', () => {
+    expect(() => assertChatArchiveExportRenderCharacters({
+      filename: 'archive.html',
+      mimeType: 'text/html',
+      chatTitle: 'Archive',
+      format: 'html',
+      messageCount: 1,
+      estimatedCharacters: 11,
+      maxEstimatedCharacters: 10
+    })).toThrow(ChatArchiveExportRenderLimitError);
   });
 
   it('exports the full retained chat as readable PDF by default', async () => {

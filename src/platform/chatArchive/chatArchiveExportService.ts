@@ -15,11 +15,16 @@ import { isChatArchiveRowVisible } from './chatArchiveVisibility';
 import puppeteer from 'puppeteer';
 
 export type ChatArchiveExportFormat = 'html' | 'txt' | 'json' | 'pdf';
+export type ChatArchiveExportOverflowStrategy = 'reject' | 'truncate_oldest' | 'truncate_newest';
+export type ChatArchiveExportCompleteness = 'complete' | 'partial';
 export type ChatArchivePdfRenderer = (html: string) => Promise<Buffer>;
 const DEFAULT_PDF_RENDER_CONCURRENCY = 1;
 const MAX_PDF_RENDER_CONCURRENCY = 4;
 const DEFAULT_EMBEDDED_MEDIA_MAX_BYTES = 48 * 1024 * 1024;
 const MAX_EMBEDDED_AVATAR_DATA_URL_CHARS = 2 * 1024 * 1024;
+export const DEFAULT_CHAT_ARCHIVE_EXPORT_MAX_MESSAGES = 20_000;
+export const MAX_CHAT_ARCHIVE_EXPORT_MESSAGES = 20_000;
+export const MAX_CHAT_ARCHIVE_EXPORT_ESTIMATED_RENDER_CHARACTERS = 128 * 1024 * 1024;
 const SAFE_INLINE_ARCHIVE_MEDIA_MIME_TYPES = new Set([
   'image/avif',
   'image/bmp',
@@ -64,8 +69,33 @@ export interface ChatArchiveExportInput {
   until?: Date | undefined;
   skipAuthorization?: boolean | undefined;
   maxBytes?: number | undefined;
+  /**
+   * Maximum primary archived messages in this synchronous export. When omitted,
+   * the platform safety maximum applies. Timeline events do not consume this limit.
+   */
+  maxMessages?: number | undefined;
+  /**
+   * `truncate_oldest` keeps the newest messages; `truncate_newest` keeps the oldest.
+   * The default is `reject`, which never silently creates a partial export.
+   */
+  overflowStrategy?: ChatArchiveExportOverflowStrategy | undefined;
   maxEmbeddedMediaBytes?: number | undefined;
   linkedMediaUrlForId?: ((mediaId: string) => string) | undefined;
+}
+
+export interface ChatArchiveExportMessageRange {
+  firstMessageAt: Date;
+  lastMessageAt: Date;
+}
+
+export interface ChatArchiveExportCoverage {
+  completeness: ChatArchiveExportCompleteness;
+  totalMessageCount: number;
+  includedMessageCount: number;
+  omittedMessageCount: number;
+  includedRange: ChatArchiveExportMessageRange | null;
+  omittedRange: ChatArchiveExportMessageRange | null;
+  overflowStrategy: Exclude<ChatArchiveExportOverflowStrategy, 'reject'> | null;
 }
 
 export interface ChatArchiveExportDocument {
@@ -77,6 +107,8 @@ export interface ChatArchiveExportDocument {
   placeholderMessageTypeCounts?: Record<string, number> | undefined;
   chatTitle: string;
   format: ChatArchiveExportFormat;
+  /** Present on documents produced by ChatArchiveExportService. Optional for legacy adapters. */
+  coverage?: ChatArchiveExportCoverage | undefined;
 }
 
 export interface ChatArchiveExportSummary {
@@ -86,6 +118,7 @@ export interface ChatArchiveExportSummary {
   messageCount: number;
   chatTitle: string;
   format: ChatArchiveExportFormat;
+  coverage?: ChatArchiveExportCoverage | undefined;
 }
 
 export interface ChatArchiveExportTooLargeDetails extends ChatArchiveExportSummary {
@@ -94,6 +127,7 @@ export interface ChatArchiveExportTooLargeDetails extends ChatArchiveExportSumma
 
 export class ChatArchiveExportTooLargeError extends Error {
   readonly code = 'archive_export_too_large' as const;
+  readonly statusCode = 413 as const;
   readonly filename: string;
   readonly mimeType: string;
   readonly sizeBytes: number;
@@ -101,6 +135,7 @@ export class ChatArchiveExportTooLargeError extends Error {
   readonly messageCount: number;
   readonly chatTitle: string;
   readonly format: ChatArchiveExportFormat;
+  readonly coverage: ChatArchiveExportCoverage | undefined;
 
   constructor(details: ChatArchiveExportTooLargeDetails) {
     super(
@@ -114,11 +149,89 @@ export class ChatArchiveExportTooLargeError extends Error {
     this.messageCount = details.messageCount;
     this.chatTitle = details.chatTitle;
     this.format = details.format;
+    this.coverage = details.coverage;
   }
 }
 
 export function isChatArchiveExportTooLargeError(error: unknown): error is ChatArchiveExportTooLargeError {
   return error instanceof ChatArchiveExportTooLargeError;
+}
+
+export interface ChatArchiveExportMessageLimitDetails {
+  filename: string;
+  mimeType: string;
+  chatTitle: string;
+  format: ChatArchiveExportFormat;
+  totalMessageCount: number;
+  maxMessages: number;
+}
+
+export class ChatArchiveExportMessageLimitError extends Error {
+  readonly code = 'archive_export_message_limit_exceeded' as const;
+  readonly statusCode = 422 as const;
+  readonly filename: string;
+  readonly mimeType: string;
+  readonly chatTitle: string;
+  readonly format: ChatArchiveExportFormat;
+  readonly totalMessageCount: number;
+  readonly maxMessages: number;
+
+  constructor(details: ChatArchiveExportMessageLimitDetails) {
+    super(
+      `Archive export ${details.filename} contains ${details.totalMessageCount} messages and exceeds the ${details.maxMessages}-message synchronous export limit.`
+    );
+    this.name = 'ChatArchiveExportMessageLimitError';
+    this.filename = details.filename;
+    this.mimeType = details.mimeType;
+    this.chatTitle = details.chatTitle;
+    this.format = details.format;
+    this.totalMessageCount = details.totalMessageCount;
+    this.maxMessages = details.maxMessages;
+  }
+}
+
+export function isChatArchiveExportMessageLimitError(error: unknown): error is ChatArchiveExportMessageLimitError {
+  return error instanceof ChatArchiveExportMessageLimitError;
+}
+
+export interface ChatArchiveExportRenderLimitDetails {
+  filename: string;
+  mimeType: string;
+  chatTitle: string;
+  format: ChatArchiveExportFormat;
+  messageCount: number;
+  estimatedCharacters: number;
+  maxEstimatedCharacters: number;
+}
+
+export class ChatArchiveExportRenderLimitError extends Error {
+  readonly code = 'archive_export_render_limit_exceeded' as const;
+  readonly statusCode = 413 as const;
+  readonly filename: string;
+  readonly mimeType: string;
+  readonly chatTitle: string;
+  readonly format: ChatArchiveExportFormat;
+  readonly messageCount: number;
+  readonly estimatedCharacters: number;
+  readonly maxEstimatedCharacters: number;
+
+  constructor(details: ChatArchiveExportRenderLimitDetails) {
+    super(
+      `Archive export ${details.filename} is estimated to require ${details.estimatedCharacters} rendered characters and exceeds the safe synchronous rendering limit.`
+    );
+    this.name = 'ChatArchiveExportRenderLimitError';
+    this.filename = details.filename;
+    this.mimeType = details.mimeType;
+    this.chatTitle = details.chatTitle;
+    this.format = details.format;
+    this.messageCount = details.messageCount;
+    this.estimatedCharacters = details.estimatedCharacters;
+    this.maxEstimatedCharacters = details.maxEstimatedCharacters;
+  }
+}
+
+export function isChatArchiveExportRenderLimitError(error: unknown): error is ChatArchiveExportRenderLimitError {
+  return error instanceof ChatArchiveExportRenderLimitError;
 }
 
 export class ChatArchiveExportService {
@@ -137,33 +250,170 @@ export class ChatArchiveExportService {
     }
 
     const format = input.format ?? 'pdf';
+    const maxMessages = normalizedExportMaxMessages(input.maxMessages);
+    const overflowStrategy = normalizedOverflowStrategy(input.overflowStrategy);
     const [chat] = await this.archive.listChats({ chatIds: [input.chatId], includeExpired: false });
-    const messages = await this.archive.listMessages({
+    const chatTitle = chat?.chatDisplayName || chat?.groupDisplayName || input.chatId;
+    const completeFilename = `${safeFilename(chatTitle)}-archive.${format}`;
+    const primaryListInput = {
       chatId: input.chatId,
       ...(input.since ? { since: input.since } : {}),
       ...(input.until ? { until: input.until } : {}),
       includeExpired: false,
-      includeTimelineEventTargets: true,
-      order: 'asc'
-    });
-    const visibleMessages = messages.filter(isChatArchiveRowVisible);
-    const primaryMessages = visibleMessages.filter((message) =>
-      (!input.since || message.timestamp >= input.since)
-      && (!input.until || message.timestamp < input.until)
-    );
-    const chatTitle = chat?.chatDisplayName || chat?.groupDisplayName || input.chatId;
+      order: 'asc' as const
+    };
+    const preflightMetrics = typeof this.archive.measureMessages === 'function'
+      ? await this.archive.measureMessages(primaryListInput)
+      : typeof this.archive.countMessages === 'function'
+        ? {
+            messageCount: await this.archive.countMessages(primaryListInput),
+            bodyCharacterCount: 0
+          }
+        : null;
+    const preflightMessageCount = preflightMetrics?.messageCount ?? null;
+    if (preflightMessageCount !== null
+      && preflightMessageCount > maxMessages
+      && overflowStrategy === 'reject') {
+      throw new ChatArchiveExportMessageLimitError({
+        filename: completeFilename,
+        mimeType: mimeTypeForFormat(format),
+        chatTitle,
+        format,
+        totalMessageCount: preflightMessageCount,
+        maxMessages
+      });
+    }
+    if (preflightMetrics && preflightMessageCount !== null && preflightMessageCount <= maxMessages) {
+      assertChatArchiveExportRenderCharacters({
+        filename: completeFilename,
+        mimeType: mimeTypeForFormat(format),
+        chatTitle,
+        format,
+        messageCount: preflightMessageCount,
+        estimatedCharacters: estimateArchiveExportMetricsCharacters(
+          format,
+          preflightMessageCount,
+          preflightMetrics.bodyCharacterCount
+        )
+      });
+    }
+    const shouldLoadBoundedPartial = preflightMessageCount !== null
+      && preflightMessageCount > maxMessages
+      && overflowStrategy !== 'reject';
+    let selection: { included: ChatArchiveSearchResult[]; omitted: ChatArchiveSearchResult[] };
+    let coverage: ChatArchiveExportCoverage;
+    let renderRows: ChatArchiveSearchResult[];
+    if (shouldLoadBoundedPartial) {
+      const keepOrder = overflowStrategy === 'truncate_oldest' ? 'desc' : 'asc';
+      const boundedRows = await this.archive.listMessages({
+        ...primaryListInput,
+        excludeHidden: true,
+        includeTimelineEventTargets: false,
+        order: keepOrder,
+        limit: maxMessages + 1
+      });
+      const boundedPrimaryMessages = boundedRows
+        .filter(isChatArchiveRowVisible)
+        .filter((message) => messageTimestampInWindow(message, input))
+        .sort(compareArchiveMessages);
+      selection = selectExportMessages(boundedPrimaryMessages, maxMessages, overflowStrategy);
+      const loadedAllPrimaryMessages = boundedPrimaryMessages.length >= preflightMessageCount;
+      const omittedMessageCount = Math.max(0, preflightMessageCount - selection.included.length);
+      let omittedRange = messageRange(selection.omitted);
+      if (!loadedAllPrimaryMessages && omittedMessageCount > 0) {
+        const oppositeEndpointRows = await this.archive.listMessages({
+          ...primaryListInput,
+          excludeHidden: true,
+          includeTimelineEventTargets: false,
+          order: keepOrder === 'desc' ? 'asc' : 'desc',
+          limit: 1
+        });
+        const oppositeEndpoint = oppositeEndpointRows
+          .filter(isChatArchiveRowVisible)
+          .filter((message) => messageTimestampInWindow(message, input))
+          .sort(compareArchiveMessages);
+        const omittedBoundaryRange = messageRange(selection.omitted);
+        omittedRange = overflowStrategy === 'truncate_oldest'
+          ? combineMessageRange(messageRange(oppositeEndpoint), omittedBoundaryRange)
+          : combineMessageRange(omittedBoundaryRange, messageRange(oppositeEndpoint));
+      }
+      coverage = buildExportCoverage({
+        totalMessageCount: preflightMessageCount,
+        includedMessages: selection.included,
+        omittedMessageCount,
+        omittedRange,
+        overflowStrategy
+      });
+      // Partial exports contain only selected primary rows. Pulling target-context
+      // rows for omitted messages would leak timeline entries outside this coverage.
+      renderRows = selection.included;
+    } else {
+      const messages = await this.archive.listMessages({
+        ...primaryListInput,
+        excludeHidden: false,
+        includeTimelineEventTargets: true
+      });
+      const visibleMessages = messages.filter(isChatArchiveRowVisible);
+      const primaryMessages = visibleMessages
+        .filter((message) => messageTimestampInWindow(message, input))
+        .sort(compareArchiveMessages);
+      const totalMessageCount = primaryMessages.length;
+      if (totalMessageCount > maxMessages && overflowStrategy === 'reject') {
+        throw new ChatArchiveExportMessageLimitError({
+          filename: completeFilename,
+          mimeType: mimeTypeForFormat(format),
+          chatTitle,
+          format,
+          totalMessageCount,
+          maxMessages
+        });
+      }
+      selection = selectExportMessages(primaryMessages, maxMessages, overflowStrategy);
+      coverage = buildExportCoverage({
+        totalMessageCount,
+        includedMessages: selection.included,
+        omittedMessageCount: selection.omitted.length,
+        omittedRange: messageRange(selection.omitted),
+        overflowStrategy
+      });
+      renderRows = coverage.completeness === 'partial' ? selection.included : visibleMessages;
+    }
     const generatedAt = new Date();
+    const transcriptOptions = {
+      ...(input.since ? { since: input.since } : {}),
+      ...(input.until ? { until: input.until } : {})
+    };
+    const transcriptWithoutAvatars = buildChatArchiveTranscript(renderRows, transcriptOptions).messages;
+    assertChatArchiveExportRenderCharacters({
+      filename: coverage.completeness === 'partial'
+        ? `${safeFilename(chatTitle)}-archive-partial.${format}`
+        : completeFilename,
+      mimeType: mimeTypeForFormat(format),
+      chatTitle,
+      format,
+      messageCount: selection.included.length,
+      estimatedCharacters: estimateArchiveExportRenderCharacters({
+        format,
+        messages: transcriptWithoutAvatars,
+        embeddedMedia: new Map(),
+        avatarDataUrls: new Map()
+      })
+    });
     const embeddedMediaMaxBytes = normalizedEmbeddedMediaMaxBytes(input.maxEmbeddedMediaBytes);
     const embeddedMedia = format === 'html' && !input.linkedMediaUrlForId
-      ? await this.embeddedMedia(primaryMessages, { maxBytes: embeddedMediaMaxBytes })
+      ? await this.embeddedMedia(selection.included, { maxBytes: embeddedMediaMaxBytes })
       : format === 'pdf'
-        ? await this.embeddedMedia(primaryMessages, { imagesOnly: true, maxBytes: embeddedMediaMaxBytes })
+        ? await this.embeddedMedia(selection.included, { imagesOnly: true, maxBytes: embeddedMediaMaxBytes })
         : new Map<string, EmbeddedArchiveMedia>();
     const avatarDataUrls = format === 'html' || format === 'pdf'
-      ? await this.archive.avatarDataUrlsForMessages?.(visibleMessages, {
+      ? await this.archive.avatarDataUrlsForMessages?.(renderRows, {
           maxDataUrlCharacters: MAX_EMBEDDED_AVATAR_DATA_URL_CHARS
         }) ?? new Map<string, string>()
       : new Map<string, string>();
+    const transcriptMessages = buildChatArchiveTranscript(renderRows, {
+      avatarDataUrls,
+      ...transcriptOptions
+    }).messages;
     const renderInput = {
       format,
       chatTitle,
@@ -173,27 +423,54 @@ export class ChatArchiveExportService {
       generatedAt,
       since: input.since,
       until: input.until,
-      messageCount: primaryMessages.length,
-      messages: buildChatArchiveTranscript(visibleMessages, {
-        avatarDataUrls,
-        ...(input.since ? { since: input.since } : {}),
-        ...(input.until ? { until: input.until } : {})
-      }).messages,
+      messageCount: selection.included.length,
+      coverage,
+      messages: transcriptMessages,
       embeddedMedia,
       linkedMediaUrlForId: format === 'html' ? input.linkedMediaUrlForId : undefined
     };
-    const buffer = format === 'pdf'
-      ? await this.pdfRenderer(renderPdfHtmlExport(renderInput))
-      : Buffer.from(renderExport(renderInput), 'utf8');
+    const filename = coverage.completeness === 'partial'
+      ? `${safeFilename(chatTitle)}-archive-partial.${format}`
+      : completeFilename;
+    const estimatedCharacters = estimateArchiveExportRenderCharacters({
+      format,
+      messages: transcriptWithoutAvatars,
+      embeddedMedia,
+      avatarDataUrls
+    });
+    const renderLimitDetails = {
+      filename,
+      mimeType: mimeTypeForFormat(format),
+      chatTitle,
+      format,
+      messageCount: selection.included.length,
+      estimatedCharacters
+    };
+    assertChatArchiveExportRenderCharacters(renderLimitDetails);
+    let buffer: Buffer;
+    try {
+      buffer = format === 'pdf'
+        ? await this.pdfRenderer(renderPdfHtmlExport(renderInput))
+        : Buffer.from(renderExport(renderInput), 'utf8');
+    } catch (error) {
+      if (isNativeStringOrBufferLimitError(error)) {
+        throw new ChatArchiveExportRenderLimitError({
+          ...renderLimitDetails,
+          maxEstimatedCharacters: MAX_CHAT_ARCHIVE_EXPORT_ESTIMATED_RENDER_CHARACTERS
+        });
+      }
+      throw error;
+    }
     const document: ChatArchiveExportDocument = {
-      filename: `${safeFilename(chatTitle)}-archive.${format}`,
+      filename,
       mimeType: mimeTypeForFormat(format),
       buffer,
-      messageCount: primaryMessages.length,
-      messageTypeCounts: countMessageTypes(primaryMessages),
-      placeholderMessageTypeCounts: countPlaceholderMessageTypes(primaryMessages),
+      messageCount: selection.included.length,
+      messageTypeCounts: countMessageTypes(selection.included),
+      placeholderMessageTypeCounts: countPlaceholderMessageTypes(selection.included),
       chatTitle,
-      format
+      format,
+      coverage
     };
     assertChatArchiveExportSize(summaryForDocument(document), input.maxBytes);
     return document;
@@ -207,7 +484,8 @@ export class ChatArchiveExportService {
       sizeBytes: document.buffer.length,
       messageCount: document.messageCount,
       chatTitle: document.chatTitle,
-      format: document.format
+      format: document.format,
+      coverage: document.coverage
     };
   }
 
@@ -258,6 +536,196 @@ function normalizedEmbeddedMediaMaxBytes(value: number | undefined): number {
   return candidate;
 }
 
+function normalizedExportMaxMessages(value: number | undefined): number {
+  const candidate = value ?? DEFAULT_CHAT_ARCHIVE_EXPORT_MAX_MESSAGES;
+  if (!Number.isSafeInteger(candidate) || candidate <= 0 || candidate > MAX_CHAT_ARCHIVE_EXPORT_MESSAGES) {
+    throw new RangeError(
+      `Archive export maximum messages must be a positive safe integer no greater than ${MAX_CHAT_ARCHIVE_EXPORT_MESSAGES}.`
+    );
+  }
+  return candidate;
+}
+
+function normalizedOverflowStrategy(
+  value: ChatArchiveExportOverflowStrategy | undefined
+): ChatArchiveExportOverflowStrategy {
+  const candidate = value ?? 'reject';
+  if (candidate !== 'reject' && candidate !== 'truncate_oldest' && candidate !== 'truncate_newest') {
+    throw new RangeError('Archive export overflow strategy must be reject, truncate_oldest, or truncate_newest.');
+  }
+  return candidate;
+}
+
+function compareArchiveMessages(left: ChatArchiveSearchResult, right: ChatArchiveSearchResult): number {
+  return left.timestamp.getTime() - right.timestamp.getTime()
+    || left.searchDocumentId.localeCompare(right.searchDocumentId);
+}
+
+function messageTimestampInWindow(
+  message: ChatArchiveSearchResult,
+  window: Pick<ChatArchiveExportInput, 'since' | 'until'>
+): boolean {
+  return (!window.since || message.timestamp >= window.since)
+    && (!window.until || message.timestamp < window.until);
+}
+
+function selectExportMessages(
+  messages: ChatArchiveSearchResult[],
+  maxMessages: number,
+  overflowStrategy: ChatArchiveExportOverflowStrategy
+): { included: ChatArchiveSearchResult[]; omitted: ChatArchiveSearchResult[] } {
+  if (messages.length <= maxMessages) {
+    return { included: messages, omitted: [] };
+  }
+  if (overflowStrategy === 'truncate_oldest') {
+    const splitAt = messages.length - maxMessages;
+    return {
+      included: messages.slice(splitAt),
+      omitted: messages.slice(0, splitAt)
+    };
+  }
+  if (overflowStrategy === 'truncate_newest') {
+    return {
+      included: messages.slice(0, maxMessages),
+      omitted: messages.slice(maxMessages)
+    };
+  }
+  // Callers reject before selecting. Keep this defensive branch to make the
+  // no-silent-truncation invariant survive future call-site changes.
+  throw new RangeError('A partial archive export requires an explicit truncation strategy.');
+}
+
+function buildExportCoverage(input: {
+  totalMessageCount: number;
+  includedMessages: ChatArchiveSearchResult[];
+  omittedMessageCount: number;
+  omittedRange: ChatArchiveExportMessageRange | null;
+  overflowStrategy: ChatArchiveExportOverflowStrategy;
+}): ChatArchiveExportCoverage {
+  const partial = input.omittedMessageCount > 0;
+  return {
+    completeness: partial ? 'partial' : 'complete',
+    totalMessageCount: input.totalMessageCount,
+    includedMessageCount: input.includedMessages.length,
+    omittedMessageCount: input.omittedMessageCount,
+    includedRange: messageRange(input.includedMessages),
+    omittedRange: input.omittedRange,
+    overflowStrategy: partial && input.overflowStrategy !== 'reject' ? input.overflowStrategy : null
+  };
+}
+
+function messageRange(messages: ChatArchiveSearchResult[]): ChatArchiveExportMessageRange | null {
+  const first = messages[0];
+  const last = messages.at(-1);
+  return first && last
+    ? { firstMessageAt: first.timestamp, lastMessageAt: last.timestamp }
+    : null;
+}
+
+function combineMessageRange(
+  firstRange: ChatArchiveExportMessageRange | null,
+  lastRange: ChatArchiveExportMessageRange | null
+): ChatArchiveExportMessageRange | null {
+  if (!firstRange) return lastRange;
+  if (!lastRange) return firstRange;
+  return {
+    firstMessageAt: firstRange.firstMessageAt,
+    lastMessageAt: lastRange.lastMessageAt
+  };
+}
+
+export function assertChatArchiveExportRenderCharacters(
+  details: Omit<ChatArchiveExportRenderLimitDetails, 'maxEstimatedCharacters'> & {
+    maxEstimatedCharacters?: number | undefined;
+  }
+): void {
+  const maxEstimatedCharacters = details.maxEstimatedCharacters
+    ?? MAX_CHAT_ARCHIVE_EXPORT_ESTIMATED_RENDER_CHARACTERS;
+  if (!Number.isSafeInteger(maxEstimatedCharacters) || maxEstimatedCharacters < 0) {
+    throw new RangeError('Archive export estimated-render maximum must be a non-negative safe integer.');
+  }
+  if (details.estimatedCharacters <= maxEstimatedCharacters) {
+    return;
+  }
+  throw new ChatArchiveExportRenderLimitError({ ...details, maxEstimatedCharacters });
+}
+
+function estimateArchiveExportRenderCharacters(input: {
+  format: ChatArchiveExportFormat;
+  messages: ChatArchiveTranscriptMessage[];
+  embeddedMedia: Map<string, EmbeddedArchiveMedia>;
+  avatarDataUrls: Map<string, string>;
+}): number {
+  const formatMultiplier = input.format === 'txt' ? 2 : input.format === 'json' ? 6 : 8;
+  const structuralCharacters = 64 * 1024 + input.messages.length * 2_048;
+  const messageCharacters = estimateValueCharacters(input.messages)
+    * formatMultiplier;
+  const assetCharacters = [
+    ...[...input.embeddedMedia.values()].map((entry) => entry.dataUrl.length),
+    ...[...input.avatarDataUrls.values()].map((value) => value.length)
+  ].reduce((sum, length) => sum + length, 0);
+  return Math.min(
+    Number.MAX_SAFE_INTEGER,
+    structuralCharacters + messageCharacters + Math.ceil(assetCharacters * 1.25)
+  );
+}
+
+function estimateArchiveExportMetricsCharacters(
+  format: ChatArchiveExportFormat,
+  messageCount: number,
+  bodyCharacterCount: number
+): number {
+  const formatMultiplier = format === 'txt' ? 2 : format === 'json' ? 6 : 8;
+  return Math.min(
+    Number.MAX_SAFE_INTEGER,
+    64 * 1024 + messageCount * 2_048 + bodyCharacterCount * formatMultiplier
+  );
+}
+
+function estimateValueCharacters(value: unknown): number {
+  const pending: unknown[] = [value];
+  const seen = new Set<object>();
+  let characters = 0;
+  while (pending.length > 0 && characters <= MAX_CHAT_ARCHIVE_EXPORT_ESTIMATED_RENDER_CHARACTERS) {
+    const entry = pending.pop();
+    if (typeof entry === 'string') {
+      characters += entry.length;
+      continue;
+    }
+    if (entry === null || entry === undefined || typeof entry === 'boolean' || typeof entry === 'number') {
+      characters += 16;
+      continue;
+    }
+    if (entry instanceof Date) {
+      characters += 32;
+      continue;
+    }
+    if (typeof entry !== 'object' || seen.has(entry)) {
+      continue;
+    }
+    seen.add(entry);
+    if (Array.isArray(entry)) {
+      characters += entry.length * 2;
+      for (const nested of entry) {
+        pending.push(nested);
+      }
+      continue;
+    }
+    const entries = Object.entries(entry);
+    characters += entries.reduce((sum, [key]) => sum + key.length + 4, 0);
+    for (const [, nested] of entries) {
+      pending.push(nested);
+    }
+  }
+  return characters;
+}
+
+function isNativeStringOrBufferLimitError(error: unknown): boolean {
+  return error instanceof RangeError
+    && /invalid string length|invalid typed array length|array buffer allocation failed|cannot create a string longer/i
+      .test(error.message);
+}
+
 function embeddedMediaPriority(media: ChatArchiveMediaSummary): number {
   const mimeType = normalizedArchiveMediaMimeType(media.mimeType);
   if (!isSafeInlineArchiveMediaMimeType(mimeType)) return 2;
@@ -289,7 +757,8 @@ function summaryForDocument(document: ChatArchiveExportDocument): ChatArchiveExp
     sizeBytes: document.buffer.length,
     messageCount: document.messageCount,
     chatTitle: document.chatTitle,
-    format: document.format
+    format: document.format,
+    coverage: document.coverage
   };
 }
 
@@ -319,6 +788,7 @@ interface ArchiveRenderInput {
   since?: Date | undefined;
   until?: Date | undefined;
   messageCount: number;
+  coverage: ChatArchiveExportCoverage;
   messages: ChatArchiveTranscriptMessage[];
   embeddedMedia: Map<string, EmbeddedArchiveMedia>;
   linkedMediaUrlForId?: ((mediaId: string) => string) | undefined;
@@ -336,6 +806,7 @@ function renderExport(input: ArchiveRenderInput): string {
       until: input.until?.toISOString() ?? null,
       messageCount: input.messageCount,
       timelineEntryCount: input.messages.length,
+      coverage: serializedExportCoverage(input.coverage),
       messages: input.messages
     }, null, 2);
   }
@@ -345,7 +816,74 @@ function renderExport(input: ArchiveRenderInput): string {
   return renderHtmlExport(input);
 }
 
+function serializedExportCoverage(coverage: ChatArchiveExportCoverage): Record<string, unknown> {
+  return {
+    completeness: coverage.completeness,
+    totalMessageCount: coverage.totalMessageCount,
+    includedMessageCount: coverage.includedMessageCount,
+    omittedMessageCount: coverage.omittedMessageCount,
+    includedRange: serializedMessageRange(coverage.includedRange),
+    omittedRange: serializedMessageRange(coverage.omittedRange),
+    overflowStrategy: coverage.overflowStrategy
+  };
+}
+
+function serializedMessageRange(range: ChatArchiveExportMessageRange | null): Record<string, string> | null {
+  return range
+    ? {
+        firstMessageAt: range.firstMessageAt.toISOString(),
+        lastMessageAt: range.lastMessageAt.toISOString()
+      }
+    : null;
+}
+
+function renderTextCoverage(coverage: ChatArchiveExportCoverage): string[] {
+  return [
+    `Completeness: ${coverage.completeness === 'complete' ? 'Complete' : 'Partial archive'}`,
+    `Messages: ${coverage.includedMessageCount}`,
+    `Included messages: ${coverage.includedMessageCount} of ${coverage.totalMessageCount}`,
+    `Omitted messages: ${coverage.omittedMessageCount}`,
+    `Included range: ${messageRangeText(coverage.includedRange)}`,
+    `Omitted range: ${messageRangeText(coverage.omittedRange)}`,
+    ...(coverage.overflowStrategy
+      ? [`Overflow handling: ${overflowStrategyText(coverage.overflowStrategy)}`]
+      : [])
+  ];
+}
+
+function renderHtmlCoverage(coverage: ChatArchiveExportCoverage): string {
+  const lines = [
+    `<div>Completeness: ${coverage.completeness === 'complete' ? 'Complete' : 'Partial archive'}</div>`,
+    `<div>Messages: ${coverage.includedMessageCount}</div>`,
+    `<div>Included messages: ${coverage.includedMessageCount} of ${coverage.totalMessageCount}</div>`,
+    `<div>Omitted messages: ${coverage.omittedMessageCount}</div>`,
+    `<div>Included range: ${escapeHtml(messageRangeText(coverage.includedRange))}</div>`,
+    `<div>Omitted range: ${escapeHtml(messageRangeText(coverage.omittedRange))}</div>`,
+    ...(coverage.overflowStrategy
+      ? [`<div>Overflow handling: ${escapeHtml(overflowStrategyText(coverage.overflowStrategy))}</div>`]
+      : [])
+  ];
+  return coverage.completeness === 'partial'
+    ? `<div class="coverage-partial">${lines.join('')}</div>`
+    : lines.join('');
+}
+
+function messageRangeText(range: ChatArchiveExportMessageRange | null): string {
+  return range
+    ? `${range.firstMessageAt.toISOString()} to ${range.lastMessageAt.toISOString()}`
+    : 'None';
+}
+
+function overflowStrategyText(
+  strategy: Exclude<ChatArchiveExportOverflowStrategy, 'reject'>
+): string {
+  return strategy === 'truncate_oldest'
+    ? 'Oldest messages omitted; newest messages included'
+    : 'Newest messages omitted; oldest messages included';
+}
+
 function renderTextExport(input: ArchiveRenderInput): string {
+  const coverageLines = renderTextCoverage(input.coverage);
   const header = [
     input.chatTitle,
     `Chat ID: ${input.chatId}`,
@@ -354,7 +892,7 @@ function renderTextExport(input: ArchiveRenderInput): string {
     `Generated at: ${input.generatedAt.toISOString()}`,
     ...(input.since ? [`Since: ${input.since.toISOString()}`] : []),
     ...(input.until ? [`Until: ${input.until.toISOString()}`] : []),
-    `Messages: ${input.messageCount}`,
+    ...coverageLines,
     ...(input.messages.length !== input.messageCount ? [`Timeline entries: ${input.messages.length}`] : [])
   ];
   const body = input.messages.map((message) => {
@@ -404,6 +942,7 @@ function renderHtmlExport(input: ArchiveRenderInput): string {
     header { position: sticky; top: 0; z-index: 2; margin: 0 -24px 20px; padding: 18px 24px; background: rgba(32,44,51,.98); border-bottom: 1px solid var(--line); }
     h1 { font-size: 22px; margin: 0 0 6px; }
     .meta { color: var(--muted); font-size: 13px; line-height: 1.5; }
+    .coverage-partial { margin-top: 8px; padding: 8px 10px; color: #fff4ce; background: #4b3b12; border: 1px solid #8b6f22; border-radius: 6px; }
     .day { width: fit-content; margin: 24px auto 12px; padding: 6px 12px; color: #d1d7db; background: #182229; border-radius: 8px; font-size: 12px; box-shadow: 0 1px 1px rgba(0,0,0,.2); }
     .message-row { display: flex; align-items: flex-end; gap: 7px; margin: 3px 0; }
     .message-row.outgoing { justify-content: flex-end; }
@@ -463,7 +1002,7 @@ function renderHtmlExport(input: ArchiveRenderInput): string {
         <div>Generated at: ${escapeHtml(input.generatedAt.toISOString())}</div>
         ${input.since ? `<div>Since: ${escapeHtml(input.since.toISOString())}</div>` : ''}
         ${input.until ? `<div>Until: ${escapeHtml(input.until.toISOString())}</div>` : ''}
-        <div>Messages: ${input.messageCount}</div>
+        ${renderHtmlCoverage(input.coverage)}
         ${input.messages.length !== input.messageCount ? `<div>Timeline entries: ${input.messages.length}</div>` : ''}
       </div>
     </header>
@@ -502,6 +1041,7 @@ function renderPdfHtmlExport(input: ArchiveRenderInput): string {
     header { border-bottom: 1px solid rgba(134,150,160,.25); margin-bottom: 14px; padding: 10px; background: #202c33; }
     h1 { font-size: 22px; margin: 0 0 6px; font-weight: 700; }
     .meta { color: #8696a0; font-size: 10px; line-height: 1.4; overflow-wrap: anywhere; }
+    .coverage-partial { margin-top: 6px; padding: 5px 7px; color: #fff4ce; background: #4b3b12; border: 1px solid #8b6f22; border-radius: 4px; }
     .day { width: fit-content; margin: 16px auto 8px; padding: 4px 9px; color: #d1d7db; background: #182229; border-radius: 6px; font-size: 10px; font-weight: 700; break-after: avoid; }
     .message-row { display: flex; align-items: flex-end; gap: 5px; margin: 4px 0; }
     .message-row.outgoing { justify-content: flex-end; }
@@ -547,7 +1087,7 @@ function renderPdfHtmlExport(input: ArchiveRenderInput): string {
         <div>Generated at: ${escapeHtml(input.generatedAt.toISOString())}</div>
         ${input.since ? `<div>Since: ${escapeHtml(input.since.toISOString())}</div>` : ''}
         ${input.until ? `<div>Until: ${escapeHtml(input.until.toISOString())}</div>` : ''}
-        <div>Messages: ${input.messageCount}</div>
+        ${renderHtmlCoverage(input.coverage)}
         ${input.messages.length !== input.messageCount ? `<div>Timeline entries: ${input.messages.length}</div>` : ''}
       </div>
     </header>
