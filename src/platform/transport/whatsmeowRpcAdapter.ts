@@ -6,6 +6,10 @@ import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { AppConfig } from '../config/runtimeConfig';
+import {
+  groupParticipantIdentityEvidenceSchema,
+  type GroupParticipantIdentityEvidence
+} from '../identity/groupParticipantIdentityEvidence';
 import { logger } from '../logging/logger';
 import { normalizePairingPhoneNumber } from './clientFactory';
 import { acceptedPairingCode } from './pairingCode';
@@ -22,6 +26,7 @@ import type {
   AddParticipantResult,
   RequiredGroupCreatorAddResult,
   RequiredGroupCreatorAddClaim,
+  RequiredGroupCreatorAddClaimMode,
   ArchiveShadowDeleteInput,
   ArchiveShadowMutationResult,
   ChatMessageFetchOptions,
@@ -60,6 +65,7 @@ import type {
   OutboundAddressMode,
   OutboundSendAttempt,
   OutboundSendResult,
+  PendingInviteV4ProviderEvidence,
   PollSendReceipt,
   PollSendReceiptOptions,
   PollVoteEvent,
@@ -928,7 +934,7 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
   createCommunitySubgroupCandidate(
     _title: string,
     _parentCommunityJid: string,
-    _creatorWid: string
+    _creatorEvidence: GroupParticipantIdentityEvidence
   ): Promise<CreatedCommunitySubgroupCandidate> {
     return this.unsupported('createCommunitySubgroupCandidate (owned by baileys)');
   }
@@ -1008,44 +1014,101 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
 
   async claimRequiredGroupCreatorAdd(
     chatId: string,
-    participantWid: string,
-    idempotencyKey: string
+    creatorEvidenceInput: GroupParticipantIdentityEvidence,
+    idempotencyKey: string,
+    mode: RequiredGroupCreatorAddClaimMode
   ): Promise<RequiredGroupCreatorAddClaim> {
+    const creatorEvidence = groupParticipantIdentityEvidenceSchema.parse(creatorEvidenceInput);
+    const creatorIdentityId = creatorEvidence.identityId;
+    const providerWid = creatorEvidence.providerTargets.whatsmeow;
     const claim = await this.request<unknown>(
       'POST',
       '/v1/groups/required-creator/claim',
-      { chatId, participantWid, idempotencyKey }
+      { chatId, creatorIdentityId, providerWid, idempotencyKey, mode }
     );
     if (!isObjectRecord(claim) || typeof claim.status !== 'string') {
       throw new Error('Whatsmeow returned an invalid required-creator claim result.');
     }
-    if (claim.status === 'claimed' && typeof claim.claimToken === 'string' && claim.claimToken.trim()) {
-      return { status: 'claimed', claimToken: claim.claimToken };
+    const claimedIdentityId = optionalNonEmptyString(claim.creatorIdentityId);
+    const frozenProviderWid = optionalNonEmptyString(claim.providerWid);
+    if (claimedIdentityId && claimedIdentityId !== creatorIdentityId.trim()) {
+      throw new Error('Whatsmeow returned a required-creator claim for a mismatched identity principal.');
     }
-    if (claim.status === 'completed') {
+    if (
+      claim.status === 'absent'
+      && claim.creatorIdentityId === undefined
+      && claim.providerWid === undefined
+      && claim.claimToken === undefined
+      && claim.result === undefined
+    ) {
+      return { status: 'absent' };
+    }
+    if (
+      claim.status === 'claimed_pre_execute'
+      && claimedIdentityId
+      && frozenProviderWid
+      && typeof claim.claimToken === 'string'
+      && claim.claimToken.trim()
+    ) {
       return {
-        status: 'completed',
-        result: normalizeRequiredGroupCreatorAddResult(claim.result)
+        status: 'claimed_pre_execute',
+        creatorIdentityId: claimedIdentityId,
+        providerWid: frozenProviderWid,
+        claimToken: claim.claimToken
       };
     }
-    if (claim.status === 'outcome_ambiguous' && typeof claim.message === 'string' && claim.message.trim()) {
-      return { status: 'outcome_ambiguous', message: claim.message };
+    if (claim.status === 'completed' && frozenProviderWid) {
+      const result = normalizeRequiredGroupCreatorAddResult(claim.result);
+      if (
+        result.providerWid !== frozenProviderWid
+        || (claimedIdentityId && result.creatorIdentityId !== claimedIdentityId)
+        || (!claimedIdentityId && result.creatorIdentityId)
+      ) {
+        throw new Error('Whatsmeow returned a completed required-creator receipt with a mismatched principal.');
+      }
+      return {
+        status: 'completed',
+        ...(claimedIdentityId ? { creatorIdentityId: claimedIdentityId } : {}),
+        providerWid: frozenProviderWid,
+        result
+      };
+    }
+    if (
+      claim.status === 'executing_ambiguous'
+      && frozenProviderWid
+      && typeof claim.message === 'string'
+      && claim.message.trim()
+    ) {
+      return {
+        status: 'executing_ambiguous',
+        ...(claimedIdentityId ? { creatorIdentityId: claimedIdentityId } : {}),
+        providerWid: frozenProviderWid,
+        message: claim.message
+      };
     }
     throw new Error('Whatsmeow returned an invalid required-creator claim result.');
   }
 
   async addRequiredGroupCreatorOnce(
     chatId: string,
-    participantWid: string,
+    creatorIdentityId: string,
+    providerWid: string,
     idempotencyKey: string,
     claimToken: string
   ): Promise<RequiredGroupCreatorAddResult> {
     const result = await this.request<unknown>(
       'POST',
       '/v1/groups/required-creator/add-once',
-      { chatId, participantWid, idempotencyKey, claimToken }
+      { chatId, creatorIdentityId, providerWid, idempotencyKey, claimToken }
     );
-    return normalizeRequiredGroupCreatorAddResult(result);
+    const normalized = normalizeRequiredGroupCreatorAddResult(result);
+    if (
+      normalized.creatorIdentityId !== creatorIdentityId.trim()
+      || normalized.providerWid !== providerWid.trim()
+    ) {
+      throw new Error('Whatsmeow returned a required-creator result for a mismatched principal.');
+    }
+    return normalized;
   }
 
   addParticipantsWithHistory(_chatId: string, _participantWids: string[], _options: AddParticipantsWithHistoryOptions): Promise<AddParticipantsWithHistoryResult> {
@@ -1154,14 +1217,19 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     return response.code;
   }
 
-  linkCommunityGroup(_childGroupJid: string, _parentCommunityJid: string): Promise<void> {
+  linkCommunityGroup(
+    _childGroupJid: string,
+    _parentCommunityJid: string,
+    _expectedParticipantEvidence?: readonly GroupParticipantIdentityEvidence[],
+    _pendingInviteV4ProviderEvidence?: readonly PendingInviteV4ProviderEvidence[]
+  ): Promise<void> {
     return this.unsupported('linkCommunityGroup (owned by baileys)');
   }
 
   probeCommunitySubgroupLink(
     _childGroupJid: string,
     _parentCommunityJid: string,
-    _expectedParticipantWids?: string[]
+    _expectedParticipantEvidence?: readonly GroupParticipantIdentityEvidence[]
   ): Promise<CommunitySubgroupLinkProbe> {
     return this.unsupported('probeCommunitySubgroupLink (owned by baileys)');
   }
@@ -1175,7 +1243,7 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
 
   clearCommunityPendingInviteV4Participants(
     _childGroupJid: string,
-    _participantWids: string[]
+    _participantEvidence: readonly GroupParticipantIdentityEvidence[]
   ): Promise<CommunityPendingInviteV4ClearResult> {
     return this.unsupported('clearCommunityPendingInviteV4Participants (owned by baileys)');
   }
@@ -2064,27 +2132,105 @@ function normalizeRequiredGroupCreatorAddResult(value: unknown): RequiredGroupCr
     throw new Error('Whatsmeow returned an invalid required-creator receipt result.');
   }
   const status = value.status;
+  const creatorIdentityId = optionalNonEmptyString(value.creatorIdentityId);
+  const providerWid = optionalNonEmptyString(value.providerWid);
+  const providerObservation = normalizeRequiredGroupCreatorProviderObservation(value.providerObservation);
+  const actionReason = value.actionReason;
+  const inviteDeliveryStatus = value.inviteDeliveryStatus;
   if (
     !['added', 'invited', 'action_required', 'outcome_ambiguous'].includes(String(status))
-    || typeof value.participantWid !== 'string'
-    || !value.participantWid.trim()
+    || !providerWid
+    || (value.creatorIdentityId !== undefined && !creatorIdentityId)
+    || (value.providerObservation !== undefined && !providerObservation)
+    || ((status === 'invited' || status === 'action_required') && !providerObservation)
     || typeof value.isInviteV4Sent !== 'boolean'
     || typeof value.replayed !== 'boolean'
     || (value.statusCode !== undefined && !Number.isInteger(value.statusCode))
     || (value.message !== undefined && typeof value.message !== 'string')
+    || (actionReason !== undefined && !['privacy_restriction', 'provider_rejection'].includes(String(actionReason)))
+    || (inviteDeliveryStatus !== undefined && ![
+      'sent',
+      'failed_before_send',
+      'outcome_uncertain'
+    ].includes(String(inviteDeliveryStatus)))
     || (status === 'invited') !== value.isInviteV4Sent
+    || (status === 'invited' && (
+      actionReason !== 'privacy_restriction'
+      || inviteDeliveryStatus !== 'sent'
+    ))
+    || (status === 'action_required' && !(
+      (actionReason === 'provider_rejection' && inviteDeliveryStatus === undefined)
+      || (
+        actionReason === 'privacy_restriction'
+        && (inviteDeliveryStatus === 'failed_before_send' || inviteDeliveryStatus === 'outcome_uncertain')
+      )
+    ))
+    || ((status === 'added' || status === 'outcome_ambiguous') && (
+      actionReason !== undefined || inviteDeliveryStatus !== undefined
+    ))
   ) {
     throw new Error('Whatsmeow returned an invalid required-creator receipt result.');
   }
   const typedStatus = status as RequiredGroupCreatorAddResult['status'];
   return {
-    participantWid: value.participantWid,
+    ...(creatorIdentityId ? { creatorIdentityId } : {}),
+    providerWid,
+    ...(providerObservation ? { providerObservation } : {}),
     status: typedStatus,
     ...(typeof value.statusCode === 'number' ? { statusCode: value.statusCode } : {}),
     ...(typeof value.message === 'string' && value.message ? { message: value.message } : {}),
+    ...(actionReason === 'privacy_restriction' || actionReason === 'provider_rejection'
+      ? { actionReason }
+      : {}),
+    ...(inviteDeliveryStatus === 'sent'
+      || inviteDeliveryStatus === 'failed_before_send'
+      || inviteDeliveryStatus === 'outcome_uncertain'
+      ? { inviteDeliveryStatus }
+      : {}),
     isInviteV4Sent: value.isInviteV4Sent,
     replayed: value.replayed
   };
+}
+
+function normalizeRequiredGroupCreatorProviderObservation(
+  value: unknown
+): RequiredGroupCreatorAddResult['providerObservation'] {
+  if (!isObjectRecord(value)) {
+    return undefined;
+  }
+  const allowedKeys = new Set(['jid', 'phoneNumber', 'lid']);
+  if (Object.keys(value).some((key) => !allowedKeys.has(key))) {
+    return undefined;
+  }
+  const jid = exactProviderAlias(value.jid, /^(?:\d+:\d+|\d+)@(?:s\.whatsapp\.net|lid)$/);
+  const phoneNumber = value.phoneNumber === undefined
+    ? undefined
+    : exactProviderAlias(value.phoneNumber, /^(?:\d+:\d+|\d+)@s\.whatsapp\.net$/);
+  const lid = value.lid === undefined
+    ? undefined
+    : exactProviderAlias(value.lid, /^(?:\d+:\d+|\d+)@lid$/);
+  if (
+    !jid
+    || (value.phoneNumber !== undefined && !phoneNumber)
+    || (value.lid !== undefined && !lid)
+  ) {
+    return undefined;
+  }
+  return {
+    jid,
+    ...(phoneNumber ? { phoneNumber } : {}),
+    ...(lid ? { lid } : {})
+  };
+}
+
+function exactProviderAlias(value: unknown, pattern: RegExp): string | undefined {
+  return typeof value === 'string' && value === value.trim() && pattern.test(value)
+    ? value
+    : undefined;
+}
+
+function optionalNonEmptyString(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim() ? value.trim() : undefined;
 }
 
 function isObjectRecord(value: unknown): value is Record<string, unknown> {

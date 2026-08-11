@@ -1826,3 +1826,97 @@ func TestGroupParticipantInviteMessageRequiresAddRequest(t *testing.T) {
 		t.Fatal("groupParticipantInviteMessage() error = nil, want missing-code error")
 	}
 }
+
+func TestGroupParticipantInviteDeliveryClassifiesFailureBeforeSend(t *testing.T) {
+	sendCalls := 0
+	err := sendGroupParticipantInviteV4WithSender(
+		context.Background(),
+		types.NewJID("120363412307436643", types.GroupServer),
+		"Saturday Event",
+		types.GroupParticipant{JID: types.NewJID("351929123664", types.DefaultUserServer)},
+		func(context.Context, types.JID, *waE2E.Message) error {
+			sendCalls++
+			return nil
+		},
+	)
+	if sendCalls != 0 {
+		t.Fatalf("sender calls = %d, want 0", sendCalls)
+	}
+	if got := groupParticipantInviteDeliveryStatus(err); got != rpc.RequiredGroupCreatorInviteDeliveryFailedBeforeSend {
+		t.Fatalf("delivery status = %q, want %q (error %v)", got, rpc.RequiredGroupCreatorInviteDeliveryFailedBeforeSend, err)
+	}
+}
+
+func TestGroupParticipantInviteDeliveryClassifiesSendErrorAsOutcomeUncertain(t *testing.T) {
+	sendCalls := 0
+	err := sendGroupParticipantInviteV4WithSender(
+		context.Background(),
+		types.NewJID("120363412307436643", types.GroupServer),
+		"Saturday Event",
+		types.GroupParticipant{
+			JID:         types.NewJID("56560625647847", types.HiddenUserServer),
+			PhoneNumber: types.NewJID("351929123664", types.DefaultUserServer),
+			AddRequest: &types.GroupParticipantAddRequest{
+				Code:       "invite-code",
+				Expiration: time.Date(2026, 8, 1, 12, 0, 0, 0, time.UTC),
+			},
+		},
+		func(context.Context, types.JID, *waE2E.Message) error {
+			sendCalls++
+			return errors.New("connection closed before acknowledgement")
+		},
+	)
+	if sendCalls != 1 {
+		t.Fatalf("sender calls = %d, want 1", sendCalls)
+	}
+	if got := groupParticipantInviteDeliveryStatus(err); got != rpc.RequiredGroupCreatorInviteDeliveryOutcomeUncertain {
+		t.Fatalf("delivery status = %q, want %q (error %v)", got, rpc.RequiredGroupCreatorInviteDeliveryOutcomeUncertain, err)
+	}
+}
+
+func TestRequiredCreatorParticipantResultPreservesSingleProviderObservation(t *testing.T) {
+	observedLID := types.NewJID("118000720031768", types.HiddenUserServer)
+	observedPN := types.NewJID("351928338869", types.DefaultUserServer)
+	participant := types.GroupParticipant{
+		JID:         observedLID,
+		PhoneNumber: observedPN,
+		LID:         observedLID,
+		Error:       http.StatusForbidden,
+	}
+
+	row, err := singleRequiredGroupCreatorParticipantResult([]types.GroupParticipant{participant})
+	if err != nil || row == nil || *row != participant {
+		t.Fatalf("single provider row = %#v, %v", row, err)
+	}
+	observation := requiredGroupCreatorProviderObservation(*row)
+	if observation.JID != observedLID.String() ||
+		observation.PhoneNumber != observedPN.String() ||
+		observation.LID != observedLID.String() {
+		t.Fatalf("provider observation = %#v", observation)
+	}
+
+	empty, err := singleRequiredGroupCreatorParticipantResult(nil)
+	if err != nil || empty != nil {
+		t.Fatalf("empty provider response = %#v, %v", empty, err)
+	}
+}
+
+func TestRequiredCreatorParticipantResultRejectsEveryMultirowOrdering(t *testing.T) {
+	requestedPN := types.GroupParticipant{
+		JID:         types.NewJID("351928338869", types.DefaultUserServer),
+		PhoneNumber: types.NewJID("351928338869", types.DefaultUserServer),
+	}
+	unexpectedLID := types.GroupParticipant{
+		JID: types.NewJID("118000720031768", types.HiddenUserServer),
+		LID: types.NewJID("118000720031768", types.HiddenUserServer),
+	}
+
+	for _, rows := range [][]types.GroupParticipant{
+		{requestedPN, unexpectedLID},
+		{unexpectedLID, requestedPN},
+	} {
+		if row, err := singleRequiredGroupCreatorParticipantResult(rows); err == nil || row != nil {
+			t.Fatalf("multirow provider response accepted: row=%#v error=%v", row, err)
+		}
+	}
+}

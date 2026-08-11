@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
+import { buildGroupParticipantIdentityEvidence } from '../../src/platform/identity/groupParticipantIdentityEvidence';
+import { IdentityAddressTestDouble } from '../identityAddressTestDouble';
 import {
   BaileysCommunityLinkPreconditionError,
   BaileysCommunityMutationRowError,
@@ -19,6 +21,26 @@ import {
 const childJid = '120363400000000001@g.us';
 const parentJid = '120363400000000002@g.us';
 const botJid = '351900000000@s.whatsapp.net';
+const identityAddresses = new IdentityAddressTestDouble([{
+  wid: botJid,
+  identityId: 'identity:connected-bot'
+}]);
+
+function participantEvidence(
+  identityId: string,
+  phoneWid: string,
+  lidWid?: string
+) {
+  return buildGroupParticipantIdentityEvidence({
+    identityId,
+    canonicalWid: phoneWid.replace('@s.whatsapp.net', '@c.us'),
+    providerTargets: {
+      baileys: phoneWid,
+      whatsmeow: lidWid ?? phoneWid
+    },
+    correlationWids: [phoneWid, lidWid].filter((wid): wid is string => wid !== undefined)
+  });
+}
 
 describe('Baileys community link protocol boundary', () => {
   it('owns the exact correlated sub_groups read without rc13 metadata duplication', async () => {
@@ -256,7 +278,17 @@ describe('Baileys pending invite-v4 correction boundary', () => {
   });
 
   it('correlates an LID row by authoritative phone_number and accepts row 404 as absent', () => {
-    expect(parseBaileysPendingInviteV4ClearResponse({
+    const first = participantEvidence(
+      'first-id',
+      '351911111111@s.whatsapp.net',
+      '93467279667268@lid'
+    );
+    const second = participantEvidence(
+      'second-id',
+      '351922222222@s.whatsapp.net',
+      '94467279667268@lid'
+    );
+    expect(parseBaileysPendingInviteV4ClearResponse(identityAddresses, {
       tag: 'iq',
       attrs: { id: 'request-2', type: 'result', from: childJid },
       content: [{
@@ -280,12 +312,28 @@ describe('Baileys pending invite-v4 correction boundary', () => {
     }, {
       requestId: 'request-2',
       childGroupJid: childJid,
-      participantJids: ['351911111111@s.whatsapp.net', '94467279667268@lid']
+      targets: [
+        { participantEvidence: first, requestedJid: '351911111111@s.whatsapp.net' },
+        { participantEvidence: second, requestedJid: '94467279667268@lid' }
+      ]
     })).toEqual({
       childGroupJid: childJid,
       participants: [
-        { jid: '351911111111@s.whatsapp.net', status: 'revoked' },
-        { jid: '94467279667268@lid', status: 'already_absent' }
+        {
+          identityId: 'first-id',
+          requestedJid: '351911111111@s.whatsapp.net',
+          observed: {
+            jid: '93467279667268@lid',
+            phoneNumber: '351911111111@s.whatsapp.net'
+          },
+          status: 'revoked'
+        },
+        {
+          identityId: 'second-id',
+          requestedJid: '94467279667268@lid',
+          observed: { jid: '94467279667268@lid' },
+          status: 'already_absent'
+        }
       ]
     });
   });
@@ -300,10 +348,11 @@ describe('Baileys pending invite-v4 correction boundary', () => {
         content: [{ tag: 'participant', attrs: { jid: '351911111111@s.whatsapp.net' } }]
       }]
     }));
-    await expect(clearBaileysPendingInviteV4ForParticipants({
+    await expect(clearBaileysPendingInviteV4ForParticipants(identityAddresses, {
       generateMessageTag: () => 'request-3',
       query
-    } as never, childJid, ['351911111111@s.whatsapp.net'])).resolves.toMatchObject({
+    } as never, childJid, [participantEvidence('creator-id', '351911111111@s.whatsapp.net')]))
+      .resolves.toMatchObject({
       participants: [{ status: 'revoked' }]
     });
   });
@@ -313,6 +362,7 @@ describe('Baileys community-link read-only preflight', () => {
   it('proves the exact parent community and bot administration before candidate creation', async () => {
     const socket = probeSocket();
     await expect(assertBaileysCommunitySubgroupCandidateParentReadiness(
+      identityAddresses,
       socket as never,
       parentJid
     )).resolves.toMatchObject({
@@ -330,10 +380,11 @@ describe('Baileys community-link read-only preflight', () => {
   it('blocks linking when fresh same-socket metadata omits a required participant without inventing V4 state', async () => {
     const socket = probeSocket();
     const result = await probeBaileysCommunityLinkReadiness(
+      identityAddresses,
       socket as never,
       childJid,
       parentJid,
-      ['351911111111@s.whatsapp.net']
+      [participantEvidence('creator-id', '351911111111@s.whatsapp.net')]
     );
 
     expect(result).toMatchObject({
@@ -352,7 +403,7 @@ describe('Baileys community-link read-only preflight', () => {
         isCommunity: true,
         botIsAdmin: true
       },
-      missingExpectedParticipantJids: ['351911111111@s.whatsapp.net'],
+      missingExpectedParticipantIdentityIds: ['creator-id'],
       pendingInviteV4: {
         serverQueryable: false,
         source: 'client_store_only'
@@ -363,6 +414,7 @@ describe('Baileys community-link read-only preflight', () => {
 
   it('does not require creator/superadmin when the connected account is an admin', async () => {
     await expect(assertBaileysCommunityLinkReadiness(
+      identityAddresses,
       probeSocket() as never,
       childJid,
       parentJid
@@ -371,12 +423,13 @@ describe('Baileys community-link read-only preflight', () => {
 
   it('fails closed before mutation when the parent is not a community', async () => {
     const socket = probeSocket({ parentIsCommunity: false });
-    const probe = await probeBaileysCommunityLinkReadiness(socket as never, childJid, parentJid);
+    const probe = await probeBaileysCommunityLinkReadiness(identityAddresses, socket as never, childJid, parentJid);
     expect(probe).toMatchObject({
       readyForMutation: false,
       blockers: [expect.objectContaining({ code: 'parent_not_community' })]
     });
     await expect(assertBaileysCommunityLinkReadiness(
+      identityAddresses,
       socket as never,
       childJid,
       parentJid

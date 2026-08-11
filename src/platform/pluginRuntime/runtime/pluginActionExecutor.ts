@@ -15,7 +15,10 @@ import {
 } from '../../transport/transportTypes';
 import { dismantleCommunity, dismantleManagedGroup, type DismantleManagedGroupResult } from '../../governance/groups/groupLifecycle';
 import type { GroupManager } from '../../governance/groups/groupManager';
-import type { StableIdentityAddressResolution } from '../../identity/identityAddressService';
+import type {
+  IdentityAddressService,
+  StableIdentityAddressResolution
+} from '../../identity/identityAddressService';
 import {
   isPrivateAddressUnavailableTransportError,
   isTransportCommunitySubgroupCandidateCreationError
@@ -48,10 +51,13 @@ export interface PluginActionExecutorDeps {
   audit: AuditLogger;
   outbox?: OutboxService | undefined;
   groups: Pick<GroupManager, 'attach' | 'registerLinkedCommunityChild'>;
-  identityAddresses: {
-    resolveStableIdentity(wid: string): Promise<StableIdentityAddressResolution>;
-    resolveStableIdentityById(identityId: string): Promise<StableIdentityAddressResolution>;
-  };
+  identityAddresses: Pick<
+    IdentityAddressService,
+    | 'resolveStableIdentity'
+    | 'resolveStableIdentityById'
+    | 'resolveGroupParticipantEvidenceByIdentityId'
+    | 'correlateGroupParticipantEvidence'
+  >;
   dismantleManagedGroup?: ((input: {
     scopeId: string;
     chatId: string;
@@ -670,13 +676,14 @@ export class PluginActionExecutor {
         if (!input.actorIdentityId) {
           throw new Error('Community child group creation requires an initiating actor identity.');
         }
-        const creator = await this.deps.identityAddresses.resolveStableIdentityById(input.actorIdentityId);
+        const creatorEvidence = await this.deps.identityAddresses
+          .resolveGroupParticipantEvidenceByIdentityId(input.actorIdentityId);
         let candidate: Awaited<ReturnType<TransportAdapter['createCommunitySubgroupCandidate']>>;
         try {
           candidate = await this.deps.transport.createCommunitySubgroupCandidate(
             action.title,
             action.parentCommunityWid,
-            creator.canonicalWid
+            creatorEvidence
           );
         } catch (error) {
           if (isTransportCommunitySubgroupCandidateCreationError(error)) {
@@ -693,7 +700,6 @@ export class PluginActionExecutor {
           transport: this.deps.transport,
           identityAddresses: this.deps.identityAddresses,
           created: candidate,
-          creatorWid: creator.canonicalWid,
           parentCommunityWid: action.parentCommunityWid,
           checkpoint: async (created) => {
             await this.deps.groups.attach(input.scopeId, created.chatId, created.title);
@@ -701,7 +707,7 @@ export class PluginActionExecutor {
         });
         candidate = { ...candidate, ...linked.created };
         const attendeeOutcomes: Record<string, unknown> = {};
-        const reconciledIdentityIds = new Set<string>([linked.creatorIdentityId]);
+        const reconciledIdentityIds = new Set<string>([linked.created.requiredCreator.identityId]);
         for (const participantReference of uniqueNonEmptyStrings(action.participantWids)) {
           let participantWid: string;
           try {

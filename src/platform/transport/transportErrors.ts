@@ -1,4 +1,4 @@
-import type { CreatedGroup } from './transportTypes';
+import type { CreatedCommunitySubgroupCandidate } from './transportTypes';
 
 export class TransportProviderUnavailableError extends Error {
   constructor(
@@ -246,7 +246,7 @@ export class TransportCommunitySubgroupCandidateCreationError extends Error {
   constructor(
     readonly providerId: string,
     readonly intendedParentCommunityJid: string,
-    readonly created: CreatedGroup,
+    readonly created: CreatedCommunitySubgroupCandidate,
     cause: unknown
   ) {
     super(

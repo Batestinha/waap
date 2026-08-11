@@ -1,12 +1,28 @@
 import type {
   IdentityAddressResolution,
-  IdentityAddressService,
   StableIdentityAddressResolution
 } from '../src/platform/identity/identityAddressService';
+import { IdentityAddressService } from '../src/platform/identity/identityAddressService';
+import {
+  buildGroupParticipantIdentityEvidence,
+  type GroupParticipantIdentityEvidence,
+  type GroupParticipantIdentityObservation
+} from '../src/platform/identity/groupParticipantIdentityEvidence';
 import type { WaIdentity } from '@prisma/client';
 import type { MessageActor } from '../src/platform/identity/messageActor';
 
-export class IdentityAddressTestDouble implements Pick<IdentityAddressService, 'contactLookupAddresses' | 'ensureIdentity' | 'resolve' | 'resolveStableIdentity' | 'resolveStableIdentityById' | 'resolveStableIdentityReference'> {
+const participantIdentityAuthority = new IdentityAddressService({} as never);
+
+export class IdentityAddressTestDouble implements Pick<IdentityAddressService,
+  | 'contactLookupAddresses'
+  | 'ensureIdentity'
+  | 'resolve'
+  | 'resolveStableIdentity'
+  | 'resolveStableIdentityById'
+  | 'resolveStableIdentityReference'
+  | 'resolveGroupParticipantEvidenceByIdentityId'
+  | 'correlateGroupParticipantEvidence'
+> {
   private readonly mappings = new Map<string, IdentityAddressResolution>();
   private readonly mappingsByIdentityId = new Map<string, StableIdentityAddressResolution>();
 
@@ -70,6 +86,33 @@ export class IdentityAddressTestDouble implements Pick<IdentityAddressService, '
       throw new Error(`Authoritative test identity ${identityId} is unavailable.`);
     }
     return resolution;
+  }
+
+  async resolveGroupParticipantEvidenceByIdentityId(
+    identityId: string
+  ): Promise<GroupParticipantIdentityEvidence> {
+    const resolution = await this.resolveStableIdentityById(identityId);
+    const numericPhone = resolution.phoneWids
+      .map((wid) => wid.split('@')[0] ?? '')
+      .find((value) => /^\d{7,15}$/.test(value)) ?? deterministicTestPhone(identityId);
+    const phoneWid = `${numericPhone}@s.whatsapp.net`;
+    const numericLid = resolution.lidWids.find((wid) => /^\d{1,30}@lid$/.test(wid));
+    return buildGroupParticipantIdentityEvidence({
+      identityId,
+      canonicalWid: `${numericPhone}@c.us`,
+      providerTargets: {
+        baileys: phoneWid,
+        whatsmeow: numericLid ?? phoneWid
+      },
+      correlationWids: numericLid ? [phoneWid, numericLid] : [phoneWid]
+    });
+  }
+
+  correlateGroupParticipantEvidence(
+    evidence: readonly GroupParticipantIdentityEvidence[],
+    observation: GroupParticipantIdentityObservation
+  ): GroupParticipantIdentityEvidence {
+    return participantIdentityAuthority.correlateGroupParticipantEvidence(evidence, observation);
   }
 
   async ensureIdentity(wid: string, displayName?: string): Promise<WaIdentity> {
@@ -165,4 +208,12 @@ export function testMessageActor(
 
 function normalizeTestWid(wid: string): string {
   return wid.trim().replace(/^([^:@]+):\d+@(lid|c\.us|s\.whatsapp\.net)$/i, '$1@$2');
+}
+
+function deterministicTestPhone(identityId: string): string {
+  let hash = 0;
+  for (const character of identityId) {
+    hash = (hash * 31 + character.charCodeAt(0)) >>> 0;
+  }
+  return `351${String(hash).padStart(9, '0').slice(-9)}`;
 }

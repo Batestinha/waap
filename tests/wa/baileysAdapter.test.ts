@@ -2,7 +2,9 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, unlinkSync, writeFile
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { BaileysAdapter } from '../../src/platform/transport/baileysAdapter';
+import { buildGroupParticipantIdentityEvidence } from '../../src/platform/identity/groupParticipantIdentityEvidence';
+import { IdentityAddressTestDouble } from '../identityAddressTestDouble';
+import { BaileysAdapter as ProductionBaileysAdapter } from '../../src/platform/transport/baileysAdapter';
 import {
   TransportCommunityLinkError,
   TransportCommunitySubgroupCandidateCreationError,
@@ -10,6 +12,39 @@ import {
   TransportProviderUnavailableError
 } from '../../src/platform/transport/transportErrors';
 import { OUTBOUND_DOCUMENT_MAX_BYTES } from '../../src/platform/transport/transportFileLoader';
+
+const identityAddresses = new IdentityAddressTestDouble([{
+  wid: '351111111111@c.us',
+  aliases: [
+    '351111111111@c.us',
+    '351111111111@s.whatsapp.net',
+    '219606660714619@lid'
+  ],
+  deliveryChatId: '219606660714619@lid',
+  identityId: 'identity:connected-bot'
+}]);
+
+class BaileysAdapter extends ProductionBaileysAdapter {
+  constructor(...args: ConstructorParameters<typeof ProductionBaileysAdapter>) {
+    super(args[0], { ...args[1], identityAddresses });
+  }
+}
+
+function participantEvidence(
+  identityId = 'creator-id',
+  phoneWid = '351900000001@s.whatsapp.net',
+  lidWid?: string
+) {
+  return buildGroupParticipantIdentityEvidence({
+    identityId,
+    canonicalWid: phoneWid.replace('@s.whatsapp.net', '@c.us'),
+    providerTargets: {
+      baileys: phoneWid,
+      whatsmeow: lidWid ?? phoneWid
+    },
+    correlationWids: [phoneWid, lidWid].filter((wid): wid is string => wid !== undefined)
+  });
+}
 
 describe('BaileysAdapter', () => {
   it('fails closed for historical poll vote readback', async () => {
@@ -289,7 +324,7 @@ describe('BaileysAdapter', () => {
     const failure = await adapter.createCommunitySubgroupCandidate(
       'Sesimbra',
       'community@g.us',
-      '351900000001@s.whatsapp.net'
+      participantEvidence()
     ).catch((error: unknown) => error);
 
     expect(failure).toBeInstanceOf(TransportCommunitySubgroupPreCreateError);
@@ -333,7 +368,7 @@ describe('BaileysAdapter', () => {
     await expect(adapter.createCommunitySubgroupCandidate(
       'Sesimbra',
       'community@g.us',
-      '351900000001@s.whatsapp.net'
+      participantEvidence()
     )).rejects.toMatchObject({
       stage: 'create_standalone',
       certainty: 'unknown',
@@ -361,7 +396,7 @@ describe('BaileysAdapter', () => {
     await expect(adapter.createCommunitySubgroupCandidate(
       'Sesimbra',
       'community@g.us',
-      '351900000001@s.whatsapp.net'
+      participantEvidence()
     )).rejects.toMatchObject({
       stage: 'create_standalone',
       certainty: 'unknown',
@@ -503,7 +538,7 @@ describe('BaileysAdapter', () => {
     await expect(adapter.createCommunitySubgroupCandidate(
       'Launch Crew',
       'community@g.us',
-      '351900000001@s.whatsapp.net'
+      participantEvidence()
     )).resolves.toEqual({
       chatId: 'created-1@g.us',
       title: 'Launch Crew',
@@ -513,7 +548,12 @@ describe('BaileysAdapter', () => {
           isInviteV4Sent: false
         }
       },
-      intendedParentCommunityJid: 'community@g.us'
+      intendedParentCommunityJid: 'community@g.us',
+      requiredCreator: {
+        identityId: 'creator-id',
+        participantWid: '351900000001@s.whatsapp.net',
+        evidenceDigest: expect.stringMatching(/^[a-f0-9]{64}$/)
+      }
     });
 
     expect(socket.groupCreate).toHaveBeenCalledWith('Launch Crew', [
@@ -562,7 +602,7 @@ describe('BaileysAdapter', () => {
     const candidate = await adapter.createCommunitySubgroupCandidate(
       'Launch Crew',
       'community@g.us',
-      '351900000001@s.whatsapp.net'
+      participantEvidence()
     );
 
     expect(candidate).toMatchObject({
@@ -594,7 +634,7 @@ describe('BaileysAdapter', () => {
     await expect(adapter.createCommunitySubgroupCandidate(
       'Launch Crew',
       '351900000002@s.whatsapp.net',
-      '351900000001@s.whatsapp.net'
+      participantEvidence()
     )).rejects.toMatchObject({
       certainty: 'not_created',
       details: { phase: 'validate_request' }
@@ -632,7 +672,7 @@ describe('BaileysAdapter', () => {
     await expect(adapter.createCommunitySubgroupCandidate(
       'Launch Crew',
       'community@g.us',
-      '351900000001@s.whatsapp.net'
+      participantEvidence()
     )).rejects.toMatchObject({
       certainty: 'not_created',
       details: {
@@ -661,10 +701,15 @@ describe('BaileysAdapter', () => {
 
     await expect(adapter.clearCommunityPendingInviteV4Participants(
       'child@g.us',
-      ['93467279667268@lid']
+      [participantEvidence('creator-id', '351928338869@s.whatsapp.net', '93467279667268@lid')]
     )).resolves.toEqual({
       childGroupJid: 'child@g.us',
-      participants: [{ wid: '93467279667268@lid', status: 'already_absent' }]
+      participants: [{
+        identityId: 'creator-id',
+        requestedWid: '351928338869@s.whatsapp.net',
+        observed: { jid: '351928338869@s.whatsapp.net' },
+        status: 'already_absent'
+      }]
     });
     expect(socket.query.mock.calls.filter(
       ([request]) => request.content?.[0]?.tag === 'revoke'
@@ -692,7 +737,14 @@ describe('BaileysAdapter', () => {
       'child@g.us',
       'community@g.us',
       [],
-      ['93467279667268@lid']
+      [{
+        participantEvidence: participantEvidence(
+          'creator-id',
+          '351928338869@s.whatsapp.net',
+          '93467279667268@lid'
+        ),
+        providerWid: '93467279667268@lid'
+      }]
     );
 
     const mutationTags = socket.query.mock.calls
@@ -732,7 +784,14 @@ describe('BaileysAdapter', () => {
       'child@g.us',
       'community@g.us',
       [],
-      ['93467279667268@lid']
+      [{
+        participantEvidence: participantEvidence(
+          'creator-id',
+          '351928338869@s.whatsapp.net',
+          '93467279667268@lid'
+        ),
+        providerWid: '93467279667268@lid'
+      }]
     );
 
     await expect(invoke()).rejects.toMatchObject({ recoveryDisposition: 'verify_only' });
@@ -774,7 +833,14 @@ describe('BaileysAdapter', () => {
       'child@g.us',
       'community@g.us',
       [],
-      ['93467279667268@lid']
+      [{
+        participantEvidence: participantEvidence(
+          'creator-id',
+          '351928338869@s.whatsapp.net',
+          '93467279667268@lid'
+        ),
+        providerWid: '93467279667268@lid'
+      }]
     );
 
     await expect(invoke()).rejects.toMatchObject({ recoveryDisposition: 'verify_only' });
@@ -892,7 +958,7 @@ describe('BaileysAdapter', () => {
     const failure = await adapter.createCommunitySubgroupCandidate(
       'Launch Crew',
       'community@g.us',
-      '351900000001@s.whatsapp.net'
+      participantEvidence()
     ).catch((error: unknown) => error);
 
     expect(failure).toBeInstanceOf(TransportCommunitySubgroupCandidateCreationError);

@@ -8,6 +8,13 @@ import {
   type IdentityAddressInput,
   type IdentityWithAliases
 } from './identityRepository';
+import {
+  buildGroupParticipantIdentityEvidence,
+  groupParticipantIdentityEvidenceSchema,
+  GroupParticipantIdentityCorrelationError,
+  type GroupParticipantIdentityEvidence,
+  type GroupParticipantIdentityObservation
+} from './groupParticipantIdentityEvidence';
 
 export interface IdentityAddressSource {
   getContactAliases(wid: string): Promise<string[]>;
@@ -314,6 +321,117 @@ export class IdentityAddressService {
     );
   }
 
+  /**
+   * Resolve one immutable provider/correlation snapshot for a stable identity.
+   * Community operations must carry this evidence instead of re-projecting WIDs.
+   */
+  async resolveGroupParticipantEvidenceByIdentityId(
+    identityId: string
+  ): Promise<GroupParticipantIdentityEvidence> {
+    const persisted = await this.resolveStableIdentityById(identityId, 'whatsmeow');
+    const refreshed = isPrivateWid(persisted.canonicalWid)
+      ? await this.resolveStableIdentity(persisted.canonicalWid, 'whatsmeow')
+      : persisted;
+    if (refreshed.identityId !== persisted.identityId) {
+      throw new Error(
+        `Authoritative identity ${identityId} resolved to conflicting identity ${refreshed.identityId}.`
+      );
+    }
+    const phoneWids = [...new Set(refreshed.phoneWids
+      .map((wid) => projectPhoneWid(wid, 'baileys')))]
+      .sort((left, right) => left.localeCompare(right));
+    if (phoneWids.length !== 1) {
+      throw new Error(
+        `Authoritative participant identity ${identityId} requires exactly one current phone address.`
+      );
+    }
+    const lidWids = [...new Set(refreshed.lidWids.map(normalizeDeviceWid))]
+      .filter(isLidWid)
+      .sort((left, right) => left.localeCompare(right));
+    const whatsmeowTarget = isLidWid(refreshed.deliveryChatId)
+      ? normalizeDeviceWid(refreshed.deliveryChatId)
+      : phoneWids[0]!;
+    return buildGroupParticipantIdentityEvidence({
+      identityId: refreshed.identityId,
+      canonicalWid: refreshed.canonicalWid,
+      providerTargets: {
+        baileys: phoneWids[0]!,
+        whatsmeow: whatsmeowTarget
+      },
+      correlationWids: [...phoneWids, ...lidWids]
+    });
+  }
+
+  correlateGroupParticipantEvidence(
+    evidenceValues: readonly GroupParticipantIdentityEvidence[],
+    observation: GroupParticipantIdentityObservation
+  ): GroupParticipantIdentityEvidence {
+    if (evidenceValues.length === 0) {
+      throw new GroupParticipantIdentityCorrelationError(
+        'unknown_alias',
+        'No authoritative participant identity evidence was supplied.'
+      );
+    }
+    const evidence = evidenceValues.map((value) => {
+      groupParticipantIdentityEvidenceSchema.parse(value);
+      return value;
+    });
+    const duplicateIdentityId = firstDuplicate(evidence.map((value) => value.identityId));
+    if (duplicateIdentityId) {
+      throw new GroupParticipantIdentityCorrelationError(
+        'duplicate_identity',
+        `Authoritative participant identity evidence contains duplicate identity ${duplicateIdentityId}.`
+      );
+    }
+
+    const observedWids = normalizedProtocolCorrelationWids([
+      observation.jid,
+      observation.lid,
+      observation.phoneNumber
+    ]);
+    if (observedWids.length === 0) {
+      throw new GroupParticipantIdentityCorrelationError(
+        'unknown_alias',
+        'Provider participant observation did not contain a correlatable PN or LID address.'
+      );
+    }
+    const matchesByObservedWid = observedWids.map((observedWid) => ({
+      observedWid,
+      matches: evidence.filter((candidate) => candidate.correlationWids.includes(observedWid))
+    }));
+    if (matchesByObservedWid.every(({ matches }) => matches.length === 0)) {
+      throw new GroupParticipantIdentityCorrelationError(
+        'unknown_alias',
+        `Provider participant aliases ${observedWids.join(', ')} are absent from authoritative identity evidence.`
+      );
+    }
+    const unknownAlias = matchesByObservedWid.find(({ matches }) => matches.length === 0)?.observedWid;
+    if (unknownAlias) {
+      throw new GroupParticipantIdentityCorrelationError(
+        'contradictory_aliases',
+        `Provider participant alias ${unknownAlias} contradicts the other authoritative aliases in the same observation.`
+      );
+    }
+
+    let matched: GroupParticipantIdentityEvidence | undefined;
+    for (const { observedWid, matches } of matchesByObservedWid) {
+      if (matches.length !== 1) {
+        throw new GroupParticipantIdentityCorrelationError(
+          'ambiguous_alias',
+          `Provider participant alias ${observedWid} matches multiple authoritative identities.`
+        );
+      }
+      if (matched && matched.identityId !== matches[0]!.identityId) {
+        throw new GroupParticipantIdentityCorrelationError(
+          'contradictory_aliases',
+          `Provider participant aliases ${observedWids.join(', ')} resolve to different authoritative identities.`
+        );
+      }
+      matched = matches[0];
+    }
+    return matched!;
+  }
+
   /** Resolve the current provider delivery address for an observed private WID. */
   async resolveDeliveryAddress(wid: string, providerId: TransportProviderRuntimeId): Promise<string> {
     if (!isPrivateWid(wid)) {
@@ -505,6 +623,25 @@ function normalizedAliases(values: Array<string | null | undefined>): string[] {
     }
   }
   return [...new Set(expanded)];
+}
+
+function normalizedProtocolCorrelationWids(
+  values: readonly (string | null | undefined)[]
+): string[] {
+  return [...new Set(values
+    .map((value) => normalizeDeviceWid(value ?? ''))
+    .map((wid) => isPhoneWid(wid) ? projectPhoneWid(wid, 'baileys') : wid)
+    .filter((wid) => /^\d{7,15}@s\.whatsapp\.net$/.test(wid) || /^\d{1,30}@lid$/.test(wid)))]
+    .sort((left, right) => left.localeCompare(right));
+}
+
+function firstDuplicate(values: readonly string[]): string | undefined {
+  const seen = new Set<string>();
+  for (const value of values) {
+    if (seen.has(value)) return value;
+    seen.add(value);
+  }
+  return undefined;
 }
 
 function normalizeDeviceWid(wid: string): string {

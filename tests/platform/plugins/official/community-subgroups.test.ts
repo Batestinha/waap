@@ -29,6 +29,12 @@ import {
 import { eventsMessages } from '../../../../src/plugins/official/community-events/messages';
 import { identityAddressResolution, testMessageActor } from '../../../identityAddressTestDouble';
 
+const REQUIRED_CREATOR = {
+  identityId: 'identity:user@c.us',
+  participantWid: '351928338869@s.whatsapp.net',
+  evidenceDigest: 'a'.repeat(64)
+} as const;
+
 describe('official.community-subgroups', () => {
   it('declares long timeouts for managed subgroup creation and resumption', () => {
     expect(communitySubgroupsPlugin.manifest.services?.[0]?.methods).toContainEqual(expect.objectContaining({
@@ -368,11 +374,16 @@ describe('official.community-subgroups', () => {
   });
 
   it('registers a subgroup creation service that applies scoped config policy', async () => {
-    const createManagedCommunitySubgroupCandidate = vi.fn(async (input: { title: string; parentCommunityWid: string }) => ({
+    const createManagedCommunitySubgroupCandidate = vi.fn(async (input: {
+      title: string;
+      parentCommunityWid: string;
+      creatorIdentityId: string;
+    }) => ({
       created: {
         chatId: 'child@g.us',
         title: input.title,
         participants: {},
+        requiredCreator: REQUIRED_CREATOR,
         intendedParentCommunityJid: input.parentCommunityWid
       }
     }));
@@ -427,7 +438,7 @@ describe('official.community-subgroups', () => {
       scopeId: 'scope-1',
       title: 'Launch Crew',
       parentCommunityWid: 'community@g.us',
-      creatorWid: 'user@c.us'
+      creatorIdentityId: 'identity:user@c.us'
     });
   });
 
@@ -435,12 +446,14 @@ describe('official.community-subgroups', () => {
     const completeManagedCommunitySubgroup = vi.fn(async (input: {
       chatId: string;
       title: string;
+      requiredCreator: typeof REQUIRED_CREATOR;
       participantWids: string[];
       participants?: Record<string, unknown> | undefined;
     }) => ({
       created: {
         chatId: input.chatId,
         title: input.title,
+        requiredCreator: input.requiredCreator,
         participants: input.participants ?? {}
       },
       participantCount: input.participantWids.length
@@ -496,6 +509,7 @@ describe('official.community-subgroups', () => {
     const result = await method.handler(method.inputSchema.parse({
       chatId: 'child@g.us',
       title: 'Launch Crew',
+      requiredCreator: REQUIRED_CREATOR,
       description: 'Launch coordination',
       participantWids: ['friend@c.us', 'friend@c.us'],
       participants: {
@@ -527,6 +541,7 @@ describe('official.community-subgroups', () => {
     expect(method.inputSchema.safeParse({
       chatId: 'child@g.us',
       title: 'Launch Crew',
+      requiredCreator: REQUIRED_CREATOR,
       participantWids: [],
       participants: {
         'friend@c.us': {
@@ -540,7 +555,7 @@ describe('official.community-subgroups', () => {
       scopeId: 'scope-1',
       chatId: 'child@g.us',
       title: 'Launch Crew',
-      creatorWid: 'user@c.us',
+      requiredCreator: REQUIRED_CREATOR,
       description: 'Launch coordination',
       participantWids: ['friend@c.us'],
       participants: {

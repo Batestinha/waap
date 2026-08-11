@@ -13,6 +13,7 @@ export type MemberOptionEligibility =
 export interface MemberOptionRule {
   path: string;
   eligibility: MemberOptionEligibility;
+  value?: 'wid' | 'identity_id' | undefined;
   when?: { path: string; equals: string } | undefined;
 }
 
@@ -120,7 +121,7 @@ export function memberOptionsForNativeControl(
 
   return [...rows.values()]
     .map((entry) => ({
-      value: entry.wid,
+      value: rule.value === 'identity_id' ? entry.identityId : entry.wid,
       label: widOptionLabel(entry)
     }))
     .sort((left, right) => left.label.localeCompare(right.label));

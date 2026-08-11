@@ -1,10 +1,24 @@
 import type { BinaryNode, GroupMetadata, GroupParticipant, WASocket } from '@whiskeysockets/baileys';
+import {
+  groupParticipantIdentityEvidenceSchema,
+  GroupParticipantIdentityCorrelationError,
+  type GroupParticipantIdentityEvidence,
+  type GroupParticipantIdentityObservation
+} from '../identity/groupParticipantIdentityEvidence';
+import type { IdentityAddressService } from '../identity/identityAddressService';
 
 export type BaileysCommunityMutationOperation = 'link' | 'unlink';
 
 type CommunityLinkSocket = Pick<
   WASocket,
   'generateMessageTag' | 'groupMetadata' | 'query' | 'user'
+>;
+
+type ParticipantIdentityAuthority = Pick<
+  IdentityAddressService,
+  | 'resolveStableIdentity'
+  | 'resolveGroupParticipantEvidenceByIdentityId'
+  | 'correlateGroupParticipantEvidence'
 >;
 
 const LINK_GROUP_ROW_ERROR_CODES = new Set([400, 401, 403, 404, 406, 409, 419, 433, 500]);
@@ -58,7 +72,7 @@ export interface BaileysCommunityLinkGroupProbe {
   linkedParent: string | null;
   addressingMode: string | null;
   joinApprovalMode: boolean | null;
-  participantJids: readonly string[];
+  participants: readonly GroupParticipantIdentityObservation[];
   botParticipantJid: string | null;
   botIsAdmin: boolean | null;
   botIsSuperAdmin: boolean | null;
@@ -73,8 +87,12 @@ export interface BaileysCommunityLinkReadiness {
   blockers: readonly BaileysCommunityLinkProbeBlocker[];
   child: BaileysCommunityLinkGroupProbe;
   parent: BaileysCommunityLinkGroupProbe;
-  expectedParticipantJids: readonly string[];
-  missingExpectedParticipantJids: readonly string[];
+  expectedParticipantIdentities: readonly {
+    identityId: string;
+    evidenceDigest: string;
+    providerJid: string;
+  }[];
+  missingExpectedParticipantIdentityIds: readonly string[];
   pendingInviteV4: {
     serverQueryable: false;
     source: 'client_store_only';
@@ -107,9 +125,16 @@ export type BaileysCommunitySubgroupCandidateParentReady =
 export interface BaileysPendingInviteV4ClearResult {
   childGroupJid: string;
   participants: readonly {
-    jid: string;
+    identityId: string;
+    requestedJid: string;
+    observed: GroupParticipantIdentityObservation;
     status: 'revoked' | 'already_absent';
   }[];
+}
+
+export interface BaileysPendingInviteV4ClearTarget {
+  participantEvidence: GroupParticipantIdentityEvidence;
+  requestedJid: string;
 }
 
 export class BaileysCommunityLinkPreconditionError extends Error {
@@ -188,23 +213,24 @@ export class BaileysPendingInviteV4ClearRowError extends Error {
  * substituting the unrelated membership-approval request list.
  */
 export async function probeBaileysCommunityLinkReadiness(
+  identityAddresses: ParticipantIdentityAuthority,
   socket: CommunityLinkSocket,
   childGroupJid: string,
   parentCommunityJid: string,
-  expectedParticipantJids: readonly string[] = []
+  expectedParticipantEvidence: readonly GroupParticipantIdentityEvidence[] = []
 ): Promise<BaileysCommunityLinkReadiness> {
   assertGroupJid(childGroupJid, 'childGroupJid');
   assertGroupJid(parentCommunityJid, 'parentCommunityJid');
   if (childGroupJid === parentCommunityJid) {
     throw new Error('A WhatsApp community cannot be linked as its own child group.');
   }
-  const expectedJids = uniqueJids(expectedParticipantJids.map((jid) => {
-    assertPhoneNumberJid(jid, 'expected participant JID');
-    return normalizedJid(jid);
-  }));
-  const ownJids = contactJids(socket.user);
+  const expectedEvidence = parseDistinctParticipantEvidence(expectedParticipantEvidence);
+  const connectedEvidence = await resolveBaileysConnectedParticipantEvidence(
+    identityAddresses,
+    socket.user
+  ).catch(() => undefined);
   const blockers: BaileysCommunityLinkProbeBlocker[] = [];
-  if (ownJids.size === 0) {
+  if (!connectedEvidence) {
     blockers.push({
       code: 'connected_identity_unavailable',
       message: 'Baileys does not expose the connected account identity for community linking.'
@@ -212,7 +238,7 @@ export async function probeBaileysCommunityLinkReadiness(
   }
 
   const childResult = await settledMetadata(socket, childGroupJid);
-  const child = groupProbe(childGroupJid, childResult, ownJids);
+  const child = groupProbe(identityAddresses, childGroupJid, childResult, connectedEvidence);
   if (childResult.status === 'rejected') {
     blockers.push({
       code: 'child_metadata_unreadable',
@@ -238,7 +264,9 @@ export async function probeBaileysCommunityLinkReadiness(
         message: `${childGroupJid} is already linked to a different community ${linkedParent}.`
       });
     }
-    const childSelf = ownParticipant(childResult.value, ownJids);
+    const childSelf = connectedEvidence
+      ? findBaileysParticipantByIdentityEvidence(identityAddresses, childResult.value, connectedEvidence)
+      : undefined;
     if (!childSelf) {
       blockers.push({
         code: 'child_bot_not_participant',
@@ -253,7 +281,7 @@ export async function probeBaileysCommunityLinkReadiness(
   }
 
   const parentResult = await settledMetadata(socket, parentCommunityJid);
-  const parent = groupProbe(parentCommunityJid, parentResult, ownJids);
+  const parent = groupProbe(identityAddresses, parentCommunityJid, parentResult, connectedEvidence);
   if (parentResult.status === 'rejected') {
     blockers.push({
       code: 'parent_metadata_unreadable',
@@ -272,7 +300,9 @@ export async function probeBaileysCommunityLinkReadiness(
         message: `${parentCommunityJid} is not a WhatsApp community parent.`
       });
     }
-    const parentSelf = ownParticipant(parentResult.value, ownJids);
+    const parentSelf = connectedEvidence
+      ? findBaileysParticipantByIdentityEvidence(identityAddresses, parentResult.value, connectedEvidence)
+      : undefined;
     if (!parentSelf) {
       blockers.push({
         code: 'parent_bot_not_participant',
@@ -286,18 +316,21 @@ export async function probeBaileysCommunityLinkReadiness(
     }
   }
 
-  const childParticipantJids = childResult.status === 'fulfilled'
-    ? new Set(childResult.value.participants.flatMap((participant) => [...contactJids(participant)]))
+  const observedExpectedIdentityIds = childResult.status === 'fulfilled'
+    ? correlateMetadataParticipantIdentities(identityAddresses, childResult.value, expectedEvidence)
     : new Set<string>();
-  const missingExpectedParticipantJids = expectedJids.filter(
-    (jid) => !childParticipantJids.has(jid)
-  );
-  if (missingExpectedParticipantJids.length > 0) {
+  const missingExpectedParticipantIdentityIds = expectedEvidence
+    .filter((evidence) => !observedExpectedIdentityIds.has(evidence.identityId))
+    .map((evidence) => evidence.identityId);
+  if (missingExpectedParticipantIdentityIds.length > 0) {
+    const missingLabels = expectedEvidence
+      .filter((evidence) => missingExpectedParticipantIdentityIds.includes(evidence.identityId))
+      .map((evidence) => `${evidence.identityId} (${evidence.providerTargets.baileys})`);
     blockers.push({
       code: 'required_participant_missing',
       message:
         `Fresh child metadata for ${childGroupJid} does not contain required participant` +
-        `${missingExpectedParticipantJids.length === 1 ? '' : 's'} ${missingExpectedParticipantJids.join(', ')}.`
+        `${missingLabels.length === 1 ? '' : 's'} ${missingLabels.join(', ')}.`
     });
   }
   return {
@@ -308,8 +341,12 @@ export async function probeBaileysCommunityLinkReadiness(
     blockers,
     child,
     parent,
-    expectedParticipantJids: expectedJids,
-    missingExpectedParticipantJids,
+    expectedParticipantIdentities: expectedEvidence.map((evidence) => ({
+      identityId: evidence.identityId,
+      evidenceDigest: evidence.evidenceDigest,
+      providerJid: evidence.providerTargets.baileys
+    })),
+    missingExpectedParticipantIdentityIds,
     pendingInviteV4: {
       serverQueryable: false,
       source: 'client_store_only'
@@ -320,16 +357,18 @@ export async function probeBaileysCommunityLinkReadiness(
 }
 
 export async function assertBaileysCommunityLinkReadiness(
+  identityAddresses: ParticipantIdentityAuthority,
   socket: CommunityLinkSocket,
   childGroupJid: string,
   parentCommunityJid: string,
-  expectedParticipantJids: readonly string[] = []
+  expectedParticipantEvidence: readonly GroupParticipantIdentityEvidence[] = []
 ): Promise<BaileysCommunityLinkReady> {
   const probe = await probeBaileysCommunityLinkReadiness(
+    identityAddresses,
     socket,
     childGroupJid,
     parentCommunityJid,
-    expectedParticipantJids
+    expectedParticipantEvidence
   );
   if (!probe.readyForMutation || !probe.childMetadata || !probe.parentMetadata) {
     throw new BaileysCommunityLinkPreconditionError(probe);
@@ -343,20 +382,24 @@ export async function assertBaileysCommunityLinkReadiness(
  * producing an orphan candidate.
  */
 export async function assertBaileysCommunitySubgroupCandidateParentReadiness(
+  identityAddresses: ParticipantIdentityAuthority,
   socket: CommunityLinkSocket,
   parentCommunityJid: string
 ): Promise<BaileysCommunitySubgroupCandidateParentReady> {
   assertGroupJid(parentCommunityJid, 'parentCommunityJid');
-  const ownJids = contactJids(socket.user);
+  const connectedEvidence = await resolveBaileysConnectedParticipantEvidence(
+    identityAddresses,
+    socket.user
+  ).catch(() => undefined);
   const blockers: BaileysCommunityLinkProbeBlocker[] = [];
-  if (ownJids.size === 0) {
+  if (!connectedEvidence) {
     blockers.push({
       code: 'connected_identity_unavailable',
       message: 'Baileys does not expose the connected account identity for subgroup candidate creation.'
     });
   }
   const parentResult = await settledMetadata(socket, parentCommunityJid);
-  const parent = groupProbe(parentCommunityJid, parentResult, ownJids);
+  const parent = groupProbe(identityAddresses, parentCommunityJid, parentResult, connectedEvidence);
   if (parentResult.status === 'rejected') {
     blockers.push({
       code: 'parent_metadata_unreadable',
@@ -375,7 +418,9 @@ export async function assertBaileysCommunitySubgroupCandidateParentReadiness(
         message: `${parentCommunityJid} is not a WhatsApp community parent.`
       });
     }
-    const parentSelf = ownParticipant(parentResult.value, ownJids);
+    const parentSelf = connectedEvidence
+      ? findBaileysParticipantByIdentityEvidence(identityAddresses, parentResult.value, connectedEvidence)
+      : undefined;
     if (!parentSelf) {
       blockers.push({
         code: 'parent_bot_not_participant',
@@ -403,28 +448,44 @@ export async function assertBaileysCommunitySubgroupCandidateParentReadiness(
 }
 
 export async function clearBaileysPendingInviteV4ForParticipants(
+  identityAddresses: ParticipantIdentityAuthority,
   socket: CommunityLinkSocket,
   childGroupJid: string,
-  participantJids: readonly string[]
+  participantEvidence: readonly GroupParticipantIdentityEvidence[]
+): Promise<BaileysPendingInviteV4ClearResult> {
+  return clearBaileysPendingInviteV4ForTargets(
+    identityAddresses,
+    socket,
+    childGroupJid,
+    participantEvidence.map((evidence) => ({
+      participantEvidence: evidence,
+      requestedJid: evidence.providerTargets.baileys
+    }))
+  );
+}
+
+export async function clearBaileysPendingInviteV4ForTargets(
+  identityAddresses: ParticipantIdentityAuthority,
+  socket: CommunityLinkSocket,
+  childGroupJid: string,
+  targets: readonly BaileysPendingInviteV4ClearTarget[]
 ): Promise<BaileysPendingInviteV4ClearResult> {
   assertGroupJid(childGroupJid, 'childGroupJid');
-  const requestedJids = uniqueJids(participantJids.map((jid) => {
-    assertNumericUserJid(jid, 'pending invite-v4 participant JID');
-    return normalizedJid(jid);
-  }));
-  if (requestedJids.length === 0) {
+  const expectedTargets = parseDistinctPendingInviteV4Targets(identityAddresses, targets);
+  if (expectedTargets.length === 0) {
     return { childGroupJid, participants: [] };
   }
+  const requestedJids = expectedTargets.map((target) => target.requestedJid);
   const requestId = requiredRequestId(socket.generateMessageTag());
   const response = await socket.query(buildBaileysPendingInviteV4ClearIq({
     requestId,
     childGroupJid,
     participantJids: requestedJids
   }));
-  return parseBaileysPendingInviteV4ClearResponse(response, {
+  return parseBaileysPendingInviteV4ClearResponse(identityAddresses, response, {
     requestId,
     childGroupJid,
-    participantJids: requestedJids
+    targets: expectedTargets
   });
 }
 
@@ -696,19 +757,18 @@ export function buildBaileysPendingInviteV4ClearIq(input: {
 }
 
 export function parseBaileysPendingInviteV4ClearResponse(
+  identityAddresses: ParticipantIdentityAuthority,
   value: unknown,
   expected: {
     requestId: string;
     childGroupJid: string;
-    participantJids: readonly string[];
+    targets: readonly BaileysPendingInviteV4ClearTarget[];
   }
 ): BaileysPendingInviteV4ClearResult {
   assertRequestId(expected.requestId);
   assertGroupJid(expected.childGroupJid, 'childGroupJid');
-  const expectedJids = uniqueJids(expected.participantJids.map((jid) => {
-    assertNumericUserJid(jid, 'pending invite-v4 participant JID');
-    return normalizedJid(jid);
-  }));
+  const expectedTargets = parseDistinctPendingInviteV4Targets(identityAddresses, expected.targets);
+  const expectedEvidence = expectedTargets.map((target) => target.participantEvidence);
   const response = correlatedResultIq(
     value,
     expected.requestId,
@@ -721,7 +781,10 @@ export function parseBaileysPendingInviteV4ClearResponse(
   if (rows.some((row) => row.tag !== 'participant')) {
     throw new Error('WhatsApp pending invite-v4 revoke returned unexpected child metadata.');
   }
-  const statuses = new Map<string, 'revoked' | 'already_absent'>();
+  const statuses = new Map<string, {
+    status: 'revoked' | 'already_absent';
+    observed: GroupParticipantIdentityObservation;
+  }>();
   for (const row of rows) {
     assertOnlyAttributes(
       row,
@@ -737,29 +800,41 @@ export function parseBaileysPendingInviteV4ClearResponse(
     if (phoneNumber !== undefined) {
       assertPhoneNumberJid(phoneNumber, 'pending invite-v4 revoke returned phone_number');
     }
-    const matchedRequestedJid = expectedJids.find((expectedJid) => (
-      expectedJid === jid || expectedJid === phoneNumber
-    ));
-    if (!matchedRequestedJid || statuses.has(matchedRequestedJid)) {
-      throw new Error(`WhatsApp pending invite-v4 revoke returned unexpected participant ${jid}.`);
+    const observed: GroupParticipantIdentityObservation = {
+      jid: normalizedJid(jid),
+      ...(phoneNumber ? { phoneNumber: normalizedJid(phoneNumber) } : {})
+    };
+    const matchedEvidence = identityAddresses.correlateGroupParticipantEvidence(expectedEvidence, observed);
+    if (statuses.has(matchedEvidence.identityId)) {
+      throw new GroupParticipantIdentityCorrelationError(
+        'duplicate_identity',
+        `WhatsApp pending invite-v4 revoke duplicated authoritative identity ${matchedEvidence.identityId}.`
+      );
     }
     const error = row.attrs.error;
     if (error === undefined) {
-      statuses.set(matchedRequestedJid, 'revoked');
+      statuses.set(matchedEvidence.identityId, { status: 'revoked', observed });
       continue;
     }
     const statusCode = strictStatusCode(error, 'pending invite-v4 revoke participant row');
     if (statusCode !== PENDING_INVITE_ALREADY_ABSENT_ERROR_CODE) {
       throw new BaileysPendingInviteV4ClearRowError(expected.childGroupJid, jid, statusCode);
     }
-    statuses.set(matchedRequestedJid, 'already_absent');
+    statuses.set(matchedEvidence.identityId, { status: 'already_absent', observed });
   }
-  if (statuses.size !== expectedJids.length) {
+  if (statuses.size !== expectedEvidence.length) {
     throw new Error('WhatsApp pending invite-v4 revoke omitted one or more requested participants.');
   }
   return {
     childGroupJid: expected.childGroupJid,
-    participants: expectedJids.map((jid) => ({ jid, status: statuses.get(jid)! }))
+    participants: expectedEvidence.map((evidence) => ({
+      identityId: evidence.identityId,
+      requestedJid: expectedTargets.find(
+        (target) => target.participantEvidence.identityId === evidence.identityId
+      )!.requestedJid,
+      observed: statuses.get(evidence.identityId)!.observed,
+      status: statuses.get(evidence.identityId)!.status
+    }))
   };
 }
 
@@ -851,9 +926,10 @@ async function settledMetadata(
 }
 
 function groupProbe(
+  identityAddresses: ParticipantIdentityAuthority,
   requestedJid: string,
   result: PromiseSettledResult<GroupMetadata>,
-  ownJids: ReadonlySet<string>
+  connectedEvidence: GroupParticipantIdentityEvidence | undefined
 ): BaileysCommunityLinkGroupProbe {
   if (result.status === 'rejected') {
     return {
@@ -865,7 +941,7 @@ function groupProbe(
       linkedParent: null,
       addressingMode: null,
       joinApprovalMode: null,
-      participantJids: [],
+      participants: [],
       botParticipantJid: null,
       botIsAdmin: null,
       botIsSuperAdmin: null,
@@ -873,7 +949,9 @@ function groupProbe(
     };
   }
   const metadata = result.value;
-  const self = ownParticipant(metadata, ownJids);
+  const self = connectedEvidence
+    ? findBaileysParticipantByIdentityEvidence(identityAddresses, metadata, connectedEvidence)
+    : undefined;
   return {
     requestedJid,
     observedJid: normalizedJid(metadata.id) || null,
@@ -883,9 +961,7 @@ function groupProbe(
     linkedParent: normalizedJid(metadata.linkedParent) || null,
     addressingMode: metadata.addressingMode ?? null,
     joinApprovalMode: metadata.joinApprovalMode ?? null,
-    participantJids: uniqueJids(metadata.participants.flatMap((participant) => [
-      ...contactJids(participant)
-    ])),
+    participants: metadata.participants.map(observedParticipantIdentity),
     botParticipantJid: self ? normalizedJid(self.id) || null : null,
     botIsAdmin: self ? participantIsAdmin(self) : false,
     botIsSuperAdmin: self ? participantIsSuperAdmin(self) : false,
@@ -893,11 +969,163 @@ function groupProbe(
   };
 }
 
-function ownParticipant(
+function parseDistinctParticipantEvidence(
+  values: readonly GroupParticipantIdentityEvidence[]
+): GroupParticipantIdentityEvidence[] {
+  const evidence = values.map((value) => groupParticipantIdentityEvidenceSchema.parse(value));
+  const identityIds = new Set<string>();
+  const baileysTargets = new Set<string>();
+  for (const value of evidence) {
+    if (identityIds.has(value.identityId)) {
+      throw new GroupParticipantIdentityCorrelationError(
+        'duplicate_identity',
+        `Authoritative participant identity evidence duplicated identity ${value.identityId}.`
+      );
+    }
+    if (baileysTargets.has(value.providerTargets.baileys)) {
+      throw new GroupParticipantIdentityCorrelationError(
+        'ambiguous_alias',
+        `Baileys participant target ${value.providerTargets.baileys} belongs to multiple authoritative identities.`
+      );
+    }
+    identityIds.add(value.identityId);
+    baileysTargets.add(value.providerTargets.baileys);
+  }
+  return evidence;
+}
+
+function parseDistinctPendingInviteV4Targets(
+  identityAddresses: ParticipantIdentityAuthority,
+  values: readonly BaileysPendingInviteV4ClearTarget[]
+): BaileysPendingInviteV4ClearTarget[] {
+  const evidence = parseDistinctParticipantEvidence(
+    values.map((value) => value.participantEvidence)
+  );
+  const byIdentityId = new Map(evidence.map((value) => [value.identityId, value]));
+  const requestedJids = new Set<string>();
+  return values.map((value) => {
+    const participantEvidence = byIdentityId.get(value.participantEvidence.identityId)!;
+    const requestedJid = normalizedJid(value.requestedJid);
+    assertNumericUserJid(requestedJid, 'pending invite-v4 participant JID');
+    const matched = identityAddresses.correlateGroupParticipantEvidence(
+      [participantEvidence],
+      { jid: requestedJid }
+    );
+    if (matched.identityId !== participantEvidence.identityId) {
+      throw new GroupParticipantIdentityCorrelationError(
+        'contradictory_aliases',
+        `Pending invite-v4 target ${requestedJid} does not belong to identity ${participantEvidence.identityId}.`
+      );
+    }
+    if (requestedJids.has(requestedJid)) {
+      throw new GroupParticipantIdentityCorrelationError(
+        'ambiguous_alias',
+        `Pending invite-v4 target ${requestedJid} is duplicated across authoritative identities.`
+      );
+    }
+    requestedJids.add(requestedJid);
+    return { participantEvidence, requestedJid };
+  });
+}
+
+function correlateMetadataParticipantIdentities(
+  identityAddresses: ParticipantIdentityAuthority,
   metadata: GroupMetadata,
-  ownJids: ReadonlySet<string>
+  evidence: readonly GroupParticipantIdentityEvidence[]
+): Set<string> {
+  const observedIdentityIds = new Set<string>();
+  for (const participant of metadata.participants) {
+    const observation = observedParticipantIdentity(participant);
+    let matched: GroupParticipantIdentityEvidence;
+    try {
+      matched = identityAddresses.correlateGroupParticipantEvidence(evidence, observation);
+    } catch (error) {
+      if (
+        error instanceof GroupParticipantIdentityCorrelationError
+        && error.code === 'unknown_alias'
+      ) {
+        continue;
+      }
+      throw error;
+    }
+    if (observedIdentityIds.has(matched.identityId)) {
+      throw new GroupParticipantIdentityCorrelationError(
+        'duplicate_identity',
+        `Fresh group metadata duplicated authoritative participant identity ${matched.identityId}.`
+      );
+    }
+    observedIdentityIds.add(matched.identityId);
+  }
+  return observedIdentityIds;
+}
+
+function observedParticipantIdentity(
+  participant: Pick<GroupParticipant, 'id' | 'lid' | 'phoneNumber'>
+): GroupParticipantIdentityObservation {
+  const jid = normalizedJid(participant.id);
+  assertNumericUserJid(jid, 'group metadata participant JID');
+  const lid = normalizedJid(participant.lid);
+  if (lid && !/^\d+@lid$/.test(lid)) {
+    throw new Error('Group metadata participant lid must be an exact numeric LID JID.');
+  }
+  const phoneNumber = normalizedJid(participant.phoneNumber);
+  if (phoneNumber) {
+    assertPhoneNumberJid(phoneNumber, 'group metadata participant phoneNumber');
+  }
+  return {
+    jid,
+    ...(lid ? { lid } : {}),
+    ...(phoneNumber ? { phoneNumber } : {})
+  };
+}
+
+export async function resolveBaileysConnectedParticipantEvidence(
+  identityAddresses: ParticipantIdentityAuthority,
+  contact: { id?: string | undefined; lid?: string | undefined; phoneNumber?: string | undefined } | undefined
+): Promise<GroupParticipantIdentityEvidence> {
+  const observation = connectedParticipantIdentityObservation(contact);
+  const resolved = await identityAddresses.resolveStableIdentity(observation.jid, 'baileys');
+  const evidence = await identityAddresses.resolveGroupParticipantEvidenceByIdentityId(resolved.identityId);
+  const matched = identityAddresses.correlateGroupParticipantEvidence([evidence], observation);
+  if (matched.identityId !== resolved.identityId) {
+    throw new GroupParticipantIdentityCorrelationError(
+      'contradictory_aliases',
+      `Connected Baileys participant aliases resolved to conflicting identity ${matched.identityId}.`
+    );
+  }
+  return evidence;
+}
+
+export function findBaileysParticipantByIdentityEvidence(
+  identityAddresses: ParticipantIdentityAuthority,
+  metadata: GroupMetadata,
+  evidence: GroupParticipantIdentityEvidence
 ): GroupParticipant | undefined {
-  return metadata.participants.find((participant) => intersects(contactJids(participant), ownJids));
+  const matches: GroupParticipant[] = [];
+  for (const participant of metadata.participants) {
+    try {
+      identityAddresses.correlateGroupParticipantEvidence(
+        [evidence],
+        observedParticipantIdentity(participant)
+      );
+      matches.push(participant);
+    } catch (error) {
+      if (
+        error instanceof GroupParticipantIdentityCorrelationError
+        && error.code === 'unknown_alias'
+      ) {
+        continue;
+      }
+      throw error;
+    }
+  }
+  if (matches.length > 1) {
+    throw new GroupParticipantIdentityCorrelationError(
+      'duplicate_identity',
+      `Fresh group metadata duplicated connected participant identity ${evidence.identityId}.`
+    );
+  }
+  return matches[0];
 }
 
 function participantIsAdmin(participant: GroupParticipant): boolean {
@@ -911,18 +1139,24 @@ function participantIsSuperAdmin(participant: GroupParticipant): boolean {
   return participant.admin === 'superadmin' || participant.isSuperAdmin === true;
 }
 
-function contactJids(
+function connectedParticipantIdentityObservation(
   contact: { id?: string | undefined; lid?: string | undefined; phoneNumber?: string | undefined } | undefined
-): Set<string> {
-  return new Set(
-    [contact?.id, contact?.lid, contact?.phoneNumber]
-      .map(normalizedJid)
-      .filter(Boolean)
-  );
-}
-
-function intersects(left: ReadonlySet<string>, right: ReadonlySet<string>): boolean {
-  return [...left].some((value) => right.has(value));
+): GroupParticipantIdentityObservation {
+  const jid = normalizedJid(contact?.id ?? contact?.phoneNumber ?? contact?.lid);
+  assertNumericUserJid(jid, 'connected Baileys participant JID');
+  const lid = normalizedJid(contact?.lid);
+  if (lid && !/^\d+@lid$/.test(lid)) {
+    throw new Error('Connected Baileys participant lid must be an exact numeric LID JID.');
+  }
+  const phoneNumber = normalizedJid(contact?.phoneNumber);
+  if (phoneNumber) {
+    assertPhoneNumberJid(phoneNumber, 'connected Baileys participant phoneNumber');
+  }
+  return {
+    jid,
+    ...(lid ? { lid } : {}),
+    ...(phoneNumber ? { phoneNumber } : {})
+  };
 }
 
 function correlatedResultIq(

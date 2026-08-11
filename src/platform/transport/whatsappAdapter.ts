@@ -1,6 +1,7 @@
 import { mkdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { AppConfig } from '../config/runtimeConfig';
+import type { GroupParticipantIdentityEvidence } from '../identity/groupParticipantIdentityEvidence';
 import { logger } from '../logging/logger';
 import { cleanupStaleChromiumProfileLocks, isChromiumProfileLockError } from './chromiumProfileLock';
 import { createWhatsappClient, normalizePairingPhoneNumber } from './clientFactory';
@@ -90,6 +91,7 @@ import type {
   OutboundAddressMode,
   OutboundSendAttempt,
   OutboundSendResult,
+  PendingInviteV4ProviderEvidence,
   PollVoteReadback,
   PollVoteReadbackOptions,
   PollVoteUpdate,
@@ -1090,7 +1092,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
   createCommunitySubgroupCandidate(
     _title: string,
     _parentCommunityJid: string,
-    _creatorWid: string
+    _creatorEvidence: GroupParticipantIdentityEvidence
   ): Promise<CreatedCommunitySubgroupCandidate> {
     return Promise.reject(new Error('createCommunitySubgroupCandidate is owned by baileys.'));
   }
@@ -1260,15 +1262,17 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
 
   claimRequiredGroupCreatorAdd(
     _chatId: string,
-    _participantWid: string,
-    _idempotencyKey: string
+    _creatorEvidence: GroupParticipantIdentityEvidence,
+    _idempotencyKey: string,
+    _mode: 'create_or_rearm' | 'rearm_existing_only'
   ): Promise<RequiredGroupCreatorAddClaim> {
     return Promise.reject(new Error('claimRequiredGroupCreatorAdd is owned by whatsmeow.'));
   }
 
   addRequiredGroupCreatorOnce(
     _chatId: string,
-    _participantWid: string,
+    _creatorIdentityId: string,
+    _providerWid: string,
     _idempotencyKey: string,
     _claimToken: string
   ): Promise<RequiredGroupCreatorAddResult> {
@@ -1464,14 +1468,19 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     throw new Error('WhatsApp group invite reset verification failed: invite code did not change or could not be read back.');
   }
 
-  linkCommunityGroup(_childGroupJid: string, _parentCommunityJid: string): Promise<void> {
+  linkCommunityGroup(
+    _childGroupJid: string,
+    _parentCommunityJid: string,
+    _expectedParticipantEvidence?: readonly GroupParticipantIdentityEvidence[],
+    _pendingInviteV4ProviderEvidence?: readonly PendingInviteV4ProviderEvidence[]
+  ): Promise<void> {
     return Promise.reject(new Error('linkCommunityGroup is owned by baileys.'));
   }
 
   probeCommunitySubgroupLink(
     _childGroupJid: string,
     _parentCommunityJid: string,
-    _expectedParticipantWids?: string[]
+    _expectedParticipantEvidence?: readonly GroupParticipantIdentityEvidence[]
   ): Promise<CommunitySubgroupLinkProbe> {
     return Promise.reject(new Error('probeCommunitySubgroupLink is owned by baileys.'));
   }
@@ -1485,7 +1494,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
 
   clearCommunityPendingInviteV4Participants(
     _childGroupJid: string,
-    _participantWids: string[]
+    _participantEvidence: readonly GroupParticipantIdentityEvidence[]
   ): Promise<CommunityPendingInviteV4ClearResult> {
     return Promise.reject(new Error('clearCommunityPendingInviteV4Participants is owned by baileys.'));
   }

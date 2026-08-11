@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { provisionRuntimeCommunitySubgroup } from '../src/runtime/accountRuntime/communitySubgroupProvisioning';
-import { identityAddressResolution } from './identityAddressTestDouble';
+import { IdentityAddressTestDouble, identityAddressResolution } from './identityAddressTestDouble';
 import { MockTransportAdapter } from './support/mockTransport';
 
 describe('account runtime community subgroup provisioning', () => {
@@ -13,15 +13,6 @@ describe('account runtime community subgroup provisioning', () => {
       if (reference === 'unresolved@lid') {
         throw new Error('identity unavailable');
       }
-      if (reference === 'creator@c.us') {
-        return identityAddressResolution(
-          reference,
-          [reference],
-          reference,
-          undefined,
-          'identity-creator'
-        );
-      }
       return identityAddressResolution(
         reference,
         [reference, '351900000001@c.us'],
@@ -30,12 +21,19 @@ describe('account runtime community subgroup provisioning', () => {
         'identity-attendee'
       );
     });
+    const identityAddresses = new IdentityAddressTestDouble([{
+      wid: '351928338869@c.us',
+      aliases: ['351928338869@c.us', '93467279667268@lid'],
+      deliveryChatId: '93467279667268@lid',
+      identityId: 'identity-creator'
+    }]);
+    identityAddresses.resolveStableIdentity = resolveStableIdentity;
 
     const created = await provisionRuntimeCommunitySubgroup({
       transport,
-      identityAddresses: { resolveStableIdentity },
+      identityAddresses,
       title: 'Candidate Crew',
-      creatorReference: 'creator@c.us',
+      creatorIdentityId: 'identity-creator',
       participantReferences: ['unresolved@lid', 'attendee@lid'],
       parentCommunityWid: 'community@g.us',
       checkpointStandalone
@@ -49,7 +47,7 @@ describe('account runtime community subgroup provisioning', () => {
     expect(link).toHaveBeenCalledWith(
       'mock-created-community-subgroup-1@g.us',
       'community@g.us',
-      ['creator@c.us'],
+      [expect.objectContaining({ identityId: 'identity-creator' })],
       []
     );
     const firstAttendeeResolutionIndex = resolveStableIdentity.mock.calls.findIndex(

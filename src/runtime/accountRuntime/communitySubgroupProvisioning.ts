@@ -1,23 +1,34 @@
 import type { IdentityAddressService } from '../../platform/identity/identityAddressService';
 import { isTransportCommunitySubgroupCandidateCreationError } from '../../platform/transport/transportErrors';
-import type { CreatedGroup, TransportAdapter } from '../../platform/transport/transportTypes';
+import type {
+  CreatedCommunitySubgroupCandidate,
+  ManagedCommunitySubgroup,
+  TransportAdapter
+} from '../../platform/transport/transportTypes';
 import { reconcileAndLinkRequiredCommunitySubgroupCreator } from '../../platform/pluginRuntime/runtime/requiredCommunitySubgroupCreator';
 
 export async function provisionRuntimeCommunitySubgroup(input: {
   transport: TransportAdapter;
-  identityAddresses: Pick<IdentityAddressService, 'resolveStableIdentity'>;
+  identityAddresses: Pick<
+    IdentityAddressService,
+    | 'resolveStableIdentity'
+    | 'resolveGroupParticipantEvidenceByIdentityId'
+    | 'correlateGroupParticipantEvidence'
+  >;
   title: string;
-  creatorReference: string;
+  creatorIdentityId: string;
   participantReferences: string[];
   parentCommunityWid: string;
-  checkpointStandalone(candidate: CreatedGroup): Promise<void>;
-}): Promise<CreatedGroup> {
+  checkpointStandalone(candidate: ManagedCommunitySubgroup): Promise<void>;
+}): Promise<CreatedCommunitySubgroupCandidate> {
+  const creatorEvidence = await input.identityAddresses
+    .resolveGroupParticipantEvidenceByIdentityId(input.creatorIdentityId);
   let candidate: Awaited<ReturnType<TransportAdapter['createCommunitySubgroupCandidate']>>;
   try {
     candidate = await input.transport.createCommunitySubgroupCandidate(
       input.title,
       input.parentCommunityWid,
-      input.creatorReference
+      creatorEvidence
     );
   } catch (error) {
     if (isTransportCommunitySubgroupCandidateCreationError(error)) {
@@ -31,14 +42,13 @@ export async function provisionRuntimeCommunitySubgroup(input: {
     transport: input.transport,
     identityAddresses: input.identityAddresses,
     created: candidate,
-    creatorWid: input.creatorReference,
     parentCommunityWid: input.parentCommunityWid,
     checkpoint: input.checkpointStandalone
   });
   candidate = { ...candidate, ...linked.created };
 
   const participants = { ...candidate.participants };
-  const reconciledIdentityIds = new Set<string>([linked.creatorIdentityId]);
+  const reconciledIdentityIds = new Set<string>([linked.created.requiredCreator.identityId]);
   for (const participantReference of uniqueNonEmptyStrings(input.participantReferences)) {
     let participantWid: string;
     try {
@@ -76,8 +86,7 @@ export async function provisionRuntimeCommunitySubgroup(input: {
   }
 
   return {
-    chatId: candidate.chatId,
-    title: candidate.title,
+    ...candidate,
     participants
   };
 }

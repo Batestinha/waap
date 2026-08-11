@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { identityAddressResolution } from '../../identityAddressTestDouble';
+import { IdentityAddressTestDouble, identityAddressResolution } from '../../identityAddressTestDouble';
 import { z } from 'zod';
 import { EnrollmentStatus, ManagementMode } from '@prisma/client';
 import { AssistantCancelledError } from '../../../src/platform/nlAssistant/cancellation';
@@ -840,7 +840,7 @@ describe('PluginActionExecutor', () => {
     expect(link).toHaveBeenCalledWith(
       'mock-created-community-subgroup-1@g.us',
       'community@g.us',
-      ['actor@c.us'],
+      [expect.objectContaining({ identityId: 'identity-actor' })],
       []
     );
     expect(groups.attach.mock.invocationCallOrder[0]).toBeLessThan(link.mock.invocationCallOrder[0]!);
@@ -1616,16 +1616,18 @@ function executorFor(input: {
   dismantleCommunity?: ConstructorParameters<typeof PluginActionExecutor>[0]['dismantleCommunity'] | undefined;
   groups?: ReturnType<typeof groupsMock> | undefined;
 }): PluginActionExecutor {
+  const identityAddresses = Object.assign(new IdentityAddressTestDouble([{
+    wid: '351928338869@c.us',
+    aliases: ['351928338869@c.us', '93467279667268@lid'],
+    deliveryChatId: '93467279667268@lid',
+    identityId: 'identity-actor'
+  }]), input.identityAddresses ?? {});
   return new PluginActionExecutor({
     transport: input.transport ?? new MockTransportAdapter(),
     audit: input.audit,
     queue: (input.queue ?? { add: vi.fn().mockResolvedValue(undefined) }) as never,
     ...(input.outbox ? { outbox: input.outbox as never } : {}),
-    identityAddresses: {
-      resolveStableIdentity: vi.fn(async (wid: string) => identityAddressResolution(wid)),
-      resolveStableIdentityById: vi.fn(async () => identityAddressResolution('actor@c.us')),
-      ...(input.identityAddresses ?? {})
-    },
+    identityAddresses,
     groups: input.groups ?? groupsMock(),
     ...(input.dismantleManagedGroup ? { dismantleManagedGroup: input.dismantleManagedGroup } : {}),
     ...(input.dismantleCommunity ? { dismantleCommunity: input.dismantleCommunity } : {}),

@@ -596,7 +596,7 @@ const groupParticipantInputSchema = groupRuntimeInputSchema.extend({
 
 const communityChildCreateInputSchema = groupRuntimeInputSchema.extend({
   title: z.string().trim().min(1),
-  creatorParticipantWid: z.string().trim().min(1),
+  creatorParticipantIdentityId: z.string().trim().min(1),
   participantWids: z.array(z.string().trim().min(1)).default([]),
   scopeId: z.string().trim().min(1).optional()
 }).strict();
@@ -950,7 +950,7 @@ export class OperatorConsoleOperationsService {
     }).parse(input ?? {});
     return this.executeRuntimeBridgeActionForBinding('community.child.create', {
       title: parsed.body.title,
-      creatorParticipantWid: parsed.body.creatorParticipantWid,
+      creatorParticipantIdentityId: parsed.body.creatorParticipantIdentityId,
       participantWids: uniqueStrings(parsed.body.participantWids),
       parentCommunityChatId: parsed.chatId,
       ...(parsed.body.scopeId ? { scopeId: parsed.body.scopeId } : {})

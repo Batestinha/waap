@@ -1829,7 +1829,7 @@ func (s *Server) handleAddParticipant(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleClaimRequiredGroupCreatorAdd(w http.ResponseWriter, r *http.Request) {
-	request, chat, participant, registry, accountID, ok := s.requiredCreatorAddRequest(w, r, false)
+	request, chat, provider, registry, accountID, ok := s.requiredCreatorAddRequest(w, r, false)
 	if !ok {
 		return
 	}
@@ -1838,13 +1838,15 @@ func (s *Server) handleClaimRequiredGroupCreatorAdd(w http.ResponseWriter, r *ht
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	payloadSHA256 := requiredCreatorAddPayloadSHA256(chat.String(), participant.String())
+	payloadSHA256 := requiredCreatorAddPayloadSHA256(chat.String(), request.CreatorIdentityID)
 	receipt, err := registry.ClaimRequiredCreatorAdd(
 		r.Context(),
 		accountID,
 		request.IdempotencyKey,
+		request.Mode,
 		chat.String(),
-		participant.String(),
+		request.CreatorIdentityID,
+		provider.String(),
 		payloadSHA256,
 		claimToken,
 	)
@@ -1856,7 +1858,7 @@ func (s *Server) handleClaimRequiredGroupCreatorAdd(w http.ResponseWriter, r *ht
 }
 
 func (s *Server) handleAddRequiredGroupCreatorOnce(w http.ResponseWriter, r *http.Request) {
-	request, chat, participant, registry, accountID, ok := s.requiredCreatorAddRequest(w, r, true)
+	request, chat, provider, registry, accountID, ok := s.requiredCreatorAddRequest(w, r, true)
 	if !ok {
 		return
 	}
@@ -1865,17 +1867,25 @@ func (s *Server) handleAddRequiredGroupCreatorOnce(w http.ResponseWriter, r *htt
 		writeError(w, http.StatusServiceUnavailable, err.Error())
 		return
 	}
-	payloadSHA256 := requiredCreatorAddPayloadSHA256(chat.String(), participant.String())
+	payloadSHA256 := requiredCreatorAddPayloadSHA256(chat.String(), request.CreatorIdentityID)
 	result, err := executeRequiredCreatorAddClaim(
 		r.Context(),
 		registry,
 		accountID,
 		request.IdempotencyKey,
-		participant.String(),
+		chat.String(),
+		request.CreatorIdentityID,
+		provider.String(),
 		payloadSHA256,
 		request.ClaimToken,
 		func() (rpc.RequiredGroupCreatorAddResult, error) {
-			return addRequiredGroupCreator(r.Context(), client, chat, participant)
+			return addRequiredGroupCreator(
+				r.Context(),
+				client,
+				chat,
+				request.CreatorIdentityID,
+				provider,
+			)
 		},
 	)
 	if err != nil {
@@ -1904,6 +1914,21 @@ func (s *Server) requiredCreatorAddRequest(
 	}
 	request.IdempotencyKey = strings.TrimSpace(request.IdempotencyKey)
 	request.ClaimToken = strings.TrimSpace(request.ClaimToken)
+	request.CreatorIdentityID = strings.TrimSpace(request.CreatorIdentityID)
+	request.ProviderWID = strings.TrimSpace(request.ProviderWID)
+	if !requireClaimToken && request.Mode != rpc.RequiredGroupCreatorAddCreateOrRearm &&
+		request.Mode != rpc.RequiredGroupCreatorAddRearmExistingOnly {
+		writeError(w, http.StatusBadRequest, "mode must be create_or_rearm or rearm_existing_only")
+		return request, types.EmptyJID, types.EmptyJID, nil, "", false
+	}
+	if request.CreatorIdentityID == "" {
+		writeError(w, http.StatusBadRequest, "creatorIdentityId is required")
+		return request, types.EmptyJID, types.EmptyJID, nil, "", false
+	}
+	if len(request.CreatorIdentityID) > 512 {
+		writeError(w, http.StatusBadRequest, "creatorIdentityId exceeds 512 bytes")
+		return request, types.EmptyJID, types.EmptyJID, nil, "", false
+	}
 	if request.IdempotencyKey == "" {
 		writeError(w, http.StatusBadRequest, "idempotencyKey is required")
 		return request, types.EmptyJID, types.EmptyJID, nil, "", false
@@ -1920,7 +1945,11 @@ func (s *Server) requiredCreatorAddRequest(
 	if !ready {
 		return request, types.EmptyJID, types.EmptyJID, nil, "", false
 	}
-	participant, err := parseJID(request.ParticipantWID)
+	if request.IdempotencyKey != requiredCreatorAddIdempotencyKey(chat.String(), request.CreatorIdentityID) {
+		writeError(w, http.StatusBadRequest, "idempotencyKey does not match chatId and creatorIdentityId")
+		return request, types.EmptyJID, types.EmptyJID, nil, "", false
+	}
+	provider, err := parseRequiredCreatorProviderJID(request.ProviderWID)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return request, types.EmptyJID, types.EmptyJID, nil, "", false
@@ -1935,7 +1964,7 @@ func (s *Server) requiredCreatorAddRequest(
 		writeError(w, http.StatusServiceUnavailable, "durable required creator receipt registry is unavailable")
 		return request, types.EmptyJID, types.EmptyJID, nil, "", false
 	}
-	return request, chat, participant, registry, accountID, true
+	return request, chat, provider, registry, accountID, true
 }
 
 func (s *Server) handleRemoveParticipant(w http.ResponseWriter, r *http.Request) {
@@ -5159,33 +5188,47 @@ func (s *Server) handleParticipantChange(w http.ResponseWriter, r *http.Request,
 	writeJSON(w, http.StatusOK, result)
 }
 
-func requiredCreatorAddPayloadSHA256(chatID string, participantWID string) string {
-	payload := strings.TrimSpace(chatID) + "\x00" + strings.TrimSpace(participantWID)
+func requiredCreatorAddPayloadSHA256(chatID string, creatorIdentityID string) string {
+	payload := strings.TrimSpace(chatID) + "\x00" + strings.TrimSpace(creatorIdentityID)
 	digest := sha256.Sum256([]byte(payload))
 	return hex.EncodeToString(digest[:])
+}
+
+func requiredCreatorAddIdempotencyKey(chatID string, creatorIdentityID string) string {
+	return "community-subgroup-required-creator:v1:" +
+		requiredCreatorAddPayloadSHA256(chatID, creatorIdentityID)
 }
 
 func requiredCreatorClaimResult(
 	receipt requiredCreatorAddReceipt,
 	freshClaimToken string,
 ) rpc.RequiredGroupCreatorAddClaimResult {
-	if receipt.NewlyInserted {
+	if receipt.State == "absent" {
+		return rpc.RequiredGroupCreatorAddClaimResult{Status: "absent"}
+	}
+	if receipt.State == "claimed" && receipt.ExecutionAuthorized {
 		return rpc.RequiredGroupCreatorAddClaimResult{
-			Status:     "claimed",
-			ClaimToken: freshClaimToken,
+			Status:            "claimed_pre_execute",
+			CreatorIdentityID: receipt.CreatorIdentityID,
+			ProviderWID:       receipt.ProviderWID,
+			ClaimToken:        freshClaimToken,
 		}
 	}
 	if receipt.State == "completed" {
 		result := receipt.Response
 		result.Replayed = true
 		return rpc.RequiredGroupCreatorAddClaimResult{
-			Status: "completed",
-			Result: &result,
+			Status:            "completed",
+			CreatorIdentityID: receipt.CreatorIdentityID,
+			ProviderWID:       receipt.ProviderWID,
+			Result:            &result,
 		}
 	}
 	return rpc.RequiredGroupCreatorAddClaimResult{
-		Status:  "outcome_ambiguous",
-		Message: "The required creator mutation was already durably claimed, but its provider outcome is unknown; it will not be submitted again.",
+		Status:            "executing_ambiguous",
+		CreatorIdentityID: receipt.CreatorIdentityID,
+		ProviderWID:       receipt.ProviderWID,
+		Message:           "The required creator operation crossed its durable execution fence, but its provider outcome is unknown; it will not be submitted again.",
 	}
 }
 
@@ -5194,7 +5237,9 @@ func executeRequiredCreatorAddClaim(
 	registry requiredCreatorReceiptRegistry,
 	accountID string,
 	idempotencyKey string,
-	participantWID string,
+	childChatID string,
+	creatorIdentityID string,
+	providerWID string,
 	payloadSHA256 string,
 	claimToken string,
 	mutate func() (rpc.RequiredGroupCreatorAddResult, error),
@@ -5203,6 +5248,9 @@ func executeRequiredCreatorAddClaim(
 		ctx,
 		accountID,
 		idempotencyKey,
+		childChatID,
+		creatorIdentityID,
+		providerWID,
 		payloadSHA256,
 		claimToken,
 	); err != nil {
@@ -5211,25 +5259,30 @@ func executeRequiredCreatorAddClaim(
 	result, err := mutate()
 	if err != nil {
 		return rpc.RequiredGroupCreatorAddResult{
-			ParticipantWID: participantWID,
-			Status:         "outcome_ambiguous",
-			Message:        fmt.Sprintf("The provider outcome is unknown after the durable execution fence: %v", err),
-			Replayed:       false,
+			CreatorIdentityID: creatorIdentityID,
+			ProviderWID:       providerWID,
+			Status:            "outcome_ambiguous",
+			Message:           fmt.Sprintf("The provider outcome is unknown after the durable execution fence: %v", err),
+			Replayed:          false,
 		}, nil
 	}
 	completed, err := registry.CompleteRequiredCreatorAdd(
 		ctx,
 		accountID,
 		idempotencyKey,
+		childChatID,
+		creatorIdentityID,
+		providerWID,
 		payloadSHA256,
 		result,
 	)
 	if err != nil {
 		return rpc.RequiredGroupCreatorAddResult{
-			ParticipantWID: participantWID,
-			Status:         "outcome_ambiguous",
-			Message:        fmt.Sprintf("The provider mutation completed, but its durable result could not be recorded: %v", err),
-			Replayed:       false,
+			CreatorIdentityID: creatorIdentityID,
+			ProviderWID:       providerWID,
+			Status:            "outcome_ambiguous",
+			Message:           fmt.Sprintf("The provider mutation completed, but its durable result could not be recorded: %v", err),
+			Replayed:          false,
 		}, nil
 	}
 	return completed.Response, nil
@@ -5239,43 +5292,85 @@ func addRequiredGroupCreator(
 	ctx context.Context,
 	client *whatsmeow.Client,
 	chat types.JID,
-	participant types.JID,
+	creatorIdentityID string,
+	provider types.JID,
 ) (rpc.RequiredGroupCreatorAddResult, error) {
 	result := rpc.RequiredGroupCreatorAddResult{
-		ParticipantWID: participant.String(),
-		Status:         "added",
-		StatusCode:     http.StatusOK,
+		CreatorIdentityID: creatorIdentityID,
+		ProviderWID:       provider.String(),
+		Status:            "added",
+		StatusCode:        http.StatusOK,
 	}
 	participants, err := client.UpdateGroupParticipants(
 		ctx,
 		chat,
-		[]types.JID{participant},
+		[]types.JID{provider},
 		whatsmeow.ParticipantChangeAdd,
 	)
 	if err != nil {
 		return rpc.RequiredGroupCreatorAddResult{}, err
 	}
-	if len(participants) == 0 || participants[0].Error == 0 {
+	participantResult, err := singleRequiredGroupCreatorParticipantResult(participants)
+	if err != nil {
+		return rpc.RequiredGroupCreatorAddResult{}, err
+	}
+	if participantResult == nil {
 		return result, nil
 	}
-	participantResult := participants[0]
+	result.ProviderObservation = requiredGroupCreatorProviderObservation(*participantResult)
+	if participantResult.Error == 0 {
+		return result, nil
+	}
 	result.Status = "action_required"
 	result.StatusCode = participantResult.Error
 	result.Message = participantChangeErrorMessage(participantResult.Error)
 	if participantResult.AddRequest == nil {
+		result.ActionReason = rpc.RequiredGroupCreatorActionProviderRejection
 		return result, nil
 	}
+	result.ActionReason = rpc.RequiredGroupCreatorActionPrivacyRestriction
 	groupName := chat.String()
 	if info, infoErr := client.GetGroupInfo(ctx, chat); infoErr == nil && strings.TrimSpace(info.Name) != "" {
 		groupName = info.Name
 	}
-	if err := sendGroupParticipantInviteV4(ctx, client, chat, groupName, participantResult); err != nil {
-		result.Message = fmt.Sprintf("%s Invitation failed: %v", result.Message, err)
+	if err := sendGroupParticipantInviteV4(ctx, client, chat, groupName, *participantResult); err != nil {
+		result.InviteDeliveryStatus = groupParticipantInviteDeliveryStatus(err)
+		if result.InviteDeliveryStatus == rpc.RequiredGroupCreatorInviteDeliveryFailedBeforeSend {
+			result.Message = fmt.Sprintf("%s Private invitation was not sent: %v", result.Message, err)
+		} else {
+			result.Message = fmt.Sprintf("%s Private invitation delivery could not be confirmed: %v", result.Message, err)
+		}
 		return result, nil
 	}
 	result.Status = "invited"
+	result.InviteDeliveryStatus = rpc.RequiredGroupCreatorInviteDeliverySent
 	result.IsInviteV4Sent = true
 	return result, nil
+}
+
+func singleRequiredGroupCreatorParticipantResult(
+	participants []types.GroupParticipant,
+) (*types.GroupParticipant, error) {
+	if len(participants) == 0 {
+		return nil, nil
+	}
+	if len(participants) != 1 {
+		return nil, fmt.Errorf(
+			"required creator participant mutation returned %d rows for one requested participant",
+			len(participants),
+		)
+	}
+	return &participants[0], nil
+}
+
+func requiredGroupCreatorProviderObservation(
+	participant types.GroupParticipant,
+) *rpc.RequiredGroupCreatorProviderObservation {
+	return &rpc.RequiredGroupCreatorProviderObservation{
+		JID:         participant.JID.String(),
+		PhoneNumber: participant.PhoneNumber.String(),
+		LID:         participant.LID.String(),
+	}
 }
 
 func (s *Server) handleMembershipChange(w http.ResponseWriter, r *http.Request, action whatsmeow.ParticipantRequestChange) {
@@ -5662,12 +5757,60 @@ func sendGroupParticipantInviteV4(
 	groupName string,
 	participant types.GroupParticipant,
 ) error {
+	return sendGroupParticipantInviteV4WithSender(
+		ctx,
+		groupJID,
+		groupName,
+		participant,
+		func(ctx context.Context, target types.JID, message *waE2E.Message) error {
+			_, err := client.SendMessage(ctx, target, message)
+			return err
+		},
+	)
+}
+
+type groupParticipantInviteDeliveryError struct {
+	status rpc.RequiredGroupCreatorInviteDeliveryStatus
+	err    error
+}
+
+func (e *groupParticipantInviteDeliveryError) Error() string {
+	return e.err.Error()
+}
+
+func (e *groupParticipantInviteDeliveryError) Unwrap() error {
+	return e.err
+}
+
+func groupParticipantInviteDeliveryStatus(err error) rpc.RequiredGroupCreatorInviteDeliveryStatus {
+	var deliveryErr *groupParticipantInviteDeliveryError
+	if errors.As(err, &deliveryErr) {
+		return deliveryErr.status
+	}
+	return rpc.RequiredGroupCreatorInviteDeliveryOutcomeUncertain
+}
+
+func sendGroupParticipantInviteV4WithSender(
+	ctx context.Context,
+	groupJID types.JID,
+	groupName string,
+	participant types.GroupParticipant,
+	send func(context.Context, types.JID, *waE2E.Message) error,
+) error {
 	target, message, err := groupParticipantInviteMessage(groupJID, groupName, participant)
 	if err != nil {
-		return err
+		return &groupParticipantInviteDeliveryError{
+			status: rpc.RequiredGroupCreatorInviteDeliveryFailedBeforeSend,
+			err:    err,
+		}
 	}
-	_, err = client.SendMessage(ctx, target, message)
-	return err
+	if err := send(ctx, target, message); err != nil {
+		return &groupParticipantInviteDeliveryError{
+			status: rpc.RequiredGroupCreatorInviteDeliveryOutcomeUncertain,
+			err:    err,
+		}
+	}
+	return nil
 }
 
 func groupParticipantInviteMessage(
@@ -5708,6 +5851,22 @@ func parseJID(raw string) (types.JID, error) {
 		return types.EmptyJID, fmt.Errorf("invalid jid %q: %w", raw, err)
 	}
 	return jid, nil
+}
+
+func parseRequiredCreatorProviderJID(raw string) (types.JID, error) {
+	jid, err := parseJID(raw)
+	if err != nil {
+		return types.EmptyJID, err
+	}
+	normalized := jid.ToNonAD()
+	if jid.String() != normalized.String() || normalized.User == "" ||
+		(normalized.Server != types.DefaultUserServer && normalized.Server != types.HiddenUserServer) {
+		return types.EmptyJID, fmt.Errorf(
+			"providerWid must be a normalized private PN or LID user JID, got %q",
+			raw,
+		)
+	}
+	return normalized, nil
 }
 
 func contactSaveJIDs(ctx context.Context, client *whatsmeow.Client, requested types.JID) (types.JID, types.JID, types.JID) {

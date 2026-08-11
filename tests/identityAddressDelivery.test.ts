@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Prisma, PrismaClient, WaIdentity } from '@prisma/client';
 import { IdentityAddressService } from '../src/platform/identity/identityAddressService';
+import { buildGroupParticipantIdentityEvidence } from '../src/platform/identity/groupParticipantIdentityEvidence';
 import { transportCapabilitySet } from '../src/platform/transport/capabilities';
 import { createTransportRouter } from '../src/platform/transport/router';
 import { MockTransportAdapter } from './support/transportTypes';
@@ -114,7 +115,7 @@ describe('IdentityAddressService delivery authority', () => {
       );
   });
 
-  it('routes Baileys community linking through the real authoritative PN projection without rewriting provider evidence', async () => {
+  it('owns one immutable PN/LID participant evidence snapshot and correlates both provider aliases', async () => {
     const resolver = new IdentityAddressService(recipientDb({
       identities: [identity({ id: 'ivo-id', wid: '351962326736@c.us' })],
       aliases: [
@@ -122,31 +123,70 @@ describe('IdentityAddressService delivery authority', () => {
         { identityId: 'ivo-id', wid: '75570285142027@lid' }
       ]
     }));
-    const baileys = new MockTransportAdapter();
-    const transport = createTransportRouter([{
-      id: 'baileys',
-      adapter: baileys,
-      capabilities: transportCapabilitySet(['linkCommunityGroup'])
-    }], { identityAddresses: resolver });
+    const evidence = await resolver.resolveGroupParticipantEvidenceByIdentityId('ivo-id');
 
-    await transport.linkCommunityGroup(
-      'event-child@g.us',
-      'community@g.us',
-      ['75570285142027@lid'],
-      ['93467279667268@lid']
-    );
+    expect(evidence).toMatchObject({
+      version: 1,
+      identityId: 'ivo-id',
+      canonicalWid: '351962326736@c.us',
+      providerTargets: {
+        baileys: '351962326736@s.whatsapp.net',
+        whatsmeow: '75570285142027@lid'
+      },
+      correlationWids: ['351962326736@s.whatsapp.net', '75570285142027@lid']
+    });
+    expect(evidence.evidenceDigest).toMatch(/^[a-f0-9]{64}$/);
+    expect(Object.isFrozen(evidence)).toBe(true);
+    expect(Object.isFrozen(evidence.providerTargets)).toBe(true);
+    expect(Object.isFrozen(evidence.correlationWids)).toBe(true);
+    expect(resolver.correlateGroupParticipantEvidence([evidence], {
+      jid: '75570285142027@lid',
+      phoneNumber: '351962326736@s.whatsapp.net'
+    })).toBe(evidence);
+    expect(resolver.correlateGroupParticipantEvidence([evidence], {
+      jid: '75570285142027@lid'
+    })).toBe(evidence);
+    expect(resolver.correlateGroupParticipantEvidence([evidence], {
+      jid: '351962326736@c.us'
+    })).toBe(evidence);
+  });
 
-    expect(baileys.sentMessages).toEqual([
-      {
-        chatId: 'community@g.us',
-        kind: 'linkCommunityGroup',
-        payload: {
-          childGroupJid: 'event-child@g.us',
-          expectedParticipantWids: ['351962326736@s.whatsapp.net'],
-          pendingInviteV4ParticipantWids: ['93467279667268@lid']
-        }
-      }
-    ]);
+  it('rejects unknown, contradictory, ambiguous, and duplicate participant alias evidence', async () => {
+    const resolver = new IdentityAddressService(recipientDb({
+      identities: [
+        identity({ id: 'ivo-id', wid: '351962326736@c.us' }),
+        identity({ id: 'other-id', wid: '351999000111@c.us' })
+      ],
+      aliases: [
+        { identityId: 'ivo-id', wid: '351962326736@c.us' },
+        { identityId: 'ivo-id', wid: '75570285142027@lid' },
+        { identityId: 'other-id', wid: '351999000111@c.us' },
+        { identityId: 'other-id', wid: '118000720031768@lid' }
+      ]
+    }));
+    const ivo = await resolver.resolveGroupParticipantEvidenceByIdentityId('ivo-id');
+    const other = await resolver.resolveGroupParticipantEvidenceByIdentityId('other-id');
+
+    expect(() => resolver.correlateGroupParticipantEvidence([ivo], {
+      jid: '93467279667268@lid'
+    })).toThrow(/absent from authoritative identity evidence/);
+    expect(() => resolver.correlateGroupParticipantEvidence([ivo], {
+      jid: '75570285142027@lid',
+      phoneNumber: '351999000111@s.whatsapp.net'
+    })).toThrow(/contradict/);
+    const ambiguousOther = buildGroupParticipantIdentityEvidence({
+      identityId: other.identityId,
+      canonicalWid: other.canonicalWid,
+      providerTargets: other.providerTargets,
+      correlationWids: [...other.correlationWids, '75570285142027@lid']
+    });
+    expect(() => resolver.correlateGroupParticipantEvidence(
+      [ivo, ambiguousOther],
+      { jid: '75570285142027@lid' }
+    )).toThrow(/matches multiple authoritative identities/);
+    expect(() => resolver.correlateGroupParticipantEvidence([ivo, ivo], {
+      jid: '75570285142027@lid'
+    })).toThrow(/duplicate identity/);
   });
 
   it('rejects a transport-discovered PN/LID split instead of choosing or reassigning either principal', async () => {

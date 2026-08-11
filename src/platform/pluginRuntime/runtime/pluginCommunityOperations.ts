@@ -12,6 +12,9 @@ import type {
   CreatedCommunitySubgroupCandidate,
   CreatedGroup,
   CreatedGroupParticipantResult,
+  ManagedCommunitySubgroup,
+  PersistedRequiredCreatorReference,
+  RequiredCreatorBinding,
   TransportAdapter
 } from '../../transport/transportTypes';
 import {
@@ -28,6 +31,7 @@ import {
   type TransportCommunitySubgroupPreCreateDetails
 } from '../../transport/transportErrors';
 import type { IdentityAddressService } from '../../identity/identityAddressService';
+import type { GroupParticipantIdentityEvidence } from '../../identity/groupParticipantIdentityEvidence';
 import {
   reconcileRequiredCommunitySubgroupCreator,
   verifyRequiredCommunitySubgroupCreator
@@ -41,12 +45,17 @@ export interface PluginCommunityOperationsDeps {
   runtimeConfig: RuntimeConfigService;
   groups: GroupManager;
   transport: TransportAdapter;
-  identityAddresses: Pick<IdentityAddressService, 'resolveStableIdentity'>;
+  identityAddresses: Pick<
+    IdentityAddressService,
+    | 'resolveStableIdentity'
+    | 'resolveGroupParticipantEvidenceByIdentityId'
+    | 'correlateGroupParticipantEvidence'
+  >;
   chatArchive: ChatArchiveService;
 }
 
 export interface ManagedCommunitySubgroupProvisioningResult {
-  created: CreatedGroup;
+  created: ManagedCommunitySubgroup;
   participantCount?: number | undefined;
 }
 
@@ -55,14 +64,14 @@ export interface ManagedCommunitySubgroupCandidateResult {
 }
 
 export interface ManagedCommunitySubgroupConfigurationResult {
-  created: CreatedGroup;
+  created: ManagedCommunitySubgroup;
 }
 
 export interface CompleteManagedCommunitySubgroupInput {
   scopeId: string;
   chatId: string;
   title: string;
-  creatorWid: string;
+  requiredCreator: RequiredCreatorBinding;
   description?: string | undefined;
   participantWids: string[];
   participants?: CreatedGroup['participants'] | undefined;
@@ -74,6 +83,7 @@ export interface ConfigureManagedCommunitySubgroupInput {
   scopeId: string;
   chatId: string;
   title: string;
+  requiredCreator: RequiredCreatorBinding;
   description?: string | undefined;
   participants?: CreatedGroup['participants'] | undefined;
   parentCommunityWid: string;
@@ -84,7 +94,7 @@ export interface ReconcileManagedCommunitySubgroupCreatorInput {
   scopeId: string;
   chatId: string;
   title: string;
-  creatorWid: string;
+  requiredCreator: PersistedRequiredCreatorReference;
   participants?: CreatedGroup['participants'] | undefined;
   parentCommunityWid: string;
 }
@@ -102,7 +112,7 @@ export type ManagedCommunitySubgroupProvisioningStage =
 export interface ManagedCommunitySubgroupProvisioningContext {
   scopeId: string;
   parentCommunityWid: string;
-  created: CreatedGroup;
+  created: ManagedCommunitySubgroup;
   standaloneRegistered: boolean;
   attendeesReconciled: boolean;
   communityLinkConfirmed: boolean;
@@ -113,7 +123,7 @@ export interface ManagedCommunitySubgroupPreCreateContext {
   scopeId: string;
   parentCommunityWid: string;
   title: string;
-  participantWids: string[];
+  creatorIdentityId: string;
   providerId: string;
   certainty: TransportCommunitySubgroupPreCreateCertainty;
   details: TransportCommunitySubgroupPreCreateDetails;
@@ -150,7 +160,7 @@ export class ManagedCommunitySubgroupProvisioningError extends Error {
     this.preconditionReason = communityLinkPreconditionReason(cause);
   }
 
-  get created(): CreatedGroup {
+  get created(): ManagedCommunitySubgroup {
     return this.provisioning.created;
   }
 }
@@ -198,7 +208,7 @@ export interface PluginCommunityOperations {
     scopeId: string;
     title: string;
     parentCommunityWid: string;
-    creatorWid: string;
+    creatorIdentityId: string;
   }): Promise<ManagedCommunitySubgroupCandidateResult>;
   reconcileManagedCommunitySubgroupCreator(
     input: ReconcileManagedCommunitySubgroupCreatorInput
@@ -467,19 +477,40 @@ export function createPluginCommunityOperations(
 
     async createManagedCommunitySubgroupCandidate(input) {
       const title = input.title.trim();
-      const creatorWid = input.creatorWid.trim();
+      const creatorIdentityId = input.creatorIdentityId.trim();
       if (!title) {
         throw new Error('Subgroup title is required.');
       }
-      if (!creatorWid) {
-        throw new Error('Subgroup creator is required.');
+      if (!creatorIdentityId) {
+        throw new Error('Subgroup creator identity is required.');
       }
+      let creatorEvidence: GroupParticipantIdentityEvidence;
+      try {
+        creatorEvidence = await deps.identityAddresses
+          .resolveGroupParticipantEvidenceByIdentityId(creatorIdentityId);
+      } catch (error) {
+        throw new ManagedCommunitySubgroupPreCreateError({
+          scopeId: input.scopeId,
+          parentCommunityWid: input.parentCommunityWid,
+          title,
+          creatorIdentityId,
+          providerId: 'platform.identity-address-service',
+          certainty: 'not_created',
+          details: {
+            phase: 'validate_request',
+            title,
+            participantCount: 1,
+            serverError: errorMessage(error)
+          }
+        }, error);
+      }
+      const requiredCreator = requiredCreatorBindingFromEvidence(creatorEvidence);
       let created: CreatedCommunitySubgroupCandidate;
       try {
         created = await deps.transport.createCommunitySubgroupCandidate(
           title,
           input.parentCommunityWid,
-          creatorWid
+          creatorEvidence
         );
       } catch (error) {
         if (isTransportCommunitySubgroupPreCreateError(error)) {
@@ -487,13 +518,14 @@ export function createPluginCommunityOperations(
             scopeId: input.scopeId,
             parentCommunityWid: input.parentCommunityWid,
             title,
-            participantWids: [creatorWid],
+            creatorIdentityId,
             providerId: error.providerId,
             certainty: error.certainty,
             details: error.details
           }, error);
         }
         if (isTransportCommunitySubgroupCandidateCreationError(error)) {
+          assertRequiredCreatorBinding(error.created.requiredCreator, requiredCreator);
           return checkpointIncompleteCommunitySubgroupCandidate(deps, {
             scopeId: input.scopeId,
             parentCommunityWid: input.parentCommunityWid,
@@ -503,6 +535,7 @@ export function createPluginCommunityOperations(
         }
         throw new Error(`Failed while creating community subgroup candidate: ${errorMessage(error)}`, { cause: error });
       }
+      assertRequiredCreatorBinding(created.requiredCreator, requiredCreator);
       await createPostCreateSubgroupStage(
         'create_candidate',
         {
@@ -545,17 +578,40 @@ export function createPluginCommunityOperations(
     async reconcileManagedCommunitySubgroupCreator(input) {
       const chatId = input.chatId.trim();
       const title = input.title.trim();
-      const creatorWid = input.creatorWid.trim();
       if (!chatId) {
         throw new Error('Existing subgroup chat ID is required.');
       }
       if (!title) {
         throw new Error('Subgroup title is required.');
       }
-      if (!creatorWid) {
-        throw new Error('Subgroup creator is required.');
+      let creatorEvidence: GroupParticipantIdentityEvidence;
+      try {
+        creatorEvidence = await authoritativeRequiredCreatorEvidence(
+          deps.identityAddresses,
+          input.requiredCreator
+        );
+      } catch (error) {
+        throw new TransportCommunityLinkPreconditionError(
+          chatId,
+          input.parentCommunityWid,
+          'creator_membership_unreadable',
+          `Required creator identity ${input.requiredCreator.identityId} could not be hydrated from authoritative participant evidence: ${errorMessage(error)}`,
+          { cause: error }
+        );
       }
-      let created = existingCreatedGroup(chatId, title, [], input.participants);
+      const requiredCreator = requiredCreatorBindingFromEvidence(creatorEvidence);
+      const participants = rekeyPersistedRequiredCreatorOutcome(
+        input.participants,
+        input.requiredCreator,
+        requiredCreator
+      );
+      let created = existingCreatedGroup(
+        chatId,
+        title,
+        [],
+        participants,
+        requiredCreator
+      );
       const provisioning: ManagedCommunitySubgroupProvisioningContext = {
         scopeId: input.scopeId,
         parentCommunityWid: input.parentCommunityWid,
@@ -570,8 +626,7 @@ export function createPluginCommunityOperations(
         reconciliation = await reconcileRequiredCommunitySubgroupCreator(
           deps.transport,
           deps.identityAddresses,
-          created,
-          creatorWid
+          created
         );
       } catch (error) {
         throw new ManagedCommunitySubgroupProvisioningError(
@@ -593,29 +648,31 @@ export function createPluginCommunityOperations(
           )
         );
       }
-      return { created };
+      return { created: reconciliation.created };
     },
 
     async completeManagedCommunitySubgroup(input) {
       const chatId = input.chatId.trim();
       const title = input.title.trim();
-      const creatorWid = input.creatorWid.trim();
       if (!chatId) {
         throw new Error('Existing subgroup chat ID is required.');
       }
       if (!title) {
         throw new Error('Subgroup title is required.');
       }
-      if (!creatorWid) {
-        throw new Error('Subgroup creator is required.');
-      }
+      await authoritativeRequiredCreatorEvidence(deps.identityAddresses, input.requiredCreator);
       const participantWids = uniqueStrings(input.participantWids);
       return completeManagedCommunitySubgroup(deps, {
         scopeId: input.scopeId,
         parentCommunityWid: input.parentCommunityWid,
-        created: existingCreatedGroup(chatId, title, participantWids, input.participants),
+        created: existingCreatedGroup(
+          chatId,
+          title,
+          participantWids,
+          input.participants,
+          input.requiredCreator
+        ),
         participantWids,
-        creatorWid,
         creationPolicy: input.creationPolicy,
         attendeeMode: 'allow_invited',
         reconcileParentCommunityPolicy: () => reconcileParentCommunityPolicy(
@@ -634,7 +691,14 @@ export function createPluginCommunityOperations(
       if (!title) {
         throw new Error('Subgroup title is required.');
       }
-      const created = existingCreatedGroup(chatId, title, [], input.participants);
+      await authoritativeRequiredCreatorEvidence(deps.identityAddresses, input.requiredCreator);
+      const created = existingCreatedGroup(
+        chatId,
+        title,
+        [],
+        input.participants,
+        input.requiredCreator
+      );
       await configureManagedCommunitySubgroup(deps, {
         scopeId: input.scopeId,
         parentCommunityWid: input.parentCommunityWid,
@@ -704,8 +768,7 @@ export function createPluginCommunityOperations(
 interface ManagedCommunitySubgroupProvisioningRunInput {
   scopeId: string;
   parentCommunityWid: string;
-  created: CreatedGroup;
-  creatorWid: string;
+  created: ManagedCommunitySubgroup;
   participantWids?: string[] | undefined;
   description?: string | undefined;
   creationPolicy: ManagedCommunitySubgroupCreationPolicy;
@@ -716,7 +779,7 @@ interface ManagedCommunitySubgroupProvisioningRunInput {
 interface ManagedCommunitySubgroupConfigurationRunInput {
   scopeId: string;
   parentCommunityWid: string;
-  created: CreatedGroup;
+  created: ManagedCommunitySubgroup;
   description?: string | undefined;
   creationPolicy: ManagedCommunitySubgroupCreationPolicy;
 }
@@ -782,8 +845,7 @@ async function completeManagedCommunitySubgroup(
     creatorReconciliation = await verifyRequiredCommunitySubgroupCreator(
       deps.transport,
       deps.identityAddresses,
-      created,
-      input.creatorWid
+      created
     );
   } catch (error) {
     throw new ManagedCommunitySubgroupProvisioningError(
@@ -808,18 +870,20 @@ async function completeManagedCommunitySubgroup(
     );
   }
 
-  const revokedInviteEvidenceWids = pendingInviteV4ParticipantWids(created.participants);
+  const creatorEvidence = await authoritativeRequiredCreatorEvidence(
+    deps.identityAddresses,
+    created.requiredCreator
+  );
   await createPostCreateSubgroupStage(
     'link_parent',
     provisioning,
     () => deps.transport.linkCommunityGroup(
       created.chatId,
       input.parentCommunityWid,
-      [input.creatorWid],
-      revokedInviteEvidenceWids
+      [creatorEvidence],
+      []
     )
   );
-  created = withRevokedInvitationEvidence(created, revokedInviteEvidenceWids);
   provisioning = {
     ...provisioning,
     created,
@@ -831,7 +895,7 @@ async function completeManagedCommunitySubgroup(
     input.participantWids ?? []
   );
   const attendeeTargets = participantResolution.targets.filter(
-    (target) => target.identityId !== creatorReconciliation.identityId
+    (target) => target.identityId !== created.requiredCreator.identityId
   );
   const attendeeResult = await ensureSubgroupAttendees(
     deps.transport,
@@ -887,7 +951,7 @@ async function completeManagedCommunitySubgroup(
 interface IncompleteCommunitySubgroupCheckpointInput {
   scopeId: string;
   parentCommunityWid: string;
-  created: CreatedGroup;
+  created: CreatedCommunitySubgroupCandidate;
   cause: unknown;
 }
 
@@ -925,11 +989,13 @@ function existingCreatedGroup(
   chatId: string,
   title: string,
   participantWids: string[],
-  persistedParticipants: CreatedGroup['participants'] | undefined
-): CreatedGroup {
+  persistedParticipants: CreatedGroup['participants'] | undefined,
+  requiredCreator: RequiredCreatorBinding
+): ManagedCommunitySubgroup {
   return {
     chatId,
     title,
+    requiredCreator,
     participants: {
       ...Object.fromEntries(participantWids.map((participantWid) => [
         participantWid,
@@ -947,33 +1013,95 @@ function uniqueStrings(values: string[]): string[] {
   return [...new Set(values.map((value) => value.trim()).filter(Boolean))].sort();
 }
 
-function pendingInviteV4ParticipantWids(
-  participants: CreatedGroup['participants']
-): string[] {
-  return uniqueStrings(Object.entries(participants).flatMap(([wid, participant]) =>
-    participant.isInviteV4Sent ? [wid] : []));
+function requiredCreatorBindingFromEvidence(
+  evidence: GroupParticipantIdentityEvidence
+): RequiredCreatorBinding {
+  return {
+    identityId: evidence.identityId,
+    participantWid: evidence.providerTargets.baileys,
+    evidenceDigest: evidence.evidenceDigest
+  };
 }
 
-function withRevokedInvitationEvidence(
-  created: CreatedGroup,
-  revokedInviteEvidenceWids: string[]
-): CreatedGroup {
-  if (revokedInviteEvidenceWids.length === 0) {
-    return created;
+/**
+ * Hydration may replace a persisted Web PN key (`@c.us`) or stale provider
+ * alias with the current, evidence-bound Baileys PN. The creator outcome must
+ * follow that authoritative binding; participant-map keys are never used to
+ * infer identity.
+ */
+function rekeyPersistedRequiredCreatorOutcome(
+  persistedParticipants: CreatedGroup['participants'] | undefined,
+  persistedReference: PersistedRequiredCreatorReference,
+  currentBinding: RequiredCreatorBinding
+): CreatedGroup['participants'] | undefined {
+  if (!persistedParticipants) {
+    return undefined;
   }
-  const participants = { ...created.participants };
-  for (const wid of revokedInviteEvidenceWids) {
-    const current = participants[wid];
-    if (!current) {
+  const participants: CreatedGroup['participants'] = {};
+  const persistedKey = persistedReference.participantWid.trim();
+  const currentKey = currentBinding.participantWid;
+  const persistedOutcome = persistedParticipants[persistedKey];
+  const currentOutcome = persistedParticipants[currentKey];
+
+  for (const [participantWid, outcome] of Object.entries(persistedParticipants)) {
+    if (participantWid === persistedKey || participantWid === currentKey) {
       continue;
     }
-    participants[wid] = {
-      ...current,
-      message: 'Private invitation was revoked before linking; attendee reconciliation is pending.',
-      isInviteV4Sent: false
-    };
+    if (outcome.requiredCreatorMembershipStatus === undefined) {
+      participants[participantWid] = outcome;
+      continue;
+    }
+    const { requiredCreatorMembershipStatus: _requiredCreatorStatus, ...ordinaryOutcome } = outcome;
+    participants[participantWid] = ordinaryOutcome;
   }
-  return { ...created, participants };
+
+  const creatorOutcome = persistedKey === currentKey
+    ? currentOutcome
+    : persistedOutcome
+      ? { ...currentOutcome, ...persistedOutcome }
+      : currentOutcome;
+  if (creatorOutcome) {
+    participants[currentKey] = creatorOutcome;
+  }
+  return participants;
+}
+
+function assertRequiredCreatorBinding(
+  actual: RequiredCreatorBinding,
+  expected: RequiredCreatorBinding
+): void {
+  if (
+    actual.identityId !== expected.identityId
+    || actual.participantWid !== expected.participantWid
+    || actual.evidenceDigest !== expected.evidenceDigest
+  ) {
+    throw new Error(
+      `Community subgroup candidate returned a conflicting required creator binding for identity ${expected.identityId}.`
+    );
+  }
+}
+
+async function authoritativeRequiredCreatorEvidence(
+  identityAddresses: Pick<
+    IdentityAddressService,
+    'resolveGroupParticipantEvidenceByIdentityId' | 'correlateGroupParticipantEvidence'
+  >,
+  binding: PersistedRequiredCreatorReference
+): Promise<GroupParticipantIdentityEvidence> {
+  const identityId = requireExactValue(binding.identityId, 'Required creator identity ID');
+  const participantWid = requireExactValue(binding.participantWid, 'Required creator participant WID');
+  if (binding.evidenceDigest !== undefined && !/^[a-f0-9]{64}$/.test(binding.evidenceDigest)) {
+    throw new Error('Required creator evidence digest must be an exact SHA-256 digest.');
+  }
+  const evidence = await identityAddresses.resolveGroupParticipantEvidenceByIdentityId(identityId);
+  const matched = identityAddresses.correlateGroupParticipantEvidence(
+    [evidence],
+    { jid: participantWid }
+  );
+  if (matched.identityId !== identityId) {
+    throw new Error(`Required creator participant evidence resolved to conflicting identity ${matched.identityId}.`);
+  }
+  return evidence;
 }
 
 function sameStringSet(left: string[], right: string[]): boolean {
@@ -1229,10 +1357,10 @@ interface SubgroupAttendeeReconciliation {
   outcomes: SubgroupAttendeeOutcome[];
 }
 
-function withReconciledCreatedGroupParticipants(
-  created: CreatedGroup,
+function withReconciledCreatedGroupParticipants<T extends CreatedGroup>(
+  created: T,
   reconciliation: SubgroupAttendeeReconciliation
-): CreatedGroup {
+): T {
   const participants = { ...created.participants };
   for (const participantWid of reconciliation.matchedWids) {
     participants[participantWid] = presentParticipantResult(participants[participantWid]);
@@ -1250,7 +1378,7 @@ function withReconciledCreatedGroupParticipants(
   return {
     ...created,
     participants
-  };
+  } as T;
 }
 
 function presentParticipantResult(

@@ -60,18 +60,21 @@ type outboundPollSendAttempt struct {
 }
 
 type requiredCreatorAddReceipt struct {
-	State            string
-	NewlyInserted    bool
-	PayloadSHA256    string
-	ClaimTokenSHA256 string
-	Outcome          string
-	Response         rpc.RequiredGroupCreatorAddResult
+	State               string
+	ExecutionAuthorized bool
+	ChildChatID         string
+	CreatorIdentityID   string
+	ProviderWID         string
+	PayloadSHA256       string
+	ClaimTokenSHA256    string
+	Outcome             string
+	Response            rpc.RequiredGroupCreatorAddResult
 }
 
 type requiredCreatorReceiptRegistry interface {
-	ClaimRequiredCreatorAdd(context.Context, string, string, string, string, string, string) (requiredCreatorAddReceipt, error)
-	BeginRequiredCreatorAdd(context.Context, string, string, string, string) error
-	CompleteRequiredCreatorAdd(context.Context, string, string, string, rpc.RequiredGroupCreatorAddResult) (requiredCreatorAddReceipt, error)
+	ClaimRequiredCreatorAdd(context.Context, string, string, rpc.RequiredGroupCreatorAddClaimMode, string, string, string, string, string) (requiredCreatorAddReceipt, error)
+	BeginRequiredCreatorAdd(context.Context, string, string, string, string, string, string, string) error
+	CompleteRequiredCreatorAdd(context.Context, string, string, string, string, string, string, rpc.RequiredGroupCreatorAddResult) (requiredCreatorAddReceipt, error)
 }
 
 func (result archiveShadowMutation) Deleted() int64 {
@@ -266,7 +269,8 @@ func (s *sqlPollRegistry) migrate(ctx context.Context) error {
 			account_id TEXT NOT NULL,
 			idempotency_key TEXT NOT NULL,
 			child_chat_id TEXT NOT NULL,
-			creator_wid TEXT NOT NULL,
+			creator_identity_id TEXT,
+			provider_wid TEXT NOT NULL,
 			payload_sha256 TEXT NOT NULL,
 			state TEXT NOT NULL CHECK (state IN ('claimed', 'executing', 'completed')),
 			claim_token_sha256 TEXT,
@@ -281,8 +285,29 @@ func (s *sqlPollRegistry) migrate(ctx context.Context) error {
 				OR (state = 'completed' AND claim_token_sha256 IS NULL AND outcome IS NOT NULL AND response_json IS NOT NULL)
 			)
 		)`,
+		`DO $$
+		BEGIN
+			IF EXISTS (
+				SELECT 1 FROM information_schema.columns
+				WHERE table_schema = current_schema()
+					AND table_name = 'wabp_required_creator_add_receipts'
+					AND column_name = 'creator_wid'
+			) AND NOT EXISTS (
+				SELECT 1 FROM information_schema.columns
+				WHERE table_schema = current_schema()
+					AND table_name = 'wabp_required_creator_add_receipts'
+					AND column_name = 'provider_wid'
+			) THEN
+				ALTER TABLE wabp_required_creator_add_receipts
+					RENAME COLUMN creator_wid TO provider_wid;
+			END IF;
+		END $$`,
+		`ALTER TABLE wabp_required_creator_add_receipts
+			ADD COLUMN IF NOT EXISTS creator_identity_id TEXT`,
 		`CREATE INDEX IF NOT EXISTS wabp_required_creator_add_receipts_child_idx
-			ON wabp_required_creator_add_receipts(account_id, child_chat_id, creator_wid)`,
+			ON wabp_required_creator_add_receipts(account_id, child_chat_id, provider_wid)`,
+		`CREATE INDEX IF NOT EXISTS wabp_required_creator_add_receipts_identity_idx
+			ON wabp_required_creator_add_receipts(account_id, child_chat_id, creator_identity_id)`,
 		`CREATE TABLE IF NOT EXISTS wabp_object_state_events (
 			account_id TEXT NOT NULL,
 			source_wa_msg_id TEXT NOT NULL,

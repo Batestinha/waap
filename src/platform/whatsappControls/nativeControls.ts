@@ -46,6 +46,7 @@ export type NativeControlMemberOptionEligibility =
 export interface NativeControlMemberOptionRule {
   path: string;
   eligibility: NativeControlMemberOptionEligibility;
+  value?: 'wid' | 'identity_id' | undefined;
   when?: { path: string; equals: string } | undefined;
 }
 
@@ -200,13 +201,13 @@ const CONTROL_INPUTS: NativeControlInput[] = [
     type: 'object',
     properties: {
       title: { type: 'string', required: true },
-      creatorParticipantWid: { type: 'string', required: true },
+      creatorParticipantIdentityId: { type: 'string', required: true },
       participantWids: WID_ARRAY_SCHEMA
     }
   }, { widget: 'builder' }, {
     runtimeActionId: 'native.community.childGroup.create',
     memberOptionRules: [
-      ...memberOptionRules('participants', 'creatorParticipantWid'),
+      { path: 'creatorParticipantIdentityId', eligibility: 'participants', value: 'identity_id' },
       ...memberOptionRules('participants', 'participantWids')
     ],
     bulkSupported: false

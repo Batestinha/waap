@@ -120,11 +120,20 @@ type ChatParticipantRequest struct {
 	AutoSendInviteV4 bool   `json:"autoSendInviteV4,omitempty"`
 }
 
+type RequiredGroupCreatorAddClaimMode string
+
+const (
+	RequiredGroupCreatorAddCreateOrRearm     RequiredGroupCreatorAddClaimMode = "create_or_rearm"
+	RequiredGroupCreatorAddRearmExistingOnly RequiredGroupCreatorAddClaimMode = "rearm_existing_only"
+)
+
 type RequiredGroupCreatorAddRequest struct {
-	ChatID         string `json:"chatId"`
-	ParticipantWID string `json:"participantWid"`
-	IdempotencyKey string `json:"idempotencyKey"`
-	ClaimToken     string `json:"claimToken,omitempty"`
+	ChatID            string                           `json:"chatId"`
+	CreatorIdentityID string                           `json:"creatorIdentityId"`
+	ProviderWID       string                           `json:"providerWid"`
+	IdempotencyKey    string                           `json:"idempotencyKey"`
+	Mode              RequiredGroupCreatorAddClaimMode `json:"mode"`
+	ClaimToken        string                           `json:"claimToken,omitempty"`
 }
 
 type ChatBooleanRequest struct {
@@ -229,20 +238,47 @@ type AddParticipantResult struct {
 	IsInviteV4Sent bool   `json:"isInviteV4Sent"`
 }
 
+type RequiredGroupCreatorActionReason string
+
+const (
+	RequiredGroupCreatorActionPrivacyRestriction RequiredGroupCreatorActionReason = "privacy_restriction"
+	RequiredGroupCreatorActionProviderRejection  RequiredGroupCreatorActionReason = "provider_rejection"
+)
+
+type RequiredGroupCreatorInviteDeliveryStatus string
+
+const (
+	RequiredGroupCreatorInviteDeliverySent             RequiredGroupCreatorInviteDeliveryStatus = "sent"
+	RequiredGroupCreatorInviteDeliveryFailedBeforeSend RequiredGroupCreatorInviteDeliveryStatus = "failed_before_send"
+	RequiredGroupCreatorInviteDeliveryOutcomeUncertain RequiredGroupCreatorInviteDeliveryStatus = "outcome_uncertain"
+)
+
+type RequiredGroupCreatorProviderObservation struct {
+	JID         string `json:"jid"`
+	PhoneNumber string `json:"phoneNumber,omitempty"`
+	LID         string `json:"lid,omitempty"`
+}
+
 type RequiredGroupCreatorAddResult struct {
-	ParticipantWID string `json:"participantWid"`
-	Status         string `json:"status"`
-	StatusCode     int    `json:"statusCode,omitempty"`
-	Message        string `json:"message,omitempty"`
-	IsInviteV4Sent bool   `json:"isInviteV4Sent"`
-	Replayed       bool   `json:"replayed"`
+	CreatorIdentityID    string                                   `json:"creatorIdentityId,omitempty"`
+	ProviderWID          string                                   `json:"providerWid"`
+	ProviderObservation  *RequiredGroupCreatorProviderObservation `json:"providerObservation,omitempty"`
+	Status               string                                   `json:"status"`
+	StatusCode           int                                      `json:"statusCode,omitempty"`
+	Message              string                                   `json:"message,omitempty"`
+	ActionReason         RequiredGroupCreatorActionReason         `json:"actionReason,omitempty"`
+	InviteDeliveryStatus RequiredGroupCreatorInviteDeliveryStatus `json:"inviteDeliveryStatus,omitempty"`
+	IsInviteV4Sent       bool                                     `json:"isInviteV4Sent"`
+	Replayed             bool                                     `json:"replayed"`
 }
 
 type RequiredGroupCreatorAddClaimResult struct {
-	Status     string                         `json:"status"`
-	ClaimToken string                         `json:"claimToken,omitempty"`
-	Message    string                         `json:"message,omitempty"`
-	Result     *RequiredGroupCreatorAddResult `json:"result,omitempty"`
+	Status            string                         `json:"status"`
+	CreatorIdentityID string                         `json:"creatorIdentityId,omitempty"`
+	ProviderWID       string                         `json:"providerWid,omitempty"`
+	ClaimToken        string                         `json:"claimToken,omitempty"`
+	Message           string                         `json:"message,omitempty"`
+	Result            *RequiredGroupCreatorAddResult `json:"result,omitempty"`
 }
 
 type CreatedGroup struct {

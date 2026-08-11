@@ -2985,7 +2985,7 @@ const runtimeActionSchemas = {
   }).strict(),
   communityChildCreate: z.object({
     title: z.string().trim().min(1),
-    creatorParticipantWid: z.string().trim().min(1),
+    creatorParticipantIdentityId: z.string().trim().min(1),
     participantWids: z.array(z.string().trim().min(1)).default([]),
     parentCommunityChatId: runtimeGroupChatIdSchema,
     scopeId: z.string().trim().min(1).optional()
@@ -3173,7 +3173,7 @@ function createRuntimeAdminActions(input: {
         case 'official.community-events.recoverJobs':
           return input.officialEventsRecoverJobs();
         case 'community.subgroupLink.probe':
-          return executeCommunitySubgroupLinkProbeAction(input.transport, body);
+          return executeCommunitySubgroupLinkProbeAction(input.transport, input.identityAddresses, body);
         case 'community.subgroupLink.rearmNeverAttempted':
           return executeCommunitySubgroupLinkRearmAction(input.transport, body);
         case 'official.address-book-sync.backfill':
@@ -3255,7 +3255,7 @@ function createRuntimeAdminActions(input: {
             transport: input.transport,
             identityAddresses: input.identityAddresses,
             title: parsed.title,
-            creatorReference: parsed.creatorParticipantWid,
+            creatorIdentityId: parsed.creatorParticipantIdentityId,
             participantReferences: parsed.participantWids,
             parentCommunityWid: parsed.parentCommunityChatId,
             checkpointStandalone: async (candidate) => {
@@ -4024,15 +4024,15 @@ async function executeNativeControlMutation(
       if (!title.trim()) {
         throw httpError(400, 'Child group title is required.');
       }
-      const creatorReference = stringValue(input.creatorParticipantWid);
-      if (!creatorReference) {
+      const creatorIdentityId = stringValue(input.creatorParticipantIdentityId);
+      if (!creatorIdentityId) {
         throw httpError(400, 'Community child group creation requires one creator participant.');
       }
       const created = await provisionRuntimeCommunitySubgroup({
         transport: deps.transport,
         identityAddresses: deps.identities,
         title,
-        creatorReference,
+        creatorIdentityId,
         participantReferences: stringArrayValue(input.participantWids),
         parentCommunityWid: parsed.chatId,
         checkpointStandalone: async (candidate) => {

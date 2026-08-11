@@ -13,16 +13,21 @@ import { WhatsappWebJsAdapter } from './whatsappAdapter';
 import { WhatsmeowRpcAdapter } from './whatsmeowRpcAdapter';
 import { transportProviderDefaultOrder, transportProviderKind, transportProviderLabel } from './providerRegistry';
 import type { TransportProviderMethodPolicy } from './methodPolicy';
+import type { IdentityAddressService } from '../identity/identityAddressService';
 
 export interface CreateRuntimeTransportOptions {
   webFeatureEventMode?: TransportProviderBinding['eventMode'] | undefined;
   providerEventModes?: Partial<Record<string, TransportProviderBinding['eventMode']>> | undefined;
   methodPolicy?: TransportProviderMethodPolicy | undefined;
-  identityAddresses: {
-    resolveDeliveryAddress(wid: string, providerId: import('./transportTypes').TransportProviderRuntimeId): Promise<string>;
-    resolveGroupParticipantAddress(wid: string, providerId: import('./transportTypes').TransportProviderRuntimeId): Promise<string>;
-    resolveMentionAddress(wid: string, providerId: import('./transportTypes').TransportProviderRuntimeId): Promise<string>;
-  };
+  identityAddresses: Pick<
+    IdentityAddressService,
+    | 'resolveDeliveryAddress'
+    | 'resolveGroupParticipantAddress'
+    | 'resolveStableIdentity'
+    | 'resolveGroupParticipantEvidenceByIdentityId'
+    | 'correlateGroupParticipantEvidence'
+    | 'resolveMentionAddress'
+  >;
 }
 
 export function createRuntimeTransport(config: AppConfig, options: CreateRuntimeTransportOptions): TransportAdapter {
@@ -34,7 +39,7 @@ export function createRuntimeTransport(config: AppConfig, options: CreateRuntime
       'hybrid'
     ),
     createBaileysFeatureTransportProvider(
-      new BaileysAdapter(config),
+      new BaileysAdapter(config, { identityAddresses: options.identityAddresses }),
       options.providerEventModes?.baileys
     ),
     createWebFeatureTransportProvider(

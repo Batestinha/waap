@@ -3728,7 +3728,7 @@ describe('operator console', () => {
     expect(app).toContain("/api/v1/groups/tree");
     expect(app).toContain('function CreateCommunityChildGroupDrawer');
     expect(app).toContain('/api/v1/communities/${encodeURIComponent(props.parentCommunity.chatId)}/groups');
-    expect(app).toContain('name="creatorParticipantWid"');
+    expect(app).toContain('name="creatorParticipantIdentityId"');
     expect(app).toContain('label="Post-link attendees"');
     expect(app).not.toContain('name="parentCommunityChatId"');
     expect(app).toContain('function ManagementTab');
@@ -4681,7 +4681,7 @@ describe('operator console', () => {
       payload: {
         runtimeBindingId: 'binding-1',
         title: 'Child',
-        creatorParticipantWid: 'creator@c.us',
+        creatorParticipantIdentityId: 'identity:creator',
         participantWids: ['attendee@c.us']
       }
     });
@@ -4699,7 +4699,7 @@ describe('operator console', () => {
       body: {
         runtimeBindingId: 'binding-1',
         title: 'Child',
-        creatorParticipantWid: 'creator@c.us',
+        creatorParticipantIdentityId: 'identity:creator',
         participantWids: ['attendee@c.us']
       }
     });
@@ -5497,7 +5497,7 @@ describe('operator console', () => {
       body: {
         runtimeBindingId: 'binding-a',
         title: 'Authoritative child',
-        creatorParticipantWid: 'creator@c.us',
+        creatorParticipantIdentityId: 'identity:creator',
         participantWids: ['attendee@c.us', 'attendee@c.us'],
         scopeId: 'scope-1'
       }
@@ -5522,7 +5522,7 @@ describe('operator console', () => {
     expect(String(actionCalls[1]?.[0])).toContain('/internal/admin/actions/community.child.create');
     expect(JSON.parse(String((actionCalls[1]?.[1] as RequestInit | undefined)?.body))).toEqual({
       title: 'Authoritative child',
-      creatorParticipantWid: 'creator@c.us',
+      creatorParticipantIdentityId: 'identity:creator',
       participantWids: ['attendee@c.us'],
       parentCommunityChatId: 'community@g.us',
       scopeId: 'scope-1'

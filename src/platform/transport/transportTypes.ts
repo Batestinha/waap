@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { GroupParticipantIdentityEvidence } from '../identity/groupParticipantIdentityEvidence';
 
 export type ChatContext = 'private' | 'group';
 export type OutboundAddressMode = 'pn' | 'lid' | 'direct';
@@ -369,9 +370,14 @@ export interface CreatedGroupParticipantResult {
   isInviteV4Sent: boolean;
   requiredCreatorMembershipStatus?:
     | 'initial_create_missing'
+    | 'technical_retry_pending'
     | 'direct_add_pending'
     | 'invite_pending'
-    | 'manual_join_pending'
+    | 'privacy_invite_delivery_uncertain'
+    | 'privacy_action_required'
+    | 'provider_rejection'
+    | 'outcome_ambiguous'
+    | 'direct_add_not_observed'
     | 'membership_confirmed'
     | undefined;
 }
@@ -391,25 +397,48 @@ export interface AddParticipantResult {
  * must never submit it again.
  */
 export interface RequiredGroupCreatorAddResult {
-  participantWid: string;
+  /** Stable platform identity. Absent only on immutable pre-migration completed receipts. */
+  creatorIdentityId?: string | undefined;
+  /** Exact normalized PN/LID target frozen before the provider execution fence. */
+  providerWid: string;
+  /** Raw aliases from the provider's actual single participant-result row. IAS owns correlation. */
+  providerObservation?: {
+    jid: string;
+    phoneNumber?: string | undefined;
+    lid?: string | undefined;
+  } | undefined;
   status: 'added' | 'invited' | 'action_required' | 'outcome_ambiguous';
   statusCode?: number | undefined;
   message?: string | undefined;
+  actionReason?: 'privacy_restriction' | 'provider_rejection' | undefined;
+  inviteDeliveryStatus?: 'sent' | 'failed_before_send' | 'outcome_uncertain' | undefined;
   isInviteV4Sent: boolean;
   replayed: boolean;
 }
 
+export type RequiredGroupCreatorAddClaimMode = 'create_or_rearm' | 'rearm_existing_only';
+
 export type RequiredGroupCreatorAddClaim =
   | {
-      status: 'claimed';
+      status: 'absent';
+    }
+  | {
+      status: 'claimed_pre_execute';
+      creatorIdentityId: string;
+      /** Frozen target; execute must echo this value rather than its newly resolved alias. */
+      providerWid: string;
       claimToken: string;
     }
   | {
       status: 'completed';
+      creatorIdentityId?: string | undefined;
+      providerWid: string;
       result: RequiredGroupCreatorAddResult;
     }
   | {
-      status: 'outcome_ambiguous';
+      status: 'executing_ambiguous';
+      creatorIdentityId?: string | undefined;
+      providerWid: string;
       message: string;
     };
 
@@ -419,7 +448,28 @@ export interface CreatedGroup {
   participants: Record<string, CreatedGroupParticipantResult>;
 }
 
-export interface CreatedCommunitySubgroupCandidate extends CreatedGroup {
+export interface RequiredCreatorBinding {
+  identityId: string;
+  participantWid: string;
+  evidenceDigest: string;
+}
+
+/**
+ * Durable creator reference read before current IAS evidence is hydrated.
+ * Only the creator-reconcile boundary may accept a missing digest; every
+ * returned managed subgroup carries a strict current RequiredCreatorBinding.
+ */
+export interface PersistedRequiredCreatorReference {
+  identityId: string;
+  participantWid: string;
+  evidenceDigest?: string | undefined;
+}
+
+export interface ManagedCommunitySubgroup extends CreatedGroup {
+  requiredCreator: RequiredCreatorBinding;
+}
+
+export interface CreatedCommunitySubgroupCandidate extends ManagedCommunitySubgroup {
   intendedParentCommunityJid: string;
 }
 
@@ -452,7 +502,11 @@ export interface CommunitySubgroupLinkGroupProbe {
   linkedParent: string | null;
   addressingMode: string | null;
   joinApprovalMode: boolean | null;
-  participantJids: readonly string[];
+  participants: readonly {
+    jid: string;
+    lid?: string | undefined;
+    phoneNumber?: string | undefined;
+  }[];
   botParticipantJid: string | null;
   botIsAdmin: boolean | null;
   botIsSuperAdmin: boolean | null;
@@ -467,8 +521,12 @@ export interface CommunitySubgroupLinkProbe {
   blockers: readonly CommunitySubgroupLinkProbeBlocker[];
   child: CommunitySubgroupLinkGroupProbe;
   parent: CommunitySubgroupLinkGroupProbe;
-  expectedParticipantJids: readonly string[];
-  missingExpectedParticipantJids: readonly string[];
+  expectedParticipantIdentities: readonly {
+    identityId: string;
+    evidenceDigest: string;
+    providerJid: string;
+  }[];
+  missingExpectedParticipantIdentityIds: readonly string[];
   pendingInviteV4: {
     serverQueryable: false;
     source: 'client_store_only';
@@ -490,9 +548,21 @@ export interface CommunitySubgroupLinkRearmResult {
 export interface CommunityPendingInviteV4ClearResult {
   childGroupJid: string;
   participants: readonly {
-    wid: string;
+    identityId: string;
+    requestedWid: string;
+    observed: {
+      jid: string;
+      lid?: string | undefined;
+      phoneNumber?: string | undefined;
+    };
     status: 'revoked' | 'already_absent';
   }[];
+}
+
+/** Exact provider target frozen by a prior invite-v4 result, with IAS evidence for correlation. */
+export interface PendingInviteV4ProviderEvidence {
+  participantEvidence: GroupParticipantIdentityEvidence;
+  providerWid: string;
 }
 
 export type GroupHistoryMessageCount = 25 | 50 | 100;
@@ -1083,7 +1153,7 @@ export interface TransportAdapter {
   createCommunitySubgroupCandidate(
     title: string,
     parentCommunityJid: string,
-    creatorWid: string
+    creatorEvidence: GroupParticipantIdentityEvidence
   ): Promise<CreatedCommunitySubgroupCandidate>;
   createCommunity(title: string, options?: CreateCommunityOptions): Promise<CreatedCommunity>;
   deactivateCommunity(chatId: string): Promise<void>;
@@ -1099,12 +1169,14 @@ export interface TransportAdapter {
   addParticipant(chatId: string, participantWid: string): Promise<AddParticipantResult>;
   claimRequiredGroupCreatorAdd(
     chatId: string,
-    participantWid: string,
-    idempotencyKey: string
+    creatorEvidence: GroupParticipantIdentityEvidence,
+    idempotencyKey: string,
+    mode: RequiredGroupCreatorAddClaimMode
   ): Promise<RequiredGroupCreatorAddClaim>;
   addRequiredGroupCreatorOnce(
     chatId: string,
-    participantWid: string,
+    creatorIdentityId: string,
+    providerWid: string,
     idempotencyKey: string,
     claimToken: string
   ): Promise<RequiredGroupCreatorAddResult>;
@@ -1136,7 +1208,7 @@ export interface TransportAdapter {
   probeCommunitySubgroupLink(
     childGroupJid: string,
     parentCommunityJid: string,
-    expectedParticipantWids?: string[]
+    expectedParticipantEvidence?: readonly GroupParticipantIdentityEvidence[]
   ): Promise<CommunitySubgroupLinkProbe>;
   rearmNeverAttemptedCommunitySubgroupLink(
     childGroupJid: string,
@@ -1144,14 +1216,14 @@ export interface TransportAdapter {
   ): Promise<CommunitySubgroupLinkRearmResult>;
   clearCommunityPendingInviteV4Participants(
     childGroupJid: string,
-    participantWids: string[]
+    participantEvidence: readonly GroupParticipantIdentityEvidence[]
   ): Promise<CommunityPendingInviteV4ClearResult>;
   linkCommunityGroup(
     childGroupJid: string,
     parentCommunityJid: string,
-    expectedParticipantWids?: string[],
-    /** Exact provider JIDs from prior invite-v4 outcomes; these are transport evidence, not identity inputs. */
-    pendingInviteV4ParticipantWids?: string[]
+    expectedParticipantEvidence?: readonly GroupParticipantIdentityEvidence[],
+    /** Exact provider targets from prior invite-v4 outcomes, bound to IAS identity evidence. */
+    pendingInviteV4ProviderEvidence?: readonly PendingInviteV4ProviderEvidence[]
   ): Promise<void>;
   unlinkCommunityGroup(childGroupJid: string, parentCommunityJid: string): Promise<void>;
   leaveGroup(chatId: string): Promise<void>;

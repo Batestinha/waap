@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { AppConfig } from '../../src/platform/config/runtimeConfig';
+import { buildGroupParticipantIdentityEvidence } from '../../src/platform/identity/groupParticipantIdentityEvidence';
 import { createWhatsmeowTransportProvider } from '../../src/platform/transport/factory';
 import {
   isPrivateAddressUnavailableTransportError,
@@ -19,6 +20,25 @@ import {
 import { WhatsmeowRpcAdapter, whatsmeowStoreDsn } from '../../src/platform/transport/whatsmeowRpcAdapter';
 import { TRANSPORT_TEXT_CHUNK_CHARACTER_LIMIT } from '../../src/platform/transport/textChunking';
 import { OUTBOUND_DOCUMENT_MAX_BYTES } from '../../src/platform/transport/transportFileLoader';
+
+const REQUIRED_CREATOR_EVIDENCE = buildGroupParticipantIdentityEvidence({
+  identityId: 'identity-123',
+  canonicalWid: '351928338869@c.us',
+  providerTargets: {
+    baileys: '351928338869@s.whatsapp.net',
+    whatsmeow: '118000720031768@lid'
+  },
+  correlationWids: [
+    '351928338869@s.whatsapp.net',
+    '118000720031768@lid'
+  ]
+});
+
+const REQUIRED_CREATOR_PROVIDER_OBSERVATION = {
+  jid: '118000720031768@lid',
+  phoneNumber: '351928338869@s.whatsapp.net',
+  lid: '118000720031768@lid'
+} as const;
 
 describe('WhatsmeowRpcAdapter', () => {
   it('defaults the daemon store DSN to a dedicated whatsmeow schema', () => {
@@ -926,13 +946,22 @@ describe('WhatsmeowRpcAdapter', () => {
     const fetchImpl = vi.fn<typeof fetch>(async (input) => {
       const url = String(input);
       if (url.endsWith('/v1/groups/required-creator/claim')) {
-        return jsonResponse({ status: 'claimed', claimToken: 'one-use token' });
+        return jsonResponse({
+          status: 'claimed_pre_execute',
+          creatorIdentityId: 'identity-123',
+          providerWid: '118000720031768@lid',
+          claimToken: 'one-use token'
+        });
       }
       return jsonResponse({
-        participantWid: 'creator@s.whatsapp.net',
+        creatorIdentityId: 'identity-123',
+        providerWid: '118000720031768@lid',
+        providerObservation: REQUIRED_CREATOR_PROVIDER_OBSERVATION,
         status: 'invited',
         statusCode: 403,
         message: 'private invitation sent',
+        actionReason: 'privacy_restriction',
+        inviteDeliveryStatus: 'sent',
         isInviteV4Sent: true,
         replayed: false
       });
@@ -942,19 +971,30 @@ describe('WhatsmeowRpcAdapter', () => {
 
     await expect(adapter.claimRequiredGroupCreatorAdd(
       'child@g.us',
-      'creator@s.whatsapp.net',
-      idempotencyKey
-    )).resolves.toEqual({ status: 'claimed', claimToken: 'one-use token' });
+      REQUIRED_CREATOR_EVIDENCE,
+      idempotencyKey,
+      'create_or_rearm'
+    )).resolves.toEqual({
+      status: 'claimed_pre_execute',
+      creatorIdentityId: 'identity-123',
+      providerWid: '118000720031768@lid',
+      claimToken: 'one-use token'
+    });
     await expect(adapter.addRequiredGroupCreatorOnce(
       'child@g.us',
-      'creator@s.whatsapp.net',
+      'identity-123',
+      '118000720031768@lid',
       idempotencyKey,
       'one-use token'
     )).resolves.toEqual({
-      participantWid: 'creator@s.whatsapp.net',
+      creatorIdentityId: 'identity-123',
+      providerWid: '118000720031768@lid',
+      providerObservation: REQUIRED_CREATOR_PROVIDER_OBSERVATION,
       status: 'invited',
       statusCode: 403,
       message: 'private invitation sent',
+      actionReason: 'privacy_restriction',
+      inviteDeliveryStatus: 'sent',
       isInviteV4Sent: true,
       replayed: false
     });
@@ -966,8 +1006,10 @@ describe('WhatsmeowRpcAdapter', () => {
         method: 'POST',
         body: JSON.stringify({
           chatId: 'child@g.us',
-          participantWid: 'creator@s.whatsapp.net',
-          idempotencyKey
+          creatorIdentityId: 'identity-123',
+          providerWid: '118000720031768@lid',
+          idempotencyKey,
+          mode: 'create_or_rearm'
         })
       })
     );
@@ -978,12 +1020,226 @@ describe('WhatsmeowRpcAdapter', () => {
         method: 'POST',
         body: JSON.stringify({
           chatId: 'child@g.us',
-          participantWid: 'creator@s.whatsapp.net',
+          creatorIdentityId: 'identity-123',
+          providerWid: '118000720031768@lid',
           idempotencyKey,
           claimToken: 'one-use token'
         })
       })
     );
+  });
+
+  it('rejects mutated creator evidence before issuing a receipt claim', async () => {
+    const fetchImpl = vi.fn<typeof fetch>();
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+    const mutatedEvidence = {
+      ...REQUIRED_CREATOR_EVIDENCE,
+      providerTargets: {
+        ...REQUIRED_CREATOR_EVIDENCE.providerTargets,
+        whatsmeow: '118000720031769@lid'
+      }
+    };
+
+    await expect(adapter.claimRequiredGroupCreatorAdd(
+      'child@g.us',
+      mutatedEvidence,
+      'community-subgroup-required-creator:v1:key',
+      'rearm_existing_only'
+    )).rejects.toThrow();
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('preserves tokenless executing ambiguity and its frozen provider principal', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
+      status: 'executing_ambiguous',
+      creatorIdentityId: 'identity-123',
+      providerWid: '118000720031768@lid',
+      message: 'execution fence crossed'
+    }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.claimRequiredGroupCreatorAdd(
+      'child@g.us',
+      REQUIRED_CREATOR_EVIDENCE,
+      'community-subgroup-required-creator:v1:key',
+      'rearm_existing_only'
+    )).resolves.toEqual({
+      status: 'executing_ambiguous',
+      creatorIdentityId: 'identity-123',
+      providerWid: '118000720031768@lid',
+      message: 'execution fence crossed'
+    });
+  });
+
+  it('returns an absent recovery-only receipt without inventing a provider principal', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({ status: 'absent' }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.claimRequiredGroupCreatorAdd(
+      'child@g.us',
+      REQUIRED_CREATOR_EVIDENCE,
+      'community-subgroup-required-creator:v1:key',
+      'rearm_existing_only'
+    )).resolves.toEqual({ status: 'absent' });
+    expect(fetchImpl).toHaveBeenCalledWith(
+      'http://127.0.0.1:32145/v1/groups/required-creator/claim',
+      expect.objectContaining({
+        body: JSON.stringify({
+          chatId: 'child@g.us',
+          creatorIdentityId: 'identity-123',
+          providerWid: '118000720031768@lid',
+          idempotencyKey: 'community-subgroup-required-creator:v1:key',
+          mode: 'rearm_existing_only'
+        })
+      })
+    );
+  });
+
+  it.each([
+    {
+      actionReason: 'privacy_restriction' as const,
+      inviteDeliveryStatus: 'failed_before_send' as const,
+      message: 'privacy restriction was explicit; invitation failed before send'
+    },
+    {
+      actionReason: 'privacy_restriction' as const,
+      inviteDeliveryStatus: 'outcome_uncertain' as const,
+      message: 'privacy restriction was explicit; invitation delivery is unconfirmed'
+    },
+    {
+      actionReason: 'provider_rejection' as const,
+      inviteDeliveryStatus: undefined,
+      message: 'provider rejected the row without invite-v4 evidence'
+    }
+  ])('normalizes structured required-creator action truth: $actionReason', async (outcome) => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
+      creatorIdentityId: 'identity-123',
+      providerWid: '118000720031768@lid',
+      providerObservation: REQUIRED_CREATOR_PROVIDER_OBSERVATION,
+      status: 'action_required',
+      statusCode: 403,
+      message: outcome.message,
+      actionReason: outcome.actionReason,
+      ...(outcome.inviteDeliveryStatus
+        ? { inviteDeliveryStatus: outcome.inviteDeliveryStatus }
+        : {}),
+      isInviteV4Sent: false,
+      replayed: false
+    }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.addRequiredGroupCreatorOnce(
+      'child@g.us',
+      'identity-123',
+      '118000720031768@lid',
+      'community-subgroup-required-creator:v1:key',
+      'one-use token'
+    )).resolves.toMatchObject({
+      status: 'action_required',
+      actionReason: outcome.actionReason,
+      ...(outcome.inviteDeliveryStatus
+        ? { inviteDeliveryStatus: outcome.inviteDeliveryStatus }
+        : {})
+    });
+  });
+
+  it('rejects the obsolete generic invite-delivery failure instead of guessing its certainty', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
+      creatorIdentityId: 'identity-123',
+      providerWid: '118000720031768@lid',
+      providerObservation: REQUIRED_CREATOR_PROVIDER_OBSERVATION,
+      status: 'action_required',
+      statusCode: 403,
+      actionReason: 'privacy_restriction',
+      inviteDeliveryStatus: 'failed',
+      isInviteV4Sent: false,
+      replayed: false
+    }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.addRequiredGroupCreatorOnce(
+      'child@g.us',
+      'identity-123',
+      '118000720031768@lid',
+      'community-subgroup-required-creator:v1:key',
+      'one-use token'
+    )).rejects.toThrow('invalid required-creator receipt result');
+  });
+
+  it('preserves an unexpected single provider row without inferring identity aliases', async () => {
+    const providerObservation = {
+      jid: '94467279667268@lid',
+      phoneNumber: '351928338869@s.whatsapp.net',
+      lid: '94467279667268@lid'
+    };
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
+      creatorIdentityId: 'identity-123',
+      providerWid: '118000720031768@lid',
+      providerObservation,
+      status: 'invited',
+      statusCode: 403,
+      actionReason: 'privacy_restriction',
+      inviteDeliveryStatus: 'sent',
+      isInviteV4Sent: true,
+      replayed: true
+    }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.addRequiredGroupCreatorOnce(
+      'child@g.us',
+      'identity-123',
+      '118000720031768@lid',
+      'community-subgroup-required-creator:v1:key',
+      'one-use token'
+    )).resolves.toMatchObject({ providerObservation });
+  });
+
+  it.each(['invited', 'action_required'] as const)(
+    'rejects %s receipt truth without its mandatory provider row',
+    async (status) => {
+      const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
+        creatorIdentityId: 'identity-123',
+        providerWid: '118000720031768@lid',
+        status,
+        statusCode: 403,
+        actionReason: 'privacy_restriction',
+        inviteDeliveryStatus: status === 'invited' ? 'sent' : 'failed_before_send',
+        isInviteV4Sent: status === 'invited',
+        replayed: true
+      }));
+      const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+      await expect(adapter.addRequiredGroupCreatorOnce(
+        'child@g.us',
+        'identity-123',
+        '118000720031768@lid',
+        'community-subgroup-required-creator:v1:key',
+        'one-use token'
+      )).rejects.toThrow('invalid required-creator receipt result');
+    }
+  );
+
+  it('rejects a completed receipt whose result does not match its frozen principal', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
+      status: 'completed',
+      creatorIdentityId: 'identity-123',
+      providerWid: '118000720031768@lid',
+      result: {
+        creatorIdentityId: 'identity-123',
+        providerWid: 'creator@s.whatsapp.net',
+        status: 'added',
+        isInviteV4Sent: false,
+        replayed: true
+      }
+    }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.claimRequiredGroupCreatorAdd(
+      'child@g.us',
+      REQUIRED_CREATOR_EVIDENCE,
+      'community-subgroup-required-creator:v1:key',
+      'rearm_existing_only'
+    )).rejects.toThrow('mismatched principal');
   });
 
   it('deletes messages through the daemon RPC API', async () => {

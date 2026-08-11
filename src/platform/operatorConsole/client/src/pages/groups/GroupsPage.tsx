@@ -1688,7 +1688,7 @@ function CreateCommunityChildGroupDrawer(props: {
         {memberLoadError ? <Alert type="error" showIcon message="Could not load community members" description={memberLoadError} /> : null}
         <Form.Item name="title" label="Group name" rules={[{ required: true, message: 'Group name is required.' }]}><Input /></Form.Item>
         <Form.Item
-          name="creatorParticipantWid"
+          name="creatorParticipantIdentityId"
           label="Creator"
           extra="This is the sole requested human during standalone creation. Provisioning pauses until WhatsApp confirms that they are actually present."
           rules={[{ required: true, message: 'Choose the group creator.' }]}
@@ -1723,7 +1723,7 @@ function CreateCommunityChildGroupDrawer(props: {
 
 function communityCreatorOptions(live: LiveDetail | null): Array<{ value: string; label: string; searchText: string }> {
   return uniqueCommunityMemberOptions(live).map((option) => ({
-    value: option.value,
+    value: option.identityId,
     label: option.reference ? `${String(option.label)} — ${option.reference}` : String(option.label),
     searchText: option.searchText ?? `${String(option.label)} ${option.reference ?? ''}`
   }));
@@ -1733,13 +1733,26 @@ function communityAttendeeOptions(live: LiveDetail | null): Array<{ value: strin
   return uniqueCommunityMemberOptions(live);
 }
 
-function uniqueCommunityMemberOptions(live: LiveDetail | null): Array<{ value: string; label: string; reference?: string; searchText: string }> {
+function uniqueCommunityMemberOptions(live: LiveDetail | null): Array<{
+  identityId: string;
+  value: string;
+  label: string;
+  reference?: string;
+  searchText: string;
+}> {
   const contacts = live?.contacts;
-  const byIdentity = new Map<string, { value: string; label: string; reference?: string; searchText: string }>();
+  const byIdentity = new Map<string, {
+    identityId: string;
+    value: string;
+    label: string;
+    reference?: string;
+    searchText: string;
+  }>();
   for (const participant of live?.participants ?? []) {
     if (participant.isBot || !participant.identityId || !participant.wid) continue;
     const displayName = memberDisplayName(participant, contacts);
     byIdentity.set(participant.identityId, {
+      identityId: participant.identityId,
       value: participant.wid,
       label: displayName,
       ...(displayName !== participant.wid ? { reference: participant.wid } : {}),

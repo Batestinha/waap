@@ -15,6 +15,11 @@ import type {
   proto
 } from '@whiskeysockets/baileys';
 import type { AppConfig } from '../config/runtimeConfig';
+import type { IdentityAddressService } from '../identity/identityAddressService';
+import {
+  groupParticipantIdentityEvidenceSchema,
+  type GroupParticipantIdentityEvidence
+} from '../identity/groupParticipantIdentityEvidence';
 import { logger } from '../logging/logger';
 import { normalizePairingPhoneNumber } from './clientFactory';
 import { extractMessageLinks, inferChatContext } from './whatsappWebNormalizer';
@@ -66,6 +71,7 @@ import type {
   NormalizedMessage,
   NormalizedParticipantChangeEvent,
   OutboundSendResult,
+  PendingInviteV4ProviderEvidence,
   PollVoteEvent,
   PollVoteReadback,
   PollVoteReadbackOptions,
@@ -86,12 +92,15 @@ import {
   assertBaileysCommunityLinkReadiness,
   assertBaileysCommunitySubgroupCandidateParentReadiness,
   clearBaileysPendingInviteV4ForParticipants,
+  clearBaileysPendingInviteV4ForTargets,
+  findBaileysParticipantByIdentityEvidence,
   fetchBaileysCommunityLinkedGroupJids,
   isBaileysCommunityLinkPreconditionError,
   isBaileysCommunityMutationRowError,
   isBaileysPendingInviteV4ClearRowError,
   mutateBaileysCommunityGroup,
   probeBaileysCommunityLinkReadiness,
+  resolveBaileysConnectedParticipantEvidence,
   type BaileysCommunityMutationOperation,
   type BaileysCommunityLinkReady
 } from './baileysCommunityLinks';
@@ -109,6 +118,12 @@ interface BaileysAdapterOptions {
   authPath?: string | undefined;
   importBaileys?: (() => Promise<BaileysModule>) | undefined;
   signPasskeyAssertion?: BaileysPasskeyAssertionSigner | undefined;
+  identityAddresses?: Pick<
+    IdentityAddressService,
+    | 'resolveStableIdentity'
+    | 'resolveGroupParticipantEvidenceByIdentityId'
+    | 'correlateGroupParticipantEvidence'
+  > | undefined;
 }
 
 const nativeImport = new Function('specifier', 'return import(specifier)') as <T>(specifier: string) => Promise<T>;
@@ -219,6 +234,14 @@ export class BaileysAdapter implements TransportAdapter {
   private readonly authPath: string;
   private readonly importBaileys: () => Promise<BaileysModule>;
   private readonly configuredPasskeySigner: BaileysPasskeyAssertionSigner | undefined;
+  private readonly identityAddresses:
+    | Pick<
+        IdentityAddressService,
+        | 'resolveStableIdentity'
+        | 'resolveGroupParticipantEvidenceByIdentityId'
+        | 'correlateGroupParticipantEvidence'
+      >
+    | undefined;
   private socket: WASocket | undefined;
   private saveCreds: (() => Promise<void>) | undefined;
   private handlers: TransportEventHandlers = {};
@@ -253,6 +276,7 @@ export class BaileysAdapter implements TransportAdapter {
     this.authPath = options.authPath ?? config.WA_BAILEYS_AUTH_PATH ?? '';
     this.importBaileys = options.importBaileys ?? loadBaileys;
     this.configuredPasskeySigner = options.signPasskeyAssertion;
+    this.identityAddresses = options.identityAddresses;
   }
 
   async start(handlers: TransportEventHandlers): Promise<void> {
@@ -734,15 +758,17 @@ export class BaileysAdapter implements TransportAdapter {
   async createCommunitySubgroupCandidate(
     title: string,
     parentCommunityJid: string,
-    creatorWid: string
+    creatorEvidenceInput: GroupParticipantIdentityEvidence
   ): Promise<CreatedCommunitySubgroupCandidate> {
     const operationGeneration = this.lifecycleGeneration;
     return this.serializeCommunityMutation(async () => {
       let parentJid: string;
       let creatorJid: string;
+      let creatorEvidence: GroupParticipantIdentityEvidence;
       try {
         parentJid = requireBaileysGroupJid(parentCommunityJid);
-        creatorJid = requireBaileysGroupParticipantJid(creatorWid);
+        creatorEvidence = groupParticipantIdentityEvidenceSchema.parse(creatorEvidenceInput);
+        creatorJid = requireBaileysGroupParticipantJid(creatorEvidence.providerTargets.baileys);
       } catch (error) {
         throw communitySubgroupPreCreateError({
           title,
@@ -770,6 +796,7 @@ export class BaileysAdapter implements TransportAdapter {
       }
       try {
         const parentReadiness = await assertBaileysCommunitySubgroupCandidateParentReadiness(
+          this.requireParticipantIdentityAuthority(),
           socket,
           parentJid
         );
@@ -817,17 +844,18 @@ export class BaileysAdapter implements TransportAdapter {
         throw new TransportCommunitySubgroupCandidateCreationError(
           'baileys',
           platformWid(parentJid),
-          created,
+          communitySubgroupCandidateResult(created, parentJid, creatorEvidence),
           this.communityMutationGenerationError(operationGeneration)
         );
       }
       this.rememberGroups([metadata]);
       try {
         const readiness = await assertBaileysCommunityLinkReadiness(
+          this.requireParticipantIdentityAuthority(),
           socket,
           created.chatId,
           parentJid,
-          [creatorJid]
+          [creatorEvidence]
         );
         this.assertCommunityMutationGeneration(operationGeneration);
         if (socket !== this.socket || !this.ready) {
@@ -843,29 +871,23 @@ export class BaileysAdapter implements TransportAdapter {
       } catch (error) {
         if (
           isBaileysCommunityLinkPreconditionError(error)
-          && error.probe.missingExpectedParticipantJids.includes(creatorJid)
+          && error.probe.missingExpectedParticipantIdentityIds.includes(creatorEvidence.identityId)
           && error.probe.blockers.every((blocker) => blocker.code === 'required_participant_missing')
           && error.probe.childMetadata
           && error.probe.parentMetadata
         ) {
-          created = withMissingCommunitySubgroupCreator(created, creatorJid);
+          created = withMissingCommunitySubgroupCreator(created, creatorEvidence);
           this.rememberGroups([error.probe.childMetadata, error.probe.parentMetadata]);
-          return {
-            ...created,
-            intendedParentCommunityJid: platformWid(parentJid)
-          };
+          return communitySubgroupCandidateResult(created, parentJid, creatorEvidence);
         }
         throw new TransportCommunitySubgroupCandidateCreationError(
           'baileys',
           platformWid(parentJid),
-          created,
+          communitySubgroupCandidateResult(created, parentJid, creatorEvidence),
           error
         );
       }
-      return {
-        ...created,
-        intendedParentCommunityJid: platformWid(parentJid)
-      };
+      return communitySubgroupCandidateResult(created, parentJid, creatorEvidence);
     });
   }
 
@@ -916,14 +938,18 @@ export class BaileysAdapter implements TransportAdapter {
   }
 
   async getGroupCapabilities(chatId: string): Promise<GroupCapabilities> {
+    const socket = await this.requireReadySocket();
     const metadata = await this.groupMetadata(chatId);
-    const socketUser = this.socket?.user as { id?: string | null; lid?: string | null } | undefined;
-    const botAliases = new Set(
-      [this.currentWid, socketUser?.id, socketUser?.lid]
-        .filter(Boolean)
-        .map((jid) => platformWid(jid ?? ''))
+    const identityAddresses = this.requireParticipantIdentityAuthority();
+    const botEvidence = await resolveBaileysConnectedParticipantEvidence(
+      identityAddresses,
+      socket.user
     );
-    const bot = metadata.participants.find((participant) => botAliases.has(platformWid(participant.id)));
+    const bot = findBaileysParticipantByIdentityEvidence(
+      identityAddresses,
+      metadata,
+      botEvidence
+    );
     const botIsSuperAdmin = bot?.admin === 'superadmin' || bot?.isSuperAdmin === true;
     const botIsAdmin = botIsSuperAdmin || bot?.admin === 'admin' || bot?.isAdmin === true;
     const botIsMember = Boolean(bot);
@@ -962,15 +988,17 @@ export class BaileysAdapter implements TransportAdapter {
 
   claimRequiredGroupCreatorAdd(
     _chatId: string,
-    _participantWid: string,
-    _idempotencyKey: string
+    _creatorEvidence: GroupParticipantIdentityEvidence,
+    _idempotencyKey: string,
+    _mode: 'create_or_rearm' | 'rearm_existing_only'
   ): Promise<RequiredGroupCreatorAddClaim> {
     return this.unsupported('claimRequiredGroupCreatorAdd (owned by whatsmeow)');
   }
 
   addRequiredGroupCreatorOnce(
     _chatId: string,
-    _participantWid: string,
+    _creatorIdentityId: string,
+    _providerWid: string,
     _idempotencyKey: string,
     _claimToken: string
   ): Promise<RequiredGroupCreatorAddResult> {
@@ -1099,17 +1127,17 @@ export class BaileysAdapter implements TransportAdapter {
   async probeCommunitySubgroupLink(
     childGroupJid: string,
     parentCommunityJid: string,
-    expectedParticipantWids: string[] = []
+    expectedParticipantEvidence: readonly GroupParticipantIdentityEvidence[] = []
   ) {
     const childJid = requireBaileysGroupJid(childGroupJid);
     const parentJid = requireBaileysGroupJid(parentCommunityJid);
-    const expectedParticipantJids = expectedParticipantWids.map(requireBaileysGroupParticipantJid);
     const socket = await this.requireReadySocket();
     const probe = await probeBaileysCommunityLinkReadiness(
+      this.requireParticipantIdentityAuthority(),
       socket,
       childJid,
       parentJid,
-      expectedParticipantJids
+      expectedParticipantEvidence
     );
     const { childMetadata: _childMetadata, parentMetadata: _parentMetadata, ...publicProbe } = probe;
     return publicProbe;
@@ -1131,18 +1159,18 @@ export class BaileysAdapter implements TransportAdapter {
 
   async clearCommunityPendingInviteV4Participants(
     childGroupJid: string,
-    participantWids: string[]
+    participantEvidence: readonly GroupParticipantIdentityEvidence[]
   ): Promise<CommunityPendingInviteV4ClearResult> {
     const childJid = requireBaileysGroupJid(childGroupJid);
-    const participantJids = participantWids.map(requireBaileysPendingInviteParticipantJid);
     const operationGeneration = this.lifecycleGeneration;
     return this.serializeCommunityMutation(async () => {
       const socket = await this.requireReadySocket();
       this.assertCommunityMutationGeneration(operationGeneration);
       const cleared = await clearBaileysPendingInviteV4ForParticipants(
+        this.requireParticipantIdentityAuthority(),
         socket,
         childJid,
-        participantJids
+        participantEvidence
       );
       this.assertCommunityMutationGeneration(operationGeneration);
       if (socket !== this.socket || !this.ready) {
@@ -1151,7 +1179,9 @@ export class BaileysAdapter implements TransportAdapter {
       return {
         childGroupJid: platformWid(cleared.childGroupJid),
         participants: cleared.participants.map((participant) => ({
-          wid: platformWid(participant.jid),
+          identityId: participant.identityId,
+          requestedWid: platformWid(participant.requestedJid),
+          observed: participant.observed,
           status: participant.status
         }))
       };
@@ -1161,15 +1191,11 @@ export class BaileysAdapter implements TransportAdapter {
   async linkCommunityGroup(
     childGroupJid: string,
     parentCommunityJid: string,
-    expectedParticipantWids: string[] = [],
-    pendingInviteV4ParticipantWids: string[] = []
+    expectedParticipantEvidence: readonly GroupParticipantIdentityEvidence[] = [],
+    pendingInviteV4ProviderEvidence: readonly PendingInviteV4ProviderEvidence[] = []
   ): Promise<void> {
     const childJid = requireBaileysGroupJid(childGroupJid);
     const parentJid = requireBaileysGroupJid(parentCommunityJid);
-    const expectedParticipantJids = expectedParticipantWids.map(requireBaileysGroupParticipantJid);
-    const pendingInviteV4ParticipantJids = pendingInviteV4ParticipantWids.map(
-      requireBaileysPendingInviteParticipantJid
-    );
     const operationGeneration = this.lifecycleGeneration;
     await this.serializeCommunityMutation(async () => {
       await this.performVerifiedCommunityLinkMutation(
@@ -1177,8 +1203,8 @@ export class BaileysAdapter implements TransportAdapter {
         childJid,
         parentJid,
         operationGeneration,
-        expectedParticipantJids,
-        pendingInviteV4ParticipantJids
+        expectedParticipantEvidence,
+        pendingInviteV4ProviderEvidence
       );
     });
   }
@@ -1316,6 +1342,20 @@ export class BaileysAdapter implements TransportAdapter {
       throw new TransportProviderUnavailableError('baileys', this.lastStatusMessage ?? 'Baileys feature provider is not linked yet.');
     }
     return readySocket;
+  }
+
+  private requireParticipantIdentityAuthority(): Pick<
+    IdentityAddressService,
+    | 'resolveStableIdentity'
+    | 'resolveGroupParticipantEvidenceByIdentityId'
+    | 'correlateGroupParticipantEvidence'
+  > {
+    if (!this.identityAddresses) {
+      throw new Error(
+        'Baileys community participant operations require the runtime IdentityAddressService instance.'
+      );
+    }
+    return this.identityAddresses;
   }
 
   private async handleConnectionUpdate(socket: WASocket, update: Partial<ConnectionState>): Promise<void> {
@@ -1848,6 +1888,7 @@ export class BaileysAdapter implements TransportAdapter {
     let readiness: BaileysCommunityLinkReady;
     try {
       readiness = await assertBaileysCommunityLinkReadiness(
+        this.requireParticipantIdentityAuthority(),
         socket,
         childGroupJid,
         parentCommunityJid
@@ -1944,12 +1985,13 @@ export class BaileysAdapter implements TransportAdapter {
     childGroupJid: string,
     parentCommunityJid: string,
     operationGeneration: number,
-    expectedParticipantJids: readonly string[] = [],
-    pendingInviteV4ParticipantJids: readonly string[] = []
+    expectedParticipantEvidence: readonly GroupParticipantIdentityEvidence[] = [],
+    pendingInviteV4ProviderEvidence: readonly PendingInviteV4ProviderEvidence[] = []
   ): Promise<void> {
     const childJid = requireBaileysGroupJid(childGroupJid);
     const parentJid = requireBaileysGroupJid(parentCommunityJid);
-    const participantJids = expectedParticipantJids.map(requireBaileysGroupParticipantJid);
+    const participantEvidence = expectedParticipantEvidence.map((value) =>
+      groupParticipantIdentityEvidenceSchema.parse(value));
     this.assertCommunityMutationGeneration(operationGeneration);
     const ledgerKey = communityMutationLedgerKey(childJid, parentJid);
     const persistedMutation = await this.communityMutationLedgerEntry(
@@ -1998,8 +2040,8 @@ export class BaileysAdapter implements TransportAdapter {
           ledgerKey,
           persistedMutation,
           operationGeneration,
-          participantJids,
-          pendingInviteV4ParticipantJids
+          participantEvidence,
+          pendingInviteV4ProviderEvidence
         );
         if (persistedResolved) {
           return;
@@ -2018,7 +2060,7 @@ export class BaileysAdapter implements TransportAdapter {
         negativeObservationCount: 0,
         lastMutationOutcome: 'pending',
         recordedAt: new Date().toISOString()
-      }, operationGeneration, participantJids, pendingInviteV4ParticipantJids);
+      }, operationGeneration, participantEvidence, pendingInviteV4ProviderEvidence);
       return;
     }
 
@@ -2076,8 +2118,8 @@ export class BaileysAdapter implements TransportAdapter {
     ledgerKey: string,
     entry: BaileysCommunityMutationLedgerEntry,
     operationGeneration: number,
-    expectedParticipantJids: readonly string[] = [],
-    pendingInviteV4ParticipantJids: readonly string[] = []
+    expectedParticipantEvidence: readonly GroupParticipantIdentityEvidence[] = [],
+    pendingInviteV4ProviderEvidence: readonly PendingInviteV4ProviderEvidence[] = []
   ): Promise<boolean> {
     const observation = await this.observeCommunityLinkWithBaileys(
       entry.childGroupJid,
@@ -2146,7 +2188,7 @@ export class BaileysAdapter implements TransportAdapter {
         negativeObservationCount: entry.negativeObservationCount,
         lastMutationOutcome: 'pending',
         recordedAt: new Date().toISOString()
-      }, operationGeneration, expectedParticipantJids, pendingInviteV4ParticipantJids);
+      }, operationGeneration, expectedParticipantEvidence, pendingInviteV4ProviderEvidence);
       return true;
     }
 
@@ -2192,8 +2234,8 @@ export class BaileysAdapter implements TransportAdapter {
     ledgerKey: string,
     pendingEntry: BaileysCommunityMutationLedgerEntry,
     operationGeneration: number,
-    expectedParticipantJids: readonly string[] = [],
-    pendingInviteV4ParticipantJids: readonly string[] = []
+    expectedParticipantEvidence: readonly GroupParticipantIdentityEvidence[] = [],
+    pendingInviteV4ProviderEvidence: readonly PendingInviteV4ProviderEvidence[] = []
   ): Promise<void> {
     let mutationSocket: WASocket;
     let readiness: BaileysCommunityLinkReady | undefined;
@@ -2265,22 +2307,27 @@ export class BaileysAdapter implements TransportAdapter {
           return;
         }
         readiness = await assertBaileysCommunityLinkReadiness(
+          this.requireParticipantIdentityAuthority(),
           mutationSocket,
           pendingEntry.childGroupJid,
           pendingEntry.parentCommunityJid,
-          expectedParticipantJids
+          expectedParticipantEvidence
         );
         this.assertCommunityMutationGeneration(operationGeneration);
         if (mutationSocket !== this.socket || !this.ready) {
           throw this.communityMutationGenerationError(operationGeneration);
         }
         this.rememberGroups([readiness.childMetadata, readiness.parentMetadata]);
-        if (pendingInviteV4ParticipantJids.length > 0) {
+        if (pendingInviteV4ProviderEvidence.length > 0) {
           pendingInviteClearStarted = true;
-          const cleared = await clearBaileysPendingInviteV4ForParticipants(
+          const cleared = await clearBaileysPendingInviteV4ForTargets(
+            this.requireParticipantIdentityAuthority(),
             mutationSocket,
             pendingEntry.childGroupJid,
-            pendingInviteV4ParticipantJids
+            pendingInviteV4ProviderEvidence.map((entry) => ({
+              participantEvidence: entry.participantEvidence,
+              requestedJid: entry.providerWid
+            }))
           );
           pendingInviteClearCompleted = true;
           this.assertCommunityMutationGeneration(operationGeneration);
@@ -2302,7 +2349,7 @@ export class BaileysAdapter implements TransportAdapter {
           childJoinApprovalMode: readiness.childMetadata.joinApprovalMode === true,
           childLinkedParent: readiness.childMetadata.linkedParent ?? null,
           pendingInviteV4ServerQueryable: readiness.pendingInviteV4.serverQueryable,
-          missingExpectedParticipantJids: readiness.missingExpectedParticipantJids
+          missingExpectedParticipantIdentityIds: readiness.missingExpectedParticipantIdentityIds
         }, 'Baileys community link prerequisites verified');
         if (
           platformWid(readiness.childMetadata.linkedParent) ===
@@ -2788,8 +2835,9 @@ function createdGroupResult(
 
 function withMissingCommunitySubgroupCreator(
   created: CreatedGroup,
-  creatorJid: string
+  creatorEvidence: GroupParticipantIdentityEvidence
 ): CreatedGroup {
+  const creatorJid = creatorEvidence.providerTargets.baileys;
   return {
     ...created,
     participants: {
@@ -2801,6 +2849,22 @@ function withMissingCommunitySubgroupCreator(
         isInviteV4Sent: false,
         requiredCreatorMembershipStatus: 'initial_create_missing'
       }
+    }
+  };
+}
+
+function communitySubgroupCandidateResult(
+  created: CreatedGroup,
+  parentCommunityJid: string,
+  creatorEvidence: GroupParticipantIdentityEvidence
+): CreatedCommunitySubgroupCandidate {
+  return {
+    ...created,
+    intendedParentCommunityJid: platformWid(parentCommunityJid),
+    requiredCreator: {
+      identityId: creatorEvidence.identityId,
+      participantWid: creatorEvidence.providerTargets.baileys,
+      evidenceDigest: creatorEvidence.evidenceDigest
     }
   };
 }

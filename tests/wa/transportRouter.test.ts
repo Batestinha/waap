@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { transportCapabilitySet } from '../../src/platform/transport/capabilities';
 import { acceptedPairingCode } from '../../src/platform/transport/pairingCode';
+import { buildGroupParticipantIdentityEvidence } from '../../src/platform/identity/groupParticipantIdentityEvidence';
 import {
   createTransportRouter as createPlatformTransportRouter,
   TransportCapabilityError,
@@ -30,6 +31,23 @@ const testIdentityAddresses = {
   resolveGroupParticipantAddress: async (wid: string) => wid,
   resolveMentionAddress: async (wid: string) => wid
 };
+
+function participantEvidence(input: {
+  identityId: string;
+  phoneWid: string;
+  lidWid?: string | undefined;
+}) {
+  return buildGroupParticipantIdentityEvidence({
+    identityId: input.identityId,
+    canonicalWid: input.phoneWid.replace('@s.whatsapp.net', '@c.us'),
+    providerTargets: {
+      baileys: input.phoneWid,
+      whatsmeow: input.lidWid ?? input.phoneWid
+    },
+    correlationWids: [input.phoneWid, input.lidWid]
+      .filter((wid): wid is string => wid !== undefined)
+  });
+}
 
 function createTransportRouter(
   providers: readonly TransportProviderBinding[],
@@ -862,13 +880,18 @@ describe('createTransportRouter', () => {
     ]);
   });
 
-  it('routes creator-only community subgroup candidate creation exclusively to Baileys with authoritative identity projection', async () => {
+  it('routes creator-only community subgroup candidate creation exclusively to Baileys without re-projecting IAS evidence', async () => {
     const stablePrimary = new RecordingTransport('whatsmeow@mock');
     const baileysOwner = new RecordingTransport('baileys@mock');
     const resolveGroupParticipantAddress = vi.fn(async (wid: string, providerId: TransportProviderRuntimeId) =>
       providerId === 'baileys' && wid === 'member@lid' ? 'member@s.whatsapp.net' : wid
     );
     const resolveDeliveryAddress = vi.fn(async (wid: string) => wid);
+    const creatorEvidence = participantEvidence({
+      identityId: 'member-id',
+      phoneWid: '351999000111@s.whatsapp.net',
+      lidWid: '118000720031768@lid'
+    });
     const transport = createPlatformTransportRouter([
       {
         id: 'whatsmeow',
@@ -894,20 +917,20 @@ describe('createTransportRouter', () => {
     await expect(transport.createCommunitySubgroupCandidate(
       'Event Crew',
       'community@g.us',
-      'member@lid'
+      creatorEvidence
     )).resolves.toMatchObject({
       intendedParentCommunityJid: 'community@g.us',
       participants: {
-        'member@s.whatsapp.net': expect.objectContaining({ isInviteV4Sent: false })
+        '351999000111@s.whatsapp.net': expect.objectContaining({ isInviteV4Sent: false })
       }
     });
 
-    expect(resolveGroupParticipantAddress).toHaveBeenCalledWith('member@lid', 'baileys');
+    expect(resolveGroupParticipantAddress).not.toHaveBeenCalled();
     expect(resolveDeliveryAddress).not.toHaveBeenCalled();
     expect(stablePrimary.calls).toEqual([]);
     expect(baileysOwner.calls).toEqual([
       'start',
-      'createCommunitySubgroupCandidate:Event Crew:community@g.us:member@s.whatsapp.net'
+      'createCommunitySubgroupCandidate:Event Crew:community@g.us:351999000111@s.whatsapp.net'
     ]);
   });
 
@@ -968,25 +991,28 @@ describe('createTransportRouter', () => {
     expect(resolveGroupParticipantAddress.mock.calls.every(([, providerId]) => providerId === 'baileys')).toBe(true);
   });
 
-  it('projects required-creator participant identity without changing receipt credentials', async () => {
+  it('preserves immutable IAS evidence for the required-creator claim and its frozen execute target', async () => {
     const provider = new MockTransportAdapter();
+    const creatorEvidence = participantEvidence({
+      identityId: 'identity-123',
+      phoneWid: '351911111111@s.whatsapp.net',
+      lidWid: '118000720031768@lid'
+    });
     const claim = vi.spyOn(provider, 'claimRequiredGroupCreatorAdd').mockResolvedValue({
-      status: 'claimed',
+      status: 'claimed_pre_execute',
+      creatorIdentityId: 'identity-123',
+      providerWid: '118000720031768@lid',
       claimToken: 'provider-token'
     });
     const addOnce = vi.spyOn(provider, 'addRequiredGroupCreatorOnce').mockResolvedValue({
-      participantWid: 'creator@s.whatsapp.net',
+      creatorIdentityId: 'identity-123',
+      providerWid: '118000720031768@lid',
       status: 'added',
       statusCode: 200,
       isInviteV4Sent: false,
       replayed: false
     });
-    const resolveGroupParticipantAddress = vi.fn(async (
-      wid: string,
-      providerId: TransportProviderRuntimeId
-    ) => providerId === 'whatsmeow' && wid === 'creator@lid'
-      ? 'creator@s.whatsapp.net'
-      : wid);
+    const resolveGroupParticipantAddress = vi.fn(async (wid: string) => wid);
     const transport = createPlatformTransportRouter([{
       id: 'whatsmeow',
       adapter: provider,
@@ -1006,40 +1032,40 @@ describe('createTransportRouter', () => {
 
     await expect(transport.claimRequiredGroupCreatorAdd(
       'child@g.us',
-      'creator@lid',
-      idempotencyKey
-    )).resolves.toEqual({ status: 'claimed', claimToken: 'provider-token' });
+      creatorEvidence,
+      idempotencyKey,
+      'create_or_rearm'
+    )).resolves.toEqual({
+      status: 'claimed_pre_execute',
+      creatorIdentityId: 'identity-123',
+      providerWid: '118000720031768@lid',
+      claimToken: 'provider-token'
+    });
     await expect(transport.addRequiredGroupCreatorOnce(
       'child@g.us',
-      'creator@lid',
+      'identity-123',
+      '118000720031768@lid',
       idempotencyKey,
       claimToken
     )).resolves.toMatchObject({ status: 'added' });
 
     expect(claim).toHaveBeenCalledWith(
       'child@g.us',
-      'creator@s.whatsapp.net',
-      idempotencyKey
+      creatorEvidence,
+      idempotencyKey,
+      'create_or_rearm'
     );
     expect(addOnce).toHaveBeenCalledWith(
       'child@g.us',
-      'creator@s.whatsapp.net',
+      'identity-123',
+      '118000720031768@lid',
       idempotencyKey,
       claimToken
     );
-    expect(resolveGroupParticipantAddress).toHaveBeenNthCalledWith(
-      1,
-      'creator@lid',
-      'whatsmeow'
-    );
-    expect(resolveGroupParticipantAddress).toHaveBeenNthCalledWith(
-      2,
-      'creator@lid',
-      'whatsmeow'
-    );
+    expect(resolveGroupParticipantAddress).not.toHaveBeenCalled();
   });
 
-  it('projects community-link identities while preserving exact invite-v4 evidence', async () => {
+  it('preserves IAS participant evidence and exact invite-v4 targets across community operations', async () => {
     const provider = new MockTransportAdapter();
     const probe = vi.spyOn(provider, 'probeCommunitySubgroupLink');
     const rearm = vi.spyOn(provider, 'rearmNeverAttemptedCommunitySubgroupLink');
@@ -1065,11 +1091,25 @@ describe('createTransportRouter', () => {
         resolveMentionAddress: async (wid) => wid
       }
     });
+    const expectedEvidence = participantEvidence({
+      identityId: 'expected-id',
+      phoneWid: '351999000111@s.whatsapp.net',
+      lidWid: '118000720031768@lid'
+    });
+    const creatorEvidence = participantEvidence({
+      identityId: 'creator-id',
+      phoneWid: '351928338869@s.whatsapp.net',
+      lidWid: '93467279667268@lid'
+    });
+    const pendingEvidence = {
+      participantEvidence: creatorEvidence,
+      providerWid: '93467279667268@lid'
+    } as const;
 
     await transport.probeCommunitySubgroupLink(
       'child@g.us',
       'community@g.us',
-      ['expected@lid']
+      [expectedEvidence]
     );
     await transport.rearmNeverAttemptedCommunitySubgroupLink(
       'child@g.us',
@@ -1077,32 +1117,32 @@ describe('createTransportRouter', () => {
     );
     await transport.clearCommunityPendingInviteV4Participants(
       'child@g.us',
-      ['creator@lid']
+      [creatorEvidence]
     );
     await transport.linkCommunityGroup(
       'child@g.us',
       'community@g.us',
-      ['expected@lid'],
-      ['exact-pending@lid']
+      [expectedEvidence],
+      [pendingEvidence]
     );
 
     expect(probe).toHaveBeenCalledWith(
       'child@g.us',
       'community@g.us',
-      ['expected@s.whatsapp.net']
+      [expectedEvidence]
     );
     expect(rearm).toHaveBeenCalledWith('child@g.us', 'community@g.us');
     expect(clearPending).toHaveBeenCalledWith(
       'child@g.us',
-      ['creator@s.whatsapp.net']
+      [creatorEvidence]
     );
     expect(link).toHaveBeenCalledWith(
       'child@g.us',
       'community@g.us',
-      ['expected@s.whatsapp.net'],
-      ['exact-pending@lid']
+      [expectedEvidence],
+      [pendingEvidence]
     );
-    expect(resolveGroupParticipantAddress).toHaveBeenCalledTimes(3);
+    expect(resolveGroupParticipantAddress).not.toHaveBeenCalled();
   });
 
   it('delegates a community link exactly once to its Baileys owner without router readback', async () => {
@@ -2311,7 +2351,8 @@ class RecordingTransport extends MockTransportAdapter {
   override async createCommunitySubgroupCandidate(
     ...args: Parameters<MockTransportAdapter['createCommunitySubgroupCandidate']>
   ): ReturnType<MockTransportAdapter['createCommunitySubgroupCandidate']> {
-    const [title, parentCommunityJid, creatorWid] = args;
+    const [title, parentCommunityJid, creatorEvidence] = args;
+    const creatorWid = creatorEvidence.providerTargets.baileys;
     this.calls.push(`createCommunitySubgroupCandidate:${title}:${parentCommunityJid}:${creatorWid}`);
     return {
       chatId: 'mock-community-child@g.us',
@@ -2322,7 +2363,12 @@ class RecordingTransport extends MockTransportAdapter {
           isInviteV4Sent: false
         }
       },
-      intendedParentCommunityJid: parentCommunityJid
+      intendedParentCommunityJid: parentCommunityJid,
+      requiredCreator: {
+        identityId: creatorEvidence.identityId,
+        participantWid: creatorWid,
+        evidenceDigest: creatorEvidence.evidenceDigest
+      }
     };
   }
 
