@@ -29,8 +29,11 @@ func lockOutboundPollHistoryOwner(
 	accountID string,
 	historyHoldOwner string,
 ) error {
-	lockKey := "outbound-poll-history-owner\x00" + strings.TrimSpace(accountID) + "\x00" +
-		strings.TrimSpace(historyHoldOwner)
+	lockKey := postgresAdvisoryLockKey(
+		"outbound-poll-history-owner",
+		strings.TrimSpace(accountID),
+		strings.TrimSpace(historyHoldOwner),
+	)
 	if _, err := executor.ExecContext(
 		ctx,
 		`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`,
@@ -47,8 +50,11 @@ func lockOutboundPollProviderMessage(
 	accountID string,
 	providerMessageID string,
 ) error {
-	lockKey := "outbound-poll-provider-message\x00" + strings.TrimSpace(accountID) + "\x00" +
-		strings.TrimSpace(providerMessageID)
+	lockKey := postgresAdvisoryLockKey(
+		"outbound-poll-provider-message",
+		strings.TrimSpace(accountID),
+		strings.TrimSpace(providerMessageID),
+	)
 	if _, err := executor.ExecContext(
 		ctx,
 		`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`,

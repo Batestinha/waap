@@ -744,7 +744,11 @@ func lockPollReceiptHistory(
 	accountID string,
 	canonicalMessageID string,
 ) error {
-	lockKey := strings.TrimSpace(accountID) + "\x00" + strings.TrimSpace(canonicalMessageID)
+	lockKey := postgresAdvisoryLockKey(
+		"poll-receipt-history",
+		strings.TrimSpace(accountID),
+		strings.TrimSpace(canonicalMessageID),
+	)
 	if _, err := executor.ExecContext(
 		ctx,
 		`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`,
