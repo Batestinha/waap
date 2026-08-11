@@ -828,10 +828,11 @@ export class BaileysAdapter implements TransportAdapter {
       try {
         // WhatsApp adds the connected bot implicitly. The one explicit
         // participant is the initiating event/command creator; all remaining
-        // attendees are reconciled best-effort after the verified link. This
-        // first-class raw boundary preserves the creator's exact participant
-        // result and supplies the IAS-authorized trusted-contact token when
-        // Baileys has one; generic groupCreate drops both pieces of evidence.
+        // attendees are reconciled best-effort after the atomic parent link.
+        // This first-class raw boundary preserves the creator's exact
+        // participant result and supplies the IAS-authorized trusted-contact
+        // token when Baileys has one; generic communityCreateGroup drops both
+        // pieces of evidence.
         this.assertCommunityMutationGeneration(operationGeneration);
         if (socket !== this.socket || !this.ready) {
           throw this.communityMutationGenerationError(operationGeneration);
@@ -846,6 +847,7 @@ export class BaileysAdapter implements TransportAdapter {
           requestId: createRequestId,
           subject: title,
           createKey: baileys.generateMessageIDV2(),
+          parentCommunityJid: parentJid,
           creatorEvidence,
           ...(privacyToken ? { privacyToken } : {})
         });
@@ -909,6 +911,24 @@ export class BaileysAdapter implements TransportAdapter {
             parentJid,
             creatorEvidence
           );
+          try {
+            await this.checkpointAtomicCommunitySubgroupLink(
+              candidate.chatId,
+              parentJid,
+              operationGeneration
+            );
+          } catch (checkpointError) {
+            throw new TransportCommunitySubgroupCandidateCreationError(
+              'baileys',
+              platformWid(parentJid),
+              candidate,
+              checkpointError,
+              {
+                mutationDisposition: 'not_attempted',
+                recoveryDisposition: 'operator_required'
+              }
+            );
+          }
           throw new TransportCommunitySubgroupCandidateCreationError(
             'baileys',
             platformWid(parentJid),
@@ -917,9 +937,10 @@ export class BaileysAdapter implements TransportAdapter {
               candidate.chatId,
               platformWid(parentJid),
               'creator_membership_unreadable',
-              'WhatsApp created the standalone group, but the initiating-creator result could not be validated; fresh membership recovery is required.',
+              'WhatsApp created the community subgroup, but the initiating-creator result could not be validated; fresh membership recovery is required.',
               { cause: error }
-            )
+            ),
+            { mutationDisposition: 'not_attempted' }
           );
         }
         throw communitySubgroupPreCreateError({
@@ -932,6 +953,26 @@ export class BaileysAdapter implements TransportAdapter {
         });
       }
       let created = createdCommunityCandidateGroupResult(rawCreated, title);
+      const candidate = communitySubgroupCandidateResult(created, parentJid, creatorEvidence);
+      try {
+        await this.checkpointAtomicCommunitySubgroupLink(
+          candidate.chatId,
+          parentJid,
+          operationGeneration
+        );
+      } catch (error) {
+        created = withPendingCommunitySubgroupCreatorVerification(created, creatorEvidence);
+        throw new TransportCommunitySubgroupCandidateCreationError(
+          'baileys',
+          platformWid(parentJid),
+          communitySubgroupCandidateResult(created, parentJid, creatorEvidence),
+          error,
+          {
+            mutationDisposition: 'not_attempted',
+            recoveryDisposition: 'operator_required'
+          }
+        );
+      }
       if (
         operationGeneration !== this.lifecycleGeneration ||
         socket !== this.socket ||
@@ -942,7 +983,11 @@ export class BaileysAdapter implements TransportAdapter {
           'baileys',
           platformWid(parentJid),
           communitySubgroupCandidateResult(created, parentJid, creatorEvidence),
-          this.communityMutationGenerationError(operationGeneration)
+          this.communityMutationGenerationError(operationGeneration),
+          {
+            mutationDisposition: 'not_attempted',
+            recoveryDisposition: 'verify_only'
+          }
         );
       }
       try {
@@ -957,12 +1002,13 @@ export class BaileysAdapter implements TransportAdapter {
         if (socket !== this.socket || !this.ready) {
           throw this.communityMutationGenerationError(operationGeneration);
         }
-        if (readiness.childMetadata.linkedParent) {
-          throw new Error(
-            `Freshly created subgroup candidate ${created.chatId} unexpectedly reports parent ` +
-            `${readiness.childMetadata.linkedParent}.`
-          );
-        }
+        await this.assertAtomicCommunitySubgroupParent(
+          socket,
+          readiness.childMetadata,
+          created.chatId,
+          parentJid,
+          operationGeneration
+        );
         created = withConfirmedCommunitySubgroupCreator(created, creatorEvidence);
         this.rememberGroups([readiness.childMetadata, readiness.parentMetadata]);
       } catch (error) {
@@ -973,16 +1019,35 @@ export class BaileysAdapter implements TransportAdapter {
           && error.probe.childMetadata
           && error.probe.parentMetadata
         ) {
-          created = withMissingCommunitySubgroupCreator(created, creatorEvidence);
-          this.rememberGroups([error.probe.childMetadata, error.probe.parentMetadata]);
-          return communitySubgroupCandidateResult(created, parentJid, creatorEvidence);
+          try {
+            await this.assertAtomicCommunitySubgroupParent(
+              socket,
+              error.probe.childMetadata,
+              created.chatId,
+              parentJid,
+              operationGeneration
+            );
+            created = withMissingCommunitySubgroupCreator(created, creatorEvidence);
+            this.rememberGroups([error.probe.childMetadata, error.probe.parentMetadata]);
+            return communitySubgroupCandidateResult(created, parentJid, creatorEvidence);
+          } catch (parentError) {
+            created = withPendingCommunitySubgroupCreatorVerification(created, creatorEvidence);
+            throw new TransportCommunitySubgroupCandidateCreationError(
+              'baileys',
+              platformWid(parentJid),
+              communitySubgroupCandidateResult(created, parentJid, creatorEvidence),
+              parentError,
+              { mutationDisposition: 'not_attempted' }
+            );
+          }
         }
         created = withPendingCommunitySubgroupCreatorVerification(created, creatorEvidence);
         throw new TransportCommunitySubgroupCandidateCreationError(
           'baileys',
           platformWid(parentJid),
           communitySubgroupCandidateResult(created, parentJid, creatorEvidence),
-          error
+          error,
+          { mutationDisposition: 'not_attempted' }
         );
       }
       return communitySubgroupCandidateResult(created, parentJid, creatorEvidence);
@@ -1929,6 +1994,93 @@ export class BaileysAdapter implements TransportAdapter {
     return current;
   }
 
+  /**
+   * The subgroup create IQ already carried linked_parent. Burn the one explicit
+   * link-mutation epoch before exposing the child to callers so every later
+   * completion/recovery call can only verify that atomic relationship.
+   */
+  private async checkpointAtomicCommunitySubgroupLink(
+    childGroupJid: string,
+    parentCommunityJid: string,
+    operationGeneration: number
+  ): Promise<void> {
+    const childJid = requireBaileysGroupJid(childGroupJid);
+    const parentJid = requireBaileysGroupJid(parentCommunityJid);
+    await this.putCommunityMutationLedgerEntry(
+      communityMutationLedgerKey(childJid, parentJid),
+      {
+        operation: 'link',
+        childGroupJid: childJid,
+        parentCommunityJid: parentJid,
+        state: 'verify_only',
+        mutationEpoch: BAILEYS_COMMUNITY_MUTATION_MAX_EPOCHS,
+        observationCount: 0,
+        negativeObservationCount: 0,
+        // No standalone <links> mutation was attempted. The atomic create
+        // consumes that mutation budget by carrying linked_parent itself.
+        lastMutationOutcome: 'not_attempted',
+        recordedAt: new Date().toISOString()
+      },
+      operationGeneration
+    );
+  }
+
+  private async assertAtomicCommunitySubgroupParent(
+    socket: WASocket,
+    childMetadata: GroupMetadata,
+    childGroupJid: string,
+    parentCommunityJid: string,
+    operationGeneration: number
+  ): Promise<void> {
+    const childJid = requireBaileysGroupJid(childGroupJid);
+    const parentJid = requireBaileysGroupJid(parentCommunityJid);
+    const observedParent = platformWid(childMetadata.linkedParent) || null;
+    let parentListsChild: boolean | null = null;
+    let parentLinkedGroupsError: string | undefined;
+    try {
+      const linkedGroups = await fetchBaileysCommunityLinkedGroupJids(socket, parentJid);
+      parentListsChild = linkedGroups.linkedGroupJids.some(
+        (groupJid) => platformWid(groupJid) === platformWid(childJid)
+      );
+    } catch (error) {
+      parentLinkedGroupsError = errorMessage(error);
+    }
+    this.assertCommunityMutationGeneration(operationGeneration);
+    if (socket !== this.socket || !this.ready) {
+      throw this.communityMutationGenerationError(operationGeneration);
+    }
+    if (
+      observedParent === platformWid(parentJid) ||
+      parentListsChild === true
+    ) {
+      logger.info({
+        childGroupJid: childJid,
+        parentCommunityJid: parentJid,
+        childLinkedParent: observedParent,
+        parentListsChild
+      }, 'Baileys atomic community subgroup creation verified');
+      return;
+    }
+    const conflictingParent = Boolean(observedParent && observedParent !== platformWid(parentJid));
+    throw new TransportCommunityLinkError(
+      'link',
+      'baileys',
+      platformWid(childJid),
+      platformWid(parentJid),
+      'not_attempted',
+      [{
+        attempt: 1,
+        childParentCommunityJid: observedParent,
+        parentListsChild,
+        ...(parentLinkedGroupsError ? { parentLinkedGroupsError } : {})
+      }],
+      new Error(conflictingParent
+        ? `Atomic community subgroup create returned conflicting parent ${observedParent}.`
+        : 'WhatsApp acknowledged atomic community subgroup creation, but the parent relationship is not readable yet.'),
+      conflictingParent ? 'operator_required' : 'verify_only'
+    );
+  }
+
   private assertCommunityMutationGeneration(operationGeneration: number): void {
     if (!this.running || operationGeneration !== this.lifecycleGeneration) {
       throw this.communityMutationGenerationError(operationGeneration);
@@ -2591,11 +2743,14 @@ export class BaileysAdapter implements TransportAdapter {
       }
       logger.warn(
         {
-          error,
+          err: error,
           operation: pendingEntry.operation,
           childGroupJid: pendingEntry.childGroupJid,
           parentCommunityJid: pendingEntry.parentCommunityJid,
-          mutationEpoch: pendingEntry.mutationEpoch
+          mutationEpoch: pendingEntry.mutationEpoch,
+          ...(isBaileysCommunityMutationRowError(error)
+            ? { whatsappGroupRowStatusCode: error.statusCode }
+            : {})
         },
         'Baileys community mutation returned an error; verifying authoritative Baileys state'
       );
@@ -2971,7 +3126,7 @@ function createdCommunityCandidateGroupResultFromEnvelope(
     participants: {
       [creatorEvidence.providerTargets.baileys]: {
         message:
-          'WhatsApp returned an exact standalone group, but its initiating-creator result could not be validated.',
+          'WhatsApp returned an exact community subgroup, but its initiating-creator result could not be validated.',
         isGroupCreator: false,
         isInviteV4Sent: false,
         requiredCreatorMembershipStatus: 'initial_create_missing'
@@ -2992,7 +3147,7 @@ function withMissingCommunitySubgroupCreator(
       [creatorJid]: {
         ...created.participants[creatorJid],
         message:
-          'WhatsApp created the standalone group but fresh metadata did not confirm the initiating creator as a member; community linking was not attempted.',
+          'WhatsApp created the community subgroup but fresh metadata did not confirm the initiating creator as a member; creator reconciliation is required.',
         isGroupCreator: false,
         isInviteV4Sent: false,
         requiredCreatorMembershipStatus: 'initial_create_missing'

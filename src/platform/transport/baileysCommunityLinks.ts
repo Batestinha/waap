@@ -378,8 +378,8 @@ export async function assertBaileysCommunityLinkReadiness(
 
 /**
  * Establishes the intended community on the exact socket before the irreversible
- * standalone group create. This prevents an invalid/stale parent decision from
- * producing an orphan candidate.
+ * atomic community subgroup create. This prevents an invalid/stale parent
+ * decision from producing a child under the wrong community.
  */
 export async function assertBaileysCommunitySubgroupCandidateParentReadiness(
   identityAddresses: ParticipantIdentityAuthority,

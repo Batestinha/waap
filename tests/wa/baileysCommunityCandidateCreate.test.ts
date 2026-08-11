@@ -20,12 +20,13 @@ const creatorEvidence = buildGroupParticipantIdentityEvidence({
 const identityAddresses = new IdentityAddressTestDouble();
 
 describe('Baileys community candidate group-create protocol boundary', () => {
-  it('builds an exact standalone create IQ with the IAS-owned creator PN and privacy token', () => {
+  it('builds an exact atomic linked-parent create IQ with the IAS-owned creator PN and privacy token', () => {
     const privacyToken = Uint8Array.from([1, 2, 3, 4]);
     expect(buildBaileysCommunityCandidateCreateIq({
       requestId: 'create-request-1',
       subject: 'Event group',
       createKey: 'create-key-1',
+      parentCommunityJid: 'community@g.us',
       creatorEvidence,
       privacyToken
     })).toEqual({
@@ -42,15 +43,21 @@ describe('Baileys community candidate group-create protocol boundary', () => {
           subject: 'Event group',
           key: 'create-key-1'
         },
-        content: [{
-          tag: 'participant',
-          attrs: { jid: creatorPn },
-          content: [{
-            tag: 'privacy',
-            attrs: {},
-            content: Buffer.from(privacyToken)
-          }]
-        }]
+        content: [
+          {
+            tag: 'participant',
+            attrs: { jid: creatorPn },
+            content: [{
+              tag: 'privacy',
+              attrs: {},
+              content: Buffer.from(privacyToken)
+            }]
+          },
+          {
+            tag: 'linked_parent',
+            attrs: { jid: 'community@g.us' }
+          }
+        ]
       }]
     });
   });
@@ -60,25 +67,49 @@ describe('Baileys community candidate group-create protocol boundary', () => {
       requestId: 'create-request-1',
       subject: 'Event group',
       createKey: 'create-key-1',
+      parentCommunityJid: 'community@g.us',
       creatorEvidence
     })).toMatchObject({
       content: [{
-        content: [{
-          tag: 'participant',
-          attrs: { jid: creatorPn }
-        }]
+        content: [
+          {
+            tag: 'participant',
+            attrs: { jid: creatorPn }
+          },
+          {
+            tag: 'linked_parent',
+            attrs: { jid: 'community@g.us' }
+          }
+        ]
       }]
     });
     const request = buildBaileysCommunityCandidateCreateIq({
       requestId: 'create-request-1',
       subject: 'Event group',
       createKey: 'create-key-1',
+      parentCommunityJid: 'community@g.us',
       creatorEvidence
     });
-    expect((request.content as Array<{ content: unknown }>)[0]!.content).toEqual([{
-      tag: 'participant',
-      attrs: { jid: creatorPn }
-    }]);
+    expect((request.content as Array<{ content: unknown }>)[0]!.content).toEqual([
+      {
+        tag: 'participant',
+        attrs: { jid: creatorPn }
+      },
+      {
+        tag: 'linked_parent',
+        attrs: { jid: 'community@g.us' }
+      }
+    ]);
+  });
+
+  it('rejects an invalid parent before building a create IQ', () => {
+    expect(() => buildBaileysCommunityCandidateCreateIq({
+      requestId: 'create-request-1',
+      subject: 'Event group',
+      createKey: 'create-key-1',
+      parentCommunityJid: 'not-a-community',
+      creatorEvidence
+    })).toThrow('parent community JID must be an exact WhatsApp group JID');
   });
 
   it('correlates an accepted LID creator row exclusively through IAS evidence', () => {

@@ -2143,7 +2143,7 @@ describe('PluginCommunityOperations', () => {
     });
     expect((failure as ManagedCommunitySubgroupProvisioningError).created).toEqual(created);
     expect((failure as Error).message).toContain(
-      'Managed community subgroup failed while creating the standalone subgroup candidate'
+      'Managed community subgroup failed while creating the atomically linked subgroup candidate'
     );
     expect((failure as Error).message).toContain('provider link timed out');
     expect(groups.attach).toHaveBeenCalledWith('scope-1', 'child@g.us', 'Launch Crew');

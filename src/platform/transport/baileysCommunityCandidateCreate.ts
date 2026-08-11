@@ -54,7 +54,7 @@ export class BaileysCommunityCandidateCreatedResponseError extends Error {
     cause: unknown
   ) {
     super(
-      `WhatsApp created standalone group ${created.groupJid}, but its creator outcome was invalid: ` +
+      `WhatsApp created community subgroup ${created.groupJid}, but its creator outcome was invalid: ` +
       `${cause instanceof Error ? cause.message : String(cause)}`
     );
     this.name = 'BaileysCommunityCandidateCreatedResponseError';
@@ -66,12 +66,14 @@ export function buildBaileysCommunityCandidateCreateIq(input: {
   requestId: string;
   subject: string;
   createKey: string;
+  parentCommunityJid: string;
   creatorEvidence: GroupParticipantIdentityEvidence;
   privacyToken?: Uint8Array | undefined;
 }): BinaryNode {
   assertNonEmpty(input.requestId, 'request id');
   assertNonEmpty(input.subject, 'subject');
   assertNonEmpty(input.createKey, 'create key');
+  assertGroupJid(input.parentCommunityJid, 'parent community JID');
   const creatorEvidence = groupParticipantIdentityEvidenceSchema.parse(input.creatorEvidence);
   const requestedJid = creatorEvidence.providerTargets.baileys;
   assertPhoneNumberJid(requestedJid, 'authoritative creator target');
@@ -107,7 +109,13 @@ export function buildBaileysCommunityCandidateCreateIq(input: {
         subject: input.subject,
         key: input.createKey
       },
-      content: [participant]
+      content: [
+        participant,
+        {
+          tag: 'linked_parent',
+          attrs: { jid: input.parentCommunityJid }
+        }
+      ]
     }]
   };
 }
@@ -410,6 +418,12 @@ function assertUnixTimestamp(value: string, label: string): void {
 function assertPhoneNumberJid(value: string, label: string): void {
   if (!/^\d{7,15}@s\.whatsapp\.net$/.test(value)) {
     throw new Error(`${label} must be an authoritative PN JID.`);
+  }
+}
+
+function assertGroupJid(value: string, label: string): void {
+  if (!/^[^\s@]+@g\.us$/.test(value)) {
+    throw new Error(`${label} must be an exact WhatsApp group JID.`);
   }
 }
 

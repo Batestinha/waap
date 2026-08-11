@@ -174,7 +174,7 @@ export class ManagedCommunitySubgroupPreCreateError extends Error {
     cause: unknown
   ) {
     super(
-      `Managed community subgroup failed before creating a standalone group: ${errorMessage(cause)}`,
+      `Managed community subgroup failed before returning a community subgroup: ${errorMessage(cause)}`,
       { cause }
     );
     this.name = 'ManagedCommunitySubgroupPreCreateError';
@@ -1564,15 +1564,15 @@ function managedCommunitySubgroupProvisioningStageLabel(
 ): string {
   switch (stage) {
     case 'create_candidate':
-      return 'creating the standalone subgroup candidate';
+      return 'creating the atomically linked subgroup candidate';
     case 'register_standalone':
-      return 'registering standalone group in managed scope';
+      return 'registering the subgroup candidate in managed scope';
     case 'reconcile_creator':
       return 'reconciling the required subgroup creator';
     case 'reconcile_attendees':
       return 'reconciling subgroup attendees';
     case 'link_parent':
-      return 'linking standalone group to parent community';
+      return 'verifying the subgroup parent community';
     case 'register_linked_child':
       return 'registering linked community child';
     case 'reconcile_settings':

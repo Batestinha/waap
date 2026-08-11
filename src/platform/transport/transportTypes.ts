@@ -469,6 +469,11 @@ export interface ManagedCommunitySubgroup extends CreatedGroup {
   requiredCreator: RequiredCreatorBinding;
 }
 
+/**
+ * Exact child returned by the atomic linked-parent create boundary. It remains
+ * a provisioning candidate until the caller checkpoints it, reconciles the
+ * creator/settings, and consumes the transport's verify-only link fence.
+ */
 export interface CreatedCommunitySubgroupCandidate extends ManagedCommunitySubgroup {
   intendedParentCommunityJid: string;
 }

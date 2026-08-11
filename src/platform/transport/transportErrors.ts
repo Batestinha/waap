@@ -147,8 +147,8 @@ export interface TransportCommunitySubgroupPreCreateDetails {
 }
 
 /**
- * A subgroup creation failure raised before Baileys returned a standalone
- * group. Only `not_created` is safe to retry without a child-group checkpoint;
+ * A subgroup creation failure raised before Baileys returned an exact group.
+ * Only `not_created` is safe to retry without a child-group checkpoint;
  * `unknown` may represent a lost response after WhatsApp applied the create.
  */
 export class TransportCommunitySubgroupPreCreateError extends Error {
@@ -164,7 +164,7 @@ export class TransportCommunitySubgroupPreCreateError extends Error {
     cause: unknown
   ) {
     super(
-      `${providerId} failed before returning a standalone group for ${parentCommunityJid} ` +
+      `${providerId} failed before returning a community subgroup for ${parentCommunityJid} ` +
       `during ${details.phase} (${certainty}): ${cause instanceof Error ? cause.message : String(cause)}`
     );
     this.name = 'TransportCommunitySubgroupPreCreateError';
@@ -247,17 +247,23 @@ export class TransportCommunitySubgroupCandidateCreationError extends Error {
     readonly providerId: string,
     readonly intendedParentCommunityJid: string,
     readonly created: CreatedCommunitySubgroupCandidate,
-    cause: unknown
+    cause: unknown,
+    disposition?: {
+      recoveryDisposition?: TransportCommunityLinkRecoveryDisposition | undefined;
+      mutationDisposition?: TransportCommunityLinkMutationDisposition | undefined;
+    } | undefined
   ) {
     super(
-      `${providerId} created standalone group ${created.chatId}, but did not verify its ` +
-      `candidate readiness for intended community ${intendedParentCommunityJid}: ` +
+      `${providerId} created community subgroup ${created.chatId}, but did not verify its ` +
+      `readiness under intended community ${intendedParentCommunityJid}: ` +
       `${cause instanceof Error ? cause.message : String(cause)}`
     );
     this.name = 'TransportCommunitySubgroupCandidateCreationError';
     this.cause = cause;
-    this.recoveryDisposition = communityLinkRecoveryDisposition(cause);
-    this.mutationDisposition = communityLinkMutationDisposition(cause);
+    this.recoveryDisposition = disposition?.recoveryDisposition ??
+      communityLinkRecoveryDisposition(cause);
+    this.mutationDisposition = disposition?.mutationDisposition ??
+      communityLinkMutationDisposition(cause);
   }
 }
 
