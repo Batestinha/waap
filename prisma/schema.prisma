@@ -1331,28 +1331,29 @@ model WaChat {
 }
 
 model WaMessageSearchDocument {
-  id               String             @id @default(cuid())
-  waMessageId      String             @unique
-  runtimeBindingId String
-  chatId           String
-  authorWid        String?
-  fromMe           Boolean            @default(false)
-  timestamp        DateTime
-  messageType      String
-  bodyText         String
-  searchText       String
-  bodyLength       Int
-  language         String?
-  expiresAt        DateTime?
-  firstArchivedAt  DateTime           @default(now())
-  storedAt         DateTime           @default(now())
-  redactedAt       DateTime?
-  message          WaMessage          @relation(fields: [waMessageId], references: [id], onDelete: Cascade)
-  chat             WaChat             @relation(fields: [runtimeBindingId, chatId], references: [runtimeBindingId, chatId], onDelete: Cascade)
-  mentions         WaMessageMention[]
+  id                  String             @id @default(cuid())
+  waMessageId         String             @unique
+  runtimeBindingId    String
+  chatId              String
+  authorWid           String?
+  fromMe              Boolean            @default(false)
+  timestamp           DateTime
+  messageType         String
+  bodyText            String
+  searchText          String
+  bodyLength          Int
+  language            String?
+  expiresAt           DateTime?
+  paginationTimestamp DateTime           @default(now())
+  firstArchivedAt     DateTime           @default(now())
+  storedAt            DateTime           @default(now())
+  redactedAt          DateTime?
+  message             WaMessage          @relation(fields: [waMessageId], references: [id], onDelete: Cascade)
+  chat                WaChat             @relation(fields: [runtimeBindingId, chatId], references: [runtimeBindingId, chatId], onDelete: Cascade)
+  mentions            WaMessageMention[]
 
   @@index([runtimeBindingId, chatId, timestamp])
-  @@index([runtimeBindingId, chatId, timestamp, id])
+  @@index([runtimeBindingId, chatId, paginationTimestamp, id])
   @@index([runtimeBindingId, firstArchivedAt])
   @@index([runtimeBindingId, authorWid, timestamp])
   @@index([runtimeBindingId, messageType, timestamp])

@@ -1173,6 +1173,7 @@ export class ChatArchiveService {
             authorWid: mergedAuthorWid,
             fromMe: message.fromMe,
             timestamp: mergedTimestamp,
+            paginationTimestamp: mergedTimestamp,
             messageType: mergedMessageType,
             bodyText: mergedBodyText,
             searchText: mergedSearchText,
@@ -1516,7 +1517,7 @@ export class ChatArchiveService {
       },
       select: archiveMessagePageRowSelect(),
       orderBy: [
-        { timestamp: queryOrder },
+        { paginationTimestamp: queryOrder },
         { id: queryOrder }
       ],
       take: pageSize + 1
@@ -3090,7 +3091,7 @@ interface DecodedChatArchiveMessagePageCursor {
   filterHash: string;
   order: ChatArchiveMessagePageOrder;
   direction: ChatArchiveMessagePageDirection;
-  timestamp: Date;
+  paginationTimestamp: Date;
   id: string;
 }
 
@@ -3255,6 +3256,7 @@ function archiveMessagePageRowSelect() {
     authorWid: true,
     fromMe: true,
     timestamp: true,
+    paginationTimestamp: true,
     messageType: true,
     bodyText: true,
     bodyLength: true,
@@ -4248,14 +4250,14 @@ function messagePageSeekPredicate(
   return greaterThan
     ? {
         OR: [
-          { timestamp: { gt: cursor.timestamp } },
-          { timestamp: cursor.timestamp, id: { gt: cursor.id } }
+          { paginationTimestamp: { gt: cursor.paginationTimestamp } },
+          { paginationTimestamp: cursor.paginationTimestamp, id: { gt: cursor.id } }
         ]
       }
     : {
         OR: [
-          { timestamp: { lt: cursor.timestamp } },
-          { timestamp: cursor.timestamp, id: { lt: cursor.id } }
+          { paginationTimestamp: { lt: cursor.paginationTimestamp } },
+          { paginationTimestamp: cursor.paginationTimestamp, id: { lt: cursor.id } }
         ]
       };
 }
@@ -4271,7 +4273,7 @@ function messagePageFilterHash(
     ...(input.chatIds ?? [])
   ]).sort();
   return createHash('sha256').update(JSON.stringify({
-    version: 1,
+    version: 2,
     runtimeBindingId,
     chatIds,
     query,
@@ -4290,19 +4292,19 @@ function messagePageFilterHash(
 }
 
 function encodeMessagePageCursor(
-  row: Pick<ArchiveMessagePageRow, 'id' | 'timestamp'>,
+  row: Pick<ArchiveMessagePageRow, 'id' | 'paginationTimestamp'>,
   snapshotAt: Date,
   filterHash: string,
   order: ChatArchiveMessagePageOrder,
   direction: ChatArchiveMessagePageDirection
 ): string {
   const core = {
-    v: 1,
+    v: 2,
     s: snapshotAt.toISOString(),
     f: filterHash,
     o: order,
     d: direction,
-    t: row.timestamp.toISOString(),
+    t: row.paginationTimestamp.toISOString(),
     i: row.id
   } as const;
   const payload = {
@@ -4330,7 +4332,7 @@ function decodeMessagePageCursor(value: string): DecodedChatArchiveMessagePageCu
       throw new Error('unexpected payload fields');
     }
     if (
-      parsed.v !== 1
+      parsed.v !== 2
       || typeof parsed.f !== 'string'
       || !/^[a-f0-9]{64}$/.test(parsed.f)
       || (parsed.o !== 'asc' && parsed.o !== 'desc')
@@ -4344,14 +4346,14 @@ function decodeMessagePageCursor(value: string): DecodedChatArchiveMessagePageCu
       throw new Error('invalid payload values');
     }
     const snapshotAt = parseCanonicalPageDate(parsed.s, 'snapshot');
-    const timestamp = parseCanonicalPageDate(parsed.t, 'position');
+    const paginationTimestamp = parseCanonicalPageDate(parsed.t, 'position');
     const core = {
-      v: 1,
+      v: 2,
       s: snapshotAt.toISOString(),
       f: parsed.f,
       o: parsed.o,
       d: parsed.d,
-      t: timestamp.toISOString(),
+      t: paginationTimestamp.toISOString(),
       i: parsed.i
     } as const;
     if (parsed.c !== messagePageCursorChecksum(core)) {
@@ -4362,7 +4364,7 @@ function decodeMessagePageCursor(value: string): DecodedChatArchiveMessagePageCu
       filterHash: parsed.f,
       order: parsed.o,
       direction: parsed.d,
-      timestamp,
+      paginationTimestamp,
       id: parsed.i
     };
   } catch (error) {
@@ -4374,7 +4376,7 @@ function decodeMessagePageCursor(value: string): DecodedChatArchiveMessagePageCu
 }
 
 function messagePageCursorChecksum(input: {
-  v: 1;
+  v: 2;
   s: string;
   f: string;
   o: ChatArchiveMessagePageOrder;

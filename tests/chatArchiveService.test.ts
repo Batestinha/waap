@@ -199,10 +199,14 @@ describe('ChatArchiveService', () => {
       })
     }));
     const searchDocumentUpsertCalls = tx.waMessageSearchDocument.upsert.mock.calls as unknown as Array<[
-      { update?: Record<string, unknown> }
+      { create?: Record<string, unknown>; update?: Record<string, unknown> }
     ]>;
     const searchDocumentUpsert = searchDocumentUpsertCalls[0]?.[0];
+    expect(searchDocumentUpsert?.create).toMatchObject({
+      paginationTimestamp: new Date('2026-06-12T10:00:00.000Z')
+    });
     expect(searchDocumentUpsert?.update).not.toHaveProperty('firstArchivedAt');
+    expect(searchDocumentUpsert?.update).not.toHaveProperty('paginationTimestamp');
   });
 
   it('does not let history replay restore explicitly redacted archive content', async () => {
@@ -2291,7 +2295,7 @@ describe('ChatArchiveService', () => {
     }));
   });
 
-  it('pages newest archive messages with a snapshot-bound timestamp and id cursor', async () => {
+  it('pages newest archive messages with a snapshot-bound immutable key and id cursor', async () => {
     const asOf = new Date('2026-06-12T12:00:00.000Z');
     const sameTimestamp = new Date('2026-06-12T10:00:00.000Z');
     const findMany = vi.fn()
@@ -2329,7 +2333,7 @@ describe('ChatArchiveService', () => {
     expect(first.pageInfo.nextCursor).toEqual(expect.any(String));
     expect(findMany).toHaveBeenNthCalledWith(1, expect.objectContaining({
       take: 3,
-      orderBy: [{ timestamp: 'desc' }, { id: 'desc' }],
+      orderBy: [{ paginationTimestamp: 'desc' }, { id: 'desc' }],
       where: {
         AND: expect.arrayContaining([
           expect.objectContaining({
@@ -2370,14 +2374,100 @@ describe('ChatArchiveService', () => {
     });
     expect(second.pageInfo.previousCursor).toEqual(expect.any(String));
     expect(findMany).toHaveBeenNthCalledWith(2, expect.objectContaining({
-      orderBy: [{ timestamp: 'desc' }, { id: 'desc' }],
+      orderBy: [{ paginationTimestamp: 'desc' }, { id: 'desc' }],
       where: {
         AND: expect.arrayContaining([
           { firstArchivedAt: { lte: asOf } },
           {
             OR: [
-              { timestamp: { lt: sameTimestamp } },
-              { timestamp: sameTimestamp, id: { lt: 'doc-b' } }
+              { paginationTimestamp: { lt: sameTimestamp } },
+              { paginationTimestamp: sameTimestamp, id: { lt: 'doc-b' } }
+            ]
+          }
+        ])
+      }
+    }));
+  });
+
+  it('keeps page membership stable when replay changes a message timestamp and body', async () => {
+    const asOf = new Date('2026-06-12T14:00:00.000Z');
+    const since = new Date('2026-06-12T09:00:00.000Z');
+    const pageKey4 = new Date('2026-06-12T10:04:00.000Z');
+    const pageKey3 = new Date('2026-06-12T10:03:00.000Z');
+    const pageKey2 = new Date('2026-06-12T10:02:00.000Z');
+    const correctedTimestamp = new Date('2026-06-12T13:30:00.000Z');
+    const findMany = vi.fn()
+      .mockResolvedValueOnce([
+        pageArchiveRow({
+          id: 'doc-4',
+          waMsgId: 'msg-4',
+          timestamp: new Date('2026-06-12T12:04:00.000Z'),
+          paginationTimestamp: pageKey4
+        }),
+        pageArchiveRow({
+          id: 'doc-3',
+          waMsgId: 'msg-3',
+          timestamp: new Date('2026-06-12T12:03:00.000Z'),
+          paginationTimestamp: pageKey3
+        }),
+        pageArchiveRow({
+          id: 'doc-2',
+          waMsgId: 'msg-2',
+          timestamp: new Date('2026-06-12T10:02:00.000Z'),
+          paginationTimestamp: pageKey2,
+          bodyText: 'placeholder before replay'
+        })
+      ])
+      .mockResolvedValueOnce([
+        pageArchiveRow({
+          id: 'doc-2',
+          waMsgId: 'msg-2',
+          timestamp: correctedTimestamp,
+          paginationTimestamp: pageKey2,
+          bodyText: 'decoded body after replay'
+        })
+      ]);
+    const service = new ChatArchiveService({
+      waMessageSearchDocument: { findMany }
+    } as never, 'test-bot', {
+      runtimeBindingId: 'test-bot',
+      identityAddresses: new IdentityAddressTestDouble()
+    });
+
+    const first = await service.listMessagePage({
+      chatId: 'group@g.us',
+      since,
+      pageSize: 2,
+      now: asOf
+    });
+    const second = await service.listMessagePage({
+      chatId: 'group@g.us',
+      since,
+      pageSize: 2,
+      cursor: first.pageInfo.nextCursor ?? undefined
+    });
+
+    expect([
+      ...first.items.map((item) => item.searchDocumentId),
+      ...second.items.map((item) => item.searchDocumentId)
+    ]).toEqual(['doc-4', 'doc-3', 'doc-2']);
+    expect(second.items[0]).toMatchObject({
+      timestamp: correctedTimestamp,
+      bodyPreview: 'decoded body after replay'
+    });
+    expect(findMany).toHaveBeenNthCalledWith(2, expect.objectContaining({
+      orderBy: [{ paginationTimestamp: 'desc' }, { id: 'desc' }],
+      where: {
+        AND: expect.arrayContaining([
+          expect.objectContaining({
+            AND: expect.arrayContaining([
+              { timestamp: { gte: since } }
+            ])
+          }),
+          {
+            OR: [
+              { paginationTimestamp: { lt: pageKey3 } },
+              { paginationTimestamp: pageKey3, id: { lt: 'doc-3' } }
             ]
           }
         ])
@@ -2421,7 +2511,7 @@ describe('ChatArchiveService', () => {
 
     expect(backward.items.map((item) => item.searchDocumentId)).toEqual(['doc-4', 'doc-3']);
     expect(findMany).toHaveBeenNthCalledWith(3, expect.objectContaining({
-      orderBy: [{ timestamp: 'asc' }, { id: 'asc' }]
+      orderBy: [{ paginationTimestamp: 'asc' }, { id: 'asc' }]
     }));
 
     const cursor = first.pageInfo.nextCursor ?? '';
@@ -3355,16 +3445,19 @@ function pageArchiveRow(overrides: {
   id?: string;
   waMsgId?: string;
   timestamp?: Date;
+  paginationTimestamp?: Date;
   bodyText?: string;
 } = {}) {
   const bodyText = overrides.bodyText ?? 'archived page body';
+  const timestamp = overrides.timestamp ?? new Date('2026-06-12T10:00:00.000Z');
   return {
     id: overrides.id ?? 'search-doc-1',
     waMessageId: `wa-message-${overrides.id ?? '1'}`,
     chatId: 'group@g.us',
     authorWid: null,
     fromMe: false,
-    timestamp: overrides.timestamp ?? new Date('2026-06-12T10:00:00.000Z'),
+    timestamp,
+    paginationTimestamp: overrides.paginationTimestamp ?? timestamp,
     messageType: 'chat',
     bodyText,
     bodyLength: Array.from(bodyText).length,
