@@ -11,3 +11,9 @@ export function reservedCoreCommandNamespace(command: string): ReservedCoreComma
   const namespace = match?.[1];
   return namespace && isReservedCoreCommandNamespace(namespace) ? namespace : undefined;
 }
+
+export function coreFlowControlCommand(input: string): ReservedCoreCommandNamespace | undefined {
+  const match = input.trim().toLowerCase().match(/^\/([a-z][a-z0-9_-]*)$/);
+  const namespace = match?.[1];
+  return namespace && isReservedCoreCommandNamespace(namespace) ? namespace : undefined;
+}

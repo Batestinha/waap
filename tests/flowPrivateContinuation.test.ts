@@ -1,4 +1,5 @@
 import { FlowSessionStatus } from '@prisma/client';
+import { isDeepStrictEqual } from 'node:util';
 import { describe, expect, it, vi } from 'vitest';
 import { FlowEngine } from '../src/adminBot/flows/flowEngine';
 import type { FlowDefinition } from '../src/adminBot/flows/flowTypes';
@@ -384,7 +385,55 @@ describe('FlowEngine private continuations', () => {
     })).rejects.toThrow('draft database unavailable');
 
     expect(fixture.createdSession()).toMatchObject({ status: FlowSessionStatus.CANCELLED });
+    expect(fixture.updateMany).toHaveBeenCalledWith({
+      where: {
+        id: 'flow-session-1',
+        runtimeBindingId: 'runtime-1',
+        status: FlowSessionStatus.ACTIVE,
+        stateJson: { equals: fixture.initialCreateData()?.stateJson }
+      },
+      data: { status: FlowSessionStatus.CANCELLED }
+    });
+    expect(fixture.cancelPrompts).toHaveBeenCalledWith({
+      where: {
+        flowSessionId: 'flow-session-1',
+        status: { in: ['PENDING_DELIVERY', 'OPEN', 'LOCKED'] }
+      },
+      data: { status: 'CANCELLED' }
+    });
     expect(fixture.transport.sentMessages).toEqual([]);
+  });
+
+  it('releases the external idempotency key in the atomic start rollback', async () => {
+    const fixture = createFixture();
+
+    await expect(fixture.engine.startFlowForIdentity({
+      definition: privateDefinition,
+      actorIdentityId: 'identity:diogo@c.us',
+      externalIdempotencyKey: 'community-event:failed-draft',
+      origin: { chatId: 'cordas@g.us', context: 'group' },
+      onSessionCreated: async () => {
+        throw new Error('draft database unavailable');
+      }
+    })).rejects.toThrow('draft database unavailable');
+
+    expect(fixture.createdSession()).toMatchObject({
+      status: FlowSessionStatus.CANCELLED,
+      externalIdempotencyKey: null
+    });
+    expect(fixture.updateMany).toHaveBeenCalledWith({
+      where: {
+        id: 'flow-session-1',
+        runtimeBindingId: 'runtime-1',
+        status: FlowSessionStatus.ACTIVE,
+        stateJson: { equals: fixture.initialCreateData()?.stateJson }
+      },
+      data: {
+        status: FlowSessionStatus.CANCELLED,
+        externalIdempotencyKey: null
+      }
+    });
+    expect(fixture.cancelPrompts).toHaveBeenCalledTimes(1);
   });
 
   it('preserves caller-owned state and the active session when durable first delivery fails', async () => {
@@ -467,6 +516,26 @@ function createFixture(
     Object.assign(session, data, { updatedAt: new Date() });
     return session;
   });
+  const updateMany = vi.fn(async ({
+    where,
+    data
+  }: {
+    where: Record<string, any>;
+    data: Record<string, unknown>;
+  }) => {
+    if (!session) return { count: 0 };
+    if (where.id && session.id !== where.id) return { count: 0 };
+    if (where.runtimeBindingId && session.runtimeBindingId !== where.runtimeBindingId) return { count: 0 };
+    if (where.status && session.status !== where.status) return { count: 0 };
+    if (
+      where.stateJson?.equals !== undefined
+      && !isDeepStrictEqual(session.stateJson, where.stateJson.equals)
+    ) {
+      return { count: 0 };
+    }
+    Object.assign(session, data, { updatedAt: new Date() });
+    return { count: 1 };
+  });
   const cancelPrompts = vi.fn(async () => ({ count: 0 }));
   const findFirst = vi.fn(async ({ where }: { where: Record<string, any> }) => {
     if (!session) return null;
@@ -492,6 +561,7 @@ function createFixture(
         return session;
       }),
       update,
+      updateMany,
       findFirst,
       findMany,
       findUnique: vi.fn(async ({ where }: { where: { id: string } }) => (
@@ -504,6 +574,20 @@ function createFixture(
     },
     flowPrompt: {
       updateMany: cancelPrompts
+    },
+    $transaction: async <T>(callback: (transaction: unknown) => Promise<T>) => {
+      const before = session ? structuredClone(session) : undefined;
+      try {
+        return await callback({
+          flowSession: { updateMany },
+          flowPrompt: { updateMany: cancelPrompts }
+        });
+      } catch (error) {
+        if (session && before) {
+          Object.assign(session, before);
+        }
+        throw error;
+      }
     }
   };
   return {
@@ -522,6 +606,7 @@ function createFixture(
     findFirst,
     create: db.flowSession.create,
     update,
+    updateMany,
     cancelPrompts,
     initialCreateData: () => createData,
     createdSession: () => session

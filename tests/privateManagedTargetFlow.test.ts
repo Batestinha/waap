@@ -430,7 +430,7 @@ function flowDatabaseStub() {
   let session: Record<string, any> | undefined;
   const prompts: Array<Record<string, any>> = [];
   const promptMessages: Array<Record<string, any>> = [];
-  return {
+  const db: any = {
     flowSession: {
       create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
         session = {
@@ -446,6 +446,23 @@ function flowDatabaseStub() {
       update: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
         Object.assign(session ?? {}, data);
         return session ?? {};
+      }),
+      updateMany: vi.fn(async ({ where, data }: {
+        where: Record<string, any>;
+        data: Record<string, unknown>;
+      }) => {
+        if (
+          !session
+          || (where.id !== undefined && session.id !== where.id)
+          || (where.runtimeBindingId !== undefined && session.runtimeBindingId !== where.runtimeBindingId)
+          || (where.status !== undefined && session.status !== where.status)
+          || (where.stateJson?.equals !== undefined
+            && JSON.stringify(session.stateJson) !== JSON.stringify(where.stateJson.equals))
+        ) {
+          return { count: 0 };
+        }
+        Object.assign(session, data);
+        return { count: 1 };
       })
     },
     menuOption: {
@@ -502,10 +519,20 @@ function flowDatabaseStub() {
         data: Record<string, unknown>;
       }) => {
         const rows = prompts.filter((candidate) => (
-          candidate.id === where.id
-          && (where.status === undefined || candidate.status === where.status)
+          (where.id === undefined || candidate.id === where.id)
+          && (where.flowSessionId === undefined || candidate.flowSessionId === where.flowSessionId)
+          && (where.status === undefined
+            || candidate.status === where.status
+            || where.status?.in?.includes(candidate.status))
           && (where.deliveryRoute === undefined || candidate.deliveryRoute === where.deliveryRoute)
           && (where.deliveryCompletedAt === undefined || candidate.deliveryCompletedAt === where.deliveryCompletedAt)
+          && (!where.flowSession?.is || Boolean(
+            session
+            && session.id === candidate.flowSessionId
+            && (where.flowSession.is.status === undefined || session.status === where.flowSession.is.status)
+            && (where.flowSession.is.runtimeBindingId === undefined
+              || session.runtimeBindingId === where.flowSession.is.runtimeBindingId)
+          ))
         ));
         rows.forEach((row) => Object.assign(row, data, { updatedAt: new Date() }));
         return { count: rows.length };
@@ -535,4 +562,11 @@ function flowDatabaseStub() {
       })
     }
   };
+  db.$transaction = async (operation: (transaction: typeof db) => Promise<unknown>) => operation({
+    ...db,
+    $queryRaw: async () => session
+      ? [{ id: session.id, status: session.status, runtimeBindingId: session.runtimeBindingId }]
+      : []
+  });
+  return db;
 }

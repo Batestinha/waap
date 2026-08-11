@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { FlowPromptStatus, PollSelectionRule, type PrismaClient } from '@prisma/client';
+import { FlowPromptStatus, FlowSessionStatus, PollSelectionRule, type PrismaClient } from '@prisma/client';
 import type { AuditLogger, AuditRecordInput } from '../src/platform/audit/auditLog';
 import { FlowPromptManager } from '../src/adminBot/flows/flowPromptManager';
 import { runtimeBoundPromptSubjectType } from '../src/adminBot/flows/runtimeBoundPrompt';
@@ -72,6 +72,8 @@ describe('FlowPromptManager', () => {
         reason: 'multiple_requires_submission'
       }]
     });
+    expect(fixture.db.$transaction).not.toHaveBeenCalled();
+    expect(fixture.db.$queryRaw).not.toHaveBeenCalled();
   });
 
   it('schedules delayed reconciliation for every flow prompt prompt when a queue is configured', async () => {
@@ -172,6 +174,92 @@ describe('FlowPromptManager', () => {
     expect(transport.sentMessages.some((message) => (
       message.kind === 'text' && (message.payload as { text: string }).text === 'Must not be persisted.'
     ))).toBe(false);
+    const lockSql = fixture.db.$queryRaw.mock.calls[0]?.[0] as { strings?: string[] } | undefined;
+    expect(lockSql?.strings?.join(' ')).toContain('FOR UPDATE');
+  });
+
+  it('does not create a session-owned prompt when concurrent cancellation wins the session lock', async () => {
+    const fixture = createFlowPromptFixture(undefined, 'runtime-1');
+    const transport = new MockTransportAdapter();
+    let releaseCancellation!: () => void;
+    const cancellationBlocked = new Promise<void>((resolve) => {
+      releaseCancellation = resolve;
+    });
+    let cancellationStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      cancellationStarted = resolve;
+    });
+    const cancellation = fixture.db.$transaction(async () => {
+      fixture.flowSessions[0].status = FlowSessionStatus.CANCELLED;
+      cancellationStarted();
+      await cancellationBlocked;
+    });
+    await started;
+
+    const prompting = fixture.manager.prompt({
+      purpose: 'test.session-owned',
+      flowSessionId: 'flow-session-1',
+      stepId: 'choice',
+      question: 'Choose one',
+      options: numberedOptions(2),
+      recipientWids: ['owner@c.us'],
+      eligibleVoterIdentityIds: ['identity:owner@c.us']
+    }, transport);
+    await vi.waitFor(() => {
+      expect(fixture.db.$transaction).toHaveBeenCalledTimes(2);
+    });
+    releaseCancellation();
+    await cancellation;
+
+    await expect(prompting).rejects.toThrow('FlowSession flow-session-1 is not active for prompt creation.');
+    expect(fixture.flowPrompts).toEqual([]);
+    expect(transport.sentMessages).toEqual([]);
+  });
+
+  it('does not create a session-owned prompt for another runtime binding', async () => {
+    const fixture = createFlowPromptFixture(undefined, 'runtime-1');
+    fixture.flowSessions[0].runtimeBindingId = 'runtime-2';
+
+    await expect(fixture.manager.prompt({
+      purpose: 'test.session-owned',
+      flowSessionId: 'flow-session-1',
+      stepId: 'choice',
+      question: 'Choose one',
+      options: numberedOptions(2),
+      recipientWids: ['owner@c.us'],
+      eligibleVoterIdentityIds: ['identity:owner@c.us']
+    }, new MockTransportAdapter())).rejects.toThrow(
+      'FlowSession flow-session-1 is not active for prompt creation.'
+    );
+
+    expect(fixture.flowPrompts).toEqual([]);
+  });
+
+  it('does not open a pending prompt after its owning session becomes inactive', async () => {
+    const fixture = createFlowPromptFixture(undefined, 'runtime-1');
+    class CancellingTransport extends MockTransportAdapter {
+      override async sendPoll(...args: Parameters<MockTransportAdapter['sendPoll']>) {
+        const sent = await super.sendPoll(...args);
+        fixture.flowSessions[0].status = FlowSessionStatus.CANCELLED;
+        return sent;
+      }
+    }
+
+    const result = await fixture.manager.prompt({
+      purpose: 'test.session-owned',
+      flowSessionId: 'flow-session-1',
+      stepId: 'choice',
+      question: 'Choose one',
+      options: numberedOptions(2),
+      recipientWids: ['owner@c.us'],
+      eligibleVoterIdentityIds: ['identity:owner@c.us']
+    }, new CancellingTransport());
+
+    expect(result.deliveryCompletedNow).toBe(false);
+    expect(fixture.flowPrompts[0]).toMatchObject({
+      status: FlowPromptStatus.PENDING_DELIVERY,
+      deliveryCompletedAt: null
+    });
   });
 
   it('does not enqueue generic reconciliation when a prompt owns local readback', async () => {
@@ -513,7 +601,7 @@ describe('FlowPromptManager', () => {
     });
   });
 
-  it('does not consume quoted slash commands as free-text selections', async () => {
+  it('passes quoted slash commands through without changing free-text prompts', async () => {
     const fixture = createFlowPromptFixture();
     const transport = new MockTransportAdapter();
 
@@ -539,13 +627,13 @@ describe('FlowPromptManager', () => {
 
     expect(result).toEqual({ handled: false });
     expect(fixture.flowPrompts[0]).toMatchObject({
-      status: FlowPromptStatus.CANCELLED
+      status: FlowPromptStatus.OPEN
     });
     expect(fixture.votes).toEqual([]);
     expect(transport.sentMessages).toHaveLength(2);
   });
 
-  it('does not consume private plain slash commands as free-text selections', async () => {
+  it('passes private plain slash commands through without changing free-text prompts', async () => {
     const fixture = createFlowPromptFixture();
     const transport = new MockTransportAdapter();
 
@@ -571,10 +659,126 @@ describe('FlowPromptManager', () => {
 
     expect(result).toEqual({ handled: false });
     expect(fixture.flowPrompts[0]).toMatchObject({
-      status: FlowPromptStatus.CANCELLED
+      status: FlowPromptStatus.OPEN
     });
     expect(fixture.votes).toEqual([]);
     expect(transport.sentMessages).toHaveLength(2);
+  });
+
+  it.each([
+    ['plain', '/cancel'],
+    ['plain', '/stop'],
+    ['quoted', '/cancel'],
+    ['quoted', '/stop']
+  ] as const)('passes %s %s through without changing strict choice prompts', async (replyKind, body) => {
+    const fixture = createFlowPromptFixture();
+    const transport = new MockTransportAdapter();
+
+    await fixture.manager.prompt({
+      purpose: 'test.decision',
+      subjectId: 'subject-1',
+      question: 'Choose one',
+      options: numberedOptions(2),
+      recipientWids: ['owner@c.us'],
+      eligibleVoterIdentityIds: ['identity:owner@c.us'],
+      selectionRule: PollSelectionRule.SINGLE
+    }, transport);
+
+    const result = replyKind === 'quoted'
+      ? await fixture.manager.observeQuotedReply({
+        quotedMessageId: mockMessageId('owner@c.us', 'mock-poll-1'),
+        voterWid: 'owner@c.us',
+        body,
+        transport
+      })
+      : await fixture.manager.observePlainReply({
+        chatId: 'owner@c.us',
+        voterWid: 'owner@c.us',
+        body,
+        transport
+      });
+
+    expect(result).toEqual({ handled: false });
+    expect(fixture.flowPrompts[0]).toMatchObject({
+      status: FlowPromptStatus.OPEN,
+      lockedByWid: null,
+      lockedOptionIdsJson: null
+    });
+    expect(fixture.votes).toEqual([]);
+    expect(transport.sentMessages).toHaveLength(2);
+  });
+
+  it.each(['plain', 'quoted'] as const)(
+    'handles a strict %s /event reply as an invalid selection',
+    async (replyKind) => {
+      const fixture = createFlowPromptFixture();
+      const transport = new MockTransportAdapter();
+
+      await fixture.manager.prompt({
+        purpose: 'test.decision',
+        subjectId: 'subject-1',
+        question: 'Choose one',
+        options: numberedOptions(2),
+        recipientWids: ['owner@c.us'],
+        eligibleVoterIdentityIds: ['identity:owner@c.us'],
+        selectionRule: PollSelectionRule.SINGLE
+      }, transport);
+
+      const result = replyKind === 'quoted'
+        ? await fixture.manager.observeQuotedReply({
+          quotedMessageId: mockMessageId('owner@c.us', 'mock-poll-1'),
+          voterWid: 'owner@c.us',
+          body: '/event',
+          transport
+        })
+        : await fixture.manager.observePlainReply({
+          chatId: 'owner@c.us',
+          voterWid: 'owner@c.us',
+          body: '/event',
+          transport
+        });
+
+      expect(result).toEqual({ handled: true, locked: false, reason: 'invalid_selection' });
+      expect(fixture.flowPrompts[0]).toMatchObject({ status: FlowPromptStatus.OPEN });
+      expect(transport.sentMessages.at(-1)).toMatchObject({
+        kind: 'text',
+        payload: {
+          text: expect.stringContaining('I did not recognize that choice.')
+        }
+      });
+    }
+  );
+
+  it('does not let an ineligible actor destroy a free-text prompt with a slash command', async () => {
+    const fixture = createFlowPromptFixture();
+    const transport = new MockTransportAdapter();
+
+    await fixture.manager.prompt({
+      purpose: 'test.location',
+      subjectId: 'subject-1',
+      question: 'Where should I search?',
+      options: [],
+      freeTextOption: { id: 'location-query' },
+      recipientWids: ['group@g.us'],
+      eligibleVoterIdentityIds: ['identity:owner@c.us'],
+      selectionRule: PollSelectionRule.SINGLE
+    }, transport);
+
+    const result = await fixture.manager.observeQuotedReply({
+      quotedMessageId: mockMessageId('group@g.us', 'mock-text-1'),
+      voterWid: 'intruder@c.us',
+      body: '/cancel',
+      transport
+    });
+
+    expect(result).toEqual({ handled: false });
+    expect(fixture.flowPrompts[0]).toMatchObject({
+      status: FlowPromptStatus.OPEN,
+      lockedByWid: null,
+      lockedOptionIdsJson: null
+    });
+    expect(fixture.votes).toEqual([]);
+    expect(transport.sentMessages).toHaveLength(1);
   });
 
   it('rejects an unknown label with actionable guidance for strict choice prompts', async () => {
@@ -1897,6 +2101,15 @@ function createFlowPromptFixture(
   runtimeBindingId?: string,
   resolveFlowSessionTranslator?: (flowSessionId: string) => Promise<TranslateFn | undefined>
 ) {
+  const flowSessions: [{
+    id: string;
+    status: FlowSessionStatus;
+    runtimeBindingId: string;
+  }] = [{
+    id: 'flow-session-1',
+    status: FlowSessionStatus.ACTIVE,
+    runtimeBindingId: runtimeBindingId ?? 'runtime-1'
+  }];
   const flowPrompts: any[] = [];
   const messages: any[] = [];
   const votes: any[] = [];
@@ -1952,7 +2165,14 @@ function createFlowPromptFixture(
             message.flowPromptId === row.id &&
             (!where.messages.none.deliveryPartKey?.in || where.messages.none.deliveryPartKey.in.includes(message.deliveryPartKey))
           ));
-          return (!where.id || row.id === where.id) && statusMatches && routeMatches && completedMatches && noticeSentMatches && expiresAtMatches && relationMatches;
+          const owningSession = flowSessions.find((session) => session.id === row.flowSessionId);
+          const flowSessionFilter = where.flowSession?.is;
+          const flowSessionMatches = !flowSessionFilter || Boolean(
+            owningSession
+            && (!flowSessionFilter.status || owningSession.status === flowSessionFilter.status)
+            && (!flowSessionFilter.runtimeBindingId || owningSession.runtimeBindingId === flowSessionFilter.runtimeBindingId)
+          );
+          return (!where.id || row.id === where.id) && statusMatches && routeMatches && completedMatches && noticeSentMatches && expiresAtMatches && relationMatches && flowSessionMatches;
         });
         for (const row of rows) {
           Object.assign(row, args.data);
@@ -2114,6 +2334,31 @@ function createFlowPromptFixture(
     }
   };
 
+  let transactionTail = Promise.resolve();
+  db.$queryRaw = vi.fn(async (query: { values?: unknown[] }) => {
+    const flowSessionId = query.values?.[0];
+    return flowSessions
+      .filter((session) => session.id === flowSessionId)
+      .map((session) => ({
+        id: session.id,
+        status: session.status,
+        runtimeBindingId: session.runtimeBindingId
+      }));
+  });
+  db.$transaction = vi.fn(async (callback: (tx: typeof db) => Promise<unknown>) => {
+    const previousTransaction = transactionTail;
+    let releaseTransaction!: () => void;
+    transactionTail = new Promise<void>((resolve) => {
+      releaseTransaction = resolve;
+    });
+    await previousTransaction;
+    try {
+      return await callback(db);
+    } finally {
+      releaseTransaction();
+    }
+  });
+
   function withFlowPromptIncludes(row: any, include: any) {
     return {
       ...row,
@@ -2141,6 +2386,7 @@ function createFlowPromptFixture(
     identityAddresses,
     db,
     audit,
+    flowSessions,
     flowPrompts,
     messages,
     votes,

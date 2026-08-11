@@ -1533,7 +1533,7 @@ function flowDbFixture(
   initialRow?: ReturnType<typeof flowSession>
 ) {
   let row = initialRow;
-  const db = {
+  const db: any = {
     flowSession: {
       create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
         row = {
@@ -1619,6 +1619,15 @@ function flowDbFixture(
     },
     flowPrompt: {
       updateMany: vi.fn(async () => ({ count: 1 }))
+    }
+  };
+  db.$transaction = async <T>(callback: (transaction: typeof db) => Promise<T>): Promise<T> => {
+    const before = row ? structuredClone(row) : undefined;
+    try {
+      return await callback(db);
+    } catch (error) {
+      row = before;
+      throw error;
     }
   };
   return {

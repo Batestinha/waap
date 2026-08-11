@@ -112,6 +112,40 @@ describe('routeReplyOrCommand flow prompt replies', () => {
     expect(dispatchPromptLock).toHaveBeenCalledWith(lock, transport);
   });
 
+  it('routes a quoted cancellation control to the active flow when prompt observation passes it through', async () => {
+    const transport = new MockTransportAdapter();
+    const observeQuotedReply = vi.fn().mockResolvedValue({ handled: false });
+    const handleFlowInput = vi.fn();
+
+    await routeReplyOrCommand({
+      message: message({
+        body: '/cancel',
+        context: 'group',
+        chatId: 'group@g.us',
+        senderWid: 'owner@c.us',
+        replyToMessageId: 'entries-message'
+      }),
+      commandRouter: commandRouterStub(),
+      flowLookup: flowLookup({
+        observeQuotedReply,
+        hasActiveFlow: vi.fn().mockResolvedValue(true),
+        handleFlowInput
+      }),
+      transport
+    });
+
+    expect(observeQuotedReply).toHaveBeenCalledWith(expect.objectContaining({
+      body: '/cancel',
+      quotedMessageId: 'entries-message'
+    }));
+    expect(handleFlowInput).toHaveBeenCalledWith(expect.objectContaining({
+      body: '/cancel',
+      chatId: 'group@g.us'
+    }), '/cancel', expect.objectContaining({
+      actor: expect.objectContaining({ wid: 'owner@c.us' })
+    }));
+  });
+
   it('runs text fallback only after private text is not handled as a flow reply', async () => {
     const textFallback = vi.fn().mockResolvedValue(true);
     const commandRouter = commandRouterStub();

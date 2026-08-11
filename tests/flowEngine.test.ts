@@ -419,10 +419,11 @@ describe('flow step resolution', () => {
     }));
   });
 
-  it('renders flow cancellation replies with the session scoped translator', async () => {
+  it.each(['/cancel', '/stop'] as const)('atomically cancels prompts and renders %s with the session scoped translator', async (control) => {
     const transport = new MockTransportAdapter();
     const session = {
       id: 'flow-session-1',
+      runtimeBindingId: 'runtime-1',
       flowType: definition.flowType,
       status: FlowSessionStatus.ACTIVE,
       chatId: 'owner@c.us',
@@ -431,12 +432,26 @@ describe('flow step resolution', () => {
       stateJson: state,
       expiresAt: new Date(Date.now() + 10 * 60_000)
     };
-    const db = {
+    const cancelPrompts = vi.fn(async () => ({ count: 3 }));
+    const cancelSession = vi.fn(async ({ where, data }: { where: any; data: any }) => {
+      if (
+        session.status !== where.status
+        || (where.stateJson?.equals !== undefined
+          && JSON.stringify(session.stateJson) !== JSON.stringify(where.stateJson.equals))
+      ) {
+        return { count: 0 };
+      }
+      Object.assign(session, data);
+      return { count: 1 };
+    });
+    const db: any = {
       flowSession: {
         findMany: async () => [session],
-        update: async () => ({ ...session, status: FlowSessionStatus.CANCELLED })
-      }
+        updateMany: cancelSession
+      },
+      flowPrompt: { updateMany: cancelPrompts }
     };
+    db.$transaction = vi.fn(async (operation: (transaction: typeof db) => Promise<unknown>) => operation(db));
     const pt = (key: string) => key === 'core.flow.cancelled' ? 'Fluxo cancelado.' : key;
     const resolveSessionTranslator = vi.fn(async () => pt);
     const engine = new FlowEngine(
@@ -451,7 +466,7 @@ describe('flow step resolution', () => {
     );
     engine.register(definition);
 
-    await engine.handleFlowInput(message('/cancel'), '/cancel');
+    await engine.handleFlowInput(message(control), control);
 
     expect(resolveSessionTranslator).toHaveBeenCalledWith(expect.objectContaining({
       session: expect.objectContaining({ id: 'flow-session-1', scopeId: 'scope-pt' })
@@ -460,6 +475,301 @@ describe('flow step resolution', () => {
       chatId: 'owner@c.us',
       payload: expect.objectContaining({ text: 'Fluxo cancelado.' })
     }));
+    expect(session.status).toBe(FlowSessionStatus.CANCELLED);
+    expect(cancelSession).toHaveBeenCalledWith({
+      where: {
+        id: 'flow-session-1',
+        runtimeBindingId: 'runtime-1',
+        status: FlowSessionStatus.ACTIVE
+      },
+      data: { status: FlowSessionStatus.CANCELLED }
+    });
+    expect(cancelPrompts).toHaveBeenCalledWith({
+      where: {
+        flowSessionId: 'flow-session-1',
+        status: { in: ['PENDING_DELIVERY', 'OPEN', 'LOCKED'] }
+      },
+      data: { status: 'CANCELLED' }
+    });
+    expect(db.$transaction).toHaveBeenCalledTimes(1);
+  });
+
+  it('uses the same atomic cancellation operation from cancelActiveFlow', async () => {
+    const transport = new MockTransportAdapter();
+    const session = {
+      id: 'flow-session-1',
+      runtimeBindingId: 'runtime-1',
+      flowType: definition.flowType,
+      status: FlowSessionStatus.ACTIVE,
+      chatId: 'owner@c.us',
+      identityId: 'identity:owner@c.us',
+      stateJson: state,
+      expiresAt: new Date(Date.now() + 10 * 60_000)
+    };
+    const promptStatuses = ['PENDING_DELIVERY', 'OPEN', 'LOCKED', 'EXPIRED'];
+    const cancelSession = vi.fn(async ({ where, data }: { where: any; data: any }) => {
+      if (
+        session.id !== where.id
+        || session.runtimeBindingId !== where.runtimeBindingId
+        || session.status !== where.status
+        || (where.stateJson?.equals !== undefined
+          && JSON.stringify(session.stateJson) !== JSON.stringify(where.stateJson.equals))
+      ) {
+        return { count: 0 };
+      }
+      Object.assign(session, data);
+      return { count: 1 };
+    });
+    const db: any = {
+      flowSession: {
+        findMany: vi.fn(async () => [session]),
+        updateMany: cancelSession
+      },
+      flowPrompt: {
+        updateMany: vi.fn(async ({ where, data }: { where: any; data: any }) => {
+          for (let index = 0; index < promptStatuses.length; index += 1) {
+            if (where.status.in.includes(promptStatuses[index])) {
+              promptStatuses[index] = data.status;
+            }
+          }
+          return { count: 3 };
+        })
+      }
+    };
+    db.$transaction = vi.fn(async (operation: (transaction: typeof db) => Promise<unknown>) => operation(db));
+    const engine = new FlowEngine(
+      transport,
+      db as never,
+      undefined,
+      undefined,
+      'runtime-1',
+      undefined,
+      undefined,
+      new IdentityAddressTestDouble()
+    );
+
+    await expect(engine.cancelActiveFlow(message('/cancel'))).resolves.toMatchObject({
+      id: 'flow-session-1',
+      status: FlowSessionStatus.CANCELLED
+    });
+
+    expect(promptStatuses).toEqual(['CANCELLED', 'CANCELLED', 'CANCELLED', 'EXPIRED']);
+    expect(cancelSession).toHaveBeenCalledWith({
+      where: {
+        id: 'flow-session-1',
+        runtimeBindingId: 'runtime-1',
+        status: FlowSessionStatus.ACTIVE
+      },
+      data: { status: FlowSessionStatus.CANCELLED }
+    });
+    expect(db.$transaction).toHaveBeenCalledTimes(1);
+  });
+
+  it('rolls back the session cancellation when prompt cancellation fails', async () => {
+    const session = {
+      id: 'flow-session-1',
+      runtimeBindingId: 'runtime-1',
+      flowType: definition.flowType,
+      status: FlowSessionStatus.ACTIVE as FlowSessionStatus,
+      chatId: 'owner@c.us',
+      identityId: 'identity:owner@c.us',
+      stateJson: state,
+      expiresAt: new Date(Date.now() + 10 * 60_000)
+    };
+    const db: any = {
+      flowSession: {
+        findMany: vi.fn(async () => [session]),
+        updateMany: vi.fn(async ({ where, data }: { where: any; data: any }) => {
+          if (
+            session.id !== where.id
+            || session.runtimeBindingId !== where.runtimeBindingId
+            || session.status !== where.status
+          ) {
+            return { count: 0 };
+          }
+          Object.assign(session, data);
+          return { count: 1 };
+        })
+      },
+      flowPrompt: {
+        updateMany: vi.fn(async () => {
+          throw new Error('prompt cancellation failed');
+        })
+      }
+    };
+    db.$transaction = vi.fn(async (operation: (transaction: typeof db) => Promise<unknown>) => {
+      const before = structuredClone(session);
+      try {
+        return await operation(db);
+      } catch (error) {
+        Object.assign(session, before);
+        throw error;
+      }
+    });
+    const engine = new FlowEngine(
+      new MockTransportAdapter(),
+      db as never,
+      undefined,
+      undefined,
+      'runtime-1',
+      undefined,
+      undefined,
+      new IdentityAddressTestDouble()
+    );
+
+    await expect(engine.cancelActiveFlow(message('/cancel')))
+      .rejects.toThrow('prompt cancellation failed');
+
+    expect(session.status).toBe(FlowSessionStatus.ACTIVE);
+  });
+
+  it.each([
+    { input: 'CONFIRM', expectedStatus: 'continue' },
+    { input: 'not-confirmed', expectedStatus: 'error' }
+  ])('does not apply a stale $expectedStatus resolution after concurrent cancellation', async ({ input }) => {
+    const transport = new MockTransportAdapter();
+    const currentState: FlowState = {
+      currentStepId: 'confirm',
+      history: [],
+      data: {}
+    };
+    const session = {
+      id: 'flow-session-1',
+      runtimeBindingId: 'runtime-1',
+      flowType: definition.flowType,
+      status: FlowSessionStatus.ACTIVE as FlowSessionStatus,
+      chatId: 'owner@c.us',
+      identityId: 'identity:owner@c.us',
+      stateJson: currentState,
+      expiresAt: new Date(Date.now() + 10 * 60_000)
+    };
+    const replaceMenuOptions = vi.fn(async () => ({ count: 0 }));
+    const db = {
+      flowSession: {
+        findMany: vi.fn(async () => [session]),
+        updateMany: vi.fn(async () => {
+          session.status = FlowSessionStatus.CANCELLED;
+          return { count: 0 };
+        })
+      },
+      menuOption: {
+        deleteMany: replaceMenuOptions,
+        createMany: vi.fn(async () => ({ count: 0 }))
+      }
+    };
+    const engine = new FlowEngine(
+      transport,
+      db as never,
+      undefined,
+      undefined,
+      'runtime-1',
+      undefined,
+      undefined,
+      new IdentityAddressTestDouble()
+    );
+    engine.register({
+      ...definition,
+      initialStepId: 'confirm',
+      steps: {
+        confirm: {
+          id: 'confirm',
+          kind: 'confirmation',
+          prompt: 'Confirm?',
+          nextStepId: 'menu'
+        },
+        menu: definition.steps.menu!
+      }
+    });
+
+    await engine.handleFlowInput(message(input), input);
+
+    expect(session.status).toBe(FlowSessionStatus.CANCELLED);
+    expect(replaceMenuOptions).not.toHaveBeenCalled();
+    expect(transport.sentMessages).toEqual([]);
+  });
+
+  it('does not send an error reply when cancellation wins after the error state CAS', async () => {
+    const transport = new MockTransportAdapter();
+    const currentState: FlowState = {
+      currentStepId: 'confirm',
+      history: [],
+      data: {}
+    };
+    const session = {
+      id: 'flow-session-1',
+      runtimeBindingId: 'runtime-1',
+      flowType: definition.flowType,
+      status: FlowSessionStatus.ACTIVE as FlowSessionStatus,
+      chatId: 'owner@c.us',
+      identityId: 'identity:owner@c.us',
+      stateJson: currentState,
+      expiresAt: new Date(Date.now() + 10 * 60_000)
+    };
+    let releaseExpirySchedule: (() => void) | undefined;
+    const expiryScheduleGate = new Promise<void>((resolve) => {
+      releaseExpirySchedule = resolve;
+    });
+    const queue = {
+      add: vi.fn(async () => expiryScheduleGate)
+    };
+    const cancelPrompts = vi.fn(async () => ({ count: 0 }));
+    const updateMany = vi.fn(async ({ where, data }: { where: any; data: any }) => {
+      if (
+        session.id !== where.id
+        || session.runtimeBindingId !== where.runtimeBindingId
+        || session.status !== where.status
+        || (where.stateJson?.equals !== undefined
+          && JSON.stringify(session.stateJson) !== JSON.stringify(where.stateJson.equals))
+      ) {
+        return { count: 0 };
+      }
+      Object.assign(session, data);
+      return { count: 1 };
+    });
+    const db: any = {
+      flowSession: {
+        findMany: vi.fn(async () => session.status === FlowSessionStatus.ACTIVE ? [session] : []),
+        findUnique: vi.fn(async ({ where }: { where: { id: string } }) => (
+          session.id === where.id ? session : null
+        )),
+        updateMany
+      },
+      flowPrompt: { updateMany: cancelPrompts }
+    };
+    db.$transaction = vi.fn(async (operation: (transaction: typeof db) => Promise<unknown>) => operation(db));
+    const engine = new FlowEngine(
+      transport,
+      db as never,
+      undefined,
+      queue as never,
+      'runtime-1',
+      undefined,
+      undefined,
+      new IdentityAddressTestDouble()
+    );
+    engine.register({
+      ...definition,
+      initialStepId: 'confirm',
+      steps: {
+        confirm: {
+          id: 'confirm',
+          kind: 'confirmation',
+          prompt: 'Confirm?'
+        }
+      }
+    });
+
+    const handling = engine.handleFlowInput(message('not-confirmed'), 'not-confirmed');
+    await vi.waitFor(() => expect(queue.add).toHaveBeenCalledTimes(1));
+    await expect(engine.cancelActiveFlow(message('/cancel'))).resolves.toMatchObject({
+      status: FlowSessionStatus.CANCELLED
+    });
+    releaseExpirySchedule?.();
+    await handling;
+
+    expect(updateMany).toHaveBeenCalledTimes(2);
+    expect(cancelPrompts).toHaveBeenCalledTimes(1);
+    expect(transport.sentMessages).toEqual([]);
   });
 
   it('schedules a flow session expiration job when starting a flow', async () => {
@@ -661,7 +971,10 @@ describe('flow step resolution', () => {
           whereClause = args.where;
           return [session];
         },
-        update: async () => ({ ...session, expiresAt: new Date(Date.now() + 20 * 60_000) })
+        updateMany: async ({ data }: { data: unknown }) => {
+          Object.assign(session, data);
+          return { count: 1 };
+        }
       }
     };
     const engine = new FlowEngine(
@@ -898,6 +1211,19 @@ function createChoiceFlowEngineFixture() {
       update: async ({ data }: { data: any }) => {
         Object.assign(session, data);
         return session;
+      },
+      updateMany: async ({ where, data }: { where: any; data: any }) => {
+        const expectedState = where.stateJson?.equals;
+        const matches = session
+          && (where.id === undefined || session.id === where.id)
+          && (where.runtimeBindingId === undefined || session.runtimeBindingId === where.runtimeBindingId)
+          && (where.status === undefined || session.status === where.status)
+          && (expectedState === undefined || JSON.stringify(session.stateJson) === JSON.stringify(expectedState));
+        if (!matches) {
+          return { count: 0 };
+        }
+        Object.assign(session, data);
+        return { count: 1 };
       }
     },
     menuOption: {
@@ -953,8 +1279,11 @@ function createChoiceFlowEngineFixture() {
       },
       updateMany: async ({ where, data }: { where: any; data: any }) => {
         const rows = flowPrompts.filter((candidate) => (
-          candidate.id === where.id
-          && (where.status === undefined || candidate.status === where.status)
+          (where.id === undefined || candidate.id === where.id)
+          && (where.flowSessionId === undefined || candidate.flowSessionId === where.flowSessionId)
+          && (where.status === undefined
+            || candidate.status === where.status
+            || where.status?.in?.includes(candidate.status))
           && (where.deliveryRoute === undefined || candidate.deliveryRoute === where.deliveryRoute)
           && (where.deliveryCompletedAt === undefined || candidate.deliveryCompletedAt === where.deliveryCompletedAt)
         ));
@@ -996,7 +1325,13 @@ function createChoiceFlowEngineFixture() {
             : {})
         };
       }
-    }
+    },
+    $transaction: async (operation: (transaction: any) => Promise<unknown>) => operation({
+      ...db,
+      $queryRaw: async () => session
+        ? [{ id: session.id, status: session.status, runtimeBindingId: session.runtimeBindingId }]
+        : []
+    })
   };
   const audit = {
     record: vi.fn(async () => undefined)

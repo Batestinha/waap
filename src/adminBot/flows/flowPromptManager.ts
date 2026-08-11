@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   FlowPromptStatus,
+  FlowSessionStatus,
   PollSelectionRule,
   Prisma,
   type FlowPrompt,
@@ -29,6 +30,7 @@ import type { TranslateFn } from '../../platform/i18n/types';
 import { requireCompletePollVotes } from '../../platform/transport/pollVoteReadback';
 import { splitTransportText, transportIdempotencyKeyForPart } from '../../platform/transport/textChunking';
 import { logger } from '../../platform/logging/logger';
+import { coreFlowControlCommand } from '../../platform/commands/reservedCommands';
 import {
   resolveFlowPromptPresentation,
   type FlowPromptPresentationDecision
@@ -209,49 +211,76 @@ export class FlowPromptManager {
     const normalized = normalizePromptInput(input, this.fallbackT);
     const expirationNoticeText = resolvedExpirationNoticeText(normalized, this.fallbackT);
     const deliveryKey = normalized.questionSendOptions?.idempotencyKey?.trim() || `flow-prompt:${randomUUID()}`;
-    let flowPrompt = await this.db.flowPrompt.findUnique({
-      where: { deliveryKey },
-      include: { messages: true }
-    });
-    if (!flowPrompt) {
+    let flowPrompt: FlowPromptWithMessages;
+    if (normalized.flowSessionId) {
       const deliveryPlan = await buildFlowPromptDeliveryPlan(
         normalized,
         deliveryKey,
         transport,
         this.identityAddresses
       );
-      try {
-        flowPrompt = await this.db.flowPrompt.create({
-          data: {
-            purpose: normalized.purpose,
-            ...(normalized.flowSessionId ? { flowSessionId: normalized.flowSessionId } : {}),
-            ...(normalized.stepId ? { stepId: normalized.stepId } : {}),
-            question: normalized.question,
-            optionsJson: normalized.options as unknown as Prisma.InputJsonValue,
-            eligibleVoterIdentityIdsJson: normalized.eligibleVoterIdentityIds as unknown as Prisma.InputJsonValue,
-            selectionRule: normalized.selectionRule,
-            minSelections: normalized.minSelections,
-            maxSelections: normalized.maxSelections,
-            status: FlowPromptStatus.PENDING_DELIVERY,
-            deliveryKey,
-            deliveryPlanJson: flowPromptDeliveryPlanJson(deliveryPlan),
-            deliveryRoute: 'primary',
-            ...(normalized.subjectType ? { subjectType: normalized.subjectType } : {}),
-            ...(normalized.subjectId ? { subjectId: normalized.subjectId } : {}),
-            ...(normalized.expiresAt ? { expiresAt: normalized.expiresAt } : {}),
-            ...(expirationNoticeText ? { expirationNoticeText } : {})
-          },
-          include: { messages: true }
-        });
-      } catch (error) {
-        const raced = await this.db.flowPrompt.findUnique({
+      flowPrompt = await this.db.$transaction(async (tx) => {
+        const sessions = await tx.$queryRaw<Array<{
+          id: string;
+          status: FlowSessionStatus;
+          runtimeBindingId: string;
+        }>>(Prisma.sql`
+          SELECT "id", "status", "runtimeBindingId"
+          FROM "FlowSession"
+          WHERE "id" = ${normalized.flowSessionId}
+          FOR UPDATE
+        `);
+        const session = sessions[0];
+        if (
+          sessions.length !== 1
+          || !session
+          || session.id !== normalized.flowSessionId
+          || session.status !== FlowSessionStatus.ACTIVE
+          || (this.runtimeBindingId !== undefined && session.runtimeBindingId !== this.runtimeBindingId)
+        ) {
+          throw new Error(`FlowSession ${normalized.flowSessionId} is not active for prompt creation.`);
+        }
+        const existing = await tx.flowPrompt.findUnique({
           where: { deliveryKey },
           include: { messages: true }
         });
-        if (!raced) {
-          throw error;
+        if (existing) {
+          return existing;
         }
-        flowPrompt = raced;
+        return tx.flowPrompt.create({
+          data: pendingFlowPromptData(normalized, deliveryKey, deliveryPlan, expirationNoticeText),
+          include: { messages: true }
+        });
+      });
+    } else {
+      const existing = await this.db.flowPrompt.findUnique({
+        where: { deliveryKey },
+        include: { messages: true }
+      });
+      if (existing) {
+        flowPrompt = existing;
+      } else {
+        const deliveryPlan = await buildFlowPromptDeliveryPlan(
+          normalized,
+          deliveryKey,
+          transport,
+          this.identityAddresses
+        );
+        try {
+          flowPrompt = await this.db.flowPrompt.create({
+            data: pendingFlowPromptData(normalized, deliveryKey, deliveryPlan, expirationNoticeText),
+            include: { messages: true }
+          });
+        } catch (error) {
+          const raced = await this.db.flowPrompt.findUnique({
+            where: { deliveryKey },
+            include: { messages: true }
+          });
+          if (!raced) {
+            throw error;
+          }
+          flowPrompt = raced;
+        }
       }
     }
     assertMatchingFlowPromptDelivery(flowPrompt, normalized, deliveryKey, expirationNoticeText);
@@ -386,7 +415,17 @@ export class FlowPromptManager {
         id: flowPrompt.id,
         status: FlowPromptStatus.PENDING_DELIVERY,
         deliveryRoute: route,
-        deliveryCompletedAt: null
+        deliveryCompletedAt: null,
+        ...(flowPrompt.flowSessionId ? {
+          flowSession: {
+            is: {
+              status: FlowSessionStatus.ACTIVE,
+              ...(this.runtimeBindingId !== undefined
+                ? { runtimeBindingId: this.runtimeBindingId }
+                : {})
+            }
+          }
+        } : {})
       },
       data: {
         status: FlowPromptStatus.OPEN,
@@ -817,6 +856,9 @@ export class FlowPromptManager {
     transport?: TransportAdapter | undefined;
     t?: TranslateFn | undefined;
   }): Promise<FlowPromptObservationResult> {
+    if (coreFlowControlCommand(input.body)) {
+      return { handled: false };
+    }
     const message = await this.db.flowPromptMessage.findUnique({
       where: { pollWaMsgId: input.quotedMessageId },
       include: { flowPrompt: true }
@@ -825,8 +867,7 @@ export class FlowPromptManager {
       return { handled: false };
     }
     const options = readOptions(message.flowPrompt);
-    if (isCommandLikeFreeTextReply(input.body, options)) {
-      await this.cancelOpenPrompt(message.flowPrompt.id);
+    if (isSlashPrefixedReply(input.body) && hasFreeTextOption(options)) {
       return { handled: false };
     }
     const parsed = parseFlowPromptReply(input.body, options, message.flowPrompt);
@@ -866,6 +907,9 @@ export class FlowPromptManager {
     transport?: TransportAdapter | undefined;
     t?: TranslateFn | undefined;
   }): Promise<FlowPromptObservationResult> {
+    if (coreFlowControlCommand(input.body)) {
+      return { handled: false };
+    }
     const flowPromptMessage = (this.db as unknown as {
       flowPromptMessage?: Pick<PrismaClient['flowPromptMessage'], 'findMany'> | undefined;
     }).flowPromptMessage;
@@ -898,9 +942,8 @@ export class FlowPromptManager {
       }
       seenFlowPromptIds.add(message.flowPrompt.id);
       const options = readOptions(message.flowPrompt);
-      if (isCommandLikeFreeTextReply(input.body, options)) {
-        await this.cancelOpenPrompt(message.flowPrompt.id);
-        continue;
+      if (isSlashPrefixedReply(input.body) && hasFreeTextOption(options)) {
+        return { handled: false };
       }
       const parsed = parseFlowPromptReply(input.body, options, message.flowPrompt);
       const voter = await this.identityAddresses.resolveStableIdentity(input.voterWid);
@@ -932,16 +975,6 @@ export class FlowPromptManager {
     }
 
     return { handled: false };
-  }
-
-  private async cancelOpenPrompt(flowPromptId: string): Promise<void> {
-    await this.db.flowPrompt.updateMany({
-      where: {
-        id: flowPromptId,
-        status: { in: [FlowPromptStatus.PENDING_DELIVERY, FlowPromptStatus.OPEN] }
-      },
-      data: { status: FlowPromptStatus.CANCELLED }
-    });
   }
 
   private async resolvePlainReplyChatIds(input: {
@@ -1257,6 +1290,33 @@ function resolvedExpirationNoticeText(
   );
 }
 
+function pendingFlowPromptData(
+  input: NormalizedFlowPromptPromptInput,
+  deliveryKey: string,
+  deliveryPlan: FlowPromptDeliveryPlan,
+  expirationNoticeText: string | undefined
+): Prisma.FlowPromptUncheckedCreateInput {
+  return {
+    purpose: input.purpose,
+    ...(input.flowSessionId ? { flowSessionId: input.flowSessionId } : {}),
+    ...(input.stepId ? { stepId: input.stepId } : {}),
+    question: input.question,
+    optionsJson: input.options as unknown as Prisma.InputJsonValue,
+    eligibleVoterIdentityIdsJson: input.eligibleVoterIdentityIds as unknown as Prisma.InputJsonValue,
+    selectionRule: input.selectionRule,
+    minSelections: input.minSelections,
+    maxSelections: input.maxSelections,
+    status: FlowPromptStatus.PENDING_DELIVERY,
+    deliveryKey,
+    deliveryPlanJson: flowPromptDeliveryPlanJson(deliveryPlan),
+    deliveryRoute: 'primary',
+    ...(input.subjectType ? { subjectType: input.subjectType } : {}),
+    ...(input.subjectId ? { subjectId: input.subjectId } : {}),
+    ...(input.expiresAt ? { expiresAt: input.expiresAt } : {}),
+    ...(expirationNoticeText ? { expirationNoticeText } : {})
+  };
+}
+
 function normalizeOptions(
   options: FlowPromptOptionInput[],
   input: { allowEmpty?: boolean | undefined } = {}
@@ -1457,8 +1517,12 @@ function parseFlowPromptReply(
   return parsed;
 }
 
-function isCommandLikeFreeTextReply(body: string, options: FlowPromptOption[]): boolean {
-  return body.trim().startsWith('/') && options.some((option) => option.isFreeText);
+function isSlashPrefixedReply(body: string): boolean {
+  return body.trim().startsWith('/');
+}
+
+function hasFreeTextOption(options: FlowPromptOption[]): boolean {
+  return options.some((option) => option.isFreeText);
 }
 
 function readStringArray(value: unknown): string[] {

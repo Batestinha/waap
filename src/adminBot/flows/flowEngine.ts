@@ -1,5 +1,6 @@
 import { ChatContext, FlowPromptStatus, FlowSessionStatus, PollSelectionRule, Prisma, type PrismaClient } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { prisma } from '../../platform/db/prisma';
 import type { AuditLogger } from '../../platform/audit/auditLog';
 import { enqueueJob, type BotJobQueue } from '../../platform/jobs/queue';
@@ -1402,14 +1403,13 @@ export class FlowEngine {
         throw error;
       }
       try {
-        await this.db.flowSession.update({
-          where: { id: session.id },
-          data: {
-            status: FlowSessionStatus.CANCELLED,
-            ...(input.externalIdempotencyKey ? { externalIdempotencyKey: null } : {})
-          }
+        const cancelled = await this.cancelSessionIfActive(session.id, {
+          expectedState: state,
+          ...(input.externalIdempotencyKey ? { clearExternalIdempotencyKey: true } : {})
         });
-        await this.prompts.cancelByFlowSessionId(session.id);
+        if (!cancelled) {
+          throw new Error(`Flow session ${session.id} was no longer awaiting start rollback.`);
+        }
         await input.onSessionStartFailed?.({
           id: session.id,
           flowType: session.flowType,
@@ -1471,17 +1471,9 @@ export class FlowEngine {
     if (!session) {
       return undefined;
     }
-    const updated = await this.db.flowSession.updateMany({
-      where: {
-        id: session.id,
-        status: FlowSessionStatus.ACTIVE
-      },
-      data: { status: FlowSessionStatus.CANCELLED }
-    });
-    if (updated.count !== 1) {
+    if (!await this.cancelSessionIfActive(session.id)) {
       return undefined;
     }
-    await this.prompts.cancelByFlowSessionId(session.id);
     return {
       id: session.id,
       flowType: session.flowType,
@@ -1566,7 +1558,7 @@ export class FlowEngine {
     if (step?.kind === 'choice') {
       const controlResolution = resolveChoiceControlInput(definition, state, input);
       if (controlResolution) {
-        await this.applyFlowResolution(session, definition, controlResolution);
+        await this.applyFlowResolution(session, definition, state, controlResolution);
         return;
       }
 
@@ -1589,7 +1581,7 @@ export class FlowEngine {
 
     const resolution = resolveFlowStepInput(definition, state, input, message);
 
-    await this.applyFlowResolution(session, definition, resolution);
+    await this.applyFlowResolution(session, definition, state, resolution);
   }
 
   private async findLatestActiveSession(message: NormalizedMessage, context?: FlowLookupContext | undefined) {
@@ -1669,7 +1661,7 @@ export class FlowEngine {
       return value === undefined ? [] : [value];
     });
     const resolution = recordStepAndAdvance(definition, state, step, values);
-    await this.applyFlowResolution(session, definition, resolution);
+    await this.applyFlowResolution(session, definition, state, resolution);
     return true;
   }
 
@@ -1848,20 +1840,36 @@ export class FlowEngine {
   private async applyFlowResolution(
     session: { id: string; chatId: string; identityId: string; expiresAt: Date },
     definition: FlowDefinition,
+    expectedState: FlowState,
     resolution: FlowInputResolution
   ): Promise<void> {
+    if (resolution.status === 'cancelled') {
+      if (
+        await this.cancelSessionIfActive(session.id)
+        && resolution.reply
+      ) {
+        const sent = await this.transport.sendText(
+          session.chatId,
+          resolution.reply,
+          flowSendTextOptions(resolution.state)
+        );
+        await this.applyPrivateDeliveryFallbackResult(session.id, sent);
+      }
+      return;
+    }
+
     if (resolution.status === 'continue') {
       const expiresAt = refreshedFlowExpiresAt(definition);
       const promptState = withNewPromptDelivery(resolution.state, 'pending');
       this.preparingPromptSessions.add(session.id);
       try {
-        await this.db.flowSession.update({
-          where: { id: session.id },
-          data: {
-            stateJson: promptState as unknown as Prisma.InputJsonValue,
-            expiresAt
-          }
+        const updated = await this.updateActiveSessionIfCurrent(session.id, expectedState, {
+          stateJson: promptState as unknown as Prisma.InputJsonValue,
+          expiresAt
         });
+        if (!updated) {
+          return;
+        }
         await this.scheduleSessionExpiry(session.id, expiresAt);
         await this.replaceMenuOptions(session.id, resolution.nextStep);
         this.preparingPromptSessions.delete(session.id);
@@ -1881,26 +1889,117 @@ export class FlowEngine {
 
     const remainsActive = resolution.status === 'error';
     const expiresAt = remainsActive ? refreshedFlowExpiresAt(definition) : undefined;
-    await this.db.flowSession.update({
-      where: { id: session.id },
-      data: {
-        status:
-          resolution.status === 'cancelled'
-            ? FlowSessionStatus.CANCELLED
-            : resolution.status === 'complete'
-              ? FlowSessionStatus.COMPLETED
-              : FlowSessionStatus.ACTIVE,
-        stateJson: resolution.state as unknown as Prisma.InputJsonValue,
-        ...(expiresAt ? { expiresAt } : {})
-      }
+    const updated = await this.updateActiveSessionIfCurrent(session.id, expectedState, {
+      status: resolution.status === 'complete'
+        ? FlowSessionStatus.COMPLETED
+        : FlowSessionStatus.ACTIVE,
+      stateJson: resolution.state as unknown as Prisma.InputJsonValue,
+      ...(expiresAt ? { expiresAt } : {})
     });
+    if (!updated) {
+      return;
+    }
     if (expiresAt) {
       await this.scheduleSessionExpiry(session.id, expiresAt);
+    }
+    if (
+      remainsActive
+      && resolution.reply
+      && !await this.activeSessionStateIsCurrent(session.id, resolution.state)
+    ) {
+      return;
     }
     if (resolution.reply) {
       const sent = await this.transport.sendText(session.chatId, resolution.reply, flowSendTextOptions(resolution.state));
       await this.applyPrivateDeliveryFallbackResult(session.id, sent);
     }
+  }
+
+  private async updateActiveSessionIfCurrent(
+    flowSessionId: string,
+    expectedState: FlowState,
+    data: Prisma.FlowSessionUpdateManyMutationInput
+  ): Promise<boolean> {
+    const updated = await this.db.flowSession.updateMany({
+      where: {
+        id: flowSessionId,
+        runtimeBindingId: this.runtimeBindingId,
+        status: FlowSessionStatus.ACTIVE,
+        stateJson: { equals: expectedState as unknown as Prisma.InputJsonValue }
+      },
+      data
+    });
+    return updated.count === 1;
+  }
+
+  private async activeSessionStateIsCurrent(
+    flowSessionId: string,
+    expectedState: FlowState
+  ): Promise<boolean> {
+    const session = await this.db.flowSession.findUnique({
+      where: { id: flowSessionId },
+      select: {
+        runtimeBindingId: true,
+        status: true,
+        stateJson: true
+      }
+    });
+    return Boolean(
+      session
+      && session.runtimeBindingId === this.runtimeBindingId
+      && session.status === FlowSessionStatus.ACTIVE
+      && isDeepStrictEqual(session.stateJson, expectedState)
+    );
+  }
+
+  private cancelSessionIfActive(
+    flowSessionId: string,
+    input: {
+      expectedState?: FlowState | undefined;
+      cancelledState?: FlowState | undefined;
+      clearExternalIdempotencyKey?: boolean | undefined;
+    } = {}
+  ): Promise<boolean> {
+    return this.db.$transaction(async (transaction) => {
+      const cancelled = await transaction.flowSession.updateMany({
+        where: {
+          id: flowSessionId,
+          runtimeBindingId: this.runtimeBindingId,
+          status: FlowSessionStatus.ACTIVE,
+          ...(input.expectedState
+            ? {
+                stateJson: {
+                  equals: input.expectedState as unknown as Prisma.InputJsonValue
+                }
+              }
+            : {})
+        },
+        data: {
+          status: FlowSessionStatus.CANCELLED,
+          ...(input.cancelledState
+            ? { stateJson: input.cancelledState as unknown as Prisma.InputJsonValue }
+            : {}),
+          ...(input.clearExternalIdempotencyKey ? { externalIdempotencyKey: null } : {})
+        }
+      });
+      if (cancelled.count !== 1) {
+        return false;
+      }
+      await transaction.flowPrompt.updateMany({
+        where: {
+          flowSessionId,
+          status: {
+            in: [
+              FlowPromptStatus.PENDING_DELIVERY,
+              FlowPromptStatus.OPEN,
+              FlowPromptStatus.LOCKED
+            ]
+          }
+        },
+        data: { status: FlowPromptStatus.CANCELLED }
+      });
+      return true;
+    });
   }
 
   private scheduleSessionExpiry(flowSessionId: string, expiresAt: Date): Promise<void> {
@@ -2251,26 +2350,11 @@ export class FlowEngine {
       )
     );
 
-    const delegate = this.db.flowSession as unknown as {
-      updateMany: (input: unknown) => Promise<{ count: number }>;
-    };
     const cancelledState = withPromptDeliveryStatus(failedState, 'delivered');
-    const cancelled = await delegate.updateMany({
-      where: {
-        id: session.id,
-        status: FlowSessionStatus.ACTIVE,
-        stateJson: { equals: failedState as unknown as Prisma.InputJsonValue }
-      },
-      data: {
-        status: FlowSessionStatus.CANCELLED,
-        stateJson: cancelledState as unknown as Prisma.InputJsonValue
-      }
+    return this.cancelSessionIfActive(session.id, {
+      expectedState: failedState,
+      cancelledState
     });
-    if (cancelled.count !== 1) {
-      return false;
-    }
-    await this.prompts.cancelByFlowSessionId(session.id);
-    return true;
   }
 
   private deliverStepPrompt(

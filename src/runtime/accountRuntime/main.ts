@@ -37,6 +37,7 @@ import { CommandRouter } from '../../adminBot/router/commandRouter';
 import { CommandGuard } from '../../adminBot/router/commandGuard';
 import { commandResponseText, executeParsedCommand, routeReplyOrCommand } from '../../adminBot/router/replyRouter';
 import { parseCommand } from '../../adminBot/router/commandParser';
+import { coreFlowControlCommand } from '../../platform/commands/reservedCommands';
 import { PrivateManagedTargetFlow } from '../../adminBot/router/privateManagedTargetFlow';
 import { HelpNavigationPrompt } from '../../adminBot/router/helpNavigationPrompt';
 import {
@@ -1990,8 +1991,8 @@ async function main(): Promise<void> {
     message: NormalizedMessage,
     actor: MessageActor
   ): Promise<boolean> => {
-    const normalized = message.body.trim().toLowerCase();
-    if (normalized !== '/cancel' && normalized !== '/stop') {
+    const control = coreFlowControlCommand(message.body);
+    if (control !== 'cancel' && control !== 'stop') {
       return false;
     }
 
