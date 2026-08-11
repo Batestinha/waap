@@ -179,7 +179,14 @@ import {
   enqueueEventPreCreateProvisioningRecovery,
   resumeEventProvisioningFromOperator
 } from '../../plugins/official/community-events/provisioningRecovery';
-import { eventsDatabase, getEvent } from '../../plugins/official/community-events/store';
+import {
+  replaceRejectedEventChildFromOperator
+} from '../../plugins/official/community-events/legacyChildReplacement';
+import {
+  eventsDatabase,
+  getEvent,
+  getEventRequiredCreatorReference
+} from '../../plugins/official/community-events/store';
 import { requireOfficialCommandRuntime } from '../../plugins/official/shared';
 import { parseSendGroupHistoryConfig } from '../../plugins/official/send-group-history/config';
 import { deliverConfiguredGroupHistoryManually } from './sendGroupHistoryManualDelivery';
@@ -923,6 +930,7 @@ async function main(): Promise<void> {
   let officialEventsTerminate: ((body: unknown) => Promise<unknown>) | undefined;
   let officialEventsResumeProvisioning: ((body: unknown) => Promise<unknown>) | undefined;
   let officialEventsRetryPreCreateProvisioning: ((body: unknown) => Promise<unknown>) | undefined;
+  let officialEventsReplaceRejectedChild: ((body: unknown) => Promise<unknown>) | undefined;
   let officialEventsRecoverJobs: (() => Promise<unknown>) | undefined;
   const server = createServer({
     config,
@@ -978,6 +986,12 @@ async function main(): Promise<void> {
           throw new Error('official.community-events pre-create provisioning recovery is not initialized.');
         }
         return officialEventsRetryPreCreateProvisioning(body);
+      },
+      officialEventsReplaceRejectedChild: async (body) => {
+        if (!officialEventsReplaceRejectedChild) {
+          throw new Error('official.community-events rejected-child replacement is not initialized.');
+        }
+        return officialEventsReplaceRejectedChild(body);
       },
       officialEventsRecoverJobs: async () => {
         if (!officialEventsRecoverJobs) {
@@ -2361,6 +2375,66 @@ async function main(): Promise<void> {
       expectedUpdatedAt: parsed.expectedUpdatedAt
     });
   };
+  officialEventsReplaceRejectedChild = async (body: unknown): Promise<unknown> => {
+    if (!pluginEventDispatcher) {
+      throw new Error('Plugin event dispatcher is not initialized.');
+    }
+    const parsed = runtimeActionSchemas.officialEventsReplaceRejectedChild.parse(body);
+    const context = pluginEventDispatcher.runtimeContextForPlugin(EVENTS_PLUGIN_ID);
+    const db = eventsDatabase(context.databases);
+    const event = getEvent(db, parsed.eventId);
+    if (!event || event.scopeId !== parsed.scopeId) {
+      return {
+        status: 'not_found',
+        reason: `Unknown event ${parsed.eventId} in scope ${parsed.scopeId}.`
+      };
+    }
+    if (!context.communityGroupWidForScope) {
+      throw new Error('Plugin runtime does not expose the managed community mapping.');
+    }
+    const parentCommunityJid = await context.communityGroupWidForScope(parsed.scopeId);
+    if (!parentCommunityJid) {
+      return {
+        status: 'rejected',
+        reason: `Scope ${parsed.scopeId} has no configured parent community.`,
+        event
+      };
+    }
+    return replaceRejectedEventChildFromOperator({
+      context,
+      ...parsed,
+      actorWid: parsed.actorWid || OPERATOR_CONSOLE_ACTOR_WID,
+      actorLabel: parsed.actorLabel || 'Operator Console',
+      expectedParentCommunityJid: parentCommunityJid,
+      probeRejectedChildLink: async () => {
+        const current = getEvent(db, parsed.eventId);
+        const creatorIdentityId = current?.actorIdentityId?.trim();
+        if (!current || current.scopeId !== parsed.scopeId || !creatorIdentityId) {
+          throw new Error(`Event ${parsed.eventId} has no authoritative creator identity.`);
+        }
+        const creatorReference = getEventRequiredCreatorReference(
+          db,
+          current.id,
+          creatorIdentityId
+        );
+        if (!creatorReference) {
+          throw new Error(`Event ${current.id} has no authoritative required-creator checkpoint.`);
+        }
+        const creatorEvidence = await identityAddresses.resolveGroupParticipantEvidenceByIdentityId(
+          creatorReference.identityId
+        );
+        identityAddresses.correlateGroupParticipantEvidence(
+          [creatorEvidence],
+          { jid: creatorReference.participantWid }
+        );
+        return transport.probeCommunitySubgroupLink(
+          parsed.rejectedSubgroupChatId,
+          parentCommunityJid,
+          [creatorEvidence]
+        );
+      }
+    });
+  };
   officialEventsRecoverJobs = async (): Promise<unknown> => {
     if (!pluginEventDispatcher) {
       throw new Error('Plugin event dispatcher is not initialized.');
@@ -3118,6 +3192,21 @@ const runtimeActionSchemas = {
     eventId: z.string().trim().min(1),
     expectedUpdatedAt: z.string().datetime()
   }).strict(),
+  officialEventsReplaceRejectedChild: z.object({
+    scopeId: z.string().trim().min(1),
+    eventId: z.string().trim().min(1),
+    rejectedSubgroupChatId: runtimeGroupChatIdSchema,
+    expectedUpdatedAt: z.string().datetime(),
+    expectedProvisioningGeneration: z.string().trim().min(1),
+    expectedProvisioningAttempt: z.number().int().positive(),
+    expectedProvisioningHaltedAt: z.string().datetime(),
+    operationId: z.string().uuid(),
+    failureKind: z.literal('community_link_rejected'),
+    confirm: z.literal(true),
+    reason: z.string().trim().min(1).max(1_000),
+    actorWid: z.string().trim().min(1).optional(),
+    actorLabel: z.string().trim().min(1).optional()
+  }).strict(),
   ownerSession: z.object({
     sessionId: z.string().trim().min(1)
   })
@@ -3146,6 +3235,7 @@ function createRuntimeAdminActions(input: {
   officialEventsTerminate: (body: unknown) => Promise<unknown>;
   officialEventsResumeProvisioning: (body: unknown) => Promise<unknown>;
   officialEventsRetryPreCreateProvisioning: (body: unknown) => Promise<unknown>;
+  officialEventsReplaceRejectedChild: (body: unknown) => Promise<unknown>;
   officialEventsRecoverJobs: () => Promise<unknown>;
   runGroupDismantle(input: {
     chatId: string;
@@ -3170,6 +3260,8 @@ function createRuntimeAdminActions(input: {
           return input.officialEventsResumeProvisioning(body);
         case 'official.community-events.retryPreCreateProvisioning':
           return input.officialEventsRetryPreCreateProvisioning(body);
+        case 'official.community-events.replaceRejectedChild':
+          return input.officialEventsReplaceRejectedChild(body);
         case 'official.community-events.recoverJobs':
           return input.officialEventsRecoverJobs();
         case 'community.subgroupLink.probe':

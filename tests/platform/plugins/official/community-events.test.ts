@@ -5037,7 +5037,7 @@ describe('official.community-events', () => {
         expect(failedRecord).toMatchObject({
           eventStatus: 'failed',
           groupLifecycleStatus: 'none',
-          calendarStatus: 'hidden',
+          calendarStatus: 'included',
           provisioningRecoveryAttempt: 2,
           provisioningRecoveryNextRunAt: expect.any(String)
         });
@@ -7225,7 +7225,7 @@ describe('official.community-events', () => {
         expect(exactClaim()).toEqual({
           eventStatus: 'failed',
           groupLifecycleStatus: 'none',
-          calendarStatus: 'hidden',
+          calendarStatus: 'included',
           generation,
           attempt,
           nextRunAt: null,
