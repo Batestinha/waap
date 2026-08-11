@@ -1344,6 +1344,7 @@ model WaMessageSearchDocument {
   bodyLength       Int
   language         String?
   expiresAt        DateTime?
+  firstArchivedAt  DateTime           @default(now())
   storedAt         DateTime           @default(now())
   redactedAt       DateTime?
   message          WaMessage          @relation(fields: [waMessageId], references: [id], onDelete: Cascade)
@@ -1351,6 +1352,8 @@ model WaMessageSearchDocument {
   mentions         WaMessageMention[]
 
   @@index([runtimeBindingId, chatId, timestamp])
+  @@index([runtimeBindingId, chatId, timestamp, id])
+  @@index([runtimeBindingId, firstArchivedAt])
   @@index([runtimeBindingId, authorWid, timestamp])
   @@index([runtimeBindingId, messageType, timestamp])
   @@index([runtimeBindingId, expiresAt])

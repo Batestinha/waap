@@ -198,6 +198,11 @@ describe('ChatArchiveService', () => {
         messageType: 'chat'
       })
     }));
+    const searchDocumentUpsertCalls = tx.waMessageSearchDocument.upsert.mock.calls as unknown as Array<[
+      { update?: Record<string, unknown> }
+    ]>;
+    const searchDocumentUpsert = searchDocumentUpsertCalls[0]?.[0];
+    expect(searchDocumentUpsert?.update).not.toHaveProperty('firstArchivedAt');
   });
 
   it('does not let history replay restore explicitly redacted archive content', async () => {
@@ -2286,6 +2291,212 @@ describe('ChatArchiveService', () => {
     }));
   });
 
+  it('pages newest archive messages with a snapshot-bound timestamp and id cursor', async () => {
+    const asOf = new Date('2026-06-12T12:00:00.000Z');
+    const sameTimestamp = new Date('2026-06-12T10:00:00.000Z');
+    const findMany = vi.fn()
+      .mockResolvedValueOnce([
+        pageArchiveRow({ id: 'doc-c', waMsgId: 'msg-c', timestamp: sameTimestamp }),
+        pageArchiveRow({ id: 'doc-b', waMsgId: 'msg-b', timestamp: sameTimestamp }),
+        pageArchiveRow({ id: 'doc-a', waMsgId: 'msg-a', timestamp: sameTimestamp })
+      ])
+      .mockResolvedValueOnce([
+        pageArchiveRow({ id: 'doc-a', waMsgId: 'msg-a', timestamp: sameTimestamp })
+      ]);
+    const service = new ChatArchiveService({
+      waMessageSearchDocument: { findMany }
+    } as never, 'test-bot', {
+      runtimeBindingId: 'test-bot',
+      identityAddresses: new IdentityAddressTestDouble()
+    });
+
+    const first = await service.listMessagePage({
+      chatId: 'group@g.us',
+      query: '  archive   needle ',
+      pageSize: 2,
+      now: asOf
+    });
+
+    expect(first.items.map((item) => item.searchDocumentId)).toEqual(['doc-c', 'doc-b']);
+    expect(first.pageInfo).toMatchObject({
+      pageSize: 2,
+      returnedCount: 2,
+      asOf,
+      hasNextPage: true,
+      hasPreviousPage: false,
+      byteLimitReached: false
+    });
+    expect(first.pageInfo.nextCursor).toEqual(expect.any(String));
+    expect(findMany).toHaveBeenNthCalledWith(1, expect.objectContaining({
+      take: 3,
+      orderBy: [{ timestamp: 'desc' }, { id: 'desc' }],
+      where: {
+        AND: expect.arrayContaining([
+          expect.objectContaining({
+            runtimeBindingId: 'test-bot',
+            redactedAt: null,
+            AND: expect.arrayContaining([
+              { searchText: { contains: 'archive needle', mode: 'insensitive' } },
+              { chatId: { in: ['group@g.us'] } },
+              {
+                message: {
+                  is: {
+                    archiveDisposition: {
+                      notIn: ['technical_hidden', 'unsupported_diagnostic']
+                    }
+                  }
+                }
+              }
+            ])
+          }),
+          { firstArchivedAt: { lte: asOf } }
+        ])
+      }
+    }));
+
+    const second = await service.listMessagePage({
+      chatId: 'group@g.us',
+      query: 'archive needle',
+      pageSize: 2,
+      cursor: first.pageInfo.nextCursor ?? undefined,
+      now: new Date('2026-06-13T12:00:00.000Z')
+    });
+
+    expect(second.pageInfo.asOf).toEqual(asOf);
+    expect(second.items.map((item) => item.searchDocumentId)).toEqual(['doc-a']);
+    expect(second.pageInfo).toMatchObject({
+      hasNextPage: false,
+      hasPreviousPage: true
+    });
+    expect(second.pageInfo.previousCursor).toEqual(expect.any(String));
+    expect(findMany).toHaveBeenNthCalledWith(2, expect.objectContaining({
+      orderBy: [{ timestamp: 'desc' }, { id: 'desc' }],
+      where: {
+        AND: expect.arrayContaining([
+          { firstArchivedAt: { lte: asOf } },
+          {
+            OR: [
+              { timestamp: { lt: sameTimestamp } },
+              { timestamp: sameTimestamp, id: { lt: 'doc-b' } }
+            ]
+          }
+        ])
+      }
+    }));
+  });
+
+  it('supports a backward page cursor and rejects tampered or filter-mismatched cursors', async () => {
+    const asOf = new Date('2026-06-12T12:00:00.000Z');
+    const findMany = vi.fn()
+      .mockResolvedValueOnce([
+        pageArchiveRow({ id: 'doc-4', waMsgId: 'msg-4', timestamp: new Date('2026-06-12T10:04:00.000Z') }),
+        pageArchiveRow({ id: 'doc-3', waMsgId: 'msg-3', timestamp: new Date('2026-06-12T10:03:00.000Z') }),
+        pageArchiveRow({ id: 'doc-2', waMsgId: 'msg-2', timestamp: new Date('2026-06-12T10:02:00.000Z') })
+      ])
+      .mockResolvedValueOnce([
+        pageArchiveRow({ id: 'doc-2', waMsgId: 'msg-2', timestamp: new Date('2026-06-12T10:02:00.000Z') }),
+        pageArchiveRow({ id: 'doc-1', waMsgId: 'msg-1', timestamp: new Date('2026-06-12T10:01:00.000Z') })
+      ])
+      .mockResolvedValueOnce([
+        pageArchiveRow({ id: 'doc-3', waMsgId: 'msg-3', timestamp: new Date('2026-06-12T10:03:00.000Z') }),
+        pageArchiveRow({ id: 'doc-4', waMsgId: 'msg-4', timestamp: new Date('2026-06-12T10:04:00.000Z') })
+      ]);
+    const service = new ChatArchiveService({
+      waMessageSearchDocument: { findMany }
+    } as never, 'test-bot', {
+      runtimeBindingId: 'test-bot',
+      identityAddresses: new IdentityAddressTestDouble()
+    });
+    const first = await service.listMessagePage({ chatId: 'group@g.us', pageSize: 2, now: asOf });
+    const second = await service.listMessagePage({
+      chatId: 'group@g.us',
+      pageSize: 2,
+      cursor: first.pageInfo.nextCursor ?? undefined
+    });
+    const backward = await service.listMessagePage({
+      chatId: 'group@g.us',
+      pageSize: 2,
+      cursor: second.pageInfo.previousCursor ?? undefined
+    });
+
+    expect(backward.items.map((item) => item.searchDocumentId)).toEqual(['doc-4', 'doc-3']);
+    expect(findMany).toHaveBeenNthCalledWith(3, expect.objectContaining({
+      orderBy: [{ timestamp: 'asc' }, { id: 'asc' }]
+    }));
+
+    const cursor = first.pageInfo.nextCursor ?? '';
+    const tampered = `${cursor.slice(0, -1)}${cursor.endsWith('a') ? 'b' : 'a'}`;
+    await expect(service.listMessagePage({
+      chatId: 'group@g.us',
+      pageSize: 2,
+      cursor: tampered
+    })).rejects.toMatchObject({ code: 'INVALID_CHAT_ARCHIVE_MESSAGE_PAGE_CURSOR' });
+    await expect(service.listMessagePage({
+      chatId: 'different@g.us',
+      pageSize: 2,
+      cursor
+    })).rejects.toMatchObject({ code: 'INVALID_CHAT_ARCHIVE_MESSAGE_PAGE_CURSOR' });
+    expect(findMany).toHaveBeenCalledTimes(3);
+  });
+
+  it('bounds page body previews and stops before exceeding the response budget', async () => {
+    const bodyText = 'x'.repeat(12_000);
+    const rows = Array.from({ length: 6 }, (_, index) => pageArchiveRow({
+      id: `doc-${index}`,
+      waMsgId: `msg-${index}`,
+      timestamp: new Date(`2026-06-12T10:0${index}:00.000Z`),
+      bodyText
+    }));
+    const service = new ChatArchiveService({
+      waMessageSearchDocument: { findMany: vi.fn(async () => rows) }
+    } as never, 'test-bot', {
+      runtimeBindingId: 'test-bot',
+      identityAddresses: new IdentityAddressTestDouble()
+    });
+
+    const page = await service.listMessagePage({
+      chatId: 'group@g.us',
+      pageSize: 5,
+      bodyPreviewCharacters: 10_000,
+      maxResponseBytes: 32 * 1024,
+      now: new Date('2026-06-12T12:00:00.000Z')
+    });
+
+    expect(page.items.length).toBeGreaterThan(0);
+    expect(page.items.length).toBeLessThan(5);
+    expect(page.items[0]).toMatchObject({
+      bodyLength: 12_000,
+      bodyTruncated: true
+    });
+    expect(page.items[0]?.bodyPreview).toHaveLength(10_000);
+    expect(page.pageInfo).toMatchObject({
+      byteLimitReached: true,
+      hasNextPage: true
+    });
+  });
+
+  it('defaults archive pages to 50 messages and caps requested pages at 100', async () => {
+    const findMany = vi.fn(async () => []);
+    const service = new ChatArchiveService({
+      waMessageSearchDocument: { findMany }
+    } as never, 'test-bot', { runtimeBindingId: 'test-bot' });
+
+    const defaultPage = await service.listMessagePage({
+      chatId: 'group@g.us',
+      now: new Date('2026-06-12T12:00:00.000Z')
+    });
+    const cappedPage = await service.listMessagePage({
+      chatId: 'group@g.us',
+      pageSize: 999,
+      now: new Date('2026-06-12T12:00:00.000Z')
+    });
+
+    expect(defaultPage.pageInfo.pageSize).toBe(50);
+    expect(cappedPage.pageInfo.pageSize).toBe(100);
+    expect(findMany).toHaveBeenNthCalledWith(1, expect.objectContaining({ take: 51 }));
+    expect(findMany).toHaveBeenNthCalledWith(2, expect.objectContaining({ take: 101 }));
+  });
+
   it('lists only the requested chat and consumes the authoritative stable identity resolution', async () => {
     const findMany = vi.fn(async () => [
       {
@@ -2366,6 +2577,7 @@ describe('ChatArchiveService', () => {
     ]);
 
     expect(findMany).toHaveBeenCalledWith(expect.objectContaining({
+      orderBy: [{ timestamp: 'asc' }, { id: 'asc' }],
       where: expect.objectContaining({
         AND: expect.arrayContaining([
           { chatId: { in: ['group@g.us'] } },
@@ -2522,6 +2734,117 @@ describe('ChatArchiveService', () => {
     ]));
     expect(findMany).not.toHaveBeenCalled();
     expect(identityFindMany).not.toHaveBeenCalled();
+  });
+
+  it('measures the same visible filtered messages without loading their bodies', async () => {
+    const aggregate = vi.fn(async () => ({
+      _count: { _all: 4 },
+      _sum: { bodyLength: 1234 }
+    }));
+    const service = new ChatArchiveService({
+      waMessageSearchDocument: { aggregate }
+    } as never, 'test-bot', { runtimeBindingId: 'test-bot' });
+    const since = new Date('2026-06-12T09:00:00.000Z');
+
+    await expect(service.measureMessages({
+      chatId: 'group@g.us',
+      query: '  exact   phrase ',
+      authorWid: 'alice@c.us',
+      hasText: true,
+      since
+    })).resolves.toEqual({
+      messageCount: 4,
+      bodyCharacterCount: 1234
+    });
+
+    expect(aggregate).toHaveBeenCalledWith({
+      where: expect.objectContaining({
+        runtimeBindingId: 'test-bot',
+        redactedAt: null,
+        AND: expect.arrayContaining([
+          { searchText: { contains: 'exact phrase', mode: 'insensitive' } },
+          { chatId: { in: ['group@g.us'] } },
+          { authorWid: 'alice@c.us' },
+          { bodyText: { not: '' } },
+          { timestamp: { gte: since } },
+          {
+            message: {
+              is: {
+                archiveDisposition: {
+                  notIn: ['technical_hidden', 'unsupported_diagnostic']
+                }
+              }
+            }
+          }
+        ])
+      }),
+      _count: { _all: true },
+      _sum: { bodyLength: true }
+    });
+  });
+
+  it('loads one full message detail only within its runtime and chat', async () => {
+    const timestamp = new Date('2026-06-12T10:00:00.000Z');
+    const findFirst = vi.fn(async () => ({
+      ...pageArchiveRow({
+        id: 'search-doc-1',
+        waMsgId: 'msg-1',
+        timestamp,
+        bodyText: 'complete archived body'
+      }),
+      message: {
+        ...pageArchiveRow({ waMsgId: 'msg-1' }).message,
+        reply: null,
+        payloadJson: null
+      },
+      mentions: []
+    }));
+    const service = new ChatArchiveService({
+      waMessageSearchDocument: { findFirst },
+      waMessageReaction: { findMany: vi.fn(async () => []) }
+    } as never, 'test-bot', {
+      runtimeBindingId: 'test-bot',
+      identityAddresses: new IdentityAddressTestDouble()
+    });
+
+    await expect(service.getMessageDetail({
+      chatId: 'group@g.us',
+      searchDocumentId: 'search-doc-1',
+      now: new Date('2026-06-12T12:00:00.000Z')
+    })).resolves.toMatchObject({
+      searchDocumentId: 'search-doc-1',
+      waMsgId: 'msg-1',
+      chatId: 'group@g.us',
+      bodyText: 'complete archived body'
+    });
+
+    expect(findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: {
+        AND: expect.arrayContaining([
+          expect.objectContaining({
+            runtimeBindingId: 'test-bot',
+            AND: expect.arrayContaining([
+              { chatId: { in: ['group@g.us'] } },
+              {
+                message: {
+                  is: {
+                    archiveDisposition: {
+                      notIn: ['technical_hidden', 'unsupported_diagnostic']
+                    }
+                  }
+                }
+              }
+            ])
+          }),
+          { id: 'search-doc-1' }
+        ])
+      }
+    }));
+    await expect(service.getMessageDetail({
+      chatId: 'group@g.us',
+      searchDocumentId: 'search-doc-1',
+      waMsgId: 'msg-1'
+    } as never)).rejects.toThrow(/exactly one message identifier/i);
   });
 
   it('summarizes visible archive types without treating literal bracket text as a placeholder', async () => {
@@ -3026,6 +3349,42 @@ function lastMediaCreate(tx: ReturnType<typeof transactionHarness>): Record<stri
   const calls = tx.waMessageMedia.create.mock.calls as unknown as Array<[{ data?: Record<string, unknown> }]>;
   const call = calls.at(-1)?.[0];
   return call?.data ?? {};
+}
+
+function pageArchiveRow(overrides: {
+  id?: string;
+  waMsgId?: string;
+  timestamp?: Date;
+  bodyText?: string;
+} = {}) {
+  const bodyText = overrides.bodyText ?? 'archived page body';
+  return {
+    id: overrides.id ?? 'search-doc-1',
+    waMessageId: `wa-message-${overrides.id ?? '1'}`,
+    chatId: 'group@g.us',
+    authorWid: null,
+    fromMe: false,
+    timestamp: overrides.timestamp ?? new Date('2026-06-12T10:00:00.000Z'),
+    messageType: 'chat',
+    bodyText,
+    bodyLength: Array.from(bodyText).length,
+    chat: {
+      displayName: 'Group',
+      groupId: 'group-1'
+    },
+    message: {
+      waMsgId: overrides.waMsgId ?? 'msg-1',
+      messageType: 'chat',
+      archiveDisposition: 'user_content',
+      archiveDiagnosticType: null,
+      transportProviderId: null,
+      archiveObservationKind: null,
+      archiveSourceEventId: null,
+      archiveDetectedObjectTypes: null,
+      hasMedia: false,
+      media: []
+    }
+  };
 }
 
 function message(overrides: Partial<NormalizedMessage> = {}): NormalizedMessage {

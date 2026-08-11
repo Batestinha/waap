@@ -170,6 +170,8 @@ export interface ChatArchiveSearchInput {
 }
 
 export interface ChatArchiveListMessagesInput {
+  query?: string | undefined;
+  mode?: ChatArchiveSearchMode | undefined;
   chatId?: string | undefined;
   chatIds?: string[] | undefined;
   authorWid?: string | undefined;
@@ -182,9 +184,91 @@ export interface ChatArchiveListMessagesInput {
   until?: Date | undefined;
   includeExpired?: boolean | undefined;
   includeCommunityRootGroups?: boolean | undefined;
+  excludeHidden?: boolean | undefined;
   limit?: number | undefined;
   order?: 'asc' | 'desc' | undefined;
   now?: Date | undefined;
+}
+
+export interface ChatArchiveMessagePageInput extends Omit<
+  ChatArchiveListMessagesInput,
+  'includeTimelineEventTargets' | 'limit'
+> {
+  pageSize?: number | undefined;
+  cursor?: string | undefined;
+  bodyPreviewCharacters?: number | undefined;
+  maxResponseBytes?: number | undefined;
+}
+
+export interface ChatArchiveMessagePageItem {
+  searchDocumentId: string;
+  waMessageId: string;
+  waMsgId: string;
+  chatId: string;
+  chatDisplayName?: string | null | undefined;
+  groupId?: string | null | undefined;
+  authorWid?: string | null | undefined;
+  authorIdentity?: ChatArchiveAuthorIdentity | undefined;
+  fromMe: boolean;
+  timestamp: Date;
+  messageType: string;
+  archiveDisposition?: ChatArchiveDisposition | undefined;
+  archiveDiagnosticType?: string | undefined;
+  transportProviderId?: string | null | undefined;
+  archiveObservationKind?: string | null | undefined;
+  archiveSourceEventId?: string | null | undefined;
+  archiveDetectedObjectTypes?: string[] | undefined;
+  bodyPreview: string;
+  bodyLength: number;
+  bodyTruncated: boolean;
+  hasMedia: boolean;
+  media?: ChatArchiveMediaSummary[] | undefined;
+}
+
+export interface ChatArchiveMessagePage {
+  items: ChatArchiveMessagePageItem[];
+  pageInfo: {
+    pageSize: number;
+    returnedCount: number;
+    asOf: Date;
+    hasNextPage: boolean;
+    nextCursor: string | null;
+    hasPreviousPage: boolean;
+    previousCursor: string | null;
+    byteLimitReached: boolean;
+  };
+}
+
+export interface ChatArchiveMessageSelectionMetrics {
+  messageCount: number;
+  bodyCharacterCount: number;
+}
+
+interface ChatArchiveMessageDetailFilter {
+  chatId: string;
+  includeExpired?: boolean | undefined;
+  includeCommunityRootGroups?: boolean | undefined;
+  now?: Date | undefined;
+}
+
+export type ChatArchiveMessageDetailInput = ChatArchiveMessageDetailFilter & (
+  | {
+      searchDocumentId: string;
+      waMsgId?: never;
+    }
+  | {
+      searchDocumentId?: never;
+      waMsgId: string;
+    }
+);
+
+export class ChatArchiveMessagePageCursorError extends Error {
+  readonly code = 'INVALID_CHAT_ARCHIVE_MESSAGE_PAGE_CURSOR';
+
+  constructor(message = 'Invalid or incompatible chat archive message page cursor.') {
+    super(message);
+    this.name = 'ChatArchiveMessagePageCursorError';
+  }
 }
 
 export interface ChatArchiveChatSummary {
@@ -374,6 +458,14 @@ export interface ChatArchiveReplayResult {
 
 const DEFAULT_SEARCH_LIMIT = 20;
 const MAX_SEARCH_LIMIT = 100;
+const DEFAULT_MESSAGE_PAGE_LIMIT = 50;
+const MAX_MESSAGE_PAGE_LIMIT = 100;
+const DEFAULT_MESSAGE_PAGE_BODY_PREVIEW_CHARACTERS = 2_000;
+const MAX_MESSAGE_PAGE_BODY_PREVIEW_CHARACTERS = 10_000;
+const DEFAULT_MESSAGE_PAGE_MAX_RESPONSE_BYTES = 512 * 1024;
+const MIN_MESSAGE_PAGE_MAX_RESPONSE_BYTES = 32 * 1024;
+const MAX_MESSAGE_PAGE_MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
+const MESSAGE_PAGE_RESPONSE_ENVELOPE_BYTES = 4 * 1024;
 const DEFAULT_REPLAY_LIMIT = 500;
 const MAX_REPLAY_LIMIT = 5_000;
 const HISTORY_SYNC_PAGE_SIZE = 50;
@@ -1374,6 +1466,133 @@ export class ChatArchiveService {
   }
 
   async listMessages(input: ChatArchiveListMessagesInput = {}): Promise<ChatArchiveSearchResult[]> {
+    const where = await this.messageListWhere(input);
+    if (!where) {
+      return [];
+    }
+
+    const rows = await this.db.waMessageSearchDocument.findMany({
+      where,
+      include: archiveRowInclude(),
+      orderBy: [
+        { timestamp: input.order ?? 'asc' },
+        { id: input.order ?? 'asc' }
+      ],
+      ...(input.limit !== undefined ? { take: clampMessageListLimit(input.limit) } : {})
+    });
+
+    return this.withAuthorIdentities(rows.map(toSearchResult), stateAsOf(input.until, input.now));
+  }
+
+  async listMessagePage(input: ChatArchiveMessagePageInput = {}): Promise<ChatArchiveMessagePage> {
+    const order = input.order ?? 'desc';
+    const filterHash = messagePageFilterHash(this.runtimeBindingId, input, order);
+    const cursor = input.cursor ? decodeMessagePageCursor(input.cursor) : undefined;
+    if (cursor && (cursor.filterHash !== filterHash || cursor.order !== order)) {
+      throw new ChatArchiveMessagePageCursorError();
+    }
+    const snapshotAt = cursor?.snapshotAt ?? validPageDate(input.now ?? new Date(), 'snapshot');
+    const where = await this.messageListWhere({
+      ...input,
+      includeTimelineEventTargets: false,
+      now: snapshotAt
+    }, { excludeHidden: true });
+    const pageSize = normalizeMessagePageLimit(input.pageSize);
+    if (!where) {
+      return emptyMessagePage(snapshotAt, pageSize);
+    }
+
+    const bodyPreviewCharacters = normalizeMessagePageBodyPreviewCharacters(input.bodyPreviewCharacters);
+    const maxResponseBytes = normalizeMessagePageMaxResponseBytes(input.maxResponseBytes);
+    const direction = cursor?.direction ?? 'forward';
+    const queryOrder = direction === 'backward' ? reversePageOrder(order) : order;
+    const rows = await this.db.waMessageSearchDocument.findMany({
+      where: {
+        AND: [
+          where,
+          { firstArchivedAt: { lte: snapshotAt } },
+          ...(cursor ? [messagePageSeekPredicate(cursor, order)] : [])
+        ]
+      },
+      select: archiveMessagePageRowSelect(),
+      orderBy: [
+        { timestamp: queryOrder },
+        { id: queryOrder }
+      ],
+      take: pageSize + 1
+    });
+    const candidateRows = rows.slice(0, pageSize);
+    const candidateItems = await this.withPageAuthorIdentities(
+      candidateRows.map((row) => toMessagePageItem(row, bodyPreviewCharacters))
+    );
+    const boundedItems = boundMessagePageItems(candidateItems, maxResponseBytes);
+    const includedCount = boundedItems.length;
+    const byteLimitReached = includedCount < candidateItems.length;
+    const hasMoreInQueryDirection = rows.length > includedCount;
+    const outputRows = candidateRows.slice(0, includedCount);
+    const messages = direction === 'backward' ? [...boundedItems].reverse() : boundedItems;
+    const orderedRows = direction === 'backward' ? [...outputRows].reverse() : outputRows;
+    const hasPrevious = direction === 'backward' ? hasMoreInQueryDirection : Boolean(cursor);
+    const hasNext = direction === 'backward' ? Boolean(cursor) : hasMoreInQueryDirection;
+    const firstRow = orderedRows[0];
+    const lastRow = orderedRows.at(-1);
+
+    return {
+      items: messages,
+      pageInfo: {
+        pageSize,
+        returnedCount: messages.length,
+        asOf: snapshotAt,
+        hasNextPage: hasNext,
+        nextCursor: hasNext && lastRow
+          ? encodeMessagePageCursor(lastRow, snapshotAt, filterHash, order, 'forward')
+          : null,
+        hasPreviousPage: hasPrevious,
+        previousCursor: hasPrevious && firstRow
+          ? encodeMessagePageCursor(firstRow, snapshotAt, filterHash, order, 'backward')
+          : null,
+        byteLimitReached
+      }
+    };
+  }
+
+  async getMessageDetail(input: ChatArchiveMessageDetailInput): Promise<ChatArchiveSearchResult | null> {
+    const chatId = input.chatId.trim();
+    const searchDocumentId = input.searchDocumentId?.trim();
+    const waMsgId = input.waMsgId?.trim();
+    if (!chatId || Boolean(searchDocumentId) === Boolean(waMsgId)) {
+      throw new TypeError('Chat archive message detail requires a chat ID and exactly one message identifier.');
+    }
+    const where = await this.messageListWhere({
+      chatId,
+      includeExpired: input.includeExpired,
+      includeCommunityRootGroups: input.includeCommunityRootGroups,
+      now: input.now
+    }, { excludeHidden: true });
+    if (!where) {
+      return null;
+    }
+    const row = await this.db.waMessageSearchDocument.findFirst({
+      where: {
+        AND: [
+          where,
+          ...(searchDocumentId ? [{ id: searchDocumentId }] : []),
+          ...(waMsgId ? [{ message: { is: { waMsgId } } }] : [])
+        ]
+      },
+      include: archiveRowInclude()
+    });
+    if (!row) {
+      return null;
+    }
+    const [result] = await this.withAuthorIdentities([toSearchResult(row)], input.now ?? new Date());
+    return result ?? null;
+  }
+
+  private async messageListWhere(
+    input: ChatArchiveListMessagesInput,
+    options: { excludeHidden?: boolean | undefined } = {}
+  ): Promise<Prisma.WaMessageSearchDocumentWhereInput | null> {
     const chatIdFilter = await this.resolveSearchChatIds({
       query: '*',
       chatIds: [
@@ -1383,7 +1602,7 @@ export class ChatArchiveService {
       includeCommunityRootGroups: input.includeCommunityRootGroups
     });
     if (chatIdFilter.kind === 'none') {
-      return [];
+      return null;
     }
     const communityRootExclusion = await this.communityRootGroupSearchPredicate(input);
     const timelineTargetWaMsgIds = input.includeTimelineEventTargets
@@ -1393,42 +1612,46 @@ export class ChatArchiveService {
       ...(input.since ? { gte: input.since } : {}),
       ...(input.until ? { lt: input.until } : {})
     };
+    const query = normalizeBodyText(input.query ?? '');
+    const authorWid = input.authorWid?.trim();
+    const mentionedWid = input.mentionedWid?.trim();
 
-    const where: Prisma.WaMessageSearchDocumentWhereInput = {
+    return {
       runtimeBindingId: this.runtimeBindingId,
       redactedAt: null,
       AND: [
         communityRootExclusion,
         expirationPredicate(input),
+        ...(options.excludeHidden === true || input.excludeHidden === true
+          ? [{
+              message: {
+                is: {
+                  archiveDisposition: {
+                    notIn: ['technical_hidden', 'unsupported_diagnostic']
+                  }
+                }
+              }
+            }]
+          : []),
+        ...(query ? [searchPredicate(query, input.mode ?? 'literal')] : []),
         ...(chatIdFilter.kind === 'some' ? [{ chatId: { in: chatIdFilter.chatIds } }] : []),
-        ...(input.authorWid ? [{ authorWid: input.authorWid }] : []),
-        ...(input.mentionedWid ? [{ mentions: { some: { mentionedWid: input.mentionedWid } } }] : []),
+        ...(authorWid ? [{ authorWid }] : []),
+        ...(mentionedWid ? [{ mentions: { some: { mentionedWid } } }] : []),
         ...(input.fromMe !== undefined ? [{ fromMe: input.fromMe }] : []),
         ...(input.hasText === true ? [{ bodyText: { not: '' } }] : []),
         ...(input.excludeCommandLike === true ? [{ NOT: { bodyText: { startsWith: '/' } } }] : []),
         ...(Object.keys(timestampWindow).length > 0
-          ? [{
-              OR: [
-                { timestamp: timestampWindow },
-                ...(timelineTargetWaMsgIds.length > 0
-                  ? [{ message: { waMsgId: { in: timelineTargetWaMsgIds } } }]
-                  : [])
-              ]
-            }]
+          ? timelineTargetWaMsgIds.length > 0
+            ? [{
+                OR: [
+                  { timestamp: timestampWindow },
+                  { message: { waMsgId: { in: timelineTargetWaMsgIds } } }
+                ]
+              }]
+            : [{ timestamp: timestampWindow }]
           : [])
       ]
     };
-
-    const rows = await this.db.waMessageSearchDocument.findMany({
-      where,
-      include: archiveRowInclude(),
-      orderBy: {
-        timestamp: input.order ?? 'asc'
-      },
-      ...(input.limit !== undefined ? { take: clampMessageListLimit(input.limit) } : {})
-    });
-
-    return this.withAuthorIdentities(rows.map(toSearchResult), stateAsOf(input.until, input.now));
   }
 
   private async timelineEventTargetWaMsgIds(input: ChatArchiveListMessagesInput): Promise<string[]> {
@@ -1476,67 +1699,41 @@ export class ChatArchiveService {
   }
 
   async countMessages(input: ChatArchiveListMessagesInput = {}): Promise<number> {
-    const chatIdFilter = await this.resolveSearchChatIds({
-      query: '*',
-      chatIds: [
-        ...(input.chatId ? [input.chatId] : []),
-        ...(input.chatIds ?? [])
-      ],
-      includeCommunityRootGroups: input.includeCommunityRootGroups
-    });
-    if (chatIdFilter.kind === 'none') {
+    const where = await this.messageListWhere(input, { excludeHidden: true });
+    if (!where) {
       return 0;
     }
-    const communityRootExclusion = await this.communityRootGroupSearchPredicate(input);
-
-    const where: Prisma.WaMessageSearchDocumentWhereInput = {
-      runtimeBindingId: this.runtimeBindingId,
-      redactedAt: null,
-      AND: [
-        communityRootExclusion,
-        expirationPredicate(input),
-        ...(chatIdFilter.kind === 'some' ? [{ chatId: { in: chatIdFilter.chatIds } }] : []),
-        ...(input.authorWid ? [{ authorWid: input.authorWid }] : []),
-        ...(input.mentionedWid ? [{ mentions: { some: { mentionedWid: input.mentionedWid } } }] : []),
-        ...(input.since ? [{ timestamp: { gte: input.since } }] : []),
-        ...(input.until ? [{ timestamp: { lt: input.until } }] : [])
-      ]
-    };
 
     return this.db.waMessageSearchDocument.count({ where });
   }
 
-  async summarizeMessageTypes(input: ChatArchiveListMessagesInput = {}): Promise<ChatArchiveMessageTypeSummary> {
-    const chatIdFilter = await this.resolveSearchChatIds({
-      query: '*',
-      chatIds: [
-        ...(input.chatId ? [input.chatId] : []),
-        ...(input.chatIds ?? [])
-      ],
-      includeCommunityRootGroups: input.includeCommunityRootGroups
+  async measureMessages(
+    input: ChatArchiveListMessagesInput = {}
+  ): Promise<ChatArchiveMessageSelectionMetrics> {
+    const where = await this.messageListWhere(input, { excludeHidden: true });
+    if (!where) {
+      return { messageCount: 0, bodyCharacterCount: 0 };
+    }
+    const aggregate = await this.db.waMessageSearchDocument.aggregate({
+      where,
+      _count: { _all: true },
+      _sum: { bodyLength: true }
     });
-    if (chatIdFilter.kind === 'none') {
+    return {
+      messageCount: aggregate._count._all,
+      bodyCharacterCount: aggregate._sum.bodyLength ?? 0
+    };
+  }
+
+  async summarizeMessageTypes(input: ChatArchiveListMessagesInput = {}): Promise<ChatArchiveMessageTypeSummary> {
+    const where = await this.messageListWhere(input);
+    if (!where) {
       return {
         messageCount: 0,
         messageTypeCounts: {},
         placeholderMessageTypeCounts: {}
       };
     }
-    const communityRootExclusion = await this.communityRootGroupSearchPredicate(input);
-
-    const where: Prisma.WaMessageSearchDocumentWhereInput = {
-      runtimeBindingId: this.runtimeBindingId,
-      redactedAt: null,
-      AND: [
-        communityRootExclusion,
-        expirationPredicate(input),
-        ...(chatIdFilter.kind === 'some' ? [{ chatId: { in: chatIdFilter.chatIds } }] : []),
-        ...(input.authorWid ? [{ authorWid: input.authorWid }] : []),
-        ...(input.mentionedWid ? [{ mentions: { some: { mentionedWid: input.mentionedWid } } }] : []),
-        ...(input.since ? [{ timestamp: { gte: input.since } }] : []),
-        ...(input.until ? [{ timestamp: { lt: input.until } }] : [])
-      ]
-    };
 
     const [rows, placeholderRows] = await Promise.all([
       this.db.waMessageSearchDocument.groupBy({
@@ -2575,6 +2772,21 @@ export class ChatArchiveService {
     return names;
   }
 
+  private async withPageAuthorIdentities(
+    items: ChatArchiveMessagePageItem[]
+  ): Promise<ChatArchiveMessagePageItem[]> {
+    const authorWids = uniqueStrings(items.flatMap((item) => item.authorWid ? [item.authorWid] : []));
+    const identitiesByWid = authorWids.length > 0
+      ? await this.authorIdentities(authorWids)
+      : new Map<string, ChatArchiveAuthorIdentity>();
+    return items.map((item) => ({
+      ...item,
+      ...(item.authorWid
+        ? { authorIdentity: requiredAuthorIdentity(identitiesByWid, item.authorWid) }
+        : {})
+    }));
+  }
+
   private groupChatWhere(chatId: string): Prisma.GroupRegistryWhereUniqueInput {
     return {
       runtimeBindingId_chatId: {
@@ -2866,6 +3078,22 @@ type ArchiveRow = Prisma.WaMessageSearchDocumentGetPayload<{
   include: ReturnType<typeof archiveRowInclude>;
 }>;
 
+type ArchiveMessagePageRow = Prisma.WaMessageSearchDocumentGetPayload<{
+  select: ReturnType<typeof archiveMessagePageRowSelect>;
+}>;
+
+type ChatArchiveMessagePageOrder = 'asc' | 'desc';
+type ChatArchiveMessagePageDirection = 'forward' | 'backward';
+
+interface DecodedChatArchiveMessagePageCursor {
+  snapshotAt: Date;
+  filterHash: string;
+  order: ChatArchiveMessagePageOrder;
+  direction: ChatArchiveMessagePageDirection;
+  timestamp: Date;
+  id: string;
+}
+
 interface ArchiveMediaPlan {
   id: string;
   filename?: string | undefined;
@@ -3019,6 +3247,58 @@ function archiveRowInclude() {
   } satisfies Prisma.WaMessageSearchDocumentInclude;
 }
 
+function archiveMessagePageRowSelect() {
+  return {
+    id: true,
+    waMessageId: true,
+    chatId: true,
+    authorWid: true,
+    fromMe: true,
+    timestamp: true,
+    messageType: true,
+    bodyText: true,
+    bodyLength: true,
+    chat: {
+      select: {
+        displayName: true,
+        groupId: true
+      }
+    },
+    message: {
+      select: {
+        waMsgId: true,
+        messageType: true,
+        archiveDisposition: true,
+        archiveDiagnosticType: true,
+        transportProviderId: true,
+        archiveObservationKind: true,
+        archiveSourceEventId: true,
+        archiveDetectedObjectTypes: true,
+        hasMedia: true,
+        media: {
+          select: {
+            id: true,
+            filename: true,
+            mimeType: true,
+            sizeBytes: true,
+            sha256: true,
+            storageKey: true,
+            retentionClass: true,
+            expiresAt: true,
+            storedAt: true
+          },
+          where: {
+            redactedAt: null
+          },
+          orderBy: {
+            storedAt: 'asc'
+          }
+        }
+      }
+    }
+  } satisfies Prisma.WaMessageSearchDocumentSelect;
+}
+
 function toSearchResult(row: ArchiveRow): ChatArchiveSearchResult {
   const parsedPayload = normalizedMessagePayloadSchema.safeParse(row.message.payloadJson);
   const payload = parsedPayload.success ? parsedPayload.data as NormalizedMessagePayload : undefined;
@@ -3065,6 +3345,43 @@ function toSearchResult(row: ArchiveRow): ChatArchiveSearchResult {
     reactions: [],
     hasMedia: row.message.hasMedia,
     ...(payload ? { payload } : {}),
+    ...(media.length > 0 ? { media } : {})
+  };
+}
+
+function toMessagePageItem(
+  row: ArchiveMessagePageRow,
+  bodyPreviewCharacters: number
+): ChatArchiveMessagePageItem {
+  const bodyCharacters = Array.from(row.bodyText);
+  const previewCharacters = bodyCharacters.slice(0, bodyPreviewCharacters);
+  const bodyPreview = previewCharacters.join('');
+  const media = (row.message.media ?? []).map(toMediaSummary);
+  const archiveDisposition = parseArchiveDisposition(row.message.archiveDisposition);
+  const archiveDetectedObjectTypes = parseArchiveDetectedObjectTypes(row.message.archiveDetectedObjectTypes);
+  return {
+    searchDocumentId: row.id,
+    waMessageId: row.waMessageId,
+    waMsgId: row.message.waMsgId,
+    chatId: row.chatId,
+    chatDisplayName: row.chat.displayName,
+    groupId: row.chat.groupId,
+    authorWid: row.authorWid,
+    fromMe: row.fromMe,
+    timestamp: row.timestamp,
+    messageType: row.message.messageType || row.messageType,
+    ...(archiveDisposition !== 'user_content' ? { archiveDisposition } : {}),
+    ...(row.message.archiveDiagnosticType
+      ? { archiveDiagnosticType: row.message.archiveDiagnosticType }
+      : {}),
+    ...(row.message.transportProviderId ? { transportProviderId: row.message.transportProviderId } : {}),
+    ...(row.message.archiveObservationKind ? { archiveObservationKind: row.message.archiveObservationKind } : {}),
+    ...(row.message.archiveSourceEventId ? { archiveSourceEventId: row.message.archiveSourceEventId } : {}),
+    ...(archiveDetectedObjectTypes.length > 0 ? { archiveDetectedObjectTypes } : {}),
+    bodyPreview,
+    bodyLength: row.bodyLength,
+    bodyTruncated: row.bodyLength > previewCharacters.length,
+    hasMedia: row.message.hasMedia,
     ...(media.length > 0 ? { media } : {})
   };
 }
@@ -3900,6 +4217,236 @@ function toPrismaChatContext(context: ChatContext): PrismaChatContext {
 
 function clampLimit(limit: number | undefined): number {
   return clampPositiveInt(limit, DEFAULT_SEARCH_LIMIT, MAX_SEARCH_LIMIT);
+}
+
+function normalizeMessagePageLimit(pageSize: number | undefined): number {
+  return clampPositiveInt(pageSize, DEFAULT_MESSAGE_PAGE_LIMIT, MAX_MESSAGE_PAGE_LIMIT);
+}
+
+function normalizeMessagePageBodyPreviewCharacters(value: number | undefined): number {
+  return Number.isInteger(value) && value !== undefined && value >= 0
+    ? Math.min(value, MAX_MESSAGE_PAGE_BODY_PREVIEW_CHARACTERS)
+    : DEFAULT_MESSAGE_PAGE_BODY_PREVIEW_CHARACTERS;
+}
+
+function normalizeMessagePageMaxResponseBytes(value: number | undefined): number {
+  return Number.isInteger(value) && value !== undefined && value > 0
+    ? Math.max(MIN_MESSAGE_PAGE_MAX_RESPONSE_BYTES, Math.min(value, MAX_MESSAGE_PAGE_MAX_RESPONSE_BYTES))
+    : DEFAULT_MESSAGE_PAGE_MAX_RESPONSE_BYTES;
+}
+
+function reversePageOrder(order: ChatArchiveMessagePageOrder): ChatArchiveMessagePageOrder {
+  return order === 'asc' ? 'desc' : 'asc';
+}
+
+function messagePageSeekPredicate(
+  cursor: DecodedChatArchiveMessagePageCursor,
+  order: ChatArchiveMessagePageOrder
+): Prisma.WaMessageSearchDocumentWhereInput {
+  const forward = cursor.direction === 'forward';
+  const greaterThan = (order === 'asc') === forward;
+  return greaterThan
+    ? {
+        OR: [
+          { timestamp: { gt: cursor.timestamp } },
+          { timestamp: cursor.timestamp, id: { gt: cursor.id } }
+        ]
+      }
+    : {
+        OR: [
+          { timestamp: { lt: cursor.timestamp } },
+          { timestamp: cursor.timestamp, id: { lt: cursor.id } }
+        ]
+      };
+}
+
+function messagePageFilterHash(
+  runtimeBindingId: string,
+  input: ChatArchiveMessagePageInput,
+  order: ChatArchiveMessagePageOrder
+): string {
+  const query = normalizeBodyText(input.query ?? '');
+  const chatIds = uniqueStrings([
+    ...(input.chatId ? [input.chatId] : []),
+    ...(input.chatIds ?? [])
+  ]).sort();
+  return createHash('sha256').update(JSON.stringify({
+    version: 1,
+    runtimeBindingId,
+    chatIds,
+    query,
+    mode: query ? input.mode ?? 'literal' : null,
+    authorWid: input.authorWid?.trim() || null,
+    mentionedWid: input.mentionedWid?.trim() || null,
+    fromMe: input.fromMe ?? null,
+    hasText: input.hasText === true,
+    excludeCommandLike: input.excludeCommandLike === true,
+    since: input.since ? validPageDate(input.since, 'since').toISOString() : null,
+    until: input.until ? validPageDate(input.until, 'until').toISOString() : null,
+    includeExpired: input.includeExpired === true,
+    includeCommunityRootGroups: input.includeCommunityRootGroups === true,
+    order
+  })).digest('hex');
+}
+
+function encodeMessagePageCursor(
+  row: Pick<ArchiveMessagePageRow, 'id' | 'timestamp'>,
+  snapshotAt: Date,
+  filterHash: string,
+  order: ChatArchiveMessagePageOrder,
+  direction: ChatArchiveMessagePageDirection
+): string {
+  const core = {
+    v: 1,
+    s: snapshotAt.toISOString(),
+    f: filterHash,
+    o: order,
+    d: direction,
+    t: row.timestamp.toISOString(),
+    i: row.id
+  } as const;
+  const payload = {
+    ...core,
+    c: messagePageCursorChecksum(core)
+  };
+  return Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+}
+
+function decodeMessagePageCursor(value: string): DecodedChatArchiveMessagePageCursor {
+  try {
+    if (!value || value.length > 2_048 || !/^[A-Za-z0-9_-]+$/.test(value)) {
+      throw new Error('invalid encoding');
+    }
+    const decoded = Buffer.from(value, 'base64url');
+    if (decoded.toString('base64url') !== value) {
+      throw new Error('non-canonical encoding');
+    }
+    const parsed = JSON.parse(decoded.toString('utf8')) as unknown;
+    if (!isMessagePageCursorRecord(parsed)) {
+      throw new Error('invalid payload');
+    }
+    const keys = Object.keys(parsed).sort();
+    if (keys.join(',') !== 'c,d,f,i,o,s,t,v') {
+      throw new Error('unexpected payload fields');
+    }
+    if (
+      parsed.v !== 1
+      || typeof parsed.f !== 'string'
+      || !/^[a-f0-9]{64}$/.test(parsed.f)
+      || (parsed.o !== 'asc' && parsed.o !== 'desc')
+      || (parsed.d !== 'forward' && parsed.d !== 'backward')
+      || typeof parsed.i !== 'string'
+      || !parsed.i.trim()
+      || parsed.i !== parsed.i.trim()
+      || parsed.i.length > 256
+      || typeof parsed.c !== 'string'
+    ) {
+      throw new Error('invalid payload values');
+    }
+    const snapshotAt = parseCanonicalPageDate(parsed.s, 'snapshot');
+    const timestamp = parseCanonicalPageDate(parsed.t, 'position');
+    const core = {
+      v: 1,
+      s: snapshotAt.toISOString(),
+      f: parsed.f,
+      o: parsed.o,
+      d: parsed.d,
+      t: timestamp.toISOString(),
+      i: parsed.i
+    } as const;
+    if (parsed.c !== messagePageCursorChecksum(core)) {
+      throw new Error('checksum mismatch');
+    }
+    return {
+      snapshotAt,
+      filterHash: parsed.f,
+      order: parsed.o,
+      direction: parsed.d,
+      timestamp,
+      id: parsed.i
+    };
+  } catch (error) {
+    if (error instanceof ChatArchiveMessagePageCursorError) {
+      throw error;
+    }
+    throw new ChatArchiveMessagePageCursorError();
+  }
+}
+
+function messagePageCursorChecksum(input: {
+  v: 1;
+  s: string;
+  f: string;
+  o: ChatArchiveMessagePageOrder;
+  d: ChatArchiveMessagePageDirection;
+  t: string;
+  i: string;
+}): string {
+  return createHash('sha256').update(JSON.stringify(input)).digest('base64url').slice(0, 24);
+}
+
+function isMessagePageCursorRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function parseCanonicalPageDate(value: unknown, label: string): Date {
+  if (typeof value !== 'string') {
+    throw new ChatArchiveMessagePageCursorError(`Invalid chat archive cursor ${label}.`);
+  }
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.valueOf()) || parsed.toISOString() !== value) {
+    throw new ChatArchiveMessagePageCursorError(`Invalid chat archive cursor ${label}.`);
+  }
+  return parsed;
+}
+
+function validPageDate(value: Date, label: string): Date {
+  if (!(value instanceof Date) || Number.isNaN(value.valueOf())) {
+    throw new RangeError(`Chat archive message page ${label} must be a valid date.`);
+  }
+  return value;
+}
+
+function boundMessagePageItems(
+  items: ChatArchiveMessagePageItem[],
+  maxResponseBytes: number
+): ChatArchiveMessagePageItem[] {
+  const bounded: ChatArchiveMessagePageItem[] = [];
+  let estimatedBytes = MESSAGE_PAGE_RESPONSE_ENVELOPE_BYTES;
+  for (const original of items) {
+    let item = original;
+    let itemBytes = Buffer.byteLength(JSON.stringify(item), 'utf8') + 1;
+    if (bounded.length === 0 && estimatedBytes + itemBytes > maxResponseBytes && item.bodyPreview) {
+      item = {
+        ...item,
+        bodyPreview: '',
+        bodyTruncated: item.bodyLength > 0
+      };
+      itemBytes = Buffer.byteLength(JSON.stringify(item), 'utf8') + 1;
+    }
+    if (bounded.length > 0 && estimatedBytes + itemBytes > maxResponseBytes) {
+      break;
+    }
+    bounded.push(item);
+    estimatedBytes += itemBytes;
+  }
+  return bounded;
+}
+
+function emptyMessagePage(snapshotAt: Date, pageSize: number): ChatArchiveMessagePage {
+  return {
+    items: [],
+    pageInfo: {
+      pageSize,
+      returnedCount: 0,
+      asOf: snapshotAt,
+      hasNextPage: false,
+      nextCursor: null,
+      hasPreviousPage: false,
+      previousCursor: null,
+      byteLimitReached: false
+    }
+  };
 }
 
 function clampMessageListLimit(limit: number | undefined): number {
