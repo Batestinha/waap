@@ -415,7 +415,8 @@ describe('PluginCommunityOperations', () => {
       'child@g.us',
       'community@g.us',
       [CREATOR_EVIDENCE],
-      []
+      [],
+      { mutationPolicy: 'verify_only' }
     );
     expect(groups.registerLinkedCommunityChild).toHaveBeenCalledWith({
       childChatId: 'child@g.us',
@@ -530,7 +531,8 @@ describe('PluginCommunityOperations', () => {
       'child@g.us',
       'community@g.us',
       [CREATOR_EVIDENCE],
-      []
+      [],
+      { mutationPolicy: 'verify_only' }
     );
     expect(transport.reconcileGroupSettings).toHaveBeenCalledWith('child@g.us', {
       disappearingMessagesSeconds: 604800,
@@ -622,7 +624,8 @@ describe('PluginCommunityOperations', () => {
       'child@g.us',
       'community@g.us',
       [CREATOR_EVIDENCE],
-      []
+      [],
+      { mutationPolicy: 'verify_only' }
     );
     expect(calls).toEqual([
       'create',
@@ -902,7 +905,8 @@ describe('PluginCommunityOperations', () => {
       'child@g.us',
       'community@g.us',
       [CREATOR_EVIDENCE],
-      []
+      [],
+      { mutationPolicy: 'verify_only' }
     );
     expect(calls).toEqual([
       'create',
@@ -916,7 +920,7 @@ describe('PluginCommunityOperations', () => {
     ]);
   });
 
-  it('creates a standalone candidate before first-class linking and attendee reconciliation', async () => {
+  it('creates an atomic linked-parent candidate before link readback and attendee reconciliation', async () => {
     const calls: string[] = [];
     const transport = {
       reconcileGroupSettings: groupSettingsReconciler(calls),
@@ -998,7 +1002,8 @@ describe('PluginCommunityOperations', () => {
       'child@g.us',
       'community@g.us',
       [CREATOR_EVIDENCE],
-      []
+      [],
+      { mutationPolicy: 'verify_only' }
     );
     expect(groups.registerLinkedCommunityChild).toHaveBeenCalledWith({
       childChatId: 'child@g.us',
@@ -1021,7 +1026,7 @@ describe('PluginCommunityOperations', () => {
     ]);
   });
 
-  it('keeps attendees out of candidate creation and reconciles them only after linking', async () => {
+  it('keeps attendees out of atomic candidate creation and reconciles them after parent verification', async () => {
     const calls: string[] = [];
     const transport = {
       reconcileGroupSettings: groupSettingsReconciler(),
@@ -1083,7 +1088,8 @@ describe('PluginCommunityOperations', () => {
       'child@g.us',
       'community@g.us',
       [CREATOR_EVIDENCE],
-      []
+      [],
+      { mutationPolicy: 'verify_only' }
     );
     expect(groups.registerLinkedCommunityChild).toHaveBeenCalledWith({
       childChatId: 'child@g.us',
@@ -1179,7 +1185,8 @@ describe('PluginCommunityOperations', () => {
       'child@g.us',
       'community@g.us',
       [customCreatorEvidence],
-      []
+      [],
+      { mutationPolicy: 'verify_only' }
     );
   });
 
@@ -1262,7 +1269,8 @@ describe('PluginCommunityOperations', () => {
       'child@g.us',
       'community@g.us',
       [CREATOR_EVIDENCE],
-      []
+      [],
+      { mutationPolicy: 'verify_only' }
     );
     expect(calls).toEqual(['create', 'link', 'add:friend@lid']);
   });
@@ -1858,7 +1866,8 @@ describe('PluginCommunityOperations', () => {
       'child@g.us',
       'community@g.us',
       [CREATOR_EVIDENCE],
-      []
+      [],
+      { mutationPolicy: 'verify_only' }
     );
     expect(groups.registerLinkedCommunityChild).toHaveBeenCalledTimes(1);
     expect(calls).toEqual([
@@ -2153,7 +2162,7 @@ describe('PluginCommunityOperations', () => {
     expect(calls).toEqual(['create', 'attach']);
   });
 
-  it('resumes through the first-class link operation and recreates revoked invitations after linking', async () => {
+  it('resumes through readback-only link verification and recreates revoked invitations afterward', async () => {
     const calls: string[] = [];
     const transport = {
       createCommunitySubgroupCandidate: vi.fn(),
@@ -2298,7 +2307,8 @@ describe('PluginCommunityOperations', () => {
       'child@g.us',
       'community@g.us',
       [CREATOR_EVIDENCE],
-      []
+      [],
+      { mutationPolicy: 'verify_only' }
     );
     expect(groups.attach).toHaveBeenCalledWith('scope-1', 'child@g.us', 'Launch Crew');
     expect(groups.registerLinkedCommunityChild).toHaveBeenCalledWith(expect.objectContaining({
@@ -2410,7 +2420,8 @@ describe('PluginCommunityOperations', () => {
       'child@g.us',
       'community@g.us',
       [CREATOR_EVIDENCE],
-      []
+      [],
+      { mutationPolicy: 'verify_only' }
     );
     expect(calls).toEqual([
       'attach',
@@ -2650,12 +2661,13 @@ describe('PluginCommunityOperations', () => {
       'child@g.us',
       'community@g.us',
       [CREATOR_EVIDENCE],
-      []
+      [],
+      { mutationPolicy: 'verify_only' }
     );
     expect(groups.registerLinkedCommunityChild).not.toHaveBeenCalled();
   });
 
-  it('fails before checkpoint when standalone candidate creation fails', async () => {
+  it('fails before checkpoint when atomic candidate creation fails', async () => {
     const calls: string[] = [];
     const transport = {
       getGroupCapabilities: vi.fn(async () => capabilities()),
@@ -2764,13 +2776,14 @@ describe('PluginCommunityOperations', () => {
       'child@g.us',
       'community@g.us',
       [CREATOR_EVIDENCE],
-      []
+      [],
+      { mutationPolicy: 'verify_only' }
     );
     expect(addParticipant).not.toHaveBeenCalled();
     expect(registerLinkedCommunityChild).toHaveBeenCalledTimes(1);
   });
 
-  it('records an authoritative identity failure after linking and still registers the child', async () => {
+  it('records an authoritative identity failure after link verification and still registers the child', async () => {
     const calls: string[] = [];
     const registerLinkedCommunityChild = vi.fn(async () => {
       calls.push('register');
@@ -2836,7 +2849,7 @@ describe('PluginCommunityOperations', () => {
     expect(calls.filter((call) => call === 'resolve').length).toBeGreaterThan(0);
   });
 
-  it('records a hard attendee add failure after linking and still registers the child', async () => {
+  it('records a hard attendee add failure after link verification and still registers the child', async () => {
     const calls: string[] = [];
     const ops = createPluginCommunityOperations({
       db: {} as never,

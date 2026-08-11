@@ -56,6 +56,7 @@ import type {
   CommunityGroupSuggestionRejectionResult,
   CommunityLinkedGroup,
   CommunityPendingInviteV4ClearResult,
+  CommunitySubgroupLinkOptions,
   CommunitySubgroupLinkRearmResult,
   CreateCommunityOptions,
   CreatedCommunity,
@@ -226,6 +227,8 @@ interface BaileysCommunityMutationLedgerEntry {
   observationCount: number;
   negativeObservationCount: number;
   lastMutationOutcome: BaileysCommunityMutationOutcome;
+  /** Atomic subgroup origin: this relationship is permanently readback-only until an explicit unlink. */
+  readbackOnly?: true | undefined;
   recordedAt: string;
 }
 
@@ -1355,7 +1358,8 @@ export class BaileysAdapter implements TransportAdapter {
     childGroupJid: string,
     parentCommunityJid: string,
     expectedParticipantEvidence: readonly GroupParticipantIdentityEvidence[] = [],
-    pendingInviteV4ProviderEvidence: readonly PendingInviteV4ProviderEvidence[] = []
+    pendingInviteV4ProviderEvidence: readonly PendingInviteV4ProviderEvidence[] = [],
+    options: CommunitySubgroupLinkOptions = {}
   ): Promise<void> {
     const childJid = requireBaileysGroupJid(childGroupJid);
     const parentJid = requireBaileysGroupJid(parentCommunityJid);
@@ -1367,7 +1371,8 @@ export class BaileysAdapter implements TransportAdapter {
         parentJid,
         operationGeneration,
         expectedParticipantEvidence,
-        pendingInviteV4ProviderEvidence
+        pendingInviteV4ProviderEvidence,
+        options.mutationPolicy ?? 'allow'
       );
     });
   }
@@ -2019,6 +2024,7 @@ export class BaileysAdapter implements TransportAdapter {
         // No standalone <links> mutation was attempted. The atomic create
         // consumes that mutation budget by carrying linked_parent itself.
         lastMutationOutcome: 'not_attempted',
+        readbackOnly: true,
         recordedAt: new Date().toISOString()
       },
       operationGeneration
@@ -2236,7 +2242,8 @@ export class BaileysAdapter implements TransportAdapter {
     parentCommunityJid: string,
     operationGeneration: number,
     expectedParticipantEvidence: readonly GroupParticipantIdentityEvidence[] = [],
-    pendingInviteV4ProviderEvidence: readonly PendingInviteV4ProviderEvidence[] = []
+    pendingInviteV4ProviderEvidence: readonly PendingInviteV4ProviderEvidence[] = [],
+    mutationPolicy: NonNullable<CommunitySubgroupLinkOptions['mutationPolicy']> = 'allow'
   ): Promise<void> {
     const childJid = requireBaileysGroupJid(childGroupJid);
     const parentJid = requireBaileysGroupJid(parentCommunityJid);
@@ -2244,58 +2251,124 @@ export class BaileysAdapter implements TransportAdapter {
       groupParticipantIdentityEvidenceSchema.parse(value));
     this.assertCommunityMutationGeneration(operationGeneration);
     const ledgerKey = communityMutationLedgerKey(childJid, parentJid);
-    const persistedMutation = await this.communityMutationLedgerEntry(
+    let persistedMutation = await this.communityMutationLedgerEntry(
       ledgerKey,
       operationGeneration
     );
-    if (persistedMutation) {
-      if (persistedMutation.operation !== operation) {
-        const observation = await this.observeCommunityLinkWithBaileys(
-          childJid,
-          parentJid,
-          operationGeneration
-        );
-        if (communityLinkObservationMatches(observation.state, operation)) {
-          await this.deleteCommunityMutationLedgerEntry(ledgerKey, operationGeneration);
-          return;
-        }
-        if (communityLinkObservationMatches(observation.state, persistedMutation.operation)) {
-          await this.deleteCommunityMutationLedgerEntry(ledgerKey, operationGeneration);
-        } else {
-          const operatorRequired = {
-            ...persistedMutation,
-            state: 'operator_required',
-            observationCount: Math.min(
-              persistedMutation.observationCount + 1,
-              BAILEYS_COMMUNITY_VERIFY_ONLY_MAX_OBSERVATIONS
-            ),
-            negativeObservationCount: 0,
-            recordedAt: new Date().toISOString()
-          } satisfies BaileysCommunityMutationLedgerEntry;
-          await this.putCommunityMutationLedgerEntry(
-            ledgerKey,
-            operatorRequired,
+    if (persistedMutation && persistedMutation.operation !== operation) {
+      const observation = await this.observeCommunityLinkWithBaileys(
+        childJid,
+        parentJid,
+        operationGeneration
+      );
+      if (communityLinkObservationMatches(observation.state, operation)) {
+        if (operation === 'link' && mutationPolicy === 'verify_only') {
+          await this.checkpointAtomicCommunitySubgroupLink(
+            childJid,
+            parentJid,
             operationGeneration
           );
-          throw this.communityMutationReconciliationError(
-            operatorRequired,
-            observation,
-            'operator_required',
-            `A requested ${operation} cannot supersede an unresolved durable ` +
-            `${persistedMutation.operation} mutation.`
-          );
+        } else {
+          await this.deleteCommunityMutationLedgerEntry(ledgerKey, operationGeneration);
         }
+        return;
+      }
+      if (communityLinkObservationMatches(observation.state, persistedMutation.operation)) {
+        await this.deleteCommunityMutationLedgerEntry(ledgerKey, operationGeneration);
+        persistedMutation = undefined;
       } else {
-        const persistedResolved = await this.reconcilePersistedCommunityMutation(
+        const operatorRequired = {
+          ...persistedMutation,
+          state: 'operator_required',
+          observationCount: Math.min(
+            persistedMutation.observationCount + 1,
+            BAILEYS_COMMUNITY_VERIFY_ONLY_MAX_OBSERVATIONS
+          ),
+          negativeObservationCount: 0,
+          recordedAt: new Date().toISOString()
+        } satisfies BaileysCommunityMutationLedgerEntry;
+        await this.putCommunityMutationLedgerEntry(
           ledgerKey,
-          persistedMutation,
-          operationGeneration,
-          participantEvidence,
-          pendingInviteV4ProviderEvidence
+          operatorRequired,
+          operationGeneration
         );
-        if (persistedResolved) {
-          return;
-        }
+        throw this.communityMutationReconciliationError(
+          operatorRequired,
+          observation,
+          'operator_required',
+          `A requested ${operation} cannot supersede an unresolved durable ` +
+          `${persistedMutation.operation} mutation.`
+        );
+      }
+    }
+
+    if (operation === 'link' && mutationPolicy === 'verify_only') {
+      const upgradingReadbackOnly = persistedMutation?.readbackOnly !== true;
+      const readbackOnlyEntry = persistedMutation?.operation === 'link'
+        ? {
+            ...persistedMutation,
+            state: persistedMutation.state === 'operator_required'
+              ? 'operator_required' as const
+              : 'verify_only' as const,
+            mutationEpoch: BAILEYS_COMMUNITY_MUTATION_MAX_EPOCHS,
+            observationCount: upgradingReadbackOnly ? 0 : persistedMutation.observationCount,
+            negativeObservationCount: upgradingReadbackOnly
+              ? 0
+              : persistedMutation.negativeObservationCount,
+            readbackOnly: true as const,
+            recordedAt: new Date().toISOString()
+          }
+        : {
+            operation: 'link' as const,
+            childGroupJid: childJid,
+            parentCommunityJid: parentJid,
+            state: 'verify_only' as const,
+            mutationEpoch: BAILEYS_COMMUNITY_MUTATION_MAX_EPOCHS,
+            observationCount: 0,
+            negativeObservationCount: 0,
+            lastMutationOutcome: 'not_attempted' as const,
+            readbackOnly: true as const,
+            recordedAt: new Date().toISOString()
+          };
+      if (
+        !persistedMutation ||
+        persistedMutation.readbackOnly !== true ||
+        persistedMutation.mutationEpoch !== BAILEYS_COMMUNITY_MUTATION_MAX_EPOCHS ||
+        persistedMutation.state === 'pending' ||
+        persistedMutation.state === 'mutation_allowed'
+      ) {
+        await this.putCommunityMutationLedgerEntry(
+          ledgerKey,
+          readbackOnlyEntry,
+          operationGeneration
+        );
+      }
+      const readbackResolved = await this.reconcilePersistedCommunityMutation(
+        ledgerKey,
+        readbackOnlyEntry,
+        operationGeneration,
+        participantEvidence,
+        pendingInviteV4ProviderEvidence
+      );
+      if (readbackResolved) {
+        return;
+      }
+      throw new TransportProviderUnavailableError(
+        'baileys',
+        `Verify-only community-link reconciliation for ${childJid} returned without a result.`
+      );
+    }
+
+    if (persistedMutation?.operation === operation) {
+      const persistedResolved = await this.reconcilePersistedCommunityMutation(
+        ledgerKey,
+        persistedMutation,
+        operationGeneration,
+        participantEvidence,
+        pendingInviteV4ProviderEvidence
+      );
+      if (persistedResolved) {
+        return;
       }
     }
 
@@ -2377,7 +2450,22 @@ export class BaileysAdapter implements TransportAdapter {
       operationGeneration
     );
     if (communityLinkObservationMatches(observation.state, entry.operation)) {
-      await this.deleteCommunityMutationLedgerEntry(ledgerKey, operationGeneration);
+      if (entry.readbackOnly) {
+        await this.putCommunityMutationLedgerEntry(
+          ledgerKey,
+          {
+            ...entry,
+            state: 'verify_only',
+            mutationEpoch: BAILEYS_COMMUNITY_MUTATION_MAX_EPOCHS,
+            observationCount: 0,
+            negativeObservationCount: 0,
+            recordedAt: new Date().toISOString()
+          },
+          operationGeneration
+        );
+      } else {
+        await this.deleteCommunityMutationLedgerEntry(ledgerKey, operationGeneration);
+      }
       return true;
     }
     if (entry.state === 'operator_required') {
@@ -3261,6 +3349,13 @@ function parseCommunityMutationLedgerFile(value: unknown): BaileysCommunityMutat
       (valueEntry.operation !== 'link' && valueEntry.operation !== 'unlink') ||
       !isBaileysCommunityMutationLedgerState(valueEntry.state) ||
       !isBaileysCommunityMutationOutcome(valueEntry.lastMutationOutcome) ||
+      (valueEntry.readbackOnly !== undefined && valueEntry.readbackOnly !== true) ||
+      (valueEntry.readbackOnly === true && (
+        valueEntry.operation !== 'link' ||
+        valueEntry.mutationEpoch !== BAILEYS_COMMUNITY_MUTATION_MAX_EPOCHS ||
+        valueEntry.state === 'pending' ||
+        valueEntry.state === 'mutation_allowed'
+      )) ||
       typeof valueEntry.childGroupJid !== 'string' ||
       typeof valueEntry.parentCommunityJid !== 'string' ||
       !isIntegerInRange(valueEntry.mutationEpoch, 0, BAILEYS_COMMUNITY_MUTATION_MAX_EPOCHS) ||
@@ -3282,6 +3377,11 @@ function parseCommunityMutationLedgerFile(value: unknown): BaileysCommunityMutat
         'The durable Baileys community mutation ledger contains an invalid entry.'
       );
     }
+    const readbackOnly = valueEntry.readbackOnly === true || (
+      valueEntry.operation === 'link' &&
+      valueEntry.mutationEpoch === BAILEYS_COMMUNITY_MUTATION_MAX_EPOCHS &&
+      valueEntry.lastMutationOutcome === 'not_attempted'
+    );
     const childGroupJid = requireBaileysGroupJid(valueEntry.childGroupJid);
     const parentCommunityJid = requireBaileysGroupJid(valueEntry.parentCommunityJid);
     const key = communityMutationLedgerKey(childGroupJid, parentCommunityJid);
@@ -3301,6 +3401,7 @@ function parseCommunityMutationLedgerFile(value: unknown): BaileysCommunityMutat
       observationCount: valueEntry.observationCount,
       negativeObservationCount: valueEntry.negativeObservationCount,
       lastMutationOutcome: valueEntry.lastMutationOutcome,
+      ...(readbackOnly ? { readbackOnly: true as const } : {}),
       recordedAt: valueEntry.recordedAt
     });
   }

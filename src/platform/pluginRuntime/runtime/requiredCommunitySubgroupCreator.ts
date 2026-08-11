@@ -422,7 +422,8 @@ export async function reconcileAndLinkRequiredCommunitySubgroupCreator(input: {
     reconciliation.created.chatId,
     input.parentCommunityWid,
     [evidence],
-    []
+    [],
+    { mutationPolicy: 'verify_only' }
   );
   return {
     created: {

@@ -881,7 +881,8 @@ async function completeManagedCommunitySubgroup(
       created.chatId,
       input.parentCommunityWid,
       [creatorEvidence],
-      []
+      [],
+      { mutationPolicy: 'verify_only' }
     )
   );
   provisioning = {

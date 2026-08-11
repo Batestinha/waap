@@ -472,7 +472,8 @@ export interface ManagedCommunitySubgroup extends CreatedGroup {
 /**
  * Exact child returned by the atomic linked-parent create boundary. It remains
  * a provisioning candidate until the caller checkpoints it, reconciles the
- * creator/settings, and consumes the transport's verify-only link fence.
+ * creator/settings, and verifies the parent under the transport's durable
+ * readback-only link fence.
  */
 export interface CreatedCommunitySubgroupCandidate extends ManagedCommunitySubgroup {
   intendedParentCommunityJid: string;
@@ -562,6 +563,15 @@ export interface CommunityPendingInviteV4ClearResult {
     };
     status: 'revoked' | 'already_absent';
   }[];
+}
+
+export interface CommunitySubgroupLinkOptions {
+  /**
+   * Managed subgroup creation already submits linked_parent atomically. Its
+   * completion/recovery path may verify that relationship, but must never
+   * fall back to a standalone <links> mutation when provider readback lags.
+   */
+  mutationPolicy?: 'allow' | 'verify_only' | undefined;
 }
 
 /** Exact provider target frozen by a prior invite-v4 result, with IAS evidence for correlation. */
@@ -1228,7 +1238,8 @@ export interface TransportAdapter {
     parentCommunityJid: string,
     expectedParticipantEvidence?: readonly GroupParticipantIdentityEvidence[],
     /** Exact provider targets from prior invite-v4 outcomes, bound to IAS identity evidence. */
-    pendingInviteV4ProviderEvidence?: readonly PendingInviteV4ProviderEvidence[]
+    pendingInviteV4ProviderEvidence?: readonly PendingInviteV4ProviderEvidence[],
+    options?: CommunitySubgroupLinkOptions
   ): Promise<void>;
   unlinkCommunityGroup(childGroupJid: string, parentCommunityJid: string): Promise<void>;
   leaveGroup(chatId: string): Promise<void>;

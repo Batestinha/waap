@@ -4,7 +4,7 @@ import { IdentityAddressTestDouble, identityAddressResolution } from './identity
 import { MockTransportAdapter } from './support/mockTransport';
 
 describe('account runtime community subgroup provisioning', () => {
-  it('links before authoritative attendee resolution and preserves unresolved outcomes', async () => {
+  it('verifies the atomic parent before authoritative attendee resolution and preserves unresolved outcomes', async () => {
     const transport = new MockTransportAdapter();
     const link = vi.spyOn(transport, 'linkCommunityGroup');
     const addParticipant = vi.spyOn(transport, 'addParticipant');
@@ -48,7 +48,8 @@ describe('account runtime community subgroup provisioning', () => {
       'mock-created-community-subgroup-1@g.us',
       'community@g.us',
       [expect.objectContaining({ identityId: 'identity-creator' })],
-      []
+      [],
+      { mutationPolicy: 'verify_only' }
     );
     const firstAttendeeResolutionIndex = resolveStableIdentity.mock.calls.findIndex(
       ([reference]) => reference === 'unresolved@lid' || reference === 'attendee@lid'

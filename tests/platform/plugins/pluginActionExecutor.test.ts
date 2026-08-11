@@ -811,7 +811,7 @@ describe('PluginActionExecutor', () => {
     expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'plugin.action.executed' }));
   });
 
-  it('checkpoints a community child candidate before linking and leaves it standalone when linking fails', async () => {
+  it('checkpoints an atomic community child before readback verification and leaves it incomplete on failure', async () => {
     const transport = new MockTransportAdapter();
     const link = vi.spyOn(transport, 'linkCommunityGroup').mockRejectedValue(
       new Error('semantic community link rejection')
@@ -841,7 +841,8 @@ describe('PluginActionExecutor', () => {
       'mock-created-community-subgroup-1@g.us',
       'community@g.us',
       [expect.objectContaining({ identityId: 'identity-actor' })],
-      []
+      [],
+      { mutationPolicy: 'verify_only' }
     );
     expect(groups.attach.mock.invocationCallOrder[0]).toBeLessThan(link.mock.invocationCallOrder[0]!);
     expect(groups.registerLinkedCommunityChild).not.toHaveBeenCalled();
