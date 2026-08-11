@@ -922,6 +922,70 @@ describe('WhatsmeowRpcAdapter', () => {
     );
   });
 
+  it('claims and executes the durable required-creator operation with exact credentials', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/v1/groups/required-creator/claim')) {
+        return jsonResponse({ status: 'claimed', claimToken: 'one-use token' });
+      }
+      return jsonResponse({
+        participantWid: 'creator@s.whatsapp.net',
+        status: 'invited',
+        statusCode: 403,
+        message: 'private invitation sent',
+        isInviteV4Sent: true,
+        replayed: false
+      });
+    });
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+    const idempotencyKey = 'community-subgroup-required-creator:v1:exact key';
+
+    await expect(adapter.claimRequiredGroupCreatorAdd(
+      'child@g.us',
+      'creator@s.whatsapp.net',
+      idempotencyKey
+    )).resolves.toEqual({ status: 'claimed', claimToken: 'one-use token' });
+    await expect(adapter.addRequiredGroupCreatorOnce(
+      'child@g.us',
+      'creator@s.whatsapp.net',
+      idempotencyKey,
+      'one-use token'
+    )).resolves.toEqual({
+      participantWid: 'creator@s.whatsapp.net',
+      status: 'invited',
+      statusCode: 403,
+      message: 'private invitation sent',
+      isInviteV4Sent: true,
+      replayed: false
+    });
+
+    expect(fetchImpl).toHaveBeenNthCalledWith(
+      1,
+      'http://127.0.0.1:32145/v1/groups/required-creator/claim',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({
+          chatId: 'child@g.us',
+          participantWid: 'creator@s.whatsapp.net',
+          idempotencyKey
+        })
+      })
+    );
+    expect(fetchImpl).toHaveBeenNthCalledWith(
+      2,
+      'http://127.0.0.1:32145/v1/groups/required-creator/add-once',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({
+          chatId: 'child@g.us',
+          participantWid: 'creator@s.whatsapp.net',
+          idempotencyKey,
+          claimToken: 'one-use token'
+        })
+      })
+    );
+  });
+
   it('deletes messages through the daemon RPC API', async () => {
     const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({ ok: true }));
     const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });

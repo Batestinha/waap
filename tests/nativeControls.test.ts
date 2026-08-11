@@ -71,7 +71,8 @@ describe('native WhatsApp controls', () => {
       { path: '', eligibility: 'known-non-participants' }
     ]);
     expect(nativeControlById('community.childGroups.create')?.memberOptionRules).toEqual([
-      { path: 'participantWids', eligibility: 'known-non-participants' }
+      { path: 'creatorParticipantWid', eligibility: 'participants' },
+      { path: 'participantWids', eligibility: 'participants' }
     ]);
     expect(nativeControlById('community.groupCreatePermission')?.privateProbeId).toBe('community.groupCreatePermission.set');
     expect(nativeControlById('community.memberAddPermission')?.privateProbeId).toBe('community.memberAddPermission.set');

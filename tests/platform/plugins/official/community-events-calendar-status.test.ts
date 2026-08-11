@@ -467,10 +467,49 @@ describe('official.community-events authoritative calendar publication', () => {
     };
     await migratePluginDatabases({ ...migrationOptions, packageDir: preFencePackageDir });
     const legacyRegistry = createPluginDatabaseRegistry(migrationOptions);
-    insertEvent(eventsDatabase(legacyRegistry), eventRecord('evt-pre-fence', {
+    const preFenceEvent = eventRecord('evt-pre-fence', {
       calendarId: 'events',
       calendarOwnershipStatus: 'assigned'
-    }));
+    });
+    // This fixture intentionally targets the pre-029 schema. Production's
+    // canonical insert owns only the latest typed schema and must not retain a
+    // compatibility branch for old migration snapshots.
+    eventsDatabase(legacyRegistry).run(
+      `INSERT INTO event_records (
+        id, scope_id, group_id, group_wid, profile_id, profile_revision, profile_label, origin,
+        event_status, group_lifecycle_status, calendar_status, calendar_id, calendar_ownership_status,
+        actor_identity_id, actor_wid, actor_label, poll_options_json, response_classes_json,
+        answers_json, starts_at, timezone, close_at, cleanup_at, group_title,
+        calendar_duration_minutes, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      preFenceEvent.id,
+      preFenceEvent.scopeId,
+      preFenceEvent.groupId ?? null,
+      preFenceEvent.groupWid ?? null,
+      preFenceEvent.profileId,
+      preFenceEvent.profileRevision,
+      preFenceEvent.profileLabel,
+      preFenceEvent.origin,
+      preFenceEvent.eventStatus,
+      preFenceEvent.groupLifecycleStatus,
+      preFenceEvent.calendarStatus,
+      preFenceEvent.calendarId,
+      preFenceEvent.calendarOwnershipStatus,
+      preFenceEvent.actorIdentityId,
+      preFenceEvent.actorWid,
+      preFenceEvent.actorLabel,
+      JSON.stringify(preFenceEvent.pollOptions),
+      JSON.stringify(preFenceEvent.responseClasses),
+      JSON.stringify(preFenceEvent.answers),
+      preFenceEvent.startsAt,
+      preFenceEvent.timezone,
+      preFenceEvent.closeAt,
+      preFenceEvent.cleanupAt,
+      preFenceEvent.groupTitle,
+      preFenceEvent.calendarDurationMinutes,
+      preFenceEvent.createdAt,
+      preFenceEvent.updatedAt
+    );
     legacyRegistry.closeAll();
 
     await migratePluginDatabases({

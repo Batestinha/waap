@@ -3,6 +3,8 @@ import { splitTransportText, transportIdempotencyKeyForPart } from '../../src/pl
 import { preparePollContent } from '../../src/platform/transport/pollContract';
 import type {
   AddParticipantResult,
+  RequiredGroupCreatorAddResult,
+  RequiredGroupCreatorAddClaim,
   AddParticipantsWithHistoryOptions,
   AddParticipantsWithHistoryResult,
   ChatHistoryPreparationResult,
@@ -10,6 +12,7 @@ import type {
   CommunityGroupSuggestion,
   CommunityGroupSuggestionRejectionResult,
   CommunityLinkedGroup,
+  CommunityPendingInviteV4ClearResult,
   CommunitySubgroupLinkProbe,
   CommunitySubgroupLinkRearmResult,
   CreateCommunityOptions,
@@ -56,6 +59,7 @@ export class MockTransportAdapter implements TransportAdapter {
   private pollVotes = new Map<string, PollVoteUpdate[]>();
   private chatMessages = new Map<string, NormalizedMessage[]>();
   private createdGroupCounter = 0;
+  private groupParticipantWids = new Map<string, Set<string>>();
 
   constructor(
     private readonly botWid = 'bot@mock',
@@ -424,6 +428,7 @@ export class MockTransportAdapter implements TransportAdapter {
     this.createdGroupCounter += 1;
     const chatId = `mock-created-group-${this.createdGroupCounter}@g.us`;
     this.groups.push({ chatId, displayName: title });
+    this.groupParticipantWids.set(chatId, new Set(participantWids));
     this.sent.push({ chatId, kind: 'createGroup', payload: { title, participantWids, options } });
     return {
       chatId,
@@ -442,11 +447,13 @@ export class MockTransportAdapter implements TransportAdapter {
 
   async createCommunitySubgroupCandidate(
     title: string,
-    parentCommunityJid: string
+    parentCommunityJid: string,
+    creatorWid: string
   ): Promise<CreatedCommunitySubgroupCandidate> {
     this.createdGroupCounter += 1;
     const chatId = `mock-created-community-subgroup-${this.createdGroupCounter}@g.us`;
     this.groups.push({ chatId, displayName: title });
+    this.groupParticipantWids.set(chatId, new Set([creatorWid]));
     this.groupMetadataSnapshots[chatId] = {
       chatId,
       metadataKeys: [],
@@ -455,12 +462,17 @@ export class MockTransportAdapter implements TransportAdapter {
     this.sent.push({
       chatId: parentCommunityJid,
       kind: 'createCommunitySubgroupCandidate',
-      payload: { childGroupJid: chatId, title }
+      payload: { childGroupJid: chatId, title, creatorWid }
     });
     return {
       chatId,
       title,
-      participants: {},
+      participants: {
+        [creatorWid]: {
+          isGroupCreator: false,
+          isInviteV4Sent: false
+        }
+      },
       intendedParentCommunityJid: parentCommunityJid
     };
   }
@@ -495,8 +507,12 @@ export class MockTransportAdapter implements TransportAdapter {
     };
   }
 
-  async getGroupParticipants(_chatId?: string): Promise<GroupParticipant[]> {
-    return [];
+  async getGroupParticipants(chatId: string): Promise<GroupParticipant[]> {
+    return [...(this.groupParticipantWids.get(chatId) ?? [])].map((wid) => ({
+      wid,
+      isAdmin: false,
+      isSuperAdmin: false
+    }));
   }
 
   async getGroupCapabilities(): Promise<GroupCapabilities> {
@@ -509,12 +525,33 @@ export class MockTransportAdapter implements TransportAdapter {
 
   async addParticipant(chatId: string, participantWid: string): Promise<AddParticipantResult> {
     this.sent.push({ chatId, kind: 'addParticipant', payload: { participantWid } });
+    const participants = this.groupParticipantWids.get(chatId) ?? new Set<string>();
+    participants.add(participantWid);
+    this.groupParticipantWids.set(chatId, participants);
     return {
       participantWid,
       status: 'added',
       statusCode: 200,
       isInviteV4Sent: false
     };
+  }
+
+  async claimRequiredGroupCreatorAdd(
+    _chatId: string,
+    _participantWid: string,
+    _idempotencyKey: string
+  ): Promise<RequiredGroupCreatorAddClaim> {
+    return { status: 'claimed', claimToken: 'mock-required-creator-claim' };
+  }
+
+  async addRequiredGroupCreatorOnce(
+    chatId: string,
+    participantWid: string,
+    _idempotencyKey: string,
+    _claimToken: string
+  ): Promise<RequiredGroupCreatorAddResult> {
+    const result = await this.addParticipant(chatId, participantWid);
+    return { ...result, replayed: false };
   }
 
   async addParticipantsWithHistory(chatId: string, participantWids: string[], options: AddParticipantsWithHistoryOptions): Promise<AddParticipantsWithHistoryResult> {
@@ -690,6 +727,21 @@ export class MockTransportAdapter implements TransportAdapter {
         childParentCommunityJid: null,
         parentListsChild: false
       }
+    };
+  }
+
+  async clearCommunityPendingInviteV4Participants(
+    childGroupJid: string,
+    participantWids: string[]
+  ): Promise<CommunityPendingInviteV4ClearResult> {
+    this.sent.push({
+      chatId: childGroupJid,
+      kind: 'clearCommunityPendingInviteV4Participants',
+      payload: { participantWids }
+    });
+    return {
+      childGroupJid,
+      participants: participantWids.map((wid) => ({ wid, status: 'already_absent' as const }))
     };
   }
 

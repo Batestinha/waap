@@ -18,6 +18,8 @@ import {
   COMMUNITY_SUBGROUPS_COMPLETE_METHOD,
   COMMUNITY_SUBGROUPS_COMPLETE_TIMEOUT_MS,
   COMMUNITY_SUBGROUPS_CONFIGURE_METHOD,
+  COMMUNITY_SUBGROUPS_RECONCILE_CREATOR_METHOD,
+  COMMUNITY_SUBGROUPS_RECONCILE_CREATOR_TIMEOUT_MS,
   COMMUNITY_SUBGROUPS_SERVICE_ID
 } from '../../../../src/plugins/official/community-subgroups/serviceApi';
 import {
@@ -36,6 +38,10 @@ describe('official.community-subgroups', () => {
     expect(communitySubgroupsPlugin.manifest.services?.[0]?.methods).toContainEqual(expect.objectContaining({
       name: COMMUNITY_SUBGROUPS_COMPLETE_METHOD,
       timeoutMs: COMMUNITY_SUBGROUPS_COMPLETE_TIMEOUT_MS
+    }));
+    expect(communitySubgroupsPlugin.manifest.services?.[0]?.methods).toContainEqual(expect.objectContaining({
+      name: COMMUNITY_SUBGROUPS_RECONCILE_CREATOR_METHOD,
+      timeoutMs: COMMUNITY_SUBGROUPS_RECONCILE_CREATOR_TIMEOUT_MS
     }));
   });
 
@@ -297,7 +303,7 @@ describe('official.community-subgroups', () => {
       new Error('participant identity unavailable')
     );
     const harness = createHarness({
-      config: { creationPolicy: { autoSendInviteV4: false }, maxParticipants: 5 },
+      config: { maxParticipants: 5 },
       createSubgroupServiceCall,
       resolveIdentityReference
     });
@@ -347,12 +353,16 @@ describe('official.community-subgroups', () => {
       }
     }));
     expect(createSubgroupServiceCall).toHaveBeenNthCalledWith(2, expect.objectContaining({
+      method: COMMUNITY_SUBGROUPS_RECONCILE_CREATOR_METHOD,
+      input: expect.objectContaining({ chatId: 'child@g.us' })
+    }));
+    expect(createSubgroupServiceCall).toHaveBeenNthCalledWith(3, expect.objectContaining({
       method: COMMUNITY_SUBGROUPS_CONFIGURE_METHOD,
       input: expect.objectContaining({ chatId: 'child@g.us', description: 'Launch coordination' })
     }));
-    expect(createSubgroupServiceCall).toHaveBeenNthCalledWith(3, expect.objectContaining({
+    expect(createSubgroupServiceCall).toHaveBeenNthCalledWith(4, expect.objectContaining({
       method: COMMUNITY_SUBGROUPS_COMPLETE_METHOD,
-      input: expect.objectContaining({ participantWids: ['user@c.us', 'friend@c.us'] })
+      input: expect.objectContaining({ participantWids: ['friend@c.us'] })
     }));
     expect(resolveIdentityReference).not.toHaveBeenCalled();
   });
@@ -380,7 +390,6 @@ describe('official.community-subgroups', () => {
         enabled: true,
         maxParticipants: 5,
         creationPolicy: {
-          autoSendInviteV4: false,
           sendMessagesPermission: 'admins_only'
         }
       })),
@@ -417,7 +426,8 @@ describe('official.community-subgroups', () => {
     expect(createManagedCommunitySubgroupCandidate).toHaveBeenCalledWith({
       scopeId: 'scope-1',
       title: 'Launch Crew',
-      parentCommunityWid: 'community@g.us'
+      parentCommunityWid: 'community@g.us',
+      creatorWid: 'user@c.us'
     });
   });
 
@@ -426,11 +436,12 @@ describe('official.community-subgroups', () => {
       chatId: string;
       title: string;
       participantWids: string[];
+      participants?: Record<string, unknown> | undefined;
     }) => ({
       created: {
         chatId: input.chatId,
         title: input.title,
-        participants: {}
+        participants: input.participants ?? {}
       },
       participantCount: input.participantWids.length
     }));
@@ -448,7 +459,6 @@ describe('official.community-subgroups', () => {
         enabled: true,
         maxParticipants: 5,
         creationPolicy: {
-          autoSendInviteV4: false,
           joinApproval: true
         }
       })),
@@ -471,7 +481,8 @@ describe('official.community-subgroups', () => {
       statusCode: 403,
       message: 'private invitation sent',
       isGroupCreator: false,
-      isInviteV4Sent: true
+      isInviteV4Sent: true,
+      requiredCreatorMembershipStatus: 'invite_pending' as const
     };
 
     expect(method.inputSchema.safeParse({
@@ -482,7 +493,7 @@ describe('official.community-subgroups', () => {
       creationPolicy: defaultCommunitySubgroupCreationPolicy
     }).success).toBe(false);
 
-    await expect(method.handler(method.inputSchema.parse({
+    const result = await method.handler(method.inputSchema.parse({
       chatId: 'child@g.us',
       title: 'Launch Crew',
       description: 'Launch coordination',
@@ -499,14 +510,37 @@ describe('official.community-subgroups', () => {
       scopeId: 'scope-1',
       actorIdentityId: 'identity:user@c.us',
       actorWid: 'user@c.us'
-    })).resolves.toMatchObject({
+    });
+    expect(method.outputSchema.parse(result)).toMatchObject({
       created: { chatId: 'child@g.us', title: 'Launch Crew' },
       participantCount: 1
     });
+    expect(method.outputSchema.parse(result)).toMatchObject({
+      created: {
+        participants: {
+          'friend@c.us': {
+            requiredCreatorMembershipStatus: 'invite_pending'
+          }
+        }
+      }
+    });
+    expect(method.inputSchema.safeParse({
+      chatId: 'child@g.us',
+      title: 'Launch Crew',
+      participantWids: [],
+      participants: {
+        'friend@c.us': {
+          ...persistedInvite,
+          requiredCreatorMembershipStatus: 'unknown_state'
+        }
+      },
+      parentCommunityWid: 'community@g.us'
+    }).success).toBe(false);
     expect(completeManagedCommunitySubgroup).toHaveBeenCalledWith({
       scopeId: 'scope-1',
       chatId: 'child@g.us',
       title: 'Launch Crew',
+      creatorWid: 'user@c.us',
       description: 'Launch coordination',
       participantWids: ['friend@c.us'],
       participants: {
@@ -515,7 +549,6 @@ describe('official.community-subgroups', () => {
       parentCommunityWid: 'community@g.us',
       creationPolicy: {
         ...defaultCommunitySubgroupCreationPolicy,
-        autoSendInviteV4: false,
         joinApproval: true
       }
     });

@@ -39,7 +39,8 @@ import {
 } from '../../../../src/plugins/official/community-events/manifest';
 import {
   COMMUNITY_SUBGROUPS_COMPLETE_METHOD,
-  COMMUNITY_SUBGROUPS_CONFIGURE_METHOD
+  COMMUNITY_SUBGROUPS_CONFIGURE_METHOD,
+  COMMUNITY_SUBGROUPS_RECONCILE_CREATOR_METHOD
 } from '../../../../src/plugins/official/community-subgroups/serviceApi';
 import { MemoryPluginDataStore } from './testUtils';
 
@@ -90,6 +91,9 @@ describe('operator event provisioning resume recovery', () => {
         ];
         const queueAdd = vi.fn().mockResolvedValue(undefined);
         const serviceCall = vi.fn(async (request: PluginServiceCallInput) => {
+          if (request.method === COMMUNITY_SUBGROUPS_RECONCILE_CREATOR_METHOD) {
+            return { created: createdGroup(subgroupChatId) };
+          }
           if (request.method === COMMUNITY_SUBGROUPS_CONFIGURE_METHOD) {
             return { created: createdGroup(subgroupChatId) };
           }
@@ -164,14 +168,23 @@ describe('operator event provisioning resume recovery', () => {
         });
         expect(getEvent(db, eventId)?.provisioningRecoveryNextRunAt).toBeUndefined();
         expect(serviceCall.mock.calls.map(([request]) => request.method)).toEqual([
+          COMMUNITY_SUBGROUPS_RECONCILE_CREATOR_METHOD,
           COMMUNITY_SUBGROUPS_CONFIGURE_METHOD,
           COMMUNITY_SUBGROUPS_COMPLETE_METHOD,
+          COMMUNITY_SUBGROUPS_RECONCILE_CREATOR_METHOD,
           COMMUNITY_SUBGROUPS_COMPLETE_METHOD,
+          COMMUNITY_SUBGROUPS_RECONCILE_CREATOR_METHOD,
           COMMUNITY_SUBGROUPS_COMPLETE_METHOD
         ]);
-        expect(queueAdd).toHaveBeenCalledTimes(2);
-        expect(queueAdd).toHaveBeenNthCalledWith(
-          1,
+        const provisioningQueueCalls = queueAdd.mock.calls.filter(([, queued]) =>
+          (queued as { payload?: { jobName?: string } }).payload?.jobName === EVENTS_JOBS.provisioningRecovery
+        );
+        const cleanupQueueCalls = queueAdd.mock.calls.filter(([, queued]) =>
+          (queued as { payload?: { jobName?: string } }).payload?.jobName === EVENTS_JOBS.cleanup
+        );
+        expect(provisioningQueueCalls).toHaveLength(2);
+        expect(cleanupQueueCalls).toHaveLength(3);
+        expect(provisioningQueueCalls[0]).toEqual([
           'plugin.job',
           expect.objectContaining({
             payload: expect.objectContaining({
@@ -180,9 +193,8 @@ describe('operator event provisioning resume recovery', () => {
             })
           }),
           expect.any(Object)
-        );
-        expect(queueAdd).toHaveBeenNthCalledWith(
-          2,
+        ]);
+        expect(provisioningQueueCalls[1]).toEqual([
           'plugin.job',
           expect.objectContaining({
             payload: expect.objectContaining({
@@ -191,7 +203,7 @@ describe('operator event provisioning resume recovery', () => {
             })
           }),
           expect.any(Object)
-        );
+        ]);
       } finally {
         registry.closeAll();
       }
@@ -257,6 +269,12 @@ function createdGroup(chatId: string) {
     chatId,
     title: 'Bouldering in Sintra',
     participants: {
+      'alice@c.us': {
+        statusCode: 200,
+        isGroupCreator: false,
+        isInviteV4Sent: false,
+        requiredCreatorMembershipStatus: 'membership_confirmed' as const
+      },
       'voter@lid': {
         statusCode: 200,
         isGroupCreator: false,

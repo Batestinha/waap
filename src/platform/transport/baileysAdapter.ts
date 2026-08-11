@@ -41,12 +41,15 @@ import type {
   AddParticipantsWithHistoryOptions,
   AddParticipantsWithHistoryResult,
   AddParticipantResult,
+  RequiredGroupCreatorAddResult,
+  RequiredGroupCreatorAddClaim,
   ChatMessageFetchOptions,
   ChatHistoryPreparationOptions,
   ChatHistoryPreparationResult,
   CommunityGroupSuggestion,
   CommunityGroupSuggestionRejectionResult,
   CommunityLinkedGroup,
+  CommunityPendingInviteV4ClearResult,
   CommunitySubgroupLinkRearmResult,
   CreateCommunityOptions,
   CreatedCommunity,
@@ -730,17 +733,20 @@ export class BaileysAdapter implements TransportAdapter {
 
   async createCommunitySubgroupCandidate(
     title: string,
-    parentCommunityJid: string
+    parentCommunityJid: string,
+    creatorWid: string
   ): Promise<CreatedCommunitySubgroupCandidate> {
     const operationGeneration = this.lifecycleGeneration;
     return this.serializeCommunityMutation(async () => {
       let parentJid: string;
+      let creatorJid: string;
       try {
         parentJid = requireBaileysGroupJid(parentCommunityJid);
+        creatorJid = requireBaileysGroupParticipantJid(creatorWid);
       } catch (error) {
         throw communitySubgroupPreCreateError({
           title,
-          participantCount: 0,
+          participantCount: 1,
           parentCommunityJid,
           phase: 'validate_request',
           certainty: 'not_created',
@@ -755,7 +761,7 @@ export class BaileysAdapter implements TransportAdapter {
       } catch (error) {
         throw communitySubgroupPreCreateError({
           title,
-          participantCount: 0,
+          participantCount: 1,
           parentCommunityJid: parentJid,
           phase: 'require_provider',
           certainty: 'not_created',
@@ -775,7 +781,7 @@ export class BaileysAdapter implements TransportAdapter {
       } catch (error) {
         throw communitySubgroupPreCreateError({
           title,
-          participantCount: 0,
+          participantCount: 1,
           parentCommunityJid: parentJid,
           phase: 'validate_parent',
           certainty: 'not_created',
@@ -784,26 +790,25 @@ export class BaileysAdapter implements TransportAdapter {
       }
       let metadata: GroupMetadata;
       try {
-        // A participant add that falls back to invite-v4 leaves a pending-add
-        // request. WhatsApp rejects community linking while that state exists.
-        // Create the standalone group with only the server-added creator; the
-        // managed provisioning flow reconciles attendees after the verified link.
+        // WhatsApp adds the connected bot implicitly. The one explicit
+        // participant is the initiating event/command creator; all remaining
+        // attendees are reconciled best-effort after the verified link.
         this.assertCommunityMutationGeneration(operationGeneration);
         if (socket !== this.socket || !this.ready) {
           throw this.communityMutationGenerationError(operationGeneration);
         }
-        metadata = await socket.groupCreate(title, []);
+        metadata = await socket.groupCreate(title, [creatorJid]);
       } catch (error) {
         throw communitySubgroupPreCreateError({
           title,
-          participantCount: 0,
+          participantCount: 1,
           parentCommunityJid: parentJid,
           phase: 'group_create',
           certainty: isDefinitiveGroupCreateRejection(error) ? 'not_created' : 'unknown',
           error
         });
       }
-      const created = createdGroupResult(metadata, title, []);
+      let created = createdGroupResult(metadata, title, [creatorJid]);
       if (
         operationGeneration !== this.lifecycleGeneration ||
         socket !== this.socket ||
@@ -822,7 +827,7 @@ export class BaileysAdapter implements TransportAdapter {
           socket,
           created.chatId,
           parentJid,
-          []
+          [creatorJid]
         );
         this.assertCommunityMutationGeneration(operationGeneration);
         if (socket !== this.socket || !this.ready) {
@@ -836,6 +841,20 @@ export class BaileysAdapter implements TransportAdapter {
         }
         this.rememberGroups([readiness.childMetadata, readiness.parentMetadata]);
       } catch (error) {
+        if (
+          isBaileysCommunityLinkPreconditionError(error)
+          && error.probe.missingExpectedParticipantJids.includes(creatorJid)
+          && error.probe.blockers.every((blocker) => blocker.code === 'required_participant_missing')
+          && error.probe.childMetadata
+          && error.probe.parentMetadata
+        ) {
+          created = withMissingCommunitySubgroupCreator(created, creatorJid);
+          this.rememberGroups([error.probe.childMetadata, error.probe.parentMetadata]);
+          return {
+            ...created,
+            intendedParentCommunityJid: platformWid(parentJid)
+          };
+        }
         throw new TransportCommunitySubgroupCandidateCreationError(
           'baileys',
           platformWid(parentJid),
@@ -939,6 +958,23 @@ export class BaileysAdapter implements TransportAdapter {
       statusCode,
       isInviteV4Sent: false
     };
+  }
+
+  claimRequiredGroupCreatorAdd(
+    _chatId: string,
+    _participantWid: string,
+    _idempotencyKey: string
+  ): Promise<RequiredGroupCreatorAddClaim> {
+    return this.unsupported('claimRequiredGroupCreatorAdd (owned by whatsmeow)');
+  }
+
+  addRequiredGroupCreatorOnce(
+    _chatId: string,
+    _participantWid: string,
+    _idempotencyKey: string,
+    _claimToken: string
+  ): Promise<RequiredGroupCreatorAddResult> {
+    return this.unsupported('addRequiredGroupCreatorOnce (owned by whatsmeow)');
   }
 
   async canSendGroupHistoryBundle(_chatId: string): Promise<boolean> {
@@ -1091,6 +1127,35 @@ export class BaileysAdapter implements TransportAdapter {
       parentJid,
       operationGeneration
     ));
+  }
+
+  async clearCommunityPendingInviteV4Participants(
+    childGroupJid: string,
+    participantWids: string[]
+  ): Promise<CommunityPendingInviteV4ClearResult> {
+    const childJid = requireBaileysGroupJid(childGroupJid);
+    const participantJids = participantWids.map(requireBaileysPendingInviteParticipantJid);
+    const operationGeneration = this.lifecycleGeneration;
+    return this.serializeCommunityMutation(async () => {
+      const socket = await this.requireReadySocket();
+      this.assertCommunityMutationGeneration(operationGeneration);
+      const cleared = await clearBaileysPendingInviteV4ForParticipants(
+        socket,
+        childJid,
+        participantJids
+      );
+      this.assertCommunityMutationGeneration(operationGeneration);
+      if (socket !== this.socket || !this.ready) {
+        throw this.communityMutationGenerationError(operationGeneration);
+      }
+      return {
+        childGroupJid: platformWid(cleared.childGroupJid),
+        participants: cleared.participants.map((participant) => ({
+          wid: platformWid(participant.jid),
+          status: participant.status
+        }))
+      };
+    });
   }
 
   async linkCommunityGroup(
@@ -2718,6 +2783,25 @@ function createdGroupResult(
       isGroupCreator: false,
       isInviteV4Sent: false
     }]))
+  };
+}
+
+function withMissingCommunitySubgroupCreator(
+  created: CreatedGroup,
+  creatorJid: string
+): CreatedGroup {
+  return {
+    ...created,
+    participants: {
+      ...created.participants,
+      [creatorJid]: {
+        message:
+          'WhatsApp created the standalone group but fresh metadata did not confirm the initiating creator as a member; community linking was not attempted.',
+        isGroupCreator: false,
+        isInviteV4Sent: false,
+        requiredCreatorMembershipStatus: 'initial_create_missing'
+      }
+    }
   };
 }
 

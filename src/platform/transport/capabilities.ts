@@ -56,6 +56,8 @@ export const TRANSPORT_METHOD_NAMES = [
   'getGroupCapabilities',
   'canSendGroupHistoryBundle',
   'addParticipant',
+  'claimRequiredGroupCreatorAdd',
+  'addRequiredGroupCreatorOnce',
   'addParticipantsWithHistory',
   'removeParticipant',
   'promoteParticipant',
@@ -80,6 +82,7 @@ export const TRANSPORT_METHOD_NAMES = [
   'revokeGroupInvite',
   'probeCommunitySubgroupLink',
   'rearmNeverAttemptedCommunitySubgroupLink',
+  'clearCommunityPendingInviteV4Participants',
   'linkCommunityGroup',
   'unlinkCommunityGroup',
   'leaveGroup',
@@ -174,6 +177,7 @@ export const BAILEYS_FEATURE_TRANSPORT_METHOD_NAMES = [
   'revokeGroupInvite',
   'probeCommunitySubgroupLink',
   'rearmNeverAttemptedCommunitySubgroupLink',
+  'clearCommunityPendingInviteV4Participants',
   'linkCommunityGroup',
   'unlinkCommunityGroup',
   'leaveGroup',
@@ -232,6 +236,8 @@ export const WHATSMEOW_DAEMON_TRANSPORT_METHOD_NAMES = [
   'getGroupParticipantSnapshot',
   'getGroupCapabilities',
   'addParticipant',
+  'claimRequiredGroupCreatorAdd',
+  'addRequiredGroupCreatorOnce',
   'removeParticipant',
   'promoteParticipant',
   'demoteParticipant',
@@ -295,6 +301,8 @@ export const WHATSMEOW_HYBRID_TRANSPORT_METHOD_NAMES = [
   'getGroupParticipantSnapshot',
   'getGroupCapabilities',
   'addParticipant',
+  'claimRequiredGroupCreatorAdd',
+  'addRequiredGroupCreatorOnce',
   'removeParticipant',
   'promoteParticipant',
   'demoteParticipant',
@@ -358,6 +366,8 @@ export const WHATSMEOW_TARGET_TRANSPORT_METHOD_NAMES = [
   'getGroupParticipantSnapshot',
   'getGroupCapabilities',
   'addParticipant',
+  'claimRequiredGroupCreatorAdd',
+  'addRequiredGroupCreatorOnce',
   'removeParticipant',
   'promoteParticipant',
   'demoteParticipant',
@@ -394,6 +404,7 @@ export const BAILEYS_OWNED_TRANSPORT_METHOD_NAMES = [
   'createCommunitySubgroupCandidate',
   'probeCommunitySubgroupLink',
   'rearmNeverAttemptedCommunitySubgroupLink',
+  'clearCommunityPendingInviteV4Participants',
   'linkCommunityGroup',
   'unlinkCommunityGroup'
 ] as const satisfies readonly TransportMethodName[];
@@ -413,7 +424,9 @@ export const WHATSMEOW_OWNED_TRANSPORT_METHOD_NAMES = [
   'setGroupMembershipApprovalMode',
   'setGroupDisappearingMessages',
   'reconcileGroupSettings',
-  'setGroupDescription'
+  'setGroupDescription',
+  'claimRequiredGroupCreatorAdd',
+  'addRequiredGroupCreatorOnce'
 ] as const satisfies readonly TransportMethodName[];
 
 export const WHATSMEOW_OWNED_TRANSPORT_METHOD_NAME_SET = new Set<TransportMethodName>(

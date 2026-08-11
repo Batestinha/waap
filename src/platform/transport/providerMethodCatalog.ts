@@ -82,7 +82,14 @@ const WHATSMEOW_PLATFORM_METHODS: MethodMatcher = {
   GetUserInfo: ['getKnownContacts', 'getContactAliases'],
   GetProfilePictureInfo: ['downloadProfilePicture'],
   CreateGroup: ['createGroup'],
-  UpdateGroupParticipants: ['addParticipant', 'removeParticipant', 'promoteParticipant', 'demoteParticipant'],
+  UpdateGroupParticipants: [
+    'addParticipant',
+    'claimRequiredGroupCreatorAdd',
+    'addRequiredGroupCreatorOnce',
+    'removeParticipant',
+    'promoteParticipant',
+    'demoteParticipant'
+  ],
   UpdateGroupRequestParticipants: ['approveMembershipRequest', 'rejectMembershipRequest'],
   SetGroupAnnounce: ['setGroupMessagesAdminsOnly', 'reconcileGroupSettings'],
   SetGroupLocked: ['setGroupInfoAdminsOnly', 'reconcileGroupSettings'],
@@ -105,11 +112,13 @@ const WHATSMEOW_PLATFORM_METHODS: MethodMatcher = {
 const BAILEYS_PLATFORM_METHODS: MethodMatcher = {
   query: [
     'rearmNeverAttemptedCommunitySubgroupLink',
+    'clearCommunityPendingInviteV4Participants',
     'linkCommunityGroup',
     'unlinkCommunityGroup'
   ],
   generateMessageTag: [
     'rearmNeverAttemptedCommunitySubgroupLink',
+    'clearCommunityPendingInviteV4Participants',
     'linkCommunityGroup',
     'unlinkCommunityGroup'
   ],
@@ -128,6 +137,7 @@ const BAILEYS_PLATFORM_METHODS: MethodMatcher = {
     'getGroupCapabilities',
     'probeCommunitySubgroupLink',
     'rearmNeverAttemptedCommunitySubgroupLink',
+    'clearCommunityPendingInviteV4Participants',
     'linkCommunityGroup',
     'unlinkCommunityGroup'
   ],

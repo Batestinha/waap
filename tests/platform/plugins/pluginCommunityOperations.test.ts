@@ -17,9 +17,25 @@ import { IdentityAddressTestDouble } from '../../identityAddressTestDouble';
 function createPluginCommunityOperations(
   deps: Omit<PluginCommunityOperationsDeps, 'identityAddresses'> & Partial<Pick<PluginCommunityOperationsDeps, 'identityAddresses'>>
 ) {
+  const transport = deps.transport as PluginCommunityOperationsDeps['transport'] & {
+    clearCommunityPendingInviteV4Participants?: PluginCommunityOperationsDeps['transport']['clearCommunityPendingInviteV4Participants'];
+  };
+  transport.clearCommunityPendingInviteV4Participants ??= vi.fn(async (
+    childGroupJid: string,
+    participantWids: string[]
+  ) => ({
+    childGroupJid,
+    participants: participantWids.map((wid) => ({ wid, status: 'already_absent' as const }))
+  }));
   return createPluginCommunityOperationsImpl({
-    identityAddresses: new IdentityAddressTestDouble(),
-    ...deps
+    ...deps,
+    identityAddresses: deps.identityAddresses ?? new IdentityAddressTestDouble([{
+      wid: 'creator@c.us',
+      aliases: ['creator@c.us', 'creator@lid'],
+      deliveryChatId: 'creator@c.us',
+      identityId: 'identity:creator'
+    }]),
+    transport
   });
 }
 
@@ -364,12 +380,13 @@ describe('PluginCommunityOperations', () => {
 
     expect(transport.createCommunitySubgroupCandidate).toHaveBeenCalledWith(
       'Launch Crew',
-      'community@g.us'
+      'community@g.us',
+      'creator@c.us'
     );
     expect(transport.linkCommunityGroup).toHaveBeenCalledWith(
       'child@g.us',
       'community@g.us',
-      [],
+      ['creator@c.us'],
       []
     );
     expect(groups.registerLinkedCommunityChild).toHaveBeenCalledWith({
@@ -466,7 +483,6 @@ describe('PluginCommunityOperations', () => {
       participantWids: ['creator@c.us', 'friend@c.us'],
       parentCommunityWid: 'community@g.us',
       creationPolicy: {
-        autoSendInviteV4: false,
         infoEditPermission: 'all_members',
         sendMessagesPermission: 'admins_only',
         memberAddPermission: 'admins_only',
@@ -479,12 +495,13 @@ describe('PluginCommunityOperations', () => {
 
     expect(transport.createCommunitySubgroupCandidate).toHaveBeenCalledWith(
       'Launch Crew',
-      'community@g.us'
+      'community@g.us',
+      'creator@c.us'
     );
     expect(transport.linkCommunityGroup).toHaveBeenCalledWith(
       'child@g.us',
       'community@g.us',
-      [],
+      ['creator@c.us'],
       []
     );
     expect(transport.reconcileGroupSettings).toHaveBeenCalledWith('child@g.us', {
@@ -570,12 +587,13 @@ describe('PluginCommunityOperations', () => {
 
     expect(transport.createCommunitySubgroupCandidate).toHaveBeenCalledWith(
       'Launch Crew',
-      'community@g.us'
+      'community@g.us',
+      'creator@c.us'
     );
     expect(transport.linkCommunityGroup).toHaveBeenCalledWith(
       'child@g.us',
       'community@g.us',
-      [],
+      ['creator@c.us'],
       []
     );
     expect(calls).toEqual([
@@ -849,12 +867,13 @@ describe('PluginCommunityOperations', () => {
     expect(transport.getGroupCapabilities).not.toHaveBeenCalled();
     expect(transport.createCommunitySubgroupCandidate).toHaveBeenCalledWith(
       'Launch Crew',
-      'community@g.us'
+      'community@g.us',
+      'creator@c.us'
     );
     expect(transport.linkCommunityGroup).toHaveBeenCalledWith(
       'child@g.us',
       'community@g.us',
-      [],
+      ['creator@c.us'],
       []
     );
     expect(calls).toEqual([
@@ -944,12 +963,13 @@ describe('PluginCommunityOperations', () => {
 
     expect(transport.createCommunitySubgroupCandidate).toHaveBeenCalledWith(
       'Launch Crew',
-      'community@g.us'
+      'community@g.us',
+      'creator@c.us'
     );
     expect(transport.linkCommunityGroup).toHaveBeenCalledWith(
       'child@g.us',
       'community@g.us',
-      [],
+      ['creator@c.us'],
       []
     );
     expect(groups.registerLinkedCommunityChild).toHaveBeenCalledWith({
@@ -1028,12 +1048,13 @@ describe('PluginCommunityOperations', () => {
 
     expect(transport.createCommunitySubgroupCandidate).toHaveBeenCalledWith(
       'Launch Crew',
-      'community@g.us'
+      'community@g.us',
+      'creator@c.us'
     );
     expect(transport.linkCommunityGroup).toHaveBeenCalledWith(
       'child@g.us',
       'community@g.us',
-      [],
+      ['creator@c.us'],
       []
     );
     expect(groups.registerLinkedCommunityChild).toHaveBeenCalledWith({
@@ -1085,9 +1106,10 @@ describe('PluginCommunityOperations', () => {
       chatArchive: {} as never,
       identityAddresses: new IdentityAddressTestDouble([
         {
-          wid: 'creator@lid',
-          aliases: ['creator@lid', '351100000001@c.us'],
-          deliveryChatId: '351100000001@c.us'
+          wid: 'creator@c.us',
+          aliases: ['creator@c.us', 'creator@lid', '351100000001@c.us'],
+          deliveryChatId: '351100000001@c.us',
+          identityId: 'identity:creator'
         },
         {
           wid: 'friend@lid',
@@ -1109,19 +1131,20 @@ describe('PluginCommunityOperations', () => {
 
     expect(transport.createCommunitySubgroupCandidate).toHaveBeenCalledWith(
       'Launch Crew',
-      'community@g.us'
+      'community@g.us',
+      'creator@c.us'
     );
     expect(transport.linkCommunityGroup).toHaveBeenCalledWith(
       'child@g.us',
       'community@g.us',
-      [],
+      ['creator@c.us'],
       []
     );
   });
 
   it('adds missing attendees when WhatsApp creates the subgroup without them', async () => {
     const calls: string[] = [];
-    let currentParticipants = participants('bot@c.us');
+    let currentParticipants = participants('bot@c.us', 'creator@c.us');
     const transport = {
       reconcileGroupSettings: groupSettingsReconciler(),
       getGroupCapabilities: vi.fn(async () => capabilities()),
@@ -1143,7 +1166,7 @@ describe('PluginCommunityOperations', () => {
       }),
       addParticipant: vi.fn(async (_chatId: string, participantWid: string) => {
         calls.push(`add:${participantWid}`);
-        currentParticipants = participants('bot@c.us', participantWid);
+        currentParticipants = participants('bot@c.us', 'creator@c.us', participantWid);
       }),
       getGroupParticipants: vi.fn(async () => currentParticipants),
       linkCommunityGroup: vi.fn(async () => {
@@ -1176,7 +1199,7 @@ describe('PluginCommunityOperations', () => {
     await expect(provisionManagedCommunitySubgroupForTest(ops, {
       scopeId: 'scope-1',
       title: 'Launch Crew',
-      participantWids: ['creator@lid'],
+      participantWids: ['creator@lid', 'friend@lid'],
       parentCommunityWid: 'community@g.us',
       creationPolicy: defaultCommunitySubgroupCreationPolicy
     })).resolves.toMatchObject({
@@ -1184,20 +1207,294 @@ describe('PluginCommunityOperations', () => {
         chatId: 'child@g.us',
         participants: {
           'bot@c.us': expect.any(Object),
-          'creator@lid': expect.any(Object)
+          'creator@lid': expect.objectContaining({
+            requiredCreatorMembershipStatus: 'membership_confirmed'
+          }),
+          'friend@lid': expect.any(Object)
         }
       },
       participantCount: 2
     });
 
-    expect(transport.addParticipant).toHaveBeenCalledWith('child@g.us', 'creator@lid');
+    expect(transport.addParticipant).toHaveBeenCalledWith('child@g.us', 'friend@lid');
     expect(transport.linkCommunityGroup).toHaveBeenCalledWith(
       'child@g.us',
       'community@g.us',
-      [],
+      ['creator@c.us'],
       []
     );
-    expect(calls).toEqual(['create', 'link', 'add:creator@lid']);
+    expect(calls).toEqual(['create', 'link', 'add:friend@lid']);
+  });
+
+  it('clears one exact candidate invite, sends one private creator invite, and then remains read-only', async () => {
+    const clearCommunityPendingInviteV4Participants = vi.fn(async (
+      childGroupJid: string,
+      participantWids: string[]
+    ) => ({
+      childGroupJid,
+      participants: participantWids.map((wid) => ({ wid, status: 'already_absent' as const }))
+    }));
+    const addParticipant = vi.fn(async (_chatId: string, participantWid: string) => ({
+      participantWid,
+      status: 'invited' as const,
+      statusCode: 403,
+      message: 'private invitation sent',
+      isInviteV4Sent: true
+    }));
+    const linkCommunityGroup = vi.fn();
+    const ops = creatorReconciliationOperations({
+      clearCommunityPendingInviteV4Participants,
+      addParticipant,
+      getGroupParticipants: vi.fn(async () => participants('bot@c.us')),
+      linkCommunityGroup
+    });
+
+    const first = await completeCreatorMembershipForTest(ops, {
+      'creator@c.us': {
+        message: 'creator missing after groupCreate',
+        isGroupCreator: false,
+        isInviteV4Sent: false,
+        requiredCreatorMembershipStatus: 'initial_create_missing'
+      }
+    }).catch((error: unknown) => error);
+
+    expect(first).toBeInstanceOf(ManagedCommunitySubgroupProvisioningError);
+    expect(first).toMatchObject({
+      stage: 'reconcile_creator',
+      recoveryDisposition: 'creator_membership_verify_only',
+      mutationDisposition: 'not_attempted',
+      preconditionReason: 'invite_pending',
+      created: {
+        participants: {
+          'creator@c.us': {
+            statusCode: 403,
+            isInviteV4Sent: true,
+            requiredCreatorMembershipStatus: 'invite_pending'
+          }
+        }
+      }
+    });
+    expect(clearCommunityPendingInviteV4Participants).toHaveBeenCalledOnce();
+    expect(clearCommunityPendingInviteV4Participants).toHaveBeenCalledWith(
+      'child@g.us',
+      ['creator@c.us']
+    );
+    expect(addParticipant).toHaveBeenCalledOnce();
+    expect(linkCommunityGroup).not.toHaveBeenCalled();
+
+    const second = await completeCreatorMembershipForTest(
+      ops,
+      (first as ManagedCommunitySubgroupProvisioningError).created.participants
+    ).catch((error: unknown) => error);
+
+    expect(second).toMatchObject({
+      stage: 'reconcile_creator',
+      preconditionReason: 'invite_pending'
+    });
+    expect(clearCommunityPendingInviteV4Participants).toHaveBeenCalledOnce();
+    expect(addParticipant).toHaveBeenCalledOnce();
+    expect(linkCommunityGroup).not.toHaveBeenCalled();
+  });
+
+  it('replays a completed creator invite receipt without revoking it after an application crash', async () => {
+    const clearCommunityPendingInviteV4Participants = vi.fn(async (
+      childGroupJid: string,
+      participantWids: string[]
+    ) => ({
+      childGroupJid,
+      participants: participantWids.map((wid) => ({ wid, status: 'already_absent' as const }))
+    }));
+    const addResult = {
+      participantWid: 'creator@c.us',
+      status: 'invited' as const,
+      statusCode: 403,
+      message: 'private invitation sent',
+      isInviteV4Sent: true,
+      replayed: false
+    };
+    let completed = false;
+    const claimRequiredGroupCreatorAdd = vi.fn(async () => completed
+      ? { status: 'completed' as const, result: { ...addResult, replayed: true } }
+      : { status: 'claimed' as const, claimToken: 'one-use-token' });
+    const addRequiredGroupCreatorOnce = vi.fn(async () => {
+      completed = true;
+      return addResult;
+    });
+    const linkCommunityGroup = vi.fn();
+    const ops = creatorReconciliationOperations({
+      claimRequiredGroupCreatorAdd,
+      addRequiredGroupCreatorOnce,
+      clearCommunityPendingInviteV4Participants,
+      getGroupParticipants: vi.fn(async () => participants('bot@c.us')),
+      linkCommunityGroup
+    });
+    const candidateParticipants = {
+      'creator@c.us': {
+        message: 'creator missing after groupCreate',
+        isGroupCreator: false,
+        isInviteV4Sent: false,
+        requiredCreatorMembershipStatus: 'initial_create_missing' as const
+      }
+    };
+
+    const beforeCrash = await completeCreatorMembershipForTest(
+      ops,
+      candidateParticipants
+    ).catch((error: unknown) => error);
+    expect(beforeCrash).toMatchObject({
+      stage: 'reconcile_creator',
+      preconditionReason: 'invite_pending'
+    });
+
+    // Simulate a process crash before the returned participant outcome can be
+    // checkpointed: recovery starts from the original candidate state.
+    const afterRestart = await completeCreatorMembershipForTest(
+      ops,
+      candidateParticipants
+    ).catch((error: unknown) => error);
+    expect(afterRestart).toMatchObject({
+      stage: 'reconcile_creator',
+      preconditionReason: 'invite_pending',
+      created: {
+        participants: {
+          'creator@c.us': {
+            isInviteV4Sent: true,
+            requiredCreatorMembershipStatus: 'invite_pending'
+          }
+        }
+      }
+    });
+    expect(claimRequiredGroupCreatorAdd).toHaveBeenCalledTimes(2);
+    expect(clearCommunityPendingInviteV4Participants).toHaveBeenCalledOnce();
+    expect(addRequiredGroupCreatorOnce).toHaveBeenCalledOnce();
+    expect(linkCommunityGroup).not.toHaveBeenCalled();
+  });
+
+  it('turns a stale acknowledged direct creator add into read-only manual join state', async () => {
+    const clearCommunityPendingInviteV4Participants = vi.fn();
+    const addParticipant = vi.fn();
+    const linkCommunityGroup = vi.fn();
+    const ops = creatorReconciliationOperations({
+      clearCommunityPendingInviteV4Participants,
+      addParticipant,
+      getGroupParticipants: vi.fn(async () => participants('bot@c.us')),
+      linkCommunityGroup
+    });
+
+    const failure = await completeCreatorMembershipForTest(ops, {
+      'creator@c.us': {
+        statusCode: 200,
+        message: 'direct add acknowledged',
+        isGroupCreator: false,
+        isInviteV4Sent: false,
+        requiredCreatorMembershipStatus: 'direct_add_pending'
+      }
+    }).catch((error: unknown) => error);
+
+    expect(failure).toMatchObject({
+      stage: 'reconcile_creator',
+      recoveryDisposition: 'creator_membership_verify_only',
+      mutationDisposition: 'not_attempted',
+      preconditionReason: 'creator_action_required',
+      created: {
+        participants: {
+          'creator@c.us': {
+            isInviteV4Sent: false,
+            requiredCreatorMembershipStatus: 'manual_join_pending'
+          }
+        }
+      }
+    });
+    expect(clearCommunityPendingInviteV4Participants).not.toHaveBeenCalled();
+    expect(addParticipant).not.toHaveBeenCalled();
+    expect(linkCommunityGroup).not.toHaveBeenCalled();
+  });
+
+  it('turns stale confirmed creator membership into read-only manual rejoin state', async () => {
+    const clearCommunityPendingInviteV4Participants = vi.fn();
+    const addParticipant = vi.fn();
+    const linkCommunityGroup = vi.fn();
+    const ops = creatorReconciliationOperations({
+      clearCommunityPendingInviteV4Participants,
+      addParticipant,
+      getGroupParticipants: vi.fn(async () => participants('bot@c.us')),
+      linkCommunityGroup
+    });
+
+    const failure = await completeCreatorMembershipForTest(ops, {
+      'creator@c.us': {
+        statusCode: 200,
+        message: 'creator membership was previously confirmed',
+        isGroupCreator: false,
+        isInviteV4Sent: false,
+        requiredCreatorMembershipStatus: 'membership_confirmed'
+      }
+    }).catch((error: unknown) => error);
+
+    expect(failure).toMatchObject({
+      stage: 'reconcile_creator',
+      recoveryDisposition: 'creator_membership_verify_only',
+      mutationDisposition: 'not_attempted',
+      preconditionReason: 'creator_action_required',
+      created: {
+        participants: {
+          'creator@c.us': {
+            isInviteV4Sent: false,
+            requiredCreatorMembershipStatus: 'manual_join_pending'
+          }
+        }
+      }
+    });
+    expect(clearCommunityPendingInviteV4Participants).not.toHaveBeenCalled();
+    expect(addParticipant).not.toHaveBeenCalled();
+    expect(linkCommunityGroup).not.toHaveBeenCalled();
+  });
+
+  it('falls back to read-only manual join when exact creator invite cleanup fails', async () => {
+    const clearCommunityPendingInviteV4Participants = vi.fn(async () => {
+      throw new Error('pending invite cleanup unavailable');
+    });
+    const addParticipant = vi.fn();
+    const linkCommunityGroup = vi.fn();
+    const ops = creatorReconciliationOperations({
+      clearCommunityPendingInviteV4Participants,
+      addParticipant,
+      getGroupParticipants: vi.fn(async () => participants('bot@c.us')),
+      linkCommunityGroup
+    });
+
+    const first = await completeCreatorMembershipForTest(ops, {
+      'creator@c.us': {
+        message: 'creator missing after groupCreate',
+        isGroupCreator: false,
+        isInviteV4Sent: false,
+        requiredCreatorMembershipStatus: 'initial_create_missing'
+      }
+    }).catch((error: unknown) => error);
+
+    expect(first).toMatchObject({
+      stage: 'reconcile_creator',
+      preconditionReason: 'creator_action_required',
+      created: {
+        participants: {
+          'creator@c.us': {
+            isInviteV4Sent: false,
+            requiredCreatorMembershipStatus: 'manual_join_pending'
+          }
+        }
+      }
+    });
+    expect(clearCommunityPendingInviteV4Participants).toHaveBeenCalledOnce();
+    expect(addParticipant).not.toHaveBeenCalled();
+    expect(linkCommunityGroup).not.toHaveBeenCalled();
+
+    await completeCreatorMembershipForTest(
+      ops,
+      (first as ManagedCommunitySubgroupProvisioningError).created.participants
+    ).catch(() => undefined);
+    expect(clearCommunityPendingInviteV4Participants).toHaveBeenCalledOnce();
+    expect(addParticipant).not.toHaveBeenCalled();
+    expect(linkCommunityGroup).not.toHaveBeenCalled();
   });
 
   it('continues normal creation when WhatsApp truthfully reports a pending invitation', async () => {
@@ -1234,7 +1531,7 @@ describe('PluginCommunityOperations', () => {
           ...invitation
         };
       }),
-      getGroupParticipants: vi.fn(async () => participants('bot@lid')),
+      getGroupParticipants: vi.fn(async () => participants('bot@lid', 'creator@c.us')),
       linkCommunityGroup: vi.fn(async () => {
         calls.push('link');
       }),
@@ -1296,7 +1593,8 @@ describe('PluginCommunityOperations', () => {
 
     expect(transport.createCommunitySubgroupCandidate).toHaveBeenCalledWith(
       'Launch Crew',
-      'community@g.us'
+      'community@g.us',
+      'creator@c.us'
     );
     expect(transport.addParticipant).toHaveBeenCalledWith(
       'child@g.us',
@@ -1305,7 +1603,7 @@ describe('PluginCommunityOperations', () => {
     expect(transport.linkCommunityGroup).toHaveBeenCalledWith(
       'child@g.us',
       'community@g.us',
-      [],
+      ['creator@c.us'],
       ['351100000001@c.us']
     );
     expect(groups.registerLinkedCommunityChild).toHaveBeenCalledTimes(1);
@@ -1370,7 +1668,7 @@ describe('PluginCommunityOperations', () => {
         scopeId: 'scope-1',
         parentCommunityWid: 'community@g.us',
         title: 'Sesimbra',
-        participantWids: [],
+        participantWids: ['creator@c.us'],
         providerId: 'baileys',
         certainty: 'not_created',
         details: {
@@ -1502,7 +1800,7 @@ describe('PluginCommunityOperations', () => {
       createCommunitySubgroupCandidate: vi.fn(),
       getGroupParticipants: vi.fn(async () => {
         calls.push('participants');
-        return participants('351100000001@c.us');
+        return participants('creator@c.us', '351100000001@c.us');
       }),
       addParticipant: vi.fn(async (_chatId: string, participantWid: string) => {
         calls.push(`invite:${participantWid}`);
@@ -1578,6 +1876,12 @@ describe('PluginCommunityOperations', () => {
         wid: 'pending@lid',
         aliases: ['pending@lid', '351100000002@c.us'],
         deliveryChatId: '351100000002@c.us'
+      },
+      {
+        wid: 'creator@c.us',
+        aliases: ['creator@c.us'],
+        deliveryChatId: 'creator@c.us',
+        identityId: 'identity:creator'
       }
     ]);
     const ops = createPluginCommunityOperations({
@@ -1605,6 +1909,7 @@ describe('PluginCommunityOperations', () => {
       scopeId: 'scope-1',
       chatId: 'child@g.us',
       title: 'Launch Crew',
+      creatorWid: 'creator@c.us',
       description: 'Coordination',
       participantWids: ['present@lid', 'pending@lid'],
       participants: {
@@ -1638,7 +1943,7 @@ describe('PluginCommunityOperations', () => {
     expect(transport.linkCommunityGroup).toHaveBeenCalledWith(
       'child@g.us',
       'community@g.us',
-      [],
+      ['creator@c.us'],
       [exactPendingInviteEvidenceWid]
     );
     expect(groups.attach).toHaveBeenCalledWith('scope-1', 'child@g.us', 'Launch Crew');
@@ -1650,6 +1955,7 @@ describe('PluginCommunityOperations', () => {
     }));
     expect(calls).toEqual([
       'attach',
+      'participants',
       'link',
       'participants',
       'invite:351100000002@c.us',
@@ -1665,7 +1971,7 @@ describe('PluginCommunityOperations', () => {
       getContactAliases: vi.fn(async (wid: string) => [wid]),
       getGroupParticipants: vi.fn(async () => {
         calls.push('participants');
-        return participants('bot@lid');
+        return participants('bot@lid', 'creator@lid');
       }),
       addParticipant: vi.fn(async (_chatId: string, participantWid: string) => {
         calls.push(`invite:${participantWid}`);
@@ -1725,6 +2031,7 @@ describe('PluginCommunityOperations', () => {
       scopeId: 'scope-1',
       chatId: 'child@g.us',
       title: 'Launch Crew',
+      creatorWid: 'creator@lid',
       participantWids: ['pending@lid'],
       parentCommunityWid: 'community@g.us',
       creationPolicy: defaultCommunitySubgroupCreationPolicy
@@ -1748,11 +2055,12 @@ describe('PluginCommunityOperations', () => {
     expect(transport.linkCommunityGroup).toHaveBeenCalledWith(
       'child@g.us',
       'community@g.us',
-      [],
+      ['creator@lid'],
       []
     );
     expect(calls).toEqual([
       'attach',
+      'participants',
       'link',
       'participants',
       'invite:pending@lid',
@@ -1814,6 +2122,7 @@ describe('PluginCommunityOperations', () => {
       scopeId: 'scope-1',
       chatId: 'child@g.us',
       title: 'Launch Crew',
+      creatorWid: 'creator@lid',
       participantWids: ['creator@lid'],
       parentCommunityWid: 'community@g.us',
       creationPolicy: defaultCommunitySubgroupCreationPolicy
@@ -1887,6 +2196,7 @@ describe('PluginCommunityOperations', () => {
       scopeId: 'scope-1',
       chatId: 'child@g.us',
       title: 'Launch Crew',
+      creatorWid: 'creator@lid',
       participantWids: ['creator@lid'],
       parentCommunityWid: 'community@g.us',
       creationPolicy: defaultCommunitySubgroupCreationPolicy
@@ -1953,6 +2263,7 @@ describe('PluginCommunityOperations', () => {
         scopeId: 'scope-1',
         chatId: 'child@g.us',
         title: 'Launch Crew',
+        creatorWid: 'creator@lid',
         participantWids: ['creator@lid'],
         parentCommunityWid: 'community@g.us',
         creationPolicy: defaultCommunitySubgroupCreationPolicy
@@ -1984,7 +2295,7 @@ describe('PluginCommunityOperations', () => {
     expect(transport.linkCommunityGroup).toHaveBeenCalledWith(
       'child@g.us',
       'community@g.us',
-      [],
+      ['creator@lid'],
       []
     );
     expect(groups.registerLinkedCommunityChild).not.toHaveBeenCalled();
@@ -2040,7 +2351,8 @@ describe('PluginCommunityOperations', () => {
     expect(transport.createCommunitySubgroupCandidate).toHaveBeenCalledTimes(1);
     expect(transport.createCommunitySubgroupCandidate).toHaveBeenCalledWith(
       'Launch Crew',
-      'community@g.us'
+      'community@g.us',
+      'creator@c.us'
     );
     expect(transport.linkCommunityGroup).not.toHaveBeenCalled();
     expect(groups.registerLinkedCommunityChild).not.toHaveBeenCalled();
@@ -2067,7 +2379,7 @@ describe('PluginCommunityOperations', () => {
       transport: {
         linkCommunityGroup,
         addParticipant,
-        getGroupParticipants: vi.fn(async () => []),
+        getGroupParticipants: vi.fn(async () => participants('creator@c.us')),
         setCommunityGroupCreateEveryoneAllowed: vi.fn(async () => undefined),
         setCommunityMemberAddEveryoneAllowed: vi.fn(async () => undefined)
       } as never,
@@ -2078,18 +2390,26 @@ describe('PluginCommunityOperations', () => {
       scopeId: 'scope-1',
       chatId: 'child@g.us',
       title: 'Empty Crew',
+      creatorWid: 'creator@c.us',
       participantWids: [],
       parentCommunityWid: 'community@g.us',
       creationPolicy: defaultCommunitySubgroupCreationPolicy
     })).resolves.toMatchObject({
-      created: { chatId: 'child@g.us', participants: {} },
+      created: {
+        chatId: 'child@g.us',
+        participants: {
+          'creator@c.us': expect.objectContaining({
+            requiredCreatorMembershipStatus: 'membership_confirmed'
+          })
+        }
+      },
       participantCount: 0
     });
 
     expect(linkCommunityGroup).toHaveBeenCalledWith(
       'child@g.us',
       'community@g.us',
-      [],
+      ['creator@c.us'],
       []
     );
     expect(addParticipant).not.toHaveBeenCalled();
@@ -2119,13 +2439,19 @@ describe('PluginCommunityOperations', () => {
           calls.push('link');
         }),
         addParticipant: vi.fn(),
-        getGroupParticipants: vi.fn(async () => []),
+        getGroupParticipants: vi.fn(async () => participants('creator@c.us')),
         setCommunityGroupCreateEveryoneAllowed: vi.fn(async () => undefined),
         setCommunityMemberAddEveryoneAllowed: vi.fn(async () => undefined)
       } as never,
       identityAddresses: {
-        resolveStableIdentity: vi.fn(async () => {
+        resolveStableIdentity: vi.fn(async (wid: string) => {
           calls.push('resolve');
+          if (wid === 'creator@c.us') {
+            return new IdentityAddressTestDouble([{
+              wid: 'creator@c.us',
+              identityId: 'identity:creator'
+            }]).resolveStableIdentity(wid);
+          }
           throw new Error('identity unavailable');
         })
       },
@@ -2136,6 +2462,7 @@ describe('PluginCommunityOperations', () => {
       scopeId: 'scope-1',
       chatId: 'child@g.us',
       title: 'Launch Crew',
+      creatorWid: 'creator@c.us',
       participantWids: ['unknown@lid'],
       parentCommunityWid: 'community@g.us',
       creationPolicy: defaultCommunitySubgroupCreationPolicy
@@ -2151,7 +2478,8 @@ describe('PluginCommunityOperations', () => {
       }
     });
 
-    expect(calls).toEqual(['link', 'resolve', 'register']);
+    expect(calls.filter((call) => call !== 'resolve')).toEqual(['link', 'register']);
+    expect(calls.filter((call) => call === 'resolve').length).toBeGreaterThan(0);
   });
 
   it('records a hard attendee add failure after linking and still registers the child', async () => {
@@ -2175,9 +2503,10 @@ describe('PluginCommunityOperations', () => {
         linkCommunityGroup: vi.fn(async () => {
           calls.push('link');
         }),
-        getGroupParticipants: vi.fn(async () => []),
-        addParticipant: vi.fn(async () => {
+        getGroupParticipants: vi.fn(async () => participants('creator@c.us')),
+        addParticipant: vi.fn(async (_chatId: string, participantWid: string) => {
           calls.push('add');
+          expect(participantWid).toBe('member@lid');
           throw new Error('participant add rejected');
         }),
         setCommunityGroupCreateEveryoneAllowed: vi.fn(async () => undefined),
@@ -2190,6 +2519,7 @@ describe('PluginCommunityOperations', () => {
       scopeId: 'scope-1',
       chatId: 'child@g.us',
       title: 'Launch Crew',
+      creatorWid: 'creator@c.us',
       participantWids: ['member@lid'],
       parentCommunityWid: 'community@g.us',
       creationPolicy: defaultCommunitySubgroupCreationPolicy
@@ -2763,6 +3093,64 @@ function managedSubgroupPolicyHarness(
   };
 }
 
+function creatorReconciliationOperations(transport: Record<string, unknown>) {
+  const addParticipant = transport.addParticipant as ((chatId: string, participantWid: string) => Promise<{
+    participantWid: string;
+    status: 'added' | 'invited';
+    statusCode?: number | undefined;
+    message?: string | undefined;
+    isInviteV4Sent: boolean;
+  }>) | undefined;
+  return createPluginCommunityOperations({
+    db: {} as never,
+    whatsAppAccountId: 'profile-1',
+    config: {} as never,
+    runtimeConfig: {
+      chatArchivePolicy: vi.fn(),
+      setChatArchivePolicy: vi.fn()
+    } as never,
+    groups: {
+      attach: vi.fn(async () => undefined),
+      registerLinkedCommunityChild: vi.fn(async () => undefined),
+      syncCurrentGroupMembers: vi.fn(async () => 1)
+    } as never,
+    transport: {
+      setCommunityGroupCreateEveryoneAllowed: vi.fn(async () => undefined),
+      setCommunityMemberAddEveryoneAllowed: vi.fn(async () => undefined),
+      claimRequiredGroupCreatorAdd: vi.fn(async () => ({
+        status: 'claimed' as const,
+        claimToken: 'test-creator-claim'
+      })),
+      addRequiredGroupCreatorOnce: vi.fn(async (chatId: string, participantWid: string) => ({
+        ...(await addParticipant?.(chatId, participantWid) ?? {
+          participantWid,
+          status: 'added' as const,
+          isInviteV4Sent: false
+        }),
+        replayed: false
+      })),
+      ...transport
+    } as never,
+    chatArchive: {} as never
+  });
+}
+
+function completeCreatorMembershipForTest(
+  ops: ReturnType<typeof createPluginCommunityOperations>,
+  participantsState: Parameters<
+    ReturnType<typeof createPluginCommunityOperations>['completeManagedCommunitySubgroup']
+  >[0]['participants']
+) {
+  return ops.reconcileManagedCommunitySubgroupCreator({
+    scopeId: 'scope-1',
+    chatId: 'child@g.us',
+    title: 'Launch Crew',
+    creatorWid: 'creator@c.us',
+    participants: participantsState,
+    parentCommunityWid: 'community@g.us',
+  });
+}
+
 async function provisionManagedCommunitySubgroupForTest(
   ops: ReturnType<typeof createPluginCommunityOperations>,
   input: {
@@ -2777,6 +3165,15 @@ async function provisionManagedCommunitySubgroupForTest(
   const candidate = await ops.createManagedCommunitySubgroupCandidate({
     scopeId: input.scopeId,
     title: input.title,
+    parentCommunityWid: input.parentCommunityWid,
+    creatorWid: 'creator@c.us'
+  });
+  const creatorReconciled = await ops.reconcileManagedCommunitySubgroupCreator({
+    scopeId: input.scopeId,
+    chatId: candidate.created.chatId,
+    title: candidate.created.title,
+    creatorWid: 'creator@c.us',
+    participants: candidate.created.participants,
     parentCommunityWid: input.parentCommunityWid
   });
   await ops.configureManagedCommunitySubgroup({
@@ -2784,7 +3181,7 @@ async function provisionManagedCommunitySubgroupForTest(
     chatId: candidate.created.chatId,
     title: candidate.created.title,
     ...(input.description ? { description: input.description } : {}),
-    participants: candidate.created.participants,
+    participants: creatorReconciled.created.participants,
     parentCommunityWid: input.parentCommunityWid,
     creationPolicy: input.creationPolicy
   });
@@ -2792,9 +3189,10 @@ async function provisionManagedCommunitySubgroupForTest(
     scopeId: input.scopeId,
     chatId: candidate.created.chatId,
     title: candidate.created.title,
+    creatorWid: 'creator@c.us',
     ...(input.description ? { description: input.description } : {}),
     participantWids: input.participantWids,
-    participants: candidate.created.participants,
+    participants: creatorReconciled.created.participants,
     parentCommunityWid: input.parentCommunityWid,
     creationPolicy: input.creationPolicy
   });

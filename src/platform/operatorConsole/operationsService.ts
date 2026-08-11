@@ -574,7 +574,6 @@ const groupScopeMutationSchema = groupManagementTargetSchema.extend({
 const groupCreateInputSchema = groupRuntimeInputSchema.extend({
   title: z.string().trim().min(1),
   participantWids: z.array(z.string().trim().min(1)).default([]),
-  parentCommunityChatId: groupChatIdSchema.optional(),
   scopeId: z.string().trim().min(1).optional(),
   autoSendInviteV4: z.boolean().optional()
 }).strict();
@@ -595,7 +594,12 @@ const groupParticipantInputSchema = groupRuntimeInputSchema.extend({
   participantWids: z.array(z.string().trim().min(1)).min(1)
 }).strict();
 
-const communityChildCreateInputSchema = groupCreateInputSchema.omit({ parentCommunityChatId: true });
+const communityChildCreateInputSchema = groupRuntimeInputSchema.extend({
+  title: z.string().trim().min(1),
+  creatorParticipantWid: z.string().trim().min(1),
+  participantWids: z.array(z.string().trim().min(1)).default([]),
+  scopeId: z.string().trim().min(1).optional()
+}).strict();
 
 const communityDismantleInputSchema = groupRuntimeInputSchema.strict();
 
@@ -872,7 +876,6 @@ export class OperatorConsoleOperationsService {
     return this.executeRuntimeBridgeActionForBinding('group.create', {
       title: parsed.title,
       participantWids: uniqueStrings(parsed.participantWids),
-      ...(parsed.parentCommunityChatId ? { parentCommunityChatId: parsed.parentCommunityChatId } : {}),
       ...(parsed.scopeId ? { scopeId: parsed.scopeId } : {}),
       ...(parsed.autoSendInviteV4 !== undefined ? { autoSendInviteV4: parsed.autoSendInviteV4 } : {})
     }, parsed.runtimeBindingId);
@@ -945,12 +948,12 @@ export class OperatorConsoleOperationsService {
     const parsed = actionSchemas.groupChat.extend({
       body: communityChildCreateInputSchema
     }).parse(input ?? {});
-    return this.executeRuntimeBridgeActionForBinding('group.create', {
+    return this.executeRuntimeBridgeActionForBinding('community.child.create', {
       title: parsed.body.title,
+      creatorParticipantWid: parsed.body.creatorParticipantWid,
       participantWids: uniqueStrings(parsed.body.participantWids),
       parentCommunityChatId: parsed.chatId,
-      ...(parsed.body.scopeId ? { scopeId: parsed.body.scopeId } : {}),
-      ...(parsed.body.autoSendInviteV4 !== undefined ? { autoSendInviteV4: parsed.body.autoSendInviteV4 } : {})
+      ...(parsed.body.scopeId ? { scopeId: parsed.body.scopeId } : {})
     }, parsed.body.runtimeBindingId);
   }
 

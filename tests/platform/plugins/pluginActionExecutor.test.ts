@@ -840,7 +840,7 @@ describe('PluginActionExecutor', () => {
     expect(link).toHaveBeenCalledWith(
       'mock-created-community-subgroup-1@g.us',
       'community@g.us',
-      [],
+      ['actor@c.us'],
       []
     );
     expect(groups.attach.mock.invocationCallOrder[0]).toBeLessThan(link.mock.invocationCallOrder[0]!);
@@ -869,6 +869,15 @@ describe('PluginActionExecutor', () => {
     const resolveStableIdentity = vi.fn(async (reference: string) => {
       if (reference === 'unresolved@lid') {
         throw new Error('identity unavailable');
+      }
+      if (reference === 'actor@c.us') {
+        return identityAddressResolution(
+          reference,
+          [reference],
+          reference,
+          undefined,
+          'identity:actor'
+        );
       }
       const deliveryChatId = reference === 'failed@lid' ? 'failed@c.us' : 'added@c.us';
       return identityAddressResolution(
@@ -901,7 +910,13 @@ describe('PluginActionExecutor', () => {
     });
 
     expect(groups.attach.mock.invocationCallOrder[0]).toBeLessThan(link.mock.invocationCallOrder[0]!);
-    expect(link.mock.invocationCallOrder[0]).toBeLessThan(resolveStableIdentity.mock.invocationCallOrder[0]!);
+    const firstAttendeeResolutionIndex = resolveStableIdentity.mock.calls.findIndex(
+      ([reference]) => ['unresolved@lid', 'failed@lid', 'added@lid'].includes(reference)
+    );
+    expect(firstAttendeeResolutionIndex).toBeGreaterThanOrEqual(0);
+    expect(link.mock.invocationCallOrder[0]).toBeLessThan(
+      resolveStableIdentity.mock.invocationCallOrder[firstAttendeeResolutionIndex]!
+    );
     expect(link.mock.invocationCallOrder[0]).toBeLessThan(addParticipant.mock.invocationCallOrder[0]!);
     expect(addParticipant).toHaveBeenNthCalledWith(
       1,
@@ -1594,7 +1609,7 @@ function executorFor(input: {
   audit: ReturnType<typeof auditMock>;
   queue?: { add: ReturnType<typeof vi.fn> } | undefined;
   outbox?: { enqueue: ReturnType<typeof vi.fn> } | undefined;
-  identityAddresses?: ConstructorParameters<typeof PluginActionExecutor>[0]['identityAddresses'] | undefined;
+  identityAddresses?: Partial<ConstructorParameters<typeof PluginActionExecutor>[0]['identityAddresses']> | undefined;
   afterGroupDismantle?: ReturnType<typeof vi.fn> | undefined;
   afterMessageSend?: ConstructorParameters<typeof PluginActionExecutor>[0]['afterMessageSend'] | undefined;
   dismantleManagedGroup?: ConstructorParameters<typeof PluginActionExecutor>[0]['dismantleManagedGroup'] | undefined;
@@ -1606,8 +1621,10 @@ function executorFor(input: {
     audit: input.audit,
     queue: (input.queue ?? { add: vi.fn().mockResolvedValue(undefined) }) as never,
     ...(input.outbox ? { outbox: input.outbox as never } : {}),
-    identityAddresses: input.identityAddresses ?? {
-      resolveStableIdentity: vi.fn(async (wid: string) => identityAddressResolution(wid))
+    identityAddresses: {
+      resolveStableIdentity: vi.fn(async (wid: string) => identityAddressResolution(wid)),
+      resolveStableIdentityById: vi.fn(async () => identityAddressResolution('actor@c.us')),
+      ...(input.identityAddresses ?? {})
     },
     groups: input.groups ?? groupsMock(),
     ...(input.dismantleManagedGroup ? { dismantleManagedGroup: input.dismantleManagedGroup } : {}),
@@ -1638,6 +1655,7 @@ function baseInput(dangerousActions: string[], backgroundJobs: string[] = []) {
     pluginId: 'test.plugin',
     manifest: manifest(dangerousActions, backgroundJobs),
     scopeId: 'scope-1',
+    actorIdentityId: 'identity-actor',
     groupId: 'group-1',
     groupWid: 'group@g.us'
   };

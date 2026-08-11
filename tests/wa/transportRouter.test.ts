@@ -862,7 +862,7 @@ describe('createTransportRouter', () => {
     ]);
   });
 
-  it('routes creator-only community subgroup candidate creation exclusively to Baileys without identity projection', async () => {
+  it('routes creator-only community subgroup candidate creation exclusively to Baileys with authoritative identity projection', async () => {
     const stablePrimary = new RecordingTransport('whatsmeow@mock');
     const baileysOwner = new RecordingTransport('baileys@mock');
     const resolveGroupParticipantAddress = vi.fn(async (wid: string, providerId: TransportProviderRuntimeId) =>
@@ -893,18 +893,21 @@ describe('createTransportRouter', () => {
 
     await expect(transport.createCommunitySubgroupCandidate(
       'Event Crew',
-      'community@g.us'
+      'community@g.us',
+      'member@lid'
     )).resolves.toMatchObject({
       intendedParentCommunityJid: 'community@g.us',
-      participants: {}
+      participants: {
+        'member@s.whatsapp.net': expect.objectContaining({ isInviteV4Sent: false })
+      }
     });
 
-    expect(resolveGroupParticipantAddress).not.toHaveBeenCalled();
+    expect(resolveGroupParticipantAddress).toHaveBeenCalledWith('member@lid', 'baileys');
     expect(resolveDeliveryAddress).not.toHaveBeenCalled();
     expect(stablePrimary.calls).toEqual([]);
     expect(baileysOwner.calls).toEqual([
       'start',
-      'createCommunitySubgroupCandidate:Event Crew:community@g.us'
+      'createCommunitySubgroupCandidate:Event Crew:community@g.us:member@s.whatsapp.net'
     ]);
   });
 
@@ -965,10 +968,82 @@ describe('createTransportRouter', () => {
     expect(resolveGroupParticipantAddress.mock.calls.every(([, providerId]) => providerId === 'baileys')).toBe(true);
   });
 
+  it('projects required-creator participant identity without changing receipt credentials', async () => {
+    const provider = new MockTransportAdapter();
+    const claim = vi.spyOn(provider, 'claimRequiredGroupCreatorAdd').mockResolvedValue({
+      status: 'claimed',
+      claimToken: 'provider-token'
+    });
+    const addOnce = vi.spyOn(provider, 'addRequiredGroupCreatorOnce').mockResolvedValue({
+      participantWid: 'creator@s.whatsapp.net',
+      status: 'added',
+      statusCode: 200,
+      isInviteV4Sent: false,
+      replayed: false
+    });
+    const resolveGroupParticipantAddress = vi.fn(async (
+      wid: string,
+      providerId: TransportProviderRuntimeId
+    ) => providerId === 'whatsmeow' && wid === 'creator@lid'
+      ? 'creator@s.whatsapp.net'
+      : wid);
+    const transport = createPlatformTransportRouter([{
+      id: 'whatsmeow',
+      adapter: provider,
+      capabilities: transportCapabilitySet([
+        'claimRequiredGroupCreatorAdd',
+        'addRequiredGroupCreatorOnce'
+      ])
+    }], {
+      identityAddresses: {
+        resolveDeliveryAddress: async (wid) => wid,
+        resolveGroupParticipantAddress,
+        resolveMentionAddress: async (wid) => wid
+      }
+    });
+    const idempotencyKey = 'receipt:key/with exact bytes';
+    const claimToken = 'one-use token/with exact bytes';
+
+    await expect(transport.claimRequiredGroupCreatorAdd(
+      'child@g.us',
+      'creator@lid',
+      idempotencyKey
+    )).resolves.toEqual({ status: 'claimed', claimToken: 'provider-token' });
+    await expect(transport.addRequiredGroupCreatorOnce(
+      'child@g.us',
+      'creator@lid',
+      idempotencyKey,
+      claimToken
+    )).resolves.toMatchObject({ status: 'added' });
+
+    expect(claim).toHaveBeenCalledWith(
+      'child@g.us',
+      'creator@s.whatsapp.net',
+      idempotencyKey
+    );
+    expect(addOnce).toHaveBeenCalledWith(
+      'child@g.us',
+      'creator@s.whatsapp.net',
+      idempotencyKey,
+      claimToken
+    );
+    expect(resolveGroupParticipantAddress).toHaveBeenNthCalledWith(
+      1,
+      'creator@lid',
+      'whatsmeow'
+    );
+    expect(resolveGroupParticipantAddress).toHaveBeenNthCalledWith(
+      2,
+      'creator@lid',
+      'whatsmeow'
+    );
+  });
+
   it('projects community-link identities while preserving exact invite-v4 evidence', async () => {
     const provider = new MockTransportAdapter();
     const probe = vi.spyOn(provider, 'probeCommunitySubgroupLink');
     const rearm = vi.spyOn(provider, 'rearmNeverAttemptedCommunitySubgroupLink');
+    const clearPending = vi.spyOn(provider, 'clearCommunityPendingInviteV4Participants');
     const link = vi.spyOn(provider, 'linkCommunityGroup');
     const resolveGroupParticipantAddress = vi.fn(async (
       wid: string,
@@ -980,6 +1055,7 @@ describe('createTransportRouter', () => {
       capabilities: transportCapabilitySet([
         'probeCommunitySubgroupLink',
         'rearmNeverAttemptedCommunitySubgroupLink',
+        'clearCommunityPendingInviteV4Participants',
         'linkCommunityGroup'
       ])
     }], {
@@ -999,6 +1075,10 @@ describe('createTransportRouter', () => {
       'child@g.us',
       'community@g.us'
     );
+    await transport.clearCommunityPendingInviteV4Participants(
+      'child@g.us',
+      ['creator@lid']
+    );
     await transport.linkCommunityGroup(
       'child@g.us',
       'community@g.us',
@@ -1012,13 +1092,17 @@ describe('createTransportRouter', () => {
       ['expected@s.whatsapp.net']
     );
     expect(rearm).toHaveBeenCalledWith('child@g.us', 'community@g.us');
+    expect(clearPending).toHaveBeenCalledWith(
+      'child@g.us',
+      ['creator@s.whatsapp.net']
+    );
     expect(link).toHaveBeenCalledWith(
       'child@g.us',
       'community@g.us',
       ['expected@s.whatsapp.net'],
       ['exact-pending@lid']
     );
-    expect(resolveGroupParticipantAddress).toHaveBeenCalledTimes(2);
+    expect(resolveGroupParticipantAddress).toHaveBeenCalledTimes(3);
   });
 
   it('delegates a community link exactly once to its Baileys owner without router readback', async () => {
@@ -2227,12 +2311,17 @@ class RecordingTransport extends MockTransportAdapter {
   override async createCommunitySubgroupCandidate(
     ...args: Parameters<MockTransportAdapter['createCommunitySubgroupCandidate']>
   ): ReturnType<MockTransportAdapter['createCommunitySubgroupCandidate']> {
-    const [title, parentCommunityJid] = args;
-    this.calls.push(`createCommunitySubgroupCandidate:${title}:${parentCommunityJid}`);
+    const [title, parentCommunityJid, creatorWid] = args;
+    this.calls.push(`createCommunitySubgroupCandidate:${title}:${parentCommunityJid}:${creatorWid}`);
     return {
       chatId: 'mock-community-child@g.us',
       title,
-      participants: {},
+      participants: {
+        [creatorWid]: {
+          isGroupCreator: false,
+          isInviteV4Sent: false
+        }
+      },
       intendedParentCommunityJid: parentCommunityJid
     };
   }

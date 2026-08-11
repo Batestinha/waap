@@ -13,6 +13,15 @@ describe('account runtime community subgroup provisioning', () => {
       if (reference === 'unresolved@lid') {
         throw new Error('identity unavailable');
       }
+      if (reference === 'creator@c.us') {
+        return identityAddressResolution(
+          reference,
+          [reference],
+          reference,
+          undefined,
+          'identity-creator'
+        );
+      }
       return identityAddressResolution(
         reference,
         [reference, '351900000001@c.us'],
@@ -26,6 +35,7 @@ describe('account runtime community subgroup provisioning', () => {
       transport,
       identityAddresses: { resolveStableIdentity },
       title: 'Candidate Crew',
+      creatorReference: 'creator@c.us',
       participantReferences: ['unresolved@lid', 'attendee@lid'],
       parentCommunityWid: 'community@g.us',
       checkpointStandalone
@@ -36,7 +46,19 @@ describe('account runtime community subgroup provisioning', () => {
       title: 'Candidate Crew'
     }));
     expect(checkpointStandalone.mock.invocationCallOrder[0]).toBeLessThan(link.mock.invocationCallOrder[0]!);
-    expect(link.mock.invocationCallOrder[0]).toBeLessThan(resolveStableIdentity.mock.invocationCallOrder[0]!);
+    expect(link).toHaveBeenCalledWith(
+      'mock-created-community-subgroup-1@g.us',
+      'community@g.us',
+      ['creator@c.us'],
+      []
+    );
+    const firstAttendeeResolutionIndex = resolveStableIdentity.mock.calls.findIndex(
+      ([reference]) => reference === 'unresolved@lid' || reference === 'attendee@lid'
+    );
+    expect(firstAttendeeResolutionIndex).toBeGreaterThanOrEqual(0);
+    expect(link.mock.invocationCallOrder[0]).toBeLessThan(
+      resolveStableIdentity.mock.invocationCallOrder[firstAttendeeResolutionIndex]!
+    );
     expect(addParticipant).toHaveBeenCalledOnce();
     expect(addParticipant).toHaveBeenCalledWith(
       'mock-created-community-subgroup-1@g.us',

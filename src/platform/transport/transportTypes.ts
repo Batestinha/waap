@@ -367,6 +367,13 @@ export interface CreatedGroupParticipantResult {
   message?: string | undefined;
   isGroupCreator: boolean;
   isInviteV4Sent: boolean;
+  requiredCreatorMembershipStatus?:
+    | 'initial_create_missing'
+    | 'direct_add_pending'
+    | 'invite_pending'
+    | 'manual_join_pending'
+    | 'membership_confirmed'
+    | undefined;
 }
 
 export interface AddParticipantResult {
@@ -376,6 +383,35 @@ export interface AddParticipantResult {
   message?: string | undefined;
   isInviteV4Sent: boolean;
 }
+
+/**
+ * Durable, provider-owned result for the single required-creator mutation.
+ * `outcome_ambiguous` is fail-closed: the provider durably claimed the
+ * idempotency key but cannot prove the external mutation's result, so callers
+ * must never submit it again.
+ */
+export interface RequiredGroupCreatorAddResult {
+  participantWid: string;
+  status: 'added' | 'invited' | 'action_required' | 'outcome_ambiguous';
+  statusCode?: number | undefined;
+  message?: string | undefined;
+  isInviteV4Sent: boolean;
+  replayed: boolean;
+}
+
+export type RequiredGroupCreatorAddClaim =
+  | {
+      status: 'claimed';
+      claimToken: string;
+    }
+  | {
+      status: 'completed';
+      result: RequiredGroupCreatorAddResult;
+    }
+  | {
+      status: 'outcome_ambiguous';
+      message: string;
+    };
 
 export interface CreatedGroup {
   chatId: string;
@@ -395,6 +431,7 @@ export type CommunitySubgroupLinkProbeBlockerCode =
   | 'child_linked_elsewhere'
   | 'child_bot_not_participant'
   | 'child_bot_not_admin'
+  | 'required_participant_missing'
   | 'parent_metadata_unreadable'
   | 'parent_metadata_mismatch'
   | 'parent_not_community'
@@ -448,6 +485,14 @@ export interface CommunitySubgroupLinkRearmResult {
     childParentCommunityJid: null;
     parentListsChild: false;
   };
+}
+
+export interface CommunityPendingInviteV4ClearResult {
+  childGroupJid: string;
+  participants: readonly {
+    wid: string;
+    status: 'revoked' | 'already_absent';
+  }[];
 }
 
 export type GroupHistoryMessageCount = 25 | 50 | 100;
@@ -1037,7 +1082,8 @@ export interface TransportAdapter {
   createGroup(title: string, participantWids: string[], options?: CreateGroupOptions): Promise<CreatedGroup>;
   createCommunitySubgroupCandidate(
     title: string,
-    parentCommunityJid: string
+    parentCommunityJid: string,
+    creatorWid: string
   ): Promise<CreatedCommunitySubgroupCandidate>;
   createCommunity(title: string, options?: CreateCommunityOptions): Promise<CreatedCommunity>;
   deactivateCommunity(chatId: string): Promise<void>;
@@ -1051,6 +1097,17 @@ export interface TransportAdapter {
   canSendGroupHistoryBundle(chatId: string): Promise<boolean>;
   getKnownChats?(): Promise<KnownChat[]>;
   addParticipant(chatId: string, participantWid: string): Promise<AddParticipantResult>;
+  claimRequiredGroupCreatorAdd(
+    chatId: string,
+    participantWid: string,
+    idempotencyKey: string
+  ): Promise<RequiredGroupCreatorAddClaim>;
+  addRequiredGroupCreatorOnce(
+    chatId: string,
+    participantWid: string,
+    idempotencyKey: string,
+    claimToken: string
+  ): Promise<RequiredGroupCreatorAddResult>;
   addParticipantsWithHistory(chatId: string, participantWids: string[], options: AddParticipantsWithHistoryOptions): Promise<AddParticipantsWithHistoryResult>;
   removeParticipant(chatId: string, participantWid: string): Promise<void>;
   promoteParticipant(chatId: string, participantWid: string): Promise<void>;
@@ -1085,6 +1142,10 @@ export interface TransportAdapter {
     childGroupJid: string,
     parentCommunityJid: string
   ): Promise<CommunitySubgroupLinkRearmResult>;
+  clearCommunityPendingInviteV4Participants(
+    childGroupJid: string,
+    participantWids: string[]
+  ): Promise<CommunityPendingInviteV4ClearResult>;
   linkCommunityGroup(
     childGroupJid: string,
     parentCommunityJid: string,

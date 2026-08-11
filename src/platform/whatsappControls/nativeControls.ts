@@ -200,12 +200,15 @@ const CONTROL_INPUTS: NativeControlInput[] = [
     type: 'object',
     properties: {
       title: { type: 'string', required: true },
-      participantWids: WID_ARRAY_SCHEMA,
-      autoSendInviteV4: { type: 'boolean' }
+      creatorParticipantWid: { type: 'string', required: true },
+      participantWids: WID_ARRAY_SCHEMA
     }
   }, { widget: 'builder' }, {
     runtimeActionId: 'native.community.childGroup.create',
-    memberOptionRules: memberOptionRules('known-non-participants', 'participantWids'),
+    memberOptionRules: [
+      ...memberOptionRules('participants', 'creatorParticipantWid'),
+      ...memberOptionRules('participants', 'participantWids')
+    ],
     bulkSupported: false
   }),
   control('community.groups.attachExisting', 'Community structure', 'Add existing group', 'Link an existing WhatsApp group into this community.', 'Community Structure', 50, ['community'], 'community_admin', 'members', {

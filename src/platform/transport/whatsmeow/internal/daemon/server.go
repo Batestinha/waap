@@ -92,6 +92,8 @@ var supportedMethods = []string{
 	"createGroup",
 	"createCommunity",
 	"addParticipant",
+	"claimRequiredGroupCreatorAdd",
+	"addRequiredGroupCreatorOnce",
 	"removeParticipant",
 	"promoteParticipant",
 	"demoteParticipant",
@@ -205,6 +207,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/groups/create", s.handleCreateGroup)
 	mux.HandleFunc("POST /v1/communities/create", s.handleCreateCommunity)
 	mux.HandleFunc("POST /v1/groups/participants/add", s.handleAddParticipant)
+	mux.HandleFunc("POST /v1/groups/required-creator/claim", s.handleClaimRequiredGroupCreatorAdd)
+	mux.HandleFunc("POST /v1/groups/required-creator/add-once", s.handleAddRequiredGroupCreatorOnce)
 	mux.HandleFunc("POST /v1/groups/participants/remove", s.handleRemoveParticipant)
 	mux.HandleFunc("POST /v1/groups/participants/promote", s.handlePromoteParticipant)
 	mux.HandleFunc("POST /v1/groups/participants/demote", s.handleDemoteParticipant)
@@ -1822,6 +1826,116 @@ func (s *Server) handleCreateCommunity(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleAddParticipant(w http.ResponseWriter, r *http.Request) {
 	s.handleParticipantChange(w, r, whatsmeow.ParticipantChangeAdd)
+}
+
+func (s *Server) handleClaimRequiredGroupCreatorAdd(w http.ResponseWriter, r *http.Request) {
+	request, chat, participant, registry, accountID, ok := s.requiredCreatorAddRequest(w, r, false)
+	if !ok {
+		return
+	}
+	claimToken, err := outboundReceiptClaimToken()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	payloadSHA256 := requiredCreatorAddPayloadSHA256(chat.String(), participant.String())
+	receipt, err := registry.ClaimRequiredCreatorAdd(
+		r.Context(),
+		accountID,
+		request.IdempotencyKey,
+		chat.String(),
+		participant.String(),
+		payloadSHA256,
+		claimToken,
+	)
+	if err != nil {
+		writeError(w, http.StatusConflict, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, requiredCreatorClaimResult(receipt, claimToken))
+}
+
+func (s *Server) handleAddRequiredGroupCreatorOnce(w http.ResponseWriter, r *http.Request) {
+	request, chat, participant, registry, accountID, ok := s.requiredCreatorAddRequest(w, r, true)
+	if !ok {
+		return
+	}
+	client, err := s.requireClient()
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, err.Error())
+		return
+	}
+	payloadSHA256 := requiredCreatorAddPayloadSHA256(chat.String(), participant.String())
+	result, err := executeRequiredCreatorAddClaim(
+		r.Context(),
+		registry,
+		accountID,
+		request.IdempotencyKey,
+		participant.String(),
+		payloadSHA256,
+		request.ClaimToken,
+		func() (rpc.RequiredGroupCreatorAddResult, error) {
+			return addRequiredGroupCreator(r.Context(), client, chat, participant)
+		},
+	)
+	if err != nil {
+		writeError(w, http.StatusConflict, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
+func (s *Server) requiredCreatorAddRequest(
+	w http.ResponseWriter,
+	r *http.Request,
+	requireClaimToken bool,
+) (
+	rpc.RequiredGroupCreatorAddRequest,
+	types.JID,
+	types.JID,
+	requiredCreatorReceiptRegistry,
+	string,
+	bool,
+) {
+	var request rpc.RequiredGroupCreatorAddRequest
+	if err := decodeRequiredJSON(r, &request); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return request, types.EmptyJID, types.EmptyJID, nil, "", false
+	}
+	request.IdempotencyKey = strings.TrimSpace(request.IdempotencyKey)
+	request.ClaimToken = strings.TrimSpace(request.ClaimToken)
+	if request.IdempotencyKey == "" {
+		writeError(w, http.StatusBadRequest, "idempotencyKey is required")
+		return request, types.EmptyJID, types.EmptyJID, nil, "", false
+	}
+	if len(request.IdempotencyKey) > 512 {
+		writeError(w, http.StatusBadRequest, "idempotencyKey exceeds 512 bytes")
+		return request, types.EmptyJID, types.EmptyJID, nil, "", false
+	}
+	if requireClaimToken && request.ClaimToken == "" {
+		writeError(w, http.StatusBadRequest, "claimToken is required")
+		return request, types.EmptyJID, types.EmptyJID, nil, "", false
+	}
+	_, chat, ready := s.clientAndChat(w, request.ChatID)
+	if !ready {
+		return request, types.EmptyJID, types.EmptyJID, nil, "", false
+	}
+	participant, err := parseJID(request.ParticipantWID)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return request, types.EmptyJID, types.EmptyJID, nil, "", false
+	}
+	baseRegistry, accountID, err := s.pollRegistryAndAccount()
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, err.Error())
+		return request, types.EmptyJID, types.EmptyJID, nil, "", false
+	}
+	registry, available := baseRegistry.(requiredCreatorReceiptRegistry)
+	if !available {
+		writeError(w, http.StatusServiceUnavailable, "durable required creator receipt registry is unavailable")
+		return request, types.EmptyJID, types.EmptyJID, nil, "", false
+	}
+	return request, chat, participant, registry, accountID, true
 }
 
 func (s *Server) handleRemoveParticipant(w http.ResponseWriter, r *http.Request) {
@@ -5043,6 +5157,125 @@ func (s *Server) handleParticipantChange(w http.ResponseWriter, r *http.Request,
 		}
 	}
 	writeJSON(w, http.StatusOK, result)
+}
+
+func requiredCreatorAddPayloadSHA256(chatID string, participantWID string) string {
+	payload := strings.TrimSpace(chatID) + "\x00" + strings.TrimSpace(participantWID)
+	digest := sha256.Sum256([]byte(payload))
+	return hex.EncodeToString(digest[:])
+}
+
+func requiredCreatorClaimResult(
+	receipt requiredCreatorAddReceipt,
+	freshClaimToken string,
+) rpc.RequiredGroupCreatorAddClaimResult {
+	if receipt.NewlyInserted {
+		return rpc.RequiredGroupCreatorAddClaimResult{
+			Status:     "claimed",
+			ClaimToken: freshClaimToken,
+		}
+	}
+	if receipt.State == "completed" {
+		result := receipt.Response
+		result.Replayed = true
+		return rpc.RequiredGroupCreatorAddClaimResult{
+			Status: "completed",
+			Result: &result,
+		}
+	}
+	return rpc.RequiredGroupCreatorAddClaimResult{
+		Status:  "outcome_ambiguous",
+		Message: "The required creator mutation was already durably claimed, but its provider outcome is unknown; it will not be submitted again.",
+	}
+}
+
+func executeRequiredCreatorAddClaim(
+	ctx context.Context,
+	registry requiredCreatorReceiptRegistry,
+	accountID string,
+	idempotencyKey string,
+	participantWID string,
+	payloadSHA256 string,
+	claimToken string,
+	mutate func() (rpc.RequiredGroupCreatorAddResult, error),
+) (rpc.RequiredGroupCreatorAddResult, error) {
+	if err := registry.BeginRequiredCreatorAdd(
+		ctx,
+		accountID,
+		idempotencyKey,
+		payloadSHA256,
+		claimToken,
+	); err != nil {
+		return rpc.RequiredGroupCreatorAddResult{}, err
+	}
+	result, err := mutate()
+	if err != nil {
+		return rpc.RequiredGroupCreatorAddResult{
+			ParticipantWID: participantWID,
+			Status:         "outcome_ambiguous",
+			Message:        fmt.Sprintf("The provider outcome is unknown after the durable execution fence: %v", err),
+			Replayed:       false,
+		}, nil
+	}
+	completed, err := registry.CompleteRequiredCreatorAdd(
+		ctx,
+		accountID,
+		idempotencyKey,
+		payloadSHA256,
+		result,
+	)
+	if err != nil {
+		return rpc.RequiredGroupCreatorAddResult{
+			ParticipantWID: participantWID,
+			Status:         "outcome_ambiguous",
+			Message:        fmt.Sprintf("The provider mutation completed, but its durable result could not be recorded: %v", err),
+			Replayed:       false,
+		}, nil
+	}
+	return completed.Response, nil
+}
+
+func addRequiredGroupCreator(
+	ctx context.Context,
+	client *whatsmeow.Client,
+	chat types.JID,
+	participant types.JID,
+) (rpc.RequiredGroupCreatorAddResult, error) {
+	result := rpc.RequiredGroupCreatorAddResult{
+		ParticipantWID: participant.String(),
+		Status:         "added",
+		StatusCode:     http.StatusOK,
+	}
+	participants, err := client.UpdateGroupParticipants(
+		ctx,
+		chat,
+		[]types.JID{participant},
+		whatsmeow.ParticipantChangeAdd,
+	)
+	if err != nil {
+		return rpc.RequiredGroupCreatorAddResult{}, err
+	}
+	if len(participants) == 0 || participants[0].Error == 0 {
+		return result, nil
+	}
+	participantResult := participants[0]
+	result.Status = "action_required"
+	result.StatusCode = participantResult.Error
+	result.Message = participantChangeErrorMessage(participantResult.Error)
+	if participantResult.AddRequest == nil {
+		return result, nil
+	}
+	groupName := chat.String()
+	if info, infoErr := client.GetGroupInfo(ctx, chat); infoErr == nil && strings.TrimSpace(info.Name) != "" {
+		groupName = info.Name
+	}
+	if err := sendGroupParticipantInviteV4(ctx, client, chat, groupName, participantResult); err != nil {
+		result.Message = fmt.Sprintf("%s Invitation failed: %v", result.Message, err)
+		return result, nil
+	}
+	result.Status = "invited"
+	result.IsInviteV4Sent = true
+	return result, nil
 }
 
 func (s *Server) handleMembershipChange(w http.ResponseWriter, r *http.Request, action whatsmeow.ParticipantRequestChange) {

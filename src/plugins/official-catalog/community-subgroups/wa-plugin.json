@@ -69,6 +69,11 @@
           "timeoutMs": 120000
         },
         {
+          "name": "reconcileManagedSubgroupCreator",
+          "access": "mutation",
+          "timeoutMs": 120000
+        },
+        {
           "name": "configureManagedSubgroup",
           "access": "mutation",
           "timeoutMs": 120000
@@ -177,7 +182,6 @@
     "configPaths": [
       "enabled",
       "maxParticipants",
-      "creationPolicy.autoSendInviteV4",
       "creationPolicy.infoEditPermission",
       "creationPolicy.sendMessagesPermission",
       "creationPolicy.memberAddPermission",
@@ -218,21 +222,6 @@
         "ui": {
           "widget": "number",
           "helpText": "Maximum number of requested members in one subgroup creation flow."
-        }
-      },
-      {
-        "id": "plugin.official.community-subgroups.creationPolicy.autoSendInviteV4",
-        "path": "creationPolicy.autoSendInviteV4",
-        "label": "Send invite fallback",
-        "description": "Send WhatsApp invite requests when members cannot be added directly.",
-        "section": "New subgroup defaults",
-        "order": 100,
-        "schema": {
-          "type": "boolean"
-        },
-        "ui": {
-          "widget": "toggle",
-          "helpText": "Send WhatsApp invite requests when members cannot be added directly."
         }
       },
       {

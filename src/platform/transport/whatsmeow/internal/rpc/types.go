@@ -120,6 +120,13 @@ type ChatParticipantRequest struct {
 	AutoSendInviteV4 bool   `json:"autoSendInviteV4,omitempty"`
 }
 
+type RequiredGroupCreatorAddRequest struct {
+	ChatID         string `json:"chatId"`
+	ParticipantWID string `json:"participantWid"`
+	IdempotencyKey string `json:"idempotencyKey"`
+	ClaimToken     string `json:"claimToken,omitempty"`
+}
+
 type ChatBooleanRequest struct {
 	ChatID  string `json:"chatId"`
 	Enabled bool   `json:"enabled"`
@@ -220,6 +227,22 @@ type AddParticipantResult struct {
 	StatusCode     int    `json:"statusCode,omitempty"`
 	Message        string `json:"message,omitempty"`
 	IsInviteV4Sent bool   `json:"isInviteV4Sent"`
+}
+
+type RequiredGroupCreatorAddResult struct {
+	ParticipantWID string `json:"participantWid"`
+	Status         string `json:"status"`
+	StatusCode     int    `json:"statusCode,omitempty"`
+	Message        string `json:"message,omitempty"`
+	IsInviteV4Sent bool   `json:"isInviteV4Sent"`
+	Replayed       bool   `json:"replayed"`
+}
+
+type RequiredGroupCreatorAddClaimResult struct {
+	Status     string                         `json:"status"`
+	ClaimToken string                         `json:"claimToken,omitempty"`
+	Message    string                         `json:"message,omitempty"`
+	Result     *RequiredGroupCreatorAddResult `json:"result,omitempty"`
 }
 
 type CreatedGroup struct {

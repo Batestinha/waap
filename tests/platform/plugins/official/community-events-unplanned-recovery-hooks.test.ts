@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nService } from '../../../../src/platform/i18n';
 import { logger } from '../../../../src/platform/logging/logger';
 import type { PluginServiceCallInput } from '../../../../src/platform/pluginRuntime/pluginServices';
@@ -13,6 +13,7 @@ import {
   COMMUNITY_SUBGROUPS_CANDIDATE_METHOD,
   COMMUNITY_SUBGROUPS_COMPLETE_METHOD,
   COMMUNITY_SUBGROUPS_CONFIGURE_METHOD,
+  COMMUNITY_SUBGROUPS_RECONCILE_CREATOR_METHOD,
   COMMUNITY_SUBGROUPS_SERVICE_ID
 } from '../../../../src/plugins/official/community-subgroups/serviceApi';
 import { parseEventsConfig } from '../../../../src/plugins/official/community-events/config';
@@ -46,6 +47,15 @@ const STALE_CREATOR_WID = 'creator-stale@lid';
 const CANONICAL_CREATOR_WID = '351999000111@c.us';
 
 describe('official.community-events unplanned recovery hooks', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-08-06T22:45:01.000Z'));
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it('discovers a failed no-poll event, resumes its exact group with authoritative identity, and durably retries finalization', async () => {
     const rootDir = mkdtempSync(path.join(tmpdir(), 'events-unplanned-recovery-hooks-'));
     await migratePluginDatabases({
@@ -67,6 +77,9 @@ describe('official.community-events unplanned recovery hooks', () => {
       insertEvent(db, failedUnplannedEvent());
       const queueAdd = vi.fn().mockResolvedValue(undefined);
       const serviceCall = vi.fn(async (request: PluginServiceCallInput) => {
+        if (request.method === COMMUNITY_SUBGROUPS_RECONCILE_CREATOR_METHOD) {
+          return { created: configuredSubgroup() };
+        }
         if (request.method === COMMUNITY_SUBGROUPS_CONFIGURE_METHOD) {
           return { created: configuredSubgroup() };
         }
@@ -151,6 +164,7 @@ describe('official.community-events unplanned recovery hooks', () => {
       expect(resolveStableIdentityById).not.toHaveBeenCalled();
       expect(resolveIdentityAddress).not.toHaveBeenCalled();
       expect(serviceCall.mock.calls.map(([request]) => request.method)).toEqual([
+        COMMUNITY_SUBGROUPS_RECONCILE_CREATOR_METHOD,
         COMMUNITY_SUBGROUPS_CONFIGURE_METHOD,
         COMMUNITY_SUBGROUPS_COMPLETE_METHOD
       ]);
@@ -165,7 +179,7 @@ describe('official.community-events unplanned recovery hooks', () => {
         groupWid: PARENT_COMMUNITY_CHAT_ID,
         input: expect.objectContaining({
           chatId: EXACT_SUBGROUP_CHAT_ID,
-          participantWids: [STALE_CREATOR_WID],
+          participantWids: [],
           parentCommunityWid: PARENT_COMMUNITY_CHAT_ID
         })
       }));
@@ -320,6 +334,7 @@ describe('official.community-events unplanned recovery hooks', () => {
       })]);
       expect(harness.finalizationAttempts).toEqual([2, 1]);
       expect(harness.serviceCall.mock.calls.map(([request]) => request.method)).toEqual([
+        COMMUNITY_SUBGROUPS_RECONCILE_CREATOR_METHOD,
         COMMUNITY_SUBGROUPS_CONFIGURE_METHOD,
         COMMUNITY_SUBGROUPS_COMPLETE_METHOD
       ]);
@@ -379,6 +394,7 @@ describe('official.community-events unplanned recovery hooks', () => {
 
       expect(harness.finalizationAttempts).toEqual([2, 1]);
       expect(harness.serviceCall.mock.calls.map(([request]) => request.method)).toEqual([
+        COMMUNITY_SUBGROUPS_RECONCILE_CREATOR_METHOD,
         COMMUNITY_SUBGROUPS_CONFIGURE_METHOD,
         COMMUNITY_SUBGROUPS_COMPLETE_METHOD
       ]);
@@ -429,6 +445,9 @@ function enqueueFailureHarness(input: {
     }
   });
   const serviceCall = vi.fn(async (request: PluginServiceCallInput) => {
+    if (request.method === COMMUNITY_SUBGROUPS_RECONCILE_CREATOR_METHOD) {
+      return { created: configuredSubgroup() };
+    }
     if (request.method === COMMUNITY_SUBGROUPS_CONFIGURE_METHOD) {
       return { created: configuredSubgroup() };
     }
@@ -463,7 +482,15 @@ function configuredSubgroup() {
   return {
     chatId: EXACT_SUBGROUP_CHAT_ID,
     title: 'Bloco em Campo Base S',
-    participants: {}
+    participants: {
+      [CANONICAL_CREATOR_WID]: {
+        statusCode: 200,
+        message: 'membership confirmed',
+        isGroupCreator: false,
+        isInviteV4Sent: false,
+        requiredCreatorMembershipStatus: 'membership_confirmed' as const
+      }
+    }
   };
 }
 
@@ -476,7 +503,8 @@ function completedSubgroup() {
           statusCode: 200,
           message: 'added',
           isGroupCreator: false,
-          isInviteV4Sent: false
+          isInviteV4Sent: false,
+          requiredCreatorMembershipStatus: 'membership_confirmed' as const
         }
       }
     },

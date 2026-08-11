@@ -12,6 +12,7 @@ import { ManagedCommunitySubgroupProvisioningError } from '../../../../src/platf
 import { createPluginDatabaseRegistry, migratePluginDatabases } from '../../../../src/platform/pluginRuntime/runtime/pluginDatabase';
 import { MemoryPluginEphemeralStore } from '../../../../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
 import { MockTransportAdapter } from '../../../support/transportTypes';
+import { TransportCommunityLinkPreconditionError } from '../../../../src/platform/transport/transportErrors';
 import { eventsPlugin } from '../../../../src/plugins/official/community-events';
 import { parseEventsConfig } from '../../../../src/plugins/official/community-events/config';
 import { eventJsonLogPath } from '../../../../src/plugins/official/community-events/log';
@@ -35,6 +36,7 @@ import {
   COMMUNITY_SUBGROUPS_CANDIDATE_METHOD,
   COMMUNITY_SUBGROUPS_COMPLETE_METHOD,
   COMMUNITY_SUBGROUPS_CONFIGURE_METHOD,
+  COMMUNITY_SUBGROUPS_RECONCILE_CREATOR_METHOD,
   COMMUNITY_SUBGROUPS_SERVICE_ID
 } from '../../../../src/plugins/official/community-subgroups/serviceApi';
 import { DOAS_POLL_PUBLISH_METHOD, DOAS_POLL_SERVICE_ID } from '../../../../src/plugins/official/doas/serviceApi';
@@ -622,6 +624,7 @@ describe('official.community-events command flow startup', () => {
         expect(doasPollServiceCall).not.toHaveBeenCalled();
         expect(createSubgroupServiceCall.mock.calls.map(([request]) => request.method)).toEqual([
           COMMUNITY_SUBGROUPS_CANDIDATE_METHOD,
+          COMMUNITY_SUBGROUPS_RECONCILE_CREATOR_METHOD,
           COMMUNITY_SUBGROUPS_CONFIGURE_METHOD,
           COMMUNITY_SUBGROUPS_COMPLETE_METHOD
         ]);
@@ -636,18 +639,18 @@ describe('official.community-events command flow startup', () => {
             parentCommunityWid: 'community@g.us'
           })
         });
-        expect(createSubgroupServiceCall.mock.calls[1]?.[0]).toMatchObject({
+        expect(createSubgroupServiceCall.mock.calls[2]?.[0]).toMatchObject({
           method: COMMUNITY_SUBGROUPS_CONFIGURE_METHOD,
           input: expect.objectContaining({
             chatId: 'event-group@g.us',
             parentCommunityWid: 'community@g.us'
           })
         });
-        expect(createSubgroupServiceCall.mock.calls[2]?.[0]).toMatchObject({
+        expect(createSubgroupServiceCall.mock.calls[3]?.[0]).toMatchObject({
           method: COMMUNITY_SUBGROUPS_COMPLETE_METHOD,
           input: expect.objectContaining({
             chatId: 'event-group@g.us',
-            participantWids: ['creator@c.us'],
+            participantWids: [],
             parentCommunityWid: 'community@g.us'
           })
         });
@@ -712,6 +715,7 @@ describe('official.community-events command flow startup', () => {
 
   it('persists and halts an exact unplanned subgroup on an unclassified post-create failure', async () => {
     const rootDir = mkdtempSync(path.join(tmpdir(), 'events-command-db-'));
+    const assertCalendarFenceBeforeLink = vi.fn();
     const exactCreated = {
       chatId: 'exact-failed-event-group@g.us',
       title: 'Exact Bouldering Group',
@@ -739,6 +743,22 @@ describe('official.community-events command flow startup', () => {
     );
     const subgroupServiceCall = vi.fn(async (request: PluginServiceCallInput) => {
       if (request.method === COMMUNITY_SUBGROUPS_CANDIDATE_METHOD) {
+        return {
+          created: {
+            ...exactCreated,
+            participants: {},
+            intendedParentCommunityJid: 'community@g.us'
+          }
+        };
+      }
+      if (request.method === COMMUNITY_SUBGROUPS_RECONCILE_CREATOR_METHOD) {
+        return { created: exactCreated };
+      }
+      if (request.method === COMMUNITY_SUBGROUPS_CONFIGURE_METHOD) {
+        return { created: exactCreated };
+      }
+      if (request.method === COMMUNITY_SUBGROUPS_COMPLETE_METHOD) {
+        assertCalendarFenceBeforeLink();
         throw createFailure;
       }
       throw new Error(`Unexpected subgroup service method ${request.method}.`);
@@ -751,19 +771,46 @@ describe('official.community-events command flow startup', () => {
         { subgroupServiceCall }
       );
       try {
+        assertCalendarFenceBeforeLink.mockImplementation(() => {
+          const db = eventsDatabase(harness.registry);
+          const row = db.get<{ id: string }>('SELECT id FROM event_records');
+          expect(row).toBeTruthy();
+          expect(getEvent(db, row!.id)).toMatchObject({
+            eventStatus: 'failed',
+            groupLifecycleStatus: 'poll_closed',
+            calendarStatus: 'included',
+            subgroupChatId: exactCreated.chatId
+          });
+          const calendarBody = readFileSync(path.join(
+            rootDir,
+            'profile-1',
+            EVENTS_PLUGIN_ID,
+            'calendar-exports',
+            'calendar',
+            'scope-1',
+            'events.ics'
+          ), 'utf8');
+          expect(calendarBody).toContain(
+            `UID:${row!.id}@official.community-events.whatsapp-bot-platform`
+          );
+        });
         await harness.completeEventFlow(2);
 
         expect(subgroupServiceCall.mock.calls.map(([request]) => request.method)).toEqual([
-          COMMUNITY_SUBGROUPS_CANDIDATE_METHOD
+          COMMUNITY_SUBGROUPS_CANDIDATE_METHOD,
+          COMMUNITY_SUBGROUPS_RECONCILE_CREATOR_METHOD,
+          COMMUNITY_SUBGROUPS_CONFIGURE_METHOD,
+          COMMUNITY_SUBGROUPS_COMPLETE_METHOD
         ]);
+        expect(assertCalendarFenceBeforeLink).toHaveBeenCalledTimes(1);
         const db = eventsDatabase(harness.registry);
         const rows = db.all<{ id: string }>('SELECT id FROM event_records');
         expect(rows).toHaveLength(1);
         expect(getEvent(db, rows[0]!.id)).toMatchObject({
           origin: 'unplanned',
           eventStatus: 'failed',
-          groupLifecycleStatus: 'none',
-          calendarStatus: 'hidden',
+          groupLifecycleStatus: 'poll_closed',
+          calendarStatus: 'included',
           subgroupChatId: exactCreated.chatId,
           subgroupTitle: exactCreated.title,
           error: expect.stringContaining('link verification failed'),
@@ -772,6 +819,15 @@ describe('official.community-events command flow startup', () => {
           provisioningRecoveryHaltedAt: expect.any(String)
         });
         expect(getEvent(db, rows[0]!.id)).not.toHaveProperty('provisioningRecoveryNextRunAt');
+        expect(getUnplannedEventFinalization(db, rows[0]!.id)).toBeUndefined();
+        expect(listCalendarEvents(db, 'scope-1', 'events')).toEqual([
+          expect.objectContaining({
+            id: rows[0]!.id,
+            eventStatus: 'failed',
+            groupLifecycleStatus: 'poll_closed',
+            calendarStatus: 'included'
+          })
+        ]);
         expect(listCreatedGroupParticipants(db, rows[0]!.id)).toEqual([
           expect.objectContaining({ wid: 'creator@lid', ...exactCreated.participants['creator@lid'] })
         ]);
@@ -788,13 +844,130 @@ describe('official.community-events command flow startup', () => {
             stage: 'link_parent'
           })
         ]));
-        expect(harness.enqueuePluginJob).not.toHaveBeenCalled();
+        expect(harness.enqueuePluginJob.mock.calls.filter(([request]) =>
+          request.jobName === EVENTS_JOBS.provisioningRecovery
+        )).toHaveLength(0);
+        expect(harness.enqueuePluginJob).toHaveBeenCalledWith(expect.objectContaining({
+          jobName: EVENTS_JOBS.cleanup,
+          payload: { eventId: rows[0]!.id, attempt: 0 },
+          dedupeKey: expect.stringContaining(`${EVENTS_JOBS.cleanup}:${rows[0]!.id}:deadline:`)
+        }));
         expect(harness.activeTransport.sentMessages.some((entry) =>
           entry.chatId === 'creator@lid' &&
           sentTextIncludes(entry, 'automatic setup stopped')
         )).toBe(true);
         expect(harness.activeTransport.sentMessages.some((entry) =>
           sentTextIncludes(entry, 'Could not create the unplanned event group:')
+        )).toBe(false);
+      } finally {
+        harness.registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('pauses an unplanned event and notifies the authoritative creator DM when group privacy requires joining', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-command-db-'));
+    const exactCreated = {
+      chatId: 'creator-paused-event-group@g.us',
+      title: 'Exact Bouldering Group',
+      participants: {
+        'creator@c.us': {
+          statusCode: 403,
+          message: 'private invitation sent',
+          isGroupCreator: false,
+          isInviteV4Sent: true,
+          requiredCreatorMembershipStatus: 'invite_pending' as const
+        }
+      }
+    };
+    const createFailure = new ManagedCommunitySubgroupProvisioningError(
+      'reconcile_creator',
+      {
+        scopeId: 'scope-1',
+        parentCommunityWid: 'community@g.us',
+        created: exactCreated,
+        standaloneRegistered: true,
+        attendeesReconciled: false,
+        communityLinkConfirmed: false,
+        linkedChildRegistered: false
+      },
+      new TransportCommunityLinkPreconditionError(
+        exactCreated.chatId,
+        'community@g.us',
+        'invite_pending',
+        'creator must accept the private invitation'
+      )
+    );
+    const subgroupServiceCall = vi.fn(async (request: PluginServiceCallInput) => {
+      if (request.method === COMMUNITY_SUBGROUPS_CANDIDATE_METHOD) {
+        return {
+          created: {
+            ...exactCreated,
+            participants: {},
+            intendedParentCommunityJid: 'community@g.us'
+          }
+        };
+      }
+      if (request.method === COMMUNITY_SUBGROUPS_RECONCILE_CREATOR_METHOD) {
+        throw createFailure;
+      }
+      throw new Error(`Unexpected subgroup service method ${request.method}.`);
+    });
+    try {
+      const harness = await createCreationHarness(
+        rootDir,
+        eventsConfigWithCalendarHint({ sendOnUnplannedCreated: false }),
+        new MemoryPluginEphemeralStore(EVENTS_PLUGIN_ID),
+        { subgroupServiceCall }
+      );
+      try {
+        harness.pluginContext.resolveStableIdentityById = vi.fn(async (identityId: string) =>
+          identityAddressResolution(
+            'creator@c.us',
+            ['creator@c.us', 'creator@lid'],
+            'creator-private-dm@lid',
+            'Alice',
+            identityId
+          ));
+
+        await harness.completeEventFlow(2);
+
+        const db = eventsDatabase(harness.registry);
+        const [row] = db.all<{ id: string }>('SELECT id FROM event_records');
+        expect(getEvent(db, row!.id)).toMatchObject({
+          eventStatus: 'failed',
+          subgroupChatId: exactCreated.chatId,
+          provisioningRecoveryNextRunAt: expect.any(String)
+        });
+        expect(getEvent(db, row!.id)).not.toHaveProperty('provisioningRecoveryHaltedAt');
+        expect(subgroupServiceCall.mock.calls.map(([request]) => request.method)).toEqual([
+          COMMUNITY_SUBGROUPS_CANDIDATE_METHOD,
+          COMMUNITY_SUBGROUPS_RECONCILE_CREATOR_METHOD
+        ]);
+        expect(listCreatedGroupParticipants(db, row!.id)).toEqual([
+          expect.objectContaining({
+            wid: 'creator@c.us',
+            requiredCreatorMembershipStatus: 'invite_pending'
+          })
+        ]);
+        expect(harness.activeTransport.sentMessages).toEqual(expect.arrayContaining([
+          expect.objectContaining({
+            chatId: 'creator-private-dm@lid',
+            kind: 'text',
+            payload: expect.objectContaining({
+              text: expect.stringContaining('WhatsApp group privacy prevented me from adding you automatically'),
+              options: {
+                idempotencyKey:
+                  `community-events:creator-membership-paused:${row!.id}:${exactCreated.chatId}:invite_pending`
+              }
+            })
+          })
+        ]));
+        expect(harness.activeTransport.sentMessages.some((entry) =>
+          entry.chatId === 'creator@lid' &&
+          sentTextIncludes(entry, 'event creation is paused')
         )).toBe(false);
       } finally {
         harness.registry.closeAll();
@@ -845,6 +1018,9 @@ describe('official.community-events command flow startup', () => {
     const subgroupServiceCall = vi.fn(async (request: PluginServiceCallInput) => {
       if (request.method === COMMUNITY_SUBGROUPS_CANDIDATE_METHOD) {
         throw provisioningFailure;
+      }
+      if (request.method === COMMUNITY_SUBGROUPS_RECONCILE_CREATOR_METHOD) {
+        return { created: checkpointedCreated };
       }
       if (request.method === COMMUNITY_SUBGROUPS_CONFIGURE_METHOD) {
         return { created: checkpointedCreated };
@@ -919,11 +1095,12 @@ describe('official.community-events command flow startup', () => {
         });
         expect(subgroupServiceCall.mock.calls.map(([request]) => request.method)).toEqual([
           COMMUNITY_SUBGROUPS_CANDIDATE_METHOD,
+          COMMUNITY_SUBGROUPS_RECONCILE_CREATOR_METHOD,
           COMMUNITY_SUBGROUPS_CONFIGURE_METHOD,
           COMMUNITY_SUBGROUPS_COMPLETE_METHOD
         ]);
         expect(subgroupServiceCall.mock.calls[1]?.[0]).toMatchObject({
-          method: COMMUNITY_SUBGROUPS_CONFIGURE_METHOD,
+          method: COMMUNITY_SUBGROUPS_RECONCILE_CREATOR_METHOD,
           input: {
             chatId: checkpointedCreated.chatId,
             title: checkpointedCreated.title,
@@ -932,6 +1109,15 @@ describe('official.community-events command flow startup', () => {
           }
         });
         expect(subgroupServiceCall.mock.calls[2]?.[0]).toMatchObject({
+          method: COMMUNITY_SUBGROUPS_CONFIGURE_METHOD,
+          input: {
+            chatId: checkpointedCreated.chatId,
+            title: checkpointedCreated.title,
+            participants: checkpointedCreated.participants,
+            parentCommunityWid: 'community@g.us'
+          }
+        });
+        expect(subgroupServiceCall.mock.calls[3]?.[0]).toMatchObject({
           method: COMMUNITY_SUBGROUPS_COMPLETE_METHOD,
           input: {
             chatId: checkpointedCreated.chatId,
@@ -3370,7 +3556,10 @@ async function successfulCommunitySubgroupServiceCall(request: PluginServiceCall
       }
     };
   }
-  if (request.method === COMMUNITY_SUBGROUPS_CONFIGURE_METHOD) {
+  if (
+    request.method === COMMUNITY_SUBGROUPS_RECONCILE_CREATOR_METHOD ||
+    request.method === COMMUNITY_SUBGROUPS_CONFIGURE_METHOD
+  ) {
     return {
       created: {
         chatId: input.chatId ?? 'event-group@g.us',

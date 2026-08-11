@@ -7,7 +7,7 @@ type CommunityLinkSocket = Pick<
   'generateMessageTag' | 'groupMetadata' | 'query' | 'user'
 >;
 
-const LINK_GROUP_ROW_ERROR_CODES = new Set([401, 403, 404, 406, 409, 419, 433, 500]);
+const LINK_GROUP_ROW_ERROR_CODES = new Set([400, 401, 403, 404, 406, 409, 419, 433, 500]);
 const UNLINK_GROUP_ROW_ERROR_CODES = new Set([400, 401, 404, 406, 500, 530]);
 const LINK_PARTICIPANT_ERROR_CODE = 403;
 const PENDING_INVITE_ALREADY_ABSENT_ERROR_CODE = 404;
@@ -37,6 +37,7 @@ export type BaileysCommunityLinkProbeBlockerCode =
   | 'child_linked_elsewhere'
   | 'child_bot_not_participant'
   | 'child_bot_not_admin'
+  | 'required_participant_missing'
   | 'parent_metadata_unreadable'
   | 'parent_metadata_mismatch'
   | 'parent_not_community'
@@ -291,6 +292,14 @@ export async function probeBaileysCommunityLinkReadiness(
   const missingExpectedParticipantJids = expectedJids.filter(
     (jid) => !childParticipantJids.has(jid)
   );
+  if (missingExpectedParticipantJids.length > 0) {
+    blockers.push({
+      code: 'required_participant_missing',
+      message:
+        `Fresh child metadata for ${childGroupJid} does not contain required participant` +
+        `${missingExpectedParticipantJids.length === 1 ? '' : 's'} ${missingExpectedParticipantJids.join(', ')}.`
+    });
+  }
   return {
     observedAt: new Date().toISOString(),
     childGroupJid,

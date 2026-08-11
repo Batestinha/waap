@@ -3726,6 +3726,11 @@ describe('operator console', () => {
     expect(app).toContain('function GroupDetailWorkspace');
     expect(app).not.toContain('function GroupDetailDrawer');
     expect(app).toContain("/api/v1/groups/tree");
+    expect(app).toContain('function CreateCommunityChildGroupDrawer');
+    expect(app).toContain('/api/v1/communities/${encodeURIComponent(props.parentCommunity.chatId)}/groups');
+    expect(app).toContain('name="creatorParticipantWid"');
+    expect(app).toContain('label="Post-link attendees"');
+    expect(app).not.toContain('name="parentCommunityChatId"');
     expect(app).toContain('function ManagementTab');
     expect(app).toContain('Remove from management');
     expect(app).toContain('Enroll in management');
@@ -4643,6 +4648,63 @@ describe('operator console', () => {
     });
   });
 
+  it('routes ordinary and community-child group creation through separate API endpoints', async () => {
+    const repoRoot = makeTempDir();
+    const config = loadOperatorConsoleConfig({ repoRoot, env: consoleEnv() });
+    const operations = {
+      createWhatsappGroup: vi.fn(async (body: unknown) => ({ ok: true, body })),
+      createWhatsappCommunityChildGroup: vi.fn(async (body: unknown) => ({ ok: true, body }))
+    };
+    const server = createOperatorConsoleServer({
+      config,
+      auth: new OperatorConsoleAuth(config),
+      registry: new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules()),
+      accountRuntimes: { launcherState: vi.fn() } as never,
+      operations: operations as never
+    });
+    const headers = await authenticatedHeaders(server);
+
+    const ordinary = await server.inject({
+      method: 'POST',
+      url: '/api/v1/groups',
+      headers,
+      payload: {
+        runtimeBindingId: 'binding-1',
+        title: 'Ordinary',
+        participantWids: ['member@c.us']
+      }
+    });
+    const child = await server.inject({
+      method: 'POST',
+      url: '/api/v1/communities/community%40g.us/groups',
+      headers,
+      payload: {
+        runtimeBindingId: 'binding-1',
+        title: 'Child',
+        creatorParticipantWid: 'creator@c.us',
+        participantWids: ['attendee@c.us']
+      }
+    });
+    await server.close();
+
+    expect(ordinary.statusCode).toBe(200);
+    expect(child.statusCode).toBe(200);
+    expect(operations.createWhatsappGroup).toHaveBeenCalledWith({
+      runtimeBindingId: 'binding-1',
+      title: 'Ordinary',
+      participantWids: ['member@c.us']
+    });
+    expect(operations.createWhatsappCommunityChildGroup).toHaveBeenCalledWith({
+      chatId: 'community@g.us',
+      body: {
+        runtimeBindingId: 'binding-1',
+        title: 'Child',
+        creatorParticipantWid: 'creator@c.us',
+        participantWids: ['attendee@c.us']
+      }
+    });
+  });
+
   it('routes session-owned WhatsApp linking operations through the link service', async () => {
     const repoRoot = makeTempDir();
     const config = loadOperatorConsoleConfig({
@@ -5383,6 +5445,88 @@ describe('operator console', () => {
     expect(fetchMock).toHaveBeenNthCalledWith(2, new URL('http://host.docker.internal:3210/internal/admin/actions/group.discover'), expect.objectContaining({
       body: JSON.stringify({ runtimeBindingId: 'binding-a' })
     }));
+  });
+
+  it('keeps ordinary group creation separate from authoritative community-child creation', async () => {
+    const fetchMock = vi.fn(async (url: URL, _init?: RequestInit) => new Response(JSON.stringify(
+      String(url).includes('/internal/runtime/status')
+        ? runtimeBridgeStatusFixture('account-a', 'binding-a', 'bot-a')
+        : { ok: true, result: { chatId: 'child@g.us' } }
+    ), {
+      status: 200,
+      headers: { 'content-type': 'application/json' }
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+    const operations = new OperatorConsoleOperationsService(runtimeBindingDb({
+      runtimeBindingId: 'binding-a',
+      whatsAppSessionId: 'account-a',
+      whatsAppAccountId: 'bot-a',
+      envFile: '.env.bot-a'
+    }) as never, {
+      WHATSAPP_SESSION_ID: 'docker-local',
+      RUNTIME_BINDING_ID: 'docker-local',
+      WHATSAPP_ACCOUNT_ID: 'docker-local',
+      APP_BASE_URL: 'http://localhost:3000',
+      BOT_INTERNAL_ADMIN_TOKEN: 'default-token'
+    } as never, process.cwd(), {
+      runtimeBridgeTarget: () => ({
+        envFile: '.env.bot-a',
+        whatsAppSessionId: 'account-a',
+        runtimeBindingId: 'binding-a',
+        whatsAppAccountId: 'bot-a',
+        appBaseUrl: 'http://host.docker.internal:3210',
+        token: 'bot-a-token'
+      })
+    });
+
+    await expect(operations.createWhatsappGroup({
+      runtimeBindingId: 'binding-a',
+      title: 'Ordinary group',
+      participantWids: ['member@c.us', 'member@c.us'],
+      scopeId: 'scope-1',
+      autoSendInviteV4: true
+    })).resolves.toBeDefined();
+    await expect(operations.createWhatsappGroup({
+      runtimeBindingId: 'binding-a',
+      title: 'Legacy child route',
+      parentCommunityChatId: 'community@g.us',
+      participantWids: []
+    })).rejects.toThrow();
+    await expect(operations.createWhatsappCommunityChildGroup({
+      chatId: 'community@g.us',
+      body: {
+        runtimeBindingId: 'binding-a',
+        title: 'Authoritative child',
+        creatorParticipantWid: 'creator@c.us',
+        participantWids: ['attendee@c.us', 'attendee@c.us'],
+        scopeId: 'scope-1'
+      }
+    })).resolves.toBeDefined();
+    await expect(operations.createWhatsappCommunityChildGroup({
+      chatId: 'community@g.us',
+      body: {
+        runtimeBindingId: 'binding-a',
+        title: 'Missing creator'
+      }
+    })).rejects.toThrow();
+
+    const actionCalls = fetchMock.mock.calls.filter(([url]) => String(url).includes('/internal/admin/actions/'));
+    expect(actionCalls).toHaveLength(2);
+    expect(String(actionCalls[0]?.[0])).toContain('/internal/admin/actions/group.create');
+    expect(JSON.parse(String((actionCalls[0]?.[1] as RequestInit | undefined)?.body))).toEqual({
+      title: 'Ordinary group',
+      participantWids: ['member@c.us'],
+      scopeId: 'scope-1',
+      autoSendInviteV4: true
+    });
+    expect(String(actionCalls[1]?.[0])).toContain('/internal/admin/actions/community.child.create');
+    expect(JSON.parse(String((actionCalls[1]?.[1] as RequestInit | undefined)?.body))).toEqual({
+      title: 'Authoritative child',
+      creatorParticipantWid: 'creator@c.us',
+      participantWids: ['attendee@c.us'],
+      parentCommunityChatId: 'community@g.us',
+      scopeId: 'scope-1'
+    });
   });
 
   it('terminates official events through the selected account bridge', async () => {

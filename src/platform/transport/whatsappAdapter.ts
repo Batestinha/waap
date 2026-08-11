@@ -57,11 +57,14 @@ import type {
   AddParticipantsWithHistoryOptions,
   AddParticipantsWithHistoryResult,
   AddParticipantResult,
+  RequiredGroupCreatorAddResult,
+  RequiredGroupCreatorAddClaim,
   ChatHistoryBundleProcessResult,
   ChatHistoryPreparationOptions,
   ChatHistoryPreparationResult,
   ChatMessageFetchOptions,
   CommunityLinkedGroup,
+  CommunityPendingInviteV4ClearResult,
   CommunityGroupSuggestion,
   CommunityGroupSuggestionRejectionResult,
   CommunitySubgroupLinkProbe,
@@ -1086,7 +1089,8 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
 
   createCommunitySubgroupCandidate(
     _title: string,
-    _parentCommunityJid: string
+    _parentCommunityJid: string,
+    _creatorWid: string
   ): Promise<CreatedCommunitySubgroupCandidate> {
     return Promise.reject(new Error('createCommunitySubgroupCandidate is owned by baileys.'));
   }
@@ -1252,6 +1256,23 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       ...(normalized.message ? { message: normalized.message } : {}),
       isInviteV4Sent: normalized.isInviteV4Sent
     };
+  }
+
+  claimRequiredGroupCreatorAdd(
+    _chatId: string,
+    _participantWid: string,
+    _idempotencyKey: string
+  ): Promise<RequiredGroupCreatorAddClaim> {
+    return Promise.reject(new Error('claimRequiredGroupCreatorAdd is owned by whatsmeow.'));
+  }
+
+  addRequiredGroupCreatorOnce(
+    _chatId: string,
+    _participantWid: string,
+    _idempotencyKey: string,
+    _claimToken: string
+  ): Promise<RequiredGroupCreatorAddResult> {
+    return Promise.reject(new Error('addRequiredGroupCreatorOnce is owned by whatsmeow.'));
   }
 
   async addParticipantsWithHistory(
@@ -1460,6 +1481,13 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     _parentCommunityJid: string
   ): Promise<CommunitySubgroupLinkRearmResult> {
     return Promise.reject(new Error('rearmNeverAttemptedCommunitySubgroupLink is owned by baileys.'));
+  }
+
+  clearCommunityPendingInviteV4Participants(
+    _childGroupJid: string,
+    _participantWids: string[]
+  ): Promise<CommunityPendingInviteV4ClearResult> {
+    return Promise.reject(new Error('clearCommunityPendingInviteV4Participants is owned by baileys.'));
   }
 
   unlinkCommunityGroup(_childGroupJid: string, _parentCommunityJid: string): Promise<void> {

@@ -122,6 +122,7 @@ export interface TransportCommunityLinkVerificationEvidence {
  */
 export type TransportCommunityLinkRecoveryDisposition =
   | 'verify_only'
+  | 'creator_membership_verify_only'
   | 'mutation_allowed'
   | 'operator_required';
 
@@ -206,6 +207,35 @@ export class TransportCommunityLinkError extends Error {
   }
 }
 
+export type TransportCommunityLinkPreconditionReason =
+  | 'creator_membership_unreadable'
+  | 'creator_membership_pending'
+  | 'invite_pending'
+  | 'creator_action_required';
+
+/**
+ * A required, authoritative pre-link condition has not converged. No community
+ * mutation was submitted. The structured reason is persisted through the
+ * managed provisioning error so recovery and user notices never infer privacy
+ * outcomes from free-form text.
+ */
+export class TransportCommunityLinkPreconditionError extends Error {
+  readonly code = 'community_link_precondition_failed';
+  readonly mutationDisposition = 'not_attempted' as const;
+  readonly recoveryDisposition = 'creator_membership_verify_only' as const;
+
+  constructor(
+    readonly childGroupJid: string,
+    readonly parentCommunityJid: string,
+    readonly reason: TransportCommunityLinkPreconditionReason,
+    message: string,
+    options?: { cause?: unknown } | undefined
+  ) {
+    super(message, options);
+    this.name = 'TransportCommunityLinkPreconditionError';
+  }
+}
+
 export class TransportCommunitySubgroupCandidateCreationError extends Error {
   readonly code = 'community_subgroup_candidate_creation_failed';
   readonly stage = 'create_candidate' as const;
@@ -251,6 +281,9 @@ export function communityLinkRecoveryDisposition(
   if (error instanceof TransportCommunitySubgroupCandidateCreationError) {
     return error.recoveryDisposition;
   }
+  if (error instanceof TransportCommunityLinkPreconditionError) {
+    return error.recoveryDisposition;
+  }
   return undefined;
 }
 
@@ -263,6 +296,22 @@ export function communityLinkMutationDisposition(
   }
   if (error instanceof TransportCommunitySubgroupCandidateCreationError) {
     return error.mutationDisposition;
+  }
+  if (error instanceof TransportCommunityLinkPreconditionError) {
+    return error.mutationDisposition;
+  }
+  return undefined;
+}
+
+/** Projects only authoritative typed pre-link prerequisite state. */
+export function communityLinkPreconditionReason(
+  error: unknown
+): TransportCommunityLinkPreconditionReason | undefined {
+  if (error instanceof TransportCommunityLinkPreconditionError) {
+    return error.reason;
+  }
+  if (error instanceof TransportCommunitySubgroupCandidateCreationError) {
+    return communityLinkPreconditionReason(error.cause);
   }
   return undefined;
 }

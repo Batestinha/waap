@@ -2980,9 +2980,15 @@ const runtimeActionSchemas = {
   groupCreate: z.object({
     title: z.string().trim().min(1),
     participantWids: z.array(z.string().trim().min(1)).default([]),
-    parentCommunityChatId: runtimeGroupChatIdSchema.optional(),
     scopeId: z.string().trim().min(1).optional(),
     autoSendInviteV4: z.boolean().optional()
+  }).strict(),
+  communityChildCreate: z.object({
+    title: z.string().trim().min(1),
+    creatorParticipantWid: z.string().trim().min(1),
+    participantWids: z.array(z.string().trim().min(1)).default([]),
+    parentCommunityChatId: runtimeGroupChatIdSchema,
+    scopeId: z.string().trim().min(1).optional()
   }).strict(),
   communityCreate: z.object({
     title: z.string().trim().min(1),
@@ -3231,46 +3237,47 @@ function createRuntimeAdminActions(input: {
         }
         case 'group.create': {
           const parsed = runtimeActionSchemas.groupCreate.parse(body);
-          const created = parsed.parentCommunityChatId
-            ? await provisionRuntimeCommunitySubgroup({
-                transport: input.transport,
-                identityAddresses: input.identityAddresses,
-                title: parsed.title,
-                participantReferences: parsed.participantWids,
-                parentCommunityWid: parsed.parentCommunityChatId,
-                checkpointStandalone: async (candidate) => {
-                  if (parsed.scopeId) {
-                    await input.groups.attach(parsed.scopeId, candidate.chatId, candidate.title);
-                  } else {
-                    await input.groups.registerManagedGroup(
-                      candidate.chatId,
-                      OPERATOR_CONSOLE_ACTOR_WID,
-                      candidate.title
-                    );
-                  }
-                }
-              })
-            : await input.transport.createGroup(parsed.title, parsed.participantWids, {
-                ...(parsed.autoSendInviteV4 !== undefined
-                  ? { autoSendInviteV4: parsed.autoSendInviteV4 }
-                  : {})
-              });
-          let group;
-          if (parsed.parentCommunityChatId) {
-            group = await input.groups.registerLinkedCommunityChild({
-              childChatId: created.chatId,
-              parentCommunityChatId: parsed.parentCommunityChatId,
-              displayName: created.title,
-              ...(parsed.scopeId ? { scopeId: parsed.scopeId } : { enroll: true }),
-              metadataSource: 'runtime.group.create.child',
-              transport: input.transport
-            });
-          } else {
-            await input.groups.syncGroupCommunityMetadata(created.chatId, input.transport, created.title);
-            group = parsed.scopeId
-              ? (await input.groups.attach(parsed.scopeId, created.chatId, created.title), await input.groups.getGroupStatus(created.chatId))
-              : await input.groups.registerManagedGroup(created.chatId, OPERATOR_CONSOLE_ACTOR_WID, created.title);
-          }
+          const created = await input.transport.createGroup(parsed.title, parsed.participantWids, {
+            ...(parsed.autoSendInviteV4 !== undefined
+              ? { autoSendInviteV4: parsed.autoSendInviteV4 }
+              : {})
+          });
+          await input.groups.syncGroupCommunityMetadata(created.chatId, input.transport, created.title);
+          const group = parsed.scopeId
+            ? (await input.groups.attach(parsed.scopeId, created.chatId, created.title), await input.groups.getGroupStatus(created.chatId))
+            : await input.groups.registerManagedGroup(created.chatId, OPERATOR_CONSOLE_ACTOR_WID, created.title);
+          const participantCount = await input.groups.syncCurrentGroupMembers(created.chatId, input.transport).catch(() => undefined);
+          return { created, group, participantCount };
+        }
+        case 'community.child.create': {
+          const parsed = runtimeActionSchemas.communityChildCreate.parse(body);
+          const created = await provisionRuntimeCommunitySubgroup({
+            transport: input.transport,
+            identityAddresses: input.identityAddresses,
+            title: parsed.title,
+            creatorReference: parsed.creatorParticipantWid,
+            participantReferences: parsed.participantWids,
+            parentCommunityWid: parsed.parentCommunityChatId,
+            checkpointStandalone: async (candidate) => {
+              if (parsed.scopeId) {
+                await input.groups.attach(parsed.scopeId, candidate.chatId, candidate.title);
+              } else {
+                await input.groups.registerManagedGroup(
+                  candidate.chatId,
+                  OPERATOR_CONSOLE_ACTOR_WID,
+                  candidate.title
+                );
+              }
+            }
+          });
+          const group = await input.groups.registerLinkedCommunityChild({
+            childChatId: created.chatId,
+            parentCommunityChatId: parsed.parentCommunityChatId,
+            displayName: created.title,
+            ...(parsed.scopeId ? { scopeId: parsed.scopeId } : { enroll: true }),
+            metadataSource: 'runtime.community.child.create',
+            transport: input.transport
+          });
           const participantCount = await input.groups.syncCurrentGroupMembers(created.chatId, input.transport).catch(() => undefined);
           return { created, group, participantCount };
         }
@@ -4017,10 +4024,15 @@ async function executeNativeControlMutation(
       if (!title.trim()) {
         throw httpError(400, 'Child group title is required.');
       }
+      const creatorReference = stringValue(input.creatorParticipantWid);
+      if (!creatorReference) {
+        throw httpError(400, 'Community child group creation requires one creator participant.');
+      }
       const created = await provisionRuntimeCommunitySubgroup({
         transport: deps.transport,
         identityAddresses: deps.identities,
         title,
+        creatorReference,
         participantReferences: stringArrayValue(input.participantWids),
         parentCommunityWid: parsed.chatId,
         checkpointStandalone: async (candidate) => {

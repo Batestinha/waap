@@ -59,6 +59,21 @@ type outboundPollSendAttempt struct {
 	ReleasedAt        *time.Time
 }
 
+type requiredCreatorAddReceipt struct {
+	State            string
+	NewlyInserted    bool
+	PayloadSHA256    string
+	ClaimTokenSHA256 string
+	Outcome          string
+	Response         rpc.RequiredGroupCreatorAddResult
+}
+
+type requiredCreatorReceiptRegistry interface {
+	ClaimRequiredCreatorAdd(context.Context, string, string, string, string, string, string) (requiredCreatorAddReceipt, error)
+	BeginRequiredCreatorAdd(context.Context, string, string, string, string) error
+	CompleteRequiredCreatorAdd(context.Context, string, string, string, rpc.RequiredGroupCreatorAddResult) (requiredCreatorAddReceipt, error)
+}
+
 func (result archiveShadowMutation) Deleted() int64 {
 	return result.PollCreations + result.ObjectStateEvents
 }
@@ -247,6 +262,27 @@ func (s *sqlPollRegistry) migrate(ctx context.Context) error {
 			fenced_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
 			PRIMARY KEY (account_id, history_hold_owner)
 		)`,
+		`CREATE TABLE IF NOT EXISTS wabp_required_creator_add_receipts (
+			account_id TEXT NOT NULL,
+			idempotency_key TEXT NOT NULL,
+			child_chat_id TEXT NOT NULL,
+			creator_wid TEXT NOT NULL,
+			payload_sha256 TEXT NOT NULL,
+			state TEXT NOT NULL CHECK (state IN ('claimed', 'executing', 'completed')),
+			claim_token_sha256 TEXT,
+			outcome TEXT CHECK (outcome IN ('added', 'invited', 'action_required')),
+			response_json JSONB,
+			created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+			updated_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+			PRIMARY KEY (account_id, idempotency_key),
+			CHECK (
+				(state = 'claimed' AND claim_token_sha256 IS NOT NULL AND outcome IS NULL AND response_json IS NULL)
+				OR (state = 'executing' AND claim_token_sha256 IS NULL AND outcome IS NULL AND response_json IS NULL)
+				OR (state = 'completed' AND claim_token_sha256 IS NULL AND outcome IS NOT NULL AND response_json IS NOT NULL)
+			)
+		)`,
+		`CREATE INDEX IF NOT EXISTS wabp_required_creator_add_receipts_child_idx
+			ON wabp_required_creator_add_receipts(account_id, child_chat_id, creator_wid)`,
 		`CREATE TABLE IF NOT EXISTS wabp_object_state_events (
 			account_id TEXT NOT NULL,
 			source_wa_msg_id TEXT NOT NULL,

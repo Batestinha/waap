@@ -15,16 +15,23 @@ import type {
   TransportAdapter
 } from '../../transport/transportTypes';
 import {
+  communityLinkPreconditionReason,
   communityLinkMutationDisposition,
   communityLinkRecoveryDisposition,
   isTransportCommunitySubgroupCandidateCreationError,
   isTransportCommunitySubgroupPreCreateError,
+  TransportCommunityLinkPreconditionError,
   type TransportCommunityLinkMutationDisposition,
+  type TransportCommunityLinkPreconditionReason,
   type TransportCommunityLinkRecoveryDisposition,
   type TransportCommunitySubgroupPreCreateCertainty,
   type TransportCommunitySubgroupPreCreateDetails
 } from '../../transport/transportErrors';
 import type { IdentityAddressService } from '../../identity/identityAddressService';
+import {
+  reconcileRequiredCommunitySubgroupCreator,
+  verifyRequiredCommunitySubgroupCreator
+} from './requiredCommunitySubgroupCreator';
 
 export interface PluginCommunityOperationsDeps {
   db: PrismaClient;
@@ -55,6 +62,7 @@ export interface CompleteManagedCommunitySubgroupInput {
   scopeId: string;
   chatId: string;
   title: string;
+  creatorWid: string;
   description?: string | undefined;
   participantWids: string[];
   participants?: CreatedGroup['participants'] | undefined;
@@ -72,9 +80,19 @@ export interface ConfigureManagedCommunitySubgroupInput {
   creationPolicy: ManagedCommunitySubgroupCreationPolicy;
 }
 
+export interface ReconcileManagedCommunitySubgroupCreatorInput {
+  scopeId: string;
+  chatId: string;
+  title: string;
+  creatorWid: string;
+  participants?: CreatedGroup['participants'] | undefined;
+  parentCommunityWid: string;
+}
+
 export type ManagedCommunitySubgroupProvisioningStage =
   | 'create_candidate'
   | 'register_standalone'
+  | 'reconcile_creator'
   | 'reconcile_attendees'
   | 'link_parent'
   | 'register_linked_child'
@@ -115,6 +133,7 @@ export class ManagedCommunitySubgroupProvisioningError extends Error {
   readonly code = 'managed_community_subgroup_provisioning_failed';
   readonly recoveryDisposition: TransportCommunityLinkRecoveryDisposition | undefined;
   readonly mutationDisposition: TransportCommunityLinkMutationDisposition | undefined;
+  readonly preconditionReason: TransportCommunityLinkPreconditionReason | undefined;
 
   constructor(
     readonly stage: ManagedCommunitySubgroupProvisioningStage,
@@ -128,6 +147,7 @@ export class ManagedCommunitySubgroupProvisioningError extends Error {
     this.name = 'ManagedCommunitySubgroupProvisioningError';
     this.recoveryDisposition = communityLinkRecoveryDisposition(cause);
     this.mutationDisposition = communityLinkMutationDisposition(cause);
+    this.preconditionReason = communityLinkPreconditionReason(cause);
   }
 
   get created(): CreatedGroup {
@@ -178,7 +198,11 @@ export interface PluginCommunityOperations {
     scopeId: string;
     title: string;
     parentCommunityWid: string;
+    creatorWid: string;
   }): Promise<ManagedCommunitySubgroupCandidateResult>;
+  reconcileManagedCommunitySubgroupCreator(
+    input: ReconcileManagedCommunitySubgroupCreatorInput
+  ): Promise<ManagedCommunitySubgroupConfigurationResult>;
   configureManagedCommunitySubgroup(
     input: ConfigureManagedCommunitySubgroupInput
   ): Promise<ManagedCommunitySubgroupConfigurationResult>;
@@ -227,7 +251,6 @@ export interface PluginCommunityOperations {
 }
 
 export interface ManagedCommunitySubgroupCreationPolicy {
-  autoSendInviteV4: boolean;
   infoEditPermission: 'all_members' | 'admins_only';
   sendMessagesPermission: 'all_members' | 'admins_only';
   memberAddPermission: 'all_members' | 'admins_only';
@@ -444,14 +467,19 @@ export function createPluginCommunityOperations(
 
     async createManagedCommunitySubgroupCandidate(input) {
       const title = input.title.trim();
+      const creatorWid = input.creatorWid.trim();
       if (!title) {
         throw new Error('Subgroup title is required.');
+      }
+      if (!creatorWid) {
+        throw new Error('Subgroup creator is required.');
       }
       let created: CreatedCommunitySubgroupCandidate;
       try {
         created = await deps.transport.createCommunitySubgroupCandidate(
           title,
-          input.parentCommunityWid
+          input.parentCommunityWid,
+          creatorWid
         );
       } catch (error) {
         if (isTransportCommunitySubgroupPreCreateError(error)) {
@@ -459,7 +487,7 @@ export function createPluginCommunityOperations(
             scopeId: input.scopeId,
             parentCommunityWid: input.parentCommunityWid,
             title,
-            participantWids: [],
+            participantWids: [creatorWid],
             providerId: error.providerId,
             certainty: error.certainty,
             details: error.details
@@ -514,14 +542,72 @@ export function createPluginCommunityOperations(
       return { created };
     },
 
-    async completeManagedCommunitySubgroup(input) {
+    async reconcileManagedCommunitySubgroupCreator(input) {
       const chatId = input.chatId.trim();
       const title = input.title.trim();
+      const creatorWid = input.creatorWid.trim();
       if (!chatId) {
         throw new Error('Existing subgroup chat ID is required.');
       }
       if (!title) {
         throw new Error('Subgroup title is required.');
+      }
+      if (!creatorWid) {
+        throw new Error('Subgroup creator is required.');
+      }
+      let created = existingCreatedGroup(chatId, title, [], input.participants);
+      const provisioning: ManagedCommunitySubgroupProvisioningContext = {
+        scopeId: input.scopeId,
+        parentCommunityWid: input.parentCommunityWid,
+        created,
+        standaloneRegistered: true,
+        attendeesReconciled: false,
+        communityLinkConfirmed: false,
+        linkedChildRegistered: false
+      };
+      let reconciliation;
+      try {
+        reconciliation = await reconcileRequiredCommunitySubgroupCreator(
+          deps.transport,
+          deps.identityAddresses,
+          created,
+          creatorWid
+        );
+      } catch (error) {
+        throw new ManagedCommunitySubgroupProvisioningError(
+          'reconcile_creator',
+          snapshotManagedCommunitySubgroupProvisioningContext(provisioning),
+          error
+        );
+      }
+      created = reconciliation.created;
+      if (reconciliation.status === 'blocked') {
+        throw new ManagedCommunitySubgroupProvisioningError(
+          'reconcile_creator',
+          snapshotManagedCommunitySubgroupProvisioningContext({ ...provisioning, created }),
+          new TransportCommunityLinkPreconditionError(
+            created.chatId,
+            input.parentCommunityWid,
+            reconciliation.preconditionReason,
+            reconciliation.message
+          )
+        );
+      }
+      return { created };
+    },
+
+    async completeManagedCommunitySubgroup(input) {
+      const chatId = input.chatId.trim();
+      const title = input.title.trim();
+      const creatorWid = input.creatorWid.trim();
+      if (!chatId) {
+        throw new Error('Existing subgroup chat ID is required.');
+      }
+      if (!title) {
+        throw new Error('Subgroup title is required.');
+      }
+      if (!creatorWid) {
+        throw new Error('Subgroup creator is required.');
       }
       const participantWids = uniqueStrings(input.participantWids);
       return completeManagedCommunitySubgroup(deps, {
@@ -529,6 +615,7 @@ export function createPluginCommunityOperations(
         parentCommunityWid: input.parentCommunityWid,
         created: existingCreatedGroup(chatId, title, participantWids, input.participants),
         participantWids,
+        creatorWid,
         creationPolicy: input.creationPolicy,
         attendeeMode: 'allow_invited',
         reconcileParentCommunityPolicy: () => reconcileParentCommunityPolicy(
@@ -618,6 +705,7 @@ interface ManagedCommunitySubgroupProvisioningRunInput {
   scopeId: string;
   parentCommunityWid: string;
   created: CreatedGroup;
+  creatorWid: string;
   participantWids?: string[] | undefined;
   description?: string | undefined;
   creationPolicy: ManagedCommunitySubgroupCreationPolicy;
@@ -689,6 +777,37 @@ async function completeManagedCommunitySubgroup(
     standaloneRegistered: true
   };
 
+  let creatorReconciliation;
+  try {
+    creatorReconciliation = await verifyRequiredCommunitySubgroupCreator(
+      deps.transport,
+      deps.identityAddresses,
+      created,
+      input.creatorWid
+    );
+  } catch (error) {
+    throw new ManagedCommunitySubgroupProvisioningError(
+      'reconcile_creator',
+      snapshotManagedCommunitySubgroupProvisioningContext(provisioning),
+      error
+    );
+  }
+  created = creatorReconciliation.created;
+  provisioning = { ...provisioning, created };
+  if (creatorReconciliation.status === 'blocked') {
+    const cause = new TransportCommunityLinkPreconditionError(
+      created.chatId,
+      input.parentCommunityWid,
+      creatorReconciliation.preconditionReason,
+      creatorReconciliation.message
+    );
+    throw new ManagedCommunitySubgroupProvisioningError(
+      'reconcile_creator',
+      snapshotManagedCommunitySubgroupProvisioningContext(provisioning),
+      cause
+    );
+  }
+
   const revokedInviteEvidenceWids = pendingInviteV4ParticipantWids(created.participants);
   await createPostCreateSubgroupStage(
     'link_parent',
@@ -696,7 +815,7 @@ async function completeManagedCommunitySubgroup(
     () => deps.transport.linkCommunityGroup(
       created.chatId,
       input.parentCommunityWid,
-      [],
+      [input.creatorWid],
       revokedInviteEvidenceWids
     )
   );
@@ -711,11 +830,14 @@ async function completeManagedCommunitySubgroup(
     deps.identityAddresses,
     input.participantWids ?? []
   );
+  const attendeeTargets = participantResolution.targets.filter(
+    (target) => target.identityId !== creatorReconciliation.identityId
+  );
   const attendeeResult = await ensureSubgroupAttendees(
     deps.transport,
     deps.identityAddresses,
     created.chatId,
-    participantResolution.targets,
+    attendeeTargets,
     input.attendeeMode === 'allow_invited',
     created.participants
   );
@@ -1317,6 +1439,8 @@ function managedCommunitySubgroupProvisioningStageLabel(
       return 'creating the standalone subgroup candidate';
     case 'register_standalone':
       return 'registering standalone group in managed scope';
+    case 'reconcile_creator':
+      return 'reconciling the required subgroup creator';
     case 'reconcile_attendees':
       return 'reconciling subgroup attendees';
     case 'link_parent':

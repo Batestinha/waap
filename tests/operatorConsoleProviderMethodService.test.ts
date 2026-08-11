@@ -10,6 +10,9 @@ describe('OperatorConsoleProviderMethodService', () => {
     ['rejectCommunityGroupSuggestion', 'baileys'],
     ['createCommunitySubgroupCandidate', 'baileys'],
     ['getGroupMetadataSnapshot', 'whatsmeow'],
+    ['claimRequiredGroupCreatorAdd', 'whatsmeow'],
+    ['addRequiredGroupCreatorOnce', 'whatsmeow'],
+    ['clearCommunityPendingInviteV4Participants', 'baileys'],
     ['linkCommunityGroup', 'baileys'],
     ['unlinkCommunityGroup', 'baileys']
   ] as const)(
@@ -96,6 +99,12 @@ describe('OperatorConsoleProviderMethodService', () => {
         methodName: 'getGroupMetadataSnapshot',
         ownerProviderId: 'whatsmeow'
       }, {
+        methodName: 'claimRequiredGroupCreatorAdd',
+        ownerProviderId: 'whatsmeow'
+      }, {
+        methodName: 'addRequiredGroupCreatorOnce',
+        ownerProviderId: 'whatsmeow'
+      }, {
         methodName: 'setGroupMessagesAdminsOnly',
         ownerProviderId: 'whatsmeow'
       }, {
@@ -121,6 +130,9 @@ describe('OperatorConsoleProviderMethodService', () => {
         ownerProviderId: 'baileys'
       }, {
         methodName: 'rearmNeverAttemptedCommunitySubgroupLink',
+        ownerProviderId: 'baileys'
+      }, {
+        methodName: 'clearCommunityPendingInviteV4Participants',
         ownerProviderId: 'baileys'
       }, {
         methodName: 'linkCommunityGroup',

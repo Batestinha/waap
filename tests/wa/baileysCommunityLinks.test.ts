@@ -183,14 +183,14 @@ describe('Baileys community link protocol boundary', () => {
     });
   });
 
-  it('classifies a known nested group-row error even though the outer IQ is result', () => {
+  it.each([400, 433])('classifies nested group-row error %s even though the outer IQ is result', (statusCode) => {
     expect(() => parseBaileysCommunityMutationResponse(
-      linkResponse({ groupAttrs: { jid: childJid, error: '433' } }),
+      linkResponse({ groupAttrs: { jid: childJid, error: String(statusCode) } }),
       linkExpected()
     )).toThrow(BaileysCommunityMutationRowError);
     try {
       parseBaileysCommunityMutationResponse(
-        linkResponse({ groupAttrs: { jid: childJid, error: '433' } }),
+        linkResponse({ groupAttrs: { jid: childJid, error: String(statusCode) } }),
         linkExpected()
       );
     } catch (error) {
@@ -198,7 +198,7 @@ describe('Baileys community link protocol boundary', () => {
         operation: 'link',
         childGroupJid: childJid,
         parentCommunityJid: parentJid,
-        statusCode: 433
+        statusCode
       });
     }
   });
@@ -327,7 +327,7 @@ describe('Baileys community-link read-only preflight', () => {
     expect(socket.groupMetadata).toHaveBeenCalledWith(parentJid);
   });
 
-  it('proves exact same-socket parent/child admin eligibility without inventing V4 state', async () => {
+  it('blocks linking when fresh same-socket metadata omits a required participant without inventing V4 state', async () => {
     const socket = probeSocket();
     const result = await probeBaileysCommunityLinkReadiness(
       socket as never,
@@ -337,8 +337,11 @@ describe('Baileys community-link read-only preflight', () => {
     );
 
     expect(result).toMatchObject({
-      readyForMutation: true,
-      blockers: [],
+      readyForMutation: false,
+      blockers: [{
+        code: 'required_participant_missing',
+        message: expect.stringContaining('351911111111@s.whatsapp.net')
+      }],
       child: {
         observedJid: childJid,
         botIsAdmin: true,

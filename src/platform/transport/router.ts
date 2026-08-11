@@ -56,6 +56,8 @@ const PRIVATE_ADDRESS_FIRST_ARGUMENT_METHODS = new Set<TransportMethodName>([
 ]);
 const GROUP_PARTICIPANT_ADDRESS_SECOND_ARGUMENT_METHODS = new Set<TransportMethodName>([
   'addParticipant',
+  'claimRequiredGroupCreatorAdd',
+  'addRequiredGroupCreatorOnce',
   'removeParticipant',
   'promoteParticipant',
   'demoteParticipant',
@@ -64,11 +66,15 @@ const GROUP_PARTICIPANT_ADDRESS_SECOND_ARGUMENT_METHODS = new Set<TransportMetho
 ]);
 const GROUP_PARTICIPANT_ADDRESS_ARRAY_SECOND_ARGUMENT_METHODS = new Set<TransportMethodName>([
   'createGroup',
-  'addParticipantsWithHistory'
+  'addParticipantsWithHistory',
+  'clearCommunityPendingInviteV4Participants'
 ]);
 const GROUP_PARTICIPANT_ADDRESS_ARRAY_THIRD_ARGUMENT_METHODS = new Set<TransportMethodName>([
   'probeCommunitySubgroupLink',
   'linkCommunityGroup'
+]);
+const GROUP_PARTICIPANT_ADDRESS_THIRD_ARGUMENT_METHODS = new Set<TransportMethodName>([
+  'createCommunitySubgroupCandidate'
 ]);
 
 export type TransportProviderEventMode = 'full' | 'silent';
@@ -181,7 +187,8 @@ function requiredSendProviderId(
 function transportMethodRequiresIdentityAddresses(methodName: TransportMethodName): boolean {
   return PRIVATE_ADDRESS_FIRST_ARGUMENT_METHODS.has(methodName)
     || GROUP_PARTICIPANT_ADDRESS_SECOND_ARGUMENT_METHODS.has(methodName)
-    || GROUP_PARTICIPANT_ADDRESS_ARRAY_SECOND_ARGUMENT_METHODS.has(methodName);
+    || GROUP_PARTICIPANT_ADDRESS_ARRAY_SECOND_ARGUMENT_METHODS.has(methodName)
+    || GROUP_PARTICIPANT_ADDRESS_THIRD_ARGUMENT_METHODS.has(methodName);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -966,6 +973,10 @@ class TransportRouterCore {
       resolvedArgs[2] = await Promise.all(
         wids.map((wid) => this.identityAddresses!.resolveGroupParticipantAddress(wid, providerId))
       );
+    }
+    if (GROUP_PARTICIPANT_ADDRESS_THIRD_ARGUMENT_METHODS.has(methodName)) {
+      const wid = String(args[2] ?? '');
+      resolvedArgs[2] = await this.identityAddresses.resolveGroupParticipantAddress(wid, providerId);
     }
     const sendOptionsIndex = sendAddressOptionsIndex(methodName);
     if (sendOptionsIndex !== undefined && args[sendOptionsIndex]) {

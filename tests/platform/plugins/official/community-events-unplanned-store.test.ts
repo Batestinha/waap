@@ -15,7 +15,9 @@ import {
   completeUnplannedEventProvisioning,
   eventsDatabase,
   getEvent,
+  getEventCalendarPublicationGeneration,
   getUnplannedEventFinalization,
+  includeClaimedEventCalendarBeforeCommunityLink,
   insertEvent,
   listPendingUnplannedEventFinalizations,
   listCreatedGroupParticipants,
@@ -166,8 +168,24 @@ describe('official.community-events unplanned provisioning store', () => {
         expect(readyForLink).toMatchObject({
           eventStatus: 'failed',
           groupLifecycleStatus: 'poll_closed',
-          calendarStatus: 'hidden',
+          calendarStatus: 'included',
           updatedAt: '2026-07-31T12:32:31.000Z'
+        });
+        expect(getEventCalendarPublicationGeneration(db, 'scope-1', 'events')).toMatchObject({
+          requestedGeneration: 1,
+          completedGeneration: 0
+        });
+        expect(includeClaimedEventCalendarBeforeCommunityLink(db, {
+          eventId: 'evt-unplanned-intent',
+          scopeId: 'scope-1',
+          subgroupChatId: 'exact-event-group@g.us',
+          recoveryGeneration: 'recovery-generation-1',
+          recoveryAttempt: 2,
+          includedAt: '2026-07-31T12:32:31.500Z'
+        })).toBe(true);
+        expect(getEventCalendarPublicationGeneration(db, 'scope-1', 'events')).toMatchObject({
+          requestedGeneration: 1,
+          completedGeneration: 0
         });
         expect(markClaimedEventReadyForCommunityLink(db, {
           eventId: 'evt-unplanned-intent',

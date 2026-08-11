@@ -164,7 +164,8 @@ interface NativeControlAvailability {
 export function GroupsPage(props: RoutedPageProps): ReactElement {
   const { message, modal } = App.useApp();
   const [selected, setSelected] = useState<{ group: GroupSummary; kind: GroupKind } | null>(null);
-  const [createGroupOpen, setCreateGroupOpen] = useState<{ open: boolean; parentCommunityChatId?: string | undefined }>({ open: false });
+  const [createGroupOpen, setCreateGroupOpen] = useState(false);
+  const [createChildParentChatId, setCreateChildParentChatId] = useState<string | null>(null);
   const [createCommunityOpen, setCreateCommunityOpen] = useState(false);
   const [inventoryView, setInventoryView] = useState<GroupInventoryView>('current');
   const runtimeBindingId = props.runtimeContext.selectedRuntimeBindingId || undefined;
@@ -216,7 +217,7 @@ export function GroupsPage(props: RoutedPageProps): ReactElement {
         <Card>
           <Space wrap className="operator-toolbar">
             <Button disabled={!runtimeBindingId} icon={<RefreshCw size={16} />} onClick={() => void run(() => api('/api/v1/groups/discover', { method: 'POST', bodyJson: { runtimeBindingId } }), 'WhatsApp groups refreshed.')}>Refresh from WhatsApp</Button>
-            <Button disabled={!runtimeBindingId} type="primary" icon={<Plus size={16} />} onClick={() => setCreateGroupOpen({ open: true })}>Create group</Button>
+            <Button disabled={!runtimeBindingId} type="primary" icon={<Plus size={16} />} onClick={() => setCreateGroupOpen(true)}>Create group</Button>
             <Button disabled={!runtimeBindingId} icon={<GitBranch size={16} />} onClick={() => setCreateCommunityOpen(true)}>Create community</Button>
             <Segmented
               value={inventoryView}
@@ -263,7 +264,7 @@ export function GroupsPage(props: RoutedPageProps): ReactElement {
                       <GroupHierarchy
                         data={data}
                         onInspect={setSelected}
-                        onCreateChild={(parentCommunityChatId) => setCreateGroupOpen({ open: true, parentCommunityChatId })}
+                        onCreateChild={setCreateChildParentChatId}
                       />
                     </EntityRail>
                   )}
@@ -285,14 +286,25 @@ export function GroupsPage(props: RoutedPageProps): ReactElement {
       </WorkspaceStack>
 
       <CreateGroupDrawer
-        open={createGroupOpen.open}
-        parentCommunityChatId={createGroupOpen.parentCommunityChatId}
-        communities={tree.data?.communities.map((node) => node.community) ?? []}
+        open={createGroupOpen}
         scopes={scopeChoices}
         runtimeBindingId={runtimeBindingId}
-        onClose={() => setCreateGroupOpen({ open: false })}
+        onClose={() => setCreateGroupOpen(false)}
         onCreated={() => {
-          setCreateGroupOpen({ open: false });
+          setCreateGroupOpen(false);
+          tree.reload();
+        }}
+      />
+      <CreateCommunityChildGroupDrawer
+        open={Boolean(createChildParentChatId)}
+        parentCommunity={tree.data?.communities
+          .map((node) => node.community)
+          .find((community) => community.chatId === createChildParentChatId)}
+        scopes={scopeChoices}
+        runtimeBindingId={runtimeBindingId}
+        onClose={() => setCreateChildParentChatId(null)}
+        onCreated={() => {
+          setCreateChildParentChatId(null);
           tree.reload();
         }}
       />
@@ -1564,8 +1576,6 @@ function DangerTab(props: {
 
 function CreateGroupDrawer(props: {
   open: boolean;
-  parentCommunityChatId?: string | undefined;
-  communities: GroupSummary[];
   scopes: Array<{ value: string; label: string }>;
   runtimeBindingId?: string | undefined;
   onClose: () => void;
@@ -1576,11 +1586,11 @@ function CreateGroupDrawer(props: {
   const [saving, setSaving] = useState(false);
   useEffect(() => {
     if (props.open) {
-      form.setFieldsValue({ parentCommunityChatId: props.parentCommunityChatId });
+      form.resetFields();
     }
-  }, [props.open, props.parentCommunityChatId]);
+  }, [form, props.open]);
   return (
-    <Drawer title={props.parentCommunityChatId ? 'Create Child Group' : 'Create Group'} open={props.open} onClose={props.onClose} width={560} destroyOnClose>
+    <Drawer title="Create Group" open={props.open} onClose={props.onClose} width={560} destroyOnClose>
       <Form
         form={form}
         layout="vertical"
@@ -1599,15 +1609,144 @@ function CreateGroupDrawer(props: {
       >
         <Form.Item name="title" label="Group name" rules={[{ required: true, message: 'Group name is required.' }]}><Input /></Form.Item>
         <Form.Item name="participantWids" label="Initial members"><StringListInput tokenSeparators={[',', ' ']} placeholder="Known contact, phone, or WID" /></Form.Item>
-        <Form.Item name="parentCommunityChatId" label="Parent community">
-          <Select allowClear showSearch optionFilterProp="label" options={props.communities.map((community) => ({ value: community.chatId, label: community.displayName || community.chatId }))} />
-        </Form.Item>
         <Form.Item name="scopeId" label="Attach to scope"><Select allowClear showSearch optionFilterProp="label" options={props.scopes} /></Form.Item>
         <Form.Item name="autoSendInviteV4" label="Send private invite when direct add is blocked" valuePropName="checked" initialValue><Switch /></Form.Item>
         <Button type="primary" htmlType="submit" loading={saving}>Create group</Button>
       </Form>
     </Drawer>
   );
+}
+
+function CreateCommunityChildGroupDrawer(props: {
+  open: boolean;
+  parentCommunity?: GroupSummary | undefined;
+  scopes: Array<{ value: string; label: string }>;
+  runtimeBindingId?: string | undefined;
+  onClose: () => void;
+  onCreated: () => void;
+}): ReactElement {
+  const { message } = App.useApp();
+  const [form] = Form.useForm();
+  const [saving, setSaving] = useState(false);
+  const [loadingMembers, setLoadingMembers] = useState(false);
+  const [parentLive, setParentLive] = useState<LiveDetail | null>(null);
+  const [memberLoadError, setMemberLoadError] = useState<string | null>(null);
+  const creatorOptions = useMemo(() => communityCreatorOptions(parentLive), [parentLive]);
+  const attendeeOptions = useMemo(() => communityAttendeeOptions(parentLive), [parentLive]);
+
+  useEffect(() => {
+    form.resetFields();
+    setParentLive(null);
+    setMemberLoadError(null);
+    if (!props.open || !props.parentCommunity || !props.runtimeBindingId) {
+      return;
+    }
+    let active = true;
+    setLoadingMembers(true);
+    const params = new URLSearchParams({ runtimeBindingId: props.runtimeBindingId });
+    void api<LiveDetail>(`/api/v1/groups/${encodeURIComponent(props.parentCommunity.chatId)}/live?${params.toString()}`)
+      .then((live) => {
+        if (active) setParentLive(live);
+      })
+      .catch((error) => {
+        if (active) setMemberLoadError(errorMessage(error));
+      })
+      .finally(() => {
+        if (active) setLoadingMembers(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [form, props.open, props.parentCommunity?.chatId, props.runtimeBindingId]);
+
+  return (
+    <Drawer title="Create Community Child Group" open={props.open} onClose={props.onClose} width={560} destroyOnClose>
+      <Form
+        form={form}
+        layout="vertical"
+        onFinish={async (values) => {
+          if (!props.parentCommunity) return;
+          setSaving(true);
+          try {
+            await api(`/api/v1/communities/${encodeURIComponent(props.parentCommunity.chatId)}/groups`, {
+              method: 'POST',
+              bodyJson: { runtimeBindingId: props.runtimeBindingId, ...values }
+            });
+            message.success('Community child group created.');
+            props.onCreated();
+          } catch (error) {
+            message.error(errorMessage(error));
+          } finally {
+            setSaving(false);
+          }
+        }}
+      >
+        <Descriptions size="small" column={1} className="operator-form-context">
+          <Descriptions.Item label="Parent community">{props.parentCommunity?.displayName || props.parentCommunity?.chatId || 'Unavailable'}</Descriptions.Item>
+          {props.parentCommunity?.displayName ? <Descriptions.Item label="Reference">{props.parentCommunity.chatId}</Descriptions.Item> : null}
+        </Descriptions>
+        {memberLoadError ? <Alert type="error" showIcon message="Could not load community members" description={memberLoadError} /> : null}
+        <Form.Item name="title" label="Group name" rules={[{ required: true, message: 'Group name is required.' }]}><Input /></Form.Item>
+        <Form.Item
+          name="creatorParticipantWid"
+          label="Creator"
+          extra="This is the sole requested human during standalone creation. Provisioning pauses until WhatsApp confirms that they are actually present."
+          rules={[{ required: true, message: 'Choose the group creator.' }]}
+        >
+          <Select
+            showSearch
+            loading={loadingMembers}
+            disabled={Boolean(memberLoadError) || !props.parentCommunity}
+            optionFilterProp="searchText"
+            placeholder="Choose a community member"
+            options={creatorOptions}
+          />
+        </Form.Item>
+        <Form.Item
+          name="participantWids"
+          label="Post-link attendees"
+          extra="These members are added or privately invited after the child group is linked. Individual failures do not fail child-group creation."
+        >
+          <StringListInput
+            tokenSeparators={[',', ' ']}
+            placeholder="Choose a community member or enter a phone/WID"
+            options={attendeeOptions}
+            loading={loadingMembers}
+          />
+        </Form.Item>
+        <Form.Item name="scopeId" label="Attach to scope"><Select allowClear showSearch optionFilterProp="label" options={props.scopes} /></Form.Item>
+        <Button type="primary" htmlType="submit" loading={saving} disabled={!creatorOptions.length || Boolean(memberLoadError)}>Create child group</Button>
+      </Form>
+    </Drawer>
+  );
+}
+
+function communityCreatorOptions(live: LiveDetail | null): Array<{ value: string; label: string; searchText: string }> {
+  return uniqueCommunityMemberOptions(live).map((option) => ({
+    value: option.value,
+    label: option.reference ? `${String(option.label)} — ${option.reference}` : String(option.label),
+    searchText: option.searchText ?? `${String(option.label)} ${option.reference ?? ''}`
+  }));
+}
+
+function communityAttendeeOptions(live: LiveDetail | null): Array<{ value: string; label: string; reference?: string; searchText: string }> {
+  return uniqueCommunityMemberOptions(live);
+}
+
+function uniqueCommunityMemberOptions(live: LiveDetail | null): Array<{ value: string; label: string; reference?: string; searchText: string }> {
+  const contacts = live?.contacts;
+  const byIdentity = new Map<string, { value: string; label: string; reference?: string; searchText: string }>();
+  for (const participant of live?.participants ?? []) {
+    if (participant.isBot || !participant.identityId || !participant.wid) continue;
+    const displayName = memberDisplayName(participant, contacts);
+    byIdentity.set(participant.identityId, {
+      value: participant.wid,
+      label: displayName,
+      ...(displayName !== participant.wid ? { reference: participant.wid } : {}),
+      searchText: `${displayName} ${participant.wid} ${participant.identityId}`
+    });
+  }
+  return [...byIdentity.values()].sort((left, right) => left.label.localeCompare(right.label));
 }
 
 function CreateCommunityDrawer(props: {

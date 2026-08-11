@@ -288,7 +288,8 @@ describe('BaileysAdapter', () => {
 
     const failure = await adapter.createCommunitySubgroupCandidate(
       'Sesimbra',
-      'community@g.us'
+      'community@g.us',
+      '351900000001@s.whatsapp.net'
     ).catch((error: unknown) => error);
 
     expect(failure).toBeInstanceOf(TransportCommunitySubgroupPreCreateError);
@@ -301,7 +302,7 @@ describe('BaileysAdapter', () => {
       details: {
         phase: 'group_create',
         title: 'Sesimbra',
-        participantCount: 0,
+        participantCount: 1,
         statusCode,
         serverError: 'bad-request'
       }
@@ -331,7 +332,8 @@ describe('BaileysAdapter', () => {
 
     await expect(adapter.createCommunitySubgroupCandidate(
       'Sesimbra',
-      'community@g.us'
+      'community@g.us',
+      '351900000001@s.whatsapp.net'
     )).rejects.toMatchObject({
       stage: 'create_standalone',
       certainty: 'unknown',
@@ -358,7 +360,8 @@ describe('BaileysAdapter', () => {
 
     await expect(adapter.createCommunitySubgroupCandidate(
       'Sesimbra',
-      'community@g.us'
+      'community@g.us',
+      '351900000001@s.whatsapp.net'
     )).rejects.toMatchObject({
       stage: 'create_standalone',
       certainty: 'unknown',
@@ -499,15 +502,23 @@ describe('BaileysAdapter', () => {
 
     await expect(adapter.createCommunitySubgroupCandidate(
       'Launch Crew',
-      'community@g.us'
+      'community@g.us',
+      '351900000001@s.whatsapp.net'
     )).resolves.toEqual({
       chatId: 'created-1@g.us',
       title: 'Launch Crew',
-      participants: {},
+      participants: {
+        '351900000001@s.whatsapp.net': {
+          isGroupCreator: false,
+          isInviteV4Sent: false
+        }
+      },
       intendedParentCommunityJid: 'community@g.us'
     });
 
-    expect(socket.groupCreate).toHaveBeenCalledWith('Launch Crew', []);
+    expect(socket.groupCreate).toHaveBeenCalledWith('Launch Crew', [
+      '351900000001@s.whatsapp.net'
+    ]);
     expect(socket.communityCreateGroup).not.toHaveBeenCalled();
     expect(socket.communityLinkGroup).not.toHaveBeenCalled();
     expect(socket.communityFetchLinkedGroups).not.toHaveBeenCalled();
@@ -519,6 +530,53 @@ describe('BaileysAdapter', () => {
     expect(socket.groupCreate.mock.invocationCallOrder[0]).toBeLessThan(
       socket.groupMetadata.mock.invocationCallOrder[1] ?? Infinity
     );
+  });
+
+  it('returns the exact checkpointable candidate when fresh metadata does not contain the initiating creator', async () => {
+    const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
+    const baileys = fakeBaileysModule([], { connectionUpdates: [{ connection: 'open' }] });
+    const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, {
+      authPath,
+      importBaileys: async () => baileys
+    });
+
+    await adapter.start({});
+    const socket = (baileys as { makeWASocket: ReturnType<typeof vi.fn> }).makeWASocket.mock.results[0]?.value as {
+      groupMetadata: ReturnType<typeof vi.fn>;
+      communityLinkGroup: ReturnType<typeof vi.fn>;
+    };
+    socket.groupMetadata
+      .mockResolvedValueOnce({
+        id: 'community@g.us',
+        subject: 'Community',
+        isCommunity: true,
+        participants: [{ id: '351111111111@s.whatsapp.net', admin: 'admin' }]
+      })
+      .mockResolvedValueOnce({
+        id: 'created-1@g.us',
+        subject: 'Launch Crew',
+        owner: '351111111111@s.whatsapp.net',
+        participants: [{ id: '351111111111@s.whatsapp.net', admin: 'superadmin' }]
+      });
+
+    const candidate = await adapter.createCommunitySubgroupCandidate(
+      'Launch Crew',
+      'community@g.us',
+      '351900000001@s.whatsapp.net'
+    );
+
+    expect(candidate).toMatchObject({
+      chatId: 'created-1@g.us',
+      intendedParentCommunityJid: 'community@g.us',
+      participants: {
+        '351900000001@s.whatsapp.net': {
+          message: expect.stringContaining('did not confirm the initiating creator as a member'),
+          isInviteV4Sent: false,
+          requiredCreatorMembershipStatus: 'initial_create_missing'
+        }
+      }
+    });
+    expect(socket.communityLinkGroup).not.toHaveBeenCalled();
   });
 
   it('rejects an invalid parent before creator-only group creation', async () => {
@@ -535,7 +593,8 @@ describe('BaileysAdapter', () => {
     };
     await expect(adapter.createCommunitySubgroupCandidate(
       'Launch Crew',
-      '351900000002@s.whatsapp.net'
+      '351900000002@s.whatsapp.net',
+      '351900000001@s.whatsapp.net'
     )).rejects.toMatchObject({
       certainty: 'not_created',
       details: { phase: 'validate_request' }
@@ -572,7 +631,8 @@ describe('BaileysAdapter', () => {
 
     await expect(adapter.createCommunitySubgroupCandidate(
       'Launch Crew',
-      'community@g.us'
+      'community@g.us',
+      '351900000001@s.whatsapp.net'
     )).rejects.toMatchObject({
       certainty: 'not_created',
       details: {
@@ -583,6 +643,36 @@ describe('BaileysAdapter', () => {
       }
     });
     expect(socket.groupCreate).not.toHaveBeenCalled();
+  });
+
+  it('clears one exact creator pending invite without issuing a community link IQ', async () => {
+    const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
+    const baileys = fakeBaileysModule([], { connectionUpdates: [{ connection: 'open' }] });
+    const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, {
+      authPath,
+      importBaileys: async () => baileys
+    });
+
+    await adapter.start({});
+    const socket = (baileys as { makeWASocket: ReturnType<typeof vi.fn> }).makeWASocket.mock.results[0]?.value as {
+      query: ReturnType<typeof vi.fn>;
+      communityLinkGroup: ReturnType<typeof vi.fn>;
+    };
+
+    await expect(adapter.clearCommunityPendingInviteV4Participants(
+      'child@g.us',
+      ['93467279667268@lid']
+    )).resolves.toEqual({
+      childGroupJid: 'child@g.us',
+      participants: [{ wid: '93467279667268@lid', status: 'already_absent' }]
+    });
+    expect(socket.query.mock.calls.filter(
+      ([request]) => request.content?.[0]?.tag === 'revoke'
+    )).toHaveLength(1);
+    expect(socket.query.mock.calls.filter(
+      ([request]) => request.content?.[0]?.tag === 'links'
+    )).toHaveLength(0);
+    expect(socket.communityLinkGroup).not.toHaveBeenCalled();
   });
 
   it('revokes only exact persisted invite-v4 evidence before the sole link IQ', async () => {
@@ -601,7 +691,7 @@ describe('BaileysAdapter', () => {
     await adapter.linkCommunityGroup(
       'child@g.us',
       'community@g.us',
-      ['351900000001@s.whatsapp.net'],
+      [],
       ['93467279667268@lid']
     );
 
@@ -641,7 +731,7 @@ describe('BaileysAdapter', () => {
     const invoke = () => adapter.linkCommunityGroup(
       'child@g.us',
       'community@g.us',
-      ['351900000001@s.whatsapp.net'],
+      [],
       ['93467279667268@lid']
     );
 
@@ -683,7 +773,7 @@ describe('BaileysAdapter', () => {
     const invoke = () => adapter.linkCommunityGroup(
       'child@g.us',
       'community@g.us',
-      ['351900000001@s.whatsapp.net'],
+      [],
       ['93467279667268@lid']
     );
 
@@ -700,7 +790,7 @@ describe('BaileysAdapter', () => {
     )).toHaveLength(0);
   });
 
-  it('surfaces a nested link-row refusal as not attempted without a second IQ', async () => {
+  it.each([400, 433])('surfaces nested link-row refusal %s as not attempted without a second IQ', async (statusCode) => {
     const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
     const baileys = fakeBaileysModule([], { connectionUpdates: [{ connection: 'open' }] });
     const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, {
@@ -727,7 +817,7 @@ describe('BaileysAdapter', () => {
           content: [{
             tag: 'link',
             attrs: { link_type: 'sub_group' },
-            content: [{ tag: 'group', attrs: { jid: 'child@g.us', error: '433' } }]
+            content: [{ tag: 'group', attrs: { jid: 'child@g.us', error: String(statusCode) } }]
           }]
         }]
       };
@@ -737,7 +827,7 @@ describe('BaileysAdapter', () => {
       .rejects.toMatchObject({
         mutationDisposition: 'not_attempted',
         recoveryDisposition: 'operator_required',
-        cause: expect.objectContaining({ statusCode: 433 })
+        cause: expect.objectContaining({ statusCode })
       });
     expect(socket.query.mock.calls.filter(
       ([request]) => request.content?.[0]?.tag === 'links'
@@ -801,7 +891,8 @@ describe('BaileysAdapter', () => {
 
     const failure = await adapter.createCommunitySubgroupCandidate(
       'Launch Crew',
-      'community@g.us'
+      'community@g.us',
+      '351900000001@s.whatsapp.net'
     ).catch((error: unknown) => error);
 
     expect(failure).toBeInstanceOf(TransportCommunitySubgroupCandidateCreationError);
@@ -2488,6 +2579,7 @@ function fakeBaileysModule(
       const updates = connectionUpdatesForStart(connectionUpdates, socketStartCount++);
       const listeners = new Map<string, Array<(value: unknown) => void>>();
       const linkedParents = new Map<string, string>();
+      const createdGroups = new Map<string, Record<string, unknown>>();
       let createdGroupCount = 0;
       const botJid = '351111111111@s.whatsapp.net';
       const emit = vi.fn((event: string, value: unknown) => {
@@ -2518,20 +2610,24 @@ function fakeBaileysModule(
         logout: vi.fn(async () => undefined),
         waitForSocketOpen: vi.fn(async () => undefined),
         generateMessageTag: vi.fn(() => `tag-${Date.now()}-${Math.random()}`),
-        groupCreate: vi.fn(async (subject: string, participants: string[]) => ({
-          id: `created-${++createdGroupCount}@g.us`,
-          subject,
-          owner: botJid,
-          participants: [
-            { id: botJid, admin: 'superadmin' },
-            ...participants.map((id) => ({ id }))
-          ]
-        })),
+        groupCreate: vi.fn(async (subject: string, participants: string[]) => {
+          const created = {
+            id: `created-${++createdGroupCount}@g.us`,
+            subject,
+            owner: botJid,
+            participants: [
+              { id: botJid, admin: 'superadmin' },
+              ...participants.map((id) => ({ id }))
+            ]
+          };
+          createdGroups.set(created.id, created);
+          return created;
+        }),
         communityCreateGroup: vi.fn(async () => {
           throw new Error('Direct community group creation must not be used.');
         }),
         groupMetadata: vi.fn(async (jid: string) => ({
-          ...(options.groupMetadata ?? {
+          ...(createdGroups.get(jid) ?? options.groupMetadata ?? {
             id: jid,
             subject: jid === 'community@g.us' ? 'Community' : 'Group',
             owner: botJid,

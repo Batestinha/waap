@@ -33,6 +33,7 @@ import {
   normalizeGroupFallbackMentionWids,
   textDocumentGroupFallbackKey
 } from './groupFallbackFormatting';
+import { reconcileAndLinkRequiredCommunitySubgroupCreator } from './requiredCommunitySubgroupCreator';
 
 const ASSISTANT_PLUGIN_ID = 'official.nl-assistant';
 
@@ -47,7 +48,10 @@ export interface PluginActionExecutorDeps {
   audit: AuditLogger;
   outbox?: OutboxService | undefined;
   groups: Pick<GroupManager, 'attach' | 'registerLinkedCommunityChild'>;
-  identityAddresses: { resolveStableIdentity(wid: string): Promise<StableIdentityAddressResolution> };
+  identityAddresses: {
+    resolveStableIdentity(wid: string): Promise<StableIdentityAddressResolution>;
+    resolveStableIdentityById(identityId: string): Promise<StableIdentityAddressResolution>;
+  };
   dismantleManagedGroup?: ((input: {
     scopeId: string;
     chatId: string;
@@ -663,11 +667,16 @@ export class PluginActionExecutor {
         });
         return {};
       case 'community.createChildGroup': {
+        if (!input.actorIdentityId) {
+          throw new Error('Community child group creation requires an initiating actor identity.');
+        }
+        const creator = await this.deps.identityAddresses.resolveStableIdentityById(input.actorIdentityId);
         let candidate: Awaited<ReturnType<TransportAdapter['createCommunitySubgroupCandidate']>>;
         try {
           candidate = await this.deps.transport.createCommunitySubgroupCandidate(
             action.title,
-            action.parentCommunityWid
+            action.parentCommunityWid,
+            creator.canonicalWid
           );
         } catch (error) {
           if (isTransportCommunitySubgroupCandidateCreationError(error)) {
@@ -680,14 +689,19 @@ export class PluginActionExecutor {
           throw error;
         }
         await this.deps.groups.attach(input.scopeId, candidate.chatId, candidate.title);
-        await this.deps.transport.linkCommunityGroup(
-          candidate.chatId,
-          action.parentCommunityWid,
-          [],
-          []
-        );
+        const linked = await reconcileAndLinkRequiredCommunitySubgroupCreator({
+          transport: this.deps.transport,
+          identityAddresses: this.deps.identityAddresses,
+          created: candidate,
+          creatorWid: creator.canonicalWid,
+          parentCommunityWid: action.parentCommunityWid,
+          checkpoint: async (created) => {
+            await this.deps.groups.attach(input.scopeId, created.chatId, created.title);
+          }
+        });
+        candidate = { ...candidate, ...linked.created };
         const attendeeOutcomes: Record<string, unknown> = {};
-        const reconciledIdentityIds = new Set<string>();
+        const reconciledIdentityIds = new Set<string>([linked.creatorIdentityId]);
         for (const participantReference of uniqueNonEmptyStrings(action.participantWids)) {
           let participantWid: string;
           try {

@@ -1,11 +1,13 @@
 import type { IdentityAddressService } from '../../platform/identity/identityAddressService';
 import { isTransportCommunitySubgroupCandidateCreationError } from '../../platform/transport/transportErrors';
 import type { CreatedGroup, TransportAdapter } from '../../platform/transport/transportTypes';
+import { reconcileAndLinkRequiredCommunitySubgroupCreator } from '../../platform/pluginRuntime/runtime/requiredCommunitySubgroupCreator';
 
 export async function provisionRuntimeCommunitySubgroup(input: {
   transport: TransportAdapter;
   identityAddresses: Pick<IdentityAddressService, 'resolveStableIdentity'>;
   title: string;
+  creatorReference: string;
   participantReferences: string[];
   parentCommunityWid: string;
   checkpointStandalone(candidate: CreatedGroup): Promise<void>;
@@ -14,7 +16,8 @@ export async function provisionRuntimeCommunitySubgroup(input: {
   try {
     candidate = await input.transport.createCommunitySubgroupCandidate(
       input.title,
-      input.parentCommunityWid
+      input.parentCommunityWid,
+      input.creatorReference
     );
   } catch (error) {
     if (isTransportCommunitySubgroupCandidateCreationError(error)) {
@@ -24,10 +27,18 @@ export async function provisionRuntimeCommunitySubgroup(input: {
   }
 
   await input.checkpointStandalone(candidate);
-  await input.transport.linkCommunityGroup(candidate.chatId, input.parentCommunityWid, [], []);
+  const linked = await reconcileAndLinkRequiredCommunitySubgroupCreator({
+    transport: input.transport,
+    identityAddresses: input.identityAddresses,
+    created: candidate,
+    creatorWid: input.creatorReference,
+    parentCommunityWid: input.parentCommunityWid,
+    checkpoint: input.checkpointStandalone
+  });
+  candidate = { ...candidate, ...linked.created };
 
   const participants = { ...candidate.participants };
-  const reconciledIdentityIds = new Set<string>();
+  const reconciledIdentityIds = new Set<string>([linked.creatorIdentityId]);
   for (const participantReference of uniqueNonEmptyStrings(input.participantReferences)) {
     let participantWid: string;
     try {
