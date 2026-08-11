@@ -1608,7 +1608,12 @@ function isWhatsmeowLifecyclePath(path: string): boolean {
     path === '/v1/start' ||
     path === '/v1/stop' ||
     path === '/v1/pairing-code' ||
-    path === '/v1/unpair';
+    path === '/v1/unpair' ||
+    // Owner-wide poll history maintenance only touches the daemon's durable
+    // registry. Verified account startup must be able to reconcile it while
+    // the provider readiness signal is still settling.
+    path.startsWith('/v1/send/poll/receipts?') ||
+    path === '/v1/send/poll/history-owner/reactivate';
 }
 
 function platformBotWidFromUserJid(value: string | undefined): string | undefined {

@@ -746,6 +746,36 @@ describe('WhatsmeowRpcAdapter', () => {
     );
   });
 
+  it('allows owner-wide poll store maintenance while the daemon is not paired', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/v1/health')) {
+        return jsonResponse({ providerId: 'whatsmeow', ready: false, connected: true });
+      }
+      if (url.includes('/v1/send/poll/receipts?')) {
+        return jsonResponse({ released: 2 });
+      }
+      if (url.endsWith('/v1/send/poll/history-owner/reactivate')) {
+        return jsonResponse({ reactivated: true });
+      }
+      return jsonResponse({});
+    });
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await adapter.getTransportStatus();
+
+    await expect(adapter.releasePollSendReceiptsByOwner?.(
+      'official.poll-assistant',
+      { requiredProviderId: 'whatsmeow' }
+    )).resolves.toBe(2);
+    await expect(adapter.reactivatePollSendHistoryOwner?.(
+      'official.poll-assistant',
+      { requiredProviderId: 'whatsmeow' }
+    )).resolves.toBe(true);
+    await expect(adapter.sendText('user@c.us', 'still gated'))
+      .rejects.toBeInstanceOf(TransportProviderUnavailableError);
+  });
+
   it('reads a provider-stamped participant snapshot for electorate capture', async () => {
     const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
       participants: [{ wid: 'member@lid', isAdmin: false, isSuperAdmin: false }],
