@@ -1953,6 +1953,90 @@ select {
   gap: 12px;
 }
 
+.archive-transcript-filters .ant-input-search,
+.archive-transcript-filters > .ant-input,
+.archive-transcript-filters > .ant-input-number {
+  min-width: min(220px, 100%);
+}
+
+.archive-transcript-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px 16px;
+  min-width: 0;
+}
+
+.archive-transcript-snapshot {
+  display: grid;
+  gap: 2px;
+  max-width: 560px;
+  text-align: end;
+}
+
+.archive-transcript-pager {
+  justify-content: flex-start;
+}
+
+.archive-transcript-list {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.archive-transcript-message {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-inline-start: 3px solid rgba(255, 255, 255, 0.22);
+  border-radius: 6px;
+  padding: 14px;
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.archive-transcript-message-outbound {
+  border-inline-start-color: #4f8cff;
+  background: rgba(79, 140, 255, 0.06);
+}
+
+.archive-transcript-message-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px 16px;
+  min-width: 0;
+}
+
+.archive-transcript-author,
+.archive-message-media-label {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.archive-transcript-body,
+.archive-message-full-body {
+  margin: 0 !important;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.archive-message-media-list {
+  min-width: 0;
+}
+
+.archive-message-media {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  min-width: 0;
+  border-radius: 4px;
+  padding: 8px 10px;
+  background: rgba(255, 255, 255, 0.04);
+}
+
 @media (min-width: 768px) {
   .operator-sider {
     position: sticky;
@@ -1975,6 +2059,20 @@ select {
     overflow-x: hidden;
     overscroll-behavior: contain;
     padding-right: 2px;
+  }
+}
+
+@media (max-width: 767px) {
+  .archive-transcript-heading,
+  .archive-transcript-message-heading,
+  .archive-message-media {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .archive-transcript-snapshot {
+    max-width: none;
+    text-align: start;
   }
 }
 

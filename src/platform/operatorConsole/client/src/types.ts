@@ -553,6 +553,21 @@ export interface ChatArchiveState {
   database?: unknown;
 }
 
+export interface ChatArchiveMessagePage {
+  items: unknown[];
+  pageInfo: {
+    pageSize: number;
+    returnedCount: number;
+    hasNextPage: boolean;
+    nextCursor: string | null;
+    asOf: string;
+    hasPreviousPage?: boolean | undefined;
+    previousCursor?: string | null | undefined;
+    byteLimitReached?: boolean | undefined;
+    total?: number | undefined;
+  };
+}
+
 export type WhatsAppWebControlMode = 'view_only' | 'interactive' | 'locked';
 export type WhatsAppWebSurface = 'page' | 'overlay';
 

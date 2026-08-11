@@ -1613,13 +1613,27 @@ describe('operator console', () => {
         filename: 'archive.html',
         mimeType: 'text/html; charset=utf-8',
         buffer: Buffer.from('<html><body>archive</body></html>'),
-        disposition: query.disposition === 'inline' ? 'inline' : 'attachment'
+        disposition: query.disposition === 'inline' ? 'inline' : 'attachment',
+        coverage: {
+          completeness: 'partial',
+          totalMessageCount: 75,
+          includedMessageCount: 50,
+          omittedMessageCount: 25
+        }
       })),
       chatArchiveMediaDownload: vi.fn(async (query: Record<string, string | undefined>) => ({
         filename: 'photo.jpg',
         mimeType: 'image/jpeg',
         buffer: Buffer.from('photo'),
         disposition: query.disposition === 'inline' ? 'inline' : 'attachment'
+      })),
+      chatArchiveMessages: vi.fn(async () => ({
+        items: [],
+        pageInfo: { pageSize: 50, returnedCount: 0, hasNextPage: false, nextCursor: null }
+      })),
+      chatArchiveMessageDetail: vi.fn(async (query: Record<string, string | undefined>) => ({
+        searchDocumentId: query.searchDocumentId,
+        bodyText: 'Complete body'
       }))
     };
     const server = createOperatorConsoleServer({
@@ -1631,11 +1645,13 @@ describe('operator console', () => {
     });
 
     const headers = await authenticatedHeaders(server);
-    const [view, download, mediaView, mediaDownload] = await Promise.all([
+    const [view, download, mediaView, mediaDownload, transcriptPage, messageDetail] = await Promise.all([
       server.inject({ method: 'GET', url: '/api/v1/chat/archive-export?chatId=123@g.us&format=html&disposition=inline', headers }),
       server.inject({ method: 'GET', url: '/api/v1/chat/archive-export?chatId=123@g.us&format=html', headers }),
       server.inject({ method: 'GET', url: '/api/v1/chat/archive/media/media-1/download?runtimeBindingId=binding-a&disposition=inline', headers }),
-      server.inject({ method: 'GET', url: '/api/v1/chat/archive/media/media-1/download?runtimeBindingId=binding-a', headers })
+      server.inject({ method: 'GET', url: '/api/v1/chat/archive/media/media-1/download?runtimeBindingId=binding-a', headers }),
+      server.inject({ method: 'GET', url: '/api/v1/chat/archive/messages?runtimeBindingId=binding-a&chatId=123%40g.us&pageSize=50', headers }),
+      server.inject({ method: 'GET', url: '/api/v1/chat/archive/messages/search%20%2F%20one?runtimeBindingId=binding-a&chatId=123%40g.us', headers })
     ]);
     await server.close();
 
@@ -1645,6 +1661,10 @@ describe('operator console', () => {
     expect(view.headers['content-security-policy']).toContain("frame-ancestors 'none'");
     expect(view.headers['x-content-type-options']).toBe('nosniff');
     expect(view.headers['referrer-policy']).toBe('no-referrer');
+    expect(view.headers['x-archive-completeness']).toBe('partial');
+    expect(view.headers['x-archive-total-messages']).toBe('75');
+    expect(view.headers['x-archive-included-messages']).toBe('50');
+    expect(view.headers['x-archive-omitted-messages']).toBe('25');
     expect(download.statusCode).toBe(200);
     expect(download.headers['content-disposition']).toBe('attachment; filename="archive.html"');
     expect(mediaView.statusCode).toBe(200);
@@ -1654,11 +1674,23 @@ describe('operator console', () => {
     expect(mediaView.headers['referrer-policy']).toBe('no-referrer');
     expect(mediaDownload.statusCode).toBe(200);
     expect(mediaDownload.headers['content-disposition']).toBe('attachment; filename="photo.jpg"');
+    expect(transcriptPage.statusCode).toBe(200);
+    expect(messageDetail.statusCode).toBe(200);
     expect(operations.chatArchiveExport).toHaveBeenCalledWith(expect.objectContaining({ disposition: 'inline' }));
     expect(operations.chatArchiveMediaDownload).toHaveBeenCalledWith(expect.objectContaining({
       mediaId: 'media-1',
       runtimeBindingId: 'binding-a',
       disposition: 'inline'
+    }));
+    expect(operations.chatArchiveMessages).toHaveBeenCalledWith(expect.objectContaining({
+      runtimeBindingId: 'binding-a',
+      chatId: '123@g.us',
+      pageSize: '50'
+    }));
+    expect(operations.chatArchiveMessageDetail).toHaveBeenCalledWith(expect.objectContaining({
+      runtimeBindingId: 'binding-a',
+      chatId: '123@g.us',
+      searchDocumentId: 'search / one'
     }));
   });
 
@@ -1714,6 +1746,13 @@ describe('operator console', () => {
       format: 'pdf',
       disposition: 'inline'
     });
+    await operations.chatArchiveExport({
+      runtimeBindingId: 'requested-binding',
+      chatId: 'group@g.us',
+      format: 'json',
+      maxMessages: '5000',
+      overflowStrategy: 'truncate_oldest'
+    });
 
     const inlineInput = exportChat.mock.calls[0]?.[0] as {
       linkedMediaUrlForId?: ((mediaId: string) => string) | undefined;
@@ -1724,6 +1763,10 @@ describe('operator console', () => {
     );
     expect(exportChat.mock.calls[1]?.[0]).not.toHaveProperty('linkedMediaUrlForId');
     expect(exportChat.mock.calls[2]?.[0]).not.toHaveProperty('linkedMediaUrlForId');
+    expect(exportChat.mock.calls[3]?.[0]).toMatchObject({
+      maxMessages: 5000,
+      overflowStrategy: 'truncate_oldest'
+    });
     expect(attachment.disposition).toBe('attachment');
     expect(inlinePdf.disposition).toBe('attachment');
 
@@ -1749,6 +1792,91 @@ describe('operator console', () => {
       runtimeBindingId: 'requested-binding',
       mediaId: 'media-1',
       disposition: 'preview'
+    })).rejects.toThrow();
+    await expect(operations.chatArchiveExport({
+      runtimeBindingId: 'requested-binding',
+      chatId: 'group@g.us',
+      maxMessages: 20_001,
+      overflowStrategy: 'truncate_oldest'
+    })).rejects.toThrow();
+  });
+
+  it('validates paginated archive queries and lazily loads exact message detail', async () => {
+    const operations = new OperatorConsoleOperationsService(
+      {} as never,
+      appConfig({ WHATSAPP_ACCOUNT_ID: 'docker-local' })
+    );
+    const listMessagePage = vi.fn(async () => ({
+      items: [{ searchDocumentId: 'search-1', bodyPreview: 'Preview', bodyTruncated: true }],
+      pageInfo: {
+        pageSize: 75,
+        returnedCount: 1,
+        asOf: new Date('2026-08-11T12:00:00.000Z'),
+        hasNextPage: true,
+        nextCursor: 'next-cursor',
+        hasPreviousPage: false,
+        previousCursor: null,
+        byteLimitReached: false
+      }
+    }));
+    const getMessageDetail = vi.fn(async () => ({
+      searchDocumentId: 'search-1',
+      chatId: 'group@g.us',
+      bodyText: 'Complete message body'
+    }));
+    const internals = operations as unknown as {
+      resolveRuntimeContext(input: unknown): Promise<{ runtimeBindingId: string }>;
+      chatArchiveForRuntime(context: unknown): { listMessagePage: typeof listMessagePage; getMessageDetail: typeof getMessageDetail };
+    };
+    vi.spyOn(operations, 'databaseStatus').mockResolvedValue({ ok: true } as never);
+    vi.spyOn(internals, 'resolveRuntimeContext').mockResolvedValue({ runtimeBindingId: 'binding-a' });
+    vi.spyOn(internals, 'chatArchiveForRuntime').mockReturnValue({ listMessagePage, getMessageDetail });
+
+    await expect(operations.chatArchiveMessages({
+      runtimeBindingId: 'binding-a',
+      chatId: 'group@g.us',
+      query: 'trail plans',
+      authorWid: 'member@lid',
+      since: '2026-08-01T00:00:00.000Z',
+      until: '2026-08-11T00:00:00.000Z',
+      pageSize: '75',
+      cursor: 'opaque-cursor'
+    })).resolves.toMatchObject({
+      items: [expect.objectContaining({ searchDocumentId: 'search-1' })],
+      pageInfo: { pageSize: 75, hasNextPage: true }
+    });
+    expect(listMessagePage).toHaveBeenCalledWith({
+      chatId: 'group@g.us',
+      bodyPreviewCharacters: 420,
+      query: 'trail plans',
+      authorWid: 'member@lid',
+      since: new Date('2026-08-01T00:00:00.000Z'),
+      until: new Date('2026-08-11T00:00:00.000Z'),
+      pageSize: 75,
+      cursor: 'opaque-cursor'
+    });
+
+    await expect(operations.chatArchiveMessageDetail({
+      runtimeBindingId: 'binding-a',
+      chatId: 'group@g.us',
+      searchDocumentId: 'search-1'
+    })).resolves.toMatchObject({ bodyText: 'Complete message body' });
+    expect(getMessageDetail).toHaveBeenCalledWith({ chatId: 'group@g.us', searchDocumentId: 'search-1' });
+    await expect(operations.chatArchiveMessages({
+      runtimeBindingId: 'binding-a',
+      chatId: 'group@g.us',
+      pageSize: 101
+    })).rejects.toThrow();
+    await expect(operations.chatArchiveMessages({
+      runtimeBindingId: 'binding-a',
+      chatId: 'group@g.us',
+      unexpected: true
+    })).rejects.toThrow();
+    await expect(operations.chatArchiveMessageDetail({
+      runtimeBindingId: 'binding-a',
+      chatId: 'group@g.us',
+      searchDocumentId: 'search-1',
+      unexpected: true
     })).rejects.toThrow();
   });
 
@@ -4017,18 +4145,45 @@ describe('operator console', () => {
     expect(exportChat).not.toHaveBeenCalled();
   });
 
-  it('keeps archive viewing separate and folds downloads into one format selector', () => {
+  it('uses the paginated transcript workbench for viewing and keeps exports as downloads', () => {
     const app = operatorClientSource();
     const css = operatorClientStyles();
+    const modules = readFileSync(path.resolve('src/platform/operatorConsole/defaultModules.ts'), 'utf8');
 
     expect(app).toContain('/api/v1/chat/archive-export');
-    expect(app).toContain("window.open(exportUrl('html', 'inline')");
-    expect(app).toContain("params.set('disposition', disposition)");
-    expect(app).toContain("window.location.assign(exportUrl(key))");
-    expect(app).toContain("{ key: 'html'");
-    expect(app).toContain("{ key: 'pdf'");
-    expect(app).toContain("{ key: 'txt'");
-    expect(app).toContain("{ key: 'json'");
+    expect(app).toContain("'/api/v1/chat/archive/messages'");
+    expect(app).toContain("'/api/v1/chat/archive/messages/:searchDocumentId'");
+    expect(app).toContain('function ArchiveTranscriptWorkbench');
+    expect(app).toContain('View transcript');
+    expect(app).toContain('Load earlier');
+    expect(app).toContain('Newer page');
+    expect(app).toContain('Show complete message');
+    expect(app).toContain('bodyPreview');
+    expect(app).toContain('previousCursor');
+    expect(app).toContain('byteLimitReached');
+    expect(app).toContain('archiveCursorStack');
+    expect(app).toContain('useLocation');
+    expect(app).toContain('archiveDateInputValue(props.filters.since)');
+    expect(app).toContain('archiveDateInputValue(props.filters.until)');
+    expect(app).toContain('aria-label="Archive since date"');
+    expect(app).toContain('aria-label="Archive until date"');
+    expect(app).toContain('previousRuntimeBindingIdRef');
+    expect(app).toContain('!runtimeBindingChanged');
+    expect(app).toContain('archiveUrlStateAfterRuntimeChange(currentUrlState)');
+    expect(app).toContain('Browsing snapshot started');
+    expect(app).toContain('later redaction or content enrichment can still change which messages match');
+    expect(app).not.toContain("window.open(exportUrl('html', 'inline')");
+    expect(app).not.toContain("params.set('disposition', disposition)");
+    expect(app).toContain('window.location.assign(exportUrl())');
+    expect(app).toContain("{ value: 'html'");
+    expect(app).toContain("{ value: 'pdf'");
+    expect(app).toContain("{ value: 'txt'");
+    expect(app).toContain("{ value: 'json'");
+    expect(app).toContain('Complete archive');
+    expect(app).toContain('Partial archive — keep newest');
+    expect(app).toContain('Partial archive — keep oldest');
+    expect(app).toContain("return 'truncate_oldest'");
+    expect(app).toContain("return 'truncate_newest'");
     expect(app).toContain('aria-label="Download chat archive"');
     expect(app).toContain('function ArchivePolicy');
     expect(app).toContain("api('/api/v1/chat/archive-policy'");
@@ -4039,6 +4194,10 @@ describe('operator console', () => {
     expect(app).toContain('Manual scope IDs');
     expect(app).not.toContain('data-chat-archive-download-open');
     expect(app).not.toContain('downloadAndOpenChatArchive');
+    expect(modules).toContain("server.get('/api/v1/chat/archive/messages'");
+    expect(modules).toContain("server.get('/api/v1/chat/archive/messages/:searchDocumentId'");
+    expect(modules).toContain("transcriptApiPath: '/api/v1/chat/archive/messages'");
+    expect(css).toContain('.archive-transcript-message');
     expect(css).toContain('.log-block');
   });
 

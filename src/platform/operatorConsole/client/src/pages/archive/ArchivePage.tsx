@@ -1,18 +1,17 @@
 import type { ReactElement, ReactNode } from 'react';
-import { useEffect, useMemo, useState } from 'react';
-import { Alert, App, Button, Card, DatePicker, Descriptions, Drawer, Dropdown, Form, Input, InputNumber, Select, Space, Statistic, Switch, Tag, Tabs, Tooltip, Typography } from 'antd';
-import type { MenuProps } from 'antd';
-import { CheckSquare, Download, Eye, FileJson, FileText, History, RefreshCw, Search, Trash2, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Alert, App, Button, Card, DatePicker, Descriptions, Drawer, Form, Input, InputNumber, Modal, Select, Space, Statistic, Switch, Tag, Tabs, Tooltip, Typography } from 'antd';
+import { CheckSquare, ChevronLeft, Download, Eye, History, RefreshCw, Search, Trash2, X } from 'lucide-react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData } from '../../app/hooks';
 import { useOperatorActionRunner } from '../../app/useOperatorActionRunner';
-import { AsyncBoundary } from '../../components/AsyncState';
-import { ResourceList } from '../../components/ResourceList';
+import { AsyncBoundary, type AsyncState } from '../../components/AsyncState';
 import { ResourceView } from '../../components/ResourceView';
 import { StringListInput, type StringListInputOption } from '../../components/SchemaForm';
 import { StatusTag } from '../../components/StatusTag';
 import { asArray, asRecord, formatCell, stringValue } from '../../components/value';
-import type { ChatArchiveState } from '../../types';
+import type { ChatArchiveMessagePage, ChatArchiveState } from '../../types';
 import { api, errorMessage, withQueryParams } from '../../api/client';
 import {
   archiveHistoryCandidates,
@@ -24,28 +23,60 @@ import {
   type ManagedArchiveGroup
 } from './archiveHierarchy';
 import { ArchiveObjectView } from './ArchiveObjectView';
+import {
+  DEFAULT_ARCHIVE_FILTERS,
+  archiveBodyPreview,
+  archiveDateInputValue,
+  archiveRuntimeBindingChanged,
+  archiveSearchParams,
+  archiveUrlStateAfterRuntimeChange,
+  archiveUrlState,
+  sameArchiveFilters,
+  type ArchiveFilters,
+  type ArchiveTab,
+  type ArchiveUrlState
+} from './archiveTranscriptState';
 
-const DEFAULT_ARCHIVE_FILTERS: ArchiveFilters = { query: '', chatId: '', authorWid: '', since: '', until: '', limit: '50' };
 type HistoryReplayMode = 'allKnownNonEmptyChats' | 'knownPrivateChats';
 
 export function ArchivePage(props: RoutedPageProps): ReactElement {
-  const [draftFilters, setDraftFilters] = useState<ArchiveFilters>(DEFAULT_ARCHIVE_FILTERS);
-  const [appliedFilters, setAppliedFilters] = useState<ArchiveFilters>(DEFAULT_ARCHIVE_FILTERS);
+  const location = useLocation();
+  const navigate = useNavigate();
+  const currentUrlState = useMemo(() => archiveUrlState(location.search), [location.search]);
+  const [draftFilters, setDraftFilters] = useState<ArchiveFilters>(currentUrlState.filters);
+  const [appliedFilters, setAppliedFilters] = useState<ArchiveFilters>(currentUrlState.filters);
   const [selectedHistoryChatIds, setSelectedHistoryChatIds] = useState<string[]>([]);
   const [historyReplayOptions, setHistoryReplayOptions] = useState<HistoryReplayOptions>({ limit: 500, since: '', until: '' });
   const [historyReplayRunning, setHistoryReplayRunning] = useState(false);
   const runtimeBindingId = props.runtimeContext.selectedRuntimeBindingId || undefined;
-  const query = useMemo(() => {
-    const entries = Object.entries({ ...appliedFilters, runtimeBindingId })
-      .filter((entry): entry is [string, string] => typeof entry[1] === 'string' && entry[1].trim() !== '');
-    return new URLSearchParams(entries);
-  }, [appliedFilters, runtimeBindingId]);
-  const archive = useOptionalPageData<ChatArchiveState>(runtimeBindingId ? `/api/v1/chat/archive?${query.toString()}` : null, props.refreshKey, props.onAuthLost);
+  const previousRuntimeBindingIdRef = useRef(runtimeBindingId);
+  const runtimeBindingChanged = archiveRuntimeBindingChanged(previousRuntimeBindingIdRef.current, runtimeBindingId);
+  const archive = useOptionalPageData<ChatArchiveState>(
+    runtimeBindingId ? withQueryParams('/api/v1/chat/archive', { runtimeBindingId }) : null,
+    props.refreshKey,
+    props.onAuthLost
+  );
   const groupTree = useOptionalPageData<GroupTreeState>(
     runtimeBindingId ? withQueryParams('/api/v1/groups/tree', { runtimeBindingId, includeInactive: true }) : null,
     props.refreshKey,
     props.onAuthLost
   );
+  const transcriptApiPath = stringValue(asRecord(props.page.rendererOptions).transcriptApiPath, '/api/v1/chat/archive/messages');
+  const transcriptPath = runtimeBindingId && !runtimeBindingChanged && currentUrlState.tab === 'transcript' && currentUrlState.filters.chatId
+    ? withQueryParams(transcriptApiPath, {
+        runtimeBindingId,
+        chatId: currentUrlState.filters.chatId,
+        query: currentUrlState.filters.query,
+        authorWid: currentUrlState.filters.authorWid,
+        since: currentUrlState.filters.since,
+        until: currentUrlState.filters.until,
+        pageSize: currentUrlState.filters.pageSize,
+        cursor: currentUrlState.cursor
+      })
+    : null;
+  // Transcript pages are snapshot-backed. Routine page refreshes must not move the operator
+  // to a different set of messages; the explicit refresh control starts a fresh newest snapshot.
+  const transcript = useOptionalPageData<ChatArchiveMessagePage>(transcriptPath, 0, props.onAuthLost);
   const historyConversations = useMemo(
     () => archiveHistoryCandidates(archive.data?.historyCandidates, groupTree.data),
     [archive.data, groupTree.data]
@@ -54,19 +85,89 @@ export function ArchivePage(props: RoutedPageProps): ReactElement {
     archive.reload();
   }, runtimeBindingId);
   const [selectedMessage, setSelectedMessage] = useState<unknown | null>(null);
+  const selectedMessageRecord = asRecord(selectedMessage);
+  const selectedSearchDocumentId = stringValue(selectedMessageRecord.searchDocumentId);
+  const selectedMessageChatId = stringValue(selectedMessageRecord.chatId, appliedFilters.chatId);
+  const transcriptDetailApiPath = stringValue(
+    asRecord(props.page.rendererOptions).transcriptDetailApiPath,
+    '/api/v1/chat/archive/messages/:searchDocumentId'
+  );
+  const messageDetailPath = runtimeBindingId && !runtimeBindingChanged && selectedSearchDocumentId && selectedMessageChatId
+    ? withQueryParams(
+        transcriptDetailApiPath.replace(':searchDocumentId', encodeURIComponent(selectedSearchDocumentId)),
+        { runtimeBindingId, chatId: selectedMessageChatId }
+      )
+    : null;
+  const messageDetail = useOptionalPageData<unknown>(messageDetailPath, 0, props.onAuthLost);
+
+  const navigateArchive = (
+    next: ArchiveUrlState,
+    options: { cursorStack?: string[]; replace?: boolean } = {}
+  ): void => {
+    const params = archiveSearchParams(location.search, next);
+    const search = params.toString();
+    const currentState = locationStateRecord(location.state);
+    navigate({
+      pathname: location.pathname,
+      search: search ? `?${search}` : '',
+      hash: location.hash
+    }, {
+      ...(options.replace !== undefined ? { replace: options.replace } : {}),
+      state: {
+        ...currentState,
+        archiveCursorStack: options.cursorStack ?? archiveCursorStack(location.state)
+      }
+    });
+  };
   const applyFilters = (nextFilters: ArchiveFilters = draftFilters): void => {
-    if (sameArchiveFilters(appliedFilters, nextFilters)) {
-      archive.reload();
+    const nextState: ArchiveUrlState = { tab: 'transcript', filters: nextFilters, cursor: '' };
+    const nextSearch = archiveSearchParams(location.search, nextState).toString();
+    if (
+      sameArchiveFilters(appliedFilters, nextFilters) &&
+      currentUrlState.tab === 'transcript' &&
+      !currentUrlState.cursor &&
+      nextSearch === new URLSearchParams(location.search).toString()
+    ) {
+      transcript.reload();
+      return;
     }
+    setDraftFilters(nextFilters);
     setAppliedFilters(nextFilters);
+    navigateArchive(nextState, { cursorStack: [] });
   };
   const clearFilters = (): void => {
     setDraftFilters(DEFAULT_ARCHIVE_FILTERS);
-    if (sameArchiveFilters(appliedFilters, DEFAULT_ARCHIVE_FILTERS)) {
-      archive.reload();
-    }
     setAppliedFilters(DEFAULT_ARCHIVE_FILTERS);
+    navigateArchive({ tab: 'transcript', filters: DEFAULT_ARCHIVE_FILTERS, cursor: '' }, { cursorStack: [] });
   };
+
+  useEffect(() => {
+    setDraftFilters(currentUrlState.filters);
+    setAppliedFilters(currentUrlState.filters);
+    setSelectedMessage(null);
+  }, [currentUrlState]);
+
+  useEffect(() => {
+    const previousRuntimeBindingId = previousRuntimeBindingIdRef.current;
+    if (!archiveRuntimeBindingChanged(previousRuntimeBindingId, runtimeBindingId)) {
+      previousRuntimeBindingIdRef.current = runtimeBindingId;
+      return;
+    }
+
+    const nextUrlState = archiveUrlStateAfterRuntimeChange(currentUrlState);
+    setDraftFilters(nextUrlState.filters);
+    setAppliedFilters(nextUrlState.filters);
+    setSelectedMessage(null);
+    if (
+      sameArchiveFilters(currentUrlState.filters, nextUrlState.filters) &&
+      !currentUrlState.cursor &&
+      archiveCursorStack(location.state).length === 0
+    ) {
+      previousRuntimeBindingIdRef.current = runtimeBindingId;
+      return;
+    }
+    navigateArchive(nextUrlState, { cursorStack: [], replace: true });
+  }, [currentUrlState, runtimeBindingId]);
 
   useEffect(() => {
     setSelectedHistoryChatIds([]);
@@ -130,12 +231,17 @@ export function ArchivePage(props: RoutedPageProps): ReactElement {
     <AsyncBoundary state={archive}>
       {(data) => {
         const chats = asArray(data.chats).map(asRecord);
-        const results = asArray(data.results);
         const sections = groupTree.data ? archiveChatSections(groupTree.data, chats) : [];
         const chatOptions = archiveChatSelectOptions(sections);
         return (
           <>
             <Tabs
+              activeKey={currentUrlState.tab}
+              onChange={(key) => navigateArchive({
+                tab: archiveTabKey(key),
+                filters: appliedFilters,
+                cursor: currentUrlState.cursor
+              })}
               items={[
                 {
                   key: 'conversations',
@@ -158,7 +264,6 @@ export function ArchivePage(props: RoutedPageProps): ReactElement {
                         onReplay={() => void replaySelectedHistory()}
                         onReplayKnownPrivate={(chatIds) => void replayKnownPrivateHistory(chatIds)}
                       />
-                      <ArchiveSearchCard chatOptions={chatOptions} filters={draftFilters} setFilters={setDraftFilters} onSearch={() => applyFilters()} onClear={clearFilters} />
                       <Card title="Archived Chats">
                         <ArchiveChatGroups
                           sections={sections}
@@ -168,16 +273,56 @@ export function ArchivePage(props: RoutedPageProps): ReactElement {
                           runtimeBindingId={runtimeBindingId}
                           onDeleted={archive.reload}
                           onSelectChat={(chatId) => {
-                            const nextFilters = { ...draftFilters, chatId };
-                            setDraftFilters(nextFilters);
+                            const nextFilters = { ...DEFAULT_ARCHIVE_FILTERS, chatId };
                             applyFilters(nextFilters);
                           }}
                         />
                       </Card>
-                      <Card title="Transcript Results">
-                        <ResourceList rows={results} onInspect={setSelectedMessage} />
-                      </Card>
                     </Space>
+                  )
+                },
+                {
+                  key: 'transcript',
+                  label: 'Transcript',
+                  children: (
+                    <ArchiveTranscriptWorkbench
+                      chatOptions={chatOptions}
+                      filters={draftFilters}
+                      appliedFilters={appliedFilters}
+                      cursor={currentUrlState.cursor}
+                      cursorDepth={archiveCursorStack(location.state).length}
+                      page={transcript}
+                      runtimeBindingId={runtimeBindingId}
+                      setFilters={setDraftFilters}
+                      onApply={() => applyFilters()}
+                      onClear={clearFilters}
+                      onInspect={setSelectedMessage}
+                      onLoadEarlier={(cursor) => navigateArchive({
+                        tab: 'transcript',
+                        filters: appliedFilters,
+                        cursor
+                      }, {
+                        cursorStack: [...archiveCursorStack(location.state), currentUrlState.cursor]
+                      })}
+                      onLoadNewer={(cursor) => {
+                        const cursorStack = archiveCursorStack(location.state);
+                        const stackedCursor = cursorStack.at(-1);
+                        navigateArchive({
+                          tab: 'transcript',
+                          filters: appliedFilters,
+                          cursor: stackedCursor !== undefined ? stackedCursor : cursor
+                        }, {
+                          cursorStack: cursorStack.slice(0, -1)
+                        });
+                      }}
+                      onRefresh={() => {
+                        if (currentUrlState.cursor) {
+                          navigateArchive({ tab: 'transcript', filters: appliedFilters, cursor: '' }, { cursorStack: [] });
+                          return;
+                        }
+                        transcript.reload();
+                      }}
+                    />
                   )
                 },
                 {
@@ -188,11 +333,16 @@ export function ArchivePage(props: RoutedPageProps): ReactElement {
               ]}
             />
             <Drawer title="Message Detail" open={selectedMessage !== null} onClose={() => setSelectedMessage(null)} width={720}>
-              <Space direction="vertical" size="large" className="full-width">
-                <ArchiveObjectView message={selectedMessage} />
-                <MessageMediaLinks message={selectedMessage} runtimeBindingId={runtimeBindingId} />
-                <ResourceView value={selectedMessage} />
-              </Space>
+              <AsyncBoundary state={messageDetail}>
+                {(detail) => (
+                  <Space direction="vertical" size="large" className="full-width">
+                    <MessageBodyDetail message={detail} />
+                    <ArchiveObjectView message={detail} />
+                    <MessageMediaLinks message={detail} runtimeBindingId={runtimeBindingId} />
+                    <ResourceView value={detail} />
+                  </Space>
+                )}
+              </AsyncBoundary>
             </Drawer>
           </>
         );
@@ -513,44 +663,242 @@ function ArchiveSearchCard(props: {
   onClear: () => void;
 }): ReactElement {
   return (
-    <Card title="Search">
-      <Space wrap>
+    <Card title="Transcript filters">
+      <Space wrap className="archive-transcript-filters">
         <Input.Search placeholder="Search messages" value={props.filters.query} onChange={(event) => props.setFilters((current) => ({ ...current, query: event.target.value }))} onSearch={props.onSearch} />
         <Select
           allowClear
           showSearch
-          placeholder="Chat"
+          placeholder="Choose a conversation"
           style={{ minWidth: 260 }}
           value={props.filters.chatId || undefined}
           options={props.chatOptions}
+          optionFilterProp="label"
           onChange={(value) => props.setFilters((current) => ({ ...current, chatId: value ?? '' }))}
         />
         <Input placeholder="Author WID" value={props.filters.authorWid} onChange={(event) => props.setFilters((current) => ({ ...current, authorWid: event.target.value }))} />
-        <InputNumber min={1} max={100} value={Number(props.filters.limit || 50)} onChange={(value) => props.setFilters((current) => ({ ...current, limit: value ? String(value) : '' }))} addonAfter="results" />
-        <DatePicker.RangePicker onChange={(_dates, strings) => props.setFilters((current) => ({ ...current, since: strings[0] ?? '', until: strings[1] ?? '' }))} />
-        <Button type="primary" icon={<Search size={15} />} onClick={props.onSearch}>Search</Button>
+        <InputNumber min={1} max={100} value={Number(props.filters.pageSize || 50)} onChange={(value) => props.setFilters((current) => ({ ...current, pageSize: value ? String(value) : '' }))} addonAfter="per page" />
+        <Input
+          aria-label="Archive since date"
+          type="date"
+          value={archiveDateInputValue(props.filters.since)}
+          onChange={(event) => props.setFilters((current) => ({ ...current, since: event.target.value }))}
+        />
+        <Input
+          aria-label="Archive until date"
+          type="date"
+          value={archiveDateInputValue(props.filters.until)}
+          onChange={(event) => props.setFilters((current) => ({ ...current, until: event.target.value }))}
+        />
+        <Button type="primary" icon={<Search size={15} />} onClick={props.onSearch}>Open transcript</Button>
         <Button onClick={props.onClear}>Clear</Button>
       </Space>
     </Card>
   );
 }
 
-type ArchiveFilters = {
-  query: string;
-  chatId: string;
-  authorWid: string;
-  since: string;
-  until: string;
-  limit: string;
-};
+function ArchiveTranscriptWorkbench(props: {
+  chatOptions: Array<{ value: string; label: string }>;
+  filters: ArchiveFilters;
+  appliedFilters: ArchiveFilters;
+  cursor: string;
+  cursorDepth: number;
+  page: AsyncState<ChatArchiveMessagePage>;
+  runtimeBindingId: string;
+  setFilters: (updater: (current: ArchiveFilters) => ArchiveFilters) => void;
+  onApply: () => void;
+  onClear: () => void;
+  onInspect: (message: unknown) => void;
+  onLoadEarlier: (cursor: string) => void;
+  onLoadNewer: (cursor: string) => void;
+  onRefresh: () => void;
+}): ReactElement {
+  const selectedChat = props.chatOptions.find((option) => option.value === props.appliedFilters.chatId);
+  return (
+    <Space direction="vertical" size="large" className="full-width">
+      <ArchiveSearchCard
+        chatOptions={props.chatOptions}
+        filters={props.filters}
+        setFilters={props.setFilters}
+        onSearch={props.onApply}
+        onClear={props.onClear}
+      />
+      {!props.appliedFilters.chatId ? (
+        <Alert
+          type="info"
+          showIcon
+          message="Choose a conversation to browse its transcript."
+          description="Messages are loaded in bounded pages; viewing a transcript does not truncate the stored archive."
+        />
+      ) : (
+        <AsyncBoundary state={props.page}>
+          {(page) => {
+            const pageInfo = asRecord(page.pageInfo);
+            const nextCursor = stringValue(pageInfo.nextCursor);
+            const previousCursor = stringValue(pageInfo.previousCursor);
+            const rows = chronologicalArchiveMessages(page.items);
+            const total = numberOrNull(pageInfo.total);
+            return (
+              <Card
+                title={selectedChat?.label ?? props.appliedFilters.chatId}
+                extra={(
+                  <Button size="small" icon={<RefreshCw size={15} />} onClick={props.onRefresh}>
+                    Refresh page
+                  </Button>
+                )}
+              >
+                <Space direction="vertical" size="middle" className="full-width">
+                  <div className="archive-transcript-heading">
+                    <Space wrap>
+                      <Tag>{Number(pageInfo.returnedCount ?? rows.length)} messages</Tag>
+                      {total !== null ? <Tag>{total} matching total</Tag> : null}
+                      {props.cursor ? <Tag>{props.cursorDepth > 0 ? `Older page ${props.cursorDepth + 1}` : 'Older page'}</Tag> : <Tag>Newest page</Tag>}
+                    </Space>
+                    <div className="archive-transcript-snapshot">
+                      <Typography.Text type="secondary">
+                        Browsing snapshot started {formatCell(pageInfo.asOf)} · displayed oldest to newest
+                      </Typography.Text>
+                      <Typography.Text type="secondary">
+                        New rows and ordering are held stable; later redaction or content enrichment can still change which messages match.
+                      </Typography.Text>
+                    </div>
+                  </div>
+                  <ArchiveTranscriptPager
+                    cursor={props.cursor}
+                    cursorDepth={props.cursorDepth}
+                    hasNextPage={pageInfo.hasNextPage === true}
+                    nextCursor={nextCursor}
+                    hasPreviousPage={pageInfo.hasPreviousPage === true}
+                    previousCursor={previousCursor}
+                    onLoadEarlier={props.onLoadEarlier}
+                    onLoadNewer={props.onLoadNewer}
+                  />
+                  {pageInfo.byteLimitReached === true ? (
+                    <Alert
+                      type="info"
+                      showIcon
+                      message="This page stopped at the safe response-size limit."
+                      description="Load earlier to continue; no stored archive messages were truncated or removed."
+                    />
+                  ) : null}
+                  {rows.length > 0 ? (
+                    <div className="archive-transcript-list">
+                      {rows.map((message, index) => (
+                        <ArchiveTranscriptMessage
+                          key={archiveMessageKey(message, index)}
+                          message={message}
+                          runtimeBindingId={props.runtimeBindingId}
+                          onInspect={() => props.onInspect(message)}
+                        />
+                      ))}
+                    </div>
+                  ) : (
+                    <Typography.Text type="secondary">No archived messages match these filters.</Typography.Text>
+                  )}
+                  {rows.length > 0 ? (
+                    <ArchiveTranscriptPager
+                      cursor={props.cursor}
+                      cursorDepth={props.cursorDepth}
+                      hasNextPage={pageInfo.hasNextPage === true}
+                      nextCursor={nextCursor}
+                      hasPreviousPage={pageInfo.hasPreviousPage === true}
+                      previousCursor={previousCursor}
+                      onLoadEarlier={props.onLoadEarlier}
+                      onLoadNewer={props.onLoadNewer}
+                    />
+                  ) : null}
+                </Space>
+              </Card>
+            );
+          }}
+        </AsyncBoundary>
+      )}
+    </Space>
+  );
+}
 
-function sameArchiveFilters(left: ArchiveFilters, right: ArchiveFilters): boolean {
-  return left.query === right.query &&
-    left.chatId === right.chatId &&
-    left.authorWid === right.authorWid &&
-    left.since === right.since &&
-    left.until === right.until &&
-    left.limit === right.limit;
+function ArchiveTranscriptPager(props: {
+  cursor: string;
+  cursorDepth: number;
+  hasNextPage: boolean;
+  nextCursor: string;
+  hasPreviousPage: boolean;
+  previousCursor: string;
+  onLoadEarlier: (cursor: string) => void;
+  onLoadNewer: (cursor: string) => void;
+}): ReactElement {
+  return (
+    <Space wrap className="archive-transcript-pager">
+      {props.cursor && props.hasPreviousPage && props.previousCursor ? (
+        <Button icon={<ChevronLeft size={15} />} onClick={() => props.onLoadNewer(props.previousCursor)}>Newer page</Button>
+      ) : null}
+      <Button
+        disabled={!props.hasNextPage || !props.nextCursor}
+        icon={<History size={15} />}
+        onClick={() => props.onLoadEarlier(props.nextCursor)}
+      >
+        Load earlier
+      </Button>
+      {props.cursorDepth > 0 ? (
+        <Typography.Text type="secondary">Browser Back also returns to the newer page.</Typography.Text>
+      ) : null}
+    </Space>
+  );
+}
+
+function ArchiveTranscriptMessage(props: {
+  message: unknown;
+  runtimeBindingId: string;
+  onInspect: () => void;
+}): ReactElement {
+  const message = asRecord(props.message);
+  const identity = asRecord(message.authorIdentity);
+  const authorWid = stringValue(message.authorWid);
+  const author = stringValue(
+    identity.displayName,
+    message.fromMe === true ? 'Bot' : authorWid || 'Unknown participant'
+  );
+  const preview = archiveBodyPreview(message.bodyPreview ?? message.bodyText);
+  const bodyTruncated = message.bodyTruncated === true || preview.truncated;
+  const media = archiveMessageMedia(message);
+  return (
+    <article className={`archive-transcript-message${message.fromMe === true ? ' archive-transcript-message-outbound' : ''}`}>
+      <div className="archive-transcript-message-heading">
+        <div className="archive-transcript-author">
+          <Space wrap size={6}>
+            <Typography.Text strong>{author}</Typography.Text>
+            <Tag>{stringValue(message.messageType, 'message')}</Tag>
+            {message.fromMe === true ? <Tag color="blue">Sent by bot</Tag> : null}
+          </Space>
+          {authorWid && author !== authorWid ? <Typography.Text type="secondary" copyable>{authorWid}</Typography.Text> : null}
+        </div>
+        <Typography.Text type="secondary">{formatCell(message.timestamp)}</Typography.Text>
+      </div>
+      {preview.text ? (
+        <Typography.Paragraph className="archive-transcript-body">{preview.text}</Typography.Paragraph>
+      ) : (
+        <Typography.Text type="secondary">No text body</Typography.Text>
+      )}
+      {media.length > 0 ? (
+        <ArchiveMessageMediaMetadata media={media} runtimeBindingId={props.runtimeBindingId} compact />
+      ) : null}
+      <Button size="small" type="text" icon={<Eye size={15} />} onClick={props.onInspect}>
+        {bodyTruncated ? 'Show complete message' : 'Message details'}
+      </Button>
+    </article>
+  );
+}
+
+function MessageBodyDetail(props: { message: unknown | null }): ReactElement | null {
+  const bodyText = stringValue(asRecord(props.message).bodyText);
+  if (!bodyText) {
+    return null;
+  }
+  return (
+    <Card title="Complete message">
+      <Typography.Paragraph className="archive-message-full-body" copyable>{bodyText}</Typography.Paragraph>
+    </Card>
+  );
 }
 
 interface HistoryReplayOptions {
@@ -739,7 +1087,7 @@ function ArchiveChatCard(props: { entry: ArchiveChatEntry; filters: ArchiveFilte
           <Typography.Text type="secondary">{chatId}</Typography.Text>
         </div>
         <Space size={4} wrap>
-          <Button size="small" type="text" icon={<Search size={15} />} onClick={() => props.onSelectChat(chatId)}>Search</Button>
+          <Button size="small" type="text" icon={<Eye size={15} />} onClick={() => props.onSelectChat(chatId)}>View transcript</Button>
           <ArchiveExportButtons
             chatId={chatId}
             filters={props.filters}
@@ -802,35 +1150,98 @@ function archiveChatFields(entry: ArchiveChatEntry): Array<{ label: string; valu
 }
 
 function ArchiveExportButtons(props: { chatId: string; filters: ArchiveFilters; runtimeBindingId: string }): ReactElement {
-  const exportUrl = (format: string, disposition = 'attachment') => {
+  const [open, setOpen] = useState(false);
+  const [format, setFormat] = useState<ChatArchiveDownloadFormat>('html');
+  const [mode, setMode] = useState<ChatArchiveDownloadMode>('complete');
+  const [maxMessages, setMaxMessages] = useState(5_000);
+  const exportUrl = () => {
     const params = new URLSearchParams({ chatId: props.chatId, format });
     params.set('runtimeBindingId', props.runtimeBindingId);
-    params.set('disposition', disposition);
+    params.set('maxMessages', String(mode === 'complete' ? MAX_ARCHIVE_EXPORT_MESSAGES : maxMessages));
+    params.set('overflowStrategy', archiveExportOverflowStrategy(mode));
     if (props.filters.since) params.set('since', props.filters.since);
     if (props.filters.until) params.set('until', props.filters.until);
     return `/api/v1/chat/archive-export?${params.toString()}`;
   };
-  const downloadItems: MenuProps['items'] = [
-    { key: 'html', icon: <FileText size={15} />, label: 'HTML' },
-    { key: 'pdf', icon: <FileText size={15} />, label: 'PDF' },
-    { key: 'txt', icon: <FileText size={15} />, label: 'TXT' },
-    { key: 'json', icon: <FileJson size={15} />, label: 'JSON' }
-  ];
   return (
-    <Space size={4}>
-      <Button aria-label="View HTML export" size="small" type="text" icon={<Eye size={15} />} onClick={() => window.open(exportUrl('html', 'inline'), '_blank', 'noopener,noreferrer')} />
-      <Dropdown
-        menu={{
-          items: downloadItems,
-          onClick: ({ key }) => window.location.assign(exportUrl(key))
+    <>
+      <Button
+        aria-label="Download chat archive"
+        size="small"
+        type="text"
+        icon={<Download size={15} />}
+        onClick={() => setOpen(true)}
+      />
+      <Modal
+        title="Download chat archive"
+        open={open}
+        okText="Download"
+        okButtonProps={{ icon: <Download size={15} /> }}
+        onCancel={() => setOpen(false)}
+        onOk={() => {
+          setOpen(false);
+          window.location.assign(exportUrl());
         }}
-        placement="bottomRight"
-        trigger={['click']}
       >
-        <Button aria-label="Download chat archive" size="small" type="text" icon={<Download size={15} />} />
-      </Dropdown>
-    </Space>
+        <Form layout="vertical">
+          <Form.Item label="Format">
+            <Select<ChatArchiveDownloadFormat>
+              value={format}
+              options={[
+                { value: 'html', label: 'HTML' },
+                { value: 'pdf', label: 'PDF' },
+                { value: 'txt', label: 'TXT' },
+                { value: 'json', label: 'JSON' }
+              ]}
+              onChange={setFormat}
+            />
+          </Form.Item>
+          <Form.Item label="Archive coverage">
+            <Select<ChatArchiveDownloadMode>
+              value={mode}
+              options={[
+                { value: 'complete', label: 'Complete archive' },
+                { value: 'newest', label: 'Partial archive — keep newest' },
+                { value: 'oldest', label: 'Partial archive — keep oldest' }
+              ]}
+              onChange={setMode}
+            />
+          </Form.Item>
+          {mode === 'complete' ? (
+            <Alert
+              type="info"
+              showIcon
+              message={`Complete exports are limited to ${MAX_ARCHIVE_EXPORT_MESSAGES.toLocaleString()} messages.`}
+              description="If this archive exceeds the synchronous safety limit, the export is refused instead of silently dropping messages."
+            />
+          ) : (
+            <Form.Item
+              label="Maximum messages"
+              extra={`The document and filename will identify the export as partial and disclose omitted coverage. Maximum ${MAX_ARCHIVE_EXPORT_MESSAGES.toLocaleString()}.`}
+            >
+              <InputNumber
+                min={1}
+                max={MAX_ARCHIVE_EXPORT_MESSAGES}
+                precision={0}
+                value={maxMessages}
+                onChange={(value) => setMaxMessages(typeof value === 'number' ? value : 5_000)}
+              />
+            </Form.Item>
+          )}
+        </Form>
+      </Modal>
+    </>
   );
+}
+
+const MAX_ARCHIVE_EXPORT_MESSAGES = 20_000;
+type ChatArchiveDownloadFormat = 'html' | 'pdf' | 'txt' | 'json';
+type ChatArchiveDownloadMode = 'complete' | 'newest' | 'oldest';
+
+function archiveExportOverflowStrategy(mode: ChatArchiveDownloadMode): 'reject' | 'truncate_oldest' | 'truncate_newest' {
+  if (mode === 'newest') return 'truncate_oldest';
+  if (mode === 'oldest') return 'truncate_newest';
+  return 'reject';
 }
 
 function ArchivePolicy(props: { policy: unknown; runtimeBindingId: string; onChanged: () => void }): ReactElement {
@@ -917,25 +1328,108 @@ function ArchivePolicy(props: { policy: unknown; runtimeBindingId: string; onCha
 
 function MessageMediaLinks(props: { message: unknown | null; runtimeBindingId: string }): ReactElement | null {
   const record = asRecord(props.message);
-  const mediaRows = [
-    ...asArray(record.media),
-    ...asArray(record.mediaItems),
-    ...(record.mediaId ? [{ mediaId: record.mediaId, filename: record.mediaFilename }] : [])
-  ].map(asRecord);
+  const mediaRows = archiveMessageMedia(record);
   if (!mediaRows.length) return null;
   return (
     <Card title="Media">
-      <Space direction="vertical" className="full-width">
-        {mediaRows.map((media, index) => {
-          const mediaId = stringValue(media.mediaId ?? media.id);
-          return (
-            <Space key={mediaId || index} wrap>
-              <Typography.Text>{stringValue(media.filename ?? media.name ?? mediaId, 'media')}</Typography.Text>
-              <Button disabled={!mediaId} href={withQueryParams(`/api/v1/chat/archive/media/${encodeURIComponent(mediaId)}/download`, { runtimeBindingId: props.runtimeBindingId })} icon={<Download size={15} />}>Download</Button>
-            </Space>
-          );
-        })}
-      </Space>
+      <ArchiveMessageMediaMetadata media={mediaRows} runtimeBindingId={props.runtimeBindingId} />
     </Card>
   );
+}
+
+function ArchiveMessageMediaMetadata(props: {
+  media: Record<string, unknown>[];
+  runtimeBindingId: string;
+  compact?: boolean;
+}): ReactElement {
+  return (
+    <Space direction="vertical" size="small" className="full-width archive-message-media-list">
+      {props.media.map((media, index) => {
+        const mediaId = stringValue(media.mediaId ?? media.id);
+        const filename = stringValue(media.filename ?? media.name ?? mediaId, `Attachment ${index + 1}`);
+        const mimeType = stringValue(media.mimeType, 'unknown type');
+        const sizeBytes = numberOrNull(media.sizeBytes);
+        const hasBinary = media.hasBinary !== false;
+        return (
+          <div className="archive-message-media" key={mediaId || `${filename}-${index}`}>
+            <div className="archive-message-media-label">
+              <Typography.Text>{filename}</Typography.Text>
+              <Typography.Text type="secondary">
+                {[mimeType, sizeBytes === null ? '' : formatArchiveBytes(sizeBytes)].filter(Boolean).join(' · ')}
+                {media.expiresAt ? ` · retained until ${formatCell(media.expiresAt)}` : ''}
+              </Typography.Text>
+            </div>
+            {hasBinary && mediaId ? (
+              <Button
+                size={props.compact ? 'small' : 'middle'}
+                href={withQueryParams(`/api/v1/chat/archive/media/${encodeURIComponent(mediaId)}/download`, {
+                  runtimeBindingId: props.runtimeBindingId
+                })}
+                icon={<Download size={15} />}
+              >
+                Download
+              </Button>
+            ) : (
+              <Tag>Metadata only</Tag>
+            )}
+          </div>
+        );
+      })}
+    </Space>
+  );
+}
+
+function archiveMessageMedia(message: Record<string, unknown>): Record<string, unknown>[] {
+  return [
+    ...asArray(message.media),
+    ...asArray(message.mediaItems),
+    ...(message.mediaId ? [{ mediaId: message.mediaId, filename: message.mediaFilename }] : [])
+  ].map(asRecord);
+}
+
+function chronologicalArchiveMessages(items: unknown[]): Record<string, unknown>[] {
+  return items.map(asRecord).sort((left, right) => {
+    const timestampOrder = archiveTimestamp(left.timestamp) - archiveTimestamp(right.timestamp);
+    if (timestampOrder !== 0) {
+      return timestampOrder;
+    }
+    return archiveMessageKey(left, 0).localeCompare(archiveMessageKey(right, 0));
+  });
+}
+
+function archiveTimestamp(value: unknown): number {
+  const timestamp = Date.parse(stringValue(value));
+  return Number.isFinite(timestamp) ? timestamp : 0;
+}
+
+function archiveMessageKey(message: unknown, index: number): string {
+  const record = asRecord(message);
+  return stringValue(
+    record.searchDocumentId ?? record.waMessageId ?? record.waMsgId,
+    `${stringValue(record.timestamp)}-${index}`
+  );
+}
+
+function formatArchiveBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KiB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
+}
+
+function numberOrNull(value: unknown): number | null {
+  const number = typeof value === 'number' ? value : Number(value);
+  return Number.isFinite(number) ? number : null;
+}
+
+function archiveCursorStack(value: unknown): string[] {
+  const stack = locationStateRecord(value).archiveCursorStack;
+  return Array.isArray(stack) ? stack.filter((entry): entry is string => typeof entry === 'string') : [];
+}
+
+function locationStateRecord(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
+}
+
+function archiveTabKey(value: string): ArchiveTab {
+  return value === 'transcript' || value === 'policy' ? value : 'conversations';
 }

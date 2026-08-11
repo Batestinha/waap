@@ -346,6 +346,14 @@ function platformSettingsModule(): OperatorConsoleModule {
         path: page.path,
         apiPath: page.id === 'chat-archive' ? '/api/v1/chat/archive' : '/api/v1/operator-console/controls',
         renderer: page.renderer ?? 'controls',
+        ...(page.id === 'chat-archive'
+          ? {
+              rendererOptions: {
+                transcriptApiPath: '/api/v1/chat/archive/messages',
+                transcriptDetailApiPath: '/api/v1/chat/archive/messages/:searchDocumentId'
+              }
+            }
+          : {}),
         ...(page.controlFilter ? { controlFilter: page.controlFilter } : {}),
         order: page.order,
         navGroup: page.navGroup,
@@ -370,11 +378,22 @@ function platformSettingsModule(): OperatorConsoleModule {
       server.get('/api/v1/language-packs/sources', async (request) => deps.operations.languagePackSources(request.query ?? {}));
       server.get('/api/v1/language-packs', async (request) => deps.operations.languagePacks(request.query ?? {}));
       server.get('/api/v1/chat/archive', async (request) => deps.operations.chatArchiveBrowse(request.query as Record<string, unknown>));
+      server.get('/api/v1/chat/archive/messages', async (request) => deps.operations.chatArchiveMessages(request.query));
+      server.get('/api/v1/chat/archive/messages/:searchDocumentId', async (request) => deps.operations.chatArchiveMessageDetail({
+        ...(request.params as Record<string, unknown>),
+        ...(request.query as Record<string, unknown>)
+      }));
       server.delete('/api/v1/chat/archive', async (request) => deps.operations.deleteChatArchive(request.query as Record<string, unknown>));
       server.get('/api/v1/chat/archive-export', async (request, reply) => {
         const document = await deps.operations.chatArchiveExport(request.query as Record<string, string | undefined>);
         reply.header('Content-Disposition', `${document.disposition}; filename="${document.filename}"`);
         reply.type(document.mimeType);
+        if (document.coverage) {
+          reply.header('X-Archive-Completeness', document.coverage.completeness);
+          reply.header('X-Archive-Total-Messages', String(document.coverage.totalMessageCount));
+          reply.header('X-Archive-Included-Messages', String(document.coverage.includedMessageCount));
+          reply.header('X-Archive-Omitted-Messages', String(document.coverage.omittedMessageCount));
+        }
         reply.header('X-Content-Type-Options', 'nosniff');
         reply.header('Cross-Origin-Resource-Policy', 'same-origin');
         reply.header('Referrer-Policy', 'no-referrer');

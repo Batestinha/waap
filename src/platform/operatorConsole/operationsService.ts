@@ -219,6 +219,24 @@ const chatArchiveBrowseInputSchema = z.object({
   until: optionalArchiveQueryParam,
   limit: optionalArchiveLimitParam
 }).strict();
+const chatArchiveMessagesInputSchema = z.object({
+  runtimeBindingId: requiredRuntimeBindingIdSchema,
+  chatId: requiredArchiveQueryParam,
+  query: optionalArchiveQueryParam,
+  authorWid: optionalArchiveQueryParam,
+  since: optionalArchiveQueryParam,
+  until: optionalArchiveQueryParam,
+  pageSize: z.preprocess((value) => {
+    const first = firstQueryValue(value);
+    return first === '' ? undefined : first;
+  }, z.coerce.number().int().min(1).max(100).optional()),
+  cursor: optionalArchiveQueryParam
+}).strict();
+const chatArchiveMessageDetailInputSchema = z.object({
+  runtimeBindingId: requiredRuntimeBindingIdSchema,
+  chatId: requiredArchiveQueryParam,
+  searchDocumentId: requiredArchiveQueryParam
+}).strict();
 const chatArchiveDeleteInputSchema = z.object({
   runtimeBindingId: requiredRuntimeBindingIdSchema,
   chatId: requiredArchiveQueryParam
@@ -235,6 +253,14 @@ const chatArchiveExportInputSchema = z.object({
   format: optionalArchiveQueryParam,
   since: optionalArchiveQueryParam,
   until: optionalArchiveQueryParam,
+  maxMessages: z.preprocess((value) => {
+    const first = firstQueryValue(value);
+    return first === '' ? undefined : first;
+  }, z.coerce.number().int().min(1).max(20_000).optional()),
+  overflowStrategy: z.preprocess(
+    firstQueryValue,
+    z.enum(['reject', 'truncate_oldest', 'truncate_newest']).optional()
+  ),
   disposition: z.preprocess(firstQueryValue, z.enum(['inline', 'attachment']).optional()).optional()
 }).strict();
 const chatArchiveMediaParamsSchema = z.object({
@@ -304,6 +330,8 @@ const sendGroupHistoryPreflightInputSchema = sendGroupHistoryScopeContextSchema.
 }).strict();
 
 type ChatArchiveBrowseInput = z.infer<typeof chatArchiveBrowseInputSchema>;
+type ChatArchiveMessagesInput = z.infer<typeof chatArchiveMessagesInputSchema>;
+type ChatArchiveMessageDetailInput = z.infer<typeof chatArchiveMessageDetailInputSchema>;
 type ChatArchiveDeleteInput = z.infer<typeof chatArchiveDeleteInputSchema>;
 type ChatArchiveExportInput = z.infer<typeof chatArchiveExportInputSchema>;
 type ChatArchiveMediaParams = z.infer<typeof chatArchiveMediaParamsSchema>;
@@ -2778,6 +2806,42 @@ export class OperatorConsoleOperationsService {
     return { policy, chats, historyCandidates, diagnostics, results, database };
   }
 
+  async chatArchiveMessages(input: unknown = {}) {
+    const parsed: ChatArchiveMessagesInput = chatArchiveMessagesInputSchema.parse(input ?? {});
+    const context = await this.resolveRuntimeContext(parsed);
+    const database = await this.databaseStatus();
+    if (!database.ok) {
+      throw httpError(503, 'Chat archive storage is unavailable.');
+    }
+    return this.chatArchiveForRuntime(context).listMessagePage({
+      chatId: parsed.chatId,
+      bodyPreviewCharacters: 420,
+      ...(parsed.query ? { query: parsed.query } : {}),
+      ...(parsed.authorWid ? { authorWid: parsed.authorWid } : {}),
+      ...(parsed.since ? { since: parseIsoDate(parsed.since, 'since') } : {}),
+      ...(parsed.until ? { until: parseIsoDate(parsed.until, 'until') } : {}),
+      ...(parsed.pageSize ? { pageSize: parsed.pageSize } : {}),
+      ...(parsed.cursor ? { cursor: parsed.cursor } : {})
+    });
+  }
+
+  async chatArchiveMessageDetail(input: unknown = {}) {
+    const parsed: ChatArchiveMessageDetailInput = chatArchiveMessageDetailInputSchema.parse(input ?? {});
+    const context = await this.resolveRuntimeContext(parsed);
+    const database = await this.databaseStatus();
+    if (!database.ok) {
+      throw httpError(503, 'Chat archive storage is unavailable.');
+    }
+    const message = await this.chatArchiveForRuntime(context).getMessageDetail({
+      chatId: parsed.chatId,
+      searchDocumentId: parsed.searchDocumentId
+    });
+    if (!message) {
+      throw httpError(404, 'Archived message was not found.');
+    }
+    return message;
+  }
+
   async chatArchiveExport(input: unknown) {
     const parsed: ChatArchiveExportInput = chatArchiveExportInputSchema.parse(input ?? {});
     const context = await this.resolveRuntimeContext(parsed);
@@ -2792,6 +2856,8 @@ export class OperatorConsoleOperationsService {
       format,
       ...(parsed.since ? { since: parseIsoDate(parsed.since, 'since') } : {}),
       ...(parsed.until ? { until: parseIsoDate(parsed.until, 'until') } : {}),
+      ...(parsed.maxMessages ? { maxMessages: parsed.maxMessages } : {}),
+      ...(parsed.overflowStrategy ? { overflowStrategy: parsed.overflowStrategy } : {}),
       ...(linkedMediaUrlForId ? { linkedMediaUrlForId } : {}),
       skipAuthorization: true
     });
