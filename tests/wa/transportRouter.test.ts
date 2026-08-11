@@ -928,6 +928,7 @@ describe('createTransportRouter', () => {
     expect(resolveGroupParticipantAddress).not.toHaveBeenCalled();
     expect(resolveDeliveryAddress).not.toHaveBeenCalled();
     expect(stablePrimary.calls).toEqual([]);
+    expect(baileysOwner.lastCommunityCandidateCreatorEvidence).toBe(creatorEvidence);
     expect(baileysOwner.calls).toEqual([
       'start',
       'createCommunitySubgroupCandidate:Event Crew:community@g.us:351999000111@s.whatsapp.net'
@@ -2283,6 +2284,9 @@ interface RecordingTransportOptions {
 
 class RecordingTransport extends MockTransportAdapter {
   readonly calls: string[] = [];
+  lastCommunityCandidateCreatorEvidence:
+    | Parameters<MockTransportAdapter['createCommunitySubgroupCandidate']>[2]
+    | undefined;
   private linkCommunityGroupAttempts = 0;
   private unlinkCommunityGroupAttempts = 0;
 
@@ -2352,6 +2356,7 @@ class RecordingTransport extends MockTransportAdapter {
     ...args: Parameters<MockTransportAdapter['createCommunitySubgroupCandidate']>
   ): ReturnType<MockTransportAdapter['createCommunitySubgroupCandidate']> {
     const [title, parentCommunityJid, creatorEvidence] = args;
+    this.lastCommunityCandidateCreatorEvidence = creatorEvidence;
     const creatorWid = creatorEvidence.providerTargets.baileys;
     this.calls.push(`createCommunitySubgroupCandidate:${title}:${parentCommunityJid}:${creatorWid}`);
     return {

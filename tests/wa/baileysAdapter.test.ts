@@ -298,7 +298,7 @@ describe('BaileysAdapter', () => {
 
     await adapter.start({});
     const socket = (baileys as { makeWASocket: ReturnType<typeof vi.fn> }).makeWASocket.mock.results[0]?.value as {
-      groupCreate: ReturnType<typeof vi.fn>;
+      query: ReturnType<typeof vi.fn>;
       communityLinkGroup: ReturnType<typeof vi.fn>;
     };
     const rejection = Object.assign(new Error('bad-request'), {
@@ -319,7 +319,7 @@ describe('BaileysAdapter', () => {
       data: statusCode,
       output: { statusCode: 500 }
     });
-    socket.groupCreate.mockRejectedValueOnce(rejection);
+    socket.query.mockRejectedValueOnce(rejection);
 
     const failure = await adapter.createCommunitySubgroupCandidate(
       'Sesimbra',
@@ -360,10 +360,10 @@ describe('BaileysAdapter', () => {
 
     await adapter.start({});
     const socket = (baileys as { makeWASocket: ReturnType<typeof vi.fn> }).makeWASocket.mock.results[0]?.value as {
-      groupCreate: ReturnType<typeof vi.fn>;
+      query: ReturnType<typeof vi.fn>;
       communityLinkGroup: ReturnType<typeof vi.fn>;
     };
-    socket.groupCreate.mockRejectedValueOnce(rejection);
+    socket.query.mockRejectedValueOnce(rejection);
 
     await expect(adapter.createCommunitySubgroupCandidate(
       'Sesimbra',
@@ -388,10 +388,10 @@ describe('BaileysAdapter', () => {
 
     await adapter.start({});
     const socket = (baileys as { makeWASocket: ReturnType<typeof vi.fn> }).makeWASocket.mock.results[0]?.value as {
-      groupCreate: ReturnType<typeof vi.fn>;
+      query: ReturnType<typeof vi.fn>;
       communityLinkGroup: ReturnType<typeof vi.fn>;
     };
-    socket.groupCreate.mockRejectedValueOnce(new Error('Timed out waiting for group create response'));
+    socket.query.mockRejectedValueOnce(new Error('Timed out waiting for group create response'));
 
     await expect(adapter.createCommunitySubgroupCandidate(
       'Sesimbra',
@@ -529,6 +529,7 @@ describe('BaileysAdapter', () => {
     await adapter.start({});
     const socket = (baileys as { makeWASocket: ReturnType<typeof vi.fn> }).makeWASocket.mock.results[0]?.value as {
       groupCreate: ReturnType<typeof vi.fn>;
+      query: ReturnType<typeof vi.fn>;
       communityCreateGroup: ReturnType<typeof vi.fn>;
       communityLinkGroup: ReturnType<typeof vi.fn>;
       groupMetadata: ReturnType<typeof vi.fn>;
@@ -540,7 +541,7 @@ describe('BaileysAdapter', () => {
       'community@g.us',
       participantEvidence()
     )).resolves.toEqual({
-      chatId: 'created-1@g.us',
+      chatId: '120363400000000001@g.us',
       title: 'Launch Crew',
       participants: {
         '351900000001@s.whatsapp.net': {
@@ -556,20 +557,260 @@ describe('BaileysAdapter', () => {
       }
     });
 
-    expect(socket.groupCreate).toHaveBeenCalledWith('Launch Crew', [
-      '351900000001@s.whatsapp.net'
-    ]);
+    const createRequests = socket.query.mock.calls.filter(
+      ([request]) => request.content?.[0]?.tag === 'create'
+    );
+    expect(createRequests).toHaveLength(1);
+    expect(createRequests[0]?.[0]).toMatchObject({
+      attrs: { to: '@g.us', type: 'set', xmlns: 'w:g2' },
+      content: [{
+        tag: 'create',
+        attrs: { subject: 'Launch Crew' },
+        content: [{
+          tag: 'participant',
+          attrs: { jid: '351900000001@s.whatsapp.net' }
+        }]
+      }]
+    });
+    expect(socket.groupCreate).not.toHaveBeenCalled();
     expect(socket.communityCreateGroup).not.toHaveBeenCalled();
     expect(socket.communityLinkGroup).not.toHaveBeenCalled();
     expect(socket.communityFetchLinkedGroups).not.toHaveBeenCalled();
     expect(socket.groupMetadata).toHaveBeenNthCalledWith(1, 'community@g.us');
-    expect(socket.groupMetadata).toHaveBeenCalledWith('created-1@g.us');
+    expect(socket.groupMetadata).toHaveBeenCalledWith('120363400000000001@g.us');
     expect(socket.groupMetadata.mock.invocationCallOrder[0]).toBeLessThan(
-      socket.groupCreate.mock.invocationCallOrder[0] ?? Infinity
+      socket.query.mock.invocationCallOrder[0] ?? Infinity
     );
-    expect(socket.groupCreate.mock.invocationCallOrder[0]).toBeLessThan(
+    expect(socket.query.mock.invocationCallOrder[0]).toBeLessThan(
       socket.groupMetadata.mock.invocationCallOrder[1] ?? Infinity
     );
+  });
+
+  it('includes an IAS-authorized LID-keyed trusted-contact token in the creator create row', async () => {
+    const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
+    const baileys = fakeBaileysModule([], { connectionUpdates: [{ connection: 'open' }] });
+    const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, {
+      authPath,
+      importBaileys: async () => baileys
+    });
+
+    await adapter.start({});
+    const socket = (baileys as { makeWASocket: ReturnType<typeof vi.fn> }).makeWASocket.mock.results[0]?.value as {
+      authState: { keys: { get: ReturnType<typeof vi.fn> } };
+      query: ReturnType<typeof vi.fn>;
+      groupCreate: ReturnType<typeof vi.fn>;
+    };
+    const privacyToken = Buffer.from('trusted-contact-token');
+    socket.authState.keys.get.mockResolvedValue({
+      '118000720031768@lid': {
+        token: privacyToken,
+        timestamp: Math.floor(Date.now() / 1000)
+      }
+    });
+    const evidence = participantEvidence(
+      'creator-id',
+      '351928338869@s.whatsapp.net',
+      '118000720031768@lid'
+    );
+
+    await expect(adapter.createCommunitySubgroupCandidate(
+      'Launch Crew',
+      'community@g.us',
+      evidence
+    )).resolves.toMatchObject({
+      requiredCreator: {
+        identityId: 'creator-id',
+        participantWid: '351928338869@s.whatsapp.net'
+      }
+    });
+
+    expect(socket.authState.keys.get).toHaveBeenCalledWith('tctoken', [
+      '118000720031768@lid'
+    ]);
+    const createRequest = socket.query.mock.calls.find(
+      ([request]) => request.content?.[0]?.tag === 'create'
+    )?.[0];
+    expect(createRequest).toMatchObject({
+      content: [{
+        content: [{
+          tag: 'participant',
+          attrs: { jid: '351928338869@s.whatsapp.net' },
+          content: [{ tag: 'privacy', attrs: {}, content: privacyToken }]
+        }]
+      }]
+    });
+    expect(socket.groupCreate).not.toHaveBeenCalled();
+  });
+
+  it('fails before any create IQ when token lookup returns data outside the IAS-selected key', async () => {
+    const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
+    const baileys = fakeBaileysModule([], { connectionUpdates: [{ connection: 'open' }] });
+    const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, {
+      authPath,
+      importBaileys: async () => baileys
+    });
+
+    await adapter.start({});
+    const socket = (baileys as { makeWASocket: ReturnType<typeof vi.fn> }).makeWASocket.mock.results[0]?.value as {
+      authState: { keys: { get: ReturnType<typeof vi.fn> } };
+      query: ReturnType<typeof vi.fn>;
+      groupCreate: ReturnType<typeof vi.fn>;
+    };
+    const timestamp = Math.floor(Date.now() / 1000);
+    socket.authState.keys.get.mockResolvedValue({
+      '118000720031768@lid': { token: Buffer.from('lid-token'), timestamp },
+      '351928338869@s.whatsapp.net': { token: Buffer.from('pn-token'), timestamp }
+    });
+
+    await expect(adapter.createCommunitySubgroupCandidate(
+      'Launch Crew',
+      'community@g.us',
+      participantEvidence(
+        'creator-id',
+        '351928338869@s.whatsapp.net',
+        '118000720031768@lid'
+      )
+    )).rejects.toMatchObject({
+      certainty: 'not_created',
+      retryableWithoutCheckpoint: true,
+      details: {
+        phase: 'group_create',
+        serverError: expect.stringContaining('outside the IAS-selected storage JID')
+      }
+    });
+    expect(socket.query.mock.calls.filter(
+      ([request]) => request.content?.[0]?.tag === 'create'
+    )).toHaveLength(0);
+    expect(socket.groupCreate).not.toHaveBeenCalled();
+  });
+
+  it('generation-fences candidate preparation before the raw create IQ', async () => {
+    const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
+    const baileys = fakeBaileysModule([], { connectionUpdates: [{ connection: 'open' }] });
+    const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, {
+      authPath,
+      importBaileys: async () => baileys
+    });
+    let releaseTokenLookup!: () => void;
+    const tokenLookupGate = new Promise<void>((resolve) => {
+      releaseTokenLookup = resolve;
+    });
+
+    await adapter.start({});
+    const socket = (baileys as { makeWASocket: ReturnType<typeof vi.fn> }).makeWASocket.mock.results[0]?.value as {
+      authState: { keys: { get: ReturnType<typeof vi.fn> } };
+      query: ReturnType<typeof vi.fn>;
+    };
+    socket.authState.keys.get.mockImplementation(async () => {
+      await tokenLookupGate;
+      return {};
+    });
+
+    const candidate = adapter.createCommunitySubgroupCandidate(
+      'Launch Crew',
+      'community@g.us',
+      participantEvidence()
+    );
+    void candidate.catch(() => undefined);
+    await vi.waitFor(() => expect(socket.authState.keys.get).toHaveBeenCalledTimes(1));
+    const preparing = adapter.prepareLink();
+    releaseTokenLookup();
+
+    await expect(candidate).rejects.toMatchObject({
+      certainty: 'not_created',
+      retryableWithoutCheckpoint: true,
+      details: { phase: 'group_create' }
+    });
+    await expect(preparing).resolves.toBeUndefined();
+    expect(socket.query.mock.calls.filter(
+      ([request]) => request.content?.[0]?.tag === 'create'
+    )).toHaveLength(0);
+  });
+
+  it('uses fresh creator membership as final truth after a provisional raw 403', async () => {
+    const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
+    const baileys = fakeBaileysModule([], {
+      connectionUpdates: [{ connection: 'open' }],
+      candidateCreatorResponse: {
+        errorCode: 403,
+        addRequest: { code: 'pending-code', expiration: '1786500000' }
+      }
+    });
+    const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, {
+      authPath,
+      importBaileys: async () => baileys
+    });
+
+    await adapter.start({});
+    const candidate = await adapter.createCommunitySubgroupCandidate(
+      'Launch Crew',
+      'community@g.us',
+      participantEvidence()
+    );
+
+    expect(candidate.participants['351900000001@s.whatsapp.net']).toEqual({
+      statusCode: 403,
+      message: expect.stringContaining('pending invite evidence'),
+      isGroupCreator: false,
+      isInviteV4Sent: false
+    });
+    expect(candidate.participants['351900000001@s.whatsapp.net']?.requiredCreatorMembershipStatus)
+      .toBeUndefined();
+  });
+
+  it('checkpoints the exact created child when raw creator aliases contradict IAS', async () => {
+    const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
+    const baileys = fakeBaileysModule([], {
+      connectionUpdates: [{ connection: 'open' }],
+      candidateCreatorResponse: {
+        jid: '118000720031768@lid',
+        phoneNumber: '351999999999@s.whatsapp.net'
+      }
+    });
+    const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, {
+      authPath,
+      importBaileys: async () => baileys
+    });
+
+    await adapter.start({});
+    const socket = (baileys as { makeWASocket: ReturnType<typeof vi.fn> }).makeWASocket.mock.results[0]?.value as {
+      query: ReturnType<typeof vi.fn>;
+      communityLinkGroup: ReturnType<typeof vi.fn>;
+    };
+    const failure = await adapter.createCommunitySubgroupCandidate(
+      'Launch Crew',
+      'community@g.us',
+      participantEvidence(
+        'creator-id',
+        '351928338869@s.whatsapp.net',
+        '118000720031768@lid'
+      )
+    ).catch((error: unknown) => error);
+
+    expect(failure).toBeInstanceOf(TransportCommunitySubgroupCandidateCreationError);
+    expect(failure).toMatchObject({
+      recoveryDisposition: 'creator_membership_verify_only',
+      mutationDisposition: 'not_attempted',
+      created: {
+        chatId: '120363400000000001@g.us',
+        participants: {
+          '351928338869@s.whatsapp.net': {
+            requiredCreatorMembershipStatus: 'initial_create_missing'
+          }
+        },
+        requiredCreator: {
+          identityId: 'creator-id',
+          participantWid: '351928338869@s.whatsapp.net'
+        }
+      }
+    });
+    expect(socket.query.mock.calls.filter(
+      ([request]) => request.content?.[0]?.tag === 'create'
+    )).toHaveLength(1);
+    expect(socket.query.mock.calls.filter(
+      ([request]) => request.content?.[0]?.tag === 'links'
+    )).toHaveLength(0);
+    expect(socket.communityLinkGroup).not.toHaveBeenCalled();
   });
 
   it('returns the exact checkpointable candidate when fresh metadata does not contain the initiating creator', async () => {
@@ -593,7 +834,7 @@ describe('BaileysAdapter', () => {
         participants: [{ id: '351111111111@s.whatsapp.net', admin: 'admin' }]
       })
       .mockResolvedValueOnce({
-        id: 'created-1@g.us',
+        id: '120363400000000001@g.us',
         subject: 'Launch Crew',
         owner: '351111111111@s.whatsapp.net',
         participants: [{ id: '351111111111@s.whatsapp.net', admin: 'superadmin' }]
@@ -606,7 +847,7 @@ describe('BaileysAdapter', () => {
     );
 
     expect(candidate).toMatchObject({
-      chatId: 'created-1@g.us',
+      chatId: '120363400000000001@g.us',
       intendedParentCommunityJid: 'community@g.us',
       participants: {
         '351900000001@s.whatsapp.net': {
@@ -630,6 +871,7 @@ describe('BaileysAdapter', () => {
     await adapter.start({});
     const socket = (baileys as { makeWASocket: ReturnType<typeof vi.fn> }).makeWASocket.mock.results[0]?.value as {
       groupCreate: ReturnType<typeof vi.fn>;
+      query: ReturnType<typeof vi.fn>;
     };
     await expect(adapter.createCommunitySubgroupCandidate(
       'Launch Crew',
@@ -640,6 +882,9 @@ describe('BaileysAdapter', () => {
       details: { phase: 'validate_request' }
     });
     expect(socket.groupCreate).not.toHaveBeenCalled();
+    expect(socket.query.mock.calls.filter(
+      ([request]) => request.content?.[0]?.tag === 'create'
+    )).toHaveLength(0);
   });
 
   it.each([
@@ -666,6 +911,7 @@ describe('BaileysAdapter', () => {
     const socket = (baileys as { makeWASocket: ReturnType<typeof vi.fn> }).makeWASocket.mock.results[0]?.value as {
       groupCreate: ReturnType<typeof vi.fn>;
       groupMetadata: ReturnType<typeof vi.fn>;
+      query: ReturnType<typeof vi.fn>;
     };
     socket.groupMetadata.mockResolvedValue(metadata);
 
@@ -683,6 +929,9 @@ describe('BaileysAdapter', () => {
       }
     });
     expect(socket.groupCreate).not.toHaveBeenCalled();
+    expect(socket.query.mock.calls.filter(
+      ([request]) => request.content?.[0]?.tag === 'create'
+    )).toHaveLength(0);
   });
 
   it('clears one exact creator pending invite without issuing a community link IQ', async () => {
@@ -963,7 +1212,7 @@ describe('BaileysAdapter', () => {
 
     expect(failure).toBeInstanceOf(TransportCommunitySubgroupCandidateCreationError);
     expect(failure).toMatchObject({
-      created: { chatId: 'created-1@g.us' },
+      created: { chatId: '120363400000000001@g.us' },
       intendedParentCommunityJid: 'community@g.us'
     });
     expect(socket.communityLinkGroup).not.toHaveBeenCalled();
@@ -2600,6 +2849,13 @@ function fakeBaileysModule(
     fetchLatestWaWebVersion?: () => Promise<{ version: [number, number, number]; isLatest: boolean; error?: unknown }>;
     socketUser?: Record<string, unknown> | undefined;
     groupMetadata?: Record<string, unknown> | undefined;
+    candidateCreatorResponse?: {
+      jid?: string | undefined;
+      lid?: string | undefined;
+      phoneNumber?: string | undefined;
+      errorCode?: number | undefined;
+      addRequest?: { code: string; expiration: string } | undefined;
+    } | undefined;
   } = {}
 ) {
   const connectionUpdates = options.connectionUpdates ?? [{ qr: 'qr-for-pairing' }];
@@ -2632,6 +2888,10 @@ function fakeBaileysModule(
           noiseKey: { public: Buffer.from('noise-key') },
           pairingEphemeralKeyPair: { public: Buffer.from('ephemeral-key') },
           ...creds
+        },
+        keys: {
+          get: vi.fn(async () => ({})),
+          set: vi.fn(async () => undefined)
         }
       };
       return {
@@ -2732,6 +2992,64 @@ function fakeBaileysModule(
             };
           }
           const operation = request.content?.[0];
+          if (operation?.tag === 'create') {
+            const subject = operation.attrs?.subject ?? '';
+            const participantJids = (operation.content ?? [])
+              .filter((participant) => participant.tag === 'participant')
+              .map((participant) => participant.attrs?.jid ?? '')
+              .filter(Boolean);
+            const created = {
+              id: `12036340000000000${++createdGroupCount}@g.us`,
+              subject,
+              owner: botJid,
+              participants: [
+                { id: botJid, admin: 'superadmin' },
+                ...participantJids.map((id) => ({ id }))
+              ]
+            };
+            createdGroups.set(created.id, created);
+            return {
+              tag: 'iq',
+              attrs: {
+                id: request.attrs?.id ?? '',
+                type: 'result',
+                from: '@g.us'
+              },
+              content: [{
+                tag: 'group',
+                attrs: {
+                  id: created.id.replace(/@g\.us$/, ''),
+                  subject
+                },
+                content: [
+                  { tag: 'participant', attrs: { jid: botJid, type: 'superadmin' } },
+                  ...participantJids.map((jid) => ({
+                    tag: 'participant',
+                    attrs: {
+                      jid: options.candidateCreatorResponse?.jid ?? jid,
+                      ...(options.candidateCreatorResponse?.lid
+                        ? { lid: options.candidateCreatorResponse.lid }
+                        : {}),
+                      ...(options.candidateCreatorResponse?.phoneNumber
+                        ? { phone_number: options.candidateCreatorResponse.phoneNumber }
+                        : {}),
+                      ...(options.candidateCreatorResponse?.errorCode !== undefined
+                        ? { error: String(options.candidateCreatorResponse.errorCode) }
+                        : {})
+                    },
+                    ...(options.candidateCreatorResponse?.addRequest
+                      ? {
+                          content: [{
+                            tag: 'add_request',
+                            attrs: options.candidateCreatorResponse.addRequest
+                          }]
+                        }
+                      : {})
+                  }))
+                ]
+              }]
+            };
+          }
           if (operation?.tag === 'sub_groups') {
             const parentCommunityJid = request.attrs?.to ?? '';
             const result = await (socket.communityFetchLinkedGroups as (
@@ -2849,6 +3167,7 @@ function fakeBaileysModule(
       version: [2, 3000, 1035194821],
       isLatest: true
     }))),
+    generateMessageIDV2: vi.fn(() => `create-key-${Date.now()}-${Math.random()}`),
     jidEncode: vi.fn((phoneNumber: string, server: string) => `${phoneNumber}@${server}`)
   } as never;
 }

@@ -32,6 +32,7 @@ import { splitTransportText } from './textChunking';
 import { whatsappOutboundMimeType } from './mediaMimeType';
 import {
   TransportCommunityLinkError,
+  TransportCommunityLinkPreconditionError,
   TransportCommunitySubgroupPreCreateError,
   TransportCommunitySubgroupCandidateCreationError,
   TransportProviderUnavailableError,
@@ -108,6 +109,14 @@ import {
   listBaileysCommunityGroupSuggestions,
   rejectBaileysCommunityGroupSuggestion
 } from './baileysCommunitySuggestions';
+import {
+  BaileysCommunityCandidateCreatedResponseError,
+  buildBaileysCommunityCandidateCreateIq,
+  parseBaileysCommunityCandidateCreateResponse,
+  type BaileysCommunityCandidateCreateResult,
+  type BaileysCommunityCandidateCreatedEnvelope
+} from './baileysCommunityCandidateCreate';
+import { readBaileysTrustedContactPrivacyToken } from './baileysTrustedContactToken';
 
 type BaileysModule = typeof import('@whiskeysockets/baileys');
 type BaileysSocketConfig = Parameters<BaileysModule['makeWASocket']>[0];
@@ -763,12 +772,11 @@ export class BaileysAdapter implements TransportAdapter {
     const operationGeneration = this.lifecycleGeneration;
     return this.serializeCommunityMutation(async () => {
       let parentJid: string;
-      let creatorJid: string;
       let creatorEvidence: GroupParticipantIdentityEvidence;
       try {
         parentJid = requireBaileysGroupJid(parentCommunityJid);
         creatorEvidence = groupParticipantIdentityEvidenceSchema.parse(creatorEvidenceInput);
-        creatorJid = requireBaileysGroupParticipantJid(creatorEvidence.providerTargets.baileys);
+        requireBaileysGroupParticipantJid(creatorEvidence.providerTargets.baileys);
       } catch (error) {
         throw communitySubgroupPreCreateError({
           title,
@@ -815,16 +823,60 @@ export class BaileysAdapter implements TransportAdapter {
           error
         });
       }
-      let metadata: GroupMetadata;
+      let createRequest: ReturnType<typeof buildBaileysCommunityCandidateCreateIq>;
+      let createRequestId: string;
       try {
         // WhatsApp adds the connected bot implicitly. The one explicit
         // participant is the initiating event/command creator; all remaining
-        // attendees are reconciled best-effort after the verified link.
+        // attendees are reconciled best-effort after the verified link. This
+        // first-class raw boundary preserves the creator's exact participant
+        // result and supplies the IAS-authorized trusted-contact token when
+        // Baileys has one; generic groupCreate drops both pieces of evidence.
         this.assertCommunityMutationGeneration(operationGeneration);
         if (socket !== this.socket || !this.ready) {
           throw this.communityMutationGenerationError(operationGeneration);
         }
-        metadata = await socket.groupCreate(title, [creatorJid]);
+        const privacyToken = await readBaileysTrustedContactPrivacyToken(
+          socket,
+          creatorEvidence
+        );
+        const baileys = await this.importBaileys();
+        createRequestId = socket.generateMessageTag();
+        createRequest = buildBaileysCommunityCandidateCreateIq({
+          requestId: createRequestId,
+          subject: title,
+          createKey: baileys.generateMessageIDV2(),
+          creatorEvidence,
+          ...(privacyToken ? { privacyToken } : {})
+        });
+      } catch (error) {
+        throw communitySubgroupPreCreateError({
+          title,
+          participantCount: 1,
+          parentCommunityJid: parentJid,
+          phase: 'group_create',
+          certainty: 'not_created',
+          error
+        });
+      }
+      try {
+        this.assertCommunityMutationGeneration(operationGeneration);
+        if (socket !== this.socket || !this.ready) {
+          throw this.communityMutationGenerationError(operationGeneration);
+        }
+      } catch (error) {
+        throw communitySubgroupPreCreateError({
+          title,
+          participantCount: 1,
+          parentCommunityJid: parentJid,
+          phase: 'group_create',
+          certainty: 'not_created',
+          error
+        });
+      }
+      let createResponse: unknown;
+      try {
+        createResponse = await socket.query(createRequest);
       } catch (error) {
         throw communitySubgroupPreCreateError({
           title,
@@ -835,7 +887,51 @@ export class BaileysAdapter implements TransportAdapter {
           error
         });
       }
-      let created = createdGroupResult(metadata, title, [creatorJid]);
+      let rawCreated: BaileysCommunityCandidateCreateResult;
+      try {
+        rawCreated = parseBaileysCommunityCandidateCreateResponse(
+          this.requireParticipantIdentityAuthority(),
+          createResponse,
+          {
+            requestId: createRequestId,
+            subject: title,
+            creatorEvidence
+          }
+        );
+      } catch (error) {
+        if (error instanceof BaileysCommunityCandidateCreatedResponseError) {
+          const created = withMissingCommunitySubgroupCreator(
+            createdCommunityCandidateGroupResultFromEnvelope(error.created, title, creatorEvidence),
+            creatorEvidence
+          );
+          const candidate = communitySubgroupCandidateResult(
+            created,
+            parentJid,
+            creatorEvidence
+          );
+          throw new TransportCommunitySubgroupCandidateCreationError(
+            'baileys',
+            platformWid(parentJid),
+            candidate,
+            new TransportCommunityLinkPreconditionError(
+              candidate.chatId,
+              platformWid(parentJid),
+              'creator_membership_unreadable',
+              'WhatsApp created the standalone group, but the initiating-creator result could not be validated; fresh membership recovery is required.',
+              { cause: error }
+            )
+          );
+        }
+        throw communitySubgroupPreCreateError({
+          title,
+          participantCount: 1,
+          parentCommunityJid: parentJid,
+          phase: 'group_create',
+          certainty: 'unknown',
+          error
+        });
+      }
+      let created = createdCommunityCandidateGroupResult(rawCreated, title);
       if (
         operationGeneration !== this.lifecycleGeneration ||
         socket !== this.socket ||
@@ -848,7 +944,6 @@ export class BaileysAdapter implements TransportAdapter {
           this.communityMutationGenerationError(operationGeneration)
         );
       }
-      this.rememberGroups([metadata]);
       try {
         const readiness = await assertBaileysCommunityLinkReadiness(
           this.requireParticipantIdentityAuthority(),
@@ -2833,6 +2928,55 @@ function createdGroupResult(
   };
 }
 
+function createdCommunityCandidateGroupResult(
+  result: BaileysCommunityCandidateCreateResult,
+  fallbackTitle: string
+): CreatedGroup {
+  const outcome = result.creatorOutcome;
+  const inviteEvidence = outcome.invite ?? outcome.addRequest;
+  return {
+    chatId: platformWid(result.groupJid),
+    title: result.subject || fallbackTitle,
+    participants: {
+      [outcome.requestedJid]: {
+        ...(outcome.errorCode !== null ? { statusCode: outcome.errorCode } : {}),
+        ...(!outcome.acceptedAtCreation
+          ? {
+              message: outcome.errorCode === null
+                ? 'WhatsApp group-create returned no correlated initiating-creator row.'
+                : `WhatsApp group-create returned initiating-creator status ${outcome.errorCode}` +
+                  `${inviteEvidence ? ' with pending invite evidence.' : '.'}`
+            }
+          : {}),
+        isGroupCreator: false,
+        // Raw invite/add_request evidence is not proof that an invite was
+        // delivered. Only the durable whatsmeow reconciliation may set this.
+        isInviteV4Sent: false
+      }
+    }
+  };
+}
+
+function createdCommunityCandidateGroupResultFromEnvelope(
+  envelope: BaileysCommunityCandidateCreatedEnvelope,
+  fallbackTitle: string,
+  creatorEvidence: GroupParticipantIdentityEvidence
+): CreatedGroup {
+  return {
+    chatId: platformWid(envelope.groupJid),
+    title: envelope.subject || fallbackTitle,
+    participants: {
+      [creatorEvidence.providerTargets.baileys]: {
+        message:
+          'WhatsApp returned an exact standalone group, but its initiating-creator result could not be validated.',
+        isGroupCreator: false,
+        isInviteV4Sent: false,
+        requiredCreatorMembershipStatus: 'initial_create_missing'
+      }
+    }
+  };
+}
+
 function withMissingCommunitySubgroupCreator(
   created: CreatedGroup,
   creatorEvidence: GroupParticipantIdentityEvidence
@@ -2843,6 +2987,7 @@ function withMissingCommunitySubgroupCreator(
     participants: {
       ...created.participants,
       [creatorJid]: {
+        ...created.participants[creatorJid],
         message:
           'WhatsApp created the standalone group but fresh metadata did not confirm the initiating creator as a member; community linking was not attempted.',
         isGroupCreator: false,
