@@ -16,7 +16,13 @@ import { MemoryPluginEphemeralStore } from '../../../../src/platform/pluginRunti
 import type { PluginRuntimeContext } from '../../../../src/platform/pluginRuntime/runtime/pluginRuntimeContext';
 import { validatePluginManifest } from '../../../../src/platform/pluginRuntime/manifest';
 import type { PluginCommandContext, PluginPollVote } from '../../../../src/platform/pluginRuntime/types';
-import type { GroupCapabilities } from '../../../../src/platform/transport/transportTypes';
+import type {
+  CreatedCommunitySubgroupCandidate,
+  CreatedGroupParticipantResult,
+  GroupCapabilities,
+  ManagedCommunitySubgroup,
+  RequiredCreatorBinding
+} from '../../../../src/platform/transport/transportTypes';
 import {
   TransportCommunityLinkError,
   TransportCommunityLinkPreconditionError
@@ -136,6 +142,55 @@ const eventFlowTestT = (key: string, params?: Record<string, unknown>) => {
   return key;
 };
 
+const TEST_REQUIRED_CREATOR: RequiredCreatorBinding = {
+  identityId: 'identity-alice',
+  participantWid: 'alice@c.us',
+  evidenceDigest: 'a'.repeat(64)
+};
+
+function testManagedEventSubgroup(
+  chatId: string,
+  title: string,
+  participants: Record<string, CreatedGroupParticipantResult> = {}
+): ManagedCommunitySubgroup {
+  return {
+    chatId,
+    title,
+    requiredCreator: TEST_REQUIRED_CREATOR,
+    participants: {
+      [TEST_REQUIRED_CREATOR.participantWid]: {
+        statusCode: 200,
+        message: 'creator membership confirmed',
+        isGroupCreator: false,
+        isInviteV4Sent: false,
+        requiredCreatorMembershipStatus: 'membership_confirmed'
+      },
+      ...participants
+    }
+  };
+}
+
+function testEventSubgroupCandidate(
+  chatId: string,
+  title: string,
+  parentCommunityWid = 'community@g.us'
+): CreatedCommunitySubgroupCandidate {
+  return {
+    chatId,
+    title,
+    requiredCreator: TEST_REQUIRED_CREATOR,
+    intendedParentCommunityJid: parentCommunityWid,
+    participants: {
+      [TEST_REQUIRED_CREATOR.participantWid]: {
+        message: 'creator membership requires reconciliation',
+        isGroupCreator: false,
+        isInviteV4Sent: false,
+        requiredCreatorMembershipStatus: 'initial_create_missing'
+      }
+    }
+  };
+}
+
 describe('official.community-events', () => {
   it('persists only authoritative required-creator membership states across recovery merges', async () => {
     const rootDir = mkdtempSync(path.join(tmpdir(), 'events-creator-membership-db-'));
@@ -160,6 +215,11 @@ describe('official.community-events', () => {
           id: eventId,
           pollWaMsgId: 'poll-creator-membership-state'
         }));
+        const creator = {
+          identityId: 'identity-creator',
+          participantWid: 'creator@lid',
+          evidenceDigest: 'a'.repeat(64)
+        };
         saveCreatedGroupParticipants(db, eventId, {
           'creator@lid': {
             statusCode: 403,
@@ -168,17 +228,19 @@ describe('official.community-events', () => {
             isInviteV4Sent: true,
             requiredCreatorMembershipStatus: 'invite_pending'
           }
-        });
+        }, creator);
         saveCreatedGroupParticipants(db, eventId, {
           'creator@lid': {
             statusCode: 200,
             isGroupCreator: false,
-            isInviteV4Sent: false
+            isInviteV4Sent: false,
+            requiredCreatorMembershipStatus: 'invite_pending'
           }
-        });
+        }, creator);
         expect(listCreatedGroupParticipants(db, eventId)).toEqual([
           expect.objectContaining({
             wid: 'creator@lid',
+            identityId: 'identity-creator',
             statusCode: 200,
             isInviteV4Sent: false,
             requiredCreatorMembershipStatus: 'invite_pending'
@@ -192,9 +254,42 @@ describe('official.community-events', () => {
             isInviteV4Sent: false,
             requiredCreatorMembershipStatus: 'membership_confirmed'
           }
-        });
+        }, creator);
         expect(listCreatedGroupParticipants(db, eventId)[0]).toMatchObject({
           requiredCreatorMembershipStatus: 'membership_confirmed'
+        });
+
+        saveCreatedGroupParticipants(db, eventId, {
+          'creator@lid': {
+            statusCode: 207,
+            message: 'later participant-only checkpoint',
+            isGroupCreator: false,
+            isInviteV4Sent: false
+          }
+        });
+        expect(listCreatedGroupParticipants(db, eventId)[0]).toMatchObject({
+          wid: 'creator@lid',
+          identityId: 'identity-creator',
+          evidenceDigest: 'a'.repeat(64),
+          statusCode: 207,
+          requiredCreatorMembershipStatus: 'membership_confirmed'
+        });
+
+        expect(() => saveCreatedGroupParticipants(db, eventId, {
+          'creator@lid': {
+            statusCode: 200,
+            isGroupCreator: false,
+            isInviteV4Sent: false,
+            requiredCreatorMembershipStatus: 'membership_confirmed'
+          }
+        }, {
+          identityId: 'identity-intruder',
+          participantWid: 'creator@lid',
+          evidenceDigest: 'c'.repeat(64)
+        })).toThrow(/conflicting identity/);
+        expect(listCreatedGroupParticipants(db, eventId)[0]).toMatchObject({
+          identityId: 'identity-creator',
+          evidenceDigest: 'a'.repeat(64)
         });
 
         expect(() => saveCreatedGroupParticipants(db, eventId, {
@@ -203,10 +298,31 @@ describe('official.community-events', () => {
             isInviteV4Sent: false,
             requiredCreatorMembershipStatus: 'invalid_state' as never
           }
-        })).toThrow(/check constraint/i);
+        }, creator)).toThrow(/check constraint/i);
         expect(listCreatedGroupParticipants(db, eventId)[0]).toMatchObject({
           requiredCreatorMembershipStatus: 'membership_confirmed'
         });
+
+        saveCreatedGroupParticipants(db, eventId, {
+          'creator@s.whatsapp.net': {
+            statusCode: 200,
+            isGroupCreator: false,
+            isInviteV4Sent: false,
+            requiredCreatorMembershipStatus: 'membership_confirmed'
+          }
+        }, {
+          identityId: 'identity-creator',
+          participantWid: 'creator@s.whatsapp.net',
+          evidenceDigest: 'b'.repeat(64)
+        });
+        expect(listCreatedGroupParticipants(db, eventId)).toEqual([
+          expect.objectContaining({
+            wid: 'creator@s.whatsapp.net',
+            identityId: 'identity-creator',
+            evidenceDigest: 'b'.repeat(64),
+            requiredCreatorMembershipStatus: 'membership_confirmed'
+          })
+        ]);
       } finally {
         registry.closeAll();
       }
@@ -1911,12 +2027,11 @@ describe('official.community-events', () => {
           };
           if (request.method === COMMUNITY_SUBGROUPS_CANDIDATE_METHOD) {
             return {
-              created: {
-                chatId: 'event-group@g.us',
-                title: serviceInput.title,
-                participants: {},
-                intendedParentCommunityJid: serviceInput.parentCommunityWid
-              }
+              created: testEventSubgroupCandidate(
+                'event-group@g.us',
+                serviceInput.title,
+                serviceInput.parentCommunityWid
+              )
             };
           }
           if (
@@ -1924,20 +2039,19 @@ describe('official.community-events', () => {
             request.method === COMMUNITY_SUBGROUPS_CONFIGURE_METHOD
           ) {
             return {
-              created: {
-                chatId: serviceInput.chatId,
-                title: serviceInput.title,
-                participants: {}
-              }
+              created: testManagedEventSubgroup(
+                serviceInput.chatId!,
+                serviceInput.title
+              )
             };
           }
           if (request.method === COMMUNITY_SUBGROUPS_COMPLETE_METHOD) {
             const participantWids = serviceInput.participantWids ?? [];
             return {
-              created: {
-                chatId: serviceInput.chatId,
-                title: serviceInput.title,
-                participants: Object.fromEntries(participantWids.map((wid) => [
+              created: testManagedEventSubgroup(
+                serviceInput.chatId!,
+                serviceInput.title,
+                Object.fromEntries(participantWids.map((wid) => [
                   wid,
                   {
                     statusCode: 200,
@@ -1946,7 +2060,7 @@ describe('official.community-events', () => {
                     isInviteV4Sent: wid === 'bob@c.us'
                   }
                 ]))
-              },
+              ),
               participantCount: participantWids.length
             };
           }
@@ -2239,6 +2353,14 @@ describe('official.community-events', () => {
           cleanupAt: new Date(now.getTime() + 48 * 3_600_000).toISOString()
         }));
         simulateMigratedUnresolvedCalendarOwnership(db, eventId);
+        saveCreatedGroupParticipants(db, eventId, {
+          [TEST_REQUIRED_CREATOR.participantWid]: {
+            statusCode: 200,
+            isGroupCreator: false,
+            isInviteV4Sent: false,
+            requiredCreatorMembershipStatus: 'membership_confirmed'
+          }
+        }, TEST_REQUIRED_CREATOR);
 
         const baseConfig = parseEventsConfig({ enabled: true, timezone: 'Europe/Lisbon' });
         const baseProfile = baseConfig.eventProfiles[0]!;
@@ -2271,11 +2393,11 @@ describe('official.community-events', () => {
             participants?: Record<string, unknown>;
           };
           return {
-            created: {
-              chatId: serviceInput.chatId,
-              title: serviceInput.title,
-              participants: serviceInput.participants ?? {}
-            },
+            created: testManagedEventSubgroup(
+              serviceInput.chatId,
+              serviceInput.title,
+              (serviceInput.participants ?? {}) as Record<string, CreatedGroupParticipantResult>
+            ),
             ...(request.method === COMMUNITY_SUBGROUPS_COMPLETE_METHOD
               ? { participantCount: 0 }
               : {})
@@ -2391,12 +2513,10 @@ describe('official.community-events', () => {
         const serviceCall = vi.fn(async (request: PluginServiceCallInput) => {
           if (request.method === COMMUNITY_SUBGROUPS_CANDIDATE_METHOD) {
             return {
-              created: {
-                chatId: subgroupChatId,
-                title: 'Bouldering in Sintra',
-                participants: {},
-                intendedParentCommunityJid: 'community@g.us'
-              }
+              created: testEventSubgroupCandidate(
+                subgroupChatId,
+                'Bouldering in Sintra'
+              )
             };
           }
           if (
@@ -2405,11 +2525,10 @@ describe('official.community-events', () => {
             request.method === COMMUNITY_SUBGROUPS_COMPLETE_METHOD
           ) {
             return {
-              created: {
-                chatId: subgroupChatId,
-                title: 'Bouldering in Sintra',
-                participants: {}
-              },
+              created: testManagedEventSubgroup(
+                subgroupChatId,
+                'Bouldering in Sintra'
+              ),
               ...(request.method === COMMUNITY_SUBGROUPS_COMPLETE_METHOD
                 ? { participantCount: 0 }
                 : {})
@@ -2602,10 +2721,10 @@ describe('official.community-events', () => {
           closeAt: new Date(now.getTime() - 3_600_000).toISOString(),
           cleanupAt: new Date(now.getTime() + 86_400_000).toISOString()
         }));
-        const created = {
-          chatId: subgroupChatId,
-          title: 'Bouldering in Sintra',
-          participants: {
+        const created = testManagedEventSubgroup(
+          subgroupChatId,
+          'Bouldering in Sintra',
+          {
             'alice@c.us': {
               statusCode: 403,
               message: 'private invitation sent',
@@ -2614,7 +2733,7 @@ describe('official.community-events', () => {
               requiredCreatorMembershipStatus: 'invite_pending' as const
             }
           }
-        };
+        );
         const membershipFailure = new ManagedCommunitySubgroupProvisioningError(
           'reconcile_creator',
           {
@@ -2636,11 +2755,10 @@ describe('official.community-events', () => {
         const serviceCall = vi.fn(async (request: PluginServiceCallInput) => {
           if (request.method === COMMUNITY_SUBGROUPS_CANDIDATE_METHOD) {
             return {
-              created: {
-                ...created,
-                participants: {},
-                intendedParentCommunityJid: 'community@g.us'
-              }
+              created: testEventSubgroupCandidate(
+                subgroupChatId,
+                'Bouldering in Sintra'
+              )
             };
           }
           if (request.method === COMMUNITY_SUBGROUPS_RECONCILE_CREATOR_METHOD) {
@@ -2779,14 +2897,19 @@ describe('official.community-events', () => {
           message: 'manual join required',
           isGroupCreator: false,
           isInviteV4Sent: false,
-          requiredCreatorMembershipStatus: 'manual_join_pending' as const
+          requiredCreatorMembershipStatus: 'outcome_ambiguous' as const
         };
-        saveCreatedGroupParticipants(db, eventId, { 'alice@c.us': participant });
-        const created = {
-          chatId: subgroupChatId,
-          title: 'Bouldering in Praia',
-          participants: { 'alice@c.us': participant }
-        };
+        saveCreatedGroupParticipants(
+          db,
+          eventId,
+          { 'alice@c.us': participant },
+          TEST_REQUIRED_CREATOR
+        );
+        const created = testManagedEventSubgroup(
+          subgroupChatId,
+          'Bouldering in Praia',
+          { 'alice@c.us': participant }
+        );
         const membershipFailure = new ManagedCommunitySubgroupProvisioningError(
           'reconcile_creator',
           {
@@ -2870,7 +2993,7 @@ describe('official.community-events', () => {
           expect.stringContaining('https://chat.whatsapp.com/praia-join-code'),
           {
             idempotencyKey:
-              `community-events:creator-membership-paused:${eventId}:${subgroupChatId}:manual_join_pending`
+              `community-events:creator-membership-paused:${eventId}:${subgroupChatId}:outcome_ambiguous`
           }
         );
       } finally {
@@ -2922,6 +3045,14 @@ describe('official.community-events', () => {
           error: 'subgroup linking failed after standalone creation'
         }));
         upsertVote(db, 'evt-resume', pollVote('poll-resume', 'voter@lid', "I'm going", 1, 'going'));
+        saveCreatedGroupParticipants(db, 'evt-resume', {
+          [TEST_REQUIRED_CREATOR.participantWid]: {
+            statusCode: 200,
+            isGroupCreator: false,
+            isInviteV4Sent: false,
+            requiredCreatorMembershipStatus: 'membership_confirmed'
+          }
+        }, TEST_REQUIRED_CREATOR);
 
         const baseConfig = parseEventsConfig({ enabled: true, timezone: 'Europe/Lisbon' });
         const profile = baseConfig.eventProfiles[0]!;
@@ -2968,17 +3099,17 @@ describe('official.community-events', () => {
           }
           linkedParent = 'community@g.us';
           return {
-            created: {
-              chatId: 'existing-event-group@g.us',
-              title: 'Bouldering in Sintra',
-              participants: {
+            created: testManagedEventSubgroup(
+              'existing-event-group@g.us',
+              'Bouldering in Sintra',
+              {
                 'voter@lid': {
                   statusCode: 200,
                   isGroupCreator: false,
                   isInviteV4Sent: false
                 }
               }
-            },
+            ),
             participantCount: 2
           };
         });
@@ -3195,13 +3326,13 @@ describe('official.community-events', () => {
           isGroupCreator: false,
           isInviteV4Sent: true
         };
-        const created = {
-          chatId: subgroupChatId,
-          title: subgroupTitle,
-          participants: {
+        const created = testManagedEventSubgroup(
+          subgroupChatId,
+          subgroupTitle,
+          {
             '351100000002@c.us': pendingInvite
           }
-        };
+        );
         const settingsFailure = new ManagedCommunitySubgroupProvisioningError(
         'reconcile_settings',
           {
@@ -3226,11 +3357,7 @@ describe('official.community-events', () => {
         const serviceCall = vi.fn(async (request: PluginServiceCallInput) => {
           if (request.method === COMMUNITY_SUBGROUPS_CANDIDATE_METHOD) {
             return {
-              created: {
-                ...created,
-                participants: {},
-                intendedParentCommunityJid: 'community@g.us'
-              }
+              created: testEventSubgroupCandidate(subgroupChatId, subgroupTitle)
             };
           }
           if (request.method === COMMUNITY_SUBGROUPS_RECONCILE_CREATOR_METHOD) {
@@ -3351,6 +3478,13 @@ describe('official.community-events', () => {
             message: 'private invitation sent',
             is_group_creator: 0,
             is_invite_v4_sent: 1
+          },
+          {
+            wid: 'alice@c.us',
+            status_code: 200,
+            message: 'creator membership confirmed',
+            is_group_creator: 0,
+            is_invite_v4_sent: 0
           }
         ]);
         const firstRecovery = await resumeEventProvisioning({
@@ -3381,6 +3515,7 @@ describe('official.community-events', () => {
           eventId
         )).toEqual([
           { wid: '351100000002@c.us', is_invite_v4_sent: 1 },
+          { wid: 'alice@c.us', is_invite_v4_sent: 0 },
           { wid: 'bob@lid', is_invite_v4_sent: 1 }
         ]);
         expect(serviceCall).toHaveBeenCalledWith(expect.objectContaining({
@@ -4585,23 +4720,22 @@ describe('official.community-events', () => {
         const invalidPluginDatabaseDir = path.join(rootDir, 'calendar-root-is-a-file');
         writeFileSync(invalidPluginDatabaseDir, 'not a directory', 'utf8');
         const createSubgroupServiceCall = vi.fn(async (request: PluginServiceCallInput) => ({
-          created: {
-            chatId: 'event-group@g.us',
-            title: 'Bouldering in Sintra',
-            participants: request.method === COMMUNITY_SUBGROUPS_COMPLETE_METHOD
-              ? {
+          created: request.method === COMMUNITY_SUBGROUPS_CANDIDATE_METHOD
+            ? testEventSubgroupCandidate('event-group@g.us', 'Bouldering in Sintra')
+            : testManagedEventSubgroup(
+                'event-group@g.us',
+                'Bouldering in Sintra',
+                request.method === COMMUNITY_SUBGROUPS_COMPLETE_METHOD
+                  ? {
                   'bob@c.us': {
                     statusCode: 200,
                     message: 'added',
                     isGroupCreator: false,
                     isInviteV4Sent: false
                   }
-                }
-              : {},
-            ...(request.method === COMMUNITY_SUBGROUPS_CANDIDATE_METHOD
-              ? { intendedParentCommunityJid: 'community@g.us' }
-              : {})
-          },
+                    }
+                  : {}
+              ),
           ...(request.method === COMMUNITY_SUBGROUPS_COMPLETE_METHOD
             ? { participantCount: 1 }
             : {})
@@ -4776,7 +4910,7 @@ describe('official.community-events', () => {
           scopeId: 'scope-1',
           parentCommunityWid: 'community@g.us',
           title: 'Bouldering in Sesimbra',
-          participantWids: ['bob@lid'],
+          creatorIdentityId: 'identity-alice',
           providerId: 'baileys',
           certainty: 'not_created',
           details: {
@@ -4787,17 +4921,17 @@ describe('official.community-events', () => {
             serverError: 'bad-request'
           }
         }, new Error('bad-request'));
-        const created = {
-          chatId: childChatId,
-          title: 'Bouldering in Sesimbra',
-          participants: {
+        const created = testManagedEventSubgroup(
+          childChatId,
+          'Bouldering in Sesimbra',
+          {
             'bob@lid': {
               statusCode: 200,
               isGroupCreator: false,
               isInviteV4Sent: false
             }
           }
-        };
+        );
         const postCreateFailure = new ManagedCommunitySubgroupProvisioningError(
           'link_parent',
           {
@@ -4829,11 +4963,10 @@ describe('official.community-events', () => {
               throw noChildFailure;
             }
             return {
-              created: {
-                ...created,
-                participants: {},
-                intendedParentCommunityJid: 'community@g.us'
-              }
+              created: testEventSubgroupCandidate(
+                childChatId,
+                'Bouldering in Sesimbra'
+              )
             };
           }
           if (request.method === COMMUNITY_SUBGROUPS_RECONCILE_CREATOR_METHOD) {
@@ -5189,7 +5322,7 @@ describe('official.community-events', () => {
           scopeId: 'scope-1',
           parentCommunityWid: 'community@g.us',
           title: 'Bouldering in Sintra',
-          participantWids: ['bob@lid'],
+          creatorIdentityId: 'identity-alice',
           providerId: 'baileys',
           certainty: 'unknown',
           details: {
@@ -5297,7 +5430,7 @@ describe('official.community-events', () => {
           scopeId: 'scope-1',
           parentCommunityWid: 'community@g.us',
           title: 'Bouldering in Sintra',
-          participantWids: ['bob@lid'],
+          creatorIdentityId: 'identity-alice',
           providerId: 'baileys',
           certainty: 'not_created',
           details: {
@@ -5550,7 +5683,7 @@ describe('official.community-events', () => {
           scopeId: 'scope-1',
           parentCommunityWid: 'community@g.us',
           title: 'Bouldering in Sintra',
-          participantWids: ['bob@lid'],
+          creatorIdentityId: 'identity-alice',
           providerId: 'baileys',
           certainty: 'not_created',
           details: {
@@ -5662,7 +5795,7 @@ describe('official.community-events', () => {
           scopeId: 'scope-1',
           parentCommunityWid: 'community@g.us',
           title: 'Bouldering in Sintra',
-          participantWids: ['bob@lid'],
+          creatorIdentityId: 'identity-alice',
           providerId: 'baileys',
           certainty: 'unknown',
           details: { phase: 'group_create', title: 'Bouldering in Sintra', participantCount: 1 }
@@ -5769,17 +5902,25 @@ describe('official.community-events', () => {
           1,
           'going'
         ));
-        const created = {
-          chatId: subgroupChatId,
-          title: 'Known child',
-          participants: {
+        saveCreatedGroupParticipants(db, eventId, {
+          [TEST_REQUIRED_CREATOR.participantWid]: {
+            statusCode: 200,
+            isGroupCreator: false,
+            isInviteV4Sent: false,
+            requiredCreatorMembershipStatus: 'membership_confirmed'
+          }
+        }, TEST_REQUIRED_CREATOR);
+        const created = testManagedEventSubgroup(
+          subgroupChatId,
+          'Known child',
+          {
             'bob@lid': {
               statusCode: 200,
               isGroupCreator: false,
               isInviteV4Sent: false
             }
           }
-        };
+        );
         const provisioning = {
           scopeId: 'scope-1',
           parentCommunityWid: 'community@g.us',
@@ -6424,22 +6565,30 @@ describe('official.community-events', () => {
           'evt-failed-provisioning',
           pollVote('poll-failed-provisioning', 'bob@c.us', "I'm going", 1, 'going')
         );
+        saveCreatedGroupParticipants(db, 'evt-failed-provisioning', {
+          [TEST_REQUIRED_CREATOR.participantWid]: {
+            statusCode: 200,
+            isGroupCreator: false,
+            isInviteV4Sent: false,
+            requiredCreatorMembershipStatus: 'membership_confirmed'
+          }
+        }, TEST_REQUIRED_CREATOR);
         expect(getEvent(db, 'evt-failed-provisioning')).not.toHaveProperty(
           'provisioningRecoveryGeneration'
         );
         const queueAdd = vi.fn().mockResolvedValue(undefined);
         const serviceCall = vi.fn().mockResolvedValue({
-          created: {
-            chatId: 'persisted-event-group@g.us',
-            title: 'Bouldering in Sintra',
-            participants: {
+          created: testManagedEventSubgroup(
+            'persisted-event-group@g.us',
+            'Bouldering in Sintra',
+            {
               'bob@c.us': {
                 statusCode: 200,
                 isGroupCreator: false,
                 isInviteV4Sent: false
               }
             }
-          },
+          ),
           participantCount: 1
         });
         const context = eventRecoveryRuntimeContext({
@@ -6817,12 +6966,19 @@ describe('official.community-events', () => {
           subgroupChatId,
           subgroupTitle: initial.groupTitle,
           participants: {
+            [TEST_REQUIRED_CREATOR.participantWid]: {
+              statusCode: 200,
+              isGroupCreator: false,
+              isInviteV4Sent: false,
+              requiredCreatorMembershipStatus: 'membership_confirmed'
+            },
             [attendeeWid]: {
               statusCode: 200,
               isGroupCreator: false,
               isInviteV4Sent: false
             }
           },
+          creator: TEST_REQUIRED_CREATOR,
           boundAt
         })).toBe(true);
         expect(getEvent(db, eventId)).toMatchObject({
@@ -6844,17 +7000,17 @@ describe('official.community-events', () => {
             throw new Error(`Unexpected subgroup method ${request.method}.`);
           }
           return {
-            created: {
-              chatId: subgroupChatId,
-              title: initial.groupTitle,
-              participants: {
+            created: testManagedEventSubgroup(
+              subgroupChatId,
+              initial.groupTitle,
+              {
                 [attendeeWid]: {
                   statusCode: 200,
                   isGroupCreator: false,
                   isInviteV4Sent: false
                 }
               }
-            },
+            ),
             ...(request.method === COMMUNITY_SUBGROUPS_COMPLETE_METHOD
               ? { participantCount: 1 }
               : {})
@@ -9462,15 +9618,20 @@ describe('official.community-events', () => {
           isInviteV4Sent: false,
           requiredCreatorMembershipStatus: 'membership_confirmed' as const
         };
-        saveCreatedGroupParticipants(db, eventId, { 'alice@c.us': participant });
+        saveCreatedGroupParticipants(
+          db,
+          eventId,
+          { 'alice@c.us': participant },
+          TEST_REQUIRED_CREATOR
+        );
         const serviceCall = vi.fn(async (request: PluginServiceCallInput) => {
           if (request.method === COMMUNITY_SUBGROUPS_RECONCILE_CREATOR_METHOD) {
             return {
-              created: {
-                chatId: subgroupChatId,
-                title: 'Link lease race',
-                participants: { 'alice@c.us': participant }
-              }
+              created: testManagedEventSubgroup(
+                subgroupChatId,
+                'Link lease race',
+                { 'alice@c.us': participant }
+              )
             };
           }
           if (request.method === COMMUNITY_SUBGROUPS_COMPLETE_METHOD) {

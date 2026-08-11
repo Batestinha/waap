@@ -74,6 +74,23 @@ function testActor(
   };
 }
 
+function testRequiredCreator(participantWid: string) {
+  return {
+    identityId: 'identity-creator',
+    participantWid,
+    evidenceDigest: 'a'.repeat(64)
+  };
+}
+
+function testCandidateCreatorParticipant() {
+  return {
+    message: 'creator membership requires reconciliation',
+    isGroupCreator: false,
+    isInviteV4Sent: false,
+    requiredCreatorMembershipStatus: 'initial_create_missing' as const
+  };
+}
+
 describe('official.community-events command flow startup', () => {
   it('declares every plugin-handled cancellation workflow in the plugin manifest', async () => {
     const rootDir = mkdtempSync(path.join(tmpdir(), 'events-cancellation-manifest-db-'));
@@ -719,12 +736,14 @@ describe('official.community-events command flow startup', () => {
     const exactCreated = {
       chatId: 'exact-failed-event-group@g.us',
       title: 'Exact Bouldering Group',
+      requiredCreator: testRequiredCreator('creator@lid'),
       participants: {
         'creator@lid': {
           statusCode: 403,
           message: 'private invitation sent',
           isGroupCreator: false,
-          isInviteV4Sent: true
+          isInviteV4Sent: true,
+          requiredCreatorMembershipStatus: 'membership_confirmed' as const
         }
       }
     };
@@ -746,7 +765,7 @@ describe('official.community-events command flow startup', () => {
         return {
           created: {
             ...exactCreated,
-            participants: {},
+            participants: { 'creator@lid': testCandidateCreatorParticipant() },
             intendedParentCommunityJid: 'community@g.us'
           }
         };
@@ -872,6 +891,7 @@ describe('official.community-events command flow startup', () => {
     const exactCreated = {
       chatId: 'creator-paused-event-group@g.us',
       title: 'Exact Bouldering Group',
+      requiredCreator: testRequiredCreator('creator@c.us'),
       participants: {
         'creator@c.us': {
           statusCode: 403,
@@ -905,7 +925,7 @@ describe('official.community-events command flow startup', () => {
         return {
           created: {
             ...exactCreated,
-            participants: {},
+            participants: { 'creator@c.us': testCandidateCreatorParticipant() },
             intendedParentCommunityJid: 'community@g.us'
           }
         };
@@ -957,7 +977,9 @@ describe('official.community-events command flow startup', () => {
             chatId: 'creator-private-dm@lid',
             kind: 'text',
             payload: expect.objectContaining({
-              text: expect.stringContaining('WhatsApp group privacy prevented me from adding you automatically'),
+              text: expect.stringContaining(
+                'WhatsApp group privacy settings prevented the bot from adding you directly'
+              ),
               options: {
                 idempotencyKey:
                   `community-events:creator-membership-paused:${row!.id}:${exactCreated.chatId}:invite_pending`
@@ -982,12 +1004,14 @@ describe('official.community-events command flow startup', () => {
     const checkpointedCreated = {
       chatId: 'checkpointed-event-group@g.us',
       title: 'Checkpointed Bouldering Group',
+      requiredCreator: testRequiredCreator('creator@lid'),
       participants: {
         'creator@lid': {
           statusCode: 403,
           message: 'private invitation sent',
           isGroupCreator: false,
-          isInviteV4Sent: true
+          isInviteV4Sent: true,
+          requiredCreatorMembershipStatus: 'membership_confirmed' as const
         }
       }
     };
@@ -1011,7 +1035,8 @@ describe('official.community-events command flow startup', () => {
           statusCode: 200,
           message: 'added',
           isGroupCreator: false,
-          isInviteV4Sent: false
+          isInviteV4Sent: false,
+          requiredCreatorMembershipStatus: 'membership_confirmed' as const
         }
       }
     };

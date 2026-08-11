@@ -962,7 +962,7 @@
         {
           "version": "0.8.4",
           "coreApiRange": ">=0.2.0",
-          "dataVersion": "10",
+          "dataVersion": "11",
           "source": {
             "kind": "directory",
             "uri": "file:///app/src/plugins/official-catalog/community-events"

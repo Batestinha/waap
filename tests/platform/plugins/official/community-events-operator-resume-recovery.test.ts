@@ -4,10 +4,18 @@ import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { I18nService } from '../../../../src/platform/i18n';
 import { logger } from '../../../../src/platform/logging/logger';
+import {
+  buildGroupParticipantIdentityEvidence,
+  GroupParticipantIdentityCorrelationError
+} from '../../../../src/platform/identity/groupParticipantIdentityEvidence';
 import type { PluginServiceCallInput } from '../../../../src/platform/pluginRuntime/pluginServices';
 import {
   ManagedCommunitySubgroupProvisioningError
 } from '../../../../src/platform/pluginRuntime/runtime/pluginCommunityOperations';
+import {
+  reconcileRequiredCommunitySubgroupCreator,
+  verifyRequiredCommunitySubgroupCreator
+} from '../../../../src/platform/pluginRuntime/runtime/requiredCommunitySubgroupCreator';
 import {
   createPluginDatabaseRegistry,
   migratePluginDatabases
@@ -18,6 +26,12 @@ import {
   TransportCommunityLinkError,
   type TransportCommunityLinkRecoveryDisposition
 } from '../../../../src/platform/transport/transportErrors';
+import type {
+  ManagedCommunitySubgroup,
+  RequiredGroupCreatorAddClaim,
+  RequiredGroupCreatorAddResult,
+  TransportAdapter
+} from '../../../../src/platform/transport/transportTypes';
 import { parseEventsConfig } from '../../../../src/plugins/official/community-events/config';
 import {
   EVENT_PROVISIONING_LINK_MUTATION_ALLOWED_DELAY_MS,
@@ -28,6 +42,8 @@ import {
   eventsDatabase,
   getEvent,
   insertEvent,
+  listCreatedGroupParticipants,
+  saveCreatedGroupParticipants,
   upsertVote,
   type NewStoredEventRecord
 } from '../../../../src/plugins/official/community-events/store';
@@ -38,6 +54,7 @@ import {
   eventsManifest
 } from '../../../../src/plugins/official/community-events/manifest';
 import {
+  COMMUNITY_SUBGROUPS_CANDIDATE_METHOD,
   COMMUNITY_SUBGROUPS_COMPLETE_METHOD,
   COMMUNITY_SUBGROUPS_CONFIGURE_METHOD,
   COMMUNITY_SUBGROUPS_RECONCILE_CREATOR_METHOD
@@ -45,6 +62,263 @@ import {
 import { MemoryPluginDataStore } from './testUtils';
 
 describe('operator event provisioning resume recovery', () => {
+  it('hydrates a legacy creator reference, resumes its claimed receipt once, skips settings, and links the exact existing child', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-creator-receipt-resume-'));
+    try {
+      await migratePluginDatabases({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases,
+        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+      });
+      const registry = createPluginDatabaseRegistry({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases
+      });
+      try {
+        const eventId = 'evt-legacy-creator-receipt-resume';
+        const subgroupChatId = 'legacy-creator-child@g.us';
+        const generation = 'legacy-creator-receipt-generation';
+        const now = new Date('2026-08-11T10:00:00.000Z');
+        const db = eventsDatabase(registry);
+        insertEvent(db, {
+          ...failedKnownChildEvent({
+            id: eventId,
+            subgroupChatId,
+            generation,
+            nextRunAt: now.toISOString()
+          }),
+          groupLifecycleStatus: 'poll_closed',
+          calendarStatus: 'included',
+          updatedAt: '2026-08-11T09:59:00.000Z'
+        });
+        const legacyCreatorWid = '351915687167@c.us';
+        const protocolCreatorWid = '351915687167@s.whatsapp.net';
+        const creatorLid = '93467279667268@lid';
+        const creatorIdentityId = 'identity-alice';
+        saveCreatedGroupParticipants(db, eventId, {
+          [legacyCreatorWid]: {
+            message: 'legacy manual state from a pre-execute parser failure',
+            isGroupCreator: false,
+            isInviteV4Sent: false,
+            requiredCreatorMembershipStatus: 'outcome_ambiguous'
+          }
+        }, {
+          identityId: creatorIdentityId,
+          participantWid: legacyCreatorWid
+        });
+
+        const evidence = buildGroupParticipantIdentityEvidence({
+          identityId: creatorIdentityId,
+          canonicalWid: legacyCreatorWid,
+          providerTargets: {
+            baileys: protocolCreatorWid,
+            whatsmeow: creatorLid
+          },
+          correlationWids: [protocolCreatorWid, creatorLid]
+        });
+        const correlate = vi.fn((values: readonly typeof evidence[], observation: { jid: string }) => {
+          const normalized = observation.jid.trim().replace(/@c\.us$/i, '@s.whatsapp.net');
+          const match = values.find((candidate) => candidate.correlationWids.includes(normalized));
+          if (!match) {
+            throw new GroupParticipantIdentityCorrelationError(
+              'unknown_alias',
+              `Unknown provider alias ${observation.jid}`
+            );
+          }
+          return match;
+        });
+        const identities = {
+          resolveGroupParticipantEvidenceByIdentityId: vi.fn().mockResolvedValue(evidence),
+          correlateGroupParticipantEvidence: correlate
+        };
+        let creatorPresent = false;
+        const claimRequiredGroupCreatorAdd = vi.fn().mockResolvedValue({
+          status: 'claimed_pre_execute',
+          creatorIdentityId,
+          providerWid: creatorLid,
+          claimToken: 'rotated-recovery-token'
+        } satisfies RequiredGroupCreatorAddClaim);
+        const clearCommunityPendingInviteV4Participants = vi.fn().mockResolvedValue({
+          childGroupJid: subgroupChatId,
+          participants: []
+        });
+        const addRequiredGroupCreatorOnce = vi.fn(async () => {
+          creatorPresent = true;
+          return {
+            creatorIdentityId,
+            providerWid: creatorLid,
+            status: 'added',
+            isInviteV4Sent: false,
+            replayed: false
+          } satisfies RequiredGroupCreatorAddResult;
+        });
+        const linkCommunityGroup = vi.fn().mockResolvedValue(undefined);
+        const transport = {
+          getGroupParticipants: vi.fn(async () => creatorPresent
+            ? [{ wid: creatorLid, isAdmin: false, isSuperAdmin: false }]
+            : []),
+          claimRequiredGroupCreatorAdd,
+          clearCommunityPendingInviteV4Participants,
+          addRequiredGroupCreatorOnce,
+          linkCommunityGroup
+        } as unknown as TransportAdapter;
+
+        const serviceCall = vi.fn(async (request: PluginServiceCallInput) => {
+          const raw = request.input as {
+            chatId: string;
+            title: string;
+            requiredCreator: {
+              identityId: string;
+              participantWid: string;
+              evidenceDigest?: string | undefined;
+            };
+            participants?: ManagedCommunitySubgroup['participants'] | undefined;
+            parentCommunityWid: string;
+          };
+          if (request.method === COMMUNITY_SUBGROUPS_RECONCILE_CREATOR_METHOD) {
+            expect(raw.requiredCreator).toEqual({
+              identityId: creatorIdentityId,
+              participantWid: legacyCreatorWid
+            });
+            correlate([evidence], { jid: raw.requiredCreator.participantWid });
+            const sourceOutcome = raw.participants?.[raw.requiredCreator.participantWid];
+            expect(sourceOutcome?.requiredCreatorMembershipStatus).toBe('outcome_ambiguous');
+            const ordinaryLegacyOutcome = sourceOutcome
+              ? Object.fromEntries(Object.entries(sourceOutcome).filter(
+                  ([key]) => key !== 'requiredCreatorMembershipStatus'
+                ))
+              : undefined;
+            const created: ManagedCommunitySubgroup = {
+              chatId: raw.chatId,
+              title: raw.title,
+              requiredCreator: {
+                identityId: creatorIdentityId,
+                participantWid: protocolCreatorWid,
+                evidenceDigest: evidence.evidenceDigest
+              },
+              participants: {
+                ...(raw.participants ?? {}),
+                ...(ordinaryLegacyOutcome
+                  ? { [legacyCreatorWid]: ordinaryLegacyOutcome as ManagedCommunitySubgroup['participants'][string] }
+                  : {}),
+                [protocolCreatorWid]: sourceOutcome!
+              }
+            };
+            const result = await reconcileRequiredCommunitySubgroupCreator(
+              transport,
+              identities,
+              created
+            );
+            expect(result.status).toBe('present');
+            return { created: result.created };
+          }
+          if (request.method === COMMUNITY_SUBGROUPS_COMPLETE_METHOD) {
+            const created: ManagedCommunitySubgroup = {
+              chatId: raw.chatId,
+              title: raw.title,
+              requiredCreator: raw.requiredCreator as ManagedCommunitySubgroup['requiredCreator'],
+              participants: raw.participants ?? {}
+            };
+            const verified = await verifyRequiredCommunitySubgroupCreator(
+              transport,
+              identities,
+              created
+            );
+            expect(verified.status).toBe('present');
+            await transport.linkCommunityGroup(
+              raw.chatId,
+              raw.parentCommunityWid,
+              [evidence],
+              []
+            );
+            return { created: verified.created, participantCount: 1 };
+          }
+          if (
+            request.method === COMMUNITY_SUBGROUPS_CONFIGURE_METHOD
+            || request.method === COMMUNITY_SUBGROUPS_CANDIDATE_METHOD
+          ) {
+            throw new Error(`Unexpected mutating stage ${request.method}.`);
+          }
+          throw new Error(`Unexpected service method ${request.method}.`);
+        });
+        const queueAdd = vi.fn().mockResolvedValue(undefined);
+        const context = recoveryContext({ rootDir, registry, queueAdd, serviceCall });
+        const sendText = vi.fn().mockResolvedValue({ messageId: 'announcement-1' });
+        context.sendText = sendText;
+        context.getGroupInviteCode = vi.fn().mockResolvedValue('event-group-link');
+
+        const result = await resumeEventProvisioningFromOperator({
+          context,
+          scopeId: 'scope-1',
+          eventId,
+          subgroupChatId,
+          actorWid: 'operator-console@system',
+          actorLabel: 'Operator Console',
+          now
+        });
+
+        expect(result).toMatchObject({ status: 'completed', resumed: true });
+        expect(serviceCall.mock.calls.map(([request]) => request.method)).toEqual([
+          COMMUNITY_SUBGROUPS_RECONCILE_CREATOR_METHOD,
+          COMMUNITY_SUBGROUPS_COMPLETE_METHOD
+        ]);
+        expect(claimRequiredGroupCreatorAdd).toHaveBeenCalledTimes(1);
+        expect(claimRequiredGroupCreatorAdd).toHaveBeenCalledWith(
+          subgroupChatId,
+          evidence,
+          expect.any(String),
+          'rearm_existing_only'
+        );
+        expect(clearCommunityPendingInviteV4Participants).toHaveBeenCalledTimes(1);
+        expect(addRequiredGroupCreatorOnce).toHaveBeenCalledTimes(1);
+        expect(addRequiredGroupCreatorOnce).toHaveBeenCalledWith(
+          subgroupChatId,
+          creatorIdentityId,
+          creatorLid,
+          expect.any(String),
+          'rotated-recovery-token'
+        );
+        expect(linkCommunityGroup).toHaveBeenCalledTimes(1);
+        expect(serviceCall).not.toHaveBeenCalledWith(expect.objectContaining({
+          method: COMMUNITY_SUBGROUPS_CONFIGURE_METHOD
+        }));
+        expect(serviceCall).not.toHaveBeenCalledWith(expect.objectContaining({
+          method: COMMUNITY_SUBGROUPS_CANDIDATE_METHOD
+        }));
+        expect(sendText.mock.calls).not.toContainEqual(expect.arrayContaining([
+          expect.stringContaining('privacy')
+        ]));
+        expect(sendText.mock.calls.flatMap((call) => call).join(' '))
+          .not.toContain('creator-membership-paused');
+        expect(listCreatedGroupParticipants(db, eventId)).toEqual(expect.arrayContaining([
+          expect.objectContaining({
+            wid: protocolCreatorWid,
+            identityId: creatorIdentityId,
+            evidenceDigest: evidence.evidenceDigest,
+            requiredCreatorMembershipStatus: 'membership_confirmed'
+          })
+        ]));
+        expect(listCreatedGroupParticipants(db, eventId).find(
+          (participant) => participant.wid === legacyCreatorWid
+        )).not.toHaveProperty('requiredCreatorMembershipStatus');
+        expect(getEvent(db, eventId)).toMatchObject({
+          eventStatus: 'active',
+          groupLifecycleStatus: 'poll_closed',
+          calendarStatus: 'included',
+          subgroupChatId
+        });
+      } finally {
+        registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
   it('configures once, then schedules link-only reconciliation and halts the exact claim', async () => {
     const rootDir = mkdtempSync(path.join(tmpdir(), 'events-operator-resume-'));
     try {
@@ -73,6 +347,7 @@ describe('operator event provisioning resume recovery', () => {
           generation,
           nextRunAt: initialNow.toISOString()
         }));
+        saveCreatedGroupParticipants(db, eventId, createdGroup(subgroupChatId).participants, requiredCreatorBinding);
         upsertVote(db, eventId, {
           pollWaMsgId: 'poll-operator-resume',
           pollChatId: 'announce@g.us',
@@ -268,6 +543,7 @@ function createdGroup(chatId: string) {
   return {
     chatId,
     title: 'Bouldering in Sintra',
+    requiredCreator: requiredCreatorBinding,
     participants: {
       'alice@c.us': {
         statusCode: 200,
@@ -283,6 +559,12 @@ function createdGroup(chatId: string) {
     }
   };
 }
+
+const requiredCreatorBinding = {
+  identityId: 'identity-alice',
+  participantWid: 'alice@c.us',
+  evidenceDigest: 'a'.repeat(64)
+};
 
 function linkFailure(
   subgroupChatId: string,

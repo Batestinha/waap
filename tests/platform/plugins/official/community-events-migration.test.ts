@@ -18,6 +18,7 @@ import {
   getEvent,
   getUnplannedEventFinalization,
   insertEvent,
+  listCreatedGroupParticipants,
   listRecoverableEventWeatherDeliveries,
   listVotes,
   type EventGroupLifecycleStatus,
@@ -645,6 +646,102 @@ describe('official.community-events event-record migrations', () => {
     migratedRegistry.closeAll();
   });
 
+  it('binds one stable creator identity and conservatively migrates legacy manual outcomes', async () => {
+    const rootDir = await mkdtemp(path.join(os.tmpdir(), 'community-events-creator-principal-'));
+    const prePrincipalPackageDir = await mkdtemp(
+      path.join(os.tmpdir(), 'community-events-pre-creator-principal-')
+    );
+    roots.push(rootDir, prePrincipalPackageDir);
+    const sourceMigrationDir = path.resolve(
+      'src/plugins/official/community-events/migrations/events'
+    );
+    const prePrincipalMigrationDir = path.join(prePrincipalPackageDir, 'migrations', 'events');
+    await mkdir(prePrincipalMigrationDir, { recursive: true });
+    const prePrincipalMigrations = (await readdir(sourceMigrationDir))
+      .filter((name) => name.endsWith('.sql') && name < '032_');
+    await Promise.all(prePrincipalMigrations.map((name) => copyFile(
+      path.join(sourceMigrationDir, name),
+      path.join(prePrincipalMigrationDir, name)
+    )));
+    const migrationOptions = {
+      rootDir,
+      whatsAppAccountId: 'profile-1',
+      pluginId: EVENTS_PLUGIN_ID,
+      declarations: eventsDatabases
+    };
+    await migratePluginDatabases({ ...migrationOptions, packageDir: prePrincipalPackageDir });
+    const registry = createPluginDatabaseRegistry(migrationOptions);
+    const db = eventsDatabase(registry);
+    insertEvent(db, migrationEvent('legacy-creator-outcomes', 'failed', 'none', 'paused'));
+    insertEvent(db, migrationEvent('legacy-actorless-outcome', 'failed', 'none', 'paused'));
+    db.run('DROP TRIGGER event_records_actor_identity_update_guard');
+    db.run(
+      'UPDATE event_records SET actor_identity_id = NULL WHERE id = ?',
+      'legacy-actorless-outcome'
+    );
+    db.run(
+      `INSERT INTO event_group_participants (
+         event_id, wid, status_code, message, is_group_creator, is_invite_v4_sent,
+         required_creator_membership_status, created_at
+       ) VALUES (?, ?, ?, ?, 0, 0, 'manual_join_pending', ?),
+                (?, ?, ?, ?, 0, 0, 'manual_join_pending', ?)`,
+      'legacy-creator-outcomes',
+      '351900000001@c.us',
+      403,
+      'legacy unstructured outcome',
+      '2026-08-11T09:00:00.000Z',
+      'legacy-creator-outcomes',
+      '987654321@lid',
+      null,
+      'later legacy unstructured outcome',
+      '2026-08-11T09:01:00.000Z'
+    );
+    db.run(
+      `INSERT INTO event_group_participants (
+         event_id, wid, is_group_creator, is_invite_v4_sent,
+         required_creator_membership_status, created_at
+       ) VALUES (?, ?, 0, 0, 'manual_join_pending', ?)`,
+      'legacy-actorless-outcome',
+      '351900000002@c.us',
+      '2026-08-11T09:02:00.000Z'
+    );
+    registry.closeAll();
+
+    await migratePluginDatabases({
+      ...migrationOptions,
+      packageDir: path.resolve('src/plugins/official/community-events')
+    });
+    const migratedRegistry = createPluginDatabaseRegistry(migrationOptions);
+    const migratedDb = eventsDatabase(migratedRegistry);
+    expect(listCreatedGroupParticipants(migratedDb, 'legacy-creator-outcomes')).toEqual([
+      expect.objectContaining({
+        wid: '351900000001@c.us'
+      }),
+      expect.objectContaining({
+        wid: '987654321@lid',
+        identityId: 'identity-creator',
+        requiredCreatorMembershipStatus: 'outcome_ambiguous'
+      })
+    ]);
+    expect(() => migratedDb.run(
+      `INSERT INTO event_group_participants (
+         event_id, wid, identity_id, is_group_creator, is_invite_v4_sent, created_at
+       ) VALUES (?, ?, ?, 0, 0, ?)`,
+      'legacy-creator-outcomes',
+      'duplicate@lid',
+      'identity-creator',
+      '2026-08-11T09:02:00.000Z'
+    )).toThrow(/unique constraint/i);
+    expect(listCreatedGroupParticipants(migratedDb, 'legacy-actorless-outcome')).toEqual([
+      expect.objectContaining({ wid: '351900000002@c.us' })
+    ]);
+    expect(listCreatedGroupParticipants(migratedDb, 'legacy-actorless-outcome')[0])
+      .not.toHaveProperty('requiredCreatorMembershipStatus');
+    expect(listCreatedGroupParticipants(migratedDb, 'legacy-actorless-outcome')[0])
+      .not.toHaveProperty('identityId');
+    migratedRegistry.closeAll();
+  });
+
   it('losslessly finalizes pre-migration actor and voter identities and fails closed before changing unresolved rows', async () => {
     const rootDir = await mkdtemp(path.join(os.tmpdir(), 'community-events-actor-identity-'));
     const preIdentityPackageDir = await mkdtemp(path.join(os.tmpdir(), 'community-events-pre-identity-'));
@@ -875,7 +972,7 @@ describe('official.community-events event-record migrations', () => {
       voteRowsAfter: 2,
       voteTableRebuilt: false
     });
-    expect(eventsPlugin.manifest.dataVersion).toBe('10');
+    expect(eventsPlugin.manifest.dataVersion).toBe('11');
     migratedRegistry.closeAll();
   });
 });

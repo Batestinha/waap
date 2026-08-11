@@ -33,6 +33,7 @@ import {
   getEvent,
   getUnplannedEventFinalization,
   insertEvent,
+  saveCreatedGroupParticipants,
   type NewStoredEventRecord
 } from '../../../../src/plugins/official/community-events/store';
 import { identityAddressResolution } from '../../../identityAddressTestDouble';
@@ -75,6 +76,7 @@ describe('official.community-events unplanned recovery hooks', () => {
     try {
       const db = eventsDatabase(registry);
       insertEvent(db, failedUnplannedEvent());
+      seedRequiredCreator(db);
       const queueAdd = vi.fn().mockResolvedValue(undefined);
       const serviceCall = vi.fn(async (request: PluginServiceCallInput) => {
         if (request.method === COMMUNITY_SUBGROUPS_RECONCILE_CREATOR_METHOD) {
@@ -313,6 +315,7 @@ describe('official.community-events unplanned recovery hooks', () => {
         provisioningRecoveryAttempt: 1,
         provisioningRecoveryNextRunAt: '2026-08-06T22:45:00.000Z'
       });
+      seedRequiredCreator(db);
       const harness = enqueueFailureHarness({
         rootDir,
         registry,
@@ -381,6 +384,7 @@ describe('official.community-events unplanned recovery hooks', () => {
         provisioningRecoveryAttempt: 1,
         provisioningRecoveryNextRunAt: '2026-08-06T22:45:00.000Z'
       });
+      seedRequiredCreator(db);
       const harness = enqueueFailureHarness({
         rootDir,
         registry,
@@ -482,6 +486,7 @@ function configuredSubgroup() {
   return {
     chatId: EXACT_SUBGROUP_CHAT_ID,
     title: 'Bloco em Campo Base S',
+    requiredCreator: requiredCreatorBinding,
     participants: {
       [CANONICAL_CREATOR_WID]: {
         statusCode: 200,
@@ -492,6 +497,24 @@ function configuredSubgroup() {
       }
     }
   };
+}
+
+const requiredCreatorBinding = {
+  identityId: CREATOR_IDENTITY_ID,
+  participantWid: CANONICAL_CREATOR_WID,
+  evidenceDigest: 'a'.repeat(64)
+};
+
+function seedRequiredCreator(db: ReturnType<typeof eventsDatabase>): void {
+  saveCreatedGroupParticipants(db, EVENT_ID, {
+    [CANONICAL_CREATOR_WID]: {
+      statusCode: 200,
+      message: 'persisted creator checkpoint',
+      isGroupCreator: false,
+      isInviteV4Sent: false,
+      requiredCreatorMembershipStatus: 'membership_confirmed'
+    }
+  }, requiredCreatorBinding);
 }
 
 function completedSubgroup() {
