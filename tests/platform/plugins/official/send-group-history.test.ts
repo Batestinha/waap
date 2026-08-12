@@ -116,6 +116,7 @@ describe('official.send-group-history', () => {
       chatId: 'group@g.us',
       format: 'pdf',
       maxBytes: OUTBOUND_DOCUMENT_MAX_BYTES,
+      overflowStrategy: 'truncate_oldest',
       skipAuthorization: true
     });
     expect(actions).toEqual([
@@ -228,6 +229,67 @@ describe('official.send-group-history', () => {
       expect.stringMatching(/:pdf:part:1$/)
     ]);
     expect(sends.every((action) => !('abortBatchOnFailure' in action))).toBe(true);
+  });
+
+  it('sends one newest-preserving partial document and audits its explicit coverage', async () => {
+    const partial = archiveDocument({
+      format: 'html',
+      filename: 'group-archive-partial.html',
+      messageCount: 2
+    });
+    const coverage = {
+      completeness: 'partial' as const,
+      totalMessageCount: 5,
+      includedMessageCount: 2,
+      omittedMessageCount: 3,
+      includedRange: {
+        firstMessageAt: new Date('2026-07-04T00:00:00.000Z'),
+        lastMessageAt: new Date('2026-07-05T00:00:00.000Z')
+      },
+      omittedRange: {
+        firstMessageAt: new Date('2026-07-01T00:00:00.000Z'),
+        lastMessageAt: new Date('2026-07-03T00:00:00.000Z')
+      },
+      overflowStrategy: 'truncate_oldest' as const
+    };
+    const exportChatArchiveSet = vi.fn(async () => ({
+      format: 'html' as const,
+      documents: [{ ...partial, coverage }],
+      messageCount: 2,
+      messageTypeCounts: { chat: 2 },
+      placeholderMessageTypeCounts: {},
+      chatTitle: 'Group',
+      coverage
+    }));
+    const hooks = createSendGroupHistoryHooks(runtimeContext({
+      pluginId: sendGroupHistoryManifest.pluginId,
+      manifest: sendGroupHistoryManifest,
+      config: { enabled: true, formats: ['html'], introText: '' },
+      exportChatArchiveSet
+    }));
+
+    const actions = await hookActions(hooks.onParticipantChange?.(participantEvent()));
+
+    expect(exportChatArchiveSet).toHaveBeenCalledWith(expect.objectContaining({
+      maxBytes: OUTBOUND_DOCUMENT_MAX_BYTES,
+      overflowStrategy: 'truncate_oldest'
+    }));
+    const sends = actions.filter((action) => action.type === 'message.sendTextAndDocument');
+    expect(sends).toHaveLength(1);
+    expect(sends[0]).toEqual(expect.objectContaining({
+      file: expect.objectContaining({ filename: 'group-archive-partial.html' }),
+      successAudit: expect.objectContaining({
+        metadataJson: expect.objectContaining({
+          archiveCompleteness: 'partial',
+          archiveTotalMessageCount: 5,
+          archiveIncludedMessageCount: 2,
+          archiveOmittedMessageCount: 3,
+          archiveIncludedFirstMessageAt: '2026-07-04T00:00:00.000Z',
+          archiveOmittedLastMessageAt: '2026-07-03T00:00:00.000Z',
+          archiveOverflowStrategy: 'truncate_oldest'
+        })
+      })
+    }));
   });
 
   it('rejects a legacy multipart exporter set and continues with later formats', async () => {
@@ -528,6 +590,7 @@ describe('official.send-group-history', () => {
       format: 'pdf',
       since: new Date('2026-06-30T10:00:00.000Z'),
       maxBytes: OUTBOUND_DOCUMENT_MAX_BYTES,
+      overflowStrategy: 'truncate_oldest',
       skipAuthorization: true
     });
   });
@@ -811,6 +874,7 @@ describe('official.send-group-history', () => {
       chatId: 'group@g.us',
       format: 'pdf',
       maxBytes: OUTBOUND_DOCUMENT_MAX_BYTES,
+      overflowStrategy: 'truncate_oldest',
       skipAuthorization: true
     });
     expect(first).toEqual([

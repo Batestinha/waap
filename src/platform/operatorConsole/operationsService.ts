@@ -82,6 +82,7 @@ import {
   isSafeInlineArchiveMediaMimeType,
   isChatArchiveExportTooLargeError,
   normalizedArchiveMediaMimeType,
+  type ChatArchiveExportCoverage,
   type ChatArchivePolicy,
   type ChatArchiveExportFormat
 } from '../chatArchive';
@@ -3685,6 +3686,7 @@ export class OperatorConsoleOperationsService {
             format,
             ...(historySince ? { since: historySince } : {}),
             maxBytes: OUTBOUND_DOCUMENT_MAX_BYTES,
+            overflowStrategy: 'truncate_oldest',
             skipAuthorization: true
           })
         );
@@ -3713,6 +3715,7 @@ export class OperatorConsoleOperationsService {
           continue;
         }
         const firstDocument = documentSet.documents[0];
+        const coverage = documentSet.coverage ?? firstDocument?.coverage;
         results.push({
           status: 'ready',
           format: documentSet.format,
@@ -3722,7 +3725,8 @@ export class OperatorConsoleOperationsService {
           largestDocumentBytes,
           documentCount: documentSet.documents.length,
           maxBytes: OUTBOUND_DOCUMENT_MAX_BYTES,
-          messageCount: documentSet.messageCount
+          messageCount: documentSet.messageCount,
+          ...(coverage ? { coverage: sendGroupHistoryCoverageResult(coverage) } : {})
         });
       } catch (error) {
         if (isChatArchiveExportTooLargeError(error)) {
@@ -4643,6 +4647,24 @@ function archivePolicyStatus(policy: ChatArchivePolicy, scopeLineageIds: string[
 
 function sendGroupHistorySince(historyDays: number | null): Date | undefined {
   return historyDays ? new Date(Date.now() - historyDays * SEND_GROUP_HISTORY_DAY_MS) : undefined;
+}
+
+function sendGroupHistoryCoverageResult(coverage: ChatArchiveExportCoverage) {
+  return {
+    completeness: coverage.completeness,
+    totalMessageCount: coverage.totalMessageCount,
+    includedMessageCount: coverage.includedMessageCount,
+    omittedMessageCount: coverage.omittedMessageCount,
+    includedRange: coverage.includedRange ? {
+      firstMessageAt: coverage.includedRange.firstMessageAt.toISOString(),
+      lastMessageAt: coverage.includedRange.lastMessageAt.toISOString()
+    } : null,
+    omittedRange: coverage.omittedRange ? {
+      firstMessageAt: coverage.omittedRange.firstMessageAt.toISOString(),
+      lastMessageAt: coverage.omittedRange.lastMessageAt.toISOString()
+    } : null,
+    overflowStrategy: coverage.overflowStrategy
+  };
 }
 
 function archiveHistoryPreparationWarnings(

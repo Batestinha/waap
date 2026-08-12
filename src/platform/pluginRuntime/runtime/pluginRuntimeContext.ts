@@ -4,6 +4,7 @@ import type {
   ChatArchiveExportDocument,
   ChatArchiveExportDocumentSet,
   ChatArchiveExportFormat,
+  ChatArchiveExportOverflowStrategy,
   ChatArchivePolicy,
   ChatArchiveReplayResult
 } from '../../chatArchive';
@@ -110,6 +111,7 @@ export interface PluginChatArchiveExportInput {
   until?: Date | undefined;
   skipAuthorization?: boolean | undefined;
   maxBytes?: number | undefined;
+  overflowStrategy?: ChatArchiveExportOverflowStrategy | undefined;
 }
 
 export interface PluginRuntimeContext {

@@ -1804,6 +1804,40 @@ describe('operator console', () => {
     })).rejects.toThrow();
   });
 
+  it('keeps ordinary operator archive exports on the exporter default reject mode', async () => {
+    const operations = new OperatorConsoleOperationsService(
+      {} as never,
+      appConfig({ WHATSAPP_ACCOUNT_ID: 'docker-local' })
+    );
+    const internals = operations as unknown as {
+      resolveRuntimeContext(input: unknown): Promise<{ runtimeBindingId: string }>;
+      chatArchiveForRuntime(context: unknown): unknown;
+      chatArchiveAccessForRuntime(context: unknown): unknown;
+    };
+    vi.spyOn(internals, 'resolveRuntimeContext').mockResolvedValue({ runtimeBindingId: 'binding-a' });
+    vi.spyOn(internals, 'chatArchiveForRuntime').mockReturnValue({});
+    vi.spyOn(internals, 'chatArchiveAccessForRuntime').mockReturnValue({});
+    const exportChat = vi.spyOn(ChatArchiveExportService.prototype, 'exportChat').mockResolvedValue({
+      filename: 'archive.html',
+      mimeType: 'text/html; charset=utf-8',
+      buffer: Buffer.from('archive'),
+      messageCount: 1,
+      chatTitle: 'Principal',
+      format: 'html'
+    });
+
+    await operations.chatArchiveExport({
+      runtimeBindingId: 'binding-a',
+      chatId: 'group@g.us',
+      format: 'html'
+    });
+
+    expect(exportChat).toHaveBeenCalledWith(expect.objectContaining({
+      format: 'html'
+    }));
+    expect(exportChat.mock.calls[0]?.[0]).not.toHaveProperty('overflowStrategy');
+  });
+
   it('validates paginated archive queries and lazily loads exact message detail', async () => {
     const operations = new OperatorConsoleOperationsService(
       {} as never,
@@ -4050,6 +4084,8 @@ describe('operator console', () => {
     expect(app).toContain('setPreflightResults({});');
     expect(app).toContain('function SendGroupHistoryPreflightResult');
     expect(app).toContain('exceeds ${formatSendGroupHistoryBytes(maxBytes)}');
+    expect(app).toContain('newest ${includedMessages ?? 0} of ${totalMessages ?? 0} messages included');
+    expect(app).toContain('${omittedMessages ?? 0} older omitted');
     expect(app).toContain("builderEndpoint(props.control, 'preflight'");
     expect(app).not.toContain('Promise.all(groups.map');
     expect(app).not.toContain('historyDisplayNameTemplate');
@@ -4114,6 +4150,21 @@ describe('operator console', () => {
         };
       }
       const htmlBuffer = Buffer.from('<html>internally paginated history</html>');
+      const coverage = {
+        completeness: 'partial' as const,
+        totalMessageCount: 30,
+        includedMessageCount: 23,
+        omittedMessageCount: 7,
+        includedRange: {
+          firstMessageAt: new Date('2026-07-08T00:00:00.000Z'),
+          lastMessageAt: new Date('2026-07-30T00:00:00.000Z')
+        },
+        omittedRange: {
+          firstMessageAt: new Date('2026-07-01T00:00:00.000Z'),
+          lastMessageAt: new Date('2026-07-07T00:00:00.000Z')
+        },
+        overflowStrategy: 'truncate_oldest' as const
+      };
       return {
         format: 'html' as const,
         documents: [{
@@ -4122,10 +4173,12 @@ describe('operator console', () => {
           buffer: htmlBuffer,
           messageCount: 23,
           chatTitle: 'Principal',
-          format: 'html' as const
+          format: 'html' as const,
+          coverage
         }],
         messageCount: 23,
-        chatTitle: 'Principal'
+        chatTitle: 'Principal',
+        coverage
       };
     });
 
@@ -4152,7 +4205,22 @@ describe('operator console', () => {
           largestDocumentBytes: Buffer.byteLength('<html>internally paginated history</html>'),
           documentCount: 1,
           maxBytes: OUTBOUND_DOCUMENT_MAX_BYTES,
-          messageCount: 23
+          messageCount: 23,
+          coverage: {
+            completeness: 'partial',
+            totalMessageCount: 30,
+            includedMessageCount: 23,
+            omittedMessageCount: 7,
+            includedRange: {
+              firstMessageAt: '2026-07-08T00:00:00.000Z',
+              lastMessageAt: '2026-07-30T00:00:00.000Z'
+            },
+            omittedRange: {
+              firstMessageAt: '2026-07-01T00:00:00.000Z',
+              lastMessageAt: '2026-07-07T00:00:00.000Z'
+            },
+            overflowStrategy: 'truncate_oldest'
+          }
         },
         {
           status: 'too_large',
@@ -4168,6 +4236,7 @@ describe('operator console', () => {
     });
     expect(ChatArchiveExportService.prototype.exportChatSet).toHaveBeenCalledWith(expect.objectContaining({
       maxBytes: OUTBOUND_DOCUMENT_MAX_BYTES,
+      overflowStrategy: 'truncate_oldest',
       since: expect.any(Date)
     }));
   });

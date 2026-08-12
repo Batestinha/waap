@@ -2554,15 +2554,22 @@ function SendGroupHistoryPreflightResult(props: {
   const sizeBytes = numberOrNull(props.result.sizeBytes);
   const aggregateBytes = numberOrNull(props.result.aggregateBytes) ?? sizeBytes;
   const maxBytes = numberValue(props.result.maxBytes, props.maxDocumentBytes);
+  const coverage = asRecord(props.result.coverage);
+  const completeness = stringValue(coverage.completeness);
+  const includedMessages = numberOrNull(coverage.includedMessageCount);
+  const totalMessages = numberOrNull(coverage.totalMessageCount);
+  const omittedMessages = numberOrNull(coverage.omittedMessageCount);
   const size = aggregateBytes === null ? '' : ` · ${formatSendGroupHistoryBytes(aggregateBytes)}`;
   const detail = status === 'too_large'
     ? `exceeds ${formatSendGroupHistoryBytes(maxBytes)}`
     : status === 'ready'
-      ? 'ready'
+      ? completeness === 'partial'
+        ? `ready · newest ${includedMessages ?? 0} of ${totalMessages ?? 0} messages included · ${omittedMessages ?? 0} older omitted`
+        : 'ready'
       : stringValue(props.result.reason, 'failed');
   return (
     <Alert
-      type={status === 'ready' ? 'success' : status === 'too_large' ? 'warning' : 'error'}
+      type={status === 'ready' ? completeness === 'partial' ? 'warning' : 'success' : status === 'too_large' ? 'warning' : 'error'}
       showIcon
       message={`${format}${size} · ${detail}`}
     />

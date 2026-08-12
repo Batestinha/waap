@@ -158,6 +158,10 @@ describe('send-group-history manual delivery', () => {
     });
 
     expect(legacyExport).not.toHaveBeenCalled();
+    expect(exportChatSet).toHaveBeenCalledWith(expect.objectContaining({
+      maxBytes: OUTBOUND_DOCUMENT_MAX_BYTES,
+      overflowStrategy: 'truncate_oldest'
+    }));
     expect(sendDocument.mock.calls.map(([, file]) => file.filename)).toEqual(['group-archive.html']);
     expect(sendDocument.mock.calls[0]?.[2]).toEqual(expect.objectContaining({ caption: 'Catch up.' }));
     expect(result).toMatchObject({
