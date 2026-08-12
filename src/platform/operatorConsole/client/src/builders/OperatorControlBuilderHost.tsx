@@ -2552,8 +2552,15 @@ function SendGroupHistoryPreflightResult(props: {
   const status = stringValue(props.result.status, 'failed');
   const format = stringValue(props.result.format).toUpperCase();
   const sizeBytes = numberOrNull(props.result.sizeBytes);
+  const aggregateBytes = numberOrNull(props.result.aggregateBytes) ?? sizeBytes;
+  const largestDocumentBytes = numberOrNull(props.result.largestDocumentBytes) ?? sizeBytes;
+  const documentCount = Math.max(1, numberValue(props.result.documentCount, 1));
   const maxBytes = numberValue(props.result.maxBytes, props.maxDocumentBytes);
-  const size = sizeBytes === null ? '' : ` · ${formatSendGroupHistoryBytes(sizeBytes)}`;
+  const size = aggregateBytes === null
+    ? ''
+    : documentCount > 1
+      ? ` · ${documentCount} parts · ${formatSendGroupHistoryBytes(aggregateBytes)} total · largest ${formatSendGroupHistoryBytes(largestDocumentBytes ?? 0)}`
+      : ` · ${formatSendGroupHistoryBytes(aggregateBytes)}`;
   const detail = status === 'too_large'
     ? `exceeds ${formatSendGroupHistoryBytes(maxBytes)}`
     : status === 'ready'

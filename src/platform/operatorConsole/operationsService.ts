@@ -146,6 +146,7 @@ import {
   SEND_GROUP_HISTORY_EXPORT_FORMATS,
   parseSendGroupHistoryConfig
 } from '../../plugins/official/send-group-history/config';
+import { normalizeSendGroupHistoryDocumentSet } from '../../plugins/official/send-group-history/delivery';
 import { sendableGroupHistoryMessageCount } from '../../plugins/official/send-group-history/systemMessages';
 import { migrateOfficialPluginIds } from '../pluginRuntime/manager/officialPluginIdMigration';
 import { OUTBOUND_DOCUMENT_MAX_BYTES } from '../transport/transportFileLoader';
@@ -3677,21 +3678,52 @@ export class OperatorConsoleOperationsService {
     const results = [];
     for (const format of parsed.formats) {
       try {
-        const document = await exporter.exportChat({
-          actorWid: OPERATOR_CONSOLE_ACTOR_WID,
-          chatId: parsed.chatId,
+        const documentSet = normalizeSendGroupHistoryDocumentSet(
           format,
-          ...(historySince ? { since: historySince } : {}),
-          maxBytes: OUTBOUND_DOCUMENT_MAX_BYTES,
-          skipAuthorization: true
-        });
+          await exporter.exportChatSet({
+            actorWid: OPERATOR_CONSOLE_ACTOR_WID,
+            chatId: parsed.chatId,
+            format,
+            ...(historySince ? { since: historySince } : {}),
+            maxBytes: OUTBOUND_DOCUMENT_MAX_BYTES,
+            skipAuthorization: true
+          })
+        );
+        const aggregateBytes = documentSet.documents.reduce((sum, document) => sum + document.buffer.length, 0);
+        const largestDocumentBytes = documentSet.documents.reduce(
+          (largest, document) => Math.max(largest, document.buffer.length),
+          0
+        );
+        const oversizedDocument = documentSet.documents.find(
+          (document) => document.buffer.length > OUTBOUND_DOCUMENT_MAX_BYTES
+        );
+        if (oversizedDocument) {
+          results.push({
+            status: 'too_large',
+            reason: 'archive-document-too-large',
+            phase: 'preflight',
+            format: documentSet.format,
+            filename: oversizedDocument.filename,
+            sizeBytes: largestDocumentBytes,
+            aggregateBytes,
+            largestDocumentBytes,
+            documentCount: documentSet.documents.length,
+            maxBytes: OUTBOUND_DOCUMENT_MAX_BYTES,
+            messageCount: documentSet.messageCount
+          });
+          continue;
+        }
+        const firstDocument = documentSet.documents[0];
         results.push({
           status: 'ready',
-          format: document.format,
-          filename: document.filename,
-          sizeBytes: document.buffer.length,
+          format: documentSet.format,
+          filename: documentSet.documents.length === 1 ? firstDocument?.filename ?? null : null,
+          sizeBytes: largestDocumentBytes,
+          aggregateBytes,
+          largestDocumentBytes,
+          documentCount: documentSet.documents.length,
           maxBytes: OUTBOUND_DOCUMENT_MAX_BYTES,
-          messageCount: document.messageCount
+          messageCount: documentSet.messageCount
         });
       } catch (error) {
         if (isChatArchiveExportTooLargeError(error)) {
@@ -3702,6 +3734,9 @@ export class OperatorConsoleOperationsService {
             format: error.format,
             filename: error.filename,
             sizeBytes: error.sizeBytes,
+            aggregateBytes: null,
+            largestDocumentBytes: error.sizeBytes,
+            documentCount: null,
             maxBytes: error.maxBytes,
             messageCount: error.messageCount
           });
@@ -3713,6 +3748,9 @@ export class OperatorConsoleOperationsService {
           format,
           filename: null,
           sizeBytes: null,
+          aggregateBytes: null,
+          largestDocumentBytes: null,
+          documentCount: null,
           maxBytes: OUTBOUND_DOCUMENT_MAX_BYTES,
           messageCount: null,
           reason: errorMessageText(error)

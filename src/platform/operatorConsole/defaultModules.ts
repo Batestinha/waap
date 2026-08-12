@@ -350,7 +350,8 @@ function platformSettingsModule(): OperatorConsoleModule {
           ? {
               rendererOptions: {
                 transcriptApiPath: '/api/v1/chat/archive/messages',
-                transcriptDetailApiPath: '/api/v1/chat/archive/messages/:searchDocumentId'
+                transcriptDetailApiPath: '/api/v1/chat/archive/messages/:searchDocumentId',
+                exportApiPath: '/api/v1/chat/archive-export'
               }
             }
           : {}),

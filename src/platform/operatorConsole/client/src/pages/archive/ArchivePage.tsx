@@ -24,6 +24,12 @@ import {
 } from './archiveHierarchy';
 import { ArchiveObjectView } from './ArchiveObjectView';
 import {
+  archiveExportUrl,
+  archiveRichHtmlUrl,
+  MAX_ARCHIVE_EXPORT_MESSAGES,
+  normalizeArchiveExportApiPath
+} from './archiveExportUrl';
+import {
   DEFAULT_ARCHIVE_FILTERS,
   archiveBodyPreview,
   archiveDateInputValue,
@@ -61,7 +67,9 @@ export function ArchivePage(props: RoutedPageProps): ReactElement {
     props.refreshKey,
     props.onAuthLost
   );
-  const transcriptApiPath = stringValue(asRecord(props.page.rendererOptions).transcriptApiPath, '/api/v1/chat/archive/messages');
+  const rendererOptions = asRecord(props.page.rendererOptions);
+  const transcriptApiPath = stringValue(rendererOptions.transcriptApiPath, '/api/v1/chat/archive/messages');
+  const exportApiPath = normalizeArchiveExportApiPath(rendererOptions.exportApiPath);
   const transcriptPath = runtimeBindingId && !runtimeBindingChanged && currentUrlState.tab === 'transcript' && currentUrlState.filters.chatId
     ? withQueryParams(transcriptApiPath, {
         runtimeBindingId,
@@ -89,7 +97,7 @@ export function ArchivePage(props: RoutedPageProps): ReactElement {
   const selectedSearchDocumentId = stringValue(selectedMessageRecord.searchDocumentId);
   const selectedMessageChatId = stringValue(selectedMessageRecord.chatId, appliedFilters.chatId);
   const transcriptDetailApiPath = stringValue(
-    asRecord(props.page.rendererOptions).transcriptDetailApiPath,
+    rendererOptions.transcriptDetailApiPath,
     '/api/v1/chat/archive/messages/:searchDocumentId'
   );
   const messageDetailPath = runtimeBindingId && !runtimeBindingChanged && selectedSearchDocumentId && selectedMessageChatId
@@ -271,6 +279,7 @@ export function ArchivePage(props: RoutedPageProps): ReactElement {
                           hierarchyError={groupTree.error}
                           filters={appliedFilters}
                           runtimeBindingId={runtimeBindingId}
+                          exportApiPath={exportApiPath}
                           onDeleted={archive.reload}
                           onSelectChat={(chatId) => {
                             const nextFilters = { ...DEFAULT_ARCHIVE_FILTERS, chatId };
@@ -964,6 +973,7 @@ function ArchiveChatGroups(props: {
   hierarchyError: string;
   filters: ArchiveFilters;
   runtimeBindingId: string;
+  exportApiPath: string | null;
   onDeleted: () => void;
   onSelectChat: (chatId: string) => void;
 }): ReactElement {
@@ -985,6 +995,7 @@ function ArchiveChatGroups(props: {
           depth={0}
           filters={props.filters}
           runtimeBindingId={props.runtimeBindingId}
+          exportApiPath={props.exportApiPath}
           onDeleted={props.onDeleted}
           onSelectChat={props.onSelectChat}
         />
@@ -998,6 +1009,7 @@ function ArchiveChatSectionView(props: {
   depth: number;
   filters: ArchiveFilters;
   runtimeBindingId: string;
+  exportApiPath: string | null;
   onDeleted: () => void;
   onSelectChat: (chatId: string) => void;
 }): ReactElement {
@@ -1018,6 +1030,7 @@ function ArchiveChatSectionView(props: {
               depth={props.depth + 1}
               filters={props.filters}
               runtimeBindingId={props.runtimeBindingId}
+              exportApiPath={props.exportApiPath}
               onDeleted={props.onDeleted}
               onSelectChat={props.onSelectChat}
             />
@@ -1032,6 +1045,7 @@ function ArchiveChatSectionView(props: {
               entry={entry}
               filters={props.filters}
               runtimeBindingId={props.runtimeBindingId}
+              exportApiPath={props.exportApiPath}
               onDeleted={props.onDeleted}
               onSelectChat={props.onSelectChat}
             />
@@ -1045,7 +1059,14 @@ function ArchiveChatSectionView(props: {
   );
 }
 
-function ArchiveChatCard(props: { entry: ArchiveChatEntry; filters: ArchiveFilters; runtimeBindingId: string; onDeleted: () => void; onSelectChat: (chatId: string) => void }): ReactElement {
+function ArchiveChatCard(props: {
+  entry: ArchiveChatEntry;
+  filters: ArchiveFilters;
+  runtimeBindingId: string;
+  exportApiPath: string | null;
+  onDeleted: () => void;
+  onSelectChat: (chatId: string) => void;
+}): ReactElement {
   const { message, modal } = App.useApp();
   const [deleting, setDeleting] = useState(false);
   const chatId = props.entry.chatId;
@@ -1088,11 +1109,14 @@ function ArchiveChatCard(props: { entry: ArchiveChatEntry; filters: ArchiveFilte
         </div>
         <Space size={4} wrap>
           <Button size="small" type="text" icon={<Eye size={15} />} onClick={() => props.onSelectChat(chatId)}>View transcript</Button>
-          <ArchiveExportButtons
-            chatId={chatId}
-            filters={props.filters}
-            runtimeBindingId={props.runtimeBindingId}
-          />
+          {props.exportApiPath ? (
+            <ArchiveExportButtons
+              chatId={chatId}
+              filters={props.filters}
+              runtimeBindingId={props.runtimeBindingId}
+              exportApiPath={props.exportApiPath}
+            />
+          ) : null}
           <Tooltip title="Delete archived chat">
             <Button
               aria-label="Delete archived chat"
@@ -1149,22 +1173,46 @@ function archiveChatFields(entry: ArchiveChatEntry): Array<{ label: string; valu
     .map(([label, value]) => ({ label, value: formatCell(value) }));
 }
 
-function ArchiveExportButtons(props: { chatId: string; filters: ArchiveFilters; runtimeBindingId: string }): ReactElement {
+function ArchiveExportButtons(props: {
+  chatId: string;
+  filters: ArchiveFilters;
+  runtimeBindingId: string;
+  exportApiPath: string;
+}): ReactElement {
   const [open, setOpen] = useState(false);
   const [format, setFormat] = useState<ChatArchiveDownloadFormat>('html');
   const [mode, setMode] = useState<ChatArchiveDownloadMode>('complete');
   const [maxMessages, setMaxMessages] = useState(5_000);
-  const exportUrl = () => {
-    const params = new URLSearchParams({ chatId: props.chatId, format });
-    params.set('runtimeBindingId', props.runtimeBindingId);
-    params.set('maxMessages', String(mode === 'complete' ? MAX_ARCHIVE_EXPORT_MESSAGES : maxMessages));
-    params.set('overflowStrategy', archiveExportOverflowStrategy(mode));
-    if (props.filters.since) params.set('since', props.filters.since);
-    if (props.filters.until) params.set('until', props.filters.until);
-    return `/api/v1/chat/archive-export?${params.toString()}`;
-  };
+  const exportUrl = () => archiveExportUrl({
+    exportApiPath: props.exportApiPath,
+    runtimeBindingId: props.runtimeBindingId,
+    chatId: props.chatId,
+    format,
+    maxMessages: mode === 'complete' ? MAX_ARCHIVE_EXPORT_MESSAGES : maxMessages,
+    overflowStrategy: archiveExportOverflowStrategy(mode),
+    ...(props.filters.since ? { since: props.filters.since } : {}),
+    ...(props.filters.until ? { until: props.filters.until } : {})
+  });
+  const richHtmlUrl = archiveRichHtmlUrl({
+    exportApiPath: props.exportApiPath,
+    runtimeBindingId: props.runtimeBindingId,
+    chatId: props.chatId,
+    ...(props.filters.since ? { since: props.filters.since } : {}),
+    ...(props.filters.until ? { until: props.filters.until } : {})
+  });
   return (
     <>
+      <Button
+        aria-label="Open rich HTML archive"
+        size="small"
+        type="text"
+        href={richHtmlUrl}
+        target="_blank"
+        rel="noopener noreferrer"
+        icon={<Eye size={15} />}
+      >
+        Open rich HTML
+      </Button>
       <Button
         aria-label="Download chat archive"
         size="small"
@@ -1234,7 +1282,6 @@ function ArchiveExportButtons(props: { chatId: string; filters: ArchiveFilters; 
   );
 }
 
-const MAX_ARCHIVE_EXPORT_MESSAGES = 20_000;
 type ChatArchiveDownloadFormat = 'html' | 'pdf' | 'txt' | 'json';
 type ChatArchiveDownloadMode = 'complete' | 'newest' | 'oldest';
 

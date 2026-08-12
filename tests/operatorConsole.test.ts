@@ -24,10 +24,7 @@ import { ScopeManager } from '../src/platform/governance/scopes/scopeManager';
 import { ScopeDuplicationService } from '../src/platform/governance/scopes/scopeDuplicationService';
 import { createPluginDatabaseRegistry, migratePluginDatabases } from '../src/platform/pluginRuntime/runtime/pluginDatabase';
 import type { ChatArchivePolicy } from '../src/platform/chatArchive/chatArchiveService';
-import {
-  ChatArchiveExportService,
-  ChatArchiveExportTooLargeError
-} from '../src/platform/chatArchive/chatArchiveExportService';
+import { ChatArchiveExportService } from '../src/platform/chatArchive/chatArchiveExportService';
 import { OUTBOUND_DOCUMENT_MAX_BYTES } from '../src/platform/transport/transportFileLoader';
 import {
   DEFAULT_EVENT_CALENDAR_HINT_TEMPLATE,
@@ -4060,26 +4057,59 @@ describe('operator console', () => {
     vi.spyOn(internals, 'chatArchiveForRuntime').mockReturnValue({});
     vi.spyOn(internals, 'chatArchiveAccessForRuntime').mockReturnValue({});
     const renderedFormats: string[] = [];
-    vi.spyOn(ChatArchiveExportService.prototype, 'exportChat').mockImplementation(async (input) => {
+    vi.spyOn(ChatArchiveExportService.prototype, 'exportChatSet').mockImplementation(async (input) => {
       renderedFormats.push(input.format ?? 'pdf');
-      if (input.format === 'html') {
-        throw new ChatArchiveExportTooLargeError({
-          filename: 'principal-archive.html',
-          mimeType: 'text/html; charset=utf-8',
-          sizeBytes: 441 * 1024 * 1024,
-          maxBytes: OUTBOUND_DOCUMENT_MAX_BYTES,
+      if (input.format === 'pdf') {
+        return {
+          format: 'pdf' as const,
+          documents: [{
+            filename: 'principal-archive.pdf',
+            mimeType: 'application/pdf',
+            buffer: { length: 441 * 1024 * 1024 } as Buffer,
+            messageCount: 23,
+            chatTitle: 'Principal',
+            format: 'pdf' as const
+          }],
           messageCount: 23,
           chatTitle: 'Principal',
-          format: 'html'
-        });
+        };
       }
+      const firstBuffer = Buffer.from('<html>first</html>');
+      const secondBuffer = Buffer.from('<html>second page</html>');
       return {
-        filename: 'principal-archive.pdf',
-        mimeType: 'application/pdf',
-        buffer: Buffer.from('%PDF-ready'),
+        format: 'html' as const,
+        documents: [
+          {
+            filename: 'principal-archive-part-001-of-002.html',
+            mimeType: 'text/html; charset=utf-8',
+            buffer: firstBuffer,
+            messageCount: 11,
+            chatTitle: 'Principal',
+            format: 'html' as const,
+            part: {
+              partNumber: 1,
+              partCount: 2,
+              firstMessageAt: new Date('2026-07-01T00:00:00.000Z'),
+              lastMessageAt: new Date('2026-07-02T00:00:00.000Z')
+            }
+          },
+          {
+            filename: 'principal-archive-part-002-of-002.html',
+            mimeType: 'text/html; charset=utf-8',
+            buffer: secondBuffer,
+            messageCount: 12,
+            chatTitle: 'Principal',
+            format: 'html' as const,
+            part: {
+              partNumber: 2,
+              partCount: 2,
+              firstMessageAt: new Date('2026-07-02T00:00:00.000Z'),
+              lastMessageAt: new Date('2026-07-03T00:00:00.000Z')
+            }
+          }
+        ],
         messageCount: 23,
-        chatTitle: 'Principal',
-        format: 'pdf'
+        chatTitle: 'Principal'
       };
     });
 
@@ -4098,22 +4128,29 @@ describe('operator console', () => {
       maxDocumentBytes: OUTBOUND_DOCUMENT_MAX_BYTES,
       results: [
         {
-          status: 'too_large',
+          status: 'ready',
           format: 'html',
-          sizeBytes: 441 * 1024 * 1024,
+          filename: null,
+          sizeBytes: Buffer.byteLength('<html>second page</html>'),
+          aggregateBytes: Buffer.byteLength('<html>first</html>') + Buffer.byteLength('<html>second page</html>'),
+          largestDocumentBytes: Buffer.byteLength('<html>second page</html>'),
+          documentCount: 2,
           maxBytes: OUTBOUND_DOCUMENT_MAX_BYTES,
           messageCount: 23
         },
         {
-          status: 'ready',
+          status: 'too_large',
           format: 'pdf',
-          sizeBytes: Buffer.byteLength('%PDF-ready'),
+          sizeBytes: 441 * 1024 * 1024,
+          aggregateBytes: 441 * 1024 * 1024,
+          largestDocumentBytes: 441 * 1024 * 1024,
+          documentCount: 1,
           maxBytes: OUTBOUND_DOCUMENT_MAX_BYTES,
           messageCount: 23
         }
       ]
     });
-    expect(ChatArchiveExportService.prototype.exportChat).toHaveBeenCalledWith(expect.objectContaining({
+    expect(ChatArchiveExportService.prototype.exportChatSet).toHaveBeenCalledWith(expect.objectContaining({
       maxBytes: OUTBOUND_DOCUMENT_MAX_BYTES,
       since: expect.any(Date)
     }));
@@ -4133,7 +4170,7 @@ describe('operator console', () => {
     vi.spyOn(internals, 'resolveRuntimeContext').mockResolvedValue({ runtimeBindingId: 'runtime-1' });
     vi.spyOn(internals, 'scopeDescendantIds').mockResolvedValue(['scope-1']);
     vi.spyOn(internals, 'sendGroupHistoryGroups').mockResolvedValue([]);
-    const exportChat = vi.spyOn(ChatArchiveExportService.prototype, 'exportChat');
+    const exportChatSet = vi.spyOn(ChatArchiveExportService.prototype, 'exportChatSet');
 
     await expect(operations.sendGroupHistoryExportPreflight({
       runtimeBindingId: 'runtime-1',
@@ -4142,15 +4179,15 @@ describe('operator console', () => {
       formats: ['pdf'],
       historyDays: null
     })).rejects.toMatchObject({ statusCode: 404 });
-    expect(exportChat).not.toHaveBeenCalled();
+    expect(exportChatSet).not.toHaveBeenCalled();
   });
 
-  it('uses the paginated transcript workbench for viewing and keeps exports as downloads', () => {
+  it('uses the paginated transcript workbench and preserves the rich HTML view', () => {
     const app = operatorClientSource();
     const css = operatorClientStyles();
     const modules = readFileSync(path.resolve('src/platform/operatorConsole/defaultModules.ts'), 'utf8');
 
-    expect(app).toContain('/api/v1/chat/archive-export');
+    expect(modules).toContain("exportApiPath: '/api/v1/chat/archive-export'");
     expect(app).toContain("'/api/v1/chat/archive/messages'");
     expect(app).toContain("'/api/v1/chat/archive/messages/:searchDocumentId'");
     expect(app).toContain('function ArchiveTranscriptWorkbench');
@@ -4172,6 +4209,15 @@ describe('operator console', () => {
     expect(app).toContain('archiveUrlStateAfterRuntimeChange(currentUrlState)');
     expect(app).toContain('Browsing snapshot started');
     expect(app).toContain('later redaction or content enrichment can still change which messages match');
+    expect(app).toContain('archiveRichHtmlUrl({');
+    expect(app).toContain('const exportApiPath = normalizeArchiveExportApiPath(rendererOptions.exportApiPath);');
+    expect(app).toContain('exportApiPath={exportApiPath}');
+    expect(app).toContain('props.exportApiPath ? (');
+    expect(app).toContain('archiveExportUrl({');
+    expect(app).toContain('aria-label="Open rich HTML archive"');
+    expect(app).toContain('Open rich HTML');
+    expect(app).toContain('target="_blank"');
+    expect(app).toContain('rel="noopener noreferrer"');
     expect(app).not.toContain("window.open(exportUrl('html', 'inline')");
     expect(app).not.toContain("params.set('disposition', disposition)");
     expect(app).toContain('window.location.assign(exportUrl())');
