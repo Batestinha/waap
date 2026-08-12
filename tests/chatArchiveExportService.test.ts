@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import type { Page } from 'puppeteer';
 import {
   assertChatArchiveExportRenderCharacters,
   assertChatArchiveExportSize,
@@ -439,6 +440,151 @@ describe('ChatArchiveExportService', () => {
     expect(html.indexOf('ui-page-entry-099')).toBeLessThan(html.indexOf('aria-label="Message page 3 of 3"'));
     expect(html.indexOf('aria-label="Message page 3 of 3"')).toBeLessThan(html.indexOf('ui-page-entry-100'));
   });
+
+  it('defaults rich HTML message pages to newest first and toggles true oldest-first page boundaries without scripts', async () => {
+    const archived = Array.from({ length: 101 }, (_, index) => message(`age-sort-entry-${String(index).padStart(3, '0')}`, {
+      searchDocumentId: `search-age-sort-${index}`,
+      waMessageId: `row-age-sort-${index}`,
+      waMsgId: `msg-age-sort-${index}`,
+      timestamp: new Date(Date.UTC(2026, 5, 1, 10, 0, index))
+    }));
+    const service = new ChatArchiveExportService({
+      listChats: vi.fn(async () => [{ chatId: 'group@g.us', chatDisplayName: 'Launch Group' }]),
+      listMessages: vi.fn(async () => archived)
+    } as never, { canReadChat: vi.fn(async () => true) } as never);
+
+    const html = (await service.exportChat({
+      actorWid: 'member@c.us',
+      chatId: 'group@g.us',
+      format: 'html'
+    })).buffer.toString('utf8');
+
+    assertStaticHtmlAgeOrderControls(html);
+    expect(html).toContain("script-src 'none'");
+    expect(html).not.toMatch(/<script\b/i);
+    for (const row of archived) {
+      expect(occurrences(html, row.bodyText)).toBe(1);
+    }
+
+    const labels = (indices: number[]) => indices.map((index) =>
+      `age-sort-entry-${String(index).padStart(3, '0')}`
+    );
+    await withArchiveHtmlPage(html, async (page) => {
+      expect(await visibleArchiveMessageTexts(page, 'age-sort-entry-')).toEqual(labels(range(100, 51, -1)));
+      await clickVisibleArchiveLink(page, 'next message page');
+      expect(await visibleArchiveMessageTexts(page, 'age-sort-entry-')).toEqual(labels(range(50, 1, -1)));
+      await clickVisibleArchiveLink(page, 'next message page');
+      expect(await visibleArchiveMessageTexts(page, 'age-sort-entry-')).toEqual(labels([0]));
+
+      await loadArchiveHtml(page, html);
+      await selectArchiveAgeOrder(page, 'oldest');
+      expect(await visibleArchiveMessageTexts(page, 'age-sort-entry-')).toEqual(labels(range(0, 49)));
+      await clickVisibleArchiveLink(page, 'next message page');
+      expect(await visibleArchiveMessageTexts(page, 'age-sort-entry-')).toEqual(labels(range(50, 99)));
+      await clickVisibleArchiveLink(page, 'next message page');
+      expect(await visibleArchiveMessageTexts(page, 'age-sort-entry-')).toEqual(labels([100]));
+
+      await loadArchiveHtml(page, html);
+      await selectArchiveAgeOrder(page, 'oldest');
+      await clickVisibleArchiveLink(page, 'show all');
+      expect(await visibleArchiveMessageTexts(page, 'age-sort-entry-')).toEqual(labels(range(0, 100)));
+
+      await loadArchiveHtml(page, html);
+      await selectArchiveAgeOrder(page, 'oldest');
+      await clickVisibleArchiveLink(page, 'next message page');
+      await page.emulateMediaType('print');
+      expect(await visibleArchiveMessageTexts(page, 'age-sort-entry-')).toEqual(labels(range(0, 100)));
+    });
+  }, 30_000);
+
+  it('returns rich HTML media to the correct logical message page for each age order', async () => {
+    const attachment = retainedMedia('age-sort-image', 'age-sort.jpg', 'image/jpeg', 3);
+    const archived = Array.from({ length: 101 }, (_, index) => message(`media-age-sort-entry-${String(index).padStart(3, '0')}`, {
+      searchDocumentId: `search-media-age-sort-${index}`,
+      waMessageId: `row-media-age-sort-${index}`,
+      waMsgId: `msg-media-age-sort-${index}`,
+      timestamp: new Date(Date.UTC(2026, 5, 1, 10, 0, index)),
+      ...(index === 99
+        ? { messageType: 'image', hasMedia: true, media: [attachment] }
+        : {})
+    }));
+    const service = new ChatArchiveExportService({
+      listChats: vi.fn(async () => [{ chatId: 'group@g.us', chatDisplayName: 'Launch Group' }]),
+      listMessages: vi.fn(async () => archived),
+      getMediaDownload: vi.fn(async () => ({
+        media: attachment,
+        chatId: 'group@g.us',
+        buffer: Buffer.from('img')
+      }))
+    } as never, { canReadChat: vi.fn(async () => true) } as never);
+
+    const html = (await service.exportChat({
+      actorWid: 'member@c.us',
+      chatId: 'group@g.us',
+      format: 'html'
+    })).buffer.toString('utf8');
+
+    assertStaticHtmlAgeOrderControls(html);
+    expect(html).not.toMatch(/<script\b/i);
+    await withArchiveHtmlPage(html, async (page) => {
+      await clickVisibleArchiveLink(page, 'media (1)');
+      expect(await visibleArchiveLinkTexts(page, 'show messages')).toEqual([
+        expect.stringMatching(/Page 1\b/)
+      ]);
+      await clickVisibleArchiveLink(page, 'show messages');
+      expect(await visibleArchiveMessageTexts(page, 'media-age-sort-entry-')).toContain('media-age-sort-entry-099');
+
+      await loadArchiveHtml(page, html);
+      await selectArchiveAgeOrder(page, 'oldest');
+      await clickVisibleArchiveLink(page, 'media (1)');
+      expect(await visibleArchiveLinkTexts(page, 'show messages')).toEqual([
+        expect.stringMatching(/Page 2\b/)
+      ]);
+      await clickVisibleArchiveLink(page, 'show messages');
+      expect(await visibleArchiveMessageTexts(page, 'media-age-sort-entry-')).toContain('media-age-sort-entry-099');
+    });
+  }, 30_000);
+
+  it('resets newest-first age sorting and logical page one inside every multipart rich HTML document', async () => {
+    const archived = Array.from({ length: 102 }, (_, index) => message(`multipart-age-sort-${String(index).padStart(3, '0')}`, {
+      searchDocumentId: `search-multipart-age-sort-${index}`,
+      waMessageId: `row-multipart-age-sort-${index}`,
+      waMsgId: `msg-multipart-age-sort-${index}`,
+      timestamp: new Date(Date.UTC(2026, 5, 1, 10, 0, index))
+    }));
+    const service = new ChatArchiveExportService({
+      listChats: vi.fn(async () => [{ chatId: 'group@g.us', chatDisplayName: 'Launch Group' }]),
+      listMessages: vi.fn(async () => archived)
+    } as never, { canReadChat: vi.fn(async () => true) } as never);
+
+    const set = await service.exportChatSet({
+      actorWid: 'member@c.us',
+      chatId: 'group@g.us',
+      format: 'html',
+      maxTimelineEntriesPerPart: 51
+    });
+
+    expect(set.documents).toHaveLength(2);
+    const [first, second] = set.documents.map((document) => document.buffer.toString('utf8')) as [string, string];
+    for (const html of [first, second]) {
+      assertStaticHtmlAgeOrderControls(html);
+      expect(html).toContain('Page 1 of 2');
+      expect(html).not.toMatch(/<script\b/i);
+    }
+    for (const [index, row] of archived.entries()) {
+      expect(occurrences(index < 51 ? first : second, row.bodyText)).toBe(1);
+      expect(occurrences(index < 51 ? second : first, row.bodyText)).toBe(0);
+    }
+
+    const labels = (indices: number[]) => indices.map((index) =>
+      `multipart-age-sort-${String(index).padStart(3, '0')}`
+    );
+    await withArchiveHtmlPage(first, async (page) => {
+      expect(await visibleArchiveMessageTexts(page, 'multipart-age-sort-')).toEqual(labels(range(50, 1, -1)));
+      await loadArchiveHtml(page, second);
+      expect(await visibleArchiveMessageTexts(page, 'multipart-age-sort-')).toEqual(labels(range(101, 52, -1)));
+    });
+  }, 30_000);
 
   it('keeps a one-page rich HTML archive free of redundant page controls', async () => {
     const archived = Array.from({ length: 50 }, (_, index) => message(`single-ui-page-${String(index).padStart(3, '0')}`, {
@@ -1946,4 +2092,165 @@ function retainedMedia(
 
 function occurrences(value: string, needle: string): number {
   return value.split(needle).length - 1;
+}
+
+function assertStaticHtmlAgeOrderControls(html: string): void {
+  const inputTags = html.match(/<input\b[^>]*>/gi) ?? [];
+  const radios = inputTags.filter((tag) => htmlAttribute(tag, 'type')?.toLowerCase() === 'radio');
+  const newest = radios.find((tag) => htmlInputAccessibleText(html, tag).includes('newest'));
+  const oldest = radios.find((tag) => htmlInputAccessibleText(html, tag).includes('oldest'));
+
+  expect(htmlText(html)).toMatch(/\bNewest first\b/i);
+  expect(htmlText(html)).toMatch(/\bOldest first\b/i);
+  expect(newest, 'Expected a radio control named or labelled "Newest first".').toBeDefined();
+  expect(oldest, 'Expected a radio control named or labelled "Oldest first".').toBeDefined();
+  expect(htmlAttribute(newest!, 'name')).toBeTruthy();
+  expect(htmlAttribute(oldest!, 'name')).toBe(htmlAttribute(newest!, 'name'));
+  expect(newest).toMatch(/\schecked(?:\s*=\s*(?:"checked"|'checked'|checked))?(?=[\s>])/i);
+  expect(oldest).not.toMatch(/\schecked(?:\s*=\s*(?:"checked"|'checked'|checked))?(?=[\s>])/i);
+}
+
+function htmlInputAccessibleText(html: string, inputTag: string): string {
+  const parts = [
+    htmlAttribute(inputTag, 'id'),
+    htmlAttribute(inputTag, 'name'),
+    htmlAttribute(inputTag, 'value'),
+    htmlAttribute(inputTag, 'aria-label')
+  ];
+  const inputId = htmlAttribute(inputTag, 'id');
+  if (inputId) {
+    const escapedId = escapeRegExp(inputId);
+    const explicitLabel = html.match(new RegExp(
+      `<label\\b[^>]*\\bfor=(?:"${escapedId}"|'${escapedId}')[^>]*>([\\s\\S]*?)<\\/label>`,
+      'i'
+    ));
+    parts.push(explicitLabel?.[1]);
+  }
+  for (const label of html.matchAll(/<label\b[^>]*>([\s\S]*?)<\/label>/gi)) {
+    if (label[1]?.includes(inputTag)) {
+      parts.push(label[1]);
+    }
+  }
+  return htmlText(parts.filter(Boolean).join(' ')).toLowerCase();
+}
+
+function htmlAttribute(tag: string, name: string): string | undefined {
+  const match = tag.match(new RegExp(
+    `\\b${escapeRegExp(name)}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`,
+    'i'
+  ));
+  return match?.[1] ?? match?.[2] ?? match?.[3];
+}
+
+function htmlText(html: string): string {
+  return html.replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function range(start: number, end: number, step = 1): number[] {
+  const values: number[] = [];
+  if (step === 0 || (start < end && step < 0) || (start > end && step > 0)) {
+    throw new Error('Invalid numeric range.');
+  }
+  for (let value = start; step > 0 ? value <= end : value >= end; value += step) {
+    values.push(value);
+  }
+  return values;
+}
+
+async function withArchiveHtmlPage<T>(html: string, run: (page: Page) => Promise<T>): Promise<T> {
+  const { default: puppeteer } = await import('puppeteer');
+  const browser = await puppeteer.launch({
+    headless: true,
+    args: ['--no-sandbox', '--disable-setuid-sandbox'],
+    ...(process.env.PUPPETEER_EXECUTABLE_PATH
+      ? { executablePath: process.env.PUPPETEER_EXECUTABLE_PATH }
+      : {})
+  });
+  try {
+    const page = await browser.newPage();
+    await loadArchiveHtml(page, html);
+    return await run(page);
+  } finally {
+    await browser.close();
+  }
+}
+
+async function loadArchiveHtml(page: Page, html: string): Promise<void> {
+  await page.goto('about:blank');
+  await page.setContent(html, { waitUntil: 'domcontentloaded' });
+}
+
+async function selectArchiveAgeOrder(page: Page, order: 'newest' | 'oldest'): Promise<void> {
+  const selected = await page.evaluate((requestedOrder) => {
+    const inputs = Array.from(document.querySelectorAll<HTMLInputElement>('input[type="radio"]'));
+    const input = inputs.find((candidate) => {
+      const labels = Array.from(candidate.labels ?? []).map((label) => label.textContent ?? '').join(' ');
+      const text = [
+        candidate.id,
+        candidate.name,
+        candidate.value,
+        candidate.getAttribute('aria-label') ?? '',
+        labels
+      ].join(' ').toLowerCase();
+      return text.includes(requestedOrder);
+    });
+    if (!input) {
+      return false;
+    }
+    input.click();
+    return input.checked;
+  }, order);
+  expect(selected, `Expected to select the ${order}-first archive age order.`).toBe(true);
+}
+
+async function clickVisibleArchiveLink(page: Page, accessibleName: string): Promise<void> {
+  const clicked = await page.evaluate((requestedName) => {
+    const isVisible = (element: Element) => element.getClientRects().length > 0
+      && getComputedStyle(element).visibility !== 'hidden';
+    const needle = requestedName.toLowerCase();
+    const link = Array.from(document.querySelectorAll<HTMLAnchorElement>('a')).find((candidate) => {
+      const text = `${candidate.getAttribute('aria-label') ?? ''} ${candidate.textContent ?? ''}`.toLowerCase();
+      return isVisible(candidate) && text.includes(needle);
+    });
+    if (!link) {
+      return false;
+    }
+    link.click();
+    return true;
+  }, accessibleName);
+  expect(clicked, `Expected a visible archive link matching "${accessibleName}".`).toBe(true);
+  await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+}
+
+async function visibleArchiveMessageTexts(page: Page, prefix: string): Promise<string[]> {
+  return page.evaluate((messagePrefix) => Array.from(document.querySelectorAll<HTMLElement>('.body'))
+    .filter((element) => element.textContent?.trim().startsWith(messagePrefix) && element.getClientRects().length > 0)
+    .map((element) => {
+      const row = element.closest<HTMLElement>('.message-row') ?? element;
+      const bounds = row.getBoundingClientRect();
+      return {
+        text: element.textContent?.trim() ?? '',
+        top: bounds.top,
+        left: bounds.left
+      };
+    })
+    .sort((left, right) => left.top - right.top || left.left - right.left)
+    .map((entry) => entry.text), prefix);
+}
+
+async function visibleArchiveLinkTexts(page: Page, accessibleName: string): Promise<string[]> {
+  return page.evaluate((requestedName) => {
+    const needle = requestedName.toLowerCase();
+    return Array.from(document.querySelectorAll<HTMLAnchorElement>('a'))
+      .filter((link) => link.getClientRects().length > 0)
+      .filter((link) => `${link.getAttribute('aria-label') ?? ''} ${link.textContent ?? ''}`.toLowerCase().includes(needle))
+      .map((link) => link.textContent?.trim() ?? '');
+  }, accessibleName);
 }
