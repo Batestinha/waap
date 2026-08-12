@@ -92,7 +92,9 @@ export interface ChatArchiveExportInput {
   maxMessages?: number | undefined;
   /**
    * `truncate_oldest` keeps the newest messages; `truncate_newest` keeps the oldest.
-   * The default is `reject`, which never silently creates a partial export.
+   * With `maxBytes`, `truncate_oldest` also removes the oldest messages until the
+   * one rendered document fits. The default is `reject`, which never silently
+   * creates a partial export.
    */
   overflowStrategy?: ChatArchiveExportOverflowStrategy | undefined;
   maxEmbeddedMediaBytes?: number | undefined;
@@ -328,7 +330,14 @@ export class ChatArchiveExportService {
   ) {}
 
   async exportChat(input: ChatArchiveExportInput): Promise<ChatArchiveExportDocument> {
-    const prepared = await this.prepareChatExport(input, { enforceWholeDocumentRenderLimit: true });
+    const truncateOldestToMaxBytes = input.maxBytes !== undefined
+      && input.overflowStrategy === 'truncate_oldest';
+    const prepared = await this.prepareChatExport(input, {
+      enforceWholeDocumentRenderLimit: !truncateOldestToMaxBytes
+    });
+    if (truncateOldestToMaxBytes) {
+      return this.renderPreparedDocumentWithinMaxBytes(prepared, input.maxBytes!);
+    }
     return this.renderPreparedDocument({
       renderInput: prepared.renderInput,
       transcriptWithoutAvatars: prepared.transcriptWithoutAvatars,
@@ -337,6 +346,62 @@ export class ChatArchiveExportService {
       filename: prepared.filename,
       maxBytes: input.maxBytes
     });
+  }
+
+  private async renderPreparedDocumentWithinMaxBytes(
+    prepared: PreparedChatArchiveExport,
+    maxBytes: number
+  ): Promise<ChatArchiveExportDocument> {
+    const messageCount = prepared.includedMessages.length;
+    const renderSuffix = async (includedMessageCount: number): Promise<ChatArchiveExportDocument> => {
+      const candidate = preparedNewestSuffix(prepared, includedMessageCount);
+      return this.renderPreparedDocument({
+        ...candidate,
+        maxBytes
+      });
+    };
+
+    if (messageCount === 0) {
+      return renderSuffix(0);
+    }
+
+    let largestFittingDocument: ChatArchiveExportDocument;
+    try {
+      largestFittingDocument = await renderSuffix(messageCount);
+      return largestFittingDocument;
+    } catch (error) {
+      if (!isChatArchiveExportFitLimitError(error) || messageCount === 1) {
+        throw error;
+      }
+    }
+
+    // A byte-limited export must retain the newest message. If that single
+    // message cannot be rendered and delivered safely, surface its typed limit
+    // failure instead of sending an empty archive shell.
+    largestFittingDocument = await renderSuffix(1);
+
+    // Keep an exactly rendered fitting lower bound and a rendered/render-guard
+    // failing upper bound. This bounded search terminates deterministically in
+    // O(log n) renders and retains only the current best buffer in memory. The
+    // returned suffix is therefore always verified against the real byte cap;
+    // formats with compression may conservatively omit more than an exhaustive
+    // candidate-by-candidate search would.
+    let largestFittingCount = 1;
+    let smallestFailingCount = messageCount;
+    while (smallestFailingCount - largestFittingCount > 1) {
+      const candidateCount = largestFittingCount
+        + Math.floor((smallestFailingCount - largestFittingCount) / 2);
+      try {
+        largestFittingDocument = await renderSuffix(candidateCount);
+        largestFittingCount = candidateCount;
+      } catch (error) {
+        if (!isChatArchiveExportFitLimitError(error)) {
+          throw error;
+        }
+        smallestFailingCount = candidateCount;
+      }
+    }
+    return largestFittingDocument;
   }
 
   async exportChatSet(input: ChatArchiveExportInput): Promise<ChatArchiveExportDocumentSet> {
@@ -519,15 +584,33 @@ export class ChatArchiveExportService {
       });
     }
     const embeddedMediaMaxBytes = normalizedEmbeddedMediaMaxBytes(input.maxEmbeddedMediaBytes);
+    const assetPriorityMessages = input.maxBytes !== undefined && overflowStrategy === 'truncate_oldest'
+      ? [...selection.included].reverse()
+      : selection.included;
     const embeddedMedia = format === 'html' && !input.linkedMediaUrlForId
-      ? await this.embeddedMedia(selection.included, { maxBytes: embeddedMediaMaxBytes })
+      ? await this.embeddedMedia(assetPriorityMessages, {
+          maxBytes: embeddedMediaMaxBytes,
+          preserveMessageOrder: input.maxBytes !== undefined && overflowStrategy === 'truncate_oldest'
+        })
       : format === 'pdf'
-        ? await this.embeddedMedia(selection.included, { imagesOnly: true, maxBytes: embeddedMediaMaxBytes })
+        ? await this.embeddedMedia(assetPriorityMessages, {
+            imagesOnly: true,
+            maxBytes: embeddedMediaMaxBytes,
+            preserveMessageOrder: input.maxBytes !== undefined && overflowStrategy === 'truncate_oldest'
+          })
         : new Map<string, EmbeddedArchiveMedia>();
     const avatarDataUrls = format === 'html' || format === 'pdf'
-      ? await this.archive.avatarDataUrlsForMessages?.(renderRows, {
-          maxDataUrlCharacters: MAX_EMBEDDED_AVATAR_DATA_URL_CHARS
-        }) ?? new Map<string, string>()
+      ? await this.archive.avatarDataUrlsForMessages?.(
+          input.maxBytes !== undefined && overflowStrategy === 'truncate_oldest'
+            ? [...renderRows].reverse()
+            : renderRows,
+          {
+            maxDataUrlCharacters: MAX_EMBEDDED_AVATAR_DATA_URL_CHARS,
+            ...(input.maxBytes !== undefined && overflowStrategy === 'truncate_oldest'
+              ? { prioritizeMessageOrder: true }
+              : {})
+          }
+        ) ?? new Map<string, string>()
       : new Map<string, string>();
     const transcriptMessages = buildChatArchiveTranscript(renderRows, {
       avatarDataUrls,
@@ -630,7 +713,7 @@ export class ChatArchiveExportService {
 
   private async embeddedMedia(
     messages: ChatArchiveSearchResult[],
-    options: { imagesOnly?: boolean; maxBytes: number }
+    options: { imagesOnly?: boolean; maxBytes: number; preserveMessageOrder?: boolean }
   ): Promise<Map<string, EmbeddedArchiveMedia>> {
     const mediaById = new Map(messages
       .flatMap((message) => mediaForMessage(message))
@@ -639,9 +722,11 @@ export class ChatArchiveExportService {
         || (isSafeInlineArchiveMediaMimeType(media.mimeType) && normalizedArchiveMediaMimeType(media.mimeType).startsWith('image/'))
       ))
       .map((media) => [media.id, media] as const));
-    const media = [...mediaById.values()].sort((left, right) =>
-      embeddedMediaPriority(left) - embeddedMediaPriority(right)
-    );
+    const media = options.preserveMessageOrder
+      ? [...mediaById.values()]
+      : [...mediaById.values()].sort((left, right) =>
+          embeddedMediaPriority(left) - embeddedMediaPriority(right)
+        );
     const embedded = new Map<string, EmbeddedArchiveMedia>();
     let embeddedBytes = 0;
     for (const entry of media) {
@@ -959,6 +1044,87 @@ interface PreparedChatArchiveExport {
   avatarDataUrls: Map<string, string>;
   includedMessages: ChatArchiveSearchResult[];
   filename: string;
+}
+
+function preparedNewestSuffix(
+  prepared: PreparedChatArchiveExport,
+  includedMessageCount: number
+): {
+  renderInput: ArchiveRenderInput;
+  transcriptWithoutAvatars: ChatArchiveTranscriptMessage[];
+  avatarDataUrls: Map<string, string>;
+  primaryMessages: ChatArchiveSearchResult[];
+  filename: string;
+} {
+  if (
+    !Number.isSafeInteger(includedMessageCount)
+    || includedMessageCount < 0
+    || includedMessageCount > prepared.includedMessages.length
+  ) {
+    throw new RangeError('Archive export suffix size is outside the prepared message range.');
+  }
+  const splitAt = prepared.includedMessages.length - includedMessageCount;
+  const removedMessages = prepared.includedMessages.slice(0, splitAt);
+  const primaryMessages = prepared.includedMessages.slice(splitAt);
+  const originalCoverage = prepared.renderInput.coverage;
+  const omittedMessageCount = originalCoverage.totalMessageCount - primaryMessages.length;
+  const coverage = buildExportCoverage({
+    totalMessageCount: originalCoverage.totalMessageCount,
+    includedMessages: primaryMessages,
+    omittedMessageCount,
+    omittedRange: combineMessageRange(originalCoverage.omittedRange, messageRange(removedMessages)),
+    overflowStrategy: 'truncate_oldest'
+  });
+  const transcriptOptions = {
+    ...(prepared.renderInput.since ? { since: prepared.renderInput.since } : {}),
+    ...(prepared.renderInput.until ? { until: prepared.renderInput.until } : {})
+  };
+  const avatarDataUrls = filterAvatarDataUrlsForMessages(prepared.avatarDataUrls, primaryMessages);
+  const transcriptWithoutAvatars = buildChatArchiveTranscript(primaryMessages, transcriptOptions).messages;
+  const messages = buildChatArchiveTranscript(primaryMessages, {
+    avatarDataUrls,
+    ...transcriptOptions
+  }).messages;
+  const retainedMediaIds = new Set(primaryMessages
+    .flatMap((message) => mediaForMessage(message))
+    .map((media) => media.id));
+  const embeddedMedia = new Map([...prepared.renderInput.embeddedMedia]
+    .filter(([mediaId]) => retainedMediaIds.has(mediaId)));
+  return {
+    renderInput: {
+      ...prepared.renderInput,
+      messageCount: primaryMessages.length,
+      coverage,
+      messages,
+      embeddedMedia
+    },
+    transcriptWithoutAvatars,
+    avatarDataUrls,
+    primaryMessages,
+    filename: coverage.completeness === 'partial'
+      ? `${safeFilename(prepared.renderInput.chatTitle)}-archive-partial.${prepared.renderInput.format}`
+      : `${safeFilename(prepared.renderInput.chatTitle)}-archive.${prepared.renderInput.format}`
+  };
+}
+
+function filterAvatarDataUrlsForMessages(
+  avatarDataUrls: ReadonlyMap<string, string>,
+  messages: ChatArchiveSearchResult[]
+): Map<string, string> {
+  const retainedIdentityIds = new Set(messages.flatMap((message) => [
+    message.authorIdentity?.identityId,
+    message.replyTo?.authorIdentity?.identityId,
+    ...message.mentions.map((mention) => mention.identity?.identityId),
+    ...message.reactions.map((reaction) => reaction.reactorIdentity?.identityId),
+    ...(message.objectStateEvents ?? []).map((event) => event.actorIdentity?.identityId)
+  ].filter((identityId): identityId is string => Boolean(identityId))));
+  return new Map([...avatarDataUrls]
+    .filter(([identityId]) => retainedIdentityIds.has(identityId)));
+}
+
+function isChatArchiveExportFitLimitError(error: unknown): boolean {
+  return isChatArchiveExportTooLargeError(error)
+    || isChatArchiveExportRenderLimitError(error);
 }
 
 interface ArchiveRenderPart extends ChatArchiveExportDocumentPart {

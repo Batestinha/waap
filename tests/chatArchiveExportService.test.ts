@@ -951,7 +951,270 @@ describe('ChatArchiveExportService', () => {
     expect(html).toContain('data:image/jpeg;base64,YWxpY2UtYXZhdGFy');
   });
 
-  it('rejects a full HTML file that exceeds the byte limit instead of splitting it', async () => {
+  it('truncates the oldest messages until one HTML file fits the byte limit', async () => {
+    const archived = Array.from({ length: 4 }, (_, index) => message(
+      `${index}-${String.fromCharCode(65 + index).repeat(2_000)}`,
+      {
+        searchDocumentId: `search-sized-${index}`,
+        waMessageId: `row-sized-${index}`,
+        waMsgId: `sized-${index}`,
+        timestamp: messageAt(index)
+      }
+    ));
+    const archive = {
+      listChats: vi.fn(async () => [{ chatId: 'group@g.us', chatDisplayName: 'Launch Group' }]),
+      listMessages: vi.fn(async () => archived)
+    };
+    const service = new ChatArchiveExportService(
+      archive as never,
+      { canReadChat: vi.fn(async () => true) } as never
+    );
+    const newestTwo = await service.exportChat({
+      actorWid: 'member@c.us',
+      chatId: 'group@g.us',
+      format: 'html',
+      maxMessages: 2,
+      overflowStrategy: 'truncate_oldest'
+    });
+
+    const document = await service.exportChatSet({
+      actorWid: 'member@c.us',
+      chatId: 'group@g.us',
+      format: 'html',
+      maxBytes: newestTwo.buffer.length,
+      overflowStrategy: 'truncate_oldest'
+    });
+
+    expect(document.documents).toHaveLength(1);
+    expect(document.documents[0]!.buffer.length).toBeLessThanOrEqual(newestTwo.buffer.length);
+    expect(document.documents[0]).toMatchObject({
+      filename: 'launch-group-archive-partial.html',
+      messageCount: 2,
+      coverage: {
+        completeness: 'partial',
+        totalMessageCount: 4,
+        includedMessageCount: 2,
+        omittedMessageCount: 2,
+        includedRange: {
+          firstMessageAt: messageAt(2),
+          lastMessageAt: messageAt(3)
+        },
+        omittedRange: {
+          firstMessageAt: messageAt(0),
+          lastMessageAt: messageAt(1)
+        },
+        overflowStrategy: 'truncate_oldest'
+      }
+    });
+    const html = document.documents[0]!.buffer.toString('utf8');
+    expect(html).not.toContain('0-AAAA');
+    expect(html).not.toContain('1-BBBB');
+    expect(html).toContain('2-CCCC');
+    expect(html).toContain('3-DDDD');
+    expect(html.indexOf('2-CCCC')).toBeLessThan(html.indexOf('3-DDDD'));
+  });
+
+  it('keeps a complete archive when its rendered document fits the exact byte cap', async () => {
+    const archived = [
+      message('exact-old', { waMsgId: 'exact-old', timestamp: messageAt(0) }),
+      message('exact-new', { waMsgId: 'exact-new', timestamp: messageAt(1) })
+    ];
+    const service = new ChatArchiveExportService({
+      listChats: vi.fn(async () => [{ chatId: 'group@g.us', chatDisplayName: 'Launch Group' }]),
+      listMessages: vi.fn(async () => archived)
+    } as never, { canReadChat: vi.fn(async () => true) } as never);
+    const complete = await service.exportChat({
+      actorWid: 'member@c.us',
+      chatId: 'group@g.us',
+      format: 'html',
+      overflowStrategy: 'truncate_oldest'
+    });
+
+    const exact = await service.exportChat({
+      actorWid: 'member@c.us',
+      chatId: 'group@g.us',
+      format: 'html',
+      maxBytes: complete.buffer.length,
+      overflowStrategy: 'truncate_oldest'
+    });
+
+    expect(exact.buffer.length).toBe(complete.buffer.length);
+    expect(exact).toMatchObject({
+      filename: 'launch-group-archive.html',
+      messageCount: 2,
+      coverage: {
+        completeness: 'complete',
+        totalMessageCount: 2,
+        includedMessageCount: 2,
+        omittedMessageCount: 0,
+        omittedRange: null,
+        overflowStrategy: null
+      }
+    });
+  });
+
+  it('prioritizes embedded media belonging to the newest retained suffix', async () => {
+    const oldImage = retainedMedia('old-image', 'old.jpg', 'image/jpeg', 4);
+    const newAudio = retainedMedia('new-audio', 'new.ogg', 'audio/ogg', 4);
+    const archived = [
+      message('old image', {
+        waMsgId: 'old-image-message',
+        timestamp: messageAt(0),
+        messageType: 'image',
+        hasMedia: true,
+        media: [oldImage]
+      }),
+      message('new audio', {
+        waMsgId: 'new-audio-message',
+        timestamp: messageAt(1),
+        messageType: 'audio',
+        hasMedia: true,
+        media: [newAudio]
+      })
+    ];
+    const getMediaDownload = vi.fn(async (mediaId: string) => ({
+      media: mediaId === oldImage.id ? oldImage : newAudio,
+      chatId: 'group@g.us',
+      buffer: Buffer.from(mediaId === oldImage.id ? 'old!' : 'new!')
+    }));
+    const service = new ChatArchiveExportService({
+      listChats: vi.fn(async () => [{ chatId: 'group@g.us', chatDisplayName: 'Launch Group' }]),
+      listMessages: vi.fn(async () => archived),
+      getMediaDownload
+    } as never, { canReadChat: vi.fn(async () => true) } as never);
+    const newestOnly = await service.exportChat({
+      actorWid: 'member@c.us',
+      chatId: 'group@g.us',
+      format: 'html',
+      maxMessages: 1,
+      maxEmbeddedMediaBytes: 4,
+      overflowStrategy: 'truncate_oldest'
+    });
+    getMediaDownload.mockClear();
+
+    const document = await service.exportChat({
+      actorWid: 'member@c.us',
+      chatId: 'group@g.us',
+      format: 'html',
+      maxBytes: newestOnly.buffer.length,
+      maxEmbeddedMediaBytes: 4,
+      overflowStrategy: 'truncate_oldest'
+    });
+
+    expect(document.messageCount).toBe(1);
+    expect(getMediaDownload.mock.calls.map(([mediaId]) => mediaId)).toEqual(['new-audio']);
+    expect(document.buffer.toString('utf8')).toContain('data:audio/ogg;base64,bmV3IQ==');
+  });
+
+  it('prioritizes and retains avatars belonging to the newest byte-fitted suffix', async () => {
+    const oldIdentity = {
+      identityId: 'identity-old-avatar',
+      displayName: 'Old Avatar',
+      referenceWid: 'old-avatar@c.us',
+      wids: ['old-avatar@c.us'],
+      lids: [],
+      aliases: ['old-avatar@c.us']
+    };
+    const newIdentity = {
+      identityId: 'identity-new-avatar',
+      displayName: 'New Avatar',
+      referenceWid: 'new-avatar@c.us',
+      wids: ['new-avatar@c.us'],
+      lids: [],
+      aliases: ['new-avatar@c.us']
+    };
+    const archived = [
+      message(`old-avatar-${'A'.repeat(2_000)}`, {
+        waMsgId: 'old-avatar-message',
+        timestamp: messageAt(0),
+        authorWid: 'old-avatar@c.us',
+        authorIdentity: oldIdentity
+      }),
+      message(`new-avatar-${'B'.repeat(2_000)}`, {
+        waMsgId: 'new-avatar-message',
+        timestamp: messageAt(1),
+        authorWid: 'new-avatar@c.us',
+        authorIdentity: newIdentity
+      })
+    ];
+    const avatarDataUrlsForMessages = vi.fn(async () => new Map([
+      ['identity-old-avatar', 'data:image/jpeg;base64,b2xk'],
+      ['identity-new-avatar', 'data:image/jpeg;base64,bmV3']
+    ]));
+    const service = new ChatArchiveExportService({
+      listChats: vi.fn(async () => [{ chatId: 'group@g.us', chatDisplayName: 'Launch Group' }]),
+      listMessages: vi.fn(async () => archived),
+      avatarDataUrlsForMessages
+    } as never, { canReadChat: vi.fn(async () => true) } as never);
+    const newestOnly = await service.exportChat({
+      actorWid: 'member@c.us',
+      chatId: 'group@g.us',
+      format: 'html',
+      maxMessages: 1,
+      overflowStrategy: 'truncate_oldest'
+    });
+    avatarDataUrlsForMessages.mockClear();
+
+    const document = await service.exportChat({
+      actorWid: 'member@c.us',
+      chatId: 'group@g.us',
+      format: 'html',
+      maxBytes: newestOnly.buffer.length,
+      overflowStrategy: 'truncate_oldest'
+    });
+
+    expect(document.messageCount).toBe(1);
+    expect(avatarDataUrlsForMessages).toHaveBeenCalledWith(
+      [archived[1], archived[0]],
+      {
+        maxDataUrlCharacters: 2 * 1024 * 1024,
+        prioritizeMessageOrder: true
+      }
+    );
+    const html = document.buffer.toString('utf8');
+    expect(html).toContain('data:image/jpeg;base64,bmV3');
+    expect(html).not.toContain('data:image/jpeg;base64,b2xk');
+  });
+
+  it('shrinks to a render-safe newest suffix before enforcing its byte cap', async () => {
+    const archived = [
+      message('A'.repeat(8_500_000), { waMsgId: 'render-old', timestamp: messageAt(0) }),
+      message('B'.repeat(8_500_000), { waMsgId: 'render-new', timestamp: messageAt(1) })
+    ];
+    const service = new ChatArchiveExportService({
+      listChats: vi.fn(async () => [{ chatId: 'group@g.us', chatDisplayName: 'Launch Group' }]),
+      measureMessages: vi.fn(async () => ({
+        messageCount: 2,
+        bodyCharacterCount: 17_000_000
+      })),
+      listMessages: vi.fn(async () => archived)
+    } as never, { canReadChat: vi.fn(async () => true) } as never);
+
+    const document = await service.exportChat({
+      actorWid: 'member@c.us',
+      chatId: 'group@g.us',
+      format: 'html',
+      maxBytes: 12 * 1024 * 1024,
+      overflowStrategy: 'truncate_oldest'
+    });
+
+    expect(document.buffer.length).toBeLessThanOrEqual(12 * 1024 * 1024);
+    expect(document).toMatchObject({
+      messageCount: 1,
+      coverage: {
+        completeness: 'partial',
+        totalMessageCount: 2,
+        includedMessageCount: 1,
+        omittedMessageCount: 1,
+        overflowStrategy: 'truncate_oldest'
+      }
+    });
+    const html = document.buffer.toString('utf8');
+    expect(html).not.toContain('AAAA');
+    expect(html).toContain('BBBB');
+  });
+
+  it('rejects a full HTML file that exceeds the byte limit when truncation was not requested', async () => {
     const archived = [
       message('A'.repeat(2_000), { waMsgId: 'sized-a', timestamp: messageAt(0) }),
       message('B'.repeat(2_000), {
@@ -1005,6 +1268,33 @@ describe('ChatArchiveExportService', () => {
       filename: 'launch-group-archive.html',
       messageCount: 1,
       maxBytes: 1
+    });
+  });
+
+  it('does not truncate away the newest message when that message alone exceeds the byte cap', async () => {
+    const service = new ChatArchiveExportService({
+      listChats: vi.fn(async () => [{ chatId: 'group@g.us', chatDisplayName: 'Launch Group' }]),
+      listMessages: vi.fn(async () => [message('old'), message('new')])
+    } as never, { canReadChat: vi.fn(async () => true) } as never);
+
+    await expect(service.exportChatSet({
+      actorWid: 'member@c.us',
+      chatId: 'group@g.us',
+      format: 'html',
+      maxBytes: 1,
+      overflowStrategy: 'truncate_oldest'
+    })).rejects.toMatchObject({
+      code: 'archive_export_too_large',
+      filename: 'launch-group-archive-partial.html',
+      messageCount: 1,
+      maxBytes: 1,
+      coverage: {
+        completeness: 'partial',
+        totalMessageCount: 2,
+        includedMessageCount: 1,
+        omittedMessageCount: 1,
+        overflowStrategy: 'truncate_oldest'
+      }
     });
   });
 

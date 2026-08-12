@@ -1872,7 +1872,7 @@ describe('ChatArchiveService', () => {
     const firstAvatar = Buffer.from('first-avatar');
     const firstDataUrl = `data:image/jpeg;base64,${firstAvatar.toString('base64')}`;
     const read = vi.fn(async (storageKey: string) =>
-      storageKey.includes('alice') ? firstAvatar : Buffer.from('second-avatar')
+      storageKey.includes('alice') ? firstAvatar : Buffer.from('other-avatar')
     );
     const service = new ChatArchiveService({
       waArchiveAvatar: {
@@ -1938,6 +1938,18 @@ describe('ChatArchiveService', () => {
     )).resolves.toEqual(new Map([['identity-alice', firstDataUrl]]));
     expect(read).toHaveBeenCalledTimes(1);
     expect(read).toHaveBeenCalledWith('test-bot/avatar-alice.bin');
+
+    read.mockClear();
+    const otherDataUrl = `data:image/jpeg;base64,${Buffer.from('other-avatar').toString('base64')}`;
+    await expect(service.avatarDataUrlsForMessages(
+      [bobMessage, baseMessage],
+      {
+        maxDataUrlCharacters: otherDataUrl.length,
+        prioritizeMessageOrder: true
+      }
+    )).resolves.toEqual(new Map([['identity-bob', otherDataUrl]]));
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(read).toHaveBeenCalledWith('test-bot/avatar-bob.bin');
   });
 
   it('seeds WhatsApp history sync from the oldest archived message for the chat', async () => {

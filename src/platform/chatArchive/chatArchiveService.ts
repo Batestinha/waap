@@ -368,6 +368,7 @@ export interface ChatArchiveAuthorIdentity {
 export type ChatArchiveAvatarDataUrls = Map<string, string>;
 export interface ChatArchiveAvatarLoadOptions {
   maxDataUrlCharacters?: number | undefined;
+  prioritizeMessageOrder?: boolean | undefined;
 }
 
 export interface ChatArchiveMediaSummary {
@@ -2268,9 +2269,19 @@ export class ChatArchiveService {
       },
       orderBy: { wid: 'asc' }
     });
+    const rowByWid = new Map(rows.map((row) => [row.wid, row] as const));
+    const candidates = options.prioritizeMessageOrder
+      ? avatarRefs.flatMap(({ identityId, wid }) => {
+          const row = rowByWid.get(wid);
+          return row ? [{ identityId, row }] : [];
+        })
+      : rows.flatMap((row) => {
+          const identityId = identityIdByWid.get(row.wid);
+          return identityId ? [{ identityId, row }] : [];
+        });
     const avatars = new Map<string, string>();
     let dataUrlCharacters = 0;
-    for (const row of rows) {
+    for (const { identityId, row } of candidates) {
       if (dataUrlCharacters >= maxDataUrlCharacters) {
         break;
       }
@@ -2278,8 +2289,7 @@ export class ChatArchiveService {
         continue;
       }
       const buffer = await this.mediaStore.read(row.storageKey);
-      const identityId = identityIdByWid.get(row.wid);
-      if (buffer && identityId) {
+      if (buffer) {
         const dataUrl = `data:${row.mimeType};base64,${buffer.toString('base64')}`;
         if (dataUrlCharacters + dataUrl.length > maxDataUrlCharacters) {
           continue;
