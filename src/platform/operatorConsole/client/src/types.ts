@@ -548,7 +548,6 @@ export interface ChatArchiveState {
   policy: unknown;
   chats: unknown[];
   historyCandidates?: unknown[];
-  diagnostics?: unknown;
   results: unknown[];
   database?: unknown;
 }

@@ -1655,6 +1655,7 @@ describe('operator console', () => {
     expect(view.statusCode).toBe(200);
     expect(view.headers['content-disposition']).toBe('inline; filename="archive.html"');
     expect(view.headers['content-security-policy']).toContain("default-src 'none'");
+    expect(view.headers['content-security-policy']).toContain("script-src 'none'");
     expect(view.headers['content-security-policy']).toContain("frame-ancestors 'none'");
     expect(view.headers['x-content-type-options']).toBe('nosniff');
     expect(view.headers['referrer-policy']).toBe('no-referrer');
@@ -1875,6 +1876,39 @@ describe('operator console', () => {
       searchDocumentId: 'search-1',
       unexpected: true
     })).rejects.toThrow();
+  });
+
+  it('omits retained technical diagnostics from chat archive browse metadata', async () => {
+    const operations = new OperatorConsoleOperationsService(
+      {} as never,
+      appConfig({ WHATSAPP_ACCOUNT_ID: 'docker-local' })
+    );
+    const listChats = vi.fn(async () => [{ chatId: 'group@g.us', chatDisplayName: 'Launch Group' }]);
+    const internals = operations as unknown as {
+      resolveRuntimeContext(input: unknown): Promise<{ runtimeBindingId: string }>;
+      configForRuntime(context: unknown): Record<string, unknown>;
+      runtimeConfigForRuntime(context: unknown): { chatArchivePolicy(config: unknown): Promise<unknown> };
+      chatArchiveForRuntime(context: unknown): { listChats: typeof listChats };
+      archiveHistoryCandidatesForRuntime(context: unknown): Promise<unknown[]>;
+    };
+    vi.spyOn(operations, 'databaseStatus').mockResolvedValue({ ok: true } as never);
+    vi.spyOn(internals, 'resolveRuntimeContext').mockResolvedValue({ runtimeBindingId: 'binding-a' });
+    vi.spyOn(internals, 'configForRuntime').mockReturnValue({});
+    vi.spyOn(internals, 'runtimeConfigForRuntime').mockReturnValue({
+      chatArchivePolicy: vi.fn(async () => ({ enabled: true }))
+    });
+    vi.spyOn(internals, 'chatArchiveForRuntime').mockReturnValue({ listChats });
+    vi.spyOn(internals, 'archiveHistoryCandidatesForRuntime').mockResolvedValue([]);
+
+    const result = await operations.chatArchiveBrowse({ runtimeBindingId: 'binding-a' });
+
+    expect(result).toMatchObject({
+      chats: [{ chatId: 'group@g.us', chatDisplayName: 'Launch Group' }],
+      historyCandidates: [],
+      results: []
+    });
+    expect(result).not.toHaveProperty('diagnostics');
+    expect(listChats).toHaveBeenCalledOnce();
   });
 
   it('serves non-empty static operator-console assets', async () => {
@@ -4216,6 +4250,8 @@ describe('operator console', () => {
     expect(app).toContain('archiveExportUrl({');
     expect(app).toContain('aria-label="Open rich HTML archive"');
     expect(app).toContain('Open rich HTML');
+    expect(app).not.toContain('Retained Technical Diagnostics');
+    expect(app).not.toContain('function ArchiveDiagnostics');
     expect(app).toContain('target="_blank"');
     expect(app).toContain('rel="noopener noreferrer"');
     expect(app).not.toContain("window.open(exportUrl('html', 'inline')");

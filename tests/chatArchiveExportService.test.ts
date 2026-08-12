@@ -392,6 +392,148 @@ describe('ChatArchiveExportService', () => {
     expect(html).toContain('Last part');
   });
 
+  it('paginates a rich HTML document after 50 timeline entries without duplicating or dropping messages', async () => {
+    const archived = Array.from({ length: 101 }, (_, index) => message(`ui-page-entry-${String(index).padStart(3, '0')}`, {
+      searchDocumentId: `search-ui-page-${index}`,
+      waMessageId: `row-ui-page-${index}`,
+      waMsgId: `msg-ui-page-${index}`,
+      timestamp: new Date(Date.UTC(2026, 5, 1, 10, 0, index))
+    }));
+    const service = new ChatArchiveExportService({
+      listChats: vi.fn(async () => [{ chatId: 'group@g.us', chatDisplayName: 'Launch Group' }]),
+      listMessages: vi.fn(async () => archived)
+    } as never, { canReadChat: vi.fn(async () => true) } as never);
+
+    const html = (await service.exportChat({
+      actorWid: 'member@c.us',
+      chatId: 'group@g.us',
+      format: 'html'
+    })).buffer.toString('utf8');
+
+    expect(html).toContain('aria-label="Message page navigation"');
+    expect(html).toContain('aria-label="Message page 1 of 3"');
+    expect(html).toContain('aria-label="Message page 2 of 3"');
+    expect(html).toContain('aria-label="Message page 3 of 3"');
+    expect(html).toContain('Page 1 of 3');
+    expect(html).toContain('Page 2 of 3');
+    expect(html).toContain('Page 3 of 3');
+    expect(html).toContain('id="archive-view-message-page-1"');
+    expect(html).toContain('id="archive-view-message-page-2" tabindex="-1" aria-label="Viewing message page 2 of 3"');
+    expect(html).toContain('href="#archive-view-message-page-2" aria-label="Next message page"');
+    expect(html).toContain('href="#archive-view-message-page-3" aria-label="Next message page"');
+    expect(html).toContain('href="#archive-view-message-all">Show all</a>');
+    expect(html).toContain('Previous message page');
+    expect(html).toContain('Next message page');
+    expect(html).toContain('@media print');
+    expect(html).toContain('#messages-panel, .archive-message-page { display: block !important; }');
+    expect(html).toContain('.message-pagination, .message-pagination-all { display: none !important; }');
+    expect(html).toContain('#archive-view-media:target ~ #media-panel { display: block !important; }');
+    expect(html).toContain('<meta http-equiv="Content-Security-Policy"');
+    expect(html).toContain("script-src 'none'");
+    expect(html).not.toContain('<script');
+    for (const row of archived) {
+      expect(occurrences(html, row.bodyText)).toBe(1);
+    }
+    expect(html.indexOf('ui-page-entry-049')).toBeLessThan(html.indexOf('aria-label="Message page 2 of 3"'));
+    expect(html.indexOf('aria-label="Message page 2 of 3"')).toBeLessThan(html.indexOf('ui-page-entry-050'));
+    expect(html.indexOf('ui-page-entry-099')).toBeLessThan(html.indexOf('aria-label="Message page 3 of 3"'));
+    expect(html.indexOf('aria-label="Message page 3 of 3"')).toBeLessThan(html.indexOf('ui-page-entry-100'));
+  });
+
+  it('keeps a one-page rich HTML archive free of redundant page controls', async () => {
+    const archived = Array.from({ length: 50 }, (_, index) => message(`single-ui-page-${String(index).padStart(3, '0')}`, {
+      searchDocumentId: `search-single-ui-page-${index}`,
+      waMessageId: `row-single-ui-page-${index}`,
+      waMsgId: `msg-single-ui-page-${index}`,
+      timestamp: new Date(Date.UTC(2026, 5, 1, 10, 0, index))
+    }));
+    const service = new ChatArchiveExportService({
+      listChats: vi.fn(async () => [{ chatId: 'group@g.us', chatDisplayName: 'Launch Group' }]),
+      listMessages: vi.fn(async () => archived)
+    } as never, { canReadChat: vi.fn(async () => true) } as never);
+
+    const html = (await service.exportChat({
+      actorWid: 'member@c.us',
+      chatId: 'group@g.us',
+      format: 'html'
+    })).buffer.toString('utf8');
+
+    expect(html).toContain('single-ui-page-000');
+    expect(html).toContain('single-ui-page-049');
+    expect(html).not.toContain('aria-label="Message page navigation"');
+    expect(html).not.toContain('Page 1 of 1');
+  });
+
+  it('retains the media tab and its conversation switch when the message view is paginated', async () => {
+    const attachment = retainedMedia('page-two-image', 'page-two.jpg', 'image/jpeg', 3);
+    const archived = Array.from({ length: 51 }, (_, index) => message(`media-page-entry-${String(index).padStart(3, '0')}`, {
+      searchDocumentId: `search-media-page-${index}`,
+      waMessageId: `row-media-page-${index}`,
+      waMsgId: `msg-media-page-${index}`,
+      timestamp: new Date(Date.UTC(2026, 5, 1, 10, 0, index)),
+      ...(index === 50
+        ? { messageType: 'image', hasMedia: true, media: [attachment] }
+        : {})
+    }));
+    const service = new ChatArchiveExportService({
+      listChats: vi.fn(async () => [{ chatId: 'group@g.us', chatDisplayName: 'Launch Group' }]),
+      listMessages: vi.fn(async () => archived),
+      getMediaDownload: vi.fn(async () => ({
+        media: attachment,
+        chatId: 'group@g.us',
+        buffer: Buffer.from('img')
+      }))
+    } as never, { canReadChat: vi.fn(async () => true) } as never);
+
+    const html = (await service.exportChat({
+      actorWid: 'member@c.us',
+      chatId: 'group@g.us',
+      format: 'html'
+    })).buffer.toString('utf8');
+
+    expect(html).toContain('Page 2 of 2');
+    expect(html).toContain('Media (1)');
+    expect(html).toContain('id="media-panel"');
+    expect(html).toContain('class="media-conversation-link" href="#archive-view-message-page-2">Show messages · Page 2</a>');
+    expect(occurrences(html, 'data:image/jpeg;base64,aW1n')).toBe(1);
+    expect(occurrences(html, 'page-two.jpg')).toBeGreaterThanOrEqual(1);
+  });
+
+  it('resets in-document page numbering inside each multipart HTML archive document', async () => {
+    const archived = Array.from({ length: 102 }, (_, index) => message(`multipart-ui-page-${String(index).padStart(3, '0')}`, {
+      searchDocumentId: `search-multipart-ui-${index}`,
+      waMessageId: `row-multipart-ui-${index}`,
+      waMsgId: `msg-multipart-ui-${index}`,
+      timestamp: new Date(Date.UTC(2026, 5, 1, 10, 0, index))
+    }));
+    const service = new ChatArchiveExportService({
+      listChats: vi.fn(async () => [{ chatId: 'group@g.us', chatDisplayName: 'Launch Group' }]),
+      listMessages: vi.fn(async () => archived)
+    } as never, { canReadChat: vi.fn(async () => true) } as never);
+
+    const set = await service.exportChatSet({
+      actorWid: 'member@c.us',
+      chatId: 'group@g.us',
+      format: 'html',
+      maxTimelineEntriesPerPart: 51
+    });
+
+    expect(set.documents).toHaveLength(2);
+    const [first, second] = set.documents.map((document) => document.buffer.toString('utf8')) as [string, string];
+    expect(first).toContain('Part 1 of 2');
+    expect(second).toContain('Part 2 of 2');
+    for (const html of [first, second]) {
+      expect(html).toContain('Page 1 of 2');
+      expect(html).toContain('Page 2 of 2');
+      expect(html).toContain('id="archive-view-message-page-1"');
+      expect(html).toContain('id="archive-view-message-page-2"');
+    }
+    expect(first).toContain('multipart-ui-page-000');
+    expect(first).not.toContain('multipart-ui-page-051');
+    expect(second).toContain('multipart-ui-page-051');
+    expect(second).toContain('multipart-ui-page-101');
+  });
+
   it('uses 500 timeline entries as the default HTML part boundary', async () => {
     const archived = Array.from({ length: 501 }, (_, index) => message(`default-boundary-${index}`, {
       searchDocumentId: `search-default-${index}`,
