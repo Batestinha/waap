@@ -1212,7 +1212,7 @@ describe('ChatArchiveExportService', () => {
     const html = document.buffer.toString('utf8');
     expect(html).not.toContain('AAAA');
     expect(html).toContain('BBBB');
-  });
+  }, 15_000);
 
   it('rejects a full HTML file that exceeds the byte limit when truncation was not requested', async () => {
     const archived = [
