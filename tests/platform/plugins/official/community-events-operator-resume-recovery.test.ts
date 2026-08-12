@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { I18nService } from '../../../../src/platform/i18n';
 import { logger } from '../../../../src/platform/logging/logger';
 import {
@@ -62,7 +62,14 @@ import {
 import { MemoryPluginDataStore } from './testUtils';
 
 describe('operator event provisioning resume recovery', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it('hydrates a legacy creator reference, resumes its claimed receipt once, skips settings, and links the exact existing child', async () => {
+    const now = new Date('2026-08-11T10:00:00.000Z');
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(now);
     const rootDir = mkdtempSync(path.join(tmpdir(), 'events-creator-receipt-resume-'));
     try {
       await migratePluginDatabases({
@@ -82,7 +89,6 @@ describe('operator event provisioning resume recovery', () => {
         const eventId = 'evt-legacy-creator-receipt-resume';
         const subgroupChatId = 'legacy-creator-child@g.us';
         const generation = 'legacy-creator-receipt-generation';
-        const now = new Date('2026-08-11T10:00:00.000Z');
         const db = eventsDatabase(registry);
         insertEvent(db, {
           ...failedKnownChildEvent({
@@ -320,6 +326,9 @@ describe('operator event provisioning resume recovery', () => {
   });
 
   it('configures once, then schedules link-only reconciliation and halts the exact claim', async () => {
+    const initialNow = new Date('2026-08-09T14:00:00.000Z');
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(initialNow);
     const rootDir = mkdtempSync(path.join(tmpdir(), 'events-operator-resume-'));
     try {
       await migratePluginDatabases({
@@ -336,7 +345,6 @@ describe('operator event provisioning resume recovery', () => {
         declarations: eventsDatabases
       });
       try {
-        const initialNow = new Date('2026-08-09T14:00:00.000Z');
         const eventId = 'evt-operator-resume';
         const subgroupChatId = 'operator-resume-child@g.us';
         const generation = 'operator-resume-generation';
@@ -405,6 +413,7 @@ describe('operator event provisioning resume recovery', () => {
           .toBe(verifyAt.getTime() + EVENT_PROVISIONING_LINK_VERIFY_ONLY_DELAY_MS);
 
         const mutationAt = new Date(verifyAt.getTime() + 60_000);
+        vi.setSystemTime(mutationAt);
         const mutationResult = await resumeEventProvisioningFromOperator({
           context,
           scopeId: 'scope-1',
@@ -424,6 +433,7 @@ describe('operator event provisioning resume recovery', () => {
           .toBe(mutationAt.getTime() + EVENT_PROVISIONING_LINK_MUTATION_ALLOWED_DELAY_MS);
 
         const operatorAt = new Date(mutationAt.getTime() + 60_000);
+        vi.setSystemTime(operatorAt);
         const operatorResult = await resumeEventProvisioningFromOperator({
           context,
           scopeId: 'scope-1',
