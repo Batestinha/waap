@@ -1,7 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FlowPromptStatus, FlowSessionStatus, PollSelectionRule, type PrismaClient } from '@prisma/client';
 import type { AuditLogger, AuditRecordInput } from '../src/platform/audit/auditLog';
-import { FlowPromptManager } from '../src/adminBot/flows/flowPromptManager';
+import {
+  FLOW_PROMPT_BACK_OPTION_ID,
+  FlowPromptManager
+} from '../src/adminBot/flows/flowPromptManager';
 import { runtimeBoundPromptSubjectType } from '../src/adminBot/flows/runtimeBoundPrompt';
 import {
   WHATSAPP_POLL_MAX_OPTION_CODEPOINTS,
@@ -21,6 +24,115 @@ describe('FlowPromptManager', () => {
   afterEach(() => {
     vi.useRealTimers();
   });
+
+  it.each([
+    { exclusive: undefined, suppressLockNotice: true },
+    { exclusive: true, suppressLockNotice: undefined }
+  ] as const)('rejects an unsafe Back control: %o', async (metadata) => {
+    const fixture = createFlowPromptFixture();
+
+    await expect(fixture.manager.prompt({
+      purpose: 'test.decision',
+      subjectId: 'subject-1',
+      question: 'Choose one',
+      options: [
+        { id: FLOW_PROMPT_BACK_OPTION_ID, label: 'Go back', control: 'back', ...metadata },
+        { id: 'continue', label: 'Continue' }
+      ],
+      recipientWids: ['owner@c.us'],
+      eligibleVoterIdentityIds: ['identity:owner@c.us'],
+      selectionRule: PollSelectionRule.SINGLE
+    }, new MockTransportAdapter())).rejects.toThrow(
+      'FlowPrompt Back controls must be exclusive and suppress lock notices.'
+    );
+    expect(fixture.flowPrompts).toEqual([]);
+  });
+
+  it.each([
+    {
+      options: [
+        { ...flowBackOption(), id: 'back' },
+        { id: 'continue', label: 'Continue' }
+      ],
+      error: `FlowPrompt Back controls must use option id ${FLOW_PROMPT_BACK_OPTION_ID}.`
+    },
+    {
+      options: [
+        { id: 'continue', label: 'Continue' },
+        flowBackOption()
+      ],
+      error: 'FlowPrompt Back controls must be the first option.'
+    }
+  ] as const)('rejects a non-canonical Back option: $error', async ({ options, error }) => {
+    const fixture = createFlowPromptFixture();
+    await expect(fixture.manager.prompt({
+      purpose: 'test.decision',
+      ...flowSessionPromptOwnership(),
+      question: 'Choose one',
+      options: [...options],
+      recipientWids: ['owner@c.us'],
+      eligibleVoterIdentityIds: ['identity:owner@c.us']
+    }, new MockTransportAdapter())).rejects.toThrow(error);
+    expect(fixture.flowPrompts).toEqual([]);
+  });
+
+  it('reserves the canonical Back option id from ordinary and free-text options', async () => {
+    const fixture = createFlowPromptFixture();
+    const expected = `FlowPrompt option id ${FLOW_PROMPT_BACK_OPTION_ID} is reserved for the Back control.`;
+    const promptBase = {
+      purpose: 'test.decision',
+      subjectId: 'subject-1',
+      question: 'Choose one',
+      recipientWids: ['owner@c.us'],
+      eligibleVoterIdentityIds: ['identity:owner@c.us']
+    };
+
+    await expect(fixture.manager.prompt({
+      ...promptBase,
+      options: [{ id: FLOW_PROMPT_BACK_OPTION_ID, label: 'Business option' }]
+    }, new MockTransportAdapter())).rejects.toThrow(expected);
+    await expect(fixture.manager.prompt({
+      ...promptBase,
+      options: [],
+      freeTextOption: { id: FLOW_PROMPT_BACK_OPTION_ID }
+    }, new MockTransportAdapter())).rejects.toThrow(expected);
+    expect(fixture.flowPrompts).toEqual([]);
+  });
+
+  it('rejects Back controls outside the exact engine-owned FlowSession prompt shape', async () => {
+    const fixture = createFlowPromptFixture(undefined, 'runtime-1');
+    const promptBase = {
+      purpose: 'test.decision',
+      question: 'Choose one',
+      options: [flowBackOption(), { id: 'continue', label: 'Continue' }],
+      recipientWids: ['owner@c.us'],
+      eligibleVoterIdentityIds: ['identity:owner@c.us']
+    };
+
+    await expect(fixture.manager.prompt({
+      ...promptBase,
+      subjectId: 'subject-1'
+    }, new MockTransportAdapter())).rejects.toThrow(
+      'FlowPrompt Back controls require an exact session-owned prompt identity.'
+    );
+    await expect(fixture.manager.prompt({
+      ...promptBase,
+      ...flowSessionPromptOwnership('runtime-2')
+    }, new MockTransportAdapter())).rejects.toThrow(
+      'FlowPrompt Back controls require the runtime-bound FlowSession subject.'
+    );
+    expect(fixture.flowPrompts).toEqual([]);
+
+    const unboundManagerFixture = createFlowPromptFixture();
+    await expect(unboundManagerFixture.manager.prompt({
+      ...promptBase,
+      ...flowSessionPromptOwnership('runtime-2')
+    }, new MockTransportAdapter())).rejects.toThrow(
+      'FlowSession flow-session-1 is not active for prompt creation.'
+    );
+    expect(unboundManagerFixture.flowPrompts).toEqual([]);
+  });
+
   it('uses submitted numbered text instead of polls for private multiple-choice prompts', async () => {
     const fixture = createFlowPromptFixture();
     const transport = new MockTransportAdapter();
@@ -489,6 +601,195 @@ describe('FlowPromptManager', () => {
     });
   });
 
+  it('treats Back as an exclusive multiple-choice control and preserves it in recovered locks', async () => {
+    const fixture = createFlowPromptFixture(undefined, 'runtime-1');
+    const transport = new MockTransportAdapter();
+
+    const prompt = await fixture.manager.prompt({
+      purpose: 'test.decision',
+      ...flowSessionPromptOwnership(),
+      question: 'Choose options',
+      options: [
+        flowBackOption(),
+        { id: 'o1', label: 'Option 1' },
+        { id: 'o2', label: 'Option 2' },
+        { id: 'o3', label: 'Option 3' }
+      ],
+      recipientWids: ['owner@c.us'],
+      eligibleVoterIdentityIds: ['identity:owner@c.us'],
+      selectionRule: PollSelectionRule.MULTIPLE,
+      minSelections: 2,
+      maxSelections: 2
+    }, transport);
+
+    expect(fixture.flowPrompts[0]?.optionsJson[0]).toMatchObject({
+      id: FLOW_PROMPT_BACK_OPTION_ID,
+      label: 'Go back',
+      number: 1,
+      control: 'back',
+      exclusive: true,
+      suppressLockNotice: true
+    });
+    expect(transport.sentMessages[1]).toMatchObject({
+      kind: 'text',
+      payload: {
+        text: '*1*) Go back\n*2*) Option 1\n*3*) Option 2\n*4*) Option 3\n\nSend between 2 and 2 numbers in one message, for example 2 3.\n\nChoose “Go back” by itself to return to the previous step.'
+      }
+    });
+
+    await expect(fixture.manager.observePlainReply({
+      chatId: 'owner@c.us',
+      voterWid: 'owner@c.us',
+      body: '1 2',
+      transport
+    })).resolves.toEqual({ handled: true, locked: false, reason: 'invalid_selection' });
+    expect(fixture.flowPrompts[0]?.status).toBe(FlowPromptStatus.OPEN);
+    expect(fixture.votes).toEqual([]);
+    expect(transport.sentMessages.at(-1)).toMatchObject({
+      kind: 'text',
+      payload: {
+        text: 'To go back, select option 1 by itself.\n\nSend between 2 and 2 numbers in one message, for example 2 3.\n\nChoose “Go back” by itself to return to the previous step.'
+      }
+    });
+
+    const result = await fixture.manager.observePlainReply({
+      chatId: 'owner@c.us',
+      voterWid: 'owner@c.us',
+      body: '1',
+      transport
+    });
+    expect(result).toMatchObject({
+      handled: true,
+      locked: true,
+      lock: {
+        selectedOptions: [{
+          id: FLOW_PROMPT_BACK_OPTION_ID,
+          label: 'Go back',
+          number: 1,
+          control: 'back',
+          exclusive: true,
+          suppressLockNotice: true
+        }]
+      }
+    });
+    expect(transport.sentMessages).toHaveLength(3);
+
+    await expect(fixture.manager.getLockedPromptLock(prompt.flowPromptId)).resolves.toMatchObject({
+      selectedOptions: [{
+        id: FLOW_PROMPT_BACK_OPTION_ID,
+        label: 'Go back',
+        number: 1,
+        control: 'back',
+        exclusive: true,
+        suppressLockNotice: true
+      }]
+    });
+  });
+
+  it('preserves Back metadata through a poll lock and suppresses its lock notice', async () => {
+    const fixture = createFlowPromptFixture(undefined, 'runtime-1');
+    const transport = new MockTransportAdapter();
+    const prompt = await fixture.manager.prompt({
+      purpose: 'test.decision',
+      ...flowSessionPromptOwnership(),
+      question: 'Choose one',
+      options: [
+        flowBackOption(),
+        { id: 'continue', label: 'Continue' }
+      ],
+      recipientWids: ['owner@c.us'],
+      eligibleVoterIdentityIds: ['identity:owner@c.us'],
+      selectionRule: PollSelectionRule.SINGLE
+    }, transport);
+
+    expect(transport.sentMessages).toMatchObject([
+      {
+        kind: 'poll',
+        payload: {
+          question: 'Choose one',
+          options: ['1) Go back', '2) Continue']
+        }
+      },
+      {
+        kind: 'text',
+        payload: {
+          text: 'Vote for one option in the poll above. Your first valid choice is final. You can also reply with the option number.\n\nChoose “Go back” to return to the previous step.'
+        }
+      }
+    ]);
+
+    const pollMessageId = fixture.messages.find((message) => message.messageKind === 'poll')?.pollWaMsgId ?? '';
+    const result = await fixture.manager.observeVote(
+      pollVote(pollMessageId, 'owner@c.us', '1) Go back', 1),
+      transport
+    );
+    expect(result).toMatchObject({
+      handled: true,
+      locked: true,
+      lock: {
+        selectedOptions: [{
+          id: FLOW_PROMPT_BACK_OPTION_ID,
+          label: 'Go back',
+          number: 1,
+          control: 'back',
+          exclusive: true,
+          suppressLockNotice: true
+        }]
+      }
+    });
+    expect(transport.sentMessages).toHaveLength(2);
+    await expect(fixture.manager.getLockedPromptLock(prompt.flowPromptId)).resolves.toMatchObject({
+      selectedOptions: [{ control: 'back', exclusive: true, suppressLockNotice: true }]
+    });
+  });
+
+  it.each([
+    {
+      name: 'names-only exact rendered option',
+      selectedOptionNames: ['2) Go back'],
+      selectedOptionNumbers: []
+    },
+    {
+      name: 'number plus ambiguous bare label',
+      selectedOptionNames: ['Go back'],
+      selectedOptionNumbers: [2]
+    }
+  ])('resolves a Back-label poll collision by $name', async ({ selectedOptionNames, selectedOptionNumbers }) => {
+    const fixture = createFlowPromptFixture(undefined, 'runtime-1');
+    const transport = new MockTransportAdapter();
+    await fixture.manager.prompt({
+      purpose: 'test.decision',
+      ...flowSessionPromptOwnership(),
+      question: 'Choose one',
+      options: [
+        flowBackOption(),
+        { id: 'business-go-back', label: 'Go back' }
+      ],
+      recipientWids: ['owner@c.us'],
+      eligibleVoterIdentityIds: ['identity:owner@c.us'],
+      selectionRule: PollSelectionRule.SINGLE
+    }, transport);
+    const pollMessageId = fixture.messages.find((message) => message.messageKind === 'poll')?.pollWaMsgId ?? '';
+    const vote = pollVote(pollMessageId, 'owner@c.us', selectedOptionNames[0]!, 2);
+
+    const result = await fixture.manager.observeVote({
+      ...vote,
+      selectedOptionNames,
+      selectedOptionNumbers
+    }, transport);
+
+    expect(result).toMatchObject({
+      handled: true,
+      locked: true,
+      lock: {
+        selectedOptions: [{ id: 'business-go-back', label: 'Go back', number: 2 }]
+      }
+    });
+    expect(fixture.flowPrompts[0]).toMatchObject({
+      lockedOptionIdsJson: ['business-go-back']
+    });
+  });
+
   it('refuses to lock a multiple-choice prompt from a poll vote', async () => {
     const fixture = createFlowPromptFixture();
     const transport = new MockTransportAdapter();
@@ -666,8 +967,10 @@ describe('FlowPromptManager', () => {
   });
 
   it.each([
+    ['plain', '/back'],
     ['plain', '/cancel'],
     ['plain', '/stop'],
+    ['quoted', '/back'],
     ['quoted', '/cancel'],
     ['quoted', '/stop']
   ] as const)('passes %s %s through without changing strict choice prompts', async (replyKind, body) => {
@@ -2399,6 +2702,28 @@ function numberedOptions(count: number) {
     id: `o${index + 1}`,
     label: `Option ${index + 1}`
   }));
+}
+
+function flowBackOption(label = 'Go back') {
+  return {
+    id: FLOW_PROMPT_BACK_OPTION_ID,
+    label,
+    control: 'back' as const,
+    exclusive: true as const,
+    suppressLockNotice: true as const
+  };
+}
+
+function flowSessionPromptOwnership(runtimeBindingId = 'runtime-1') {
+  return {
+    flowSessionId: 'flow-session-1',
+    stepId: 'choice',
+    subjectType: runtimeBoundPromptSubjectType({
+      runtimeBindingId,
+      subjectType: 'FlowSession'
+    }),
+    subjectId: 'flow-session-1'
+  };
 }
 
 function pollVote(pollWaMsgId: string, voterWid: string, optionName: string, optionNumber: number): PollVoteEvent {

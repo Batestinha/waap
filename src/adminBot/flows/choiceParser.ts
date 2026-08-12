@@ -3,6 +3,7 @@ import type { TranslateFn } from '../../platform/i18n';
 export interface ChoiceReplyOption {
   label: string;
   number: number;
+  exclusive?: true | undefined;
 }
 
 export type ChoiceReplyError =
@@ -10,6 +11,7 @@ export type ChoiceReplyError =
   | { code: 'unrecognized' }
   | { code: 'ambiguous_label' }
   | { code: 'out_of_range'; choices: number[]; optionCount: number }
+  | { code: 'exclusive_selection'; choice: number }
   | { code: 'min_selections'; count: number }
   | { code: 'max_selections'; count: number };
 
@@ -81,6 +83,10 @@ export function renderChoiceReplyError(error: ChoiceReplyError, t: TranslateFn):
         choices: error.choices.join(', '),
         count: String(error.optionCount)
       });
+    case 'exclusive_selection':
+      return t('core.flow.choice.exclusiveSelection', {
+        choice: String(error.choice)
+      });
     case 'min_selections':
       return t('core.flow.choice.minSelections', { count: String(error.count) });
     case 'max_selections':
@@ -102,8 +108,24 @@ function validateSelectionCount(
   selections: number[],
   options: ChoiceReplyParseOptions
 ): ChoiceReplyParseResult {
+  const exclusiveSelection = selections
+    .map((selection) => options.options.find((option) => option.number === selection))
+    .find((option) => option?.exclusive === true);
+  if (exclusiveSelection) {
+    if (selections.length === 1) {
+      return { ok: true, selections };
+    }
+    return {
+      ok: false,
+      error: {
+        code: 'exclusive_selection',
+        choice: exclusiveSelection.number
+      }
+    };
+  }
   const minSelections = options.minSelections ?? 1;
-  const maxSelections = options.maxSelections ?? options.options.length;
+  const maxSelections = options.maxSelections
+    ?? options.options.filter((option) => option.exclusive !== true).length;
   if (selections.length < minSelections) {
     return { ok: false, error: { code: 'min_selections', count: minSelections } };
   }

@@ -327,7 +327,7 @@ RBAC roles include `subowner`, `scope_admin`, `trusted_member`, `member`, and `g
 
 `FlowPrompt` is FlowEngine's transactional choice primitive. Use it when a flow or command needs one or more humans to choose option(s), whether the result advances a flow step or commits a system action. Private single-choice prompts prefer native WhatsApp polls; multiple-choice prompts require one submitted numbered text reply because WhatsApp multiple-answer polls have no final-submit event.
 
-Durable FlowEngine sessions expose `/cancel` when their first prompt is delivered. Choice-first sessions use a localized, durable preface so the escape instruction survives retry and restart; text and confirmation starts include it in their existing prompt help. Standalone `FlowPrompt` calls do not receive flow-session guidance automatically.
+Durable FlowEngine sessions expose `/cancel` when their first prompt is delivered. Choice-first sessions use a localized, durable preface so the escape instruction survives retry and restart; text and confirmation starts include it in their existing prompt help. After a flow advances beyond its first step, `/back` returns to the previous step while `/cancel` still cancels the entire session. Exact `/back` is core-owned: without an active FlowEngine session it reports that there is no active flow instead of reaching plugin or unknown-command routing. Standalone `FlowPrompt` calls do not receive flow-session guidance or navigation controls automatically.
 
 FlowPrompt rules:
 
@@ -337,6 +337,9 @@ FlowPrompt rules:
 - `MULTIPLE` prompts never use native polls. They render numbered text with an explicit minimum/maximum and lock only after the voter submits all choices in one reply, such as `2 3 4 11`.
 - Poll selections and readback reconciliation are accepted for `SINGLE` prompts. Numbered text replies work for both rules and accept generous separators such as spaces, commas, semicolons, slashes, pipes, plus signs, ampersands, and `and`.
 - Every choice delivery includes localized instructions appropriate to its form: vote in the poll, send one number, or send all required numbers in one message. In groups, text instructions tell the voter to reply to the choice message so the answer is associated with the prompt.
+- Every non-root FlowEngine choice step puts the localized **Go back** control first. Root choices do not offer it. On `MULTIPLE` prompts, Go back must be the only selected option; combining it with business choices leaves the prompt open and returns localized corrective guidance.
+- Non-choice FlowEngine steps beyond the root accept the exact `/back` command. Plain text such as `back` is not a navigation control and remains an ordinary answer (or an invalid choice) according to the current step.
+- Going back restores the prior value of the answer being revisited, redraws that step, and leaves earlier completed answers intact. Sessions created before navigation checkpoints were deployed can go back only across steps completed after the deployment; reaching that pre-deployment boundary reports that the user is already at the first available step.
 - Text replies may use a displayed number or an exact, uniquely matching option label. Invalid, ambiguous, out-of-range, or incomplete replies receive localized corrective guidance and leave the prompt open.
 - The first valid eligible voter selection that satisfies the selection rule locks the FlowPrompt. Later vote changes are ignored.
 - After lock, the bot echoes the locked choice(s) in each recipient chat, quoting the relevant choice message where possible. Flow-owned prompts advance the active flow; command-owned prompts dispatch through FlowEngine prompt handlers.

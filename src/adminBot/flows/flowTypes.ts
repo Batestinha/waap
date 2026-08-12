@@ -59,10 +59,23 @@ export interface FlowDefinition {
   steps: Record<string, FlowStep>;
 }
 
+export interface FlowNavigationCheckpoint {
+  /** Step whose successful answer created this checkpoint. */
+  stepId: string;
+  /** Distinguishes an absent value from a previously stored JSON value. */
+  priorValuePresent: boolean;
+  priorValue?: unknown;
+}
+
 export interface FlowState {
   currentStepId: string;
   history: string[];
   data: Record<string, unknown>;
+  /**
+   * Durable reversible path. Older sessions intentionally omit this field and
+   * therefore treat their current step as a hard navigation boundary.
+   */
+  navigationStack?: FlowNavigationCheckpoint[] | undefined;
   /**
    * Durable evidence for the session's first prompt. Unlike
    * `promptDelivery`, this record is never replaced when the flow advances.
@@ -110,6 +123,7 @@ export type FlowInputResolution =
   | { status: 'continue'; state: FlowState; nextStep: FlowStep }
   | { status: 'complete'; state: FlowState; reply: string }
   | { status: 'cancelled'; state: FlowState; reply: string }
+  | { status: 'back'; state: FlowState }
   | { status: 'error'; state: FlowState; reply: string };
 
 export interface FlowRuntimeInput {

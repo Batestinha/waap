@@ -1,4 +1,12 @@
-import { ChatContext, FlowPromptStatus, FlowSessionStatus, PollSelectionRule, Prisma, type PrismaClient } from '@prisma/client';
+import {
+  ChatContext,
+  FlowPromptStatus,
+  FlowSessionStatus,
+  PollSelectionRule,
+  Prisma,
+  type FlowSession,
+  type PrismaClient
+} from '@prisma/client';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { prisma } from '../../platform/db/prisma';
@@ -21,6 +29,7 @@ import { IdentityAddressService } from '../../platform/identity/identityAddressS
 import { requireStableIdentityAddress, type MessageActor } from '../../platform/identity/messageActor';
 import { parseChoiceReply, renderChoiceReplyError } from './choiceParser';
 import {
+  FLOW_PROMPT_BACK_OPTION_ID,
   FlowPromptManager,
   type FlowPromptExpirationResult,
   type FlowPromptLock,
@@ -33,6 +42,7 @@ import type {
   FlowDefinition,
   FlowInitialPromptDelivery,
   FlowInputResolution,
+  FlowNavigationCheckpoint,
   FlowState,
   FlowStep,
   FlowStepPromptDelivery
@@ -369,7 +379,7 @@ export class FlowEngine {
         const definition = await this.definitionForSession(session, rawDefinition);
         const step = flowStepForState(rawStep, state);
         await this.scheduleSessionExpiry(session.id, session.expiresAt);
-        await this.replaceMenuOptions(session.id, step);
+        await this.replaceMenuOptions(session.id, step, state, definition.t);
         await this.deliverStepPrompt(session, definition, step, state, this.transport, true);
       } catch {
         return false;
@@ -578,7 +588,7 @@ export class FlowEngine {
         const definition = await this.definitionForSession(session, rawDefinition);
         const step = flowStepForState(rawStep, state);
         await this.scheduleSessionExpiry(session.id, session.expiresAt);
-        await this.replaceMenuOptions(session.id, step);
+        await this.replaceMenuOptions(session.id, step, state, definition.t);
         const deliveryResult = await this.deliverStepPrompt(
           session,
           definition,
@@ -661,6 +671,153 @@ export class FlowEngine {
       }
     }
     return { discovered: locks.length, handled, failed };
+  }
+
+  private async recoverBackPromptLocks(input: {
+    purpose: string;
+    limit: number;
+    transport?: TransportAdapter | undefined;
+  }): Promise<BackPromptLockRecoveryResult> {
+    if (!this.transportReady) {
+      return { discovered: 0, handled: 0, skipped: 0, failed: 0 };
+    }
+    const rows = await this.db.flowPrompt.findMany({
+      where: {
+        purpose: input.purpose,
+        status: FlowPromptStatus.LOCKED,
+        subjectType: runtimeBoundPromptSubjectType({
+          runtimeBindingId: this.runtimeBindingId,
+          subjectType: 'FlowSession'
+        }),
+        lockedOptionIdsJson: {
+          equals: [FLOW_PROMPT_BACK_OPTION_ID] as Prisma.InputJsonValue
+        }
+      },
+      orderBy: { lockedAt: 'asc' },
+      take: input.limit,
+      select: {
+        id: true,
+        purpose: true,
+        flowSessionId: true,
+        stepId: true,
+        subjectType: true,
+        subjectId: true,
+        deliveryKey: true,
+        lockedOptionIdsJson: true,
+        lockedByIdentityId: true
+      }
+    });
+    let handled = 0;
+    let skipped = 0;
+    let failed = 0;
+    for (const row of rows) {
+      try {
+        const lock = await this.getLockedPromptLock(row.id);
+        if (!lock || lock.selectedOptions.length !== 1 || !isBackControlOption(lock.selectedOptions[0]!)) {
+          if (await this.terminalizeBackRecoveryCandidate(row)) {
+            skipped += 1;
+          } else {
+            failed += 1;
+          }
+          continue;
+        }
+        if (await this.dispatchPromptLockForRecovery(lock, input.transport ?? this.transport)) {
+          handled += 1;
+          continue;
+        }
+        if (
+          await this.backRecoveryCandidateIsPermanentlyStale(row, lock)
+          && await this.terminalizeBackRecoveryCandidate(row)
+        ) {
+          skipped += 1;
+        } else {
+          failed += 1;
+        }
+      } catch {
+        failed += 1;
+      }
+    }
+    return { discovered: rows.length, handled, skipped, failed };
+  }
+
+  private async backRecoveryCandidateIsPermanentlyStale(
+    candidate: BackPromptRecoveryCandidate,
+    lock: FlowPromptLock
+  ): Promise<boolean> {
+    if (
+      !candidate.flowSessionId
+      || !candidate.stepId
+      || !candidate.deliveryKey
+      || lock.flowSessionId !== candidate.flowSessionId
+      || lock.stepId !== candidate.stepId
+      || lock.purpose !== candidate.purpose
+      || lock.subjectType !== candidate.subjectType
+      || lock.subjectId !== candidate.subjectId
+    ) {
+      return true;
+    }
+    const session = await this.db.flowSession.findUnique({
+      where: { id: candidate.flowSessionId }
+    });
+    if (
+      !session
+      || session.runtimeBindingId !== this.runtimeBindingId
+      || session.status !== FlowSessionStatus.ACTIVE
+      || session.identityId !== lock.voterIdentityId
+      || session.identityId !== candidate.lockedByIdentityId
+      || candidate.purpose !== flowStepPromptPurpose(session.flowType, candidate.stepId)
+    ) {
+      return true;
+    }
+    const state = parseFlowState(session.stateJson);
+    const delivery = currentStepPromptDelivery(state);
+    if (
+      state.currentStepId !== candidate.stepId
+      || delivery?.deliveryKey !== candidate.deliveryKey
+      || !canNavigateBack(state)
+    ) {
+      return true;
+    }
+    const definition = this.definitions.get(session.flowType);
+    if (!definition) {
+      return false;
+    }
+    const currentStep = definition.steps[candidate.stepId];
+    const checkpoint = state.navigationStack?.at(-1);
+    return !currentStep
+      || flowStepForState(currentStep, state).kind !== 'choice'
+      || !checkpoint
+      || !definition.steps[checkpoint.stepId];
+  }
+
+  private async terminalizeBackRecoveryCandidate(
+    candidate: BackPromptRecoveryCandidate
+  ): Promise<boolean> {
+    const terminalized = await this.db.flowPrompt.updateMany({
+      where: {
+        id: candidate.id,
+        purpose: candidate.purpose,
+        flowSessionId: candidate.flowSessionId,
+        stepId: candidate.stepId,
+        subjectType: candidate.subjectType,
+        subjectId: candidate.subjectId,
+        deliveryKey: candidate.deliveryKey,
+        lockedOptionIdsJson: {
+          equals: [FLOW_PROMPT_BACK_OPTION_ID] as Prisma.InputJsonValue
+        },
+        lockedByIdentityId: candidate.lockedByIdentityId,
+        status: FlowPromptStatus.LOCKED
+      },
+      data: { status: FlowPromptStatus.CANCELLED }
+    });
+    if (terminalized.count === 1) {
+      return true;
+    }
+    const current = await this.db.flowPrompt.findUnique({
+      where: { id: candidate.id },
+      select: { status: true }
+    });
+    return !current || current.status !== FlowPromptStatus.LOCKED;
   }
 
   promptChoice(input: FlowPromptPromptInput, transport: TransportAdapter = this.transport): Promise<FlowPromptPromptResult> {
@@ -869,6 +1026,11 @@ export class FlowEngine {
   ): Promise<boolean> {
     if (!promptSubjectBelongsToRuntime(lock.subjectType, this.runtimeBindingId)) {
       return false;
+    }
+    if (lock.selectedOptions.some(hasBackControlMarker)) {
+      return lock.selectedOptions.length === 1 && isBackControlOption(lock.selectedOptions[0]!)
+        ? this.applyBackPromptLock(lock, transport)
+        : false;
     }
     let registrations = this.promptHandlers.get(lock.purpose) ?? [];
     if (
@@ -1320,7 +1482,8 @@ export class FlowEngine {
     const state = withInitialPromptDelivery(withNewPromptDelivery({
       currentStepId: startStepId,
       history: input.initialHistory ?? [],
-      data: flowInitialData(input.initialData, input.privateDeliveryFallback)
+      data: flowInitialData(input.initialData, input.privateDeliveryFallback),
+      navigationStack: []
     }, input.onSessionCreated ? 'preparing' : 'pending', initialPromptPreface));
     const step = flowStepForState(rawStep, state);
 
@@ -1372,7 +1535,7 @@ export class FlowEngine {
       }
       promptIntentDurable = true;
       await this.scheduleSessionExpiry(session.id, session.expiresAt);
-      await this.replaceMenuOptions(session.id, step);
+      await this.replaceMenuOptions(session.id, step, promptState, initialPromptT);
       this.preparingPromptSessions.delete(session.id);
       const delivered = await this.deliverStepPrompt(
         session,
@@ -1439,6 +1602,7 @@ export class FlowEngine {
     flowSessionId: string,
     input: { now?: Date | undefined; t?: TranslateFn | undefined } = {}
   ): Promise<FlowSessionExpirationResult> {
+    const now = input.now ?? new Date();
     const session = await this.db.flowSession.findUnique({
       where: { id: flowSessionId }
     });
@@ -1451,19 +1615,61 @@ export class FlowEngine {
     if (session.runtimeBindingId !== this.runtimeBindingId) {
       return { status: 'inactive', flowSessionId };
     }
-    if (session.expiresAt > (input.now ?? new Date())) {
+    if (session.expiresAt > now) {
       await this.scheduleSessionExpiry(session.id, session.expiresAt);
       return { status: 'deferred', flowSessionId, expiresAt: session.expiresAt };
     }
+    const expiryCandidate = {
+      id: session.id,
+      runtimeBindingId: session.runtimeBindingId,
+      stateJson: session.stateJson,
+      expiresAt: session.expiresAt
+    };
     const definition = this.definitions.get(session.flowType);
     const t = await this.tForSession(session, { definition, fallback: input.t });
-    await this.expireSession(session, session.chatId, t);
-    return { status: 'expired', flowSessionId };
+    if (await this.expireSession(expiryCandidate, session.chatId, t)) {
+      return { status: 'expired', flowSessionId };
+    }
+
+    const current = await this.db.flowSession.findUnique({
+      where: { id: flowSessionId }
+    });
+    if (!current) {
+      return { status: 'missing', flowSessionId };
+    }
+    if (
+      current.runtimeBindingId !== this.runtimeBindingId
+      || current.status !== FlowSessionStatus.ACTIVE
+    ) {
+      return { status: 'inactive', flowSessionId };
+    }
+    await this.scheduleSessionExpiry(current.id, current.expiresAt);
+    return { status: 'deferred', flowSessionId, expiresAt: current.expiresAt };
   }
 
   async hasActiveFlow(message: NormalizedMessage, context?: FlowLookupContext | undefined): Promise<boolean> {
     const session = await this.findLatestActiveSession(message, context);
     return Boolean(session);
+  }
+
+  /** Routes the exact core /back command ahead of plugin message hooks. */
+  async handleBackCommand(
+    message: NormalizedMessage,
+    context?: FlowLookupContext | undefined
+  ): Promise<boolean> {
+    if (!isFlowBackCommand(message.body.trim().toLowerCase())) {
+      return false;
+    }
+    const session = await this.findLatestActiveSession(message, context);
+    if (!session) {
+      await this.transport.sendText(
+        message.chatId,
+        (context?.t ?? this.fallbackT)('core.flow.noActive')
+      );
+      return true;
+    }
+    await this.handleFlowInputForSession(session, message, '/back', context);
+    return true;
   }
 
   async cancelActiveFlow(message: NormalizedMessage, context?: FlowLookupContext | undefined): Promise<FlowSessionSnapshot | undefined> {
@@ -1514,7 +1720,15 @@ export class FlowEngine {
     if (!session) {
       return;
     }
+    await this.handleFlowInputForSession(session, message, input, context);
+  }
 
+  private async handleFlowInputForSession(
+    session: FlowSession,
+    message: NormalizedMessage,
+    input: string,
+    context?: FlowLookupContext | undefined
+  ): Promise<void> {
     const registeredDefinition = this.definitions.get(session.flowType);
     if (session.expiresAt < new Date()) {
       await this.expireSession(session, message.chatId, await this.tForSession(session, {
@@ -1607,6 +1821,98 @@ export class FlowEngine {
     return sessions[0] ?? null;
   }
 
+  private async applyBackPromptLock(
+    lock: FlowPromptLock,
+    transport: TransportAdapter
+  ): Promise<boolean> {
+    if (!lock.flowSessionId || !lock.stepId) {
+      return false;
+    }
+    const expectedSubjectType = runtimeBoundPromptSubjectType({
+      runtimeBindingId: this.runtimeBindingId,
+      subjectType: 'FlowSession'
+    });
+    if (
+      lock.subjectType !== expectedSubjectType
+      || lock.subjectId !== lock.flowSessionId
+    ) {
+      return false;
+    }
+    const prompt = await this.db.flowPrompt.findUnique({
+      where: { id: lock.flowPromptId },
+      select: {
+        flowSessionId: true,
+        stepId: true,
+        purpose: true,
+        subjectType: true,
+        subjectId: true,
+        status: true,
+        optionsJson: true,
+        lockedOptionIdsJson: true,
+        lockedByIdentityId: true,
+        deliveryKey: true,
+        deliveryCompletedAt: true
+      }
+    });
+    const deliveryKey = prompt?.deliveryKey?.trim();
+    if (
+      !prompt
+      || prompt.status !== FlowPromptStatus.LOCKED
+      || !prompt.deliveryCompletedAt
+      || !deliveryKey
+      || !persistedPromptHasExactBackControl(prompt.optionsJson, prompt.lockedOptionIdsJson)
+      || prompt.flowSessionId !== lock.flowSessionId
+      || prompt.stepId !== lock.stepId
+      || prompt.purpose !== lock.purpose
+      || prompt.subjectType !== expectedSubjectType
+      || prompt.subjectId !== lock.flowSessionId
+    ) {
+      return false;
+    }
+
+    const session = await this.db.flowSession.findUnique({
+      where: { id: lock.flowSessionId }
+    });
+    if (
+      !session
+      || session.runtimeBindingId !== this.runtimeBindingId
+      || session.status !== FlowSessionStatus.ACTIVE
+      || lock.voterIdentityId !== session.identityId
+      || prompt.lockedByIdentityId !== session.identityId
+      || lock.purpose !== flowStepPromptPurpose(session.flowType, lock.stepId)
+    ) {
+      return false;
+    }
+    const registeredDefinition = this.definitions.get(session.flowType);
+    if (session.expiresAt < new Date()) {
+      return this.expireSession(session, session.chatId, await this.tForSession(session, {
+        definition: registeredDefinition
+      }));
+    }
+    const rawDefinition = await this.resolveDefinitionForSnapshot(flowSessionSnapshot(session));
+    if (!rawDefinition) {
+      return false;
+    }
+    const definition = await this.definitionForSession(session, rawDefinition);
+    const state = parseFlowState(session.stateJson);
+    const currentDelivery = currentStepPromptDelivery(state);
+    const rawCurrentStep = definition.steps[lock.stepId];
+    if (
+      state.currentStepId !== lock.stepId
+      || !rawCurrentStep
+      || flowStepForState(rawCurrentStep, state).kind !== 'choice'
+      || currentDelivery?.deliveryKey !== deliveryKey
+      || currentDelivery.status !== 'delivered'
+    ) {
+      return false;
+    }
+    return this.applyBackNavigation(session, definition, state, {
+      kind: 'locked',
+      flowPromptId: lock.flowPromptId,
+      deliveryKey
+    }, transport);
+  }
+
   private async advanceFlowFromPromptLock(
     lock: FlowPromptLock,
     _transport: TransportAdapter
@@ -1627,10 +1933,9 @@ export class FlowEngine {
     }
     const registeredDefinition = this.definitions.get(session.flowType);
     if (session.expiresAt < new Date()) {
-      await this.expireSession(session, session.chatId, await this.tForSession(session, {
+      return this.expireSession(session, session.chatId, await this.tForSession(session, {
         definition: registeredDefinition
       }));
-      return true;
     }
     const rawDefinition = await this.resolveDefinitionForSnapshot(flowSessionSnapshot(session));
 
@@ -1656,10 +1961,17 @@ export class FlowEngine {
       return false;
     }
 
-    const values = lock.selectedOptions.flatMap((option) => {
-      const value = step.options?.[option.number - 1]?.value;
-      return value === undefined ? [] : [value];
-    });
+    const values: unknown[] = [];
+    for (const selected of lock.selectedOptions) {
+      const optionIndex = businessFlowOptionIndex(selected.id);
+      if (optionIndex === undefined || optionIndex >= (step.options?.length ?? 0)) {
+        return false;
+      }
+      const value = step.options![optionIndex]!.value;
+      if (value !== undefined) {
+        values.push(value);
+      }
+    }
     const resolution = recordStepAndAdvance(definition, state, step, values);
     await this.applyFlowResolution(session, definition, state, resolution);
     return true;
@@ -1822,18 +2134,37 @@ export class FlowEngine {
     return state.currentStepId !== lock.stepId && state.history.includes(lock.stepId);
   }
 
-  private async replaceMenuOptions(flowSessionId: string, step: FlowStep): Promise<void> {
-    await this.db.menuOption.deleteMany({ where: { flowSessionId } });
-    if (!step.options?.length) {
+  private async replaceMenuOptions(
+    flowSessionId: string,
+    step: FlowStep,
+    state: FlowState,
+    t: TranslateFn,
+    client: Pick<PrismaClient, 'menuOption'> | Prisma.TransactionClient = this.db
+  ): Promise<void> {
+    await client.menuOption.deleteMany({ where: { flowSessionId } });
+    const backOption = step.kind === 'choice' && canNavigateBack(state)
+      ? [{
+          flowSessionId,
+          optionNumber: 1,
+          label: t('core.flow.backChoice'),
+          valueJson: {
+            id: FLOW_PROMPT_BACK_OPTION_ID,
+            control: 'back'
+          } as Prisma.InputJsonValue
+        }]
+      : [];
+    const businessOptions = (step.options ?? []).map((option, index) => ({
+      flowSessionId,
+      optionNumber: index + 1 + backOption.length,
+      label: option.label,
+      valueJson: option.value as Prisma.InputJsonValue
+    }));
+    const options = [...backOption, ...businessOptions];
+    if (options.length === 0) {
       return;
     }
-    await this.db.menuOption.createMany({
-      data: step.options.map((option, index) => ({
-        flowSessionId,
-        optionNumber: index + 1,
-        label: option.label,
-        valueJson: option.value as Prisma.InputJsonValue
-      }))
+    await client.menuOption.createMany({
+      data: options
     });
   }
 
@@ -1843,6 +2174,11 @@ export class FlowEngine {
     expectedState: FlowState,
     resolution: FlowInputResolution
   ): Promise<void> {
+    if (resolution.status === 'back') {
+      await this.applyBackNavigation(session, definition, expectedState, { kind: 'slash' });
+      return;
+    }
+
     if (resolution.status === 'cancelled') {
       if (
         await this.cancelSessionIfActive(session.id)
@@ -1871,7 +2207,7 @@ export class FlowEngine {
           return;
         }
         await this.scheduleSessionExpiry(session.id, expiresAt);
-        await this.replaceMenuOptions(session.id, resolution.nextStep);
+        await this.replaceMenuOptions(session.id, resolution.nextStep, promptState, definition.t);
         this.preparingPromptSessions.delete(session.id);
         await this.deliverStepPrompt(
           { ...session, expiresAt },
@@ -1912,6 +2248,163 @@ export class FlowEngine {
     if (resolution.reply) {
       const sent = await this.transport.sendText(session.chatId, resolution.reply, flowSendTextOptions(resolution.state));
       await this.applyPrivateDeliveryFallbackResult(session.id, sent);
+    }
+  }
+
+  private async applyBackNavigation(
+    session: { id: string; chatId: string; identityId: string; expiresAt: Date },
+    definition: FlowDefinition,
+    expectedState: FlowState,
+    source: BackNavigationSource,
+    transport: TransportAdapter = this.transport
+  ): Promise<boolean> {
+    const navigationStack = expectedState.navigationStack;
+    const checkpoint = navigationStack?.[navigationStack.length - 1];
+    if (!checkpoint) {
+      if (
+        source.kind === 'slash'
+        && await this.activeSessionStateIsCurrent(session.id, expectedState)
+      ) {
+        const sent = await transport.sendText(
+          session.chatId,
+          definition.t('core.flow.alreadyAtFirstStep'),
+          flowSendTextOptions(expectedState)
+        );
+        await this.applyPrivateDeliveryFallbackResult(session.id, sent);
+      }
+      return false;
+    }
+
+    const rawTargetStep = definition.steps[checkpoint.stepId];
+    if (!rawTargetStep) {
+      if (
+        source.kind === 'slash'
+        && await this.activeSessionStateIsCurrent(session.id, expectedState)
+      ) {
+        const sent = await transport.sendText(
+          session.chatId,
+          definition.t('core.flow.unknownStep', { stepId: checkpoint.stepId }),
+          flowSendTextOptions(expectedState)
+        );
+        await this.applyPrivateDeliveryFallbackResult(session.id, sent);
+      }
+      return false;
+    }
+
+    const restoredData = { ...expectedState.data };
+    if (checkpoint.priorValuePresent) {
+      restoredData[checkpoint.stepId] = checkpoint.priorValue;
+    } else {
+      delete restoredData[checkpoint.stepId];
+    }
+    const rewoundState = preserveInitialPromptDelivery(expectedState, {
+      currentStepId: checkpoint.stepId,
+      history: expectedState.history,
+      data: restoredData,
+      navigationStack: navigationStack.slice(0, -1)
+    });
+    const pendingState = withNewPromptDelivery(rewoundState, 'pending');
+    const targetStep = flowStepForState(rawTargetStep, pendingState);
+    const currentRawStep = definition.steps[expectedState.currentStepId];
+    const currentStep = currentRawStep
+      ? flowStepForState(currentRawStep, expectedState)
+      : undefined;
+    const currentDelivery = currentStepPromptDelivery(expectedState);
+    if (source.kind === 'slash' && currentStep?.kind === 'choice' && !currentDelivery) {
+      return false;
+    }
+    const expiresAt = refreshedFlowExpiresAt(definition);
+
+    this.preparingPromptSessions.add(session.id);
+    try {
+      try {
+        await this.db.$transaction(async (transaction) => {
+          const updated = await transaction.flowSession.updateMany({
+            where: {
+              id: session.id,
+              runtimeBindingId: this.runtimeBindingId,
+              status: FlowSessionStatus.ACTIVE,
+              stateJson: { equals: expectedState as unknown as Prisma.InputJsonValue }
+            },
+            data: {
+              stateJson: pendingState as unknown as Prisma.InputJsonValue,
+              expiresAt
+            }
+          });
+          if (updated.count !== 1) {
+            throw new BackNavigationConflictError();
+          }
+
+          if (source.kind === 'locked') {
+            const acknowledged = await transaction.flowPrompt.updateMany({
+              where: {
+                id: source.flowPromptId,
+                flowSessionId: session.id,
+                stepId: expectedState.currentStepId,
+                purpose: flowStepPromptPurpose(definition.flowType, expectedState.currentStepId),
+                subjectType: runtimeBoundPromptSubjectType({
+                  runtimeBindingId: this.runtimeBindingId,
+                  subjectType: 'FlowSession'
+                }),
+                subjectId: session.id,
+                deliveryKey: source.deliveryKey,
+                deliveryCompletedAt: { not: null },
+                lockedOptionIdsJson: {
+                  equals: [FLOW_PROMPT_BACK_OPTION_ID] as Prisma.InputJsonValue
+                },
+                lockedByIdentityId: session.identityId,
+                status: FlowPromptStatus.LOCKED
+              },
+              data: { status: FlowPromptStatus.CANCELLED }
+            });
+            if (acknowledged.count !== 1) {
+              throw new BackNavigationConflictError();
+            }
+          } else if (currentStep?.kind === 'choice') {
+            const acknowledged = await transaction.flowPrompt.updateMany({
+              where: {
+                flowSessionId: session.id,
+                stepId: expectedState.currentStepId,
+                deliveryKey: currentDelivery!.deliveryKey,
+                status: {
+                  in: [FlowPromptStatus.PENDING_DELIVERY, FlowPromptStatus.OPEN]
+                }
+              },
+              data: { status: FlowPromptStatus.CANCELLED }
+            });
+            if (acknowledged.count !== 1) {
+              throw new BackNavigationConflictError();
+            }
+          }
+
+          await this.replaceMenuOptions(
+            session.id,
+            targetStep,
+            pendingState,
+            definition.t,
+            transaction
+          );
+        });
+      } catch (error) {
+        if (error instanceof BackNavigationConflictError) {
+          return false;
+        }
+        throw error;
+      }
+
+      await this.scheduleSessionExpiry(session.id, expiresAt);
+      this.preparingPromptSessions.delete(session.id);
+      await this.deliverStepPrompt(
+        { ...session, expiresAt },
+        definition,
+        targetStep,
+        pendingState,
+        transport,
+        false
+      );
+      return true;
+    } finally {
+      this.preparingPromptSessions.delete(session.id);
     }
   }
 
@@ -2160,6 +2653,12 @@ export class FlowEngine {
           continue;
         }
         const purpose = flowStepPromptPurpose(flowType, step.id);
+        const backLocked = await this.recoverBackPromptLocks({
+          purpose,
+          limit: DEFAULT_ACTIVE_PROMPT_RECOVERY_LIMIT
+        });
+        retry ||= backLocked.failed > 0
+          || backLocked.discovered >= DEFAULT_ACTIVE_PROMPT_RECOVERY_LIMIT;
         if (!this.promptPurposeSupportsRecovery(purpose)) {
           continue;
         }
@@ -2302,27 +2801,49 @@ export class FlowEngine {
   }
 
   private async expireSession(
-    session: { id: string; stateJson?: unknown },
+    session: Pick<FlowSession, 'id' | 'runtimeBindingId' | 'stateJson' | 'expiresAt'>,
     chatId: string,
     t: TranslateFn | undefined
-  ): Promise<void> {
-    await this.db.flowSession.update({
-      where: { id: session.id },
-      data: { status: FlowSessionStatus.EXPIRED }
+  ): Promise<boolean> {
+    const expired = await this.db.$transaction(async (transaction) => {
+      const updated = await transaction.flowSession.updateMany({
+        where: {
+          id: session.id,
+          runtimeBindingId: this.runtimeBindingId,
+          status: FlowSessionStatus.ACTIVE,
+          expiresAt: session.expiresAt,
+          stateJson: { equals: session.stateJson as Prisma.InputJsonValue }
+        },
+        data: { status: FlowSessionStatus.EXPIRED }
+      });
+      if (updated.count !== 1) {
+        return false;
+      }
+      await transaction.flowPrompt.updateMany({
+        where: {
+          flowSessionId: session.id,
+          status: {
+            in: [
+              FlowPromptStatus.PENDING_DELIVERY,
+              FlowPromptStatus.OPEN,
+              FlowPromptStatus.LOCKED
+            ]
+          }
+        },
+        data: { status: FlowPromptStatus.EXPIRED }
+      });
+      return true;
     });
-    await this.db.flowPrompt.updateMany({
-      where: {
-        flowSessionId: session.id,
-        status: { in: [FlowPromptStatus.PENDING_DELIVERY, FlowPromptStatus.OPEN] }
-      },
-      data: { status: FlowPromptStatus.EXPIRED }
-    });
+    if (!expired) {
+      return false;
+    }
     const sent = await this.transport.sendText(
       chatId,
       (t ?? this.fallbackT)('core.flow.expired'),
-      session.stateJson === undefined ? undefined : flowSendTextOptions(parseFlowState(session.stateJson))
+      flowSendTextOptions(parseFlowState(session.stateJson))
     );
     await this.applyPrivateDeliveryFallbackResult(session.id, sent);
+    return true;
   }
 
   private async cancelUnpreparedSession(
@@ -2567,10 +3088,7 @@ export class FlowEngine {
         subjectId: session.id,
         question: prompt,
         ...(promptDelivery?.prefaceText ? { prefaceText: promptDelivery.prefaceText } : {}),
-        options: (step.options ?? []).map((option, index) => ({
-          id: `option-${index + 1}`,
-          label: option.label
-        })),
+        options: flowPromptOptionsForStep(step, state, definition.t),
         recipientWids: [session.chatId],
         ...(questionSendOptions ? { questionSendOptions } : {}),
         ...(mentionedWids.length ? { mentionedWids } : {}),
@@ -2595,7 +3113,7 @@ export class FlowEngine {
     const directPromptOptions = flowSendTextOptions(state, mentionedWids, directPromptKey);
     const sent = await transport.sendText(
       session.chatId,
-      renderStepPrompt({ ...step, prompt }, definition.t),
+      renderStepPrompt({ ...step, prompt }, definition.t, canNavigateBack(state)),
       promptDelivery?.prefaceText
         ? {
             ...(directPromptOptions ?? {}),
@@ -2702,6 +3220,33 @@ export class FlowEngine {
   }
 }
 
+type BackNavigationSource =
+  | { kind: 'slash' }
+  | { kind: 'locked'; flowPromptId: string; deliveryKey: string };
+
+interface BackPromptLockRecoveryResult extends FlowPromptLockRecoveryResult {
+  skipped: number;
+}
+
+interface BackPromptRecoveryCandidate {
+  id: string;
+  purpose: string;
+  flowSessionId: string | null;
+  stepId: string | null;
+  subjectType: string | null;
+  subjectId: string | null;
+  deliveryKey: string | null;
+  lockedOptionIdsJson: Prisma.JsonValue | null;
+  lockedByIdentityId: string | null;
+}
+
+class BackNavigationConflictError extends Error {
+  constructor() {
+    super('The flow navigation state changed before Go back could be applied.');
+    this.name = 'BackNavigationConflictError';
+  }
+}
+
 const DEFAULT_PROMPT_LOCK_RETRY_DELAYS_MS = [1_000, 10_000, 60_000] as const;
 const REGISTERED_FLOW_RECOVERY_RETRY_DELAYS_MS = [1_000, 5_000, 15_000, 60_000] as const;
 const DEFINITION_RECOVERY_RETRY_DELAYS_MS = [1_000, 5_000, 15_000, 60_000] as const;
@@ -2762,17 +3307,20 @@ export function resolveFlowStepInput(
   }
   const step = flowStepForState(rawStep, state);
 
+  const normalized = input.trim();
+  const lowered = normalized.toLowerCase();
+  if (isFlowCancelCommand(lowered)) {
+    return { status: 'cancelled', state, reply: definition.t('core.flow.cancelled') };
+  }
+  if (isFlowBackCommand(lowered)) {
+    return { status: 'back', state };
+  }
+
   if (step.privateOnly && message?.context === 'group') {
     return { status: 'error', state, reply: definition.t('core.flow.privateOnly') };
   }
   if (step.groupOnly && message?.context === 'private') {
     return { status: 'error', state, reply: definition.t('core.flow.groupOnly') };
-  }
-
-  const normalized = input.trim();
-  const lowered = normalized.toLowerCase();
-  if (isFlowCancelCommand(lowered)) {
-    return { status: 'cancelled', state, reply: definition.t('core.flow.cancelled') };
   }
 
   if (step.skipOnSymbolInput && isSymbolOnlyFlowInput(normalized)) {
@@ -2798,7 +3346,13 @@ export function resolveFlowStepInput(
 
   if (step.kind === 'confirmation') {
     if (normalized !== 'CONFIRM') {
-      return { status: 'error', state, reply: definition.t('core.flow.confirmRequired') };
+      return {
+        status: 'error',
+        state,
+        reply: definition.t(canNavigateBack(state)
+          ? 'core.flow.confirmRequiredWithBack'
+          : 'core.flow.confirmRequired')
+      };
     }
     return recordStepAndAdvance(definition, state, step, true);
   }
@@ -2831,6 +3385,9 @@ function resolveChoiceControlInput(
   if (isFlowCancelCommand(normalized)) {
     return { status: 'cancelled', state, reply: definition.t('core.flow.cancelled') };
   }
+  if (isFlowBackCommand(normalized)) {
+    return { status: 'back', state };
+  }
   return undefined;
 }
 
@@ -2841,13 +3398,20 @@ function recordStepAndAdvance(
   value: unknown
 ): FlowInputResolution {
   const nextStepId = nextStepIdFor(step, value);
+  const priorValuePresent = Object.prototype.hasOwnProperty.call(state.data, step.id);
+  const checkpoint: FlowNavigationCheckpoint = {
+    stepId: step.id,
+    priorValuePresent,
+    ...(priorValuePresent ? { priorValue: state.data[step.id] } : {})
+  };
   const nextState = preserveInitialPromptDelivery(state, {
     currentStepId: nextStepId ?? step.id,
     history: [...state.history, step.id],
     data: {
       ...state.data,
       [step.id]: value
-    }
+    },
+    navigationStack: [...(state.navigationStack ?? []), checkpoint]
   });
 
   if (!nextStepId) {
@@ -2918,17 +3482,54 @@ function isFlowCancelCommand(input: string): boolean {
   return input === '/cancel' || input === '/stop';
 }
 
+function isFlowBackCommand(input: string): boolean {
+  return input === '/back';
+}
+
 function parseFlowState(value: unknown): FlowState {
   const state = value as Partial<FlowState>;
   const promptDelivery = parseFlowStepPromptDelivery(state.promptDelivery);
   const initialPromptDelivery = parseFlowInitialPromptDelivery(state.initialPromptDelivery);
+  const navigationStack = parseFlowNavigationStack(state.navigationStack);
   return {
     currentStepId: String(state.currentStepId ?? ''),
     history: Array.isArray(state.history) ? state.history.map(String) : [],
     data: typeof state.data === 'object' && state.data !== null ? (state.data as Record<string, unknown>) : {},
+    ...(navigationStack ? { navigationStack } : {}),
     ...(initialPromptDelivery ? { initialPromptDelivery } : {}),
     ...(promptDelivery ? { promptDelivery } : {})
   };
+}
+
+function parseFlowNavigationStack(value: unknown): FlowNavigationCheckpoint[] | undefined {
+  if (!Array.isArray(value)) {
+    return undefined;
+  }
+  const checkpoints: FlowNavigationCheckpoint[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      return undefined;
+    }
+    const record = item as Record<string, unknown>;
+    if (
+      typeof record.stepId !== 'string'
+      || !record.stepId.trim()
+      || typeof record.priorValuePresent !== 'boolean'
+      || (record.priorValuePresent && !Object.prototype.hasOwnProperty.call(record, 'priorValue'))
+    ) {
+      return undefined;
+    }
+    checkpoints.push({
+      stepId: record.stepId,
+      priorValuePresent: record.priorValuePresent,
+      ...(record.priorValuePresent ? { priorValue: record.priorValue } : {})
+    });
+  }
+  return checkpoints;
+}
+
+function canNavigateBack(state: FlowState): boolean {
+  return (state.navigationStack?.length ?? 0) > 0;
 }
 
 function withInitialPromptDelivery(state: FlowState): FlowState {
@@ -3151,6 +3752,74 @@ function choiceFlowStartPreface(
 
 function flowStepPromptPurpose(flowType: string, stepId: string): string {
   return `flow.${flowType}.${stepId}`;
+}
+
+function hasBackControlMarker(option: FlowPromptLock['selectedOptions'][number]): boolean {
+  return option.id === FLOW_PROMPT_BACK_OPTION_ID
+    || (option as FlowPromptLock['selectedOptions'][number] & { control?: unknown }).control === 'back';
+}
+
+function isBackControlOption(option: FlowPromptLock['selectedOptions'][number]): boolean {
+  const control = option as FlowPromptLock['selectedOptions'][number] & {
+    control?: unknown;
+    exclusive?: unknown;
+    suppressLockNotice?: unknown;
+  };
+  return option.id === FLOW_PROMPT_BACK_OPTION_ID
+    && option.number === 1
+    && control.control === 'back'
+    && control.exclusive === true
+    && control.suppressLockNotice === true;
+}
+
+function persistedPromptHasExactBackControl(options: unknown, lockedOptionIds: unknown): boolean {
+  if (
+    !Array.isArray(lockedOptionIds)
+    || lockedOptionIds.length !== 1
+    || lockedOptionIds[0] !== FLOW_PROMPT_BACK_OPTION_ID
+    || !Array.isArray(options)
+  ) {
+    return false;
+  }
+  const first = options[0];
+  if (!first || typeof first !== 'object' || Array.isArray(first)) {
+    return false;
+  }
+  const option = first as Record<string, unknown>;
+  return option.id === FLOW_PROMPT_BACK_OPTION_ID
+    && option.number === 1
+    && option.control === 'back'
+    && option.exclusive === true
+    && option.suppressLockNotice === true;
+}
+
+function flowPromptOptionsForStep(
+  step: FlowStep,
+  state: FlowState,
+  t: TranslateFn
+) {
+  const businessOptions = (step.options ?? []).map((option, index) => ({
+    id: `option-${index + 1}`,
+    label: option.label
+  }));
+  return canNavigateBack(state)
+    ? [{
+        id: FLOW_PROMPT_BACK_OPTION_ID,
+        label: t('core.flow.backChoice'),
+        control: 'back' as const,
+        exclusive: true as const,
+        suppressLockNotice: true as const
+      }, ...businessOptions]
+    : businessOptions;
+}
+
+function businessFlowOptionIndex(optionId: string): number | undefined {
+  const match = /^option-([1-9][0-9]*)$/.exec(optionId);
+  if (!match) {
+    return undefined;
+  }
+  const oneBased = Number(match[1]);
+  return Number.isSafeInteger(oneBased) ? oneBased - 1 : undefined;
 }
 
 const FLOW_PRIVATE_DELIVERY_FALLBACK_KEY = '__privateDeliveryFallback';

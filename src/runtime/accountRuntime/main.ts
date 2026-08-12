@@ -2753,6 +2753,16 @@ async function main(): Promise<void> {
             if (await handleCancelCommand(actorMessage, actor)) {
               return;
             }
+            if (coreFlowControlCommand(actorMessage.body) === 'back') {
+              const locale = await i18n.resolveLocale({
+                message: actorMessage,
+                actor
+              });
+              const t = i18n.translator(locale.locale, locale.languagePackScopes);
+              if (await flowEngine.handleBackCommand(actorMessage, { actor, t })) {
+                return;
+              }
+            }
 
             if (actorMessage.context === 'group') {
               await groupManager.ensureCommunityInheritanceForGroup(actorMessage.chatId, transport);

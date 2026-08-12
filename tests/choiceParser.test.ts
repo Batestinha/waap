@@ -65,9 +65,38 @@ describe('choice reply parser', () => {
       .toEqual({ ok: false, error: { code: 'max_selections', count: 2 } });
   });
 
+  it('accepts one exclusive option outside the normal minimum selection count', () => {
+    expect(parseChoiceReply('1', {
+      options: [
+        { number: 1, label: 'Go back', exclusive: true },
+        { number: 2, label: 'First option' },
+        { number: 3, label: 'Second option' }
+      ],
+      minSelections: 2,
+      maxSelections: 2
+    })).toEqual({ ok: true, selections: [1] });
+  });
+
+  it('rejects an exclusive option combined with any other selection', () => {
+    expect(parseChoiceReply('1 2', {
+      options: [
+        { number: 1, label: 'Go back', exclusive: true },
+        { number: 2, label: 'First option' },
+        { number: 3, label: 'Second option' }
+      ],
+      minSelections: 2,
+      maxSelections: 2
+    })).toEqual({
+      ok: false,
+      error: { code: 'exclusive_selection', choice: 1 }
+    });
+  });
+
   it('renders localized structured errors', () => {
-    const t = (key: string, params?: Record<string, unknown>) => `${key}:${params?.count ?? ''}`;
+    const t = (key: string, params?: Record<string, unknown>) => `${key}:${params?.count ?? params?.choice ?? ''}`;
     expect(renderChoiceReplyError({ code: 'out_of_range', choices: [4], optionCount: 3 }, t))
       .toBe('core.flow.choice.outOfRange:3');
+    expect(renderChoiceReplyError({ code: 'exclusive_selection', choice: 1 }, t))
+      .toBe('core.flow.choice.exclusiveSelection:1');
   });
 });

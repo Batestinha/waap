@@ -40,7 +40,11 @@ import {
   renderChoiceReplyError,
   type ChoiceReplyError
 } from './choiceParser';
-import { promptSubjectBelongsToRuntime } from './runtimeBoundPrompt';
+import {
+  parseRuntimeBoundPromptSubjectType,
+  promptSubjectBelongsToRuntime,
+  runtimeBoundPromptSubjectType
+} from './runtimeBoundPrompt';
 import {
   activeFlowPromptDeliveryParts,
   flowPromptDeliveryPlanJson,
@@ -55,6 +59,7 @@ import {
 } from './flowPromptDeliveryPlan';
 
 export const FLOW_PROMPT_MAX_OPTIONS_PER_POLL = WHATSAPP_POLL_MAX_OPTIONS;
+export const FLOW_PROMPT_BACK_OPTION_ID = 'core-flow-control-back';
 const CONTINUATION_POLL_TITLE = '⬇️';
 export const FLOW_PROMPT_RECONCILE_DELAYS_MS = [5_000, 15_000, 30_000, 60_000, 120_000, 240_000];
 const FLOW_PROMPT_MESSAGE_KIND_POLL = 'poll';
@@ -67,6 +72,9 @@ export type FlowPromptTranslatorResolver = (
 export type FlowPromptOptionInput = string | {
   id: string;
   label: string;
+  control?: 'back' | undefined;
+  exclusive?: true | undefined;
+  suppressLockNotice?: true | undefined;
 };
 
 export interface FlowPromptOption {
@@ -74,6 +82,8 @@ export interface FlowPromptOption {
   label: string;
   number: number;
   isFreeText?: boolean | undefined;
+  control?: 'back' | undefined;
+  exclusive?: true | undefined;
   suppressLockNotice?: true | undefined;
 }
 
@@ -208,11 +218,14 @@ export class FlowPromptManager {
   }
 
   async prompt(input: FlowPromptPromptInput, transport: TransportAdapter): Promise<FlowPromptPromptResult> {
-    const normalized = normalizePromptInput(input, this.fallbackT);
+    const normalized = normalizePromptInput(input, this.fallbackT, this.runtimeBindingId);
     const expirationNoticeText = resolvedExpirationNoticeText(normalized, this.fallbackT);
     const deliveryKey = normalized.questionSendOptions?.idempotencyKey?.trim() || `flow-prompt:${randomUUID()}`;
     let flowPrompt: FlowPromptWithMessages;
     if (normalized.flowSessionId) {
+      const backControlSubject = normalized.visibleOptions.some((option) => option.control === 'back')
+        ? parseRuntimeBoundPromptSubjectType(normalized.subjectType)
+        : undefined;
       const deliveryPlan = await buildFlowPromptDeliveryPlan(
         normalized,
         deliveryKey,
@@ -237,6 +250,7 @@ export class FlowPromptManager {
           || session.id !== normalized.flowSessionId
           || session.status !== FlowSessionStatus.ACTIVE
           || (this.runtimeBindingId !== undefined && session.runtimeBindingId !== this.runtimeBindingId)
+          || (backControlSubject !== undefined && session.runtimeBindingId !== backControlSubject.runtimeBindingId)
         ) {
           throw new Error(`FlowSession ${normalized.flowSessionId} is not active for prompt creation.`);
         }
@@ -1070,7 +1084,7 @@ export class FlowPromptManager {
     }
 
     const selectedOptions = input.selectedOptions;
-    if (!isSelectionValid(input.flowPrompt, selectedOptions.length)) {
+    if (!isSelectionValid(input.flowPrompt, selectedOptions)) {
       return { handled: true, locked: false, reason: 'invalid_selection' };
     }
     await this.recordVote(input);
@@ -1209,7 +1223,8 @@ export class FlowPromptManager {
 
 function normalizePromptInput(
   input: FlowPromptPromptInput,
-  fallbackT: TranslateFn
+  fallbackT: TranslateFn,
+  runtimeBindingId?: string | undefined
 ): NormalizedFlowPromptPromptInput {
   const purpose = input.purpose.trim();
   const question = input.question.trim();
@@ -1232,15 +1247,17 @@ function normalizePromptInput(
   const suppressLockNotice = input.announceLock === false;
   const visibleOptions = normalizeOptions(input.options, { allowEmpty: Boolean(input.freeTextOption) })
     .map((option) => suppressLockNotice ? { ...option, suppressLockNotice: true as const } : option);
+  validateBackControlOwnership(input, visibleOptions, runtimeBindingId);
   const rawFreeTextOption = normalizeFreeTextOption(input.freeTextOption, visibleOptions);
   const freeTextOption = rawFreeTextOption && suppressLockNotice
     ? { ...rawFreeTextOption, suppressLockNotice: true as const }
     : rawFreeTextOption;
   const options = freeTextOption ? [...visibleOptions, freeTextOption] : visibleOptions;
   const selectionRule = input.selectionRule ?? PollSelectionRule.SINGLE;
+  const businessOptionCount = visibleOptions.filter((option) => option.exclusive !== true).length;
   const { minSelections, maxSelections } = normalizeSelectionConstraints({
     selectionRule,
-    optionCount: visibleOptions.length,
+    optionCount: businessOptionCount,
     minSelections: input.minSelections,
     maxSelections: input.maxSelections
   });
@@ -1339,8 +1356,34 @@ function normalizeOptions(
     if (seen.has(id)) {
       throw new Error(`Duplicate FlowPrompt option id: ${id}`);
     }
+    const control = typeof option === 'string' ? undefined : option.control;
+    const exclusive = typeof option === 'string' ? undefined : option.exclusive;
+    const suppressLockNotice = typeof option === 'string' ? undefined : option.suppressLockNotice;
+    if (id === FLOW_PROMPT_BACK_OPTION_ID && control !== 'back') {
+      throw new Error(`FlowPrompt option id ${FLOW_PROMPT_BACK_OPTION_ID} is reserved for the Back control.`);
+    }
+    if (control === 'back') {
+      if (id !== FLOW_PROMPT_BACK_OPTION_ID) {
+        throw new Error(`FlowPrompt Back controls must use option id ${FLOW_PROMPT_BACK_OPTION_ID}.`);
+      }
+      if (index !== 0) {
+        throw new Error('FlowPrompt Back controls must be the first option.');
+      }
+      if (exclusive !== true || suppressLockNotice !== true) {
+        throw new Error('FlowPrompt Back controls must be exclusive and suppress lock notices.');
+      }
+    }
     seen.add(id);
-    return { id, label, number: index + 1 };
+    return {
+      id,
+      label,
+      number: index + 1,
+      ...(control === 'back' ? { control: 'back' as const } : {}),
+      ...(exclusive === true ? { exclusive: true as const } : {}),
+      ...(suppressLockNotice === true
+        ? { suppressLockNotice: true as const }
+        : {})
+    };
   });
 }
 
@@ -1355,6 +1398,9 @@ function normalizeFreeTextOption(
   if (!id) {
     throw new Error('FlowPrompt free text option id is required.');
   }
+  if (id === FLOW_PROMPT_BACK_OPTION_ID) {
+    throw new Error(`FlowPrompt option id ${FLOW_PROMPT_BACK_OPTION_ID} is reserved for the Back control.`);
+  }
   if (existingOptions.some((option) => option.id === id)) {
     throw new Error(`Duplicate FlowPrompt option id: ${id}`);
   }
@@ -1364,6 +1410,39 @@ function normalizeFreeTextOption(
     number: 0,
     isFreeText: true
   };
+}
+
+function validateBackControlOwnership(
+  input: Pick<FlowPromptPromptInput, 'flowSessionId' | 'stepId' | 'subjectType' | 'subjectId'>,
+  options: FlowPromptOption[],
+  runtimeBindingId: string | undefined
+): void {
+  if (!options.some((option) => option.control === 'back')) {
+    return;
+  }
+  const flowSessionId = input.flowSessionId?.trim();
+  const stepId = input.stepId?.trim();
+  if (
+    !flowSessionId
+    || input.flowSessionId !== flowSessionId
+    || !stepId
+    || input.stepId !== stepId
+    || input.subjectId !== flowSessionId
+  ) {
+    throw new Error('FlowPrompt Back controls require an exact session-owned prompt identity.');
+  }
+  const subject = parseRuntimeBoundPromptSubjectType(input.subjectType);
+  const expectedSubjectType = runtimeBindingId
+    ? runtimeBoundPromptSubjectType({ runtimeBindingId, subjectType: 'FlowSession' })
+    : undefined;
+  if (
+    !subject
+    || subject.subjectType !== 'FlowSession'
+    || subject.reconciliation !== 'generic'
+    || (expectedSubjectType !== undefined && input.subjectType !== expectedSubjectType)
+  ) {
+    throw new Error('FlowPrompt Back controls require the runtime-bound FlowSession subject.');
+  }
 }
 
 function normalizeSelectionConstraints(input: {
@@ -1413,7 +1492,11 @@ function resolveSelectedOptions(flowPrompt: FlowPrompt, vote: PollVoteUpdate): F
   });
 }
 
-function isSelectionValid(flowPrompt: FlowPrompt, selectionCount: number): boolean {
+function isSelectionValid(flowPrompt: FlowPrompt, selectedOptions: FlowPromptOption[]): boolean {
+  if (selectedOptions.some((option) => option.exclusive === true)) {
+    return selectedOptions.length === 1;
+  }
+  const selectionCount = selectedOptions.length;
   if (flowPrompt.selectionRule === PollSelectionRule.SINGLE) {
     return selectionCount === 1;
   }
@@ -1439,6 +1522,8 @@ function readOptions(flowPrompt: Pick<FlowPrompt, 'optionsJson'>): FlowPromptOpt
       label?: unknown;
       number?: unknown;
       isFreeText?: unknown;
+      control?: unknown;
+      exclusive?: unknown;
       suppressLockNotice?: unknown;
     };
     if (typeof row.id !== 'string' || typeof row.label !== 'string') {
@@ -1450,6 +1535,8 @@ function readOptions(flowPrompt: Pick<FlowPrompt, 'optionsJson'>): FlowPromptOpt
       label: row.label,
       number,
       ...(row.isFreeText === true ? { isFreeText: true } : {}),
+      ...(row.control === 'back' ? { control: 'back' as const } : {}),
+      ...(row.exclusive === true ? { exclusive: true } : {}),
       ...(row.suppressLockNotice === true ? { suppressLockNotice: true } : {})
     }];
   });
@@ -1471,9 +1558,18 @@ function resolveSelectedOptionsFromRaw(
     }
   }
   for (const optionName of selection.names) {
-    const normalized = stripPollOptionNumber(optionName).toLowerCase();
-    const option = options.find((row) => row.label.toLowerCase() === normalized || renderPollOption(row).toLowerCase() === optionName.trim().toLowerCase());
-    if (option) {
+    const submittedName = optionName.trim().toLowerCase();
+    const exactRenderedOption = options.find((option) => (
+      renderPollOption(option).toLowerCase() === submittedName
+    ));
+    if (exactRenderedOption) {
+      selected.set(exactRenderedOption.id, exactRenderedOption);
+      continue;
+    }
+    const normalizedLabel = stripPollOptionNumber(optionName).toLowerCase();
+    const labelMatches = options.filter((option) => option.label.toLowerCase() === normalizedLabel);
+    if (labelMatches.length === 1) {
+      const option = labelMatches[0]!;
       selected.set(option.id, option);
     }
   }
@@ -1977,6 +2073,27 @@ function renderChoiceInstruction(input: {
   minSelections: number;
   maxSelections: number;
 }, t: TranslateFn): string {
+  const instruction = renderBaseChoiceInstruction(input, t);
+  const backControl = input.visibleOptions.find((option) => option.control === 'back');
+  if (!backControl) {
+    return instruction;
+  }
+  const backInstructionKey = input.selectionRule === PollSelectionRule.MULTIPLE
+    ? 'core.flow.choice.instruction.backAlone'
+    : 'core.flow.choice.instruction.back';
+  return [instruction, t(backInstructionKey, { choice: backControl.label })].join('\n\n');
+}
+
+function renderBaseChoiceInstruction(input: {
+  chatId: string;
+  messageKind: 'poll' | 'text';
+  splitPoll: boolean;
+  visibleOptions: FlowPromptOption[];
+  hasFreeText: boolean;
+  selectionRule: PollSelectionRule;
+  minSelections: number;
+  maxSelections: number;
+}, t: TranslateFn): string {
   if (input.messageKind === 'poll') {
     if (input.hasFreeText) {
       return t(input.splitPoll
@@ -2002,10 +2119,11 @@ function renderChoiceInstruction(input: {
   }
 
   const exampleCount = Math.min(input.maxSelections, Math.max(input.minSelections, 2));
+  const businessOptions = input.visibleOptions.filter((option) => option.exclusive !== true);
   return t(`core.flow.choice.instruction.multiple.${context}`, {
     min: String(input.minSelections),
     max: String(input.maxSelections),
-    example: Array.from({ length: exampleCount }, (_unused, index) => String(index + 1)).join(' ')
+    example: businessOptions.slice(0, exampleCount).map((option) => String(option.number)).join(' ')
   });
 }
 

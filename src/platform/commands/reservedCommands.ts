@@ -1,4 +1,4 @@
-export const RESERVED_CORE_COMMAND_NAMESPACES = ['cancel', 'stop'] as const;
+export const RESERVED_CORE_COMMAND_NAMESPACES = ['back', 'cancel', 'stop'] as const;
 
 export type ReservedCoreCommandNamespace = (typeof RESERVED_CORE_COMMAND_NAMESPACES)[number];
 

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { FlowSessionStatus } from '@prisma/client';
+import { FlowPromptStatus, FlowSessionStatus } from '@prisma/client';
+import { isDeepStrictEqual } from 'node:util';
 import { FlowEngine, resolveFlowStepInput } from '../src/adminBot/flows/flowEngine';
 import type { FlowDefinition, FlowState } from '../src/adminBot/flows/flowTypes';
 import { MockTransportAdapter, type NormalizedMessage } from './support/transportTypes';
@@ -11,8 +12,14 @@ const t = (key: string, params?: Record<string, unknown>) => {
   if (key === 'core.flow.expired') return 'Flow expired localized.';
   if (key === 'core.flow.definitionMissing') return 'Flow definition missing localized.';
   if (key === 'core.flow.alreadyAtFirstStep') return 'Already at the first step.';
+  if (key === 'core.flow.noActive') return 'There is no active flow.';
+  if (key === 'core.flow.backChoice') return 'Go back';
   if (key === 'core.flow.textHelp') return 'Reply with your answer, /cancel, or /stop.';
+  if (key === 'core.flow.textHelpWithBack') return 'Reply with your answer, /back, /cancel, or /stop.';
   if (key === 'core.flow.confirmHelp') return 'Reply CONFIRM, /cancel, or /stop.';
+  if (key === 'core.flow.confirmHelpWithBack') return 'Reply CONFIRM, /back, /cancel, or /stop.';
+  if (key === 'core.flow.confirmRequired') return 'Reply CONFIRM to continue.';
+  if (key === 'core.flow.confirmRequiredWithBack') return 'Reply CONFIRM to continue, or /back to return.';
   if (key === 'core.flow.choice.instruction.poll') return 'Vote for one option in the poll above. Your first valid choice is final. You can also reply with the option number.';
   if (key === 'core.flow.choice.instruction.single.group') return `Reply to this message with one number, for example ${params?.example}.`;
   if (key === 'core.flow.choice.instruction.multiple.private') return `Send between ${params?.min} and ${params?.max} numbers in one message, for example ${params?.example}.`;
@@ -64,6 +71,11 @@ describe('flow step resolution', () => {
     if (result.status === 'continue') {
       expect(result.state.currentStepId).toBe('confirm');
       expect(result.state.data.menu).toEqual(['a']);
+      expect(result.state.navigationStack).toEqual([{
+        stepId: 'menu',
+        priorValuePresent: false
+      }]);
+      expect(result.state.history).toEqual(['menu']);
     }
   });
 
@@ -72,11 +84,59 @@ describe('flow step resolution', () => {
     expect(result.status).toBe('complete');
   });
 
-  it('supports slash cancel controls only', () => {
+  it('supports only exact slash flow controls', () => {
     expect(resolveFlowStepInput(definition, { currentStepId: 'confirm', history: ['menu'], data: {} }, 'back').status).toBe('error');
+    expect(resolveFlowStepInput(definition, { currentStepId: 'confirm', history: ['menu'], data: {} }, '/back').status).toBe('back');
     expect(resolveFlowStepInput(definition, state, '/cancel').status).toBe('cancelled');
     expect(resolveFlowStepInput(definition, state, '/stop').status).toBe('cancelled');
     expect(resolveFlowStepInput(definition, state, 'cancel').status).toBe('error');
+  });
+
+  it('recognizes flow controls before answer-context restrictions', () => {
+    const restricted: FlowDefinition = {
+      ...definition,
+      initialStepId: 'restricted',
+      steps: {
+        restricted: {
+          id: 'restricted',
+          kind: 'text',
+          prompt: 'Private answer',
+          privateOnly: true
+        }
+      }
+    };
+    const restrictedState: FlowState = {
+      currentStepId: 'restricted',
+      history: [],
+      data: {},
+      navigationStack: [{ stepId: 'menu', priorValuePresent: false }]
+    };
+    const groupMessage = message('/back', { context: 'group', chatId: 'group@g.us' });
+
+    expect(resolveFlowStepInput(restricted, restrictedState, '/back', groupMessage).status).toBe('back');
+    expect(resolveFlowStepInput(restricted, restrictedState, '/cancel', groupMessage).status).toBe('cancelled');
+    expect(resolveFlowStepInput(restricted, restrictedState, 'answer', groupMessage).status).toBe('error');
+  });
+
+  it('starts a durable navigation path only after an older state advances', () => {
+    const oldState: FlowState = {
+      currentStepId: 'menu',
+      history: ['historical-step'],
+      data: { menu: ['old'] }
+    };
+    const result = resolveFlowStepInput(definition, oldState, '2');
+
+    expect(result).toMatchObject({
+      status: 'continue',
+      state: {
+        history: ['historical-step', 'menu'],
+        navigationStack: [{
+          stepId: 'menu',
+          priorValuePresent: true,
+          priorValue: ['old']
+        }]
+      }
+    });
   });
 
   it('branches choice steps by selected value', () => {
@@ -378,10 +438,335 @@ describe('flow step resolution', () => {
     }
   });
 
+  it('rewinds repeatedly, restores prior values, and keeps history append-only', async () => {
+    const fixture = createChoiceFlowEngineFixture();
+    const textFlow: FlowDefinition = {
+      ...definition,
+      flowType: 'test.back-text',
+      initialStepId: 'first',
+      steps: {
+        first: { id: 'first', kind: 'text', prompt: 'First?', nextStepId: 'second' },
+        second: { id: 'second', kind: 'text', prompt: 'Second?', nextStepId: 'third' },
+        third: { id: 'third', kind: 'text', prompt: 'Third?' }
+      }
+    };
+
+    await fixture.engine.startFlow({
+      definition: textFlow,
+      message: message('/start'),
+      initialData: { first: 'original first', second: 'original second' }
+    });
+    expect((fixture.session.stateJson as FlowState).navigationStack).toEqual([]);
+    expect(lastSentText(fixture.transport)).toContain('Reply with your answer, /cancel, or /stop.');
+
+    await fixture.engine.handleFlowInput(message('new first'), 'new first');
+    expect(lastSentText(fixture.transport)).toContain('/back');
+    await fixture.engine.handleFlowInput(message('new second'), 'new second');
+    const historyBeforeBack = [...(fixture.session.stateJson as FlowState).history];
+
+    await fixture.engine.handleBackCommand(message('/back'));
+    expect(fixture.session.stateJson).toMatchObject({
+      currentStepId: 'second',
+      history: historyBeforeBack,
+      data: { first: 'new first', second: 'original second' },
+      navigationStack: [{
+        stepId: 'first',
+        priorValuePresent: true,
+        priorValue: 'original first'
+      }]
+    });
+
+    await fixture.engine.handleFlowInput(message('/BACK'), ' /BACK ');
+    expect(fixture.session.stateJson).toMatchObject({
+      currentStepId: 'first',
+      history: historyBeforeBack,
+      data: { first: 'original first', second: 'original second' },
+      navigationStack: []
+    });
+    expect(lastSentText(fixture.transport)).not.toContain('/back');
+
+    await expect(fixture.engine.handleBackCommand(message('/back'))).resolves.toBe(true);
+    expect(lastSentText(fixture.transport)).toBe('Already at the first step.');
+
+    await fixture.engine.handleFlowInput(message('back'), 'back');
+    expect((fixture.session.stateJson as FlowState).data.first).toBe('back');
+  });
+
+  it('treats history-only persisted states as a hard Back boundary', async () => {
+    const fixture = createChoiceFlowEngineFixture();
+    const textFlow: FlowDefinition = {
+      ...definition,
+      flowType: 'test.back-old-state',
+      initialStepId: 'first',
+      steps: {
+        first: { id: 'first', kind: 'text', prompt: 'First?', nextStepId: 'second' },
+        second: { id: 'second', kind: 'text', prompt: 'Second?' }
+      }
+    };
+    await fixture.engine.startFlow({ definition: textFlow, message: message('/start') });
+    await fixture.engine.handleFlowInput(message('answer'), 'answer');
+    delete fixture.session.stateJson.navigationStack;
+
+    await fixture.engine.handleFlowInput(message('/back'), '/back');
+
+    expect(fixture.session.stateJson.currentStepId).toBe('second');
+    expect(fixture.session.stateJson.history).toEqual(['first']);
+    expect(fixture.session.stateJson).not.toHaveProperty('navigationStack');
+    expect(lastSentText(fixture.transport)).toBe('Already at the first step.');
+  });
+
+  it('keeps seeded start history while leaving Back at the new session root', async () => {
+    const fixture = createChoiceFlowEngineFixture();
+    const textFlow: FlowDefinition = {
+      ...definition,
+      flowType: 'test.back-seeded-history',
+      initialStepId: 'first',
+      steps: {
+        first: { id: 'first', kind: 'text', prompt: 'First?' }
+      }
+    };
+    await fixture.engine.startFlow({
+      definition: textFlow,
+      message: message('/start'),
+      initialHistory: ['caller-seeded-step']
+    });
+
+    expect(fixture.session.stateJson).toMatchObject({
+      history: ['caller-seeded-step'],
+      navigationStack: []
+    });
+    await fixture.engine.handleBackCommand(message('/back'));
+    expect(fixture.session.stateJson.currentStepId).toBe('first');
+    expect(lastSentText(fixture.transport)).toBe('Already at the first step.');
+  });
+
+  it('consumes exact Back with localized feedback when no flow is active', async () => {
+    const transport = new MockTransportAdapter();
+    const engine = new FlowEngine(
+      transport,
+      { flowSession: { findMany: vi.fn(async () => []) } } as never,
+      undefined,
+      undefined,
+      'runtime-1',
+      undefined,
+      undefined,
+      new IdentityAddressTestDouble()
+    );
+    const localized = (key: string) => key === 'core.flow.noActive' ? 'Nenhum fluxo ativo.' : key;
+
+    await expect(engine.handleBackCommand(message('/BACK'), { t: localized })).resolves.toBe(true);
+    await expect(engine.handleBackCommand(message('back'), { t: localized })).resolves.toBe(false);
+    expect(transport.sentMessages).toContainEqual(expect.objectContaining({
+      chatId: 'owner@c.us',
+      payload: expect.objectContaining({ text: 'Nenhum fluxo ativo.' })
+    }));
+  });
+
+  it('applies Back to the exact session selected by its single lookup', async () => {
+    const fixture = createChoiceFlowEngineFixture();
+    const textFlow: FlowDefinition = {
+      ...definition,
+      flowType: 'test.back-exact-session',
+      initialStepId: 'first',
+      steps: {
+        first: { id: 'first', kind: 'text', prompt: 'First?', nextStepId: 'second' },
+        second: { id: 'second', kind: 'text', prompt: 'Second?' }
+      }
+    };
+    await fixture.engine.startFlow({ definition: textFlow, message: message('/start') });
+    await fixture.engine.handleFlowInput(message('answer'), 'answer');
+    const selectedSession = fixture.session;
+    const newerSession = {
+      ...structuredClone(selectedSession),
+      id: 'flow-session-newer',
+      stateJson: {
+        ...(selectedSession.stateJson as FlowState),
+        data: { first: 'newer session value' }
+      }
+    };
+    const findMany = vi.fn()
+      .mockResolvedValueOnce([selectedSession])
+      .mockResolvedValue([newerSession]);
+    fixture.db.flowSession.findMany = findMany;
+
+    await fixture.engine.handleBackCommand(message('/back'));
+
+    expect(findMany).toHaveBeenCalledTimes(1);
+    expect(fixture.session.stateJson.currentStepId).toBe('first');
+    expect(newerSession.stateJson.currentStepId).toBe('second');
+  });
+
+  it('offers Go back first while preserving stable business ids and branching', async () => {
+    const fixture = createChoiceFlowEngineFixture();
+    const choiceFlow: FlowDefinition = {
+      ...definition,
+      flowType: 'test.back-choice-branch',
+      initialStepId: 'confirm',
+      steps: {
+        confirm: { id: 'confirm', kind: 'confirmation', prompt: 'Confirm?', nextStepId: 'menu' },
+        menu: {
+          id: 'menu',
+          kind: 'choice',
+          prompt: 'Choose:',
+          options: [
+            { label: 'A', value: 'a' },
+            { label: 'B', value: 'b' }
+          ],
+          nextStepIdByValue: { b: 'branched' }
+        },
+        branched: { id: 'branched', kind: 'text', prompt: 'Branched?' }
+      }
+    };
+
+    await fixture.engine.startFlow({ definition: choiceFlow, message: message('/start') });
+    await fixture.engine.handleFlowInput(message('CONFIRM'), 'CONFIRM');
+
+    const prompt = fixture.flowPrompts.at(-1);
+    expect(prompt.optionsJson).toEqual([
+      expect.objectContaining({
+        id: 'core-flow-control-back',
+        number: 1,
+        control: 'back',
+        exclusive: true,
+        suppressLockNotice: true
+      }),
+      expect.objectContaining({ id: 'option-1', number: 2, label: 'A' }),
+      expect.objectContaining({ id: 'option-2', number: 3, label: 'B' })
+    ]);
+    expect(fixture.menuOptions).toEqual([
+      expect.objectContaining({
+        optionNumber: 1,
+        label: 'Go back',
+        valueJson: { id: 'core-flow-control-back', control: 'back' }
+      }),
+      expect.objectContaining({ optionNumber: 2, valueJson: 'a' }),
+      expect.objectContaining({ optionNumber: 3, valueJson: 'b' })
+    ]);
+
+    await fixture.engine.handleFlowInput(message('3'), '3');
+    expect(fixture.session.stateJson).toMatchObject({
+      currentStepId: 'branched',
+      data: { menu: ['b'] }
+    });
+  });
+
+  it('consumes a locked Go back control without invoking business handlers', async () => {
+    const fixture = createChoiceFlowEngineFixture();
+    const handler = vi.fn(async () => true);
+    const flowType = 'test.back-choice-handler';
+    fixture.engine.registerPromptHandler(`flow.${flowType}.menu`, handler);
+    const choiceFlow: FlowDefinition = {
+      ...definition,
+      flowType,
+      initialStepId: 'confirm',
+      steps: {
+        confirm: { id: 'confirm', kind: 'confirmation', prompt: 'Confirm?', nextStepId: 'menu' },
+        menu: definition.steps.menu!
+      }
+    };
+
+    await fixture.engine.startFlow({ definition: choiceFlow, message: message('/start') });
+    await fixture.engine.handleFlowInput(message('CONFIRM'), 'CONFIRM');
+    await fixture.engine.handleFlowInput(message('1'), '1');
+
+    expect(handler).not.toHaveBeenCalled();
+    expect(fixture.flowPrompts.at(-1)?.status).toBe('CANCELLED');
+    expect(fixture.session.stateJson).toMatchObject({
+      currentStepId: 'confirm',
+      history: ['confirm'],
+      navigationStack: []
+    });
+  });
+
+  it('accepts slash Back against the exact pending choice prompt without delivery completion', async () => {
+    const fixture = createChoiceFlowEngineFixture();
+    const choiceFlow: FlowDefinition = {
+      ...definition,
+      flowType: 'test.back-pending-choice',
+      initialStepId: 'confirm',
+      steps: {
+        confirm: { id: 'confirm', kind: 'confirmation', prompt: 'Confirm?', nextStepId: 'menu' },
+        menu: definition.steps.menu!
+      }
+    };
+    await fixture.engine.startFlow({ definition: choiceFlow, message: message('/start') });
+    await fixture.engine.handleFlowInput(message('CONFIRM'), 'CONFIRM');
+    const prompt = fixture.flowPrompts.at(-1)!;
+    prompt.status = 'PENDING_DELIVERY';
+    prompt.deliveryCompletedAt = null;
+
+    await fixture.engine.handleBackCommand(message('/back'));
+
+    expect(prompt.status).toBe('CANCELLED');
+    expect(fixture.session.stateJson).toMatchObject({
+      currentStepId: 'confirm',
+      navigationStack: []
+    });
+  });
+
+  it('rolls back locked Go back when the atomic menu projection fails', async () => {
+    const fixture = createChoiceFlowEngineFixture();
+    const choiceFlow: FlowDefinition = {
+      ...definition,
+      flowType: 'test.back-rollback',
+      initialStepId: 'confirm',
+      steps: {
+        confirm: { id: 'confirm', kind: 'confirmation', prompt: 'Confirm?', nextStepId: 'menu' },
+        menu: definition.steps.menu!
+      }
+    };
+    await fixture.engine.startFlow({ definition: choiceFlow, message: message('/start') });
+    await fixture.engine.handleFlowInput(message('CONFIRM'), 'CONFIRM');
+    const stateBeforeBack = structuredClone(fixture.session.stateJson);
+    fixture.db.menuOption.deleteMany = vi.fn(async () => {
+      throw new Error('menu projection failed');
+    });
+
+    await expect(fixture.engine.handleFlowInput(message('1'), '1'))
+      .rejects.toThrow('menu projection failed');
+
+    expect(fixture.session.stateJson).toEqual(stateBeforeBack);
+    expect(fixture.flowPrompts.at(-1)?.status).toBe('LOCKED');
+  });
+
+  it('recovers the rewound prompt after delivery fails post-commit', async () => {
+    const fixture = createChoiceFlowEngineFixture();
+    const choiceFlow: FlowDefinition = {
+      ...definition,
+      flowType: 'test.back-delivery-recovery',
+      initialStepId: 'confirm',
+      steps: {
+        confirm: { id: 'confirm', kind: 'confirmation', prompt: 'Confirm?', nextStepId: 'menu' },
+        menu: definition.steps.menu!
+      }
+    };
+    await fixture.engine.startFlow({ definition: choiceFlow, message: message('/start') });
+    await fixture.engine.handleFlowInput(message('CONFIRM'), 'CONFIRM');
+    const sendText = fixture.transport.sendText.bind(fixture.transport);
+    let failRewoundPrompt = true;
+    vi.spyOn(fixture.transport, 'sendText').mockImplementation(async (...args) => {
+      if (failRewoundPrompt && args[1].startsWith('Confirm?')) {
+        failRewoundPrompt = false;
+        throw new Error('transport interrupted');
+      }
+      return sendText(...args);
+    });
+
+    await expect(fixture.engine.handleFlowInput(message('1'), '1'))
+      .rejects.toThrow('transport interrupted');
+    expect(fixture.flowPrompts.at(-1)?.status).toBe('CANCELLED');
+    expect((fixture.session.stateJson as FlowState).currentStepId).toBe('confirm');
+    expect((fixture.session.stateJson as FlowState).promptDelivery?.status).toBe('dispatching');
+
+    await expect(fixture.engine.ensureSessionStepPromptDelivered(fixture.session.id)).resolves.toBe(true);
+    expect((fixture.session.stateJson as FlowState).promptDelivery?.status).toBe('delivered');
+  });
+
   it('consumes expired active sessions and sends the catalog expiry text', async () => {
     const transport = new MockTransportAdapter();
     const session = {
       id: 'flow-session-1',
+      runtimeBindingId: 'runtime-1',
       flowType: definition.flowType,
       status: FlowSessionStatus.ACTIVE,
       chatId: 'owner@c.us',
@@ -389,15 +774,19 @@ describe('flow step resolution', () => {
       stateJson: state,
       expiresAt: new Date('2026-07-07T12:00:00.000Z')
     };
-    const db = {
+    const db: any = {
       flowSession: {
         findMany: async () => [session],
-        update: async () => ({ ...session, status: FlowSessionStatus.EXPIRED })
+        updateMany: async ({ data }: { data: Record<string, unknown> }) => {
+          Object.assign(session, data);
+          return { count: 1 };
+        }
       },
       flowPrompt: {
         updateMany: async () => ({ count: 1 })
       }
     };
+    db.$transaction = async (operation: (transaction: typeof db) => Promise<unknown>) => operation(db);
     const engine = new FlowEngine(
       transport,
       db as never,
@@ -855,18 +1244,20 @@ describe('flow step resolution', () => {
       stateJson: state,
       expiresAt: new Date('2026-07-07T12:00:00.000Z')
     };
-    const db = {
+    const db: any = {
       flowSession: {
         findUnique: async () => session,
-        update: async (args: { data: unknown }) => {
+        updateMany: async (args: { data: Record<string, unknown> }) => {
           updates.push(args.data);
-          return session;
+          Object.assign(session, args.data);
+          return { count: 1 };
         }
       },
       flowPrompt: {
         updateMany: expirePrompts
       }
     };
+    db.$transaction = async (operation: (transaction: typeof db) => Promise<unknown>) => operation(db);
     const engine = new FlowEngine(
       transport,
       db as never,
@@ -890,7 +1281,7 @@ describe('flow step resolution', () => {
     expect(expirePrompts).toHaveBeenCalledWith({
       where: {
         flowSessionId: 'flow-session-1',
-        status: { in: ['PENDING_DELIVERY', 'OPEN'] }
+        status: { in: ['PENDING_DELIVERY', 'OPEN', 'LOCKED'] }
       },
       data: { status: 'EXPIRED' }
     });
@@ -898,6 +1289,98 @@ describe('flow step resolution', () => {
       chatId: 'owner@c.us',
       payload: expect.objectContaining({ text: 'Flow expired localized.' })
     }));
+  });
+
+  it('loses expiry atomically to cancellation without sending an expiry reply', async () => {
+    const fixture = createExpiryRaceFixture();
+    const transport = new MockTransportAdapter();
+    let releaseTranslator!: () => void;
+    const translatorGate = new Promise<void>((resolve) => {
+      releaseTranslator = resolve;
+    });
+    const resolveSessionTranslator = vi.fn(async () => {
+      await translatorGate;
+      return t;
+    });
+    const engine = new FlowEngine(
+      transport,
+      fixture.db as never,
+      undefined,
+      undefined,
+      'runtime-1',
+      undefined,
+      resolveSessionTranslator,
+      new IdentityAddressTestDouble()
+    );
+    engine.register(definition);
+
+    const expiring = engine.expireSessionIfDue(fixture.session.id, {
+      now: new Date('2026-07-07T12:31:00.000Z')
+    });
+    await vi.waitFor(() => expect(resolveSessionTranslator).toHaveBeenCalledOnce());
+    await expect(engine.cancelActiveFlow(message('/cancel'))).resolves.toMatchObject({
+      status: FlowSessionStatus.CANCELLED
+    });
+    releaseTranslator();
+
+    await expect(expiring).resolves.toEqual({
+      status: 'inactive',
+      flowSessionId: fixture.session.id
+    });
+    expect(fixture.session.status).toBe(FlowSessionStatus.CANCELLED);
+    expect(fixture.prompt.status).toBe(FlowPromptStatus.CANCELLED);
+    expect(transport.sentMessages).toEqual([]);
+  });
+
+  it('defers a stale expiry read after an active flow refreshes state and expiry', async () => {
+    const fixture = createExpiryRaceFixture();
+    const transport = new MockTransportAdapter();
+    const queue = { add: vi.fn(async () => undefined) };
+    let releaseTranslator!: () => void;
+    const translatorGate = new Promise<void>((resolve) => {
+      releaseTranslator = resolve;
+    });
+    const resolveSessionTranslator = vi.fn(async () => {
+      await translatorGate;
+      return t;
+    });
+    const engine = new FlowEngine(
+      transport,
+      fixture.db as never,
+      undefined,
+      queue as never,
+      'runtime-1',
+      undefined,
+      resolveSessionTranslator,
+      new IdentityAddressTestDouble()
+    );
+    engine.register(definition);
+
+    const expiring = engine.expireSessionIfDue(fixture.session.id, {
+      now: new Date('2026-07-07T12:31:00.000Z')
+    });
+    await vi.waitFor(() => expect(resolveSessionTranslator).toHaveBeenCalledOnce());
+    fixture.session.stateJson = {
+      ...fixture.session.stateJson,
+      data: { refreshed: true }
+    };
+    fixture.session.expiresAt = new Date(Date.now() + 10 * 60_000);
+    const refreshedExpiry = fixture.session.expiresAt;
+    releaseTranslator();
+
+    await expect(expiring).resolves.toEqual({
+      status: 'deferred',
+      flowSessionId: fixture.session.id,
+      expiresAt: refreshedExpiry
+    });
+    expect(fixture.session.status).toBe(FlowSessionStatus.ACTIVE);
+    expect(fixture.prompt.status).toBe(FlowPromptStatus.OPEN);
+    expect(transport.sentMessages).toEqual([]);
+    expect(queue.add).toHaveBeenCalledWith(
+      'flowSession.expire',
+      expect.anything(),
+      expect.objectContaining({ delay: expect.any(Number) })
+    );
   });
 
   it('reschedules stale expiration jobs when the session timeout was refreshed', async () => {
@@ -1016,6 +1499,7 @@ describe('flow step resolution', () => {
     const transport = new MockTransportAdapter();
     const session = {
       id: 'flow-session-1',
+      runtimeBindingId: 'runtime-1',
       flowType: 'missing.definition',
       status: FlowSessionStatus.ACTIVE,
       chatId: 'owner@lid',
@@ -1023,15 +1507,19 @@ describe('flow step resolution', () => {
       stateJson: state,
       expiresAt: new Date('2026-07-07T12:00:00.000Z')
     };
-    const db = {
+    const db: any = {
       flowSession: {
         findMany: async () => [session],
-        update: async () => ({ ...session, status: FlowSessionStatus.EXPIRED })
+        updateMany: async ({ data }: { data: Record<string, unknown> }) => {
+          Object.assign(session, data);
+          return { count: 1 };
+        }
       },
       flowPrompt: {
         updateMany: async () => ({ count: 1 })
       }
     };
+    db.$transaction = async (operation: (transaction: typeof db) => Promise<unknown>) => operation(db);
     const engine = new FlowEngine(
       transport,
       db as never,
@@ -1189,10 +1677,85 @@ function message(body: string, overrides: Partial<NormalizedMessage> = {}): Norm
   };
 }
 
+function createExpiryRaceFixture() {
+  const session = {
+    id: 'flow-session-expiry-race',
+    runtimeBindingId: 'runtime-1',
+    flowType: definition.flowType,
+    status: FlowSessionStatus.ACTIVE as FlowSessionStatus,
+    chatId: 'owner@c.us',
+    originChatId: 'owner@c.us',
+    originContext: 'PRIVATE',
+    conversationChatId: 'owner@c.us',
+    conversationContext: 'PRIVATE',
+    scopeId: null,
+    identityId: 'identity:owner@c.us',
+    stateJson: structuredClone(state),
+    expiresAt: new Date('2026-07-07T12:00:00.000Z'),
+    createdAt: new Date('2026-07-07T11:00:00.000Z'),
+    updatedAt: new Date('2026-07-07T11:00:00.000Z')
+  };
+  const prompt = {
+    flowSessionId: session.id,
+    status: FlowPromptStatus.OPEN as FlowPromptStatus
+  };
+  const db: any = {
+    flowSession: {
+      findUnique: vi.fn(async ({ where }: { where: { id: string } }) => (
+        where.id === session.id ? session : null
+      )),
+      findMany: vi.fn(async () => (
+        session.status === FlowSessionStatus.ACTIVE ? [session] : []
+      )),
+      updateMany: vi.fn(async ({ where, data }: { where: any; data: Record<string, unknown> }) => {
+        if (
+          where.id !== session.id
+          || (where.runtimeBindingId !== undefined && where.runtimeBindingId !== session.runtimeBindingId)
+          || (where.status !== undefined && where.status !== session.status)
+          || (where.expiresAt !== undefined && where.expiresAt.getTime() !== session.expiresAt.getTime())
+          || (where.stateJson?.equals !== undefined
+            && !isDeepStrictEqual(where.stateJson.equals, session.stateJson))
+        ) {
+          return { count: 0 };
+        }
+        Object.assign(session, data, { updatedAt: new Date() });
+        return { count: 1 };
+      })
+    },
+    flowPrompt: {
+      updateMany: vi.fn(async ({ where, data }: { where: any; data: { status: FlowPromptStatus } }) => {
+        if (
+          where.flowSessionId !== session.id
+          || (where.status !== undefined
+            && where.status !== prompt.status
+            && !where.status?.in?.includes(prompt.status))
+        ) {
+          return { count: 0 };
+        }
+        prompt.status = data.status;
+        return { count: 1 };
+      })
+    }
+  };
+  db.$transaction = async <T>(operation: (transaction: typeof db) => Promise<T>): Promise<T> => {
+    const beforeSession = structuredClone(session);
+    const beforePrompt = structuredClone(prompt);
+    try {
+      return await operation(db);
+    } catch (error) {
+      Object.assign(session, beforeSession);
+      Object.assign(prompt, beforePrompt);
+      throw error;
+    }
+  };
+  return { db, session, prompt };
+}
+
 function createChoiceFlowEngineFixture() {
   const transport = new MockTransportAdapter();
   const flowPrompts: any[] = [];
   const flowPromptMessages: any[] = [];
+  const menuOptions: any[] = [];
   let session: any;
   const db: any = {
     flowSession: {
@@ -1218,7 +1781,7 @@ function createChoiceFlowEngineFixture() {
           && (where.id === undefined || session.id === where.id)
           && (where.runtimeBindingId === undefined || session.runtimeBindingId === where.runtimeBindingId)
           && (where.status === undefined || session.status === where.status)
-          && (expectedState === undefined || JSON.stringify(session.stateJson) === JSON.stringify(expectedState));
+          && (expectedState === undefined || isDeepStrictEqual(session.stateJson, expectedState));
         if (!matches) {
           return { count: 0 };
         }
@@ -1227,8 +1790,16 @@ function createChoiceFlowEngineFixture() {
       }
     },
     menuOption: {
-      deleteMany: async () => ({ count: 0 }),
-      createMany: async () => ({ count: 0 })
+      deleteMany: async ({ where }: { where: { flowSessionId: string } }) => {
+        const retained = menuOptions.filter((option) => option.flowSessionId !== where.flowSessionId);
+        const count = menuOptions.length - retained.length;
+        menuOptions.splice(0, menuOptions.length, ...retained);
+        return { count };
+      },
+      createMany: async ({ data }: { data: any[] }) => {
+        menuOptions.push(...structuredClone(data));
+        return { count: data.length };
+      }
     },
     flowPrompt: {
       findUnique: async ({ where, include }: {
@@ -1281,15 +1852,23 @@ function createChoiceFlowEngineFixture() {
         const rows = flowPrompts.filter((candidate) => (
           (where.id === undefined || candidate.id === where.id)
           && (where.flowSessionId === undefined || candidate.flowSessionId === where.flowSessionId)
+          && (where.stepId === undefined || candidate.stepId === where.stepId)
+          && (where.deliveryKey === undefined || candidate.deliveryKey === where.deliveryKey)
           && (where.status === undefined
             || candidate.status === where.status
             || where.status?.in?.includes(candidate.status))
           && (where.deliveryRoute === undefined || candidate.deliveryRoute === where.deliveryRoute)
-          && (where.deliveryCompletedAt === undefined || candidate.deliveryCompletedAt === where.deliveryCompletedAt)
+          && (where.deliveryCompletedAt === undefined
+            || (where.deliveryCompletedAt?.not === null && candidate.deliveryCompletedAt !== null)
+            || candidate.deliveryCompletedAt === where.deliveryCompletedAt)
         ));
         rows.forEach((row) => Object.assign(row, data, { updatedAt: new Date() }));
         return { count: rows.length };
       }
+    },
+    flowPromptVote: {
+      create: async () => ({}),
+      upsert: async () => ({})
     },
     flowPromptMessage: {
       create: async ({ data }: { data: any }) => {
@@ -1301,11 +1880,24 @@ function createChoiceFlowEngineFixture() {
         flowPromptMessages.push(row);
         return row;
       },
-      findMany: async ({ where }: { where: { flowPromptId: string; deliveryPartKey?: { in: string[] } } }) => (
-        flowPromptMessages.filter((candidate) => (
-          candidate.flowPromptId === where.flowPromptId
-          && (!where.deliveryPartKey || where.deliveryPartKey.in.includes(candidate.deliveryPartKey))
-        ))
+      findMany: async ({ where, include }: { where: any; include?: { flowPrompt?: boolean } }) => (
+        flowPromptMessages.flatMap((candidate) => {
+          const prompt = flowPrompts.find((row) => row.id === candidate.flowPromptId);
+          const matchesFlowPrompt = where.flowPromptId === undefined
+            || candidate.flowPromptId === where.flowPromptId;
+          const matchesPart = !where.deliveryPartKey
+            || where.deliveryPartKey.in.includes(candidate.deliveryPartKey);
+          const matchesChat = !where.chatId?.in || where.chatId.in.includes(candidate.chatId);
+          const matchesPromptStatus = !where.flowPrompt?.status
+            || prompt?.status === where.flowPrompt.status;
+          if (!matchesFlowPrompt || !matchesPart || !matchesChat || !matchesPromptStatus) {
+            return [];
+          }
+          return [{
+            ...candidate,
+            ...(include?.flowPrompt ? { flowPrompt: prompt } : {})
+          }];
+        })
       ),
       findUnique: async ({ where, include }: {
         where: { pollWaMsgId?: string; deliveryPartKey?: string };
@@ -1326,12 +1918,26 @@ function createChoiceFlowEngineFixture() {
         };
       }
     },
-    $transaction: async (operation: (transaction: any) => Promise<unknown>) => operation({
-      ...db,
-      $queryRaw: async () => session
-        ? [{ id: session.id, status: session.status, runtimeBindingId: session.runtimeBindingId }]
-        : []
-    })
+    $transaction: async (operation: (transaction: any) => Promise<unknown>) => {
+      const beforeSession = session ? structuredClone(session) : undefined;
+      const beforePrompts = structuredClone(flowPrompts);
+      const beforeMessages = structuredClone(flowPromptMessages);
+      const beforeMenuOptions = structuredClone(menuOptions);
+      try {
+        return await operation({
+          ...db,
+          $queryRaw: async () => session
+            ? [{ id: session.id, status: session.status, runtimeBindingId: session.runtimeBindingId }]
+            : []
+        });
+      } catch (error) {
+        session = beforeSession;
+        flowPrompts.splice(0, flowPrompts.length, ...beforePrompts);
+        flowPromptMessages.splice(0, flowPromptMessages.length, ...beforeMessages);
+        menuOptions.splice(0, menuOptions.length, ...beforeMenuOptions);
+        throw error;
+      }
+    }
   };
   const audit = {
     record: vi.fn(async () => undefined)
@@ -1347,7 +1953,13 @@ function createChoiceFlowEngineFixture() {
       undefined,
       undefined,
       new IdentityAddressTestDouble()
-    )
+    ),
+    get session() {
+      return session;
+    },
+    flowPrompts,
+    menuOptions,
+    db
   };
 }
 
@@ -1355,4 +1967,9 @@ function mockMessageId(chatId: string, localId: string): string {
   return chatId.endsWith('@g.us')
     ? `true_${chatId}_${localId}_bot@mock`
     : `true_${chatId}_${localId}`;
+}
+
+function lastSentText(transport: MockTransportAdapter): string {
+  const sent = [...transport.sentMessages].reverse().find((message) => message.kind === 'text');
+  return (sent?.payload as { text?: string } | undefined)?.text ?? '';
 }

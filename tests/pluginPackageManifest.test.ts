@@ -47,12 +47,14 @@ describe('plugin package manifest', () => {
       .toThrow();
   });
 
-  it('requires cancellation metadata and rejects reserved cancel commands', () => {
+  it('requires cancellation metadata and rejects reserved flow-control commands', () => {
     const { cancellation: _cancellation, ...withoutCancellation } = packageManifest();
     expect(() => pluginPackageManifestSchema.parse(withoutCancellation))
       .toThrow();
-    expect(() => pluginPackageManifestSchema.parse(packageManifest({ commands: ['/cancel'] })))
-      .toThrow('reserved core command /cancel');
+    for (const command of ['/back', '/cancel']) {
+      expect(() => pluginPackageManifestSchema.parse(packageManifest({ commands: [command] })))
+        .toThrow(`reserved core command ${command}`);
+    }
   });
 
   it('reports core compatibility from the package manifest', () => {

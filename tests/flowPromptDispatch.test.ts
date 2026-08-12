@@ -137,8 +137,8 @@ describe('FlowEngine prompt lock dispatch', () => {
     };
     const db = {
       flowPrompt: {
-        findMany: vi.fn(async ({ where }: { where: { purpose: string; status: FlowPromptStatus } }) => (
-          persistedPrompt.purpose === where.purpose && persistedPrompt.status === where.status
+        findMany: vi.fn(async ({ where }: { where: PromptFindManyWhere }) => (
+          promptMatchesFindManyWhere(persistedPrompt, where)
             ? [persistedPrompt]
             : []
         )),
@@ -276,8 +276,8 @@ describe('FlowEngine prompt lock dispatch', () => {
         findMany: vi.fn(async () => [])
       },
       flowPrompt: {
-        findMany: vi.fn(async ({ where }: { where: { purpose: string; status: FlowPromptStatus } }) => (
-          persistedPrompt.purpose === where.purpose && persistedPrompt.status === where.status
+        findMany: vi.fn(async ({ where }: { where: PromptFindManyWhere }) => (
+          promptMatchesFindManyWhere(persistedPrompt, where)
             ? [persistedPrompt]
             : []
         )),
@@ -432,8 +432,8 @@ function flowDispatchDatabase(persistedPrompt: ReturnType<typeof persistedFlowPr
         ))
       },
       flowPrompt: {
-        findMany: vi.fn(async ({ where }: { where: { purpose: string; status: FlowPromptStatus } }) => (
-          persistedPrompt.purpose === where.purpose && persistedPrompt.status === where.status
+        findMany: vi.fn(async ({ where }: { where: PromptFindManyWhere }) => (
+          promptMatchesFindManyWhere(persistedPrompt, where)
             ? [persistedPrompt]
             : []
         )),
@@ -453,4 +453,29 @@ function flowDispatchDatabase(persistedPrompt: ReturnType<typeof persistedFlowPr
       }
     }
   };
+}
+
+type PromptFindManyWhere = {
+  purpose?: string | undefined;
+  status?: FlowPromptStatus | undefined;
+  subjectType?: string | undefined;
+  lockedOptionIdsJson?: { equals?: unknown } | undefined;
+};
+
+function promptMatchesFindManyWhere(
+  prompt: {
+    purpose: string;
+    status: FlowPromptStatus;
+    subjectType: string;
+    lockedOptionIdsJson: unknown;
+  },
+  where: PromptFindManyWhere
+): boolean {
+  return (where.purpose === undefined || prompt.purpose === where.purpose)
+    && (where.status === undefined || prompt.status === where.status)
+    && (where.subjectType === undefined || prompt.subjectType === where.subjectType)
+    && (
+      where.lockedOptionIdsJson?.equals === undefined
+      || JSON.stringify(prompt.lockedOptionIdsJson) === JSON.stringify(where.lockedOptionIdsJson.equals)
+    );
 }

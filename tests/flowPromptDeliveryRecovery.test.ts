@@ -1142,6 +1142,273 @@ describe('FlowEngine active-step prompt delivery recovery', () => {
     expect(locked.prompt.status).toBe(FlowPromptStatus.CANCELLED);
   });
 
+  it('recovers a durable Back lock even when its business purpose is non-recoverable', async () => {
+    const locked = lockedBackChoiceFixture();
+    const transport = new IdempotencyCapturingTransport();
+    const engine = new FlowEngine(
+      transport,
+      locked.db as never,
+      undefined,
+      undefined,
+      'runtime-1',
+      undefined,
+      undefined,
+      identityAddresses
+    );
+    const businessHandler = vi.fn(() => true);
+    engine.register(locked.definition);
+    engine.registerPromptHandler(locked.lock.purpose, businessHandler);
+
+    engine.markTransportReady();
+
+    await vi.waitFor(() => expect(locked.prompt.status).toBe(FlowPromptStatus.CANCELLED));
+    expect(businessHandler).not.toHaveBeenCalled();
+    expect(locked.session.stateJson).toMatchObject({
+      currentStepId: 'second',
+      history: ['second'],
+      data: { second: 'prior second' },
+      navigationStack: []
+    });
+    expect(locked.db.flowPrompt.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        id: locked.prompt.id,
+        flowSessionId: locked.session.id,
+        stepId: 'choice',
+        purpose: locked.prompt.purpose,
+        subjectType: locked.prompt.subjectType,
+        subjectId: locked.session.id,
+        deliveryKey: locked.deliveryKey,
+        lockedOptionIdsJson: { equals: ['core-flow-control-back'] },
+        lockedByIdentityId: locked.session.identityId,
+        status: FlowPromptStatus.LOCKED
+      })
+    }));
+  });
+
+  it('expires a locked Back prompt atomically instead of rewinding it', async () => {
+    const locked = lockedBackChoiceFixture();
+    locked.session.expiresAt = new Date(Date.now() - 1);
+    locked.prompt.expiresAt = locked.session.expiresAt;
+    const transport = new IdempotencyCapturingTransport();
+    const engine = new FlowEngine(
+      transport,
+      locked.db as never,
+      undefined,
+      undefined,
+      'runtime-1',
+      undefined,
+      undefined,
+      identityAddresses
+    );
+    engine.register(locked.definition);
+
+    await expect(engine.dispatchPromptLock(locked.lock)).resolves.toBe(true);
+
+    expect(locked.session.status).toBe(FlowSessionStatus.EXPIRED);
+    expect(locked.prompt.status).toBe(FlowPromptStatus.EXPIRED);
+    expect((locked.session.stateJson as FlowState).currentStepId).toBe('choice');
+    expect(transport.sentMessages).toContainEqual(expect.objectContaining({
+      payload: expect.objectContaining({ text: expect.stringContaining('closed') })
+    }));
+  });
+
+  it('terminalizes stale and malformed durable Back candidates without retrying forever', async () => {
+    for (const kind of ['stale', 'malformed'] as const) {
+      const locked = lockedBackChoiceFixture();
+      if (kind === 'stale') {
+        (locked.session.stateJson as FlowState).promptDelivery = {
+          deliveryKey: 'flow-step:newer-choice',
+          stepId: 'choice',
+          status: 'delivered',
+          updatedAt: '2026-08-03T10:00:00.000Z'
+        };
+      } else {
+        locked.prompt.optionsJson = [{
+          id: 'core-flow-control-back',
+          label: 'Go back',
+          number: 1,
+          control: 'back'
+        }] as unknown as typeof locked.prompt.optionsJson;
+      }
+      const engine = new FlowEngine(
+        new IdempotencyCapturingTransport(),
+        locked.db as never,
+        undefined,
+        undefined,
+        'runtime-1',
+        undefined,
+        undefined,
+        identityAddresses
+      );
+      engine.register(locked.definition);
+      (engine as unknown as { transportReady: boolean }).transportReady = true;
+
+      await expect((engine as unknown as {
+        recoverBackPromptLocks(input: { purpose: string; limit: number }): Promise<unknown>;
+      }).recoverBackPromptLocks({ purpose: locked.lock.purpose, limit: 100 }))
+        .resolves.toMatchObject({ discovered: 1, handled: 0, skipped: 1, failed: 0 });
+      expect(locked.prompt.status).toBe(FlowPromptStatus.CANCELLED);
+    }
+  });
+
+  it('retains a durable Back lock for retry after a transient recovery read failure', async () => {
+    const locked = lockedBackChoiceFixture();
+    locked.db.flowPrompt.findUnique.mockRejectedValueOnce(new Error('database unavailable'));
+    const engine = new FlowEngine(
+      new IdempotencyCapturingTransport(),
+      locked.db as never,
+      undefined,
+      undefined,
+      'runtime-1',
+      undefined,
+      undefined,
+      identityAddresses
+    );
+    engine.register(locked.definition);
+    (engine as unknown as { transportReady: boolean }).transportReady = true;
+    const recover = (engine as unknown as {
+      recoverBackPromptLocks(input: { purpose: string; limit: number }): Promise<unknown>;
+    }).recoverBackPromptLocks.bind(engine);
+
+    await expect(recover({ purpose: locked.lock.purpose, limit: 100 }))
+      .resolves.toMatchObject({ discovered: 1, handled: 0, skipped: 0, failed: 1 });
+    expect(locked.prompt.status).toBe(FlowPromptStatus.LOCKED);
+
+    await expect(recover({ purpose: locked.lock.purpose, limit: 100 }))
+      .resolves.toMatchObject({ discovered: 1, handled: 1, skipped: 0, failed: 0 });
+    expect(locked.prompt.status).toBe(FlowPromptStatus.CANCELLED);
+  });
+
+  it('rejects stale and malformed Back locks without invoking business handlers', async () => {
+    const stale = lockedBackChoiceFixture();
+    (stale.session.stateJson as FlowState).promptDelivery = {
+      deliveryKey: 'flow-step:newer-choice',
+      stepId: 'choice',
+      status: 'delivered',
+      updatedAt: '2026-08-03T10:00:00.000Z'
+    };
+    const staleHandler = vi.fn(() => true);
+    const staleEngine = new FlowEngine(
+      new IdempotencyCapturingTransport(),
+      stale.db as never,
+      undefined,
+      undefined,
+      'runtime-1',
+      undefined,
+      undefined,
+      identityAddresses
+    );
+    staleEngine.register(stale.definition);
+    staleEngine.registerPromptHandler(stale.lock.purpose, staleHandler);
+
+    await expect(staleEngine.dispatchPromptLock(stale.lock)).resolves.toBe(false);
+    expect(staleHandler).not.toHaveBeenCalled();
+    expect(stale.prompt.status).toBe(FlowPromptStatus.LOCKED);
+
+    const malformed = lockedBackChoiceFixture();
+    malformed.lock.selectedOptions[0] = {
+      id: 'core-flow-control-back',
+      label: 'Go back',
+      number: 1,
+      control: 'back',
+      suppressLockNotice: true
+    };
+    const malformedHandler = vi.fn(() => true);
+    const malformedEngine = new FlowEngine(
+      new IdempotencyCapturingTransport(),
+      malformed.db as never,
+      undefined,
+      undefined,
+      'runtime-1',
+      undefined,
+      undefined,
+      identityAddresses
+    );
+    malformedEngine.register(malformed.definition);
+    malformedEngine.registerPromptHandler(malformed.lock.purpose, malformedHandler);
+
+    await expect(malformedEngine.dispatchPromptLock(malformed.lock)).resolves.toBe(false);
+    expect(malformedHandler).not.toHaveBeenCalled();
+    expect(malformed.prompt.status).toBe(FlowPromptStatus.LOCKED);
+  });
+
+  it.each(['unbound-subject', 'cross-session-subject', 'non-choice-step'] as const)(
+    'rejects %s Back locks before business dispatch',
+    async (kind) => {
+      const locked = lockedBackChoiceFixture();
+      if (kind === 'unbound-subject') {
+        locked.prompt.subjectType = 'FlowSession';
+        locked.lock.subjectType = 'FlowSession';
+      } else if (kind === 'cross-session-subject') {
+        locked.prompt.subjectId = 'flow-session-other';
+        locked.lock.subjectId = 'flow-session-other';
+      } else {
+        locked.definition.steps.choice = {
+          id: 'choice',
+          kind: 'text',
+          prompt: 'Not a choice'
+        };
+      }
+      const handler = vi.fn(() => true);
+      const engine = new FlowEngine(
+        new IdempotencyCapturingTransport(),
+        locked.db as never,
+        undefined,
+        undefined,
+        'runtime-1',
+        undefined,
+        undefined,
+        identityAddresses
+      );
+      engine.register(locked.definition);
+      engine.registerPromptHandler(locked.lock.purpose, handler);
+
+      await expect(engine.dispatchPromptLock(locked.lock)).resolves.toBe(false);
+      expect(handler).not.toHaveBeenCalled();
+      expect(locked.prompt.status).toBe(FlowPromptStatus.LOCKED);
+      expect((locked.session.stateJson as FlowState).currentStepId).toBe('choice');
+    }
+  );
+
+  it('scopes dedicated Back recovery discovery to this runtime subject type', async () => {
+    const fixture = flowDbFixture();
+    const engine = new FlowEngine(
+      new MockTransportAdapter(),
+      fixture.db as never,
+      undefined,
+      undefined,
+      'runtime-1',
+      undefined,
+      undefined,
+      identityAddresses
+    );
+    engine.register({
+      ...definition,
+      steps: {
+        choice: {
+          id: 'choice',
+          kind: 'choice',
+          prompt: 'Choose',
+          options: [{ label: 'One', value: 'one' }]
+        }
+      }
+    });
+
+    engine.markTransportReady();
+
+    await vi.waitFor(() => {
+      expect(fixture.db.flowPrompt.findMany).toHaveBeenCalledWith(expect.objectContaining({
+        where: expect.objectContaining({
+          subjectType: runtimeBoundPromptSubjectType({
+            runtimeBindingId: 'runtime-1',
+            subjectType: 'FlowSession'
+          }),
+          lockedOptionIdsJson: { equals: ['core-flow-control-back'] }
+        })
+      }));
+    });
+  });
+
   it('does not inspect or advance a flow session owned by another runtime', async () => {
     const initialState: FlowState = { currentStepId: 'first', history: [], data: {} };
     const fixture = flowDbFixture(flowSession(initialState));
@@ -1618,6 +1885,7 @@ function flowDbFixture(
       createMany: vi.fn(async () => ({ count: 0 }))
     },
     flowPrompt: {
+      findMany: vi.fn(async () => []),
       updateMany: vi.fn(async () => ({ count: 1 }))
     }
   };
@@ -1776,7 +2044,7 @@ function lockedChoiceFixture(options: {
     selectedOptions: [{ id: 'option-1', label: 'One', number: 1 }],
     selectionRule: PollSelectionRule.SINGLE
   };
-  const db = {
+  const db: any = {
     flowSession: {
       findMany: vi.fn(async () => []),
       findUnique: vi.fn(async ({ where }: { where: { id: string } }) => (
@@ -1810,14 +2078,29 @@ function lockedChoiceFixture(options: {
       findUnique: vi.fn(async ({ where }: { where: { id: string } }) => (
         where.id === prompt.id ? prompt : null
       )),
-      findMany: vi.fn(async ({ where }: { where: { purpose: string; status: FlowPromptStatus } }) => (
-        prompt.purpose === where.purpose && prompt.status === where.status ? [prompt] : []
+      findMany: vi.fn(async ({ where }: { where: any }) => (
+        prompt.purpose === where.purpose
+        && prompt.status === where.status
+        && (where.subjectType === undefined || prompt.subjectType === where.subjectType)
+        && (where.lockedOptionIdsJson?.equals === undefined
+          || jsonValuesEqual(prompt.lockedOptionIdsJson, where.lockedOptionIdsJson.equals))
+          ? [prompt]
+          : []
       )),
       updateMany: vi.fn(async ({ where, data }: {
-        where: { id: string; status: FlowPromptStatus };
+        where: any;
         data: { status: FlowPromptStatus };
       }) => {
-        if (where.id !== prompt.id || where.status !== prompt.status) {
+        if (
+          (where.id !== undefined && where.id !== prompt.id)
+          || (where.flowSessionId !== undefined && where.flowSessionId !== prompt.flowSessionId)
+          || (where.stepId !== undefined && where.stepId !== prompt.stepId)
+          || (where.deliveryKey !== undefined && where.deliveryKey !== prompt.deliveryKey)
+          || (where.status !== undefined
+            && where.status !== prompt.status
+            && !where.status?.in?.includes(prompt.status))
+          || (where.deliveryCompletedAt?.not === null && prompt.deliveryCompletedAt === null)
+        ) {
           return { count: 0 };
         }
         prompt.status = data.status;
@@ -1825,7 +2108,54 @@ function lockedChoiceFixture(options: {
       })
     }
   };
+  db.$transaction = async <T>(operation: (transaction: typeof db) => Promise<T>): Promise<T> => {
+    const beforeSession = structuredClone(session);
+    const beforePrompt = structuredClone(prompt);
+    try {
+      return await operation(db);
+    } catch (error) {
+      Object.assign(session, beforeSession);
+      Object.assign(prompt, beforePrompt);
+      throw error;
+    }
+  };
   return { db, definition: lockedDefinition, deliveryKey, lock, prompt, session };
+}
+
+function lockedBackChoiceFixture() {
+  const fixture = lockedChoiceFixture();
+  fixture.session.stateJson = {
+    ...(fixture.session.stateJson as FlowState),
+    history: ['second'],
+    data: { second: 'answered second' },
+    navigationStack: [{
+      stepId: 'second',
+      priorValuePresent: true,
+      priorValue: 'prior second'
+    }]
+  };
+  fixture.prompt.optionsJson = [
+    {
+      id: 'core-flow-control-back',
+      label: 'Go back',
+      number: 1,
+      control: 'back',
+      exclusive: true,
+      suppressLockNotice: true
+    },
+    { id: 'option-1', label: 'One', number: 2 }
+  ] as unknown as typeof fixture.prompt.optionsJson;
+  fixture.prompt.lockedOptionIdsJson = ['core-flow-control-back'];
+  fixture.prompt.lockedOptionLabelsJson = ['Go back'];
+  fixture.lock.selectedOptions = [{
+    id: 'core-flow-control-back',
+    label: 'Go back',
+    number: 1,
+    control: 'back',
+    exclusive: true,
+    suppressLockNotice: true
+  }];
+  return fixture;
 }
 
 function privateMessage(body: string): NormalizedMessage {
