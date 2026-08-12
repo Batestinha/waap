@@ -177,7 +177,7 @@ describe('official.send-group-history', () => {
       .toEqual(['group-archive.pdf', 'group-archive.txt', 'group-archive.json']);
   });
 
-  it('sends paginated HTML parts chronologically and uses aggregate sendability', async () => {
+  it('sends paginated HTML parts newest-first and uses aggregate sendability', async () => {
     const legacyExport = vi.fn(async () => archiveDocument());
     const exportChatArchiveSet = vi.fn(async (input: { format: ChatArchiveExportFormat }) => {
       if (input.format === 'html') {
@@ -196,8 +196,8 @@ describe('official.send-group-history', () => {
         return {
           format: 'html' as const,
           documents: [
-            { ...second, part: archivePart(2, 2, '2026-07-02T00:00:00.000Z', '2026-07-03T00:00:00.000Z') },
-            { ...first, part: archivePart(1, 2, '2026-07-01T00:00:00.000Z', '2026-07-01T23:00:00.000Z') }
+            { ...second, part: archivePart(2, 2, '2026-07-01T00:00:00.000Z', '2026-07-01T23:00:00.000Z') },
+            { ...first, part: archivePart(1, 2, '2026-07-02T00:00:00.000Z', '2026-07-03T00:00:00.000Z') }
           ],
           messageCount: 3,
           messageTypeCounts: { protocol: 1, chat: 2 },
@@ -323,6 +323,12 @@ describe('official.send-group-history', () => {
     expect(normalized.messageTypeCounts).toEqual({ protocol: 1, chat: 2 });
     expect(normalized.placeholderMessageTypeCounts).toEqual({});
 
+    expect(() => normalizeSendGroupHistoryDocumentSet('pdf', {
+      ...validSet,
+      format: 'pdf',
+      documents: validSet.documents.map((document) => ({ ...document, format: 'pdf' }))
+    })).toThrow('non-chronological pdf document parts');
+
     expect(() => normalizeSendGroupHistoryDocumentSet('html', {
       ...validSet,
       messageCount: 4
@@ -339,7 +345,7 @@ describe('official.send-group-history', () => {
       documents: [
         {
           ...validSet.documents[0]!,
-          part: archivePart(1, 2, '2026-07-04T00:00:00.000Z', '2026-07-04T23:00:00.000Z')
+          part: archivePart(1, 2, '2026-07-01T12:00:00.000Z', '2026-07-02T00:00:00.000Z')
         },
         validSet.documents[1]!
       ]
@@ -980,7 +986,7 @@ function multipartArchiveDocumentSet() {
       messageCount: 1,
       messageTypeCounts: { protocol: 1 }
     }),
-    part: archivePart(1, 2, '2026-07-01T00:00:00.000Z', '2026-07-01T23:00:00.000Z')
+    part: archivePart(1, 2, '2026-07-02T00:00:00.000Z', '2026-07-03T00:00:00.000Z')
   };
   const second = {
     ...archiveDocument({
@@ -989,7 +995,7 @@ function multipartArchiveDocumentSet() {
       messageCount: 2,
       messageTypeCounts: { chat: 2 }
     }),
-    part: archivePart(2, 2, '2026-07-02T00:00:00.000Z', '2026-07-03T00:00:00.000Z')
+    part: archivePart(2, 2, '2026-07-01T00:00:00.000Z', '2026-07-01T23:00:00.000Z')
   };
   return {
     format: 'html' as const,

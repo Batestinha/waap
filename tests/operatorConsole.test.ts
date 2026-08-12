@@ -25,6 +25,7 @@ import { ScopeDuplicationService } from '../src/platform/governance/scopes/scope
 import { createPluginDatabaseRegistry, migratePluginDatabases } from '../src/platform/pluginRuntime/runtime/pluginDatabase';
 import type { ChatArchivePolicy } from '../src/platform/chatArchive/chatArchiveService';
 import { ChatArchiveExportService } from '../src/platform/chatArchive/chatArchiveExportService';
+import { CHAT_ARCHIVE_HTML_ENHANCEMENT_HASH } from '../src/platform/chatArchive/chatArchiveHtmlEnhancement';
 import { OUTBOUND_DOCUMENT_MAX_BYTES } from '../src/platform/transport/transportFileLoader';
 import {
   DEFAULT_EVENT_CALENDAR_HINT_TEMPLATE,
@@ -1655,7 +1656,11 @@ describe('operator console', () => {
     expect(view.statusCode).toBe(200);
     expect(view.headers['content-disposition']).toBe('inline; filename="archive.html"');
     expect(view.headers['content-security-policy']).toContain("default-src 'none'");
-    expect(view.headers['content-security-policy']).toContain("script-src 'none'");
+    expect(view.headers['content-security-policy']).toContain(
+      `script-src 'sha256-${CHAT_ARCHIVE_HTML_ENHANCEMENT_HASH}'`
+    );
+    expect(view.headers['content-security-policy']).toContain("script-src-attr 'none'");
+    expect(view.headers['content-security-policy']).toContain("connect-src 'none'");
     expect(view.headers['content-security-policy']).toContain("frame-ancestors 'none'");
     expect(view.headers['x-content-type-options']).toBe('nosniff');
     expect(view.headers['referrer-policy']).toBe('no-referrer');

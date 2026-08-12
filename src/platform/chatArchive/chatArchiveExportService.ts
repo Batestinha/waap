@@ -12,6 +12,10 @@ import {
 } from './chatArchiveTranscript';
 import type { ChatArchiveLocationSummary } from './chatArchiveObjectView';
 import { isChatArchiveRowVisible } from './chatArchiveVisibility';
+import {
+  CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT,
+  chatArchiveHtmlContentSecurityPolicy
+} from './chatArchiveHtmlEnhancement';
 import puppeteer from 'puppeteer';
 
 export type ChatArchiveExportFormat = 'html' | 'txt' | 'json' | 'pdf';
@@ -91,8 +95,9 @@ export interface ChatArchiveExportInput {
   /**
    * Maximum rich-transcript timeline entries per self-contained HTML document
    * returned by `exportChatSet`. Primary messages, reactions, and object-state
-   * events each consume one entry. This does not raise the 20,000-primary-message
-   * synchronous export ceiling.
+   * events each consume one entry. Multipart documents are numbered newest range
+   * first, while entries within each document retain chronological metadata. This
+   * does not raise the 20,000-primary-message synchronous export ceiling.
    */
   maxTimelineEntriesPerPart?: number | undefined;
 }
@@ -927,8 +932,12 @@ function splitTranscriptIntoParts(
     return [{ messages: [], messagesWithoutAvatars: [] }];
   }
   const parts: ChatArchiveTranscriptPart[] = [];
-  for (let start = 0; start < messages.length; start += maxEntries) {
-    const end = Math.min(messages.length, start + maxEntries);
+  // Number multipart HTML from the newest range so opening or delivering part
+  // 001 agrees with the rich document's default newest-first age order. Keep
+  // entries inside each part chronological; the HTML renderer owns its local
+  // presentation order and part ranges remain conventional earliest-to-latest.
+  for (let end = messages.length; end > 0; end -= maxEntries) {
+    const start = Math.max(0, end - maxEntries);
     parts.push({
       messages: messages.slice(start, end),
       messagesWithoutAvatars: messagesWithoutAvatars.slice(start, end)
@@ -941,15 +950,15 @@ function bisectTranscriptPart(part: ChatArchiveTranscriptPart): [ChatArchiveTran
   if (part.messages.length <= 1 || part.messages.length !== part.messagesWithoutAvatars.length) {
     throw new Error('Archive transcript part cannot be subdivided.');
   }
-  const midpoint = Math.ceil(part.messages.length / 2);
+  const midpoint = Math.floor(part.messages.length / 2);
   return [
-    {
-      messages: part.messages.slice(0, midpoint),
-      messagesWithoutAvatars: part.messagesWithoutAvatars.slice(0, midpoint)
-    },
     {
       messages: part.messages.slice(midpoint),
       messagesWithoutAvatars: part.messagesWithoutAvatars.slice(midpoint)
+    },
+    {
+      messages: part.messages.slice(0, midpoint),
+      messagesWithoutAvatars: part.messagesWithoutAvatars.slice(0, midpoint)
     }
   ];
 }
@@ -1474,20 +1483,26 @@ function renderTextExport(input: ArchiveRenderInput): string {
 }
 
 function renderHtmlExport(input: ArchiveRenderInput): string {
-  const messagePages = htmlMessagePages(input.messages);
+  const timelineIndex = new Map(input.messages.map((message, index) => [message, index] as const));
+  const newestMessages = htmlMessagesForAgeOrder(input.messages, timelineIndex, 'newest');
+  const messagePages = htmlMessagePages(newestMessages);
+  const oldestMessagePages = htmlMessagePages(input.messages);
   const paginatedMessages = messagePages.length > 1;
   const media = collectMediaItems(input.messages);
   const avatarAssets = collectAvatarAssets(input.messages);
-  const messagePageById = new Map(messagePages.flatMap((messages, pageIndex) =>
-    messages.map((message) => [message.id, pageIndex + 1] as const)
+  const newestMessagePage = new Map(messagePages.flatMap((messages, pageIndex) =>
+    messages.map((message) => [message, pageIndex + 1] as const)
   ));
-  const messagePageCss = paginatedMessages ? renderHtmlMessagePageCss(messagePages.length) : '';
+  const oldestMessagePage = new Map(oldestMessagePages.flatMap((messages, pageIndex) =>
+    messages.map((message) => [message, pageIndex + 1] as const)
+  ));
+  const contentSecurityPolicy = chatArchiveHtmlContentSecurityPolicy();
   return `<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' data:; media-src 'self' data:; style-src 'unsafe-inline'; script-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="${contentSecurityPolicy}">
   <meta name="referrer" content="no-referrer">
   <title>${escapeHtml(input.chatTitle)} archive${input.part ? ` · Part ${input.part.partNumber} of ${input.part.partCount}` : ''}</title>
   <style>
@@ -1530,28 +1545,39 @@ function renderHtmlExport(input: ArchiveRenderInput): string {
     .object-title { font-weight: 700; margin-bottom: 5px; }
     .object-option { display: flex; justify-content: space-between; gap: 16px; padding: 3px 0; border-top: 1px solid var(--line); }
     .object-option:first-of-type { border-top: 0; }
-    .archive-view-state { display: block; width: 0; height: 0; overflow: hidden; scroll-margin-top: 32rem; }
-    .archive-view-state:focus { width: fit-content; height: auto; margin: 0 0 10px; padding: 6px 10px; overflow: visible; border: 1px solid var(--accent); border-radius: 7px; outline: 2px solid rgba(0,168,132,.45); outline-offset: 2px; color: #d1d7db; background: var(--incoming); }
-    .archive-view-state:focus::after { content: attr(aria-label); }
+    .archive-view-state { display: block; width: 0; height: 0; overflow: hidden; }
     .tabs { display: flex; gap: 8px; margin: 20px 0; }
     .tabs a { border: 1px solid var(--line); border-radius: 999px; padding: 7px 13px; background: var(--incoming); color: var(--text); text-decoration: none; }
     .tabs .tab-messages { background: var(--accent); color: #071a14; border-color: var(--accent); }
-    #archive-view-media:target ~ .tabs .tab-messages { background: var(--incoming); color: var(--text); border-color: var(--line); }
-    #archive-view-media:target ~ .tabs .tab-media { background: var(--accent); color: #071a14; border-color: var(--accent); }
+    .archive-enhanced .tabs a { background: var(--incoming); color: var(--text); border-color: var(--line); }
+    .archive-enhanced .tabs a[aria-current="page"] { background: var(--accent); color: #071a14; border-color: var(--accent); }
+    #archive-view-media:target ~ .tabs .tab-messages, #archive-view-media-newest:target ~ .tabs .tab-messages, #archive-view-media-oldest:target ~ .tabs .tab-messages { background: var(--incoming); color: var(--text); border-color: var(--line); }
+    #archive-view-media:target ~ .tabs .tab-media, #archive-view-media-newest:target ~ .tabs .tab-media, #archive-view-media-oldest:target ~ .tabs .tab-media { background: var(--accent); color: #071a14; border-color: var(--accent); }
     #messages-panel { display: block; }
     #media-panel { display: none; }
-    #archive-view-media:target ~ #messages-panel { display: none; }
-    #archive-view-media:target ~ #media-panel { display: block; }
-    .archive-message-page { display: none; }
-    .archive-message-page:first-child { display: block; }
-    .message-pagination { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 7px; margin: 14px 0; color: var(--muted); font-size: 12px; }
+    .archive-enhanced.archive-media-view #messages-panel { display: none; }
+    .archive-enhanced.archive-media-view #media-panel { display: block; }
+    #archive-view-media:target ~ #messages-panel, #archive-view-media-newest:target ~ #messages-panel, #archive-view-media-oldest:target ~ #messages-panel { display: none; }
+    #archive-view-media:target ~ #media-panel, #archive-view-media-newest:target ~ #media-panel, #archive-view-media-oldest:target ~ #media-panel { display: block; }
+    .archive-order-controls { display: none; width: fit-content; margin: 0 auto 14px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: rgba(32,44,51,.92); }
+    .archive-enhanced .archive-order-controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; }
+    .archive-order-controls legend { float: left; margin-right: 4px; padding: 5px 4px; color: var(--muted); font-size: 12px; }
+    .archive-order-option { display: inline-flex; align-items: center; min-height: 32px; padding: 5px 10px; border: 1px solid var(--line); border-radius: 999px; color: var(--text); cursor: pointer; }
+    .archive-order-option:hover { border-color: var(--accent); }
+    .archive-order-option:has(input:checked) { color: #071a14; background: var(--accent); border-color: var(--accent); }
+    .archive-order-option:has(input:focus-visible) { outline: 3px solid rgba(0,168,132,.55); outline-offset: 2px; }
+    .archive-order-option input { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; border: 0; }
+    .archive-message-page { display: block; }
+    .archive-enhanced .archive-message-page[hidden] { display: none; }
+    .archive-timeline-entry[hidden], [hidden] { display: none !important; }
+    .message-pagination { display: none; flex-wrap: wrap; align-items: center; justify-content: center; gap: 7px; margin: 14px 0; color: var(--muted); font-size: 12px; }
+    .archive-enhanced .message-pagination:not([hidden]) { display: flex; }
     .message-pagination-controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px; }
     .message-page-status { min-width: 170px; text-align: center; color: #d1d7db; }
     .message-page-button { display: inline-flex; align-items: center; min-height: 30px; padding: 5px 9px; border: 1px solid var(--line); border-radius: 999px; background: var(--incoming); color: var(--text); cursor: pointer; text-decoration: none; }
     .message-page-button:hover { border-color: var(--accent); }
     .message-page-button[aria-disabled="true"] { color: var(--muted); cursor: default; opacity: .55; }
     .message-pagination-all { display: none; }
-    ${messagePageCss}
     .media-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px; }
     .media-item { background: var(--incoming); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; }
     .media-preview { margin: 8px 0 0; }
@@ -1563,11 +1589,13 @@ function renderHtmlExport(input: ArchiveRenderInput): string {
     @media (max-width: 680px) { main { padding-inline: 10px; } header { margin-inline: -10px; padding-inline: 14px; } .message { max-width: 88%; } }
     @media print {
       header { position: static; }
-      .tabs, .archive-view-state, .message-pagination, .message-pagination-all { display: none !important; }
-      #messages-panel, .archive-message-page { display: block !important; }
+      .tabs, .archive-view-state, .archive-order-controls, .message-pagination, .message-pagination-all { display: none !important; }
+      #messages-panel, .archive-message-page, .archive-message-page[hidden] { display: block !important; }
       #media-panel { display: none !important; }
-      #archive-view-media:target ~ #messages-panel { display: none !important; }
-      #archive-view-media:target ~ #media-panel { display: block !important; }
+      .archive-media-view #messages-panel { display: none !important; }
+      .archive-media-view #media-panel { display: block !important; }
+      #archive-view-media:target ~ #messages-panel, #archive-view-media-newest:target ~ #messages-panel, #archive-view-media-oldest:target ~ #messages-panel { display: none !important; }
+      #archive-view-media:target ~ #media-panel, #archive-view-media-newest:target ~ #media-panel, #archive-view-media-oldest:target ~ #media-panel { display: block !important; }
     }
   </style>
 </head>
@@ -1588,9 +1616,10 @@ function renderHtmlExport(input: ArchiveRenderInput): string {
       </div>
     </header>
     ${renderHtmlArchiveViewStates(messagePages.length)}
-    <nav class="tabs" aria-label="Archive sections"><a class="tab-messages" href="#archive-view-message-page-1">Messages</a><a class="tab-media" href="#archive-view-media">Media (${media.length})</a></nav>
-    <section id="messages-panel">
-      <div class="archive-message-pages">
+    <nav class="tabs" aria-label="Archive sections"><a class="tab-messages" data-archive-messages-link href="#archive-view-message-newest-page-1">Messages</a><a class="tab-media" data-archive-media-link href="#archive-view-media-newest">Media (${media.length})</a></nav>
+    <section id="messages-panel" tabindex="-1" aria-label="Archive messages">
+      ${renderHtmlAgeOrderControls(input.messages.length)}
+      <div class="archive-message-pages" id="archive-message-pages" data-page-size="${DEFAULT_CHAT_ARCHIVE_HTML_TIMELINE_ENTRIES_PER_PAGE}">
       ${messagePages.map((messages, index) => renderHtmlMessagePage({
         messages,
         pageNumber: index + 1,
@@ -1598,15 +1627,21 @@ function renderHtmlExport(input: ArchiveRenderInput): string {
         paginated: paginatedMessages,
         embeddedMedia: input.embeddedMedia,
         linkedMediaUrlForId: input.linkedMediaUrlForId,
-        avatarAssets
+        avatarAssets,
+        timelineIndex
       })).join('\n')}
       </div>
       ${paginatedMessages ? renderHtmlShowAllMessagePagesNavigation(input.messages.length) : ''}
     </section>
-    <section id="media-panel">
-      <div class="media-list">${media.map((entry) => renderHtmlMediaItem(entry, messagePageById)).join('\n')}</div>
+    <section id="media-panel" tabindex="-1" aria-label="Archive media">
+      <div class="media-list">${media.map((entry) => renderHtmlMediaItem(
+        entry,
+        newestMessagePage,
+        oldestMessagePage
+      )).join('\n')}</div>
     </section>
   </main>
+  <script>${CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT}</script>
 </body>
 </html>`;
 }
@@ -1622,29 +1657,55 @@ function htmlMessagePages(messages: ChatArchiveTranscriptMessage[]): ChatArchive
   return pages;
 }
 
+type ChatArchiveHtmlAgeOrder = 'newest' | 'oldest';
+
+function htmlMessagesForAgeOrder(
+  messages: ChatArchiveTranscriptMessage[],
+  timelineIndex: ReadonlyMap<ChatArchiveTranscriptMessage, number>,
+  order: ChatArchiveHtmlAgeOrder
+): ChatArchiveTranscriptMessage[] {
+  if (order === 'oldest') {
+    return [...messages];
+  }
+  return [...messages].sort((left, right) =>
+    right.timestamp.getTime() - left.timestamp.getTime()
+    || (timelineIndex.get(left) ?? 0) - (timelineIndex.get(right) ?? 0)
+  );
+}
+
 function renderHtmlArchiveViewStates(pageCount: number): string {
-  const messagePageStates = Array.from({ length: pageCount }, (_, index) =>
-    `<span class="archive-view-state" id="archive-view-message-page-${index + 1}" tabindex="-1" aria-label="Viewing message page ${index + 1} of ${pageCount}"></span>`
+  const messagePageStates = (['newest', 'oldest'] as const).flatMap((order) =>
+    Array.from({ length: pageCount }, (_, index) =>
+      `<span class="archive-view-state" id="archive-view-message-${order}-page-${index + 1}" aria-hidden="true"></span>`
+    )
   );
   return [
     ...messagePageStates,
+    ...Array.from({ length: pageCount }, (_, index) =>
+      `<span class="archive-view-state" id="archive-view-message-page-${index + 1}" aria-hidden="true"></span>`
+    ),
     ...(pageCount > 1
-      ? [`<span class="archive-view-state" id="archive-view-message-all" tabindex="-1" aria-label="Viewing all ${pageCount} message pages"></span>`]
+      ? [
+          `<span class="archive-view-state" id="archive-view-message-newest-all" aria-hidden="true"></span>`,
+          `<span class="archive-view-state" id="archive-view-message-oldest-all" aria-hidden="true"></span>`,
+          `<span class="archive-view-state" id="archive-view-message-all" aria-hidden="true"></span>`
+        ]
       : []),
-    '<span class="archive-view-state" id="archive-view-media" tabindex="-1" aria-label="Viewing archive media"></span>'
+    '<span class="archive-view-state" id="archive-view-media-newest" aria-hidden="true"></span>',
+    '<span class="archive-view-state" id="archive-view-media-oldest" aria-hidden="true"></span>',
+    '<span class="archive-view-state" id="archive-view-media" aria-hidden="true"></span>'
   ].join('\n    ');
 }
 
-function renderHtmlMessagePageCss(pageCount: number): string {
-  const selectedPageRules = Array.from({ length: pageCount - 1 }, (_, index) => {
-    const pageNumber = index + 2;
-    return `#archive-view-message-page-${pageNumber}:target ~ #messages-panel #archive-message-page-1 { display: none; }
-    #archive-view-message-page-${pageNumber}:target ~ #messages-panel #archive-message-page-${pageNumber} { display: block; }`;
-  });
-  return `${selectedPageRules.join('\n    ')}
-    #archive-view-message-all:target ~ #messages-panel .archive-message-page { display: block; }
-    #archive-view-message-all:target ~ #messages-panel .message-pagination { display: none; }
-    #archive-view-message-all:target ~ #messages-panel .message-pagination-all { display: flex; }`;
+function renderHtmlAgeOrderControls(timelineEntryCount: number): string {
+  if (timelineEntryCount < 2) {
+    return '';
+  }
+  return `<fieldset class="archive-order-controls">
+    <legend>Message order</legend>
+    <label class="archive-order-option" for="archive-order-newest"><input type="radio" id="archive-order-newest" name="archive-message-order" value="newest" checked>Newest first</label>
+    <label class="archive-order-option" for="archive-order-oldest"><input type="radio" id="archive-order-oldest" name="archive-message-order" value="oldest">Oldest first</label>
+  </fieldset>`;
 }
 
 function renderHtmlMessagePage(input: {
@@ -1655,53 +1716,76 @@ function renderHtmlMessagePage(input: {
   embeddedMedia: Map<string, EmbeddedArchiveMedia>;
   linkedMediaUrlForId: ((mediaId: string) => string) | undefined;
   avatarAssets: Map<string, string>;
+  timelineIndex: ReadonlyMap<ChatArchiveTranscriptMessage, number>;
 }): string {
-  const days = groupMessagesByDay(input.messages);
   const pageLabel = input.paginated
     ? `Message page ${input.pageNumber} of ${input.pageCount}`
     : 'Messages';
   const navigation = input.paginated
     ? renderHtmlMessagePageNavigation(input.pageNumber, input.pageCount)
     : '';
-  return `<section class="archive-message-page" id="archive-message-page-${input.pageNumber}" role="region" aria-label="${pageLabel}">
+  return `<section class="archive-message-page" id="archive-message-page-${input.pageNumber}" role="region" aria-label="${pageLabel}" tabindex="-1">
     ${navigation}
-    ${days.map(([day, messages]) => `<section>
-      <div class="day">${escapeHtml(day)}</div>
-      ${messages.map((message) => renderHtmlMessage(
+    <div class="archive-message-page-entries">
+      ${input.messages.map((message, pageIndex) => renderHtmlTimelineEntry({
         message,
-        input.embeddedMedia,
-        input.linkedMediaUrlForId,
-        input.avatarAssets
-      )).join('\n')}
-    </section>`).join('\n')}
+        showDay: pageIndex === 0
+          || input.messages[pageIndex - 1]?.timestamp.toISOString().slice(0, 10)
+            !== message.timestamp.toISOString().slice(0, 10),
+        timelineIndex: input.timelineIndex.get(message) ?? 0,
+        embeddedMedia: input.embeddedMedia,
+        linkedMediaUrlForId: input.linkedMediaUrlForId,
+        avatarAssets: input.avatarAssets
+      })).join('\n')}
+    </div>
     ${navigation}
   </section>`;
+}
+
+function renderHtmlTimelineEntry(input: {
+  message: ChatArchiveTranscriptMessage;
+  showDay: boolean;
+  timelineIndex: number;
+  embeddedMedia: Map<string, EmbeddedArchiveMedia>;
+  linkedMediaUrlForId: ((mediaId: string) => string) | undefined;
+  avatarAssets: Map<string, string>;
+}): string {
+  const day = input.message.timestamp.toISOString().slice(0, 10);
+  return `<div class="archive-timeline-entry" data-archive-index="${input.timelineIndex}" data-archive-timestamp="${input.message.timestamp.getTime()}" data-archive-day="${day}">
+    <div class="day"${input.showDay ? '' : ' hidden'}>${escapeHtml(day)}</div>
+    ${renderHtmlMessage(
+      input.message,
+      input.embeddedMedia,
+      input.linkedMediaUrlForId,
+      input.avatarAssets
+    )}
+  </div>`;
 }
 
 function renderHtmlMessagePageNavigation(pageNumber: number, pageCount: number): string {
   const first = pageNumber === 1
     ? '<span class="message-page-button" aria-disabled="true">First</span>'
-    : '<a class="message-page-button" href="#archive-view-message-page-1" aria-label="First message page">First</a>';
+    : '<a class="message-page-button" data-archive-page-link="1" href="#archive-view-message-newest-page-1" aria-label="First message page">First</a>';
   const previous = pageNumber === 1
     ? '<span class="message-page-button" aria-disabled="true">Previous</span>'
-    : `<a class="message-page-button" href="#archive-view-message-page-${pageNumber - 1}" aria-label="Previous message page">Previous</a>`;
+    : `<a class="message-page-button" data-archive-page-link="${pageNumber - 1}" href="#archive-view-message-newest-page-${pageNumber - 1}" aria-label="Previous message page">Previous</a>`;
   const next = pageNumber === pageCount
     ? '<span class="message-page-button" aria-disabled="true">Next</span>'
-    : `<a class="message-page-button" href="#archive-view-message-page-${pageNumber + 1}" aria-label="Next message page">Next</a>`;
+    : `<a class="message-page-button" data-archive-page-link="${pageNumber + 1}" href="#archive-view-message-newest-page-${pageNumber + 1}" aria-label="Next message page">Next</a>`;
   const last = pageNumber === pageCount
     ? '<span class="message-page-button" aria-disabled="true">Last</span>'
-    : `<a class="message-page-button" href="#archive-view-message-page-${pageCount}" aria-label="Last message page">Last</a>`;
+    : `<a class="message-page-button" data-archive-page-link="${pageCount}" href="#archive-view-message-newest-page-${pageCount}" aria-label="Last message page">Last</a>`;
   return `<nav class="message-pagination" aria-label="Message page navigation">
     <div class="message-pagination-controls">${first}${previous}</div>
     <span class="message-page-status" aria-current="page">Page ${pageNumber} of ${pageCount}</span>
-    <div class="message-pagination-controls">${next}${last}<a class="message-page-button" href="#archive-view-message-all">Show all</a></div>
+    <div class="message-pagination-controls">${next}${last}<a class="message-page-button" data-archive-all-link href="#archive-view-message-newest-all">Show all</a></div>
   </nav>`;
 }
 
 function renderHtmlShowAllMessagePagesNavigation(timelineEntryCount: number): string {
   return `<nav class="message-pagination message-pagination-all" aria-label="Message page navigation">
     <span class="message-page-status">Showing all ${timelineEntryCount} timeline entries</span>
-    <a class="message-page-button" href="#archive-view-message-page-1">Return to page 1</a>
+    <a class="message-page-button" data-archive-page-link="1" href="#archive-view-message-newest-page-1">Return to page 1</a>
   </nav>`;
 }
 
@@ -2165,13 +2249,15 @@ function renderPdfMedia(media: ChatArchiveMediaSummary, embedded: EmbeddedArchiv
 
 function renderHtmlMediaItem(
   entry: ChatArchiveMediaItem,
-  messagePageById: ReadonlyMap<string, number>
+  newestMessagePage: ReadonlyMap<ChatArchiveTranscriptMessage, number>,
+  oldestMessagePage: ReadonlyMap<ChatArchiveTranscriptMessage, number>
 ): string {
-  const messagePage = messagePageById.get(entry.message.id) ?? 1;
+  const newestPage = newestMessagePage.get(entry.message) ?? 1;
+  const oldestPage = oldestMessagePage.get(entry.message) ?? 1;
   return `<article class="media-item">
     <div class="message-head"><span class="author">${escapeHtml(entry.message.author.name)}</span><time>${escapeHtml(entry.message.timestamp.toISOString())}</time></div>
     <div>${escapeHtml(mediaDisplayName(entry.media))}</div>
-    <div><a class="media-conversation-link" href="#archive-view-message-page-${messagePage}">Show messages · Page ${messagePage}</a></div>
+    <div><a class="media-conversation-link" href="#archive-view-message-newest-page-${newestPage}" data-archive-newest-page="${newestPage}" data-archive-oldest-page="${oldestPage}">Show messages · Page ${newestPage}</a></div>
     ${entry.message.text ? `<div class="meta">Caption: ${escapeHtml(entry.message.text)}</div>` : ''}
   </article>`;
 }

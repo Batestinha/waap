@@ -5,6 +5,7 @@ import { operatorConsoleActionsForDomain } from './actionDefinitions';
 import { operatorConsoleOverview } from './overviewService';
 import { OperatorConsoleNotificationCenterService } from './notificationCenterService';
 import { ASSISTANT_MODEL_PROVIDERS, testAssistantModelProvider } from '../nlAssistant';
+import { chatArchiveHtmlContentSecurityPolicy } from '../chatArchive/chatArchiveHtmlEnhancement';
 
 const envFileParamsSchema = z.object({
   envFile: z.string().min(1)
@@ -399,7 +400,9 @@ function platformSettingsModule(): OperatorConsoleModule {
         reply.header('Cross-Origin-Resource-Policy', 'same-origin');
         reply.header('Referrer-Policy', 'no-referrer');
         if (document.disposition === 'inline' && document.mimeType.startsWith('text/html')) {
-          reply.header('Content-Security-Policy', "default-src 'none'; img-src 'self' data:; media-src 'self' data:; style-src 'unsafe-inline'; script-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
+          reply.header('Content-Security-Policy', chatArchiveHtmlContentSecurityPolicy({
+            frameAncestors: true
+          }));
           reply.header('X-Frame-Options', 'DENY');
         }
         return reply.send(document.buffer);
