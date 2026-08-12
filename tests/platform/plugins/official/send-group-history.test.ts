@@ -177,35 +177,15 @@ describe('official.send-group-history', () => {
       .toEqual(['group-archive.pdf', 'group-archive.txt', 'group-archive.json']);
   });
 
-  it('sends paginated HTML parts newest-first and uses aggregate sendability', async () => {
+  it('sends one internally paginated HTML document and uses aggregate sendability', async () => {
     const legacyExport = vi.fn(async () => archiveDocument());
     const exportChatArchiveSet = vi.fn(async (input: { format: ChatArchiveExportFormat }) => {
-      if (input.format === 'html') {
-        const first = archiveDocument({
-          format: 'html',
-          filename: 'group-archive-part-001-of-002.html',
-          messageCount: 1,
-          messageTypeCounts: { protocol: 1 }
-        });
-        const second = archiveDocument({
-          format: 'html',
-          filename: 'group-archive-part-002-of-002.html',
-          messageCount: 2,
-          messageTypeCounts: { chat: 2 }
-        });
-        return {
-          format: 'html' as const,
-          documents: [
-            { ...second, part: archivePart(2, 2, '2026-07-01T00:00:00.000Z', '2026-07-01T23:00:00.000Z') },
-            { ...first, part: archivePart(1, 2, '2026-07-02T00:00:00.000Z', '2026-07-03T00:00:00.000Z') }
-          ],
-          messageCount: 3,
-          messageTypeCounts: { protocol: 1, chat: 2 },
-          placeholderMessageTypeCounts: {},
-          chatTitle: 'Group'
-        };
-      }
-      const document = archiveDocument({ format: input.format });
+      const document = archiveDocument({
+        format: input.format,
+        ...(input.format === 'html'
+          ? { messageCount: 3, messageTypeCounts: { protocol: 1, chat: 2 } }
+          : {})
+      });
       return {
         format: input.format,
         documents: [document],
@@ -228,38 +208,29 @@ describe('official.send-group-history', () => {
 
     expect(legacyExport).not.toHaveBeenCalled();
     expect(sends.map((action) => action.file.filename)).toEqual([
-      'group-archive-part-001-of-002.html',
-      'group-archive-part-002-of-002.html',
+      'group-archive.html',
       'group-archive.pdf'
     ]);
     expect(sends[0]).toEqual(expect.objectContaining({
       text: 'Catch up here.',
-      abortBatchOnFailure: true,
       idempotencyKey: expect.stringContaining('join-1'),
       successAudit: expect.objectContaining({
         metadataJson: expect.objectContaining({
           archiveSetMessageCount: 3,
-          documentCount: 2,
-          partNumber: 1,
-          partCount: 2,
+          documentCount: 1,
           sendableMessageCount: 2
         })
       })
     }));
-    expect(sends.slice(1)).toEqual([
-      expect.not.objectContaining({ text: expect.anything() }),
-      expect.not.objectContaining({ text: expect.anything() })
-    ]);
+    expect(sends.slice(1)).toEqual([expect.not.objectContaining({ text: expect.anything() })]);
     expect(sends.map((action) => action.idempotencyKey)).toEqual([
       expect.stringMatching(/:html:part:1$/),
-      expect.stringMatching(/:html:part:2$/),
       expect.stringMatching(/:pdf:part:1$/)
     ]);
-    expect(sends[1]).toEqual(expect.objectContaining({ abortBatchOnFailure: true }));
-    expect(sends[2]).not.toHaveProperty('abortBatchOnFailure');
+    expect(sends.every((action) => !('abortBatchOnFailure' in action))).toBe(true);
   });
 
-  it('omits an entire paginated format atomically when one part exceeds the document limit', async () => {
+  it('rejects a legacy multipart exporter set and continues with later formats', async () => {
     const preparation = await prepareSendGroupHistoryDocuments({
       formats: ['html', 'pdf'],
       maxBytes: 15,
@@ -302,70 +273,46 @@ describe('official.send-group-history', () => {
 
     expect(preparation.documents.map((document) => document.filename)).toEqual(['group-archive.pdf']);
     expect(preparation.omissions).toContainEqual(expect.objectContaining({
+      status: 'failed',
+      phase: 'export',
       format: 'html',
-      filename: 'group-archive-part-002-of-002.html',
-      archiveSetMessageCount: 6,
-      documentCount: 2,
-      part: expect.objectContaining({ partNumber: 2, partCount: 2 })
+      filename: null,
+      reason: 'Archive exporter returned multiple html documents; Send History allows one document per format.'
     }));
   });
 
-  it('normalizes valid multipart metadata and rejects inconsistent exporter sets', () => {
+  it('normalizes one document and rejects multipart exporter sets or metadata', () => {
     const validSet = multipartArchiveDocumentSet();
-    const normalized = normalizeSendGroupHistoryDocumentSet('html', {
-      ...validSet,
-      documents: [...validSet.documents].reverse(),
-      messageTypeCounts: undefined,
-      placeholderMessageTypeCounts: undefined
-    });
+    expect(() => normalizeSendGroupHistoryDocumentSet('html', validSet))
+      .toThrow('multiple html documents');
 
-    expect(normalized.documents.map((document) => document.part?.partNumber)).toEqual([1, 2]);
-    expect(normalized.messageTypeCounts).toEqual({ protocol: 1, chat: 2 });
+    const document = archiveDocument({ format: 'html' });
+    const single = {
+      format: 'html' as const,
+      documents: [document],
+      messageCount: document.messageCount,
+      chatTitle: document.chatTitle
+    };
+    const normalized = normalizeSendGroupHistoryDocumentSet('html', single);
+    expect(normalized.documents).toEqual([document]);
+    expect(normalized.messageTypeCounts).toEqual({ chat: 3 });
     expect(normalized.placeholderMessageTypeCounts).toEqual({});
 
-    expect(() => normalizeSendGroupHistoryDocumentSet('pdf', {
-      ...validSet,
-      format: 'pdf',
-      documents: validSet.documents.map((document) => ({ ...document, format: 'pdf' }))
-    })).toThrow('non-chronological pdf document parts');
-
     expect(() => normalizeSendGroupHistoryDocumentSet('html', {
-      ...validSet,
+      ...single,
+      documents: [{ ...document, part: archivePart(1, 2, '2026-07-01T00:00:00.000Z', '2026-07-02T00:00:00.000Z') }]
+    })).toThrow('multipart metadata for single-file html history');
+    expect(() => normalizeSendGroupHistoryDocumentSet('html', {
+      ...single,
+      documents: [{ ...document, chatTitle: 'Other group' }]
+    })).toThrow('mismatched html chat titles');
+    expect(() => normalizeSendGroupHistoryDocumentSet('html', {
+      ...single,
       messageCount: 4
     })).toThrow('inconsistent html archive-set message count');
     expect(() => normalizeSendGroupHistoryDocumentSet('html', {
-      ...validSet,
-      documents: [
-        { ...validSet.documents[0]!, chatTitle: 'Other group' },
-        validSet.documents[1]!
-      ]
-    })).toThrow('mismatched html chat titles');
-    expect(() => normalizeSendGroupHistoryDocumentSet('html', {
-      ...validSet,
-      documents: [
-        {
-          ...validSet.documents[0]!,
-          part: archivePart(1, 2, '2026-07-01T12:00:00.000Z', '2026-07-02T00:00:00.000Z')
-        },
-        validSet.documents[1]!
-      ]
-    })).toThrow('non-chronological html document parts');
-    expect(() => normalizeSendGroupHistoryDocumentSet('html', {
-      ...validSet,
-      documents: [
-        {
-          ...validSet.documents[0]!,
-          part: {
-            ...validSet.documents[0]!.part!,
-            firstMessageAt: new Date('invalid')
-          }
-        },
-        validSet.documents[1]!
-      ]
-    })).toThrow('invalid html document part dates');
-    expect(() => normalizeSendGroupHistoryDocumentSet('html', {
-      ...validSet,
-      messageTypeCounts: { chat: 3 }
+      ...single,
+      messageTypeCounts: { protocol: 3 }
     })).toThrow('inconsistent html archive-set message-type counts');
   });
 

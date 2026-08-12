@@ -126,28 +126,19 @@ describe('send-group-history manual delivery', () => {
     }));
   });
 
-  it('delivers paginated HTML in chronological order with one caption and aggregate audit metadata', async () => {
+  it('delivers one internally paginated HTML file with one caption and aggregate audit metadata', async () => {
     const transport = new MockTransportAdapter();
     const sendDocument = vi.spyOn(transport, 'sendDocument');
     const auditRecord = vi.fn<AuditLogger['record']>(async () => undefined);
     const legacyExport = vi.fn(async () => archiveDocument('html'));
-    const first = {
+    const document = {
       ...archiveDocument('html'),
-      filename: 'group-archive-part-001-of-002.html',
-      messageCount: 1,
-      messageTypeCounts: { protocol: 1 },
-      part: archivePart(1, 2, '2026-07-01T00:00:00.000Z', '2026-07-01T23:00:00.000Z')
-    };
-    const second = {
-      ...archiveDocument('html'),
-      filename: 'group-archive-part-002-of-002.html',
-      messageCount: 2,
-      messageTypeCounts: { chat: 2 },
-      part: archivePart(2, 2, '2026-07-02T00:00:00.000Z', '2026-07-03T00:00:00.000Z')
+      messageCount: 3,
+      messageTypeCounts: { protocol: 1, chat: 2 }
     };
     const exportChatSet = vi.fn(async () => ({
       format: 'html' as const,
-      documents: [second, first],
+      documents: [document],
       messageCount: 3,
       messageTypeCounts: { protocol: 1, chat: 2 },
       placeholderMessageTypeCounts: {},
@@ -167,35 +158,28 @@ describe('send-group-history manual delivery', () => {
     });
 
     expect(legacyExport).not.toHaveBeenCalled();
-    expect(sendDocument.mock.calls.map(([, file]) => file.filename)).toEqual([
-      'group-archive-part-001-of-002.html',
-      'group-archive-part-002-of-002.html'
-    ]);
+    expect(sendDocument.mock.calls.map(([, file]) => file.filename)).toEqual(['group-archive.html']);
     expect(sendDocument.mock.calls[0]?.[2]).toEqual(expect.objectContaining({ caption: 'Catch up.' }));
-    expect(sendDocument.mock.calls[1]?.[2]).not.toHaveProperty('caption');
     expect(result).toMatchObject({
       results: [
         expect.objectContaining({
-          partNumber: 1,
-          partCount: 2,
           archiveSetMessageCount: 3,
-          documentCount: 2,
+          documentCount: 1,
           sendableMessageCount: 2
-        }),
-        expect.objectContaining({ partNumber: 2, partCount: 2 })
+        })
       ]
     });
     expect(auditRecord).toHaveBeenCalledWith(expect.objectContaining({
       action: 'send-group-history.manual_sent',
       metadataJson: expect.objectContaining({
         archiveSetMessageCount: 3,
-        documentCount: 2,
+        documentCount: 1,
         sendableMessageCount: 2
       })
     }));
   });
 
-  it('stops a failed multipart format, continues later formats, and preserves the caption', async () => {
+  it('continues with a later format when the single HTML document fails to send', async () => {
     const transport = new MockTransportAdapter();
     const originalSendDocument = transport.sendDocument.bind(transport);
     const sendDocument = vi.spyOn(transport, 'sendDocument')
@@ -205,21 +189,12 @@ describe('send-group-history manual delivery', () => {
     const exportChatSet = vi.fn(async (input: ChatArchiveExportInput) => {
       const format = input.format ?? 'pdf';
       if (format === 'html') {
-        const first = {
-          ...archiveDocument('html'),
-          filename: 'group-archive-part-001-of-002.html',
-          part: archivePart(1, 2, '2026-07-01T00:00:00.000Z', '2026-07-01T23:00:00.000Z')
-        };
-        const second = {
-          ...archiveDocument('html'),
-          filename: 'group-archive-part-002-of-002.html',
-          part: archivePart(2, 2, '2026-07-02T00:00:00.000Z', '2026-07-03T00:00:00.000Z')
-        };
+        const document = archiveDocument('html');
         return {
           format: 'html' as const,
-          documents: [first, second],
-          messageCount: 6,
-          messageTypeCounts: { chat: 6 },
+          documents: [document],
+          messageCount: document.messageCount,
+          messageTypeCounts: document.messageTypeCounts,
           placeholderMessageTypeCounts: {},
           chatTitle: 'Group'
         };
@@ -255,7 +230,7 @@ describe('send-group-history manual delivery', () => {
     });
 
     expect(sendDocument.mock.calls.map(([, file]) => file.filename)).toEqual([
-      'group-archive-part-001-of-002.html',
+      'group-archive.html',
       'group-archive.pdf'
     ]);
     expect(sendDocument.mock.calls[1]?.[2]).toEqual(expect.objectContaining({ caption: 'Catch up.' }));
@@ -264,7 +239,6 @@ describe('send-group-history manual delivery', () => {
         expect.objectContaining({
           failed: true,
           format: 'html',
-          partNumber: 1,
           reason: 'first HTML part failed'
         }),
         expect.objectContaining({ format: 'pdf', filename: 'group-archive.pdf' })
@@ -311,13 +285,4 @@ function mimeType(format: ChatArchiveExportFormat): string {
     case 'json': return 'application/json';
     case 'pdf': return 'application/pdf';
   }
-}
-
-function archivePart(partNumber: number, partCount: number, first: string, last: string) {
-  return {
-    partNumber,
-    partCount,
-    firstMessageAt: new Date(first),
-    lastMessageAt: new Date(last)
-  };
 }

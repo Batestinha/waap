@@ -4113,40 +4113,17 @@ describe('operator console', () => {
           chatTitle: 'Principal',
         };
       }
-      const firstBuffer = Buffer.from('<html>first</html>');
-      const secondBuffer = Buffer.from('<html>second page</html>');
+      const htmlBuffer = Buffer.from('<html>internally paginated history</html>');
       return {
         format: 'html' as const,
-        documents: [
-          {
-            filename: 'principal-archive-part-001-of-002.html',
-            mimeType: 'text/html; charset=utf-8',
-            buffer: firstBuffer,
-            messageCount: 11,
-            chatTitle: 'Principal',
-            format: 'html' as const,
-            part: {
-              partNumber: 1,
-              partCount: 2,
-              firstMessageAt: new Date('2026-07-01T00:00:00.000Z'),
-              lastMessageAt: new Date('2026-07-02T00:00:00.000Z')
-            }
-          },
-          {
-            filename: 'principal-archive-part-002-of-002.html',
-            mimeType: 'text/html; charset=utf-8',
-            buffer: secondBuffer,
-            messageCount: 12,
-            chatTitle: 'Principal',
-            format: 'html' as const,
-            part: {
-              partNumber: 2,
-              partCount: 2,
-              firstMessageAt: new Date('2026-07-02T00:00:00.000Z'),
-              lastMessageAt: new Date('2026-07-03T00:00:00.000Z')
-            }
-          }
-        ],
+        documents: [{
+          filename: 'principal-archive.html',
+          mimeType: 'text/html; charset=utf-8',
+          buffer: htmlBuffer,
+          messageCount: 23,
+          chatTitle: 'Principal',
+          format: 'html' as const
+        }],
         messageCount: 23,
         chatTitle: 'Principal'
       };
@@ -4169,11 +4146,11 @@ describe('operator console', () => {
         {
           status: 'ready',
           format: 'html',
-          filename: null,
-          sizeBytes: Buffer.byteLength('<html>second page</html>'),
-          aggregateBytes: Buffer.byteLength('<html>first</html>') + Buffer.byteLength('<html>second page</html>'),
-          largestDocumentBytes: Buffer.byteLength('<html>second page</html>'),
-          documentCount: 2,
+          filename: 'principal-archive.html',
+          sizeBytes: Buffer.byteLength('<html>internally paginated history</html>'),
+          aggregateBytes: Buffer.byteLength('<html>internally paginated history</html>'),
+          largestDocumentBytes: Buffer.byteLength('<html>internally paginated history</html>'),
+          documentCount: 1,
           maxBytes: OUTBOUND_DOCUMENT_MAX_BYTES,
           messageCount: 23
         },

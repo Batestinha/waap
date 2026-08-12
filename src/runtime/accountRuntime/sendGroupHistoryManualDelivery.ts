@@ -209,8 +209,8 @@ export async function deliverConfiguredGroupHistoryManually(input: {
             ...(tooLarge ? { omitted: true, status: 'too_large' } : { failed: true }),
             ...failureMetadata
           });
-          // A multipart format is one logical archive set. Once a part fails,
-          // later parts would only produce an incomplete, misleading suffix.
+          // Normalization permits only one document for this format; continue
+          // with the next independently prepared format after a send failure.
           break;
         }
       }

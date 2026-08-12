@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
  * Keep this script constant and data-independent. Its exact bytes are hashed
  * into both the document and HTTP Content-Security-Policy, so archived text
  * can never become executable code. The unenhanced document remains a
- * complete newest-first scroll when this script is unavailable.
+ * complete chronological scroll when this script is unavailable.
  */
 export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
   'use strict';
@@ -24,21 +24,22 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
   }
 
   const pages = Array.from(pageRoot.querySelectorAll('.archive-message-page'));
-  const entries = Array.from(pageRoot.querySelectorAll('.archive-timeline-entry'));
-  const pageSize = Math.max(1, Number(pageRoot.dataset.pageSize) || 50);
   const pageCount = Math.max(1, pages.length);
-  let state = { order: 'newest', view: 'messages', page: 1, showAll: false };
+  let state = { start: 'newest', view: 'messages', page: pageCount, showAll: false };
+  let pendingEntryIndex = null;
+  let initialPositionPending = true;
 
-  const messageHash = (order, page) => '#archive-view-message-' + order + '-page-' + page;
-  const allHash = (order) => '#archive-view-message-' + order + '-all';
-  const mediaHash = (order) => '#archive-view-media-' + order;
+  const messageHash = (start, page) => '#archive-view-message-' + start + '-page-' + page;
+  const allHash = (start) => '#archive-view-message-' + start + '-all';
+  const mediaHash = (start) => '#archive-view-media-' + start;
+  const startPage = (start) => start === 'newest' ? pageCount : 1;
 
   const stateFromHash = () => {
     const hash = window.location.hash;
     let match = hash.match(/^#archive-view-message-(newest|oldest)-page-([0-9]+)$/);
     if (match) {
       return {
-        order: match[1],
+        start: match[1],
         view: 'messages',
         page: Math.min(pageCount, Math.max(1, Number(match[2]) || 1)),
         showAll: false
@@ -46,97 +47,77 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
     }
     match = hash.match(/^#archive-view-message-(newest|oldest)-all$/);
     if (match) {
-      return { order: match[1], view: 'messages', page: 1, showAll: true };
+      return {
+        start: match[1],
+        view: 'messages',
+        page: startPage(match[1]),
+        showAll: true
+      };
     }
     match = hash.match(/^#archive-view-media-(newest|oldest)$/);
     if (match) {
-      return { ...state, order: match[1], view: 'media', showAll: false };
+      return { ...state, start: match[1], view: 'media', showAll: false };
     }
     match = hash.match(/^#archive-view-message-page-([0-9]+)$/);
     if (match) {
       return {
-        order: 'newest',
+        start: 'newest',
         view: 'messages',
         page: Math.min(pageCount, Math.max(1, Number(match[1]) || 1)),
         showAll: false
       };
     }
     if (hash === '#archive-view-message-all') {
-      return { order: 'newest', view: 'messages', page: 1, showAll: true };
+      return { start: 'newest', view: 'messages', page: pageCount, showAll: true };
     }
     if (hash === '#archive-view-media') {
-      return { ...state, order: 'newest', view: 'media', showAll: false };
+      return { ...state, start: 'newest', view: 'media', showAll: false };
     }
-    return { order: 'newest', view: 'messages', page: 1, showAll: false };
-  };
-
-  const orderedEntries = (order) => [...entries].sort((left, right) => {
-    const leftTimestamp = Number(left.dataset.archiveTimestamp) || 0;
-    const rightTimestamp = Number(right.dataset.archiveTimestamp) || 0;
-    const leftIndex = Number(left.dataset.archiveIndex) || 0;
-    const rightIndex = Number(right.dataset.archiveIndex) || 0;
-    return order === 'newest'
-      ? rightTimestamp - leftTimestamp || leftIndex - rightIndex
-      : leftTimestamp - rightTimestamp || leftIndex - rightIndex;
-  });
-
-  const updateDayLabels = (page) => {
-    let previousDay = '';
-    for (const entry of page.querySelectorAll('.archive-timeline-entry')) {
-      const marker = entry.querySelector('.day');
-      const day = entry.dataset.archiveDay || '';
-      if (marker instanceof HTMLElement) {
-        marker.hidden = day === previousDay;
-      }
-      previousDay = day;
-    }
+    return { start: 'newest', view: 'messages', page: pageCount, showAll: false };
   };
 
   const updateNavigation = () => {
     for (const link of document.querySelectorAll('[data-archive-page-link]')) {
       if (!(link instanceof HTMLAnchorElement)) continue;
       const page = Math.min(pageCount, Math.max(1, Number(link.dataset.archivePageLink) || 1));
-      link.href = messageHash(state.order, page);
+      link.href = messageHash(state.start, page);
     }
     for (const link of document.querySelectorAll('[data-archive-all-link]')) {
-      if (link instanceof HTMLAnchorElement) link.href = allHash(state.order);
+      if (link instanceof HTMLAnchorElement) link.href = allHash(state.start);
     }
     for (const link of document.querySelectorAll('[data-archive-media-link]')) {
-      if (link instanceof HTMLAnchorElement) link.href = mediaHash(state.order);
+      if (link instanceof HTMLAnchorElement) link.href = mediaHash(state.start);
     }
     for (const link of document.querySelectorAll('[data-archive-messages-link]')) {
       if (link instanceof HTMLAnchorElement) {
-        link.href = state.showAll ? allHash(state.order) : messageHash(state.order, state.page);
+        link.href = state.showAll ? allHash(state.start) : messageHash(state.start, state.page);
       }
+    }
+    for (const link of document.querySelectorAll('[data-archive-start-page-link]')) {
+      if (!(link instanceof HTMLAnchorElement)) continue;
+      const page = startPage(state.start);
+      link.href = messageHash(state.start, page);
+      link.textContent = 'Return to page ' + page;
     }
     for (const link of document.querySelectorAll('.media-conversation-link')) {
       if (!(link instanceof HTMLAnchorElement)) continue;
-      const page = Math.max(1, Number(
-        state.order === 'newest'
-          ? link.dataset.archiveNewestPage
-          : link.dataset.archiveOldestPage
-      ) || 1);
-      link.href = messageHash(state.order, page);
+      const page = Math.max(1, Number(link.dataset.archivePage) || 1);
+      link.href = messageHash(state.start, page);
       link.textContent = ['Show', 'messages'].join(' ') + ' · Page ' + page;
     }
   };
 
   const render = () => {
-    const ordered = orderedEntries(state.order);
     pages.forEach((page, index) => {
-      const list = page.querySelector('.archive-message-page-entries');
-      if (!(list instanceof HTMLElement)) return;
-      list.replaceChildren(...ordered.slice(index * pageSize, (index + 1) * pageSize));
-      updateDayLabels(page);
       page.hidden = state.view !== 'messages' || (!state.showAll && index + 1 !== state.page);
     });
 
-    if (newestInput instanceof HTMLInputElement) newestInput.checked = state.order === 'newest';
-    if (oldestInput instanceof HTMLInputElement) oldestInput.checked = state.order === 'oldest';
+    if (newestInput instanceof HTMLInputElement) newestInput.checked = state.start === 'newest';
+    if (oldestInput instanceof HTMLInputElement) oldestInput.checked = state.start === 'oldest';
     messagesPanel.hidden = state.view !== 'messages';
     mediaPanel.hidden = state.view !== 'media';
     root.classList.toggle('archive-media-view', state.view === 'media');
-    root.dataset.archiveOrder = state.order;
+    root.dataset.archiveStart = state.start;
     root.dataset.archiveView = state.view;
     root.dataset.archiveShowAll = state.showAll ? 'true' : 'false';
     for (const navigation of document.querySelectorAll('.message-pagination-all')) {
@@ -155,41 +136,82 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
     updateNavigation();
   };
 
-  const focusCurrentView = () => {
+  const positionCurrentView = (moveFocus) => {
     const target = state.view === 'media'
       ? mediaPanel
       : state.showAll
         ? messagesPanel
         : pages[state.page - 1] || messagesPanel;
-    target.focus({ preventScroll: true });
+    if (moveFocus) target.focus({ preventScroll: true });
+    target.scrollIntoView({
+      block: state.view === 'messages' && state.start === 'newest' ? 'end' : 'start'
+    });
+    if (state.view === 'messages' && state.start === 'oldest') {
+      const header = document.querySelector('header');
+      if (header instanceof HTMLElement) {
+        window.scrollBy(0, -header.getBoundingClientRect().height - 8);
+      }
+    }
   };
 
-  const selectOrder = (order) => {
-    state = { order, view: 'messages', page: 1, showAll: false };
-    const hash = messageHash(order, 1);
+  const positionEntry = (entryIndex) => {
+    const target = pageRoot.querySelector(
+      '.archive-timeline-entry[data-archive-index="' + entryIndex + '"]'
+    );
+    if (!(target instanceof HTMLElement)) {
+      positionCurrentView(true);
+      return;
+    }
+    target.focus({ preventScroll: true });
+    target.scrollIntoView({ block: 'center' });
+  };
+
+  const selectStart = (start) => {
+    initialPositionPending = false;
+    const page = startPage(start);
+    state = { start, view: 'messages', page, showAll: false };
+    const hash = messageHash(start, page);
     try {
       window.history.replaceState(null, '', hash);
       render();
+      positionCurrentView(true);
     } catch {
-      if (window.location.hash === hash) render();
+      if (window.location.hash === hash) {
+        render();
+        positionCurrentView(true);
+      }
       else window.location.hash = hash;
     }
   };
 
   if (newestInput instanceof HTMLInputElement) {
     newestInput.addEventListener('change', () => {
-      if (newestInput.checked) selectOrder('newest');
+      if (newestInput.checked) selectStart('newest');
     });
   }
   if (oldestInput instanceof HTMLInputElement) {
     oldestInput.addEventListener('change', () => {
-      if (oldestInput.checked) selectOrder('oldest');
+      if (oldestInput.checked) selectStart('oldest');
+    });
+  }
+  for (const link of document.querySelectorAll('.media-conversation-link')) {
+    if (!(link instanceof HTMLAnchorElement)) continue;
+    link.addEventListener('click', () => {
+      pendingEntryIndex = link.dataset.archiveEntry || null;
+      initialPositionPending = false;
     });
   }
   window.addEventListener('hashchange', () => {
+    initialPositionPending = false;
     state = stateFromHash();
     render();
-    focusCurrentView();
+    if (pendingEntryIndex !== null) {
+      const entryIndex = pendingEntryIndex;
+      pendingEntryIndex = null;
+      positionEntry(entryIndex);
+    } else {
+      positionCurrentView(true);
+    }
   });
   window.addEventListener('beforeprint', () => root.classList.add('archive-printing'));
   window.addEventListener('afterprint', () => root.classList.remove('archive-printing'));
@@ -197,6 +219,10 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
   root.classList.add('archive-enhanced');
   state = stateFromHash();
   render();
+  requestAnimationFrame(() => positionCurrentView(false));
+  window.addEventListener('load', () => {
+    if (initialPositionPending) positionCurrentView(false);
+  }, { once: true });
 })();`;
 
 export const CHAT_ARCHIVE_HTML_ENHANCEMENT_HASH = createHash('sha256')

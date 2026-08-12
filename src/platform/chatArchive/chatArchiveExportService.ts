@@ -30,11 +30,16 @@ const ESTIMATED_ARCHIVE_DOCUMENT_STRUCTURAL_CHARACTERS = 64 * 1024;
 export const DEFAULT_CHAT_ARCHIVE_EXPORT_MAX_MESSAGES = 20_000;
 export const MAX_CHAT_ARCHIVE_EXPORT_MESSAGES = 20_000;
 export const MAX_CHAT_ARCHIVE_EXPORT_ESTIMATED_RENDER_CHARACTERS = 128 * 1024 * 1024;
+/** @deprecated HTML archive sets now contain exactly one internally paginated document. */
 export const DEFAULT_CHAT_ARCHIVE_HTML_TIMELINE_ENTRIES_PER_PART = 500;
+/** @deprecated HTML archive sets now contain exactly one internally paginated document. */
 export const MAX_CHAT_ARCHIVE_HTML_TIMELINE_ENTRIES_PER_PART = 2_000;
 export const DEFAULT_CHAT_ARCHIVE_HTML_TIMELINE_ENTRIES_PER_PAGE = 50;
+/** @deprecated Use MAX_CHAT_ARCHIVE_EXPORT_ESTIMATED_RENDER_CHARACTERS. */
 export const MAX_CHAT_ARCHIVE_HTML_SET_ESTIMATED_RENDER_CHARACTERS = 256 * 1024 * 1024;
+/** @deprecated HTML archive sets no longer aggregate multiple buffers. */
 export const MAX_CHAT_ARCHIVE_HTML_SET_BUFFER_BYTES = 256 * 1024 * 1024;
+/** @deprecated HTML archive sets now contain exactly one document. */
 export const MAX_CHAT_ARCHIVE_HTML_SET_PARTS = 100;
 const SAFE_INLINE_ARCHIVE_MEDIA_MIME_TYPES = new Set([
   'image/avif',
@@ -93,11 +98,9 @@ export interface ChatArchiveExportInput {
   maxEmbeddedMediaBytes?: number | undefined;
   linkedMediaUrlForId?: ((mediaId: string) => string) | undefined;
   /**
-   * Maximum rich-transcript timeline entries per self-contained HTML document
-   * returned by `exportChatSet`. Primary messages, reactions, and object-state
-   * events each consume one entry. Multipart documents are numbered newest range
-   * first, while entries within each document retain chronological metadata. This
-   * does not raise the 20,000-primary-message synchronous export ceiling.
+   * @deprecated HTML exports are always one complete, internally paginated
+   * document. The field remains accepted for callers compiled against the former
+   * multipart API, but it no longer changes document boundaries.
    */
   maxTimelineEntriesPerPart?: number | undefined;
 }
@@ -128,7 +131,7 @@ export interface ChatArchiveExportDocument {
   format: ChatArchiveExportFormat;
   /** Present on documents produced by ChatArchiveExportService. Optional for legacy adapters. */
   coverage?: ChatArchiveExportCoverage | undefined;
-  /** Present on documents produced by `exportChatSet` when the format is HTML. */
+  /** @deprecated Retained for document sets returned by legacy exporters. */
   part?: ChatArchiveExportDocumentPart | undefined;
 }
 
@@ -337,169 +340,18 @@ export class ChatArchiveExportService {
   }
 
   async exportChatSet(input: ChatArchiveExportInput): Promise<ChatArchiveExportDocumentSet> {
-    const format = input.format ?? 'pdf';
-    if (format !== 'html') {
-      const document = await this.exportChat(input);
-      return documentSetForSingleDocument(document);
+    // Keep validating the retired option so callers receive the same input error
+    // instead of having a typo silently accepted. It no longer causes splitting.
+    if ((input.format ?? 'pdf') === 'html' && input.maxTimelineEntriesPerPart !== undefined) {
+      normalizedHtmlTimelineEntriesPerPart(input.maxTimelineEntriesPerPart);
     }
-
-    const maxTimelineEntriesPerPart = normalizedHtmlTimelineEntriesPerPart(
-      input.maxTimelineEntriesPerPart
-    );
-    const prepared = await this.prepareChatExport(input, {
-      enforceWholeDocumentRenderLimit: false,
-      htmlSet: { maxTimelineEntriesPerPart }
-    });
-    const transcriptParts = splitTranscriptIntoParts(
-      prepared.renderInput.messages,
-      prepared.transcriptWithoutAvatars,
-      maxTimelineEntriesPerPart
-    );
-    const primaryMessagesById = new Map(
-      prepared.includedMessages.map((message) => [message.waMsgId, message] as const)
-    );
-    let documents: ChatArchiveExportDocument[] = [];
-
-    // A configured entry count is the normal boundary. If a particular part is
-    // still too large for the renderer or transport limit, bisect only that
-    // contiguous timeline range and rebuild the final numbering. A single
-    // unsplittable entry retains the existing typed error.
-    while (documents.length === 0) {
-      const partCount = transcriptParts.length;
-      assertChatArchiveHtmlSetPartCount({
-        filename: prepared.filename,
-        chatTitle: prepared.renderInput.chatTitle,
-        messageCount: prepared.includedMessages.length,
-        timelineEntryCount: prepared.renderInput.messages.length,
-        partCount
-      });
-      const filenames = transcriptParts.map((_part, index) => partFilename(
-        prepared.filename,
-        index + 1,
-        partCount
-      ));
-      const candidateDocuments: ChatArchiveExportDocument[] = [];
-      let candidateBufferBytes = 0;
-      let splitPartIndex: number | undefined;
-
-      for (const [index, transcriptPart] of transcriptParts.entries()) {
-        const primaryMessages = primaryMessagesForTranscriptPart(
-          transcriptPart.messages,
-          primaryMessagesById
-        );
-        const firstTimelineEntry = transcriptPart.messages[0];
-        const lastTimelineEntry = transcriptPart.messages.at(-1);
-        const part: ChatArchiveExportDocumentPart = {
-          partNumber: index + 1,
-          partCount,
-          firstMessageAt: firstTimelineEntry?.timestamp ?? null,
-          lastMessageAt: lastTimelineEntry?.timestamp ?? null
-        };
-        const filename = filenames[index]!;
-        const embeddedMedia = embeddedMediaForTranscriptPart(
-          transcriptPart.messages,
-          prepared.renderInput.embeddedMedia
-        );
-        const renderInput: ArchiveRenderInput = {
-          ...prepared.renderInput,
-          messageCount: primaryMessages.length,
-          messages: transcriptPart.messages,
-          embeddedMedia,
-          part: {
-            ...part,
-            primaryMessageCount: primaryMessages.length,
-            timelineEntryCount: transcriptPart.messages.length,
-            previousFilename: filenames[index - 1] ?? null,
-            nextFilename: filenames[index + 1] ?? null
-          }
-        };
-        let candidateDocument: ChatArchiveExportDocument;
-        try {
-          candidateDocument = await this.renderPreparedDocument({
-            renderInput,
-            transcriptWithoutAvatars: transcriptPart.messagesWithoutAvatars,
-            avatarDataUrls: avatarDataUrlsForTranscriptPart(transcriptPart.messages),
-            primaryMessages,
-            filename,
-            maxBytes: input.maxBytes,
-            part
-          });
-        } catch (error) {
-          if (
-            transcriptPart.messages.length === 1
-            && embeddedMedia.size > 0
-            && (isChatArchiveExportTooLargeError(error) || isChatArchiveExportRenderLimitError(error))
-          ) {
-            candidateDocument = await this.renderPreparedDocument({
-              renderInput: { ...renderInput, embeddedMedia: new Map() },
-              transcriptWithoutAvatars: transcriptPart.messagesWithoutAvatars,
-              avatarDataUrls: avatarDataUrlsForTranscriptPart(transcriptPart.messages),
-              primaryMessages,
-              filename,
-              maxBytes: input.maxBytes,
-              part
-            });
-          } else if (
-            transcriptPart.messages.length > 1
-            && (isChatArchiveExportTooLargeError(error) || isChatArchiveExportRenderLimitError(error))
-          ) {
-            splitPartIndex = index;
-            break;
-          } else {
-            throw error;
-          }
-        }
-        candidateBufferBytes += candidateDocument.buffer.length;
-        assertChatArchiveHtmlSetBufferSize({
-          filename: prepared.filename,
-          mimeType: mimeTypeForFormat(format),
-          sizeBytes: candidateBufferBytes,
-          messageCount: prepared.includedMessages.length,
-          chatTitle: prepared.renderInput.chatTitle,
-          format,
-          coverage: prepared.renderInput.coverage
-        });
-        candidateDocuments.push(candidateDocument);
-      }
-
-      if (splitPartIndex === undefined) {
-        documents = candidateDocuments;
-        break;
-      }
-      if (transcriptParts.length >= MAX_CHAT_ARCHIVE_HTML_SET_PARTS) {
-        assertChatArchiveHtmlSetPartCount({
-          filename: prepared.filename,
-          chatTitle: prepared.renderInput.chatTitle,
-          messageCount: prepared.includedMessages.length,
-          timelineEntryCount: prepared.renderInput.messages.length,
-          partCount: transcriptParts.length + 1
-        });
-      }
-      transcriptParts.splice(
-        splitPartIndex,
-        1,
-        ...bisectTranscriptPart(transcriptParts[splitPartIndex]!)
-      );
-    }
-
-    return {
-      format,
-      documents,
-      messageCount: prepared.includedMessages.length,
-      messageTypeCounts: countMessageTypes(prepared.includedMessages),
-      placeholderMessageTypeCounts: countPlaceholderMessageTypes(prepared.includedMessages),
-      chatTitle: prepared.renderInput.chatTitle,
-      coverage: prepared.renderInput.coverage,
-      generatedAt: prepared.renderInput.generatedAt,
-      timelineEntryCount: prepared.renderInput.messages.length
-    };
+    return documentSetForSingleDocument(await this.exportChat(input));
   }
 
   private async prepareChatExport(
     input: ChatArchiveExportInput,
     options: {
       enforceWholeDocumentRenderLimit: boolean;
-      htmlSet?: { maxTimelineEntriesPerPart: number } | undefined;
     }
   ): Promise<PreparedChatArchiveExport> {
     if (!input.skipAuthorization) {
@@ -543,21 +395,8 @@ export class ChatArchiveExportService {
         maxMessages
       });
     }
-    if (options.htmlSet && preflightMessageCount !== null) {
-      const preflightIncludedMessageCount = Math.min(preflightMessageCount, maxMessages);
-      assertChatArchiveHtmlSetPartCount({
-        filename: completeFilename,
-        chatTitle,
-        messageCount: preflightIncludedMessageCount,
-        timelineEntryCount: preflightIncludedMessageCount,
-        partCount: htmlSetPartCount(
-          preflightIncludedMessageCount,
-          options.htmlSet.maxTimelineEntriesPerPart
-        )
-      });
-    }
     if (
-      (options.enforceWholeDocumentRenderLimit || options.htmlSet)
+      options.enforceWholeDocumentRenderLimit
       && preflightMetrics
       && preflightMessageCount !== null
       && preflightMessageCount <= maxMessages
@@ -568,20 +407,11 @@ export class ChatArchiveExportService {
         chatTitle,
         format,
         messageCount: preflightMessageCount,
-        estimatedCharacters: options.htmlSet
-          ? estimateChatArchiveHtmlSetMetricsCharacters({
-              messageCount: preflightMessageCount,
-              bodyCharacterCount: preflightMetrics.bodyCharacterCount,
-              maxTimelineEntriesPerPart: options.htmlSet.maxTimelineEntriesPerPart
-            })
-          : estimateArchiveExportMetricsCharacters(
-              format,
-              preflightMessageCount,
-              preflightMetrics.bodyCharacterCount
-            ),
-        ...(options.htmlSet
-          ? { maxEstimatedCharacters: MAX_CHAT_ARCHIVE_HTML_SET_ESTIMATED_RENDER_CHARACTERS }
-          : {})
+        estimatedCharacters: estimateArchiveExportMetricsCharacters(
+          format,
+          preflightMessageCount,
+          preflightMetrics.bodyCharacterCount
+        )
       });
     }
     const shouldLoadBoundedPartial = preflightMessageCount !== null
@@ -671,35 +501,6 @@ export class ChatArchiveExportService {
       ...(input.until ? { until: input.until } : {})
     };
     const transcriptWithoutAvatars = buildChatArchiveTranscript(renderRows, transcriptOptions).messages;
-    if (options.htmlSet) {
-      const projectedPartCount = htmlSetPartCount(
-        transcriptWithoutAvatars.length,
-        options.htmlSet.maxTimelineEntriesPerPart
-      );
-      assertChatArchiveHtmlSetPartCount({
-        filename: coverage.completeness === 'partial'
-          ? `${safeFilename(chatTitle)}-archive-partial.${format}`
-          : completeFilename,
-        chatTitle,
-        messageCount: selection.included.length,
-        timelineEntryCount: transcriptWithoutAvatars.length,
-        partCount: projectedPartCount
-      });
-      assertChatArchiveExportRenderCharacters({
-        filename: coverage.completeness === 'partial'
-          ? `${safeFilename(chatTitle)}-archive-partial.${format}`
-          : completeFilename,
-        mimeType: mimeTypeForFormat(format),
-        chatTitle,
-        format,
-        messageCount: selection.included.length,
-        estimatedCharacters: estimateChatArchiveHtmlSetRenderCharacters({
-          messages: transcriptWithoutAvatars,
-          partCount: projectedPartCount
-        }),
-        maxEstimatedCharacters: MAX_CHAT_ARCHIVE_HTML_SET_ESTIMATED_RENDER_CHARACTERS
-      });
-    }
     if (options.enforceWholeDocumentRenderLimit) {
       assertChatArchiveExportRenderCharacters({
         filename: coverage.completeness === 'partial'
@@ -894,119 +695,9 @@ function normalizedHtmlTimelineEntriesPerPart(value: number | undefined): number
   return candidate;
 }
 
-function htmlSetPartCount(timelineEntryCount: number, maxTimelineEntriesPerPart: number): number {
-  return Math.max(1, Math.ceil(timelineEntryCount / maxTimelineEntriesPerPart));
-}
-
-function assertChatArchiveHtmlSetPartCount(input: {
-  filename: string;
-  chatTitle: string;
-  messageCount: number;
-  timelineEntryCount: number;
-  partCount: number;
-}): void {
-  if (input.partCount <= MAX_CHAT_ARCHIVE_HTML_SET_PARTS) {
-    return;
-  }
-  throw new ChatArchiveExportPartLimitError({
-    ...input,
-    mimeType: mimeTypeForFormat('html'),
-    format: 'html',
-    maxParts: MAX_CHAT_ARCHIVE_HTML_SET_PARTS
-  });
-}
-
+/** @deprecated HTML archive sets no longer aggregate multiple document buffers. */
 export function assertChatArchiveHtmlSetBufferSize(summary: ChatArchiveExportSummary): void {
   assertChatArchiveExportSize(summary, MAX_CHAT_ARCHIVE_HTML_SET_BUFFER_BYTES);
-}
-
-function splitTranscriptIntoParts(
-  messages: ChatArchiveTranscriptMessage[],
-  messagesWithoutAvatars: ChatArchiveTranscriptMessage[],
-  maxEntries: number
-): ChatArchiveTranscriptPart[] {
-  if (messages.length !== messagesWithoutAvatars.length) {
-    throw new Error('Archive transcript variants do not contain the same number of timeline entries.');
-  }
-  if (messages.length === 0) {
-    return [{ messages: [], messagesWithoutAvatars: [] }];
-  }
-  const parts: ChatArchiveTranscriptPart[] = [];
-  // Number multipart HTML from the newest range so opening or delivering part
-  // 001 agrees with the rich document's default newest-first age order. Keep
-  // entries inside each part chronological; the HTML renderer owns its local
-  // presentation order and part ranges remain conventional earliest-to-latest.
-  for (let end = messages.length; end > 0; end -= maxEntries) {
-    const start = Math.max(0, end - maxEntries);
-    parts.push({
-      messages: messages.slice(start, end),
-      messagesWithoutAvatars: messagesWithoutAvatars.slice(start, end)
-    });
-  }
-  return parts;
-}
-
-function bisectTranscriptPart(part: ChatArchiveTranscriptPart): [ChatArchiveTranscriptPart, ChatArchiveTranscriptPart] {
-  if (part.messages.length <= 1 || part.messages.length !== part.messagesWithoutAvatars.length) {
-    throw new Error('Archive transcript part cannot be subdivided.');
-  }
-  const midpoint = Math.floor(part.messages.length / 2);
-  return [
-    {
-      messages: part.messages.slice(midpoint),
-      messagesWithoutAvatars: part.messagesWithoutAvatars.slice(midpoint)
-    },
-    {
-      messages: part.messages.slice(0, midpoint),
-      messagesWithoutAvatars: part.messagesWithoutAvatars.slice(0, midpoint)
-    }
-  ];
-}
-
-function partFilename(filename: string, partNumber: number, partCount: number): string {
-  if (partCount === 1) {
-    return filename;
-  }
-  const extensionIndex = filename.lastIndexOf('.');
-  const basename = extensionIndex > 0 ? filename.slice(0, extensionIndex) : filename;
-  const extension = extensionIndex > 0 ? filename.slice(extensionIndex) : '';
-  const width = Math.max(3, String(partCount).length);
-  return `${basename}-part-${String(partNumber).padStart(width, '0')}-of-${String(partCount).padStart(width, '0')}${extension}`;
-}
-
-function primaryMessagesForTranscriptPart(
-  messages: ChatArchiveTranscriptMessage[],
-  primaryMessagesById: ReadonlyMap<string, ChatArchiveSearchResult>
-): ChatArchiveSearchResult[] {
-  return messages.flatMap((message) => {
-    if (message.kind !== 'message') {
-      return [];
-    }
-    const primaryMessage = primaryMessagesById.get(message.id);
-    return primaryMessage ? [primaryMessage] : [];
-  });
-}
-
-function embeddedMediaForTranscriptPart(
-  messages: ChatArchiveTranscriptMessage[],
-  embeddedMedia: ReadonlyMap<string, EmbeddedArchiveMedia>
-): Map<string, EmbeddedArchiveMedia> {
-  const mediaIds = new Set(messages.flatMap((message) => mediaForMessage(message).map((media) => media.id)));
-  return new Map([...mediaIds].flatMap((mediaId) => {
-    const embedded = embeddedMedia.get(mediaId);
-    return embedded ? [[mediaId, embedded] as const] : [];
-  }));
-}
-
-function avatarDataUrlsForTranscriptPart(
-  messages: ChatArchiveTranscriptMessage[]
-): Map<string, string> {
-  const urls = uniqueStrings(messages.flatMap((message) => [
-    message.author.avatarDataUrl,
-    message.reactionEvent?.reactor.avatarDataUrl,
-    message.objectStateEvent?.actor.avatarDataUrl
-  ].filter((value): value is string => Boolean(value))));
-  return new Map(urls.map((url) => [url, url]));
 }
 
 function normalizedEmbeddedMediaMaxBytes(value: number | undefined): number {
@@ -1152,37 +843,6 @@ function estimateArchiveExportRenderCharacters(input: {
   );
 }
 
-function estimateChatArchiveHtmlSetMetricsCharacters(input: {
-  messageCount: number;
-  bodyCharacterCount: number;
-  maxTimelineEntriesPerPart: number;
-}): number {
-  const partCount = htmlSetPartCount(input.messageCount, input.maxTimelineEntriesPerPart);
-  return addEstimatedCharacters(
-    estimateArchiveExportMetricsCharacters('html', input.messageCount, input.bodyCharacterCount),
-    (partCount - 1) * ESTIMATED_ARCHIVE_DOCUMENT_STRUCTURAL_CHARACTERS
-  );
-}
-
-function estimateChatArchiveHtmlSetRenderCharacters(input: {
-  messages: ChatArchiveTranscriptMessage[];
-  partCount: number;
-}): number {
-  return addEstimatedCharacters(
-    estimateArchiveExportRenderCharacters({
-      format: 'html',
-      messages: input.messages,
-      embeddedMedia: new Map(),
-      avatarDataUrls: new Map()
-    }),
-    (input.partCount - 1) * ESTIMATED_ARCHIVE_DOCUMENT_STRUCTURAL_CHARACTERS
-  );
-}
-
-function addEstimatedCharacters(left: number, right: number): number {
-  return Math.min(Number.MAX_SAFE_INTEGER, left + right);
-}
-
 function estimateArchiveExportMetricsCharacters(
   format: ChatArchiveExportFormat,
   messageCount: number,
@@ -1299,11 +959,6 @@ interface PreparedChatArchiveExport {
   avatarDataUrls: Map<string, string>;
   includedMessages: ChatArchiveSearchResult[];
   filename: string;
-}
-
-interface ChatArchiveTranscriptPart {
-  messages: ChatArchiveTranscriptMessage[];
-  messagesWithoutAvatars: ChatArchiveTranscriptMessage[];
 }
 
 interface ArchiveRenderPart extends ChatArchiveExportDocumentPart {
@@ -1484,16 +1139,15 @@ function renderTextExport(input: ArchiveRenderInput): string {
 
 function renderHtmlExport(input: ArchiveRenderInput): string {
   const timelineIndex = new Map(input.messages.map((message, index) => [message, index] as const));
-  const newestMessages = htmlMessagesForAgeOrder(input.messages, timelineIndex, 'newest');
-  const messagePages = htmlMessagePages(newestMessages);
-  const oldestMessagePages = htmlMessagePages(input.messages);
+  const chronologicalMessages = [...input.messages].sort((left, right) =>
+    left.timestamp.getTime() - right.timestamp.getTime()
+    || (timelineIndex.get(left) ?? 0) - (timelineIndex.get(right) ?? 0)
+  );
+  const messagePages = htmlMessagePages(chronologicalMessages);
   const paginatedMessages = messagePages.length > 1;
   const media = collectMediaItems(input.messages);
   const avatarAssets = collectAvatarAssets(input.messages);
-  const newestMessagePage = new Map(messagePages.flatMap((messages, pageIndex) =>
-    messages.map((message) => [message, pageIndex + 1] as const)
-  ));
-  const oldestMessagePage = new Map(oldestMessagePages.flatMap((messages, pageIndex) =>
+  const messagePage = new Map(messagePages.flatMap((messages, pageIndex) =>
     messages.map((message) => [message, pageIndex + 1] as const)
   ));
   const contentSecurityPolicy = chatArchiveHtmlContentSecurityPolicy();
@@ -1568,6 +1222,7 @@ function renderHtmlExport(input: ArchiveRenderInput): string {
     .archive-order-option:has(input:focus-visible) { outline: 3px solid rgba(0,168,132,.55); outline-offset: 2px; }
     .archive-order-option input { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; border: 0; }
     .archive-message-page { display: block; }
+    .archive-enhanced:not([data-archive-show-all="true"]) .archive-message-page { min-height: 100vh; }
     .archive-enhanced .archive-message-page[hidden] { display: none; }
     .archive-timeline-entry[hidden], [hidden] { display: none !important; }
     .message-pagination { display: none; flex-wrap: wrap; align-items: center; justify-content: center; gap: 7px; margin: 14px 0; color: var(--muted); font-size: 12px; }
@@ -1591,6 +1246,7 @@ function renderHtmlExport(input: ArchiveRenderInput): string {
       header { position: static; }
       .tabs, .archive-view-state, .archive-order-controls, .message-pagination, .message-pagination-all { display: none !important; }
       #messages-panel, .archive-message-page, .archive-message-page[hidden] { display: block !important; }
+      .archive-message-page { min-height: 0 !important; }
       #media-panel { display: none !important; }
       .archive-media-view #messages-panel { display: none !important; }
       .archive-media-view #media-panel { display: block !important; }
@@ -1616,7 +1272,7 @@ function renderHtmlExport(input: ArchiveRenderInput): string {
       </div>
     </header>
     ${renderHtmlArchiveViewStates(messagePages.length)}
-    <nav class="tabs" aria-label="Archive sections"><a class="tab-messages" data-archive-messages-link href="#archive-view-message-newest-page-1">Messages</a><a class="tab-media" data-archive-media-link href="#archive-view-media-newest">Media (${media.length})</a></nav>
+    <nav class="tabs" aria-label="Archive sections"><a class="tab-messages" data-archive-messages-link href="#archive-view-message-newest-page-${messagePages.length}">Messages</a><a class="tab-media" data-archive-media-link href="#archive-view-media-newest">Media (${media.length})</a></nav>
     <section id="messages-panel" tabindex="-1" aria-label="Archive messages">
       ${renderHtmlAgeOrderControls(input.messages.length)}
       <div class="archive-message-pages" id="archive-message-pages" data-page-size="${DEFAULT_CHAT_ARCHIVE_HTML_TIMELINE_ENTRIES_PER_PAGE}">
@@ -1631,13 +1287,13 @@ function renderHtmlExport(input: ArchiveRenderInput): string {
         timelineIndex
       })).join('\n')}
       </div>
-      ${paginatedMessages ? renderHtmlShowAllMessagePagesNavigation(input.messages.length) : ''}
+      ${paginatedMessages ? renderHtmlShowAllMessagePagesNavigation(input.messages.length, messagePages.length) : ''}
     </section>
     <section id="media-panel" tabindex="-1" aria-label="Archive media">
       <div class="media-list">${media.map((entry) => renderHtmlMediaItem(
         entry,
-        newestMessagePage,
-        oldestMessagePage
+        messagePage,
+        timelineIndex
       )).join('\n')}</div>
     </section>
   </main>
@@ -1655,22 +1311,6 @@ function htmlMessagePages(messages: ChatArchiveTranscriptMessage[]): ChatArchive
     pages.push(messages.slice(index, index + DEFAULT_CHAT_ARCHIVE_HTML_TIMELINE_ENTRIES_PER_PAGE));
   }
   return pages;
-}
-
-type ChatArchiveHtmlAgeOrder = 'newest' | 'oldest';
-
-function htmlMessagesForAgeOrder(
-  messages: ChatArchiveTranscriptMessage[],
-  timelineIndex: ReadonlyMap<ChatArchiveTranscriptMessage, number>,
-  order: ChatArchiveHtmlAgeOrder
-): ChatArchiveTranscriptMessage[] {
-  if (order === 'oldest') {
-    return [...messages];
-  }
-  return [...messages].sort((left, right) =>
-    right.timestamp.getTime() - left.timestamp.getTime()
-    || (timelineIndex.get(left) ?? 0) - (timelineIndex.get(right) ?? 0)
-  );
 }
 
 function renderHtmlArchiveViewStates(pageCount: number): string {
@@ -1702,9 +1342,9 @@ function renderHtmlAgeOrderControls(timelineEntryCount: number): string {
     return '';
   }
   return `<fieldset class="archive-order-controls">
-    <legend>Message order</legend>
-    <label class="archive-order-option" for="archive-order-newest"><input type="radio" id="archive-order-newest" name="archive-message-order" value="newest" checked>Newest first</label>
-    <label class="archive-order-option" for="archive-order-oldest"><input type="radio" id="archive-order-oldest" name="archive-message-order" value="oldest">Oldest first</label>
+    <legend>Open archive at</legend>
+    <label class="archive-order-option" for="archive-order-newest"><input type="radio" id="archive-order-newest" name="archive-start-position" value="newest" checked>Newest messages</label>
+    <label class="archive-order-option" for="archive-order-oldest"><input type="radio" id="archive-order-oldest" name="archive-start-position" value="oldest">Oldest messages</label>
   </fieldset>`;
 }
 
@@ -1751,7 +1391,7 @@ function renderHtmlTimelineEntry(input: {
   avatarAssets: Map<string, string>;
 }): string {
   const day = input.message.timestamp.toISOString().slice(0, 10);
-  return `<div class="archive-timeline-entry" data-archive-index="${input.timelineIndex}" data-archive-timestamp="${input.message.timestamp.getTime()}" data-archive-day="${day}">
+  return `<div class="archive-timeline-entry" data-archive-index="${input.timelineIndex}" data-archive-timestamp="${input.message.timestamp.getTime()}" data-archive-day="${day}" tabindex="-1">
     <div class="day"${input.showDay ? '' : ' hidden'}>${escapeHtml(day)}</div>
     ${renderHtmlMessage(
       input.message,
@@ -1782,10 +1422,10 @@ function renderHtmlMessagePageNavigation(pageNumber: number, pageCount: number):
   </nav>`;
 }
 
-function renderHtmlShowAllMessagePagesNavigation(timelineEntryCount: number): string {
+function renderHtmlShowAllMessagePagesNavigation(timelineEntryCount: number, lastPage: number): string {
   return `<nav class="message-pagination message-pagination-all" aria-label="Message page navigation">
     <span class="message-page-status">Showing all ${timelineEntryCount} timeline entries</span>
-    <a class="message-page-button" data-archive-page-link="1" href="#archive-view-message-newest-page-1">Return to page 1</a>
+    <a class="message-page-button" data-archive-start-page-link href="#archive-view-message-newest-page-${lastPage}">Return to page ${lastPage}</a>
   </nav>`;
 }
 
@@ -2249,15 +1889,15 @@ function renderPdfMedia(media: ChatArchiveMediaSummary, embedded: EmbeddedArchiv
 
 function renderHtmlMediaItem(
   entry: ChatArchiveMediaItem,
-  newestMessagePage: ReadonlyMap<ChatArchiveTranscriptMessage, number>,
-  oldestMessagePage: ReadonlyMap<ChatArchiveTranscriptMessage, number>
+  messagePage: ReadonlyMap<ChatArchiveTranscriptMessage, number>,
+  timelineIndex: ReadonlyMap<ChatArchiveTranscriptMessage, number>
 ): string {
-  const newestPage = newestMessagePage.get(entry.message) ?? 1;
-  const oldestPage = oldestMessagePage.get(entry.message) ?? 1;
+  const page = messagePage.get(entry.message) ?? 1;
+  const entryIndex = timelineIndex.get(entry.message) ?? 0;
   return `<article class="media-item">
     <div class="message-head"><span class="author">${escapeHtml(entry.message.author.name)}</span><time>${escapeHtml(entry.message.timestamp.toISOString())}</time></div>
     <div>${escapeHtml(mediaDisplayName(entry.media))}</div>
-    <div><a class="media-conversation-link" href="#archive-view-message-newest-page-${newestPage}" data-archive-newest-page="${newestPage}" data-archive-oldest-page="${oldestPage}">Show messages · Page ${newestPage}</a></div>
+    <div><a class="media-conversation-link" href="#archive-view-message-newest-page-${page}" data-archive-page="${page}" data-archive-entry="${entryIndex}">Show messages · Page ${page}</a></div>
     ${entry.message.text ? `<div class="meta">Caption: ${escapeHtml(entry.message.text)}</div>` : ''}
   </article>`;
 }
