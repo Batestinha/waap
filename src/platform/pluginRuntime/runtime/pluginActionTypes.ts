@@ -67,6 +67,7 @@ export type PluginAction =
       privateDeliveryFallback?: PluginActionPrivateDeliveryFallback | undefined;
       successAudit?: PluginActionAuditRecord | undefined;
       failureAudit?: PluginActionAuditRecord | undefined;
+      abortBatchOnFailure?: boolean | undefined;
     }
   | {
       type: 'message.delete';

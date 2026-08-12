@@ -847,6 +847,7 @@ async function main(): Promise<void> {
     coveredGroupsForScope: (scopeId) => pluginScopeResolver.resolveGroupsForEffectiveScope(scopeId),
     getGroupInviteCode: (groupWid) => transport.getGroupInviteCode(groupWid),
     exportChatArchive: (input) => chatArchiveExporter.exportChat(input),
+    exportChatArchiveSet: (input) => chatArchiveExporter.exportChatSet(input),
     communityGroupWidForScope: pluginCommunityOperations.communityGroupWidForScope,
     communityAnnouncementGroupWidForScope: pluginCommunityOperations.communityAnnouncementGroupWidForScope,
     resolveCommunitySuggestionTarget:

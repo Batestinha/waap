@@ -615,6 +615,118 @@ describe('PluginEventDispatcher', () => {
     }));
   });
 
+  it('exposes scoped multi-document archive export without changing the legacy helper', async () => {
+    const document = {
+      filename: 'group-archive-part-001-of-002.html',
+      mimeType: 'text/html; charset=utf-8',
+      buffer: Buffer.from('<html>archive part</html>'),
+      messageCount: 1,
+      chatTitle: 'Group',
+      format: 'html' as const,
+      part: {
+        partNumber: 1,
+        partCount: 2,
+        firstMessageAt: new Date('2026-07-01T00:00:00.000Z'),
+        lastMessageAt: new Date('2026-07-01T23:00:00.000Z')
+      }
+    };
+    const exportChatArchiveSet = vi.fn(async () => ({
+      format: 'html' as const,
+      documents: [document],
+      messageCount: 2,
+      messageTypeCounts: { chat: 2 },
+      placeholderMessageTypeCounts: {},
+      chatTitle: 'Group'
+    }));
+    const actionExecutor = actionExecutorMock();
+    const dispatcher = dispatcherFor({
+      plugins: [{
+        manifest: manifest('archive.plugin', ['participant.change']),
+        registerHooks: (context) => ({
+          async onParticipantChange(event) {
+            const documentSet = await context.exportChatArchiveSet?.({
+              scopeId: event.scopeId,
+              actorWid: event.affectedIdentities[0]!.canonicalWid,
+              chatId: event.chatId,
+              format: 'html',
+              skipAuthorization: true
+            });
+            return [{
+              type: 'audit.record',
+              action: 'archive.set-exported',
+              metadataJson: { documentCount: documentSet?.documents.length }
+            }];
+          }
+        })
+      }],
+      manager: managerMock({ enabled: { 'archive.plugin': true } }),
+      actionExecutor,
+      exportChatArchiveSet
+    });
+
+    await dispatcher.dispatchParticipantChange({
+      event: {
+        id: 'join-1',
+        chatId: 'group@g.us',
+        affectedWids: ['new@c.us'],
+        action: 'join',
+        timestamp: new Date()
+      },
+      botIdentityIds: []
+    });
+
+    expect(exportChatArchiveSet).toHaveBeenCalledWith(expect.objectContaining({
+      scopeId: 'scope-1',
+      chatId: 'group@g.us',
+      format: 'html'
+    }));
+    expect(actionExecutor.executeMany).toHaveBeenCalledWith(expect.objectContaining({
+      actions: [expect.objectContaining({
+        action: 'archive.set-exported',
+        metadataJson: { documentCount: 1 }
+      })]
+    }));
+  });
+
+  it('rejects multi-document archive export outside the active plugin scope', async () => {
+    const exportChatArchiveSet = vi.fn();
+    const onParticipantChange = vi.fn();
+    const dispatcher = dispatcherFor({
+      plugins: [{
+        manifest: manifest('archive.plugin', ['participant.change']),
+        registerHooks: (context) => ({
+          async onParticipantChange(event) {
+            await expect(context.exportChatArchiveSet?.({
+              scopeId: 'outside-scope',
+              actorWid: event.affectedIdentities[0]!.canonicalWid,
+              chatId: event.chatId,
+              format: 'html',
+              skipAuthorization: true
+            })).rejects.toThrow('is not in plugin scope outside-scope');
+            onParticipantChange();
+          }
+        })
+      }],
+      manager: managerMock({ enabled: { 'archive.plugin': true } }),
+      actionExecutor: actionExecutorMock(),
+      exportChatArchiveSet
+    });
+
+    await dispatcher.dispatchParticipantChange({
+      event: {
+        id: 'join-1',
+        chatId: 'group@g.us',
+        affectedWids: ['new@c.us'],
+        action: 'join',
+        timestamp: new Date()
+      },
+      botIdentityIds: []
+    });
+
+    expect(onParticipantChange).toHaveBeenCalledTimes(1);
+    expect(exportChatArchiveSet).not.toHaveBeenCalled();
+  });
+
   it('resolves participant identities and deduplicates authoritative bot identity IDs before invoking hooks', async () => {
     const onParticipantChange = vi.fn().mockReturnValue([{ type: 'audit.record', action: 'seen' }]);
     const actionExecutor = actionExecutorMock();
@@ -717,6 +829,7 @@ function dispatcherFor(input: {
   actionExecutor: ReturnType<typeof actionExecutorMock>;
   audit?: ReturnType<typeof auditMock> | undefined;
   exportChatArchive?: ReturnType<typeof vi.fn> | undefined;
+  exportChatArchiveSet?: ReturnType<typeof vi.fn> | undefined;
   services?: PluginServiceRegistryProvider | undefined;
   releasePollSendReceipt?: ReturnType<typeof vi.fn> | undefined;
 }) {
@@ -753,6 +866,7 @@ function dispatcherFor(input: {
       ? { releasePollSendReceipt: input.releasePollSendReceipt }
       : {}),
     ...(input.exportChatArchive ? { exportChatArchive: input.exportChatArchive as never } : {}),
+    ...(input.exportChatArchiveSet ? { exportChatArchiveSet: input.exportChatArchiveSet as never } : {}),
     ...(input.services ? { services: input.services as never } : {})
   });
 }

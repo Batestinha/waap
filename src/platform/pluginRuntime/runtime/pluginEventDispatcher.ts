@@ -1,6 +1,6 @@
 import type { Logger } from 'pino';
 import type { AuditLogger } from '../../audit/auditLog';
-import type { ChatArchiveExportDocument, ChatArchivePolicy } from '../../chatArchive';
+import type { ChatArchiveExportDocument, ChatArchiveExportDocumentSet, ChatArchivePolicy } from '../../chatArchive';
 import type { I18nService } from '../../i18n';
 import type { MessageActor } from '../../identity/messageActor';
 import type { StableIdentityAddressResolution } from '../../identity/identityAddressService';
@@ -158,6 +158,7 @@ export interface PluginEventDispatcherDeps {
   coveredGroupsForScope?: NonNullable<PluginRuntimeContext['coveredGroupsForScope']> | undefined;
   getGroupInviteCode?: NonNullable<PluginRuntimeContext['getGroupInviteCode']> | undefined;
   exportChatArchive?: ((input: PluginChatArchiveExportInput) => Promise<ChatArchiveExportDocument>) | undefined;
+  exportChatArchiveSet?: ((input: PluginChatArchiveExportInput) => Promise<ChatArchiveExportDocumentSet>) | undefined;
   ensureChatArchivePolicyForScope?: ((scopeId: string) => Promise<ChatArchivePolicy>) | undefined;
   createGroup?: ((input: {
     title: string;
@@ -758,6 +759,7 @@ export class PluginEventDispatcher {
     const pluginId = plugin.manifest.pluginId;
     const databases = this.deps.databaseRegistryFactory?.(plugin);
     const exportChatArchive = this.deps.exportChatArchive;
+    const exportChatArchiveSet = this.deps.exportChatArchiveSet;
     return {
       pluginId,
       manifest: plugin.manifest,
@@ -838,6 +840,15 @@ export class PluginEventDispatcher {
             throw new Error(`Archived chat ${input.chatId} is not in plugin scope ${input.scopeId}`);
           }
           return exportChatArchive(input);
+        }
+      } : {}),
+      ...(exportChatArchiveSet ? {
+        exportChatArchiveSet: async (input: PluginChatArchiveExportInput) => {
+          const scopes = await this.deps.scopeResolver.resolveGroupScopes(input.chatId);
+          if (!scopes.some((scope) => scope.scopeId === input.scopeId)) {
+            throw new Error(`Archived chat ${input.chatId} is not in plugin scope ${input.scopeId}`);
+          }
+          return exportChatArchiveSet(input);
         }
       } : {}),
       ...(this.deps.ensureChatArchivePolicyForScope ? { ensureChatArchivePolicyForScope: this.deps.ensureChatArchivePolicyForScope } : {}),

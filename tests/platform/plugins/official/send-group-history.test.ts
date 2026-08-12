@@ -8,6 +8,10 @@ import type { PluginParticipantChangeEvent } from '../../../../src/platform/plug
 import { MemoryPluginEphemeralStore } from '../../../../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
 import { pluginParticipantIdentity } from '../../../../src/platform/pluginRuntime/runtime/pluginParticipantIdentity';
 import { createSendGroupHistoryHooks } from '../../../../src/plugins/official/send-group-history/hooks';
+import {
+  normalizeSendGroupHistoryDocumentSet,
+  prepareSendGroupHistoryDocuments
+} from '../../../../src/plugins/official/send-group-history/delivery';
 import { sendGroupHistoryManifest } from '../../../../src/plugins/official/send-group-history/manifest';
 import { parseSendGroupHistoryConfig } from '../../../../src/plugins/official/send-group-history/config';
 import {
@@ -125,6 +129,7 @@ describe('official.send-group-history', () => {
           buffer: Buffer.from('%PDF-archive')
         },
         requiredRemoteChatId: 'new@c.us',
+        idempotencyKey: 'send-group-history:join-1:identity:identity:new@c.us:pdf:part:1',
         successAudit: expect.objectContaining({
           action: 'send-group-history.sent',
           metadataJson: expect.objectContaining({ messageCount: 12 })
@@ -170,6 +175,192 @@ describe('official.send-group-history', () => {
     ]);
     expect(actions.slice(1).map((action) => action.type === 'message.sendTextAndDocument' ? action.file.filename : ''))
       .toEqual(['group-archive.pdf', 'group-archive.txt', 'group-archive.json']);
+  });
+
+  it('sends paginated HTML parts chronologically and uses aggregate sendability', async () => {
+    const legacyExport = vi.fn(async () => archiveDocument());
+    const exportChatArchiveSet = vi.fn(async (input: { format: ChatArchiveExportFormat }) => {
+      if (input.format === 'html') {
+        const first = archiveDocument({
+          format: 'html',
+          filename: 'group-archive-part-001-of-002.html',
+          messageCount: 1,
+          messageTypeCounts: { protocol: 1 }
+        });
+        const second = archiveDocument({
+          format: 'html',
+          filename: 'group-archive-part-002-of-002.html',
+          messageCount: 2,
+          messageTypeCounts: { chat: 2 }
+        });
+        return {
+          format: 'html' as const,
+          documents: [
+            { ...second, part: archivePart(2, 2, '2026-07-02T00:00:00.000Z', '2026-07-03T00:00:00.000Z') },
+            { ...first, part: archivePart(1, 2, '2026-07-01T00:00:00.000Z', '2026-07-01T23:00:00.000Z') }
+          ],
+          messageCount: 3,
+          messageTypeCounts: { protocol: 1, chat: 2 },
+          placeholderMessageTypeCounts: {},
+          chatTitle: 'Group'
+        };
+      }
+      const document = archiveDocument({ format: input.format });
+      return {
+        format: input.format,
+        documents: [document],
+        messageCount: document.messageCount,
+        messageTypeCounts: document.messageTypeCounts,
+        placeholderMessageTypeCounts: document.placeholderMessageTypeCounts,
+        chatTitle: document.chatTitle
+      };
+    });
+    const hooks = createSendGroupHistoryHooks(runtimeContext({
+      pluginId: sendGroupHistoryManifest.pluginId,
+      manifest: sendGroupHistoryManifest,
+      config: { enabled: true, introText: 'Catch up here.', formats: ['html', 'pdf'] },
+      exportChatArchive: legacyExport,
+      exportChatArchiveSet
+    }));
+
+    const actions = await hookActions(hooks.onParticipantChange?.(participantEvent()));
+    const sends = actions.filter((action) => action.type === 'message.sendTextAndDocument');
+
+    expect(legacyExport).not.toHaveBeenCalled();
+    expect(sends.map((action) => action.file.filename)).toEqual([
+      'group-archive-part-001-of-002.html',
+      'group-archive-part-002-of-002.html',
+      'group-archive.pdf'
+    ]);
+    expect(sends[0]).toEqual(expect.objectContaining({
+      text: 'Catch up here.',
+      abortBatchOnFailure: true,
+      idempotencyKey: expect.stringContaining('join-1'),
+      successAudit: expect.objectContaining({
+        metadataJson: expect.objectContaining({
+          archiveSetMessageCount: 3,
+          documentCount: 2,
+          partNumber: 1,
+          partCount: 2,
+          sendableMessageCount: 2
+        })
+      })
+    }));
+    expect(sends.slice(1)).toEqual([
+      expect.not.objectContaining({ text: expect.anything() }),
+      expect.not.objectContaining({ text: expect.anything() })
+    ]);
+    expect(sends.map((action) => action.idempotencyKey)).toEqual([
+      expect.stringMatching(/:html:part:1$/),
+      expect.stringMatching(/:html:part:2$/),
+      expect.stringMatching(/:pdf:part:1$/)
+    ]);
+    expect(sends[1]).toEqual(expect.objectContaining({ abortBatchOnFailure: true }));
+    expect(sends[2]).not.toHaveProperty('abortBatchOnFailure');
+  });
+
+  it('omits an entire paginated format atomically when one part exceeds the document limit', async () => {
+    const preparation = await prepareSendGroupHistoryDocuments({
+      formats: ['html', 'pdf'],
+      maxBytes: 15,
+      exportFormatSet: async (input: ChatArchiveExportFormat) => {
+        const format = input;
+        const document = archiveDocument({ format, buffer: Buffer.from('pdf') });
+        if (format !== 'html') {
+          return {
+            format,
+            documents: [document],
+            messageCount: document.messageCount,
+            messageTypeCounts: document.messageTypeCounts,
+            placeholderMessageTypeCounts: document.placeholderMessageTypeCounts,
+            chatTitle: document.chatTitle
+          };
+        }
+        return {
+          format: 'html' as const,
+          documents: [
+            {
+              ...archiveDocument({ format: 'html', filename: 'group-archive-part-001-of-002.html' }),
+              part: archivePart(1, 2, '2026-07-01T00:00:00.000Z', '2026-07-01T23:00:00.000Z')
+            },
+            {
+              ...archiveDocument({
+                format: 'html',
+                filename: 'group-archive-part-002-of-002.html',
+                buffer: Buffer.from('more than ten bytes')
+              }),
+              part: archivePart(2, 2, '2026-07-02T00:00:00.000Z', '2026-07-03T00:00:00.000Z')
+            }
+          ],
+          messageCount: 6,
+          messageTypeCounts: { chat: 6 },
+          placeholderMessageTypeCounts: {},
+          chatTitle: 'Group'
+        };
+      }
+    });
+
+    expect(preparation.documents.map((document) => document.filename)).toEqual(['group-archive.pdf']);
+    expect(preparation.omissions).toContainEqual(expect.objectContaining({
+      format: 'html',
+      filename: 'group-archive-part-002-of-002.html',
+      archiveSetMessageCount: 6,
+      documentCount: 2,
+      part: expect.objectContaining({ partNumber: 2, partCount: 2 })
+    }));
+  });
+
+  it('normalizes valid multipart metadata and rejects inconsistent exporter sets', () => {
+    const validSet = multipartArchiveDocumentSet();
+    const normalized = normalizeSendGroupHistoryDocumentSet('html', {
+      ...validSet,
+      documents: [...validSet.documents].reverse(),
+      messageTypeCounts: undefined,
+      placeholderMessageTypeCounts: undefined
+    });
+
+    expect(normalized.documents.map((document) => document.part?.partNumber)).toEqual([1, 2]);
+    expect(normalized.messageTypeCounts).toEqual({ protocol: 1, chat: 2 });
+    expect(normalized.placeholderMessageTypeCounts).toEqual({});
+
+    expect(() => normalizeSendGroupHistoryDocumentSet('html', {
+      ...validSet,
+      messageCount: 4
+    })).toThrow('inconsistent html archive-set message count');
+    expect(() => normalizeSendGroupHistoryDocumentSet('html', {
+      ...validSet,
+      documents: [
+        { ...validSet.documents[0]!, chatTitle: 'Other group' },
+        validSet.documents[1]!
+      ]
+    })).toThrow('mismatched html chat titles');
+    expect(() => normalizeSendGroupHistoryDocumentSet('html', {
+      ...validSet,
+      documents: [
+        {
+          ...validSet.documents[0]!,
+          part: archivePart(1, 2, '2026-07-04T00:00:00.000Z', '2026-07-04T23:00:00.000Z')
+        },
+        validSet.documents[1]!
+      ]
+    })).toThrow('non-chronological html document parts');
+    expect(() => normalizeSendGroupHistoryDocumentSet('html', {
+      ...validSet,
+      documents: [
+        {
+          ...validSet.documents[0]!,
+          part: {
+            ...validSet.documents[0]!.part!,
+            firstMessageAt: new Date('invalid')
+          }
+        },
+        validSet.documents[1]!
+      ]
+    })).toThrow('invalid html document part dates');
+    expect(() => normalizeSendGroupHistoryDocumentSet('html', {
+      ...validSet,
+      messageTypeCounts: { chat: 3 }
+    })).toThrow('inconsistent html archive-set message-type counts');
   });
 
   it('omits oversized HTML, continues with PDF, and moves the localized caption', async () => {
@@ -769,6 +960,44 @@ function archiveDocument(overrides: Partial<{
     placeholderMessageTypeCounts: overrides.placeholderMessageTypeCounts ?? {},
     chatTitle: overrides.chatTitle ?? 'Group',
     format
+  };
+}
+
+function archivePart(partNumber: number, partCount: number, first: string, last: string) {
+  return {
+    partNumber,
+    partCount,
+    firstMessageAt: new Date(first),
+    lastMessageAt: new Date(last)
+  };
+}
+
+function multipartArchiveDocumentSet() {
+  const first = {
+    ...archiveDocument({
+      format: 'html',
+      filename: 'group-archive-part-001-of-002.html',
+      messageCount: 1,
+      messageTypeCounts: { protocol: 1 }
+    }),
+    part: archivePart(1, 2, '2026-07-01T00:00:00.000Z', '2026-07-01T23:00:00.000Z')
+  };
+  const second = {
+    ...archiveDocument({
+      format: 'html',
+      filename: 'group-archive-part-002-of-002.html',
+      messageCount: 2,
+      messageTypeCounts: { chat: 2 }
+    }),
+    part: archivePart(2, 2, '2026-07-02T00:00:00.000Z', '2026-07-03T00:00:00.000Z')
+  };
+  return {
+    format: 'html' as const,
+    documents: [first, second],
+    messageCount: 3,
+    messageTypeCounts: { protocol: 1, chat: 2 },
+    placeholderMessageTypeCounts: {},
+    chatTitle: 'Group'
   };
 }
 

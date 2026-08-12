@@ -1327,6 +1327,53 @@ describe('PluginActionExecutor', () => {
     expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'plugin.action.executed' }));
   });
 
+  it('stops a text-and-document batch when an atomic multipart send fails', async () => {
+    const transport = new MockTransportAdapter();
+    const sendDocument = vi.spyOn(transport, 'sendDocument')
+      .mockRejectedValueOnce(new Error('first archive part failed'));
+    const audit = auditMock();
+    const executor = executorFor({ transport, audit });
+    const file = {
+      filename: 'history-part-001-of-002.html',
+      mimeType: 'text/html; charset=utf-8',
+      buffer: Buffer.from('<html>part</html>')
+    };
+
+    await expect(executor.executeMany({
+      ...baseInput([]),
+      managementMode: 'ASSIST',
+      actions: [
+        {
+          type: 'message.sendTextAndDocument',
+          chatId: '351962326736@c.us',
+          text: 'Catch up here.',
+          file,
+          idempotencyKey: 'history:event-1:html:part:1',
+          abortBatchOnFailure: true,
+          failureAudit: { action: 'send-group-history.failed' }
+        },
+        {
+          type: 'message.sendTextAndDocument',
+          chatId: '351962326736@c.us',
+          file: { ...file, filename: 'history-part-002-of-002.html' },
+          idempotencyKey: 'history:event-1:html:part:2',
+          abortBatchOnFailure: true
+        }
+      ]
+    })).rejects.toThrow('first archive part failed');
+
+    expect(sendDocument).toHaveBeenCalledTimes(1);
+    expect(sendDocument).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ filename: 'history-part-001-of-002.html' }),
+      expect.objectContaining({ idempotencyKey: 'history:event-1:html:part:1' })
+    );
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'send-group-history.failed',
+      metadataJson: { reason: 'first archive part failed' }
+    }));
+  });
+
   it('sends once to the authoritative address and records transport delivery metadata', async () => {
     class DeliveryMetadataTransport extends MockTransportAdapter {
       override async sendDocument(...args: Parameters<MockTransportAdapter['sendDocument']>): ReturnType<MockTransportAdapter['sendDocument']> {

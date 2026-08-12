@@ -16,6 +16,7 @@ import {
   ARCHIVE_DOCUMENT_TOO_LARGE_REASON,
   appendSendGroupHistoryOmissionNotice,
   prepareSendGroupHistoryDocuments,
+  sendGroupHistoryDocumentSetAuditMetadata,
   sendGroupHistoryOmissionAuditMetadata
 } from '../../plugins/official/send-group-history/delivery';
 import { sendableGroupHistoryMessageCount } from '../../plugins/official/send-group-history/systemMessages';
@@ -30,7 +31,8 @@ export async function deliverConfiguredGroupHistoryManually(input: {
   config: SendGroupHistoryConfig;
   i18n: Pick<I18nService, 'translatorForIdentity'>;
   transport: TransportAdapter;
-  chatArchiveExporter: Pick<ChatArchiveExportService, 'exportChat'>;
+  chatArchiveExporter: Pick<ChatArchiveExportService, 'exportChat'>
+    & Partial<Pick<ChatArchiveExportService, 'exportChatSet'>>;
   identityAddresses: Pick<IdentityAddressService, 'resolveStableIdentity'>;
   audit: AuditLogger;
   now?: Date | undefined;
@@ -42,18 +44,25 @@ export async function deliverConfiguredGroupHistoryManually(input: {
 
   for (const requestedWid of input.recipientWids) {
     const recipient = await input.identityAddresses.resolveStableIdentity(requestedWid);
-    const preparation = await prepareSendGroupHistoryDocuments({
-      formats: input.config.formats,
-      maxBytes: OUTBOUND_DOCUMENT_MAX_BYTES,
-      exportFormat: (format) => input.chatArchiveExporter.exportChat({
+    const exportInput = (format: SendGroupHistoryConfig['formats'][number]) => ({
         actorWid: recipient.canonicalWid,
         chatId: input.chatId,
         format,
         ...(since ? { since } : {}),
         maxBytes: OUTBOUND_DOCUMENT_MAX_BYTES,
         skipAuthorization: true
-      })
-    });
+      });
+    const preparation = input.chatArchiveExporter.exportChatSet
+      ? await prepareSendGroupHistoryDocuments({
+          formats: input.config.formats,
+          maxBytes: OUTBOUND_DOCUMENT_MAX_BYTES,
+          exportFormatSet: (format) => input.chatArchiveExporter.exportChatSet!(exportInput(format))
+        })
+      : await prepareSendGroupHistoryDocuments({
+          formats: input.config.formats,
+          maxBytes: OUTBOUND_DOCUMENT_MAX_BYTES,
+          exportFormat: (format) => input.chatArchiveExporter.exportChat(exportInput(format))
+        });
     for (const omission of preparation.omissions) {
       const omissionMetadata = sendGroupHistoryOmissionAuditMetadata(omission);
       await input.audit.record({
@@ -74,25 +83,26 @@ export async function deliverConfiguredGroupHistoryManually(input: {
       });
     }
 
-    const firstDocument = preparation.documents[0];
-    if (!firstDocument) {
+    const firstDocumentSet = preparation.documentSets[0];
+    const firstDocument = firstDocumentSet?.documents[0];
+    if (!firstDocumentSet || !firstDocument) {
       continue;
     }
 
-    const sendableMessageCount = sendableGroupHistoryMessageCount(firstDocument);
+    const sendableMessageCount = sendableGroupHistoryMessageCount(firstDocumentSet);
     if (sendableMessageCount === 0) {
-      const reason = firstDocument.messageCount === 0 ? 'empty-archive' : 'system-only-archive';
+      const reason = firstDocumentSet.messageCount === 0 ? 'empty-archive' : 'system-only-archive';
       await input.audit.record({
         scopeId: input.scopeId,
         action: 'send-group-history.manual_skipped',
         targetJson: manualTarget(input, recipient),
         metadataJson: {
           reason,
-          messageCount: firstDocument.messageCount,
+          messageCount: firstDocumentSet.messageCount,
           sendableMessageCount,
-          ...(firstDocument.messageTypeCounts ? { messageTypeCounts: firstDocument.messageTypeCounts } : {}),
-          ...(firstDocument.placeholderMessageTypeCounts
-            ? { placeholderMessageTypeCounts: firstDocument.placeholderMessageTypeCounts }
+          ...(firstDocumentSet.messageTypeCounts ? { messageTypeCounts: firstDocumentSet.messageTypeCounts } : {}),
+          ...(firstDocumentSet.placeholderMessageTypeCounts
+            ? { placeholderMessageTypeCounts: firstDocumentSet.placeholderMessageTypeCounts }
             : {})
         }
       });
@@ -122,78 +132,87 @@ export async function deliverConfiguredGroupHistoryManually(input: {
       t
     );
 
-    for (const [index, document] of preparation.documents.entries()) {
-      const text = index === 0 ? firstDocumentText : undefined;
-      const file = {
-        filename: document.filename,
-        mimeType: document.mimeType,
-        buffer: document.buffer
-      };
+    let pendingCaption = firstDocumentText;
+    for (const documentSet of preparation.documentSets) {
+      for (const document of documentSet.documents) {
+        const file = {
+          filename: document.filename,
+          mimeType: document.mimeType,
+          buffer: document.buffer
+        };
 
-      try {
-        const sent = await sendManualBundle(input.transport, recipient, file, text);
-        await input.audit.record({
-          scopeId: input.scopeId,
-          action: 'send-group-history.manual_sent',
-          targetJson: manualTarget(input, recipient),
-          metadataJson: {
+        try {
+          const sent = await sendManualBundle(input.transport, recipient, file, pendingCaption);
+          pendingCaption = undefined;
+          await input.audit.record({
+            scopeId: input.scopeId,
+            action: 'send-group-history.manual_sent',
+            targetJson: manualTarget(input, recipient),
+            metadataJson: {
+              format: document.format,
+              filename: document.filename,
+              sizeBytes: document.buffer.length,
+              messageCount: document.messageCount,
+              ...sendGroupHistoryDocumentSetAuditMetadata(documentSet, document),
+              sendableMessageCount,
+              ...(document.messageTypeCounts ? { messageTypeCounts: document.messageTypeCounts } : {}),
+              ...(document.placeholderMessageTypeCounts
+                ? { placeholderMessageTypeCounts: document.placeholderMessageTypeCounts }
+                : {}),
+              deliveryChatId: sent.deliveryChatId,
+              ...(sent.documentSent.messageId ? { messageId: sent.documentSent.messageId } : {}),
+              ...(sent.documentSent.remoteChatId ? { remoteChatId: sent.documentSent.remoteChatId } : {}),
+              ...(sent.documentSent.ack !== undefined ? { ack: sent.documentSent.ack } : {})
+            }
+          });
+          results.push({
+            requestedWid,
+            deliveryChatId: sent.deliveryChatId,
+            canonicalWid: recipient.canonicalWid,
             format: document.format,
             filename: document.filename,
             sizeBytes: document.buffer.length,
             messageCount: document.messageCount,
+            ...sendGroupHistoryDocumentSetAuditMetadata(documentSet, document),
             sendableMessageCount,
             ...(document.messageTypeCounts ? { messageTypeCounts: document.messageTypeCounts } : {}),
             ...(document.placeholderMessageTypeCounts
               ? { placeholderMessageTypeCounts: document.placeholderMessageTypeCounts }
               : {}),
-            deliveryChatId: sent.deliveryChatId,
             ...(sent.documentSent.messageId ? { messageId: sent.documentSent.messageId } : {}),
             ...(sent.documentSent.remoteChatId ? { remoteChatId: sent.documentSent.remoteChatId } : {}),
             ...(sent.documentSent.ack !== undefined ? { ack: sent.documentSent.ack } : {})
-          }
-        });
-        results.push({
-          requestedWid,
-          deliveryChatId: sent.deliveryChatId,
-          canonicalWid: recipient.canonicalWid,
-          format: document.format,
-          filename: document.filename,
-          sizeBytes: document.buffer.length,
-          messageCount: document.messageCount,
-          sendableMessageCount,
-          ...(document.messageTypeCounts ? { messageTypeCounts: document.messageTypeCounts } : {}),
-          ...(document.placeholderMessageTypeCounts
-            ? { placeholderMessageTypeCounts: document.placeholderMessageTypeCounts }
-            : {}),
-          ...(sent.documentSent.messageId ? { messageId: sent.documentSent.messageId } : {}),
-          ...(sent.documentSent.remoteChatId ? { remoteChatId: sent.documentSent.remoteChatId } : {}),
-          ...(sent.documentSent.ack !== undefined ? { ack: sent.documentSent.ack } : {})
-        });
-      } catch (error) {
-        const tooLarge = isTransportFileTooLargeError(error);
-        const reason = tooLarge ? ARCHIVE_DOCUMENT_TOO_LARGE_REASON : errorMessage(error);
-        const failureMetadata = {
-          reason,
-          phase: 'send',
-          format: document.format,
-          filename: tooLarge ? error.filename : document.filename,
-          sizeBytes: tooLarge ? error.sizeBytes : document.buffer.length,
-          maxBytes: tooLarge ? error.maxBytes : OUTBOUND_DOCUMENT_MAX_BYTES,
-          messageCount: document.messageCount
-        };
-        await input.audit.record({
-          scopeId: input.scopeId,
-          action: tooLarge ? 'send-group-history.manual_skipped' : 'send-group-history.manual_failed',
-          targetJson: manualTarget(input, recipient),
-          metadataJson: failureMetadata
-        });
-        results.push({
-          requestedWid,
-          deliveryChatId: recipient.deliveryChatId,
-          canonicalWid: recipient.canonicalWid,
-          ...(tooLarge ? { omitted: true, status: 'too_large' } : { failed: true }),
-          ...failureMetadata
-        });
+          });
+        } catch (error) {
+          const tooLarge = isTransportFileTooLargeError(error);
+          const reason = tooLarge ? ARCHIVE_DOCUMENT_TOO_LARGE_REASON : errorMessage(error);
+          const failureMetadata = {
+            reason,
+            phase: 'send',
+            format: document.format,
+            filename: tooLarge ? error.filename : document.filename,
+            sizeBytes: tooLarge ? error.sizeBytes : document.buffer.length,
+            maxBytes: tooLarge ? error.maxBytes : OUTBOUND_DOCUMENT_MAX_BYTES,
+            messageCount: document.messageCount,
+            ...sendGroupHistoryDocumentSetAuditMetadata(documentSet, document)
+          };
+          await input.audit.record({
+            scopeId: input.scopeId,
+            action: tooLarge ? 'send-group-history.manual_skipped' : 'send-group-history.manual_failed',
+            targetJson: manualTarget(input, recipient),
+            metadataJson: failureMetadata
+          });
+          results.push({
+            requestedWid,
+            deliveryChatId: recipient.deliveryChatId,
+            canonicalWid: recipient.canonicalWid,
+            ...(tooLarge ? { omitted: true, status: 'too_large' } : { failed: true }),
+            ...failureMetadata
+          });
+          // A multipart format is one logical archive set. Once a part fails,
+          // later parts would only produce an incomplete, misleading suffix.
+          break;
+        }
       }
     }
   }

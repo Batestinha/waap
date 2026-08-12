@@ -2,6 +2,7 @@ import type { Logger } from 'pino';
 import type { AuditLogger } from '../../audit/auditLog';
 import type {
   ChatArchiveExportDocument,
+  ChatArchiveExportDocumentSet,
   ChatArchiveExportFormat,
   ChatArchivePolicy,
   ChatArchiveReplayResult
@@ -161,6 +162,7 @@ export interface PluginRuntimeContext {
   coveredGroupsForScope?(scopeId: string): Promise<PluginCoveredGroup[]>;
   getGroupInviteCode?(groupWid: string): Promise<string | null>;
   exportChatArchive?(input: PluginChatArchiveExportInput): Promise<ChatArchiveExportDocument>;
+  exportChatArchiveSet?(input: PluginChatArchiveExportInput): Promise<ChatArchiveExportDocumentSet>;
   ensureChatArchivePolicyForScope?(scopeId: string): Promise<ChatArchivePolicy>;
   createGroup?(input: {
     title: string;

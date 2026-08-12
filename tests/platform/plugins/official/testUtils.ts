@@ -67,6 +67,7 @@ export function runtimeContext(input: {
   ephemeralStore?: MemoryPluginEphemeralStore | undefined;
   audit?: PluginRuntimeContext['audit'] | undefined;
   exportChatArchive?: PluginRuntimeContext['exportChatArchive'] | undefined;
+  exportChatArchiveSet?: PluginRuntimeContext['exportChatArchiveSet'] | undefined;
   resolveIdentityAddress?: ((wid: string) => Promise<StableIdentityAddressResolution>) | undefined;
   resolveStableIdentityById?: PluginRuntimeContext['resolveStableIdentityById'] | undefined;
   commandInventory?: (() => RegisteredCommand[]) | undefined;
@@ -95,6 +96,7 @@ export function runtimeContext(input: {
     resolveIdentityAddress: (input.resolveIdentityAddress ?? (async (wid) => identityAddressResolution(wid))) as NonNullable<PluginRuntimeContext['resolveIdentityAddress']>,
     ...(input.resolveStableIdentityById ? { resolveStableIdentityById: input.resolveStableIdentityById } : {}),
     ...(input.exportChatArchive ? { exportChatArchive: input.exportChatArchive } : {}),
+    ...(input.exportChatArchiveSet ? { exportChatArchiveSet: input.exportChatArchiveSet } : {}),
     ...(input.commandInventory ? { commandInventory: input.commandInventory } : {}),
     ...(input.catalog ? { catalog: input.catalog } : {}),
     ...(input.coveredGroupsForScope ? { coveredGroupsForScope: input.coveredGroupsForScope } : {}),

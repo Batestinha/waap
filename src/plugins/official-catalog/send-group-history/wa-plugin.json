@@ -4,7 +4,7 @@
   "name": "Send Group History",
   "description": "Send existing archived group history to new members as private archive documents.",
   "kind": "managed_group",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "coreApiRange": ">=0.2.0",
   "entrypoint": "index.js",
   "messageNamespace": "official.send-group-history",
