@@ -50,6 +50,10 @@ export interface ArchiveChatSection {
   children?: ArchiveChatSection[] | undefined;
 }
 
+export type ArchiveChatSort = 'last-message-desc' | 'last-message-asc' | 'name-asc' | 'name-desc';
+
+export const DEFAULT_ARCHIVE_CHAT_SORT: ArchiveChatSort = 'last-message-desc';
+
 export function managedArchiveGroups(tree: GroupTreeState | null): ManagedArchiveGroup[] {
   if (!tree) {
     return [];
@@ -201,6 +205,21 @@ export function archiveChatSelectOptions(sections: ArchiveChatSection[]): Array<
       value: entry.chatId,
       label: `${entry.displayName} / ${entry.chatId}`
     }));
+}
+
+export function sortArchiveChatSections(
+  sections: ArchiveChatSection[],
+  sort: ArchiveChatSort = DEFAULT_ARCHIVE_CHAT_SORT
+): ArchiveChatSection[] {
+  return sections.map((section) => ({
+    ...section,
+    ...(section.entries
+      ? { entries: [...section.entries].sort((left, right) => compareArchiveEntriesBy(sort, left, right)) }
+      : {}),
+    ...(section.children
+      ? { children: sortArchiveChatSections(section.children, sort) }
+      : {})
+  }));
 }
 
 export function archiveChatSectionEntries(sections: ArchiveChatSection[]): ArchiveChatEntry[] {
@@ -390,6 +409,47 @@ function managedArchiveGroupSortOrder(group: ManagedArchiveGroup): number {
 
 function compareArchiveEntries(left: ArchiveChatEntry, right: ArchiveChatEntry): number {
   return left.displayName.localeCompare(right.displayName) || left.chatId.localeCompare(right.chatId);
+}
+
+function compareArchiveEntriesBy(
+  sort: ArchiveChatSort,
+  left: ArchiveChatEntry,
+  right: ArchiveChatEntry
+): number {
+  if (sort === 'name-asc') {
+    return compareArchiveEntries(left, right);
+  }
+  if (sort === 'name-desc') {
+    return right.displayName.localeCompare(left.displayName) || left.chatId.localeCompare(right.chatId);
+  }
+
+  const leftTimestamp = archiveChatTimestamp(left.chat.lastMessageAt);
+  const rightTimestamp = archiveChatTimestamp(right.chat.lastMessageAt);
+  if (leftTimestamp === null || rightTimestamp === null) {
+    if (leftTimestamp === null && rightTimestamp !== null) {
+      return 1;
+    }
+    if (leftTimestamp !== null && rightTimestamp === null) {
+      return -1;
+    }
+  } else if (leftTimestamp !== rightTimestamp) {
+    return sort === 'last-message-desc'
+      ? rightTimestamp - leftTimestamp
+      : leftTimestamp - rightTimestamp;
+  }
+  return compareArchiveEntries(left, right);
+}
+
+function archiveChatTimestamp(value: unknown): number | null {
+  if (value instanceof Date) {
+    const timestamp = value.getTime();
+    return Number.isFinite(timestamp) ? timestamp : null;
+  }
+  if (typeof value !== 'string' && typeof value !== 'number') {
+    return null;
+  }
+  const timestamp = Date.parse(String(value));
+  return Number.isFinite(timestamp) ? timestamp : null;
 }
 
 function arrayFromUnknown(value: unknown): unknown[] {

@@ -4292,6 +4292,10 @@ describe('operator console', () => {
     expect(app).toContain('previousRuntimeBindingIdRef');
     expect(app).toContain('!runtimeBindingChanged');
     expect(app).toContain('archiveUrlStateAfterRuntimeChange(currentUrlState)');
+    expect(app).toContain('useState<ArchiveChatSort>(DEFAULT_ARCHIVE_CHAT_SORT)');
+    expect(app).toContain('aria-label="Sort archived chats"');
+    expect(app).toContain("{ value: 'last-message-desc', label: 'Most recently updated' }");
+    expect(app).toContain("{ value: 'last-message-asc', label: 'Least recently updated' }");
     expect(app).toContain('Browsing snapshot started');
     expect(app).toContain('later redaction or content enrichment can still change which messages match');
     expect(app).toContain('archiveRichHtmlUrl({');

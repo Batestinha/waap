@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
+  DEFAULT_ARCHIVE_CHAT_SORT,
   archiveChatSectionEntries,
   archiveChatSections,
   archiveChatSelectOptions,
   archiveHistoryCandidates,
   managedArchiveGroups,
+  sortArchiveChatSections,
   type GroupTreeState
 } from '../src/platform/operatorConsole/client/src/pages/archive/archiveHierarchy';
 
@@ -176,6 +178,53 @@ describe('operator console archive hierarchy', () => {
       title: 'Private Messages',
       entries: []
     });
+  });
+
+  it('sorts archived chats by recent activity by default and keeps missing dates last', () => {
+    const sections = archiveChatSections({ groups: [], standaloneGroups: [] }, [
+      chat('older@c.us', 'Older', { context: 'private', lastMessageAt: '2026-08-01T10:00:00.000Z' }),
+      chat('missing@c.us', 'Missing date', { context: 'private', lastMessageAt: null }),
+      chat('newer-z@c.us', 'Zulu tie', { context: 'private', lastMessageAt: '2026-08-12T10:00:00.000Z' }),
+      chat('newer-a@c.us', 'Alpha tie', { context: 'private', lastMessageAt: '2026-08-12T10:00:00.000Z' }),
+      chat('invalid@c.us', 'Invalid date', { context: 'private', lastMessageAt: 'not-a-date' })
+    ]);
+
+    const sorted = sortArchiveChatSections(sections);
+
+    expect(DEFAULT_ARCHIVE_CHAT_SORT).toBe('last-message-desc');
+    expect(archiveChatSectionEntries(sorted).map((entry) => entry.chatId)).toEqual([
+      'newer-a@c.us',
+      'newer-z@c.us',
+      'older@c.us',
+      'invalid@c.us',
+      'missing@c.us'
+    ]);
+  });
+
+  it('supports oldest-first and name sorting without mutating the hierarchy', () => {
+    const sections = archiveChatSections({ groups: [], standaloneGroups: [] }, [
+      chat('zulu@c.us', 'Zulu', { context: 'private', lastMessageAt: '2026-08-12T10:00:00.000Z' }),
+      chat('alpha@c.us', 'Alpha', { context: 'private', lastMessageAt: '2026-08-01T10:00:00.000Z' }),
+      chat('missing@c.us', 'Missing', { context: 'private', lastMessageAt: null })
+    ]);
+    const originalOrder = archiveChatSectionEntries(sections).map((entry) => entry.chatId);
+
+    expect(archiveChatSectionEntries(sortArchiveChatSections(sections, 'last-message-asc')).map((entry) => entry.chatId)).toEqual([
+      'alpha@c.us',
+      'zulu@c.us',
+      'missing@c.us'
+    ]);
+    expect(archiveChatSectionEntries(sortArchiveChatSections(sections, 'name-asc')).map((entry) => entry.chatId)).toEqual([
+      'alpha@c.us',
+      'missing@c.us',
+      'zulu@c.us'
+    ]);
+    expect(archiveChatSectionEntries(sortArchiveChatSections(sections, 'name-desc')).map((entry) => entry.chatId)).toEqual([
+      'zulu@c.us',
+      'missing@c.us',
+      'alpha@c.us'
+    ]);
+    expect(archiveChatSectionEntries(sections).map((entry) => entry.chatId)).toEqual(originalOrder);
   });
 
   it('keeps fallback backfill selections limited to discovered and enrolled groups from the same tree', () => {

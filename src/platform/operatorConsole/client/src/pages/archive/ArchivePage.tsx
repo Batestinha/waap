@@ -14,9 +14,12 @@ import { asArray, asRecord, formatCell, stringValue } from '../../components/val
 import type { ChatArchiveMessagePage, ChatArchiveState } from '../../types';
 import { api, errorMessage, withQueryParams } from '../../api/client';
 import {
+  DEFAULT_ARCHIVE_CHAT_SORT,
   archiveHistoryCandidates,
   archiveChatSections,
   archiveChatSelectOptions,
+  sortArchiveChatSections,
+  type ArchiveChatSort,
   type ArchiveChatEntry,
   type ArchiveChatSection,
   type GroupTreeState,
@@ -45,6 +48,13 @@ import {
 
 type HistoryReplayMode = 'allKnownNonEmptyChats' | 'knownPrivateChats';
 
+const ARCHIVE_CHAT_SORT_OPTIONS: Array<{ value: ArchiveChatSort; label: string }> = [
+  { value: 'last-message-desc', label: 'Most recently updated' },
+  { value: 'last-message-asc', label: 'Least recently updated' },
+  { value: 'name-asc', label: 'Name A–Z' },
+  { value: 'name-desc', label: 'Name Z–A' }
+];
+
 export function ArchivePage(props: RoutedPageProps): ReactElement {
   const location = useLocation();
   const navigate = useNavigate();
@@ -54,6 +64,7 @@ export function ArchivePage(props: RoutedPageProps): ReactElement {
   const [selectedHistoryChatIds, setSelectedHistoryChatIds] = useState<string[]>([]);
   const [historyReplayOptions, setHistoryReplayOptions] = useState<HistoryReplayOptions>({ limit: 500, since: '', until: '' });
   const [historyReplayRunning, setHistoryReplayRunning] = useState(false);
+  const [chatSort, setChatSort] = useState<ArchiveChatSort>(DEFAULT_ARCHIVE_CHAT_SORT);
   const runtimeBindingId = props.runtimeContext.selectedRuntimeBindingId || undefined;
   const previousRuntimeBindingIdRef = useRef(runtimeBindingId);
   const runtimeBindingChanged = archiveRuntimeBindingChanged(previousRuntimeBindingIdRef.current, runtimeBindingId);
@@ -239,7 +250,9 @@ export function ArchivePage(props: RoutedPageProps): ReactElement {
     <AsyncBoundary state={archive}>
       {(data) => {
         const chats = asArray(data.chats).map(asRecord);
-        const sections = groupTree.data ? archiveChatSections(groupTree.data, chats) : [];
+        const sections = groupTree.data
+          ? sortArchiveChatSections(archiveChatSections(groupTree.data, chats), chatSort)
+          : [];
         const chatOptions = archiveChatSelectOptions(sections);
         return (
           <>
@@ -271,7 +284,18 @@ export function ArchivePage(props: RoutedPageProps): ReactElement {
                         onReplay={() => void replaySelectedHistory()}
                         onReplayKnownPrivate={(chatIds) => void replayKnownPrivateHistory(chatIds)}
                       />
-                      <Card title="Archived Chats">
+                      <Card
+                        title="Archived Chats"
+                        extra={(
+                          <Select
+                            aria-label="Sort archived chats"
+                            value={chatSort}
+                            options={ARCHIVE_CHAT_SORT_OPTIONS}
+                            style={{ minWidth: 230 }}
+                            onChange={setChatSort}
+                          />
+                        )}
+                      >
                         <ArchiveChatGroups
                           sections={sections}
                           hierarchyLoading={groupTree.loading}
