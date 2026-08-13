@@ -3176,6 +3176,21 @@ describe('ChatArchiveService', () => {
     ]);
   });
 
+  it('treats explicit empty chat filters as no readable chats', async () => {
+    const groupBy = vi.fn(async () => []);
+    const findMany = vi.fn(async () => []);
+    const service = new ChatArchiveService({
+      waMessageSearchDocument: { groupBy, findMany }
+    } as never);
+
+    await expect(service.listChats({ chatIds: [] })).resolves.toEqual([]);
+    await expect(service.search({ query: 'private notes', chatIds: [] })).resolves.toEqual([]);
+    await expect(service.listMessages({ chatIds: [] })).resolves.toEqual([]);
+
+    expect(groupBy).not.toHaveBeenCalled();
+    expect(findMany).not.toHaveBeenCalled();
+  });
+
   it('lists private chats with contact names and omits CommunityRootGroup rows by default', async () => {
     const firstMessageAt = new Date('2026-06-12T09:00:00.000Z');
     const lastMessageAt = new Date('2026-06-12T10:00:00.000Z');

@@ -1595,12 +1595,15 @@ export class ChatArchiveService {
     input: ChatArchiveListMessagesInput,
     options: { excludeHidden?: boolean | undefined } = {}
   ): Promise<Prisma.WaMessageSearchDocumentWhereInput | null> {
+    const requestedChatIds = [
+      ...(input.chatId ? [input.chatId] : []),
+      ...(input.chatIds ?? [])
+    ];
     const chatIdFilter = await this.resolveSearchChatIds({
       query: '*',
-      chatIds: [
-        ...(input.chatId ? [input.chatId] : []),
-        ...(input.chatIds ?? [])
-      ],
+      ...(input.chatId !== undefined || input.chatIds !== undefined
+        ? { chatIds: requestedChatIds }
+        : {}),
       includeCommunityRootGroups: input.includeCommunityRootGroups
     });
     if (chatIdFilter.kind === 'none') {
@@ -1865,6 +1868,9 @@ export class ChatArchiveService {
     now?: Date | undefined;
   } = {}): Promise<ChatArchiveChatSummary[]> {
     const requestedChatIds = uniqueStrings(input.chatIds ?? []);
+    if (input.chatIds !== undefined && requestedChatIds.length === 0) {
+      return [];
+    }
     const where: Prisma.WaMessageSearchDocumentWhereInput = {
       runtimeBindingId: this.runtimeBindingId,
       redactedAt: null,
@@ -2650,7 +2656,7 @@ export class ChatArchiveService {
     ]);
     if (scopeIds.length === 0) {
       if (requestedChatIds.length === 0) {
-        return { kind: 'all' };
+        return input.chatIds === undefined ? { kind: 'all' } : { kind: 'none' };
       }
       const chatIds = input.includeCommunityRootGroups === true
         ? requestedChatIds
