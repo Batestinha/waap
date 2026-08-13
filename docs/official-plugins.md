@@ -287,7 +287,7 @@ Commands:
 - `/accept`
 - `/refuse`
 - `/login gallery CODE`
-- `/register gallery Your Name`
+- `/gallery signup Your Name`
 
 Upload workflow: `/gallery upload` may be invoked in the intended managed group or in a private chat. With no active batch it starts setup; for a collecting batch it queues finalization; for a queued or finalizing batch it reports that state without enqueuing another job. Setup continues in a private conversation; if private delivery fails, the bot explicitly falls back to the originating group. A private invocation infers the target when only one eligible gallery scope exists, or accepts its name with `--scope`. When `official.community-events` is enabled for the scope and Piwigo advertises `capabilities.event_album_source_v1=true`, setup offers a choice between manual album details and an eligible recent/upcoming event. Event selections supply the place and local date, retain an immutable event snapshot in the upload batch, and are revalidated before collection starts. If that capability or service is unavailable, the existing manual flow starts directly. After confirmation, documents are collected only in the chat where setup originated. Each accepted document resets the configured idle deadline; `/gallery upload` queues immediate finalization. A state lookup failure or active-batch scope mismatch fails closed. Use the core `/cancel` or `/stop` controls to cancel active setup or document collection.
 

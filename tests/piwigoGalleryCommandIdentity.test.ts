@@ -74,7 +74,7 @@ describe('Piwigo command identity contract', () => {
     vi.stubGlobal('fetch', fetchMock);
     const harness = commandHarness();
 
-    const result = await harness.route('/register gallery Diogo', privateMessage());
+    const result = await harness.route('/gallery signup Diogo', privateMessage());
 
     expect(result.response).toMatchObject({ kind: 'text' });
     expect(eligibilityMocks.listConfiguredScopes).toHaveBeenCalledOnce();

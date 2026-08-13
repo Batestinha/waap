@@ -1605,7 +1605,7 @@
       ],
       "versions": [
         {
-          "version": "0.12.0",
+          "version": "0.13.0",
           "coreApiRange": ">=0.2.0",
           "source": {
             "kind": "directory",
@@ -1618,7 +1618,7 @@
             "/gallery upload",
             "/accept",
             "/refuse",
-            "/register gallery"
+            "/gallery signup"
           ],
           "eventSubscriptions": [
             "message",

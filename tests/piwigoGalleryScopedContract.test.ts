@@ -383,6 +383,8 @@ describe('Piwigo gallery scoped contract', () => {
 
     const commands = router.listCommands();
     const galleryUpload = commands.find((command) => command.namespace === 'gallery' && command.subcommand === 'upload');
+    const gallerySignup = commands.find((command) => command.namespace === 'gallery' && command.subcommand === 'signup');
+    const registerGallery = commands.find((command) => command.namespace === 'register' && command.subcommand === 'gallery');
     const sendGallery = commands.find((command) => command.namespace === 'send' && command.subcommand === 'gallery');
     const standaloneUpload = commands.find((command) => command.namespace === 'upload' && command.subcommand === '*');
     const loginGallery = commands.find((command) => command.namespace === 'login' && command.subcommand === 'gallery');
@@ -394,6 +396,12 @@ describe('Piwigo gallery scoped contract', () => {
       targets: [{ kind: 'scope' }]
     });
     expect(galleryUpload?.metadata.privateManagedTarget).toBeUndefined();
+    expect(gallerySignup?.metadata).toMatchObject({
+      invocation: 'either',
+      conversation: 'same_chat',
+      pluginId: 'official.piwigo-gallery'
+    });
+    expect(registerGallery).toBeUndefined();
     expect(sendGallery).toBeUndefined();
     expect(standaloneUpload).toBeUndefined();
     expect(loginGallery).toBeUndefined();
@@ -1177,7 +1185,7 @@ describe('Piwigo gallery scoped contract', () => {
     expect(startPrivateContinuation).not.toHaveBeenCalled();
   });
 
-  it('does not register the removed gallery upload command paths', async () => {
+  it('does not register removed gallery command paths', async () => {
     const router = new CommandRouter(
       { authorize: vi.fn(async () => ({ allowed: true })) } as never,
       undefined,
@@ -1192,9 +1200,13 @@ describe('Piwigo gallery scoped contract', () => {
     const legacyUpload = await routePiwigoCommand(router, `/${'upload'}`, {
       context: 'group'
     });
+    const legacyRegister = await routePiwigoCommand(router, '/register gallery Diogo', {
+      context: 'private'
+    });
 
     expect(legacySend.handled).toBe(false);
     expect(legacyUpload.handled).toBe(false);
+    expect(legacyRegister.handled).toBe(false);
   });
 
   it('cancels an active private collection even when the generic cancel route has no scope', async () => {
