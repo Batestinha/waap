@@ -489,6 +489,72 @@ describe('official.nl-assistant', () => {
     }));
   });
 
+  it('executes every requested archive format in one command-tool turn before stopping', async () => {
+    const executeCommand = vi.fn(async (input: { body: string }) => ({
+      commandBody: input.body,
+      handled: true,
+      responseText: `sent ${input.body}`,
+      metadata: {
+        plane: 'system' as const,
+        invocation: 'either' as const,
+        conversation: 'same_chat' as const,
+        mutation: 'cache' as const
+      }
+    }));
+    const model = fakeModel({
+      kind: 'tool_calls',
+      calls: [
+        {
+          id: 'archive-html',
+          name: 'command.execute',
+          input: { body: '/archive export --format html' }
+        },
+        {
+          id: 'archive-pdf',
+          name: 'command.execute',
+          input: { body: '/archive export --format pdf' }
+        }
+      ]
+    });
+    const harness = assistantHarness({
+      config: { enabled: true, allowCommandExecution: true },
+      executeCommand,
+      model
+    });
+    harness.router.register('archive', 'export', {
+      plane: 'system',
+      interaction: 'either_same_chat',
+      mutation: 'cache',
+      help: {
+        familyKey: 'core.help.family.chatArchive',
+        descriptionKey: 'core.help.description.archiveExport',
+        usage: '/archive export [--chat chatName] [--format pdf|html|txt|json]'
+      },
+      assistant: {
+        summary: 'One format per command; request multiple formats together in one tool-call turn.',
+        executable: true,
+        requiresConfirmation: false
+      }
+    }, async () => ({ handled: true, text: 'sent' }));
+
+    const result = await harness.ask('Send the current group archive here in HTML and PDF.');
+
+    expect(result).toMatchObject({ reply: false, text: '' });
+    expect(executeCommand.mock.calls.map(([input]) => input.body)).toEqual([
+      '/archive export --format html',
+      '/archive export --format pdf'
+    ]);
+    expect(model.decide).toHaveBeenCalledTimes(1);
+    expect(result.pluginActions).toContainEqual(expect.objectContaining({
+      type: 'audit.record',
+      action: 'assistant.interaction',
+      metadataJson: expect.objectContaining({
+        decisionKind: 'tool_response_dispatched',
+        proposedCommandCount: 2
+      })
+    }));
+  });
+
   it('stops without a model summary after any tool reports a dispatched response', async () => {
     const model: AssistantModel = {
       decide: vi.fn(async (input) => {

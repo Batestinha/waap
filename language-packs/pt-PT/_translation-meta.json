@@ -519,16 +519,6 @@
     "warnings": [],
     "model": "gpt-5.5"
   },
-  "core.help.description.archiveExport": {
-    "sourceLocale": "en",
-    "targetLocale": "pt-PT",
-    "sourceHash": "019e578c0a8baf8e687baac889fcac8af0f9fdddea13f288ab1b63a40f1291d5",
-    "provider": "openai",
-    "translatedAt": "2026-06-27T21:12:00.000Z",
-    "status": "machine",
-    "warnings": [],
-    "model": "gpt-5.5"
-  },
   "core.help.description.archiveSearch": {
     "sourceLocale": "en",
     "targetLocale": "pt-PT",
