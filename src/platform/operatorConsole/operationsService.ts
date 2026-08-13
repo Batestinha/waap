@@ -223,7 +223,7 @@ const chatArchiveBrowseInputSchema = z.object({
 }).strict();
 const chatArchiveMessagesInputSchema = z.object({
   runtimeBindingId: requiredRuntimeBindingIdSchema,
-  chatId: requiredArchiveQueryParam,
+  chatId: optionalArchiveQueryParam,
   query: optionalArchiveQueryParam,
   authorWid: optionalArchiveQueryParam,
   since: optionalArchiveQueryParam,
@@ -233,7 +233,10 @@ const chatArchiveMessagesInputSchema = z.object({
     return first === '' ? undefined : first;
   }, z.coerce.number().int().min(1).max(100).optional()),
   cursor: optionalArchiveQueryParam
-}).strict();
+}).strict().refine(
+  (input) => Boolean(input.chatId || input.query),
+  { message: 'Choose a conversation or enter a search query.' }
+);
 const chatArchiveMessageDetailInputSchema = z.object({
   runtimeBindingId: requiredRuntimeBindingIdSchema,
   chatId: requiredArchiveQueryParam,
@@ -2815,8 +2818,8 @@ export class OperatorConsoleOperationsService {
       throw httpError(503, 'Chat archive storage is unavailable.');
     }
     return this.chatArchiveForRuntime(context).listMessagePage({
-      chatId: parsed.chatId,
       bodyPreviewCharacters: 420,
+      ...(parsed.chatId ? { chatId: parsed.chatId } : {}),
       ...(parsed.query ? { query: parsed.query } : {}),
       ...(parsed.authorWid ? { authorWid: parsed.authorWid } : {}),
       ...(parsed.since ? { since: parseIsoDate(parsed.since, 'since') } : {}),

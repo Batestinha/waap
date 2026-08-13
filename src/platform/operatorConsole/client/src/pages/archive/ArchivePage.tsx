@@ -81,7 +81,8 @@ export function ArchivePage(props: RoutedPageProps): ReactElement {
   const rendererOptions = asRecord(props.page.rendererOptions);
   const transcriptApiPath = stringValue(rendererOptions.transcriptApiPath, '/api/v1/chat/archive/messages');
   const exportApiPath = normalizeArchiveExportApiPath(rendererOptions.exportApiPath);
-  const transcriptPath = runtimeBindingId && !runtimeBindingChanged && currentUrlState.tab === 'transcript' && currentUrlState.filters.chatId
+  const transcriptPath = runtimeBindingId && !runtimeBindingChanged && currentUrlState.tab === 'transcript'
+    && (currentUrlState.filters.chatId || currentUrlState.filters.query)
     ? withQueryParams(transcriptApiPath, {
         runtimeBindingId,
         chatId: currentUrlState.filters.chatId,
@@ -615,10 +616,16 @@ function ArchiveSearchCard(props: {
   onSearch: () => void;
   onClear: () => void;
 }): ReactElement {
+  const crossChatSearch = !props.filters.chatId;
   return (
     <Card title="Transcript filters">
       <Space wrap className="archive-transcript-filters">
-        <Input.Search placeholder="Search messages" value={props.filters.query} onChange={(event) => props.setFilters((current) => ({ ...current, query: event.target.value }))} onSearch={props.onSearch} />
+        <Input.Search
+          placeholder={crossChatSearch ? 'Search all conversations' : 'Search this conversation'}
+          value={props.filters.query}
+          onChange={(event) => props.setFilters((current) => ({ ...current, query: event.target.value }))}
+          onSearch={props.onSearch}
+        />
         <Select
           allowClear
           showSearch
@@ -643,7 +650,14 @@ function ArchiveSearchCard(props: {
           value={archiveDateInputValue(props.filters.until)}
           onChange={(event) => props.setFilters((current) => ({ ...current, until: event.target.value }))}
         />
-        <Button type="primary" icon={<Search size={15} />} onClick={props.onSearch}>Open transcript</Button>
+        <Button
+          type="primary"
+          icon={<Search size={15} />}
+          disabled={crossChatSearch && !props.filters.query.trim()}
+          onClick={props.onSearch}
+        >
+          {crossChatSearch ? 'Search all conversations' : 'Open transcript'}
+        </Button>
         <Button onClick={props.onClear}>Clear</Button>
       </Space>
     </Card>
@@ -667,6 +681,7 @@ function ArchiveTranscriptWorkbench(props: {
   onRefresh: () => void;
 }): ReactElement {
   const selectedChat = props.chatOptions.find((option) => option.value === props.appliedFilters.chatId);
+  const crossChatSearch = !props.appliedFilters.chatId && Boolean(props.appliedFilters.query.trim());
   return (
     <Space direction="vertical" size="large" className="full-width">
       <ArchiveSearchCard
@@ -677,14 +692,46 @@ function ArchiveTranscriptWorkbench(props: {
         onClear={props.onClear}
       />
       {!props.appliedFilters.chatId ? (
-        <Alert
-          type="info"
-          showIcon
-          message="Choose a conversation to browse its transcript."
-          description="Messages are loaded in bounded pages; viewing a transcript does not truncate the stored archive."
-        />
+        crossChatSearch ? (
+          <ArchiveMessagePage
+            title={`Search results for “${props.appliedFilters.query}”`}
+            crossChat
+            {...props}
+          />
+        ) : (
+          <Alert
+            type="info"
+            showIcon
+            message="Choose a conversation or search across all conversations."
+            description="Messages are loaded in bounded pages; browsing or searching does not truncate the stored archive."
+          />
+        )
       ) : (
-        <AsyncBoundary state={props.page}>
+        <ArchiveMessagePage
+          title={selectedChat?.label ?? props.appliedFilters.chatId}
+          crossChat={false}
+          {...props}
+        />
+      )}
+    </Space>
+  );
+}
+
+function ArchiveMessagePage(props: {
+  title: string;
+  crossChat: boolean;
+  appliedFilters: ArchiveFilters;
+  cursor: string;
+  cursorDepth: number;
+  page: AsyncState<ChatArchiveMessagePage>;
+  runtimeBindingId: string;
+  onInspect: (message: unknown) => void;
+  onLoadEarlier: (cursor: string) => void;
+  onLoadNewer: (cursor: string) => void;
+  onRefresh: () => void;
+}): ReactElement {
+  return (
+    <AsyncBoundary state={props.page}>
           {(page) => {
             const pageInfo = asRecord(page.pageInfo);
             const nextCursor = stringValue(pageInfo.nextCursor);
@@ -693,7 +740,7 @@ function ArchiveTranscriptWorkbench(props: {
             const total = numberOrNull(pageInfo.total);
             return (
               <Card
-                title={selectedChat?.label ?? props.appliedFilters.chatId}
+                title={props.title}
                 extra={(
                   <Button size="small" icon={<RefreshCw size={15} />} onClick={props.onRefresh}>
                     Refresh page
@@ -740,6 +787,7 @@ function ArchiveTranscriptWorkbench(props: {
                         <ArchiveTranscriptMessage
                           key={archiveMessageKey(message, index)}
                           message={message}
+                          showConversation={props.crossChat}
                           runtimeBindingId={props.runtimeBindingId}
                           onInspect={() => props.onInspect(message)}
                         />
@@ -764,9 +812,7 @@ function ArchiveTranscriptWorkbench(props: {
               </Card>
             );
           }}
-        </AsyncBoundary>
-      )}
-    </Space>
+    </AsyncBoundary>
   );
 }
 
@@ -801,6 +847,7 @@ function ArchiveTranscriptPager(props: {
 
 function ArchiveTranscriptMessage(props: {
   message: unknown;
+  showConversation: boolean;
   runtimeBindingId: string;
   onInspect: () => void;
 }): ReactElement {
@@ -814,8 +861,16 @@ function ArchiveTranscriptMessage(props: {
   const preview = archiveBodyPreview(message.bodyPreview ?? message.bodyText);
   const bodyTruncated = message.bodyTruncated === true || preview.truncated;
   const media = archiveMessageMedia(message);
+  const chatId = stringValue(message.chatId);
+  const chatDisplayName = stringValue(message.chatDisplayName, chatId || 'Unknown conversation');
   return (
     <article className={`archive-transcript-message${message.fromMe === true ? ' archive-transcript-message-outbound' : ''}`}>
+      {props.showConversation ? (
+        <div className="archive-transcript-conversation">
+          <Typography.Text strong>{chatDisplayName}</Typography.Text>
+          {chatId && chatDisplayName !== chatId ? <Typography.Text type="secondary" copyable>{chatId}</Typography.Text> : null}
+        </div>
+      ) : null}
       <div className="archive-transcript-message-heading">
         <div className="archive-transcript-author">
           <Space wrap size={6}>

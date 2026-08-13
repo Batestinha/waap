@@ -1643,12 +1643,13 @@ describe('operator console', () => {
     });
 
     const headers = await authenticatedHeaders(server);
-    const [view, download, mediaView, mediaDownload, transcriptPage, messageDetail] = await Promise.all([
+    const [view, download, mediaView, mediaDownload, transcriptPage, crossChatSearch, messageDetail] = await Promise.all([
       server.inject({ method: 'GET', url: '/api/v1/chat/archive-export?chatId=123@g.us&format=html&disposition=inline', headers }),
       server.inject({ method: 'GET', url: '/api/v1/chat/archive-export?chatId=123@g.us&format=html', headers }),
       server.inject({ method: 'GET', url: '/api/v1/chat/archive/media/media-1/download?runtimeBindingId=binding-a&disposition=inline', headers }),
       server.inject({ method: 'GET', url: '/api/v1/chat/archive/media/media-1/download?runtimeBindingId=binding-a', headers }),
       server.inject({ method: 'GET', url: '/api/v1/chat/archive/messages?runtimeBindingId=binding-a&chatId=123%40g.us&pageSize=50', headers }),
+      server.inject({ method: 'GET', url: '/api/v1/chat/archive/messages?runtimeBindingId=binding-a&query=incident%20report&pageSize=25', headers }),
       server.inject({ method: 'GET', url: '/api/v1/chat/archive/messages/search%20%2F%20one?runtimeBindingId=binding-a&chatId=123%40g.us', headers })
     ]);
     await server.close();
@@ -1678,6 +1679,7 @@ describe('operator console', () => {
     expect(mediaDownload.statusCode).toBe(200);
     expect(mediaDownload.headers['content-disposition']).toBe('attachment; filename="photo.jpg"');
     expect(transcriptPage.statusCode).toBe(200);
+    expect(crossChatSearch.statusCode).toBe(200);
     expect(messageDetail.statusCode).toBe(200);
     expect(operations.chatArchiveExport).toHaveBeenCalledWith(expect.objectContaining({ disposition: 'inline' }));
     expect(operations.chatArchiveMediaDownload).toHaveBeenCalledWith(expect.objectContaining({
@@ -1689,6 +1691,11 @@ describe('operator console', () => {
       runtimeBindingId: 'binding-a',
       chatId: '123@g.us',
       pageSize: '50'
+    }));
+    expect(operations.chatArchiveMessages).toHaveBeenCalledWith(expect.objectContaining({
+      runtimeBindingId: 'binding-a',
+      query: 'incident report',
+      pageSize: '25'
     }));
     expect(operations.chatArchiveMessageDetail).toHaveBeenCalledWith(expect.objectContaining({
       runtimeBindingId: 'binding-a',
@@ -1892,6 +1899,24 @@ describe('operator console', () => {
       pageSize: 75,
       cursor: 'opaque-cursor'
     });
+
+    await expect(operations.chatArchiveMessages({
+      runtimeBindingId: 'binding-a',
+      query: 'trail plans',
+      authorWid: 'member@lid',
+      pageSize: '75'
+    })).resolves.toMatchObject({
+      items: [expect.objectContaining({ searchDocumentId: 'search-1' })]
+    });
+    expect(listMessagePage).toHaveBeenNthCalledWith(2, {
+      bodyPreviewCharacters: 420,
+      query: 'trail plans',
+      authorWid: 'member@lid',
+      pageSize: 75
+    });
+    await expect(operations.chatArchiveMessages({
+      runtimeBindingId: 'binding-a'
+    })).rejects.toThrow('Choose a conversation or enter a search query.');
 
     await expect(operations.chatArchiveMessageDetail({
       runtimeBindingId: 'binding-a',
@@ -4296,6 +4321,10 @@ describe('operator console', () => {
     expect(app).toContain('aria-label="Sort archived chats"');
     expect(app).toContain("{ value: 'last-message-desc', label: 'Most recently updated' }");
     expect(app).toContain("{ value: 'last-message-asc', label: 'Least recently updated' }");
+    expect(app).toContain("(currentUrlState.filters.chatId || currentUrlState.filters.query)");
+    expect(app).toContain("crossChatSearch ? 'Search all conversations' : 'Open transcript'");
+    expect(app).toContain('Choose a conversation or search across all conversations.');
+    expect(app).toContain('showConversation={props.crossChat}');
     expect(app).toContain('Browsing snapshot started');
     expect(app).toContain('later redaction or content enrichment can still change which messages match');
     expect(app).toContain('archiveRichHtmlUrl({');

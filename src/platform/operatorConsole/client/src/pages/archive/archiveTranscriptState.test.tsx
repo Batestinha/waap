@@ -46,6 +46,26 @@ describe('operator-console archive transcript URL state', () => {
     expect(archiveUrlState('?pageSize=nope').filters.pageSize).toBe('50');
   });
 
+  it('keeps a cross-chat query URL-backed without requiring a conversation', () => {
+    const search = archiveSearchParams('', {
+      tab: 'transcript',
+      cursor: '',
+      filters: {
+        ...DEFAULT_ARCHIVE_FILTERS,
+        query: 'incident report'
+      }
+    });
+
+    expect(archiveUrlState(`?${search.toString()}`)).toEqual({
+      tab: 'transcript',
+      cursor: '',
+      filters: {
+        ...DEFAULT_ARCHIVE_FILTERS,
+        query: 'incident report'
+      }
+    });
+  });
+
   it('shortens previews by Unicode characters without altering the stored body', () => {
     const preview = archiveBodyPreview('🥾🥾🥾 complete body', 4);
 

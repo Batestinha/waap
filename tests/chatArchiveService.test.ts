@@ -2401,6 +2401,61 @@ describe('ChatArchiveService', () => {
     }));
   });
 
+  it('pages a query across chats without adding a chat filter', async () => {
+    const asOf = new Date('2026-06-12T12:00:00.000Z');
+    const findMany = vi.fn(async (_input: unknown) => [
+      pageArchiveRow({
+        id: 'doc-group',
+        waMsgId: 'msg-group',
+        chatId: 'group@g.us',
+        chatDisplayName: 'Launch Group',
+        timestamp: new Date('2026-06-12T11:00:00.000Z')
+      }),
+      pageArchiveRow({
+        id: 'doc-private',
+        waMsgId: 'msg-private',
+        chatId: 'member@c.us',
+        chatDisplayName: 'Alice Example',
+        timestamp: new Date('2026-06-12T10:00:00.000Z')
+      })
+    ]);
+    const service = new ChatArchiveService({
+      waMessageSearchDocument: { findMany }
+    } as never, 'test-bot', {
+      runtimeBindingId: 'test-bot',
+      identityAddresses: new IdentityAddressTestDouble()
+    });
+
+    const page = await service.listMessagePage({
+      query: 'incident report',
+      pageSize: 25,
+      now: asOf
+    });
+
+    expect(page.items).toEqual([
+      expect.objectContaining({ searchDocumentId: 'doc-group', chatId: 'group@g.us', chatDisplayName: 'Launch Group' }),
+      expect.objectContaining({ searchDocumentId: 'doc-private', chatId: 'member@c.us', chatDisplayName: 'Alice Example' })
+    ]);
+    const call = findMany.mock.calls[0]?.[0] as { where?: unknown } | undefined;
+    expect(call).toEqual(expect.objectContaining({
+      take: 26,
+      orderBy: [{ paginationTimestamp: 'desc' }, { id: 'desc' }],
+      where: {
+        AND: expect.arrayContaining([
+          expect.objectContaining({
+            runtimeBindingId: 'test-bot',
+            redactedAt: null,
+            AND: expect.arrayContaining([
+              { searchText: { contains: 'incident report', mode: 'insensitive' } }
+            ])
+          }),
+          { firstArchivedAt: { lte: asOf } }
+        ])
+      }
+    }));
+    expect(JSON.stringify(call?.where)).not.toContain('"chatId":{"in"');
+  });
+
   it('keeps page membership stable when replay changes a message timestamp and body', async () => {
     const asOf = new Date('2026-06-12T14:00:00.000Z');
     const since = new Date('2026-06-12T09:00:00.000Z');
@@ -3456,6 +3511,8 @@ function lastMediaCreate(tx: ReturnType<typeof transactionHarness>): Record<stri
 function pageArchiveRow(overrides: {
   id?: string;
   waMsgId?: string;
+  chatId?: string;
+  chatDisplayName?: string;
   timestamp?: Date;
   paginationTimestamp?: Date;
   bodyText?: string;
@@ -3465,7 +3522,7 @@ function pageArchiveRow(overrides: {
   return {
     id: overrides.id ?? 'search-doc-1',
     waMessageId: `wa-message-${overrides.id ?? '1'}`,
-    chatId: 'group@g.us',
+    chatId: overrides.chatId ?? 'group@g.us',
     authorWid: null,
     fromMe: false,
     timestamp,
@@ -3474,7 +3531,7 @@ function pageArchiveRow(overrides: {
     bodyText,
     bodyLength: Array.from(bodyText).length,
     chat: {
-      displayName: 'Group',
+      displayName: overrides.chatDisplayName ?? 'Group',
       groupId: 'group-1'
     },
     message: {
