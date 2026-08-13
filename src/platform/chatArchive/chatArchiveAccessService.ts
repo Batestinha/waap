@@ -13,6 +13,12 @@ export type ChatArchiveReadableChatSet =
   | { kind: 'all'; reason: 'bot-admin' }
   | { kind: 'some'; chatIds: string[] };
 
+export interface ChatArchiveReadableScope {
+  scopeId: string;
+  scopeName: string;
+  chatIds: string[];
+}
+
 export interface ChatArchiveAccessPolicy {
   communityMemberAccess?: boolean | undefined;
   scopePolicies?: Record<string, ChatArchiveScopePolicy> | undefined;
@@ -110,6 +116,56 @@ export class ChatArchiveAccessService {
   async canReadChat(actorWid: string, chatId: string, policy: ChatArchiveAccessPolicy = {}): Promise<boolean> {
     const readable = await this.readableChatsForActor(actorWid, policy);
     return readable.kind === 'all' || readable.chatIds.includes(chatId);
+  }
+
+  async readableScopesForActor(
+    actorWid: string,
+    policy: ChatArchiveAccessPolicy = {}
+  ): Promise<ChatArchiveReadableScope[]> {
+    const readable = await this.readableChatsForActor(actorWid, policy);
+    if (readable.kind === 'some' && readable.chatIds.length === 0) {
+      return [];
+    }
+
+    const groups = await this.db.groupRegistry.findMany({
+      where: {
+        runtimeBindingId: this.runtimeBindingId,
+        ...(readable.kind === 'some' ? { chatId: { in: readable.chatIds } } : {})
+      },
+      select: {
+        chatId: true,
+        scopes: {
+          select: {
+            scope: {
+              select: {
+                id: true,
+                name: true
+              }
+            }
+          }
+        }
+      },
+      orderBy: { chatId: 'asc' }
+    });
+
+    const scopes = new Map<string, ChatArchiveReadableScope>();
+    for (const group of groups) {
+      for (const link of group.scopes) {
+        const existing = scopes.get(link.scope.id);
+        if (existing) {
+          existing.chatIds.push(group.chatId);
+          continue;
+        }
+        scopes.set(link.scope.id, {
+          scopeId: link.scope.id,
+          scopeName: link.scope.name,
+          chatIds: [group.chatId]
+        });
+      }
+    }
+    return [...scopes.values()]
+      .map((scope) => ({ ...scope, chatIds: uniqueStrings(scope.chatIds).sort() }))
+      .sort((left, right) => left.scopeName.localeCompare(right.scopeName) || left.scopeId.localeCompare(right.scopeId));
   }
 }
 

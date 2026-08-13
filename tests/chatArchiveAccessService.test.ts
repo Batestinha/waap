@@ -97,6 +97,22 @@ describe('ChatArchiveAccessService', () => {
     expect(db.identityAccessRecord.findMany).not.toHaveBeenCalled();
     expect(db.groupRegistry.findMany).not.toHaveBeenCalled();
   });
+
+  it('returns human-readable scopes for the chats the caller can read', async () => {
+    const db = accessDbHarness({
+      memberships: [membership('alpha@g.us'), membership('beta@g.us')],
+      scopedGroups: [
+        scopedGroup('alpha@g.us', [['scope-b', 'Beta'], ['scope-a', 'Alpha']]),
+        scopedGroup('beta@g.us', [['scope-a', 'Alpha']])
+      ]
+    });
+    const service = accessService(db);
+
+    await expect(service.readableScopesForActor('member@c.us')).resolves.toEqual([
+      { scopeId: 'scope-a', scopeName: 'Alpha', chatIds: ['alpha@g.us', 'beta@g.us'] },
+      { scopeId: 'scope-b', scopeName: 'Beta', chatIds: ['alpha@g.us'] }
+    ]);
+  });
 });
 
 function accessService(db: ReturnType<typeof accessDbHarness>): ChatArchiveAccessService {
@@ -109,6 +125,7 @@ function accessService(db: ReturnType<typeof accessDbHarness>): ChatArchiveAcces
 function accessDbHarness(input: {
   memberships?: unknown[] | undefined;
   communityChildren?: Array<{ chatId: string; parentChatId?: string }> | undefined;
+  scopedGroups?: Array<ReturnType<typeof scopedGroup>> | undefined;
 } = {}) {
   const identities = new Map([
     ['admin@c.us', { id: 'identity-admin', wid: 'admin@c.us' }],
@@ -143,13 +160,33 @@ function accessDbHarness(input: {
       findMany: vi.fn(async (args: { include?: unknown }) => args.include ? input.memberships ?? [] : [])
     },
     groupRegistry: {
-      findMany: vi.fn(async (args: { where?: { communityMetadata?: { is?: { linkedParentChatId?: { in?: string[] } } } } }) => {
+      findMany: vi.fn(async (args: {
+        where?: {
+          chatId?: { in?: string[] };
+          communityMetadata?: { is?: { linkedParentChatId?: { in?: string[] } } };
+        };
+        select?: { scopes?: unknown };
+      }) => {
+        if (args.select?.scopes) {
+          const readableChatIds = args.where?.chatId?.in;
+          return (input.scopedGroups ?? []).filter((group) =>
+            !readableChatIds || readableChatIds.includes(group.chatId));
+        }
         const parentChatIds = args.where?.communityMetadata?.is?.linkedParentChatId?.in;
         return (input.communityChildren ?? [])
           .filter((child) => !parentChatIds || !child.parentChatId || parentChatIds.includes(child.parentChatId))
           .map(({ chatId }) => ({ chatId }));
       })
     }
+  };
+}
+
+function scopedGroup(chatId: string, scopes: Array<[scopeId: string, scopeName: string]>) {
+  return {
+    chatId,
+    scopes: scopes.map(([scopeId, scopeName]) => ({
+      scope: { id: scopeId, name: scopeName }
+    }))
   };
 }
 
