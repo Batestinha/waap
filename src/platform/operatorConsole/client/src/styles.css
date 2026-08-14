@@ -1424,6 +1424,49 @@ select {
   background: rgba(255, 255, 255, 0.02);
 }
 
+.events-list-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(220px, 280px);
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.events-list-sort {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.events-list-sort .ant-select {
+  width: 100%;
+  min-width: 0;
+}
+
+.events-status-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.events-status-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  padding: 6px 9px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.events-list-result-count {
+  align-self: flex-end;
+}
+
 .events-card-list {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
@@ -2064,6 +2107,14 @@ select {
 }
 
 @media (max-width: 767px) {
+  .events-list-controls {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .events-status-filter {
+    flex: 1 1 calc(50% - 4px);
+  }
+
   .archive-transcript-heading,
   .archive-transcript-message-heading,
   .archive-message-media {
@@ -2388,6 +2439,10 @@ select {
 }
 
 @media (max-width: 460px) {
+  .events-status-filter {
+    flex-basis: 100%;
+  }
+
   .overview-metric-grid {
     grid-template-columns: minmax(0, 1fr);
   }

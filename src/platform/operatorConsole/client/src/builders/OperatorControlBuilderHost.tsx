@@ -4,7 +4,7 @@ import { closestCenter, DndContext, KeyboardSensor, PointerSensor, useSensor, us
 import { restrictToVerticalAxis } from '@dnd-kit/modifiers';
 import { arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
-import { Alert, App, Button, Card, Checkbox, DatePicker, Descriptions, Drawer, Empty, Input, InputNumber, Radio, Select, Space, Statistic, Tag, Tooltip, Typography } from 'antd';
+import { Alert, App, Button, Card, Checkbox, DatePicker, Descriptions, Drawer, Empty, Input, InputNumber, Radio, Select, Space, Statistic, Switch, Tag, Tooltip, Typography } from 'antd';
 import { Copy, ExternalLink, Eye, EyeOff, GripVertical, History, Play, Plus, RefreshCw, Search, Settings, ShieldAlert, Trash2, Upload } from 'lucide-react';
 import { useOptionalPageData } from '../app/hooks';
 import { ApiError, api, errorMessage, runOperatorAction, withQueryParams } from '../api/client';
@@ -22,6 +22,17 @@ import {
   type OperatorControlBuilderProps,
   type OperatorControlBuilderSaveOptions
 } from './operatorControlBuilderRegistry';
+import {
+  DEFAULT_OFFICIAL_EVENTS_SORT_ORDER,
+  DEFAULT_OFFICIAL_EVENT_STATUS_VISIBILITY,
+  OFFICIAL_EVENT_STATUS_FILTERS,
+  OFFICIAL_EVENT_STATUS_LABELS,
+  officialEventStatusCounts,
+  officialEventStatusesSelected,
+  officialEventsVisibleList,
+  type OfficialEventStatusVisibility,
+  type OfficialEventsSortOrder
+} from './officialEventsListState';
 
 const EVENT_CREATE_PERMISSION_PREFIX = 'events.create.';
 const EVENT_PERMISSION_ALL_VALUE = '__event_permission_all__';
@@ -2213,6 +2224,10 @@ function OfficialEventsCardsPanel(props: {
 }): ReactElement {
   const { message, modal } = App.useApp();
   const [query, setQuery] = useState('');
+  const [statusVisibility, setStatusVisibility] = useState<OfficialEventStatusVisibility>({
+    ...DEFAULT_OFFICIAL_EVENT_STATUS_VISIBILITY
+  });
+  const [sortOrder, setSortOrder] = useState<OfficialEventsSortOrder>(DEFAULT_OFFICIAL_EVENTS_SORT_ORDER);
   const [terminatingEventId, setTerminatingEventId] = useState('');
   const [updatingCalendarEventId, setUpdatingCalendarEventId] = useState('');
   const [assigningCalendarEventId, setAssigningCalendarEventId] = useState('');
@@ -2425,10 +2440,16 @@ function OfficialEventsCardsPanel(props: {
           const events = asArray(data.events).map(asRecord);
           const calendars = asArray(data.calendars).map(asRecord);
           const warnings = asArray(data.warnings).map((warning) => stringValue(warning)).filter(Boolean);
-          const normalizedQuery = query.trim().toLowerCase();
-          const visibleEvents = normalizedQuery
-            ? events.filter((event) => eventMatchesEventQuery(event, normalizedQuery))
-            : events;
+          const statusCounts = officialEventStatusCounts(events);
+          const visibleEvents = officialEventsVisibleList(events, { query, statusVisibility, sortOrder });
+          const statusesSelected = officialEventStatusesSelected(statusVisibility);
+          const emptyDescription = events.length === 0
+            ? 'No events recorded.'
+            : !statusesSelected
+              ? 'No event statuses are selected.'
+              : query.trim()
+                ? 'No events match the current search and status filters.'
+                : 'No events match the selected status filters.';
           return (
             <Space direction="vertical" size="middle" className="full-width">
               {warnings.map((warning) => <Alert key={warning} type="warning" showIcon message={warning} />)}
@@ -2439,12 +2460,47 @@ function OfficialEventsCardsPanel(props: {
                 <Statistic title="Open polls" value={events.filter((event) => stringValue(event.groupLifecycleStatus) === 'poll_open').length} />
                 <Statistic title="Event groups" value={events.filter((event) => stringValue(event.subgroupChatId)).length} />
               </div>
-              <Input.Search
-                allowClear
-                value={query}
-                placeholder="Search events by title, profile, place, actor, or ID"
-                onChange={(event) => setQuery(event.target.value)}
-              />
+              <div className="events-list-controls">
+                <Input.Search
+                  allowClear
+                  value={query}
+                  aria-label="Search events"
+                  placeholder="Search events by title, profile, place, actor, or ID"
+                  onChange={(event) => setQuery(event.target.value)}
+                />
+                <div className="events-list-sort">
+                  <Typography.Text>Sort</Typography.Text>
+                  <Select<OfficialEventsSortOrder>
+                    value={sortOrder}
+                    aria-label="Sort events"
+                    options={[
+                      { value: 'starts_desc', label: 'Newest first — furthest in future' },
+                      { value: 'starts_asc', label: 'Oldest first — soonest event' }
+                    ]}
+                    onChange={setSortOrder}
+                  />
+                </div>
+              </div>
+              <div className="events-status-filters" role="group" aria-label="Filter events by status">
+                {OFFICIAL_EVENT_STATUS_FILTERS.map((status) => (
+                  <div className="events-status-filter" key={status}>
+                    <Switch
+                      size="small"
+                      checked={statusVisibility[status]}
+                      aria-label={`Show ${OFFICIAL_EVENT_STATUS_LABELS[status]} events`}
+                      onChange={(checked) => setStatusVisibility((current) => ({
+                        ...current,
+                        [status]: checked
+                      }))}
+                    />
+                    <Typography.Text>{OFFICIAL_EVENT_STATUS_LABELS[status]}</Typography.Text>
+                    <Typography.Text type="secondary">{statusCounts[status]}</Typography.Text>
+                  </div>
+                ))}
+              </div>
+              <Typography.Text type="secondary" className="events-list-result-count" aria-live="polite">
+                {`${visibleEvents.length} of ${events.length} events shown`}
+              </Typography.Text>
               {visibleEvents.length ? (
                 <div className="events-card-list">
                   {visibleEvents.map((event, index) => (
@@ -2461,7 +2517,7 @@ function OfficialEventsCardsPanel(props: {
                   ))}
                 </div>
               ) : (
-                <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={events.length ? 'No matching events.' : 'No events recorded.'} />
+                <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={emptyDescription} />
               )}
             </Space>
           );
@@ -2597,28 +2653,6 @@ function EventStatusTag(props: { value: string }): ReactElement {
     failed: 'red'
   };
   return <Tag color={colors[props.value] ?? 'default'}>{props.value}</Tag>;
-}
-
-function eventMatchesEventQuery(event: JsonRecord, normalizedQuery: string): boolean {
-  return [
-    event.title,
-    event.id,
-    event.profileId,
-    event.profileLabel,
-    event.place,
-    ...Object.entries(asRecord(event.answers)).flatMap(([key, value]) => [key, value]),
-    event.actorLabel,
-    event.actorWid,
-    event.pollQuestion,
-    event.pollWaMsgId,
-    event.subgroupTitle,
-    event.subgroupChatId,
-    event.groupTitle,
-    event.origin,
-    event.eventStatus,
-    event.groupLifecycleStatus,
-    event.calendarStatus
-  ].map((value) => stringValue(value).toLowerCase()).join(' ').includes(normalizedQuery);
 }
 
 function formatEventTimestamp(value: string, timezone: string): string {
