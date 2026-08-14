@@ -273,6 +273,7 @@ export interface PluginExternalActionRegistrationContext
   extends Omit<PluginServiceRegistrationContext, 'platform'> {
   whatsAppAccountId: string;
   runtimeBindingId: string;
+  flowEngine: FlowEngine;
   platform: {
     messaging: PluginExternalActionMessaging;
     contacts: PluginExternalActionContacts;

@@ -2276,6 +2276,7 @@ async function main(): Promise<void> {
       ...shared,
       whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID,
       runtimeBindingId: config.RUNTIME_BINDING_ID,
+      flowEngine,
       platform: {
         messaging: {
           sendText: (chatId, text, options, signal) => {
