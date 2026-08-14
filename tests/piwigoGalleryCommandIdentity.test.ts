@@ -1,32 +1,16 @@
-import { mkdtemp, rm } from 'node:fs/promises';
-import os from 'node:os';
-import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { CommandRouter } from '../src/adminBot/router/commandRouter';
 import { parseCommand } from '../src/adminBot/router/commandParser';
 import { I18nService } from '../src/platform/i18n';
 import type { StableIdentityAddressResolution } from '../src/platform/identity/identityAddressService';
 import { messageActorSchema } from '../src/platform/identity/messageActor';
 import { MemoryPluginEphemeralStore } from '../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
-import {
-  createPluginDatabaseRegistry,
-  migratePluginDatabases,
-  type PluginDatabaseRegistry
-} from '../src/platform/pluginRuntime/runtime/pluginDatabase';
 import { piwigoGalleryPlugin } from '../src/plugins/official/piwigo-gallery';
 import { parsePiwigoGalleryConfig } from '../src/plugins/official/piwigo-gallery/config';
 import { registerPiwigoGalleryCommands } from '../src/plugins/official/piwigo-gallery/commands';
 import type { ConfiguredPiwigoGalleryScope } from '../src/plugins/official/piwigo-gallery/eligibility';
-import {
-  PIWIGO_GALLERY_PLUGIN_ID,
-  piwigoGalleryDatabases
-} from '../src/plugins/official/piwigo-gallery/manifest';
+import { PIWIGO_GALLERY_PLUGIN_ID } from '../src/plugins/official/piwigo-gallery/manifest';
 import { piwigoGalleryMessages } from '../src/plugins/official/piwigo-gallery/messages';
-import {
-  galleryDatabase,
-  getLinkRequestForIdentity,
-  saveLinkRequest
-} from '../src/plugins/official/piwigo-gallery/store';
 import { identityAddressResolution } from './identityAddressTestDouble';
 import { MemoryPluginDataStore } from './platform/plugins/official/testUtils';
 import { MockTransportAdapter, type NormalizedMessage } from './support/transportTypes';
@@ -50,18 +34,9 @@ const ACTOR_DELIVERY_WID = 'actor@lid';
 const DECOY_ALIAS_WID = 'decoy@c.us';
 
 describe('Piwigo command identity contract', () => {
-  const roots: string[] = [];
-  const registries: PluginDatabaseRegistry[] = [];
-
   beforeEach(() => {
     eligibilityMocks.listConfiguredScopes.mockReset();
     vi.unstubAllGlobals();
-  });
-
-  afterEach(async () => {
-    vi.unstubAllGlobals();
-    for (const registry of registries.splice(0)) registry.closeAll();
-    await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
   });
 
   it('uses identityId once for scope discovery and addressBookWid once for account registration', async () => {
@@ -85,22 +60,16 @@ describe('Piwigo command identity contract', () => {
     expect(fetchMock).toHaveBeenCalledOnce();
   });
 
-  it('does not retry aliases when the selected Piwigo account address is unlinked', async () => {
-    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
-      expect(requestBodyParam(init, 'whatsapp_jid')).toBe(PIWIGO_ACCOUNT_WID);
-      return piwigoFail('No linked Piwigo account.', 404);
-    });
+  it('does not retain the removed gallery download route', async () => {
+    const fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);
     const harness = commandHarness();
 
     const result = await harness.route('/gallery download image 123', groupMessage());
 
-    expect(result.response).toMatchObject({
-      kind: 'text',
-      text: expect.stringContaining('Piwigo account')
-    });
-    expect(fetchMock).toHaveBeenCalledOnce();
-    expect(harness.configFor).toHaveBeenCalledWith('scope-1', ACTOR_IDENTITY_ID);
+    expect(result).toMatchObject({ handled: false });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(harness.configFor).not.toHaveBeenCalled();
   });
 
   it('rejects an identity-less actor at the authoritative message-actor boundary', () => {
@@ -115,49 +84,21 @@ describe('Piwigo command identity contract', () => {
     expect(eligibilityMocks.listConfiguredScopes).not.toHaveBeenCalled();
   });
 
-  it('completes account links with addressBookWid instead of persisted or incoming aliases', async () => {
-    const rootDir = await mkdtemp(path.join(os.tmpdir(), 'piwigo-command-identity-'));
-    roots.push(rootDir);
-    const options = {
-      rootDir,
-      whatsAppAccountId: 'account-1',
-      pluginId: PIWIGO_GALLERY_PLUGIN_ID,
-      declarations: piwigoGalleryDatabases,
-      packageDir: path.resolve('src/plugins/official/piwigo-gallery')
-    };
-    await migratePluginDatabases(options);
-    const databases = createPluginDatabaseRegistry(options);
-    registries.push(databases);
-    const db = galleryDatabase(databases);
-    saveLinkRequest(db, {
-      requestId: 'request-1',
-      requestToken: 'TOKEN1',
-      identityId: ACTOR_IDENTITY_ID,
-      whatsappJid: 'persisted-request@lid',
-      siteLabel: 'gallery.example',
-      linkChoiceCount: 1,
-      scopeOptions: [{ scopeId: 'scope-1', label: 'Gallery' }],
-      createdAt: new Date().toISOString(),
-      expiresAt: new Date(Date.now() + 60_000).toISOString()
-    });
-    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
-      expect(requestBodyParam(init, 'whatsapp_jid')).toBe(PIWIGO_ACCOUNT_WID);
-      expect(requestBodyParam(init, 'request_token')).toBe('TOKEN1');
-      return piwigoOk({ status: 'approved', username: 'Diogo' });
-    });
+  it.each(['/accept', '/refuse'])('does not retain the removed link-decision route %s', async (body) => {
+    const fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);
-    const harness = commandHarness(databases);
+    const harness = commandHarness();
 
-    const result = await harness.route('/accept', privateMessage());
+    await expect(harness.route(body, privateMessage())).resolves.toMatchObject({
+      handled: false
+    });
 
-    expect(result.response).toMatchObject({ kind: 'text' });
-    expect(fetchMock).toHaveBeenCalledOnce();
-    expect(harness.configFor).toHaveBeenCalledWith('scope-1', ACTOR_IDENTITY_ID);
-    expect(getLinkRequestForIdentity(db, ACTOR_IDENTITY_ID)).toBeUndefined();
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(harness.configFor).not.toHaveBeenCalled();
   });
 });
 
-function commandHarness(databases?: PluginDatabaseRegistry) {
+function commandHarness() {
   const routerI18n = new I18nService();
   const router = new CommandRouter({
     authorize: vi.fn(async () => ({
@@ -192,7 +133,6 @@ function commandHarness(databases?: PluginDatabaseRegistry) {
     pluginId: PIWIGO_GALLERY_PLUGIN_ID,
     manifest: piwigoGalleryPlugin.manifest,
     dataStore: new MemoryPluginDataStore(),
-    databases,
     ephemeralStore: new MemoryPluginEphemeralStore(PIWIGO_GALLERY_PLUGIN_ID),
     configFor,
     enabledFor: vi.fn(async () => true),
@@ -291,8 +231,4 @@ function requestBodyParam(init: RequestInit | undefined, name: string): string |
 
 function piwigoOk(result: unknown): Response {
   return new Response(JSON.stringify({ stat: 'ok', result }));
-}
-
-function piwigoFail(message: string, err: number): Response {
-  return new Response(JSON.stringify({ stat: 'fail', err, message }));
 }

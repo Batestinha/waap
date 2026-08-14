@@ -2,7 +2,15 @@ import { createHash } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { FlowSessionStatus, PollSelectionRule } from '@prisma/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type {
+  FlowIdentityStartInput,
+  FlowPromptLock,
+  FlowPromptLockHandler,
+  FlowPromptLockHandlerOptions,
+  FlowSessionSnapshot
+} from '../src/adminBot/flows/flowEngine';
 import { logger } from '../src/platform/logging/logger';
 import {
   createPluginDatabaseRegistry,
@@ -18,6 +26,10 @@ import {
   createPiwigoGalleryExternalActions,
   type PiwigoGalleryRateLimitPolicy
 } from '../src/plugins/official/piwigo-gallery/externalActions';
+import {
+  galleryLinkDecisionPurpose,
+  PIWIGO_GALLERY_LINK_FLOW_TYPE
+} from '../src/plugins/official/piwigo-gallery/flow';
 import {
   PIWIGO_GALLERY_EXTERNAL_ACTIONS,
   PIWIGO_GALLERY_PLUGIN_ID,
@@ -355,12 +367,32 @@ describe('Piwigo plugin external actions', () => {
         { scopeId: 'scope-2', label: 'Cordas' }
       ]
     });
-    const text = (harness.transport.sentMessages[0]?.payload as { text: string }).text;
-    expect(text).toContain('topomare.de');
-    expect(text).toContain('choose the group associated with this link');
-    expect(harness.transport.sentMessages[0]?.payload).toMatchObject({
-      options: { idempotencyKey: 'piwigo-gallery:link-request:request-1' }
-    });
+    expect(harness.startFlowForIdentity).toHaveBeenCalledOnce();
+    expect(harness.startFlowForIdentity).toHaveBeenCalledWith(expect.objectContaining({
+      actorIdentityId: 'identity:351910000000@c.us',
+      externalIdempotencyKey: 'piwigo-gallery:link-request:request-1',
+      origin: { chatId: '351910000000@c.us', context: 'private' },
+      definition: expect.objectContaining({
+        flowType: PIWIGO_GALLERY_LINK_FLOW_TYPE
+      })
+    }));
+    const flowStart = harness.startFlowForIdentity.mock.calls[0]?.[0] as {
+      definition: { initialStepId: string; steps: Record<string, {
+        optionsForState?: (state: { currentStepId: string; history: string[]; data: Record<string, unknown> }) => Array<{ label: string; value: unknown }>;
+      }> };
+      initialData: Record<string, unknown>;
+    };
+    const decision = flowStart.definition.steps[flowStart.definition.initialStepId];
+    expect(decision?.optionsForState?.({
+      currentStepId: flowStart.definition.initialStepId,
+      history: [],
+      data: flowStart.initialData
+    }).map((option) => option.value)).toEqual(['approve', 'deny']);
+    expect(JSON.stringify(flowStart.initialData)).toContain('scope-1');
+    expect(JSON.stringify(flowStart.initialData)).toContain('scope-2');
+    expect(JSON.stringify(flowStart.initialData)).toContain('Topo & Maré');
+    expect(JSON.stringify(flowStart.initialData)).toContain('Cordas');
+    expect(harness.transport.sentMessages).toEqual([]);
     expect(harness.listEligibleScopes).toHaveBeenCalledOnce();
     expect(harness.listEligibleScopes).toHaveBeenCalledWith(
       'identity:351910000000@c.us',
@@ -377,10 +409,8 @@ describe('Piwigo plugin external actions', () => {
     expect(harness.getKnownContacts).not.toHaveBeenCalled();
   });
 
-  it('uses the authoritative account address for persistence and the delivery address only for messaging', async () => {
-    const sendText = vi.fn(async () => ({ messageId: 'sent-1' }));
+  it('uses the authoritative account address for persistence and the delivery address for the private flow origin', async () => {
     const harness = await createHarness({
-      messaging: { sendText },
       resolveIdentityAddress: async (wid) => ({
         ...identityAddressResolution(wid, [wid, '118000000000000@lid'], '118000000000000@lid'),
         identityId: 'identity-1',
@@ -401,12 +431,182 @@ describe('Piwigo plugin external actions', () => {
       identityId: 'identity-1',
       whatsappJid: '351910000000@c.us'
     });
-    expect(sendText).toHaveBeenCalledWith(
-      '118000000000000@lid',
-      expect.any(String),
-      expect.any(Object),
-      expect.any(AbortSignal)
+    expect(harness.startFlowForIdentity).toHaveBeenCalledWith(expect.objectContaining({
+      actorIdentityId: 'identity-1',
+      origin: { chatId: '118000000000000@lid', context: 'private' }
+    }));
+    expect(harness.transport.sentMessages).toEqual([]);
+  });
+
+  it('uses one stable FlowEngine idempotency key and reuses its durable flow on an exact retry', async () => {
+    const harness = await createHarness();
+    const input = {
+      requestId: 'request-idempotent',
+      requestToken: 'link-idempotent',
+      phone: '351910000000',
+      username: 'Diogo',
+      siteLabel: 'topomare.de',
+      expiresInMinutes: 15
+    };
+
+    await harness.actions.execute(PIWIGO_GALLERY_EXTERNAL_ACTIONS.whatsappLinkRequestStart, input);
+    await harness.actions.execute(PIWIGO_GALLERY_EXTERNAL_ACTIONS.whatsappLinkRequestStart, input);
+
+    expect(harness.inspectIdentityFlowStart).toHaveBeenCalledTimes(2);
+    expect(harness.inspectIdentityFlowStart.mock.calls.map(([call]) => ({
+      actorIdentityId: call.actorIdentityId,
+      externalIdempotencyKey: call.externalIdempotencyKey
+    }))).toEqual([
+      {
+        actorIdentityId: 'identity:351910000000@c.us',
+        externalIdempotencyKey: 'piwigo-gallery:link-request:request-idempotent'
+      },
+      {
+        actorIdentityId: 'identity:351910000000@c.us',
+        externalIdempotencyKey: 'piwigo-gallery:link-request:request-idempotent'
+      }
+    ]);
+    expect(harness.startFlowForIdentity).toHaveBeenCalledTimes(2);
+    expect(getLinkRequestForIdentity(harness.database, 'identity:351910000000@c.us')).toMatchObject({
+      requestId: 'request-idempotent',
+      requestToken: 'LINK-IDEMPOTENT'
+    });
+  });
+
+  it('rejects a changed request that reuses an existing link-flow idempotency key', async () => {
+    const harness = await createHarness();
+    const base = {
+      requestId: 'request-conflict',
+      phone: '351910000000',
+      username: 'Diogo',
+      siteLabel: 'topomare.de',
+      expiresInMinutes: 15
+    };
+    await harness.actions.execute(PIWIGO_GALLERY_EXTERNAL_ACTIONS.whatsappLinkRequestStart, {
+      ...base,
+      requestToken: 'link-original'
+    });
+
+    await expect(harness.actions.execute(PIWIGO_GALLERY_EXTERNAL_ACTIONS.whatsappLinkRequestStart, {
+      ...base,
+      requestToken: 'link-changed'
+    })).rejects.toMatchObject({ statusCode: 409 });
+
+    expect(harness.startFlowForIdentity).toHaveBeenCalledOnce();
+    expect(getLinkRequestForIdentity(harness.database, 'identity:351910000000@c.us')).toMatchObject({
+      requestId: 'request-conflict',
+      requestToken: 'LINK-ORIGINAL'
+    });
+  });
+
+  it.each([
+    { decision: 'approve' as const, status: 'approved', expectedText: 'WhatsApp link confirmed for Piwigo account Diogo.' },
+    { decision: 'deny' as const, status: 'denied', expectedText: 'WhatsApp link request refused.' }
+  ])('completes a single-scope $decision decision through the recoverable link flow', async ({
+    decision,
+    status,
+    expectedText
+  }) => {
+    const harness = await createHarness();
+    await startLinkRequest(harness, `request-${decision}`);
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+      expect(requestBodyParam(init, 'request_token')).toBe(`LINK-${decision.toUpperCase()}`);
+      expect(requestBodyParam(init, 'whatsapp_jid')).toBe('351910000000@c.us');
+      expect(requestBodyParam(init, 'decision')).toBe(decision);
+      expect(requestBodyParam(init, 'completion_id')).toBe('piwigo-gallery:link-flow:piwigo-link-flow-1');
+      expect(requestBodyParam(init, 'scope_id')).toBe(decision === 'approve' ? 'scope-1' : null);
+      expect(requestBodyParam(init, 'eligible_scopes_json')).toBeNull();
+      return piwigoOk({ status, username: 'Diogo' });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const dispatched = await dispatchStartedLinkDecision(harness, decision);
+
+    expect(dispatched).toBe(true);
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(harness.transport.sentMessages).toHaveLength(1);
+    expect(harness.transport.sentMessages[0]?.payload).toMatchObject({
+      text: expectedText,
+      options: {
+        idempotencyKey: 'piwigo-gallery:link-flow:piwigo-link-flow-1:result'
+      }
+    });
+    expect(getLinkRequestForIdentity(harness.database, 'identity:351910000000@c.us')).toBeUndefined();
+    expect(harness.acknowledgePromptLock).toHaveBeenCalledWith('piwigo-link-prompt-1');
+  });
+
+  it('passes every eligible scope to Piwigo when an approved link still needs a scope choice', async () => {
+    const harness = await createHarness({
+      eligibleScopes: [
+        eligibleScope('scope-1', 'group-a@g.us', 'Topo & Maré'),
+        eligibleScope('scope-2', 'group-b@g.us', 'Cordas')
+      ]
+    });
+    await startLinkRequest(harness, 'request-multiple');
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+      expect(requestBodyParam(init, 'decision')).toBe('approve');
+      expect(requestBodyParam(init, 'completion_id')).toBe('piwigo-gallery:link-flow:piwigo-link-flow-1');
+      expect(requestBodyParam(init, 'scope_id')).toBeNull();
+      expect(JSON.parse(requestBodyParam(init, 'eligible_scopes_json') ?? 'null')).toEqual([
+        { scope_id: 'scope-1', label: 'Topo & Maré' },
+        { scope_id: 'scope-2', label: 'Cordas' }
+      ]);
+      return piwigoOk({ status: 'scope_required' });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(dispatchStartedLinkDecision(harness, 'approve')).resolves.toBe(true);
+
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(harness.transport.sentMessages[0]?.payload).toMatchObject({
+      text: 'WhatsApp link confirmed. Return to topomare.de to choose which group this link belongs to.'
+    });
+    expect(getLinkRequestForIdentity(harness.database, 'identity:351910000000@c.us')).toBeUndefined();
+  });
+
+  it('expires a persisted link flow without calling Piwigo', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-08-14T10:00:00.000Z'));
+    const harness = await createHarness();
+    await startLinkRequest(harness, 'request-expired', 1);
+    vi.setSystemTime(new Date('2026-08-14T10:02:00.000Z'));
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(dispatchStartedLinkDecision(harness, 'approve', {
+      expiresAt: new Date('2026-08-14T10:01:00.000Z')
+    })).resolves.toBe(true);
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(harness.transport.sentMessages[0]?.payload).toMatchObject({
+      text: 'This Piwigo link request has expired. Start it again from topomare.de.'
+    });
+    expect(getLinkRequestForIdentity(harness.database, 'identity:351910000000@c.us')).toBeUndefined();
+    expect(harness.acknowledgePromptLock).toHaveBeenCalledOnce();
+  });
+
+  it('registers link completion for recovery and ignores a lock after durable acknowledgement', async () => {
+    const harness = await createHarness();
+    expect(harness.registerPromptHandler).toHaveBeenCalledWith(
+      galleryLinkDecisionPurpose(),
+      expect.any(Function),
+      expect.objectContaining({ recoverLocked: true })
     );
+    await startLinkRequest(harness, 'request-recovery');
+    const fetchMock = vi.fn(async () => piwigoOk({ status: 'approved', username: 'Diogo' }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const first = await dispatchStartedLinkDecision(harness, 'approve');
+    const second = await harness.lastPromptHandler?.handler(
+      harness.lastDispatchedPromptLock as FlowPromptLock,
+      harness.transport
+    );
+
+    expect(first).toBe(true);
+    expect(second).toBe(false);
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(harness.transport.sentMessages).toHaveLength(1);
+    expect(harness.acknowledgePromptLock).toHaveBeenCalledOnce();
   });
 
   it('fails closed before scope discovery when identity resolution has no stable identity ID', async () => {
@@ -444,29 +644,28 @@ describe('Piwigo plugin external actions', () => {
     expect(getRegistrationOtp(harness.database, 'request-unknown-contact')).toBeUndefined();
   });
 
-  it('keeps a prepared link request when message delivery has an ambiguous failure', async () => {
-    const sendText = vi.fn(async () => {
-      throw new Error('transport response lost');
+  it('keeps a prepared link request when private flow startup has an ambiguous failure', async () => {
+    const startFlowForIdentity = vi.fn(async () => {
+      throw new Error('flow start response lost');
     });
-    const harness = await createHarness({ messaging: { sendText } });
+    const harness = await createHarness({ startFlowForIdentity });
 
     await expect(harness.actions.execute(PIWIGO_GALLERY_EXTERNAL_ACTIONS.whatsappLinkRequestStart, {
       requestId: 'request-ambiguous',
       requestToken: 'link-ambiguous',
       phone: '351910000000',
       username: 'Diogo'
-    })).rejects.toThrow('transport response lost');
+    })).rejects.toThrow('flow start response lost');
 
     expect(getLinkRequestForIdentity(harness.database, 'identity:351910000000@c.us')).toMatchObject({
       requestId: 'request-ambiguous',
       requestToken: 'LINK-AMBIGUOUS'
     });
-    expect(sendText).toHaveBeenCalledWith(
-      '351910000000@c.us',
-      expect.any(String),
-      { idempotencyKey: 'piwigo-gallery:link-request:request-ambiguous' },
-      expect.any(AbortSignal)
-    );
+    expect(startFlowForIdentity).toHaveBeenCalledWith(expect.objectContaining({
+      actorIdentityId: 'identity:351910000000@c.us',
+      externalIdempotencyKey: 'piwigo-gallery:link-request:request-ambiguous'
+    }));
+    expect(harness.transport.sentMessages).toEqual([]);
   });
 
   it('resolves eligible scopes as an installation-gated account action', async () => {
@@ -1216,6 +1415,7 @@ interface HarnessOptions {
   defaultAnnouncementGroupWid?: string | undefined;
   translatorForIdentity?: ReturnType<typeof vi.fn> | undefined;
   messaging?: PluginExternalActionRegistrationContext['platform']['messaging'] | undefined;
+  startFlowForIdentity?: ReturnType<typeof vi.fn> | undefined;
   resolveIdentityAddress?: ((wid: string) => Promise<IdentityAddressResolution>) | undefined;
   contacts?: Array<{ wid: string; displayName?: string | undefined }> | undefined;
   registrationOtpRateLimits?: Partial<PiwigoGalleryRateLimitPolicy> | undefined;
@@ -1240,6 +1440,66 @@ async function createHarness(options: HarnessOptions = {}) {
     displayName: 'Diogo'
   }]);
   const queue = { add: vi.fn(async () => undefined) };
+  const flowSnapshots = new Map<string, FlowSessionSnapshot>();
+  const startedIdentityFlows = new Map<string, FlowSessionSnapshot>();
+  const inspectIdentityFlowStart = vi.fn(async (input: {
+    actorIdentityId: string;
+    externalIdempotencyKey?: string | undefined;
+  }) => {
+    const key = `${input.actorIdentityId}\u0000${input.externalIdempotencyKey ?? ''}`;
+    const session = startedIdentityFlows.get(key);
+    return session ? { kind: 'duplicate' as const, session } : { kind: 'available' as const };
+  });
+  const startFlowForIdentity = options.startFlowForIdentity ?? vi.fn(async (input: FlowIdentityStartInput) => {
+    const identityFlowKey = `${input.actorIdentityId}\u0000${input.externalIdempotencyKey}`;
+    const duplicate = startedIdentityFlows.get(identityFlowKey);
+    if (duplicate) {
+      return { flowSessionId: duplicate.id, deduplicated: true };
+    }
+    const flowSessionId = 'piwigo-link-flow-1';
+    const session: FlowSessionSnapshot = {
+      id: flowSessionId,
+      flowType: input.definition.flowType,
+      status: FlowSessionStatus.ACTIVE,
+      chatId: input.origin.chatId,
+      originChatId: input.origin.chatId,
+      conversationChatId: input.origin.chatId,
+      identityId: input.actorIdentityId,
+      ...(input.scopeId ? { scopeId: input.scopeId } : {}),
+      state: {
+        currentStepId: input.definition.initialStepId,
+        history: [],
+        data: input.initialData ?? {}
+      },
+      expiresAt: new Date(Date.now() + input.definition.timeoutMinutes * 60_000)
+    };
+    await input.onSessionCreated?.(session);
+    startedIdentityFlows.set(identityFlowKey, session);
+    flowSnapshots.set(flowSessionId, session);
+    return { flowSessionId };
+  });
+  const promptLocks = new Map<string, FlowPromptLock>();
+  const promptHandlers = new Map<string, {
+    handler: FlowPromptLockHandler;
+    options: FlowPromptLockHandlerOptions;
+  }>();
+  const registerPromptHandler = vi.fn((
+    purpose: string,
+    handler: FlowPromptLockHandler,
+    handlerOptions: FlowPromptLockHandlerOptions = {}
+  ) => {
+    promptHandlers.set(purpose, { handler, options: handlerOptions });
+  });
+  const getLockedPromptLock = vi.fn(async (flowPromptId: string) => promptLocks.get(flowPromptId));
+  const getSessionSnapshot = vi.fn(async (flowSessionId: string) => flowSnapshots.get(flowSessionId));
+  const promptLockDecisions = new Map<string, unknown>();
+  const recordPromptLockDecision = vi.fn(async (flowPromptId: string, proposed: unknown) => {
+    const existing = promptLockDecisions.get(flowPromptId);
+    if (existing !== undefined) return existing;
+    promptLockDecisions.set(flowPromptId, proposed);
+    return proposed;
+  });
+  const acknowledgePromptLock = vi.fn(async (flowPromptId: string) => promptLocks.delete(flowPromptId));
   const translatorForIdentity = options.translatorForIdentity ?? vi.fn(async () => defaultTranslator);
   const resolveIdentityAddress = vi.fn(options.resolveIdentityAddress ?? (async (wid: string) => {
     const resolution = identityAddressResolution(wid);
@@ -1270,6 +1530,16 @@ async function createHarness(options: HarnessOptions = {}) {
     ephemeralStore: new MemoryPluginEphemeralStore(PIWIGO_GALLERY_PLUGIN_ID),
     databases,
     queue,
+    flowEngine: {
+      register: vi.fn(),
+      registerPromptHandler,
+      inspectIdentityFlowStart,
+      startFlowForIdentity,
+      getLockedPromptLock,
+      getSessionSnapshot,
+      recordPromptLockDecision,
+      acknowledgePromptLock
+    },
     i18n: { translatorForIdentity },
     configFor: vi.fn(async () => options.config ?? {
       enabled: true,
@@ -1323,9 +1593,88 @@ async function createHarness(options: HarnessOptions = {}) {
     registrations,
     transport,
     queue,
+    inspectIdentityFlowStart,
+    startFlowForIdentity,
+    registerPromptHandler,
+    promptHandlers,
+    flowSnapshots,
+    promptLocks,
+    getLockedPromptLock,
+    getSessionSnapshot,
+    recordPromptLockDecision,
+    acknowledgePromptLock,
+    lastPromptHandler: undefined as { handler: FlowPromptLockHandler; options: FlowPromptLockHandlerOptions } | undefined,
+    lastDispatchedPromptLock: undefined as FlowPromptLock | undefined,
     isEnabled,
     database: galleryDatabase(databases)
   };
+}
+
+type PiwigoExternalActionHarness = Awaited<ReturnType<typeof createHarness>>;
+
+async function startLinkRequest(
+  harness: PiwigoExternalActionHarness,
+  requestId: string,
+  expiresInMinutes = 15
+): Promise<void> {
+  await harness.actions.execute(PIWIGO_GALLERY_EXTERNAL_ACTIONS.whatsappLinkRequestStart, {
+    requestId,
+    requestToken: `link-${requestId.replace(/^request-/, '')}`,
+    phone: '351910000000',
+    username: 'Diogo',
+    siteLabel: 'topomare.de',
+    expiresInMinutes
+  });
+}
+
+async function dispatchStartedLinkDecision(
+  harness: PiwigoExternalActionHarness,
+  decision: 'approve' | 'deny',
+  patch: Partial<FlowSessionSnapshot> = {}
+): Promise<boolean | void> {
+  const startInput = harness.startFlowForIdentity.mock.calls.at(-1)?.[0] as FlowIdentityStartInput | undefined;
+  if (!startInput) throw new Error('Expected the Piwigo external action to start a FlowEngine flow.');
+  const flowSessionId = 'piwigo-link-flow-1';
+  const purpose = galleryLinkDecisionPurpose();
+  const promptRegistration = harness.promptHandlers.get(purpose);
+  if (!promptRegistration) throw new Error('Expected the Piwigo link-flow completion handler to be registered.');
+  const lock: FlowPromptLock = {
+    flowPromptId: 'piwigo-link-prompt-1',
+    purpose,
+    flowSessionId,
+    stepId: startInput.definition.initialStepId,
+    subjectType: 'flow-session',
+    subjectId: flowSessionId,
+    voterIdentityId: startInput.actorIdentityId,
+    voterWid: startInput.origin.chatId,
+    selectedOptions: [{ id: decision, label: decision, number: decision === 'approve' ? 1 : 2 }],
+    selectionRule: PollSelectionRule.SINGLE
+  };
+  const snapshot: FlowSessionSnapshot = {
+    id: flowSessionId,
+    flowType: startInput.definition.flowType,
+    status: FlowSessionStatus.COMPLETED,
+    chatId: startInput.origin.chatId,
+    originChatId: startInput.origin.chatId,
+    conversationChatId: startInput.origin.chatId,
+    identityId: startInput.actorIdentityId,
+    ...(startInput.scopeId ? { scopeId: startInput.scopeId } : {}),
+    state: {
+      currentStepId: startInput.definition.initialStepId,
+      history: [startInput.definition.initialStepId],
+      data: {
+        ...startInput.initialData,
+        decision: [decision]
+      }
+    },
+    expiresAt: new Date(Date.now() + 15 * 60_000),
+    ...patch
+  };
+  harness.promptLocks.set(lock.flowPromptId, lock);
+  harness.flowSnapshots.set(flowSessionId, snapshot);
+  harness.lastPromptHandler = promptRegistration;
+  harness.lastDispatchedPromptLock = lock;
+  return promptRegistration.handler(lock, harness.transport);
 }
 
 function eligibleScope(
