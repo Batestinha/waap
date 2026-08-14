@@ -4,7 +4,7 @@
   "name": "Piwigo Gallery",
   "description": "WhatsApp document upload workflow for managed Piwigo galleries, with optional community-event album sources.",
   "kind": "managed_group",
-  "version": "0.14.0",
+  "version": "0.15.0",
   "coreApiRange": ">=0.2.0",
   "entrypoint": "index.js",
   "messageNamespace": "official.piwigo-gallery",
@@ -12,7 +12,6 @@
   "commands": [
     "/gallery status",
     "/gallery configure",
-    "/gallery download",
     "/gallery upload",
     "/gallery signup"
   ],
@@ -52,23 +51,6 @@
         }
       },
       {
-        "topicId": "download-gallery",
-        "titleKey": "official.piwigo-gallery.help.download.title",
-        "summaryKey": "official.piwigo-gallery.help.download.summary",
-        "order": 30,
-        "commands": ["/gallery download"],
-        "instructionKeys": ["official.piwigo-gallery.help.download.instruction"],
-        "exampleKeys": ["official.piwigo-gallery.help.download.example"],
-        "keywords": ["download", "image", "file", "token"],
-        "availability": {
-          "invocation": "group_only",
-          "permission": "piwigo-gallery.download",
-          "requiresCurrentManagedGroupMembership": true,
-          "currentManagedGroupMembershipMode": "effective_scope",
-          "allowCurrentManagedGroupMemberConfigPath": "access.allowScopeMemberDownloads"
-        }
-      },
-      {
         "topicId": "link-gallery-account",
         "titleKey": "official.piwigo-gallery.help.account.title",
         "summaryKey": "official.piwigo-gallery.help.account.summary",
@@ -88,8 +70,7 @@
   ],
   "requiredPermissions": [
     "piwigo-gallery.configure",
-    "piwigo-gallery.upload",
-    "piwigo-gallery.download"
+    "piwigo-gallery.upload"
   ],
   "requiredBotCapabilities": [],
   "dangerousActions": [],
@@ -210,14 +191,12 @@
     "useCases": [
       "Explain whether gallery uploads are configured for the current scope.",
       "Start and manage a guided gallery upload flow.",
-      "Download a Piwigo media file into WhatsApp.",
       "Help users link or register a Piwigo account."
     ],
     "prerequisites": [
       "enabled=true in the target scope.",
       "The deployment must provide the internal Piwigo base URL and shared bot secret before uploads can start.",
-      "Upload users need the scoped piwigo-gallery.upload permission.",
-      "Download users need the scoped piwigo-gallery.download permission."
+      "Upload users need the scoped piwigo-gallery.upload permission."
     ],
     "workflows": [
       {
@@ -242,13 +221,6 @@
         ]
       },
       {
-        "intent": "gallery_download",
-        "description": "Download a gallery file into WhatsApp.",
-        "commands": [
-          "/gallery download"
-        ]
-      },
-      {
         "intent": "gallery_account",
         "description": "Register a linked gallery account; existing-account link requests open a guided WhatsApp confirmation automatically.",
         "commands": [
@@ -261,7 +233,6 @@
     "configPaths": [
       "enabled",
       "access.allowScopeMemberUploads",
-      "access.allowScopeMemberDownloads",
       "autoFinalizeMinutes",
       "maxFileBytes",
       "mediaDumpDocumentsHint",
@@ -291,8 +262,8 @@
       {
         "id": "plugin.official.piwigo-gallery.access.allowScopeMemberUploads",
         "path": "access.allowScopeMemberUploads",
-        "label": "Gallery access",
-        "description": "Manage who may upload to and download from the Piwigo gallery in this scope.",
+        "label": "Gallery upload access",
+        "description": "Manage who may upload to the Piwigo gallery in this scope.",
         "section": "Piwigo Gallery",
         "order": 30,
         "schema": {
@@ -301,24 +272,7 @@
         "ui": {
           "widget": "builder",
           "builderId": "official.piwigo-gallery.access.v1",
-          "helpText": "Manage who may upload to and download from the Piwigo gallery in this scope."
-        }
-      },
-      {
-        "id": "plugin.official.piwigo-gallery.access.allowScopeMemberDownloads",
-        "path": "access.allowScopeMemberDownloads",
-        "label": "Gallery download access",
-        "description": "Manage who may download from the Piwigo gallery in this scope.",
-        "section": "Piwigo Gallery",
-        "order": 31,
-        "schema": {
-          "type": "boolean"
-        },
-        "ui": {
-          "widget": "builder",
-          "builderId": "official.piwigo-gallery.access.v1",
-          "hideWhenBuilderMounted": true,
-          "helpText": "Manage who may download from the Piwigo gallery in this scope."
+          "helpText": "Manage who may upload to the Piwigo gallery in this scope."
         }
       },
       {

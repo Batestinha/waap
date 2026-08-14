@@ -28,9 +28,7 @@ const EVENT_PERMISSION_ALL_VALUE = '__event_permission_all__';
 const ASSISTANT_ALLOWED_PERMISSION = 'assistant.allowed';
 const ASSISTANT_PERMISSION_ALL_VALUE = '__assistant_permission_all__';
 const PIWIGO_UPLOAD_PERMISSION = 'piwigo-gallery.upload';
-const PIWIGO_DOWNLOAD_PERMISSION = 'piwigo-gallery.download';
 const PIWIGO_UPLOAD_ALL_VALUE = '__piwigo_upload_permission_all__';
-const PIWIGO_DOWNLOAD_ALL_VALUE = '__piwigo_download_permission_all__';
 const SEND_GROUP_HISTORY_DISPLAY_TEMPLATE_VARIABLES = [
   { token: 'groupDisplayName', label: 'Group display name' }
 ];
@@ -870,7 +868,7 @@ function NlAssistantAccessPanel(props: {
   );
 }
 
-type PiwigoScopeAccessKey = 'allowScopeMemberUploads' | 'allowScopeMemberDownloads';
+type PiwigoScopeAccessKey = 'allowScopeMemberUploads';
 type PiwigoScopeAccessDraft = Record<PiwigoScopeAccessKey, boolean>;
 
 function PiwigoGalleryAccessPanel(props: {
@@ -887,11 +885,9 @@ function PiwigoGalleryAccessPanel(props: {
   const [inventoryError, setInventoryError] = useState('');
   const [localRefresh, setLocalRefresh] = useState(0);
   const initialAccess = (): PiwigoScopeAccessDraft => ({
-    allowScopeMemberUploads: asRecord(props.config.access).allowScopeMemberUploads === true,
-    allowScopeMemberDownloads: asRecord(props.config.access).allowScopeMemberDownloads === true
+    allowScopeMemberUploads: asRecord(props.config.access).allowScopeMemberUploads === true
   });
   const [allowScopeMemberUploads, setAllowScopeMemberUploads] = useState(() => initialAccess().allowScopeMemberUploads);
-  const [allowScopeMemberDownloads, setAllowScopeMemberDownloads] = useState(() => initialAccess().allowScopeMemberDownloads);
   const accessDraftRef = useRef<PiwigoScopeAccessDraft>(initialAccess());
   const pendingAccessKeysRef = useRef(new Set<PiwigoScopeAccessKey>());
   const permissions = useOptionalPageData<JsonRecord>(
@@ -908,12 +904,8 @@ function PiwigoGalleryAccessPanel(props: {
     if (!pendingAccessKeysRef.current.has('allowScopeMemberUploads')) {
       nextDraft.allowScopeMemberUploads = access.allowScopeMemberUploads === true;
     }
-    if (!pendingAccessKeysRef.current.has('allowScopeMemberDownloads')) {
-      nextDraft.allowScopeMemberDownloads = access.allowScopeMemberDownloads === true;
-    }
     accessDraftRef.current = nextDraft;
     setAllowScopeMemberUploads(nextDraft.allowScopeMemberUploads);
-    setAllowScopeMemberDownloads(nextDraft.allowScopeMemberDownloads);
   }, [props.config]);
 
   useEffect(() => {
@@ -954,7 +946,7 @@ function PiwigoGalleryAccessPanel(props: {
   const overrideRows = asArray(permissions.data?.overrides).map(asRecord)
     .filter((override) =>
       stringValue(override.scopeId) === props.scopeId &&
-      [PIWIGO_UPLOAD_PERMISSION, PIWIGO_DOWNLOAD_PERMISSION].includes(stringValue(override.permissionAction))
+      stringValue(override.permissionAction) === PIWIGO_UPLOAD_PERMISSION
     );
   const accounts = eventPermissionAccounts(inventory, overrideRows, props.scopeId);
 
@@ -963,11 +955,7 @@ function PiwigoGalleryAccessPanel(props: {
     const nextDraft = { ...accessDraftRef.current, [key]: nextValue };
     accessDraftRef.current = nextDraft;
     pendingAccessKeysRef.current.add(key);
-    if (key === 'allowScopeMemberUploads') {
-      setAllowScopeMemberUploads(nextValue);
-    } else {
-      setAllowScopeMemberDownloads(nextValue);
-    }
+    setAllowScopeMemberUploads(nextValue);
     try {
       await props.onConfigSaved({
         ...props.config,
@@ -982,11 +970,7 @@ function PiwigoGalleryAccessPanel(props: {
     } catch (error) {
       if (accessDraftRef.current[key] === nextValue) {
         accessDraftRef.current = { ...accessDraftRef.current, [key]: previousValue };
-        if (key === 'allowScopeMemberUploads') {
-          setAllowScopeMemberUploads(previousValue);
-        } else {
-          setAllowScopeMemberDownloads(previousValue);
-        }
+        setAllowScopeMemberUploads(previousValue);
       }
       throw error;
     } finally {
@@ -1014,25 +998,6 @@ function PiwigoGalleryAccessPanel(props: {
                 inventoryLoading={inventoryLoading}
                 scopeMemberChecked={allowScopeMemberUploads}
                 onScopeMemberChange={(nextValue) => saveScopeMemberAccess('allowScopeMemberUploads', nextValue)}
-                onChanged={() => {
-                  permissions.reload();
-                  props.onChanged();
-                  setLocalRefresh((value) => value + 1);
-                }}
-              />
-              <PiwigoPermissionSelector
-                title="Download Access"
-                description="People who may download Piwigo files into WhatsApp."
-                permissionAction={PIWIGO_DOWNLOAD_PERMISSION}
-                allValue={PIWIGO_DOWNLOAD_ALL_VALUE}
-                reason="Piwigo gallery download access"
-                accounts={accounts}
-                overrides={overrideRows}
-                scopeId={props.scopeId}
-                runtimeBindingId={props.runtimeBindingId}
-                inventoryLoading={inventoryLoading}
-                scopeMemberChecked={allowScopeMemberDownloads}
-                onScopeMemberChange={(nextValue) => saveScopeMemberAccess('allowScopeMemberDownloads', nextValue)}
                 onChanged={() => {
                   permissions.reload();
                   props.onChanged();
@@ -1091,7 +1056,7 @@ function PiwigoPermissionSelector(props: {
       />
       <EffectiveScopeMembershipToggle
         checked={props.scopeMemberChecked}
-        label={`Allow active managed-scope members to ${props.permissionAction === PIWIGO_UPLOAD_PERMISSION ? 'upload' : 'download'}`}
+        label="Allow active managed-scope members to upload"
         successMessage={`${props.title} managed-scope access saved.`}
         onChange={props.onScopeMemberChange}
       />

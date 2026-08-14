@@ -1605,7 +1605,7 @@
       ],
       "versions": [
         {
-          "version": "0.14.0",
+          "version": "0.15.0",
           "coreApiRange": ">=0.2.0",
           "source": {
             "kind": "directory",
@@ -1614,7 +1614,6 @@
           "commands": [
             "/gallery status",
             "/gallery configure",
-            "/gallery download",
             "/gallery upload",
             "/gallery signup"
           ],
@@ -1625,8 +1624,7 @@
           ],
           "requiredPermissions": [
             "piwigo-gallery.configure",
-            "piwigo-gallery.upload",
-            "piwigo-gallery.download"
+            "piwigo-gallery.upload"
           ],
           "requiredBotCapabilities": [],
           "dangerousActions": [],
@@ -1746,7 +1744,6 @@
             "configPaths": [
               "enabled",
               "access.allowScopeMemberUploads",
-              "access.allowScopeMemberDownloads",
               "autoFinalizeMinutes",
               "maxFileBytes",
               "mediaDumpDocumentsHint",
@@ -1776,8 +1773,8 @@
               {
                 "id": "plugin.official.piwigo-gallery.access.allowScopeMemberUploads",
                 "path": "access.allowScopeMemberUploads",
-                "label": "Gallery access",
-                "description": "Manage who may upload to and download from the Piwigo gallery in this scope.",
+                "label": "Gallery upload access",
+                "description": "Manage who may upload to the Piwigo gallery in this scope.",
                 "section": "Piwigo Gallery",
                 "order": 30,
                 "schema": {
@@ -1786,24 +1783,7 @@
                 "ui": {
                   "widget": "builder",
                   "builderId": "official.piwigo-gallery.access.v1",
-                  "helpText": "Manage who may upload to and download from the Piwigo gallery in this scope."
-                }
-              },
-              {
-                "id": "plugin.official.piwigo-gallery.access.allowScopeMemberDownloads",
-                "path": "access.allowScopeMemberDownloads",
-                "label": "Gallery download access",
-                "description": "Manage who may download from the Piwigo gallery in this scope.",
-                "section": "Piwigo Gallery",
-                "order": 31,
-                "schema": {
-                  "type": "boolean"
-                },
-                "ui": {
-                  "widget": "builder",
-                  "builderId": "official.piwigo-gallery.access.v1",
-                  "hideWhenBuilderMounted": true,
-                  "helpText": "Manage who may download from the Piwigo gallery in this scope."
+                  "helpText": "Manage who may upload to the Piwigo gallery in this scope."
                 }
               },
               {

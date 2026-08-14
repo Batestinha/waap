@@ -147,7 +147,7 @@ describe('PluginStoreService', () => {
     expect(store.pluginInstallations.find((row) => row.pluginId === 'official.piwigo-gallery'))
       .toMatchObject({ status: 'INSTALLED', sourceKind: 'BUNDLED', removedAt: null });
     expect(response.plugins.find((plugin) => plugin.pluginId === 'official.piwigo-gallery'))
-      .toMatchObject({ installed: true, sourceSummary: 'mixed', latestCompatibleVersion: '0.14.0' });
+      .toMatchObject({ installed: true, sourceSummary: 'mixed', latestCompatibleVersion: '0.15.0' });
   });
 
   it('keeps a removing installation visible with retry-safe purge metadata', async () => {
