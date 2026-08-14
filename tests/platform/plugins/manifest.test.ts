@@ -84,13 +84,13 @@ describe('plugin manifest v0.2 validation', () => {
     }))).toThrow('Installed-available service method must be read-only');
   });
 
-  it('requires cancellation declarations and rejects reserved flow-control commands', () => {
+  it('requires cancellation declarations and rejects reserved core commands', () => {
     expect(() => validatePluginManifest({
       ...manifest(),
       cancellation: undefined as never
     })).toThrow('must declare cancellation workflows');
 
-    for (const command of ['/back', '/cancel']) {
+    for (const command of ['/back', '/cancel', '/stop', '/chatarchive']) {
       expect(() => validatePluginManifest(manifest({
         commands: [command]
       }))).toThrow(`cannot declare reserved core command ${command}`);

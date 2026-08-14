@@ -47,11 +47,11 @@ describe('plugin package manifest', () => {
       .toThrow();
   });
 
-  it('requires cancellation metadata and rejects reserved flow-control commands', () => {
+  it('requires cancellation metadata and rejects reserved core commands', () => {
     const { cancellation: _cancellation, ...withoutCancellation } = packageManifest();
     expect(() => pluginPackageManifestSchema.parse(withoutCancellation))
       .toThrow();
-    for (const command of ['/back', '/cancel']) {
+    for (const command of ['/back', '/cancel', '/stop', '/chatarchive']) {
       expect(() => pluginPackageManifestSchema.parse(packageManifest({ commands: [command] })))
         .toThrow(`reserved core command ${command}`);
     }

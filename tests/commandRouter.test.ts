@@ -62,7 +62,7 @@ describe('CommandRouter', () => {
       .toThrow('Duplicate command registration: core:status');
   });
 
-  it.each(['back', 'cancel'] as const)('rejects plugin registrations for reserved core command /%s', (namespace) => {
+  it.each(['back', 'cancel', 'stop', 'chatarchive'] as const)('rejects plugin registrations for reserved core command /%s', (namespace) => {
     const router = new CommandRouter();
 
     expect(() => router.register(namespace, '*', {
