@@ -343,7 +343,6 @@ describe('runtime env loading', () => {
       archiveAllManagedGroups: false,
       archivePrivateChats: true,
       communityMemberAccess: false,
-      historyFetchAllArchivedGroups: false,
       scopeIds: [],
       scopePolicies: {}
     });

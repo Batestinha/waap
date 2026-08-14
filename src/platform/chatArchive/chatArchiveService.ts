@@ -60,14 +60,12 @@ export interface ChatArchiveScopePolicy {
   includeBotMessages?: boolean | undefined;
   includeCommands?: boolean | undefined;
   communityMemberAccess?: boolean | undefined;
-  historyFetchEnabled?: boolean | undefined;
 }
 
 export interface ChatArchivePolicy {
   archiveAllManagedGroups?: boolean | undefined;
   archivePrivateChats?: boolean | undefined;
   communityMemberAccess?: boolean | undefined;
-  historyFetchAllArchivedGroups?: boolean | undefined;
   scopeIds?: string[] | undefined;
   scopePolicies?: Record<string, ChatArchiveScopePolicy> | undefined;
   retentionDays?: number | undefined;

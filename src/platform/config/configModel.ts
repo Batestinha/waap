@@ -69,8 +69,7 @@ const chatArchiveScopePolicySchema = z.object({
   includePrivateChats: z.boolean().optional(),
   includeBotMessages: z.boolean().optional(),
   includeCommands: z.boolean().optional(),
-  communityMemberAccess: z.boolean().optional(),
-  historyFetchEnabled: z.boolean().optional()
+  communityMemberAccess: z.boolean().optional()
 }).strict();
 
 const optionalRetentionDaysSchema = z.preprocess((value) => (
@@ -81,7 +80,6 @@ const chatArchivePolicySchema = z.object({
   archiveAllManagedGroups: z.boolean().optional(),
   archivePrivateChats: z.boolean().optional(),
   communityMemberAccess: z.boolean().optional(),
-  historyFetchAllArchivedGroups: z.boolean().optional(),
   scopeIds: z.array(z.string().trim().min(1)).optional(),
   scopePolicies: z.record(z.string().trim().min(1), chatArchiveScopePolicySchema).optional(),
   retentionDays: optionalRetentionDaysSchema
@@ -152,7 +150,6 @@ export class RuntimeConfigService {
       archiveAllManagedGroups: true,
       archivePrivateChats: true,
       communityMemberAccess: true,
-      historyFetchAllArchivedGroups: false,
       scopeIds: [],
       scopePolicies: {},
       retentionDays: fallback.CHAT_ARCHIVE_RETENTION_DAYS
@@ -396,7 +393,6 @@ export function chatArchivePolicyFromAppConfig(config: AppConfig): ChatArchivePo
     archiveAllManagedGroups: true,
     archivePrivateChats: true,
     communityMemberAccess: true,
-    historyFetchAllArchivedGroups: false,
     scopeIds: [],
     scopePolicies: {},
     retentionDays: config.CHAT_ARCHIVE_RETENTION_DAYS
@@ -408,7 +404,6 @@ function normalizeChatArchivePolicy(policy: ChatArchivePolicy): ChatArchivePolic
     archiveAllManagedGroups: policy.archiveAllManagedGroups !== false,
     archivePrivateChats: policy.archivePrivateChats !== false,
     communityMemberAccess: policy.communityMemberAccess !== false,
-    historyFetchAllArchivedGroups: policy.historyFetchAllArchivedGroups === true,
     scopeIds: uniqueStrings(policy.scopeIds ?? []),
     scopePolicies: normalizeChatArchiveScopePolicies(policy.scopePolicies),
     ...(policy.retentionDays !== undefined ? { retentionDays: policy.retentionDays } : {})
@@ -426,8 +421,7 @@ function normalizeChatArchiveScopePolicies(
       includePrivateChats: policy.includePrivateChats === true,
       includeBotMessages: policy.includeBotMessages === true,
       includeCommands: policy.includeCommands === true,
-      communityMemberAccess: policy.communityMemberAccess === true,
-      historyFetchEnabled: policy.historyFetchEnabled === true
+      communityMemberAccess: policy.communityMemberAccess === true
     };
   }
   return normalized;

@@ -1301,7 +1301,6 @@ function ArchivePolicy(props: { policy: unknown; runtimeBindingId: string; onCha
           archiveAllManagedGroups: record.archiveAllManagedGroups !== false,
           archivePrivateChats: record.archivePrivateChats !== false,
           communityMemberAccess: record.communityMemberAccess !== false,
-          historyFetchAllArchivedGroups: record.historyFetchAllArchivedGroups === true,
           retentionDays: typeof record.retentionDays === 'number' ? record.retentionDays : null,
           scopeIds: asArray(record.scopeIds).map(String)
         }}
@@ -1314,7 +1313,6 @@ function ArchivePolicy(props: { policy: unknown; runtimeBindingId: string; onCha
                 archiveAllManagedGroups: values.archiveAllManagedGroups,
                 archivePrivateChats: values.archivePrivateChats,
                 communityMemberAccess: values.communityMemberAccess,
-                historyFetchAllArchivedGroups: values.historyFetchAllArchivedGroups,
                 ...(typeof retentionDays === 'number' ? { retentionDays } : {}),
                 scopeIds: Array.isArray(values.scopeIds) ? values.scopeIds : [],
                 scopePolicies: asRecord(record.scopePolicies),
@@ -1348,14 +1346,6 @@ function ArchivePolicy(props: { policy: unknown; runtimeBindingId: string; onCha
           label="Turn on community member access for all managed community scopes"
           valuePropName="checked"
           extra="When enabled, community members can read child-group archives even if that access is turned off in an individual scope."
-        >
-          <Switch />
-        </Form.Item>
-        <Form.Item
-          name="historyFetchAllArchivedGroups"
-          label="Turn on command history fetch for all archived groups"
-          valuePropName="checked"
-          extra="When enabled, /history fetch can replay WhatsApp history for any readable archived group. When disabled, use per-scope toggles."
         >
           <Switch />
         </Form.Item>

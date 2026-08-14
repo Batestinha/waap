@@ -233,15 +233,13 @@ describe('ScopeDuplicationService', () => {
       archiveAllManagedGroups: false,
       archivePrivateChats: false,
       communityMemberAccess: false,
-      historyFetchAllArchivedGroups: true,
       retentionDays: 91,
       scopeIds: ['unrelated', SOURCE_ID],
       scopePolicies: {
         unrelated: { includeCommands: true },
         [SOURCE_ID]: {
           includePrivateChats: true,
-          includeBotMessages: true,
-          historyFetchEnabled: true
+          includeBotMessages: true
         }
       }
     } satisfies ChatArchivePolicy;
@@ -256,8 +254,7 @@ describe('ScopeDuplicationService', () => {
         ...policy.scopePolicies,
         [DESTINATION_ID]: {
           includePrivateChats: true,
-          includeBotMessages: true,
-          historyFetchEnabled: true
+          includeBotMessages: true
         }
       }
     });
@@ -265,7 +262,6 @@ describe('ScopeDuplicationService', () => {
       archiveAllManagedGroups: false,
       archivePrivateChats: false,
       communityMemberAccess: false,
-      historyFetchAllArchivedGroups: true,
       retentionDays: 91
     });
   });

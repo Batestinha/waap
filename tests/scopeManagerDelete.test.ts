@@ -25,7 +25,7 @@ describe('ScopeManager.deleteScope', () => {
               scopePolicies: {
                 'scope-root': { includeBotMessages: true },
                 unrelated: { includeCommands: true },
-                'scope-child': { historyFetchEnabled: true }
+                'scope-child': { includePrivateChats: true }
               }
             }
           }

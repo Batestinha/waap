@@ -4003,10 +4003,10 @@ describe('operator console', () => {
     expect(scopesPage).not.toContain("preferredColumns={['id', 'kind', 'name'");
     expect(scopesPage).not.toContain("setFieldValue('scopeId'");
     expect(app).toContain('Community member archive access');
-    expect(app).toContain('Command history fetch');
+    expect(app).not.toContain('Command history fetch');
     expect(app).toContain('Global toggle enabled: chat archiving is on for all group scopes.');
     expect(app).toContain('Global toggle enabled: community member access is on for all managed community scopes.');
-    expect(app).toContain('Global toggle enabled: /history fetch is on for all archived groups.');
+    expect(app).not.toContain('Global toggle enabled: /history fetch is on for all archived groups.');
     expect(app).toContain('Leave blank for indefinite message/search retention.');
     expect(scopesPage).toContain("stringValue(storage.path) !== 'enabled'");
     expect(scopesPage).toContain("confirmTitle: 'Enable plugin for scope'");
