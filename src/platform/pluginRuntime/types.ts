@@ -94,6 +94,7 @@ export interface PluginCommandContext {
   resolveStableIdentityById?(identityId: string): Promise<StableIdentityAddressResolution>;
   protectedWidsForActions?(): Promise<string[]>;
   pollVoteReadbackFor?(pollWaMsgId: string, options?: PollVoteReadbackOptions): Promise<PollVoteReadback>;
+  releasePollSendReceipt?(chatId: string, idempotencyKey: string): Promise<boolean>;
   communityGroupWidForScope?(scopeId: string): Promise<string | undefined>;
   communityAnnouncementGroupWidForScope?(scopeId: string): Promise<string | undefined>;
   communityParentGroupWidForGroup?(groupWid: string): Promise<string | undefined>;

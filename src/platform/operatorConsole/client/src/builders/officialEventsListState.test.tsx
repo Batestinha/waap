@@ -6,14 +6,25 @@ import {
   officialEventStatusCounts,
   officialEventStatusFilter,
   officialEventStatusesSelected,
+  officialEventTerminationDeletionWarning,
   officialEventsVisibleList
 } from './officialEventsListState';
 
 const EVENTS: JsonRecord[] = [
-  event('scheduled-later', 'active', '2026-09-20T09:00:00.000Z', { title: 'Climbing in Sintra' }),
-  event('failed-middle', 'failed', '2026-09-15T09:00:00.000Z', { actorLabel: 'Morgan' }),
-  event('completed-sooner', 'completed', '2026-09-10T09:00:00.000Z'),
-  event('cancelled-earlier', 'cancelled', '2026-09-05T09:00:00.000Z')
+  event('scheduled-later', 'active', '2026-09-20T09:00:00.000Z', {
+    title: 'Climbing in Sintra',
+    groupLifecycleStatus: 'poll_open'
+  }),
+  event('failed-middle', 'failed', '2026-09-15T09:00:00.000Z', {
+    actorLabel: 'Morgan',
+    groupLifecycleStatus: 'none'
+  }),
+  event('completed-sooner', 'completed', '2026-09-10T09:00:00.000Z', {
+    groupLifecycleStatus: 'cleaned'
+  }),
+  event('cancelled-earlier', 'cancelled', '2026-09-05T09:00:00.000Z', {
+    groupLifecycleStatus: 'poll_closed'
+  })
 ];
 
 describe('operator-console official Events list state', () => {
@@ -46,6 +57,21 @@ describe('operator-console official Events list state', () => {
       statusVisibility: DEFAULT_OFFICIAL_EVENT_STATUS_VISIBILITY,
       sortOrder: DEFAULT_OFFICIAL_EVENTS_SORT_ORDER
     }).map((candidate) => candidate.id)).toEqual(['scheduled-later', 'failed-middle']);
+  });
+
+  it('classifies cleanup lifecycle states instead of treating every completed event as cleaned', () => {
+    expect(officialEventStatusFilter(event('awaiting-cleanup', 'completed', '2026-09-01T09:00:00.000Z', {
+      groupLifecycleStatus: 'poll_closed'
+    }))).toBe('scheduled');
+    expect(officialEventStatusFilter(event('active-cleanup-failure', 'active', '2026-09-01T09:00:00.000Z', {
+      groupLifecycleStatus: 'cleanup_failed'
+    }))).toBe('failed');
+    expect(officialEventStatusFilter(event('completed-cleanup-failure', 'completed', '2026-09-01T09:00:00.000Z', {
+      groupLifecycleStatus: 'cleanup_failed'
+    }))).toBe('failed');
+    expect(officialEventStatusFilter(event('actually-cleaned', 'completed', '2026-09-01T09:00:00.000Z', {
+      groupLifecycleStatus: 'cleaned'
+    }))).toBe('cleanedUp');
   });
 
   it('composes status filters with search across readable labels and stable IDs', () => {
@@ -149,6 +175,26 @@ describe('operator-console official Events list state', () => {
       statusVisibility: noneVisible,
       sortOrder: 'starts_desc'
     })).toEqual([]);
+  });
+
+  it('warns when termination could not remove every WhatsApp event artifact', () => {
+    expect(officialEventTerminationDeletionWarning({
+      announcementMessageDeletion: {
+        failed: [{ messageId: 'poll-1' }, { messageId: 'announcement-1' }]
+      }
+    })).toBe('Event terminated, but 2 WhatsApp event messages could not be deleted.');
+    expect(officialEventTerminationDeletionWarning({
+      announcementMessageDeletion: {
+        failed: [],
+        skippedReason: 'message_delete_unavailable'
+      }
+    })).toBe('Event terminated, but message deletion is unavailable for this runtime.');
+    expect(officialEventTerminationDeletionWarning({
+      announcementMessageDeletion: {
+        failed: [],
+        deleted: [{ messageId: 'poll-1' }]
+      }
+    })).toBeUndefined();
   });
 });
 

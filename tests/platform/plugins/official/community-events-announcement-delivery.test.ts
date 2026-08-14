@@ -23,10 +23,13 @@ import {
 import {
   eventsDatabase,
   claimEventAnnouncementDelivery,
+  claimEventCancellationCleanup,
+  claimEventCleanup,
   getEventEditRepair,
   getEventAnnouncementDeliveryClaim,
   insertEvent,
   listEventAnnouncementMessages,
+  releaseEventCleanupClaim,
   updateEventStructuredData,
   type NewStoredEventRecord,
   type StoredEventRecord
@@ -303,6 +306,178 @@ describe('official.community-events edit-announcement persistence', () => {
     expect(sender.sendText).toHaveBeenCalledTimes(2);
   });
 
+  it('retries a persisted poll-published calendar hint with the same delivery key until repair completes', async () => {
+    const rootDir = await mkdtemp(path.join(os.tmpdir(), 'community-events-edit-calendar-hint-recovery-'));
+    roots.push(rootDir);
+    const options = {
+      rootDir,
+      whatsAppAccountId: 'account-1',
+      pluginId: EVENTS_PLUGIN_ID,
+      declarations: eventsDatabases
+    };
+    await migratePluginDatabases({
+      ...options,
+      packageDir: path.resolve('src/plugins/official/community-events')
+    });
+    const registry = createPluginDatabaseRegistry(options);
+    registries.push(registry);
+    const db = eventsDatabase(registry);
+    const event = eventFixture();
+    insertEvent(db, event);
+    const operationId = 'flow-edit-calendar-hint';
+    const updatedAt = '2026-08-01T09:00:00.001Z';
+    const { announcementIntent: _announcementIntent, repairIntent: _repairIntent, ...update } =
+      structuredUpdate(event, {
+        operationId,
+        updatedAt,
+        groupTitle: 'Updated Bouldering',
+        announcementText: 'unused',
+        idempotencyKey: 'unused'
+      });
+    expect(updateEventStructuredData(db, {
+      ...update,
+      repairIntent: {
+        operationId,
+        scopeId: event.scopeId,
+        targetGroupTitle: 'Updated Bouldering',
+        calendarId: 'events',
+        calendarHintDeliveryKey: operationId,
+        calendarHintLocale: 'en'
+      }
+    })).toBe(true);
+
+    const baseConfig = parseEventsConfig({});
+    const profile = baseConfig.eventProfiles[0]!;
+    const calendar = baseConfig.calendars[0]!;
+    const config = parseEventsConfig({
+      ...baseConfig,
+      calendars: [{
+        ...calendar,
+        enabled: true,
+        subscriptionToken: 'calendar-token'
+      }],
+      eventProfiles: [{
+        ...profile,
+        calendar: {
+          ...profile.calendar,
+          hint: {
+            ...profile.calendar.hint,
+            sendOnPollPublished: true,
+            template: 'Calendar: {calendarSubscriptionUrl}'
+          }
+        }
+      }]
+    });
+    const sender = {
+      sendText: vi.fn()
+        .mockRejectedValueOnce(new Error('hint transport unavailable'))
+        .mockResolvedValueOnce({ messageId: 'stable-calendar-hint-id' }),
+      setGroupSubject: vi.fn().mockResolvedValue(undefined)
+    };
+    const runtimeConfig = {
+      ...appConfig(rootDir),
+      RUNTIME_BINDING_ID: 'runtime-1',
+      OPERATOR_CONSOLE_PUBLIC_ORIGIN: 'https://operator.example'
+    } as AppConfig;
+    const publishCalendar = vi.fn().mockResolvedValue(undefined);
+
+    await expect(repairEventEdit({
+      appConfig: runtimeConfig,
+      db,
+      operationId,
+      configFor: async () => config,
+      sender,
+      publishCalendar
+    })).resolves.toMatchObject({
+      status: 'pending',
+      failures: ['calendar_hint: delivery failed']
+    });
+    expect(getEventAnnouncementDeliveryClaim(db, event.id, 'calendar_hint', operationId))
+      .toMatchObject({ status: 'uncertain' });
+
+    await expect(repairEventEdit({
+      appConfig: runtimeConfig,
+      db,
+      operationId,
+      configFor: async () => config,
+      sender,
+      publishCalendar
+    })).resolves.toEqual({ status: 'completed', failures: [] });
+
+    expect(sender.sendText).toHaveBeenCalledTimes(2);
+    expect(sender.sendText.mock.calls.map(([, , sendOptions]) => sendOptions)).toEqual([
+      { idempotencyKey: `community-events:calendar_hint:${event.id}:${operationId}` },
+      { idempotencyKey: `community-events:calendar_hint:${event.id}:${operationId}` }
+    ]);
+    expect(getEventAnnouncementDeliveryClaim(db, event.id, 'calendar_hint', operationId))
+      .toMatchObject({ status: 'sent', messageId: 'stable-calendar-hint-id' });
+    expect(getEventEditRepair(db, operationId)).toMatchObject({ status: 'completed' });
+    expect(listEventAnnouncementMessages(db, event.id)).toContainEqual(expect.objectContaining({
+      kind: 'calendar_hint',
+      deliveryKey: operationId,
+      messageId: 'stable-calendar-hint-id'
+    }));
+  });
+
+  it('delivers a frozen announcement-only repair without loading unavailable config', async () => {
+    const rootDir = await mkdtemp(path.join(os.tmpdir(), 'community-events-announcement-only-repair-'));
+    roots.push(rootDir);
+    const options = {
+      rootDir,
+      whatsAppAccountId: 'account-1',
+      pluginId: EVENTS_PLUGIN_ID,
+      declarations: eventsDatabases
+    };
+    await migratePluginDatabases({
+      ...options,
+      packageDir: path.resolve('src/plugins/official/community-events')
+    });
+    const registry = createPluginDatabaseRegistry(options);
+    registries.push(registry);
+    const db = eventsDatabase(registry);
+    const event: NewStoredEventRecord & StoredEventRecord = {
+      ...eventFixture(),
+      calendarId: null,
+      calendarOwnershipStatus: 'none'
+    };
+    insertEvent(db, event);
+    const operationId = 'flow-edit-announcement-only';
+    const update = structuredUpdate(event, {
+      operationId,
+      updatedAt: '2026-08-01T09:00:00.001Z',
+      groupTitle: 'Announcement only edit',
+      announcementText: 'Frozen announcement',
+      idempotencyKey: 'event-edit:announcement-only'
+    });
+    expect(updateEventStructuredData(db, {
+      ...update,
+      repairIntent: {
+        ...update.repairIntent,
+        calendarId: ''
+      }
+    })).toBe(true);
+    const configFor = vi.fn().mockRejectedValue(new Error('config unavailable'));
+    const sender = {
+      sendText: vi.fn().mockResolvedValue({ messageId: 'announcement-only-message' }),
+      setGroupSubject: vi.fn().mockResolvedValue(undefined)
+    };
+
+    await expect(repairEventEdit({
+      appConfig: appConfig(rootDir),
+      db,
+      operationId,
+      configFor,
+      sender
+    })).resolves.toEqual({ status: 'completed', failures: [] });
+
+    expect(configFor).not.toHaveBeenCalled();
+    expect(sender.sendText).toHaveBeenCalledWith(
+      'announce@g.us',
+      'Frozen announcement',
+      { idempotencyKey: 'event-edit:announcement-only' }
+    );
+  });
+
   it('serializes a newer edit behind a pending repair and supersedes a stale repair without external writes', async () => {
     const rootDir = await mkdtemp(path.join(os.tmpdir(), 'community-events-stale-repair-'));
     roots.push(rootDir);
@@ -356,17 +531,107 @@ describe('official.community-events edit-announcement persistence', () => {
       sendText: vi.fn().mockResolvedValue({ messageId: 'must-not-send' }),
       setGroupSubject: vi.fn().mockResolvedValue(undefined)
     };
+    const configFor = vi.fn().mockRejectedValue(new Error('stale config unavailable'));
     await expect(repairEventEdit({
       appConfig: appConfig(rootDir),
       db,
       operationId: firstOperation,
-      configFor: async () => disabledCalendarConfig(),
+      configFor,
       sender
     })).resolves.toEqual({ status: 'completed', failures: [] });
+    expect(configFor).not.toHaveBeenCalled();
     expect(sender.sendText).not.toHaveBeenCalled();
     expect(sender.setGroupSubject).not.toHaveBeenCalled();
     expect(getEventAnnouncementDeliveryClaim(db, event.id, 'event_edit', firstOperation))
       .toMatchObject({ status: 'superseded' });
+  });
+
+  it('holds an execution lease while setting a subgroup subject so cancellation cannot dismantle it', async () => {
+    const rootDir = await mkdtemp(path.join(os.tmpdir(), 'community-events-edit-repair-lease-'));
+    roots.push(rootDir);
+    const options = {
+      rootDir,
+      whatsAppAccountId: 'account-1',
+      pluginId: EVENTS_PLUGIN_ID,
+      declarations: eventsDatabases
+    };
+    await migratePluginDatabases({
+      ...options,
+      packageDir: path.resolve('src/plugins/official/community-events')
+    });
+    const registry = createPluginDatabaseRegistry(options);
+    registries.push(registry);
+    const db = eventsDatabase(registry);
+    const event = {
+      ...eventFixture(),
+      subgroupChatId: 'event-group@g.us',
+      subgroupTitle: 'Bouldering in Sintra'
+    };
+    insertEvent(db, event);
+    const operationId = 'flow-edit-subject-lease';
+    const updatedAt = '2026-08-01T09:00:00.001Z';
+    expect(updateEventStructuredData(db, structuredUpdate(event, {
+      operationId,
+      updatedAt,
+      groupTitle: 'Updated subgroup title',
+      announcementText: 'The subgroup title changed.',
+      idempotencyKey: 'event-edit:subject-lease'
+    }))).toBe(true);
+
+    let releaseSubject!: () => void;
+    let subjectStarted!: () => void;
+    const subjectStart = new Promise<void>((resolve) => {
+      subjectStarted = resolve;
+    });
+    const subjectRelease = new Promise<void>((resolve) => {
+      releaseSubject = resolve;
+    });
+    const sender = {
+      sendText: vi.fn().mockResolvedValue({ messageId: 'subject-lease-announcement' }),
+      setGroupSubject: vi.fn(async () => {
+        subjectStarted();
+        await subjectRelease;
+      })
+    };
+    const repair = repairEventEdit({
+      appConfig: appConfig(rootDir),
+      db,
+      operationId,
+      configFor: async () => disabledCalendarConfig(),
+      sender
+    });
+
+    await subjectStart;
+    expect(getEventEditRepair(db, operationId)).toMatchObject({
+      status: 'pending',
+      executionClaimId: expect.stringMatching(/^evteditrepair-/),
+      executionLeaseExpiresAt: expect.any(String)
+    });
+    expect(claimEventCancellationCleanup(db, {
+      eventId: event.id,
+      expectedUpdatedAt: updatedAt
+    })).toBeUndefined();
+    expect(claimEventCleanup(db, {
+      eventId: event.id,
+      expectedUpdatedAt: updatedAt,
+      expectedCleanupAt: event.cleanupAt,
+      allowBeforeDeadline: true
+    })).toBeUndefined();
+
+    releaseSubject();
+    await expect(repair).resolves.toEqual({ status: 'completed', failures: [] });
+    expect(getEventEditRepair(db, operationId)).toMatchObject({ status: 'completed' });
+    expect(getEventEditRepair(db, operationId)).not.toHaveProperty('executionClaimId');
+
+    const cancellationClaim = claimEventCancellationCleanup(db, {
+      eventId: event.id,
+      expectedUpdatedAt: updatedAt
+    });
+    expect(cancellationClaim).toBeDefined();
+    expect(releaseEventCleanupClaim(db, {
+      eventId: event.id,
+      claimId: cancellationClaim!.claimId
+    })).toBe(true);
   });
 
   it('delegates calendar repair serialization to the central publication writer', async () => {
@@ -536,7 +801,7 @@ function appConfig(rootDir: string): AppConfig {
   } as AppConfig;
 }
 
-function eventFixture(): NewStoredEventRecord {
+function eventFixture(): NewStoredEventRecord & StoredEventRecord {
   return {
     id: 'event-1',
     scopeId: 'scope-1',
@@ -553,6 +818,7 @@ function eventFixture(): NewStoredEventRecord {
     actorWid: 'creator@c.us',
     actorLabel: 'Creator',
     announcementGroupWid: 'announce@g.us',
+    pollGeneration: 1,
     pollOptions: [],
     responseClasses: [],
     answers: { place: 'Sintra', style: 'Bouldering' },

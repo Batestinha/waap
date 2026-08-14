@@ -956,13 +956,13 @@
         "subgroups"
       ],
       "dataStored": [
-        "Plugin-owned SQLite event records, poll votes, event subgroup participants, lifecycle logs, and a durable subgroup-suggestion conversion ledger containing scoped group identifiers, authoritative creator identity references, flow-session references, and retry state."
+        "Plugin-owned SQLite event records, poll votes, event subgroup participants, lifecycle logs, durable poll-replacement operations containing edited event data, editor identity references, WhatsApp message identifiers, and retry state, and a durable subgroup-suggestion conversion ledger containing scoped group identifiers, authoritative creator identity references, flow-session references, and retry state."
       ],
       "versions": [
         {
-          "version": "0.8.4",
+          "version": "0.9.0",
           "coreApiRange": ">=0.2.0",
-          "dataVersion": "11",
+          "dataVersion": "12",
           "source": {
             "kind": "directory",
             "uri": "file:///app/src/plugins/official-catalog/community-events"
@@ -1141,13 +1141,17 @@
             "events.create.climbing"
           ],
           "requiredBotCapabilities": [],
-          "dangerousActions": [],
+          "dangerousActions": [
+            "message.delete"
+          ],
           "backgroundJobs": [
             "event.close",
             "event.provisioningRecovery",
             "event.unplannedFinalization",
             "event.cleanup",
+            "event.announcementDelivery",
             "event.editRepair",
+            "event.pollReplacement",
             "event.weatherForecast",
             "event.questionKeyRenameRecovery",
             "event.suggestionReconcile"
@@ -1270,7 +1274,7 @@
           "dependencies": [
             {
               "pluginId": "official.doas",
-              "versionRange": ">=0.1.0"
+              "versionRange": ">=0.3.0"
             },
             {
               "pluginId": "official.community-subgroups",
@@ -1292,6 +1296,11 @@
               "engine": "sqlite",
               "scope": "account",
               "migrations": "migrations/events"
+            }
+          ],
+          "ownedData": [
+            {
+              "resource": "transport.poll-history"
             }
           ],
           "operatorConsole": {

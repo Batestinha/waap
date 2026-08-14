@@ -282,6 +282,7 @@ async function main(): Promise<void> {
     getCurrentBotWid: async () => transport.getCurrentBotWid().catch(() => undefined),
     isKnownContact: (wid) => transport.isKnownContact(wid),
     sendText: (chatId, text, options) => transport.sendText(chatId, text, options),
+    deleteMessage: (messageId) => transport.deleteMessage(messageId),
     setGroupSubject: (chatId, subject) => transport.setGroupSubject(chatId, subject),
     resolveIdentityAddress: (wid) => identityAddresses.resolveStableIdentity(wid),
     resolveStableIdentityById: (identityId) => identityAddresses.resolveStableIdentityById(identityId),

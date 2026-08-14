@@ -250,6 +250,7 @@ export interface PluginRuntimeContext {
     quotedMessageId?: string | undefined;
   }): Promise<void>;
   sendText?(chatId: string, text: string, options?: SendTextOptions | undefined): Promise<OutboundSendResult>;
+  deleteMessage?(messageId: string): Promise<void>;
   setGroupSubject?(chatId: string, subject: string): Promise<void>;
 }
 

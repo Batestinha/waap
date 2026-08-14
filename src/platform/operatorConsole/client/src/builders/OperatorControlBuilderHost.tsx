@@ -29,6 +29,7 @@ import {
   OFFICIAL_EVENT_STATUS_LABELS,
   officialEventStatusCounts,
   officialEventStatusesSelected,
+  officialEventTerminationDeletionWarning,
   officialEventsVisibleList,
   type OfficialEventStatusVisibility,
   type OfficialEventsSortOrder
@@ -2242,7 +2243,7 @@ function OfficialEventsCardsPanel(props: {
     }
     const title = eventDisplayTitleFromRecord(event);
     let calendarDisposition: EventTerminationCalendarDisposition = 'hidden';
-    let deleteAnnouncementMessages = false;
+    let deleteAnnouncementMessages = true;
     modal.confirm({
       title: 'Terminate event',
       content: (
@@ -2260,11 +2261,12 @@ function OfficialEventsCardsPanel(props: {
             </Space>
           </Radio.Group>
           <Checkbox
+            defaultChecked
             onChange={(change) => {
               deleteAnnouncementMessages = change.target.checked;
             }}
           >
-            Delete poll and hint messages
+            Delete event poll and announcement messages
           </Checkbox>
         </Space>
       ),
@@ -2287,7 +2289,12 @@ function OfficialEventsCardsPanel(props: {
           );
           const status = stringValue(result.status, 'unknown');
           if (status === 'cancelled') {
-            message.success('Event terminated.');
+            const deletionWarning = officialEventTerminationDeletionWarning(result);
+            if (deletionWarning) {
+              message.warning(deletionWarning);
+            } else {
+              message.success('Event terminated.');
+            }
           } else {
             message.warning(stringValue(result.reason, `Event termination returned ${status}.`));
           }

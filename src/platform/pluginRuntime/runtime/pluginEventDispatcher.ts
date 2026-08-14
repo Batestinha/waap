@@ -116,6 +116,7 @@ export interface PluginEventDispatcherDeps {
   }) => Promise<void>) | undefined;
   sendAssistantStatusText?: NonNullable<PluginRuntimeContext['sendAssistantStatusText']> | undefined;
   sendText?: NonNullable<PluginRuntimeContext['sendText']> | undefined;
+  deleteMessage?: NonNullable<PluginRuntimeContext['deleteMessage']> | undefined;
   setGroupSubject?: NonNullable<PluginRuntimeContext['setGroupSubject']> | undefined;
   dataStoreFactory?: ((pluginId: string) => PluginDataStore) | undefined;
   ephemeralStoreFactory?: ((pluginId: string) => PluginEphemeralStore) | undefined;
@@ -785,6 +786,7 @@ export class PluginEventDispatcher {
       ...(this.deps.rememberAssistantQuoteThreadMessage ? { rememberAssistantQuoteThreadMessage: this.deps.rememberAssistantQuoteThreadMessage } : {}),
       ...(this.deps.sendAssistantStatusText ? { sendAssistantStatusText: this.deps.sendAssistantStatusText } : {}),
       ...(this.deps.sendText ? { sendText: this.deps.sendText } : {}),
+      ...(this.deps.deleteMessage ? { deleteMessage: this.deps.deleteMessage } : {}),
       ...(this.deps.setGroupSubject ? { setGroupSubject: this.deps.setGroupSubject } : {}),
       configFor: async (scopeId: string, actorIdentityId?: string | undefined) =>
         (await this.deps.pluginManager.resolveConfig(pluginId, scopeId, actorIdentityId)).config,

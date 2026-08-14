@@ -40,18 +40,21 @@ export const DEFAULT_OFFICIAL_EVENT_STATUS_VISIBILITY: OfficialEventStatusVisibi
 export const DEFAULT_OFFICIAL_EVENTS_SORT_ORDER: OfficialEventsSortOrder = 'starts_desc';
 
 export function officialEventStatusFilter(event: JsonRecord): OfficialEventStatusFilter | undefined {
-  switch (event.eventStatus) {
-    case 'active':
-      return 'scheduled';
-    case 'failed':
-      return 'failed';
-    case 'completed':
-      return 'cleanedUp';
-    case 'cancelled':
-      return 'cancelled';
-    default:
-      return undefined;
+  const eventStatus = textValue(event.eventStatus);
+  const groupLifecycleStatus = textValue(event.groupLifecycleStatus);
+  if (eventStatus === 'cancelled') {
+    return 'cancelled';
   }
+  if (eventStatus === 'failed' || groupLifecycleStatus === 'cleanup_failed') {
+    return 'failed';
+  }
+  if (groupLifecycleStatus === 'cleaned') {
+    return 'cleanedUp';
+  }
+  if (eventStatus === 'active' || eventStatus === 'completed') {
+    return 'scheduled';
+  }
+  return undefined;
 }
 
 export function officialEventStatusCounts(events: readonly JsonRecord[]): Record<OfficialEventStatusFilter, number> {
@@ -88,6 +91,26 @@ export function officialEventsVisibleList<T extends JsonRecord>(
 
 export function officialEventStatusesSelected(visibility: OfficialEventStatusVisibility): boolean {
   return OFFICIAL_EVENT_STATUS_FILTERS.some((status) => visibility[status]);
+}
+
+export function officialEventTerminationDeletionWarning(result: JsonRecord): string | undefined {
+  const deletion = recordValue(result.announcementMessageDeletion);
+  const failedCount = Array.isArray(deletion.failed) ? deletion.failed.length : 0;
+  const skippedReason = textValue(deletion.skippedReason).trim();
+  if (!failedCount && !skippedReason) {
+    return undefined;
+  }
+
+  const details: string[] = [];
+  if (failedCount) {
+    details.push(`${failedCount} WhatsApp event ${failedCount === 1 ? 'message' : 'messages'} could not be deleted`);
+  }
+  if (skippedReason) {
+    details.push(skippedReason === 'message_delete_unavailable'
+      ? 'message deletion is unavailable for this runtime'
+      : `message deletion was skipped (${skippedReason.replaceAll('_', ' ')})`);
+  }
+  return `Event terminated, but ${details.join(' and ')}.`;
 }
 
 function compareOfficialEvents<T extends JsonRecord>(

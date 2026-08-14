@@ -15,6 +15,11 @@ import { MockTransportAdapter } from '../../../support/transportTypes';
 import { TransportCommunityLinkPreconditionError } from '../../../../src/platform/transport/transportErrors';
 import { eventsPlugin } from '../../../../src/plugins/official/community-events';
 import { parseEventsConfig } from '../../../../src/plugins/official/community-events/config';
+import {
+  createEventsHooks,
+  EVENT_QUEUE_HANDOFF_RECOVERY_SWEEP_MS,
+  recoverEventQueueHandoffs
+} from '../../../../src/plugins/official/community-events/hooks';
 import { eventJsonLogPath } from '../../../../src/plugins/official/community-events/log';
 import { eventsManifest, EVENTS_JOBS, EVENTS_PLUGIN_ID, eventsDatabases } from '../../../../src/plugins/official/community-events/manifest';
 import { materializeEventLifecycle } from '../../../../src/plugins/official/community-events/materialize';
@@ -22,6 +27,9 @@ import { resumeEventProvisioning } from '../../../../src/plugins/official/commun
 import {
   eventsDatabase,
   getEvent,
+  getEventAnnouncementDeliveryClaim,
+  getEventEditRepair,
+  getEventPollReplacement,
   getUnplannedEventFinalization,
   listEventsBySubgroupChatId,
   insertEvent,
@@ -39,7 +47,11 @@ import {
   COMMUNITY_SUBGROUPS_RECONCILE_CREATOR_METHOD,
   COMMUNITY_SUBGROUPS_SERVICE_ID
 } from '../../../../src/plugins/official/community-subgroups/serviceApi';
-import { DOAS_POLL_PUBLISH_METHOD, DOAS_POLL_SERVICE_ID } from '../../../../src/plugins/official/doas/serviceApi';
+import {
+  DOAS_POLL_PUBLISH_METHOD,
+  DOAS_POLL_RECONCILE_METHOD,
+  DOAS_POLL_SERVICE_ID
+} from '../../../../src/plugins/official/doas/serviceApi';
 import {
   GEOCODER_GEOCODE_METHOD,
   GEOCODER_SERVICE_ID
@@ -2088,6 +2100,434 @@ describe('official.community-events command flow startup', () => {
     }
   });
 
+  it('starts an open-poll edit and confirms that the refreshed poll restarts responses', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-07-01T12:00:00.000Z'));
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-open-poll-edit-db-'));
+    try {
+      const harness = await createCreationHarness(rootDir, parseEventsConfig({ enabled: true }));
+      try {
+        const db = eventsDatabase(harness.registry);
+        const eventId = insertEventFixture(db, {
+          id: 'evt-open-edit',
+          groupLifecycleStatus: 'poll_open',
+          pollWaMsgId: 'poll-open-edit'
+        });
+
+        const result = await harness.run(`/event edit ${eventId}`, {
+          chatId: 'source@g.us',
+          senderWid: 'creator@lid',
+          authorWid: 'creator@lid',
+          context: 'group'
+        });
+
+        expect(result.response).toMatchObject({
+          kind: 'text',
+          text: eventsManifest.defaultMessages['official.community-events.update.startedPrivate']
+        });
+        const definition = harness.flowEngine.startFlow.mock.calls[0]?.[0].definition;
+        const confirmStep = Object.values(definition.steps as Record<string, { id: string; prompt: string }>)
+          .find((step) => step.id.startsWith('confirm-'));
+        expect(confirmStep?.prompt).toContain('refreshed WhatsApp poll');
+        expect(confirmStep?.prompt).toContain('restarts all poll responses');
+      } finally {
+        harness.registry.closeAll();
+      }
+    } finally {
+      vi.useRealTimers();
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('completes a registered open-poll edit flow by swapping the poll under the same event id', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-07-01T12:00:00.000Z'));
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-open-poll-edit-complete-db-'));
+    try {
+      const baseConfig = parseEventsConfig({ enabled: true });
+      const baseProfile = baseConfig.eventProfiles[0]!;
+      const harness = await createCreationHarness(rootDir, parseEventsConfig({
+        ...baseConfig,
+        eventProfiles: [{
+          ...baseProfile,
+          eventEditAnnouncement: {
+            enabled: true,
+            template: 'OPEN EDIT {eventId} by {editorDisplayName}'
+          }
+        }]
+      }));
+      try {
+        const db = eventsDatabase(harness.registry);
+        const eventId = insertEventFixture(db, {
+          id: 'evt-open-edit-complete',
+          groupLifecycleStatus: 'poll_open',
+          pollWaMsgId: 'poll-open-edit-old',
+          eventLocation: {
+            source: 'question',
+            displayLabel: 'Sintra',
+            resolvedLabel: 'Sintra, Lisbon, Portugal',
+            latitude: 38.8029,
+            longitude: -9.3817,
+            timezone: 'Europe/Lisbon',
+            query: 'Sintra',
+            provider: 'nominatim',
+            providerRef: '12345'
+          }
+        });
+
+        await harness.run(`/event edit ${eventId}`, {
+          chatId: 'source@g.us',
+          senderWid: 'creator@lid',
+          authorWid: 'creator@lid',
+          senderDisplayName: 'Alice',
+          context: 'group'
+        });
+        const startInput = harness.flowEngine.startFlow.mock.calls.at(-1)?.[0];
+        const definition = startInput.definition;
+        let state: any = {
+          currentStepId: definition.initialStepId,
+          history: [],
+          data: startInput.initialData
+        };
+        for (const answer of ['Sintra', '2026-07-11', '10:30', 'Trad']) {
+          const resolution = resolveFlowStepInput(definition, state, answer);
+          expect(resolution.status).toBe('continue');
+          state = resolution.state;
+        }
+        const confirmation = resolveFlowStepInput(definition, state, '1');
+        expect(confirmation.status).toBe('complete');
+        harness.flowEngine.getSessionSnapshot.mockResolvedValue({
+          id: 'flow-session-1',
+          flowType: definition.flowType,
+          scopeId: 'scope-1',
+          chatId: 'creator@lid',
+          state: confirmation.state
+        });
+
+        await expect(flowCompletionHandler(harness.flowEngine, definition.flowType)({
+          flowSessionId: 'flow-session-1'
+        }, harness.activeTransport)).resolves.toBe(true);
+
+        expect(getEvent(db, eventId)).toMatchObject({
+          id: eventId,
+          pollWaMsgId: 'poll-1',
+          pollGeneration: 2,
+          groupLifecycleStatus: 'poll_open',
+          groupTitle: 'Trad in Sintra: Saturday, 11-07-26'
+        });
+        expect(harness.doasPollServiceCall).toHaveBeenCalledWith(expect.objectContaining({
+          method: DOAS_POLL_RECONCILE_METHOD
+        }));
+        expect(harness.doasPollServiceCall).toHaveBeenCalledWith(expect.objectContaining({
+          method: DOAS_POLL_PUBLISH_METHOD,
+          input: expect.objectContaining({
+            idempotencyKey: expect.stringContaining(`:${eventId}:2:`),
+            historyHoldOwner: EVENTS_PLUGIN_ID
+          })
+        }));
+        expect(harness.releasePollSendReceipt).not.toHaveBeenCalled();
+        expect(harness.activeTransport.sentMessages).toContainEqual(expect.objectContaining({
+          kind: 'deleteMessage',
+          payload: { messageId: 'poll-open-edit-old' }
+        }));
+        expect(harness.activeTransport.sentMessages.some((entry) =>
+          entry.kind === 'text' && sentTextIncludes(entry, 'Event updated:')
+        )).toBe(true);
+        expect(harness.activeTransport.sentMessages).toContainEqual({
+          chatId: 'announce@g.us',
+          kind: 'text',
+          payload: {
+            text: `OPEN EDIT ${eventId} by Alice`,
+            options: {
+              idempotencyKey: `community-events:event_edit:${eventId}:flow-session-1`
+            }
+          }
+        });
+        expect(getEventEditRepair(db, 'flow-session-1')).toMatchObject({
+          eventId,
+          status: 'completed'
+        });
+        expect(getEventAnnouncementDeliveryClaim(
+          db,
+          eventId,
+          'event_edit',
+          'flow-session-1'
+        )).toMatchObject({ status: 'sent' });
+        expect(harness.enqueuePluginJob).toHaveBeenCalledWith(expect.objectContaining({
+          jobName: EVENTS_JOBS.close,
+          payload: {
+            eventId,
+            pollGeneration: 2,
+            pollWaMsgId: 'poll-1'
+          },
+          dedupeKey: `${EVENTS_JOBS.close}:${eventId}:poll-generation:2`
+        }));
+        expect(listEventAnnouncementMessages(db, eventId)).toEqual(expect.arrayContaining([
+          expect.objectContaining({ kind: 'poll', messageId: 'poll-1' }),
+          expect.objectContaining({
+            kind: 'event_edit',
+            deliveryKey: 'flow-session-1',
+            chatId: 'announce@g.us'
+          })
+        ]));
+      } finally {
+        harness.registry.closeAll();
+      }
+    } finally {
+      vi.useRealTimers();
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps a failed open-poll edit announcement repair durable and enqueues editRepair', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-07-01T12:00:00.000Z'));
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-open-poll-edit-repair-db-'));
+    try {
+      const baseConfig = parseEventsConfig({ enabled: true });
+      const baseProfile = baseConfig.eventProfiles[0]!;
+      const harness = await createCreationHarness(rootDir, parseEventsConfig({
+        ...baseConfig,
+        eventProfiles: [{
+          ...baseProfile,
+          eventEditAnnouncement: {
+            enabled: true,
+            template: 'OPEN EDIT {eventId}'
+          }
+        }]
+      }));
+      try {
+        const db = eventsDatabase(harness.registry);
+        const eventId = insertEventFixture(db, {
+          id: 'evt-open-edit-repair',
+          groupLifecycleStatus: 'poll_open',
+          pollWaMsgId: 'poll-open-edit-repair-old',
+          eventLocation: {
+            source: 'question',
+            displayLabel: 'Sintra',
+            resolvedLabel: 'Sintra, Lisbon, Portugal',
+            latitude: 38.8029,
+            longitude: -9.3817,
+            timezone: 'Europe/Lisbon',
+            query: 'Sintra',
+            provider: 'nominatim',
+            providerRef: '12345'
+          }
+        });
+        const originalSendText = harness.activeTransport.sendText.bind(harness.activeTransport);
+        vi.spyOn(harness.activeTransport, 'sendText').mockImplementation(
+          async (chatId, text, options) => {
+            if (chatId === 'announce@g.us') {
+              throw new Error('announcement transport unavailable');
+            }
+            return originalSendText(chatId, text, options);
+          }
+        );
+
+        await completeRegisteredOpenPollEdit(harness, eventId, 'flow-session-1');
+
+        expect(getEvent(db, eventId)).toMatchObject({
+          pollWaMsgId: 'poll-1',
+          pollGeneration: 2
+        });
+        expect(getEventEditRepair(db, 'flow-session-1')).toMatchObject({
+          status: 'pending',
+          lastError: expect.stringContaining('announcement transport unavailable')
+        });
+        expect(getEventAnnouncementDeliveryClaim(
+          db,
+          eventId,
+          'event_edit',
+          'flow-session-1'
+        )).toMatchObject({ status: 'uncertain' });
+        expect(harness.enqueuePluginJob).toHaveBeenCalledWith(expect.objectContaining({
+          jobName: EVENTS_JOBS.editRepair,
+          payload: { operationId: 'flow-session-1', attempt: 0 },
+          dedupeKey: `${EVENTS_JOBS.editRepair}:flow-session-1:initial`
+        }));
+      } finally {
+        harness.registry.closeAll();
+      }
+    } finally {
+      vi.useRealTimers();
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('periodically recovers a durable pending replacement when its initial queue handoff fails', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-07-01T12:00:00.000Z'));
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-open-poll-edit-pending-handoff-db-'));
+    try {
+      const harness = await createCreationHarness(rootDir, parseEventsConfig({ enabled: true }));
+      try {
+        const db = eventsDatabase(harness.registry);
+        const eventId = insertEventFixture(db, {
+          id: 'evt-open-edit-pending-handoff',
+          groupLifecycleStatus: 'poll_open',
+          pollWaMsgId: 'poll-open-edit-pending-handoff-old',
+          eventLocation: {
+            source: 'question',
+            displayLabel: 'Sintra',
+            resolvedLabel: 'Sintra, Lisbon, Portugal',
+            latitude: 38.8029,
+            longitude: -9.3817,
+            timezone: 'Europe/Lisbon',
+            query: 'Sintra',
+            provider: 'nominatim',
+            providerRef: '12345'
+          }
+        });
+        harness.doasPollServiceCall.mockImplementation(async (request) => {
+          if (request.method === DOAS_POLL_RECONCILE_METHOD) {
+            return { status: 'absent', providerId: 'whatsmeow' };
+          }
+          throw new Error('poll provider unavailable');
+        });
+        harness.enqueuePluginJob.mockRejectedValueOnce(new Error('queue unavailable'));
+
+        await completeRegisteredOpenPollEdit(harness, eventId, 'flow-session-1');
+
+        expect(getEvent(db, eventId)).toMatchObject({
+          pollWaMsgId: 'poll-open-edit-pending-handoff-old',
+          pollGeneration: 1,
+          groupLifecycleStatus: 'poll_open'
+        });
+        expect(getEventPollReplacement(db, 'flow-session-1')).toMatchObject({
+          status: 'pending',
+          failureCount: 1,
+          lastError: 'poll provider unavailable'
+        });
+        expect(harness.enqueuePluginJob).toHaveBeenCalledWith(expect.objectContaining({
+          jobName: EVENTS_JOBS.pollReplacement,
+          payload: { operationId: 'flow-session-1' }
+        }));
+
+        const { queueAdd } = harness;
+        queueAdd.mockClear();
+        createEventsHooks({
+          ...harness.pluginContext,
+          flowEngine: undefined,
+          logger: { error: vi.fn() }
+        } as never, {
+          recoverJobs: false,
+          recoverJobHandoffs: true
+        });
+        await vi.advanceTimersByTimeAsync(EVENT_QUEUE_HANDOFF_RECOVERY_SWEEP_MS);
+
+        expect(queueAdd).toHaveBeenCalledWith('plugin.job', {
+          type: 'plugin.job',
+          payload: expect.objectContaining({
+            pluginId: EVENTS_PLUGIN_ID,
+            jobName: EVENTS_JOBS.pollReplacement,
+            scopeId: 'scope-1',
+            payload: { operationId: 'flow-session-1' }
+          })
+        }, expect.objectContaining({
+          jobId: expect.stringContaining(`${EVENTS_JOBS.pollReplacement}%3Aflow-session-1%3Astartup%3Acore`)
+        }));
+      } finally {
+        vi.clearAllTimers();
+        harness.registry.closeAll();
+      }
+    } finally {
+      vi.useRealTimers();
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('periodically repairs close scheduling after both the direct and fallback enqueue fail', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-07-01T12:00:00.000Z'));
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-open-poll-edit-close-repair-db-'));
+    try {
+      const harness = await createCreationHarness(rootDir, parseEventsConfig({ enabled: true }));
+      try {
+        const db = eventsDatabase(harness.registry);
+        const eventId = insertEventFixture(db, {
+          id: 'evt-open-edit-close-repair',
+          groupLifecycleStatus: 'poll_open',
+          pollWaMsgId: 'poll-open-edit-close-repair-old',
+          eventLocation: {
+            source: 'question',
+            displayLabel: 'Sintra',
+            resolvedLabel: 'Sintra, Lisbon, Portugal',
+            latitude: 38.8029,
+            longitude: -9.3817,
+            timezone: 'Europe/Lisbon',
+            query: 'Sintra',
+            provider: 'nominatim',
+            providerRef: '12345'
+          }
+        });
+        let closeRejected = false;
+        let fallbackRejected = false;
+        harness.enqueuePluginJob.mockImplementation(async (request) => {
+          if (request.jobName === EVENTS_JOBS.close && !closeRejected) {
+            closeRejected = true;
+            throw new Error('close queue unavailable');
+          }
+          if (
+            request.jobName === EVENTS_JOBS.pollReplacement &&
+            request.dedupeKey.includes(':close-repair:') &&
+            !fallbackRejected
+          ) {
+            fallbackRejected = true;
+            throw new Error('fallback queue unavailable');
+          }
+        });
+
+        await completeRegisteredOpenPollEdit(harness, eventId, 'flow-session-1');
+
+        expect(getEvent(db, eventId)).toMatchObject({
+          pollWaMsgId: 'poll-1',
+          pollGeneration: 2,
+          groupLifecycleStatus: 'poll_open'
+        });
+        expect(harness.enqueuePluginJob).toHaveBeenCalledWith(expect.objectContaining({
+          jobName: EVENTS_JOBS.pollReplacement,
+          payload: { operationId: 'flow-session-1' },
+          dedupeKey: `${EVENTS_JOBS.pollReplacement}:flow-session-1:close-repair:2`
+        }));
+        expect(closeRejected).toBe(true);
+        expect(fallbackRejected).toBe(true);
+        expect(harness.activeTransport.sentMessages.some((entry) =>
+          entry.kind === 'text' && sentTextIncludes(entry, 'did not synchronize')
+        )).toBe(true);
+
+        const { queueAdd } = harness;
+        queueAdd.mockClear();
+        await expect(recoverEventQueueHandoffs({
+          ...harness.pluginContext,
+          flowEngine: undefined,
+          logger: { error: vi.fn() }
+        } as never, {
+          now: new Date('2026-07-01T12:00:30.000Z')
+        })).resolves.toBe(1);
+        expect(queueAdd).toHaveBeenCalledWith('plugin.job', {
+          type: 'plugin.job',
+          payload: expect.objectContaining({
+            pluginId: EVENTS_PLUGIN_ID,
+            jobName: EVENTS_JOBS.close,
+            scopeId: 'scope-1',
+            payload: {
+              eventId,
+              pollGeneration: 2,
+              pollWaMsgId: 'poll-1'
+            }
+          })
+        }, expect.objectContaining({
+          jobId: expect.stringContaining(`${EVENTS_JOBS.close}%3A${eventId}`)
+        }));
+      } finally {
+        harness.registry.closeAll();
+      }
+    } finally {
+      vi.useRealTimers();
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
   it.each([
     { label: 'cancelled', eventStatus: 'cancelled', groupLifecycleStatus: 'poll_closed' },
     { label: 'failed', eventStatus: 'failed', groupLifecycleStatus: 'poll_closed' },
@@ -3505,6 +3945,44 @@ describe('official.community-events command flow startup', () => {
   });
 });
 
+async function completeRegisteredOpenPollEdit(
+  harness: Awaited<ReturnType<typeof createCreationHarness>>,
+  eventId: string,
+  flowSessionId: string
+): Promise<void> {
+  await harness.run(`/event edit ${eventId}`, {
+    chatId: 'source@g.us',
+    senderWid: 'creator@lid',
+    authorWid: 'creator@lid',
+    senderDisplayName: 'Alice',
+    context: 'group'
+  });
+  const startInput = harness.flowEngine.startFlow.mock.calls.at(-1)?.[0];
+  const definition = startInput.definition;
+  let state: any = {
+    currentStepId: definition.initialStepId,
+    history: [],
+    data: startInput.initialData
+  };
+  for (const answer of ['Sintra', '2026-07-11', '10:30', 'Trad']) {
+    const resolution = resolveFlowStepInput(definition, state, answer);
+    expect(resolution.status).toBe('continue');
+    state = resolution.state;
+  }
+  const confirmation = resolveFlowStepInput(definition, state, '1');
+  expect(confirmation.status).toBe('complete');
+  harness.flowEngine.getSessionSnapshot.mockResolvedValue({
+    id: flowSessionId,
+    flowType: definition.flowType,
+    scopeId: 'scope-1',
+    chatId: 'creator@lid',
+    state: confirmation.state
+  });
+  await expect(flowCompletionHandler(harness.flowEngine, definition.flowType)({
+    flowSessionId
+  }, harness.activeTransport)).resolves.toBe(true);
+}
+
 function i18nForEvents(): I18nService {
   const i18n = new I18nService();
   i18n.registerDefaultCatalog(i18n.getDefaultLocale(), eventsManifest.messageNamespace, eventsManifest.defaultMessages);
@@ -3662,7 +4140,11 @@ async function createCreationHarness(
     })
   };
   const activeTransport = new MockTransportAdapter();
-  const doasPollServiceCall = vi.fn().mockResolvedValue({ messageId: 'poll-1' });
+  const doasPollServiceCall = vi.fn(async (request: PluginServiceCallInput) =>
+    request.method === DOAS_POLL_RECONCILE_METHOD
+      ? { status: 'absent', providerId: 'whatsmeow' }
+      : { messageId: 'poll-1' });
+  const releasePollSendReceipt = vi.fn().mockResolvedValue(true);
   const createSubgroupServiceCall = options.subgroupServiceCall ??
     vi.fn(successfulCommunitySubgroupServiceCall);
   const pluginServiceCall = vi.fn(async (request: PluginServiceCallInput) => {
@@ -3691,6 +4173,7 @@ async function createCreationHarness(
 
   const dataStore = new MemoryPluginDataStore();
   const enqueuePluginJob = vi.fn().mockResolvedValue(undefined);
+  const queueAdd = vi.fn().mockResolvedValue(undefined);
   const pluginContext = {
     router,
     permissions: {} as never,
@@ -3701,7 +4184,7 @@ async function createCreationHarness(
       OPERATOR_CONSOLE_PUBLIC_ORIGIN: 'https://operator.example'
     } as never,
     flowEngine: flowEngine as never,
-    queue: { add: vi.fn().mockResolvedValue(undefined) } as never,
+    queue: { add: queueAdd } as never,
     i18n: i18nForEvents(),
     pluginId: EVENTS_PLUGIN_ID,
     manifest: eventsManifest,
@@ -3709,6 +4192,7 @@ async function createCreationHarness(
     ephemeralStore,
     databases: registry,
     services: { call: pluginServiceCall },
+    releasePollSendReceipt,
     configFor: vi.fn().mockResolvedValue(config),
     enabledFor: vi.fn().mockResolvedValue(true),
     setConfig: vi.fn().mockResolvedValue(undefined),
@@ -3841,9 +4325,11 @@ async function createCreationHarness(
     cancellationRegistrations,
     pluginServiceCall,
     doasPollServiceCall,
+    releasePollSendReceipt,
     createSubgroupServiceCall,
     dataStore,
     enqueuePluginJob,
+    queueAdd,
     pluginContext,
     startEventFlowToLocationPrompt,
     completeEventFlow,

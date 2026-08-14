@@ -4,7 +4,7 @@
   "name": "Community Events",
   "description": "Guided event polls, unplanned event groups, event subgroup lifecycle, and scoped calendar export for managed communities.",
   "kind": "managed_group",
-  "version": "0.8.4",
+  "version": "0.9.0",
   "coreApiRange": ">=0.2.0",
   "entrypoint": "index.js",
   "messageNamespace": "official.community-events",
@@ -122,13 +122,17 @@
     "events.create.climbing"
   ],
   "requiredBotCapabilities": [],
-  "dangerousActions": [],
+  "dangerousActions": [
+    "message.delete"
+  ],
   "backgroundJobs": [
     "event.close",
     "event.provisioningRecovery",
     "event.unplannedFinalization",
     "event.cleanup",
+    "event.announcementDelivery",
     "event.editRepair",
+    "event.pollReplacement",
     "event.weatherForecast",
     "event.questionKeyRenameRecovery",
     "event.suggestionReconcile"
@@ -251,7 +255,7 @@
   "dependencies": [
     {
       "pluginId": "official.doas",
-      "versionRange": ">=0.1.0"
+      "versionRange": ">=0.3.0"
     },
     {
       "pluginId": "official.community-subgroups",
@@ -275,7 +279,12 @@
       "migrations": "migrations/events"
     }
   ],
-  "dataVersion": "11",
+  "ownedData": [
+    {
+      "resource": "transport.poll-history"
+    }
+  ],
+  "dataVersion": "12",
   "assistant": {
     "summary": "Guided event creation with scoped polls, unplanned attendee subgroups, and calendar export.",
     "useCases": [

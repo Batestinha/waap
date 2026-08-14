@@ -12,6 +12,20 @@ import type { NormalizedMessage } from '../../../src/platform/transport/transpor
 import { identityAddressResolution } from '../../identityAddressTestDouble';
 
 describe('PluginEventDispatcher', () => {
+  it('exposes configured message deletion to plugin runtime contexts', async () => {
+    const deleteMessage = vi.fn().mockResolvedValue(undefined);
+    const dispatcher = dispatcherFor({
+      plugins: [plugin('deletion.plugin', [], {})],
+      manager: managerMock({ enabled: { 'deletion.plugin': true } }),
+      actionExecutor: actionExecutorMock(),
+      deleteMessage
+    });
+
+    const context = dispatcher.runtimeContextForPlugin('deletion.plugin');
+    await expect(context.deleteMessage?.('message-1')).resolves.toBeUndefined();
+    expect(deleteMessage).toHaveBeenCalledWith('message-1');
+  });
+
   it('reveals a private message only to the single opted-in plugin that owns its persisted route', async () => {
     const receivedAt = new Date('2026-08-03T12:00:00.000Z');
     const resolveOwnerRoute = vi.fn().mockResolvedValue({
@@ -832,6 +846,7 @@ function dispatcherFor(input: {
   exportChatArchiveSet?: ReturnType<typeof vi.fn> | undefined;
   services?: PluginServiceRegistryProvider | undefined;
   releasePollSendReceipt?: ReturnType<typeof vi.fn> | undefined;
+  deleteMessage?: ReturnType<typeof vi.fn> | undefined;
 }) {
   return new PluginEventDispatcher({
     plugins: input.plugins,
@@ -865,6 +880,7 @@ function dispatcherFor(input: {
     ...(input.releasePollSendReceipt
       ? { releasePollSendReceipt: input.releasePollSendReceipt }
       : {}),
+    ...(input.deleteMessage ? { deleteMessage: input.deleteMessage } : {}),
     ...(input.exportChatArchive ? { exportChatArchive: input.exportChatArchive as never } : {}),
     ...(input.exportChatArchiveSet ? { exportChatArchiveSet: input.exportChatArchiveSet as never } : {}),
     ...(input.services ? { services: input.services as never } : {})

@@ -5934,7 +5934,7 @@ describe('operator console', () => {
         actorLabel: 'Operator Console',
         reason: 'operator requested termination',
         calendarDisposition: 'hidden',
-        deleteAnnouncementMessages: false
+        deleteAnnouncementMessages: true
       }),
       headers: expect.objectContaining({
         'x-wa-bot-admin-token': 'bot-a-token'

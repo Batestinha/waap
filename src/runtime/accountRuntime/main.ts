@@ -815,6 +815,7 @@ async function main(): Promise<void> {
       });
     },
     sendText: (chatId, text, options) => transport.sendText(chatId, text, options),
+    deleteMessage: (messageId) => transport.deleteMessage(messageId),
     setGroupSubject: (chatId, subject) => transport.setGroupSubject(chatId, subject),
     dataStoreFactory: (pluginId) => new PrismaPluginDataStore(pluginId, prisma, {
       whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID
@@ -2110,6 +2111,14 @@ async function main(): Promise<void> {
       resolveIdentityReference: (reference: string) => identityAddresses.resolveStableIdentityReference(reference),
       resolveStableIdentityById: (identityId: string) => identityAddresses.resolveStableIdentityById(identityId),
       pollVoteReadbackFor: (pollWaMsgId, options) => transport.getPollVotes(pollWaMsgId, options),
+      releasePollSendReceipt: (chatId, idempotencyKey) => {
+        if (!transport.releasePollSendReceipt) {
+          throw new Error('Authoritative whatsmeow poll history release is unavailable.');
+        }
+        return transport.releasePollSendReceipt(chatId, idempotencyKey, pluginId, {
+          requiredProviderId: 'whatsmeow'
+        });
+      },
       protectedWidsForActions: async () => {
         const [ownerWid, subowners] = await Promise.all([
           ownerManager.getOwnerWid(),
@@ -3184,7 +3193,7 @@ const runtimeActionSchemas = {
     eventId: z.string().trim().min(1),
     reason: z.string().trim().min(1).max(500).optional(),
     calendarDisposition: z.enum(['cancelled', 'hidden']).default('hidden'),
-    deleteAnnouncementMessages: z.boolean().default(false),
+    deleteAnnouncementMessages: z.boolean().default(true),
     actorWid: z.string().trim().min(1).optional(),
     actorLabel: z.string().trim().min(1).optional()
   }).strict(),

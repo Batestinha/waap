@@ -295,7 +295,7 @@ const eventTerminateInputSchema = eventScopeRuntimeParamsSchema.extend({
   confirm: z.literal(true),
   reason: z.string().trim().min(1).max(500).optional(),
   calendarDisposition: z.enum(['cancelled', 'hidden']).default('hidden'),
-  deleteAnnouncementMessages: z.boolean().default(false)
+  deleteAnnouncementMessages: z.boolean().default(true)
 }).strict();
 const eventCalendarDispositionInputSchema = eventScopeRuntimeParamsSchema.extend({
   eventId: z.string().trim().min(1),
@@ -3300,7 +3300,10 @@ export class OperatorConsoleOperationsService {
       runtimeBindingId,
       calendarDisposition,
       deleteAnnouncementMessages,
-      resultStatus: isRecord(result) ? result.status : undefined
+      resultStatus: isRecord(result) ? result.status : undefined,
+      announcementMessageDeletion: isRecord(result)
+        ? result.announcementMessageDeletion
+        : undefined
     });
     return {
       scopeId,

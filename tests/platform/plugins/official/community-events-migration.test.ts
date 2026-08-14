@@ -672,8 +672,14 @@ describe('official.community-events event-record migrations', () => {
     await migratePluginDatabases({ ...migrationOptions, packageDir: prePrincipalPackageDir });
     const registry = createPluginDatabaseRegistry(migrationOptions);
     const db = eventsDatabase(registry);
-    insertEvent(db, migrationEvent('legacy-creator-outcomes', 'failed', 'none', 'paused'));
-    insertEvent(db, migrationEvent('legacy-actorless-outcome', 'failed', 'none', 'paused'));
+    insertPrePollReplacementEvent(
+      db,
+      migrationEvent('legacy-creator-outcomes', 'failed', 'none', 'paused')
+    );
+    insertPrePollReplacementEvent(
+      db,
+      migrationEvent('legacy-actorless-outcome', 'failed', 'none', 'paused')
+    );
     db.run('DROP TRIGGER event_records_actor_identity_update_guard');
     db.run(
       'UPDATE event_records SET actor_identity_id = NULL WHERE id = ?',
@@ -972,7 +978,7 @@ describe('official.community-events event-record migrations', () => {
       voteRowsAfter: 2,
       voteTableRebuilt: false
     });
-    expect(eventsPlugin.manifest.dataVersion).toBe('11');
+    expect(eventsPlugin.manifest.dataVersion).toBe('12');
     migratedRegistry.closeAll();
   });
 });
@@ -1102,6 +1108,55 @@ function insertPreCalendarOwnershipEvent(
     '2026-07-10T10:00:00.000Z',
     '2026-07-10T10:00:00.000Z',
     input.error ?? null
+  );
+}
+
+function insertPrePollReplacementEvent(
+  db: ReturnType<typeof eventsDatabase>,
+  event: NewStoredEventRecord
+): void {
+  db.run(
+    `INSERT INTO event_records (
+      id, scope_id, profile_id, profile_revision, profile_label, origin,
+      event_status, group_lifecycle_status, calendar_status, calendar_id,
+      calendar_ownership_status, actor_identity_id, actor_wid, actor_label,
+      announcement_group_wid, poll_wa_msg_id, poll_question, poll_options_json,
+      response_classes_json, answers_json, starts_at, starts_at_utc, timezone,
+      close_at, cleanup_at, group_title, calendar_duration_minutes,
+      subgroup_chat_id, subgroup_title, created_at, updated_at, error
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    event.id,
+    event.scopeId,
+    event.profileId,
+    event.profileRevision,
+    event.profileLabel,
+    event.origin,
+    event.eventStatus,
+    event.groupLifecycleStatus,
+    event.calendarStatus,
+    event.calendarId ?? null,
+    event.calendarOwnershipStatus,
+    event.actorIdentityId,
+    event.actorWid,
+    event.actorLabel,
+    event.announcementGroupWid ?? null,
+    event.pollWaMsgId ?? null,
+    event.pollQuestion ?? null,
+    JSON.stringify(event.pollOptions),
+    JSON.stringify(event.responseClasses),
+    JSON.stringify(event.answers),
+    event.startsAt,
+    event.startsAtUtc || event.startsAt,
+    event.timezone,
+    event.closeAt,
+    event.cleanupAt,
+    event.groupTitle,
+    event.calendarDurationMinutes,
+    event.subgroupChatId ?? null,
+    event.subgroupTitle ?? null,
+    event.createdAt,
+    event.updatedAt,
+    event.error ?? null
   );
 }
 
