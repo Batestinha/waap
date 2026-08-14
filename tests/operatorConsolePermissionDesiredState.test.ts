@@ -55,7 +55,8 @@ describe('operator-console desired permission editors', () => {
     expect(toggle).toContain('Explicit user grants remain unchanged.');
     expect(builderHost.match(/<EffectiveScopeMembershipToggle/g)).toHaveLength(3);
     expect(builderHost).toContain('Allow active managed-scope members to use the assistant');
-    expect(builderHost).toContain("'upload' : 'download'");
+    expect(builderHost).toContain('Allow active managed-scope members to upload');
+    expect(builderHost).not.toContain('Allow active managed-scope members to download');
     expect(builderHost).toContain('Allow active managed-scope members to create this event type');
     expect(builderHost).not.toContain('Allow current and future scope members');
   });
