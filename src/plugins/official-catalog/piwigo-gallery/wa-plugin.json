@@ -4,7 +4,7 @@
   "name": "Piwigo Gallery",
   "description": "WhatsApp document upload workflow for managed Piwigo galleries, with optional community-event album sources.",
   "kind": "managed_group",
-  "version": "0.13.0",
+  "version": "0.14.0",
   "coreApiRange": ">=0.2.0",
   "entrypoint": "index.js",
   "messageNamespace": "official.piwigo-gallery",
@@ -14,8 +14,6 @@
     "/gallery configure",
     "/gallery download",
     "/gallery upload",
-    "/accept",
-    "/refuse",
     "/gallery signup"
   ],
   "help": {
@@ -75,10 +73,10 @@
         "titleKey": "official.piwigo-gallery.help.account.title",
         "summaryKey": "official.piwigo-gallery.help.account.summary",
         "order": 40,
-        "commands": ["/accept", "/refuse", "/gallery signup"],
+        "commands": ["/gallery signup"],
         "instructionKeys": ["official.piwigo-gallery.help.account.instruction"],
         "exampleKeys": ["official.piwigo-gallery.help.register.example"],
-        "keywords": ["account", "link", "signup", "register", "accept", "refuse"],
+        "keywords": ["account", "link", "signup", "register", "confirmation"],
         "availability": { "invocation": "either" }
       }
     ]
@@ -252,10 +250,8 @@
       },
       {
         "intent": "gallery_account",
-        "description": "Accept, refuse, or register a linked gallery account.",
+        "description": "Register a linked gallery account; existing-account link requests open a guided WhatsApp confirmation automatically.",
         "commands": [
-          "/accept",
-          "/refuse",
           "/gallery signup"
         ]
       }
