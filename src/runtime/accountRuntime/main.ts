@@ -2550,7 +2550,9 @@ async function main(): Promise<void> {
     access: chatArchiveAccess,
     exporter: chatArchiveExporter,
     runtimeConfig,
-    config
+    config,
+    flowEngine,
+    audit: new PrismaAuditLogger(prisma)
   });
   registerPluginCommands(router, pluginManager, permissionManager);
   registerLanguageCommands(router, i18n);
