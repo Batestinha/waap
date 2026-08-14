@@ -1,506 +1,566 @@
+import { FlowSessionStatus, PollSelectionRule } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
 import { registerChatArchiveCommands } from '../src/adminBot/commands/chatArchiveCommands';
 import { parseCommand } from '../src/adminBot/router/commandParser';
 import { CommandRouter } from '../src/adminBot/router/commandRouter';
-import { executeParsedCommand } from '../src/adminBot/router/replyRouter';
-import { MockTransportAdapter, type NormalizedMessage } from './support/transportTypes';
+import type {
+  FlowEngine,
+  FlowPromptLock,
+  FlowPromptLockHandler,
+  FlowSessionSnapshot
+} from '../src/adminBot/flows/flowEngine';
+import type { FlowDefinition, FlowState } from '../src/adminBot/flows/flowTypes';
+import type {
+  ChatArchiveChatSummary,
+  ChatArchiveExportDocument,
+  ChatArchiveExportFormat,
+  ChatArchiveSearchResult
+} from '../src/platform/chatArchive';
 import { testMessageActor } from './identityAddressTestDouble';
+import { MockTransportAdapter, type NormalizedMessage } from './support/transportTypes';
+
+const ACTOR_WID = '351900000001@c.us';
 
 describe('chat archive commands', () => {
-  it('sends a privately requested export to the invoking private chat', async () => {
-    const transport = new MockTransportAdapter();
-    const router = new CommandRouter({ authorize: async () => ({ allowed: true }) } as never);
-    const services = {
-      runtimeConfig: { chatArchivePolicy: vi.fn(async () => ({ communityMemberAccess: true })) },
-      config: {},
-      access: {
-        readableChatsForActor: vi.fn(async () => ({ kind: 'some', chatIds: ['group@g.us'] })),
-        canReadChat: vi.fn(async () => true)
-      },
-      archive: {
-        listChats: vi.fn(async () => [{
-          chatId: 'group@g.us',
-          chatDisplayName: 'Launch Group',
-          context: 'group',
-          archivedMessageCount: 12,
-          retired: true
-        }])
-      },
-      exporter: {
-        exportChat: vi.fn(async () => ({
-          filename: 'launch-group-archive.pdf',
-          mimeType: 'application/pdf',
-          buffer: Buffer.from('%PDF-archive'),
-          messageCount: 12,
-          chatTitle: 'Launch Group',
-          format: 'pdf'
-        }))
-      }
-    };
-    registerChatArchiveCommands(router, services as never);
+  it('registers only /chatarchive routes and leaves every removed route unknown', async () => {
+    const harness = createHarness();
+    const router = registeredRouter(harness.services);
 
-    const result = await route(router, transport, '/archive export --chat "Launch Group" --since 2026-06-01 --until 2026-06-02');
+    expect(router.listCommands().map(({ namespace, subcommand }) => ({ namespace, subcommand })))
+      .toEqual([
+        { namespace: 'chatarchive', subcommand: 'search' },
+        { namespace: 'chatarchive', subcommand: '*' }
+      ]);
+    expect(router.listCommands().map(({ metadata }) => ({
+      conversation: metadata.conversation,
+      mutation: metadata.mutation
+    }))).toEqual([
+      { conversation: 'group_ack_then_private', mutation: 'durable' },
+      { conversation: 'group_ack_then_private', mutation: 'durable' }
+    ]);
 
-    expect(result.response).toMatchObject({
-      kind: 'text',
-      text: 'Sent launch-group-archive.pdf (12 archived messages).'
+    for (const body of [
+      '/archive chats',
+      '/archive search roadmap',
+      '/archive export',
+      '/history fetch'
+    ]) {
+      await expect(route(router, new MockTransportAdapter(), body)).resolves.toMatchObject({
+        handled: false
+      });
+    }
+    expect(harness.flow.startFlowForIdentity).not.toHaveBeenCalled();
+    expect(harness.flow.startPrivateContinuation).not.toHaveBeenCalled();
+  });
+
+  it('starts a single-scope archive picker with archive and PDF/HTML choices', async () => {
+    const chats = [
+      archiveChat('launch@g.us', 'Launch Group', 12),
+      archiveChat('ops@g.us', 'Operations', 7)
+    ];
+    const harness = createHarness({
+      chats,
+      scopes: [{ scopeId: 'scope-main', scopeName: 'Main', chatIds: chats.map((chat) => chat.chatId) }]
     });
-    expect(services.exporter.exportChat).toHaveBeenCalledWith(expect.objectContaining({
-      actorWid: 'member@c.us',
-      chatId: 'group@g.us',
-      policy: { communityMemberAccess: true },
-      format: 'pdf',
-      since: new Date('2026-06-01T00:00:00.000Z'),
-      until: new Date('2026-06-03T00:00:00.000Z')
-    }));
-    expect(transport.sentMessages).toEqual([
-      {
-        chatId: 'member@c.us',
-        kind: 'document',
-        payload: { filename: 'launch-group-archive.pdf', mimeType: 'application/pdf' }
-      }
+    const router = registeredRouter(harness.services);
+
+    await expect(route(router, new MockTransportAdapter(), '/chatarchive')).resolves.toMatchObject({
+      handled: true,
+      response: { kind: 'none' }
+    });
+
+    expect(harness.flow.startPrivateContinuation).not.toHaveBeenCalled();
+    expect(harness.flow.startFlowForIdentity).toHaveBeenCalledOnce();
+    const start = flowStart(harness.flow.startFlowForIdentity.mock.calls[0]?.[0]);
+    expect(start).toMatchObject({
+      startStepId: 'archives',
+      scopeId: 'scope-main',
+      initialPromptPreface: 'Select the archive or archives you want to download.',
+      actorIdentityId: `identity:${ACTOR_WID}`,
+      externalIdempotencyKey: `chatarchive:browse:identity:${ACTOR_WID}:msg-1`,
+      origin: { chatId: ACTOR_WID, context: 'private' }
+    });
+    expect(start.initialData.scope).toEqual(['scope-main']);
+
+    const archiveOptions = start.definition.steps.archives?.optionsForState?.(
+      flowState('archives', start.initialData)
+    );
+    expect(archiveOptions).toEqual([
+      { label: 'Launch Group — 12 archived messages', value: 'launch@g.us' },
+      { label: 'Operations — 7 archived messages', value: 'ops@g.us' }
+    ]);
+    const formatOptions = start.definition.steps.format?.optionsForState?.(
+      flowState('format', start.initialData)
+    );
+    expect(formatOptions).toEqual([
+      { label: 'PDF', value: 'pdf' },
+      { label: 'HTML', value: 'html' }
     ]);
   });
 
-  it('exports the current group into that group without a private fallback', async () => {
-    const transport = new MockTransportAdapter();
-    const router = new CommandRouter({ authorize: async () => ({ allowed: true }) } as never);
-    const services = archiveExportServices({
-      readable: { kind: 'some', chatIds: ['group@g.us', 'other@g.us'] },
-      chats: [archiveChat('group@g.us', 'Launch Group')],
-      document: archiveDocument('launch-group-archive.html', 'text/html; charset=utf-8', 'html')
-    });
-    registerChatArchiveCommands(router, services as never);
+  it.each([
+    '/chatarchive',
+    '/chatarchive search roadmap'
+  ])('fails closed for an explicitly empty readable-chat set: %s', async (body) => {
+    const harness = createHarness({ readable: { kind: 'some', chatIds: [] } });
+    const router = registeredRouter(harness.services);
 
-    const result = await route(router, transport, '/archive export --format html', {
-      chatId: 'group@g.us',
+    await expect(route(router, new MockTransportAdapter(), body)).resolves.toMatchObject({
+      handled: true,
+      response: { kind: 'text', text: 'No archived chats are available to you.' }
+    });
+    expect(harness.archive.listChats).not.toHaveBeenCalled();
+    expect(harness.archive.search).not.toHaveBeenCalled();
+    expect(harness.access.readableScopesForActor).not.toHaveBeenCalled();
+    expect(harness.flow.startFlowForIdentity).not.toHaveBeenCalled();
+    expect(harness.flow.startPrivateContinuation).not.toHaveBeenCalled();
+  });
+
+  it('disambiguates multiple scopes in a private continuation from a group', async () => {
+    const chats = [
+      archiveChat('alpha@g.us', 'Alpha Group', 4),
+      archiveChat('beta@g.us', 'Beta Group', 6)
+    ];
+    const harness = createHarness({
+      chats,
+      scopes: [
+        { scopeId: 'scope-alpha', scopeName: 'Alpha scope', chatIds: ['alpha@g.us'] },
+        { scopeId: 'scope-beta', scopeName: 'Beta scope', chatIds: ['beta@g.us'] }
+      ]
+    });
+    const router = registeredRouter(harness.services);
+    const transport = new MockTransportAdapter();
+
+    await expect(route(router, transport, '/chatarchive', {
+      chatId: 'alpha@g.us',
       context: 'group'
-    });
-
-    expect(result.response).toMatchObject({
-      kind: 'text',
-      text: 'Sent launch-group-archive.html (12 archived messages).'
-    });
-    expect(services.archive.listChats).toHaveBeenCalledWith({ chatIds: ['group@g.us'] });
-    expect(services.exporter.exportChat).toHaveBeenCalledWith(expect.objectContaining({
-      actorWid: 'member@c.us',
-      chatId: 'group@g.us',
-      format: 'html'
-    }));
-    expect(transport.sentMessages).toEqual([{
-      chatId: 'group@g.us',
-      kind: 'document',
-      payload: { filename: 'launch-group-archive.html', mimeType: 'text/html; charset=utf-8' }
-    }]);
-  });
-
-  it('rejects another archive target from a group before rendering or sending', async () => {
-    const transport = new MockTransportAdapter();
-    const router = new CommandRouter({ authorize: async () => ({ allowed: true }) } as never);
-    const services = archiveExportServices({
-      readable: { kind: 'some', chatIds: ['group@g.us', 'other@g.us'] },
-      chats: [archiveChat('group@g.us', 'Launch Group')]
-    });
-    registerChatArchiveCommands(router, services as never);
-
-    const result = await route(router, transport, '/archive export --chat "Other Group"', {
-      chatId: 'group@g.us',
-      context: 'group'
-    });
-
-    expect(result.response).toMatchObject({
-      kind: 'text',
-      text: 'A group archive command can only target this group. Run it in the target group or use a private chat.'
-    });
-    expect(services.archive.listChats).toHaveBeenCalledWith({ chatIds: ['group@g.us'] });
-    expect(services.exporter.exportChat).not.toHaveBeenCalled();
-    expect(transport.sentMessages).toEqual([]);
-  });
-
-  it('does not treat a partial current-group name as an explicit target match', async () => {
-    const transport = new MockTransportAdapter();
-    const router = new CommandRouter({ authorize: async () => ({ allowed: true }) } as never);
-    const services = archiveExportServices({
-      readable: { kind: 'all', reason: 'bot-admin' },
-      chats: [archiveChat('group@g.us', 'Launch Group Staff')]
-    });
-    registerChatArchiveCommands(router, services as never);
-
-    const result = await route(router, transport, '/archive export --chat "Launch Group"', {
-      chatId: 'group@g.us',
-      context: 'group'
-    });
-
-    expect(result.response).toMatchObject({
-      kind: 'text',
-      text: 'A group archive command can only target this group. Run it in the target group or use a private chat.'
-    });
-    expect(services.exporter.exportChat).not.toHaveBeenCalled();
-    expect(transport.sentMessages).toEqual([]);
-  });
-
-  it('does not fall back to another readable archive when the current group is unreadable', async () => {
-    const transport = new MockTransportAdapter();
-    const router = new CommandRouter({ authorize: async () => ({ allowed: true }) } as never);
-    const services = archiveExportServices({
-      readable: { kind: 'some', chatIds: ['other@g.us'] },
-      chats: [archiveChat('other@g.us', 'Other Group')]
-    });
-    registerChatArchiveCommands(router, services as never);
-
-    const result = await route(router, transport, '/archive export', {
-      chatId: 'group@g.us',
-      context: 'group'
-    });
-
-    expect(result.response).toMatchObject({
-      kind: 'text',
-      text: 'This group does not have an archive available to you.'
-    });
-    expect(services.archive.listChats).not.toHaveBeenCalled();
-    expect(services.exporter.exportChat).not.toHaveBeenCalled();
-    expect(transport.sentMessages).toEqual([]);
-  });
-
-  it('dispatches the group export document and completion response only in the invoking group', async () => {
-    const transport = new MockTransportAdapter();
-    const router = new CommandRouter({ authorize: async () => ({ allowed: true }) } as never);
-    const services = archiveExportServices({
-      readable: { kind: 'all', reason: 'bot-admin' },
-      chats: [archiveChat('group@g.us', 'Launch Group')]
-    });
-    registerChatArchiveCommands(router, services as never);
-    const body = '/archive export';
-    const command = parseCommand(body);
-    if (!command) throw new Error(`Failed to parse command: ${body}`);
-    const sourceMessage = message(body, { chatId: 'group@g.us', context: 'group' });
-
-    await executeParsedCommand({
-      message: sourceMessage,
-      command,
-      commandRouter: router,
-      transport,
-      actor: testMessageActor('member@c.us')
-    });
-
-    expect(transport.sentMessages).toEqual([
-      {
-        chatId: 'group@g.us',
-        kind: 'document',
-        payload: { filename: 'launch-group-archive.pdf', mimeType: 'application/pdf' }
-      },
-      {
-        chatId: 'group@g.us',
-        kind: 'text',
-        payload: {
-          text: 'Sent launch-group-archive.pdf (12 archived messages).',
-          options: expect.objectContaining({
-            quotePolicy: expect.objectContaining({ mode: 'required', sourceChatId: 'group@g.us' })
-          })
-        }
-      }
-    ]);
-  });
-
-  it('declares same-chat and one-format-per-command assistant semantics', () => {
-    const router = new CommandRouter({ authorize: async () => ({ allowed: true }) } as never);
-    registerChatArchiveCommands(router, archiveExportServices() as never);
-
-    const command = router.listCommands().find((candidate) =>
-      candidate.namespace === 'archive' && candidate.subcommand === 'export');
-
-    expect(command?.metadata).toMatchObject({
-      conversation: 'same_chat',
-      help: {
-        usage: '/archive export [--chat chatName] [--format pdf|html|txt|json] [--since YYYY-MM-DD] [--until YYYY-MM-DD]'
-      },
-      assistant: {
-        executable: true,
-        requiresConfirmation: false
-      }
-    });
-    expect(command?.metadata.assistant?.summary).toContain('send the document to the invoking chat');
-    expect(command?.metadata.assistant?.summary).toContain('same tool-call turn');
-  });
-
-  it('limits group archive listings and searches to the invoking group', async () => {
-    const transport = new MockTransportAdapter();
-    const router = new CommandRouter({ authorize: async () => ({ allowed: true }) } as never);
-    const listChats = vi.fn(async () => [archiveChat('group@g.us', 'Launch Group')]);
-    const search = vi.fn(async () => [{
-      chatId: 'group@g.us',
-      chatDisplayName: 'Launch Group',
-      timestamp: new Date('2026-06-12T09:00:00.000Z'),
-      authorWid: 'member@c.us',
-      authorDisplayName: 'Member',
-      bodyText: 'launch notes'
-    }]);
-    const services = {
-      runtimeConfig: { chatArchivePolicy: vi.fn(async () => ({})) },
-      config: {},
-      access: {
-        readableChatsForActor: vi.fn(async () => ({ kind: 'all', reason: 'bot-admin' })),
-        canReadChat: vi.fn(async () => true)
-      },
-      archive: { listChats, search },
-      exporter: { exportChat: vi.fn() }
-    };
-    registerChatArchiveCommands(router, services as never);
-
-    const listResult = await route(router, transport, '/archive chats', {
-      chatId: 'group@g.us',
-      context: 'group'
-    });
-    const searchResult = await route(router, transport, '/archive search launch', {
-      chatId: 'group@g.us',
-      context: 'group'
-    });
-    const crossGroupSearchResult = await route(router, transport, '/archive search --chat "Other Group" launch', {
-      chatId: 'group@g.us',
-      context: 'group'
-    });
-
-    expect(listResult.response).toMatchObject({ kind: 'text', text: expect.stringContaining('Launch Group') });
-    expect(searchResult.response).toMatchObject({ kind: 'text', text: expect.stringContaining('launch notes') });
-    expect(crossGroupSearchResult.response).toMatchObject({
-      kind: 'text',
-      text: 'A group archive command can only target this group. Run it in the target group or use a private chat.'
-    });
-    expect(listChats).toHaveBeenNthCalledWith(1, { chatIds: ['group@g.us'] });
-    expect(listChats).toHaveBeenNthCalledWith(2, { chatIds: ['group@g.us'] });
-    expect(listChats).toHaveBeenNthCalledWith(3, { chatIds: ['group@g.us'] });
-    expect(search).toHaveBeenCalledWith(expect.objectContaining({ chatIds: ['group@g.us'] }));
-    expect(search).toHaveBeenCalledTimes(1);
-    expect(transport.sentMessages).toEqual([]);
-  });
-
-  it('returns clear archive errors instead of the generic command failure', async () => {
-    const router = new CommandRouter({ authorize: async () => ({ allowed: true }) } as never);
-    registerChatArchiveCommands(router, {
-      runtimeConfig: { chatArchivePolicy: vi.fn(async () => ({})) },
-      config: {},
-      access: {
-        readableChatsForActor: vi.fn(async () => ({ kind: 'some', chatIds: [] })),
-        canReadChat: vi.fn(async () => false)
-      },
-      archive: { listChats: vi.fn(async () => []) },
-      exporter: { exportChat: vi.fn() }
-    } as never);
-
-    await expect(route(router, new MockTransportAdapter(), '/archive export --chat Missing')).resolves.toMatchObject({
-      response: { kind: 'text', text: 'No readable archived chat matched that name. Use /archive chats to list available archived chats.' }
-    });
-  });
-
-  it('fetches history for the current group when the command is sent without a selector', async () => {
-    const transport = new MockTransportAdapter();
-    const router = new CommandRouter({ authorize: async () => ({ allowed: true }) } as never);
-    const services = historyFetchServices({
-      policy: { historyFetchAllArchivedGroups: true },
-      target: { chatId: 'group@g.us', groupId: 'group-1', displayName: 'Launch Group', enrollmentStatus: 'ENROLLED', scopeIds: [] }
-    });
-    registerChatArchiveCommands(router, services as never);
-
-    const result = await route(router, transport, '/history fetch', {
-      chatId: 'group@g.us',
-      context: 'group'
-    });
-
-    expect(result.response).toMatchObject({
-      kind: 'text',
-      text: 'History fetch for Launch Group: fetched=5 considered=5 archived=4 skipped=1. skippedReasons=command-message=1'
-    });
-    expect(services.archive.replayChatHistoryIfEligible).toHaveBeenCalledWith(
-      transport,
-      'group@g.us',
-      expect.objectContaining({ historyFetchAllArchivedGroups: true, archiveAllManagedGroups: true }),
-      {}
-    );
-    expect(transport.sentMessages).toEqual([]);
-  });
-
-  it('does not fetch another group history from a group invocation', async () => {
-    const transport = new MockTransportAdapter();
-    const router = new CommandRouter({ authorize: async () => ({ allowed: true }) } as never);
-    const services = historyFetchServices({
-      policy: { historyFetchAllArchivedGroups: true },
-      target: { chatId: 'group@g.us', groupId: 'group-1', displayName: 'Launch Group', enrollmentStatus: 'ENROLLED', scopeIds: [] }
-    });
-    registerChatArchiveCommands(router, services as never);
-
-    const result = await route(router, transport, '/history fetch Other Group', {
-      chatId: 'group@g.us',
-      context: 'group'
-    });
-
-    expect(result.response).toMatchObject({
-      kind: 'text',
-      text: 'A group archive command can only target this group. Run it in the target group or use a private chat.'
-    });
-    expect(services.archive.resolveGroupContext).toHaveBeenCalledWith('group@g.us');
-    expect(services.archive.listGroupContexts).not.toHaveBeenCalled();
-    expect(services.archive.replayChatHistoryIfEligible).not.toHaveBeenCalled();
-    expect(transport.sentMessages).toEqual([]);
-  });
-
-  it('fetches history for an explicit group id', async () => {
-    const transport = new MockTransportAdapter();
-    const router = new CommandRouter({ authorize: async () => ({ allowed: true }) } as never);
-    const services = historyFetchServices({
-      policy: { historyFetchAllArchivedGroups: true },
-      target: { chatId: 'group@g.us', groupId: 'group-1', displayName: 'Launch Group', enrollmentStatus: 'ENROLLED', scopeIds: [] }
-    });
-    registerChatArchiveCommands(router, services as never);
-
-    await route(router, transport, '/history fetch group@g.us');
-
-    expect(services.archive.resolveGroupContext).toHaveBeenCalledWith('group@g.us');
-    expect(services.archive.listGroupContexts).not.toHaveBeenCalled();
-    expect(services.archive.replayChatHistoryIfEligible).toHaveBeenCalledWith(
-      transport,
-      'group@g.us',
-      expect.objectContaining({ archiveAllManagedGroups: true }),
-      {}
-    );
-  });
-
-  it('fetches history by display name through a scope-level toggle when the global toggle is off', async () => {
-    const transport = new MockTransportAdapter();
-    const router = new CommandRouter({ authorize: async () => ({ allowed: true }) } as never);
-    const services = historyFetchServices({
-      policy: {
-        historyFetchAllArchivedGroups: false,
-        scopePolicies: {
-          parent: { historyFetchEnabled: true },
-          child: { historyFetchEnabled: false }
-        }
-      },
-      target: { chatId: 'group@g.us', groupId: 'group-1', displayName: 'Launch Group', enrollmentStatus: 'ENROLLED', scopeIds: ['parent', 'child'] },
-      resolveExact: false
-    });
-    registerChatArchiveCommands(router, services as never);
-
-    const result = await route(router, transport, '/history fetch Launch Group --limit 25 --since 2026-06-01');
-
-    expect(result.response).toMatchObject({
-      kind: 'text',
-      text: 'History fetch for Launch Group: fetched=5 considered=5 archived=4 skipped=1. skippedReasons=command-message=1'
-    });
-    expect(services.archive.replayChatHistoryIfEligible).toHaveBeenCalledWith(
-      transport,
-      'group@g.us',
-      expect.objectContaining({
-        archiveAllManagedGroups: false,
-        scopeIds: ['parent']
-      }),
-      expect.objectContaining({
-        limit: 25,
-        since: new Date('2026-06-01T00:00:00.000Z')
-      })
-    );
-  });
-
-  it('does not fetch history when neither the global nor matching scope toggle is enabled', async () => {
-    const transport = new MockTransportAdapter();
-    const router = new CommandRouter({ authorize: async () => ({ allowed: true }) } as never);
-    const services = historyFetchServices({
-      policy: {
-        historyFetchAllArchivedGroups: false,
-        scopePolicies: { other: { historyFetchEnabled: true } }
-      },
-      target: { chatId: 'group@g.us', groupId: 'group-1', displayName: 'Launch Group', enrollmentStatus: 'ENROLLED', scopeIds: ['child'] }
-    });
-    registerChatArchiveCommands(router, services as never);
-
-    await expect(route(router, transport, '/history fetch group@g.us')).resolves.toMatchObject({
+    })).resolves.toMatchObject({
+      handled: true,
       response: {
         kind: 'text',
-        text: 'History fetch is disabled for that group. Enable the global history-fetch toggle or enable it for one of the group scopes.'
+        text: 'I sent you a private message to choose and download the archives.'
       }
     });
-    expect(services.archive.replayChatHistoryIfEligible).not.toHaveBeenCalled();
+
+    expect(harness.flow.startFlowForIdentity).not.toHaveBeenCalled();
+    expect(harness.flow.startPrivateContinuation).toHaveBeenCalledOnce();
+    const start = privateFlowStart(harness.flow.startPrivateContinuation.mock.calls[0]?.[0]);
+    expect(start).toMatchObject({
+      startStepId: 'scope',
+      recipientWid: ACTOR_WID,
+      originMessage: { chatId: 'alpha@g.us', context: 'group' }
+    });
+    expect(start).not.toHaveProperty('scopeId');
+
+    const initialState = flowState('scope', start.initialData);
+    expect(start.definition.steps.scope?.optionsForState?.(initialState)).toEqual([
+      { label: 'Alpha scope', value: 'scope-alpha' },
+      { label: 'Beta scope', value: 'scope-beta' }
+    ]);
+    expect(start.definition.steps.archives?.optionsForState?.(initialState)).toEqual([]);
+    expect(start.definition.steps.archives?.optionsForState?.(flowState('archives', {
+      ...start.initialData,
+      scope: ['scope-beta']
+    }))).toEqual([
+      { label: 'Beta Group — 6 archived messages', value: 'beta@g.us' }
+    ]);
+    expect(transport.sentMessages).toEqual([]);
+  });
+
+  it('uses an exact group-title prefix as a chat filter and otherwise searches all readable chats', async () => {
+    const chats = [
+      archiveChat('launch@g.us', 'Launch Group', 12),
+      archiveChat('other@g.us', 'Other Group', 9)
+    ];
+    const searchResults = [
+      archiveSearchResult('launch@g.us', 'Launch Group', 'roadmap launch notes'),
+      archiveSearchResult('other@g.us', 'Other Group', 'roadmap review notes')
+    ];
+    const harness = createHarness({
+      chats,
+      searchResults,
+      scopes: [{ scopeId: 'scope-main', scopeName: 'Main', chatIds: chats.map((chat) => chat.chatId) }]
+    });
+    const router = registeredRouter(harness.services);
+
+    await route(router, new MockTransportAdapter(), '/chatarchive search "Launch Group" roadmap');
+    expect(harness.archive.search).toHaveBeenNthCalledWith(1, {
+      query: 'roadmap',
+      chatIds: ['launch@g.us'],
+      limit: 100
+    });
+    const exactStart = flowStart(harness.flow.startFlowForIdentity.mock.calls[0]?.[0]);
+    expect(pendingCandidates(exactStart.initialData)).toEqual([
+      expect.objectContaining({ chatId: 'launch@g.us' })
+    ]);
+    expect(exactStart.initialPromptPreface).toContain('1 archived message(s) matched “roadmap”');
+
+    await route(router, new MockTransportAdapter(), '/chatarchive search roadmap');
+    expect(harness.archive.search).toHaveBeenNthCalledWith(2, {
+      query: 'roadmap',
+      chatIds: ['launch@g.us', 'other@g.us'],
+      limit: 100
+    });
+    const allStart = flowStart(harness.flow.startFlowForIdentity.mock.calls[1]?.[0]);
+    expect(pendingCandidates(allStart.initialData).map((candidate) => candidate.chatId)).toEqual([
+      'launch@g.us',
+      'other@g.us'
+    ]);
+    expect(allStart.initialPromptPreface).toContain('2 archived message(s) matched “roadmap”');
+  });
+
+  it('does not treat a partial group-title prefix as a selector', async () => {
+    const chats = [
+      archiveChat('launch@g.us', 'Launch Group', 12),
+      archiveChat('other@g.us', 'Other Group', 9)
+    ];
+    const harness = createHarness({
+      chats,
+      searchResults: [archiveSearchResult('launch@g.us', 'Launch Group', 'Launch roadmap notes')],
+      scopes: [{ scopeId: 'scope-main', scopeName: 'Main', chatIds: chats.map((chat) => chat.chatId) }]
+    });
+    const router = registeredRouter(harness.services);
+
+    await route(router, new MockTransportAdapter(), '/chatarchive search Launch roadmap');
+
+    expect(harness.archive.search).toHaveBeenCalledWith({
+      query: 'Launch roadmap',
+      chatIds: ['launch@g.us', 'other@g.us'],
+      limit: 100
+    });
+  });
+
+  it('keeps duplicate exact titles separated by scope and qualifies their archive options', async () => {
+    const chats = [
+      archiveChat('launch-alpha@g.us', 'Launch Group', 12),
+      archiveChat('launch-beta@g.us', 'Launch Group', 9)
+    ];
+    const harness = createHarness({
+      chats,
+      searchResults: chats.map((chat) => archiveSearchResult(
+        chat.chatId,
+        'Launch Group',
+        `roadmap notes for ${chat.chatId}`
+      )),
+      scopes: [
+        { scopeId: 'scope-alpha', scopeName: 'Alpha scope', chatIds: ['launch-alpha@g.us'] },
+        { scopeId: 'scope-beta', scopeName: 'Beta scope', chatIds: ['launch-beta@g.us'] }
+      ]
+    });
+    const router = registeredRouter(harness.services);
+
+    await route(router, new MockTransportAdapter(), '/chatarchive search "Launch Group" roadmap');
+
+    expect(harness.archive.search).toHaveBeenCalledWith({
+      query: 'roadmap',
+      chatIds: ['launch-alpha@g.us', 'launch-beta@g.us'],
+      limit: 100
+    });
+    const start = flowStart(harness.flow.startFlowForIdentity.mock.calls[0]?.[0]);
+    expect(start.startStepId).toBe('scope');
+    const state = flowState('scope', start.initialData);
+    expect(start.definition.steps.scope?.optionsForState?.(state)).toEqual([
+      { label: 'Alpha scope', value: 'scope-alpha' },
+      { label: 'Beta scope', value: 'scope-beta' }
+    ]);
+    expect(pendingCandidates(start.initialData)).toEqual([
+      expect.objectContaining({
+        chatId: 'launch-alpha@g.us',
+        label: expect.stringContaining('Launch Group (launch-alpha@g.us)')
+      }),
+      expect.objectContaining({
+        chatId: 'launch-beta@g.us',
+        label: expect.stringContaining('Launch Group (launch-beta@g.us)')
+      })
+    ]);
+  });
+
+  it.each([
+    { format: 'pdf' as const, filename: 'launch-archive.pdf', mimeType: 'application/pdf' },
+    { format: 'html' as const, filename: 'launch-archive.html', mimeType: 'text/html; charset=utf-8' }
+  ])('exports and sends a selected $format archive when the flow completes', async ({
+    format,
+    filename,
+    mimeType
+  }) => {
+    const harness = createHarness();
+    registeredRouter(harness.services);
+    harness.flow.getSessionSnapshot.mockResolvedValue(completedSnapshot(format));
+    harness.exporter.exportChat.mockResolvedValue({
+      filename,
+      mimeType,
+      buffer: Buffer.from(`${format}-archive`),
+      messageCount: 12,
+      chatTitle: 'Launch Group',
+      format
+    });
+    const transport = new MockTransportAdapter();
+
+    await expect(harness.flow.completionHandler()(completionLock(), transport)).resolves.toBe(true);
+
+    expect(harness.exporter.exportChat).toHaveBeenCalledWith({
+      actorWid: ACTOR_WID,
+      chatId: 'launch@g.us',
+      policy: { communityMemberAccess: true },
+      format
+    });
+    expect(transport.sentMessages).toEqual([
+      {
+        chatId: ACTOR_WID,
+        kind: 'document',
+        payload: {
+          filename,
+          mimeType,
+          options: {
+            idempotencyKey: `chatarchive:flow-1:${format}:launch@g.us`
+          }
+        }
+      },
+      {
+        chatId: ACTOR_WID,
+        kind: 'text',
+        payload: {
+          text: `Sent 1 ${format.toUpperCase()} archive file(s).`,
+          options: {
+            idempotencyKey: 'chatarchive:flow-1:summary'
+          }
+        }
+      }
+    ]);
+    expect(harness.flow.acknowledgePromptLock).toHaveBeenCalledWith('prompt-1');
+    expect(harness.audit.record).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'chat.archive.download.complete',
+      scopeId: 'scope-main',
+      targetJson: { chatIds: ['launch@g.us'], format }
+    }));
   });
 });
 
-function historyFetchServices(input: {
-  policy: Record<string, unknown>;
-  target: {
-    chatId: string;
-    groupId: string;
-    displayName: string;
-    enrollmentStatus: string;
-    scopeIds: string[];
-  };
-  resolveExact?: boolean | undefined;
-}) {
-  const replayResult = {
-    chatId: input.target.chatId,
-    fetched: 5,
-    considered: 5,
-    archived: 4,
-    skipped: 1,
-    skippedReasons: { 'command-message': 1 }
-  };
-  return {
-    runtimeConfig: { chatArchivePolicy: vi.fn(async () => input.policy) },
-    config: {},
-    access: {
-      readableChatsForActor: vi.fn(async () => ({ kind: 'all', reason: 'bot-admin' })),
-      canReadChat: vi.fn(async () => true)
-    },
-    archive: {
-      listChats: vi.fn(async () => []),
-      resolveGroupContext: vi.fn(async (selector: string) => (input.resolveExact === false || selector !== input.target.chatId ? null : input.target)),
-      listGroupContexts: vi.fn(async () => [input.target]),
-      replayChatHistoryIfEligible: vi.fn(async () => replayResult)
-    },
-    exporter: { exportChat: vi.fn() }
-  };
+function registeredRouter(services: ReturnType<typeof createHarness>['services']): CommandRouter {
+  const router = new CommandRouter({ authorize: async () => ({ allowed: true }) } as never);
+  registerChatArchiveCommands(router, services as never);
+  return router;
 }
 
-function archiveExportServices(input: {
-  readable?: { kind: 'some'; chatIds: string[] } | { kind: 'all'; reason: string };
-  chats?: ReturnType<typeof archiveChat>[];
-  document?: ReturnType<typeof archiveDocument>;
+function createHarness(input: {
+  readable?: { kind: 'some'; chatIds: string[] } | { kind: 'all'; reason: 'bot-admin' };
+  chats?: ChatArchiveChatSummary[];
+  scopes?: Array<{ scopeId: string; scopeName: string; chatIds: string[] }>;
+  searchResults?: ChatArchiveSearchResult[];
 } = {}) {
+  const chats = input.chats ?? [archiveChat('launch@g.us', 'Launch Group', 12)];
+  const searchResults = input.searchResults ?? [];
+  const flow = createFlowDouble();
+  const access = {
+    readableChatsForActor: vi.fn(async () => input.readable ?? ({
+      kind: 'some' as const,
+      chatIds: chats.map((chat) => chat.chatId)
+    })),
+    readableScopesForActor: vi.fn(async () => input.scopes ?? [{
+      scopeId: 'scope-main',
+      scopeName: 'Main',
+      chatIds: chats.map((chat) => chat.chatId)
+    }])
+  };
+  const archive = {
+    listChats: vi.fn(async () => chats),
+    search: vi.fn(async (searchInput: { chatIds?: string[] | undefined }) => {
+      const selected = searchInput.chatIds ? new Set(searchInput.chatIds) : undefined;
+      return searchResults.filter((result) => !selected || selected.has(result.chatId));
+    })
+  };
+  const exporter = {
+    exportChat: vi.fn<(input: unknown) => Promise<ChatArchiveExportDocument>>(async () => ({
+      filename: 'launch-archive.pdf',
+      mimeType: 'application/pdf',
+      buffer: Buffer.from('pdf-archive'),
+      messageCount: 12,
+      chatTitle: 'Launch Group',
+      format: 'pdf' as const
+    }))
+  };
+  const runtimeConfig = {
+    chatArchivePolicy: vi.fn(async () => ({ communityMemberAccess: true }))
+  };
+  const audit = { record: vi.fn(async () => undefined) };
   return {
-    runtimeConfig: { chatArchivePolicy: vi.fn(async () => ({ communityMemberAccess: true })) },
-    config: {},
-    access: {
-      readableChatsForActor: vi.fn(async () => input.readable ?? ({ kind: 'some', chatIds: ['group@g.us'] } as const)),
-      canReadChat: vi.fn(async () => true)
-    },
-    archive: {
-      listChats: vi.fn(async () => input.chats ?? [archiveChat('group@g.us', 'Launch Group')])
-    },
-    exporter: {
-      exportChat: vi.fn(async () => input.document ?? archiveDocument(
-        'launch-group-archive.pdf',
-        'application/pdf',
-        'pdf'
-      ))
+    flow,
+    access,
+    archive,
+    exporter,
+    runtimeConfig,
+    audit,
+    services: {
+      archive,
+      access,
+      exporter,
+      runtimeConfig,
+      config: {},
+      flowEngine: flow.engine,
+      audit
     }
   };
 }
 
-function archiveChat(chatId: string, chatDisplayName: string) {
+function createFlowDouble() {
+  let completion: FlowPromptLockHandler | undefined;
+  const register = vi.fn();
+  const registerPromptHandler = vi.fn((
+    _purpose: string,
+    handler: FlowPromptLockHandler
+  ) => {
+    completion = handler;
+  });
+  const startFlowForIdentity = vi.fn<(input: unknown) => Promise<Record<string, never>>>(async () => ({}));
+  const startPrivateContinuation = vi.fn<(input: unknown) => Promise<Record<string, never>>>(async () => ({}));
+  const getLockedPromptLock = vi.fn(async (flowPromptId: string) => (
+    flowPromptId === 'prompt-1' ? completionLock() : undefined
+  ));
+  const getSessionSnapshot = vi.fn<() => Promise<FlowSessionSnapshot | undefined>>(async () => undefined);
+  const acknowledgePromptLock = vi.fn(async () => undefined);
+  const engine = {
+    register,
+    registerPromptHandler,
+    startFlowForIdentity,
+    startPrivateContinuation,
+    getLockedPromptLock,
+    getSessionSnapshot,
+    acknowledgePromptLock
+  } as unknown as FlowEngine;
+  return {
+    engine,
+    register,
+    registerPromptHandler,
+    startFlowForIdentity,
+    startPrivateContinuation,
+    getLockedPromptLock,
+    getSessionSnapshot,
+    acknowledgePromptLock,
+    completionHandler(): FlowPromptLockHandler {
+      if (!completion) throw new Error('Chat archive completion handler was not registered.');
+      return completion;
+    }
+  };
+}
+
+interface CapturedFlowStart {
+  definition: FlowDefinition;
+  startStepId: string;
+  initialData: Record<string, unknown>;
+  initialPromptPreface: string;
+  actorIdentityId?: string | undefined;
+  externalIdempotencyKey?: string | undefined;
+  origin?: { chatId: string; context: 'private' | 'group' } | undefined;
+  scopeId?: string | undefined;
+}
+
+interface CapturedPrivateFlowStart extends CapturedFlowStart {
+  recipientWid: string;
+  originMessage: NormalizedMessage;
+}
+
+function flowStart(value: unknown): CapturedFlowStart {
+  return value as CapturedFlowStart;
+}
+
+function privateFlowStart(value: unknown): CapturedPrivateFlowStart {
+  return value as CapturedPrivateFlowStart;
+}
+
+function flowState(currentStepId: string, data: Record<string, unknown>): FlowState {
+  return { currentStepId, history: [], data };
+}
+
+function pendingCandidates(data: Record<string, unknown>): Array<{ chatId: string; label: string }> {
+  return (data.pending as { candidates: Array<{ chatId: string; label: string }> }).candidates;
+}
+
+function completedSnapshot(format: Extract<ChatArchiveExportFormat, 'pdf' | 'html'>): FlowSessionSnapshot {
+  return {
+    id: 'flow-1',
+    flowType: 'core.chatarchive.download.v1',
+    status: FlowSessionStatus.COMPLETED,
+    chatId: ACTOR_WID,
+    conversationChatId: ACTOR_WID,
+    identityId: 'identity-member',
+    scopeId: 'scope-main',
+    expiresAt: new Date('2026-08-14T12:00:00.000Z'),
+    state: flowState('format', {
+      pending: {
+        version: 1,
+        actorWid: ACTOR_WID,
+        mode: 'browse',
+        candidates: [{ chatId: 'launch@g.us', label: 'Launch Group' }],
+        scopeChoices: [{
+          scopeId: 'scope-main',
+          label: 'Main',
+          chatIds: ['launch@g.us']
+        }],
+        copy: {
+          scopePrompt: 'Choose scope.',
+          archivesPrompt: 'Choose archives.',
+          formatPrompt: 'Choose format.',
+          htmlLabel: 'HTML',
+          pdfLabel: 'PDF',
+          invalidSelection: 'Invalid selection.',
+          sent: 'Sent {count} {format} archive file(s).',
+          partial: 'Sent {sent}; {failed} failed: {archives}.',
+          failed: 'Failed: {archives}.'
+        }
+      },
+      scope: ['scope-main'],
+      archives: ['launch@g.us'],
+      format: [format]
+    })
+  };
+}
+
+function completionLock(): FlowPromptLock {
+  return {
+    flowPromptId: 'prompt-1',
+    purpose: 'flow.core.chatarchive.download.v1.format',
+    flowSessionId: 'flow-1',
+    stepId: 'format',
+    voterIdentityId: 'identity-member',
+    voterWid: ACTOR_WID,
+    selectedOptions: [],
+    selectionRule: PollSelectionRule.SINGLE
+  };
+}
+
+function archiveChat(
+  chatId: string,
+  chatDisplayName: string,
+  archivedMessageCount: number
+): ChatArchiveChatSummary {
   return {
     chatId,
     chatDisplayName,
-    context: 'group' as const,
-    archivedMessageCount: 12,
+    context: 'group',
+    archivedMessageCount,
     retired: false
   };
 }
 
-function archiveDocument(filename: string, mimeType: string, format: 'pdf' | 'html' | 'txt' | 'json') {
+function archiveSearchResult(
+  chatId: string,
+  chatDisplayName: string,
+  bodyText: string
+): ChatArchiveSearchResult {
   return {
-    filename,
-    mimeType,
-    buffer: Buffer.from(`${format}-archive`),
-    messageCount: 12,
-    chatTitle: 'Launch Group',
-    format
+    searchDocumentId: `search:${chatId}`,
+    waMessageId: `wa:${chatId}`,
+    waMsgId: `wa:${chatId}`,
+    chatId,
+    chatDisplayName,
+    authorWid: 'author@c.us',
+    fromMe: false,
+    timestamp: new Date('2026-08-14T10:00:00.000Z'),
+    messageType: 'chat',
+    hasMedia: false,
+    bodyText,
+    mentions: [],
+    reactions: []
   };
 }
 
@@ -516,18 +576,18 @@ async function route(
     message: message(body, overrides),
     command,
     transport,
-    actor: testMessageActor('member@c.us')
+    actor: testMessageActor(ACTOR_WID)
   });
 }
 
 function message(body: string, overrides: Partial<NormalizedMessage> = {}): NormalizedMessage {
   return {
     id: 'msg-1',
-    chatId: 'member@c.us',
-    authorWid: 'member@c.us',
-    senderWid: 'member@c.us',
+    chatId: ACTOR_WID,
+    authorWid: ACTOR_WID,
+    senderWid: ACTOR_WID,
     fromMe: false,
-    timestamp: new Date('2026-06-12T10:00:00.000Z'),
+    timestamp: new Date('2026-08-14T10:00:00.000Z'),
     type: 'chat',
     body,
     hasMedia: false,
