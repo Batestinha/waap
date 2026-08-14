@@ -244,7 +244,26 @@ describe('FlowEngine prompt lock dispatch', () => {
       kind: 'denied',
       messageKey: 'poll.creationDisabled'
     });
-    expect(db.flowSession.updateMany).toHaveBeenCalledTimes(1);
+    const stateData = session.stateJson.data as Record<string, unknown>;
+    stateData.linkRequest = { requestToken: 'private-token' };
+    stateData.keep = 'retained';
+    const decisions = stateData.__promptLockDecisions as Record<string, unknown>;
+    decisions['other-lock'] = { kind: 'keep' };
+
+    await expect(engine.redactPromptLockSessionData(prompt.id, ['linkRequest'])).resolves.toBe(true);
+    expect(session.stateJson.data).toEqual({
+      confirm: ['yes'],
+      keep: 'retained',
+      __promptLockDecisions: {
+        'other-lock': { kind: 'keep' }
+      }
+    });
+    await expect(engine.getPromptLockDecision(prompt.id)).resolves.toBeUndefined();
+    await expect(engine.redactPromptLockSessionData(prompt.id, ['linkRequest'])).resolves.toBe(true);
+    await expect(engine.redactPromptLockSessionData(prompt.id, [])).rejects.toThrow(
+      'At least one FlowSession data key is required'
+    );
+    expect(db.flowSession.updateMany).toHaveBeenCalledTimes(2);
   });
 
   it('retries a live registered flow-step handler failure without a restart', async () => {

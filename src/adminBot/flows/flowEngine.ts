@@ -997,6 +997,68 @@ export class FlowEngine {
     throw new Error(`FlowPrompt lock ${flowPromptId} decision could not be serialized.`);
   }
 
+  /**
+   * Removes request-scoped private data after a recoverable lock reaches its
+   * durable terminal outcome. The prompt must remain locked and belong to
+   * this runtime; completed FlowSessions are intentionally eligible because
+   * recoverable handlers commonly finish the flow before their external work.
+   *
+   * The state update is compare-and-set so a concurrent writer is never
+   * overwritten. Repeating an already successful redaction returns true.
+   */
+  async redactPromptLockSessionData(
+    flowPromptId: string,
+    dataKeys: readonly string[]
+  ): Promise<boolean> {
+    const normalizedPromptId = normalizePromptLockRedactionPromptId(flowPromptId);
+    const normalizedDataKeys = normalizePromptLockRedactionDataKeys(dataKeys);
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const prompt = await this.db.flowPrompt.findUnique({
+        where: { id: normalizedPromptId },
+        select: {
+          status: true,
+          flowSession: {
+            select: { id: true, runtimeBindingId: true, stateJson: true }
+          }
+        }
+      });
+      if (
+        prompt?.status !== FlowPromptStatus.LOCKED
+        || !prompt.flowSession
+        || prompt.flowSession.runtimeBindingId !== this.runtimeBindingId
+      ) {
+        return false;
+      }
+      const state = parseFlowState(prompt.flowSession.stateJson);
+      const nextState = redactPromptLockStateData(
+        state,
+        normalizedPromptId,
+        normalizedDataKeys
+      );
+      if (!nextState) {
+        return true;
+      }
+      const updated = await this.db.flowSession.updateMany({
+        where: {
+          id: prompt.flowSession.id,
+          runtimeBindingId: this.runtimeBindingId,
+          stateJson: { equals: prompt.flowSession.stateJson as Prisma.InputJsonValue },
+          prompts: {
+            some: {
+              id: normalizedPromptId,
+              status: FlowPromptStatus.LOCKED
+            }
+          }
+        },
+        data: { stateJson: nextState as unknown as Prisma.InputJsonValue }
+      });
+      if (updated.count === 1) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   async dispatchPromptObservationResults(
     results: FlowPromptObservationResult[],
     transport: TransportAdapter = this.transport
@@ -3824,6 +3886,62 @@ function businessFlowOptionIndex(optionId: string): number | undefined {
 
 const FLOW_PRIVATE_DELIVERY_FALLBACK_KEY = '__privateDeliveryFallback';
 const FLOW_PROMPT_LOCK_DECISIONS_KEY = '__promptLockDecisions';
+
+function normalizePromptLockRedactionPromptId(value: string): string {
+  if (typeof value !== 'string' || !value.trim()) {
+    throw new Error('A FlowPrompt id is required to redact locked session data.');
+  }
+  return value.trim();
+}
+
+function normalizePromptLockRedactionDataKeys(values: readonly string[]): string[] {
+  if (!Array.isArray(values) || values.length === 0) {
+    throw new Error('At least one FlowSession data key is required for prompt-lock redaction.');
+  }
+  const normalized: string[] = [];
+  for (const value of values) {
+    if (typeof value !== 'string' || !value.trim() || value !== value.trim()) {
+      throw new Error('FlowSession data keys for prompt-lock redaction must be non-blank trimmed strings.');
+    }
+    if (value === FLOW_PROMPT_LOCK_DECISIONS_KEY) {
+      throw new Error(`${FLOW_PROMPT_LOCK_DECISIONS_KEY} is managed by prompt-lock redaction.`);
+    }
+    if (!normalized.includes(value)) {
+      normalized.push(value);
+    }
+  }
+  return normalized;
+}
+
+function redactPromptLockStateData(
+  state: FlowState,
+  flowPromptId: string,
+  dataKeys: readonly string[]
+): FlowState | undefined {
+  const nextData = { ...state.data };
+  let changed = false;
+  for (const dataKey of dataKeys) {
+    if (Object.prototype.hasOwnProperty.call(nextData, dataKey)) {
+      delete nextData[dataKey];
+      changed = true;
+    }
+  }
+
+  const rawDecisions = state.data[FLOW_PROMPT_LOCK_DECISIONS_KEY];
+  if (
+    typeof rawDecisions === 'object'
+    && rawDecisions !== null
+    && !Array.isArray(rawDecisions)
+    && Object.prototype.hasOwnProperty.call(rawDecisions, flowPromptId)
+  ) {
+    const nextDecisions = { ...rawDecisions as Record<string, unknown> };
+    delete nextDecisions[flowPromptId];
+    nextData[FLOW_PROMPT_LOCK_DECISIONS_KEY] = nextDecisions;
+    changed = true;
+  }
+
+  return changed ? { ...state, data: nextData } : undefined;
+}
 
 function promptLockDecisionMap(state: FlowState): Record<string, unknown> {
   const raw = state.data[FLOW_PROMPT_LOCK_DECISIONS_KEY];
