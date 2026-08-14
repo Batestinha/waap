@@ -4059,7 +4059,9 @@ export class OperatorConsoleOperationsService {
       access,
       exporter: new ChatArchiveExportService(archive, access),
       runtimeConfig: this.runtimeConfigForRuntime(context),
-      config: selectedConfig
+      config: selectedConfig,
+      flowEngine,
+      audit: new PrismaAuditLogger(this.db)
     });
     registerPluginCommands(router, pluginManager, permissionManager);
     registerLanguageCommands(router, i18n);

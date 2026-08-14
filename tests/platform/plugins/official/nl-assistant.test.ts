@@ -489,60 +489,58 @@ describe('official.nl-assistant', () => {
     }));
   });
 
-  it('executes every requested archive format in one command-tool turn before stopping', async () => {
+  it('starts one guided chat archive flow and leaves archive and format selection to the caller', async () => {
     const executeCommand = vi.fn(async (input: { body: string }) => ({
       commandBody: input.body,
       handled: true,
-      responseText: `sent ${input.body}`,
+      responseText: 'Archive selection started.',
       metadata: {
         plane: 'system' as const,
         invocation: 'either' as const,
-        conversation: 'same_chat' as const,
-        mutation: 'cache' as const
+        conversation: 'group_ack_then_private' as const,
+        mutation: 'durable' as const
       }
     }));
     const model = fakeModel({
       kind: 'tool_calls',
-      calls: [
-        {
-          id: 'archive-html',
-          name: 'command.execute',
-          input: { body: '/archive export --format html' }
-        },
-        {
-          id: 'archive-pdf',
-          name: 'command.execute',
-          input: { body: '/archive export --format pdf' }
-        }
-      ]
+      calls: [{
+        id: 'chatarchive',
+        name: 'command.execute',
+        input: { body: '/chatarchive' }
+      }]
     });
     const harness = assistantHarness({
       config: { enabled: true, allowCommandExecution: true },
       executeCommand,
       model
     });
-    harness.router.register('archive', 'export', {
+    harness.router.register('chatarchive', '*', {
       plane: 'system',
-      interaction: 'either_same_chat',
-      mutation: 'cache',
+      invocation: 'either',
+      conversation: 'group_ack_then_private',
+      mutation: 'durable',
       help: {
         familyKey: 'core.help.family.chatArchive',
-        descriptionKey: 'core.help.description.archiveExport',
-        usage: '/archive export [--chat chatName] [--format pdf|html|txt|json]'
+        descriptionKey: 'core.help.description.chatArchive',
+        usage: '/chatarchive'
       },
       assistant: {
-        summary: 'One format per command; request multiple formats together in one tool-call turn.',
+        summary: 'Start the guided chat archive downloader. The caller selects one or more readable archives, then chooses PDF or HTML.',
+        intentTags: ['archive', 'history', 'download', 'transcript', 'document', 'pdf', 'html'],
+        argumentHints: [
+          'Do not add arguments. The guided flow asks the caller to choose a scope when needed, select archives, and choose one format.'
+        ],
+        examples: ['/chatarchive'],
         executable: true,
         requiresConfirmation: false
       }
     }, async () => ({ handled: true, text: 'sent' }));
 
-    const result = await harness.ask('Send the current group archive here in HTML and PDF.');
+    const result = await harness.ask('Open the guided chat archive downloader.');
 
     expect(result).toMatchObject({ reply: false, text: '' });
     expect(executeCommand.mock.calls.map(([input]) => input.body)).toEqual([
-      '/archive export --format html',
-      '/archive export --format pdf'
+      '/chatarchive'
     ]);
     expect(model.decide).toHaveBeenCalledTimes(1);
     expect(result.pluginActions).toContainEqual(expect.objectContaining({
@@ -550,7 +548,7 @@ describe('official.nl-assistant', () => {
       action: 'assistant.interaction',
       metadataJson: expect.objectContaining({
         decisionKind: 'tool_response_dispatched',
-        proposedCommandCount: 2
+        proposedCommandCount: 1
       })
     }));
   });

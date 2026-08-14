@@ -5,6 +5,7 @@ import { CommandRouter, type RegisteredCommand } from '../src/adminBot/router/co
 import { registerHelpCommand } from '../src/adminBot/router/help';
 import { registerAccountCommands } from '../src/adminBot/commands/accountCommands';
 import { registerAuditCommands } from '../src/platform/audit';
+import { registerChatArchiveCommands } from '../src/adminBot/commands/chatArchiveCommands';
 import { registerGroupCommands } from '../src/adminBot/commands/groupCommands';
 import { I18nService, registerLanguageCommands } from '../src/platform/i18n';
 import { registerOpsCommands } from '../src/platform/operations';
@@ -19,10 +20,11 @@ describe('command inventory', () => {
   it('keeps the core runtime command family inventory intentional', () => {
     const commands = registeredRuntimeCommands();
 
-    expect(commands).toHaveLength(85);
+    expect(commands).toHaveLength(87);
     expect(namespaceCounts(commands)).toEqual({
       am: 7,
       audit: 3,
+      chatarchive: 2,
       gm: 16,
       help: 1,
       language: 9,
@@ -34,6 +36,8 @@ describe('command inventory', () => {
       so: 3,
       whoami: 1
     });
+    expect(commands.some((command) => command.namespace === 'archive')).toBe(false);
+    expect(commands.some((command) => command.namespace === 'history')).toBe(false);
   });
 
   it('keeps the README runtime command block in sync with registered documented commands', () => {
@@ -61,6 +65,17 @@ function registeredRuntimeCommands(): RegisteredCommand[] {
   registerGroupCommands(router, {} as never);
   registerScopeCommands(router, {} as never);
   registerOpsCommands(router, {} as never, {} as never);
+  registerChatArchiveCommands(router, {
+    archive: {} as never,
+    access: {} as never,
+    exporter: {} as never,
+    runtimeConfig: {} as never,
+    config: {} as never,
+    flowEngine: {
+      register: () => undefined,
+      registerPromptHandler: () => undefined
+    } as never
+  });
   registerPluginCommands(router, {} as never, {} as never);
   registerLanguageCommands(router, i18n);
   for (const plugin of DEFAULT_PLUGINS) {
