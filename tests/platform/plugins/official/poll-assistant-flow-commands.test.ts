@@ -27,6 +27,7 @@ import {
 } from '../../../../src/plugins/official/poll-assistant/database';
 import {
   createPollCreationFlowDefinition,
+  pollCreationPresetInitialData,
   pollDefinitionFromCreationAnswers,
   restorePollCreationFlowDefinition,
   type PollCreationAnswers,
@@ -150,6 +151,75 @@ describe('official.poll-assistant guided flow', () => {
       deadline: { mode: 'after_publish', durationMinutes: 60 }
     });
   });
+
+  it('skips operator-fixed mechanics while retaining content entry and confirmation', () => {
+    const preset = {
+      id: 'quick-decision',
+      label: 'Quick decision',
+      enabled: true,
+      isDefault: true,
+      purpose: { mode: 'fixed' as const, value: 'decide' as const },
+      decideRule: {
+        mode: 'fixed' as const,
+        kind: 'approval' as const,
+        seats: 1,
+        minimumApprovalBasisPoints: 5_001
+      },
+      measureRule: { mode: 'ask' as const, kind: 'distribution_single' as const },
+      countUnit: { mode: 'ask' as const, value: 'items' },
+      closing: { mode: 'fixed' as const, kind: 'duration' as const, durationMinutes: 90 },
+      quorum: {
+        mode: 'fixed' as const,
+        kind: 'percentage' as const,
+        minimumResponses: 1,
+        minimumTurnoutBasisPoints: 6_000
+      },
+      tiePolicy: { mode: 'fixed' as const, kind: 'no_decision' as const }
+    };
+    const initialData = pollCreationPresetInitialData(preset);
+    const definition = createPollCreationFlowDefinition({
+      t: keyTranslator,
+      preferences: { ...preferences, preset },
+      flowInstanceId: 'poll-policy',
+      initialData
+    });
+
+    expect(definition.initialStepId).toBe('decide-question');
+    expect(definition.steps['decide-options']?.nextStepId).toBe('confirm');
+    expect(initialData).toMatchObject({
+      purpose: ['decide'],
+      'decide-rule': ['approval'],
+      'decide-closing': ['duration'],
+      'decide-duration': 90,
+      'decide-quorum': ['percentage'],
+      'decide-quorum-percentage': 6_000,
+      'decide-tie-policy': ['no_decision']
+    });
+
+    const approveRejectPreset = {
+      ...preset,
+      decideRule: {
+        ...preset.decideRule,
+        kind: 'approve_reject' as const
+      }
+    };
+    const approveRejectDefinition = createPollCreationFlowDefinition({
+      t: keyTranslator,
+      preferences: { ...preferences, preset: approveRejectPreset },
+      flowInstanceId: 'poll-approve-reject-policy',
+      initialData: pollCreationPresetInitialData(approveRejectPreset)
+    });
+    const optionsStep = approveRejectDefinition.steps['decide-options'];
+    expect(optionsStep?.resolveInput?.({
+      definition: approveRejectDefinition,
+      step: optionsStep,
+      state: emptyState('decide-options'),
+      input: 'Approve\nReject\nAbstain'
+    })).toEqual({
+      status: 'error',
+      reply: 'official.poll-assistant.flow.options.presetRuleInvalid'
+    });
+  });
 });
 
 describe('official.poll-assistant command durability and authorization', () => {
@@ -221,6 +291,53 @@ describe('official.poll-assistant command durability and authorization', () => {
       'actor:official.poll-assistant.permissionDenied',
       expect.any(Object)
     );
+  });
+
+  it('selects an enabled preset explicitly or falls back to the configured default', async () => {
+    const creationPresets = [
+      {
+        id: 'standard',
+        label: 'Standard poll',
+        isDefault: true,
+        purpose: { mode: 'fixed', value: 'measure' }
+      },
+      {
+        id: 'quick-decision',
+        label: 'Quick decision',
+        purpose: { mode: 'fixed', value: 'decide' }
+      }
+    ];
+    const explicitHarness = commandHarness();
+    explicitHarness.currentConfig = { creationPresets };
+    registerPollAssistantCommands(explicitHarness.context);
+
+    await expect(requiredRoute(explicitHarness, 'poll:*')(
+      commandContext(CREATOR_ID, ['missing'])
+    )).resolves.toEqual({
+      handled: true,
+      text: 'actor:official.poll-assistant.presetNotFound'
+    });
+    expect(explicitHarness.flowEngine.startFlowForIdentity).not.toHaveBeenCalled();
+
+    await requiredRoute(explicitHarness, 'poll:*')(
+      commandContext(CREATOR_ID, ['quick-decision'])
+    );
+    expect(explicitHarness.recipe()?.preferences.preset).toMatchObject({
+      id: 'quick-decision',
+      purpose: { mode: 'fixed', value: 'decide' }
+    });
+    expect(explicitHarness.flowEngine.startFlowForIdentity.mock.calls[0]?.[0]).toMatchObject({
+      initialData: { purpose: ['decide'] }
+    });
+
+    const defaultHarness = commandHarness();
+    defaultHarness.currentConfig = { creationPresets };
+    registerPollAssistantCommands(defaultHarness.context);
+    await requiredRoute(defaultHarness, 'poll:*')(commandContext(CREATOR_ID));
+    expect(defaultHarness.recipe()?.preferences.preset).toMatchObject({
+      id: 'standard',
+      purpose: { mode: 'fixed', value: 'measure' }
+    });
   });
 
   it('reuses the committed aggregate and identical publish job after enqueue failure', async () => {

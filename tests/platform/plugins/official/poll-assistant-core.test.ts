@@ -121,7 +121,9 @@ describe('official.poll-assistant v1 domain and calculators', () => {
       defaultAbsoluteQuorumResponses: 1,
       defaultPercentageQuorumBasisPoints: 5000,
       maxActivePollsPerChat: 20,
-      ballotRetentionDays: 90
+      ballotRetentionDays: 90,
+      assistantExposeProvisionalResults: false,
+      creationPresets: []
     });
     expect(() => pollAssistantConfigSchema.parse({ legacyDeadline: 60 })).toThrow();
     expect(parsePollAssistantConfig({
@@ -141,6 +143,43 @@ describe('official.poll-assistant v1 domain and calculators', () => {
       defaultDeadlineMinutes: 120,
       maxDeadlineMinutes: 60
     })).toThrow(/cannot exceed/i);
+    expect(parsePollAssistantConfig({
+      assistantExposeProvisionalResults: true,
+      creationPresets: [{
+        id: 'committee',
+        label: 'Committee decision',
+        isDefault: true,
+        purpose: { mode: 'fixed', value: 'decide' },
+        decideRule: { mode: 'fixed', kind: 'approval', seats: 1 },
+        closing: { mode: 'fixed', kind: 'duration', durationMinutes: 120 },
+        quorum: { mode: 'fixed', kind: 'percentage', minimumTurnoutBasisPoints: 6_000 },
+        tiePolicy: { mode: 'fixed', kind: 'no_decision' }
+      }]
+    })).toMatchObject({
+      assistantExposeProvisionalResults: true,
+      creationPresets: [{
+        id: 'committee',
+        enabled: true,
+        isDefault: true,
+        purpose: { mode: 'fixed', value: 'decide' },
+        decideRule: { mode: 'fixed', kind: 'approval' },
+        closing: { mode: 'fixed', kind: 'duration', durationMinutes: 120 },
+        quorum: { mode: 'fixed', kind: 'percentage', minimumTurnoutBasisPoints: 6_000 }
+      }]
+    });
+    expect(() => parsePollAssistantConfig({
+      creationPresets: [
+        { id: 'same', label: 'One', isDefault: true },
+        { id: 'same', label: 'Two' }
+      ]
+    })).toThrow(/Duplicate creation preset/i);
+    expect(() => parsePollAssistantConfig({
+      creationPresets: [{
+        id: 'unsafe-status-quo',
+        label: 'Unsafe status quo',
+        tiePolicy: { mode: 'fixed', kind: 'status_quo' }
+      }]
+    })).toThrow(/approve\/reject/i);
   });
 
   it('uses exact integer quorum math and applies the predeclared tie policy', () => {

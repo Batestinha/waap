@@ -26,6 +26,7 @@ describe('official.poll-assistant package integration', () => {
     expect(pollAssistantPlugin.registerCommands).toBeTypeOf('function');
     expect(pollAssistantPlugin.registerCancellations).toBeTypeOf('function');
     expect(pollAssistantPlugin.registerHooks).toBeTypeOf('function');
+    expect(pollAssistantPlugin.registerAssistantTools).toBeTypeOf('function');
     expect(() => validatePluginManifest(pollAssistantPlugin.manifest)).not.toThrow();
   });
 

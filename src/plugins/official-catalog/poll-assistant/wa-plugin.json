@@ -134,24 +134,24 @@
   "dataVersion": "1",
   "assistant": {
     "summaryKey": "official.poll-assistant.assistant.summary",
-    "summary": "Guided durable WhatsApp polls for decisions, response measurement, and structured quantity totals.",
+    "summary": "Guided durable WhatsApp polls with operator presets, aggregate results, and confirmed lifecycle management.",
     "workflows": [
       {
         "intent": "poll_create",
         "descriptionKey": "official.poll-assistant.assistant.workflow.create",
-        "description": "Start the guided Decide, Measure, or Tally poll setup flow.",
+        "description": "Start the guided Decide, Measure, or Tally setup flow, using an operator-selected poll preset when available.",
         "commands": ["/poll", "/poll create"]
       },
       {
         "intent": "poll_inspect",
         "descriptionKey": "official.poll-assistant.assistant.workflow.inspect",
-        "description": "List polls in the originating group or inspect one by stable poll ID.",
+        "description": "List polls in the originating group and retrieve aggregate results; open-poll tallies are available only when enabled by the operator.",
         "commands": ["/poll list", "/poll status"]
       },
       {
         "intent": "poll_manage",
         "descriptionKey": "official.poll-assistant.assistant.workflow.manage",
-        "description": "Close, cancel, or resolve a poll with the command-specific confirmation and authorization.",
+        "description": "Close an explicitly selected open poll through a confirmed, authorized action, or use commands to cancel and resolve ties.",
         "commands": ["/poll close", "/poll cancel", "/poll resolve"]
       }
     ]
@@ -161,6 +161,7 @@
       "allowCreation",
       "allowMemberCreation",
       "timezone",
+      "creationPresets",
       "defaultClosingMode",
       "defaultDeadlineMinutes",
       "maxDeadlineMinutes",
@@ -168,7 +169,8 @@
       "defaultAbsoluteQuorumResponses",
       "defaultPercentageQuorumBasisPoints",
       "maxActivePollsPerChat",
-      "ballotRetentionDays"
+      "ballotRetentionDays",
+      "assistantExposeProvisionalResults"
     ],
     "controls": [
       {
@@ -210,6 +212,21 @@
         "ui": {
           "helpText": "IANA timezone used to display poll deadlines and results.",
           "widget": "select"
+        },
+        "relatedCommandIds": ["/poll", "/poll create", "/poll list", "/poll status", "/poll close", "/poll cancel", "/poll resolve"]
+      },
+      {
+        "id": "plugin.official.poll-assistant.creationPresets",
+        "path": "creationPresets",
+        "label": "Creation presets",
+        "description": "Configure named poll-creation policies. Fixed fields are supplied by the operator and skipped in chat; suggested fields remain creator-selectable and are shown first.",
+        "section": "Poll Assistant",
+        "order": 40,
+        "schema": { "type": "array", "items": { "type": "object" } },
+        "ui": {
+          "helpText": "Configure named poll-creation policies. Fixed fields are supplied by the operator and skipped in chat; suggested fields remain creator-selectable and are shown first.",
+          "widget": "builder",
+          "builderId": "official.poll-assistant.creation-presets.v1"
         },
         "relatedCommandIds": ["/poll", "/poll create", "/poll list", "/poll status", "/poll close", "/poll cancel", "/poll resolve"]
       },
@@ -344,6 +361,20 @@
         "ui": {
           "helpText": "Days to retain Poll Assistant voter-level working data after terminal delivery. The independent chat archive follows its own retention policy; aggregate results remain stored.",
           "widget": "duration"
+        },
+        "relatedCommandIds": ["/poll", "/poll create", "/poll list", "/poll status", "/poll close", "/poll cancel", "/poll resolve"]
+      },
+      {
+        "id": "plugin.official.poll-assistant.assistantExposeProvisionalResults",
+        "path": "assistantExposeProvisionalResults",
+        "label": "Assistant may show live tallies",
+        "description": "Allow the natural-language assistant to expose aggregate event-derived tallies for open polls. These results are explicitly provisional; finalized results always use authoritative WhatsApp readback.",
+        "section": "Assistant access",
+        "order": 400,
+        "schema": { "type": "boolean" },
+        "ui": {
+          "helpText": "Allow the natural-language assistant to expose aggregate event-derived tallies for open polls. These results are explicitly provisional; finalized results always use authoritative WhatsApp readback.",
+          "widget": "toggle"
         },
         "relatedCommandIds": ["/poll", "/poll create", "/poll list", "/poll status", "/poll close", "/poll cancel", "/poll resolve"]
       }

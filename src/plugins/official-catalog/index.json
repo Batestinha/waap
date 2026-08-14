@@ -2720,6 +2720,7 @@
               "allowCreation",
               "allowMemberCreation",
               "timezone",
+              "creationPresets",
               "defaultClosingMode",
               "defaultDeadlineMinutes",
               "maxDeadlineMinutes",
@@ -2727,7 +2728,8 @@
               "defaultAbsoluteQuorumResponses",
               "defaultPercentageQuorumBasisPoints",
               "maxActivePollsPerChat",
-              "ballotRetentionDays"
+              "ballotRetentionDays",
+              "assistantExposeProvisionalResults"
             ],
             "controls": [
               {
@@ -2793,6 +2795,34 @@
                 "ui": {
                   "helpText": "IANA timezone used to display poll deadlines and results.",
                   "widget": "select"
+                },
+                "relatedCommandIds": [
+                  "/poll",
+                  "/poll create",
+                  "/poll list",
+                  "/poll status",
+                  "/poll close",
+                  "/poll cancel",
+                  "/poll resolve"
+                ]
+              },
+              {
+                "id": "plugin.official.poll-assistant.creationPresets",
+                "path": "creationPresets",
+                "label": "Creation presets",
+                "description": "Configure named poll-creation policies. Fixed fields are supplied by the operator and skipped in chat; suggested fields remain creator-selectable and are shown first.",
+                "section": "Poll Assistant",
+                "order": 40,
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object"
+                  }
+                },
+                "ui": {
+                  "helpText": "Configure named poll-creation policies. Fixed fields are supplied by the operator and skipped in chat; suggested fields remain creator-selectable and are shown first.",
+                  "widget": "builder",
+                  "builderId": "official.poll-assistant.creation-presets.v1"
                 },
                 "relatedCommandIds": [
                   "/poll",
@@ -3050,6 +3080,30 @@
                 "ui": {
                   "helpText": "Days to retain Poll Assistant voter-level working data after terminal delivery. The independent chat archive follows its own retention policy; aggregate results remain stored.",
                   "widget": "duration"
+                },
+                "relatedCommandIds": [
+                  "/poll",
+                  "/poll create",
+                  "/poll list",
+                  "/poll status",
+                  "/poll close",
+                  "/poll cancel",
+                  "/poll resolve"
+                ]
+              },
+              {
+                "id": "plugin.official.poll-assistant.assistantExposeProvisionalResults",
+                "path": "assistantExposeProvisionalResults",
+                "label": "Assistant may show live tallies",
+                "description": "Allow the natural-language assistant to expose aggregate event-derived tallies for open polls. These results are explicitly provisional; finalized results always use authoritative WhatsApp readback.",
+                "section": "Assistant access",
+                "order": 400,
+                "schema": {
+                  "type": "boolean"
+                },
+                "ui": {
+                  "helpText": "Allow the natural-language assistant to expose aggregate event-derived tallies for open polls. These results are explicitly provisional; finalized results always use authoritative WhatsApp readback.",
+                  "widget": "toggle"
                 },
                 "relatedCommandIds": [
                   "/poll",

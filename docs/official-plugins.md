@@ -219,6 +219,7 @@ Safety defaults: new-poll ingress and member creation are enabled for current ma
 Commands:
 
 - `/poll` or `/poll create`
+- `/poll <preset ID>`
 - `/poll list`
 - `/poll status <poll ID>`
 - `/poll close <poll ID> --confirm`
@@ -226,6 +227,10 @@ Commands:
 - `/poll resolve <poll ID> <option ID or number> [more options] --confirm`
 
 Dependency: `official.doas >=0.3.0`
+
+Operator configuration: the Operator Console provides a structured Poll Creation Presets builder. Each named preset can be enabled, selected as the scope default, and configure purpose, rule details, closing, quorum, and tie handling as `ask`, `suggest`, or `fixed`. Suggested values remain editable in the guided flow; fixed values are prefilled and their questions are omitted. The question and visible options always remain user-provided. `/poll <preset ID>` explicitly selects a preset; bare `/poll` uses the enabled default when one exists and otherwise retains the full guided flow. The console also has a separate, default-off control for exposing provisional open-poll tallies to the natural-language assistant.
+
+Natural-language assistant: three group-scoped tools list polls, retrieve aggregate results by stable poll ID, and close an explicitly selected open poll. Final stored results are authoritative. Open results use only event-derived aggregate ballots, are labelled provisional, omit voter identities and individual ballots, and are unavailable unless the operator enables them. Closing is a durable dangerous tool with mandatory confirmation and a fresh creator-or-`polls.manage` authorization check. A phrase such as `@bot close the poll and give us the result` therefore resolves “the poll” against the originating group, asks for confirmation, records the cutoff, and queues the normal authoritative readback and result delivery to that group.
 
 Notes: setup begins in the managed group where the native poll will be published and continues privately when possible. Decide supports plurality, single non-transferable vote, approval, multiwinner approval, and approve/reject rules with a predeclared tie policy. Measure supports single- or multiple-choice distributions and ordered scales with median and mode. Tally maps each visible option to a configured whole-number value and reports the total. Two-round, exhaustive-ballot, and party-list seat-allocation workflows are not part of v1. V1 records and announces a decision but does not automatically execute arbitrary external effects.
 
