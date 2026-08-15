@@ -10,6 +10,184 @@ export class TransportProviderUnavailableError extends Error {
   }
 }
 
+export type TransportRateLimitSource = 'provider' | 'local_cooldown';
+
+/**
+ * What the transport knows about a throttled operation when it reports the
+ * failure. Only `not_attempted` proves that no provider mutation was sent.
+ */
+export type TransportRateLimitOutcome = 'not_attempted' | 'rejected' | 'unknown';
+
+export interface TransportRateLimitErrorDetails {
+  providerId: string;
+  method: string;
+  source: TransportRateLimitSource;
+  outcome: TransportRateLimitOutcome;
+  retryAfterMs?: number | undefined;
+  retryAt?: Date | undefined;
+  message?: string | undefined;
+  cause?: unknown;
+}
+
+export interface NormalizeStructuredTransportRateLimitErrorDetails {
+  providerId: string;
+  method: string;
+  outcome?: TransportRateLimitOutcome | undefined;
+}
+
+/**
+ * A structured provider or platform throttle. Callers must use `outcome`
+ * rather than inferring retry safety from the message or HTTP status text.
+ */
+export class TransportRateLimitError extends Error {
+  readonly code = 'rate_overlimit';
+  readonly statusCode = 429;
+  readonly providerId: string;
+  readonly method: string;
+  readonly source: TransportRateLimitSource;
+  readonly outcome: TransportRateLimitOutcome;
+  readonly retryAfterMs: number | undefined;
+  readonly retryAt: Date | undefined;
+  readonly cause: unknown;
+
+  constructor(details: TransportRateLimitErrorDetails) {
+    super(
+      details.message ??
+      `${details.providerId} rate-limited transport method ${details.method}.`
+    );
+    this.name = 'TransportRateLimitError';
+    this.providerId = details.providerId;
+    this.method = details.method;
+    this.source = details.source;
+    this.outcome = details.outcome;
+    this.retryAfterMs = normalizeRetryAfterMs(details.retryAfterMs);
+    this.retryAt = validRetryAt(details.retryAt);
+    this.cause = details.cause;
+  }
+
+  get definitelyNotAttempted(): boolean {
+    return this.outcome === 'not_attempted';
+  }
+}
+
+export function isTransportRateLimitError(error: unknown): error is TransportRateLimitError {
+  return error instanceof TransportRateLimitError;
+}
+
+/**
+ * Finds a typed throttle through standard Error cause chains without trusting
+ * arbitrary error-shaped objects or looping on malformed cause graphs.
+ */
+export function findTransportRateLimitError(error: unknown): TransportRateLimitError | undefined {
+  const visited = new Set<Error>();
+  let current = error;
+  while (current instanceof Error && !visited.has(current)) {
+    if (isTransportRateLimitError(current)) {
+      return current;
+    }
+    visited.add(current);
+    try {
+      current = current.cause;
+    } catch {
+      return undefined;
+    }
+  }
+  return undefined;
+}
+
+export function isDefinitelyNotAttemptedTransportRateLimitError(
+  error: unknown
+): error is TransportRateLimitError {
+  return isTransportRateLimitError(error) && error.definitelyNotAttempted;
+}
+
+/**
+ * Normalizes only provider errors that expose a numeric 429 in a known
+ * structured status field. Free-form messages are deliberately ignored.
+ *
+ * Existing wrappers with a typed rate-limit cause are returned intact so
+ * their domain-specific recovery metadata is not discarded.
+ */
+export function normalizeStructuredTransportRateLimitError(
+  error: unknown,
+  details: NormalizeStructuredTransportRateLimitErrorDetails
+): unknown {
+  if (findTransportRateLimitError(error) || !hasStructuredRateLimitStatus(error)) {
+    return error;
+  }
+  return new TransportRateLimitError({
+    providerId: details.providerId,
+    method: details.method,
+    source: 'provider',
+    outcome: details.outcome ?? 'unknown',
+    cause: error
+  });
+}
+
+function normalizeRetryAfterMs(value: number | undefined): number | undefined {
+  return value !== undefined && Number.isSafeInteger(value) && value >= 0
+    ? value
+    : undefined;
+}
+
+function validRetryAt(value: Date | undefined): Date | undefined {
+  if (!value) {
+    return undefined;
+  }
+  try {
+    const timestamp = value.getTime();
+    // Governor clocks are non-negative safe integers, so keeping the provider
+    // timestamp in the same range also keeps their computed delay safe.
+    return Number.isSafeInteger(timestamp) && timestamp >= 0
+      ? new Date(timestamp)
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function hasStructuredRateLimitStatus(value: unknown): boolean {
+  const visited = new Set<object>();
+  const pending: unknown[] = [value];
+  while (pending.length > 0) {
+    const candidate = pending.pop();
+    if (!isNonArrayRecord(candidate) || visited.has(candidate)) {
+      continue;
+    }
+    visited.add(candidate);
+    try {
+      if (
+        isNumericRateLimitStatus(candidate.statusCode)
+        || isNumericRateLimitStatus(candidate.status)
+        || isNumericRateLimitStatus(candidate.code)
+        || isNumericRateLimitStatus(candidate.data)
+      ) {
+        return true;
+      }
+      // These are the structured error envelopes used by Boom, HTTP clients,
+      // and the supported WhatsApp providers. Do not recursively scan arbitrary
+      // object properties, which could mistake application payload data for a
+      // transport status.
+      pending.push(candidate.output, candidate.response);
+      if (isNonArrayRecord(candidate.data)) {
+        pending.push(candidate.data);
+      }
+    } catch {
+      // An exotic provider error may expose throwing accessors. Treat it as an
+      // unrecognized shape and preserve the original error.
+    }
+  }
+  return false;
+}
+
+function isNumericRateLimitStatus(value: unknown): boolean {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value === 429;
+}
+
+function isNonArrayRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value && typeof value === 'object' && !Array.isArray(value));
+}
+
 /**
  * Whether a failed transport operation is known not to have reached WhatsApp.
  *

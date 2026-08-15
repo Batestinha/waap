@@ -59,7 +59,10 @@ async function main(): Promise<void> {
     runtimeBindingId: config.RUNTIME_BINDING_ID,
     identityAddresses
   });
-  const runtimeTransport = createRuntimeTransport(config, { identityAddresses });
+  const runtimeTransport = createRuntimeTransport(config, {
+    identityAddresses,
+    groupControlPolicy: () => runtimeConfig.cachedGroupControlGovernorPolicy()
+  });
   identityAddresses.bindSource(runtimeTransport);
   const transport: TransportAdapter = createChatArchiveTransport(
     runtimeTransport,

@@ -4,9 +4,12 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import type { AppConfig } from '../src/platform/config/runtimeConfig';
 import { logger } from '../src/platform/logging/logger';
+import { TransportRateLimitError } from '../src/platform/transport/transportErrors';
 import { TRANSPORT_TEXT_CHUNK_CHARACTER_LIMIT } from '../src/platform/transport/textChunking';
 import { OUTBOUND_DOCUMENT_MAX_BYTES } from '../src/platform/transport/transportFileLoader';
 import { WhatsappWebJsAdapter } from '../src/platform/transport/whatsappAdapter';
+import { NativeGroupMutationPacer } from '../src/platform/transport/nativeGroupMutationPacer';
+import { consumeTransportRateLimitObservation } from '../src/platform/transport/transportRateLimitObservation';
 
 const fake = vi.hoisted(() => ({
   client: undefined as FakeWhatsappClient | undefined
@@ -28,6 +31,387 @@ describe('WhatsappWebJsAdapter', () => {
       );
     }
   );
+
+  it.each([
+    ['addParticipant', 'addParticipants', (adapter: WhatsappWebJsAdapter) => adapter.addParticipant('group@g.us', 'member@c.us')],
+    ['removeParticipant', 'removeParticipants', (adapter: WhatsappWebJsAdapter) => adapter.removeParticipant('group@g.us', 'member@c.us')],
+    ['promoteParticipant', 'promoteParticipants', (adapter: WhatsappWebJsAdapter) => adapter.promoteParticipant('group@g.us', 'member@c.us')],
+    ['demoteParticipant', 'demoteParticipants', (adapter: WhatsappWebJsAdapter) => adapter.demoteParticipant('group@g.us', 'member@c.us')]
+  ] as const)('normalizes a structured Web result-row 429 for %s', async (
+    method,
+    webMethod,
+    invoke
+  ) => {
+    fake.client = new FakeWhatsappClient();
+    fake.client.getChatByIdResult = {
+      [webMethod]: vi.fn(async () => ({
+        'member@c.us': { code: 429, message: 'opaque provider rejection' }
+      }))
+    };
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+    await adapter.start({});
+
+    await expect(invoke(adapter)).rejects.toMatchObject({
+      name: 'TransportRateLimitError',
+      code: 'rate_overlimit',
+      statusCode: 429,
+      providerId: 'web',
+      method,
+      source: 'provider',
+      outcome: 'rejected'
+    } satisfies Partial<TransportRateLimitError>);
+  });
+
+  it('normalizes a structured Web exception without inspecting its message', async () => {
+    fake.client = new FakeWhatsappClient();
+    fake.client.getChatByIdResult = {
+      removeParticipants: vi.fn(async () => {
+        throw Object.assign(new Error('opaque failure'), { statusCode: 429 });
+      })
+    };
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+    await adapter.start({});
+
+    await expect(adapter.removeParticipant('group@g.us', 'member@c.us'))
+      .rejects.toBeInstanceOf(TransportRateLimitError);
+  });
+
+  it.each([
+    ['removeParticipant', 'removeParticipants', (adapter: WhatsappWebJsAdapter) => adapter.removeParticipant('group@g.us', 'member@c.us')],
+    ['promoteParticipant', 'promoteParticipants', (adapter: WhatsappWebJsAdapter) => adapter.promoteParticipant('group@g.us', 'member@c.us')],
+    ['demoteParticipant', 'demoteParticipants', (adapter: WhatsappWebJsAdapter) => adapter.demoteParticipant('group@g.us', 'member@c.us')]
+  ] as const)('rejects a non-success Web result row for %s', async (_method, webMethod, invoke) => {
+    fake.client = new FakeWhatsappClient();
+    fake.client.getChatByIdResult = {
+      [webMethod]: vi.fn(async () => ({
+        'member@c.us': { code: 403, message: 'opaque provider rejection' }
+      }))
+    };
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+    await adapter.start({});
+
+    await expect(invoke(adapter)).rejects.toThrow('status 403');
+  });
+
+  it.each([
+    ['approveMembershipRequest', 'approveGroupMembershipRequests'],
+    ['rejectMembershipRequest', 'rejectGroupMembershipRequests']
+  ] as const)('normalizes a structured Web membership result-row 429 for %s', async (method, webMethod) => {
+    fake.client = new FakeWhatsappClient();
+    fake.client.getChatByIdResult = {
+      [webMethod]: vi.fn(async () => [{
+        requesterId: 'member@c.us',
+        error: 429,
+        message: 'opaque provider rejection'
+      }])
+    };
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+    await adapter.start({});
+
+    await expect(adapter[method]('group@g.us', 'member@c.us')).rejects.toMatchObject({
+      name: 'TransportRateLimitError',
+      code: 'rate_overlimit',
+      statusCode: 429,
+      providerId: 'web',
+      method,
+      source: 'provider',
+      outcome: 'rejected'
+    } satisfies Partial<TransportRateLimitError>);
+  });
+
+  it('rejects a non-rate-limit Web membership result row', async () => {
+    fake.client = new FakeWhatsappClient();
+    fake.client.getChatByIdResult = {
+      approveGroupMembershipRequests: vi.fn(async () => [{
+        requesterId: 'member@c.us',
+        error: 403,
+        message: 'opaque provider rejection'
+      }])
+    };
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+    await adapter.start({});
+
+    await expect(adapter.approveMembershipRequest('group@g.us', 'member@c.us'))
+      .rejects.toThrow('status 403');
+  });
+
+  it.each([
+    { result: [] },
+    { result: [{ requesterId: 'member@c.us', message: 'ServerStatusCodeError' }] }
+  ])('rejects a Web membership result without a confirmed outcome', async ({ result }) => {
+    fake.client = new FakeWhatsappClient();
+    fake.client.getChatByIdResult = {
+      approveGroupMembershipRequests: vi.fn(async () => result)
+    };
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+    await adapter.start({});
+
+    await expect(adapter.approveMembershipRequest('group@g.us', 'member@c.us'))
+      .rejects.toThrow(/did not return|unspecified server status/);
+  });
+
+  it('returns a Web history-add result-row 429 and observes it for the platform governor', async () => {
+    fake.client = new FakeWhatsappClient();
+    fake.client.getChatByIdResult = {
+      addParticipants: vi.fn(async () => ({
+        'member@c.us': { code: 429, message: 'opaque provider rejection' }
+      }))
+    };
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+    await adapter.start({});
+    vi.spyOn(adapter, 'canSendGroupHistoryBundle').mockResolvedValue(true);
+
+    const result = await adapter.addParticipantsWithHistory('group@g.us', ['member@c.us'], {
+      selectedMessageCount: 25
+    });
+    expect(result).toMatchObject({
+      participants: [{ participantWid: 'member@c.us', code: 429, historyRequested: false }]
+    });
+    expect(consumeTransportRateLimitObservation(result)).toMatchObject({
+      providerId: 'web',
+      method: 'addParticipantsWithHistory',
+      outcome: 'rejected'
+    });
+  });
+
+  it('stops a mixed history add at the first 429 and sends no history', async () => {
+    const addParticipants = vi.fn(async (participantWids: string[]) => {
+      const participantWid = participantWids[0]!;
+      return {
+        [participantWid]: participantWid === 'added@c.us'
+          ? { code: 200 }
+          : { code: 429, message: 'opaque provider rejection' }
+      };
+    });
+    fake.client = new FakeWhatsappClient();
+    fake.client.getChatByIdResult = { addParticipants };
+    const probeEvaluate = vi.spyOn(fake.client.pupPage!, 'evaluate');
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig, {
+      nativeGroupMutationPacer: new NativeGroupMutationPacer({
+        policy: () => ({ quietPeriodMs: 0, jitterMs: 0 })
+      })
+    });
+    await adapter.start({});
+    vi.spyOn(adapter, 'canSendGroupHistoryBundle').mockResolvedValue(true);
+
+    const result = await adapter.addParticipantsWithHistory(
+      'group@g.us',
+      ['added@c.us', 'throttled@c.us', 'unattempted@c.us'],
+      { selectedMessageCount: 25 }
+    );
+
+    expect(result.participants).toEqual([
+      expect.objectContaining({ participantWid: 'added@c.us', code: 200, historyRequested: false }),
+      expect.objectContaining({ participantWid: 'throttled@c.us', code: 429, historyRequested: false }),
+      expect.objectContaining({ participantWid: 'unattempted@c.us', historyRequested: false })
+    ]);
+    expect(addParticipants).toHaveBeenCalledTimes(2);
+    expect(probeEvaluate.mock.calls.filter(([, ...args]) => (
+      privateProbeRequestFromEvaluateArgs(args)?.probeId === 'group.historyBundle.send'
+    ))).toHaveLength(0);
+    expect(consumeTransportRateLimitObservation(result)).toMatchObject({
+      providerId: 'web',
+      method: 'addParticipantsWithHistory',
+      outcome: 'rejected'
+    });
+  });
+
+  it('paces the history native action after the participant native mutation', async () => {
+    fake.client = new FakeWhatsappClient();
+    fake.client.getChatByIdResult = {
+      participants: [{ id: { _serialized: 'member@c.us' } }],
+      addParticipants: vi.fn(async () => ({
+        'member@c.us': { code: 200 }
+      }))
+    };
+    fake.client.pupPage = {
+      evaluate: async <T>(_pageFunction: (...args: any[]) => T | Promise<T>, ...args: any[]) => {
+        const request = privateProbeRequestFromEvaluateArgs(args);
+        return {
+          ok: true,
+          value: request?.mode === 'detect'
+            ? { status: 'available' }
+            : request?.probeId === 'group.participant.add'
+              ? {
+                  participantWid: 'member@c.us',
+                  code: 200,
+                  isInviteV4Sent: false
+                }
+            : {
+                selectedMessageCount: 25,
+                requestedParticipantWids: ['member@c.us'],
+                historyReceiverCount: 1,
+                nonHistoryReceiverCount: 0
+              }
+        } as T;
+      }
+    };
+    let nowMs = 10_000;
+    const sleep = vi.fn(async (milliseconds: number) => {
+      nowMs += milliseconds;
+    });
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig, {
+      nativeGroupMutationPacer: new NativeGroupMutationPacer({
+        now: () => nowMs,
+        policy: () => ({ quietPeriodMs: 2_000, jitterMs: 500 }),
+        random: () => 0.5,
+        sleep
+      })
+    });
+    await adapter.start({});
+    vi.spyOn(adapter, 'canSendGroupHistoryBundle').mockResolvedValue(true);
+
+    await expect(adapter.addParticipantsWithHistory('group@g.us', ['member@c.us'], {
+      selectedMessageCount: 25
+    })).resolves.toMatchObject({
+      participants: [{ participantWid: 'member@c.us', code: 200, historyRequested: true }]
+    });
+    expect(sleep).toHaveBeenCalledWith(2_250, expect.any(AbortSignal));
+  });
+
+  it('paces a privacy invitation as a separate structured native mutation', async () => {
+    fake.client = new FakeWhatsappClient();
+    const executedProbeIds: string[] = [];
+    fake.client.pupPage = {
+      evaluate: async <T>(_pageFunction: (...args: any[]) => T | Promise<T>, ...args: any[]) => {
+        const request = privateProbeRequestFromEvaluateArgs(args);
+        if (request?.mode === 'execute' && request.probeId) {
+          executedProbeIds.push(request.probeId);
+        }
+        if (request?.probeId === 'group.participant.add') {
+          return {
+            ok: true,
+            value: {
+              participantWid: 'private@c.us',
+              code: 403,
+              isInviteV4Sent: false,
+              inviteV4: { code: 'invite-code', expiration: 1_800_000_000 }
+            }
+          } as T;
+        }
+        if (request?.probeId === 'group.participant.inviteV4.send') {
+          return { ok: true, value: true } as T;
+        }
+        throw new Error(`unexpected probe ${String(request?.probeId)}`);
+      }
+    };
+    let nowMs = 10_000;
+    const sleep = vi.fn(async (milliseconds: number) => {
+      nowMs += milliseconds;
+    });
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig, {
+      nativeGroupMutationPacer: new NativeGroupMutationPacer({
+        now: () => nowMs,
+        policy: () => ({ quietPeriodMs: 2_000, jitterMs: 500 }),
+        random: () => 0.5,
+        sleep
+      })
+    });
+    await adapter.start({});
+    vi.spyOn(adapter, 'canSendGroupHistoryBundle').mockResolvedValue(true);
+
+    await expect(adapter.addParticipantsWithHistory('group@g.us', ['private@c.us'], {
+      selectedMessageCount: 25
+    })).resolves.toMatchObject({
+      participants: [{
+        participantWid: 'private@c.us',
+        code: 403,
+        isInviteV4Sent: true,
+        historyRequested: false
+      }]
+    });
+    expect(executedProbeIds).toEqual([
+      'group.participant.add',
+      'group.participant.inviteV4.send'
+    ]);
+    expect(sleep).toHaveBeenCalledWith(2_250, expect.any(AbortSignal));
+  });
+
+  it('preserves a history-action 429 as an observed partial result without replaying the add', async () => {
+    const addParticipants = vi.fn(async () => ({ 'member@c.us': { code: 200 } }));
+    fake.client = new FakeWhatsappClient();
+    fake.client.getChatByIdResult = {
+      participants: [{ id: { _serialized: 'member@c.us' } }],
+      addParticipants
+    };
+    fake.client.pupPage = {
+      evaluate: async <T>(_pageFunction: (...args: any[]) => T | Promise<T>, ...args: any[]) => {
+        const request = privateProbeRequestFromEvaluateArgs(args);
+        if (request?.probeId === 'group.participant.add') {
+          return {
+            ok: true,
+            value: {
+              participantWid: 'member@c.us',
+              code: 200,
+              isInviteV4Sent: false
+            }
+          } as T;
+        }
+        return {
+          ok: false,
+          error: {
+            name: 'ServerStatusCodeError',
+            message: 'opaque',
+            string: 'opaque',
+            statusCode: 429
+          }
+        } as T;
+      }
+    };
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig, {
+      nativeGroupMutationPacer: new NativeGroupMutationPacer({
+        policy: () => ({ quietPeriodMs: 0, jitterMs: 0 })
+      })
+    });
+    await adapter.start({});
+    vi.spyOn(adapter, 'canSendGroupHistoryBundle').mockResolvedValue(true);
+
+    const result = await adapter.addParticipantsWithHistory('group@g.us', ['member@c.us'], {
+      selectedMessageCount: 25
+    });
+    expect(result).toMatchObject({
+      participants: [{ participantWid: 'member@c.us', code: 200, historyRequested: false }]
+    });
+    expect(consumeTransportRateLimitObservation(result)).toMatchObject({
+      providerId: 'web',
+      method: 'addParticipantsWithHistory',
+      outcome: 'unknown'
+    });
+    expect(addParticipants).not.toHaveBeenCalled();
+  });
+
+  it('preserves prior rows when a later single-target add throws 429', async () => {
+    const addParticipants = vi.fn(async (participantWids: string[]) => {
+      const participantWid = participantWids[0]!;
+      if (participantWid === 'throttled@c.us') {
+        throw Object.assign(new Error('opaque provider rejection'), { statusCode: 429 });
+      }
+      return { [participantWid]: { code: 200 } };
+    });
+    fake.client = new FakeWhatsappClient();
+    fake.client.getChatByIdResult = { addParticipants };
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig, {
+      nativeGroupMutationPacer: new NativeGroupMutationPacer({
+        policy: () => ({ quietPeriodMs: 0, jitterMs: 0 })
+      })
+    });
+    await adapter.start({});
+    vi.spyOn(adapter, 'canSendGroupHistoryBundle').mockResolvedValue(true);
+
+    const result = await adapter.addParticipantsWithHistory(
+      'group@g.us',
+      ['added@c.us', 'throttled@c.us', 'unattempted@c.us'],
+      { selectedMessageCount: 25 }
+    );
+
+    expect(result.participants).toEqual([
+      expect.objectContaining({ participantWid: 'added@c.us', code: 200, historyRequested: false }),
+      expect.objectContaining({ participantWid: 'throttled@c.us', code: 429, historyRequested: false }),
+      expect.objectContaining({ participantWid: 'unattempted@c.us', historyRequested: false })
+    ]);
+    expect(addParticipants).toHaveBeenCalledTimes(2);
+    expect(consumeTransportRateLimitObservation(result)).toMatchObject({ outcome: 'unknown' });
+  });
 
   it('forwards outgoing self messages from message_create', async () => {
     fake.client = new FakeWhatsappClient();
@@ -1179,7 +1563,7 @@ describe('WhatsappWebJsAdapter', () => {
       {
         title: 'BOT-SOAK-20260614-0037-A',
         participants: ['tester@c.us'],
-        options: {}
+        options: { autoSendInviteV4: false }
       }
     ]);
   });
@@ -1450,6 +1834,122 @@ describe('WhatsappWebJsAdapter', () => {
       .toThrow('WhatsApp createGroup failed: CreateGroupError: could not add [wid]');
   });
 
+  it('preserves a structured private-probe create-group 429', async () => {
+    fake.client = new FakeWhatsappClient();
+    fake.client.pupPage = {
+      evaluate: async <T>() => ({
+        ok: false,
+        error: {
+          name: 'ServerStatusCodeError',
+          message: 'opaque provider rejection',
+          string: 'opaque provider rejection',
+          statusCode: 429
+        }
+      } as T)
+    };
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+    await adapter.start({});
+
+    await expect(adapter.createGroup('Launch Crew', ['member@c.us']))
+      .rejects.toMatchObject({
+        name: 'TransportRateLimitError',
+        providerId: 'web',
+        method: 'createGroup',
+        outcome: 'rejected'
+      } satisfies Partial<TransportRateLimitError>);
+    expect(fake.client.createGroupCalls).toEqual([]);
+  });
+
+  it('returns a created Web group while observing a participant-row 429', async () => {
+    fake.client = new FakeWhatsappClient();
+    fake.client.pupPage = {
+      evaluate: async <T>() => ({
+        ok: true,
+        value: {
+          chatId: 'created@g.us',
+          title: 'Launch Crew',
+          participants: {
+            'member@c.us': {
+              statusCode: 429,
+              isGroupCreator: false,
+              isInviteV4Sent: false
+            }
+          }
+        }
+      } as T)
+    };
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+    await adapter.start({});
+
+    const created = await adapter.createGroup('Launch Crew', ['member@c.us']);
+
+    expect(created.chatId).toBe('created@g.us');
+    expect(consumeTransportRateLimitObservation(created)).toMatchObject({
+      providerId: 'web',
+      method: 'createGroup',
+      outcome: 'rejected'
+    });
+    expect(fake.client.createGroupCalls).toEqual([]);
+  });
+
+  it('preserves an invite-send 429 as outcome unknown on the created Web group', async () => {
+    fake.client = new FakeWhatsappClient();
+    fake.client.pupPage = {
+      evaluate: async <T>() => ({
+        ok: true,
+        value: {
+          chatId: 'created@g.us',
+          title: 'Launch Crew',
+          rateLimitObservation: {
+            code: 'rate_overlimit',
+            outcome: 'unknown',
+            message: 'opaque provider rejection'
+          },
+          participants: {
+            'member@c.us': {
+              statusCode: 429,
+              isGroupCreator: false,
+              isInviteV4Sent: false
+            }
+          }
+        }
+      } as T)
+    };
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+    await adapter.start({});
+
+    const created = await adapter.createGroup('Launch Crew', ['member@c.us']);
+
+    expect(consumeTransportRateLimitObservation(created)).toMatchObject({
+      providerId: 'web',
+      method: 'createGroup',
+      outcome: 'unknown'
+    });
+  });
+
+  it('preserves a numeric group-picture 429 from the private mutation boundary', async () => {
+    fake.client = new FakeWhatsappClient();
+    fake.client.pupPage = {
+      evaluate: async <T>() => ({
+        ok: false,
+        error: {
+          name: 'ServerStatusCodeError',
+          message: 'opaque provider rejection',
+          string: 'opaque provider rejection',
+          statusCode: 429
+        }
+      } as T)
+    };
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+    await adapter.start({});
+
+    await expect(adapter.setGroupPicture('group@g.us', {
+      filename: 'group.png',
+      mimeType: 'image/png',
+      buffer: Buffer.from('image')
+    })).rejects.toMatchObject({ statusCode: 429 });
+  });
+
   it('logs raw create-group string failures with attempted participants when enabled', async () => {
     fake.client = new FakeWhatsappClient();
     fake.client.createGroupResult = 'CreateGroupError: could not add user@lid';
@@ -1554,7 +2054,7 @@ describe('WhatsappWebJsAdapter', () => {
       {
         title: 'Launch Crew',
         participants: ['user@lid'],
-        options: {}
+        options: { autoSendInviteV4: false }
       }
     ]);
   });
@@ -1571,7 +2071,7 @@ describe('WhatsappWebJsAdapter', () => {
       {
         title: 'Launch Crew',
         participants: ['user@lid'],
-        options: {}
+        options: { autoSendInviteV4: false }
       }
     ]);
   });
@@ -2157,6 +2657,31 @@ class FakeWhatsappClient {
             found: true,
             canReply: true,
             messageId: quotedMessageId
+          }
+        } as T;
+      }
+      if (request?.probeId === 'group.participant.add') {
+        if (request.mode === 'detect') {
+          return { ok: true, value: { status: 'available' } } as T;
+        }
+        const input = request.input as { participantWid?: string } | undefined;
+        const participantWid = input?.participantWid ?? '';
+        const chat = this.getChatByIdResult as {
+          addParticipants?: (participantWids: string[]) => Promise<unknown>;
+        };
+        if (typeof chat.addParticipants !== 'function') {
+          throw new Error('Fake group participant add is unavailable.');
+        }
+        const raw = await chat.addParticipants([participantWid]);
+        const row = raw && typeof raw === 'object'
+          ? (raw as Record<string, Record<string, unknown>>)[participantWid]
+          : undefined;
+        return {
+          ok: true,
+          value: {
+            participantWid,
+            ...(row ?? {}),
+            isInviteV4Sent: false
           }
         } as T;
       }

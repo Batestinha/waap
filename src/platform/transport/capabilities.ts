@@ -90,6 +90,46 @@ export const TRANSPORT_METHOD_NAMES = [
   'sendScheduledEvent'
 ] as const satisfies readonly TransportMethodName[];
 
+export type RoutedTransportMethodName = (typeof TRANSPORT_METHOD_NAMES)[number];
+
+/**
+ * TransportAdapter utilities implemented directly by the router rather than
+ * dispatched through its provider-selection proxy. Keeping this list explicit
+ * makes additions to TransportAdapter fail type-checking until their routing
+ * and group-control ownership are deliberately classified.
+ */
+export const NON_ROUTED_TRANSPORT_METHOD_NAMES = [
+  'getTransportStatus',
+  'getPrimaryProviderId',
+  'setPrimaryProviderId',
+  'prepareLink',
+  'requestProviderPairingCode',
+  'requestProviderQrCode',
+  'requestProviderUnpair',
+  'downloadMediaToFile'
+] as const satisfies readonly TransportMethodName[];
+
+type NonRoutedTransportMethodName = (typeof NON_ROUTED_TRANSPORT_METHOD_NAMES)[number];
+type UnclassifiedTransportMethodName = Exclude<
+  TransportMethodName,
+  RoutedTransportMethodName | NonRoutedTransportMethodName
+>;
+type MultiplyClassifiedTransportMethodName = Extract<
+  RoutedTransportMethodName,
+  NonRoutedTransportMethodName
+>;
+
+const TRANSPORT_METHOD_CLASSIFICATION_IS_EXHAUSTIVE = {} as const satisfies Record<
+  UnclassifiedTransportMethodName,
+  never
+>;
+const TRANSPORT_METHOD_CLASSIFICATION_HAS_NO_OVERLAP = {} as const satisfies Record<
+  MultiplyClassifiedTransportMethodName,
+  never
+>;
+void TRANSPORT_METHOD_CLASSIFICATION_IS_EXHAUSTIVE;
+void TRANSPORT_METHOD_CLASSIFICATION_HAS_NO_OVERLAP;
+
 export const OPTIONAL_TRANSPORT_METHOD_NAMES = [
   'requestPairingCode',
   'unpair',

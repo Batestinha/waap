@@ -58,8 +58,10 @@ type PairingCodeResponse struct {
 }
 
 type ErrorResponse struct {
-	Message string `json:"message"`
-	Code    string `json:"code,omitempty"`
+	Message      string `json:"message"`
+	Code         string `json:"code,omitempty"`
+	Outcome      string `json:"outcome,omitempty"`
+	RetryAfterMS int64  `json:"retryAfterMs,omitempty"`
 }
 
 type SendTextRequest struct {
@@ -115,9 +117,10 @@ type DownloadedMediaResponse struct {
 }
 
 type ChatParticipantRequest struct {
-	ChatID           string `json:"chatId"`
-	ParticipantWID   string `json:"participantWid"`
-	AutoSendInviteV4 bool   `json:"autoSendInviteV4,omitempty"`
+	ChatID               string                     `json:"chatId"`
+	ParticipantWID       string                     `json:"participantWid"`
+	AutoSendInviteV4     bool                       `json:"autoSendInviteV4,omitempty"`
+	NativeMutationPacing *NativeGroupMutationPacing `json:"nativeMutationPacing,omitempty"`
 }
 
 type RequiredGroupCreatorAddClaimMode string
@@ -128,12 +131,13 @@ const (
 )
 
 type RequiredGroupCreatorAddRequest struct {
-	ChatID            string                           `json:"chatId"`
-	CreatorIdentityID string                           `json:"creatorIdentityId"`
-	ProviderWID       string                           `json:"providerWid"`
-	IdempotencyKey    string                           `json:"idempotencyKey"`
-	Mode              RequiredGroupCreatorAddClaimMode `json:"mode"`
-	ClaimToken        string                           `json:"claimToken,omitempty"`
+	ChatID               string                           `json:"chatId"`
+	CreatorIdentityID    string                           `json:"creatorIdentityId"`
+	ProviderWID          string                           `json:"providerWid"`
+	IdempotencyKey       string                           `json:"idempotencyKey"`
+	Mode                 RequiredGroupCreatorAddClaimMode `json:"mode"`
+	ClaimToken           string                           `json:"claimToken,omitempty"`
+	NativeMutationPacing *NativeGroupMutationPacing       `json:"nativeMutationPacing,omitempty"`
 }
 
 type ChatBooleanRequest struct {
@@ -160,9 +164,15 @@ type GroupSettingsPatch struct {
 	MembershipApproval          *bool   `json:"membershipApproval,omitempty"`
 }
 
+type NativeGroupMutationPacing struct {
+	QuietPeriodMS int `json:"quietPeriodMs"`
+	JitterMS      int `json:"jitterMs"`
+}
+
 type GroupSettingsReconcileRequest struct {
-	ChatID   string             `json:"chatId"`
-	Settings GroupSettingsPatch `json:"settings"`
+	ChatID               string                     `json:"chatId"`
+	Settings             GroupSettingsPatch         `json:"settings"`
+	NativeMutationPacing *NativeGroupMutationPacing `json:"nativeMutationPacing,omitempty"`
 }
 
 type GroupSettingsReconcileResponse struct {
@@ -178,19 +188,21 @@ type ChatPictureRequest struct {
 }
 
 type CreateGroupRequest struct {
-	Title            string   `json:"title"`
-	ParticipantWIDs  []string `json:"participantWids"`
-	MessageTimer     int      `json:"messageTimer,omitempty"`
-	AutoSendInviteV4 bool     `json:"autoSendInviteV4,omitempty"`
-	MemberAddMode    *bool    `json:"memberAddMode,omitempty"`
-	ApprovalMode     *bool    `json:"membershipApprovalMode,omitempty"`
-	IsRestrict       *bool    `json:"isRestrict,omitempty"`
-	IsAnnounce       *bool    `json:"isAnnounce,omitempty"`
+	Title                string                     `json:"title"`
+	ParticipantWIDs      []string                   `json:"participantWids"`
+	MessageTimer         int                        `json:"messageTimer,omitempty"`
+	AutoSendInviteV4     bool                       `json:"autoSendInviteV4,omitempty"`
+	MemberAddMode        *bool                      `json:"memberAddMode,omitempty"`
+	ApprovalMode         *bool                      `json:"membershipApprovalMode,omitempty"`
+	IsRestrict           *bool                      `json:"isRestrict,omitempty"`
+	IsAnnounce           *bool                      `json:"isAnnounce,omitempty"`
+	NativeMutationPacing *NativeGroupMutationPacing `json:"nativeMutationPacing,omitempty"`
 }
 
 type CreateCommunityRequest struct {
-	Title       string `json:"title"`
-	Description string `json:"description,omitempty"`
+	Title                string                     `json:"title"`
+	Description          string                     `json:"description,omitempty"`
+	NativeMutationPacing *NativeGroupMutationPacing `json:"nativeMutationPacing,omitempty"`
 }
 
 type OutboundSendResponse struct {
@@ -281,17 +293,25 @@ type RequiredGroupCreatorAddClaimResult struct {
 	Result            *RequiredGroupCreatorAddResult `json:"result,omitempty"`
 }
 
+type TransportRateLimitObservation struct {
+	Code    string `json:"code"`
+	Outcome string `json:"outcome"`
+	Message string `json:"message,omitempty"`
+}
+
 type CreatedGroup struct {
-	ChatID       string                                   `json:"chatId"`
-	Title        string                                   `json:"title"`
-	Participants map[string]CreatedGroupParticipantResult `json:"participants"`
+	ChatID               string                                   `json:"chatId"`
+	Title                string                                   `json:"title"`
+	Participants         map[string]CreatedGroupParticipantResult `json:"participants"`
+	RateLimitObservation *TransportRateLimitObservation           `json:"rateLimitObservation,omitempty"`
 }
 
 type CreatedCommunity struct {
-	ChatID                  string `json:"chatId"`
-	Title                   string `json:"title"`
-	Description             string `json:"description,omitempty"`
-	AnnouncementGroupChatID string `json:"announcementGroupChatId,omitempty"`
+	ChatID                  string                         `json:"chatId"`
+	Title                   string                         `json:"title"`
+	Description             string                         `json:"description,omitempty"`
+	AnnouncementGroupChatID string                         `json:"announcementGroupChatId,omitempty"`
+	RateLimitObservation    *TransportRateLimitObservation `json:"rateLimitObservation,omitempty"`
 }
 
 type InviteCodeResponse struct {

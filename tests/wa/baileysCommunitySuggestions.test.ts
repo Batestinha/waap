@@ -10,6 +10,7 @@ import {
   rejectBaileysCommunityGroupSuggestion
 } from '../../src/platform/transport/baileysCommunitySuggestions';
 import type { CommunityGroupSuggestion } from '../../src/platform/transport/transportTypes';
+import { TransportRateLimitError } from '../../src/platform/transport/transportErrors';
 
 const communityJid = '120363409514566205@g.us';
 const childGroupJid = '120363411345804279@g.us';
@@ -228,6 +229,28 @@ describe('Baileys community group suggestion feature gap', () => {
       query
     }, suggestion, joinedSubgroupHintJid)).resolves.toEqual({ status: 'already-absent' });
     expect(query).toHaveBeenCalledTimes(3);
+  });
+
+  it('preserves a rejection result-row 429 as a typed provider throttle', () => {
+    const suggestion = { communityJid, childGroupJid, creatorJid };
+
+    expect(() => parseRejectCommunityGroupSuggestionResponse(
+      rejectionResponse('reject-1', suggestion, false, { error: '429' }),
+      { requestId: 'reject-1', suggestion }
+    )).toThrow(TransportRateLimitError);
+    try {
+      parseRejectCommunityGroupSuggestionResponse(
+        rejectionResponse('reject-1', suggestion, false, { error: '429' }),
+        { requestId: 'reject-1', suggestion }
+      );
+    } catch (error) {
+      expect(error).toMatchObject({
+        providerId: 'baileys',
+        method: 'rejectCommunityGroupSuggestion',
+        outcome: 'rejected',
+        statusCode: 429
+      });
+    }
   });
 
   it('fails closed on an uncorrelated or incomplete mutation response', async () => {

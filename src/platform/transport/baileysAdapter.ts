@@ -36,8 +36,12 @@ import {
   TransportCommunitySubgroupPreCreateError,
   TransportCommunitySubgroupCandidateCreationError,
   TransportProviderUnavailableError,
+  TransportRateLimitError,
+  findTransportRateLimitError,
+  normalizeStructuredTransportRateLimitError,
   type TransportCommunityLinkMutationDisposition,
-  type TransportCommunityLinkVerificationEvidence
+  type TransportCommunityLinkVerificationEvidence,
+  type TransportRateLimitOutcome
 } from './transportErrors';
 import {
   loadTransportFileBuffer,
@@ -118,6 +122,8 @@ import {
   type BaileysCommunityCandidateCreatedEnvelope
 } from './baileysCommunityCandidateCreate';
 import { readBaileysTrustedContactPrivacyToken } from './baileysTrustedContactToken';
+import { NativeGroupMutationPacer } from './nativeGroupMutationPacer';
+import { observeCreatedGroupParticipantRateLimit } from './transportRateLimitObservation';
 
 type BaileysModule = typeof import('@whiskeysockets/baileys');
 type BaileysSocketConfig = Parameters<BaileysModule['makeWASocket']>[0];
@@ -134,6 +140,7 @@ interface BaileysAdapterOptions {
     | 'resolveGroupParticipantEvidenceByIdentityId'
     | 'correlateGroupParticipantEvidence'
   > | undefined;
+  nativeGroupMutationPacer?: NativeGroupMutationPacer | undefined;
 }
 
 const nativeImport = new Function('specifier', 'return import(specifier)') as <T>(specifier: string) => Promise<T>;
@@ -254,6 +261,7 @@ export class BaileysAdapter implements TransportAdapter {
         | 'correlateGroupParticipantEvidence'
       >
     | undefined;
+  private readonly nativeGroupMutations: NativeGroupMutationPacer;
   private socket: WASocket | undefined;
   private saveCreds: (() => Promise<void>) | undefined;
   private handlers: TransportEventHandlers = {};
@@ -289,6 +297,7 @@ export class BaileysAdapter implements TransportAdapter {
     this.importBaileys = options.importBaileys ?? loadBaileys;
     this.configuredPasskeySigner = options.signPasskeyAssertion;
     this.identityAddresses = options.identityAddresses;
+    this.nativeGroupMutations = options.nativeGroupMutationPacer ?? new NativeGroupMutationPacer();
   }
 
   async start(handlers: TransportEventHandlers): Promise<void> {
@@ -762,7 +771,12 @@ export class BaileysAdapter implements TransportAdapter {
   async createGroup(title: string, participantWids: string[]): Promise<CreatedGroup> {
     const participantJids = participantWids.map(requireBaileysGroupParticipantJid);
     const socket = await this.requireReadySocket();
-    const created = await socket.groupCreate(title, participantJids);
+    let created: GroupMetadata;
+    try {
+      created = await socket.groupCreate(title, participantJids);
+    } catch (error) {
+      throw normalizeBaileysRateLimitCause('createGroup', error, 'rejected');
+    }
     this.rememberGroups([created]);
     return createdGroupResult(created, title, participantJids);
   }
@@ -976,6 +990,17 @@ export class BaileysAdapter implements TransportAdapter {
           }
         );
       }
+      if (rawCreated.creatorOutcome.errorCode === 429) {
+        // Creation itself is complete and durably checkpointed. Preserve the
+        // candidate, defer all provider readback until after cooldown, and let
+        // verify-only recovery establish creator membership later.
+        created = withPendingCommunitySubgroupCreatorVerification(created, creatorEvidence);
+        return observeCreatedGroupParticipantRateLimit(
+          communitySubgroupCandidateResult(created, parentJid, creatorEvidence),
+          'baileys',
+          'createCommunitySubgroupCandidate'
+        );
+      }
       if (
         operationGeneration !== this.lifecycleGeneration ||
         socket !== this.socket ||
@@ -1032,7 +1057,11 @@ export class BaileysAdapter implements TransportAdapter {
             );
             created = withMissingCommunitySubgroupCreator(created, creatorEvidence);
             this.rememberGroups([error.probe.childMetadata, error.probe.parentMetadata]);
-            return communitySubgroupCandidateResult(created, parentJid, creatorEvidence);
+            return observeCreatedGroupParticipantRateLimit(
+              communitySubgroupCandidateResult(created, parentJid, creatorEvidence),
+              'baileys',
+              'createCommunitySubgroupCandidate'
+            );
           } catch (parentError) {
             created = withPendingCommunitySubgroupCreatorVerification(created, creatorEvidence);
             throw new TransportCommunitySubgroupCandidateCreationError(
@@ -1053,22 +1082,34 @@ export class BaileysAdapter implements TransportAdapter {
           { mutationDisposition: 'not_attempted' }
         );
       }
-      return communitySubgroupCandidateResult(created, parentJid, creatorEvidence);
+      return observeCreatedGroupParticipantRateLimit(
+        communitySubgroupCandidateResult(created, parentJid, creatorEvidence),
+        'baileys',
+        'createCommunitySubgroupCandidate'
+      );
     });
   }
 
   async createCommunity(title: string, options?: CreateCommunityOptions): Promise<CreatedCommunity> {
     const socket = await this.requireReadySocket();
-    const created = await socket.communityCreate(title, options?.description ?? '');
-    if (!created) {
-      throw new Error('Baileys did not return created community metadata.');
+    const requestId = socket.generateMessageTag();
+    const baileys = await this.importBaileys();
+    let response: unknown;
+    try {
+      response = await socket.query(buildBaileysCommunityCreateIq({
+        requestId,
+        subject: title,
+        description: options?.description ?? '',
+        descriptionId: baileys.generateMessageIDV2().slice(0, 12)
+      }));
+    } catch (error) {
+      throw normalizeBaileysRateLimitCause('createCommunity', error, 'rejected');
     }
-    this.rememberGroups([created]);
-    return {
-      chatId: platformWid(created.id),
-      title: created.subject || title,
-      ...(created.desc ? { description: created.desc } : {})
-    };
+    return parseBaileysCommunityCreateResponse(response, {
+      requestId,
+      fallbackTitle: title,
+      description: options?.description ?? ''
+    });
   }
 
   async deactivateCommunity(chatId: string): Promise<void> {
@@ -1978,16 +2019,43 @@ export class BaileysAdapter implements TransportAdapter {
     chatId: string,
     participantWids: string[],
     action: 'add' | 'remove' | 'promote' | 'demote'
-  ): Promise<Array<{ status?: string | undefined }>> {
+  ): Promise<Array<{ status?: string | number | undefined }>> {
     const participantJids = participantWids.map(requireBaileysGroupParticipantJid);
     const socket = await this.requireReadySocket();
-    return socket.groupParticipantsUpdate(requireBaileysJid(chatId), participantJids, action);
+    const method = baileysParticipantMutationMethod(action);
+    let results: Array<{ status?: string | number | undefined }>;
+    try {
+      results = await socket.groupParticipantsUpdate(
+        requireBaileysJid(chatId),
+        participantJids,
+        action
+      );
+    } catch (error) {
+      throw normalizeBaileysRateLimitCause(method, error, 'rejected');
+    }
+    validateBaileysParticipantMutationResults(method, results, participantJids.length);
+    return results;
   }
 
-  private async requestParticipantsUpdate(chatId: string, participantWids: string[], action: 'approve' | 'reject'): Promise<void> {
+  private async requestParticipantsUpdate(
+    chatId: string,
+    participantWids: string[],
+    action: 'approve' | 'reject'
+  ): Promise<void> {
     const participantJids = participantWids.map(requireBaileysGroupParticipantJid);
     const socket = await this.requireReadySocket();
-    await socket.groupRequestParticipantsUpdate(requireBaileysJid(chatId), participantJids, action);
+    const method = action === 'approve' ? 'approveMembershipRequest' : 'rejectMembershipRequest';
+    let results: Array<{ status?: string | number | undefined }>;
+    try {
+      results = await socket.groupRequestParticipantsUpdate(
+        requireBaileysJid(chatId),
+        participantJids,
+        action
+      );
+    } catch (error) {
+      throw normalizeBaileysRateLimitCause(method, error, 'rejected');
+    }
+    validateBaileysParticipantMutationResults(method, results, participantJids.length);
   }
 
   private serializeCommunityMutation<T>(operation: () => Promise<T>): Promise<T> {
@@ -2658,14 +2726,16 @@ export class BaileysAdapter implements TransportAdapter {
         this.rememberGroups([readiness.childMetadata, readiness.parentMetadata]);
         if (pendingInviteV4ProviderEvidence.length > 0) {
           pendingInviteClearStarted = true;
-          const cleared = await clearBaileysPendingInviteV4ForTargets(
-            this.requireParticipantIdentityAuthority(),
-            mutationSocket,
-            pendingEntry.childGroupJid,
-            pendingInviteV4ProviderEvidence.map((entry) => ({
-              participantEvidence: entry.participantEvidence,
-              requestedJid: entry.providerWid
-            }))
+          const cleared = await this.nativeGroupMutations.run(() =>
+            clearBaileysPendingInviteV4ForTargets(
+              this.requireParticipantIdentityAuthority(),
+              mutationSocket,
+              pendingEntry.childGroupJid,
+              pendingInviteV4ProviderEvidence.map((entry) => ({
+                participantEvidence: entry.participantEvidence,
+                requestedJid: entry.providerWid
+              }))
+            )
           );
           pendingInviteClearCompleted = true;
           this.assertCommunityMutationGeneration(operationGeneration);
@@ -2778,7 +2848,11 @@ export class BaileysAdapter implements TransportAdapter {
           parentListsChild: null,
           childMetadataError: errorMessage(error)
         }],
-        error,
+        normalizeBaileysRateLimitCause(
+          pendingEntry.operation === 'link' ? 'linkCommunityGroup' : 'unlinkCommunityGroup',
+          error,
+          'not_attempted'
+        ),
         operatorRequired ? 'operator_required' : 'verify_only'
       );
     }
@@ -2799,11 +2873,13 @@ export class BaileysAdapter implements TransportAdapter {
       if (socket !== this.socket || !this.ready) {
         throw this.communityMutationGenerationError(operationGeneration);
       }
-      const mutation = await mutateBaileysCommunityGroup(
-        socket,
-        pendingEntry.operation,
-        pendingEntry.childGroupJid,
-        pendingEntry.parentCommunityJid
+      const mutation = await this.nativeGroupMutations.run(() =>
+        mutateBaileysCommunityGroup(
+          socket,
+          pendingEntry.operation,
+          pendingEntry.childGroupJid,
+          pendingEntry.parentCommunityJid
+        )
       );
       if (mutation.participantFailures.length > 0) {
         logger.warn({
@@ -2821,7 +2897,7 @@ export class BaileysAdapter implements TransportAdapter {
       lastMutationOutcome = 'acknowledged';
     } catch (error) {
       mutationError = error;
-      if (isBaileysCommunityMutationRowError(error)) {
+      if (isBaileysCommunityMutationRowError(error) && error.scope === 'group') {
         mutationDisposition = 'not_attempted';
         lastMutationOutcome = 'rejected';
       } else {
@@ -2837,13 +2913,16 @@ export class BaileysAdapter implements TransportAdapter {
           parentCommunityJid: pendingEntry.parentCommunityJid,
           mutationEpoch: pendingEntry.mutationEpoch,
           ...(isBaileysCommunityMutationRowError(error)
-            ? { whatsappGroupRowStatusCode: error.statusCode }
+            ? {
+                whatsappMutationRowScope: error.scope,
+                whatsappMutationRowStatusCode: error.statusCode
+              }
             : {})
         },
         'Baileys community mutation returned an error; verifying authoritative Baileys state'
       );
     }
-    if (isBaileysCommunityMutationRowError(mutationError)) {
+    if (isBaileysCommunityMutationRowError(mutationError) && mutationError.scope === 'group') {
       const rejectedEntry = {
         ...pendingEntry,
         state: 'operator_required',
@@ -2869,7 +2948,11 @@ export class BaileysAdapter implements TransportAdapter {
           parentListsChild: null,
           parentLinkedGroupsError: mutationError.message
         }],
-        mutationError,
+        normalizeBaileysRateLimitCause(
+          pendingEntry.operation === 'link' ? 'linkCommunityGroup' : 'unlinkCommunityGroup',
+          mutationError,
+          mutationDisposition === 'not_attempted' ? 'rejected' : 'unknown'
+        ),
         'operator_required'
       );
     }
@@ -2887,12 +2970,80 @@ export class BaileysAdapter implements TransportAdapter {
       operationGeneration
     );
 
-    const observation = await this.observeCommunityLinkWithBaileys(
-      pendingEntry.childGroupJid,
-      pendingEntry.parentCommunityJid,
-      operationGeneration
-    );
+    const throttledCause = mutationError === undefined
+      ? undefined
+      : normalizeBaileysRateLimitCause(
+        pendingEntry.operation === 'link' ? 'linkCommunityGroup' : 'unlinkCommunityGroup',
+        mutationError,
+        'unknown'
+      );
+
+    if (throttledCause && findTransportRateLimitError(throttledCause)) {
+      // A provider throttle ends this logical call immediately. The durable
+      // verify-only entry prevents replay; authoritative readback belongs to a
+      // later recovery call after the account cooldown has elapsed.
+      throw this.communityMutationReconciliationError(
+        verifyingEntry,
+        {
+          state: 'unreadable',
+          evidence: {
+            attempt: 1,
+            childParentCommunityJid: readiness?.child.linkedParent ?? null,
+            parentListsChild: null,
+            parentLinkedGroupsError: 'Readback deferred because the provider rate limit is active.'
+          }
+        },
+        'verify_only',
+        'Baileys mutation was rate-limited; authoritative readback is deferred until after cooldown.',
+        mutationDisposition,
+        throttledCause
+      );
+    }
+
+    let observation: BaileysCommunityLinkObservation;
+    try {
+      observation = await this.observeCommunityLinkWithBaileys(
+        pendingEntry.childGroupJid,
+        pendingEntry.parentCommunityJid,
+        operationGeneration
+      );
+    } catch (error) {
+      const normalized = normalizeBaileysRateLimitCause(
+        pendingEntry.operation === 'link' ? 'linkCommunityGroup' : 'unlinkCommunityGroup',
+        error,
+        'rejected'
+      );
+      if (!findTransportRateLimitError(normalized)) {
+        throw error;
+      }
+      throw this.communityMutationReconciliationError(
+        verifyingEntry,
+        {
+          state: 'unreadable',
+          evidence: {
+            attempt: 1,
+            childParentCommunityJid: readiness?.child.linkedParent ?? null,
+            parentListsChild: null,
+            parentLinkedGroupsError: 'Provider readback was rate-limited after the mutation.'
+          }
+        },
+        'verify_only',
+        'Baileys acknowledged the mutation, but verification was rate-limited and is deferred until cooldown.',
+        mutationDisposition,
+        normalized
+      );
+    }
     if (communityLinkObservationMatches(observation.state, pendingEntry.operation)) {
+      if (throttledCause && findTransportRateLimitError(throttledCause)) {
+        throw this.communityMutationReconciliationError(
+          verifyingEntry,
+          observation,
+          'verify_only',
+          'Baileys readback confirmed the community state, but the provider throttle still requires an account cooldown.',
+          'outcome_unknown',
+          throttledCause
+        );
+      }
       await this.deleteCommunityMutationLedgerEntry(ledgerKey, operationGeneration);
       return;
     }
@@ -2932,6 +3083,17 @@ export class BaileysAdapter implements TransportAdapter {
     mutationDisposition = communityMutationDisposition(entry),
     cause?: unknown
   ): TransportCommunityLinkError {
+    const normalizedCause = cause === undefined
+      ? new Error(
+          `${message} Epoch ${entry.mutationEpoch}/${BAILEYS_COMMUNITY_MUTATION_MAX_EPOCHS}; ` +
+          `observation ${entry.observationCount}/${BAILEYS_COMMUNITY_VERIFY_ONLY_MAX_OBSERVATIONS}; ` +
+          `last outcome ${entry.lastMutationOutcome}.`
+        )
+      : normalizeBaileysRateLimitCause(
+          entry.operation === 'link' ? 'linkCommunityGroup' : 'unlinkCommunityGroup',
+          cause,
+          mutationDisposition === 'not_attempted' ? 'rejected' : 'unknown'
+        );
     return new TransportCommunityLinkError(
       entry.operation,
       'baileys',
@@ -2939,11 +3101,7 @@ export class BaileysAdapter implements TransportAdapter {
       platformWid(entry.parentCommunityJid),
       mutationDisposition,
       [observation.evidence],
-      cause ?? new Error(
-        `${message} Epoch ${entry.mutationEpoch}/${BAILEYS_COMMUNITY_MUTATION_MAX_EPOCHS}; ` +
-        `observation ${entry.observationCount}/${BAILEYS_COMMUNITY_VERIFY_ONLY_MAX_OBSERVATIONS}; ` +
-        `last outcome ${entry.lastMutationOutcome}.`
-      ),
+      normalizedCause,
       recoveryDisposition
     );
   }
@@ -2984,6 +3142,14 @@ export class BaileysAdapter implements TransportAdapter {
       };
     }
     if (parentResult.status === 'rejected') {
+      const normalized = normalizeBaileysRateLimitCause(
+        'communityLinkReadback',
+        parentResult.reason,
+        'rejected'
+      );
+      if (findTransportRateLimitError(normalized)) {
+        throw normalized;
+      }
       return {
         state: 'unreadable',
         evidence: {
@@ -3013,6 +3179,16 @@ export class BaileysAdapter implements TransportAdapter {
       };
     }
     let evidence: TransportCommunityLinkVerificationEvidence;
+    if (childResult.status === 'rejected') {
+      const normalized = normalizeBaileysRateLimitCause(
+        'communityLinkReadback',
+        childResult.reason,
+        'rejected'
+      );
+      if (findTransportRateLimitError(normalized)) {
+        throw normalized;
+      }
+    }
     if (
       childResult.status === 'fulfilled' &&
       platformWid(childResult.value.id) === platformWid(childGroupJid)
@@ -3174,6 +3350,94 @@ function createdGroupResult(
   };
 }
 
+function buildBaileysCommunityCreateIq(input: {
+  requestId: string;
+  subject: string;
+  description: string;
+  descriptionId: string;
+}) {
+  return {
+    tag: 'iq',
+    attrs: {
+      id: input.requestId,
+      type: 'set',
+      xmlns: 'w:g2',
+      to: '@g.us'
+    },
+    content: [{
+      tag: 'create',
+      attrs: { subject: input.subject },
+      content: [{
+        tag: 'description',
+        attrs: { id: input.descriptionId },
+        content: [{
+          tag: 'body',
+          attrs: {},
+          content: Buffer.from(input.description, 'utf8')
+        }]
+      }, {
+        tag: 'parent',
+        attrs: { default_membership_approval_mode: 'request_required' }
+      }, {
+        tag: 'allow_non_admin_sub_group_creation',
+        attrs: {}
+      }, {
+        tag: 'create_general_chat',
+        attrs: {}
+      }]
+    }]
+  };
+}
+
+function parseBaileysCommunityCreateResponse(
+  value: unknown,
+  input: { requestId: string; fallbackTitle: string; description: string }
+): CreatedCommunity {
+  if (!isRecord(value) || value.tag !== 'iq' || !isRecord(value.attrs)) {
+    throw new Error('Baileys community create returned a non-IQ response.');
+  }
+  if (value.attrs.id !== input.requestId) {
+    throw new Error('Baileys community create returned an uncorrelated IQ response.');
+  }
+  if (value.attrs.type !== 'result') {
+    const rawStatusCode = value.attrs.code ?? value.attrs.error;
+    const statusCode = typeof rawStatusCode === 'number' || typeof rawStatusCode === 'string'
+      ? Number(rawStatusCode)
+      : undefined;
+    if (statusCode === 429) {
+      throw new TransportRateLimitError({
+        providerId: 'baileys',
+        method: 'createCommunity',
+        source: 'provider',
+        outcome: 'rejected',
+        cause: value
+      });
+    }
+    throw new Error(`Baileys community create returned IQ type ${String(value.attrs.type ?? 'missing')}.`);
+  }
+  if (value.attrs.from !== '@g.us') {
+    throw new Error(`Baileys community create returned IQ from ${String(value.attrs.from ?? 'missing')}.`);
+  }
+  const group = Array.isArray(value.content)
+    ? value.content.find((node) => isRecord(node) && node.tag === 'group')
+    : undefined;
+  if (!isRecord(group) || !isRecord(group.attrs) || typeof group.attrs.id !== 'string') {
+    throw new Error('Baileys community create returned no created group id.');
+  }
+  const rawGroupJid = group.attrs.id.includes('@')
+    ? group.attrs.id
+    : `${group.attrs.id}@g.us`;
+  const chatId = platformWid(requireBaileysGroupJid(rawGroupJid));
+  const title = typeof group.attrs.subject === 'string' && group.attrs.subject.trim()
+    ? group.attrs.subject
+    : input.fallbackTitle;
+  return {
+    chatId,
+    title,
+    ...(input.description ? { description: input.description } : {})
+  };
+}
+
 function createdCommunityCandidateGroupResult(
   result: BaileysCommunityCandidateCreateResult,
   fallbackTitle: string
@@ -3255,7 +3519,7 @@ function withConfirmedCommunitySubgroupCreator(
     participants: {
       ...created.participants,
       [creatorJid]: {
-        statusCode: 200,
+        statusCode: rawOutcome?.statusCode === 429 ? 429 : 200,
         message: rawOutcome?.message
           ? `Fresh group metadata confirmed the initiating creator as a member. Raw create outcome: ${rawOutcome.message}`
           : 'Fresh group metadata confirmed the initiating creator as a member.',
@@ -3942,6 +4206,15 @@ function communitySubgroupPreCreateError(input: {
 }): TransportCommunitySubgroupPreCreateError {
   const statusCode = baileysIqErrorCode(input.error) ?? baileysDisconnectStatusCode(input.error);
   const serverError = errorMessage(input.error).trim();
+  const cause = normalizeBaileysRateLimitCause(
+    'createCommunitySubgroupCandidate',
+    input.error,
+    input.phase !== 'group_create'
+      ? 'not_attempted'
+      : input.certainty === 'not_created'
+        ? 'rejected'
+        : 'unknown'
+  );
   return new TransportCommunitySubgroupPreCreateError(
     'baileys',
     input.parentCommunityJid,
@@ -3953,13 +4226,103 @@ function communitySubgroupPreCreateError(input: {
       ...(statusCode !== undefined ? { statusCode } : {}),
       ...(serverError ? { serverError } : {})
     },
-    input.error
+    cause
   );
 }
 
 function isDefinitiveGroupCreateRejection(error: unknown): boolean {
   const statusCode = baileysIqErrorCode(error);
   return statusCode === 400 || statusCode === 429;
+}
+
+type BaileysParticipantMutationMethod =
+  | 'addParticipant'
+  | 'removeParticipant'
+  | 'promoteParticipant'
+  | 'demoteParticipant'
+  | 'approveMembershipRequest'
+  | 'rejectMembershipRequest';
+
+function baileysParticipantMutationMethod(
+  action: 'add' | 'remove' | 'promote' | 'demote'
+): BaileysParticipantMutationMethod {
+  switch (action) {
+    case 'add':
+      return 'addParticipant';
+    case 'remove':
+      return 'removeParticipant';
+    case 'promote':
+      return 'promoteParticipant';
+    case 'demote':
+      return 'demoteParticipant';
+  }
+}
+
+function validateBaileysParticipantMutationResults(
+  method: BaileysParticipantMutationMethod,
+  results: Array<{ status?: string | number | undefined }>,
+  expectedResultCount: number
+): void {
+  if (results.length !== expectedResultCount) {
+    throw new Error(
+      `Baileys returned ${results.length} participant result rows for ` +
+      `${expectedResultCount} requested participants in ${method}.`
+    );
+  }
+  const statuses = results.map((result) => ({
+    result,
+    statusCode: baileysParticipantResultStatusCode(result.status)
+  }));
+  const rateLimited = statuses.find(({ statusCode }) => statusCode === 429);
+  if (rateLimited) {
+    throw baileysParticipantRateLimitError(method, rateLimited.result);
+  }
+  const malformed = statuses.find(({ statusCode }) => statusCode === undefined);
+  if (malformed) {
+    throw new Error(`Baileys returned an invalid participant result for ${method}.`);
+  }
+  const rejected = statuses.find(({ statusCode }) => statusCode !== 200);
+  if (rejected) {
+    throw new Error(
+      `WhatsApp rejected ${method} with status ${rejected.statusCode}.`
+    );
+  }
+}
+
+function baileysParticipantResultStatusCode(value: unknown): number | undefined {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return Math.trunc(value);
+  }
+  if (typeof value !== 'string' || !/^\d+$/.test(value)) {
+    return undefined;
+  }
+  const parsed = Number(value);
+  return Number.isSafeInteger(parsed) ? parsed : undefined;
+}
+
+function baileysParticipantRateLimitError(
+  method: BaileysParticipantMutationMethod,
+  cause: unknown
+): TransportRateLimitError {
+  return new TransportRateLimitError({
+    providerId: 'baileys',
+    method,
+    source: 'provider',
+    outcome: 'rejected',
+    cause
+  });
+}
+
+function normalizeBaileysRateLimitCause(
+  method: string,
+  error: unknown,
+  outcome: TransportRateLimitOutcome
+): unknown {
+  return normalizeStructuredTransportRateLimitError(error, {
+    providerId: 'baileys',
+    method,
+    outcome
+  });
 }
 
 function baileysIqErrorCode(error: unknown): number | undefined {

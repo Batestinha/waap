@@ -218,6 +218,26 @@ describe('WhatsApp private probes', () => {
     });
   });
 
+  it('preserves a numeric private property 429 for transport normalization', async () => {
+    await withPageGlobals({
+      WWebJS: { getChat: vi.fn(async () => ({ id: 'group@g.us' })) },
+      require: () => ({
+        setGroupProperty: vi.fn(async () => {
+          throw Object.assign(new Error('opaque'), {
+            name: 'ServerStatusCodeError',
+            statusCode: 429
+          });
+        })
+      })
+    }, async () => {
+      await expect(executePrivateProbe<boolean>(fakePage(), 'group.property.set', {
+        groupId: 'group@g.us',
+        propertyName: 'membership_approval_mode',
+        propertyValue: true
+      })).rejects.toMatchObject({ statusCode: 429 });
+    });
+  });
+
   it('sets community member and group creation permissions through explicit probes', async () => {
     const chat = { id: 'community@g.us' };
     const getChat = vi.fn(async () => chat);
@@ -336,6 +356,159 @@ describe('WhatsApp private probes', () => {
       restrict: false,
       title: 'Launch Crew'
     }), [{ phoneNumber: createWid('user@c.us') }]);
+  });
+
+  it('preserves an invite-v4 429 on the created result and stops further invites', async () => {
+    const createWid = (wid: string) => {
+      const [user, server] = wid.split('@');
+      return { _serialized: wid, user, server };
+    };
+    const participants = ['first@c.us', 'second@c.us'].map((wid) => ({
+      wid: createWid(wid),
+      type: 'participant',
+      error: 403,
+      invite_code: `invite-${wid}`,
+      invite_code_exp: 1_800_000_000
+    }));
+    const sendGroupInviteMessage = vi.fn(async () => {
+      throw Object.assign(new Error('opaque provider rejection'), {
+        name: 'ServerStatusCodeError',
+        statusCode: 429
+      });
+    });
+    await withPageGlobals({
+      WWebJS: {
+        getProfilePicThumbToBase64: vi.fn(async () => '')
+      },
+      require: (moduleName: string) => {
+        switch (moduleName) {
+          case 'WAWebWidFactory':
+            return { createWid };
+          case 'WAWebQueryExistsJob':
+            return { queryWidExists: vi.fn(async (wid: unknown) => ({ wid })) };
+          case 'WAWebGroupCreateJob':
+            return {
+              createGroup: vi.fn(async () => ({
+                wid: createWid('created@g.us'),
+                subject: 'Launch Crew',
+                participants
+              }))
+            };
+          case 'WAWebCollections':
+            return {
+              Contact: { gadd: vi.fn() },
+              Chat: {
+                get: vi.fn(() => ({ id: 'private-chat' })),
+                find: vi.fn(async () => ({ id: 'private-chat' }))
+              }
+            };
+          case 'WAWebChatSendMessages':
+            return { sendGroupInviteMessage };
+          default:
+            throw new Error(`missing ${moduleName}`);
+        }
+      }
+    }, async () => {
+      await expect(executePrivateProbe(fakePage(), 'group.create', {
+        title: 'Launch Crew',
+        participantWids: ['first@c.us', 'second@c.us'],
+        options: { autoSendInviteV4: true }
+      })).resolves.toMatchObject({
+        chatId: 'created@g.us',
+        rateLimitObservation: {
+          code: 'rate_overlimit',
+          outcome: 'unknown'
+        },
+        participants: {
+          'first@c.us': { statusCode: 429, isInviteV4Sent: false },
+          'second@c.us': { statusCode: 403, isInviteV4Sent: false }
+        }
+      });
+    });
+
+    expect(sendGroupInviteMessage).toHaveBeenCalledOnce();
+  });
+
+  it('does not send private invitations after create returns any participant-row 429', async () => {
+    const createWid = (wid: string) => {
+      const [user, server] = wid.split('@');
+      return { _serialized: wid, user, server };
+    };
+    const sendGroupInviteMessage = vi.fn();
+    await withPageGlobals({
+      require: (moduleName: string) => {
+        switch (moduleName) {
+          case 'WAWebWidFactory':
+            return { createWid };
+          case 'WAWebQueryExistsJob':
+            return { queryWidExists: vi.fn(async (wid: unknown) => ({ wid })) };
+          case 'WAWebGroupCreateJob':
+            return {
+              createGroup: vi.fn(async () => ({
+                wid: createWid('created@g.us'),
+                subject: 'Launch Crew',
+                participants: [
+                  { wid: createWid('privacy@c.us'), type: 'participant', error: 403, add_request: {} },
+                  { wid: createWid('throttled@c.us'), type: 'participant', error: 429 }
+                ]
+              }))
+            };
+          case 'WAWebCollections':
+            return {
+              Contact: { gadd: vi.fn() },
+              Chat: { get: vi.fn(), find: vi.fn() }
+            };
+          case 'WAWebChatSendMessages':
+            return { sendGroupInviteMessage };
+          default:
+            throw new Error(`missing ${moduleName}`);
+        }
+      }
+    }, async () => {
+      await expect(executePrivateProbe(fakePage(), 'group.create', {
+        title: 'Launch Crew',
+        participantWids: ['privacy@c.us', 'throttled@c.us'],
+        options: { autoSendInviteV4: true }
+      })).resolves.toMatchObject({
+        participants: {
+          'privacy@c.us': { statusCode: 403, isInviteV4Sent: false },
+          'throttled@c.us': { statusCode: 429, isInviteV4Sent: false }
+        }
+      });
+    });
+    expect(sendGroupInviteMessage).not.toHaveBeenCalled();
+  });
+
+  it('preserves numeric status from the direct group-picture mutation', async () => {
+    const sendSetPicture = vi.fn(async () => {
+      throw Object.assign(new Error('opaque provider rejection'), {
+        name: 'ServerStatusCodeError',
+        statusCode: 429
+      });
+    });
+    await withPageGlobals({
+      WWebJS: {
+        cropAndResizeImage: vi.fn(async (_media: unknown, options: { size: number }) => `image-${options.size}`)
+      },
+      require: (moduleName: string) => {
+        switch (moduleName) {
+          case 'WAWebWidFactory':
+            return { createWid: (wid: string) => ({ _serialized: wid }) };
+          case 'WAWebCollections':
+            return { ProfilePicThumb: { get: () => ({ canSet: () => true }) } };
+          case 'WAWebContactProfilePicThumbBridge':
+            return { sendSetPicture };
+          default:
+            throw new Error(`missing ${moduleName}`);
+        }
+      }
+    }, async () => {
+      await expect(executePrivateProbe(fakePage(), 'group.picture.set', {
+        groupId: 'group@g.us',
+        media: { mimetype: 'image/png', data: 'aW1hZ2U=' }
+      })).rejects.toMatchObject({ statusCode: 429 });
+    });
+    expect(sendSetPicture).toHaveBeenCalledOnce();
   });
 
   it('formats WhatsApp server status codes from private probes', () => {
@@ -583,6 +756,33 @@ describe('WhatsApp private probes', () => {
     });
 
     expect(sendMemberLabelMsg).toHaveBeenCalledWith(chat, 'Sou um bot.');
+  });
+
+  it('preserves a numeric member-tag 429 for transport normalization', async () => {
+    await withPageGlobals({
+      WWebJS: { getChat: vi.fn(async () => ({ id: 'group@g.us' })) },
+      require: (moduleName: string) => {
+        if (moduleName === 'WAWebSendMemberLabelAction') {
+          return {
+            sendMemberLabelMsg: vi.fn(async () => {
+              throw Object.assign(new Error('opaque'), {
+                name: 'ServerStatusCodeError',
+                statusCode: 429
+              });
+            })
+          };
+        }
+        if (moduleName === 'WAWebSendMsgResultAction') {
+          return { SendMsgResult: { OK: 'OK' } };
+        }
+        throw new Error(`missing ${moduleName}`);
+      }
+    }, async () => {
+      await expect(executePrivateProbe<boolean>(fakePage(), 'group.memberTag.set', {
+        groupId: 'group@g.us',
+        tag: 'Sou um bot.'
+      })).rejects.toMatchObject({ statusCode: 429 });
+    });
   });
 
   it('loads the lazy member-label chunk before setting a group member tag', async () => {

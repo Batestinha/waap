@@ -25,10 +25,13 @@ import {
   OUTBOUND_DOCUMENT_MAX_BYTES
 } from './transportFileLoader';
 import {
+  findTransportRateLimitError,
   isDefinitelyNotSentTransportError,
   isPrivateAddressUnavailableTransportError,
   isTransportProviderUnavailableError,
-  TransportDeliveryError
+  normalizeStructuredTransportRateLimitError,
+  TransportDeliveryError,
+  TransportRateLimitError
 } from './transportErrors';
 import {
   quotedMessageIdFromQuotePolicy,
@@ -38,6 +41,11 @@ import {
   formatPrivateDeliveryFallbackText,
   normalizePrivateDeliveryFallback
 } from './privateDeliveryFallback';
+import { NativeGroupMutationPacer } from './nativeGroupMutationPacer';
+import {
+  observeCreatedGroupParticipantRateLimit,
+  observeTransportRateLimit
+} from './transportRateLimitObservation';
 import {
   executePrivateProbe,
   getPrivateProbeHealthReport,
@@ -49,6 +57,7 @@ import {
   type PrivateProbeHistoryBundleResult,
   type PrivateProbeId,
   type PrivateProbeKnownChat,
+  type PrivateProbeParticipantAddResult,
   type PrivateProbePollVoteReadback,
   type PrivateProbeQuoteInspectResult,
   type PrivateProbeState
@@ -174,6 +183,7 @@ interface PrivateSendRequest {
 interface WhatsappWebJsAdapterOptions {
   messageCacheLimit?: number | undefined;
   createClient?: ((config: AppConfig) => WhatsappClientLike) | undefined;
+  nativeGroupMutationPacer?: NativeGroupMutationPacer | undefined;
 }
 
 export class WhatsappWebJsAdapter implements TransportAdapter {
@@ -183,6 +193,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
   private readonly deliveredMessageIds = new Set<string>();
   private readonly messageCacheLimit: number;
   private readonly createClient: (config: AppConfig) => WhatsappClientLike;
+  private readonly nativeGroupMutations: NativeGroupMutationPacer;
   private pairingCodeRequest: Promise<TransportPairingCode> | undefined;
   private lastPairingCodeRequestAt = 0;
   private readonly privateProbeState = new Map<string, PrivateProbeState>();
@@ -200,6 +211,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
   ) {
     this.messageCacheLimit = normalizeMessageCacheLimit(options.messageCacheLimit);
     this.createClient = options.createClient ?? ((config) => createWhatsappClient(config) as WhatsappClientLike);
+    this.nativeGroupMutations = options.nativeGroupMutationPacer ?? new NativeGroupMutationPacer();
   }
 
   async start(handlers: TransportEventHandlers): Promise<void> {
@@ -1048,14 +1060,44 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
           participantWids: attemptedParticipantWids,
           options
         });
-        return {
+        const created = {
           chatId: privateResult.chatId,
           title: privateResult.title?.trim() || title,
           participants: normalizeCreateGroupParticipants(privateResult.participants)
         };
+        const observation = privateResult.rateLimitObservation;
+        if (observation !== undefined) {
+          if (
+            observation.code !== 'rate_overlimit'
+            || observation.outcome !== 'unknown'
+            || (observation.message !== undefined && typeof observation.message !== 'string')
+          ) {
+            throw new Error('WhatsApp private createGroup returned an invalid rate-limit observation.');
+          }
+          return observeTransportRateLimit(created, new TransportRateLimitError({
+            providerId: 'web',
+            method: 'createGroup',
+            source: 'provider',
+            outcome: 'unknown',
+            ...(observation.message ? { message: observation.message } : {}),
+            cause: observation
+          }));
+        }
+        return observeCreatedGroupParticipantRateLimit(created, 'web', 'createGroup');
       } catch (error) {
+        const normalizedError = normalizeStructuredTransportRateLimitError(error, {
+          providerId: 'web',
+          method: 'createGroup',
+          outcome: 'rejected'
+        });
+        if (findTransportRateLimitError(normalizedError)) {
+          throw normalizedError;
+        }
         if (!isPrivateGroupCreateUnavailable(error)) {
-          throw new Error(`WhatsApp createGroup failed: ${sanitizeWhatsAppFailureDetail(errorMessage(error))}`);
+          throw new Error(
+            `WhatsApp createGroup failed: ${sanitizeWhatsAppFailureDetail(errorMessage(error))}`,
+            { cause: error }
+          );
         }
       }
 
@@ -1064,7 +1106,13 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       }
       let result: Awaited<ReturnType<NonNullable<WhatsappClientLike['createGroup']>>>;
       try {
-        result = await createGroup(title, attemptedParticipantWids, options);
+        // The public client helper loops invitation sends internally without a
+        // pacing hook. Disable that hidden loop so 403 rows remain explicit;
+        // only platform-owned, paced boundaries may deliver invite-v4.
+        result = await createGroup(title, attemptedParticipantWids, {
+          ...options,
+          autoSendInviteV4: false
+        });
       } catch (error) {
         this.recordRawError('group.create', error, attemptContext, 'error');
         throw error;
@@ -1080,11 +1128,11 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
         throw new Error('WhatsApp createGroup did not return a group chat id.');
       }
 
-      return {
+      return observeCreatedGroupParticipantRateLimit({
         chatId,
         title: typeof result?.title === 'string' ? result.title : title,
         participants: normalizeCreateGroupParticipants(result?.participants)
-      };
+      }, 'web', 'createGroup');
     };
     return attemptCreateGroup(resolvedParticipantWids, 'authoritative');
   }
@@ -1243,9 +1291,13 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
   }
 
   async addParticipant(chatId: string, participantWid: string): Promise<AddParticipantResult> {
-    const raw = await this.callGroupChatMethod(chatId, 'addParticipants', [[participantWid], {
-      autoSendInviteV4: true
-    }]);
+    const raw = await this.callGroupParticipantMutation(
+      chatId,
+      participantWid,
+      'addParticipants',
+      'addParticipant',
+      [[participantWid], { autoSendInviteV4: true }]
+    );
     const normalized = normalizeAddParticipantsWithHistoryResult(raw, [participantWid])[0]!;
     const statusCode = normalized.code ?? 200;
     if (statusCode !== 200 && !normalized.isInviteV4Sent) {
@@ -1293,48 +1345,183 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       this.notePrivateProbeError('group.historyBundle.send', message);
       throw new Error(message);
     }
-    const chat = await this.requireClient().getChatById(chatId);
-    if (typeof chat?.addParticipants !== 'function') {
-      throw new Error('Transport method not supported by current whatsapp-web.js GroupChat: addParticipants');
+    const participants: AddParticipantWithHistoryResult[] = [];
+    let rateLimitObservation: TransportRateLimitError | undefined;
+    for (const participantWid of uniqueParticipantWids) {
+      let raw: unknown;
+      try {
+        raw = await this.nativeGroupMutations.run(() =>
+          this.executePrivateProbe<PrivateProbeParticipantAddResult>('group.participant.add', {
+            groupId: chatId,
+            participantWid
+          })
+        );
+      } catch (error) {
+        const normalized = normalizeStructuredTransportRateLimitError(error, {
+          providerId: 'web',
+          method: 'addParticipantsWithHistory',
+          outcome: 'unknown'
+        });
+        const rateLimit = findTransportRateLimitError(normalized);
+        if (!rateLimit) {
+          throw normalized;
+        }
+        participants.push({
+          participantWid,
+          code: 429,
+          message: rateLimit.message,
+          isInviteV4Sent: false,
+          historyRequested: false
+        });
+        rateLimitObservation = rateLimit;
+        break;
+      }
+      const privateResult = raw as PrivateProbeParticipantAddResult;
+      const [participantResult] = normalizeAddParticipantsWithHistoryResult(
+        { [participantWid]: privateResult },
+        [participantWid]
+      );
+      if (!participantResult) {
+        throw new Error(`WhatsApp did not return an add-participant result for ${participantWid}.`);
+      }
+      if (
+        participantResult.code === 403
+        && options.autoSendInviteV4 !== false
+        && privateResult.inviteV4
+      ) {
+        try {
+          participantResult.isInviteV4Sent = await this.nativeGroupMutations.run(() =>
+            this.executePrivateProbe<boolean>('group.participant.inviteV4.send', {
+              groupId: chatId,
+              participantWid,
+              inviteCode: privateResult.inviteV4!.code,
+              inviteExpiration: privateResult.inviteV4!.expiration,
+              ...(options.comment ? { comment: options.comment } : {})
+            })
+          );
+        } catch (error) {
+          const normalized = normalizeStructuredTransportRateLimitError(error, {
+            providerId: 'web',
+            method: 'addParticipantsWithHistory',
+            outcome: 'unknown'
+          });
+          const rateLimit = findTransportRateLimitError(normalized);
+          if (!rateLimit) {
+            throw normalized;
+          }
+          participantResult.code = 429;
+          participantResult.message = rateLimit.message;
+          participants.push(participantResult);
+          rateLimitObservation = rateLimit;
+          break;
+        }
+      }
+      participants.push(participantResult);
+      if (participantResult.code === 429) {
+        rateLimitObservation = new TransportRateLimitError({
+          providerId: 'web',
+          method: 'addParticipantsWithHistory',
+          source: 'provider',
+          outcome: 'rejected',
+          cause: participantResult
+        });
+        break;
+      }
     }
-    const raw = await chat.addParticipants(uniqueParticipantWids, {
-      autoSendInviteV4: options.autoSendInviteV4 !== false,
-      ...(options.comment ? { comment: options.comment } : {})
-    });
-    const participants = normalizeAddParticipantsWithHistoryResult(raw, uniqueParticipantWids);
+    for (const participantWid of uniqueParticipantWids.slice(participants.length)) {
+      participants.push({
+        participantWid,
+        isInviteV4Sent: false,
+        historyRequested: false
+      });
+    }
     const addedParticipantWids = participants
       .filter((participant) => participant.code === 200)
       .map((participant) => participant.participantWid);
     let history: PrivateProbeHistoryBundleResult | undefined;
-    if (addedParticipantWids.length > 0) {
-      await this.verifyParticipantsPresent(chatId, addedParticipantWids);
-      history = await this.executePrivateProbe<PrivateProbeHistoryBundleResult>('group.historyBundle.send', {
-        groupId: chatId,
-        participantWids: addedParticipantWids,
-        selectedMessageCount: options.selectedMessageCount
-      });
-      this.notePrivateProbeVerified('group.historyBundle.send');
+    if (addedParticipantWids.length > 0 && !rateLimitObservation) {
+      try {
+        await this.verifyParticipantsPresent(chatId, addedParticipantWids);
+      } catch (error) {
+        const normalized = normalizeStructuredTransportRateLimitError(error, {
+          providerId: 'web',
+          method: 'addParticipantsWithHistory',
+          outcome: 'unknown'
+        });
+        const rateLimit = findTransportRateLimitError(normalized);
+        if (!rateLimit) {
+          throw normalized;
+        }
+        rateLimitObservation = rateLimit;
+      }
+      if (!rateLimitObservation) {
+        try {
+          history = await this.nativeGroupMutations.run(() =>
+            this.executePrivateProbe<PrivateProbeHistoryBundleResult>('group.historyBundle.send', {
+              groupId: chatId,
+              participantWids: addedParticipantWids,
+              selectedMessageCount: options.selectedMessageCount
+            })
+          );
+        } catch (error) {
+          const normalized = normalizeStructuredTransportRateLimitError(error, {
+            providerId: 'web',
+            method: 'addParticipantsWithHistory',
+            outcome: 'unknown'
+          });
+          const rateLimit = findTransportRateLimitError(normalized);
+          if (!rateLimit) {
+            throw normalized;
+          }
+          rateLimitObservation = rateLimit;
+        }
+      }
+      if (history) {
+        this.notePrivateProbeVerified('group.historyBundle.send');
+      }
     }
-    return {
+    const result: AddParticipantsWithHistoryResult = {
       chatId,
       participants: participants.map((participant) => ({
         ...participant,
-        historyRequested: addedParticipantWids.includes(participant.participantWid)
+        historyRequested: history !== undefined
+          && addedParticipantWids.includes(participant.participantWid)
       })),
       ...(history ? { history } : {})
     };
+    return rateLimitObservation
+      ? observeTransportRateLimit(result, rateLimitObservation)
+      : result;
   }
 
   async removeParticipant(chatId: string, participantWid: string): Promise<void> {
-    await this.callGroupChatMethod(chatId, 'removeParticipants', [[participantWid]]);
+    await this.callGroupParticipantMutation(
+      chatId,
+      participantWid,
+      'removeParticipants',
+      'removeParticipant',
+      [[participantWid]]
+    );
   }
 
   async promoteParticipant(chatId: string, participantWid: string): Promise<void> {
-    await this.callGroupChatMethod(chatId, 'promoteParticipants', [[participantWid]]);
+    await this.callGroupParticipantMutation(
+      chatId,
+      participantWid,
+      'promoteParticipants',
+      'promoteParticipant',
+      [[participantWid]]
+    );
   }
 
   async demoteParticipant(chatId: string, participantWid: string): Promise<void> {
-    await this.callGroupChatMethod(chatId, 'demoteParticipants', [[participantWid]]);
+    await this.callGroupParticipantMutation(
+      chatId,
+      participantWid,
+      'demoteParticipants',
+      'demoteParticipant',
+      [[participantWid]]
+    );
   }
 
   async setGroupMemberTag(chatId: string, tag: string): Promise<void> {
@@ -1353,11 +1540,21 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
   }
 
   async approveMembershipRequest(chatId: string, participantWid: string): Promise<void> {
-    await this.callGroupChatMethod(chatId, 'approveGroupMembershipRequests', [{ requesterIds: [participantWid] }]);
+    await this.callGroupMembershipMutation(
+      chatId,
+      participantWid,
+      'approveGroupMembershipRequests',
+      'approveMembershipRequest'
+    );
   }
 
   async rejectMembershipRequest(chatId: string, participantWid: string): Promise<void> {
-    await this.callGroupChatMethod(chatId, 'rejectGroupMembershipRequests', [{ requesterIds: [participantWid] }]);
+    await this.callGroupMembershipMutation(
+      chatId,
+      participantWid,
+      'rejectGroupMembershipRequests',
+      'rejectMembershipRequest'
+    );
   }
 
   async setGroupMessagesAdminsOnly(chatId: string, enabled: boolean): Promise<void> {
@@ -1373,14 +1570,22 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
   }
 
   async setGroupMembershipApprovalMode(chatId: string, enabled: boolean): Promise<void> {
-    await this.setVerifiedGroupProperty(chatId, ['membership_approval_mode'], enabled, (raw) =>
-      booleanLike(raw.membershipApprovalMode) === enabled
+    await this.setVerifiedGroupProperty(
+      'setGroupMembershipApprovalMode',
+      chatId,
+      ['membership_approval_mode'],
+      enabled,
+      (raw) => booleanLike(raw.membershipApprovalMode) === enabled
     );
   }
 
   async setGroupDisappearingMessages(chatId: string, durationSeconds: number): Promise<void> {
-    await this.setVerifiedGroupProperty(chatId, ['ephemeral'], durationSeconds, (raw) =>
-      Number(raw.ephemeralDuration) === durationSeconds
+    await this.setVerifiedGroupProperty(
+      'setGroupDisappearingMessages',
+      chatId,
+      ['ephemeral'],
+      durationSeconds,
+      (raw) => Number(raw.ephemeralDuration) === durationSeconds
     );
   }
 
@@ -1392,21 +1597,34 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
   }
 
   async setGroupReportToAdminMode(chatId: string, enabled: boolean): Promise<void> {
-    await this.setVerifiedGroupProperty(chatId, ['report_to_admin_mode'], enabled, (raw) =>
-      booleanLike(raw.reportToAdminMode) === enabled
+    await this.setVerifiedGroupProperty(
+      'setGroupReportToAdminMode',
+      chatId,
+      ['report_to_admin_mode'],
+      enabled,
+      (raw) => booleanLike(raw.reportToAdminMode) === enabled
     );
   }
 
   async setCommunityMemberAddEveryoneAllowed(chatId: string, enabled: boolean): Promise<void> {
-    await this.setVerifiedCommunityProperty('community.memberAddPermission.set', chatId, enabled, (raw) =>
-      raw.memberAddMode === (enabled ? 'all_member_add' : 'admin_add') ||
-      booleanLike(raw.memberAddMode) === enabled
+    await this.setVerifiedCommunityProperty(
+      'setCommunityMemberAddEveryoneAllowed',
+      'community.memberAddPermission.set',
+      chatId,
+      enabled,
+      (raw) =>
+        raw.memberAddMode === (enabled ? 'all_member_add' : 'admin_add') ||
+        booleanLike(raw.memberAddMode) === enabled
     );
   }
 
   async setCommunityGroupCreateEveryoneAllowed(chatId: string, enabled: boolean): Promise<void> {
-    await this.setVerifiedCommunityProperty('community.groupCreatePermission.set', chatId, enabled, (raw) =>
-      booleanLike(raw.allowNonAdminSubGroupCreation) === enabled
+    await this.setVerifiedCommunityProperty(
+      'setCommunityGroupCreateEveryoneAllowed',
+      'community.groupCreatePermission.set',
+      chatId,
+      enabled,
+      (raw) => booleanLike(raw.allowNonAdminSubGroupCreation) === enabled
     );
   }
 
@@ -1419,9 +1637,10 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
   }
 
   async setGroupPicture(chatId: string, file: TransportFile): Promise<void> {
-    const success = await this.callGroupChatMethod(chatId, 'setPicture', [
-      await this.messageMediaFromTransportFile(file, 'setGroupPicture')
-    ]);
+    const success = await this.executePrivateProbe<boolean>('group.picture.set', {
+      groupId: chatId,
+      media: await this.messageMediaFromTransportFile(file, 'setGroupPicture')
+    });
     if (success !== true) {
       throw new Error('WhatsApp rejected the group/community picture update.');
     }
@@ -1628,6 +1847,65 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       throw new Error(`Transport method not supported by current whatsapp-web.js GroupChat: ${method}`);
     }
     return fn.apply(chat, args);
+  }
+
+  private async callGroupParticipantMutation(
+    chatId: string,
+    participantWid: string,
+    webMethod: string,
+    transportMethod: 'addParticipant' | 'removeParticipant' | 'promoteParticipant' | 'demoteParticipant',
+    args: unknown[]
+  ): Promise<unknown> {
+    let result: unknown;
+    try {
+      result = await this.callGroupChatMethod(chatId, webMethod, args);
+    } catch (error) {
+      throw normalizeStructuredTransportRateLimitError(error, {
+        providerId: 'web',
+        method: transportMethod,
+        outcome: 'rejected'
+      });
+    }
+    const statusCode = webParticipantResultStatusCode(result, participantWid);
+    if (statusCode === 429) {
+      throw webParticipantRateLimitError(transportMethod, result);
+    }
+    if (transportMethod !== 'addParticipant' && statusCode !== undefined && statusCode !== 200) {
+      throw new Error(`WhatsApp rejected ${transportMethod} with status ${statusCode}.`);
+    }
+    return result;
+  }
+
+  private async callGroupMembershipMutation(
+    chatId: string,
+    participantWid: string,
+    webMethod: string,
+    transportMethod: 'approveMembershipRequest' | 'rejectMembershipRequest'
+  ): Promise<void> {
+    let result: unknown;
+    try {
+      result = await this.callGroupChatMethod(chatId, webMethod, [{ requesterIds: [participantWid] }]);
+    } catch (error) {
+      throw normalizeStructuredTransportRateLimitError(error, {
+        providerId: 'web',
+        method: transportMethod,
+        outcome: 'rejected'
+      });
+    }
+    const outcome = webMembershipResultOutcome(result, participantWid);
+    if (!outcome) {
+      throw new Error(`WhatsApp did not return a ${transportMethod} outcome.`);
+    }
+    const errorCode = outcome.errorCode;
+    if (errorCode === 429) {
+      throw webParticipantRateLimitError(transportMethod, result);
+    }
+    if (errorCode !== undefined && errorCode !== 0 && errorCode !== 200) {
+      throw new Error(`WhatsApp rejected ${transportMethod} with status ${errorCode}.`);
+    }
+    if (outcome.message === 'ServerStatusCodeError') {
+      throw new Error(`WhatsApp rejected ${transportMethod} with an unspecified server status.`);
+    }
   }
 
   private async sendMessageWithPrivateAddressing(
@@ -2041,6 +2319,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
   }
 
   private async setVerifiedCommunityProperty(
+    transportMethod: 'setCommunityMemberAddEveryoneAllowed' | 'setCommunityGroupCreateEveryoneAllowed',
     probeId: PrivateProbeId,
     chatId: string,
     enabled: boolean,
@@ -2070,7 +2349,18 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     } catch (error) {
       this.recordRawError(probeId, error, { chatId, enabled });
       this.notePrivateProbeError(probeId, errorMessage(error));
-      throw new Error('WhatsApp community property update failed for ' + chatId + ': ' + errorMessage(error));
+      const normalizedError = normalizeStructuredTransportRateLimitError(error, {
+        providerId: 'web',
+        method: transportMethod,
+        outcome: 'rejected'
+      });
+      if (findTransportRateLimitError(normalizedError)) {
+        throw normalizedError;
+      }
+      throw new Error(
+        'WhatsApp community property update failed for ' + chatId + ': ' + errorMessage(error),
+        { cause: error }
+      );
     }
   }
 
@@ -2081,6 +2371,14 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       }
       const metadata = await this.getGroupMetadataSnapshot(chatId).catch((error) => {
         this.recordRawError('community.deactivate.verify', error, { chatId }, 'debug');
+        const normalized = normalizeStructuredTransportRateLimitError(error, {
+          providerId: 'web',
+          method: 'deactivateCommunity',
+          outcome: 'unknown'
+        });
+        if (findTransportRateLimitError(normalized)) {
+          throw normalized;
+        }
         return null;
       });
       if (!metadata || metadata.source === 'not-found' || metadata.isCommunity !== true) {
@@ -2091,6 +2389,10 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
   }
 
   private async setVerifiedGroupProperty(
+    transportMethod:
+      | 'setGroupMembershipApprovalMode'
+      | 'setGroupDisappearingMessages'
+      | 'setGroupReportToAdminMode',
     chatId: string,
     propertyCandidates: string[],
     propertyValue: string | number | boolean,
@@ -2121,6 +2423,14 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
           chatId,
           propertyName
         });
+        const normalizedError = normalizeStructuredTransportRateLimitError(error, {
+          providerId: 'web',
+          method: transportMethod,
+          outcome: 'rejected'
+        });
+        if (findTransportRateLimitError(normalizedError)) {
+          throw normalizedError;
+        }
         failures.push(`${propertyName}: ${error instanceof Error ? error.message : String(error)}`);
       }
     }
@@ -2268,6 +2578,14 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       return snapshotFromGroupMetadata(chatId, chat?.groupMetadata, 'chat.groupMetadata');
     } catch (error) {
       this.recordRawError('metadata.chat.read', error, { chatId }, 'debug');
+      const normalized = normalizeStructuredTransportRateLimitError(error, {
+        providerId: 'web',
+        method: 'groupMetadataRead',
+        outcome: 'unknown'
+      });
+      if (findTransportRateLimitError(normalized)) {
+        throw normalized;
+      }
       logger.debug({ error, chatId }, 'Unable to read WhatsApp group metadata from chat');
       return undefined;
     }
@@ -2283,6 +2601,14 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       return snapshotFromGroupMetadata(chatId, model.groupMetadata, 'pupPage.WWebJS.getChatModel');
     } catch (error) {
       this.recordRawError('metadata.chatModel.read', error, { chatId }, 'debug');
+      const normalized = normalizeStructuredTransportRateLimitError(error, {
+        providerId: 'web',
+        method: 'groupMetadataRead',
+        outcome: 'unknown'
+      });
+      if (findTransportRateLimitError(normalized)) {
+        throw normalized;
+      }
       logger.debug({ error, chatId }, 'Unable to read WhatsApp group metadata from WWebJS chat model');
       return undefined;
     }
@@ -2295,6 +2621,14 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       return snapshotFromGroupMetadata(chatId, metadata, 'pupPage.groupMetadataCollection');
     } catch (error) {
       this.recordRawError('metadata.groupCollection.read', error, { chatId }, 'debug');
+      const normalized = normalizeStructuredTransportRateLimitError(error, {
+        providerId: 'web',
+        method: 'groupMetadataRead',
+        outcome: 'unknown'
+      });
+      if (findTransportRateLimitError(normalized)) {
+        throw normalized;
+      }
       logger.debug({ error, chatId }, 'Unable to read WhatsApp group metadata from group metadata collection');
       return undefined;
     }
@@ -2808,6 +3142,69 @@ function normalizeAddParticipantsWithHistoryResult(
   });
 }
 
+function webParticipantResultStatusCode(raw: unknown, participantWid: string): number | undefined {
+  if (!isRecord(raw)) {
+    return undefined;
+  }
+  const row = isRecord(raw[participantWid]) ? raw[participantWid] : raw;
+  for (const candidate of [row.code, row.statusCode, row.status]) {
+    if (typeof candidate === 'number' && Number.isFinite(candidate)) {
+      return Math.trunc(candidate);
+    }
+  }
+  return undefined;
+}
+
+function webParticipantRateLimitError(
+  method:
+    | 'addParticipant'
+    | 'removeParticipant'
+    | 'promoteParticipant'
+    | 'demoteParticipant'
+    | 'approveMembershipRequest'
+    | 'rejectMembershipRequest',
+  cause: unknown
+): TransportRateLimitError {
+  return new TransportRateLimitError({
+    providerId: 'web',
+    method,
+    source: 'provider',
+    outcome: 'rejected',
+    cause
+  });
+}
+
+function webMembershipResultOutcome(
+  raw: unknown,
+  participantWid: string
+): { errorCode?: number | undefined; message?: string | undefined } | undefined {
+  if (!Array.isArray(raw)) {
+    return undefined;
+  }
+  const matchingRow = raw.find((candidate) => {
+    if (!isRecord(candidate)) {
+      return false;
+    }
+    return candidate.requesterId === participantWid
+      || (Array.isArray(candidate.requesterId) && candidate.requesterId.includes(participantWid));
+  });
+  const row = isRecord(matchingRow)
+    ? matchingRow
+    : raw.length === 1 && isRecord(raw[0])
+      ? raw[0]
+      : undefined;
+  if (!row) {
+    return undefined;
+  }
+  const errorCode = typeof row.error === 'number' && Number.isFinite(row.error)
+    ? Math.trunc(row.error)
+    : undefined;
+  return {
+    ...(errorCode !== undefined ? { errorCode } : {}),
+    ...(typeof row.message === 'string' ? { message: row.message } : {})
+  };
+}
+
 function uniqueStrings(values: string[]): string[] {
   return [...new Set(values.map((value) => value.trim()).filter(Boolean))];
 }
@@ -2825,14 +3222,6 @@ function isPrivateGroupCreateUnavailable(error: unknown): boolean {
     message.includes('Missing module: WAWebGroupCreateJob') ||
     message.includes('Missing module: WAWebWidFactory') ||
     message.includes('Missing module: WAWebQueryExistsJob');
-}
-
-function isWhatsAppCreateGroupTemporaryBlock(error: unknown): boolean {
-  const message = errorMessage(error).toLowerCase();
-  return message.includes('rate-overlimit') ||
-    message.includes('account_reachout_restricted') ||
-    /\b429\b/.test(message) ||
-    /\b463\b/.test(message);
 }
 
 function clientSendMessageArgs(content: string, sendOptions: Record<string, unknown>): {

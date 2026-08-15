@@ -26,6 +26,7 @@ type fakeGroupSettingsClient struct {
 	info              *types.GroupInfo
 	getErr            error
 	failField         string
+	failErr           error
 	getCalls          int
 	activeReads       int
 	maxConcurrentRead int
@@ -64,6 +65,9 @@ func (f *fakeGroupSettingsClient) record(field string, value any) error {
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, groupSettingsCall{field: field, value: value})
 	if f.failField == field {
+		if f.failErr != nil {
+			return f.failErr
+		}
 		return errors.New("provider rejected " + field)
 	}
 	return nil
@@ -156,7 +160,7 @@ func TestReconcileGroupSettingsSkipsAuthoritativeMatches(t *testing.T) {
 		GroupMembershipApprovalMode: types.GroupMembershipApprovalMode{IsJoinApprovalRequired: true},
 	}}
 
-	result, err := reconcileGroupSettingsWithClient(context.Background(), client, chat, allGroupSettingsPatch())
+	result, err := reconcileGroupSettingsWithClient(context.Background(), client, chat, allGroupSettingsPatch(), runNativeGroupMutationImmediately)
 	if err != nil {
 		t.Fatalf("reconcileGroupSettingsWithClient() error = %v", err)
 	}
@@ -182,7 +186,7 @@ func TestReconcileGroupSettingsMutatesDifferencesInDeterministicOrderWithOneRead
 		GroupMembershipApprovalMode: types.GroupMembershipApprovalMode{IsJoinApprovalRequired: false},
 	}}
 
-	result, err := reconcileGroupSettingsWithClient(context.Background(), client, chat, allGroupSettingsPatch())
+	result, err := reconcileGroupSettingsWithClient(context.Background(), client, chat, allGroupSettingsPatch(), runNativeGroupMutationImmediately)
 	if err != nil {
 		t.Fatalf("reconcileGroupSettingsWithClient() error = %v", err)
 	}
@@ -225,7 +229,7 @@ func TestReconcileGroupSettingsPreservesExplicitFalseAndZero(t *testing.T) {
 		MembershipApproval:          ptr(false),
 	}
 
-	result, err := reconcileGroupSettingsWithClient(context.Background(), client, chat, settings)
+	result, err := reconcileGroupSettingsWithClient(context.Background(), client, chat, settings, runNativeGroupMutationImmediately)
 	if err != nil {
 		t.Fatalf("reconcileGroupSettingsWithClient() error = %v", err)
 	}
@@ -258,6 +262,7 @@ func TestReconcileGroupSettingsTreatsDeletedEmptyTopicAsUnchanged(t *testing.T) 
 		client,
 		chat,
 		rpc.GroupSettingsPatch{Description: ptr("")},
+		runNativeGroupMutationImmediately,
 	)
 	if err != nil {
 		t.Fatalf("reconcileGroupSettingsWithClient() error = %v", err)
@@ -280,6 +285,7 @@ func TestReconcileGroupSettingsFailsClosedOnReadAndMutationErrors(t *testing.T) 
 			client,
 			chat,
 			rpc.GroupSettingsPatch{InfoAdminsOnly: ptr(true)},
+			runNativeGroupMutationImmediately,
 		)
 		if err == nil || !strings.Contains(err.Error(), "get authoritative group settings") {
 			t.Fatalf("error = %v, want authoritative read context", err)
@@ -303,6 +309,7 @@ func TestReconcileGroupSettingsFailsClosedOnReadAndMutationErrors(t *testing.T) 
 				MessagesAdminsOnly: ptr(true),
 				MembershipApproval: ptr(true),
 			},
+			runNativeGroupMutationImmediately,
 		)
 		if err == nil || !strings.Contains(err.Error(), "reconcile group info permission") {
 			t.Fatalf("error = %v, want field context", err)
@@ -324,7 +331,7 @@ func TestReconcileGroupSettingsRetrySkipsAnEarlierAppliedField(t *testing.T) {
 		InfoAdminsOnly: ptr(true),
 	}
 
-	_, err := reconcileGroupSettingsWithClient(context.Background(), client, chat, settings)
+	_, err := reconcileGroupSettingsWithClient(context.Background(), client, chat, settings, runNativeGroupMutationImmediately)
 	if err == nil || !strings.Contains(err.Error(), "reconcile group info permission") {
 		t.Fatalf("first reconcile error = %v, want later-field failure", err)
 	}
@@ -344,7 +351,7 @@ func TestReconcileGroupSettingsRetrySkipsAnEarlierAppliedField(t *testing.T) {
 	client.calls = nil
 	client.mu.Unlock()
 
-	result, err := reconcileGroupSettingsWithClient(context.Background(), client, chat, settings)
+	result, err := reconcileGroupSettingsWithClient(context.Background(), client, chat, settings, runNativeGroupMutationImmediately)
 	if err != nil {
 		t.Fatalf("retry reconcile error = %v", err)
 	}
@@ -385,7 +392,7 @@ func TestReconcileGroupSettingsSerializesAuthoritativeReadAndWriteSequences(t *t
 	for range 2 {
 		go func() {
 			<-start
-			_, err := server.reconcileGroupSettings(context.Background(), client, chat, settings)
+			_, err := server.reconcileGroupSettings(context.Background(), client, chat, settings, nil)
 			errs <- err
 		}()
 	}

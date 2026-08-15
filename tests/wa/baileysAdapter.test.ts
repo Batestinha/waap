@@ -9,9 +9,12 @@ import {
   TransportCommunityLinkError,
   TransportCommunitySubgroupCandidateCreationError,
   TransportCommunitySubgroupPreCreateError,
-  TransportProviderUnavailableError
+  TransportProviderUnavailableError,
+  TransportRateLimitError
 } from '../../src/platform/transport/transportErrors';
 import { OUTBOUND_DOCUMENT_MAX_BYTES } from '../../src/platform/transport/transportFileLoader';
+import { NativeGroupMutationPacer } from '../../src/platform/transport/nativeGroupMutationPacer';
+import { consumeTransportRateLimitObservation } from '../../src/platform/transport/transportRateLimitObservation';
 
 const identityAddresses = new IdentityAddressTestDouble([{
   wid: '351111111111@c.us',
@@ -271,6 +274,116 @@ describe('BaileysAdapter', () => {
     );
 
     expect(importBaileys).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['addParticipant', (adapter: BaileysAdapter) => adapter.addParticipant('group@g.us', '351900000001@s.whatsapp.net')],
+    ['removeParticipant', (adapter: BaileysAdapter) => adapter.removeParticipant('group@g.us', '351900000001@s.whatsapp.net')],
+    ['promoteParticipant', (adapter: BaileysAdapter) => adapter.promoteParticipant('group@g.us', '351900000001@s.whatsapp.net')],
+    ['demoteParticipant', (adapter: BaileysAdapter) => adapter.demoteParticipant('group@g.us', '351900000001@s.whatsapp.net')],
+    ['approveMembershipRequest', (adapter: BaileysAdapter) => adapter.approveMembershipRequest('group@g.us', '351900000001@s.whatsapp.net')],
+    ['rejectMembershipRequest', (adapter: BaileysAdapter) => adapter.rejectMembershipRequest('group@g.us', '351900000001@s.whatsapp.net')]
+  ] as const)('normalizes every %s result-row 429', async (method, invoke) => {
+    const baileys = fakeBaileysModule([], {
+      connectionUpdates: [{ connection: 'open' }],
+      participantUpdateStatus: '429'
+    });
+    const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, {
+      authPath: mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-')),
+      importBaileys: async () => baileys
+    });
+    await adapter.start({});
+
+    await expect(invoke(adapter)).rejects.toMatchObject({
+      name: 'TransportRateLimitError',
+      code: 'rate_overlimit',
+      statusCode: 429,
+      providerId: 'baileys',
+      method,
+      source: 'provider',
+      outcome: 'rejected'
+    } satisfies Partial<TransportRateLimitError>);
+  });
+
+  it.each([
+    ['addParticipant', (adapter: BaileysAdapter) => adapter.addParticipant('group@g.us', '351900000001@s.whatsapp.net')],
+    ['removeParticipant', (adapter: BaileysAdapter) => adapter.removeParticipant('group@g.us', '351900000001@s.whatsapp.net')],
+    ['promoteParticipant', (adapter: BaileysAdapter) => adapter.promoteParticipant('group@g.us', '351900000001@s.whatsapp.net')],
+    ['demoteParticipant', (adapter: BaileysAdapter) => adapter.demoteParticipant('group@g.us', '351900000001@s.whatsapp.net')],
+    ['approveMembershipRequest', (adapter: BaileysAdapter) => adapter.approveMembershipRequest('group@g.us', '351900000001@s.whatsapp.net')],
+    ['rejectMembershipRequest', (adapter: BaileysAdapter) => adapter.rejectMembershipRequest('group@g.us', '351900000001@s.whatsapp.net')]
+  ] as const)('rejects a missing %s result row instead of assuming success', async (method, invoke) => {
+    const baileys = fakeBaileysModule([], {
+      connectionUpdates: [{ connection: 'open' }],
+      participantUpdateResults: []
+    });
+    const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, {
+      authPath: mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-')),
+      importBaileys: async () => baileys
+    });
+    await adapter.start({});
+
+    await expect(invoke(adapter)).rejects.toThrow(
+      `Baileys returned 0 participant result rows for 1 requested participants in ${method}.`
+    );
+  });
+
+  it.each([
+    ['addParticipant', (adapter: BaileysAdapter) => adapter.addParticipant('group@g.us', '351900000001@s.whatsapp.net')],
+    ['removeParticipant', (adapter: BaileysAdapter) => adapter.removeParticipant('group@g.us', '351900000001@s.whatsapp.net')],
+    ['promoteParticipant', (adapter: BaileysAdapter) => adapter.promoteParticipant('group@g.us', '351900000001@s.whatsapp.net')],
+    ['demoteParticipant', (adapter: BaileysAdapter) => adapter.demoteParticipant('group@g.us', '351900000001@s.whatsapp.net')]
+  ] as const)('does not report a rejected %s result row as success', async (method, invoke) => {
+    const baileys = fakeBaileysModule([], {
+      connectionUpdates: [{ connection: 'open' }],
+      participantUpdateStatus: '403'
+    });
+    const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, {
+      authPath: mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-')),
+      importBaileys: async () => baileys
+    });
+    await adapter.start({});
+
+    await expect(invoke(adapter)).rejects.toThrow(
+      `WhatsApp rejected ${method} with status 403.`
+    );
+  });
+
+  it('normalizes a structured participant IQ 429 thrown before result rows', async () => {
+    const providerError = { isBoom: true, data: 429, message: 'opaque provider rejection' };
+    const baileys = fakeBaileysModule([], {
+      connectionUpdates: [{ connection: 'open' }],
+      participantUpdateError: providerError
+    });
+    const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, {
+      authPath: mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-')),
+      importBaileys: async () => baileys
+    });
+    await adapter.start({});
+
+    await expect(adapter.removeParticipant(
+      'group@g.us',
+      '351900000001@s.whatsapp.net'
+    )).rejects.toBeInstanceOf(TransportRateLimitError);
+  });
+
+  it('normalizes a structured create-group 429', async () => {
+    const baileys = fakeBaileysModule([], {
+      connectionUpdates: [{ connection: 'open' }],
+      groupCreateError: { isBoom: true, data: 429, message: 'opaque provider rejection' }
+    });
+    const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, {
+      authPath: mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-')),
+      importBaileys: async () => baileys
+    });
+    await adapter.start({});
+
+    await expect(adapter.createGroup('Group', [])).rejects.toMatchObject({
+      name: 'TransportRateLimitError',
+      providerId: 'baileys',
+      method: 'createGroup',
+      outcome: 'rejected'
+    } satisfies Partial<TransportRateLimitError>);
   });
 
   it('owns community link and unlink mutations', async () => {
@@ -1364,6 +1477,68 @@ describe('BaileysAdapter', () => {
     });
   });
 
+  it('creates a community from the raw IQ result without a lossy metadata read', async () => {
+    const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
+    const baileys = fakeBaileysModule([], { connectionUpdates: [{ connection: 'open' }] });
+    const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, {
+      authPath,
+      importBaileys: async () => baileys
+    });
+    await adapter.start({});
+    const socket = (baileys as { makeWASocket: ReturnType<typeof vi.fn> }).makeWASocket.mock.results[0]?.value as {
+      query: ReturnType<typeof vi.fn>;
+      groupMetadata: ReturnType<typeof vi.fn>;
+      communityCreate?: ReturnType<typeof vi.fn>;
+    };
+    socket.groupMetadata.mockRejectedValue(new Error('post-create metadata read must not run'));
+
+    await expect(adapter.createCommunity('Launch Community', {
+      description: 'Description'
+    })).resolves.toEqual({
+      chatId: '120363400000000001@g.us',
+      title: 'Launch Community',
+      description: 'Description'
+    });
+
+    expect(socket.query.mock.calls.filter(
+      ([request]) => request.content?.[0]?.tag === 'create'
+    )).toHaveLength(1);
+    expect(socket.groupMetadata).not.toHaveBeenCalled();
+    expect(socket.communityCreate).toBeUndefined();
+  });
+
+  it('returns a created subgroup candidate while observing a creator-row 429', async () => {
+    const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
+    const baileys = fakeBaileysModule([], {
+      connectionUpdates: [{ connection: 'open' }],
+      candidateCreatorResponse: { errorCode: 429 }
+    });
+    const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, {
+      authPath,
+      importBaileys: async () => baileys
+    });
+    await adapter.start({});
+    const socket = (baileys as { makeWASocket: ReturnType<typeof vi.fn> }).makeWASocket.mock.results[0]?.value as {
+      groupMetadata: ReturnType<typeof vi.fn>;
+      communityFetchLinkedGroups: ReturnType<typeof vi.fn>;
+    };
+
+    const candidate = await adapter.createCommunitySubgroupCandidate(
+      'Launch Crew',
+      'community@g.us',
+      participantEvidence()
+    );
+
+    expect(candidate.participants['351900000001@s.whatsapp.net']?.statusCode).toBe(429);
+    expect(consumeTransportRateLimitObservation(candidate)).toMatchObject({
+      providerId: 'baileys',
+      method: 'createCommunitySubgroupCandidate',
+      outcome: 'rejected'
+    });
+    expect(socket.groupMetadata).toHaveBeenCalledTimes(1);
+    expect(socket.communityFetchLinkedGroups).not.toHaveBeenCalled();
+  });
+
   it('checkpoints the exact created child when raw creator aliases contradict IAS', async () => {
     const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
     const baileys = fakeBaileysModule([], {
@@ -1589,9 +1764,19 @@ describe('BaileysAdapter', () => {
   it('revokes only exact persisted invite-v4 evidence before the sole link IQ', async () => {
     const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
     const baileys = fakeBaileysModule([], { connectionUpdates: [{ connection: 'open' }] });
+    let nowMs = 10_000;
+    const sleep = vi.fn(async (milliseconds: number) => {
+      nowMs += milliseconds;
+    });
     const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, {
       authPath,
-      importBaileys: async () => baileys
+      importBaileys: async () => baileys,
+      nativeGroupMutationPacer: new NativeGroupMutationPacer({
+        now: () => nowMs,
+        policy: () => ({ quietPeriodMs: 2_000, jitterMs: 500 }),
+        random: () => 0.5,
+        sleep
+      })
     });
 
     await adapter.start({});
@@ -1628,6 +1813,7 @@ describe('BaileysAdapter', () => {
       }]
     });
     expect(socket.communityLinkGroup).toHaveBeenCalledTimes(1);
+    expect(sleep).toHaveBeenCalledWith(2_250, expect.any(AbortSignal));
   });
 
   it('retains exact invite-v4 evidence across epoch-zero readback reconciliation', async () => {
@@ -1635,7 +1821,10 @@ describe('BaileysAdapter', () => {
     const baileys = fakeBaileysModule([], { connectionUpdates: [{ connection: 'open' }] });
     const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, {
       authPath,
-      importBaileys: async () => baileys
+      importBaileys: async () => baileys,
+      nativeGroupMutationPacer: new NativeGroupMutationPacer({
+        policy: () => ({ quietPeriodMs: 0, jitterMs: 0 })
+      })
     });
 
     await adapter.start({});
@@ -1877,12 +2066,15 @@ describe('BaileysAdapter', () => {
       mutationDisposition: 'outcome_unknown'
     });
     expect(firstSocket.communityLinkGroup).toHaveBeenCalledTimes(1);
+    expect((firstSocket as unknown as { query: ReturnType<typeof vi.fn> }).query.mock.calls.filter(
+      ([request]) => request.content?.[0]?.tag === 'sub_groups'
+    )).toHaveLength(1);
     expect(readCommunityMutationLedger(authPath).entries).toEqual([
       expect.objectContaining({
         state: 'verify_only',
         mutationEpoch: 1,
-        observationCount: 1,
-        negativeObservationCount: 1,
+        observationCount: 0,
+        negativeObservationCount: 0,
         lastMutationOutcome: 'rate_overlimit'
       })
     ]);
@@ -1903,10 +2095,58 @@ describe('BaileysAdapter', () => {
       'community@g.us'
     ).catch((error: unknown) => error);
     expect(transition).toBeInstanceOf(TransportCommunityLinkError);
-    expect(transition).toMatchObject({ recoveryDisposition: 'operator_required' });
+    expect(transition).toMatchObject({ recoveryDisposition: 'verify_only' });
     expect(secondSocket.communityLinkGroup).not.toHaveBeenCalled();
     expect(readCommunityMutationLedger(authPath).entries).toEqual([
-      expect.objectContaining({ state: 'operator_required', mutationEpoch: 1 })
+      expect.objectContaining({
+        state: 'verify_only',
+        mutationEpoch: 1,
+        observationCount: 1,
+        negativeObservationCount: 1
+      })
+    ]);
+  });
+
+  it('defers verification when an acknowledged link readback is rate-limited', async () => {
+    const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
+    const baileys = fakeBaileysModule([], { connectionUpdates: [{ connection: 'open' }] });
+    const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, {
+      authPath,
+      importBaileys: async () => baileys
+    });
+    await adapter.start({});
+    const socket = (baileys as { makeWASocket: ReturnType<typeof vi.fn> }).makeWASocket.mock.results[0]?.value as {
+      query: ReturnType<typeof vi.fn>;
+      communityLinkGroup: ReturnType<typeof vi.fn>;
+    };
+    const query = socket.query;
+    let parentReadCount = 0;
+    socket.query = vi.fn(async (request) => {
+      if (request.content?.[0]?.tag === 'sub_groups' && ++parentReadCount === 2) {
+        throw baileysIqRejection(429, 'opaque provider rejection');
+      }
+      return query(request);
+    });
+
+    const failure = await adapter.linkCommunityGroup(
+      'child@g.us',
+      'community@g.us'
+    ).catch((error: unknown) => error);
+
+    expect(failure).toBeInstanceOf(TransportCommunityLinkError);
+    expect(failure).toMatchObject({
+      mutationDisposition: 'acknowledged',
+      recoveryDisposition: 'verify_only',
+      cause: expect.objectContaining({ statusCode: 429 })
+    });
+    expect(socket.communityLinkGroup).toHaveBeenCalledOnce();
+    expect(parentReadCount).toBe(2);
+    expect(readCommunityMutationLedger(authPath).entries).toEqual([
+      expect.objectContaining({
+        state: 'verify_only',
+        lastMutationOutcome: 'acknowledged',
+        observationCount: 0
+      })
     ]);
   });
 
@@ -3489,6 +3729,10 @@ function fakeBaileysModule(
       errorCode?: number | undefined;
       addRequest?: { code: string; expiration: string } | undefined;
     } | undefined;
+    participantUpdateStatus?: string | undefined;
+    participantUpdateResults?: Array<{ status?: string | number | undefined }> | undefined;
+    participantUpdateError?: unknown;
+    groupCreateError?: unknown;
   } = {}
 ) {
   const connectionUpdates = options.connectionUpdates ?? [{ qr: 'qr-for-pairing' }];
@@ -3570,6 +3814,9 @@ function fakeBaileysModule(
         waitForSocketOpen: vi.fn(async () => undefined),
         generateMessageTag: vi.fn(() => `tag-${Date.now()}-${Math.random()}`),
         groupCreate: vi.fn(async (subject: string, participants: string[]) => {
+          if (options.groupCreateError !== undefined) {
+            throw options.groupCreateError;
+          }
           const created = {
             id: `created-${++createdGroupCount}@g.us`,
             subject,
@@ -3600,6 +3847,18 @@ function fakeBaileysModule(
         }),
         communityUnlinkGroup: vi.fn(async (childGroupJid: string) => {
           linkedParents.delete(childGroupJid);
+        }),
+        groupParticipantsUpdate: vi.fn(async () => {
+          if (options.participantUpdateError !== undefined) {
+            throw options.participantUpdateError;
+          }
+          return options.participantUpdateResults ?? [{ status: options.participantUpdateStatus ?? '200' }];
+        }),
+        groupRequestParticipantsUpdate: vi.fn(async () => {
+          if (options.participantUpdateError !== undefined) {
+            throw options.participantUpdateError;
+          }
+          return options.participantUpdateResults ?? [{ status: options.participantUpdateStatus ?? '200' }];
         }),
         communityFetchLinkedGroups: vi.fn(async (parentCommunityJid: string) => ({
           linkedGroups: [...linkedParents.entries()]

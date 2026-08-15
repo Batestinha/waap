@@ -12,6 +12,7 @@ import { createBaileysFeatureTransportProvider, createWebFeatureTransportProvide
 import { createTransportRouter } from '../../src/platform/transport/router';
 import { TransportProviderUnavailableError } from '../../src/platform/transport/transportErrors';
 import { MockTransportAdapter, type PollVoteEvent } from '../support/transportTypes';
+import { createTestGroupControlGovernorRuntime } from '../support/groupControlGovernor';
 
 describe('Feature transport capabilities', () => {
   it('exposes Baileys-owned community mutations only through Baileys', () => {
@@ -64,7 +65,10 @@ describe('Feature transport capabilities', () => {
       },
       createBaileysFeatureTransportProvider(baileysFeatures),
       createWebFeatureTransportProvider(webFeatures)
-    ], { mode: 'hybrid' });
+    ], {
+      mode: 'hybrid',
+      groupControlGovernor: createTestGroupControlGovernorRuntime()
+    });
 
     await expect(transport.getPollVotes('poll-1')).resolves.toEqual({
       pollWaMsgId: 'poll-1',
@@ -112,7 +116,11 @@ describe('Feature transport capabilities', () => {
       { id: 'whatsmeow', adapter: whatsmeow, capabilities: advertised, eventMode: 'full' },
       { id: 'baileys', adapter: baileys, capabilities: advertised, eventMode: 'silent' },
       { id: 'web', adapter: web, capabilities: advertised, eventMode: 'silent' }
-    ], { mode: 'hybrid', primaryProviderId: 'whatsmeow' });
+    ], {
+      mode: 'hybrid',
+      primaryProviderId: 'whatsmeow',
+      groupControlGovernor: createTestGroupControlGovernorRuntime()
+    });
     const suggestion = {
       communityJid: '120363409514566205@g.us',
       childGroupJid: '120363411345804279@g.us',

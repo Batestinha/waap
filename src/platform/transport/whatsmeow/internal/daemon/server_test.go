@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -136,6 +137,81 @@ func TestSendPollRejectsInvalidContentWithStableCodeBeforeClientUse(t *testing.T
 	}
 	if response.Code != "poll_content_invalid" {
 		t.Fatalf("response.Code = %q, want poll_content_invalid", response.Code)
+	}
+}
+
+func TestWriteRateOverLimitErrorEmitsStructuredProviderRejection(t *testing.T) {
+	recorder := httptest.NewRecorder()
+	err := fmt.Errorf("participant update failed: %w", &whatsmeow.IQError{
+		Code: http.StatusTooManyRequests,
+		Text: "rate-overlimit",
+	})
+
+	if !writeRateOverLimitError(recorder, err) {
+		t.Fatal("writeRateOverLimitError() = false, want true")
+	}
+	if recorder.Code != http.StatusTooManyRequests {
+		t.Fatalf("status = %d, want %d", recorder.Code, http.StatusTooManyRequests)
+	}
+	var response rpc.ErrorResponse
+	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
+		t.Fatalf("json.Unmarshal() error = %v", err)
+	}
+	if response.Code != "rate_overlimit" || response.Outcome != "rejected" {
+		t.Fatalf("response = %#v, want structured rejected rate_overlimit", response)
+	}
+}
+
+func TestWriteRateOverLimitErrorDoesNotClassifyOtherIQErrors(t *testing.T) {
+	recorder := httptest.NewRecorder()
+	err := &whatsmeow.IQError{Code: http.StatusForbidden, Text: "forbidden"}
+
+	if writeRateOverLimitError(recorder, err) {
+		t.Fatal("writeRateOverLimitError() = true, want false")
+	}
+}
+
+func TestWriteParticipantRateOverLimitErrorInspectsEveryResultRow(t *testing.T) {
+	recorder := httptest.NewRecorder()
+	participants := []types.GroupParticipant{
+		{Error: http.StatusForbidden},
+		{Error: http.StatusTooManyRequests},
+	}
+
+	if !writeParticipantRateOverLimitError(recorder, participants) {
+		t.Fatal("writeParticipantRateOverLimitError() = false, want true")
+	}
+	if recorder.Code != http.StatusTooManyRequests {
+		t.Fatalf("status = %d, want %d", recorder.Code, http.StatusTooManyRequests)
+	}
+	var response rpc.ErrorResponse
+	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
+		t.Fatalf("json.Unmarshal() error = %v", err)
+	}
+	if response.Code != "rate_overlimit" || response.Outcome != "rejected" {
+		t.Fatalf("response = %#v, want structured rejected rate_overlimit", response)
+	}
+}
+
+func TestWriteParticipantUpdateRejectedErrorDoesNotReportFailureAsSuccess(t *testing.T) {
+	recorder := httptest.NewRecorder()
+	participants := []types.GroupParticipant{
+		{Error: 0},
+		{Error: http.StatusForbidden},
+	}
+
+	if !writeParticipantUpdateRejectedError(recorder, participants) {
+		t.Fatal("writeParticipantUpdateRejectedError() = false, want true")
+	}
+	if recorder.Code != http.StatusConflict {
+		t.Fatalf("status = %d, want %d", recorder.Code, http.StatusConflict)
+	}
+	var response rpc.ErrorResponse
+	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
+		t.Fatalf("json.Unmarshal() error = %v", err)
+	}
+	if response.Code != "participant_update_rejected" || response.Outcome != "rejected" {
+		t.Fatalf("response = %#v, want structured participant rejection", response)
 	}
 }
 
@@ -1871,6 +1947,32 @@ func TestGroupParticipantInviteDeliveryClassifiesSendErrorAsOutcomeUncertain(t *
 	}
 	if got := groupParticipantInviteDeliveryStatus(err); got != rpc.RequiredGroupCreatorInviteDeliveryOutcomeUncertain {
 		t.Fatalf("delivery status = %q, want %q (error %v)", got, rpc.RequiredGroupCreatorInviteDeliveryOutcomeUncertain, err)
+	}
+}
+
+func TestGroupParticipantInviteDeliveryPreservesRateLimitCause(t *testing.T) {
+	err := sendGroupParticipantInviteV4WithSender(
+		context.Background(),
+		types.NewJID("120363412307436643", types.GroupServer),
+		"Saturday Event",
+		types.GroupParticipant{
+			JID:         types.NewJID("56560625647847", types.HiddenUserServer),
+			PhoneNumber: types.NewJID("351929123664", types.DefaultUserServer),
+			AddRequest: &types.GroupParticipantAddRequest{
+				Code:       "invite-code",
+				Expiration: time.Date(2026, 8, 1, 12, 0, 0, 0, time.UTC),
+			},
+		},
+		func(context.Context, types.JID, *waE2E.Message) error {
+			return &whatsmeow.IQError{Code: http.StatusTooManyRequests, Text: "rate-overlimit"}
+		},
+	)
+
+	if !isRateOverLimitError(err) {
+		t.Fatalf("invite error = %v, want structured rate-limit cause", err)
+	}
+	if got := groupParticipantInviteDeliveryStatus(err); got != rpc.RequiredGroupCreatorInviteDeliveryOutcomeUncertain {
+		t.Fatalf("delivery status = %q, want %q", got, rpc.RequiredGroupCreatorInviteDeliveryOutcomeUncertain)
 	}
 }
 

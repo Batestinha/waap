@@ -2,9 +2,13 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"testing"
+
+	"go.mau.fi/whatsmeow"
 
 	"whatsapp-bot-platform/src/platform/transport/whatsmeow/internal/rpc"
 )
@@ -309,6 +313,106 @@ func TestRequiredCreatorExecutionFencePrecedesMutationAndCompletedResultReplays(
 		response.Result.InviteDeliveryStatus != rpc.RequiredGroupCreatorInviteDeliverySent ||
 		response.ClaimToken != "" {
 		t.Fatalf("completed replay = %#v", response)
+	}
+}
+
+func TestRequiredCreatorTopLevelRateLimitKeepsExecutingFenceAndCannotRemutate(t *testing.T) {
+	registry := newMemoryRequiredCreatorReceiptRegistry()
+	key, child, identityID := requiredCreatorTestPrincipal()
+	providerWID := "creator@s.whatsapp.net"
+	payload := requiredCreatorAddPayloadSHA256(child, identityID)
+	if _, err := registry.ClaimRequiredCreatorAdd(
+		context.Background(), "account", key, rpc.RequiredGroupCreatorAddCreateOrRearm,
+		child, identityID, providerWID, payload, "secret",
+	); err != nil {
+		t.Fatalf("claim: %v", err)
+	}
+	mutationCalls := 0
+	_, err := executeRequiredCreatorAddClaim(
+		context.Background(), registry, "account", key, child, identityID,
+		providerWID, payload, "secret",
+		func() (rpc.RequiredGroupCreatorAddResult, error) {
+			mutationCalls++
+			return rpc.RequiredGroupCreatorAddResult{}, &whatsmeow.IQError{
+				Code: http.StatusTooManyRequests,
+				Text: "rate-overlimit",
+			}
+		},
+	)
+	if !isRateOverLimitError(err) {
+		t.Fatalf("execute error = %v, want rate over limit", err)
+	}
+	receipt := registry.receipts["account|"+key]
+	if receipt.State != "executing" || receipt.ExecutionAuthorized {
+		t.Fatalf("post-rate-limit receipt = %#v, want fenced executing", receipt)
+	}
+	claimResult := requiredCreatorClaimResult(receipt, "must-not-be-exposed")
+	if claimResult.Status != "executing_ambiguous" || claimResult.ClaimToken != "" {
+		t.Fatalf("post-rate-limit claim result = %#v", claimResult)
+	}
+	if _, secondErr := executeRequiredCreatorAddClaim(
+		context.Background(), registry, "account", key, child, identityID,
+		providerWID, payload, "secret",
+		func() (rpc.RequiredGroupCreatorAddResult, error) {
+			mutationCalls++
+			return rpc.RequiredGroupCreatorAddResult{}, nil
+		},
+	); secondErr == nil || mutationCalls != 1 {
+		t.Fatalf("fenced retry reached mutation: calls=%d error=%v", mutationCalls, secondErr)
+	}
+}
+
+func TestRequiredCreatorRowRateLimitCompletesReceiptBeforeStructuredRejection(t *testing.T) {
+	registry := newMemoryRequiredCreatorReceiptRegistry()
+	key, child, identityID := requiredCreatorTestPrincipal()
+	providerWID := "creator@s.whatsapp.net"
+	payload := requiredCreatorAddPayloadSHA256(child, identityID)
+	if _, err := registry.ClaimRequiredCreatorAdd(
+		context.Background(), "account", key, rpc.RequiredGroupCreatorAddCreateOrRearm,
+		child, identityID, providerWID, payload, "secret",
+	); err != nil {
+		t.Fatalf("claim: %v", err)
+	}
+	result, err := executeRequiredCreatorAddClaim(
+		context.Background(), registry, "account", key, child, identityID,
+		providerWID, payload, "secret",
+		func() (rpc.RequiredGroupCreatorAddResult, error) {
+			return rpc.RequiredGroupCreatorAddResult{
+				CreatorIdentityID: identityID,
+				ProviderWID:       providerWID,
+				Status:            "action_required",
+				StatusCode:        http.StatusTooManyRequests,
+				Message:           "opaque provider rejection",
+				ActionReason:      rpc.RequiredGroupCreatorActionProviderRejection,
+			}, nil
+		},
+	)
+	if err != nil {
+		t.Fatalf("execute: %v", err)
+	}
+	receipt := registry.receipts["account|"+key]
+	if receipt.State != "completed" || receipt.Response.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("completed rate-limit receipt = %#v", receipt)
+	}
+	recorder := httptest.NewRecorder()
+	if !writeRequiredCreatorRateOverLimitResult(recorder, result) {
+		t.Fatal("writeRequiredCreatorRateOverLimitResult() = false, want true")
+	}
+	if recorder.Code != http.StatusTooManyRequests {
+		t.Fatalf("status = %d, want %d", recorder.Code, http.StatusTooManyRequests)
+	}
+	var response rpc.ErrorResponse
+	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
+		t.Fatalf("json.Unmarshal: %v", err)
+	}
+	if response.Code != "rate_overlimit" || response.Outcome != "rejected" {
+		t.Fatalf("structured response = %#v", response)
+	}
+	replayedResult := result
+	replayedResult.Replayed = true
+	replayRecorder := httptest.NewRecorder()
+	if writeRequiredCreatorRateOverLimitResult(replayRecorder, replayedResult) {
+		t.Fatal("completed replay masqueraded as a fresh provider rate limit")
 	}
 }
 

@@ -102,6 +102,7 @@ import {
   TransportDeliveryError,
   TransportGroupNotFoundError,
   TransportProviderUnavailableError,
+  TransportRateLimitError,
   TransportSendConstraintExpiredError
 } from './transportErrors';
 import { splitTransportText, transportIdempotencyKeyForPart } from './textChunking';
@@ -110,12 +111,22 @@ import {
   NODE_BASE64_MAX_INPUT_BYTES,
   OUTBOUND_DOCUMENT_MAX_BYTES
 } from './transportFileLoader';
+import {
+  defaultNativeGroupMutationPacingPolicy,
+  type NativeGroupMutationPacingPolicy,
+  type NativeGroupMutationPacingPolicyProvider
+} from './nativeGroupMutationPacer';
+import {
+  observeCreatedGroupParticipantRateLimit,
+  observeTransportRateLimit
+} from './transportRateLimitObservation';
 
 interface WhatsmeowRpcAdapterOptions {
   baseUrl?: string | undefined;
   command?: string | undefined;
   spawnDaemon?: boolean | undefined;
   fetchImpl?: typeof fetch | undefined;
+  nativeGroupMutationPolicy?: NativeGroupMutationPacingPolicyProvider | undefined;
 }
 
 const EVENT_STREAM_RECONNECT_BASE_DELAY_MS = 250;
@@ -152,7 +163,24 @@ interface InviteCodeResponse {
 interface RpcErrorResponse {
   message?: string | undefined;
   code?: string | undefined;
+  outcome?: string | undefined;
+  retryAfterMs?: number | undefined;
+  retryAt?: string | undefined;
 }
+
+interface RpcRateLimitObservation {
+  code: 'rate_overlimit';
+  outcome: 'rejected' | 'unknown';
+  message?: string | undefined;
+}
+
+type RpcCreatedGroupResponse = CreatedGroup & {
+  rateLimitObservation?: RpcRateLimitObservation | undefined;
+};
+
+type RpcCreatedCommunityResponse = CreatedCommunity & {
+  rateLimitObservation?: RpcRateLimitObservation | undefined;
+};
 
 interface RpcEvent {
   type: string;
@@ -249,6 +277,7 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
   private readonly command: string;
   private readonly spawnDaemon: boolean;
   private readonly fetchImpl: typeof fetch;
+  private readonly nativeGroupMutationPolicy: NativeGroupMutationPacingPolicyProvider;
   private daemonProcess: ChildProcessWithoutNullStreams | undefined;
   private eventAbortController: AbortController | undefined;
   private eventStreamTask: Promise<void> | undefined;
@@ -267,6 +296,8 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     this.command = options.command ?? config.WA_WHATSMEOW_DAEMON_COMMAND;
     this.spawnDaemon = options.spawnDaemon ?? true;
     this.fetchImpl = options.fetchImpl ?? fetch;
+    this.nativeGroupMutationPolicy = options.nativeGroupMutationPolicy
+      ?? defaultNativeGroupMutationPacingPolicy;
   }
 
   async start(handlers: TransportEventHandlers): Promise<void> {
@@ -918,17 +949,39 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     await this.postOk('/v1/account/display-name', { displayName });
   }
 
-  createGroup(title: string, participantWids: string[], options?: CreateGroupOptions): Promise<CreatedGroup> {
-    return this.request<CreatedGroup>('POST', '/v1/groups/create', {
-      title,
-      participantWids,
-      messageTimer: options?.messageTimer,
-      autoSendInviteV4: options?.autoSendInviteV4,
-      memberAddMode: options?.memberAddMode,
-      membershipApprovalMode: options?.membershipApprovalMode,
-      isRestrict: options?.isRestrict,
-      isAnnounce: options?.isAnnounce
-    });
+  async createGroup(title: string, participantWids: string[], options?: CreateGroupOptions): Promise<CreatedGroup> {
+    const nativeMutationPacing = await this.nativeGroupMutationPolicy();
+    const response = await this.request<RpcCreatedGroupResponse>(
+      'POST',
+      '/v1/groups/create',
+      {
+        title,
+        participantWids,
+        messageTimer: options?.messageTimer,
+        autoSendInviteV4: options?.autoSendInviteV4,
+        memberAddMode: options?.memberAddMode,
+        membershipApprovalMode: options?.membershipApprovalMode,
+        isRestrict: options?.isRestrict,
+        isAnnounce: options?.isAnnounce,
+        nativeMutationPacing
+      },
+      nativeGroupMutationRequestTimeoutMs(
+        nativeMutationPacing,
+        1
+          + (options?.memberAddMode !== undefined ? 1 : 0)
+          + (options?.autoSendInviteV4 === false ? 0 : participantWids.length)
+      ),
+      false,
+      'createGroup'
+    );
+    const hasExplicitRateLimitObservation = response.rateLimitObservation !== undefined;
+    const created = normalizeSuccessfulRpcRateLimitObservation(
+      response,
+      'createGroup'
+    );
+    return hasExplicitRateLimitObservation
+      ? created
+      : observeCreatedGroupParticipantRateLimit(created, 'whatsmeow', 'createGroup');
   }
 
   createCommunitySubgroupCandidate(
@@ -939,11 +992,21 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     return this.unsupported('createCommunitySubgroupCandidate (owned by baileys)');
   }
 
-  createCommunity(title: string, options?: CreateCommunityOptions): Promise<CreatedCommunity> {
-    return this.request<CreatedCommunity>('POST', '/v1/communities/create', {
-      title,
-      description: options?.description
-    });
+  async createCommunity(title: string, options?: CreateCommunityOptions): Promise<CreatedCommunity> {
+    const nativeMutationPacing = await this.nativeGroupMutationPolicy();
+    const response = await this.request<RpcCreatedCommunityResponse>(
+      'POST',
+      '/v1/communities/create',
+      {
+        title,
+        description: options?.description,
+        nativeMutationPacing
+      },
+      nativeGroupMutationRequestTimeoutMs(nativeMutationPacing, 2),
+      false,
+      'createCommunity'
+    );
+    return normalizeSuccessfulRpcRateLimitObservation(response, 'createCommunity');
   }
 
   deactivateCommunity(_chatId: string): Promise<void> {
@@ -988,18 +1051,36 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
   }
 
   async addParticipant(chatId: string, participantWid: string): Promise<AddParticipantResult> {
+    const nativeMutationPacing = await this.nativeGroupMutationPolicy();
     const result = await this.request<{
       participantWid?: string | undefined;
       statusCode?: number | undefined;
       message?: string | undefined;
       isInviteV4Sent?: boolean | undefined;
-    }>('POST', '/v1/groups/participants/add', {
-      chatId,
-      participantWid,
-      autoSendInviteV4: true
-    });
+    }>(
+      'POST',
+      '/v1/groups/participants/add',
+      {
+        chatId,
+        participantWid,
+        autoSendInviteV4: true,
+        nativeMutationPacing
+      },
+      nativeGroupMutationRequestTimeoutMs(nativeMutationPacing, 2),
+      false,
+      'addParticipant'
+    );
     const statusCode = result.statusCode ?? 200;
     const isInviteV4Sent = result.isInviteV4Sent === true;
+    if (statusCode === 429) {
+      throw new TransportRateLimitError({
+        providerId: 'whatsmeow',
+        method: 'addParticipant',
+        source: 'provider',
+        outcome: 'rejected',
+        message: result.message || `WhatsApp rate-limited participant ${participantWid}.`
+      });
+    }
     if (statusCode !== 200 && !isInviteV4Sent) {
       throw new Error(result.message || `WhatsApp rejected participant ${participantWid} with status ${statusCode}.`);
     }
@@ -1096,10 +1177,21 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     idempotencyKey: string,
     claimToken: string
   ): Promise<RequiredGroupCreatorAddResult> {
+    const nativeMutationPacing = await this.nativeGroupMutationPolicy();
     const result = await this.request<unknown>(
       'POST',
       '/v1/groups/required-creator/add-once',
-      { chatId, creatorIdentityId, providerWid, idempotencyKey, claimToken }
+      {
+        chatId,
+        creatorIdentityId,
+        providerWid,
+        idempotencyKey,
+        claimToken,
+        nativeMutationPacing
+      },
+      nativeGroupMutationRequestTimeoutMs(nativeMutationPacing, 2),
+      false,
+      'addRequiredGroupCreatorOnce'
     );
     const normalized = normalizeRequiredGroupCreatorAddResult(result);
     if (
@@ -1116,15 +1208,27 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
   }
 
   async removeParticipant(chatId: string, participantWid: string): Promise<void> {
-    await this.postOk('/v1/groups/participants/remove', { chatId, participantWid });
+    await this.postOk(
+      '/v1/groups/participants/remove',
+      { chatId, participantWid },
+      'removeParticipant'
+    );
   }
 
   async promoteParticipant(chatId: string, participantWid: string): Promise<void> {
-    await this.postOk('/v1/groups/participants/promote', { chatId, participantWid });
+    await this.postOk(
+      '/v1/groups/participants/promote',
+      { chatId, participantWid },
+      'promoteParticipant'
+    );
   }
 
   async demoteParticipant(chatId: string, participantWid: string): Promise<void> {
-    await this.postOk('/v1/groups/participants/demote', { chatId, participantWid });
+    await this.postOk(
+      '/v1/groups/participants/demote',
+      { chatId, participantWid },
+      'demoteParticipant'
+    );
   }
 
   setGroupMemberTag(_chatId: string, _tag: string): Promise<void> {
@@ -1132,41 +1236,56 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
   }
 
   async approveMembershipRequest(chatId: string, participantWid: string): Promise<void> {
-    await this.postOk('/v1/groups/membership/approve', { chatId, participantWid });
+    await this.postOk(
+      '/v1/groups/membership/approve',
+      { chatId, participantWid },
+      'approveMembershipRequest'
+    );
   }
 
   async rejectMembershipRequest(chatId: string, participantWid: string): Promise<void> {
-    await this.postOk('/v1/groups/membership/reject', { chatId, participantWid });
+    await this.postOk(
+      '/v1/groups/membership/reject',
+      { chatId, participantWid },
+      'rejectMembershipRequest'
+    );
   }
 
   async setGroupMessagesAdminsOnly(chatId: string, enabled: boolean): Promise<void> {
-    await this.postOk('/v1/groups/messages-admins-only', { chatId, enabled });
+    await this.postOk('/v1/groups/messages-admins-only', { chatId, enabled }, 'setGroupMessagesAdminsOnly');
   }
 
   async setGroupInfoAdminsOnly(chatId: string, enabled: boolean): Promise<void> {
-    await this.postOk('/v1/groups/info-admins-only', { chatId, enabled });
+    await this.postOk('/v1/groups/info-admins-only', { chatId, enabled }, 'setGroupInfoAdminsOnly');
   }
 
   async setGroupAddMembersAdminsOnly(chatId: string, enabled: boolean): Promise<void> {
-    await this.postOk('/v1/groups/add-members-admins-only', { chatId, enabled });
+    await this.postOk('/v1/groups/add-members-admins-only', { chatId, enabled }, 'setGroupAddMembersAdminsOnly');
   }
 
   async setGroupMembershipApprovalMode(chatId: string, enabled: boolean): Promise<void> {
-    await this.postOk('/v1/groups/membership-approval', { chatId, enabled });
+    await this.postOk('/v1/groups/membership-approval', { chatId, enabled }, 'setGroupMembershipApprovalMode');
   }
 
   async setGroupDisappearingMessages(chatId: string, durationSeconds: number): Promise<void> {
-    await this.postOk('/v1/groups/disappearing-messages', { chatId, durationSeconds });
+    await this.postOk('/v1/groups/disappearing-messages', { chatId, durationSeconds }, 'setGroupDisappearingMessages');
   }
 
-  reconcileGroupSettings(
+  async reconcileGroupSettings(
     chatId: string,
     settings: GroupSettingsPatch
   ): Promise<GroupSettingsReconciliationResult> {
+    const nativeMutationPacing = await this.nativeGroupMutationPolicy();
     return this.request<GroupSettingsReconciliationResult>(
       'POST',
       '/v1/groups/settings/reconcile',
-      { chatId, settings }
+      { chatId, settings, nativeMutationPacing },
+      nativeGroupMutationRequestTimeoutMs(
+        nativeMutationPacing,
+        Object.values(settings).filter((value) => value !== undefined).length
+      ),
+      false,
+      'reconcileGroupSettings'
     );
   }
 
@@ -1183,11 +1302,11 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
   }
 
   async setGroupSubject(chatId: string, subject: string): Promise<void> {
-    await this.postOk('/v1/groups/subject', { chatId, text: subject });
+    await this.postOk('/v1/groups/subject', { chatId, text: subject }, 'setGroupSubject');
   }
 
   async setGroupDescription(chatId: string, description: string): Promise<void> {
-    await this.postOk('/v1/groups/description', { chatId, text: description });
+    await this.postOk('/v1/groups/description', { chatId, text: description }, 'setGroupDescription');
   }
 
   async setGroupPicture(chatId: string, file: TransportFile): Promise<void> {
@@ -1200,20 +1319,34 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
       filename: file.filename,
       mimeType: whatsappOutboundMimeType(file.mimeType),
       dataBase64: buffer.toString('base64')
-    });
+    }, 'setGroupPicture');
   }
 
   async deleteGroupPicture(chatId: string): Promise<void> {
-    await this.postOk('/v1/groups/delete-picture', { chatId });
+    await this.postOk('/v1/groups/delete-picture', { chatId }, 'deleteGroupPicture');
   }
 
   async getGroupInviteCode(chatId: string): Promise<string | null> {
-    const response = await this.request<InviteCodeResponse>('POST', '/v1/groups/invite-code', { chatId });
+    const response = await this.request<InviteCodeResponse>(
+      'POST',
+      '/v1/groups/invite-code',
+      { chatId },
+      30000,
+      false,
+      'getGroupInviteCode'
+    );
     return response.code;
   }
 
   async revokeGroupInvite(chatId: string): Promise<string | null> {
-    const response = await this.request<InviteCodeResponse>('POST', '/v1/groups/revoke-invite', { chatId });
+    const response = await this.request<InviteCodeResponse>(
+      'POST',
+      '/v1/groups/revoke-invite',
+      { chatId },
+      30000,
+      false,
+      'revokeGroupInvite'
+    );
     return response.code;
   }
 
@@ -1253,7 +1386,7 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
   }
 
   async leaveGroup(chatId: string): Promise<void> {
-    await this.postOk('/v1/groups/leave', { chatId });
+    await this.postOk('/v1/groups/leave', { chatId }, 'leaveGroup');
   }
 
   deleteChat(_chatId: string): Promise<boolean> {
@@ -1599,7 +1732,8 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     path: string,
     body?: unknown,
     timeoutMs = 30000,
-    deliveryOperation = false
+    deliveryOperation = false,
+    transportMethod?: string | undefined
   ): Promise<T> {
     if (this.readinessKnown && !this.ready && !isWhatsmeowLifecyclePath(path)) {
       throw new TransportProviderUnavailableError('whatsmeow', 'Whatsmeow daemon is connected but not paired yet.');
@@ -1641,6 +1775,17 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
         if (isRpcErrorResponse(parsed) && parsed.code === 'group_not_found') {
           throw new TransportGroupNotFoundError(message);
         }
+        if (isRpcErrorResponse(parsed) && parsed.code === 'rate_overlimit') {
+          throw new TransportRateLimitError({
+            providerId: 'whatsmeow',
+            method: transportMethod ?? `${method} ${path}`,
+            source: 'provider',
+            outcome: rpcRateLimitOutcome(parsed.outcome),
+            ...rpcRateLimitRetryDetails(parsed, response.headers),
+            message,
+            cause: parsed
+          });
+        }
         if (deliveryOperation && isRpcErrorResponse(parsed) && parsed.code === 'poll_content_invalid') {
           throw new TransportDeliveryError(message, 'not_sent', 'poll_content_invalid');
         }
@@ -1671,6 +1816,7 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
       if (
         !deliveryOperation
         || error instanceof TransportDeliveryError
+        || error instanceof TransportRateLimitError
         || isTransportProviderUnavailableError(error)
       ) {
         throw error;
@@ -1688,8 +1834,19 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     return Promise.reject(new Error(`Whatsmeow RPC transport does not support ${method} yet.`));
   }
 
-  private async postOk(path: string, body: unknown): Promise<void> {
-    await this.request<Record<string, unknown>>('POST', path, body);
+  private async postOk(
+    path: string,
+    body: unknown,
+    transportMethod?: string | undefined
+  ): Promise<void> {
+    await this.request<Record<string, unknown>>(
+      'POST',
+      path,
+      body,
+      30000,
+      false,
+      transportMethod
+    );
   }
 
   private requestChatHistorySync(
@@ -1755,6 +1912,118 @@ async function readJsonResponse(response: Response): Promise<unknown> {
 
 function isRpcErrorResponse(value: unknown): value is RpcErrorResponse {
   return !!value && typeof value === 'object' && 'message' in value;
+}
+
+function rpcRateLimitOutcome(value: unknown): 'not_attempted' | 'rejected' | 'unknown' {
+  return value === 'not_attempted' || value === 'rejected' || value === 'unknown'
+    ? value
+    : 'unknown';
+}
+
+const BASE_WHATSMEOW_MUTATION_TIMEOUT_MS = 30_000;
+const MAX_WHATSMEOW_REQUEST_TIMEOUT_MS = 2_147_000_000;
+
+export function nativeGroupMutationRequestTimeoutMs(
+  policy: NativeGroupMutationPacingPolicy,
+  plannedPrimitiveMutations: number
+): number {
+  if (
+    !Number.isSafeInteger(policy.quietPeriodMs)
+    || policy.quietPeriodMs < 0
+    || !Number.isSafeInteger(policy.jitterMs)
+    || policy.jitterMs < 0
+    || !Number.isSafeInteger(plannedPrimitiveMutations)
+    || plannedPrimitiveMutations < 0
+  ) {
+    throw new Error('Invalid native group mutation pacing timeout inputs.');
+  }
+  const maximumPacingDelay = plannedPrimitiveMutations
+    * (policy.quietPeriodMs + policy.jitterMs);
+  const timeoutMs = BASE_WHATSMEOW_MUTATION_TIMEOUT_MS + maximumPacingDelay;
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs > MAX_WHATSMEOW_REQUEST_TIMEOUT_MS) {
+    throw new Error('Native group mutation request timeout exceeds the supported bound.');
+  }
+  return timeoutMs;
+}
+
+function normalizeSuccessfulRpcRateLimitObservation<
+  T extends CreatedGroup | CreatedCommunity
+>(
+  response: T & { rateLimitObservation?: RpcRateLimitObservation | undefined },
+  method: 'createGroup' | 'createCommunity'
+): T {
+  if (!isObjectRecord(response)) {
+    throw new Error(`Whatsmeow returned an invalid ${method} result.`);
+  }
+  const observation = response.rateLimitObservation;
+  const result = { ...response };
+  delete result.rateLimitObservation;
+  if (observation === undefined) {
+    return result;
+  }
+  if (
+    !isObjectRecord(observation)
+    || observation.code !== 'rate_overlimit'
+    || (observation.outcome !== 'rejected' && observation.outcome !== 'unknown')
+    || (observation.message !== undefined && typeof observation.message !== 'string')
+  ) {
+    throw new Error(`Whatsmeow returned an invalid ${method} rate-limit observation.`);
+  }
+  return observeTransportRateLimit(result, new TransportRateLimitError({
+    providerId: 'whatsmeow',
+    method,
+    source: 'provider',
+    outcome: observation.outcome,
+    ...(observation.message ? { message: observation.message } : {}),
+    cause: observation
+  }));
+}
+
+function rpcRateLimitRetryDetails(
+  response: RpcErrorResponse,
+  headers: Headers
+): { retryAfterMs?: number | undefined; retryAt?: Date | undefined } {
+  const retryAfterMs = finiteNonNegativeNumber(response.retryAfterMs);
+  const retryAt = parseOptionalRpcDate(response.retryAt);
+  if (retryAfterMs !== undefined || retryAt !== undefined) {
+    return {
+      ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
+      ...(retryAt !== undefined ? { retryAt } : {})
+    };
+  }
+
+  const retryAfter = headers.get('retry-after')?.trim();
+  if (!retryAfter) {
+    return {};
+  }
+  if (/^\d+$/.test(retryAfter)) {
+    const seconds = Number(retryAfter);
+    const milliseconds = seconds * 1000;
+    return Number.isSafeInteger(milliseconds) ? { retryAfterMs: milliseconds } : {};
+  }
+  const headerDateMs = Date.parse(retryAfter);
+  if (!Number.isFinite(headerDateMs)) {
+    return {};
+  }
+  const retryAtFromHeader = new Date(headerDateMs);
+  return {
+    retryAfterMs: Math.max(0, headerDateMs - Date.now()),
+    retryAt: retryAtFromHeader
+  };
+}
+
+function finiteNonNegativeNumber(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+    ? value
+    : undefined;
+}
+
+function parseOptionalRpcDate(value: unknown): Date | undefined {
+  if (typeof value !== 'string' || !value.trim()) {
+    return undefined;
+  }
+  const timestamp = Date.parse(value);
+  return Number.isFinite(timestamp) ? new Date(timestamp) : undefined;
 }
 
 class MediaDownloadTooLargeError extends Error {

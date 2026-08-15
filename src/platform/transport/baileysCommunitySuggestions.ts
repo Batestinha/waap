@@ -3,6 +3,7 @@ import type {
   CommunityGroupSuggestion,
   CommunityGroupSuggestionRejectionResult
 } from './transportTypes';
+import { TransportRateLimitError } from './transportErrors';
 
 // Persisted operation exported by WA Web's QuerySuggestedGroups document.
 export const BAILEYS_QUERY_SUGGESTED_GROUPS_ID = '23972005349071865';
@@ -281,6 +282,19 @@ export function parseRejectCommunityGroupSuggestionResponse(
   }
   if (rowError === '404') {
     return 'not-found';
+  }
+  if (rowError === '429') {
+    const cause = Object.assign(
+      new Error('WhatsApp rejected the community group suggestion row with status 429.'),
+      { statusCode: 429 }
+    );
+    throw new TransportRateLimitError({
+      providerId: 'baileys',
+      method: 'rejectCommunityGroupSuggestion',
+      source: 'provider',
+      outcome: 'rejected',
+      cause
+    });
   }
   throw new Error(`WhatsApp community group suggestion rejection returned row error ${rowError}.`);
 }

@@ -129,15 +129,16 @@ type Server struct {
 	config Config
 	broker *Broker
 
-	mu                  sync.Mutex
-	container           *sqlstore.Container
-	polls               pollRegistry
-	pollAccountID       string
-	client              *whatsmeow.Client
-	started             bool
-	messages            map[string][]journalMessage
-	messageObservations map[string]*messageObservationState
-	groupSettingsMu     sync.Mutex
+	mu                   sync.Mutex
+	container            *sqlstore.Container
+	polls                pollRegistry
+	pollAccountID        string
+	client               *whatsmeow.Client
+	started              bool
+	messages             map[string][]journalMessage
+	messageObservations  map[string]*messageObservationState
+	groupSettingsMu      sync.Mutex
+	nativeGroupMutations *nativeGroupMutationPacer
 }
 
 type journalMessage struct {
@@ -155,10 +156,11 @@ type journalMessage struct {
 
 func NewServer(config Config) *Server {
 	return &Server{
-		config:              config,
-		broker:              NewBroker(),
-		messages:            map[string][]journalMessage{},
-		messageObservations: map[string]*messageObservationState{},
+		config:               config,
+		broker:               NewBroker(),
+		messages:             map[string][]journalMessage{},
+		messageObservations:  map[string]*messageObservationState{},
+		nativeGroupMutations: newNativeGroupMutationPacer(),
 	}
 }
 
@@ -1487,7 +1489,7 @@ func (s *Server) handleKnownGroups(w http.ResponseWriter, r *http.Request) {
 	}
 	groups, err := client.GetJoinedGroups(r.Context())
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		writeProviderError(w, err)
 		return
 	}
 	response := make([]rpc.KnownGroup, 0, len(groups))
@@ -1513,7 +1515,7 @@ func (s *Server) handleCommunityLinkedGroups(w http.ResponseWriter, r *http.Requ
 	}
 	groups, err := client.GetSubGroups(r.Context(), community)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		writeProviderError(w, err)
 		return
 	}
 	response := make([]rpc.CommunityLinkedGroup, 0, len(groups))
@@ -1751,6 +1753,10 @@ func (s *Server) handleCreateGroup(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if _, _, err := nativeGroupMutationPacingDurations(request.NativeMutationPacing); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	client, err := s.requireClient()
 	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, err.Error())
@@ -1761,9 +1767,29 @@ func (s *Server) handleCreateGroup(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	info, err := client.CreateGroup(r.Context(), req)
+	info, err := runNativeGroupMutation(
+		r.Context(),
+		s.nativeGroupMutations,
+		request.NativeMutationPacing,
+		func() (*types.GroupInfo, error) {
+			return client.CreateGroup(r.Context(), req)
+		},
+	)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		writeProviderError(w, err)
+		return
+	}
+	created := createdGroupFromInfo(
+		info,
+		request.ParticipantWIDs,
+		map[string]bool{},
+		map[string]string{},
+	)
+	if observation := createdGroupParticipantRateLimitObservation(info); observation != nil {
+		// The group exists, but the provider rejected a participant row. Do not
+		// submit settings or invitation mutations while the throttle is active.
+		created.RateLimitObservation = observation
+		writeJSON(w, http.StatusOK, created)
 		return
 	}
 	if request.MemberAddMode != nil {
@@ -1771,23 +1797,59 @@ func (s *Server) handleCreateGroup(w http.ResponseWriter, r *http.Request) {
 		if *request.MemberAddMode {
 			mode = types.GroupMemberAddModeAdmin
 		}
-		if err := client.SetGroupMemberAddMode(r.Context(), info.JID, mode); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
+		if err := runNativeGroupMutationVoid(
+			r.Context(),
+			s.nativeGroupMutations,
+			request.NativeMutationPacing,
+			func() error {
+				return client.SetGroupMemberAddMode(r.Context(), info.JID, mode)
+			},
+		); err != nil {
+			if observation := providerRateLimitObservation(err, "rejected"); observation != nil {
+				created.RateLimitObservation = observation
+				writeJSON(w, http.StatusOK, created)
+				return
+			}
+			writeProviderError(w, err)
 			return
 		}
 	}
 	inviteResults := map[string]bool{}
+	inviteRateLimits := map[string]string{}
+	var inviteRateLimitObservation *rpc.TransportRateLimitObservation
 	if request.AutoSendInviteV4 {
 		for _, participant := range info.Participants {
 			if participant.Error == 0 || participant.AddRequest == nil {
 				continue
 			}
-			if err := sendGroupParticipantInviteV4(r.Context(), client, info.JID, info.Name, participant); err == nil {
+			err := runNativeGroupMutationVoid(
+				r.Context(),
+				s.nativeGroupMutations,
+				request.NativeMutationPacing,
+				func() error {
+					return sendGroupParticipantInviteV4(r.Context(), client, info.JID, info.Name, participant)
+				},
+			)
+			if err == nil {
 				inviteResults[participant.JID.String()] = true
+			} else if isRateOverLimitError(err) {
+				// Creation already succeeded. Preserve that essential result and a
+				// structured outcome-unknown observation, then stop issuing further
+				// invitation sends. Delivery is never replayed automatically.
+				inviteRateLimits[participant.JID.String()] = err.Error()
+				inviteRateLimitObservation = providerRateLimitObservation(err, "unknown")
+				break
 			}
 		}
 	}
-	writeJSON(w, http.StatusOK, createdGroupFromInfo(info, request.ParticipantWIDs, inviteResults))
+	created = createdGroupFromInfo(
+		info,
+		request.ParticipantWIDs,
+		inviteResults,
+		inviteRateLimits,
+	)
+	created.RateLimitObservation = inviteRateLimitObservation
+	writeJSON(w, http.StatusOK, created)
 }
 
 func (s *Server) handleCreateCommunity(w http.ResponseWriter, r *http.Request) {
@@ -1796,24 +1858,50 @@ func (s *Server) handleCreateCommunity(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if _, _, err := nativeGroupMutationPacingDurations(request.NativeMutationPacing); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	client, err := s.requireClient()
 	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, err.Error())
 		return
 	}
-	info, err := client.CreateGroup(r.Context(), whatsmeow.ReqCreateGroup{
-		Name: request.Title,
-		GroupParent: types.GroupParent{
-			IsParent: true,
+	info, err := runNativeGroupMutation(
+		r.Context(),
+		s.nativeGroupMutations,
+		request.NativeMutationPacing,
+		func() (*types.GroupInfo, error) {
+			return client.CreateGroup(r.Context(), whatsmeow.ReqCreateGroup{
+				Name: request.Title,
+				GroupParent: types.GroupParent{
+					IsParent: true,
+				},
+			})
 		},
-	})
+	)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		writeProviderError(w, err)
 		return
 	}
 	if strings.TrimSpace(request.Description) != "" {
-		if err := client.SetGroupDescription(r.Context(), info.JID, request.Description); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
+		if err := runNativeGroupMutationVoid(
+			r.Context(),
+			s.nativeGroupMutations,
+			request.NativeMutationPacing,
+			func() error {
+				return client.SetGroupDescription(r.Context(), info.JID, request.Description)
+			},
+		); err != nil {
+			if observation := providerRateLimitObservation(err, "rejected"); observation != nil {
+				writeJSON(w, http.StatusOK, rpc.CreatedCommunity{
+					ChatID:               info.JID.String(),
+					Title:                info.Name,
+					RateLimitObservation: observation,
+				})
+				return
+			}
+			writeProviderError(w, err)
 			return
 		}
 	}
@@ -1862,6 +1950,10 @@ func (s *Server) handleAddRequiredGroupCreatorOnce(w http.ResponseWriter, r *htt
 	if !ok {
 		return
 	}
+	if _, _, err := nativeGroupMutationPacingDurations(request.NativeMutationPacing); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	client, err := s.requireClient()
 	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, err.Error())
@@ -1885,11 +1977,19 @@ func (s *Server) handleAddRequiredGroupCreatorOnce(w http.ResponseWriter, r *htt
 				chat,
 				request.CreatorIdentityID,
 				provider,
+				s.nativeGroupMutations,
+				request.NativeMutationPacing,
 			)
 		},
 	)
 	if err != nil {
+		if writeRateOverLimitErrorWithOutcome(w, err, "unknown") {
+			return
+		}
 		writeError(w, http.StatusConflict, err.Error())
+		return
+	}
+	if writeRequiredCreatorRateOverLimitResult(w, result) {
 		return
 	}
 	writeJSON(w, http.StatusOK, result)
@@ -2031,9 +2131,10 @@ func (s *Server) handleSetGroupDisappearingMessages(w http.ResponseWriter, r *ht
 		client,
 		chat,
 		settings,
+		nil,
 	)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		writeProviderError(w, err)
 		return
 	}
 	writeGroupSettingsMutationOK(w)
@@ -2049,13 +2150,23 @@ func (s *Server) handleReconcileGroupSettings(w http.ResponseWriter, r *http.Req
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if _, _, err := nativeGroupMutationPacingDurations(request.NativeMutationPacing); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	client, chat, ok := s.clientAndChat(w, request.ChatID)
 	if !ok {
 		return
 	}
-	result, err := s.reconcileGroupSettings(r.Context(), client, chat, request.Settings)
+	result, err := s.reconcileGroupSettings(
+		r.Context(),
+		client,
+		chat,
+		request.Settings,
+		request.NativeMutationPacing,
+	)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		writeProviderError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, result)
@@ -2072,7 +2183,7 @@ func (s *Server) handleSetGroupSubject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := client.SetGroupName(r.Context(), chat, request.Text); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		writeProviderError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
@@ -2093,9 +2204,10 @@ func (s *Server) handleSetGroupDescription(w http.ResponseWriter, r *http.Reques
 		client,
 		chat,
 		rpc.GroupSettingsPatch{Description: &request.Text},
+		nil,
 	)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		writeProviderError(w, err)
 		return
 	}
 	writeGroupSettingsMutationOK(w)
@@ -2121,7 +2233,7 @@ func (s *Server) handleSetGroupPicture(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, err := client.SetGroupPhoto(r.Context(), chat, data); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		writeProviderError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
@@ -2138,7 +2250,7 @@ func (s *Server) handleDeleteGroupPicture(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if _, err := client.SetGroupPhoto(r.Context(), chat, nil); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		writeProviderError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
@@ -2163,7 +2275,7 @@ func (s *Server) handleLeaveGroup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := client.LeaveGroup(r.Context(), chat); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		writeProviderError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
@@ -2611,6 +2723,124 @@ func writeCodedError(w http.ResponseWriter, status int, code string, message str
 	writeJSON(w, status, rpc.ErrorResponse{Message: message, Code: code})
 }
 
+func writeProviderError(w http.ResponseWriter, err error) {
+	if writeRateOverLimitError(w, err) {
+		return
+	}
+	writeError(w, http.StatusInternalServerError, err.Error())
+}
+
+func writeRateOverLimitError(w http.ResponseWriter, err error) bool {
+	return writeRateOverLimitErrorWithOutcome(w, err, "rejected")
+}
+
+func writeRateOverLimitErrorWithOutcome(w http.ResponseWriter, err error, outcome string) bool {
+	if !isRateOverLimitError(err) {
+		return false
+	}
+	writeJSON(w, http.StatusTooManyRequests, rpc.ErrorResponse{
+		Message: err.Error(),
+		Code:    "rate_overlimit",
+		Outcome: outcome,
+	})
+	return true
+}
+
+func isRateOverLimitError(err error) bool {
+	var iqErr *whatsmeow.IQError
+	return errors.As(err, &iqErr) && iqErr.Code == http.StatusTooManyRequests
+}
+
+func providerRateLimitObservation(
+	err error,
+	outcome string,
+) *rpc.TransportRateLimitObservation {
+	if !isRateOverLimitError(err) {
+		return nil
+	}
+	return &rpc.TransportRateLimitObservation{
+		Code:    "rate_overlimit",
+		Outcome: outcome,
+		Message: err.Error(),
+	}
+}
+
+func createdGroupParticipantRateLimitObservation(
+	participants *types.GroupInfo,
+) *rpc.TransportRateLimitObservation {
+	for _, participant := range participants.Participants {
+		if participant.Error == http.StatusTooManyRequests {
+			return &rpc.TransportRateLimitObservation{
+				Code:    "rate_overlimit",
+				Outcome: "rejected",
+				Message: participantChangeErrorMessage(http.StatusTooManyRequests),
+			}
+		}
+	}
+	return nil
+}
+
+func writeParticipantRateOverLimitError(w http.ResponseWriter, participants []types.GroupParticipant) bool {
+	return writeParticipantRateOverLimitErrorWithOutcome(w, participants, "rejected")
+}
+
+func writeParticipantRateOverLimitErrorWithOutcome(
+	w http.ResponseWriter,
+	participants []types.GroupParticipant,
+	outcome string,
+) bool {
+	for _, participant := range participants {
+		if participant.Error != http.StatusTooManyRequests {
+			continue
+		}
+		writeJSON(w, http.StatusTooManyRequests, rpc.ErrorResponse{
+			Message: participantChangeErrorMessage(participant.Error),
+			Code:    "rate_overlimit",
+			Outcome: outcome,
+		})
+		return true
+	}
+	return false
+}
+
+func writeParticipantUpdateRejectedError(w http.ResponseWriter, participants []types.GroupParticipant) bool {
+	for _, participant := range participants {
+		if participant.Error == 0 || participant.Error == http.StatusOK {
+			continue
+		}
+		writeJSON(w, http.StatusConflict, rpc.ErrorResponse{
+			Message: participantChangeErrorMessage(participant.Error),
+			Code:    "participant_update_rejected",
+			Outcome: "rejected",
+		})
+		return true
+	}
+	return false
+}
+
+func writeRequiredCreatorRateOverLimitResult(
+	w http.ResponseWriter,
+	result rpc.RequiredGroupCreatorAddResult,
+) bool {
+	if result.StatusCode != http.StatusTooManyRequests || result.Replayed {
+		return false
+	}
+	message := strings.TrimSpace(result.Message)
+	if message == "" {
+		message = participantChangeErrorMessage(result.StatusCode)
+	}
+	outcome := "rejected"
+	if result.Status == "outcome_ambiguous" {
+		outcome = "unknown"
+	}
+	writeJSON(w, http.StatusTooManyRequests, rpc.ErrorResponse{
+		Message: message,
+		Code:    "rate_overlimit",
+		Outcome: outcome,
+	})
+	return true
+}
+
 func decodeOptionalJSON(r *http.Request, out any) error {
 	if r.Body == nil || r.ContentLength == 0 {
 		return nil
@@ -2726,7 +2956,7 @@ func writeGroupInfoError(w http.ResponseWriter, err error) {
 		writeCodedError(w, http.StatusNotFound, "group_not_found", err.Error())
 		return
 	}
-	writeError(w, http.StatusInternalServerError, err.Error())
+	writeProviderError(w, err)
 }
 
 func (s *Server) clientAndChat(w http.ResponseWriter, chatID string) (*whatsmeow.Client, types.JID, bool) {
@@ -5147,13 +5377,39 @@ func (s *Server) handleParticipantChange(w http.ResponseWriter, r *http.Request,
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	participants, err := client.UpdateGroupParticipants(r.Context(), chat, []types.JID{participant}, action)
+	var participants []types.GroupParticipant
+	if action == whatsmeow.ParticipantChangeAdd && request.AutoSendInviteV4 {
+		if _, _, err := nativeGroupMutationPacingDurations(request.NativeMutationPacing); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		participants, err = runNativeGroupMutation(
+			r.Context(),
+			s.nativeGroupMutations,
+			request.NativeMutationPacing,
+			func() ([]types.GroupParticipant, error) {
+				return client.UpdateGroupParticipants(r.Context(), chat, []types.JID{participant}, action)
+			},
+		)
+	} else {
+		participants, err = client.UpdateGroupParticipants(r.Context(), chat, []types.JID{participant}, action)
+	}
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		writeProviderError(w, err)
+		return
+	}
+	if writeParticipantRateOverLimitError(w, participants) {
 		return
 	}
 	if action != whatsmeow.ParticipantChangeAdd {
+		if writeParticipantUpdateRejectedError(w, participants) {
+			return
+		}
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+		return
+	}
+	if len(participants) > 1 {
+		writeError(w, http.StatusInternalServerError, "participant update returned multiple rows for one requested participant")
 		return
 	}
 
@@ -5167,18 +5423,24 @@ func (s *Server) handleParticipantChange(w http.ResponseWriter, r *http.Request,
 			result.StatusCode = participantResult.Error
 			result.Message = participantChangeErrorMessage(participantResult.Error)
 			if request.AutoSendInviteV4 && participantResult.AddRequest != nil {
-				groupName := chat.String()
-				if info, infoErr := client.GetGroupInfo(r.Context(), chat); infoErr == nil && strings.TrimSpace(info.Name) != "" {
-					groupName = info.Name
-				}
-				if inviteErr := sendGroupParticipantInviteV4(
+				inviteErr := runNativeGroupMutationVoid(
 					r.Context(),
-					client,
-					chat,
-					groupName,
-					participantResult,
-				); inviteErr == nil {
+					s.nativeGroupMutations,
+					request.NativeMutationPacing,
+					func() error {
+						return sendGroupParticipantInviteV4(
+							r.Context(),
+							client,
+							chat,
+							chat.String(),
+							participantResult,
+						)
+					},
+				)
+				if inviteErr == nil {
 					result.IsInviteV4Sent = true
+				} else if writeRateOverLimitErrorWithOutcome(w, inviteErr, "unknown") {
+					return
 				} else {
 					result.Message = fmt.Sprintf("%s Invitation failed: %v", result.Message, inviteErr)
 				}
@@ -5258,6 +5520,9 @@ func executeRequiredCreatorAddClaim(
 	}
 	result, err := mutate()
 	if err != nil {
+		if isRateOverLimitError(err) {
+			return rpc.RequiredGroupCreatorAddResult{}, err
+		}
 		return rpc.RequiredGroupCreatorAddResult{
 			CreatorIdentityID: creatorIdentityID,
 			ProviderWID:       providerWID,
@@ -5294,6 +5559,8 @@ func addRequiredGroupCreator(
 	chat types.JID,
 	creatorIdentityID string,
 	provider types.JID,
+	pacer *nativeGroupMutationPacer,
+	pacing *rpc.NativeGroupMutationPacing,
 ) (rpc.RequiredGroupCreatorAddResult, error) {
 	result := rpc.RequiredGroupCreatorAddResult{
 		CreatorIdentityID: creatorIdentityID,
@@ -5301,11 +5568,18 @@ func addRequiredGroupCreator(
 		Status:            "added",
 		StatusCode:        http.StatusOK,
 	}
-	participants, err := client.UpdateGroupParticipants(
+	participants, err := runNativeGroupMutation(
 		ctx,
-		chat,
-		[]types.JID{provider},
-		whatsmeow.ParticipantChangeAdd,
+		pacer,
+		pacing,
+		func() ([]types.GroupParticipant, error) {
+			return client.UpdateGroupParticipants(
+				ctx,
+				chat,
+				[]types.JID{provider},
+				whatsmeow.ParticipantChangeAdd,
+			)
+		},
 	)
 	if err != nil {
 		return rpc.RequiredGroupCreatorAddResult{}, err
@@ -5329,11 +5603,20 @@ func addRequiredGroupCreator(
 		return result, nil
 	}
 	result.ActionReason = rpc.RequiredGroupCreatorActionPrivacyRestriction
-	groupName := chat.String()
-	if info, infoErr := client.GetGroupInfo(ctx, chat); infoErr == nil && strings.TrimSpace(info.Name) != "" {
-		groupName = info.Name
-	}
-	if err := sendGroupParticipantInviteV4(ctx, client, chat, groupName, *participantResult); err != nil {
+	if err := runNativeGroupMutationVoid(ctx, pacer, pacing, func() error {
+		return sendGroupParticipantInviteV4(ctx, client, chat, chat.String(), *participantResult)
+	}); err != nil {
+		if isRateOverLimitError(err) {
+			result.Status = "outcome_ambiguous"
+			result.StatusCode = http.StatusTooManyRequests
+			result.ActionReason = ""
+			result.InviteDeliveryStatus = ""
+			result.Message = fmt.Sprintf(
+				"Private invitation delivery was rate-limited after the durable execution fence: %v",
+				err,
+			)
+			return result, nil
+		}
 		result.InviteDeliveryStatus = groupParticipantInviteDeliveryStatus(err)
 		if result.InviteDeliveryStatus == rpc.RequiredGroupCreatorInviteDeliveryFailedBeforeSend {
 			result.Message = fmt.Sprintf("%s Private invitation was not sent: %v", result.Message, err)
@@ -5388,8 +5671,15 @@ func (s *Server) handleMembershipChange(w http.ResponseWriter, r *http.Request, 
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if _, err := client.UpdateGroupRequestParticipants(r.Context(), chat, []types.JID{participant}, action); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	participants, err := client.UpdateGroupRequestParticipants(r.Context(), chat, []types.JID{participant}, action)
+	if err != nil {
+		writeProviderError(w, err)
+		return
+	}
+	if writeParticipantRateOverLimitError(w, participants) {
+		return
+	}
+	if writeParticipantUpdateRejectedError(w, participants) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
@@ -5409,9 +5699,15 @@ func (s *Server) handleGroupBooleanSetting(
 	if !ok {
 		return
 	}
-	_, err := s.reconcileGroupSettings(r.Context(), client, chat, patch(&request.Enabled))
+	_, err := s.reconcileGroupSettings(
+		r.Context(),
+		client,
+		chat,
+		patch(&request.Enabled),
+		nil,
+	)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		writeProviderError(w, err)
 		return
 	}
 	writeGroupSettingsMutationOK(w)
@@ -5460,13 +5756,26 @@ func (s *Server) reconcileGroupSettings(
 	client groupSettingsClient,
 	chat types.JID,
 	settings rpc.GroupSettingsPatch,
+	pacing *rpc.NativeGroupMutationPacing,
 ) (rpc.GroupSettingsReconcileResponse, error) {
 	if err := validateGroupSettingsPatch(settings); err != nil {
 		return rpc.GroupSettingsReconcileResponse{}, err
 	}
 	s.groupSettingsMu.Lock()
 	defer s.groupSettingsMu.Unlock()
-	return reconcileGroupSettingsWithClient(ctx, client, chat, settings)
+	runMutation := runNativeGroupMutationImmediately
+	if pacing != nil {
+		runMutation = func(mutation func() error) error {
+			return runNativeGroupMutationVoid(ctx, s.nativeGroupMutations, pacing, mutation)
+		}
+	}
+	return reconcileGroupSettingsWithClient(
+		ctx,
+		client,
+		chat,
+		settings,
+		runMutation,
+	)
 }
 
 func reconcileGroupSettingsWithClient(
@@ -5474,6 +5783,7 @@ func reconcileGroupSettingsWithClient(
 	client groupSettingsClient,
 	chat types.JID,
 	settings rpc.GroupSettingsPatch,
+	runMutation func(func() error) error,
 ) (rpc.GroupSettingsReconcileResponse, error) {
 	result := rpc.GroupSettingsReconcileResponse{
 		ChangedFields:   []string{},
@@ -5500,12 +5810,16 @@ func reconcileGroupSettingsWithClient(
 		}
 		if currentDescription == *settings.Description {
 			markUnchanged(groupSettingsFieldDescription)
-		} else if err := client.SetGroupTopicWithKnownPreviousID(
-			ctx,
-			chat,
-			info.TopicID,
-			"",
-			*settings.Description,
+		} else if err := runMutation(
+			func() error {
+				return client.SetGroupTopicWithKnownPreviousID(
+					ctx,
+					chat,
+					info.TopicID,
+					"",
+					*settings.Description,
+				)
+			},
 		); err != nil {
 			return result, fmt.Errorf("reconcile group description: %w", err)
 		} else {
@@ -5518,11 +5832,15 @@ func reconcileGroupSettingsWithClient(
 			(info.IsEphemeral && desiredSeconds > 0 && info.DisappearingTimer == uint32(desiredSeconds))
 		if matches {
 			markUnchanged(groupSettingsFieldDisappearingMessages)
-		} else if err := client.SetDisappearingTimer(
-			ctx,
-			chat,
-			time.Duration(desiredSeconds)*time.Second,
-			time.Now(),
+		} else if err := runMutation(
+			func() error {
+				return client.SetDisappearingTimer(
+					ctx,
+					chat,
+					time.Duration(desiredSeconds)*time.Second,
+					time.Now(),
+				)
+			},
 		); err != nil {
 			return result, fmt.Errorf("reconcile group disappearing messages: %w", err)
 		} else {
@@ -5532,7 +5850,9 @@ func reconcileGroupSettingsWithClient(
 	if settings.InfoAdminsOnly != nil {
 		if info.IsLocked == *settings.InfoAdminsOnly {
 			markUnchanged(groupSettingsFieldInfoAdminsOnly)
-		} else if err := client.SetGroupLocked(ctx, chat, *settings.InfoAdminsOnly); err != nil {
+		} else if err := runMutation(func() error {
+			return client.SetGroupLocked(ctx, chat, *settings.InfoAdminsOnly)
+		}); err != nil {
 			return result, fmt.Errorf("reconcile group info permission: %w", err)
 		} else {
 			markChanged(groupSettingsFieldInfoAdminsOnly)
@@ -5541,7 +5861,9 @@ func reconcileGroupSettingsWithClient(
 	if settings.MessagesAdminsOnly != nil {
 		if info.IsAnnounce == *settings.MessagesAdminsOnly {
 			markUnchanged(groupSettingsFieldMessagesAdminsOnly)
-		} else if err := client.SetGroupAnnounce(ctx, chat, *settings.MessagesAdminsOnly); err != nil {
+		} else if err := runMutation(func() error {
+			return client.SetGroupAnnounce(ctx, chat, *settings.MessagesAdminsOnly)
+		}); err != nil {
 			return result, fmt.Errorf("reconcile group message permission: %w", err)
 		} else {
 			markChanged(groupSettingsFieldMessagesAdminsOnly)
@@ -5554,7 +5876,9 @@ func reconcileGroupSettingsWithClient(
 		}
 		if info.MemberAddMode == desiredMode {
 			markUnchanged(groupSettingsFieldAddMembersAdminsOnly)
-		} else if err := client.SetGroupMemberAddMode(ctx, chat, desiredMode); err != nil {
+		} else if err := runMutation(func() error {
+			return client.SetGroupMemberAddMode(ctx, chat, desiredMode)
+		}); err != nil {
 			return result, fmt.Errorf("reconcile group member-add permission: %w", err)
 		} else {
 			markChanged(groupSettingsFieldAddMembersAdminsOnly)
@@ -5563,13 +5887,19 @@ func reconcileGroupSettingsWithClient(
 	if settings.MembershipApproval != nil {
 		if info.IsJoinApprovalRequired == *settings.MembershipApproval {
 			markUnchanged(groupSettingsFieldMembershipApproval)
-		} else if err := client.SetGroupJoinApprovalMode(ctx, chat, *settings.MembershipApproval); err != nil {
+		} else if err := runMutation(func() error {
+			return client.SetGroupJoinApprovalMode(ctx, chat, *settings.MembershipApproval)
+		}); err != nil {
 			return result, fmt.Errorf("reconcile group membership approval: %w", err)
 		} else {
 			markChanged(groupSettingsFieldMembershipApproval)
 		}
 	}
 	return result, nil
+}
+
+func runNativeGroupMutationImmediately(mutation func() error) error {
+	return mutation()
 }
 
 func (s *Server) handleInviteCode(w http.ResponseWriter, r *http.Request, reset bool) {
@@ -5584,7 +5914,7 @@ func (s *Server) handleInviteCode(w http.ResponseWriter, r *http.Request, reset 
 	}
 	link, err := client.GetGroupInviteLink(r.Context(), chat, reset)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		writeProviderError(w, err)
 		return
 	}
 	code := inviteCodeFromLink(link)
@@ -5718,6 +6048,7 @@ func createdGroupFromInfo(
 	info *types.GroupInfo,
 	requestedParticipants []string,
 	inviteResults map[string]bool,
+	inviteRateLimits map[string]string,
 ) rpc.CreatedGroup {
 	participants := map[string]rpc.CreatedGroupParticipantResult{}
 	for _, wid := range requestedParticipants {
@@ -5730,6 +6061,12 @@ func createdGroupFromInfo(
 		participants[participant.JID.String()] = rpc.CreatedGroupParticipantResult{
 			StatusCode:     participant.Error,
 			IsInviteV4Sent: inviteResults[participant.JID.String()],
+		}
+	}
+	for wid, message := range inviteRateLimits {
+		participants[wid] = rpc.CreatedGroupParticipantResult{
+			StatusCode: http.StatusTooManyRequests,
+			Message:    message,
 		}
 	}
 	return rpc.CreatedGroup{

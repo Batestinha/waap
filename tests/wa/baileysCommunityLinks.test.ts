@@ -205,7 +205,7 @@ describe('Baileys community link protocol boundary', () => {
     });
   });
 
-  it.each([400, 433])('classifies nested group-row error %s even though the outer IQ is result', (statusCode) => {
+  it.each([400, 429, 433])('classifies nested group-row error %s even though the outer IQ is result', (statusCode) => {
     expect(() => parseBaileysCommunityMutationResponse(
       linkResponse({ groupAttrs: { jid: childJid, error: String(statusCode) } }),
       linkExpected()
@@ -221,6 +221,29 @@ describe('Baileys community link protocol boundary', () => {
         childGroupJid: childJid,
         parentCommunityJid: parentJid,
         statusCode
+      });
+    }
+  });
+
+  it('preserves a participant-row 429 as structured mutation evidence', () => {
+    expect(() => parseBaileysCommunityMutationResponse(linkResponse({
+      children: [{
+        tag: 'participant',
+        attrs: { jid: '351911111111@s.whatsapp.net', error: '429' }
+      }]
+    }), linkExpected())).toThrow(BaileysCommunityMutationRowError);
+    try {
+      parseBaileysCommunityMutationResponse(linkResponse({
+        children: [{
+          tag: 'participant',
+          attrs: { jid: '351911111111@s.whatsapp.net', error: '429' }
+        }]
+      }), linkExpected());
+    } catch (error) {
+      expect(error).toMatchObject({
+        statusCode: 429,
+        scope: 'participant',
+        participantJid: '351911111111@s.whatsapp.net'
       });
     }
   });

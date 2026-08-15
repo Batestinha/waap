@@ -6,10 +6,12 @@ import type { AppConfig } from '../../src/platform/config/runtimeConfig';
 import { buildGroupParticipantIdentityEvidence } from '../../src/platform/identity/groupParticipantIdentityEvidence';
 import { createWhatsmeowTransportProvider } from '../../src/platform/transport/factory';
 import {
+  findTransportRateLimitError,
   isPrivateAddressUnavailableTransportError,
   TransportDeliveryError,
   TransportGroupNotFoundError,
-  TransportProviderUnavailableError
+  TransportProviderUnavailableError,
+  TransportRateLimitError
 } from '../../src/platform/transport/transportErrors';
 import {
   MockTransportAdapter,
@@ -17,9 +19,14 @@ import {
   type NormalizedMessage,
   type TransportMessageObservation
 } from '../support/transportTypes';
-import { WhatsmeowRpcAdapter, whatsmeowStoreDsn } from '../../src/platform/transport/whatsmeowRpcAdapter';
+import {
+  nativeGroupMutationRequestTimeoutMs,
+  WhatsmeowRpcAdapter,
+  whatsmeowStoreDsn
+} from '../../src/platform/transport/whatsmeowRpcAdapter';
 import { TRANSPORT_TEXT_CHUNK_CHARACTER_LIMIT } from '../../src/platform/transport/textChunking';
 import { OUTBOUND_DOCUMENT_MAX_BYTES } from '../../src/platform/transport/transportFileLoader';
+import { consumeTransportRateLimitObservation } from '../../src/platform/transport/transportRateLimitObservation';
 
 const REQUIRED_CREATOR_EVIDENCE = buildGroupParticipantIdentityEvidence({
   identityId: 'identity-123',
@@ -837,7 +844,11 @@ describe('WhatsmeowRpcAdapter', () => {
         'add_members_admins_only'
       ]
     }));
-    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+    const adapter = new WhatsmeowRpcAdapter(config(), {
+      spawnDaemon: false,
+      fetchImpl,
+      nativeGroupMutationPolicy: () => ({ quietPeriodMs: 3_100, jitterMs: 700 })
+    });
     const settings = {
       description: '',
       disappearingMessagesSeconds: 0,
@@ -861,7 +872,11 @@ describe('WhatsmeowRpcAdapter', () => {
       'http://127.0.0.1:32145/v1/groups/settings/reconcile',
       expect.objectContaining({
         method: 'POST',
-        body: JSON.stringify({ chatId: 'group@g.us', settings })
+        body: JSON.stringify({
+          chatId: 'group@g.us',
+          settings,
+          nativeMutationPacing: { quietPeriodMs: 3_100, jitterMs: 700 }
+        })
       })
     );
   });
@@ -923,7 +938,8 @@ describe('WhatsmeowRpcAdapter', () => {
       body: JSON.stringify({
         chatId: 'group@g.us',
         participantWid: 'member@lid',
-        autoSendInviteV4: true
+        autoSendInviteV4: true,
+        nativeMutationPacing: { quietPeriodMs: 2_000, jitterMs: 500 }
       })
     }));
   });
@@ -941,6 +957,97 @@ describe('WhatsmeowRpcAdapter', () => {
       'Participant is not registered on WhatsApp.'
     );
   });
+
+  it('normalizes a participant result-row 429 without parsing its message', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
+      participantWid: 'member@lid',
+      statusCode: 429,
+      message: 'opaque provider rejection',
+      isInviteV4Sent: false
+    }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.addParticipant('group@g.us', 'member@lid')).rejects.toMatchObject({
+      name: 'TransportRateLimitError',
+      code: 'rate_overlimit',
+      statusCode: 429,
+      providerId: 'whatsmeow',
+      method: 'addParticipant',
+      source: 'provider',
+      outcome: 'rejected'
+    } satisfies Partial<TransportRateLimitError>);
+  });
+
+  it.each([
+    ['addParticipant', (adapter: WhatsmeowRpcAdapter) => adapter.addParticipant('group@g.us', 'member@lid')],
+    ['removeParticipant', (adapter: WhatsmeowRpcAdapter) => adapter.removeParticipant('group@g.us', 'member@lid')],
+    ['promoteParticipant', (adapter: WhatsmeowRpcAdapter) => adapter.promoteParticipant('group@g.us', 'member@lid')],
+    ['demoteParticipant', (adapter: WhatsmeowRpcAdapter) => adapter.demoteParticipant('group@g.us', 'member@lid')],
+    ['approveMembershipRequest', (adapter: WhatsmeowRpcAdapter) => adapter.approveMembershipRequest('group@g.us', 'member@lid')],
+    ['rejectMembershipRequest', (adapter: WhatsmeowRpcAdapter) => adapter.rejectMembershipRequest('group@g.us', 'member@lid')]
+  ] as const)('normalizes structured HTTP 429 for %s', async (method, invoke) => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
+      code: 'rate_overlimit',
+      message: 'opaque provider rejection',
+      outcome: 'rejected',
+      retryAfterMs: 1250
+    }, 429));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(invoke(adapter)).rejects.toMatchObject({
+      name: 'TransportRateLimitError',
+      code: 'rate_overlimit',
+      statusCode: 429,
+      providerId: 'whatsmeow',
+      method,
+      source: 'provider',
+      outcome: 'rejected',
+      retryAfterMs: 1250
+    } satisfies Partial<TransportRateLimitError>);
+  });
+
+  it('keeps a typed create-group throttle discoverable through an Error cause chain', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
+      code: 'rate_overlimit',
+      message: 'opaque provider rejection',
+      outcome: 'not-a-valid-outcome'
+    }, 429));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+    const error = await adapter.createGroup('Group', []).catch((cause: unknown) => (
+      new Error('domain wrapper', { cause })
+    ));
+
+    expect(findTransportRateLimitError(error)).toMatchObject({
+      providerId: 'whatsmeow',
+      method: 'createGroup',
+      outcome: 'unknown'
+    });
+  });
+
+  it.each(['unknown', 'rejected'] as const)(
+    'normalizes required-creator rate limits with durable %s outcome truth',
+    async (outcome) => {
+      const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
+        code: 'rate_overlimit',
+        message: 'opaque provider rejection',
+        outcome
+      }, 429));
+      const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+      await expect(adapter.addRequiredGroupCreatorOnce(
+        'child@g.us',
+        'identity-123',
+        '118000720031768@lid',
+        'community-subgroup-required-creator:v1:key',
+        'one-use token'
+      )).rejects.toMatchObject({
+        name: 'TransportRateLimitError',
+        providerId: 'whatsmeow',
+        method: 'addRequiredGroupCreatorOnce',
+        outcome
+      } satisfies Partial<TransportRateLimitError>);
+    }
+  );
 
   it('claims and executes the durable required-creator operation with exact credentials', async () => {
     const fetchImpl = vi.fn<typeof fetch>(async (input) => {
@@ -1023,7 +1130,8 @@ describe('WhatsmeowRpcAdapter', () => {
           creatorIdentityId: 'identity-123',
           providerWid: '118000720031768@lid',
           idempotencyKey,
-          claimToken: 'one-use token'
+          claimToken: 'one-use token',
+          nativeMutationPacing: { quietPeriodMs: 2_000, jitterMs: 500 }
         })
       })
     );
@@ -1276,14 +1384,31 @@ describe('WhatsmeowRpcAdapter', () => {
     const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
       chatId: 'child@g.us',
       title: 'Child',
-      participants: {}
+      participants: {
+        'member@lid': {
+          statusCode: 429,
+          message: 'opaque provider rejection',
+          isGroupCreator: false,
+          isInviteV4Sent: false
+        }
+      }
     }));
-    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+    const adapter = new WhatsmeowRpcAdapter(config(), {
+      spawnDaemon: false,
+      fetchImpl,
+      nativeGroupMutationPolicy: () => ({ quietPeriodMs: 3_100, jitterMs: 700 })
+    });
 
-    await expect(adapter.createGroup('Child', ['member@lid'], {
+    const created = await adapter.createGroup('Child', ['member@lid'], {
       autoSendInviteV4: true,
       memberAddMode: true
-    })).resolves.toMatchObject({ chatId: 'child@g.us' });
+    });
+    expect(created).toMatchObject({ chatId: 'child@g.us' });
+    expect(consumeTransportRateLimitObservation(created)).toMatchObject({
+      providerId: 'whatsmeow',
+      method: 'createGroup',
+      outcome: 'rejected'
+    });
 
     expect(fetchImpl).toHaveBeenCalledWith('http://127.0.0.1:32145/v1/groups/create', expect.objectContaining({
       method: 'POST',
@@ -1291,9 +1416,74 @@ describe('WhatsmeowRpcAdapter', () => {
         title: 'Child',
         participantWids: ['member@lid'],
         autoSendInviteV4: true,
-        memberAddMode: true
+        memberAddMode: true,
+        nativeMutationPacing: { quietPeriodMs: 3_100, jitterMs: 700 }
       })
     }));
+  });
+
+  it('preserves an explicit invite-send throttle as outcome unknown on a created group', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
+      chatId: 'child@g.us',
+      title: 'Child',
+      participants: {
+        'member@lid': {
+          statusCode: 429,
+          isGroupCreator: false,
+          isInviteV4Sent: false
+        }
+      },
+      rateLimitObservation: {
+        code: 'rate_overlimit',
+        outcome: 'unknown',
+        message: 'opaque provider rejection'
+      }
+    }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    const created = await adapter.createGroup('Child', ['member@lid'], {
+      autoSendInviteV4: true
+    });
+
+    expect(created).not.toHaveProperty('rateLimitObservation');
+    expect(consumeTransportRateLimitObservation(created)).toMatchObject({
+      providerId: 'whatsmeow',
+      method: 'createGroup',
+      outcome: 'unknown'
+    });
+  });
+
+  it('preserves a created community when its secondary description mutation is throttled', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
+      chatId: 'community@g.us',
+      title: 'Community',
+      rateLimitObservation: {
+        code: 'rate_overlimit',
+        outcome: 'rejected',
+        message: 'opaque provider rejection'
+      }
+    }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    const created = await adapter.createCommunity('Community', { description: 'Description' });
+
+    expect(created).toEqual({ chatId: 'community@g.us', title: 'Community' });
+    expect(consumeTransportRateLimitObservation(created)).toMatchObject({
+      providerId: 'whatsmeow',
+      method: 'createCommunity',
+      outcome: 'rejected'
+    });
+  });
+
+  it('derives bounded compound RPC timeouts from every planned primitive mutation', () => {
+    expect(nativeGroupMutationRequestTimeoutMs(
+      { quietPeriodMs: 60_000, jitterMs: 10_000 },
+      6
+    )).toBe(450_000);
+    expect(() => nativeGroupMutationRequestTimeoutMs(
+      { quietPeriodMs: Number.MAX_SAFE_INTEGER, jitterMs: 10_000 },
+      6
+    )).toThrow('exceeds the supported bound');
   });
 
   it.each(['linkCommunityGroup', 'unlinkCommunityGroup'] as const)(

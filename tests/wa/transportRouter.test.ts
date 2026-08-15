@@ -11,7 +11,8 @@ import {
 import {
   TransportDeliveryError,
   TransportPairingCodeNotAcknowledgedError,
-  TransportProviderUnavailableError
+  TransportProviderUnavailableError,
+  TransportRateLimitError
 } from '../../src/platform/transport/transportErrors';
 import { OUTBOUND_DOCUMENT_MAX_BYTES } from '../../src/platform/transport/transportFileLoader';
 import {
@@ -25,6 +26,7 @@ import {
   type TransportProviderState,
   type TransportStatusSnapshot
 } from '../support/transportTypes';
+import { createTestGroupControlGovernorRuntime } from '../support/groupControlGovernor';
 
 const testIdentityAddresses = {
   resolveDeliveryAddress: async (wid: string) => wid,
@@ -51,11 +53,13 @@ function participantEvidence(input: {
 
 function createTransportRouter(
   providers: readonly TransportProviderBinding[],
-  options: TransportRouterOptions = {}
+  options: Omit<TransportRouterOptions, 'groupControlGovernor'> &
+    Partial<Pick<TransportRouterOptions, 'groupControlGovernor'>> = {}
 ) {
   return createPlatformTransportRouter(providers, {
     identityAddresses: testIdentityAddresses,
-    ...options
+    ...options,
+    groupControlGovernor: options.groupControlGovernor ?? createTestGroupControlGovernorRuntime()
   });
 }
 
@@ -176,6 +180,7 @@ describe('createTransportRouter', () => {
       adapter: provider,
       capabilities: transportCapabilitySet(['sendDocument'])
     }], {
+      groupControlGovernor: createTestGroupControlGovernorRuntime(),
       mode: 'hybrid',
       identityAddresses: {
         resolveDeliveryAddress,
@@ -210,7 +215,10 @@ describe('createTransportRouter', () => {
       id: 'whatsmeow',
       adapter: provider,
       capabilities: transportCapabilitySet(['sendText'])
-    }], { mode: 'hybrid' });
+    }], {
+      groupControlGovernor: createTestGroupControlGovernorRuntime(),
+      mode: 'hybrid'
+    });
 
     await expect(transport.sendText('user@c.us', 'private'))
       .rejects.toThrow('Transport method sendText requires IdentityAddressService.');
@@ -227,6 +235,7 @@ describe('createTransportRouter', () => {
       adapter: provider,
       capabilities: transportCapabilitySet(['sendText'])
     }], {
+      groupControlGovernor: createTestGroupControlGovernorRuntime(),
       mode: 'hybrid',
       identityAddresses: {
         resolveDeliveryAddress,
@@ -719,6 +728,7 @@ describe('createTransportRouter', () => {
         eventMode: 'silent'
       }
     ], {
+      groupControlGovernor: createTestGroupControlGovernorRuntime(),
       mode: 'hybrid',
       methodPolicy: {
         preferences: {
@@ -766,6 +776,7 @@ describe('createTransportRouter', () => {
         eventMode: 'silent'
       }
     ], {
+      groupControlGovernor: createTestGroupControlGovernorRuntime(),
       mode: 'hybrid',
       methodPolicy: {
         disabled: {
@@ -829,9 +840,12 @@ describe('createTransportRouter', () => {
     expect(webFeatures.calls).toEqual([]);
   });
 
-  it('falls back to Baileys for primary createGroup operation failures', async () => {
+  it('falls back to Baileys only when the primary createGroup provider is unavailable before dispatch', async () => {
     const primary = new RecordingTransport('primary@mock', {
-      createGroupError: new Error('info query returned status 400: bad-request')
+      createGroupError: new TransportProviderUnavailableError(
+        'whatsmeow',
+        'Whatsmeow was unavailable before createGroup dispatch.'
+      )
     });
     const baileysFeatures = new RecordingTransport('baileys@mock');
     const resolveGroupParticipantAddress = vi.fn(async (
@@ -852,6 +866,7 @@ describe('createTransportRouter', () => {
         eventMode: 'silent'
       }
     ], {
+      groupControlGovernor: createTestGroupControlGovernorRuntime(),
       mode: 'hybrid',
       identityAddresses: {
         resolveDeliveryAddress: async (wid) => wid,
@@ -880,6 +895,33 @@ describe('createTransportRouter', () => {
     ]);
   });
 
+  it('does not replay an outcome-unknown createGroup failure through another socket', async () => {
+    const ambiguous = new Error('WhatsApp createGroup failed after its response was lost.');
+    const primary = new RecordingTransport('primary@mock', {
+      createGroupError: ambiguous
+    });
+    const secondary = new RecordingTransport('secondary@mock');
+    const transport = createTransportRouter([
+      {
+        id: 'whatsmeow',
+        adapter: primary,
+        capabilities: transportCapabilitySet(['start', 'stop', 'createGroup']),
+        eventMode: 'full'
+      },
+      {
+        id: 'baileys',
+        adapter: secondary,
+        capabilities: transportCapabilitySet(['start', 'stop', 'createGroup']),
+        eventMode: 'silent'
+      }
+    ], { mode: 'hybrid' });
+
+    await expect(transport.createGroup('Event Crew', [])).rejects.toBe(ambiguous);
+    expect(primary.calls).toEqual(['createGroup:Event Crew:']);
+    expect(secondary.calls).toEqual([]);
+    await transport.stop();
+  });
+
   it('routes creator-only community subgroup candidate creation exclusively to Baileys without re-projecting IAS evidence', async () => {
     const stablePrimary = new RecordingTransport('whatsmeow@mock');
     const baileysOwner = new RecordingTransport('baileys@mock');
@@ -906,6 +948,7 @@ describe('createTransportRouter', () => {
         eventMode: 'silent'
       }
     ], {
+      groupControlGovernor: createTestGroupControlGovernorRuntime(),
       mode: 'hybrid',
       identityAddresses: {
         resolveDeliveryAddress,
@@ -954,6 +997,7 @@ describe('createTransportRouter', () => {
         'rejectMembershipRequest'
       ])
     }], {
+      groupControlGovernor: createTestGroupControlGovernorRuntime(),
       identityAddresses: {
         resolveDeliveryAddress: async (wid) => wid,
         resolveGroupParticipantAddress,
@@ -1022,6 +1066,7 @@ describe('createTransportRouter', () => {
         'addRequiredGroupCreatorOnce'
       ])
     }], {
+      groupControlGovernor: createTestGroupControlGovernorRuntime(),
       identityAddresses: {
         resolveDeliveryAddress: async (wid) => wid,
         resolveGroupParticipantAddress,
@@ -1086,6 +1131,7 @@ describe('createTransportRouter', () => {
         'linkCommunityGroup'
       ])
     }], {
+      groupControlGovernor: createTestGroupControlGovernorRuntime(),
       identityAddresses: {
         resolveDeliveryAddress: async (wid) => wid,
         resolveGroupParticipantAddress,
@@ -1416,7 +1462,14 @@ describe('createTransportRouter', () => {
       await transport.start({});
       const linked = expect(
         transport.linkCommunityGroup('child@g.us', 'community@g.us')
-      ).rejects.toBe(rateLimit);
+      ).rejects.toMatchObject({
+        code: 'rate_overlimit',
+        providerId: 'baileys',
+        method: 'linkCommunityGroup',
+        source: 'provider',
+        outcome: 'unknown',
+        cause: rateLimit
+      });
       await vi.advanceTimersByTimeAsync(4_000);
       await linked;
     } finally {
@@ -1431,7 +1484,7 @@ describe('createTransportRouter', () => {
     ]);
   });
 
-  it('leaves community mutation serialization to the authoritative Baileys adapter', async () => {
+  it('serializes community mutations across providers while ordinary sends remain available', async () => {
     let releaseLink!: () => void;
     const linkGate = new Promise<void>((resolve) => {
       releaseLink = resolve;
@@ -1481,8 +1534,7 @@ describe('createTransportRouter', () => {
     expect(baileysOwner.calls.filter((call) =>
       call.startsWith('linkCommunityGroup:') || call.startsWith('unlinkCommunityGroup:')
     )).toEqual([
-      'linkCommunityGroup:child@g.us:community@g.us',
-      'unlinkCommunityGroup:child@g.us:community@g.us'
+      'linkCommunityGroup:child@g.us:community@g.us'
     ]);
 
     releaseLink();
@@ -1499,10 +1551,110 @@ describe('createTransportRouter', () => {
     expect(stableReader.calls).toContain('sendText:other@g.us:unrelated');
   });
 
-  it('forwards consecutive community mutations independently to Baileys', async () => {
+  it('keeps the account quiet after an add falls back to a privacy invite', async () => {
+    vi.useFakeTimers();
+    const provider = new MockTransportAdapter();
+    const addParticipant = vi.spyOn(provider, 'addParticipant')
+      .mockResolvedValueOnce({
+        participantWid: 'privacy@s.whatsapp.net',
+        status: 'invited',
+        statusCode: 403,
+        isInviteV4Sent: true
+      })
+      .mockResolvedValueOnce({
+        participantWid: 'next@s.whatsapp.net',
+        status: 'added',
+        statusCode: 200,
+        isInviteV4Sent: false
+      });
+    const transport = createTransportRouter([{
+      id: 'whatsmeow',
+      adapter: provider,
+      capabilities: transportCapabilitySet(['start', 'stop', 'addParticipant']),
+      eventMode: 'full'
+    }], {
+      groupControlGovernor: createTestGroupControlGovernorRuntime({
+        mutationSpacingMs: 2_000,
+        spacingJitterMs: 0
+      })
+    });
+
+    try {
+      await expect(
+        transport.addParticipant('group@g.us', 'privacy@s.whatsapp.net')
+      ).resolves.toMatchObject({ status: 'invited', isInviteV4Sent: true });
+
+      const nextAdd = transport.addParticipant('group@g.us', 'next@s.whatsapp.net');
+      await vi.advanceTimersByTimeAsync(1_999);
+      expect(addParticipant).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      await expect(nextAdd).resolves.toMatchObject({ status: 'added' });
+    } finally {
+      await transport.stop();
+      vi.useRealTimers();
+    }
+
+    expect(addParticipant).toHaveBeenCalledTimes(2);
+  });
+
+  it('stops providers concurrently with governor drain so shutdown can release an in-flight mutation', async () => {
+    const stoppedError = new Error('provider stopped the in-flight mutation');
+    let rejectMutation!: (error: Error) => void;
+    const provider = new MockTransportAdapter();
+    const addParticipant = vi.spyOn(provider, 'addParticipant').mockImplementation(() => (
+      new Promise<never>((_resolve, reject) => {
+        rejectMutation = reject;
+      })
+    ));
+    const stopProvider = vi.spyOn(provider, 'stop').mockImplementation(async () => {
+      rejectMutation(stoppedError);
+    });
+    const transport = createTransportRouter([{
+      id: 'whatsmeow',
+      adapter: provider,
+      capabilities: transportCapabilitySet(['start', 'stop', 'addParticipant']),
+      eventMode: 'full'
+    }]);
+
+    await transport.start({});
+    const mutation = transport.addParticipant('group@g.us', 'member@s.whatsapp.net');
+    await vi.waitFor(() => expect(addParticipant).toHaveBeenCalledOnce());
+    const mutationFailure = expect(mutation).rejects.toBe(stoppedError);
+
+    await expect(transport.stop()).resolves.toBeUndefined();
+    await mutationFailure;
+    expect(stopProvider).toHaveBeenCalledOnce();
+  });
+
+  it('still drains the governor and providers when native pacer closure fails', async () => {
+    const closeError = new Error('native pacer close failed');
+    const provider = new MockTransportAdapter();
+    const stopProvider = vi.spyOn(provider, 'stop');
+    const transport = createTransportRouter([{
+      id: 'whatsmeow',
+      adapter: provider,
+      capabilities: transportCapabilitySet(['start', 'stop']),
+      eventMode: 'full'
+    }], {
+      closeNativeGroupMutationPacer: () => {
+        throw closeError;
+      }
+    });
+
+    await transport.start({});
+    await expect(transport.stop()).rejects.toBe(closeError);
+    expect(stopProvider).toHaveBeenCalledOnce();
+  });
+
+  it('opens an account cooldown after a typed provider rate limit without replaying queued mutations', async () => {
     vi.useFakeTimers();
     const stableReader = new StableCommunityReadTransport('whatsmeow@mock');
-    const rateLimit = Object.assign(new Error('rate-overlimit'), { data: 429 });
+    const rateLimit = new TransportRateLimitError({
+      providerId: 'baileys',
+      method: 'linkCommunityGroup',
+      source: 'provider',
+      outcome: 'unknown'
+    });
     const baileysOwner = new RecordingTransport('baileys@mock', {
       linkCommunityGroupError: rateLimit,
       linkCommunityGroupErrorAttempts: 1,
@@ -1536,13 +1688,61 @@ describe('createTransportRouter', () => {
       ).rejects.toBe(rateLimit);
       await expect(
         transport.linkCommunityGroup('child@g.us', 'community@g.us')
-      ).resolves.toBeUndefined();
+      ).rejects.toMatchObject({
+        code: 'rate_overlimit',
+        source: 'local_cooldown',
+        outcome: 'not_attempted'
+      });
     } finally {
       await transport.stop();
       vi.useRealTimers();
     }
 
-    expect(baileysOwner.calls.filter((call) => call.startsWith('linkCommunityGroup:'))).toHaveLength(2);
+    expect(baileysOwner.calls.filter((call) => call.startsWith('linkCommunityGroup:'))).toHaveLength(1);
+  });
+
+  it('normalizes a raw structured feature-provider 429 and defers a different governed mutation', async () => {
+    const rawRateLimit = { response: { status: 429 } };
+    const provider = new MockTransportAdapter();
+    const setTag = vi.spyOn(provider, 'setGroupMemberTag').mockRejectedValueOnce(rawRateLimit);
+    const setPicture = vi.spyOn(provider, 'setGroupPicture');
+    const transport = createTransportRouter([
+      {
+        id: 'whatsmeow',
+        adapter: new MockTransportAdapter(),
+        capabilities: transportCapabilitySet(['start', 'stop']),
+        eventMode: 'full'
+      },
+      {
+        id: 'web',
+        adapter: provider,
+        capabilities: transportCapabilitySet(['start', 'stop', 'setGroupMemberTag', 'setGroupPicture']),
+        kind: 'web',
+        eventMode: 'silent'
+      }
+    ], { mode: 'hybrid' });
+
+    await expect(transport.setGroupMemberTag('first@g.us', 'speaker')).rejects.toMatchObject({
+      code: 'rate_overlimit',
+      providerId: 'web',
+      method: 'setGroupMemberTag',
+      source: 'provider',
+      outcome: 'unknown',
+      cause: rawRateLimit
+    });
+    await expect(transport.setGroupPicture('second@g.us', {
+      filename: 'picture.jpg',
+      mimeType: 'image/jpeg',
+      buffer: Buffer.from('picture')
+    })).rejects.toMatchObject({
+      code: 'rate_overlimit',
+      source: 'local_cooldown',
+      outcome: 'not_attempted'
+    });
+
+    expect(setTag).toHaveBeenCalledOnce();
+    expect(setPicture).not.toHaveBeenCalled();
+    await transport.stop();
   });
 
   it('does not reinterpret an error returned by the Baileys community-link owner', async () => {
@@ -1880,7 +2080,13 @@ describe('createTransportRouter', () => {
       components: [
         { providerId: 'whatsmeow', role: 'primary', ready: false, connected: true },
         { providerId: 'web', role: 'feature', ready: false, connected: false, state: 'idle' }
-      ]
+      ],
+      groupControlGovernor: {
+        accountId: 'test-account',
+        closed: false,
+        queued: { total: 0, mutations: 0, reads: 0 },
+        cooldownPersistence: { state: 'healthy' }
+      }
     });
   });
 

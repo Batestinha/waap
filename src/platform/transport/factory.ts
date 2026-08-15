@@ -14,8 +14,17 @@ import { WhatsmeowRpcAdapter } from './whatsmeowRpcAdapter';
 import { transportProviderDefaultOrder, transportProviderKind, transportProviderLabel } from './providerRegistry';
 import type { TransportProviderMethodPolicy } from './methodPolicy';
 import type { IdentityAddressService } from '../identity/identityAddressService';
+import {
+  createGroupControlGovernorRuntime,
+  GroupControlGovernor,
+  type GroupControlGovernorPolicy
+} from './groupControlGovernor';
+import { createRedisGroupControlCooldownStore } from './redisGroupControlCooldownStore';
+import { logger } from '../logging/logger';
+import { NativeGroupMutationPacer } from './nativeGroupMutationPacer';
 
 export interface CreateRuntimeTransportOptions {
+  groupControlPolicy: () => GroupControlGovernorPolicy | Promise<GroupControlGovernorPolicy>;
   webFeatureEventMode?: TransportProviderBinding['eventMode'] | undefined;
   providerEventModes?: Partial<Record<string, TransportProviderBinding['eventMode']>> | undefined;
   methodPolicy?: TransportProviderMethodPolicy | undefined;
@@ -32,18 +41,45 @@ export interface CreateRuntimeTransportOptions {
 
 export function createRuntimeTransport(config: AppConfig, options: CreateRuntimeTransportOptions): TransportAdapter {
   const primaryProviderId = config.WA_PRIMARY_TRANSPORT_PROVIDER;
+  const nativeGroupMutationPolicy = async () => {
+    const policy = await options.groupControlPolicy();
+    return {
+      quietPeriodMs: policy.mutationSpacingMs,
+      jitterMs: policy.spacingJitterMs
+    };
+  };
+  const featureNativeGroupMutations = new NativeGroupMutationPacer({
+    policy: nativeGroupMutationPolicy
+  });
+  const cooldownPersistence = createRedisGroupControlCooldownStore(config.REDIS_URL);
+  const groupControlGovernor = createGroupControlGovernorRuntime(
+    new GroupControlGovernor({
+      accountId: config.WHATSAPP_ACCOUNT_ID,
+      cooldownStore: cooldownPersistence.store,
+      policy: options.groupControlPolicy,
+      logger
+    }),
+    cooldownPersistence.close
+  );
   return createTransportRouter([
     createWhatsmeowTransportProvider(
-      new WhatsmeowRpcAdapter(config),
+      new WhatsmeowRpcAdapter(config, {
+        nativeGroupMutationPolicy
+      }),
       options.providerEventModes?.whatsmeow,
       'hybrid'
     ),
     createBaileysFeatureTransportProvider(
-      new BaileysAdapter(config, { identityAddresses: options.identityAddresses }),
+      new BaileysAdapter(config, {
+        identityAddresses: options.identityAddresses,
+        nativeGroupMutationPacer: featureNativeGroupMutations
+      }),
       options.providerEventModes?.baileys
     ),
     createWebFeatureTransportProvider(
-      new WhatsappWebJsAdapter(config),
+      new WhatsappWebJsAdapter(config, {
+        nativeGroupMutationPacer: featureNativeGroupMutations
+      }),
       options.providerEventModes?.web ?? options.webFeatureEventMode
     )
   ], {
@@ -51,7 +87,9 @@ export function createRuntimeTransport(config: AppConfig, options: CreateRuntime
     primaryProviderId,
     lazyProviderIdleTimeoutMs: config.WA_WEB_FEATURE_IDLE_TIMEOUT_MS,
     methodPolicy: options.methodPolicy,
-    identityAddresses: options.identityAddresses
+    identityAddresses: options.identityAddresses,
+    groupControlGovernor,
+    closeNativeGroupMutationPacer: () => featureNativeGroupMutations.close()
   });
 }
 

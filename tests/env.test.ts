@@ -12,9 +12,11 @@ import {
 } from '../src/platform/config/runtimeConfig';
 import {
   CHAT_ARCHIVE_POLICY_SETTING_KEY,
+  GROUP_CONTROL_GOVERNOR_SETTING_KEY,
   RuntimeConfigService,
   loadConfigWithDbOverrides
 } from '../src/platform/config/configModel';
+import { DEFAULT_GROUP_CONTROL_GOVERNOR_POLICY } from '../src/platform/transport/groupControlGovernor';
 
 const tempDirs: string[] = [];
 
@@ -372,6 +374,62 @@ describe('runtime env loading', () => {
     now = 2_001;
     await expect(service.cachedChatArchivePolicy(loadConfig(baseEnv()))).resolves.toMatchObject({ retentionDays: 30 });
     expect(runtimeSetting.findUnique).toHaveBeenCalledTimes(2);
+  });
+
+  it('merges bounded account group-control policy with safe defaults', async () => {
+    const runtimeSetting = {
+      findUnique: vi.fn(async (input: { where: { whatsAppAccountId_key: { key: string } } }) => (
+        input.where.whatsAppAccountId_key.key === GROUP_CONTROL_GOVERNOR_SETTING_KEY
+          ? {
+              valueJson: {
+                mutationSpacingMs: 3_000,
+                maxEligibilityWaitMs: 5_000
+              }
+            }
+          : null
+      )),
+      findFirst: vi.fn()
+    };
+    const service = new RuntimeConfigService({ runtimeSetting } as never, 'bot-a');
+
+    await expect(service.groupControlGovernorPolicy()).resolves.toEqual({
+      ...DEFAULT_GROUP_CONTROL_GOVERNOR_POLICY,
+      mutationSpacingMs: 3_000,
+      maxEligibilityWaitMs: 5_000
+    });
+  });
+
+  it('caches account group-control policy for hot transport reads', async () => {
+    let now = 1_000;
+    let mutationSpacingMs = 2_500;
+    const runtimeSetting = {
+      findUnique: vi.fn(async () => ({ valueJson: { mutationSpacingMs } })),
+      findFirst: vi.fn()
+    };
+    const service = new RuntimeConfigService({ runtimeSetting } as never, 'bot-a', undefined, {
+      hotCacheTtlMs: 1_000,
+      now: () => now
+    });
+
+    await expect(service.cachedGroupControlGovernorPolicy()).resolves.toMatchObject({ mutationSpacingMs: 2_500 });
+    mutationSpacingMs = 4_000;
+    await expect(service.cachedGroupControlGovernorPolicy()).resolves.toMatchObject({ mutationSpacingMs: 2_500 });
+    expect(runtimeSetting.findUnique).toHaveBeenCalledTimes(1);
+
+    now = 2_001;
+    await expect(service.cachedGroupControlGovernorPolicy()).resolves.toMatchObject({ mutationSpacingMs: 4_000 });
+    expect(runtimeSetting.findUnique).toHaveBeenCalledTimes(2);
+  });
+
+  it('rejects account group-control policy that disables preventive mutation spacing', async () => {
+    const service = new RuntimeConfigService({
+      runtimeSetting: {
+        findUnique: vi.fn(async () => ({ valueJson: { mutationSpacingMs: 0 } })),
+        findFirst: vi.fn()
+      }
+    } as never, 'bot-a');
+
+    await expect(service.groupControlGovernorPolicy()).rejects.toThrow();
   });
 
   it('keeps Puppeteer env defaults when account config does not override them', async () => {

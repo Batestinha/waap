@@ -242,6 +242,7 @@ async function main(): Promise<void> {
   const identityAddresses = new IdentityAddressService(prisma, config.WA_PRIMARY_TRANSPORT_PROVIDER, logger);
   const runtimeTransport = createRuntimeTransport(config, {
     methodPolicy: await runtimeConfig.providerMethodPolicy(),
+    groupControlPolicy: () => runtimeConfig.cachedGroupControlGovernorPolicy(),
     identityAddresses
   });
   identityAddresses.bindSource(runtimeTransport);

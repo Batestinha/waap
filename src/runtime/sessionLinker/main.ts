@@ -1,6 +1,7 @@
 import { loadRuntimeEnv } from '../../platform/config/env';
 import { parseAppConfigInput } from '../../platform/config/runtimeConfig';
 import { createRuntimeTransport } from '../../platform/transport/factory';
+import { DEFAULT_GROUP_CONTROL_GOVERNOR_POLICY } from '../../platform/transport/groupControlGovernor';
 import { acknowledgedPairingCodeValue } from '../../platform/transport/pairingCode';
 import type { TransportAdapter, TransportProviderRuntimeId, TransportQrCode, TransportReadyInfo } from '../../platform/transport/transportTypes';
 import { linkerTargetIsReady, startSessionLinkerTransport } from './targetProvider';
@@ -89,6 +90,7 @@ async function main(): Promise<void> {
   const identityAddresses = new IdentityAddressService(undefined, config.WA_PRIMARY_TRANSPORT_PROVIDER);
   transport = createRuntimeTransport(config, {
     identityAddresses,
+    groupControlPolicy: () => DEFAULT_GROUP_CONTROL_GOVERNOR_POLICY,
     providerEventModes: {
       ...(mode === 'link' && targetProviderId === 'baileys' ? { baileys: 'full' as const } : {}),
       ...(mode === 'link' && targetProviderId === 'web' ? { web: 'full' as const } : {})

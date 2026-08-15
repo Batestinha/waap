@@ -1,0 +1,830 @@
+import type { RoutedTransportMethodName } from './capabilities';
+import {
+  GROUP_CONTROL_COOLDOWN_STORE_OPERATION_TIMEOUT_MS,
+  GROUP_CONTROL_COOLDOWN_STORE_RETRY_BACKOFF_MS,
+  adaptiveCooldown,
+  type GroupControlCooldownState,
+  type GroupControlCooldownStore
+} from './groupControlCooldownStore';
+import { TransportRateLimitError, findTransportRateLimitError } from './transportErrors';
+import { consumeTransportRateLimitObservation } from './transportRateLimitObservation';
+
+export type TransportGroupControlPolicy =
+  | { lane: 'bypass' }
+  | { lane: 'group_control'; priority: 'mutation' | 'read' };
+
+const BYPASS = { lane: 'bypass' } as const;
+const GROUP_MUTATION = { lane: 'group_control', priority: 'mutation' } as const;
+const GROUP_READ = { lane: 'group_control', priority: 'read' } as const;
+
+/**
+ * Exhaustive platform traffic ownership. Adding a TransportAdapter method
+ * requires deciding here whether it competes for WhatsApp group-control IO.
+ */
+export const TRANSPORT_GROUP_CONTROL_POLICIES = {
+  start: BYPASS,
+  stop: BYPASS,
+  requestPairingCode: BYPASS,
+  unpair: BYPASS,
+  sendText: BYPASS,
+  sendPoll: BYPASS,
+  getPollSendReceipt: BYPASS,
+  releasePollSendReceipt: BYPASS,
+  releasePollSendReceiptsByOwner: BYPASS,
+  reactivatePollSendHistoryOwner: BYPASS,
+  getPrivateProbeStatuses: BYPASS,
+  getPollVotes: BYPASS,
+  deleteArchiveShadows: BYPASS,
+  pruneArchiveShadows: BYPASS,
+  syncChatHistory: BYPASS,
+  prepareChatHistoryForArchive: BYPASS,
+  getChatMessages: BYPASS,
+  getChatHistoryForArchive: BYPASS,
+  getPendingObjectStateUpdates: BYPASS,
+  acknowledgeObjectStateUpdates: BYPASS,
+  getQuotedMessageChain: BYPASS,
+  sendMedia: BYPASS,
+  sendDocument: BYPASS,
+  downloadMedia: BYPASS,
+  downloadProfilePicture: BYPASS,
+  deleteMessage: BYPASS,
+  pinMessage: BYPASS,
+  unpinMessage: BYPASS,
+  getCurrentBotWid: BYPASS,
+  setAccountDisplayName: BYPASS,
+  getContactAliases: BYPASS,
+  getKnownGroups: GROUP_READ,
+  getCommunityLinkedGroups: GROUP_READ,
+  listCommunityGroupSuggestions: GROUP_READ,
+  rejectCommunityGroupSuggestion: GROUP_MUTATION,
+  getKnownContacts: BYPASS,
+  getKnownChats: BYPASS,
+  isKnownContact: BYPASS,
+  saveContactToAddressBook: BYPASS,
+  createGroup: GROUP_MUTATION,
+  createCommunitySubgroupCandidate: GROUP_MUTATION,
+  createCommunity: GROUP_MUTATION,
+  deactivateCommunity: GROUP_MUTATION,
+  getGroupMetadataSnapshot: GROUP_READ,
+  getGroupParticipants: GROUP_READ,
+  getGroupParticipantSnapshot: GROUP_READ,
+  getGroupCapabilities: GROUP_READ,
+  canSendGroupHistoryBundle: GROUP_READ,
+  addParticipant: GROUP_MUTATION,
+  claimRequiredGroupCreatorAdd: BYPASS,
+  addRequiredGroupCreatorOnce: GROUP_MUTATION,
+  addParticipantsWithHistory: GROUP_MUTATION,
+  removeParticipant: GROUP_MUTATION,
+  promoteParticipant: GROUP_MUTATION,
+  demoteParticipant: GROUP_MUTATION,
+  setGroupMemberTag: GROUP_MUTATION,
+  approveMembershipRequest: GROUP_MUTATION,
+  rejectMembershipRequest: GROUP_MUTATION,
+  setGroupMessagesAdminsOnly: GROUP_MUTATION,
+  setGroupInfoAdminsOnly: GROUP_MUTATION,
+  setGroupAddMembersAdminsOnly: GROUP_MUTATION,
+  setGroupMembershipApprovalMode: GROUP_MUTATION,
+  setGroupDisappearingMessages: GROUP_MUTATION,
+  reconcileGroupSettings: GROUP_MUTATION,
+  setGroupReportToAdminMode: GROUP_MUTATION,
+  setCommunityMemberAddEveryoneAllowed: GROUP_MUTATION,
+  setCommunityGroupCreateEveryoneAllowed: GROUP_MUTATION,
+  setGroupSubject: GROUP_MUTATION,
+  setGroupDescription: GROUP_MUTATION,
+  setGroupPicture: GROUP_MUTATION,
+  deleteGroupPicture: GROUP_MUTATION,
+  getGroupInviteCode: GROUP_READ,
+  revokeGroupInvite: GROUP_MUTATION,
+  probeCommunitySubgroupLink: GROUP_READ,
+  rearmNeverAttemptedCommunitySubgroupLink: GROUP_MUTATION,
+  clearCommunityPendingInviteV4Participants: GROUP_MUTATION,
+  linkCommunityGroup: GROUP_MUTATION,
+  unlinkCommunityGroup: GROUP_MUTATION,
+  leaveGroup: GROUP_MUTATION,
+  deleteChat: BYPASS,
+  sendScheduledEvent: BYPASS
+} as const satisfies Record<RoutedTransportMethodName, TransportGroupControlPolicy>;
+
+export interface GroupControlGovernorPolicy {
+  mutationSpacingMs: number;
+  readSpacingMs: number;
+  spacingJitterMs: number;
+  baseCooldownMs: number;
+  maxCooldownMs: number;
+  cooldownJitterMs: number;
+  strikeResetAfterMs: number;
+  maxEligibilityWaitMs: number;
+}
+
+export const DEFAULT_GROUP_CONTROL_GOVERNOR_POLICY = {
+  mutationSpacingMs: 2_000,
+  readSpacingMs: 250,
+  spacingJitterMs: 500,
+  baseCooldownMs: 60_000,
+  maxCooldownMs: 15 * 60_000,
+  cooldownJitterMs: 5_000,
+  strikeResetAfterMs: 30 * 60_000,
+  maxEligibilityWaitMs: 10_000
+} as const satisfies GroupControlGovernorPolicy;
+
+export interface GroupControlGovernorClock {
+  now(): number;
+  sleep(milliseconds: number, signal: AbortSignal): Promise<void>;
+}
+
+export interface GroupControlGovernorLogger {
+  debug(bindings: Record<string, unknown>, message: string): void;
+  warn(bindings: Record<string, unknown>, message: string): void;
+}
+
+export interface GroupControlGovernorOptions {
+  accountId: string;
+  cooldownStore: GroupControlCooldownStore;
+  policy: () => GroupControlGovernorPolicy | Promise<GroupControlGovernorPolicy>;
+  clock?: GroupControlGovernorClock | undefined;
+  random?: (() => number) | undefined;
+  logger?: GroupControlGovernorLogger | undefined;
+  onEvent?: ((event: GroupControlGovernorEvent) => void) | undefined;
+}
+
+export type GroupControlGovernorEventType =
+  | 'queued'
+  | 'waiting'
+  | 'dispatched'
+  | 'completed'
+  | 'failed'
+  | 'provider_rate_limited'
+  | 'locally_deferred'
+  | 'closed';
+
+export interface GroupControlGovernorEvent {
+  type: GroupControlGovernorEventType;
+  accountId: string;
+  method: RoutedTransportMethodName;
+  atMs: number;
+  queueDepth: number;
+  priority?: 'mutation' | 'read' | undefined;
+  waitMs?: number | undefined;
+  retryAtMs?: number | undefined;
+  strikeCount?: number | undefined;
+}
+
+export interface GroupControlGovernorCounters {
+  bypassed: number;
+  queued: number;
+  dispatched: number;
+  completed: number;
+  failed: number;
+  providerRateLimits: number;
+  localDeferrals: number;
+  cooldownStoreFailures: number;
+}
+
+export interface GroupControlGovernorStatus {
+  accountId: string;
+  closed: boolean;
+  queued: {
+    total: number;
+    mutations: number;
+    reads: number;
+  };
+  inFlight?: {
+    method: RoutedTransportMethodName;
+    priority: 'mutation' | 'read';
+    startedAtMs: number;
+  } | undefined;
+  waiting?: {
+    method: RoutedTransportMethodName;
+    priority: 'mutation' | 'read';
+  } | undefined;
+  nextDispatchAtMs?: number | undefined;
+  cooldown?: GroupControlCooldownState | undefined;
+  cooldownPersistence: {
+    state: 'healthy' | 'degraded';
+    lastSuccessAtMs?: number | undefined;
+    lastFailureAtMs?: number | undefined;
+  };
+  counters: GroupControlGovernorCounters;
+}
+
+export interface GroupControlGovernorRuntime {
+  run<T>(method: RoutedTransportMethodName, operation: () => Promise<T>): Promise<T>;
+  status(): GroupControlGovernorStatus;
+  close(): Promise<void>;
+}
+
+export function createGroupControlGovernorRuntime(
+  governor: GroupControlGovernor,
+  closeCooldownPersistence: () => Promise<void>
+): GroupControlGovernorRuntime {
+  return {
+    run: (method, operation) => governor.run(method, operation),
+    status: () => governor.status(),
+    close: async () => {
+      const failures: unknown[] = [];
+      try {
+        await governor.close();
+      } catch (error) {
+        failures.push(error);
+      }
+      try {
+        await closeCooldownPersistence();
+      } catch (error) {
+        failures.push(error);
+      }
+      if (failures.length === 1) {
+        throw failures[0];
+      }
+      if (failures.length > 1) {
+        throw new AggregateError(failures, 'The group-control governor and cooldown persistence failed to close.');
+      }
+    }
+  };
+}
+
+export class GroupControlGovernorClosedError extends Error {
+  constructor(readonly accountId: string) {
+    super(`WhatsApp group-control governor for account ${accountId} is closed.`);
+    this.name = 'GroupControlGovernorClosedError';
+  }
+}
+
+class GroupControlCooldownStoreTimeoutError extends Error {
+  constructor(operation: 'read' | 'record') {
+    super(
+      `WhatsApp group-control cooldown store ${operation} exceeded ` +
+      `${GROUP_CONTROL_COOLDOWN_STORE_OPERATION_TIMEOUT_MS}ms.`
+    );
+    this.name = 'GroupControlCooldownStoreTimeoutError';
+  }
+}
+
+interface QueuedOperation {
+  method: RoutedTransportMethodName;
+  priority: 'mutation' | 'read';
+  operation: () => Promise<unknown>;
+  resolve: (value: unknown) => void;
+  reject: (error: unknown) => void;
+}
+
+const SYSTEM_CLOCK: GroupControlGovernorClock = {
+  now: () => Date.now(),
+  sleep: (milliseconds, signal) => abortableSleep(milliseconds, signal)
+};
+
+/**
+ * Serializes the group/community control plane for one WhatsApp account.
+ * Message delivery and other bypass traffic remain concurrent and are merely
+ * tracked so close() can drain work already admitted.
+ */
+export class GroupControlGovernor {
+  readonly accountId: string;
+
+  private readonly queue: QueuedOperation[] = [];
+  private readonly bypassInFlight = new Set<Promise<unknown>>();
+  private readonly clock: GroupControlGovernorClock;
+  private readonly random: () => number;
+  private readonly cooldownStore: GroupControlCooldownStore;
+  private readonly policyProvider: GroupControlGovernorOptions['policy'];
+  private readonly logger: GroupControlGovernorLogger | undefined;
+  private readonly onEvent: GroupControlGovernorOptions['onEvent'];
+  private readonly counters: GroupControlGovernorCounters = {
+    bypassed: 0,
+    queued: 0,
+    dispatched: 0,
+    completed: 0,
+    failed: 0,
+    providerRateLimits: 0,
+    localDeferrals: 0,
+    cooldownStoreFailures: 0
+  };
+
+  private pumpPromise: Promise<void> | undefined;
+  private waitController: AbortController | undefined;
+  private cooldownStoreWaitController: AbortController | undefined;
+  private cooldownStoreWaitOperation: 'read' | 'record' | undefined;
+  private currentWaiting: QueuedOperation | undefined;
+  private inFlight: { entry: QueuedOperation; startedAtMs: number } | undefined;
+  private cachedCooldown: GroupControlCooldownState | undefined;
+  private cooldownPersistence: GroupControlGovernorStatus['cooldownPersistence'] = {
+    state: 'healthy'
+  };
+  private lastCooldownStoreWarningAtMs: number | undefined;
+  private cooldownStoreRetryAtMs = 0;
+  private nextDispatchAtMs = 0;
+  private closed = false;
+
+  constructor(options: GroupControlGovernorOptions) {
+    const accountId = options.accountId.trim();
+    if (!accountId) {
+      throw new Error('Group-control governor account ID is required.');
+    }
+    this.accountId = accountId;
+    this.cooldownStore = options.cooldownStore;
+    this.policyProvider = options.policy;
+    this.clock = options.clock ?? SYSTEM_CLOCK;
+    this.random = options.random ?? Math.random;
+    this.logger = options.logger;
+    this.onEvent = options.onEvent;
+  }
+
+  run<T>(method: RoutedTransportMethodName, operation: () => Promise<T>): Promise<T> {
+    if (this.closed) {
+      return Promise.reject(new GroupControlGovernorClosedError(this.accountId));
+    }
+    const trafficPolicy = TRANSPORT_GROUP_CONTROL_POLICIES[method];
+    if (trafficPolicy.lane === 'bypass') {
+      this.counters.bypassed += 1;
+      const active = Promise.resolve().then(operation);
+      this.bypassInFlight.add(active);
+      active.then(
+        () => this.bypassInFlight.delete(active),
+        () => this.bypassInFlight.delete(active)
+      );
+      return active;
+    }
+
+    this.counters.queued += 1;
+    const result = new Promise<T>((resolve, reject) => {
+      const entry: QueuedOperation = {
+        method,
+        priority: trafficPolicy.priority,
+        operation,
+        resolve: (value) => resolve(value as T),
+        reject
+      };
+      this.queue.push(entry);
+      this.emit('queued', entry);
+      this.ensurePump();
+    });
+    return result;
+  }
+
+  status(): GroupControlGovernorStatus {
+    const waitingMutation = this.currentWaiting?.priority === 'mutation' ? 1 : 0;
+    const waitingRead = this.currentWaiting?.priority === 'read' ? 1 : 0;
+    const mutations = this.queue.filter((entry) => entry.priority === 'mutation').length + waitingMutation;
+    const reads = this.queue.filter((entry) => entry.priority === 'read').length + waitingRead;
+    return {
+      accountId: this.accountId,
+      closed: this.closed,
+      queued: {
+        total: mutations + reads,
+        mutations,
+        reads
+      },
+      ...(this.inFlight ? {
+        inFlight: {
+          method: this.inFlight.entry.method,
+          priority: this.inFlight.entry.priority,
+          startedAtMs: this.inFlight.startedAtMs
+        }
+      } : {}),
+      ...(this.currentWaiting ? {
+        waiting: {
+          method: this.currentWaiting.method,
+          priority: this.currentWaiting.priority
+        }
+      } : {}),
+      ...(this.nextDispatchAtMs > 0 ? { nextDispatchAtMs: this.nextDispatchAtMs } : {}),
+      ...(this.cachedCooldown ? { cooldown: { ...this.cachedCooldown } } : {}),
+      cooldownPersistence: { ...this.cooldownPersistence },
+      counters: { ...this.counters }
+    };
+  }
+
+  async close(): Promise<void> {
+    if (!this.closed) {
+      this.closed = true;
+      this.waitController?.abort();
+      if (this.cooldownStoreWaitOperation !== 'record') {
+        this.cooldownStoreWaitController?.abort(new GroupControlGovernorClosedError(this.accountId));
+      }
+      this.rejectQueued(new GroupControlGovernorClosedError(this.accountId));
+    }
+    await this.pumpPromise;
+    await Promise.allSettled([...this.bypassInFlight]);
+  }
+
+  private ensurePump(): void {
+    if (this.pumpPromise) {
+      return;
+    }
+    const pump = this.pumpQueues();
+    this.pumpPromise = pump;
+    void pump.finally(() => {
+      if (this.pumpPromise === pump) {
+        this.pumpPromise = undefined;
+      }
+      if (!this.closed && this.queue.length > 0) {
+        this.ensurePump();
+      }
+    });
+  }
+
+  private async pumpQueues(): Promise<void> {
+    while (!this.closed) {
+      const entry = this.queue.shift();
+      if (!entry) {
+        return;
+      }
+      this.currentWaiting = entry;
+      try {
+        await this.execute(entry);
+      } finally {
+        if (this.currentWaiting === entry) {
+          this.currentWaiting = undefined;
+        }
+      }
+    }
+  }
+
+  private async execute(entry: QueuedOperation): Promise<void> {
+    let policy: GroupControlGovernorPolicy;
+    try {
+      policy = validatePolicy(await this.policyProvider());
+      await this.waitUntilEligible(entry, policy);
+    } catch (error) {
+      this.counters.failed += 1;
+      entry.reject(this.closed ? new GroupControlGovernorClosedError(this.accountId) : error);
+      return;
+    }
+    if (this.closed) {
+      this.counters.failed += 1;
+      entry.reject(new GroupControlGovernorClosedError(this.accountId));
+      return;
+    }
+
+    this.currentWaiting = undefined;
+    this.inFlight = { entry, startedAtMs: this.now() };
+    this.counters.dispatched += 1;
+    this.emit('dispatched', entry);
+    let rateLimitError: TransportRateLimitError | undefined;
+    try {
+      const value = await entry.operation();
+      rateLimitError = consumeTransportRateLimitObservation(value);
+      if (rateLimitError?.source === 'provider') {
+        this.counters.providerRateLimits += 1;
+        try {
+          await this.recordProviderRateLimit(entry, rateLimitError, policy);
+        } catch (error) {
+          // Returning an already-created resource takes precedence over
+          // persistence/telemetry failure. The in-memory cooldown is installed
+          // before recordProviderRateLimit performs external IO.
+          this.logger?.warn({
+            accountId: this.accountId,
+            method: entry.method,
+            error
+          }, 'WhatsApp partial-success rate-limit observation could not be fully recorded');
+        }
+      }
+      this.counters.completed += 1;
+      this.emit('completed', entry);
+      entry.resolve(value);
+    } catch (caught) {
+      rateLimitError = findTransportRateLimitError(caught);
+      this.counters.failed += 1;
+      if (rateLimitError?.source === 'provider') {
+        this.counters.providerRateLimits += 1;
+        await this.recordProviderRateLimit(entry, rateLimitError, policy);
+      }
+      this.emit('failed', entry);
+      entry.reject(caught);
+    } finally {
+      this.inFlight = undefined;
+      const completedAtMs = this.now();
+      const spacingMs = entry.priority === 'mutation'
+        ? policy.mutationSpacingMs + randomMilliseconds(this.random, policy.spacingJitterMs)
+        : policy.readSpacingMs;
+      this.nextDispatchAtMs = Math.max(this.nextDispatchAtMs, completedAtMs + spacingMs);
+      if (rateLimitError?.source === 'provider') {
+        this.logger?.warn({
+          accountId: this.accountId,
+          method: entry.method,
+          outcome: rateLimitError.outcome,
+          retryAtMs: this.cachedCooldown?.untilMs,
+          strikeCount: this.cachedCooldown?.strikeCount
+        }, 'WhatsApp provider opened the account group-control cooldown');
+      }
+    }
+  }
+
+  private async waitUntilEligible(
+    entry: QueuedOperation,
+    policy: GroupControlGovernorPolicy
+  ): Promise<void> {
+    while (true) {
+      if (this.closed) {
+        throw new GroupControlGovernorClosedError(this.accountId);
+      }
+      if (this.shouldAttemptCooldownStore()) {
+        try {
+          const persisted = await this.runCooldownStoreOperation(
+            'read',
+            () => this.cooldownStore.read(this.accountId)
+          );
+          this.cachedCooldown = mergeCooldown(this.cachedCooldown, persisted);
+          this.noteCooldownStoreSuccess();
+        } catch (error) {
+          if (this.closed) {
+            throw new GroupControlGovernorClosedError(this.accountId);
+          }
+          this.noteCooldownStoreFailure(entry, error);
+        }
+      }
+      const nowMs = this.now();
+      const retryAtMs = Math.max(
+        this.nextDispatchAtMs,
+        this.cachedCooldown?.untilMs ?? 0
+      );
+      const waitMs = Math.max(0, retryAtMs - nowMs);
+      if (waitMs === 0) {
+        return;
+      }
+      if (waitMs > policy.maxEligibilityWaitMs) {
+        this.counters.localDeferrals += 1;
+        this.emit('locally_deferred', entry, {
+          waitMs,
+          retryAtMs,
+          strikeCount: this.cachedCooldown?.strikeCount
+        });
+        throw new TransportRateLimitError({
+          providerId: 'transport-governor',
+          method: entry.method,
+          source: 'local_cooldown',
+          outcome: 'not_attempted',
+          retryAfterMs: waitMs,
+          retryAt: new Date(retryAtMs),
+          message: `WhatsApp group-control method ${entry.method} was not attempted because account ${this.accountId} is cooling down.`
+        });
+      }
+      this.emit('waiting', entry, {
+        waitMs,
+        retryAtMs,
+        strikeCount: this.cachedCooldown?.strikeCount
+      });
+      const controller = new AbortController();
+      this.waitController = controller;
+      try {
+        await this.clock.sleep(waitMs, controller.signal);
+      } finally {
+        if (this.waitController === controller) {
+          this.waitController = undefined;
+        }
+      }
+    }
+  }
+
+  private async recordProviderRateLimit(
+    entry: QueuedOperation,
+    error: TransportRateLimitError,
+    policy: GroupControlGovernorPolicy
+  ): Promise<void> {
+    const nowMs = this.now();
+    const retryAtDelayMs = error.retryAt
+      ? Math.max(0, error.retryAt.getTime() - nowMs)
+      : 0;
+    const providerRetryAfterMs = Math.max(error.retryAfterMs ?? 0, retryAtDelayMs);
+    const jitterUnit = randomUnit(this.random);
+    const prior = this.cachedCooldown;
+    const fallbackStrikeCount = prior && nowMs - prior.lastRateLimitAtMs <= policy.strikeResetAfterMs
+      ? prior.strikeCount + 1
+      : 1;
+    const recordInput = {
+      nowMs,
+      baseCooldownMs: policy.baseCooldownMs,
+      maxCooldownMs: policy.maxCooldownMs,
+      jitterMs: policy.cooldownJitterMs,
+      jitterUnit,
+      strikeResetAfterMs: policy.strikeResetAfterMs,
+      providerRetryAfterMs
+    };
+    const fallbackUntilMs = Math.max(
+      prior?.untilMs ?? 0,
+      nowMs + adaptiveCooldown(recordInput, fallbackStrikeCount)
+    );
+    this.cachedCooldown = {
+      untilMs: fallbackUntilMs,
+      strikeCount: fallbackStrikeCount,
+      lastRateLimitAtMs: nowMs
+    };
+    if (this.shouldAttemptCooldownStore()) {
+      try {
+        const persisted = await this.runCooldownStoreOperation(
+          'record',
+          () => this.cooldownStore.recordRateLimit(this.accountId, recordInput)
+        );
+        this.cachedCooldown = mergeCooldown(this.cachedCooldown, persisted);
+        this.noteCooldownStoreSuccess();
+      } catch (persistenceError) {
+        if (!this.closed) {
+          this.noteCooldownStoreFailure(entry, persistenceError);
+        }
+      }
+    }
+    const activeCooldown = this.cachedCooldown;
+    if (!activeCooldown) {
+      throw new Error('Group-control provider rate limit did not establish a cooldown.');
+    }
+    this.emit('provider_rate_limited', entry, {
+      retryAtMs: activeCooldown.untilMs,
+      strikeCount: activeCooldown.strikeCount
+    });
+  }
+
+  private rejectQueued(error: Error): void {
+    const waiting = this.currentWaiting;
+    for (const entry of this.queue) {
+      this.counters.failed += 1;
+      entry.reject(error);
+    }
+    this.queue.length = 0;
+    if (waiting) {
+      this.emit('closed', waiting);
+    }
+  }
+
+  private noteCooldownStoreSuccess(): void {
+    this.cooldownStoreRetryAtMs = 0;
+    this.cooldownPersistence = {
+      state: 'healthy',
+      lastSuccessAtMs: this.now(),
+      ...(this.cooldownPersistence.lastFailureAtMs !== undefined
+        ? { lastFailureAtMs: this.cooldownPersistence.lastFailureAtMs }
+        : {})
+    };
+  }
+
+  private noteCooldownStoreFailure(entry: QueuedOperation, error: unknown): void {
+    const nowMs = this.now();
+    this.cooldownStoreRetryAtMs = Math.min(
+      Number.MAX_SAFE_INTEGER,
+      nowMs + GROUP_CONTROL_COOLDOWN_STORE_RETRY_BACKOFF_MS
+    );
+    this.counters.cooldownStoreFailures += 1;
+    this.cooldownPersistence = {
+      state: 'degraded',
+      ...(this.cooldownPersistence.lastSuccessAtMs !== undefined
+        ? { lastSuccessAtMs: this.cooldownPersistence.lastSuccessAtMs }
+        : {}),
+      lastFailureAtMs: nowMs
+    };
+    if (
+      this.lastCooldownStoreWarningAtMs === undefined ||
+      nowMs - this.lastCooldownStoreWarningAtMs >= GROUP_CONTROL_COOLDOWN_STORE_RETRY_BACKOFF_MS
+    ) {
+      this.lastCooldownStoreWarningAtMs = nowMs;
+      this.logger?.warn({
+        accountId: this.accountId,
+        method: entry.method,
+        error
+      }, 'WhatsApp group-control cooldown persistence is degraded; retaining in-memory pacing');
+    }
+  }
+
+  private shouldAttemptCooldownStore(): boolean {
+    return this.now() >= this.cooldownStoreRetryAtMs;
+  }
+
+  private async runCooldownStoreOperation<T>(
+    operationName: 'read' | 'record',
+    operation: () => Promise<T>
+  ): Promise<T> {
+    if (this.closed && operationName === 'read') {
+      throw new GroupControlGovernorClosedError(this.accountId);
+    }
+    const controller = new AbortController();
+    this.cooldownStoreWaitController = controller;
+    this.cooldownStoreWaitOperation = operationName;
+    try {
+      const timeout = this.clock
+        .sleep(GROUP_CONTROL_COOLDOWN_STORE_OPERATION_TIMEOUT_MS, controller.signal)
+        .then(() => {
+          throw new GroupControlCooldownStoreTimeoutError(operationName);
+        });
+      return await Promise.race([
+        Promise.resolve().then(operation),
+        timeout
+      ]);
+    } finally {
+      if (this.cooldownStoreWaitController === controller) {
+        this.cooldownStoreWaitController = undefined;
+        this.cooldownStoreWaitOperation = undefined;
+      }
+      controller.abort();
+    }
+  }
+
+  private emit(
+    type: GroupControlGovernorEventType,
+    entry: QueuedOperation,
+    details: {
+      waitMs?: number | undefined;
+      retryAtMs?: number | undefined;
+      strikeCount?: number | undefined;
+    } = {}
+  ): void {
+    const event: GroupControlGovernorEvent = {
+      type,
+      accountId: this.accountId,
+      method: entry.method,
+      atMs: this.now(),
+      queueDepth: this.queue.length + (this.currentWaiting ? 1 : 0),
+      priority: entry.priority,
+      ...details
+    };
+    try {
+      this.onEvent?.(event);
+    } catch (error) {
+      this.logger?.warn({ accountId: this.accountId, error }, 'WhatsApp group-control event observer failed');
+    }
+    this.logger?.debug({
+      accountId: event.accountId,
+      method: event.method,
+      event: event.type,
+      queueDepth: event.queueDepth,
+      waitMs: event.waitMs,
+      retryAtMs: event.retryAtMs,
+      strikeCount: event.strikeCount
+    }, 'WhatsApp group-control governor state changed');
+  }
+
+  private now(): number {
+    const value = this.clock.now();
+    if (!Number.isSafeInteger(value) || value < 0) {
+      throw new Error('Group-control governor clock must return a non-negative integer timestamp.');
+    }
+    return value;
+  }
+}
+
+export function validatePolicy(policy: GroupControlGovernorPolicy): GroupControlGovernorPolicy {
+  requireNonNegativeInteger(policy.mutationSpacingMs, 'mutation spacing');
+  requireNonNegativeInteger(policy.readSpacingMs, 'read spacing');
+  requireNonNegativeInteger(policy.spacingJitterMs, 'spacing jitter');
+  requirePositiveInteger(policy.baseCooldownMs, 'base cooldown');
+  requirePositiveInteger(policy.maxCooldownMs, 'maximum cooldown');
+  requireNonNegativeInteger(policy.cooldownJitterMs, 'cooldown jitter');
+  requirePositiveInteger(policy.strikeResetAfterMs, 'strike reset interval');
+  requireNonNegativeInteger(policy.maxEligibilityWaitMs, 'maximum eligibility wait');
+  if (policy.maxCooldownMs < policy.baseCooldownMs) {
+    throw new Error('Group-control maximum cooldown must be at least the base cooldown.');
+  }
+  return { ...policy };
+}
+
+function mergeCooldown(
+  current: GroupControlCooldownState | undefined,
+  persisted: GroupControlCooldownState | undefined
+): GroupControlCooldownState | undefined {
+  if (!current) return persisted ? { ...persisted } : undefined;
+  if (!persisted) return current;
+  if (persisted.lastRateLimitAtMs > current.lastRateLimitAtMs) return { ...persisted };
+  if (persisted.lastRateLimitAtMs < current.lastRateLimitAtMs) return current;
+  return {
+    untilMs: Math.max(current.untilMs, persisted.untilMs),
+    strikeCount: Math.max(current.strikeCount, persisted.strikeCount),
+    lastRateLimitAtMs: current.lastRateLimitAtMs
+  };
+}
+
+function randomMilliseconds(random: () => number, maximum: number): number {
+  return Math.floor(randomUnit(random) * maximum);
+}
+
+function randomUnit(random: () => number): number {
+  const value = random();
+  if (!Number.isFinite(value) || value < 0 || value >= 1) {
+    throw new Error('Group-control governor random source must return a value in [0, 1).');
+  }
+  return value;
+}
+
+function requirePositiveInteger(value: number, label: string): void {
+  if (!Number.isSafeInteger(value) || value <= 0) {
+    throw new Error(`Group-control ${label} must be a positive integer.`);
+  }
+}
+
+function requireNonNegativeInteger(value: number, label: string): void {
+  if (!Number.isSafeInteger(value) || value < 0) {
+    throw new Error(`Group-control ${label} must be a non-negative integer.`);
+  }
+}
+
+function abortableSleep(milliseconds: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) {
+    return Promise.reject(signal.reason ?? new Error('Group-control wait aborted.'));
+  }
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, milliseconds);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal.reason ?? new Error('Group-control wait aborted.'));
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+}

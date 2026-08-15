@@ -6,6 +6,10 @@ import {
   type GroupParticipantIdentityObservation
 } from '../identity/groupParticipantIdentityEvidence';
 import type { IdentityAddressService } from '../identity/identityAddressService';
+import {
+  findTransportRateLimitError,
+  normalizeStructuredTransportRateLimitError
+} from './transportErrors';
 
 export type BaileysCommunityMutationOperation = 'link' | 'unlink';
 
@@ -21,8 +25,8 @@ type ParticipantIdentityAuthority = Pick<
   | 'correlateGroupParticipantEvidence'
 >;
 
-const LINK_GROUP_ROW_ERROR_CODES = new Set([400, 401, 403, 404, 406, 409, 419, 433, 500]);
-const UNLINK_GROUP_ROW_ERROR_CODES = new Set([400, 401, 404, 406, 500, 530]);
+const LINK_GROUP_ROW_ERROR_CODES = new Set([400, 401, 403, 404, 406, 409, 419, 429, 433, 500]);
+const UNLINK_GROUP_ROW_ERROR_CODES = new Set([400, 401, 404, 406, 429, 500, 530]);
 const LINK_PARTICIPANT_ERROR_CODE = 403;
 const PENDING_INVITE_ALREADY_ABSENT_ERROR_CODE = 404;
 
@@ -170,22 +174,30 @@ export class BaileysCommunityMutationRowError extends Error {
   readonly childGroupJid: string;
   readonly parentCommunityJid: string;
   readonly statusCode: number;
+  readonly scope: 'group' | 'participant';
+  readonly participantJid: string | undefined;
 
   constructor(input: {
     operation: BaileysCommunityMutationOperation;
     childGroupJid: string;
     parentCommunityJid: string;
     statusCode: number;
+    scope?: 'group' | 'participant' | undefined;
+    participantJid?: string | undefined;
   }) {
+    const scope = input.scope ?? 'group';
     super(
       `WhatsApp rejected community ${input.operation} for ${input.childGroupJid} ` +
-      `under ${input.parentCommunityJid} with group-row error ${input.statusCode}.`
+      `under ${input.parentCommunityJid} with ${scope}-row error ${input.statusCode}` +
+      `${input.participantJid ? ` for ${input.participantJid}` : ''}.`
     );
     this.name = 'BaileysCommunityMutationRowError';
     this.operation = input.operation;
     this.childGroupJid = input.childGroupJid;
     this.parentCommunityJid = input.parentCommunityJid;
     this.statusCode = input.statusCode;
+    this.scope = scope;
+    this.participantJid = input.participantJid;
   }
 }
 
@@ -713,7 +725,7 @@ export function parseBaileysCommunityMutationResponse(
   }
 
   const participantFailures = expected.operation === 'link'
-    ? parseLinkParticipantFailures(group)
+    ? parseLinkParticipantFailures(group, expected)
     : parseUnlinkChildren(group);
   return {
     operation: expected.operation,
@@ -876,7 +888,14 @@ function unlinkResultGroup(response: BinaryNode): BinaryNode {
   return onlyChild(unlink, 'group', 'community unlink result');
 }
 
-function parseLinkParticipantFailures(group: BinaryNode): BaileysCommunityParticipantFailure[] {
+function parseLinkParticipantFailures(
+  group: BinaryNode,
+  expected: {
+    operation: BaileysCommunityMutationOperation;
+    childGroupJid: string;
+    parentCommunityJid: string;
+  }
+): BaileysCommunityParticipantFailure[] {
   const failures: BaileysCommunityParticipantFailure[] = [];
   for (const child of nodeChildren(group, 'community link group result')) {
     if (child.tag === 'hidden_group') {
@@ -896,6 +915,16 @@ function parseLinkParticipantFailures(group: BinaryNode): BaileysCommunityPartic
       requiredAttribute(child, 'error', 'community link participant failure'),
       'community link participant failure'
     );
+    if (errorCode === 429) {
+      throw new BaileysCommunityMutationRowError({
+        operation: expected.operation,
+        childGroupJid: expected.childGroupJid,
+        parentCommunityJid: expected.parentCommunityJid,
+        statusCode: errorCode,
+        scope: 'participant',
+        participantJid: jid
+      });
+    }
     if (errorCode !== LINK_PARTICIPANT_ERROR_CODE) {
       throw new Error(`WhatsApp community link returned unknown participant error ${errorCode}.`);
     }
@@ -921,6 +950,14 @@ async function settledMetadata(
   try {
     return { status: 'fulfilled', value: await socket.groupMetadata(jid) };
   } catch (reason) {
+    const normalized = normalizeStructuredTransportRateLimitError(reason, {
+      providerId: 'baileys',
+      method: 'communityMetadataRead',
+      outcome: 'rejected'
+    });
+    if (findTransportRateLimitError(normalized)) {
+      throw normalized;
+    }
     return { status: 'rejected', reason };
   }
 }

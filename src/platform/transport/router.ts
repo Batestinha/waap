@@ -19,6 +19,7 @@ import {
   sortedTransportMethodNames,
   transportMethodOwnerProviderId,
   transportFeatureMethodNames,
+  type RoutedTransportMethodName,
   type TransportMethodName,
   type TransportProviderId
 } from './capabilities';
@@ -32,7 +33,11 @@ import {
   type TransportProviderKind,
   type TransportProviderMetadata
 } from './providerRegistry';
-import { isTransportProviderUnavailableError, TransportProviderUnavailableError } from './transportErrors';
+import {
+  isTransportProviderUnavailableError,
+  normalizeStructuredTransportRateLimitError,
+  TransportProviderUnavailableError
+} from './transportErrors';
 import { logger } from '../logging/logger';
 import { acknowledgedPairingCodeValue } from './pairingCode';
 import type { TransportProviderMethodPolicy } from './methodPolicy';
@@ -40,6 +45,7 @@ import {
   loadTransportFileBuffer,
   OUTBOUND_DOCUMENT_MAX_BYTES
 } from './transportFileLoader';
+import type { GroupControlGovernorRuntime } from './groupControlGovernor';
 
 const PRIVATE_ADDRESS_FIRST_ARGUMENT_METHODS = new Set<TransportMethodName>([
   'sendText',
@@ -82,6 +88,8 @@ export interface TransportProviderBinding {
 }
 
 export interface TransportRouterOptions {
+  groupControlGovernor: GroupControlGovernorRuntime;
+  closeNativeGroupMutationPacer?: (() => void) | undefined;
   mode?: TransportRuntimeMode | undefined;
   primaryProviderId?: TransportProviderId | undefined;
   lazyProviderIdleTimeoutMs?: number | undefined;
@@ -103,7 +111,10 @@ export class TransportCapabilityError extends Error {
   }
 }
 
-export function createTransportRouter(providers: readonly TransportProviderBinding[], options: TransportRouterOptions = {}): TransportAdapter {
+export function createTransportRouter(
+  providers: readonly TransportProviderBinding[],
+  options: TransportRouterOptions
+): TransportAdapter {
   const core = new TransportRouterCore(providers, options);
   return new Proxy(core, {
     get(target, property, receiver) {
@@ -116,7 +127,7 @@ export function createTransportRouter(providers: readonly TransportProviderBindi
       if (!TRANSPORT_METHOD_NAME_SET.has(property as TransportMethodName)) {
         return undefined;
       }
-      const methodName = property as TransportMethodName;
+      const methodName = property as RoutedTransportMethodName;
       if (OPTIONAL_TRANSPORT_METHOD_NAME_SET.has(methodName) && !target.hasProviderFor(methodName)) {
         return undefined;
       }
@@ -192,6 +203,8 @@ class TransportRouterCore {
   private readonly disabledProviderMethods: Map<TransportProviderId, Set<TransportMethodName>>;
   private readonly methodProviderPreferences: Map<TransportMethodName, Map<TransportProviderId, number>>;
   private readonly identityAddresses: TransportRouterOptions['identityAddresses'];
+  private readonly groupControlGovernor: GroupControlGovernorRuntime;
+  private readonly closeNativeGroupMutationPacer: (() => void) | undefined;
   private startedProviders: TransportProviderBinding[] = [];
   private readonly startingProviders = new Map<TransportProviderBinding, Promise<void>>();
   private readonly stoppingProviders = new Map<TransportProviderBinding, Promise<void>>();
@@ -212,6 +225,8 @@ class TransportRouterCore {
     this.disabledProviderMethods = normalizeDisabledProviderMethods(options.methodPolicy);
     this.methodProviderPreferences = normalizeMethodProviderPreferences(options.methodPolicy);
     this.identityAddresses = options.identityAddresses;
+    this.groupControlGovernor = options.groupControlGovernor;
+    this.closeNativeGroupMutationPacer = options.closeNativeGroupMutationPacer;
   }
 
   async start(handlers: TransportEventHandlers): Promise<void> {
@@ -237,15 +252,28 @@ class TransportRouterCore {
 
   async stop(): Promise<void> {
     this.clearAllLazyProviderIdleTimers();
-    if (this.stoppingProviders.size > 0) {
-      await Promise.all([...this.stoppingProviders.values()]);
+    const failures: unknown[] = [];
+    try {
+      this.closeNativeGroupMutationPacer?.();
+    } catch (error) {
+      failures.push(error);
     }
-    const providers = this.startedProviders.length > 0
-      ? [...this.startedProviders].reverse()
-      : [...this.providers].reverse();
-    await this.stopStartedProviders(providers);
+    // close() fences admission synchronously. Provider shutdown starts without
+    // waiting for the drain because stopping a socket may be what releases an
+    // in-flight transport operation.
+    const results = await Promise.allSettled([
+      this.groupControlGovernor.close(),
+      this.stopProvidersForShutdown()
+    ]);
     this.startedProviders = [];
     this.handlers = {};
+    failures.push(...results.flatMap((result) => result.status === 'rejected' ? [result.reason] : []));
+    if (failures.length === 1) {
+      throw failures[0];
+    }
+    if (failures.length > 1) {
+      throw new AggregateError(failures, 'The group-control governor and WhatsApp providers failed to stop.');
+    }
   }
 
   hasProviderFor(methodName: TransportMethodName): boolean {
@@ -332,7 +360,8 @@ class TransportRouterCore {
       mode: this.mode,
       ...(activeProvider ? { activeProviderId: activeProvider.providerId } : {}),
       fallbackActive: false,
-      components
+      components,
+      groupControlGovernor: this.groupControlGovernor.status()
     };
   }
 
@@ -383,13 +412,17 @@ class TransportRouterCore {
     await this.invokeProviderMethod(provider, index, 'unpair', []);
   }
 
-  async invoke(methodName: TransportMethodName, args: readonly unknown[]): Promise<unknown> {
+  async invoke(methodName: RoutedTransportMethodName, args: readonly unknown[]): Promise<unknown> {
     if (methodName === 'start') {
       return this.start(args[0] as TransportEventHandlers);
     }
     if (methodName === 'stop') {
       return this.stop();
     }
+    return this.groupControlGovernor.run(methodName, () => this.invokeRouted(methodName, args));
+  }
+
+  private async invokeRouted(methodName: TransportMethodName, args: readonly unknown[]): Promise<unknown> {
     const requiredProviderId = requiredSendProviderId(methodName, args);
     const providers = requiredProviderId
       ? this.providersFor(methodName).filter((provider) => provider.id === requiredProviderId)
@@ -539,7 +572,6 @@ class TransportRouterCore {
       ? this.providersFor('createGroup').filter((provider) => providerPrimaryEligible(provider))
       : this.providersFor('createGroup');
     let unavailableError: unknown;
-    let operationError: unknown;
     for (const provider of providers) {
       const index = this.providers.indexOf(provider);
       try {
@@ -549,32 +581,16 @@ class TransportRouterCore {
           unavailableError = error;
           continue;
         }
-        if (this.shouldFallbackCreateGroupProvider(provider, error)) {
-          operationError = error;
-          logger.warn({ error, providerId: provider.id }, 'WhatsApp createGroup failed on provider; trying next socket provider');
-          continue;
-        }
+        // A create failure after provider dispatch may have lost a successful
+        // response. Never submit the same logical creation through another
+        // socket unless the provider proved it was unavailable before dispatch.
         throw error;
       }
-    }
-    if (operationError) {
-      throw operationError;
     }
     if (unavailableError) {
       throw unavailableError;
     }
     throw new TransportCapabilityError('createGroup', this.providers.map((entry) => entry.id));
-  }
-
-  private shouldFallbackCreateGroupProvider(provider: TransportProviderBinding, error: unknown): boolean {
-    if (this.mode !== 'hybrid' || !providerPrimaryEligible(provider)) {
-      return false;
-    }
-    const message = error instanceof Error ? error.message : String(error);
-    return /\bcreateGroup\b/i.test(message) ||
-      /info query returned status (?:400|429): (?:bad-request|rate-overlimit)/i.test(message) ||
-      /CreateGroupError/i.test(message) ||
-      /account_reachout_restricted/i.test(message);
   }
 
   private pollVoteReadbackProviders(): TransportProviderBinding[] {
@@ -735,6 +751,25 @@ class TransportRouterCore {
       }
       await provider.adapter.stop();
     }));
+    const failures = results.flatMap((result) => result.status === 'rejected' ? [result.reason] : []);
+    if (failures.length === 1) {
+      throw failures[0];
+    }
+    if (failures.length > 1) {
+      throw new AggregateError(failures, 'Multiple WhatsApp transport providers failed to stop.');
+    }
+  }
+
+  private async stopProvidersForShutdown(): Promise<void> {
+    const alreadyStopping = new Set(this.stoppingProviders.keys());
+    const providers = (this.startedProviders.length > 0
+      ? [...this.startedProviders].reverse()
+      : [...this.providers].reverse())
+      .filter((provider) => !alreadyStopping.has(provider));
+    const results = await Promise.allSettled([
+      ...this.stoppingProviders.values(),
+      this.stopStartedProviders(providers)
+    ]);
     const failures = results.flatMap((result) => result.status === 'rejected' ? [result.reason] : []);
     if (failures.length === 1) {
       throw failures[0];
@@ -918,7 +953,15 @@ class TransportRouterCore {
     }
     try {
       const resolvedArgs = await this.resolveIdentityAddressArguments(provider, methodName, args);
-      return await Reflect.apply(method, provider.adapter, resolvedArgs) as T;
+      try {
+        return await Reflect.apply(method, provider.adapter, resolvedArgs) as T;
+      } catch (error) {
+        throw normalizeStructuredTransportRateLimitError(error, {
+          providerId: provider.id,
+          method: methodName,
+          outcome: 'unknown'
+        });
+      }
     } finally {
       if (lazy) {
         this.noteProviderInvocationFinished(provider);

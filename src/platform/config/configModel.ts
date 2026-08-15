@@ -12,8 +12,14 @@ import {
   type TransportProviderId
 } from '../transport/capabilities';
 import type { TransportProviderMethodPolicy } from '../transport/methodPolicy';
+import {
+  DEFAULT_GROUP_CONTROL_GOVERNOR_POLICY,
+  validatePolicy as validateGroupControlGovernorPolicy,
+  type GroupControlGovernorPolicy
+} from '../transport/groupControlGovernor';
 
 export const CHAT_ARCHIVE_POLICY_SETTING_KEY = 'chatArchive.policy';
+export const GROUP_CONTROL_GOVERNOR_SETTING_KEY = 'transport.groupControlGovernor';
 
 export const RUNTIME_BINDING_BOOTSTRAP_KEYS = [
   'WA_AUTH_STRATEGY',
@@ -87,7 +93,41 @@ const chatArchivePolicySchema = z.object({
 
 const chatArchivePolicyInputSchema = chatArchivePolicySchema.strict();
 
+const groupControlGovernorPolicySchema = z.object({
+  mutationSpacingMs: z.number().int().min(250).max(60_000).optional(),
+  readSpacingMs: z.number().int().min(50).max(10_000).optional(),
+  spacingJitterMs: z.number().int().min(0).max(10_000).optional(),
+  baseCooldownMs: z.number().int().min(1_000).max(3_600_000).optional(),
+  maxCooldownMs: z.number().int().min(1_000).max(86_400_000).optional(),
+  cooldownJitterMs: z.number().int().min(0).max(60_000).optional(),
+  strikeResetAfterMs: z.number().int().min(60_000).max(86_400_000).optional(),
+  maxEligibilityWaitMs: z.number().int().min(0).max(60_000).optional()
+}).strict();
+
 const DEFAULT_RUNTIME_CONFIG_HOT_CACHE_TTL_MS = 5_000;
+
+export function groupControlGovernorPolicyFromSetting(value: unknown): GroupControlGovernorPolicy {
+  const configured = isRecord(value)
+    ? groupControlGovernorPolicySchema.parse(value)
+    : {};
+  return validateGroupControlGovernorPolicy({
+    mutationSpacingMs: configured.mutationSpacingMs ?? DEFAULT_GROUP_CONTROL_GOVERNOR_POLICY.mutationSpacingMs,
+    readSpacingMs: configured.readSpacingMs ?? DEFAULT_GROUP_CONTROL_GOVERNOR_POLICY.readSpacingMs,
+    spacingJitterMs: configured.spacingJitterMs ?? DEFAULT_GROUP_CONTROL_GOVERNOR_POLICY.spacingJitterMs,
+    baseCooldownMs: configured.baseCooldownMs ?? DEFAULT_GROUP_CONTROL_GOVERNOR_POLICY.baseCooldownMs,
+    maxCooldownMs: configured.maxCooldownMs ?? DEFAULT_GROUP_CONTROL_GOVERNOR_POLICY.maxCooldownMs,
+    cooldownJitterMs: configured.cooldownJitterMs ?? DEFAULT_GROUP_CONTROL_GOVERNOR_POLICY.cooldownJitterMs,
+    strikeResetAfterMs: configured.strikeResetAfterMs ?? DEFAULT_GROUP_CONTROL_GOVERNOR_POLICY.strikeResetAfterMs,
+    maxEligibilityWaitMs: configured.maxEligibilityWaitMs ?? DEFAULT_GROUP_CONTROL_GOVERNOR_POLICY.maxEligibilityWaitMs
+  });
+}
+
+/** Validates aggregate invariants for settings edited as individual controls. */
+export function validateRuntimeSettingValue(key: string, value: unknown): void {
+  if (key === GROUP_CONTROL_GOVERNOR_SETTING_KEY) {
+    groupControlGovernorPolicyFromSetting(value);
+  }
+}
 
 export interface RuntimeConfigServiceOptions {
   hotCacheTtlMs?: number | undefined;
@@ -130,6 +170,11 @@ export async function loadConfigWithDbOverrides(
 export class RuntimeConfigService {
   private chatArchivePolicyCache: { value: ChatArchivePolicy; expiresAtMs: number } | undefined;
   private chatArchivePolicyLoad: Promise<ChatArchivePolicy> | undefined;
+  private groupControlGovernorPolicyCache: {
+    value: GroupControlGovernorPolicy;
+    expiresAtMs: number;
+  } | undefined;
+  private groupControlGovernorPolicyLoad: Promise<GroupControlGovernorPolicy> | undefined;
 
   constructor(
     private readonly db: PrismaClient = prisma,
@@ -217,6 +262,41 @@ export class RuntimeConfigService {
       this.chatArchivePolicyLoad = undefined;
     }
     return parsed;
+  }
+
+  async groupControlGovernorPolicy(): Promise<GroupControlGovernorPolicy> {
+    const setting = await this.findSetting(GROUP_CONTROL_GOVERNOR_SETTING_KEY);
+    return groupControlGovernorPolicyFromSetting(setting?.valueJson);
+  }
+
+  async cachedGroupControlGovernorPolicy(): Promise<GroupControlGovernorPolicy> {
+    const ttlMs = this.hotCacheTtlMs();
+    if (ttlMs <= 0) {
+      return this.groupControlGovernorPolicy();
+    }
+    const now = this.now();
+    if (this.groupControlGovernorPolicyCache?.expiresAtMs &&
+      this.groupControlGovernorPolicyCache.expiresAtMs > now) {
+      return this.groupControlGovernorPolicyCache.value;
+    }
+    if (this.groupControlGovernorPolicyLoad) {
+      return this.groupControlGovernorPolicyLoad;
+    }
+    const load = this.groupControlGovernorPolicy()
+      .then((policy) => {
+        this.groupControlGovernorPolicyCache = {
+          value: policy,
+          expiresAtMs: this.now() + ttlMs
+        };
+        return policy;
+      })
+      .finally(() => {
+        if (this.groupControlGovernorPolicyLoad === load) {
+          this.groupControlGovernorPolicyLoad = undefined;
+        }
+      });
+    this.groupControlGovernorPolicyLoad = load;
+    return load;
   }
 
   async primaryTransportProvider(
