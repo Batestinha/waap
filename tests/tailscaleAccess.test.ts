@@ -1,7 +1,7 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { loadOperatorConsoleConfig } from '../src/platform/operatorConsole/config';
 import { TailscaleAccessService, type CommandResult, type RunCommand } from '../src/platform/operatorConsole/tailscaleAccess';
 
@@ -29,13 +29,18 @@ describe('tailscale operator-console access', () => {
       } as NodeJS.ProcessEnv
     });
     const calls: string[] = [];
-    const runCommand: RunCommand = async (_command, args) => {
+    const statusTimeouts: Array<number | undefined> = [];
+    let statusCalls = 0;
+    const runCommand: RunCommand = async (_command, args, options) => {
       const key = args.join(' ');
       calls.push(key);
       if (key === 'compose config --services') return ok('operator-console\ntailscale-operator-console\n');
       if (key === 'compose ps --status running tailscale-operator-console') return ok('tailscale-operator-console\n');
       if (key === 'compose logs --no-color --tail 80 tailscale-operator-console') return ok('');
       if (key.includes('tailscale --socket=/tmp/tailscaled.sock status --json')) {
+        statusTimeouts.push(options.timeoutMs);
+        statusCalls += 1;
+        if (statusCalls <= 2) return fail('failed to connect to local tailscaled; socket not ready\n');
         return ok(JSON.stringify({
           BackendState: 'Running',
           Self: {
@@ -48,11 +53,12 @@ describe('tailscale operator-console access', () => {
       if (key.includes('tailscale --socket=/tmp/tailscaled.sock serve status --json')) return ok('{"TCP":{"443":{"HTTPS":true}}}\n');
       if (key.includes('tailscale --socket=/tmp/tailscaled.sock serve --yes --bg --https=443 http://127.0.0.1:3100')) return ok('');
       if (key.includes('tailscale --socket=/tmp/tailscaled.sock serve --yes --http=80 off')) return ok('');
-      if (key === 'compose up -d tailscale-operator-console') return ok('');
+      if (key === 'compose up -d --force-recreate --no-deps tailscale-operator-console') return ok('');
       return ok('');
     };
+    const sleep = vi.fn(async () => undefined);
 
-    const service = new TailscaleAccessService(config, { runCommand, env: {} as NodeJS.ProcessEnv });
+    const service = new TailscaleAccessService(config, { runCommand, env: {} as NodeJS.ProcessEnv, sleep });
     const state = await service.connect();
 
     expect(state).toMatchObject({
@@ -64,15 +70,54 @@ describe('tailscale operator-console access', () => {
       publicOrigin: 'https://wa-bot-operator-console.example.ts.net'
     });
     expect(calls).toEqual(expect.arrayContaining([
-      'compose up -d tailscale-operator-console',
+      'compose up -d --force-recreate --no-deps tailscale-operator-console',
       'compose exec -T tailscale-operator-console tailscale --socket=/tmp/tailscaled.sock serve --yes --bg --https=443 http://127.0.0.1:3100',
       'compose exec -T tailscale-operator-console tailscale --socket=/tmp/tailscaled.sock serve --yes --http=80 off'
     ]));
+    expect(calls.filter((call) => call.startsWith('compose up '))).toEqual([
+      'compose up -d --force-recreate --no-deps tailscale-operator-console'
+    ]);
+    expect(sleep.mock.calls).toEqual([[250], [250]]);
+    expect(statusTimeouts.every((timeoutMs) => timeoutMs === 2_000)).toBe(true);
     const envText = readFileSync(path.join(repoRoot, '.env'), 'utf8');
     expect(envText).toContain('OPERATOR_CONSOLE_PUBLIC_ORIGIN=https://wa-bot-operator-console.example.ts.net');
     expect(envText).not.toContain('OPERATOR_CONSOLE_REMOTE_ENABLED');
     expect(envText).not.toContain('OPERATOR_CONSOLE_AUTH_REQUIRED');
     expect(config.allowedOrigins).toContain('https://wa-bot-operator-console.example.ts.net');
+  });
+
+  it('fails connect after a bounded daemon-readiness timeout', async () => {
+    const repoRoot = makeTempDir();
+    const config = loadOperatorConsoleConfig({
+      repoRoot,
+      env: {
+        OPERATOR_CONSOLE_HOST: '127.0.0.1',
+        OPERATOR_CONSOLE_ADMIN_TOKEN: 'configured-token'
+      } as NodeJS.ProcessEnv
+    });
+    const calls: string[] = [];
+    const runCommand: RunCommand = async (_command, args) => {
+      const key = args.join(' ');
+      calls.push(key);
+      if (key === 'compose up -d --force-recreate --no-deps tailscale-operator-console') return ok('');
+      if (key === 'compose exec -T tailscale-operator-console tailscale --socket=/tmp/tailscaled.sock status --json') {
+        return fail('failed to connect to local tailscaled; socket not ready\n');
+      }
+      return ok('');
+    };
+    const sleep = vi.fn(async () => undefined);
+    const service = new TailscaleAccessService(config, {
+      runCommand,
+      env: {} as NodeJS.ProcessEnv,
+      sleep
+    });
+
+    await expect(service.connect()).rejects.toThrow(
+      'Tailscale sidecar did not become ready: failed to connect to local tailscaled; socket not ready'
+    );
+    expect(calls.filter((call) => call.endsWith('tailscale --socket=/tmp/tailscaled.sock status --json'))).toHaveLength(20);
+    expect(sleep).toHaveBeenCalledTimes(19);
+    expect(calls.some((call) => call.includes('tailscale --socket=/tmp/tailscaled.sock up'))).toBe(false);
   });
 
   it('does not report an older HTTP-only Serve config as HTTPS serving', async () => {
@@ -137,7 +182,7 @@ describe('tailscale operator-console access', () => {
       calls.push(key);
       if (key === 'compose config --services') return ok('operator-console\ntailscale-operator-console\ntailscale-calendar-funnel\n');
       if (key === 'compose ps --status running tailscale-calendar-funnel') return ok('tailscale-calendar-funnel\n');
-      if (key === 'compose up -d tailscale-calendar-funnel') return ok('');
+      if (key === 'compose up -d --force-recreate --no-deps tailscale-calendar-funnel') return ok('');
       if (key.includes('tailscale --socket=/tmp/tailscaled.sock status --json')) {
         return ok(JSON.stringify({
           BackendState: 'Running',
@@ -178,12 +223,14 @@ describe('tailscale operator-console access', () => {
       path: feedPath
     });
     expect(calls).toContain(`compose exec -T tailscale-calendar-funnel tailscale --socket=/tmp/tailscaled.sock funnel --yes --bg --https=443 --set-path=${feedPath} http://127.0.0.1:3100${feedPath}`);
-    expect(calls).not.toContain('compose up -d tailscale-calendar-funnel');
+    expect(calls.filter((call) => call.startsWith('compose up '))).toEqual([
+      'compose up -d --force-recreate --no-deps tailscale-calendar-funnel'
+    ]);
     expect(calls.some((call) => call.includes('serve --yes --bg --https=443 http://127.0.0.1:3100'))).toBe(false);
     expect(readFileSync(path.join(repoRoot, '.env'), 'utf8')).toContain('OPERATOR_CONSOLE_PUBLIC_ORIGIN=http://localhost:3100');
   });
 
-  it('starts the sidecar before configuring calendar Funnel when it is stopped', async () => {
+  it('recreates the sidecar without dependencies before configuring calendar Funnel when it is stopped', async () => {
     const repoRoot = makeTempDir();
     writeFileSync(path.join(repoRoot, '.env'), [
       'OPERATOR_CONSOLE_HOST=0.0.0.0',
@@ -208,7 +255,7 @@ describe('tailscale operator-console access', () => {
       calls.push(key);
       if (key === 'compose config --services') return ok('operator-console\ntailscale-operator-console\ntailscale-calendar-funnel\n');
       if (key === 'compose ps --status running tailscale-calendar-funnel') return ok(running ? 'tailscale-calendar-funnel\n' : '');
-      if (key === 'compose up -d tailscale-calendar-funnel') {
+      if (key === 'compose up -d --force-recreate --no-deps tailscale-calendar-funnel') {
         running = true;
         return ok('');
       }
@@ -244,7 +291,52 @@ describe('tailscale operator-console access', () => {
       privateUrl: feedUrl,
       publicUrl: `https://wa-bot-calendar.example.ts.net${feedPath}?token=calendar-token`
     });
-    expect(calls).toContain('compose up -d tailscale-calendar-funnel');
+    expect(calls.filter((call) => call.startsWith('compose up '))).toEqual([
+      'compose up -d --force-recreate --no-deps tailscale-calendar-funnel'
+    ]);
+  });
+
+  it('reports a bounded daemon-readiness timeout when ensuring calendar Funnel', async () => {
+    const repoRoot = makeTempDir();
+    const config = loadOperatorConsoleConfig({
+      repoRoot,
+      env: {
+        OPERATOR_CONSOLE_HOST: '127.0.0.1',
+        OPERATOR_CONSOLE_ADMIN_TOKEN: 'configured-token'
+      } as NodeJS.ProcessEnv
+    });
+    const feedPath = '/api/v1/plugins/official.community-events/calendar/runtime-1/scope-1/events.ics';
+    const feedUrl = `http://localhost:3100${feedPath}?token=calendar-token`;
+    const calls: string[] = [];
+    const runCommand: RunCommand = async (_command, args) => {
+      const key = args.join(' ');
+      calls.push(key);
+      if (key === 'compose config --services') return ok('operator-console\ntailscale-calendar-funnel\n');
+      if (key === 'compose up -d --force-recreate --no-deps tailscale-calendar-funnel') return ok('');
+      if (key === 'compose ps --status running tailscale-calendar-funnel') return ok('tailscale-calendar-funnel\n');
+      if (key === 'compose exec -T tailscale-calendar-funnel tailscale --socket=/tmp/tailscaled.sock status --json') {
+        return fail('failed to connect to local tailscaled; socket not ready\n');
+      }
+      return ok('');
+    };
+    const sleep = vi.fn(async () => undefined);
+
+    const state = await new TailscaleAccessService(config, {
+      runCommand,
+      env: {} as NodeJS.ProcessEnv,
+      sleep
+    }).ensureCalendarFunnel(feedUrl);
+
+    expect(state).toMatchObject({
+      available: true,
+      running: true,
+      funnel: false,
+      message: 'Tailscale sidecar did not become ready for calendar Funnel.',
+      lastError: 'failed to connect to local tailscaled; socket not ready'
+    });
+    expect(calls.filter((call) => call.endsWith('tailscale --socket=/tmp/tailscaled.sock status --json'))).toHaveLength(20);
+    expect(sleep).toHaveBeenCalledTimes(19);
+    expect(calls.some((call) => call.includes(' funnel --yes '))).toBe(false);
   });
 
   it('reads calendar Funnel state without starting or configuring the sidecar', async () => {
@@ -487,6 +579,73 @@ describe('tailscale operator-console access', () => {
     const envText = readFileSync(path.join(repoRoot, '.env'), 'utf8');
     expect(envText).toContain('TAILSCALE_OPERATOR_START_ON_BOOT=false');
     expect(envText).toContain('TAILSCALE_OPERATOR_RESTART_POLICY=no');
+  });
+
+  it('recreates only the Tailscale sidecar when start-on-boot is enabled', async () => {
+    const repoRoot = makeTempDir();
+    const config = loadOperatorConsoleConfig({
+      repoRoot,
+      env: {
+        OPERATOR_CONSOLE_HOST: '127.0.0.1',
+        OPERATOR_CONSOLE_ADMIN_TOKEN: 'configured-token'
+      } as NodeJS.ProcessEnv
+    });
+    const calls: string[] = [];
+    const runCommand: RunCommand = async (_command, args) => {
+      const key = args.join(' ');
+      calls.push(key);
+      if (key === 'compose config --services') return ok('postgres\nredis\noperator-console\ntailscale-operator-console\n');
+      if (key === 'compose up -d --force-recreate --no-deps tailscale-operator-console') return ok('');
+      return ok('');
+    };
+
+    const result = await new TailscaleAccessService(config, {
+      runCommand,
+      env: { TAILSCALE_OPERATOR_START_ON_BOOT: 'true' } as NodeJS.ProcessEnv
+    }).startOnBootIfEnabled();
+
+    expect(result).toEqual({
+      enabled: true,
+      started: true,
+      message: 'Tailscale sidecar started on operator-console boot.'
+    });
+    expect(calls.filter((call) => call.startsWith('compose up '))).toEqual([
+      'compose up -d --force-recreate --no-deps tailscale-operator-console'
+    ]);
+  });
+
+  it('does not report start-on-boot success when the Tailscale daemon stays unavailable', async () => {
+    const repoRoot = makeTempDir();
+    const config = loadOperatorConsoleConfig({
+      repoRoot,
+      env: {
+        OPERATOR_CONSOLE_HOST: '127.0.0.1',
+        OPERATOR_CONSOLE_ADMIN_TOKEN: 'configured-token'
+      } as NodeJS.ProcessEnv
+    });
+    const runCommand: RunCommand = async (_command, args) => {
+      const key = args.join(' ');
+      if (key === 'compose config --services') return ok('operator-console\ntailscale-operator-console\n');
+      if (key === 'compose up -d --force-recreate --no-deps tailscale-operator-console') return ok('');
+      if (key === 'compose exec -T tailscale-operator-console tailscale --socket=/tmp/tailscaled.sock status --json') {
+        return fail('failed to connect to local tailscaled; socket not ready\n');
+      }
+      return ok('');
+    };
+    const sleep = vi.fn(async () => undefined);
+
+    const result = await new TailscaleAccessService(config, {
+      runCommand,
+      env: { TAILSCALE_OPERATOR_START_ON_BOOT: 'true' } as NodeJS.ProcessEnv,
+      sleep
+    }).startOnBootIfEnabled();
+
+    expect(result).toEqual({
+      enabled: true,
+      started: false,
+      message: 'Tailscale sidecar did not become ready: failed to connect to local tailscaled; socket not ready'
+    });
+    expect(sleep).toHaveBeenCalledTimes(19);
   });
 });
 

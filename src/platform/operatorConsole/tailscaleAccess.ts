@@ -25,6 +25,9 @@ const TAILSCALE_SERVE_HTTPS_PORT = 443;
 const TAILSCALE_CALENDAR_FUNNEL_HTTPS_PORT = 443;
 const TAILSCALE_LEGACY_SERVE_HTTP_PORT = 80;
 const TAILSCALE_SERVE_TIMEOUT_MS = 20_000;
+const TAILSCALE_STATUS_TIMEOUT_MS = 2_000;
+const TAILSCALE_DAEMON_READY_ATTEMPTS = 20;
+const TAILSCALE_DAEMON_READY_INTERVAL_MS = 250;
 const LOGIN_URL_PATTERN = /https:\/\/login\.tailscale\.com\/[A-Za-z0-9/?=._~:+-]+/;
 const EVENTS_CALENDAR_FEED_PATH_PATTERN = /^\/api\/v1\/plugins\/official\.community-events\/calendar\/[^/?]+\/[^/?]+\/[^/?]+\.ics$/;
 
@@ -43,6 +46,7 @@ export type RunCommand = (
 export interface TailscaleAccessServiceDeps {
   runCommand?: RunCommand | undefined;
   env?: NodeJS.ProcessEnv | undefined;
+  sleep?: ((delayMs: number) => Promise<void>) | undefined;
 }
 
 interface ParsedTailscaleStatus {
@@ -60,10 +64,12 @@ interface ComposeServiceAvailability {
 export class TailscaleAccessService {
   private readonly runCommand: RunCommand;
   private readonly env: NodeJS.ProcessEnv;
+  private readonly sleep: (delayMs: number) => Promise<void>;
 
   constructor(private readonly config: OperatorConsoleConfig, deps: TailscaleAccessServiceDeps = {}) {
     this.runCommand = deps.runCommand ?? defaultRunCommand;
     this.env = deps.env ?? process.env;
+    this.sleep = deps.sleep ?? defaultSleep;
   }
 
   async state(): Promise<TailscaleAccessState> {
@@ -119,7 +125,11 @@ export class TailscaleAccessService {
       throw new Error('Configure OPERATOR_CONSOLE_ADMIN_TOKEN and require token auth before enabling Tailscale access.');
     }
 
-    await this.runCompose(['up', '-d', SERVICE_NAME]);
+    await this.recreateNetworkNamespaceSidecar(SERVICE_NAME);
+    const readiness = await this.waitForTailscaleDaemon(SERVICE_NAME);
+    if (readiness.status !== 0) {
+      throw new Error(`Tailscale sidecar did not become ready: ${readinessError(readiness)}`);
+    }
     let status = await this.tailscaleStatus();
     let loginUrl: string | null = null;
 
@@ -232,20 +242,28 @@ export class TailscaleAccessService {
       });
     }
 
-    let running = await this.serviceRunning(CALENDAR_FUNNEL_SERVICE_NAME);
-    if (!running) {
-      const started = await this.runCompose(['up', '-d', CALENDAR_FUNNEL_SERVICE_NAME], { rejectOnError: false });
-      running = await this.serviceRunning(CALENDAR_FUNNEL_SERVICE_NAME);
-      if (started.status !== 0 || !running) {
-        return this.baseCalendarFunnelState({
-          available: true,
-          running,
-          privateUrl: calendarUrl.toString(),
-          path: calendarUrl.pathname,
-          message: 'Tailscale sidecar could not be started for calendar Funnel.',
-          lastError: combinedOutput(started) || 'Tailscale sidecar is not running.'
-        });
-      }
+    const started = await this.recreateNetworkNamespaceSidecar(CALENDAR_FUNNEL_SERVICE_NAME, { rejectOnError: false });
+    const running = await this.serviceRunning(CALENDAR_FUNNEL_SERVICE_NAME);
+    if (started.status !== 0 || !running) {
+      return this.baseCalendarFunnelState({
+        available: true,
+        running,
+        privateUrl: calendarUrl.toString(),
+        path: calendarUrl.pathname,
+        message: 'Tailscale sidecar could not be started for calendar Funnel.',
+        lastError: combinedOutput(started) || 'Tailscale sidecar is not running.'
+      });
+    }
+    const readiness = await this.waitForTailscaleDaemon(CALENDAR_FUNNEL_SERVICE_NAME);
+    if (readiness.status !== 0) {
+      return this.baseCalendarFunnelState({
+        available: true,
+        running: true,
+        privateUrl: calendarUrl.toString(),
+        path: calendarUrl.pathname,
+        message: 'Tailscale sidecar did not become ready for calendar Funnel.',
+        lastError: readinessError(readiness)
+      });
     }
 
     let status = await this.tailscaleStatus(CALENDAR_FUNNEL_SERVICE_NAME);
@@ -525,11 +543,21 @@ export class TailscaleAccessService {
           : 'Tailscale sidecar service is not present in the Compose file.'
       };
     }
-    const result = await this.runCompose(['up', '-d', SERVICE_NAME], { rejectOnError: false });
+    const result = await this.recreateNetworkNamespaceSidecar(SERVICE_NAME, { rejectOnError: false });
+    if (result.status !== 0) {
+      return {
+        enabled: true,
+        started: false,
+        message: combinedOutput(result)
+      };
+    }
+    const readiness = await this.waitForTailscaleDaemon(SERVICE_NAME);
     return {
       enabled: true,
-      started: result.status === 0,
-      message: result.status === 0 ? 'Tailscale sidecar started on operator-console boot.' : combinedOutput(result)
+      started: readiness.status === 0,
+      message: readiness.status === 0
+        ? 'Tailscale sidecar started on operator-console boot.'
+        : `Tailscale sidecar did not become ready: ${readinessError(readiness)}`
     };
   }
 
@@ -558,9 +586,7 @@ export class TailscaleAccessService {
   }
 
   private async tailscaleStatus(serviceName = SERVICE_NAME): Promise<ParsedTailscaleStatus> {
-    const result = await this.runCompose(['exec', '-T', serviceName, 'tailscale', TAILSCALE_SOCKET_ARG, 'status', '--json'], {
-      rejectOnError: false
-    });
+    const result = await this.tailscaleStatusResult(serviceName);
     if (result.status !== 0) {
       return { loggedIn: false, tailscaleIp: null, dnsName: null, authUrl: null };
     }
@@ -697,6 +723,34 @@ export class TailscaleAccessService {
     return this.run(command, options);
   }
 
+  private async recreateNetworkNamespaceSidecar(
+    serviceName: string,
+    options: { rejectOnError?: boolean; timeoutMs?: number | undefined } = {}
+  ): Promise<CommandResult> {
+    return this.runCompose(['up', '-d', '--force-recreate', '--no-deps', serviceName], options);
+  }
+
+  private async waitForTailscaleDaemon(serviceName: string): Promise<CommandResult> {
+    let result: CommandResult = { status: 1, stdout: '', stderr: '' };
+    for (let attempt = 0; attempt < TAILSCALE_DAEMON_READY_ATTEMPTS; attempt += 1) {
+      result = await this.tailscaleStatusResult(serviceName);
+      if (result.status === 0) {
+        return result;
+      }
+      if (attempt + 1 < TAILSCALE_DAEMON_READY_ATTEMPTS) {
+        await this.sleep(TAILSCALE_DAEMON_READY_INTERVAL_MS);
+      }
+    }
+    return result;
+  }
+
+  private tailscaleStatusResult(serviceName: string): Promise<CommandResult> {
+    return this.runCompose(['exec', '-T', serviceName, 'tailscale', TAILSCALE_SOCKET_ARG, 'status', '--json'], {
+      rejectOnError: false,
+      timeoutMs: TAILSCALE_STATUS_TIMEOUT_MS
+    });
+  }
+
   private async run(command: CommandSpec, options: { rejectOnError?: boolean; timeoutMs?: number | undefined }): Promise<CommandResult> {
     const result = await this.runCommand(command.command, command.args, {
       cwd: this.config.repoRoot,
@@ -791,6 +845,14 @@ function defaultRunCommand(
       });
     });
   });
+}
+
+function defaultSleep(delayMs: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, delayMs));
+}
+
+function readinessError(result: CommandResult): string {
+  return combinedOutput(result) || `Tailscale status exited with status ${result.status}`;
 }
 
 function normalizeDnsName(value: string | undefined): string | null {
