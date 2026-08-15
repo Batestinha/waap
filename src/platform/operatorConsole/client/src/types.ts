@@ -443,12 +443,53 @@ export interface TransportProviderStatus {
   message?: string;
 }
 
+export interface GroupControlGovernorStatus {
+  accountId: string;
+  closed: boolean;
+  queued: {
+    total: number;
+    mutations: number;
+    reads: number;
+  };
+  inFlight?: {
+    method: string;
+    priority: 'mutation' | 'read';
+    startedAtMs: number;
+  };
+  waiting?: {
+    method: string;
+    priority: 'mutation' | 'read';
+  };
+  nextDispatchAtMs?: number;
+  cooldown?: {
+    untilMs: number;
+    strikeCount: number;
+    lastRateLimitAtMs: number;
+  };
+  cooldownPersistence: {
+    state: 'healthy' | 'degraded';
+    lastSuccessAtMs?: number;
+    lastFailureAtMs?: number;
+  };
+  counters: {
+    bypassed: number;
+    queued: number;
+    dispatched: number;
+    completed: number;
+    failed: number;
+    providerRateLimits: number;
+    localDeferrals: number;
+    cooldownStoreFailures: number;
+  };
+}
+
 export interface TransportStatusSnapshot {
   mode: TransportRuntimeMode;
   activeProviderId?: TransportProviderRuntimeId;
   fallbackActive: boolean;
   fallbackReason?: string;
   components: TransportProviderStatus[];
+  groupControlGovernor?: GroupControlGovernorStatus;
 }
 
 export interface RemoteAccessState {

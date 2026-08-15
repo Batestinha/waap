@@ -1,4 +1,7 @@
 import type { ControlSchemaMetadata } from './controlCatalog/types';
+import type { GroupControlGovernorStatus } from '../transport/groupControlGovernor';
+
+export type { GroupControlGovernorStatus } from '../transport/groupControlGovernor';
 
 export interface OperatorConsoleConfig {
   host: string;
@@ -398,6 +401,7 @@ export interface TransportStatusSnapshot {
   fallbackActive: boolean;
   fallbackReason?: string | undefined;
   components: TransportProviderStatus[];
+  groupControlGovernor?: GroupControlGovernorStatus | undefined;
 }
 
 export interface PluginRuntimeActivationSnapshot {

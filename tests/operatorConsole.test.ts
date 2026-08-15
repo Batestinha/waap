@@ -165,6 +165,8 @@ describe('operator console', () => {
       'platform-language',
       'chat-archive',
       'whatsapp-accounts-providers',
+      'group-control-traffic',
+      'group-control-governor-status',
       'container-runtime',
       'whatsapp-web',
       'scopes',
@@ -265,6 +267,8 @@ describe('operator console', () => {
     expect(manifest.modules.flatMap((module) => module.pages).filter((page) => page.navParentId === 'whatsapp-accounts-providers').map((page) => page.title)).toEqual([
       'Language',
       'Chat Archive',
+      'Group Control Traffic',
+      'Group Control Status',
       'Bot containers',
       'WhatsApp Web',
       'Scopes',
@@ -309,6 +313,21 @@ describe('operator console', () => {
       path: '/platform/whatsapp-accounts-providers',
       navGroup: { label: 'Platform' },
       refreshIntervalMs: 5000
+    });
+    expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'group-control-traffic')).toMatchObject({
+      title: 'Group Control Traffic',
+      renderer: 'controls',
+      controlFilter: { domains: ['whatsapp-accounts-providers'] },
+      runtimeContext: 'single-required',
+      navParentId: 'whatsapp-accounts-providers'
+    });
+    expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'group-control-governor-status')).toMatchObject({
+      title: 'Group Control Status',
+      renderer: 'workbench',
+      apiPath: '/api/v1/group-control-governor/status',
+      runtimeContext: 'single-required',
+      refreshIntervalMs: 5000,
+      navParentId: 'whatsapp-accounts-providers'
     });
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).not.toContain('whatsapp-sessions');
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).not.toContain('providers');
@@ -380,6 +399,85 @@ describe('operator console', () => {
         status: 'implemented'
       })
     ]));
+  });
+
+  it('serves selected-runtime group-control governor status through the metadata page route', async () => {
+    const routes = new Map<string, (request: { query?: unknown }) => Promise<unknown>>();
+    const server = {
+      get: vi.fn((route: string, handler: (request: { query?: unknown }) => Promise<unknown>) => {
+        routes.set(`GET ${route}`, handler);
+      }),
+      post: vi.fn(),
+      patch: vi.fn(),
+      delete: vi.fn()
+    };
+    const runtime = {
+      runtimeBindingId: 'runtime-1',
+      runtimeBindingDisplayName: 'Lisbon Bot',
+      whatsAppAccountId: 'account-1',
+      whatsAppAccountDisplayName: 'Magnelson',
+      whatsAppAccountFormattedPhoneNumber: '+351 912 345 678',
+      whatsAppAccountWid: '351912345678@c.us',
+      envFile: '.env.runtime-1'
+    };
+    const accountRuntimes = {
+      runtimeStatesForRuntimeBindings: vi.fn(async () => [runtime]),
+      whatsappConnectionStatus: vi.fn(async () => ({
+        runtimeStatus: {
+          state: 'ready',
+          transport: {
+            groupControlGovernor: {
+              accountId: 'account-1',
+              closed: false,
+              queued: { total: 1, mutations: 1, reads: 0 },
+              waiting: { method: 'addParticipant', priority: 'mutation' },
+              nextDispatchAtMs: 4_102_444_790_000,
+              cooldown: {
+                untilMs: 4_102_444_800_000,
+                strikeCount: 2,
+                lastRateLimitAtMs: 4_102_444_700_000
+              },
+              cooldownPersistence: { state: 'healthy', lastSuccessAtMs: 4_102_444_700_000 },
+              counters: {
+                bypassed: 0,
+                queued: 2,
+                dispatched: 1,
+                completed: 0,
+                failed: 1,
+                providerRateLimits: 1,
+                localDeferrals: 0,
+                cooldownStoreFailures: 0
+              }
+            }
+          }
+        },
+        runtimeStatusError: null
+      }))
+    };
+    const module = createDefaultOperatorConsoleModules()
+      .find((candidate) => candidate.manifest.id === 'whatsapp-accounts-providers');
+    expect(module).toBeDefined();
+    module!.registerRoutes(server as never, { accountRuntimes } as never);
+
+    const handler = routes.get('GET /api/v1/group-control-governor/status');
+    expect(handler).toBeDefined();
+    await expect(handler!({ query: { runtimeBindingId: 'runtime-1' } })).resolves.toMatchObject({
+      account: {
+        label: 'Lisbon Bot',
+        runtimeBindingId: 'runtime-1',
+        whatsAppAccountId: 'account-1',
+        connectionState: 'ready'
+      },
+      governor: {
+        state: 'cooldown',
+        queue: { total: 1, mutations: 1, reads: 0 },
+        currentOperation: { method: 'addParticipant', priority: 'mutation' },
+        providerCooldown: { active: true, strikeCount: 2 },
+        cooldownPersistence: { state: 'healthy' }
+      }
+    });
+    expect(accountRuntimes.runtimeStatesForRuntimeBindings).toHaveBeenCalledWith(['runtime-1']);
+    expect(accountRuntimes.whatsappConnectionStatus).toHaveBeenCalledWith('.env.runtime-1');
   });
 
   it('builds an actionable operator-console overview from runtime, plugin, and audit signals', () => {
@@ -4754,6 +4852,10 @@ describe('operator console', () => {
 
   it('auto-saves ordinary catalog controls without reloading the page', () => {
     const app = operatorClientSource();
+    const controlsPage = readFileSync(
+      path.resolve('src/platform/operatorConsole/client/src/pages/runtime/ControlsPage.tsx'),
+      'utf8'
+    );
 
     expect(app).toContain('function ControlField');
     expect(app).toContain('onCommit={(value) => void input.save(value)}');
@@ -4768,6 +4870,12 @@ describe('operator console', () => {
     expect(app).toContain('descriptor.dangerous');
     expect(app).toContain("...(confirmed ? { confirm: true } : {})");
     expect(app).not.toContain('window.location.reload');
+    expect(app).toContain('const savedDraft = controlDraft(savedControl)');
+    expect(app).toContain('baselineDraft.current = savedDraft');
+    expect(app).toContain('setDraft(baselineDraft.current)');
+    expect(app).not.toContain('const currentBaseline = controlDraft(props.control)');
+    expect(controlsPage).toContain('onChanged={() => undefined}');
+    expect(controlsPage).not.toContain('onChanged={state.reload}');
   });
 
   it('uses the React login route for entry auth without legacy login assets', () => {

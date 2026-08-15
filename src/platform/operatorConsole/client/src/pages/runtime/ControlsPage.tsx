@@ -26,7 +26,7 @@ export function ControlsPage(props: RoutedPageProps): ReactElement {
               <SchemaForm
                 controls={data.controls.filter((control) => controlMatchesFilter(control, props.page.controlFilter))}
                 {...(runtimeBindingId ? { runtimeBindingId } : {})}
-                onChanged={state.reload}
+                onChanged={() => undefined}
                 onMessage={(type, content) => void message[type](content)}
               />
             )}

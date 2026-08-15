@@ -508,6 +508,58 @@ describe('operator console container runtime catalog', () => {
       scopeIds: ['scope-1'],
       retentionDays: 45
     });
+    expect(db.$executeRaw).toHaveBeenCalledTimes(3);
+  });
+
+  it('prefers and merges the account RuntimeSetting when a global fallback also exists', async () => {
+    const timestamp = new Date('2026-06-16T10:00:00Z');
+    const db = fakeDb({
+      runtimeSetting: {
+        valueJson: { archivePrivateChats: false, retentionDays: 45 },
+        updatedAt: timestamp,
+        importedFromEnvAt: null
+      },
+      globalRuntimeSetting: {
+        valueJson: { archivePrivateChats: true, scopeIds: ['global-scope'] },
+        updatedAt: timestamp,
+        importedFromEnvAt: null
+      }
+    });
+    const { service } = fixture({ db });
+
+    await expect(service.controlValue(
+      'runtime.chatArchive.archivePrivateChats',
+      SELECTED_RUNTIME
+    )).resolves.toMatchObject({ effectiveValue: false, source: 'db' });
+    await service.patchControl('runtime.chatArchive.scopeIds', {
+      ...SELECTED_RUNTIME,
+      value: ['account-scope']
+    });
+
+    expect(db.state.runtimeSetting?.valueJson).toEqual({
+      archivePrivateChats: false,
+      retentionDays: 45,
+      scopeIds: ['account-scope']
+    });
+    expect(db.state.runtimeSetting?.valueJson).not.toMatchObject({ scopeIds: ['global-scope'] });
+  });
+
+  it('rejects group-control cooldown edits that violate aggregate policy invariants', async () => {
+    const highBaseDb = fakeDb();
+    const { service: highBaseService } = fixture({ db: highBaseDb });
+    await expect(highBaseService.patchControl(
+      'runtime.transport.groupControlGovernor.baseCooldownMs',
+      { ...SELECTED_RUNTIME, value: 1_000_000 }
+    )).rejects.toThrow('maximum cooldown must be at least the base cooldown');
+    expect(highBaseDb.state.runtimeSetting).toBeNull();
+
+    const lowMaximumDb = fakeDb();
+    const { service: lowMaximumService } = fixture({ db: lowMaximumDb });
+    await expect(lowMaximumService.patchControl(
+      'runtime.transport.groupControlGovernor.maxCooldownMs',
+      { ...SELECTED_RUNTIME, value: 30_000 }
+    )).rejects.toThrow('maximum cooldown must be at least the base cooldown');
+    expect(lowMaximumDb.state.runtimeSetting).toBeNull();
   });
 
   it('rejects invalid port, URL, and short secret values', async () => {
@@ -1998,6 +2050,7 @@ async function waitFor(predicate: () => boolean): Promise<void> {
 function fakeDb(seed: {
   runtimeBindingConfig?: { configJson: Record<string, unknown>; updatedAt: Date; importedFromEnvAt: Date | null } | null;
   runtimeSetting?: { valueJson: Record<string, unknown>; updatedAt: Date; importedFromEnvAt: Date | null } | null;
+  globalRuntimeSetting?: { valueJson: Record<string, unknown>; updatedAt: Date; importedFromEnvAt: Date | null } | null;
   whatsAppAccounts?: Array<{
     id: string;
     identityId?: string | null | undefined;
@@ -2045,6 +2098,7 @@ function fakeDb(seed: {
   const state: {
     runtimeBindingConfig: typeof seed.runtimeBindingConfig;
     runtimeSetting: typeof seed.runtimeSetting;
+    globalRuntimeSetting: typeof seed.globalRuntimeSetting;
     botSetting?: { valueJson: unknown; updatedAt: Date } | undefined;
     whatsAppSessions: Array<{
       id: string;
@@ -2117,6 +2171,7 @@ function fakeDb(seed: {
   } = {
     runtimeBindingConfig: seed.runtimeBindingConfig ?? null,
     runtimeSetting: seed.runtimeSetting ?? null,
+    globalRuntimeSetting: seed.globalRuntimeSetting ?? null,
     whatsAppSessions: [],
     whatsAppAccounts: seed.whatsAppAccounts ?? [],
     runtimeBindings: [],
@@ -2444,7 +2499,8 @@ function fakeDb(seed: {
       }
     },
     runtimeSetting: {
-      findFirst: async () => state.runtimeSetting,
+      findUnique: async () => state.runtimeSetting,
+      findFirst: async () => state.globalRuntimeSetting,
       upsert: async (input: { create: { valueJson: Record<string, unknown> }; update: { valueJson: Record<string, unknown> } }) => {
         state.runtimeSetting = {
           valueJson: input.update.valueJson ?? input.create.valueJson,

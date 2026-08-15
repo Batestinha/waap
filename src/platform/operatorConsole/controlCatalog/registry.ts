@@ -7,7 +7,7 @@ import type { OperatorConsoleCommandSummary, OperatorConsoleConfig } from '../ty
 import { composeEnvFileArgs, dockerComposeCommand } from '../processUtils';
 import { prisma } from '../../db/prisma';
 import { type AppConfig, loadConfig } from '../../config/runtimeConfig';
-import { CHAT_ARCHIVE_POLICY_SETTING_KEY } from '../../config/configModel';
+import { validateRuntimeSettingValue } from '../../config/configModel';
 import { BotSettingsService, OPERATOR_CONSOLE_START_ON_BOOT_SETTING_KEY } from '../../settings';
 import { BUNDLED_OFFICIAL_PLUGIN_CONTROLS, OFFICIAL_CATALOG_PLUGIN_CONTROLS } from '../../../plugins/official';
 import { eventProfilePermission, parseEventsConfig } from '../../../plugins/official/community-events/config';
@@ -165,7 +165,7 @@ export class ControlCatalogService {
         await this.patchRuntimeBindingConfig(descriptor.storage.key, value, patch);
         break;
       case 'runtime-setting':
-        await this.patchRuntimeSetting(descriptor.storage.key, descriptor.storage.path, value, patch);
+        await this.patchRuntimeSetting(descriptor, value, patch);
         break;
       case 'bot-setting':
         await this.patchBotSetting(descriptor, value);
@@ -212,9 +212,7 @@ export class ControlCatalogService {
         const runtime = await this.runtimeControlContext(context);
         const row = await this.findRuntimeSetting(descriptor.storage.key, runtime.whatsAppAccountId);
         const configured = isRecord(row?.valueJson) ? row.valueJson : {};
-        return descriptor.storage.path
-          ? mutationStateAtPath(configured, descriptor.storage.path)
-          : { configured: Boolean(row), value: cloneMutationValue(configured) };
+        return mutationStateAtPath(configured, descriptor.storage.path);
       }
       case 'bot-setting': {
         const row = await this.db.botSetting.findUnique({ where: { key: descriptor.storage.key } });
@@ -370,11 +368,13 @@ export class ControlCatalogService {
   }
 
   private async readRuntimeSetting(descriptor: ControlDescriptor, context: ControlReadContext): Promise<ControlValueResponse> {
+    if (descriptor.storage.kind !== 'runtime-setting') {
+      throw new Error(`Control ${descriptor.id} is not backed by a runtime setting.`);
+    }
     const runtime = await this.runtimeControlContext(context);
-    const setting = await this.findRuntimeSetting(CHAT_ARCHIVE_POLICY_SETTING_KEY, runtime.whatsAppAccountId);
+    const setting = await this.findRuntimeSetting(descriptor.storage.key, runtime.whatsAppAccountId);
     const configured = isRecord(setting?.valueJson) ? setting.valueJson : {};
-    const path = descriptor.storage.kind === 'runtime-setting' ? descriptor.storage.path : undefined;
-    const dbOverride = path ? getPath(configured, path) : configured;
+    const dbOverride = getPath(configured, descriptor.storage.path);
     const fallback = descriptor.defaultValue;
     const effective = dbOverride ?? fallback;
     return this.valueResponse(descriptor, effective, dbOverride !== undefined ? 'db' : 'default', {
@@ -659,31 +659,40 @@ export class ControlCatalogService {
     });
   }
 
-  private async patchRuntimeSetting(key: string, path: string | undefined, value: unknown, context: PatchControlInput): Promise<void> {
-    const runtime = await this.runtimeControlContext(context);
-    const existing = await this.findRuntimeSetting(key, runtime.whatsAppAccountId);
-    const next = { ...(isRecord(existing?.valueJson) ? existing.valueJson : {}) };
-    if (path) {
-      setPath(next, path, value);
+  private async patchRuntimeSetting(descriptor: ControlDescriptor, value: unknown, context: PatchControlInput): Promise<void> {
+    if (descriptor.storage.kind !== 'runtime-setting') {
+      throw new Error(`Control ${descriptor.id} is not backed by a runtime setting.`);
     }
-    await this.db.runtimeSetting.upsert({
-      where: {
-        whatsAppAccountId_key: {
+    const { key, path } = descriptor.storage;
+    const runtime = await this.runtimeControlContext(context);
+    const lockKey = `operator-console:runtime-setting:${runtime.whatsAppAccountId}:${key}`;
+    await this.db.$transaction(async (tx) => {
+      await tx.$executeRaw(
+        Prisma.sql`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 6912473::bigint))`
+      );
+      const existing = await this.findRuntimeSetting(key, runtime.whatsAppAccountId, tx);
+      const nextRecord = { ...(isRecord(existing?.valueJson) ? existing.valueJson : {}) };
+      setPath(nextRecord, path, value);
+      validateRuntimeSettingValue(key, nextRecord);
+      await tx.runtimeSetting.upsert({
+        where: {
+          whatsAppAccountId_key: {
+            whatsAppAccountId: runtime.whatsAppAccountId,
+            key
+          }
+        },
+        create: {
           whatsAppAccountId: runtime.whatsAppAccountId,
-          key
+          key,
+          valueJson: nextRecord as Prisma.InputJsonObject,
+          restartRequirement: ConfigRestartRequirement.NO_RESTART,
+          description: runtimeSettingDescription(key)
+        },
+        update: {
+          valueJson: nextRecord as Prisma.InputJsonObject,
+          restartRequirement: ConfigRestartRequirement.NO_RESTART
         }
-      },
-      create: {
-        whatsAppAccountId: runtime.whatsAppAccountId,
-        key,
-        valueJson: next as Prisma.InputJsonObject,
-        restartRequirement: ConfigRestartRequirement.NO_RESTART,
-        description: 'Live chat archive policy for this account.'
-      },
-      update: {
-        valueJson: next as Prisma.InputJsonObject,
-        restartRequirement: ConfigRestartRequirement.NO_RESTART
-      }
+      });
     });
   }
 
@@ -928,25 +937,43 @@ export class ControlCatalogService {
     };
   }
 
-  private async findRuntimeSetting(key: string, whatsAppAccountId: string) {
-    return this.db.runtimeSetting.findFirst({
+  private async findRuntimeSetting(
+    key: string,
+    whatsAppAccountId: string,
+    client: Pick<PrismaClient, 'runtimeSetting'> = this.db
+  ) {
+    const accountSetting = await client.runtimeSetting.findUnique({
+      where: {
+        whatsAppAccountId_key: {
+          whatsAppAccountId,
+          key
+        }
+      }
+    });
+    if (accountSetting) {
+      return accountSetting;
+    }
+    return client.runtimeSetting.findFirst({
       where: {
         key,
-        OR: [
-          { whatsAppAccountId },
-          { whatsAppAccountId: null }
-        ]
+        whatsAppAccountId: null
       },
-      orderBy: [
-        { whatsAppAccountId: 'desc' },
-        { updatedAt: 'desc' }
-      ]
+      orderBy: { updatedAt: 'desc' }
     });
   }
 
   private envPath(envFile: string): string {
     return `${this.config.repoRoot}/${envFile}`;
   }
+}
+
+function runtimeSettingDescription(key: string): string {
+  const label = key
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replace(/[._-]+/g, ' ')
+    .trim()
+    .toLowerCase();
+  return `Live ${label || 'runtime setting'} for this account.`;
 }
 
 function validateValue(descriptor: ControlDescriptor, value: unknown): unknown {

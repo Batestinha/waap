@@ -1,6 +1,8 @@
 import { defineControl } from './define';
 import type { ControlDescriptor, ControlSchemaMetadata, ControlUiHint } from './types';
 import { DEFAULT_PRIMARY_TRANSPORT_PROVIDER_ID, primaryEligibleTransportProviders } from '../../transport/providerRegistry';
+import { GROUP_CONTROL_GOVERNOR_SETTING_KEY } from '../../config/configModel';
+import { DEFAULT_GROUP_CONTROL_GOVERNOR_POLICY } from '../../transport/groupControlGovernor';
 
 const enumOptions = (values: readonly string[]) => values.map((value) => ({
   value,
@@ -77,7 +79,11 @@ function runtimeBindingConfigControl(input: {
 }
 
 function runtimeSetting(input: {
+  id: string;
+  key: string;
   path: string;
+  domain: string;
+  section: string;
   label: string;
   description: string;
   order: number;
@@ -85,17 +91,18 @@ function runtimeSetting(input: {
   ui: ControlUiHint;
   defaultValue?: unknown;
   dangerous?: boolean | undefined;
+  confirmationMessage?: string | undefined;
 }): ControlDescriptor {
   return defineControl({
     ...common,
-    id: `runtime.chatArchive.${input.path}`,
+    id: input.id,
     label: input.label,
     description: input.description,
     plane: 'db-runtime-setting',
-    domain: 'chat-archive',
-    section: 'Chat Archive Policy',
+    domain: input.domain,
+    section: input.section,
     order: input.order,
-    storage: { kind: 'runtime-setting', key: 'chatArchive.policy', path: input.path },
+    storage: { kind: 'runtime-setting', key: input.key, path: input.path },
     schema: input.schema,
     ui: input.ui,
     defaultValue: input.defaultValue,
@@ -103,7 +110,7 @@ function runtimeSetting(input: {
     dangerous: input.dangerous ?? false,
     confirmation: input.dangerous ? {
       required: true,
-      message: 'This changes what chat content is captured into the archive.'
+      message: input.confirmationMessage ?? 'This changes live runtime policy for this account.'
     } : undefined,
     auditAction: 'operator_console.runtime_setting.update'
   });
@@ -265,10 +272,21 @@ export const CHAT_ARCHIVE_CONTROL_PATHS = [
   'retentionDays'
 ] as const;
 
+export const GROUP_CONTROL_GOVERNOR_CONTROL_PATHS = [
+  'mutationSpacingMs',
+  'readSpacingMs',
+  'spacingJitterMs',
+  'baseCooldownMs',
+  'maxCooldownMs',
+  'cooldownJitterMs',
+  'strikeResetAfterMs',
+  'maxEligibilityWaitMs'
+] as const;
+
 export const builtinControls: ControlDescriptor[] = [
   bootstrap({ key: 'NODE_ENV', description: 'Node runtime mode used during container bootstrap.', order: 10, schema: { type: 'enum', enum: enumOptions(['development', 'test', 'production']) }, ui: { widget: 'segmented' }, defaultValue: 'development' }),
   bootstrap({ key: 'DATABASE_URL', label: 'POSTGRES_URL', description: 'Postgres connection URL required before the DB config model can load.', order: 20, schema: { type: 'secret', format: 'url', required: true }, ui: { widget: 'secret' }, sensitive: true }),
-  bootstrap({ key: 'REDIS_URL', description: 'Redis connection URL for queues and job state.', order: 30, schema: { type: 'secret', format: 'url', required: true }, ui: { widget: 'secret' }, sensitive: true }),
+  bootstrap({ key: 'REDIS_URL', description: 'Redis connection URL for queues, plugin ephemeral state, and account group-control cooldowns.', order: 30, schema: { type: 'secret', format: 'url', required: true }, ui: { widget: 'secret' }, sensitive: true }),
   bootstrap({ key: 'COMPOSE_INFRA_MODE', label: 'Compose infrastructure mode', description: 'Use local Compose Postgres/Redis services, or external DATABASE_URL and REDIS_URL services.', order: 40, schema: { type: 'enum', enum: enumOptions(['local', 'external']) }, ui: { widget: 'segmented' }, defaultValue: 'local' }),
   internalBootstrapEnv({ key: 'BOT_INTERNAL_ADMIN_TOKEN', reason: 'Internal runtime bridge token. In local Piwigo deployments it is read from BOT_INTERNAL_ADMIN_TOKEN_FILE.', order: 80 }),
   internalBootstrapEnv({ key: 'BOT_INTERNAL_ADMIN_TOKEN_FILE', reason: 'Internal runtime bridge token file shared with Piwigo.', order: 81 }),
@@ -322,11 +340,20 @@ export const builtinControls: ControlDescriptor[] = [
   runtimeBindingConfigControl({ key: 'PLUGIN_TRUSTED_PUBLIC_KEYS_JSON', label: 'Trusted public keys', description: 'Trusted plugin-signing public keys.', order: 220, schema: { type: 'secret', format: 'json' }, ui: { widget: 'secret' }, defaultValue: '[]', sensitive: true, domain: 'plugins', section: 'Plugin Runtime' }),
   runtimeBindingConfigControl({ key: 'START_ON_OPERATOR_CONSOLE_BOOT', label: 'Start on console boot', description: 'Start this account when the operator console starts.', order: 230, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: false, domain: 'container-runtime', section: 'Container Runtime' }),
 
-  runtimeSetting({ path: 'archiveAllManagedGroups', label: 'Turn on chat archiving for all group scopes', description: 'Automatically archive every enrolled managed group. When enabled, this overrides scope-level archive toggles that are turned off.', order: 10, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: true }),
-  runtimeSetting({ path: 'archivePrivateChats', label: 'Turn on chat archiving for private chats', description: 'Automatically archive eligible private chats with the bot. Bot messages and commands still follow their separate include flags.', order: 12, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: true }),
-  runtimeSetting({ path: 'communityMemberAccess', label: 'Turn on community member access for all managed community scopes', description: 'Allow current community members to view and export child-group archives. When enabled, this overrides scope-level member-access toggles that are turned off.', order: 15, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: true }),
-  runtimeSetting({ path: 'scopeIds', label: 'Included scopes', description: 'Manual archive capture scope list used when automatic managed-group capture is off.', order: 20, schema: { type: 'array', items: { type: 'string' } }, ui: { widget: 'entity-picker', label: 'Scopes' }, defaultValue: [] }),
-  runtimeSetting({ path: 'retentionDays', label: 'Retention', description: 'Retain archived chat documents for this many days. Leave blank for indefinite message/search retention; bulky media still follows its separate large-media retention rule.', order: 80, schema: { type: 'number', unit: 'days', min: 1, max: 3650 }, ui: { widget: 'number' }, defaultValue: 90 }),
+  runtimeSetting({ id: 'runtime.chatArchive.archiveAllManagedGroups', key: 'chatArchive.policy', path: 'archiveAllManagedGroups', domain: 'chat-archive', section: 'Chat Archive Policy', label: 'Turn on chat archiving for all group scopes', description: 'Automatically archive every enrolled managed group. When enabled, this overrides scope-level archive toggles that are turned off.', order: 10, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: true }),
+  runtimeSetting({ id: 'runtime.chatArchive.archivePrivateChats', key: 'chatArchive.policy', path: 'archivePrivateChats', domain: 'chat-archive', section: 'Chat Archive Policy', label: 'Turn on chat archiving for private chats', description: 'Automatically archive eligible private chats with the bot. Bot messages and commands still follow their separate include flags.', order: 12, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: true }),
+  runtimeSetting({ id: 'runtime.chatArchive.communityMemberAccess', key: 'chatArchive.policy', path: 'communityMemberAccess', domain: 'chat-archive', section: 'Chat Archive Policy', label: 'Turn on community member access for all managed community scopes', description: 'Allow current community members to view and export child-group archives. When enabled, this overrides scope-level member-access toggles that are turned off.', order: 15, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: true }),
+  runtimeSetting({ id: 'runtime.chatArchive.scopeIds', key: 'chatArchive.policy', path: 'scopeIds', domain: 'chat-archive', section: 'Chat Archive Policy', label: 'Included scopes', description: 'Manual archive capture scope list used when automatic managed-group capture is off.', order: 20, schema: { type: 'array', items: { type: 'string' } }, ui: { widget: 'entity-picker', label: 'Scopes' }, defaultValue: [] }),
+  runtimeSetting({ id: 'runtime.chatArchive.retentionDays', key: 'chatArchive.policy', path: 'retentionDays', domain: 'chat-archive', section: 'Chat Archive Policy', label: 'Retention', description: 'Retain archived chat documents for this many days. Leave blank for indefinite message/search retention; bulky media still follows its separate large-media retention rule.', order: 80, schema: { type: 'number', unit: 'days', min: 1, max: 3650 }, ui: { widget: 'number' }, defaultValue: 90 }),
+
+  runtimeSetting({ id: 'runtime.transport.groupControlGovernor.mutationSpacingMs', key: GROUP_CONTROL_GOVERNOR_SETTING_KEY, path: 'mutationSpacingMs', domain: 'whatsapp-accounts-providers', section: 'Group Control Traffic', label: 'Mutation quiet interval', description: 'Minimum quiet interval after a WhatsApp group or community mutation completes before another group-control request may start.', order: 300, schema: { type: 'number', unit: 'milliseconds', min: 250, max: 60000 }, ui: { widget: 'duration' }, defaultValue: DEFAULT_GROUP_CONTROL_GOVERNOR_POLICY.mutationSpacingMs }),
+  runtimeSetting({ id: 'runtime.transport.groupControlGovernor.readSpacingMs', key: GROUP_CONTROL_GOVERNOR_SETTING_KEY, path: 'readSpacingMs', domain: 'whatsapp-accounts-providers', section: 'Group Control Traffic', label: 'Group-read quiet interval', description: 'Minimum quiet interval after a WhatsApp group or community read completes.', order: 310, schema: { type: 'number', unit: 'milliseconds', min: 50, max: 10000 }, ui: { widget: 'duration' }, defaultValue: DEFAULT_GROUP_CONTROL_GOVERNOR_POLICY.readSpacingMs }),
+  runtimeSetting({ id: 'runtime.transport.groupControlGovernor.spacingJitterMs', key: GROUP_CONTROL_GOVERNOR_SETTING_KEY, path: 'spacingJitterMs', domain: 'whatsapp-accounts-providers', section: 'Group Control Traffic', label: 'Mutation spacing jitter', description: 'Maximum random delay added to the mutation quiet interval so account traffic does not form a fixed cadence.', order: 320, schema: { type: 'number', unit: 'milliseconds', min: 0, max: 10000 }, ui: { widget: 'duration' }, defaultValue: DEFAULT_GROUP_CONTROL_GOVERNOR_POLICY.spacingJitterMs }),
+  runtimeSetting({ id: 'runtime.transport.groupControlGovernor.baseCooldownMs', key: GROUP_CONTROL_GOVERNOR_SETTING_KEY, path: 'baseCooldownMs', domain: 'whatsapp-accounts-providers', section: 'Group Control Traffic', label: 'Initial provider cooldown', description: 'Initial account cooldown opened after WhatsApp returns a structured rate-limit response.', order: 330, schema: { type: 'number', unit: 'milliseconds', min: 1000, max: 3600000 }, ui: { widget: 'duration' }, defaultValue: DEFAULT_GROUP_CONTROL_GOVERNOR_POLICY.baseCooldownMs }),
+  runtimeSetting({ id: 'runtime.transport.groupControlGovernor.maxCooldownMs', key: GROUP_CONTROL_GOVERNOR_SETTING_KEY, path: 'maxCooldownMs', domain: 'whatsapp-accounts-providers', section: 'Group Control Traffic', label: 'Maximum provider cooldown', description: 'Maximum adaptive cooldown after repeated WhatsApp rate-limit responses, unless the provider supplies a longer Retry-After value.', order: 340, schema: { type: 'number', unit: 'milliseconds', min: 1000, max: 86400000 }, ui: { widget: 'duration' }, defaultValue: DEFAULT_GROUP_CONTROL_GOVERNOR_POLICY.maxCooldownMs }),
+  runtimeSetting({ id: 'runtime.transport.groupControlGovernor.cooldownJitterMs', key: GROUP_CONTROL_GOVERNOR_SETTING_KEY, path: 'cooldownJitterMs', domain: 'whatsapp-accounts-providers', section: 'Group Control Traffic', label: 'Cooldown jitter', description: 'Maximum random delay added to adaptive provider cooldowns.', order: 350, schema: { type: 'number', unit: 'milliseconds', min: 0, max: 60000 }, ui: { widget: 'duration' }, defaultValue: DEFAULT_GROUP_CONTROL_GOVERNOR_POLICY.cooldownJitterMs }),
+  runtimeSetting({ id: 'runtime.transport.groupControlGovernor.strikeResetAfterMs', key: GROUP_CONTROL_GOVERNOR_SETTING_KEY, path: 'strikeResetAfterMs', domain: 'whatsapp-accounts-providers', section: 'Group Control Traffic', label: 'Rate-limit strike reset', description: 'Quiet period after which the adaptive provider rate-limit strike count resets.', order: 360, schema: { type: 'number', unit: 'milliseconds', min: 60000, max: 86400000 }, ui: { widget: 'duration' }, defaultValue: DEFAULT_GROUP_CONTROL_GOVERNOR_POLICY.strikeResetAfterMs }),
+  runtimeSetting({ id: 'runtime.transport.groupControlGovernor.maxEligibilityWaitMs', key: GROUP_CONTROL_GOVERNOR_SETTING_KEY, path: 'maxEligibilityWaitMs', domain: 'whatsapp-accounts-providers', section: 'Group Control Traffic', label: 'Maximum eligibility wait', description: 'Maximum spacing or cooldown delay allowed once an operation reaches the head of the group-control queue; queue backlog time is additional.', order: 370, schema: { type: 'number', unit: 'milliseconds', min: 0, max: 60000 }, ui: { widget: 'duration' }, defaultValue: DEFAULT_GROUP_CONTROL_GOVERNOR_POLICY.maxEligibilityWaitMs }),
 
   botSetting({ key: 'openai.apiKey', label: 'OpenAI API key', description: 'Encrypted OpenAI API key used by DB-backed OpenAI integrations.', order: 10, schema: { type: 'secret', min: 1 }, ui: { widget: 'secret' }, sensitive: true, domain: 'integrations', section: 'OpenAI' }),
   botSetting({ key: 'modelCredentials.openai.apiKey', label: 'OpenAI assistant API key', description: 'Encrypted OpenAI API key used by official.nl-assistant.', order: 20, schema: { type: 'secret', min: 1 }, ui: { widget: 'secret' }, sensitive: true, domain: 'model-providers', section: 'Model Provider Credentials' }),

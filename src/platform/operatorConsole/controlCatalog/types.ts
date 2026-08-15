@@ -17,7 +17,7 @@ export type ControlVisibility = 'host' | 'bot_admin' | 'group_admin' | 'develope
 export type ControlStorage =
   | { kind: 'compose-env'; key: string }
   | { kind: 'runtime-binding-config'; key: string }
-  | { kind: 'runtime-setting'; key: string; path?: string | undefined }
+  | { kind: 'runtime-setting'; key: string; path: string }
   | { kind: 'bot-setting'; key: string }
   | { kind: 'plugin-scope-config'; pluginId: string; path: string }
   | { kind: 'domain'; entity: string; path?: string | undefined }

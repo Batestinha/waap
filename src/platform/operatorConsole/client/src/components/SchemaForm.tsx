@@ -91,9 +91,7 @@ function ControlField(props: {
     let confirmed = false;
     if (descriptor.dangerous) {
       if (!window.confirm(descriptor.confirmation?.message ?? `Apply ${descriptor.label}?`)) {
-        const currentBaseline = controlDraft(props.control);
-        baselineDraft.current = currentBaseline;
-        setDraft(currentBaseline);
+        setDraft(baselineDraft.current);
         return;
       }
       confirmed = true;
@@ -103,7 +101,7 @@ function ControlField(props: {
     }
     setSaving(true);
     try {
-      await api(`/api/v1/operator-console/controls/${encodeURIComponent(descriptor.id)}`, {
+      const savedControl = await api<ControlValueResponse>(`/api/v1/operator-console/controls/${encodeURIComponent(descriptor.id)}`, {
         method: 'PATCH',
         bodyJson: {
           value: parseControlValue(value, descriptor.schema),
@@ -112,13 +110,14 @@ function ControlField(props: {
           ...(props.scopeId ? { scopeId: props.scopeId } : {})
         }
       });
+      const savedDraft = controlDraft(savedControl);
+      baselineDraft.current = savedDraft;
+      setDraft(savedDraft);
       props.onMessage('success', `Saved ${descriptor.label}.`);
       props.onChanged();
     } catch (error) {
       props.onMessage('error', errorMessage(error));
-      const currentBaseline = controlDraft(props.control);
-      baselineDraft.current = currentBaseline;
-      setDraft(currentBaseline);
+      setDraft(baselineDraft.current);
     } finally {
       setSaving(false);
     }

@@ -25,6 +25,12 @@ describe('operator-console runtime bridge client', () => {
       whatsappReady: true,
       runtimeBindingId: 'runtime-a',
       whatsAppAccountId: 'account-a',
+      transport: {
+        groupControlGovernor: {
+          queued: { total: 0 },
+          cooldownPersistence: { state: 'healthy' }
+        }
+      },
       pluginRuntime: {
         consumerKey: 'account-runtime:runtime-a',
         desiredRevision: 4,
@@ -80,6 +86,19 @@ describe('operator-console runtime bridge client', () => {
       statusCode: 502
     });
   });
+
+  it('rejects malformed group-control governor status', async () => {
+    const status = runtimeStatus();
+    const transport = status.transport as Record<string, unknown>;
+    const governor = transport.groupControlGovernor as Record<string, unknown>;
+    governor.queued = { total: 'zero', mutations: 0, reads: 0 };
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(status)));
+
+    await expect(fetchRuntimeBridgeStatus(target)).rejects.toMatchObject({
+      kind: 'runtime_status_invalid',
+      statusCode: 502
+    });
+  });
 });
 
 function runtimeStatus(overrides: Record<string, unknown> = {}): Record<string, unknown> {
@@ -96,7 +115,23 @@ function runtimeStatus(overrides: Record<string, unknown> = {}): Record<string, 
         ready: true,
         connected: true,
         state: 'ready'
-      }]
+      }],
+      groupControlGovernor: {
+        accountId: 'account-a',
+        closed: false,
+        queued: { total: 0, mutations: 0, reads: 0 },
+        cooldownPersistence: { state: 'healthy', lastSuccessAtMs: 1_786_752_000_000 },
+        counters: {
+          bypassed: 10,
+          queued: 2,
+          dispatched: 2,
+          completed: 2,
+          failed: 0,
+          providerRateLimits: 0,
+          localDeferrals: 0,
+          cooldownStoreFailures: 0
+        }
+      }
     },
     whatsAppSessionId: 'session-a',
     runtimeBindingId: 'runtime-a',

@@ -64,10 +64,29 @@ Multi-value string selectors should render through the shared `StringListInput` 
 Normal mutable config lives in the database:
 
 - `RuntimeBindingConfig`: whatsmeow runtime/auth, WhatsApp Web feature-provider auth/Puppeteer settings, media/plugin runtime paths, and plugin loading policy.
-- `RuntimeSetting`: live runtime policy such as scope-bound `chatArchive.policy`.
+- `RuntimeSetting`: live account policy such as scope-bound `chatArchive.policy` and transport-wide `transport.groupControlGovernor`.
 - `BotSetting`: durable bot-wide settings.
 - `PluginInstance.configJson`: plugin scope config.
 - Domain tables: groups, scopes, permissions, language, audit, outbox, archive, and plugin store state.
+
+### Group-Control Traffic Controls
+
+WhatsApp Accounts & Providers > Traffic policy exposes the selected account's `transport.groupControlGovernor` object as individual schema-backed duration controls. They auto-save as `NO_RESTART` account `RuntimeSetting` fields; the running account runtime refreshes its cached policy on demand within five seconds. Plugins and platform domains do not own separate pacing settings because every group/community control method enters the same governor at the transport-router boundary. Provider adapters also apply the live mutation spacing and jitter to consecutive provider-native mutation primitives inside a compound public operation.
+
+| Field | Default | Purpose |
+| --- | ---: | --- |
+| `mutationSpacingMs` | 2 seconds | Quiet interval after a mutation completes. |
+| `readSpacingMs` | 250 milliseconds | Quiet interval after a group-control read completes. |
+| `spacingJitterMs` | 500 milliseconds | Maximum random delay added to mutation spacing. |
+| `baseCooldownMs` | 60 seconds | Initial cooldown after a structured provider 429. |
+| `maxCooldownMs` | 15 minutes | Exponential cooldown cap, unless a provider supplies a longer `Retry-After`. |
+| `cooldownJitterMs` | 5 seconds | Maximum random delay added to an adaptive cooldown. |
+| `strikeResetAfterMs` | 30 minutes | Rate-limit-free interval after which the strike count resets. |
+| `maxEligibilityWaitMs` | 10 seconds | Longest head-of-lane spacing/cooldown wait before returning a local 429 marked `not_attempted`; queue backlog is additional. |
+
+The governor never automatically replays the operation that received a provider 429. A successful group creation whose participant result contains a 429 is returned as created, without replay, while the participant throttle still opens cooldown for later work. Redis persists only the account cooldown and strike state; the serialized request queue stays in the single transport-owning account process. Redis operations are bounded to 2 seconds, with failures opening a 60-second degraded circuit before the next persistence probe while in-memory pacing and known cooldown state stay active.
+
+WhatsApp Accounts & Providers > Traffic status shows the selected account runtime's queue, current wait, provider cooldown, cooldown-persistence health, and counters, refreshing every five seconds. These controls reduce bot-generated bursts but cannot guarantee zero 429 responses under WhatsApp's undocumented and dynamic provider limits.
 
 ## APIs
 

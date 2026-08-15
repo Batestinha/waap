@@ -5,7 +5,7 @@ Docker Compose is the required runtime for long-running platform services:
 - `bot`: an explicit WhatsApp account runtime, started from an account-specific env file.
 - `operator-console`: the local/private management console.
 - `postgres`: durable platform state.
-- `redis`: BullMQ jobs and plugin ephemeral state.
+- `redis`: BullMQ jobs, plugin ephemeral state, and account group-control cooldown state.
 - `migrate`: one-shot Prisma migration helper.
 - `worker`: optional separate job worker for deployments that do not want jobs embedded in the bot process.
 
@@ -61,6 +61,18 @@ For private tailnet access without installing Tailscale on the host, open the op
 
 The mock runtime is the default for dry local platform testing. When `ENABLE_WHATSAPP_RUNTIME=true`, `WA_PRIMARY_TRANSPORT_PROVIDER=whatsmeow` is the default live transport owner. The selected primary-eligible socket provider owns inbound events, readiness, and stable operations. Provider preference is primary provider, secondary socket providers, then WhatsApp Web providers; non-primary providers remain on-demand feature providers, with Web excluded from primary-provider selection. Future socket libraries can be added as provider bindings/metadata without adding platform-level provider enums. Feature providers stop after `WA_WEB_FEATURE_IDLE_TIMEOUT_MS` of idle time. Set the timeout to `0` to keep feature providers warm until bot shutdown. To link a real WhatsApp session, open WhatsApp Accounts & Providers, choose a primary socket provider, then start QR linking or request a pairing code. QR linking does not require an operator-entered account phone or display name; pairing-code login asks only for the phone number WhatsApp needs to issue the code. The first primary-provider ready event creates or reuses the durable `WhatsAppAccount`.
 
+## Group-Control Traffic Governance
+
+The shared transport router admits every WhatsApp group/community read and mutation through a mandatory governor scoped to `WHATSAPP_ACCOUNT_ID`, regardless of which provider ultimately handles the method. Each account runtime owns one in-process, single-concurrency FIFO lane. Normal message delivery and other non-group-control methods bypass the lane. After completion, mutations default to a 2-second quiet interval plus up to 500 milliseconds of random jitter, and reads default to a 250-millisecond quiet interval. Provider adapters also pace the primitive native mutations inside a compound public operation with that same live mutation interval and jitter.
+
+Provider adapters surface throttling as structured 429 errors. The failed operation is returned to its caller without automatic replay. Create-group routing tries another socket only when the current provider proves it was unavailable before dispatch; ambiguous outcomes are never resubmitted. If a group is successfully created but a participant result row is 429, the adapter returns the successful create result without replay and the governor still opens the account cooldown. The governor records a 60-second initial cooldown, doubles it on repeated strikes up to 15 minutes, adds up to 5 seconds of jitter, honors a longer provider `Retry-After`, and resets the strike count after 30 quiet minutes. Once a request reaches the head of the lane, it may wait up to 10 seconds by default for spacing or cooldown eligibility; queue backlog time is additional. A longer eligibility delay is returned as a local structured 429 with outcome `not_attempted` and the retry timing.
+
+Redis stores only the per-account cooldown deadline, strike count, and last-rate-limit timestamp so a container restart cannot immediately resume group-control traffic at full speed. The request queue is deliberately not distributed or persisted: it belongs to the one process that owns the live WhatsApp transport. Each Redis cooldown read or write is bounded to 2 seconds. A failure or timeout opens a 60-second degraded circuit before the next persistence probe, while in-memory pacing and known cooldown state remain active for that process. Do not run an account bot and standalone worker concurrently against the same linked-device session. The selected account's live policy is stored under the `transport.groupControlGovernor` `RuntimeSetting`; edit it without restarting the bot under WhatsApp Accounts & Providers > Traffic policy, and inspect live queue, cooldown, persistence health, and counters under Traffic status.
+
+The governor reduces locally generated bursts but cannot guarantee zero 429 responses: WhatsApp's effective provider limits are undocumented, dynamic, and may account for activity outside this client.
+
+The upstream Baileys generic `groupCreate` result parser also does not expose participant-row status attributes. Platform pacing and top-level structured 429 handling still apply, but a participant-only 429 omitted by that upstream API cannot open cooldown. The strict community-subgroup candidate boundary does preserve participant rows.
+
 The operator console's WhatsApp Web page is a separate plain Chromium session for in-console verification of the real WhatsApp Web UI. It uses its own persisted profile volume, starts lazily from the page or optional overlay, and does not become a bot transport provider.
 
 ## Persistent Volumes
@@ -68,7 +80,7 @@ The operator console's WhatsApp Web page is a separate plain Chromium session fo
 Compose creates named volumes for runtime state. Named runtime-binding projects mount these same volumes through `WABP_SHARED_VOLUME_PREFIX`, which defaults to `whatsapp-bot-platform`.
 
 - `postgres-data`: PostgreSQL data when `COMPOSE_INFRA_MODE=local`.
-- `redis-data`: Redis data when `COMPOSE_INFRA_MODE=local`.
+- `redis-data`: Redis job/plugin state and persisted account group-control cooldowns when `COMPOSE_INFRA_MODE=local`.
 - `whatsapp-auth`: WhatsApp Web feature-provider LocalAuth session files. Whatsmeow device state is stored in SQL.
 - `operator-console-whatsapp-web`: plain WhatsApp Web browser profile used by the operator-console page and optional overlay.
 - `media-storage`: downloaded/generated media storage.

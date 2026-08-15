@@ -96,6 +96,7 @@ import {
   runtimeBridgeErrorMessage
 } from './runtimeBridgeClient';
 import { PrismaAuditLogger } from '../audit/auditLog';
+import { logger } from '../logging/logger';
 import { PluginStoreService } from './pluginStoreService';
 import { OPERATOR_CONSOLE_ACTIONS, operatorConsoleActionsByCommand } from './actionDefinitions';
 import { validatePluginManifest } from '../pluginRuntime/manifest';
@@ -1033,11 +1034,23 @@ export class OperatorConsoleOperationsService {
     if (!availability.enabled) {
       throw httpError(409, availability.reason ?? `${descriptor.label} is not available for ${parsed.chatId}.`);
     }
-    const result = await this.executeRuntimeBridgeActionForBinding(descriptor.runtimeActionId, {
-      controlId: descriptor.id,
-      chatId: parsed.chatId,
-      value
-    }, parsed.runtimeBindingId);
+    let result: unknown;
+    try {
+      result = await this.executeRuntimeBridgeActionForBinding(descriptor.runtimeActionId, {
+        controlId: descriptor.id,
+        chatId: parsed.chatId,
+        value
+      }, parsed.runtimeBindingId);
+    } catch (error) {
+      await this.recordNativeControlFailureAudit({
+        runtimeBindingId: parsed.runtimeBindingId,
+        chatId: parsed.chatId,
+        controlId: descriptor.id,
+        bulk: false,
+        error
+      });
+      throw error;
+    }
     await this.recordNativeControlAudit({
       runtimeBindingId: parsed.runtimeBindingId,
       chatId: parsed.chatId,
@@ -1116,6 +1129,14 @@ export class OperatorConsoleOperationsService {
         });
         results.push({ chatId, status: nativeControlMutationStatus(result), result });
       } catch (error) {
+        await this.recordNativeControlFailureAudit({
+          runtimeBindingId: parsed.runtimeBindingId,
+          chatId,
+          controlId: descriptor.id,
+          bulk: true,
+          bulkId,
+          error
+        });
         results.push({ chatId, status: 'failed', reason: errorMessageText(error) });
         if (!continueOnError) {
           break;
@@ -2468,6 +2489,44 @@ export class OperatorConsoleOperationsService {
       },
       metadataJson: summarizeNativeControlResult(input.result)
     });
+  }
+
+  private async recordNativeControlFailureAudit(input: {
+    runtimeBindingId: string;
+    chatId: string;
+    controlId: string;
+    bulk: boolean;
+    bulkId?: string | undefined;
+    error: unknown;
+  }): Promise<void> {
+    try {
+      const group = await this.db.groupRegistry.findUnique({
+        where: {
+          runtimeBindingId_chatId: {
+            runtimeBindingId: input.runtimeBindingId,
+            chatId: input.chatId
+          }
+        },
+        select: { id: true }
+      }).catch(() => null);
+      await new PrismaAuditLogger(this.db).record({
+        ...(group?.id ? { groupId: group.id } : {}),
+        action: input.bulk ? 'whatsapp.native_control.bulk.target_failed' : 'whatsapp.native_control.failed',
+        targetJson: {
+          runtimeBindingId: input.runtimeBindingId,
+          chatId: input.chatId,
+          controlId: input.controlId,
+          ...(input.bulkId ? { bulkId: input.bulkId } : {})
+        },
+        metadataJson: summarizeNativeControlFailure(input.error)
+      });
+    } catch (auditError) {
+      logger.warn({
+        runtimeBindingId: input.runtimeBindingId,
+        controlId: input.controlId,
+        auditError: summarizeNativeControlFailure(auditError)
+      }, 'Native WhatsApp control failure audit could not be recorded');
+    }
   }
 
   private async groupBindingOptions(): Promise<GroupBindingOption[]> {
@@ -4730,6 +4789,68 @@ function summarizeNativeControlResult(result: unknown): unknown {
     ...(stepSummary ? { steps: stepSummary } : {}),
     ...(participantSummary ? { participants: participantSummary } : {})
   };
+}
+
+function summarizeNativeControlFailure(error: unknown): Record<string, unknown> {
+  const errorRecord = isRecord(error) ? error : undefined;
+  const code = safeNativeControlErrorCode(errorRecord?.code);
+  const statusCode = safeNativeControlErrorStatus(errorRecord?.statusCode)
+    ?? safeNativeControlErrorStatus(errorRecord?.status);
+  const retryAfterMs = safeNativeControlRetryAfterMs(errorRecord?.retryAfterMs);
+  const retryAt = safeNativeControlRetryAt(errorRecord?.retryAt);
+  return {
+    ...(code !== undefined ? { code } : {}),
+    ...(statusCode !== undefined ? { statusCode } : {}),
+    message: sanitizeNativeControlErrorMessage(errorMessageText(error)),
+    ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
+    ...(retryAt !== undefined ? { retryAt } : {})
+  };
+}
+
+function safeNativeControlErrorCode(value: unknown): string | number | undefined {
+  if (typeof value === 'number' && Number.isSafeInteger(value)) {
+    return value;
+  }
+  if (typeof value !== 'string') {
+    return undefined;
+  }
+  const code = value.trim();
+  return /^[A-Za-z0-9._:-]{1,80}$/.test(code) ? code : undefined;
+}
+
+function safeNativeControlErrorStatus(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 100 && value <= 599
+    ? value
+    : undefined;
+}
+
+function safeNativeControlRetryAfterMs(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+    ? value
+    : undefined;
+}
+
+function safeNativeControlRetryAt(value: unknown): string | undefined {
+  const timestamp = value instanceof Date
+    ? value.getTime()
+    : typeof value === 'string'
+      ? Date.parse(value)
+      : Number.NaN;
+  return Number.isFinite(timestamp) ? new Date(timestamp).toISOString() : undefined;
+}
+
+function sanitizeNativeControlErrorMessage(value: string): string {
+  const sanitized = value
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/\{[^{}]*\}|\[[^\[\]]*\]|<html\b.*$/gi, '[details omitted]')
+    .replace(/\b[^\s@]+@(?:s\.whatsapp\.net|c\.us|lid|g\.us|broadcast|newsletter)\b/gi, '[whatsapp-id]')
+    .replace(/\bbearer\s+[^\s,;]+/gi, 'Bearer [redacted]')
+    .replace(/\b(?:token|secret|password|passphrase|authorization|cookie|session|api[_-]?key)\b\s*[:=]\s*(?:"[^"]*"|'[^']*'|[^\s,;]+)/gi, '[credential]=[redacted]')
+    .replace(/\b(?:daemon\s+)?(?:response\s+)?(?:body|payload)\b\s*[:=]\s*.+$/i, 'response body=[omitted]')
+    .replace(/\b[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g, '[redacted]')
+    .trim();
+  const message = sanitized || 'Native WhatsApp control mutation failed.';
+  return message.length <= 240 ? message : `${message.slice(0, 239)}…`;
 }
 
 type NativeControlMutationStatus = 'succeeded' | 'partial' | 'failed';

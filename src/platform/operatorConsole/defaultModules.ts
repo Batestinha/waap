@@ -6,6 +6,7 @@ import { operatorConsoleOverview } from './overviewService';
 import { OperatorConsoleNotificationCenterService } from './notificationCenterService';
 import { ASSISTANT_MODEL_PROVIDERS, testAssistantModelProvider } from '../nlAssistant';
 import { chatArchiveHtmlContentSecurityPolicy } from '../chatArchive/chatArchiveHtmlEnhancement';
+import type { GroupControlGovernorStatus } from '../transport/groupControlGovernor';
 
 const envFileParamsSchema = z.object({
   envFile: z.string().min(1)
@@ -645,6 +646,46 @@ function whatsAppAccountsProvidersModule(): OperatorConsoleModule {
           mutation: 'durable',
           permission: 'bot.runtime.manage'
         },
+        {
+          id: 'group-control-traffic',
+          title: 'Group Control Traffic',
+          navLabel: 'Traffic policy',
+          description: 'Tune account-wide pacing and adaptive cooldowns for WhatsApp group and community controls.',
+          path: '/platform/whatsapp-accounts-providers/group-control-traffic',
+          apiPath: '/api/v1/operator-console/controls',
+          renderer: 'controls',
+          controlFilter: { domains: ['whatsapp-accounts-providers'] },
+          order: 31,
+          navGroup: NAV_GROUPS.platform,
+          navParentId: WHATSAPP_ACCOUNTS_PROVIDERS_PAGE_ID,
+          navSection: NAV_SECTIONS.accountBot,
+          runtimeContext: 'single-required',
+          mutation: 'durable',
+          permission: 'bot.runtime.manage'
+        },
+        {
+          id: 'group-control-governor-status',
+          title: 'Group Control Status',
+          navLabel: 'Traffic status',
+          description: 'Inspect the selected account runtime queue, provider cooldown, persistence health, and counters.',
+          path: '/platform/whatsapp-accounts-providers/group-control-status',
+          apiPath: '/api/v1/group-control-governor/status',
+          renderer: 'workbench',
+          rendererOptions: {
+            sections: [
+              { kind: 'resource', title: 'Account runtime', valuePath: 'account' },
+              { kind: 'resource', title: 'Group-control governor', valuePath: 'governor' }
+            ]
+          },
+          order: 32,
+          navGroup: NAV_GROUPS.platform,
+          navParentId: WHATSAPP_ACCOUNTS_PROVIDERS_PAGE_ID,
+          navSection: NAV_SECTIONS.accountBot,
+          runtimeContext: 'single-required',
+          refreshIntervalMs: 5000,
+          mutation: 'none',
+          permission: 'operator_console.read'
+        }
       ]
     },
     registerRoutes(server, deps) {
@@ -661,6 +702,31 @@ function whatsAppAccountsProvidersModule(): OperatorConsoleModule {
         return deps.operations.saveProviderMethodPolicy(whatsAppAccountId, request.body ?? {});
       });
       server.get('/api/v1/accounts', async () => deps.accountRuntimes.launcherState());
+      server.get('/api/v1/group-control-governor/status', async (request) => {
+        const { runtimeBindingId } = runtimeBindingQuerySchema.parse(request.query ?? {});
+        const [runtime] = await deps.accountRuntimes.runtimeStatesForRuntimeBindings([runtimeBindingId]);
+        if (!runtime) {
+          throw Object.assign(new Error(`Unknown bot runtime binding ${runtimeBindingId}.`), { statusCode: 404 });
+        }
+        const connection = await deps.accountRuntimes.whatsappConnectionStatus(runtime.envFile);
+        return {
+          account: {
+            label: runtime.runtimeBindingDisplayName
+              ?? runtime.whatsAppAccountDisplayName
+              ?? runtime.whatsAppAccountFormattedPhoneNumber
+              ?? runtime.whatsAppAccountWid
+              ?? runtime.runtimeBindingId,
+            runtimeBindingId: runtime.runtimeBindingId,
+            whatsAppAccountId: runtime.whatsAppAccountId,
+            envFile: runtime.envFile,
+            connectionState: connection.runtimeStatus?.state ?? 'unavailable'
+          },
+          governor: groupControlGovernorWorkbenchStatus(
+            connection.runtimeStatus?.transport.groupControlGovernor,
+            connection.runtimeStatusError
+          )
+        };
+      });
       server.delete('/api/v1/whatsapp-accounts/:whatsAppAccountId', async (request) => {
         const { whatsAppAccountId } = whatsAppAccountIdParamsSchema.parse(request.params);
         const providerLogout = await deps.whatsappLinks.unlinkAccountProvidersForDeletion(whatsAppAccountId, request.body);
@@ -810,6 +876,50 @@ function whatsAppAccountsProvidersModule(): OperatorConsoleModule {
       });
     }
   };
+}
+
+function groupControlGovernorWorkbenchStatus(
+  governor: GroupControlGovernorStatus | undefined,
+  runtimeStatusError: { kind: string; message: string } | null
+): Record<string, unknown> {
+  if (!governor) {
+    return {
+      state: 'unavailable',
+      message: runtimeStatusError?.message ?? 'The selected bot runtime has not reported group-control governor status.'
+    };
+  }
+  const nowMs = Date.now();
+  const coolingDown = (governor.cooldown?.untilMs ?? 0) > nowMs;
+  return {
+    state: governor.closed
+      ? 'closed'
+      : coolingDown
+        ? 'cooldown'
+        : governor.inFlight
+          ? 'active'
+          : governor.waiting
+            ? 'waiting'
+            : 'ready',
+    queue: governor.queued,
+    currentOperation: governor.inFlight ?? governor.waiting ?? null,
+    nextDispatchAt: timestampIso(governor.nextDispatchAtMs),
+    providerCooldown: governor.cooldown ? {
+      active: coolingDown,
+      until: timestampIso(governor.cooldown.untilMs),
+      strikeCount: governor.cooldown.strikeCount,
+      lastRateLimitAt: timestampIso(governor.cooldown.lastRateLimitAtMs)
+    } : null,
+    cooldownPersistence: governor.cooldownPersistence,
+    counters: governor.counters
+  };
+}
+
+function timestampIso(value: number | undefined): string | null {
+  if (value === undefined || !Number.isSafeInteger(value) || value < 0) {
+    return null;
+  }
+  const date = new Date(value);
+  return Number.isFinite(date.getTime()) ? date.toISOString() : null;
 }
 
 function accessPermissionsModule(): OperatorConsoleModule {

@@ -2,8 +2,21 @@ import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { appConfigSchema, APP_CONFIG_ENV_BOOTSTRAP_KEYS } from '../src/platform/config/runtimeConfig';
-import { RUNTIME_BINDING_BOOTSTRAP_KEYS, CHAT_ARCHIVE_POLICY_SETTING_KEY, PLATFORM_BOOTSTRAP_KEYS } from '../src/platform/config/configModel';
-import { builtinActions, builtinControls, RUNTIME_BINDING_CONFIG_CONTROL_KEYS, BOOTSTRAP_ENV_KEYS, CHAT_ARCHIVE_CONTROL_PATHS, pluginControlCoverageIssues } from '../src/platform/operatorConsole/controlCatalog';
+import {
+  RUNTIME_BINDING_BOOTSTRAP_KEYS,
+  CHAT_ARCHIVE_POLICY_SETTING_KEY,
+  GROUP_CONTROL_GOVERNOR_SETTING_KEY,
+  PLATFORM_BOOTSTRAP_KEYS
+} from '../src/platform/config/configModel';
+import {
+  builtinActions,
+  builtinControls,
+  RUNTIME_BINDING_CONFIG_CONTROL_KEYS,
+  BOOTSTRAP_ENV_KEYS,
+  CHAT_ARCHIVE_CONTROL_PATHS,
+  GROUP_CONTROL_GOVERNOR_CONTROL_PATHS,
+  pluginControlCoverageIssues
+} from '../src/platform/operatorConsole/controlCatalog';
 import {
   OFFICIAL_CATALOG_PLUGINS,
   OFFICIAL_CATALOG_PLUGIN_CONTROLS,
@@ -45,9 +58,28 @@ describe('operator console control catalog coverage', () => {
 
   it('covers known RuntimeSetting keys and chat archive fields', () => {
     const runtimeControls = builtinControls.filter((control) => control.storage.kind === 'runtime-setting');
-    expect(runtimeControls.every((control) => control.storage.kind === 'runtime-setting' && control.storage.key === CHAT_ARCHIVE_POLICY_SETTING_KEY)).toBe(true);
     for (const path of CHAT_ARCHIVE_CONTROL_PATHS) {
-      expect(runtimeControls.some((control) => control.storage.kind === 'runtime-setting' && control.storage.path === path), path).toBe(true);
+      expect(runtimeControls.find((control) =>
+        control.storage.kind === 'runtime-setting' &&
+        control.storage.key === CHAT_ARCHIVE_POLICY_SETTING_KEY &&
+        control.storage.path === path
+      ), path).toMatchObject({
+        id: `runtime.chatArchive.${path}`,
+        domain: 'chat-archive',
+        section: 'Chat Archive Policy'
+      });
+    }
+    for (const path of GROUP_CONTROL_GOVERNOR_CONTROL_PATHS) {
+      expect(runtimeControls.find((control) =>
+        control.storage.kind === 'runtime-setting' &&
+        control.storage.key === GROUP_CONTROL_GOVERNOR_SETTING_KEY &&
+        control.storage.path === path
+      ), path).toMatchObject({
+        id: `runtime.transport.groupControlGovernor.${path}`,
+        domain: 'whatsapp-accounts-providers',
+        section: 'Group Control Traffic',
+        restartRequirement: 'NO_RESTART'
+      });
     }
   });
 
