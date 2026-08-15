@@ -349,6 +349,66 @@ describe('official.community-events authoritative calendar publication', () => {
       .toBeUndefined();
   });
 
+  it('retries a frozen generation with the current deployment Piwigo secret', async () => {
+    const rootDir = await mkdtemp(path.join(os.tmpdir(), 'community-events-calendar-secret-rotation-'));
+    roots.push(rootDir);
+    const migrationOptions = {
+      rootDir,
+      whatsAppAccountId: 'account-1',
+      pluginId: EVENTS_PLUGIN_ID,
+      declarations: eventsDatabases,
+      packageDir: path.resolve('src/plugins/official/community-events')
+    };
+    await migratePluginDatabases(migrationOptions);
+    const registry = createPluginDatabaseRegistry(migrationOptions);
+    registries.push(registry);
+    const db = eventsDatabase(registry);
+    insertEvent(db, eventRecord('evt-secret-rotation', {
+      calendarId: 'events',
+      calendarOwnershipStatus: 'assigned'
+    }));
+    const config = deploymentPublicationConfig();
+    const requests: URLSearchParams[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      const requestBody = new URLSearchParams((init?.body as URLSearchParams).toString());
+      requests.push(requestBody);
+      if (requests.length === 1) {
+        return new Response(JSON.stringify({ ok: false, message: 'Invalid bot secret' }), {
+          status: 401
+        });
+      }
+      return calendarPublicationResponse(requestBody, 'rotated-secret-confirmed');
+    }));
+
+    await expect(writePublishAndRecordScopeCalendar({
+      appConfig: testAppConfig(rootDir, 'old-deployment-secret'),
+      db,
+      config,
+      scopeId: 'scope-target',
+      calendarId: 'events'
+    })).resolves.toMatchObject({ ok: false });
+    await expect(writePublishAndRecordScopeCalendar({
+      appConfig: testAppConfig(rootDir, 'current-deployment-secret'),
+      db,
+      config,
+      scopeId: 'scope-target',
+      calendarId: 'events',
+      requestGeneration: false
+    })).resolves.toMatchObject({ ok: true });
+
+    expect(requests).toHaveLength(2);
+    expect(requests[0]!.get('bot_secret')).toBe('old-deployment-secret');
+    expect(requests[1]!.get('bot_secret')).toBe('current-deployment-secret');
+    expect(requests[1]!.get('generation')).toBe(requests[0]!.get('generation'));
+    expect(requests[1]!.get('body_sha256')).toBe(requests[0]!.get('body_sha256'));
+    expect(requests[1]!.get('ics_body')).toBe(requests[0]!.get('ics_body'));
+    const state = getEventCalendarPublicationGeneration(db, 'scope-target', 'events');
+    expect(state).toBeDefined();
+    expect(state!.completedGeneration).toBe(state!.requestedGeneration);
+    expect(state?.documentCalendarJson).not.toContain('old-deployment-secret');
+    expect(state?.documentCalendarJson).not.toContain('current-deployment-secret');
+  });
+
   it('stops a stale writer instead of reclaiming a generation dirtied by newer configuration', async () => {
     const rootDir = await mkdtemp(path.join(os.tmpdir(), 'community-events-calendar-config-race-'));
     roots.push(rootDir);
@@ -808,9 +868,25 @@ function publicationConfig(): ReturnType<typeof parseEventsConfig> {
   });
 }
 
-function testAppConfig(rootDir: string): AppConfig {
+function deploymentPublicationConfig(): ReturnType<typeof parseEventsConfig> {
+  const base = publicationConfig();
+  return parseEventsConfig({
+    ...base,
+    calendars: base.calendars.map((calendar) => ({
+      ...calendar,
+      publication: {
+        ...calendar.publication,
+        secretSource: 'piwigo-default',
+        secret: ''
+      }
+    }))
+  });
+}
+
+function testAppConfig(rootDir: string, piwigoDefaultBotSecret = ''): AppConfig {
   return {
     PLUGIN_DATABASE_DIR: rootDir,
-    WHATSAPP_ACCOUNT_ID: 'account-1'
+    WHATSAPP_ACCOUNT_ID: 'account-1',
+    PIWIGO_GALLERY_DEFAULT_BOT_SECRET: piwigoDefaultBotSecret
   } as AppConfig;
 }

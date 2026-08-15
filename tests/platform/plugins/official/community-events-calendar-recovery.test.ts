@@ -27,6 +27,7 @@ describe('official.community-events dirty calendar startup recovery', () => {
   const registries: PluginDatabaseRegistry[] = [];
 
   afterEach(async () => {
+    vi.unstubAllGlobals();
     registries.splice(0).forEach((registry) => registry.closeAll());
     await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
   });
@@ -103,6 +104,83 @@ describe('official.community-events dirty calendar startup recovery', () => {
     });
     expect(renamedState?.completedConfigFingerprint).toBeTruthy();
     expect(renamedState?.completedConfigFingerprint).not.toBe(firstFingerprint);
+  });
+
+  it('uses the current deployment Piwigo secret when retrying a dirty publication', async () => {
+    const rootDir = await mkdtemp(path.join(os.tmpdir(), 'community-events-calendar-secret-recovery-'));
+    roots.push(rootDir);
+    const appConfig = {
+      PLUGIN_DATABASE_DIR: rootDir,
+      WHATSAPP_ACCOUNT_ID: 'account-1',
+      PIWIGO_GALLERY_DEFAULT_BOT_SECRET: 'old-deployment-secret'
+    } as AppConfig;
+    const migrationOptions = {
+      rootDir,
+      whatsAppAccountId: 'account-1',
+      pluginId: EVENTS_PLUGIN_ID,
+      declarations: eventsDatabases,
+      packageDir: path.resolve('src/plugins/official/community-events')
+    };
+    await migratePluginDatabases(migrationOptions);
+    const registry = createPluginDatabaseRegistry(migrationOptions);
+    registries.push(registry);
+    const db = eventsDatabase(registry);
+    insertEvent(db, eventRecord('evt-secret-recovery', 'scope-secret-recovery'));
+    const base = parseEventsConfig({});
+    const config = parseEventsConfig({
+      ...base,
+      calendars: base.calendars.map((calendar) => ({
+        ...calendar,
+        publication: {
+          ...calendar.publication,
+          enabled: true,
+          endpointUrl: 'https://calendar.example/publish',
+          secretSource: 'piwigo-default',
+          secret: ''
+        }
+      }))
+    });
+    const requestedSecrets: Array<string | null> = [];
+    vi.stubGlobal('fetch', vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      const body = new URLSearchParams((init?.body as URLSearchParams).toString());
+      requestedSecrets.push(body.get('bot_secret'));
+      if (requestedSecrets.length === 1) {
+        return new Response(JSON.stringify({ ok: false, message: 'Invalid bot secret' }), {
+          status: 401
+        });
+      }
+      return new Response(JSON.stringify({
+        ok: true,
+        result: {
+          scope_id: body.get('scope_id'),
+          calendar_id: body.get('calendar_id'),
+          generation: Number(body.get('generation')),
+          body_sha256: body.get('body_sha256'),
+          subscription_url: 'https://calendar.example/feed'
+        }
+      }));
+    }));
+    const context = {
+      config: appConfig,
+      databases: registry,
+      enabledFor: vi.fn(async () => true),
+      configFor: vi.fn(async () => config),
+      logger: {
+        info: vi.fn(),
+        warn: vi.fn(),
+        error: vi.fn()
+      }
+    } as unknown as PluginRuntimeContext;
+
+    await expect(recoverDirtyEventCalendarPublications(context)).resolves.toBe(0);
+    appConfig.PIWIGO_GALLERY_DEFAULT_BOT_SECRET = 'current-deployment-secret';
+    await expect(recoverDirtyEventCalendarPublications(context, {
+      now: new Date(Date.now() + 60 * 60 * 1000)
+    })).resolves.toBe(1);
+
+    expect(requestedSecrets).toEqual(['old-deployment-secret', 'current-deployment-secret']);
+    const state = getEventCalendarPublicationGeneration(db, 'scope-secret-recovery', 'events');
+    expect(state?.completedGeneration).toBe(state?.requestedGeneration);
   });
 });
 
