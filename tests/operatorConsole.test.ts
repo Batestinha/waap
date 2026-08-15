@@ -3349,6 +3349,17 @@ describe('operator console', () => {
         status: 'cancelled',
         cancelledAt: '2026-07-12T12:00:00.000Z'
       })),
+      replayOfficialEventCalendarHint: vi.fn(async () => ({
+        ok: true,
+        scopeId: 'scope-1',
+        eventId: 'evt-1',
+        runtimeBindingId: 'runtime-1',
+        status: 'already_sent',
+        trigger: 'poll_published',
+        deliveryKey: 'initial',
+        profileId: 'climbing',
+        announcementGroupWid: 'announce@g.us'
+      })),
       setOfficialEventCalendarDisposition: vi.fn(async () => ({
         scopeId: 'scope-1',
         eventId: 'evt-1',
@@ -3447,6 +3458,11 @@ describe('operator console', () => {
       payload: { confirm: true, reason: 'operator requested termination' },
       headers
     });
+    const calendarHintReplayResponse = await server.inject({
+      method: 'POST',
+      url: '/api/v1/plugins/official.community-events/events/scope-1/evt-1/calendar-hint/replay?runtimeBindingId=runtime-1',
+      headers
+    });
     const hideCalendarResponse = await server.inject({
       method: 'POST',
       url: '/api/v1/plugins/official.community-events/events/scope-1/evt-1/calendar?runtimeBindingId=runtime-1',
@@ -3463,6 +3479,7 @@ describe('operator console', () => {
     expect(profileOptionsResponse.statusCode).toBe(200);
     expect(adoptionOptionsResponse.statusCode).toBe(200);
     expect(terminateResponse.statusCode).toBe(200);
+    expect(calendarHintReplayResponse.statusCode).toBe(200);
     expect(hideCalendarResponse.statusCode).toBe(200);
     expect(publishResponse.json()).toMatchObject({
       publication: {
@@ -3483,6 +3500,11 @@ describe('operator console', () => {
     expect(terminateResponse.json()).toMatchObject({
       eventId: 'evt-1',
       status: 'cancelled'
+    });
+    expect(calendarHintReplayResponse.json()).toMatchObject({
+      eventId: 'evt-1',
+      status: 'already_sent',
+      deliveryKey: 'initial'
     });
     expect(hideCalendarResponse.json()).toMatchObject({
       eventId: 'evt-1',
@@ -3542,6 +3564,11 @@ describe('operator console', () => {
       runtimeBindingId: 'runtime-1',
       confirm: true,
       reason: 'operator requested termination'
+    });
+    expect(operations.replayOfficialEventCalendarHint).toHaveBeenCalledWith({
+      scopeId: 'scope-1',
+      eventId: 'evt-1',
+      runtimeBindingId: 'runtime-1'
     });
     expect(operations.setOfficialEventCalendarDisposition).toHaveBeenCalledWith({
       scopeId: 'scope-1',
@@ -3849,6 +3876,7 @@ describe('operator console', () => {
     expect(eventsControls).toContain("publish: '/api/v1/plugins/official.community-events/calendar/:scopeId/:calendarId/publish'");
     expect(eventsControls).toContain("rotateToken: '/api/v1/plugins/official.community-events/calendar/:scopeId/:calendarId/token'");
     expect(eventsControls).toContain("terminate: '/api/v1/plugins/official.community-events/events/:scopeId/:eventId/terminate'");
+    expect(eventsControls).toContain("calendarHintReplay: '/api/v1/plugins/official.community-events/events/:scopeId/:eventId/calendar-hint/replay'");
     expect(eventsControls).not.toContain("state: '/api/v1/plugins/official.community-events/calendar/:scopeId'");
     expect(assistantControls).toContain("builderId: 'official.nl-assistant.model-provider-test.v1'");
     expect(assistantControls).toContain("test: '/api/v1/plugins/official.nl-assistant/model-provider/test'");
@@ -3932,12 +3960,16 @@ describe('operator console', () => {
     expect(operationsService).toContain("event.origin !== 'adopted_group'");
     expect(operationsService).toContain('officialEventsProfileOptions');
     expect(operationsService).toContain('terminateOfficialEvent');
+    expect(operationsService).toContain('replayOfficialEventCalendarHint');
     expect(operationsService).toContain('setOfficialEventCalendarDisposition');
     expect(operationsService).toContain("messageType: 'poll_creation'");
     expect(operationsService).not.toContain("mode: z.enum(['poll', 'group', 'pair'])");
     expect(botRuntimeMain).toContain("mode: z.enum(['poll', 'group'])");
     expect(botRuntimeMain).toContain("case 'official.community-events.terminate'");
+    expect(botRuntimeMain).toContain("case 'official.community-events.calendarHintReplay'");
+    expect(botRuntimeMain).toContain('sendText: (chatId, text, options) => transport.sendText(chatId, text, options)');
     expect(botRuntimeMain).not.toContain("mode: z.enum(['poll', 'group', 'pair'])");
+    expect(modules).toContain('/events/:scopeId/:eventId/calendar-hint/replay');
     expect(builderHost).not.toContain('/api/v1/plugins/official.community-events/calendar/');
     expect(builderHost).not.toContain('/api/v1/plugins/official.nl-assistant/model-provider/test');
     expect(schemaForm).toContain("descriptor.ui.widget === 'builder'");
@@ -6046,6 +6078,96 @@ describe('operator console', () => {
       }),
       headers: expect.objectContaining({
         'x-wa-bot-admin-token': 'bot-a-token'
+      })
+    }));
+  });
+
+  it('replays and audits an initial event calendar hint through a ready selected account bridge', async () => {
+    const fetchMock = vi.fn(async (url: URL) => new Response(JSON.stringify(
+      String(url).includes('/internal/runtime/status')
+        ? runtimeBridgeStatusFixture('account-a', 'binding-a', 'bot-a')
+        : {
+            ok: true,
+            actionId: 'official.community-events.calendarHintReplay',
+            result: {
+              status: 'already_sent',
+              scopeId: 'scope-1',
+              eventId: 'evt-1',
+              trigger: 'poll_published',
+              deliveryKey: 'initial',
+              profileId: 'climbing',
+              announcementGroupWid: 'announce@g.us'
+            }
+          }
+    ), {
+      status: 200,
+      headers: { 'content-type': 'application/json' }
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+    const db = {
+      ...runtimeBindingDb({
+        runtimeBindingId: 'binding-a',
+        whatsAppSessionId: 'account-a',
+        whatsAppAccountId: 'bot-a',
+        envFile: '.env.bot-a'
+      }),
+      waIdentity: {
+        upsert: vi.fn(async () => ({ id: 'operator-console-actor' }))
+      },
+      auditLog: {
+        create: vi.fn(async () => ({}))
+      }
+    };
+    const runtimeOperations = new OperatorConsoleOperationsService(db as never, {
+      WHATSAPP_SESSION_ID: 'docker-local',
+      RUNTIME_BINDING_ID: 'docker-local',
+      WHATSAPP_ACCOUNT_ID: 'docker-local',
+      APP_BASE_URL: 'http://localhost:3000',
+      BOT_INTERNAL_ADMIN_TOKEN: 'default-token'
+    } as never, process.cwd(), {
+      identityAddresses: operatorConsoleIdentityAddresses(),
+      runtimeBridgeTarget: (envFile) => ({
+        envFile,
+        whatsAppSessionId: 'account-a',
+        runtimeBindingId: 'binding-a',
+        whatsAppAccountId: 'bot-a',
+        appBaseUrl: 'http://host.docker.internal:3210',
+        token: 'bot-a-token'
+      })
+    });
+
+    await expect(runtimeOperations.replayOfficialEventCalendarHint({
+      scopeId: 'scope-1',
+      eventId: 'evt-1',
+      runtimeBindingId: 'binding-a'
+    })).resolves.toMatchObject({
+      ok: true,
+      scopeId: 'scope-1',
+      eventId: 'evt-1',
+      runtimeBindingId: 'binding-a',
+      status: 'already_sent',
+      deliveryKey: 'initial'
+    });
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      new URL('http://host.docker.internal:3210/internal/admin/actions/official.community-events.calendarHintReplay'),
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ scopeId: 'scope-1', eventId: 'evt-1' }),
+        headers: expect.objectContaining({
+          'x-wa-bot-admin-token': 'bot-a-token'
+        })
+      })
+    );
+    expect(db.auditLog.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        action: 'operator_console.action',
+        targetJson: expect.objectContaining({
+          actionId: 'official.community-events.event.calendar_hint_replayed',
+          eventId: 'evt-1',
+          resultStatus: 'already_sent',
+          deliveryKey: 'initial'
+        })
       })
     }));
   });

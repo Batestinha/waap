@@ -86,6 +86,60 @@ describe('operator console latest async queue', () => {
     expect(idle).toBe(true);
   });
 
+  it('serializes whole-calendar snapshots while coalescing newer credential edits', async () => {
+    interface CalendarDraft {
+      id: string;
+      label: string;
+      publication: {
+        secretSource: 'inline' | 'piwigo-default';
+        secret: string;
+      };
+    }
+
+    const firstSave = deferred<void>();
+    const queue = createLatestAsyncQueue<CalendarDraft[], void>();
+    let calendarsRef: CalendarDraft[] = [{
+      id: 'events',
+      label: 'Events',
+      publication: { secretSource: 'inline', secret: 'stale-inline-secret' }
+    }];
+    const persistedSnapshots: CalendarDraft[][] = [];
+    let activeSaves = 0;
+
+    const persist = vi.fn(async (calendars: CalendarDraft[]) => {
+      activeSaves += 1;
+      expect(activeSaves).toBe(1);
+      if (persistedSnapshots.length === 0) {
+        await firstSave.promise;
+      }
+      persistedSnapshots.push(calendars);
+      activeSaves -= 1;
+    });
+    const updateAndSave = (update: (calendar: CalendarDraft) => CalendarDraft) => {
+      const nextCalendars = calendarsRef.map((calendar) => calendar.id === 'events' ? update(calendar) : calendar);
+      calendarsRef = nextCalendars;
+      return queue.enqueue(nextCalendars, persist);
+    };
+
+    const first = updateAndSave((calendar) => ({ ...calendar, label: 'Community events' }));
+    const second = updateAndSave((calendar) => ({
+      ...calendar,
+      publication: { ...calendar.publication, secretSource: 'piwigo-default', secret: '' }
+    }));
+    const third = updateAndSave((calendar) => ({ ...calendar, label: 'Community calendar' }));
+
+    firstSave.resolve(undefined);
+    await Promise.all([first, second, third]);
+
+    expect(persist).toHaveBeenCalledTimes(2);
+    expect(persistedSnapshots[1]).toEqual(calendarsRef);
+    expect(persistedSnapshots[1]?.[0]).toEqual({
+      id: 'events',
+      label: 'Community calendar',
+      publication: { secretSource: 'piwigo-default', secret: '' }
+    });
+  });
+
   it('prevents a stale autosave from restoring an old key after a structural rename', async () => {
     vi.useFakeTimers();
     try {

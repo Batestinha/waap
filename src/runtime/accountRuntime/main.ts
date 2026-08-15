@@ -174,6 +174,7 @@ import { explainManagedAssistantAccess } from '../../plugins/official/nl-assista
 import { selectPrivateAssistantManagedTarget } from './privateAssistantTargetSelection';
 import { adoptEventLifecycle } from '../../plugins/official/community-events/adoption';
 import { cancelEventLifecycle } from '../../plugins/official/community-events/cancellation';
+import { replayInitialEventCalendarHint } from './eventCalendarHintReplay';
 import { recoverEventJobs } from '../../plugins/official/community-events/hooks';
 import { EVENTS_PLUGIN_ID } from '../../plugins/official/community-events/manifest';
 import {
@@ -932,6 +933,7 @@ async function main(): Promise<void> {
   let archiveRetentionInFlight = false;
   let officialEventsAdopt: ((body: unknown) => Promise<unknown>) | undefined;
   let officialEventsTerminate: ((body: unknown) => Promise<unknown>) | undefined;
+  let officialEventsCalendarHintReplay: ((body: unknown) => Promise<unknown>) | undefined;
   let officialEventsResumeProvisioning: ((body: unknown) => Promise<unknown>) | undefined;
   let officialEventsRetryPreCreateProvisioning: ((body: unknown) => Promise<unknown>) | undefined;
   let officialEventsReplaceRejectedChild: ((body: unknown) => Promise<unknown>) | undefined;
@@ -978,6 +980,12 @@ async function main(): Promise<void> {
           throw new Error('official.community-events termination is not initialized.');
         }
         return officialEventsTerminate(body);
+      },
+      officialEventsCalendarHintReplay: async (body) => {
+        if (!officialEventsCalendarHintReplay) {
+          throw new Error('official.community-events calendar-hint replay is not initialized.');
+        }
+        return officialEventsCalendarHintReplay(body);
       },
       officialEventsResumeProvisioning: async (body) => {
         if (!officialEventsResumeProvisioning) {
@@ -2328,7 +2336,7 @@ async function main(): Promise<void> {
     return adoptEventLifecycle({
       context: pluginCommandContextFor(plugin, assistantTools),
       activeTransport: {
-        sendText: (chatId, text) => transport.sendText(chatId, text)
+        sendText: (chatId, text, options) => transport.sendText(chatId, text, options)
       },
       adoption: parsed
     });
@@ -2362,6 +2370,19 @@ async function main(): Promise<void> {
       deleteAnnouncementMessages: parsed.deleteAnnouncementMessages,
       deleteMessage: (messageId) => transport.deleteMessage(messageId),
       ...(parsed.reason ? { reason: parsed.reason } : {})
+    });
+  };
+  officialEventsCalendarHintReplay = async (body: unknown): Promise<unknown> => {
+    const plugin = loadedPlugins.find((candidate) => candidate.manifest.pluginId === EVENTS_PLUGIN_ID);
+    if (!plugin) {
+      throw new Error('official.community-events is not loaded in this bot runtime.');
+    }
+    return replayInitialEventCalendarHint({
+      context: pluginCommandContextFor(plugin, assistantTools),
+      activeTransport: {
+        sendText: (chatId, text, options) => transport.sendText(chatId, text, options)
+      },
+      request: body
     });
   };
   officialEventsResumeProvisioning = async (body: unknown): Promise<unknown> => {
@@ -3258,6 +3279,7 @@ function createRuntimeAdminActions(input: {
   pluginExternalActions: PluginExternalActionRegistry;
   officialEventsAdopt: (body: unknown) => Promise<unknown>;
   officialEventsTerminate: (body: unknown) => Promise<unknown>;
+  officialEventsCalendarHintReplay: (body: unknown) => Promise<unknown>;
   officialEventsResumeProvisioning: (body: unknown) => Promise<unknown>;
   officialEventsRetryPreCreateProvisioning: (body: unknown) => Promise<unknown>;
   officialEventsReplaceRejectedChild: (body: unknown) => Promise<unknown>;
@@ -3281,6 +3303,8 @@ function createRuntimeAdminActions(input: {
           return input.officialEventsAdopt(body);
         case 'official.community-events.terminate':
           return input.officialEventsTerminate(body);
+        case 'official.community-events.calendarHintReplay':
+          return input.officialEventsCalendarHintReplay(body);
         case 'official.community-events.resumeProvisioning':
           return input.officialEventsResumeProvisioning(body);
         case 'official.community-events.retryPreCreateProvisioning':

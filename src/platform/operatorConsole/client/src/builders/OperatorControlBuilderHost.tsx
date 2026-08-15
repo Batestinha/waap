@@ -203,6 +203,7 @@ interface EventCalendarDraft {
   publication: {
     enabled: boolean;
     endpointUrl: string;
+    secretSource: 'inline' | 'piwigo-default';
     secret: string;
     secretFieldName: string;
     feedId: string;
@@ -213,6 +214,11 @@ interface EventCalendarDraft {
 
 interface EventsProfileSaveRequest {
   draft: EventsProfileDraft;
+  successMessage: string;
+}
+
+interface EventCalendarSaveRequest {
+  calendars: EventCalendarDraft[];
   successMessage: string;
 }
 
@@ -1790,18 +1796,46 @@ function EventsProfileCalendarSubscription(props: {
                     />
                   </label>
                   <label className="events-field">
-                    <span>Shared secret</span>
-                    <Input.Password
+                    <span>Credential source</span>
+                    <Select
                       disabled={!props.calendar.publication.enabled}
-                      value={props.calendar.publication.secret}
-                      onChange={(event) => props.onCalendarChanged({
-                        publication: { ...props.calendar.publication, secret: event.target.value }
-                      })}
-                      onBlur={(event) => void props.onCalendarSaved({
-                        publication: { ...props.calendar.publication, secret: event.target.value }
-                      })}
+                      value={props.calendar.publication.secretSource}
+                      options={[
+                        { value: 'piwigo-default', label: 'Deployment Piwigo secret' },
+                        { value: 'inline', label: 'Custom shared secret' }
+                      ]}
+                      onChange={(secretSource: EventCalendarDraft['publication']['secretSource']) => void props.onCalendarSaved({
+                        publication: {
+                          ...props.calendar.publication,
+                          secretSource,
+                          ...(secretSource === 'piwigo-default' ? { secret: '' } : {})
+                        }
+                      }, secretSource === 'piwigo-default'
+                        ? 'Calendar now uses the deployment Piwigo secret.'
+                        : 'Calendar now uses a custom shared secret.')}
                     />
                   </label>
+                  {props.calendar.publication.secretSource === 'inline' ? (
+                    <label className="events-field">
+                      <span>Shared secret</span>
+                      <Input.Password
+                        disabled={!props.calendar.publication.enabled}
+                        value={props.calendar.publication.secret}
+                        onChange={(event) => props.onCalendarChanged({
+                          publication: { ...props.calendar.publication, secret: event.target.value }
+                        })}
+                        onBlur={(event) => void props.onCalendarSaved({
+                          publication: { ...props.calendar.publication, secret: event.target.value }
+                        })}
+                      />
+                    </label>
+                  ) : (
+                    <Alert
+                      type="info"
+                      showIcon
+                      message="The publisher uses the file-backed deployment Piwigo secret. No secret is stored in this calendar configuration."
+                    />
+                  )}
                   <label className="events-field">
                     <span>Secret field</span>
                     <Input
@@ -2232,10 +2266,49 @@ function OfficialEventsCardsPanel(props: {
   const [terminatingEventId, setTerminatingEventId] = useState('');
   const [updatingCalendarEventId, setUpdatingCalendarEventId] = useState('');
   const [assigningCalendarEventId, setAssigningCalendarEventId] = useState('');
+  const [replayingCalendarHintEventId, setReplayingCalendarHintEventId] = useState('');
   const statePath = props.scopeId && props.runtimeBindingId
     ? withQueryParams(builderEndpoint(props.control, 'state', { scopeId: props.scopeId }), { runtimeBindingId: props.runtimeBindingId })
     : null;
   const state = useOptionalPageData<JsonRecord>(statePath, props.refreshKey, props.onAuthLost);
+  const replayCalendarHint = (event: JsonRecord) => {
+    const eventId = stringValue(event.id);
+    if (!eventId || !props.scopeId || !props.runtimeBindingId) {
+      return;
+    }
+    const title = eventDisplayTitleFromRecord(event);
+    modal.confirm({
+      title: 'Reissue calendar announcement',
+      content: `Send the configured calendar subscription announcement for ${title}? A previously completed initial delivery will not be duplicated.`,
+      okText: 'Reissue',
+      onOk: async () => {
+        setReplayingCalendarHintEventId(eventId);
+        try {
+          const result = await api<JsonRecord>(
+            withQueryParams(
+              builderEndpoint(props.control, 'calendarHintReplay', { scopeId: props.scopeId, eventId }),
+              { runtimeBindingId: props.runtimeBindingId }
+            ),
+            { method: 'POST' }
+          );
+          const status = stringValue(result.status, 'unknown');
+          if (status === 'sent') {
+            message.success('Calendar announcement sent.');
+          } else if (status === 'already_sent') {
+            message.info('Calendar announcement was already sent; no duplicate was created.');
+          } else {
+            message.warning(stringValue(result.reason, `Calendar announcement returned ${status}.`));
+          }
+          await state.reload();
+          props.onChanged();
+        } catch (error) {
+          message.error(errorMessage(error));
+        } finally {
+          setReplayingCalendarHintEventId('');
+        }
+      }
+    });
+  };
   const terminateEvent = (event: JsonRecord) => {
     const eventId = stringValue(event.id);
     if (!eventId || !props.scopeId || !props.runtimeBindingId) {
@@ -2517,9 +2590,11 @@ function OfficialEventsCardsPanel(props: {
                       terminating={terminatingEventId === stringValue(event.id)}
                       calendarUpdating={updatingCalendarEventId === stringValue(event.id)}
                       calendarOwnershipAssigning={assigningCalendarEventId === stringValue(event.id)}
+                      calendarHintReplaying={replayingCalendarHintEventId === stringValue(event.id)}
                       onTerminate={terminateEvent}
                       onCalendarDispositionChange={setCalendarDisposition}
                       onCalendarOwnershipAssign={(candidate) => assignCalendarOwnership(candidate, calendars)}
+                      onCalendarHintReplay={replayCalendarHint}
                     />
                   ))}
                 </div>
@@ -2539,9 +2614,11 @@ function OfficialEventsCard(props: {
   terminating: boolean;
   calendarUpdating: boolean;
   calendarOwnershipAssigning: boolean;
+  calendarHintReplaying: boolean;
   onTerminate: (event: JsonRecord) => void;
   onCalendarDispositionChange: (event: JsonRecord, calendarDisposition: EventTerminationCalendarDisposition) => void;
   onCalendarOwnershipAssign: (event: JsonRecord) => void;
+  onCalendarHintReplay: (event: JsonRecord) => void;
 }): ReactElement {
   const event = props.event;
   const id = stringValue(event.id);
@@ -2555,6 +2632,7 @@ function OfficialEventsCard(props: {
   const calendarOwnershipStatus = stringValue(event.calendarOwnershipStatus, 'unresolved');
   const startsAt = stringValue(event.startsAt);
   const canTerminate = eventCanBeTerminated(event);
+  const canReplayCalendarHint = calendarOwnershipStatus === 'assigned' && eventStatus === 'active';
   const canHideCancelledCalendarEntry = eventStatus === 'cancelled' && calendarStatus === 'cancelled';
   const canRestoreCancelledCalendarEntry = eventStatus === 'cancelled' && calendarStatus === 'hidden';
   const answers = asRecord(event.answers);
@@ -2587,6 +2665,18 @@ function OfficialEventsCard(props: {
               </Button>
             </Tooltip>
           ) : null}
+          <Tooltip title={canReplayCalendarHint ? 'Reissue the calendar subscription announcement' : 'Calendar announcements require an assigned active event'}>
+            <Button
+              size="small"
+              icon={<Play size={15} />}
+              disabled={!canReplayCalendarHint}
+              loading={props.calendarHintReplaying}
+              aria-label={`Reissue calendar announcement for ${title}`}
+              onClick={() => props.onCalendarHintReplay(event)}
+            >
+              Reissue calendar hint
+            </Button>
+          </Tooltip>
           <Tooltip title={canTerminate ? 'Terminate event' : 'Only active event lifecycles can be terminated'}>
             <Button
               danger
@@ -3166,6 +3256,7 @@ function OfficialEventsProfileBuilder(props: {
   const profileSaveSequence = useRef(0);
   const calendarBaselineJson = useRef('');
   const calendarSaveSequence = useRef(0);
+  const calendarSaveQueue = useRef(createLatestAsyncQueue<EventCalendarSaveRequest, boolean>());
   const profileSaveQueue = useRef(createLatestAsyncQueue<EventsProfileSaveRequest, boolean>());
   const profileStructuralMutation = useRef(createStructuralMutationBarrier(profileSaveQueue.current));
   const profileAutosaveTimer = useRef<number | undefined>(undefined);
@@ -3212,7 +3303,7 @@ function OfficialEventsProfileBuilder(props: {
   useOperatorDraftActivity({
     focused: builderFocused,
     dirty: builderDirty,
-    saving: savingCalendar || savingProfile || profileSaveQueue.current.isRunning()
+    saving: savingCalendar || calendarSaveQueue.current.isRunning() || savingProfile || profileSaveQueue.current.isRunning()
   });
 
   useEffect(() => {
@@ -3266,6 +3357,7 @@ function OfficialEventsProfileBuilder(props: {
     if (calendarBaselineJson.current && (builderHasFocus() || calendarDraftHasLocalChanges())) {
       return;
     }
+    calendarsRef.current = nextCalendars;
     setCalendars(nextCalendars);
     try {
       calendarBaselineJson.current = serializeCalendarDrafts(nextCalendars);
@@ -3329,37 +3421,64 @@ function OfficialEventsProfileBuilder(props: {
   }));
   const updateCalendarResource = (patch: Partial<EventCalendarDraft>) => {
     if (!selectedCalendar) return;
-    setCalendars((current) => current.map((calendar) => calendar.id === selectedCalendar.id ? { ...calendar, ...patch } : calendar));
-  };
-  const saveCalendarResource = async (patch: Partial<EventCalendarDraft>, successMessage = 'Calendar settings saved.'): Promise<void> => {
-    if (!selectedCalendar) return;
-    const nextCalendars = calendars.map((calendar) => calendar.id === selectedCalendar.id ? { ...calendar, ...patch } : calendar);
-    const sequence = calendarSaveSequence.current + 1;
-    calendarSaveSequence.current = sequence;
+    const nextCalendars = calendarsRef.current.map((calendar) =>
+      calendar.id === selectedCalendar.id ? { ...calendar, ...patch } : calendar
+    );
+    calendarsRef.current = nextCalendars;
     setCalendars(nextCalendars);
-    setSavingCalendar(true);
+  };
+
+  const performCalendarSave = useCallback(async (
+    request: EventCalendarSaveRequest
+  ): Promise<boolean> => {
+    let sequence = 0;
     try {
-      const serialized = serializeCalendarDrafts(nextCalendars);
+      const serialized = serializeCalendarDrafts(request.calendars);
+      if (serialized === calendarBaselineJson.current) {
+        setCalendarSaveError('');
+        return true;
+      }
+      sequence = calendarSaveSequence.current + 1;
+      calendarSaveSequence.current = sequence;
+      setSavingCalendar(true);
       await props.onSaved(
-        { ...props.config, calendars: nextCalendars.map(eventCalendarRecordFromDraft), eventProfiles: profiles },
-        successMessage,
-        { reloadControls: false }
+        { ...props.config, calendars: request.calendars.map(eventCalendarRecordFromDraft), eventProfiles: profiles },
+        request.successMessage,
+        { reloadControls: false, changedConfigPaths: ['calendars'] }
       );
       if (sequence === calendarSaveSequence.current) {
         calendarBaselineJson.current = serialized;
         setCalendarSaveError('');
       }
+      return true;
     } catch (error) {
-      setCalendarSaveError(errorMessage(error));
+      if (sequence === 0 || sequence === calendarSaveSequence.current) {
+        setCalendarSaveError(errorMessage(error));
+      }
+      return false;
     } finally {
-      if (sequence === calendarSaveSequence.current) {
+      if (sequence === 0 || sequence === calendarSaveSequence.current) {
         setSavingCalendar(false);
       }
     }
+  }, [profiles, props.config, props.onSaved, serializeCalendarDrafts]);
+
+  const saveCalendarResource = async (
+    patch: Partial<EventCalendarDraft>,
+    successMessage = 'Calendar settings saved.'
+  ): Promise<void> => {
+    if (!selectedCalendar) return;
+    const nextCalendars = calendarsRef.current.map((calendar) =>
+      calendar.id === selectedCalendar.id ? { ...calendar, ...patch } : calendar
+    );
+    calendarsRef.current = nextCalendars;
+    setCalendars(nextCalendars);
+    await calendarSaveQueue.current.enqueue({ calendars: nextCalendars, successMessage }, performCalendarSave);
   };
   const updateCalendarToken = (subscriptionToken: string) => {
     if (!selectedCalendar) return;
     const nextCalendars = calendarsRef.current.map((calendar) => calendar.id === selectedCalendar.id ? { ...calendar, subscriptionToken } : calendar);
+    calendarsRef.current = nextCalendars;
     setCalendars(nextCalendars);
     try {
       calendarBaselineJson.current = serializeCalendarDrafts(nextCalendars);
@@ -3388,7 +3507,7 @@ function OfficialEventsProfileBuilder(props: {
       await props.onSaved(
         { ...props.config, calendars: calendars.map(eventCalendarRecordFromDraft), eventProfiles: nextProfiles },
         successMessage,
-        { reloadControls: successMessage !== '' }
+        { reloadControls: successMessage !== '', changedConfigPaths: ['eventProfiles'] }
       );
       const latestSave = sequence === profileSaveSequence.current;
       const activeDraftMatchesSaved = latestSave && (() => {
@@ -3573,6 +3692,7 @@ function OfficialEventsProfileBuilder(props: {
       const nextProfiles = upsertProfile(profiles, stringValue(selected.id), profile);
       await props.onSaved({ ...props.config, calendars: nextCalendars.map(eventCalendarRecordFromDraft), eventProfiles: nextProfiles }, 'Event profile saved.');
       setProfiles(nextProfiles);
+      calendarsRef.current = nextCalendars;
       setCalendars(nextCalendars);
       setDraft(nextDraft);
       setSelectedId(stringValue(profile.id));
@@ -4754,6 +4874,7 @@ function eventCalendarDraftFromRecord(calendar: JsonRecord): EventCalendarDraft 
     publication: {
       enabled: publication.enabled === true,
       endpointUrl: stringValue(publication.endpointUrl, fallback.publication.endpointUrl),
+      secretSource: publication.secretSource === 'piwigo-default' ? 'piwigo-default' : 'inline',
       secret: stringValue(publication.secret, fallback.publication.secret),
       secretFieldName: stringValue(publication.secretFieldName, fallback.publication.secretFieldName),
       feedId: stringValue(publication.feedId, fallback.publication.feedId),
@@ -4774,7 +4895,8 @@ function eventCalendarRecordFromDraft(calendar: EventCalendarDraft): JsonRecord 
     publication: {
       enabled: calendar.publication.enabled,
       endpointUrl: calendar.publication.endpointUrl.trim(),
-      secret: calendar.publication.secret.trim(),
+      secretSource: calendar.publication.secretSource,
+      secret: calendar.publication.secretSource === 'inline' ? calendar.publication.secret.trim() : '',
       secretFieldName: calendar.publication.secretFieldName.trim() || 'bot_secret',
       feedId: calendar.publication.feedId.trim(),
       label: calendar.publication.label.trim(),
@@ -5151,6 +5273,7 @@ function defaultEventCalendarDraft(id: string, label: string): EventCalendarDraf
     publication: {
       enabled: false,
       endpointUrl: '',
+      secretSource: 'inline',
       secret: '',
       secretFieldName: 'bot_secret',
       feedId: '',

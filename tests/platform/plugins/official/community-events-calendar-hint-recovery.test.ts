@@ -13,6 +13,7 @@ import {
 import { MemoryPluginDataStore } from './testUtils';
 import { MemoryPluginEphemeralStore } from '../../../../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
 import type { PluginRuntimeContext } from '../../../../src/platform/pluginRuntime/runtime/pluginRuntimeContext';
+import type { GroupCapabilities } from '../../../../src/platform/transport/transportTypes';
 import { sendEventCalendarHint } from '../../../../src/plugins/official/community-events/calendarHint';
 import { parseEventsConfig } from '../../../../src/plugins/official/community-events/config';
 import {
@@ -78,6 +79,43 @@ describe('official.community-events durable calendar-hint recovery', () => {
     expect(fixture.queueAdd).not.toHaveBeenCalled();
   });
 
+  it('does not treat an ok publication without a hosted URL as recoverable', async () => {
+    const fixture = await recoveryFixture();
+    roots.push(fixture.rootDir);
+    registries.push(fixture.registry);
+    const sendText = vi.fn().mockResolvedValue({ messageId: 'must-not-send' });
+    fixture.context.sendText = sendText;
+    await expect(prepareUnavailableHint(fixture, sendText)).resolves.toBe('skipped');
+    recordCalendarPublicationStatus(fixture.db, {
+      scopeId: fixture.event.scopeId,
+      calendarId: 'events',
+      generation: 1,
+      generatedAt: '2026-08-15T12:01:00.000Z',
+      generatedEventCount: 1,
+      publication: {
+        enabled: true,
+        generation: 1,
+        attempted: true,
+        ok: true,
+        endpointUrl: 'https://calendar.example/publish',
+        feedId: 'events',
+        label: 'Events',
+        updatedAt: '2026-08-15T12:01:00.000Z'
+      }
+    });
+
+    await expect(recoverEventAnnouncementDeliveryJobs(fixture.context)).resolves.toBe(0);
+
+    expect(fixture.queueAdd).not.toHaveBeenCalled();
+    expect(sendText).not.toHaveBeenCalled();
+    expect(getEventAnnouncementDeliveryClaim(
+      fixture.db,
+      fixture.event.id,
+      'calendar_hint',
+      'initial'
+    )).toMatchObject({ status: 'pending' });
+  });
+
   it('recovers one healthy publication with the frozen key and never sends it twice', async () => {
     const fixture = await recoveryFixture();
     roots.push(fixture.rootDir);
@@ -123,6 +161,118 @@ describe('official.community-events durable calendar-hint recovery', () => {
     expect(fixture.queueAdd).not.toHaveBeenCalled();
     await runCalendarHintRecoveryJob(fixture);
     expect(sendText).toHaveBeenCalledOnce();
+  });
+
+  it('recovers through the supported bot-hosted fallback when hosted publication is unavailable', async () => {
+    const fixture = await recoveryFixture();
+    roots.push(fixture.rootDir);
+    registries.push(fixture.registry);
+    const sendText = vi.fn().mockResolvedValue({ messageId: 'calendar-hint-fallback' });
+    fixture.context.sendText = sendText;
+    await expect(prepareUnavailableHint(fixture, sendText)).resolves.toBe('skipped');
+    fixture.config.calendars[0]!.subscriptionToken = 'calendar-token';
+    (fixture.appConfig as unknown as Record<string, unknown>).OPERATOR_CONSOLE_PUBLIC_ORIGIN =
+      'https://operator.example';
+
+    await expect(recoverEventAnnouncementDeliveryJobs(fixture.context)).resolves.toBe(1);
+    await runCalendarHintRecoveryJob(fixture);
+
+    expect(sendText).toHaveBeenCalledOnce();
+    expect(sendText).toHaveBeenCalledWith(
+      'announce@g.us',
+      'Calendar: https://operator.example/api/v1/plugins/official.community-events/calendar/runtime-1/scope-1/events.ics?token=calendar-token',
+      { idempotencyKey: `community-events:calendar_hint:${fixture.event.id}:initial` }
+    );
+    expect(getEventAnnouncementDeliveryClaim(
+      fixture.db,
+      fixture.event.id,
+      'calendar_hint',
+      'initial'
+    )).toMatchObject({ status: 'sent', messageId: 'calendar-hint-fallback' });
+  });
+
+  it('supersedes automatic recovery when its delivery group is no longer enrolled', async () => {
+    const fixture = await recoveryFixture();
+    roots.push(fixture.rootDir);
+    registries.push(fixture.registry);
+    const sendText = vi.fn().mockResolvedValue({ messageId: 'must-not-send' });
+    fixture.context.sendText = sendText;
+    await expect(prepareUnavailableHint(fixture, sendText)).resolves.toBe('skipped');
+    recordHealthyPublication(fixture);
+    await expect(recoverEventAnnouncementDeliveryJobs(fixture.context)).resolves.toBe(1);
+    fixture.context.coveredGroupsForScope = vi.fn().mockResolvedValue([]);
+
+    const actions = await runCalendarHintRecoveryJob(fixture);
+
+    expect(sendText).not.toHaveBeenCalled();
+    expect(actions).toContainEqual(expect.objectContaining({
+      type: 'audit.record',
+      action: 'events.announcement_delivery.superseded',
+      metadataJson: expect.objectContaining({
+        reason: 'calendar-hint target is not exactly one currently covered group for this scope'
+      })
+    }));
+    expect(actions).not.toContainEqual(expect.objectContaining({ type: 'plugin.enqueueJob' }));
+    expect(getEventAnnouncementDeliveryClaim(
+      fixture.db,
+      fixture.event.id,
+      'calendar_hint',
+      'initial'
+    )).toMatchObject({ status: 'superseded' });
+  });
+
+  it('filters an unenrolled pending hint before the recovery queue handoff', async () => {
+    const fixture = await recoveryFixture();
+    roots.push(fixture.rootDir);
+    registries.push(fixture.registry);
+    const sendText = vi.fn().mockResolvedValue({ messageId: 'must-not-send' });
+    fixture.context.sendText = sendText;
+    await expect(prepareUnavailableHint(fixture, sendText)).resolves.toBe('skipped');
+    recordHealthyPublication(fixture);
+    fixture.context.coveredGroupsForScope = vi.fn().mockResolvedValue([]);
+
+    await expect(recoverEventAnnouncementDeliveryJobs(fixture.context)).resolves.toBe(0);
+
+    expect(fixture.queueAdd).not.toHaveBeenCalled();
+    expect(sendText).not.toHaveBeenCalled();
+    expect(getEventAnnouncementDeliveryClaim(
+      fixture.db,
+      fixture.event.id,
+      'calendar_hint',
+      'initial'
+    )).toMatchObject({ status: 'superseded' });
+  });
+
+  it('supersedes automatic recovery when its delivery group is in OBSERVE mode', async () => {
+    const fixture = await recoveryFixture();
+    roots.push(fixture.rootDir);
+    registries.push(fixture.registry);
+    const sendText = vi.fn().mockResolvedValue({ messageId: 'must-not-send' });
+    fixture.context.sendText = sendText;
+    await expect(prepareUnavailableHint(fixture, sendText)).resolves.toBe('skipped');
+    recordHealthyPublication(fixture);
+    await expect(recoverEventAnnouncementDeliveryJobs(fixture.context)).resolves.toBe(1);
+    fixture.context.coveredGroupsForScope = vi.fn().mockResolvedValue([
+      coveredAnnouncementGroup('OBSERVE')
+    ]);
+
+    const actions = await runCalendarHintRecoveryJob(fixture);
+
+    expect(sendText).not.toHaveBeenCalled();
+    expect(actions).toContainEqual(expect.objectContaining({
+      type: 'audit.record',
+      action: 'events.announcement_delivery.superseded',
+      metadataJson: expect.objectContaining({
+        reason: 'calendar-hint target is currently managed in OBSERVE mode'
+      })
+    }));
+    expect(actions).not.toContainEqual(expect.objectContaining({ type: 'plugin.enqueueJob' }));
+    expect(getEventAnnouncementDeliveryClaim(
+      fixture.db,
+      fixture.event.id,
+      'calendar_hint',
+      'initial'
+    )).toMatchObject({ status: 'superseded' });
   });
 
   it('supersedes a prepared hint when the event revision changes before recovery', async () => {
@@ -333,7 +483,9 @@ async function recoveryFixture(): Promise<RecoveryFixture> {
     queue: { add: queueAdd } as never,
     i18n,
     configFor: vi.fn().mockResolvedValue(config),
-    enabledFor: vi.fn().mockResolvedValue(true)
+    enabledFor: vi.fn().mockResolvedValue(true),
+    coveredGroupsForScope: vi.fn().mockResolvedValue([coveredAnnouncementGroup('MANAGE')]),
+    botCapabilitiesFor: vi.fn().mockResolvedValue(groupCapabilities())
   };
   return { rootDir, registry, db, event, config, appConfig, queueAdd, context };
 }
@@ -451,5 +603,33 @@ function eventFixture(): NewStoredEventRecord & StoredEventRecord {
     calendarDurationMinutes: 180,
     createdAt: '2026-08-15T12:00:00.000Z',
     updatedAt: '2026-08-15T12:00:00.000Z'
+  };
+}
+
+function coveredAnnouncementGroup(managementMode: 'OBSERVE' | 'ASSIST' | 'MANAGE') {
+  return {
+    scopeId: 'scope-1',
+    groupId: 'announcement-group',
+    groupWid: 'announce@g.us',
+    managementMode
+  };
+}
+
+function groupCapabilities(overrides: Partial<GroupCapabilities> = {}): GroupCapabilities {
+  return {
+    botIsMember: true,
+    botIsAdmin: true,
+    botIsSuperAdmin: false,
+    canSend: true,
+    canChangeInfo: true,
+    canAddMembers: true,
+    canRemoveMembers: true,
+    canPromoteDemote: true,
+    canDeleteMessages: true,
+    canApproveMembers: true,
+    canManageInvite: true,
+    canSetSubject: true,
+    canSetDescription: true,
+    ...overrides
   };
 }

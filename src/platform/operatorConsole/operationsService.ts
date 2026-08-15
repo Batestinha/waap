@@ -89,7 +89,12 @@ import {
 import { loadConfig, type AppConfig } from '../config/runtimeConfig';
 import { RuntimeConfigService } from '../config/configModel';
 import { IdentityAddressService } from '../identity/identityAddressService';
-import type { OperatorConsoleCommandSummary, OperatorConsoleCommandSurfaceStatus, OperatorConsoleDatabaseStatus } from './types';
+import type {
+  BotRuntimeConnectionStatus,
+  OperatorConsoleCommandSummary,
+  OperatorConsoleCommandSurfaceStatus,
+  OperatorConsoleDatabaseStatus
+} from './types';
 import {
   fetchRuntimeBridgeStatus,
   RuntimeBridgeClientError,
@@ -122,6 +127,7 @@ import {
 } from '../../plugins/official/community-events/calendarStatus';
 import { calendarPublicationTarget, type CalendarPublicationOutcome } from '../../plugins/official/community-events/calendarPublication';
 import { eventsCalendarSubscriptionUrl } from '../../plugins/official/community-events/calendarSubscription';
+import { eventCalendarHintReplayResultSchema } from '../../plugins/official/community-events/operatorActions';
 import { scopeCalendarPath } from '../../plugins/official/community-events/ics';
 import {
   assertScopeEventCalendarOwnershipResolved,
@@ -297,6 +303,9 @@ const eventTerminateInputSchema = eventScopeRuntimeParamsSchema.extend({
   reason: z.string().trim().min(1).max(500).optional(),
   calendarDisposition: z.enum(['cancelled', 'hidden']).default('hidden'),
   deleteAnnouncementMessages: z.boolean().default(true)
+}).strict();
+const eventCalendarHintReplayOperatorInputSchema = eventScopeRuntimeParamsSchema.extend({
+  eventId: z.string().trim().min(1)
 }).strict();
 const eventCalendarDispositionInputSchema = eventScopeRuntimeParamsSchema.extend({
   eventId: z.string().trim().min(1),
@@ -2569,17 +2578,30 @@ export class OperatorConsoleOperationsService {
     return matched;
   }
 
-  private async executeRuntimeBridgeActionForBinding(actionId: string, body: unknown, runtimeBindingId: string): Promise<unknown> {
+  private async executeRuntimeBridgeActionForBinding(
+    actionId: string,
+    body: unknown,
+    runtimeBindingId: string,
+    options: { requireWhatsappReady?: boolean | undefined } = {}
+  ): Promise<unknown> {
     const binding = await this.resolveRuntimeContext({ runtimeBindingId });
     if (!binding.envFile) {
       throw httpError(409, `Bot ${runtimeBindingId} does not have a runtime env file.`);
     }
-    return this.executeRuntimeBridgeAction(actionId, body, binding.envFile);
+    return this.executeRuntimeBridgeAction(actionId, body, binding.envFile, options);
   }
 
-  private async executeRuntimeBridgeAction(actionId: string, body: unknown, envFile?: string | undefined): Promise<unknown> {
+  private async executeRuntimeBridgeAction(
+    actionId: string,
+    body: unknown,
+    envFile?: string | undefined,
+    options: { requireWhatsappReady?: boolean | undefined } = {}
+  ): Promise<unknown> {
     const target = this.runtimeBridgeActionTarget(envFile);
-    await this.assertRuntimeBridgeTarget(target);
+    const status = await this.assertRuntimeBridgeTarget(target);
+    if (options.requireWhatsappReady && (!status.whatsappReady || status.state !== 'ready')) {
+      throw httpError(409, 'The selected bot runtime is not WhatsApp-ready. Start or reconnect it before replaying the calendar hint.');
+    }
     const url = new URL(`/internal/admin/actions/${encodeURIComponent(actionId)}`, target.appBaseUrl);
     const headers: Record<string, string> = {
       'content-type': 'application/json'
@@ -2616,9 +2638,9 @@ export class OperatorConsoleOperationsService {
     return payload?.result;
   }
 
-  private async assertRuntimeBridgeTarget(target: RuntimeBridgeActionTarget): Promise<void> {
+  private async assertRuntimeBridgeTarget(target: RuntimeBridgeActionTarget): Promise<BotRuntimeConnectionStatus> {
     try {
-      await fetchRuntimeBridgeStatus(target);
+      return await fetchRuntimeBridgeStatus(target);
     } catch (error) {
       if (error instanceof RuntimeBridgeClientError) {
         throw httpError(error.statusCode, error.message);
@@ -3369,6 +3391,61 @@ export class OperatorConsoleOperationsService {
       eventId,
       runtimeBindingId,
       ...(isRecord(result) ? result : { result })
+    };
+  }
+
+  async replayOfficialEventCalendarHint(input: unknown = {}) {
+    const parsed = eventCalendarHintReplayOperatorInputSchema.parse(input ?? {});
+    let result;
+    try {
+      result = eventCalendarHintReplayResultSchema.parse(
+        await this.executeRuntimeBridgeActionForBinding(
+          'official.community-events.calendarHintReplay',
+          { scopeId: parsed.scopeId, eventId: parsed.eventId },
+          parsed.runtimeBindingId,
+          { requireWhatsappReady: true }
+        )
+      );
+    } catch (error) {
+      await this.auditOperatorConsoleAction(
+        'official.community-events.event.calendar_hint_replayed',
+        parsed,
+        {
+          scopeId: parsed.scopeId,
+          eventId: parsed.eventId,
+          runtimeBindingId: parsed.runtimeBindingId,
+          resultStatus: 'bridge_failed',
+          error: error instanceof Error ? error.message : String(error)
+        }
+      );
+      throw error;
+    }
+
+    await this.auditOperatorConsoleAction(
+      'official.community-events.event.calendar_hint_replayed',
+      parsed,
+      {
+        scopeId: parsed.scopeId,
+        eventId: parsed.eventId,
+        runtimeBindingId: parsed.runtimeBindingId,
+        resultStatus: result.status,
+        ...('profileId' in result ? { profileId: result.profileId } : {}),
+        ...('announcementGroupWid' in result ? { announcementGroupWid: result.announcementGroupWid } : {}),
+        ...('trigger' in result ? { trigger: result.trigger } : {}),
+        ...('deliveryKey' in result ? { deliveryKey: result.deliveryKey } : {}),
+        ...('reason' in result ? { reason: result.reason } : {})
+      }
+    );
+    if (result.status === 'not_found') {
+      throw httpError(404, result.reason);
+    }
+    if (result.status === 'rejected') {
+      throw httpError(409, result.reason);
+    }
+    return {
+      ok: result.status === 'sent' || result.status === 'already_sent',
+      runtimeBindingId: parsed.runtimeBindingId,
+      ...result
     };
   }
 
