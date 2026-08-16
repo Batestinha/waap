@@ -109,7 +109,7 @@ describe('operator console', () => {
 
   it('accepts login from exact canonical and alternate origins while rejecting other origins', async () => {
     const repoRoot = makeTempDir();
-    const canonicalOrigin = 'https://console.topomare.de';
+    const canonicalOrigin = 'https://wabpconsole.topomare.de';
     const tailscaleOrigin = 'https://wa-bot-operator-console.example.ts.net';
     const config = loadOperatorConsoleConfig({
       repoRoot,

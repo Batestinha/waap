@@ -14,7 +14,7 @@ describe('tailscale operator-console access', () => {
 
   it('persists the Tailscale origin as an alternate without replacing the canonical origin', async () => {
     const repoRoot = makeTempDir();
-    const canonicalOrigin = 'https://console.topomare.de';
+    const canonicalOrigin = 'https://wabpconsole.topomare.de';
     const existingAlternateOrigin = 'https://console-backup.example.test';
     const tailscaleOrigin = 'https://wa-bot-operator-console.example.ts.net';
     writeFileSync(path.join(repoRoot, '.env'), [
