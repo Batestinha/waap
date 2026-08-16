@@ -1,0 +1,15 @@
+{
+  "name": "@topomare/wabp-identity-cutover",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "import": "../../node_modules/.bin/tsx src/import-federated-subject-links.ts",
+    "test": "../../node_modules/.bin/vitest run --config vitest.config.ts",
+    "typecheck": "../../node_modules/.bin/tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@topomare/contracts": "file:vendor/topomare-contracts-0.1.0-28a05dc.tgz",
+    "@topomare/migration-tools": "file:vendor/topomare-migration-tools-0.1.0-28a05dc.tgz"
+  }
+}

@@ -9,6 +9,7 @@ data
 dist
 logs
 node_modules
+ops/identity-cutover
 tmp
 .DS_Store
 *.log
