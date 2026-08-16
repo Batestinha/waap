@@ -12,18 +12,24 @@ describe('tailscale operator-console access', () => {
     for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
   });
 
-  it('connects the Compose sidecar, configures Serve, and persists the generated origin', async () => {
+  it('persists the Tailscale origin as an alternate without replacing the canonical origin', async () => {
     const repoRoot = makeTempDir();
+    const canonicalOrigin = 'https://console.topomare.de';
+    const existingAlternateOrigin = 'https://console-backup.example.test';
+    const tailscaleOrigin = 'https://wa-bot-operator-console.example.ts.net';
     writeFileSync(path.join(repoRoot, '.env'), [
       'OPERATOR_CONSOLE_HOST=0.0.0.0',
       'OPERATOR_CONSOLE_PORT=3100',
-      'OPERATOR_CONSOLE_PUBLIC_ORIGIN=http://localhost:3100',
+      `OPERATOR_CONSOLE_PUBLIC_ORIGIN=${canonicalOrigin}`,
+      `OPERATOR_CONSOLE_ALLOWED_ORIGINS=${existingAlternateOrigin}`,
       'OPERATOR_CONSOLE_ADMIN_TOKEN=configured-token'
     ].join('\n'), 'utf8');
     const config = loadOperatorConsoleConfig({
       repoRoot,
       env: {
         OPERATOR_CONSOLE_HOST: '0.0.0.0',
+        OPERATOR_CONSOLE_PUBLIC_ORIGIN: canonicalOrigin,
+        OPERATOR_CONSOLE_ALLOWED_ORIGINS: existingAlternateOrigin,
         OPERATOR_CONSOLE_ADMIN_TOKEN: 'configured-token',
         OPERATOR_CONSOLE_ALLOW_BROAD_BIND: 'true'
       } as NodeJS.ProcessEnv
@@ -59,6 +65,7 @@ describe('tailscale operator-console access', () => {
     const sleep = vi.fn(async () => undefined);
 
     const service = new TailscaleAccessService(config, { runCommand, env: {} as NodeJS.ProcessEnv, sleep });
+    await service.connect();
     const state = await service.connect();
 
     expect(state).toMatchObject({
@@ -66,8 +73,8 @@ describe('tailscale operator-console access', () => {
       loggedIn: true,
       serving: true,
       startOnBoot: true,
-      url: 'https://wa-bot-operator-console.example.ts.net',
-      publicOrigin: 'https://wa-bot-operator-console.example.ts.net'
+      url: tailscaleOrigin,
+      publicOrigin: tailscaleOrigin
     });
     expect(calls).toEqual(expect.arrayContaining([
       'compose up -d --force-recreate --no-deps tailscale-operator-console',
@@ -75,15 +82,20 @@ describe('tailscale operator-console access', () => {
       'compose exec -T tailscale-operator-console tailscale --socket=/tmp/tailscaled.sock serve --yes --http=80 off'
     ]));
     expect(calls.filter((call) => call.startsWith('compose up '))).toEqual([
+      'compose up -d --force-recreate --no-deps tailscale-operator-console',
       'compose up -d --force-recreate --no-deps tailscale-operator-console'
     ]);
     expect(sleep.mock.calls).toEqual([[250], [250]]);
     expect(statusTimeouts.every((timeoutMs) => timeoutMs === 2_000)).toBe(true);
     const envText = readFileSync(path.join(repoRoot, '.env'), 'utf8');
-    expect(envText).toContain('OPERATOR_CONSOLE_PUBLIC_ORIGIN=https://wa-bot-operator-console.example.ts.net');
+    expect(envText).toContain(`OPERATOR_CONSOLE_PUBLIC_ORIGIN=${canonicalOrigin}`);
+    expect(envText).toContain(
+      `OPERATOR_CONSOLE_ALLOWED_ORIGINS="${existingAlternateOrigin}, ${tailscaleOrigin}"`
+    );
     expect(envText).not.toContain('OPERATOR_CONSOLE_REMOTE_ENABLED');
     expect(envText).not.toContain('OPERATOR_CONSOLE_AUTH_REQUIRED');
-    expect(config.allowedOrigins).toContain('https://wa-bot-operator-console.example.ts.net');
+    expect(config.publicOrigin).toBe(canonicalOrigin);
+    expect(config.allowedOrigins).toEqual([canonicalOrigin, existingAlternateOrigin, tailscaleOrigin]);
   });
 
   it('fails connect after a bounded daemon-readiness timeout', async () => {

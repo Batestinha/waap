@@ -107,14 +107,16 @@ describe('operator console', () => {
     expect(() => auth.createSession('configured-secret')).not.toThrow();
   });
 
-  it('accepts simple text login requests for the operator-console session', async () => {
+  it('accepts login from exact canonical and alternate origins while rejecting other origins', async () => {
     const repoRoot = makeTempDir();
+    const canonicalOrigin = 'https://console.topomare.de';
+    const tailscaleOrigin = 'https://wa-bot-operator-console.example.ts.net';
     const config = loadOperatorConsoleConfig({
       repoRoot,
       env: {
         ...consoleEnv(),
-        OPERATOR_CONSOLE_PUBLIC_ORIGIN: 'https://wa-bot-operator-console.example.ts.net',
-        OPERATOR_CONSOLE_ALLOWED_ORIGINS: 'https://wa-bot-operator-console.example.ts.net'
+        OPERATOR_CONSOLE_PUBLIC_ORIGIN: canonicalOrigin,
+        OPERATOR_CONSOLE_ALLOWED_ORIGINS: tailscaleOrigin
       }
     });
     const server = createOperatorConsoleServer({
@@ -125,20 +127,23 @@ describe('operator console', () => {
       operations: {} as never
     });
 
-    const response = await server.inject({
+    const loginFrom = (origin: string) => server.inject({
       method: 'POST',
       url: '/api/v1/auth/session',
-      headers: {
-        'content-type': 'text/plain',
-        origin: 'https://wa-bot-operator-console.example.ts.net'
-      },
+      headers: { 'content-type': 'text/plain', origin },
       payload: JSON.stringify({ token: 'test-token' })
     });
+    const canonicalResponse = await loginFrom(canonicalOrigin);
+    const tailscaleResponse = await loginFrom(tailscaleOrigin);
+    const hostileResponse = await loginFrom(`${canonicalOrigin}.evil.example`);
     await server.close();
 
-    expect(response.statusCode).toBe(200);
-    expect(String(response.headers['set-cookie'])).toContain('operator_console_session=');
-    expect(String(response.headers['set-cookie'])).toContain('Secure');
+    expect(canonicalResponse.statusCode).toBe(200);
+    expect(tailscaleResponse.statusCode).toBe(200);
+    expect(hostileResponse.statusCode).toBe(400);
+    expect(hostileResponse.json()).toEqual({ error: `Untrusted request origin: ${canonicalOrigin}.evil.example` });
+    expect(String(canonicalResponse.headers['set-cookie'])).toContain('operator_console_session=');
+    expect(String(tailscaleResponse.headers['set-cookie'])).toContain('Secure');
   });
 
   it('uses runtime bridge message details ahead of generic HTTP errors', () => {

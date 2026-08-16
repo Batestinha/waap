@@ -196,7 +196,7 @@ export class TailscaleAccessService {
     status = await this.tailscaleStatus();
     const publicOrigin = this.urlFromStatus(status);
     if (publicOrigin) {
-      this.persistRemoteAccess(publicOrigin);
+      this.persistTailscaleOrigin(publicOrigin);
     }
 
     const current = await this.state();
@@ -673,30 +673,26 @@ export class TailscaleAccessService {
     });
   }
 
-  private persistRemoteAccess(publicOrigin: string): void {
+  private persistTailscaleOrigin(tailscaleOrigin: string): void {
     const envFile = selectedBotEnvFile(this.env);
     const envPath = path.resolve(this.config.repoRoot, envFile);
     const sourceText = readEnvText(envPath, this.config.exampleEnvPath);
     const envMap = readEnvMap(envPath, this.config.exampleEnvPath);
-    const previousPublicOrigin = this.config.publicOrigin;
     const allowedOrigins = unique([
-      publicOrigin,
       ...(envMap.OPERATOR_CONSOLE_ALLOWED_ORIGINS || '')
         .split(',')
         .map((entry) => entry.trim())
-        .filter((entry) => entry !== previousPublicOrigin)
-        .filter(Boolean)
+        .filter(Boolean),
+      tailscaleOrigin
     ]).join(', ');
 
     writeEnvFile(envPath, sourceText, {
-      OPERATOR_CONSOLE_PUBLIC_ORIGIN: publicOrigin,
       OPERATOR_CONSOLE_ALLOWED_ORIGINS: allowedOrigins
     }, REMOTE_ACCESS_ENV_KEYS);
 
-    this.config.publicOrigin = publicOrigin;
     this.config.allowedOrigins = unique([
-      ...this.config.allowedOrigins.filter((origin) => origin !== previousPublicOrigin),
-      publicOrigin
+      ...this.config.allowedOrigins,
+      tailscaleOrigin
     ]);
   }
 
