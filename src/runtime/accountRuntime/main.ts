@@ -818,7 +818,7 @@ async function main(): Promise<void> {
     },
     sendText: (chatId, text, options) => transport.sendText(chatId, text, options),
     deleteMessage: (messageId) => transport.deleteMessage(messageId),
-    setGroupSubject: (chatId, subject) => transport.setGroupSubject(chatId, subject),
+    setGroupSubject: (chatId, subject) => groupManager.setGroupSubject(chatId, subject, transport),
     dataStoreFactory: (pluginId) => new PrismaPluginDataStore(pluginId, prisma, {
       whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID
     }),
@@ -3463,7 +3463,7 @@ function createRuntimeAdminActions(input: {
         case 'group.settings.update': {
           const parsed = runtimeActionSchemas.groupSettings.parse(body);
           if (parsed.subject !== undefined) {
-            await input.transport.setGroupSubject(parsed.chatId, parsed.subject);
+            await input.groups.setGroupSubject(parsed.chatId, parsed.subject, input.transport);
           }
           if (parsed.description !== undefined) {
             await input.transport.setGroupDescription(parsed.chatId, parsed.description);
@@ -4145,7 +4145,7 @@ async function executeNativeControlMutation(
   switch (actionId) {
     case 'native.community.name.set':
     case 'native.group.subject.set':
-      await deps.transport.setGroupSubject(parsed.chatId, stringValue(value));
+      await deps.groups.setGroupSubject(parsed.chatId, stringValue(value), deps.transport);
       return { chatId: parsed.chatId, controlId: descriptor.id, updated: true };
     case 'native.community.description.set':
     case 'native.group.description.set':

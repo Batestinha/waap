@@ -8,6 +8,25 @@ import type { PluginManifest } from '../../../src/platform/pluginRuntime/manifes
 import { MockTransportAdapter, type GroupCapabilities } from '../../support/transportTypes';
 
 describe('PluginActionExecutor', () => {
+  it('routes group subject mutations through managed metadata synchronization', async () => {
+    const transport = new MockTransportAdapter();
+    const audit = auditMock();
+    const groups = groupsMock();
+    const executor = executorFor({ transport, audit, groups });
+
+    await executor.execute({
+      ...baseInput(['group.setSubject']),
+      action: {
+        type: 'group.setSubject',
+        groupWid: 'group@g.us',
+        subject: 'Updated group',
+        reason: 'event edited'
+      }
+    });
+
+    expect(groups.setGroupSubject).toHaveBeenCalledWith('group@g.us', 'Updated group', transport);
+  });
+
   it('attributes plugin action audits to the authoritative actor identity', async () => {
     const transport = new MockTransportAdapter();
     const audit = auditMock();
@@ -1687,6 +1706,7 @@ function executorFor(input: {
 function groupsMock() {
   return {
     attach: vi.fn(async () => undefined),
+    setGroupSubject: vi.fn(async () => undefined),
     registerLinkedCommunityChild: vi.fn(async () => ({
       id: 'child-group',
       chatId: 'child@g.us',

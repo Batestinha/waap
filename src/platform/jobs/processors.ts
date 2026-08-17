@@ -286,7 +286,7 @@ async function main(): Promise<void> {
     isKnownContact: (wid) => transport.isKnownContact(wid),
     sendText: (chatId, text, options) => transport.sendText(chatId, text, options),
     deleteMessage: (messageId) => transport.deleteMessage(messageId),
-    setGroupSubject: (chatId, subject) => transport.setGroupSubject(chatId, subject),
+    setGroupSubject: (chatId, subject) => groupManager.setGroupSubject(chatId, subject, transport),
     resolveIdentityAddress: (wid) => identityAddresses.resolveStableIdentity(wid),
     resolveStableIdentityById: (identityId) => identityAddresses.resolveStableIdentityById(identityId),
     pollVoteReadbackFor: (pollWaMsgId, options) => transport.getPollVotes(pollWaMsgId, options),

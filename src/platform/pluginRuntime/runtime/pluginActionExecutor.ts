@@ -50,7 +50,7 @@ export interface PluginActionExecutorDeps {
   queue: BotJobQueue;
   audit: AuditLogger;
   outbox?: OutboxService | undefined;
-  groups: Pick<GroupManager, 'attach' | 'registerLinkedCommunityChild'>;
+  groups: Pick<GroupManager, 'attach' | 'registerLinkedCommunityChild' | 'setGroupSubject'>;
   identityAddresses: Pick<
     IdentityAddressService,
     | 'resolveStableIdentity'
@@ -625,7 +625,7 @@ export class PluginActionExecutor {
         await this.deps.transport.revokeGroupInvite(action.groupWid);
         return {};
       case 'group.setSubject':
-        await this.deps.transport.setGroupSubject(action.groupWid, action.subject);
+        await this.deps.groups.setGroupSubject(action.groupWid, action.subject, this.deps.transport);
         return {};
       case 'group.setDescription':
         await this.deps.transport.setGroupDescription(action.groupWid, action.description);

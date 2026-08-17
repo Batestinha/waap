@@ -218,6 +218,28 @@ export class GroupManager {
     this.access = new IdentityAccessService(db, whatsAppAccountId, this.runtimeBindingId);
   }
 
+  async setGroupSubject(chatId: string, subject: string, transport: TransportAdapter): Promise<void> {
+    const normalizedChatId = chatId.trim();
+    const displayName = subject.trim();
+    if (!normalizedChatId || !displayName) {
+      throw new Error('Group chat ID and subject are required.');
+    }
+
+    await transport.setGroupSubject(normalizedChatId, displayName);
+    await this.db.$transaction(async (tx) => {
+      await Promise.all([
+        tx.groupRegistry.updateMany({
+          where: { runtimeBindingId: this.runtimeBindingId, chatId: normalizedChatId },
+          data: { displayName }
+        }),
+        tx.waChat.updateMany({
+          where: { runtimeBindingId: this.runtimeBindingId, chatId: normalizedChatId },
+          data: { displayName }
+        })
+      ]);
+    });
+  }
+
   async listGroups(filterInput?: string | undefined, options: GroupListOptions = { includeInactive: true }): Promise<GroupListResult> {
     const filter = await this.resolveListFilter(filterInput);
     if (!filter.ok) {
