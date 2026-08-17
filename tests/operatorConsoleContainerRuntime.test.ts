@@ -28,7 +28,7 @@ describe('operator console container runtime catalog', () => {
 
   it('grants the configured Piwigo secret group to non-root bot and worker services', () => {
     const compose = readFileSync(path.join(process.cwd(), 'docker-compose.yml'), 'utf8');
-    const supplementalGroup = '- "${PIWIGO_WABP_CONFIG_GID:?PIWIGO_WABP_CONFIG_GID is required for shared Piwigo secret access}"';
+    const supplementalGroup = '- "${PIWIGO_WABP_CONFIG_GID:?PIWIGO_WABP_CONFIG_GID is required for Gallery integration secret-file access}"';
 
     expect(compose).toContain(`  bot:\n    <<: *wa-bot-app\n    group_add:\n      ${supplementalGroup}`);
     expect(compose).toContain(`  worker:\n    <<: *wa-bot-app\n    group_add:\n      ${supplementalGroup}`);

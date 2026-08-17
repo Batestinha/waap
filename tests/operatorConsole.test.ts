@@ -2798,7 +2798,6 @@ describe('operator console', () => {
             publication: {
               enabled: true,
               endpointUrl: 'https://receiver.example/calendar/publish',
-              secret: 'secret',
               secretFieldName: 'bot_secret',
               feedId: 'events-published',
               label: 'Events Feed'
@@ -2830,7 +2829,8 @@ describe('operator console', () => {
       db as never,
       appConfig({
         WHATSAPP_ACCOUNT_ID: 'operator-console',
-        PLUGIN_DATABASE_DIR: repoRoot
+        PLUGIN_DATABASE_DIR: repoRoot,
+        piwigoCalendarPublicationSecret: 'secret'
       }),
       repoRoot,
       {
@@ -6729,6 +6729,7 @@ function appConfig(input: {
   WHATSAPP_ACCOUNT_ID: string;
   PLUGIN_DATABASE_DIR?: string | undefined;
   PIWIGO_GALLERY_DEFAULT_BASE_URL?: string | undefined;
+  piwigoCalendarPublicationSecret?: string | undefined;
 }) {
   return {
     WHATSAPP_SESSION_ID: input.WHATSAPP_ACCOUNT_ID,
@@ -6743,7 +6744,7 @@ function appConfig(input: {
     TOPOMARE_PIWIGO_PROVIDER_NAMESPACE: '',
     PIWIGO_CALENDAR_PUBLICATION_SECRET_FILE: '',
     topomareWabpGalleryServiceOidcClientSecret: '',
-    piwigoCalendarPublicationSecret: '',
+    piwigoCalendarPublicationSecret: input.piwigoCalendarPublicationSecret ?? '',
     APP_BASE_URL: 'http://localhost:3000',
     BOT_INTERNAL_ADMIN_TOKEN: '',
     SECRET_PROVIDER: 'local',
