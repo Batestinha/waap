@@ -9,6 +9,8 @@ import {
   type WabpIdentitySourceRows,
   type WabpIdentitySourceSnapshotReadAdapter
 } from '../src/wabp-source-snapshot.js';
+import { canonicalizeWabpPrivateUserJidV1 } from
+  '../src/wabp-private-user-jid-canonicalizer.js';
 
 const identityOne = 'cm4waidentity0001abcdefghij';
 const identityTwo = 'cm4waidentity0002abcdefghij';
@@ -20,10 +22,10 @@ const rawPhoneJid = '351000000001@c.us';
 const rawLidJid = '987654321@lid';
 const hmacKey = Buffer.alloc(32, 0x11);
 const providerNamespace = 'wabp-production-eu-west';
+const captureEpochSha256 = '9'.repeat(64);
 const fixtureUrl = new URL('./fixtures/wabp-source-snapshot-v1.json', import.meta.url);
 
-const canonicalizeJid: WabpCanonicalJid = (jid) =>
-  jid.replace(/@s\.whatsapp\.net$/u, '@c.us');
+const canonicalizeJid: WabpCanonicalJid = canonicalizeWabpPrivateUserJidV1;
 
 export function baseRows(): WabpIdentitySourceRows {
   return {
@@ -110,12 +112,14 @@ function build(
   overrides: Partial<{
     canonicalizeJid: WabpCanonicalJid;
     piwigoJoinTokenFactory: (input: { scopeId: string; wabpCanonicalJid: string }) => string;
+    captureEpochSha256: string;
   }> = {}
 ) {
   return buildWabpIdentitySourceSnapshot(rows, {
     canonicalizeJid: overrides.canonicalizeJid ?? canonicalizeJid,
     piwigoJoinTokenFactory: overrides.piwigoJoinTokenFactory
       ?? ((input) => createPiwigoJoinToken(hmacKey, input)),
+    captureEpochSha256: overrides.captureEpochSha256 ?? captureEpochSha256,
     providerNamespace
   });
 }
@@ -137,12 +141,14 @@ describe('WABP identity source snapshot', () => {
       reader: reader(baseRows()),
       canonicalizeJid,
       reconciliationHmacKey: hmacKey,
+      captureEpochSha256,
       providerNamespace
     });
     const reordered = await exportWabpIdentitySourceSnapshot({
       reader: reader(shuffledRows()),
       canonicalizeJid,
       reconciliationHmacKey: hmacKey,
+      captureEpochSha256,
       providerNamespace
     });
     const fixture = JSON.parse(await readFile(fixtureUrl, 'utf8')) as unknown;
@@ -156,6 +162,7 @@ describe('WABP identity source snapshot', () => {
       algorithm: 'HMAC-SHA-256',
       domain: PIWIGO_JOIN_TOKEN_DOMAIN
     });
+    expect(first.snapshot.captureEpochSha256).toBe(captureEpochSha256);
     expect(first.canonicalPayload).not.toContain(rawPhoneJid);
     expect(first.canonicalPayload).not.toContain(rawLidJid);
     expect(first.canonicalPayload).not.toMatch(/(?:whatsappJid|"wid"|phone|email|displayName)/iu);
@@ -182,6 +189,7 @@ describe('WABP identity source snapshot', () => {
       }),
       canonicalizeJid,
       piwigoJoinTokenFactory: factory,
+      captureEpochSha256,
       providerNamespace
     });
     expect(factory).toHaveBeenCalledWith({
@@ -336,6 +344,7 @@ describe('WABP identity source snapshot', () => {
       reader: reader(baseRows()),
       canonicalizeJid,
       reconciliationHmacKey: Buffer.alloc(31),
+      captureEpochSha256,
       providerNamespace
     })).rejects.toMatchObject({ code: 'INVALID_HMAC_KEY' });
 
@@ -347,5 +356,36 @@ describe('WABP identity source snapshot', () => {
       () => build(baseRows(), { piwigoJoinTokenFactory: () => 'c'.repeat(64) }),
       'JOIN_TOKEN_COLLISION'
     );
+  });
+
+  it('requires the exact coordinated capture epoch in builder and export inputs', async () => {
+    for (const invalid of [
+      '',
+      '9'.repeat(63),
+      '9'.repeat(65),
+      'A'.repeat(64),
+      `${'9'.repeat(64)}\n`,
+      undefined
+    ]) {
+      expectCode(
+        () => buildWabpIdentitySourceSnapshot(baseRows(), {
+          canonicalizeJid,
+          piwigoJoinTokenFactory: (input) => createPiwigoJoinToken(hmacKey, input),
+          captureEpochSha256: invalid as string,
+          providerNamespace
+        }),
+        'INVALID_CAPTURE_EPOCH'
+      );
+    }
+
+    const frozenReader = reader(baseRows());
+    await expect(exportWabpIdentitySourceSnapshot({
+      reader: frozenReader,
+      canonicalizeJid,
+      reconciliationHmacKey: hmacKey,
+      captureEpochSha256: undefined as unknown as string,
+      providerNamespace
+    })).rejects.toMatchObject({ code: 'INVALID_CAPTURE_EPOCH' });
+    expect(frozenReader.readFrozenIdentitySourceRows).not.toHaveBeenCalled();
   });
 });

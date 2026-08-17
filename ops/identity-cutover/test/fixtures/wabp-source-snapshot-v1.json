@@ -2,6 +2,7 @@
   "snapshot": {
     "schemaVersion": 1,
     "source": "WABP",
+    "captureEpochSha256": "9999999999999999999999999999999999999999999999999999999999999999",
     "providerNamespace": "wabp-production-eu-west",
     "joinToken": {
       "algorithm": "HMAC-SHA-256",
@@ -93,5 +94,5 @@
       }
     ]
   },
-  "sourceDigestSha256": "31ab82511a916c8f5c1cc1253daf9c339710d3bafb293b71e2e9cff5ffc939a1"
+  "sourceDigestSha256": "163c267ad2dab98adf2063a1939ca997e426bd9ff2451df1934ef1cbc834287b"
 }

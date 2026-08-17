@@ -123,12 +123,14 @@ export type WabpSnapshotTokenConfiguration =
 export type WabpIdentitySourceSnapshotExportInput = WabpSnapshotTokenConfiguration & {
   reader: WabpIdentitySourceSnapshotReadAdapter;
   canonicalizeJid: WabpCanonicalJid;
+  captureEpochSha256: string;
   providerNamespace: string;
 };
 
 export interface WabpIdentitySourceSnapshotV1 {
   schemaVersion: 1;
   source: 'WABP';
+  captureEpochSha256: string;
   providerNamespace: string;
   joinToken: {
     algorithm: 'HMAC-SHA-256';
@@ -190,6 +192,7 @@ export interface WabpIdentitySourceSnapshotArtifact {
 
 export type WabpIdentitySourceSnapshotErrorCode =
   | 'INVALID_SOURCE_VALUE'
+  | 'INVALID_CAPTURE_EPOCH'
   | 'IDENTITY_COLLISION'
   | 'SCOPE_COLLISION'
   | 'OWNERSHIP_COLLISION'
@@ -219,10 +222,12 @@ export class WabpIdentitySourceSnapshotError extends Error {
 export async function exportWabpIdentitySourceSnapshot(
   input: WabpIdentitySourceSnapshotExportInput
 ): Promise<WabpIdentitySourceSnapshotArtifact> {
+  const captureEpochSha256 = validCaptureEpochSha256(input.captureEpochSha256);
   const rows = await input.reader.readFrozenIdentitySourceRows();
   const snapshot = buildWabpIdentitySourceSnapshot(rows, {
     canonicalizeJid: input.canonicalizeJid,
     piwigoJoinTokenFactory: tokenFactory(input),
+    captureEpochSha256,
     providerNamespace: input.providerNamespace
   });
   const canonicalPayload = canonicalJson(snapshot);
@@ -238,9 +243,11 @@ export function buildWabpIdentitySourceSnapshot(
   options: {
     canonicalizeJid: WabpCanonicalJid;
     piwigoJoinTokenFactory: PiwigoJoinTokenFactory;
+    captureEpochSha256: string;
     providerNamespace: string;
   }
 ): WabpIdentitySourceSnapshotV1 {
+  const captureEpochSha256 = validCaptureEpochSha256(options.captureEpochSha256);
   const identityIds = checkedUnique(
     rows.identities.map((row) => opaqueId(row.identityId, 'identityId')),
     'IDENTITY_COLLISION',
@@ -296,6 +303,7 @@ export function buildWabpIdentitySourceSnapshot(
   return {
     schemaVersion: 1,
     source: 'WABP',
+    captureEpochSha256,
     providerNamespace: providerNamespace(options.providerNamespace),
     joinToken: {
       algorithm: 'HMAC-SHA-256',
@@ -734,6 +742,16 @@ function providerNamespace(value: string): string {
     throw new WabpIdentitySourceSnapshotError(
       'INVALID_SOURCE_VALUE',
       'providerNamespace must be an explicit trimmed deployment namespace.'
+    );
+  }
+  return value;
+}
+
+function validCaptureEpochSha256(value: string): string {
+  if (typeof value !== 'string' || !SHA256_HEX.test(value)) {
+    throw new WabpIdentitySourceSnapshotError(
+      'INVALID_CAPTURE_EPOCH',
+      'captureEpochSha256 must be the exact lowercase SHA-256 digest of the coordinated freeze manifest.'
     );
   }
   return value;
