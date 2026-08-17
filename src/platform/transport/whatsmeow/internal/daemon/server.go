@@ -5140,9 +5140,18 @@ func serializeMessageID(fromMe bool, chatID string, stanzaID string, participant
 		prefix = "true"
 	}
 	if strings.HasSuffix(chatID, "@g.us") && strings.TrimSpace(participantWid) != "" {
-		return fmt.Sprintf("%s_%s_%s_%s", prefix, chatID, stanzaID, strings.TrimSpace(participantWid))
+		return fmt.Sprintf("%s_%s_%s_%s", prefix, chatID, stanzaID, canonicalMessageParticipantWid(participantWid))
 	}
 	return fmt.Sprintf("%s_%s_%s", prefix, chatID, stanzaID)
+}
+
+func canonicalMessageParticipantWid(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	jid, err := types.ParseJID(trimmed)
+	if err != nil {
+		return trimmed
+	}
+	return jid.ToNonAD().String()
 }
 
 func mentionedWIDs(contextInfo *waE2E.ContextInfo, currentBotWids []string, isBotInvoke bool) []string {

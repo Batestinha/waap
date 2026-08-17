@@ -96,6 +96,32 @@ describe('admitInboundMessage', () => {
     expect(callbacks.operate).not.toHaveBeenCalled();
   });
 
+  it('durably claims but does not operate on stale content', async () => {
+    const callbacks = fixture();
+    callbacks.observation.message.timestamp = new Date('2026-07-31T11:44:59.999Z');
+
+    await expect(admitInboundMessage(callbacks)).resolves.toMatchObject({
+      outcome: 'archive-only',
+      reason: 'stale-account-message'
+    });
+    expect(callbacks.archive).toHaveBeenCalledOnce();
+    expect(callbacks.claim).toHaveBeenCalledOnce();
+    expect(callbacks.operate).not.toHaveBeenCalled();
+  });
+
+  it('durably claims but does not operate on content identified as history', async () => {
+    const callbacks = fixture();
+    callbacks.observation.message.isHistoryMessage = true;
+
+    await expect(admitInboundMessage(callbacks)).resolves.toMatchObject({
+      outcome: 'archive-only',
+      reason: 'history-message'
+    });
+    expect(callbacks.archive).toHaveBeenCalledOnce();
+    expect(callbacks.claim).toHaveBeenCalledOnce();
+    expect(callbacks.operate).not.toHaveBeenCalled();
+  });
+
   it('does not claim or operate when archive persistence fails', async () => {
     const callbacks = fixture();
     callbacks.archive.mockRejectedValue(new Error('archive failed'));
@@ -120,6 +146,7 @@ function fixture(kindOrCalls: TransportMessageObservation['kind'] | string[] = '
   const kind = Array.isArray(kindOrCalls) ? 'content' : kindOrCalls;
   return {
     observation: observation(kind),
+    receivedAt: new Date('2026-07-31T12:00:00.000Z'),
     classify: vi.fn(async (): Promise<AccountMessageClassification> => ({
       disposition: 'process-candidate',
       accountId: 'account-a'

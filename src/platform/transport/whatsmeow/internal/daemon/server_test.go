@@ -335,6 +335,19 @@ func TestSupportedMethodsExcludeBaileysOwnedCommunityLinking(t *testing.T) {
 	}
 }
 
+func TestSerializeMessageIDCanonicalizesGroupParticipantDeviceSuffix(t *testing.T) {
+	got := serializeMessageID(
+		false,
+		"120363412501842744@g.us",
+		"3EB009CE8C60A39424C226",
+		"118000720031768:12@lid",
+	)
+	want := "false_120363412501842744@g.us_3EB009CE8C60A39424C226_118000720031768@lid"
+	if got != want {
+		t.Fatalf("serializeMessageID() = %q, want %q", got, want)
+	}
+}
+
 func TestCanonicalGroupMessageActionTargetUsesJournalLIDForPNAlias(t *testing.T) {
 	const (
 		groupID        = "120363412307436643@g.us"

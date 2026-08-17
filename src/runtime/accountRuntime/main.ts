@@ -2736,8 +2736,10 @@ async function main(): Promise<void> {
       },
       onMessage: async (observation) => {
         const message = observation.message;
+        const receivedAt = new Date();
         const admission = await admitInboundMessage({
           observation,
+          receivedAt,
           classify: (candidate) => accountRouting.classifyMessage(candidate),
           archive: (candidate) => archiveIncomingMessage(candidate),
           remember: (candidate) => messageLedger.remember(candidate),
@@ -2819,7 +2821,7 @@ async function main(): Promise<void> {
                 mentionsBot: await messageMentionsCurrentBot(actorMessage),
                 isQuoteReplyToBot,
                 ...(currentBotIdentityId ? { botIdentityId: currentBotIdentityId } : {}),
-                receivedAt: new Date()
+                receivedAt
               });
             }
             if (actorMessage.context === 'private') {
@@ -2836,7 +2838,7 @@ async function main(): Promise<void> {
                 mentionsBot: await messageMentionsCurrentBot(actorMessage),
                 isQuoteReplyToBot,
                 ...(currentBotIdentityId ? { botIdentityId: currentBotIdentityId } : {}),
-                receivedAt: new Date()
+                receivedAt
               });
             }
 

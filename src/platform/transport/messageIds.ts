@@ -107,6 +107,12 @@ export function whatsAppMessageIdAliases(value: string | undefined): string[] {
   return [...aliases];
 }
 
+export function canonicalWhatsAppMessageId(value: string): string {
+  const trimmed = value.trim();
+  const parsed = parseSerializedWhatsAppMessageId(trimmed);
+  return parsed ? serializeWhatsAppMessageKey(parsed) ?? trimmed : trimmed;
+}
+
 export interface WhatsAppMessageIdLookup {
   ids: string[];
   groupStanzaPrefix?: string | undefined;

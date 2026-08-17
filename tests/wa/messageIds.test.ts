@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  canonicalWhatsAppMessageId,
   equivalentWhatsAppMessageIds,
   isSerializedWhatsAppMessageId,
   normalizeWhatsAppMessageId,
@@ -9,6 +10,12 @@ import {
 } from '../../src/platform/transport/messageIds';
 
 describe('WhatsApp message ids', () => {
+  it('canonicalizes device-qualified group participants in complete serialized ids', () => {
+    expect(canonicalWhatsAppMessageId(
+      'false_group@g.us_3EB0GROUP_member:25@lid'
+    )).toBe('false_group@g.us_3EB0GROUP_member@lid');
+  });
+
   it('serializes private keys without participant suffixes', () => {
     expect(serializeWhatsAppMessageKey({
       fromMe: false,

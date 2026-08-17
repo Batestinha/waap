@@ -5,6 +5,7 @@ import type {
   PollVoteEvent,
   TransportMessageObservation
 } from '../transport/transportTypes';
+import { canonicalWhatsAppMessageId } from '../transport/messageIds';
 import type { IdentityAddressService, StableIdentityAddressResolution } from '../identity/identityAddressService';
 
 export type AccountRouteDisposition = 'process' | 'archive-only' | 'ignore';
@@ -219,10 +220,11 @@ export class WhatsAppAccountRoutingService {
     waMsgId: string;
     chatId: string;
   }): Promise<AccountProcessingClaimDecision> {
+    const waMsgId = canonicalWhatsAppMessageId(input.waMsgId);
     const claimed = await this.db.whatsAppAccountProcessingReceipt.createMany({
       data: [{
         whatsAppAccountId: input.accountId,
-        waMsgId: input.waMsgId,
+        waMsgId,
         chatId: input.chatId,
         firstRuntimeBindingId: this.runtimeBindingId || null
       }],

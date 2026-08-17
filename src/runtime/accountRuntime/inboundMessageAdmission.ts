@@ -6,6 +6,8 @@ import type {
 
 export type InboundMessageAdmissionOutcome = 'ignored' | 'archive-only' | 'duplicate' | 'processed';
 
+export const MAX_OPERATIONAL_MESSAGE_AGE_MS = 15 * 60 * 1_000;
+
 export interface InboundMessageAdmissionResult {
   outcome: InboundMessageAdmissionOutcome;
   accountId?: string | undefined;
@@ -15,6 +17,7 @@ export interface InboundMessageAdmissionResult {
 
 export interface InboundMessageAdmissionCallbacks {
   observation: TransportMessageObservation;
+  receivedAt: Date;
   classify: (observation: TransportMessageObservation) => Promise<AccountMessageClassification>;
   archive: (message: NormalizedMessage) => Promise<{ archived: boolean } | undefined>;
   remember: (message: NormalizedMessage) => Promise<void>;
@@ -68,10 +71,30 @@ export async function admitInboundMessage(
     };
   }
 
+
+  const suppressionReason = operationalSuppressionReason(message, callbacks.receivedAt);
+  if (suppressionReason) {
+    return {
+      outcome: 'archive-only',
+      accountId: claim.accountId,
+      reason: suppressionReason,
+      archived
+    };
+  }
+
   await callbacks.operate(message);
   return {
     outcome: 'processed',
     accountId: claim.accountId,
     archived
   };
+}
+
+function operationalSuppressionReason(message: NormalizedMessage, receivedAt: Date): string | undefined {
+  if (message.isHistoryMessage) {
+    return 'history-message';
+  }
+  return receivedAt.getTime() - message.timestamp.getTime() > MAX_OPERATIONAL_MESSAGE_AGE_MS
+    ? 'stale-account-message'
+    : undefined;
 }

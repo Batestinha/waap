@@ -49,6 +49,37 @@ describe('WhatsAppAccountRoutingService', () => {
     });
   });
 
+  it('claims device-qualified and bare group senders under the same canonical message id', async () => {
+    const db = routingDbFixture();
+    const service = routingService(db);
+
+    await service.claimMessageProcessing(message({
+      id: 'false_chat-1@g.us_stanza-1_user:12@lid'
+    }), 'account-a');
+    await service.claimMessageProcessing(message({
+      id: 'false_chat-1@g.us_stanza-1_user@lid'
+    }), 'account-a');
+
+    expect(db.whatsAppAccountProcessingReceipt.createMany).toHaveBeenNthCalledWith(1, {
+      data: [{
+        whatsAppAccountId: 'account-a',
+        waMsgId: 'false_chat-1@g.us_stanza-1_user@lid',
+        chatId: 'chat-1@g.us',
+        firstRuntimeBindingId: 'binding-a'
+      }],
+      skipDuplicates: true
+    });
+    expect(db.whatsAppAccountProcessingReceipt.createMany).toHaveBeenNthCalledWith(2, {
+      data: [{
+        whatsAppAccountId: 'account-a',
+        waMsgId: 'false_chat-1@g.us_stanza-1_user@lid',
+        chatId: 'chat-1@g.us',
+        firstRuntimeBindingId: 'binding-a'
+      }],
+      skipDuplicates: true
+    });
+  });
+
   it('reports a duplicate content claim without processing it', async () => {
     const db = routingDbFixture({ duplicateReceipt: true });
     const service = routingService(db);
