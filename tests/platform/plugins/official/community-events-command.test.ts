@@ -3613,7 +3613,257 @@ describe('official.community-events command flow startup', () => {
     }
   });
 
+  it('discovers the upcoming event for bare private /event edit without treating the managed target as subgroup origin', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-08-17T12:00:00.000Z'));
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-private-edit-discovery-db-'));
+    try {
+      const harness = await createCreationHarness(rootDir, parseEventsConfig({ enabled: true }));
+      try {
+        const db = eventsDatabase(harness.registry);
+        insertEventFixture(db, {
+          id: 'evt-talisma',
+          pollWaMsgId: 'poll-talisma',
+          groupLifecycleStatus: 'poll_closed',
+          subgroupChatId: 'group@g.us',
+          subgroupTitle: 'Talismã',
+          groupTitle: 'Talismã',
+          answers: {
+            place: 'Sintra',
+            style: 'Bouldering',
+            startDate: '2026-08-16',
+            startTime: '09:30'
+          },
+          startsAt: '2026-08-16T08:30:00.000Z',
+          localDate: '2026-08-16',
+          localTime: '09:30',
+          closeAt: '2026-08-16T00:30:00.000Z',
+          cleanupAt: '2026-08-18T08:30:00.000Z',
+          closedAt: '2026-08-16T00:30:00.000Z'
+        });
+        insertEventFixture(db, {
+          id: 'evt-f8c47111',
+          pollWaMsgId: 'poll-future',
+          groupTitle: 'Bouldering on August 23',
+          answers: {
+            place: 'Sintra',
+            style: 'Bouldering',
+            startDate: '2026-08-23',
+            startTime: '09:30'
+          },
+          startsAt: '2026-08-23T08:30:00.000Z',
+          localDate: '2026-08-23',
+          localTime: '09:30',
+          closeAt: '2026-08-23T00:30:00.000Z',
+          cleanupAt: '2026-08-25T08:30:00.000Z'
+        });
+
+        const result = await harness.run('/event edit', {
+          chatId: 'creator@lid',
+          senderWid: 'creator@lid',
+          authorWid: 'creator@lid',
+          senderDisplayName: 'Alice',
+          context: 'private'
+        });
+
+        expect(result.response).toEqual({ kind: 'none' });
+        expect(harness.flowEngine.promptChoice).not.toHaveBeenCalled();
+        expect(harness.flowEngine.startFlow).toHaveBeenCalledTimes(1);
+        expect(harness.flowEngine.startFlow).toHaveBeenCalledWith(expect.objectContaining({
+          origin: {
+            chatId: 'creator@lid',
+            context: 'private'
+          },
+          privateDeliveryFallback: {
+            chatId: 'group@g.us',
+            mentionedWids: ['creator@c.us']
+          }
+        }));
+        expect(harness.dataStore.values()).toContainEqual(expect.objectContaining({
+          eventId: 'evt-f8c47111'
+        }));
+        expect(harness.dataStore.values()).not.toContainEqual(expect.objectContaining({
+          eventId: 'evt-talisma'
+        }));
+      } finally {
+        harness.registry.closeAll();
+      }
+    } finally {
+      vi.useRealTimers();
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('retains explicit private editing of a historical completed event', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-08-17T12:00:00.000Z'));
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-private-explicit-past-edit-db-'));
+    try {
+      const harness = await createCreationHarness(rootDir, parseEventsConfig({ enabled: true }));
+      try {
+        const db = eventsDatabase(harness.registry);
+        insertEventFixture(db, {
+          id: 'evt-talisma-completed',
+          eventStatus: 'completed',
+          groupLifecycleStatus: 'poll_closed',
+          pollWaMsgId: 'poll-talisma-completed',
+          subgroupChatId: 'group@g.us',
+          subgroupTitle: 'Talismã',
+          groupTitle: 'Talismã',
+          answers: {
+            place: 'Sintra',
+            style: 'Bouldering',
+            startDate: '2026-08-16',
+            startTime: '09:30'
+          },
+          startsAt: '2026-08-16T08:30:00.000Z',
+          localDate: '2026-08-16',
+          localTime: '09:30',
+          closeAt: '2026-08-16T00:30:00.000Z',
+          cleanupAt: '2026-08-18T08:30:00.000Z',
+          closedAt: '2026-08-16T00:30:00.000Z'
+        });
+
+        const result = await harness.run('/event edit evt-talisma-completed', {
+          chatId: 'creator@lid',
+          senderWid: 'creator@lid',
+          authorWid: 'creator@lid',
+          context: 'private'
+        });
+
+        expect(result.response).toEqual({ kind: 'none' });
+        expect(harness.flowEngine.startFlow).toHaveBeenCalledTimes(1);
+        expect(harness.dataStore.values()).toContainEqual(expect.objectContaining({
+          eventId: 'evt-talisma-completed'
+        }));
+      } finally {
+        harness.registry.closeAll();
+      }
+    } finally {
+      vi.useRealTimers();
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('uses only upcoming events from the resolved scope for a bare edit in a non-event group', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-08-17T12:00:00.000Z'));
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-group-edit-discovery-scope-db-'));
+    try {
+      const harness = await createCreationHarness(rootDir, parseEventsConfig({ enabled: true }));
+      try {
+        const db = eventsDatabase(harness.registry);
+        insertEventFixture(db, {
+          id: 'evt-scope-one-august-23',
+          pollWaMsgId: 'poll-scope-one-august-23',
+          groupTitle: 'Scope one on August 23',
+          startsAt: '2026-08-23T08:30:00.000Z',
+          closeAt: '2026-08-23T00:30:00.000Z',
+          cleanupAt: '2026-08-25T08:30:00.000Z'
+        });
+        insertEventFixture(db, {
+          id: 'evt-scope-one-august-24',
+          pollWaMsgId: 'poll-scope-one-august-24',
+          groupTitle: 'Scope one on August 24',
+          startsAt: '2026-08-24T08:30:00.000Z',
+          closeAt: '2026-08-24T00:30:00.000Z',
+          cleanupAt: '2026-08-26T08:30:00.000Z'
+        });
+        insertEventFixture(db, {
+          id: 'evt-other-scope-august-25',
+          scopeId: 'scope-other',
+          groupId: 'group-other',
+          groupWid: 'other-group@g.us',
+          pollWaMsgId: 'poll-other-scope-august-25',
+          groupTitle: 'Other scope on August 25',
+          startsAt: '2026-08-25T08:30:00.000Z',
+          closeAt: '2026-08-25T00:30:00.000Z',
+          cleanupAt: '2026-08-27T08:30:00.000Z'
+        });
+
+        const result = await harness.run('/event edit', {
+          chatId: 'non-event-group@g.us',
+          senderWid: 'creator@c.us',
+          authorWid: 'creator@c.us',
+          context: 'group'
+        });
+
+        expect(result.response).toMatchObject({
+          kind: 'text',
+          text: eventsManifest.defaultMessages['official.community-events.edit.selectionStartedPrivate']
+        });
+        expect(harness.flowEngine.startFlow).not.toHaveBeenCalled();
+        const promptInput = harness.flowEngine.promptChoice.mock.calls.at(-1)?.[0];
+        expect(promptInput.options.map((option: { id: string }) => option.id)).toEqual([
+          'evt-scope-one-august-24',
+          'evt-scope-one-august-23'
+        ]);
+        expect(promptInput.options).not.toContainEqual(expect.objectContaining({
+          id: 'evt-other-scope-august-25'
+        }));
+      } finally {
+        harness.registry.closeAll();
+      }
+    } finally {
+      vi.useRealTimers();
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('does not fall back to unrelated upcoming events from a terminal event subgroup', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-08-17T12:00:00.000Z'));
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-terminal-subgroup-edit-db-'));
+    try {
+      const harness = await createCreationHarness(rootDir, parseEventsConfig({ enabled: true }));
+      try {
+        const db = eventsDatabase(harness.registry);
+        insertEventFixture(db, {
+          id: 'evt-terminal-subgroup',
+          eventStatus: 'cancelled',
+          groupLifecycleStatus: 'poll_closed',
+          pollWaMsgId: 'poll-terminal-subgroup',
+          subgroupChatId: 'terminal-event-group@g.us',
+          subgroupTitle: 'Terminal event',
+          groupTitle: 'Terminal event',
+          startsAt: '2026-08-16T08:30:00.000Z',
+          closeAt: '2026-08-16T00:30:00.000Z',
+          cleanupAt: '2026-08-18T08:30:00.000Z'
+        });
+        insertEventFixture(db, {
+          id: 'evt-unrelated-upcoming',
+          pollWaMsgId: 'poll-unrelated-upcoming',
+          groupTitle: 'Unrelated upcoming event',
+          startsAt: '2026-08-23T08:30:00.000Z',
+          closeAt: '2026-08-23T00:30:00.000Z',
+          cleanupAt: '2026-08-25T08:30:00.000Z'
+        });
+
+        const result = await harness.run('/event edit', {
+          chatId: 'terminal-event-group@g.us',
+          senderWid: 'creator@c.us',
+          authorWid: 'creator@c.us',
+          context: 'group'
+        });
+
+        expect(result.response).toEqual({
+          kind: 'text',
+          text: eventsManifest.defaultMessages['official.community-events.edit.noEvents']
+        });
+        expect(harness.flowEngine.startFlow).not.toHaveBeenCalled();
+        expect(harness.flowEngine.promptChoice).not.toHaveBeenCalled();
+      } finally {
+        harness.registry.closeAll();
+      }
+    } finally {
+      vi.useRealTimers();
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
   it('interactively selects the exact authorized event before starting /event edit', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-07-10T12:00:00.000Z'));
     const rootDir = mkdtempSync(path.join(tmpdir(), 'events-edit-selection-db-'));
     try {
       const harness = await createCreationHarness(rootDir, parseEventsConfig({ enabled: true }));
@@ -3709,11 +3959,14 @@ describe('official.community-events command flow startup', () => {
         harness.registry.closeAll();
       }
     } finally {
+      vi.useRealTimers();
       rmSync(rootDir, { recursive: true, force: true });
     }
   });
 
   it('filters unauthorized /event edit matches before deciding whether disambiguation is needed', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-07-10T12:00:00.000Z'));
     const rootDir = mkdtempSync(path.join(tmpdir(), 'events-edit-authorization-db-'));
     try {
       const harness = await createCreationHarness(rootDir, parseEventsConfig({ enabled: true }));
@@ -3761,11 +4014,14 @@ describe('official.community-events command flow startup', () => {
         harness.registry.closeAll();
       }
     } finally {
+      vi.useRealTimers();
       rmSync(rootDir, { recursive: true, force: true });
     }
   });
 
   it('keeps /event edit selection open when free-text refinement has no matches', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-07-10T12:00:00.000Z'));
     const rootDir = mkdtempSync(path.join(tmpdir(), 'events-edit-refinement-db-'));
     try {
       const harness = await createCreationHarness(rootDir, parseEventsConfig({ enabled: true }));
@@ -3831,11 +4087,14 @@ describe('official.community-events command flow startup', () => {
         harness.registry.closeAll();
       }
     } finally {
+      vi.useRealTimers();
       rmSync(rootDir, { recursive: true, force: true });
     }
   });
 
   it('cancels an active /event edit selector even when its prompt is already terminal', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-07-10T12:00:00.000Z'));
     const rootDir = mkdtempSync(path.join(tmpdir(), 'events-edit-selection-cancel-db-'));
     try {
       const harness = await createCreationHarness(rootDir, parseEventsConfig({ enabled: true }));
@@ -3892,6 +4151,7 @@ describe('official.community-events command flow startup', () => {
         harness.registry.closeAll();
       }
     } finally {
+      vi.useRealTimers();
       rmSync(rootDir, { recursive: true, force: true });
     }
   });
