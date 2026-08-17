@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -11,6 +11,7 @@ import {
   assertNoGallerySubjectCutoverBlockers,
   inspectGallerySqliteBlockers,
   preflightGallerySubjectCutover,
+  resolveReviewedGalleryStores,
   reviewedBotQueueNames,
   type GallerySubjectCutoverArtifacts,
   type GallerySubjectCutoverDependencies,
@@ -176,6 +177,38 @@ describe('Gallery schema-010 SQLite blocker inspection', () => {
       category,
       count: 1
     }]);
+  });
+});
+
+describe('reviewed Gallery store path confinement', () => {
+  it('rejects an intermediate symbolic-link escape even when the final path is a regular file', async () => {
+    const parent = await mkdtemp(join(tmpdir(), 'gallery-cutover-path-'));
+    temporaryDirectories.push(parent);
+    const root = join(parent, 'root');
+    const outside = join(parent, 'outside');
+    await mkdir(root);
+    await mkdir(join(outside, 'official.piwigo-gallery'), { recursive: true });
+    await writeFile(join(outside, 'official.piwigo-gallery', 'gallery.sqlite'), 'not-a-database');
+    await symlink(outside, join(root, 'account-1'));
+
+    await expect(resolveReviewedGalleryStores(root, [{
+      accountId: 'account-1',
+      relativePath: 'account-1/official.piwigo-gallery/gallery.sqlite'
+    }])).rejects.toThrow(/must not traverse symbolic links/u);
+  });
+
+  it('accepts one canonical regular store beneath the canonical root', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'gallery-cutover-path-'));
+    temporaryDirectories.push(root);
+    const directory = join(root, 'account-1', 'official.piwigo-gallery');
+    const databasePath = join(directory, 'gallery.sqlite');
+    await mkdir(directory, { recursive: true });
+    await writeFile(databasePath, 'not-a-database');
+
+    await expect(resolveReviewedGalleryStores(root, [{
+      accountId: 'account-1',
+      relativePath: 'account-1/official.piwigo-gallery/gallery.sqlite'
+    }])).resolves.toEqual([{ accountId: 'account-1', path: databasePath }]);
   });
 });
 

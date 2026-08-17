@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { lstat, readFile } from 'node:fs/promises';
+import { lstat, readFile, realpath } from 'node:fs/promises';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { Queue } from 'bullmq';
@@ -443,7 +443,7 @@ async function inspectFrozenCutoverState(
   return { postgres, blockingRedisJobs, sqlite };
 }
 
-async function resolveReviewedGalleryStores(
+export async function resolveReviewedGalleryStores(
   galleryRoot: string,
   stores: readonly { accountId: string; relativePath: string }[]
 ): Promise<Array<{ accountId: string; path: string }>> {
@@ -453,6 +453,11 @@ async function resolveReviewedGalleryStores(
   const rootStats = await lstat(galleryRoot);
   if (!rootStats.isDirectory() || rootStats.isSymbolicLink()) {
     throw new GallerySubjectCutoverError('The Gallery database root is unsafe.');
+  }
+  if (await realpath(galleryRoot) !== galleryRoot) {
+    throw new GallerySubjectCutoverError(
+      'The Gallery database root must not traverse symbolic links.'
+    );
   }
   const resolvedStores: Array<{ accountId: string; path: string }> = [];
   for (const store of stores) {
@@ -472,6 +477,11 @@ async function resolveReviewedGalleryStores(
     const stats = await lstat(candidate);
     if (!stats.isFile() || stats.isSymbolicLink()) {
       throw new GallerySubjectCutoverError('A reviewed Gallery database path is unsafe.');
+    }
+    if (await realpath(candidate) !== candidate) {
+      throw new GallerySubjectCutoverError(
+        'A reviewed Gallery database path must not traverse symbolic links.'
+      );
     }
     resolvedStores.push({ accountId: store.accountId, path: candidate });
   }
