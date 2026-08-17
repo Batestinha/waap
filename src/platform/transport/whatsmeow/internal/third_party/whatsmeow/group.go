@@ -696,6 +696,19 @@ func (cli *Client) getGroupInfo(ctx context.Context, jid types.JID, lockParticip
 	if err != nil {
 		cli.Log.Warnf("Failed to store redacted phones for members of %s: %v", jid, err)
 	}
+	for _, participant := range groupInfo.Participants {
+		if participant.Username == "" {
+			continue
+		}
+		for _, participantJID := range []types.JID{participant.JID, participant.PhoneNumber, participant.LID} {
+			if participantJID.IsEmpty() {
+				continue
+			}
+			if _, _, err := cli.Store.Contacts.PutUsername(ctx, participantJID.ToNonAD(), participant.Username); err != nil {
+				cli.Log.Warnf("Failed to store username for group participant %s: %v", participantJID, err)
+			}
+		}
+	}
 	return groupInfo, nil
 }
 
@@ -719,7 +732,12 @@ func parseParticipant(childAG *waBinary.AttrUtility, child *waBinary.Node) types
 		IsSuperAdmin: pcpType == "superadmin",
 		JID:          childAG.JID("jid"),
 		DisplayName:  childAG.OptionalString("display_name"),
+		Username:     childAG.OptionalString("participant_username"),
 	}
+	if participant.Username == "" {
+		participant.Username = childAG.OptionalString("username")
+	}
+	participant.Username = strings.TrimSpace(participant.Username)
 	if participant.JID.Server == types.HiddenUserServer {
 		participant.LID = participant.JID
 		participant.PhoneNumber = childAG.OptionalJIDOrEmpty("phone_number")

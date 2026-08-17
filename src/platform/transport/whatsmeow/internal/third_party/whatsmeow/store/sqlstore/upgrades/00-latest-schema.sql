@@ -103,6 +103,7 @@ CREATE TABLE whatsmeow_contacts (
 	first_name     TEXT,
 	full_name      TEXT,
 	push_name      TEXT,
+	username       TEXT,
 	business_name  TEXT,
 	redacted_phone TEXT,
 

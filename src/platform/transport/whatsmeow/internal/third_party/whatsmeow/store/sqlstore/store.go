@@ -585,6 +585,13 @@ const (
 		INSERT INTO whatsmeow_contacts (our_jid, their_jid, first_name, full_name) VALUES ($1, $2, $3, $4)
 		ON CONFLICT (our_jid, their_jid) DO UPDATE SET first_name=excluded.first_name, full_name=excluded.full_name
 	`
+	putContactEntryQuery = `
+		INSERT INTO whatsmeow_contacts (our_jid, their_jid, first_name, full_name, username) VALUES ($1, $2, $3, $4, $5)
+		ON CONFLICT (our_jid, their_jid) DO UPDATE SET
+			first_name=excluded.first_name,
+			full_name=excluded.full_name,
+			username=COALESCE(NULLIF(excluded.username, ''), whatsmeow_contacts.username)
+	`
 	putRedactedPhoneQuery = `
 		INSERT INTO whatsmeow_contacts (our_jid, their_jid, redacted_phone)
 		VALUES ($1, $2, $3)
@@ -594,20 +601,24 @@ const (
 		INSERT INTO whatsmeow_contacts (our_jid, their_jid, push_name) VALUES ($1, $2, $3)
 		ON CONFLICT (our_jid, their_jid) DO UPDATE SET push_name=excluded.push_name
 	`
+	putUsernameQuery = `
+		INSERT INTO whatsmeow_contacts (our_jid, their_jid, username) VALUES ($1, $2, $3)
+		ON CONFLICT (our_jid, their_jid) DO UPDATE SET username=excluded.username
+	`
 	putBusinessNameQuery = `
 		INSERT INTO whatsmeow_contacts (our_jid, their_jid, business_name) VALUES ($1, $2, $3)
 		ON CONFLICT (our_jid, their_jid) DO UPDATE SET business_name=excluded.business_name
 	`
 	getContactQuery = `
-		SELECT first_name, full_name, push_name, business_name, redacted_phone FROM whatsmeow_contacts WHERE our_jid=$1 AND their_jid=$2
+		SELECT first_name, full_name, push_name, username, business_name, redacted_phone FROM whatsmeow_contacts WHERE our_jid=$1 AND their_jid=$2
 	`
 	getAllContactsQuery = `
-		SELECT their_jid, first_name, full_name, push_name, business_name, redacted_phone FROM whatsmeow_contacts WHERE our_jid=$1
+		SELECT their_jid, first_name, full_name, push_name, username, business_name, redacted_phone FROM whatsmeow_contacts WHERE our_jid=$1
 	`
 )
 
 var putContactNamesMassInsertBuilder = dbutil.NewMassInsertBuilder[store.ContactEntry, [1]any](
-	putContactNameQuery, "($1, $%d, $%d, $%d)",
+	putContactEntryQuery, "($1, $%d, $%d, $%d, $%d)",
 )
 
 var putRedactedPhonesMassInsertBuilder = dbutil.NewMassInsertBuilder[store.RedactedPhoneEntry, [1]any](
@@ -631,6 +642,27 @@ func (s *SQLStore) PutPushName(ctx context.Context, user types.JID, pushName str
 		cached.PushName = pushName
 		cached.Found = true
 		return true, previousName, nil
+	}
+	return false, "", nil
+}
+
+func (s *SQLStore) PutUsername(ctx context.Context, user types.JID, username string) (bool, string, error) {
+	s.contactCacheLock.Lock()
+	defer s.contactCacheLock.Unlock()
+
+	cached, err := s.getContact(ctx, user)
+	if err != nil {
+		return false, "", err
+	}
+	if cached.Username != username {
+		_, err = s.db.Exec(ctx, putUsernameQuery, s.JID, user, username)
+		if err != nil {
+			return false, "", err
+		}
+		previousUsername := cached.Username
+		cached.Username = username
+		cached.Found = true
+		return true, previousUsername, nil
 	}
 	return false, "", nil
 }
@@ -750,8 +782,8 @@ func (s *SQLStore) getContact(ctx context.Context, user types.JID) (*types.Conta
 		return cached, nil
 	}
 
-	var first, full, push, business, redactedPhone sql.NullString
-	err := s.db.QueryRow(ctx, getContactQuery, s.JID, user).Scan(&first, &full, &push, &business, &redactedPhone)
+	var first, full, push, username, business, redactedPhone sql.NullString
+	err := s.db.QueryRow(ctx, getContactQuery, s.JID, user).Scan(&first, &full, &push, &username, &business, &redactedPhone)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
@@ -760,6 +792,7 @@ func (s *SQLStore) getContact(ctx context.Context, user types.JID) (*types.Conta
 		FirstName:     first.String,
 		FullName:      full.String,
 		PushName:      push.String,
+		Username:      username.String,
 		BusinessName:  business.String,
 		RedactedPhone: redactedPhone.String,
 	}
@@ -784,8 +817,8 @@ type contactTuple struct {
 
 var convertContactRow = dbutil.ConvertRowFn[*contactTuple](func(rows dbutil.Scannable) (*contactTuple, error) {
 	var jid types.JID
-	var first, full, push, business, redactedPhone sql.NullString
-	err := rows.Scan(&jid, &first, &full, &push, &business, &redactedPhone)
+	var first, full, push, username, business, redactedPhone sql.NullString
+	err := rows.Scan(&jid, &first, &full, &push, &username, &business, &redactedPhone)
 	if err != nil {
 		return nil, fmt.Errorf("error scanning row: %w", err)
 	}
@@ -796,6 +829,7 @@ var convertContactRow = dbutil.ConvertRowFn[*contactTuple](func(rows dbutil.Scan
 			FirstName:     first.String,
 			FullName:      full.String,
 			PushName:      push.String,
+			Username:      username.String,
 			BusinessName:  business.String,
 			RedactedPhone: redactedPhone.String,
 		},

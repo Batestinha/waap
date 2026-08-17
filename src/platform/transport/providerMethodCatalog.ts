@@ -79,7 +79,7 @@ const WHATSMEOW_PLATFORM_METHODS: MethodMatcher = {
   GetSubGroups: ['getCommunityLinkedGroups'],
   GetLinkedGroupsParticipants: ['getCommunityLinkedGroups'],
   IsOnWhatsApp: ['isKnownContact', 'getKnownContacts'],
-  GetUserInfo: ['getKnownContacts', 'getContactAliases'],
+  GetUserInfo: ['getKnownContacts', 'getContactAliases', 'getUserProfileNames'],
   GetProfilePictureInfo: ['downloadProfilePicture'],
   CreateGroup: ['createGroup'],
   UpdateGroupParticipants: [

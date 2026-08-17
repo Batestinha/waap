@@ -31,6 +31,7 @@ type UserInfo struct {
 	PictureID    string
 	Devices      []JID
 	LID          JID
+	Username     string
 }
 
 type BotListInfo struct {
@@ -74,6 +75,7 @@ type ContactInfo struct {
 	FirstName    string
 	FullName     string
 	PushName     string
+	Username     string
 	BusinessName string
 	// Only for LID members encountered in groups, the phone number in the form "+1∙∙∙∙∙∙∙∙80"
 	RedactedPhone string

@@ -662,7 +662,7 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
   action({
     id: 'official.address-book-sync.backfill',
     title: 'Backfill address book',
-    description: 'Scan current group participants and save unknown members through official.address-book-sync.',
+    description: 'Save unknown current members or repair plugin-saved phone fallback names through official.address-book-sync.',
     domain: 'official-plugin-settings',
     commands: [],
     mutation: 'durable',
@@ -676,12 +676,16 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
         runtimeBindingId: { type: 'string', required: true },
         scopeId: { type: 'string', required: true },
         chatId: { type: 'string' },
+        mode: {
+          type: 'string',
+          enum: ['unknown-members', 'repair-phone-fallbacks']
+        },
         dryRun: { type: 'boolean' },
         participantWids: { type: 'array', items: { type: 'string' } },
         confirm: { type: 'boolean', required: true }
       }
     },
-    defaultInput: { dryRun: false },
+    defaultInput: { mode: 'unknown-members', dryRun: false },
     confirmation: { required: true }
   }),
 

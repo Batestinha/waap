@@ -4,6 +4,7 @@ import {
   PluginRuntimeActivationState,
   PluginRuntimeConsumerKind,
   Prisma,
+  type PrismaClient,
   WhatsAppProviderLinkStatus,
   WhatsAppSessionState
 } from '@prisma/client';
@@ -194,7 +195,14 @@ import { parseSendGroupHistoryConfig } from '../../plugins/official/send-group-h
 import { deliverConfiguredGroupHistoryManually } from './sendGroupHistoryManualDelivery';
 import { addressBookSyncManifest } from '../../plugins/official/address-book-sync/manifest';
 import { parseAddressBookSyncConfig, type AddressBookSyncConfig } from '../../plugins/official/address-book-sync/config';
-import { ADDRESS_BOOK_SYNC_PLUGIN_ID, planAddressBookSync } from '../../plugins/official/address-book-sync/sync';
+import {
+  ADDRESS_BOOK_SYNC_PLUGIN_ID,
+  planAddressBookSync
+} from '../../plugins/official/address-book-sync/sync';
+import {
+  findAddressBookSyncRepairCandidates,
+  planAddressBookSyncRepairs
+} from '../../plugins/official/address-book-sync/repair';
 import type { PluginCommandExecutionInput, PluginCommandExecutionResult } from '../../platform/pluginRuntime/runtime/pluginCommandExecution';
 import type {
   PluginCancellationRegistration,
@@ -828,6 +836,7 @@ async function main(): Promise<void> {
     services: pluginServiceRegistry,
     botCapabilitiesFor: (groupWid) => transport.getGroupCapabilities(groupWid),
     getGroupParticipants: (groupWid) => transport.getGroupParticipants(groupWid),
+    getUserProfileNames: (wids) => transport.getUserProfileNames(wids),
     getAuthoritativeGroupParticipantSnapshot: (groupWid) => {
       if (!transport.getGroupParticipantSnapshot) {
         throw new Error('Authoritative whatsmeow group participant snapshots are unavailable.');
@@ -963,6 +972,7 @@ async function main(): Promise<void> {
       pluginManager,
       scopeResolver: pluginScopeResolver,
       identityAddresses,
+      db: prisma,
       pluginActionExecutor,
       addressBookSyncEphemeralStore: pluginEphemeralStores.create(ADDRESS_BOOK_SYNC_PLUGIN_ID),
       currentBotIdentityId: () => currentBotIdentityId,
@@ -2114,6 +2124,7 @@ async function main(): Promise<void> {
       getCommunityLinkedGroups: (parentCommunityWid: string) =>
         transport.getCommunityLinkedGroups(parentCommunityWid),
       getGroupParticipants: (groupWid: string) => transport.getGroupParticipants(groupWid),
+      getUserProfileNames: (wids: string[]) => transport.getUserProfileNames(wids),
       isKnownContact: (wid: string) => transport.isKnownContact(wid),
       getCurrentBotWid: async () => currentBotWid ?? await transport.getCurrentBotWid().catch(() => undefined),
       resolveIdentityAddress: (wid: string) => identityAddresses.resolveStableIdentity(wid),
@@ -2251,6 +2262,7 @@ async function main(): Promise<void> {
       },
       botCapabilitiesFor: (groupWid: string) => transport.getGroupCapabilities(groupWid),
       getGroupParticipants: (groupWid: string) => transport.getGroupParticipants(groupWid),
+      getUserProfileNames: (wids: string[]) => transport.getUserProfileNames(wids),
       isKnownContact: (wid: string) => transport.isKnownContact(wid),
       getCurrentBotWid: async () => currentBotWid ?? await transport.getCurrentBotWid().catch(() => undefined),
       resolveIdentityAddress: (wid: string) => identityAddresses.resolveStableIdentity(wid),
@@ -3155,6 +3167,7 @@ const runtimeActionSchemas = {
     scopeId: z.string().trim().min(1),
     chatId: runtimeGroupChatIdSchema.optional(),
     participantWids: z.array(z.string().trim().min(1)).max(2000).optional(),
+    mode: z.enum(['unknown-members', 'repair-phone-fallbacks']).default('unknown-members'),
     dryRun: z.boolean().default(true),
     actorWid: z.string().trim().min(1).optional()
   }).strict(),
@@ -3273,6 +3286,7 @@ function createRuntimeAdminActions(input: {
   pluginManager: PluginManager;
   scopeResolver: PluginScopeResolver;
   identityAddresses: IdentityAddressService;
+  db: PrismaClient;
   pluginActionExecutor: PluginActionExecutor;
   addressBookSyncEphemeralStore: PluginEphemeralStore;
   currentBotIdentityId: () => string | undefined;
@@ -3773,6 +3787,7 @@ async function backfillAddressBookSync(
   body: unknown,
   input: {
     transport: TransportAdapter;
+    db: PrismaClient;
     pluginManager: PluginManager;
     scopeResolver: PluginScopeResolver;
     identityAddresses: IdentityAddressService;
@@ -3792,6 +3807,21 @@ async function backfillAddressBookSync(
   const config = parseAddressBookSyncConfig(
     (await input.pluginManager.resolveConfig(ADDRESS_BOOK_SYNC_PLUGIN_ID, parsed.scopeId, actorIdentityId)).config
   );
+  if (parsed.mode === 'repair-phone-fallbacks') {
+    if (parsed.participantWids?.length) {
+      throw httpError(400, 'participantWids cannot be used when repairing historical phone fallback names.');
+    }
+    if (parsed.chatId) {
+      const repairScope = await resolveBackfillScope(input.scopeResolver, parsed.scopeId, parsed.chatId);
+      if (!repairScope) {
+        throw httpError(409, `Group ${parsed.chatId} is not covered by scope ${parsed.scopeId}.`);
+      }
+      if (!parsed.dryRun && repairScope.managementMode !== 'MANAGE') {
+        throw httpError(409, `Address book repair requires MANAGE mode; ${parsed.chatId} is currently ${repairScope.managementMode}.`);
+      }
+    }
+    return repairAddressBookSyncPhoneFallbacks(parsed, input, actorIdentityId);
+  }
   const scopes = parsed.chatId
     ? [await resolveBackfillScope(input.scopeResolver, parsed.scopeId, parsed.chatId)]
     : await input.scopeResolver.resolveGroupsForEffectiveScope(parsed.scopeId);
@@ -3857,6 +3887,116 @@ async function backfillAddressBookSync(
 
 type AddressBookSyncBackfillInput = z.infer<typeof runtimeActionSchemas.addressBookSyncBackfill>;
 
+async function repairAddressBookSyncPhoneFallbacks(
+  parsed: AddressBookSyncBackfillInput,
+  input: {
+    transport: TransportAdapter;
+    db: PrismaClient;
+    pluginActionExecutor: PluginActionExecutor;
+    audit: PrismaAuditLogger;
+  },
+  actorIdentityId: string
+): Promise<Record<string, unknown>> {
+  const auditRows = await input.db.auditLog.findMany({
+    where: {
+      action: 'plugin.action.executed',
+      scopeId: parsed.scopeId,
+      AND: [
+        { targetJson: { path: ['pluginId'], equals: ADDRESS_BOOK_SYNC_PLUGIN_ID } },
+        { targetJson: { path: ['actionType'], equals: 'contact.saveToAddressBook' } }
+      ]
+    },
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }]
+  });
+  const knownContacts = await input.transport.getKnownContacts();
+  const candidateDiscovery = findAddressBookSyncRepairCandidates({
+    auditRows,
+    knownContacts,
+    ...(parsed.chatId ? { chatId: parsed.chatId } : {})
+  });
+  const profiles = await getAddressBookProfileNamesInBatches(
+    input.transport,
+    candidateDiscovery.candidates.map((candidate) => candidate.wid)
+  );
+  const plan = planAddressBookSyncRepairs({
+    candidates: candidateDiscovery.candidates,
+    preliminaryResults: candidateDiscovery.preliminaryResults,
+    profiles,
+    dryRun: parsed.dryRun
+  });
+  for (const repair of plan.repairs) {
+    if (!parsed.dryRun) {
+      await input.pluginActionExecutor.execute({
+        pluginId: ADDRESS_BOOK_SYNC_PLUGIN_ID,
+        manifest: addressBookSyncManifest,
+        scopeId: parsed.scopeId,
+        actorIdentityId,
+        groupId: repair.candidate.groupId,
+        groupWid: repair.candidate.sourceGroupWid,
+        managementMode: 'MANAGE',
+        action: {
+          type: 'contact.saveToAddressBook',
+          wid: repair.candidate.wid,
+          contactName: repair.contactName,
+          sourceGroupWid: repair.candidate.sourceGroupWid,
+          reason: 'official.address-book-sync.repair-phone-fallback'
+        }
+      });
+    }
+  }
+
+  const skippedReasons: Record<string, number> = {};
+  for (const result of plan.results) {
+    if (result.status === 'skipped' && result.reason) {
+      skippedReasons[result.reason] = (skippedReasons[result.reason] ?? 0) + 1;
+    }
+  }
+  const summary = {
+    auditedContactSaves: auditRows.length,
+    nonPhoneFallbackSaves: candidateDiscovery.nonPhoneFallbackCount,
+    eligiblePhoneFallbacks: candidateDiscovery.candidates.length,
+    repairRequests: plan.results.filter((result) => result.status === 'repair_requested').length,
+    wouldRepair: plan.results.filter((result) => result.status === 'would_repair').length,
+    skipped: plan.results.filter((result) => result.status === 'skipped').length,
+    skippedReasons
+  };
+  await input.audit.record({
+    actorIdentityId,
+    scopeId: parsed.scopeId,
+    action: parsed.dryRun
+      ? 'address-book-sync.phone_name_repair_dry_run'
+      : 'address-book-sync.phone_name_repair_run',
+    targetJson: {
+      pluginId: ADDRESS_BOOK_SYNC_PLUGIN_ID,
+      scopeId: parsed.scopeId,
+      ...(parsed.chatId ? { chatId: parsed.chatId } : {})
+    },
+    metadataJson: summary
+  });
+  return {
+    pluginId: ADDRESS_BOOK_SYNC_PLUGIN_ID,
+    mode: parsed.mode,
+    scopeId: parsed.scopeId,
+    ...(parsed.chatId ? { chatId: parsed.chatId } : {}),
+    dryRun: parsed.dryRun,
+    ...summary,
+    results: plan.results.slice(0, ADDRESS_BOOK_SYNC_BACKFILL_RESULT_LIMIT),
+    resultLimit: ADDRESS_BOOK_SYNC_BACKFILL_RESULT_LIMIT,
+    resultsTruncated: plan.results.length > ADDRESS_BOOK_SYNC_BACKFILL_RESULT_LIMIT
+  };
+}
+
+async function getAddressBookProfileNamesInBatches(
+  transport: TransportAdapter,
+  wids: string[]
+): Promise<Awaited<ReturnType<TransportAdapter['getUserProfileNames']>>> {
+  const profiles: Awaited<ReturnType<TransportAdapter['getUserProfileNames']>> = [];
+  for (let offset = 0; offset < wids.length; offset += 512) {
+    profiles.push(...await transport.getUserProfileNames(wids.slice(offset, offset + 512)));
+  }
+  return profiles;
+}
+
 interface AddressBookSyncBackfillScope {
   scopeId: string;
   groupId: string;
@@ -3909,6 +4049,7 @@ async function backfillAddressBookSyncGroup(
     runtime: {
       ephemeralStore: input.addressBookSyncEphemeralStore,
       isKnownContact: (wid) => input.transport.isKnownContact(wid),
+      getUserProfileNames: (wids) => input.transport.getUserProfileNames(wids),
       resolveIdentityAddress: (wid) => input.identityAddresses.resolveStableIdentity(wid)
     },
     target: {
@@ -3917,7 +4058,6 @@ async function backfillAddressBookSyncGroup(
       participantAction: 'backfill'
     },
     config,
-    participants,
     targetIdentities,
     botIdentityIds: botIdentityId ? [botIdentityId] : [],
     dryRun: parsed.dryRun

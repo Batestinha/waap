@@ -91,7 +91,8 @@ import type {
   TransportEventHandlers,
   TransportFile,
   TransportPairingCode,
-  TransportStatusSnapshot
+  TransportStatusSnapshot,
+  WhatsAppUserProfileNames
 } from './transportTypes';
 import { quotedMessageIdFromQuotePolicy } from './transportTypes';
 import {
@@ -754,6 +755,10 @@ export class BaileysAdapter implements TransportAdapter {
     return [...this.contacts.values()];
   }
 
+  async getUserProfileNames(_wids: string[]): Promise<WhatsAppUserProfileNames[]> {
+    return this.unsupported('getUserProfileNames');
+  }
+
   async isKnownContact(wid: string): Promise<boolean> {
     const normalized = requireBaileysJid(wid);
     const socket = await this.requireReadySocket();
@@ -764,7 +769,7 @@ export class BaileysAdapter implements TransportAdapter {
     return Boolean(result?.some((entry) => entry.exists));
   }
 
-  async saveContactToAddressBook(_wid: string, _displayName: string): Promise<void> {
+  async saveContactToAddressBook(_wid: string, _contactName: string): Promise<void> {
     return this.unsupported('saveContactToAddressBook');
   }
 

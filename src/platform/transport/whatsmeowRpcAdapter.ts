@@ -86,7 +86,8 @@ import type {
   TransportMessageObservationKind,
   TransportPairingCode,
   TransportPrivateProbeHealthReport,
-  TransportStatusSnapshot
+  TransportStatusSnapshot,
+  WhatsAppUserProfileNames
 } from './transportTypes';
 import {
   normalizedMessageArchiveMetadataSchema,
@@ -150,6 +151,12 @@ interface PairingCodeResponse {
 interface KnownContactResponse {
   wid: string;
   displayName?: string | undefined;
+}
+
+interface UserProfileNamesResponse {
+  wid: string;
+  pushName?: string | undefined;
+  username?: string | undefined;
 }
 
 interface IsKnownContactResponse {
@@ -936,13 +943,30 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     }));
   }
 
+  async getUserProfileNames(wids: string[]): Promise<WhatsAppUserProfileNames[]> {
+    const requestedWids = [...new Set(wids.map((wid) => wid.trim()).filter(Boolean))];
+    const profiles: UserProfileNamesResponse[] = [];
+    for (let offset = 0; offset < requestedWids.length; offset += 512) {
+      profiles.push(...await this.request<UserProfileNamesResponse[]>(
+        'POST',
+        '/v1/contacts/profile-names',
+        { wids: requestedWids.slice(offset, offset + 512) }
+      ));
+    }
+    return profiles.map((profile) => ({
+      wid: profile.wid,
+      ...(profile.pushName?.trim() ? { pushName: profile.pushName.trim() } : {}),
+      ...(profile.username?.trim() ? { username: profile.username.trim() } : {})
+    }));
+  }
+
   async isKnownContact(wid: string): Promise<boolean> {
     const response = await this.request<IsKnownContactResponse>('GET', `/v1/is-known-contact?wid=${encodeURIComponent(wid)}`);
     return response.known;
   }
 
-  async saveContactToAddressBook(wid: string, displayName: string): Promise<void> {
-    await this.postOk('/v1/contacts/save', { wid, displayName });
+  async saveContactToAddressBook(wid: string, contactName: string): Promise<void> {
+    await this.postOk('/v1/contacts/save', { wid, contactName });
   }
 
   async setAccountDisplayName(displayName: string): Promise<void> {

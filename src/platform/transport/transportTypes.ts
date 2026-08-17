@@ -781,6 +781,12 @@ export interface KnownContact {
   displayName?: string | undefined;
 }
 
+export interface WhatsAppUserProfileNames {
+  wid: string;
+  pushName?: string | undefined;
+  username?: string | undefined;
+}
+
 export interface KnownChat {
   chatId: string;
   displayName?: string | undefined;
@@ -1164,8 +1170,9 @@ export interface TransportAdapter {
     joinedSubgroupHintJid: string
   ): Promise<CommunityGroupSuggestionRejectionResult>;
   getKnownContacts(): Promise<KnownContact[]>;
+  getUserProfileNames(wids: string[]): Promise<WhatsAppUserProfileNames[]>;
   isKnownContact(wid: string): Promise<boolean>;
-  saveContactToAddressBook(wid: string, displayName: string): Promise<void>;
+  saveContactToAddressBook(wid: string, contactName: string): Promise<void>;
   createGroup(title: string, participantWids: string[], options?: CreateGroupOptions): Promise<CreatedGroup>;
   createCommunitySubgroupCandidate(
     title: string,

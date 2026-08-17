@@ -169,6 +169,10 @@ func (n *NoopStore) PutPushName(ctx context.Context, user types.JID, pushName st
 	return false, "", n.Error
 }
 
+func (n *NoopStore) PutUsername(ctx context.Context, user types.JID, username string) (bool, string, error) {
+	return false, "", n.Error
+}
+
 func (n *NoopStore) PutBusinessName(ctx context.Context, user types.JID, businessName string) (bool, string, error) {
 	return false, "", n.Error
 }

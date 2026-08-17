@@ -812,6 +812,7 @@ func (cli *Client) DownloadHistorySync(ctx context.Context, notif *waE2E.History
 		} else if len(historySync.GetConversations()) > 0 {
 			cli.storeHistoricalMessageSecrets(ctx, historySync.GetConversations())
 		}
+		cli.storeHistoricalUsernames(ctx, &historySync)
 		if historySync.GlobalSettings != nil {
 			cli.storeGlobalSettings(ctx, historySync.GlobalSettings)
 		}

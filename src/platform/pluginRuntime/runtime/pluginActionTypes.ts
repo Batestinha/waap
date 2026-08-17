@@ -263,7 +263,7 @@ export type PluginAction =
   | {
       type: 'contact.saveToAddressBook';
       wid: string;
-      displayName: string;
+      contactName: string;
       reason: string;
       sourceGroupWid?: string | undefined;
     }

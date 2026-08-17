@@ -223,6 +223,7 @@ async function main(): Promise<void> {
       },
       botCapabilitiesFor: (groupWid: string) => transport.getGroupCapabilities(groupWid),
       getGroupParticipants: (groupWid: string) => transport.getGroupParticipants(groupWid),
+      getUserProfileNames: (wids: string[]) => transport.getUserProfileNames(wids),
       isKnownContact: (wid: string) => transport.isKnownContact(wid),
       getCurrentBotWid: async () => transport.getCurrentBotWid().catch(() => undefined),
       pollVoteReadbackFor: (pollWaMsgId, options) => transport.getPollVotes(pollWaMsgId, options),
@@ -276,6 +277,7 @@ async function main(): Promise<void> {
     services: pluginServiceRegistry,
     botCapabilitiesFor: (groupWid) => transport.getGroupCapabilities(groupWid),
     getGroupParticipants: (groupWid) => transport.getGroupParticipants(groupWid),
+    getUserProfileNames: (wids) => transport.getUserProfileNames(wids),
     getAuthoritativeGroupParticipantSnapshot: (groupWid) => {
       if (!transport.getGroupParticipantSnapshot) {
         throw new Error('Authoritative whatsmeow group participant snapshots are unavailable.');

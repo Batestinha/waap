@@ -6,7 +6,7 @@
     {
       "pluginId": "official.address-book-sync",
       "name": "Address Book Sync",
-      "description": "Save unknown arriving group members to the WhatsApp address book with a configured suffix.",
+      "description": "Save unknown arriving group members using push name, username, or phone number, plus a configured suffix.",
       "trust": "official",
       "category": "community",
       "tags": [
@@ -19,7 +19,7 @@
       ],
       "versions": [
         {
-          "version": "0.1.0",
+          "version": "0.2.0",
           "coreApiRange": ">=0.2.0",
           "source": {
             "kind": "directory",
@@ -128,7 +128,7 @@
                 "id": "plugin.official.address-book-sync.suffix",
                 "path": "suffix",
                 "label": "Name suffix",
-                "description": "Suffix appended to saved display names.",
+                "description": "Suffix appended to saved contact names.",
                 "section": "Address Book Sync",
                 "order": 50,
                 "schema": {
@@ -136,7 +136,7 @@
                 },
                 "ui": {
                   "widget": "text",
-                  "helpText": "Suffix appended to saved display names."
+                  "helpText": "Suffix appended to saved contact names."
                 },
                 "relatedActionIds": [
                   "official.address-book-sync.backfill"

@@ -97,8 +97,45 @@ describe('WhatsmeowRpcAdapter', () => {
 
     expect(fetchImpl).toHaveBeenCalledWith('http://127.0.0.1:32145/v1/contacts/save', expect.objectContaining({
       method: 'POST',
-      body: JSON.stringify({ wid: 'new@c.us', displayName: 'New Person (Escalada)' })
+      body: JSON.stringify({ wid: 'new@c.us', contactName: 'New Person (Escalada)' })
     }));
+  });
+
+  it('loads push names and usernames through the batched daemon profile API', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse([
+      { wid: '351900000001@c.us', pushName: 'Ana', username: 'ana' },
+      { wid: '351900000002@c.us', pushName: '   ', username: '' }
+    ]));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.getUserProfileNames([
+      '351900000001@c.us',
+      '351900000002@c.us'
+    ])).resolves.toEqual([
+      { wid: '351900000001@c.us', pushName: 'Ana', username: 'ana' },
+      { wid: '351900000002@c.us' }
+    ]);
+    expect(fetchImpl).toHaveBeenCalledWith(
+      'http://127.0.0.1:32145/v1/contacts/profile-names',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ wids: ['351900000001@c.us', '351900000002@c.us'] })
+      })
+    );
+  });
+
+  it('chunks large profile-name lookups at the daemon request limit', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async (_url, init) => {
+      const body = JSON.parse(String(init?.body)) as { wids: string[] };
+      return jsonResponse(body.wids.map((wid) => ({ wid })));
+    });
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+    const wids = Array.from({ length: 513 }, (_, index) => `3519${String(index).padStart(8, '0')}@c.us`);
+
+    await expect(adapter.getUserProfileNames(wids)).resolves.toHaveLength(513);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(String(fetchImpl.mock.calls[0]?.[1]?.body)).wids).toHaveLength(512);
+    expect(JSON.parse(String(fetchImpl.mock.calls[1]?.[1]?.body)).wids).toHaveLength(1);
   });
 
   it('sets the account display name through the daemon RPC API', async () => {

@@ -112,6 +112,8 @@ type GroupParticipant struct {
 
 	// This is only present for anonymous users in announcement groups, it's an obfuscated phone number
 	DisplayName string
+	// Username is the mutable WhatsApp username supplied in participant metadata, when available.
+	Username string
 
 	// When creating groups, adding some participants may fail.
 	// In such cases, the error code will be here.

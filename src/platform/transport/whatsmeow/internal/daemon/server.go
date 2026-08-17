@@ -82,6 +82,7 @@ var supportedMethods = []string{
 	"getKnownGroups",
 	"getCommunityLinkedGroups",
 	"getKnownContacts",
+	"getUserProfileNames",
 	"isKnownContact",
 	"saveContactToAddressBook",
 	"setAccountDisplayName",
@@ -198,6 +199,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/groups", s.handleKnownGroups)
 	mux.HandleFunc("GET /v1/communities/{jid}/linked-groups", s.handleCommunityLinkedGroups)
 	mux.HandleFunc("GET /v1/contacts", s.handleKnownContacts)
+	mux.HandleFunc("POST /v1/contacts/profile-names", s.handleUserProfileNames)
 	mux.HandleFunc("GET /v1/contact-aliases", s.handleContactAliases)
 	mux.HandleFunc("GET /v1/is-known-contact", s.handleIsKnownContact)
 	mux.HandleFunc("POST /v1/contacts/save", s.handleSaveContact)
@@ -1555,6 +1557,64 @@ func (s *Server) handleKnownContacts(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, response)
 }
 
+const userProfileNamesRequestLimit = 512
+
+func (s *Server) handleUserProfileNames(w http.ResponseWriter, r *http.Request) {
+	var request rpc.UserProfileNamesRequest
+	if err := decodeRequiredJSON(r, &request); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if len(request.WIDs) == 0 || len(request.WIDs) > userProfileNamesRequestLimit {
+		writeError(w, http.StatusBadRequest, "wids must contain between 1 and 512 entries")
+		return
+	}
+	client, err := s.requireClient()
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, err.Error())
+		return
+	}
+	requested := make([]types.JID, 0, len(request.WIDs))
+	seen := make(map[types.JID]struct{}, len(request.WIDs))
+	for _, rawWID := range request.WIDs {
+		jid, parseErr := parseJID(rawWID)
+		if parseErr != nil || !isSaveableContactJID(jid) {
+			writeError(w, http.StatusBadRequest, "wids must contain only user contact jids")
+			return
+		}
+		jid = jid.ToNonAD()
+		if _, exists := seen[jid]; exists {
+			continue
+		}
+		seen[jid] = struct{}{}
+		requested = append(requested, jid)
+	}
+	for start := 0; start < len(requested); start += 100 {
+		end := min(start+100, len(requested))
+		lookupJIDs := make([]types.JID, 0, end-start)
+		for _, jid := range requested[start:end] {
+			if pn := pnLookupJID(jid); !pn.IsEmpty() {
+				lookupJIDs = append(lookupJIDs, pn)
+			} else {
+				lookupJIDs = append(lookupJIDs, jid)
+			}
+		}
+		if _, lookupErr := client.GetUserInfo(r.Context(), lookupJIDs); lookupErr != nil {
+			client.Log.Warnf("Unable to refresh WhatsApp usernames for contact profile lookup: %v", lookupErr)
+		}
+	}
+	response := make([]rpc.UserProfileNamesResponse, 0, len(requested))
+	for _, jid := range requested {
+		pushName, username := contactProfileNames(r.Context(), client, jid)
+		response = append(response, rpc.UserProfileNamesResponse{
+			WID:      platformUserWid(jid),
+			PushName: pushName,
+			Username: username,
+		})
+	}
+	writeJSON(w, http.StatusOK, response)
+}
+
 func (s *Server) handleContactAliases(w http.ResponseWriter, r *http.Request) {
 	client, err := s.requireClient()
 	if err != nil {
@@ -1610,9 +1670,9 @@ func (s *Server) handleSaveContact(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, err.Error())
 		return
 	}
-	displayName := strings.TrimSpace(request.DisplayName)
-	if displayName == "" {
-		writeError(w, http.StatusBadRequest, "displayName is required")
+	contactName := strings.TrimSpace(request.ContactName)
+	if contactName == "" {
+		writeError(w, http.StatusBadRequest, "contactName is required")
 		return
 	}
 	requestedJID, err := parseJID(request.WID)
@@ -1625,13 +1685,13 @@ func (s *Server) handleSaveContact(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "wid must be a user contact jid")
 		return
 	}
-	if err := client.SendAppState(r.Context(), buildSaveContactPatch(targetJID, displayName, pnJID, lidJID)); err != nil {
+	if err := client.SendAppState(r.Context(), buildSaveContactPatch(targetJID, contactName, pnJID, lidJID)); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{
 		"wid":         targetJID.String(),
-		"displayName": displayName,
+		"contactName": contactName,
 		"pnJid":       jidString(pnJID),
 		"lidJid":      jidString(lidJID),
 	})
@@ -6252,10 +6312,10 @@ func isSaveableContactJID(jid types.JID) bool {
 	}
 }
 
-func buildSaveContactPatch(target types.JID, displayName string, pnJID types.JID, lidJID types.JID) appstate.PatchInfo {
+func buildSaveContactPatch(target types.JID, contactName string, pnJID types.JID, lidJID types.JID) appstate.PatchInfo {
 	contactAction := &waSyncAction.ContactAction{
-		FullName:                 proto.String(displayName),
-		FirstName:                proto.String(displayName),
+		FullName:                 proto.String(contactName),
+		FirstName:                proto.String(contactName),
 		SaveOnPrimaryAddressbook: proto.Bool(true),
 	}
 	if !pnJID.IsEmpty() {
@@ -6397,6 +6457,42 @@ func contactDisplayName(contact types.ContactInfo) string {
 		}
 	}
 	return ""
+}
+
+func contactProfileNames(ctx context.Context, client *whatsmeow.Client, jid types.JID) (pushName string, username string) {
+	if client.Store == nil || client.Store.Contacts == nil {
+		return "", ""
+	}
+	candidates := appendUniqueJIDAliases([]types.JID{}, jid)
+	pn := pnLookupJID(jid)
+	if !pn.IsEmpty() {
+		candidates = appendUniqueJIDAliases(candidates, pn)
+		if client.Store.LIDs != nil {
+			if lid, err := client.Store.LIDs.GetLIDForPN(ctx, pn.ToNonAD()); err == nil {
+				candidates = appendUniqueJIDAliases(candidates, lid)
+			}
+		}
+	} else if jid.Server == types.HiddenUserServer && client.Store.LIDs != nil {
+		if resolvedPN, err := client.Store.LIDs.GetPNForLID(ctx, jid.ToNonAD()); err == nil {
+			candidates = appendUniqueJIDAliases(candidates, resolvedPN)
+		}
+	}
+	for _, candidate := range candidates {
+		contact, err := client.Store.Contacts.GetContact(ctx, candidate)
+		if err != nil {
+			continue
+		}
+		if pushName == "" {
+			pushName = strings.TrimSpace(contact.PushName)
+		}
+		if username == "" {
+			username = strings.TrimSpace(contact.Username)
+		}
+		if pushName != "" && username != "" {
+			break
+		}
+	}
+	return pushName, username
 }
 
 func isAddressBookContact(contact types.ContactInfo) bool {

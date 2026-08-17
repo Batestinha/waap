@@ -119,7 +119,7 @@ describe('PluginActionExecutor', () => {
       action: {
         type: 'contact.saveToAddressBook',
         wid: 'new@c.us',
-        displayName: 'New Person (Escalada)',
+        contactName: 'New Person (Escalada)',
         sourceGroupWid: 'group@g.us',
         reason: 'test.plugin'
       }
@@ -135,7 +135,7 @@ describe('PluginActionExecutor', () => {
         chatId: 'new@c.us',
         payload: {
           wid: 'new@c.us',
-          displayName: 'New Person (Escalada)'
+          contactName: 'New Person (Escalada)'
         }
       }
     ]);
@@ -154,7 +154,7 @@ describe('PluginActionExecutor', () => {
       action: {
         type: 'contact.saveToAddressBook',
         wid: 'new@c.us',
-        displayName: 'New Person (Escalada)',
+        contactName: 'New Person (Escalada)',
         reason: 'test.plugin'
       }
     });

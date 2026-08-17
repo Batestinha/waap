@@ -337,9 +337,19 @@ type KnownContact struct {
 	DisplayName string `json:"displayName,omitempty"`
 }
 
+type UserProfileNamesRequest struct {
+	WIDs []string `json:"wids"`
+}
+
+type UserProfileNamesResponse struct {
+	WID      string `json:"wid"`
+	PushName string `json:"pushName,omitempty"`
+	Username string `json:"username,omitempty"`
+}
+
 type SaveContactRequest struct {
 	WID         string `json:"wid"`
-	DisplayName string `json:"displayName"`
+	ContactName string `json:"contactName"`
 }
 
 type AccountDisplayNameRequest struct {

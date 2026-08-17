@@ -52,6 +52,7 @@ import type {
   TransportMessageObservationKind,
   TransportPrivateProbeHealthReport,
   TransportStatusSnapshot,
+  WhatsAppUserProfileNames,
   QuotedMessageChainOptions
 } from '../../src/platform/transport/transportTypes';
 
@@ -404,25 +405,29 @@ export class MockTransportAdapter implements TransportAdapter {
     return this.contacts;
   }
 
+  async getUserProfileNames(wids: string[]): Promise<WhatsAppUserProfileNames[]> {
+    return [...new Set(wids.map((wid) => wid.trim()).filter(Boolean))].map((wid) => ({ wid }));
+  }
+
   async isKnownContact(wid: string): Promise<boolean> {
     return wid === this.botWid || this.contacts.some((contact) => contact.wid === wid);
   }
 
-  async saveContactToAddressBook(wid: string, displayName: string): Promise<void> {
-    const normalizedDisplayName = displayName.trim();
-    if (!wid.trim() || !normalizedDisplayName) {
-      throw new Error('wid and displayName are required');
+  async saveContactToAddressBook(wid: string, contactName: string): Promise<void> {
+    const normalizedContactName = contactName.trim();
+    if (!wid.trim() || !normalizedContactName) {
+      throw new Error('wid and contactName are required');
     }
     const existing = this.contacts.find((contact) => contact.wid === wid);
     if (existing) {
-      existing.displayName = normalizedDisplayName;
+      existing.displayName = normalizedContactName;
     } else {
-      this.contacts.push({ wid, displayName: normalizedDisplayName });
+      this.contacts.push({ wid, displayName: normalizedContactName });
     }
     this.sent.push({
       chatId: wid,
       kind: 'saveContactToAddressBook',
-      payload: { wid, displayName: normalizedDisplayName }
+      payload: { wid, contactName: normalizedContactName }
     });
   }
 

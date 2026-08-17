@@ -903,6 +903,27 @@ func TestGroupParticipantDisplayNameUsesContactAlias(t *testing.T) {
 	}
 }
 
+func TestContactProfileNamesReadsOnlyPushNameAndUsernameAcrossAliases(t *testing.T) {
+	pn := types.NewJID("351900000001", types.DefaultUserServer)
+	lid := types.NewJID("219606660714619", types.HiddenUserServer)
+	client := &whatsmeow.Client{Store: &store.Device{
+		Contacts: fakeContactStore{
+			pn:  types.ContactInfo{Found: true, PushName: "Ana Rocha", FullName: "Saved Address Book Name"},
+			lid: types.ContactInfo{Found: true, Username: "ana", BusinessName: "Business Name"},
+		},
+		LIDs: fakeLIDStore{
+			pnByLID: map[types.JID]types.JID{lid: pn},
+			lidByPN: map[types.JID]types.JID{pn: lid},
+		},
+	}}
+
+	pushName, username := contactProfileNames(context.Background(), client, lid)
+
+	if pushName != "Ana Rocha" || username != "ana" {
+		t.Fatalf("contactProfileNames() = %q/%q, want Ana Rocha/ana", pushName, username)
+	}
+}
+
 func TestIsSaveableContactJIDRejectsGroupJIDs(t *testing.T) {
 	groupJID, err := types.ParseJID("120363000000000000@g.us")
 	if err != nil {
@@ -924,6 +945,10 @@ func TestIsSaveableContactJIDRejectsGroupJIDs(t *testing.T) {
 type fakeContactStore map[types.JID]types.ContactInfo
 
 func (f fakeContactStore) PutPushName(context.Context, types.JID, string) (bool, string, error) {
+	return false, "", nil
+}
+
+func (f fakeContactStore) PutUsername(context.Context, types.JID, string) (bool, string, error) {
 	return false, "", nil
 }
 

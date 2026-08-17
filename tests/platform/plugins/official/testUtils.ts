@@ -76,6 +76,7 @@ export function runtimeContext(input: {
   coveredGroupsForScope?: PluginRuntimeContext['coveredGroupsForScope'] | undefined;
   botCapabilitiesFor?: ((groupWid: string) => Promise<PluginGroupCapabilities | undefined>) | undefined;
   getGroupParticipants?: PluginRuntimeContext['getGroupParticipants'] | undefined;
+  getUserProfileNames?: PluginRuntimeContext['getUserProfileNames'] | undefined;
   isKnownContact?: PluginRuntimeContext['isKnownContact'] | undefined;
   explainPermission?: PluginRuntimeContext['explainPermission'] | undefined;
 }): PluginRuntimeContext {
@@ -102,6 +103,7 @@ export function runtimeContext(input: {
     ...(input.coveredGroupsForScope ? { coveredGroupsForScope: input.coveredGroupsForScope } : {}),
     ...(input.botCapabilitiesFor ? { botCapabilitiesFor: input.botCapabilitiesFor } : {}),
     ...(input.getGroupParticipants ? { getGroupParticipants: input.getGroupParticipants } : {}),
+    ...(input.getUserProfileNames ? { getUserProfileNames: input.getUserProfileNames } : {}),
     ...(input.isKnownContact ? { isKnownContact: input.isKnownContact } : {}),
     ...(input.explainPermission ? { explainPermission: input.explainPermission } : {})
   };

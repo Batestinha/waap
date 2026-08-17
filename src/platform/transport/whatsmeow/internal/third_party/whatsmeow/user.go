@@ -239,6 +239,7 @@ func (cli *Client) GetUserInfo(ctx context.Context, jids []types.JID) (map[types
 		{Tag: "picture"},
 		{Tag: "devices", Attrs: waBinary.Attrs{"version": "2"}},
 		{Tag: "lid"},
+		{Tag: "username"},
 	}, UsyncQueryExtras{
 		IncludePrivacyToken: true,
 	})
@@ -264,6 +265,8 @@ func (cli *Client) GetUserInfo(ctx context.Context, jids []types.JID) (map[types
 
 		lidTag := child.GetChildByTag("lid")
 		info.LID = lidTag.AttrGetter().OptionalJIDOrEmpty("val")
+		username, _ := child.GetChildByTag("username").Content.([]byte)
+		info.Username = strings.TrimSpace(string(username))
 
 		if !info.LID.IsEmpty() {
 			mappings = append(mappings, store.LIDMapping{PN: jid, LID: info.LID})
@@ -271,6 +274,12 @@ func (cli *Client) GetUserInfo(ctx context.Context, jids []types.JID) (map[types
 
 		if verifiedName != nil {
 			cli.updateBusinessName(ctx, jid, info.LID, nil, verifiedName.Details.GetVerifiedName())
+		}
+		if info.Username != "" && cli.Store.Contacts != nil {
+			_, _, _ = cli.Store.Contacts.PutUsername(ctx, jid, info.Username)
+			if !info.LID.IsEmpty() {
+				_, _, _ = cli.Store.Contacts.PutUsername(ctx, info.LID, info.Username)
+			}
 		}
 		respData[jid] = info
 	}
@@ -676,6 +685,36 @@ func (cli *Client) handleHistoricalPushNames(ctx context.Context, names []*waHis
 		} else if changed {
 			cli.Log.Debugf("Got push name %s for %s in history sync", user.GetPushname(), jid)
 		}
+	}
+}
+
+func (cli *Client) storeHistoricalUsernames(ctx context.Context, historySync *waHistorySync.HistorySync) {
+	if cli.Store.Contacts == nil || historySync == nil {
+		return
+	}
+	storeUsername := func(rawJID string, username string, allowEmpty bool) {
+		username = strings.TrimSpace(username)
+		jid, err := types.ParseJID(rawJID)
+		if err != nil || jid.IsEmpty() || (username == "" && !allowEmpty) {
+			return
+		}
+		if _, _, err = cli.Store.Contacts.PutUsername(ctx, jid.ToNonAD(), username); err != nil {
+			cli.Log.Warnf("Failed to store username of %s from history sync: %v", jid, err)
+		}
+	}
+	for _, contact := range historySync.GetInlineContacts() {
+		storeUsername(contact.GetPnJID(), contact.GetUsername(), false)
+		storeUsername(contact.GetLidJID(), contact.GetUsername(), false)
+	}
+	for _, account := range historySync.GetAccounts() {
+		if account.GetIsUsernameDeleted() {
+			storeUsername(account.GetLid(), "", true)
+		} else {
+			storeUsername(account.GetLid(), account.GetUsername(), false)
+		}
+	}
+	for _, conversation := range historySync.GetConversations() {
+		storeUsername(conversation.GetID(), conversation.GetUsername(), false)
 	}
 }
 

@@ -792,7 +792,7 @@ export class PluginActionExecutor {
         await this.deps.transport.deleteChat(action.chatId);
         return {};
       case 'contact.saveToAddressBook':
-        await this.deps.transport.saveContactToAddressBook(action.wid, action.displayName);
+        await this.deps.transport.saveContactToAddressBook(action.wid, action.contactName);
         return {};
       case 'plugin.enqueueJob':
         if (action.pluginId !== input.pluginId) {

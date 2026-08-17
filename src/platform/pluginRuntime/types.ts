@@ -24,7 +24,8 @@ import type {
   PollVoteReadbackOptions,
   PollVoteUpdate,
   SendTextOptions,
-  TransportAdapter
+  TransportAdapter,
+  WhatsAppUserProfileNames
 } from '../transport/transportTypes';
 import type { PluginManifest } from './manifest';
 import type { PluginServiceCaller, PluginServiceRegistration } from './pluginServices';
@@ -87,6 +88,7 @@ export interface PluginCommandContext {
   getGroupMetadataSnapshot?(groupWid: string): Promise<GroupMetadataSnapshot>;
   getCommunityLinkedGroups?(parentCommunityWid: string): Promise<CommunityLinkedGroup[]>;
   getGroupParticipants?(groupWid: string): Promise<GroupParticipant[]>;
+  getUserProfileNames?(wids: string[]): Promise<WhatsAppUserProfileNames[]>;
   isKnownContact?(wid: string): Promise<boolean>;
   getCurrentBotWid?(): Promise<string | undefined>;
   resolveIdentityAddress?(wid: string): Promise<StableIdentityAddressResolution>;
@@ -203,6 +205,7 @@ export interface PluginServiceRegistrationContext {
   catalog?: PluginRuntimeCatalog | undefined;
   botCapabilitiesFor?(groupWid: string): Promise<GroupCapabilities | undefined>;
   getGroupParticipants?(groupWid: string): Promise<GroupParticipant[]>;
+  getUserProfileNames?(wids: string[]): Promise<WhatsAppUserProfileNames[]>;
   isKnownContact?(wid: string): Promise<boolean>;
   getCurrentBotWid?(): Promise<string | undefined>;
   resolveIdentityAddress?(wid: string): Promise<StableIdentityAddressResolution>;
