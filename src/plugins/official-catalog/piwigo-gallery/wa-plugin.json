@@ -4,7 +4,7 @@
   "name": "Piwigo Gallery",
   "description": "WhatsApp document upload workflow for managed Piwigo galleries, with optional community-event album sources.",
   "kind": "managed_group",
-  "version": "0.15.0",
+  "version": "0.16.0",
   "coreApiRange": ">=0.2.0",
   "entrypoint": "index.js",
   "messageNamespace": "official.piwigo-gallery",
@@ -12,36 +12,65 @@
   "commands": [
     "/gallery status",
     "/gallery configure",
-    "/gallery upload",
-    "/gallery signup"
+    "/gallery upload"
   ],
   "help": {
     "featureId": "gallery",
     "titleKey": "official.piwigo-gallery.help.feature.title",
     "summaryKey": "official.piwigo-gallery.help.feature.summary",
     "order": 40,
-    "aliases": ["piwigo", "photos", "albums"],
+    "aliases": [
+      "piwigo",
+      "photos",
+      "albums"
+    ],
     "topics": [
       {
         "topicId": "manage-gallery",
         "titleKey": "official.piwigo-gallery.help.manage.title",
         "summaryKey": "official.piwigo-gallery.help.manage.summary",
         "order": 10,
-        "commands": ["/gallery status", "/gallery configure"],
-        "instructionKeys": ["official.piwigo-gallery.help.manage.instruction"],
-        "exampleKeys": ["official.piwigo-gallery.help.status.example", "official.piwigo-gallery.help.configure.example"],
-        "keywords": ["status", "configure", "settings"],
-        "availability": { "invocation": "group_only", "permission": "piwigo-gallery.configure" }
+        "commands": [
+          "/gallery status",
+          "/gallery configure"
+        ],
+        "instructionKeys": [
+          "official.piwigo-gallery.help.manage.instruction"
+        ],
+        "exampleKeys": [
+          "official.piwigo-gallery.help.status.example",
+          "official.piwigo-gallery.help.configure.example"
+        ],
+        "keywords": [
+          "status",
+          "configure",
+          "settings"
+        ],
+        "availability": {
+          "invocation": "group_only",
+          "permission": "piwigo-gallery.configure"
+        }
       },
       {
         "topicId": "upload-gallery",
         "titleKey": "official.piwigo-gallery.help.upload.title",
         "summaryKey": "official.piwigo-gallery.help.upload.summary",
         "order": 20,
-        "commands": ["/gallery upload"],
-        "instructionKeys": ["official.piwigo-gallery.help.upload.instruction"],
-        "exampleKeys": ["official.piwigo-gallery.help.upload.example"],
-        "keywords": ["upload", "send", "documents", "photos"],
+        "commands": [
+          "/gallery upload"
+        ],
+        "instructionKeys": [
+          "official.piwigo-gallery.help.upload.instruction"
+        ],
+        "exampleKeys": [
+          "official.piwigo-gallery.help.upload.example"
+        ],
+        "keywords": [
+          "upload",
+          "send",
+          "documents",
+          "photos"
+        ],
         "availability": {
           "invocation": "either",
           "permission": "piwigo-gallery.upload",
@@ -49,17 +78,6 @@
           "currentManagedGroupMembershipMode": "effective_scope",
           "allowCurrentManagedGroupMemberConfigPath": "access.allowScopeMemberUploads"
         }
-      },
-      {
-        "topicId": "link-gallery-account",
-        "titleKey": "official.piwigo-gallery.help.account.title",
-        "summaryKey": "official.piwigo-gallery.help.account.summary",
-        "order": 40,
-        "commands": ["/gallery signup"],
-        "instructionKeys": ["official.piwigo-gallery.help.account.instruction"],
-        "exampleKeys": ["official.piwigo-gallery.help.register.example"],
-        "keywords": ["account", "link", "signup", "register", "confirmation"],
-        "availability": { "invocation": "either" }
       }
     ]
   },
@@ -80,41 +98,6 @@
     "piwigo-gallery.media-dump-hint"
   ],
   "externalActions": [
-    {
-      "actionId": "piwigo.whatsappLinkRequest.start",
-      "access": "mutation",
-      "scope": "account",
-      "description": "Start a Piwigo account-link request through a known WhatsApp contact.",
-      "timeoutMs": 30000
-    },
-    {
-      "actionId": "piwigo.whatsappRegistrationOtp.start",
-      "access": "mutation",
-      "scope": "account",
-      "description": "Send and persist a WhatsApp registration OTP.",
-      "timeoutMs": 30000
-    },
-    {
-      "actionId": "piwigo.whatsappRegistrationOtp.verify",
-      "access": "mutation",
-      "scope": "account",
-      "description": "Verify and consume a WhatsApp registration OTP.",
-      "timeoutMs": 30000
-    },
-    {
-      "actionId": "piwigo.authCode.send",
-      "access": "mutation",
-      "scope": "scope",
-      "description": "Deliver a scoped Piwigo authentication code through WhatsApp.",
-      "timeoutMs": 30000
-    },
-    {
-      "actionId": "piwigo.eligibleScopes.resolve",
-      "access": "read",
-      "scope": "account",
-      "description": "Resolve Piwigo-enabled scopes available to a WhatsApp identity.",
-      "timeoutMs": 30000
-    },
     {
       "actionId": "piwigo.albumUploadObserved",
       "access": "mutation",
@@ -187,11 +170,10 @@
     }
   ],
   "assistant": {
-    "summary": "Piwigo gallery upload workflow for collecting WhatsApp documents, linking users, and finalizing gallery batches.",
+    "summary": "Piwigo gallery upload workflow for collecting WhatsApp documents and finalizing gallery batches.",
     "useCases": [
       "Explain whether gallery uploads are configured for the current scope.",
-      "Start and manage a guided gallery upload flow.",
-      "Help users link or register a Piwigo account."
+      "Start and manage a guided gallery upload flow."
     ],
     "prerequisites": [
       "enabled=true in the target scope.",
@@ -218,13 +200,6 @@
         "description": "Start, finalize, or cancel a guided gallery upload batch.",
         "commands": [
           "/gallery upload"
-        ]
-      },
-      {
-        "intent": "gallery_account",
-        "description": "Register a linked gallery account; existing-account link requests open a guided WhatsApp confirmation automatically.",
-        "commands": [
-          "/gallery signup"
         ]
       }
     ]

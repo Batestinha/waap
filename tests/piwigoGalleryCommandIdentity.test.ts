@@ -6,9 +6,7 @@ import type { StableIdentityAddressResolution } from '../src/platform/identity/i
 import { messageActorSchema } from '../src/platform/identity/messageActor';
 import { MemoryPluginEphemeralStore } from '../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
 import { piwigoGalleryPlugin } from '../src/plugins/official/piwigo-gallery';
-import { parsePiwigoGalleryConfig } from '../src/plugins/official/piwigo-gallery/config';
 import { registerPiwigoGalleryCommands } from '../src/plugins/official/piwigo-gallery/commands';
-import type { ConfiguredPiwigoGalleryScope } from '../src/plugins/official/piwigo-gallery/eligibility';
 import { PIWIGO_GALLERY_PLUGIN_ID } from '../src/plugins/official/piwigo-gallery/manifest';
 import { piwigoGalleryMessages } from '../src/plugins/official/piwigo-gallery/messages';
 import { identityAddressResolution } from './identityAddressTestDouble';
@@ -39,25 +37,16 @@ describe('Piwigo command identity contract', () => {
     vi.unstubAllGlobals();
   });
 
-  it('uses identityId once for scope discovery and addressBookWid once for account registration', async () => {
-    eligibilityMocks.listConfiguredScopes.mockResolvedValue([configuredScope()]);
-    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
-      expect(requestBodyParam(init, 'whatsapp_jid')).toBe(PIWIGO_ACCOUNT_WID);
-      expect(requestBodyParam(init, 'scope_id')).toBe('scope-1');
-      return piwigoOk({ username: 'Diogo', pending: false });
-    });
+  it('does not retain the Piwigo-owned gallery signup route', async () => {
+    const fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);
     const harness = commandHarness();
 
     const result = await harness.route('/gallery signup Diogo', privateMessage());
 
-    expect(result.response).toMatchObject({ kind: 'text' });
-    expect(eligibilityMocks.listConfiguredScopes).toHaveBeenCalledOnce();
-    expect(eligibilityMocks.listConfiguredScopes).toHaveBeenCalledWith(ACTOR_IDENTITY_ID, {
-      defaultPiwigoBaseUrl: 'http://piwigo-gallery',
-      defaultPiwigoBotSecret: 'secret'
-    });
-    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(result).toMatchObject({ handled: false });
+    expect(eligibilityMocks.listConfiguredScopes).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it('does not retain the removed gallery download route', async () => {
@@ -168,23 +157,6 @@ function commandHarness() {
   };
 }
 
-function configuredScope(): ConfiguredPiwigoGalleryScope {
-  return {
-    scopeId: 'scope-1',
-    groupId: 'group-1',
-    groupWid: 'group@g.us',
-    managementMode: 'MANAGE',
-    linkChoiceKey: 'group@g.us',
-    scopeLabel: 'Gallery',
-    label: 'Gallery',
-    config: parsePiwigoGalleryConfig({ enabled: true }),
-    connection: {
-      piwigoBaseUrl: 'http://piwigo-gallery',
-      botSecret: 'secret'
-    }
-  };
-}
-
 function privateMessage(): NormalizedMessage {
   return message({
     chatId: ACTOR_DELIVERY_WID,
@@ -220,15 +192,4 @@ function message(patch: Partial<NormalizedMessage>): NormalizedMessage {
     context: 'group',
     ...patch
   };
-}
-
-function requestBodyParam(init: RequestInit | undefined, name: string): string | null {
-  const body = init?.body;
-  if (body instanceof URLSearchParams) return body.get(name);
-  if (typeof body === 'string') return new URLSearchParams(body).get(name);
-  return null;
-}
-
-function piwigoOk(result: unknown): Response {
-  return new Response(JSON.stringify({ stat: 'ok', result }));
 }

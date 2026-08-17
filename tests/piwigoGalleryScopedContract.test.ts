@@ -330,11 +330,7 @@ describe('Piwigo gallery scoped contract', () => {
       targets: [{ kind: 'scope' }]
     });
     expect(galleryUpload?.metadata.privateManagedTarget).toBeUndefined();
-    expect(gallerySignup?.metadata).toMatchObject({
-      invocation: 'either',
-      conversation: 'same_chat',
-      pluginId: 'official.piwigo-gallery'
-    });
+    expect(gallerySignup).toBeUndefined();
     expect(registerGallery).toBeUndefined();
     expect(sendGallery).toBeUndefined();
     expect(standaloneUpload).toBeUndefined();
@@ -344,6 +340,7 @@ describe('Piwigo gallery scoped contract', () => {
     expect(refuseLink).toBeUndefined();
     expect(piwigoGalleryPlugin.manifest.commands).not.toContain('/accept');
     expect(piwigoGalleryPlugin.manifest.commands).not.toContain('/refuse');
+    expect(piwigoGalleryPlugin.manifest.commands).not.toContain('/gallery signup');
     expect(piwigoGalleryPlugin.manifest.commands).not.toContain('/gallery download image 123');
     for (const body of ['/accept', '/refuse']) {
       await expect(routePiwigoCommand(router, body, {
@@ -667,10 +664,7 @@ describe('Piwigo gallery scoped contract', () => {
 
     expect(result.response).toMatchObject({
       kind: 'text',
-      text: translatePiwigoMessage('official.piwigo-gallery.accountRequiredWithProfileUrl', {
-        accountLabel: 'topomare.de',
-        profileUrl: 'https://gallery.example/profile.php'
-      })
+      text: translatePiwigoMessage('official.piwigo-gallery.accountRequired')
     });
     expect(startFlow).not.toHaveBeenCalled();
     expect(registerPromptHandler).toHaveBeenCalledOnce();
