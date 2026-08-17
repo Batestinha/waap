@@ -677,8 +677,11 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
         scopeId: { type: 'string', required: true },
         chatId: { type: 'string' },
         mode: {
-          type: 'string',
-          enum: ['unknown-members', 'repair-phone-fallbacks']
+          type: 'enum',
+          enum: [
+            { value: 'unknown-members', label: 'Save unknown members' },
+            { value: 'repair-phone-fallbacks', label: 'Repair phone fallback names' }
+          ]
         },
         dryRun: { type: 'boolean' },
         participantWids: { type: 'array', items: { type: 'string' } },
