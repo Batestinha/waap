@@ -3,6 +3,7 @@ import { z } from 'zod';
 
 export const federatedIssuerSchema = z.string().url();
 export const federatedSubjectSchema = z.string().min(1).max(512);
+export const topomareUserIdSchema = z.string().uuid();
 export const stableWaIdentityIdSchema = z.string().min(1).max(255);
 
 export const federatedIdentityLookupSchema = z.object({
@@ -19,7 +20,7 @@ export type FederatedIdentityLookup = z.infer<typeof federatedIdentityLookupSche
 export type FederatedSubjectLookup = z.infer<typeof federatedSubjectLookupSchema>;
 export type FederatedSubjectLinkRecord = Pick<
   FederatedSubjectLink,
-  'issuer' | 'subject' | 'identityId' | 'verifiedAt' | 'revokedAt'
+  'issuer' | 'subject' | 'topomareUserId' | 'identityId' | 'verifiedAt' | 'revokedAt'
 >;
 
 export class FederatedSubjectLinkUnavailableError extends Error {

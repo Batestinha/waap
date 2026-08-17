@@ -2,6 +2,7 @@ import type { FederatedSubjectLinkReader } from '../src/platform/identity/federa
 import { FederatedSubjectLinkService } from '../src/platform/identity/federatedSubjectLinkService';
 
 const issuer = 'https://accounts.topomare.de/realms/topomare';
+const topomareUserId = '0198b63a-c716-7ced-a969-7e11f03a9085';
 const verifiedAt = new Date('2026-08-16T10:00:00.000Z');
 
 function reader(overrides: Partial<FederatedSubjectLinkReader> = {}): FederatedSubjectLinkReader {
@@ -18,6 +19,7 @@ describe('FederatedSubjectLinkService', () => {
       findByIdentity: vi.fn(async () => ({
         issuer,
         subject: 'central-subject-1',
+        topomareUserId,
         identityId: 'cm4identity0001',
         verifiedAt,
         revokedAt: null
@@ -31,6 +33,7 @@ describe('FederatedSubjectLinkService', () => {
     })).resolves.toEqual({
       issuer,
       subject: 'central-subject-1',
+      topomareUserId,
       identityId: 'cm4identity0001',
       verifiedAt,
       revokedAt: null
@@ -54,6 +57,7 @@ describe('FederatedSubjectLinkService', () => {
       findByIdentity: vi.fn(async () => ({
         issuer,
         subject: 'central-subject-1',
+        topomareUserId,
         identityId: 'cm4identity0001',
         verifiedAt,
         revokedAt: new Date('2026-08-16T11:00:00.000Z')
@@ -83,6 +87,7 @@ describe('FederatedSubjectLinkService', () => {
     const findActiveBySubject = vi.fn(async () => [{
       issuer,
       subject: 'central-subject-1',
+      topomareUserId,
       identityId: 'cm4identity0001',
       verifiedAt,
       revokedAt: null

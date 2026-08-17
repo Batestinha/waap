@@ -455,16 +455,18 @@ model WaIdentityAlias {
 }
 
 model FederatedSubjectLink {
-  issuer     String
-  subject    String
-  identityId String
-  verifiedAt DateTime
-  revokedAt  DateTime?
-  identity   WaIdentity @relation(fields: [identityId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  issuer          String
+  subject         String
+  topomareUserId  String     @db.Uuid
+  identityId      String
+  verifiedAt      DateTime
+  revokedAt       DateTime?
+  identity        WaIdentity @relation(fields: [identityId], references: [id], onDelete: Restrict, onUpdate: Cascade)
 
   @@id([issuer, subject, identityId])
   @@unique([issuer, identityId])
   @@index([issuer, subject, revokedAt])
+  @@index([topomareUserId, revokedAt])
 }
 
 model WaContactSnapshot {
