@@ -1628,8 +1628,7 @@ describe('official.community-events command flow startup', () => {
           publication: {
             ...calendar.publication,
             enabled: true,
-            endpointUrl: 'https://topomare.example/ws.php?format=json&method=wabp.piwigo.calendar.publish',
-            secret: 'secret'
+            endpointUrl: 'https://topomare.example/ws.php?format=json&method=wabp.piwigo.calendar.publish'
           }
         }]
       });
@@ -4441,6 +4440,7 @@ async function createCreationHarness(
       WHATSAPP_ACCOUNT_ID: 'profile-1',
       PLUGIN_DATABASE_DIR: rootDir,
       RUNTIME_BINDING_ID: 'runtime-1',
+      piwigoCalendarPublicationSecret: 'test-calendar-publication-secret',
       OPERATOR_CONSOLE_PUBLIC_ORIGIN: 'https://operator.example'
     } as never,
     flowEngine: flowEngine as never,

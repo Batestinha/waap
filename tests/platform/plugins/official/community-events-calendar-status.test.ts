@@ -349,7 +349,7 @@ describe('official.community-events authoritative calendar publication', () => {
       .toBeUndefined();
   });
 
-  it('retries a frozen generation with the current deployment Piwigo secret', async () => {
+  it('retries a frozen generation with the current deployment calendar secret', async () => {
     const rootDir = await mkdtemp(path.join(os.tmpdir(), 'community-events-calendar-secret-rotation-'));
     roots.push(rootDir);
     const migrationOptions = {
@@ -861,32 +861,23 @@ function publicationConfig(): ReturnType<typeof parseEventsConfig> {
       publication: {
         ...calendar.publication,
         enabled: true,
-        endpointUrl: 'https://calendar.example/publish',
-        secret: 'test-secret'
+        endpointUrl: 'https://calendar.example/publish'
       }
     }))
   });
 }
 
 function deploymentPublicationConfig(): ReturnType<typeof parseEventsConfig> {
-  const base = publicationConfig();
-  return parseEventsConfig({
-    ...base,
-    calendars: base.calendars.map((calendar) => ({
-      ...calendar,
-      publication: {
-        ...calendar.publication,
-        secretSource: 'piwigo-default',
-        secret: ''
-      }
-    }))
-  });
+  return publicationConfig();
 }
 
-function testAppConfig(rootDir: string, piwigoDefaultBotSecret = ''): AppConfig {
+function testAppConfig(
+  rootDir: string,
+  calendarPublicationSecret = 'test-calendar-publication-secret'
+): AppConfig {
   return {
     PLUGIN_DATABASE_DIR: rootDir,
     WHATSAPP_ACCOUNT_ID: 'account-1',
-    PIWIGO_GALLERY_DEFAULT_BOT_SECRET: piwigoDefaultBotSecret
+    piwigoCalendarPublicationSecret: calendarPublicationSecret
   } as AppConfig;
 }

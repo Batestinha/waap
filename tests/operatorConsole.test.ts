@@ -3932,7 +3932,8 @@ describe('operator console', () => {
     expect(builderHost).not.toContain('<Statistic title="Scheduled"');
     expect(builderHost).toContain('Publication POST URL');
     expect(builderHost).toContain('Published feed ID');
-    expect(builderHost).toContain('Shared secret');
+    expect(builderHost).toContain('dedicated file-backed deployment calendar secret');
+    expect(builderHost).not.toContain('<span>Shared secret</span>');
     expect(builderHost).toContain('Publish now');
     expect(builderHost).toContain('Last successful push');
     expect(builderHost).toContain('Last push error time');
@@ -6717,8 +6718,6 @@ function appConfig(input: {
   WHATSAPP_ACCOUNT_ID: string;
   PLUGIN_DATABASE_DIR?: string | undefined;
   PIWIGO_GALLERY_DEFAULT_BASE_URL?: string | undefined;
-  PIWIGO_GALLERY_DEFAULT_BOT_SECRET?: string | undefined;
-  PIWIGO_GALLERY_ACCOUNT_PROFILE_URL?: string | undefined;
 }) {
   return {
     WHATSAPP_SESSION_ID: input.WHATSAPP_ACCOUNT_ID,
@@ -6726,8 +6725,14 @@ function appConfig(input: {
     WHATSAPP_ACCOUNT_ID: input.WHATSAPP_ACCOUNT_ID,
     PLUGIN_DATABASE_DIR: input.PLUGIN_DATABASE_DIR ?? makeTempDir(),
     PIWIGO_GALLERY_DEFAULT_BASE_URL: input.PIWIGO_GALLERY_DEFAULT_BASE_URL ?? '',
-    PIWIGO_GALLERY_DEFAULT_BOT_SECRET: input.PIWIGO_GALLERY_DEFAULT_BOT_SECRET ?? '',
-    PIWIGO_GALLERY_ACCOUNT_PROFILE_URL: input.PIWIGO_GALLERY_ACCOUNT_PROFILE_URL ?? '',
+    TOPOMARE_OIDC_ISSUER: '',
+    TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_ID: '',
+    TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_SECRET_FILE: '',
+    TOPOMARE_WABP_PROVIDER_NAMESPACE: '',
+    TOPOMARE_PIWIGO_PROVIDER_NAMESPACE: '',
+    PIWIGO_CALENDAR_PUBLICATION_SECRET_FILE: '',
+    topomareWabpGalleryServiceOidcClientSecret: '',
+    piwigoCalendarPublicationSecret: '',
     APP_BASE_URL: 'http://localhost:3000',
     BOT_INTERNAL_ADMIN_TOKEN: '',
     SECRET_PROVIDER: 'local',

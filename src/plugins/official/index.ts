@@ -91,11 +91,7 @@ export const BUNDLED_OFFICIAL_PLUGIN_CONTROLS = OFFICIAL_PLUGIN_CONTROLS.filter(
   !OFFICIAL_CATALOG_PLUGIN_CONTROLS.some((catalogControl) => catalogControl.id === control.id)
 );
 
-export const OFFICIAL_PLUGIN_INTERNAL_CONFIG_PATHS: PluginConfigInternalPath[] = [{
-  pluginId: 'official.piwigo-gallery',
-  path: 'accountProfileUrl',
-  reason: 'Legacy scoped profile URL; new deployments use PIWIGO_GALLERY_ACCOUNT_PROFILE_URL as a deployment-level invariant.'
-}];
+export const OFFICIAL_PLUGIN_INTERNAL_CONFIG_PATHS: PluginConfigInternalPath[] = [];
 
 function officialPluginSource(plugin: BotPlugin, directory: string): PluginRuntimeSource {
   return {

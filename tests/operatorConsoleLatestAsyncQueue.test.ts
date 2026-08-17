@@ -86,13 +86,12 @@ describe('operator console latest async queue', () => {
     expect(idle).toBe(true);
   });
 
-  it('serializes whole-calendar snapshots while coalescing newer credential edits', async () => {
+  it('serializes whole-calendar snapshots while coalescing newer publication edits', async () => {
     interface CalendarDraft {
       id: string;
       label: string;
       publication: {
-        secretSource: 'inline' | 'piwigo-default';
-        secret: string;
+        endpointUrl: string;
       };
     }
 
@@ -101,7 +100,7 @@ describe('operator console latest async queue', () => {
     let calendarsRef: CalendarDraft[] = [{
       id: 'events',
       label: 'Events',
-      publication: { secretSource: 'inline', secret: 'stale-inline-secret' }
+      publication: { endpointUrl: 'https://calendar.example/old' }
     }];
     const persistedSnapshots: CalendarDraft[][] = [];
     let activeSaves = 0;
@@ -124,7 +123,7 @@ describe('operator console latest async queue', () => {
     const first = updateAndSave((calendar) => ({ ...calendar, label: 'Community events' }));
     const second = updateAndSave((calendar) => ({
       ...calendar,
-      publication: { ...calendar.publication, secretSource: 'piwigo-default', secret: '' }
+      publication: { ...calendar.publication, endpointUrl: 'https://calendar.example/publish' }
     }));
     const third = updateAndSave((calendar) => ({ ...calendar, label: 'Community calendar' }));
 
@@ -136,7 +135,7 @@ describe('operator console latest async queue', () => {
     expect(persistedSnapshots[1]?.[0]).toEqual({
       id: 'events',
       label: 'Community calendar',
-      publication: { secretSource: 'piwigo-default', secret: '' }
+      publication: { endpointUrl: 'https://calendar.example/publish' }
     });
   });
 

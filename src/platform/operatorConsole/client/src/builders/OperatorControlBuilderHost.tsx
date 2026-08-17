@@ -203,8 +203,6 @@ interface EventCalendarDraft {
   publication: {
     enabled: boolean;
     endpointUrl: string;
-    secretSource: 'inline' | 'piwigo-default';
-    secret: string;
     secretFieldName: string;
     feedId: string;
     label: string;
@@ -1795,47 +1793,11 @@ function EventsProfileCalendarSubscription(props: {
                       })}
                     />
                   </label>
-                  <label className="events-field">
-                    <span>Credential source</span>
-                    <Select
-                      disabled={!props.calendar.publication.enabled}
-                      value={props.calendar.publication.secretSource}
-                      options={[
-                        { value: 'piwigo-default', label: 'Deployment Piwigo secret' },
-                        { value: 'inline', label: 'Custom shared secret' }
-                      ]}
-                      onChange={(secretSource: EventCalendarDraft['publication']['secretSource']) => void props.onCalendarSaved({
-                        publication: {
-                          ...props.calendar.publication,
-                          secretSource,
-                          ...(secretSource === 'piwigo-default' ? { secret: '' } : {})
-                        }
-                      }, secretSource === 'piwigo-default'
-                        ? 'Calendar now uses the deployment Piwigo secret.'
-                        : 'Calendar now uses a custom shared secret.')}
-                    />
-                  </label>
-                  {props.calendar.publication.secretSource === 'inline' ? (
-                    <label className="events-field">
-                      <span>Shared secret</span>
-                      <Input.Password
-                        disabled={!props.calendar.publication.enabled}
-                        value={props.calendar.publication.secret}
-                        onChange={(event) => props.onCalendarChanged({
-                          publication: { ...props.calendar.publication, secret: event.target.value }
-                        })}
-                        onBlur={(event) => void props.onCalendarSaved({
-                          publication: { ...props.calendar.publication, secret: event.target.value }
-                        })}
-                      />
-                    </label>
-                  ) : (
-                    <Alert
-                      type="info"
-                      showIcon
-                      message="The publisher uses the file-backed deployment Piwigo secret. No secret is stored in this calendar configuration."
-                    />
-                  )}
+                  <Alert
+                    type="info"
+                    showIcon
+                    message="The publisher uses the dedicated file-backed deployment calendar secret. No secret is stored in this calendar configuration."
+                  />
                   <label className="events-field">
                     <span>Secret field</span>
                     <Input
@@ -4874,8 +4836,6 @@ function eventCalendarDraftFromRecord(calendar: JsonRecord): EventCalendarDraft 
     publication: {
       enabled: publication.enabled === true,
       endpointUrl: stringValue(publication.endpointUrl, fallback.publication.endpointUrl),
-      secretSource: publication.secretSource === 'piwigo-default' ? 'piwigo-default' : 'inline',
-      secret: stringValue(publication.secret, fallback.publication.secret),
       secretFieldName: stringValue(publication.secretFieldName, fallback.publication.secretFieldName),
       feedId: stringValue(publication.feedId, fallback.publication.feedId),
       label: stringValue(publication.label, fallback.publication.label),
@@ -4895,8 +4855,6 @@ function eventCalendarRecordFromDraft(calendar: EventCalendarDraft): JsonRecord 
     publication: {
       enabled: calendar.publication.enabled,
       endpointUrl: calendar.publication.endpointUrl.trim(),
-      secretSource: calendar.publication.secretSource,
-      secret: calendar.publication.secretSource === 'inline' ? calendar.publication.secret.trim() : '',
       secretFieldName: calendar.publication.secretFieldName.trim() || 'bot_secret',
       feedId: calendar.publication.feedId.trim(),
       label: calendar.publication.label.trim(),
@@ -5273,8 +5231,6 @@ function defaultEventCalendarDraft(id: string, label: string): EventCalendarDraf
     publication: {
       enabled: false,
       endpointUrl: '',
-      secretSource: 'inline',
-      secret: '',
       secretFieldName: 'bot_secret',
       feedId: '',
       label: '',

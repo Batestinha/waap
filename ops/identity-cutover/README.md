@@ -19,8 +19,8 @@ tools reject symlinks, insecure permissions, noncanonical artifacts, duplicate
 output paths, and existing output files. They print only generic success or
 failure messages.
 
-The WABP database URL and reconciliation HMAC key are read only from private
-files. The HMAC key file contains exactly 64 lowercase hexadecimal characters.
+The WABP database URL, Redis URL, and reconciliation HMAC key are read only from
+private files. The HMAC key file contains exactly 64 lowercase hexadecimal characters.
 Raw WhatsApp JIDs are canonicalized in memory with the repository's v1 private
 user-JID canonicalizer and emitted only as the contract's deterministic
 HMAC-SHA-256 join tokens. Evidence contains stable WABP identity, scope, and
@@ -137,7 +137,48 @@ substitute for database backups.
      --report /secure/cutover/wabp-import-apply.json
    ```
 
-First apply is deliberately all-create: any pre-existing same-issuer link is
+7. With the same writer freeze still in force, dry-run the Gallery schema-011
+   subject cutover. This command requires the exact reviewed schema-010 manifest
+   and receipt bytes, checks active Gallery `FlowSession`/`FlowPrompt` rows,
+   legacy Gallery `PluginDataRecord` prefixes, every nonterminal or replayable
+   BullMQ Gallery job in both current and orphaned WABP runtime queues discovered
+   in Redis, and every SQLite guard category:
+
+   ```sh
+   npm run cutover-gallery-subject -- \
+     --dry-run \
+     --capture-epoch-manifest /secure/cutover/capture-epoch-manifest.json \
+     --postgres-receipt /secure/cutover/wabp-postgres-verified-receipt.json \
+     --gallery-receipt /secure/cutover/wabp-gallery-set-verified-receipt.json \
+     --database-url-file /secure/cutover/wabp-database-url \
+     --redis-url-file /secure/cutover/wabp-redis-url \
+     --gallery-root /absolute/path/to/plugin-databases \
+     --report /secure/cutover/wabp-gallery-cutover-dry-run.json
+   ```
+
+   Review that report's exact `planSha256`. Apply reparses all private artifacts,
+   repeats the complete preflight, rehearses schema 011 inside a rolled-back
+   transaction on every store, repeats the preflight again, and only then applies
+   the migration. The apply timestamp has no clock default:
+
+   ```sh
+   npm run cutover-gallery-subject -- \
+     --apply \
+     --expected-plan-sha256 REVIEWED_GALLERY_CUTOVER_PLAN_SHA256 \
+     --applied-at 2026-08-17T16:00:00.000Z \
+     --capture-epoch-manifest /secure/cutover/capture-epoch-manifest.json \
+     --postgres-receipt /secure/cutover/wabp-postgres-verified-receipt.json \
+     --gallery-receipt /secure/cutover/wabp-gallery-set-verified-receipt.json \
+     --database-url-file /secure/cutover/wabp-database-url \
+     --redis-url-file /secure/cutover/wabp-redis-url \
+     --gallery-root /absolute/path/to/plugin-databases \
+     --report /secure/cutover/wabp-gallery-cutover-apply.json
+   ```
+
+   Normal bot and worker startup deliberately refuse to apply schema 011. Keep
+   them stopped until this operator-owned step succeeds for every reviewed store.
+
+The identity-link import in steps 5–6 is deliberately all-create on its first apply: any pre-existing same-issuer link is
 rejected. An idempotent replay is accepted only when every desired link already
 matches issuer, subject, permanent `topomareUserId`, and ledger `generatedAt`,
 and the deterministic batch receipt and every per-link receipt all match exact

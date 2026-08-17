@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CommandRouter } from '../src/adminBot/router/commandRouter';
 import { parseCommand } from '../src/adminBot/router/commandParser';
 import { I18nService } from '../src/platform/i18n';
+import { OidcClientCredentialsTokenProvider } from '../src/platform/identity/clientCredentialsTokenProvider';
 import { MemoryPluginEphemeralStore } from '../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
 import type { PluginAction } from '../src/platform/pluginRuntime/runtime/pluginActionTypes';
 import {
@@ -23,8 +24,8 @@ import {
   renderPiwigoAlbumAnnouncementTemplate,
   resolvePiwigoUploadMaxBytes
 } from '../src/plugins/official/piwigo-gallery/config';
-import { selectLinkedPrivateGalleryScope } from '../src/plugins/official/piwigo-gallery/commands';
-import { linkChoiceCountForScopes, type ConfiguredPiwigoGalleryScope } from '../src/plugins/official/piwigo-gallery/eligibility';
+import { selectAuthorizedPrivateGalleryScope } from '../src/plugins/official/piwigo-gallery/commands';
+import { type ConfiguredPiwigoGalleryScope } from '../src/plugins/official/piwigo-gallery/eligibility';
 import { piwigoGalleryPlugin } from '../src/plugins/official/piwigo-gallery';
 import { createPiwigoGalleryHooks } from '../src/plugins/official/piwigo-gallery/hooks';
 import {
@@ -32,25 +33,24 @@ import {
   PIWIGO_GALLERY_PLUGIN_ID,
   PIWIGO_GALLERY_FINALIZE_JOB,
   PIWIGO_GALLERY_MEDIA_DUMP_HINT_JOB,
+  PIWIGO_GALLERY_SUBJECT_CUTOVER_APPROVAL,
   piwigoGalleryDatabases
 } from '../src/plugins/official/piwigo-gallery/manifest';
 import { piwigoGalleryMessages } from '../src/plugins/official/piwigo-gallery/messages';
 import { PiwigoGalleryClient } from '../src/plugins/official/piwigo-gallery/piwigoClient';
+import { FederatedTopomareGalleryPrincipalResolver } from '../src/plugins/official/piwigo-gallery/topomarePrincipal';
 import {
   claimBatchFinalization,
   clearActiveBatch,
   createBatch,
-  deleteLinkRequest,
   galleryDatabase,
   getActiveBatch,
   getAlbumAnnouncement,
   getBatch,
   getDraft,
-  getLinkRequestForIdentity,
   resolveGalleryConnection,
   saveAlbumAnnouncement,
-  saveLinkRequest,
-  type GalleryUploadBatch
+  type NewGalleryUploadBatch
 } from '../src/plugins/official/piwigo-gallery/store';
 import { MemoryPluginDataStore } from './platform/plugins/official/testUtils';
 
@@ -58,6 +58,8 @@ let databaseRoot: string;
 let databases: PluginDatabaseRegistry;
 let galleryDb: PluginDatabase;
 const TEST_ACTOR_IDENTITY_ID = 'identity-diogo';
+const TEST_TOPOMARE_USER_ID = '0198b63a-c716-7ced-a969-7e11f03a9085';
+const TEST_PIWIGO_USER_ID = 17;
 
 describe('Piwigo gallery scoped contract', () => {
   beforeEach(async () => {
@@ -67,31 +69,37 @@ describe('Piwigo gallery scoped contract', () => {
       whatsAppAccountId: 'account-1',
       pluginId: PIWIGO_GALLERY_PLUGIN_ID,
       declarations: piwigoGalleryDatabases,
-      packageDir: path.resolve('src/plugins/official/piwigo-gallery')
+      packageDir: path.resolve('src/plugins/official/piwigo-gallery'),
+      operatorMigrationApprovals: [PIWIGO_GALLERY_SUBJECT_CUTOVER_APPROVAL]
     };
     await migratePluginDatabases(options);
     databases = createPluginDatabaseRegistry(options);
     galleryDb = galleryDatabase(databases);
+    vi.spyOn(OidcClientCredentialsTokenProvider.prototype, 'accessToken')
+      .mockResolvedValue('service-access-token');
+    vi.spyOn(FederatedTopomareGalleryPrincipalResolver.prototype, 'resolveForIdentity')
+      .mockImplementation(async (identityId: string) => ({
+        topomareUserId: TEST_TOPOMARE_USER_ID,
+        wabpProviderNamespace: 'wabp-production',
+        wabpIdentityId: identityId
+      }));
   });
 
   afterEach(async () => {
     vi.unstubAllGlobals();
+    vi.restoreAllMocks();
     databases.closeAll();
     await rm(databaseRoot, { recursive: true, force: true });
   });
 
   it('does not fall back to a global gallery connection record', async () => {
-    const store = new MemoryPluginDataStore();
-    await store.set('gallery.connection', {
-      piwigoBaseUrl: 'https://stale.example',
-      botSecret: 'stale-secret'
-    });
-
-    await expect(resolveGalleryConnection(store)).resolves.toBeUndefined();
+    await expect(resolveGalleryConnection(
+      parsePiwigoGalleryConfig({ enabled: true }),
+      emptyGalleryConnectionDefaults()
+    )).resolves.toBeUndefined();
   });
 
   it('uses deployment defaults and ignores stale scoped connection fields', async () => {
-    const store = new MemoryPluginDataStore();
     const config = parsePiwigoGalleryConfig({
       enabled: true,
       piwigoBaseUrl: 'https://stale.example',
@@ -100,10 +108,9 @@ describe('Piwigo gallery scoped contract', () => {
 
     expect(config).not.toHaveProperty('piwigoBaseUrl');
     expect(config).not.toHaveProperty('botSecret');
-    await expect(resolveGalleryConnection(store, config, 'http://piwigo-gallery/', 'deployment-secret')).resolves.toEqual({
-      piwigoBaseUrl: 'http://piwigo-gallery',
-      botSecret: 'deployment-secret'
-    });
+    await expect(resolveGalleryConnection(config, galleryConnectionDefaults())).resolves.toEqual(
+      galleryConnection()
+    );
   });
 
   it('treats zero as no configured upload limit', () => {
@@ -127,68 +134,80 @@ describe('Piwigo gallery scoped contract', () => {
     })).toThrow('unknown announcement template variable {unknown}');
   });
 
-  it('uses the WABP Piwigo webservice namespace', async () => {
+  it('uses the Topomare subject-bound Piwigo webservice namespace', async () => {
     const fetchMock = vi.fn(async (url: string, _init?: RequestInit) => {
       const method = new URL(url).searchParams.get('method');
       return new Response(JSON.stringify({
         stat: 'ok',
         result: {
+          schema_version: 1,
           extensions: ['jpg'],
-          max_file_size: 0
+          media_only: true,
+          upload_form_all_types: false,
+          max_file_size: 1000
         }
       }));
     });
     vi.stubGlobal('fetch', fetchMock);
 
-    const client = new PiwigoGalleryClient({
-      piwigoBaseUrl: 'https://gallery.example',
-      botSecret: 'secret'
+    const client = new PiwigoGalleryClient(galleryConnection());
+    await expect(client.acceptedTypes()).resolves.toEqual({
+      extensions: ['jpg'],
+      mediaOnly: true,
+      maxFileSize: 1000
     });
-    await expect(client.acceptedTypes()).resolves.toEqual({ extensions: ['jpg'], max_file_size: 0 });
     expect(fetchMock).toHaveBeenCalledWith(
-      'https://gallery.example/ws.php?format=json&method=wabp.piwigo.media.acceptedTypes',
-      expect.objectContaining({ method: 'POST' })
+      'https://gallery.example/ws.php?format=json&method=topomare.gallery.acceptedMediaTypes',
+      expect.objectContaining({
+        method: 'POST',
+        headers: { authorization: 'Bearer service-access-token' },
+        redirect: 'error'
+      })
     );
   });
 
-  it('rejects upload idempotency keys outside the strict server contract before sending', () => {
-    const client = new PiwigoGalleryClient({
-      piwigoBaseUrl: 'http://piwigo-gallery',
-      botSecret: 'secret'
-    });
-    const upload = (idempotencyKey: string) => client.uploadForJid({
+  it('rejects upload idempotency keys outside the strict server contract before sending', async () => {
+    const client = new PiwigoGalleryClient(galleryConnection());
+    const upload = (idempotencyKey: string) => client.uploadForSubject({
       idempotencyKey,
-      whatsappJid: '351928338869@c.us',
+      principal: galleryPrincipal(),
       scopeId: 'scope-1',
       onde: 'Sintra',
       quando: '2026-08-03',
       withUserIds: [4],
       albumSource: { kind: 'manual' },
+      piwigoUserId: TEST_PIWIGO_USER_ID,
       filename: 'photo.jpg',
       mimeType: 'image/jpeg',
       buffer: Buffer.from('photo')
     });
 
-    expect(() => upload('too-short')).toThrow();
-    expect(() => upload(`invalid key ${'x'.repeat(16)}`)).toThrow();
-    expect(() => upload('x'.repeat(129))).toThrow();
+    await expect(upload('too-short')).rejects.toBeDefined();
+    await expect(upload(`v4:invalid key ${'x'.repeat(16)}`)).rejects.toBeDefined();
+    await expect(upload(`v4:${'x'.repeat(125)}`)).rejects.toBeDefined();
   });
 
   it('sends event album identity and revision only for event-backed uploads', async () => {
-    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => piwigoOk({
-      image_id: 42,
-      category_id: 7,
-      category_label: 'Cordas em Portugal dos Pequeninos'
-    }));
+    const uploadKey = 'v4:event-upload-key-0000000000000001';
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => piwigoOk(
+      subjectUploadResult(uploadKey, {
+        category_label: 'Cordas em Portugal dos Pequeninos',
+        onde: 'Portugal dos Pequenitos',
+        quando: '02-08-2026',
+        album_source: {
+          kind: 'community-event',
+          ref: 'event-1',
+          revision: 'a'.repeat(64),
+          label: 'Cordas em Portugal dos Pequeninos'
+        }
+      })
+    ));
     vi.stubGlobal('fetch', fetchMock);
-    const client = new PiwigoGalleryClient({
-      piwigoBaseUrl: 'http://piwigo-gallery',
-      botSecret: 'secret'
-    });
+    const client = new PiwigoGalleryClient(galleryConnection());
 
-    await client.uploadForJid({
-      idempotencyKey: 'event-upload-key-0000000000000001',
-      whatsappJid: '351928338869@c.us',
+    await client.uploadForSubject({
+      idempotencyKey: uploadKey,
+      principal: galleryPrincipal(),
       scopeId: 'scope-1',
       onde: 'Portugal dos Pequenitos',
       quando: '02-08-2026',
@@ -205,6 +224,7 @@ describe('Piwigo gallery scoped contract', () => {
         place: 'Portugal dos Pequenitos',
         eventStatus: 'completed'
       },
+      piwigoUserId: TEST_PIWIGO_USER_ID,
       filename: 'photo.jpg',
       mimeType: 'image/jpeg',
       buffer: Buffer.from('photo')
@@ -217,73 +237,18 @@ describe('Piwigo gallery scoped contract', () => {
     expect(requestBodyParam(init, 'source_label')).toBe('Cordas em Portugal dos Pequeninos');
   });
 
-  it('accepts successful Piwigo JSON envelopes even when Piwigo sends an HTTP 401 status', async () => {
+  it('rejects successful-looking Piwigo JSON envelopes on HTTP 401', async () => {
     const fetchMock = vi.fn(async () => new Response(JSON.stringify({
       stat: 'ok',
-      result: {
-        extensions: ['jpg']
-      }
+      result: acceptedTypesResult()
     }), { status: 401 }));
     vi.stubGlobal('fetch', fetchMock);
 
-    const client = new PiwigoGalleryClient({
-      piwigoBaseUrl: 'https://gallery.example',
-      botSecret: 'secret'
-    });
+    const client = new PiwigoGalleryClient(galleryConnection());
 
-    await expect(client.acceptedTypes()).resolves.toEqual({ extensions: ['jpg'] });
-  });
-
-  it('indexes pending link requests by stable identity', async () => {
-    saveLinkRequest(galleryDb, {
-      requestId: 'request-1',
-      requestToken: 'abc123',
-      identityId: TEST_ACTOR_IDENTITY_ID,
-      whatsappJid: '351910000000@c.us',
-      siteLabel: 'topomare.de',
-      linkChoiceCount: 1,
-      scopeOptions: [{ scopeId: 'scope-1', label: 'Family' }],
-      createdAt: new Date('2026-07-06T12:00:00.000Z').toISOString(),
-      expiresAt: new Date('2026-07-06T12:10:00.000Z').toISOString()
-    });
-
-    expect(getLinkRequestForIdentity(galleryDb, TEST_ACTOR_IDENTITY_ID)).toMatchObject({
-      requestToken: 'abc123',
-      siteLabel: 'topomare.de',
-      whatsappJid: '351910000000@c.us'
-    });
-
-    deleteLinkRequest(galleryDb, 'abc123');
-    expect(getLinkRequestForIdentity(galleryDb, TEST_ACTOR_IDENTITY_ID)).toBeUndefined();
-  });
-
-  it('replaces a pending link request for the same stable identity without alias indexes', async () => {
-    saveLinkRequest(galleryDb, {
-      requestId: 'request-1',
-      requestToken: 'first123',
-      identityId: TEST_ACTOR_IDENTITY_ID,
-      whatsappJid: '118000000000000@lid',
-      siteLabel: 'topomare.de',
-      linkChoiceCount: 1,
-      scopeOptions: [{ scopeId: 'scope-1', label: 'Family' }],
-      createdAt: new Date('2026-07-06T12:00:00.000Z').toISOString(),
-      expiresAt: new Date('2026-07-06T12:10:00.000Z').toISOString()
-    });
-    saveLinkRequest(galleryDb, {
-      requestId: 'request-2',
-      requestToken: 'second123',
-      identityId: TEST_ACTOR_IDENTITY_ID,
-      whatsappJid: '351910000000@c.us',
-      siteLabel: 'topomare.de',
-      linkChoiceCount: 1,
-      scopeOptions: [{ scopeId: 'scope-1', label: 'Family' }],
-      createdAt: new Date('2026-07-06T12:01:00.000Z').toISOString(),
-      expiresAt: new Date('2026-07-06T12:11:00.000Z').toISOString()
-    });
-
-    expect(getLinkRequestForIdentity(galleryDb, TEST_ACTOR_IDENTITY_ID)).toMatchObject({
-      requestToken: 'second123',
-      whatsappJid: '351910000000@c.us'
+    await expect(client.acceptedTypes()).rejects.toMatchObject({
+      httpStatus: 401,
+      method: 'topomare.gallery.acceptedMediaTypes'
     });
   });
 
@@ -352,7 +317,7 @@ describe('Piwigo gallery scoped contract', () => {
     }
   });
 
-  it('starts uploads with the Piwigo-linked WhatsApp alias when the sender is a LID', async () => {
+  it('starts uploads with the centrally authorized Topomare subject when the sender is a LID', async () => {
     const store = new MemoryPluginDataStore();
     const startFlow = vi.fn(async (input: {
       initialPromptTranslator?: ((key: string) => string) | undefined;
@@ -379,10 +344,7 @@ describe('Piwigo gallery scoped contract', () => {
     piwigoGalleryPlugin.registerCommands?.({
       router,
       permissions: {} as never,
-      config: {
-        PIWIGO_GALLERY_DEFAULT_BASE_URL: 'http://piwigo-gallery',
-        PIWIGO_GALLERY_DEFAULT_BOT_SECRET: 'secret'
-      } as never,
+      config: galleryAppConfig() as never,
       flowEngine: {
         register: vi.fn(),
         startPrivateContinuation: startFlow,
@@ -402,13 +364,17 @@ describe('Piwigo gallery scoped contract', () => {
     });
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
       const method = new URL(url).searchParams.get('method');
-      if (method === 'wabp.piwigo.media.people') {
-        expect(requestBodyParam(init, 'whatsapp_jid')).toBe('351928338869@c.us');
-        expect(requestBodyParam(init, 'scope_id')).toBe('scope-1');
-        return piwigoOk({ people: [{ id: 4, label: 'Diogo Batista' }] });
+      if (method === 'topomare.gallery.integrationStatus') {
+        return piwigoOk(integrationStatusResult());
       }
-      if (method === 'wabp.piwigo.media.acceptedTypes') {
-        return piwigoOk({ extensions: ['jpg'], max_file_size: 1000 });
+      if (method === 'topomare.gallery.peopleForSubject') {
+        expect(requestBodyParam(init, 'topomare_user_id')).toBe(TEST_TOPOMARE_USER_ID);
+        expect(requestBodyParam(init, 'wabp_identity_id')).toBe(TEST_ACTOR_IDENTITY_ID);
+        expect(requestBodyParam(init, 'scope_id')).toBe('scope-1');
+        return piwigoOk(subjectPeopleResult());
+      }
+      if (method === 'topomare.gallery.acceptedMediaTypes') {
+        return piwigoOk(acceptedTypesResult());
       }
       throw new Error(`Unexpected Piwigo method: ${method}`);
     });
@@ -430,7 +396,8 @@ describe('Piwigo gallery scoped contract', () => {
       groupWid: 'group@g.us',
       actorWid: '351928338869@c.us',
       actorIdentityId: TEST_ACTOR_IDENTITY_ID,
-      piwigoLinkedWid: '351928338869@c.us'
+      topomareUserId: TEST_TOPOMARE_USER_ID,
+      piwigoUserId: TEST_PIWIGO_USER_ID
     });
     expect(startFlow).toHaveBeenCalledWith(expect.objectContaining({
       recipientWid: '118000720031768@lid',
@@ -491,10 +458,7 @@ describe('Piwigo gallery scoped contract', () => {
     piwigoGalleryPlugin.registerCommands?.({
       router,
       permissions: {} as never,
-      config: {
-        PIWIGO_GALLERY_DEFAULT_BASE_URL: 'http://piwigo-gallery',
-        PIWIGO_GALLERY_DEFAULT_BOT_SECRET: 'secret'
-      } as never,
+      config: galleryAppConfig() as never,
       flowEngine: {
         register: vi.fn(),
         startPrivateContinuation: startFlow,
@@ -526,20 +490,17 @@ describe('Piwigo gallery scoped contract', () => {
     });
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
       const method = new URL(url).searchParams.get('method');
-      if (method === 'wabp.piwigo.media.people') {
-        expect(requestBodyParam(init, 'whatsapp_jid')).toBe('351928338869@c.us');
+      if (method === 'topomare.gallery.peopleForSubject') {
+        expect(requestBodyParam(init, 'topomare_user_id')).toBe(TEST_TOPOMARE_USER_ID);
+        expect(requestBodyParam(init, 'wabp_identity_id')).toBe(TEST_ACTOR_IDENTITY_ID);
         expect(requestBodyParam(init, 'scope_id')).toBe('scope-1');
-        return piwigoOk({ people: [{ id: 4, label: 'Diogo Batista' }] });
+        return piwigoOk(subjectPeopleResult());
       }
-      if (method === 'wabp.piwigo.media.acceptedTypes') {
-        return piwigoOk({ extensions: ['jpg'], max_file_size: 1000 });
+      if (method === 'topomare.gallery.acceptedMediaTypes') {
+        return piwigoOk(acceptedTypesResult());
       }
-      if (method === 'wabp.piwigo.status') {
-        return piwigoOk({
-          ok: true,
-          plugin: 'piwigo-wabp-integration',
-          capabilities: { event_album_source_v1: true }
-        });
+      if (method === 'topomare.gallery.integrationStatus') {
+        return piwigoOk(integrationStatusResult());
       }
       throw new Error(`Unexpected Piwigo method: ${method}`);
     });
@@ -564,7 +525,8 @@ describe('Piwigo gallery scoped contract', () => {
       groupWid: 'group@g.us',
       actorWid: '351928338869@c.us',
       actorIdentityId: TEST_ACTOR_IDENTITY_ID,
-      piwigoLinkedWid: '351928338869@c.us'
+      topomareUserId: TEST_TOPOMARE_USER_ID,
+      piwigoUserId: TEST_PIWIGO_USER_ID
     });
     expect(startFlow).toHaveBeenCalledWith(expect.objectContaining({
       recipientWid: '118000720031768@lid',
@@ -599,7 +561,7 @@ describe('Piwigo gallery scoped contract', () => {
     expect(registerPromptHandler).toHaveBeenCalledOnce();
   });
 
-  it('directs unlinked upload users to account setup instead of starting an upload', async () => {
+  it('directs subject-unavailable upload users to account setup instead of starting an upload', async () => {
     const store = new MemoryPluginDataStore();
     const startFlow = vi.fn(async () => ({ flowSessionId: 'flow-1' }));
     const registerPromptHandler = vi.fn();
@@ -620,10 +582,7 @@ describe('Piwigo gallery scoped contract', () => {
     piwigoGalleryPlugin.registerCommands?.({
       router,
       permissions: {} as never,
-      config: {
-        PIWIGO_GALLERY_DEFAULT_BASE_URL: 'http://piwigo-gallery',
-        PIWIGO_GALLERY_DEFAULT_BOT_SECRET: 'secret'
-      } as never,
+      config: galleryAppConfig() as never,
       flowEngine: {
         register: vi.fn(),
         startPrivateContinuation: startFlow,
@@ -647,8 +606,11 @@ describe('Piwigo gallery scoped contract', () => {
     });
     const fetchMock = vi.fn(async (url: string) => {
       const method = new URL(url).searchParams.get('method');
-      if (method === 'wabp.piwigo.media.people') {
-        return piwigoFail('WhatsApp account is not linked for this Piwigo scope', 404);
+      if (method === 'topomare.gallery.integrationStatus') {
+        return piwigoOk(integrationStatusResult());
+      }
+      if (method === 'topomare.gallery.peopleForSubject') {
+        return piwigoFail('Topomare subject is not authorized for this Piwigo scope', 404);
       }
       throw new Error(`Unexpected Piwigo method: ${method}`);
     });
@@ -668,11 +630,11 @@ describe('Piwigo gallery scoped contract', () => {
     });
     expect(startFlow).not.toHaveBeenCalled();
     expect(registerPromptHandler).toHaveBeenCalledOnce();
-    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it('indexes active upload batches under the authoritative actor identity', async () => {
-    const batch: GalleryUploadBatch & { actorIdentityId: string } = {
+    const batch: NewGalleryUploadBatch = {
       id: 'batch-1',
       status: 'collecting',
       scopeId: 'scope-1',
@@ -681,7 +643,8 @@ describe('Piwigo gallery scoped contract', () => {
       collectionChatId: 'group@g.us',
       actorWid: '118000720031768@lid',
       actorIdentityId: TEST_ACTOR_IDENTITY_ID,
-      piwigoLinkedWid: '351928338869@c.us',
+      topomareUserId: TEST_TOPOMARE_USER_ID,
+      piwigoUserId: TEST_PIWIGO_USER_ID,
       actorLabel: 'Diogo Batista',
       albumSource: { kind: 'manual' },
       onde: 'Praia',
@@ -720,7 +683,8 @@ describe('Piwigo gallery scoped contract', () => {
       collectionChatId: privateChatId,
       actorWid: '118000720031768@lid',
       actorIdentityId: TEST_ACTOR_IDENTITY_ID,
-      piwigoLinkedWid: privateChatId,
+      topomareUserId: TEST_TOPOMARE_USER_ID,
+      piwigoUserId: TEST_PIWIGO_USER_ID,
       actorLabel: 'Diogo Batista',
       albumSource: { kind: 'manual' },
       onde: 'Praia',
@@ -801,6 +765,38 @@ describe('Piwigo gallery scoped contract', () => {
         payload: { batchId: 'batch-private-1', deadlineGeneration: 2 }
       })
     ]));
+  });
+
+  it('does not stage or append a document when release preflight fails', async () => {
+    createBatch(galleryDb, privateUploadBatch({
+      id: 'batch-preflight-blocked',
+      collectionChatId: 'group@g.us'
+    }));
+    const stageMessage = vi.fn();
+    const hooks = createPiwigoMessageHooks({
+      mediaStore: {
+        stageMessage,
+        read: vi.fn(),
+        delete: vi.fn()
+      }
+    });
+    vi.spyOn(PiwigoGalleryClient.prototype, 'preflight')
+      .mockRejectedValue(new Error('release is not ready'));
+
+    const actions = await hooks.onMessage?.(piwigoDocumentEvent('document-preflight-blocked'));
+
+    expect(stageMessage).not.toHaveBeenCalled();
+    expect(getBatch(galleryDb, 'scope-1', 'batch-preflight-blocked')).toMatchObject({
+      status: 'collecting',
+      deadlineGeneration: 1,
+      version: 1,
+      files: []
+    });
+    expect(actions).toEqual([expect.objectContaining({
+      type: 'message.sendText',
+      quotedMessageId: 'document-preflight-blocked',
+      text: expect.stringContaining('Gallery upload failed')
+    })]);
   });
 
   it('finalizes a private collection with /gallery upload without requiring a physical group target', async () => {
@@ -888,6 +884,52 @@ describe('Piwigo gallery scoped contract', () => {
       status: 'collecting',
       deadlineGeneration: 2
     });
+  });
+
+  it('does not mutate an active batch when manual-finalization preflight fails', async () => {
+    const privateChatId = '351928338869@c.us';
+    createBatch(galleryDb, privateUploadBatch({
+      id: 'batch-manual-preflight-blocked',
+      collectionChatId: privateChatId,
+      files: [{
+        mediaId: 'media-manual-preflight-blocked',
+        messageId: 'document-manual-preflight-blocked',
+        filename: 'photo.jpg',
+        mimeType: 'image/jpeg',
+        sizeBytes: 10,
+        status: 'staged'
+      }]
+    }));
+    const router = new CommandRouter(
+      { authorize: vi.fn(async () => ({ allowed: true })) } as never,
+      undefined,
+      false,
+      new I18nService()
+    );
+    piwigoGalleryPlugin.registerCommands?.(piwigoCommandRuntimeContext(router, {
+      explainPermission: vi.fn(async () => ({ allowed: true }))
+    }));
+    vi.spyOn(PiwigoGalleryClient.prototype, 'preflight')
+      .mockRejectedValue(new Error('release is not ready'));
+    const before = getBatch(galleryDb, 'scope-1', 'batch-manual-preflight-blocked');
+
+    const result = await routePiwigoCommand(router, '/gallery upload', {
+      chatId: privateChatId,
+      senderWid: privateChatId,
+      authorWid: privateChatId,
+      context: 'private'
+    }, ['118000720031768@lid', privateChatId]);
+
+    expect(result.response).toEqual({
+      kind: 'text',
+      text: piwigoGalleryMessages['official.piwigo-gallery.uploadStateUnavailable']
+    });
+    expect(result.pluginActions).toContainEqual(expect.objectContaining({
+      type: 'audit.record',
+      action: 'piwigo-gallery.upload.state-lookup-failed',
+      metadataJson: expect.objectContaining({ stage: 'finalization-subject-preflight' })
+    }));
+    expect(getBatch(galleryDb, 'scope-1', 'batch-manual-preflight-blocked')).toEqual(before);
   });
 
   it('reports a finalizing gallery upload without enqueueing another job', async () => {
@@ -1352,7 +1394,7 @@ describe('Piwigo gallery scoped contract', () => {
 
   it('uses a single-file document reminder for active upload media sent outside documents', async () => {
     const store = new MemoryPluginDataStore();
-    const batch: GalleryUploadBatch & { actorIdentityId: string } = {
+    const batch: NewGalleryUploadBatch = {
       id: 'batch-1',
       status: 'collecting',
       scopeId: 'scope-1',
@@ -1361,7 +1403,8 @@ describe('Piwigo gallery scoped contract', () => {
       collectionChatId: 'group@g.us',
       actorWid: '118000720031768@lid',
       actorIdentityId: TEST_ACTOR_IDENTITY_ID,
-      piwigoLinkedWid: '351928338869@c.us',
+      topomareUserId: TEST_TOPOMARE_USER_ID,
+      piwigoUserId: TEST_PIWIGO_USER_ID,
       actorLabel: 'Diogo Batista',
       albumSource: { kind: 'manual' },
       onde: 'Praia',
@@ -1396,7 +1439,7 @@ describe('Piwigo gallery scoped contract', () => {
     expect(stageMessage).not.toHaveBeenCalled();
   });
 
-  it('uploads staged files with the matched Piwigo link JID', async () => {
+  it('uploads staged files with the immutable Topomare subject binding', async () => {
     const store = new MemoryPluginDataStore();
     createBatch(galleryDb, {
       id: 'batch-1',
@@ -1407,7 +1450,8 @@ describe('Piwigo gallery scoped contract', () => {
       collectionChatId: 'group@g.us',
       actorWid: '118000720031768@lid',
       actorIdentityId: TEST_ACTOR_IDENTITY_ID,
-      piwigoLinkedWid: '351928338869@c.us',
+      topomareUserId: TEST_TOPOMARE_USER_ID,
+      piwigoUserId: TEST_PIWIGO_USER_ID,
       actorLabel: 'Diogo Batista',
       albumSource: { kind: 'manual' },
       onde: 'Praia',
@@ -1428,26 +1472,21 @@ describe('Piwigo gallery scoped contract', () => {
       updatedAt: new Date('2026-07-06T12:00:00.000Z').toISOString(),
       autoFinalizeAt: new Date('2026-07-06T12:30:00.000Z').toISOString()
     });
-    const uploadWids: string[] = [];
+    const uploadSubjects: string[] = [];
     const uploadKeys: string[] = [];
     vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
       const method = new URL(url).searchParams.get('method');
-      if (method === 'wabp.piwigo.status') {
-        return piwigoOk({
-          ok: true,
-          plugin: 'wabp-piwigo',
-          capabilities: { upload_idempotency: true }
-        });
+      if (method === 'topomare.gallery.integrationStatus') {
+        return piwigoOk(integrationStatusResult());
       }
-      if (method === 'wabp.piwigo.media.uploadForJid') {
-        uploadWids.push(requestBodyParam(init, 'whatsapp_jid') ?? '');
-        uploadKeys.push(requestBodyParam(init, 'idempotency_key') ?? '');
-        return piwigoOk({
-          image_id: 42,
-          category_id: 7,
-          category_label: 'Praia',
-          url: 'https://gallery.example/picture/42'
-        });
+      if (method === 'topomare.gallery.peopleForSubject') {
+        return piwigoOk(subjectPeopleResult());
+      }
+      if (method === 'topomare.gallery.uploadForSubject') {
+        uploadSubjects.push(requestBodyParam(init, 'topomare_user_id') ?? '');
+        const key = requestBodyParam(init, 'idempotency_key') ?? '';
+        uploadKeys.push(key);
+        return piwigoOk(subjectUploadResult(key));
       }
       throw new Error(`Unexpected Piwigo method: ${method}`);
     }));
@@ -1455,10 +1494,7 @@ describe('Piwigo gallery scoped contract', () => {
     const hooks = createPiwigoGalleryHooks({
       pluginId: piwigoGalleryPlugin.manifest.pluginId,
       manifest: piwigoGalleryPlugin.manifest,
-      config: {
-        PIWIGO_GALLERY_DEFAULT_BASE_URL: 'http://piwigo-gallery',
-        PIWIGO_GALLERY_DEFAULT_BOT_SECRET: 'secret'
-      } as never,
+      config: galleryAppConfig() as never,
       logger: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() } as never,
       audit: { record: vi.fn(async () => undefined) },
       dataStore: store,
@@ -1497,8 +1533,8 @@ describe('Piwigo gallery scoped contract', () => {
       receivedAt: new Date('2026-07-06T12:01:00.000Z')
     });
 
-    expect(uploadWids).toEqual(['351928338869@c.us']);
-    expect(uploadKeys).toEqual([expect.stringMatching(/^[A-Za-z0-9][A-Za-z0-9._:-]{15,127}$/)]);
+    expect(uploadSubjects).toEqual([TEST_TOPOMARE_USER_ID]);
+    expect(uploadKeys).toEqual([expect.stringMatching(/^v4:[A-Za-z0-9][A-Za-z0-9._:-]{12,123}$/)]);
     expect(getBatch(galleryDb, 'scope-1', 'batch-1')?.files[0]?.uploadAttemptId).toBe(uploadKeys[0]);
     expect(actions).toContainEqual(expect.objectContaining({
       type: 'message.sendText',
@@ -1517,7 +1553,8 @@ describe('Piwigo gallery scoped contract', () => {
       collectionChatId: 'group@g.us',
       actorWid: '118000720031768@lid',
       actorIdentityId: TEST_ACTOR_IDENTITY_ID,
-      piwigoLinkedWid: '351928338869@c.us',
+      topomareUserId: TEST_TOPOMARE_USER_ID,
+      piwigoUserId: TEST_PIWIGO_USER_ID,
       actorLabel: 'Diogo Batista',
       albumSource: { kind: 'manual' },
       onde: 'Praia',
@@ -1550,36 +1587,27 @@ describe('Piwigo gallery scoped contract', () => {
     });
     const deleteMedia = vi.fn(async () => undefined);
     let uploads = 0;
-    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
       const method = new URL(url).searchParams.get('method');
-      if (method === 'wabp.piwigo.status') {
-        return piwigoOk({
-          ok: true,
-          plugin: 'wabp-piwigo',
-          capabilities: { upload_idempotency: true }
-        });
+      if (method === 'topomare.gallery.integrationStatus') {
+        return piwigoOk(integrationStatusResult());
       }
-      if (method === 'wabp.piwigo.media.uploadForJid') {
+      if (method === 'topomare.gallery.peopleForSubject') {
+        return piwigoOk(subjectPeopleResult());
+      }
+      if (method === 'topomare.gallery.uploadForSubject') {
         uploads += 1;
         if (uploads === 1) {
           return new Response('<html>Request Entity Too Large</html>', { status: 413 });
         }
-        return piwigoOk({
-          image_id: 42,
-          category_id: 7,
-          category_label: 'Praia',
-          url: 'https://gallery.example/picture/42'
-        });
+        return piwigoOk(subjectUploadResult(requestBodyParam(init, 'idempotency_key') ?? ''));
       }
       throw new Error(`Unexpected Piwigo method: ${method}`);
     }));
     const hooks = createPiwigoGalleryHooks({
       pluginId: piwigoGalleryPlugin.manifest.pluginId,
       manifest: piwigoGalleryPlugin.manifest,
-      config: {
-        PIWIGO_GALLERY_DEFAULT_BASE_URL: 'http://piwigo-gallery',
-        PIWIGO_GALLERY_DEFAULT_BOT_SECRET: 'secret'
-      } as never,
+      config: galleryAppConfig() as never,
       logger: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() } as never,
       audit: { record: vi.fn(async () => undefined) },
       dataStore: store,
@@ -1685,15 +1713,18 @@ describe('Piwigo gallery scoped contract', () => {
     const downloadedImageIds: string[] = [];
     vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
       const method = new URL(url).searchParams.get('method');
-      if (method === 'wabp.piwigo.media.downloadForAnnouncement') {
+      if (method === 'topomare.gallery.downloadAnnouncementMedia') {
         const imageId = requestBodyParam(init, 'image_id') ?? '';
         downloadedImageIds.push(imageId);
         const ext = imageId === '2' || imageId === '4' ? 'mp4' : 'jpg';
         const content = `media-${imageId}`;
         expect(requestBodyParam(init, 'expected_sha256')).toBe(sha256Text(content));
         return piwigoOk({
+          schema_version: 1,
+          image_id: Number(imageId),
           filename: `media-${imageId}.${ext}`,
           mime_type: ext === 'mp4' ? 'video/mp4' : 'image/jpeg',
+          size_bytes: Buffer.byteLength(content),
           content_base64: Buffer.from(content).toString('base64'),
           sha256: sha256Text(content)
         });
@@ -1703,10 +1734,7 @@ describe('Piwigo gallery scoped contract', () => {
     const hooks = createPiwigoGalleryHooks({
       pluginId: piwigoGalleryPlugin.manifest.pluginId,
       manifest: piwigoGalleryPlugin.manifest,
-      config: {
-        PIWIGO_GALLERY_DEFAULT_BASE_URL: 'http://piwigo-gallery',
-        PIWIGO_GALLERY_DEFAULT_BOT_SECRET: 'secret'
-      } as never,
+      config: galleryAppConfig() as never,
       logger: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() } as never,
       audit: { record: vi.fn(async () => undefined) },
       dataStore: store,
@@ -1806,7 +1834,7 @@ describe('Piwigo gallery scoped contract', () => {
 
   it('preserves concurrent document appends for the same active batch', async () => {
     const store = new MemoryPluginDataStore();
-    const batch: GalleryUploadBatch & { actorIdentityId: string } = {
+    const batch: NewGalleryUploadBatch = {
       id: 'batch-1',
       status: 'collecting',
       scopeId: 'scope-1',
@@ -1815,7 +1843,8 @@ describe('Piwigo gallery scoped contract', () => {
       collectionChatId: 'group@g.us',
       actorWid: '118000720031768@lid',
       actorIdentityId: TEST_ACTOR_IDENTITY_ID,
-      piwigoLinkedWid: '351928338869@c.us',
+      topomareUserId: TEST_TOPOMARE_USER_ID,
+      piwigoUserId: TEST_PIWIGO_USER_ID,
       actorLabel: 'Diogo Batista',
       albumSource: { kind: 'manual' },
       onde: 'Praia',
@@ -1830,10 +1859,11 @@ describe('Piwigo gallery scoped contract', () => {
       autoFinalizeAt: new Date('2026-07-06T12:30:00.000Z').toISOString()
     };
     createBatch(galleryDb, batch);
+    stubGallerySubjectContract();
     const hooks = createPiwigoGalleryHooks({
       pluginId: piwigoGalleryPlugin.manifest.pluginId,
       manifest: piwigoGalleryPlugin.manifest,
-      config: {} as never,
+      config: galleryAppConfig() as never,
       logger: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() } as never,
       audit: { record: vi.fn(async () => undefined) },
       dataStore: store,
@@ -1916,6 +1946,8 @@ describe('Piwigo gallery scoped contract', () => {
       collectionChatId: 'group@g.us',
       actorWid: '118000720031768@lid',
       actorIdentityId: TEST_ACTOR_IDENTITY_ID,
+      topomareUserId: TEST_TOPOMARE_USER_ID,
+      piwigoUserId: TEST_PIWIGO_USER_ID,
       actorLabel: 'Diogo Batista',
       albumSource: { kind: 'manual' },
       onde: 'Praia',
@@ -1965,31 +1997,7 @@ describe('Piwigo gallery scoped contract', () => {
     expect(getBatch(galleryDb, 'scope-1', 'batch-append-failure')).toMatchObject({ files: [] });
   });
 
-  it('counts child groups under one community as a single link choice', () => {
-    const scope = (groupWid: string, linkChoiceKey: string): ConfiguredPiwigoGalleryScope => ({
-      scopeId: 'community-scope',
-      groupId: groupWid,
-      groupWid,
-      linkChoiceKey,
-      label: groupWid,
-      config: parsePiwigoGalleryConfig({ enabled: true }),
-      connection: {
-        piwigoBaseUrl: 'http://piwigo-gallery',
-        botSecret: 'secret'
-      }
-    });
-
-    expect(linkChoiceCountForScopes([
-      scope('child-a@g.us', 'community@g.us'),
-      scope('child-b@g.us', 'community@g.us')
-    ])).toBe(1);
-    expect(linkChoiceCountForScopes([
-      scope('child-a@g.us', 'community-a@g.us'),
-      scope('child-b@g.us', 'community-b@g.us')
-    ])).toBe(2);
-  });
-
-  it('collapses physical groups by scope and auto-selects the sole Piwigo-linked gallery', async () => {
+  it('collapses physical groups by scope and auto-selects the sole subject-authorized gallery', async () => {
     const candidate = (
       scopeId: string,
       groupWid: string,
@@ -2000,22 +2008,25 @@ describe('Piwigo gallery scoped contract', () => {
       groupId: groupWid,
       groupWid,
       managementMode,
-      linkChoiceKey: groupWid,
       scopeLabel: scopeId === 'scope-topo' ? 'Topo & Maré' : 'Testing',
       label,
       config: parsePiwigoGalleryConfig({ enabled: true }),
-      connection: { piwigoBaseUrl: 'http://piwigo-gallery', botSecret: 'secret' }
+      connection: galleryConnection()
     });
     const people = vi.fn(async (scope: ConfiguredPiwigoGalleryScope) =>
       scope.scopeId === 'scope-topo'
         ? {
-            whatsappJid: '351928338869@c.us',
-            peopleResult: { people: [{ id: 4, label: 'Diogo Batista' }] }
+            principal: galleryPrincipal(),
+            piwigoUserId: TEST_PIWIGO_USER_ID,
+            peopleResult: {
+              people: [{ id: 4, label: 'Diogo Batista' }],
+              piwigoUserId: TEST_PIWIGO_USER_ID
+            }
           }
         : undefined
     );
 
-    const selection = await selectLinkedPrivateGalleryScope([
+    const selection = await selectAuthorizedPrivateGalleryScope([
       candidate('scope-topo', 'announcements@g.us', 'Announcements', 'OBSERVE'),
       candidate('scope-topo', 'cordas@g.us', 'Cordas', 'MANAGE'),
       candidate('scope-testing', 'testing@g.us', 'Testing')
@@ -2031,7 +2042,10 @@ describe('Piwigo gallery scoped contract', () => {
         groupWid: 'cordas@g.us',
         scopeLabel: 'Topo & Maré'
       },
-      actor: { whatsappJid: '351928338869@c.us' }
+      actor: {
+        principal: { topomareUserId: TEST_TOPOMARE_USER_ID },
+        piwigoUserId: TEST_PIWIGO_USER_ID
+      }
     });
     expect(people.mock.calls.map(([scope]) => scope.scopeId)).toEqual(['scope-topo', 'scope-testing']);
   });
@@ -2039,8 +2053,8 @@ describe('Piwigo gallery scoped contract', () => {
 });
 
 function privateUploadBatch(
-  patch: Partial<GalleryUploadBatch> = {}
-): GalleryUploadBatch & { actorIdentityId: string } {
+  patch: Partial<NewGalleryUploadBatch> = {}
+): NewGalleryUploadBatch {
   const privateChatId = '351928338869@c.us';
   return {
     id: 'batch-private',
@@ -2052,7 +2066,8 @@ function privateUploadBatch(
     collectionChatId: privateChatId,
     actorWid: '118000720031768@lid',
     actorIdentityId: TEST_ACTOR_IDENTITY_ID,
-    piwigoLinkedWid: privateChatId,
+    topomareUserId: TEST_TOPOMARE_USER_ID,
+    piwigoUserId: TEST_PIWIGO_USER_ID,
     actorLabel: 'Diogo Batista',
     albumSource: { kind: 'manual' },
     onde: 'Praia',
@@ -2066,20 +2081,18 @@ function privateUploadBatch(
     updatedAt: '2026-07-06T12:00:00.000Z',
     autoFinalizeAt: '2026-07-06T12:30:00.000Z',
     ...patch
-  } as GalleryUploadBatch & { actorIdentityId: string };
+  };
 }
 
 function piwigoCommandRuntimeContext(
   router: CommandRouter,
   patch: Record<string, unknown> = {}
 ) {
+  stubGallerySubjectContract();
   return {
     router,
     permissions: {} as never,
-    config: {
-      PIWIGO_GALLERY_DEFAULT_BASE_URL: 'http://piwigo-gallery',
-      PIWIGO_GALLERY_DEFAULT_BOT_SECRET: 'secret'
-    } as never,
+    config: galleryAppConfig() as never,
     flowEngine: { register: vi.fn(), registerPromptHandler: vi.fn() } as never,
     queue: { add: vi.fn().mockResolvedValue(undefined) } as never,
     i18n: piwigoTestI18n(),
@@ -2248,10 +2261,11 @@ function createPiwigoMessageHooks(input: {
   i18n?: unknown;
   mediaStore?: unknown;
 } = {}) {
+  stubGallerySubjectContract();
   return createPiwigoGalleryHooks({
     pluginId: piwigoGalleryPlugin.manifest.pluginId,
     manifest: piwigoGalleryPlugin.manifest,
-    config: {} as never,
+    config: galleryAppConfig() as never,
     logger: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() } as never,
     audit: { record: vi.fn(async () => undefined) },
     dataStore: input.dataStore ?? new MemoryPluginDataStore(),
@@ -2341,4 +2355,203 @@ function requestBodyParam(init: RequestInit | undefined, name: string): string |
 
 function sha256Text(value: string): string {
   return createHash('sha256').update(value).digest('hex');
+}
+
+function galleryAppConfig() {
+  return {
+    PIWIGO_GALLERY_DEFAULT_BASE_URL: 'https://gallery.example',
+    TOPOMARE_OIDC_ISSUER: 'https://id.example/realms/topomare',
+    TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_ID: 'topomare-wabp-gallery-service',
+    TOPOMARE_WABP_PROVIDER_NAMESPACE: 'wabp-production',
+    TOPOMARE_PIWIGO_PROVIDER_NAMESPACE: 'piwigo-production',
+    topomareWabpGalleryServiceOidcClientSecret: '0123456789abcdef'
+  };
+}
+
+function galleryConnectionDefaults() {
+  const config = galleryAppConfig();
+  return {
+    piwigoBaseUrl: config.PIWIGO_GALLERY_DEFAULT_BASE_URL,
+    topomareOidcIssuer: config.TOPOMARE_OIDC_ISSUER,
+    topomareWabpProviderNamespace: config.TOPOMARE_WABP_PROVIDER_NAMESPACE,
+    topomarePiwigoProviderNamespace: config.TOPOMARE_PIWIGO_PROVIDER_NAMESPACE,
+    serviceOidcClientId: config.TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_ID,
+    serviceOidcClientSecret: config.topomareWabpGalleryServiceOidcClientSecret
+  };
+}
+
+function emptyGalleryConnectionDefaults() {
+  return {
+    piwigoBaseUrl: '',
+    topomareOidcIssuer: '',
+    topomareWabpProviderNamespace: '',
+    topomarePiwigoProviderNamespace: '',
+    serviceOidcClientId: '',
+    serviceOidcClientSecret: ''
+  };
+}
+
+function galleryConnection() {
+  return galleryConnectionDefaults();
+}
+
+function galleryPrincipal() {
+  return {
+    topomareUserId: TEST_TOPOMARE_USER_ID,
+    wabpProviderNamespace: 'wabp-production',
+    wabpIdentityId: TEST_ACTOR_IDENTITY_ID
+  };
+}
+
+function subjectIdentityEcho() {
+  return {
+    schema_version: 1,
+    topomare_user_id: TEST_TOPOMARE_USER_ID,
+    wabp_provider_namespace: 'wabp-production',
+    wabp_identity_id: TEST_ACTOR_IDENTITY_ID,
+    piwigo_provider_namespace: 'piwigo-production',
+    piwigo_user_id: TEST_PIWIGO_USER_ID,
+    scope_id: 'scope-1'
+  };
+}
+
+function subjectPeopleResult() {
+  return {
+    ...subjectIdentityEcho(),
+    people: [{ id: 4, label: 'Diogo Batista' }]
+  };
+}
+
+function acceptedTypesResult() {
+  return {
+    schema_version: 1,
+    extensions: ['jpg'],
+    media_only: true,
+    upload_form_all_types: false,
+    max_file_size: 1000
+  };
+}
+
+function subjectUploadResult(
+  idempotencyKey: string,
+  overrides: Record<string, unknown> = {}
+) {
+  return {
+    ...subjectIdentityEcho(),
+    category_id: 7,
+    category_label: 'Praia',
+    category_url: 'https://gallery.example/index.php?/category/7',
+    created_category: false,
+    onde: 'Praia',
+    quando: '06-07-2026',
+    with_user_ids: [4],
+    album_source: null,
+    image_id: 42,
+    url: 'https://gallery.example/picture.php?/42',
+    idempotency_key: idempotencyKey,
+    ...overrides
+  };
+}
+
+function integrationStatusResult() {
+  return {
+    schema_version: 1,
+    plugin: 'topomare_wabp_gallery',
+    version: '0.4.0',
+    release_ready: true,
+    blocking_gaps: [],
+    capabilities: {
+      active_people_contract: { version: 1, subject_bound: true, lifecycle_authority: 'topomare' },
+      upload_resolution_contract: {
+        version: 1,
+        subject_bound: true,
+        scope_authority: 'wabp',
+        category_url: 'absolute_same_origin_https'
+      },
+      subject_upload_contract: {
+        version: 1,
+        subject_authorization_version: 1,
+        image_url: 'absolute_same_origin_https',
+        category_url: 'absolute_same_origin_https',
+        identity_binding: {
+          topomare_user_id: true,
+          wabp_provider_namespace: true,
+          wabp_identity_id: true,
+          piwigo_provider_namespace: true,
+          piwigo_user_id: true
+        },
+        idempotency: {
+          version: 4,
+          required: true,
+          key_pattern: '^v4:[A-Za-z0-9][A-Za-z0-9._:-]{12,123}$',
+          stable_image_id: true,
+          stable_wabp_identity_binding: true,
+          album_source_binding: true
+        }
+      },
+      event_community_album_source: {
+        version: 1,
+        source_kind: 'community-event',
+        scope_authority: 'wabp',
+        stable_source_mapping: true,
+        revision_required: true
+      },
+      accepted_media_types: { version: 1, media_only: true },
+      announcement_media_download: {
+        version: 1,
+        expected_sha256_required: true,
+        encoding: 'base64',
+        max_bytes: 32 * 1024 * 1024
+      },
+      album_upload_observed_callback: {
+        version: 3,
+        action: 'piwigo.albumUploadObserved',
+        stable_event_id: true,
+        delivery_mode: 'durable_per_file_outbox',
+        file_sha256_required: true,
+        payload_fields: [
+          'eventId', 'scopeId', 'albumId', 'albumName', 'siteLabel',
+          'userDisplayName', 'observedAt', 'files'
+        ]
+      },
+      consumer_preflight: {
+        version: 1,
+        release_ready_required: true,
+        required_capability_versions: {
+          active_people_contract: 1,
+          upload_resolution_contract: 1,
+          subject_upload_contract: 1,
+          subject_upload_idempotency: 4,
+          event_community_album_source: 1,
+          accepted_media_types: 1,
+          announcement_media_download: 1,
+          album_upload_observed_callback: 3
+        }
+      }
+    }
+  };
+}
+
+function stubGallerySubjectContract(): void {
+  vi.spyOn(PiwigoGalleryClient.prototype, 'preflight').mockResolvedValue({
+    plugin: 'topomare_wabp_gallery',
+    version: '0.4.0',
+    releaseReady: true,
+    blockingGaps: [],
+    announcementDownloadMaxBytes: 32 * 1024 * 1024,
+    capabilities: {
+      activePeopleContractVersion: 1,
+      uploadResolutionContractVersion: 1,
+      subjectUploadContractVersion: 1,
+      subjectUploadIdempotencyVersion: 4,
+      eventCommunityAlbumSourceVersion: 1,
+      acceptedMediaTypesVersion: 1,
+      announcementMediaDownloadVersion: 1,
+      albumUploadObservedCallbackVersion: 3
+    }
+  });
+  vi.spyOn(PiwigoGalleryClient.prototype, 'people').mockResolvedValue({
+    people: [{ id: 4, label: 'Diogo Batista' }],
+    piwigoUserId: TEST_PIWIGO_USER_ID
+  });
 }

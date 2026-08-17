@@ -9,6 +9,7 @@ import {
 } from '../../../../src/platform/pluginRuntime/runtime/pluginDatabase';
 import {
   PIWIGO_GALLERY_PLUGIN_ID,
+  PIWIGO_GALLERY_SUBJECT_CUTOVER_APPROVAL,
   piwigoGalleryDatabases
 } from '../../../../src/plugins/official/piwigo-gallery/manifest';
 import {
@@ -21,7 +22,6 @@ import {
   completeAlbumAnnouncement,
   completeAlbumAnnouncementFileDelivery,
   completeBatchFinalization,
-  consumeRegistrationOtp,
   createBatch,
   galleryDatabase,
   getActiveBatch,
@@ -29,9 +29,6 @@ import {
   getAlbumAnnouncement,
   getBatch,
   getDraft,
-  getLinkRequestForIdentity,
-  getRegistrationOtp,
-  importLegacyPiwigoGalleryRecords,
   markBatchFileUploaded,
   recordBatchFileUploadFailure,
   renewBatchFinalizationClaim,
@@ -39,9 +36,7 @@ import {
   requestBatchFinalization,
   saveAlbumAnnouncement,
   saveDraft,
-  saveLinkRequest,
-  saveRegistrationOtp,
-  type GalleryUploadBatch
+  type NewGalleryUploadBatch
 } from '../../../../src/plugins/official/piwigo-gallery/store';
 
 describe('official.piwigo-gallery SQLite store', () => {
@@ -57,10 +52,6 @@ describe('official.piwigo-gallery SQLite store', () => {
     const rootDir = await temporaryRoot();
     const first = await openStore(rootDir, 'account-a');
     const second = await openStore(rootDir, 'account-b');
-
-    saveLinkRequest(first.db, linkRequest());
-    expect(getLinkRequestForIdentity(first.db, 'identity-actor')).toMatchObject({ requestId: 'link-1' });
-    expect(getLinkRequestForIdentity(second.db, 'identity-actor')).toBeUndefined();
 
     const draft = uploadDraft();
     expect(saveDraft(first.db, draft)).toMatchObject({
@@ -80,6 +71,7 @@ describe('official.piwigo-gallery SQLite store', () => {
       collectionChatId: 'target@g.us',
       version: 1
     });
+    expect(getDraft(second.db, draft.scopeId, draft.flowSessionId)).toBeUndefined();
   });
 
   it('keeps draft ownership stable by identity when the actor address changes aliases', async () => {
@@ -270,7 +262,7 @@ describe('official.piwigo-gallery SQLite store', () => {
     })).toMatchObject({ kind: 'already_claimed', batch: { finalizationClaimId: 'worker-a' } });
 
     for (const [messageId, imageId] of [['message-1', 101], ['message-2', 102]] as const) {
-      const attemptId = `attempt-${messageId}`;
+      const attemptId = `v4:attempt-${messageId}`;
       expect(beginBatchFileUpload(db, {
         scopeId: 'scope-1',
         batchId: 'batch-1',
@@ -372,61 +364,6 @@ describe('official.piwigo-gallery SQLite store', () => {
       claimExpiresAt: '2026-08-02T12:10:00.000Z',
       forced: true
     })).toMatchObject({ kind: 'claimed' });
-  });
-
-  it('atomically consumes registration OTP attempts', async () => {
-    const { db } = await isolatedStore();
-    saveRegistrationOtp(db, {
-      requestId: 'otp-1',
-      identityId: 'identity-actor',
-      whatsappJid: 'actor@c.us',
-      displayName: 'Actor',
-      otpHash: 'correct-hash',
-      expiresAt: '2026-08-02T12:10:00.000Z',
-      attempts: 0,
-      createdAt: '2026-08-02T12:00:00.000Z'
-    });
-    expect(consumeRegistrationOtp(db, {
-      requestId: 'otp-1',
-      candidateHash: 'wrong--hash',
-      now: '2026-08-02T12:01:00.000Z',
-      maxAttempts: 2
-    })).toEqual({ kind: 'invalid', attempts: 1, locked: false });
-    expect(getRegistrationOtp(db, 'otp-1')).toMatchObject({ attempts: 1 });
-    expect(consumeRegistrationOtp(db, {
-      requestId: 'otp-1',
-      candidateHash: 'correct-hash',
-      now: '2026-08-02T12:02:00.000Z',
-      maxAttempts: 2
-    })).toMatchObject({
-      kind: 'verified',
-      request: {
-        identityId: 'identity-actor',
-        whatsappJid: 'actor@c.us',
-        displayName: 'Actor'
-      }
-    });
-    expect(getRegistrationOtp(db, 'otp-1')).toMatchObject({ status: 'consumed' });
-    expect(consumeRegistrationOtp(db, {
-      requestId: 'otp-1',
-      candidateHash: 'correct-hash',
-      now: '2026-08-02T12:03:00.000Z',
-      maxAttempts: 2
-    })).toEqual({ kind: 'consumed' });
-    expect(saveRegistrationOtp(db, {
-      requestId: 'otp-1',
-      identityId: 'identity-other',
-      whatsappJid: 'other@c.us',
-      otpHash: 'replacement-hash',
-      expiresAt: '2026-08-02T12:20:00.000Z',
-      attempts: 0,
-      createdAt: '2026-08-02T12:10:00.000Z'
-    })).toBe(false);
-    expect(getRegistrationOtp(db, 'otp-1')).toMatchObject({
-      status: 'consumed',
-      identityId: 'identity-actor',
-      whatsappJid: 'actor@c.us'
-    });
   });
 
   it('claims an announcement once and records its terminal delivery atomically', async () => {
@@ -580,7 +517,7 @@ describe('official.piwigo-gallery SQLite store', () => {
       claimExpiresAt: '2026-08-02T14:00:00.000Z',
       forced: true
     })).toMatchObject({ kind: 'claimed' });
-    const attemptId = 'upload-attempt-0001';
+    const attemptId = 'v4:upload-attempt-0001';
     expect(beginBatchFileUpload(db, {
       scopeId: 'scope-1',
       batchId: 'batch-1',
@@ -638,34 +575,17 @@ describe('official.piwigo-gallery SQLite store', () => {
     expect(getBatch(db, 'scope-1', 'batch-1')?.files[0]).not.toHaveProperty('uploadNextRetryAt');
   });
 
-  it('consumes unsafe legacy upload ownership without recreating it and imports safe records idempotently', async () => {
+  it('contains no removed link, OTP, or legacy-import tables after subject cutover', async () => {
     const { db } = await isolatedStore();
-    const records = legacyRecords();
-
-    const imported = importLegacyPiwigoGalleryRecords(db, records, '2026-08-02T13:00:00.000Z');
-    expect(imported.skipped).toEqual([]);
-    expect(imported.importedRecordIds).toHaveLength(records.length);
-    expect(getBatch(db, 'scope-1', 'legacy-batch')).toBeUndefined();
-    expect(getActiveBatch(db, 'scope-1', 'target@g.us', 'identity-1')).toBeUndefined();
-    expect(getDraft(db, 'scope-1', 'legacy-flow')).toBeUndefined();
-    expect(getLinkRequestForIdentity(db, 'identity-actor')).toBeUndefined();
-    expect(getAlbumAnnouncement(db, 'scope-1', 'legacy-announcement')).toBeUndefined();
-    expect(getRegistrationOtp(db, 'legacy-otp')).toBeUndefined();
-    expect(db.all<{ record_key: string }>(
-      'SELECT record_key FROM gallery_legacy_imports ORDER BY record_key'
-    ).map(({ record_key }) => record_key)).toEqual([
-      'active-upload:target@g.us:actor@lid',
-      'album-announcement:legacy-announcement',
-      'link-request:LEGACYTOKEN',
-      'registration-otp:legacy-otp',
-      'upload-batch:legacy-batch',
-      'upload-draft:legacy-flow'
-    ]);
-
-    saveLinkRequest(db, { ...linkRequest(), requestToken: 'LEGACYTOKEN', siteLabel: 'newer.example' });
-    const repeated = importLegacyPiwigoGalleryRecords(db, records, '2026-08-02T14:00:00.000Z');
-    expect(repeated.alreadyImportedRecordIds).toHaveLength(records.length);
-    expect(getLinkRequestForIdentity(db, 'identity-actor')).toMatchObject({ siteLabel: 'newer.example' });
+    expect(db.all<{ name: string }>(
+      `SELECT name FROM sqlite_schema
+        WHERE type = 'table' AND name IN (
+          'gallery_link_requests',
+          'gallery_link_request_scopes',
+          'gallery_registration_otps',
+          'gallery_legacy_imports'
+        )`
+    )).toEqual([]);
   });
 
   async function temporaryRoot(): Promise<string> {
@@ -684,7 +604,8 @@ describe('official.piwigo-gallery SQLite store', () => {
       whatsAppAccountId,
       pluginId: PIWIGO_GALLERY_PLUGIN_ID,
       declarations: piwigoGalleryDatabases,
-      packageDir: path.resolve('src/plugins/official/piwigo-gallery')
+      packageDir: path.resolve('src/plugins/official/piwigo-gallery'),
+      operatorMigrationApprovals: [PIWIGO_GALLERY_SUBJECT_CUTOVER_APPROVAL]
     };
     await migratePluginDatabases(options);
     const registry = createPluginDatabaseRegistry(options);
@@ -704,7 +625,8 @@ function uploadDraft() {
     collectionChatId: 'target@g.us',
     actorWid: 'actor@c.us',
     actorIdentityId: 'identity-1',
-    piwigoLinkedWid: 'actor@c.us',
+    topomareUserId: '0198b63a-c716-7ced-a969-7e11f03a9085',
+    piwigoUserId: 17,
     actorLabel: 'Actor',
     acceptedExtensions: ['jpg', 'png'],
     maxFileBytes: 10_000_000,
@@ -713,7 +635,7 @@ function uploadDraft() {
   };
 }
 
-function uploadBatch(): GalleryUploadBatch & { actorIdentityId: string } {
+function uploadBatch(): NewGalleryUploadBatch {
   return {
     id: 'batch-1',
     status: 'collecting',
@@ -724,7 +646,8 @@ function uploadBatch(): GalleryUploadBatch & { actorIdentityId: string } {
     collectionChatId: 'target@g.us',
     actorWid: 'actor@c.us',
     actorIdentityId: 'identity-1',
-    piwigoLinkedWid: 'actor@c.us',
+    topomareUserId: '0198b63a-c716-7ced-a969-7e11f03a9085',
+    piwigoUserId: 17,
     actorLabel: 'Actor',
     albumSource: { kind: 'manual' },
     onde: 'Sintra',
@@ -749,82 +672,4 @@ function stagedFile(messageId: string, mediaId: string) {
     sizeBytes: 100,
     status: 'staged' as const
   };
-}
-
-function linkRequest() {
-  return {
-    requestId: 'link-1',
-    requestToken: 'TOKEN1',
-    identityId: 'identity-actor',
-    whatsappJid: 'actor@c.us',
-    siteLabel: 'gallery.example',
-    linkChoiceCount: 1,
-    scopeOptions: [{ scopeId: 'scope-1', label: 'Target group' }],
-    createdAt: '2026-08-02T12:00:00.000Z',
-    expiresAt: '2026-08-02T12:10:00.000Z'
-  };
-}
-
-function legacyRecords() {
-  return [
-    {
-      id: 'legacy-batch-record',
-      scopeId: 'scope-1',
-      key: 'upload-batch:legacy-batch',
-      valueJson: {
-        ...uploadBatch(),
-        id: 'legacy-batch',
-        status: 'uploading',
-        groupWid: undefined,
-        files: [stagedFile('legacy-message', 'legacy-media')]
-      }
-    },
-    {
-      id: 'legacy-active-record',
-      scopeId: 'scope-1',
-      key: 'active-upload:target@g.us:actor@lid',
-      valueJson: { batchId: 'legacy-batch' }
-    },
-    {
-      id: 'legacy-draft-record',
-      scopeId: 'scope-1',
-      key: 'upload-draft:legacy-flow',
-      valueJson: { ...uploadDraft(), flowSessionId: 'legacy-flow', groupWid: undefined }
-    },
-    {
-      id: 'legacy-link-record',
-      scopeId: null,
-      key: 'link-request:LEGACYTOKEN',
-      valueJson: { ...linkRequest(), requestId: 'legacy-link', requestToken: 'LEGACYTOKEN' }
-    },
-    {
-      id: 'legacy-announcement-record',
-      scopeId: 'scope-1',
-      key: 'album-announcement:legacy-announcement',
-      valueJson: {
-        id: 'legacy-announcement',
-        dedupeKey: 'event:50',
-        scopeId: 'scope-1',
-        albumName: 'New album',
-        siteLabel: 'gallery.example',
-        userDisplayName: 'Actor',
-        files: [{ imageId: 50, filename: 'photo.jpg', mimeType: 'image/jpeg' }],
-        observedAt: '2026-08-02T12:00:00.000Z',
-        announceAt: '2026-08-02T14:00:00.000Z',
-        status: 'pending'
-      }
-    },
-    {
-      id: 'legacy-otp-record',
-      scopeId: null,
-      key: 'registration-otp:legacy-otp',
-      valueJson: {
-        requestId: 'legacy-otp',
-        wid: 'actor@c.us',
-        otpHash: 'legacy-hash',
-        expiresAt: '2026-08-02T12:10:00.000Z',
-        attempts: 1
-      }
-    }
-  ];
 }

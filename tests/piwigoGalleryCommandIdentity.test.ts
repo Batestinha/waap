@@ -106,8 +106,12 @@ function commandHarness() {
     router,
     permissions: {} as never,
     config: {
-      PIWIGO_GALLERY_DEFAULT_BASE_URL: 'http://piwigo-gallery',
-      PIWIGO_GALLERY_DEFAULT_BOT_SECRET: 'secret'
+      PIWIGO_GALLERY_DEFAULT_BASE_URL: 'https://gallery.example',
+      TOPOMARE_OIDC_ISSUER: 'https://id.example/realms/topomare',
+      TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_ID: 'topomare-wabp-gallery-service',
+      TOPOMARE_WABP_PROVIDER_NAMESPACE: 'wabp-production',
+      TOPOMARE_PIWIGO_PROVIDER_NAMESPACE: 'piwigo-production',
+      topomareWabpGalleryServiceOidcClientSecret: '0123456789abcdef'
     } as never,
     flowEngine: {
       register: vi.fn(),

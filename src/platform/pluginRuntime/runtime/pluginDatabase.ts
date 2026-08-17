@@ -45,6 +45,8 @@ export interface PluginDatabaseRegistryOptions {
 
 export interface PluginDatabaseMigrationOptions extends PluginDatabaseRegistryOptions {
   packageDir: string;
+  /** Exact `database:filename` approvals issued by an offline cutover owner. */
+  operatorMigrationApprovals?: readonly string[] | undefined;
 }
 
 type RawDatabaseSync = {
@@ -70,9 +72,19 @@ export function createPluginDatabaseRegistry(options: PluginDatabaseRegistryOpti
 
 export async function migratePluginDatabases(options: PluginDatabaseMigrationOptions): Promise<void> {
   const registry = new SqlitePluginDatabaseRegistry(options);
+  const operatorMigrationApprovals = new Set(options.operatorMigrationApprovals ?? []);
   try {
     for (const declaration of options.declarations) {
-      await migrateDatabase(registry.open(declaration.name), declaration, options.packageDir, options.logger);
+      await migrateDatabase(
+        registry.open(declaration.name),
+        declaration,
+        options.packageDir,
+        operatorMigrationApprovals,
+        options.logger
+      );
+    }
+    if (operatorMigrationApprovals.size > 0) {
+      throw new Error('Plugin database migration received an unknown operator migration approval.');
     }
   } finally {
     registry.closeAll();
@@ -219,6 +231,7 @@ async function migrateDatabase(
   database: PluginDatabase,
   declaration: PluginDatabaseManifest,
   packageDir: string,
+  operatorMigrationApprovals: Set<string>,
   logger?: Logger | undefined
 ): Promise<void> {
   database.exec(`
@@ -232,10 +245,26 @@ async function migrateDatabase(
     .filter((entry) => entry.isFile() && entry.name.endsWith('.sql'))
     .map((entry) => entry.name)
     .sort();
+  const operatorMigrations = new Set(declaration.operatorMigrations ?? []);
+  for (const filename of operatorMigrations) {
+    if (!entries.includes(filename)) {
+      throw new Error(
+        `Plugin database ${declaration.name} declares missing operator migration ${filename}.`
+      );
+    }
+  }
   for (const filename of entries) {
+    const operatorMigration = operatorMigrations.has(filename);
+    const approvalKey = `${declaration.name}:${filename}`;
+    const operatorApproved = operatorMigration && operatorMigrationApprovals.delete(approvalKey);
     const existing = database.get(`SELECT name FROM ${MIGRATION_TABLE} WHERE name = ?`, filename);
     if (existing) {
       continue;
+    }
+    if (operatorMigration && !operatorApproved) {
+      throw new Error(
+        `Plugin database ${declaration.name} requires coordinated operator migration ${filename}; runtime startup will not apply it.`
+      );
     }
     const sql = await readFile(path.join(migrationDir, filename), 'utf8');
     database.transaction(() => {

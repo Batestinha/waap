@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { ConfigRestartRequirement } from '@prisma/client';
@@ -44,6 +44,8 @@ describe('runtime env loading', () => {
         'WHATSAPP_ACCOUNT_ID=bot-a',
         'APP_PORT=3210',
         'APP_BASE_URL=http://localhost:3210',
+        'TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_SECRET_FILE=',
+        'PIWIGO_CALENDAR_PUBLICATION_SECRET_FILE=',
         'SECRET_ENCRYPTION_KEY=test-secret-key-material',
         'LOG_LEVEL=silent'
       ].join('\n')
@@ -175,24 +177,63 @@ describe('runtime env loading', () => {
     expect(config.PUPPETEER_ARGS).toEqual(['--no-sandbox', '--disable-setuid-sandbox']);
   });
 
-  it('loads the default Piwigo bot secret from a deployment file', () => {
+  it('loads isolated Gallery service and calendar secrets from strict deployment files', () => {
     const dir = makeTempDir();
-    const secretPath = path.join(dir, 'wabp-bot-secret.txt');
-    writeFileSync(secretPath, 'shared-secret-from-file\n');
+    const serviceSecretPath = path.join(dir, 'gallery-service-secret');
+    const calendarSecretPath = path.join(dir, 'calendar-publication-secret');
+    writeFileSync(serviceSecretPath, 'gallery-service-secret-from-file\n');
+    writeFileSync(calendarSecretPath, 'calendar-secret-from-file\n');
+    chmodSync(serviceSecretPath, 0o640);
+    chmodSync(calendarSecretPath, 0o400);
     writeFileSync(
       path.join(dir, '.env'),
       [
         'DATABASE_URL=postgresql://user:pass@localhost:5432/bot_a',
         'REDIS_URL=redis://localhost:6379/2',
         'SECRET_ENCRYPTION_KEY=test-secret-key-material',
-        'PIWIGO_GALLERY_DEFAULT_BASE_URL=http://piwigo-gallery',
-        `PIWIGO_GALLERY_DEFAULT_BOT_SECRET_FILE=${secretPath}`
+        'PIWIGO_GALLERY_DEFAULT_BASE_URL=https://gallery.topomare.de',
+        'TOPOMARE_OIDC_ISSUER=https://id.topomare.de/realms/topomare',
+        'TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_ID=topomare-wabp-gallery-service',
+        `TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_SECRET_FILE=${serviceSecretPath}`,
+        'TOPOMARE_WABP_PROVIDER_NAMESPACE=wabp-production',
+        'TOPOMARE_PIWIGO_PROVIDER_NAMESPACE=piwigo-production',
+        `PIWIGO_CALENDAR_PUBLICATION_SECRET_FILE=${calendarSecretPath}`
       ].join('\n')
     );
 
     const config = loadConfig(loadRuntimeEnv({ NODE_ENV: 'test' }, dir).env);
-    expect(config.PIWIGO_GALLERY_DEFAULT_BASE_URL).toBe('http://piwigo-gallery');
-    expect(config.PIWIGO_GALLERY_DEFAULT_BOT_SECRET).toBe('shared-secret-from-file');
+    expect(config.PIWIGO_GALLERY_DEFAULT_BASE_URL).toBe('https://gallery.topomare.de');
+    expect(config.TOPOMARE_OIDC_ISSUER).toBe('https://id.topomare.de/realms/topomare');
+    expect(config.TOPOMARE_WABP_PROVIDER_NAMESPACE).toBe('wabp-production');
+    expect(config.TOPOMARE_PIWIGO_PROVIDER_NAMESPACE).toBe('piwigo-production');
+    expect(config.topomareWabpGalleryServiceOidcClientSecret).toBe('gallery-service-secret-from-file');
+    expect(config.piwigoCalendarPublicationSecret).toBe('calendar-secret-from-file');
+  });
+
+  it('rejects a world-readable Gallery service secret file', () => {
+    const dir = makeTempDir();
+    const secretPath = path.join(dir, 'gallery-service-secret');
+    writeFileSync(secretPath, 'gallery-service-secret-from-file\n');
+    chmodSync(secretPath, 0o644);
+
+    expect(() => loadConfig({
+      ...baseEnv(),
+      TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_SECRET_FILE: secretPath
+    })).toThrow('TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_SECRET_FILE is configured but its secret file is unavailable or unsafe.');
+  });
+
+  it('rejects a symlinked calendar publication secret file', () => {
+    const dir = makeTempDir();
+    const targetPath = path.join(dir, 'calendar-publication-secret-target');
+    const linkPath = path.join(dir, 'calendar-publication-secret');
+    writeFileSync(targetPath, 'calendar-secret-from-file\n');
+    chmodSync(targetPath, 0o600);
+    symlinkSync(targetPath, linkPath);
+
+    expect(() => loadConfig({
+      ...baseEnv(),
+      PIWIGO_CALENDAR_PUBLICATION_SECRET_FILE: linkPath
+    })).toThrow('PIWIGO_CALENDAR_PUBLICATION_SECRET_FILE is configured but its secret file is unavailable or unsafe.');
   });
 
   it('loads the runtime admin token from a deployment file', () => {
@@ -260,7 +301,11 @@ describe('runtime env loading', () => {
             APP_BASE_URL: 'http://localhost:4444',
             PUPPETEER_ARGS: ['--no-sandbox', '--disable-setuid-sandbox'],
             PLUGIN_ALLOW_LOCAL_DEV: true,
-            PIWIGO_GALLERY_DEFAULT_BASE_URL: 'http://piwigo-gallery',
+            PIWIGO_GALLERY_DEFAULT_BASE_URL: 'https://gallery.topomare.de',
+            TOPOMARE_OIDC_ISSUER: 'https://id.topomare.de/realms/topomare',
+            TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_ID: 'topomare-wabp-gallery-service',
+            TOPOMARE_WABP_PROVIDER_NAMESPACE: 'wabp-production',
+            TOPOMARE_PIWIGO_PROVIDER_NAMESPACE: 'piwigo-production',
             PIWIGO_GALLERY_DEFAULT_BOT_SECRET: 'db-shared-secret'
           }
         }))
@@ -289,8 +334,11 @@ describe('runtime env loading', () => {
     expect(config.APP_BASE_URL).toBe('http://localhost:3210');
     expect(config.PUPPETEER_ARGS).toEqual(['--no-sandbox', '--disable-setuid-sandbox']);
     expect(config.PLUGIN_ALLOW_LOCAL_DEV).toBe(true);
-    expect(config.PIWIGO_GALLERY_DEFAULT_BASE_URL).toBe('http://piwigo-gallery');
-    expect(config.PIWIGO_GALLERY_DEFAULT_BOT_SECRET).toBe('db-shared-secret');
+    expect(config.PIWIGO_GALLERY_DEFAULT_BASE_URL).toBe('https://gallery.topomare.de');
+    expect(config.TOPOMARE_OIDC_ISSUER).toBe('https://id.topomare.de/realms/topomare');
+    expect(config.TOPOMARE_WABP_PROVIDER_NAMESPACE).toBe('wabp-production');
+    expect(config.TOPOMARE_PIWIGO_PROVIDER_NAMESPACE).toBe('piwigo-production');
+    expect(config).not.toHaveProperty('PIWIGO_GALLERY_DEFAULT_BOT_SECRET');
     expect(config.CHAT_ARCHIVE_RETENTION_DAYS).toBe(14);
   });
 

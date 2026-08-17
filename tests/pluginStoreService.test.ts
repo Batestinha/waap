@@ -147,7 +147,7 @@ describe('PluginStoreService', () => {
     expect(store.pluginInstallations.find((row) => row.pluginId === 'official.piwigo-gallery'))
       .toMatchObject({ status: 'INSTALLED', sourceKind: 'BUNDLED', removedAt: null });
     expect(response.plugins.find((plugin) => plugin.pluginId === 'official.piwigo-gallery'))
-      .toMatchObject({ installed: true, sourceSummary: 'mixed', latestCompatibleVersion: '0.16.0' });
+      .toMatchObject({ installed: true, sourceSummary: 'mixed', latestCompatibleVersion: '0.17.0' });
   });
 
   it('keeps a removing installation visible with retry-safe purge metadata', async () => {
@@ -633,9 +633,14 @@ function config(overrides: Partial<AppConfig> = {}): AppConfig {
     APP_PORT: 3000,
     APP_BASE_URL: 'http://localhost:3000',
     PIWIGO_GALLERY_DEFAULT_BASE_URL: '',
-    PIWIGO_GALLERY_DEFAULT_BOT_SECRET: '',
-    PIWIGO_GALLERY_DEFAULT_BOT_SECRET_FILE: '',
-    PIWIGO_GALLERY_ACCOUNT_PROFILE_URL: '',
+    TOPOMARE_OIDC_ISSUER: '',
+    TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_ID: '',
+    TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_SECRET_FILE: '',
+    TOPOMARE_WABP_PROVIDER_NAMESPACE: '',
+    TOPOMARE_PIWIGO_PROVIDER_NAMESPACE: '',
+    PIWIGO_CALENDAR_PUBLICATION_SECRET_FILE: '',
+    topomareWabpGalleryServiceOidcClientSecret: '',
+    piwigoCalendarPublicationSecret: '',
     BOT_INTERNAL_ADMIN_TOKEN: '',
     BOT_INTERNAL_ADMIN_TOKEN_FILE: '',
     SECRET_PROVIDER: 'local',

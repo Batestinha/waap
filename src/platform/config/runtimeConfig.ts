@@ -1,4 +1,12 @@
-import { readFileSync } from 'node:fs';
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  lstatSync,
+  openSync,
+  readFileSync
+} from 'node:fs';
+import { isAbsolute, normalize } from 'node:path';
 import { z } from 'zod';
 import { loadRuntimeEnv } from './env';
 import { DEFAULT_PRIMARY_TRANSPORT_PROVIDER_ID, isPrimaryEligibleTransportProviderId } from '../transport/providerRegistry';
@@ -85,9 +93,12 @@ export const appConfigSchema = z.object({
   APP_PORT: z.coerce.number().int().min(1).max(65535).default(3000),
   APP_BASE_URL: z.string().url().default('http://localhost:3000'),
   PIWIGO_GALLERY_DEFAULT_BASE_URL: optionalUrlString,
-  PIWIGO_GALLERY_DEFAULT_BOT_SECRET: z.string().optional().default(''),
-  PIWIGO_GALLERY_DEFAULT_BOT_SECRET_FILE: z.string().optional().default(''),
-  PIWIGO_GALLERY_ACCOUNT_PROFILE_URL: optionalUrlString,
+  TOPOMARE_OIDC_ISSUER: optionalUrlString,
+  TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_ID: z.string().optional().default(''),
+  TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_SECRET_FILE: z.string().optional().default(''),
+  TOPOMARE_WABP_PROVIDER_NAMESPACE: z.string().optional().default(''),
+  TOPOMARE_PIWIGO_PROVIDER_NAMESPACE: z.string().optional().default(''),
+  PIWIGO_CALENDAR_PUBLICATION_SECRET_FILE: z.string().optional().default(''),
   BOT_INTERNAL_ADMIN_TOKEN: z.string().optional().default(''),
   BOT_INTERNAL_ADMIN_TOKEN_FILE: z.string().optional().default(''),
   SECRET_PROVIDER: z.enum(['local', 'vault']).default('local'),
@@ -115,6 +126,8 @@ export type AppConfig = Omit<z.infer<typeof appConfigSchema>, 'WHATSAPP_SESSION_
   RUNTIME_BINDING_ID: string;
   WA_BAILEYS_AUTH_PATH?: string | undefined;
   WA_BAILEYS_PASSKEY_SIGNER_MODULE?: string | undefined;
+  topomareWabpGalleryServiceOidcClientSecret: string;
+  piwigoCalendarPublicationSecret: string;
 };
 
 export const APP_CONFIG_ENV_BOOTSTRAP_KEYS = [
@@ -146,9 +159,12 @@ export const APP_CONFIG_ENV_BOOTSTRAP_KEYS = [
   'APP_PORT',
   'APP_BASE_URL',
   'PIWIGO_GALLERY_DEFAULT_BASE_URL',
-  'PIWIGO_GALLERY_DEFAULT_BOT_SECRET',
-  'PIWIGO_GALLERY_DEFAULT_BOT_SECRET_FILE',
-  'PIWIGO_GALLERY_ACCOUNT_PROFILE_URL',
+  'TOPOMARE_OIDC_ISSUER',
+  'TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_ID',
+  'TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_SECRET_FILE',
+  'TOPOMARE_WABP_PROVIDER_NAMESPACE',
+  'TOPOMARE_PIWIGO_PROVIDER_NAMESPACE',
+  'PIWIGO_CALENDAR_PUBLICATION_SECRET_FILE',
   'BOT_INTERNAL_ADMIN_TOKEN',
   'BOT_INTERNAL_ADMIN_TOKEN_FILE',
   'PUPPETEER_EXECUTABLE_PATH',
@@ -177,13 +193,20 @@ export function parseAppConfigInput(input: Record<string, unknown>): AppConfig {
   const parsed = appConfigSchema.parse(input);
   const whatsAppSessionId = parsed.WHATSAPP_SESSION_ID.trim() || parsed.WHATSAPP_ACCOUNT_ID;
   const runtimeBindingId = parsed.RUNTIME_BINDING_ID.trim() || whatsAppSessionId;
-  const piwigoDefaultBotSecret = parsed.PIWIGO_GALLERY_DEFAULT_BOT_SECRET.trim()
-    || readOptionalSecretFile(parsed.PIWIGO_GALLERY_DEFAULT_BOT_SECRET_FILE);
+  const topomareWabpGalleryServiceOidcClientSecret = readStrictDeploymentSecretFile(
+    parsed.TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_SECRET_FILE,
+    'TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_SECRET_FILE'
+  );
+  const piwigoCalendarPublicationSecret = readStrictDeploymentSecretFile(
+    parsed.PIWIGO_CALENDAR_PUBLICATION_SECRET_FILE,
+    'PIWIGO_CALENDAR_PUBLICATION_SECRET_FILE'
+  );
   const botInternalAdminToken = parsed.BOT_INTERNAL_ADMIN_TOKEN.trim()
     || readOptionalSecretFile(parsed.BOT_INTERNAL_ADMIN_TOKEN_FILE);
   return {
     ...parsed,
-    PIWIGO_GALLERY_DEFAULT_BOT_SECRET: piwigoDefaultBotSecret,
+    topomareWabpGalleryServiceOidcClientSecret,
+    piwigoCalendarPublicationSecret,
     BOT_INTERNAL_ADMIN_TOKEN: botInternalAdminToken,
     WHATSAPP_SESSION_ID: whatsAppSessionId,
     RUNTIME_BINDING_ID: runtimeBindingId,
@@ -227,6 +250,67 @@ function readOptionalSecretFile(filePath: string): string {
     return readFileSync(trimmedPath, 'utf8').trim();
   } catch {
     return '';
+  }
+}
+
+function readStrictDeploymentSecretFile(filePath: string, variableName: string): string {
+  if (filePath === '') {
+    return '';
+  }
+  if (filePath.trim() !== filePath || !isAbsolute(filePath) || normalize(filePath) !== filePath) {
+    throw new Error(`${variableName} must be an exact absolute path.`);
+  }
+
+  let descriptor: number | undefined;
+  try {
+    const pathStat = lstatSync(filePath);
+    if (!pathStat.isFile() || pathStat.isSymbolicLink()) {
+      throw new Error('not a regular file');
+    }
+    descriptor = openSync(filePath, constants.O_RDONLY | constants.O_NOFOLLOW);
+    const before = fstatSync(descriptor);
+    const permissions = before.mode & 0o777;
+    if (
+      !before.isFile()
+      || before.dev !== pathStat.dev
+      || before.ino !== pathStat.ino
+      || ![0o400, 0o440, 0o600, 0o640].includes(permissions)
+      || (before.mode & 0o7000) !== 0
+      || before.size < 16
+      || before.size > 8_193
+    ) {
+      throw new Error('unsafe secret file metadata');
+    }
+
+    const bytes = readFileSync(descriptor);
+    const after = fstatSync(descriptor);
+    if (
+      after.dev !== before.dev
+      || after.ino !== before.ino
+      || after.size !== before.size
+      || after.mtimeMs !== before.mtimeMs
+      || after.ctimeMs !== before.ctimeMs
+      || bytes.byteLength !== before.size
+    ) {
+      throw new Error('secret file changed while being read');
+    }
+    const decoded = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    const value = decoded.endsWith('\n') ? decoded.slice(0, -1) : decoded;
+    if (
+      value.trim() !== value
+      || value.length < 16
+      || value.length > 8_192
+      || /[\r\n\0]/u.test(value)
+    ) {
+      throw new Error('invalid secret bytes');
+    }
+    return value;
+  } catch {
+    throw new Error(`${variableName} is configured but its secret file is unavailable or unsafe.`);
+  } finally {
+    if (descriptor !== undefined) {
+      closeSync(descriptor);
+    }
   }
 }
 

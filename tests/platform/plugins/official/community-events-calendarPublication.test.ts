@@ -59,15 +59,11 @@ describe('official.community-events scoped calendar publication', () => {
     });
   });
 
-  it('uses the explicit deployment Piwigo secret instead of a copied inline value', async () => {
-    const calendar = configuredCalendar({
-      secretSource: 'piwigo-default',
-      secret: 'stale-inline-secret'
-    });
+  it('uses the dedicated deployment calendar secret', async () => {
+    const calendar = configuredCalendar();
     const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
       const body = init?.body as URLSearchParams;
       expect(body.get('bot_secret')).toBe('current-deployment-secret');
-      expect(body.toString()).not.toContain('stale-inline-secret');
       return calendarPublicationResponse(body);
     });
     vi.stubGlobal('fetch', fetchMock);
@@ -86,29 +82,29 @@ describe('official.community-events scoped calendar publication', () => {
     expect(fetchMock).toHaveBeenCalledOnce();
   });
 
-  it('fails before the request when the deployment Piwigo secret is unavailable', async () => {
+  it('fails before the request when the deployment calendar secret is unavailable', async () => {
     const fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);
 
     await expect(publishCalendarBody({
-      appConfig: publicationAppConfig(),
+      appConfig: publicationAppConfig(''),
       scopeId: 'scope-topo',
-      calendar: configuredCalendar({ secretSource: 'piwigo-default' }),
+      calendar: configuredCalendar(),
       icsBody: 'BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n',
       generation: 9
     })).resolves.toMatchObject({
       ok: false,
       attempted: false,
-      error: 'Deployment Piwigo calendar publication secret is not configured.'
+      error: 'PIWIGO_CALENDAR_PUBLICATION_SECRET_FILE is not configured.'
     });
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('keeps inline publication backward compatible and redacts echoed secrets from outcomes', async () => {
-    const calendar = configuredCalendar({ secret: 'inline-custom-secret' });
+  it('redacts an echoed deployment calendar secret from outcomes', async () => {
+    const calendar = configuredCalendar();
     const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
       const body = init?.body as URLSearchParams;
-      expect(body.get('bot_secret')).toBe('inline-custom-secret');
+      expect(body.get('bot_secret')).toBe('current-deployment-secret');
       return new Response(JSON.stringify({
         ok: false,
         message: `receiver rejected ${body.get('bot_secret')}`
@@ -117,7 +113,7 @@ describe('official.community-events scoped calendar publication', () => {
     vi.stubGlobal('fetch', fetchMock);
 
     const outcome = await publishCalendarBody({
-      appConfig: publicationAppConfig('unused-deployment-secret'),
+      appConfig: publicationAppConfig('current-deployment-secret'),
       scopeId: 'scope-topo',
       calendar,
       icsBody: 'BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n',
@@ -129,11 +125,11 @@ describe('official.community-events scoped calendar publication', () => {
       attempted: true,
       error: 'receiver rejected [redacted]'
     });
-    expect(JSON.stringify(outcome)).not.toContain('inline-custom-secret');
+    expect(JSON.stringify(outcome)).not.toContain('current-deployment-secret');
   });
 
-  it('defaults legacy publication configuration to the inline secret source', () => {
-    const calendar = parseEventsConfig({
+  it('rejects legacy inline calendar publication secrets', () => {
+    expect(() => parseEventsConfig({
       calendars: [{
         ...parseEventsConfig({}).calendars[0]!,
         publication: {
@@ -146,9 +142,19 @@ describe('official.community-events scoped calendar publication', () => {
           calendarUrl: ''
         }
       }]
-    }).calendars[0]!;
+    })).toThrow();
+  });
 
-    expect(calendar.publication.secretSource).toBe('inline');
+  it('rejects legacy calendar publication secret-source selectors', () => {
+    expect(() => parseEventsConfig({
+      calendars: [{
+        ...parseEventsConfig({}).calendars[0]!,
+        publication: {
+          ...parseEventsConfig({}).calendars[0]!.publication,
+          secretSource: 'piwigo-default'
+        }
+      }]
+    })).toThrow();
   });
 
   it('rejects duplicate calendar resource ids', () => {
@@ -247,8 +253,10 @@ function configuredCalendar(
   };
 }
 
-function publicationAppConfig(secret = ''): Pick<AppConfig, 'PIWIGO_GALLERY_DEFAULT_BOT_SECRET'> {
-  return { PIWIGO_GALLERY_DEFAULT_BOT_SECRET: secret };
+function publicationAppConfig(
+  secret = 'deployment-calendar-secret'
+): Pick<AppConfig, 'piwigoCalendarPublicationSecret'> {
+  return { piwigoCalendarPublicationSecret: secret };
 }
 
 function calendarPublicationResponse(body: URLSearchParams): Response {
