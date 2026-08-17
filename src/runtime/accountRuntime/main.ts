@@ -213,6 +213,10 @@ import type {
 import { executeVerifiedAdminRoleMutation, type AdminRoleOperation } from './adminRoleMutation';
 import { replayTargetChats } from './chatArchiveReplayTargets';
 import { cleanWhatsAppAccountDisplayName, formattedPhoneNumber } from '../../platform/whatsapp/accountService';
+import { piwigoGalleryCallbackOidcConfigFromAppConfig } from '../../platform/integrations/piwigoGalleryCallback/config';
+import { PrismaPiwigoGalleryCallbackReceiptStore } from '../../platform/integrations/piwigoGalleryCallback/receiptStore';
+import { PiwigoGalleryCallbackService } from '../../platform/integrations/piwigoGalleryCallback/service';
+import { PiwigoGalleryCallbackTokenVerifier } from '../../platform/integrations/piwigoGalleryCallback/tokenVerifier';
 
 const SEND_GROUP_HISTORY_PLUGIN_ID = 'official.send-group-history';
 const COMMUNITY_PERMANENT_MEMBER_TAG_PLUGIN_ID = 'official.community-permanent-member-tag';
@@ -653,6 +657,16 @@ async function main(): Promise<void> {
     audit: new PrismaAuditLogger(prisma),
     logger
   });
+  const piwigoGalleryCallbackOidcConfig = piwigoGalleryCallbackOidcConfigFromAppConfig(config);
+  const piwigoGalleryCallback = piwigoGalleryCallbackOidcConfig
+    ? new PiwigoGalleryCallbackService({
+        whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID,
+        tokenVerifier: new PiwigoGalleryCallbackTokenVerifier(piwigoGalleryCallbackOidcConfig),
+        receipts: new PrismaPiwigoGalleryCallbackReceiptStore(prisma),
+        executeExternalAction: (actionId, body) => pluginExternalActionRegistry.execute(actionId, body),
+        audit: new PrismaAuditLogger(prisma)
+      })
+    : undefined;
   const assistantPlatformContext = async () => {
     const [
       jobCounts,
@@ -949,6 +963,7 @@ async function main(): Promise<void> {
   let officialEventsRecoverJobs: (() => Promise<unknown>) | undefined;
   const server = createServer({
     config,
+    ...(piwigoGalleryCallback ? { piwigoGalleryCallback } : {}),
     runtimeStatus: async () => {
       const refreshed = await refreshPrimaryTransportProviderFromDb('status');
       const transportStatus = refreshed.transport ?? await transport.getTransportStatus?.();

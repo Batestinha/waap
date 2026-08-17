@@ -1,7 +1,23 @@
 import cors from '@fastify/cors';
-import fastify, { type FastifyRequest } from 'fastify';
+import fastify, {
+  type FastifyError,
+  type FastifyInstance,
+  type FastifyReply,
+  type FastifyRequest
+} from 'fastify';
+import { PIWIGO_ALBUM_UPLOAD_OBSERVED_ACTION } from '@topomare/contracts';
 import { z } from 'zod';
 import type { AppConfig } from '../../platform/config/runtimeConfig';
+import {
+  PIWIGO_GALLERY_CALLBACK_BODY_LIMIT_BYTES,
+  PIWIGO_GALLERY_CALLBACK_PATH,
+  PiwigoGalleryCallbackHttpError,
+  type PiwigoGalleryCallbackService
+} from '../../platform/integrations/piwigoGalleryCallback/service';
+import {
+  PiwigoGalleryCallbackAuthenticationError,
+  type PiwigoGalleryCallbackPrincipal
+} from '../../platform/integrations/piwigoGalleryCallback/tokenVerifier';
 import type { TransportProviderRuntimeId, TransportStatusSnapshot } from '../../platform/transport/transportTypes';
 import {
   BUILTIN_TRANSPORT_PROVIDERS,
@@ -60,6 +76,7 @@ export function createServer(input: {
   config: AppConfig;
   runtimeActions?: RuntimeAdminActionRegistry | undefined;
   runtimeStatus?: (() => RuntimeStatus | Promise<RuntimeStatus>) | undefined;
+  piwigoGalleryCallback?: PiwigoGalleryCallbackService | undefined;
 }) {
   const server = fastify({ logger: false });
   void server.register(cors);
@@ -93,6 +110,9 @@ export function createServer(input: {
       return reply.code(503).send({ error: 'Runtime admin actions are not registered.' });
     }
     const { actionId } = runtimeActionParamsSchema.parse(request.params);
+    if (actionId === PIWIGO_ALBUM_UPLOAD_OBSERVED_ACTION) {
+      return reply.code(404).send({ error: 'Unknown runtime admin action.' });
+    }
     return {
       ok: true,
       actionId,
@@ -100,7 +120,73 @@ export function createServer(input: {
     };
   });
 
+  if (input.piwigoGalleryCallback) {
+    registerPiwigoGalleryCallbackRoute(server, input.piwigoGalleryCallback);
+  }
+
   return server;
+}
+
+function registerPiwigoGalleryCallbackRoute(
+  server: FastifyInstance,
+  service: PiwigoGalleryCallbackService
+): void {
+  void server.register(async (callbackRoutes: FastifyInstance) => {
+    const principals = new WeakMap<FastifyRequest, PiwigoGalleryCallbackPrincipal>();
+
+    callbackRoutes.addHook('onSend', async (_request, reply, payload) => {
+      void reply.header('cache-control', 'no-store');
+      void reply.header('pragma', 'no-cache');
+      void reply.header('x-content-type-options', 'nosniff');
+      return payload;
+    });
+
+    callbackRoutes.setErrorHandler((error: FastifyError, _request: FastifyRequest, reply: FastifyReply) => {
+      if (error instanceof PiwigoGalleryCallbackAuthenticationError) {
+        return reply.code(401).send({ error: 'unauthorized' });
+      }
+      if (error instanceof PiwigoGalleryCallbackHttpError) {
+        return reply.code(error.statusCode).send({ error: error.publicCode });
+      }
+      const fastifyError = error as { code?: string | undefined; statusCode?: number | undefined };
+      if (fastifyError.code === 'FST_ERR_CTP_BODY_TOO_LARGE' || fastifyError.statusCode === 413) {
+        return reply.code(413).send({ error: 'payload_too_large' });
+      }
+      if (fastifyError.statusCode === 400) {
+        return reply.code(400).send({ error: 'invalid_request' });
+      }
+      return reply.code(503).send({ error: 'service_unavailable' });
+    });
+
+    callbackRoutes.post(PIWIGO_GALLERY_CALLBACK_PATH, {
+      bodyLimit: PIWIGO_GALLERY_CALLBACK_BODY_LIMIT_BYTES,
+      onRequest: async (request) => {
+        const principal = await service.authenticate(request.headers.authorization);
+        service.rateLimit(principal);
+        const contentType = request.headers['content-type'];
+        if (
+          typeof contentType !== 'string'
+          || !/^application\/json(?:\s*;\s*charset=utf-8)?$/iu.test(contentType)
+        ) {
+          throw new PiwigoGalleryCallbackHttpError(415, 'unsupported_media_type');
+        }
+        const contentLength = request.headers['content-length'];
+        if (contentLength !== undefined) {
+          if (typeof contentLength !== 'string' || !/^(?:0|[1-9][0-9]*)$/u.test(contentLength)) {
+            throw new PiwigoGalleryCallbackHttpError(400, 'invalid_request');
+          }
+          if (Number(contentLength) > PIWIGO_GALLERY_CALLBACK_BODY_LIMIT_BYTES) {
+            throw new PiwigoGalleryCallbackHttpError(413, 'payload_too_large');
+          }
+        }
+        principals.set(request, principal);
+      }
+    }, async (request) => {
+      const principal = principals.get(request);
+      if (!principal) throw new PiwigoGalleryCallbackAuthenticationError();
+      return await service.process(request.body, principal);
+    });
+  });
 }
 
 export function defaultRuntimeStatus(config: AppConfig): RuntimeStatus {

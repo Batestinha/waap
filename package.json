@@ -50,6 +50,7 @@
     "language-pack:completeness": "tsx src/tools/checkLanguagePackCompleteness.ts"
   },
   "dependencies": {
+    "@topomare/contracts": "file:vendor/topomare/topomare-contracts-0.1.0-wabp.e6616d6.tgz",
     "@ant-design/pro-components": "^2.8.10",
     "@dnd-kit/core": "^6.3.1",
     "@dnd-kit/modifiers": "^6.0.1",
