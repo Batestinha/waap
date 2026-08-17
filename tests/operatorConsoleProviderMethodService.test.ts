@@ -93,6 +93,9 @@ describe('OperatorConsoleProviderMethodService', () => {
         methodName: 'rejectCommunityGroupSuggestion',
         ownerProviderId: 'baileys'
       }, {
+        methodName: 'getUserProfileNames',
+        ownerProviderId: 'whatsmeow'
+      }, {
         methodName: 'createCommunitySubgroupCandidate',
         ownerProviderId: 'baileys'
       }, {
