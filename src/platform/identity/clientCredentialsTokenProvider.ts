@@ -40,7 +40,7 @@ export class OidcClientCredentialsTokenProvider implements ClientCredentialsToke
   #pending: Promise<string> | undefined;
 
   constructor(options: ClientCredentialsTokenProviderOptions) {
-    this.#issuer = canonicalHttpsIssuer(options.issuer);
+    this.#issuer = parseCanonicalHttpsIssuer(options.issuer);
     this.#clientId = requiredIdentifier(options.clientId, 'OIDC client id');
     this.#clientSecret = requiredSecret(options.clientSecret);
     this.#fetch = options.fetch ?? fetch;
@@ -121,7 +121,7 @@ export class OidcClientCredentialsTokenProvider implements ClientCredentialsToke
   }
 }
 
-function canonicalHttpsIssuer(input: string): string {
+export function parseCanonicalHttpsIssuer(input: string): string {
   const trimmed = input.trim();
   let url: URL;
   try {
