@@ -34,6 +34,7 @@ Each `.env` or `.env.*` file selects:
 - `RUNTIME_BINDING_ID`
 - `WHATSAPP_ACCOUNT_ID`
 - `APP_PORT`
+- `ACCOUNT_RUNTIME_HOST_PORT`
 - `APP_BASE_URL`
 
 Named env files run through a distinct Compose project:
@@ -42,7 +43,21 @@ Named env files run through a distinct Compose project:
 docker compose --env-file .env.session-a -p wa-bot-session-a up -d bot
 ```
 
-Named runtimes must have unique `RUNTIME_BINDING_ID`, `WHATSAPP_ACCOUNT_ID`, `APP_PORT`, `APP_BASE_URL`, and Compose project names. One runtime binding owns one WhatsApp account; switching the selected linked-device session for that account updates the binding instead of creating another behavior layer.
+`APP_PORT` is the listener inside the account-runtime container.
+`ACCOUNT_RUNTIME_HOST_PORT` is the required, explicit host listener used by a
+gateway or host-side operator process. Compose publishes it only on
+`127.0.0.1`; it has no default and does not fall back to `APP_PORT`. Named
+runtimes must have unique `RUNTIME_BINDING_ID`, `WHATSAPP_ACCOUNT_ID`,
+`ACCOUNT_RUNTIME_HOST_PORT`, `APP_BASE_URL`, and Compose project names. One
+runtime binding owns one WhatsApp account; switching the selected linked-device
+session for that account updates the binding instead of creating another
+behavior layer.
+
+Managed allocation begins at host port `3210`. Host port `3200` is reserved for
+the central Topomare API in the production topology and must not be assigned to
+a WABP account runtime. Existing runtime env files must be given an explicit
+`ACCOUNT_RUNTIME_HOST_PORT` before their next recreate; there is no legacy env
+alias or inferred compatibility value.
 
 The default `.env` Compose project owns local `postgres` and `redis`. Named `.env.*` runtime bindings use `COMPOSE_INFRA_MODE=external` and project-scoped Docker network aliases such as `wabp-whatsapp-bot-platform-postgres` and `wabp-whatsapp-bot-platform-redis`, so they update the intended operator-console database instead of accidentally resolving another bot project's database. They also mount the same persistent volumes through `WABP_SHARED_VOLUME_PREFIX`, including WhatsApp Web feature-provider auth storage; whatsmeow device state is shared through the configured SQL store. Keep `WABP_POSTGRES_NETWORK_ALIAS`, `WABP_REDIS_NETWORK_ALIAS`, and `WABP_BOT_NETWORK_ALIAS` unique for every Compose project attached to the shared integration network.
 

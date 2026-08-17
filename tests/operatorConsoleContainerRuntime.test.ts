@@ -34,6 +34,15 @@ describe('operator console container runtime catalog', () => {
     expect(compose).toContain(`  worker:\n    <<: *wa-bot-app\n    group_add:\n      ${supplementalGroup}`);
   });
 
+  it('publishes the account runtime only through an explicit loopback host listener', () => {
+    const compose = readFileSync(path.join(process.cwd(), 'docker-compose.yml'), 'utf8');
+    const exactPublication = '"127.0.0.1:${ACCOUNT_RUNTIME_HOST_PORT:?ACCOUNT_RUNTIME_HOST_PORT is required for the loopback account-runtime listener}:${APP_PORT:-3000}"';
+
+    expect(compose).toContain(exactPublication);
+    expect(compose).not.toContain('"${APP_PORT:-3000}:${APP_PORT:-3000}"');
+    expect(compose).not.toContain('${ACCOUNT_RUNTIME_HOST_PORT:-');
+  });
+
   it('reads a RuntimeBindingConfig control with env fallback and DB override', async () => {
     const { service } = fixture({
       envText: 'WHATSAPP_ACCOUNT_ID=docker-local\nWA_LINK_METHOD=qr\n',
@@ -980,6 +989,7 @@ describe('operator console container runtime catalog', () => {
       'RUNTIME_BINDING_ID=binding-a',
       'WHATSAPP_ACCOUNT_ID=wa-account-a',
       'APP_PORT=3210',
+      'ACCOUNT_RUNTIME_HOST_PORT=3210',
       'APP_BASE_URL=http://host.docker.internal:3210',
       'WA_LOCAL_AUTH_PATH=/app/data/wwebjs_auth/sessions/account-a'
     ].join('\n'), 'utf8');
@@ -1036,6 +1046,7 @@ describe('operator console container runtime catalog', () => {
       RUNTIME_BINDING_ID: 'binding-a',
       WHATSAPP_ACCOUNT_ID: 'wa-account-a',
       APP_PORT: '3210',
+      ACCOUNT_RUNTIME_HOST_PORT: '3210',
       APP_BASE_URL: 'http://host.docker.internal:3210',
       WA_LOCAL_AUTH_PATH: '/app/data/wwebjs_auth/sessions/account-a'
     });
@@ -1045,7 +1056,7 @@ describe('operator console container runtime catalog', () => {
   it('recreates runtime bot containers so env file changes apply', async () => {
     const repoRoot = makeTempDir();
     writeFileSync(path.join(repoRoot, '.env'), 'WHATSAPP_ACCOUNT_ID=docker-local\nAPP_PORT=3000\nAPP_BASE_URL=http://bot:3000\n', 'utf8');
-    writeFileSync(path.join(repoRoot, '.env.bot-a'), 'WHATSAPP_SESSION_ID=account-a\nRUNTIME_BINDING_ID=binding-a\nWHATSAPP_ACCOUNT_ID=wa-account-a\nAPP_PORT=3210\nAPP_BASE_URL=http://host.docker.internal:3210\n', 'utf8');
+    writeFileSync(path.join(repoRoot, '.env.bot-a'), 'WHATSAPP_SESSION_ID=account-a\nRUNTIME_BINDING_ID=binding-a\nWHATSAPP_ACCOUNT_ID=wa-account-a\nAPP_PORT=3210\nACCOUNT_RUNTIME_HOST_PORT=3210\nAPP_BASE_URL=http://host.docker.internal:3210\n', 'utf8');
     const commands: Array<{ command: string; args: string[]; env?: NodeJS.ProcessEnv }> = [];
     const config = loadOperatorConsoleConfig({
       repoRoot,
@@ -1081,6 +1092,7 @@ describe('operator console container runtime catalog', () => {
         COMPOSE_INFRA_MODE: 'external',
         WHATSAPP_SESSION_ID: 'account-a',
         RUNTIME_BINDING_ID: 'binding-a',
+        ACCOUNT_RUNTIME_HOST_PORT: '3210',
         DATABASE_URL: 'postgresql://wa_bot:wa_bot@wabp-whatsapp-bot-platform-postgres:5432/wa_bot?schema=public'
       })
     });
@@ -1439,6 +1451,7 @@ describe('operator console container runtime catalog', () => {
     expect(readFileSync(envPath, 'utf8')).toContain('wabp-whatsapp-bot-platform-postgres');
     expect(readFileSync(envPath, 'utf8')).toContain('REDIS_URL=redis://wabp-whatsapp-bot-platform-redis:6379');
     expect(readFileSync(envPath, 'utf8')).toContain('APP_PORT=3210');
+    expect(readFileSync(envPath, 'utf8')).toContain('ACCOUNT_RUNTIME_HOST_PORT=3210');
     expect(readFileSync(envPath, 'utf8')).toContain('PIWIGO_WABP_NETWORK=wabp-integration');
     expect(readFileSync(envPath, 'utf8')).toContain('WABP_BOT_NETWORK_ALIAS=wabp-whatsapp-bot-platform-bot');
     expect(readFileSync(envPath, 'utf8')).toContain('WABP_POSTGRES_NETWORK_ALIAS=wabp-whatsapp-bot-platform-postgres');
@@ -1633,14 +1646,16 @@ describe('operator console container runtime catalog', () => {
       whatsAppAccountId: 'wa-15551234567-c-us',
       displayName: 'Support WA',
       envFile: '.env.bot-account-a',
-      appPort: 3200,
-      appBaseUrl: 'http://host.docker.internal:3200'
+      appPort: 3210,
+      appBaseUrl: 'http://host.docker.internal:3210'
     })]);
     expect(readFileSync(path.join(repoRoot, '.env'), 'utf8')).not.toContain('WHATSAPP_SESSION_ID=');
     const botEnv = readFileSync(path.join(repoRoot, '.env.bot-account-a'), 'utf8');
     expect(botEnv).toContain('WHATSAPP_SESSION_ID=account-a');
     expect(botEnv).toContain('RUNTIME_BINDING_ID=bot-account-a');
     expect(botEnv).toContain('WHATSAPP_ACCOUNT_ID=wa-15551234567-c-us');
+    expect(botEnv).toContain('APP_PORT=3210');
+    expect(botEnv).toContain('ACCOUNT_RUNTIME_HOST_PORT=3210');
     expect(botEnv).toContain('PIWIGO_WABP_NETWORK=wabp-integration');
     expect(botEnv).toContain('WABP_BOT_NETWORK_ALIAS=wabp-whatsapp-bot-platform-bot');
     expect(botEnv).toContain('WABP_POSTGRES_NETWORK_ALIAS=wabp-whatsapp-bot-platform-postgres');
@@ -1713,7 +1728,7 @@ describe('operator console container runtime catalog', () => {
       db,
       healthResponding: async (input) => {
         probes.push({ ...(input.host ? { host: input.host } : {}), port: input.port });
-        return input.host === 'host.docker.internal' && input.port === 3200;
+        return input.host === 'host.docker.internal' && input.port === 3210;
       }
     });
 
@@ -1721,15 +1736,15 @@ describe('operator console container runtime catalog', () => {
 
     expect(state).toMatchObject({
       envFile: '.env.bot-account-a',
-      appPort: 3201,
-      appBaseUrl: 'http://host.docker.internal:3201'
+      appPort: 3211,
+      appBaseUrl: 'http://host.docker.internal:3211'
     });
     expect(db.state.runtimeBindings).toEqual([expect.objectContaining({
       id: 'bot-account-a',
-      appPort: 3201,
-      appBaseUrl: 'http://host.docker.internal:3201'
+      appPort: 3211,
+      appBaseUrl: 'http://host.docker.internal:3211'
     })]);
-    expect(probes).toContainEqual({ host: 'host.docker.internal', port: 3200 });
+    expect(probes).toContainEqual({ host: 'host.docker.internal', port: 3210 });
   });
 
   it('rejects a linked session whose account lacks provider-verified identity evidence', async () => {

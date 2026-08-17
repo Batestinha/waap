@@ -74,7 +74,8 @@ and logout flow remains available without traversing the public gateway.
 
 Public gateway rules are ordered. First, route the exact machine callback
 `POST /integrations/piwigo/album-upload-observed` to the intended WABP account
-runtime, preserving its dedicated RS256 `Authorization` header. That route is
+runtime through its explicit loopback `ACCOUNT_RUNTIME_HOST_PORT`, preserving
+its dedicated RS256 `Authorization` header. That route is
 not an operator-console browser endpoint and must not enter the console server
 or central browser-session middleware.
 
@@ -111,3 +112,10 @@ The loopback-published container port is an upstream transport only. Its host
 header is not an accepted browser origin. DNS, certificates, gateway routing,
 and production deployment are separate operational changes from the WABP
 code rollout.
+
+For the production port plan, central Topomare owns host loopback `3200`, the
+WABP console owns host loopback `3100`, and the intended Gallery callback
+account runtime owns host loopback `3210`. Its container-internal `APP_PORT`
+may remain `3200`; set `ACCOUNT_RUNTIME_HOST_PORT=3210` and
+`APP_BASE_URL=http://host.docker.internal:3210` together when preparing that
+runtime's release env. Do not publish either listener on a non-loopback host.

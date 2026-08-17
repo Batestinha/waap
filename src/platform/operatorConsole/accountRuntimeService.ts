@@ -748,6 +748,7 @@ export class OperatorConsoleAccountRuntimeService {
           RUNTIME_BINDING_ID: binding.id,
           WHATSAPP_ACCOUNT_ID: binding.whatsAppAccountId,
           APP_PORT: String(appPort),
+          ACCOUNT_RUNTIME_HOST_PORT: String(appPort),
           APP_BASE_URL: appBaseUrl,
           WA_AUTH_STRATEGY: stringValue(dbConfig?.WA_AUTH_STRATEGY, binding.whatsAppSession.authStrategy || 'local'),
           WA_LOCAL_AUTH_PATH: stringValue(dbConfig?.WA_LOCAL_AUTH_PATH, binding.whatsAppSession.localAuthPath || whatsappSessionLocalAuthPath(binding.whatsAppSessionId)),
@@ -1362,7 +1363,7 @@ export class OperatorConsoleAccountRuntimeService {
     throw new Error(`Unable to allocate a unique bot ID for ${base}.`);
   }
 
-  private async nextAvailablePort(startPort = 3200): Promise<number> {
+  private async nextAvailablePort(startPort = 3210): Promise<number> {
     const used = new Set<number>();
     for (const envFile of this.listEnvFiles()) {
       const envMap = this.readEnvMap(envFile);
@@ -1426,6 +1427,7 @@ export class OperatorConsoleAccountRuntimeService {
       RUNTIME_BINDING_ID: runtimeBindingId,
       WHATSAPP_ACCOUNT_ID: input.whatsAppAccountId,
       APP_PORT: String(input.appPort),
+      ACCOUNT_RUNTIME_HOST_PORT: String(input.appPort),
       APP_BASE_URL: input.appBaseUrl ?? `http://host.docker.internal:${input.appPort}`,
       WA_AUTH_STRATEGY: 'local',
       WA_LOCAL_AUTH_PATH: input.waLocalAuthPath ?? whatsappSessionLocalAuthPath(input.whatsAppSessionId),
@@ -1439,6 +1441,7 @@ export class OperatorConsoleAccountRuntimeService {
       RUNTIME_BINDING_ID: runtimeBindingId,
       WHATSAPP_ACCOUNT_ID: input.whatsAppAccountId,
       APP_PORT: String(input.appPort),
+      ACCOUNT_RUNTIME_HOST_PORT: String(input.appPort),
       APP_BASE_URL: input.appBaseUrl ?? `http://host.docker.internal:${input.appPort}`,
       WA_AUTH_STRATEGY: 'local',
       WA_LOCAL_AUTH_PATH: input.waLocalAuthPath ?? whatsappSessionLocalAuthPath(input.whatsAppSessionId),
