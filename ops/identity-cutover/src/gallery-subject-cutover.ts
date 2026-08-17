@@ -34,6 +34,25 @@ const LEGACY_GALLERY_PLUGIN_DATA_PREFIXES = [
   'registration-otp:'
 ] as const;
 
+const LEGACY_GALLERY_TABLES = [
+  'gallery_link_request_scopes',
+  'gallery_link_requests',
+  'gallery_registration_otps',
+  'gallery_legacy_imports'
+] as const;
+
+const SUBJECT_CUTOVER_TRIGGERS = [
+  'gallery_upload_drafts_require_subject_insert',
+  'gallery_upload_drafts_immutable_subject',
+  'gallery_upload_batches_require_subject_insert',
+  'gallery_upload_batches_immutable_subject',
+  'gallery_upload_batches_no_terminal_revival',
+  'gallery_active_batch_identities_require_live_subject',
+  'gallery_upload_batch_files_require_v4_attempt_insert',
+  'gallery_upload_batch_files_require_v4_attempt_update',
+  'gallery_upload_batch_files_immutable_attempt'
+] as const;
+
 const postgresReceiptSchema = z.object({
   schemaVersion: z.literal(1),
   receiptType: z.literal('WABP_POSTGRES_LOGICAL_SNAPSHOT'),
@@ -543,6 +562,80 @@ async function applyMigrationToStores(input: {
       if (transactionOpen) {
         try { db.exec('ROLLBACK;'); } catch { /* transaction cleanup */ }
       }
+      throw error;
+    } finally {
+      db.close();
+    }
+  }
+  if (input.commit) {
+    verifyGallerySubjectCutoverStores(input.stores);
+  }
+}
+
+export function verifyGallerySubjectCutoverStores(
+  stores: readonly { accountId: string; path: string }[]
+): void {
+  for (const store of stores) {
+    const db = new DatabaseSync(store.path, { readOnly: true });
+    try {
+      db.exec('PRAGMA query_only = ON; BEGIN;');
+      const receipt = db.prepare(
+        'SELECT COUNT(*) AS count FROM _plugin_database_migrations WHERE name = ?'
+      ).get(GALLERY_SUBJECT_CUTOVER_MIGRATION) as { count?: number | bigint } | undefined;
+      if (Number(receipt?.count ?? 0) !== 1) {
+        throw new GallerySubjectCutoverError(
+          `Gallery store ${store.accountId} has no unique schema-011 migration receipt.`
+        );
+      }
+
+      for (const table of ['gallery_upload_drafts', 'gallery_upload_batches'] as const) {
+        const columns = new Set(
+          (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name?: unknown }>)
+            .map((row) => row.name)
+            .filter((name): name is string => typeof name === 'string')
+        );
+        if (
+          !columns.has('topomare_user_id')
+          || !columns.has('piwigo_user_id')
+          || columns.has('piwigo_linked_wid')
+        ) {
+          throw new GallerySubjectCutoverError(
+            `Gallery store ${store.accountId} has an invalid schema-011 subject projection.`
+          );
+        }
+      }
+
+      const forbiddenTables = db.prepare(`
+        SELECT name
+          FROM sqlite_schema
+         WHERE type = 'table'
+           AND name IN (${LEGACY_GALLERY_TABLES.map(() => '?').join(', ')})
+         ORDER BY name
+      `).all(...LEGACY_GALLERY_TABLES) as Array<{ name?: unknown }>;
+      if (forbiddenTables.length !== 0) {
+        throw new GallerySubjectCutoverError(
+          `Gallery store ${store.accountId} still contains a removed legacy identity table.`
+        );
+      }
+
+      const installedTriggers = new Set(
+        (db.prepare(`
+          SELECT name
+            FROM sqlite_schema
+           WHERE type = 'trigger'
+             AND name IN (${SUBJECT_CUTOVER_TRIGGERS.map(() => '?').join(', ')})
+        `).all(...SUBJECT_CUTOVER_TRIGGERS) as Array<{ name?: unknown }>)
+          .map((row) => row.name)
+          .filter((name): name is string => typeof name === 'string')
+      );
+      if (SUBJECT_CUTOVER_TRIGGERS.some((name) => !installedTriggers.has(name))) {
+        throw new GallerySubjectCutoverError(
+          `Gallery store ${store.accountId} is missing a schema-011 integrity trigger.`
+        );
+      }
+      db.exec('COMMIT;');
+    } catch (error) {
+      try { db.exec('ROLLBACK;'); } catch { /* read-only cleanup */ }
       throw error;
     } finally {
       db.close();

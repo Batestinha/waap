@@ -13,6 +13,7 @@ import {
   preflightGallerySubjectCutover,
   resolveReviewedGalleryStores,
   reviewedBotQueueNames,
+  verifyGallerySubjectCutoverStores,
   type GallerySubjectCutoverArtifacts,
   type GallerySubjectCutoverDependencies,
   type GallerySubjectCutoverPostgresState
@@ -212,6 +213,33 @@ describe('reviewed Gallery store path confinement', () => {
   });
 });
 
+describe('Gallery schema-011 post-apply verification', () => {
+  it('accepts the complete subject projection and integrity-trigger set', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'gallery-cutover-verify-'));
+    temporaryDirectories.push(root);
+    const databasePath = join(root, 'gallery.sqlite');
+    createVerifiedSubjectCutoverStore(databasePath);
+
+    expect(() => verifyGallerySubjectCutoverStores([
+      { accountId: 'account-1', path: databasePath }
+    ])).not.toThrow();
+  });
+
+  it('fails closed when a committed store is missing one integrity trigger', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'gallery-cutover-verify-'));
+    temporaryDirectories.push(root);
+    const databasePath = join(root, 'gallery.sqlite');
+    createVerifiedSubjectCutoverStore(databasePath);
+    const db = new DatabaseSync(databasePath);
+    db.exec('DROP TRIGGER gallery_upload_batch_files_immutable_attempt;');
+    db.close();
+
+    expect(() => verifyGallerySubjectCutoverStores([
+      { accountId: 'account-1', path: databasePath }
+    ])).toThrow(/missing a schema-011 integrity trigger/u);
+  });
+});
+
 function cutoverArtifacts(): GallerySubjectCutoverArtifacts {
   const postgresReceiptCanonicalPayload = canonicalJson({
     schemaVersion: 1,
@@ -272,4 +300,44 @@ function postgresState(
 
 function sha256(value: string): string {
   return createHash('sha256').update(value).digest('hex');
+}
+
+function createVerifiedSubjectCutoverStore(databasePath: string): void {
+  const db = new DatabaseSync(databasePath);
+  db.exec(`
+    CREATE TABLE _plugin_database_migrations (name TEXT NOT NULL, appliedAt TEXT NOT NULL);
+    INSERT INTO _plugin_database_migrations VALUES (
+      '011_topomare_subject_cutover.sql',
+      '2026-08-17T16:00:00.000Z'
+    );
+    CREATE TABLE gallery_upload_drafts (
+      id TEXT,
+      topomare_user_id TEXT,
+      piwigo_user_id INTEGER
+    );
+    CREATE TABLE gallery_upload_batches (
+      id TEXT,
+      topomare_user_id TEXT,
+      piwigo_user_id INTEGER
+    );
+    CREATE TRIGGER gallery_upload_drafts_require_subject_insert
+      BEFORE INSERT ON gallery_upload_drafts BEGIN SELECT 1; END;
+    CREATE TRIGGER gallery_upload_drafts_immutable_subject
+      BEFORE UPDATE ON gallery_upload_drafts BEGIN SELECT 1; END;
+    CREATE TRIGGER gallery_upload_batches_require_subject_insert
+      BEFORE INSERT ON gallery_upload_batches BEGIN SELECT 1; END;
+    CREATE TRIGGER gallery_upload_batches_immutable_subject
+      BEFORE UPDATE ON gallery_upload_batches BEGIN SELECT 1; END;
+    CREATE TRIGGER gallery_upload_batches_no_terminal_revival
+      BEFORE UPDATE ON gallery_upload_batches BEGIN SELECT 1; END;
+    CREATE TRIGGER gallery_active_batch_identities_require_live_subject
+      BEFORE DELETE ON gallery_upload_batches BEGIN SELECT 1; END;
+    CREATE TRIGGER gallery_upload_batch_files_require_v4_attempt_insert
+      AFTER INSERT ON gallery_upload_drafts BEGIN SELECT 1; END;
+    CREATE TRIGGER gallery_upload_batch_files_require_v4_attempt_update
+      AFTER UPDATE ON gallery_upload_drafts BEGIN SELECT 1; END;
+    CREATE TRIGGER gallery_upload_batch_files_immutable_attempt
+      AFTER DELETE ON gallery_upload_drafts BEGIN SELECT 1; END;
+  `);
+  db.close();
 }
