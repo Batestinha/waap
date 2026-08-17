@@ -2,7 +2,9 @@ import { z } from 'zod';
 
 export const DOAS_POLL_SERVICE_ID = 'official.doas.poll.v1';
 export const DOAS_POLL_PUBLISH_METHOD = 'publish';
+export const DOAS_POLL_PUBLISH_TIMEOUT_MS = 90_000;
 export const DOAS_POLL_RECONCILE_METHOD = 'reconcilePoll';
+export const DOAS_POLL_RECONCILE_TIMEOUT_MS = 45_000;
 export const DOAS_POLL_IDEMPOTENCY_KEY_MAX_BYTES = 512;
 
 const doasPollIdempotencyKeySchema = z.string()

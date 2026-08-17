@@ -258,6 +258,8 @@ describe('official.poll-assistant ballot mapping and lifecycle', () => {
     const publishRegistration = registrations[0]!.methods.find(
       (method) => method.name === 'publish'
     )!;
+    // Test-only override: production Doas methods no longer inherit the registry default.
+    (publishRegistration as { timeoutMs: number }).timeoutMs = 5;
     const originalPublish = publishRegistration.handler;
     const publishHandler = vi.fn(originalPublish);
     publishRegistration.handler = publishHandler;
@@ -283,7 +285,7 @@ describe('official.poll-assistant ballot mapping and lifecycle', () => {
       },
       audit,
       logger,
-      defaultTimeoutMs: 5
+      defaultTimeoutMs: 60_000
     });
     serviceRegistry.register({ manifest: pollAssistantManifest }, undefined);
     serviceRegistry.register({ manifest: doasManifest }, registrations);

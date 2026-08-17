@@ -23,7 +23,9 @@ import { parseDoasConfig } from './config';
 import { DOAS_PLUGIN_ID } from './manifest';
 import {
   DOAS_POLL_PUBLISH_METHOD,
+  DOAS_POLL_PUBLISH_TIMEOUT_MS,
   DOAS_POLL_RECONCILE_METHOD,
+  DOAS_POLL_RECONCILE_TIMEOUT_MS,
   DOAS_POLL_SERVICE_ID,
   doasPollPublishInputSchema,
   doasPollPublishOutputSchema,
@@ -186,12 +188,14 @@ type DoasPollServiceRegistration = {
   methods: [{
     name: typeof DOAS_POLL_PUBLISH_METHOD;
     access: 'mutation';
+    timeoutMs: typeof DOAS_POLL_PUBLISH_TIMEOUT_MS;
     inputSchema: typeof doasPollPublishInputSchema;
     outputSchema: typeof doasPollPublishOutputSchema;
     handler(input: DoasPollPublishInput, call: PluginServiceCallContext): Promise<OutboundSendResult>;
   }, {
     name: typeof DOAS_POLL_RECONCILE_METHOD;
     access: 'read';
+    timeoutMs: typeof DOAS_POLL_RECONCILE_TIMEOUT_MS;
     inputSchema: typeof doasPollReconcileInputSchema;
     outputSchema: typeof doasPollReconcileOutputSchema;
     handler(input: DoasPollReconcileInput, call: PluginServiceCallContext): Promise<PollSendReceipt>;
@@ -206,6 +210,7 @@ export function registerDoasServices(
     methods: [{
       name: DOAS_POLL_PUBLISH_METHOD,
       access: 'mutation' as const,
+      timeoutMs: DOAS_POLL_PUBLISH_TIMEOUT_MS,
       inputSchema: doasPollPublishInputSchema,
       outputSchema: doasPollPublishOutputSchema,
       handler: async (input: DoasPollPublishInput, call: PluginServiceCallContext) => {
@@ -263,6 +268,7 @@ export function registerDoasServices(
     }, {
       name: DOAS_POLL_RECONCILE_METHOD,
       access: 'read' as const,
+      timeoutMs: DOAS_POLL_RECONCILE_TIMEOUT_MS,
       inputSchema: doasPollReconcileInputSchema,
       outputSchema: doasPollReconcileOutputSchema,
       handler: async (input: DoasPollReconcileInput, call: PluginServiceCallContext) => {

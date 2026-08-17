@@ -3,7 +3,9 @@ import { doasConfigSchema } from './config';
 import { doasMessages } from './messages';
 import {
   DOAS_POLL_PUBLISH_METHOD,
+  DOAS_POLL_PUBLISH_TIMEOUT_MS,
   DOAS_POLL_RECONCILE_METHOD,
+  DOAS_POLL_RECONCILE_TIMEOUT_MS,
   DOAS_POLL_SERVICE_ID
 } from './serviceApi';
 
@@ -202,11 +204,13 @@ export const doasManifest: PluginManifest = {
     methods: [{
       name: DOAS_POLL_PUBLISH_METHOD,
       access: 'mutation',
+      timeoutMs: DOAS_POLL_PUBLISH_TIMEOUT_MS,
       description: 'Publish a WhatsApp poll after doas configuration, capability, and content-limit checks.'
     }, {
       name: DOAS_POLL_RECONCILE_METHOD,
       access: 'read',
       availability: 'installed',
+      timeoutMs: DOAS_POLL_RECONCILE_TIMEOUT_MS,
       description: 'Read the authoritative whatsmeow receipt for an idempotent poll publication.'
     }]
   }],

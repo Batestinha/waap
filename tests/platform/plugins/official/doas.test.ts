@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { EnrollmentStatus } from '@prisma/client';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { planDoasActions } from '../../../../src/plugins/official/doas/actionPlanner';
 import { registerDoasAssistantTools } from '../../../../src/plugins/official/doas/assistantTools';
 import { DOAS_ACTIONS, DOAS_COMMAND_METADATA } from '../../../../src/plugins/official/doas/commands';
@@ -13,6 +13,10 @@ import {
 } from '../../../../src/plugins/official/doas/service';
 import {
   DOAS_POLL_IDEMPOTENCY_KEY_MAX_BYTES,
+  DOAS_POLL_PUBLISH_METHOD,
+  DOAS_POLL_PUBLISH_TIMEOUT_MS,
+  DOAS_POLL_RECONCILE_METHOD,
+  DOAS_POLL_RECONCILE_TIMEOUT_MS,
   doasPollPublishInputSchema
 } from '../../../../src/plugins/official/doas/serviceApi';
 import { resolveDoasFanoutTargets } from '../../../../src/plugins/official/doas/targetResolver';
@@ -25,6 +29,10 @@ import { filterAvailableHelpCommands } from '../../../../src/adminBot/router/hel
 import { IdentityAddressTestDouble, identityAddressResolution } from '../../../identityAddressTestDouble';
 
 describe('official.doas', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it('validates its manifest and default config', () => {
     expect(() => validatePluginManifest(doasManifest)).not.toThrow();
     expect(doasManifest.version).toBe('0.3.0');
@@ -44,6 +52,40 @@ describe('official.doas', () => {
         includeParentByDefault: false
       }
     });
+  });
+
+  it('keeps declared and registered poll service deadlines aligned', () => {
+    const declared = doasManifest.services
+      ?.find((service) => service.serviceId === 'official.doas.poll.v1')
+      ?.methods;
+    const registered = registerDoasServices({
+      platform: { transport: new MockTransportAdapter() },
+      audit: { record: vi.fn().mockResolvedValue(undefined) },
+      enabledFor: vi.fn().mockResolvedValue(true),
+      configFor: vi.fn().mockResolvedValue({ enabled: true }),
+      coveredGroupsForScope: vi.fn().mockResolvedValue([])
+    } as never)[0]?.methods;
+
+    expect(declared).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        name: DOAS_POLL_PUBLISH_METHOD,
+        timeoutMs: DOAS_POLL_PUBLISH_TIMEOUT_MS
+      }),
+      expect.objectContaining({
+        name: DOAS_POLL_RECONCILE_METHOD,
+        timeoutMs: DOAS_POLL_RECONCILE_TIMEOUT_MS
+      })
+    ]));
+    expect(registered).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        name: DOAS_POLL_PUBLISH_METHOD,
+        timeoutMs: DOAS_POLL_PUBLISH_TIMEOUT_MS
+      }),
+      expect.objectContaining({
+        name: DOAS_POLL_RECONCILE_METHOD,
+        timeoutMs: DOAS_POLL_RECONCILE_TIMEOUT_MS
+      })
+    ]));
   });
 
   it('normalizes and bounds poll publish idempotency keys by UTF-8 bytes', () => {
@@ -898,6 +940,134 @@ describe('official.doas', () => {
     expect(sendPoll).not.toHaveBeenCalled();
   });
 
+  it('allows poll capability preflight to exceed the registry default deadline', async () => {
+    vi.useFakeTimers();
+    const transport = new MockTransportAdapter();
+    const originalGetGroupCapabilities = transport.getGroupCapabilities.bind(transport);
+    let markCapabilityEntered!: () => void;
+    const capabilityEntered = new Promise<void>((resolve) => {
+      markCapabilityEntered = resolve;
+    });
+    const getGroupCapabilities = vi.spyOn(transport, 'getGroupCapabilities').mockImplementation(async () => {
+      markCapabilityEntered();
+      await new Promise<void>((resolve) => setTimeout(resolve, 10_001));
+      return originalGetGroupCapabilities();
+    });
+    const sendPoll = vi.spyOn(transport, 'sendPoll');
+    const audit = { record: vi.fn().mockResolvedValue(undefined) };
+    const registrations = registerDoasServices({
+      platform: { transport },
+      audit,
+      enabledFor: vi.fn().mockResolvedValue(true),
+      configFor: vi.fn().mockResolvedValue({ enabled: true }),
+      coveredGroupsForScope: vi.fn().mockResolvedValue([{
+        scopeId: 'scope-1',
+        groupId: 'group-id',
+        groupWid: 'group@g.us',
+        managementMode: 'MANAGE'
+      }])
+    } as never);
+    const registry = new PluginServiceRegistry({
+      pluginManager: { isEnabled: vi.fn().mockResolvedValue(true) },
+      identityAddresses: {
+        resolveStableIdentityById: vi.fn(async (identityId: string) =>
+          identityAddressResolution(
+            'admin@c.us',
+            ['admin@c.us'],
+            undefined,
+            undefined,
+            identityId
+          ))
+      },
+      audit,
+      logger,
+      defaultTimeoutMs: 10_000
+    });
+    registry.register({ manifest: doasManifest }, registrations);
+
+    const call = registry.forPlugin('official.poll-assistant').call({
+      serviceId: 'official.doas.poll.v1',
+      method: DOAS_POLL_PUBLISH_METHOD,
+      scopeId: 'scope-1',
+      actorIdentityId: 'identity-admin',
+      groupId: 'group-id',
+      groupWid: 'group@g.us',
+      input: {
+        groupWid: 'group@g.us',
+        question: 'Climbing?',
+        options: ['Yes', 'No']
+      }
+    });
+
+    await capabilityEntered;
+    await vi.advanceTimersByTimeAsync(10_001);
+    await expect(call).resolves.toMatchObject({ messageId: expect.any(String) });
+    expect(getGroupCapabilities).toHaveBeenCalledTimes(1);
+    expect(sendPoll).toHaveBeenCalledTimes(1);
+  });
+
+  it('allows poll receipt reconciliation to exceed the registry default deadline', async () => {
+    vi.useFakeTimers();
+    let markReceiptReadEntered!: () => void;
+    const receiptReadEntered = new Promise<void>((resolve) => {
+      markReceiptReadEntered = resolve;
+    });
+    const getPollSendReceipt = vi.fn(async () => {
+      markReceiptReadEntered();
+      await new Promise<void>((resolve) => setTimeout(resolve, 10_001));
+      return { status: 'absent' as const, providerId: 'whatsmeow' };
+    });
+    const transport = Object.assign(new MockTransportAdapter(), { getPollSendReceipt });
+    const audit = { record: vi.fn().mockResolvedValue(undefined) };
+    const registrations = registerDoasServices({
+      platform: { transport },
+      audit,
+      enabledFor: vi.fn().mockResolvedValue(true),
+      configFor: vi.fn().mockResolvedValue({ enabled: true }),
+      coveredGroupsForScope: vi.fn().mockResolvedValue([{
+        scopeId: 'scope-1',
+        groupId: 'group-id',
+        groupWid: 'group@g.us',
+        managementMode: 'MANAGE'
+      }])
+    } as never);
+    const registry = new PluginServiceRegistry({
+      pluginManager: { isEnabled: vi.fn().mockResolvedValue(true) },
+      identityAddresses: {
+        resolveStableIdentityById: vi.fn(async (identityId: string) =>
+          identityAddressResolution(
+            'admin@c.us',
+            ['admin@c.us'],
+            undefined,
+            undefined,
+            identityId
+          ))
+      },
+      audit,
+      logger,
+      defaultTimeoutMs: 10_000
+    });
+    registry.register({ manifest: doasManifest }, registrations);
+
+    const call = registry.forPlugin('official.poll-assistant').call({
+      serviceId: 'official.doas.poll.v1',
+      method: DOAS_POLL_RECONCILE_METHOD,
+      scopeId: 'scope-1',
+      actorIdentityId: 'identity-admin',
+      groupId: 'group-id',
+      groupWid: 'group@g.us',
+      input: {
+        groupWid: 'group@g.us',
+        idempotencyKey: 'poll-assistant:publish:poll-1:round:1'
+      }
+    });
+
+    await receiptReadEntered;
+    await vi.advanceTimersByTimeAsync(10_001);
+    await expect(call).resolves.toEqual({ status: 'absent', providerId: 'whatsmeow' });
+    expect(getPollSendReceipt).toHaveBeenCalledTimes(1);
+  });
+
   it('quiesces a timed-out deferred authorization preflight before poll delivery', async () => {
     let releaseGroupLookup!: () => void;
     const groupLookup = new Promise<void>((resolve) => {
@@ -926,6 +1096,8 @@ describe('official.doas', () => {
       })
     } as never);
     const publish = registrations[0]!.methods.find((method) => method.name === 'publish')!;
+    // Test-only override: production Doas methods no longer inherit the registry default.
+    (publish as { timeoutMs: number }).timeoutMs = 5;
     const originalPublish = publish.handler;
     publish.handler = async (input, call) => {
       call.signal?.addEventListener('abort', observedAbort, { once: true });
@@ -945,7 +1117,7 @@ describe('official.doas', () => {
       },
       audit,
       logger,
-      defaultTimeoutMs: 5
+      defaultTimeoutMs: 60_000
     });
     registry.register({ manifest: doasManifest }, registrations);
 
