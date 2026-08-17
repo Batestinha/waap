@@ -159,7 +159,10 @@ substitute for database backups.
    Review that report's exact `planSha256`. Apply reparses all private artifacts,
    repeats the complete preflight, rehearses schema 011 inside a rolled-back
    transaction on every store, repeats the preflight again, and only then applies
-   the migration. The apply timestamp has no clock default:
+   the migration. After the commits, it reopens every reviewed store read-only
+   and verifies the unique migration receipt, new subject columns, removed
+   legacy tables, and complete integrity-trigger set. The apply timestamp has no
+   clock default:
 
    ```sh
    npm run cutover-gallery-subject -- \
@@ -177,6 +180,11 @@ substitute for database backups.
 
    Normal bot and worker startup deliberately refuse to apply schema 011. Keep
    them stopped until this operator-owned step succeeds for every reviewed store.
+   Independent SQLite files cannot share one atomic transaction. If applying or
+   post-verifying any store fails, treat the whole cutover as failed: keep every
+   writer stopped, restore WABP PostgreSQL and the complete Gallery store set
+   from the same pre-cutover capture epoch, and repeat the reviewed dry-run. Do
+   not continue from a partially migrated set or retry only one store.
 
 The identity-link import in steps 5–6 is deliberately all-create on its first apply: any pre-existing same-issuer link is
 rejected. An idempotent replay is accepted only when every desired link already
