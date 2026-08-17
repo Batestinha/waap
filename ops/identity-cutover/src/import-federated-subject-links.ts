@@ -1,33 +1,68 @@
-import { chmod, readFile, writeFile } from 'node:fs/promises';
+#!/usr/bin/env node
+import { createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { PrismaClient } from '@prisma/client';
-import { Sha256Schema } from '@topomare/contracts';
+import {
+  canonicalJson,
+  IdentityLedgerImportExpectationsV1Schema,
+  IdentityMigrationLedgerV2Schema,
+  Sha256Schema
+} from '@topomare/contracts';
+import {
+  preflightNewPrivateArtifactDestination,
+  readCaptureEpochManifest,
+  readPrivateCanonicalArtifact,
+  writeNewPrivateArtifact
+} from '@topomare/migration-tools';
 import { z } from 'zod';
 import {
   runFederatedSubjectLinkImport,
   verifyIdentityLedgerArtifact
 } from './federated-subject-link-importer.js';
 
+const MAX_LEDGER_BYTES = 256 * 1024 * 1024;
+const MAX_SIGNATURE_BYTES = 64 * 1024;
+const MAX_KEY_BYTES = 64 * 1024;
+const MAX_EXPECTATIONS_BYTES = 1024 * 1024;
+const MAX_DATABASE_URL_BYTES = 16 * 1024;
+
 const cliOptionsSchema = z.object({
   mode: z.enum(['dry-run', 'apply']),
+  captureEpochManifestPath: z.string().min(1),
   ledgerPath: z.string().min(1),
   signaturePath: z.string().min(1),
   publicKeyPath: z.string().min(1),
-  expectedKeyId: z.string().min(1).max(255),
-  expectedIssuer: z.string().url(),
-  expectedWabpSourceDigest: Sha256Schema,
+  expectationsPath: z.string().min(1),
+  databaseUrlFile: z.string().min(1),
+  expectedPlanSha256: Sha256Schema.optional(),
   reportPath: z.string().min(1)
-}).strict();
+}).strict().superRefine((value, context) => {
+  if (value.mode === 'dry-run' && value.expectedPlanSha256 !== undefined) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['expectedPlanSha256'],
+      message: '--expected-plan-sha256 is forbidden with --dry-run'
+    });
+  }
+  if (value.mode === 'apply' && value.expectedPlanSha256 === undefined) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['expectedPlanSha256'],
+      message: '--expected-plan-sha256 is required with --apply'
+    });
+  }
+});
 
 type CliOptions = z.infer<typeof cliOptionsSchema>;
 
 const valueFlags = {
+  '--capture-epoch-manifest': 'captureEpochManifestPath',
   '--ledger': 'ledgerPath',
   '--signature': 'signaturePath',
   '--public-key': 'publicKeyPath',
-  '--expected-key-id': 'expectedKeyId',
-  '--expected-issuer': 'expectedIssuer',
-  '--expected-wabp-source-digest': 'expectedWabpSourceDigest',
+  '--expectations': 'expectationsPath',
+  '--database-url-file': 'databaseUrlFile',
+  '--expected-plan-sha256': 'expectedPlanSha256',
   '--report': 'reportPath'
 } as const;
 
@@ -64,55 +99,113 @@ export function parseCliArguments(argv: readonly string[]): CliOptions {
   return cliOptionsSchema.parse(values);
 }
 
-async function readJson(path: string): Promise<unknown> {
-  return JSON.parse(await readFile(path, 'utf8')) as unknown;
+interface ImportCliDependencies {
+  createDb(databaseUrl: string): PrismaClient;
+  writeStdout(message: string): void;
 }
 
-async function main(): Promise<void> {
-  const options = parseCliArguments(process.argv.slice(2));
-  z.string().min(1, 'DATABASE_URL is required in the environment.').parse(process.env.DATABASE_URL);
+const defaultDependencies: ImportCliDependencies = {
+  createDb: (databaseUrl) => new PrismaClient({ datasources: { db: { url: databaseUrl } } }),
+  writeStdout: (message) => process.stdout.write(message)
+};
 
-  const [ledgerInput, signatureInput, publicKey] = await Promise.all([
-    readJson(options.ledgerPath),
-    readJson(options.signaturePath),
-    readFile(options.publicKeyPath, 'utf8')
-  ]);
-  const artifact = verifyIdentityLedgerArtifact({
+export async function runImportCli(
+  argv: readonly string[],
+  dependencies: ImportCliDependencies = defaultDependencies
+): Promise<void> {
+  const options = parseCliArguments(argv);
+  const captureEpoch = await readCaptureEpochManifest(options.captureEpochManifestPath);
+  const [ledgerArtifact, signatureArtifact, publicKeyArtifact, expectationsArtifact] =
+    await Promise.all([
+      readPrivateCanonicalArtifact({ path: options.ledgerPath, maximumBytes: MAX_LEDGER_BYTES }),
+      readPrivateCanonicalArtifact({
+        path: options.signaturePath,
+        maximumBytes: MAX_SIGNATURE_BYTES
+      }),
+      readPrivateCanonicalArtifact({ path: options.publicKeyPath, maximumBytes: MAX_KEY_BYTES }),
+      readPrivateCanonicalArtifact({
+        path: options.expectationsPath,
+        maximumBytes: MAX_EXPECTATIONS_BYTES
+      })
+    ]);
+  const ledgerInput = parseCanonicalJson(
+    ledgerArtifact.canonicalPayload,
+    IdentityMigrationLedgerV2Schema
+  );
+  const signatureInput = parseCanonicalJson(signatureArtifact.canonicalPayload, z.unknown());
+  const expectationsInput = parseCanonicalJson(
+    expectationsArtifact.canonicalPayload,
+    IdentityLedgerImportExpectationsV1Schema
+  );
+  const artifactInput = {
     ledgerInput,
     signatureInput,
-    publicKey,
-    expectations: {
-      expectedIssuer: options.expectedIssuer,
-      expectedKeyId: options.expectedKeyId,
-      expectedWabpSourceDigest: options.expectedWabpSourceDigest
-    }
-  });
+    publicKey: publicKeyArtifact.canonicalPayload,
+    expectationsInput,
+    captureEpochManifestSha256: captureEpoch.sha256
+  };
+  verifyIdentityLedgerArtifact(artifactInput);
 
-  const db = new PrismaClient();
+  await preflightNewPrivateArtifactDestination(options.reportPath);
+  const databaseUrl = parseDatabaseUrl((await readPrivateCanonicalArtifact({
+    path: options.databaseUrlFile,
+    maximumBytes: MAX_DATABASE_URL_BYTES
+  })).canonicalPayload);
+  const db = dependencies.createDb(databaseUrl);
   try {
     const report = await runFederatedSubjectLinkImport({
       db,
-      artifact,
-      mode: options.mode
+      artifactInput,
+      mode: options.mode,
+      ...(options.expectedPlanSha256 === undefined
+        ? {}
+        : { expectedPlanSha256: options.expectedPlanSha256 })
     });
-    await writeFile(options.reportPath, `${JSON.stringify(report, null, 2)}\n`, {
-      encoding: 'utf8',
-      mode: 0o600
+    const payload = canonicalJson(report);
+    await writeNewPrivateArtifact({
+      path: options.reportPath,
+      canonicalPayload: payload,
+      expectedSha256: createHash('sha256').update(payload, 'utf8').digest('hex')
     });
-    await chmod(options.reportPath, 0o600);
-    process.stdout.write(
-      `WABP federated-subject ${options.mode} completed; plan ${report.planSha256}, report ${options.reportPath}.\n`
-    );
   } finally {
     await db.$disconnect();
   }
+  dependencies.writeStdout('WABP identity-cutover report written securely\n');
+}
+
+function parseCanonicalJson<Schema extends z.ZodTypeAny>(
+  payload: string,
+  schema: Schema
+): z.infer<Schema> {
+  let input: unknown;
+  try {
+    input = JSON.parse(payload) as unknown;
+  } catch {
+    throw new Error('A reviewed identity-cutover artifact is invalid.');
+  }
+  const value = schema.parse(input);
+  if (canonicalJson(value) !== payload) {
+    throw new Error('A reviewed identity-cutover artifact is not canonical JSON.');
+  }
+  return value;
+}
+
+function parseDatabaseUrl(payload: string): string {
+  const value = payload.trim();
+  if (value.length === 0 || value.includes('\n') || value.includes('\r')) {
+    throw new Error('The private cutover database URL is invalid.');
+  }
+  const parsed = new URL(value);
+  if (parsed.protocol !== 'postgres:' && parsed.protocol !== 'postgresql:') {
+    throw new Error('The private cutover database URL must use PostgreSQL.');
+  }
+  return value;
 }
 
 const entrypoint = process.argv[1];
 if (entrypoint && import.meta.url === pathToFileURL(entrypoint).href) {
-  main().catch((error: unknown) => {
-    const message = error instanceof Error ? error.message : String(error);
-    process.stderr.write(`WABP federated-subject import failed: ${message}\n`);
+  runImportCli(process.argv.slice(2)).catch(() => {
+    process.stderr.write('WABP identity-cutover import failed\n');
     process.exitCode = 1;
   });
 }

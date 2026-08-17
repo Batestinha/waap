@@ -1,26 +1,20 @@
 import { createHash } from 'node:crypto';
 import {
   Prisma,
-  type FederatedSubjectLink,
   type PrismaClient
 } from '@prisma/client';
 import {
   canonicalJson,
-  IdentityMigrationLedgerV1Schema,
-  Sha256Schema,
-  type IdentityMigrationLedgerV1
+  IdentityLedgerImportExpectationsV1Schema,
+  IdentityMigrationLedgerV2Schema,
+  type IdentityLedgerImportExpectationsV1,
+  type IdentityMigrationLedgerV2
 } from '@topomare/contracts';
 import {
+  publicKeySpkiSha256,
   verifyLedgerSignature,
   type DetachedLedgerSignature
 } from '@topomare/migration-tools';
-import { z } from 'zod';
-
-const expectedArtifactSchema = z.object({
-  expectedIssuer: z.string().url(),
-  expectedKeyId: z.string().min(1).max(255),
-  expectedWabpSourceDigest: Sha256Schema
-}).strict();
 
 const IMPORT_LOCK_NAMESPACE = 9_465_217;
 const QUERY_CHUNK_SIZE = 5_000;
@@ -29,7 +23,8 @@ const MAX_SERIALIZABLE_ATTEMPTS = 3;
 export type FederatedSubjectLinkImportErrorCode =
   | 'EXPECTED_ISSUER_MISMATCH'
   | 'EXPECTED_KEY_MISMATCH'
-  | 'EXPECTED_WABP_DIGEST_MISMATCH'
+  | 'EXPECTED_ARTIFACT_MISMATCH'
+  | 'CAPTURE_EPOCH_MISMATCH'
   | 'LEDGER_IDENTITY_CONFLICT'
   | 'UNKNOWN_IDENTITY'
   | 'UNKNOWN_SCOPE'
@@ -37,7 +32,10 @@ export type FederatedSubjectLinkImportErrorCode =
   | 'IDENTITY_LINK_COLLISION'
   | 'REVOKED_LINK'
   | 'UNDECLARED_ACTIVE_LINK'
+  | 'UNPROVEN_EXISTING_LINK'
+  | 'REPLAY_DIVERGED'
   | 'LOCAL_STATE_CHANGED'
+  | 'PLAN_APPROVAL_MISMATCH'
   | 'AUDIT_COLLISION';
 
 export class FederatedSubjectLinkImportError extends Error {
@@ -52,23 +50,32 @@ export class FederatedSubjectLinkImportError extends Error {
 }
 
 export interface VerifiedIdentityLedgerArtifact {
-  ledger: IdentityMigrationLedgerV1;
+  ledger: IdentityMigrationLedgerV2;
   signature: DetachedLedgerSignature;
+  publicKeySpkiSha256: string;
+  expectations: IdentityLedgerImportExpectationsV1;
+  captureEpochManifestSha256: string;
 }
 
 export interface VerifyIdentityLedgerArtifactInput {
   ledgerInput: unknown;
   signatureInput: unknown;
   publicKey: string | Buffer;
-  expectations: unknown;
+  expectationsInput: unknown;
+  captureEpochManifestSha256: string;
 }
+
+export type RawIdentityLedgerArtifactInput = VerifyIdentityLedgerArtifactInput;
 
 export function verifyIdentityLedgerArtifact(
   input: VerifyIdentityLedgerArtifactInput
 ): VerifiedIdentityLedgerArtifact {
-  const ledger = IdentityMigrationLedgerV1Schema.parse(input.ledgerInput);
+  const ledger = IdentityMigrationLedgerV2Schema.parse(input.ledgerInput);
   const signature = verifyLedgerSignature(ledger, input.signatureInput, input.publicKey);
-  const expectations = expectedArtifactSchema.parse(input.expectations);
+  const expectations = IdentityLedgerImportExpectationsV1Schema.parse(
+    input.expectationsInput
+  );
+  const publicKeyFingerprint = publicKeySpkiSha256(input.publicKey);
 
   if (signature.keyId !== expectations.expectedKeyId) {
     throw new FederatedSubjectLinkImportError(
@@ -82,20 +89,58 @@ export function verifyIdentityLedgerArtifact(
       'The verified ledger issuer does not match the operator expectation.'
     );
   }
-  if (ledger.sourceDigests.wabp !== expectations.expectedWabpSourceDigest) {
+  if (publicKeyFingerprint !== expectations.expectedPublicKeySpkiSha256) {
     throw new FederatedSubjectLinkImportError(
-      'EXPECTED_WABP_DIGEST_MISMATCH',
-      'The verified ledger WABP freeze-artifact digest does not match the operator expectation.'
+      'EXPECTED_ARTIFACT_MISMATCH',
+      'The signing key fingerprint does not match the operator expectation.'
+    );
+  }
+  if (
+    canonicalJson(ledger.evidenceDigests) !==
+      canonicalJson(expectations.expectedEvidenceDigests) ||
+    ledger.providerNamespaces.piwigo !==
+      expectations.expectedProviderNamespaces.piwigo ||
+    ledger.providerNamespaces.wabp !==
+      expectations.expectedProviderNamespaces.wabp ||
+    ledger.operatorConsoleOwnerTopomareUserId !==
+      expectations.expectedComposition.operatorConsoleOwnerTopomareUserId ||
+    ledger.composition.operatorMappingSha256 !==
+      expectations.expectedComposition.operatorMappingSha256 ||
+    ledger.composition.reconciliationReportSha256 !==
+      expectations.expectedComposition.reconciliationReportSha256 ||
+    canonicalJson(ledger.composition.joinToken) !==
+      canonicalJson(expectations.expectedComposition.joinToken)
+  ) {
+    throw new FederatedSubjectLinkImportError(
+      'EXPECTED_ARTIFACT_MISMATCH',
+      'The verified ledger does not match the complete operator expectation artifact.'
+    );
+  }
+  if (
+    ledger.composition.captureEpochSha256 !==
+      expectations.expectedComposition.captureEpochSha256 ||
+    ledger.composition.captureEpochSha256 !== input.captureEpochManifestSha256
+  ) {
+    throw new FederatedSubjectLinkImportError(
+      'CAPTURE_EPOCH_MISMATCH',
+      'The verified ledger is not bound to the supplied capture-epoch manifest bytes.'
     );
   }
 
-  return { ledger, signature };
+  return {
+    ledger,
+    signature,
+    publicKeySpkiSha256: publicKeyFingerprint,
+    expectations,
+    captureEpochManifestSha256: input.captureEpochManifestSha256
+  };
 }
 
 export interface LocalFederatedSubjectLink {
   issuer: string;
   subject: string;
   identityId: string;
+  topomareUserId: string;
   verifiedAt: Date;
   revokedAt: Date | null;
 }
@@ -104,12 +149,14 @@ export interface FederatedSubjectLinkLocalSnapshot {
   identityIds: readonly string[];
   scopeIds: readonly string[];
   existingLinks: readonly LocalFederatedSubjectLink[];
+  replayReceiptVerified?: boolean;
 }
 
 export interface PlannedFederatedSubjectLink {
   issuer: string;
   subject: string;
   identityId: string;
+  topomareUserId: string;
   verifiedAt: Date;
 }
 
@@ -123,7 +170,7 @@ export interface FederatedSubjectLinkImportPlan {
 }
 
 export interface FederatedSubjectLinkImportReport {
-  version: 1;
+  version: 2;
   mode: 'dry-run' | 'apply';
   issuer: string;
   ledgerGeneratedAt: string;
@@ -131,8 +178,15 @@ export interface FederatedSubjectLinkImportReport {
   signature: {
     algorithm: 'Ed25519';
     keyId: string;
+    publicKeySpkiSha256: string;
   };
-  sourceDigests: {
+  evidenceDigests: {
+    oidcEnrollment: string;
+    piwigo: string;
+    wabp: string;
+  };
+  captureEpochManifestSha256: string;
+  providerNamespaces: {
     piwigo: string;
     wabp: string;
   };
@@ -146,6 +200,7 @@ export interface FederatedSubjectLinkImportReport {
   requiredScopeIds: string[];
   links: Array<{
     identityId: string;
+    topomareUserId: string;
     subjectSha256: string;
     action: 'create' | 'unchanged';
   }>;
@@ -153,14 +208,20 @@ export interface FederatedSubjectLinkImportReport {
 
 type ImportReadClient = Pick<
   Prisma.TransactionClient,
-  'waIdentity' | 'scope' | 'federatedSubjectLink'
+  'waIdentity' | 'scope' | 'federatedSubjectLink' | 'auditLog'
 >;
 
 export function buildFederatedSubjectLinkImportPlan(
-  ledger: IdentityMigrationLedgerV1,
+  ledger: IdentityMigrationLedgerV2,
   snapshot: FederatedSubjectLinkLocalSnapshot
 ): FederatedSubjectLinkImportPlan {
   const desired = desiredLinks(ledger);
+  if (snapshot.existingLinks.length > 0 && snapshot.replayReceiptVerified !== true) {
+    throw new FederatedSubjectLinkImportError(
+      'UNPROVEN_EXISTING_LINK',
+      'Existing same-issuer links are not backed by the exact immutable import receipt.'
+    );
+  }
   const desiredByIdentity = new Map<string, PlannedFederatedSubjectLink>();
   for (const link of desired) {
     const existing = desiredByIdentity.get(link.identityId);
@@ -187,7 +248,7 @@ export function buildFederatedSubjectLinkImportPlan(
   }
 
   const requiredScopeIds = uniqueSorted(
-    ledger.rows.flatMap((row) => row.waScopeLinks.map((link) => link.scopeId))
+    ledger.rows.flatMap((row) => row.wabpScopeLinks.map((link) => link.scopeId))
   );
   const localScopeIds = new Set(snapshot.scopeIds);
   const unknownScopeIds = requiredScopeIds.filter((scopeId) => !localScopeIds.has(scopeId));
@@ -233,7 +294,11 @@ export function buildFederatedSubjectLinkImportPlan(
         [desiredLink.identityId]
       );
     }
-    if (existing.subject !== desiredLink.subject) {
+    if (
+      existing.subject !== desiredLink.subject ||
+      existing.topomareUserId !== desiredLink.topomareUserId ||
+      existing.verifiedAt.toISOString() !== desiredLink.verifiedAt.toISOString()
+    ) {
       throw new FederatedSubjectLinkImportError(
         'IDENTITY_LINK_COLLISION',
         `WABP identity ${desiredLink.identityId} is already linked to another central subject.`,
@@ -250,7 +315,7 @@ export function buildFederatedSubjectLinkImportPlan(
     create,
     unchanged
   };
-  return {
+  const plan = {
     ...basePlan,
     planSha256: hashCanonical({
       issuer: basePlan.issuer,
@@ -260,29 +325,71 @@ export function buildFederatedSubjectLinkImportPlan(
       unchanged: unchanged.map(serializableLink)
     })
   };
+  if (snapshot.replayReceiptVerified === true && plan.create.length > 0) {
+    throw new FederatedSubjectLinkImportError(
+      'REPLAY_DIVERGED',
+      'A proven replay must contain every originally imported subject link.'
+    );
+  }
+  return plan;
 }
 
 export async function planFederatedSubjectLinkImport(
   db: ImportReadClient,
   artifact: VerifiedIdentityLedgerArtifact
 ): Promise<FederatedSubjectLinkImportPlan> {
-  const snapshot = await loadLocalSnapshot(db, artifact.ledger);
-  return buildFederatedSubjectLinkImportPlan(artifact.ledger, snapshot);
+  const loaded = await loadLocalSnapshot(db, artifact);
+  if (loaded.batchReceipt === null) {
+    if (loaded.linkReceipts.length > 0) {
+      throw new FederatedSubjectLinkImportError(
+        'AUDIT_COLLISION',
+        'Per-link import provenance exists without its deterministic batch receipt.'
+      );
+    }
+    return buildFederatedSubjectLinkImportPlan(artifact.ledger, loaded.snapshot);
+  }
+  const replayPlan = buildFederatedSubjectLinkImportPlan(artifact.ledger, {
+    ...loaded.snapshot,
+    replayReceiptVerified: true
+  });
+  assertExactAuditRecord(loaded.batchReceipt, batchAuditRecord(artifact, replayPlan));
+  const linkReceiptById = new Map(loaded.linkReceipts.map((receipt) => [receipt.id, receipt]));
+  for (const link of replayPlan.unchanged) {
+    const expected = linkAuditRecord(artifact, link);
+    assertExactAuditRecord(linkReceiptById.get(expected.id) ?? null, expected);
+  }
+  return replayPlan;
 }
 
 export async function runFederatedSubjectLinkImport(input: {
   db: PrismaClient;
-  artifact: VerifiedIdentityLedgerArtifact;
+  artifactInput: RawIdentityLedgerArtifactInput;
   mode: 'dry-run' | 'apply';
+  expectedPlanSha256?: string;
 }): Promise<FederatedSubjectLinkImportReport> {
-  const preflight = await planFederatedSubjectLinkImport(input.db, input.artifact);
+  // Reparse and reverify at the database boundary. A caller cannot verify an
+  // object, mutate it, and then apply under stale signature metadata.
+  const artifact = verifyIdentityLedgerArtifact(input.artifactInput);
+  const preflight = await planFederatedSubjectLinkImport(input.db, artifact);
   if (input.mode === 'dry-run') {
-    return buildReport(input.artifact, preflight, 'dry-run');
+    if (input.expectedPlanSha256 !== undefined) {
+      throw new FederatedSubjectLinkImportError(
+        'PLAN_APPROVAL_MISMATCH',
+        'A dry run cannot accept an apply-plan approval digest.'
+      );
+    }
+    return buildReport(artifact, preflight, 'dry-run');
+  }
+  if (input.expectedPlanSha256 !== preflight.planSha256) {
+    throw new FederatedSubjectLinkImportError(
+      'PLAN_APPROVAL_MISMATCH',
+      'The apply plan does not match the explicitly approved dry-run digest.'
+    );
   }
 
   const appliedPlan = await runSerializable(input.db, async (tx) => {
-    await lockImport(tx, input.artifact.ledger.issuer, desiredIdentityIds(input.artifact.ledger));
-    const lockedPlan = await planFederatedSubjectLinkImport(tx, input.artifact);
+    await lockImport(tx, artifact.ledger.issuer, desiredIdentityIds(artifact.ledger));
+    const lockedPlan = await planFederatedSubjectLinkImport(tx, artifact);
     if (lockedPlan.planSha256 !== preflight.planSha256) {
       throw new FederatedSubjectLinkImportError(
         'LOCAL_STATE_CHANGED',
@@ -295,6 +402,7 @@ export async function runFederatedSubjectLinkImport(input: {
         data: {
           issuer: link.issuer,
           subject: link.subject,
+          topomareUserId: link.topomareUserId,
           identityId: link.identityId,
           verifiedAt: link.verifiedAt,
           revokedAt: null
@@ -302,24 +410,34 @@ export async function runFederatedSubjectLinkImport(input: {
       });
     }
     for (const link of [...lockedPlan.create, ...lockedPlan.unchanged].sort(compareLinks)) {
-      await ensureAuditRecord(tx, linkAuditRecord(input.artifact, link));
+      await ensureAuditRecord(tx, linkAuditRecord(artifact, link));
     }
-    await ensureAuditRecord(tx, batchAuditRecord(input.artifact, lockedPlan));
+    await ensureAuditRecord(tx, batchAuditRecord(artifact, lockedPlan));
     return lockedPlan;
   });
 
-  return buildReport(input.artifact, appliedPlan, 'apply');
+  return buildReport(artifact, appliedPlan, 'apply');
 }
 
 async function loadLocalSnapshot(
   db: ImportReadClient,
-  ledger: IdentityMigrationLedgerV1
-): Promise<FederatedSubjectLinkLocalSnapshot> {
+  artifact: VerifiedIdentityLedgerArtifact
+): Promise<{
+  snapshot: FederatedSubjectLinkLocalSnapshot;
+  batchReceipt: ExistingAuditRecord | null;
+  linkReceipts: ExistingAuditRecord[];
+}> {
+  const ledger = artifact.ledger;
   const identityIds = desiredIdentityIds(ledger);
   const requiredScopeIds = uniqueSorted(
-    ledger.rows.flatMap((row) => row.waScopeLinks.map((link) => link.scopeId))
+    ledger.rows.flatMap((row) => row.wabpScopeLinks.map((link) => link.scopeId))
   );
-  const [identityRows, scopeRows, existingLinks] = await Promise.all([
+  const desired = desiredLinks(ledger);
+  const linkReceiptIds = desired.map((link) =>
+    deterministicAuditId('link', artifact.signature.contentSha256, link.identityId)
+  );
+  const [identityRows, scopeRows, existingLinks, batchReceipt, linkReceipts] =
+    await Promise.all([
     findIdentityIds(db, identityIds),
     findScopeIds(db, requiredScopeIds),
     db.federatedSubjectLink.findMany({
@@ -327,17 +445,33 @@ async function loadLocalSnapshot(
       select: {
         issuer: true,
         subject: true,
+        topomareUserId: true,
         identityId: true,
         verifiedAt: true,
         revokedAt: true
       },
       orderBy: [{ identityId: 'asc' }, { subject: 'asc' }]
+    }),
+    db.auditLog.findUnique({
+      where: {
+        id: deterministicAuditId('batch', artifact.signature.contentSha256, ledger.issuer)
+      },
+      select: auditRecordSelection
+    }),
+    db.auditLog.findMany({
+      where: { id: { in: linkReceiptIds } },
+      select: auditRecordSelection,
+      orderBy: { id: 'asc' }
     })
   ]);
   return {
-    identityIds: identityRows,
-    scopeIds: scopeRows,
-    existingLinks
+    snapshot: {
+      identityIds: identityRows,
+      scopeIds: scopeRows,
+      existingLinks
+    },
+    batchReceipt,
+    linkReceipts
   };
 }
 
@@ -359,18 +493,21 @@ async function findScopeIds(db: ImportReadClient, scopeIds: string[]): Promise<s
   return uniqueSorted(rows.flat().map((row) => row.id));
 }
 
-function desiredLinks(ledger: IdentityMigrationLedgerV1): PlannedFederatedSubjectLink[] {
+function desiredLinks(ledger: IdentityMigrationLedgerV2): PlannedFederatedSubjectLink[] {
   const verifiedAt = new Date(ledger.generatedAt);
-  return ledger.rows.flatMap((row) => row.waIdentityIds.map((identityId) => ({
+  return ledger.rows.flatMap((row) => row.wabpIdentities.map((identity) => ({
     issuer: ledger.issuer,
-    subject: row.oidcSubject,
-    identityId,
+    subject: row.oidcIdentity.providerSubject,
+    identityId: identity.providerSubject,
+    topomareUserId: row.topomareUserId,
     verifiedAt
   }))).sort(compareLinks);
 }
 
-function desiredIdentityIds(ledger: IdentityMigrationLedgerV1): string[] {
-  return uniqueSorted(ledger.rows.flatMap((row) => row.waIdentityIds));
+function desiredIdentityIds(ledger: IdentityMigrationLedgerV2): string[] {
+  return uniqueSorted(ledger.rows.flatMap((row) =>
+    row.wabpIdentities.map((identity) => identity.providerSubject)
+  ));
 }
 
 function buildReport(
@@ -383,16 +520,22 @@ function buildReport(
     ...plan.unchanged.map((link) => ({ ...link, action: 'unchanged' as const }))
   ].sort(compareLinks);
   return {
-    version: 1,
+    version: 2,
     mode,
     issuer: plan.issuer,
     ledgerGeneratedAt: artifact.ledger.generatedAt,
     ledgerContentSha256: artifact.signature.contentSha256,
     signature: {
       algorithm: artifact.signature.algorithm,
-      keyId: artifact.signature.keyId
+      keyId: artifact.signature.keyId,
+      publicKeySpkiSha256: artifact.publicKeySpkiSha256
     },
-    sourceDigests: { ...artifact.ledger.sourceDigests },
+    evidenceDigests: { ...artifact.ledger.evidenceDigests },
+    captureEpochManifestSha256: artifact.captureEpochManifestSha256,
+    providerNamespaces: {
+      piwigo: artifact.ledger.providerNamespaces.piwigo,
+      wabp: artifact.ledger.providerNamespaces.wabp
+    },
     planSha256: plan.planSha256,
     totals: {
       desiredLinks: links.length,
@@ -403,6 +546,7 @@ function buildReport(
     requiredScopeIds: [...plan.requiredScopeIds],
     links: links.map((link) => ({
       identityId: link.identityId,
+      topomareUserId: link.topomareUserId,
       subjectSha256: sha256(link.subject),
       action: link.action
     }))
@@ -431,6 +575,26 @@ interface AuditRecord {
   metadataJson: Prisma.InputJsonValue;
 }
 
+const auditRecordSelection = {
+  id: true,
+  action: true,
+  actorIdentityId: true,
+  scopeId: true,
+  groupId: true,
+  targetJson: true,
+  metadataJson: true
+} as const;
+
+interface ExistingAuditRecord {
+  id: string;
+  action: string;
+  actorIdentityId: string | null;
+  scopeId: string | null;
+  groupId: string | null;
+  targetJson: Prisma.JsonValue | null;
+  metadataJson: Prisma.JsonValue | null;
+}
+
 function linkAuditRecord(
   artifact: VerifiedIdentityLedgerArtifact,
   link: PlannedFederatedSubjectLink
@@ -442,6 +606,7 @@ function linkAuditRecord(
     targetJson: {
       issuer: link.issuer,
       identityId: link.identityId,
+      topomareUserId: link.topomareUserId,
       subjectSha256
     },
     metadataJson: {
@@ -462,7 +627,15 @@ function batchAuditRecord(
     targetJson: {
       issuer: plan.issuer,
       desiredLinkCount,
-      requiredScopeCount: plan.requiredScopeIds.length
+      requiredScopeCount: plan.requiredScopeIds.length,
+      desiredProjectionSha256: hashCanonical({
+        issuer: plan.issuer,
+        generatedAt: plan.generatedAt.toISOString(),
+        requiredScopeIds: plan.requiredScopeIds,
+        links: [...plan.create, ...plan.unchanged]
+          .sort(compareLinks)
+          .map(serializableLink)
+      })
     },
     metadataJson: stableAuditMetadata(artifact)
   };
@@ -477,8 +650,15 @@ function stableAuditMetadata(
     ledgerContentSha256: artifact.signature.contentSha256,
     signatureAlgorithm: artifact.signature.algorithm,
     signatureKeyId: artifact.signature.keyId,
-    piwigoSourceDigest: artifact.ledger.sourceDigests.piwigo,
-    wabpSourceDigest: artifact.ledger.sourceDigests.wabp
+    publicKeySpkiSha256: artifact.publicKeySpkiSha256,
+    captureEpochManifestSha256: artifact.captureEpochManifestSha256,
+    oidcEnrollmentEvidenceSha256: artifact.ledger.evidenceDigests.oidcEnrollment,
+    piwigoEvidenceSha256: artifact.ledger.evidenceDigests.piwigo,
+    wabpEvidenceSha256: artifact.ledger.evidenceDigests.wabp,
+    operatorMappingSha256: artifact.ledger.composition.operatorMappingSha256,
+    reconciliationReportSha256:
+      artifact.ledger.composition.reconciliationReportSha256,
+    wabpProviderNamespace: artifact.ledger.providerNamespaces.wabp
   };
 }
 
@@ -488,30 +668,10 @@ async function ensureAuditRecord(
 ): Promise<void> {
   const existing = await tx.auditLog.findUnique({
     where: { id: record.id },
-    select: {
-      action: true,
-      actorIdentityId: true,
-      scopeId: true,
-      groupId: true,
-      targetJson: true,
-      metadataJson: true
-    }
+    select: auditRecordSelection
   });
   if (existing) {
-    const expected = canonicalJson({
-      action: record.action,
-      actorIdentityId: null,
-      scopeId: null,
-      groupId: null,
-      targetJson: record.targetJson,
-      metadataJson: record.metadataJson
-    });
-    if (canonicalJson(existing) !== expected) {
-      throw new FederatedSubjectLinkImportError(
-        'AUDIT_COLLISION',
-        `Deterministic audit id ${record.id} is already occupied by different data.`
-      );
-    }
+    assertExactAuditRecord(existing, record);
     return;
   }
   await tx.auditLog.create({
@@ -522,6 +682,39 @@ async function ensureAuditRecord(
       metadataJson: record.metadataJson
     }
   });
+}
+
+function assertExactAuditRecord(
+  existing: ExistingAuditRecord | null,
+  record: AuditRecord
+): void {
+  if (existing === null) {
+    throw new FederatedSubjectLinkImportError(
+      'UNPROVEN_EXISTING_LINK',
+      'Existing subject links have incomplete immutable import provenance.'
+    );
+  }
+  const expected = canonicalJson({
+    action: record.action,
+    actorIdentityId: null,
+    scopeId: null,
+    groupId: null,
+    targetJson: record.targetJson,
+    metadataJson: record.metadataJson
+  });
+  if (canonicalJson({
+    action: existing.action,
+    actorIdentityId: existing.actorIdentityId,
+    scopeId: existing.scopeId,
+    groupId: existing.groupId,
+    targetJson: existing.targetJson,
+    metadataJson: existing.metadataJson
+  }) !== expected) {
+    throw new FederatedSubjectLinkImportError(
+      'AUDIT_COLLISION',
+      `Deterministic audit id ${record.id} is occupied by different provenance.`
+    );
+  }
 }
 
 async function runSerializable<T>(
@@ -555,8 +748,8 @@ function sortedExistingLinks(
 }
 
 function compareLinks(
-  left: Pick<FederatedSubjectLink, 'identityId' | 'subject'>,
-  right: Pick<FederatedSubjectLink, 'identityId' | 'subject'>
+  left: Pick<PlannedFederatedSubjectLink, 'identityId' | 'subject'>,
+  right: Pick<PlannedFederatedSubjectLink, 'identityId' | 'subject'>
 ): number {
   return left.identityId.localeCompare(right.identityId) || left.subject.localeCompare(right.subject);
 }
@@ -566,6 +759,7 @@ function serializableLink(link: PlannedFederatedSubjectLink): Record<string, str
     issuer: link.issuer,
     subject: link.subject,
     identityId: link.identityId,
+    topomareUserId: link.topomareUserId,
     verifiedAt: link.verifiedAt.toISOString()
   };
 }

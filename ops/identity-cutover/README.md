@@ -1,56 +1,165 @@
-# WABP federated-subject cutover importer
+# WABP identity cutover tooling
 
-This directory is a standalone, one-shot operator tool. It is excluded from
-repository runtime images and is not called by the bot, worker, operator
-console, or gallery plugin.
+This directory contains standalone, one-shot tooling for the coordinated
+Topomare identity cutover. It is excluded from WABP runtime images and is not
+called by the bot, worker, operator console, or gallery plugin.
 
-The vendored contract tarballs and golden fixture were built byte-for-byte from
-Topomare platform commit `28a05dc8f968882ed0d4bb514dc0a6f5b99cac5d`.
-`CENTRAL-CONTRACT` records their SHA-256 receipts. The importer directly uses
-`IdentityMigrationLedgerV1Schema` and `verifyLedgerSignature` from those
-packages; it does not carry a second ledger schema or signature implementation.
+The only accepted central ledger contract is `IdentityMigrationLedgerV2` from
+Topomare platform commit `c1d323890e1b33605328e617aa5f887e2f94657c`.
+`CENTRAL-CONTRACT` pins the vendored package bytes and golden v2 artifacts. No
+v1 reader, raw capture-digest option, compatibility shim, or runtime fallback is
+provided.
 
-## Before the cutover
+## Security boundary
 
-1. Freeze WABP identity/scope mutations and create immutable WABP database and
-   central-ledger backups.
-2. Record the SHA-256 digest of the independently produced WABP freeze artifact.
-   Ledger v1 does not define a live WABP snapshot digest algorithm, so this tool
-   requires that exact digest as `--expected-wabp-source-digest` and does not
-   claim to recompute it.
-3. From the repository root, run `npm ci` and `npm run prisma:generate` so the
-   tool uses the WABP schema's generated Prisma client.
-4. Install the pinned central packages with `npm ci` in this directory.
-5. Apply the repository Prisma migrations to the target database.
+All paths supplied to these commands must be absolute. Private inputs and
+outputs must live below an operator-owned `0700` directory; input files must be
+regular, owner-private files and outputs are created as new `0600` files. The
+tools reject symlinks, insecure permissions, noncanonical artifacts, duplicate
+output paths, and existing output files. They print only generic success or
+failure messages.
 
-## Dry run
+The WABP database URL and reconciliation HMAC key are read only from private
+files. The HMAC key file contains exactly 64 lowercase hexadecimal characters.
+Raw WhatsApp JIDs are canonicalized in memory with the repository's v1 private
+user-JID canonicalizer and emitted only as the contract's deterministic
+HMAC-SHA-256 join tokens. Evidence contains stable WABP identity, scope, and
+account IDs, never raw JIDs, display names, phone numbers, or email addresses.
 
-Set `DATABASE_URL` in the environment, then run:
+## Prerequisites
+
+From the repository root, install the pinned repository dependencies and
+generate the Prisma client. Then install this tool's pinned central packages:
 
 ```sh
-npm run import -- \
-  --dry-run \
-  --ledger /secure/cutover/identity-ledger-v1.json \
-  --signature /secure/cutover/identity-ledger-v1.signature.json \
-  --public-key /secure/cutover/identity-ledger-v1.public.pem \
-  --expected-key-id cutover-2026-08 \
-  --expected-issuer https://accounts.topomare.de/realms/topomare \
-  --expected-wabp-source-digest 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef \
-  --report /secure/cutover/wabp-identity-dry-run.json
+npm ci
+npm run prisma:generate
+cd ops/identity-cutover
+npm ci
 ```
 
-Review the deterministic report and retain it with the signed ledger, key,
-freeze artifact, database snapshot, and deployment image digests.
+The target database must include migration
+`20260817020000_bind_federated_links_to_topomare_users`. The importer writes the
+ledger's permanent UUID `topomareUserId` together with issuer and subject, and
+checks all three fields plus `verifiedAt` on exact replay.
 
-## Apply
+## Coordinated-freeze workflow
 
-Repeat the same command with `--apply` and a separate report path. Apply verifies
-the signature and all expectations before touching the database, performs the
-same full local-state plan again under a serializable transaction and advisory
-locks, then creates links and their audit records atomically. Missing identities
-or scopes, conflicting or revoked links, and active issuer links absent from the
-ledger all abort the operation.
+Keep PostgreSQL identity/permission writers and every account runtime or worker
+that can write gallery SQLite stores stopped from receipt capture through the
+final export. Record the operator-supplied freeze instant and epoch UUID, and
+retain independent physical backups. These tools do not stop writers and do not
+substitute for database backups.
 
-Rollback is coordinated: stop writers and restore the old application images
-and the pre-cutover WABP database snapshot together. Do not run an old image
-against a database after this migration without restoring that snapshot.
+1. Capture deterministic WABP source receipts while writes are frozen. The
+   command performs two complete PostgreSQL and gallery-store-set reads and
+   aborts if either digest changes:
+
+   ```sh
+   npm run capture-receipts -- \
+     --database-url-file /secure/cutover/wabp-database-url \
+     --gallery-root /absolute/path/to/plugin-databases \
+     --postgres-receipt-output /secure/cutover/wabp-postgres-receipt.json \
+     --gallery-receipt-output /secure/cutover/wabp-gallery-set-receipt.json
+   ```
+
+2. Hash those exact receipt bytes. Combine them with the independently captured
+   Keycloak realm and Piwigo database receipt digests to create the one canonical
+   capture-epoch manifest. The command has no clock or UUID defaults:
+
+   ```sh
+   ./node_modules/.bin/topomare-capture-epoch-manifest \
+     --capture-epoch-uuid 0198b63a-c716-7ced-a969-7e11f03a9085 \
+     --writes-frozen-at 2026-08-17T14:15:16.123Z \
+     --keycloak-realm-snapshot-sha256 KEYCLOAK_RECEIPT_SHA256 \
+     --piwigo-database-snapshot-sha256 PIWIGO_RECEIPT_SHA256 \
+     --wabp-postgres-snapshot-sha256 WABP_POSTGRES_RECEIPT_SHA256 \
+     --wabp-gallery-store-set-snapshot-sha256 WABP_GALLERY_RECEIPT_SHA256 \
+     --artifact /secure/cutover/capture-epoch-manifest.json
+   ```
+
+3. Export the private WABP identity evidence. The exporter reads PostgreSQL and
+   every discovered per-account `official.piwigo-gallery/gallery.sqlite` store
+   twice again, rejects source drift or unsafe store paths, and requires both
+   logical receipt digests to equal the manifest before producing evidence:
+
+   ```sh
+   npm run export -- \
+     --capture-epoch-manifest /secure/cutover/capture-epoch-manifest.json \
+     --database-url-file /secure/cutover/wabp-database-url \
+     --gallery-root /absolute/path/to/plugin-databases \
+     --provider-namespace wabp-production \
+     --wabp-join-key-file /secure/cutover/wabp-piwigo-join-key.hex \
+     --evidence-output /secure/cutover/wabp-identity-evidence.json \
+     --postgres-receipt-output /secure/cutover/wabp-postgres-verified-receipt.json \
+     --gallery-receipt-output /secure/cutover/wabp-gallery-set-verified-receipt.json
+   ```
+
+4. In the pinned central tooling, compose the v2 ledger from this evidence and
+   the other sources, generate the complete expectation artifact, reconcile,
+   review, and sign it. Every artifact must bind to the SHA-256 of the same
+   private capture-epoch manifest bytes.
+
+5. Dry-run the WABP import. Verification of the manifest, canonical ledger,
+   detached Ed25519 signature, public-key fingerprint, and complete expectation
+   artifact happens before a database client is created. The report hashes raw
+   OIDC subjects and includes stable Topomare user IDs and all provenance
+   digests:
+
+   ```sh
+   npm run import -- \
+     --dry-run \
+     --capture-epoch-manifest /secure/cutover/capture-epoch-manifest.json \
+     --ledger /secure/cutover/identity-ledger-v2.json \
+     --signature /secure/cutover/identity-ledger-v2.signature.json \
+     --public-key /secure/cutover/identity-ledger-v2.public.pem \
+     --expectations /secure/cutover/identity-ledger-v2.expectations.json \
+     --database-url-file /secure/cutover/wabp-database-url \
+     --report /secure/cutover/wabp-import-dry-run.json
+   ```
+
+6. Review and retain the dry-run report, then approve its exact `planSha256` for
+   apply. Apply reparses and reverifies the raw signed artifacts immediately
+   before database access, repeats the plan under serializable isolation and
+   advisory locks, and atomically writes links plus deterministic batch and
+   per-link provenance records:
+
+   ```sh
+   npm run import -- \
+     --apply \
+     --expected-plan-sha256 REVIEWED_DRY_RUN_PLAN_SHA256 \
+     --capture-epoch-manifest /secure/cutover/capture-epoch-manifest.json \
+     --ledger /secure/cutover/identity-ledger-v2.json \
+     --signature /secure/cutover/identity-ledger-v2.signature.json \
+     --public-key /secure/cutover/identity-ledger-v2.public.pem \
+     --expectations /secure/cutover/identity-ledger-v2.expectations.json \
+     --database-url-file /secure/cutover/wabp-database-url \
+     --report /secure/cutover/wabp-import-apply.json
+   ```
+
+First apply is deliberately all-create: any pre-existing same-issuer link is
+rejected. An idempotent replay is accepted only when every desired link already
+matches issuer, subject, permanent `topomareUserId`, and ledger `generatedAt`,
+and the deterministic batch receipt and every per-link receipt all match exact
+signed-ledger provenance. Missing or altered links or receipts fail closed.
+
+## Receipt definitions
+
+The PostgreSQL receipt hashes canonical, deterministically ordered logical rows
+from all identity, account, scope, ownership, role, permission, active-access,
+and Piwigo identity-configuration inputs used by the exporter. The gallery set
+receipt records every discovered stable account/store path and the digest of all
+tables, columns, and deterministically ordered logical rows. SQLite integer
+values are serialized exactly and BLOB contents are represented by SHA-256. A
+gallery store must have the exact expected migration set.
+
+## Rollback and retention
+
+Retain the manifest, four source receipts, source evidence, reconciliation
+report, expectation artifact, signed ledger, key fingerprint, dry-run and apply
+reports, image digests, and pre-cutover physical backups as one cutover record.
+
+Rollback is coordinated: stop all writers and restore the prior application
+images, WABP PostgreSQL snapshot, and gallery store set together. Do not run an
+older image against the migrated database and do not restore only one member of
+the capture epoch.

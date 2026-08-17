@@ -4,17 +4,18 @@ import { PrismaClient } from '@prisma/client';
 import {
   FederatedSubjectLinkImportError,
   runFederatedSubjectLinkImport,
-  verifyIdentityLedgerArtifact,
-  type VerifiedIdentityLedgerArtifact
+  type RawIdentityLedgerArtifactInput
 } from '../src/federated-subject-link-importer.js';
 
 const testDatabaseUrl = process.env.IDENTITY_CUTOVER_TEST_DATABASE_URL;
 const describeDatabase = testDatabaseUrl ? describe : describe.skip;
 const fixtureBase = new URL('./fixtures/', import.meta.url);
 const issuer = 'https://accounts.topomare.test/realms/topomare';
-const identityOne = 'cm4waidentity0001abcdefghij';
-const identityTwo = 'cm4waidentity0002abcdefghij';
-const scopeOne = 'cm4scope0001abcdefghijklmno';
+const identityOne = 'identity-linked';
+const identityTwo = 'identity-owner';
+const topomareUserOne = '018fd3dd-7f55-7c33-b2c7-66c6f7f14d2a';
+const topomareUserTwo = '018fd3dd-7f55-7c33-b2c7-66c6f7f14d2b';
+const scopeOne = 'scope-a';
 const accountId = 'identity-cutover-integration-account';
 
 function isolatedDatabaseUrl(rawUrl: string): string {
@@ -28,29 +29,32 @@ function isolatedDatabaseUrl(rawUrl: string): string {
   return rawUrl;
 }
 
-async function loadArtifact(): Promise<VerifiedIdentityLedgerArtifact> {
+async function loadArtifact(): Promise<RawIdentityLedgerArtifactInput> {
   const ledgerInput = JSON.parse(await readFile(
-    new URL('identity-ledger-cuid-v1.json', fixtureBase),
+    new URL('identity-ledger-cuid-v2.json', fixtureBase),
     'utf8'
   )) as unknown;
   const signatureInput = JSON.parse(await readFile(
-    new URL('identity-ledger-cuid-v1.signature.json', fixtureBase),
+    new URL('identity-ledger-cuid-v2.signature.json', fixtureBase),
     'utf8'
   )) as unknown;
   const publicKey = await readFile(
-    new URL('identity-ledger-cuid-v1.public.pem', fixtureBase),
+    new URL('identity-ledger-cuid-v2.public.pem', fixtureBase),
     'utf8'
   );
-  return verifyIdentityLedgerArtifact({
+  const expectationsInput = JSON.parse(await readFile(
+    new URL('identity-ledger-cuid-v2.expectations.json', fixtureBase), 'utf8'
+  )) as unknown;
+  const manifest = await readFile(
+    new URL('capture-epoch-manifest-v1.json', fixtureBase), 'utf8'
+  );
+  return {
     ledgerInput,
     signatureInput,
     publicKey,
-    expectations: {
-      expectedIssuer: issuer,
-      expectedKeyId: 'golden-cuid-v1',
-      expectedWabpSourceDigest: 'b'.repeat(64)
-    }
-  });
+    expectationsInput,
+    captureEpochManifestSha256: sha256(manifest)
+  };
 }
 
 function sha256(value: string): string {
@@ -59,7 +63,7 @@ function sha256(value: string): string {
 
 describeDatabase('federated subject-link importer PostgreSQL integration', () => {
   let db: PrismaClient;
-  let artifact: VerifiedIdentityLedgerArtifact;
+  let artifact: RawIdentityLedgerArtifactInput;
 
   beforeAll(async () => {
     db = new PrismaClient({
@@ -90,6 +94,13 @@ describeDatabase('federated subject-link importer PostgreSQL integration', () =>
         displayName: 'Identity one'
       }
     });
+    await db.waIdentity.create({
+      data: {
+        id: identityTwo,
+        wid: 'identity-cutover-two@integration.test',
+        displayName: 'Identity two'
+      }
+    });
     await db.scope.create({
       data: {
         id: scopeOne,
@@ -110,39 +121,47 @@ describeDatabase('federated subject-link importer PostgreSQL integration', () =>
   });
 
   it('dry-runs without writes, applies atomically, and replays idempotently', async () => {
-    const dryRun = await runFederatedSubjectLinkImport({ db, artifact, mode: 'dry-run' });
-    expect(dryRun.totals).toMatchObject({ create: 1, unchanged: 0 });
+    const dryRun = await runFederatedSubjectLinkImport({
+      db, artifactInput: artifact, mode: 'dry-run'
+    });
+    expect(dryRun.totals).toMatchObject({ create: 2, unchanged: 0 });
     expect(await db.federatedSubjectLink.count({ where: { issuer } })).toBe(0);
     expect(await db.auditLog.count({ where: { id: { startsWith: 'fsl_' } } })).toBe(0);
 
-    const applied = await runFederatedSubjectLinkImport({ db, artifact, mode: 'apply' });
-    expect(applied.totals).toMatchObject({ create: 1, unchanged: 0 });
+    const applied = await runFederatedSubjectLinkImport({
+      db, artifactInput: artifact, mode: 'apply', expectedPlanSha256: dryRun.planSha256
+    });
+    expect(applied.totals).toMatchObject({ create: 2, unchanged: 0 });
     await expect(db.federatedSubjectLink.findUniqueOrThrow({
       where: { issuer_identityId: { issuer, identityId: identityOne } }
     })).resolves.toMatchObject({
-      subject: 'keycloak-subject-golden',
+      subject: 'keycloak-subject-11',
+      topomareUserId: topomareUserOne,
       identityId: identityOne,
       revokedAt: null,
-      verifiedAt: new Date('2026-08-16T10:00:00.000Z')
+      verifiedAt: new Date('2026-08-17T10:00:00.000Z')
     });
-    expect(await db.auditLog.count({ where: { id: { startsWith: 'fsl_' } } })).toBe(2);
+    expect(await db.auditLog.count({ where: { id: { startsWith: 'fsl_' } } })).toBe(3);
 
-    const replay = await runFederatedSubjectLinkImport({ db, artifact, mode: 'apply' });
-    expect(replay.totals).toMatchObject({ create: 0, unchanged: 1 });
-    expect(await db.federatedSubjectLink.count({ where: { issuer } })).toBe(1);
+    const replayPlan = await runFederatedSubjectLinkImport({
+      db, artifactInput: artifact, mode: 'dry-run'
+    });
+    const replay = await runFederatedSubjectLinkImport({
+      db, artifactInput: artifact, mode: 'apply', expectedPlanSha256: replayPlan.planSha256
+    });
+    expect(replay.totals).toMatchObject({ create: 0, unchanged: 2 });
+    expect(await db.federatedSubjectLink.count({ where: { issuer } })).toBe(2);
     const audits = await db.auditLog.findMany({ where: { id: { startsWith: 'fsl_' } } });
-    expect(audits).toHaveLength(2);
-    expect(JSON.stringify(audits)).not.toContain('keycloak-subject-golden');
+    expect(audits).toHaveLength(3);
+    expect(JSON.stringify(audits)).not.toContain('keycloak-subject-11');
   });
 
   it('enforces one issuer/identity owner while allowing one subject to own many identities', async () => {
-    await db.waIdentity.create({
-      data: { id: identityTwo, wid: 'identity-cutover-two@integration.test' }
-    });
     await db.federatedSubjectLink.createMany({
-      data: [identityOne, identityTwo].map((identityId) => ({
+      data: [identityOne, identityTwo].map((identityId, index) => ({
         issuer,
         subject: 'shared-central-subject',
+        topomareUserId: index === 0 ? topomareUserOne : topomareUserTwo,
         identityId,
         verifiedAt: new Date('2026-08-16T10:00:00.000Z')
       }))
@@ -155,6 +174,7 @@ describeDatabase('federated subject-link importer PostgreSQL integration', () =>
       data: {
         issuer,
         subject: 'different-central-subject',
+        topomareUserId: topomareUserOne,
         identityId: identityOne,
         verifiedAt: new Date('2026-08-16T10:00:00.000Z')
       }
@@ -163,6 +183,7 @@ describeDatabase('federated subject-link importer PostgreSQL integration', () =>
       data: {
         issuer,
         subject: 'shared-central-subject',
+        topomareUserId: topomareUserOne,
         identityId: 'unknown-identity-anchor',
         verifiedAt: new Date('2026-08-16T10:00:00.000Z')
       }
@@ -171,14 +192,19 @@ describeDatabase('federated subject-link importer PostgreSQL integration', () =>
 
   it('rolls link creation back when deterministic audit data collides', async () => {
     const auditId = `fsl_${sha256(
-      `link\n${artifact.signature.contentSha256}\n${identityOne}`
+      `link\n${(artifact.signatureInput as { contentSha256: string }).contentSha256}\n${identityOne}`
     )}`;
     await db.auditLog.create({
       data: { id: auditId, action: 'identity-cutover.test-collision' }
     });
 
     try {
-      await runFederatedSubjectLinkImport({ db, artifact, mode: 'apply' });
+      const plan = await runFederatedSubjectLinkImport({
+        db, artifactInput: artifact, mode: 'dry-run'
+      });
+      await runFederatedSubjectLinkImport({
+        db, artifactInput: artifact, mode: 'apply', expectedPlanSha256: plan.planSha256
+      });
       expect.unreachable('apply should have failed on the audit collision');
     } catch (error) {
       expect(error).toBeInstanceOf(FederatedSubjectLinkImportError);
