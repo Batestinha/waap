@@ -41,12 +41,8 @@ function RemoteAccessForm(props: { data: RemoteAccessState; onSaved: () => void 
         <div className="page-grid two-column">
           <Form.Item name="host" label="Host"><Input /></Form.Item>
           <Form.Item name="port" label="Port"><InputNumber min={1} max={65535} className="full-width" /></Form.Item>
-          <Form.Item name="publicOrigin" label="Public origin"><Input /></Form.Item>
-          <Form.Item name="allowedOrigins" label="Allowed origins"><Input /></Form.Item>
         </div>
         <Space wrap>
-          <Form.Item name="remoteEnabled" valuePropName="checked"><Switch checkedChildren="Remote" unCheckedChildren="Local" /> </Form.Item>
-          <Form.Item name="requireAuth" valuePropName="checked"><Checkbox>Require auth</Checkbox></Form.Item>
           <Form.Item name="allowBroadBind" valuePropName="checked"><Checkbox>Allow broad bind</Checkbox></Form.Item>
           <Form.Item name="startOnBoot" valuePropName="checked"><Checkbox>Start on boot</Checkbox></Form.Item>
         </Space>
@@ -62,10 +58,10 @@ function EffectiveRemoteAccessSettings(props: { settings: RemoteAccessState['eff
     <Descriptions bordered size="small" column={1}>
       <Descriptions.Item label="Host">{props.settings.host}</Descriptions.Item>
       <Descriptions.Item label="Port">{props.settings.port}</Descriptions.Item>
-      <Descriptions.Item label="Public origin">{props.settings.publicOrigin || 'Unset'}</Descriptions.Item>
+      <Descriptions.Item label="Canonical origin">{props.settings.publicOrigin}</Descriptions.Item>
+      <Descriptions.Item label="Tailscale alternate">{props.settings.tailscaleOrigin}</Descriptions.Item>
       <Descriptions.Item label="Remote"><StatusTag value={props.settings.remoteEnabled ? 'enabled' : 'disabled'} /></Descriptions.Item>
-      <Descriptions.Item label="Auth"><StatusTag value={props.settings.requireAuth ? 'required' : 'optional'} /></Descriptions.Item>
-      <Descriptions.Item label="Allowed origins">{props.settings.effectiveAllowedOrigins.length ? props.settings.effectiveAllowedOrigins.join(', ') : 'Default origin only'}</Descriptions.Item>
+      <Descriptions.Item label="Authorization"><StatusTag value="Topomare owner required" /></Descriptions.Item>
     </Descriptions>
   );
 }

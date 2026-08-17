@@ -2,12 +2,15 @@ import { describe, expect, it, vi } from 'vitest';
 import { OperatorConsoleOperationsService } from '../src/platform/operatorConsole/operationsService';
 import { IdentityAddressTestDouble } from './identityAddressTestDouble';
 
-describe('operator-console authoritative synthetic actor identity', () => {
-  it('creates and refreshes the synthetic actor through IdentityAddressService', async () => {
+const ownerUserId = '018fd3dd-7f55-7c33-b2c7-66c6f7f14d2a';
+const ownerActorWid = `topomare-${ownerUserId}@system`;
+
+describe('operator-console authoritative Topomare actor identity', () => {
+  it('creates and refreshes the central owner actor through IdentityAddressService', async () => {
     const auditCreate = vi.fn(async () => ({}));
     const db = { auditLog: { create: auditCreate } };
     const identityAddresses = new IdentityAddressTestDouble([{
-      wid: 'operator-console@system',
+      wid: ownerActorWid,
       identityId: 'operator-console-actor'
     }]);
     const ensureIdentity = vi.spyOn(identityAddresses, 'ensureIdentity');
@@ -15,12 +18,12 @@ describe('operator-console authoritative synthetic actor identity', () => {
       db as never,
       {} as never,
       process.cwd(),
-      { identityAddresses }
+      { identityAddresses, operatorConsoleOwnerUserId: ownerUserId }
     );
 
     await operations.auditOperatorConsoleSystemAction('test.identity.path');
 
-    expect(ensureIdentity).toHaveBeenCalledWith('operator-console@system', 'Operator Console');
+    expect(ensureIdentity).toHaveBeenCalledWith(ownerActorWid, 'Topomare owner');
     expect(auditCreate).toHaveBeenCalledWith({
       data: expect.objectContaining({
         actorIdentityId: 'operator-console-actor',
@@ -34,14 +37,14 @@ describe('operator-console authoritative synthetic actor identity', () => {
     const auditCreate = vi.fn(async () => ({}));
     const db = { auditLog: { create: auditCreate } };
     const identityAddresses = new IdentityAddressTestDouble([{
-      wid: 'operator-console@system',
+      wid: ownerActorWid,
       identityId: 'operator-console-actor'
     }]);
     const operations = new OperatorConsoleOperationsService(
       db as never,
       {} as never,
       process.cwd(),
-      { identityAddresses }
+      { identityAddresses, operatorConsoleOwnerUserId: ownerUserId }
     );
 
     await operations.auditOperatorConsoleControlChange({
@@ -69,6 +72,7 @@ describe('operator-console authoritative synthetic actor identity', () => {
         },
         metadataJson: {
           source: 'operator-console',
+          topomareUserId: ownerUserId,
           operation: 'clear',
           sensitiveValueOmitted: true
         }

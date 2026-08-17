@@ -224,7 +224,7 @@ interface SoakReport {
   config: {
     baseUrl: string;
     baseUrlSource: BaseUrlSource;
-    authMode: 'auto' | 'browser' | 'api';
+    authProfile: 'configured' | 'ephemeral';
     durationMs: number;
     pageDwellMs: number;
     interactionDelayMs: number;
@@ -234,8 +234,6 @@ interface SoakReport {
     driftMode: boolean;
     uiDepth: UiDepth;
     uiOptionLimit: number;
-    adminToken: 'configured' | 'missing';
-    authTokenSource: AuthTokenSource;
   };
   manifest?: {
     product: string;
@@ -261,14 +259,12 @@ interface RunContext {
 interface Config {
   baseUrl: string;
   baseUrlSource: BaseUrlSource;
-  baseUrlExplicit: boolean;
-  adminToken: string;
-  authTokenSource: AuthTokenSource;
-  authMode: 'auto' | 'browser' | 'api';
+  userDataDir?: string | undefined;
   durationMs: number;
   pageDwellMs: number;
   interactionDelayMs: number;
   requestTimeoutMs: number;
+  loginTimeoutMs: number;
   headed: boolean;
   interactionMode: InteractionMode;
   driftMode: boolean;
@@ -279,8 +275,7 @@ interface Config {
   executablePath?: string | undefined;
 }
 
-type AuthTokenSource = 'env' | 'default' | 'launcher';
-type BaseUrlSource = 'env' | 'default' | 'launcher-public-origin';
+type BaseUrlSource = 'env' | 'canonical';
 type InteractionMode = 'safe' | 'off';
 type InteractionScope = 'page' | 'overlay' | 'all';
 type UiDepth = 'standard' | 'deep';
@@ -318,11 +313,12 @@ interface SurfaceCounts {
   popovers: number;
 }
 
-const DEFAULT_ADMIN_TOKEN = 'dev-only-change-me-operator-console-token';
+const CANONICAL_OPERATOR_CONSOLE_ORIGIN = 'https://wabpconsole.topomare.de';
 const DEFAULT_DURATION_MS = 5 * 60 * 1000;
 const DEFAULT_PAGE_DWELL_MS = 1000;
 const DEFAULT_INTERACTION_DELAY_MS = 75;
 const DEFAULT_REQUEST_TIMEOUT_MS = 15_000;
+const DEFAULT_LOGIN_TIMEOUT_MS = 5 * 60 * 1000;
 const MAX_UNLIMITED_UI_OPTION_CLICKS = 250;
 const FRONTEND_BUILD_REQUEST_HEADER = 'x-operator-console-frontend-build-id';
 const FRONTEND_BUILD_RESPONSE_HEADER = 'x-operator-console-served-frontend-build-id';
@@ -346,7 +342,7 @@ async function main(): Promise<void> {
     config: {
       baseUrl: config.baseUrl,
       baseUrlSource: config.baseUrlSource,
-      authMode: config.authMode,
+      authProfile: config.userDataDir ? 'configured' : 'ephemeral',
       durationMs: config.durationMs,
       pageDwellMs: config.pageDwellMs,
       interactionDelayMs: config.interactionDelayMs,
@@ -355,9 +351,7 @@ async function main(): Promise<void> {
       interactionMode: config.interactionMode,
       driftMode: config.driftMode,
       uiDepth: config.uiDepth,
-      uiOptionLimit: config.uiOptionLimit,
-      adminToken: config.adminToken ? 'configured' : 'missing',
-      authTokenSource: config.authTokenSource
+      uiOptionLimit: config.uiOptionLimit
     },
     visits: [],
     layout: { checks: [], failures: [] },
@@ -369,12 +363,6 @@ async function main(): Promise<void> {
 
   try {
     await waitForHealth(config);
-    await hydrateBrowserOrigin(config);
-    report.config.baseUrl = config.baseUrl;
-    report.config.baseUrlSource = config.baseUrlSource;
-    await hydrateAuthToken(config);
-    report.config.authTokenSource = config.authTokenSource;
-    await verifyInvalidTokenRejected(config);
     const browser = await launchBrowser(config);
     try {
       const page = await browser.newPage();
@@ -382,7 +370,7 @@ async function main(): Promise<void> {
       attachDialogCapture(page, runContext, report.interactions);
       await signIn(page, config);
       attachBrowserEventCapture(page, runContext);
-      const manifest = await fetchPrivateManifest(page);
+      const manifest = await fetchManifest(page);
       const pages = pagesFromManifest(manifest);
       report.manifest = {
         product: manifest.product.name,
@@ -391,7 +379,7 @@ async function main(): Promise<void> {
         pageCount: pages.length
       };
       if (pages.length === 0) {
-        throw new Error('Operator console private manifest did not declare any pages.');
+        throw new Error('Operator console manifest did not declare any pages.');
       }
 
       if (config.driftMode) {
@@ -441,15 +429,12 @@ async function main(): Promise<void> {
 
 function loadConfig(startedAt: Date): Config {
   const configuredBaseUrl = process.env.OPERATOR_CONSOLE_SOAK_BASE_URL;
-  const baseUrl = withoutTrailingSlash(configuredBaseUrl ?? 'http://localhost:3100');
-  const configuredAdminToken = process.env.OPERATOR_CONSOLE_ADMIN_TOKEN;
-  const adminToken = configuredAdminToken ?? DEFAULT_ADMIN_TOKEN;
-  const authTokenSource: AuthTokenSource = configuredAdminToken ? 'env' : 'default';
-  const authMode = envAuthMode('OPERATOR_CONSOLE_SOAK_AUTH_MODE', 'auto');
+  const baseUrl = withoutTrailingSlash(configuredBaseUrl ?? CANONICAL_OPERATOR_CONSOLE_ORIGIN);
   const durationMs = envInteger('OPERATOR_CONSOLE_SOAK_DURATION_MS', DEFAULT_DURATION_MS, 1_000, 24 * 60 * 60 * 1000);
   const pageDwellMs = envInteger('OPERATOR_CONSOLE_SOAK_PAGE_DWELL_MS', DEFAULT_PAGE_DWELL_MS, 0, 60_000);
   const interactionDelayMs = envInteger('OPERATOR_CONSOLE_SOAK_INTERACTION_DELAY_MS', DEFAULT_INTERACTION_DELAY_MS, 0, 5_000);
   const requestTimeoutMs = envInteger('OPERATOR_CONSOLE_SOAK_REQUEST_TIMEOUT_MS', DEFAULT_REQUEST_TIMEOUT_MS, 1_000, 120_000);
+  const loginTimeoutMs = envInteger('OPERATOR_CONSOLE_SOAK_LOGIN_TIMEOUT_MS', DEFAULT_LOGIN_TIMEOUT_MS, 1_000, 30 * 60 * 1000);
   const headed = process.env.OPERATOR_CONSOLE_SOAK_HEADED === '1';
   const interactionMode = envInteractionMode('OPERATOR_CONSOLE_SOAK_INTERACTIONS', 'safe');
   const driftMode = process.env.OPERATOR_CONSOLE_SOAK_DRIFT === '1';
@@ -472,15 +457,13 @@ function loadConfig(startedAt: Date): Config {
   const timestamp = startedAt.toISOString().replace(/[:.]/g, '-');
   return {
     baseUrl,
-    baseUrlSource: configuredBaseUrl ? 'env' : 'default',
-    baseUrlExplicit: Boolean(configuredBaseUrl),
-    adminToken,
-    authTokenSource,
-    authMode,
+    baseUrlSource: configuredBaseUrl ? 'env' : 'canonical',
+    userDataDir: process.env.OPERATOR_CONSOLE_SOAK_USER_DATA_DIR?.trim() || undefined,
     durationMs,
     pageDwellMs,
     interactionDelayMs,
     requestTimeoutMs,
+    loginTimeoutMs,
     headed,
     interactionMode,
     driftMode,
@@ -510,167 +493,65 @@ async function waitForHealth(config: Config): Promise<void> {
   throw new Error(`Operator console health check did not pass at ${config.baseUrl}/health: ${lastError}`);
 }
 
-async function hydrateBrowserOrigin(config: Config): Promise<void> {
-  if (config.baseUrlExplicit) {
-    return;
-  }
-  const publicOrigin = await discoverPublicOrigin(config);
-  if (!publicOrigin || publicOrigin === config.baseUrl) {
-    return;
-  }
-  if (await originIsHealthy(publicOrigin, config.requestTimeoutMs)) {
-    config.baseUrl = publicOrigin;
-    config.baseUrlSource = 'launcher-public-origin';
-  }
-}
-
-async function discoverPublicOrigin(config: Config): Promise<string | null> {
-  try {
-    const response = await fetch(`${config.baseUrl}/api/settings`);
-    if (!response.ok) {
-      return null;
-    }
-    const settings = await response.json() as { launcher?: { publicOrigin?: unknown } };
-    return typeof settings.launcher?.publicOrigin === 'string' && settings.launcher.publicOrigin.trim()
-      ? withoutTrailingSlash(settings.launcher.publicOrigin.trim())
-      : null;
-  } catch {
-    return null;
-  }
-}
-
-async function originIsHealthy(origin: string, timeoutMs: number): Promise<boolean> {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const response = await fetch(`${origin}/health`, { signal: controller.signal });
-    return response.ok;
-  } catch {
-    return false;
-  } finally {
-    clearTimeout(timeout);
-  }
-}
-
-async function hydrateAuthToken(config: Config): Promise<void> {
-  if (config.authTokenSource === 'env') {
-    return;
-  }
-  const launchToken = await discoverLaunchToken(config);
-  if (launchToken) {
-    config.adminToken = launchToken;
-    config.authTokenSource = 'launcher';
-  }
-}
-
-async function discoverLaunchToken(config: Config): Promise<string | null> {
-  try {
-    const response = await fetch(`${config.baseUrl}/api/settings`);
-    if (!response.ok) {
-      return null;
-    }
-    const body = await response.text();
-    const matches = Array.from(body.matchAll(/[?&]token=([A-Za-z0-9_-]+)/g));
-    const last = matches.at(-1)?.[1];
-    return last ? decodeURIComponent(last) : null;
-  } catch {
-    return null;
-  }
-}
-
 async function launchBrowser(config: Config): Promise<Browser> {
   const options: Parameters<typeof puppeteer.launch>[0] = {
     headless: config.headed ? false : 'shell',
     args: ['--no-sandbox', '--disable-setuid-sandbox']
   };
+  if (config.userDataDir) {
+    options.userDataDir = config.userDataDir;
+  }
   if (config.executablePath) {
     options.executablePath = config.executablePath;
   }
   return puppeteer.launch(options);
 }
 
-async function verifyInvalidTokenRejected(config: Config): Promise<void> {
-  const response = await fetch(`${config.baseUrl}/api/v1/auth/session`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ token: 'operator-console-soak-invalid-token' })
-  });
-  if (response.ok) {
-    throw new Error('Operator console accepted an invalid auth token.');
-  }
-  const body = await response.text();
-  if (!body.includes('Invalid operator-console token')) {
-    throw new Error(`Operator console rejected invalid auth token with an unexpected response: HTTP ${response.status} ${body}`);
-  }
-}
-
 async function signIn(page: Page, config: Config): Promise<void> {
-  if (config.authMode === 'api') {
-    await signInWithApiSession(page, config);
-    return;
-  }
-  await page.goto(`${config.baseUrl}/login?token=${encodeURIComponent(config.adminToken)}`, {
+  await page.goto(`${config.baseUrl}/`, {
     waitUntil: 'domcontentloaded',
     timeout: config.requestTimeoutMs
   });
+  await page.waitForFunction(
+    () => Boolean(
+      document.querySelector('.operator-shell') ||
+      document.querySelector('a[href^="/api/v1/auth/login"]')
+    ),
+    { timeout: config.requestTimeoutMs }
+  );
+  const authenticated = await page.$('.operator-shell');
+  if (authenticated) {
+    return;
+  }
+  if (!config.headed) {
+    await screenshot(page, config, 'topomare-session-missing');
+    throw new Error(
+      'Topomare owner session is missing. Run the headed soak with OPERATOR_CONSOLE_SOAK_USER_DATA_DIR, complete sign-in, then reuse that profile for headless runs.'
+    );
+  }
+  const loginLink = await page.$('a[href^="/api/v1/auth/login"]');
+  if (!loginLink) {
+    await screenshot(page, config, 'topomare-login-link-missing');
+    throw new Error('Operator console did not render the Topomare sign-in link.');
+  }
+  console.log('Complete the Topomare owner sign-in in the browser window.');
+  await loginLink.click();
   try {
     await page.waitForFunction(
-      () => location.pathname !== '/login' && Boolean(document.querySelector('.operator-shell')),
-      { timeout: config.requestTimeoutMs }
+      () => Boolean(document.querySelector('.operator-shell')),
+      { timeout: config.loginTimeoutMs }
     );
   } catch (error) {
-    const bodyText = await page.evaluate(() => document.body.innerText).catch(() => '');
-    if (config.authMode === 'auto' && bodyText.includes('Untrusted request origin')) {
-      await signInWithApiSession(page, config);
-      return;
-    }
-    await screenshot(page, config, 'browser-login-failure');
+    await screenshot(page, config, 'topomare-login-failure');
     throw error;
   }
 }
 
-async function signInWithApiSession(page: Page, config: Config): Promise<void> {
-  const cookieValue = await createApiSession(config);
-  const parsedBaseUrl = new URL(config.baseUrl);
-  await page.setCookie({
-    name: 'operator_console_session',
-    value: cookieValue,
-    domain: parsedBaseUrl.hostname,
-    path: '/',
-    httpOnly: true,
-    secure: parsedBaseUrl.protocol === 'https:',
-    sameSite: 'Strict'
-  });
-  await page.goto(`${config.baseUrl}/`, { waitUntil: 'domcontentloaded', timeout: config.requestTimeoutMs });
-  await page.waitForFunction(
-    () => location.pathname !== '/login' && Boolean(document.querySelector('.operator-shell')),
-    { timeout: config.requestTimeoutMs }
-  );
-}
-
-async function createApiSession(config: Config): Promise<string> {
-  const response = await fetch(`${config.baseUrl}/api/v1/auth/session`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ token: config.adminToken })
-  });
-  const body = await response.text();
-  if (!response.ok) {
-    throw new Error(`Operator console auth session failed with HTTP ${response.status}: ${body}`);
-  }
-  const setCookie = response.headers.get('set-cookie') ?? '';
-  const match = /(?:^|,\s*)operator_console_session=([^;]+)/.exec(setCookie);
-  if (!match?.[1]) {
-    throw new Error('Operator console auth response did not include an operator_console_session cookie.');
-  }
-  return decodeURIComponent(match[1]);
-}
-
-async function fetchPrivateManifest(page: Page): Promise<OperatorConsoleManifest> {
+async function fetchManifest(page: Page): Promise<OperatorConsoleManifest> {
   return page.evaluate(async () => {
-    const response = await fetch('/api/v1/operator-console/private-manifest');
+    const response = await fetch('/api/v1/operator-console/manifest');
     if (!response.ok) {
-      throw new Error(`Private manifest failed with HTTP ${response.status}.`);
+      throw new Error(`Operator console manifest failed with HTTP ${response.status}.`);
     }
     return await response.json() as OperatorConsoleManifest;
   });
@@ -2763,17 +2644,6 @@ function envInteger(name: string, fallback: number, min: number, max: number): n
     throw new Error(`${name} must be an integer between ${min} and ${max}.`);
   }
   return value;
-}
-
-function envAuthMode(name: string, fallback: Config['authMode']): Config['authMode'] {
-  const raw = process.env[name]?.trim();
-  if (!raw) {
-    return fallback;
-  }
-  if (raw === 'auto' || raw === 'browser' || raw === 'api') {
-    return raw;
-  }
-  throw new Error(`${name} must be one of: auto, browser, api.`);
 }
 
 function envInteractionMode(name: string, fallback: InteractionMode): InteractionMode {

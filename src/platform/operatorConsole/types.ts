@@ -7,10 +7,13 @@ export interface OperatorConsoleConfig {
   host: string;
   port: number;
   publicOrigin: string;
+  tailscaleOrigin: string;
+  ownerTopomareUserId: string;
+  sessionProjectionUrl: string;
+  sessionProjectionTimeoutMs: number;
+  authBrokerTimeoutMs: number;
   remoteEnabled: boolean;
   requireAuth: boolean;
-  adminToken?: string | undefined;
-  sessionSecret: string;
   allowedOrigins: string[];
   allowBroadBind: boolean;
   startOnBoot: boolean;
@@ -458,11 +461,9 @@ export interface RemoteAccessConfigView {
   host: string;
   port: number;
   publicOrigin: string;
+  tailscaleOrigin: string;
   remoteEnabled: boolean;
   requireAuth: boolean;
-  adminTokenConfigured: boolean;
-  allowedOrigins: string;
-  effectiveAllowedOrigins: string[];
   allowBroadBind: boolean;
   startOnBoot: boolean;
 }

@@ -263,15 +263,13 @@ function platformSettingsModule(): OperatorConsoleModule {
     {
       id: 'console-auth-token',
       title: 'Settings',
-      description: 'Operator console authentication and recovery settings.',
+      description: 'Operator console lifecycle settings.',
       path: '/operator-console/settings',
       order: 10,
       renderer: 'controls' as const,
       navGroup: NAV_GROUPS.operatorConsole,
       controlFilter: {
         ids: [
-          'bootstrap.OPERATOR_CONSOLE_ADMIN_TOKEN',
-          'bootstrap.OPERATOR_CONSOLE_SESSION_SECRET',
           'botSetting.operatorConsole.startOnBoot'
         ]
       }
@@ -476,46 +474,7 @@ function platformSettingsModule(): OperatorConsoleModule {
           ...(request.params as Record<string, unknown>),
           ...(request.query as Record<string, unknown>)
         });
-        const info = await deps.operations.eventsCalendarSubscriptionInfo(context);
-        const funnel = await deps.tailscale.calendarFunnelState(info.url);
-        return {
-          ...info,
-          publicUrl: funnel.publicUrl ?? '',
-          calendarFunnel: funnel
-        };
-      });
-      server.post('/api/v1/plugins/official.community-events/calendar/:scopeId/:calendarId/funnel', async (request) => {
-        const context = eventCalendarScopeContextSchema.parse({
-          ...(request.params as Record<string, unknown>),
-          ...(request.query as Record<string, unknown>)
-        });
-        const body = typeof request.body === 'object' && request.body !== null ? request.body as Record<string, unknown> : {};
-        const enabled = body.enabled !== false;
-        const info = await deps.operations.eventsCalendarSubscriptionInfo(context);
-        const funnel = enabled
-          ? await deps.tailscale.ensureCalendarFunnel(info.url)
-          : await deps.tailscale.disableCalendarFunnel(info.url);
-        if (enabled && funnel.configuredNow) {
-          await deps.operations.auditOperatorConsoleSystemAction('official.community-events.calendar.funnel.enabled', {
-            scopeId: context.scopeId,
-            calendarId: context.calendarId,
-            runtimeBindingId: context.runtimeBindingId,
-            path: funnel.path
-          });
-        }
-        if (!enabled) {
-          await deps.operations.auditOperatorConsoleSystemAction('official.community-events.calendar.funnel.disabled', {
-            scopeId: context.scopeId,
-            calendarId: context.calendarId,
-            runtimeBindingId: context.runtimeBindingId,
-            path: funnel.path
-          });
-        }
-        return {
-          ...info,
-          publicUrl: funnel.publicUrl ?? '',
-          calendarFunnel: funnel
-        };
+        return deps.operations.eventsCalendarSubscriptionInfo(context);
       });
       server.post('/api/v1/plugins/official.community-events/calendar/:scopeId/:calendarId/publish', async (request) =>
         deps.operations.publishEventsCalendar(eventCalendarScopeContextSchema.parse({

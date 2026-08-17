@@ -3,7 +3,13 @@ import path from 'node:path';
 import fastify, { type FastifyError, type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import type { OperatorConsoleConfig, OperatorConsoleFrontendStatus } from './types';
-import { OperatorConsoleAuth } from './auth';
+import {
+  OperatorConsoleAuth,
+  OperatorConsoleAuthenticationError,
+  type OperatorConsoleAuthBrokerKind,
+  type OperatorConsoleAuthBrokerResponse,
+  type OperatorConsolePrincipal
+} from './auth';
 import { OperatorConsoleAccountRuntimeService } from './accountRuntimeService';
 import { OperatorConsoleOperationsService } from './operationsService';
 import { OperatorConsoleModuleRegistry } from './moduleRegistry';
@@ -14,10 +20,6 @@ import { OperatorConsoleWhatsAppLinkService } from './whatsappLinkService';
 import { OperatorConsoleWhatsAppWebSessionService } from './whatsappWebSessionService';
 import { OperatorConsolePluginPageService, type OperatorConsolePluginPageProvider } from './pluginPageService';
 import type { OperatorConsoleNotificationCenterProvider } from './notificationCenterService';
-
-const authSessionSchema = z.object({
-  token: z.string().min(1)
-});
 
 const operatorConsoleActionParamsSchema = z.object({
   actionId: z.string().min(1)
@@ -72,26 +74,38 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
   const whatsappLinks = deps.whatsappLinks ?? new OperatorConsoleWhatsAppLinkService(deps.config, deps.accountRuntimes);
   const whatsappWeb = deps.whatsappWeb ?? new OperatorConsoleWhatsAppWebSessionService(deps.config);
   const pluginPages = deps.pluginPages ?? new OperatorConsolePluginPageService();
+  const authenticatedPrincipals = new WeakMap<FastifyRequest, OperatorConsolePrincipal>();
 
   server.addHook('onRequest', async (request, reply) => {
-    assertTrustedOrigin(request, deps.config);
+    const requestOrigin = deps.auth.originForHost(request.headers.host);
+    if (!requestOrigin) {
+      return reply.code(400).send({ error: 'Untrusted request host.' });
+    }
+    const brokerRoute = browserAuthBrokerRoute(request);
+    assertTrustedOrigin(request, requestOrigin, {
+      allowCrossSiteNavigation:
+        brokerRoute?.kind === 'callback' || !request.url.startsWith('/api/')
+    });
+    if (brokerRoute) {
+      if (brokerRoute.kind === 'logout') {
+        deps.auth.requireCsrf(request);
+      }
+      return;
+    }
     if (!request.url.startsWith('/api/')) {
       return;
     }
-    if (
-      request.url === '/api/v1/auth/status' ||
-      request.url === '/api/v1/auth/session' ||
-      request.url === '/api/v1/operator-console/manifest' ||
-      request.url === '/api/settings' ||
-      request.url === '/api/v1/health' ||
-      isEventsCalendarSubscriptionRequest(request.url)
-    ) {
-      return;
-    }
     try {
-      deps.auth.requireRequest(request);
-    } catch {
-      reply.code(401).send({ error: 'Authentication required.' });
+      const principal = await deps.auth.authenticateRequest(request);
+      if (isMutationRequest(request)) {
+        deps.auth.requireCsrf(request);
+      }
+      authenticatedPrincipals.set(request, principal);
+    } catch (error) {
+      if (error instanceof OperatorConsoleAuthenticationError) {
+        return reply.code(error.statusCode).send({ error: error.message });
+      }
+      throw error;
     }
   });
   server.addHook('onSend', async (request, reply, payload) => {
@@ -114,11 +128,26 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
   });
 
   server.get('/health', async () => ({ ok: true, service: 'operator-console' }));
+  server.get('/api/v1/auth/login', async (request, reply) =>
+    sendBrowserAuthBrokerResponse(reply, await deps.auth.brokerBrowserAuthRequest(request, {
+      kind: 'login',
+      centralPath: '/v1/auth/login'
+    })));
+  server.get('/api/v1/auth/callback', async (request, reply) =>
+    sendBrowserAuthBrokerResponse(reply, await deps.auth.brokerBrowserAuthRequest(request, {
+      kind: 'callback',
+      centralPath: '/v1/auth/callback'
+    })));
+  server.post('/api/v1/auth/logout', async (request, reply) =>
+    sendBrowserAuthBrokerResponse(reply, await deps.auth.brokerBrowserAuthRequest(request, {
+      kind: 'logout',
+      centralPath: '/v1/auth/logout'
+    })));
   server.get('/api/v1/health', async () => ({ ok: true, service: 'operator-console' }));
   server.get('/api/settings', async () => deps.accountRuntimes.launcherState());
+  server.get('/api/v1/operator-console/session', async (request) =>
+    requireAuthenticatedPrincipal(authenticatedPrincipals, request));
   server.get('/api/v1/operator-console/manifest', async (request) =>
-    deps.registry.manifest(deps.config, [], frontendStatusForRequest(frontendBuild, request)));
-  server.get('/api/v1/operator-console/private-manifest', async (request) =>
     deps.registry.manifest(deps.config, await pluginPages.moduleManifests(), frontendStatusForRequest(frontendBuild, request)));
   server.get('/api/v1/operator-console/catalog', async () => catalog.catalog());
   server.get('/api/v1/operator-console/catalog/search', async (request) => {
@@ -159,18 +188,6 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
     return mutation.control;
   });
 
-  server.get('/api/v1/auth/status', async () => deps.auth.authStatus());
-  server.post('/api/v1/auth/session', async (request, reply) => {
-    const body = parseAuthSessionBody(request.body);
-    const sessionId = deps.auth.createSession(body.token);
-    deps.auth.setSessionCookie(reply, sessionId);
-    return { ok: true };
-  });
-  server.delete('/api/v1/auth/session', async (request, reply) => {
-    deps.auth.logout(request);
-    deps.auth.clearSessionCookie(reply);
-    return { ok: true };
-  });
   server.post('/api/v1/operator-console/actions/:actionId', async (request) => {
     const { actionId } = operatorConsoleActionParamsSchema.parse(request.params);
     const action = catalog.getActionDescriptor(actionId);
@@ -245,25 +262,10 @@ function requestHeaderValue(request: FastifyRequest, name: string): string {
   return typeof value === 'string' ? value.trim() : '';
 }
 
-function parseAuthSessionBody(body: unknown): z.infer<typeof authSessionSchema> {
-  if (typeof body === 'string') {
-    try {
-      return authSessionSchema.parse(JSON.parse(body));
-    } catch {
-      return authSessionSchema.parse(Object.fromEntries(new URLSearchParams(body)));
-    }
-  }
-  return authSessionSchema.parse(body);
-}
-
 function controlRequiresRuntime(control: ControlDescriptor): boolean {
   return control.storage.kind === 'runtime-binding-config' ||
     control.storage.kind === 'runtime-setting' ||
     control.storage.kind === 'plugin-scope-config';
-}
-
-function isEventsCalendarSubscriptionRequest(url: string): boolean {
-  return /^\/api\/v1\/plugins\/official\.community-events\/calendar\/[^/?]+\/[^/?]+\/[^/?]+\.ics(?:\?|$)/.test(url);
 }
 
 async function selectedLifecycleEnvFile(accountRuntimes: OperatorConsoleAccountRuntimeService, body: unknown): Promise<string> {
@@ -339,15 +341,80 @@ function contentType(asset: string): string {
   return 'application/octet-stream';
 }
 
-function assertTrustedOrigin(request: FastifyRequest, config: OperatorConsoleConfig): void {
-  if (request.method === 'GET' || request.method === 'HEAD' || request.method === 'OPTIONS') {
-    return;
-  }
+function assertTrustedOrigin(
+  request: FastifyRequest,
+  expectedOrigin: string,
+  options: { allowCrossSiteNavigation?: boolean | undefined } = {}
+): void {
   const origin = request.headers.origin;
-  if (!origin) {
-    return;
+  if (origin !== undefined && origin !== expectedOrigin) {
+    throw Object.assign(new Error('Request origin validation failed.'), { statusCode: 403 });
   }
-  if (!config.allowedOrigins.includes(origin)) {
-    throw new Error(`Untrusted request origin: ${origin}`);
+  if (isMutationRequest(request) && origin !== expectedOrigin) {
+    throw Object.assign(new Error('Request origin validation failed.'), { statusCode: 403 });
   }
+  const fetchSite = request.headers['sec-fetch-site'];
+  const callbackNavigation = options.allowCrossSiteNavigation &&
+    request.method === 'GET' &&
+    (fetchSite === 'same-site' || fetchSite === 'cross-site') &&
+    request.headers['sec-fetch-mode'] === 'navigate' &&
+    request.headers['sec-fetch-dest'] === 'document';
+  if (
+    fetchSite !== undefined &&
+    fetchSite !== 'same-origin' &&
+    fetchSite !== 'none' &&
+    !callbackNavigation
+  ) {
+    throw Object.assign(new Error('Cross-site requests are not allowed.'), { statusCode: 403 });
+  }
+}
+
+function isMutationRequest(request: FastifyRequest): boolean {
+  return !['GET', 'HEAD', 'OPTIONS'].includes(request.method.toUpperCase());
+}
+
+function requireAuthenticatedPrincipal(
+  principals: WeakMap<FastifyRequest, OperatorConsolePrincipal>,
+  request: FastifyRequest
+): OperatorConsolePrincipal {
+  const principal = principals.get(request);
+  if (!principal) {
+    throw Object.assign(new Error('Authentication required.'), { statusCode: 401 });
+  }
+  return principal;
+}
+
+interface BrowserAuthBrokerRoute {
+  kind: OperatorConsoleAuthBrokerKind;
+}
+
+function browserAuthBrokerRoute(request: FastifyRequest): BrowserAuthBrokerRoute | null {
+  const pathname = request.url.split('?', 1)[0];
+  if (request.method === 'GET' && pathname === '/api/v1/auth/login') {
+    return { kind: 'login' };
+  }
+  if (request.method === 'GET' && pathname === '/api/v1/auth/callback') {
+    return { kind: 'callback' };
+  }
+  if (request.method === 'POST' && pathname === '/api/v1/auth/logout') {
+    return { kind: 'logout' };
+  }
+  return null;
+}
+
+function sendBrowserAuthBrokerResponse(
+  reply: FastifyReply,
+  response: OperatorConsoleAuthBrokerResponse
+): FastifyReply {
+  reply.code(response.statusCode);
+  if (response.contentType) {
+    reply.header('Content-Type', response.contentType);
+  }
+  if (response.location) {
+    reply.header('Location', response.location);
+  }
+  if (response.setCookies.length > 0) {
+    reply.header('Set-Cookie', response.setCookies);
+  }
+  return response.body.length > 0 ? reply.send(response.body) : reply.send();
 }

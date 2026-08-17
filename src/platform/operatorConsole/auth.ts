@@ -1,111 +1,224 @@
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import type { FastifyReply, FastifyRequest } from 'fastify';
+import { timingSafeEqual } from 'node:crypto';
+import type { FastifyRequest } from 'fastify';
+import { z } from 'zod';
 import type { OperatorConsoleConfig } from './types';
 
-const SESSION_COOKIE = 'operator_console_session';
-const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+export const TOPOMARE_SESSION_COOKIE = '__Host-topomare-session' as const;
+export const TOPOMARE_CSRF_COOKIE = '__Host-topomare-csrf' as const;
+export const TOPOMARE_LOGIN_COOKIE = '__Host-topomare-login' as const;
+export const TOPOMARE_CSRF_HEADER = 'x-topomare-csrf' as const;
+export const OPERATOR_CONSOLE_APPLICATION_KEY = 'operator-console' as const;
 
-interface SessionRecord {
-  id: string;
-  createdAt: number;
-  lastSeenAt: number;
+const opaqueTokenSchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
+
+const operatorConsoleSessionSchema = z.object({
+  schemaVersion: z.literal(1),
+  applicationKey: z.literal(OPERATOR_CONSOLE_APPLICATION_KEY),
+  origin: z.string().url(),
+  topomareUserId: z.string().uuid(),
+  accountStatus: z.literal('ACTIVE'),
+  permissions: z.object({
+    launch: z.literal(true),
+    full: z.literal(true)
+  }).strict()
+}).strict();
+
+export interface OperatorConsolePrincipal {
+  schemaVersion: 1;
+  applicationKey: typeof OPERATOR_CONSOLE_APPLICATION_KEY;
+  origin: string;
+  topomareUserId: string;
+  accountStatus: 'ACTIVE';
+  permissions: {
+    launch: true;
+    full: true;
+  };
+}
+
+export type OperatorConsoleAuthBrokerKind = 'login' | 'callback' | 'logout';
+
+export interface OperatorConsoleAuthBrokerResponse {
+  statusCode: number;
+  body: Buffer;
+  contentType: string | null;
+  location: string | null;
+  setCookies: string[];
+}
+
+export class OperatorConsoleAuthenticationError extends Error {
+  constructor(
+    readonly statusCode: 401 | 503,
+    message: string
+  ) {
+    super(message);
+    this.name = 'OperatorConsoleAuthenticationError';
+  }
 }
 
 export class OperatorConsoleAuth {
-  private readonly sessions = new Map<string, SessionRecord>();
-  private readonly launchToken = randomBytes(24).toString('base64url');
+  constructor(
+    private readonly config: OperatorConsoleConfig,
+    private readonly fetchImpl: typeof fetch = globalThis.fetch
+  ) {}
 
-  constructor(private readonly config: OperatorConsoleConfig) {}
-
-  loginUrl(): string {
-    const url = new URL('/login', this.config.publicOrigin);
-    if (this.config.requireAuth) {
-      url.searchParams.set('token', this.launchToken);
+  async authenticateRequest(request: FastifyRequest): Promise<OperatorConsolePrincipal> {
+    const origin = this.originForHost(request.headers.host);
+    if (!origin) {
+      throw new OperatorConsoleAuthenticationError(401, 'Authentication required.');
     }
-    return url.toString();
-  }
-
-  authStatus(): { required: boolean; hasConfiguredToken: boolean } {
-    return {
-      required: this.config.requireAuth,
-      hasConfiguredToken: Boolean(this.config.adminToken)
-    };
-  }
-
-  createSession(token: string): string {
-    if (!this.tokenMatches(token)) {
-      throw new Error('Invalid operator-console token.');
-    }
-    const id = randomBytes(32).toString('base64url');
-    const now = Date.now();
-    this.sessions.set(hashSessionId(id), { id, createdAt: now, lastSeenAt: now });
-    this.pruneExpired(now);
-    return id;
-  }
-
-  requireRequest(request: FastifyRequest): void {
-    if (!this.config.requireAuth) {
-      return;
-    }
-    const sessionId = readCookie(request.headers.cookie, SESSION_COOKIE);
-    if (!sessionId || !this.sessionIsValid(sessionId)) {
-      throw new Error('Authentication required.');
-    }
-  }
-
-  setSessionCookie(reply: FastifyReply, sessionId: string): void {
-    const secure = this.config.publicOrigin.startsWith('https://');
-    const cookie = [
-      `${SESSION_COOKIE}=${encodeURIComponent(sessionId)}`,
-      'Path=/',
-      'HttpOnly',
-      'SameSite=Strict',
-      `Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}`,
-      secure ? 'Secure' : undefined
-    ].filter(Boolean).join('; ');
-    reply.header('Set-Cookie', cookie);
-  }
-
-  clearSessionCookie(reply: FastifyReply): void {
-    reply.header('Set-Cookie', `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0`);
-  }
-
-  logout(request: FastifyRequest): void {
-    const sessionId = readCookie(request.headers.cookie, SESSION_COOKIE);
-    if (sessionId) {
-      this.sessions.delete(hashSessionId(sessionId));
-    }
-  }
-
-  private tokenMatches(token: string): boolean {
-    return (
-      safeEqual(token, this.launchToken) ||
-      (this.config.adminToken ? safeEqual(token, this.config.adminToken) : false)
+    const sessionToken = opaqueTokenSchema.safeParse(
+      readCookie(request.headers.cookie, TOPOMARE_SESSION_COOKIE)
     );
+    if (!sessionToken.success) {
+      throw new OperatorConsoleAuthenticationError(401, 'Authentication required.');
+    }
+
+    let response: Response;
+    try {
+      response = await this.fetchImpl(this.config.sessionProjectionUrl, {
+        method: 'GET',
+        headers: {
+          accept: 'application/json',
+          cookie: `${TOPOMARE_SESSION_COOKIE}=${sessionToken.data}`,
+          host: new URL(origin).host
+        },
+        cache: 'no-store',
+        redirect: 'error',
+        signal: AbortSignal.timeout(this.config.sessionProjectionTimeoutMs)
+      });
+    } catch {
+      throw new OperatorConsoleAuthenticationError(
+        503,
+        'Operator-console authorization is unavailable.'
+      );
+    }
+
+    if (response.status === 401 || response.status === 403) {
+      throw new OperatorConsoleAuthenticationError(401, 'Authentication required.');
+    }
+    if (response.status !== 200) {
+      throw new OperatorConsoleAuthenticationError(
+        503,
+        'Operator-console authorization is unavailable.'
+      );
+    }
+    if (!hasNoStoreDirective(response.headers.get('cache-control'))) {
+      throw new OperatorConsoleAuthenticationError(
+        503,
+        'Operator-console authorization is unavailable.'
+      );
+    }
+
+    try {
+      const body = await readBoundedJson(response, 8 * 1024);
+      const principal = operatorConsoleSessionSchema.parse(body);
+      if (
+        principal.origin !== origin ||
+        principal.topomareUserId !== this.config.ownerTopomareUserId
+      ) {
+        throw new Error('central session projection does not match the exact console owner and origin');
+      }
+      return principal;
+    } catch {
+      throw new OperatorConsoleAuthenticationError(
+        503,
+        'Operator-console authorization is unavailable.'
+      );
+    }
   }
 
-  private sessionIsValid(sessionId: string): boolean {
-    const now = Date.now();
-    const key = hashSessionId(sessionId);
-    const session = this.sessions.get(key);
-    if (!session) {
-      return false;
+  async brokerBrowserAuthRequest(
+    request: FastifyRequest,
+    input: {
+      kind: OperatorConsoleAuthBrokerKind;
+      centralPath: '/v1/auth/login' | '/v1/auth/callback' | '/v1/auth/logout';
     }
-    if (now - session.lastSeenAt > SESSION_TTL_MS) {
-      this.sessions.delete(key);
-      return false;
+  ): Promise<OperatorConsoleAuthBrokerResponse> {
+    const origin = this.originForHost(request.headers.host);
+    if (!origin) {
+      throw new OperatorConsoleAuthenticationError(503, 'Topomare authentication is unavailable.');
     }
-    session.lastSeenAt = now;
-    return true;
-  }
+    const target = new URL(this.config.sessionProjectionUrl);
+    target.pathname = input.centralPath;
+    target.search = request.url.includes('?') ? request.url.slice(request.url.indexOf('?')) : '';
+    target.hash = '';
 
-  private pruneExpired(now: number): void {
-    for (const [key, session] of this.sessions) {
-      if (now - session.lastSeenAt > SESSION_TTL_MS) {
-        this.sessions.delete(key);
+    const headers = new Headers({
+      accept: 'text/html, application/json',
+      host: new URL(origin).host
+    });
+    const cookie = browserAuthCookieHeader(request.headers.cookie, input.kind);
+    if (cookie) {
+      headers.set('cookie', cookie);
+    }
+    if (input.kind === 'logout') {
+      if (request.headers.origin) {
+        headers.set('origin', request.headers.origin);
+      }
+      const csrfHeader = request.headers[TOPOMARE_CSRF_HEADER];
+      if (typeof csrfHeader === 'string') {
+        headers.set(TOPOMARE_CSRF_HEADER, csrfHeader);
       }
     }
+
+    let response: Response;
+    try {
+      response = await this.fetchImpl(target, {
+        method: request.method,
+        headers,
+        cache: 'no-store',
+        redirect: 'manual',
+        signal: AbortSignal.timeout(this.config.authBrokerTimeoutMs)
+      });
+    } catch {
+      throw new OperatorConsoleAuthenticationError(503, 'Topomare authentication is unavailable.');
+    }
+
+    try {
+      const result = {
+        statusCode: response.status,
+        body: await readBoundedBody(response, 64 * 1024),
+        contentType: response.headers.get('content-type'),
+        location: response.headers.get('location'),
+        setCookies: strictBrokerSetCookies(response.headers)
+      } satisfies OperatorConsoleAuthBrokerResponse;
+      assertBrokerResponseContract(input.kind, result);
+      return result;
+    } catch {
+      throw new OperatorConsoleAuthenticationError(503, 'Topomare authentication is unavailable.');
+    }
   }
+
+  requireCsrf(request: FastifyRequest): void {
+    const cookieToken = opaqueTokenSchema.safeParse(
+      readCookie(request.headers.cookie, TOPOMARE_CSRF_COOKIE)
+    );
+    const header = request.headers[TOPOMARE_CSRF_HEADER];
+    const headerToken = opaqueTokenSchema.safeParse(
+      Array.isArray(header) ? undefined : header
+    );
+    if (
+      !cookieToken.success ||
+      !headerToken.success ||
+      !safeEqual(cookieToken.data, headerToken.data)
+    ) {
+      throw Object.assign(new Error('CSRF validation failed.'), { statusCode: 403 });
+    }
+  }
+
+  originForHost(hostHeader: string | undefined): string | null {
+    if (!hostHeader || hostHeader !== hostHeader.trim() || hostHeader.includes(',')) {
+      return null;
+    }
+    const normalized = hostHeader.toLowerCase();
+    return this.config.allowedOrigins.find(
+      (origin) => new URL(origin).host.toLowerCase() === normalized
+    ) ?? null;
+  }
+}
+
+export function operatorConsoleActorWid(topomareUserId: string): string {
+  return `topomare-${z.string().uuid().parse(topomareUserId)}@system`;
 }
 
 export function readCookie(cookieHeader: string | undefined, name: string): string | null {
@@ -114,12 +227,14 @@ export function readCookie(cookieHeader: string | undefined, name: string): stri
   }
   for (const entry of cookieHeader.split(';')) {
     const separator = entry.indexOf('=');
-    if (separator <= 0) {
+    if (separator <= 0 || entry.slice(0, separator).trim() !== name) {
       continue;
     }
-    const key = entry.slice(0, separator).trim();
-    if (key === name) {
-      return decodeURIComponent(entry.slice(separator + 1).trim());
+    const value = entry.slice(separator + 1).trim();
+    try {
+      return decodeURIComponent(value);
+    } catch {
+      return null;
     }
   }
   return null;
@@ -128,12 +243,231 @@ export function readCookie(cookieHeader: string | undefined, name: string): stri
 function safeEqual(left: string, right: string): boolean {
   const leftBytes = Buffer.from(left);
   const rightBytes = Buffer.from(right);
-  if (leftBytes.length !== rightBytes.length) {
-    return false;
-  }
-  return timingSafeEqual(leftBytes, rightBytes);
+  return leftBytes.length === rightBytes.length && timingSafeEqual(leftBytes, rightBytes);
 }
 
-function hashSessionId(sessionId: string): string {
-  return createHash('sha256').update(sessionId).digest('base64url');
+function hasNoStoreDirective(value: string | null): boolean {
+  return Boolean(value?.split(',').some((directive) => directive.trim().toLowerCase() === 'no-store'));
+}
+
+async function readBoundedJson(response: Response, maxBytes: number): Promise<unknown> {
+  return JSON.parse((await readBoundedBody(response, maxBytes)).toString('utf8')) as unknown;
+}
+
+async function readBoundedBody(response: Response, maxBytes: number): Promise<Buffer> {
+  const declaredLength = Number(response.headers.get('content-length'));
+  if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
+    throw new Error('central authentication response is too large');
+  }
+  if (!response.body) {
+    return Buffer.alloc(0);
+  }
+  const reader = response.body.getReader();
+  const chunks: Buffer[] = [];
+  let totalBytes = 0;
+  try {
+    while (true) {
+      const chunk = await reader.read();
+      if (chunk.done) {
+        break;
+      }
+      totalBytes += chunk.value.byteLength;
+      if (totalBytes > maxBytes) {
+        await reader.cancel();
+        throw new Error('central authentication response is too large');
+      }
+      chunks.push(Buffer.from(chunk.value));
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks, totalBytes);
+}
+
+function browserAuthCookieHeader(
+  cookieHeader: string | undefined,
+  kind: OperatorConsoleAuthBrokerKind
+): string {
+  const names = kind === 'callback'
+    ? [TOPOMARE_LOGIN_COOKIE]
+    : kind === 'logout'
+      ? [TOPOMARE_SESSION_COOKIE, TOPOMARE_CSRF_COOKIE]
+      : [];
+  return names.flatMap((name) => {
+    const value = opaqueTokenSchema.safeParse(readCookie(cookieHeader, name));
+    return value.success ? [`${name}=${value.data}`] : [];
+  }).join('; ');
+}
+
+function strictBrokerSetCookies(headers: Headers): string[] {
+  const getSetCookie = (headers as Headers & { getSetCookie?: () => string[] }).getSetCookie;
+  const combinedValue = headers.get('set-cookie');
+  const values = getSetCookie
+    ? getSetCookie.call(headers)
+    : combinedValue === null
+      ? []
+      : combinedValue.includes(',')
+        ? (() => { throw new Error('central authentication cookies cannot be separated safely'); })()
+        : [combinedValue];
+  const allowedNames = new Set<string>([
+    TOPOMARE_LOGIN_COOKIE,
+    TOPOMARE_SESSION_COOKIE,
+    TOPOMARE_CSRF_COOKIE
+  ]);
+  const seenNames = new Set<string>();
+  for (const value of values) {
+    const name = parseBrokerCookie(value).name;
+    if (
+      !allowedNames.has(name) ||
+      seenNames.has(name)
+    ) {
+      throw new Error('central authentication returned an unsafe cookie');
+    }
+    assertSafeBrokerCookieAttributes(value);
+    seenNames.add(name);
+  }
+  return values;
+}
+
+function assertSafeBrokerCookieAttributes(raw: string): void {
+  const attributes = new Map<string, string | null>();
+  for (const rawAttribute of raw.split(';').slice(1)) {
+    const attribute = rawAttribute.trim();
+    const separator = attribute.indexOf('=');
+    const name = (separator === -1 ? attribute : attribute.slice(0, separator)).trim().toLowerCase();
+    const value = separator === -1 ? null : attribute.slice(separator + 1).trim();
+    if (!name || attributes.has(name)) {
+      throw new Error('central authentication returned duplicate or malformed cookie attributes');
+    }
+    attributes.set(name, value);
+  }
+
+  if (
+    attributes.has('domain') ||
+    attributes.get('path') !== '/' ||
+    attributes.get('secure') !== null ||
+    attributes.get('samesite')?.toLowerCase() !== 'lax'
+  ) {
+    throw new Error('central authentication returned an unsafe cookie');
+  }
+  for (const [name, value] of attributes) {
+    if (name === 'path' || name === 'samesite') {
+      continue;
+    }
+    if (name === 'secure' || name === 'httponly') {
+      if (value !== null) {
+        throw new Error('central authentication returned a malformed cookie flag');
+      }
+      continue;
+    }
+    if (name === 'max-age') {
+      if (!value || !/^-?\d+$/.test(value)) {
+        throw new Error('central authentication returned a malformed cookie lifetime');
+      }
+      continue;
+    }
+    if (name === 'expires') {
+      if (!value || !Number.isFinite(Date.parse(value))) {
+        throw new Error('central authentication returned a malformed cookie expiry');
+      }
+      continue;
+    }
+    throw new Error('central authentication returned an unsupported cookie attribute');
+  }
+}
+
+function assertBrokerResponseContract(
+  kind: OperatorConsoleAuthBrokerKind,
+  response: OperatorConsoleAuthBrokerResponse
+): void {
+  const expectedSuccessStatus = kind === 'logout' ? 204 : 302;
+  if (response.statusCode < 400 && response.statusCode !== expectedSuccessStatus) {
+    throw new Error('central authentication returned an unexpected success response');
+  }
+  if (response.statusCode >= 400) {
+    return;
+  }
+
+  const cookies = new Map(response.setCookies.map((value) => {
+    const parsed = parseBrokerCookie(value);
+    return [parsed.name, parsed] as const;
+  }));
+  if (kind === 'login') {
+    const login = cookies.get(TOPOMARE_LOGIN_COOKIE);
+    if (
+      response.setCookies.length !== 1 ||
+      !login ||
+      !opaqueTokenSchema.safeParse(login.value).success ||
+      !hasCookieAttribute(login.raw, 'httponly') ||
+      !isSafeExternalLoginLocation(response.location)
+    ) {
+      throw new Error('central login response is incomplete');
+    }
+    return;
+  }
+
+  const session = cookies.get(TOPOMARE_SESSION_COOKIE);
+  const csrf = cookies.get(TOPOMARE_CSRF_COOKIE);
+  if (kind === 'callback') {
+    const login = cookies.get(TOPOMARE_LOGIN_COOKIE);
+    if (
+      response.setCookies.length !== 3 ||
+      !response.location?.startsWith('/') ||
+      response.location.startsWith('//') ||
+      response.location.includes('\\') ||
+      !login ||
+      login.value !== '' ||
+      !hasCookieAttribute(login.raw, 'httponly') ||
+      !session ||
+      !opaqueTokenSchema.safeParse(session.value).success ||
+      !hasCookieAttribute(session.raw, 'httponly') ||
+      !csrf ||
+      !opaqueTokenSchema.safeParse(csrf.value).success ||
+      hasCookieAttribute(csrf.raw, 'httponly')
+    ) {
+      throw new Error('central callback response is incomplete');
+    }
+    return;
+  }
+
+  if (
+    response.setCookies.length !== 2 ||
+    !session ||
+    session.value !== '' ||
+    !hasCookieAttribute(session.raw, 'httponly') ||
+    !csrf ||
+    csrf.value !== '' ||
+    hasCookieAttribute(csrf.raw, 'httponly')
+  ) {
+    throw new Error('central logout did not clear its session cookies');
+  }
+}
+
+function parseBrokerCookie(raw: string): { name: string; value: string; raw: string } {
+  const pair = raw.split(';', 1)[0] ?? '';
+  const separator = pair.indexOf('=');
+  if (separator <= 0) {
+    throw new Error('central authentication returned a malformed cookie');
+  }
+  return {
+    name: pair.slice(0, separator).trim(),
+    value: pair.slice(separator + 1).trim(),
+    raw
+  };
+}
+
+function hasCookieAttribute(raw: string, attribute: string): boolean {
+  return new RegExp(`(?:^|;)\\s*${attribute}(?:;|$)`, 'i').test(raw);
+}
+
+function isSafeExternalLoginLocation(value: string | null): boolean {
+  if (!value) {
+    return false;
+  }
+  try {
+    const location = new URL(value);
+    return location.protocol === 'https:' && !location.username && !location.password;
+  } catch {
+    return false;
+  }
 }

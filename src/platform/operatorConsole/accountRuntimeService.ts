@@ -877,7 +877,7 @@ export class OperatorConsoleAccountRuntimeService {
       remoteAccessSettingsToEnvUpdates(normalized),
       REMOTE_ACCESS_ENV_KEYS
     );
-    this.appendLauncherLog(`[operator-console] Saved remote access settings to ${envFile}; restart required to apply bind/auth changes.`);
+    this.appendLauncherLog(`[operator-console] Saved remote access settings to ${envFile}; restart required to apply bind changes.`);
     return this.remoteAccessSettings();
   }
 

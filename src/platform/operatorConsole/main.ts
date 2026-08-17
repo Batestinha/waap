@@ -28,15 +28,15 @@ async function main(): Promise<void> {
   accountRuntimes.setSessionLinkActiveChecker((sessionId) => whatsappLinks.isSessionLinking(sessionId));
   const operations = new OperatorConsoleOperationsService(prisma, undefined, undefined, {
     runtimeBridgeTarget: (envFile) => accountRuntimes.runtimeBridgeTarget(envFile),
-    publicOrigin: config.publicOrigin
+    publicOrigin: config.publicOrigin,
+    operatorConsoleOwnerUserId: config.ownerTopomareUserId
   });
   const registry = new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules());
   const tailscale = new TailscaleAccessService(config);
   const server = createOperatorConsoleServer({ config, auth, accountRuntimes, operations, registry, tailscale, whatsappLinks, whatsappWeb });
 
   await server.listen({ host: config.host, port: config.port });
-  const url = auth.loginUrl();
-  accountRuntimes.appendLauncherLog(`Operator console: ${url}`);
+  accountRuntimes.appendLauncherLog(`Operator console: ${config.publicOrigin}`);
   if (restoredRuntimeEnvFiles) {
     accountRuntimes.appendLauncherLog(`[operator-console] Restored ${restoredRuntimeEnvFiles} runtime binding env file${restoredRuntimeEnvFiles === 1 ? '' : 's'} from database.`);
   }
@@ -46,14 +46,14 @@ async function main(): Promise<void> {
   if (recoveredLinks) {
     accountRuntimes.appendLauncherLog(`[operator-console] Recovered ${recoveredLinks} stale WhatsApp link session${recoveredLinks === 1 ? '' : 's'}.`);
   }
-  console.log(`Operator console: ${url}`);
+  console.log(`Operator console: ${config.publicOrigin}`);
   await accountRuntimes.startConfiguredRuntimesOnBoot();
   const tailscaleBoot = await tailscale.startOnBootIfEnabled();
   if (tailscaleBoot.message) {
     accountRuntimes.appendLauncherLog(`[tailscale] ${tailscaleBoot.message}`);
   }
   if (config.remoteEnabled) {
-    console.log('Remote mode is enabled. Keep this bound to a private VPN/interface; do not expose it publicly.');
+    console.log(`Remote mode is enabled for ${config.publicOrigin} with ${config.tailscaleOrigin} as its alternate.`);
   }
 
   let shuttingDown = false;

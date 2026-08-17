@@ -1639,10 +1639,8 @@ function EventsProfileCalendarSubscription(props: {
   onAuthLost: () => void;
   onCalendarChanged: (patch: Partial<EventCalendarDraft>) => void;
   onCalendarSaved: (patch: Partial<EventCalendarDraft>, successMessage?: string) => Promise<void>;
-  onTokenChanged: (subscriptionToken: string) => void;
 }): ReactElement {
   const { message } = App.useApp();
-  const [updatingFunnel, setUpdatingFunnel] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const endpointParams = { scopeId: props.scopeId, calendarId: props.calendarId };
   const statePath = props.scopeId && props.calendarId && props.runtimeBindingId
@@ -1653,31 +1651,6 @@ function EventsProfileCalendarSubscription(props: {
     props.refreshKey,
     props.onAuthLost
   );
-  const rotate = async () => {
-    try {
-      const result = await api<JsonRecord>(withQueryParams(builderEndpoint(props.control, 'rotateToken', endpointParams), { runtimeBindingId: props.runtimeBindingId }), { method: 'POST' });
-      props.onTokenChanged(stringValue(result.subscriptionToken));
-      message.success('Calendar token rotated.');
-      info.reload();
-    } catch (error) {
-      message.error(errorMessage(error));
-    }
-  };
-  const setFunnelEnabled = async (enabled: boolean) => {
-    setUpdatingFunnel(true);
-    try {
-      await api(withQueryParams(builderEndpoint(props.control, 'setFunnel', endpointParams), { runtimeBindingId: props.runtimeBindingId }), {
-        method: 'POST',
-        bodyJson: { enabled }
-      });
-      message.success(enabled ? 'Calendar Funnel enabled.' : 'Calendar Funnel disabled.');
-      info.reload();
-    } catch (error) {
-      message.error(errorMessage(error));
-    } finally {
-      setUpdatingFunnel(false);
-    }
-  };
   const publishCalendar = async () => {
     const publication = asRecord(info.data?.publication);
     if (publication.enabled !== true) {
@@ -1698,18 +1671,10 @@ function EventsProfileCalendarSubscription(props: {
   return (
     <AsyncBoundary state={info}>
       {(data) => {
-        const privateUrl = stringValue(data.url);
-        const publicUrl = stringValue(data.publicUrl);
-        const subscriptionUrl = publicUrl || privateUrl;
-        const funnel = asRecord(data.calendarFunnel);
         const exportStatus = asRecord(data.exportStatus);
         const generatedAt = stringValue(exportStatus.generatedAt);
         const generatedEventCount = numberValue(exportStatus.generatedEventCount);
         const icsFileUpdatedAt = stringValue(exportStatus.icsFileUpdatedAt);
-        const funnelActive = funnel.funnel === true;
-        const funnelMessage = stringValue(funnel.message);
-        const funnelError = stringValue(funnel.lastError);
-        const loginUrl = stringValue(funnel.loginUrl);
         const publication = asRecord(data.publication);
         const publicationEnabled = publication.enabled === true;
         const publicationConfigured = publication.configured === true;
@@ -1729,34 +1694,23 @@ function EventsProfileCalendarSubscription(props: {
               <section className="events-calendar-hosting-panel">
                 <div className="events-calendar-hosting-head">
                   <div>
-                    <Typography.Text strong>Tailscale Funnel subscription</Typography.Text>
-                    <Typography.Text type="secondary">Bot-hosted calendar feed for external calendar apps.</Typography.Text>
+                    <Typography.Text strong>Local ICS export</Typography.Text>
+                    <Typography.Text type="secondary">Owner-only calendar generation inside the operator console.</Typography.Text>
                   </div>
-                  <StatusTag value={funnelActive ? 'public' : 'private'} />
+                  <StatusTag value="private" />
                 </div>
-                {!publicUrl && privateUrl ? <Alert type="warning" showIcon message="Public Funnel is not active. Cloud calendars may not be able to fetch the private URL." /> : null}
+                <Alert
+                  type="warning"
+                  showIcon
+                  message="Tailscale Calendar Funnel is unavailable"
+                  description="Every operator-console API now requires the sole-owner browser session. External calendar subscriptions need a separate scoped machine capability before Funnel can be enabled again."
+                />
                 <Descriptions bordered size="small" column={1}>
                   <Descriptions.Item label="Export"><StatusTag value={data.enabled ? 'enabled' : 'disabled'} /></Descriptions.Item>
-                  <Descriptions.Item label="Token"><StatusTag value={data.tokenConfigured ? 'configured' : 'missing'} /></Descriptions.Item>
                   <Descriptions.Item label="Generated ICS">{generatedAt || 'Not generated yet'}</Descriptions.Item>
                   <Descriptions.Item label="Events in feed">{generatedEventCount}</Descriptions.Item>
                   <Descriptions.Item label="Local file updated">{icsFileUpdatedAt || 'No local file'}</Descriptions.Item>
-                  <Descriptions.Item label="Subscription URL">{subscriptionUrl || 'No subscription URL'}</Descriptions.Item>
-                  <Descriptions.Item label="Private URL">{privateUrl || 'No private URL'}</Descriptions.Item>
                 </Descriptions>
-                {funnelMessage ? funnelError
-                  ? <Typography.Text type="danger">{funnelMessage}</Typography.Text>
-                  : <Typography.Text>{funnelMessage}</Typography.Text> : null}
-                {funnelError ? <Typography.Text type="danger">{funnelError}</Typography.Text> : null}
-                <Checkbox checked={funnelActive} disabled={updatingFunnel || !privateUrl} onChange={(event) => void setFunnelEnabled(event.target.checked)}>
-                  Enable public Funnel
-                </Checkbox>
-                <Space wrap>
-                  <Button icon={<RefreshCw size={15} />} onClick={() => void rotate()}>Rotate token</Button>
-                  <Button disabled={!subscriptionUrl} icon={<Copy size={15} />} onClick={() => void copyToClipboard(subscriptionUrl, message.success, message.error)}>Copy subscription URL</Button>
-                  <Button disabled={!privateUrl || privateUrl === subscriptionUrl} icon={<Copy size={15} />} onClick={() => void copyToClipboard(privateUrl, message.success, message.error)}>Copy private URL</Button>
-                  {loginUrl ? <Button href={loginUrl} target="_blank" rel="noreferrer" icon={<ExternalLink size={15} />}>Open Tailscale login</Button> : null}
-                </Space>
               </section>
 
               <section className="events-calendar-hosting-panel">
@@ -3437,19 +3391,6 @@ function OfficialEventsProfileBuilder(props: {
     setCalendars(nextCalendars);
     await calendarSaveQueue.current.enqueue({ calendars: nextCalendars, successMessage }, performCalendarSave);
   };
-  const updateCalendarToken = (subscriptionToken: string) => {
-    if (!selectedCalendar) return;
-    const nextCalendars = calendarsRef.current.map((calendar) => calendar.id === selectedCalendar.id ? { ...calendar, subscriptionToken } : calendar);
-    calendarsRef.current = nextCalendars;
-    setCalendars(nextCalendars);
-    try {
-      calendarBaselineJson.current = serializeCalendarDrafts(nextCalendars);
-      setCalendarSaveError('');
-    } catch {
-      calendarBaselineJson.current = JSON.stringify(nextCalendars);
-    }
-  };
-
   const performProfileSave = useCallback(async (
     request: EventsProfileSaveRequest
   ): Promise<boolean> => {
@@ -4062,7 +4003,6 @@ function OfficialEventsProfileBuilder(props: {
                   onAuthLost={props.onAuthLost}
                   onCalendarChanged={updateCalendarResource}
                   onCalendarSaved={saveCalendarResource}
-                  onTokenChanged={updateCalendarToken}
                 />
               ) : (
                 <Alert type="info" showIcon message="Select or generate a calendar export for this profile." />

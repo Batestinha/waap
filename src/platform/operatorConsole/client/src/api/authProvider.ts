@@ -1,29 +1,24 @@
 import type { AuthProvider } from '@refinedev/core';
-import type { AuthStatus, OperatorConsoleManifest } from '../types';
-import { api, checkSession, errorMessage } from './client';
+import type { OperatorConsoleManifest, OperatorConsoleSession } from '../types';
+import { api, centralLoginUrl, checkSession } from './client';
 
 export function createOperatorAuthProvider(input: {
-  authStatus: AuthStatus;
   manifest: OperatorConsoleManifest;
+  session: OperatorConsoleSession;
   onAuthenticatedChange: (authenticated: boolean) => void;
 }): AuthProvider {
   return {
-    async login(params: { token?: string }) {
-      try {
-        await api('/api/v1/auth/session', { method: 'POST', bodyJson: { token: params.token ?? '' } });
-        input.onAuthenticatedChange(true);
-        return { success: true, redirectTo: '/' };
-      } catch (error) {
-        return { success: false, error: new Error(errorMessage(error)) };
-      }
+    async login() {
+      window.location.assign(centralLoginUrl(`${window.location.pathname}${window.location.search}`));
+      return { success: true };
     },
     async logout() {
-      await api('/api/v1/auth/session', { method: 'DELETE' });
+      await api('/api/v1/auth/logout', { method: 'POST' });
       input.onAuthenticatedChange(false);
       return { success: true, redirectTo: '/login' };
     },
     async check() {
-      const authenticated = await checkSession(input.authStatus.required);
+      const authenticated = await checkSession();
       return authenticated ? { authenticated: true } : { authenticated: false, redirectTo: '/login' };
     },
     async onError(error) {
@@ -34,7 +29,8 @@ export function createOperatorAuthProvider(input: {
     },
     async getIdentity() {
       return {
-        name: 'Operator',
+        id: input.session.topomareUserId,
+        name: 'Topomare owner',
         product: input.manifest.product.name,
         remoteMode: input.manifest.remote.mode
       };

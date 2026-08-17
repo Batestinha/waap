@@ -10,25 +10,35 @@ Build and recreate the console first when validating operator-console changes:
 docker compose up -d --build operator-console
 ```
 
-Then run the soak:
+Create a dedicated browser profile and complete the Topomare owner login in a
+headed run:
 
 ```sh
-npm run operator-console:soak:browser
+OPERATOR_CONSOLE_SOAK_USER_DATA_DIR="$PWD/tmp/operator-console-browser-profile" \
+  npm run operator-console:soak:browser:headed
 ```
 
-For a headed browser:
+The same profile can then be reused for unattended runs while its central
+session remains valid:
 
 ```sh
-npm run operator-console:soak:browser:headed
+OPERATOR_CONSOLE_SOAK_USER_DATA_DIR="$PWD/tmp/operator-console-browser-profile" \
+  npm run operator-console:soak:browser
 ```
 
-The default run lasts five minutes and visits every page declared by the private operator-console manifest on desktop and mobile viewports. During the first manifest pass for each viewport it also runs a safe interaction crawl across visible frontend controls. The runner writes `report.json` and failure screenshots under `tmp/operator-console-browser-soak/<timestamp>/`.
+The dedicated profile contains central session material. Keep it private, do not
+upload it as an artifact, and delete it when the verification is complete. The
+default run lasts five minutes and visits every page declared by the protected
+operator-console manifest on desktop and mobile viewports. During the first
+manifest pass for each viewport it also runs a safe interaction crawl across
+visible frontend controls. The runner writes `report.json` and failure
+screenshots under `tmp/operator-console-browser-soak/<timestamp>/`.
 
 ## Configuration
 
-- `OPERATOR_CONSOLE_SOAK_BASE_URL`: explicit console URL. If omitted, the runner starts at `http://localhost:3100`, reads `/api/settings`, and switches to the configured `launcher.publicOrigin` when it is reachable. This keeps browser POST requests on a trusted origin for CSRF checks.
-- `OPERATOR_CONSOLE_ADMIN_TOKEN`: configured console token. If omitted, the runner uses the current launcher token from `/api/settings` when available, then falls back to the Docker dev token.
-- `OPERATOR_CONSOLE_SOAK_AUTH_MODE`: `auto`, `browser`, or `api`. `auto` tries browser login and falls back to local API session creation when a loopback origin is intentionally untrusted.
+- `OPERATOR_CONSOLE_SOAK_BASE_URL`: exact console origin. It defaults to the canonical `https://wabpconsole.topomare.de`; set it to the exact configured Tailscale origin to verify the alternate path.
+- `OPERATOR_CONSOLE_SOAK_USER_DATA_DIR`: dedicated Chromium profile used to retain the central Topomare session between headed and headless runs. There is no local-token or API-session fallback.
+- `OPERATOR_CONSOLE_SOAK_LOGIN_TIMEOUT_MS`: maximum time allowed to complete the interactive Topomare login in a headed run. Defaults to five minutes.
 - `OPERATOR_CONSOLE_SOAK_DURATION_MS`: total soak duration. A full desktop and mobile manifest pass always completes even if it exceeds this duration.
 - `OPERATOR_CONSOLE_SOAK_PAGE_DWELL_MS`: delay after each page visit.
 - `OPERATOR_CONSOLE_SOAK_INTERACTIONS`: `safe` or `off`. `safe` is the default and exercises controls while stubbing mutation requests in the browser. `off` preserves the older page-load-only behavior.
@@ -44,9 +54,8 @@ The default run lasts five minutes and visits every page declared by the private
 
 The runner verifies:
 
-- invalid token rejection
-- authenticated browser session setup
-- private manifest page discovery
+- central Topomare owner session setup or reuse
+- protected manifest page discovery
 - desktop sidebar and mobile drawer shell behavior
 - every declared page renders non-empty content without error/404 markers
 - bounded viewport scrolling for the desktop navigation sidebar, mobile navigation drawer, workbench rails, log/output blocks, and long picker lists when those regions are rendered

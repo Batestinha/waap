@@ -10,7 +10,6 @@ import {
   selectedBotEnvFile,
   writeEnvFile
 } from './envFile';
-import { REMOTE_ACCESS_ENV_KEYS } from './remoteAccessSettings';
 
 const SERVICE_NAME = 'tailscale-operator-console';
 const DEFAULT_HOSTNAME = 'wa-bot-operator-console';
@@ -101,8 +100,10 @@ export class TailscaleAccessService {
     }
 
     const status = await this.tailscaleStatus();
-    const serving = status.loggedIn ? await this.serveIsConfigured() : false;
+    const serveConfigured = status.loggedIn ? await this.serveIsConfigured() : false;
     const url = status.loggedIn ? this.urlFromStatus(status) : null;
+    const originMatches = url === this.config.tailscaleOrigin;
+    const serving = serveConfigured && originMatches;
     return this.baseState({
       available,
       running,
@@ -115,16 +116,19 @@ export class TailscaleAccessService {
       tailscaleIp: status.tailscaleIp,
       dnsName: status.dnsName,
       message: status.loggedIn
-        ? serving ? 'Tailscale HTTPS Serve is active for the operator console.' : 'Tailscale is logged in but HTTPS Serve is not configured yet.'
-        : 'Tailscale sidecar is waiting for login.'
+        ? serving
+          ? 'Tailscale HTTPS Serve is active for the operator console.'
+          : serveConfigured && url
+            ? 'Tailscale HTTPS Serve does not match the configured central-auth alternate.'
+            : 'Tailscale is logged in but HTTPS Serve is not configured yet.'
+        : 'Tailscale sidecar is waiting for login.',
+      lastError: serveConfigured && url && !originMatches
+        ? `Discovered Tailscale origin ${url} does not match ${this.config.tailscaleOrigin}.`
+        : null
     });
   }
 
   async connect(): Promise<TailscaleAccessState> {
-    if (!this.config.requireAuth || !this.config.adminToken) {
-      throw new Error('Configure OPERATOR_CONSOLE_ADMIN_TOKEN and require token auth before enabling Tailscale access.');
-    }
-
     await this.recreateNetworkNamespaceSidecar(SERVICE_NAME);
     const readiness = await this.waitForTailscaleDaemon(SERVICE_NAME);
     if (readiness.status !== 0) {
@@ -195,20 +199,30 @@ export class TailscaleAccessService {
 
     status = await this.tailscaleStatus();
     const publicOrigin = this.urlFromStatus(status);
-    if (publicOrigin) {
-      this.persistTailscaleOrigin(publicOrigin);
+    if (publicOrigin && publicOrigin !== this.config.tailscaleOrigin) {
+      throw new Error(
+        `Discovered Tailscale origin ${publicOrigin} does not match configured alternate ${this.config.tailscaleOrigin}.`
+      );
     }
 
     const current = await this.state();
+    if (!publicOrigin) {
+      return {
+        ...current,
+        loginUrl: loginUrl ?? current.loginUrl,
+        serving: false,
+        url: null,
+        publicOrigin: null,
+        message: 'Tailscale HTTPS Serve was configured, but the exact alternate origin could not be verified yet.'
+      };
+    }
     return {
       ...current,
       loginUrl: loginUrl ?? current.loginUrl,
-      url: publicOrigin ?? current.url,
-      publicOrigin: publicOrigin ?? current.publicOrigin,
+      url: publicOrigin,
+      publicOrigin,
       serving: true,
-      message: publicOrigin
-        ? 'Tailscale HTTPS Serve is active for the operator console.'
-        : 'Tailscale HTTPS Serve was configured, but no MagicDNS HTTPS URL could be derived yet.'
+      message: 'Tailscale HTTPS Serve is active for the operator console.'
     };
   }
 
@@ -220,15 +234,6 @@ export class TailscaleAccessService {
         message: 'No calendar subscription URL is available for Funnel.'
       });
     }
-    if (!this.config.requireAuth || !this.config.adminToken) {
-      return this.baseCalendarFunnelState({
-        privateUrl: calendarUrl.toString(),
-        path: calendarUrl.pathname,
-        message: 'Calendar Funnel requires operator-console token authentication to be configured.',
-        lastError: 'Configure OPERATOR_CONSOLE_ADMIN_TOKEN before exposing calendar feeds through Tailscale Funnel.'
-      });
-    }
-
     const availability = await this.serviceAvailability(CALENDAR_FUNNEL_SERVICE_NAME);
     if (!availability.available) {
       return this.baseCalendarFunnelState({
@@ -369,15 +374,6 @@ export class TailscaleAccessService {
         message: 'No calendar subscription URL is available for Funnel.'
       });
     }
-    if (!this.config.requireAuth || !this.config.adminToken) {
-      return this.baseCalendarFunnelState({
-        privateUrl: calendarUrl.toString(),
-        path: calendarUrl.pathname,
-        message: 'Calendar Funnel requires operator-console token authentication to be configured.',
-        lastError: 'Configure OPERATOR_CONSOLE_ADMIN_TOKEN before exposing calendar feeds through Tailscale Funnel.'
-      });
-    }
-
     const availability = await this.serviceAvailability(CALENDAR_FUNNEL_SERVICE_NAME);
     if (!availability.available) {
       return this.baseCalendarFunnelState({
@@ -671,29 +667,6 @@ export class TailscaleAccessService {
       rejectOnError: false,
       timeoutMs: TAILSCALE_SERVE_TIMEOUT_MS
     });
-  }
-
-  private persistTailscaleOrigin(tailscaleOrigin: string): void {
-    const envFile = selectedBotEnvFile(this.env);
-    const envPath = path.resolve(this.config.repoRoot, envFile);
-    const sourceText = readEnvText(envPath, this.config.exampleEnvPath);
-    const envMap = readEnvMap(envPath, this.config.exampleEnvPath);
-    const allowedOrigins = unique([
-      ...(envMap.OPERATOR_CONSOLE_ALLOWED_ORIGINS || '')
-        .split(',')
-        .map((entry) => entry.trim())
-        .filter(Boolean),
-      tailscaleOrigin
-    ]).join(', ');
-
-    writeEnvFile(envPath, sourceText, {
-      OPERATOR_CONSOLE_ALLOWED_ORIGINS: allowedOrigins
-    }, REMOTE_ACCESS_ENV_KEYS);
-
-    this.config.allowedOrigins = unique([
-      ...this.config.allowedOrigins,
-      tailscaleOrigin
-    ]);
   }
 
   private persistTailscaleEnv(updates: Record<string, string>): void {

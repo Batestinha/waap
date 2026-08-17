@@ -566,7 +566,7 @@ describe('operator console container runtime catalog', () => {
     const { service } = fixture();
 
     await expect(service.patchControl('bootstrap.OPERATOR_CONSOLE_PORT', { value: 70000 })).rejects.toThrow('at most 65535');
-    await expect(service.patchControl('bootstrap.OPERATOR_CONSOLE_PUBLIC_ORIGIN', { value: 'not-a-url' })).rejects.toThrow('valid URL');
+    await expect(service.patchControl('bootstrap.VAULT_ADDR', { value: 'not-a-url' })).rejects.toThrow('valid URL');
     await expect(service.patchControl('bootstrap.SECRET_ENCRYPTION_KEY', { value: 'short' })).rejects.toThrow('at least 16');
   });
 

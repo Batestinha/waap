@@ -39,13 +39,13 @@ git clone <repo-url>
 cd whatsapp-bot-platform
 cp .env.docker.example .env
 # Set PIWIGO_WABP_CONFIG_GID to the group that owns the Gallery integration secret files.
-# Edit secrets and OPERATOR_CONSOLE_ADMIN_TOKEN for non-local use.
+# Configure the exact Topomare console owner, Tailscale origin, and session projection URL.
 docker compose build
 docker compose --profile tools run --rm migrate
 docker compose up operator-console
 ```
 
-Docker is the required runtime boundary for account bots, the operator console, and the standalone worker. Normal `docker compose up operator-console`, `npm run operator-console`, and `npm run worker` runs are image-backed. `npm run dev` starts an account bot only when the selected Compose env provides explicit `WHATSAPP_SESSION_ID`, `RUNTIME_BINDING_ID`, and `WHATSAPP_ACCOUNT_ID`; use `npm run dev:console` for console-only work. These dev commands opt into `docker-compose.dev.yml` for source bind mounts and watch commands. The dev operator-console frontend is served at `http://localhost:5173` and proxies API calls to the backend on `3100`.
+Docker is the required runtime boundary for account bots, the operator console, and the standalone worker. Normal `docker compose up operator-console`, `npm run operator-console`, and `npm run worker` runs are image-backed. `npm run dev` starts an account bot only when the selected Compose env provides explicit `WHATSAPP_SESSION_ID`, `RUNTIME_BINDING_ID`, and `WHATSAPP_ACCOUNT_ID`; use `npm run dev:console` for console-only work. These dev commands opt into `docker-compose.dev.yml` for source bind mounts and watch commands. Vite still serves its development frontend at `http://localhost:5173`, but central authenticated API sessions are intentionally limited to the two configured HTTPS origins; use the canonical gateway or exact Tailscale origin for end-to-end authentication checks.
 
 The app image includes the whatsmeow daemon and Debian Chromium for Web-backed feature coverage. It persists Web feature-provider auth, media, plugins, logs, temp files, and backups in named Docker volumes; whatsmeow device state is stored in SQL. Rebuild the image after dependency, Dockerfile, package-lock, OS package, or generated-runtime-file changes.
 
@@ -103,7 +103,7 @@ The operator console is started by Compose:
 docker compose up operator-console
 ```
 
-The operator console opens at `http://localhost:3100/` by default. Its navigation, routes, refresh intervals, page labels, actions, and plugin pages are declared by backend/operator/plugin metadata and rendered by a small client renderer registry. New ordinary pages should use the safe generic renderers (`controls`, `resource`, or `workbench`); custom React renderers are reserved for first-party workflows that cannot be expressed with shared primitives. Installed plugin packages can contribute operator-console pages through `wa-plugin.json`, but only with safe generic renderers; package code cannot inject arbitrary JavaScript or React into the console. Plugin Catalog owns discovery, registry sources, install/update, and package acquisition. WhatsApp account, provider, and runtime lifecycle controls live on the WhatsApp Accounts & Providers page. Bot-admin/domain operations belong in their domain pages.
+The operator console's canonical browser origin is `https://wabpconsole.topomare.de`; its configured `https://*.ts.net` origin remains an alternate. Its navigation, routes, refresh intervals, page labels, actions, and plugin pages are declared by backend/operator/plugin metadata and rendered by a small client renderer registry. New ordinary pages should use the safe generic renderers (`controls`, `resource`, or `workbench`); custom React renderers are reserved for first-party workflows that cannot be expressed with shared primitives. Installed plugin packages can contribute operator-console pages through `wa-plugin.json`, but only with safe generic renderers; package code cannot inject arbitrary JavaScript or React into the console. Plugin Catalog owns discovery, registry sources, install/update, and package acquisition. WhatsApp account, provider, and runtime lifecycle controls live on the WhatsApp Accounts & Providers page. Bot-admin/domain operations belong in their domain pages.
 
 Operator-console frontend additions should be built with Ant Design components and shared console primitives whenever practical. Prefer responsive lists, card-lists, description lists, trees, timelines, collapses, tabs, and workbench layouts for array data; use tables only for narrow, predictable datasets that do not create routine horizontal scrolling. Entity references such as users, groups, communities, scopes, profiles, sessions, accounts, and plugins should show human-readable labels first, with stable IDs as secondary reference text when useful. Add search or filtering for long lists, selectors with many choices, and workflows where operators locate entities by name or ID. Plugin operator-console controls must declare `ui.helpText`; the generic controls renderer displays it as a tooltip beside the label, and registry/package metadata without it is rejected. Action icons should follow the console's semantic set: cog/settings for manage, eye for view, pencil for edit, trash for delete, plus for add, refresh for sync, play/stop/restart for runtime controls, search for search, copy for copy, external-link for open, download for export, and shield-alert for dangerous or elevated actions. Avoid semantically duplicated controls or pages; reuse existing actions, metadata, renderers, and components unless a distinct workflow genuinely needs a separate surface.
 
@@ -111,7 +111,9 @@ Operator-console frontend additions should be built with Ant Design components a
 
 Operator-console actions that need live WhatsApp state are forwarded to the running bot over the bot app's internal runtime bridge at `APP_BASE_URL`. When `BOT_INTERNAL_ADMIN_TOKEN` is set, the bridge requires the same value in an internal header. When it is unset, the bridge accepts loopback callers only. Set `APP_BASE_URL` to a loopback or private-network URL reachable from the operator console process, and set `BOT_INTERNAL_ADMIN_TOKEN` when the bot app is reachable from anything other than local loopback.
 
-The operator console always requires token authentication for API access. For private remote access over Tailscale, use the Tailscale Access page in the operator console. It starts the managed `tailscale-operator-console` Docker Compose sidecar, shows the Tailscale login URL when tailnet approval is needed, configures Tailscale Serve HTTPS for the local console, and persists the generated `https://*.ts.net` tailnet origin. Public calendar subscriptions use a separate `tailscale-calendar-funnel` sidecar and hostname so Funnel DNS for calendars cannot shadow the private operator-console hostname. These paths do not require Tailscale to be installed on the host. Tailscale HTTPS requires MagicDNS and HTTPS certificates to be enabled for the tailnet; the Tailscale approval flow prompts for this when needed.
+The operator console accepts only the central Topomare browser session for the configured owner UUID. Every console/data API request is revalidated against the no-store central session projection; mutations additionally require the exact request origin and the central `x-topomare-csrf` double-submit token. There is no local token or anonymous console API fallback. WABP narrowly brokers the same-origin `/api/v1/auth/login`, `/api/v1/auth/callback`, and `/api/v1/auth/logout` paths to the corresponding central routes, so the identical central login flow works when Tailscale Serve targets WABP directly as well as through the canonical domain gateway. For private remote access over Tailscale, use the Tailscale Access page in the operator console. It starts the managed `tailscale-operator-console` Docker Compose sidecar, shows the Tailscale login URL when tailnet approval is needed, and configures Tailscale Serve HTTPS only when its discovered origin equals the preconfigured central-auth alternate. The former public Calendar Funnel control is unavailable under this owner-session boundary; external calendar subscriptions require a separately designed scoped machine capability and are not an authentication exception. Console Tailscale access does not require Tailscale to be installed on the host. Tailscale HTTPS requires MagicDNS and HTTPS certificates to be enabled for the tailnet; the Tailscale approval flow prompts for this when needed.
+
+The exact gateway split, fail-closed session contract, configuration, and cutover checks are documented in [Operator Console Central Authentication](docs/operator-console-central-auth.md).
 
 For unattended server setup, set a one-off or tightly scoped tagged auth key before starting the sidecar:
 
@@ -127,20 +129,22 @@ TAILSCALE_CALENDAR_RESTART_POLICY=unless-stopped
 
 The Tailscale Access page includes a `Start Tailscale when operator console starts` toggle. It writes these Tailscale boot settings to the selected env file and keeps the Compose sidecar restart policy aligned with the toggle.
 
-Manual private-network binding is still available as a recovery/advanced path for WireGuard, SSH tunneling, or host-managed Tailscale:
+The console process may still bind privately behind the canonical domain gateway:
 
 ```env
-OPERATOR_CONSOLE_HOST=100.x.y.z
+OPERATOR_CONSOLE_HOST=0.0.0.0
 OPERATOR_CONSOLE_PORT=3100
-OPERATOR_CONSOLE_PUBLIC_ORIGIN=http://100.x.y.z:3100
-OPERATOR_CONSOLE_ADMIN_TOKEN=replace-with-a-long-random-token
+TOPOMARE_OPERATOR_CONSOLE_ORIGIN=https://wabpconsole.topomare.de
+TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN=https://wa-bot-operator-console.example.ts.net
+TOPOMARE_OPERATOR_CONSOLE_OWNER_USER_ID=<owner UUID>
+TOPOMARE_OPERATOR_CONSOLE_SESSION_URL=https://<central-api>/v1/integrations/operator-console/session
 ```
 
-The console refuses broad binds such as `0.0.0.0` unless `OPERATOR_CONSOLE_ALLOW_BROAD_BIND=true` is explicitly set behind a VPN or firewall. Non-loopback binds require `OPERATOR_CONSOLE_ADMIN_TOKEN`. Do not expose the operator console directly to the public internet.
+The console refuses broad binds such as `0.0.0.0` unless `OPERATOR_CONSOLE_ALLOW_BROAD_BIND=true` is explicitly set behind the domain gateway or Tailscale Serve. Direct port exposure is not an authentication path.
 
 The operator-console service mounts `/var/run/docker.sock` so console lifecycle actions can start, stop, and migrate Compose services. Treat operator-console access as host-level administrative access.
 
-Bootstrap & Recovery can write startup values to the selected env file. Restart the operator-console service after saving host, port, origin, or auth changes.
+Bootstrap & Recovery can write bind startup values to the selected env file. The canonical origin, Tailscale alternate, owner UUID, and central session endpoint are coordinated deployment values and are not mutable console controls.
 
 Bootstrap & Recovery also has a DB-backed `Start operator console on machine boot` control. In the Docker runtime this applies Docker restart policies to the operator-console container and its local Postgres/Redis dependencies, so they restart when Docker starts after host boot. Host-side Linux systemd helper runs still write and enable a per-env-file user service named `wa-bot-operator-console-<env>.service`; the boot service runs Docker Compose without opening a browser. Each account also has a DB-backed `Start on console boot` setting, defaulting to enabled, that controls whether the console starts that profile when the console process starts.
 

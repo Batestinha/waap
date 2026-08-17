@@ -12,25 +12,23 @@ describe('tailscale operator-console access', () => {
     for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
   });
 
-  it('persists the Tailscale origin as an alternate without replacing the canonical origin', async () => {
+  it('uses the preconfigured Tailscale alternate without mutating the central origin set', async () => {
     const repoRoot = makeTempDir();
     const canonicalOrigin = 'https://wabpconsole.topomare.de';
-    const existingAlternateOrigin = 'https://console-backup.example.test';
     const tailscaleOrigin = 'https://wa-bot-operator-console.example.ts.net';
-    writeFileSync(path.join(repoRoot, '.env'), [
+    const initialEnvText = [
       'OPERATOR_CONSOLE_HOST=0.0.0.0',
       'OPERATOR_CONSOLE_PORT=3100',
-      `OPERATOR_CONSOLE_PUBLIC_ORIGIN=${canonicalOrigin}`,
-      `OPERATOR_CONSOLE_ALLOWED_ORIGINS=${existingAlternateOrigin}`,
-      'OPERATOR_CONSOLE_ADMIN_TOKEN=configured-token'
-    ].join('\n'), 'utf8');
+      `TOPOMARE_OPERATOR_CONSOLE_ORIGIN=${canonicalOrigin}`,
+      `TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN=${tailscaleOrigin}`
+    ].join('\n');
+    writeFileSync(path.join(repoRoot, '.env'), initialEnvText, 'utf8');
     const config = loadOperatorConsoleConfig({
       repoRoot,
       env: {
         OPERATOR_CONSOLE_HOST: '0.0.0.0',
-        OPERATOR_CONSOLE_PUBLIC_ORIGIN: canonicalOrigin,
-        OPERATOR_CONSOLE_ALLOWED_ORIGINS: existingAlternateOrigin,
-        OPERATOR_CONSOLE_ADMIN_TOKEN: 'configured-token',
+        TOPOMARE_OPERATOR_CONSOLE_ORIGIN: canonicalOrigin,
+        TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN: tailscaleOrigin,
         OPERATOR_CONSOLE_ALLOW_BROAD_BIND: 'true'
       } as NodeJS.ProcessEnv
     });
@@ -88,14 +86,9 @@ describe('tailscale operator-console access', () => {
     expect(sleep.mock.calls).toEqual([[250], [250]]);
     expect(statusTimeouts.every((timeoutMs) => timeoutMs === 2_000)).toBe(true);
     const envText = readFileSync(path.join(repoRoot, '.env'), 'utf8');
-    expect(envText).toContain(`OPERATOR_CONSOLE_PUBLIC_ORIGIN=${canonicalOrigin}`);
-    expect(envText).toContain(
-      `OPERATOR_CONSOLE_ALLOWED_ORIGINS="${existingAlternateOrigin}, ${tailscaleOrigin}"`
-    );
-    expect(envText).not.toContain('OPERATOR_CONSOLE_REMOTE_ENABLED');
-    expect(envText).not.toContain('OPERATOR_CONSOLE_AUTH_REQUIRED');
+    expect(envText).toBe(initialEnvText);
     expect(config.publicOrigin).toBe(canonicalOrigin);
-    expect(config.allowedOrigins).toEqual([canonicalOrigin, existingAlternateOrigin, tailscaleOrigin]);
+    expect(config.allowedOrigins).toEqual([canonicalOrigin, tailscaleOrigin]);
   });
 
   it('fails connect after a bounded daemon-readiness timeout', async () => {
@@ -103,8 +96,7 @@ describe('tailscale operator-console access', () => {
     const config = loadOperatorConsoleConfig({
       repoRoot,
       env: {
-        OPERATOR_CONSOLE_HOST: '127.0.0.1',
-        OPERATOR_CONSOLE_ADMIN_TOKEN: 'configured-token'
+        OPERATOR_CONSOLE_HOST: '127.0.0.1'
       } as NodeJS.ProcessEnv
     });
     const calls: string[] = [];
@@ -136,9 +128,7 @@ describe('tailscale operator-console access', () => {
     const repoRoot = makeTempDir();
     const config = loadOperatorConsoleConfig({
       repoRoot,
-      env: {
-        OPERATOR_CONSOLE_ADMIN_TOKEN: 'configured-token'
-      } as NodeJS.ProcessEnv
+      env: {} as NodeJS.ProcessEnv
     });
     const runCommand: RunCommand = async (_command, args) => {
       const key = args.join(' ');
@@ -169,19 +159,64 @@ describe('tailscale operator-console access', () => {
     expect(state.message).toContain('HTTPS Serve is not configured');
   });
 
+  it('fails closed when Serve uses a hostname other than the configured alternate', async () => {
+    const repoRoot = makeTempDir();
+    const configuredOrigin = 'https://wa-bot-operator-console.example.ts.net';
+    const config = loadOperatorConsoleConfig({
+      repoRoot,
+      env: {
+        TOPOMARE_OPERATOR_CONSOLE_ORIGIN: 'https://wabpconsole.topomare.de',
+        TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN: configuredOrigin,
+        TOPOMARE_OPERATOR_CONSOLE_OWNER_USER_ID: '018fd3dd-7f55-7c33-b2c7-66c6f7f14d2a',
+        TOPOMARE_OPERATOR_CONSOLE_SESSION_URL:
+          'https://topomare-api.example.invalid/v1/integrations/operator-console/session'
+      } as NodeJS.ProcessEnv
+    });
+    const runCommand: RunCommand = async (_command, args) => {
+      const key = args.join(' ');
+      if (key === 'compose config --services') return ok('operator-console\ntailscale-operator-console\n');
+      if (key === 'compose ps --status running tailscale-operator-console') return ok('tailscale-operator-console\n');
+      if (key === 'compose logs --no-color --tail 80 tailscale-operator-console') return ok('');
+      if (key.includes('tailscale --socket=/tmp/tailscaled.sock status --json')) {
+        return ok(JSON.stringify({
+          BackendState: 'Running',
+          Self: {
+            Online: true,
+            DNSName: 'unexpected-console.example.ts.net.'
+          }
+        }));
+      }
+      if (key.includes('tailscale --socket=/tmp/tailscaled.sock serve status --json')) {
+        return ok('{"TCP":{"443":{"HTTPS":true}}}\n');
+      }
+      return ok('');
+    };
+
+    const state = await new TailscaleAccessService(config, {
+      runCommand,
+      env: {} as NodeJS.ProcessEnv
+    }).state();
+
+    expect(state).toMatchObject({
+      loggedIn: true,
+      serving: false,
+      url: null,
+      publicOrigin: null,
+      lastError: `Discovered Tailscale origin https://unexpected-console.example.ts.net does not match ${configuredOrigin}.`
+    });
+  });
+
   it('configures a calendar feed path through Funnel without changing the console public origin', async () => {
     const repoRoot = makeTempDir();
     writeFileSync(path.join(repoRoot, '.env'), [
       'OPERATOR_CONSOLE_HOST=0.0.0.0',
       'OPERATOR_CONSOLE_PORT=3100',
-      'OPERATOR_CONSOLE_PUBLIC_ORIGIN=http://localhost:3100',
-      'OPERATOR_CONSOLE_ADMIN_TOKEN=configured-token'
+      'TOPOMARE_OPERATOR_CONSOLE_ORIGIN=https://wabpconsole.topomare.de'
     ].join('\n'), 'utf8');
     const config = loadOperatorConsoleConfig({
       repoRoot,
       env: {
         OPERATOR_CONSOLE_HOST: '0.0.0.0',
-        OPERATOR_CONSOLE_ADMIN_TOKEN: 'configured-token',
         OPERATOR_CONSOLE_ALLOW_BROAD_BIND: 'true'
       } as NodeJS.ProcessEnv
     });
@@ -239,7 +274,7 @@ describe('tailscale operator-console access', () => {
       'compose up -d --force-recreate --no-deps tailscale-calendar-funnel'
     ]);
     expect(calls.some((call) => call.includes('serve --yes --bg --https=443 http://127.0.0.1:3100'))).toBe(false);
-    expect(readFileSync(path.join(repoRoot, '.env'), 'utf8')).toContain('OPERATOR_CONSOLE_PUBLIC_ORIGIN=http://localhost:3100');
+    expect(readFileSync(path.join(repoRoot, '.env'), 'utf8')).toContain('TOPOMARE_OPERATOR_CONSOLE_ORIGIN=https://wabpconsole.topomare.de');
   });
 
   it('recreates the sidecar without dependencies before configuring calendar Funnel when it is stopped', async () => {
@@ -247,14 +282,12 @@ describe('tailscale operator-console access', () => {
     writeFileSync(path.join(repoRoot, '.env'), [
       'OPERATOR_CONSOLE_HOST=0.0.0.0',
       'OPERATOR_CONSOLE_PORT=3100',
-      'OPERATOR_CONSOLE_PUBLIC_ORIGIN=http://localhost:3100',
-      'OPERATOR_CONSOLE_ADMIN_TOKEN=configured-token'
+      'TOPOMARE_OPERATOR_CONSOLE_ORIGIN=https://wabpconsole.topomare.de'
     ].join('\n'), 'utf8');
     const config = loadOperatorConsoleConfig({
       repoRoot,
       env: {
         OPERATOR_CONSOLE_HOST: '0.0.0.0',
-        OPERATOR_CONSOLE_ADMIN_TOKEN: 'configured-token',
         OPERATOR_CONSOLE_ALLOW_BROAD_BIND: 'true'
       } as NodeJS.ProcessEnv
     });
@@ -313,8 +346,7 @@ describe('tailscale operator-console access', () => {
     const config = loadOperatorConsoleConfig({
       repoRoot,
       env: {
-        OPERATOR_CONSOLE_HOST: '127.0.0.1',
-        OPERATOR_CONSOLE_ADMIN_TOKEN: 'configured-token'
+        OPERATOR_CONSOLE_HOST: '127.0.0.1'
       } as NodeJS.ProcessEnv
     });
     const feedPath = '/api/v1/plugins/official.community-events/calendar/runtime-1/scope-1/events.ics';
@@ -357,7 +389,6 @@ describe('tailscale operator-console access', () => {
       repoRoot,
       env: {
         OPERATOR_CONSOLE_HOST: '0.0.0.0',
-        OPERATOR_CONSOLE_ADMIN_TOKEN: 'configured-token',
         OPERATOR_CONSOLE_ALLOW_BROAD_BIND: 'true'
       } as NodeJS.ProcessEnv
     });
@@ -411,7 +442,6 @@ describe('tailscale operator-console access', () => {
       repoRoot,
       env: {
         OPERATOR_CONSOLE_HOST: '0.0.0.0',
-        OPERATOR_CONSOLE_ADMIN_TOKEN: 'configured-token',
         OPERATOR_CONSOLE_ALLOW_BROAD_BIND: 'true'
       } as NodeJS.ProcessEnv
     });
@@ -522,12 +552,11 @@ describe('tailscale operator-console access', () => {
 
   it('returns a login URL when the sidecar still needs tailnet approval', async () => {
     const repoRoot = makeTempDir();
-    writeFileSync(path.join(repoRoot, '.env'), 'OPERATOR_CONSOLE_ADMIN_TOKEN=configured-token\n', 'utf8');
+    writeFileSync(path.join(repoRoot, '.env'), 'UNRELATED_SETTING=preserved\n', 'utf8');
     const config = loadOperatorConsoleConfig({
       repoRoot,
       env: {
-        OPERATOR_CONSOLE_HOST: '127.0.0.1',
-        OPERATOR_CONSOLE_ADMIN_TOKEN: 'configured-token'
+        OPERATOR_CONSOLE_HOST: '127.0.0.1'
       } as NodeJS.ProcessEnv
     });
     const runCommand: RunCommand = async (_command, args) => {
@@ -554,7 +583,7 @@ describe('tailscale operator-console access', () => {
     expect(state.message).toContain('Open the Tailscale login URL');
   });
 
-  it('rejects connecting when operator-console token auth is not configured', async () => {
+  it('does not depend on a local operator-console token when connecting', async () => {
     const repoRoot = makeTempDir();
     const config = loadOperatorConsoleConfig({
       repoRoot,
@@ -564,17 +593,19 @@ describe('tailscale operator-console access', () => {
     });
     const service = new TailscaleAccessService(config, { runCommand: async () => ok('') });
 
-    await expect(service.connect()).rejects.toThrow('OPERATOR_CONSOLE_ADMIN_TOKEN');
+    await expect(service.connect()).resolves.toMatchObject({
+      mode: 'compose-sidecar',
+      serving: false
+    });
   });
 
   it('persists the Tailscale start-on-boot setting', async () => {
     const repoRoot = makeTempDir();
-    writeFileSync(path.join(repoRoot, '.env'), 'OPERATOR_CONSOLE_ADMIN_TOKEN=configured-token\n', 'utf8');
+    writeFileSync(path.join(repoRoot, '.env'), 'UNRELATED_SETTING=preserved\n', 'utf8');
     const config = loadOperatorConsoleConfig({
       repoRoot,
       env: {
-        OPERATOR_CONSOLE_HOST: '127.0.0.1',
-        OPERATOR_CONSOLE_ADMIN_TOKEN: 'configured-token'
+        OPERATOR_CONSOLE_HOST: '127.0.0.1'
       } as NodeJS.ProcessEnv
     });
     const runCommand: RunCommand = async (_command, args) => {
@@ -598,8 +629,7 @@ describe('tailscale operator-console access', () => {
     const config = loadOperatorConsoleConfig({
       repoRoot,
       env: {
-        OPERATOR_CONSOLE_HOST: '127.0.0.1',
-        OPERATOR_CONSOLE_ADMIN_TOKEN: 'configured-token'
+        OPERATOR_CONSOLE_HOST: '127.0.0.1'
       } as NodeJS.ProcessEnv
     });
     const calls: string[] = [];
@@ -631,8 +661,7 @@ describe('tailscale operator-console access', () => {
     const config = loadOperatorConsoleConfig({
       repoRoot,
       env: {
-        OPERATOR_CONSOLE_HOST: '127.0.0.1',
-        OPERATOR_CONSOLE_ADMIN_TOKEN: 'configured-token'
+        OPERATOR_CONSOLE_HOST: '127.0.0.1'
       } as NodeJS.ProcessEnv
     });
     const runCommand: RunCommand = async (_command, args) => {

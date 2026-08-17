@@ -47,7 +47,7 @@ describe('operator-console permission actions', () => {
       result: { changed: false, unchangedCount: 2 }
     });
     expect(reconcileAllows).toHaveBeenCalledWith({
-      actorWid: 'operator-console@system',
+      actorWid: 'topomare-018fd3dd-7f55-7c33-b2c7-66c6f7f14d2a@system',
       scopeId: 'scope-1',
       action: 'assistant.allowed',
       previousAction: 'assistant.previous',

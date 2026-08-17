@@ -4,9 +4,9 @@ import { Refine } from '@refinedev/core';
 import routerProvider from '@refinedev/react-router';
 import { App as AntApp, Button, ConfigProvider, Result, Spin, theme } from 'antd';
 import { RefreshCw } from 'lucide-react';
-import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
-import type { AuthStatus, OperatorConsoleManifest, OperatorConsolePageDescriptor, RuntimeContextSelection, RuntimeContextState } from '../types';
-import { api, checkSession, errorMessage, onFrontendStale } from '../api/client';
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import type { OperatorConsoleManifest, OperatorConsolePageDescriptor, OperatorConsoleSession, RuntimeContextSelection, RuntimeContextState } from '../types';
+import { ApiError, api, errorMessage, onFrontendStale } from '../api/client';
 import { createAccessControlProvider } from '../api/accessControlProvider';
 import { createOperatorAuthProvider } from '../api/authProvider';
 import { createOperatorDataProvider } from '../api/dataProvider';
@@ -58,7 +58,7 @@ export function App(): ReactElement {
 
 function OperatorConsoleApp(): ReactElement {
   const [manifest, setManifest] = useState<OperatorConsoleManifest | null>(null);
-  const [authStatus, setAuthStatus] = useState<AuthStatus | null>(null);
+  const [session, setSession] = useState<OperatorConsoleSession | null>(null);
   const [authenticated, setAuthenticated] = useState<boolean | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
   const [bootstrapError, setBootstrapError] = useState('');
@@ -66,7 +66,6 @@ function OperatorConsoleApp(): ReactElement {
   const [runtimeContextLoading, setRuntimeContextLoading] = useState(false);
   const [selectedRuntimeBindingId, setSelectedRuntimeBindingIdState] = useState<string>(() => readSelectedRuntimeBindingId());
   const location = useLocation();
-  const navigate = useNavigate();
   const { notification } = AntApp.useApp();
   const { isActive: isOperatorEditingActive } = useOperatorEditActivity();
 
@@ -97,16 +96,22 @@ function OperatorConsoleApp(): ReactElement {
     setBootstrapError('');
     void (async () => {
       try {
-        const [nextManifest, nextAuthStatus] = await Promise.all([
+        const [nextManifest, nextSession] = await Promise.all([
           api<OperatorConsoleManifest>('/api/v1/operator-console/manifest', { authOptional: true }),
-          api<AuthStatus>('/api/v1/auth/status', { authOptional: true })
+          api<OperatorConsoleSession>('/api/v1/operator-console/session', { authOptional: true })
         ]);
         setManifest(nextManifest);
-        setAuthStatus(nextAuthStatus);
-        setAuthenticated(await checkSession(nextAuthStatus.required));
+        setSession(nextSession);
+        setAuthenticated(true);
       } catch (error) {
+        setManifest(null);
+        setSession(null);
+        if (error instanceof ApiError && error.status === 401) {
+          setAuthenticated(false);
+          return;
+        }
         setBootstrapError(errorMessage(error));
-        setAuthenticated(false);
+        setAuthenticated(null);
       }
     })();
   }, []);
@@ -116,7 +121,7 @@ function OperatorConsoleApp(): ReactElement {
       return;
     }
     try {
-      setManifest(await api<OperatorConsoleManifest>('/api/v1/operator-console/private-manifest'));
+      setManifest(await api<OperatorConsoleManifest>('/api/v1/operator-console/manifest'));
     } catch (error) {
       setBootstrapError(errorMessage(error));
     }
@@ -179,7 +184,7 @@ function OperatorConsoleApp(): ReactElement {
     return () => window.clearInterval(handle);
   }, [authenticated, activePage, isOperatorEditingActive]);
 
-  if (!manifest || !authStatus || authenticated === null) {
+  if (authenticated === null) {
     return bootstrapError
       ? <Result status="error" title="Unable to load operator console" subTitle={bootstrapError} />
       : <div className="splash"><Spin size="large" /></div>;
@@ -189,14 +194,17 @@ function OperatorConsoleApp(): ReactElement {
     if (authenticated && location.pathname === '/login') {
       return <Navigate to="/" replace />;
     }
-    return <LoginPage authStatus={authStatus} onAuthenticated={() => {
-      setAuthenticated(true);
-      navigate(safeNextPath(new URLSearchParams(location.search).get('next')), { replace: true });
-    }} />;
+    return <LoginPage />;
+  }
+
+  if (!manifest || !session) {
+    return bootstrapError
+      ? <Result status="error" title="Unable to load operator console" subTitle={bootstrapError} />
+      : <div className="splash"><Spin size="large" /></div>;
   }
 
   const endpoints = Object.fromEntries(pages.map((page) => [page.id, page.apiPath]));
-  const authProvider = createOperatorAuthProvider({ authStatus, manifest, onAuthenticatedChange: setAuthenticated });
+  const authProvider = createOperatorAuthProvider({ manifest, session, onAuthenticatedChange: setAuthenticated });
   const runtimeSelection: RuntimeContextSelection = {
     state: runtimeContext,
     loading: runtimeContextLoading,
@@ -243,13 +251,6 @@ function allPages(manifest: OperatorConsoleManifest | null): OperatorConsolePage
   return (manifest?.modules ?? [])
     .flatMap((module) => module.pages.map((page) => ({ ...page })))
     .sort((left, right) => left.order - right.order || left.title.localeCompare(right.title));
-}
-
-function safeNextPath(value: string | null): string {
-  if (!value || !value.startsWith('/') || value.startsWith('//') || value.startsWith('/login')) {
-    return '/';
-  }
-  return value;
 }
 
 function readSelectedRuntimeBindingId(): string {

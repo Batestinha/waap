@@ -12,7 +12,7 @@ Use these generic renderers before adding custom React:
 - `resource`: a single read-only structured resource view.
 - `workbench`: metadata-driven cards made from approved primitives such as tables and resource views.
 
-Custom renderers are first-party exceptions for workflows that need substantial bespoke interaction, such as WhatsApp account linking or group management. Plugin-contributed pages may use only safe generic renderers and cannot inject arbitrary plugin JavaScript or React into the console. Installed plugin pages are merged into the authenticated private manifest; the public bootstrap manifest stays static.
+Custom renderers are first-party exceptions for workflows that need substantial bespoke interaction, such as WhatsApp account linking or group management. Plugin-contributed pages may use only safe generic renderers and cannot inject arbitrary plugin JavaScript or React into the console. Installed plugin pages are merged into the authenticated manifest; no manifest API is public.
 
 ## Runtime Planes
 
@@ -94,7 +94,7 @@ The operator console exposes:
 
 - `GET /api/v1/operator-console/catalog`
 - `GET /api/v1/operator-console/manifest`
-- `GET /api/v1/operator-console/private-manifest`
+- `GET /api/v1/operator-console/session`
 - `GET /api/v1/operator-console/controls`
 - `GET /api/v1/operator-console/controls/:id`
 - `PATCH /api/v1/operator-console/controls/:id`

@@ -107,6 +107,8 @@ import { OPERATOR_CONSOLE_ACTIONS, operatorConsoleActionsByCommand } from './act
 import { validatePluginManifest } from '../pluginRuntime/manifest';
 import type { TransportAdapter } from '../transport/transportTypes';
 import { OperatorConsoleProviderMethodService } from './providerMethodService';
+import { operatorConsoleActorWid } from './auth';
+import { WABP_CONSOLE_CANONICAL_ORIGIN } from './config';
 import {
   NATIVE_CONTROL_CATALOG,
   nativeControlById,
@@ -172,7 +174,6 @@ const REQUIRED_OPERATOR_CONSOLE_TABLES = [
   'WaMessageMedia'
 ] as const;
 
-const OPERATOR_CONSOLE_ACTOR_WID = 'operator-console@system';
 const SEND_GROUP_HISTORY_PLUGIN_ID = 'official.send-group-history';
 const SEND_GROUP_HISTORY_DAY_MS = 24 * 60 * 60 * 1000;
 const EVENT_QUESTION_KEY_RENAME_LEASE_MS = 5 * 60 * 1000;
@@ -725,6 +726,7 @@ interface PrivateHistoryCandidateIdentityDetails {
 interface OperatorConsoleOperationsServiceDeps {
   runtimeBridgeTarget?: ((envFile?: string | undefined) => RuntimeBridgeActionTarget) | undefined;
   publicOrigin?: string | undefined;
+  operatorConsoleOwnerUserId?: string | undefined;
   identityAddresses?: Pick<IdentityAddressService, 'ensureIdentity' | 'resolveStableIdentity'> | undefined;
 }
 
@@ -745,6 +747,8 @@ export class OperatorConsoleOperationsService {
   private readonly runtimeConfig: RuntimeConfigService;
   private readonly providerMethods: OperatorConsoleProviderMethodService;
   private readonly identityAddresses: Pick<IdentityAddressService, 'ensureIdentity' | 'resolveStableIdentity'>;
+  private readonly operatorConsoleOwnerUserId: string;
+  private readonly operatorConsoleActorWid: string;
 
   constructor(
     private readonly db: PrismaClient = prisma,
@@ -774,6 +778,10 @@ export class OperatorConsoleOperationsService {
     this.runtimeConfig = new RuntimeConfigService(db, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
     this.providerMethods = new OperatorConsoleProviderMethodService(db, repoRoot);
     this.identityAddresses = deps.identityAddresses ?? new IdentityAddressService(db);
+    this.operatorConsoleOwnerUserId = z.string().uuid().parse(
+      deps.operatorConsoleOwnerUserId ?? process.env.TOPOMARE_OPERATOR_CONSOLE_OWNER_USER_ID
+    );
+    this.operatorConsoleActorWid = operatorConsoleActorWid(this.operatorConsoleOwnerUserId);
   }
 
   async providerMethodCatalog(): Promise<unknown> {
@@ -1168,20 +1176,20 @@ export class OperatorConsoleOperationsService {
     const groups = await this.groupManagerForManagementTarget(parsed);
     switch (parsed.action) {
       case 'enroll':
-        return groups.registerManagedGroup(parsed.chatId, OPERATOR_CONSOLE_ACTOR_WID, parsed.displayName);
+        return groups.registerManagedGroup(parsed.chatId, this.operatorConsoleActorWid, parsed.displayName);
       case 'unenroll': {
-        const group = await groups.unenrollManagedGroup(parsed.chatId, OPERATOR_CONSOLE_ACTOR_WID);
+        const group = await groups.unenrollManagedGroup(parsed.chatId, this.operatorConsoleActorWid);
         if (!group) {
           throw httpError(404, `Unknown group: ${parsed.chatId}`);
         }
         return group;
       }
       case 'ignore':
-        return groupStateMutationOrThrow(await groups.ignoreGroup(parsed.chatId, OPERATOR_CONSOLE_ACTOR_WID));
+        return groupStateMutationOrThrow(await groups.ignoreGroup(parsed.chatId, this.operatorConsoleActorWid));
       case 'unignore':
-        return groupStateMutationOrThrow(await groups.unignoreGroup(parsed.chatId, OPERATOR_CONSOLE_ACTOR_WID));
+        return groupStateMutationOrThrow(await groups.unignoreGroup(parsed.chatId, this.operatorConsoleActorWid));
       case 'restore':
-        return groupStateMutationOrThrow(await groups.restoreGroup(parsed.chatId, OPERATOR_CONSOLE_ACTOR_WID));
+        return groupStateMutationOrThrow(await groups.restoreGroup(parsed.chatId, this.operatorConsoleActorWid));
       case 'markLeft':
         await groups.markLeft(parsed.chatId);
         return groups.getGroupStatus(parsed.chatId);
@@ -1471,7 +1479,7 @@ export class OperatorConsoleOperationsService {
       case 'group.newScope': {
         const context = await this.runtimeContextFromBody(body);
         const input = actionSchemas.groupNewScope.parse(body);
-        const scopeId = await this.groupManagerForRuntime(context).newScope(OPERATOR_CONSOLE_ACTOR_WID, input.kind, input.name);
+        const scopeId = await this.groupManagerForRuntime(context).newScope(this.operatorConsoleActorWid, input.kind, input.name);
         return { scopeId };
       }
       case 'group.attach': {
@@ -1500,15 +1508,15 @@ export class OperatorConsoleOperationsService {
       }
       case 'group.restore': {
         const context = await this.runtimeContextFromBody(body);
-        return this.groupManagerForRuntime(context).restoreGroup(actionSchemas.groupChat.parse(body).chatId, OPERATOR_CONSOLE_ACTOR_WID);
+        return this.groupManagerForRuntime(context).restoreGroup(actionSchemas.groupChat.parse(body).chatId, this.operatorConsoleActorWid);
       }
       case 'group.ignore': {
         const context = await this.runtimeContextFromBody(body);
-        return this.groupManagerForRuntime(context).ignoreGroup(actionSchemas.groupChat.parse(body).chatId, OPERATOR_CONSOLE_ACTOR_WID);
+        return this.groupManagerForRuntime(context).ignoreGroup(actionSchemas.groupChat.parse(body).chatId, this.operatorConsoleActorWid);
       }
       case 'group.unignore': {
         const context = await this.runtimeContextFromBody(body);
-        return this.groupManagerForRuntime(context).unignoreGroup(actionSchemas.groupChat.parse(body).chatId, OPERATOR_CONSOLE_ACTOR_WID);
+        return this.groupManagerForRuntime(context).unignoreGroup(actionSchemas.groupChat.parse(body).chatId, this.operatorConsoleActorWid);
       }
       case 'group.communityPolicy': {
         const context = await this.runtimeContextFromBody(body);
@@ -1636,7 +1644,7 @@ export class OperatorConsoleOperationsService {
             copyIdentityPluginConfig: input.copyIdentityPluginConfig
           }, {
             actorIdentityId,
-            actorWid: OPERATOR_CONSOLE_ACTOR_WID,
+            actorWid: this.operatorConsoleActorWid,
             archivePolicy
           });
         } catch (error) {
@@ -1687,20 +1695,20 @@ export class OperatorConsoleOperationsService {
       case 'permission.grant': {
         const context = await this.runtimeContextFromBody(body);
         const input = actionSchemas.permissionRole.parse(body);
-        await this.permissionManagerForRuntime(context).grantRole({ actorWid: OPERATOR_CONSOLE_ACTOR_WID, ...input });
+        await this.permissionManagerForRuntime(context).grantRole({ actorWid: this.operatorConsoleActorWid, ...input });
         return { ok: true, targetWid: input.targetWid, roleName: input.roleName, scopeId: input.scopeId };
       }
       case 'permission.revoke': {
         const context = await this.runtimeContextFromBody(body);
         const input = actionSchemas.permissionRole.parse(body);
-        const count = await this.permissionManagerForRuntime(context).revokeRole({ actorWid: OPERATOR_CONSOLE_ACTOR_WID, ...input });
+        const count = await this.permissionManagerForRuntime(context).revokeRole({ actorWid: this.operatorConsoleActorWid, ...input });
         return { ok: true, targetWid: input.targetWid, roleName: input.roleName, scopeId: input.scopeId, count };
       }
       case 'permission.allow': {
         const context = await this.runtimeContextFromBody(body);
         const input = actionSchemas.permissionOverride.parse(body);
         return permissionActionResultOrThrow(await this.permissionManagerForRuntime(context).setOverride({
-          actorWid: OPERATOR_CONSOLE_ACTOR_WID,
+          actorWid: this.operatorConsoleActorWid,
           targetWid: input.targetWid,
           action: input.action,
           effect: PermissionEffect.ALLOW,
@@ -1712,7 +1720,7 @@ export class OperatorConsoleOperationsService {
         const context = await this.runtimeContextFromBody(body);
         const input = actionSchemas.permissionAllowReconcile.parse(body);
         return permissionActionResultOrThrow(await this.permissionManagerForRuntime(context).reconcileAllows({
-          actorWid: OPERATOR_CONSOLE_ACTOR_WID,
+          actorWid: this.operatorConsoleActorWid,
           action: input.action,
           ...(input.previousAction ? { previousAction: input.previousAction } : {}),
           scopeId: input.scopeId,
@@ -1724,7 +1732,7 @@ export class OperatorConsoleOperationsService {
         const context = await this.runtimeContextFromBody(body);
         const input = actionSchemas.permissionOverride.parse(body);
         return permissionActionResultOrThrow(await this.permissionManagerForRuntime(context).setOverride({
-          actorWid: OPERATOR_CONSOLE_ACTOR_WID,
+          actorWid: this.operatorConsoleActorWid,
           targetWid: input.targetWid,
           action: input.action,
           effect: PermissionEffect.DENY,
@@ -1736,7 +1744,7 @@ export class OperatorConsoleOperationsService {
         const context = await this.runtimeContextFromBody(body);
         const input = actionSchemas.permissionOverride.parse(body);
         return permissionActionResultOrThrow(await this.permissionManagerForRuntime(context).clearOverride({
-          actorWid: OPERATOR_CONSOLE_ACTOR_WID,
+          actorWid: this.operatorConsoleActorWid,
           targetWid: input.targetWid,
           action: input.action,
           ...(input.scopeId ? { scopeId: input.scopeId } : {})
@@ -1882,7 +1890,7 @@ export class OperatorConsoleOperationsService {
           input.pluginId,
           input.scopeId,
           input.key,
-          OPERATOR_CONSOLE_ACTOR_WID
+          this.operatorConsoleActorWid
         );
       }
       case 'plugin.configReset': {
@@ -1891,7 +1899,7 @@ export class OperatorConsoleOperationsService {
         return (await this.pluginStore.createPluginManager(context)).resetConfig(
           input.pluginId,
           input.scopeId,
-          OPERATOR_CONSOLE_ACTOR_WID
+          this.operatorConsoleActorWid
         );
       }
       case 'plugin.status': {
@@ -2673,7 +2681,7 @@ export class OperatorConsoleOperationsService {
       .filter((assignment) => assignment.scopeId === input.scopeId);
     for (const assignment of assignments) {
       await permissions.revokeRole({
-        actorWid: OPERATOR_CONSOLE_ACTOR_WID,
+        actorWid: this.operatorConsoleActorWid,
         targetWid: input.wid,
         roleName: assignment.roleName,
         scopeId: input.scopeId
@@ -2682,7 +2690,7 @@ export class OperatorConsoleOperationsService {
     const nextRoleName = input.roleName?.trim();
     if (nextRoleName && nextRoleName !== 'none') {
       await permissions.grantRole({
-        actorWid: OPERATOR_CONSOLE_ACTOR_WID,
+        actorWid: this.operatorConsoleActorWid,
         targetWid: input.wid,
         roleName: nextRoleName,
         scopeId: input.scopeId
@@ -2936,7 +2944,7 @@ export class OperatorConsoleOperationsService {
       ? (mediaId: string) => operatorConsoleArchiveMediaUrl(mediaId, context.runtimeBindingId)
       : undefined;
     const document = await exporter.exportChat({
-      actorWid: OPERATOR_CONSOLE_ACTOR_WID,
+      actorWid: this.operatorConsoleActorWid,
       chatId: parsed.chatId,
       format,
       ...(parsed.since ? { since: parseIsoDate(parsed.since, 'since') } : {}),
@@ -3369,7 +3377,7 @@ export class OperatorConsoleOperationsService {
     const result = await this.executeRuntimeBridgeActionForBinding('official.community-events.terminate', {
       scopeId,
       eventId,
-      actorWid: OPERATOR_CONSOLE_ACTOR_WID,
+      actorWid: this.operatorConsoleActorWid,
       actorLabel: 'Operator Console',
       reason: reason ?? 'manual operator-console termination',
       calendarDisposition,
@@ -3823,7 +3831,7 @@ export class OperatorConsoleOperationsService {
         const documentSet = normalizeSendGroupHistoryDocumentSet(
           format,
           await exporter.exportChatSet({
-            actorWid: OPERATOR_CONSOLE_ACTOR_WID,
+            actorWid: this.operatorConsoleActorWid,
             chatId: parsed.chatId,
             format,
             ...(historySince ? { since: historySince } : {}),
@@ -4132,7 +4140,7 @@ export class OperatorConsoleOperationsService {
   }
 
   private operatorConsolePublicOrigin(): string {
-    return this.deps.publicOrigin ?? process.env.OPERATOR_CONSOLE_PUBLIC_ORIGIN ?? 'http://localhost:3100';
+    return this.deps.publicOrigin ?? WABP_CONSOLE_CANONICAL_ORIGIN;
   }
 
   async setChatArchivePolicy(input: unknown) {
@@ -4318,6 +4326,7 @@ export class OperatorConsoleOperationsService {
       },
       metadataJson: {
         source: 'operator-console',
+        topomareUserId: this.operatorConsoleOwnerUserId,
         operation: input.clear ? 'clear' : 'set',
         sensitiveValueOmitted: input.sensitive
       }
@@ -4336,6 +4345,7 @@ export class OperatorConsoleOperationsService {
       targetJson: { actionId, ...target },
       metadataJson: {
         source: 'operator-console',
+        topomareUserId: this.operatorConsoleOwnerUserId,
         inputKeys: body && typeof body === 'object' && !Array.isArray(body) ? Object.keys(body) : []
       }
     });
@@ -4343,8 +4353,8 @@ export class OperatorConsoleOperationsService {
 
   private async ensureOperatorConsoleActorIdentityId(): Promise<string> {
     const actor = await this.identityAddresses.ensureIdentity(
-      OPERATOR_CONSOLE_ACTOR_WID,
-      'Operator Console'
+      this.operatorConsoleActorWid,
+      'Topomare owner'
     );
     return actor.id;
   }

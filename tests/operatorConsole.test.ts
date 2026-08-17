@@ -44,10 +44,15 @@ import {
 import { IdentityAddressTestDouble } from './identityAddressTestDouble';
 
 const tempDirs: string[] = [];
+const TEST_CONSOLE_OWNER_USER_ID = '018fd3dd-7f55-7c33-b2c7-66c6f7f14d2a';
+const TEST_CONSOLE_CANONICAL_ORIGIN = 'https://wabpconsole.topomare.de';
+const TEST_CONSOLE_TAILSCALE_ORIGIN = 'https://wa-bot-operator-console.example.ts.net';
+const TEST_TOPOMARE_SESSION = 's'.repeat(43);
+const TEST_TOPOMARE_CSRF = 'c'.repeat(43);
 
 function operatorConsoleIdentityAddresses(): IdentityAddressTestDouble {
   return new IdentityAddressTestDouble([{
-    wid: 'operator-console@system',
+    wid: `topomare-${TEST_CONSOLE_OWNER_USER_ID}@system`,
     identityId: 'operator-console-actor'
   }]);
 }
@@ -75,75 +80,48 @@ describe('operator console', () => {
     expect(() => assertAllowedBind({ host: '0.0.0.0' })).not.toThrow();
   });
 
-  it('requires a configured admin token for non-loopback binds', () => {
-    const repoRoot = makeTempDir();
+  it('pins the canonical domain, exact Tailscale alternate, owner, and central projection', () => {
+    const config = loadOperatorConsoleConfig({ repoRoot: makeTempDir(), env: consoleEnv() });
 
-    expect(() =>
-      loadOperatorConsoleConfig({
-        repoRoot,
-        env: {
-          OPERATOR_CONSOLE_HOST: '192.168.10.20'
-        } as NodeJS.ProcessEnv
-      })
-    ).toThrow('OPERATOR_CONSOLE_ADMIN_TOKEN is required when binding operator console outside loopback');
-  });
-
-  it('includes a launcher token without exposing the configured admin token', () => {
-    const config = loadOperatorConsoleConfig({
+    expect(config).toMatchObject({
+      publicOrigin: TEST_CONSOLE_CANONICAL_ORIGIN,
+      tailscaleOrigin: TEST_CONSOLE_TAILSCALE_ORIGIN,
+      ownerTopomareUserId: TEST_CONSOLE_OWNER_USER_ID,
+      sessionProjectionUrl: 'https://topomare-api.example.invalid/v1/integrations/operator-console/session',
+      allowedOrigins: [TEST_CONSOLE_CANONICAL_ORIGIN, TEST_CONSOLE_TAILSCALE_ORIGIN]
+    });
+    expect(() => loadOperatorConsoleConfig({
       repoRoot: makeTempDir(),
-      env: {
-        OPERATOR_CONSOLE_HOST: '127.0.0.1',
-        OPERATOR_CONSOLE_ADMIN_TOKEN: 'configured-secret'
-      } as NodeJS.ProcessEnv
-    });
-    const auth = new OperatorConsoleAuth(config);
-    const url = new URL(auth.loginUrl());
-    const token = url.searchParams.get('token');
-
-    expect(url.pathname).toBe('/login');
-    expect(token).toBeTruthy();
-    expect(token).not.toBe('configured-secret');
-    expect(() => auth.createSession(token ?? '')).not.toThrow();
-    expect(() => auth.createSession('configured-secret')).not.toThrow();
+      env: consoleEnv({ TOPOMARE_OPERATOR_CONSOLE_ORIGIN: 'https://console.example.invalid' })
+    })).toThrow();
   });
 
-  it('accepts login from exact canonical and alternate origins while rejecting other origins', async () => {
+  it('accepts only centrally projected sessions on the two exact hosts', async () => {
     const repoRoot = makeTempDir();
-    const canonicalOrigin = 'https://wabpconsole.topomare.de';
-    const tailscaleOrigin = 'https://wa-bot-operator-console.example.ts.net';
-    const config = loadOperatorConsoleConfig({
-      repoRoot,
-      env: {
-        ...consoleEnv(),
-        OPERATOR_CONSOLE_PUBLIC_ORIGIN: canonicalOrigin,
-        OPERATOR_CONSOLE_ALLOWED_ORIGINS: tailscaleOrigin
-      }
-    });
+    const config = loadOperatorConsoleConfig({ repoRoot, env: consoleEnv() });
     const server = createOperatorConsoleServer({
       config,
-      auth: new OperatorConsoleAuth(config),
+      auth: testOperatorConsoleAuth(config),
       registry: new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules()),
       accountRuntimes: { launcherState: vi.fn() } as never,
-      operations: {} as never
+      operations: {} as never,
+      pluginPages: { moduleManifests: vi.fn(async () => []) }
     });
 
-    const loginFrom = (origin: string) => server.inject({
-      method: 'POST',
-      url: '/api/v1/auth/session',
-      headers: { 'content-type': 'text/plain', origin },
-      payload: JSON.stringify({ token: 'test-token' })
+    const manifestFrom = (origin: string) => server.inject({
+      method: 'GET',
+      url: '/api/v1/operator-console/manifest',
+      headers: authenticatedRequestHeaders(origin)
     });
-    const canonicalResponse = await loginFrom(canonicalOrigin);
-    const tailscaleResponse = await loginFrom(tailscaleOrigin);
-    const hostileResponse = await loginFrom(`${canonicalOrigin}.evil.example`);
+    const canonicalResponse = await manifestFrom(TEST_CONSOLE_CANONICAL_ORIGIN);
+    const tailscaleResponse = await manifestFrom(TEST_CONSOLE_TAILSCALE_ORIGIN);
+    const hostileResponse = await manifestFrom(`${TEST_CONSOLE_CANONICAL_ORIGIN}.evil.example`);
     await server.close();
 
     expect(canonicalResponse.statusCode).toBe(200);
     expect(tailscaleResponse.statusCode).toBe(200);
     expect(hostileResponse.statusCode).toBe(400);
-    expect(hostileResponse.json()).toEqual({ error: `Untrusted request origin: ${canonicalOrigin}.evil.example` });
-    expect(String(canonicalResponse.headers['set-cookie'])).toContain('operator_console_session=');
-    expect(String(tailscaleResponse.headers['set-cookie'])).toContain('Secure');
+    expect(hostileResponse.json()).toEqual({ error: 'Untrusted request host.' });
   });
 
   it('uses runtime bridge message details ahead of generic HTTP errors', () => {
@@ -221,11 +199,7 @@ describe('operator console', () => {
       renderer: 'controls',
       path: '/operator-console/settings',
       controlFilter: {
-        ids: expect.arrayContaining([
-          'bootstrap.OPERATOR_CONSOLE_ADMIN_TOKEN',
-          'bootstrap.OPERATOR_CONSOLE_SESSION_SECRET',
-          'botSetting.operatorConsole.startOnBoot'
-        ])
+        ids: ['botSetting.operatorConsole.startOnBoot']
       },
       navGroup: { label: 'Operator Console' }
     });
@@ -905,7 +879,7 @@ describe('operator console', () => {
     expect(overview.recentActivity[0]?.targetLabel).toBe('Magnelson');
   });
 
-  it('serves the operator-console manifest without an authenticated session', async () => {
+  it('serves the operator-console manifest only with the central owner session', async () => {
     const repoRoot = makeTempDir();
     const config = loadOperatorConsoleConfig({
       repoRoot,
@@ -914,16 +888,27 @@ describe('operator console', () => {
     const registry = new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules());
     const server = createOperatorConsoleServer({
       config,
-      auth: new OperatorConsoleAuth(config),
+      auth: testOperatorConsoleAuth(config),
       registry,
       accountRuntimes: { launcherState: vi.fn() } as never,
       operations: {} as never,
-      controlCatalog: new ControlCatalogService(config, controlCatalogDb() as never)
+      controlCatalog: new ControlCatalogService(config, controlCatalogDb() as never),
+      pluginPages: { moduleManifests: vi.fn(async () => []) }
     });
 
-    const response = await server.inject({ method: 'GET', url: '/api/v1/operator-console/manifest' });
+    const unauthenticated = await server.inject({
+      method: 'GET',
+      url: '/api/v1/operator-console/manifest',
+      headers: { host: 'wabpconsole.topomare.de' }
+    });
+    const response = await server.inject({
+      method: 'GET',
+      url: '/api/v1/operator-console/manifest',
+      headers: await authenticatedHeaders(server)
+    });
     await server.close();
 
+    expect(unauthenticated.statusCode).toBe(401);
     expect(response.statusCode).toBe(200);
     expect(response.json()).toMatchObject({
       product: { name: 'WA Bot Operator Console' },
@@ -956,22 +941,29 @@ describe('operator console', () => {
     const registry = new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules());
     const server = createOperatorConsoleServer({
       config,
-      auth: new OperatorConsoleAuth(config),
+      auth: testOperatorConsoleAuth(config),
       registry,
       accountRuntimes: { launcherState: vi.fn() } as never,
       operations: {} as never,
-      controlCatalog: new ControlCatalogService(config, controlCatalogDb() as never)
+      controlCatalog: new ControlCatalogService(config, controlCatalogDb() as never),
+      pluginPages: { moduleManifests: vi.fn(async () => []) }
     });
 
     const current = await server.inject({
       method: 'GET',
       url: '/api/v1/operator-console/manifest',
-      headers: { 'x-operator-console-frontend-build-id': 'current-build' }
+      headers: {
+        ...await authenticatedHeaders(server),
+        'x-operator-console-frontend-build-id': 'current-build'
+      }
     });
     const stale = await server.inject({
       method: 'GET',
       url: '/api/v1/operator-console/manifest',
-      headers: { 'x-operator-console-frontend-build-id': 'old-build' }
+      headers: {
+        ...await authenticatedHeaders(server),
+        'x-operator-console-frontend-build-id': 'old-build'
+      }
     });
     await server.close();
 
@@ -985,7 +977,7 @@ describe('operator console', () => {
     expect(stale.json().frontend).toEqual({ buildId: 'current-build', stale: true });
   });
 
-  it('hydrates installed plugin pages only through the authenticated private manifest', async () => {
+  it('hydrates installed plugin pages only through the authenticated manifest', async () => {
     const repoRoot = makeTempDir();
     const config = loadOperatorConsoleConfig({
       repoRoot,
@@ -1015,7 +1007,7 @@ describe('operator console', () => {
     };
     const server = createOperatorConsoleServer({
       config,
-      auth: new OperatorConsoleAuth(config),
+      auth: testOperatorConsoleAuth(config),
       registry,
       accountRuntimes: { launcherState: vi.fn() } as never,
       operations: {} as never,
@@ -1023,20 +1015,21 @@ describe('operator console', () => {
       pluginPages: { moduleManifests: vi.fn(async () => [pluginModule]) }
     });
 
-    const publicManifest = await server.inject({ method: 'GET', url: '/api/v1/operator-console/manifest' });
-    const unauthenticatedPrivateManifest = await server.inject({ method: 'GET', url: '/api/v1/operator-console/private-manifest' });
-    const privateManifest = await server.inject({
+    const unauthenticatedManifest = await server.inject({
       method: 'GET',
-      url: '/api/v1/operator-console/private-manifest',
+      url: '/api/v1/operator-console/manifest',
+      headers: { host: 'wabpconsole.topomare.de' }
+    });
+    const manifest = await server.inject({
+      method: 'GET',
+      url: '/api/v1/operator-console/manifest',
       headers: await authenticatedHeaders(server)
     });
     await server.close();
 
-    expect(publicManifest.statusCode).toBe(200);
-    expect(publicManifest.json().modules.map((module: { id: string }) => module.id)).not.toContain('plugin:vendor.plugin');
-    expect(unauthenticatedPrivateManifest.statusCode).toBe(401);
-    expect(privateManifest.statusCode).toBe(200);
-    expect(privateManifest.json().modules).toEqual(expect.arrayContaining([
+    expect(unauthenticatedManifest.statusCode).toBe(401);
+    expect(manifest.statusCode).toBe(200);
+    expect(manifest.json().modules).toEqual(expect.arrayContaining([
       expect.objectContaining({
         id: 'plugin:vendor.plugin',
         pages: [expect.objectContaining({ id: 'vendor.plugin.status', renderer: 'workbench' })]
@@ -1053,14 +1046,14 @@ describe('operator console', () => {
     const registry = new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules());
     const server = createOperatorConsoleServer({
       config,
-      auth: new OperatorConsoleAuth(config),
+      auth: testOperatorConsoleAuth(config),
       registry,
       accountRuntimes: { launcherState: vi.fn() } as never,
       operations: {} as never
     });
 
-    const loginResponse = await server.inject({ method: 'GET', url: '/login' });
-    const shellResponse = await server.inject({ method: 'GET', url: '/' });
+    const loginResponse = await server.inject({ method: 'GET', url: '/login', headers: { host: 'wabpconsole.topomare.de' } });
+    const shellResponse = await server.inject({ method: 'GET', url: '/', headers: { host: 'wabpconsole.topomare.de' } });
     await server.close();
 
     expect(loginResponse.statusCode).toBe(200);
@@ -1080,7 +1073,7 @@ describe('operator console', () => {
     const registry = new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules());
     const server = createOperatorConsoleServer({
       config,
-      auth: new OperatorConsoleAuth(config),
+      auth: testOperatorConsoleAuth(config),
       registry,
       accountRuntimes: { launcherState: vi.fn() } as never,
       operations: {} as never,
@@ -1160,7 +1153,7 @@ describe('operator console', () => {
       });
     const server = createOperatorConsoleServer({
       config,
-      auth: new OperatorConsoleAuth(config),
+      auth: testOperatorConsoleAuth(config),
       registry: new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules()),
       accountRuntimes: { launcherState: vi.fn() } as never,
       operations: { auditOperatorConsoleControlChange } as never,
@@ -1496,7 +1489,7 @@ describe('operator console', () => {
     const registry = new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules());
     const server = createOperatorConsoleServer({
       config,
-      auth: new OperatorConsoleAuth(config),
+      auth: testOperatorConsoleAuth(config),
       registry,
       accountRuntimes: accountRuntimes as never,
       operations: {} as never
@@ -1540,7 +1533,7 @@ describe('operator console', () => {
     };
     const server = createOperatorConsoleServer({
       config,
-      auth: new OperatorConsoleAuth(config),
+      auth: testOperatorConsoleAuth(config),
       registry: new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules()),
       accountRuntimes: { launcherState: vi.fn() } as never,
       operations: {} as never,
@@ -1599,7 +1592,7 @@ describe('operator console', () => {
     };
     const server = createOperatorConsoleServer({
       config,
-      auth: new OperatorConsoleAuth(config),
+      auth: testOperatorConsoleAuth(config),
       registry: new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules()),
       accountRuntimes: accountRuntimes as never,
       operations: {} as never
@@ -1656,7 +1649,7 @@ describe('operator console', () => {
     };
     const server = createOperatorConsoleServer({
       config,
-      auth: new OperatorConsoleAuth(config),
+      auth: testOperatorConsoleAuth(config),
       registry: new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules()),
       accountRuntimes: accountRuntimes as never,
       operations: operations as never
@@ -1739,7 +1732,7 @@ describe('operator console', () => {
     };
     const server = createOperatorConsoleServer({
       config,
-      auth: new OperatorConsoleAuth(config),
+      auth: testOperatorConsoleAuth(config),
       registry: new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules()),
       accountRuntimes: {} as never,
       operations: operations as never
@@ -2087,21 +2080,22 @@ describe('operator console', () => {
     const registry = new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules());
     const server = createOperatorConsoleServer({
       config,
-      auth: new OperatorConsoleAuth(config),
+      auth: testOperatorConsoleAuth(config),
       registry,
       accountRuntimes: { launcherState: vi.fn() } as never,
       operations: {} as never
     });
 
-    const html = await server.inject({ method: 'GET', url: '/' });
+    const hostHeaders = { host: 'wabpconsole.topomare.de' };
+    const html = await server.inject({ method: 'GET', url: '/', headers: hostHeaders });
     const jsAsset = html.body.match(/src="([^"]+\.js)"/)?.[1];
     const cssAsset = html.body.match(/href="([^"]+\.css)"/)?.[1];
     expect(jsAsset).toBeTruthy();
     expect(cssAsset).toBeTruthy();
     const [js, css, routeFallback] = await Promise.all([
-      server.inject({ method: 'GET', url: jsAsset ?? '/missing.js' }),
-      server.inject({ method: 'GET', url: cssAsset ?? '/missing.css' }),
-      server.inject({ method: 'GET', url: '/bot/plugins/wabs' })
+      server.inject({ method: 'GET', url: jsAsset ?? '/missing.js', headers: hostHeaders }),
+      server.inject({ method: 'GET', url: cssAsset ?? '/missing.css', headers: hostHeaders }),
+      server.inject({ method: 'GET', url: '/bot/plugins/wabs', headers: hostHeaders })
     ]);
     await server.close();
 
@@ -2431,7 +2425,7 @@ describe('operator console', () => {
     expect(revokeSubowner).toHaveBeenNthCalledWith(2, 'identity-owner', 'd@c.us');
   });
 
-  it('saves remote access settings without echoing the admin token', async () => {
+  it('saves bind settings without making central authorization mutable', async () => {
     const repoRoot = makeTempDir();
     writeFileSync(path.join(repoRoot, '.env'), 'OPERATOR_CONSOLE_HOST=127.0.0.1\nOPERATOR_CONSOLE_PORT=3100\n', 'utf8');
     const config = loadOperatorConsoleConfig({
@@ -2447,7 +2441,7 @@ describe('operator console', () => {
     const registry = new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules());
     const server = createOperatorConsoleServer({
       config,
-      auth: new OperatorConsoleAuth(config),
+      auth: testOperatorConsoleAuth(config),
       registry,
       accountRuntimes: new OperatorConsoleAccountRuntimeService(config, { setBootServiceEnabled, db: db as never }),
       operations: {} as never
@@ -2458,14 +2452,10 @@ describe('operator console', () => {
       url: '/api/v1/platform-settings/remote-access',
       headers: await authenticatedHeaders(server),
       payload: {
-        operatorConsoleHost: '100.94.230.31',
-        operatorConsolePort: 3100,
-        operatorConsolePublicOrigin: 'http://100.94.230.31:3100',
-        operatorConsoleAdminToken: 'secret-token',
-        clearOperatorConsoleAdminToken: false,
-        operatorConsoleAllowedOrigins: 'http://100.94.230.31:3100',
-        operatorConsoleAllowBroadBind: false,
-        operatorConsoleStartOnBoot: true
+        host: '100.94.230.31',
+        port: 3100,
+        allowBroadBind: false,
+        startOnBoot: true
       }
     });
     await server.close();
@@ -2475,10 +2465,10 @@ describe('operator console', () => {
       saved: {
         host: '100.94.230.31',
         port: 3100,
-        publicOrigin: 'http://100.94.230.31:3100',
+        publicOrigin: TEST_CONSOLE_CANONICAL_ORIGIN,
+        tailscaleOrigin: '',
         remoteEnabled: true,
         requireAuth: true,
-        adminTokenConfigured: true,
         startOnBoot: true
       },
       restartRequired: true
@@ -2488,13 +2478,13 @@ describe('operator console', () => {
       envFile: '.env',
       enabled: true
     });
-    expect(response.body).not.toContain('secret-token');
+    expect(response.body).not.toContain('adminToken');
     const envText = readFileSync(path.join(repoRoot, '.env'), 'utf8');
     expect(envText).toContain('OPERATOR_CONSOLE_HOST=100.94.230.31');
     expect(envText).not.toContain('OPERATOR_CONSOLE_REMOTE_ENABLED');
     expect(envText).not.toContain('OPERATOR_CONSOLE_AUTH_REQUIRED');
     expect(envText).not.toContain('OPERATOR_CONSOLE_OPEN_BROWSER');
-    expect(envText).toContain('OPERATOR_CONSOLE_ADMIN_TOKEN=secret-token');
+    expect(envText).not.toContain('OPERATOR_CONSOLE_ADMIN_TOKEN');
     expect(envText).not.toContain('OPERATOR_CONSOLE_START_ON_BOOT');
     expect(db.rows.get('operatorConsole.startOnBoot')?.valueJson).toBe(true);
   });
@@ -3215,7 +3205,7 @@ describe('operator console', () => {
         eventStatus: 'cancelled',
         calendarStatus: 'cancelled',
         cancelledAt: '2026-07-02T00:00:00.000Z',
-        cancelledByWid: 'operator-console@system',
+        cancelledByWid: `topomare-${TEST_CONSOLE_OWNER_USER_ID}@system`,
         cancelledByLabel: 'Operator Console'
       }));
     } finally {
@@ -3412,7 +3402,7 @@ describe('operator console', () => {
     };
     const server = createOperatorConsoleServer({
       config,
-      auth: new OperatorConsoleAuth(config),
+      auth: testOperatorConsoleAuth(config),
       registry,
       accountRuntimes: { launcherState: vi.fn() } as never,
       operations: operations as never,
@@ -3478,8 +3468,8 @@ describe('operator console', () => {
 
     expect(stateResponse.statusCode).toBe(200);
     expect(rotateResponse.statusCode).toBe(200);
-    expect(configureFunnelResponse.statusCode).toBe(200);
-    expect(disableFunnelResponse.statusCode).toBe(200);
+    expect(configureFunnelResponse.statusCode).toBe(404);
+    expect(disableFunnelResponse.statusCode).toBe(404);
     expect(publishResponse.statusCode).toBe(200);
     expect(profileOptionsResponse.statusCode).toBe(200);
     expect(adoptionOptionsResponse.statusCode).toBe(200);
@@ -3516,34 +3506,20 @@ describe('operator console', () => {
       calendarDisposition: 'hidden',
       changed: true
     });
-    expect(stateResponse.json()).toMatchObject({
-      publicUrl: 'https://wa-bot-calendar.example.ts.net/api/v1/plugins/official.community-events/calendar/runtime-1/scope-1/events.ics?token=calendar-token',
-      calendarFunnel: {
-        funnel: true,
-        configuredNow: false,
-        path: '/api/v1/plugins/official.community-events/calendar/runtime-1/scope-1/events.ics'
-      }
-    });
+    expect(stateResponse.json()).not.toHaveProperty('publicUrl');
+    expect(stateResponse.json()).not.toHaveProperty('calendarFunnel');
     expect(operations.eventsCalendarSubscriptionInfo).toHaveBeenCalledWith({
       scopeId: 'scope-1',
       calendarId: 'events',
       runtimeBindingId: 'runtime-1'
     });
-    expect(tailscale.calendarFunnelState).toHaveBeenCalledWith('/api/v1/plugins/official.community-events/calendar/runtime-1/scope-1/events.ics?token=calendar-token');
-    expect(tailscale.ensureCalendarFunnel).toHaveBeenCalledWith('/api/v1/plugins/official.community-events/calendar/runtime-1/scope-1/events.ics?token=calendar-token');
-    expect(tailscale.disableCalendarFunnel).toHaveBeenCalledWith('/api/v1/plugins/official.community-events/calendar/runtime-1/scope-1/events.ics?token=calendar-token');
-    expect(operations.auditOperatorConsoleSystemAction).toHaveBeenCalledWith('official.community-events.calendar.funnel.enabled', {
-      scopeId: 'scope-1',
-      calendarId: 'events',
-      runtimeBindingId: 'runtime-1',
-      path: '/api/v1/plugins/official.community-events/calendar/runtime-1/scope-1/events.ics'
-    });
-    expect(operations.auditOperatorConsoleSystemAction).toHaveBeenCalledWith('official.community-events.calendar.funnel.disabled', {
-      scopeId: 'scope-1',
-      calendarId: 'events',
-      runtimeBindingId: 'runtime-1',
-      path: '/api/v1/plugins/official.community-events/calendar/runtime-1/scope-1/events.ics'
-    });
+    expect(tailscale.calendarFunnelState).not.toHaveBeenCalled();
+    expect(tailscale.ensureCalendarFunnel).not.toHaveBeenCalled();
+    expect(tailscale.disableCalendarFunnel).not.toHaveBeenCalled();
+    expect(operations.auditOperatorConsoleSystemAction).not.toHaveBeenCalledWith(
+      expect.stringContaining('calendar.funnel'),
+      expect.anything()
+    );
     expect(operations.rotateEventsCalendarSubscriptionToken).toHaveBeenCalledWith({
       scopeId: 'scope-1',
       calendarId: 'events',
@@ -3584,7 +3560,7 @@ describe('operator console', () => {
     });
   });
 
-  it('serves official events calendar feeds without operator-console auth when tokenized', async () => {
+  it('does not exempt tokenized calendar feeds from operator-console auth', async () => {
     const repoRoot = makeTempDir();
     const config = loadOperatorConsoleConfig({
       repoRoot,
@@ -3600,7 +3576,7 @@ describe('operator console', () => {
     };
     const server = createOperatorConsoleServer({
       config,
-      auth: new OperatorConsoleAuth(config),
+      auth: testOperatorConsoleAuth(config),
       registry,
       accountRuntimes: { launcherState: vi.fn() } as never,
       operations: operations as never
@@ -3608,18 +3584,13 @@ describe('operator console', () => {
 
     const response = await server.inject({
       method: 'GET',
-      url: '/api/v1/plugins/official.community-events/calendar/runtime-1/scope-1/events.ics?token=calendar-token'
+      url: '/api/v1/plugins/official.community-events/calendar/runtime-1/scope-1/events.ics?token=calendar-token',
+      headers: { host: 'wabpconsole.topomare.de' }
     });
     await server.close();
 
-    expect(response.statusCode).toBe(200);
-    expect(response.headers['content-disposition']).toBe('inline; filename="scope-1-events.ics"');
-    expect(response.headers['content-type']).toContain('text/calendar');
-    expect(response.body).toContain('BEGIN:VCALENDAR');
-    expect(operations.eventsCalendarSubscriptionDocument).toHaveBeenCalledWith(
-      { runtimeBindingId: 'runtime-1', scopeId: 'scope-1', calendarId: 'events' },
-      { token: 'calendar-token' }
-    );
+    expect(response.statusCode).toBe(401);
+    expect(operations.eventsCalendarSubscriptionDocument).not.toHaveBeenCalled();
   });
 
   it('generates language packs under the repo language-packs directory', async () => {
@@ -3694,7 +3665,8 @@ describe('operator console', () => {
     expect(app).toContain('remoteAccess:');
     expect(app).toContain('language:');
     expect(app).toContain('renderOperatorConsolePage(routedProps)');
-    expect(app).toContain('/api/v1/operator-console/private-manifest');
+    expect(app).toContain('/api/v1/operator-console/session');
+    expect(app).not.toContain('/api/v1/operator-console/private-manifest');
     expect(app).toContain('props.page.rendererOptions');
     expect(app).toContain('props.page.controlFilter');
     expect(app).not.toContain("page.id === 'platform-remote-access'");
@@ -3877,7 +3849,7 @@ describe('operator console', () => {
     expect(eventsControls).toContain("options: '/api/v1/plugins/official.community-events/adoptions/:scopeId/options'");
     expect(eventsControls).toContain("options: '/api/v1/plugins/official.community-events/profiles/:scopeId/options'");
     expect(eventsControls).toContain("calendarState: '/api/v1/plugins/official.community-events/calendar/:scopeId/:calendarId'");
-    expect(eventsControls).toContain("setFunnel: '/api/v1/plugins/official.community-events/calendar/:scopeId/:calendarId/funnel'");
+    expect(eventsControls).not.toContain("setFunnel: '/api/v1/plugins/official.community-events/calendar/:scopeId/:calendarId/funnel'");
     expect(eventsControls).toContain("publish: '/api/v1/plugins/official.community-events/calendar/:scopeId/:calendarId/publish'");
     expect(eventsControls).toContain("rotateToken: '/api/v1/plugins/official.community-events/calendar/:scopeId/:calendarId/token'");
     expect(eventsControls).toContain("terminate: '/api/v1/plugins/official.community-events/events/:scopeId/:eventId/terminate'");
@@ -3912,8 +3884,9 @@ describe('operator console', () => {
     expect(builderHost).toContain('calendarId');
     expect(builderHost).toContain('Publish a scoped subscription feed for event subscribers.');
     expect(builderHost).toContain('Calendar title template');
-    expect(builderHost).toContain('Tailscale Funnel subscription');
-    expect(builderHost).toContain('Enable public Funnel');
+    expect(builderHost).toContain('Tailscale Calendar Funnel is unavailable');
+    expect(builderHost).toContain('separate scoped machine capability');
+    expect(builderHost).not.toContain('Enable public Funnel');
     expect(builderHost).toContain('Generated ICS');
     expect(builderHost).toContain('Events in feed');
     expect(builderHost).toContain('Local file updated');
@@ -4519,7 +4492,7 @@ describe('operator console', () => {
     };
     const server = createOperatorConsoleServer({
       config,
-      auth: new OperatorConsoleAuth(config),
+      auth: testOperatorConsoleAuth(config),
       registry: new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules()),
       accountRuntimes: { launcherState: vi.fn() } as never,
       operations: operations as never
@@ -4648,7 +4621,7 @@ describe('operator console', () => {
       copyIdentityPluginConfig: false
     }, {
       actorIdentityId: 'operator-console-actor',
-      actorWid: 'operator-console@system',
+      actorWid: `topomare-${TEST_CONSOLE_OWNER_USER_ID}@system`,
       archivePolicy: {
         scopeIds: ['scope-source'],
         scopePolicies: { 'scope-source': { includeBotMessages: true } }
@@ -4856,7 +4829,7 @@ describe('operator console', () => {
     };
     const server = createOperatorConsoleServer({
       config,
-      auth: new OperatorConsoleAuth(config),
+      auth: testOperatorConsoleAuth(config),
       registry: new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules()),
       accountRuntimes: { launcherState: vi.fn() } as never,
       operations: {} as never,
@@ -4920,8 +4893,10 @@ describe('operator console', () => {
     const app = operatorClientSource();
 
     expect(app).toContain('function LoginPage');
-    expect(app).toContain("/api/v1/auth/session");
-    expect(app).toContain('history.replaceState');
+    expect(app).toContain('/api/v1/auth/login');
+    expect(app).toContain('/api/v1/auth/logout');
+    expect(app).toContain('x-topomare-csrf');
+    expect(app).not.toContain("'/api/v1/auth/session'");
     expect(app).toContain('BrowserRouter');
     expect(app).not.toContain('/login.html');
     expect(app).not.toContain('/login.js');
@@ -4937,7 +4912,7 @@ describe('operator console', () => {
     const registry = new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules());
     const server = createOperatorConsoleServer({
       config,
-      auth: new OperatorConsoleAuth(config),
+      auth: testOperatorConsoleAuth(config),
       registry,
       accountRuntimes: { launcherState: vi.fn() } as never,
       operations: {} as never
@@ -4961,7 +4936,7 @@ describe('operator console', () => {
     };
     const server = createOperatorConsoleServer({
       config,
-      auth: new OperatorConsoleAuth(config),
+      auth: testOperatorConsoleAuth(config),
       registry,
       accountRuntimes: { launcherState: vi.fn() } as never,
       operations: operations as never
@@ -4987,7 +4962,7 @@ describe('operator console', () => {
     };
     const server = createOperatorConsoleServer({
       config,
-      auth: new OperatorConsoleAuth(config),
+      auth: testOperatorConsoleAuth(config),
       registry: new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules()),
       accountRuntimes: { launcherState: vi.fn() } as never,
       operations: operations as never
@@ -5030,7 +5005,7 @@ describe('operator console', () => {
     };
     const server = createOperatorConsoleServer({
       config,
-      auth: new OperatorConsoleAuth(config),
+      auth: testOperatorConsoleAuth(config),
       registry: new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules()),
       accountRuntimes: { launcherState: vi.fn() } as never,
       operations: operations as never
@@ -5065,7 +5040,7 @@ describe('operator console', () => {
     };
     const server = createOperatorConsoleServer({
       config,
-      auth: new OperatorConsoleAuth(config),
+      auth: testOperatorConsoleAuth(config),
       registry: new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules()),
       accountRuntimes: { launcherState: vi.fn() } as never,
       operations: operations as never
@@ -5128,7 +5103,7 @@ describe('operator console', () => {
     };
     const server = createOperatorConsoleServer({
       config,
-      auth: new OperatorConsoleAuth(config),
+      auth: testOperatorConsoleAuth(config),
       registry: new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules()),
       accountRuntimes: { launcherState: vi.fn() } as never,
       operations: operations as never
@@ -5193,7 +5168,7 @@ describe('operator console', () => {
     };
     const server = createOperatorConsoleServer({
       config,
-      auth: new OperatorConsoleAuth(config),
+      auth: testOperatorConsoleAuth(config),
       registry: new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules()),
       accountRuntimes: { launcherState: vi.fn() } as never,
       operations: {} as never,
@@ -5246,7 +5221,7 @@ describe('operator console', () => {
     };
     const server = createOperatorConsoleServer({
       config,
-      auth: new OperatorConsoleAuth(config),
+      auth: testOperatorConsoleAuth(config),
       registry: new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules()),
       accountRuntimes: accountRuntimes as never,
       operations: {} as never,
@@ -5298,7 +5273,7 @@ describe('operator console', () => {
     };
     const server = createOperatorConsoleServer({
       config,
-      auth: new OperatorConsoleAuth(config),
+      auth: testOperatorConsoleAuth(config),
       registry: new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules()),
       accountRuntimes: accountRuntimes as never,
       operations: {} as never,
@@ -5352,7 +5327,7 @@ describe('operator console', () => {
     };
     const server = createOperatorConsoleServer({
       config,
-      auth: new OperatorConsoleAuth(config),
+      auth: testOperatorConsoleAuth(config),
       registry: new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules()),
       accountRuntimes: accountRuntimes as never,
       operations: operations as never
@@ -6077,7 +6052,7 @@ describe('operator console', () => {
       body: JSON.stringify({
         scopeId: 'scope-1',
         eventId: 'evt-1',
-        actorWid: 'operator-console@system',
+        actorWid: `topomare-${TEST_CONSOLE_OWNER_USER_ID}@system`,
         actorLabel: 'Operator Console',
         reason: 'operator requested termination',
         calendarDisposition: 'hidden',
@@ -6370,20 +6345,56 @@ function runtimeBridgeStatusFixture(
 function consoleEnv(overrides: Record<string, string> = {}): NodeJS.ProcessEnv {
   return {
     OPERATOR_CONSOLE_HOST: '127.0.0.1',
-    OPERATOR_CONSOLE_ADMIN_TOKEN: 'test-token',
+    TOPOMARE_OPERATOR_CONSOLE_ORIGIN: TEST_CONSOLE_CANONICAL_ORIGIN,
+    TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN: TEST_CONSOLE_TAILSCALE_ORIGIN,
+    TOPOMARE_OPERATOR_CONSOLE_OWNER_USER_ID: TEST_CONSOLE_OWNER_USER_ID,
+    TOPOMARE_OPERATOR_CONSOLE_SESSION_URL: 'https://topomare-api.example.invalid/v1/integrations/operator-console/session',
     ...overrides
   } as NodeJS.ProcessEnv;
 }
 
-async function authenticatedHeaders(server: ReturnType<typeof createOperatorConsoleServer>): Promise<{ cookie: string }> {
-  const response = await server.inject({
-    method: 'POST',
-    url: '/api/v1/auth/session',
-    payload: { token: 'test-token' }
-  });
-  const cookie = response.headers['set-cookie'];
-  const rawCookie = Array.isArray(cookie) ? cookie[0] : cookie;
-  return { cookie: String(rawCookie).split(';')[0] ?? '' };
+function testOperatorConsoleAuth(
+  config: ReturnType<typeof loadOperatorConsoleConfig>,
+  fetchImpl: typeof fetch = sessionProjectionFetch(config)
+): OperatorConsoleAuth {
+  return new OperatorConsoleAuth(config, fetchImpl);
+}
+
+function sessionProjectionFetch(config: ReturnType<typeof loadOperatorConsoleConfig>): typeof fetch {
+  return vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
+    const headers = new Headers(init?.headers);
+    const host = headers.get('host') ?? '';
+    const origin = config.allowedOrigins.find((candidate) => new URL(candidate).host === host);
+    return new Response(JSON.stringify({
+      schemaVersion: 1,
+      applicationKey: 'operator-console',
+      origin,
+      topomareUserId: config.ownerTopomareUserId,
+      accountStatus: 'ACTIVE',
+      permissions: { launch: true, full: true }
+    }), {
+      status: origin ? 200 : 401,
+      headers: {
+        'cache-control': 'no-store',
+        'content-type': 'application/json'
+      }
+    });
+  }) as typeof fetch;
+}
+
+function authenticatedRequestHeaders(origin = TEST_CONSOLE_CANONICAL_ORIGIN): Record<string, string> {
+  return {
+    host: new URL(origin).host,
+    origin,
+    cookie: `__Host-topomare-session=${TEST_TOPOMARE_SESSION}; __Host-topomare-csrf=${TEST_TOPOMARE_CSRF}`,
+    'x-topomare-csrf': TEST_TOPOMARE_CSRF
+  };
+}
+
+async function authenticatedHeaders(
+  _server: ReturnType<typeof createOperatorConsoleServer>
+): Promise<Record<string, string>> {
+  return authenticatedRequestHeaders();
 }
 
 function makeTempDir(): string {

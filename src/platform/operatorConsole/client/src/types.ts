@@ -98,9 +98,16 @@ export type PluginStoreResponse = JsonObject & {
   runtimeActivation?: PluginStoreRuntimeActivationSummary;
 };
 
-export interface AuthStatus {
-  required: boolean;
-  hasConfiguredToken: boolean;
+export interface OperatorConsoleSession {
+  schemaVersion: 1;
+  applicationKey: 'operator-console';
+  origin: string;
+  topomareUserId: string;
+  accountStatus: 'ACTIVE';
+  permissions: {
+    launch: true;
+    full: true;
+  };
 }
 
 export interface LauncherState {
@@ -504,11 +511,9 @@ export interface RemoteAccessView {
   host: string;
   port: number;
   publicOrigin: string;
+  tailscaleOrigin: string;
   remoteEnabled: boolean;
   requireAuth: boolean;
-  adminTokenConfigured: boolean;
-  allowedOrigins: string;
-  effectiveAllowedOrigins: string[];
   allowBroadBind: boolean;
   startOnBoot: boolean;
 }

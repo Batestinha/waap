@@ -2,6 +2,8 @@ import { OPERATOR_CONSOLE_FRONTEND_BUILD_ID } from '../buildInfo';
 
 const FRONTEND_BUILD_REQUEST_HEADER = 'x-operator-console-frontend-build-id';
 const FRONTEND_STALE_RESPONSE_HEADER = 'x-operator-console-frontend-stale';
+const TOPOMARE_CSRF_COOKIE = '__Host-topomare-csrf';
+const TOPOMARE_CSRF_HEADER = 'x-topomare-csrf';
 
 type FrontendStaleHandler = () => void;
 
@@ -44,6 +46,12 @@ export async function api<T>(path: string, options: ApiOptions = {}): Promise<T>
   if (OPERATOR_CONSOLE_FRONTEND_BUILD_ID) {
     headers.set(FRONTEND_BUILD_REQUEST_HEADER, OPERATOR_CONSOLE_FRONTEND_BUILD_ID);
   }
+  if (isMutationMethod(requestOptions.method) && !headers.has(TOPOMARE_CSRF_HEADER)) {
+    const csrfToken = readBrowserCookie(TOPOMARE_CSRF_COOKIE);
+    if (csrfToken) {
+      headers.set(TOPOMARE_CSRF_HEADER, csrfToken);
+    }
+  }
 
   const requestInit: RequestInit = {
     ...requestOptions,
@@ -82,24 +90,13 @@ export async function api<T>(path: string, options: ApiOptions = {}): Promise<T>
   return payload;
 }
 
-export async function createAuthSession(token: string): Promise<void> {
-  const response = await fetch('/api/v1/auth/session', {
-    method: 'POST',
-    headers: {
-      'content-type': 'text/plain'
-    },
-    credentials: 'same-origin',
-    cache: 'no-store',
-    body: JSON.stringify({ token })
-  });
-
-  if (!response.ok) {
-    const payload = await readPayload(response);
-    const message = payload && typeof payload === 'object' && 'error' in payload
-      ? String((payload as { error?: unknown }).error)
-      : response.statusText || `HTTP ${response.status}`;
-    throw new ApiError(message, response.status, payload);
-  }
+export function centralLoginUrl(returnTo: string): string {
+  const safeReturnTo = returnTo.startsWith('/') && !returnTo.startsWith('//')
+    ? returnTo
+    : '/';
+  const url = new URL('/api/v1/auth/login', window.location.origin);
+  url.searchParams.set('returnTo', safeReturnTo);
+  return `${url.pathname}${url.search}`;
 }
 
 function notifyFrontendStale(): void {
@@ -138,12 +135,9 @@ export function mutationCompletionError(payload: unknown): string | null {
   return mutationCompletionErrorFor(payload, new Set<object>());
 }
 
-export async function checkSession(authRequired: boolean): Promise<boolean> {
-  if (!authRequired) {
-    return true;
-  }
+export async function checkSession(): Promise<boolean> {
   try {
-    await api('/api/v1/operator-console/catalog', { authOptional: true });
+    await api('/api/v1/operator-console/session', { authOptional: true });
     return true;
   } catch (error) {
     if (error instanceof ApiError && error.status === 401) {
@@ -151,6 +145,21 @@ export async function checkSession(authRequired: boolean): Promise<boolean> {
     }
     throw error;
   }
+}
+
+function readBrowserCookie(name: string): string | null {
+  for (const entry of document.cookie.split(';')) {
+    const separator = entry.indexOf('=');
+    if (separator <= 0 || entry.slice(0, separator).trim() !== name) {
+      continue;
+    }
+    try {
+      return decodeURIComponent(entry.slice(separator + 1).trim());
+    } catch {
+      return null;
+    }
+  }
+  return null;
 }
 
 export async function runOperatorAction<T = unknown>(actionId: string, bodyJson: Record<string, unknown> = {}): Promise<T> {

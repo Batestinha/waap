@@ -15,13 +15,13 @@ The image installs the whatsmeow daemon and Debian Chromium. Hybrid transport us
 
 ```bash
 cp .env.docker.example .env
-# Edit secrets, OPERATOR_CONSOLE_ADMIN_TOKEN, and BOT_INTERNAL_ADMIN_TOKEN for non-local use.
+# Configure secrets plus the exact Topomare console owner, origins, and session endpoint.
 docker compose build
 docker compose --profile tools run --rm migrate
 docker compose up operator-console
 ```
 
-The operator console is published on `http://localhost:3100`. The base Compose project does not start a default WhatsApp bot; account runtimes are started from account-specific env files with explicit `WHATSAPP_SESSION_ID`, `RUNTIME_BINDING_ID`, and `WHATSAPP_ACCOUNT_ID`. Postgres and Redis are private Compose services by default and are not published to host ports. Named WhatsApp runtime bindings reach the intended Compose project's Postgres and Redis through project-scoped Docker network aliases such as `wabp-whatsapp-bot-platform-postgres` and `wabp-whatsapp-bot-platform-redis`. Keep `WABP_POSTGRES_NETWORK_ALIAS`, `WABP_REDIS_NETWORK_ALIAS`, and `WABP_BOT_NETWORK_ALIAS` unique per Compose project; generic aliases like `wabp-postgres`, `wabp-redis`, and `wabp-bot` are unsafe when multiple bot projects share the same integration network.
+The operator-console port is published on host loopback for the domain gateway. Browsers use `https://wabpconsole.topomare.de` or the exact configured Tailscale alternate; the loopback port is not an authentication origin. The base Compose project does not start a default WhatsApp bot; account runtimes are started from account-specific env files with explicit `WHATSAPP_SESSION_ID`, `RUNTIME_BINDING_ID`, and `WHATSAPP_ACCOUNT_ID`. Postgres and Redis are private Compose services by default and are not published to host ports. Named WhatsApp runtime bindings reach the intended Compose project's Postgres and Redis through project-scoped Docker network aliases such as `wabp-whatsapp-bot-platform-postgres` and `wabp-whatsapp-bot-platform-redis`. Keep `WABP_POSTGRES_NETWORK_ALIAS`, `WABP_REDIS_NETWORK_ALIAS`, and `WABP_BOT_NETWORK_ALIAS` unique per Compose project; generic aliases like `wabp-postgres`, `wabp-redis`, and `wabp-bot` are unsafe when multiple bot projects share the same integration network.
 
 ## Development Runtime
 
@@ -33,7 +33,7 @@ npm run dev:console
 npm run dev:worker
 ```
 
-`npm run dev` starts an account bot, operator-console backend, and Vite operator-console frontend, and it requires the selected Compose env to provide explicit account runtime ids. Open the dev frontend at `http://localhost:5173`; it proxies API calls to the backend on `3100`. `npm run dev:console` starts only the operator-console backend plus Vite frontend. `npm run dev:worker` starts the standalone worker with source bind mounts.
+`npm run dev` starts an account bot, operator-console backend, and Vite operator-console frontend, and it requires the selected Compose env to provide explicit account runtime ids. Vite is available at `http://localhost:5173` for frontend development, but localhost is not a central-auth browser origin and cannot obtain an authenticated console API session. Use the canonical HTTPS gateway or exact configured Tailscale origin for end-to-end auth checks. `npm run dev:console` starts only the operator-console backend plus Vite frontend. `npm run dev:worker` starts the standalone worker with source bind mounts.
 
 Source bind mounts and watch commands belong only in `docker-compose.dev.yml`. Do not add them to the base `docker-compose.yml`. The dev services still use the image's installed dependencies and tools, so rebuild the image after dependency, Dockerfile, package-lock, OS package, or generated-runtime-file changes.
 
@@ -57,7 +57,7 @@ POSTGRES_HOST_PORT=55432 REDIS_HOST_PORT=56379 \
 
 For shared or managed infrastructure outside the default Compose project, set `COMPOSE_INFRA_MODE=external` and configure `DATABASE_URL` / `REDIS_URL` to point at reachable external services. Operator lifecycle commands then use `docker-compose.external-infra.yml` and do not start local Postgres or Redis.
 
-For private tailnet access without installing Tailscale on the host, open the operator console locally and use Tailscale Access. The console manages the `tailscale-operator-console` Compose sidecar, which shares the operator-console network namespace and serves the local console through Tailscale Serve. Public calendar subscriptions are exposed by the separate `tailscale-calendar-funnel` sidecar and default `wa-bot-calendar` hostname, keeping Funnel ingress DNS away from the private console hostname. If `TAILSCALE_AUTHKEY` is unset, the page shows the Tailscale login URL from the sidecar; after approval, use Connect again to finish Serve setup. The `tailscale-state` and `tailscale-calendar-state` Docker volumes preserve those sidecar identities across restarts.
+For private tailnet access without installing Tailscale on the host, open the operator console through its configured domain and use Tailscale Access. The console manages the `tailscale-operator-console` Compose sidecar, which shares the operator-console network namespace and serves the local console through Tailscale Serve. If `TAILSCALE_AUTHKEY` is unset, the page shows the Tailscale login URL from the sidecar; after approval, use Connect again to finish Serve setup. The complete central login flow is brokered by WABP on this direct path. Public Calendar Funnel controls are unavailable because calendar API requests now require the sole-owner browser session; they need a separate scoped machine-capability design before being exposed again.
 
 The mock runtime is the default for dry local platform testing. When `ENABLE_WHATSAPP_RUNTIME=true`, `WA_PRIMARY_TRANSPORT_PROVIDER=whatsmeow` is the default live transport owner. The selected primary-eligible socket provider owns inbound events, readiness, and stable operations. Provider preference is primary provider, secondary socket providers, then WhatsApp Web providers; non-primary providers remain on-demand feature providers, with Web excluded from primary-provider selection. Future socket libraries can be added as provider bindings/metadata without adding platform-level provider enums. Feature providers stop after `WA_WEB_FEATURE_IDLE_TIMEOUT_MS` of idle time. Set the timeout to `0` to keep feature providers warm until bot shutdown. To link a real WhatsApp session, open WhatsApp Accounts & Providers, choose a primary socket provider, then start QR linking or request a pairing code. QR linking does not require an operator-entered account phone or display name; pairing-code login asks only for the phone number WhatsApp needs to issue the code. The first primary-provider ready event creates or reuses the durable `WhatsAppAccount`.
 
@@ -89,7 +89,7 @@ Compose creates named volumes for runtime state. Named runtime-binding projects 
 - `app-logs`: bot/operator logs.
 - `app-tmp`: temporary runtime files.
 - `tailscale-state`: private operator-console Tailscale identity.
-- `tailscale-calendar-state`: public calendar Funnel Tailscale identity.
+- `tailscale-calendar-state`: retained legacy calendar Funnel identity; it is not exposed by the central-owner console flow.
 - `backups`: local backup output.
 
 Do not delete `whatsapp-auth` unless you intend to relink or repair the WhatsApp Web feature provider. Do not delete `operator-console-whatsapp-web` unless you intend to log the operator-console plain WhatsApp Web browser out. Hybrid transport stores whatsmeow device state in the configured SQL store and keeps Web LocalAuth files in the auth volume only for Web-backed features. Backups may include secrets or auth material. Plugin installations execute trusted Node code when loaded. The operator console can control Docker through `/var/run/docker.sock`, so console access is host-level administrative access.
