@@ -6,7 +6,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { parseAppConfigInput } from '../src/platform/config/runtimeConfig';
 import { loadOperatorConsoleConfig } from '../src/platform/operatorConsole/config';
 import { ControlCatalogService } from '../src/platform/operatorConsole/controlCatalog';
-import { OperatorConsoleAccountRuntimeService } from '../src/platform/operatorConsole/accountRuntimeService';
+import {
+  MANAGED_ACCOUNT_RUNTIME_PORT_START,
+  OperatorConsoleAccountRuntimeService
+} from '../src/platform/operatorConsole/accountRuntimeService';
 import { OperatorConsoleOperationsService } from '../src/platform/operatorConsole/operationsService';
 
 const tempDirs: string[] = [];
@@ -42,6 +45,22 @@ describe('operator console container runtime catalog', () => {
     expect(compose).toContain(exactPublication);
     expect(compose).not.toContain('"${APP_PORT:-3000}:${APP_PORT:-3000}"');
     expect(compose).not.toContain('${ACCOUNT_RUNTIME_HOST_PORT:-');
+  });
+
+  it('keeps the documented managed runtime port clear of central Topomare listeners', () => {
+    const example = readFileSync(path.join(process.cwd(), '.env.docker.example'), 'utf8');
+    const documentedPort = example.match(/^ACCOUNT_RUNTIME_HOST_PORT=(\d+)$/m)?.[1];
+
+    expect(documentedPort).toBe(String(MANAGED_ACCOUNT_RUNTIME_PORT_START));
+    expect(MANAGED_ACCOUNT_RUNTIME_PORT_START).toBe(3220);
+    expect([3200, 3210, 3211, 3212, 3213]).not.toContain(MANAGED_ACCOUNT_RUNTIME_PORT_START);
+  });
+
+  it('keeps the documented OIDC issuer aligned with the central production realm', () => {
+    const example = readFileSync(path.join(process.cwd(), '.env.docker.example'), 'utf8');
+
+    expect(example).toMatch(/^TOPOMARE_OIDC_ISSUER=https:\/\/auth\.topomare\.de\/realms\/topomare$/m);
+    expect(example).not.toContain('TOPOMARE_OIDC_ISSUER=https://id.topomare.de/');
   });
 
   it('pins the sole Tailscale console runtime to an immutable digest', () => {
@@ -1655,16 +1674,16 @@ describe('operator console container runtime catalog', () => {
       whatsAppAccountId: 'wa-15551234567-c-us',
       displayName: 'Support WA',
       envFile: '.env.bot-account-a',
-      appPort: 3210,
-      appBaseUrl: 'http://host.docker.internal:3210'
+      appPort: 3220,
+      appBaseUrl: 'http://host.docker.internal:3220'
     })]);
     expect(readFileSync(path.join(repoRoot, '.env'), 'utf8')).not.toContain('WHATSAPP_SESSION_ID=');
     const botEnv = readFileSync(path.join(repoRoot, '.env.bot-account-a'), 'utf8');
     expect(botEnv).toContain('WHATSAPP_SESSION_ID=account-a');
     expect(botEnv).toContain('RUNTIME_BINDING_ID=bot-account-a');
     expect(botEnv).toContain('WHATSAPP_ACCOUNT_ID=wa-15551234567-c-us');
-    expect(botEnv).toContain('APP_PORT=3210');
-    expect(botEnv).toContain('ACCOUNT_RUNTIME_HOST_PORT=3210');
+    expect(botEnv).toContain('APP_PORT=3220');
+    expect(botEnv).toContain('ACCOUNT_RUNTIME_HOST_PORT=3220');
     expect(botEnv).toContain('PIWIGO_WABP_NETWORK=wabp-integration');
     expect(botEnv).toContain('WABP_BOT_NETWORK_ALIAS=wabp-whatsapp-bot-platform-bot');
     expect(botEnv).toContain('WABP_POSTGRES_NETWORK_ALIAS=wabp-whatsapp-bot-platform-postgres');
@@ -1737,7 +1756,7 @@ describe('operator console container runtime catalog', () => {
       db,
       healthResponding: async (input) => {
         probes.push({ ...(input.host ? { host: input.host } : {}), port: input.port });
-        return input.host === 'host.docker.internal' && input.port === 3210;
+        return input.host === 'host.docker.internal' && input.port === 3220;
       }
     });
 
@@ -1745,15 +1764,15 @@ describe('operator console container runtime catalog', () => {
 
     expect(state).toMatchObject({
       envFile: '.env.bot-account-a',
-      appPort: 3211,
-      appBaseUrl: 'http://host.docker.internal:3211'
+      appPort: 3221,
+      appBaseUrl: 'http://host.docker.internal:3221'
     });
     expect(db.state.runtimeBindings).toEqual([expect.objectContaining({
       id: 'bot-account-a',
-      appPort: 3211,
-      appBaseUrl: 'http://host.docker.internal:3211'
+      appPort: 3221,
+      appBaseUrl: 'http://host.docker.internal:3221'
     })]);
-    expect(probes).toContainEqual({ host: 'host.docker.internal', port: 3210 });
+    expect(probes).toContainEqual({ host: 'host.docker.internal', port: 3220 });
   });
 
   it('rejects a linked session whose account lacks provider-verified identity evidence', async () => {

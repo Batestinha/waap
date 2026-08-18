@@ -53,11 +53,24 @@ runtime binding owns one WhatsApp account; switching the selected linked-device
 session for that account updates the binding instead of creating another
 behavior layer.
 
-Managed allocation begins at host port `3210`. Host port `3200` is reserved for
-the central Topomare API in the production topology and must not be assigned to
-a WABP account runtime. Existing runtime env files must be given an explicit
-`ACCOUNT_RUNTIME_HOST_PORT` before their next recreate; there is no legacy env
-alias or inferred compatibility value.
+Managed allocation begins at host port `3220`. Central Topomare reserves host
+ports `3200` and `3210` through `3213` for its API, Hub, Catalog, Rockdev, and
+media gateway, so none may be assigned to a WABP account runtime. Existing
+runtime env files must be given an explicit `ACCOUNT_RUNTIME_HOST_PORT` before
+their next recreate; there is no legacy env alias or inferred compatibility
+value.
+
+Before assembling a release across the Topomare repositories, validate that
+all documented host listeners remain unique:
+
+```bash
+TOPOMARE_PLATFORM_ROOT=/path/to/topomare-platform \
+CLIMBING_INGEST_ROOT=/path/to/climbing-guide-ingest \
+npm run topomare:port-plan:check
+```
+
+The check is fail-closed: missing, duplicate, non-numeric, out-of-range, or
+colliding assignments in any required example manifest reject the release.
 
 The default `.env` Compose project owns local `postgres` and `redis`. Named `.env.*` runtime bindings use `COMPOSE_INFRA_MODE=external` and project-scoped Docker network aliases such as `wabp-whatsapp-bot-platform-postgres` and `wabp-whatsapp-bot-platform-redis`, so they update the intended operator-console database instead of accidentally resolving another bot project's database. They also mount the same persistent volumes through `WABP_SHARED_VOLUME_PREFIX`, including WhatsApp Web feature-provider auth storage; whatsmeow device state is shared through the configured SQL store. Keep `WABP_POSTGRES_NETWORK_ALIAS`, `WABP_REDIS_NETWORK_ALIAS`, and `WABP_BOT_NETWORK_ALIAS` unique for every Compose project attached to the shared integration network.
 

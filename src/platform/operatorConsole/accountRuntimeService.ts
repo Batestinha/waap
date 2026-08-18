@@ -97,6 +97,7 @@ const LEGACY_SHARED_POSTGRES_HOST = 'wabp-postgres';
 const LEGACY_SHARED_REDIS_HOST = 'wabp-redis';
 const DEFAULT_LOCAL_DATABASE_URL = 'postgresql://wa_bot:wa_bot@postgres:5432/wa_bot?schema=public';
 const DEFAULT_LOCAL_REDIS_URL = 'redis://redis:6379';
+export const MANAGED_ACCOUNT_RUNTIME_PORT_START = 3220;
 
 interface ManagedRuntime {
   process: ChildProcess | null;
@@ -1363,7 +1364,7 @@ export class OperatorConsoleAccountRuntimeService {
     throw new Error(`Unable to allocate a unique bot ID for ${base}.`);
   }
 
-  private async nextAvailablePort(startPort = 3210): Promise<number> {
+  private async nextAvailablePort(startPort = MANAGED_ACCOUNT_RUNTIME_PORT_START): Promise<number> {
     const used = new Set<number>();
     for (const envFile of this.listEnvFiles()) {
       const envMap = this.readEnvMap(envFile);
