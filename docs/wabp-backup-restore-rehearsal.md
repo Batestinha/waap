@@ -8,6 +8,12 @@ WABP backup, verifies the archive, destroys the source volumes, restores into
 new empty volumes, verifies the restored behavior, and removes only resources
 carrying the exact rehearsal project label.
 
+On enforcing SELinux hosts, the sequential script and artifact bind mounts use
+private `Z` relabeling; no production state path is mounted. After Compose
+cleanup, the gate validates both Compose and rehearsal ownership labels before
+removing any declared named volume left unattached by a failed one-off
+container.
+
 ## Authority inventory
 
 | Authority | Owner and archive member | Restore proof |

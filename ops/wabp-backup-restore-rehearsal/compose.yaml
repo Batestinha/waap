@@ -34,8 +34,8 @@ x-app-tool: &app-tool
     WABP_REHEARSAL_EXPECTATIONS_PATH: /rehearsal-output/source-expectations.json
     WABP_REHEARSAL_GIT_COMMIT: ${WABP_REHEARSAL_GIT_COMMIT:?WABP_REHEARSAL_GIT_COMMIT is required}
   volumes:
-    - ../../ops/wabp-backup-restore-rehearsal/scripts:/rehearsal:ro
-    - ${WABP_REHEARSAL_ARTIFACT_DIR:?WABP_REHEARSAL_ARTIFACT_DIR is required}:/rehearsal-output
+    - ../../ops/wabp-backup-restore-rehearsal/scripts:/rehearsal:ro,Z
+    - ${WABP_REHEARSAL_ARTIFACT_DIR:?WABP_REHEARSAL_ARTIFACT_DIR is required}:/rehearsal-output:Z
     - wwebjs-auth:/app/data/wwebjs_auth
     - baileys-auth:/app/data/baileys_auth
     - operator-console-whatsapp-web:/app/data/operator-console-whatsapp-web
@@ -141,8 +141,8 @@ services:
     environment:
       WABP_REHEARSAL_BACKUP_ROOT: /rehearsal-output/extracted
     volumes:
-      - ../../ops/wabp-backup-restore-rehearsal/scripts:/rehearsal:ro
-      - ${WABP_REHEARSAL_ARTIFACT_DIR:?WABP_REHEARSAL_ARTIFACT_DIR is required}:/rehearsal-output:ro
+      - ../../ops/wabp-backup-restore-rehearsal/scripts:/rehearsal:ro,Z
+      - ${WABP_REHEARSAL_ARTIFACT_DIR:?WABP_REHEARSAL_ARTIFACT_DIR is required}:/rehearsal-output:ro,Z
       - redis-data:/data
     network_mode: none
     command: ["sh", "/rehearsal/restore-redis.sh"]

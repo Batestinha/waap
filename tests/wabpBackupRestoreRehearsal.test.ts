@@ -21,6 +21,13 @@ describe('WABP backup/restore rehearsal policy', () => {
     expect(run).not.toContain('docker-compose.yml');
   });
 
+  it('privately relabels only the disposable binds for enforcing SELinux hosts', () => {
+    expect(compose.match(/scripts:\/rehearsal:ro,Z/g)).toHaveLength(2);
+    expect(compose).toContain(':/rehearsal-output:Z');
+    expect(compose).toContain(':/rehearsal-output:ro,Z');
+    expect(compose).not.toContain('label=disable');
+  });
+
   it('rehearses against the exact production database and cache images', () => {
     const postgresImage = 'docker.io/library/postgres@sha256:cf78e76683b9ca8c5733cbbdce6c9262b45b6767934dd0a95e671f9a0fc20685';
     const redisImage = 'docker.io/library/redis@sha256:e7723ff73d963f5cc6d9c4643ea3d989527a402a319239054e9472a7fb9219a2';
@@ -37,6 +44,13 @@ describe('WABP backup/restore rehearsal policy', () => {
     expect(run).toContain('compose down --volumes --remove-orphans');
     expect(run).toContain('label=com.docker.compose.project=${PROJECT}');
     expect(run).toContain('com.topomare.rehearsal.project');
+    expect(run).toContain('com.topomare.rehearsal.kind');
+    expect(run).toContain('remove_remaining_project_volumes');
+    expect(run).toContain('docker volume rm -- "${volume_names[@]}"');
+    expect(run.indexOf('remove_remaining_project_volumes || cleanup_status=1'))
+      .toBeGreaterThan(run.indexOf('compose down --volumes --remove-orphans'));
+    expect(run.indexOf('assert_project_resources_absent || cleanup_status=1'))
+      .toBeGreaterThan(run.indexOf('remove_remaining_project_volumes || cleanup_status=1'));
     expect(run.indexOf('assert_project_resources_absent', run.indexOf('trap on_exit EXIT')))
       .toBeLessThan(run.indexOf('echo "[1/9]'));
     expect(run).not.toMatch(/docker\s+(?:system|container|volume|network)\s+prune/);

@@ -51,26 +51,57 @@ assert_project_resources_absent() {
   fi
 }
 
+remove_remaining_project_volumes() {
+  local volume_name compose_project rehearsal_project rehearsal_kind
+  local -a volume_names=()
+  mapfile -t volume_names < <(
+    docker volume ls --quiet --filter "label=com.docker.compose.project=${PROJECT}"
+  )
+  for volume_name in "${volume_names[@]}"; do
+    compose_project=$(docker volume inspect --format '{{ index .Labels "com.docker.compose.project" }}' "${volume_name}")
+    rehearsal_project=$(docker volume inspect --format '{{ index .Labels "com.topomare.rehearsal.project" }}' "${volume_name}")
+    rehearsal_kind=$(docker volume inspect --format '{{ index .Labels "com.topomare.rehearsal.kind" }}' "${volume_name}")
+    if [[ ${volume_name} != "${PROJECT}_"* \
+      || ${compose_project} != "${PROJECT}" \
+      || ${rehearsal_project} != "${PROJECT}" \
+      || ${rehearsal_kind} != wabp-backup-restore-v1 ]]; then
+      echo "Refusing to remove a volume outside the exact rehearsal project labels: ${volume_name}" >&2
+      return 1
+    fi
+  done
+  if (( ${#volume_names[@]} > 0 )); then
+    docker volume rm -- "${volume_names[@]}" >/dev/null
+  fi
+}
+
 destroy_project_state() {
-  compose down --volumes --remove-orphans --timeout 20
-  assert_project_resources_absent
+  local cleanup_status=0
+  compose down --volumes --remove-orphans --timeout 20 || cleanup_status=1
+  remove_remaining_project_volumes || cleanup_status=1
+  assert_project_resources_absent || cleanup_status=1
+  return "${cleanup_status}"
 }
 
 cleanup_project() {
+  local cleanup_status=0
   if (( PROJECT_CLEANED == 1 )); then
     return 0
   fi
-  destroy_project_state
+  destroy_project_state || cleanup_status=1
   if docker image inspect "${WABP_REHEARSAL_APP_IMAGE}" >/dev/null 2>&1; then
     local image_project
     image_project=$(docker image inspect --format '{{ index .Config.Labels "com.topomare.rehearsal.project" }}' "${WABP_REHEARSAL_APP_IMAGE}")
     if [[ ${image_project} != "${PROJECT}" ]]; then
       echo "Refusing to remove an image without the exact rehearsal project label." >&2
-      return 1
+      cleanup_status=1
+    elif ! docker image rm "${WABP_REHEARSAL_APP_IMAGE}" >/dev/null; then
+      cleanup_status=1
     fi
-    docker image rm "${WABP_REHEARSAL_APP_IMAGE}" >/dev/null
   fi
-  PROJECT_CLEANED=1
+  if (( cleanup_status == 0 )); then
+    PROJECT_CLEANED=1
+  fi
+  return "${cleanup_status}"
 }
 
 remove_test_root() {
