@@ -111,8 +111,8 @@ compose --profile rehearsal pull postgres redis
 compose --profile rehearsal build fixture-writer
 node "${SCRIPT_DIR}/scripts/image-inventory.mjs" \
   app "${WABP_REHEARSAL_APP_IMAGE}" \
-  postgres postgres:16-alpine \
-  redis redis:7-alpine \
+  postgres docker.io/library/postgres@sha256:cf78e76683b9ca8c5733cbbdce6c9262b45b6767934dd0a95e671f9a0fc20685 \
+  redis docker.io/library/redis@sha256:e7723ff73d963f5cc6d9c4643ea3d989527a402a319239054e9472a7fb9219a2 \
   > "${ARTIFACT_DIR}/image-inventory.json"
 
 echo "[2/9] Create source state with current migrations and every WABP authority"

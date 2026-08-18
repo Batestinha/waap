@@ -21,6 +21,17 @@ describe('WABP backup/restore rehearsal policy', () => {
     expect(run).not.toContain('docker-compose.yml');
   });
 
+  it('rehearses against the exact production database and cache images', () => {
+    const postgresImage = 'docker.io/library/postgres@sha256:cf78e76683b9ca8c5733cbbdce6c9262b45b6767934dd0a95e671f9a0fc20685';
+    const redisImage = 'docker.io/library/redis@sha256:e7723ff73d963f5cc6d9c4643ea3d989527a402a319239054e9472a7fb9219a2';
+    expect(compose).toContain(`image: ${postgresImage}`);
+    expect(compose.split('\n').filter((line) => line.trim() === `image: ${redisImage}`)).toHaveLength(2);
+    expect(run).toContain(`postgres ${postgresImage}`);
+    expect(run).toContain(`redis ${redisImage}`);
+    expect(productionCompose).toContain(`image: ${postgresImage}`);
+    expect(productionCompose).toContain(`image: ${redisImage}`);
+  });
+
   it('uses one validated project scope for destructive cleanup', () => {
     expect(run).toContain('^wabp-restore-rehearsal-[0-9]{14}-[0-9a-f]{4}$');
     expect(run).toContain('compose down --volumes --remove-orphans');

@@ -36,12 +36,13 @@ Run from a clean checkout so the built image and report map to one commit:
 npm run rehearsal:backup-restore
 ```
 
-The command builds the repository image and uses `postgres:16-alpine` and
-`redis:7-alpine`. Its sanitized report records the Git commit, rendered Compose
-configuration SHA-256, exact local image IDs and available repository digests,
-backup/manifest SHA-256 values, behavioral checks, and verified cleanup. By
-default reports remain under `tmp/wabp-backup-restore-rehearsal-reports/`; the
-backup and fixture auth material are deleted. Set
+The command builds the repository image and uses the same exact digest-pinned
+PostgreSQL and Redis images as the production Compose model. Its sanitized
+report records the Git commit, rendered Compose configuration SHA-256, exact
+local image IDs and available repository digests, backup/manifest SHA-256
+values, behavioral checks, and verified cleanup. By default reports remain
+under `tmp/wabp-backup-restore-rehearsal-reports/`; the backup and fixture auth
+material are deleted. Set
 `WABP_REHEARSAL_RETAIN_FAILURE_ARTIFACTS=1` only for local diagnosis; retained
 artifacts are secret-equivalent and mode-restricted.
 
