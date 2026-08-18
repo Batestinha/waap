@@ -11,7 +11,10 @@ describe('WABP backup/restore rehearsal policy', () => {
   const backup = read('scripts/backup.mjs');
   const productionCompose = read('docker-compose.yml');
   const restoreFiles = read('ops/wabp-backup-restore-rehearsal/scripts/restore-files.sh');
+  const seed = read('ops/wabp-backup-restore-rehearsal/scripts/seed.mjs');
+  const artifactVerifier = read('ops/wabp-backup-restore-rehearsal/scripts/verify-backup.mjs');
   const verifier = read('ops/wabp-backup-restore-rehearsal/scripts/verify.mjs');
+  const report = read('ops/wabp-backup-restore-rehearsal/scripts/make-report.mjs');
 
   it('has no host ports, live env loading, or external networks', () => {
     expect(compose).not.toMatch(/^\s*ports:/m);
@@ -85,6 +88,18 @@ describe('WABP backup/restore rehearsal policy', () => {
     }
     expect(restoreFiles).toContain('/app/data/plugin-databases');
     expect(productionCompose).toContain('tailscale-state:/app/data/tailscale-state:ro');
+  });
+
+  it('captures the actual PostgreSQL extension contract and proves it after restore', () => {
+    expect(backup).toContain('postgresInstalledExtensions');
+    expect(backup).toContain('Unable to enumerate installed PostgreSQL extensions');
+    expect(backup).not.toContain("parsed.schema === 'public'");
+    expect(seed).toContain('CREATE EXTENSION pg_trgm WITH SCHEMA public');
+    expect(seed).toContain('postgresExtensions');
+    expect(artifactVerifier).toContain('assertPostgresExtensionContract');
+    expect(verifier).toContain('verifyPostgresExtensions');
+    expect(verifier).toContain('assertPostgresExtensionContract');
+    expect(report).toContain('postgresExtensions: artifact.postgresExtensions');
   });
 
   it('checks the restored identity, callback, idempotency, and storage invariants', () => {

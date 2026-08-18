@@ -15,6 +15,10 @@ const {
   PrismaPiwigoGalleryCallbackReceiptStore,
   PiwigoGalleryCallbackReplayConflictError
 } = await import(pathToFileURL('/app/dist/src/platform/integrations/piwigoGalleryCallback/receiptStore.js').href);
+const {
+  assertPostgresExtensionContract,
+  normalizePostgresExtensionNames
+} = await import(pathToFileURL('/app/scripts/lib/postgres-extension-contract.mjs').href);
 
 const expectationsPath = requiredEnv('WABP_REHEARSAL_EXPECTATIONS_PATH');
 const expectations = JSON.parse(await readFile(expectationsPath, 'utf8'));
@@ -29,6 +33,7 @@ const redis = new Redis(requiredEnv('REDIS_URL'), {
 });
 
 try {
+  const postgresExtensions = await verifyPostgresExtensions(prisma, expectations.postgresExtensions);
   const platform = await verifyPlatform(prisma, expectations.platform);
   const whatsmeow = await verifyWhatsmeow(prisma, expectations.whatsmeow);
   const redisEvidence = await verifyRedis(redis, expectations.redis);
@@ -37,6 +42,7 @@ try {
   const evidence = {
     schemaVersion: 1,
     gitCommit: expectations.gitCommit,
+    postgresExtensions,
     platform,
     whatsmeow,
     redis: redisEvidence,
@@ -49,6 +55,20 @@ try {
   process.stdout.write(`${JSON.stringify({ verified: true, outputPath, authorities: 7 })}\n`);
 } finally {
   await Promise.allSettled([prisma.$disconnect(), redis.quit()]);
+}
+
+async function verifyPostgresExtensions(db, expected) {
+  const rows = await db.$queryRawUnsafe(
+    `SELECT extname
+       FROM pg_catalog.pg_extension
+      WHERE extname <> 'plpgsql'
+      ORDER BY extname`
+  );
+  const actual = normalizePostgresExtensionNames(
+    rows.map((row) => String(row.extname)),
+    'Restored PostgreSQL extensions'
+  );
+  return assertPostgresExtensionContract(expected, actual, 'Restored PostgreSQL');
 }
 
 async function verifyPlatform(db, expected) {

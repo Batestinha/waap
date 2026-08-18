@@ -9,7 +9,7 @@ const repoRoot = path.resolve(__dirname, '..');
 const backupScript = path.join(repoRoot, 'scripts', 'backup.mjs');
 
 describe('backup script', () => {
-  it('passes Prisma schema URLs to pg_dump as --schema plus a URL without schema query', async () => {
+  it('omits optional extension selectors when the authoritative database has none', async () => {
     const fixture = await createFixture();
     const databaseUrl = 'postgresql://backup_user:backup-pass@localhost:5432/backup_db?schema=public';
 
@@ -28,9 +28,50 @@ describe('backup script', () => {
     expect(pgDump[0]?.args[4]).toMatch(/--file=.*\/databases\/postgres\/platform\.pgdump$/);
     expect(pgDump[0]?.args.slice(5)).toEqual([
       '--schema=public',
+      'postgresql://backup_user:backup-pass@localhost:5432/backup_db'
+    ]);
+    const { manifest } = await extractBackup(fixture, result);
+    expect(manifest.databases.postgres.dumps[0]).toMatchObject({
+      id: 'platform',
+      extensions: []
+    });
+  });
+
+  it('selects and records only extensions actually installed in the authoritative database', async () => {
+    const fixture = await createFixture();
+    const databaseUrl = 'postgresql://backup_user:backup-pass@localhost:5432/backup_db?schema=public';
+
+    const result = runBackup(fixture, databaseUrl, {
+      BACKUP_FAKE_POSTGRES_EXTENSIONS: 'pg_trgm'
+    });
+
+    expect(result.status).toBe(0);
+    const pgDump = (await readFakeCalls(fixture))
+      .find((call) => call.command === 'pg_dump' && call.args.includes('--format=custom'));
+    expect(pgDump?.args.slice(5)).toEqual([
+      '--schema=public',
       '--extension=pg_trgm',
       'postgresql://backup_user:backup-pass@localhost:5432/backup_db'
     ]);
+    const { manifest } = await extractBackup(fixture, result);
+    expect(manifest.databases.postgres.dumps[0]).toMatchObject({
+      id: 'platform',
+      extensions: ['pg_trgm']
+    });
+  });
+
+  it('fails closed when the authoritative extension inventory cannot be queried', async () => {
+    const fixture = await createFixture();
+    const databaseUrl = 'postgresql://backup_user:backup-pass@localhost:5432/backup_db?schema=public';
+
+    const result = runBackup(fixture, databaseUrl, {
+      BACKUP_FAKE_EXTENSION_QUERY_EXIT: '1'
+    });
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('Unable to enumerate installed PostgreSQL extensions');
+    const calls = await readFakeCalls(fixture);
+    expect(calls.some((call) => call.command === 'pg_dump')).toBe(false);
   });
 
   it('redacts database passwords and token-like query params in failure messages', async () => {
@@ -85,6 +126,7 @@ describe('backup script', () => {
       BACKUP_INCLUDE_PLUGIN_SQLITE: 'true',
       BACKUP_INCLUDE_WHATSMEOW_POSTGRES: 'true',
       BACKUP_FAKE_SCHEMA_EXISTS: '1',
+      BACKUP_FAKE_POSTGRES_EXTENSIONS: 'pg_trgm',
       WA_WHATSMEOW_STORE_DSN: 'postgresql://backup_user:backup-pass@localhost:5432/backup_db?schema=whatsmeow',
       REDIS_URL: 'rediss://:redis-secret@localhost:6380/2'
     });
@@ -99,8 +141,20 @@ describe('backup script', () => {
     expect(output.archiveSha256).toMatch(/^[a-f0-9]{64}$/);
     expect(existsSync(output.checksumPath)).toBe(true);
     expect(manifest.databases.postgres.dumps).toMatchObject([
-      { id: 'platform', included: true, schema: 'public', archivePath: 'databases/postgres/platform.pgdump' },
-      { id: 'whatsmeow', included: true, schema: 'whatsmeow', archivePath: 'databases/postgres/whatsmeow.pgdump' }
+      {
+        id: 'platform',
+        included: true,
+        schema: 'public',
+        extensions: ['pg_trgm'],
+        archivePath: 'databases/postgres/platform.pgdump'
+      },
+      {
+        id: 'whatsmeow',
+        included: true,
+        schema: 'whatsmeow',
+        extensions: [],
+        archivePath: 'databases/postgres/whatsmeow.pgdump'
+      }
     ]);
     expect(manifest.databases.redis).toMatchObject({
       included: true,
@@ -258,6 +312,20 @@ function fakePsqlScript(): string {
   return fakeCommandScript('psql', `
 if (process.argv.includes('--version')) {
   writeFileSync(1, 'psql (PostgreSQL) 16.9\\n');
+  process.exit(0);
+}
+const commandIndex = process.argv.indexOf('--command');
+const query = commandIndex === -1 ? '' : process.argv[commandIndex + 1] || '';
+if (query.includes('pg_catalog.pg_extension')) {
+  if (process.env.BACKUP_FAKE_EXTENSION_QUERY_EXIT) {
+    writeFileSync(2, 'extension inventory failed\\n');
+    process.exit(Number(process.env.BACKUP_FAKE_EXTENSION_QUERY_EXIT));
+  }
+  const extensions = (process.env.BACKUP_FAKE_POSTGRES_EXTENSIONS || '')
+    .split(',')
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+  if (extensions.length > 0) writeFileSync(1, extensions.join('\\n') + '\\n');
   process.exit(0);
 }
 if (process.env.BACKUP_FAKE_PSQL_EXIT) {

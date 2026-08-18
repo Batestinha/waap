@@ -26,6 +26,9 @@ const {
   createPluginDatabaseRegistry,
   migratePluginDatabases
 } = await import(pathToFileURL('/app/dist/src/platform/pluginRuntime/runtime/pluginDatabase.js').href);
+const { normalizePostgresExtensionNames } = await import(
+  pathToFileURL('/app/scripts/lib/postgres-extension-contract.mjs').href
+);
 
 const expectationsPath = requiredEnv('WABP_REHEARSAL_EXPECTATIONS_PATH');
 const databaseUrl = requiredEnv('DATABASE_URL');
@@ -50,11 +53,13 @@ try {
   await seedRedis(redis);
 
   const migrations = await platformMigrations(prisma);
+  const postgresExtensions = await readPostgresExtensions(prisma);
   const whatsmeow = await whatsmeowEvidence(prisma);
   const redisEvidence = await readRedisEvidence(redis);
   const expectation = {
     schemaVersion: 1,
     gitCommit,
+    postgresExtensions,
     platform: {
       accountId: ACCOUNT_ID,
       identityId: IDENTITY_ID,
@@ -95,6 +100,7 @@ async function assertFreshPlatformDatabase(db) {
 
 async function seedPlatformDatabase(db) {
   const now = new Date('2026-08-18T12:00:00.000Z');
+  await db.$executeRawUnsafe('CREATE EXTENSION pg_trgm WITH SCHEMA public');
   await db.waIdentity.create({
     data: {
       id: IDENTITY_ID,
@@ -172,6 +178,19 @@ async function seedPlatformDatabase(db) {
       updatedAt: now
     }
   });
+}
+
+async function readPostgresExtensions(db) {
+  const rows = await db.$queryRawUnsafe(
+    `SELECT extname
+       FROM pg_catalog.pg_extension
+      WHERE extname <> 'plpgsql'
+      ORDER BY extname`
+  );
+  return normalizePostgresExtensionNames(
+    rows.map((row) => String(row.extname)),
+    'Rehearsal source PostgreSQL extensions'
+  );
 }
 
 function seedWhatsmeowDatabase(url) {

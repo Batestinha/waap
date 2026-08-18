@@ -17,6 +17,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { loadSelectedEnv } from './operator-console-lib.mjs';
+import { normalizePostgresExtensionNames } from './lib/postgres-extension-contract.mjs';
 
 const DEFAULT_BACKUP_DIR = '/app/backups';
 const DEFAULT_RETENTION_COUNT = 14;
@@ -230,6 +231,7 @@ function postgresDumpTargets() {
 
 function createPostgresDumps(targetRoot, stagingDir, includeWhatsmeowPostgres) {
   const dumps = [];
+  const extensionCapturedDatabases = new Set();
   mkdirSync(targetRoot, { recursive: true });
 
   for (const target of postgresDumpTargets().filter((dumpTarget) => includeWhatsmeowPostgres || dumpTarget.id !== 'whatsmeow')) {
@@ -246,15 +248,21 @@ function createPostgresDumps(targetRoot, stagingDir, includeWhatsmeowPostgres) {
     }
 
     const dumpPath = join(targetRoot, `${target.id}.pgdump`);
-    const args = pgDumpArgs(target.databaseUrl, dumpPath);
+    const capturesDatabaseExtensions = !extensionCapturedDatabases.has(parsed.databaseKey);
+    const extensions = capturesDatabaseExtensions
+      ? postgresInstalledExtensions(target.databaseUrl)
+      : [];
+    const args = pgDumpArgs(target.databaseUrl, dumpPath, extensions);
     run('pg_dump', args);
     assertFileCreated(dumpPath, 'PostgreSQL dump');
+    extensionCapturedDatabases.add(parsed.databaseKey);
     dumps.push({
       id: target.id,
       source: target.source,
       included: true,
       archivePath: toArchivePath(relative(stagingDir, dumpPath)),
       schema: parsed.schema,
+      extensions,
       format: 'pg_dump custom',
       pgDumpVersion: commandVersion('pg_dump')
     });
@@ -263,24 +271,57 @@ function createPostgresDumps(targetRoot, stagingDir, includeWhatsmeowPostgres) {
   return dumps;
 }
 
-function pgDumpArgs(databaseUrl, targetPath) {
+function pgDumpArgs(databaseUrl, targetPath, extensions) {
   const args = ['--format=custom', '--compress=9', '--no-owner', '--no-privileges', `--file=${targetPath}`];
   const parsed = parsePostgresUrl(databaseUrl);
   if (parsed.schema) {
     args.push(`--schema=${parsed.schema}`);
-    if (parsed.schema === 'public') {
-      args.push('--extension=pg_trgm');
+    for (const extension of extensions) {
+      args.push(`--extension=${extension}`);
     }
   }
   args.push(parsed.connectionUrl);
   return args;
 }
 
+function postgresInstalledExtensions(databaseUrl) {
+  const parsed = parsePostgresUrl(databaseUrl);
+  const result = spawnSync('psql', [
+    '--no-psqlrc',
+    '--tuples-only',
+    '--no-align',
+    '--set=ON_ERROR_STOP=1',
+    '--command',
+    `SELECT extname
+       FROM pg_catalog.pg_extension
+      WHERE extname <> 'plpgsql'
+      ORDER BY extname`,
+    parsed.connectionUrl
+  ], {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe']
+  });
+
+  if (result.error) {
+    throw result.error;
+  }
+  if (result.status !== 0) {
+    const stderr = redactSensitiveText(result.stderr?.trim() ?? '');
+    throw new Error(`Unable to enumerate installed PostgreSQL extensions${stderr ? `: ${stderr}` : ''}`);
+  }
+  return normalizePostgresExtensionNames(
+    result.stdout.split('\n').map((entry) => entry.trim()).filter(Boolean),
+    'Installed PostgreSQL extensions'
+  );
+}
+
 function postgresSchemaExists(databaseUrl, schema) {
   const parsed = parsePostgresUrl(databaseUrl);
   const result = spawnSync('psql', [
+    '--no-psqlrc',
     '--tuples-only',
     '--no-align',
+    '--set=ON_ERROR_STOP=1',
     '--command',
     `SELECT 1 FROM information_schema.schemata WHERE schema_name = ${postgresStringLiteral(schema)}`,
     parsed.connectionUrl

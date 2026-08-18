@@ -18,7 +18,7 @@ container.
 
 | Authority | Owner and archive member | Restore proof |
 | --- | --- | --- |
-| WABP PostgreSQL | Prisma `public` schema in `platform.pgdump` | Exact successful migration ledger, canonical Topomare subject binding, account/session/runtime binding, and canonical message receipt |
+| WABP PostgreSQL | Prisma `public` schema and the actual installed non-system extension set in `platform.pgdump` | Exact extension set, successful migration ledger, canonical Topomare subject binding, account/session/runtime binding, and canonical message receipt |
 | whatsmeow SQL | Separate `whatsmeow` schema in `whatsmeow.pgdump` | Device cryptographic bytes, schema version, session bytes, and WABP durable idempotency receipt |
 | Redis | RDB snapshot in `databases/redis/dump.rdb` | Exact string, hash, sorted-set, cooldown, and key count |
 | Gallery plugin state | Account-scoped `official.piwigo-gallery/gallery.sqlite` made with `VACUUM INTO` | SQLite integrity/foreign-key checks, exact migrations through operator schema 011, canonical subject binding, and immutable v4 upload key |
@@ -46,7 +46,8 @@ The command builds the repository image and uses the same exact digest-pinned
 PostgreSQL and Redis images as the production Compose model. Its sanitized
 report records the Git commit, rendered Compose configuration SHA-256, exact
 local image IDs and available repository digests, backup/manifest SHA-256
-values, behavioral checks, and verified cleanup. By default reports remain
+values, the source/backup/restored PostgreSQL extension contract, behavioral
+checks, and verified cleanup. By default reports remain
 under `tmp/wabp-backup-restore-rehearsal-reports/`; the backup and fixture auth
 material are deleted. Set
 `WABP_REHEARSAL_RETAIN_FAILURE_ARTIFACTS=1` only for local diagnosis; retained

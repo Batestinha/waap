@@ -29,6 +29,7 @@ const report = {
     manifestSha256: artifact.manifestSha256,
     manifestFileCount: artifact.manifestFileCount,
     postgresAuthorities: artifact.postgresAuthorities,
+    postgresExtensions: artifact.postgresExtensions,
     redisIncluded: artifact.redisIncluded,
     galleryArchivePath: artifact.galleryArchivePath,
     filesystemAuthorities: artifact.filesystemAuthorities

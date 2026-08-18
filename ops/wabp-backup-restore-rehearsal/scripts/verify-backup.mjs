@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { lstat, mkdir, readFile, readdir, readlink, realpath, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { assertPostgresExtensionContract } from '../../../scripts/lib/postgres-extension-contract.mjs';
 
 const [archivePathInput, extractionParentInput, expectationsPathInput] = process.argv.slice(2);
 if (!archivePathInput || !extractionParentInput || !expectationsPathInput) {
@@ -89,7 +90,15 @@ for (const expectedId of ['platform', 'whatsmeow']) {
   if (!dump?.included || typeof dump.archivePath !== 'string') {
     throw new Error(`Backup omitted required PostgreSQL authority: ${expectedId}`);
   }
+  if (!Array.isArray(dump.extensions)) {
+    throw new Error(`Backup omitted the PostgreSQL extension contract: ${expectedId}`);
+  }
 }
+const postgresExtensions = assertPostgresExtensionContract(
+  expectations.postgresExtensions,
+  postgresDumps.flatMap((entry) => entry.extensions),
+  'Backup manifest'
+);
 if (manifest.databases?.redis?.included !== true) throw new Error('Backup omitted Redis.');
 const galleryArchivePath = `databases/plugin-sqlite/${expectations.gallery.relativeDatabasePath}`;
 if (!(manifest.databases?.pluginSqlite?.databases ?? []).some((entry) => entry.archivePath === galleryArchivePath)) {
@@ -116,6 +125,7 @@ const evidence = {
   manifestSha256: sha256(manifestBytes),
   manifestFileCount: manifest.files.length,
   postgresAuthorities: postgresDumps.map((entry) => entry.id),
+  postgresExtensions,
   redisIncluded: true,
   galleryArchivePath,
   filesystemAuthorities: [...copiedSourcePaths].sort(),

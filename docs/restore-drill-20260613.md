@@ -126,4 +126,4 @@ Result: exited `0`.
 ## Issues Found During Drill
 
 - Host `pg_dump` 18 generated a `transaction_timeout` setting that Postgres 16 could not restore. The host client was swapped to PostgreSQL 16 so dump and server major versions match.
-- Schema-scoped dumps originally omitted the `pg_trgm` extension definition while still dumping the trigram index. `scripts/backup.mjs` now includes `--extension=pg_trgm` for the `public` schema dump.
+- Schema-scoped dumps originally omitted the `pg_trgm` extension definition while still dumping the trigram index. The current backup inventories installed non-system extensions, includes `pg_trgm` only when it is actually present, and records the exact set for restore verification.
