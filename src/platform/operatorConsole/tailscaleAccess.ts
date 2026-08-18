@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
-import type { OperatorConsoleConfig, TailscaleAccessState, TailscaleCalendarFunnelState } from './types';
+import type { OperatorConsoleConfig, TailscaleAccessState } from './types';
 import { dockerComposeCommand, type CommandSpec } from './processUtils';
 import {
   parseBoolean,
@@ -13,22 +13,17 @@ import {
 
 const SERVICE_NAME = 'tailscale-operator-console';
 const DEFAULT_HOSTNAME = 'wa-bot-operator-console';
-const CALENDAR_FUNNEL_SERVICE_NAME = 'tailscale-calendar-funnel';
-const DEFAULT_CALENDAR_FUNNEL_HOSTNAME = 'wa-bot-calendar';
-const TAILSCALE_CALENDAR_HOSTNAME_KEY = 'TAILSCALE_CALENDAR_HOSTNAME';
 const TAILSCALE_SOCKET_ARG = '--socket=/tmp/tailscaled.sock';
 const TAILSCALE_START_ON_BOOT_KEY = 'TAILSCALE_OPERATOR_START_ON_BOOT';
 const TAILSCALE_RESTART_POLICY_KEY = 'TAILSCALE_OPERATOR_RESTART_POLICY';
 const TAILSCALE_ENV_KEYS = [TAILSCALE_START_ON_BOOT_KEY, TAILSCALE_RESTART_POLICY_KEY] as const;
 const TAILSCALE_SERVE_HTTPS_PORT = 443;
-const TAILSCALE_CALENDAR_FUNNEL_HTTPS_PORT = 443;
 const TAILSCALE_LEGACY_SERVE_HTTP_PORT = 80;
 const TAILSCALE_SERVE_TIMEOUT_MS = 20_000;
 const TAILSCALE_STATUS_TIMEOUT_MS = 2_000;
 const TAILSCALE_DAEMON_READY_ATTEMPTS = 20;
 const TAILSCALE_DAEMON_READY_INTERVAL_MS = 250;
 const LOGIN_URL_PATTERN = /https:\/\/login\.tailscale\.com\/[A-Za-z0-9/?=._~:+-]+/;
-const EVENTS_CALENDAR_FEED_PATH_PATTERN = /^\/api\/v1\/plugins\/official\.community-events\/calendar\/[^/?]+\/[^/?]+\/[^/?]+\.ics$/;
 
 export interface CommandResult {
   status: number;
@@ -226,279 +221,6 @@ export class TailscaleAccessService {
     };
   }
 
-  async ensureCalendarFunnel(feedUrl: string): Promise<TailscaleCalendarFunnelState> {
-    const calendarUrl = parseCalendarFeedUrl(feedUrl);
-    if (!calendarUrl) {
-      return this.baseCalendarFunnelState({
-        privateUrl: feedUrl.trim() || null,
-        message: 'No calendar subscription URL is available for Funnel.'
-      });
-    }
-    const availability = await this.serviceAvailability(CALENDAR_FUNNEL_SERVICE_NAME);
-    if (!availability.available) {
-      return this.baseCalendarFunnelState({
-        available: false,
-        privateUrl: calendarUrl.toString(),
-        path: calendarUrl.pathname,
-        message: availability.lastError
-          ? 'Tailscale sidecar availability check failed. Calendar Funnel was not configured.'
-          : 'Tailscale sidecar service is not present in the Compose file.',
-        lastError: availability.lastError
-      });
-    }
-
-    const started = await this.recreateNetworkNamespaceSidecar(CALENDAR_FUNNEL_SERVICE_NAME, { rejectOnError: false });
-    const running = await this.serviceRunning(CALENDAR_FUNNEL_SERVICE_NAME);
-    if (started.status !== 0 || !running) {
-      return this.baseCalendarFunnelState({
-        available: true,
-        running,
-        privateUrl: calendarUrl.toString(),
-        path: calendarUrl.pathname,
-        message: 'Tailscale sidecar could not be started for calendar Funnel.',
-        lastError: combinedOutput(started) || 'Tailscale sidecar is not running.'
-      });
-    }
-    const readiness = await this.waitForTailscaleDaemon(CALENDAR_FUNNEL_SERVICE_NAME);
-    if (readiness.status !== 0) {
-      return this.baseCalendarFunnelState({
-        available: true,
-        running: true,
-        privateUrl: calendarUrl.toString(),
-        path: calendarUrl.pathname,
-        message: 'Tailscale sidecar did not become ready for calendar Funnel.',
-        lastError: readinessError(readiness)
-      });
-    }
-
-    let status = await this.tailscaleStatus(CALENDAR_FUNNEL_SERVICE_NAME);
-    let loginUrl: string | null = null;
-    if (!status.loggedIn) {
-      const up = await this.runCompose([
-        'exec',
-        '-T',
-        CALENDAR_FUNNEL_SERVICE_NAME,
-        'tailscale',
-        TAILSCALE_SOCKET_ARG,
-        'up',
-        '--hostname',
-        this.hostname(TAILSCALE_CALENDAR_HOSTNAME_KEY, DEFAULT_CALENDAR_FUNNEL_HOSTNAME),
-        '--accept-dns=false',
-        '--timeout=10s'
-      ], {
-        rejectOnError: false
-      });
-      loginUrl = extractLoginUrl(`${up.stdout}\n${up.stderr}`);
-      status = await this.tailscaleStatus(CALENDAR_FUNNEL_SERVICE_NAME);
-      if (!status.loggedIn) {
-        return this.baseCalendarFunnelState({
-          available: true,
-          running: true,
-          loggedIn: false,
-          loginUrl: loginUrl ?? status.authUrl,
-          privateUrl: calendarUrl.toString(),
-          path: calendarUrl.pathname,
-          tailscaleIp: status.tailscaleIp,
-          dnsName: status.dnsName,
-          message: loginUrl ?? status.authUrl
-            ? 'Open the Tailscale login URL to approve the sidecar before calendar Funnel can be configured.'
-            : 'Tailscale sidecar is waiting for login before calendar Funnel can be configured.',
-          lastError: loginUrl || up.status === 0 ? null : combinedOutput(up)
-        });
-      }
-    }
-
-    const target = calendarFunnelTarget(this.config.port, calendarUrl.pathname);
-    let statusDocument = await this.funnelStatusJson(CALENDAR_FUNNEL_SERVICE_NAME);
-    let funnel = hasCalendarFunnelHandler(statusDocument, calendarUrl.pathname, target);
-    let configuredNow = false;
-    let configureError: string | null = null;
-    let consentUrl: string | null = null;
-
-    if (!funnel) {
-      const configure = await this.runCompose([
-        'exec',
-        '-T',
-        CALENDAR_FUNNEL_SERVICE_NAME,
-        'tailscale',
-        TAILSCALE_SOCKET_ARG,
-        'funnel',
-        '--yes',
-        '--bg',
-        `--https=${TAILSCALE_CALENDAR_FUNNEL_HTTPS_PORT}`,
-        `--set-path=${calendarUrl.pathname}`,
-        target
-      ], {
-        rejectOnError: false,
-        timeoutMs: TAILSCALE_SERVE_TIMEOUT_MS
-      });
-      const output = combinedOutput(configure);
-      consentUrl = extractLoginUrl(output);
-      configureError = configure.status === 0 ? null : output || `tailscale funnel exited with status ${configure.status}`;
-      statusDocument = await this.funnelStatusJson(CALENDAR_FUNNEL_SERVICE_NAME);
-      funnel = configure.status === 0 || hasCalendarFunnelHandler(statusDocument, calendarUrl.pathname, target);
-      configuredNow = configure.status === 0;
-    }
-
-    status = await this.tailscaleStatus(CALENDAR_FUNNEL_SERVICE_NAME);
-    const publicOrigin = this.urlFromStatus(status, TAILSCALE_CALENDAR_FUNNEL_HTTPS_PORT);
-    return this.baseCalendarFunnelState({
-      available: true,
-      running: true,
-      loggedIn: status.loggedIn,
-      funnel,
-      configuredNow,
-      loginUrl: consentUrl ?? loginUrl ?? status.authUrl,
-      privateUrl: calendarUrl.toString(),
-      publicUrl: funnel && publicOrigin ? calendarPublicUrl(calendarUrl, publicOrigin) : null,
-      publicOrigin: funnel ? publicOrigin : null,
-      path: calendarUrl.pathname,
-      tailscaleIp: status.tailscaleIp,
-      dnsName: status.dnsName,
-      message: configureError
-        ? consentUrl
-          ? 'Open the Tailscale URL to approve Funnel for this tailnet, then reload the calendar settings.'
-          : 'Tailscale Funnel failed to configure for the calendar feed.'
-        : funnel
-          ? 'Tailscale Funnel is active for this calendar feed.'
-          : 'Tailscale Funnel is not active for this calendar feed yet.',
-      lastError: configureError
-    });
-  }
-
-  async calendarFunnelState(feedUrl: string): Promise<TailscaleCalendarFunnelState> {
-    const calendarUrl = parseCalendarFeedUrl(feedUrl);
-    if (!calendarUrl) {
-      return this.baseCalendarFunnelState({
-        privateUrl: feedUrl.trim() || null,
-        message: 'No calendar subscription URL is available for Funnel.'
-      });
-    }
-    const availability = await this.serviceAvailability(CALENDAR_FUNNEL_SERVICE_NAME);
-    if (!availability.available) {
-      return this.baseCalendarFunnelState({
-        available: false,
-        privateUrl: calendarUrl.toString(),
-        path: calendarUrl.pathname,
-        message: availability.lastError
-          ? 'Tailscale sidecar availability check failed. Calendar Funnel state could not be read.'
-          : 'Tailscale sidecar service is not present in the Compose file.',
-        lastError: availability.lastError
-      });
-    }
-
-    const running = await this.serviceRunning(CALENDAR_FUNNEL_SERVICE_NAME);
-    if (!running) {
-      return this.baseCalendarFunnelState({
-        available: true,
-        running: false,
-        privateUrl: calendarUrl.toString(),
-        path: calendarUrl.pathname,
-        message: 'Tailscale sidecar is not running. Configure public Funnel to start it.'
-      });
-    }
-
-    const status = await this.tailscaleStatus(CALENDAR_FUNNEL_SERVICE_NAME);
-    if (!status.loggedIn) {
-      return this.baseCalendarFunnelState({
-        available: true,
-        running: true,
-        loggedIn: false,
-        loginUrl: status.authUrl,
-        privateUrl: calendarUrl.toString(),
-        path: calendarUrl.pathname,
-        tailscaleIp: status.tailscaleIp,
-        dnsName: status.dnsName,
-        message: 'Tailscale sidecar is waiting for login before calendar Funnel can be configured.'
-      });
-    }
-
-    const target = calendarFunnelTarget(this.config.port, calendarUrl.pathname);
-    const statusDocument = await this.funnelStatusJson(CALENDAR_FUNNEL_SERVICE_NAME);
-    const funnel = hasCalendarFunnelHandler(statusDocument, calendarUrl.pathname, target);
-    const publicOrigin = this.urlFromStatus(status, TAILSCALE_CALENDAR_FUNNEL_HTTPS_PORT);
-    return this.baseCalendarFunnelState({
-      available: true,
-      running: true,
-      loggedIn: true,
-      funnel,
-      privateUrl: calendarUrl.toString(),
-      publicUrl: funnel && publicOrigin ? calendarPublicUrl(calendarUrl, publicOrigin) : null,
-      publicOrigin: funnel ? publicOrigin : null,
-      path: calendarUrl.pathname,
-      tailscaleIp: status.tailscaleIp,
-      dnsName: status.dnsName,
-      message: funnel
-        ? 'Tailscale Funnel is active for this calendar feed.'
-        : 'Tailscale Funnel is not active for this calendar feed yet. Configure public Funnel to expose it.'
-    });
-  }
-
-  async disableCalendarFunnel(feedUrl: string): Promise<TailscaleCalendarFunnelState> {
-    const calendarUrl = parseCalendarFeedUrl(feedUrl);
-    if (!calendarUrl) {
-      return this.baseCalendarFunnelState({
-        privateUrl: feedUrl.trim() || null,
-        message: 'No calendar subscription URL is available for Funnel.'
-      });
-    }
-
-    const availability = await this.serviceAvailability(CALENDAR_FUNNEL_SERVICE_NAME);
-    if (!availability.available) {
-      return this.baseCalendarFunnelState({
-        available: false,
-        privateUrl: calendarUrl.toString(),
-        path: calendarUrl.pathname,
-        message: availability.lastError
-          ? 'Tailscale sidecar availability check failed. Calendar Funnel could not be disabled.'
-          : 'Tailscale sidecar service is not present in the Compose file.',
-        lastError: availability.lastError
-      });
-    }
-
-    const running = await this.serviceRunning(CALENDAR_FUNNEL_SERVICE_NAME);
-    if (!running) {
-      return this.baseCalendarFunnelState({
-        available: true,
-        running: false,
-        privateUrl: calendarUrl.toString(),
-        path: calendarUrl.pathname,
-        message: 'Tailscale sidecar is not running. Calendar Funnel is disabled.'
-      });
-    }
-
-    const reset = await this.runCompose([
-      'exec',
-      '-T',
-      CALENDAR_FUNNEL_SERVICE_NAME,
-      'tailscale',
-      TAILSCALE_SOCKET_ARG,
-      'funnel',
-      'reset'
-    ], {
-      rejectOnError: false,
-      timeoutMs: TAILSCALE_SERVE_TIMEOUT_MS
-    });
-    const status = await this.tailscaleStatus(CALENDAR_FUNNEL_SERVICE_NAME);
-    return this.baseCalendarFunnelState({
-      available: true,
-      running: true,
-      loggedIn: status.loggedIn,
-      funnel: false,
-      loginUrl: status.authUrl,
-      privateUrl: calendarUrl.toString(),
-      publicUrl: null,
-      publicOrigin: null,
-      path: calendarUrl.pathname,
-      tailscaleIp: status.tailscaleIp,
-      dnsName: status.dnsName,
-      message: reset.status === 0
-        ? 'Tailscale Funnel is disabled for calendar feeds.'
-        : 'Tailscale Funnel disable failed.',
-      lastError: reset.status === 0 ? null : combinedOutput(reset)
-    });
-  }
-
   async disconnect(): Promise<TailscaleAccessState> {
     const running = await this.serviceRunning();
     if (running) {
@@ -627,24 +349,6 @@ export class TailscaleAccessService {
     }
   }
 
-  private async funnelStatusJson(serviceName = SERVICE_NAME): Promise<unknown | null> {
-    const result = await this.runCompose(['exec', '-T', serviceName, 'tailscale', TAILSCALE_SOCKET_ARG, 'funnel', 'status', '--json'], {
-      rejectOnError: false
-    });
-    if (result.status !== 0) {
-      return null;
-    }
-    const output = result.stdout.trim();
-    if (output.length <= 2 || output === 'null' || output === '{}') {
-      return null;
-    }
-    try {
-      return JSON.parse(output);
-    } catch {
-      return null;
-    }
-  }
-
   private urlFromStatus(status: ParsedTailscaleStatus, port = TAILSCALE_SERVE_HTTPS_PORT): string | null {
     if (status.dnsName) {
       return `https://${status.dnsName}${port === 443 ? '' : `:${port}`}`;
@@ -680,8 +384,8 @@ export class TailscaleAccessService {
     return parseBoolean(this.env[TAILSCALE_START_ON_BOOT_KEY], true);
   }
 
-  private hostname(envKey = 'TAILSCALE_OPERATOR_HOSTNAME', defaultHostname = DEFAULT_HOSTNAME): string {
-    return (this.env[envKey] || defaultHostname).trim() || defaultHostname;
+  private hostname(): string {
+    return (this.env.TAILSCALE_OPERATOR_HOSTNAME || DEFAULT_HOSTNAME).trim() || DEFAULT_HOSTNAME;
   }
 
   private async runCompose(
@@ -742,9 +446,6 @@ export class TailscaleAccessService {
         commandEnv[key] = value;
       }
     }
-    if (!commandEnv.TAILSCALE_CALENDAR_AUTHKEY && commandEnv.TAILSCALE_AUTHKEY) {
-      commandEnv.TAILSCALE_CALENDAR_AUTHKEY = commandEnv.TAILSCALE_AUTHKEY;
-    }
     return commandEnv;
   }
 
@@ -769,27 +470,6 @@ export class TailscaleAccessService {
     };
   }
 
-  private baseCalendarFunnelState(input: Partial<TailscaleCalendarFunnelState>): TailscaleCalendarFunnelState {
-    return {
-      mode: 'calendar-funnel',
-      serviceName: CALENDAR_FUNNEL_SERVICE_NAME,
-      available: false,
-      running: false,
-      loggedIn: false,
-      funnel: false,
-      configuredNow: false,
-      loginUrl: null,
-      privateUrl: null,
-      publicUrl: null,
-      publicOrigin: null,
-      path: null,
-      tailscaleIp: null,
-      dnsName: null,
-      message: null,
-      lastError: null,
-      ...input
-    };
-  }
 }
 
 function defaultRunCommand(
@@ -864,64 +544,6 @@ function hasHttpsServeOnPort(value: unknown, port: number): boolean {
   return false;
 }
 
-function hasCalendarFunnelHandler(value: unknown, calendarPath: string, target: string): boolean {
-  if (!value || typeof value !== 'object') {
-    return false;
-  }
-  const record = value as Record<string, unknown>;
-  const web = record.Web;
-  if (web && typeof web === 'object') {
-    for (const server of Object.values(web as Record<string, unknown>)) {
-      if (!server || typeof server !== 'object') {
-        continue;
-      }
-      const handlers = (server as Record<string, unknown>).Handlers;
-      if (handlers && typeof handlers === 'object') {
-        const handler = (handlers as Record<string, unknown>)[calendarPath];
-        if (handler && typeof handler === 'object' && (handler as Record<string, unknown>).Proxy === target) {
-          return true;
-        }
-      }
-    }
-  }
-  for (const child of Object.values(record)) {
-    if (hasCalendarFunnelHandler(child, calendarPath, target)) {
-      return true;
-    }
-  }
-  return false;
-}
-
-function parseCalendarFeedUrl(feedUrl: string): URL | null {
-  const trimmed = feedUrl.trim();
-  if (!trimmed) {
-    return null;
-  }
-  try {
-    const parsed = new URL(trimmed);
-    return EVENTS_CALENDAR_FEED_PATH_PATTERN.test(parsed.pathname) ? parsed : null;
-  } catch {
-    return null;
-  }
-}
-
-function calendarPublicUrl(calendarUrl: URL, publicOrigin: string): string {
-  const publicUrl = new URL(calendarUrl.toString());
-  const origin = new URL(publicOrigin);
-  publicUrl.protocol = origin.protocol;
-  publicUrl.hostname = origin.hostname;
-  publicUrl.port = origin.port;
-  return publicUrl.toString();
-}
-
-function calendarFunnelTarget(port: number, calendarPath: string): string {
-  return `http://127.0.0.1:${port}${calendarPath}`;
-}
-
 function combinedOutput(result: CommandResult): string {
   return [result.stdout, result.stderr].filter(Boolean).join('\n').trim();
-}
-
-function unique(values: string[]): string[] {
-  return [...new Set(values)];
 }

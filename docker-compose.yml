@@ -239,8 +239,9 @@ services:
       default:
       wabp-integration:
 
+  # External calendar subscriptions have no runtime here pending a future scoped machine capability.
   tailscale-operator-console:
-    image: tailscale/tailscale:latest
+    image: tailscale/tailscale@sha256:25cde9ad76020b0e29229136d0c38b5962e9a0e1774ffac9b0df68e4a37d6cf0
     entrypoint: ["/usr/local/bin/tailscaled"]
     command: ["--socket=/tmp/tailscaled.sock", "--statedir=/var/lib/tailscale", "--tun=userspace-networking"]
     network_mode: "service:operator-console"
@@ -255,23 +256,6 @@ services:
     depends_on:
       - operator-console
     restart: ${TAILSCALE_OPERATOR_RESTART_POLICY:-unless-stopped}
-
-  tailscale-calendar-funnel:
-    image: tailscale/tailscale:latest
-    entrypoint: ["/usr/local/bin/tailscaled"]
-    command: ["--socket=/tmp/tailscaled.sock", "--statedir=/var/lib/tailscale", "--tun=userspace-networking"]
-    network_mode: "service:operator-console"
-    environment:
-      TS_AUTHKEY: ${TAILSCALE_CALENDAR_AUTHKEY:-${TAILSCALE_AUTHKEY:-}}
-      TS_STATE_DIR: /var/lib/tailscale
-      TS_HOSTNAME: ${TAILSCALE_CALENDAR_HOSTNAME:-wa-bot-calendar}
-      TS_USERSPACE: ${TAILSCALE_USERSPACE:-true}
-      TS_ACCEPT_DNS: ${TAILSCALE_ACCEPT_DNS:-false}
-    volumes:
-      - tailscale-calendar-state:/var/lib/tailscale
-    depends_on:
-      - operator-console
-    restart: ${TAILSCALE_CALENDAR_RESTART_POLICY:-unless-stopped}
 
   worker:
     <<: *wa-bot-app
@@ -310,8 +294,6 @@ volumes:
     name: ${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}_backups
   tailscale-state:
     name: ${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}_tailscale-state
-  tailscale-calendar-state:
-    name: ${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}_tailscale-calendar-state
 
 networks:
   wabp-integration:

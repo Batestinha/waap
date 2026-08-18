@@ -1702,8 +1702,8 @@ function EventsProfileCalendarSubscription(props: {
                 <Alert
                   type="warning"
                   showIcon
-                  message="Tailscale Calendar Funnel is unavailable"
-                  description="Every operator-console API now requires the sole-owner browser session. External calendar subscriptions need a separate scoped machine capability before Funnel can be enabled again."
+                  message="External calendar subscriptions are unavailable"
+                  description="Every operator-console API requires the sole-owner browser session. A future scoped machine capability is required before external subscribers can access generated calendars."
                 />
                 <Descriptions bordered size="small" column={1}>
                   <Descriptions.Item label="Export"><StatusTag value={data.enabled ? 'enabled' : 'disabled'} /></Descriptions.Item>

@@ -494,25 +494,6 @@ export interface TailscaleAccessState {
   logs: string;
 }
 
-export interface TailscaleCalendarFunnelState {
-  mode: 'calendar-funnel';
-  serviceName: string;
-  available: boolean;
-  running: boolean;
-  loggedIn: boolean;
-  funnel: boolean;
-  configuredNow: boolean;
-  loginUrl: string | null;
-  privateUrl: string | null;
-  publicUrl: string | null;
-  publicOrigin: string | null;
-  path: string | null;
-  tailscaleIp: string | null;
-  dnsName: string | null;
-  message: string | null;
-  lastError: string | null;
-}
-
 export type OperatorConsoleDatabaseStatus =
   | {
       ok: true;

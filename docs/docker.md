@@ -57,7 +57,7 @@ POSTGRES_HOST_PORT=55432 REDIS_HOST_PORT=56379 \
 
 For shared or managed infrastructure outside the default Compose project, set `COMPOSE_INFRA_MODE=external` and configure `DATABASE_URL` / `REDIS_URL` to point at reachable external services. Operator lifecycle commands then use `docker-compose.external-infra.yml` and do not start local Postgres or Redis.
 
-For private tailnet access without installing Tailscale on the host, open the operator console through its configured domain and use Tailscale Access. The console manages the `tailscale-operator-console` Compose sidecar, which shares the operator-console network namespace and serves the local console through Tailscale Serve. If `TAILSCALE_AUTHKEY` is unset, the page shows the Tailscale login URL from the sidecar; after approval, use Connect again to finish Serve setup. The complete central login flow is brokered by WABP on this direct path. Public Calendar Funnel controls are unavailable because calendar API requests now require the sole-owner browser session; they need a separate scoped machine-capability design before being exposed again.
+For private tailnet access without installing Tailscale on the host, open the operator console through its configured domain and use Tailscale Access. The console manages the `tailscale-operator-console` Compose sidecar, which shares the operator-console network namespace and serves the local console through Tailscale Serve. If `TAILSCALE_AUTHKEY` is unset, the page shows the Tailscale login URL from the sidecar; after approval, use Connect again to finish Serve setup. The complete central login flow is brokered by WABP on this direct path. External calendar subscriptions are unavailable because calendar API requests require the sole-owner browser session; a separate scoped machine capability must be designed before external subscribers are supported. Owner-only local export and configured outbound publication remain available.
 
 The mock runtime is the default for dry local platform testing. When `ENABLE_WHATSAPP_RUNTIME=true`, `WA_PRIMARY_TRANSPORT_PROVIDER=whatsmeow` is the default live transport owner. The selected primary-eligible socket provider owns inbound events, readiness, and stable operations. Provider preference is primary provider, secondary socket providers, then WhatsApp Web providers; non-primary providers remain on-demand feature providers, with Web excluded from primary-provider selection. Future socket libraries can be added as provider bindings/metadata without adding platform-level provider enums. Feature providers stop after `WA_WEB_FEATURE_IDLE_TIMEOUT_MS` of idle time. Set the timeout to `0` to keep feature providers warm until bot shutdown. To link a real WhatsApp session, open WhatsApp Accounts & Providers, choose a primary socket provider, then start QR linking or request a pairing code. QR linking does not require an operator-entered account phone or display name; pairing-code login asks only for the phone number WhatsApp needs to issue the code. The first primary-provider ready event creates or reuses the durable `WhatsAppAccount`.
 
@@ -89,7 +89,6 @@ Compose creates named volumes for runtime state. Named runtime-binding projects 
 - `app-logs`: bot/operator logs.
 - `app-tmp`: temporary runtime files.
 - `tailscale-state`: private operator-console Tailscale identity.
-- `tailscale-calendar-state`: retained legacy calendar Funnel identity; it is not exposed by the central-owner console flow.
 - `backups`: local backup output.
 
 Do not delete `whatsapp-auth` unless you intend to relink or repair the WhatsApp Web feature provider. Do not delete `operator-console-whatsapp-web` unless you intend to log the operator-console plain WhatsApp Web browser out. Hybrid transport stores whatsmeow device state in the configured SQL store and keeps Web LocalAuth files in the auth volume only for Web-backed features. Backups may include secrets or auth material. Plugin installations execute trusted Node code when loaded. The operator console can control Docker through `/var/run/docker.sock`, so console access is host-level administrative access.
@@ -133,7 +132,7 @@ Normal mutable configuration lives in the database. `.env.docker.example` is boo
 
 ## Security Notes
 
-The operator console binds to `0.0.0.0` inside the container so Docker can publish it to the host. Keep the host-side port bound to localhost or a private interface unless it sits behind a trusted private network, and always replace the placeholder operator-console token before use.
+The operator console binds to `0.0.0.0` inside the container so Docker can publish it to host loopback. Keep that host-side listener on loopback and expose it only through the canonical gateway or the configured Tailscale alternate; every browser request still requires the sole-owner central session.
 
 The operator-console service mounts `/var/run/docker.sock` so console lifecycle actions can start, stop, and migrate Compose services. Treat operator-console access as host-level administrative access.
 

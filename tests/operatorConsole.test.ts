@@ -3365,48 +3365,12 @@ describe('operator console', () => {
       })),
       auditOperatorConsoleSystemAction: vi.fn(async () => undefined)
     };
-    const calendarFunnelState = {
-        mode: 'calendar-funnel',
-        serviceName: 'tailscale-calendar-funnel',
-        available: true,
-        running: true,
-        loggedIn: true,
-        funnel: true,
-        configuredNow: false,
-        privateUrl: '/api/v1/plugins/official.community-events/calendar/runtime-1/scope-1/events.ics?token=calendar-token',
-        publicUrl: 'https://wa-bot-calendar.example.ts.net/api/v1/plugins/official.community-events/calendar/runtime-1/scope-1/events.ics?token=calendar-token',
-        publicOrigin: 'https://wa-bot-calendar.example.ts.net',
-        path: '/api/v1/plugins/official.community-events/calendar/runtime-1/scope-1/events.ics',
-        loginUrl: null,
-        tailscaleIp: '100.64.0.10',
-        dnsName: 'wa-bot-calendar.example.ts.net',
-        message: 'Tailscale Funnel is active for this calendar feed.',
-        lastError: null
-      };
-    const configuredFunnelState = {
-      ...calendarFunnelState,
-      configuredNow: true
-    };
-    const disabledFunnelState = {
-      ...calendarFunnelState,
-      funnel: false,
-      configuredNow: false,
-      publicUrl: null,
-      publicOrigin: null,
-      message: 'Tailscale Funnel is disabled for calendar feeds.'
-    };
-    const tailscale = {
-      calendarFunnelState: vi.fn(async () => calendarFunnelState),
-      ensureCalendarFunnel: vi.fn(async () => configuredFunnelState),
-      disableCalendarFunnel: vi.fn(async () => disabledFunnelState)
-    };
     const server = createOperatorConsoleServer({
       config,
       auth: testOperatorConsoleAuth(config),
       registry,
       accountRuntimes: { launcherState: vi.fn() } as never,
-      operations: operations as never,
-      tailscale: tailscale as never
+      operations: operations as never
     });
     const headers = await authenticatedHeaders(server);
 
@@ -3418,18 +3382,6 @@ describe('operator console', () => {
     const rotateResponse = await server.inject({
       method: 'POST',
       url: '/api/v1/plugins/official.community-events/calendar/scope-1/events/token?runtimeBindingId=runtime-1',
-      headers
-    });
-    const configureFunnelResponse = await server.inject({
-      method: 'POST',
-      url: '/api/v1/plugins/official.community-events/calendar/scope-1/events/funnel?runtimeBindingId=runtime-1',
-      payload: { enabled: true },
-      headers
-    });
-    const disableFunnelResponse = await server.inject({
-      method: 'POST',
-      url: '/api/v1/plugins/official.community-events/calendar/scope-1/events/funnel?runtimeBindingId=runtime-1',
-      payload: { enabled: false },
       headers
     });
     const publishResponse = await server.inject({
@@ -3468,8 +3420,6 @@ describe('operator console', () => {
 
     expect(stateResponse.statusCode).toBe(200);
     expect(rotateResponse.statusCode).toBe(200);
-    expect(configureFunnelResponse.statusCode).toBe(404);
-    expect(disableFunnelResponse.statusCode).toBe(404);
     expect(publishResponse.statusCode).toBe(200);
     expect(profileOptionsResponse.statusCode).toBe(200);
     expect(adoptionOptionsResponse.statusCode).toBe(200);
@@ -3507,19 +3457,11 @@ describe('operator console', () => {
       changed: true
     });
     expect(stateResponse.json()).not.toHaveProperty('publicUrl');
-    expect(stateResponse.json()).not.toHaveProperty('calendarFunnel');
     expect(operations.eventsCalendarSubscriptionInfo).toHaveBeenCalledWith({
       scopeId: 'scope-1',
       calendarId: 'events',
       runtimeBindingId: 'runtime-1'
     });
-    expect(tailscale.calendarFunnelState).not.toHaveBeenCalled();
-    expect(tailscale.ensureCalendarFunnel).not.toHaveBeenCalled();
-    expect(tailscale.disableCalendarFunnel).not.toHaveBeenCalled();
-    expect(operations.auditOperatorConsoleSystemAction).not.toHaveBeenCalledWith(
-      expect.stringContaining('calendar.funnel'),
-      expect.anything()
-    );
     expect(operations.rotateEventsCalendarSubscriptionToken).toHaveBeenCalledWith({
       scopeId: 'scope-1',
       calendarId: 'events',
@@ -3849,7 +3791,6 @@ describe('operator console', () => {
     expect(eventsControls).toContain("options: '/api/v1/plugins/official.community-events/adoptions/:scopeId/options'");
     expect(eventsControls).toContain("options: '/api/v1/plugins/official.community-events/profiles/:scopeId/options'");
     expect(eventsControls).toContain("calendarState: '/api/v1/plugins/official.community-events/calendar/:scopeId/:calendarId'");
-    expect(eventsControls).not.toContain("setFunnel: '/api/v1/plugins/official.community-events/calendar/:scopeId/:calendarId/funnel'");
     expect(eventsControls).toContain("publish: '/api/v1/plugins/official.community-events/calendar/:scopeId/:calendarId/publish'");
     expect(eventsControls).toContain("rotateToken: '/api/v1/plugins/official.community-events/calendar/:scopeId/:calendarId/token'");
     expect(eventsControls).toContain("terminate: '/api/v1/plugins/official.community-events/events/:scopeId/:eventId/terminate'");
@@ -3884,13 +3825,11 @@ describe('operator console', () => {
     expect(builderHost).toContain('calendarId');
     expect(builderHost).toContain('Publish a scoped subscription feed for event subscribers.');
     expect(builderHost).toContain('Calendar title template');
-    expect(builderHost).toContain('Tailscale Calendar Funnel is unavailable');
-    expect(builderHost).toContain('separate scoped machine capability');
-    expect(builderHost).not.toContain('Enable public Funnel');
+    expect(builderHost).toContain('External calendar subscriptions are unavailable');
+    expect(builderHost).toContain('future scoped machine capability');
     expect(builderHost).toContain('Generated ICS');
     expect(builderHost).toContain('Events in feed');
     expect(builderHost).toContain('Local file updated');
-    expect(builderHost).not.toContain('Funnel configured');
     expect(builderHost).toContain('Hosted ICS publication');
     expect(builderHost).toContain('Enable hosted ICS publication');
     expect(builderHost).toContain('Hosted ICS publication enabled.');

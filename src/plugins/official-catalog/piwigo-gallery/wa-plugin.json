@@ -180,7 +180,7 @@
     ],
     "prerequisites": [
       "enabled=true in the target scope.",
-      "The deployment must provide the internal Piwigo base URL and shared bot secret before uploads can start.",
+      "The deployment must provide the public HTTPS Piwigo URL and the file-backed Topomare OIDC service identity before uploads can start.",
       "Upload users need the scoped piwigo-gallery.upload permission."
     ],
     "workflows": [

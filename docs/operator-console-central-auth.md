@@ -89,9 +89,10 @@ manifest/settings exception. The gateway must not rewrite the browser host to
 the local WABP bind address.
 
 The previous tokenized calendar feed is not exempt from this boundary. Its
-Calendar Funnel controls are hidden, and external subscriptions remain
-unavailable until a separate scoped machine capability is designed; do not
-route that feed around central owner authorization.
+external-publication runtime and controls are removed, and external subscriptions
+remain unavailable until a separate scoped machine capability is designed; do
+not route that feed around central owner authorization. Owner-only local export
+and configured outbound publication remain available.
 
 ## Cutover and verification
 
