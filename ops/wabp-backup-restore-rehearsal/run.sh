@@ -34,6 +34,7 @@ export WABP_REHEARSAL_GIT_COMMIT
 WABP_REHEARSAL_GIT_COMMIT=$(git -C "${REPO_ROOT}" rev-parse HEAD)
 
 PROJECT_CLEANED=0
+CLEANUP_ARMED=0
 
 compose() {
   docker compose --env-file /dev/null --file "${COMPOSE_FILE}" --project-name "${PROJECT}" "$@"
@@ -82,7 +83,9 @@ remove_test_root() {
 on_exit() {
   local status=$?
   trap - EXIT
-  cleanup_project || status=1
+  if (( CLEANUP_ARMED == 1 )); then
+    cleanup_project || status=1
+  fi
   if (( status != 0 )) && [[ ${WABP_REHEARSAL_RETAIN_FAILURE_ARTIFACTS:-0} == 1 ]]; then
     chmod -R go-rwx "${TEST_ROOT}" 2>/dev/null || true
     echo "Rehearsal failed; protected fixture artifacts retained at ${TEST_ROOT}" >&2
@@ -92,6 +95,13 @@ on_exit() {
   exit "${status}"
 }
 trap on_exit EXIT
+
+assert_project_resources_absent
+if docker image inspect "${WABP_REHEARSAL_APP_IMAGE}" >/dev/null 2>&1; then
+  echo "Refusing to reuse an existing rehearsal application image." >&2
+  exit 1
+fi
+CLEANUP_ARMED=1
 
 echo "[1/9] Resolve exact configuration and build the isolated application image"
 compose config > "${ARTIFACT_DIR}/resolved-compose.yaml"

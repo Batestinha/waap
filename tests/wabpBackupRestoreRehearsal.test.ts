@@ -26,6 +26,8 @@ describe('WABP backup/restore rehearsal policy', () => {
     expect(run).toContain('compose down --volumes --remove-orphans');
     expect(run).toContain('label=com.docker.compose.project=${PROJECT}');
     expect(run).toContain('com.topomare.rehearsal.project');
+    expect(run.indexOf('assert_project_resources_absent', run.indexOf('trap on_exit EXIT')))
+      .toBeLessThan(run.indexOf('echo "[1/9]'));
     expect(run).not.toMatch(/docker\s+(?:system|container|volume|network)\s+prune/);
     expect(run).not.toMatch(/docker\s+(?:rm|rmi)\s+.*\$\(/);
   });

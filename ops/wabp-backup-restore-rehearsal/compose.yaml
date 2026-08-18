@@ -76,7 +76,10 @@ services:
 
   redis:
     image: redis:7-alpine
-    command: ["redis-server", "--appendonly", "no", "--save", "60", "1"]
+    # The fixture writer issues an explicit SAVE. Disabling periodic/final-save
+    # policy keeps a verified-empty replacement volume physically empty while
+    # Redis is stopped for the restore.
+    command: ["redis-server", "--appendonly", "no", "--save", ""]
     volumes:
       - redis-data:/data
     networks:
