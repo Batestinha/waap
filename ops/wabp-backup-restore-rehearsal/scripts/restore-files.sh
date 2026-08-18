@@ -19,6 +19,16 @@ restore_tree() {
     exit 1
   fi
   cp -a "${source_path}/." "${target_path}/"
+  # `cp -a source/. target/` preserves children but does not portably apply the
+  # source root's owner/mode to an already-created named-volume root. Normalize
+  # that exact mount root after its contents are restored. These operations
+  # intentionally leave the destination mount's SELinux label unchanged.
+  chown --reference="${source_path}" -- "${target_path}"
+  chmod --reference="${source_path}" -- "${target_path}"
+  if [ "$(stat -c '%u:%g:%a' -- "${source_path}")" != "$(stat -c '%u:%g:%a' -- "${target_path}")" ]; then
+    echo "restore-files: target root metadata differs after restore: ${target_path}" >&2
+    exit 1
+  fi
 }
 
 restore_tree "${backup_root}/paths/app/data/wwebjs_auth" /app/data/wwebjs_auth

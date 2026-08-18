@@ -110,6 +110,9 @@ describe('WABP backup/restore rehearsal policy', () => {
       expect(restoreFiles).toContain(authority);
     }
     expect(restoreFiles).toContain('/app/data/plugin-databases');
+    expect(restoreFiles).toContain('chown --reference="${source_path}" -- "${target_path}"');
+    expect(restoreFiles).toContain('chmod --reference="${source_path}" -- "${target_path}"');
+    expect(restoreFiles).toContain("stat -c '%u:%g:%a'");
     expect(productionCompose).toContain('tailscale-state:/app/data/tailscale-state:ro');
     expect(backup).toContain('backupVersion: 3');
     expect(backup).toContain('captureBackupEntryMode');
