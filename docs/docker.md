@@ -48,6 +48,75 @@ npm run verify:image:bot
 
 A passing dev run proves the edit loop. The rebuilt image path proves the deployment artifact still contains and serves the implementation.
 
+## Exact release image boundary
+
+Build, test, and publish candidate images before the deployment window. The
+cutover path never builds, pulls, or accepts a mutable image tag. The canonical
+Compose file pins Postgres, Redis, and Tailscale to registry digests; pre-stage
+those three images and both WABP references on the target Docker daemon before
+recording release evidence.
+
+Record from the exact clean deployment commit with the final `.env` already in
+place. Do not put either `WABP_APPLICATION_IMAGE` or
+`WABP_OPERATOR_CONSOLE_IMAGE` in the shell or `.env`; the manifest is their
+sole cutover authority. For a local rehearsal, use exact local image IDs:
+
+```bash
+python3 ops/release/image_manifest.py record \
+  --mode local-rehearsal \
+  --output /protected/release-evidence/wabp-rehearsal-images.json \
+  --application-ref sha256:<tested-application-image-id> \
+  --operator-console-ref sha256:<tested-console-image-id>
+```
+
+For production, publish the same tested content and use fully qualified,
+digest-only references. A tag, including a `tag@digest` alias, is refused:
+
+```bash
+python3 ops/release/image_manifest.py record \
+  --mode production \
+  --output /protected/release-evidence/wabp-production-images.json \
+  --application-ref registry.example/topomare/wabp@sha256:<registry-digest> \
+  --operator-console-ref registry.example/topomare/wabp-console@sha256:<registry-digest>
+```
+
+`record` creates a new mode-0600 canonical JSON file without overwriting,
+inspects every image locally, and prints the detached SHA-256 of the exact
+manifest bytes. Retain that digest separately with the release record. The
+manifest also binds the runtime `.env` through a hash of the canonical fully
+rendered Compose model; a configuration change requires a newly reviewed
+manifest.
+
+Verify, then launch only through the strict wrapper:
+
+```bash
+python3 ops/release/image_manifest.py verify \
+  --mode production \
+  --manifest /protected/release-evidence/wabp-production-images.json \
+  --manifest-sha256 sha256:<detached-manifest-digest>
+
+python3 ops/release/image_manifest.py run \
+  --mode production \
+  --manifest /protected/release-evidence/wabp-production-images.json \
+  --manifest-sha256 sha256:<detached-manifest-digest> \
+  -- docker compose up -d --no-build --pull never
+```
+
+When the reviewed release requires the one-shot migration service, use the
+same wrapper and exact profile grammar before the default-stack command:
+
+```bash
+python3 ops/release/image_manifest.py run \
+  --mode production \
+  --manifest /protected/release-evidence/wabp-production-images.json \
+  --manifest-sha256 sha256:<detached-manifest-digest> \
+  -- docker compose --profile tools up -d --no-build --pull never migrate
+```
+
+Run `npm run test:release-boundary` for the fail-closed manifest and launcher
+policy tests. Release evidence is not a backup; retain it alongside the
+separately rehearsed database and volume backup set.
+
 For direct host access to local Postgres or Redis, opt in with the host-port override and choose unique ports for each Compose project:
 
 ```bash

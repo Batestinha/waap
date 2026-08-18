@@ -15,7 +15,7 @@ import { OperatorConsoleOperationsService } from '../src/platform/operatorConsol
 const tempDirs: string[] = [];
 const originalBotEnvFile = process.env.BOT_ENV_FILE;
 const SELECTED_RUNTIME = { runtimeBindingId: 'docker-local' };
-const TAILSCALE_CONSOLE_IMAGE = 'tailscale/tailscale@sha256:25cde9ad76020b0e29229136d0c38b5962e9a0e1774ffac9b0df68e4a37d6cf0';
+const TAILSCALE_CONSOLE_IMAGE = 'docker.io/tailscale/tailscale@sha256:25cde9ad76020b0e29229136d0c38b5962e9a0e1774ffac9b0df68e4a37d6cf0';
 type SpawnProcess = NonNullable<ConstructorParameters<typeof OperatorConsoleAccountRuntimeService>[1]>['spawnProcess'];
 
 describe('operator console container runtime catalog', () => {
@@ -65,7 +65,7 @@ describe('operator console container runtime catalog', () => {
 
   it('pins the sole Tailscale console runtime to an immutable digest', () => {
     const compose = readFileSync(path.join(process.cwd(), 'docker-compose.yml'), 'utf8');
-    const tailscaleImageLines = compose.match(/^\s+image:\s+tailscale\/tailscale\S*$/gm) ?? [];
+    const tailscaleImageLines = compose.match(/^\s+image:\s+docker\.io\/tailscale\/tailscale\S*$/gm) ?? [];
 
     expect(tailscaleImageLines).toEqual([`    image: ${TAILSCALE_CONSOLE_IMAGE}`]);
     expect(compose).not.toContain('tailscale/tailscale:latest');

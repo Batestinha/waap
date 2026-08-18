@@ -1,0 +1,852 @@
+#!/usr/bin/env python3
+"""Record and enforce the exact container images approved for a WABP release."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import stat
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any, NoReturn
+
+
+SCHEMA_VERSION = 1
+MAX_MANIFEST_BYTES = 128 * 1024
+MAX_DOTENV_BYTES = 1024 * 1024
+IMAGE_ID_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
+SOURCE_COMMIT_RE = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
+REGISTRY_DIGEST_RE = re.compile(
+    r"^[a-z0-9.-]+(?::[0-9]+)?/[a-z0-9._/-]+@sha256:[0-9a-f]{64}$"
+)
+DOTENV_ASSIGNMENT_RE = re.compile(
+    r"(?m)^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*="
+)
+
+MODES = ("local-rehearsal", "production")
+COMPOSE_PROJECT_NAME = "whatsapp-bot-platform"
+COMPOSE_PROFILES = ("tools", "account-runtime", "worker")
+COMPOSE_SERVICES = {
+    "postgres",
+    "redis",
+    "migrate",
+    "bot",
+    "operator-console",
+    "tailscale-operator-console",
+    "worker",
+}
+PROFILE_SERVICES = {
+    "migrate": "tools",
+    "bot": "account-runtime",
+    "worker": "worker",
+}
+
+APPLICATION_IMAGE_SPECS = (
+    ("application", "WABP_APPLICATION_IMAGE", ("migrate", "bot", "worker")),
+    ("operatorConsole", "WABP_OPERATOR_CONSOLE_IMAGE", ("operator-console",)),
+)
+EXTERNAL_IMAGE_SPECS = (
+    (
+        "postgres",
+        "postgres",
+        "docker.io/library/postgres@sha256:cf78e76683b9ca8c5733cbbdce6c9262b45b6767934dd0a95e671f9a0fc20685",
+    ),
+    (
+        "redis",
+        "redis",
+        "docker.io/library/redis@sha256:e7723ff73d963f5cc6d9c4643ea3d989527a402a319239054e9472a7fb9219a2",
+    ),
+    (
+        "tailscaleOperatorConsole",
+        "tailscale-operator-console",
+        "docker.io/tailscale/tailscale@sha256:25cde9ad76020b0e29229136d0c38b5962e9a0e1774ffac9b0df68e4a37d6cf0",
+    ),
+)
+
+TOP_LEVEL_KEYS = {
+    "schemaVersion",
+    "mode",
+    "sourceCommit",
+    "compose",
+    "images",
+    "externalImages",
+    "integrity",
+}
+COMPOSE_KEYS = {
+    "file",
+    "fileSha256",
+    "modelSha256",
+    "profiles",
+    "projectName",
+    "services",
+}
+APPLICATION_IMAGE_KEYS = {
+    "environmentVariable",
+    "configuredRef",
+    "imageId",
+    "services",
+}
+EXTERNAL_IMAGE_KEYS = {"service", "configuredRef", "imageId"}
+INTEGRITY_KEYS = {"algorithm", "payloadSha256"}
+PAYLOAD_KEYS = (
+    "schemaVersion",
+    "mode",
+    "sourceCommit",
+    "compose",
+    "images",
+    "externalImages",
+)
+RELEASE_IMAGE_ENVIRONMENT_VARIABLES = {
+    environment_variable for _, environment_variable, _ in APPLICATION_IMAGE_SPECS
+}
+ALLOWED_NONCONTROL_COMPOSE_VARIABLES = {"COMPOSE_INFRA_MODE"}
+DENIED_DOCKER_VARIABLES = {"DOCKER_DEFAULT_PLATFORM"}
+
+
+class ManifestError(RuntimeError):
+    pass
+
+
+def fail(message: str) -> NoReturn:
+    raise ManifestError(message)
+
+
+def run_checked(
+    args: list[str],
+    cwd: Path | None = None,
+    environment: dict[str, str] | None = None,
+) -> str:
+    try:
+        completed = subprocess.run(
+            args,
+            cwd=cwd,
+            env=environment,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+    except OSError as error:
+        fail(f"Could not execute {args[0]!r}: {error}")
+    if completed.returncode != 0:
+        detail = (completed.stderr or completed.stdout).strip()
+        fail(
+            f"Command failed ({' '.join(args)}): "
+            f"{detail or f'exit {completed.returncode}'}"
+        )
+    return completed.stdout.strip()
+
+
+def git_head(repo_root: Path) -> str:
+    head = run_checked(["git", "rev-parse", "--verify", "HEAD"], cwd=repo_root)
+    if not SOURCE_COMMIT_RE.fullmatch(head):
+        fail(f"Git returned an invalid source commit: {head!r}")
+    return head
+
+
+def require_clean_checkout(repo_root: Path) -> None:
+    dirty = run_checked(
+        ["git", "status", "--porcelain", "--untracked-files=normal"],
+        cwd=repo_root,
+    )
+    if dirty:
+        fail(
+            "The source checkout is dirty; commit or remove every change before "
+            "recording or launching a release."
+        )
+
+
+def image_id_for(reference: str) -> str:
+    image_id = run_checked(
+        ["docker", "image", "inspect", "--format", "{{.Id}}", reference]
+    )
+    if not IMAGE_ID_RE.fullmatch(image_id):
+        fail(f"Docker returned an invalid image ID for {reference!r}: {image_id!r}")
+    return image_id
+
+
+def validate_application_reference(reference: Any, mode: str, component: str) -> str:
+    if not isinstance(reference, str):
+        fail(f"images.{component}.configuredRef must be a string.")
+    is_registry_digest = REGISTRY_DIGEST_RE.fullmatch(reference) is not None
+    is_local_id = IMAGE_ID_RE.fullmatch(reference) is not None
+    if mode == "production" and not is_registry_digest:
+        fail(
+            f"images.{component}.configuredRef must be a fully qualified "
+            "registry/repository@sha256 digest reference in production mode."
+        )
+    if mode == "local-rehearsal" and not (is_registry_digest or is_local_id):
+        fail(
+            f"images.{component}.configuredRef must be a registry digest or exact "
+            "sha256 image ID in local-rehearsal mode."
+        )
+    return reference
+
+
+def canonical_json_bytes(value: Any) -> bytes:
+    return json.dumps(
+        value,
+        ensure_ascii=False,
+        separators=(",", ":"),
+        sort_keys=True,
+    ).encode("utf-8")
+
+
+def sha256_digest(value: bytes) -> str:
+    return f"sha256:{hashlib.sha256(value).hexdigest()}"
+
+
+def canonical_manifest_bytes(manifest: dict[str, Any]) -> bytes:
+    return (
+        json.dumps(manifest, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+    ).encode("utf-8")
+
+
+def reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    value: dict[str, Any] = {}
+    for key, item in pairs:
+        if key in value:
+            fail(f"JSON contains duplicate key {key!r}.")
+        value[key] = item
+    return value
+
+
+def load_manifest(path: Path) -> tuple[dict[str, Any], bytes]:
+    try:
+        metadata = path.lstat()
+    except OSError as error:
+        fail(f"Cannot inspect manifest {path}: {error}")
+    if stat.S_ISLNK(metadata.st_mode) or not stat.S_ISREG(metadata.st_mode):
+        fail(f"Manifest must be a regular, non-symlink file: {path}")
+    if metadata.st_mode & 0o022:
+        fail(f"Manifest must not be group- or world-writable: {path}")
+    if metadata.st_size > MAX_MANIFEST_BYTES:
+        fail(f"Manifest exceeds the {MAX_MANIFEST_BYTES}-byte safety limit: {path}")
+    try:
+        raw = path.read_bytes()
+        manifest = json.loads(
+            raw.decode("utf-8"), object_pairs_hook=reject_duplicate_keys
+        )
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+        fail(f"Cannot read canonical UTF-8 JSON manifest {path}: {error}")
+    if not isinstance(manifest, dict):
+        fail("Manifest root must be a JSON object.")
+    if raw != canonical_manifest_bytes(manifest):
+        fail("Manifest bytes are not in the required canonical JSON format.")
+    return manifest, raw
+
+
+def validate_sha256_field(value: Any, label: str) -> str:
+    if not isinstance(value, str) or not IMAGE_ID_RE.fullmatch(value):
+        fail(f"{label} must be a lowercase sha256:<64-hex> digest.")
+    return value
+
+
+def validate_compose_manifest(compose: Any) -> dict[str, Any]:
+    if not isinstance(compose, dict) or set(compose) != COMPOSE_KEYS:
+        fail(f"compose must contain exactly these keys: {sorted(COMPOSE_KEYS)}")
+    if compose["file"] != "docker-compose.yml":
+        fail("compose.file must be 'docker-compose.yml'.")
+    if compose["projectName"] != COMPOSE_PROJECT_NAME:
+        fail(f"compose.projectName must be {COMPOSE_PROJECT_NAME!r}.")
+    if compose["profiles"] != list(COMPOSE_PROFILES):
+        fail(f"compose.profiles must be exactly {list(COMPOSE_PROFILES)!r}.")
+    if compose["services"] != sorted(COMPOSE_SERVICES):
+        fail("compose.services does not match the reviewed canonical service set.")
+    validate_sha256_field(compose["fileSha256"], "compose.fileSha256")
+    validate_sha256_field(compose["modelSha256"], "compose.modelSha256")
+    return compose
+
+
+def validate_manifest(
+    manifest: dict[str, Any], required_mode: str | None
+) -> dict[str, Any]:
+    if set(manifest) != TOP_LEVEL_KEYS:
+        fail(
+            "Manifest must contain exactly these top-level keys: "
+            f"{sorted(TOP_LEVEL_KEYS)}"
+        )
+    if manifest["schemaVersion"] != SCHEMA_VERSION:
+        fail(
+            f"Unsupported schemaVersion {manifest['schemaVersion']!r}; "
+            f"expected {SCHEMA_VERSION}."
+        )
+
+    mode = manifest["mode"]
+    if mode not in MODES:
+        fail(f"Manifest mode must be one of {MODES}.")
+    if required_mode is not None and mode != required_mode:
+        fail(f"Manifest mode is {mode!r}, but {required_mode!r} was required.")
+
+    source_commit = manifest["sourceCommit"]
+    if not isinstance(source_commit, str) or not SOURCE_COMMIT_RE.fullmatch(
+        source_commit
+    ):
+        fail("sourceCommit must be a lowercase 40- or 64-hex Git object ID.")
+
+    validate_compose_manifest(manifest["compose"])
+
+    images = manifest["images"]
+    expected_components = {
+        component for component, _, _ in APPLICATION_IMAGE_SPECS
+    }
+    if not isinstance(images, dict) or set(images) != expected_components:
+        fail(f"images must contain exactly these components: {sorted(expected_components)}")
+    for component, environment_variable, service_names in APPLICATION_IMAGE_SPECS:
+        entry = images[component]
+        if not isinstance(entry, dict) or set(entry) != APPLICATION_IMAGE_KEYS:
+            fail(
+                f"images.{component} must contain exactly these keys: "
+                f"{sorted(APPLICATION_IMAGE_KEYS)}"
+            )
+        if entry["environmentVariable"] != environment_variable:
+            fail(
+                f"images.{component}.environmentVariable must be "
+                f"{environment_variable!r}."
+            )
+        if entry["services"] != list(service_names):
+            fail(
+                f"images.{component}.services must be exactly "
+                f"{list(service_names)!r}."
+            )
+        validate_application_reference(entry["configuredRef"], mode, component)
+        validate_sha256_field(entry["imageId"], f"images.{component}.imageId")
+
+    external_images = manifest["externalImages"]
+    expected_external = {
+        component for component, _, _ in EXTERNAL_IMAGE_SPECS
+    }
+    if not isinstance(external_images, dict) or set(external_images) != expected_external:
+        fail(
+            "externalImages must contain exactly these components: "
+            f"{sorted(expected_external)}"
+        )
+    for component, service_name, reference in EXTERNAL_IMAGE_SPECS:
+        entry = external_images[component]
+        if not isinstance(entry, dict) or set(entry) != EXTERNAL_IMAGE_KEYS:
+            fail(
+                f"externalImages.{component} must contain exactly these keys: "
+                f"{sorted(EXTERNAL_IMAGE_KEYS)}"
+            )
+        if entry["service"] != service_name:
+            fail(f"externalImages.{component}.service must be {service_name!r}.")
+        if entry["configuredRef"] != reference:
+            fail(
+                f"externalImages.{component}.configuredRef is not the reviewed "
+                "digest-only reference."
+            )
+        validate_sha256_field(
+            entry["imageId"], f"externalImages.{component}.imageId"
+        )
+
+    integrity = manifest["integrity"]
+    if not isinstance(integrity, dict) or set(integrity) != INTEGRITY_KEYS:
+        fail(f"integrity must contain exactly these keys: {sorted(INTEGRITY_KEYS)}")
+    if integrity["algorithm"] != "sha256":
+        fail("integrity.algorithm must be 'sha256'.")
+    recorded_digest = validate_sha256_field(
+        integrity["payloadSha256"], "integrity.payloadSha256"
+    )
+    payload = {key: manifest[key] for key in PAYLOAD_KEYS}
+    expected_digest = sha256_digest(canonical_json_bytes(payload))
+    if recorded_digest != expected_digest:
+        fail(
+            f"Manifest integrity mismatch: recorded {recorded_digest!r}, "
+            f"expected {expected_digest!r}."
+        )
+    return payload
+
+
+def validate_expected_manifest_digest(value: str | None) -> str | None:
+    if value is None:
+        return None
+    return validate_sha256_field(value, "The detached manifest digest")
+
+
+def canonical_compose_path(repo_root: Path) -> Path:
+    compose_path = repo_root / "docker-compose.yml"
+    try:
+        metadata = compose_path.lstat()
+    except OSError as error:
+        fail(f"Cannot inspect canonical Compose file {compose_path}: {error}")
+    if stat.S_ISLNK(metadata.st_mode) or not stat.S_ISREG(metadata.st_mode):
+        fail(f"Canonical Compose file must be a regular non-symlink: {compose_path}")
+    return compose_path
+
+
+def compose_file_digest(repo_root: Path) -> str:
+    try:
+        raw = canonical_compose_path(repo_root).read_bytes()
+    except OSError as error:
+        fail(f"Cannot read canonical Compose file: {error}")
+    return sha256_digest(raw)
+
+
+def release_override_reason(name: str) -> str | None:
+    if name in RELEASE_IMAGE_ENVIRONMENT_VARIABLES:
+        return "release image reference"
+    if name in DENIED_DOCKER_VARIABLES:
+        return "Docker release-semantics control"
+    if name.startswith("COMPOSE_") and name not in ALLOWED_NONCONTROL_COMPOSE_VARIABLES:
+        return "Compose control"
+    return None
+
+
+def reject_override_channels(repo_root: Path, environment: dict[str, str]) -> None:
+    for name, value in environment.items():
+        reason = release_override_reason(name)
+        if reason is not None and value:
+            fail(f"Release environment may not set {reason} variable {name}.")
+
+    dotenv_path = repo_root / ".env"
+    if not dotenv_path.exists():
+        return
+    try:
+        metadata = dotenv_path.lstat()
+        raw = dotenv_path.read_bytes()
+    except OSError as error:
+        fail(f"Cannot inspect release .env file {dotenv_path}: {error}")
+    if stat.S_ISLNK(metadata.st_mode) or not stat.S_ISREG(metadata.st_mode):
+        fail(f"Release .env must be a regular non-symlink file: {dotenv_path}")
+    if len(raw) > MAX_DOTENV_BYTES:
+        fail(f"Release .env exceeds the {MAX_DOTENV_BYTES}-byte safety limit.")
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as error:
+        fail(f"Release .env is not UTF-8: {error}")
+    for match in DOTENV_ASSIGNMENT_RE.finditer(text):
+        name = match.group(1)
+        reason = release_override_reason(name)
+        if reason is not None:
+            fail(f"Release .env may not define {reason} variable {name}.")
+
+
+def release_environment(
+    repo_root: Path, images: dict[str, Any]
+) -> dict[str, str]:
+    environment = os.environ.copy()
+    reject_override_channels(repo_root, environment)
+    for component, environment_variable, _ in APPLICATION_IMAGE_SPECS:
+        environment[environment_variable] = images[component]["configuredRef"]
+    return environment
+
+
+def canonical_compose_argv(
+    repo_root: Path,
+    profiles: list[str],
+    services: list[str],
+    subcommand: list[str],
+) -> list[str]:
+    command = [
+        "docker",
+        "compose",
+        "--file",
+        str(canonical_compose_path(repo_root)),
+        "--project-name",
+        COMPOSE_PROJECT_NAME,
+    ]
+    for profile in profiles:
+        command.extend(["--profile", profile])
+    command.extend(subcommand)
+    command.extend(services)
+    return command
+
+
+def load_rendered_model(raw: str) -> dict[str, Any]:
+    try:
+        rendered = json.loads(raw, object_pairs_hook=reject_duplicate_keys)
+    except json.JSONDecodeError as error:
+        fail(f"Canonical Compose render was not JSON: {error}")
+    if not isinstance(rendered, dict):
+        fail("Canonical Compose render must be a JSON object.")
+    return rendered
+
+
+def render_and_validate_compose(
+    images: dict[str, Any],
+    repo_root: Path,
+    environment: dict[str, str],
+) -> tuple[dict[str, Any], str]:
+    render_command = canonical_compose_argv(
+        repo_root,
+        profiles=list(COMPOSE_PROFILES),
+        services=[],
+        subcommand=["config", "--format", "json"],
+    )
+    rendered_raw = run_checked(
+        render_command, cwd=repo_root, environment=environment
+    )
+    rendered = load_rendered_model(rendered_raw)
+    services = rendered.get("services")
+    if not isinstance(services, dict) or set(services) != COMPOSE_SERVICES:
+        fail("Canonical Compose render contains a missing or unexpected service.")
+
+    for component, _, service_names in APPLICATION_IMAGE_SPECS:
+        expected = images[component]["configuredRef"]
+        for service_name in service_names:
+            service = services.get(service_name)
+            if not isinstance(service, dict) or service.get("image") != expected:
+                fail(
+                    f"Rendered Compose image for {service_name} does not match "
+                    "the manifest."
+                )
+
+    for _, service_name, expected in EXTERNAL_IMAGE_SPECS:
+        service = services.get(service_name)
+        if not isinstance(service, dict) or service.get("image") != expected:
+            fail(
+                f"Rendered external image for {service_name} is not the reviewed "
+                "digest-only reference."
+            )
+
+    model_digest = sha256_digest(canonical_json_bytes(rendered))
+    return rendered, model_digest
+
+
+def verify_manifest(
+    manifest_path: Path,
+    repo_root: Path,
+    required_mode: str | None,
+    expected_manifest_digest: str | None,
+) -> tuple[dict[str, Any], str, dict[str, str]]:
+    # Reject alternate Compose/image channels before invoking Docker at all.
+    reject_override_channels(repo_root, os.environ.copy())
+    manifest, raw = load_manifest(manifest_path)
+    file_digest = sha256_digest(raw)
+    expected_manifest_digest = validate_expected_manifest_digest(
+        expected_manifest_digest
+    )
+    if (
+        expected_manifest_digest is not None
+        and file_digest != expected_manifest_digest
+    ):
+        fail(
+            f"Detached manifest digest mismatch: actual {file_digest!r}, "
+            f"expected {expected_manifest_digest!r}."
+        )
+    payload = validate_manifest(manifest, required_mode)
+    if payload["mode"] == "production" and expected_manifest_digest is None:
+        fail(
+            "Production verification requires the detached --manifest-sha256 "
+            "release-evidence digest."
+        )
+
+    current_head = git_head(repo_root)
+    if current_head != payload["sourceCommit"]:
+        fail(
+            f"Source checkout is at {current_head}, but the manifest records "
+            f"{payload['sourceCommit']}."
+        )
+    require_clean_checkout(repo_root)
+
+    actual_compose_digest = compose_file_digest(repo_root)
+    if actual_compose_digest != payload["compose"]["fileSha256"]:
+        fail(
+            "Canonical Compose file digest does not match the release manifest."
+        )
+
+    for component, _, _ in APPLICATION_IMAGE_SPECS:
+        entry = payload["images"][component]
+        actual_id = image_id_for(entry["configuredRef"])
+        if actual_id != entry["imageId"]:
+            fail(
+                f"Local image mismatch for {component}: "
+                f"{entry['configuredRef']!r} resolves to {actual_id}, not recorded "
+                f"{entry['imageId']}."
+            )
+    for component, _, _ in EXTERNAL_IMAGE_SPECS:
+        entry = payload["externalImages"][component]
+        actual_id = image_id_for(entry["configuredRef"])
+        if actual_id != entry["imageId"]:
+            fail(
+                f"Local external image mismatch for {component}: "
+                f"{entry['configuredRef']!r} resolves to {actual_id}, not recorded "
+                f"{entry['imageId']}."
+            )
+
+    environment = release_environment(repo_root, payload["images"])
+    _, model_digest = render_and_validate_compose(
+        payload["images"], repo_root, environment
+    )
+    if model_digest != payload["compose"]["modelSha256"]:
+        fail(
+            "Canonical rendered Compose model does not match the release manifest."
+        )
+
+    # Close the checkout-change window after Docker inspection and rendering.
+    if git_head(repo_root) != payload["sourceCommit"]:
+        fail("Source HEAD changed while release verification was running.")
+    require_clean_checkout(repo_root)
+    return payload, file_digest, environment
+
+
+def write_new_manifest(path: Path, content: bytes) -> None:
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+    try:
+        descriptor = os.open(path, flags, 0o600)
+        with os.fdopen(descriptor, "wb") as output:
+            output.write(content)
+            output.flush()
+            os.fsync(output.fileno())
+    except OSError as error:
+        fail(f"Refusing to overwrite or unable to create manifest {path}: {error}")
+
+
+def record_command(args: argparse.Namespace) -> None:
+    repo_root = args.repo_root.resolve()
+    source_commit = git_head(repo_root)
+    require_clean_checkout(repo_root)
+    reject_override_channels(repo_root, os.environ.copy())
+
+    refs = {
+        "application": args.application_ref,
+        "operatorConsole": args.operator_console_ref,
+    }
+    images: dict[str, dict[str, Any]] = {}
+    for component, environment_variable, service_names in APPLICATION_IMAGE_SPECS:
+        reference = validate_application_reference(
+            refs[component], args.mode, component
+        )
+        images[component] = {
+            "configuredRef": reference,
+            "environmentVariable": environment_variable,
+            "imageId": image_id_for(reference),
+            "services": list(service_names),
+        }
+
+    external_images: dict[str, dict[str, str]] = {}
+    for component, service_name, reference in EXTERNAL_IMAGE_SPECS:
+        external_images[component] = {
+            "configuredRef": reference,
+            "imageId": image_id_for(reference),
+            "service": service_name,
+        }
+
+    environment = release_environment(repo_root, images)
+    _, model_digest = render_and_validate_compose(images, repo_root, environment)
+    compose = {
+        "file": "docker-compose.yml",
+        "fileSha256": compose_file_digest(repo_root),
+        "modelSha256": model_digest,
+        "profiles": list(COMPOSE_PROFILES),
+        "projectName": COMPOSE_PROJECT_NAME,
+        "services": sorted(COMPOSE_SERVICES),
+    }
+    payload: dict[str, Any] = {
+        "schemaVersion": SCHEMA_VERSION,
+        "mode": args.mode,
+        "sourceCommit": source_commit,
+        "compose": compose,
+        "images": images,
+        "externalImages": external_images,
+    }
+    manifest = {
+        **payload,
+        "integrity": {
+            "algorithm": "sha256",
+            "payloadSha256": sha256_digest(canonical_json_bytes(payload)),
+        },
+    }
+    output_path = args.output.resolve()
+    content = canonical_manifest_bytes(manifest)
+    write_new_manifest(output_path, content)
+    expected_file_digest = sha256_digest(content)
+    _, file_digest, _ = verify_manifest(
+        output_path,
+        repo_root,
+        required_mode=args.mode,
+        expected_manifest_digest=expected_file_digest,
+    )
+    print(
+        json.dumps(
+            {"manifest": str(output_path), "manifestSha256": file_digest},
+            sort_keys=True,
+        )
+    )
+
+
+def verify_command(args: argparse.Namespace) -> None:
+    manifest_path = args.manifest.resolve()
+    payload, file_digest, _ = verify_manifest(
+        manifest_path,
+        args.repo_root.resolve(),
+        required_mode=args.mode,
+        expected_manifest_digest=args.manifest_sha256,
+    )
+    print(
+        json.dumps(
+            {
+                "externalImages": {
+                    component: payload["externalImages"][component]["imageId"]
+                    for component, _, _ in EXTERNAL_IMAGE_SPECS
+                },
+                "images": {
+                    component: payload["images"][component]["imageId"]
+                    for component, _, _ in APPLICATION_IMAGE_SPECS
+                },
+                "manifest": str(manifest_path),
+                "manifestSha256": file_digest,
+                "mode": payload["mode"],
+                "sourceCommit": payload["sourceCommit"],
+            },
+            sort_keys=True,
+        )
+    )
+
+
+def validate_release_command(command: list[str]) -> tuple[list[str], list[str]]:
+    """Accept only the reviewed Compose-up grammar; reconstruct actual argv later."""
+
+    if command and command[0] == "--":
+        command = command[1:]
+    if command[:2] != ["docker", "compose"]:
+        fail("The release command must be canonical 'docker compose ... up'.")
+    remaining = command[2:]
+    profiles: list[str] = []
+    while remaining[:1] == ["--profile"]:
+        if len(remaining) < 2:
+            fail("A release Compose --profile option is missing its value.")
+        profiles.append(remaining[1])
+        remaining = remaining[2:]
+    if len(profiles) != len(set(profiles)):
+        fail("Release command contains a duplicate Compose profile.")
+    expected_order = [profile for profile in COMPOSE_PROFILES if profile in profiles]
+    if profiles != expected_order or any(
+        profile not in COMPOSE_PROFILES for profile in profiles
+    ):
+        fail(
+            "Release command profiles must be a canonical ordered subset of "
+            f"{list(COMPOSE_PROFILES)!r}."
+        )
+
+    required = ["up", "-d", "--no-build", "--pull", "never"]
+    if remaining[: len(required)] != required:
+        fail(
+            "Release commands must use exact 'up -d --no-build --pull never' "
+            "ordering."
+        )
+    services = remaining[len(required) :]
+    if len(services) != len(set(services)) or any(
+        service not in COMPOSE_SERVICES for service in services
+    ):
+        fail("Release command contains a duplicate or unknown Compose service.")
+    for service in services:
+        required_profile = PROFILE_SERVICES.get(service)
+        if required_profile is not None and required_profile not in profiles:
+            fail(
+                f"Release service {service!r} requires the exact "
+                f"{required_profile!r} Compose profile."
+            )
+    return profiles, services
+
+
+def run_command(args: argparse.Namespace) -> None:
+    profiles, services = validate_release_command(args.command)
+    repo_root = args.repo_root.resolve()
+    manifest_path = args.manifest.resolve()
+    payload, file_digest, environment = verify_manifest(
+        manifest_path,
+        repo_root,
+        required_mode=args.mode,
+        expected_manifest_digest=args.manifest_sha256,
+    )
+    environment["WABP_RELEASE_IMAGE_MANIFEST"] = str(manifest_path)
+    environment["WABP_RELEASE_IMAGE_MANIFEST_SHA256"] = file_digest
+    environment["WABP_RELEASE_MODE"] = payload["mode"]
+    release_command = canonical_compose_argv(
+        repo_root,
+        profiles=profiles,
+        services=services,
+        subcommand=["up", "-d", "--no-build", "--pull", "never"],
+    )
+    print(
+        f"Verified {payload['mode']} WABP release manifest {file_digest} for "
+        f"{payload['sourceCommit']}.",
+        file=sys.stderr,
+        flush=True,
+    )
+    try:
+        os.chdir(repo_root)
+        os.execvpe(release_command[0], release_command, environment)
+    except OSError as error:
+        fail(f"Could not execute release command {release_command[0]!r}: {error}")
+
+
+def path_argument(value: str) -> Path:
+    return Path(value)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description=(
+            "Record and enforce exact, locally available WABP release images and "
+            "the canonical rendered Compose model."
+        )
+    )
+    subparsers = parser.add_subparsers(dest="subcommand", required=True)
+
+    record = subparsers.add_parser(
+        "record", help="Record exact local image IDs in a new manifest."
+    )
+    record.add_argument("--mode", choices=MODES, required=True)
+    record.add_argument("--output", type=path_argument, required=True)
+    record.add_argument("--application-ref", required=True)
+    record.add_argument("--operator-console-ref", required=True)
+    record.add_argument("--repo-root", type=path_argument, default=Path.cwd())
+    record.set_defaults(handler=record_command)
+
+    verify = subparsers.add_parser(
+        "verify", help="Verify manifest bytes, source, images, and Compose model."
+    )
+    verify.add_argument("--manifest", type=path_argument, required=True)
+    verify.add_argument("--mode", choices=MODES)
+    verify.add_argument(
+        "--manifest-sha256",
+        default=os.environ.get("WABP_RELEASE_IMAGE_MANIFEST_SHA256"),
+        help=(
+            "Detached sha256:<64-hex> digest retained in release evidence; "
+            "mandatory in production."
+        ),
+    )
+    verify.add_argument("--repo-root", type=path_argument, default=Path.cwd())
+    verify.set_defaults(handler=verify_command)
+
+    run = subparsers.add_parser(
+        "run",
+        help=(
+            "Verify the release, inject exact refs, and replace this process with "
+            "canonical Compose up."
+        ),
+    )
+    run.add_argument("--manifest", type=path_argument, required=True)
+    run.add_argument("--mode", choices=MODES, required=True)
+    run.add_argument(
+        "--manifest-sha256",
+        default=os.environ.get("WABP_RELEASE_IMAGE_MANIFEST_SHA256"),
+        help=(
+            "Detached sha256:<64-hex> digest retained in release evidence; "
+            "mandatory in production."
+        ),
+    )
+    run.add_argument("--repo-root", type=path_argument, default=Path.cwd())
+    run.add_argument("command", nargs=argparse.REMAINDER)
+    run.set_defaults(handler=run_command)
+    return parser
+
+
+def main() -> int:
+    parser = build_parser()
+    args = parser.parse_args()
+    try:
+        args.handler(args)
+    except ManifestError as error:
+        print(f"WABP release image manifest error: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

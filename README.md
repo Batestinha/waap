@@ -61,6 +61,23 @@ Before handoff, verify the affected image-backed service, for example `npm run v
 
 See `docs/docker.md` for runtime, worker, migration, and real WhatsApp linking details.
 
+## Exact release image boundary
+
+Production cutover does not build or pull. After candidate images and state
+rehearsals pass, `ops/release/image_manifest.py` records the exact clean Git
+commit, application and operator-console references and local image IDs, all
+three digest-pinned external images, and hashes of both `docker-compose.yml`
+and its fully rendered model. The two application references may intentionally
+resolve to the same image ID because this repository has one final Dockerfile.
+
+The manifest-gated launcher accepts only the reviewed Compose grammar and
+reconstructs the command with the absolute canonical file and fixed project
+name before executing `up -d --no-build --pull never`. Mutable production
+tags, dirty or moved source, alternate Compose files/profiles through the
+environment, `.env` image overrides, missing images, changed image IDs, and
+rendered-model drift all fail before cutover. See the exact preparation,
+recording, verification, and launch commands in [Docker Runtime](docs/docker.md#exact-release-image-boundary).
+
 ## Configuration
 
 `.env.docker.example` is the bootstrap/recovery template. Copy it to `.env` for local Compose overrides. The root env file should hold only values that must exist before the platform can read the database, reach Redis, expose the recovery console, resolve secrets, or find managed account runtime bridges. Account bot runtimes must use account-specific env files that explicitly select `WHATSAPP_SESSION_ID`, `RUNTIME_BINDING_ID`, and `WHATSAPP_ACCOUNT_ID`; the base Compose project no longer starts a default WhatsApp bot.
