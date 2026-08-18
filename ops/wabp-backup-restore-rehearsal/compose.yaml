@@ -44,7 +44,7 @@ x-app-tool: &app-tool
     - media-storage:/app/data/media-storage
     - plugin-installations:/app/data/plugin-installations
     - plugin-databases:/app/data/plugin-databases
-    - tailscale-state:/app/data/tailscale-state
+    - tailscale-state:/app/data/tailscale-state:z
   depends_on:
     postgres:
       condition: service_healthy
