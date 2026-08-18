@@ -445,7 +445,7 @@ BACKUP_INCLUDE_WHATSMEOW_POSTGRES=true
 BACKUP_INCLUDE_REDIS=true
 BACKUP_INCLUDE_PLUGIN_SQLITE=true
 BACKUP_INCLUDE_FILESYSTEM_PATHS=true
-BACKUP_INCLUDE_PATHS=/app/data/wwebjs_auth,/app/data/baileys_auth,/app/data/operator-console-whatsapp-web,/app/data/media-storage,/app/data/plugin-installations
+BACKUP_INCLUDE_PATHS=/app/data/wwebjs_auth,/app/data/baileys_auth,/app/data/operator-console-whatsapp-web,/app/data/media-storage,/app/data/plugin-installations,/app/data/tailscale-state
 ```
 
 `npm run backup` must be run inside a container and requires PostgreSQL client tools plus `redis-cli`; the repository image includes those tools. Use a `pg_dump` major version compatible with the PostgreSQL server major version; mismatched newer clients can generate dumps that older servers cannot restore. If `REDIS_URL` points at a managed provider that blocks RDB export, disable `BACKUP_INCLUDE_REDIS` and use the provider's native snapshot as the Redis backup source. Because backups include database secrets, runtime auth, plugin code, and media paths by default, treat every backup archive as secret material: store it encrypted, restrict access, and do not attach it to issues or logs. Do not include `BACKUP_DIR` itself in `BACKUP_INCLUDE_PATHS`.
@@ -458,7 +458,13 @@ docker compose run --rm operator-console npm run backup:scheduler
 
 The scheduler creates a backup on startup by default, then every `BACKUP_INTERVAL_MINUTES`. It prunes old archives after each successful backup according to `BACKUP_RETENTION_COUNT`. Production deployments should run this script through Docker.
 
-For restore, stop bot, worker, and operator-console writers first. Restore `platform.pgdump` and `whatsmeow.pgdump` with `pg_restore --clean --if-exists --no-owner --no-privileges --dbname "$DATABASE_URL"`, restore Redis by replacing the Redis service's `dump.rdb` or using the external provider snapshot, then restore `paths/...` into the corresponding mounted volumes before starting the services and running migrations.
+For restore, stop every account runtime, worker, operator console, backup/cutover job, whatsmeow daemon, browser-profile writer, and Tailscale sidecar that shares the capture epoch. Restore only into empty targets, and restore `platform.pgdump`, `whatsmeow.pgdump`, Redis, every plugin SQLite database, runtime/auth paths, and externally owned Piwigo secret/config files from the same epoch before starting services and running migrations. The executable disposable gate, complete authority inventory, exact restore order, and limits are in [WABP coordinated backup and restore rehearsal](docs/wabp-backup-restore-rehearsal.md).
+
+Run the isolated destroy/restore gate from a clean checkout:
+
+```bash
+npm run rehearsal:backup-restore
+```
 
 To automatically apply dependency updates when `npm outdated` reports available wanted versions:
 

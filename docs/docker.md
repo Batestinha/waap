@@ -162,6 +162,11 @@ Compose creates named volumes for runtime state. Named runtime-binding projects 
 
 Do not delete `whatsapp-auth` unless you intend to relink or repair the WhatsApp Web feature provider. Do not delete `operator-console-whatsapp-web` unless you intend to log the operator-console plain WhatsApp Web browser out. Hybrid transport stores whatsmeow device state in the configured SQL store and keeps Web LocalAuth files in the auth volume only for Web-backed features. Backups may include secrets or auth material. Plugin installations execute trusted Node code when loaded. The operator console can control Docker through `/var/run/docker.sock`, so console access is host-level administrative access.
 
+The coordinated backup includes the Tailscale identity through a read-only
+operator-console mount. Stop the Tailscale sidecar and every other writer before
+the capture. See [WABP coordinated backup and restore rehearsal](wabp-backup-restore-rehearsal.md)
+for the complete authority set and disposable destroy/restore gate.
+
 ## Commands
 
 Run migrations after pulling schema changes:

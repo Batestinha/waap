@@ -37,6 +37,7 @@
     "prisma:generate": "XDG_CACHE_HOME=.cache prisma generate",
     "prisma:migrate": "XDG_CACHE_HOME=.cache prisma migrate deploy",
     "prisma:migrate:dev": "XDG_CACHE_HOME=.cache prisma migrate dev",
+    "rehearsal:backup-restore": "bash ops/wabp-backup-restore-rehearsal/run.sh",
     "start": "node dist/src/runtime/accountRuntime/main.js",
     "test:release-boundary": "node --test scripts/tests/release-image-manifest.test.mjs",
     "pretest": "npm run operator-console:build",

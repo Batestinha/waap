@@ -211,4 +211,7 @@ reports, image digests, and pre-cutover physical backups as one cutover record.
 Rollback is coordinated: stop all writers and restore the prior application
 images, WABP PostgreSQL snapshot, and gallery store set together. Do not run an
 older image against the migrated database and do not restore only one member of
-the capture epoch.
+the capture epoch. The WABP archive/restore order and executable disposable
+gate are documented in `docs/wabp-backup-restore-rehearsal.md`; Redis,
+whatsmeow SQL, runtime/auth trees, Tailscale identity, and externally owned
+Piwigo secret/config backups must belong to that same epoch.

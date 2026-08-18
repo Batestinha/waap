@@ -1,5 +1,10 @@
 # Restore Drill 2026-06-13
 
+> Historical evidence only. This drill restored the then-current PostgreSQL
+> dump, but it did not destroy and restore the later whatsmeow, Redis, Gallery
+> SQLite, runtime/auth, or Tailscale authorities. The current release gate is
+> [WABP coordinated backup and restore rehearsal](wabp-backup-restore-rehearsal.md).
+
 ## Result
 
 PASS. A backup archive created by `npm run backup` was restored into a temporary PostgreSQL database with `ON_ERROR_STOP=1`, sanity checks passed, and the temporary restore database was dropped.

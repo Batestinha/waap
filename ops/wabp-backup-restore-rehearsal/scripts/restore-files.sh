@@ -1,0 +1,32 @@
+#!/bin/sh
+set -eu
+
+backup_parent=${WABP_REHEARSAL_BACKUP_ROOT:-/rehearsal-output/extracted}
+set -- "${backup_parent}"/backup-*
+if [ "$#" -ne 1 ] || [ ! -d "$1" ]; then
+  echo "restore-files: expected exactly one extracted backup root" >&2
+  exit 1
+fi
+backup_root=$1
+
+restore_tree() {
+  source_path=$1
+  target_path=$2
+  test -d "${source_path}"
+  mkdir -p "${target_path}"
+  if [ -n "$(find "${target_path}" -mindepth 1 -maxdepth 1 -print -quit)" ]; then
+    echo "restore-files: target is not empty: ${target_path}" >&2
+    exit 1
+  fi
+  cp -a "${source_path}/." "${target_path}/"
+}
+
+restore_tree "${backup_root}/paths/app/data/wwebjs_auth" /app/data/wwebjs_auth
+restore_tree "${backup_root}/paths/app/data/baileys_auth" /app/data/baileys_auth
+restore_tree "${backup_root}/paths/app/data/operator-console-whatsapp-web" /app/data/operator-console-whatsapp-web
+restore_tree "${backup_root}/paths/app/data/media-storage" /app/data/media-storage
+restore_tree "${backup_root}/paths/app/data/plugin-installations" /app/data/plugin-installations
+restore_tree "${backup_root}/paths/app/data/tailscale-state" /app/data/tailscale-state
+restore_tree "${backup_root}/databases/plugin-sqlite" /app/data/plugin-databases
+
+printf '%s\n' '{"filesystemRestored":true,"authorities":7}'
