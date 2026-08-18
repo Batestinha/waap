@@ -15,6 +15,8 @@ describe('WABP backup/restore rehearsal policy', () => {
   const artifactVerifier = read('ops/wabp-backup-restore-rehearsal/scripts/verify-backup.mjs');
   const verifier = read('ops/wabp-backup-restore-rehearsal/scripts/verify.mjs');
   const report = read('ops/wabp-backup-restore-rehearsal/scripts/make-report.mjs');
+  const evidenceHandoff = read('ops/wabp-backup-restore-rehearsal/scripts/host-evidence-file.mjs');
+  const backupHandoff = read('ops/wabp-backup-restore-rehearsal/scripts/backup-and-handoff.mjs');
 
   it('has no host ports, live env loading, or external networks', () => {
     expect(compose).not.toMatch(/^\s*ports:/m);
@@ -29,6 +31,26 @@ describe('WABP backup/restore rehearsal policy', () => {
     expect(compose).toContain(':/rehearsal-output:Z');
     expect(compose).toContain(':/rehearsal-output:ro,Z');
     expect(compose).not.toContain('label=disable');
+  });
+
+  it('hands exact mode-0600 evidence to the validated non-root host owner', () => {
+    expect(run).toContain('umask 077');
+    expect(run).toContain('WABP_REHEARSAL_HOST_UID=$(id -u)');
+    expect(run).toContain('WABP_REHEARSAL_HOST_GID=$(id -g)');
+    expect(run).toContain("$(stat -c '%a' \"${ARTIFACT_DIR}\") != 700");
+    expect(compose).toContain('WABP_REHEARSAL_HOST_UID: ${WABP_REHEARSAL_HOST_UID:?');
+    expect(compose).toContain('WABP_REHEARSAL_HOST_GID: ${WABP_REHEARSAL_HOST_GID:?');
+    expect(seed).toContain('writeHostOwnedEvidenceFile(expectationsPath');
+    expect(verifier).toContain('writeHostOwnedEvidenceFile(outputPath');
+    expect(compose.match(/cap_add:\n(?:\s+- [A-Z_]+\n)*\s+- CHOWN/gu)).toHaveLength(5);
+    expect(backupHandoff).toContain('handoffExistingHostEvidenceFile(archivePath)');
+    expect(backupHandoff).toContain('handoffExistingHostEvidenceFile(checksumPath)');
+    expect(evidenceHandoff).toContain('constants.O_NOFOLLOW');
+    expect(evidenceHandoff).toContain('constants.O_EXCL');
+    expect(evidenceHandoff).toContain('metadata.nlink !== 1');
+    expect(evidenceHandoff).toContain('(metadata.mode & 0o777) !== 0o600');
+    expect(evidenceHandoff).not.toMatch(/0o6(?:4|6)4/u);
+    expect(run).not.toMatch(/sudo|chown\s+-R/u);
   });
 
   it('rehearses against the exact production database and cache images', () => {

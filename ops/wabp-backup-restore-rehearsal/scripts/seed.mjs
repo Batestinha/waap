@@ -6,6 +6,7 @@ import { chmod, mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
+import { writeHostOwnedEvidenceFile } from './host-evidence-file.mjs';
 
 const ACCOUNT_ID = 'account-rehearsal';
 const IDENTITY_ID = 'identity-rehearsal';
@@ -80,8 +81,7 @@ try {
     files
   };
   await mkdir(path.dirname(expectationsPath), { recursive: true });
-  await writeFile(expectationsPath, `${JSON.stringify(expectation, null, 2)}\n`, { mode: 0o600 });
-  await chmod(expectationsPath, 0o600);
+  await writeHostOwnedEvidenceFile(expectationsPath, `${JSON.stringify(expectation, null, 2)}\n`);
   process.stdout.write(`${JSON.stringify({ seeded: true, expectationsPath, authorities: 7 })}\n`);
 } finally {
   await Promise.allSettled([prisma.$disconnect(), redis.quit()]);

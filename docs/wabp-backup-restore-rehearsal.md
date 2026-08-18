@@ -14,6 +14,13 @@ cleanup, the gate validates both Compose and rehearsal ownership labels before
 removing any declared named volume left unattached by a failed one-off
 container.
 
+Root-only fixture and verification containers hand only their exact host-bound
+evidence files back to the validated numeric owner of the mode-0700 artifact
+directory. The handoff keeps each file mode 0600 and validates the artifact
+root, regular-file type, link count, inode, owner, and mode around an
+`O_NOFOLLOW` file-descriptor operation; it never recursively changes ownership
+or makes fixture material world-readable.
+
 ## Authority inventory
 
 | Authority | Owner and archive member | Restore proof |

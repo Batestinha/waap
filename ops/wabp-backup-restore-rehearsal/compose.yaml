@@ -33,6 +33,8 @@ x-app-tool: &app-tool
     BACKUP_INCLUDE_PATHS: /app/data/wwebjs_auth,/app/data/baileys_auth,/app/data/operator-console-whatsapp-web,/app/data/media-storage,/app/data/plugin-installations,/app/data/tailscale-state
     WABP_REHEARSAL_EXPECTATIONS_PATH: /rehearsal-output/source-expectations.json
     WABP_REHEARSAL_GIT_COMMIT: ${WABP_REHEARSAL_GIT_COMMIT:?WABP_REHEARSAL_GIT_COMMIT is required}
+    WABP_REHEARSAL_HOST_UID: ${WABP_REHEARSAL_HOST_UID:?WABP_REHEARSAL_HOST_UID is required}
+    WABP_REHEARSAL_HOST_GID: ${WABP_REHEARSAL_HOST_GID:?WABP_REHEARSAL_HOST_GID is required}
   volumes:
     - ../../ops/wabp-backup-restore-rehearsal/scripts:/rehearsal:ro,Z
     - ${WABP_REHEARSAL_ARTIFACT_DIR:?WABP_REHEARSAL_ARTIFACT_DIR is required}:/rehearsal-output:Z
@@ -109,9 +111,10 @@ services:
     <<: *app-tool
     user: root
     cap_add:
+      - CHOWN
       - DAC_OVERRIDE
       - DAC_READ_SEARCH
-    command: ["node", "/app/scripts/backup.mjs", "--reason=wabp-disposable-restore-rehearsal"]
+    command: ["node", "/rehearsal/backup-and-handoff.mjs"]
 
   restore-postgres:
     <<: *app-tool
@@ -155,6 +158,7 @@ services:
     <<: *app-tool
     user: root
     cap_add:
+      - CHOWN
       - DAC_OVERRIDE
       - DAC_READ_SEARCH
     command: ["node", "/rehearsal/verify.mjs"]

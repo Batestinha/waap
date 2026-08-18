@@ -3,9 +3,10 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
-import { chmod, readFile, readdir, stat, writeFile } from 'node:fs/promises';
+import { readFile, readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { writeHostOwnedEvidenceFile } from './host-evidence-file.mjs';
 
 const appRequire = createRequire('/app/package.json');
 const { DatabaseSync } = appRequire('node:sqlite');
@@ -50,8 +51,7 @@ try {
     files
   };
   const outputPath = '/rehearsal-output/restore-verification.json';
-  await writeFile(outputPath, `${JSON.stringify(evidence, null, 2)}\n`, { mode: 0o600 });
-  await chmod(outputPath, 0o600);
+  await writeHostOwnedEvidenceFile(outputPath, `${JSON.stringify(evidence, null, 2)}\n`);
   process.stdout.write(`${JSON.stringify({ verified: true, outputPath, authorities: 7 })}\n`);
 } finally {
   await Promise.allSettled([prisma.$disconnect(), redis.quit()]);

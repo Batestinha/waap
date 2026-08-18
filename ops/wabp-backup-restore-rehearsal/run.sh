@@ -14,7 +14,7 @@ if [[ ! ${PROJECT} =~ ^wabp-restore-rehearsal-[0-9]{14}-[0-9a-f]{4}$ ]]; then
   echo "Refusing unsafe rehearsal project name: ${PROJECT}" >&2
   exit 1
 fi
-for command in docker git node sha256sum tar; do
+for command in docker git id node sha256sum stat tar; do
   command -v "${command}" >/dev/null || { echo "Missing required command: ${command}" >&2; exit 1; }
 done
 if [[ -n $(git -C "${REPO_ROOT}" status --porcelain --untracked-files=normal) ]]; then
@@ -22,15 +22,30 @@ if [[ -n $(git -C "${REPO_ROOT}" status --porcelain --untracked-files=normal) ]]
   exit 1
 fi
 
+umask 077
 mkdir -p "${RUN_ROOT}" "${REPORT_DIR}"
 TEST_ROOT=$(mktemp -d "${RUN_ROOT}/${PROJECT}.XXXXXX")
 ARTIFACT_DIR=${TEST_ROOT}/artifacts
 mkdir -m 0700 "${ARTIFACT_DIR}"
+WABP_REHEARSAL_HOST_UID=$(id -u)
+WABP_REHEARSAL_HOST_GID=$(id -g)
+if [[ ! ${WABP_REHEARSAL_HOST_UID} =~ ^(0|[1-9][0-9]*)$ \
+  || ! ${WABP_REHEARSAL_HOST_GID} =~ ^(0|[1-9][0-9]*)$ \
+  || ${WABP_REHEARSAL_HOST_UID} -gt 4294967294 \
+  || ${WABP_REHEARSAL_HOST_GID} -gt 4294967294 \
+  || $(stat -c '%u' "${ARTIFACT_DIR}") != "${WABP_REHEARSAL_HOST_UID}" \
+  || $(stat -c '%g' "${ARTIFACT_DIR}") != "${WABP_REHEARSAL_HOST_GID}" \
+  || $(stat -c '%a' "${ARTIFACT_DIR}") != 700 ]]; then
+  echo "Refusing an invalid rehearsal artifact-root ownership boundary." >&2
+  exit 1
+fi
 
 export COMPOSE_PROJECT_NAME=${PROJECT}
 export WABP_REHEARSAL_APP_IMAGE=${PROJECT}-app:local
 export WABP_REHEARSAL_ARTIFACT_DIR=${ARTIFACT_DIR}
 export WABP_REHEARSAL_GIT_COMMIT
+export WABP_REHEARSAL_HOST_UID
+export WABP_REHEARSAL_HOST_GID
 WABP_REHEARSAL_GIT_COMMIT=$(git -C "${REPO_ROOT}" rev-parse HEAD)
 
 PROJECT_CLEANED=0
