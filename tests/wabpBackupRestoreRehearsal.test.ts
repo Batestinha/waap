@@ -125,6 +125,8 @@ describe('WABP backup/restore rehearsal policy', () => {
   });
 
   it('checks the restored identity, callback, idempotency, and storage invariants', () => {
+    expect(verifier).toContain('normalizeExactSqliteRow');
+    expect(verifier).toContain('restored Gallery upload batch');
     expect(verifier).toContain('PrismaPiwigoGalleryCallbackReceiptStore');
     expect(verifier).toContain("{ status: 'PROCESSED' }");
     expect(verifier).toContain('PiwigoGalleryCallbackReplayConflictError');

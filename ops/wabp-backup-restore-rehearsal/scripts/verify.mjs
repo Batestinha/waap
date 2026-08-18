@@ -7,6 +7,7 @@ import { readFile, readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { writeHostOwnedEvidenceFile } from './host-evidence-file.mjs';
+import { normalizeExactSqliteRow } from './sqlite-row-contract.mjs';
 
 const appRequire = createRequire('/app/package.json');
 const { DatabaseSync } = appRequire('node:sqlite');
@@ -208,18 +209,26 @@ async function verifyGallery(expected) {
       .map((row) => String(row.name));
     assert.deepEqual(migrations, expected.migrations);
     assert.equal(sha256Json(migrations), expected.migrationsSha256);
-    const batch = db.prepare(
-      'SELECT id, topomare_user_id, piwigo_user_id, status FROM gallery_upload_batches WHERE id = ?'
-    ).get(expected.batchId);
+    const batch = normalizeExactSqliteRow(
+      db.prepare(
+        'SELECT id, topomare_user_id, piwigo_user_id, status FROM gallery_upload_batches WHERE id = ?'
+      ).get(expected.batchId),
+      ['id', 'topomare_user_id', 'piwigo_user_id', 'status'],
+      'restored Gallery upload batch'
+    );
     assert.deepEqual(batch, {
       id: expected.batchId,
       topomare_user_id: expectations.platform.topomareUserId,
       piwigo_user_id: 42,
       status: 'completed'
     });
-    const file = db.prepare(
-      'SELECT message_id, upload_attempt_id, status FROM gallery_upload_batch_files WHERE batch_id = ?'
-    ).get(expected.batchId);
+    const file = normalizeExactSqliteRow(
+      db.prepare(
+        'SELECT message_id, upload_attempt_id, status FROM gallery_upload_batch_files WHERE batch_id = ?'
+      ).get(expected.batchId),
+      ['message_id', 'upload_attempt_id', 'status'],
+      'restored Gallery upload batch file'
+    );
     assert.deepEqual(file, {
       message_id: expected.messageId,
       upload_attempt_id: expected.uploadAttemptId,
