@@ -4,6 +4,10 @@ import { createHash } from 'node:crypto';
 import { lstat, mkdir, readFile, readdir, readlink, realpath, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import {
+  applyVerifiedBackupEntryModes,
+  normalizeBackupEntryMode
+} from '../../../scripts/lib/backup-entry-mode-contract.mjs';
 import { assertPostgresExtensionContract } from '../../../scripts/lib/postgres-extension-contract.mjs';
 
 const [archivePathInput, extractionParentInput, expectationsPathInput] = process.argv.slice(2);
@@ -50,7 +54,7 @@ await assertSafeExtractedTree(backupRoot, backupRoot);
 const manifestPath = path.join(backupRoot, 'manifest.json');
 const manifestBytes = await readFile(manifestPath);
 const manifest = JSON.parse(manifestBytes.toString('utf8'));
-if (manifest.backupVersion !== 2 || manifest.backupId !== rootName) {
+if (manifest.backupVersion !== 3 || manifest.backupId !== rootName) {
   throw new Error('Backup manifest version or ID is invalid.');
 }
 if (manifest.composeProjectName !== process.env.COMPOSE_PROJECT_NAME) {
@@ -65,8 +69,19 @@ for (const entry of manifest.files ?? []) {
   const filePath = path.join(backupRoot, ...entry.path.split('/'));
   const metadata = await lstat(filePath);
   if (entry.type === 'file') {
-    if (!metadata.isFile() || metadata.size !== entry.sizeBytes || await sha256File(filePath) !== entry.sha256) {
+    normalizeBackupEntryMode(entry.mode, `Backup manifest mode for ${entry.path}`);
+    if (
+      !metadata.isFile()
+      || metadata.nlink !== 1
+      || metadata.size !== entry.sizeBytes
+      || await sha256File(filePath) !== entry.sha256
+    ) {
       throw new Error(`Backup manifest digest mismatch: ${entry.path}`);
+    }
+  } else if (entry.type === 'directory') {
+    normalizeBackupEntryMode(entry.mode, `Backup manifest mode for ${entry.path}`);
+    if (!metadata.isDirectory()) {
+      throw new Error(`Backup manifest directory mismatch: ${entry.path}`);
     }
   } else if (entry.type === 'symlink') {
     if (!metadata.isSymbolicLink() || await readlink(filePath) !== entry.target) {
@@ -78,10 +93,12 @@ for (const entry of manifest.files ?? []) {
 }
 
 const actualEntries = await listTreeEntries(backupRoot, backupRoot);
-for (const entry of actualEntries.filter((candidate) => candidate.type !== 'directory')) {
+for (const entry of actualEntries) {
   if (entry.path === 'manifest.json') continue;
   if (!listedFiles.has(entry.path)) throw new Error(`Unmanifested backup entry: ${entry.path}`);
 }
+
+await applyVerifiedBackupEntryModes(backupRoot, [...listedFiles.values()]);
 
 const expectations = JSON.parse(await readFile(expectationsPath, 'utf8'));
 const postgresDumps = manifest.databases?.postgres?.dumps ?? [];
@@ -124,6 +141,7 @@ const evidence = {
   archiveSha256,
   manifestSha256: sha256(manifestBytes),
   manifestFileCount: manifest.files.length,
+  permissionContract: 'manifest-v3-exact-posix-mode',
   postgresAuthorities: postgresDumps.map((entry) => entry.id),
   postgresExtensions,
   redisIncluded: true,

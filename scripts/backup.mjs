@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import {
   cpSync,
   createReadStream,
+  chmodSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -17,6 +18,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { loadSelectedEnv } from './operator-console-lib.mjs';
+import { captureBackupEntryMode } from './lib/backup-entry-mode-contract.mjs';
 import { normalizePostgresExtensionNames } from './lib/postgres-extension-contract.mjs';
 
 const DEFAULT_BACKUP_DIR = '/app/backups';
@@ -179,12 +181,48 @@ function copyIfPresent(sourcePath, targetRoot, copiedPaths, backupRoot) {
     dereference: false,
     errorOnExist: false,
     force: true,
-    preserveTimestamps: true
+    preserveTimestamps: true,
+    verbatimSymlinks: true
   });
+  synchronizeCopiedEntryModes(absoluteSource, targetPath);
   copiedPaths.push({
     sourcePath,
     archivePath: toArchivePath(relative(targetRoot, targetPath))
   });
+}
+
+function synchronizeCopiedEntryModes(sourcePath, targetPath) {
+  const source = lstatSync(sourcePath);
+  const target = lstatSync(targetPath);
+  if (source.isSymbolicLink()) {
+    if (!target.isSymbolicLink() || readlinkSync(sourcePath) !== readlinkSync(targetPath)) {
+      throw new Error(`Backup symbolic-link copy changed its target: ${sourcePath}`);
+    }
+    return;
+  }
+  if (source.isDirectory()) {
+    if (!target.isDirectory()) {
+      throw new Error(`Backup directory copy changed entry type: ${sourcePath}`);
+    }
+    const sourceNames = readdirSync(sourcePath).sort();
+    const targetNames = readdirSync(targetPath).sort();
+    if (JSON.stringify(sourceNames) !== JSON.stringify(targetNames)) {
+      throw new Error(`Backup directory copy changed its entry set: ${sourcePath}`);
+    }
+    for (const entryName of sourceNames) {
+      synchronizeCopiedEntryModes(join(sourcePath, entryName), join(targetPath, entryName));
+    }
+    chmodSync(targetPath, captureBackupEntryMode(source, `Backup source directory ${sourcePath}`));
+    return;
+  }
+  if (source.isFile()) {
+    if (!target.isFile() || source.nlink !== 1 || target.nlink !== 1) {
+      throw new Error(`Backup regular-file copy is unsafe: ${sourcePath}`);
+    }
+    chmodSync(targetPath, captureBackupEntryMode(source, `Backup source file ${sourcePath}`));
+    return;
+  }
+  throw new Error(`Backup source contains an unsupported filesystem entry: ${sourcePath}`);
 }
 
 function assertPathCanBeIncluded(sourcePath, backupRoot) {
@@ -558,6 +596,12 @@ async function collectFileManifestEntries(root, current, files) {
       continue;
     }
     if (entry.isDirectory()) {
+      const stat = lstatSync(path);
+      files.push({
+        path: archivePath,
+        type: 'directory',
+        mode: captureBackupEntryMode(stat, `Backup directory ${archivePath}`)
+      });
       await collectFileManifestEntries(root, path, files);
       continue;
     }
@@ -572,17 +616,17 @@ async function collectFileManifestEntries(root, current, files) {
       continue;
     }
     if (!stat.isFile()) {
-      files.push({
-        path: archivePath,
-        type: 'other'
-      });
-      continue;
+      throw new Error(`Backup contains an unsupported filesystem entry: ${archivePath}`);
+    }
+    if (stat.nlink !== 1) {
+      throw new Error(`Backup file must have exactly one link: ${archivePath}`);
     }
 
     files.push({
       path: archivePath,
       type: 'file',
       sizeBytes: stat.size,
+      mode: captureBackupEntryMode(stat, `Backup file ${archivePath}`),
       sha256: await sha256File(path)
     });
   }
@@ -655,7 +699,7 @@ async function main() {
       join(stagingDir, 'manifest.json'),
       `${JSON.stringify(
         {
-          backupVersion: 2,
+          backupVersion: 3,
           backupId,
           createdAt: new Date().toISOString(),
           reason: args.reason,

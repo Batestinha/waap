@@ -1,4 +1,4 @@
-import { chmod, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import os from 'node:os';
@@ -120,6 +120,12 @@ describe('backup script', () => {
       'events.sqlite'
     );
     await createSqliteDatabase(pluginDatabasePath);
+    const retainedMediaDir = path.join(fixture.mediaDir, 'gallery', 'profile-a');
+    const retainedMediaPath = path.join(retainedMediaDir, 'original.jpg');
+    await mkdir(retainedMediaDir, { recursive: true, mode: 0o700 });
+    await writeFile(retainedMediaPath, 'retained-media', { mode: 0o600 });
+    await chmod(retainedMediaDir, 0o750);
+    await chmod(retainedMediaPath, 0o640);
 
     const result = runBackup(fixture, 'postgresql://backup_user:backup-pass@localhost:5432/backup_db?schema=public', {
       BACKUP_INCLUDE_REDIS: 'true',
@@ -167,7 +173,23 @@ describe('backup script', () => {
       }
     ]);
     expect(manifest.files.some((entry: { path: string }) => entry.path === 'databases/redis/dump.rdb')).toBe(true);
+    expect(manifest.backupVersion).toBe(3);
+    expect(manifest.files).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        path: expect.stringMatching(/paths\/.+\/gallery\/profile-a$/),
+        type: 'directory',
+        mode: 0o750
+      }),
+      expect.objectContaining({
+        path: expect.stringMatching(/paths\/.+\/gallery\/profile-a\/original\.jpg$/),
+        type: 'file',
+        mode: 0o640
+      })
+    ]));
     expect(existsSync(path.join(rootDir, 'databases/plugin-sqlite/profile-a/official.community-events/events.sqlite'))).toBe(true);
+    expect((await stat(path.join(rootDir, ...manifest.files.find(
+      (entry: { path: string }) => entry.path.endsWith('/gallery/profile-a/original.jpg')
+    ).path.split('/')))).mode & 0o777).toBe(0o640);
   });
 });
 

@@ -17,6 +17,7 @@ describe('WABP backup/restore rehearsal policy', () => {
   const report = read('ops/wabp-backup-restore-rehearsal/scripts/make-report.mjs');
   const evidenceHandoff = read('ops/wabp-backup-restore-rehearsal/scripts/host-evidence-file.mjs');
   const backupHandoff = read('ops/wabp-backup-restore-rehearsal/scripts/backup-and-handoff.mjs');
+  const modeContract = read('scripts/lib/backup-entry-mode-contract.mjs');
 
   it('has no host ports, live env loading, or external networks', () => {
     expect(compose).not.toMatch(/^\s*ports:/m);
@@ -110,6 +111,13 @@ describe('WABP backup/restore rehearsal policy', () => {
     }
     expect(restoreFiles).toContain('/app/data/plugin-databases');
     expect(productionCompose).toContain('tailscale-state:/app/data/tailscale-state:ro');
+    expect(backup).toContain('backupVersion: 3');
+    expect(backup).toContain('captureBackupEntryMode');
+    expect(artifactVerifier).toContain('applyVerifiedBackupEntryModes');
+    expect(artifactVerifier).toContain("permissionContract: 'manifest-v3-exact-posix-mode'");
+    expect(modeContract).toContain('constants.O_NOFOLLOW');
+    expect(modeContract).toContain('beforeHandle.nlink !== 1');
+    expect(modeContract).toContain('pathDepth(right.path) - pathDepth(left.path)');
   });
 
   it('captures the actual PostgreSQL extension contract and proves it after restore', () => {

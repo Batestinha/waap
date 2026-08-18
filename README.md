@@ -424,7 +424,7 @@ Create an on-demand backup:
 docker compose run --rm operator-console npm run backup
 ```
 
-Backups are written to `BACKUP_DIR` as timestamped `.tar.gz` archives plus a `.sha256` sidecar. Each archive contains a manifest with per-file checksums, PostgreSQL custom-format dumps, a Redis RDB snapshot, plugin SQLite backups, and the configured container runtime paths. Before a schema-scoped PostgreSQL dump, the backup inventories the database's installed non-system extensions and selects only those actually present; an inventory failure aborts the backup. The manifest records that exact extension set so restore verification can reject omitted or unexpected extensions. The archive layout is:
+Backups are written to `BACKUP_DIR` as timestamped `.tar.gz` archives plus a `.sha256` sidecar. Each archive contains a version-3 manifest with per-entry checksums and exact non-special POSIX permission modes, PostgreSQL custom-format dumps, a Redis RDB snapshot, plugin SQLite backups, and the configured container runtime paths. Restore verification extracts restrictively, validates every entry, then reapplies the recorded regular-file and directory modes through no-follow descriptors before any state is restored. Before a schema-scoped PostgreSQL dump, the backup inventories the database's installed non-system extensions and selects only those actually present; an inventory failure aborts the backup. The manifest records that exact extension set so restore verification can reject omitted or unexpected extensions. The archive layout is:
 
 - `databases/postgres/platform.pgdump`: Prisma/platform schema from `DATABASE_URL`.
 - `databases/postgres/whatsmeow.pgdump`: whatsmeow SQL store schema when present.
