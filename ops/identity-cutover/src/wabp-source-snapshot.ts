@@ -60,8 +60,9 @@ export interface WabpSnapshotPermissionOverrideRow {
 
 /**
  * The adapter declares which identity/scope pairs are relevant to the Piwigo
- * reconciliation and supplies every persisted alias for that pair. Raw JIDs
- * exist only in this in-memory source shape and are never returned.
+ * reconciliation and supplies the unique canonical join aliases derived from
+ * its receipt-bound raw evidence. Raw JIDs exist only in this in-memory source
+ * shape and are never returned.
  */
 export interface WabpSnapshotPiwigoScopeBindingRow {
   identityId: string;

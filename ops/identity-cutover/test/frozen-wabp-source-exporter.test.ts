@@ -6,6 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import type { PrismaClient } from '@prisma/client';
 import {
   CaptureEpochManifestV1Schema,
+  WabpIdentitySourceSnapshotV1Schema,
   canonicalJson
 } from '@topomare/contracts';
 import {
@@ -13,6 +14,7 @@ import {
   computeFrozenWabpSourceReceipts,
   exportFrozenWabpSource
 } from '../src/frozen-wabp-source-exporter.js';
+import { createPiwigoJoinToken } from '../src/wabp-source-snapshot.js';
 import {
   parseReceiptCliArguments,
   runReceiptCli
@@ -25,8 +27,15 @@ import {
 const temporaryDirectories: string[] = [];
 const accountId = 'account-alpha';
 const identityId = 'identity-alpha';
+const otherIdentityId = 'identity-beta';
 const scopeId = 'scope-alpha';
 const rawJid = '351000000001@c.us';
+const legacyRawJid = '351000000001@s.whatsapp.net';
+const rawLidJid = '987654321@lid';
+const devicePhoneJid = '351000000001:7@c.us';
+const deviceLegacyPhoneJid = '351000000001:8@s.whatsapp.net';
+const deviceLidJid = '987654321:9@lid';
+const reconciliationHmacKey = Buffer.alloc(32, 0x11);
 const migrations = [
   '001_init.sql', '002_delivery_durability.sql', '003_upload_idempotency.sql',
   '004_announcement_recovery.sql', '005_collection_inbox.sql', '006_album_sources.sql',
@@ -52,7 +61,7 @@ describe('concrete frozen WABP source exporter', () => {
       galleryRoot,
       captureEpochManifestCanonicalPayload: manifestPayload,
       providerNamespace: 'wabp-production',
-      reconciliationHmacKey: Buffer.alloc(32, 0x11)
+      reconciliationHmacKey
     });
     expect(result.postgresReceiptSha256).toBe(receipts.postgresReceiptSha256);
     expect(result.galleryReceiptSha256).toBe(receipts.galleryReceiptSha256);
@@ -62,6 +71,114 @@ describe('concrete frozen WABP source exporter', () => {
     expect(evidence.piwigoScopeAliases).toHaveLength(1);
     expect(result.evidenceCanonicalPayload).not.toContain(rawJid);
     expect(result.evidenceCanonicalPayload).not.toMatch(/displayName|phone|email/iu);
+  });
+
+  it('projects strict device evidence through exact bases and deduplicates aliases only inside one identity and scope', async () => {
+    const galleryRoot = await galleryStore({
+      actorWid: devicePhoneJid,
+      linkedWid: rawJid
+    });
+    const rows = postgresRows();
+    rows.identities[0]!.aliases = [
+      { wid: legacyRawJid },
+      { wid: rawLidJid },
+      { wid: devicePhoneJid },
+      { wid: deviceLegacyPhoneJid },
+      { wid: deviceLidJid }
+    ];
+    const db = fakeDatabase([rows, rows, rows]);
+    const receipts = await computeFrozenWabpSourceReceipts({ db, galleryRoot });
+    const result = await exportFrozenWabpSource({
+      db,
+      galleryRoot,
+      captureEpochManifestCanonicalPayload: canonicalJson(manifestFor(receipts)),
+      providerNamespace: 'wabp-production',
+      reconciliationHmacKey
+    });
+    const evidence = WabpIdentitySourceSnapshotV1Schema.parse(
+      JSON.parse(result.evidenceCanonicalPayload)
+    );
+    expect(evidence.piwigoScopeAliases.map((alias) => alias.piwigoJoinToken)).toEqual([
+      createPiwigoJoinToken(reconciliationHmacKey, {
+        scopeId,
+        wabpCanonicalJid: rawJid
+      }),
+      createPiwigoJoinToken(reconciliationHmacKey, {
+        scopeId,
+        wabpCanonicalJid: rawLidJid
+      })
+    ].sort());
+    expect(result.evidenceCanonicalPayload).not.toContain(rawJid);
+    expect(result.evidenceCanonicalPayload).not.toContain(rawLidJid);
+    expect(result.evidenceCanonicalPayload).not.toContain(devicePhoneJid);
+
+    const exactOnlyRows = postgresRows();
+    exactOnlyRows.identities[0]!.aliases = [
+      { wid: legacyRawJid },
+      { wid: rawLidJid }
+    ];
+    const exactOnlyReceipts = await computeFrozenWabpSourceReceipts({
+      db: fakeDatabase([exactOnlyRows]),
+      galleryRoot
+    });
+    expect(receipts.postgresReceiptSha256).not.toBe(exactOnlyReceipts.postgresReceiptSha256);
+
+    const changedGalleryRoot = await galleryStore({
+      actorWid: '351000000001:77@c.us',
+      linkedWid: rawJid
+    });
+    const changedGalleryReceipts = await computeFrozenWabpSourceReceipts({
+      db: fakeDatabase([rows]),
+      galleryRoot: changedGalleryRoot
+    });
+    expect(receipts.galleryReceiptSha256).not.toBe(changedGalleryReceipts.galleryReceiptSha256);
+  });
+
+  it('rejects device evidence without its exact same-server identity base and all non-v1 aliases', async () => {
+    const galleryRoot = await galleryStore();
+    for (const unsupportedAlias of [
+      deviceLidJid,
+      deviceLegacyPhoneJid,
+      '351000000001:device@c.us',
+      ` ${rawJid}`
+    ]) {
+      const rows = postgresRows();
+      rows.identities[0]!.aliases = [{ wid: unsupportedAlias }];
+      const receipts = await computeFrozenWabpSourceReceipts({
+        db: fakeDatabase([rows]),
+        galleryRoot
+      });
+      await expect(exportFrozenWabpSource({
+        db: fakeDatabase([rows, rows]),
+        galleryRoot,
+        captureEpochManifestCanonicalPayload: canonicalJson(manifestFor(receipts)),
+        providerNamespace: 'wabp-production',
+        reconciliationHmacKey
+      })).rejects.toThrow(/exact same-identity base/u);
+    }
+  });
+
+  it('retains the generic cross-identity canonical-alias ambiguity failure', async () => {
+    const galleryRoot = await galleryStore();
+    const rows = postgresRows();
+    rows.identities.push({ id: otherIdentityId, wid: legacyRawJid, aliases: [] });
+    rows.accessRecords.push({
+      identityId: otherIdentityId,
+      scopeId,
+      plane: 'GROUP_MEMBER',
+      sourceKind: 'MANAGED_GROUP_MEMBER'
+    });
+    const receipts = await computeFrozenWabpSourceReceipts({
+      db: fakeDatabase([rows]),
+      galleryRoot
+    });
+    await expect(exportFrozenWabpSource({
+      db: fakeDatabase([rows, rows]),
+      galleryRoot,
+      captureEpochManifestCanonicalPayload: canonicalJson(manifestFor(receipts)),
+      providerNamespace: 'wabp-production',
+      reconciliationHmacKey
+    })).rejects.toMatchObject({ code: 'ALIAS_AMBIGUITY' });
   });
 
   it('fails closed when PostgreSQL drifts between its two complete passes', async () => {
@@ -76,7 +193,7 @@ describe('concrete frozen WABP source exporter', () => {
       galleryRoot,
       captureEpochManifestCanonicalPayload: canonicalJson(manifestFor(receipts)),
       providerNamespace: 'wabp-production',
-      reconciliationHmacKey: Buffer.alloc(32, 0x11)
+      reconciliationHmacKey
     })).rejects.toThrow(/drifted/u);
   });
 
@@ -94,7 +211,7 @@ describe('concrete frozen WABP source exporter', () => {
       galleryRoot,
       captureEpochManifestCanonicalPayload: canonicalJson(manifest),
       providerNamespace: 'wabp-production',
-      reconciliationHmacKey: Buffer.alloc(32, 0x11)
+      reconciliationHmacKey
     })).rejects.toThrow(/receipts/u);
   });
 
@@ -204,7 +321,11 @@ describe('freeze-receipt CLI boundary', () => {
 
 function postgresRows() {
   return {
-    identities: [{ id: identityId, wid: rawJid, aliases: [] }],
+    identities: [{
+      id: identityId,
+      wid: rawJid,
+      aliases: [] as Array<{ wid: string }>
+    }],
     accounts: [{ id: accountId, identityId }],
     scopes: [{
       id: scopeId,
@@ -215,7 +336,12 @@ function postgresRows() {
     subowners: [],
     roleAssignments: [],
     permissionOverrides: [],
-    accessRecords: [],
+    accessRecords: [] as Array<{
+      identityId: string;
+      scopeId: string | null;
+      plane: string;
+      sourceKind: string;
+    }>,
     pluginIdentityConfigs: []
   };
 }
@@ -259,7 +385,10 @@ function manifestFor(receipts: {
   });
 }
 
-async function galleryStore(): Promise<string> {
+async function galleryStore(input: {
+  actorWid?: string;
+  linkedWid?: string | null;
+} = {}): Promise<string> {
   const root = await privateDirectory();
   const pluginDirectory = join(root, accountId, 'official.piwigo-gallery');
   await mkdir(pluginDirectory, { recursive: true });
@@ -287,7 +416,13 @@ async function galleryStore(): Promise<string> {
       `INSERT INTO gallery_upload_batches
        (id, scope_id, actor_identity_id, actor_wid, piwigo_linked_wid)
        VALUES (?, ?, ?, ?, ?)`
-    ).run('batch-one', scopeId, identityId, rawJid, rawJid);
+    ).run(
+      'batch-one',
+      scopeId,
+      identityId,
+      input.actorWid ?? rawJid,
+      input.linkedWid === undefined ? rawJid : input.linkedWid
+    );
     db.prepare(
       'INSERT INTO receipt_exactness (exact_integer, exact_blob) VALUES (?, ?)'
     ).run(9_007_199_254_740_993n, Buffer.from([0x00, 0xff]));

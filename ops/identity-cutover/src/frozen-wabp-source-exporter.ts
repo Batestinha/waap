@@ -23,6 +23,8 @@ import {
 const GALLERY_PLUGIN_ID = 'official.piwigo-gallery';
 const GALLERY_DATABASE_NAME = 'gallery.sqlite';
 const STABLE_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,254}$/u;
+const DEVICE_PHONE_JID = /^([0-9]{7,15}):[0-9]+@(c\.us|s\.whatsapp\.net)$/u;
+const DEVICE_LID_JID = /^([0-9]{1,30}):[0-9]+@lid$/u;
 const EXPECTED_GALLERY_MIGRATIONS = [
   '001_init.sql',
   '002_delivery_durability.sql',
@@ -574,12 +576,61 @@ function sourceRowsFromFrozenState(
     piwigoScopeBindings: [...bindings.values()].map((binding) => ({
       identityId: binding.identityId,
       scopeId: binding.scopeId,
-      jidAliases: [...binding.jidAliases].sort((left, right) => left.localeCompare(right)),
+      jidAliases: canonicalMigrationAliases(
+        binding.jidAliases,
+        identityAliases.get(binding.identityId) ?? []
+      ),
       provenance: [...binding.provenance.entries()]
         .sort(([left], [right]) => left.localeCompare(right))
         .map(([, value]) => value)
     }))
   };
+}
+
+/**
+ * Convert one already-correlated identity/scope binding into the exact v1 join
+ * aliases. Raw PostgreSQL aliases and raw Gallery rows remain committed by the
+ * two logical source receipts; this projection only controls which values may
+ * enter the cross-service HMAC join.
+ *
+ * Multi-device transport addresses are not v1 join identities. They are
+ * accepted as redundant source evidence only when their exact, same-server
+ * base address is independently persisted on the same WaIdentity. Exact v1
+ * aliases that collapse (notably c.us and s.whatsapp.net) are deduplicated only
+ * inside this one stable identity/scope pair. The generic snapshot builder
+ * still detects ambiguity between different identities.
+ */
+function canonicalMigrationAliases(
+  bindingAliases: ReadonlySet<string>,
+  persistedIdentityAliases: readonly string[]
+): string[] {
+  const persisted = new Set(persistedIdentityAliases);
+  const canonicalAliases = new Set<string>();
+
+  for (const rawAlias of [...bindingAliases].sort((left, right) => left.localeCompare(right))) {
+    let joinAlias = rawAlias;
+    try {
+      joinAlias = canonicalizeWabpPrivateUserJidV1(rawAlias);
+    } catch {
+      const baseAlias = strictDeviceBaseAlias(rawAlias);
+      if (baseAlias === null || !persisted.has(baseAlias)) {
+        throw new FrozenWabpSourceExportError(
+          'A Piwigo-relevant WABP alias is not canonical v1 evidence or a strict device alias with an exact same-identity base.'
+        );
+      }
+      joinAlias = baseAlias;
+    }
+    canonicalAliases.add(canonicalizeWabpPrivateUserJidV1(joinAlias));
+  }
+
+  return [...canonicalAliases].sort((left, right) => left.localeCompare(right));
+}
+
+function strictDeviceBaseAlias(value: string): string | null {
+  const phone = DEVICE_PHONE_JID.exec(value);
+  if (phone !== null) return `${phone[1]}@${phone[2]}`;
+  const lid = DEVICE_LID_JID.exec(value);
+  return lid === null ? null : `${lid[1]}@lid`;
 }
 
 function validateCrossStoreRelations(

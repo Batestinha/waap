@@ -25,6 +25,12 @@ Raw WhatsApp JIDs are canonicalized in memory with the repository's v1 private
 user-JID canonicalizer and emitted only as the contract's deterministic
 HMAC-SHA-256 join tokens. Evidence contains stable WABP identity, scope, and
 account IDs, never raw JIDs, display names, phone numbers, or email addresses.
+Both logical receipts still commit every raw PostgreSQL alias and Gallery row.
+The concrete adapter treats a strict numeric device-suffixed address as
+redundant evidence only when the exact same-server base address is persisted on
+the same stable WABP identity. It then deduplicates equivalent v1 aliases only
+within that identity and scope; cross-identity canonical ambiguity remains a
+hard export failure.
 
 ## Prerequisites
 
