@@ -3,7 +3,7 @@
 The WABP operator console implements the Topomare operator-console v1 session
 contract introduced by Topomare platform commit `4973fcb` (equivalent contract
 commit `3dd7104`). The canonical browser origin is fixed at
-`https://wabpconsole.topomare.de`. One exact preconfigured
+`https://wabp.topomare.de`. One exact preconfigured
 `https://*.ts.net` origin is supported as an alternate; it does not replace the
 canonical origin.
 
@@ -37,8 +37,8 @@ rejected.
 ## Required configuration
 
 ```env
-TOPOMARE_OPERATOR_CONSOLE_ORIGIN=https://wabpconsole.topomare.de
-TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN=https://wa-bot-operator-console.example.ts.net
+TOPOMARE_OPERATOR_CONSOLE_ORIGIN=https://wabp.topomare.de
+TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN=https://wa-bot-operator-console.tailfc55f6.ts.net
 TOPOMARE_OPERATOR_CONSOLE_OWNER_USER_ID=<sole owner UUID>
 TOPOMARE_OPERATOR_CONSOLE_SESSION_URL=https://<central-api>/v1/integrations/operator-console/session
 TOPOMARE_OPERATOR_CONSOLE_SESSION_TIMEOUT_MS=3000

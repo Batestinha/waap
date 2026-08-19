@@ -313,7 +313,7 @@ interface SurfaceCounts {
   popovers: number;
 }
 
-const CANONICAL_OPERATOR_CONSOLE_ORIGIN = 'https://wabpconsole.topomare.de';
+const CANONICAL_OPERATOR_CONSOLE_ORIGIN = 'https://wabp.topomare.de';
 const DEFAULT_DURATION_MS = 5 * 60 * 1000;
 const DEFAULT_PAGE_DWELL_MS = 1000;
 const DEFAULT_INTERACTION_DELAY_MS = 75;

@@ -45,7 +45,7 @@ import { IdentityAddressTestDouble } from './identityAddressTestDouble';
 
 const tempDirs: string[] = [];
 const TEST_CONSOLE_OWNER_USER_ID = '018fd3dd-7f55-7c33-b2c7-66c6f7f14d2a';
-const TEST_CONSOLE_CANONICAL_ORIGIN = 'https://wabpconsole.topomare.de';
+const TEST_CONSOLE_CANONICAL_ORIGIN = 'https://wabp.topomare.de';
 const TEST_CONSOLE_TAILSCALE_ORIGIN = 'https://wa-bot-operator-console.example.ts.net';
 const TEST_TOPOMARE_SESSION = 's'.repeat(43);
 const TEST_TOPOMARE_CSRF = 'c'.repeat(43);
@@ -899,7 +899,7 @@ describe('operator console', () => {
     const unauthenticated = await server.inject({
       method: 'GET',
       url: '/api/v1/operator-console/manifest',
-      headers: { host: 'wabpconsole.topomare.de' }
+      headers: { host: 'wabp.topomare.de' }
     });
     const response = await server.inject({
       method: 'GET',
@@ -1018,7 +1018,7 @@ describe('operator console', () => {
     const unauthenticatedManifest = await server.inject({
       method: 'GET',
       url: '/api/v1/operator-console/manifest',
-      headers: { host: 'wabpconsole.topomare.de' }
+      headers: { host: 'wabp.topomare.de' }
     });
     const manifest = await server.inject({
       method: 'GET',
@@ -1052,8 +1052,8 @@ describe('operator console', () => {
       operations: {} as never
     });
 
-    const loginResponse = await server.inject({ method: 'GET', url: '/login', headers: { host: 'wabpconsole.topomare.de' } });
-    const shellResponse = await server.inject({ method: 'GET', url: '/', headers: { host: 'wabpconsole.topomare.de' } });
+    const loginResponse = await server.inject({ method: 'GET', url: '/login', headers: { host: 'wabp.topomare.de' } });
+    const shellResponse = await server.inject({ method: 'GET', url: '/', headers: { host: 'wabp.topomare.de' } });
     await server.close();
 
     expect(loginResponse.statusCode).toBe(200);
@@ -2086,7 +2086,7 @@ describe('operator console', () => {
       operations: {} as never
     });
 
-    const hostHeaders = { host: 'wabpconsole.topomare.de' };
+    const hostHeaders = { host: 'wabp.topomare.de' };
     const html = await server.inject({ method: 'GET', url: '/', headers: hostHeaders });
     const jsAsset = html.body.match(/src="([^"]+\.js)"/)?.[1];
     const cssAsset = html.body.match(/href="([^"]+\.css)"/)?.[1];
@@ -3527,7 +3527,7 @@ describe('operator console', () => {
     const response = await server.inject({
       method: 'GET',
       url: '/api/v1/plugins/official.community-events/calendar/runtime-1/scope-1/events.ics?token=calendar-token',
-      headers: { host: 'wabpconsole.topomare.de' }
+      headers: { host: 'wabp.topomare.de' }
     });
     await server.close();
 

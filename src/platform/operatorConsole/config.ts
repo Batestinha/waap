@@ -3,7 +3,7 @@ import { z } from 'zod';
 import type { OperatorConsoleConfig } from './types';
 import { parseBoolean, parsePort, parsePositiveInt } from './envFile';
 
-export const WABP_CONSOLE_CANONICAL_ORIGIN = 'https://wabpconsole.topomare.de' as const;
+export const WABP_CONSOLE_CANONICAL_ORIGIN = 'https://wabp.topomare.de' as const;
 export const OPERATOR_CONSOLE_SESSION_PATH = '/v1/integrations/operator-console/session' as const;
 
 const exactHttpsOriginSchema = z.string().url().superRefine((value, context) => {

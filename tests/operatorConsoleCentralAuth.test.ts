@@ -3,7 +3,7 @@ import { OperatorConsoleAuth } from '../src/platform/operatorConsole/auth';
 import { loadOperatorConsoleConfig } from '../src/platform/operatorConsole/config';
 import { createOperatorConsoleServer } from '../src/platform/operatorConsole/server';
 
-const canonicalOrigin = 'https://wabpconsole.topomare.de';
+const canonicalOrigin = 'https://wabp.topomare.de';
 const tailscaleOrigin = 'https://wa-bot-operator-console.example.ts.net';
 const ownerUserId = '018fd3dd-7f55-7c33-b2c7-66c6f7f14d2a';
 const sessionToken = 's'.repeat(43);
@@ -14,7 +14,7 @@ describe('operator-console central authorization boundary', () => {
     const config = testConfig();
     const projectionFetch = vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
       const headers = new Headers(init?.headers);
-      expect(headers.get('host')).toBe('wabpconsole.topomare.de');
+      expect(headers.get('host')).toBe('wabp.topomare.de');
       expect(headers.get('cookie')).toBe(`__Host-topomare-session=${sessionToken}`);
       expect(headers.get('cookie')).not.toContain('topomare-csrf');
       expect(init).toMatchObject({ method: 'GET', cache: 'no-store', redirect: 'error' });
@@ -170,7 +170,7 @@ describe('operator-console central authorization boundary', () => {
       method: 'GET',
       url: '/api/v1/auth/callback?state=state-1&code=code-1',
       headers: {
-        host: 'wabpconsole.topomare.de',
+        host: 'wabp.topomare.de',
         cookie: `__Host-topomare-login=${'l'.repeat(43)}`,
         'sec-fetch-site': 'cross-site',
         'sec-fetch-mode': 'cors',
@@ -191,7 +191,7 @@ describe('operator-console central authorization boundary', () => {
       method: 'GET',
       url: '/',
       headers: {
-        host: 'wabpconsole.topomare.de',
+        host: 'wabp.topomare.de',
         'sec-fetch-site': 'same-site',
         'sec-fetch-mode': 'navigate',
         'sec-fetch-dest': 'document'
@@ -211,7 +211,7 @@ describe('operator-console central authorization boundary', () => {
       method: 'POST',
       url: '/api/v1/auth/logout',
       headers: {
-        host: 'wabpconsole.topomare.de',
+        host: 'wabp.topomare.de',
         origin: canonicalOrigin,
         cookie: `__Host-topomare-session=${sessionToken}`
       }
@@ -220,7 +220,7 @@ describe('operator-console central authorization boundary', () => {
       method: 'POST',
       url: '/api/v1/auth/login?returnTo=%2F',
       headers: {
-        host: 'wabpconsole.topomare.de',
+        host: 'wabp.topomare.de',
         origin: canonicalOrigin
       }
     });
@@ -251,7 +251,7 @@ describe('operator-console central authorization boundary', () => {
       method: 'GET',
       url: '/api/v1/auth/login?returnTo=%2F',
       headers: {
-        host: 'wabpconsole.topomare.de',
+        host: 'wabp.topomare.de',
         origin: canonicalOrigin,
         'sec-fetch-site': 'same-origin'
       }
@@ -272,7 +272,7 @@ describe('operator-console central authorization boundary', () => {
     const response = await server.inject({
       method: 'GET',
       url: `${url}?token=former-admin-token`,
-      headers: { host: 'wabpconsole.topomare.de' }
+      headers: { host: 'wabp.topomare.de' }
     });
     await server.close();
 
@@ -293,7 +293,7 @@ describe('operator-console central authorization boundary', () => {
 
     expect((await request({
       ...authenticatedHeaders(canonicalOrigin),
-      origin: 'https://wabpconsole.topomare.de.evil.example'
+      origin: 'https://wabp.topomare.de.evil.example'
     })).statusCode).toBe(403);
     expect((await request({
       ...authenticatedHeaders(canonicalOrigin),
@@ -307,7 +307,7 @@ describe('operator-console central authorization boundary', () => {
     expect((await request(authenticatedHeaders(tailscaleOrigin))).statusCode).toBe(503);
     expect((await request({
       ...authenticatedHeaders(canonicalOrigin),
-      host: 'wabpconsole.topomare.de.evil.example'
+      host: 'wabp.topomare.de.evil.example'
     })).statusCode).toBe(400);
     await server.close();
   });

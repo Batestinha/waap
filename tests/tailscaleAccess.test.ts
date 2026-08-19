@@ -14,7 +14,7 @@ describe('tailscale operator-console access', () => {
 
   it('uses the preconfigured Tailscale alternate without mutating the central origin set', async () => {
     const repoRoot = makeTempDir();
-    const canonicalOrigin = 'https://wabpconsole.topomare.de';
+    const canonicalOrigin = 'https://wabp.topomare.de';
     const tailscaleOrigin = 'https://wa-bot-operator-console.example.ts.net';
     const initialEnvText = [
       'OPERATOR_CONSOLE_HOST=0.0.0.0',
@@ -165,7 +165,7 @@ describe('tailscale operator-console access', () => {
     const config = loadOperatorConsoleConfig({
       repoRoot,
       env: {
-        TOPOMARE_OPERATOR_CONSOLE_ORIGIN: 'https://wabpconsole.topomare.de',
+        TOPOMARE_OPERATOR_CONSOLE_ORIGIN: 'https://wabp.topomare.de',
         TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN: configuredOrigin,
         TOPOMARE_OPERATOR_CONSOLE_OWNER_USER_ID: '018fd3dd-7f55-7c33-b2c7-66c6f7f14d2a',
         TOPOMARE_OPERATOR_CONSOLE_SESSION_URL:
