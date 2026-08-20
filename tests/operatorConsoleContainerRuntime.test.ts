@@ -16,6 +16,10 @@ const tempDirs: string[] = [];
 const originalBotEnvFile = process.env.BOT_ENV_FILE;
 const SELECTED_RUNTIME = { runtimeBindingId: 'docker-local' };
 const TAILSCALE_CONSOLE_IMAGE = 'docker.io/tailscale/tailscale@sha256:25cde9ad76020b0e29229136d0c38b5962e9a0e1774ffac9b0df68e4a37d6cf0';
+const RELEASE_APPLICATION_IMAGE = `ghcr.io/batestinha/whatsapp-bot-platform@sha256:${'a'.repeat(64)}`;
+const RELEASE_CONSOLE_IMAGE = `ghcr.io/batestinha/whatsapp-bot-platform-console@sha256:${'b'.repeat(64)}`;
+const RELEASE_MANIFEST_SHA256 = `sha256:${'c'.repeat(64)}`;
+const RELEASE_SOURCE_COMMIT = 'd'.repeat(40);
 type SpawnProcess = NonNullable<ConstructorParameters<typeof OperatorConsoleAccountRuntimeService>[1]>['spawnProcess'];
 
 describe('operator console container runtime catalog', () => {
@@ -941,6 +945,100 @@ describe('operator console container runtime catalog', () => {
         }
       }
     });
+  });
+
+  it('launches named release runtimes only from the attested immutable image', async () => {
+    stubManagedRuntimeRelease();
+    const commands: Array<{ command: string; args: string[]; env?: NodeJS.ProcessEnv }> = [];
+    const { accountRuntimes } = fixtureInstances({
+      envFile: '.env.bot-a',
+      envText: 'WHATSAPP_SESSION_ID=session-a\nRUNTIME_BINDING_ID=binding-a\nWHATSAPP_ACCOUNT_ID=account-a\nAPP_PORT=3210\nACCOUNT_RUNTIME_HOST_PORT=3210\nAPP_BASE_URL=http://host.docker.internal:3210\n',
+      healthResponding: async () => false,
+      spawnProcess: recordingSpawn(commands)
+    });
+
+    await accountRuntimes.startBot('.env.bot-a');
+    await waitFor(() => commands.length === 2);
+
+    expect(commands.map((command) => command.args)).toEqual([
+      [
+        'compose', '-f', 'docker-compose.yml', '-f', 'docker-compose.external-infra.yml',
+        '--env-file', '.env.bot-a', '-p', 'wa-bot-binding-a', '--profile', 'tools',
+        'up', '--no-build', '--pull', 'never', '--abort-on-container-exit',
+        '--exit-code-from', 'migrate', '--no-deps', '--force-recreate', 'migrate'
+      ],
+      [
+        'compose', '-f', 'docker-compose.yml', '-f', 'docker-compose.external-infra.yml',
+        '--env-file', '.env.bot-a', '-p', 'wa-bot-binding-a',
+        'up', '-d', '--no-build', '--pull', 'never', '--force-recreate', 'bot'
+      ]
+    ]);
+    expect(commands[1]?.env).toMatchObject({
+      WABP_MANAGED_RUNTIME_LAUNCH_MODE: 'release',
+      WABP_RELEASE_MODE: 'production',
+      WABP_RELEASE_SOURCE_COMMIT: RELEASE_SOURCE_COMMIT,
+      WABP_RELEASE_IMAGE_MANIFEST_SHA256: RELEASE_MANIFEST_SHA256,
+      WABP_APPLICATION_IMAGE: RELEASE_APPLICATION_IMAGE,
+      WABP_OPERATOR_CONSOLE_IMAGE: RELEASE_CONSOLE_IMAGE,
+      BOT_ENV_FILE: '.env.bot-a',
+      COMPOSE_PROJECT_NAME: 'wa-bot-binding-a',
+      WHATSAPP_SESSION_ID: 'session-a',
+      RUNTIME_BINDING_ID: 'binding-a',
+      WHATSAPP_ACCOUNT_ID: 'account-a'
+    });
+  });
+
+  it('recreates release runtimes without a tag, pull, or build fallback', async () => {
+    stubManagedRuntimeRelease();
+    const commands: Array<{ command: string; args: string[]; env?: NodeJS.ProcessEnv }> = [];
+    const { accountRuntimes } = fixtureInstances({
+      envFile: '.env.bot-a',
+      envText: 'WHATSAPP_SESSION_ID=session-a\nRUNTIME_BINDING_ID=binding-a\nWHATSAPP_ACCOUNT_ID=account-a\nAPP_PORT=3210\nACCOUNT_RUNTIME_HOST_PORT=3210\nAPP_BASE_URL=http://host.docker.internal:3210\n',
+      spawnProcess: recordingSpawn(commands)
+    });
+
+    await accountRuntimes.restartBot('.env.bot-a');
+    await waitFor(() => commands.length === 1);
+
+    expect(commands[0]?.args).toEqual([
+      'compose', '-f', 'docker-compose.yml', '-f', 'docker-compose.external-infra.yml',
+      '--env-file', '.env.bot-a', '-p', 'wa-bot-binding-a',
+      'up', '-d', '--no-build', '--pull', 'never', '--force-recreate', 'bot'
+    ]);
+    expect(commands[0]?.args).not.toContain('--build');
+    expect(commands[0]?.env?.WABP_APPLICATION_IMAGE).toBe(RELEASE_APPLICATION_IMAGE);
+  });
+
+  it('fails closed on mutable, partial, or account-env release overrides', async () => {
+    stubManagedRuntimeRelease();
+    vi.stubEnv('WABP_APPLICATION_IMAGE', 'ghcr.io/batestinha/whatsapp-bot-platform:latest');
+    const mutable = fixtureInstances({
+      envFile: '.env.mutable',
+      envText: 'WHATSAPP_SESSION_ID=session-a\nRUNTIME_BINDING_ID=binding-a\nWHATSAPP_ACCOUNT_ID=account-a\n',
+      spawnProcess: recordingSpawn([])
+    });
+    await expect(mutable.accountRuntimes.restartBot('.env.mutable')).rejects.toThrow('not an immutable production release reference');
+
+    stubManagedRuntimeRelease();
+    const overriddenCommands: Array<{ command: string; args: string[] }> = [];
+    const overridden = fixtureInstances({
+      envFile: '.env.overridden',
+      envText: 'WHATSAPP_SESSION_ID=session-b\nRUNTIME_BINDING_ID=binding-b\nWHATSAPP_ACCOUNT_ID=account-b\nWABP_APPLICATION_IMAGE=ghcr.io/attacker/image:latest\n',
+      spawnProcess: recordingSpawn(overriddenCommands)
+    });
+    await expect(overridden.accountRuntimes.restartBot('.env.overridden')).rejects.toThrow('may not define release-owned WABP_APPLICATION_IMAGE');
+    expect(overriddenCommands).toHaveLength(0);
+
+    vi.stubEnv('WABP_MANAGED_RUNTIME_LAUNCH_MODE', 'development');
+    vi.stubEnv('WABP_RELEASE_MODE', 'production');
+    vi.stubEnv('WABP_RELEASE_SOURCE_COMMIT', '');
+    vi.stubEnv('WABP_RELEASE_IMAGE_MANIFEST_SHA256', '');
+    const partial = fixtureInstances({
+      envFile: '.env.partial',
+      envText: 'WHATSAPP_SESSION_ID=session-c\nRUNTIME_BINDING_ID=binding-c\nWHATSAPP_ACCOUNT_ID=account-c\n',
+      spawnProcess: recordingSpawn([])
+    });
+    await expect(partial.accountRuntimes.restartBot('.env.partial')).rejects.toThrow('refuses partial release attestation');
   });
 
   it('interrupts an active Docker lifecycle command before stopping a bot', async () => {
@@ -2079,6 +2177,15 @@ function recordingSpawn(commands: Array<{ command: string; args: string[]; env?:
     queueMicrotask(() => child.emit('exit', 0, null));
     return child;
   }) as SpawnProcess;
+}
+
+function stubManagedRuntimeRelease(): void {
+  vi.stubEnv('WABP_MANAGED_RUNTIME_LAUNCH_MODE', 'release');
+  vi.stubEnv('WABP_RELEASE_MODE', 'production');
+  vi.stubEnv('WABP_RELEASE_SOURCE_COMMIT', RELEASE_SOURCE_COMMIT);
+  vi.stubEnv('WABP_RELEASE_IMAGE_MANIFEST_SHA256', RELEASE_MANIFEST_SHA256);
+  vi.stubEnv('WABP_APPLICATION_IMAGE', RELEASE_APPLICATION_IMAGE);
+  vi.stubEnv('WABP_OPERATOR_CONSOLE_IMAGE', RELEASE_CONSOLE_IMAGE);
 }
 
 async function waitFor(predicate: () => boolean): Promise<void> {

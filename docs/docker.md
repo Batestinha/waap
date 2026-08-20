@@ -59,9 +59,10 @@ external `topomare-browser-control` network; do not create a substitute network
 or route the console to Central through a public hostname or host gateway.
 
 Record from the exact clean deployment commit with the final `.env` already in
-place. Do not put either `WABP_APPLICATION_IMAGE` or
-`WABP_OPERATOR_CONSOLE_IMAGE` in the shell or `.env`; the manifest is their
-sole cutover authority. For a local rehearsal, use exact local image IDs:
+place. Do not put `WABP_APPLICATION_IMAGE`, `WABP_OPERATOR_CONSOLE_IMAGE`,
+`WABP_MANAGED_RUNTIME_LAUNCH_MODE`, `WABP_RELEASE_MODE`, or
+`WABP_RELEASE_SOURCE_COMMIT` in the shell or `.env`; the manifest wrapper is
+their sole cutover authority. For a local rehearsal, use exact local image IDs:
 
 ```bash
 python3 ops/release/image_manifest.py record \
@@ -88,6 +89,16 @@ manifest bytes. Retain that digest separately with the release record. The
 manifest also binds the runtime `.env` through a hash of the canonical fully
 rendered Compose model; a configuration change requires a newly reviewed
 manifest.
+
+The wrapper passes the verified release mode, source commit, detached manifest
+digest, and both exact image references into the operator console. Named
+per-account launches bind those values to the selected env file, the derived
+Compose project, and the exact session/runtime/account IDs. Their infrastructure,
+migration, start, restart, and recycle paths use the pre-staged application
+image with `--no-build --pull never`; a mutable production tag, partial release
+context, identity omission, or account-env override fails before Docker is
+spawned. The ordinary Compose default remains the explicitly separate
+development path and may build source locally.
 
 Verify, then launch only through the strict wrapper:
 

@@ -78,6 +78,12 @@ environment, `.env` image overrides, missing images, changed image IDs, and
 rendered-model drift all fail before cutover. See the exact preparation,
 recording, verification, and launch commands in [Docker Runtime](docs/docker.md#exact-release-image-boundary).
 
+The verified release context also governs every named account runtime created
+by the operator console: it binds the per-account env/project/session/account
+identity to the reviewed application digest and uses no-build/no-pull Compose
+commands for migration, start, restart, and recycle. Local development remains
+an explicit, separate source-building mode.
+
 ## Configuration
 
 `.env.docker.example` is the bootstrap/recovery template. Copy it to `.env` for local Compose overrides. The root env file should hold only values that must exist before the platform can read the database, reach Redis, expose the recovery console, resolve secrets, or find managed account runtime bridges. Account bot runtimes must use account-specific env files that explicitly select `WHATSAPP_SESSION_ID`, `RUNTIME_BINDING_ID`, and `WHATSAPP_ACCOUNT_ID`; the base Compose project no longer starts a default WhatsApp bot.

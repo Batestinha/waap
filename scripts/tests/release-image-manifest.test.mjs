@@ -67,14 +67,22 @@ if "config" in remaining:
         raise SystemExit("compose config did not enable the canonical profiles: " + " ".join(remaining))
     application = os.environ.get("FAKE_COMPOSE_APPLICATION_IMAGE", os.environ["WABP_APPLICATION_IMAGE"])
     console = os.environ["WABP_OPERATOR_CONSOLE_IMAGE"]
+    release_environment = {
+        "WABP_APPLICATION_IMAGE": os.environ["WABP_APPLICATION_IMAGE"],
+        "WABP_OPERATOR_CONSOLE_IMAGE": os.environ["WABP_OPERATOR_CONSOLE_IMAGE"],
+        "WABP_MANAGED_RUNTIME_LAUNCH_MODE": os.environ["WABP_MANAGED_RUNTIME_LAUNCH_MODE"],
+        "WABP_RELEASE_MODE": os.environ["WABP_RELEASE_MODE"],
+        "WABP_RELEASE_SOURCE_COMMIT": os.environ["WABP_RELEASE_SOURCE_COMMIT"],
+        "WABP_RELEASE_IMAGE_MANIFEST_SHA256": os.environ["WABP_RELEASE_IMAGE_MANIFEST_SHA256"],
+    }
     services = {
         "postgres": {"image": ${JSON.stringify(externalRefs.postgres)}},
         "redis": {"image": os.environ.get("FAKE_COMPOSE_REDIS_IMAGE", ${JSON.stringify(externalRefs.redis)})},
-        "migrate": {"image": application},
-        "bot": {"image": application},
-        "operator-console": {"image": console},
+        "migrate": {"image": application, "environment": release_environment},
+        "bot": {"image": application, "environment": release_environment},
+        "operator-console": {"image": console, "environment": release_environment},
         "tailscale-operator-console": {"image": ${JSON.stringify(externalRefs.tailscale)}},
-        "worker": {"image": application},
+        "worker": {"image": application, "environment": release_environment},
     }
     rendered = {"name": "whatsapp-bot-platform", "services": services}
     if os.environ.get("FAKE_RENDER_VARIANT"):
@@ -87,6 +95,8 @@ if "up" in remaining:
         "operatorConsole": os.environ["WABP_OPERATOR_CONSOLE_IMAGE"],
         "manifestSha256": os.environ["WABP_RELEASE_IMAGE_MANIFEST_SHA256"],
         "mode": os.environ["WABP_RELEASE_MODE"],
+        "managedRuntimeLaunchMode": os.environ["WABP_MANAGED_RUNTIME_LAUNCH_MODE"],
+        "sourceCommit": os.environ["WABP_RELEASE_SOURCE_COMMIT"],
         "arguments": remaining,
     }, sort_keys=True))
     raise SystemExit(0)
@@ -103,7 +113,10 @@ raise SystemExit("unexpected fake compose command: " + " ".join(arguments))
     'DOCKER_DEFAULT_PLATFORM',
     'WABP_APPLICATION_IMAGE',
     'WABP_OPERATOR_CONSOLE_IMAGE',
-    'WABP_RELEASE_IMAGE_MANIFEST_SHA256'
+    'WABP_RELEASE_IMAGE_MANIFEST_SHA256',
+    'WABP_MANAGED_RUNTIME_LAUNCH_MODE',
+    'WABP_RELEASE_MODE',
+    'WABP_RELEASE_SOURCE_COMMIT'
   ]) {
     delete environment[name];
   }
@@ -204,6 +217,9 @@ test('records exact application, console, external, source, and rendered-model e
   assert.equal(launch.application, imageId);
   assert.equal(launch.operatorConsole, imageId);
   assert.equal(launch.mode, 'local-rehearsal');
+  assert.equal(launch.managedRuntimeLaunchMode, 'release');
+  assert.equal(launch.sourceCommit, sourceCommit);
+  assert.match(launch.manifestSha256, /^sha256:[0-9a-f]{64}$/u);
   assert.deepEqual(launch.arguments, ['up', '-d', '--no-build', '--pull', 'never']);
 
   const profiled = invoke(f, runArgs(f, ['--profile', 'account-runtime']).concat('bot'));
@@ -298,6 +314,9 @@ test('rejects command, profile, Compose, Docker-platform, and image-env bypasses
     ['COMPOSE_PROFILES', 'worker'],
     ['WABP_APPLICATION_IMAGE', 'mutable:override'],
     ['WABP_OPERATOR_CONSOLE_IMAGE', 'mutable:override'],
+    ['WABP_MANAGED_RUNTIME_LAUNCH_MODE', 'development'],
+    ['WABP_RELEASE_MODE', 'local-rehearsal'],
+    ['WABP_RELEASE_SOURCE_COMMIT', 'f'.repeat(40)],
     ['DOCKER_DEFAULT_PLATFORM', 'linux/arm64']
   ]) {
     const rejected = invoke(f, runArgs(f), { [name]: value });
@@ -313,6 +332,10 @@ test('rejects command, profile, Compose, Docker-platform, and image-env bypasses
   const dotenvImage = invoke(f, runArgs(f));
   assert.notEqual(dotenvImage.status, 0);
   assert.match(dotenvImage.stderr, /WABP_APPLICATION_IMAGE/u);
+  await writeFile(path.join(f.repo, '.env'), 'WABP_MANAGED_RUNTIME_LAUNCH_MODE=development\n');
+  const dotenvRuntimeMode = invoke(f, runArgs(f));
+  assert.notEqual(dotenvRuntimeMode.status, 0);
+  assert.match(dotenvRuntimeMode.stderr, /WABP_MANAGED_RUNTIME_LAUNCH_MODE/u);
 });
 
 test('production requires fully qualified digest refs and detached manifest evidence', async (t) => {
@@ -361,6 +384,18 @@ test('canonical Compose and documentation expose only the reviewed release bound
 
   assert.match(compose, /image: \$\{WABP_APPLICATION_IMAGE:-whatsapp-bot-platform:local\}/u);
   assert.match(compose, /image: \$\{WABP_OPERATOR_CONSOLE_IMAGE:-whatsapp-bot-platform:local\}/u);
+  assert.equal(
+    compose.match(/WABP_MANAGED_RUNTIME_LAUNCH_MODE: \$\{WABP_MANAGED_RUNTIME_LAUNCH_MODE:-development\}/gu)?.length,
+    2
+  );
+  assert.equal(
+    compose.match(/WABP_RELEASE_SOURCE_COMMIT: \$\{WABP_RELEASE_SOURCE_COMMIT:-\}/gu)?.length,
+    2
+  );
+  assert.equal(
+    compose.match(/WABP_RELEASE_IMAGE_MANIFEST_SHA256: \$\{WABP_RELEASE_IMAGE_MANIFEST_SHA256:-\}/gu)?.length,
+    2
+  );
   for (const reference of Object.values(externalRefs)) {
     assert.ok(compose.includes(`image: ${reference}`), `missing pinned ${reference}`);
   }

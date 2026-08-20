@@ -97,6 +97,26 @@ const LEGACY_SHARED_POSTGRES_HOST = 'wabp-postgres';
 const LEGACY_SHARED_REDIS_HOST = 'wabp-redis';
 const DEFAULT_LOCAL_DATABASE_URL = 'postgresql://wa_bot:wa_bot@postgres:5432/wa_bot?schema=public';
 const DEFAULT_LOCAL_REDIS_URL = 'redis://redis:6379';
+const MANAGED_RUNTIME_LAUNCH_MODE_ENV = 'WABP_MANAGED_RUNTIME_LAUNCH_MODE';
+const RELEASE_MODE_ENV = 'WABP_RELEASE_MODE';
+const RELEASE_SOURCE_COMMIT_ENV = 'WABP_RELEASE_SOURCE_COMMIT';
+const RELEASE_MANIFEST_SHA256_ENV = 'WABP_RELEASE_IMAGE_MANIFEST_SHA256';
+const APPLICATION_IMAGE_ENV = 'WABP_APPLICATION_IMAGE';
+const OPERATOR_CONSOLE_IMAGE_ENV = 'WABP_OPERATOR_CONSOLE_IMAGE';
+const RELEASE_ATTESTATION_ENV_KEYS = [
+  MANAGED_RUNTIME_LAUNCH_MODE_ENV,
+  RELEASE_MODE_ENV,
+  RELEASE_SOURCE_COMMIT_ENV,
+  RELEASE_MANIFEST_SHA256_ENV
+] as const;
+const RELEASE_MANAGED_RUNTIME_ENV_KEYS = [
+  ...RELEASE_ATTESTATION_ENV_KEYS,
+  APPLICATION_IMAGE_ENV,
+  OPERATOR_CONSOLE_IMAGE_ENV
+] as const;
+const IMAGE_ID_PATTERN = /^sha256:[0-9a-f]{64}$/u;
+const REGISTRY_DIGEST_PATTERN = /^[a-z0-9.-]+(?::[0-9]+)?\/[a-z0-9._/-]+@sha256:[0-9a-f]{64}$/u;
+const SOURCE_COMMIT_PATTERN = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u;
 export const MANAGED_ACCOUNT_RUNTIME_PORT_START = 3220;
 
 interface ManagedRuntime {
@@ -145,6 +165,15 @@ interface RuntimeBridgeProbe {
   bridge: RuntimeBridgeStatus;
   runtimeStatus: BotRuntimeConnectionStatus | null;
   runtimeStatusError: WhatsappConnectionState['runtimeStatusError'];
+}
+
+interface ManagedRuntimeLaunchPlan {
+  mode: 'development' | 'release';
+  childEnv: NodeJS.ProcessEnv;
+  infrastructureUpArgs: string[];
+  migrationArgs: string[];
+  botUpArgs: string[];
+  recycleArgs: string[];
 }
 
 export class OperatorConsoleAccountRuntimeService {
@@ -986,7 +1015,7 @@ export class OperatorConsoleAccountRuntimeService {
         throw lifecycleConflict(duplicate.message);
       }
 
-      const childEnv = this.composeProcessEnv(envFile);
+      const launch = this.managedRuntimeLaunchPlan(envFile, metadata, envMap);
       const generation = runtime.generation + 1;
       runtime.generation = generation;
       runtime.exit = null;
@@ -994,10 +1023,10 @@ export class OperatorConsoleAccountRuntimeService {
       this.appendRuntimeLog(envFile, `Using ${metadata.composeInfraMode} Compose infrastructure mode.`);
       if (metadata.composeInfraMode === 'external') {
         this.appendRuntimeLog(envFile, 'Skipping local Docker infrastructure services; DATABASE_URL and REDIS_URL must point to reachable external services.');
-        this.runMigrationThenBot(envFile, metadata, childEnv, generation);
+        this.runMigrationThenBot(envFile, metadata, launch, generation);
         return;
       }
-      this.runInfrastructureThenMigration(envFile, metadata, childEnv, generation);
+      this.runInfrastructureThenMigration(envFile, metadata, launch, generation);
     } catch (error) {
       if (!runtime.process && !runtime.exit) {
         failLifecycle(runtime, 'preflight', error instanceof Error ? error.message : String(error));
@@ -1084,6 +1113,7 @@ export class OperatorConsoleAccountRuntimeService {
     const envMap = this.readEnvMap(envFile);
     const metadata = this.metadataFor(envFile, this.envForFile(envFile), envMap);
     this.prepareLocalAuthPermissions(envFile, metadata, envMap);
+    const launch = this.managedRuntimeLaunchPlan(envFile, metadata, envMap);
 
     const generation = runtime.generation + 1;
     runtime.generation = generation;
@@ -1092,17 +1122,17 @@ export class OperatorConsoleAccountRuntimeService {
     this.runManagedProcess(
       envFile,
       'docker recreate bot',
-      this.composeCommand(envFile, ['up', '-d', '--build', '--force-recreate', 'bot']),
-      this.composeProcessEnv(envFile),
+      this.composeCommand(envFile, launch.botUpArgs),
+      launch.childEnv,
       generation
     );
   }
 
   /**
-   * Restarts the existing bot container without rebuilding its image or
-   * recreating its container. This is intended for runtime state that lives in
-   * shared volumes, such as installed plugin packages. Use restartBot when
-   * image, source, or Compose configuration changes must be applied.
+   * Recycles runtime state that lives in shared volumes, such as installed
+   * plugin packages. Development mode restarts the existing container. Release
+   * mode recreates it from the attested image without building or pulling so a
+   * stale pre-release container cannot cross the immutable launch boundary.
    */
   async recycleBotRuntime(envFile: string, options: BotRuntimeRecycleOptions = {}): Promise<void> {
     this.assertKnownEnvFile(envFile);
@@ -1116,6 +1146,7 @@ export class OperatorConsoleAccountRuntimeService {
     const envMap = this.readEnvMap(envFile);
     const metadata = this.metadataFor(envFile, this.envForFile(envFile), envMap);
     this.prepareLocalAuthPermissions(envFile, metadata, envMap);
+    const launch = this.managedRuntimeLaunchPlan(envFile, metadata, envMap);
 
     const generation = runtime.generation + 1;
     runtime.generation = generation;
@@ -1127,8 +1158,13 @@ export class OperatorConsoleAccountRuntimeService {
       child = this.runManagedProcess(
         envFile,
         finalTask,
-        this.composeCommand(envFile, ['restart', '--timeout', String(stopTimeoutSeconds), 'bot']),
-        this.composeProcessEnv(envFile),
+        this.composeCommand(
+          envFile,
+          launch.mode === 'release'
+            ? launch.recycleArgs
+            : ['restart', '--timeout', String(stopTimeoutSeconds), 'bot']
+        ),
+        launch.childEnv,
         generation
       );
     } catch (error) {
@@ -1475,15 +1511,15 @@ export class OperatorConsoleAccountRuntimeService {
   private runInfrastructureThenMigration(
     envFile: string,
     metadata: AccountRuntimeMetadata,
-    childEnv: NodeJS.ProcessEnv,
+    launch: ManagedRuntimeLaunchPlan,
     generation: number
   ): void {
     this.appendRuntimeLog(envFile, `Starting Docker infrastructure services: ${this.infrastructureServices.join(', ')}.`);
     this.runManagedProcess(
       envFile,
       'docker infrastructure',
-      this.composeCommand(envFile, ['up', '-d', ...this.infrastructureServices]),
-      childEnv,
+      this.composeCommand(envFile, launch.infrastructureUpArgs),
+      launch.childEnv,
       generation,
       async (dockerCode) => {
         const currentRuntime = this.ensureRuntime(envFile);
@@ -1495,7 +1531,7 @@ export class OperatorConsoleAccountRuntimeService {
           currentRuntime.startedAt = null;
           return;
         }
-        this.runMigrationThenBot(envFile, metadata, childEnv, generation);
+        this.runMigrationThenBot(envFile, metadata, launch, generation);
       }
     );
   }
@@ -1503,15 +1539,15 @@ export class OperatorConsoleAccountRuntimeService {
   private runMigrationThenBot(
     envFile: string,
     metadata: AccountRuntimeMetadata,
-    childEnv: NodeJS.ProcessEnv,
+    launch: ManagedRuntimeLaunchPlan,
     generation: number
   ): void {
     this.appendRuntimeLog(envFile, 'Applying database migrations before starting the bot.');
     this.runManagedProcess(
       envFile,
       'migration',
-      this.composeCommand(envFile, ['--profile', 'tools', 'run', '--rm', 'migrate']),
-      childEnv,
+      this.composeCommand(envFile, launch.migrationArgs),
+      launch.childEnv,
       generation,
       async (code) => {
         const runtime = this.ensureRuntime(envFile);
@@ -1537,7 +1573,13 @@ export class OperatorConsoleAccountRuntimeService {
           this.appendRuntimeLog(envFile, duplicateAfterMigration.message);
           return;
         }
-        this.runManagedProcess(envFile, 'docker up bot', this.composeCommand(envFile, ['up', '-d', '--build', '--force-recreate', 'bot']), childEnv, generation);
+        this.runManagedProcess(
+          envFile,
+          'docker up bot',
+          this.composeCommand(envFile, launch.botUpArgs),
+          launch.childEnv,
+          generation
+        );
       }
     );
   }
@@ -1770,16 +1812,149 @@ export class OperatorConsoleAccountRuntimeService {
     return dockerComposeCommand([...composeEnvFileArgs(envFile, metadata.safeBindingId, metadata.composeInfraMode), ...args]);
   }
 
-  private composeProcessEnv(envFile: string): NodeJS.ProcessEnv {
+  private composeProcessEnv(
+    envFile: string,
+    metadata?: AccountRuntimeMetadata,
+    suppliedEnvMap?: Record<string, string>
+  ): NodeJS.ProcessEnv {
     const envPath = this.envPathForFile(envFile);
-    const envMap = existsSync(envPath) ? readEnvMap(envPath, this.config.exampleEnvPath) : {};
+    const envMap = suppliedEnvMap ?? (existsSync(envPath) ? readEnvMap(envPath, this.config.exampleEnvPath) : {});
     const merged = { ...process.env, ...envMap, BOT_ENV_FILE: envFile };
     if (envFile === DEFAULT_BOT_ENV_FILE) {
       return merged;
     }
+    const resolvedMetadata = metadata ?? this.metadataFor(envFile, this.envForFile(envFile), envMap);
     return {
       ...merged,
-      ...this.sharedRuntimeInfraEnv(merged)
+      ...this.sharedRuntimeInfraEnv(merged),
+      BOT_ENV_FILE: envFile,
+      COMPOSE_PROJECT_NAME: composeProjectName(resolvedMetadata.safeBindingId),
+      WHATSAPP_SESSION_ID: resolvedMetadata.whatsAppSessionId,
+      RUNTIME_BINDING_ID: resolvedMetadata.runtimeBindingId,
+      WHATSAPP_ACCOUNT_ID: resolvedMetadata.whatsAppAccountId
+    };
+  }
+
+  private managedRuntimeLaunchPlan(
+    envFile: string,
+    metadata: AccountRuntimeMetadata,
+    envMap: Record<string, string>
+  ): ManagedRuntimeLaunchPlan {
+    for (const key of RELEASE_ATTESTATION_ENV_KEYS) {
+      if (Object.hasOwn(envMap, key)) {
+        throw new Error(`Managed runtime env file ${envFile} may not define release-owned ${key}.`);
+      }
+    }
+
+    const launchMode = process.env[MANAGED_RUNTIME_LAUNCH_MODE_ENV]?.trim();
+    const hasReleaseAttestation = [
+      process.env[RELEASE_MODE_ENV],
+      process.env[RELEASE_SOURCE_COMMIT_ENV],
+      process.env[RELEASE_MANIFEST_SHA256_ENV]
+    ].some((value) => Boolean(value?.trim()));
+    const resolvedLaunchMode = launchMode || (process.env.NODE_ENV === 'production' ? '' : 'development');
+    if (!resolvedLaunchMode) {
+      throw new Error(`${MANAGED_RUNTIME_LAUNCH_MODE_ENV} must explicitly select development or release mode in production.`);
+    }
+    if (resolvedLaunchMode === 'development') {
+      if (hasReleaseAttestation) {
+        throw new Error('Development managed-runtime launch refuses partial release attestation variables.');
+      }
+      return {
+        mode: 'development',
+        childEnv: this.composeProcessEnv(envFile, metadata, envMap),
+        infrastructureUpArgs: ['up', '-d', ...this.infrastructureServices],
+        migrationArgs: ['--profile', 'tools', 'run', '--rm', 'migrate'],
+        botUpArgs: ['up', '-d', '--build', '--force-recreate', 'bot'],
+        recycleArgs: ['restart', 'bot']
+      };
+    }
+    if (resolvedLaunchMode !== 'release') {
+      throw new Error(`${MANAGED_RUNTIME_LAUNCH_MODE_ENV} must be exactly development or release.`);
+    }
+
+    if (envFile === DEFAULT_BOT_ENV_FILE) {
+      throw new Error('Release-managed account runtimes require a named per-account env file.');
+    }
+    for (const key of RELEASE_MANAGED_RUNTIME_ENV_KEYS) {
+      if (Object.hasOwn(envMap, key)) {
+        throw new Error(`Release-managed runtime env file ${envFile} may not define release-owned ${key}.`);
+      }
+    }
+    const requiredIdentity: Array<[string, string]> = [
+      ['WHATSAPP_SESSION_ID', metadata.whatsAppSessionId],
+      ['RUNTIME_BINDING_ID', metadata.runtimeBindingId],
+      ['WHATSAPP_ACCOUNT_ID', metadata.whatsAppAccountId]
+    ];
+    for (const [key, value] of requiredIdentity) {
+      if (!value || envMap[key]?.trim() !== value) {
+        throw new Error(`Release-managed runtime ${envFile} requires an exact non-empty ${key} identity.`);
+      }
+    }
+    if (metadata.envFile !== envFile || metadata.envPath !== this.envPathForFile(envFile)) {
+      throw new Error(`Release-managed runtime identity does not match selected env file ${envFile}.`);
+    }
+
+    const releaseMode = process.env[RELEASE_MODE_ENV]?.trim();
+    const sourceCommit = process.env[RELEASE_SOURCE_COMMIT_ENV]?.trim();
+    const manifestSha256 = process.env[RELEASE_MANIFEST_SHA256_ENV]?.trim();
+    const applicationImage = process.env[APPLICATION_IMAGE_ENV]?.trim();
+    const operatorConsoleImage = process.env[OPERATOR_CONSOLE_IMAGE_ENV]?.trim();
+    if (releaseMode !== 'production' && releaseMode !== 'local-rehearsal') {
+      throw new Error(`${RELEASE_MODE_ENV} must be exactly production or local-rehearsal for release-managed runtimes.`);
+    }
+    if (!sourceCommit || !SOURCE_COMMIT_PATTERN.test(sourceCommit)) {
+      throw new Error(`${RELEASE_SOURCE_COMMIT_ENV} must be an exact lowercase Git object ID.`);
+    }
+    if (!manifestSha256 || !IMAGE_ID_PATTERN.test(manifestSha256)) {
+      throw new Error(`${RELEASE_MANIFEST_SHA256_ENV} must be an exact lowercase sha256 digest.`);
+    }
+    const validReleaseImage = (value: string | undefined): value is string => Boolean(
+      value && (releaseMode === 'production'
+        ? REGISTRY_DIGEST_PATTERN.test(value)
+        : REGISTRY_DIGEST_PATTERN.test(value) || IMAGE_ID_PATTERN.test(value))
+    );
+    if (!validReleaseImage(applicationImage)) {
+      throw new Error(`${APPLICATION_IMAGE_ENV} is not an immutable ${releaseMode} release reference.`);
+    }
+    if (!validReleaseImage(operatorConsoleImage)) {
+      throw new Error(`${OPERATOR_CONSOLE_IMAGE_ENV} is not an immutable ${releaseMode} release reference.`);
+    }
+
+    const childEnv = this.composeProcessEnv(envFile, metadata, envMap);
+    Object.assign(childEnv, {
+      [MANAGED_RUNTIME_LAUNCH_MODE_ENV]: 'release',
+      [RELEASE_MODE_ENV]: releaseMode,
+      [RELEASE_SOURCE_COMMIT_ENV]: sourceCommit,
+      [RELEASE_MANIFEST_SHA256_ENV]: manifestSha256,
+      [APPLICATION_IMAGE_ENV]: applicationImage,
+      [OPERATOR_CONSOLE_IMAGE_ENV]: operatorConsoleImage,
+      BOT_ENV_FILE: envFile,
+      COMPOSE_PROJECT_NAME: composeProjectName(metadata.safeBindingId),
+      WHATSAPP_SESSION_ID: metadata.whatsAppSessionId,
+      RUNTIME_BINDING_ID: metadata.runtimeBindingId,
+      WHATSAPP_ACCOUNT_ID: metadata.whatsAppAccountId
+    });
+    return {
+      mode: 'release',
+      childEnv,
+      infrastructureUpArgs: ['up', '-d', '--no-build', '--pull', 'never', ...this.infrastructureServices],
+      migrationArgs: [
+        '--profile',
+        'tools',
+        'up',
+        '--no-build',
+        '--pull',
+        'never',
+        '--abort-on-container-exit',
+        '--exit-code-from',
+        'migrate',
+        '--no-deps',
+        '--force-recreate',
+        'migrate'
+      ],
+      botUpArgs: ['up', '-d', '--no-build', '--pull', 'never', '--force-recreate', 'bot'],
+      recycleArgs: ['up', '-d', '--no-build', '--pull', 'never', '--force-recreate', 'bot']
     };
   }
 
@@ -2469,7 +2644,7 @@ function lifecycleMessage(
       : phase === 'readiness'
         ? 'waiting for the bot process health check'
         : phase === 'container'
-          ? `${action === 'stop' ? 'stopping' : 'building and starting'} the bot container`
+          ? `${action === 'stop' ? 'stopping' : 'recreating and starting'} the bot container`
           : 'running preflight checks';
   return `${actionLabel} requested — ${progress}.`;
 }

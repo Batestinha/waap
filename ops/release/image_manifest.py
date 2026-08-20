@@ -103,6 +103,12 @@ PAYLOAD_KEYS = (
 RELEASE_IMAGE_ENVIRONMENT_VARIABLES = {
     environment_variable for _, environment_variable, _ in APPLICATION_IMAGE_SPECS
 }
+RELEASE_RUNTIME_CONTROL_VARIABLES = {
+    "WABP_MANAGED_RUNTIME_LAUNCH_MODE",
+    "WABP_RELEASE_MODE",
+    "WABP_RELEASE_SOURCE_COMMIT",
+}
+RUNTIME_MANIFEST_DIGEST_PLACEHOLDER = f"sha256:{'0' * 64}"
 ALLOWED_NONCONTROL_COMPOSE_VARIABLES = {"COMPOSE_INFRA_MODE"}
 DENIED_DOCKER_VARIABLES = {"DOCKER_DEFAULT_PLATFORM"}
 
@@ -388,6 +394,8 @@ def compose_file_digest(repo_root: Path) -> str:
 def release_override_reason(name: str) -> str | None:
     if name in RELEASE_IMAGE_ENVIRONMENT_VARIABLES:
         return "release image reference"
+    if name in RELEASE_RUNTIME_CONTROL_VARIABLES:
+        return "release runtime control"
     if name in DENIED_DOCKER_VARIABLES:
         return "Docker release-semantics control"
     if name.startswith("COMPOSE_") and name not in ALLOWED_NONCONTROL_COMPOSE_VARIABLES:
@@ -425,12 +433,24 @@ def reject_override_channels(repo_root: Path, environment: dict[str, str]) -> No
 
 
 def release_environment(
-    repo_root: Path, images: dict[str, Any]
+    repo_root: Path,
+    images: dict[str, Any],
+    mode: str,
+    source_commit: str,
 ) -> dict[str, str]:
     environment = os.environ.copy()
     reject_override_channels(repo_root, environment)
     for component, environment_variable, _ in APPLICATION_IMAGE_SPECS:
         environment[environment_variable] = images[component]["configuredRef"]
+    environment["WABP_MANAGED_RUNTIME_LAUNCH_MODE"] = "release"
+    environment["WABP_RELEASE_MODE"] = mode
+    environment["WABP_RELEASE_SOURCE_COMMIT"] = source_commit
+    # The exact detached digest is only available after the manifest has been
+    # written. Normalize this reviewed slot while hashing the Compose model;
+    # run_command replaces it with the verified exact digest before launch.
+    environment["WABP_RELEASE_IMAGE_MANIFEST_SHA256"] = (
+        RUNTIME_MANIFEST_DIGEST_PLACEHOLDER
+    )
     return environment
 
 
@@ -567,7 +587,12 @@ def verify_manifest(
                 f"{entry['imageId']}."
             )
 
-    environment = release_environment(repo_root, payload["images"])
+    environment = release_environment(
+        repo_root,
+        payload["images"],
+        payload["mode"],
+        payload["sourceCommit"],
+    )
     _, model_digest = render_and_validate_compose(
         payload["images"], repo_root, environment
     )
@@ -625,7 +650,7 @@ def record_command(args: argparse.Namespace) -> None:
             "service": service_name,
         }
 
-    environment = release_environment(repo_root, images)
+    environment = release_environment(repo_root, images, args.mode, source_commit)
     _, model_digest = render_and_validate_compose(images, repo_root, environment)
     compose = {
         "file": "docker-compose.yml",
@@ -756,6 +781,8 @@ def run_command(args: argparse.Namespace) -> None:
     environment["WABP_RELEASE_IMAGE_MANIFEST"] = str(manifest_path)
     environment["WABP_RELEASE_IMAGE_MANIFEST_SHA256"] = file_digest
     environment["WABP_RELEASE_MODE"] = payload["mode"]
+    environment["WABP_RELEASE_SOURCE_COMMIT"] = payload["sourceCommit"]
+    environment["WABP_MANAGED_RUNTIME_LAUNCH_MODE"] = "release"
     release_command = canonical_compose_argv(
         repo_root,
         profiles=profiles,
