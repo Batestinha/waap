@@ -25,6 +25,34 @@ services:
   operator-console:
     <<: *wabp-production-application
     image: ${WABP_OPERATOR_CONSOLE_IMAGE:?WABP_OPERATOR_CONSOLE_IMAGE is release-manifest-owned}
+    # Production is an observation/configuration plane. Runtime lifecycle is
+    # performed by the reviewed host release launcher, never through a mounted
+    # host Docker socket.
+    user: "1000:1000"
+    group_add:
+      - "${PIWIGO_WABP_CONFIG_GID:?PIWIGO_WABP_CONFIG_GID is required for Gallery integration secret-file access}"
+    cap_drop:
+      - ALL
+    security_opt: !override
+      - label=disable
+      - no-new-privileges:true
+    environment:
+      WABP_MANAGED_RUNTIME_LAUNCH_MODE: observe-only
+      START_ON_OPERATOR_CONSOLE_BOOT: "false"
+      TAILSCALE_OPERATOR_START_ON_BOOT: "false"
+      TAILSCALE_OPERATOR_RESTART_POLICY: "no"
+    volumes: !override
+      - whatsapp-auth:/app/data/wwebjs_auth
+      - baileys-auth:/app/data/baileys_auth
+      - operator-console-whatsapp-web:/app/data/operator-console-whatsapp-web
+      - media-storage:/app/data/media-storage
+      - plugin-installations:/app/data/plugin-installations
+      - plugin-databases:/app/data/plugin-databases
+      - app-logs:/app/logs
+      - app-tmp:/app/tmp
+      - backups:/app/backups
+      - tailscale-state:/app/data/tailscale-state:ro
+      - ${PIWIGO_WABP_CONFIG_DIR:?PIWIGO_WABP_CONFIG_DIR is required for Piwigo integration}:/run/piwigo-wabp:ro
 
   tailscale-operator-console:
     pull_policy: never

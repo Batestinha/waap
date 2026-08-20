@@ -63,6 +63,12 @@ assert.match(dockerfile, /case "\$architecture" in amd64\|arm64\)/u);
 assert.match(productionCompose, /build: !reset null/u);
 assert.match(productionCompose, /extra_hosts: !reset \[\]/u);
 assert.doesNotMatch(productionCompose, /host\.docker\.internal|host\.containers\.internal|host-gateway/iu);
+assert.doesNotMatch(productionCompose, /docker\.sock/iu);
+assert.match(productionCompose, /^\s{4}user: "1000:1000"$/mu);
+assert.match(productionCompose, /^\s{6}WABP_MANAGED_RUNTIME_LAUNCH_MODE: observe-only$/mu);
+assert.match(productionCompose, /^\s{4}volumes: !override$/mu);
+assert.match(productionCompose, /^\s{4}cap_drop:\n\s{6}- ALL$/mu);
+assert.match(productionCompose, /no-new-privileges:true/u);
 assert.equal(productionCompose.match(/pull_policy: never/gu)?.length, 4);
 for (const service of ['migrate', 'bot', 'operator-console', 'worker']) {
   assert.match(productionCompose, new RegExp(`^  ${service}:$`, 'mu'));

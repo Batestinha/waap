@@ -24,6 +24,8 @@ const TAILSCALE_STATUS_TIMEOUT_MS = 2_000;
 const TAILSCALE_DAEMON_READY_ATTEMPTS = 20;
 const TAILSCALE_DAEMON_READY_INTERVAL_MS = 250;
 const LOGIN_URL_PATTERN = /https:\/\/login\.tailscale\.com\/[A-Za-z0-9/?=._~:+-]+/;
+const MANAGED_RUNTIME_LAUNCH_MODE_ENV = 'WABP_MANAGED_RUNTIME_LAUNCH_MODE';
+const MANAGED_RUNTIME_OBSERVE_ONLY_MODE = 'observe-only';
 
 export interface CommandResult {
   status: number;
@@ -67,6 +69,11 @@ export class TailscaleAccessService {
   }
 
   async state(): Promise<TailscaleAccessState> {
+    if (this.observeOnly()) {
+      return this.baseState({
+        message: 'Production Tailscale lifecycle is owned by the reviewed release launcher; the operator console has no host Docker access.'
+      });
+    }
     const [availability, running, logs] = await Promise.all([
       this.serviceAvailability(),
       this.serviceRunning(),
@@ -124,6 +131,7 @@ export class TailscaleAccessService {
   }
 
   async connect(): Promise<TailscaleAccessState> {
+    this.assertLifecycleAvailable();
     await this.recreateNetworkNamespaceSidecar(SERVICE_NAME);
     const readiness = await this.waitForTailscaleDaemon(SERVICE_NAME);
     if (readiness.status !== 0) {
@@ -222,6 +230,7 @@ export class TailscaleAccessService {
   }
 
   async disconnect(): Promise<TailscaleAccessState> {
+    this.assertLifecycleAvailable();
     const running = await this.serviceRunning();
     if (running) {
       await this.runCompose(['exec', '-T', SERVICE_NAME, 'tailscale', TAILSCALE_SOCKET_ARG, 'serve', 'reset'], { rejectOnError: false });
@@ -238,6 +247,7 @@ export class TailscaleAccessService {
   }
 
   async setStartOnBoot(enabled: boolean): Promise<TailscaleAccessState> {
+    this.assertLifecycleAvailable();
     this.persistTailscaleEnv({
       [TAILSCALE_START_ON_BOOT_KEY]: String(enabled),
       [TAILSCALE_RESTART_POLICY_KEY]: enabled ? 'unless-stopped' : 'no'
@@ -248,6 +258,13 @@ export class TailscaleAccessService {
   }
 
   async startOnBootIfEnabled(): Promise<{ enabled: boolean; started: boolean; message: string | null }> {
+    if (this.observeOnly()) {
+      return {
+        enabled: false,
+        started: false,
+        message: 'Production Tailscale lifecycle is owned by the reviewed release launcher.'
+      };
+    }
     if (!this.startOnBootEnabled()) {
       return { enabled: false, started: false, message: 'Tailscale sidecar boot start is disabled.' };
     }
@@ -382,6 +399,18 @@ export class TailscaleAccessService {
 
   private startOnBootEnabled(): boolean {
     return parseBoolean(this.env[TAILSCALE_START_ON_BOOT_KEY], true);
+  }
+
+  private observeOnly(): boolean {
+    return this.env[MANAGED_RUNTIME_LAUNCH_MODE_ENV]?.trim() === MANAGED_RUNTIME_OBSERVE_ONLY_MODE;
+  }
+
+  private assertLifecycleAvailable(): void {
+    if (this.observeOnly()) {
+      throw new Error(
+        'Production operator-console Tailscale lifecycle is observe-only; use the reviewed host release launcher.'
+      );
+    }
   }
 
   private hostname(): string {

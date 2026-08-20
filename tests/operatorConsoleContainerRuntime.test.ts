@@ -947,6 +947,26 @@ describe('operator console container runtime catalog', () => {
     });
   });
 
+  it('keeps production operator-console lifecycle observe-only without spawning Docker', async () => {
+    vi.stubEnv('WABP_MANAGED_RUNTIME_LAUNCH_MODE', 'observe-only');
+    const commands: Array<{ command: string; args: string[] }> = [];
+    const { accountRuntimes } = fixtureInstances({
+      envFile: '.env.bot-a',
+      envText: 'WHATSAPP_SESSION_ID=session-a\nRUNTIME_BINDING_ID=binding-a\nWHATSAPP_ACCOUNT_ID=account-a\nAPP_PORT=3210\nACCOUNT_RUNTIME_HOST_PORT=3210\nWABP_BOT_NETWORK_ALIAS=wabp-binding-a-bot\nAPP_BASE_URL=http://wabp-binding-a-bot:3210\n',
+      spawnProcess: recordingSpawn(commands)
+    });
+
+    for (const operation of [
+      () => accountRuntimes.startBot('.env.bot-a'),
+      () => accountRuntimes.stopBot('.env.bot-a'),
+      () => accountRuntimes.restartBot('.env.bot-a'),
+      () => accountRuntimes.recycleBotRuntime('.env.bot-a')
+    ]) {
+      await expect(operation()).rejects.toThrow('reviewed host release launcher');
+    }
+    expect(commands).toHaveLength(0);
+  });
+
   it('launches named release runtimes only from the attested immutable image', async () => {
     stubManagedRuntimeRelease();
     const commands: Array<{ command: string; args: string[]; env?: NodeJS.ProcessEnv }> = [];

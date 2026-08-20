@@ -19,6 +19,12 @@ from urllib.parse import urlsplit
 SCHEMA_VERSION = 2
 MAX_MANIFEST_BYTES = 128 * 1024
 MAX_DOTENV_BYTES = 1024 * 1024
+ACCOUNT_ENV_FILE_RE = re.compile(r"^\.env\.bot-[A-Za-z0-9_.-]+$")
+ACCOUNT_ID_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9_.-]*[A-Za-z0-9])?$")
+NETWORK_ALIAS_RE = re.compile(r"^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$")
+COMPOSE_INTERPOLATION_RE = re.compile(
+    r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::[-+?][^}]*)?\}"
+)
 IMAGE_ID_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 SOURCE_COMMIT_RE = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
 REGISTRY_DIGEST_RE = re.compile(
@@ -31,6 +37,7 @@ DOTENV_ASSIGNMENT_RE = re.compile(
 MODES = ("local-rehearsal", "production")
 COMPOSE_PROJECT_NAME = "whatsapp-bot-platform"
 COMPOSE_FILES = ("docker-compose.yml", "docker-compose.production.yml")
+ACCOUNT_COMPOSE_FILES = (*COMPOSE_FILES, "docker-compose.external-infra.yml")
 COMPOSE_PROFILES = ("tools", "account-runtime", "worker")
 COMPOSE_SERVICES = {
     "postgres",
@@ -110,12 +117,24 @@ RELEASE_RUNTIME_CONTROL_VARIABLES = {
     "WABP_RELEASE_MODE",
     "WABP_RELEASE_SOURCE_COMMIT",
 }
+ACCOUNT_LAUNCH_OWNED_ENVIRONMENT_VARIABLES = {
+    "BOT_ENV_FILE",
+    "COMPOSE_PROJECT_NAME",
+    "RUNTIME_BINDING_ID",
+    "WHATSAPP_ACCOUNT_ID",
+    "WHATSAPP_SESSION_ID",
+}
 RUNTIME_MANIFEST_DIGEST_PLACEHOLDER = f"sha256:{'0' * 64}"
 ALLOWED_NONCONTROL_COMPOSE_VARIABLES = {"COMPOSE_INFRA_MODE"}
 DENIED_DOCKER_VARIABLES = {
+    "DOCKER_API_VERSION",
+    "DOCKER_CERT_PATH",
+    "DOCKER_CLI_PLUGIN_EXTRA_DIRS",
+    "DOCKER_CONFIG",
     "DOCKER_CONTEXT",
     "DOCKER_DEFAULT_PLATFORM",
     "DOCKER_HOST",
+    "DOCKER_TLS_VERIFY",
 }
 FORBIDDEN_HOST_DEPENDENCY_NAMES = {
     "gateway.docker.internal",
@@ -400,7 +419,7 @@ def validate_expected_manifest_digest(value: str | None) -> str | None:
 
 
 def canonical_compose_path(repo_root: Path, file_name: str) -> Path:
-    if file_name not in COMPOSE_FILES:
+    if file_name not in ACCOUNT_COMPOSE_FILES:
         fail(f"Unsupported canonical Compose file {file_name!r}.")
     compose_path = repo_root / file_name
     try:
@@ -508,6 +527,176 @@ def canonical_compose_argv(
     return command
 
 
+def strict_account_env_path(repo_root: Path, value: Path) -> Path:
+    if value.is_absolute() or value.parent != Path("."):
+        fail("Account runtime env file must be a repository-root relative file name.")
+    if ACCOUNT_ENV_FILE_RE.fullmatch(value.name) is None:
+        fail("Account runtime env file must match .env.bot-<safe-id>.")
+    path_value = repo_root / value.name
+    try:
+        metadata = path_value.lstat()
+    except OSError as error:
+        fail(f"Cannot inspect account runtime env file {path_value}: {error}")
+    if stat.S_ISLNK(metadata.st_mode) or not stat.S_ISREG(metadata.st_mode):
+        fail(f"Account runtime env file must be a regular non-symlink: {path_value}")
+    if metadata.st_mode & 0o022:
+        fail(f"Account runtime env file must not be group- or world-writable: {path_value}")
+    if metadata.st_size > MAX_DOTENV_BYTES:
+        fail(f"Account runtime env file exceeds {MAX_DOTENV_BYTES} bytes: {path_value}")
+    return path_value
+
+
+def parse_account_env(path_value: Path) -> dict[str, str]:
+    try:
+        text = path_value.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as error:
+        fail(f"Cannot read UTF-8 account runtime env file {path_value}: {error}")
+    values: dict[str, str] = {}
+    assignment = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$")
+    for line_number, line in enumerate(text.splitlines(), start=1):
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        match = assignment.fullmatch(line)
+        if match is None:
+            fail(
+                f"Account runtime env file {path_value.name}:{line_number} "
+                "must contain one literal KEY=VALUE assignment."
+            )
+        name, raw_value = match.groups()
+        if name in values:
+            fail(f"Account runtime env file contains duplicate key {name}.")
+        if raw_value.startswith('"'):
+            try:
+                decoded = json.loads(raw_value)
+            except json.JSONDecodeError as error:
+                fail(f"Account runtime env value {name} is not valid JSON quoting: {error}")
+            if not isinstance(decoded, str):
+                fail(f"Account runtime env value {name} must decode to a string.")
+            value = decoded
+        elif raw_value.startswith("'"):
+            if len(raw_value) < 2 or not raw_value.endswith("'"):
+                fail(f"Account runtime env value {name} has unmatched single quotes.")
+            value = raw_value[1:-1]
+        else:
+            value = raw_value
+        if any(character in value for character in ("`", "$")) or any(
+            ord(character) < 32 for character in value
+        ):
+            fail(f"Account runtime env value {name} must be literal and non-interpolating.")
+        reason = release_override_reason(name)
+        if reason is not None:
+            fail(f"Account runtime env file may not define {reason} variable {name}.")
+        values[name] = value
+    return values
+
+
+def required_account_value(values: dict[str, str], name: str) -> str:
+    value = values.get(name, "").strip()
+    if not value:
+        fail(f"Account runtime env file must define non-empty {name}.")
+    return value
+
+
+def validate_account_env(values: dict[str, str]) -> tuple[str, str, str, str]:
+    if values.get("COMPOSE_INFRA_MODE", "").strip() != "external":
+        fail("Release-managed named account runtimes require COMPOSE_INFRA_MODE=external.")
+    session_id = required_account_value(values, "WHATSAPP_SESSION_ID")
+    binding_id = required_account_value(values, "RUNTIME_BINDING_ID")
+    account_id = required_account_value(values, "WHATSAPP_ACCOUNT_ID")
+    for name, value in (
+        ("WHATSAPP_SESSION_ID", session_id),
+        ("RUNTIME_BINDING_ID", binding_id),
+        ("WHATSAPP_ACCOUNT_ID", account_id),
+    ):
+        if ACCOUNT_ID_RE.fullmatch(value) is None:
+            fail(f"Account runtime {name} must contain only letters, digits, dot, underscore, or hyphen.")
+
+    safe_binding = re.sub(r"[^a-z0-9_-]+", "-", binding_id.strip().lower()).strip("-")
+    if not safe_binding:
+        fail("RUNTIME_BINDING_ID does not produce a safe Compose project component.")
+    project_name = f"wa-bot-{safe_binding}"
+
+    network_alias = required_account_value(values, "WABP_BOT_NETWORK_ALIAS").lower()
+    if NETWORK_ALIAS_RE.fullmatch(network_alias) is None:
+        fail("WABP_BOT_NETWORK_ALIAS must be a safe lowercase container-network alias.")
+    app_base_url = required_account_value(values, "APP_BASE_URL")
+    try:
+        app_url = urlsplit(app_base_url)
+    except ValueError as error:
+        fail(f"APP_BASE_URL is invalid: {error}")
+    if app_url.scheme != "http" or app_url.hostname != network_alias:
+        fail("APP_BASE_URL must use http and the exact WABP_BOT_NETWORK_ALIAS hostname.")
+    if app_url.path not in ("", "/") or app_url.query or app_url.fragment or app_url.username:
+        fail("APP_BASE_URL must be an origin with no credentials, path, query, or fragment.")
+
+    for name in ("APP_PORT", "ACCOUNT_RUNTIME_HOST_PORT"):
+        raw_port = required_account_value(values, name)
+        try:
+            port = int(raw_port, 10)
+        except ValueError:
+            fail(f"{name} must be an integer TCP port.")
+        if not 1 <= port <= 65535:
+            fail(f"{name} must be between 1 and 65535.")
+    app_port = int(values["APP_PORT"], 10)
+    try:
+        app_url_port = app_url.port
+    except ValueError as error:
+        fail(f"APP_BASE_URL has an invalid port: {error}")
+    if app_url_port not in (None, app_port):
+        fail("APP_BASE_URL port must match APP_PORT when explicitly present.")
+
+    for name in ("DATABASE_URL", "REDIS_URL"):
+        reject_host_dependency_url(name, required_account_value(values, name), "bot")
+    return project_name, session_id, binding_id, account_id
+
+
+def account_compose_environment(
+    repo_root: Path,
+    base_environment: dict[str, str],
+    account_values: dict[str, str],
+) -> dict[str, str]:
+    environment = base_environment.copy()
+    interpolation_names: set[str] = set()
+    for file_name in ACCOUNT_COMPOSE_FILES:
+        try:
+            source = canonical_compose_path(repo_root, file_name).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as error:
+            fail(f"Cannot read canonical Compose file {file_name}: {error}")
+        interpolation_names.update(COMPOSE_INTERPOLATION_RE.findall(source))
+    release_values = {
+        name: environment[name]
+        for name in RELEASE_IMAGE_ENVIRONMENT_VARIABLES
+        | RELEASE_RUNTIME_CONTROL_VARIABLES
+        | ACCOUNT_LAUNCH_OWNED_ENVIRONMENT_VARIABLES
+        | {"WABP_RELEASE_IMAGE_MANIFEST_SHA256"}
+        if name in environment
+    }
+    for name in interpolation_names:
+        environment.pop(name, None)
+    environment.update(
+        {name: value for name, value in account_values.items() if name in interpolation_names}
+    )
+    environment.update(release_values)
+    return environment
+
+
+def canonical_account_compose_argv(
+    repo_root: Path,
+    env_path: Path,
+    project_name: str,
+    profiles: list[str],
+    subcommand: list[str],
+) -> list[str]:
+    command = ["docker", "compose"]
+    for file_name in ACCOUNT_COMPOSE_FILES:
+        command.extend(["--file", str(canonical_compose_path(repo_root, file_name))])
+    command.extend(["--env-file", str(env_path), "--project-name", project_name])
+    for profile in profiles:
+        command.extend(["--profile", profile])
+    command.extend(subcommand)
+    return command
+
+
 def load_rendered_model(raw: str) -> dict[str, Any]:
     try:
         rendered = json.loads(raw, object_pairs_hook=reject_duplicate_keys)
@@ -600,6 +789,11 @@ def validate_release_compose_model(rendered: dict[str, Any], mode: str) -> None:
                     dependency_name, environment[dependency_name], service_name
                 )
         serialized = canonical_json_bytes(value).decode("utf-8").lower()
+        if "docker.sock" in serialized:
+            fail(
+                f"Rendered release service {service_name} mounts or references "
+                "a host Docker runtime socket."
+            )
         for forbidden_name in FORBIDDEN_HOST_DEPENDENCY_NAMES - {"localhost"}:
             if forbidden_name in serialized:
                 fail(
@@ -611,6 +805,23 @@ def validate_release_compose_model(rendered: dict[str, Any], mode: str) -> None:
                 f"Rendered release service {service_name} contains a host-gateway "
                 "dependency."
             )
+
+    operator_console = services.get("operator-console")
+    if not isinstance(operator_console, dict):
+        fail("Canonical Compose render has no operator-console service.")
+    operator_environment = environment_map(operator_console, "operator-console")
+    if operator_environment.get("WABP_MANAGED_RUNTIME_LAUNCH_MODE") != "observe-only":
+        fail(
+            "Rendered release operator-console must use the observe-only managed "
+            "runtime mode."
+        )
+    if operator_console.get("user") != "1000:1000":
+        fail("Rendered release operator-console must run as exact user 1000:1000.")
+    if operator_console.get("cap_drop") != ["ALL"]:
+        fail("Rendered release operator-console must drop every Linux capability.")
+    security_options = operator_console.get("security_opt")
+    if not isinstance(security_options, list) or "no-new-privileges:true" not in security_options:
+        fail("Rendered release operator-console must enable no-new-privileges.")
 
 
 def render_and_validate_compose(
@@ -655,6 +866,64 @@ def render_and_validate_compose(
 
     model_digest = sha256_digest(canonical_json_bytes(rendered))
     return rendered, model_digest
+
+
+def render_and_validate_account_compose(
+    payload: dict[str, Any],
+    repo_root: Path,
+    env_path: Path,
+    project_name: str,
+    environment: dict[str, str],
+    expected_identity: tuple[str, str, str],
+) -> None:
+    render_command = canonical_account_compose_argv(
+        repo_root,
+        env_path,
+        project_name,
+        profiles=["tools", "account-runtime"],
+        subcommand=["config", "--format", "json"],
+    )
+    rendered = load_rendered_model(
+        run_checked(render_command, cwd=repo_root, environment=environment)
+    )
+    validate_release_compose_model(rendered, payload["mode"])
+    services = rendered.get("services")
+    if not isinstance(services, dict):
+        fail("Account Compose render has no service mapping.")
+    application_image = payload["images"]["application"]["configuredRef"]
+    for service_name in ("migrate", "bot"):
+        service = services.get(service_name)
+        if not isinstance(service, dict) or service.get("image") != application_image:
+            fail(
+                f"Rendered account Compose image for {service_name} does not "
+                "match the verified release manifest."
+            )
+    bot = services.get("bot")
+    if not isinstance(bot, dict):
+        fail("Account Compose render has no bot service.")
+    bot_environment = environment_map(bot, "bot")
+    session_id, binding_id, account_id = expected_identity
+    for name, expected in (
+        ("WHATSAPP_SESSION_ID", session_id),
+        ("RUNTIME_BINDING_ID", binding_id),
+        ("WHATSAPP_ACCOUNT_ID", account_id),
+    ):
+        if bot_environment.get(name) != expected:
+            fail(f"Rendered account bot {name} does not match the reviewed env file.")
+    if bot_environment.get("WABP_MANAGED_RUNTIME_LAUNCH_MODE") != "release":
+        fail("Rendered account bot must use release managed-runtime mode.")
+
+
+def run_or_fail(command: list[str], repo_root: Path, environment: dict[str, str]) -> None:
+    try:
+        completed = subprocess.run(command, cwd=repo_root, env=environment, check=False)
+    except OSError as error:
+        fail(f"Could not execute {command[0]!r}: {error}")
+    if completed.returncode != 0:
+        fail(
+            f"Account runtime operator command failed ({' '.join(command)}): "
+            f"exit {completed.returncode}"
+        )
 
 
 def verify_manifest(
@@ -936,6 +1205,111 @@ def run_command(args: argparse.Namespace) -> None:
         fail(f"Could not execute release command {release_command[0]!r}: {error}")
 
 
+def account_run_command(args: argparse.Namespace) -> None:
+    repo_root = args.repo_root.resolve()
+    manifest_path = args.manifest.resolve()
+    payload, file_digest, release_env = verify_manifest(
+        manifest_path,
+        repo_root,
+        required_mode=args.mode,
+        expected_manifest_digest=args.manifest_sha256,
+    )
+    env_path = strict_account_env_path(repo_root, args.env_file)
+    account_values = parse_account_env(env_path)
+    project_name, session_id, binding_id, account_id = validate_account_env(
+        account_values
+    )
+    release_env["WABP_RELEASE_IMAGE_MANIFEST"] = str(manifest_path)
+    release_env["WABP_RELEASE_IMAGE_MANIFEST_SHA256"] = file_digest
+    release_env["WABP_RELEASE_MODE"] = payload["mode"]
+    release_env["WABP_RELEASE_SOURCE_COMMIT"] = payload["sourceCommit"]
+    release_env["WABP_MANAGED_RUNTIME_LAUNCH_MODE"] = "release"
+    release_env["BOT_ENV_FILE"] = env_path.name
+    release_env["COMPOSE_PROJECT_NAME"] = project_name
+    release_env["WHATSAPP_SESSION_ID"] = session_id
+    release_env["RUNTIME_BINDING_ID"] = binding_id
+    release_env["WHATSAPP_ACCOUNT_ID"] = account_id
+    environment = account_compose_environment(repo_root, release_env, account_values)
+    render_and_validate_account_compose(
+        payload,
+        repo_root,
+        env_path,
+        project_name,
+        environment,
+        (session_id, binding_id, account_id),
+    )
+
+    migration = canonical_account_compose_argv(
+        repo_root,
+        env_path,
+        project_name,
+        profiles=["tools"],
+        subcommand=[
+            "up",
+            "--no-build",
+            "--pull",
+            "never",
+            "--abort-on-container-exit",
+            "--exit-code-from",
+            "migrate",
+            "--no-deps",
+            "--force-recreate",
+            "migrate",
+        ],
+    )
+    bot_up = canonical_account_compose_argv(
+        repo_root,
+        env_path,
+        project_name,
+        profiles=["account-runtime"],
+        subcommand=[
+            "up",
+            "-d",
+            "--no-build",
+            "--pull",
+            "never",
+            "--no-deps",
+            "--force-recreate",
+            "bot",
+        ],
+    )
+    if args.action == "start":
+        run_or_fail(migration, repo_root, environment)
+        command = bot_up
+    elif args.action in ("restart", "recycle"):
+        command = bot_up
+    elif args.action == "migrate":
+        command = migration
+    elif args.action == "stop":
+        command = canonical_account_compose_argv(
+            repo_root,
+            env_path,
+            project_name,
+            profiles=["account-runtime"],
+            subcommand=["stop", "bot"],
+        )
+    else:
+        command = canonical_account_compose_argv(
+            repo_root,
+            env_path,
+            project_name,
+            profiles=["account-runtime"],
+            subcommand=["ps", "bot"],
+        )
+
+    print(
+        f"Verified {payload['mode']} WABP account runtime {binding_id!r} "
+        f"from release manifest {file_digest}; executing {args.action}.",
+        file=sys.stderr,
+        flush=True,
+    )
+    try:
+        os.chdir(repo_root)
+        os.execvpe(command[0], command, environment)
+    except OSError as error:
+        fail(f"Could not execute account runtime operator command {command[0]!r}: {error}")
+
+
 def path_argument(value: str) -> Path:
     return Path(value)
 
@@ -995,6 +1369,33 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--repo-root", type=path_argument, default=Path.cwd())
     run.add_argument("command", nargs=argparse.REMAINDER)
     run.set_defaults(handler=run_command)
+
+    account_run = subparsers.add_parser(
+        "account-run",
+        help=(
+            "Verify the release and a reviewed named-account env file, then "
+            "execute one fixed container lifecycle operation without exposing "
+            "the Docker socket to the operator console."
+        ),
+    )
+    account_run.add_argument("--manifest", type=path_argument, required=True)
+    account_run.add_argument("--mode", choices=MODES, required=True)
+    account_run.add_argument(
+        "--manifest-sha256",
+        default=os.environ.get("WABP_RELEASE_IMAGE_MANIFEST_SHA256"),
+        help=(
+            "Detached sha256:<64-hex> release-evidence digest; mandatory in "
+            "production."
+        ),
+    )
+    account_run.add_argument("--repo-root", type=path_argument, default=Path.cwd())
+    account_run.add_argument("--env-file", type=path_argument, required=True)
+    account_run.add_argument(
+        "--action",
+        choices=("start", "stop", "restart", "recycle", "migrate", "status"),
+        required=True,
+    )
+    account_run.set_defaults(handler=account_run_command)
     return parser
 
 

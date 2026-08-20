@@ -98,17 +98,36 @@ manifest also binds both canonical production Compose files and the runtime
 change requires a newly reviewed manifest.
 
 The wrapper passes the verified release mode, source commit, detached manifest
-digest, and both exact image references into the operator console. Named
-per-account launches bind those values to the selected env file, the derived
-Compose project, and the exact session/runtime/account IDs. Their infrastructure,
-migration, start, restart, and recycle paths use the pre-staged application
-image with `--no-build --pull never`; a mutable production tag, partial release
-context, identity omission, or account-env override fails before Docker is
-spawned. Named production runtimes must set `WABP_BOT_NETWORK_ALIAS` to a
-unique shared Docker-network alias and set `APP_BASE_URL` to that alias; they
-must not route the bridge back through a published host port. The ordinary
-Compose default remains the explicitly separate development path and may build
-source locally or use local images.
+digest, and both exact image references into application containers. The
+production overlay forces the operator console to `observe-only`, runs it as
+UID/GID 1000 with every capability dropped, and replaces its development
+volumes with an exact list that omits `/var/run/docker.sock`. The console can
+still expose configuration and runtime health, but it cannot start, stop,
+migrate, restart, or recycle containers.
+
+Named per-account lifecycle is a host orchestration operation through the same
+attested tool. `account-run` accepts only a repository-root
+`.env.bot-<safe-id>` regular file, rejects release-control overrides and host
+dependencies, verifies exact account identities and the externally networked
+Compose model, and then executes one fixed Docker Compose operation. Start runs
+the migration one-shot before recreating the bot from the pre-staged image;
+every image launch uses `--no-build --pull never`. For example:
+
+```bash
+python3 ops/release/image_manifest.py account-run \
+  --mode production \
+  --manifest /protected/release-evidence/wabp-production-images.json \
+  --manifest-sha256 sha256:<detached-manifest-digest> \
+  --env-file .env.bot-account-a \
+  --action start
+```
+
+The other exact actions are `stop`, `restart`, `recycle`, `migrate`, and
+`status`. Named production runtimes must set `COMPOSE_INFRA_MODE=external`, set
+`WABP_BOT_NETWORK_ALIAS` to a unique shared Docker-network alias, and set
+`APP_BASE_URL` to that exact alias; they must not route the bridge through a
+published host port. The ordinary Compose default remains the explicitly
+separate development path and may build source locally or use local images.
 
 Verify, then launch only through the strict wrapper:
 
@@ -184,7 +203,7 @@ Compose creates named volumes for runtime state. Named runtime-binding projects 
 - `tailscale-state`: private operator-console Tailscale identity.
 - `backups`: local backup output.
 
-Do not delete `whatsapp-auth` unless you intend to relink or repair the WhatsApp Web feature provider. Do not delete `operator-console-whatsapp-web` unless you intend to log the operator-console plain WhatsApp Web browser out. Hybrid transport stores whatsmeow device state in the configured SQL store and keeps Web LocalAuth files in the auth volume only for Web-backed features. Backups may include secrets or auth material. Plugin installations execute trusted Node code when loaded. The operator console can control Docker through `/var/run/docker.sock`, so console access is host-level administrative access.
+Do not delete `whatsapp-auth` unless you intend to relink or repair the WhatsApp Web feature provider. Do not delete `operator-console-whatsapp-web` unless you intend to log the operator-console plain WhatsApp Web browser out. Hybrid transport stores whatsmeow device state in the configured SQL store and keeps Web LocalAuth files in the auth volume only for Web-backed features. Backups may include secrets or auth material. Plugin installations execute trusted Node code when loaded. The development Compose path mounts `/var/run/docker.sock` for local lifecycle controls; the mandatory production overlay replaces that volume list and contains no host runtime socket.
 
 The coordinated backup includes the Tailscale identity through a read-only
 operator-console mount. Stop the Tailscale sidecar and every other writer before
@@ -232,6 +251,6 @@ Normal mutable configuration lives in the database. `.env.docker.example` is boo
 
 The operator console binds to `0.0.0.0` inside the container so Docker can publish it to host loopback. Keep that host-side listener on loopback and expose it only through the canonical gateway or the configured Tailscale alternate; every browser request still requires the sole-owner central session.
 
-The operator-console service mounts `/var/run/docker.sock` so console lifecycle actions can start, stop, and migrate Compose services. Treat operator-console access as host-level administrative access.
+The development operator-console service mounts `/var/run/docker.sock` for local lifecycle actions. Production never does: it is an observe-only configuration plane, and reviewed operators use `ops/release/image_manifest.py` on the host solely to orchestrate immutable containers.
 
 The real WhatsApp runtime uses the unofficial whatsmeow client for runtime ownership, with Chromium-backed WhatsApp Web started only for feature-gap probes. Use a dedicated WhatsApp session and keep the SQL store and Web auth volumes private.

@@ -55,16 +55,37 @@ expected_prefix = [
     "--project-name",
     "whatsapp-bot-platform",
 ]
-if arguments[:len(expected_prefix)] != expected_prefix:
+account_prefix = [
+    "compose",
+    "--file",
+    os.path.join(os.getcwd(), "docker-compose.yml"),
+    "--file",
+    os.path.join(os.getcwd(), "docker-compose.production.yml"),
+    "--file",
+    os.path.join(os.getcwd(), "docker-compose.external-infra.yml"),
+    "--env-file",
+    os.path.join(os.getcwd(), ".env.bot-account-a"),
+    "--project-name",
+    "wa-bot-binding-a",
+]
+account_render = arguments[:len(account_prefix)] == account_prefix
+if account_render:
+    remaining = arguments[len(account_prefix):]
+elif arguments[:len(expected_prefix)] == expected_prefix:
+    remaining = arguments[len(expected_prefix):]
+else:
     raise SystemExit("compose did not use the canonical file/project: " + " ".join(arguments))
-remaining = arguments[len(expected_prefix):]
 if "config" in remaining:
-    expected_config = [
+    expected_config = ([
+        "--profile", "tools",
+        "--profile", "account-runtime",
+        "config", "--format", "json",
+    ] if account_render else [
         "--profile", "tools",
         "--profile", "account-runtime",
         "--profile", "worker",
         "config", "--format", "json",
-    ]
+    ])
     if remaining != expected_config:
         raise SystemExit("compose config did not enable the canonical profiles: " + " ".join(remaining))
     application = os.environ.get("FAKE_COMPOSE_APPLICATION_IMAGE", os.environ["WABP_APPLICATION_IMAGE"])
@@ -77,12 +98,34 @@ if "config" in remaining:
         "WABP_RELEASE_SOURCE_COMMIT": os.environ["WABP_RELEASE_SOURCE_COMMIT"],
         "WABP_RELEASE_IMAGE_MANIFEST_SHA256": os.environ["WABP_RELEASE_IMAGE_MANIFEST_SHA256"],
     }
+    operator_environment = {
+        **release_environment,
+        "WABP_MANAGED_RUNTIME_LAUNCH_MODE": "observe-only",
+        "START_ON_OPERATOR_CONSOLE_BOOT": "false",
+        "TAILSCALE_OPERATOR_START_ON_BOOT": "false",
+        "TAILSCALE_OPERATOR_RESTART_POLICY": "no",
+    }
+    bot_environment = dict(release_environment)
+    if account_render:
+        bot_environment.update({
+            "WHATSAPP_SESSION_ID": os.environ["WHATSAPP_SESSION_ID"],
+            "RUNTIME_BINDING_ID": os.environ["RUNTIME_BINDING_ID"],
+            "WHATSAPP_ACCOUNT_ID": os.environ["WHATSAPP_ACCOUNT_ID"],
+        })
     services = {
         "postgres": {"image": ${JSON.stringify(externalRefs.postgres)}, "pull_policy": "never"},
         "redis": {"image": os.environ.get("FAKE_COMPOSE_REDIS_IMAGE", ${JSON.stringify(externalRefs.redis)}), "pull_policy": "never"},
         "migrate": {"image": application, "environment": release_environment, "pull_policy": "never"},
-        "bot": {"image": application, "environment": release_environment, "pull_policy": "never"},
-        "operator-console": {"image": console, "environment": release_environment, "pull_policy": "never"},
+        "bot": {"image": application, "environment": bot_environment, "pull_policy": "never"},
+        "operator-console": {
+            "image": console,
+            "environment": operator_environment,
+            "pull_policy": "never",
+            "user": "1000:1000",
+            "cap_drop": ["ALL"],
+            "security_opt": ["label=disable", "no-new-privileges:true"],
+            "volumes": [{"type": "volume", "source": "app-logs", "target": "/app/logs"}],
+        },
         "tailscale-operator-console": {"image": ${JSON.stringify(externalRefs.tailscale)}, "pull_policy": "never"},
         "worker": {"image": application, "environment": release_environment, "pull_policy": "never"},
     }
@@ -93,6 +136,12 @@ if "config" in remaining:
         services["bot"]["environment"]["APP_BASE_URL"] = "http://host.docker.internal:3220"
     if os.environ.get("FAKE_COMPOSE_LOOPBACK_DEPENDENCY"):
         services["bot"]["environment"]["APP_BASE_URL"] = "http://127.0.0.1:3220"
+    if os.environ.get("FAKE_COMPOSE_DOCKER_SOCKET"):
+        services["operator-console"]["volumes"].append({
+            "type": "bind",
+            "source": "/var/run/docker.sock",
+            "target": "/var/run/docker.sock",
+        })
     rendered = {"name": "whatsapp-bot-platform", "services": services}
     if os.environ.get("FAKE_RENDER_VARIANT"):
         rendered["services"]["operator-console"]["labels"] = {"variant": os.environ["FAKE_RENDER_VARIANT"]}
@@ -109,11 +158,21 @@ if "up" in remaining:
         "arguments": remaining,
     }, sort_keys=True))
     raise SystemExit(0)
+if account_render and remaining == ["--profile", "account-runtime", "ps", "bot"]:
+    print(json.dumps({
+        "account": os.environ["WHATSAPP_ACCOUNT_ID"],
+        "arguments": remaining[2:],
+        "binding": os.environ["RUNTIME_BINDING_ID"],
+        "mode": os.environ["WABP_MANAGED_RUNTIME_LAUNCH_MODE"],
+        "session": os.environ["WHATSAPP_SESSION_ID"],
+    }, sort_keys=True))
+    raise SystemExit(0)
 raise SystemExit("unexpected fake compose command: " + " ".join(arguments))
 `);
   await Promise.all([
     writeFile(path.join(repo, 'docker-compose.yml'), 'services: {}\n'),
-    writeFile(path.join(repo, 'docker-compose.production.yml'), 'services: {}\n')
+    writeFile(path.join(repo, 'docker-compose.production.yml'), 'services: {}\n'),
+    writeFile(path.join(repo, 'docker-compose.external-infra.yml'), 'services: {}\n')
   ]);
   await Promise.all([git, docker].map((file) => chmod(file, 0o755)));
 
@@ -122,9 +181,14 @@ raise SystemExit("unexpected fake compose command: " + " ".join(arguments))
     'COMPOSE_FILE',
     'COMPOSE_PROFILES',
     'COMPOSE_PROJECT_NAME',
+    'DOCKER_API_VERSION',
+    'DOCKER_CERT_PATH',
+    'DOCKER_CLI_PLUGIN_EXTRA_DIRS',
+    'DOCKER_CONFIG',
     'DOCKER_CONTEXT',
     'DOCKER_DEFAULT_PLATFORM',
     'DOCKER_HOST',
+    'DOCKER_TLS_VERIFY',
     'WABP_APPLICATION_IMAGE',
     'WABP_OPERATOR_CONSOLE_IMAGE',
     'WABP_RELEASE_IMAGE_MANIFEST_SHA256',
@@ -245,6 +309,67 @@ test('records exact application, console, external, source, and rendered-model e
   ]);
 });
 
+test('runs named production account lifecycle only through a reviewed env file', async (t) => {
+  const f = await fixture();
+  t.after(() => rm(f.root, { recursive: true, force: true }));
+  const recorded = invoke(f, recordArgs(f, 'local-rehearsal', imageId));
+  assert.equal(recorded.status, 0, recorded.stderr);
+  const detachedDigest = JSON.parse(recorded.stdout).manifestSha256;
+  const envPath = path.join(f.repo, '.env.bot-account-a');
+  const validEnv = [
+    'COMPOSE_INFRA_MODE=external',
+    'WHATSAPP_SESSION_ID=session-a',
+    'RUNTIME_BINDING_ID=binding-a',
+    'WHATSAPP_ACCOUNT_ID=account-a',
+    'APP_PORT=3210',
+    'ACCOUNT_RUNTIME_HOST_PORT=3210',
+    'WABP_BOT_NETWORK_ALIAS=wabp-binding-a-bot',
+    'APP_BASE_URL=http://wabp-binding-a-bot:3210',
+    'DATABASE_URL=postgresql://wa_bot:secret@wabp-shared-postgres:5432/wa_bot',
+    'REDIS_URL=redis://wabp-shared-redis:6379'
+  ].join('\n') + '\n';
+  await writeFile(envPath, validEnv, { mode: 0o600 });
+
+  const status = invoke(f, [
+    'account-run',
+    '--manifest', f.manifest,
+    '--manifest-sha256', detachedDigest,
+    '--mode', 'local-rehearsal',
+    '--repo-root', f.repo,
+    '--env-file', '.env.bot-account-a',
+    '--action', 'status'
+  ]);
+  assert.equal(status.status, 0, status.stderr);
+  assert.deepEqual(JSON.parse(status.stdout), {
+    account: 'account-a',
+    arguments: ['ps', 'bot'],
+    binding: 'binding-a',
+    mode: 'release',
+    session: 'session-a'
+  });
+
+  await writeFile(envPath, validEnv.replace(
+    'DATABASE_URL=postgresql://wa_bot:secret@wabp-shared-postgres:5432/wa_bot',
+    'DATABASE_URL=postgresql://wa_bot:secret@host.docker.internal:5432/wa_bot'
+  ));
+  const hostDependency = invoke(f, [
+    'account-run', '--manifest', f.manifest, '--manifest-sha256', detachedDigest,
+    '--mode', 'local-rehearsal', '--repo-root', f.repo,
+    '--env-file', '.env.bot-account-a', '--action', 'status'
+  ]);
+  assert.notEqual(hostDependency.status, 0);
+  assert.match(hostDependency.stderr, /forbidden host dependency/iu);
+
+  await writeFile(envPath, `${validEnv}WABP_APPLICATION_IMAGE=mutable:override\n`);
+  const releaseOverride = invoke(f, [
+    'account-run', '--manifest', f.manifest, '--manifest-sha256', detachedDigest,
+    '--mode', 'local-rehearsal', '--repo-root', f.repo,
+    '--env-file', '.env.bot-account-a', '--action', 'status'
+  ]);
+  assert.notEqual(releaseOverride.status, 0);
+  assert.match(releaseOverride.stderr, /release image reference variable WABP_APPLICATION_IMAGE/iu);
+});
+
 test('rejects mutable refs, source drift, image drift, model drift, and manifest tampering', async (t) => {
   const f = await fixture();
   t.after(() => rm(f.root, { recursive: true, force: true }));
@@ -304,6 +429,12 @@ test('rejects mutable refs, source drift, image drift, model drift, and manifest
   assert.notEqual(loopbackDependency.status, 0);
   assert.match(loopbackDependency.stderr, /forbidden host dependency/iu);
 
+  const dockerSocket = invoke(f, [
+    'verify', '--manifest', f.manifest, '--repo-root', f.repo
+  ], { FAKE_COMPOSE_DOCKER_SOCKET: '1' });
+  assert.notEqual(dockerSocket.status, 0);
+  assert.match(dockerSocket.stderr, /Docker runtime socket/iu);
+
   const changedExternal = invoke(f, runArgs(f), {
     FAKE_COMPOSE_REDIS_IMAGE: `docker.io/library/redis@${otherImageId}`
   });
@@ -351,6 +482,7 @@ test('rejects command, profile, Compose, Docker-platform, and image-env bypasses
     ['WABP_MANAGED_RUNTIME_LAUNCH_MODE', 'development'],
     ['WABP_RELEASE_MODE', 'local-rehearsal'],
     ['WABP_RELEASE_SOURCE_COMMIT', 'f'.repeat(40)],
+    ['DOCKER_CONFIG', '/tmp/unreviewed-docker-config'],
     ['DOCKER_HOST', 'tcp://remote.example.test:2376'],
     ['DOCKER_CONTEXT', 'remote-production'],
     ['DOCKER_DEFAULT_PLATFORM', 'linux/arm64']
@@ -448,6 +580,13 @@ test('canonical Compose and documentation expose only the reviewed release bound
   assert.match(productionCompose, /extra_hosts: !reset \[\]/u);
   assert.equal(productionCompose.match(/pull_policy: never/gu)?.length, 4);
   assert.doesNotMatch(productionCompose, /host\.docker\.internal|host-gateway/u);
+  assert.doesNotMatch(productionCompose, /docker\.sock/u);
+  assert.match(productionCompose, /^\s{4}user: "1000:1000"$/mu);
+  assert.match(productionCompose, /^\s{6}WABP_MANAGED_RUNTIME_LAUNCH_MODE: observe-only$/mu);
+  assert.match(productionCompose, /^\s{4}volumes: !override$/mu);
+  assert.match(dockerDocs, /account-run/u);
+  assert.match(dockerDocs, /observe-only/u);
+  assert.match(dockerDocs, /mandatory production overlay replaces that volume list/u);
   assert.match(example, /ACCOUNT_RUNTIME_HOST_PORT=3220/u);
   assert.match(example, /WABP_RELEASE_IMAGE_MANIFEST/u);
   assert.match(
