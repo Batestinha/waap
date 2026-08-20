@@ -60,6 +60,26 @@ runtime env files must be given an explicit `ACCOUNT_RUNTIME_HOST_PORT` before
 their next recreate; there is no legacy env alias or inferred compatibility
 value.
 
+A legacy container discovered with host port `3200` published on a wildcard
+address must not remain reachable while its immutable replacement is prepared.
+Install the reviewed host safety net before continuing:
+
+```bash
+sudo ops/release/wabp-account-runtime-port-guard.sh install
+sudo /usr/local/libexec/topomare-wabp/wabp-account-runtime-port-guard.sh validate
+```
+
+The guard drops non-loopback host input to TCP `3200` and forwarded Docker
+traffic whose connection was DNATed to TCP `3200`; direct traffic on a private
+Docker network is not treated as a published-host flow. The systemd unit is
+ordered before Docker and the Docker drop-in requires it, so a boot fails
+closed if the reviewed nftables policy cannot be installed. The Docker
+pre-start hook reapplies and validates the exact policy on every daemon start,
+even when the oneshot guard unit was already active. This guard is a
+containment boundary, not permission to keep the legacy runtime: the managed
+bot still must be recreated through the immutable release path with its
+explicit host port at or above `3220` bound only to `127.0.0.1`.
+
 Before assembling a release across the Topomare repositories, validate that
 all documented host listeners remain unique:
 
