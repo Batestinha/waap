@@ -8,6 +8,7 @@ export interface CommandSpec {
 }
 
 export const EXTERNAL_INFRA_COMPOSE_FILE = 'docker-compose.external-infra.yml';
+export const PRODUCTION_COMPOSE_FILE = 'docker-compose.production.yml';
 
 export function dockerComposeCommand(args: string[], platform = process.platform): CommandSpec {
   return {
@@ -20,11 +21,19 @@ export function dockerComposeCommand(args: string[], platform = process.platform
 export function composeEnvFileArgs(
   envFile: string,
   projectKey?: string | undefined,
-  infraMode: ComposeInfraMode = 'local'
+  infraMode: ComposeInfraMode = 'local',
+  deploymentMode: 'development' | 'release' = 'development'
 ): string[] {
-  const args = infraMode === 'external'
-    ? ['-f', 'docker-compose.yml', '-f', EXTERNAL_INFRA_COMPOSE_FILE]
-    : [];
+  const args: string[] = [];
+  if (deploymentMode === 'release' || infraMode === 'external') {
+    args.push('-f', 'docker-compose.yml');
+  }
+  if (deploymentMode === 'release') {
+    args.push('-f', PRODUCTION_COMPOSE_FILE);
+  }
+  if (infraMode === 'external') {
+    args.push('-f', EXTERNAL_INFRA_COMPOSE_FILE);
+  }
   if (!envFile || envFile === '.env') {
     return args;
   }

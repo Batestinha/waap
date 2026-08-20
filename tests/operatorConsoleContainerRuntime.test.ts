@@ -952,7 +952,7 @@ describe('operator console container runtime catalog', () => {
     const commands: Array<{ command: string; args: string[]; env?: NodeJS.ProcessEnv }> = [];
     const { accountRuntimes } = fixtureInstances({
       envFile: '.env.bot-a',
-      envText: 'WHATSAPP_SESSION_ID=session-a\nRUNTIME_BINDING_ID=binding-a\nWHATSAPP_ACCOUNT_ID=account-a\nAPP_PORT=3210\nACCOUNT_RUNTIME_HOST_PORT=3210\nAPP_BASE_URL=http://host.docker.internal:3210\n',
+      envText: 'WHATSAPP_SESSION_ID=session-a\nRUNTIME_BINDING_ID=binding-a\nWHATSAPP_ACCOUNT_ID=account-a\nAPP_PORT=3210\nACCOUNT_RUNTIME_HOST_PORT=3210\nWABP_BOT_NETWORK_ALIAS=wabp-binding-a-bot\nAPP_BASE_URL=http://wabp-binding-a-bot:3210\n',
       healthResponding: async () => false,
       spawnProcess: recordingSpawn(commands)
     });
@@ -962,13 +962,13 @@ describe('operator console container runtime catalog', () => {
 
     expect(commands.map((command) => command.args)).toEqual([
       [
-        'compose', '-f', 'docker-compose.yml', '-f', 'docker-compose.external-infra.yml',
+        'compose', '-f', 'docker-compose.yml', '-f', 'docker-compose.production.yml', '-f', 'docker-compose.external-infra.yml',
         '--env-file', '.env.bot-a', '-p', 'wa-bot-binding-a', '--profile', 'tools',
         'up', '--no-build', '--pull', 'never', '--abort-on-container-exit',
         '--exit-code-from', 'migrate', '--no-deps', '--force-recreate', 'migrate'
       ],
       [
-        'compose', '-f', 'docker-compose.yml', '-f', 'docker-compose.external-infra.yml',
+        'compose', '-f', 'docker-compose.yml', '-f', 'docker-compose.production.yml', '-f', 'docker-compose.external-infra.yml',
         '--env-file', '.env.bot-a', '-p', 'wa-bot-binding-a',
         'up', '-d', '--no-build', '--pull', 'never', '--force-recreate', 'bot'
       ]
@@ -984,7 +984,9 @@ describe('operator console container runtime catalog', () => {
       COMPOSE_PROJECT_NAME: 'wa-bot-binding-a',
       WHATSAPP_SESSION_ID: 'session-a',
       RUNTIME_BINDING_ID: 'binding-a',
-      WHATSAPP_ACCOUNT_ID: 'account-a'
+      WHATSAPP_ACCOUNT_ID: 'account-a',
+      WABP_BOT_NETWORK_ALIAS: 'wabp-binding-a-bot',
+      APP_BASE_URL: 'http://wabp-binding-a-bot:3210'
     });
   });
 
@@ -993,7 +995,7 @@ describe('operator console container runtime catalog', () => {
     const commands: Array<{ command: string; args: string[]; env?: NodeJS.ProcessEnv }> = [];
     const { accountRuntimes } = fixtureInstances({
       envFile: '.env.bot-a',
-      envText: 'WHATSAPP_SESSION_ID=session-a\nRUNTIME_BINDING_ID=binding-a\nWHATSAPP_ACCOUNT_ID=account-a\nAPP_PORT=3210\nACCOUNT_RUNTIME_HOST_PORT=3210\nAPP_BASE_URL=http://host.docker.internal:3210\n',
+      envText: 'WHATSAPP_SESSION_ID=session-a\nRUNTIME_BINDING_ID=binding-a\nWHATSAPP_ACCOUNT_ID=account-a\nAPP_PORT=3210\nACCOUNT_RUNTIME_HOST_PORT=3210\nWABP_BOT_NETWORK_ALIAS=wabp-binding-a-bot\nAPP_BASE_URL=http://wabp-binding-a-bot:3210\n',
       spawnProcess: recordingSpawn(commands)
     });
 
@@ -1001,7 +1003,7 @@ describe('operator console container runtime catalog', () => {
     await waitFor(() => commands.length === 1);
 
     expect(commands[0]?.args).toEqual([
-      'compose', '-f', 'docker-compose.yml', '-f', 'docker-compose.external-infra.yml',
+      'compose', '-f', 'docker-compose.yml', '-f', 'docker-compose.production.yml', '-f', 'docker-compose.external-infra.yml',
       '--env-file', '.env.bot-a', '-p', 'wa-bot-binding-a',
       'up', '-d', '--no-build', '--pull', 'never', '--force-recreate', 'bot'
     ]);
@@ -1039,6 +1041,28 @@ describe('operator console container runtime catalog', () => {
       spawnProcess: recordingSpawn([])
     });
     await expect(partial.accountRuntimes.restartBot('.env.partial')).rejects.toThrow('refuses partial release attestation');
+  });
+
+  it('rejects host application dependencies and Docker daemon routing overrides in release mode', async () => {
+    stubManagedRuntimeRelease();
+    const hostDependency = fixtureInstances({
+      envFile: '.env.host-dependency',
+      envText: 'WHATSAPP_SESSION_ID=session-a\nRUNTIME_BINDING_ID=binding-a\nWHATSAPP_ACCOUNT_ID=account-a\nAPP_BASE_URL=http://host.docker.internal:3210\n',
+      spawnProcess: recordingSpawn([])
+    });
+    await expect(hostDependency.accountRuntimes.restartBot('.env.host-dependency'))
+      .rejects.toThrow('APP_BASE_URL may not depend on host endpoint');
+
+    vi.unstubAllEnvs();
+    stubManagedRuntimeRelease();
+    vi.stubEnv('DOCKER_HOST', 'tcp://remote.example.test:2376');
+    const remoteDaemon = fixtureInstances({
+      envFile: '.env.remote-daemon',
+      envText: 'WHATSAPP_SESSION_ID=session-b\nRUNTIME_BINDING_ID=binding-b\nWHATSAPP_ACCOUNT_ID=account-b\nAPP_BASE_URL=http://wabp-binding-b-bot:3210\n',
+      spawnProcess: recordingSpawn([])
+    });
+    await expect(remoteDaemon.accountRuntimes.restartBot('.env.remote-daemon'))
+      .rejects.toThrow('DOCKER_HOST');
   });
 
   it('interrupts an active Docker lifecycle command before stopping a bot', async () => {

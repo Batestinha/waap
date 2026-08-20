@@ -1,4 +1,5 @@
-FROM golang:1.26-bookworm AS whatsmeow-daemon
+# golang:1.26.7-bookworm, reviewed 2026-08-20.
+FROM docker.io/library/golang@sha256:6ef6e30f0ea5c384f6d111cf856e024e3086bbdcb1779da3f3b3fbba0aea53d2 AS whatsmeow-daemon
 
 WORKDIR /src
 
@@ -12,7 +13,11 @@ RUN go test ./... \
   && (cd internal/third_party/whatsmeow && go test .) \
   && CGO_ENABLED=0 go build -o /out/wabp-whatsmeow-daemon ./cmd/wabp-whatsmeow-daemon
 
-FROM node:22-bookworm-slim AS app
+# docker:29.7.2-cli (Docker CLI 29.7.2, Compose 5.4.0), reviewed 2026-08-20.
+FROM docker.io/library/docker@sha256:000bb62ff495f986c9f5578eb67cc2cb98b91138eda81d7762d5371eb8a497fe AS docker-cli
+
+# node:22-bookworm-slim, reviewed 2026-08-20.
+FROM docker.io/library/node@sha256:d649c27dae7ba0137b3cef5dd75baa422c08dc3d9e3fc0c23dfb172dc3cc6436 AS app
 
 ENV PUPPETEER_SKIP_DOWNLOAD=true \
     WA_BOT_CONTAINER_RUNTIME=docker \
@@ -21,33 +26,53 @@ ENV PUPPETEER_SKIP_DOWNLOAD=true \
 
 WORKDIR /app
 
-RUN apt-get update \
-  && apt-get install -y --no-install-recommends \
-    ca-certificates \
-    curl \
-    gnupg \
-  && install -d -m 0755 /etc/apt/keyrings \
-  && curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc | gpg --dearmor -o /etc/apt/keyrings/postgresql.gpg \
-  && echo "deb [signed-by=/etc/apt/keyrings/postgresql.gpg] https://apt.postgresql.org/pub/repos/apt bookworm-pgdg main" > /etc/apt/sources.list.d/pgdg.list \
-  && curl -fsSL https://download.docker.com/linux/debian/gpg | gpg --dearmor -o /etc/apt/keyrings/docker.gpg \
-  && echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.gpg] https://download.docker.com/linux/debian bookworm stable" > /etc/apt/sources.list.d/docker.list \
-  && apt-get update \
-  && apt-get install -y --no-install-recommends \
-    chromium \
-    dumb-init \
-    docker-ce-cli \
-    docker-compose-plugin \
-    fonts-liberation \
-    fonts-noto-color-emoji \
-    postgresql-client-16 \
-    redis-tools \
-  && rm -rf /var/lib/apt/lists/*
+# PostgreSQL 16 client packages come from the append-only PGDG archive. Each
+# remote input is content-addressed; both supported production architectures
+# are staged so TARGETARCH cannot select unreviewed bytes.
+ADD --checksum=sha256:a4e2461975abffae23688fc95c4fdc97fea4c4c9cc096c2c4a7a4e334dfc3353 https://apt-archive.postgresql.org/pub/repos/apt/pool/main/p/postgresql-common/postgresql-client-common_293.pgdg12+1_all.deb /tmp/wabp-packages/postgresql-client-common.deb
+ADD --checksum=sha256:7e944c84fc7b82a170e5192eea61b09effa9bfab5b4299c5ba6979dd8d7bfffe https://apt-archive.postgresql.org/pub/repos/apt/pool/16/p/postgresql-16/libpq5_16.15-1.pgdg12+2_amd64.deb /tmp/wabp-packages/libpq5_amd64.deb
+ADD --checksum=sha256:e4c00577ff40b59ccdf115a585a9a4e766539669473d272885325b674731dc53 https://apt-archive.postgresql.org/pub/repos/apt/pool/main/p/postgresql-16/postgresql-client-16_16.15-1.pgdg12+2_amd64.deb /tmp/wabp-packages/postgresql-client-16_amd64.deb
+ADD --checksum=sha256:528992096d4148ad6be3944877be7f3eea7fcad192d59ff892bd00f7620ac395 https://apt-archive.postgresql.org/pub/repos/apt/pool/16/p/postgresql-16/libpq5_16.15-1.pgdg12+2_arm64.deb /tmp/wabp-packages/libpq5_arm64.deb
+ADD --checksum=sha256:42a82b0a547c94e8b172a482961efa1d64069a9d97efbc80a6dc0bd70337e656 https://apt-archive.postgresql.org/pub/repos/apt/pool/main/p/postgresql-16/postgresql-client-16_16.15-1.pgdg12+2_arm64.deb /tmp/wabp-packages/postgresql-client-16_arm64.deb
+
+# Debian dependencies are resolved only from this immutable snapshot. Exact
+# top-level versions plus signed snapshot metadata lock every selected .deb and
+# every transitive package hash.
+RUN set -eux; \
+  architecture="$(dpkg --print-architecture)"; \
+  case "$architecture" in amd64|arm64) ;; *) echo "Unsupported production architecture: $architecture" >&2; exit 1 ;; esac; \
+  printf '%s\n' \
+    'deb [check-valid-until=no] http://snapshot.debian.org/archive/debian/20260820T000000Z bookworm main' \
+    'deb [check-valid-until=no] http://snapshot.debian.org/archive/debian/20260820T000000Z bookworm-updates main' \
+    'deb [check-valid-until=no] http://snapshot.debian.org/archive/debian-security/20260820T000000Z bookworm-security main' \
+    > /etc/apt/sources.list; \
+  rm -f /etc/apt/sources.list.d/*; \
+  apt-get update; \
+  apt-get install -y --no-install-recommends \
+    ca-certificates=20250419~deb12u1 \
+    chromium=151.0.7922.137-1~deb12u1 \
+    dumb-init=1.2.5-2 \
+    fonts-liberation=1:1.07.4-11 \
+    fonts-noto-color-emoji=2.042-0+deb12u1 \
+    redis-tools=5:7.0.15-1~deb12u9 \
+    /tmp/wabp-packages/postgresql-client-common.deb \
+    "/tmp/wabp-packages/libpq5_${architecture}.deb" \
+    "/tmp/wabp-packages/postgresql-client-16_${architecture}.deb"; \
+  rm -rf /var/lib/apt/lists/* /tmp/wabp-packages
+
+COPY --from=docker-cli /usr/local/bin/docker /usr/local/bin/docker
+COPY --from=docker-cli /usr/local/libexec/docker/cli-plugins/docker-compose /usr/local/libexec/docker/cli-plugins/docker-compose
+
+RUN docker --version \
+  && docker compose version \
+  && pg_dump --version \
+  && redis-cli --version
 
 COPY package.json package-lock.json .npmrc ./
 COPY vendor ./vendor
 RUN npm ci
 
-COPY Dockerfile docker-compose.yml docker-compose.dev.yml docker-compose.external-infra.yml docker-compose.host-ports.yml .dockerignore .env.docker.example tsconfig.json tsconfig.operator-console.json vite.operator-console.config.ts vitest.config.ts README.md AGENTS.md ./
+COPY Dockerfile docker-compose.yml docker-compose.production.yml docker-compose.dev.yml docker-compose.external-infra.yml docker-compose.host-ports.yml .dockerignore .env.docker.example tsconfig.json tsconfig.operator-console.json vite.operator-console.config.ts vitest.config.ts README.md AGENTS.md ./
 COPY prisma ./prisma
 COPY docs ./docs
 COPY language-packs ./language-packs

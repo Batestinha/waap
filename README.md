@@ -66,15 +66,18 @@ See `docs/docker.md` for runtime, worker, migration, and real WhatsApp linking d
 Production cutover does not build or pull. After candidate images and state
 rehearsals pass, `ops/release/image_manifest.py` records the exact clean Git
 commit, application and operator-console references and local image IDs, all
-three digest-pinned external images, and hashes of both `docker-compose.yml`
-and its fully rendered model. The two application references may intentionally
+three digest-pinned external images, hashes of `docker-compose.yml` and the
+mandatory `docker-compose.production.yml`, and the fully rendered production
+model. The two application references may intentionally
 resolve to the same image ID because this repository has one final Dockerfile.
 
 The manifest-gated launcher accepts only the reviewed Compose grammar and
 reconstructs the command with the absolute canonical file and fixed project
-name before executing `up -d --no-build --pull never`. Mutable production
-tags, dirty or moved source, alternate Compose files/profiles through the
-environment, `.env` image overrides, missing images, changed image IDs, and
+name before executing `up -d --no-build --pull never`. The mandatory production
+override removes every Compose build and host-gateway path. Mutable production
+tags, `DOCKER_HOST`/`DOCKER_CONTEXT`, dirty or moved source, alternate Compose
+files/profiles through the environment, `.env` image overrides, host or
+loopback application dependencies, missing images, changed image IDs, and
 rendered-model drift all fail before cutover. See the exact preparation,
 recording, verification, and launch commands in [Docker Runtime](docs/docker.md#exact-release-image-boundary).
 
@@ -82,7 +85,8 @@ The verified release context also governs every named account runtime created
 by the operator console: it binds the per-account env/project/session/account
 identity to the reviewed application digest and uses no-build/no-pull Compose
 commands for migration, start, restart, and recycle. Local development remains
-an explicit, separate source-building mode.
+an explicit, separate source-building mode and may use local images and the
+development host-gateway mapping.
 
 ## Configuration
 

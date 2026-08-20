@@ -114,6 +114,28 @@ const RELEASE_MANAGED_RUNTIME_ENV_KEYS = [
   APPLICATION_IMAGE_ENV,
   OPERATOR_CONSOLE_IMAGE_ENV
 ] as const;
+const DENIED_RELEASE_OVERRIDE_ENV_KEYS = [
+  'COMPOSE_ENV_FILES',
+  'COMPOSE_FILE',
+  'COMPOSE_PATH_SEPARATOR',
+  'COMPOSE_PROFILES',
+  'DOCKER_CONTEXT',
+  'DOCKER_DEFAULT_PLATFORM',
+  'DOCKER_HOST'
+] as const;
+const RELEASE_CONTAINER_DEPENDENCY_ENV_KEYS = [
+  'APP_BASE_URL',
+  'DATABASE_URL',
+  'REDIS_URL',
+  'TOPOMARE_OPERATOR_CONSOLE_SESSION_URL'
+] as const;
+const FORBIDDEN_RELEASE_DEPENDENCY_HOSTS = new Set([
+  'gateway.docker.internal',
+  'host.containers.internal',
+  'host.docker.internal',
+  'host-gateway',
+  'localhost'
+]);
 const IMAGE_ID_PATTERN = /^sha256:[0-9a-f]{64}$/u;
 const REGISTRY_DIGEST_PATTERN = /^[a-z0-9.-]+(?::[0-9]+)?\/[a-z0-9._/-]+@sha256:[0-9a-f]{64}$/u;
 const SOURCE_COMMIT_PATTERN = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u;
@@ -1809,7 +1831,13 @@ export class OperatorConsoleAccountRuntimeService {
   private composeCommand(envFile: string, args: string[]): CommandSpec {
     const envMap = this.readEnvMap(envFile);
     const metadata = this.metadataFor(envFile, this.envForFile(envFile), envMap);
-    return dockerComposeCommand([...composeEnvFileArgs(envFile, metadata.safeBindingId, metadata.composeInfraMode), ...args]);
+    const deploymentMode = process.env[MANAGED_RUNTIME_LAUNCH_MODE_ENV]?.trim() === 'release'
+      ? 'release'
+      : 'development';
+    return dockerComposeCommand([
+      ...composeEnvFileArgs(envFile, metadata.safeBindingId, metadata.composeInfraMode, deploymentMode),
+      ...args
+    ]);
   }
 
   private composeProcessEnv(
@@ -1873,6 +1901,8 @@ export class OperatorConsoleAccountRuntimeService {
       throw new Error(`${MANAGED_RUNTIME_LAUNCH_MODE_ENV} must be exactly development or release.`);
     }
 
+    assertNoReleaseOverrideChannels(process.env, envMap);
+
     if (envFile === DEFAULT_BOT_ENV_FILE) {
       throw new Error('Release-managed account runtimes require a named per-account env file.');
     }
@@ -1935,6 +1965,7 @@ export class OperatorConsoleAccountRuntimeService {
       RUNTIME_BINDING_ID: metadata.runtimeBindingId,
       WHATSAPP_ACCOUNT_ID: metadata.whatsAppAccountId
     });
+    assertContainerOnlyReleaseDependencies(childEnv);
     return {
       mode: 'release',
       childEnv,
@@ -2664,6 +2695,45 @@ function normalizePrimaryTransportProvider(value: unknown): string {
     throw new Error(`Unsupported primary WhatsApp transport provider: ${providerId}.`);
   }
   return providerId;
+}
+
+function assertNoReleaseOverrideChannels(
+  processEnvironment: NodeJS.ProcessEnv,
+  envMap: Record<string, string>
+): void {
+  for (const key of DENIED_RELEASE_OVERRIDE_ENV_KEYS) {
+    if (Object.hasOwn(processEnvironment, key)) {
+      throw new Error(`Release-managed runtimes may not inherit Docker/Compose routing variable ${key}.`);
+    }
+    if (Object.hasOwn(envMap, key)) {
+      throw new Error(`Release-managed runtime env files may not define Docker/Compose routing variable ${key}.`);
+    }
+  }
+}
+
+function assertContainerOnlyReleaseDependencies(environment: NodeJS.ProcessEnv): void {
+  for (const key of RELEASE_CONTAINER_DEPENDENCY_ENV_KEYS) {
+    const configuredValue = environment[key]?.trim();
+    if (!configuredValue) {
+      continue;
+    }
+    let hostname: string;
+    try {
+      hostname = new URL(configuredValue).hostname.toLowerCase();
+    } catch {
+      throw new Error(`Release-managed runtime ${key} must be an absolute URL.`);
+    }
+    const normalized = hostname.replace(/^\[|\]$/gu, '');
+    if (
+      FORBIDDEN_RELEASE_DEPENDENCY_HOSTS.has(normalized)
+      || normalized === '::1'
+      || normalized.startsWith('127.')
+    ) {
+      throw new Error(
+        `Release-managed runtime ${key} may not depend on host endpoint ${hostname}; use a container-network service name.`
+      );
+    }
+  }
 }
 
 function sharedNetworkAliases(envMap: Record<string, string | undefined>): { bot: string; postgres: string; redis: string } {

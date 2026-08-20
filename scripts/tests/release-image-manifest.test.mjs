@@ -50,6 +50,8 @@ expected_prefix = [
     "compose",
     "--file",
     os.path.join(os.getcwd(), "docker-compose.yml"),
+    "--file",
+    os.path.join(os.getcwd(), "docker-compose.production.yml"),
     "--project-name",
     "whatsapp-bot-platform",
 ]
@@ -76,14 +78,21 @@ if "config" in remaining:
         "WABP_RELEASE_IMAGE_MANIFEST_SHA256": os.environ["WABP_RELEASE_IMAGE_MANIFEST_SHA256"],
     }
     services = {
-        "postgres": {"image": ${JSON.stringify(externalRefs.postgres)}},
-        "redis": {"image": os.environ.get("FAKE_COMPOSE_REDIS_IMAGE", ${JSON.stringify(externalRefs.redis)})},
-        "migrate": {"image": application, "environment": release_environment},
-        "bot": {"image": application, "environment": release_environment},
-        "operator-console": {"image": console, "environment": release_environment},
-        "tailscale-operator-console": {"image": ${JSON.stringify(externalRefs.tailscale)}},
-        "worker": {"image": application, "environment": release_environment},
+        "postgres": {"image": ${JSON.stringify(externalRefs.postgres)}, "pull_policy": "never"},
+        "redis": {"image": os.environ.get("FAKE_COMPOSE_REDIS_IMAGE", ${JSON.stringify(externalRefs.redis)}), "pull_policy": "never"},
+        "migrate": {"image": application, "environment": release_environment, "pull_policy": "never"},
+        "bot": {"image": application, "environment": release_environment, "pull_policy": "never"},
+        "operator-console": {"image": console, "environment": release_environment, "pull_policy": "never"},
+        "tailscale-operator-console": {"image": ${JSON.stringify(externalRefs.tailscale)}, "pull_policy": "never"},
+        "worker": {"image": application, "environment": release_environment, "pull_policy": "never"},
     }
+    if os.environ.get("FAKE_COMPOSE_BUILD_SERVICE"):
+        services[os.environ["FAKE_COMPOSE_BUILD_SERVICE"]]["build"] = {"context": "."}
+    if os.environ.get("FAKE_COMPOSE_HOST_DEPENDENCY"):
+        services["bot"]["extra_hosts"] = ["host.docker.internal:host-gateway"]
+        services["bot"]["environment"]["APP_BASE_URL"] = "http://host.docker.internal:3220"
+    if os.environ.get("FAKE_COMPOSE_LOOPBACK_DEPENDENCY"):
+        services["bot"]["environment"]["APP_BASE_URL"] = "http://127.0.0.1:3220"
     rendered = {"name": "whatsapp-bot-platform", "services": services}
     if os.environ.get("FAKE_RENDER_VARIANT"):
         rendered["services"]["operator-console"]["labels"] = {"variant": os.environ["FAKE_RENDER_VARIANT"]}
@@ -102,7 +111,10 @@ if "up" in remaining:
     raise SystemExit(0)
 raise SystemExit("unexpected fake compose command: " + " ".join(arguments))
 `);
-  await writeFile(path.join(repo, 'docker-compose.yml'), 'services: {}\n');
+  await Promise.all([
+    writeFile(path.join(repo, 'docker-compose.yml'), 'services: {}\n'),
+    writeFile(path.join(repo, 'docker-compose.production.yml'), 'services: {}\n')
+  ]);
   await Promise.all([git, docker].map((file) => chmod(file, 0o755)));
 
   const environment = { ...process.env };
@@ -110,7 +122,9 @@ raise SystemExit("unexpected fake compose command: " + " ".join(arguments))
     'COMPOSE_FILE',
     'COMPOSE_PROFILES',
     'COMPOSE_PROJECT_NAME',
+    'DOCKER_CONTEXT',
     'DOCKER_DEFAULT_PLATFORM',
+    'DOCKER_HOST',
     'WABP_APPLICATION_IMAGE',
     'WABP_OPERATOR_CONSOLE_IMAGE',
     'WABP_RELEASE_IMAGE_MANIFEST_SHA256',
@@ -184,7 +198,7 @@ test('records exact application, console, external, source, and rendered-model e
   assert.notEqual(rejectedRecordEnv.status, 0);
   assert.match(rejectedRecordEnv.stderr, /WABP_APPLICATION_IMAGE/u);
   const manifest = JSON.parse(await readFile(f.manifest, 'utf8'));
-  assert.equal(manifest.schemaVersion, 1);
+  assert.equal(manifest.schemaVersion, 2);
   assert.equal(manifest.mode, 'local-rehearsal');
   assert.equal(manifest.sourceCommit, sourceCommit);
   assert.deepEqual(Object.keys(manifest.images).sort(), ['application', 'operatorConsole']);
@@ -198,7 +212,9 @@ test('records exact application, console, external, source, and rendered-model e
   assert.equal(manifest.externalImages.postgres.configuredRef, externalRefs.postgres);
   assert.equal(manifest.externalImages.redis.configuredRef, externalRefs.redis);
   assert.equal(manifest.externalImages.tailscaleOperatorConsole.configuredRef, externalRefs.tailscale);
-  assert.match(manifest.compose.fileSha256, /^sha256:[0-9a-f]{64}$/u);
+  assert.deepEqual(manifest.compose.files, ['docker-compose.yml', 'docker-compose.production.yml']);
+  assert.match(manifest.compose.fileSha256s['docker-compose.yml'], /^sha256:[0-9a-f]{64}$/u);
+  assert.match(manifest.compose.fileSha256s['docker-compose.production.yml'], /^sha256:[0-9a-f]{64}$/u);
   assert.match(manifest.compose.modelSha256, /^sha256:[0-9a-f]{64}$/u);
   assert.match(manifest.integrity.payloadSha256, /^sha256:[0-9a-f]{64}$/u);
   assert.equal((await stat(f.manifest)).mode & 0o777, 0o600);
@@ -270,6 +286,24 @@ test('rejects mutable refs, source drift, image drift, model drift, and manifest
   assert.notEqual(changedModel.status, 0);
   assert.match(changedModel.stderr, /rendered Compose model/iu);
 
+  const buildPath = invoke(f, [
+    'verify', '--manifest', f.manifest, '--repo-root', f.repo
+  ], { FAKE_COMPOSE_BUILD_SERVICE: 'bot' });
+  assert.notEqual(buildPath.status, 0);
+  assert.match(buildPath.stderr, /retains a build path/iu);
+
+  const hostDependency = invoke(f, [
+    'verify', '--manifest', f.manifest, '--repo-root', f.repo
+  ], { FAKE_COMPOSE_HOST_DEPENDENCY: '1' });
+  assert.notEqual(hostDependency.status, 0);
+  assert.match(hostDependency.stderr, /extra_hosts|host dependency/iu);
+
+  const loopbackDependency = invoke(f, [
+    'verify', '--manifest', f.manifest, '--repo-root', f.repo
+  ], { FAKE_COMPOSE_LOOPBACK_DEPENDENCY: '1' });
+  assert.notEqual(loopbackDependency.status, 0);
+  assert.match(loopbackDependency.stderr, /forbidden host dependency/iu);
+
   const changedExternal = invoke(f, runArgs(f), {
     FAKE_COMPOSE_REDIS_IMAGE: `docker.io/library/redis@${otherImageId}`
   });
@@ -317,12 +351,17 @@ test('rejects command, profile, Compose, Docker-platform, and image-env bypasses
     ['WABP_MANAGED_RUNTIME_LAUNCH_MODE', 'development'],
     ['WABP_RELEASE_MODE', 'local-rehearsal'],
     ['WABP_RELEASE_SOURCE_COMMIT', 'f'.repeat(40)],
+    ['DOCKER_HOST', 'tcp://remote.example.test:2376'],
+    ['DOCKER_CONTEXT', 'remote-production'],
     ['DOCKER_DEFAULT_PLATFORM', 'linux/arm64']
   ]) {
     const rejected = invoke(f, runArgs(f), { [name]: value });
     assert.notEqual(rejected.status, 0, `${name} bypass was accepted`);
     assert.match(rejected.stderr, new RegExp(name, 'u'));
   }
+  const emptyDockerHost = invoke(f, runArgs(f), { DOCKER_HOST: '' });
+  assert.notEqual(emptyDockerHost.status, 0, 'empty DOCKER_HOST bypass was accepted');
+  assert.match(emptyDockerHost.stderr, /DOCKER_HOST/u);
 
   await writeFile(path.join(f.repo, '.env'), 'COMPOSE_FILE=/tmp/other.yml\n');
   const dotenvCompose = invoke(f, runArgs(f));
@@ -336,6 +375,10 @@ test('rejects command, profile, Compose, Docker-platform, and image-env bypasses
   const dotenvRuntimeMode = invoke(f, runArgs(f));
   assert.notEqual(dotenvRuntimeMode.status, 0);
   assert.match(dotenvRuntimeMode.stderr, /WABP_MANAGED_RUNTIME_LAUNCH_MODE/u);
+  await writeFile(path.join(f.repo, '.env'), 'DOCKER_HOST=tcp://remote.example.test:2376\n');
+  const dotenvDockerHost = invoke(f, runArgs(f));
+  assert.notEqual(dotenvDockerHost.status, 0);
+  assert.match(dotenvDockerHost.stderr, /DOCKER_HOST/u);
 });
 
 test('production requires fully qualified digest refs and detached manifest evidence', async (t) => {
@@ -374,8 +417,9 @@ test('production requires fully qualified digest refs and detached manifest evid
 });
 
 test('canonical Compose and documentation expose only the reviewed release boundary', async () => {
-  const [compose, example, dockerDocs, readme, centralAuthDocs] = await Promise.all([
+  const [compose, productionCompose, example, dockerDocs, readme, centralAuthDocs] = await Promise.all([
     readFile(path.join(sourceRoot, 'docker-compose.yml'), 'utf8'),
+    readFile(path.join(sourceRoot, 'docker-compose.production.yml'), 'utf8'),
     readFile(path.join(sourceRoot, '.env.docker.example'), 'utf8'),
     readFile(path.join(sourceRoot, 'docs/docker.md'), 'utf8'),
     readFile(path.join(sourceRoot, 'README.md'), 'utf8'),
@@ -400,6 +444,10 @@ test('canonical Compose and documentation expose only the reviewed release bound
     assert.ok(compose.includes(`image: ${reference}`), `missing pinned ${reference}`);
   }
   assert.doesNotMatch(compose, /^\s*image:\s+(?:postgres:16-alpine|redis:7-alpine)\s*$/mu);
+  assert.match(productionCompose, /build: !reset null/u);
+  assert.match(productionCompose, /extra_hosts: !reset \[\]/u);
+  assert.equal(productionCompose.match(/pull_policy: never/gu)?.length, 4);
+  assert.doesNotMatch(productionCompose, /host\.docker\.internal|host-gateway/u);
   assert.match(example, /ACCOUNT_RUNTIME_HOST_PORT=3220/u);
   assert.match(example, /WABP_RELEASE_IMAGE_MANIFEST/u);
   assert.match(

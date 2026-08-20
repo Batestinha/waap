@@ -13,9 +13,10 @@ import subprocess
 import sys
 from pathlib import Path
 from typing import Any, NoReturn
+from urllib.parse import urlsplit
 
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 MAX_MANIFEST_BYTES = 128 * 1024
 MAX_DOTENV_BYTES = 1024 * 1024
 IMAGE_ID_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
@@ -29,6 +30,7 @@ DOTENV_ASSIGNMENT_RE = re.compile(
 
 MODES = ("local-rehearsal", "production")
 COMPOSE_PROJECT_NAME = "whatsapp-bot-platform"
+COMPOSE_FILES = ("docker-compose.yml", "docker-compose.production.yml")
 COMPOSE_PROFILES = ("tools", "account-runtime", "worker")
 COMPOSE_SERVICES = {
     "postgres",
@@ -77,8 +79,8 @@ TOP_LEVEL_KEYS = {
     "integrity",
 }
 COMPOSE_KEYS = {
-    "file",
-    "fileSha256",
+    "files",
+    "fileSha256s",
     "modelSha256",
     "profiles",
     "projectName",
@@ -110,7 +112,23 @@ RELEASE_RUNTIME_CONTROL_VARIABLES = {
 }
 RUNTIME_MANIFEST_DIGEST_PLACEHOLDER = f"sha256:{'0' * 64}"
 ALLOWED_NONCONTROL_COMPOSE_VARIABLES = {"COMPOSE_INFRA_MODE"}
-DENIED_DOCKER_VARIABLES = {"DOCKER_DEFAULT_PLATFORM"}
+DENIED_DOCKER_VARIABLES = {
+    "DOCKER_CONTEXT",
+    "DOCKER_DEFAULT_PLATFORM",
+    "DOCKER_HOST",
+}
+FORBIDDEN_HOST_DEPENDENCY_NAMES = {
+    "gateway.docker.internal",
+    "host.containers.internal",
+    "host.docker.internal",
+    "localhost",
+}
+CONTAINER_DEPENDENCY_ENVIRONMENT_VARIABLES = {
+    "APP_BASE_URL",
+    "DATABASE_URL",
+    "REDIS_URL",
+    "TOPOMARE_OPERATOR_CONSOLE_SESSION_URL",
+}
 
 
 class ManifestError(RuntimeError):
@@ -254,15 +272,24 @@ def validate_sha256_field(value: Any, label: str) -> str:
 def validate_compose_manifest(compose: Any) -> dict[str, Any]:
     if not isinstance(compose, dict) or set(compose) != COMPOSE_KEYS:
         fail(f"compose must contain exactly these keys: {sorted(COMPOSE_KEYS)}")
-    if compose["file"] != "docker-compose.yml":
-        fail("compose.file must be 'docker-compose.yml'.")
+    if compose["files"] != list(COMPOSE_FILES):
+        fail(f"compose.files must be exactly {list(COMPOSE_FILES)!r}.")
     if compose["projectName"] != COMPOSE_PROJECT_NAME:
         fail(f"compose.projectName must be {COMPOSE_PROJECT_NAME!r}.")
     if compose["profiles"] != list(COMPOSE_PROFILES):
         fail(f"compose.profiles must be exactly {list(COMPOSE_PROFILES)!r}.")
     if compose["services"] != sorted(COMPOSE_SERVICES):
         fail("compose.services does not match the reviewed canonical service set.")
-    validate_sha256_field(compose["fileSha256"], "compose.fileSha256")
+    file_digests = compose["fileSha256s"]
+    if not isinstance(file_digests, dict) or set(file_digests) != set(COMPOSE_FILES):
+        fail(
+            "compose.fileSha256s must contain exactly the canonical production "
+            "Compose files."
+        )
+    for file_name in COMPOSE_FILES:
+        validate_sha256_field(
+            file_digests[file_name], f"compose.fileSha256s.{file_name}"
+        )
     validate_sha256_field(compose["modelSha256"], "compose.modelSha256")
     return compose
 
@@ -372,8 +399,10 @@ def validate_expected_manifest_digest(value: str | None) -> str | None:
     return validate_sha256_field(value, "The detached manifest digest")
 
 
-def canonical_compose_path(repo_root: Path) -> Path:
-    compose_path = repo_root / "docker-compose.yml"
+def canonical_compose_path(repo_root: Path, file_name: str) -> Path:
+    if file_name not in COMPOSE_FILES:
+        fail(f"Unsupported canonical Compose file {file_name!r}.")
+    compose_path = repo_root / file_name
     try:
         metadata = compose_path.lstat()
     except OSError as error:
@@ -383,12 +412,15 @@ def canonical_compose_path(repo_root: Path) -> Path:
     return compose_path
 
 
-def compose_file_digest(repo_root: Path) -> str:
-    try:
-        raw = canonical_compose_path(repo_root).read_bytes()
-    except OSError as error:
-        fail(f"Cannot read canonical Compose file: {error}")
-    return sha256_digest(raw)
+def compose_file_digests(repo_root: Path) -> dict[str, str]:
+    digests: dict[str, str] = {}
+    for file_name in COMPOSE_FILES:
+        try:
+            raw = canonical_compose_path(repo_root, file_name).read_bytes()
+        except OSError as error:
+            fail(f"Cannot read canonical Compose file {file_name}: {error}")
+        digests[file_name] = sha256_digest(raw)
+    return digests
 
 
 def release_override_reason(name: str) -> str | None:
@@ -404,9 +436,9 @@ def release_override_reason(name: str) -> str | None:
 
 
 def reject_override_channels(repo_root: Path, environment: dict[str, str]) -> None:
-    for name, value in environment.items():
+    for name in environment:
         reason = release_override_reason(name)
-        if reason is not None and value:
+        if reason is not None:
             fail(f"Release environment may not set {reason} variable {name}.")
 
     dotenv_path = repo_root / ".env"
@@ -463,11 +495,12 @@ def canonical_compose_argv(
     command = [
         "docker",
         "compose",
-        "--file",
-        str(canonical_compose_path(repo_root)),
-        "--project-name",
-        COMPOSE_PROJECT_NAME,
     ]
+    for file_name in COMPOSE_FILES:
+        command.extend(
+            ["--file", str(canonical_compose_path(repo_root, file_name))]
+        )
+    command.extend(["--project-name", COMPOSE_PROJECT_NAME])
     for profile in profiles:
         command.extend(["--profile", profile])
     command.extend(subcommand)
@@ -485,10 +518,106 @@ def load_rendered_model(raw: str) -> dict[str, Any]:
     return rendered
 
 
+def environment_map(service: dict[str, Any], service_name: str) -> dict[str, Any]:
+    environment = service.get("environment", {})
+    if environment is None:
+        return {}
+    if not isinstance(environment, dict):
+        fail(
+            f"Rendered production service {service_name} must use a mapping for "
+            "environment values."
+        )
+    return environment
+
+
+def is_loopback_address(hostname: str) -> bool:
+    normalized = hostname.strip("[]").lower()
+    if normalized == "::1" or normalized.startswith("127."):
+        return True
+    return False
+
+
+def reject_host_dependency_url(name: str, value: Any, service_name: str) -> None:
+    if not isinstance(value, str) or not value.strip():
+        return
+    try:
+        hostname = urlsplit(value).hostname
+    except ValueError as error:
+        fail(
+            f"Rendered production {service_name}.{name} is not a valid URL: {error}"
+        )
+    if not hostname:
+        fail(f"Rendered production {service_name}.{name} must include a hostname.")
+    normalized = hostname.lower()
+    if normalized in FORBIDDEN_HOST_DEPENDENCY_NAMES or is_loopback_address(normalized):
+        fail(
+            f"Rendered production {service_name}.{name} targets forbidden host "
+            f"dependency {hostname!r}; use a container-network service name."
+        )
+
+
+def validate_release_compose_model(rendered: dict[str, Any], mode: str) -> None:
+    services = rendered.get("services")
+    if not isinstance(services, dict):
+        fail("Canonical Compose render has no service mapping.")
+    for service_name, value in services.items():
+        if not isinstance(service_name, str) or not isinstance(value, dict):
+            fail("Canonical Compose render contains an invalid service entry.")
+        if value.get("build") is not None:
+            fail(
+                f"Rendered release service {service_name} retains a build path; "
+                "production must use prebuilt immutable images only."
+            )
+        if value.get("pull_policy") != "never":
+            fail(
+                f"Rendered release service {service_name} must set pull_policy "
+                "to never."
+            )
+        image = value.get("image")
+        if mode == "production" and (
+            not isinstance(image, str) or REGISTRY_DIGEST_RE.fullmatch(image) is None
+        ):
+            fail(
+                f"Rendered production service {service_name} does not use a "
+                "fully qualified digest-only image reference."
+            )
+        extra_hosts = value.get("extra_hosts")
+        if extra_hosts not in (None, [], {}):
+            fail(
+                f"Rendered release service {service_name} retains extra_hosts; "
+                "host-gateway application dependencies are forbidden."
+            )
+        environment = environment_map(value, service_name)
+        for denied_name in DENIED_DOCKER_VARIABLES:
+            if denied_name in environment:
+                fail(
+                    f"Rendered release service {service_name} may not define "
+                    f"Docker routing variable {denied_name}."
+                )
+        for dependency_name in CONTAINER_DEPENDENCY_ENVIRONMENT_VARIABLES:
+            if dependency_name in environment:
+                reject_host_dependency_url(
+                    dependency_name, environment[dependency_name], service_name
+                )
+        serialized = canonical_json_bytes(value).decode("utf-8").lower()
+        for forbidden_name in FORBIDDEN_HOST_DEPENDENCY_NAMES - {"localhost"}:
+            if forbidden_name in serialized:
+                fail(
+                    f"Rendered release service {service_name} contains forbidden "
+                    f"host dependency {forbidden_name!r}."
+                )
+        if "host-gateway" in serialized:
+            fail(
+                f"Rendered release service {service_name} contains a host-gateway "
+                "dependency."
+            )
+
+
 def render_and_validate_compose(
     images: dict[str, Any],
     repo_root: Path,
     environment: dict[str, str],
+    mode: str,
 ) -> tuple[dict[str, Any], str]:
     render_command = canonical_compose_argv(
         repo_root,
@@ -503,6 +632,8 @@ def render_and_validate_compose(
     services = rendered.get("services")
     if not isinstance(services, dict) or set(services) != COMPOSE_SERVICES:
         fail("Canonical Compose render contains a missing or unexpected service.")
+
+    validate_release_compose_model(rendered, mode)
 
     for component, _, service_names in APPLICATION_IMAGE_SPECS:
         expected = images[component]["configuredRef"]
@@ -562,10 +693,11 @@ def verify_manifest(
         )
     require_clean_checkout(repo_root)
 
-    actual_compose_digest = compose_file_digest(repo_root)
-    if actual_compose_digest != payload["compose"]["fileSha256"]:
+    actual_compose_digests = compose_file_digests(repo_root)
+    if actual_compose_digests != payload["compose"]["fileSha256s"]:
         fail(
-            "Canonical Compose file digest does not match the release manifest."
+            "Canonical production Compose file digests do not match the release "
+            "manifest."
         )
 
     for component, _, _ in APPLICATION_IMAGE_SPECS:
@@ -594,7 +726,7 @@ def verify_manifest(
         payload["sourceCommit"],
     )
     _, model_digest = render_and_validate_compose(
-        payload["images"], repo_root, environment
+        payload["images"], repo_root, environment, payload["mode"]
     )
     if model_digest != payload["compose"]["modelSha256"]:
         fail(
@@ -651,10 +783,12 @@ def record_command(args: argparse.Namespace) -> None:
         }
 
     environment = release_environment(repo_root, images, args.mode, source_commit)
-    _, model_digest = render_and_validate_compose(images, repo_root, environment)
+    _, model_digest = render_and_validate_compose(
+        images, repo_root, environment, args.mode
+    )
     compose = {
-        "file": "docker-compose.yml",
-        "fileSha256": compose_file_digest(repo_root),
+        "files": list(COMPOSE_FILES),
+        "fileSha256s": compose_file_digests(repo_root),
         "modelSha256": model_digest,
         "profiles": list(COMPOSE_PROFILES),
         "projectName": COMPOSE_PROJECT_NAME,

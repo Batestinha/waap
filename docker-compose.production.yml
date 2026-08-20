@@ -1,0 +1,34 @@
+# Mandatory release override. ops/release/image_manifest.py is the sole entry
+# point and supplies exact digest-only application references. Development does
+# not load this file and may continue to build/use local images and host aliases.
+
+x-wabp-production-application: &wabp-production-application
+  build: !reset null
+  extra_hosts: !reset []
+  pull_policy: never
+
+services:
+  postgres:
+    pull_policy: never
+
+  redis:
+    pull_policy: never
+
+  migrate:
+    <<: *wabp-production-application
+    image: ${WABP_APPLICATION_IMAGE:?WABP_APPLICATION_IMAGE is release-manifest-owned}
+
+  bot:
+    <<: *wabp-production-application
+    image: ${WABP_APPLICATION_IMAGE:?WABP_APPLICATION_IMAGE is release-manifest-owned}
+
+  operator-console:
+    <<: *wabp-production-application
+    image: ${WABP_OPERATOR_CONSOLE_IMAGE:?WABP_OPERATOR_CONSOLE_IMAGE is release-manifest-owned}
+
+  tailscale-operator-console:
+    pull_policy: never
+
+  worker:
+    <<: *wabp-production-application
+    image: ${WABP_APPLICATION_IMAGE:?WABP_APPLICATION_IMAGE is release-manifest-owned}

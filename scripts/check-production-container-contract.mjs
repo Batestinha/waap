@@ -1,0 +1,95 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const repoRoot = fileURLToPath(new URL('../', import.meta.url));
+const read = (relativePath) => readFileSync(path.join(repoRoot, relativePath), 'utf8');
+const dockerfile = read('Dockerfile');
+const productionCompose = read('docker-compose.production.yml');
+const releaseTool = read('ops/release/image_manifest.py');
+const inputs = JSON.parse(read('ops/container/production-inputs.json'));
+
+assert.equal(inputs.schemaVersion, 1, 'unsupported production-input manifest schema');
+assert.match(inputs.reviewedAt, /^\d{4}-\d{2}-\d{2}$/u);
+assert.deepEqual(inputs.supportedArchitectures, ['amd64', 'arm64']);
+
+const baseEntries = Object.values(inputs.baseImages);
+assert.equal(baseEntries.length, 3, 'every Dockerfile stage must have one reviewed base');
+const fromReferences = [...dockerfile.matchAll(/^FROM\s+(\S+)(?:\s+AS\s+\S+)?$/gmu)]
+  .map((match) => match[1]);
+assert.deepEqual(
+  [...fromReferences].sort(),
+  baseEntries.map((entry) => entry.reference).sort(),
+  'Dockerfile FROM references must exactly match the digest-pinned input manifest'
+);
+for (const reference of fromReferences) {
+  assert.match(reference, /@sha256:[0-9a-f]{64}$/u, `mutable Dockerfile base: ${reference}`);
+  assert.doesNotMatch(reference, /:[^/@\s]+@sha256:/u, `tag@digest base alias is not canonical: ${reference}`);
+}
+
+const snapshotTimestamp = inputs.debianSnapshot.timestamp;
+assert.match(snapshotTimestamp, /^\d{8}T\d{6}Z$/u);
+for (const archive of inputs.debianSnapshot.archives) {
+  assert.ok(
+    dockerfile.includes(`snapshot.debian.org/archive/${archive}/${snapshotTimestamp}`),
+    `Dockerfile is missing reviewed ${archive} snapshot ${snapshotTimestamp}`
+  );
+}
+for (const [packageName, version] of Object.entries(inputs.debianPackages)) {
+  assert.ok(
+    dockerfile.includes(`${packageName}=${version}`),
+    `Dockerfile does not enforce ${packageName}=${version}`
+  );
+}
+
+const remoteAdds = [...dockerfile.matchAll(/^ADD\s+--checksum=sha256:([0-9a-f]{64})\s+(https:\/\/\S+)\s+\S+$/gmu)]
+  .map((match) => ({ sha256: match[1], url: match[2] }));
+assert.equal(remoteAdds.length, inputs.postgresPackages.length);
+for (const artifact of inputs.postgresPackages) {
+  assert.match(artifact.sha256, /^[0-9a-f]{64}$/u);
+  assert.ok(
+    remoteAdds.some((entry) => entry.sha256 === artifact.sha256 && entry.url === artifact.url),
+    `Dockerfile is missing content-addressed ${artifact.name} ${artifact.version} (${artifact.architecture})`
+  );
+}
+
+assert.doesNotMatch(dockerfile, /https?:\/\/apt\.postgresql\.org\/pub\/repos\/apt\s/iu);
+assert.doesNotMatch(dockerfile, /https?:\/\/download\.docker\.com\/linux\/debian/iu);
+assert.doesNotMatch(dockerfile, /\b(?:apt-key|curl|gpg|wget)\b/iu);
+assert.match(dockerfile, /rm -f \/etc\/apt\/sources\.list\.d\/\*/u);
+assert.match(dockerfile, /case "\$architecture" in amd64\|arm64\)/u);
+
+assert.match(productionCompose, /build: !reset null/u);
+assert.match(productionCompose, /extra_hosts: !reset \[\]/u);
+assert.doesNotMatch(productionCompose, /host\.docker\.internal|host\.containers\.internal|host-gateway/iu);
+assert.equal(productionCompose.match(/pull_policy: never/gu)?.length, 4);
+for (const service of ['migrate', 'bot', 'operator-console', 'worker']) {
+  assert.match(productionCompose, new RegExp(`^  ${service}:$`, 'mu'));
+}
+assert.equal(
+  productionCompose.match(/\$\{WABP_APPLICATION_IMAGE:\?WABP_APPLICATION_IMAGE is release-manifest-owned\}/gu)?.length,
+  3
+);
+assert.equal(
+  productionCompose.match(/\$\{WABP_OPERATOR_CONSOLE_IMAGE:\?WABP_OPERATOR_CONSOLE_IMAGE is release-manifest-owned\}/gu)?.length,
+  1
+);
+
+for (const requiredToken of [
+  'docker-compose.production.yml',
+  'DOCKER_CONTEXT',
+  'DOCKER_HOST',
+  'value.get("build")',
+  'FORBIDDEN_HOST_DEPENDENCY_NAMES'
+]) {
+  assert.ok(releaseTool.includes(requiredToken), `release gate is missing ${requiredToken}`);
+}
+
+process.stdout.write(`${JSON.stringify({
+  baseImages: baseEntries.length,
+  debianPackages: Object.keys(inputs.debianPackages).length,
+  postgresArtifacts: inputs.postgresPackages.length,
+  productionCompose: 'fail-closed',
+  reviewedAt: inputs.reviewedAt
+})}\n`);

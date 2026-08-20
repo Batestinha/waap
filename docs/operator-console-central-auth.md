@@ -121,5 +121,9 @@ For the production port plan, central Topomare owns host loopback `3200`, the
 WABP console owns host loopback `3100`, and the intended Gallery callback
 account runtime owns host loopback `3220`. Its container-internal `APP_PORT`
 may remain `3200`; set `ACCOUNT_RUNTIME_HOST_PORT=3220` and
-`APP_BASE_URL=http://host.docker.internal:3220` together when preparing that
-runtime's release env. Do not publish either listener on a non-loopback host.
+give the runtime a unique shared-network alias, for example
+`WABP_BOT_NETWORK_ALIAS=wabp-gallery-callback-bot` with
+`APP_BASE_URL=http://wabp-gallery-callback-bot:3200`, when preparing that
+runtime's release env. The published `3220` port is only for the containerized
+gateway; production operator/runtime communication never uses a host gateway.
+Do not publish either listener on a non-loopback host.

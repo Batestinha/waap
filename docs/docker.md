@@ -11,7 +11,7 @@ Docker Compose is the required runtime for long-running platform services:
 
 The image installs the whatsmeow daemon and Debian Chromium. Hybrid transport uses whatsmeow for the live event loop and stable operations, while Chromium-backed `whatsapp-web.js` starts on demand only for feature gaps. Puppeteer browser download remains disabled by `.npmrc`. Host runtime scripts are Docker Compose wrappers; use the Compose services below.
 
-## Quick Start
+## Local Development Quick Start
 
 ```bash
 cp .env.docker.example .env
@@ -21,7 +21,7 @@ docker compose --profile tools run --rm migrate
 docker compose up operator-console
 ```
 
-The operator-console port is published on host loopback for the domain gateway. Browsers use `https://wabp.topomare.de` or the exact configured Tailscale alternate; the loopback port is not an authentication origin. Start the Central runtime first so its external, internal-only `topomare-browser-control` Docker network and exact `topomare-central-api` alias exist. The WABP operator console is the only service in this Compose model attached to that control network, and its Central session URL is pinned to `http://topomare-central-api:3200/v1/integrations/operator-console/session`. The base Compose project does not start a default WhatsApp bot; account runtimes are started from account-specific env files with explicit `WHATSAPP_SESSION_ID`, `RUNTIME_BINDING_ID`, and `WHATSAPP_ACCOUNT_ID`. Postgres and Redis are private Compose services by default and are not published to host ports. Named WhatsApp runtime bindings reach the intended Compose project's Postgres and Redis through project-scoped Docker network aliases such as `wabp-whatsapp-bot-platform-postgres` and `wabp-whatsapp-bot-platform-redis`. Keep `WABP_POSTGRES_NETWORK_ALIAS`, `WABP_REDIS_NETWORK_ALIAS`, and `WABP_BOT_NETWORK_ALIAS` unique per Compose project; generic aliases like `wabp-postgres`, `wabp-redis`, and `wabp-bot` are unsafe when multiple bot projects share the same integration network.
+The commands above are the local source-building path, not a production launch. The operator-console port is published on host loopback for the domain gateway. Browsers use `https://wabp.topomare.de` or the exact configured Tailscale alternate; the loopback port is not an authentication origin. Start the Central runtime first so its external, internal-only `topomare-browser-control` Docker network and exact `topomare-central-api` alias exist. The WABP operator console is the only service in this Compose model attached to that control network, and its Central session URL is pinned to `http://topomare-central-api:3200/v1/integrations/operator-console/session`. The base Compose project does not start a default WhatsApp bot; account runtimes are started from account-specific env files with explicit `WHATSAPP_SESSION_ID`, `RUNTIME_BINDING_ID`, and `WHATSAPP_ACCOUNT_ID`. Postgres and Redis are private Compose services by default and are not published to host ports. Named WhatsApp runtime bindings reach the intended Compose project's Postgres and Redis through project-scoped Docker network aliases such as `wabp-whatsapp-bot-platform-postgres` and `wabp-whatsapp-bot-platform-redis`. Keep `WABP_POSTGRES_NETWORK_ALIAS`, `WABP_REDIS_NETWORK_ALIAS`, and `WABP_BOT_NETWORK_ALIAS` unique per Compose project; generic aliases like `wabp-postgres`, `wabp-redis`, and `wabp-bot` are unsafe when multiple bot projects share the same integration network.
 
 ## Development Runtime
 
@@ -52,7 +52,10 @@ A passing dev run proves the edit loop. The rebuilt image path proves the deploy
 
 Build, test, and publish candidate images before the deployment window. The
 cutover path never builds, pulls, or accepts a mutable image tag. The canonical
-Compose file pins Postgres, Redis, and Tailscale to registry digests; pre-stage
+base Compose file pins Postgres, Redis, and Tailscale to registry digests, and
+the mandatory `docker-compose.production.yml` removes all build and
+host-gateway paths while requiring manifest-owned application references;
+pre-stage
 those three images and both WABP references on the target Docker daemon before
 recording release evidence. The Central runtime must already own the exact
 external `topomare-browser-control` network; do not create a substitute network
@@ -62,7 +65,11 @@ Record from the exact clean deployment commit with the final `.env` already in
 place. Do not put `WABP_APPLICATION_IMAGE`, `WABP_OPERATOR_CONSOLE_IMAGE`,
 `WABP_MANAGED_RUNTIME_LAUNCH_MODE`, `WABP_RELEASE_MODE`, or
 `WABP_RELEASE_SOURCE_COMMIT` in the shell or `.env`; the manifest wrapper is
-their sole cutover authority. For a local rehearsal, use exact local image IDs:
+their sole cutover authority. Production also refuses `DOCKER_HOST`,
+`DOCKER_CONTEXT`, Docker platform overrides, alternate Compose controls,
+`host.docker.internal`, `host-gateway`, and host/loopback URLs for application,
+database, Redis, or Central-session dependencies. For a local rehearsal, use
+exact local image IDs:
 
 ```bash
 python3 ops/release/image_manifest.py record \
@@ -86,9 +93,9 @@ python3 ops/release/image_manifest.py record \
 `record` creates a new mode-0600 canonical JSON file without overwriting,
 inspects every image locally, and prints the detached SHA-256 of the exact
 manifest bytes. Retain that digest separately with the release record. The
-manifest also binds the runtime `.env` through a hash of the canonical fully
-rendered Compose model; a configuration change requires a newly reviewed
-manifest.
+manifest also binds both canonical production Compose files and the runtime
+`.env` through a hash of the fully rendered Compose model; a configuration
+change requires a newly reviewed manifest.
 
 The wrapper passes the verified release mode, source commit, detached manifest
 digest, and both exact image references into the operator console. Named
@@ -97,8 +104,11 @@ Compose project, and the exact session/runtime/account IDs. Their infrastructure
 migration, start, restart, and recycle paths use the pre-staged application
 image with `--no-build --pull never`; a mutable production tag, partial release
 context, identity omission, or account-env override fails before Docker is
-spawned. The ordinary Compose default remains the explicitly separate
-development path and may build source locally.
+spawned. Named production runtimes must set `WABP_BOT_NETWORK_ALIAS` to a
+unique shared Docker-network alias and set `APP_BASE_URL` to that alias; they
+must not route the bridge back through a published host port. The ordinary
+Compose default remains the explicitly separate development path and may build
+source locally or use local images.
 
 Verify, then launch only through the strict wrapper:
 
@@ -126,11 +136,12 @@ python3 ops/release/image_manifest.py run \
   -- docker compose --profile tools up -d --no-build --pull never migrate
 ```
 
-Run `npm run test:release-boundary` for the fail-closed manifest and launcher
-policy tests. Release evidence is not a backup; retain it alongside the
-separately rehearsed database and volume backup set.
+Run `npm run test:production-container-contract` for the offline input/source
+lock and `npm run test:release-boundary` for the fail-closed manifest and
+launcher policy tests. Release evidence is not a backup; retain it alongside
+the separately rehearsed database and volume backup set.
 
-For direct host access to local Postgres or Redis, opt in with the host-port override and choose unique ports for each Compose project:
+For development-only direct host access to local Postgres or Redis, opt in with the host-port override and choose unique ports for each Compose project:
 
 ```bash
 POSTGRES_HOST_PORT=55432 REDIS_HOST_PORT=56379 \
