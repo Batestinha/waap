@@ -21,7 +21,7 @@ docker compose --profile tools run --rm migrate
 docker compose up operator-console
 ```
 
-The operator-console port is published on host loopback for the domain gateway. Browsers use `https://wabp.topomare.de` or the exact configured Tailscale alternate; the loopback port is not an authentication origin. The base Compose project does not start a default WhatsApp bot; account runtimes are started from account-specific env files with explicit `WHATSAPP_SESSION_ID`, `RUNTIME_BINDING_ID`, and `WHATSAPP_ACCOUNT_ID`. Postgres and Redis are private Compose services by default and are not published to host ports. Named WhatsApp runtime bindings reach the intended Compose project's Postgres and Redis through project-scoped Docker network aliases such as `wabp-whatsapp-bot-platform-postgres` and `wabp-whatsapp-bot-platform-redis`. Keep `WABP_POSTGRES_NETWORK_ALIAS`, `WABP_REDIS_NETWORK_ALIAS`, and `WABP_BOT_NETWORK_ALIAS` unique per Compose project; generic aliases like `wabp-postgres`, `wabp-redis`, and `wabp-bot` are unsafe when multiple bot projects share the same integration network.
+The operator-console port is published on host loopback for the domain gateway. Browsers use `https://wabp.topomare.de` or the exact configured Tailscale alternate; the loopback port is not an authentication origin. Start the Central runtime first so its external, internal-only `topomare-browser-control` Docker network and exact `topomare-central-api` alias exist. The WABP operator console is the only service in this Compose model attached to that control network, and its Central session URL is pinned to `http://topomare-central-api:3200/v1/integrations/operator-console/session`. The base Compose project does not start a default WhatsApp bot; account runtimes are started from account-specific env files with explicit `WHATSAPP_SESSION_ID`, `RUNTIME_BINDING_ID`, and `WHATSAPP_ACCOUNT_ID`. Postgres and Redis are private Compose services by default and are not published to host ports. Named WhatsApp runtime bindings reach the intended Compose project's Postgres and Redis through project-scoped Docker network aliases such as `wabp-whatsapp-bot-platform-postgres` and `wabp-whatsapp-bot-platform-redis`. Keep `WABP_POSTGRES_NETWORK_ALIAS`, `WABP_REDIS_NETWORK_ALIAS`, and `WABP_BOT_NETWORK_ALIAS` unique per Compose project; generic aliases like `wabp-postgres`, `wabp-redis`, and `wabp-bot` are unsafe when multiple bot projects share the same integration network.
 
 ## Development Runtime
 
@@ -54,7 +54,9 @@ Build, test, and publish candidate images before the deployment window. The
 cutover path never builds, pulls, or accepts a mutable image tag. The canonical
 Compose file pins Postgres, Redis, and Tailscale to registry digests; pre-stage
 those three images and both WABP references on the target Docker daemon before
-recording release evidence.
+recording release evidence. The Central runtime must already own the exact
+external `topomare-browser-control` network; do not create a substitute network
+or route the console to Central through a public hostname or host gateway.
 
 Record from the exact clean deployment commit with the final `.env` already in
 place. Do not put either `WABP_APPLICATION_IMAGE` or

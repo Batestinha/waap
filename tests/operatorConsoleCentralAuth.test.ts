@@ -1,6 +1,14 @@
+import { Agent, createServer } from 'node:http';
+import { connect, type AddressInfo } from 'node:net';
 import { describe, expect, it, vi } from 'vitest';
-import { OperatorConsoleAuth } from '../src/platform/operatorConsole/auth';
-import { loadOperatorConsoleConfig } from '../src/platform/operatorConsole/config';
+import {
+  createOperatorConsoleCentralFetch,
+  OperatorConsoleAuth
+} from '../src/platform/operatorConsole/auth';
+import {
+  loadOperatorConsoleConfig,
+  OPERATOR_CONSOLE_SESSION_URL
+} from '../src/platform/operatorConsole/config';
 import { createOperatorConsoleServer } from '../src/platform/operatorConsole/server';
 
 const canonicalOrigin = 'https://wabp.topomare.de';
@@ -10,6 +18,160 @@ const sessionToken = 's'.repeat(43);
 const csrfToken = 'c'.repeat(43);
 
 describe('operator-console central authorization boundary', () => {
+  it('refuses requests outside the exact internal route, method, and header contract', async () => {
+    const centralFetch = createOperatorConsoleCentralFetch();
+
+    await expect(centralFetch(
+      'https://topomare-central-api:3200/v1/integrations/operator-console/session',
+      { method: 'GET', headers: { host: new URL(canonicalOrigin).host } }
+    )).rejects.toThrow(/outside the Central browser-control contract/u);
+    await expect(centralFetch(OPERATOR_CONSOLE_SESSION_URL, {
+      method: 'POST',
+      headers: { host: new URL(canonicalOrigin).host }
+    })).rejects.toThrow(/outside the Central browser-control contract/u);
+    await expect(centralFetch(OPERATOR_CONSOLE_SESSION_URL, {
+      method: 'GET',
+      headers: {
+        authorization: 'Bearer must-not-cross-this-boundary',
+        host: new URL(canonicalOrigin).host
+      }
+    })).rejects.toThrow(/unsupported Central request header authorization/u);
+  });
+
+  it('uses the one exact internal control URL over a real HTTP wire', async () => {
+    const observed: Array<{
+      method: string | undefined;
+      url: string | undefined;
+      host: string | undefined;
+      cookie: string | undefined;
+      origin: string | undefined;
+      csrf: string | undefined;
+    }> = [];
+    const central = createServer((request, response) => {
+      observed.push({
+        method: request.method,
+        url: request.url,
+        host: request.headers.host,
+        cookie: request.headers.cookie,
+        origin: request.headers.origin,
+        csrf: request.headers['x-topomare-csrf'] as string | undefined
+      });
+      const target = new URL(request.url ?? '/', 'http://wire.invalid');
+      if (target.pathname === '/v1/auth/login') {
+        response.writeHead(302, {
+          location: 'https://auth.topomare.de/realms/topomare/protocol/openid-connect/auth',
+          'set-cookie': `__Host-topomare-login=${'l'.repeat(43)}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=600`
+        });
+        response.end();
+        return;
+      }
+      if (target.pathname === '/v1/auth/callback') {
+        response.writeHead(302, {
+          location: '/runtime',
+          'set-cookie': [
+            '__Host-topomare-login=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0',
+            `__Host-topomare-session=${sessionToken}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=43200`,
+            `__Host-topomare-csrf=${csrfToken}; Path=/; Secure; SameSite=Lax; Max-Age=43200`
+          ]
+        });
+        response.end();
+        return;
+      }
+      if (target.pathname === '/v1/integrations/operator-console/session') {
+        const origin = request.headers.host === new URL(tailscaleOrigin).host
+          ? tailscaleOrigin
+          : canonicalOrigin;
+        const body = JSON.stringify(projectionPayload(origin));
+        response.writeHead(200, {
+          'cache-control': 'no-store',
+          'content-type': 'application/json',
+          'content-length': Buffer.byteLength(body)
+        });
+        response.end(body);
+        return;
+      }
+      if (target.pathname === '/v1/auth/logout') {
+        response.writeHead(204, {
+          'set-cookie': [
+            '__Host-topomare-session=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0',
+            '__Host-topomare-csrf=; Path=/; Secure; SameSite=Lax; Max-Age=0'
+          ]
+        });
+        response.end();
+        return;
+      }
+      response.writeHead(404).end();
+    });
+    await new Promise<void>((resolve, reject) => {
+      central.once('error', reject);
+      central.listen(0, '127.0.0.1', resolve);
+    });
+    const address = central.address() as AddressInfo;
+    const wireAgent = new Agent({ keepAlive: false });
+    wireAgent.createConnection = () => connect({ host: '127.0.0.1', port: address.port });
+    const wireFetch = createOperatorConsoleCentralFetch({ agent: wireAgent });
+    const server = testServer(testConfig(), wireFetch);
+    const host = new URL(tailscaleOrigin).host;
+
+    try {
+      const login = await server.inject({
+        method: 'GET',
+        url: '/api/v1/auth/login?returnTo=%2Fruntime',
+        headers: { host, origin: tailscaleOrigin, 'sec-fetch-site': 'same-origin' }
+      });
+      const callback = await server.inject({
+        method: 'GET',
+        url: '/api/v1/auth/callback?state=state-1&code=code-1',
+        headers: {
+          host,
+          cookie: `__Host-topomare-login=${'l'.repeat(43)}`,
+          'sec-fetch-site': 'cross-site',
+          'sec-fetch-mode': 'navigate',
+          'sec-fetch-dest': 'document'
+        }
+      });
+      const session = await server.inject({
+        method: 'GET',
+        url: '/api/v1/operator-console/session',
+        headers: authenticatedHeaders(tailscaleOrigin)
+      });
+      const logout = await server.inject({
+        method: 'POST',
+        url: '/api/v1/auth/logout',
+        headers: authenticatedHeaders(tailscaleOrigin)
+      });
+
+      expect(observed.map(({ method, url }) => `${method} ${url}`)).toEqual([
+        'GET /v1/auth/login?returnTo=%2Fruntime',
+        'GET /v1/auth/callback?state=state-1&code=code-1',
+        'GET /v1/integrations/operator-console/session',
+        'POST /v1/auth/logout'
+      ]);
+      expect(observed.every((request) => request.host === host)).toBe(true);
+      expect(observed[0]).toMatchObject({ cookie: undefined, origin: undefined, csrf: undefined });
+      expect(observed[1]?.cookie).toBe(`__Host-topomare-login=${'l'.repeat(43)}`);
+      expect(observed[2]?.cookie).toBe(`__Host-topomare-session=${sessionToken}`);
+      expect(observed[3]).toMatchObject({
+        cookie: `__Host-topomare-session=${sessionToken}; __Host-topomare-csrf=${csrfToken}`,
+        origin: tailscaleOrigin,
+        csrf: csrfToken
+      });
+      expect([login.statusCode, callback.statusCode, session.statusCode, logout.statusCode])
+        .toEqual([302, 302, 200, 204]);
+      expect(session.json()).toMatchObject({
+        origin: tailscaleOrigin,
+        topomareUserId: ownerUserId
+      });
+    } finally {
+      await server.close();
+      wireAgent.destroy();
+      central.closeAllConnections();
+      await new Promise<void>((resolve, reject) => {
+        central.close((error) => error ? reject(error) : resolve());
+      });
+    }
+  });
+
   it('forwards only the host-bound session and accepts the exact strict projection', async () => {
     const config = testConfig();
     const projectionFetch = vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
@@ -394,8 +556,7 @@ function testConfig() {
       TOPOMARE_OPERATOR_CONSOLE_ORIGIN: canonicalOrigin,
       TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN: tailscaleOrigin,
       TOPOMARE_OPERATOR_CONSOLE_OWNER_USER_ID: ownerUserId,
-      TOPOMARE_OPERATOR_CONSOLE_SESSION_URL:
-        'https://topomare-api.example.invalid/v1/integrations/operator-console/session'
+      TOPOMARE_OPERATOR_CONSOLE_SESSION_URL: OPERATOR_CONSOLE_SESSION_URL
     } as NodeJS.ProcessEnv
   });
 }

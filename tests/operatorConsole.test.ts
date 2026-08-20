@@ -3,7 +3,11 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { ScopeKind } from '@prisma/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { assertAllowedBind, loadOperatorConsoleConfig } from '../src/platform/operatorConsole/config';
+import {
+  assertAllowedBind,
+  loadOperatorConsoleConfig,
+  OPERATOR_CONSOLE_SESSION_URL
+} from '../src/platform/operatorConsole/config';
 import { OperatorConsoleAuth } from '../src/platform/operatorConsole/auth';
 import { createDefaultOperatorConsoleModules } from '../src/platform/operatorConsole/defaultModules';
 import { OperatorConsoleModuleRegistry } from '../src/platform/operatorConsole/moduleRegistry';
@@ -87,13 +91,37 @@ describe('operator console', () => {
       publicOrigin: TEST_CONSOLE_CANONICAL_ORIGIN,
       tailscaleOrigin: TEST_CONSOLE_TAILSCALE_ORIGIN,
       ownerTopomareUserId: TEST_CONSOLE_OWNER_USER_ID,
-      sessionProjectionUrl: 'https://topomare-api.example.invalid/v1/integrations/operator-console/session',
+      sessionProjectionUrl: OPERATOR_CONSOLE_SESSION_URL,
       allowedOrigins: [TEST_CONSOLE_CANONICAL_ORIGIN, TEST_CONSOLE_TAILSCALE_ORIGIN]
     });
     expect(() => loadOperatorConsoleConfig({
       repoRoot: makeTempDir(),
       env: consoleEnv({ TOPOMARE_OPERATOR_CONSOLE_ORIGIN: 'https://console.example.invalid' })
     })).toThrow();
+    expect(() => loadOperatorConsoleConfig({
+      repoRoot: makeTempDir(),
+      env: consoleEnv({ TOPOMARE_OPERATOR_CONSOLE_ORIGIN: 'http://wabp.topomare.de' })
+    })).toThrow();
+    expect(() => loadOperatorConsoleConfig({
+      repoRoot: makeTempDir(),
+      env: consoleEnv({
+        TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN:
+          'http://wa-bot-operator-console.example.ts.net'
+      })
+    })).toThrow();
+    for (const sessionUrl of [
+      'https://topomare-central-api:3200/v1/integrations/operator-console/session',
+      'http://topomare-central-api/v1/integrations/operator-console/session',
+      'http://topomare-central-api:3201/v1/integrations/operator-console/session',
+      'http://127.0.0.1:3200/v1/integrations/operator-console/session',
+      'http://topomare-central-api:3200/v1/integrations/operator-console/session?fallback=1',
+      'http://topomare-central-api:3200/v1/auth/login'
+    ]) {
+      expect(() => loadOperatorConsoleConfig({
+        repoRoot: makeTempDir(),
+        env: consoleEnv({ TOPOMARE_OPERATOR_CONSOLE_SESSION_URL: sessionUrl })
+      })).toThrow();
+    }
   });
 
   it('accepts only centrally projected sessions on the two exact hosts', async () => {
@@ -6287,7 +6315,7 @@ function consoleEnv(overrides: Record<string, string> = {}): NodeJS.ProcessEnv {
     TOPOMARE_OPERATOR_CONSOLE_ORIGIN: TEST_CONSOLE_CANONICAL_ORIGIN,
     TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN: TEST_CONSOLE_TAILSCALE_ORIGIN,
     TOPOMARE_OPERATOR_CONSOLE_OWNER_USER_ID: TEST_CONSOLE_OWNER_USER_ID,
-    TOPOMARE_OPERATOR_CONSOLE_SESSION_URL: 'https://topomare-api.example.invalid/v1/integrations/operator-console/session',
+    TOPOMARE_OPERATOR_CONSOLE_SESSION_URL: OPERATOR_CONSOLE_SESSION_URL,
     ...overrides
   } as NodeJS.ProcessEnv;
 }

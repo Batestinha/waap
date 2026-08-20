@@ -1,6 +1,11 @@
 import { timingSafeEqual } from 'node:crypto';
+import { Agent, request as httpRequest, type RequestOptions } from 'node:http';
 import type { FastifyRequest } from 'fastify';
 import { z } from 'zod';
+import {
+  OPERATOR_CONSOLE_SESSION_URL,
+  TOPOMARE_BROWSER_CONTROL_ORIGIN
+} from './config';
 import type { OperatorConsoleConfig } from './types';
 
 export const TOPOMARE_SESSION_COOKIE = '__Host-topomare-session' as const;
@@ -45,6 +50,137 @@ export interface OperatorConsoleAuthBrokerResponse {
   setCookies: string[];
 }
 
+export interface OperatorConsoleCentralFetchOptions {
+  agent?: Agent | undefined;
+}
+
+const CENTRAL_RESPONSE_TRANSPORT_MAX_BYTES = 64 * 1024;
+const CENTRAL_REQUEST_HEADERS = new Set([
+  'accept',
+  'cookie',
+  'host',
+  'origin',
+  TOPOMARE_CSRF_HEADER
+]);
+const CENTRAL_ROUTE_METHODS = new Map<string, 'GET' | 'POST'>([
+  ['/v1/integrations/operator-console/session', 'GET'],
+  ['/v1/auth/login', 'GET'],
+  ['/v1/auth/callback', 'GET'],
+  ['/v1/auth/logout', 'POST']
+]);
+
+/**
+ * Exact internal HTTP transport for the Central browser-control network.
+ * Node fetch derives Host from the URL and cannot carry the browser host that
+ * selects Central's application policy, so this bounded transport uses
+ * node:http and retains the explicitly reviewed Host header.
+ */
+export function createOperatorConsoleCentralFetch(
+  options: OperatorConsoleCentralFetchOptions = {}
+): typeof fetch {
+  return (async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+    const inputRequest = input instanceof Request ? input : null;
+    const target = new URL(inputRequest?.url ?? String(input));
+    const method = (init?.method ?? inputRequest?.method ?? 'GET').toUpperCase();
+    const expectedMethod = CENTRAL_ROUTE_METHODS.get(target.pathname);
+    if (
+      target.origin !== TOPOMARE_BROWSER_CONTROL_ORIGIN ||
+      target.username ||
+      target.password ||
+      target.hash ||
+      expectedMethod === undefined ||
+      method !== expectedMethod ||
+      ((target.pathname === '/v1/integrations/operator-console/session' ||
+        target.pathname === '/v1/auth/logout') && target.search)
+    ) {
+      throw new Error(
+        `Refusing a request outside the Central browser-control contract rooted at ${OPERATOR_CONSOLE_SESSION_URL}.`
+      );
+    }
+    if (
+      (inputRequest !== null && inputRequest.body !== null) ||
+      (init?.body !== undefined && init.body !== null)
+    ) {
+      throw new Error('Central browser-control requests must not carry a request body.');
+    }
+
+    const headers = new Headers(inputRequest?.headers);
+    new Headers(init?.headers).forEach((value, name) => headers.set(name, value));
+    const requestHeaders: Record<string, string> = {};
+    headers.forEach((value, name) => {
+      if (!CENTRAL_REQUEST_HEADERS.has(name)) {
+        throw new Error(`Refusing unsupported Central request header ${name}.`);
+      }
+      requestHeaders[name] = value;
+    });
+
+    return new Promise<Response>((resolve, reject) => {
+      let settled = false;
+      const fail = (error: unknown) => {
+        if (settled) return;
+        settled = true;
+        reject(error);
+      };
+      const requestOptions: RequestOptions = {
+        method,
+        headers: requestHeaders,
+        signal: init?.signal ?? undefined,
+        ...(options.agent ? { agent: options.agent } : {})
+      };
+      const request = httpRequest(target, requestOptions, (response) => {
+        response.once('error', fail);
+        response.once('aborted', () => fail(
+          new Error('Central authentication response ended before completion.')
+        ));
+        const declaredLength = Number(response.headers['content-length']);
+        if (
+          Number.isFinite(declaredLength) &&
+          declaredLength > CENTRAL_RESPONSE_TRANSPORT_MAX_BYTES
+        ) {
+          const error = new Error('Central authentication response is too large.');
+          response.destroy(error);
+          fail(error);
+          return;
+        }
+        const chunks: Buffer[] = [];
+        let totalBytes = 0;
+        response.on('data', (chunk: Buffer) => {
+          totalBytes += chunk.length;
+          if (totalBytes > CENTRAL_RESPONSE_TRANSPORT_MAX_BYTES) {
+            response.destroy(new Error('Central authentication response is too large.'));
+            return;
+          }
+          chunks.push(chunk);
+        });
+        response.once('end', () => {
+          if (settled) return;
+          try {
+            const responseHeaders = new Headers();
+            for (const name of ['cache-control', 'content-length', 'content-type', 'location']) {
+              const value = response.headers[name];
+              if (typeof value === 'string') responseHeaders.set(name, value);
+            }
+            for (const cookie of response.headers['set-cookie'] ?? []) {
+              responseHeaders.append('set-cookie', cookie);
+            }
+            const body = totalBytes === 0 ? null : Buffer.concat(chunks, totalBytes);
+            const status = response.statusCode ?? 502;
+            const result = new Response(body, { status, headers: responseHeaders });
+            settled = true;
+            resolve(result);
+          } catch (error) {
+            fail(error);
+          }
+        });
+      });
+      request.once('error', fail);
+      request.end();
+    });
+  }) as typeof fetch;
+}
+
+const operatorConsoleCentralFetch = createOperatorConsoleCentralFetch();
+
 export class OperatorConsoleAuthenticationError extends Error {
   constructor(
     readonly statusCode: 401 | 503,
@@ -58,7 +194,7 @@ export class OperatorConsoleAuthenticationError extends Error {
 export class OperatorConsoleAuth {
   constructor(
     private readonly config: OperatorConsoleConfig,
-    private readonly fetchImpl: typeof fetch = globalThis.fetch
+    private readonly fetchImpl: typeof fetch = operatorConsoleCentralFetch
   ) {}
 
   async authenticateRequest(request: FastifyRequest): Promise<OperatorConsolePrincipal> {

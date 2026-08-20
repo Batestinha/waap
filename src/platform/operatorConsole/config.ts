@@ -5,6 +5,9 @@ import { parseBoolean, parsePort, parsePositiveInt } from './envFile';
 
 export const WABP_CONSOLE_CANONICAL_ORIGIN = 'https://wabp.topomare.de' as const;
 export const OPERATOR_CONSOLE_SESSION_PATH = '/v1/integrations/operator-console/session' as const;
+export const TOPOMARE_BROWSER_CONTROL_ORIGIN = 'http://topomare-central-api:3200' as const;
+export const OPERATOR_CONSOLE_SESSION_URL =
+  `${TOPOMARE_BROWSER_CONTROL_ORIGIN}${OPERATOR_CONSOLE_SESSION_PATH}` as const;
 
 const exactHttpsOriginSchema = z.string().url().superRefine((value, context) => {
   const url = new URL(value);
@@ -40,31 +43,13 @@ const tailscaleOriginSchema = exactHttpsOriginSchema.superRefine((value, context
   }
 });
 
-const sessionProjectionUrlSchema = z.string().url().superRefine((value, context) => {
-  const url = new URL(value);
-  const loopbackHttp = url.protocol === 'http:' && isLoopbackHost(url.hostname);
-  if (
-    (url.protocol !== 'https:' && !loopbackHttp) ||
-    url.username ||
-    url.password ||
-    url.pathname !== OPERATOR_CONSOLE_SESSION_PATH ||
-    url.search ||
-    url.hash
-  ) {
-    context.addIssue({
-      code: z.ZodIssueCode.custom,
-      message: `TOPOMARE_OPERATOR_CONSOLE_SESSION_URL must be an HTTPS URL with the exact ${OPERATOR_CONSOLE_SESSION_PATH} path (loopback HTTP is allowed for development)`
-    });
-  }
-});
-
 const operatorConsoleEnvSchema = z.object({
   OPERATOR_CONSOLE_HOST: z.string().optional(),
   OPERATOR_CONSOLE_PORT: z.string().optional(),
   TOPOMARE_OPERATOR_CONSOLE_ORIGIN: z.literal(WABP_CONSOLE_CANONICAL_ORIGIN),
   TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN: tailscaleOriginSchema,
   TOPOMARE_OPERATOR_CONSOLE_OWNER_USER_ID: z.string().uuid(),
-  TOPOMARE_OPERATOR_CONSOLE_SESSION_URL: sessionProjectionUrlSchema,
+  TOPOMARE_OPERATOR_CONSOLE_SESSION_URL: z.literal(OPERATOR_CONSOLE_SESSION_URL),
   TOPOMARE_OPERATOR_CONSOLE_SESSION_TIMEOUT_MS: z.string().optional(),
   TOPOMARE_OPERATOR_CONSOLE_AUTH_BROKER_TIMEOUT_MS: z.string().optional(),
   OPERATOR_CONSOLE_ALLOW_BROAD_BIND: z.string().optional(),

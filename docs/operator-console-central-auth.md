@@ -40,16 +40,20 @@ rejected.
 TOPOMARE_OPERATOR_CONSOLE_ORIGIN=https://wabp.topomare.de
 TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN=https://wa-bot-operator-console.tailfc55f6.ts.net
 TOPOMARE_OPERATOR_CONSOLE_OWNER_USER_ID=<sole owner UUID>
-TOPOMARE_OPERATOR_CONSOLE_SESSION_URL=https://<central-api>/v1/integrations/operator-console/session
+TOPOMARE_OPERATOR_CONSOLE_SESSION_URL=http://topomare-central-api:3200/v1/integrations/operator-console/session
 TOPOMARE_OPERATOR_CONSOLE_SESSION_TIMEOUT_MS=3000
 TOPOMARE_OPERATOR_CONSOLE_AUTH_BROKER_TIMEOUT_MS=15000
 ```
 
 The central API must register both browser origins under the same
-`operator-console` application and exact-owner policy. The session endpoint URL
-may use a separate internal API hostname, but its ingress must route requests
-whose HTTP `Host` is either configured browser hostname. TLS is validated
-against the hostname in `TOPOMARE_OPERATOR_CONSOLE_SESSION_URL`.
+`operator-console` application and exact-owner policy. The session endpoint is
+pinned to the exact `topomare-central-api` alias, port 3200, and projection path
+on the external, internal-only `topomare-browser-control` Docker network. Only
+the WABP operator-console service joins that network from this Compose project;
+PostgreSQL, Redis, bots, and workers do not. Plain HTTP exists only on this
+container-to-container control network. Both browser origins and every
+login/callback redirect remain exact HTTPS origins, and WABP overwrites the
+upstream `Host` with the browser host selected by the request.
 
 ## Gateway routing
 
@@ -80,13 +84,10 @@ not an operator-console browser endpoint and must not enter the console server
 or central browser-session middleware.
 
 Next, route the canonical browser host, including the three browser-auth paths,
-to the WABP operator console. An installation may instead rewrite and proxy
-those exact three paths directly to their central paths, but it must preserve
-the browser `Host`, query string, method, route-specific cookies, `Origin`, and
-CSRF header and must behave identically to the broker. Do not expose a
-query-token, bearer-token, proxy authentication, or anonymous
-manifest/settings exception. The gateway must not rewrite the browser host to
-the local WABP bind address.
+to the WABP operator console. The public gateway must not bypass that broker or
+expose Central's internal paths. Do not expose a query-token, bearer-token,
+proxy authentication, or anonymous manifest/settings exception. The gateway
+must not rewrite the browser host to the local WABP bind address.
 
 The previous tokenized calendar feed is not exempt from this boundary. Its
 external-publication runtime and controls are removed, and external subscriptions
@@ -96,7 +97,9 @@ and configured outbound publication remain available.
 
 ## Cutover and verification
 
-Before routing browser traffic, verify that the central owner account is
+Before starting the candidate console, verify that the Central runtime created
+the internal `topomare-browser-control` network and its API owns only the exact
+`topomare-central-api` alias there. Before routing browser traffic, verify that the central owner account is
 active and holds `app.launch` plus `operator_console.full`, the two registered
 origins exactly match WABP configuration, and the central callback URI exists
 for each host. Then verify on both origins:

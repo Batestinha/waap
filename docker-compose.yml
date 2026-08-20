@@ -242,6 +242,7 @@ services:
     networks:
       default:
       wabp-integration:
+      topomare-browser-control:
 
   # External calendar subscriptions have no runtime here pending a future scoped machine capability.
   tailscale-operator-console:
@@ -302,4 +303,7 @@ volumes:
 networks:
   wabp-integration:
     name: ${PIWIGO_WABP_NETWORK:?PIWIGO_WABP_NETWORK is required}
+    external: true
+  topomare-browser-control:
+    name: topomare-browser-control
     external: true

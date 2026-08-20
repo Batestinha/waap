@@ -351,11 +351,12 @@ test('production requires fully qualified digest refs and detached manifest evid
 });
 
 test('canonical Compose and documentation expose only the reviewed release boundary', async () => {
-  const [compose, example, dockerDocs, readme] = await Promise.all([
+  const [compose, example, dockerDocs, readme, centralAuthDocs] = await Promise.all([
     readFile(path.join(sourceRoot, 'docker-compose.yml'), 'utf8'),
     readFile(path.join(sourceRoot, '.env.docker.example'), 'utf8'),
     readFile(path.join(sourceRoot, 'docs/docker.md'), 'utf8'),
-    readFile(path.join(sourceRoot, 'README.md'), 'utf8')
+    readFile(path.join(sourceRoot, 'README.md'), 'utf8'),
+    readFile(path.join(sourceRoot, 'docs/operator-console-central-auth.md'), 'utf8')
   ]);
 
   assert.match(compose, /image: \$\{WABP_APPLICATION_IMAGE:-whatsapp-bot-platform:local\}/u);
@@ -366,6 +367,27 @@ test('canonical Compose and documentation expose only the reviewed release bound
   assert.doesNotMatch(compose, /^\s*image:\s+(?:postgres:16-alpine|redis:7-alpine)\s*$/mu);
   assert.match(example, /ACCOUNT_RUNTIME_HOST_PORT=3220/u);
   assert.match(example, /WABP_RELEASE_IMAGE_MANIFEST/u);
+  assert.match(
+    example,
+    /^TOPOMARE_OPERATOR_CONSOLE_SESSION_URL=http:\/\/topomare-central-api:3200\/v1\/integrations\/operator-console\/session$/mu
+  );
+  assert.equal(
+    compose.match(/^\s{2}topomare-browser-control:$/gmu)?.length,
+    1,
+    'only the top-level external network declaration may use two-space indentation'
+  );
+  assert.equal(
+    compose.match(/^\s{6}topomare-browser-control:$/gmu)?.length,
+    1,
+    'only operator-console may attach to the Central browser-control network'
+  );
+  assert.match(
+    compose,
+    /\n\s{2}topomare-browser-control:\n\s{4}name: topomare-browser-control\n\s{4}external: true\s*$/u
+  );
   assert.match(dockerDocs, /up -d --no-build --pull never/u);
+  assert.match(dockerDocs, /external, internal-only `topomare-browser-control` Docker network/u);
   assert.match(readme, /Exact release image boundary/u);
+  assert.match(readme, /http:\/\/topomare-central-api:3200/u);
+  assert.match(centralAuthDocs, /public gateway must not bypass that broker/u);
 });
