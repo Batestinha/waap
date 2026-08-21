@@ -87,9 +87,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     permissions:
-      attestations: write
       contents: read
-      id-token: write
       packages: write
 
     steps:
@@ -127,19 +125,8 @@ jobs:
           cache-from: type=gha,scope=wabp-topomare-mfa-linux-amd64
           cache-to: type=gha,mode=max,scope=wabp-topomare-mfa-linux-amd64
 
-      - name: Publish GitHub build provenance
-        id: attest
-        uses: actions/attest-build-provenance@96b4a1ef7235a096b17240c259729fdd70c83d45
-        with:
-          subject-name: ${{ env.IMAGE_REPOSITORY }}
-          subject-digest: ${{ steps.build.outputs.digest }}
-          push-to-registry: true
-
       - name: Create the digest and provenance handoff
         env:
-          ATTESTATION_BUNDLE: ${{ steps.attest.outputs.bundle-path }}
-          ATTESTATION_ID: ${{ steps.attest.outputs.attestation-id }}
-          ATTESTATION_URL: ${{ steps.attest.outputs.attestation-url }}
           IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
           SOURCE_COMMIT: ${{ github.sha }}
           WORKFLOW_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -147,9 +134,12 @@ jobs:
           set -Eeuo pipefail
           umask 077
           install -d -m 0700 release-evidence
+          docker buildx imagetools inspect \
+            "${IMAGE_REPOSITORY}@${IMAGE_DIGEST}" --raw \
+            >release-evidence/wabp-topomare-mfa-oci-index.json
           node --input-type=module <<'NODE'
           import { createHash } from "node:crypto";
-          import { writeFile } from "node:fs/promises";
+          import { readFile, writeFile } from "node:fs/promises";
 
           const required = (name) => {
             const value = process.env[name]?.trim();
@@ -164,6 +154,35 @@ jobs:
           }
           if (!/^sha256:[a-f0-9]{64}$/u.test(imageDigest)) {
             throw new Error("image digest is not canonical sha256");
+          }
+          const indexBytes = await readFile(
+            "release-evidence/wabp-topomare-mfa-oci-index.json",
+          );
+          const indexSha256 = createHash("sha256").update(indexBytes).digest("hex");
+          if (`sha256:${indexSha256}` !== imageDigest) {
+            throw new Error("registry OCI index differs from the published image digest");
+          }
+          const index = JSON.parse(indexBytes.toString("utf8"));
+          const manifests = Array.isArray(index.manifests) ? index.manifests : [];
+          const linuxAmd64 = manifests.filter((entry) =>
+            entry?.platform?.os === "linux" &&
+            entry?.platform?.architecture === "amd64" &&
+            entry?.annotations?.["vnd.docker.reference.type"] !== "attestation-manifest"
+          );
+          const attestationDigests = manifests
+            .filter((entry) =>
+              entry?.annotations?.["vnd.docker.reference.type"] === "attestation-manifest"
+            )
+            .map((entry) => entry.digest)
+            .sort();
+          if (
+            index.schemaVersion !== 2 ||
+            index.mediaType !== "application/vnd.oci.image.index.v1+json" ||
+            linuxAmd64.length !== 1 ||
+            attestationDigests.length === 0 ||
+            attestationDigests.some((digest) => !/^sha256:[a-f0-9]{64}$/u.test(digest))
+          ) {
+            throw new Error("published OCI index lacks its exact linux/amd64 image or attestations");
           }
           const immutableReference = `${repository}@${imageDigest}`;
           const body = {
@@ -189,8 +208,9 @@ jobs:
             },
             provenance: {
               buildkit: "mode=max",
-              githubAttestationId: required("ATTESTATION_ID"),
-              githubAttestationUrl: required("ATTESTATION_URL"),
+              sbom: true,
+              ociIndexSha256: indexSha256,
+              attestationManifestDigests: attestationDigests,
             },
             workflowRunUrl: required("WORKFLOW_RUN_URL"),
           };
@@ -203,12 +223,9 @@ jobs:
             { flag: "wx", mode: 0o600 },
           );
           NODE
-          test -f "$ATTESTATION_BUNDLE" && test ! -L "$ATTESTATION_BUNDLE"
-          install -m 0600 -- "$ATTESTATION_BUNDLE" \
-            release-evidence/wabp-topomare-mfa-provenance.sigstore.json
           sha256sum \
             release-evidence/wabp-topomare-mfa-image.json \
-            release-evidence/wabp-topomare-mfa-provenance.sigstore.json \
+            release-evidence/wabp-topomare-mfa-oci-index.json \
             > release-evidence/SHA256SUMS
 
       - name: Upload immutable release evidence
