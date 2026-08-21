@@ -1,0 +1,218 @@
+name: Publish Topomare MFA WABP image
+
+on:
+  push:
+    branches:
+      - release/topomare-mfa-image-20260821
+
+concurrency:
+  group: topomare-mfa-wabp-image-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  IMAGE_REPOSITORY: ghcr.io/batestinha/wabp
+
+jobs:
+  validate:
+    name: Focused MFA release gates
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    services:
+      postgres:
+        image: docker.io/library/postgres@sha256:cf78e76683b9ca8c5733cbbdce6c9262b45b6767934dd0a95e671f9a0fc20685
+        env:
+          POSTGRES_DB: wabp_topomare_mfa_ci
+          POSTGRES_PASSWORD: wabp-topomare-mfa-ci-only
+          POSTGRES_USER: wabp_mfa_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U wabp_mfa_ci -d wabp_topomare_mfa_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+
+    steps:
+      - name: Check out the immutable candidate
+        uses: actions/checkout@v4
+
+      - name: Use Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install locked dependencies
+        run: npm ci
+
+      - name: Generate the locked Prisma client
+        run: npm run prisma:generate
+
+      - name: Run focused Topomare MFA unit gates
+        run: |
+          set -Eeuo pipefail
+          ./node_modules/.bin/vitest run \
+            tests/topomareMfaWhatsappConfig.test.ts \
+            tests/topomareMfaWhatsappReceiptStore.test.ts \
+            tests/topomareMfaWhatsappReleaseReceipt.test.ts \
+            tests/topomareMfaWhatsappServer.test.ts \
+            tests/topomareMfaWhatsappService.test.ts
+          node --test scripts/tests/topomare-mfa-migration.test.mjs
+
+      - name: Exercise the real PostgreSQL receipt boundary
+        env:
+          WABP_MFA_POSTGRES_TEST_DATABASE_URL: postgresql://wabp_mfa_ci:wabp-topomare-mfa-ci-only@127.0.0.1:5432/wabp_topomare_mfa_ci
+        run: npm run test:topomare-mfa-postgres:predeploy
+
+      - name: Verify release and production container boundaries
+        run: |
+          set -Eeuo pipefail
+          npm run test:release-boundary
+          npm run test:production-container-contract
+          npm run topomare:port-plan:check
+          npm run language-pack:completeness
+          npm run typecheck
+
+  publish:
+    name: Build, attest, and publish linux/amd64
+    if: >-
+      github.repository == 'Batestinha/wabp' &&
+      github.ref == 'refs/heads/release/topomare-mfa-image-20260821'
+    needs: validate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      attestations: write
+      contents: read
+      id-token: write
+      packages: write
+
+    steps:
+      - name: Check out the validated candidate
+        uses: actions/checkout@v4
+
+      - name: Configure Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Authenticate to GHCR with the workflow token
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and publish the exact production image
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          platforms: linux/amd64
+          pull: true
+          push: true
+          tags: ${{ env.IMAGE_REPOSITORY }}:${{ github.sha }}
+          labels: |
+            org.opencontainers.image.title=whatsapp-bot-platform
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ github.sha }}
+            org.opencontainers.image.licenses=MIT
+          provenance: mode=max
+          sbom: true
+          cache-from: type=gha,scope=wabp-topomare-mfa-linux-amd64
+          cache-to: type=gha,mode=max,scope=wabp-topomare-mfa-linux-amd64
+
+      - name: Publish GitHub build provenance
+        id: attest
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-name: ${{ env.IMAGE_REPOSITORY }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
+
+      - name: Create the digest and provenance handoff
+        env:
+          ATTESTATION_BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+          ATTESTATION_ID: ${{ steps.attest.outputs.attestation-id }}
+          ATTESTATION_URL: ${{ steps.attest.outputs.attestation-url }}
+          IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
+          SOURCE_COMMIT: ${{ github.sha }}
+          WORKFLOW_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -Eeuo pipefail
+          umask 077
+          install -d -m 0700 release-evidence
+          node --input-type=module <<'NODE'
+          import { createHash } from "node:crypto";
+          import { writeFile } from "node:fs/promises";
+
+          const required = (name) => {
+            const value = process.env[name]?.trim();
+            if (!value) throw new Error(`${name} is required`);
+            return value;
+          };
+          const sourceCommit = required("SOURCE_COMMIT");
+          const imageDigest = required("IMAGE_DIGEST");
+          const repository = "ghcr.io/batestinha/wabp";
+          if (!/^[a-f0-9]{40}$/u.test(sourceCommit)) {
+            throw new Error("source commit is not a full Git SHA-1");
+          }
+          if (!/^sha256:[a-f0-9]{64}$/u.test(imageDigest)) {
+            throw new Error("image digest is not canonical sha256");
+          }
+          const immutableReference = `${repository}@${imageDigest}`;
+          const body = {
+            schemaVersion: 1,
+            kind: "wabp-topomare-mfa-image-publication",
+            sourceCommit,
+            platform: "linux/amd64",
+            image: {
+              repository,
+              commitTag: `${repository}:${sourceCommit}`,
+              digest: imageDigest,
+              immutableReference,
+            },
+            productionReferences: {
+              application: immutableReference,
+              operatorConsole: immutableReference,
+            },
+            ociLabels: {
+              "org.opencontainers.image.source":
+                `https://github.com/Batestinha/wabp`,
+              "org.opencontainers.image.revision": sourceCommit,
+              "org.opencontainers.image.version": sourceCommit,
+            },
+            provenance: {
+              buildkit: "mode=max",
+              githubAttestationId: required("ATTESTATION_ID"),
+              githubAttestationUrl: required("ATTESTATION_URL"),
+            },
+            workflowRunUrl: required("WORKFLOW_RUN_URL"),
+          };
+          const evidenceSha256 = createHash("sha256")
+            .update(JSON.stringify(body))
+            .digest("hex");
+          await writeFile(
+            "release-evidence/wabp-topomare-mfa-image.json",
+            `${JSON.stringify({ ...body, evidenceSha256 }, null, 2)}\n`,
+            { flag: "wx", mode: 0o600 },
+          );
+          NODE
+          test -f "$ATTESTATION_BUNDLE" && test ! -L "$ATTESTATION_BUNDLE"
+          install -m 0600 -- "$ATTESTATION_BUNDLE" \
+            release-evidence/wabp-topomare-mfa-provenance.sigstore.json
+          sha256sum \
+            release-evidence/wabp-topomare-mfa-image.json \
+            release-evidence/wabp-topomare-mfa-provenance.sigstore.json \
+            > release-evidence/SHA256SUMS
+
+      - name: Upload immutable release evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: wabp-topomare-mfa-image-${{ github.sha }}
+          path: release-evidence/
+          if-no-files-found: error
+          retention-days: 90
+          compression-level: 0
