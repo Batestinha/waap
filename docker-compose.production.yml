@@ -17,10 +17,16 @@ services:
   migrate:
     <<: *wabp-production-application
     image: ${WABP_APPLICATION_IMAGE:?WABP_APPLICATION_IMAGE is release-manifest-owned}
+    environment:
+      PIWIGO_WABP_CONFIG_DIR: /run/piwigo-wabp
 
   bot:
     <<: *wabp-production-application
     image: ${WABP_APPLICATION_IMAGE:?WABP_APPLICATION_IMAGE is release-manifest-owned}
+    environment:
+      PIWIGO_WABP_CONFIG_DIR: /run/piwigo-wabp
+      BOT_INTERNAL_ADMIN_TOKEN: ""
+      BOT_INTERNAL_ADMIN_TOKEN_FILE: /run/piwigo-wabp/wabp-bot-admin-token.txt
 
   operator-console:
     <<: *wabp-production-application
@@ -66,3 +72,5 @@ services:
   worker:
     <<: *wabp-production-application
     image: ${WABP_APPLICATION_IMAGE:?WABP_APPLICATION_IMAGE is release-manifest-owned}
+    environment:
+      PIWIGO_WABP_CONFIG_DIR: /run/piwigo-wabp
