@@ -30,20 +30,20 @@ import { consumeTransportRateLimitObservation } from '../../src/platform/transpo
 
 const REQUIRED_CREATOR_EVIDENCE = buildGroupParticipantIdentityEvidence({
   identityId: 'identity-123',
-  canonicalWid: '351928338869@c.us',
+  canonicalWid: '351900000001@c.us',
   providerTargets: {
-    baileys: '351928338869@s.whatsapp.net',
+    baileys: '351900000001@s.whatsapp.net',
     whatsmeow: '118000720031768@lid'
   },
   correlationWids: [
-    '351928338869@s.whatsapp.net',
+    '351900000001@s.whatsapp.net',
     '118000720031768@lid'
   ]
 });
 
 const REQUIRED_CREATOR_PROVIDER_OBSERVATION = {
   jid: '118000720031768@lid',
-  phoneNumber: '351928338869@s.whatsapp.net',
+  phoneNumber: '351900000001@s.whatsapp.net',
   lid: '118000720031768@lid'
 } as const;
 
@@ -494,7 +494,9 @@ describe('WhatsmeowRpcAdapter', () => {
       idempotencyKey: 'flow:session-1:step-2',
       quotePolicy: requiredQuotePolicy('false_group@g.us_quoted_member@lid'),
       mentionedWids: ['member@lid'],
-      waitForServerAck: true
+      waitForServerAck: true,
+      notAfter: new Date('2026-08-10T10:00:00.000Z'),
+      requestTimeoutMs: 2_500
     })).resolves.toMatchObject({
       messageId: 'true_group@g.us_reply_bot@lid',
       ack: 1
@@ -508,7 +510,8 @@ describe('WhatsmeowRpcAdapter', () => {
         idempotencyKey: 'flow:session-1:step-2',
         quotedMessageId: 'false_group@g.us_quoted_member@lid',
         quoteRequired: true,
-        mentionedWids: ['member@lid']
+        mentionedWids: ['member@lid'],
+        notAfter: '2026-08-10T10:00:00.000Z'
       })
     }));
   });
@@ -624,7 +627,7 @@ describe('WhatsmeowRpcAdapter', () => {
     const fetchImpl = vi.fn<typeof fetch>(async (input) => {
       const url = String(input);
       if (url.includes('/v1/contact-aliases?')) {
-        return jsonResponse(['351928338869@c.us', '118000720031768@lid']);
+        return jsonResponse(['351900000001@c.us', '118000720031768@lid']);
       }
       if (url.endsWith('/v1/send/poll')) {
         sendAttempts += 1;
@@ -646,7 +649,7 @@ describe('WhatsmeowRpcAdapter', () => {
     const fetchImpl = vi.fn<typeof fetch>(async (input) => {
       const url = String(input);
       if (url.includes('/v1/contact-aliases?')) {
-        return jsonResponse(['351928338869@c.us', '118000720031768@lid']);
+        return jsonResponse(['351900000001@c.us', '118000720031768@lid']);
       }
       return jsonResponse({ message: 'recipient address rejected' }, 400);
     });
@@ -665,7 +668,7 @@ describe('WhatsmeowRpcAdapter', () => {
     const fetchImpl = vi.fn<typeof fetch>(async (input) => {
       const url = String(input);
       if (url.includes('/v1/contact-aliases?')) {
-        return jsonResponse(['351928338869@c.us', '118000720031768@lid']);
+        return jsonResponse(['351900000001@c.us', '118000720031768@lid']);
       }
       sendAttempts += 1;
       return jsonResponse({
@@ -1314,7 +1317,7 @@ describe('WhatsmeowRpcAdapter', () => {
   it('preserves an unexpected single provider row without inferring identity aliases', async () => {
     const providerObservation = {
       jid: '94467279667268@lid',
-      phoneNumber: '351928338869@s.whatsapp.net',
+      phoneNumber: '351900000001@s.whatsapp.net',
       lid: '94467279667268@lid'
     };
     const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
@@ -1402,7 +1405,7 @@ describe('WhatsmeowRpcAdapter', () => {
   it('pins and unpins messages through the daemon RPC API', async () => {
     const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({ ok: true }));
     const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
-    const messageId = 'false_group@g.us_AC2B0224262DC714EF515FEBBE786FEE_351928338869@s.whatsapp.net';
+    const messageId = 'false_group@g.us_AC2B0224262DC714EF515FEBBE786FEE_351900000001@s.whatsapp.net';
 
     await expect(adapter.pinMessage(messageId, 86_400)).resolves.toBeUndefined();
     await expect(adapter.unpinMessage(messageId)).resolves.toBeUndefined();

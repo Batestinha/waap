@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - release/topomare-mfa-image-20260821
+      - release/topomare-mfa-phase1-20260821
 
 concurrency:
   group: topomare-mfa-wabp-image-${{ github.ref }}
@@ -46,6 +47,17 @@ jobs:
       - name: Check out the immutable candidate
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
 
+      - name: Enforce the Phase 1 Gallery-coexistence boundary
+        if: github.ref == 'refs/heads/release/topomare-mfa-phase1-20260821'
+        run: |
+          set -Eeuo pipefail
+          test ! -e prisma/migrations/011_topomare_subject_cutover.sql
+          test ! -e src/plugins/official/piwigo-gallery/migrations/011_topomare_subject_cutover.sql
+          test ! -e src/plugins/official/piwigo-gallery/upload-only-boundary.json
+          test -f src/platform/integrations/topomareMfaWhatsapp/service.ts
+          test -f src/platform/integrations/topomareMfaWhatsapp/releaseReceipt.ts
+          rg -q '/v1/whatsapp/topomare-login-otp' src/runtime/accountRuntime/httpServer.ts
+
       - name: Use Node.js 22
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
@@ -86,7 +98,8 @@ jobs:
     name: Build, attest, and publish linux/amd64
     if: >-
       github.repository == 'Batestinha/wabp' &&
-      github.ref == 'refs/heads/release/topomare-mfa-image-20260821'
+      (github.ref == 'refs/heads/release/topomare-mfa-image-20260821' ||
+       github.ref == 'refs/heads/release/topomare-mfa-phase1-20260821')
     needs: validate
     runs-on: ubuntu-24.04
     timeout-minutes: 90

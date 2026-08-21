@@ -1,4 +1,12 @@
-import { readFileSync } from 'node:fs';
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  lstatSync,
+  openSync,
+  readFileSync
+} from 'node:fs';
+import { isAbsolute, normalize } from 'node:path';
 import { z } from 'zod';
 import { loadRuntimeEnv } from './env';
 import { DEFAULT_PRIMARY_TRANSPORT_PROVIDER_ID, isPrimaryEligibleTransportProviderId } from '../transport/providerRegistry';
@@ -54,6 +62,14 @@ const providerIdString = (defaultValue: string) => z
   }, z.string().trim().min(1).regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]*$/, 'Invalid provider id'))
   .refine(isPrimaryEligibleTransportProviderId, 'Provider is not primary-eligible');
 
+const optionalPort = z.preprocess((value) => (
+  value === undefined || value === '' ? undefined : value
+), z.coerce.number().int().min(1).max(65_535).optional());
+
+const optionalGroupId = z.preprocess((value) => (
+  value === undefined || value === '' ? undefined : value
+), z.coerce.number().int().min(1).max(2_147_483_647).optional());
+
 export const appConfigSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   DATABASE_URL: z.string().url(),
@@ -83,11 +99,20 @@ export const appConfigSchema = z.object({
   PUPPETEER_ARGS: optionalCommaSeparatedList,
   APP_HOST: z.string().min(1).default('0.0.0.0'),
   APP_PORT: z.coerce.number().int().min(1).max(65535).default(3000),
+  ACCOUNT_RUNTIME_HOST_PORT: optionalPort,
   APP_BASE_URL: z.string().url().default('http://localhost:3000'),
   PIWIGO_GALLERY_DEFAULT_BASE_URL: optionalUrlString,
   PIWIGO_GALLERY_DEFAULT_BOT_SECRET: z.string().optional().default(''),
   PIWIGO_GALLERY_DEFAULT_BOT_SECRET_FILE: z.string().optional().default(''),
   PIWIGO_GALLERY_ACCOUNT_PROFILE_URL: optionalUrlString,
+  TOPOMARE_MFA_WHATSAPP_CONFIG_GID: optionalGroupId,
+  TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_FILE: z.string().optional().default(''),
+  TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_FILE: z.string().optional().default(''),
+  TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_FILE: z.string().optional().default(''),
+  TOPOMARE_MFA_WHATSAPP_RECIPIENT_LIMIT: z.coerce.number().int().min(1).max(1_000).default(5),
+  TOPOMARE_MFA_WHATSAPP_ACCOUNT_LIMIT: z.coerce.number().int().min(1).max(10_000).default(60),
+  TOPOMARE_MFA_WHATSAPP_RATE_WINDOW_SECONDS: z.coerce.number().int().min(60).max(3_600).default(600),
+  TOPOMARE_MFA_WHATSAPP_SEND_TIMEOUT_MS: z.coerce.number().int().min(500).max(3_000).default(2_500),
   BOT_INTERNAL_ADMIN_TOKEN: z.string().optional().default(''),
   BOT_INTERNAL_ADMIN_TOKEN_FILE: z.string().optional().default(''),
   SECRET_PROVIDER: z.enum(['local', 'vault']).default('local'),
@@ -115,6 +140,9 @@ export type AppConfig = Omit<z.infer<typeof appConfigSchema>, 'WHATSAPP_SESSION_
   RUNTIME_BINDING_ID: string;
   WA_BAILEYS_AUTH_PATH?: string | undefined;
   WA_BAILEYS_PASSKEY_SIGNER_MODULE?: string | undefined;
+  topomareMfaWhatsappBearerToken: string;
+  topomareMfaWhatsappFingerprintKey: string;
+  topomareMfaWhatsappSecretOwnerUid?: number | undefined;
 };
 
 export const APP_CONFIG_ENV_BOOTSTRAP_KEYS = [
@@ -144,11 +172,20 @@ export const APP_CONFIG_ENV_BOOTSTRAP_KEYS = [
   'WA_BAILEYS_PASSKEY_SIGNER_MODULE',
   'APP_HOST',
   'APP_PORT',
+  'ACCOUNT_RUNTIME_HOST_PORT',
   'APP_BASE_URL',
   'PIWIGO_GALLERY_DEFAULT_BASE_URL',
   'PIWIGO_GALLERY_DEFAULT_BOT_SECRET',
   'PIWIGO_GALLERY_DEFAULT_BOT_SECRET_FILE',
   'PIWIGO_GALLERY_ACCOUNT_PROFILE_URL',
+  'TOPOMARE_MFA_WHATSAPP_CONFIG_GID',
+  'TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_FILE',
+  'TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_FILE',
+  'TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_FILE',
+  'TOPOMARE_MFA_WHATSAPP_RECIPIENT_LIMIT',
+  'TOPOMARE_MFA_WHATSAPP_ACCOUNT_LIMIT',
+  'TOPOMARE_MFA_WHATSAPP_RATE_WINDOW_SECONDS',
+  'TOPOMARE_MFA_WHATSAPP_SEND_TIMEOUT_MS',
   'BOT_INTERNAL_ADMIN_TOKEN',
   'BOT_INTERNAL_ADMIN_TOKEN_FILE',
   'PUPPETEER_EXECUTABLE_PATH',
@@ -179,11 +216,56 @@ export function parseAppConfigInput(input: Record<string, unknown>): AppConfig {
   const runtimeBindingId = parsed.RUNTIME_BINDING_ID.trim() || whatsAppSessionId;
   const piwigoDefaultBotSecret = parsed.PIWIGO_GALLERY_DEFAULT_BOT_SECRET.trim()
     || readOptionalSecretFile(parsed.PIWIGO_GALLERY_DEFAULT_BOT_SECRET_FILE);
+  if (
+    (
+      parsed.TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_FILE
+      || parsed.TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_FILE
+      || parsed.TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_FILE
+    )
+    && parsed.TOPOMARE_MFA_WHATSAPP_CONFIG_GID === undefined
+  ) {
+    throw new Error(
+      'TOPOMARE_MFA_WHATSAPP_CONFIG_GID is required with the receiver files.'
+    );
+  }
+  const topomareMfaWhatsappSecretOwnerUid = topomareMfaWhatsappExpectedSecretOwnerUid(
+    input,
+    parsed
+  );
+  const topomareMfaWhatsappBearerToken = readStrictDeploymentSecretFile(
+    parsed.TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_FILE,
+    'TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_FILE',
+    parsed.TOPOMARE_MFA_WHATSAPP_CONFIG_GID,
+    topomareMfaWhatsappSecretOwnerUid
+  );
+  if (
+    topomareMfaWhatsappBearerToken !== ''
+    && !/^[\x21-\x7e]{16,4096}$/u.test(topomareMfaWhatsappBearerToken)
+  ) {
+    throw new Error('TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_FILE contains invalid bearer-token bytes.');
+  }
+  const topomareMfaWhatsappFingerprintKey = readStrictDeploymentSecretFile(
+    parsed.TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_FILE,
+    'TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_FILE',
+    parsed.TOPOMARE_MFA_WHATSAPP_CONFIG_GID,
+    topomareMfaWhatsappSecretOwnerUid
+  );
+  if (
+    topomareMfaWhatsappFingerprintKey !== ''
+    && !/^[A-Za-z0-9_-]{43,128}$/u.test(topomareMfaWhatsappFingerprintKey)
+  ) {
+    throw new Error('TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_FILE contains invalid fingerprint-key bytes.');
+  }
   const botInternalAdminToken = parsed.BOT_INTERNAL_ADMIN_TOKEN.trim()
     || readOptionalSecretFile(parsed.BOT_INTERNAL_ADMIN_TOKEN_FILE);
   return {
     ...parsed,
     PIWIGO_GALLERY_DEFAULT_BOT_SECRET: piwigoDefaultBotSecret,
+    topomareMfaWhatsappBearerToken,
+    topomareMfaWhatsappFingerprintKey,
+    ...(topomareMfaWhatsappSecretOwnerUid === undefined
+      ? {}
+      : { topomareMfaWhatsappSecretOwnerUid }),
     BOT_INTERNAL_ADMIN_TOKEN: botInternalAdminToken,
     WHATSAPP_SESSION_ID: whatsAppSessionId,
     RUNTIME_BINDING_ID: runtimeBindingId,
@@ -230,6 +312,144 @@ function readOptionalSecretFile(filePath: string): string {
   }
 }
 
+function readStrictDeploymentSecretFile(
+  filePath: string,
+  variableName: string,
+  expectedGroupId?: number | undefined,
+  expectedOwnerId?: number | undefined
+): string {
+  if (filePath === '') {
+    return '';
+  }
+  if (filePath.trim() !== filePath || !isAbsolute(filePath) || normalize(filePath) !== filePath) {
+    throw new Error(`${variableName} must be an exact absolute path.`);
+  }
+
+  let descriptor: number | undefined;
+  try {
+    const pathStat = lstatSync(filePath);
+    if (!pathStat.isFile() || pathStat.isSymbolicLink()) {
+      throw new Error('not a regular file');
+    }
+    descriptor = openSync(filePath, constants.O_RDONLY | constants.O_NOFOLLOW);
+    const before = fstatSync(descriptor);
+    const permissions = before.mode & 0o777;
+    const receiverGroupReadable = expectedGroupId !== undefined;
+    if (
+      !before.isFile()
+      || before.nlink !== 1
+      || before.dev !== pathStat.dev
+      || before.ino !== pathStat.ino
+      || (receiverGroupReadable
+        ? permissions !== 0o440
+          || before.gid !== expectedGroupId
+          || (expectedOwnerId !== undefined && before.uid !== expectedOwnerId)
+        : ![0o400, 0o440, 0o600, 0o640].includes(permissions))
+      || (before.mode & 0o7000) !== 0
+      || before.size < 16
+      || before.size > 8_193
+    ) {
+      throw new Error('unsafe secret file metadata');
+    }
+
+    const bytes = readFileSync(descriptor);
+    const after = fstatSync(descriptor);
+    if (
+      after.dev !== before.dev
+      || after.ino !== before.ino
+      || after.size !== before.size
+      || after.mtimeMs !== before.mtimeMs
+      || after.ctimeMs !== before.ctimeMs
+      || bytes.byteLength !== before.size
+    ) {
+      throw new Error('secret file changed while being read');
+    }
+    const decoded = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    const value = decoded.endsWith('\n') ? decoded.slice(0, -1) : decoded;
+    if (
+      value.trim() !== value
+      || value.length < 16
+      || value.length > 8_192
+      || /[\r\n\0]/u.test(value)
+    ) {
+      throw new Error('invalid secret bytes');
+    }
+    return value;
+  } catch {
+    throw new Error(`${variableName} is configured but its secret file is unavailable or unsafe.`);
+  } finally {
+    if (descriptor !== undefined) {
+      closeSync(descriptor);
+    }
+  }
+}
+function topomareMfaWhatsappExpectedSecretOwnerUid(
+  input: Record<string, unknown>,
+  parsed: z.infer<typeof appConfigSchema>
+): number | undefined {
+  if (
+    parsed.TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_FILE === ''
+    && parsed.TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_FILE === ''
+    && parsed.TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_FILE === ''
+  ) {
+    return undefined;
+  }
+  const releaseMode = String(
+    input.WABP_RELEASE_MODE ?? process.env.WABP_RELEASE_MODE ?? ''
+  ).trim();
+  if (!['', 'local-rehearsal', 'production'].includes(releaseMode)) {
+    throw new Error('WABP_RELEASE_MODE is invalid for Topomare MFA WhatsApp secret ownership.');
+  }
+  if (releaseMode === 'production' || (releaseMode === '' && parsed.NODE_ENV === 'production')) {
+    return 0;
+  }
+  if (releaseMode === 'local-rehearsal') {
+    return readStrictReceiverReceiptOwner(
+      parsed.TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_FILE,
+      parsed.TOPOMARE_MFA_WHATSAPP_CONFIG_GID
+    );
+  }
+  return process.getuid?.();
+}
+
+function readStrictReceiverReceiptOwner(
+  filePath: string,
+  expectedGroupId: number | undefined
+): number {
+  if (
+    expectedGroupId === undefined
+    || filePath.trim() !== filePath
+    || !isAbsolute(filePath)
+    || normalize(filePath) !== filePath
+  ) {
+    throw new Error('TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_FILE has invalid ownership metadata.');
+  }
+  let descriptor: number | undefined;
+  try {
+    const pathStat = lstatSync(filePath);
+    if (!pathStat.isFile() || pathStat.isSymbolicLink()) throw new Error('not a regular file');
+    descriptor = openSync(filePath, constants.O_RDONLY | constants.O_NOFOLLOW);
+    const opened = fstatSync(descriptor);
+    if (
+      !opened.isFile()
+      || opened.nlink !== 1
+      || opened.dev !== pathStat.dev
+      || opened.ino !== pathStat.ino
+      || (opened.mode & 0o777) !== 0o440
+      || (opened.mode & 0o7000) !== 0
+      || opened.gid !== expectedGroupId
+      || opened.size < 1
+      || opened.size > 64_000
+    ) {
+      throw new Error('unsafe receipt metadata');
+    }
+    return opened.uid;
+  } catch {
+    throw new Error('TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_FILE ownership is unavailable or unsafe.');
+  } finally {
+    if (descriptor !== undefined) closeSync(descriptor);
+  }
+}
 function readConfiguredTokenFile(filePath: string): string {
   const trimmedPath = filePath.trim();
   if (!trimmedPath) {

@@ -4,7 +4,7 @@ import { identityAddressResolution } from './identityAddressTestDouble';
 
 const ACTOR_IDENTITY_ID = 'identity-actor';
 const ACTOR_LID = '118000720031768@lid';
-const ACTOR_PHONE_WID = '351928338869@c.us';
+const ACTOR_PHONE_WID = '351900000001@c.us';
 
 describe('Piwigo gallery authoritative identity routing', () => {
   it('projects the actor upload address from actorIdentityId and never from a stored actor WID', async () => {
@@ -38,7 +38,7 @@ describe('Piwigo gallery authoritative identity routing', () => {
       ACTOR_IDENTITY_ID
     );
     const linked = identityAddressResolution(
-      '351928338869@s.whatsapp.net',
+      '351900000001@s.whatsapp.net',
       [ACTOR_LID, ACTOR_PHONE_WID],
       ACTOR_LID,
       undefined,
@@ -51,10 +51,10 @@ describe('Piwigo gallery authoritative identity routing', () => {
       resolveIdentityAddress
     }, {
       actorIdentityId: ACTOR_IDENTITY_ID,
-      piwigoLinkedWid: '351928338869@s.whatsapp.net'
+      piwigoLinkedWid: '351900000001@s.whatsapp.net'
     })).resolves.toBe(ACTOR_PHONE_WID);
 
-    expect(resolveIdentityAddress).toHaveBeenCalledWith('351928338869@s.whatsapp.net');
+    expect(resolveIdentityAddress).toHaveBeenCalledWith('351900000001@s.whatsapp.net');
   });
 
   it('fails closed when the persisted Piwigo link belongs to another identity', async () => {
