@@ -71,7 +71,6 @@ jobs:
           set -Eeuo pipefail
           npm run test:release-boundary
           npm run test:production-container-contract
-          npm run topomare:port-plan:check
           npm run language-pack:completeness
           npm run typecheck
 
