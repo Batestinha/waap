@@ -182,6 +182,7 @@ services:
 
   operator-console:
     <<: *wa-bot-app
+    image: ${WABP_OPERATOR_CONSOLE_IMAGE:-whatsapp-bot-platform:local}
     user: root
     security_opt:
       - label=disable
