@@ -56,7 +56,9 @@ jobs:
           test ! -e src/plugins/official/piwigo-gallery/upload-only-boundary.json
           test -f src/platform/integrations/topomareMfaWhatsapp/service.ts
           test -f src/platform/integrations/topomareMfaWhatsapp/releaseReceipt.ts
-          grep -Fq '/v1/whatsapp/topomare-login-otp' src/runtime/accountRuntime/httpServer.ts
+          grep -Fq 'registerTopomareMfaWhatsappRoute(' src/runtime/accountRuntime/httpServer.ts
+          grep -Fq '/v1/whatsapp/topomare-login-otp' \
+            src/platform/integrations/topomareMfaWhatsapp/releaseReceipt.ts
 
       - name: Use Node.js 22
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
