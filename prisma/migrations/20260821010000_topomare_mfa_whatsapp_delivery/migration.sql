@@ -1,4 +1,8 @@
-CREATE TABLE "TopomareMfaWhatsappReceipt" (
+-- This migration is deliberately idempotent so the Phase-1 Topomare MFA
+-- receiver can apply only this schema without advancing the older,
+-- Gallery-only callback migration. A later ordinary Prisma deploy can safely
+-- revisit this file and record it after that earlier migration is approved.
+CREATE TABLE IF NOT EXISTS "TopomareMfaWhatsappReceipt" (
     "id" TEXT NOT NULL,
     "whatsAppAccountId" TEXT NOT NULL,
     "purpose" TEXT NOT NULL,
@@ -65,22 +69,25 @@ CREATE TABLE "TopomareMfaWhatsappReceipt" (
           AND "failureCode" <> ''
           AND "sentAt" IS NULL
         )
-      )
+      ),
+    CONSTRAINT "TopomareMfaWhatsappReceipt_whatsAppAccountId_fkey"
+      FOREIGN KEY ("whatsAppAccountId") REFERENCES "WhatsAppAccount"("id")
+      ON DELETE RESTRICT ON UPDATE CASCADE
 );
 
-CREATE UNIQUE INDEX "TopomareMfaReceipt_account_purpose_challenge_key"
+CREATE UNIQUE INDEX IF NOT EXISTS "TopomareMfaReceipt_account_purpose_challenge_key"
 ON "TopomareMfaWhatsappReceipt"("whatsAppAccountId", "purpose", "challengeHmac");
 
-CREATE INDEX "TopomareMfaWhatsappReceipt_whatsAppAccountId_fingerprintKeyId_idx"
+CREATE INDEX IF NOT EXISTS "TopomareMfaWhatsappReceipt_whatsAppAccountId_fingerprintKeyId_idx"
 ON "TopomareMfaWhatsappReceipt"("whatsAppAccountId", "fingerprintKeyId");
 
-CREATE INDEX "TopomareMfaWhatsappReceipt_state_claimExpiresAt_idx"
+CREATE INDEX IF NOT EXISTS "TopomareMfaWhatsappReceipt_state_claimExpiresAt_idx"
 ON "TopomareMfaWhatsappReceipt"("state", "claimExpiresAt");
 
-CREATE INDEX "TopomareMfaWhatsappReceipt_sentAt_idx"
+CREATE INDEX IF NOT EXISTS "TopomareMfaWhatsappReceipt_sentAt_idx"
 ON "TopomareMfaWhatsappReceipt"("sentAt");
 
-CREATE TABLE "TopomareMfaWhatsappRateWindow" (
+CREATE TABLE IF NOT EXISTS "TopomareMfaWhatsappRateWindow" (
     "id" TEXT NOT NULL,
     "whatsAppAccountId" TEXT NOT NULL,
     "dimension" TEXT NOT NULL,
@@ -105,24 +112,17 @@ CREATE TABLE "TopomareMfaWhatsappRateWindow" (
     CONSTRAINT "TopomareMfaWhatsappRateWindow_count_check"
       CHECK ("count" > 0),
     CONSTRAINT "TopomareMfaWhatsappRateWindow_bounds_check"
-      CHECK ("windowExpiresAt" > "windowStartedAt")
+      CHECK ("windowExpiresAt" > "windowStartedAt"),
+    CONSTRAINT "TopomareMfaWhatsappRateWindow_whatsAppAccountId_fkey"
+      FOREIGN KEY ("whatsAppAccountId") REFERENCES "WhatsAppAccount"("id")
+      ON DELETE RESTRICT ON UPDATE CASCADE
 );
 
-CREATE UNIQUE INDEX "TopomareMfaRate_account_dimension_window_key"
+CREATE UNIQUE INDEX IF NOT EXISTS "TopomareMfaRate_account_dimension_window_key"
 ON "TopomareMfaWhatsappRateWindow"("whatsAppAccountId", "dimension", "dimensionHmac", "windowStartedAt");
 
-CREATE INDEX "TopomareMfaWhatsappRateWindow_whatsAppAccountId_fingerprintKeyId_idx"
+CREATE INDEX IF NOT EXISTS "TopomareMfaWhatsappRateWindow_whatsAppAccountId_fingerprintKeyId_idx"
 ON "TopomareMfaWhatsappRateWindow"("whatsAppAccountId", "fingerprintKeyId");
 
-CREATE INDEX "TopomareMfaWhatsappRateWindow_windowExpiresAt_idx"
+CREATE INDEX IF NOT EXISTS "TopomareMfaWhatsappRateWindow_windowExpiresAt_idx"
 ON "TopomareMfaWhatsappRateWindow"("windowExpiresAt");
-
-ALTER TABLE "TopomareMfaWhatsappReceipt"
-ADD CONSTRAINT "TopomareMfaWhatsappReceipt_whatsAppAccountId_fkey"
-FOREIGN KEY ("whatsAppAccountId") REFERENCES "WhatsAppAccount"("id")
-ON DELETE RESTRICT ON UPDATE CASCADE;
-
-ALTER TABLE "TopomareMfaWhatsappRateWindow"
-ADD CONSTRAINT "TopomareMfaWhatsappRateWindow_whatsAppAccountId_fkey"
-FOREIGN KEY ("whatsAppAccountId") REFERENCES "WhatsAppAccount"("id")
-ON DELETE RESTRICT ON UPDATE CASCADE;

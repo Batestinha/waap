@@ -30,8 +30,13 @@ describePostgres('Topomare MFA WhatsApp real PostgreSQL receipt integration', ()
     const migration = readFileSync(resolve(
       'prisma/migrations/20260821010000_topomare_mfa_whatsapp_delivery/migration.sql'
     ), 'utf8');
-    for (const statement of migration.split(/;\s*(?:\n|$)/u).map((value) => value.trim()).filter(Boolean)) {
-      await db.$executeRawUnsafe(statement);
+    const statements = migration.split(/;\s*(?:\n|$)/u)
+      .map((value) => value.trim())
+      .filter(Boolean);
+    for (let replay = 0; replay < 2; replay += 1) {
+      for (const statement of statements) {
+        await db.$executeRawUnsafe(statement);
+      }
     }
     for (const accountId of ['account-race', 'account-rate', 'account-cas', 'account-key']) {
       await db.$executeRaw`INSERT INTO "WhatsAppAccount" ("id") VALUES (${accountId})`;

@@ -127,7 +127,36 @@ runtime deliberately does not parse or audit its untrusted body.
 
 ## Rollout and rollback
 
-Before enabling the gateway, apply the append-only Prisma migration. Install
+Before enabling the gateway, apply only the append-only Topomare MFA migration.
+Do not use the broad `prisma:migrate` command for a Phase-1 release while an
+older Gallery-only migration remains pending. The MFA migration is
+transactional and idempotent: the narrow command leaves Prisma history
+untouched, and a later ordinary migration deploy can revisit and record the
+same file after Gallery is approved. Supply the production URL only through the
+deployment secret environment, review the complete dry-run digest, and freeze
+both outputs mode `0400`:
+
+```bash
+: "${WABP_MFA_POSTGRES_DATABASE_URL:?load the private production URL from the deployment secret store}"
+npm run prisma:migrate:topomare-mfa -- --mode dry-run \
+  > /var/lib/wabp-topomare-mfa/migration.plan.json
+chmod 0400 /var/lib/wabp-topomare-mfa/migration.plan.json
+plan_sha="$(node -e '
+  const value = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
+  if (!/^[a-f0-9]{64}$/.test(value.planSha256 ?? "")) process.exit(64);
+  process.stdout.write(value.planSha256);
+' /var/lib/wabp-topomare-mfa/migration.plan.json)"
+npm run prisma:migrate:topomare-mfa -- --mode apply \
+  --expected-plan-sha256 "$plan_sha" \
+  > /var/lib/wabp-topomare-mfa/migration.apply.json
+chmod 0400 /var/lib/wabp-topomare-mfa/migration.apply.json
+unset WABP_MFA_POSTGRES_DATABASE_URL plan_sha
+```
+
+The command refuses partial tables, missing constraints/indexes, or state that
+changes after review. It serializes the exact two-table apply under a database
+advisory lock and emits a credential-free self-digested receipt only after an
+exact post-read. Install
 dedicated host files outside `PIWIGO_WABP_CONFIG_DIR` and configure only the
 selected account env with a dedicated supplemental group and the three
 host/container pairs. In production, reserve a numeric GID that is neither the
