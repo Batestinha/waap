@@ -1,4 +1,4 @@
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, chownSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -47,6 +47,7 @@ describe('Topomare MFA WhatsApp configuration', () => {
       rateWindowMs: 600_000,
       sendTimeoutMs: 2_500,
       configGroupId: process.getgid?.() ?? 1_000,
+      secretOwnerUid: process.getuid?.() ?? 1_000,
       bearerTokenFile: file,
       fingerprintKeyFile: fingerprintFile,
       runtimeReceiptFile: '/run/wabp/mfa-runtime-receipt.json',
@@ -115,6 +116,50 @@ describe('Topomare MFA WhatsApp configuration', () => {
     });
     expect(() => topomareMfaWhatsappConfigFromAppConfig(broadReuse)).toThrow(
       /dedicated to one receiver purpose/u
+    );
+  });
+
+  it('rejects non-root-owned receiver secret files in a production release', () => {
+    const bearerFile = secretFile('production_receiver_token_abcdefghijklmnopqrstuvwxyz', 0o440);
+    const fingerprintFile = secretFile('production_fingerprint_key_abcdefghijklmnopqrstuvwxyz', 0o440);
+    const currentUid = process.getuid?.() ?? 1_000;
+    const configGid = currentUid === 0 ? 1 : (process.getgid?.() ?? 1_000);
+    if (currentUid === 0) {
+      chownSync(bearerFile, 1, configGid);
+      chownSync(fingerprintFile, 1, configGid);
+    }
+
+    expect(() => parseAppConfigInput({
+      ...baseConfig(),
+      NODE_ENV: 'production',
+      WABP_RELEASE_MODE: 'production',
+      ACCOUNT_RUNTIME_HOST_PORT: 3220,
+      TOPOMARE_MFA_WHATSAPP_CONFIG_GID: configGid,
+      TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_FILE: bearerFile,
+      TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_FILE: fingerprintFile,
+      TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_FILE: '/run/wabp-topomare-mfa/runtime-release-receipt.json'
+    })).toThrow(/unavailable or unsafe/u);
+  });
+
+  it('uses the producer receipt owner for both secret files in a local rehearsal', () => {
+    const bearerFile = secretFile('rehearsal_receiver_token_abcdefghijklmnopqrstuvwxyz', 0o440);
+    const fingerprintFile = secretFile('rehearsal_fingerprint_key_abcdefghijklmnopqrstuvwxyz', 0o440);
+    const receiptFile = secretFile('{"schemaVersion":1}', 0o440);
+    const config = parseAppConfigInput({
+      ...baseConfig(),
+      WABP_RELEASE_MODE: 'local-rehearsal',
+      ACCOUNT_RUNTIME_HOST_PORT: 3220,
+      TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_FILE: bearerFile,
+      TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_FILE: fingerprintFile,
+      TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_FILE: receiptFile
+    });
+
+    expect(config.topomareMfaWhatsappSecretOwnerUid).toBe(process.getuid?.() ?? 1_000);
+    expect(config.topomareMfaWhatsappBearerToken).toBe(
+      'rehearsal_receiver_token_abcdefghijklmnopqrstuvwxyz'
+    );
+    expect(config.topomareMfaWhatsappFingerprintKey).toBe(
+      'rehearsal_fingerprint_key_abcdefghijklmnopqrstuvwxyz'
     );
   });
 });

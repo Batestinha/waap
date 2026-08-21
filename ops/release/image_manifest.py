@@ -1646,6 +1646,7 @@ def mfa_sender_configuration(
         "runtimeBindingId": required_account_value(
             account_values, "RUNTIME_BINDING_ID"
         ),
+        "secretOwnerUid": expected_owner_uid,
         "sendTimeoutMs": send_timeout_ms,
         "successStatus": 204,
         "whatsAppAccountId": required_account_value(

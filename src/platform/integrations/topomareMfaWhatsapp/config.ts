@@ -25,6 +25,7 @@ export interface TopomareMfaWhatsappConfig {
 
 export interface TopomareMfaWhatsappRuntimeConfig extends TopomareMfaWhatsappConfig {
   configGroupId: number;
+  secretOwnerUid: number;
   bearerTokenFile: string;
   fingerprintKeyFile: string;
   runtimeReceiptFile: string;
@@ -54,6 +55,7 @@ export function topomareMfaWhatsappConfigFromAppConfig(
     | 'piwigoCalendarPublicationSecret'
     | 'topomareMfaWhatsappBearerToken'
     | 'topomareMfaWhatsappFingerprintKey'
+    | 'topomareMfaWhatsappSecretOwnerUid'
   >
 ): TopomareMfaWhatsappRuntimeConfig | undefined {
   const bearerFile = config.TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_FILE;
@@ -64,6 +66,9 @@ export function topomareMfaWhatsappConfigFromAppConfig(
   }
   if (config.TOPOMARE_MFA_WHATSAPP_CONFIG_GID === undefined) {
     throw new Error('Topomare MFA WhatsApp delivery requires a dedicated configuration group ID.');
+  }
+  if (config.topomareMfaWhatsappSecretOwnerUid === undefined) {
+    throw new Error('Topomare MFA WhatsApp secret-file owner identity is unavailable.');
   }
   if (bearerFile === '' || fingerprintFile === '' || receiptFile === '') {
     throw new Error(
@@ -131,6 +136,7 @@ export function topomareMfaWhatsappConfigFromAppConfig(
     rateWindowMs: config.TOPOMARE_MFA_WHATSAPP_RATE_WINDOW_SECONDS * 1_000,
     sendTimeoutMs: config.TOPOMARE_MFA_WHATSAPP_SEND_TIMEOUT_MS,
     configGroupId: config.TOPOMARE_MFA_WHATSAPP_CONFIG_GID,
+    secretOwnerUid: config.topomareMfaWhatsappSecretOwnerUid,
     bearerTokenFile: bearerFile,
     fingerprintKeyFile: fingerprintFile,
     runtimeReceiptFile: receiptFile,

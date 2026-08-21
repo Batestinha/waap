@@ -169,7 +169,12 @@ to the artifact, not the repository's `package.json` version. The output path
 must exactly equal `TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_HOST_FILE`, must not
 already exist, and the producer verifies the receiver-only Compose mounts,
 supplemental group, owner, group, and `0440` permissions. A production invocation
-that cannot install `root:<dedicated-gid>` fails before launch.
+that cannot install `root:<dedicated-gid>` fails before launch. At runtime both
+secret files and the receipt must retain that exact production owner; a local
+rehearsal likewise requires all three files to retain the producer's invoking
+owner. Changing only a mounted file's owner fails configuration or release
+binding closed.
+
 Topomare's operator-side release verifier uses a separate operator-owned
 mode-`0400` receipt path. Install a byte-identical copy there; do not point that
 verifier at the group-readable WABP runtime-mount inode or change the canonical

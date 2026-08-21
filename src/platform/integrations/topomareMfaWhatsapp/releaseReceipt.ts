@@ -120,6 +120,9 @@ function verifyInstalledReceipt(input: {
     input.releaseEnvironment.WABP_RELEASE_MODE === 'production' ? 0 : undefined
   );
   const parsed = releaseReceiptSchema.parse(installed.value);
+  if (installed.ownerUid !== input.config.secretOwnerUid) {
+    throw new Error('Topomare MFA WhatsApp release receipt and secret-file owners differ.');
+  }
   const { receiptSha256, ...body } = parsed;
   if (sha256Canonical(body) !== receiptSha256) {
     throw new Error('Topomare MFA WhatsApp release receipt self-digest is invalid.');
@@ -182,6 +185,7 @@ export function topomareMfaRuntimeConfigurationProjection(input: {
     requestSchemaVersion: 1,
     runtimeReceiptFile: input.config.runtimeReceiptFile,
     runtimeBindingId: input.runtimeBindingId,
+    secretOwnerUid: input.config.secretOwnerUid,
     sendTimeoutMs: input.config.sendTimeoutMs,
     successStatus: 204,
     whatsAppAccountId: input.whatsAppAccountId,
@@ -193,7 +197,7 @@ function readCanonicalPrivateReceipt(
   filePath: string,
   expectedGroupId: number,
   expectedOwnerId?: number | undefined
-): { bytes: Buffer; value: unknown } {
+): { bytes: Buffer; ownerUid: number; value: unknown } {
   if (!filePath || filePath.trim() !== filePath || !isAbsolute(filePath) || normalize(filePath) !== filePath) {
     throw new Error('Topomare MFA WhatsApp release receipt path is invalid.');
   }
@@ -231,7 +235,7 @@ function readCanonicalPrivateReceipt(
       throw new Error('release receipt changed while being read');
     }
     const decoded = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-    return { bytes, value: JSON.parse(decoded) as unknown };
+    return { bytes, ownerUid: before.uid, value: JSON.parse(decoded) as unknown };
   } catch {
     throw new Error('Topomare MFA WhatsApp release receipt is unavailable, malformed, or unsafe.');
   } finally {

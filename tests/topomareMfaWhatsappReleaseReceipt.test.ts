@@ -70,6 +70,18 @@ describe('Topomare MFA WhatsApp artifact-derived release binding', () => {
       config: replacedConfig
     })).toThrow(/does not bind the running receiver configuration/u);
   });
+
+  it('rejects a receipt whose owner differs from both receiver secret files', () => {
+    const fixture = receiptFixture();
+
+    expect(() => loadTopomareMfaReleaseBinding({
+      ...fixture.input,
+      config: {
+        ...fixture.input.config,
+        secretOwnerUid: fixture.input.config.secretOwnerUid + 1
+      }
+    })).toThrow(/receipt and secret-file owners differ/u);
+  });
 });
 
 function receiptFixture(options: { deliveryUrl?: string | undefined } = {}) {
@@ -86,6 +98,7 @@ function receiptFixture(options: { deliveryUrl?: string | undefined } = {}) {
     rateWindowMs: 600_000,
     sendTimeoutMs: 2_500,
     configGroupId: process.getgid?.() ?? 1_000,
+    secretOwnerUid: process.getuid?.() ?? 1_000,
     bearerTokenFile: '/run/wabp-topomare-mfa/bearer-token',
     fingerprintKeyFile: '/run/wabp-topomare-mfa/fingerprint-key',
     runtimeReceiptFile: receiptFile,

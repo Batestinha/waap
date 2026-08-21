@@ -529,6 +529,7 @@ test('emits only an exact account-scoped Topomare MFA release receipt and Compos
     requestSchemaVersion: 1,
     runtimeReceiptFile: '/run/wabp-topomare-mfa/runtime-release-receipt.json',
     runtimeBindingId: 'binding-a',
+    secretOwnerUid: process.getuid?.() ?? 1_000,
     sendTimeoutMs: 2500,
     successStatus: 204,
     whatsAppAccountId: 'account-a',
