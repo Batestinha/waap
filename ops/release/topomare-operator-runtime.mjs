@@ -193,12 +193,12 @@ function readinessResponse(binding) {
   };
 }
 
-function probeUpstream(origin) {
+function probeUpstream(origin, host) {
   return new Promise((resolve, reject) => {
     const target = new URL("/health", origin);
     const request = http.request(target, {
       method: "GET",
-      headers: { host: target.host, accept: "application/json" },
+      headers: { host, accept: "application/json" },
       timeout: 3_000
     }, (response) => {
       let source = "";
@@ -233,7 +233,8 @@ const server = http.createServer(async (request, response) => {
     const url = new URL(request.url ?? "/", binding.configuration.listenOrigin);
     if (host === binding.configuration.readinessHost && request.method === "GET" &&
         url.pathname === binding.configuration.readinessPath && !url.search) {
-      await probeUpstream(binding.configuration.upstreamOrigin);
+      await probeUpstream(binding.configuration.upstreamOrigin,
+        new URL(binding.configuration.canonicalOrigin).host);
       response.writeHead(200, {
         "cache-control": "no-store",
         "content-type": "application/json; charset=utf-8"
