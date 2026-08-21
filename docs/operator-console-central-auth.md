@@ -70,8 +70,8 @@ ambiguous Host headers, changed release files, and unavailable upstreams fail
 closed.
 
 The production Compose overlay maps the host-selected Piwigo configuration
-directory to `/run/piwigo-wabp` and also sets that fixed container path in the
-console process. The console reads the bot bridge token only from the exact
+directory to `/run/piwigo-wabp` and sets that fixed container path in every
+repository-owned process. The bot and console read the bot bridge token only from the exact
 `/run/piwigo-wabp/wabp-bot-admin-token.txt` private file; the direct token
 environment variable is forced empty. The selected account runtime must use its unique
 `WABP_BOT_NETWORK_ALIAS` and container-internal `APP_PORT` in `APP_BASE_URL`;
