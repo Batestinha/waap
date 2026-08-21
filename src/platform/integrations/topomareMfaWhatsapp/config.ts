@@ -47,12 +47,10 @@ export function topomareMfaWhatsappConfigFromAppConfig(
     | 'ACCOUNT_RUNTIME_HOST_PORT'
     | 'BOT_INTERNAL_ADMIN_TOKEN'
     | 'BOT_INTERNAL_ADMIN_TOKEN_FILE'
-    | 'TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_SECRET_FILE'
-    | 'PIWIGO_CALENDAR_PUBLICATION_SECRET_FILE'
+    | 'PIWIGO_GALLERY_DEFAULT_BOT_SECRET'
+    | 'PIWIGO_GALLERY_DEFAULT_BOT_SECRET_FILE'
     | 'SECRET_ENCRYPTION_KEY'
     | 'VAULT_TOKEN'
-    | 'topomareWabpGalleryServiceOidcClientSecret'
-    | 'piwigoCalendarPublicationSecret'
     | 'topomareMfaWhatsappBearerToken'
     | 'topomareMfaWhatsappFingerprintKey'
     | 'topomareMfaWhatsappSecretOwnerUid'
@@ -98,16 +96,14 @@ export function topomareMfaWhatsappConfigFromAppConfig(
 
   const otherSecretFiles = [
     config.BOT_INTERNAL_ADMIN_TOKEN_FILE,
-    config.TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_SECRET_FILE,
-    config.PIWIGO_CALENDAR_PUBLICATION_SECRET_FILE
+    config.PIWIGO_GALLERY_DEFAULT_BOT_SECRET_FILE
   ].filter((value) => value !== '');
   if ([bearerFile, fingerprintFile].some((file) => otherSecretFiles.includes(file))) {
     throw new Error('Topomare MFA WhatsApp secret files must not reuse another runtime secret path.');
   }
   const otherSecretValues = [
     config.BOT_INTERNAL_ADMIN_TOKEN,
-    config.topomareWabpGalleryServiceOidcClientSecret,
-    config.piwigoCalendarPublicationSecret,
+    config.PIWIGO_GALLERY_DEFAULT_BOT_SECRET,
     config.SECRET_ENCRYPTION_KEY,
     config.VAULT_TOKEN
   ].filter((value) => value !== '');
