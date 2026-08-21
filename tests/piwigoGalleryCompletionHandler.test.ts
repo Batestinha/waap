@@ -17,12 +17,9 @@ import {
 import {
   PIWIGO_GALLERY_FINALIZE_JOB,
   PIWIGO_GALLERY_PLUGIN_ID,
-  PIWIGO_GALLERY_SUBJECT_CUTOVER_APPROVAL,
   piwigoGalleryDatabases
 } from '../src/plugins/official/piwigo-gallery/manifest';
 import { piwigoGalleryMessages } from '../src/plugins/official/piwigo-gallery/messages';
-import { PiwigoGalleryClient } from '../src/plugins/official/piwigo-gallery/piwigoClient';
-import { FederatedTopomareGalleryPrincipalResolver } from '../src/plugins/official/piwigo-gallery/topomarePrincipal';
 import {
   galleryDatabase,
   getDraft,
@@ -37,7 +34,6 @@ describe('Piwigo gallery upload-flow completion handler', () => {
 
   afterEach(async () => {
     vi.useRealTimers();
-    vi.restoreAllMocks();
     for (const registry of registries.splice(0)) {
       registry.closeAll();
     }
@@ -79,19 +75,6 @@ describe('Piwigo gallery upload-flow completion handler', () => {
       eventStatus: 'completed' as const
     };
     const serviceCall = vi.fn(async () => ({ kind: 'found' as const, event: eventSource }));
-    vi.spyOn(FederatedTopomareGalleryPrincipalResolver.prototype, 'resolveForIdentity')
-      .mockResolvedValue({
-        topomareUserId: '0198b63a-c716-7ced-a969-7e11f03a9085',
-        wabpProviderNamespace: 'wabp-production',
-        wabpIdentityId: 'identity-diogo'
-      });
-    vi.spyOn(PiwigoGalleryClient.prototype, 'preflight').mockResolvedValue({
-      releaseReady: true
-    } as never);
-    vi.spyOn(PiwigoGalleryClient.prototype, 'people').mockResolvedValue({
-      piwigoUserId: 17,
-      people: [{ id: 4, label: 'Diogo Batista' }]
-    });
     let promptLocked = true;
     const acknowledgePromptLock = vi.fn(async () => {
       if (!promptLocked) {
@@ -151,8 +134,7 @@ describe('Piwigo gallery upload-flow completion handler', () => {
       collectionChatId: privateChatWid,
       actorWid: '118000720031768@lid',
       actorIdentityId: 'identity-diogo',
-      topomareUserId: '0198b63a-c716-7ced-a969-7e11f03a9085',
-      piwigoUserId: 17,
+      piwigoLinkedWid: privateChatWid,
       actorLabel: 'Diogo Batista',
       acceptedExtensions: ['jpg', 'png'],
       maxFileBytes: 12_000_000,
@@ -163,7 +145,7 @@ describe('Piwigo gallery upload-flow completion handler', () => {
     piwigoGalleryPlugin.registerCommands?.({
       router: { register: vi.fn() } as never,
       permissions: {} as never,
-      config: galleryAppConfig() as never,
+      config: {} as never,
       flowEngine: flowEngine as never,
       queue: { add: vi.fn().mockResolvedValue(undefined) } as never,
       i18n: {
@@ -358,7 +340,7 @@ describe('Piwigo gallery upload-flow completion handler', () => {
     piwigoGalleryPlugin.registerCommands?.({
       router: { register: vi.fn() } as never,
       permissions: {} as never,
-      config: galleryAppConfig() as never,
+      config: {} as never,
       flowEngine: flowEngine as never,
       queue: { add: vi.fn().mockResolvedValue(undefined) } as never,
       i18n: {
@@ -413,8 +395,7 @@ describe('Piwigo gallery upload-flow completion handler', () => {
       whatsAppAccountId: 'account-diogo',
       pluginId: PIWIGO_GALLERY_PLUGIN_ID,
       declarations: piwigoGalleryDatabases,
-      packageDir: path.resolve('src/plugins/official/piwigo-gallery'),
-      operatorMigrationApprovals: [PIWIGO_GALLERY_SUBJECT_CUTOVER_APPROVAL]
+      packageDir: path.resolve('src/plugins/official/piwigo-gallery')
     };
     await migratePluginDatabases(options);
     const registry = createPluginDatabaseRegistry(options);
@@ -432,15 +413,4 @@ function registeredCompletionHandler(registerPromptHandler: ReturnType<typeof vi
 function translatePiwigoMessage(key: string, params: Record<string, unknown> = {}): string {
   return (piwigoGalleryMessages[key] ?? key)
     .replace(/\{([^}]+)\}/g, (_, name: string) => String(params[name] ?? ''));
-}
-
-function galleryAppConfig() {
-  return {
-    PIWIGO_GALLERY_DEFAULT_BASE_URL: 'https://gallery.example',
-    TOPOMARE_OIDC_ISSUER: 'https://id.example/realms/topomare',
-    TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_ID: 'topomare-wabp-gallery-service',
-    TOPOMARE_WABP_PROVIDER_NAMESPACE: 'wabp-production',
-    TOPOMARE_PIWIGO_PROVIDER_NAMESPACE: 'piwigo-production',
-    topomareWabpGalleryServiceOidcClientSecret: '0123456789abcdef'
-  };
 }

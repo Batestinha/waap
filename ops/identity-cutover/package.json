@@ -7,7 +7,6 @@
     "capture-receipts": "../../node_modules/.bin/tsx src/capture-frozen-wabp-receipts.ts",
     "export": "../../node_modules/.bin/tsx src/export-frozen-wabp-source.ts",
     "import": "../../node_modules/.bin/tsx src/import-federated-subject-links.ts",
-    "cutover-gallery-subject": "../../node_modules/.bin/tsx src/cutover-gallery-subject-schema.ts",
     "test": "../../node_modules/.bin/vitest run --config vitest.config.ts",
     "typecheck": "../../node_modules/.bin/tsc -p tsconfig.json --noEmit"
   },

@@ -18,7 +18,6 @@ import {
 import {
   PIWIGO_GALLERY_EXTERNAL_ACTIONS,
   PIWIGO_GALLERY_PLUGIN_ID,
-  PIWIGO_GALLERY_SUBJECT_CUTOVER_APPROVAL,
   piwigoGalleryDatabases,
   piwigoGalleryManifest
 } from '../src/plugins/official/piwigo-gallery/manifest';
@@ -790,8 +789,7 @@ async function createHarness(options: HarnessOptions = {}) {
     whatsAppAccountId: 'account-1',
     pluginId: PIWIGO_GALLERY_PLUGIN_ID,
     declarations: piwigoGalleryDatabases,
-    packageDir: path.resolve('src/plugins/official/piwigo-gallery'),
-    operatorMigrationApprovals: [PIWIGO_GALLERY_SUBJECT_CUTOVER_APPROVAL]
+    packageDir: path.resolve('src/plugins/official/piwigo-gallery')
   };
   await migratePluginDatabases(databaseOptions);
   const databases = createPluginDatabaseRegistry(databaseOptions);
@@ -804,11 +802,7 @@ async function createHarness(options: HarnessOptions = {}) {
     runtimeBindingId: 'binding-1',
     config: {
       PIWIGO_GALLERY_DEFAULT_BASE_URL: 'https://gallery.example',
-      TOPOMARE_OIDC_ISSUER: 'https://id.example/realms/topomare',
-      TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_ID: 'topomare-wabp-gallery-service',
-      TOPOMARE_WABP_PROVIDER_NAMESPACE: 'wabp-production',
-      TOPOMARE_PIWIGO_PROVIDER_NAMESPACE: 'piwigo-production',
-      topomareWabpGalleryServiceOidcClientSecret: '0123456789abcdef'
+      PIWIGO_GALLERY_DEFAULT_BOT_SECRET: 'secret'
     },
     logger,
     audit: { record: vi.fn(async () => undefined) },

@@ -21,7 +21,6 @@ describe('Piwigo gallery WhatsApp eligibility', () => {
     };
 
     await expect(listConfiguredPiwigoGalleryEligibleScopes('identity-1', {
-      ...galleryConnectionDefaults(),
       db: db as unknown as PrismaClient,
       whatsAppAccountId: 'bot-1',
       runtimeBindingId: 'runtime-1'
@@ -64,7 +63,6 @@ describe('Piwigo gallery WhatsApp eligibility', () => {
     });
 
     await expect(listConfiguredPiwigoGalleryEligibleScopes('   ', {
-      ...galleryConnectionDefaults(),
       db: db as unknown as PrismaClient,
       whatsAppAccountId: 'bot-1',
       runtimeBindingId: 'runtime-1'
@@ -227,14 +225,3 @@ describe('Piwigo gallery WhatsApp eligibility', () => {
       .rejects.toThrow('WhatsApp identity is not a member of a Piwigo-enabled group.');
   });
 });
-
-function galleryConnectionDefaults() {
-  return {
-    piwigoBaseUrl: 'https://gallery.example',
-    topomareOidcIssuer: 'https://id.example/realms/topomare',
-    topomareWabpProviderNamespace: 'wabp-production',
-    topomarePiwigoProviderNamespace: 'piwigo-production',
-    serviceOidcClientId: 'topomare-wabp-gallery-service',
-    serviceOidcClientSecret: '0123456789abcdef'
-  };
-}

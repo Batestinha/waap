@@ -142,11 +142,6 @@ export interface PluginDatabaseManifest {
   engine: 'sqlite';
   scope: 'account';
   migrations: string;
-  /**
-   * Migration filenames that normal runtime startup must verify but never
-   * apply. A coordinated, offline operator tool owns these transitions.
-   */
-  operatorMigrations?: string[] | undefined;
 }
 
 export interface PluginManifest {

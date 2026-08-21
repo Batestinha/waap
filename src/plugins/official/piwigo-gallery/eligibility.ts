@@ -10,7 +10,6 @@ import {
   configConnection,
   parsePiwigoGalleryConfig,
   type GalleryConnection,
-  type GalleryConnectionDefaults,
   type PiwigoGalleryConfig
 } from './config';
 import { PIWIGO_GALLERY_PLUGIN_ID } from './manifest';
@@ -84,6 +83,7 @@ export interface ConfiguredPiwigoGalleryScope {
   groupId: string;
   groupWid: string;
   managementMode?: 'OBSERVE' | 'ASSIST' | 'MANAGE' | undefined;
+  linkChoiceKey: string;
   /** Human-readable logical gallery/scope label, independent of a physical child group. */
   scopeLabel?: string | undefined;
   label: string;
@@ -91,13 +91,19 @@ export interface ConfiguredPiwigoGalleryScope {
   connection: GalleryConnection;
 }
 
+export function linkChoiceCountForScopes(scopes: ConfiguredPiwigoGalleryScope[]): number {
+  return new Set(scopes.map((scope) => scope.linkChoiceKey)).size;
+}
+
 export async function listConfiguredPiwigoGalleryEligibleScopes(
   identityId: string,
-  input: GalleryConnectionDefaults & {
+  input: {
     db?: PrismaClient | undefined;
     whatsAppAccountId?: string | undefined;
     runtimeBindingId?: string | undefined;
-  }
+    defaultPiwigoBaseUrl?: string | undefined;
+    defaultPiwigoBotSecret?: string | undefined;
+  } = {}
 ): Promise<ConfiguredPiwigoGalleryScope[]> {
   const db = input.db ?? prisma;
   const whatsAppAccountId = input.whatsAppAccountId ?? resolveWhatsAppAccountId();
@@ -149,7 +155,8 @@ export async function listConfiguredPiwigoGalleryEligibleScopes(
         scopeResolver,
         db,
         whatsAppAccountId,
-        input
+        input.defaultPiwigoBaseUrl,
+        input.defaultPiwigoBotSecret
       );
       if (!effective || !effective.config.enabled) {
         continue;
@@ -168,6 +175,7 @@ export async function listConfiguredPiwigoGalleryEligibleScopes(
         groupId: resolved.groupId,
         groupWid: resolved.groupWid,
         managementMode: resolved.managementMode,
+        linkChoiceKey: group.communityMetadata?.linkedParentChatId || group.chatId,
         scopeLabel,
         label: group.displayName || resolved.groupWid,
         config: effective.config,
@@ -186,7 +194,8 @@ async function resolveEffectivePiwigoGalleryConfig(
   scopeResolver: PluginScopeResolver,
   db: PrismaClient,
   whatsAppAccountId: string,
-  connectionDefaults: GalleryConnectionDefaults
+  defaultPiwigoBaseUrl?: string | undefined,
+  defaultPiwigoBotSecret?: string | undefined
 ): Promise<{ config: PiwigoGalleryConfig; connection: GalleryConnection } | undefined> {
   let scopeIds: string[];
   try {
@@ -222,7 +231,7 @@ async function resolveEffectivePiwigoGalleryConfig(
   }
 
   const config = parsePiwigoGalleryConfig(merged);
-  const connection = configConnection(config, connectionDefaults);
+  const connection = configConnection(config, defaultPiwigoBaseUrl, defaultPiwigoBotSecret);
   return connection ? { config, connection } : undefined;
 }
 

@@ -8597,7 +8597,8 @@ describe('official.community-events', () => {
                 publication: {
                   ...calendar.publication,
                   enabled: true,
-                  endpointUrl: 'https://calendar.example/publish'
+                  endpointUrl: 'https://calendar.example/publish',
+                  secret: 'test-secret'
                 }
               })),
               eventProfiles: [{
@@ -9368,7 +9369,8 @@ describe('official.community-events', () => {
                 publication: {
                   ...baseCalendar.publication,
                   enabled: true,
-                  endpointUrl: 'https://calendar.example/publish'
+                  endpointUrl: 'https://calendar.example/publish',
+                  secret: 'secret'
                 }
               }]
             }
@@ -11879,7 +11881,6 @@ function eventsRuntime(input: {
       WHATSAPP_ACCOUNT_ID: 'profile-1',
       PLUGIN_DATABASE_DIR: input.rootDir,
       RUNTIME_BINDING_ID: 'runtime-1',
-      piwigoCalendarPublicationSecret: 'test-calendar-publication-secret',
       OPERATOR_CONSOLE_PUBLIC_ORIGIN: 'https://operator.example'
     } as never,
     dataStore: new MemoryPluginDataStore(),
