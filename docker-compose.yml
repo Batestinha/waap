@@ -39,7 +39,6 @@ x-wa-bot-app: &wa-bot-app
     APP_PORT: ${APP_PORT:-3000}
     ACCOUNT_RUNTIME_HOST_PORT: ${ACCOUNT_RUNTIME_HOST_PORT:-}
     APP_BASE_URL: ${APP_BASE_URL:-http://bot:3000}
-    OPERATOR_CONSOLE_PUBLIC_ORIGIN: ${OPERATOR_CONSOLE_PUBLIC_ORIGIN:-http://localhost:3100}
     PIWIGO_WABP_NETWORK: ${PIWIGO_WABP_NETWORK:-}
     WABP_BOT_NETWORK_ALIAS: ${WABP_BOT_NETWORK_ALIAS:-wabp-${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}-bot}
     WABP_POSTGRES_NETWORK_ALIAS: ${WABP_POSTGRES_NETWORK_ALIAS:-wabp-${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}-postgres}
@@ -83,7 +82,8 @@ x-wa-bot-app: &wa-bot-app
 
 services:
   postgres:
-    image: postgres:16-alpine
+    # postgres:16-alpine
+    image: docker.io/library/postgres@sha256:cf78e76683b9ca8c5733cbbdce6c9262b45b6767934dd0a95e671f9a0fc20685
     environment:
       POSTGRES_DB: wa_bot
       POSTGRES_USER: wa_bot
@@ -102,7 +102,8 @@ services:
       retries: 20
 
   redis:
-    image: redis:7-alpine
+    # redis:7-alpine
+    image: docker.io/library/redis@sha256:e7723ff73d963f5cc6d9c4643ea3d989527a402a319239054e9472a7fb9219a2
     volumes:
       - redis-data:/data
     networks:
@@ -250,11 +251,13 @@ services:
       LOG_LEVEL: ${LOG_LEVEL:-info}
       OPERATOR_CONSOLE_HOST: ${OPERATOR_CONSOLE_HOST:-0.0.0.0}
       OPERATOR_CONSOLE_PORT: ${OPERATOR_CONSOLE_PORT:-3100}
-      OPERATOR_CONSOLE_PUBLIC_ORIGIN: ${OPERATOR_CONSOLE_PUBLIC_ORIGIN:-http://localhost:3100}
-      OPERATOR_CONSOLE_ADMIN_TOKEN: ${OPERATOR_CONSOLE_ADMIN_TOKEN:-dev-only-change-me-operator-console-token}
-      OPERATOR_CONSOLE_SESSION_SECRET: ${OPERATOR_CONSOLE_SESSION_SECRET:-dev-only-change-me-operator-console-session-secret}
-      OPERATOR_CONSOLE_ALLOWED_ORIGINS: ${OPERATOR_CONSOLE_ALLOWED_ORIGINS:-}
       OPERATOR_CONSOLE_ALLOW_BROAD_BIND: ${OPERATOR_CONSOLE_ALLOW_BROAD_BIND:-true}
+      TOPOMARE_OPERATOR_CONSOLE_ORIGIN: ${TOPOMARE_OPERATOR_CONSOLE_ORIGIN:-https://wabp.topomare.de}
+      TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN: ${TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN:?TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN is required}
+      TOPOMARE_OPERATOR_CONSOLE_OWNER_USER_ID: ${TOPOMARE_OPERATOR_CONSOLE_OWNER_USER_ID:?TOPOMARE_OPERATOR_CONSOLE_OWNER_USER_ID is required}
+      TOPOMARE_OPERATOR_CONSOLE_SESSION_URL: ${TOPOMARE_OPERATOR_CONSOLE_SESSION_URL:?TOPOMARE_OPERATOR_CONSOLE_SESSION_URL is required}
+      TOPOMARE_OPERATOR_CONSOLE_SESSION_TIMEOUT_MS: ${TOPOMARE_OPERATOR_CONSOLE_SESSION_TIMEOUT_MS:-3000}
+      TOPOMARE_OPERATOR_CONSOLE_AUTH_BROKER_TIMEOUT_MS: ${TOPOMARE_OPERATOR_CONSOLE_AUTH_BROKER_TIMEOUT_MS:-15000}
       START_ON_OPERATOR_CONSOLE_BOOT: ${START_ON_OPERATOR_CONSOLE_BOOT:-false}
       TAILSCALE_OPERATOR_START_ON_BOOT: ${TAILSCALE_OPERATOR_START_ON_BOOT:-false}
       TAILSCALE_OPERATOR_RESTART_POLICY: ${TAILSCALE_OPERATOR_RESTART_POLICY:-no}
@@ -270,6 +273,7 @@ services:
       - app-logs:/app/logs
       - app-tmp:/app/tmp
       - backups:/app/backups
+      - tailscale-state:/app/data/tailscale-state:ro
       - ${PIWIGO_WABP_CONFIG_DIR:?PIWIGO_WABP_CONFIG_DIR is required for Piwigo integration}:/run/piwigo-wabp:ro
       - /var/run/docker.sock:/var/run/docker.sock
     depends_on:
@@ -280,9 +284,11 @@ services:
     networks:
       default:
       wabp-integration:
+      topomare-browser-control:
 
+  # External calendar subscriptions have no runtime here pending a future scoped machine capability.
   tailscale-operator-console:
-    image: tailscale/tailscale:latest
+    image: docker.io/tailscale/tailscale@sha256:25cde9ad76020b0e29229136d0c38b5962e9a0e1774ffac9b0df68e4a37d6cf0
     entrypoint: ["/usr/local/bin/tailscaled"]
     command: ["--socket=/tmp/tailscaled.sock", "--statedir=/var/lib/tailscale", "--tun=userspace-networking"]
     network_mode: "service:operator-console"
@@ -297,23 +303,6 @@ services:
     depends_on:
       - operator-console
     restart: ${TAILSCALE_OPERATOR_RESTART_POLICY:-unless-stopped}
-
-  tailscale-calendar-funnel:
-    image: tailscale/tailscale:latest
-    entrypoint: ["/usr/local/bin/tailscaled"]
-    command: ["--socket=/tmp/tailscaled.sock", "--statedir=/var/lib/tailscale", "--tun=userspace-networking"]
-    network_mode: "service:operator-console"
-    environment:
-      TS_AUTHKEY: ${TAILSCALE_CALENDAR_AUTHKEY:-${TAILSCALE_AUTHKEY:-}}
-      TS_STATE_DIR: /var/lib/tailscale
-      TS_HOSTNAME: ${TAILSCALE_CALENDAR_HOSTNAME:-wa-bot-calendar}
-      TS_USERSPACE: ${TAILSCALE_USERSPACE:-true}
-      TS_ACCEPT_DNS: ${TAILSCALE_ACCEPT_DNS:-false}
-    volumes:
-      - tailscale-calendar-state:/var/lib/tailscale
-    depends_on:
-      - operator-console
-    restart: ${TAILSCALE_CALENDAR_RESTART_POLICY:-unless-stopped}
 
   worker:
     <<: *wa-bot-app
@@ -352,10 +341,11 @@ volumes:
     name: ${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}_backups
   tailscale-state:
     name: ${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}_tailscale-state
-  tailscale-calendar-state:
-    name: ${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}_tailscale-calendar-state
 
 networks:
   wabp-integration:
     name: ${PIWIGO_WABP_NETWORK:?PIWIGO_WABP_NETWORK is required}
+    external: true
+  topomare-browser-control:
+    name: topomare-browser-control
     external: true
