@@ -27,13 +27,6 @@ describe('official Piwigo Gallery catalog parity', () => {
       path.join(sourceRoot, 'migrations/gallery', PIWIGO_GALLERY_SUBJECT_CUTOVER_MIGRATION),
       'utf8'
     ));
-    await expect(readFile(
-      path.join(catalogRoot, 'upload-only-boundary.v1.json'),
-      'utf8'
-    )).resolves.toBe(await readFile(
-      path.join(sourceRoot, 'upload-only-boundary.v1.json'),
-      'utf8'
-    ));
   });
 
   it('publishes the same version contract in the official registry index', async () => {

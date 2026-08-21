@@ -13,10 +13,8 @@ import type {
   PiwigoGalleryCallbackPrincipal,
   PiwigoGalleryCallbackTokenVerifier
 } from './tokenVerifier';
-import { piwigoGalleryUploadOnlyBoundary } from '../../../plugins/official/piwigo-gallery/uploadOnlyBoundary';
 
-export const PIWIGO_GALLERY_CALLBACK_PATH =
-  piwigoGalleryUploadOnlyBoundary.inboundPiwigoCallback.path;
+export const PIWIGO_GALLERY_CALLBACK_PATH = '/integrations/piwigo/album-upload-observed';
 export const PIWIGO_GALLERY_CALLBACK_BODY_LIMIT_BYTES = 140 * 1_024;
 
 export interface PiwigoGalleryCallbackRateLimiter {

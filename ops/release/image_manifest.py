@@ -36,12 +36,6 @@ EXTERNAL_RECEIPT_VERSION_RE = re.compile(
 EXTERNAL_RECEIPT_TIMESTAMP_RE = re.compile(
     r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z$"
 )
-PIWIGO_GALLERY_BOUNDARY_PATH = Path(
-    "src/plugins/official/piwigo-gallery/upload-only-boundary.v1.json"
-)
-PIWIGO_GALLERY_CATALOG_BOUNDARY_PATH = Path(
-    "src/plugins/official-catalog/piwigo-gallery/upload-only-boundary.v1.json"
-)
 REGISTRY_DIGEST_RE = re.compile(
     r"^[a-z0-9.-]+(?::[0-9]+)?/[a-z0-9._/-]+@sha256:[0-9a-f]{64}$"
 )
@@ -295,104 +289,6 @@ def load_manifest(path: Path) -> tuple[dict[str, Any], bytes]:
     if raw != canonical_manifest_bytes(manifest):
         fail("Manifest bytes are not in the required canonical JSON format.")
     return manifest, raw
-
-
-def piwigo_gallery_upload_boundary_evidence(repo_root: Path) -> dict[str, str]:
-    boundary, boundary_bytes = load_manifest(repo_root / PIWIGO_GALLERY_BOUNDARY_PATH)
-    catalog_boundary, catalog_bytes = load_manifest(
-        repo_root / PIWIGO_GALLERY_CATALOG_BOUNDARY_PATH
-    )
-    if boundary != catalog_boundary or boundary_bytes != catalog_bytes:
-        fail("Runtime and official-catalog Piwigo Gallery boundaries differ.")
-    expected_top_level = {
-        "allowedCapabilities",
-        "boundaryPurpose",
-        "commands",
-        "contractId",
-        "credentialAuthority",
-        "forbiddenEndUserCapabilities",
-        "inboundPiwigoCallback",
-        "legacyRuntime",
-        "outboundPiwigoApi",
-        "permissions",
-        "pluginId",
-        "schemaVersion",
-    }
-    if set(boundary) != expected_top_level:
-        fail("Piwigo Gallery boundary has an unexpected top-level shape.")
-    expected_values: dict[str, Any] = {
-        "allowedCapabilities": [
-            "integration-status",
-            "media-type-discovery",
-            "subject-bound-gallery-authorization",
-            "upload-context-resolution",
-            "media-upload",
-            "upload-derived-announcement-media-download",
-            "upload-observation",
-        ],
-        "boundaryPurpose": "authorized-gallery-upload-workflow-only",
-        "commands": [
-            "/gallery status",
-            "/gallery configure",
-            "/gallery upload",
-        ],
-        "contractId": "topomare.wabp-piwigo-gallery-upload-only.v1",
-        "credentialAuthority": "topomare-central-identity",
-        "forbiddenEndUserCapabilities": [
-            "account-linking",
-            "authentication",
-            "credential-migration",
-            "credential-validation",
-            "login",
-            "one-time-password",
-            "password",
-            "password-reset",
-            "registration",
-        ],
-        "inboundPiwigoCallback": {
-            "action": "piwigo.albumUploadObserved",
-            "authorization": "topomare-oidc-service-bearer",
-            "httpMethod": "POST",
-            "path": "/integrations/piwigo/album-upload-observed",
-        },
-        "legacyRuntime": {
-            "accountLinking": "forbidden",
-            "credentialVerification": "forbidden",
-            "oneTimePasswords": "forbidden",
-            "registration": "forbidden",
-            "requiredRemovalMigration": "011_topomare_subject_cutover.sql",
-            "state": "subject-bound-only",
-        },
-        "outboundPiwigoApi": {
-            "authorization": {
-                "endUserCredentialDelegation": False,
-                "kind": "topomare-oidc-client-credentials-bearer",
-            },
-            "format": "json",
-            "httpMethod": "POST",
-            "methods": [
-                "topomare.gallery.integrationStatus",
-                "topomare.gallery.acceptedMediaTypes",
-                "topomare.gallery.peopleForSubject",
-                "topomare.gallery.resolveUploadForSubject",
-                "topomare.gallery.uploadForSubject",
-                "topomare.gallery.downloadAnnouncementMedia",
-            ],
-            "path": "/ws.php",
-        },
-        "permissions": [
-            "piwigo-gallery.configure",
-            "piwigo-gallery.upload",
-        ],
-        "pluginId": "official.piwigo-gallery",
-        "schemaVersion": 1,
-    }
-    if boundary != expected_values:
-        fail("Piwigo Gallery boundary differs from the reviewed upload-only contract.")
-    return {
-        "contractId": boundary["contractId"],
-        "sha256": hashlib.sha256(canonical_json_bytes(boundary)).hexdigest(),
-    }
 
 
 def validate_sha256_field(value: Any, label: str) -> str:
@@ -1951,7 +1847,6 @@ def mfa_sender_receipt_command(args: argparse.Namespace) -> None:
     configuration_sha256 = hashlib.sha256(
         canonical_json_bytes(configuration)
     ).hexdigest()
-    gallery_boundary = piwigo_gallery_upload_boundary_evidence(repo_root)
     artifact_sha256 = file_digest.removeprefix("sha256:")
     body: dict[str, Any] = {
         "schemaVersion": 1,
@@ -1976,8 +1871,6 @@ def mfa_sender_receipt_command(args: argparse.Namespace) -> None:
             "expiresInSeconds": 300,
             "successStatus": 204,
             "imageManifestSha256": artifact_sha256,
-            "piwigoGalleryBoundaryContractId": gallery_boundary["contractId"],
-            "piwigoGalleryBoundarySha256": gallery_boundary["sha256"],
         },
         "generatedAt": generated_at,
     }

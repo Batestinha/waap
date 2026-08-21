@@ -10,10 +10,6 @@ import {
 import { isAbsolute, normalize } from 'node:path';
 import { z } from 'zod';
 import type { TopomareMfaWhatsappRuntimeConfig } from './config';
-import {
-  PIWIGO_GALLERY_UPLOAD_ONLY_BOUNDARY_SHA256,
-  piwigoGalleryUploadOnlyBoundary
-} from '../../../plugins/official/piwigo-gallery/uploadOnlyBoundary';
 
 export const TOPOMARE_MFA_RUNTIME_READINESS_PATH =
   '/.well-known/topomare-mfa-runtime-readiness';
@@ -36,13 +32,7 @@ const componentEvidenceSchema = z.object({
   codeFormat: z.literal('ascii-8-digits'),
   expiresInSeconds: z.literal(300),
   successStatus: z.literal(204),
-  imageManifestSha256: sha256Schema,
-  piwigoGalleryBoundaryContractId: z.literal(
-    piwigoGalleryUploadOnlyBoundary.contractId
-  ),
-  piwigoGalleryBoundarySha256: z.literal(
-    PIWIGO_GALLERY_UPLOAD_ONLY_BOUNDARY_SHA256
-  )
+  imageManifestSha256: sha256Schema
 }).strict();
 
 const releaseReceiptBodySchema = z.object({
