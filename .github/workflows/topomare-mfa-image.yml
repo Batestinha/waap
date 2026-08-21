@@ -227,10 +227,13 @@ jobs:
             { flag: "wx", mode: 0o600 },
           );
           NODE
-          sha256sum \
-            release-evidence/wabp-topomare-mfa-image.json \
-            release-evidence/wabp-topomare-mfa-oci-index.json \
-            > release-evidence/SHA256SUMS
+          (
+            cd release-evidence
+            sha256sum \
+              wabp-topomare-mfa-image.json \
+              wabp-topomare-mfa-oci-index.json \
+              > SHA256SUMS
+          )
 
       - name: Upload immutable release evidence
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
