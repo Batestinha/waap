@@ -21,6 +21,7 @@ jobs:
       DATABASE_URL: postgresql://wabp_mfa_ci:wabp-topomare-mfa-ci-only@127.0.0.1:5432/wabp_topomare_mfa_ci
       REDIS_URL: redis://127.0.0.1:6379
       SECRET_ENCRYPTION_KEY: topomare-mfa-ci-only-key-material
+      BOT_ENV_FILE: /dev/null
       WHATSAPP_ACCOUNT_ID: topomare-mfa-ci-account
       WHATSAPP_SESSION_ID: topomare-mfa-ci-session
       RUNTIME_BINDING_ID: topomare-mfa-ci-runtime
