@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -9,6 +10,15 @@ const dockerfile = read('Dockerfile');
 const productionCompose = read('docker-compose.production.yml');
 const releaseTool = read('ops/release/image_manifest.py');
 const inputs = JSON.parse(read('ops/container/production-inputs.json'));
+const galleryBoundarySource = read('src/plugins/official/piwigo-gallery/upload-only-boundary.v1.json');
+const galleryBoundaryCatalog = read('src/plugins/official-catalog/piwigo-gallery/upload-only-boundary.v1.json');
+const galleryBoundary = JSON.parse(galleryBoundarySource);
+const galleryBoundaryRuntime = read('src/plugins/official/piwigo-gallery/uploadOnlyBoundary.ts');
+const galleryClient = read('src/plugins/official/piwigo-gallery/piwigoClient.ts');
+const galleryCommands = read('src/plugins/official/piwigo-gallery/commands.ts');
+const galleryExternalActions = read('src/plugins/official/piwigo-gallery/externalActions.ts');
+const galleryPluginIndex = read('src/plugins/official/piwigo-gallery/index.ts');
+const galleryCallback = read('src/platform/integrations/piwigoGalleryCallback/service.ts');
 
 assert.equal(inputs.schemaVersion, 1, 'unsupported production-input manifest schema');
 assert.match(inputs.reviewedAt, /^\d{4}-\d{2}-\d{2}$/u);
@@ -87,15 +97,123 @@ for (const requiredToken of [
   'DOCKER_CONTEXT',
   'DOCKER_HOST',
   'value.get("build")',
-  'FORBIDDEN_HOST_DEPENDENCY_NAMES'
+  'FORBIDDEN_HOST_DEPENDENCY_NAMES',
+  'piwigo_gallery_upload_boundary_evidence',
+  'piwigoGalleryBoundaryContractId',
+  'piwigoGalleryBoundarySha256'
 ]) {
   assert.ok(releaseTool.includes(requiredToken), `release gate is missing ${requiredToken}`);
 }
+
+assert.equal(
+  galleryBoundaryCatalog,
+  galleryBoundarySource,
+  'official-catalog Gallery boundary must be byte-identical to the runtime contract'
+);
+assert.equal(
+  galleryBoundarySource,
+  `${JSON.stringify(sortValue(galleryBoundary), null, 2)}\n`,
+  'Gallery upload-only boundary must use canonical sorted JSON bytes'
+);
+assert.deepEqual(galleryBoundary, {
+  allowedCapabilities: [
+    'integration-status',
+    'media-type-discovery',
+    'subject-bound-gallery-authorization',
+    'upload-context-resolution',
+    'media-upload',
+    'upload-derived-announcement-media-download',
+    'upload-observation'
+  ],
+  boundaryPurpose: 'authorized-gallery-upload-workflow-only',
+  commands: ['/gallery status', '/gallery configure', '/gallery upload'],
+  contractId: 'topomare.wabp-piwigo-gallery-upload-only.v1',
+  credentialAuthority: 'topomare-central-identity',
+  forbiddenEndUserCapabilities: [
+    'account-linking',
+    'authentication',
+    'credential-migration',
+    'credential-validation',
+    'login',
+    'one-time-password',
+    'password',
+    'password-reset',
+    'registration'
+  ],
+  inboundPiwigoCallback: {
+    action: 'piwigo.albumUploadObserved',
+    authorization: 'topomare-oidc-service-bearer',
+    httpMethod: 'POST',
+    path: '/integrations/piwigo/album-upload-observed'
+  },
+  legacyRuntime: {
+    accountLinking: 'forbidden',
+    credentialVerification: 'forbidden',
+    oneTimePasswords: 'forbidden',
+    registration: 'forbidden',
+    requiredRemovalMigration: '011_topomare_subject_cutover.sql',
+    state: 'subject-bound-only'
+  },
+  outboundPiwigoApi: {
+    authorization: {
+      endUserCredentialDelegation: false,
+      kind: 'topomare-oidc-client-credentials-bearer'
+    },
+    format: 'json',
+    httpMethod: 'POST',
+    methods: [
+      'topomare.gallery.integrationStatus',
+      'topomare.gallery.acceptedMediaTypes',
+      'topomare.gallery.peopleForSubject',
+      'topomare.gallery.resolveUploadForSubject',
+      'topomare.gallery.uploadForSubject',
+      'topomare.gallery.downloadAnnouncementMedia'
+    ],
+    path: '/ws.php'
+  },
+  permissions: ['piwigo-gallery.configure', 'piwigo-gallery.upload'],
+  pluginId: 'official.piwigo-gallery',
+  schemaVersion: 1
+});
+assert.match(dockerfile, /^COPY src \.\/src$/mu);
+assert.match(
+  galleryClient,
+  /assertPiwigoGalleryOutboundMethod\(method\);\s+const bearer = await this\.#tokens\.accessToken\(\);/u
+);
+assert.match(galleryPluginIndex, /assertPiwigoGalleryPluginManifestBoundary\(piwigoGalleryManifest\);/u);
+assert.match(galleryCallback, /piwigoGalleryUploadOnlyBoundary\.inboundPiwigoCallback\.path/u);
+assert.match(galleryBoundaryRuntime, /Piwigo Gallery method is outside the upload-only integration boundary/u);
+assert.match(
+  galleryExternalActions,
+  /assertPiwigoGalleryExternalAction\(PIWIGO_GALLERY_EXTERNAL_ACTIONS\.albumUploadObserved\);/u
+);
+assert.deepEqual(
+  [...galleryCommands.matchAll(/router\.register\('([^']+)', '([^']+)'/gu)]
+    .map((match) => `/${match[1]} ${match[2]}`),
+  galleryBoundary.commands,
+  'Gallery implementation command registrations must equal the boundary'
+);
+
+const galleryBoundarySha256 = createHash('sha256')
+  .update(JSON.stringify(sortValue(galleryBoundary)))
+  .digest('hex');
 
 process.stdout.write(`${JSON.stringify({
   baseImages: baseEntries.length,
   debianPackages: Object.keys(inputs.debianPackages).length,
   postgresArtifacts: inputs.postgresPackages.length,
+  piwigoGalleryBoundaryContractId: galleryBoundary.contractId,
+  piwigoGalleryBoundarySha256: galleryBoundarySha256,
   productionCompose: 'fail-closed',
   reviewedAt: inputs.reviewedAt
 })}\n`);
+
+function sortValue(value) {
+  if (Array.isArray(value)) return value.map(sortValue);
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(Object.entries(value)
+      .sort(([left], [right]) => left.localeCompare(right))
+      .map(([key, entry]) => [key, sortValue(entry)]));
+  }
+  return value;
+}

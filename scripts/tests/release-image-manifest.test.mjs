@@ -25,6 +25,20 @@ async function fixture() {
   const evidence = path.join(root, 'evidence');
   const bin = path.join(root, 'bin');
   await Promise.all([mkdir(repo), mkdir(evidence), mkdir(bin)]);
+  const runtimeBoundaryDir = path.join(repo, 'src/plugins/official/piwigo-gallery');
+  const catalogBoundaryDir = path.join(repo, 'src/plugins/official-catalog/piwigo-gallery');
+  await Promise.all([
+    mkdir(runtimeBoundaryDir, { recursive: true }),
+    mkdir(catalogBoundaryDir, { recursive: true })
+  ]);
+  const galleryBoundaryBytes = await readFile(path.join(
+    sourceRoot,
+    'src/plugins/official/piwigo-gallery/upload-only-boundary.v1.json'
+  ));
+  await Promise.all([
+    writeFile(path.join(runtimeBoundaryDir, 'upload-only-boundary.v1.json'), galleryBoundaryBytes),
+    writeFile(path.join(catalogBoundaryDir, 'upload-only-boundary.v1.json'), galleryBoundaryBytes)
+  ]);
 
   const git = path.join(bin, 'git');
   const docker = path.join(bin, 'docker');
@@ -508,6 +522,18 @@ test('emits only an exact account-scoped Topomare MFA release receipt and Compos
     'https://mfa-delivery.internal.topomare.de:8443/v1/whatsapp/topomare-login-otp'
   );
   assert.equal(receipt.componentEvidence.imageManifestSha256, receipt.artifactSha256);
+  const galleryBoundary = JSON.parse(await readFile(path.join(
+    sourceRoot,
+    'src/plugins/official/piwigo-gallery/upload-only-boundary.v1.json'
+  ), 'utf8'));
+  assert.equal(
+    receipt.componentEvidence.piwigoGalleryBoundaryContractId,
+    'topomare.wabp-piwigo-gallery-upload-only.v1'
+  );
+  assert.equal(
+    receipt.componentEvidence.piwigoGalleryBoundarySha256,
+    canonicalSha256(galleryBoundary)
+  );
   const fingerprintKeyNamespace = 'wabp-topomare-mfa-hmac-v1';
   const fingerprintKeyId = createHash('sha256')
     .update(fingerprintKeyNamespace)

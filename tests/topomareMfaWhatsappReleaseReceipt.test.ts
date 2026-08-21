@@ -13,6 +13,10 @@ import {
   loadTopomareMfaReleaseBinding,
   topomareMfaRuntimeConfigurationProjection
 } from '../src/platform/integrations/topomareMfaWhatsapp/releaseReceipt';
+import {
+  PIWIGO_GALLERY_UPLOAD_ONLY_BOUNDARY_SHA256,
+  piwigoGalleryUploadOnlyBoundary
+} from '../src/plugins/official/piwigo-gallery/uploadOnlyBoundary';
 
 const directories: string[] = [];
 const SOURCE_COMMIT = 'a'.repeat(40);
@@ -56,6 +60,13 @@ describe('Topomare MFA WhatsApp artifact-derived release binding', () => {
     expect(() => loadTopomareMfaReleaseBinding(alternate.input)).toThrow();
   });
 
+  it('rejects a self-consistent receipt for any other Piwigo integration boundary', () => {
+    const alternate = receiptFixture({ boundarySha256: 'c'.repeat(64) });
+
+    expect(() => loadTopomareMfaReleaseBinding(alternate.input))
+      .toThrow();
+  });
+
   it('rejects a same-path fingerprint-key replacement even with otherwise valid evidence', () => {
     const fixture = receiptFixture();
     const replacementKey = 'replacement_fingerprint_key_abcdefghijklmnopqrstuvwxyz';
@@ -84,7 +95,10 @@ describe('Topomare MFA WhatsApp artifact-derived release binding', () => {
   });
 });
 
-function receiptFixture(options: { deliveryUrl?: string | undefined } = {}) {
+function receiptFixture(options: {
+  deliveryUrl?: string | undefined;
+  boundarySha256?: string | undefined;
+} = {}) {
   const directory = mkdtempSync(join(tmpdir(), 'wabp-mfa-release-receipt-'));
   directories.push(directory);
   const receiptFile = join(directory, 'runtime-release-receipt.json');
@@ -119,7 +133,10 @@ function receiptFixture(options: { deliveryUrl?: string | undefined } = {}) {
     codeFormat: 'ascii-8-digits',
     expiresInSeconds: 300,
     successStatus: 204,
-    imageManifestSha256: ARTIFACT_SHA256
+    imageManifestSha256: ARTIFACT_SHA256,
+    piwigoGalleryBoundaryContractId: piwigoGalleryUploadOnlyBoundary.contractId,
+    piwigoGalleryBoundarySha256:
+      options.boundarySha256 ?? PIWIGO_GALLERY_UPLOAD_ONLY_BOUNDARY_SHA256
   };
   const body = {
     schemaVersion: 1,

@@ -42,7 +42,7 @@
     "start": "node dist/src/runtime/accountRuntime/main.js",
     "test:release-boundary": "node --test scripts/tests/release-image-manifest.test.mjs",
     "test:topomare-mfa-postgres:predeploy": "node scripts/require-topomare-mfa-postgres-test-url.mjs && vitest run tests/topomareMfaWhatsappReceiptStore.postgres.test.ts",
-    "test:production-container-contract": "node scripts/check-production-container-contract.mjs",
+    "test:production-container-contract": "node scripts/check-production-container-contract.mjs && vitest run tests/piwigoGalleryUploadOnlyBoundary.test.ts tests/piwigoGalleryCatalogParity.test.ts",
     "pretest": "npm run operator-console:build",
     "test": "vitest run",
     "posttest": "npm run language-pack:completeness",

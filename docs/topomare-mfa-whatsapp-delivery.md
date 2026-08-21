@@ -217,7 +217,12 @@ Host: wabp-runtime.loopback.topomare.de
 GET /.well-known/topomare-mfa-runtime-readiness
 ```
 
-The no-store JSON response is release-bound and contains only
+The receipt's component evidence also binds the canonical
+`topomare.wabp-piwigo-gallery-upload-only.v1` contract ID and SHA-256. The
+runtime independently validates those values against the image-contained
+Gallery boundary, so a receipt for a wider Piwigo account/authentication
+surface fails startup and readiness closed. The no-store JSON response is
+release-bound and contains only
 `schemaVersion`, `kind`, `component`, `releaseReceiptSha256`, `artifactSha256`,
 `configurationSha256`, and `componentEvidenceSha256`. A generic `/ready` 200 is
 not release evidence. The mounted receipt's component evidence fixes request
