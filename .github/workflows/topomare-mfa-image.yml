@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - release/topomare-mfa-image-20260821
+      - release/topomare-operator-image-20260821
 
 concurrency:
   group: topomare-mfa-wabp-image-${{ github.ref }}
