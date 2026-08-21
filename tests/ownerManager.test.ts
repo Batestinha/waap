@@ -1096,6 +1096,8 @@ function testConfig(): AppConfig {
     TOPOMARE_MFA_WHATSAPP_ACCOUNT_LIMIT: 60,
     TOPOMARE_MFA_WHATSAPP_RATE_WINDOW_SECONDS: 600,
     TOPOMARE_MFA_WHATSAPP_SEND_TIMEOUT_MS: 2500,
+    topomareMfaWhatsappBearerToken: '',
+    topomareMfaWhatsappFingerprintKey: '',
     BOT_INTERNAL_ADMIN_TOKEN: '',
     BOT_INTERNAL_ADMIN_TOKEN_FILE: '',
     SECRET_PROVIDER: 'local',

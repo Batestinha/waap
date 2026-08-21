@@ -101,6 +101,8 @@ function config(overrides: Partial<AppConfig> = {}): AppConfig {
     PLUGIN_TRUSTED_PUBLIC_KEYS_JSON: '[]',
     CHAT_ARCHIVE_RETENTION_DAYS: 90,
     LOG_LEVEL: 'silent',
-    ...overrides
+    ...overrides,
+    topomareMfaWhatsappBearerToken: overrides.topomareMfaWhatsappBearerToken ?? '',
+    topomareMfaWhatsappFingerprintKey: overrides.topomareMfaWhatsappFingerprintKey ?? ''
   };
 }
