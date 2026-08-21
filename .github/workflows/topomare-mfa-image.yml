@@ -48,13 +48,17 @@ jobs:
       - name: Check out the immutable candidate
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
 
-      - name: Enforce the Phase 1 Gallery-coexistence boundary
-        if: github.ref == 'refs/heads/release/topomare-mfa-phase1-20260821'
+      - name: Enforce the pre-Gallery coexistence boundary
+        if: >-
+          github.ref == 'refs/heads/release/topomare-mfa-phase1-20260821' ||
+          github.ref == 'refs/heads/release/topomare-operator-phase2-20260821'
         run: |
           set -Eeuo pipefail
           test ! -e prisma/migrations/011_topomare_subject_cutover.sql
           test ! -e src/plugins/official/piwigo-gallery/migrations/011_topomare_subject_cutover.sql
-          test ! -e src/plugins/official/piwigo-gallery/upload-only-boundary.json
+          test ! -e src/plugins/official-catalog/piwigo-gallery/migrations/gallery/011_topomare_subject_cutover.sql
+          test ! -e src/plugins/official/piwigo-gallery/upload-only-boundary.v1.json
+          test ! -e src/plugins/official-catalog/piwigo-gallery/upload-only-boundary.v1.json
           test -f src/platform/integrations/topomareMfaWhatsapp/service.ts
           test -f src/platform/integrations/topomareMfaWhatsapp/releaseReceipt.ts
           grep -Fq 'registerTopomareMfaWhatsappRoute(' src/runtime/accountRuntime/httpServer.ts
@@ -102,7 +106,8 @@ jobs:
     if: >-
       github.repository == 'Batestinha/wabp' &&
       (github.ref == 'refs/heads/release/topomare-mfa-image-20260821' ||
-       github.ref == 'refs/heads/release/topomare-mfa-phase1-20260821')
+       github.ref == 'refs/heads/release/topomare-mfa-phase1-20260821' ||
+       github.ref == 'refs/heads/release/topomare-operator-phase2-20260821')
     needs: validate
     runs-on: ubuntu-24.04
     timeout-minutes: 90
