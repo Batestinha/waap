@@ -79,6 +79,9 @@ assert.doesNotMatch(productionCompose, /docker\.sock/iu);
 assert.match(productionCompose, /^\s{4}user: "1000:1000"$/mu);
 assert.match(productionCompose, /^\s{6}WABP_MANAGED_RUNTIME_LAUNCH_MODE: observe-only$/mu);
 assert.match(productionCompose, /^\s{6}PIWIGO_WABP_CONFIG_DIR: \/run\/piwigo-wabp$/mu);
+assert.match(productionCompose, /^\s{6}BOT_INTERNAL_ADMIN_TOKEN: ""$/mu);
+assert.match(productionCompose,
+  /^\s{6}BOT_INTERNAL_ADMIN_TOKEN_FILE: \/run\/piwigo-wabp\/wabp-bot-admin-token\.txt$/mu);
 assert.match(productionCompose, /^\s{4}volumes: !override$/mu);
 assert.match(productionCompose, /^\s{4}cap_drop:\n\s{6}- ALL$/mu);
 assert.match(productionCompose, /no-new-privileges:true/u);
