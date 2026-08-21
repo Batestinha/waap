@@ -1,3 +1,4 @@
+import { createConnection } from 'node:net';
 import { describe, expect, it, vi } from 'vitest';
 import { parseAppConfigInput } from '../src/platform/config/runtimeConfig';
 import {
@@ -85,23 +86,30 @@ describe('account-runtime Topomare MFA WhatsApp route', () => {
   it('rejects duplicate wire Authorization fields before readiness or body work', async () => {
     const receiver = receiverStub();
     const server = mfaServer(receiver.service);
+    const payload = JSON.stringify(requestBody());
+    const origin = await server.listen({ host: '127.0.0.1', port: 0 });
+    let response: string;
+    try {
+      // Injection stringifies header arrays; literal HTTP bytes preserve both
+      // fields so this exercises IncomingMessage.rawHeaders as deployed.
+      response = await sendRawHttpRequest(Number(new URL(origin).port), [
+        `POST ${TOPOMARE_MFA_WHATSAPP_PATH} HTTP/1.1`,
+        'Host: 127.0.0.1',
+        'Authorization: Bearer dedicated-receiver-token',
+        'Authorization: Bearer second-dedicated-receiver-token',
+        `Idempotency-Key: ${'a'.repeat(43)}`,
+        'Content-Type: application/json',
+        `Content-Length: ${Buffer.byteLength(payload)}`,
+        'Connection: close',
+        '',
+        payload
+      ].join('\r\n'));
+    } finally {
+      await server.close();
+    }
 
-    const response = await server.inject({
-      method: 'POST',
-      url: TOPOMARE_MFA_WHATSAPP_PATH,
-      headers: {
-        authorization: [
-          'Bearer dedicated-receiver-token',
-          'Bearer second-dedicated-receiver-token'
-        ],
-        'idempotency-key': 'a'.repeat(43),
-        'content-type': 'application/json'
-      },
-      payload: requestBody()
-    });
-    await server.close();
-
-    expect(response.statusCode).toBe(401);
+    expect(response).toMatch(/^HTTP\/1\.1 401(?: |\r\n)/u);
+    expect(receiver.authenticate).toHaveBeenCalledWith(undefined);
     expect(receiver.releaseReadiness).not.toHaveBeenCalled();
     expect(receiver.process).not.toHaveBeenCalled();
   });
@@ -350,8 +358,13 @@ function receiverStub(options: {
   transportDeadlineReady?: boolean | undefined;
   auditGate?: Promise<void> | undefined;
 } = {}) {
-  const authenticate = vi.fn(() => {
-    if (options.authenticated === false) throw new TopomareMfaWhatsappAuthenticationError();
+  const authenticate = vi.fn((header: string | string[] | undefined) => {
+    if (
+      options.authenticated === false
+      || header !== 'Bearer dedicated-receiver-token'
+    ) {
+      throw new TopomareMfaWhatsappAuthenticationError();
+    }
   });
   const process = vi.fn(async () => {
     if (options.processError) throw options.processError;
@@ -401,6 +414,17 @@ function requestBody() {
     code: '01234567',
     expiresInSeconds: 300
   };
+}
+
+function sendRawHttpRequest(port: number, request: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const response: Buffer[] = [];
+    const socket = createConnection({ host: '127.0.0.1', port });
+    socket.on('data', (chunk: Buffer) => response.push(chunk));
+    socket.once('error', reject);
+    socket.once('end', () => resolve(Buffer.concat(response).toString('utf8')));
+    socket.once('connect', () => socket.end(request, 'utf8'));
+  });
 }
 
 function mfaServer(service: TopomareMfaWhatsappService) {

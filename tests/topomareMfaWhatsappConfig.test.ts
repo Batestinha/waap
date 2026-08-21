@@ -63,8 +63,8 @@ describe('Topomare MFA WhatsApp configuration', () => {
       TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_FILE: publicFile
     })).toThrow(/unavailable or unsafe/u);
 
-    chmodSync(publicFile, 0o440);
     writeFileSync(publicFile, 'dedicated-receiver-token-ç-123456789', { mode: 0o440 });
+    chmodSync(publicFile, 0o440);
     expect(() => parseAppConfigInput({
       ...baseConfig(),
       ACCOUNT_RUNTIME_HOST_PORT: 3220,
