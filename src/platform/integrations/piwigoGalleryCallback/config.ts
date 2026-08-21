@@ -1,4 +1,3 @@
-import type { AppConfig } from '../../config/runtimeConfig';
 import { parseCanonicalHttpsIssuer } from '../../identity/clientCredentialsTokenProvider';
 
 export const TOPOMARE_WABP_GALLERY_CALLBACK_OIDC_AUDIENCE_ENV =
@@ -15,20 +14,23 @@ export interface PiwigoGalleryCallbackOidcConfig {
   clientId: typeof TOPOMARE_PIWIGO_GALLERY_CALLBACK_OIDC_CLIENT_ID;
 }
 
+interface PiwigoGalleryCallbackConfigInput {
+  TOPOMARE_OIDC_ISSUER?: string | undefined;
+  TOPOMARE_WABP_GALLERY_CALLBACK_OIDC_AUDIENCE?: string | undefined;
+  TOPOMARE_PIWIGO_GALLERY_CALLBACK_OIDC_CLIENT_ID?: string | undefined;
+}
+
 export function piwigoGalleryCallbackOidcConfigFromAppConfig(
-  config: Pick<
-    AppConfig,
-    | 'TOPOMARE_OIDC_ISSUER'
-    | 'TOPOMARE_WABP_GALLERY_CALLBACK_OIDC_AUDIENCE'
-    | 'TOPOMARE_PIWIGO_GALLERY_CALLBACK_OIDC_CLIENT_ID'
-  >
+  config: object
 ): PiwigoGalleryCallbackOidcConfig | undefined {
-  const audience = config.TOPOMARE_WABP_GALLERY_CALLBACK_OIDC_AUDIENCE ?? '';
-  const clientId = config.TOPOMARE_PIWIGO_GALLERY_CALLBACK_OIDC_CLIENT_ID ?? '';
+  const input = config as PiwigoGalleryCallbackConfigInput;
+  const audience = input.TOPOMARE_WABP_GALLERY_CALLBACK_OIDC_AUDIENCE ?? '';
+  const clientId = input.TOPOMARE_PIWIGO_GALLERY_CALLBACK_OIDC_CLIENT_ID ?? '';
+  const issuer = input.TOPOMARE_OIDC_ISSUER ?? '';
   if (audience === '' && clientId === '') {
     return undefined;
   }
-  if (audience === '' || clientId === '' || config.TOPOMARE_OIDC_ISSUER === '') {
+  if (audience === '' || clientId === '' || issuer === '') {
     throw new Error('Topomare Piwigo Gallery callback OIDC configuration is incomplete.');
   }
   if (audience !== TOPOMARE_WABP_GALLERY_CALLBACK_OIDC_AUDIENCE) {
@@ -42,7 +44,7 @@ export function piwigoGalleryCallbackOidcConfigFromAppConfig(
     );
   }
   return {
-    issuer: parseCanonicalHttpsIssuer(config.TOPOMARE_OIDC_ISSUER),
+    issuer: parseCanonicalHttpsIssuer(issuer),
     audience,
     clientId
   };

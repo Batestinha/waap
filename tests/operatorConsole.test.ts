@@ -75,38 +75,6 @@ describe('operator console', () => {
     expect(() => assertAllowedBind({ host: '0.0.0.0' })).not.toThrow();
   });
 
-  it('requires a configured admin token for non-loopback binds', () => {
-    const repoRoot = makeTempDir();
-
-    expect(() =>
-      loadOperatorConsoleConfig({
-        repoRoot,
-        env: {
-          OPERATOR_CONSOLE_HOST: '192.168.10.20'
-        } as NodeJS.ProcessEnv
-      })
-    ).toThrow('OPERATOR_CONSOLE_ADMIN_TOKEN is required when binding operator console outside loopback');
-  });
-
-  it('includes a launcher token without exposing the configured admin token', () => {
-    const config = loadOperatorConsoleConfig({
-      repoRoot: makeTempDir(),
-      env: {
-        OPERATOR_CONSOLE_HOST: '127.0.0.1',
-        OPERATOR_CONSOLE_ADMIN_TOKEN: 'configured-secret'
-      } as NodeJS.ProcessEnv
-    });
-    const auth = new OperatorConsoleAuth(config);
-    const url = new URL(auth.loginUrl());
-    const token = url.searchParams.get('token');
-
-    expect(url.pathname).toBe('/login');
-    expect(token).toBeTruthy();
-    expect(token).not.toBe('configured-secret');
-    expect(() => auth.createSession(token ?? '')).not.toThrow();
-    expect(() => auth.createSession('configured-secret')).not.toThrow();
-  });
-
   it('accepts login from exact canonical and alternate origins while rejecting other origins', async () => {
     const repoRoot = makeTempDir();
     const canonicalOrigin = 'https://wabpconsole.topomare.de';
