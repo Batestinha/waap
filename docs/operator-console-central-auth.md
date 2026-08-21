@@ -71,7 +71,9 @@ closed.
 
 The production Compose overlay maps the host-selected Piwigo configuration
 directory to `/run/piwigo-wabp` and also sets that fixed container path in the
-console process. The selected account runtime must use its unique
+console process. The console reads the bot bridge token only from the exact
+`/run/piwigo-wabp/wabp-bot-admin-token.txt` private file; the direct token
+environment variable is forced empty. The selected account runtime must use its unique
 `WABP_BOT_NETWORK_ALIAS` and container-internal `APP_PORT` in `APP_BASE_URL`;
 the console and bot communicate only over the shared private integration
 network. A host-gateway URL is a stale development configuration and is not an

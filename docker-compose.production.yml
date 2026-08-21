@@ -45,6 +45,8 @@ services:
       # interpolation, but the production process must use the fixed mounted
       # path rather than the host-only pathname.
       PIWIGO_WABP_CONFIG_DIR: /run/piwigo-wabp
+      BOT_INTERNAL_ADMIN_TOKEN: ""
+      BOT_INTERNAL_ADMIN_TOKEN_FILE: /run/piwigo-wabp/wabp-bot-admin-token.txt
     volumes: !override
       - whatsapp-auth:/app/data/wwebjs_auth
       - baileys-auth:/app/data/baileys_auth
