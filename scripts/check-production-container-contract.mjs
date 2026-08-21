@@ -7,6 +7,8 @@ const repoRoot = fileURLToPath(new URL('../', import.meta.url));
 const read = (relativePath) => readFileSync(path.join(repoRoot, relativePath), 'utf8');
 const dockerfile = read('Dockerfile');
 const productionCompose = read('docker-compose.production.yml');
+const topomareOperatorRuntime = read('ops/release/topomare-operator-runtime.mjs');
+const topomareOperatorUnit = read('ops/release/topomare-operator-console.service');
 const releaseTool = read('ops/release/image_manifest.py');
 const inputs = JSON.parse(read('ops/container/production-inputs.json'));
 
@@ -66,6 +68,7 @@ assert.doesNotMatch(productionCompose, /host\.docker\.internal|host\.containers\
 assert.doesNotMatch(productionCompose, /docker\.sock/iu);
 assert.match(productionCompose, /^\s{4}user: "1000:1000"$/mu);
 assert.match(productionCompose, /^\s{6}WABP_MANAGED_RUNTIME_LAUNCH_MODE: observe-only$/mu);
+assert.match(productionCompose, /^\s{6}PIWIGO_WABP_CONFIG_DIR: \/run\/piwigo-wabp$/mu);
 assert.match(productionCompose, /^\s{4}volumes: !override$/mu);
 assert.match(productionCompose, /^\s{4}cap_drop:\n\s{6}- ALL$/mu);
 assert.match(productionCompose, /no-new-privileges:true/u);
@@ -77,6 +80,28 @@ assert.equal(
   productionCompose.match(/\$\{WABP_APPLICATION_IMAGE:\?WABP_APPLICATION_IMAGE is release-manifest-owned\}/gu)?.length,
   3
 );
+
+for (const requiredRuntimeContract of [
+  'http://127.0.0.1:3214',
+  'http://127.0.0.1:3100',
+  'https://wabp.topomare.de',
+  'operator-runtime.loopback.topomare.de',
+  '/.well-known/topomare-runtime-readiness',
+  'topomare-external-runtime-readiness',
+  'O_NOFOLLOW'
+]) {
+  assert.ok(
+    topomareOperatorRuntime.includes(requiredRuntimeContract),
+    `Topomare Operator runtime is missing ${requiredRuntimeContract}`
+  );
+}
+assert.match(topomareOperatorRuntime, /values\.length === 1/u);
+assert.match(topomareOperatorRuntime, /body\?\.service === "operator-console"/u);
+assert.match(topomareOperatorUnit,
+  /^ExecStart=\/opt\/topomare\/operator-console\/current\/topomare-operator-runtime$/mu);
+assert.match(topomareOperatorUnit, /^User=10001$/mu);
+assert.match(topomareOperatorUnit, /^Group=10001$/mu);
+assert.doesNotMatch(topomareOperatorUnit, /whatsapp-bot-platform-operator-console\.service/u);
 assert.equal(
   productionCompose.match(/\$\{WABP_OPERATOR_CONSOLE_IMAGE:\?WABP_OPERATOR_CONSOLE_IMAGE is release-manifest-owned\}/gu)?.length,
   1

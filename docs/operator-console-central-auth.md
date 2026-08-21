@@ -57,6 +57,26 @@ upstream `Host` with the browser host selected by the request.
 
 ## Gateway routing
 
+The public and private gateway does not proxy directly to the container port.
+Install `ops/release/topomare-operator-runtime.mjs` as the immutable
+`topomare-operator-runtime` artifact in a root-owned release directory, together
+with its exact non-secret `runtime.json`, authority manifest, and derived
+release receipt. The companion systemd unit runs it as the reviewed Topomare
+Operator UID/GID on `127.0.0.1:3214`. On every request it reopens those files,
+validates their metadata and digests, and proxies only the two approved browser
+hosts to the console on `127.0.0.1:3100`. Its separate exact-Host readiness
+route additionally requires the console's `/health` contract. Unknown hosts,
+ambiguous Host headers, changed release files, and unavailable upstreams fail
+closed.
+
+The production Compose overlay maps the host-selected Piwigo configuration
+directory to `/run/piwigo-wabp` and also sets that fixed container path in the
+console process. The selected account runtime must use its unique
+`WABP_BOT_NETWORK_ALIAS` and container-internal `APP_PORT` in `APP_BASE_URL`;
+the console and bot communicate only over the shared private integration
+network. A host-gateway URL is a stale development configuration and is not an
+accepted production bridge.
+
 WABP brokers only the three central browser-auth routes listed below. It sends
 them to the central API origin derived from
 `TOPOMARE_OPERATOR_CONSOLE_SESSION_URL`, while retaining the exact canonical or

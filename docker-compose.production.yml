@@ -41,6 +41,10 @@ services:
       START_ON_OPERATOR_CONSOLE_BOOT: "false"
       TAILSCALE_OPERATOR_START_ON_BOOT: "false"
       TAILSCALE_OPERATOR_RESTART_POLICY: "no"
+      # The host source is selected by PIWIGO_WABP_CONFIG_DIR during Compose
+      # interpolation, but the production process must use the fixed mounted
+      # path rather than the host-only pathname.
+      PIWIGO_WABP_CONFIG_DIR: /run/piwigo-wabp
     volumes: !override
       - whatsapp-auth:/app/data/wwebjs_auth
       - baileys-auth:/app/data/baileys_auth
