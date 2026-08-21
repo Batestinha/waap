@@ -7,7 +7,7 @@ describe('UserLabelService', () => {
     const service = userLabelService([{
       wid: '118000720031768:6@lid',
       displayName: 'Diogo Batista',
-      aliases: ['118000720031768@lid', '351928338869@c.us']
+      aliases: ['118000720031768@lid', '351900000001@c.us']
     }]);
 
     await expect(service.label({ wid: '118000720031768@lid' }))
@@ -17,12 +17,12 @@ describe('UserLabelService', () => {
   it('uses a sibling alias contact name when the identity itself has no display name', async () => {
     const service = userLabelService([{
       wid: '118000720031768:6@lid',
-      aliases: ['118000720031768@lid', '351928338869@c.us']
+      aliases: ['118000720031768@lid', '351900000001@c.us']
     }]);
 
     const labels = await service.labels(['118000720031768@lid'], {
       getKnownContacts: async () => [
-        { wid: '351928338869@c.us', displayName: 'Diogo Batista' }
+        { wid: '351900000001@c.us', displayName: 'Diogo Batista' }
       ]
     });
 
@@ -31,8 +31,8 @@ describe('UserLabelService', () => {
 
   it('delegates persisted lookup and alias expansion exclusively to IdentityAddressService', async () => {
     const identities = new IdentityAddressTestDouble([{
-      wid: '351928338869@c.us',
-      aliases: ['351928338869@c.us', '118000720031768@lid'],
+      wid: '351900000001@c.us',
+      aliases: ['351900000001@c.us', '118000720031768@lid'],
       displayName: 'Diogo Batista',
       identityId: 'diogo-id'
     }]);

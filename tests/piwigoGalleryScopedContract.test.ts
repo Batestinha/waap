@@ -386,7 +386,7 @@ describe('Piwigo gallery scoped contract', () => {
       authorWid: '118000720031768@lid',
       senderDisplayName: 'Diogo Batista',
       context: 'private'
-    }, ['118000720031768@lid', '351928338869@c.us']);
+    }, ['118000720031768@lid', '351900000001@c.us']);
 
     expect(result.response).toEqual({ kind: 'none' });
     expect(getDraft(galleryDb, 'scope-1', 'flow-1')).toMatchObject({
@@ -394,7 +394,7 @@ describe('Piwigo gallery scoped contract', () => {
       collectionChatId: '118000720031768@lid',
       groupId: 'group-1',
       groupWid: 'group@g.us',
-      actorWid: '351928338869@c.us',
+      actorWid: '351900000001@c.us',
       actorIdentityId: TEST_ACTOR_IDENTITY_ID,
       topomareUserId: TEST_TOPOMARE_USER_ID,
       piwigoUserId: TEST_PIWIGO_USER_ID
@@ -512,7 +512,7 @@ describe('Piwigo gallery scoped contract', () => {
       authorWid: '118000720031768@lid',
       senderDisplayName: 'Diogo Batista',
       context: 'group'
-    }, ['118000720031768@lid', '351928338869@c.us']);
+    }, ['118000720031768@lid', '351900000001@c.us']);
 
     expect(result.response).toMatchObject({
       kind: 'text',
@@ -523,7 +523,7 @@ describe('Piwigo gallery scoped contract', () => {
       collectionChatId: 'group@g.us',
       groupId: 'group-1',
       groupWid: 'group@g.us',
-      actorWid: '351928338869@c.us',
+      actorWid: '351900000001@c.us',
       actorIdentityId: TEST_ACTOR_IDENTITY_ID,
       topomareUserId: TEST_TOPOMARE_USER_ID,
       piwigoUserId: TEST_PIWIGO_USER_ID
@@ -541,7 +541,7 @@ describe('Piwigo gallery scoped contract', () => {
       onSessionStartFailed: expect.any(Function),
       privateDeliveryFallback: {
         chatId: 'group@g.us',
-        mentionedWids: ['351928338869@c.us'],
+        mentionedWids: ['351900000001@c.us'],
         quotedMessageId: 'msg-1'
       },
       originMessage: expect.objectContaining({
@@ -617,9 +617,9 @@ describe('Piwigo gallery scoped contract', () => {
     vi.stubGlobal('fetch', fetchMock);
 
     const result = await routePiwigoCommand(router, '/gallery upload', {
-      chatId: '351928338869@c.us',
-      senderWid: '351928338869@c.us',
-      authorWid: '351928338869@c.us',
+      chatId: '351900000001@c.us',
+      senderWid: '351900000001@c.us',
+      authorWid: '351900000001@c.us',
       senderDisplayName: 'Diogo Batista',
       context: 'private'
     });
@@ -663,7 +663,7 @@ describe('Piwigo gallery scoped contract', () => {
 
     expect(getActiveBatch(galleryDb, 'scope-1', 'group@g.us', TEST_ACTOR_IDENTITY_ID))
       .toMatchObject({ id: 'batch-1', groupWid: 'group@g.us', deadlineGeneration: 1 });
-    expect(getActiveBatch(galleryDb, 'scope-1', 'group@g.us', '351928338869@c.us'))
+    expect(getActiveBatch(galleryDb, 'scope-1', 'group@g.us', '351900000001@c.us'))
       .toBeUndefined();
     clearActiveBatch(galleryDb, batch);
     expect(getActiveBatch(galleryDb, 'scope-1', 'group@g.us', TEST_ACTOR_IDENTITY_ID))
@@ -671,7 +671,7 @@ describe('Piwigo gallery scoped contract', () => {
   });
 
   it('routes and accepts the first private document in the active private collection inbox', async () => {
-    const privateChatId = '351928338869@c.us';
+    const privateChatId = '351900000001@c.us';
     const now = new Date();
     createBatch(galleryDb, {
       id: 'batch-private-1',
@@ -800,7 +800,7 @@ describe('Piwigo gallery scoped contract', () => {
   });
 
   it('finalizes a private collection with /gallery upload without requiring a physical group target', async () => {
-    const privateChatId = '351928338869@c.us';
+    const privateChatId = '351900000001@c.us';
     createBatch(galleryDb, privateUploadBatch({
       id: 'batch-private-upload',
       collectionChatId: privateChatId,
@@ -887,7 +887,7 @@ describe('Piwigo gallery scoped contract', () => {
   });
 
   it('does not mutate an active batch when manual-finalization preflight fails', async () => {
-    const privateChatId = '351928338869@c.us';
+    const privateChatId = '351900000001@c.us';
     createBatch(galleryDb, privateUploadBatch({
       id: 'batch-manual-preflight-blocked',
       collectionChatId: privateChatId,
@@ -933,7 +933,7 @@ describe('Piwigo gallery scoped contract', () => {
   });
 
   it('reports a finalizing gallery upload without enqueueing another job', async () => {
-    const privateChatId = '351928338869@c.us';
+    const privateChatId = '351900000001@c.us';
     createBatch(galleryDb, privateUploadBatch({
       id: 'batch-private-finalizing',
       collectionChatId: privateChatId,
@@ -1016,10 +1016,10 @@ describe('Piwigo gallery scoped contract', () => {
 
     const result = await routePiwigoCommand(router, '/gallery upload', {
       chatId: 'group@g.us',
-      senderWid: '351928338869@c.us',
-      authorWid: '351928338869@c.us',
+      senderWid: '351900000001@c.us',
+      authorWid: '351900000001@c.us',
       context: 'group'
-    }, ['118000720031768@lid', '351928338869@c.us']);
+    }, ['118000720031768@lid', '351900000001@c.us']);
 
     expect(result.response).toEqual({
       kind: 'text',
@@ -1074,10 +1074,10 @@ describe('Piwigo gallery scoped contract', () => {
 
     const result = await routePiwigoCommand(router, '/gallery upload', {
       chatId: 'group@g.us',
-      senderWid: '351928338869@c.us',
-      authorWid: '351928338869@c.us',
+      senderWid: '351900000001@c.us',
+      authorWid: '351900000001@c.us',
       context: 'group'
-    }, ['118000720031768@lid', '351928338869@c.us']);
+    }, ['118000720031768@lid', '351900000001@c.us']);
 
     expect(result.response).toEqual({
       kind: 'text',
@@ -1116,7 +1116,7 @@ describe('Piwigo gallery scoped contract', () => {
   });
 
   it('cancels an active private collection even when the generic cancel route has no scope', async () => {
-    const privateChatId = '351928338869@c.us';
+    const privateChatId = '351900000001@c.us';
     createBatch(galleryDb, privateUploadBatch({
       id: 'batch-private-cancel',
       collectionChatId: privateChatId,
@@ -1198,7 +1198,7 @@ describe('Piwigo gallery scoped contract', () => {
   });
 
   it('delivers private collection terminal notifications to the collection inbox', async () => {
-    const privateChatId = '351928338869@c.us';
+    const privateChatId = '351900000001@c.us';
     createBatch(galleryDb, privateUploadBatch({
       id: 'batch-private-expired',
       collectionChatId: privateChatId,
@@ -1293,7 +1293,7 @@ describe('Piwigo gallery scoped contract', () => {
     const actions = await hooks.onPluginJob?.(piwigoMediaDumpHintJob('legacy-album-message', {
       actorIdentityId: undefined,
       actorWid: '118000720031768@lid',
-      actorAliases: ['118000720031768@lid', '351928338869@c.us']
+      actorAliases: ['118000720031768@lid', '351900000001@c.us']
     }));
 
     expect(actions).toEqual([{
@@ -2055,7 +2055,7 @@ describe('Piwigo gallery scoped contract', () => {
 function privateUploadBatch(
   patch: Partial<NewGalleryUploadBatch> = {}
 ): NewGalleryUploadBatch {
-  const privateChatId = '351928338869@c.us';
+  const privateChatId = '351900000001@c.us';
   return {
     id: 'batch-private',
     status: 'collecting',
@@ -2158,12 +2158,12 @@ function piwigoDocumentEvent(messageId: string): PluginMessageEvent {
     groupWid: 'group@g.us',
     receivedAt: new Date('2026-07-06T12:01:00.000Z'),
     actorIdentityId: TEST_ACTOR_IDENTITY_ID,
-    actorWid: '351928338869@c.us',
+    actorWid: '351900000001@c.us',
     actor: {
-      wid: '351928338869@c.us',
+      wid: '351900000001@c.us',
       identityAddress: piwigoTestIdentityAddress(
         '118000720031768@lid',
-        ['118000720031768@lid', '351928338869@c.us']
+        ['118000720031768@lid', '351900000001@c.us']
       ),
       fromMe: false
     },
@@ -2205,12 +2205,12 @@ function piwigoMediaEvent(
     groupWid: 'group@g.us',
     receivedAt: new Date('2026-07-06T12:01:00.000Z'),
     actorIdentityId: TEST_ACTOR_IDENTITY_ID,
-    actorWid: '351928338869@c.us',
+    actorWid: '351900000001@c.us',
     actor: {
-      wid: '351928338869@c.us',
+      wid: '351900000001@c.us',
       identityAddress: piwigoTestIdentityAddress(
         '118000720031768@lid',
-        ['118000720031768@lid', '351928338869@c.us']
+        ['118000720031768@lid', '351900000001@c.us']
       ),
       fromMe: false
     },
@@ -2283,7 +2283,7 @@ function createPiwigoMessageHooks(input: {
 function piwigoIdentityRuntime() {
   const identity = piwigoTestIdentityAddress(
     '118000720031768@lid',
-    ['118000720031768@lid', '351928338869@c.us'],
+    ['118000720031768@lid', '351900000001@c.us'],
     '118000720031768@lid'
   );
   return {

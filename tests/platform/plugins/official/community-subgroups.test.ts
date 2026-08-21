@@ -32,7 +32,7 @@ import { createTestGroupControlGovernorRuntime } from '../../../support/groupCon
 
 const REQUIRED_CREATOR = {
   identityId: 'identity:user@c.us',
-  participantWid: '351928338869@s.whatsapp.net',
+  participantWid: '351900000001@s.whatsapp.net',
   evidenceDigest: 'a'.repeat(64)
 } as const;
 

@@ -16,7 +16,7 @@ describe('Baileys trusted-contact token lookup', () => {
       authState: { keys: { get } }
     } as never, participantEvidence({
       identityId: 'creator-id',
-      phoneWid: '351928338869@s.whatsapp.net',
+      phoneWid: '351900000001@s.whatsapp.net',
       lidWid: '118000720031768@lid'
     }))).resolves.toEqual(Uint8Array.from(token));
 
@@ -28,34 +28,34 @@ describe('Baileys trusted-contact token lookup', () => {
   it('falls back to the authoritative IAS PN storage key when no LID is known', async () => {
     const token = Buffer.from('pn-trusted-contact-token');
     const get = vi.fn(async () => ({
-      '351928338869@s.whatsapp.net': {
+      '351900000001@s.whatsapp.net': {
         token,
         timestamp: Math.floor(Date.now() / 1000)
       }
     }));
     const evidence = participantEvidence({
       identityId: 'creator-id',
-      phoneWid: '351928338869@s.whatsapp.net'
+      phoneWid: '351900000001@s.whatsapp.net'
     });
 
     await expect(readBaileysTrustedContactPrivacyToken({
       authState: { keys: { get } }
     } as never, evidence)).resolves.toEqual(Uint8Array.from(token));
-    expect(get).toHaveBeenCalledWith('tctoken', ['351928338869@s.whatsapp.net']);
+    expect(get).toHaveBeenCalledWith('tctoken', ['351900000001@s.whatsapp.net']);
   });
 
   it('omits missing and expired tokens instead of emitting unauthoritative privacy bytes', async () => {
     const missingGet = vi.fn(async () => ({}));
     const evidence = participantEvidence({
       identityId: 'creator-id',
-      phoneWid: '351928338869@s.whatsapp.net'
+      phoneWid: '351900000001@s.whatsapp.net'
     });
     await expect(readBaileysTrustedContactPrivacyToken({
       authState: { keys: { get: missingGet } }
     } as never, evidence)).resolves.toBeUndefined();
 
     const expiredGet = vi.fn(async () => ({
-      '351928338869@s.whatsapp.net': {
+      '351900000001@s.whatsapp.net': {
         token: Buffer.from('expired'),
         timestamp: 1
       }
@@ -68,7 +68,7 @@ describe('Baileys trusted-contact token lookup', () => {
   it('fails closed when the token store returns data outside the IAS-selected key', async () => {
     const evidence = participantEvidence({
       identityId: 'creator-id',
-      phoneWid: '351928338869@s.whatsapp.net',
+      phoneWid: '351900000001@s.whatsapp.net',
       lidWid: '118000720031768@lid'
     });
     await expect(readBaileysTrustedContactPrivacyToken({

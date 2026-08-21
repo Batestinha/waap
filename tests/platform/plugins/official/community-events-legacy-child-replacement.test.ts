@@ -41,7 +41,7 @@ const generation = '11896713-cb69-47b3-b352-bbf024168904';
 const haltedAt = '2026-08-11T11:40:37.541Z';
 const operationId = '7a76b6de-b794-48f1-89be-47dbf23ad642';
 const creatorIdentityId = 'cmryu47to00ijpe07k4sxeypk';
-const creatorWid = '351928338869@s.whatsapp.net';
+const creatorWid = '351900000001@s.whatsapp.net';
 
 describe('rejected legacy event child replacement', () => {
   const roots: string[] = [];
@@ -622,7 +622,7 @@ function failedRejectedEvent(id: string): NewStoredEventRecord {
     calendarId: 'events',
     calendarOwnershipStatus: 'assigned',
     actorIdentityId: creatorIdentityId,
-    actorWid: '351928338869@c.us',
+    actorWid: '351900000001@c.us',
     actorLabel: 'Diogo',
     announcementGroupWid: 'announce@g.us',
     pollWaMsgId: 'poll-evt-988d96e9',

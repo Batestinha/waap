@@ -6,7 +6,7 @@ x-wa-bot-app: &wa-bot-app
   image: ${WABP_APPLICATION_IMAGE:-whatsapp-bot-platform:local}
   security_opt:
     - label=disable
-  environment:
+  environment: &wa-bot-environment
     COMPOSE_PROJECT_NAME: ${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}
     BOT_ENV_FILE: ${BOT_ENV_FILE:-}
     NODE_ENV: ${NODE_ENV:-production}
@@ -37,6 +37,7 @@ x-wa-bot-app: &wa-bot-app
     WA_BAILEYS_PASSKEY_SIGNER_MODULE: ${WA_BAILEYS_PASSKEY_SIGNER_MODULE:-}
     APP_HOST: ${APP_HOST:-0.0.0.0}
     APP_PORT: ${APP_PORT:-3000}
+    ACCOUNT_RUNTIME_HOST_PORT: ${ACCOUNT_RUNTIME_HOST_PORT:-}
     APP_BASE_URL: ${APP_BASE_URL:-http://bot:3000}
     PIWIGO_WABP_NETWORK: ${PIWIGO_WABP_NETWORK:-}
     WABP_BOT_NETWORK_ALIAS: ${WABP_BOT_NETWORK_ALIAS:-wabp-${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}-bot}
@@ -133,8 +134,19 @@ services:
 
   bot:
     <<: *wa-bot-app
+    environment:
+      <<: *wa-bot-environment
+      TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_FILE: ${TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_FILE:-}
+      TOPOMARE_MFA_WHATSAPP_CONFIG_GID: ${TOPOMARE_MFA_WHATSAPP_CONFIG_GID:-}
+      TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_FILE: ${TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_FILE:-}
+      TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_FILE: ${TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_FILE:-}
+      TOPOMARE_MFA_WHATSAPP_RECIPIENT_LIMIT: ${TOPOMARE_MFA_WHATSAPP_RECIPIENT_LIMIT:-5}
+      TOPOMARE_MFA_WHATSAPP_ACCOUNT_LIMIT: ${TOPOMARE_MFA_WHATSAPP_ACCOUNT_LIMIT:-60}
+      TOPOMARE_MFA_WHATSAPP_RATE_WINDOW_SECONDS: ${TOPOMARE_MFA_WHATSAPP_RATE_WINDOW_SECONDS:-600}
+      TOPOMARE_MFA_WHATSAPP_SEND_TIMEOUT_MS: ${TOPOMARE_MFA_WHATSAPP_SEND_TIMEOUT_MS:-2500}
     group_add:
       - "${PIWIGO_WABP_CONFIG_GID:?PIWIGO_WABP_CONFIG_GID is required for Gallery integration secret-file access}"
+      - "${TOPOMARE_MFA_WHATSAPP_CONFIG_GID:-1000}"
     command: ["node", "--expose-gc", "dist/src/runtime/accountRuntime/main.js"]
     restart: unless-stopped
     profiles:
@@ -146,6 +158,34 @@ services:
           - ${WABP_BOT_NETWORK_ALIAS:-wabp-${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}-bot}
     ports:
       - "127.0.0.1:${ACCOUNT_RUNTIME_HOST_PORT:?ACCOUNT_RUNTIME_HOST_PORT is required for the loopback account-runtime listener}:${APP_PORT:-3000}"
+    volumes:
+      - whatsapp-auth:/app/data/wwebjs_auth
+      - baileys-auth:/app/data/baileys_auth
+      - media-storage:/app/data/media-storage
+      - plugin-installations:/app/data/plugin-installations
+      - plugin-databases:/app/data/plugin-databases
+      - app-logs:/app/logs
+      - app-tmp:/app/tmp
+      - backups:/app/backups
+      - ${PIWIGO_WABP_CONFIG_DIR:?PIWIGO_WABP_CONFIG_DIR is required for Piwigo integration}:/run/piwigo-wabp:ro
+      - type: bind
+        source: ${TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_HOST_FILE:-/dev/null}
+        target: /run/wabp-topomare-mfa/bearer-token
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_HOST_FILE:-/dev/null}
+        target: /run/wabp-topomare-mfa/fingerprint-key
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_HOST_FILE:-/dev/null}
+        target: /run/wabp-topomare-mfa/runtime-release-receipt.json
+        read_only: true
+        bind:
+          create_host_path: false
     healthcheck:
       test: ["CMD-SHELL", 'node -e "const p=process.env.APP_PORT||3000; fetch(''http://127.0.0.1:''+p+''/ready'').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"']
       interval: 10s

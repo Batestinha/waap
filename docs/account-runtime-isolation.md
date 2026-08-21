@@ -24,6 +24,15 @@ Two account-level receipts provide dedupe:
 - archive receipts dedupe archive capture once per account/message
 - processing receipts dedupe command/plugin handling once per account/message
 
+An enabled central Topomare MFA receiver additionally owns account-scoped,
+HMAC-only OTP delivery receipts and fixed-window rate counters. These rows never
+contain the bearer, code, raw recipient, provider JID/message ID, or rendered
+message and are not a cross-account dedupe boundary. The stable fingerprint-key
+namespace is recorded on every row and checked at startup. Receiver host paths
+are binding-specific settings: reconciliation must never inherit one selected
+sender's secret mounts through the operator-console process environment or copy
+them to another account runtime.
+
 Runtime leases elect the active processor for the account runtime. A stale lease can be taken over after the lease timeout.
 
 ## Runtime Selection

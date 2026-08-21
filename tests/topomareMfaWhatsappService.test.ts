@@ -1,0 +1,452 @@
+import { describe, expect, it, vi } from 'vitest';
+import type { AuditRecordInput } from '../src/platform/audit/auditLog';
+import type { StableIdentityAddressResolution } from '../src/platform/identity/identityAddressService';
+import type { TransportStatusSnapshot } from '../src/platform/transport/transportTypes';
+import {
+  TOPOMARE_MFA_WHATSAPP_FINGERPRINT_NAMESPACE,
+  topomareMfaWhatsappFingerprintKeyId
+} from '../src/platform/integrations/topomareMfaWhatsapp/config';
+import type {
+  TopomareMfaWhatsappClaim,
+  TopomareMfaWhatsappReceiptStore
+} from '../src/platform/integrations/topomareMfaWhatsapp/receiptStore';
+import {
+  TopomareMfaWhatsappRateLimitError,
+  TopomareMfaWhatsappReplayConflictError
+} from '../src/platform/integrations/topomareMfaWhatsapp/receiptStore';
+import {
+  TOPOMARE_MFA_WHATSAPP_PURPOSE,
+  hasTopomareMfaWhatsappAuthoritativeAccountIdentity,
+  isTopomareMfaWhatsappTransportReady,
+  TopomareMfaWhatsappAuthenticationError,
+  TopomareMfaWhatsappService
+} from '../src/platform/integrations/topomareMfaWhatsapp/service';
+
+const BEARER = 'receiver-token-with-enough-entropy-123456';
+const FINGERPRINT_KEY = 'stable_fingerprint_key_abcdefghijklmnopqrstuvwxyz';
+const RECIPIENT = '+351900000001';
+const CODE = '01234567';
+const CHALLENGE = 'a'.repeat(43);
+
+describe('Topomare MFA WhatsApp service', () => {
+  it('requires the exact ready whatsmeow component and expected linked account', async () => {
+    const matchesExpectedAccount = vi.fn(async (wid: string) => wid === 'expected@s.whatsapp.net');
+    const status: TransportStatusSnapshot = {
+      mode: 'hybrid',
+      activeProviderId: 'baileys',
+      fallbackActive: false,
+      components: [
+        { providerId: 'baileys', role: 'primary', ready: true, connected: true, state: 'ready' },
+        {
+          providerId: 'whatsmeow',
+          role: 'feature',
+          ready: true,
+          connected: true,
+          state: 'ready',
+          userWid: 'expected@s.whatsapp.net'
+        }
+      ]
+    };
+
+    await expect(isTopomareMfaWhatsappTransportReady({ status, matchesExpectedAccount }))
+      .resolves.toBe(true);
+    await expect(isTopomareMfaWhatsappTransportReady({
+      status: {
+        ...status,
+        components: status.components.map((component) => component.providerId === 'whatsmeow'
+          ? { ...component, userWid: 'different@s.whatsapp.net' }
+          : component)
+      },
+      matchesExpectedAccount
+    })).resolves.toBe(false);
+    await expect(isTopomareMfaWhatsappTransportReady({
+      status: { ...status, components: status.components.filter(({ providerId }) => providerId !== 'whatsmeow') },
+      matchesExpectedAccount
+    })).resolves.toBe(false);
+    expect(hasTopomareMfaWhatsappAuthoritativeAccountIdentity({
+      identityId: null,
+      wid: null,
+      phoneNumber: null
+    })).toBe(false);
+    expect(hasTopomareMfaWhatsappAuthoritativeAccountIdentity({
+      identityId: 'identity-owner',
+      wid: null,
+      phoneNumber: null
+    })).toBe(true);
+  });
+
+  it('accepts only the dedicated bearer and never treats the broad admin token as authorization', () => {
+    const fixture = serviceFixture();
+
+    expect(() => fixture.service.authenticate(`Bearer ${BEARER}`)).not.toThrow();
+    expect(() => fixture.service.authenticate('Bearer broad-runtime-admin-token')).toThrow(
+      TopomareMfaWhatsappAuthenticationError
+    );
+    expect(() => fixture.service.authenticate([`Bearer ${BEARER}`])).toThrow(
+      TopomareMfaWhatsappAuthenticationError
+    );
+  });
+
+  it('resolves the exact phone identity and performs one acknowledged whatsmeow-pinned send', async () => {
+    const fixture = serviceFixture();
+
+    await expect(fixture.service.process(validRequest(), CHALLENGE)).resolves.toBeUndefined();
+
+    expect(fixture.resolveSensitiveStableIdentityReference).toHaveBeenCalledWith(
+      RECIPIENT,
+      'whatsmeow'
+    );
+    expect(fixture.isKnownContact).toHaveBeenCalledWith('900000000001@lid', {
+      requiredProviderId: 'whatsmeow'
+    });
+    expect(fixture.sendText).toHaveBeenCalledWith(
+      '900000000001@lid',
+      `Topomare sign-in code: ${CODE}\n\nIt expires in 5 minutes.`,
+      expect.objectContaining({
+        requiredProviderId: 'whatsmeow',
+        requiredRemoteChatId: '900000000001@lid',
+        waitForServerAck: true,
+        deliveryAckTimeoutMs: 2_500,
+        requestTimeoutMs: 2_500,
+        notAfter: new Date('2026-08-21T10:00:04.750Z'),
+        idempotencyKey: expect.stringMatching(/^topomare-login-otp:v1:[a-f0-9]{64}$/u)
+      })
+    );
+    expect(fixture.receipts.completed).toHaveLength(1);
+    expect(fixture.auditRecords.at(-1)).toMatchObject({
+      action: 'topomare.mfaWhatsapp.delivered',
+      targetJson: expect.objectContaining({
+        whatsAppAccountHmac: expect.stringMatching(/^[a-f0-9]{64}$/u),
+        whatsAppSessionHmac: expect.stringMatching(/^[a-f0-9]{64}$/u),
+        runtimeBindingHmac: expect.stringMatching(/^[a-f0-9]{64}$/u),
+        identityHmac: expect.stringMatching(/^[a-f0-9]{64}$/u)
+      }),
+      metadataJson: expect.objectContaining({ status: 'sent', providerId: 'whatsmeow' })
+    });
+
+    const protectedPersistence = JSON.stringify({
+      claims: fixture.receipts.claimInputs,
+      completions: fixture.receipts.completed,
+      audits: fixture.auditRecords
+    });
+    expect(protectedPersistence).not.toContain(RECIPIENT);
+    expect(protectedPersistence).not.toContain(CODE);
+    expect(protectedPersistence).not.toContain(BEARER);
+    expect(protectedPersistence).not.toContain('provider-message-id');
+    expect(protectedPersistence).not.toContain('Topomare sign-in code');
+  });
+
+  it('returns an exact completed replay without sending or consuming a new admission', async () => {
+    const fixture = serviceFixture();
+
+    await fixture.service.process(validRequest(), CHALLENGE);
+    await fixture.service.process(validRequest(), CHALLENGE);
+
+    expect(fixture.sendText).toHaveBeenCalledOnce();
+    expect(fixture.receipts.newAdmissions).toBe(1);
+    expect(fixture.auditRecords.at(-1)).toMatchObject({
+      metadataJson: expect.objectContaining({ status: 'replayed' })
+    });
+  });
+
+  it('preserves dedupe across bearer rotation by using the stable fingerprint key', async () => {
+    const receipts = new MemoryReceiptStore();
+    const first = serviceFixture({ receipts, bearerToken: 'first_receiver_bearer_abcdefghijklmnopqrstuvwxyz' });
+    const rotated = serviceFixture({ receipts, bearerToken: 'rotated_receiver_bearer_abcdefghijklmnopqrstuvwxyz' });
+
+    await first.service.process(validRequest(), CHALLENGE);
+    await rotated.service.process(validRequest(), CHALLENGE);
+
+    expect(first.sendText).toHaveBeenCalledOnce();
+    expect(rotated.sendText).not.toHaveBeenCalled();
+    expect(receipts.newAdmissions).toBe(1);
+  });
+
+  it('does not claim or mutate after preflight consumes the arrival-derived deadline', async () => {
+    let monotonicMs = 0;
+    const fixture = serviceFixture({ monotonicNow: () => monotonicMs });
+    const requestDeadlineMs = fixture.service.beginRequestDeadline();
+    const transportReady = await fixture.service.transportReadyBeforeDeadline(async () => {
+      monotonicMs = 3_750;
+      return true;
+    }, requestDeadlineMs);
+
+    expect(transportReady).toBe(false);
+    monotonicMs = 4_000;
+
+    await expect(fixture.service.process(validRequest(), CHALLENGE, requestDeadlineMs))
+      .rejects.toMatchObject({ statusCode: 503, publicCode: 'service_unavailable' });
+
+    expect(fixture.sendText).not.toHaveBeenCalled();
+    expect(fixture.receipts.claimInputs).toHaveLength(0);
+    expect(fixture.receipts.failed).toHaveLength(0);
+  });
+
+  it('rejects a changed code under one challenge without another provider send', async () => {
+    const fixture = serviceFixture();
+    await fixture.service.process(validRequest(), CHALLENGE);
+
+    await expect(fixture.service.process({ ...validRequest(), code: '76543210' }, CHALLENGE))
+      .rejects.toMatchObject({ statusCode: 409, publicCode: 'conflict' });
+    expect(fixture.sendText).toHaveBeenCalledOnce();
+  });
+
+  it('makes an uncertain provider outcome terminal instead of replaying it', async () => {
+    const fixture = serviceFixture({ sendError: new Error('provider unavailable') });
+
+    await expect(fixture.service.process(validRequest(), CHALLENGE))
+      .rejects.toMatchObject({ statusCode: 503, publicCode: 'service_unavailable' });
+    await expect(fixture.service.process(validRequest(), CHALLENGE))
+      .rejects.toMatchObject({ statusCode: 409, publicCode: 'conflict' });
+
+    expect(fixture.sendText).toHaveBeenCalledOnce();
+    expect(fixture.receipts.failed).toEqual([
+      expect.objectContaining({ state: 'AMBIGUOUS', failureCode: 'provider_outcome_unknown' })
+    ]);
+  });
+
+  it('fails closed on a mismatched or unknown authoritative recipient', async () => {
+    const mismatch = serviceFixture({ resolvedPhoneNumber: '351900000002' });
+    await expect(mismatch.service.process(validRequest(), CHALLENGE))
+      .rejects.toMatchObject({ statusCode: 409, publicCode: 'recipient_unavailable' });
+    expect(mismatch.sendText).not.toHaveBeenCalled();
+
+    const unknown = serviceFixture({ knownContact: false });
+    await expect(unknown.service.process(validRequest(), CHALLENGE))
+      .rejects.toMatchObject({ statusCode: 409, publicCode: 'recipient_unavailable' });
+    expect(unknown.sendText).not.toHaveBeenCalled();
+  });
+
+  it('requires one bounded single-message rendering containing the code exactly once', async () => {
+    const repeated = serviceFixture({ renderedText: `${CODE} and again ${CODE}` });
+    await expect(repeated.service.process(validRequest(), CHALLENGE))
+      .rejects.toMatchObject({ statusCode: 503, publicCode: 'service_unavailable' });
+    expect(repeated.sendText).not.toHaveBeenCalled();
+    expect(repeated.receipts.failed).toEqual([
+      expect.objectContaining({ state: 'FAILED', failureCode: 'message_unavailable' })
+    ]);
+
+    const oversized = serviceFixture({ renderedText: `${CODE}${'é'.repeat(253)}` });
+    await expect(oversized.service.process(validRequest(), CHALLENGE))
+      .rejects.toMatchObject({ statusCode: 503, publicCode: 'service_unavailable' });
+    expect(oversized.sendText).not.toHaveBeenCalled();
+  });
+
+  it('maps atomic admission denial to 429 with Retry-After metadata', async () => {
+    const receipts = new MemoryReceiptStore();
+    receipts.claimError = new TopomareMfaWhatsappRateLimitError(37);
+    const fixture = serviceFixture({ receipts });
+
+    await expect(fixture.service.process(validRequest(), CHALLENGE)).rejects.toMatchObject({
+      statusCode: 429,
+      publicCode: 'rate_limited',
+      retryAfterSeconds: 37
+    });
+    expect(fixture.sendText).not.toHaveBeenCalled();
+  });
+
+  it('rejects unknown body fields and malformed idempotency before receipt work', async () => {
+    const phoneBearingId = 'runtime-wa-351900000009';
+    const fixture = serviceFixture({
+      whatsAppAccountId: `account-${phoneBearingId}`,
+      whatsAppSessionId: `session-${phoneBearingId}`,
+      runtimeBindingId: `binding-${phoneBearingId}`
+    });
+    await fixture.service.auditAuthenticatedHttpRejection('invalid_request', 4_500);
+
+    await expect(fixture.service.process({ ...validRequest(), deviceName: 'browser' }, CHALLENGE))
+      .rejects.toMatchObject({ statusCode: 400, publicCode: 'invalid_request' });
+    await expect(fixture.service.process(validRequest(), 'short'))
+      .rejects.toMatchObject({ statusCode: 400, publicCode: 'invalid_request' });
+    expect(fixture.receipts.claimInputs).toHaveLength(0);
+    expect(fixture.auditRecords).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        targetJson: expect.objectContaining({
+          whatsAppAccountHmac: expect.stringMatching(/^[a-f0-9]{64}$/u),
+          whatsAppSessionHmac: expect.stringMatching(/^[a-f0-9]{64}$/u),
+          runtimeBindingHmac: expect.stringMatching(/^[a-f0-9]{64}$/u)
+        })
+      })
+    ]));
+    expect(JSON.stringify(fixture.auditRecords)).not.toContain(phoneBearingId);
+  });
+});
+
+function validRequest() {
+  return {
+    schemaVersion: 1,
+    purpose: TOPOMARE_MFA_WHATSAPP_PURPOSE,
+    recipient: RECIPIENT,
+    code: CODE,
+    expiresInSeconds: 300
+  };
+}
+
+function serviceFixture(options: {
+  receipts?: MemoryReceiptStore | undefined;
+  resolvedPhoneNumber?: string | undefined;
+  knownContact?: boolean | undefined;
+  sendError?: Error | undefined;
+  bearerToken?: string | undefined;
+  renderedText?: string | undefined;
+  monotonicNow?: (() => number) | undefined;
+  whatsAppAccountId?: string | undefined;
+  whatsAppSessionId?: string | undefined;
+  runtimeBindingId?: string | undefined;
+} = {}) {
+  const receipts = options.receipts ?? new MemoryReceiptStore();
+  const auditRecords: AuditRecordInput[] = [];
+  const resolveSensitiveStableIdentityReference = vi.fn(async () => identityResolution(
+    options.resolvedPhoneNumber ?? RECIPIENT.slice(1)
+  ));
+  const isKnownContact = vi.fn(async () => options.knownContact ?? true);
+  const sendText = vi.fn(async () => {
+    if (options.sendError) throw options.sendError;
+    return {
+      messageId: 'provider-message-id',
+      remoteChatId: '900000000001@lid',
+      acceptedAt: '2026-08-21T10:00:00.000Z',
+      ack: 1
+    };
+  });
+  const service = new TopomareMfaWhatsappService({
+    whatsAppAccountId: options.whatsAppAccountId ?? 'account-1',
+    whatsAppSessionId: options.whatsAppSessionId ?? 'session-1',
+    runtimeBindingId: options.runtimeBindingId ?? 'runtime-1',
+    config: {
+      bearerToken: options.bearerToken ?? BEARER,
+      fingerprintKey: FINGERPRINT_KEY,
+      fingerprintKeyNamespace: TOPOMARE_MFA_WHATSAPP_FINGERPRINT_NAMESPACE,
+      fingerprintKeyId: topomareMfaWhatsappFingerprintKeyId(FINGERPRINT_KEY),
+      recipientLimit: 5,
+      accountLimit: 60,
+      rateWindowMs: 600_000,
+      sendTimeoutMs: 2_500
+    },
+    receipts,
+    identities: { resolveSensitiveStableIdentityReference },
+    transport: { isKnownContact, sendText },
+    i18n: {
+      translatorForIdentity: vi.fn(async () => (key: string, params?: Record<string, unknown>) => (
+        key === 'core.mfa.topomareLoginOtp'
+          ? options.renderedText
+            ?? `Topomare sign-in code: ${String(params?.code)}\n\nIt expires in 5 minutes.`
+          : key
+      ))
+    },
+    audit: {
+      record: vi.fn(async (record) => {
+        auditRecords.push(record);
+      })
+    },
+    releaseBinding: {
+      readiness: () => ({
+        schemaVersion: 1,
+        kind: 'topomare-external-runtime-readiness',
+        component: 'wabp-mfa-sender',
+        releaseReceiptSha256: 'a'.repeat(64),
+        artifactSha256: 'b'.repeat(64),
+        configurationSha256: 'c'.repeat(64),
+        componentEvidenceSha256: 'd'.repeat(64)
+      })
+    },
+    now: () => new Date('2026-08-21T10:00:01.000Z'),
+    monotonicNow: options.monotonicNow ?? (() => 0)
+  });
+  return {
+    service,
+    receipts,
+    resolveSensitiveStableIdentityReference,
+    isKnownContact,
+    sendText,
+    auditRecords
+  };
+}
+
+function identityResolution(phoneNumber: string): StableIdentityAddressResolution {
+  return {
+    identityId: 'identity-1',
+    originalWid: `${phoneNumber}@c.us`,
+    deliveryChatId: '900000000001@lid',
+    canonicalWid: `${phoneNumber}@c.us`,
+    mentionWid: `${phoneNumber}@s.whatsapp.net`,
+    addressBookWid: `${phoneNumber}@c.us`,
+    phoneWid: `${phoneNumber}@c.us`,
+    phoneNumber,
+    lidWid: '900000000001@lid',
+    phoneWids: [`${phoneNumber}@c.us`],
+    lidWids: ['900000000001@lid'],
+    aliases: [`${phoneNumber}@c.us`, '900000000001@lid'],
+    dedupeKey: 'identity:identity-1'
+  };
+}
+
+class MemoryReceiptStore implements TopomareMfaWhatsappReceiptStore {
+  private readonly rows = new Map<string, {
+    fingerprintKeyNamespace: string;
+    fingerprintKeyId: string;
+    recipientHmac: string;
+    payloadHmac: string;
+    state: 'PROCESSING' | 'SENT' | 'FAILED' | 'AMBIGUOUS';
+    claimToken: string;
+    failureCode?: string | undefined;
+    providerReceiptHmac?: string | undefined;
+  }>();
+  claimInputs: Array<Parameters<TopomareMfaWhatsappReceiptStore['claim']>[0]> = [];
+  completed: Array<Parameters<TopomareMfaWhatsappReceiptStore['complete']>[0]> = [];
+  failed: Array<Parameters<TopomareMfaWhatsappReceiptStore['fail']>[0]> = [];
+  newAdmissions = 0;
+  claimError: Error | undefined;
+
+  async claim(input: Parameters<TopomareMfaWhatsappReceiptStore['claim']>[0]): Promise<TopomareMfaWhatsappClaim> {
+    this.claimInputs.push(input);
+    if (this.claimError) throw this.claimError;
+    const existing = this.rows.get(input.challengeHmac);
+    if (existing) {
+      if (
+        existing.fingerprintKeyNamespace !== input.fingerprintKeyNamespace
+        || existing.fingerprintKeyId !== input.fingerprintKeyId
+        || existing.recipientHmac !== input.recipientHmac
+        || existing.payloadHmac !== input.payloadHmac
+      ) {
+        throw new TopomareMfaWhatsappReplayConflictError();
+      }
+      if (existing.state === 'SENT' && existing.providerReceiptHmac) {
+        return { status: 'SENT' };
+      }
+      if (existing.state === 'FAILED' || existing.state === 'AMBIGUOUS') {
+        return { status: existing.state, failureCode: existing.failureCode ?? 'failed' };
+      }
+      return { status: 'IN_PROGRESS' };
+    }
+    const claimToken = `claim-${this.rows.size + 1}`;
+    this.rows.set(input.challengeHmac, {
+      fingerprintKeyNamespace: input.fingerprintKeyNamespace,
+      fingerprintKeyId: input.fingerprintKeyId,
+      recipientHmac: input.recipientHmac,
+      payloadHmac: input.payloadHmac,
+      state: 'PROCESSING',
+      claimToken
+    });
+    this.newAdmissions += 1;
+    return { status: 'CLAIMED', claimToken };
+  }
+
+  async complete(input: Parameters<TopomareMfaWhatsappReceiptStore['complete']>[0]): Promise<void> {
+    this.completed.push(input);
+    const row = this.rows.get(input.challengeHmac);
+    if (!row || row.claimToken !== input.claimToken || row.payloadHmac !== input.payloadHmac) {
+      throw new Error('claim mismatch');
+    }
+    row.state = 'SENT';
+    row.providerReceiptHmac = input.providerReceiptHmac;
+  }
+
+  async fail(input: Parameters<TopomareMfaWhatsappReceiptStore['fail']>[0]): Promise<void> {
+    this.failed.push(input);
+    const row = this.rows.get(input.challengeHmac);
+    if (!row || row.claimToken !== input.claimToken || row.payloadHmac !== input.payloadHmac) return;
+    row.state = input.state;
+    row.failureCode = input.failureCode;
+  }
+}

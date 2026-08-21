@@ -511,7 +511,7 @@ func TestSQLRequiredCreatorLegacyClaimBindsIdentityAndPreservesFrozenProvider(t 
 		rpc.RequiredGroupCreatorAddCreateOrRearm,
 		child,
 		identityID,
-		"351928338869@s.whatsapp.net",
+		"351900000001@s.whatsapp.net",
 		payload,
 		"new-secret",
 	)
@@ -605,7 +605,7 @@ func TestSQLRequiredCreatorExactLegacySchemaMigratesAndRecoversClaimEndToEnd(t *
 		rpc.RequiredGroupCreatorAddRearmExistingOnly,
 		child,
 		identityID,
-		"351928338869@s.whatsapp.net",
+		"351900000001@s.whatsapp.net",
 		payload,
 		"rotated-secret",
 	)
@@ -642,7 +642,7 @@ func TestSQLRequiredCreatorExactLegacySchemaMigratesAndRecoversClaimEndToEnd(t *
 		t.Fatalf("execute/complete migrated claim = %#v, %v", result, err)
 	}
 	replayed, err := registry.ClaimRequiredCreatorAdd(
-		ctx, "account", key, rpc.RequiredGroupCreatorAddCreateOrRearm, child, identityID, "351928338869@s.whatsapp.net", payload, "unused",
+		ctx, "account", key, rpc.RequiredGroupCreatorAddCreateOrRearm, child, identityID, "351900000001@s.whatsapp.net", payload, "unused",
 	)
 	if err != nil || replayed.State != "completed" || replayed.ExecutionAuthorized ||
 		replayed.Response.Status != "added" || replayed.Response.ProviderWID != frozenProvider {
@@ -670,7 +670,7 @@ func TestSQLRequiredCreatorLegacyPostFenceRowsRemainUnbound(t *testing.T) {
 	state.mu.Unlock()
 	payload := requiredCreatorAddPayloadSHA256(child, identityID)
 	executing, err := registry.ClaimRequiredCreatorAdd(
-		ctx, "account", key, rpc.RequiredGroupCreatorAddRearmExistingOnly, child, identityID, "351928338869@s.whatsapp.net", payload, "unused",
+		ctx, "account", key, rpc.RequiredGroupCreatorAddRearmExistingOnly, child, identityID, "351900000001@s.whatsapp.net", payload, "unused",
 	)
 	if err != nil || executing.State != "executing" || executing.CreatorIdentityID != "" ||
 		executing.ExecutionAuthorized {
@@ -691,7 +691,7 @@ func TestSQLRequiredCreatorLegacyPostFenceRowsRemainUnbound(t *testing.T) {
 	state.receipts[stateKey] = persisted
 	state.mu.Unlock()
 	completed, err := registry.ClaimRequiredCreatorAdd(
-		ctx, "account", key, rpc.RequiredGroupCreatorAddRearmExistingOnly, child, identityID, "351928338869@s.whatsapp.net", payload, "unused-two",
+		ctx, "account", key, rpc.RequiredGroupCreatorAddRearmExistingOnly, child, identityID, "351900000001@s.whatsapp.net", payload, "unused-two",
 	)
 	if err != nil || completed.State != "completed" || completed.CreatorIdentityID != "" ||
 		completed.Response.ProviderWID != frozenProvider || completed.Response.Status != "invited" {

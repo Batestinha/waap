@@ -11,6 +11,7 @@ import re
 import stat
 import subprocess
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, NoReturn
 from urllib.parse import urlsplit
@@ -27,6 +28,14 @@ COMPOSE_INTERPOLATION_RE = re.compile(
 )
 IMAGE_ID_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 SOURCE_COMMIT_RE = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
+EXTERNAL_RECEIPT_COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
+EXTERNAL_RECEIPT_RELEASE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{2,127}$")
+EXTERNAL_RECEIPT_VERSION_RE = re.compile(
+    r"^[1-9][0-9]*\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9.-]+)?$"
+)
+EXTERNAL_RECEIPT_TIMESTAMP_RE = re.compile(
+    r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z$"
+)
 REGISTRY_DIGEST_RE = re.compile(
     r"^[a-z0-9.-]+(?::[0-9]+)?/[a-z0-9._/-]+@sha256:[0-9a-f]{64}$"
 )
@@ -875,7 +884,7 @@ def render_and_validate_account_compose(
     project_name: str,
     environment: dict[str, str],
     expected_identity: tuple[str, str, str],
-) -> None:
+) -> dict[str, Any]:
     render_command = canonical_account_compose_argv(
         repo_root,
         env_path,
@@ -912,6 +921,7 @@ def render_and_validate_account_compose(
             fail(f"Rendered account bot {name} does not match the reviewed env file.")
     if bot_environment.get("WABP_MANAGED_RUNTIME_LAUNCH_MODE") != "release":
         fail("Rendered account bot must use release managed-runtime mode.")
+    return rendered
 
 
 def run_or_fail(command: list[str], repo_root: Path, environment: dict[str, str]) -> None:
@@ -1019,6 +1029,45 @@ def write_new_manifest(path: Path, content: bytes) -> None:
             os.fsync(output.fileno())
     except OSError as error:
         fail(f"Refusing to overwrite or unable to create manifest {path}: {error}")
+
+
+def write_new_group_readable_receipt(
+    path: Path,
+    content: bytes,
+    owner_uid: int,
+    group_gid: int,
+) -> None:
+    descriptor: int | None = None
+    created = False
+    try:
+        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o400)
+        created = True
+        os.fchown(descriptor, owner_uid, group_gid)
+        os.fchmod(descriptor, 0o440)
+        with os.fdopen(descriptor, "wb") as output:
+            descriptor = None
+            output.write(content)
+            output.flush()
+            os.fsync(output.fileno())
+        metadata = path.lstat()
+        if (
+            not stat.S_ISREG(metadata.st_mode)
+            or metadata.st_nlink != 1
+            or stat.S_IMODE(metadata.st_mode) != 0o440
+            or metadata.st_uid != owner_uid
+            or metadata.st_gid != group_gid
+            or metadata.st_size != len(content)
+        ):
+            raise OSError("created receipt metadata does not match the runtime contract")
+    except OSError as error:
+        if descriptor is not None:
+            os.close(descriptor)
+        if created:
+            try:
+                path.unlink()
+            except OSError:
+                pass
+        fail(f"Refusing to overwrite or unable to install MFA receipt {path}: {error}")
 
 
 def record_command(args: argparse.Namespace) -> None:
@@ -1310,6 +1359,541 @@ def account_run_command(args: argparse.Namespace) -> None:
         fail(f"Could not execute account runtime operator command {command[0]!r}: {error}")
 
 
+def strict_private_host_secret(
+    account_values: dict[str, str],
+    name: str,
+    expected_owner_uid: int,
+    expected_group_gid: int,
+) -> Path:
+    raw = required_account_value(account_values, name)
+    path_value = Path(raw)
+    if not path_value.is_absolute() or os.path.normpath(raw) != raw:
+        fail(f"{name} must be one exact absolute host file path.")
+    try:
+        metadata = path_value.lstat()
+    except OSError as error:
+        fail(f"Cannot inspect {name} at {path_value}: {error}")
+    if (
+        stat.S_ISLNK(metadata.st_mode)
+        or not stat.S_ISREG(metadata.st_mode)
+        or metadata.st_nlink != 1
+        or stat.S_IMODE(metadata.st_mode) != 0o440
+        or metadata.st_uid != expected_owner_uid
+        or metadata.st_gid != expected_group_gid
+        or not 16 <= metadata.st_size <= 8_193
+    ):
+        fail(f"{name} must be one bounded private regular non-symlink host file.")
+    return path_value
+
+
+def read_stable_private_host_secret(
+    path_value: Path,
+    name: str,
+    expected_owner_uid: int,
+    expected_group_gid: int,
+) -> str:
+    descriptor: int | None = None
+    try:
+        path_metadata = path_value.lstat()
+        descriptor = os.open(
+            path_value,
+            os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0),
+        )
+        before = os.fstat(descriptor)
+        if (
+            before.st_dev != path_metadata.st_dev
+            or before.st_ino != path_metadata.st_ino
+            or not stat.S_ISREG(before.st_mode)
+            or before.st_nlink != 1
+            or stat.S_IMODE(before.st_mode) != 0o440
+            or before.st_uid != expected_owner_uid
+            or before.st_gid != expected_group_gid
+            or not 16 <= before.st_size <= 8_193
+        ):
+            fail(f"{name} changed or became unsafe before it could be read.")
+        chunks: list[bytes] = []
+        remaining = 8_194
+        while remaining > 0:
+            chunk = os.read(descriptor, remaining)
+            if not chunk:
+                break
+            chunks.append(chunk)
+            remaining -= len(chunk)
+        payload = b"".join(chunks)
+        after = os.fstat(descriptor)
+        if (
+            len(payload) != before.st_size
+            or after.st_dev != before.st_dev
+            or after.st_ino != before.st_ino
+            or after.st_size != before.st_size
+            or after.st_mtime_ns != before.st_mtime_ns
+            or after.st_ctime_ns != before.st_ctime_ns
+        ):
+            fail(f"{name} changed while it was being read.")
+        try:
+            decoded = payload.decode("utf-8")
+        except UnicodeDecodeError:
+            fail(f"{name} contains invalid UTF-8 bytes.")
+        value = decoded[:-1] if decoded.endswith("\n") else decoded
+        if (
+            value.strip() != value
+            or not 16 <= len(value) <= 8_192
+            or any(character in value for character in ("\r", "\n", "\0"))
+        ):
+            fail(f"{name} contains invalid secret bytes.")
+        return value
+    except OSError as error:
+        fail(f"Cannot read {name} at {path_value}: {error}")
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
+
+
+def mfa_sender_configuration(
+    account_values: dict[str, str], output_path: Path, release_mode: str
+) -> dict[str, Any]:
+    config_gid_raw = required_account_value(
+        account_values, "TOPOMARE_MFA_WHATSAPP_CONFIG_GID"
+    )
+    if not re.fullmatch(r"[1-9][0-9]*", config_gid_raw):
+        fail("TOPOMARE_MFA_WHATSAPP_CONFIG_GID must be a positive numeric group ID.")
+    config_gid = int(config_gid_raw, 10)
+    if config_gid > 2_147_483_647 or config_gid == 65_534:
+        fail("TOPOMARE_MFA_WHATSAPP_CONFIG_GID is outside the allowed group-ID range.")
+    expected_owner_uid = 0 if release_mode == "production" else os.geteuid()
+    if release_mode == "production" and config_gid in (0, 1_000):
+        fail(
+            "Production TOPOMARE_MFA_WHATSAPP_CONFIG_GID must be a dedicated "
+            "supplemental group, not root or the image node group."
+        )
+    piwigo_gid = account_values.get("PIWIGO_WABP_CONFIG_GID", "").strip()
+    if piwigo_gid and config_gid_raw == piwigo_gid:
+        fail("TOPOMARE_MFA_WHATSAPP_CONFIG_GID must not reuse PIWIGO_WABP_CONFIG_GID.")
+    bearer_file = required_account_value(
+        account_values, "TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_FILE"
+    )
+    if (
+        not Path(bearer_file).is_absolute()
+        or os.path.normpath(bearer_file) != bearer_file
+    ):
+        fail(
+            "TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_FILE must be one exact "
+            "absolute container secret-file path."
+        )
+    if bearer_file != "/run/wabp-topomare-mfa/bearer-token":
+        fail(
+            "TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_FILE must use the dedicated "
+            "receiver-only container mount path."
+        )
+    runtime_receipt_file = required_account_value(
+        account_values, "TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_FILE"
+    )
+    if (
+        not Path(runtime_receipt_file).is_absolute()
+        or os.path.normpath(runtime_receipt_file) != runtime_receipt_file
+        or runtime_receipt_file == bearer_file
+    ):
+        fail(
+            "TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_FILE must be a distinct exact "
+            "absolute container evidence-file path."
+        )
+    if runtime_receipt_file != "/run/wabp-topomare-mfa/runtime-release-receipt.json":
+        fail(
+            "TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_FILE must use the dedicated "
+            "receiver-only container mount path."
+        )
+    fingerprint_key_file = required_account_value(
+        account_values, "TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_FILE"
+    )
+    if (
+        not Path(fingerprint_key_file).is_absolute()
+        or os.path.normpath(fingerprint_key_file) != fingerprint_key_file
+        or fingerprint_key_file in (bearer_file, runtime_receipt_file)
+    ):
+        fail(
+            "TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_FILE must be a distinct "
+            "exact absolute container secret-file path."
+        )
+    if fingerprint_key_file != "/run/wabp-topomare-mfa/fingerprint-key":
+        fail(
+            "TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_FILE must use the dedicated "
+            "receiver-only container mount path."
+        )
+    other_secret_files = {
+        account_values.get("BOT_INTERNAL_ADMIN_TOKEN_FILE", "").strip(),
+        account_values.get(
+            "TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_SECRET_FILE", ""
+        ).strip(),
+        account_values.get("PIWIGO_CALENDAR_PUBLICATION_SECRET_FILE", "").strip(),
+    }
+    other_secret_files.discard("")
+    if bearer_file in other_secret_files or fingerprint_key_file in other_secret_files:
+        fail("Topomare MFA WhatsApp secret files must not reuse another runtime secret path.")
+    bearer_host_file = strict_private_host_secret(
+        account_values,
+        "TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_HOST_FILE",
+        expected_owner_uid,
+        config_gid,
+    )
+    fingerprint_host_file = strict_private_host_secret(
+        account_values,
+        "TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_HOST_FILE",
+        expected_owner_uid,
+        config_gid,
+    )
+    if bearer_host_file == fingerprint_host_file:
+        fail("Topomare MFA WhatsApp bearer and fingerprint host files must be distinct.")
+    receipt_host_file = required_account_value(
+        account_values, "TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_HOST_FILE"
+    )
+    if receipt_host_file != str(output_path):
+        fail(
+            "TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_HOST_FILE must equal the "
+            "exact new --output receipt path."
+        )
+    if output_path.exists() or output_path.is_symlink():
+        fail(f"Refusing to overwrite existing Topomare MFA receipt {output_path}.")
+    if output_path in (bearer_host_file, fingerprint_host_file):
+        fail("Topomare MFA WhatsApp release receipt must not reuse a secret host file.")
+    fingerprint_key = read_stable_private_host_secret(
+        fingerprint_host_file,
+        "TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_HOST_FILE",
+        expected_owner_uid,
+        config_gid,
+    )
+    bearer_token = read_stable_private_host_secret(
+        bearer_host_file,
+        "TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_HOST_FILE",
+        expected_owner_uid,
+        config_gid,
+    )
+    if not re.fullmatch(r"[\x21-\x7e]{16,4096}", bearer_token):
+        fail("TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_HOST_FILE has an invalid token.")
+    if not re.fullmatch(r"[A-Za-z0-9_-]{43,128}", fingerprint_key):
+        fail("TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_HOST_FILE has an invalid key.")
+    broad_secret_values = {
+        account_values.get(name, "").strip()
+        for name in ("BOT_INTERNAL_ADMIN_TOKEN", "SECRET_ENCRYPTION_KEY", "VAULT_TOKEN")
+    }
+    broad_secret_values.discard("")
+    if (
+        bearer_token == fingerprint_key
+        or bearer_token in broad_secret_values
+        or fingerprint_key in broad_secret_values
+    ):
+        fail("Topomare MFA WhatsApp host secrets must be dedicated to one receiver purpose.")
+    fingerprint_key_namespace = "wabp-topomare-mfa-hmac-v1"
+    fingerprint_key_id = hashlib.sha256(
+        f"{fingerprint_key_namespace}\0{fingerprint_key}".encode("utf-8")
+    ).hexdigest()
+    piwigo_config_dir = account_values.get("PIWIGO_WABP_CONFIG_DIR", "").strip()
+    if piwigo_config_dir:
+        piwigo_path = Path(piwigo_config_dir)
+        for secret_path in (bearer_host_file, fingerprint_host_file, output_path):
+            try:
+                secret_path.relative_to(piwigo_path)
+            except ValueError:
+                continue
+            fail("Topomare MFA WhatsApp host files must not live in PIWIGO_WABP_CONFIG_DIR.")
+    host_port = required_account_value(account_values, "ACCOUNT_RUNTIME_HOST_PORT")
+    if host_port != "3220":
+        fail("The attested WABP MFA sender account runtime must use host port 3220.")
+
+    def bounded_integer(name: str, default: int, minimum: int, maximum: int) -> int:
+        raw = account_values.get(name, str(default)).strip()
+        if not re.fullmatch(r"(?:0|[1-9][0-9]*)", raw):
+            fail(f"{name} must be a decimal integer.")
+        value = int(raw, 10)
+        if not minimum <= value <= maximum:
+            fail(f"{name} must be between {minimum} and {maximum}.")
+        return value
+
+    recipient_limit = bounded_integer(
+        "TOPOMARE_MFA_WHATSAPP_RECIPIENT_LIMIT", 5, 1, 1_000
+    )
+    account_limit = bounded_integer(
+        "TOPOMARE_MFA_WHATSAPP_ACCOUNT_LIMIT", 60, 1, 10_000
+    )
+    if account_limit < recipient_limit:
+        fail(
+            "TOPOMARE_MFA_WHATSAPP_ACCOUNT_LIMIT must not be lower than "
+            "TOPOMARE_MFA_WHATSAPP_RECIPIENT_LIMIT."
+        )
+    rate_window_seconds = bounded_integer(
+        "TOPOMARE_MFA_WHATSAPP_RATE_WINDOW_SECONDS", 600, 60, 3_600
+    )
+    send_timeout_ms = bounded_integer(
+        "TOPOMARE_MFA_WHATSAPP_SEND_TIMEOUT_MS", 2_500, 500, 3_000
+    )
+    return {
+        "accountRuntimeHostPort": 3220,
+        "authorization": "bearer-private-file",
+        "bearerTokenFile": bearer_file,
+        "configGroupId": config_gid,
+        "fingerprintKeyId": fingerprint_key_id,
+        "fingerprintKeyNamespace": fingerprint_key_namespace,
+        "fingerprintKeyFile": fingerprint_key_file,
+        "idempotencyKeyFormat": "base64url-43",
+        "path": "/v1/whatsapp/topomare-login-otp",
+        "purpose": "TOPOMARE_LOGIN_OTP",
+        "rateLimits": {
+            "account": account_limit,
+            "recipient": recipient_limit,
+            "windowSeconds": rate_window_seconds,
+        },
+        "requestSchemaVersion": 1,
+        "runtimeReceiptFile": runtime_receipt_file,
+        "runtimeBindingId": required_account_value(
+            account_values, "RUNTIME_BINDING_ID"
+        ),
+        "sendTimeoutMs": send_timeout_ms,
+        "successStatus": 204,
+        "whatsAppAccountId": required_account_value(
+            account_values, "WHATSAPP_ACCOUNT_ID"
+        ),
+        "whatsAppSessionId": required_account_value(
+            account_values, "WHATSAPP_SESSION_ID"
+        ),
+    }
+
+
+def validate_mfa_sender_compose_mounts(
+    rendered: dict[str, Any], account_values: dict[str, str]
+) -> None:
+    services = rendered.get("services")
+    if not isinstance(services, dict):
+        fail("Account Compose render has no services for MFA mount validation.")
+    expected = {
+        "/run/wabp-topomare-mfa/bearer-token": account_values[
+            "TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_HOST_FILE"
+        ],
+        "/run/wabp-topomare-mfa/fingerprint-key": account_values[
+            "TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_HOST_FILE"
+        ],
+        "/run/wabp-topomare-mfa/runtime-release-receipt.json": account_values[
+            "TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_HOST_FILE"
+        ],
+    }
+    config_gid = account_values["TOPOMARE_MFA_WHATSAPP_CONFIG_GID"]
+    for service_name, service in services.items():
+        if not isinstance(service, dict):
+            fail(f"Rendered account service {service_name} is invalid.")
+        environment = environment_map(service, service_name)
+        mfa_environment = {
+            name for name in environment if name.startswith("TOPOMARE_MFA_WHATSAPP_")
+        }
+        volumes = service.get("volumes", [])
+        if not isinstance(volumes, list):
+            fail(f"Rendered account service {service_name} volumes are invalid.")
+        receiver_mount_entries = [
+            volume
+            for volume in volumes
+            if isinstance(volume, dict) and volume.get("target") in expected
+        ]
+        receiver_mounts = {
+            volume.get("target"): volume for volume in receiver_mount_entries
+        }
+        group_add = service.get("group_add", [])
+        if not isinstance(group_add, list):
+            fail(f"Rendered account service {service_name} group_add is invalid.")
+        receiver_group_present = config_gid in {str(value) for value in group_add}
+        if service_name != "bot":
+            if receiver_mounts or mfa_environment or receiver_group_present:
+                fail(
+                    f"Rendered account service {service_name} must not receive "
+                    "Topomare MFA configuration or mounts."
+                )
+            continue
+        if not receiver_group_present:
+            fail("Rendered account bot does not have the dedicated MFA configuration group.")
+        expected_environment = {
+            "TOPOMARE_MFA_WHATSAPP_CONFIG_GID": config_gid,
+            "TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_FILE": (
+                "/run/wabp-topomare-mfa/bearer-token"
+            ),
+            "TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_FILE": (
+                "/run/wabp-topomare-mfa/fingerprint-key"
+            ),
+            "TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_FILE": (
+                "/run/wabp-topomare-mfa/runtime-release-receipt.json"
+            ),
+            "TOPOMARE_MFA_WHATSAPP_RECIPIENT_LIMIT": account_values.get(
+                "TOPOMARE_MFA_WHATSAPP_RECIPIENT_LIMIT", "5"
+            ),
+            "TOPOMARE_MFA_WHATSAPP_ACCOUNT_LIMIT": account_values.get(
+                "TOPOMARE_MFA_WHATSAPP_ACCOUNT_LIMIT", "60"
+            ),
+            "TOPOMARE_MFA_WHATSAPP_RATE_WINDOW_SECONDS": account_values.get(
+                "TOPOMARE_MFA_WHATSAPP_RATE_WINDOW_SECONDS", "600"
+            ),
+            "TOPOMARE_MFA_WHATSAPP_SEND_TIMEOUT_MS": account_values.get(
+                "TOPOMARE_MFA_WHATSAPP_SEND_TIMEOUT_MS", "2500"
+            ),
+        }
+        if mfa_environment != set(expected_environment):
+            fail("Rendered account bot MFA receiver environment is not exact.")
+        if any(
+            environment.get(name) != value
+            for name, value in expected_environment.items()
+        ):
+            fail("Rendered account bot does not have the exact MFA receiver environment.")
+        if (
+            len(receiver_mount_entries) != len(expected)
+            or set(receiver_mounts) != set(expected)
+        ):
+            fail("Rendered account bot does not have the exact three MFA mounts.")
+        for target, source in expected.items():
+            mount = receiver_mounts[target]
+            bind = mount.get("bind")
+            if (
+                mount.get("type") != "bind"
+                or mount.get("source") != source
+                or mount.get("read_only") is not True
+                or not isinstance(bind, dict)
+                or bind.get("create_host_path") is not False
+            ):
+                fail(f"Rendered account bot MFA mount {target} is not exact and read-only.")
+
+
+def validate_mfa_delivery_url(value: str) -> str:
+    expected = (
+        "https://mfa-delivery.internal.topomare.de:8443"
+        "/v1/whatsapp/topomare-login-otp"
+    )
+    if value != expected:
+        fail(f"Topomare MFA WhatsApp delivery URL must be exactly {expected}.")
+    try:
+        parsed = urlsplit(value)
+    except ValueError as error:
+        fail(f"Topomare MFA WhatsApp delivery URL is invalid: {error}")
+    if (
+        parsed.scheme != "https"
+        or not parsed.hostname
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.path != "/v1/whatsapp/topomare-login-otp"
+        or parsed.query
+        or parsed.fragment
+    ):
+        fail(
+            "Topomare MFA WhatsApp delivery URL must be one private HTTPS URL "
+            "with the exact /v1/whatsapp/topomare-login-otp path."
+        )
+    return value
+
+
+def mfa_sender_receipt_command(args: argparse.Namespace) -> None:
+    repo_root = args.repo_root.resolve()
+    output_path = args.output.resolve()
+    payload, file_digest, release_env = verify_manifest(
+        args.manifest.resolve(),
+        repo_root,
+        required_mode=args.mode,
+        expected_manifest_digest=args.manifest_sha256,
+    )
+    if not EXTERNAL_RECEIPT_COMMIT_RE.fullmatch(payload["sourceCommit"]):
+        fail("Topomare external runtime receipts require a 40-hex source commit.")
+    if not EXTERNAL_RECEIPT_RELEASE_ID_RE.fullmatch(args.release_id):
+        fail("Topomare external runtime release ID is invalid.")
+    if not EXTERNAL_RECEIPT_VERSION_RE.fullmatch(args.version):
+        fail("Topomare external runtime release version is invalid.")
+    generated_at = args.generated_at or (
+        datetime.now(timezone.utc)
+        .isoformat(timespec="milliseconds")
+        .replace("+00:00", "Z")
+    )
+    if not EXTERNAL_RECEIPT_TIMESTAMP_RE.fullmatch(generated_at):
+        fail("Topomare external runtime generatedAt must be an exact millisecond UTC timestamp.")
+    try:
+        if (
+            datetime.fromisoformat(generated_at.replace("Z", "+00:00"))
+            .isoformat(timespec="milliseconds")
+            .replace("+00:00", "Z")
+            != generated_at
+        ):
+            fail("Topomare external runtime generatedAt is not canonical.")
+    except ValueError as error:
+        fail(f"Topomare external runtime generatedAt is invalid: {error}")
+
+    env_path = strict_account_env_path(repo_root, args.env_file)
+    account_values = parse_account_env(env_path)
+    project_name, session_id, binding_id, account_id = validate_account_env(
+        account_values
+    )
+    release_env["WABP_RELEASE_IMAGE_MANIFEST"] = str(args.manifest.resolve())
+    release_env["WABP_RELEASE_IMAGE_MANIFEST_SHA256"] = file_digest
+    release_env["WABP_RELEASE_MODE"] = payload["mode"]
+    release_env["WABP_RELEASE_SOURCE_COMMIT"] = payload["sourceCommit"]
+    release_env["WABP_MANAGED_RUNTIME_LAUNCH_MODE"] = "release"
+    release_env["BOT_ENV_FILE"] = env_path.name
+    release_env["COMPOSE_PROJECT_NAME"] = project_name
+    release_env["WHATSAPP_SESSION_ID"] = session_id
+    release_env["RUNTIME_BINDING_ID"] = binding_id
+    release_env["WHATSAPP_ACCOUNT_ID"] = account_id
+    environment = account_compose_environment(repo_root, release_env, account_values)
+    configuration = mfa_sender_configuration(
+        account_values, output_path, payload["mode"]
+    )
+    rendered = render_and_validate_account_compose(
+        payload,
+        repo_root,
+        env_path,
+        project_name,
+        environment,
+        (session_id, binding_id, account_id),
+    )
+    validate_mfa_sender_compose_mounts(rendered, account_values)
+    configuration_sha256 = hashlib.sha256(
+        canonical_json_bytes(configuration)
+    ).hexdigest()
+    artifact_sha256 = file_digest.removeprefix("sha256:")
+    body: dict[str, Any] = {
+        "schemaVersion": 1,
+        "kind": "topomare-external-runtime-release",
+        "component": "wabp-mfa-sender",
+        "releaseId": args.release_id,
+        "sourceCommit": payload["sourceCommit"],
+        "version": args.version,
+        "loopbackOrigin": "http://127.0.0.1:3220",
+        "readinessHost": "wabp-runtime.loopback.topomare.de",
+        "readinessPath": "/.well-known/topomare-mfa-runtime-readiness",
+        "artifactSha256": artifact_sha256,
+        "configurationSha256": configuration_sha256,
+        "componentEvidence": {
+            "deliveryUrl": validate_mfa_delivery_url(args.delivery_url),
+            "requestSchemaVersion": 1,
+            "purpose": "TOPOMARE_LOGIN_OTP",
+            "authorization": "bearer-private-file",
+            "idempotencyKeyFormat": "base64url-43",
+            "recipientFormat": "e164",
+            "codeFormat": "ascii-8-digits",
+            "expiresInSeconds": 300,
+            "successStatus": 204,
+            "imageManifestSha256": artifact_sha256,
+        },
+        "generatedAt": generated_at,
+    }
+    receipt = {
+        **body,
+        "receiptSha256": hashlib.sha256(canonical_json_bytes(body)).hexdigest(),
+    }
+    write_new_group_readable_receipt(
+        output_path,
+        canonical_manifest_bytes(receipt),
+        0 if payload["mode"] == "production" else os.geteuid(),
+        configuration["configGroupId"],
+    )
+    print(
+        json.dumps(
+            {
+                "receipt": str(output_path),
+                "receiptSha256": receipt["receiptSha256"],
+            },
+            sort_keys=True,
+        )
+    )
+
+
 def path_argument(value: str) -> Path:
     return Path(value)
 
@@ -1396,6 +1980,36 @@ def build_parser() -> argparse.ArgumentParser:
         required=True,
     )
     account_run.set_defaults(handler=account_run_command)
+
+    mfa_sender_receipt = subparsers.add_parser(
+        "mfa-receipt",
+        help=(
+            "Verify one release-managed account runtime and emit the exact "
+            "Topomare WABP MFA sender external-runtime receipt."
+        ),
+    )
+    mfa_sender_receipt.add_argument("--manifest", type=path_argument, required=True)
+    mfa_sender_receipt.add_argument("--mode", choices=MODES, required=True)
+    mfa_sender_receipt.add_argument(
+        "--manifest-sha256",
+        default=os.environ.get("WABP_RELEASE_IMAGE_MANIFEST_SHA256"),
+        help="Detached sha256:<64-hex> WABP image-manifest digest.",
+    )
+    mfa_sender_receipt.add_argument("--repo-root", type=path_argument, default=Path.cwd())
+    mfa_sender_receipt.add_argument("--env-file", type=path_argument, required=True)
+    mfa_sender_receipt.add_argument("--delivery-url", required=True)
+    mfa_sender_receipt.add_argument("--release-id", required=True)
+    mfa_sender_receipt.add_argument(
+        "--version",
+        required=True,
+        help=(
+            "Independently reviewed WABP deployment-release semver bound to the "
+            "attested artifact; it is not inferred from package.json."
+        ),
+    )
+    mfa_sender_receipt.add_argument("--generated-at")
+    mfa_sender_receipt.add_argument("--output", type=path_argument, required=True)
+    mfa_sender_receipt.set_defaults(handler=mfa_sender_receipt_command)
     return parser
 
 

@@ -38,8 +38,13 @@ describe('operator console container runtime catalog', () => {
     const compose = readFileSync(path.join(process.cwd(), 'docker-compose.yml'), 'utf8');
     const supplementalGroup = '- "${PIWIGO_WABP_CONFIG_GID:?PIWIGO_WABP_CONFIG_GID is required for Gallery integration secret-file access}"';
 
-    expect(compose).toContain(`  bot:\n    <<: *wa-bot-app\n    group_add:\n      ${supplementalGroup}`);
+    expect(compose).toContain(
+      `      TOPOMARE_MFA_WHATSAPP_SEND_TIMEOUT_MS: \${TOPOMARE_MFA_WHATSAPP_SEND_TIMEOUT_MS:-2500}\n`
+      + `    group_add:\n      ${supplementalGroup}`
+    );
     expect(compose).toContain(`  worker:\n    <<: *wa-bot-app\n    group_add:\n      ${supplementalGroup}`);
+    expect(compose).toContain('- "${TOPOMARE_MFA_WHATSAPP_CONFIG_GID:-1000}"');
+    expect(compose.match(/TOPOMARE_MFA_WHATSAPP_CONFIG_GID/g)).toHaveLength(2);
   });
 
   it('publishes the account runtime only through an explicit loopback host listener', () => {
@@ -1010,6 +1015,55 @@ describe('operator console container runtime catalog', () => {
     });
   });
 
+  it('keeps receiver-only MFA files on the selected account runtime when process env names a sender', async () => {
+    const commands: Array<{ command: string; args: string[]; env?: NodeJS.ProcessEnv }> = [];
+    const senderValues = {
+      TOPOMARE_MFA_WHATSAPP_CONFIG_GID: '1002',
+      TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_HOST_FILE: '/run/operator-secrets/sender-bearer',
+      TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_HOST_FILE: '/run/operator-secrets/sender-fingerprint',
+      TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_HOST_FILE: '/run/operator-evidence/sender-receipt.json',
+      TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_FILE: '/run/wabp-topomare-mfa/bearer-token',
+      TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_FILE: '/run/wabp-topomare-mfa/fingerprint-key',
+      TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_FILE: '/run/wabp-topomare-mfa/runtime-release-receipt.json'
+    } as const;
+    for (const [name, value] of Object.entries(senderValues)) vi.stubEnv(name, value);
+    const senderEnv = [
+      'WHATSAPP_SESSION_ID=session-sender',
+      'RUNTIME_BINDING_ID=binding-sender',
+      'WHATSAPP_ACCOUNT_ID=account-sender',
+      'APP_PORT=3220',
+      'ACCOUNT_RUNTIME_HOST_PORT=3220',
+      'APP_BASE_URL=http://localhost:3220',
+      ...Object.entries(senderValues).map(([name, value]) => `${name}=${value}`),
+      ''
+    ].join('\n');
+    const { accountRuntimes, repoRoot } = fixtureInstances({
+      envFile: '.env.sender',
+      envText: senderEnv,
+      healthResponding: async () => false,
+      spawnProcess: recordingSpawn(commands)
+    });
+    writeFileSync(path.join(repoRoot, '.env.other'), [
+      'WHATSAPP_SESSION_ID=session-other',
+      'RUNTIME_BINDING_ID=binding-other',
+      'WHATSAPP_ACCOUNT_ID=account-other',
+      'APP_PORT=3221',
+      'ACCOUNT_RUNTIME_HOST_PORT=3221',
+      'APP_BASE_URL=http://localhost:3221',
+      ''
+    ].join('\n'), 'utf8');
+
+    await accountRuntimes.restartBot('.env.sender');
+    await waitFor(() => commands.length === 1);
+    await accountRuntimes.restartBot('.env.other');
+    await waitFor(() => commands.length === 2);
+
+    expect(commands[0]?.env).toMatchObject(senderValues);
+    for (const name of Object.keys(senderValues)) {
+      expect(commands[1]?.env?.[name]).toBe('');
+    }
+  });
+
   it('recreates release runtimes without a tag, pull, or build fallback', async () => {
     stubManagedRuntimeRelease();
     const commands: Array<{ command: string; args: string[]; env?: NodeJS.ProcessEnv }> = [];
@@ -1499,6 +1553,52 @@ describe('operator console container runtime catalog', () => {
 
     expect(db.state.whatsAppAccounts).toEqual([]);
     expect(db.state.whatsAppSessions).toEqual([]);
+  });
+
+  it('rejects account deletion before runtime or env mutation when MFA evidence exists', async () => {
+    const repoRoot = makeTempDir();
+    const envPath = path.join(repoRoot, '.env.bot-a');
+    writeFileSync(path.join(repoRoot, '.env'), 'WHATSAPP_ACCOUNT_ID=operator-console\nAPP_PORT=3000\n', 'utf8');
+    writeFileSync(envPath, [
+      'WHATSAPP_SESSION_ID=session-a',
+      'RUNTIME_BINDING_ID=binding-a',
+      'WHATSAPP_ACCOUNT_ID=wa-account-a',
+      'APP_PORT=3220',
+      'ACCOUNT_RUNTIME_HOST_PORT=3220'
+    ].join('\n'), 'utf8');
+    const db = fakeDb({
+      whatsAppAccounts: [{ id: 'wa-account-a', displayName: 'MFA sender' }],
+      mfaEvidenceAccountIds: ['wa-account-a']
+    });
+    db.state.whatsAppSessions.push({
+      id: 'session-a',
+      displayName: null,
+      state: 'DISCONNECTED',
+      whatsAppAccountId: 'wa-account-a'
+    });
+    db.state.runtimeBindings.push({
+      id: 'binding-a',
+      whatsAppSessionId: 'session-a',
+      whatsAppAccountId: 'wa-account-a',
+      envFile: '.env.bot-a',
+      appPort: 3220
+    });
+    const config = loadOperatorConsoleConfig({
+      repoRoot,
+      env: { OPERATOR_CONSOLE_HOST: '127.0.0.1' } as NodeJS.ProcessEnv
+    });
+    const accountRuntimes = new OperatorConsoleAccountRuntimeService(config, {
+      db: db as never,
+      healthResponding: async () => false
+    });
+
+    await expect(accountRuntimes.deleteWhatsAppAccount('wa-account-a', { confirm: true }))
+      .rejects.toThrow('durable Topomare MFA delivery evidence must be retained');
+
+    expect(existsSync(envPath)).toBe(true);
+    expect(db.state.deletedRuntimeBindingIds).toEqual([]);
+    expect(db.state.whatsAppAccounts).toHaveLength(1);
+    expect(db.state.whatsAppSessions).toHaveLength(1);
   });
 
   it('performs no account deletion side effects when plugin removal wins the lifecycle lock race', async () => {
@@ -2288,6 +2388,7 @@ function fakeDb(seed: {
     configJson: Record<string, unknown>;
     updatedAt: Date;
   }> | undefined;
+  mfaEvidenceAccountIds?: string[] | undefined;
 } = {}) {
   const state: {
     runtimeBindingConfig: typeof seed.runtimeBindingConfig;
@@ -2362,6 +2463,7 @@ function fakeDb(seed: {
       configJson: Record<string, unknown>;
       updatedAt: Date;
     }>;
+    mfaEvidenceAccountIds: string[];
   } = {
     runtimeBindingConfig: seed.runtimeBindingConfig ?? null,
     runtimeSetting: seed.runtimeSetting ?? null,
@@ -2396,7 +2498,8 @@ function fakeDb(seed: {
       removalStateJson: installation.removalStateJson ?? null,
       installedAt: installation.installedAt ?? new Date('2026-06-16T10:00:00Z')
     })),
-    pluginInstances: seed.pluginInstances ?? []
+    pluginInstances: seed.pluginInstances ?? [],
+    mfaEvidenceAccountIds: seed.mfaEvidenceAccountIds ?? []
   };
   const db = {
     state,
@@ -2815,6 +2918,16 @@ function fakeDb(seed: {
         state.pluginInstallations.filter((installation) =>
           !input?.where?.status || installation.status === input.where.status
         )
+    },
+    topomareMfaWhatsappReceipt: {
+      findFirst: async (input: { where: { whatsAppAccountId: string } }) => (
+        state.mfaEvidenceAccountIds.includes(input.where.whatsAppAccountId)
+          ? { id: `mfa-receipt-${input.where.whatsAppAccountId}` }
+          : null
+      )
+    },
+    topomareMfaWhatsappRateWindow: {
+      findFirst: async () => null
     }
   };
   return Object.assign(db, {

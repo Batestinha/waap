@@ -135,6 +135,14 @@ export class IdentityAddressService {
     wid: string,
     providerId: TransportProviderRuntimeId = this.defaultProviderId
   ): Promise<IdentityAddressResolution> {
+    return this.resolveInternal(wid, providerId, false);
+  }
+
+  private async resolveInternal(
+    wid: string,
+    providerId: TransportProviderRuntimeId,
+    sensitive: boolean
+  ): Promise<IdentityAddressResolution> {
     const originalWid = normalizeDeviceWid(wid);
     if (!originalWid || isGroupWid(originalWid)) {
       return unresolvedAddress(originalWid);
@@ -155,7 +163,7 @@ export class IdentityAddressService {
     const exactIdentity = await this.findIdentityWithAliases([originalWid]);
     let observedAliases: string[];
     try {
-      observedAliases = await this.discoverAliases(originalWid);
+      observedAliases = await this.discoverAliases(originalWid, sensitive);
     } catch (error) {
       if (!exactIdentity) {
         throw error;
@@ -233,6 +241,30 @@ export class IdentityAddressService {
       throw new Error('A valid WhatsApp identity reference is required.');
     }
     return this.resolveStableIdentity(wid, providerId);
+  }
+
+  /**
+   * Resolve a credential-delivery reference without logging or propagating the
+   * supplied phone/WID, including through a provider error or Error.cause.
+   */
+  async resolveSensitiveStableIdentityReference(
+    reference: string,
+    providerId: TransportProviderRuntimeId = this.defaultProviderId
+  ): Promise<StableIdentityAddressResolution> {
+    try {
+      const trimmed = reference.trim();
+      const wid = trimmed.includes('@') ? trimmed : identityAddressFromPhone(trimmed);
+      if (!wid) {
+        throw new Error('invalid sensitive identity reference');
+      }
+      const resolution = await this.resolveInternal(wid, providerId, true);
+      if (!resolution.identityId) {
+        throw new Error('unresolved sensitive identity reference');
+      }
+      return resolution as StableIdentityAddressResolution;
+    } catch {
+      throw new Error('Sensitive WhatsApp identity resolution failed.');
+    }
   }
 
   /**
@@ -474,13 +506,20 @@ export class IdentityAddressService {
     return (await this.resolve(wid, providerId)).mentionWid;
   }
 
-  private async discoverAliases(wid: string): Promise<string[]> {
+  private async discoverAliases(wid: string, sensitive = false): Promise<string[]> {
     if (!this.source) {
       throw new Error(`Authoritative WhatsApp provider evidence is unavailable for ${wid}.`);
     }
     try {
       return normalizedAliases([wid, ...await this.source.getContactAliases(wid)]);
     } catch (error) {
+      if (sensitive) {
+        this.logger?.debug(
+          { sensitiveIdentityResolution: true },
+          'Unable to refresh a sensitive WhatsApp identity address'
+        );
+        throw new Error('Unable to refresh a sensitive WhatsApp identity address.');
+      }
       this.logger?.debug({ error, wid }, 'Unable to refresh authoritative WhatsApp identity addresses');
       throw new Error(`Unable to refresh authoritative WhatsApp identity addresses for ${wid}.`, { cause: error });
     }

@@ -1,0 +1,632 @@
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
+import { z } from 'zod';
+import type { AuditLogger } from '../../audit/auditLog';
+import type { StableIdentityAddressResolution } from '../../identity/identityAddressService';
+import type { I18nService } from '../../i18n';
+import type {
+  OutboundSendResult,
+  SendTextOptions,
+  TransportStatusSnapshot
+} from '../../transport/transportTypes';
+import {
+  TOPOMARE_MFA_WHATSAPP_FINGERPRINT_NAMESPACE,
+  topomareMfaWhatsappFingerprintKeyId,
+  type TopomareMfaWhatsappConfig
+} from './config';
+import type {
+  TopomareMfaReleaseBinding,
+  TopomareMfaRuntimeReadiness
+} from './releaseReceipt';
+import {
+  TopomareMfaWhatsappRateLimitError,
+  TopomareMfaWhatsappReplayConflictError,
+  type TopomareMfaWhatsappReceiptStore
+} from './receiptStore';
+
+export const TOPOMARE_MFA_WHATSAPP_PATH = '/v1/whatsapp/topomare-login-otp';
+export const TOPOMARE_MFA_WHATSAPP_BODY_LIMIT_BYTES = 1_024;
+export const TOPOMARE_MFA_WHATSAPP_PURPOSE = 'TOPOMARE_LOGIN_OTP' as const;
+export const TOPOMARE_MFA_WHATSAPP_REQUEST_DEADLINE_MS = 4_500;
+export const TOPOMARE_MFA_WHATSAPP_MESSAGE_LIMIT_BYTES = 512;
+
+const IDEMPOTENCY_KEY_PATTERN = /^[A-Za-z0-9_-]{43}$/u;
+const BEARER_TOKEN_PATTERN = /^[\x21-\x7e]{16,4096}$/u;
+const FINGERPRINT_KEY_PATTERN = /^[A-Za-z0-9_-]{43,128}$/u;
+const TOPOMARE_MFA_MESSAGE_KEY = 'core.mfa.topomareLoginOtp';
+const PROVIDER_MUTATION_RESERVE_MS = 750;
+const MINIMUM_PROVIDER_BUDGET_MS = 250;
+
+export const topomareMfaWhatsappRequestSchema = z.object({
+  schemaVersion: z.literal(1),
+  purpose: z.literal(TOPOMARE_MFA_WHATSAPP_PURPOSE),
+  recipient: z.string().regex(/^\+[1-9][0-9]{6,14}$/u),
+  code: z.string().regex(/^[0-9]{8}$/u),
+  expiresInSeconds: z.literal(300)
+}).strict();
+
+export interface TopomareMfaWhatsappIdentityResolver {
+  resolveSensitiveStableIdentityReference(
+    reference: string,
+    providerId: 'whatsmeow'
+  ): Promise<StableIdentityAddressResolution>;
+}
+
+export interface TopomareMfaWhatsappTransport {
+  isKnownContact(
+    wid: string,
+    options: { requiredProviderId: 'whatsmeow' }
+  ): Promise<boolean>;
+  sendText(chatId: string, text: string, options?: SendTextOptions): Promise<OutboundSendResult>;
+}
+
+export interface TopomareMfaWhatsappServiceOptions {
+  whatsAppAccountId: string;
+  whatsAppSessionId: string;
+  runtimeBindingId: string;
+  config: TopomareMfaWhatsappConfig;
+  receipts: TopomareMfaWhatsappReceiptStore;
+  identities: TopomareMfaWhatsappIdentityResolver;
+  transport: TopomareMfaWhatsappTransport;
+  i18n: Pick<I18nService, 'translatorForIdentity'>;
+  audit: AuditLogger;
+  releaseBinding: TopomareMfaReleaseBinding;
+  now?: (() => Date) | undefined;
+  monotonicNow?: (() => number) | undefined;
+}
+
+export class TopomareMfaWhatsappAuthenticationError extends Error {
+  constructor() {
+    super('Topomare MFA WhatsApp authentication failed.');
+    this.name = 'TopomareMfaWhatsappAuthenticationError';
+  }
+}
+
+export class TopomareMfaWhatsappHttpError extends Error {
+  constructor(
+    readonly statusCode: number,
+    readonly publicCode: string,
+    readonly retryAfterSeconds?: number | undefined
+  ) {
+    super(publicCode);
+    this.name = 'TopomareMfaWhatsappHttpError';
+  }
+}
+
+export async function isTopomareMfaWhatsappTransportReady(input: {
+  status: TransportStatusSnapshot | undefined;
+  matchesExpectedAccount(userWid: string): Promise<boolean>;
+}): Promise<boolean> {
+  const whatsmeow = input.status?.components.find(
+    (component) => component.providerId === 'whatsmeow'
+  );
+  return Boolean(
+    whatsmeow?.ready
+    && whatsmeow.connected
+    && whatsmeow.state === 'ready'
+    && whatsmeow.userWid
+    && await input.matchesExpectedAccount(whatsmeow.userWid)
+  );
+}
+
+export function hasTopomareMfaWhatsappAuthoritativeAccountIdentity(account: {
+  identityId?: string | null | undefined;
+  wid?: string | null | undefined;
+  phoneNumber?: string | null | undefined;
+} | null | undefined): boolean {
+  return Boolean(account && [account.identityId, account.wid, account.phoneNumber]
+    .some((value) => Boolean(value?.trim())));
+}
+
+export class TopomareMfaWhatsappService {
+  private readonly whatsAppAccountId: string;
+  private readonly whatsAppSessionId: string;
+  private readonly runtimeBindingId: string;
+  private readonly expectedBearerSha256: Buffer;
+  private readonly now: () => Date;
+  private readonly monotonicNow: () => number;
+
+  constructor(private readonly options: TopomareMfaWhatsappServiceOptions) {
+    this.whatsAppAccountId = options.whatsAppAccountId.trim();
+    if (!this.whatsAppAccountId) {
+      throw new Error('Topomare MFA WhatsApp delivery requires an account runtime identity.');
+    }
+    this.whatsAppSessionId = options.whatsAppSessionId.trim();
+    this.runtimeBindingId = options.runtimeBindingId.trim();
+    if (!this.whatsAppSessionId || !this.runtimeBindingId) {
+      throw new Error('Topomare MFA WhatsApp delivery requires exact session and runtime identities.');
+    }
+    if (!BEARER_TOKEN_PATTERN.test(options.config.bearerToken)) {
+      throw new Error('Topomare MFA WhatsApp bearer token is invalid.');
+    }
+    if (!FINGERPRINT_KEY_PATTERN.test(options.config.fingerprintKey)) {
+      throw new Error('Topomare MFA WhatsApp fingerprint key is invalid.');
+    }
+    if (
+      options.config.fingerprintKeyNamespace !== TOPOMARE_MFA_WHATSAPP_FINGERPRINT_NAMESPACE
+      || options.config.fingerprintKeyId
+        !== topomareMfaWhatsappFingerprintKeyId(options.config.fingerprintKey)
+    ) {
+      throw new Error('Topomare MFA WhatsApp fingerprint-key namespace binding is invalid.');
+    }
+    this.expectedBearerSha256 = sha256(options.config.bearerToken);
+    this.now = options.now ?? (() => new Date());
+    this.monotonicNow = options.monotonicNow ?? (() => performance.now());
+  }
+
+  authenticate(header: string | string[] | undefined): void {
+    const serialized = typeof header === 'string' ? header : '';
+    const match = /^Bearer ([\x21-\x7e]{16,4096})$/iu.exec(serialized);
+    const candidateSha256 = sha256(match?.[1] ?? 'invalid-bearer-token');
+    if (!match || !timingSafeEqual(candidateSha256, this.expectedBearerSha256)) {
+      throw new TopomareMfaWhatsappAuthenticationError();
+    }
+  }
+
+  releaseReadiness(): TopomareMfaRuntimeReadiness {
+    return this.options.releaseBinding.readiness();
+  }
+
+  beginRequestDeadline(): number {
+    return this.monotonicNow() + TOPOMARE_MFA_WHATSAPP_REQUEST_DEADLINE_MS;
+  }
+
+  async transportReadyBeforeDeadline(
+    check: () => Promise<boolean>,
+    requestDeadlineMs: number
+  ): Promise<boolean> {
+    try {
+      return await runBeforeDeadline(
+        check,
+        requestDeadlineMs - PROVIDER_MUTATION_RESERVE_MS,
+        this.monotonicNow
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  async auditAuthenticatedHttpRejection(
+    failureCode: string,
+    requestDeadlineMs?: number | undefined
+  ): Promise<void> {
+    if (requestDeadlineMs === undefined) {
+      await this.audit({ status: 'http_rejected', failureCode });
+      return;
+    }
+    await this.auditBefore(
+      { status: 'http_rejected', failureCode },
+      requestDeadlineMs
+    );
+  }
+
+  async process(
+    body: unknown,
+    idempotencyKeyHeader: string | string[] | undefined,
+    absoluteRequestDeadlineMs = this.beginRequestDeadline()
+  ): Promise<void> {
+    const requestDeadlineMs = absoluteRequestDeadlineMs;
+    const providerDeadlineMs = requestDeadlineMs - PROVIDER_MUTATION_RESERVE_MS;
+    const providerBudgetAtStartMs = Math.floor(providerDeadlineMs - this.monotonicNow());
+    if (providerBudgetAtStartMs < MINIMUM_PROVIDER_BUDGET_MS) {
+      await this.auditAuthenticatedHttpRejection(
+        'delivery_deadline_exceeded',
+        requestDeadlineMs
+      );
+      throw new TopomareMfaWhatsappHttpError(503, 'service_unavailable');
+    }
+    const providerNotAfter = new Date(
+      this.now().getTime() + providerBudgetAtStartMs
+    );
+    const requestResult = topomareMfaWhatsappRequestSchema.safeParse(body);
+    const idempotencyKey = typeof idempotencyKeyHeader === 'string'
+      && IDEMPOTENCY_KEY_PATTERN.test(idempotencyKeyHeader)
+      ? idempotencyKeyHeader
+      : undefined;
+    if (!requestResult.success || !idempotencyKey) {
+      await this.auditBefore({ status: 'failed', failureCode: 'invalid_request' }, requestDeadlineMs);
+      throw new TopomareMfaWhatsappHttpError(400, 'invalid_request');
+    }
+    const request = requestResult.data;
+    const fingerprints = this.fingerprints(request, idempotencyKey);
+
+    let claim;
+    try {
+      claim = await runBeforeDeadline(() => this.options.receipts.claim({
+        whatsAppAccountId: this.whatsAppAccountId,
+        purpose: TOPOMARE_MFA_WHATSAPP_PURPOSE,
+        fingerprintKeyNamespace: this.options.config.fingerprintKeyNamespace,
+        fingerprintKeyId: this.options.config.fingerprintKeyId,
+        challengeHmac: fingerprints.challengeHmac,
+        recipientHmac: fingerprints.recipientHmac,
+        payloadHmac: fingerprints.payloadHmac,
+        accountRateHmac: fingerprints.accountRateHmac,
+        recipientLimit: this.options.config.recipientLimit,
+        accountLimit: this.options.config.accountLimit,
+        rateWindowMs: this.options.config.rateWindowMs
+      }), providerDeadlineMs, this.monotonicNow);
+    } catch (error) {
+      if (error instanceof TopomareMfaWhatsappReplayConflictError) {
+        await this.auditBefore({
+          ...fingerprints,
+          status: 'divergent_replay',
+          failureCode: 'conflict'
+        }, requestDeadlineMs);
+        throw new TopomareMfaWhatsappHttpError(409, 'conflict');
+      }
+      if (error instanceof TopomareMfaWhatsappRateLimitError) {
+        await this.auditBefore({
+          ...fingerprints,
+          status: 'rate_limited',
+          failureCode: 'rate_limited'
+        }, requestDeadlineMs);
+        throw new TopomareMfaWhatsappHttpError(429, 'rate_limited', error.retryAfterSeconds);
+      }
+      await this.auditBefore({
+        ...fingerprints,
+        status: 'failed',
+        failureCode: 'receipt_unavailable'
+      }, requestDeadlineMs);
+      throw new TopomareMfaWhatsappHttpError(503, 'service_unavailable');
+    }
+
+    if (claim.status === 'SENT') {
+      await this.auditBefore({
+        ...fingerprints,
+        status: 'replayed'
+      }, requestDeadlineMs);
+      return;
+    }
+    if (claim.status === 'IN_PROGRESS') {
+      await this.auditBefore(
+        { ...fingerprints, status: 'in_progress', failureCode: 'in_progress' },
+        requestDeadlineMs
+      );
+      throw new TopomareMfaWhatsappHttpError(425, 'in_progress');
+    }
+    if (claim.status === 'FAILED' || claim.status === 'AMBIGUOUS') {
+      await this.auditBefore({
+        ...fingerprints,
+        status: claim.status === 'FAILED' ? 'failed_replay' : 'ambiguous',
+        failureCode: claim.failureCode
+      }, requestDeadlineMs);
+      throw new TopomareMfaWhatsappHttpError(409, 'conflict');
+    }
+
+    let address: StableIdentityAddressResolution;
+    try {
+      address = await runBeforeDeadline(
+        () => this.options.identities.resolveSensitiveStableIdentityReference(
+          request.recipient,
+          'whatsmeow'
+        ),
+        providerDeadlineMs,
+        this.monotonicNow
+      );
+    } catch (error) {
+      const deadlineExceeded = error instanceof TopomareMfaWhatsappDeadlineError;
+      await this.failClaim(
+        claim.claimToken,
+        fingerprints,
+        'FAILED',
+        deadlineExceeded ? 'delivery_deadline_exceeded' : 'recipient_unavailable',
+        requestDeadlineMs
+      );
+      throw new TopomareMfaWhatsappHttpError(
+        deadlineExceeded ? 503 : 409,
+        deadlineExceeded ? 'service_unavailable' : 'recipient_unavailable'
+      );
+    }
+    fingerprints.identityId = address.identityId;
+    if (address.phoneNumber !== request.recipient.slice(1)) {
+      await this.failClaim(
+        claim.claimToken, fingerprints, 'FAILED', 'recipient_mismatch', requestDeadlineMs
+      );
+      throw new TopomareMfaWhatsappHttpError(409, 'recipient_unavailable');
+    }
+
+    let knownContact: boolean;
+    try {
+      knownContact = await runBeforeDeadline(
+        () => this.options.transport.isKnownContact(address.deliveryChatId, {
+          requiredProviderId: 'whatsmeow'
+        }),
+        providerDeadlineMs,
+        this.monotonicNow
+      );
+    } catch (error) {
+      await this.failClaim(
+        claim.claimToken,
+        fingerprints,
+        'FAILED',
+        error instanceof TopomareMfaWhatsappDeadlineError
+          ? 'delivery_deadline_exceeded'
+          : 'contact_check_failed',
+        requestDeadlineMs
+      );
+      throw new TopomareMfaWhatsappHttpError(503, 'service_unavailable');
+    }
+    if (!knownContact) {
+      await this.failClaim(
+        claim.claimToken, fingerprints, 'FAILED', 'recipient_not_known', requestDeadlineMs
+      );
+      throw new TopomareMfaWhatsappHttpError(409, 'recipient_unavailable');
+    }
+
+    let text: string;
+    try {
+      const translate = await runBeforeDeadline(
+        () => this.options.i18n.translatorForIdentity(address.identityId),
+        providerDeadlineMs,
+        this.monotonicNow
+      );
+      text = translate(TOPOMARE_MFA_MESSAGE_KEY, { code: request.code });
+      if (
+        !text
+        || text === TOPOMARE_MFA_MESSAGE_KEY
+        || occurrences(text, request.code) !== 1
+        || Buffer.byteLength(text, 'utf8') > TOPOMARE_MFA_WHATSAPP_MESSAGE_LIMIT_BYTES
+        || /[\0\r]/u.test(text)
+      ) {
+        throw new Error('Topomare MFA WhatsApp message catalog entry is unavailable.');
+      }
+    } catch (error) {
+      await this.failClaim(
+        claim.claimToken,
+        fingerprints,
+        'FAILED',
+        error instanceof TopomareMfaWhatsappDeadlineError
+          ? 'delivery_deadline_exceeded'
+          : 'message_unavailable',
+        requestDeadlineMs
+      );
+      throw new TopomareMfaWhatsappHttpError(503, 'service_unavailable');
+    }
+
+    const providerBudgetMs = Math.min(
+      this.options.config.sendTimeoutMs,
+      Math.floor(providerDeadlineMs - this.monotonicNow())
+    );
+    if (providerBudgetMs < MINIMUM_PROVIDER_BUDGET_MS) {
+      await this.failClaim(
+        claim.claimToken,
+        fingerprints,
+        'FAILED',
+        'delivery_deadline_exceeded',
+        requestDeadlineMs
+      );
+      throw new TopomareMfaWhatsappHttpError(503, 'service_unavailable');
+    }
+
+    let result: OutboundSendResult;
+    try {
+      result = await runBeforeDeadline(
+        () => this.options.transport.sendText(address.deliveryChatId, text, {
+          idempotencyKey: `topomare-login-otp:v1:${fingerprints.challengeHmac}`,
+          requiredProviderId: 'whatsmeow',
+          requiredRemoteChatId: address.deliveryChatId,
+          waitForServerAck: true,
+          deliveryAckTimeoutMs: providerBudgetMs,
+          requestTimeoutMs: providerBudgetMs,
+          notAfter: providerNotAfter
+        }),
+        providerDeadlineMs,
+        this.monotonicNow
+      );
+    } catch {
+      await this.failClaim(
+        claim.claimToken,
+        fingerprints,
+        'AMBIGUOUS',
+        'provider_outcome_unknown',
+        requestDeadlineMs
+      );
+      throw new TopomareMfaWhatsappHttpError(503, 'service_unavailable');
+    }
+    if (
+      !result.messageId
+      || result.remoteChatId !== address.deliveryChatId
+      || typeof result.ack !== 'number'
+      || result.ack < 1
+    ) {
+      await this.failClaim(
+        claim.claimToken, fingerprints, 'AMBIGUOUS', 'provider_receipt_invalid', requestDeadlineMs
+      );
+      throw new TopomareMfaWhatsappHttpError(503, 'service_unavailable');
+    }
+
+    const providerAcceptedAt = parseAcceptedAt(result.acceptedAt, this.now());
+    if (!providerAcceptedAt) {
+      await this.failClaim(
+        claim.claimToken, fingerprints, 'AMBIGUOUS', 'provider_receipt_invalid', requestDeadlineMs
+      );
+      throw new TopomareMfaWhatsappHttpError(503, 'service_unavailable');
+    }
+    try {
+      const providerReceiptHmac = this.hmac('provider-receipt', result.messageId);
+      await runBeforeDeadline(() => this.options.receipts.complete({
+        whatsAppAccountId: this.whatsAppAccountId,
+        purpose: TOPOMARE_MFA_WHATSAPP_PURPOSE,
+        challengeHmac: fingerprints.challengeHmac,
+        payloadHmac: fingerprints.payloadHmac,
+        claimToken: claim.claimToken,
+        providerReceiptHmac,
+        providerAcceptedAt
+      }), requestDeadlineMs, this.monotonicNow);
+      await this.auditBefore({
+        ...fingerprints,
+        status: 'sent',
+        providerReceiptHmac
+      }, requestDeadlineMs);
+    } catch {
+      await this.failClaim(
+        claim.claimToken,
+        fingerprints,
+        'AMBIGUOUS',
+        'receipt_completion_failed',
+        requestDeadlineMs
+      );
+      throw new TopomareMfaWhatsappHttpError(503, 'service_unavailable');
+    }
+  }
+
+  private fingerprints(
+    request: z.infer<typeof topomareMfaWhatsappRequestSchema>,
+    idempotencyKey: string
+  ): DeliveryFingerprints {
+    return {
+      challengeHmac: this.hmac('challenge', idempotencyKey),
+      recipientHmac: this.hmac('recipient', request.recipient),
+      payloadHmac: this.hmac('payload', [
+        request.schemaVersion,
+        request.purpose,
+        request.recipient,
+        request.code,
+        request.expiresInSeconds,
+        idempotencyKey
+      ].join('\0')),
+      accountRateHmac: this.hmac('account-rate', this.whatsAppAccountId)
+    };
+  }
+
+  private hmac(domain: string, value: string): string {
+    return createHmac('sha256', this.options.config.fingerprintKey)
+      .update(domain, 'utf8')
+      .update('\0', 'utf8')
+      .update(value, 'utf8')
+      .digest('hex');
+  }
+
+  private async failClaim(
+    claimToken: string,
+    fingerprints: DeliveryFingerprints,
+    state: 'FAILED' | 'AMBIGUOUS',
+    failureCode: string,
+    deadlineMs: number
+  ): Promise<void> {
+    await settleBeforeDeadline(() => this.options.receipts.fail({
+      whatsAppAccountId: this.whatsAppAccountId,
+      purpose: TOPOMARE_MFA_WHATSAPP_PURPOSE,
+      challengeHmac: fingerprints.challengeHmac,
+      payloadHmac: fingerprints.payloadHmac,
+      claimToken,
+      state,
+      failureCode
+    }), deadlineMs, this.monotonicNow);
+    await this.auditBefore({
+      ...fingerprints,
+      status: state === 'AMBIGUOUS' ? 'ambiguous' : 'failed',
+      failureCode
+    }, deadlineMs);
+  }
+
+  private async auditBefore(
+    input: Parameters<TopomareMfaWhatsappService['audit']>[0],
+    deadlineMs: number
+  ): Promise<void> {
+    await settleBeforeDeadline(() => this.audit(input), deadlineMs, this.monotonicNow);
+  }
+
+  private async audit(input: {
+    status: string;
+    challengeHmac?: string | undefined;
+    recipientHmac?: string | undefined;
+    payloadHmac?: string | undefined;
+    identityId?: string | undefined;
+    failureCode?: string | undefined;
+    providerReceiptHmac?: string | undefined;
+  }): Promise<void> {
+    await this.options.audit.record({
+      action: input.status === 'sent' || input.status === 'replayed'
+        ? 'topomare.mfaWhatsapp.delivered'
+        : 'topomare.mfaWhatsapp.deliveryRejected',
+      targetJson: {
+        purpose: TOPOMARE_MFA_WHATSAPP_PURPOSE,
+        whatsAppAccountHmac: this.hmac('audit-whatsapp-account', this.whatsAppAccountId),
+        whatsAppSessionHmac: this.hmac('audit-whatsapp-session', this.whatsAppSessionId),
+        runtimeBindingHmac: this.hmac('audit-runtime-binding', this.runtimeBindingId),
+        ...(input.identityId
+          ? { identityHmac: this.hmac('audit-resolved-identity', input.identityId) }
+          : {}),
+        ...(input.challengeHmac ? { challengeHmac: input.challengeHmac } : {}),
+        ...(input.recipientHmac ? { recipientHmac: input.recipientHmac } : {}),
+        ...(input.payloadHmac ? { payloadHmac: input.payloadHmac } : {})
+      },
+      metadataJson: {
+        status: input.status,
+        providerId: 'whatsmeow',
+        ...(input.failureCode ? { failureCode: input.failureCode } : {}),
+        ...(input.providerReceiptHmac ? { providerReceiptHmac: input.providerReceiptHmac } : {})
+      }
+    }).catch(() => undefined);
+  }
+}
+
+interface DeliveryFingerprints {
+  challengeHmac: string;
+  recipientHmac: string;
+  payloadHmac: string;
+  accountRateHmac: string;
+  identityId?: string | undefined;
+}
+
+function sha256(value: string): Buffer {
+  return createHash('sha256').update(value, 'utf8').digest();
+}
+
+function occurrences(value: string, needle: string): number {
+  let count = 0;
+  let offset = 0;
+  while ((offset = value.indexOf(needle, offset)) !== -1) {
+    count += 1;
+    offset += needle.length;
+  }
+  return count;
+}
+
+class TopomareMfaWhatsappDeadlineError extends Error {}
+
+async function runBeforeDeadline<T>(
+  operation: () => Promise<T>,
+  deadlineMs: number,
+  monotonicNow: () => number
+): Promise<T> {
+  const remainingMs = Math.floor(deadlineMs - monotonicNow());
+  if (remainingMs < 1) throw new TopomareMfaWhatsappDeadlineError();
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const value = await Promise.race([
+      operation(),
+      new Promise<T>((_resolve, reject) => {
+        timeout = setTimeout(
+          () => reject(new TopomareMfaWhatsappDeadlineError()),
+          remainingMs
+        );
+        timeout.unref?.();
+      })
+    ]);
+    if (monotonicNow() >= deadlineMs) {
+      throw new TopomareMfaWhatsappDeadlineError();
+    }
+    return value;
+  } finally {
+    if (timeout) clearTimeout(timeout);
+  }
+}
+
+async function settleBeforeDeadline(
+  operation: () => Promise<unknown>,
+  deadlineMs: number,
+  monotonicNow: () => number
+): Promise<void> {
+  try {
+    await runBeforeDeadline(operation, deadlineMs, monotonicNow);
+  } catch {
+    // Failure/audit persistence is best effort within the bounded caller deadline.
+  }
+}
+
+function parseAcceptedAt(value: string | undefined, fallback: Date): Date | undefined {
+  if (value === undefined) return fallback;
+  const parsed = new Date(value);
+  return Number.isFinite(parsed.getTime()) ? parsed : undefined;
+}

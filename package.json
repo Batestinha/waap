@@ -40,6 +40,7 @@
     "rehearsal:backup-restore": "bash ops/wabp-backup-restore-rehearsal/run.sh",
     "start": "node dist/src/runtime/accountRuntime/main.js",
     "test:release-boundary": "node --test scripts/tests/release-image-manifest.test.mjs",
+    "test:topomare-mfa-postgres:predeploy": "node scripts/require-topomare-mfa-postgres-test-url.mjs && vitest run tests/topomareMfaWhatsappReceiptStore.postgres.test.ts",
     "test:production-container-contract": "node scripts/check-production-container-contract.mjs",
     "pretest": "npm run operator-console:build",
     "test": "vitest run",

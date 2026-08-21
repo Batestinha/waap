@@ -163,18 +163,21 @@ function requiredSendProviderId(
     && methodName !== 'releasePollSendReceiptsByOwner'
     && methodName !== 'reactivatePollSendHistoryOwner'
     && methodName !== 'getGroupParticipantSnapshot'
+    && methodName !== 'isKnownContact'
   ) {
     return undefined;
   }
   const optionsIndex = methodName === 'sendPoll'
     ? 3
-    : methodName === 'getGroupParticipantSnapshot'
+    : methodName === 'isKnownContact'
       ? 1
-      : methodName === 'releasePollSendReceipt'
-        ? 3
-        : methodName === 'releasePollSendReceiptsByOwner' || methodName === 'reactivatePollSendHistoryOwner'
-          ? 1
-          : 2;
+      : methodName === 'getGroupParticipantSnapshot'
+        ? 1
+        : methodName === 'releasePollSendReceipt'
+          ? 3
+          : methodName === 'releasePollSendReceiptsByOwner' || methodName === 'reactivatePollSendHistoryOwner'
+            ? 1
+            : 2;
   const options = args[optionsIndex];
   if (!isRecord(options)) {
     return undefined;

@@ -182,7 +182,7 @@ describe('PluginActionExecutor', () => {
         text: 'Started.',
         privateDeliveryFallback: {
           chatId: 'group@g.us',
-          mentionedWids: ['351928338869@c.us']
+          mentionedWids: ['351900000001@c.us']
         }
       }
     });
@@ -196,7 +196,7 @@ describe('PluginActionExecutor', () => {
           options: {
             privateDeliveryFallback: {
               chatId: 'group@g.us',
-              mentionedWids: ['351928338869@c.us']
+              mentionedWids: ['351900000001@c.us']
             }
           }
         }
@@ -1684,8 +1684,8 @@ function executorFor(input: {
   groups?: ReturnType<typeof groupsMock> | undefined;
 }): PluginActionExecutor {
   const identityAddresses = Object.assign(new IdentityAddressTestDouble([{
-    wid: '351928338869@c.us',
-    aliases: ['351928338869@c.us', '93467279667268@lid'],
+    wid: '351900000001@c.us',
+    aliases: ['351900000001@c.us', '93467279667268@lid'],
     deliveryChatId: '93467279667268@lid',
     identityId: 'identity-actor'
   }]), input.identityAddresses ?? {});

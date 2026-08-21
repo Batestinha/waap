@@ -71,6 +71,10 @@ describe('createTransportRouter', () => {
       new TransportProviderUnavailableError('whatsmeow', 'temporarily unavailable')
     );
     const fallbackText = vi.spyOn(fallback, 'sendText');
+    const whatsmeowContact = vi.spyOn(whatsmeow, 'isKnownContact').mockRejectedValue(
+      new TransportProviderUnavailableError('whatsmeow', 'temporarily unavailable')
+    );
+    const fallbackContact = vi.spyOn(fallback, 'isKnownContact').mockResolvedValue(true);
     const whatsmeowPoll = vi.spyOn(whatsmeow, 'sendPoll').mockRejectedValue(
       new TransportDeliveryError('provider response was lost', 'unknown', 'delivery_unknown')
     );
@@ -114,6 +118,7 @@ describe('createTransportRouter', () => {
       capabilities: transportCapabilitySet([
         'sendText',
         'sendPoll',
+        'isKnownContact',
         'getGroupParticipantSnapshot',
         'releasePollSendReceipt',
         'releasePollSendReceiptsByOwner',
@@ -125,6 +130,7 @@ describe('createTransportRouter', () => {
       capabilities: transportCapabilitySet([
         'sendText',
         'sendPoll',
+        'isKnownContact',
         'getGroupParticipantSnapshot',
         'releasePollSendReceipt',
         'releasePollSendReceiptsByOwner',
@@ -138,6 +144,9 @@ describe('createTransportRouter', () => {
     await expect(transport.sendPoll('group@g.us', 'Question?', ['A', 'B'], {
       requiredProviderId: 'whatsmeow'
     })).rejects.toMatchObject({ certainty: 'unknown' });
+    await expect(transport.isKnownContact('recipient@lid', {
+      requiredProviderId: 'whatsmeow'
+    })).rejects.toBeInstanceOf(TransportProviderUnavailableError);
     await expect(transport.getGroupParticipantSnapshot?.('group@g.us', {
       requiredProviderId: 'whatsmeow'
     })).rejects.toBeInstanceOf(TransportProviderUnavailableError);
@@ -158,12 +167,14 @@ describe('createTransportRouter', () => {
 
     expect(whatsmeowText).toHaveBeenCalledOnce();
     expect(whatsmeowPoll).toHaveBeenCalledOnce();
+    expect(whatsmeowContact).toHaveBeenCalledOnce();
     expect(whatsmeowSnapshot).toHaveBeenCalledOnce();
     expect(whatsmeowReleaseReceipt).toHaveBeenCalledOnce();
     expect(whatsmeowReleaseReceiptsByOwner).toHaveBeenCalledOnce();
     expect(whatsmeowReactivateHistoryOwner).toHaveBeenCalledOnce();
     expect(fallbackText).not.toHaveBeenCalled();
     expect(fallbackPoll).not.toHaveBeenCalled();
+    expect(fallbackContact).not.toHaveBeenCalled();
     expect(fallbackSnapshot).not.toHaveBeenCalled();
     expect(fallbackReleaseReceipt).not.toHaveBeenCalled();
     expect(fallbackReleaseReceiptsByOwner).not.toHaveBeenCalled();
@@ -1145,7 +1156,7 @@ describe('createTransportRouter', () => {
     });
     const creatorEvidence = participantEvidence({
       identityId: 'creator-id',
-      phoneWid: '351928338869@s.whatsapp.net',
+      phoneWid: '351900000001@s.whatsapp.net',
       lidWid: '93467279667268@lid'
     });
     const pendingEvidence = {

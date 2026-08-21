@@ -6,6 +6,7 @@ export const CORE_EN_MESSAGES: MessageCatalog = {
   'router.unknownCommand': 'Unknown command. Try /help.',
   'router.notAuthorized': 'Not authorized.',
   'router.commandFailed': 'Command failed. Check the bot logs for details.',
+  'mfa.topomareLoginOtp': 'Topomare sign-in code: {code}\n\nIt expires in 5 minutes. If you did not request this code, ignore this message.',
   'cancel.cancelled': 'Cancelled active work.',
   'cancel.nothing': 'Nothing active to cancel.',
 

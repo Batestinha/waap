@@ -165,7 +165,7 @@ describe('OutboxService', () => {
   it('passes private delivery fallback metadata for queued text payloads', async () => {
     const fallback = {
       chatId: 'group@g.us',
-      mentionedWids: ['351928338869@c.us']
+      mentionedWids: ['351900000001@c.us']
     };
     const row = outboxRow({
       payloadJson: { kind: 'text', text: 'hello', privateDeliveryFallback: fallback }

@@ -48,6 +48,7 @@ import {
   safeFileComponent,
   selectedBotEnvFile,
   SHARED_RUNTIME_DEPLOYMENT_KEYS,
+  TOPOMARE_MFA_RUNTIME_DEPLOYMENT_KEYS,
   settingsToEnvUpdates,
   writeEnvFile
 } from './envFile';
@@ -337,6 +338,21 @@ export class OperatorConsoleAccountRuntimeService {
     db: PrismaClient | Prisma.TransactionClient,
     whatsAppAccountId: string
   ): Promise<void> {
+    const [mfaReceipt, mfaRateWindow] = await Promise.all([
+      db.topomareMfaWhatsappReceipt.findFirst({
+        where: { whatsAppAccountId },
+        select: { id: true }
+      }),
+      db.topomareMfaWhatsappRateWindow.findFirst({
+        where: { whatsAppAccountId },
+        select: { id: true }
+      })
+    ]);
+    if (mfaReceipt || mfaRateWindow) {
+      throw new Error(
+        `WhatsApp account ${whatsAppAccountId} cannot be deleted because durable Topomare MFA delivery evidence must be retained.`
+      );
+    }
     const removals = await db.pluginInstallation.findMany({
       where: { status: PluginInstallationStatus.REMOVING },
       select: { pluginId: true, removalStateJson: true }
@@ -787,6 +803,7 @@ export class OperatorConsoleAccountRuntimeService {
         waPairingCodeShowNotification: parseDbBoolean(dbConfig?.WA_PAIRING_CODE_SHOW_NOTIFICATION, fallbackSettings.waPairingCodeShowNotification),
         waPairingCodeIntervalMs: positiveIntegerValue(dbConfig?.WA_PAIRING_CODE_INTERVAL_MS, fallbackSettings.waPairingCodeIntervalMs)
       };
+      const topomareMfaDeployment = topomareMfaRuntimeDeploymentEnv(dbConfig);
       writeEnvFile(
         envPath,
         this.readEnvText(DEFAULT_BOT_ENV_FILE),
@@ -806,6 +823,7 @@ export class OperatorConsoleAccountRuntimeService {
           WA_AUTH_STRATEGY: stringValue(dbConfig?.WA_AUTH_STRATEGY, binding.whatsAppSession.authStrategy || 'local'),
           WA_LOCAL_AUTH_PATH: stringValue(dbConfig?.WA_LOCAL_AUTH_PATH, binding.whatsAppSession.localAuthPath || whatsappSessionLocalAuthPath(binding.whatsAppSessionId)),
           WA_BAILEYS_AUTH_PATH: stringValue(dbConfig?.WA_BAILEYS_AUTH_PATH, whatsappSessionBaileysAuthPath(binding.whatsAppSessionId)),
+          ...topomareMfaDeployment,
           ...settingsToEnvUpdates(settings),
           [START_ON_OPERATOR_CONSOLE_BOOT_KEY]: String(settings.startOnOperatorConsoleBoot)
         },
@@ -834,6 +852,13 @@ export class OperatorConsoleAccountRuntimeService {
         continue;
       }
       const current = this.readEnvMap(envFile);
+      const metadata = this.metadataFor(envFile, this.envForFile(envFile), current);
+      await this.upsertRuntimeBindingConfig(
+        metadata.whatsAppAccountId,
+        metadata.whatsAppSessionId,
+        metadata.runtimeBindingId,
+        topomareMfaRuntimeDeploymentEnv(current)
+      );
       const changed = Object.entries(updates).some(([key, value]) => current[key] !== value);
       if (!changed) {
         continue;
@@ -1505,6 +1530,7 @@ export class OperatorConsoleAccountRuntimeService {
       WA_AUTH_STRATEGY: 'local',
       WA_LOCAL_AUTH_PATH: input.waLocalAuthPath ?? whatsappSessionLocalAuthPath(input.whatsAppSessionId),
       WA_BAILEYS_AUTH_PATH: whatsappSessionBaileysAuthPath(input.whatsAppSessionId),
+      ...topomareMfaRuntimeDeploymentEnv(),
       ...settingsToEnvUpdates(input.settings)
     };
     await this.upsertRuntimeBindingConfig(input.whatsAppAccountId, input.whatsAppSessionId, runtimeBindingId, {
@@ -1519,6 +1545,7 @@ export class OperatorConsoleAccountRuntimeService {
       WA_AUTH_STRATEGY: 'local',
       WA_LOCAL_AUTH_PATH: input.waLocalAuthPath ?? whatsappSessionLocalAuthPath(input.whatsAppSessionId),
       WA_BAILEYS_AUTH_PATH: whatsappSessionBaileysAuthPath(input.whatsAppSessionId),
+      ...topomareMfaRuntimeDeploymentEnv(),
       ...settingsToEnvUpdates(input.settings),
       [START_ON_OPERATOR_CONSOLE_BOOT_KEY]: input.settings.startOnOperatorConsoleBoot
     });
@@ -1873,7 +1900,14 @@ export class OperatorConsoleAccountRuntimeService {
   ): NodeJS.ProcessEnv {
     const envPath = this.envPathForFile(envFile);
     const envMap = suppliedEnvMap ?? (existsSync(envPath) ? readEnvMap(envPath, this.config.exampleEnvPath) : {});
-    const merged = { ...process.env, ...envMap, BOT_ENV_FILE: envFile };
+    const merged = {
+      ...process.env,
+      ...envMap,
+      // Project disabled defaults too: process.env may describe a different
+      // selected sender binding and is never an MFA credential inheritance path.
+      ...topomareMfaRuntimeDeploymentEnv(envMap),
+      BOT_ENV_FILE: envFile
+    };
     if (envFile === DEFAULT_BOT_ENV_FILE) {
       return merged;
     }
@@ -2467,6 +2501,42 @@ function stringValue(value: unknown, fallback: string): string {
   return value === undefined || value === null ? fallback : String(value);
 }
 
+function topomareMfaRuntimeDeploymentEnv(
+  source: Record<string, unknown> | undefined = undefined
+): Record<string, string> {
+  const defaults: Record<(typeof TOPOMARE_MFA_RUNTIME_DEPLOYMENT_KEYS)[number], string> = {
+    TOPOMARE_MFA_WHATSAPP_CONFIG_GID: '',
+    TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_HOST_FILE: '',
+    TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_HOST_FILE: '',
+    TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_HOST_FILE: '',
+    TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_FILE: '',
+    TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_FILE: '',
+    TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_FILE: '',
+    TOPOMARE_MFA_WHATSAPP_RECIPIENT_LIMIT: '5',
+    TOPOMARE_MFA_WHATSAPP_ACCOUNT_LIMIT: '60',
+    TOPOMARE_MFA_WHATSAPP_RATE_WINDOW_SECONDS: '600',
+    TOPOMARE_MFA_WHATSAPP_SEND_TIMEOUT_MS: '2500'
+  };
+  const normalized = Object.fromEntries(TOPOMARE_MFA_RUNTIME_DEPLOYMENT_KEYS.map((key) => {
+    const value = source?.[key];
+    const serialized = typeof value === 'string' || typeof value === 'number'
+      ? String(value)
+      : defaults[key];
+    return [key, key === 'TOPOMARE_MFA_WHATSAPP_CONFIG_GID' && serialized
+      ? normalizeSupplementalGroupId(serialized, key)
+      : serialized];
+  }));
+  if (
+    normalized.TOPOMARE_MFA_WHATSAPP_CONFIG_GID
+    && normalized.TOPOMARE_MFA_WHATSAPP_CONFIG_GID === String(source?.PIWIGO_WABP_CONFIG_GID ?? '')
+  ) {
+    throw new Error(
+      'TOPOMARE_MFA_WHATSAPP_CONFIG_GID must not reuse PIWIGO_WABP_CONFIG_GID.'
+    );
+  }
+  return normalized;
+}
+
 function dateString(value: Date | string | null | undefined): string | null {
   if (!value) {
     return null;
@@ -2991,14 +3061,17 @@ function sharedRuntimePlaceholderValue(key: typeof SHARED_RUNTIME_DEPLOYMENT_KEY
   }
 }
 
-function normalizeSupplementalGroupId(value: string): string {
+function normalizeSupplementalGroupId(
+  value: string,
+  variableName = 'PIWIGO_WABP_CONFIG_GID'
+): string {
   const trimmed = value.trim();
   if (!/^[1-9][0-9]*$/.test(trimmed)) {
-    throw new Error('PIWIGO_WABP_CONFIG_GID must be a positive numeric group ID.');
+    throw new Error(`${variableName} must be a positive numeric group ID.`);
   }
   const parsed = Number(trimmed);
   if (!Number.isSafeInteger(parsed) || parsed > 2_147_483_647) {
-    throw new Error('PIWIGO_WABP_CONFIG_GID must be at most 2147483647.');
+    throw new Error(`${variableName} must be at most 2147483647.`);
   }
   return String(parsed);
 }

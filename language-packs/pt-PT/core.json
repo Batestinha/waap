@@ -2,6 +2,7 @@
   "router.unknownCommand": "Comando desconhecido. Experimenta /help.",
   "router.notAuthorized": "Não autorizado.",
   "router.commandFailed": "O comando falhou. Consulta os registos do bot para obter detalhes.",
+  "mfa.topomareLoginOtp": "Código de início de sessão no Topomare: {code}\n\nExpira dentro de 5 minutos. Se não pediste este código, ignora esta mensagem.",
   "cancel.cancelled": "Trabalho ativo cancelado.",
   "cancel.nothing": "Não há nada ativo para cancelar.",
   "flow.startHelp": "Para sair desta configuração guiada antes de terminar, envia /cancel.",

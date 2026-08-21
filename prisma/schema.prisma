@@ -231,6 +231,8 @@ model WhatsAppAccount {
   localePreferences         LocalePreference[]
   processingReceipts        WhatsAppAccountProcessingReceipt[]
   piwigoCallbackReceipts     PiwigoGalleryCallbackReceipt[]
+  topomareMfaReceipts        TopomareMfaWhatsappReceipt[]
+  topomareMfaRateWindows     TopomareMfaWhatsappRateWindow[]
   runtimeLeases             RuntimeLease[]
   pluginRemovalAcks         PluginRemovalAccountAck[]
   identity                  WaIdentity?                        @relation(fields: [identityId], references: [id], onDelete: Restrict)
@@ -1287,6 +1289,51 @@ model PiwigoGalleryCallbackReceipt {
   @@unique([whatsAppAccountId, eventId])
   @@index([state, claimExpiresAt])
   @@index([processedAt])
+}
+
+model TopomareMfaWhatsappReceipt {
+  id                    String          @id @default(cuid())
+  whatsAppAccountId     String
+  purpose               String
+  fingerprintKeyNamespace String
+  fingerprintKeyId      String
+  challengeHmac         String
+  recipientHmac         String
+  payloadHmac           String
+  state                 String
+  claimToken            String?
+  claimExpiresAt        DateTime?
+  providerReceiptHmac   String?
+  providerAcceptedAt    DateTime?
+  failureCode           String?
+  sentAt                DateTime?
+  createdAt             DateTime        @default(now())
+  updatedAt             DateTime        @updatedAt
+  account               WhatsAppAccount @relation(fields: [whatsAppAccountId], references: [id], onDelete: Restrict)
+
+  @@unique([whatsAppAccountId, purpose, challengeHmac], map: "TopomareMfaReceipt_account_purpose_challenge_key")
+  @@index([whatsAppAccountId, fingerprintKeyId])
+  @@index([state, claimExpiresAt])
+  @@index([sentAt])
+}
+
+model TopomareMfaWhatsappRateWindow {
+  id                    String          @id @default(cuid())
+  whatsAppAccountId     String
+  dimension             String
+  fingerprintKeyNamespace String
+  fingerprintKeyId      String
+  dimensionHmac         String
+  windowStartedAt       DateTime
+  windowExpiresAt       DateTime
+  count                 Int             @default(1)
+  createdAt             DateTime        @default(now())
+  updatedAt             DateTime        @updatedAt
+  account               WhatsAppAccount @relation(fields: [whatsAppAccountId], references: [id], onDelete: Restrict)
+
+  @@unique([whatsAppAccountId, dimension, dimensionHmac, windowStartedAt], map: "TopomareMfaRate_account_dimension_window_key")
+  @@index([whatsAppAccountId, fingerprintKeyId])
+  @@index([windowExpiresAt])
 }
 
 model RuntimeLease {

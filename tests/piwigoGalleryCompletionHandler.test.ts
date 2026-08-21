@@ -50,7 +50,7 @@ describe('Piwigo gallery upload-flow completion handler', () => {
 
     const exactGroupWid = '120363000000111@g.us';
     const siblingGroupWid = '120363000000222@g.us';
-    const privateChatWid = '351928338869@c.us';
+    const privateChatWid = '351900000001@c.us';
     const flowSessionId = 'flow-diogo-gallery-1';
     const scopeId = 'scope-topo-mar';
     const databaseRegistry = await migratedRegistry();
@@ -311,7 +311,7 @@ describe('Piwigo gallery upload-flow completion handler', () => {
   it('fails closed and acknowledges a confirmed flow whose identity-bound draft was invalidated', async () => {
     const flowSessionId = 'flow-invalidated-by-identity-migration';
     const scopeId = 'scope-topo-mar';
-    const privateChatWid = '351928338869@c.us';
+    const privateChatWid = '351900000001@c.us';
     const databaseRegistry = await migratedRegistry();
     const registerPromptHandler = vi.fn();
     const acknowledgePromptLock = vi.fn(async () => true);

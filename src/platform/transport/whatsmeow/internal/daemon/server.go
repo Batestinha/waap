@@ -140,6 +140,14 @@ type Server struct {
 	messageObservations  map[string]*messageObservationState
 	groupSettingsMu      sync.Mutex
 	nativeGroupMutations *nativeGroupMutationPacer
+	textSendNow          func() time.Time
+	textSendMutation     func(
+		context.Context,
+		*whatsmeow.Client,
+		types.JID,
+		*waE2E.Message,
+		whatsmeow.SendRequestExtra,
+	) (whatsmeow.SendResponse, error)
 }
 
 type journalMessage struct {
@@ -162,6 +170,7 @@ func NewServer(config Config) *Server {
 		messages:             map[string][]journalMessage{},
 		messageObservations:  map[string]*messageObservationState{},
 		nativeGroupMutations: newNativeGroupMutationPacer(),
+		textSendNow:          time.Now,
 	}
 }
 
@@ -367,6 +376,20 @@ func (s *Server) handleSendText(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	var notAfter *time.Time
+	if strings.TrimSpace(request.NotAfter) != "" {
+		parsed, parseErr := time.Parse(time.RFC3339Nano, strings.TrimSpace(request.NotAfter))
+		if parseErr != nil {
+			writeCodedError(w, http.StatusBadRequest, "send_constraint_invalid", "notAfter must be an RFC3339 timestamp")
+			return
+		}
+		parsed = parsed.UTC()
+		notAfter = &parsed
+	}
+	if s.textSendDeadlineExpired(notAfter) {
+		writeCodedError(w, http.StatusConflict, "send_constraint_expired", "text send deadline expired before provider delivery")
+		return
+	}
 	client, err := s.requireClient()
 	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, err.Error())
@@ -394,12 +417,33 @@ func (s *Server) handleSendText(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	response, err := client.SendMessage(r.Context(), chat, message, extra)
+	if s.textSendDeadlineExpired(notAfter) {
+		writeCodedError(w, http.StatusConflict, "send_constraint_expired", "text send deadline expired before provider delivery")
+		return
+	}
+	response, err := s.mutateTextSend(r.Context(), client, chat, message, extra)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, s.outboundSendResponse(chat, response))
+}
+
+func (s *Server) textSendDeadlineExpired(notAfter *time.Time) bool {
+	return notAfter != nil && !s.textSendNow().UTC().Before(*notAfter)
+}
+
+func (s *Server) mutateTextSend(
+	ctx context.Context,
+	client *whatsmeow.Client,
+	chat types.JID,
+	message *waE2E.Message,
+	extra whatsmeow.SendRequestExtra,
+) (whatsmeow.SendResponse, error) {
+	if s.textSendMutation != nil {
+		return s.textSendMutation(ctx, client, chat, message, extra)
+	}
+	return client.SendMessage(ctx, chat, message, extra)
 }
 
 func (s *Server) handleSendPoll(w http.ResponseWriter, r *http.Request) {

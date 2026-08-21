@@ -18,6 +18,17 @@ import {
   PiwigoGalleryCallbackAuthenticationError,
   type PiwigoGalleryCallbackPrincipal
 } from '../../platform/integrations/piwigoGalleryCallback/tokenVerifier';
+import {
+  TOPOMARE_MFA_WHATSAPP_BODY_LIMIT_BYTES,
+  TOPOMARE_MFA_WHATSAPP_PATH,
+  TopomareMfaWhatsappAuthenticationError,
+  TopomareMfaWhatsappHttpError,
+  type TopomareMfaWhatsappService
+} from '../../platform/integrations/topomareMfaWhatsapp/service';
+import {
+  TOPOMARE_MFA_RUNTIME_READINESS_HOST,
+  TOPOMARE_MFA_RUNTIME_READINESS_PATH
+} from '../../platform/integrations/topomareMfaWhatsapp/releaseReceipt';
 import type { TransportProviderRuntimeId, TransportStatusSnapshot } from '../../platform/transport/transportTypes';
 import {
   BUILTIN_TRANSPORT_PROVIDERS,
@@ -77,6 +88,8 @@ export function createServer(input: {
   runtimeActions?: RuntimeAdminActionRegistry | undefined;
   runtimeStatus?: (() => RuntimeStatus | Promise<RuntimeStatus>) | undefined;
   piwigoGalleryCallback?: PiwigoGalleryCallbackService | undefined;
+  topomareMfaWhatsapp?: TopomareMfaWhatsappService | undefined;
+  topomareMfaWhatsappTransportReady?: (() => Promise<boolean>) | undefined;
 }) {
   const server = fastify({ logger: false });
   void server.register(cors);
@@ -123,8 +136,147 @@ export function createServer(input: {
   if (input.piwigoGalleryCallback) {
     registerPiwigoGalleryCallbackRoute(server, input.piwigoGalleryCallback);
   }
+  if (input.topomareMfaWhatsapp) {
+    registerTopomareMfaWhatsappRoute(
+      server,
+      input.topomareMfaWhatsapp,
+      input.topomareMfaWhatsappTransportReady
+    );
+  }
 
   return server;
+}
+
+function registerTopomareMfaWhatsappRoute(
+  server: FastifyInstance,
+  service: TopomareMfaWhatsappService,
+  transportReady?: (() => Promise<boolean>) | undefined
+): void {
+  void server.register(async (mfaRoutes: FastifyInstance) => {
+    const requestDeadlines = new WeakMap<FastifyRequest, number>();
+    const authenticatedRequests = new WeakSet<FastifyRequest>();
+    const serviceOwnedRequests = new WeakSet<FastifyRequest>();
+
+    mfaRoutes.addHook('onSend', async (_request, reply, payload) => {
+      void reply.header('cache-control', 'no-store');
+      void reply.header('pragma', 'no-cache');
+      void reply.header('x-content-type-options', 'nosniff');
+      return payload;
+    });
+
+    mfaRoutes.setErrorHandler(async (
+      error: FastifyError,
+      request: FastifyRequest,
+      reply: FastifyReply
+    ) => {
+      if (authenticatedRequests.has(request) && !serviceOwnedRequests.has(request)) {
+        await service.auditAuthenticatedHttpRejection(
+          topomareMfaHttpFailureCode(error),
+          requestDeadlines.get(request)
+        );
+      }
+      if (error instanceof TopomareMfaWhatsappAuthenticationError) {
+        return reply.code(401).send({ error: 'unauthorized' });
+      }
+      if (error instanceof TopomareMfaWhatsappHttpError) {
+        if (error.retryAfterSeconds !== undefined) {
+          void reply.header('retry-after', String(error.retryAfterSeconds));
+        }
+        return reply.code(error.statusCode).send({ error: error.publicCode });
+      }
+      const fastifyError = error as { code?: string | undefined; statusCode?: number | undefined };
+      if (fastifyError.code === 'FST_ERR_CTP_BODY_TOO_LARGE' || fastifyError.statusCode === 413) {
+        return reply.code(413).send({ error: 'payload_too_large' });
+      }
+      if (fastifyError.statusCode === 400) {
+        return reply.code(400).send({ error: 'invalid_request' });
+      }
+      return reply.code(503).send({ error: 'service_unavailable' });
+    });
+
+    mfaRoutes.post(TOPOMARE_MFA_WHATSAPP_PATH, {
+      bodyLimit: TOPOMARE_MFA_WHATSAPP_BODY_LIMIT_BYTES,
+      onRequest: async (request) => {
+        const requestDeadlineMs = service.beginRequestDeadline();
+        requestDeadlines.set(request, requestDeadlineMs);
+        service.authenticate(exactRawHeader(request, 'authorization'));
+        authenticatedRequests.add(request);
+        service.releaseReadiness();
+        if (
+          !transportReady
+          || !await service.transportReadyBeforeDeadline(transportReady, requestDeadlineMs)
+        ) {
+          throw new TopomareMfaWhatsappHttpError(503, 'service_unavailable');
+        }
+        const contentType = exactRawHeader(request, 'content-type');
+        if (
+          typeof contentType !== 'string'
+          || !/^application\/json(?:\s*;\s*charset=utf-8)?$/iu.test(contentType)
+        ) {
+          throw new TopomareMfaWhatsappHttpError(415, 'unsupported_media_type');
+        }
+        if (exactRawHeader(request, 'idempotency-key') === undefined) {
+          throw new TopomareMfaWhatsappHttpError(400, 'invalid_request');
+        }
+        const contentLength = request.headers['content-length'];
+        if (contentLength !== undefined) {
+          if (typeof contentLength !== 'string' || !/^(?:0|[1-9][0-9]*)$/u.test(contentLength)) {
+            throw new TopomareMfaWhatsappHttpError(400, 'invalid_request');
+          }
+          if (Number(contentLength) > TOPOMARE_MFA_WHATSAPP_BODY_LIMIT_BYTES) {
+            throw new TopomareMfaWhatsappHttpError(413, 'payload_too_large');
+          }
+        }
+      }
+    }, async (request, reply) => {
+      serviceOwnedRequests.add(request);
+      const requestDeadlineMs = requestDeadlines.get(request);
+      if (requestDeadlineMs === undefined) {
+        throw new TopomareMfaWhatsappHttpError(503, 'service_unavailable');
+      }
+      await service.process(
+        request.body,
+        exactRawHeader(request, 'idempotency-key'),
+        requestDeadlineMs
+      );
+      return reply.code(204).send();
+    });
+
+    mfaRoutes.get(TOPOMARE_MFA_RUNTIME_READINESS_PATH, async (request, reply) => {
+      if (request.headers.host !== TOPOMARE_MFA_RUNTIME_READINESS_HOST) {
+        throw new TopomareMfaWhatsappHttpError(404, 'not_found');
+      }
+      if (!transportReady || !await transportReady()) {
+        throw new TopomareMfaWhatsappHttpError(503, 'service_unavailable');
+      }
+      return reply.code(200).send(service.releaseReadiness());
+    });
+  });
+}
+
+function topomareMfaHttpFailureCode(error: FastifyError): string {
+  if (error instanceof TopomareMfaWhatsappHttpError) {
+    return error.publicCode;
+  }
+  const fastifyError = error as { code?: string | undefined; statusCode?: number | undefined };
+  if (fastifyError.code === 'FST_ERR_CTP_BODY_TOO_LARGE' || fastifyError.statusCode === 413) {
+    return 'payload_too_large';
+  }
+  if (fastifyError.statusCode === 400) {
+    return 'invalid_request';
+  }
+  return 'preflight_unavailable';
+}
+
+function exactRawHeader(request: FastifyRequest, expectedName: string): string | undefined {
+  const values: string[] = [];
+  const rawHeaders = request.raw.rawHeaders;
+  for (let index = 0; index < rawHeaders.length; index += 2) {
+    if (rawHeaders[index]?.toLowerCase() === expectedName) {
+      values.push(rawHeaders[index + 1] ?? '');
+    }
+  }
+  return values.length === 1 ? values[0] : undefined;
 }
 
 function registerPiwigoGalleryCallbackRoute(

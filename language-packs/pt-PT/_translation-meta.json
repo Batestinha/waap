@@ -1289,6 +1289,16 @@
     "warnings": [],
     "model": "gpt-5.5"
   },
+  "core.mfa.topomareLoginOtp": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "1b53e2e791c2afcda435620e6f958db3953b98df4a7be6ccaf08ab9b5763963d",
+    "provider": "codex",
+    "translatedAt": "2026-08-21T00:00:00.000Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.6-sol"
+  },
   "core.owner.approved": {
     "sourceLocale": "en",
     "targetLocale": "pt-PT",

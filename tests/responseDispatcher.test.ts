@@ -191,7 +191,7 @@ describe('dispatchCommandResponse', () => {
       }),
       actor: testMessageActor(
         '118000720031768@lid',
-        ['118000720031768@lid', '351928338869@c.us'],
+        ['118000720031768@lid', '351900000001@c.us'],
         { deliveryChatId: '118000720031768@lid' }
       ),
       metadata: resolveCommandMetadata({ plane: 'group_operation', interaction: 'group_private_continuation', mutation: 'none' }),
@@ -208,7 +208,7 @@ describe('dispatchCommandResponse', () => {
         text: 'Started.',
         privateDeliveryFallback: {
           chatId: 'group@g.us',
-          mentionedWids: ['351928338869@c.us'],
+          mentionedWids: ['351900000001@c.us'],
           quotePolicy: {
             mode: 'required',
             messageId: 'message-1',

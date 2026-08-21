@@ -20,12 +20,12 @@ import { IdentityAddressTestDouble } from '../../identityAddressTestDouble';
 
 const CREATOR_EVIDENCE = buildGroupParticipantIdentityEvidence({
   identityId: 'identity:creator',
-  canonicalWid: '351928338869@c.us',
+  canonicalWid: '351900000001@c.us',
   providerTargets: {
-    baileys: '351928338869@s.whatsapp.net',
+    baileys: '351900000001@s.whatsapp.net',
     whatsmeow: '93467279667268@lid'
   },
-  correlationWids: ['351928338869@s.whatsapp.net', '93467279667268@lid']
+  correlationWids: ['351900000001@s.whatsapp.net', '93467279667268@lid']
 });
 const REQUIRED_CREATOR = {
   identityId: CREATOR_EVIDENCE.identityId,
@@ -54,8 +54,8 @@ function createPluginCommunityOperations(
     }))
   }));
   const defaultIdentityAddresses = new IdentityAddressTestDouble([{
-    wid: '351928338869@c.us',
-    aliases: ['351928338869@c.us', '93467279667268@lid', 'creator@c.us', 'creator@lid'],
+    wid: '351900000001@c.us',
+    aliases: ['351900000001@c.us', '93467279667268@lid', 'creator@c.us', 'creator@lid'],
     deliveryChatId: '93467279667268@lid',
     identityId: 'identity:creator'
   }]);
@@ -1371,10 +1371,10 @@ describe('PluginCommunityOperations', () => {
       title: 'Launch Crew',
       requiredCreator: {
         identityId: REQUIRED_CREATOR.identityId,
-        participantWid: '351928338869@c.us'
+        participantWid: '351900000001@c.us'
       },
       participants: {
-        '351928338869@c.us': {
+        '351900000001@c.us': {
           message: 'Provider execution outcome is unknown.',
           isGroupCreator: false,
           isInviteV4Sent: false,
@@ -1407,7 +1407,7 @@ describe('PluginCommunityOperations', () => {
       }
     });
     expect((failure as ManagedCommunitySubgroupProvisioningError).created.participants)
-      .not.toHaveProperty('351928338869@c.us');
+      .not.toHaveProperty('351900000001@c.us');
     expect((failure as ManagedCommunitySubgroupProvisioningError).created.participants['unrelated@lid'])
       .not.toHaveProperty('requiredCreatorMembershipStatus');
     expect(claimRequiredGroupCreatorAdd).toHaveBeenCalledWith(
@@ -1477,10 +1477,10 @@ describe('PluginCommunityOperations', () => {
       title: 'Launch Crew',
       requiredCreator: {
         identityId: REQUIRED_CREATOR.identityId,
-        participantWid: '351928338869@c.us'
+        participantWid: '351900000001@c.us'
       },
       participants: {
-        '351928338869@c.us': {
+        '351900000001@c.us': {
           message: 'Legacy parser could not classify the frozen receipt.',
           isGroupCreator: false,
           isInviteV4Sent: false,
@@ -1509,7 +1509,7 @@ describe('PluginCommunityOperations', () => {
         }
       }
     });
-    expect(result.created.participants).not.toHaveProperty('351928338869@c.us');
+    expect(result.created.participants).not.toHaveProperty('351900000001@c.us');
     expect(result.created.participants['unrelated@lid'])
       .not.toHaveProperty('requiredCreatorMembershipStatus');
     expect(claimRequiredGroupCreatorAdd).toHaveBeenCalledWith(
@@ -1824,8 +1824,8 @@ describe('PluginCommunityOperations', () => {
       chatArchive: {} as never,
       identityAddresses: new IdentityAddressTestDouble([
         {
-          wid: '351928338869@c.us',
-          aliases: ['351928338869@c.us', '93467279667268@lid', 'creator@c.us', 'creator@lid'],
+          wid: '351900000001@c.us',
+          aliases: ['351900000001@c.us', '93467279667268@lid', 'creator@c.us', 'creator@lid'],
           deliveryChatId: '93467279667268@lid',
           identityId: 'identity:creator'
         },
@@ -2023,10 +2023,10 @@ describe('PluginCommunityOperations', () => {
       title: 'Launch Crew',
       requiredCreator: {
         identityId: REQUIRED_CREATOR.identityId,
-        participantWid: '351928338869@c.us'
+        participantWid: '351900000001@c.us'
       },
       participants: {
-        '351928338869@c.us': {
+        '351900000001@c.us': {
           message: 'Exact candidate is durably checkpointed.',
           isGroupCreator: false,
           isInviteV4Sent: false,

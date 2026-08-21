@@ -144,7 +144,7 @@ func requiredCreatorTestPrincipal() (string, string, string) {
 
 func TestParseRequiredCreatorProviderJIDAcceptsOnlyNormalizedPrivateUsers(t *testing.T) {
 	for _, accepted := range []string{
-		"351928338869@s.whatsapp.net",
+		"351900000001@s.whatsapp.net",
 		"118000720031768@lid",
 	} {
 		if _, err := parseRequiredCreatorProviderJID(accepted); err != nil {
@@ -154,8 +154,8 @@ func TestParseRequiredCreatorProviderJIDAcceptsOnlyNormalizedPrivateUsers(t *tes
 	for _, rejected := range []string{
 		"120363428998815595@g.us",
 		"status@broadcast",
-		"351928338869@c.us",
-		"351928338869:12@s.whatsapp.net",
+		"351900000001@c.us",
+		"351900000001:12@s.whatsapp.net",
 	} {
 		if _, err := parseRequiredCreatorProviderJID(rejected); err == nil {
 			t.Fatalf("non-private or non-normalized provider %q accepted", rejected)

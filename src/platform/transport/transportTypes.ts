@@ -51,6 +51,11 @@ export interface PollSendReceiptOptions {
   requiredProviderId?: TransportProviderRuntimeId | undefined;
 }
 
+export interface ProviderPinnedContactOptions {
+  /** Require one concrete provider; the router must not consult another contact store. */
+  requiredProviderId?: TransportProviderRuntimeId | undefined;
+}
+
 export interface SendTextOptions {
   /** Stable logical send key. Supporting transports reuse one provider message ID on retries. */
   idempotencyKey?: string | undefined;
@@ -62,6 +67,10 @@ export interface SendTextOptions {
   requiredRemoteChatId?: string | undefined;
   waitForServerAck?: boolean | undefined;
   deliveryAckTimeoutMs?: number | undefined;
+  /** Provider-bound cutoff checked immediately before the outbound mutation. */
+  notAfter?: Date | undefined;
+  /** Abort the selected transport request within the caller's remaining budget. */
+  requestTimeoutMs?: number | undefined;
   privateDeliveryFallback?: PrivateDeliveryFallback | undefined;
 }
 
@@ -1171,7 +1180,7 @@ export interface TransportAdapter {
   ): Promise<CommunityGroupSuggestionRejectionResult>;
   getKnownContacts(): Promise<KnownContact[]>;
   getUserProfileNames(wids: string[]): Promise<WhatsAppUserProfileNames[]>;
-  isKnownContact(wid: string): Promise<boolean>;
+  isKnownContact(wid: string, options?: ProviderPinnedContactOptions): Promise<boolean>;
   saveContactToAddressBook(wid: string, contactName: string): Promise<void>;
   createGroup(title: string, participantWids: string[], options?: CreateGroupOptions): Promise<CreatedGroup>;
   createCommunitySubgroupCandidate(

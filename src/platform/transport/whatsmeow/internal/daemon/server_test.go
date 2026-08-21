@@ -140,6 +140,111 @@ func TestSendPollRejectsInvalidContentWithStableCodeBeforeClientUse(t *testing.T
 	}
 }
 
+func TestSendTextRechecksNotAfterImmediatelyBeforeProviderMutation(t *testing.T) {
+	server := NewServer(Config{})
+	server.client = &whatsmeow.Client{}
+	deadline := time.Date(2026, 8, 21, 12, 0, 1, 0, time.UTC)
+	times := []time.Time{deadline.Add(-time.Second), deadline}
+	server.textSendNow = func() time.Time {
+		now := times[0]
+		times = times[1:]
+		return now
+	}
+	mutationCalled := false
+	server.textSendMutation = func(
+		context.Context,
+		*whatsmeow.Client,
+		types.JID,
+		*waE2E.Message,
+		whatsmeow.SendRequestExtra,
+	) (whatsmeow.SendResponse, error) {
+		mutationCalled = true
+		return whatsmeow.SendResponse{}, nil
+	}
+	request := httptest.NewRequest(
+		http.MethodPost,
+		"/v1/send/text",
+		strings.NewReader(fmt.Sprintf(
+			`{"chatId":"351900000001@s.whatsapp.net","text":"code","idempotencyKey":"%s","notAfter":"%s"}`,
+			strings.Repeat("a", 43),
+			deadline.Format(time.RFC3339Nano),
+		)),
+	)
+	recorder := httptest.NewRecorder()
+
+	server.Handler().ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusConflict {
+		t.Fatalf("status = %d, want %d; body = %s", recorder.Code, http.StatusConflict, recorder.Body.String())
+	}
+	var response rpc.ErrorResponse
+	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
+		t.Fatalf("json.Unmarshal() error = %v", err)
+	}
+	if response.Code != "send_constraint_expired" {
+		t.Fatalf("response.Code = %q, want send_constraint_expired", response.Code)
+	}
+	if mutationCalled {
+		t.Fatal("provider mutation was called after notAfter expired")
+	}
+}
+
+func TestSendTextRejectsInvalidOrAlreadyExpiredNotAfterWithoutProviderMutation(t *testing.T) {
+	deadline := time.Date(2026, 8, 21, 12, 0, 1, 0, time.UTC)
+	for _, test := range []struct {
+		name       string
+		notAfter   string
+		wantStatus int
+		wantCode   string
+	}{
+		{name: "invalid", notAfter: "not-a-timestamp", wantStatus: http.StatusBadRequest, wantCode: "send_constraint_invalid"},
+		{name: "expired", notAfter: deadline.Format(time.RFC3339Nano), wantStatus: http.StatusConflict, wantCode: "send_constraint_expired"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			server := NewServer(Config{})
+			server.client = &whatsmeow.Client{}
+			server.textSendNow = func() time.Time { return deadline }
+			mutationCalled := false
+			server.textSendMutation = func(
+				context.Context,
+				*whatsmeow.Client,
+				types.JID,
+				*waE2E.Message,
+				whatsmeow.SendRequestExtra,
+			) (whatsmeow.SendResponse, error) {
+				mutationCalled = true
+				return whatsmeow.SendResponse{}, nil
+			}
+			request := httptest.NewRequest(
+				http.MethodPost,
+				"/v1/send/text",
+				strings.NewReader(fmt.Sprintf(
+					`{"chatId":"351900000001@s.whatsapp.net","text":"code","idempotencyKey":"%s","notAfter":"%s"}`,
+					strings.Repeat("a", 43),
+					test.notAfter,
+				)),
+			)
+			recorder := httptest.NewRecorder()
+
+			server.Handler().ServeHTTP(recorder, request)
+
+			if recorder.Code != test.wantStatus {
+				t.Fatalf("status = %d, want %d; body = %s", recorder.Code, test.wantStatus, recorder.Body.String())
+			}
+			var response rpc.ErrorResponse
+			if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
+				t.Fatalf("json.Unmarshal() error = %v", err)
+			}
+			if response.Code != test.wantCode {
+				t.Fatalf("response.Code = %q, want %q", response.Code, test.wantCode)
+			}
+			if mutationCalled {
+				t.Fatal("provider mutation was called for a rejected notAfter")
+			}
+		})
+	}
+}
+
 func TestWriteRateOverLimitErrorEmitsStructuredProviderRejection(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	err := fmt.Errorf("participant update failed: %w", &whatsmeow.IQError{
@@ -353,7 +458,7 @@ func TestCanonicalGroupMessageActionTargetUsesJournalLIDForPNAlias(t *testing.T)
 		groupID        = "120363412307436643@g.us"
 		stanzaID       = "AC2B0224262DC714EF515FEBBE786FEE"
 		canonicalLID   = "118000720031768@lid"
-		quotedPhoneJID = "351928338869@s.whatsapp.net"
+		quotedPhoneJID = "351900000001@s.whatsapp.net"
 	)
 	server := NewServer(Config{})
 	group := types.NewJID("120363412307436643", types.GroupServer)
@@ -395,7 +500,7 @@ func TestCanonicalGroupMessageActionTargetUsesJournalLIDForPNAlias(t *testing.T)
 }
 
 func TestResolveGroupMessageActionTargetPreservesJournalPN(t *testing.T) {
-	pn := types.NewJID("351928338869", types.DefaultUserServer)
+	pn := types.NewJID("351900000001", types.DefaultUserServer)
 	lid := types.NewJID("118000720031768", types.HiddenUserServer)
 	const groupID = "120363412307436643@g.us"
 	const stanzaID = "AC2B0224262DC714EF515FEBBE786FEE"
@@ -457,7 +562,7 @@ func TestGroupMessageActionTargetAllowsOwnMessageWithoutParticipant(t *testing.T
 }
 
 func TestGroupMessageActionParticipantUsesGroupAddressingMode(t *testing.T) {
-	pn := types.NewJID("351928338869", types.DefaultUserServer)
+	pn := types.NewJID("351900000001", types.DefaultUserServer)
 	lid := types.NewJID("118000720031768", types.HiddenUserServer)
 	client := &whatsmeow.Client{Store: &store.Device{LIDs: fakeLIDStore{err: errors.New("mapping store unavailable")}}}
 	participant := types.GroupParticipant{JID: lid, PhoneNumber: pn, LID: lid}
@@ -468,7 +573,7 @@ func TestGroupMessageActionParticipantUsesGroupAddressingMode(t *testing.T) {
 		mode   types.AddressingMode
 		want   types.JID
 	}{
-		{name: "LID mode maps phone alias", sender: "351928338869@c.us", mode: types.AddressingModeLID, want: lid},
+		{name: "LID mode maps phone alias", sender: "351900000001@c.us", mode: types.AddressingModeLID, want: lid},
 		{name: "PN mode maps device LID alias", sender: "118000720031768:25@lid", mode: types.AddressingModePN, want: pn},
 		{name: "default mode follows PN envelope behavior", sender: "118000720031768@lid", mode: "", want: pn},
 	}
@@ -495,7 +600,7 @@ func TestGroupMessageActionParticipantUsesGroupAddressingMode(t *testing.T) {
 }
 
 func TestGroupMessageActionParticipantUsesPersistentMappingForFormerMember(t *testing.T) {
-	pn := types.NewJID("351928338869", types.DefaultUserServer)
+	pn := types.NewJID("351900000001", types.DefaultUserServer)
 	lid := types.NewJID("118000720031768", types.HiddenUserServer)
 	client := &whatsmeow.Client{Store: &store.Device{LIDs: fakeLIDStore{
 		lidByPN: map[types.JID]types.JID{pn: lid},
@@ -523,7 +628,7 @@ func TestGroupMessageActionParticipantUsesPersistentMappingForFormerMember(t *te
 }
 
 func TestGroupMessageActionParticipantRejectsMissingAddressModeAlias(t *testing.T) {
-	pn := types.NewJID("351928338869", types.DefaultUserServer)
+	pn := types.NewJID("351900000001", types.DefaultUserServer)
 	for _, test := range []struct {
 		name  string
 		store fakeLIDStore
@@ -2016,7 +2121,7 @@ func TestGroupParticipantInviteDeliveryPreservesRateLimitCause(t *testing.T) {
 
 func TestRequiredCreatorParticipantResultPreservesSingleProviderObservation(t *testing.T) {
 	observedLID := types.NewJID("118000720031768", types.HiddenUserServer)
-	observedPN := types.NewJID("351928338869", types.DefaultUserServer)
+	observedPN := types.NewJID("351900000001", types.DefaultUserServer)
 	participant := types.GroupParticipant{
 		JID:         observedLID,
 		PhoneNumber: observedPN,
@@ -2043,8 +2148,8 @@ func TestRequiredCreatorParticipantResultPreservesSingleProviderObservation(t *t
 
 func TestRequiredCreatorParticipantResultRejectsEveryMultirowOrdering(t *testing.T) {
 	requestedPN := types.GroupParticipant{
-		JID:         types.NewJID("351928338869", types.DefaultUserServer),
-		PhoneNumber: types.NewJID("351928338869", types.DefaultUserServer),
+		JID:         types.NewJID("351900000001", types.DefaultUserServer),
+		PhoneNumber: types.NewJID("351900000001", types.DefaultUserServer),
 	}
 	unexpectedLID := types.GroupParticipant{
 		JID: types.NewJID("118000720031768", types.HiddenUserServer),

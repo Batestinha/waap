@@ -68,6 +68,7 @@ type SendTextRequest struct {
 	ChatID          string   `json:"chatId"`
 	Text            string   `json:"text"`
 	IdempotencyKey  string   `json:"idempotencyKey,omitempty"`
+	NotAfter        string   `json:"notAfter,omitempty"`
 	QuotedMessageID string   `json:"quotedMessageId,omitempty"`
 	QuoteRequired   bool     `json:"quoteRequired,omitempty"`
 	MentionedWIDs   []string `json:"mentionedWids,omitempty"`

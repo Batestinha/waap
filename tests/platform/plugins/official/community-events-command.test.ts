@@ -234,7 +234,7 @@ describe('official.community-events command flow startup', () => {
       allowed: false,
       reasons: ['Current managed group membership is required for this action.']
     }));
-    const actorAliases = ['118000720031768@lid', '351928338869@c.us'];
+    const actorAliases = ['118000720031768@lid', '351900000001@c.us'];
     const actorIdentityId = 'identity-lid-actor';
     const resolveIdentityAddress = vi.fn(async (wid: string) => ({
       ...identityAddressResolution(wid, actorAliases, '118000720031768@lid'),
@@ -304,14 +304,14 @@ describe('official.community-events command flow startup', () => {
       }),
       privateDeliveryFallback: {
         chatId: 'group@g.us',
-        mentionedWids: ['351928338869@c.us'],
+        mentionedWids: ['351900000001@c.us'],
         quotedMessageId: 'msg-1'
       }
     }));
     expect(dataStore.values()[0]).toMatchObject({
       flowSessionId: 'flow-session-1',
       chatId: '118000720031768@lid',
-      actorWid: '351928338869@c.us',
+      actorWid: '351900000001@c.us',
       actorIdentityId
     });
     expect(dataStore.values()[0]).not.toHaveProperty('actorAliases');

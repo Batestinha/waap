@@ -206,6 +206,39 @@ function internalBootstrapEnv(input: {
   });
 }
 
+function internalRuntimeBindingConfig(input: {
+  key: string;
+  reason: string;
+  order: number;
+  schema?: ControlSchemaMetadata | undefined;
+  defaultValue?: unknown;
+}): ControlDescriptor {
+  return defineControl({
+    id: `internal.${input.key}`,
+    label: input.key,
+    description: input.reason,
+    plane: 'db-runtime-binding-config',
+    domain: 'internal',
+    section: 'Internal Account Runtime',
+    order: input.order,
+    visibility: 'internal',
+    configurable: false,
+    storage: { kind: 'runtime-binding-config', key: input.key },
+    schema: input.schema ?? { type: 'string' },
+    ui: { widget: input.schema?.type === 'number' ? 'number' : 'text' },
+    defaultValue: input.defaultValue,
+    restartRequirement: 'RUNTIME_RESTART',
+    dangerous: false,
+    sensitivity: /TOKEN|SECRET|KEY/i.test(input.key)
+      ? { sensitive: true, redact: 'configured-state' }
+      : { sensitive: false, redact: 'none' },
+    auditExemptReason: 'Internal classification only; the reviewed account-release workflow owns this setting.',
+    relatedCommandIds: [],
+    relatedActionIds: [],
+    internalReason: input.reason
+  });
+}
+
 export const BOOTSTRAP_ENV_KEYS = [
   'NODE_ENV',
   'DATABASE_URL',
@@ -374,6 +407,7 @@ export const builtinControls: ControlDescriptor[] = [
   internalBootstrapEnv({ key: 'WA_WHATSMEOW_RESET_AUTH_ON_START', reason: 'Fresh whatsmeow auth reset is scoped to the session relink workflow, not generic environment editing.', order: 925, schema: { type: 'boolean' }, defaultValue: false }),
   internalBootstrapEnv({ key: 'APP_HOST', reason: 'Internal runtime HTTP bind address used by container wiring.', order: 930, defaultValue: '0.0.0.0' }),
   internalBootstrapEnv({ key: 'APP_PORT', reason: 'Internal runtime HTTP port used by container wiring.', order: 940, schema: { type: 'number', unit: 'port', min: 1, max: 65535 }, defaultValue: 3000 }),
+  internalBootstrapEnv({ key: 'ACCOUNT_RUNTIME_HOST_PORT', reason: 'Loopback host port assigned by the account-runtime lifecycle and reviewed release topology.', order: 945, schema: { type: 'number', unit: 'port', min: 1, max: 65535 } }),
   internalBootstrapEnv({ key: 'APP_BASE_URL', reason: 'Internal runtime base URL used by runtime bridge wiring.', order: 950, schema: { type: 'string', format: 'url' }, defaultValue: 'http://localhost:3000' }),
   internalBootstrapEnv({ key: 'PIWIGO_GALLERY_DEFAULT_BASE_URL', reason: 'Internal deployment URL used by official.piwigo-gallery.', order: 960, schema: { type: 'string', format: 'url' } }),
   internalBootstrapEnv({ key: 'TOPOMARE_OIDC_ISSUER', reason: 'Canonical Topomare OIDC issuer used by the Gallery service client.', order: 961, schema: { type: 'string', format: 'url' } }),
@@ -384,6 +418,14 @@ export const builtinControls: ControlDescriptor[] = [
   internalBootstrapEnv({ key: 'TOPOMARE_WABP_PROVIDER_NAMESPACE', reason: 'Stable Topomare provider namespace assigned to this WABP deployment.', order: 966 }),
   internalBootstrapEnv({ key: 'TOPOMARE_PIWIGO_PROVIDER_NAMESPACE', reason: 'Stable Topomare provider namespace expected from the target Piwigo deployment.', order: 967 }),
   internalBootstrapEnv({ key: 'PIWIGO_CALENDAR_PUBLICATION_SECRET_FILE', reason: 'Absolute file containing the dedicated hosted-calendar publication secret.', order: 968 }),
+  internalRuntimeBindingConfig({ key: 'TOPOMARE_MFA_WHATSAPP_CONFIG_GID', reason: 'Dedicated supplemental group selected and attested by the WABP MFA sender release workflow.', order: 969, schema: { type: 'number', min: 1 } }),
+  internalRuntimeBindingConfig({ key: 'TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_FILE', reason: 'Exact receiver-only container bearer path selected and attested as one paired release setting.', order: 970, schema: { type: 'string', format: 'path' } }),
+  internalRuntimeBindingConfig({ key: 'TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_FILE', reason: 'Exact receiver-only stable fingerprint-key path selected and attested as one paired release setting.', order: 971, schema: { type: 'string', format: 'path' } }),
+  internalRuntimeBindingConfig({ key: 'TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_FILE', reason: 'Exact receiver-only artifact receipt path selected and attested as one paired release setting.', order: 972, schema: { type: 'string', format: 'path' } }),
+  internalRuntimeBindingConfig({ key: 'TOPOMARE_MFA_WHATSAPP_RECIPIENT_LIMIT', reason: 'Recipient OTP admission limit bound into the reviewed sender release receipt.', order: 973, schema: { type: 'number', min: 1, max: 1000 }, defaultValue: 5 }),
+  internalRuntimeBindingConfig({ key: 'TOPOMARE_MFA_WHATSAPP_ACCOUNT_LIMIT', reason: 'Account OTP admission limit bound into the reviewed sender release receipt.', order: 974, schema: { type: 'number', min: 1, max: 10000 }, defaultValue: 60 }),
+  internalRuntimeBindingConfig({ key: 'TOPOMARE_MFA_WHATSAPP_RATE_WINDOW_SECONDS', reason: 'OTP admission window bound into the reviewed sender release receipt.', order: 975, schema: { type: 'number', unit: 'seconds', min: 60, max: 3600 }, defaultValue: 600 }),
+  internalRuntimeBindingConfig({ key: 'TOPOMARE_MFA_WHATSAPP_SEND_TIMEOUT_MS', reason: 'Provider sub-deadline bound into the reviewed sender release receipt.', order: 976, schema: { type: 'number', unit: 'milliseconds', min: 500, max: 3000 }, defaultValue: 2500 }),
   internalAppConfig('PLUGIN_ALLOW_SIDELOAD', 'Compatibility key only. Sideloading is always available to the operator console and is guarded by per-action warnings.', 980),
   internalAppConfig('PLUGIN_ALLOW_UNVERIFIED_LOAD', 'Compatibility key only. Unverified plugin code is warned at install or sideload time instead of being blocked by runtime policy.', 990),
   internalAppConfig('CHAT_ARCHIVE_RETENTION_DAYS', 'Bootstrap default for chatArchive.policy retention; normal edits use RuntimeSetting.', 1010)

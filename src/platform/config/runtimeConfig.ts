@@ -62,6 +62,14 @@ const providerIdString = (defaultValue: string) => z
   }, z.string().trim().min(1).regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]*$/, 'Invalid provider id'))
   .refine(isPrimaryEligibleTransportProviderId, 'Provider is not primary-eligible');
 
+const optionalPort = z.preprocess((value) => (
+  value === undefined || value === '' ? undefined : value
+), z.coerce.number().int().min(1).max(65_535).optional());
+
+const optionalGroupId = z.preprocess((value) => (
+  value === undefined || value === '' ? undefined : value
+), z.coerce.number().int().min(1).max(2_147_483_647).optional());
+
 export const appConfigSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   DATABASE_URL: z.string().url(),
@@ -91,6 +99,7 @@ export const appConfigSchema = z.object({
   PUPPETEER_ARGS: optionalCommaSeparatedList,
   APP_HOST: z.string().min(1).default('0.0.0.0'),
   APP_PORT: z.coerce.number().int().min(1).max(65535).default(3000),
+  ACCOUNT_RUNTIME_HOST_PORT: optionalPort,
   APP_BASE_URL: z.string().url().default('http://localhost:3000'),
   PIWIGO_GALLERY_DEFAULT_BASE_URL: optionalUrlString,
   TOPOMARE_OIDC_ISSUER: optionalUrlString,
@@ -101,6 +110,14 @@ export const appConfigSchema = z.object({
   TOPOMARE_WABP_PROVIDER_NAMESPACE: z.string().optional().default(''),
   TOPOMARE_PIWIGO_PROVIDER_NAMESPACE: z.string().optional().default(''),
   PIWIGO_CALENDAR_PUBLICATION_SECRET_FILE: z.string().optional().default(''),
+  TOPOMARE_MFA_WHATSAPP_CONFIG_GID: optionalGroupId,
+  TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_FILE: z.string().optional().default(''),
+  TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_FILE: z.string().optional().default(''),
+  TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_FILE: z.string().optional().default(''),
+  TOPOMARE_MFA_WHATSAPP_RECIPIENT_LIMIT: z.coerce.number().int().min(1).max(1_000).default(5),
+  TOPOMARE_MFA_WHATSAPP_ACCOUNT_LIMIT: z.coerce.number().int().min(1).max(10_000).default(60),
+  TOPOMARE_MFA_WHATSAPP_RATE_WINDOW_SECONDS: z.coerce.number().int().min(60).max(3_600).default(600),
+  TOPOMARE_MFA_WHATSAPP_SEND_TIMEOUT_MS: z.coerce.number().int().min(500).max(3_000).default(2_500),
   BOT_INTERNAL_ADMIN_TOKEN: z.string().optional().default(''),
   BOT_INTERNAL_ADMIN_TOKEN_FILE: z.string().optional().default(''),
   SECRET_PROVIDER: z.enum(['local', 'vault']).default('local'),
@@ -130,6 +147,8 @@ export type AppConfig = Omit<z.infer<typeof appConfigSchema>, 'WHATSAPP_SESSION_
   WA_BAILEYS_PASSKEY_SIGNER_MODULE?: string | undefined;
   topomareWabpGalleryServiceOidcClientSecret: string;
   piwigoCalendarPublicationSecret: string;
+  topomareMfaWhatsappBearerToken: string;
+  topomareMfaWhatsappFingerprintKey: string;
 };
 
 export const APP_CONFIG_ENV_BOOTSTRAP_KEYS = [
@@ -159,6 +178,7 @@ export const APP_CONFIG_ENV_BOOTSTRAP_KEYS = [
   'WA_BAILEYS_PASSKEY_SIGNER_MODULE',
   'APP_HOST',
   'APP_PORT',
+  'ACCOUNT_RUNTIME_HOST_PORT',
   'APP_BASE_URL',
   'PIWIGO_GALLERY_DEFAULT_BASE_URL',
   'TOPOMARE_OIDC_ISSUER',
@@ -169,6 +189,14 @@ export const APP_CONFIG_ENV_BOOTSTRAP_KEYS = [
   'TOPOMARE_WABP_PROVIDER_NAMESPACE',
   'TOPOMARE_PIWIGO_PROVIDER_NAMESPACE',
   'PIWIGO_CALENDAR_PUBLICATION_SECRET_FILE',
+  'TOPOMARE_MFA_WHATSAPP_CONFIG_GID',
+  'TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_FILE',
+  'TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_FILE',
+  'TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_FILE',
+  'TOPOMARE_MFA_WHATSAPP_RECIPIENT_LIMIT',
+  'TOPOMARE_MFA_WHATSAPP_ACCOUNT_LIMIT',
+  'TOPOMARE_MFA_WHATSAPP_RATE_WINDOW_SECONDS',
+  'TOPOMARE_MFA_WHATSAPP_SEND_TIMEOUT_MS',
   'BOT_INTERNAL_ADMIN_TOKEN',
   'BOT_INTERNAL_ADMIN_TOKEN_FILE',
   'PUPPETEER_EXECUTABLE_PATH',
@@ -205,12 +233,48 @@ export function parseAppConfigInput(input: Record<string, unknown>): AppConfig {
     parsed.PIWIGO_CALENDAR_PUBLICATION_SECRET_FILE,
     'PIWIGO_CALENDAR_PUBLICATION_SECRET_FILE'
   );
+  if (
+    (
+      parsed.TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_FILE
+      || parsed.TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_FILE
+      || parsed.TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_FILE
+    )
+    && parsed.TOPOMARE_MFA_WHATSAPP_CONFIG_GID === undefined
+  ) {
+    throw new Error(
+      'TOPOMARE_MFA_WHATSAPP_CONFIG_GID is required with the receiver files.'
+    );
+  }
+  const topomareMfaWhatsappBearerToken = readStrictDeploymentSecretFile(
+    parsed.TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_FILE,
+    'TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_FILE',
+    parsed.TOPOMARE_MFA_WHATSAPP_CONFIG_GID
+  );
+  if (
+    topomareMfaWhatsappBearerToken !== ''
+    && !/^[\x21-\x7e]{16,4096}$/u.test(topomareMfaWhatsappBearerToken)
+  ) {
+    throw new Error('TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_FILE contains invalid bearer-token bytes.');
+  }
+  const topomareMfaWhatsappFingerprintKey = readStrictDeploymentSecretFile(
+    parsed.TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_FILE,
+    'TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_FILE',
+    parsed.TOPOMARE_MFA_WHATSAPP_CONFIG_GID
+  );
+  if (
+    topomareMfaWhatsappFingerprintKey !== ''
+    && !/^[A-Za-z0-9_-]{43,128}$/u.test(topomareMfaWhatsappFingerprintKey)
+  ) {
+    throw new Error('TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_FILE contains invalid fingerprint-key bytes.');
+  }
   const botInternalAdminToken = parsed.BOT_INTERNAL_ADMIN_TOKEN.trim()
     || readOptionalSecretFile(parsed.BOT_INTERNAL_ADMIN_TOKEN_FILE);
   return {
     ...parsed,
     topomareWabpGalleryServiceOidcClientSecret,
     piwigoCalendarPublicationSecret,
+    topomareMfaWhatsappBearerToken,
+    topomareMfaWhatsappFingerprintKey,
     BOT_INTERNAL_ADMIN_TOKEN: botInternalAdminToken,
     WHATSAPP_SESSION_ID: whatsAppSessionId,
     RUNTIME_BINDING_ID: runtimeBindingId,
@@ -257,7 +321,11 @@ function readOptionalSecretFile(filePath: string): string {
   }
 }
 
-function readStrictDeploymentSecretFile(filePath: string, variableName: string): string {
+function readStrictDeploymentSecretFile(
+  filePath: string,
+  variableName: string,
+  expectedGroupId?: number | undefined
+): string {
   if (filePath === '') {
     return '';
   }
@@ -274,11 +342,15 @@ function readStrictDeploymentSecretFile(filePath: string, variableName: string):
     descriptor = openSync(filePath, constants.O_RDONLY | constants.O_NOFOLLOW);
     const before = fstatSync(descriptor);
     const permissions = before.mode & 0o777;
+    const receiverGroupReadable = expectedGroupId !== undefined;
     if (
       !before.isFile()
+      || before.nlink !== 1
       || before.dev !== pathStat.dev
       || before.ino !== pathStat.ino
-      || ![0o400, 0o440, 0o600, 0o640].includes(permissions)
+      || (receiverGroupReadable
+        ? permissions !== 0o440 || before.gid !== expectedGroupId
+        : ![0o400, 0o440, 0o600, 0o640].includes(permissions))
       || (before.mode & 0o7000) !== 0
       || before.size < 16
       || before.size > 8_193

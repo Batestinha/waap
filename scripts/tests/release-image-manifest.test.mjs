@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -106,17 +107,42 @@ if "config" in remaining:
         "TAILSCALE_OPERATOR_RESTART_POLICY": "no",
     }
     bot_environment = dict(release_environment)
+    bot_volumes = []
     if account_render:
         bot_environment.update({
             "WHATSAPP_SESSION_ID": os.environ["WHATSAPP_SESSION_ID"],
             "RUNTIME_BINDING_ID": os.environ["RUNTIME_BINDING_ID"],
             "WHATSAPP_ACCOUNT_ID": os.environ["WHATSAPP_ACCOUNT_ID"],
         })
+        bot_environment.update({
+            name: value for name, value in os.environ.items()
+            if name.startswith("TOPOMARE_MFA_WHATSAPP_")
+            and not name.endswith("_HOST_FILE")
+        })
+        for source_name, target in (
+            ("TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_HOST_FILE", "/run/wabp-topomare-mfa/bearer-token"),
+            ("TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_HOST_FILE", "/run/wabp-topomare-mfa/fingerprint-key"),
+            ("TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_HOST_FILE", "/run/wabp-topomare-mfa/runtime-release-receipt.json"),
+        ):
+            if os.environ.get(source_name):
+                bot_volumes.append({
+                    "type": "bind",
+                    "source": os.environ[source_name],
+                    "target": target,
+                    "read_only": not bool(os.environ.get("FAKE_MFA_MOUNT_WRITABLE")),
+                    "bind": {"create_host_path": False},
+                })
     services = {
         "postgres": {"image": ${JSON.stringify(externalRefs.postgres)}, "pull_policy": "never"},
         "redis": {"image": os.environ.get("FAKE_COMPOSE_REDIS_IMAGE", ${JSON.stringify(externalRefs.redis)}), "pull_policy": "never"},
         "migrate": {"image": application, "environment": release_environment, "pull_policy": "never"},
-        "bot": {"image": application, "environment": bot_environment, "pull_policy": "never"},
+        "bot": {
+            "image": application,
+            "environment": bot_environment,
+            "group_add": [os.environ.get("TOPOMARE_MFA_WHATSAPP_CONFIG_GID", "1000")],
+            "pull_policy": "never",
+            "volumes": bot_volumes,
+        },
         "operator-console": {
             "image": console,
             "environment": operator_environment,
@@ -142,6 +168,14 @@ if "config" in remaining:
             "source": "/var/run/docker.sock",
             "target": "/var/run/docker.sock",
         })
+    if account_render and os.environ.get("FAKE_MFA_LEAK_SERVICE"):
+        services[os.environ["FAKE_MFA_LEAK_SERVICE"]]["environment"][
+            "TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_FILE"
+        ] = os.environ["TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_FILE"]
+    if account_render and os.environ.get("FAKE_MFA_EXTRA_ENV"):
+        services["bot"]["environment"]["TOPOMARE_MFA_WHATSAPP_UNEXPECTED"] = "present"
+    if account_render and os.environ.get("FAKE_MFA_DUPLICATE_MOUNT"):
+        services["bot"]["volumes"].append(dict(services["bot"]["volumes"][0]))
     rendered = {"name": "whatsapp-bot-platform", "services": services}
     if os.environ.get("FAKE_RENDER_VARIANT"):
         rendered["services"]["operator-console"]["labels"] = {"variant": os.environ["FAKE_RENDER_VARIANT"]}
@@ -170,7 +204,21 @@ if account_render and remaining == ["--profile", "account-runtime", "ps", "bot"]
 raise SystemExit("unexpected fake compose command: " + " ".join(arguments))
 `);
   await Promise.all([
-    writeFile(path.join(repo, 'docker-compose.yml'), 'services: {}\n'),
+    writeFile(path.join(repo, 'docker-compose.yml'), [
+      'services: {}',
+      '# ${TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_HOST_FILE:-}',
+      '# ${TOPOMARE_MFA_WHATSAPP_CONFIG_GID:-}',
+      '# ${TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_HOST_FILE:-}',
+      '# ${TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_HOST_FILE:-}',
+      '# ${TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_FILE:-}',
+      '# ${TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_FILE:-}',
+      '# ${TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_FILE:-}',
+      '# ${TOPOMARE_MFA_WHATSAPP_RECIPIENT_LIMIT:-5}',
+      '# ${TOPOMARE_MFA_WHATSAPP_ACCOUNT_LIMIT:-60}',
+      '# ${TOPOMARE_MFA_WHATSAPP_RATE_WINDOW_SECONDS:-600}',
+      '# ${TOPOMARE_MFA_WHATSAPP_SEND_TIMEOUT_MS:-2500}',
+      ''
+    ].join('\n')),
     writeFile(path.join(repo, 'docker-compose.production.yml'), 'services: {}\n'),
     writeFile(path.join(repo, 'docker-compose.external-infra.yml'), 'services: {}\n')
   ]);
@@ -243,6 +291,19 @@ function runArgs(testFixture, extraCommand = []) {
     ...extraCommand,
     'up', '-d', '--no-build', '--pull', 'never'
   ];
+}
+
+function canonicalSha256(value) {
+  const sort = (entry) => {
+    if (Array.isArray(entry)) return entry.map(sort);
+    if (entry && typeof entry === 'object') {
+      return Object.fromEntries(Object.entries(entry)
+        .sort(([left], [right]) => left.localeCompare(right))
+        .map(([key, nested]) => [key, sort(nested)]));
+    }
+    return entry;
+  };
+  return createHash('sha256').update(JSON.stringify(sort(value))).digest('hex');
 }
 
 test('records exact application, console, external, source, and rendered-model evidence', async (t) => {
@@ -368,6 +429,173 @@ test('runs named production account lifecycle only through a reviewed env file',
   ]);
   assert.notEqual(releaseOverride.status, 0);
   assert.match(releaseOverride.stderr, /release image reference variable WABP_APPLICATION_IMAGE/iu);
+});
+
+test('emits only an exact account-scoped Topomare MFA release receipt and Compose mount contract', async (t) => {
+  const f = await fixture();
+  t.after(() => rm(f.root, { recursive: true, force: true }));
+  const recorded = invoke(f, recordArgs(f, 'local-rehearsal', imageId));
+  assert.equal(recorded.status, 0, recorded.stderr);
+  const detachedDigest = JSON.parse(recorded.stdout).manifestSha256;
+  const envPath = path.join(f.repo, '.env.bot-account-a');
+  const configGid = process.getgid?.() ?? 1_000;
+  const bearerPath = path.join(f.root, 'receiver-bearer');
+  const fingerprintPath = path.join(f.root, 'receiver-fingerprint');
+  const fingerprintKey = 'stable_fingerprint_key_abcdefghijklmnopqrstuvwxyz';
+  await writeFile(bearerPath, 'dedicated_receiver_bearer_abcdefghijklmnopqrstuvwxyz', { mode: 0o440 });
+  await writeFile(fingerprintPath, fingerprintKey, { mode: 0o440 });
+  await Promise.all([chmod(bearerPath, 0o440), chmod(fingerprintPath, 0o440)]);
+
+  const writeMfaEnv = async (receiptPath, receiverGid = configGid) => {
+    await writeFile(envPath, [
+      'COMPOSE_INFRA_MODE=external',
+      'WHATSAPP_SESSION_ID=session-a',
+      'RUNTIME_BINDING_ID=binding-a',
+      'WHATSAPP_ACCOUNT_ID=account-a',
+      'APP_PORT=3220',
+      'ACCOUNT_RUNTIME_HOST_PORT=3220',
+      'WABP_BOT_NETWORK_ALIAS=wabp-binding-a-bot',
+      'APP_BASE_URL=http://wabp-binding-a-bot:3220',
+      'DATABASE_URL=postgresql://wa_bot:secret@wabp-shared-postgres:5432/wa_bot',
+      'REDIS_URL=redis://wabp-shared-redis:6379',
+      'PIWIGO_WABP_CONFIG_DIR=/var/lib/piwigo/local/config',
+      `TOPOMARE_MFA_WHATSAPP_CONFIG_GID=${receiverGid}`,
+      `TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_HOST_FILE=${bearerPath}`,
+      `TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_HOST_FILE=${fingerprintPath}`,
+      `TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_HOST_FILE=${receiptPath}`,
+      'TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_FILE=/run/wabp-topomare-mfa/bearer-token',
+      'TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_FILE=/run/wabp-topomare-mfa/fingerprint-key',
+      'TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_FILE=/run/wabp-topomare-mfa/runtime-release-receipt.json',
+      'TOPOMARE_MFA_WHATSAPP_RECIPIENT_LIMIT=5',
+      'TOPOMARE_MFA_WHATSAPP_ACCOUNT_LIMIT=60',
+      'TOPOMARE_MFA_WHATSAPP_RATE_WINDOW_SECONDS=600',
+      'TOPOMARE_MFA_WHATSAPP_SEND_TIMEOUT_MS=2500',
+      ''
+    ].join('\n'), { mode: 0o600 });
+    await chmod(envPath, 0o600);
+  };
+  const receiptArgs = (receiptPath, deliveryUrl) => [
+    'mfa-receipt',
+    '--manifest', f.manifest,
+    '--manifest-sha256', detachedDigest,
+    '--mode', 'local-rehearsal',
+    '--repo-root', f.repo,
+    '--env-file', '.env.bot-account-a',
+    '--delivery-url', deliveryUrl,
+    '--release-id', 'wabp-mfa-2026-08-21',
+    '--version', '7.4.2',
+    '--generated-at', '2026-08-21T12:00:00.000Z',
+    '--output', receiptPath
+  ];
+
+  const receiptPath = path.join(f.root, 'runtime-release-receipt.json');
+  await writeMfaEnv(receiptPath);
+  const emitted = invoke(f, receiptArgs(
+    receiptPath,
+    'https://mfa-delivery.internal.topomare.de:8443/v1/whatsapp/topomare-login-otp'
+  ));
+  assert.equal(emitted.status, 0, emitted.stderr);
+  const receipt = JSON.parse(await readFile(receiptPath, 'utf8'));
+  const { receiptSha256, ...receiptBody } = receipt;
+  assert.equal(receiptSha256, canonicalSha256(receiptBody));
+  assert.equal((await stat(receiptPath)).mode & 0o777, 0o440);
+  assert.equal((await stat(receiptPath)).gid, configGid);
+  assert.equal(receipt.component, 'wabp-mfa-sender');
+  assert.equal(receipt.version, '7.4.2');
+  assert.equal(receipt.readinessPath, '/.well-known/topomare-mfa-runtime-readiness');
+  assert.equal(
+    receipt.componentEvidence.deliveryUrl,
+    'https://mfa-delivery.internal.topomare.de:8443/v1/whatsapp/topomare-login-otp'
+  );
+  assert.equal(receipt.componentEvidence.imageManifestSha256, receipt.artifactSha256);
+  const fingerprintKeyNamespace = 'wabp-topomare-mfa-hmac-v1';
+  const fingerprintKeyId = createHash('sha256')
+    .update(fingerprintKeyNamespace)
+    .update('\0')
+    .update(fingerprintKey)
+    .digest('hex');
+  assert.equal(receipt.configurationSha256, canonicalSha256({
+    accountRuntimeHostPort: 3220,
+    authorization: 'bearer-private-file',
+    bearerTokenFile: '/run/wabp-topomare-mfa/bearer-token',
+    configGroupId: configGid,
+    fingerprintKeyFile: '/run/wabp-topomare-mfa/fingerprint-key',
+    fingerprintKeyId,
+    fingerprintKeyNamespace,
+    idempotencyKeyFormat: 'base64url-43',
+    path: '/v1/whatsapp/topomare-login-otp',
+    purpose: 'TOPOMARE_LOGIN_OTP',
+    rateLimits: { account: 60, recipient: 5, windowSeconds: 600 },
+    requestSchemaVersion: 1,
+    runtimeReceiptFile: '/run/wabp-topomare-mfa/runtime-release-receipt.json',
+    runtimeBindingId: 'binding-a',
+    sendTimeoutMs: 2500,
+    successStatus: 204,
+    whatsAppAccountId: 'account-a',
+    whatsAppSessionId: 'session-a'
+  }));
+
+  const wrongUrlReceipt = path.join(f.root, 'wrong-url-receipt.json');
+  await writeMfaEnv(wrongUrlReceipt);
+  const wrongUrl = invoke(f, receiptArgs(
+    wrongUrlReceipt,
+    'https://mfa-delivery.internal.topomare.de/v1/whatsapp/topomare-login-otp'
+  ));
+  assert.notEqual(wrongUrl.status, 0);
+  assert.match(wrongUrl.stderr, /must be exactly/iu);
+
+  const leakedReceipt = path.join(f.root, 'leaked-receipt.json');
+  await writeMfaEnv(leakedReceipt);
+  const leaked = invoke(f, receiptArgs(
+    leakedReceipt,
+    'https://mfa-delivery.internal.topomare.de:8443/v1/whatsapp/topomare-login-otp'
+  ), { FAKE_MFA_LEAK_SERVICE: 'migrate' });
+  assert.notEqual(leaked.status, 0);
+  assert.match(leaked.stderr, /migrate must not receive Topomare MFA/iu);
+
+  const extraEnvironmentReceipt = path.join(f.root, 'extra-environment-receipt.json');
+  await writeMfaEnv(extraEnvironmentReceipt);
+  const extraEnvironment = invoke(f, receiptArgs(
+    extraEnvironmentReceipt,
+    'https://mfa-delivery.internal.topomare.de:8443/v1/whatsapp/topomare-login-otp'
+  ), { FAKE_MFA_EXTRA_ENV: '1' });
+  assert.notEqual(extraEnvironment.status, 0);
+  assert.match(extraEnvironment.stderr, /environment is not exact/iu);
+
+  const duplicateMountReceipt = path.join(f.root, 'duplicate-mount-receipt.json');
+  await writeMfaEnv(duplicateMountReceipt);
+  const duplicateMount = invoke(f, receiptArgs(
+    duplicateMountReceipt,
+    'https://mfa-delivery.internal.topomare.de:8443/v1/whatsapp/topomare-login-otp'
+  ), { FAKE_MFA_DUPLICATE_MOUNT: '1' });
+  assert.notEqual(duplicateMount.status, 0);
+  assert.match(duplicateMount.stderr, /exact three MFA mounts/iu);
+
+  const writableReceipt = path.join(f.root, 'writable-receipt.json');
+  await writeMfaEnv(writableReceipt);
+  const writable = invoke(f, receiptArgs(
+    writableReceipt,
+    'https://mfa-delivery.internal.topomare.de:8443/v1/whatsapp/topomare-login-otp'
+  ), { FAKE_MFA_MOUNT_WRITABLE: '1' });
+  assert.notEqual(writable.status, 0);
+  assert.match(writable.stderr, /not exact and read-only/iu);
+
+  const mismatchedOutput = path.join(f.root, 'mismatched-output.json');
+  const outputMismatch = invoke(f, receiptArgs(
+    mismatchedOutput,
+    'https://mfa-delivery.internal.topomare.de:8443/v1/whatsapp/topomare-login-otp'
+  ));
+  assert.notEqual(outputMismatch.status, 0);
+  assert.match(outputMismatch.stderr, /must equal the exact new --output/iu);
+
+  const unreadableReceipt = path.join(f.root, 'unreadable-receipt.json');
+  await writeMfaEnv(unreadableReceipt, configGid + 1);
+  const unreadable = invoke(f, receiptArgs(
+    unreadableReceipt,
+    'https://mfa-delivery.internal.topomare.de:8443/v1/whatsapp/topomare-login-otp'
+  ));
+  assert.notEqual(unreadable.status, 0);
+  assert.match(unreadable.stderr, /private regular non-symlink host file/iu);
 });
 
 test('rejects mutable refs, source drift, image drift, model drift, and manifest tampering', async (t) => {

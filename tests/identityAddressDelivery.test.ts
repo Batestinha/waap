@@ -249,6 +249,38 @@ describe('IdentityAddressService delivery authority', () => {
     await expect(resolver.findByWid('75570285142027@lid')).resolves.toBeNull();
   });
 
+  it('never logs or propagates a sensitive credential-delivery reference', async () => {
+    const debug = vi.fn();
+    const resolver = new IdentityAddressService(
+      recipientDb({ identities: [], aliases: [] }),
+      'whatsmeow',
+      { debug }
+    );
+    const sensitivePhone = '+351900000001';
+    const sensitiveWid = '351900000001@s.whatsapp.net';
+    resolver.bindSource({
+      getContactAliases: vi.fn(async () => {
+        throw new Error(`provider rejected ${sensitiveWid}`);
+      })
+    });
+
+    let message = '';
+    try {
+      await resolver.resolveSensitiveStableIdentityReference(sensitivePhone, 'whatsmeow');
+    } catch (error) {
+      message = error instanceof Error ? `${error.message} ${String(error.cause ?? '')}` : String(error);
+    }
+
+    expect(message.trim()).toBe('Sensitive WhatsApp identity resolution failed.');
+    expect(JSON.stringify(debug.mock.calls)).not.toContain(sensitivePhone);
+    expect(JSON.stringify(debug.mock.calls)).not.toContain(sensitiveWid);
+    expect(JSON.stringify(debug.mock.calls)).not.toContain('provider rejected');
+    expect(debug).toHaveBeenCalledWith(
+      { sensitiveIdentityResolution: true },
+      'Unable to refresh a sensitive WhatsApp identity address'
+    );
+  });
+
   it('uses an already-persisted principal when alias refresh temporarily fails', async () => {
     const db = recipientDb({
       identities: [identity({ id: 'known-id', wid: '75570285142027@lid' })],

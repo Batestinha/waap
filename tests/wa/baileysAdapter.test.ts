@@ -1231,7 +1231,7 @@ describe('BaileysAdapter', () => {
     });
     const evidence = participantEvidence(
       'creator-id',
-      '351928338869@s.whatsapp.net',
+      '351900000001@s.whatsapp.net',
       '118000720031768@lid'
     );
 
@@ -1242,7 +1242,7 @@ describe('BaileysAdapter', () => {
     )).resolves.toMatchObject({
       requiredCreator: {
         identityId: 'creator-id',
-        participantWid: '351928338869@s.whatsapp.net'
+        participantWid: '351900000001@s.whatsapp.net'
       }
     });
 
@@ -1257,7 +1257,7 @@ describe('BaileysAdapter', () => {
         content: [
           {
             tag: 'participant',
-            attrs: { jid: '351928338869@s.whatsapp.net' },
+            attrs: { jid: '351900000001@s.whatsapp.net' },
             content: [{ tag: 'privacy', attrs: {}, content: privacyToken }]
           },
           {
@@ -1287,7 +1287,7 @@ describe('BaileysAdapter', () => {
     const timestamp = Math.floor(Date.now() / 1000);
     socket.authState.keys.get.mockResolvedValue({
       '118000720031768@lid': { token: Buffer.from('lid-token'), timestamp },
-      '351928338869@s.whatsapp.net': { token: Buffer.from('pn-token'), timestamp }
+      '351900000001@s.whatsapp.net': { token: Buffer.from('pn-token'), timestamp }
     });
 
     await expect(adapter.createCommunitySubgroupCandidate(
@@ -1295,7 +1295,7 @@ describe('BaileysAdapter', () => {
       'community@g.us',
       participantEvidence(
         'creator-id',
-        '351928338869@s.whatsapp.net',
+        '351900000001@s.whatsapp.net',
         '118000720031768@lid'
       )
     )).rejects.toMatchObject({
@@ -1563,7 +1563,7 @@ describe('BaileysAdapter', () => {
       'community@g.us',
       participantEvidence(
         'creator-id',
-        '351928338869@s.whatsapp.net',
+        '351900000001@s.whatsapp.net',
         '118000720031768@lid'
       )
     ).catch((error: unknown) => error);
@@ -1575,13 +1575,13 @@ describe('BaileysAdapter', () => {
       created: {
         chatId: '120363400000000001@g.us',
         participants: {
-          '351928338869@s.whatsapp.net': {
+          '351900000001@s.whatsapp.net': {
             requiredCreatorMembershipStatus: 'initial_create_missing'
           }
         },
         requiredCreator: {
           identityId: 'creator-id',
-          participantWid: '351928338869@s.whatsapp.net'
+          participantWid: '351900000001@s.whatsapp.net'
         }
       }
     });
@@ -1742,13 +1742,13 @@ describe('BaileysAdapter', () => {
 
     await expect(adapter.clearCommunityPendingInviteV4Participants(
       'child@g.us',
-      [participantEvidence('creator-id', '351928338869@s.whatsapp.net', '93467279667268@lid')]
+      [participantEvidence('creator-id', '351900000001@s.whatsapp.net', '93467279667268@lid')]
     )).resolves.toEqual({
       childGroupJid: 'child@g.us',
       participants: [{
         identityId: 'creator-id',
-        requestedWid: '351928338869@s.whatsapp.net',
-        observed: { jid: '351928338869@s.whatsapp.net' },
+        requestedWid: '351900000001@s.whatsapp.net',
+        observed: { jid: '351900000001@s.whatsapp.net' },
         status: 'already_absent'
       }]
     });
@@ -1791,7 +1791,7 @@ describe('BaileysAdapter', () => {
       [{
         participantEvidence: participantEvidence(
           'creator-id',
-          '351928338869@s.whatsapp.net',
+          '351900000001@s.whatsapp.net',
           '93467279667268@lid'
         ),
         providerWid: '93467279667268@lid'
@@ -1842,7 +1842,7 @@ describe('BaileysAdapter', () => {
       [{
         participantEvidence: participantEvidence(
           'creator-id',
-          '351928338869@s.whatsapp.net',
+          '351900000001@s.whatsapp.net',
           '93467279667268@lid'
         ),
         providerWid: '93467279667268@lid'
@@ -1891,7 +1891,7 @@ describe('BaileysAdapter', () => {
       [{
         participantEvidence: participantEvidence(
           'creator-id',
-          '351928338869@s.whatsapp.net',
+          '351900000001@s.whatsapp.net',
           '93467279667268@lid'
         ),
         providerWid: '93467279667268@lid'

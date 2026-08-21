@@ -1625,7 +1625,7 @@ describe('flow step resolution', () => {
       conversationContext: 'private',
       privateDeliveryFallback: {
         chatId: 'group@g.us',
-        mentionedWids: ['351928338869@c.us'],
+        mentionedWids: ['351900000001@c.us'],
         quotedMessageId: 'message-1'
       }
     });
@@ -1634,7 +1634,7 @@ describe('flow step resolution', () => {
       flowSessionId: 'flow-session-1',
       privateDeliveryFallback: {
         chatId: 'group@g.us',
-        mentionedWids: ['351928338869@c.us'],
+        mentionedWids: ['351900000001@c.us'],
         quotedMessageId: 'message-1',
         reason: 'private refused'
       }
@@ -1650,7 +1650,7 @@ describe('flow step resolution', () => {
         options: expect.objectContaining({
           privateDeliveryFallback: {
             chatId: 'group@g.us',
-            mentionedWids: ['351928338869@c.us'],
+            mentionedWids: ['351900000001@c.us'],
             quotedMessageId: 'message-1'
           }
         })

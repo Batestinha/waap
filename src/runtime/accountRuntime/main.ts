@@ -217,6 +217,14 @@ import { piwigoGalleryCallbackOidcConfigFromAppConfig } from '../../platform/int
 import { PrismaPiwigoGalleryCallbackReceiptStore } from '../../platform/integrations/piwigoGalleryCallback/receiptStore';
 import { PiwigoGalleryCallbackService } from '../../platform/integrations/piwigoGalleryCallback/service';
 import { PiwigoGalleryCallbackTokenVerifier } from '../../platform/integrations/piwigoGalleryCallback/tokenVerifier';
+import { topomareMfaWhatsappConfigFromAppConfig } from '../../platform/integrations/topomareMfaWhatsapp/config';
+import { PrismaTopomareMfaWhatsappReceiptStore } from '../../platform/integrations/topomareMfaWhatsapp/receiptStore';
+import { loadTopomareMfaReleaseBinding } from '../../platform/integrations/topomareMfaWhatsapp/releaseReceipt';
+import {
+  hasTopomareMfaWhatsappAuthoritativeAccountIdentity,
+  isTopomareMfaWhatsappTransportReady,
+  TopomareMfaWhatsappService
+} from '../../platform/integrations/topomareMfaWhatsapp/service';
 
 const SEND_GROUP_HISTORY_PLUGIN_ID = 'official.send-group-history';
 const COMMUNITY_PERMANENT_MEMBER_TAG_PLUGIN_ID = 'official.community-permanent-member-tag';
@@ -667,6 +675,61 @@ async function main(): Promise<void> {
         audit: new PrismaAuditLogger(prisma)
       })
     : undefined;
+  const topomareMfaWhatsappConfig = topomareMfaWhatsappConfigFromAppConfig(config);
+  const topomareMfaReleaseBinding = topomareMfaWhatsappConfig
+    ? loadTopomareMfaReleaseBinding({
+        config: topomareMfaWhatsappConfig,
+        whatsAppSessionId: config.WHATSAPP_SESSION_ID,
+        runtimeBindingId: config.RUNTIME_BINDING_ID,
+        whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID,
+        releaseEnvironment: loadedEnv
+      })
+    : undefined;
+  const topomareMfaWhatsappReceipts = topomareMfaWhatsappConfig
+    ? new PrismaTopomareMfaWhatsappReceiptStore(prisma)
+    : undefined;
+  if (topomareMfaWhatsappConfig && topomareMfaWhatsappReceipts) {
+    await topomareMfaWhatsappReceipts.assertFingerprintKeyNamespace({
+      whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID,
+      fingerprintKeyNamespace: topomareMfaWhatsappConfig.fingerprintKeyNamespace,
+      fingerprintKeyId: topomareMfaWhatsappConfig.fingerprintKeyId
+    });
+  }
+  const topomareMfaWhatsapp = topomareMfaWhatsappConfig
+    ? new TopomareMfaWhatsappService({
+        whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID,
+        whatsAppSessionId: config.WHATSAPP_SESSION_ID,
+        runtimeBindingId: config.RUNTIME_BINDING_ID,
+        config: topomareMfaWhatsappConfig,
+        receipts: topomareMfaWhatsappReceipts!,
+        identities: identityAddresses,
+        // OTP text must bypass chat-archive capture while retaining the routed
+        // transport's provider pinning, readiness checks, and stable send ID.
+        transport: runtimeTransport,
+        i18n,
+        audit: new PrismaAuditLogger(prisma),
+        releaseBinding: topomareMfaReleaseBinding!
+      })
+    : undefined;
+  const topomareMfaWhatsappTransportReady = topomareMfaWhatsappConfig
+    ? async (): Promise<boolean> => {
+        const [status, account] = await Promise.all([
+          runtimeTransport.getTransportStatus?.(),
+          prisma.whatsAppAccount.findUnique({
+            where: { id: config.WHATSAPP_ACCOUNT_ID },
+            select: { identityId: true, wid: true, phoneNumber: true }
+          })
+        ]);
+        return isTopomareMfaWhatsappTransportReady({
+          status,
+          matchesExpectedAccount: async (userWid) => Boolean(
+            hasTopomareMfaWhatsappAuthoritativeAccountIdentity(account)
+            && account
+            && (await identityAddresses.matchConfiguredAccount(account, userWid)).ok
+          )
+        });
+      }
+    : undefined;
   const assistantPlatformContext = async () => {
     const [
       jobCounts,
@@ -964,6 +1027,8 @@ async function main(): Promise<void> {
   const server = createServer({
     config,
     ...(piwigoGalleryCallback ? { piwigoGalleryCallback } : {}),
+    ...(topomareMfaWhatsapp ? { topomareMfaWhatsapp } : {}),
+    ...(topomareMfaWhatsappTransportReady ? { topomareMfaWhatsappTransportReady } : {}),
     runtimeStatus: async () => {
       const refreshed = await refreshPrimaryTransportProviderFromDb('status');
       const transportStatus = refreshed.transport ?? await transport.getTransportStatus?.();

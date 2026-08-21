@@ -2313,7 +2313,7 @@ describe('operator console', () => {
       rows: [{
         identityId: 'identity-1',
         displayName: 'Diogo Batista',
-        wid: '351928338869@c.us',
+        wid: '351900000001@c.us',
         lid: '118000720031768@lid',
         knownType: 'bot_group',
         accessPlane: 'group_member',
@@ -2331,7 +2331,7 @@ describe('operator console', () => {
     });
     const listAssignments = vi.spyOn(PermissionManager.prototype, 'listAssignments').mockResolvedValue([{
       id: 'assignment-1',
-      principalWid: '351928338869@c.us',
+      principalWid: '351900000001@c.us',
       principalDisplayName: 'Diogo Batista',
       roleName: 'member',
       scopeId: 'scope-1',
@@ -2358,30 +2358,30 @@ describe('operator console', () => {
       result: {
         rows: [{
           displayName: 'Diogo Batista',
-          wid: '351928338869@c.us',
+          wid: '351900000001@c.us',
           lid: '118000720031768@lid'
         }]
       }
     });
     await expect(operations.executeOperatorConsoleAction('account.setScopedRole', {
-      wid: '351928338869@c.us',
+      wid: '351900000001@c.us',
       scopeId: 'scope-1',
       roleName: 'scope_admin',
       runtimeBindingId: 'docker-local',
       confirm: true
     })).resolves.toMatchObject({
       ok: true,
-      result: { ok: true, targetWid: '351928338869@c.us', scopeId: 'scope-1', roleName: 'scope_admin', revoked: 1 }
+      result: { ok: true, targetWid: '351900000001@c.us', scopeId: 'scope-1', roleName: 'scope_admin', revoked: 1 }
     });
     expect(accountList).toHaveBeenCalledOnce();
-    expect(listAssignments).toHaveBeenCalledWith({ kind: 'identity', value: '351928338869@c.us' });
+    expect(listAssignments).toHaveBeenCalledWith({ kind: 'identity', value: '351900000001@c.us' });
     expect(revokeRole).toHaveBeenCalledWith(expect.objectContaining({
-      targetWid: '351928338869@c.us',
+      targetWid: '351900000001@c.us',
       roleName: 'member',
       scopeId: 'scope-1'
     }));
     expect(grantRole).toHaveBeenCalledWith(expect.objectContaining({
-      targetWid: '351928338869@c.us',
+      targetWid: '351900000001@c.us',
       roleName: 'scope_admin',
       scopeId: 'scope-1'
     }));

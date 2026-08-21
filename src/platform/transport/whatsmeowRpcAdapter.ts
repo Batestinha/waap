@@ -1425,8 +1425,9 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     return this.request<OutboundSendResult>('POST', '/v1/send/text', {
       chatId,
       text,
-      ...rpcSendContext(options)
-    }, 30000, true);
+      ...rpcSendContext(options),
+      ...(options?.notAfter ? { notAfter: options.notAfter.toISOString() } : {})
+    }, normalizeOutboundRequestTimeout(options?.requestTimeoutMs), true);
   }
 
   private sendMediaOnce(
@@ -2334,6 +2335,14 @@ function rpcSendContext(options?: SendTextOptions | undefined): RpcSendContext {
     ...(policy?.mode === 'required' ? { quoteRequired: true } : {}),
     ...(options?.mentionedWids?.length ? { mentionedWids: uniqueStrings(options.mentionedWids) } : {})
   };
+}
+
+function normalizeOutboundRequestTimeout(value: number | undefined): number {
+  if (value === undefined) return 30_000;
+  if (!Number.isSafeInteger(value) || value < 1 || value > 30_000) {
+    throw new Error('Outbound transport request timeout must be an integer between 1 and 30000 ms.');
+  }
+  return value;
 }
 
 function fallbackVerifyOptions(options?: SendTextOptions | undefined): SendTextOptions {

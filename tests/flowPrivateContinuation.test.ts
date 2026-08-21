@@ -76,8 +76,8 @@ describe('FlowEngine private continuations', () => {
 
   it('uses authoritative identity-id delivery metadata without resolving aliases downstream', async () => {
     const address = identityAddressResolution(
-      '351928338869@c.us',
-      ['351928338869@c.us', '118000720031768@lid'],
+      '351900000001@c.us',
+      ['351900000001@c.us', '118000720031768@lid'],
       '118000720031768@lid',
       'Diogo Batista',
       'identity-diogo'

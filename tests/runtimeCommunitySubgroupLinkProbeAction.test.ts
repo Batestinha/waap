@@ -9,12 +9,12 @@ describe('community subgroup link probe runtime action', () => {
     const probe = vi.spyOn(transport, 'probeCommunitySubgroupLink');
     const evidence = buildGroupParticipantIdentityEvidence({
       identityId: 'creator-id',
-      canonicalWid: '351928338869@c.us',
+      canonicalWid: '351900000001@c.us',
       providerTargets: {
-        baileys: '351928338869@s.whatsapp.net',
+        baileys: '351900000001@s.whatsapp.net',
         whatsmeow: '93467279667268@lid'
       },
-      correlationWids: ['351928338869@s.whatsapp.net', '93467279667268@lid']
+      correlationWids: ['351900000001@s.whatsapp.net', '93467279667268@lid']
     });
     const identityAddresses = {
       resolveGroupParticipantEvidenceByIdentityId: vi.fn(async () => evidence)
