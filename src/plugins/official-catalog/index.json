@@ -1613,7 +1613,7 @@
       ],
       "versions": [
         {
-          "version": "0.17.0",
+          "version": "0.16.0",
           "coreApiRange": ">=0.2.0",
           "source": {
             "kind": "directory",
@@ -1654,13 +1654,10 @@
               "name": "gallery",
               "engine": "sqlite",
               "scope": "account",
-              "migrations": "migrations/gallery",
-              "operatorMigrations": [
-                "011_topomare_subject_cutover.sql"
-              ]
+              "migrations": "migrations/gallery"
             }
           ],
-          "dataVersion": "11",
+          "dataVersion": "10",
           "cancellation": {
             "workflows": [
               {
@@ -1722,6 +1719,8 @@
               "autoFinalizeMinutes",
               "maxFileBytes",
               "mediaDumpDocumentsHint",
+              "accountCreationLabel",
+              "accountProfileUrl",
               "newAlbumAnnouncementsEnabled",
               "announcementGroupWid",
               "newAlbumAnnouncementTemplate",
@@ -1812,6 +1811,22 @@
                 }
               },
               {
+                "id": "plugin.official.piwigo-gallery.accountCreationLabel",
+                "path": "accountCreationLabel",
+                "label": "Account creation label",
+                "description": "Name shown in WhatsApp when an upload user needs to create a Piwigo account.",
+                "section": "Piwigo Gallery",
+                "order": 62,
+                "schema": {
+                  "type": "string",
+                  "max": 120
+                },
+                "ui": {
+                  "widget": "text",
+                  "helpText": "Name shown in WhatsApp when an upload user needs to create a Piwigo account."
+                }
+              },
+              {
                 "id": "plugin.official.piwigo-gallery.newAlbumAnnouncementsEnabled",
                 "path": "newAlbumAnnouncementsEnabled",
                 "label": "New album announcements",
@@ -1895,7 +1910,12 @@
                 }
               }
             ],
-            "internalConfigPaths": []
+            "internalConfigPaths": [
+              {
+                "path": "accountProfileUrl",
+                "reason": "Legacy scoped profile URL; new deployments use PIWIGO_GALLERY_ACCOUNT_PROFILE_URL as a deployment-level invariant."
+              }
+            ]
           }
         }
       ]

@@ -174,19 +174,7 @@ export const pluginDatabaseManifestSchema: z.ZodType<PluginDatabaseManifest> = z
   name: z.string().regex(/^[a-z][a-z0-9_-]*$/, 'Invalid database name'),
   engine: z.literal('sqlite'),
   scope: z.literal('account'),
-  migrations: pluginEntrypointSchema,
-  operatorMigrations: z.array(
-    z.string().regex(/^[0-9]{3}_[a-z0-9_]+\.sql$/u, 'Invalid operator migration filename')
-  ).max(32).optional()
-}).strict().superRefine((value, ctx) => {
-  const operatorMigrations = value.operatorMigrations ?? [];
-  if (new Set(operatorMigrations).size !== operatorMigrations.length) {
-    ctx.addIssue({
-      code: z.ZodIssueCode.custom,
-      path: ['operatorMigrations'],
-      message: 'Operator migration filenames must be unique'
-    });
-  }
+  migrations: pluginEntrypointSchema
 });
 
 export const pluginOwnedDataDeclarationSchema: z.ZodType<PluginOwnedDataDeclaration> = z.object({

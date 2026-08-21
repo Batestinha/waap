@@ -3,19 +3,13 @@ name: ${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}
 x-wa-bot-app: &wa-bot-app
   build:
     context: .
-  image: ${WABP_APPLICATION_IMAGE:-whatsapp-bot-platform:local}
+  image: whatsapp-bot-platform:local
   security_opt:
     - label=disable
-  environment: &wa-bot-environment
+  environment:
     COMPOSE_PROJECT_NAME: ${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}
     BOT_ENV_FILE: ${BOT_ENV_FILE:-}
     NODE_ENV: ${NODE_ENV:-production}
-    WABP_MANAGED_RUNTIME_LAUNCH_MODE: ${WABP_MANAGED_RUNTIME_LAUNCH_MODE:-development}
-    WABP_RELEASE_MODE: ${WABP_RELEASE_MODE:-}
-    WABP_RELEASE_SOURCE_COMMIT: ${WABP_RELEASE_SOURCE_COMMIT:-}
-    WABP_RELEASE_IMAGE_MANIFEST_SHA256: ${WABP_RELEASE_IMAGE_MANIFEST_SHA256:-}
-    WABP_APPLICATION_IMAGE: ${WABP_APPLICATION_IMAGE:-whatsapp-bot-platform:local}
-    WABP_OPERATOR_CONSOLE_IMAGE: ${WABP_OPERATOR_CONSOLE_IMAGE:-whatsapp-bot-platform:local}
     DATABASE_URL: "${DATABASE_URL:-postgresql://wa_bot:wa_bot@${WABP_POSTGRES_NETWORK_ALIAS:-wabp-${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}-postgres}:5432/wa_bot?schema=public}"
     REDIS_URL: "${REDIS_URL:-redis://${WABP_REDIS_NETWORK_ALIAS:-wabp-${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}-redis}:6379}"
     WHATSAPP_SESSION_ID: ${WHATSAPP_SESSION_ID:-}
@@ -37,23 +31,18 @@ x-wa-bot-app: &wa-bot-app
     WA_BAILEYS_PASSKEY_SIGNER_MODULE: ${WA_BAILEYS_PASSKEY_SIGNER_MODULE:-}
     APP_HOST: ${APP_HOST:-0.0.0.0}
     APP_PORT: ${APP_PORT:-3000}
-    ACCOUNT_RUNTIME_HOST_PORT: ${ACCOUNT_RUNTIME_HOST_PORT:-}
     APP_BASE_URL: ${APP_BASE_URL:-http://bot:3000}
+    OPERATOR_CONSOLE_PUBLIC_ORIGIN: ${OPERATOR_CONSOLE_PUBLIC_ORIGIN:-http://localhost:3100}
     PIWIGO_WABP_NETWORK: ${PIWIGO_WABP_NETWORK:-}
     WABP_BOT_NETWORK_ALIAS: ${WABP_BOT_NETWORK_ALIAS:-wabp-${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}-bot}
     WABP_POSTGRES_NETWORK_ALIAS: ${WABP_POSTGRES_NETWORK_ALIAS:-wabp-${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}-postgres}
     WABP_REDIS_NETWORK_ALIAS: ${WABP_REDIS_NETWORK_ALIAS:-wabp-${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}-redis}
     PIWIGO_WABP_CONFIG_DIR: ${PIWIGO_WABP_CONFIG_DIR:-}
-    PIWIGO_WABP_CONFIG_GID: ${PIWIGO_WABP_CONFIG_GID:?PIWIGO_WABP_CONFIG_GID is required for Gallery integration secret-file access}
+    PIWIGO_WABP_CONFIG_GID: ${PIWIGO_WABP_CONFIG_GID:?PIWIGO_WABP_CONFIG_GID is required for shared Piwigo secret access}
     PIWIGO_GALLERY_DEFAULT_BASE_URL: ${PIWIGO_GALLERY_DEFAULT_BASE_URL:-}
-    TOPOMARE_OIDC_ISSUER: ${TOPOMARE_OIDC_ISSUER:-}
-    TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_ID: ${TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_ID:-}
-    TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_SECRET_FILE: ${TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_SECRET_FILE:-}
-    TOPOMARE_WABP_GALLERY_CALLBACK_OIDC_AUDIENCE: ${TOPOMARE_WABP_GALLERY_CALLBACK_OIDC_AUDIENCE:-}
-    TOPOMARE_PIWIGO_GALLERY_CALLBACK_OIDC_CLIENT_ID: ${TOPOMARE_PIWIGO_GALLERY_CALLBACK_OIDC_CLIENT_ID:-}
-    TOPOMARE_WABP_PROVIDER_NAMESPACE: ${TOPOMARE_WABP_PROVIDER_NAMESPACE:-}
-    TOPOMARE_PIWIGO_PROVIDER_NAMESPACE: ${TOPOMARE_PIWIGO_PROVIDER_NAMESPACE:-}
-    PIWIGO_CALENDAR_PUBLICATION_SECRET_FILE: ${PIWIGO_CALENDAR_PUBLICATION_SECRET_FILE:-}
+    PIWIGO_GALLERY_DEFAULT_BOT_SECRET: ${PIWIGO_GALLERY_DEFAULT_BOT_SECRET:-}
+    PIWIGO_GALLERY_DEFAULT_BOT_SECRET_FILE: ${PIWIGO_GALLERY_DEFAULT_BOT_SECRET_FILE:-}
+    PIWIGO_GALLERY_ACCOUNT_PROFILE_URL: ${PIWIGO_GALLERY_ACCOUNT_PROFILE_URL:-}
     BOT_INTERNAL_ADMIN_TOKEN: ${BOT_INTERNAL_ADMIN_TOKEN:-}
     BOT_INTERNAL_ADMIN_TOKEN_FILE: ${BOT_INTERNAL_ADMIN_TOKEN_FILE:-}
     SECRET_PROVIDER: ${SECRET_PROVIDER:-local}
@@ -87,8 +76,7 @@ x-wa-bot-app: &wa-bot-app
 
 services:
   postgres:
-    # postgres:16-alpine
-    image: docker.io/library/postgres@sha256:cf78e76683b9ca8c5733cbbdce6c9262b45b6767934dd0a95e671f9a0fc20685
+    image: postgres:16-alpine
     environment:
       POSTGRES_DB: wa_bot
       POSTGRES_USER: wa_bot
@@ -107,8 +95,7 @@ services:
       retries: 20
 
   redis:
-    # redis:7-alpine
-    image: docker.io/library/redis@sha256:e7723ff73d963f5cc6d9c4643ea3d989527a402a319239054e9472a7fb9219a2
+    image: redis:7-alpine
     volumes:
       - redis-data:/data
     networks:
@@ -134,19 +121,8 @@ services:
 
   bot:
     <<: *wa-bot-app
-    environment:
-      <<: *wa-bot-environment
-      TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_FILE: ${TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_FILE:-}
-      TOPOMARE_MFA_WHATSAPP_CONFIG_GID: ${TOPOMARE_MFA_WHATSAPP_CONFIG_GID:-}
-      TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_FILE: ${TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_FILE:-}
-      TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_FILE: ${TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_FILE:-}
-      TOPOMARE_MFA_WHATSAPP_RECIPIENT_LIMIT: ${TOPOMARE_MFA_WHATSAPP_RECIPIENT_LIMIT:-5}
-      TOPOMARE_MFA_WHATSAPP_ACCOUNT_LIMIT: ${TOPOMARE_MFA_WHATSAPP_ACCOUNT_LIMIT:-60}
-      TOPOMARE_MFA_WHATSAPP_RATE_WINDOW_SECONDS: ${TOPOMARE_MFA_WHATSAPP_RATE_WINDOW_SECONDS:-600}
-      TOPOMARE_MFA_WHATSAPP_SEND_TIMEOUT_MS: ${TOPOMARE_MFA_WHATSAPP_SEND_TIMEOUT_MS:-2500}
     group_add:
-      - "${PIWIGO_WABP_CONFIG_GID:?PIWIGO_WABP_CONFIG_GID is required for Gallery integration secret-file access}"
-      - "${TOPOMARE_MFA_WHATSAPP_CONFIG_GID:-1000}"
+      - "${PIWIGO_WABP_CONFIG_GID:?PIWIGO_WABP_CONFIG_GID is required for shared Piwigo secret access}"
     command: ["node", "--expose-gc", "dist/src/runtime/accountRuntime/main.js"]
     restart: unless-stopped
     profiles:
@@ -157,35 +133,7 @@ services:
         aliases:
           - ${WABP_BOT_NETWORK_ALIAS:-wabp-${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}-bot}
     ports:
-      - "127.0.0.1:${ACCOUNT_RUNTIME_HOST_PORT:?ACCOUNT_RUNTIME_HOST_PORT is required for the loopback account-runtime listener}:${APP_PORT:-3000}"
-    volumes:
-      - whatsapp-auth:/app/data/wwebjs_auth
-      - baileys-auth:/app/data/baileys_auth
-      - media-storage:/app/data/media-storage
-      - plugin-installations:/app/data/plugin-installations
-      - plugin-databases:/app/data/plugin-databases
-      - app-logs:/app/logs
-      - app-tmp:/app/tmp
-      - backups:/app/backups
-      - ${PIWIGO_WABP_CONFIG_DIR:?PIWIGO_WABP_CONFIG_DIR is required for Piwigo integration}:/run/piwigo-wabp:ro
-      - type: bind
-        source: ${TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_HOST_FILE:-/dev/null}
-        target: /run/wabp-topomare-mfa/bearer-token
-        read_only: true
-        bind:
-          create_host_path: false
-      - type: bind
-        source: ${TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_HOST_FILE:-/dev/null}
-        target: /run/wabp-topomare-mfa/fingerprint-key
-        read_only: true
-        bind:
-          create_host_path: false
-      - type: bind
-        source: ${TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_HOST_FILE:-/dev/null}
-        target: /run/wabp-topomare-mfa/runtime-release-receipt.json
-        read_only: true
-        bind:
-          create_host_path: false
+      - "${APP_PORT:-3000}:${APP_PORT:-3000}"
     healthcheck:
       test: ["CMD-SHELL", 'node -e "const p=process.env.APP_PORT||3000; fetch(''http://127.0.0.1:''+p+''/ready'').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"']
       interval: 10s
@@ -194,7 +142,6 @@ services:
 
   operator-console:
     <<: *wa-bot-app
-    image: ${WABP_OPERATOR_CONSOLE_IMAGE:-whatsapp-bot-platform:local}
     user: root
     security_opt:
       - label=disable
@@ -203,12 +150,6 @@ services:
       COMPOSE_PROJECT_NAME: ${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}
       BOT_ENV_FILE: ${BOT_ENV_FILE:-}
       NODE_ENV: ${NODE_ENV:-production}
-      WABP_MANAGED_RUNTIME_LAUNCH_MODE: ${WABP_MANAGED_RUNTIME_LAUNCH_MODE:-development}
-      WABP_RELEASE_MODE: ${WABP_RELEASE_MODE:-}
-      WABP_RELEASE_SOURCE_COMMIT: ${WABP_RELEASE_SOURCE_COMMIT:-}
-      WABP_RELEASE_IMAGE_MANIFEST_SHA256: ${WABP_RELEASE_IMAGE_MANIFEST_SHA256:-}
-      WABP_APPLICATION_IMAGE: ${WABP_APPLICATION_IMAGE:-whatsapp-bot-platform:local}
-      WABP_OPERATOR_CONSOLE_IMAGE: ${WABP_OPERATOR_CONSOLE_IMAGE:-whatsapp-bot-platform:local}
       DATABASE_URL: "${DATABASE_URL:-postgresql://wa_bot:wa_bot@${WABP_POSTGRES_NETWORK_ALIAS:-wabp-${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}-postgres}:5432/wa_bot?schema=public}"
       REDIS_URL: "${REDIS_URL:-redis://${WABP_REDIS_NETWORK_ALIAS:-wabp-${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}-redis}:6379}"
       WHATSAPP_SESSION_ID: ${WHATSAPP_SESSION_ID:-}
@@ -236,16 +177,11 @@ services:
       WABP_POSTGRES_NETWORK_ALIAS: ${WABP_POSTGRES_NETWORK_ALIAS:-wabp-${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}-postgres}
       WABP_REDIS_NETWORK_ALIAS: ${WABP_REDIS_NETWORK_ALIAS:-wabp-${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}-redis}
       PIWIGO_WABP_CONFIG_DIR: ${PIWIGO_WABP_CONFIG_DIR:-}
-      PIWIGO_WABP_CONFIG_GID: ${PIWIGO_WABP_CONFIG_GID:?PIWIGO_WABP_CONFIG_GID is required for Gallery integration secret-file access}
+      PIWIGO_WABP_CONFIG_GID: ${PIWIGO_WABP_CONFIG_GID:?PIWIGO_WABP_CONFIG_GID is required for shared Piwigo secret access}
       PIWIGO_GALLERY_DEFAULT_BASE_URL: ${PIWIGO_GALLERY_DEFAULT_BASE_URL:-}
-      TOPOMARE_OIDC_ISSUER: ${TOPOMARE_OIDC_ISSUER:-}
-      TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_ID: ${TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_ID:-}
-      TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_SECRET_FILE: ${TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_SECRET_FILE:-}
-      TOPOMARE_WABP_GALLERY_CALLBACK_OIDC_AUDIENCE: ${TOPOMARE_WABP_GALLERY_CALLBACK_OIDC_AUDIENCE:-}
-      TOPOMARE_PIWIGO_GALLERY_CALLBACK_OIDC_CLIENT_ID: ${TOPOMARE_PIWIGO_GALLERY_CALLBACK_OIDC_CLIENT_ID:-}
-      TOPOMARE_WABP_PROVIDER_NAMESPACE: ${TOPOMARE_WABP_PROVIDER_NAMESPACE:-}
-      TOPOMARE_PIWIGO_PROVIDER_NAMESPACE: ${TOPOMARE_PIWIGO_PROVIDER_NAMESPACE:-}
-      PIWIGO_CALENDAR_PUBLICATION_SECRET_FILE: ${PIWIGO_CALENDAR_PUBLICATION_SECRET_FILE:-}
+      PIWIGO_GALLERY_DEFAULT_BOT_SECRET: ${PIWIGO_GALLERY_DEFAULT_BOT_SECRET:-}
+      PIWIGO_GALLERY_DEFAULT_BOT_SECRET_FILE: ${PIWIGO_GALLERY_DEFAULT_BOT_SECRET_FILE:-}
+      PIWIGO_GALLERY_ACCOUNT_PROFILE_URL: ${PIWIGO_GALLERY_ACCOUNT_PROFILE_URL:-}
       BOT_INTERNAL_ADMIN_TOKEN: ${BOT_INTERNAL_ADMIN_TOKEN:-}
       BOT_INTERNAL_ADMIN_TOKEN_FILE: ${BOT_INTERNAL_ADMIN_TOKEN_FILE:-}
       SECRET_PROVIDER: ${SECRET_PROVIDER:-local}
@@ -261,13 +197,11 @@ services:
       LOG_LEVEL: ${LOG_LEVEL:-info}
       OPERATOR_CONSOLE_HOST: ${OPERATOR_CONSOLE_HOST:-0.0.0.0}
       OPERATOR_CONSOLE_PORT: ${OPERATOR_CONSOLE_PORT:-3100}
+      OPERATOR_CONSOLE_PUBLIC_ORIGIN: ${OPERATOR_CONSOLE_PUBLIC_ORIGIN:-http://localhost:3100}
+      OPERATOR_CONSOLE_ADMIN_TOKEN: ${OPERATOR_CONSOLE_ADMIN_TOKEN:-dev-only-change-me-operator-console-token}
+      OPERATOR_CONSOLE_SESSION_SECRET: ${OPERATOR_CONSOLE_SESSION_SECRET:-dev-only-change-me-operator-console-session-secret}
+      OPERATOR_CONSOLE_ALLOWED_ORIGINS: ${OPERATOR_CONSOLE_ALLOWED_ORIGINS:-}
       OPERATOR_CONSOLE_ALLOW_BROAD_BIND: ${OPERATOR_CONSOLE_ALLOW_BROAD_BIND:-true}
-      TOPOMARE_OPERATOR_CONSOLE_ORIGIN: ${TOPOMARE_OPERATOR_CONSOLE_ORIGIN:-https://wabp.topomare.de}
-      TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN: ${TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN:?TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN is required}
-      TOPOMARE_OPERATOR_CONSOLE_OWNER_USER_ID: ${TOPOMARE_OPERATOR_CONSOLE_OWNER_USER_ID:?TOPOMARE_OPERATOR_CONSOLE_OWNER_USER_ID is required}
-      TOPOMARE_OPERATOR_CONSOLE_SESSION_URL: ${TOPOMARE_OPERATOR_CONSOLE_SESSION_URL:?TOPOMARE_OPERATOR_CONSOLE_SESSION_URL is required}
-      TOPOMARE_OPERATOR_CONSOLE_SESSION_TIMEOUT_MS: ${TOPOMARE_OPERATOR_CONSOLE_SESSION_TIMEOUT_MS:-3000}
-      TOPOMARE_OPERATOR_CONSOLE_AUTH_BROKER_TIMEOUT_MS: ${TOPOMARE_OPERATOR_CONSOLE_AUTH_BROKER_TIMEOUT_MS:-15000}
       START_ON_OPERATOR_CONSOLE_BOOT: ${START_ON_OPERATOR_CONSOLE_BOOT:-false}
       TAILSCALE_OPERATOR_START_ON_BOOT: ${TAILSCALE_OPERATOR_START_ON_BOOT:-false}
       TAILSCALE_OPERATOR_RESTART_POLICY: ${TAILSCALE_OPERATOR_RESTART_POLICY:-no}
@@ -283,7 +217,6 @@ services:
       - app-logs:/app/logs
       - app-tmp:/app/tmp
       - backups:/app/backups
-      - tailscale-state:/app/data/tailscale-state:ro
       - ${PIWIGO_WABP_CONFIG_DIR:?PIWIGO_WABP_CONFIG_DIR is required for Piwigo integration}:/run/piwigo-wabp:ro
       - /var/run/docker.sock:/var/run/docker.sock
     depends_on:
@@ -294,11 +227,9 @@ services:
     networks:
       default:
       wabp-integration:
-      topomare-browser-control:
 
-  # External calendar subscriptions have no runtime here pending a future scoped machine capability.
   tailscale-operator-console:
-    image: docker.io/tailscale/tailscale@sha256:25cde9ad76020b0e29229136d0c38b5962e9a0e1774ffac9b0df68e4a37d6cf0
+    image: tailscale/tailscale:latest
     entrypoint: ["/usr/local/bin/tailscaled"]
     command: ["--socket=/tmp/tailscaled.sock", "--statedir=/var/lib/tailscale", "--tun=userspace-networking"]
     network_mode: "service:operator-console"
@@ -314,10 +245,27 @@ services:
       - operator-console
     restart: ${TAILSCALE_OPERATOR_RESTART_POLICY:-unless-stopped}
 
+  tailscale-calendar-funnel:
+    image: tailscale/tailscale:latest
+    entrypoint: ["/usr/local/bin/tailscaled"]
+    command: ["--socket=/tmp/tailscaled.sock", "--statedir=/var/lib/tailscale", "--tun=userspace-networking"]
+    network_mode: "service:operator-console"
+    environment:
+      TS_AUTHKEY: ${TAILSCALE_CALENDAR_AUTHKEY:-${TAILSCALE_AUTHKEY:-}}
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_HOSTNAME: ${TAILSCALE_CALENDAR_HOSTNAME:-wa-bot-calendar}
+      TS_USERSPACE: ${TAILSCALE_USERSPACE:-true}
+      TS_ACCEPT_DNS: ${TAILSCALE_ACCEPT_DNS:-false}
+    volumes:
+      - tailscale-calendar-state:/var/lib/tailscale
+    depends_on:
+      - operator-console
+    restart: ${TAILSCALE_CALENDAR_RESTART_POLICY:-unless-stopped}
+
   worker:
     <<: *wa-bot-app
     group_add:
-      - "${PIWIGO_WABP_CONFIG_GID:?PIWIGO_WABP_CONFIG_GID is required for Gallery integration secret-file access}"
+      - "${PIWIGO_WABP_CONFIG_GID:?PIWIGO_WABP_CONFIG_GID is required for shared Piwigo secret access}"
     command: ["node", "dist/src/platform/jobs/processors.js"]
     restart: unless-stopped
     networks:
@@ -351,11 +299,10 @@ volumes:
     name: ${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}_backups
   tailscale-state:
     name: ${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}_tailscale-state
+  tailscale-calendar-state:
+    name: ${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}_tailscale-calendar-state
 
 networks:
   wabp-integration:
     name: ${PIWIGO_WABP_NETWORK:?PIWIGO_WABP_NETWORK is required}
-    external: true
-  topomare-browser-control:
-    name: topomare-browser-control
     external: true

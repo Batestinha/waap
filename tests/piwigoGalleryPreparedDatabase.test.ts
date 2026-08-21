@@ -11,7 +11,6 @@ import {
   PIWIGO_GALLERY_ANNOUNCE_NEW_ALBUM_JOB,
   PIWIGO_GALLERY_FINALIZE_JOB,
   PIWIGO_GALLERY_PLUGIN_ID,
-  PIWIGO_GALLERY_SUBJECT_CUTOVER_APPROVAL,
   piwigoGalleryDatabases
 } from '../src/plugins/official/piwigo-gallery/manifest';
 import {
@@ -29,13 +28,16 @@ import {
   createBatch,
   getBatch,
   getDraft,
+  getLinkRequest,
+  getRegistrationOtp,
   recordBatchFileUploadFailure,
   saveAlbumAnnouncement,
   saveDraft,
-  type NewGalleryUploadBatch
+  type GalleryUploadBatch
 } from '../src/plugins/official/piwigo-gallery/store';
+import { MemoryPluginDataStore } from './platform/plugins/official/testUtils';
 
-describe('preparedGalleryDatabase subject runtime', () => {
+describe('preparedGalleryDatabase legacy import', () => {
   const roots: string[] = [];
   const registries: PluginDatabaseRegistry[] = [];
 
@@ -46,23 +48,84 @@ describe('preparedGalleryDatabase subject runtime', () => {
     await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
   });
 
+  it('consumes unsafe legacy upload drafts without recreating them and ignores unrelated keys', async () => {
+    const store = new MemoryPluginDataStore();
+    const targetGroupWid = '120363000000111@g.us';
+    const siblingGroupWid = '120363000000222@g.us';
+    await store.set('upload-draft:legacy-flow', legacyDraft(targetGroupWid), 'scope-topo-mar');
+    await store.set('unrelated:upload-draft:legacy-flow', legacyDraft(siblingGroupWid), 'scope-topo-mar');
+    const { registry } = await migratedRegistry();
+
+    const database = await preparedGalleryDatabase(store, registry);
+
+    expect(getDraft(database, 'scope-topo-mar', 'legacy-flow')).toBeUndefined();
+    expect(database.all<{
+      record_id: string;
+      record_key: string;
+      scope_id: string | null;
+    }>('SELECT record_id, record_key, scope_id FROM gallery_legacy_imports')).toEqual([
+      expect.objectContaining({
+        record_key: 'upload-draft:legacy-flow',
+        scope_id: 'scope-topo-mar'
+      })
+    ]);
+    expect(database.get<{ count: number }>(
+      'SELECT COUNT(*) AS count FROM gallery_upload_drafts WHERE group_wid = ?',
+      siblingGroupWid
+    )).toEqual({ count: 0 });
+  });
+
   it('shares one cached, idempotent preparation for concurrent and repeated callers', async () => {
+    const store = new MemoryPluginDataStore();
+    await store.set(
+      'upload-draft:legacy-flow',
+      legacyDraft('120363000000333@g.us'),
+      'scope-topo-mar'
+    );
+    const list = vi.spyOn(store, 'list');
     const { registry } = await migratedRegistry();
 
     const [first, concurrent] = await Promise.all([
-      preparedGalleryDatabase(registry),
-      preparedGalleryDatabase(registry)
+      preparedGalleryDatabase(store, registry),
+      preparedGalleryDatabase(store, registry)
     ]);
-    const repeated = await preparedGalleryDatabase(registry);
+    await store.set('upload-draft:legacy-flow', legacyDraft('120363000000444@g.us'), 'scope-topo-mar');
+    const repeated = await preparedGalleryDatabase(store, registry);
 
     expect(concurrent).toBe(first);
     expect(repeated).toBe(first);
+    expect(list).toHaveBeenCalledTimes(1);
+    expect(first.get<{ count: number }>('SELECT COUNT(*) AS count FROM gallery_legacy_imports')).toEqual({ count: 1 });
     expect(first.get<{ count: number }>('SELECT COUNT(*) AS count FROM gallery_upload_drafts')).toEqual({ count: 0 });
+    expect(getDraft(first, 'scope-topo-mar', 'legacy-flow')).toBeUndefined();
+  });
+
+  it('consumes legacy global link requests without recreating identity authorization state', async () => {
+    const store = new MemoryPluginDataStore() as MemoryPluginDataStore & {
+      accountScopeIds(): Promise<string[] | undefined>;
+    };
+    store.accountScopeIds = vi.fn(async () => ['scope-topo-mar']);
+    await store.set('link-request:OWNEDTOKEN', legacyLinkRequest());
+    await store.set('registration-otp:ambiguous', legacyOtp('ambiguous'));
+    await store.set('registration-otp:owned', legacyOtp('owned'), 'scope-topo-mar');
+    await store.set(
+      'upload-draft:foreign-flow',
+      { ...legacyDraft('foreign@g.us'), flowSessionId: 'foreign-flow', scopeId: 'scope-foreign' }
+    );
+    const { registry } = await migratedRegistry();
+
+    const database = await preparedGalleryDatabase(store, registry);
+
+    expect(getLinkRequest(database, 'OWNEDTOKEN')).toBeUndefined();
+    expect(getRegistrationOtp(database, 'ambiguous')).toBeUndefined();
+    expect(getRegistrationOtp(database, 'owned')).toBeUndefined();
+    expect(getDraft(database, 'scope-foreign', 'foreign-flow')).toBeUndefined();
   });
 
   it('recreates one generation-stamped job per recoverable batch at or after its deadline and active claim', async () => {
+    const store = new MemoryPluginDataStore();
     const { registry } = await migratedRegistry();
-    const database = await preparedGalleryDatabase(registry);
+    const database = await preparedGalleryDatabase(store, registry);
     createBatch(database, uploadBatch({
       id: 'collecting-batch',
       autoFinalizeAt: '2026-08-03T12:30:00.000Z'
@@ -87,11 +150,11 @@ describe('preparedGalleryDatabase subject runtime', () => {
     })).toMatchObject({ kind: 'claimed' });
     const enqueueJob = vi.fn(async (_job: GalleryRuntimeRecoveryJob) => undefined);
 
-    await prepareAndReconcileGalleryDatabase(registry, {
+    await prepareAndReconcileGalleryDatabase(store, registry, {
       enqueueJob,
       now: new Date('2026-08-03T12:10:00.000Z')
     });
-    await prepareAndReconcileGalleryDatabase(registry, {
+    await prepareAndReconcileGalleryDatabase(store, registry, {
       enqueueJob,
       now: new Date('2026-08-03T12:10:00.000Z')
     });
@@ -120,8 +183,9 @@ describe('preparedGalleryDatabase subject runtime', () => {
   });
 
   it('recovers a deferred idempotent upload at its durable retry time instead of the old batch deadline', async () => {
+    const store = new MemoryPluginDataStore();
     const { registry } = await migratedRegistry();
-    const database = await preparedGalleryDatabase(registry);
+    const database = await preparedGalleryDatabase(store, registry);
     createBatch(database, uploadBatch({
       id: 'retry-batch',
       autoFinalizeAt: '2026-08-03T13:00:00.000Z',
@@ -148,7 +212,7 @@ describe('preparedGalleryDatabase subject runtime', () => {
       batchId: 'retry-batch',
       messageId: 'message-retry',
       claimId: 'worker-before-restart',
-      attemptId: 'v4:upload-attempt-retry-1',
+      attemptId: 'upload-attempt-retry-1',
       startedAt: '2026-08-03T12:00:01.000Z'
     })).toMatchObject({ kind: 'uploading' });
     expect(recordBatchFileUploadFailure(database, {
@@ -156,14 +220,14 @@ describe('preparedGalleryDatabase subject runtime', () => {
       batchId: 'retry-batch',
       messageId: 'message-retry',
       claimId: 'worker-before-restart',
-      attemptId: 'v4:upload-attempt-retry-1',
+      attemptId: 'upload-attempt-retry-1',
       failedAt: '2026-08-03T12:00:02.000Z',
       error: 'timeout',
       retryAt: '2026-08-03T12:15:00.000Z'
     })).toMatchObject({ kind: 'recorded' });
     const enqueueJob = vi.fn(async (_job: GalleryRuntimeRecoveryJob) => undefined);
 
-    await prepareAndReconcileGalleryDatabase(registry, {
+    await prepareAndReconcileGalleryDatabase(store, registry, {
       enqueueJob,
       now: new Date('2026-08-03T12:10:00.000Z')
     });
@@ -178,8 +242,9 @@ describe('preparedGalleryDatabase subject runtime', () => {
   });
 
   it('recreates scoped pending announcement jobs after their schedule and active claim lease', async () => {
+    const store = new MemoryPluginDataStore();
     const { registry } = await migratedRegistry();
-    const database = await preparedGalleryDatabase(registry);
+    const database = await preparedGalleryDatabase(store, registry);
     saveAlbumAnnouncement(database, albumAnnouncement({
       id: 'future:announcement',
       scopeId: 'scope:topo',
@@ -212,11 +277,11 @@ describe('preparedGalleryDatabase subject runtime', () => {
     }));
     const enqueueJob = vi.fn(async (_job: GalleryRuntimeRecoveryJob) => undefined);
 
-    await prepareAndReconcileGalleryDatabase(registry, {
+    await prepareAndReconcileGalleryDatabase(store, registry, {
       enqueueJob,
       now: new Date('2026-08-03T12:10:00.000Z')
     });
-    await prepareAndReconcileGalleryDatabase(registry, {
+    await prepareAndReconcileGalleryDatabase(store, registry, {
       enqueueJob,
       now: new Date('2026-08-03T12:10:00.000Z')
     });
@@ -256,8 +321,9 @@ describe('preparedGalleryDatabase subject runtime', () => {
   });
 
   it('preserves a pending announcement download backoff and its captured target on startup', async () => {
+    const store = new MemoryPluginDataStore();
     const { registry } = await migratedRegistry();
-    const database = await preparedGalleryDatabase(registry);
+    const database = await preparedGalleryDatabase(store, registry);
     saveAlbumAnnouncement(database, albumAnnouncement({
       id: 'download-retry-announcement',
       dedupeKey: 'album:download-retry',
@@ -269,7 +335,7 @@ describe('preparedGalleryDatabase subject runtime', () => {
     }));
     const enqueueJob = vi.fn(async (_job: GalleryRuntimeRecoveryJob) => undefined);
 
-    await prepareAndReconcileGalleryDatabase(registry, {
+    await prepareAndReconcileGalleryDatabase(store, registry, {
       enqueueJob,
       now: new Date('2026-08-03T12:10:00.000Z')
     });
@@ -287,8 +353,9 @@ describe('preparedGalleryDatabase subject runtime', () => {
   });
 
   it('uses a fresh announcement recovery generation on a later startup', async () => {
+    const store = new MemoryPluginDataStore();
     const { registry } = await migratedRegistry();
-    const database = await preparedGalleryDatabase(registry);
+    const database = await preparedGalleryDatabase(store, registry);
     saveAlbumAnnouncement(database, albumAnnouncement({
       id: 'retained-job-announcement',
       dedupeKey: 'album:retained-job',
@@ -313,8 +380,9 @@ describe('preparedGalleryDatabase subject runtime', () => {
   });
 
   it('recreates cleanup work for terminal batches whose staged media was not removed', async () => {
+    const store = new MemoryPluginDataStore();
     const { registry } = await migratedRegistry();
-    const database = await preparedGalleryDatabase(registry);
+    const database = await preparedGalleryDatabase(store, registry);
     createBatch(database, uploadBatch({
       id: 'failed-batch',
       files: [{
@@ -347,7 +415,7 @@ describe('preparedGalleryDatabase subject runtime', () => {
       .toMatchObject({ cleanupPending: true });
     const enqueueJob = vi.fn(async (_job: GalleryRuntimeRecoveryJob) => undefined);
 
-    await prepareAndReconcileGalleryDatabase(registry, {
+    await prepareAndReconcileGalleryDatabase(store, registry, {
       enqueueJob,
       now: new Date('2026-08-03T12:10:00.000Z')
     });
@@ -362,8 +430,9 @@ describe('preparedGalleryDatabase subject runtime', () => {
   });
 
   it('recreates terminal notification work even when media cleanup is already complete', async () => {
+    const store = new MemoryPluginDataStore();
     const { registry } = await migratedRegistry();
-    const database = await preparedGalleryDatabase(registry);
+    const database = await preparedGalleryDatabase(store, registry);
     createBatch(database, uploadBatch({ id: 'expired-notification-batch' }));
     expect(claimBatchFinalization(database, {
       scopeId: 'scope-topo-mar',
@@ -390,7 +459,7 @@ describe('preparedGalleryDatabase subject runtime', () => {
     });
     const enqueueJob = vi.fn(async (_job: GalleryRuntimeRecoveryJob) => undefined);
 
-    await prepareAndReconcileGalleryDatabase(registry, {
+    await prepareAndReconcileGalleryDatabase(store, registry, {
       enqueueJob,
       now: new Date('2026-08-03T12:10:00.000Z')
     });
@@ -405,10 +474,11 @@ describe('preparedGalleryDatabase subject runtime', () => {
   });
 
   it('prunes drafts after their durable flow is missing or terminal', async () => {
+    const store = new MemoryPluginDataStore();
     const { registry } = await migratedRegistry();
-    const database = await preparedGalleryDatabase(registry);
+    const database = await preparedGalleryDatabase(store, registry);
     for (const flowSessionId of ['active-flow', 'cancelled-flow', 'missing-flow']) {
-      saveDraft(database, { ...subjectDraft('120363000000111@g.us'), flowSessionId });
+      saveDraft(database, { ...legacyDraft('120363000000111@g.us'), flowSessionId });
     }
     const getSessionSnapshot = vi.fn(async (flowSessionId: string) => {
       if (flowSessionId === 'missing-flow') return undefined;
@@ -439,8 +509,7 @@ describe('preparedGalleryDatabase subject runtime', () => {
       whatsAppAccountId: 'account-diogo',
       pluginId: PIWIGO_GALLERY_PLUGIN_ID,
       declarations: piwigoGalleryDatabases,
-      packageDir: path.resolve('src/plugins/official/piwigo-gallery'),
-      operatorMigrationApprovals: [PIWIGO_GALLERY_SUBJECT_CUTOVER_APPROVAL]
+      packageDir: path.resolve('src/plugins/official/piwigo-gallery')
     };
     await migratePluginDatabases(options);
     const registry = createPluginDatabaseRegistry(options);
@@ -449,7 +518,7 @@ describe('preparedGalleryDatabase subject runtime', () => {
   }
 });
 
-function subjectDraft(targetGroupWid: string) {
+function legacyDraft(targetGroupWid: string) {
   return {
     flowSessionId: 'legacy-flow',
     flowType: 'official.piwigo-gallery.upload.v1',
@@ -460,8 +529,7 @@ function subjectDraft(targetGroupWid: string) {
     collectionChatId: targetGroupWid,
     actorWid: 'diogo@c.us',
     actorIdentityId: 'identity-diogo',
-    topomareUserId: '0198b63a-c716-7ced-a969-7e11f03a9085',
-    piwigoUserId: 17,
+    piwigoLinkedWid: 'diogo@c.us',
     actorLabel: 'Diogo Batista',
     acceptedExtensions: ['jpg', 'png'],
     maxFileBytes: 12_000_000,
@@ -470,9 +538,36 @@ function subjectDraft(targetGroupWid: string) {
   };
 }
 
+function legacyLinkRequest() {
+  return {
+    requestId: 'owned-link',
+    requestToken: 'OWNEDTOKEN',
+    whatsappJid: 'diogo@c.us',
+    whatsappAliases: ['diogo@lid'],
+    siteLabel: 'gallery.example',
+    linkChoiceCount: 2,
+    scopeOptions: [
+      { scopeId: 'scope-topo-mar', label: 'Topo do Mar' },
+      { scopeId: 'scope-foreign', label: 'Foreign account' }
+    ],
+    createdAt: '2026-08-03T12:00:00.000Z',
+    expiresAt: '2026-08-03T12:10:00.000Z'
+  };
+}
+
+function legacyOtp(requestId: string) {
+  return {
+    requestId,
+    wid: 'diogo@c.us',
+    otpHash: `${requestId}-hash`,
+    expiresAt: '2026-08-03T12:10:00.000Z',
+    attempts: 0
+  };
+}
+
 function uploadBatch(
-  overrides: Partial<NewGalleryUploadBatch> = {}
-): NewGalleryUploadBatch {
+  overrides: Partial<GalleryUploadBatch> = {}
+): GalleryUploadBatch & { actorIdentityId: string } {
   return {
     id: 'batch-1',
     status: 'collecting',
@@ -483,8 +578,7 @@ function uploadBatch(
     collectionChatId: '120363000000111@g.us',
     actorWid: 'diogo@c.us',
     actorIdentityId: 'identity-diogo',
-    topomareUserId: '0198b63a-c716-7ced-a969-7e11f03a9085',
-    piwigoUserId: 17,
+    piwigoLinkedWid: 'diogo@c.us',
     actorLabel: 'Diogo Batista',
     albumSource: { kind: 'manual' },
     onde: 'Sintra',
@@ -498,7 +592,7 @@ function uploadBatch(
     updatedAt: '2026-08-03T12:00:00.000Z',
     autoFinalizeAt: '2026-08-03T12:30:00.000Z',
     ...overrides
-  };
+  } as GalleryUploadBatch & { actorIdentityId: string };
 }
 
 function albumAnnouncement(overrides: Record<string, unknown> = {}) {

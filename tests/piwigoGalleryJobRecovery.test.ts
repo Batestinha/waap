@@ -19,7 +19,6 @@ import {
   PIWIGO_GALLERY_ANNOUNCE_NEW_ALBUM_JOB,
   PIWIGO_GALLERY_FINALIZE_JOB,
   PIWIGO_GALLERY_PLUGIN_ID,
-  PIWIGO_GALLERY_SUBJECT_CUTOVER_APPROVAL,
   piwigoGalleryDatabases
 } from '../src/plugins/official/piwigo-gallery/manifest';
 import { piwigoGalleryMessages } from '../src/plugins/official/piwigo-gallery/messages';
@@ -37,13 +36,10 @@ import {
   renewAlbumAnnouncementClaim,
   renewBatchFinalizationClaim,
   saveAlbumAnnouncement,
-  type NewGalleryUploadBatch
+  type GalleryUploadBatch
 } from '../src/plugins/official/piwigo-gallery/store';
 import { MemoryPluginDataStore } from './platform/plugins/official/testUtils';
 import { identityAddressResolution } from './identityAddressTestDouble';
-import { OidcClientCredentialsTokenProvider } from '../src/platform/identity/clientCredentialsTokenProvider';
-import { FederatedTopomareGalleryPrincipalResolver } from '../src/plugins/official/piwigo-gallery/topomarePrincipal';
-import { PiwigoGalleryClient } from '../src/plugins/official/piwigo-gallery/piwigoClient';
 
 const PHOTO_SHA256 = createHash('sha256').update('photo').digest('hex');
 const NOW = new Date('2026-08-03T12:00:00.000Z');
@@ -62,25 +58,15 @@ describe('Piwigo gallery worker recovery', () => {
       whatsAppAccountId: 'account-1',
       pluginId: PIWIGO_GALLERY_PLUGIN_ID,
       declarations: piwigoGalleryDatabases,
-      packageDir: path.resolve('src/plugins/official/piwigo-gallery'),
-      operatorMigrationApprovals: [PIWIGO_GALLERY_SUBJECT_CUTOVER_APPROVAL]
+      packageDir: path.resolve('src/plugins/official/piwigo-gallery')
     };
     await migratePluginDatabases(options);
     databases = createPluginDatabaseRegistry(options);
     db = galleryDatabase(databases);
-    vi.spyOn(OidcClientCredentialsTokenProvider.prototype, 'accessToken')
-      .mockResolvedValue('service-token');
-    vi.spyOn(FederatedTopomareGalleryPrincipalResolver.prototype, 'resolveForIdentity')
-      .mockResolvedValue({
-        topomareUserId: '0198b63a-c716-7ced-a969-7e11f03a9085',
-        wabpProviderNamespace: 'wabp-production',
-        wabpIdentityId: 'identity-actor'
-      });
   });
 
   afterEach(async () => {
     vi.unstubAllGlobals();
-    vi.restoreAllMocks();
     vi.useRealTimers();
     databases.closeAll();
     await rm(databaseRoot, { recursive: true, force: true });
@@ -204,7 +190,7 @@ describe('Piwigo gallery worker recovery', () => {
   it('keeps announcements pending until the ordered completion phase acknowledges the claim', async () => {
     saveAlbumAnnouncement(db, albumAnnouncement());
     vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
-      expect(url).toContain('topomare.gallery.downloadAnnouncementMedia');
+      expect(url).toContain('wabp.piwigo.media.downloadForAnnouncement');
       const body = new URLSearchParams(String(init?.body));
       expect(body.get('image_id')).toBe('10');
       expect(body.get('expected_sha256')).toBe(PHOTO_SHA256);
@@ -220,7 +206,12 @@ describe('Piwigo gallery worker recovery', () => {
       });
       return new Response(JSON.stringify({
         stat: 'ok',
-        result: announcementDownloadPayload()
+        result: {
+          filename: 'photo.jpg',
+          mime_type: 'image/jpeg',
+          content_base64: Buffer.from('photo').toString('base64'),
+          sha256: PHOTO_SHA256
+        }
       }));
     }));
     const { hooks } = createHooks(databases, {
@@ -343,9 +334,7 @@ describe('Piwigo gallery worker recovery', () => {
       )));
       const stored = getAlbumAnnouncement(db, 'scope-1', 'announcement-1');
       expect(stored?.downloadRetryCount).toBe(attempt);
-      expect(stored?.downloadLastError).toBe(
-        'Piwigo request failed for topomare.gallery.downloadAnnouncementMedia.'
-      );
+      expect(stored?.downloadLastError).toBe('fetch failed');
 
       if (attempt < 4) {
         const retry = actions.find((action) => action.type === 'plugin.enqueueJob');
@@ -373,10 +362,7 @@ describe('Piwigo gallery worker recovery', () => {
         payload = retry?.type === 'plugin.enqueueJob' ? retry.payload : undefined;
         vi.setSystemTime(new Date(stored!.downloadNextRetryAt!));
       } else {
-        expect(stored).toMatchObject({
-          status: 'failed',
-          error: 'Piwigo request failed for topomare.gallery.downloadAnnouncementMedia.'
-        });
+        expect(stored).toMatchObject({ status: 'failed', error: 'fetch failed' });
         expect(stored).not.toHaveProperty('downloadNextRetryAt');
         expect(actions).toEqual([
           expect.objectContaining({
@@ -528,7 +514,12 @@ describe('Piwigo gallery worker recovery', () => {
     saveAlbumAnnouncement(db, albumAnnouncement());
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
       stat: 'ok',
-      result: announcementDownloadPayload()
+      result: {
+        filename: 'photo.jpg',
+        mime_type: 'image/jpeg',
+        content_base64: Buffer.from('photo').toString('base64'),
+        sha256: PHOTO_SHA256
+      }
     }))));
     const { hooks } = createHooks(databases, {
       enabled: true,
@@ -667,15 +658,19 @@ describe('Piwigo gallery worker recovery', () => {
       batchId: 'batch-1',
       messageId: 'message-1',
       claimId: 'crashed-worker',
-      attemptId: 'v4:remote-attempt-1',
+      attemptId: 'remote-attempt-1',
       startedAt: '2026-08-03T10:01:00.000Z'
     })).toMatchObject({ kind: 'uploading' });
-    vi.spyOn(PiwigoGalleryClient.prototype, 'preflight').mockResolvedValue({
-      releaseReady: true,
-      capabilities: { subjectUploadIdempotencyVersion: 3 }
-    } as never);
-    vi.spyOn(PiwigoGalleryClient.prototype, 'people').mockResolvedValue(subjectPeople());
-    const fetchMock = vi.fn();
+    const fetchMock = vi.fn(async (url: string) => {
+      const method = new URL(url).searchParams.get('method');
+      if (method === 'wabp.piwigo.status') {
+        return new Response(JSON.stringify({
+          stat: 'ok',
+          result: { ok: true, plugin: 'wabp-piwigo', capabilities: { upload_idempotency: false } }
+        }));
+      }
+      throw new Error(`Upload must not be replayed without capability: ${method}`);
+    });
     vi.stubGlobal('fetch', fetchMock);
     const deleteMedia = vi.fn(async () => undefined);
     const { hooks } = createHooks(databases, { enabled: true }, {
@@ -694,14 +689,14 @@ describe('Piwigo gallery worker recovery', () => {
       { batchId: 'batch-1', deadlineGeneration: 1, forced: true }
     )));
 
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(fetchMock).toHaveBeenCalledOnce();
     expect(deleteMedia).toHaveBeenCalledWith('media-1');
     expect(getBatch(db, 'scope-1', 'batch-1')).toMatchObject({
       status: 'failed',
       error: expect.stringContaining('did not advertise upload idempotency'),
       files: [expect.objectContaining({
         status: 'uploading',
-        uploadAttemptId: 'v4:remote-attempt-1',
+        uploadAttemptId: 'remote-attempt-1',
         cleanupCompletedAt: NOW.toISOString()
       })]
     });
@@ -712,47 +707,31 @@ describe('Piwigo gallery worker recovery', () => {
     }));
   });
 
-  it('does not claim or mutate a pending batch when release preflight fails', async () => {
-    createBatch(db, { ...uploadBatch(), files: [stagedFile()] });
-    const before = getBatch(db, 'scope-1', 'batch-1');
-    vi.spyOn(PiwigoGalleryClient.prototype, 'preflight')
-      .mockRejectedValue(new Error('release is not ready'));
-    const mediaRead = vi.fn();
-    const { hooks } = createHooks(databases, { enabled: true }, {
-      mediaStore: {
-        read: mediaRead,
-        delete: vi.fn(),
-        stageMessage: vi.fn()
-      }
-    });
-
-    await expect(hooks.onPluginJob?.(job(
-      PIWIGO_GALLERY_FINALIZE_JOB,
-      { batchId: 'batch-1', deadlineGeneration: 1, forced: true }
-    ))).rejects.toThrow('Piwigo Gallery release preflight failed');
-
-    expect(mediaRead).not.toHaveBeenCalled();
-    expect(getBatch(db, 'scope-1', 'batch-1')).toEqual(before);
-  });
-
   it('retries an ambiguous timeout with the same durable upload key and no new attempt', async () => {
     createBatch(db, { ...uploadBatch(), files: [stagedFile()] });
     const uploadKeys: string[] = [];
     let uploadCalls = 0;
-    vi.spyOn(PiwigoGalleryClient.prototype, 'preflight').mockResolvedValue(releaseReadyStatus());
-    vi.spyOn(PiwigoGalleryClient.prototype, 'people').mockResolvedValue(subjectPeople());
     vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
       const method = new URL(url).searchParams.get('method');
-      if (method === 'topomare.gallery.uploadForSubject') {
+      if (method === 'wabp.piwigo.status') {
+        return new Response(JSON.stringify({
+          stat: 'ok',
+          result: { ok: true, plugin: 'wabp-piwigo', capabilities: { upload_idempotency: true } }
+        }));
+      }
+      if (method === 'wabp.piwigo.media.uploadForJid') {
         uploadCalls += 1;
-        const uploadKey = String((init?.body as FormData).get('idempotency_key'));
-        uploadKeys.push(uploadKey);
+        uploadKeys.push(String((init?.body as FormData).get('idempotency_key')));
         if (uploadCalls === 1) {
           throw new DOMException('request timed out', 'AbortError');
         }
         return new Response(JSON.stringify({
           stat: 'ok',
-          result: subjectUploadPayload(uploadKey)
+          result: {
+            image_id: 42,
+            category_id: 7,
+            category_label: 'Sintra'
+          }
         }));
       }
       throw new Error(`Unexpected Piwigo method: ${method}`);
@@ -779,10 +758,10 @@ describe('Piwigo gallery worker recovery', () => {
       status: 'finalizing',
       files: [expect.objectContaining({
         status: 'uploading',
-        uploadAttemptId: expect.stringMatching(/^v4:[A-Za-z0-9][A-Za-z0-9._:-]{12,123}$/),
+        uploadAttemptId: expect.stringMatching(/^[A-Za-z0-9][A-Za-z0-9._:-]{15,127}$/),
         uploadRetryCount: 1,
         uploadNextRetryAt: '2026-08-03T12:00:30.000Z',
-        uploadLastError: 'Piwigo request failed for topomare.gallery.uploadForSubject.'
+        uploadLastError: 'request timed out'
       })]
     });
     expect(afterTimeout).not.toHaveProperty('finalizationClaimId');
@@ -838,11 +817,15 @@ describe('Piwigo gallery worker recovery', () => {
   it('retries a transient Piwigo album lock and bounds same-key ambiguous upload retries', async () => {
     createBatch(db, { ...uploadBatch(), files: [stagedFile()] });
     const uploadKeys: string[] = [];
-    vi.spyOn(PiwigoGalleryClient.prototype, 'preflight').mockResolvedValue(releaseReadyStatus());
-    vi.spyOn(PiwigoGalleryClient.prototype, 'people').mockResolvedValue(subjectPeople());
     vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
       const method = new URL(url).searchParams.get('method');
-      if (method === 'topomare.gallery.uploadForSubject') {
+      if (method === 'wabp.piwigo.status') {
+        return new Response(JSON.stringify({
+          stat: 'ok',
+          result: { ok: true, plugin: 'wabp-piwigo', upload_idempotency: true }
+        }));
+      }
+      if (method === 'wabp.piwigo.media.uploadForJid') {
         uploadKeys.push(String((init?.body as FormData).get('idempotency_key')));
         if (uploadKeys.length === 1) {
           return new Response(JSON.stringify({
@@ -894,7 +877,7 @@ describe('Piwigo gallery worker recovery', () => {
         status: 'uploading',
         uploadAttemptId: uploadKeys[0],
         uploadRetryCount: 4,
-        uploadLastError: 'Piwigo request failed for topomare.gallery.uploadForSubject.',
+        uploadLastError: 'connection reset after upload',
         cleanupCompletedAt: expect.any(String)
       })]
     });
@@ -1064,11 +1047,7 @@ function createHooks(
     manifest: piwigoGalleryPlugin.manifest,
     config: {
       PIWIGO_GALLERY_DEFAULT_BASE_URL: 'https://gallery.example',
-      TOPOMARE_OIDC_ISSUER: 'https://id.example/realms/topomare',
-      TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_ID: 'topomare-wabp-gallery-service',
-      TOPOMARE_WABP_PROVIDER_NAMESPACE: 'wabp-production',
-      TOPOMARE_PIWIGO_PROVIDER_NAMESPACE: 'piwigo-production',
-      topomareWabpGalleryServiceOidcClientSecret: '0123456789abcdef'
+      PIWIGO_GALLERY_DEFAULT_BOT_SECRET: 'secret'
     } as never,
     logger: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() } as never,
     audit: { record: vi.fn(async () => undefined) },
@@ -1097,7 +1076,7 @@ function createHooks(
   return { hooks, queueAdd };
 }
 
-function uploadBatch(): NewGalleryUploadBatch {
+function uploadBatch(): GalleryUploadBatch & { actorIdentityId: string } {
   return {
     id: 'batch-1',
     status: 'collecting',
@@ -1108,8 +1087,6 @@ function uploadBatch(): NewGalleryUploadBatch {
     collectionChatId: 'target@g.us',
     actorWid: 'actor@c.us',
     actorIdentityId: 'identity-actor',
-    topomareUserId: '0198b63a-c716-7ced-a969-7e11f03a9085',
-    piwigoUserId: 17,
     actorLabel: 'Actor',
     albumSource: { kind: 'manual' },
     onde: 'Sintra',
@@ -1179,66 +1156,4 @@ async function hookActions(
 
 function pluginJobDedupe(action: PluginAction | undefined): string | undefined {
   return action?.type === 'plugin.enqueueJob' ? action.dedupeKey : undefined;
-}
-
-function announcementDownloadPayload() {
-  return {
-    schema_version: 1,
-    image_id: 10,
-    filename: 'photo.jpg',
-    mime_type: 'image/jpeg',
-    size_bytes: Buffer.byteLength('photo'),
-    content_base64: Buffer.from('photo').toString('base64'),
-    sha256: PHOTO_SHA256
-  };
-}
-
-function subjectPeople() {
-  return {
-    piwigoUserId: 17,
-    people: [{ id: 10, label: 'Actor' }]
-  };
-}
-
-function releaseReadyStatus() {
-  return {
-    plugin: 'topomare_wabp_gallery' as const,
-    version: '0.4.0',
-    releaseReady: true,
-    blockingGaps: [],
-    announcementDownloadMaxBytes: 32 * 1024 * 1024,
-    capabilities: {
-      activePeopleContractVersion: 1 as const,
-      uploadResolutionContractVersion: 1 as const,
-      subjectUploadContractVersion: 1 as const,
-      subjectUploadIdempotencyVersion: 4 as const,
-      eventCommunityAlbumSourceVersion: 1 as const,
-      acceptedMediaTypesVersion: 1 as const,
-      announcementMediaDownloadVersion: 1 as const,
-      albumUploadObservedCallbackVersion: 3 as const
-    }
-  };
-}
-
-function subjectUploadPayload(idempotencyKey: string) {
-  return {
-    schema_version: 1,
-    topomare_user_id: '0198b63a-c716-7ced-a969-7e11f03a9085',
-    wabp_provider_namespace: 'wabp-production',
-    wabp_identity_id: 'identity-actor',
-    piwigo_provider_namespace: 'piwigo-production',
-    piwigo_user_id: 17,
-    scope_id: 'scope-1',
-    category_id: 7,
-    category_label: 'Sintra',
-    category_url: 'https://gallery.example/index.php?/category/7',
-    created_category: false,
-    onde: 'Sintra',
-    quando: '2026-08-03',
-    with_user_ids: [10],
-    album_source: null,
-    image_id: 42,
-    url: 'https://gallery.example/picture.php?/42',
-    idempotency_key: idempotencyKey
-  };
 }

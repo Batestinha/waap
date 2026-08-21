@@ -106,13 +106,13 @@ describe('official.community-events dirty calendar startup recovery', () => {
     expect(renamedState?.completedConfigFingerprint).not.toBe(firstFingerprint);
   });
 
-  it('uses the current deployment calendar secret when retrying a dirty publication', async () => {
+  it('uses the current deployment Piwigo secret when retrying a dirty publication', async () => {
     const rootDir = await mkdtemp(path.join(os.tmpdir(), 'community-events-calendar-secret-recovery-'));
     roots.push(rootDir);
     const appConfig = {
       PLUGIN_DATABASE_DIR: rootDir,
       WHATSAPP_ACCOUNT_ID: 'account-1',
-      piwigoCalendarPublicationSecret: 'old-deployment-secret'
+      PIWIGO_GALLERY_DEFAULT_BOT_SECRET: 'old-deployment-secret'
     } as AppConfig;
     const migrationOptions = {
       rootDir,
@@ -134,7 +134,9 @@ describe('official.community-events dirty calendar startup recovery', () => {
         publication: {
           ...calendar.publication,
           enabled: true,
-          endpointUrl: 'https://calendar.example/publish'
+          endpointUrl: 'https://calendar.example/publish',
+          secretSource: 'piwigo-default',
+          secret: ''
         }
       }))
     });
@@ -171,7 +173,7 @@ describe('official.community-events dirty calendar startup recovery', () => {
     } as unknown as PluginRuntimeContext;
 
     await expect(recoverDirtyEventCalendarPublications(context)).resolves.toBe(0);
-    appConfig.piwigoCalendarPublicationSecret = 'current-deployment-secret';
+    appConfig.PIWIGO_GALLERY_DEFAULT_BOT_SECRET = 'current-deployment-secret';
     await expect(recoverDirtyEventCalendarPublications(context, {
       now: new Date(Date.now() + 60 * 60 * 1000)
     })).resolves.toBe(1);

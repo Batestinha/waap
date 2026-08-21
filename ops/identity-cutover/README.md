@@ -19,18 +19,12 @@ tools reject symlinks, insecure permissions, noncanonical artifacts, duplicate
 output paths, and existing output files. They print only generic success or
 failure messages.
 
-The WABP database URL, Redis URL, and reconciliation HMAC key are read only from
-private files. The HMAC key file contains exactly 64 lowercase hexadecimal characters.
+The WABP database URL and reconciliation HMAC key are read only from private
+files. The HMAC key file contains exactly 64 lowercase hexadecimal characters.
 Raw WhatsApp JIDs are canonicalized in memory with the repository's v1 private
 user-JID canonicalizer and emitted only as the contract's deterministic
 HMAC-SHA-256 join tokens. Evidence contains stable WABP identity, scope, and
 account IDs, never raw JIDs, display names, phone numbers, or email addresses.
-Both logical receipts still commit every raw PostgreSQL alias and Gallery row.
-The concrete adapter treats a strict numeric device-suffixed address as
-redundant evidence only when the exact same-server base address is persisted on
-the same stable WABP identity. It then deduplicates equivalent v1 aliases only
-within that identity and scope; cross-identity canonical ambiguity remains a
-hard export failure.
 
 ## Prerequisites
 
@@ -143,56 +137,7 @@ substitute for database backups.
      --report /secure/cutover/wabp-import-apply.json
    ```
 
-7. With the same writer freeze still in force, dry-run the Gallery schema-011
-   subject cutover. This command requires the exact reviewed schema-010 manifest
-   and receipt bytes, checks active Gallery `FlowSession`/`FlowPrompt` rows,
-   legacy Gallery `PluginDataRecord` prefixes, every nonterminal or replayable
-   BullMQ Gallery job in both current and orphaned WABP runtime queues discovered
-   in Redis, and every SQLite guard category:
-
-   ```sh
-   npm run cutover-gallery-subject -- \
-     --dry-run \
-     --capture-epoch-manifest /secure/cutover/capture-epoch-manifest.json \
-     --postgres-receipt /secure/cutover/wabp-postgres-verified-receipt.json \
-     --gallery-receipt /secure/cutover/wabp-gallery-set-verified-receipt.json \
-     --database-url-file /secure/cutover/wabp-database-url \
-     --redis-url-file /secure/cutover/wabp-redis-url \
-     --gallery-root /absolute/path/to/plugin-databases \
-     --report /secure/cutover/wabp-gallery-cutover-dry-run.json
-   ```
-
-   Review that report's exact `planSha256`. Apply reparses all private artifacts,
-   repeats the complete preflight, rehearses schema 011 inside a rolled-back
-   transaction on every store, repeats the preflight again, and only then applies
-   the migration. After the commits, it reopens every reviewed store read-only
-   and verifies the unique migration receipt, new subject columns, removed
-   legacy tables, and complete integrity-trigger set. The apply timestamp has no
-   clock default:
-
-   ```sh
-   npm run cutover-gallery-subject -- \
-     --apply \
-     --expected-plan-sha256 REVIEWED_GALLERY_CUTOVER_PLAN_SHA256 \
-     --applied-at 2026-08-17T16:00:00.000Z \
-     --capture-epoch-manifest /secure/cutover/capture-epoch-manifest.json \
-     --postgres-receipt /secure/cutover/wabp-postgres-verified-receipt.json \
-     --gallery-receipt /secure/cutover/wabp-gallery-set-verified-receipt.json \
-     --database-url-file /secure/cutover/wabp-database-url \
-     --redis-url-file /secure/cutover/wabp-redis-url \
-     --gallery-root /absolute/path/to/plugin-databases \
-     --report /secure/cutover/wabp-gallery-cutover-apply.json
-   ```
-
-   Normal bot and worker startup deliberately refuse to apply schema 011. Keep
-   them stopped until this operator-owned step succeeds for every reviewed store.
-   Independent SQLite files cannot share one atomic transaction. If applying or
-   post-verifying any store fails, treat the whole cutover as failed: keep every
-   writer stopped, restore WABP PostgreSQL and the complete Gallery store set
-   from the same pre-cutover capture epoch, and repeat the reviewed dry-run. Do
-   not continue from a partially migrated set or retry only one store.
-
-The identity-link import in steps 5–6 is deliberately all-create on its first apply: any pre-existing same-issuer link is
+First apply is deliberately all-create: any pre-existing same-issuer link is
 rejected. An idempotent replay is accepted only when every desired link already
 matches issuer, subject, permanent `topomareUserId`, and ledger `generatedAt`,
 and the deterministic batch receipt and every per-link receipt all match exact
@@ -217,7 +162,4 @@ reports, image digests, and pre-cutover physical backups as one cutover record.
 Rollback is coordinated: stop all writers and restore the prior application
 images, WABP PostgreSQL snapshot, and gallery store set together. Do not run an
 older image against the migrated database and do not restore only one member of
-the capture epoch. The WABP archive/restore order and executable disposable
-gate are documented in `docs/wabp-backup-restore-rehearsal.md`; Redis,
-whatsmeow SQL, runtime/auth trees, Tailscale identity, and externally owned
-Piwigo secret/config backups must belong to that same epoch.
+the capture epoch.
