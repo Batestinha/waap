@@ -3,7 +3,7 @@ name: ${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}
 x-wa-bot-app: &wa-bot-app
   build:
     context: .
-  image: whatsapp-bot-platform:local
+  image: ${WABP_APPLICATION_IMAGE:-whatsapp-bot-platform:local}
   security_opt:
     - label=disable
   environment: &wa-bot-environment
