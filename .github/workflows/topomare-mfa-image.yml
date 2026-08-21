@@ -5,6 +5,7 @@ on:
     branches:
       - release/topomare-mfa-image-20260821
       - release/topomare-mfa-phase1-20260821
+      - release/topomare-operator-phase2-20260821
 
 concurrency:
   group: topomare-mfa-wabp-image-${{ github.ref }}
