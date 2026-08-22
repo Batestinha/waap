@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -194,6 +194,76 @@ if "config" in remaining:
     if os.environ.get("FAKE_RENDER_VARIANT"):
         rendered["services"]["operator-console"]["labels"] = {"variant": os.environ["FAKE_RENDER_VARIANT"]}
     print(json.dumps(rendered))
+    raise SystemExit(0)
+if account_render and "run" in remaining and "--no-build" in remaining:
+    raise SystemExit("compose run does not support --no-build")
+if account_render and remaining[:9] == [
+    "--profile", "account-runtime",
+    "run", "--rm", "--no-deps", "--pull", "never", "-T", "--volume",
+]:
+    if len(remaining) not in (20, 22):
+        raise SystemExit("runtime-config sync did not use the fixed bot-only argument count")
+    host_directory, container_directory, mount_mode = remaining[9].rsplit(":", 2)
+    if container_directory != "/app/backups/topomare-mfa-runtime-config":
+        raise SystemExit("runtime-config sync did not use the dedicated container plan directory")
+    if remaining[10:19] != [
+        "bot", "npm", "run", "--silent",
+        "config:sync-topomare-mfa-runtime-binding", "--",
+        "--mode", remaining[17], "--plan-file",
+    ]:
+        raise SystemExit("runtime-config sync did not use the fixed package-script contract")
+    action = remaining[17]
+    container_plan = remaining[19]
+    if action not in ("plan", "apply", "rollback"):
+        raise SystemExit("runtime-config sync action is invalid")
+    if not container_plan.startswith(container_directory + "/"):
+        raise SystemExit("runtime-config sync plan escaped its dedicated container directory")
+    if mount_mode != ("rw" if action == "plan" else "ro"):
+        raise SystemExit("runtime-config sync plan mount mode is invalid")
+    with open(os.environ["TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_HOST_FILE"], encoding="utf-8") as stream:
+        release_receipt_sha = json.load(stream)["receiptSha256"]
+    expected_plan = None
+    if action == "plan":
+        if len(remaining) != 20:
+            raise SystemExit("runtime-config plan unexpectedly received a digest")
+        plan_body = {
+            "afterConfigSha256": "2" * 64,
+            "beforeConfigSha256": "1" * 64,
+            "kind": "wabp-topomare-mfa-runtime-binding-config-plan",
+            "releaseEvidence": {"releaseReceiptSha256": release_receipt_sha},
+            "schemaVersion": 1,
+        }
+        expected_plan = __import__("hashlib").sha256(
+            json.dumps(plan_body, sort_keys=True, separators=(",", ":")).encode()
+        ).hexdigest()
+        plan = {**plan_body, "planSha256": expected_plan}
+        plan_path = os.path.join(host_directory, os.path.basename(container_plan))
+        descriptor = os.open(plan_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o400)
+        with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+            stream.write(json.dumps(plan, sort_keys=True, indent=2) + "\\n")
+        os.chmod(plan_path, 0o400)
+        outcome = "changed"
+    else:
+        if len(remaining) != 22 or remaining[20] != "--expected-plan-sha256":
+            raise SystemExit("runtime-config mutation lacks its exact expected digest")
+        expected_plan = remaining[21]
+        outcome = "changed" if action == "apply" else "restored"
+    result_body = {
+        "afterConfigSha256": "2" * 64,
+        "beforeConfigSha256": "1" * 64,
+        "completedAt": "2026-08-22T12:00:00.000Z",
+        "keyCount": 8,
+        "kind": "wabp-topomare-mfa-runtime-binding-config-result",
+        "operation": action,
+        "outcome": outcome,
+        "planSha256": expected_plan,
+        "releaseReceiptSha256": release_receipt_sha,
+        "schemaVersion": 1,
+    }
+    result_sha = __import__("hashlib").sha256(
+        json.dumps(result_body, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+    print(json.dumps({**result_body, "resultSha256": result_sha}, sort_keys=True, separators=(",", ":")))
     raise SystemExit(0)
 if "up" in remaining:
     print(json.dumps({
@@ -625,6 +695,200 @@ test('emits only an exact account-scoped Topomare MFA release receipt and Compos
   assert.match(unreadable.stderr, /private regular non-symlink host file/iu);
 });
 
+test('runs the MFA runtime-binding config sync only through a private bot-only one-shot', async (t) => {
+  const f = await fixture();
+  t.after(() => rm(f.root, { recursive: true, force: true }));
+  const recorded = invoke(f, recordArgs(f, 'local-rehearsal', imageId));
+  assert.equal(recorded.status, 0, recorded.stderr);
+  const detachedDigest = JSON.parse(recorded.stdout).manifestSha256;
+  const envPath = path.join(f.repo, '.env.bot-account-a');
+  const configGid = process.getgid?.() ?? 1_000;
+  const bearerPath = path.join(f.root, 'receiver-bearer');
+  const fingerprintPath = path.join(f.root, 'receiver-fingerprint');
+  const receiptPath = path.join(f.root, 'runtime-release-receipt.json');
+  const planDirectory = path.join(f.root, 'runtime-config-plans');
+  const planPath = path.join(planDirectory, 'candidate-plan.json');
+  await Promise.all([
+    writeFile(bearerPath, 'dedicated_receiver_bearer_abcdefghijklmnopqrstuvwxyz', { mode: 0o440 }),
+    writeFile(fingerprintPath, 'stable_fingerprint_key_abcdefghijklmnopqrstuvwxyz', { mode: 0o440 }),
+    mkdir(planDirectory, { mode: 0o700 })
+  ]);
+  await Promise.all([
+    chmod(bearerPath, 0o440),
+    chmod(fingerprintPath, 0o440),
+    chmod(planDirectory, 0o700)
+  ]);
+  const accountEnv = [
+    'COMPOSE_INFRA_MODE=external',
+    'WHATSAPP_SESSION_ID=session-a',
+    'RUNTIME_BINDING_ID=binding-a',
+    'WHATSAPP_ACCOUNT_ID=account-a',
+    'APP_PORT=3220',
+    'ACCOUNT_RUNTIME_HOST_PORT=3220',
+    'WABP_BOT_NETWORK_ALIAS=wabp-binding-a-bot',
+    'APP_BASE_URL=http://wabp-binding-a-bot:3220',
+    'DATABASE_URL=postgresql://wa_bot:secret@wabp-shared-postgres:5432/wa_bot',
+    'REDIS_URL=redis://wabp-shared-redis:6379',
+    'PIWIGO_WABP_CONFIG_DIR=/var/lib/piwigo/local/config',
+    `TOPOMARE_MFA_WHATSAPP_CONFIG_GID=${configGid}`,
+    `TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_HOST_FILE=${bearerPath}`,
+    `TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_HOST_FILE=${fingerprintPath}`,
+    `TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_HOST_FILE=${receiptPath}`,
+    'TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_FILE=/run/wabp-topomare-mfa/bearer-token',
+    'TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_FILE=/run/wabp-topomare-mfa/fingerprint-key',
+    'TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_FILE=/run/wabp-topomare-mfa/runtime-release-receipt.json',
+    'TOPOMARE_MFA_WHATSAPP_RECIPIENT_LIMIT=5',
+    'TOPOMARE_MFA_WHATSAPP_ACCOUNT_LIMIT=60',
+    'TOPOMARE_MFA_WHATSAPP_RATE_WINDOW_SECONDS=600',
+    'TOPOMARE_MFA_WHATSAPP_SEND_TIMEOUT_MS=2500',
+    ''
+  ].join('\n');
+  await writeFile(envPath, accountEnv, { mode: 0o600 });
+  await chmod(envPath, 0o600);
+  const receipt = invoke(f, [
+    'mfa-receipt',
+    '--manifest', f.manifest,
+    '--manifest-sha256', detachedDigest,
+    '--mode', 'local-rehearsal',
+    '--repo-root', f.repo,
+    '--env-file', '.env.bot-account-a',
+    '--delivery-url', 'https://mfa-delivery.internal.topomare.de:8443/v1/whatsapp/topomare-login-otp',
+    '--release-id', 'wabp-mfa-runtime-config-sync',
+    '--version', '7.4.2',
+    '--generated-at', '2026-08-22T11:00:00.000Z',
+    '--output', receiptPath
+  ]);
+  assert.equal(receipt.status, 0, receipt.stderr);
+
+  const syncArgs = (action, extra = [], selectedPlan = planPath) => [
+    'mfa-runtime-config-sync',
+    '--manifest', f.manifest,
+    '--manifest-sha256', detachedDigest,
+    '--mode', 'local-rehearsal',
+    '--repo-root', f.repo,
+    '--env-file', '.env.bot-account-a',
+    '--action', action,
+    '--plan-file', selectedPlan,
+    ...extra
+  ];
+  const planned = invoke(f, syncArgs('plan'));
+  assert.equal(planned.status, 0, planned.stderr);
+  const planResult = JSON.parse(planned.stdout);
+  assert.equal(planned.stdout, `${JSON.stringify(planResult)}\n`);
+  assert.equal(planResult.operation, 'plan');
+  assert.equal(planResult.keyCount, 8);
+  assert.match(planResult.planSha256, /^[a-f0-9]{64}$/u);
+  for (const privateValue of [
+    'session-a', 'binding-a', 'account-a',
+    'dedicated_receiver_bearer', 'stable_fingerprint_key'
+  ]) {
+    assert.doesNotMatch(planned.stdout, new RegExp(privateValue, 'u'));
+  }
+  const planMetadata = await stat(planPath);
+  assert.equal(planMetadata.mode & 0o777, 0o400);
+  assert.equal(planMetadata.uid, process.getuid?.() ?? 1_000);
+  assert.equal(planMetadata.gid, process.getgid?.() ?? 1_000);
+  const privatePlanBytes = await readFile(planPath, 'utf8');
+  for (const privateValue of ['session-a', 'binding-a', 'account-a']) {
+    assert.doesNotMatch(privatePlanBytes, new RegExp(privateValue, 'u'));
+  }
+
+  const expectedDigestArgs = [
+    '--expected-plan-sha256', planResult.planSha256
+  ];
+  const applied = invoke(f, syncArgs('apply', expectedDigestArgs));
+  assert.equal(applied.status, 0, applied.stderr);
+  assert.equal(JSON.parse(applied.stdout).operation, 'apply');
+  const rolledBack = invoke(f, syncArgs('rollback', expectedDigestArgs));
+  assert.equal(rolledBack.status, 0, rolledBack.stderr);
+  assert.equal(JSON.parse(rolledBack.stdout).operation, 'rollback');
+  for (const privateValue of ['session-a', 'binding-a', 'account-a']) {
+    assert.doesNotMatch(`${applied.stdout}${rolledBack.stdout}`, new RegExp(privateValue, 'u'));
+  }
+
+  const missingDigest = invoke(f, syncArgs('apply'));
+  assert.notEqual(missingDigest.status, 0);
+  assert.match(missingDigest.stderr, /require.*expected-plan-sha256/iu);
+  const digestOnPlan = invoke(f, syncArgs('plan', expectedDigestArgs));
+  assert.notEqual(digestOnPlan.status, 0);
+  assert.match(digestOnPlan.stderr, /rejects --expected-plan-sha256/iu);
+  const existingPlan = invoke(f, syncArgs('plan'));
+  assert.notEqual(existingPlan.status, 0);
+  assert.match(existingPlan.stderr, /must not exist.*O_EXCL/iu);
+  const wrongDigest = invoke(f, syncArgs('apply', [
+    '--expected-plan-sha256', 'f'.repeat(64)
+  ]));
+  assert.notEqual(wrongDigest.status, 0);
+  assert.match(wrongDigest.stderr, /does not match the expected digest/iu);
+
+  const unsafePlan = invoke(f, syncArgs(
+    'plan', [], `${planDirectory}/../escaped-plan.json`
+  ));
+  assert.notEqual(unsafePlan.status, 0);
+  assert.match(unsafePlan.stderr, /exact absolute path/iu);
+  const linkedDirectory = path.join(f.root, 'runtime-config-plans-link');
+  await symlink(planDirectory, linkedDirectory, 'dir');
+  const linkedPlan = invoke(f, syncArgs(
+    'plan', [], path.join(linkedDirectory, 'linked-plan.json')
+  ));
+  assert.notEqual(linkedPlan.status, 0);
+  assert.match(linkedPlan.stderr, /without following symlinks/iu);
+
+  await chmod(planDirectory, 0o750);
+  const broadDirectory = invoke(f, syncArgs(
+    'plan', [], path.join(planDirectory, 'another-plan.json')
+  ));
+  assert.notEqual(broadDirectory.status, 0);
+  assert.match(broadDirectory.stderr, /private 0700 directory/iu);
+  await chmod(planDirectory, 0o700);
+
+  const wrongCandidateImage = invoke(
+    f,
+    syncArgs('plan', [], path.join(planDirectory, 'image-drift-plan.json')),
+    { FAKE_COMPOSE_APPLICATION_IMAGE: otherImageId }
+  );
+  assert.notEqual(wrongCandidateImage.status, 0);
+  assert.match(wrongCandidateImage.stderr, /image.*manifest/iu);
+
+  const production = await fixture();
+  t.after(() => rm(production.root, { recursive: true, force: true }));
+  const productionRecorded = invoke(
+    production,
+    recordArgs(production, 'production', productionRef)
+  );
+  assert.equal(productionRecorded.status, 0, productionRecorded.stderr);
+  const productionDigest = JSON.parse(productionRecorded.stdout).manifestSha256;
+  await writeFile(
+    path.join(production.repo, '.env.bot-account-a'),
+    accountEnv,
+    { mode: 0o600 }
+  );
+  const wrongProductionRoot = invoke(production, [
+    'mfa-runtime-config-sync',
+    '--manifest', production.manifest,
+    '--manifest-sha256', productionDigest,
+    '--mode', 'production',
+    '--repo-root', production.repo,
+    '--env-file', '.env.bot-account-a',
+    '--action', 'plan',
+    '--plan-file', path.join(planDirectory, 'production-plan.json')
+  ]);
+  assert.notEqual(wrongProductionRoot.status, 0);
+  assert.match(
+    wrongProductionRoot.stderr,
+    /\/srv\/topomare-private\/wabp\/mfa-runtime-config-plans/iu
+  );
+
+  const installedReceipt = JSON.parse(await readFile(receiptPath, 'utf8'));
+  installedReceipt.configurationSha256 = 'f'.repeat(64);
+  await chmod(receiptPath, 0o600);
+  await writeFile(receiptPath, `${JSON.stringify(installedReceipt, null, 2)}\n`);
+  await chmod(receiptPath, 0o440);
+  const receiptDrift = invoke(f, syncArgs('apply', expectedDigestArgs));
+  assert.notEqual(receiptDrift.status, 0);
+  assert.match(receiptDrift.stderr, /does not bind|self-digest/iu);
+});
+
 test('rejects mutable refs, source drift, image drift, model drift, and manifest tampering', async (t) => {
   const f = await fixture();
   t.after(() => rm(f.root, { recursive: true, force: true }));
@@ -836,6 +1100,8 @@ test('canonical Compose and documentation expose only the reviewed release bound
   assert.equal(productionCompose.match(/pull_policy: never/gu)?.length, 4);
   assert.doesNotMatch(productionCompose, /host\.docker\.internal|host-gateway/u);
   assert.doesNotMatch(productionCompose, /docker\.sock/u);
+  assert.doesNotMatch(compose, /mfa-runtime-config-plans/u);
+  assert.doesNotMatch(productionCompose, /mfa-runtime-config-plans/u);
   assert.match(productionCompose, /^\s{4}user: "1000:1000"$/mu);
   assert.match(productionCompose, /^\s{6}WABP_MANAGED_RUNTIME_LAUNCH_MODE: observe-only$/mu);
   assert.match(productionCompose, /^\s{4}volumes: !override$/mu);
