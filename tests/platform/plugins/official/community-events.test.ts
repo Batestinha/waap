@@ -10278,7 +10278,9 @@ describe('official.community-events', () => {
         insertEvent(db, eventFixture({ id: eventId }));
         recordEventAnnouncementMessage(db, {
           eventId,
+          scopeId: 'scope-1',
           kind: 'poll',
+          deliveryKey: 'initial',
           chatId: 'announce@g.us',
           messageId: 'ended-poll-1',
           createdAt: '2026-07-01T00:00:00.000Z'
@@ -10300,10 +10302,10 @@ describe('official.community-events', () => {
         expect(getEvent(db, eventId)?.eventStatus).toBe('active');
         expect(listEventAnnouncementMessages(db, eventId)).toEqual([
           expect.objectContaining({
-            messageId: 'ended-poll-1',
-            deletionStatus: null
+            messageId: 'ended-poll-1'
           })
         ]);
+        expect(listEventAnnouncementMessages(db, eventId)[0]).not.toHaveProperty('deletionStatus');
         expect(enqueuePluginJob).not.toHaveBeenCalled();
       } finally {
         registry.closeAll();
