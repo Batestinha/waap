@@ -990,6 +990,105 @@ func TestIsAddressBookContactRequiresSavedName(t *testing.T) {
 	}
 }
 
+func TestIsKnownContactAcceptsOnlyVerifiedPNLIDAddressBookAliases(t *testing.T) {
+	pn := types.NewJID("351900000001", types.DefaultUserServer)
+	lid := types.NewJID("219606660714619", types.HiddenUserServer)
+	addressBookContact := types.ContactInfo{Found: true, FullName: "Ana Rocha"}
+
+	for _, test := range []struct {
+		name       string
+		requested  types.JID
+		contacts   fakeContactStore
+		lidStore   fakeLIDStore
+		wantKnown  bool
+		wantStatus int
+	}{
+		{
+			name:      "PN address book contact for LID request",
+			requested: lid,
+			contacts:  fakeContactStore{pn: addressBookContact},
+			lidStore: fakeLIDStore{
+				pnByLID: map[types.JID]types.JID{lid: pn},
+			},
+			wantKnown:  true,
+			wantStatus: http.StatusOK,
+		},
+		{
+			name:      "LID address book contact for PN request",
+			requested: pn,
+			contacts:  fakeContactStore{lid: addressBookContact},
+			lidStore: fakeLIDStore{
+				lidByPN: map[types.JID]types.JID{pn: lid},
+			},
+			wantKnown:  true,
+			wantStatus: http.StatusOK,
+		},
+		{
+			name:       "unmapped PN contact for LID request",
+			requested:  lid,
+			contacts:   fakeContactStore{pn: addressBookContact},
+			lidStore:   fakeLIDStore{},
+			wantKnown:  false,
+			wantStatus: http.StatusOK,
+		},
+		{
+			name:      "different mapped PN contact for LID request",
+			requested: lid,
+			contacts:  fakeContactStore{pn: addressBookContact},
+			lidStore: fakeLIDStore{
+				pnByLID: map[types.JID]types.JID{
+					lid: types.NewJID("351900000002", types.DefaultUserServer),
+				},
+			},
+			wantKnown:  false,
+			wantStatus: http.StatusOK,
+		},
+		{
+			name:       "mapping lookup error",
+			requested:  lid,
+			contacts:   fakeContactStore{pn: addressBookContact},
+			lidStore:   fakeLIDStore{err: errors.New("mapping lookup failed")},
+			wantKnown:  false,
+			wantStatus: http.StatusInternalServerError,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			server := NewServer(Config{})
+			server.client = &whatsmeow.Client{Store: &store.Device{
+				Contacts: test.contacts,
+				LIDs:     test.lidStore,
+			}}
+			request := httptest.NewRequest(
+				http.MethodGet,
+				"/v1/is-known-contact?wid="+test.requested.String(),
+				nil,
+			)
+			recorder := httptest.NewRecorder()
+
+			server.Handler().ServeHTTP(recorder, request)
+
+			if recorder.Code != test.wantStatus {
+				t.Fatalf("status = %d, want %d; body = %s", recorder.Code, test.wantStatus, recorder.Body.String())
+			}
+			if test.wantStatus != http.StatusOK {
+				if strings.Contains(recorder.Body.String(), `"known":true`) {
+					t.Fatalf("failed alias lookup returned known=true: %s", recorder.Body.String())
+				}
+				return
+			}
+			var response struct {
+				Known bool `json:"known"`
+			}
+			if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
+				t.Fatalf("json.Unmarshal() error = %v", err)
+			}
+			if response.Known != test.wantKnown {
+				t.Fatalf("known = %t, want %t", response.Known, test.wantKnown)
+			}
+		})
+	}
+}
+
 func TestGroupParticipantDisplayNameUsesContactAlias(t *testing.T) {
 	pn := types.NewJID("351900000001", types.DefaultUserServer)
 	lid := types.NewJID("219606660714619", types.HiddenUserServer)

@@ -1695,12 +1695,12 @@ func (s *Server) handleIsKnownContact(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	contact, err := client.Store.Contacts.GetContact(r.Context(), wid)
+	known, err := isKnownAddressBookContact(r.Context(), client, wid)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]bool{"known": contact.Found && isAddressBookContact(contact)})
+	writeJSON(w, http.StatusOK, map[string]bool{"known": known})
 }
 
 func (s *Server) handleSaveContact(w http.ResponseWriter, r *http.Request) {
@@ -6541,6 +6541,61 @@ func contactProfileNames(ctx context.Context, client *whatsmeow.Client, jid type
 
 func isAddressBookContact(contact types.ContactInfo) bool {
 	return strings.TrimSpace(contact.FullName) != "" || strings.TrimSpace(contact.FirstName) != ""
+}
+
+func isKnownAddressBookContact(ctx context.Context, client *whatsmeow.Client, requested types.JID) (bool, error) {
+	if client == nil || client.Store == nil || client.Store.Contacts == nil {
+		return false, errors.New("whatsmeow contact store is unavailable")
+	}
+
+	known, err := hasAddressBookContact(ctx, client, jidAliases(requested))
+	if err != nil || known {
+		return known, err
+	}
+	alias, err := verifiedPNLIDAlias(ctx, client, requested)
+	if err != nil || alias.IsEmpty() {
+		return false, err
+	}
+	return hasAddressBookContact(ctx, client, jidAliases(alias))
+}
+
+func hasAddressBookContact(ctx context.Context, client *whatsmeow.Client, candidates []types.JID) (bool, error) {
+	for _, candidate := range candidates {
+		contact, err := client.Store.Contacts.GetContact(ctx, candidate)
+		if err != nil {
+			return false, fmt.Errorf("look up contact alias: %w", err)
+		}
+		if contact.Found && isAddressBookContact(contact) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func verifiedPNLIDAlias(ctx context.Context, client *whatsmeow.Client, requested types.JID) (types.JID, error) {
+	if client.Store.LIDs == nil {
+		return types.EmptyJID, nil
+	}
+	requested = requested.ToNonAD()
+	if pn := pnLookupJID(requested); !pn.IsEmpty() {
+		lid, err := client.Store.LIDs.GetLIDForPN(ctx, pn)
+		if err != nil {
+			return types.EmptyJID, fmt.Errorf("resolve contact LID alias: %w", err)
+		}
+		lid = lid.ToNonAD()
+		if lid.User == "" || lid.Server != types.HiddenUserServer {
+			return types.EmptyJID, nil
+		}
+		return lid, nil
+	}
+	if requested.User == "" || requested.Server != types.HiddenUserServer {
+		return types.EmptyJID, nil
+	}
+	pn, err := client.Store.LIDs.GetPNForLID(ctx, requested)
+	if err != nil {
+		return types.EmptyJID, fmt.Errorf("resolve contact PN alias: %w", err)
+	}
+	return pnLookupJID(pn), nil
 }
 
 func groupParticipantDisplayName(ctx context.Context, client *whatsmeow.Client, participant types.GroupParticipant) string {
