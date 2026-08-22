@@ -1062,8 +1062,8 @@ function insertPreIdentityEvent(
         calendar_ownership_status,
         actor_wid, actor_label, response_classes_json, answers_json,
         starts_at, timezone, close_at, cleanup_at, group_title,
-        calendar_duration_minutes, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        calendar_duration_minutes, created_at, updated_at, ends_at, span_kind
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       id,
       'scope-1',
       'climbing',
@@ -1086,7 +1086,9 @@ function insertPreIdentityEvent(
       `Event ${id}`,
       180,
       '2026-07-10T10:00:00.000Z',
-      '2026-07-10T10:00:00.000Z'
+      '2026-07-10T10:00:00.000Z',
+      '2026-07-11T12:00:00.000Z',
+      'day_trip'
     );
     return;
   }
@@ -1137,6 +1139,8 @@ function insertPreCalendarOwnershipEvent(
     error?: string;
   }
 ): void {
+  const hasSpan = db.all<{ name: string }>('PRAGMA table_info(event_records)')
+    .some((column) => column.name === 'ends_at');
   db.run(
     `INSERT INTO event_records (
       id, scope_id, profile_id, profile_revision, profile_label, origin,
@@ -1145,8 +1149,8 @@ function insertPreCalendarOwnershipEvent(
       announcement_group_wid, response_classes_json, answers_json,
       starts_at, timezone, close_at, cleanup_at, group_title,
       calendar_duration_minutes, subgroup_chat_id, subgroup_title,
-      created_at, updated_at, error
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      created_at, updated_at, error${hasSpan ? ', ends_at, span_kind' : ''}
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?${hasSpan ? ', ?, ?' : ''})`,
     input.id,
     'scope-1',
     input.profileId,
@@ -1172,7 +1176,8 @@ function insertPreCalendarOwnershipEvent(
     input.subgroupTitle ?? null,
     '2026-07-10T10:00:00.000Z',
     '2026-07-10T10:00:00.000Z',
-    input.error ?? null
+    input.error ?? null,
+    ...(hasSpan ? ['2026-07-11T12:00:00.000Z', 'day_trip'] : [])
   );
 }
 
