@@ -4,7 +4,7 @@
   "name": "Community Events",
   "description": "Guided event polls, unplanned event groups, event subgroup lifecycle, and scoped calendar export for managed communities.",
   "kind": "managed_group",
-  "version": "0.10.1",
+  "version": "0.10.2",
   "coreApiRange": ">=0.2.0",
   "entrypoint": "index.js",
   "messageNamespace": "official.community-events",

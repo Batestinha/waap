@@ -808,6 +808,7 @@ describe('official.community-events', () => {
         'official.community-events.flow.yes': 'Sim',
         'official.community-events.flow.no': 'Nao',
         'official.community-events.flow.complete': 'A criar.',
+        'official.community-events.flow.optionalPromptSuffix': 'Texto opcional padrão.',
         'official.community-events.profile.climbing.label': 'Escalada',
         'official.community-events.profile.climbing.question.place': 'Onde',
         'official.community-events.profile.climbing.question.startDate': 'Data',
@@ -837,6 +838,7 @@ describe('official.community-events', () => {
     });
 
     expect(profile.label).toBe('Escalada');
+    expect(profile.optionalPromptSuffix).toBe('Texto opcional padrão.');
     expect(profile.questions.map((question) => question.prompt)).toEqual(['Onde', 'Data', 'Hora', 'Estilo de escalada']);
     expect(profile.poll.options.map((option) => option.label)).toEqual(['Vou', 'Preciso de boleia']);
     expect(profile.eventGroupHint.template).toBe('{creatorDisplayName} criou {groupDisplayName}: {groupJoinUrl}');
@@ -853,6 +855,7 @@ describe('official.community-events', () => {
       eventProfiles: [{
         ...baseProfile,
         permissionSuffix: 'climbing-special',
+        optionalPromptSuffix: 'Texto definido pelo operador.',
         poll: {
           ...baseProfile.poll,
           closeOffsetHoursBeforeStart: 12
@@ -866,6 +869,7 @@ describe('official.community-events', () => {
     const localizedSavedProfile = localizeDefaultEventProfiles([savedProfile], t)[0]!;
 
     expect(localizedSavedProfile.permissionSuffix).toBe('climbing-special');
+    expect(localizedSavedProfile.optionalPromptSuffix).toBe('Texto definido pelo operador.');
     expect(localizedSavedProfile.poll.closeOffsetHoursBeforeStart).toBe(12);
     expect(localizedSavedProfile.group.cleanupOffsetHoursAfterEnd).toBe(72);
     expect(localizedSavedProfile.label).toBe('Escalada');

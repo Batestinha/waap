@@ -3787,10 +3787,11 @@ function OfficialEventsProfileBuilder(props: {
                 />
               </label>
               <label className="events-field">
-                <span>Suffix for non-required questions</span>
+                <span>Optional question instruction</span>
                 <Input.TextArea
                   autoSize={{ minRows: 2, maxRows: 4 }}
                   value={draft.optionalPromptSuffix}
+                  placeholder="Leave blank to use the localized default. This text is used for every optional event question."
                   onChange={(event) => setDraft((current) => ({ ...current, optionalPromptSuffix: event.target.value }))}
                 />
               </label>
@@ -5166,7 +5167,7 @@ function defaultEventProfileDraft(id: string): EventsProfileDraft {
     permissionSuffix: id,
     allowScopeMemberCreation: false,
     announcementGroupWid: '',
-    optionalPromptSuffix: 'Reply with any symbol, such as -, to skip.',
+    optionalPromptSuffix: '',
     startsAtDateQuestionKey: 'startDate',
     startsAtTimeQuestionKey: 'startTime',
     location: {
