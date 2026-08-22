@@ -10517,7 +10517,7 @@ describe('official.community-events', () => {
           flowEngine: undefined,
           deleteMessage,
           sendText
-        } as PluginRuntimeContext;
+        } as unknown as PluginRuntimeContext;
         const hooks = createEventsHooks(hookContext, { recoverJobs: false });
         const cleanupActions = await hooks.onPluginJob?.({
           pluginId: EVENTS_PLUGIN_ID,
