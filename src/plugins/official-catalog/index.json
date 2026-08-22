@@ -956,13 +956,13 @@
         "subgroups"
       ],
       "dataStored": [
-        "Plugin-owned SQLite event records, poll votes, event subgroup participants, lifecycle logs, durable poll-replacement operations containing edited event data, editor identity references, WhatsApp message identifiers, and retry state, and a durable subgroup-suggestion conversion ledger containing scoped group identifiers, authoritative creator identity references, flow-session references, and retry state."
+        "Plugin-owned SQLite event records with explicit day-trip or multi-day spans, poll votes, event subgroup participants, lifecycle logs, durable poll-replacement operations containing edited event data, editor identity references, WhatsApp message identifiers and deletion-confirmation retry state, and a durable subgroup-suggestion conversion ledger containing scoped group identifiers, authoritative creator identity references, flow-session references, and retry state."
       ],
       "versions": [
         {
-          "version": "0.9.0",
+          "version": "0.10.0",
           "coreApiRange": ">=0.2.0",
-          "dataVersion": "12",
+          "dataVersion": "13",
           "source": {
             "kind": "directory",
             "uri": "file:///app/src/plugins/official-catalog/community-events"
@@ -1104,6 +1104,7 @@
             ]
           },
           "eventSubscriptions": [
+            "message",
             "poll.vote",
             "plugin.job",
             "group.dismantled"
@@ -1146,9 +1147,11 @@
           ],
           "backgroundJobs": [
             "event.close",
+            "event.complete",
             "event.provisioningRecovery",
             "event.unplannedFinalization",
             "event.cleanup",
+            "event.cancellationCleanup",
             "event.announcementDelivery",
             "event.editRepair",
             "event.pollReplacement",

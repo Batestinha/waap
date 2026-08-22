@@ -1433,7 +1433,7 @@ describe('operator console', () => {
       },
       group: {
         titleTemplate: '{profileLabel} {weekday}',
-        cleanupOffsetHoursAfterStart: 48
+        cleanupOffsetHoursAfterEnd: 48
       },
       eventGroupHint: {
         template: '{creatorDisplayName} created {groupDisplayName}. Tap this link to join: {groupJoinUrl}',
@@ -3372,6 +3372,13 @@ describe('operator console', () => {
         status: 'cancelled',
         cancelledAt: '2026-07-12T12:00:00.000Z'
       })),
+      retryOfficialEventCancellationCleanup: vi.fn(async () => ({
+        scopeId: 'scope-1',
+        eventId: 'evt-1',
+        runtimeBindingId: 'runtime-1',
+        status: 'queued',
+        rearmedArtifacts: 2
+      })),
       replayOfficialEventCalendarHint: vi.fn(async () => ({
         ok: true,
         scopeId: 'scope-1',
@@ -3433,6 +3440,11 @@ describe('operator console', () => {
       payload: { confirm: true, reason: 'operator requested termination' },
       headers
     });
+    const cancellationCleanupRetryResponse = await server.inject({
+      method: 'POST',
+      url: '/api/v1/plugins/official.community-events/events/scope-1/evt-1/cancellation-cleanup/retry?runtimeBindingId=runtime-1',
+      headers
+    });
     const calendarHintReplayResponse = await server.inject({
       method: 'POST',
       url: '/api/v1/plugins/official.community-events/events/scope-1/evt-1/calendar-hint/replay?runtimeBindingId=runtime-1',
@@ -3452,6 +3464,7 @@ describe('operator console', () => {
     expect(profileOptionsResponse.statusCode).toBe(200);
     expect(adoptionOptionsResponse.statusCode).toBe(200);
     expect(terminateResponse.statusCode).toBe(200);
+    expect(cancellationCleanupRetryResponse.statusCode).toBe(200);
     expect(calendarHintReplayResponse.statusCode).toBe(200);
     expect(hideCalendarResponse.statusCode).toBe(200);
     expect(publishResponse.json()).toMatchObject({
@@ -3473,6 +3486,11 @@ describe('operator console', () => {
     expect(terminateResponse.json()).toMatchObject({
       eventId: 'evt-1',
       status: 'cancelled'
+    });
+    expect(cancellationCleanupRetryResponse.json()).toMatchObject({
+      eventId: 'evt-1',
+      status: 'queued',
+      rearmedArtifacts: 2
     });
     expect(calendarHintReplayResponse.json()).toMatchObject({
       eventId: 'evt-1',
@@ -3515,6 +3533,11 @@ describe('operator console', () => {
       runtimeBindingId: 'runtime-1',
       confirm: true,
       reason: 'operator requested termination'
+    });
+    expect(operations.retryOfficialEventCancellationCleanup).toHaveBeenCalledWith({
+      scopeId: 'scope-1',
+      eventId: 'evt-1',
+      runtimeBindingId: 'runtime-1'
     });
     expect(operations.replayOfficialEventCalendarHint).toHaveBeenCalledWith({
       scopeId: 'scope-1',
@@ -3822,6 +3845,7 @@ describe('operator console', () => {
     expect(eventsControls).toContain("publish: '/api/v1/plugins/official.community-events/calendar/:scopeId/:calendarId/publish'");
     expect(eventsControls).toContain("rotateToken: '/api/v1/plugins/official.community-events/calendar/:scopeId/:calendarId/token'");
     expect(eventsControls).toContain("terminate: '/api/v1/plugins/official.community-events/events/:scopeId/:eventId/terminate'");
+    expect(eventsControls).toContain("retryCancellationCleanup: '/api/v1/plugins/official.community-events/events/:scopeId/:eventId/cancellation-cleanup/retry'");
     expect(eventsControls).toContain("calendarHintReplay: '/api/v1/plugins/official.community-events/events/:scopeId/:eventId/calendar-hint/replay'");
     expect(eventsControls).not.toContain("state: '/api/v1/plugins/official.community-events/calendar/:scopeId'");
     expect(assistantControls).toContain("builderId: 'official.nl-assistant.model-provider-test.v1'");
@@ -3906,16 +3930,19 @@ describe('operator console', () => {
     expect(operationsService).toContain("event.origin !== 'adopted_group'");
     expect(operationsService).toContain('officialEventsProfileOptions');
     expect(operationsService).toContain('terminateOfficialEvent');
+    expect(operationsService).toContain('retryOfficialEventCancellationCleanup');
     expect(operationsService).toContain('replayOfficialEventCalendarHint');
     expect(operationsService).toContain('setOfficialEventCalendarDisposition');
     expect(operationsService).toContain("messageType: 'poll_creation'");
     expect(operationsService).not.toContain("mode: z.enum(['poll', 'group', 'pair'])");
     expect(botRuntimeMain).toContain("mode: z.enum(['poll', 'group'])");
     expect(botRuntimeMain).toContain("case 'official.community-events.terminate'");
+    expect(botRuntimeMain).toContain("case 'official.community-events.retryCancellationCleanup'");
     expect(botRuntimeMain).toContain("case 'official.community-events.calendarHintReplay'");
     expect(botRuntimeMain).toContain('sendText: (chatId, text, options) => transport.sendText(chatId, text, options)');
     expect(botRuntimeMain).not.toContain("mode: z.enum(['poll', 'group', 'pair'])");
     expect(modules).toContain('/events/:scopeId/:eventId/calendar-hint/replay');
+    expect(modules).toContain('/events/:scopeId/:eventId/cancellation-cleanup/retry');
     expect(builderHost).not.toContain('/api/v1/plugins/official.community-events/calendar/');
     expect(builderHost).not.toContain('/api/v1/plugins/official.nl-assistant/model-provider/test');
     expect(schemaForm).toContain("descriptor.ui.widget === 'builder'");

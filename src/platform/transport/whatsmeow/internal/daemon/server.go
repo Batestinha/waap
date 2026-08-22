@@ -1151,7 +1151,7 @@ func (s *Server) handleDeleteMessage(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "status": "submitted"})
 }
 
 func (s *Server) handlePinMessage(w http.ResponseWriter, r *http.Request) {

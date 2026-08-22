@@ -824,6 +824,8 @@ function eventFixture(): NewStoredEventRecord & StoredEventRecord {
     answers: { place: 'Sintra', style: 'Bouldering' },
     startsAt: '2026-08-04T09:00:00.000Z',
     startsAtUtc: '2026-08-04T09:00:00.000Z',
+    endsAt: '2026-08-04T12:00:00.000Z',
+    spanKind: 'day_trip',
     timezone: 'Europe/Lisbon',
     closeAt: '2026-08-03T09:00:00.000Z',
     cleanupAt: '2026-08-06T09:00:00.000Z',

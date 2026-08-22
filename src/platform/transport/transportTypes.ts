@@ -74,6 +74,11 @@ export interface SendTextOptions {
   privateDeliveryFallback?: PrivateDeliveryFallback | undefined;
 }
 
+export type MessageDeletionResult =
+  | { status: 'confirmed'; provider?: string | undefined }
+  | { status: 'submitted'; provider?: string | undefined }
+  | { status: 'rejected'; reason: string; provider?: string | undefined };
+
 export interface SendMediaOptions extends SendTextOptions {
   caption?: string | undefined;
   waitUntilMsgSent?: boolean | undefined;
@@ -1162,7 +1167,7 @@ export interface TransportAdapter {
     options?: DownloadMediaToFileOptions
   ): Promise<DownloadMediaToFileResult>;
   downloadProfilePicture?(wid: string): Promise<DownloadedMedia | null>;
-  deleteMessage(messageId: string): Promise<void>;
+  deleteMessage(messageId: string): Promise<MessageDeletionResult>;
   pinMessage(messageId: string, durationSeconds: number): Promise<void>;
   unpinMessage(messageId: string): Promise<void>;
   getCurrentBotWid(): Promise<string>;

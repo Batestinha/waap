@@ -162,7 +162,7 @@ interface EventsProfileDraft {
   };
   group: {
     titleTemplate: string;
-    cleanupOffsetHoursAfterStart: number;
+    cleanupOffsetHoursAfterEnd: number;
   };
   eventGroupHint: {
     template: string;
@@ -2179,10 +2179,12 @@ function OfficialEventsCardsPanel(props: {
     ...DEFAULT_OFFICIAL_EVENT_STATUS_VISIBILITY
   });
   const [sortOrder, setSortOrder] = useState<OfficialEventsSortOrder>(DEFAULT_OFFICIAL_EVENTS_SORT_ORDER);
+  const [spanFilter, setSpanFilter] = useState<'all' | 'day_trip' | 'multi_day'>('all');
   const [terminatingEventId, setTerminatingEventId] = useState('');
   const [updatingCalendarEventId, setUpdatingCalendarEventId] = useState('');
   const [assigningCalendarEventId, setAssigningCalendarEventId] = useState('');
   const [replayingCalendarHintEventId, setReplayingCalendarHintEventId] = useState('');
+  const [retryingCancellationCleanupEventId, setRetryingCancellationCleanupEventId] = useState('');
   const statePath = props.scopeId && props.runtimeBindingId
     ? withQueryParams(builderEndpoint(props.control, 'state', { scopeId: props.scopeId }), { runtimeBindingId: props.runtimeBindingId })
     : null;
@@ -2296,6 +2298,27 @@ function OfficialEventsCardsPanel(props: {
         }
       }
     });
+  };
+  const retryCancellationCleanup = async (event: JsonRecord) => {
+    const eventId = stringValue(event.id);
+    if (!eventId || !props.scopeId || !props.runtimeBindingId) return;
+    setRetryingCancellationCleanupEventId(eventId);
+    try {
+      await api<JsonRecord>(
+        withQueryParams(
+          builderEndpoint(props.control, 'retryCancellationCleanup', { scopeId: props.scopeId, eventId }),
+          { runtimeBindingId: props.runtimeBindingId }
+        ),
+        { method: 'POST' }
+      );
+      message.success('Cancellation message cleanup queued.');
+      await state.reload();
+      props.onChanged();
+    } catch (error) {
+      message.error(errorMessage(error));
+    } finally {
+      setRetryingCancellationCleanupEventId('');
+    }
   };
   const setCalendarDisposition = (event: JsonRecord, calendarDisposition: EventTerminationCalendarDisposition) => {
     const eventId = stringValue(event.id);
@@ -2437,7 +2460,8 @@ function OfficialEventsCardsPanel(props: {
           const calendars = asArray(data.calendars).map(asRecord);
           const warnings = asArray(data.warnings).map((warning) => stringValue(warning)).filter(Boolean);
           const statusCounts = officialEventStatusCounts(events);
-          const visibleEvents = officialEventsVisibleList(events, { query, statusVisibility, sortOrder });
+          const visibleEvents = officialEventsVisibleList(events, { query, statusVisibility, sortOrder })
+            .filter((event) => spanFilter === 'all' || stringValue(event.spanKind) === spanFilter);
           const statusesSelected = officialEventStatusesSelected(statusVisibility);
           const emptyDescription = events.length === 0
             ? 'No events recorded.'
@@ -2476,6 +2500,19 @@ function OfficialEventsCardsPanel(props: {
                     onChange={setSortOrder}
                   />
                 </div>
+                <div className="events-list-sort">
+                  <Typography.Text>Span</Typography.Text>
+                  <Select
+                    value={spanFilter}
+                    aria-label="Filter events by span"
+                    options={[
+                      { value: 'all', label: 'All event spans' },
+                      { value: 'day_trip', label: 'Day trips' },
+                      { value: 'multi_day', label: 'Multi-day events' }
+                    ]}
+                    onChange={setSpanFilter}
+                  />
+                </div>
               </div>
               <div className="events-status-filters" role="group" aria-label="Filter events by status">
                 {OFFICIAL_EVENT_STATUS_FILTERS.map((status) => (
@@ -2507,10 +2544,12 @@ function OfficialEventsCardsPanel(props: {
                       calendarUpdating={updatingCalendarEventId === stringValue(event.id)}
                       calendarOwnershipAssigning={assigningCalendarEventId === stringValue(event.id)}
                       calendarHintReplaying={replayingCalendarHintEventId === stringValue(event.id)}
+                      cancellationCleanupRetrying={retryingCancellationCleanupEventId === stringValue(event.id)}
                       onTerminate={terminateEvent}
                       onCalendarDispositionChange={setCalendarDisposition}
                       onCalendarOwnershipAssign={(candidate) => assignCalendarOwnership(candidate, calendars)}
                       onCalendarHintReplay={replayCalendarHint}
+                      onCancellationCleanupRetry={retryCancellationCleanup}
                     />
                   ))}
                 </div>
@@ -2531,10 +2570,12 @@ function OfficialEventsCard(props: {
   calendarUpdating: boolean;
   calendarOwnershipAssigning: boolean;
   calendarHintReplaying: boolean;
+  cancellationCleanupRetrying: boolean;
   onTerminate: (event: JsonRecord) => void;
   onCalendarDispositionChange: (event: JsonRecord, calendarDisposition: EventTerminationCalendarDisposition) => void;
   onCalendarOwnershipAssign: (event: JsonRecord) => void;
   onCalendarHintReplay: (event: JsonRecord) => void;
+  onCancellationCleanupRetry: (event: JsonRecord) => void;
 }): ReactElement {
   const event = props.event;
   const id = stringValue(event.id);
@@ -2547,11 +2588,18 @@ function OfficialEventsCard(props: {
   const calendarId = stringValue(event.calendarId);
   const calendarOwnershipStatus = stringValue(event.calendarOwnershipStatus, 'unresolved');
   const startsAt = stringValue(event.startsAt);
+  const endsAt = stringValue(event.endsAt);
+  const spanKind = stringValue(event.spanKind, 'day_trip');
   const canTerminate = eventCanBeTerminated(event);
   const canReplayCalendarHint = calendarOwnershipStatus === 'assigned' && eventStatus === 'active';
   const canHideCancelledCalendarEntry = eventStatus === 'cancelled' && calendarStatus === 'cancelled';
   const canRestoreCancelledCalendarEntry = eventStatus === 'cancelled' && calendarStatus === 'hidden';
   const answers = asRecord(event.answers);
+  const cancellationCleanup = asRecord(event.cancellationArtifactCleanup);
+  const cancellationCleanupOutstanding = numberValue(cancellationCleanup.pending)
+    + numberValue(cancellationCleanup.unconfirmed)
+    + numberValue(cancellationCleanup.rejected)
+    + numberValue(cancellationCleanup.failed);
   return (
     <article className="resource-list-item events-event-card">
       <div className="resource-list-heading">
@@ -2563,6 +2611,7 @@ function OfficialEventsCard(props: {
           <EventStatusTag value={eventStatus} />
           <StatusTag value={lifecycle} positive={['poll_open', 'poll_closed', 'cleaned']} negative={['cleanup_failed', 'missed']} />
           <Tag>{calendarStatus}</Tag>
+          <Tag color={spanKind === 'multi_day' ? 'purple' : 'blue'}>{spanKind === 'multi_day' ? 'Multi-day' : 'Day trip'}</Tag>
           <StatusTag
             value={calendarOwnershipStatus}
             positive={['assigned', 'none']}
@@ -2578,6 +2627,19 @@ function OfficialEventsCard(props: {
                 onClick={() => props.onCalendarOwnershipAssign(event)}
               >
                 Assign calendar
+              </Button>
+            </Tooltip>
+          ) : null}
+          {eventStatus === 'cancelled' && cancellationCleanupOutstanding > 0 ? (
+            <Tooltip title="Retry the same durable cancellation cleanup workflow">
+              <Button
+                size="small"
+                icon={<RefreshCw size={15} />}
+                loading={props.cancellationCleanupRetrying}
+                aria-label={`Retry cancellation cleanup for ${title}`}
+                onClick={() => props.onCancellationCleanupRetry(event)}
+              >
+                Retry cleanup
               </Button>
             </Tooltip>
           ) : null}
@@ -2625,6 +2687,7 @@ function OfficialEventsCard(props: {
         <div className="resource-list-field"><dt>Profile</dt><dd>{stringValue(event.profileLabel, stringValue(event.profileId, 'Unknown'))}</dd></div>
         <div className="resource-list-field"><dt>Calendar</dt><dd>{calendarOwnershipStatus === 'none' ? 'None' : calendarId || 'Requires assignment'}</dd></div>
         <div className="resource-list-field"><dt>Starts</dt><dd>{formatEventTimestamp(startsAt, stringValue(event.timezone))}</dd></div>
+        <div className="resource-list-field"><dt>Ends</dt><dd>{formatEventTimestamp(endsAt, stringValue(event.timezone))}</dd></div>
         <div className="resource-list-field"><dt>Place</dt><dd>{stringValue(event.place, 'None')}</dd></div>
         {Object.entries(answers).map(([key, value]) => (
           <div className="resource-list-field" key={key}><dt>{key}</dt><dd>{stringValue(value, 'None')}</dd></div>
@@ -2635,6 +2698,10 @@ function OfficialEventsCard(props: {
         <div className="resource-list-field"><dt>Event group</dt><dd>{stringValue(event.subgroupTitle, subgroupChatId || 'None')}</dd></div>
         <div className="resource-list-field"><dt>Updated</dt><dd>{formatEventTimestamp(stringValue(event.updatedAt), '')}</dd></div>
         <div className="resource-list-field"><dt>Origin</dt><dd>{stringValue(event.origin, 'unknown')}</dd></div>
+        <div className="resource-list-field">
+          <dt>Cancellation messages</dt>
+          <dd>{`pending ${numberValue(cancellationCleanup.pending)} · confirmed ${numberValue(cancellationCleanup.confirmed)} · unconfirmed ${numberValue(cancellationCleanup.unconfirmed)} · rejected ${numberValue(cancellationCleanup.rejected)} · failed ${numberValue(cancellationCleanup.failed)}`}</dd>
+        </div>
       </dl>
       {subgroupChatId || pollWaMsgId ? (
         <Space size={[8, 4]} wrap className="events-event-references">
@@ -3830,7 +3897,7 @@ function OfficialEventsProfileBuilder(props: {
 
             <BuilderSection
               title="Poll Behavior"
-              description="Controls when the poll closes before the event starts, when event subgroups are cleaned up, and whether voters may select more than one option."
+              description="Controls when the poll closes before the event starts, when event subgroups are cleaned up after the event ends, and whether voters may select more than one option."
             >
               <div className="page-grid two-column">
                 <label className="events-field">
@@ -3838,8 +3905,8 @@ function OfficialEventsProfileBuilder(props: {
                   <InputNumber min={0} max={720} value={draft.poll.closeOffsetHoursBeforeStart} className="full-width" onChange={(value) => updatePoll({ closeOffsetHoursBeforeStart: Number(value ?? 8) })} />
                 </label>
                 <label className="events-field">
-                  <span>Cleanup offset hours</span>
-                  <InputNumber min={0} max={8760} value={draft.group.cleanupOffsetHoursAfterStart} className="full-width" onChange={(value) => updateGroup({ cleanupOffsetHoursAfterStart: Number(value ?? 48) })} />
+                  <span>Cleanup offset hours after end</span>
+                  <InputNumber min={0} max={8760} value={draft.group.cleanupOffsetHoursAfterEnd} className="full-width" onChange={(value) => updateGroup({ cleanupOffsetHoursAfterEnd: Number(value ?? 48) })} />
                 </label>
                 <Checkbox checked={draft.poll.allowMultipleAnswers} onChange={(event) => updatePoll({ allowMultipleAnswers: event.target.checked })}>Allow multiple poll answers</Checkbox>
               </div>
@@ -3968,8 +4035,8 @@ function OfficialEventsProfileBuilder(props: {
                   <Input disabled value={selectedCalendar?.id ?? 'No calendar selected'} />
                 </label>
                 <label className="events-field">
-                  <span>Duration minutes</span>
-                  <InputNumber min={1} max={10080} value={draft.calendar.durationMinutes} className="full-width" onChange={(value) => updateCalendar({ durationMinutes: Number(value ?? 240) })} />
+                  <span>Day-trip duration minutes</span>
+                  <InputNumber min={1} max={1439} value={draft.calendar.durationMinutes} className="full-width" onChange={(value) => updateCalendar({ durationMinutes: Number(value ?? 240) })} />
                 </label>
               </div>
               <EventsTemplateBuilder
@@ -4879,7 +4946,7 @@ function eventProfileDraftFromRecord(profile: JsonRecord): EventsProfileDraft {
     },
     group: {
       titleTemplate: stringValue(group.titleTemplate, fallback.group.titleTemplate),
-      cleanupOffsetHoursAfterStart: Number(group.cleanupOffsetHoursAfterStart ?? fallback.group.cleanupOffsetHoursAfterStart)
+      cleanupOffsetHoursAfterEnd: Number(group.cleanupOffsetHoursAfterEnd ?? group.cleanupOffsetHoursAfterStart ?? fallback.group.cleanupOffsetHoursAfterEnd)
     },
     eventGroupHint: {
       template: stringValue(eventGroupHint.template, fallback.eventGroupHint.template),
@@ -4989,7 +5056,7 @@ function eventProfileRecordFromDraft(draft: EventsProfileDraft, calendarIds = ne
     },
     group: {
       titleTemplate: groupTitleTemplate,
-      cleanupOffsetHoursAfterStart: Number(draft.group.cleanupOffsetHoursAfterStart)
+      cleanupOffsetHoursAfterEnd: Number(draft.group.cleanupOffsetHoursAfterEnd)
     },
     eventGroupHint: {
       template: eventGroupHintTemplate,
@@ -5064,7 +5131,7 @@ function eventProfileRecordFromDraft(draft: EventsProfileDraft, calendarIds = ne
     },
     group: {
       titleTemplate: groupTitleTemplate,
-      cleanupOffsetHoursAfterStart: Number(draft.group.cleanupOffsetHoursAfterStart)
+      cleanupOffsetHoursAfterEnd: Number(draft.group.cleanupOffsetHoursAfterEnd)
     },
     eventGroupHint: {
       template: eventGroupHintTemplate,
@@ -5124,7 +5191,7 @@ function defaultEventProfileDraft(id: string): EventsProfileDraft {
     },
     group: {
       titleTemplate: '{profileLabel}: {weekday}, {dd}-{mm}-{yy}',
-      cleanupOffsetHoursAfterStart: 48
+      cleanupOffsetHoursAfterEnd: 48
     },
     eventGroupHint: {
       template: '{creatorDisplayName} created {groupDisplayName}. Tap this link to join: {groupJoinUrl}',
@@ -5717,11 +5784,11 @@ function validateEventProfileDraft(draft: EventsProfileDraft, responseClassIds: 
   if (!Number.isInteger(draft.poll.closeOffsetHoursBeforeStart) || draft.poll.closeOffsetHoursBeforeStart < 0 || draft.poll.closeOffsetHoursBeforeStart > 720) {
     throw new Error('Poll close offset must be between 0 and 720 hours.');
   }
-  if (!Number.isInteger(draft.group.cleanupOffsetHoursAfterStart) || draft.group.cleanupOffsetHoursAfterStart < 0 || draft.group.cleanupOffsetHoursAfterStart > 8760) {
+  if (!Number.isInteger(draft.group.cleanupOffsetHoursAfterEnd) || draft.group.cleanupOffsetHoursAfterEnd < 0 || draft.group.cleanupOffsetHoursAfterEnd > 8760) {
     throw new Error('Cleanup offset must be between 0 and 8760 hours.');
   }
-  if (!Number.isInteger(draft.calendar.durationMinutes) || draft.calendar.durationMinutes < 1 || draft.calendar.durationMinutes > 10080) {
-    throw new Error('Calendar duration must be between 1 and 10080 minutes.');
+  if (!Number.isInteger(draft.calendar.durationMinutes) || draft.calendar.durationMinutes < 1 || draft.calendar.durationMinutes > 1439) {
+    throw new Error('Day-trip duration must be between 1 and 1439 minutes.');
   }
   if (draft.calendar.calendarId && !calendarIds.has(draft.calendar.calendarId)) {
     throw new Error('Calendar export must reference a configured calendar.');

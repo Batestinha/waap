@@ -316,8 +316,9 @@ export class MockTransportAdapter implements TransportAdapter {
     return { ok: false, reason: 'not-found' };
   }
 
-  async deleteMessage(messageId: string): Promise<void> {
+  async deleteMessage(messageId: string): Promise<import('../../src/platform/transport/transportTypes').MessageDeletionResult> {
     this.sent.push({ chatId: '', kind: 'deleteMessage', payload: { messageId } });
+    return { status: 'confirmed', provider: 'mock' };
   }
 
   async pinMessage(messageId: string, durationSeconds: number): Promise<void> {

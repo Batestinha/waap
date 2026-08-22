@@ -192,6 +192,12 @@ describe('operator-console official Events list state', () => {
     expect(officialEventTerminationDeletionWarning({
       announcementMessageDeletion: {
         failed: [],
+        unconfirmed: [{ messageId: 'poll-1' }]
+      }
+    })).toBe('Event terminated, but cleanup is in progress for 1 WhatsApp event message.');
+    expect(officialEventTerminationDeletionWarning({
+      announcementMessageDeletion: {
+        failed: [],
         deleted: [{ messageId: 'poll-1' }]
       }
     })).toBeUndefined();

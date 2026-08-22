@@ -58,6 +58,7 @@ import {
 import {
   createEventsHooks,
   recoverEventAnnouncementDeliveryJobs,
+  recoverEventCancellationArtifactJobs,
   recoverEventJobs,
   recoverEventCleanupJobs,
   recoverEventCloseJobs,
@@ -494,6 +495,7 @@ describe('official.community-events', () => {
       now: () => new Date('2026-06-27T00:00:00.000Z'),
       prefill: {
         profileId: 'climbing',
+        spanKind: 'day_trip',
         answers: {
           place: 'Sintra',
           startDate: '2026-07-11',
@@ -857,7 +859,7 @@ describe('official.community-events', () => {
         },
         group: {
           ...baseProfile.group,
-          cleanupOffsetHoursAfterStart: 72
+          cleanupOffsetHoursAfterEnd: 72
         }
       }]
     }).eventProfiles[0]!;
@@ -865,11 +867,27 @@ describe('official.community-events', () => {
 
     expect(localizedSavedProfile.permissionSuffix).toBe('climbing-special');
     expect(localizedSavedProfile.poll.closeOffsetHoursBeforeStart).toBe(12);
-    expect(localizedSavedProfile.group.cleanupOffsetHoursAfterStart).toBe(72);
+    expect(localizedSavedProfile.group.cleanupOffsetHoursAfterEnd).toBe(72);
     expect(localizedSavedProfile.label).toBe('Escalada');
     expect(localizedSavedProfile.eventGroupHint.template).toBe('{creatorDisplayName} criou {groupDisplayName}: {groupJoinUrl}');
     expect(localizedSavedProfile.calendar.hint.template).toBe('Subscreve o calendario {calendarDisplayName}: {calendarSubscriptionUrl}');
     expect(localizedSavedProfile.questions.map((question) => question.prompt)).toEqual(['Onde', 'Data', 'Hora', 'Estilo de escalada']);
+
+    const legacyDurationProfile = parseEventsConfig({
+      eventProfiles: [{
+        ...baseProfile,
+        group: {
+          titleTemplate: baseProfile.group.titleTemplate,
+          cleanupOffsetHoursAfterStart: 72
+        },
+        calendar: {
+          ...baseProfile.calendar,
+          durationMinutes: 2 * 24 * 60
+        }
+      }]
+    }).eventProfiles[0]!;
+    expect(legacyDurationProfile.group.cleanupOffsetHoursAfterEnd).toBe(72);
+    expect(legacyDurationProfile.calendar.durationMinutes).toBe(1439);
 
     const editedProfile = parseEventsConfig({
       eventProfiles: [{
@@ -1529,6 +1547,7 @@ describe('official.community-events', () => {
     const now = new Date('2026-06-27T00:00:00.000Z');
     const initialData = eventInitialFlowData([profile], {
       profileId: 'climbing',
+      spanKind: 'day_trip',
       answers: {
         place: 'Sintra',
         startDate: '2026-07-11',
@@ -1591,6 +1610,7 @@ describe('official.community-events', () => {
     }).eventProfiles[0]!;
     const initialData = eventInitialFlowData([profile], {
       profileId: 'climbing',
+      spanKind: 'day_trip',
       answers: {
         place: 'Sintra',
         startDate: '2026-07-11',
@@ -1659,6 +1679,7 @@ describe('official.community-events', () => {
     }).eventProfiles[0]!;
     const choiceInitialData = eventInitialFlowData([choiceProfile], {
       profileId: 'climbing',
+      spanKind: 'day_trip',
       answers: {
         place: 'Sintra',
         startDate: '2026-07-11',
@@ -1705,6 +1726,7 @@ describe('official.community-events', () => {
     }).eventProfiles[0]!;
     const dateInitialData = eventInitialFlowData([dateProfile], {
       profileId: 'climbing',
+      spanKind: 'day_trip',
       answers: {
         place: 'Sintra',
         startDate: '2026-07-11',
@@ -1742,6 +1764,7 @@ describe('official.community-events', () => {
     const now = new Date('2026-06-27T21:20:00.000Z');
     const initialData = eventInitialFlowData([profile], {
       profileId: 'climbing',
+      spanKind: 'day_trip',
       answers: {
         place: 'Sintra',
         style: 'Bouldering'
@@ -1815,11 +1838,80 @@ describe('official.community-events', () => {
       .toContain('When: Tuesday, 30-06-26 18:30 Europe/Lisbon');
   });
 
+  it('captures explicit day-trip and multi-day spans with elapsed-duration boundaries', () => {
+    const profile = parseEventsConfig({}).eventProfiles[0]!;
+    const now = new Date('2026-06-27T00:00:00.000Z');
+    const initialData = eventInitialFlowData([profile], {
+      profileId: profile.id,
+      answers: {
+        place: 'Sintra',
+        startDate: '2026-07-11',
+        startTime: '09:30',
+        style: 'Bouldering'
+      }
+    }, {
+      timezone: 'Europe/Lisbon',
+      locale: 'en',
+      now
+    });
+    const definition = createEventFlowDefinition({
+      t: eventFlowTestT,
+      profiles: [profile],
+      timezone: 'Europe/Lisbon',
+      locale: 'en',
+      initialData,
+      now: () => now
+    });
+
+    expect(definition.initialStepId).toBe('span-climbing');
+    const multiDay = resolveFlowStepInput(definition, {
+      currentStepId: definition.initialStepId,
+      history: [],
+      data: initialData
+    }, '2');
+    expect(multiDay.status).toBe('continue');
+    if (multiDay.status !== 'continue') return;
+    expect(multiDay.state.currentStepId).toBe('end-date-climbing');
+
+    const withEndDate = resolveFlowStepInput(definition, multiDay.state, '2026-07-12');
+    expect(withEndDate.status).toBe('continue');
+    if (withEndDate.status !== 'continue') return;
+    const withEndTime = resolveFlowStepInput(definition, withEndDate.state, '09:30');
+    expect(withEndTime.status).toBe('continue');
+    if (withEndTime.status !== 'continue') return;
+    const answers = eventFlowAnswers({ state: withEndTime.state } as any, profile, 'Europe/Lisbon', 'en');
+    expect(answers).toMatchObject({
+      spanKind: 'multi_day',
+      localDate: '2026-07-11',
+      endLocalDate: '2026-07-12',
+      endLocalTime: '09:30'
+    });
+    expect(answers?.startsAt.toISOString()).toBe('2026-07-11T08:30:00.000Z');
+    expect(answers?.endsAt.toISOString()).toBe('2026-07-12T08:30:00.000Z');
+
+    const materialized = materializeEventLifecycle({
+      profile,
+      answers: answers!,
+      timezone: 'Europe/Lisbon',
+      locale: 'en',
+      creatorDisplayName: 'Alice'
+    });
+    expect(materialized.calendarDurationMinutes).toBe(24 * 60);
+    expect(materialized.cleanupAt.toISOString()).toBe('2026-07-14T08:30:00.000Z');
+    expect(parseEventsConfig({
+      eventProfiles: [{
+        ...profile,
+        calendar: { ...profile.calendar, durationMinutes: 24 * 60 }
+      }]
+    }).eventProfiles[0]?.calendar.durationMinutes).toBe(1439);
+  });
+
   it('hydrates past dates only for updates and binds them to the completion warning', () => {
     const profile = parseEventsConfig({}).eventProfiles[0]!;
     const now = new Date('2026-06-27T21:20:00.000Z');
     const prefill = {
       profileId: 'climbing',
+      spanKind: 'day_trip' as const,
       answers: {
         place: 'Sintra',
         startDate: '2026-06-20',
@@ -1897,6 +1989,7 @@ describe('official.community-events', () => {
     const now = new Date('2026-06-27T21:20:00.000Z');
     const initialData = eventInitialFlowData([profile], {
       profileId: 'climbing',
+      spanKind: 'day_trip',
       answers: {
         place: 'Sintra',
         startDate: '2026-07-11',
@@ -2108,7 +2201,7 @@ describe('official.community-events', () => {
           managementMarkedLeft: true,
         }));
         const ensureChatArchivePolicyForScope = vi.fn(async () => ({ scopeIds: ['scope-1'] }));
-        const deleteMessage = vi.fn().mockResolvedValue(undefined);
+        const deleteMessage = vi.fn().mockResolvedValue({ status: 'confirmed' as const, provider: 'test' });
         const sendText = vi.fn()
           .mockRejectedValueOnce(new Error('planned announcement transport unavailable'))
           .mockResolvedValueOnce({ messageId: 'planned-announcement-1' });
@@ -2382,6 +2475,7 @@ describe('official.community-events', () => {
                   messageId: 'planned-announcement-1'
                 }
               ]),
+              unconfirmed: [],
               failed: []
             }
           })
@@ -4089,7 +4183,7 @@ describe('official.community-events', () => {
         expect(sendText).toHaveBeenCalledTimes(2);
         expect(duplicateActions).toContainEqual(expect.objectContaining({
           type: 'audit.record',
-          metadataJson: expect.objectContaining({ reason: 'already_sent' })
+          metadataJson: expect.objectContaining({ reason: 'event_date_already_sent' })
         }));
       } finally {
         registry.closeAll();
@@ -4841,12 +4935,12 @@ describe('official.community-events', () => {
         expect(actions).toContainEqual(expect.objectContaining({
           type: 'plugin.enqueueJob',
           jobName: EVENTS_JOBS.weatherForecast,
-          runAt: new Date('2026-07-10T11:00:00.000Z'),
+          runAt: new Date('2026-07-11T11:00:00.000Z'),
           payload: expect.objectContaining({
             eventId,
-            deliveryKind: 'forecast.daily.2026-07-10',
+            deliveryKind: 'forecast.daily.2026-07-11',
             scheduleKind: 'daily',
-            scheduledAt: '2026-07-10T11:00:00.000Z'
+            scheduledAt: '2026-07-11T11:00:00.000Z'
           })
         }));
       } finally {
@@ -4896,6 +4990,7 @@ describe('official.community-events', () => {
         });
         const deleteMessage = vi.fn(async () => {
           expect(getEvent(db, eventId)?.groupLifecycleStatus).toBe('cleaned');
+          return { status: 'confirmed' as const, provider: 'test' };
         });
         const setConfig = vi.fn().mockResolvedValue(undefined);
         const context: PluginRuntimeContext = {
@@ -8092,8 +8187,18 @@ describe('official.community-events', () => {
         );
 
         expect(await recoverEventCloseJobs(context, { now: recoveryAt })).toBe(0);
-        expect(await recoverEventJobs(context, { now: recoveryAt })).toBe(0);
-        expect(queueAdd).not.toHaveBeenCalled();
+        expect(await recoverEventJobs(context, { now: recoveryAt })).toBe(1);
+        expect(queueAdd).toHaveBeenCalledWith(
+          'plugin.job',
+          expect.objectContaining({
+            payload: expect.objectContaining({
+              jobName: EVENTS_JOBS.complete,
+              payload: { eventId }
+            })
+          }),
+          expect.any(Object)
+        );
+        queueAdd.mockClear();
         expect(auditRecord).not.toHaveBeenCalled();
         expect(exactClaim()).toEqual({
           eventStatus: 'active',
@@ -10151,6 +10256,63 @@ describe('official.community-events', () => {
     }
   });
 
+  it('rejects cancellation after the event end without deleting recorded artifacts', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-ended-cancel-db-'));
+    try {
+      await migratePluginDatabases({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases,
+        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+      });
+      const registry = createPluginDatabaseRegistry({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases
+      });
+      try {
+        const db = eventsDatabase(registry);
+        const eventId = 'evt-ended-cancel';
+        insertEvent(db, eventFixture({ id: eventId }));
+        recordEventAnnouncementMessage(db, {
+          eventId,
+          kind: 'poll',
+          chatId: 'announce@g.us',
+          messageId: 'ended-poll-1',
+          createdAt: '2026-07-01T00:00:00.000Z'
+        });
+        const enqueuePluginJob = vi.fn().mockResolvedValue(undefined);
+
+        await expect(cancelEventLifecycle({
+          context: adoptionContext({ rootDir, registry }),
+          runtime: eventsRuntime({ rootDir, registry, enqueuePluginJob }),
+          db,
+          event: getEvent(db, eventId)!,
+          actor: { wid: 'operator@c.us', label: 'Operator' },
+          now: new Date('2026-07-12T00:00:00.000Z')
+        })).resolves.toEqual({
+          status: 'not_cancellable',
+          reason: 'event has already ended'
+        });
+
+        expect(getEvent(db, eventId)?.eventStatus).toBe('active');
+        expect(listEventAnnouncementMessages(db, eventId)).toEqual([
+          expect.objectContaining({
+            messageId: 'ended-poll-1',
+            deletionStatus: null
+          })
+        ]);
+        expect(enqueuePluginJob).not.toHaveBeenCalled();
+      } finally {
+        registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
   it('reports cancellation complete when migrated calendar ownership is unresolved', async () => {
     const rootDir = mkdtempSync(path.join(tmpdir(), 'events-unresolved-cancel-db-'));
     try {
@@ -10180,6 +10342,7 @@ describe('official.community-events', () => {
           event: getEvent(db, eventId)!,
           actor: { wid: 'operator@c.us', label: 'Operator' },
           calendarDisposition: 'cancelled',
+          now: new Date('2026-07-01T00:00:00.000Z'),
           reason: 'operator cancelled migrated event'
         })).resolves.toMatchObject({
           status: 'cancelled',
@@ -10230,6 +10393,7 @@ describe('official.community-events', () => {
           event: getEvent(db, eventId)!,
           actor: { wid: 'operator@c.us', label: 'Operator' },
           calendarDisposition: 'hidden',
+          now: new Date('2026-07-01T00:00:00.000Z'),
           reason: 'operator requested removal from calendar'
         });
 
@@ -10252,7 +10416,9 @@ describe('official.community-events', () => {
     }
   });
 
-  it('best-effort deletes recorded event artifacts by default during termination', async () => {
+  it('durably schedules recorded event artifact deletion and records confirmed, submitted, and rejected outcomes', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-07-01T00:10:00.000Z'));
     const rootDir = mkdtempSync(path.join(tmpdir(), 'events-db-'));
     try {
       await migratePluginDatabases({
@@ -10302,17 +10468,23 @@ describe('official.community-events', () => {
         const lifecycleDuringDeletion: string[] = [];
         const deleteMessage = vi.fn(async (messageId: string) => {
           lifecycleDuringDeletion.push(getEvent(db, eventId)?.eventStatus ?? 'missing');
-          if (messageId === 'hint-message-1') {
-            throw new Error('message too old');
+          if (messageId === 'poll-message-1') {
+            return { status: 'confirmed' as const, provider: 'test' };
           }
+          if (messageId === 'hint-message-1') {
+            return { status: 'rejected' as const, reason: 'message too old', provider: 'test' };
+          }
+          return { status: 'submitted' as const, provider: 'test' };
         });
+        const runtime = eventsRuntime({ rootDir, registry });
 
         const result = await cancelEventLifecycle({
           context: adoptionContext({ rootDir, registry }),
-          runtime: eventsRuntime({ rootDir, registry }),
+          runtime,
           db,
           event: getEvent(db, eventId)!,
           actor: { wid: 'operator@c.us', label: 'Operator' },
+          now: new Date('2026-07-11T01:00:00.000Z'),
           deleteMessage
         });
 
@@ -10320,27 +10492,146 @@ describe('official.community-events', () => {
           status: 'cancelled',
           announcementMessageDeletion: {
             requested: true,
-            attempted: 3,
-            deleted: [
+            attempted: 0,
+            deleted: [],
+            unconfirmed: expect.arrayContaining([
               expect.objectContaining({ kind: 'poll', messageId: 'poll-message-1' }),
+              expect.objectContaining({ kind: 'calendar_hint', messageId: 'hint-message-1' }),
               expect.objectContaining({ kind: 'event_group_hint', messageId: 'planned-message-1' })
-            ],
-            failed: [expect.objectContaining({ kind: 'calendar_hint', messageId: 'hint-message-1', reason: 'message too old' })]
+            ]),
+            failed: []
           }
         });
+        expect(deleteMessage).not.toHaveBeenCalled();
+        expect(runtime.enqueuePluginJob).toHaveBeenCalledWith(expect.objectContaining({
+          jobName: EVENTS_JOBS.cancellationCleanup,
+          scopeId: 'scope-1',
+          payload: { eventId }
+        }));
+
+        const sendText = vi.fn().mockResolvedValue({ messageId: 'cancellation-notice-1' });
+        const hookContext = {
+          ...adoptionContext({ rootDir, registry }),
+          flowEngine: undefined,
+          deleteMessage,
+          sendText
+        } as PluginRuntimeContext;
+        const hooks = createEventsHooks(hookContext, { recoverJobs: false });
+        const cleanupActions = await hooks.onPluginJob?.({
+          pluginId: EVENTS_PLUGIN_ID,
+          scopeId: 'scope-1',
+          groupId: 'group-1',
+          groupWid: 'source@g.us',
+          receivedAt: new Date(),
+          jobName: EVENTS_JOBS.cancellationCleanup,
+          payload: { eventId },
+          runAt: new Date()
+        });
+
         expect(deleteMessage).toHaveBeenCalledWith('poll-message-1');
         expect(deleteMessage).toHaveBeenCalledWith('hint-message-1');
         expect(deleteMessage).toHaveBeenCalledWith('planned-message-1');
         expect(lifecycleDuringDeletion).toEqual(['cancelled', 'cancelled', 'cancelled']);
+        expect(cleanupActions).toContainEqual(expect.objectContaining({
+          type: 'plugin.enqueueJob',
+          jobName: EVENTS_JOBS.cancellationCleanup
+        }));
         const rows = listEventAnnouncementMessages(db, eventId, { includeDeleted: true });
         expect(rows.find((row) => row.messageId === 'poll-message-1')).toMatchObject({
+          deletionStatus: 'confirmed',
           deletedAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/)
         });
         expect(rows.find((row) => row.messageId === 'hint-message-1')).toMatchObject({
+          deletionStatus: 'rejected',
           deleteError: 'message too old'
         });
         expect(rows.find((row) => row.messageId === 'planned-message-1')).toMatchObject({
-          deletedAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/)
+          deletionStatus: 'unconfirmed',
+          deletionAttemptCount: 1,
+          deletionNextAttemptAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/)
+        });
+
+        const firstRetryAt = rows.find((row) => row.messageId === 'planned-message-1')?.deletionNextAttemptAt;
+        expect(firstRetryAt).toBe('2026-07-01T00:11:00.000Z');
+        const restartQueueAdd = vi.fn().mockResolvedValue(undefined);
+        vi.setSystemTime(new Date('2026-07-01T00:10:30.000Z'));
+        await expect(recoverEventCancellationArtifactJobs({
+          ...hookContext,
+          queue: { add: restartQueueAdd } as never
+        }, { now: new Date('2026-07-01T00:10:30.000Z') })).resolves.toBe(1);
+        expect(restartQueueAdd).toHaveBeenCalledWith(
+          'plugin.job',
+          expect.objectContaining({
+            payload: expect.objectContaining({
+              jobName: EVENTS_JOBS.cancellationCleanup,
+              payload: { eventId }
+            })
+          }),
+          expect.objectContaining({ delay: 30_000 })
+        );
+
+        vi.setSystemTime(new Date(firstRetryAt!));
+        await hooks.onPluginJob?.({
+          pluginId: EVENTS_PLUGIN_ID,
+          scopeId: 'scope-1',
+          receivedAt: new Date(),
+          jobName: EVENTS_JOBS.cancellationCleanup,
+          payload: { eventId },
+          runAt: new Date()
+        });
+        const secondRetryAt = listEventAnnouncementMessages(db, eventId)
+          .find((row) => row.messageId === 'planned-message-1')?.deletionNextAttemptAt;
+        expect(secondRetryAt).toBe('2026-07-01T00:15:00.000Z');
+
+        vi.setSystemTime(new Date(secondRetryAt!));
+        await hooks.onPluginJob?.({
+          pluginId: EVENTS_PLUGIN_ID,
+          scopeId: 'scope-1',
+          receivedAt: new Date(),
+          jobName: EVENTS_JOBS.cancellationCleanup,
+          payload: { eventId },
+          runAt: new Date()
+        });
+        expect(deleteMessage.mock.calls.filter(([messageId]) => messageId === 'planned-message-1')).toHaveLength(3);
+        expect(listEventAnnouncementMessages(db, eventId)
+          .find((row) => row.messageId === 'planned-message-1')).toMatchObject({
+          deletionStatus: 'unconfirmed',
+          deletionAttemptCount: 3,
+          deletionFinalizedAt: '2026-07-01T00:15:00.000Z'
+        });
+        expect(listEventAnnouncementMessages(db, eventId)
+          .filter((row) => row.kind === 'cancellation_notice')).toEqual([
+          expect.objectContaining({ messageId: 'cancellation-notice-1' })
+        ]);
+        expect(sendText).toHaveBeenCalledOnce();
+
+        await hooks.onPluginJob?.({
+          pluginId: EVENTS_PLUGIN_ID,
+          scopeId: 'scope-1',
+          receivedAt: new Date(),
+          jobName: EVENTS_JOBS.cancellationCleanup,
+          payload: { eventId },
+          runAt: new Date()
+        });
+        expect(sendText).toHaveBeenCalledOnce();
+        const confirmationActions = await hooks.onMessage?.({
+          pluginId: EVENTS_PLUGIN_ID,
+          scopeId: 'scope-1',
+          receivedAt: new Date(),
+          message: {
+            type: 'message_deleted',
+            replyTo: { messageId: 'planned-message-1' }
+          }
+        } as never);
+        expect(confirmationActions).toContainEqual(expect.objectContaining({
+          type: 'plugin.enqueueJob',
+          jobName: EVENTS_JOBS.cancellationCleanup,
+          payload: { eventId }
+        }));
+        expect(listEventAnnouncementMessages(db, eventId, { includeDeleted: true })
+          .find((row) => row.messageId === 'planned-message-1')).toMatchObject({
+          deletionStatus: 'confirmed',
+          deletedAt: '2026-07-01T00:15:00.000Z'
         });
         expect(getEvent(db, eventId)).toMatchObject({
           eventStatus: 'cancelled',
@@ -10350,6 +10641,7 @@ describe('official.community-events', () => {
         registry.closeAll();
       }
     } finally {
+      vi.useRealTimers();
       rmSync(rootDir, { recursive: true, force: true });
     }
   });
@@ -10418,6 +10710,7 @@ describe('official.community-events', () => {
           db,
           event: getEvent(db, eventId)!,
           actor: { wid: 'operator@c.us', label: 'Operator' },
+          now: new Date('2026-07-11T01:00:00.000Z'),
           deleteMessage
         })).resolves.toMatchObject({
           status: 'cleanup_failed',
@@ -10520,6 +10813,7 @@ describe('official.community-events', () => {
           db,
           event: getEvent(db, eventId)!,
           actor: { wid: 'operator@c.us', label: 'Operator' },
+          now: new Date('2026-07-11T01:00:00.000Z'),
           deleteMessage
         })).resolves.toMatchObject({ status: 'cancelled' });
 
@@ -10529,7 +10823,8 @@ describe('official.community-events', () => {
           eventStatus: 'cancelled',
           groupTitle: 'Bouldering in Sintra'
         });
-        expect(lifecycleDuringDeletion).toEqual(['cancelled']);
+        expect(deleteMessage).not.toHaveBeenCalled();
+        expect(lifecycleDuringDeletion).toEqual([]);
       } finally {
         registry.closeAll();
       }
@@ -10592,6 +10887,7 @@ describe('official.community-events', () => {
           db,
           event: getEvent(db, eventId)!,
           actor: { wid: 'operator@c.us', label: 'Operator' },
+          now: new Date('2026-07-11T01:00:00.000Z'),
           deleteMessage
         })).resolves.toMatchObject({
           status: 'cleanup_failed',
@@ -10630,7 +10926,7 @@ describe('official.community-events', () => {
       });
       try {
         vi.useFakeTimers();
-        vi.setSystemTime(new Date('2026-07-12T00:00:00.000Z'));
+        vi.setSystemTime(new Date('2026-07-11T01:00:00.000Z'));
         const db = eventsDatabase(registry);
         const eventId = 'evt-cancel-heartbeat-error';
         insertEvent(db, eventFixture({
@@ -11871,6 +12167,7 @@ function eventsRuntime(input: {
   registry: ReturnType<typeof createPluginDatabaseRegistry>;
   config?: Record<string, unknown> | undefined;
   setConfig?: ReturnType<typeof vi.fn> | undefined;
+  enqueuePluginJob?: ReturnType<typeof vi.fn> | undefined;
 }): Parameters<typeof cancelEventLifecycle>[0]['runtime'] {
   return {
     pluginId: EVENTS_PLUGIN_ID,
@@ -11887,7 +12184,7 @@ function eventsRuntime(input: {
     databases: input.registry,
     configFor: vi.fn().mockResolvedValue(parseEventsConfig(input.config ?? { enabled: true, timezone: 'Europe/Lisbon' })),
     setConfig: input.setConfig ?? vi.fn().mockResolvedValue(undefined),
-    enqueuePluginJob: vi.fn().mockResolvedValue(undefined)
+    enqueuePluginJob: input.enqueuePluginJob ?? vi.fn().mockResolvedValue(undefined)
   };
 }
 
@@ -12046,6 +12343,9 @@ function eventFixture(
   overrides: Partial<StoredEventRecord> = {}
 ): NewStoredEventRecord & StoredEventRecord {
   const calendarId = overrides.calendarId === undefined ? 'events' : overrides.calendarId;
+  const startsAt = overrides.startsAtUtc ?? overrides.startsAt ?? '2026-07-11T08:30:00.000Z';
+  const durationMinutes = overrides.calendarDurationMinutes ?? 180;
+  const derivedEndsAt = new Date(new Date(startsAt).getTime() + durationMinutes * 60_000).toISOString();
   return {
     id: 'evt-fixture',
     scopeId: 'scope-1',
@@ -12079,16 +12379,18 @@ function eventFixture(
       query: 'Sintra',
       provider: 'OpenStreetMap contributors'
     },
-    startsAt: '2026-07-11T08:30:00.000Z',
+    startsAt,
     timezone: 'Europe/Lisbon',
     closeAt: '2026-07-11T00:30:00.000Z',
     cleanupAt: '2026-07-13T08:30:00.000Z',
     groupTitle: 'Bouldering in Sintra',
-    calendarDurationMinutes: 180,
+    calendarDurationMinutes: durationMinutes,
     calendarLocation: 'Sintra',
     createdAt: '2026-07-01T00:00:00.000Z',
     updatedAt: '2026-07-01T00:00:00.000Z',
     ...overrides,
+    endsAt: overrides.endsAt ?? derivedEndsAt,
+    spanKind: overrides.spanKind ?? 'day_trip',
     calendarId,
     calendarOwnershipStatus: calendarId ? 'assigned' : 'none',
     actorIdentityId: overrides.actorIdentityId ?? 'identity-alice',

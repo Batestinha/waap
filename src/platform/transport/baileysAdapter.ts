@@ -681,9 +681,10 @@ export class BaileysAdapter implements TransportAdapter {
     );
   }
 
-  async deleteMessage(messageId: string): Promise<void> {
+  async deleteMessage(messageId: string): Promise<import('./transportTypes').MessageDeletionResult> {
     const key = messageKeyFromSerializedId(messageId);
     await this.sendMessage(key.remoteJid ?? '', { delete: key });
+    return { status: 'submitted', provider: 'baileys' };
   }
 
   pinMessage(_messageId: string, _durationSeconds: number): Promise<void> {

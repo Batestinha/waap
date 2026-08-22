@@ -252,7 +252,7 @@ export interface PluginRuntimeContext {
     quotedMessageId?: string | undefined;
   }): Promise<void>;
   sendText?(chatId: string, text: string, options?: SendTextOptions | undefined): Promise<OutboundSendResult>;
-  deleteMessage?(messageId: string): Promise<void>;
+  deleteMessage?(messageId: string): Promise<import('../../transport/transportTypes').MessageDeletionResult>;
   setGroupSubject?(chatId: string, subject: string): Promise<void>;
 }
 

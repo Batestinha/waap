@@ -143,6 +143,7 @@ import {
   listUnassignedEventCalendarOwnership,
   listPendingEventQuestionKeyRenames,
   listScopeEvents,
+  listEventAnnouncementMessages,
   listVotes,
   resolvedEventCalendarId,
   renewEventQuestionKeyRenameLease,
@@ -375,6 +376,8 @@ interface OfficialEventsScopeEventSummary {
   actorWid: string;
   startsAt: string;
   startsAtUtc: string;
+  endsAt: string;
+  spanKind: string;
   timezone: string;
   localDate: string;
   localTime: string;
@@ -397,6 +400,13 @@ interface OfficialEventsScopeEventSummary {
   cancelledByLabel: string;
   cancelReason: string;
   error: string;
+  cancellationArtifactCleanup: {
+    pending: number;
+    confirmed: number;
+    unconfirmed: number;
+    rejected: number;
+    failed: number;
+  };
 }
 
 const actionSchemas = {
@@ -3344,7 +3354,11 @@ export class OperatorConsoleOperationsService {
           warnings.push('Event vote counts are not available until the events plugin database is initialized.');
         }
       }
-      const rows = events.map((event) => officialEventsScopeEventSummary(event, votesByEvent.get(event.id) ?? []));
+      const rows = events.map((event) => officialEventsScopeEventSummary(
+        event,
+        votesByEvent.get(event.id) ?? [],
+        listEventAnnouncementMessages(db, event.id, { includeDeleted: true })
+      ));
       const unresolvedCalendarOwnership = listUnassignedEventCalendarOwnership(db, scopeId);
       if (unresolvedCalendarOwnership.length > 0) {
         warnings.push(
@@ -3400,6 +3414,20 @@ export class OperatorConsoleOperationsService {
       runtimeBindingId,
       ...(isRecord(result) ? result : { result })
     };
+  }
+
+  async retryOfficialEventCancellationCleanup(input: unknown = {}) {
+    const parsed = eventCalendarHintReplayOperatorInputSchema.parse(input ?? {});
+    const result = await this.executeRuntimeBridgeActionForBinding(
+      'official.community-events.retryCancellationCleanup',
+      { scopeId: parsed.scopeId, eventId: parsed.eventId },
+      parsed.runtimeBindingId,
+      { requireWhatsappReady: true }
+    );
+    await this.auditOperatorConsoleAction('official.community-events.event.cancellation_cleanup_retried', parsed, {
+      resultStatus: isRecord(result) ? result.status : undefined
+    });
+    return { ...parsed, ...(isRecord(result) ? result : { result }) };
   }
 
   async replayOfficialEventCalendarHint(input: unknown = {}) {
@@ -5123,7 +5151,8 @@ function calendarEventsOrEmpty(
 
 function officialEventsScopeEventSummary(
   event: StoredEventRecord,
-  votes: StoredEventVote[]
+  votes: StoredEventVote[],
+  artifacts: ReturnType<typeof listEventAnnouncementMessages>
 ): OfficialEventsScopeEventSummary {
   const attendanceOptionIds = new Set(event.pollOptions
     .filter((option) => {
@@ -5149,6 +5178,8 @@ function officialEventsScopeEventSummary(
     actorWid: event.actorWid,
     startsAt: event.startsAt,
     startsAtUtc: event.startsAtUtc || event.startsAt,
+    endsAt: event.endsAt,
+    spanKind: event.spanKind,
     timezone: event.timezone,
     localDate: event.localDate ?? '',
     localTime: event.localTime ?? '',
@@ -5170,7 +5201,14 @@ function officialEventsScopeEventSummary(
     cancelledAt: event.cancelledAt ?? '',
     cancelledByLabel: event.cancelledByLabel ?? '',
     cancelReason: event.cancelReason ?? '',
-    error: event.error ?? ''
+    error: event.error ?? '',
+    cancellationArtifactCleanup: {
+      pending: artifacts.filter((artifact) => artifact.deletionStatus === 'pending').length,
+      confirmed: artifacts.filter((artifact) => artifact.deletionStatus === 'confirmed').length,
+      unconfirmed: artifacts.filter((artifact) => artifact.deletionStatus === 'unconfirmed').length,
+      rejected: artifacts.filter((artifact) => artifact.deletionStatus === 'rejected').length,
+      failed: artifacts.filter((artifact) => artifact.deletionStatus === 'failed').length
+    }
   };
 }
 

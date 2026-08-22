@@ -177,7 +177,7 @@ import { adoptEventLifecycle } from '../../plugins/official/community-events/ado
 import { cancelEventLifecycle } from '../../plugins/official/community-events/cancellation';
 import { replayInitialEventCalendarHint } from './eventCalendarHintReplay';
 import { recoverEventJobs } from '../../plugins/official/community-events/hooks';
-import { EVENTS_PLUGIN_ID } from '../../plugins/official/community-events/manifest';
+import { EVENTS_JOBS, EVENTS_PLUGIN_ID } from '../../plugins/official/community-events/manifest';
 import {
   enqueueEventPreCreateProvisioningRecovery,
   resumeEventProvisioningFromOperator
@@ -188,7 +188,8 @@ import {
 import {
   eventsDatabase,
   getEvent,
-  getEventRequiredCreatorReference
+  getEventRequiredCreatorReference,
+  retryEventArtifactDeletionCleanup
 } from '../../plugins/official/community-events/store';
 import { requireOfficialCommandRuntime } from '../../plugins/official/shared';
 import { parseSendGroupHistoryConfig } from '../../plugins/official/send-group-history/config';
@@ -1019,6 +1020,7 @@ async function main(): Promise<void> {
   let archiveRetentionInFlight = false;
   let officialEventsAdopt: ((body: unknown) => Promise<unknown>) | undefined;
   let officialEventsTerminate: ((body: unknown) => Promise<unknown>) | undefined;
+  let officialEventsRetryCancellationCleanup: ((body: unknown) => Promise<unknown>) | undefined;
   let officialEventsCalendarHintReplay: ((body: unknown) => Promise<unknown>) | undefined;
   let officialEventsResumeProvisioning: ((body: unknown) => Promise<unknown>) | undefined;
   let officialEventsRetryPreCreateProvisioning: ((body: unknown) => Promise<unknown>) | undefined;
@@ -1070,6 +1072,12 @@ async function main(): Promise<void> {
           throw new Error('official.community-events termination is not initialized.');
         }
         return officialEventsTerminate(body);
+      },
+      officialEventsRetryCancellationCleanup: async (body) => {
+        if (!officialEventsRetryCancellationCleanup) {
+          throw new Error('Community event cancellation cleanup retry is unavailable.');
+        }
+        return officialEventsRetryCancellationCleanup(body);
       },
       officialEventsCalendarHintReplay: async (body) => {
         if (!officialEventsCalendarHintReplay) {
@@ -2464,6 +2472,37 @@ async function main(): Promise<void> {
       ...(parsed.reason ? { reason: parsed.reason } : {})
     });
   };
+  officialEventsRetryCancellationCleanup = async (body: unknown): Promise<unknown> => {
+    const parsed = runtimeActionSchemas.officialEventsRetryCancellationCleanup.parse(body);
+    const plugin = loadedPlugins.find((candidate) => candidate.manifest.pluginId === EVENTS_PLUGIN_ID);
+    if (!plugin) {
+      throw new Error('official.community-events is not loaded in this bot runtime.');
+    }
+    const context = pluginCommandContextFor(plugin, assistantTools);
+    const runtime = requireOfficialCommandRuntime(context);
+    const event = getEvent(eventsDatabase(runtime.databases), parsed.eventId);
+    if (!event || event.scopeId !== parsed.scopeId || event.eventStatus !== 'cancelled') {
+      return { status: 'not_available', reason: 'The cancelled event was not found.' };
+    }
+    const retryAt = new Date().toISOString();
+    const rearmedArtifacts = retryEventArtifactDeletionCleanup(
+      eventsDatabase(runtime.databases),
+      event.id,
+      retryAt
+    );
+    if (rearmedArtifacts === 0) {
+      return { status: 'not_available', reason: 'No cancellation messages require another cleanup attempt.' };
+    }
+    await runtime.enqueuePluginJob({
+      jobName: EVENTS_JOBS.cancellationCleanup,
+      scopeId: event.scopeId,
+      ...(event.groupId ? { groupId: event.groupId } : {}),
+      ...(event.groupWid ? { groupWid: event.groupWid } : {}),
+      payload: { eventId: event.id },
+      dedupeKey: `${EVENTS_JOBS.cancellationCleanup}:${event.id}:operator:${retryAt}`
+    });
+    return { status: 'queued', eventId: event.id, rearmedArtifacts };
+  };
   officialEventsCalendarHintReplay = async (body: unknown): Promise<unknown> => {
     const plugin = loadedPlugins.find((candidate) => candidate.manifest.pluginId === EVENTS_PLUGIN_ID);
     if (!plugin) {
@@ -3314,6 +3353,10 @@ const runtimeActionSchemas = {
     actorWid: z.string().trim().min(1).optional(),
     actorLabel: z.string().trim().min(1).optional()
   }).strict(),
+  officialEventsRetryCancellationCleanup: z.object({
+    scopeId: z.string().trim().min(1),
+    eventId: z.string().trim().min(1)
+  }).strict(),
   officialEventsResumeProvisioning: z.object({
     scopeId: z.string().trim().min(1),
     eventId: z.string().trim().min(1),
@@ -3375,6 +3418,7 @@ function createRuntimeAdminActions(input: {
   pluginExternalActions: PluginExternalActionRegistry;
   officialEventsAdopt: (body: unknown) => Promise<unknown>;
   officialEventsTerminate: (body: unknown) => Promise<unknown>;
+  officialEventsRetryCancellationCleanup: (body: unknown) => Promise<unknown>;
   officialEventsCalendarHintReplay: (body: unknown) => Promise<unknown>;
   officialEventsResumeProvisioning: (body: unknown) => Promise<unknown>;
   officialEventsRetryPreCreateProvisioning: (body: unknown) => Promise<unknown>;
@@ -3399,6 +3443,8 @@ function createRuntimeAdminActions(input: {
           return input.officialEventsAdopt(body);
         case 'official.community-events.terminate':
           return input.officialEventsTerminate(body);
+        case 'official.community-events.retryCancellationCleanup':
+          return input.officialEventsRetryCancellationCleanup(body);
         case 'official.community-events.calendarHintReplay':
           return input.officialEventsCalendarHintReplay(body);
         case 'official.community-events.resumeProvisioning':

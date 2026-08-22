@@ -1394,7 +1394,10 @@ describe('WhatsmeowRpcAdapter', () => {
     const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({ ok: true }));
     const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
 
-    await expect(adapter.deleteMessage('false_group@g.us_msg-1_member@lid')).resolves.toBeUndefined();
+    await expect(adapter.deleteMessage('false_group@g.us_msg-1_member@lid')).resolves.toEqual({
+      status: 'submitted',
+      provider: 'whatsmeow'
+    });
 
     expect(fetchImpl).toHaveBeenCalledWith('http://127.0.0.1:32145/v1/messages/delete', expect.objectContaining({
       method: 'POST',

@@ -897,8 +897,9 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     };
   }
 
-  async deleteMessage(messageId: string): Promise<void> {
-    await this.postOk('/v1/messages/delete', { messageId });
+  async deleteMessage(messageId: string): Promise<import('./transportTypes').MessageDeletionResult> {
+    await this.request<Record<string, unknown>>('POST', '/v1/messages/delete', { messageId });
+    return { status: 'submitted', provider: 'whatsmeow' };
   }
 
   async pinMessage(messageId: string, durationSeconds: number): Promise<void> {

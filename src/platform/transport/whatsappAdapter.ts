@@ -863,7 +863,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     return downloadProfilePictureUrl(await client.getProfilePicUrl(wid).catch(() => undefined));
   }
 
-  async deleteMessage(messageId: string): Promise<void> {
+  async deleteMessage(messageId: string): Promise<import('./transportTypes').MessageDeletionResult> {
     const message = await this.resolveMessage(messageId);
     if (!message) {
       throw new Error(`Transport cannot delete uncached message: ${messageId}`);
@@ -872,6 +872,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       throw new Error('Transport method not supported by current whatsapp-web.js Message');
     }
     await message.delete(true);
+    return { status: 'submitted', provider: 'whatsapp-web.js' };
   }
 
   pinMessage(_messageId: string, _durationSeconds: number): Promise<void> {

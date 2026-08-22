@@ -96,14 +96,18 @@ export function officialEventStatusesSelected(visibility: OfficialEventStatusVis
 export function officialEventTerminationDeletionWarning(result: JsonRecord): string | undefined {
   const deletion = recordValue(result.announcementMessageDeletion);
   const failedCount = Array.isArray(deletion.failed) ? deletion.failed.length : 0;
+  const unconfirmedCount = Array.isArray(deletion.unconfirmed) ? deletion.unconfirmed.length : 0;
   const skippedReason = textValue(deletion.skippedReason).trim();
-  if (!failedCount && !skippedReason) {
+  if (!failedCount && !unconfirmedCount && !skippedReason) {
     return undefined;
   }
 
   const details: string[] = [];
   if (failedCount) {
     details.push(`${failedCount} WhatsApp event ${failedCount === 1 ? 'message' : 'messages'} could not be deleted`);
+  }
+  if (unconfirmedCount) {
+    details.push(`cleanup is in progress for ${unconfirmedCount} WhatsApp event ${unconfirmedCount === 1 ? 'message' : 'messages'}`);
   }
   if (skippedReason) {
     details.push(skippedReason === 'message_delete_unavailable'

@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { PollSelectionRule } from '@prisma/client';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CommandRouter } from '../../../../src/adminBot/router/commandRouter';
 import { parseCommand } from '../../../../src/adminBot/router/commandParser';
 import { resolveFlowStepInput } from '../../../../src/adminBot/flows/flowEngine';
@@ -38,6 +38,7 @@ import {
   listEventAnnouncementMessages,
   markEventCleaned,
   newEventId,
+  recordEventAnnouncementMessage,
   type NewStoredEventRecord
 } from '../../../../src/plugins/official/community-events/store';
 import {
@@ -323,7 +324,7 @@ describe('official.community-events command flow startup', () => {
       history: [],
       data: startInput.initialData
     };
-    for (const answer of ['Sintra', ...eventInputDateHoursFromNow(24), 'Bouldering', '1']) {
+    for (const answer of ['Sintra', ...eventInputDateHoursFromNow(24), 'Bouldering', '1', '1']) {
       const resolution = resolveFlowStepInput(definition, state, answer);
       expect(['continue', 'complete']).toContain(resolution.status);
       state = resolution.state;
@@ -634,7 +635,7 @@ describe('official.community-events command flow startup', () => {
           history: [],
           data: startInput.initialData
         };
-        for (const answer of ['Sintra', ...eventInputDateHoursFromNow(2), 'Bouldering', '1']) {
+        for (const answer of ['Sintra', ...eventInputDateHoursFromNow(2), 'Bouldering', '1', '1']) {
           const resolution = resolveFlowStepInput(definition, state, answer);
           expect(['continue', 'complete']).toContain(resolution.status);
           state = resolution.state;
@@ -1761,6 +1762,16 @@ describe('official.community-events command flow startup', () => {
     }
   });
 
+  describe('event cancellation commands', () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date('2026-07-01T12:00:00.000Z'));
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
   it('lets the event creator cancel an active event after confirmation', async () => {
     const rootDir = mkdtempSync(path.join(tmpdir(), 'events-command-db-'));
     try {
@@ -2059,6 +2070,8 @@ describe('official.community-events command flow startup', () => {
     }
   });
 
+  });
+
   it('authorizes event edits by durable identity and persists only canonical authorization state', async () => {
     const rootDir = mkdtempSync(path.join(tmpdir(), 'events-command-db-'));
     try {
@@ -2188,7 +2201,7 @@ describe('official.community-events command flow startup', () => {
           history: [],
           data: startInput.initialData
         };
-        for (const answer of ['Sintra', '2026-07-11', '10:30', 'Trad']) {
+        for (const answer of ['Sintra', '2026-07-11', '10:30', 'Trad', '1']) {
           const resolution = resolveFlowStepInput(definition, state, answer);
           expect(resolution.status).toBe('continue');
           state = resolution.state;
@@ -2269,6 +2282,131 @@ describe('official.community-events command flow startup', () => {
             chatId: 'announce@g.us'
           })
         ]));
+      } finally {
+        harness.registry.closeAll();
+      }
+    } finally {
+      vi.useRealTimers();
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('converts a future open-poll event in place when its edited poll close is already past', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-08-20T12:00:00.000Z'));
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-open-poll-edit-unplanned-db-'));
+    try {
+      const baseConfig = parseEventsConfig({ enabled: true });
+      const baseProfile = baseConfig.eventProfiles[0]!;
+      const harness = await createCreationHarness(rootDir, parseEventsConfig({
+        ...baseConfig,
+        eventProfiles: [{
+          ...baseProfile,
+          poll: {
+            ...baseProfile.poll,
+            closeOffsetHoursBeforeStart: 72
+          }
+        }]
+      }));
+      try {
+        const db = eventsDatabase(harness.registry);
+        const eventId = insertEventFixture(db, {
+          id: 'evt-open-edit-convert-unplanned',
+          groupLifecycleStatus: 'poll_open',
+          pollWaMsgId: 'poll-open-edit-convert-old',
+          startsAt: '2026-08-25T08:30:00.000Z',
+          closeAt: '2026-08-22T08:30:00.000Z',
+          cleanupAt: '2026-08-27T12:30:00.000Z',
+          eventLocation: {
+            source: 'question',
+            displayLabel: 'Sintra',
+            resolvedLabel: 'Sintra, Lisbon, Portugal',
+            latitude: 38.8029,
+            longitude: -9.3817,
+            timezone: 'Europe/Lisbon',
+            query: 'Sintra',
+            provider: 'nominatim',
+            providerRef: '12345'
+          }
+        });
+        const oldPollArtifact = recordEventAnnouncementMessage(db, {
+          eventId,
+          scopeId: 'scope-1',
+          kind: 'poll',
+          deliveryKey: 'initial',
+          chatId: 'announce@g.us',
+          messageId: 'poll-open-edit-convert-old',
+          createdAt: '2026-08-01T00:00:00.000Z'
+        });
+
+        await harness.run(`/event edit ${eventId}`, {
+          chatId: 'source@g.us',
+          senderWid: 'creator@lid',
+          authorWid: 'creator@lid',
+          senderDisplayName: 'Alice',
+          context: 'group'
+        });
+        const startInput = harness.flowEngine.startFlow.mock.calls.at(-1)?.[0];
+        const definition = startInput.definition;
+        let state: any = {
+          currentStepId: definition.initialStepId,
+          history: [],
+          data: startInput.initialData
+        };
+        for (const answer of ['Sintra', '2026-08-22', '09:30', 'Trad', '1']) {
+          const resolution = resolveFlowStepInput(definition, state, answer);
+          expect(resolution.status).toBe('continue');
+          state = resolution.state;
+        }
+        const confirmation = resolveFlowStepInput(definition, state, '1');
+        expect(confirmation.status).toBe('complete');
+        harness.flowEngine.getSessionSnapshot.mockResolvedValue({
+          id: 'flow-convert-unplanned',
+          flowType: definition.flowType,
+          scopeId: 'scope-1',
+          chatId: 'creator@lid',
+          state: confirmation.state
+        });
+
+        await expect(flowCompletionHandler(harness.flowEngine, definition.flowType)({
+          flowSessionId: 'flow-convert-unplanned'
+        }, harness.activeTransport)).resolves.toBe(true);
+
+        expect(getEvent(db, eventId)).toMatchObject({
+          id: eventId,
+          origin: 'unplanned',
+          eventStatus: 'active',
+          groupLifecycleStatus: 'poll_closed',
+          pollWaMsgId: undefined,
+          pollGeneration: 2,
+          pollOptions: [],
+          localDate: '2026-08-22',
+          spanKind: 'day_trip',
+          subgroupChatId: 'event-group@g.us'
+        });
+        expect(harness.doasPollServiceCall).not.toHaveBeenCalledWith(expect.objectContaining({
+          method: DOAS_POLL_PUBLISH_METHOD
+        }));
+        expect(harness.enqueuePluginJob).toHaveBeenCalledWith(expect.objectContaining({
+          jobName: EVENTS_JOBS.cancellationCleanup,
+          payload: { eventId }
+        }));
+        expect(harness.enqueuePluginJob).toHaveBeenCalledWith(expect.objectContaining({
+          jobName: EVENTS_JOBS.complete,
+          payload: { eventId }
+        }));
+        expect(listEventAnnouncementMessages(db, eventId).find((artifact) => artifact.id === oldPollArtifact.id))
+          .toMatchObject({ deletionStatus: 'pending', deletionAttemptCount: 0 });
+        expect(harness.activeTransport.sentMessages).toContainEqual(expect.objectContaining({
+          chatId: 'announce@g.us',
+          kind: 'text',
+          payload: expect.objectContaining({
+            options: expect.objectContaining({ quotedMessageId: 'poll-open-edit-convert-old' })
+          })
+        }));
+        expect(harness.activeTransport.sentMessages.some((entry) =>
+          entry.kind === 'text' && sentTextIncludes(entry, 'converted to an unplanned event')
+        )).toBe(true);
       } finally {
         harness.registry.closeAll();
       }
@@ -2733,7 +2871,7 @@ describe('official.community-events command flow startup', () => {
             history: [],
             data: startInput.initialData
           };
-          for (const answer of ['Sintra', '2026-08-10', '09:30', style]) {
+          for (const answer of ['Sintra', '2026-08-10', '09:30', style, '1']) {
             const resolution = resolveFlowStepInput(definition, state, answer);
             expect(resolution.status).toBe('continue');
             state = resolution.state;
@@ -3235,7 +3373,7 @@ describe('official.community-events command flow startup', () => {
           history: [],
           data: startInput.initialData
         };
-        for (const answer of ['Sintra', '2026-07-11', '09:30', 'Trad']) {
+        for (const answer of ['Sintra', '2026-07-11', '09:30', 'Trad', '1']) {
           const resolution = resolveFlowStepInput(definition, state, answer);
           expect(resolution.status).toBe('continue');
           state = resolution.state;
@@ -3393,7 +3531,7 @@ describe('official.community-events command flow startup', () => {
           history: [],
           data: startInput.initialData
         };
-        for (const answer of ['Sintra', '2026-07-11', '09:30', 'Bouldering']) {
+        for (const answer of ['Sintra', '2026-07-11', '09:30', 'Bouldering', '1']) {
           const resolution = resolveFlowStepInput(definition, state, answer);
           expect(resolution.status).toBe('continue');
           state = resolution.state;
@@ -3445,7 +3583,7 @@ describe('official.community-events command flow startup', () => {
           history: [],
           data: completedStartInput.initialData
         };
-        for (const answer of ['Sintra', '2026-07-11', '09:30', 'Trad']) {
+        for (const answer of ['Sintra', '2026-07-11', '09:30', 'Trad', '1']) {
           const resolution = resolveFlowStepInput(completedDefinition, completedState, answer);
           expect(resolution.status).toBe('continue');
           completedState = resolution.state;
@@ -3526,7 +3664,7 @@ describe('official.community-events command flow startup', () => {
           history: [],
           data: startInput.initialData
         };
-        for (const answer of ['Sintra', '2026-08-03', '13:01', 'Bouldering']) {
+        for (const answer of ['Sintra', '2026-08-03', '13:01', 'Bouldering', '1']) {
           const resolution = resolveFlowStepInput(definition, state, answer);
           expect(resolution.status).toBe('continue');
           state = resolution.state;
@@ -4223,7 +4361,7 @@ async function completeRegisteredOpenPollEdit(
     history: [],
     data: startInput.initialData
   };
-  for (const answer of ['Sintra', '2026-07-11', '10:30', 'Trad']) {
+  for (const answer of ['Sintra', '2026-07-11', '10:30', 'Trad', '1']) {
     const resolution = resolveFlowStepInput(definition, state, answer);
     expect(resolution.status).toBe('continue');
     state = resolution.state;
@@ -4513,7 +4651,7 @@ async function createCreationHarness(
       data: startInput.initialData
     };
     const place = options.place ?? 'Sintra';
-    for (const answer of [place, ...eventInputDateHoursFromNow(hours), 'Bouldering', '1']) {
+    for (const answer of [place, ...eventInputDateHoursFromNow(hours), 'Bouldering', '1', '1']) {
       const resolution = resolveFlowStepInput(definition, state, answer);
       expect(['continue', 'complete']).toContain(resolution.status);
       state = resolution.state;
@@ -4768,7 +4906,7 @@ async function startTitleUpdateToLocationPrompt(
     history: [],
     data: startInput.initialData
   };
-  for (const answer of [input.place, input.localDate, input.localTime, input.style]) {
+  for (const answer of [input.place, input.localDate, input.localTime, input.style, '1']) {
     const resolution = resolveFlowStepInput(definition, state, answer);
     expect(resolution.status).toBe('continue');
     state = resolution.state;

@@ -748,6 +748,71 @@ describe('official.community-events event-record migrations', () => {
     migratedRegistry.closeAll();
   });
 
+  it('backfills explicit event spans without moving legacy cleanup deadlines and enforces new span writes', async () => {
+    const rootDir = await mkdtemp(path.join(os.tmpdir(), 'community-events-span-migration-'));
+    const preSpanPackageDir = await mkdtemp(path.join(os.tmpdir(), 'community-events-pre-span-'));
+    roots.push(rootDir, preSpanPackageDir);
+    const sourceMigrationDir = path.resolve('src/plugins/official/community-events/migrations/events');
+    const preSpanMigrationDir = path.join(preSpanPackageDir, 'migrations', 'events');
+    await mkdir(preSpanMigrationDir, { recursive: true });
+    const preSpanMigrations = (await readdir(sourceMigrationDir))
+      .filter((name) => name.endsWith('.sql') && name < '035_');
+    await Promise.all(preSpanMigrations.map((name) => copyFile(
+      path.join(sourceMigrationDir, name),
+      path.join(preSpanMigrationDir, name)
+    )));
+    const migrationOptions = {
+      rootDir,
+      whatsAppAccountId: 'profile-1',
+      pluginId: EVENTS_PLUGIN_ID,
+      declarations: eventsDatabases
+    };
+    await migratePluginDatabases({ ...migrationOptions, packageDir: preSpanPackageDir });
+    const legacyRegistry = createPluginDatabaseRegistry(migrationOptions);
+    const legacyDb = eventsDatabase(legacyRegistry);
+    insertPrePollReplacementEvent(legacyDb, migrationEvent('legacy-day-trip'));
+    insertPrePollReplacementEvent(legacyDb, {
+      ...migrationEvent('legacy-multi-day'),
+      calendarDurationMinutes: 2 * 24 * 60,
+      cleanupAt: '2026-07-20T09:00:00.000Z'
+    });
+    legacyRegistry.closeAll();
+
+    await migratePluginDatabases({
+      ...migrationOptions,
+      packageDir: path.resolve('src/plugins/official/community-events')
+    });
+    const migratedRegistry = createPluginDatabaseRegistry(migrationOptions);
+    const migratedDb = eventsDatabase(migratedRegistry);
+    expect(getEvent(migratedDb, 'legacy-day-trip')).toMatchObject({
+      spanKind: 'day_trip',
+      endsAt: '2026-07-11T12:00:00.000Z',
+      cleanupAt: '2026-07-12T09:00:00.000Z'
+    });
+    expect(getEvent(migratedDb, 'legacy-multi-day')).toMatchObject({
+      spanKind: 'multi_day',
+      endsAt: '2026-07-13T09:00:00.000Z',
+      cleanupAt: '2026-07-20T09:00:00.000Z'
+    });
+    expect(() => migratedDb.run(
+      'UPDATE event_records SET ends_at = NULL WHERE id = ?',
+      'legacy-day-trip'
+    )).toThrow('event span is invalid');
+    expect(() => migratedDb.run(
+      "UPDATE event_records SET span_kind = 'day_trip' WHERE id = ?",
+      'legacy-multi-day'
+    )).toThrow('event span is invalid');
+    expect(() => migratedDb.run(
+      'UPDATE event_records SET calendar_duration_minutes = 60 WHERE id = ?',
+      'legacy-day-trip'
+    )).toThrow('event span is invalid');
+    expect(migratedDb.get(
+      'SELECT name FROM _plugin_database_migrations WHERE name = ?',
+      '035_event_spans.sql'
+    )).toBeDefined();
+    migratedRegistry.closeAll();
+  });
+
   it('losslessly finalizes pre-migration actor and voter identities and fails closed before changing unresolved rows', async () => {
     const rootDir = await mkdtemp(path.join(os.tmpdir(), 'community-events-actor-identity-'));
     const preIdentityPackageDir = await mkdtemp(path.join(os.tmpdir(), 'community-events-pre-identity-'));
@@ -978,7 +1043,7 @@ describe('official.community-events event-record migrations', () => {
       voteRowsAfter: 2,
       voteTableRebuilt: false
     });
-    expect(eventsPlugin.manifest.dataVersion).toBe('12');
+    expect(eventsPlugin.manifest.dataVersion).toBe('13');
     migratedRegistry.closeAll();
   });
 });

@@ -448,6 +448,11 @@ function platformSettingsModule(): OperatorConsoleModule {
           }),
           ...(request.body && typeof request.body === 'object' && !Array.isArray(request.body) ? request.body as Record<string, unknown> : {})
         }));
+      server.post('/api/v1/plugins/official.community-events/events/:scopeId/:eventId/cancellation-cleanup/retry', async (request) =>
+        deps.operations.retryOfficialEventCancellationCleanup(eventTerminateScopeContextSchema.parse({
+          ...(request.params as Record<string, unknown>),
+          ...(request.query as Record<string, unknown>)
+        })));
       server.post('/api/v1/plugins/official.community-events/events/:scopeId/:eventId/calendar-hint/replay', async (request) =>
         deps.operations.replayOfficialEventCalendarHint(eventTerminateScopeContextSchema.parse({
           ...(request.params as Record<string, unknown>),
