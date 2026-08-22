@@ -82,7 +82,7 @@ COPY tests ./tests
 COPY --from=whatsmeow-daemon /out/wabp-whatsmeow-daemon /usr/local/bin/wabp-whatsmeow-daemon
 
 RUN npm run prisma:generate \
-  && npm run build \
+  && NODE_OPTIONS=--max-old-space-size=1792 npm run build \
   && test "$(id -u node)" = 1000 \
   && test "$(id -g node)" = 1000 \
   && mkdir -p /app/data/wwebjs_auth /app/data/baileys_auth /app/data/operator-console-whatsapp-web /app/data/media-storage /app/data/plugin-installations /app/data/plugin-databases /app/logs /app/tmp /app/backups \
