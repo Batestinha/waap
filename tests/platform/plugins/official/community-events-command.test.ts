@@ -3323,8 +3323,8 @@ describe('official.community-events command flow startup', () => {
     {
       label: 'past start with a future cleanup deadline',
       now: '2026-07-12T08:00:00.000Z',
-      expectedRunAt: '2026-07-13T08:30:00.000Z',
-      expectedDedupePart: 'updated:2026-07-13T08:30:00.000Z'
+      expectedRunAt: '2026-07-13T12:30:00.000Z',
+      expectedDedupePart: 'updated:2026-07-13T12:30:00.000Z'
     }
   ])('marks an edited past event completed and queues canonical cleanup for $label', async ({
     now,
@@ -3414,7 +3414,7 @@ describe('official.community-events command flow startup', () => {
           groupTitle: 'Trad in Sintra: Saturday, 11-07-26',
           subgroupTitle: 'Trad in Sintra: Saturday, 11-07-26',
           answers: expect.objectContaining({ style: 'Trad' }),
-          cleanupAt: '2026-07-13T08:30:00.000Z'
+          cleanupAt: '2026-07-13T12:30:00.000Z'
         });
         expect(getEvent(db, eventId)?.updatedAt).toBe(
           new Date(new Date(now).getTime() + 1).toISOString()
