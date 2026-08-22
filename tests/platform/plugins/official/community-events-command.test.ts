@@ -2361,7 +2361,7 @@ describe('official.community-events command flow startup', () => {
         const confirmation = resolveFlowStepInput(definition, state, '1');
         expect(confirmation.status).toBe('complete');
         harness.flowEngine.getSessionSnapshot.mockResolvedValue({
-          id: 'flow-convert-unplanned',
+          id: 'flow-session-1',
           flowType: definition.flowType,
           scopeId: 'scope-1',
           chatId: 'creator@lid',
@@ -2369,7 +2369,7 @@ describe('official.community-events command flow startup', () => {
         });
 
         await expect(flowCompletionHandler(harness.flowEngine, definition.flowType)({
-          flowSessionId: 'flow-convert-unplanned'
+          flowSessionId: 'flow-session-1'
         }, harness.activeTransport)).resolves.toBe(true);
 
         expect(getEvent(db, eventId)).toMatchObject({
@@ -2377,13 +2377,13 @@ describe('official.community-events command flow startup', () => {
           origin: 'unplanned',
           eventStatus: 'active',
           groupLifecycleStatus: 'poll_closed',
-          pollWaMsgId: undefined,
           pollGeneration: 2,
           pollOptions: [],
           localDate: '2026-08-22',
           spanKind: 'day_trip',
           subgroupChatId: 'event-group@g.us'
         });
+        expect(getEvent(db, eventId)).not.toHaveProperty('pollWaMsgId');
         expect(harness.doasPollServiceCall).not.toHaveBeenCalledWith(expect.objectContaining({
           method: DOAS_POLL_PUBLISH_METHOD
         }));
