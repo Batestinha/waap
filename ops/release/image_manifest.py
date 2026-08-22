@@ -2088,6 +2088,68 @@ def validate_mfa_runtime_config_sync_result(
     return result
 
 
+def validate_mfa_no_send_preflight_result(raw: bytes) -> dict[str, Any]:
+    if not 1 <= len(raw) <= 16 * 1024:
+        fail("Topomare MFA no-send preflight returned an invalid result.")
+    try:
+        result = json.loads(
+            raw.decode("utf-8"), object_pairs_hook=reject_duplicate_keys
+        )
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        fail("Topomare MFA no-send preflight returned an invalid result.")
+    if not isinstance(result, dict) or set(result) != {
+        "schemaVersion",
+        "kind",
+        "operation",
+        "stageSha256s",
+        "resultSha256",
+    }:
+        fail("Topomare MFA no-send preflight returned an invalid result.")
+    stage_sha256s = result.get("stageSha256s")
+    expected_stage_keys = {
+        "runtimeContract",
+        "dbMergedConfig",
+        "mfaConfig",
+        "releaseBinding",
+        "fingerprintNamespace",
+        "serviceConstructor",
+    }
+    if (
+        result.get("schemaVersion") != 1
+        or result.get("kind") != "wabp-topomare-mfa-no-send-preflight-result"
+        or result.get("operation") != "preflight"
+        or not isinstance(stage_sha256s, dict)
+        or set(stage_sha256s) != expected_stage_keys
+    ):
+        fail("Topomare MFA no-send preflight returned an invalid result.")
+    stage_digests = list(stage_sha256s.values())
+    if (
+        any(
+            not isinstance(value, str)
+            or BARE_SHA256_RE.fullmatch(value) is None
+            or value == "0" * 64
+            for value in stage_digests
+        )
+        or len(set(stage_digests)) != len(expected_stage_keys)
+    ):
+        fail("Topomare MFA no-send preflight returned invalid stage hashes.")
+    result_sha256 = result.get("resultSha256")
+    if (
+        not isinstance(result_sha256, str)
+        or BARE_SHA256_RE.fullmatch(result_sha256) is None
+        or result_sha256 == "0" * 64
+    ):
+        fail("Topomare MFA no-send preflight result self-digest is invalid.")
+    result_body = {
+        name: value for name, value in result.items() if name != "resultSha256"
+    }
+    if hashlib.sha256(canonical_json_bytes(result_body)).hexdigest() != result_sha256:
+        fail("Topomare MFA no-send preflight result self-digest is invalid.")
+    if raw != canonical_json_bytes(result) + b"\n":
+        fail("Topomare MFA no-send preflight result bytes are not canonical.")
+    return result
+
+
 def validate_mfa_sender_compose_mounts(
     rendered: dict[str, Any], account_values: dict[str, str]
 ) -> None:
@@ -2326,7 +2388,16 @@ def mfa_sender_receipt_command(args: argparse.Namespace) -> None:
 
 
 def mfa_runtime_config_sync_command(args: argparse.Namespace) -> None:
-    if args.action == "plan":
+    if args.action == "preflight":
+        if args.plan_file is not None or args.expected_plan_sha256 is not None:
+            fail(
+                "The preflight action rejects --plan-file and "
+                "--expected-plan-sha256."
+            )
+        expected_plan_sha256 = None
+    elif args.plan_file is None:
+        fail("The plan, apply, and rollback actions require --plan-file.")
+    elif args.action == "plan":
         if args.expected_plan_sha256 is not None:
             fail("The plan action rejects --expected-plan-sha256.")
         expected_plan_sha256 = None
@@ -2366,18 +2437,23 @@ def mfa_runtime_config_sync_command(args: argparse.Namespace) -> None:
     release_env["WHATSAPP_ACCOUNT_ID"] = account_id
     environment = account_compose_environment(repo_root, release_env, account_values)
 
-    (
-        plan_host_directory,
-        plan_container_path,
-        plan_owner_uid,
-        plan_group_gid,
-    ) = validate_mfa_runtime_config_plan_host_path(
-        args.plan_file,
-        payload["mode"],
-        args.action,
-    )
+    plan_host_directory: Path | None = None
+    plan_container_path: str | None = None
+    plan_owner_uid: int | None = None
+    plan_group_gid: int | None = None
+    if args.action != "preflight":
+        (
+            plan_host_directory,
+            plan_container_path,
+            plan_owner_uid,
+            plan_group_gid,
+        ) = validate_mfa_runtime_config_plan_host_path(
+            args.plan_file,
+            payload["mode"],
+            args.action,
+        )
     approved_plan: dict[str, Any] | None = None
-    if args.action != "plan":
+    if args.action in ("apply", "rollback"):
         approved_plan = validate_private_mfa_runtime_config_plan(
             args.plan_file,
             plan_owner_uid,
@@ -2430,7 +2506,7 @@ def mfa_runtime_config_sync_command(args: argparse.Namespace) -> None:
                 "release receipt."
             )
 
-    # Close the source/manifest check window before the only mutating boundary.
+    # Close the source/manifest check window before the candidate one-shot boundary.
     if git_head(repo_root) != payload["sourceCommit"]:
         fail("Source HEAD changed while runtime-config sync was being verified.")
     require_clean_checkout(repo_root)
@@ -2440,13 +2516,28 @@ def mfa_runtime_config_sync_command(args: argparse.Namespace) -> None:
     if compose_file_digests(repo_root) != payload["compose"]["fileSha256s"]:
         fail("Canonical Compose files changed while runtime-config sync was being verified.")
 
-    mount_mode = "rw" if args.action == "plan" else "ro"
     tool_arguments = [
         "--mode",
         args.action,
-        "--plan-file",
-        plan_container_path,
     ]
+    run_arguments = [
+        "run",
+        "--rm",
+        "--no-deps",
+        "--pull",
+        "never",
+        "-T",
+    ]
+    if args.action != "preflight":
+        mount_mode = "rw" if args.action == "plan" else "ro"
+        run_arguments.extend([
+            "--volume",
+            f"{plan_host_directory}:{MFA_RUNTIME_CONFIG_PLAN_ROOT}:{mount_mode}",
+        ])
+        tool_arguments.extend([
+            "--plan-file",
+            plan_container_path,
+        ])
     if expected_plan_sha256 is not None:
         tool_arguments.extend(
             ["--expected-plan-sha256", expected_plan_sha256]
@@ -2457,14 +2548,7 @@ def mfa_runtime_config_sync_command(args: argparse.Namespace) -> None:
         project_name,
         profiles=["account-runtime"],
         subcommand=[
-            "run",
-            "--rm",
-            "--no-deps",
-            "--pull",
-            "never",
-            "-T",
-            "--volume",
-            f"{plan_host_directory}:{MFA_RUNTIME_CONFIG_PLAN_ROOT}:{mount_mode}",
+            *run_arguments,
             "bot",
             "npm",
             "run",
@@ -2485,15 +2569,18 @@ def mfa_runtime_config_sync_command(args: argparse.Namespace) -> None:
     except OSError as error:
         fail(f"Could not execute the private runtime-config sync container: {error}")
     if completed.returncode != 0:
-        fail("The private Topomare MFA runtime-config sync container failed closed.")
+        fail("The private Topomare MFA runtime-config one-shot failed closed.")
 
-    result = validate_mfa_runtime_config_sync_result(
-        completed.stdout,
-        args.action,
-        expected_plan_sha256,
-        release_receipt_sha256,
-        approved_plan,
-    )
+    if args.action == "preflight":
+        result = validate_mfa_no_send_preflight_result(completed.stdout)
+    else:
+        result = validate_mfa_runtime_config_sync_result(
+            completed.stdout,
+            args.action,
+            expected_plan_sha256,
+            release_receipt_sha256,
+            approved_plan,
+        )
     if args.action == "plan":
         installed_plan = validate_private_mfa_runtime_config_plan(
             args.plan_file,
@@ -2514,7 +2601,7 @@ def mfa_runtime_config_sync_command(args: argparse.Namespace) -> None:
             release_receipt_sha256,
             installed_plan,
         )
-    else:
+    elif args.action in ("apply", "rollback"):
         installed_plan = validate_private_mfa_runtime_config_plan(
             args.plan_file,
             plan_owner_uid,
@@ -2654,8 +2741,8 @@ def build_parser() -> argparse.ArgumentParser:
         "mfa-runtime-config-sync",
         help=(
             "Verify one exact release-managed MFA account runtime, then run "
-            "the narrow plan/apply/rollback RuntimeBindingConfig sync in a "
-            "bot-only one-shot container."
+            "either the narrow plan/apply/rollback RuntimeBindingConfig sync "
+            "or a read-only no-send preflight in a bot-only one-shot container."
         ),
     )
     mfa_runtime_config_sync.add_argument(
@@ -2676,14 +2763,16 @@ def build_parser() -> argparse.ArgumentParser:
         "--env-file", type=path_argument, required=True
     )
     mfa_runtime_config_sync.add_argument(
-        "--action", choices=("plan", "apply", "rollback"), required=True
+        "--action",
+        choices=("plan", "apply", "rollback", "preflight"),
+        required=True,
     )
     mfa_runtime_config_sync.add_argument(
         "--plan-file",
         type=path_argument,
-        required=True,
         help=(
-            "Private host plan file. Production requires a direct child of "
+            "Private host plan file required for plan/apply/rollback and "
+            "rejected for preflight. Production requires a direct child of "
             f"{MFA_RUNTIME_CONFIG_PLAN_HOST_ROOT}; the wrapper mounts only its "
             "0700 owner-1000 directory into the one-shot bot container."
         ),

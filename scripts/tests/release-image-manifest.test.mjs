@@ -183,6 +183,32 @@ if "config" in remaining:
     raise SystemExit(0)
 if account_render and "run" in remaining and "--no-build" in remaining:
     raise SystemExit("compose run does not support --no-build")
+if account_render and remaining == [
+    "--profile", "account-runtime",
+    "run", "--rm", "--no-deps", "--pull", "never", "-T",
+    "bot", "npm", "run", "--silent",
+    "config:sync-topomare-mfa-runtime-binding", "--",
+    "--mode", "preflight",
+]:
+    stage_sha256s = {
+        "runtimeContract": "1" * 64,
+        "dbMergedConfig": "2" * 64,
+        "mfaConfig": "3" * 64,
+        "releaseBinding": "4" * 64,
+        "fingerprintNamespace": "5" * 64,
+        "serviceConstructor": "6" * 64,
+    }
+    result_body = {
+        "kind": "wabp-topomare-mfa-no-send-preflight-result",
+        "operation": "preflight",
+        "schemaVersion": 1,
+        "stageSha256s": stage_sha256s,
+    }
+    result_sha = __import__("hashlib").sha256(
+        json.dumps(result_body, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+    print(json.dumps({**result_body, "resultSha256": result_sha}, sort_keys=True, separators=(",", ":")))
+    raise SystemExit(0)
 if account_render and remaining[:9] == [
     "--profile", "account-runtime",
     "run", "--rm", "--no-deps", "--pull", "never", "-T", "--volume",
@@ -669,7 +695,7 @@ test('emits only an exact account-scoped Topomare MFA release receipt and Compos
   assert.match(unreadable.stderr, /private regular non-symlink host file/iu);
 });
 
-test('runs the MFA runtime-binding config sync only through a private bot-only one-shot', async (t) => {
+test('runs MFA config sync and no-send preflight only through fixed bot-only one-shots', async (t) => {
   const f = await fixture();
   t.after(() => rm(f.root, { recursive: true, force: true }));
   const recorded = invoke(f, recordArgs(f, 'local-rehearsal', imageId));
@@ -733,6 +759,58 @@ test('runs the MFA runtime-binding config sync only through a private bot-only o
     '--output', receiptPath
   ]);
   assert.equal(receipt.status, 0, receipt.stderr);
+
+  const preflightArgs = [
+    'mfa-runtime-config-sync',
+    '--manifest', f.manifest,
+    '--manifest-sha256', detachedDigest,
+    '--mode', 'local-rehearsal',
+    '--repo-root', f.repo,
+    '--env-file', '.env.bot-account-a',
+    '--action', 'preflight'
+  ];
+  const preflight = invoke(f, preflightArgs);
+  assert.equal(preflight.status, 0, preflight.stderr);
+  const preflightResult = JSON.parse(preflight.stdout);
+  assert.equal(preflight.stdout, `${JSON.stringify(preflightResult)}\n`);
+  assert.deepEqual(Object.keys(preflightResult), [
+    'kind', 'operation', 'resultSha256', 'schemaVersion', 'stageSha256s'
+  ]);
+  assert.equal(preflightResult.operation, 'preflight');
+  assert.deepEqual(Object.keys(preflightResult.stageSha256s), [
+    'dbMergedConfig',
+    'fingerprintNamespace',
+    'mfaConfig',
+    'releaseBinding',
+    'runtimeContract',
+    'serviceConstructor'
+  ]);
+  for (const digest of [
+    ...Object.values(preflightResult.stageSha256s),
+    preflightResult.resultSha256
+  ]) {
+    assert.match(digest, /^[a-f0-9]{64}$/u);
+  }
+  await assert.rejects(stat(planPath));
+  for (const privateValue of [
+    'session-a', 'binding-a', 'account-a',
+    'dedicated_receiver_bearer', 'stable_fingerprint_key',
+    bearerPath, fingerprintPath, receiptPath
+  ]) {
+    assert.doesNotMatch(preflight.stdout, new RegExp(privateValue, 'u'));
+  }
+  const preflightWithPlan = invoke(f, [
+    ...preflightArgs,
+    '--plan-file', planPath
+  ]);
+  assert.notEqual(preflightWithPlan.status, 0);
+  assert.match(preflightWithPlan.stderr, /preflight.*rejects.*plan-file/iu);
+  const preflightWithDigest = invoke(f, [
+    ...preflightArgs,
+    '--expected-plan-sha256', 'f'.repeat(64)
+  ]);
+  assert.notEqual(preflightWithDigest.status, 0);
+  assert.match(preflightWithDigest.stderr, /preflight.*rejects.*expected-plan-sha256/iu);
 
   const syncArgs = (action, extra = [], selectedPlan = planPath) => [
     'mfa-runtime-config-sync',

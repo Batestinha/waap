@@ -3,7 +3,7 @@ name: Publish Topomare MFA WABP image
 on:
   push:
     branches:
-      - release/topomare-mfa-image-20260821
+      - release/topomare-mfa-operator-fix-20260822
       - release/topomare-mfa-phase1-20260821
       - release/topomare-operator-phase2-20260821
 
@@ -50,6 +50,7 @@ jobs:
 
       - name: Enforce the pre-Gallery coexistence boundary
         if: >-
+          github.ref == 'refs/heads/release/topomare-mfa-operator-fix-20260822' ||
           github.ref == 'refs/heads/release/topomare-mfa-phase1-20260821' ||
           github.ref == 'refs/heads/release/topomare-operator-phase2-20260821'
         run: |
@@ -83,6 +84,7 @@ jobs:
           ./node_modules/.bin/vitest run \
             tests/topomareMfaWhatsappConfig.test.ts \
             tests/topomareMfaRuntimeBindingConfigSync.test.ts \
+            tests/topomareMfaRuntimeNoSendPreflight.test.ts \
             tests/topomareMfaWhatsappReceiptStore.test.ts \
             tests/topomareMfaWhatsappReleaseReceipt.test.ts \
             tests/topomareMfaWhatsappServer.test.ts \
@@ -106,7 +108,7 @@ jobs:
     name: Build, attest, and publish linux/amd64
     if: >-
       github.repository == 'Batestinha/wabp' &&
-      (github.ref == 'refs/heads/release/topomare-mfa-image-20260821' ||
+      (github.ref == 'refs/heads/release/topomare-mfa-operator-fix-20260822' ||
        github.ref == 'refs/heads/release/topomare-mfa-phase1-20260821' ||
        github.ref == 'refs/heads/release/topomare-operator-phase2-20260821')
     needs: validate

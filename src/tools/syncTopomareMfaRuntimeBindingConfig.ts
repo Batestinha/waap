@@ -23,22 +23,36 @@ import { z } from 'zod';
 import { prisma } from '../platform/db/prisma';
 import { loadRuntimeEnv } from '../platform/config/env';
 import {
+  loadConfigWithDbOverrides,
   TOPOMARE_MFA_RUNTIME_BINDING_CONFIG_KEYS
 } from '../platform/config/configModel';
-import { parseAppConfigEnv, type AppConfig } from '../platform/config/runtimeConfig';
+import {
+  assertExplicitAccountRuntimeIdentity,
+  parseAppConfigEnv,
+  resolveRuntimeAdminTokenForStartup,
+  type AppConfig
+} from '../platform/config/runtimeConfig';
+import { assertContainerRuntime } from '../platform/runtime/containerRuntime';
 import { topomareMfaWhatsappConfigFromAppConfig } from '../platform/integrations/topomareMfaWhatsapp/config';
 import {
   loadTopomareMfaReleaseBinding,
+  topomareMfaRuntimeConfigurationProjection,
   topomareMfaRuntimeReadinessSchema,
   type TopomareMfaRuntimeReadiness
 } from '../platform/integrations/topomareMfaWhatsapp/releaseReceipt';
+import { PrismaTopomareMfaWhatsappReceiptStore } from '../platform/integrations/topomareMfaWhatsapp/receiptStore';
+import { TopomareMfaWhatsappService } from '../platform/integrations/topomareMfaWhatsapp/service';
 
 const PLAN_KIND = 'wabp-topomare-mfa-runtime-binding-config-plan' as const;
 const RESULT_KIND = 'wabp-topomare-mfa-runtime-binding-config-result' as const;
+const PREFLIGHT_RESULT_KIND = 'wabp-topomare-mfa-no-send-preflight-result' as const;
 const OPERATION = 'topomare-mfa-runtime-binding-config-sync' as const;
 const PLAN_ROOT = '/app/backups/topomare-mfa-runtime-config';
 const PLAN_MAX_BYTES = 128 * 1024;
 const LOCK_NAMESPACE = 7_091_641;
+const PREFLIGHT_DB_MAX_WAIT_MS = 2_000;
+const PREFLIGHT_DB_TIMEOUT_MS = 5_000;
+const PREFLIGHT_STAGE_NAMESPACE = 'wabp-topomare-mfa-no-send-preflight-stage-v1';
 const SHA256_PATTERN = /^[a-f0-9]{64}$/u;
 
 type MfaRuntimeBindingConfigKey = (typeof TOPOMARE_MFA_RUNTIME_BINDING_CONFIG_KEYS)[number];
@@ -96,10 +110,27 @@ const planSchema = planBodySchema.extend({
 export type TopomareMfaRuntimeBindingConfigPlan = z.infer<typeof planSchema>;
 
 const cliSchema = z.object({
-  mode: z.enum(['plan', 'apply', 'rollback']),
-  planFile: z.string().min(1),
+  mode: z.enum(['plan', 'apply', 'rollback', 'preflight']),
+  planFile: z.string().min(1).optional(),
   expectedPlanSha256: z.string().regex(SHA256_PATTERN).optional()
 }).strict().superRefine((input, context) => {
+  if (input.mode === 'preflight') {
+    if (input.planFile !== undefined || input.expectedPlanSha256 !== undefined) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['mode'],
+        message: 'Preflight mode rejects plan files and expected plan digests.'
+      });
+    }
+    return;
+  }
+  if (input.planFile === undefined) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['planFile'],
+      message: 'Plan, apply, and rollback require a private plan file.'
+    });
+  }
   if (input.mode === 'plan' && input.expectedPlanSha256 !== undefined) {
     context.addIssue({
       code: z.ZodIssueCode.custom,
@@ -323,6 +354,175 @@ export interface SyncResult extends SyncResultBody {
   resultSha256: string;
 }
 
+interface NoSendPreflightStageSha256s {
+  runtimeContract: string;
+  dbMergedConfig: string;
+  mfaConfig: string;
+  releaseBinding: string;
+  fingerprintNamespace: string;
+  serviceConstructor: string;
+}
+
+interface NoSendPreflightResultBody {
+  schemaVersion: 1;
+  kind: typeof PREFLIGHT_RESULT_KIND;
+  operation: 'preflight';
+  stageSha256s: NoSendPreflightStageSha256s;
+}
+
+export interface NoSendPreflightResult extends NoSendPreflightResultBody {
+  resultSha256: string;
+}
+
+export async function runTopomareMfaNoSendPreflight(input: {
+  db: PrismaClient;
+  env?: NodeJS.ProcessEnv | undefined;
+  cwd?: string | undefined;
+}): Promise<NoSendPreflightResult> {
+  const bootstrapEnv = input.env ?? process.env;
+  assertContainerRuntime(
+    'Topomare MFA no-send preflight',
+    'the release wrapper bot-only one-shot',
+    { env: bootstrapEnv }
+  );
+  const loadedEnv = loadRuntimeEnv(bootstrapEnv, input.cwd ?? process.cwd()).env;
+  assertExplicitAccountRuntimeIdentity(loadedEnv);
+  const bootstrapIdentity: RuntimeIdentity = {
+    runtimeBindingId: loadedEnv.RUNTIME_BINDING_ID?.trim() ?? '',
+    whatsAppAccountId: loadedEnv.WHATSAPP_ACCOUNT_ID?.trim() ?? '',
+    whatsAppSessionId: loadedEnv.WHATSAPP_SESSION_ID?.trim() ?? ''
+  };
+  const resolvedAdminToken = resolveRuntimeAdminTokenForStartup(loadedEnv);
+  const runtimeContractSha256 = preflightStageSha256('runtime-contract', null, {
+    bindingIdentitySha256: runtimeIdentitySha256(bootstrapIdentity),
+    adminTokenResolutionSha256: digestCanonical(
+      'wabp-topomare-mfa-admin-token-resolution-v1',
+      { configured: resolvedAdminToken !== '' }
+    )
+  });
+
+  return input.db.$transaction(async (transaction) => {
+    const transactionDb = transaction as unknown as PrismaClient;
+    const config = await loadConfigWithDbOverrides({
+      ...loadedEnv,
+      BOT_INTERNAL_ADMIN_TOKEN: resolvedAdminToken
+    }, transactionDb);
+    const identity = runtimeIdentity(config);
+    await assertExactRuntimeBindingIdentity(transaction, identity);
+    const dbMergedConfigSha256 = preflightStageSha256(
+      'db-merged-config',
+      runtimeContractSha256,
+      {
+        bindingIdentitySha256: runtimeIdentitySha256(identity),
+        runtimeBindingConfigSha256: digestCanonical(
+          'wabp-topomare-mfa-runtime-binding-values-v1',
+          desiredValues(config)
+        )
+      }
+    );
+
+    const mfaConfig = topomareMfaWhatsappConfigFromAppConfig(config);
+    if (!mfaConfig) {
+      throw new Error('The DB-merged runtime configuration does not enable the Topomare MFA sender.');
+    }
+    const configurationProjection = topomareMfaRuntimeConfigurationProjection({
+      config: mfaConfig,
+      ...identity
+    });
+    const mfaConfigSha256 = preflightStageSha256(
+      'mfa-config',
+      dbMergedConfigSha256,
+      configurationProjection
+    );
+
+    const releaseBinding = loadTopomareMfaReleaseBinding({
+      config: mfaConfig,
+      ...identity,
+      releaseEnvironment: loadedEnv
+    });
+    const releaseReadiness = releaseBinding.readiness();
+    const releaseBindingSha256 = preflightStageSha256(
+      'release-binding',
+      mfaConfigSha256,
+      releaseReadiness
+    );
+
+    const receiptStore = new PrismaTopomareMfaWhatsappReceiptStore(transactionDb);
+    await receiptStore.assertFingerprintKeyNamespace({
+      whatsAppAccountId: identity.whatsAppAccountId,
+      fingerprintKeyNamespace: mfaConfig.fingerprintKeyNamespace,
+      fingerprintKeyId: mfaConfig.fingerprintKeyId
+    });
+    const fingerprintNamespaceSha256 = preflightStageSha256(
+      'fingerprint-namespace',
+      releaseBindingSha256,
+      {
+        bindingIdentitySha256: runtimeIdentitySha256(identity),
+        fingerprintBindingSha256: digestCanonical(
+          'wabp-topomare-mfa-fingerprint-binding-v1',
+          {
+            fingerprintKeyNamespace: mfaConfig.fingerprintKeyNamespace,
+            fingerprintKeyId: mfaConfig.fingerprintKeyId
+          }
+        )
+      }
+    );
+
+    const rejectInertDependency = (): never => {
+      throw new Error('A no-send preflight inert dependency was invoked.');
+    };
+    const rejectInertDependencyAsync = async (): Promise<never> => rejectInertDependency();
+    void new TopomareMfaWhatsappService({
+      ...identity,
+      config: mfaConfig,
+      receipts: receiptStore,
+      identities: {
+        resolveSensitiveStableIdentityReference: rejectInertDependencyAsync
+      },
+      transport: {
+        isKnownContact: rejectInertDependencyAsync,
+        sendText: rejectInertDependencyAsync
+      },
+      i18n: {
+        translatorForIdentity: rejectInertDependencyAsync
+      },
+      audit: {
+        record: rejectInertDependencyAsync
+      },
+      releaseBinding
+    });
+    const serviceConstructorSha256 = preflightStageSha256(
+      'service-constructor',
+      fingerprintNamespaceSha256,
+      {
+        service: 'TopomareMfaWhatsappService',
+        dependencies: 'inert-no-send'
+      }
+    );
+    const body: NoSendPreflightResultBody = {
+      schemaVersion: 1,
+      kind: PREFLIGHT_RESULT_KIND,
+      operation: 'preflight',
+      stageSha256s: {
+        runtimeContract: runtimeContractSha256,
+        dbMergedConfig: dbMergedConfigSha256,
+        mfaConfig: mfaConfigSha256,
+        releaseBinding: releaseBindingSha256,
+        fingerprintNamespace: fingerprintNamespaceSha256,
+        serviceConstructor: serviceConstructorSha256
+      }
+    };
+    return {
+      ...body,
+      resultSha256: sha256Canonical(body)
+    };
+  }, {
+    isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,
+    maxWait: PREFLIGHT_DB_MAX_WAIT_MS,
+    timeout: PREFLIGHT_DB_TIMEOUT_MS
+  });
+}
+
 export function writePrivatePlan(planFile: string, plan: TopomareMfaRuntimeBindingConfigPlan): void {
   const parsed = validatePlan(plan);
   const bytes = Buffer.from(`${prettyCanonicalJson(parsed)}\n`, 'utf8');
@@ -466,6 +666,23 @@ function runtimeIdentity(config: AppConfig): RuntimeIdentity {
     whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID,
     whatsAppSessionId: config.WHATSAPP_SESSION_ID
   };
+}
+
+async function assertExactRuntimeBindingIdentity(
+  db: Prisma.TransactionClient,
+  identity: RuntimeIdentity
+): Promise<void> {
+  const binding = await db.runtimeBinding.findUnique({
+    where: { id: identity.runtimeBindingId },
+    select: { whatsAppAccountId: true, whatsAppSessionId: true }
+  });
+  if (
+    !binding
+    || binding.whatsAppAccountId !== identity.whatsAppAccountId
+    || binding.whatsAppSessionId !== identity.whatsAppSessionId
+  ) {
+    throw new Error('The DB-merged runtime identity does not match its exact RuntimeBinding.');
+  }
 }
 
 function desiredValues(config: AppConfig): MfaRuntimeBindingConfigValues {
@@ -762,6 +979,18 @@ function digestCanonical(namespace: string, value: unknown): string {
     .digest('hex');
 }
 
+function preflightStageSha256(
+  stage: string,
+  previousStageSha256: string | null,
+  evidence: unknown
+): string {
+  return digestCanonical(PREFLIGHT_STAGE_NAMESPACE, {
+    stage,
+    previousStageSha256,
+    evidence
+  });
+}
+
 function canonicalJson(value: unknown): string {
   return JSON.stringify(sortValue(value));
 }
@@ -890,15 +1119,18 @@ function isNodeError(error: unknown): error is NodeJS.ErrnoException {
 
 async function main(): Promise<void> {
   const input = parseCli(process.argv.slice(2));
-  const planFile = assertProductionPlanPath(input.planFile);
-  let result: SyncResult;
-  if (input.mode === 'plan') {
+  let result: SyncResult | NoSendPreflightResult;
+  if (input.mode === 'preflight') {
+    result = await runTopomareMfaNoSendPreflight({ db: prisma });
+  } else if (input.mode === 'plan') {
+    const planFile = assertProductionPlanPath(input.planFile as string);
     ensureProductionPlanDirectory(true);
     const release = validatedReleaseInput();
     const plan = await createTopomareMfaRuntimeBindingConfigPlan({ db: prisma, ...release });
     writePrivatePlan(planFile, plan);
     result = resultFor(plan, 'plan', 'changed');
   } else if (input.mode === 'apply') {
+    const planFile = assertProductionPlanPath(input.planFile as string);
     ensureProductionPlanDirectory(false);
     const release = validatedReleaseInput();
     result = await applyTopomareMfaRuntimeBindingConfigPlan({
@@ -908,6 +1140,7 @@ async function main(): Promise<void> {
       expectedPlanSha256: input.expectedPlanSha256 as string
     });
   } else {
+    const planFile = assertProductionPlanPath(input.planFile as string);
     ensureProductionPlanDirectory(false);
     const release = validatedReleaseInput();
     result = await rollbackTopomareMfaRuntimeBindingConfigPlan({
@@ -924,7 +1157,7 @@ async function main(): Promise<void> {
 if (require.main === module) {
   void main()
     .catch(() => {
-      process.stderr.write('Topomare MFA runtime-binding configuration sync failed.\n');
+      process.stderr.write('Topomare MFA runtime configuration tool failed.\n');
       process.exitCode = 1;
     })
     .finally(async () => {
