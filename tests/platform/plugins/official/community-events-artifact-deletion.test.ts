@@ -31,7 +31,7 @@ describe('community events artifact deletion', () => {
     expect(deleteMessage).toHaveBeenCalledOnce();
     expect(deleteMessage).toHaveBeenCalledWith('hint-message');
     expect(run).toHaveBeenCalledOnce();
-    expect(run.mock.calls[0]?.[2]).toBe('old-hint');
+    expect(run.mock.calls[0]?.at(-1)).toBe('old-hint');
   });
 
   it('treats an empty captured-id list as an intentional no-op', async () => {
