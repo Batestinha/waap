@@ -36,6 +36,16 @@ EXTERNAL_RECEIPT_VERSION_RE = re.compile(
 EXTERNAL_RECEIPT_TIMESTAMP_RE = re.compile(
     r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z$"
 )
+BARE_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+MFA_RUNTIME_CONFIG_PLAN_ROOT = Path(
+    "/app/backups/topomare-mfa-runtime-config"
+)
+MFA_RUNTIME_CONFIG_PLAN_HOST_ROOT = Path(
+    "/srv/topomare-private/wabp/mfa-runtime-config-plans"
+)
+MFA_RUNTIME_CONFIG_PLAN_NAME_RE = re.compile(
+    r"^[A-Za-z0-9][A-Za-z0-9._-]{2,127}\.json$"
+)
 REGISTRY_DIGEST_RE = re.compile(
     r"^[a-z0-9.-]+(?::[0-9]+)?/[a-z0-9._/-]+@sha256:[0-9a-f]{64}$"
 )
@@ -1449,8 +1459,75 @@ def read_stable_private_host_secret(
             os.close(descriptor)
 
 
+def read_stable_private_canonical_json(
+    path_value: Path,
+    label: str,
+    expected_owner_uid: int,
+    expected_group_gid: int,
+    expected_mode: int = 0o400,
+    maximum_bytes: int = MAX_MANIFEST_BYTES,
+) -> tuple[dict[str, Any], bytes]:
+    descriptor: int | None = None
+    try:
+        path_metadata = path_value.lstat()
+        descriptor = os.open(
+            path_value,
+            os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0),
+        )
+        before = os.fstat(descriptor)
+        if (
+            before.st_dev != path_metadata.st_dev
+            or before.st_ino != path_metadata.st_ino
+            or not stat.S_ISREG(before.st_mode)
+            or before.st_nlink != 1
+            or stat.S_IMODE(before.st_mode) != expected_mode
+            or before.st_uid != expected_owner_uid
+            or before.st_gid != expected_group_gid
+            or not 1 <= before.st_size <= maximum_bytes
+        ):
+            fail(f"{label} is not the required private regular file.")
+        chunks: list[bytes] = []
+        remaining = maximum_bytes + 1
+        while remaining > 0:
+            chunk = os.read(descriptor, remaining)
+            if not chunk:
+                break
+            chunks.append(chunk)
+            remaining -= len(chunk)
+        raw = b"".join(chunks)
+        after = os.fstat(descriptor)
+        if (
+            len(raw) != before.st_size
+            or after.st_dev != before.st_dev
+            or after.st_ino != before.st_ino
+            or after.st_size != before.st_size
+            or after.st_mtime_ns != before.st_mtime_ns
+            or after.st_ctime_ns != before.st_ctime_ns
+        ):
+            fail(f"{label} changed while it was being read.")
+        try:
+            value = json.loads(
+                raw.decode("utf-8"), object_pairs_hook=reject_duplicate_keys
+            )
+        except (UnicodeDecodeError, json.JSONDecodeError) as error:
+            fail(f"{label} is not valid canonical UTF-8 JSON: {error}")
+        if not isinstance(value, dict):
+            fail(f"{label} root must be a JSON object.")
+        if raw != canonical_manifest_bytes(value):
+            fail(f"{label} bytes are not in the required canonical JSON format.")
+        return value, raw
+    except OSError as error:
+        fail(f"Cannot read {label}: {error}")
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
+
+
 def mfa_sender_configuration(
-    account_values: dict[str, str], output_path: Path, release_mode: str
+    account_values: dict[str, str],
+    output_path: Path,
+    release_mode: str,
+    require_new_receipt: bool = True,
 ) -> dict[str, Any]:
     config_gid_raw = required_account_value(
         account_values, "TOPOMARE_MFA_WHATSAPP_CONFIG_GID"
@@ -1551,8 +1628,9 @@ def mfa_sender_configuration(
             "TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_HOST_FILE must equal the "
             "exact new --output receipt path."
         )
-    if output_path.exists() or output_path.is_symlink():
-        fail(f"Refusing to overwrite existing Topomare MFA receipt {output_path}.")
+    if require_new_receipt:
+        if output_path.exists() or output_path.is_symlink():
+            fail(f"Refusing to overwrite existing Topomare MFA receipt {output_path}.")
     if output_path in (bearer_host_file, fingerprint_host_file):
         fail("Topomare MFA WhatsApp release receipt must not reuse a secret host file.")
     fingerprint_key = read_stable_private_host_secret(
@@ -1656,6 +1734,358 @@ def mfa_sender_configuration(
             account_values, "WHATSAPP_SESSION_ID"
         ),
     }
+
+
+def validate_existing_mfa_sender_receipt(
+    receipt_path: Path,
+    configuration: dict[str, Any],
+    payload: dict[str, Any],
+    manifest_file_digest: str,
+) -> str:
+    expected_owner_uid = 0 if payload["mode"] == "production" else os.geteuid()
+    receipt, _ = read_stable_private_canonical_json(
+        receipt_path,
+        "Installed Topomare MFA release receipt",
+        expected_owner_uid,
+        configuration["configGroupId"],
+        expected_mode=0o440,
+        maximum_bytes=8_193,
+    )
+    expected_keys = {
+        "schemaVersion",
+        "kind",
+        "component",
+        "releaseId",
+        "sourceCommit",
+        "version",
+        "loopbackOrigin",
+        "readinessHost",
+        "readinessPath",
+        "artifactSha256",
+        "configurationSha256",
+        "componentEvidence",
+        "generatedAt",
+        "receiptSha256",
+    }
+    if set(receipt) != expected_keys:
+        fail("Installed Topomare MFA release receipt has an unexpected shape.")
+    if (
+        receipt.get("schemaVersion") != 1
+        or receipt.get("kind") != "topomare-external-runtime-release"
+        or receipt.get("component") != "wabp-mfa-sender"
+        or receipt.get("loopbackOrigin") != "http://127.0.0.1:3220"
+        or receipt.get("readinessHost") != "wabp-runtime.loopback.topomare.de"
+        or receipt.get("readinessPath")
+        != "/.well-known/topomare-mfa-runtime-readiness"
+    ):
+        fail("Installed Topomare MFA release receipt has an invalid fixed contract.")
+    if (
+        not isinstance(receipt.get("releaseId"), str)
+        or EXTERNAL_RECEIPT_RELEASE_ID_RE.fullmatch(receipt["releaseId"]) is None
+        or not isinstance(receipt.get("version"), str)
+        or EXTERNAL_RECEIPT_VERSION_RE.fullmatch(receipt["version"]) is None
+    ):
+        fail("Installed Topomare MFA release receipt has invalid release metadata.")
+    generated_at = receipt.get("generatedAt")
+    if (
+        not isinstance(generated_at, str)
+        or EXTERNAL_RECEIPT_TIMESTAMP_RE.fullmatch(generated_at) is None
+    ):
+        fail("Installed Topomare MFA release receipt has an invalid timestamp.")
+    try:
+        canonical_timestamp = (
+            datetime.fromisoformat(generated_at.replace("Z", "+00:00"))
+            .isoformat(timespec="milliseconds")
+            .replace("+00:00", "Z")
+        )
+    except ValueError as error:
+        fail(f"Installed Topomare MFA release receipt timestamp is invalid: {error}")
+    if canonical_timestamp != generated_at:
+        fail("Installed Topomare MFA release receipt timestamp is not canonical.")
+
+    artifact_sha256 = manifest_file_digest.removeprefix("sha256:")
+    configuration_sha256 = hashlib.sha256(
+        canonical_json_bytes(configuration)
+    ).hexdigest()
+    expected_component_evidence = {
+        "deliveryUrl": validate_mfa_delivery_url(
+            "https://mfa-delivery.internal.topomare.de:8443"
+            "/v1/whatsapp/topomare-login-otp"
+        ),
+        "requestSchemaVersion": 1,
+        "purpose": "TOPOMARE_LOGIN_OTP",
+        "authorization": "bearer-private-file",
+        "idempotencyKeyFormat": "base64url-43",
+        "recipientFormat": "e164",
+        "codeFormat": "ascii-8-digits",
+        "expiresInSeconds": 300,
+        "successStatus": 204,
+        "imageManifestSha256": artifact_sha256,
+    }
+    if (
+        receipt.get("sourceCommit") != payload["sourceCommit"]
+        or receipt.get("artifactSha256") != artifact_sha256
+        or receipt.get("configurationSha256") != configuration_sha256
+        or receipt.get("componentEvidence") != expected_component_evidence
+    ):
+        fail(
+            "Installed Topomare MFA release receipt does not bind the exact "
+            "release manifest and receiver configuration."
+        )
+    receipt_sha256 = receipt.get("receiptSha256")
+    if (
+        not isinstance(receipt_sha256, str)
+        or BARE_SHA256_RE.fullmatch(receipt_sha256) is None
+    ):
+        fail("Installed Topomare MFA release receipt self-digest is invalid.")
+    receipt_body = {
+        name: value for name, value in receipt.items() if name != "receiptSha256"
+    }
+    if hashlib.sha256(canonical_json_bytes(receipt_body)).hexdigest() != receipt_sha256:
+        fail("Installed Topomare MFA release receipt self-digest is invalid.")
+    return receipt_sha256
+
+
+def open_strict_private_plan_directory(
+    path_value: Path,
+    expected_owner_uid: int,
+    expected_group_gid: int,
+) -> int:
+    raw = str(path_value)
+    if not path_value.is_absolute() or os.path.normpath(raw) != raw:
+        fail("Topomare MFA runtime-config plan directory path is invalid.")
+    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+    no_follow = getattr(os, "O_NOFOLLOW", 0)
+    descriptor: int | None = None
+    try:
+        descriptor = os.open(path_value.anchor, flags | no_follow)
+        for component in path_value.parts[1:]:
+            next_descriptor = os.open(
+                component,
+                flags | no_follow,
+                dir_fd=descriptor,
+            )
+            os.close(descriptor)
+            descriptor = next_descriptor
+        metadata = os.fstat(descriptor)
+        if (
+            not stat.S_ISDIR(metadata.st_mode)
+            or stat.S_IMODE(metadata.st_mode) != 0o700
+            or metadata.st_uid != expected_owner_uid
+            or metadata.st_gid != expected_group_gid
+        ):
+            os.close(descriptor)
+            descriptor = None
+            fail(
+                "Topomare MFA runtime-config plan directory must be an exact "
+                "private 0700 directory with the required owner."
+            )
+        return descriptor
+    except OSError as error:
+        if descriptor is not None:
+            os.close(descriptor)
+        fail(
+            "Cannot open the Topomare MFA runtime-config plan directory "
+            f"without following symlinks: {error}"
+        )
+
+
+def validate_mfa_runtime_config_plan_host_path(
+    path_value: Path,
+    release_mode: str,
+    action: str,
+) -> tuple[Path, str, int, int]:
+    raw = str(path_value)
+    if (
+        not path_value.is_absolute()
+        or os.path.normpath(raw) != raw
+        or ":" in raw
+    ):
+        fail("Topomare MFA runtime-config --plan-file must be an exact absolute path.")
+    if MFA_RUNTIME_CONFIG_PLAN_NAME_RE.fullmatch(path_value.name) is None:
+        fail(
+            "Topomare MFA runtime-config plan filename must have a 3-128 "
+            "character safe stem ending in .json."
+        )
+    if release_mode == "production" and path_value.parent != MFA_RUNTIME_CONFIG_PLAN_HOST_ROOT:
+        fail(
+            "Production Topomare MFA runtime-config plans must be direct children "
+            f"of {MFA_RUNTIME_CONFIG_PLAN_HOST_ROOT}."
+        )
+    expected_owner_uid = 1_000 if release_mode == "production" else os.geteuid()
+    expected_group_gid = 1_000 if release_mode == "production" else os.getegid()
+    directory_descriptor = open_strict_private_plan_directory(
+        path_value.parent,
+        expected_owner_uid,
+        expected_group_gid,
+    )
+    try:
+        try:
+            metadata = os.stat(
+                path_value.name,
+                dir_fd=directory_descriptor,
+                follow_symlinks=False,
+            )
+        except FileNotFoundError:
+            metadata = None
+        if action == "plan":
+            if metadata is not None:
+                fail(
+                    "Topomare MFA runtime-config plan must not exist before "
+                    "the O_EXCL plan operation."
+                )
+        elif metadata is None:
+            fail("Topomare MFA runtime-config apply/rollback plan is missing.")
+        elif (
+            not stat.S_ISREG(metadata.st_mode)
+            or stat.S_IMODE(metadata.st_mode) != 0o400
+            or metadata.st_nlink != 1
+            or metadata.st_uid != expected_owner_uid
+            or metadata.st_gid != expected_group_gid
+        ):
+            fail(
+                "Topomare MFA runtime-config apply/rollback plan must be an "
+                "exact private 0400 single-link regular file."
+            )
+    finally:
+        os.close(directory_descriptor)
+    container_path = str(MFA_RUNTIME_CONFIG_PLAN_ROOT / path_value.name)
+    return path_value.parent, container_path, expected_owner_uid, expected_group_gid
+
+
+def validate_private_mfa_runtime_config_plan(
+    path_value: Path,
+    expected_owner_uid: int,
+    expected_group_gid: int,
+    expected_plan_sha256: str | None,
+) -> dict[str, Any]:
+    plan, _ = read_stable_private_canonical_json(
+        path_value,
+        "Topomare MFA runtime-config plan",
+        expected_owner_uid,
+        expected_group_gid,
+        expected_mode=0o400,
+    )
+    plan_sha256 = plan.get("planSha256")
+    if (
+        not isinstance(plan_sha256, str)
+        or BARE_SHA256_RE.fullmatch(plan_sha256) is None
+    ):
+        fail("Topomare MFA runtime-config plan self-digest is invalid.")
+    plan_body = {name: value for name, value in plan.items() if name != "planSha256"}
+    if hashlib.sha256(canonical_json_bytes(plan_body)).hexdigest() != plan_sha256:
+        fail("Topomare MFA runtime-config plan self-digest is invalid.")
+    if expected_plan_sha256 is not None and plan_sha256 != expected_plan_sha256:
+        fail("Topomare MFA runtime-config plan does not match the expected digest.")
+    for name in ("beforeConfigSha256", "afterConfigSha256"):
+        value = plan.get(name)
+        if not isinstance(value, str) or BARE_SHA256_RE.fullmatch(value) is None:
+            fail("Topomare MFA runtime-config plan has an invalid config digest.")
+    release_evidence = plan.get("releaseEvidence")
+    if not isinstance(release_evidence, dict):
+        fail("Topomare MFA runtime-config plan has invalid release evidence.")
+    release_receipt_sha256 = release_evidence.get("releaseReceiptSha256")
+    if (
+        not isinstance(release_receipt_sha256, str)
+        or BARE_SHA256_RE.fullmatch(release_receipt_sha256) is None
+    ):
+        fail("Topomare MFA runtime-config plan has invalid release evidence.")
+    return plan
+
+
+def validate_mfa_runtime_config_sync_result(
+    raw: bytes,
+    action: str,
+    expected_plan_sha256: str | None,
+    expected_release_receipt_sha256: str,
+    expected_plan: dict[str, Any] | None,
+) -> dict[str, Any]:
+    if not 1 <= len(raw) <= 16 * 1024:
+        fail("Topomare MFA runtime-config tool returned an invalid result.")
+    try:
+        result = json.loads(
+            raw.decode("utf-8"), object_pairs_hook=reject_duplicate_keys
+        )
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        fail("Topomare MFA runtime-config tool returned an invalid result.")
+    expected_keys = {
+        "schemaVersion",
+        "kind",
+        "operation",
+        "outcome",
+        "keyCount",
+        "planSha256",
+        "beforeConfigSha256",
+        "afterConfigSha256",
+        "releaseReceiptSha256",
+        "completedAt",
+        "resultSha256",
+    }
+    if not isinstance(result, dict) or set(result) != expected_keys:
+        fail("Topomare MFA runtime-config tool returned an invalid result.")
+    allowed_outcomes = {
+        "plan": {"changed"},
+        "apply": {"changed", "already_applied"},
+        "rollback": {"restored", "already_rolled_back"},
+    }
+    if (
+        result.get("schemaVersion") != 1
+        or result.get("kind")
+        != "wabp-topomare-mfa-runtime-binding-config-result"
+        or result.get("operation") != action
+        or result.get("outcome") not in allowed_outcomes[action]
+        or result.get("keyCount") != 8
+        or result.get("releaseReceiptSha256")
+        != expected_release_receipt_sha256
+    ):
+        fail("Topomare MFA runtime-config tool returned an invalid result.")
+    for name in (
+        "planSha256",
+        "beforeConfigSha256",
+        "afterConfigSha256",
+        "releaseReceiptSha256",
+        "resultSha256",
+    ):
+        value = result.get(name)
+        if not isinstance(value, str) or BARE_SHA256_RE.fullmatch(value) is None:
+            fail("Topomare MFA runtime-config tool returned an invalid result.")
+    if (
+        expected_plan_sha256 is not None
+        and result["planSha256"] != expected_plan_sha256
+    ):
+        fail("Topomare MFA runtime-config tool result has the wrong plan digest.")
+    if expected_plan is not None and (
+        result["planSha256"] != expected_plan.get("planSha256")
+        or result["beforeConfigSha256"]
+        != expected_plan.get("beforeConfigSha256")
+        or result["afterConfigSha256"]
+        != expected_plan.get("afterConfigSha256")
+    ):
+        fail("Topomare MFA runtime-config tool result does not match its plan.")
+    completed_at = result.get("completedAt")
+    if (
+        not isinstance(completed_at, str)
+        or EXTERNAL_RECEIPT_TIMESTAMP_RE.fullmatch(completed_at) is None
+    ):
+        fail("Topomare MFA runtime-config tool returned an invalid result.")
+    try:
+        canonical_completed_at = (
+            datetime.fromisoformat(completed_at.replace("Z", "+00:00"))
+            .isoformat(timespec="milliseconds")
+            .replace("+00:00", "Z")
+        )
+    except ValueError:
+        fail("Topomare MFA runtime-config tool returned an invalid result.")
+    if canonical_completed_at != completed_at:
+        fail("Topomare MFA runtime-config tool returned an invalid result.")
+    result_body = {
+        name: value for name, value in result.items() if name != "resultSha256"
+    }
+    if hashlib.sha256(canonical_json_bytes(result_body)).hexdigest() != result["resultSha256"]:
+        fail("Topomare MFA runtime-config tool result self-digest is invalid.")
+    if raw != canonical_json_bytes(result) + b"\n":
+        fail("Topomare MFA runtime-config tool result bytes are not canonical.")
+    return result
 
 
 def validate_mfa_sender_compose_mounts(
@@ -1895,6 +2325,214 @@ def mfa_sender_receipt_command(args: argparse.Namespace) -> None:
     )
 
 
+def mfa_runtime_config_sync_command(args: argparse.Namespace) -> None:
+    if args.action == "plan":
+        if args.expected_plan_sha256 is not None:
+            fail("The plan action rejects --expected-plan-sha256.")
+        expected_plan_sha256 = None
+    else:
+        expected_plan_sha256 = args.expected_plan_sha256
+        if (
+            not isinstance(expected_plan_sha256, str)
+            or BARE_SHA256_RE.fullmatch(expected_plan_sha256) is None
+        ):
+            fail(
+                "The apply and rollback actions require one lowercase "
+                "64-hex --expected-plan-sha256."
+            )
+
+    repo_root = args.repo_root.resolve()
+    manifest_path = args.manifest.resolve()
+    payload, file_digest, release_env = verify_manifest(
+        manifest_path,
+        repo_root,
+        required_mode=args.mode,
+        expected_manifest_digest=args.manifest_sha256,
+    )
+    env_path = strict_account_env_path(repo_root, args.env_file)
+    account_values = parse_account_env(env_path)
+    project_name, session_id, binding_id, account_id = validate_account_env(
+        account_values
+    )
+    release_env["WABP_RELEASE_IMAGE_MANIFEST"] = str(manifest_path)
+    release_env["WABP_RELEASE_IMAGE_MANIFEST_SHA256"] = file_digest
+    release_env["WABP_RELEASE_MODE"] = payload["mode"]
+    release_env["WABP_RELEASE_SOURCE_COMMIT"] = payload["sourceCommit"]
+    release_env["WABP_MANAGED_RUNTIME_LAUNCH_MODE"] = "release"
+    release_env["BOT_ENV_FILE"] = env_path.name
+    release_env["COMPOSE_PROJECT_NAME"] = project_name
+    release_env["WHATSAPP_SESSION_ID"] = session_id
+    release_env["RUNTIME_BINDING_ID"] = binding_id
+    release_env["WHATSAPP_ACCOUNT_ID"] = account_id
+    environment = account_compose_environment(repo_root, release_env, account_values)
+
+    (
+        plan_host_directory,
+        plan_container_path,
+        plan_owner_uid,
+        plan_group_gid,
+    ) = validate_mfa_runtime_config_plan_host_path(
+        args.plan_file,
+        payload["mode"],
+        args.action,
+    )
+    approved_plan: dict[str, Any] | None = None
+    if args.action != "plan":
+        approved_plan = validate_private_mfa_runtime_config_plan(
+            args.plan_file,
+            plan_owner_uid,
+            plan_group_gid,
+            expected_plan_sha256,
+        )
+
+    receipt_host_path = Path(
+        required_account_value(
+            account_values, "TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_HOST_FILE"
+        )
+    )
+    if (
+        not receipt_host_path.is_absolute()
+        or os.path.normpath(str(receipt_host_path)) != str(receipt_host_path)
+    ):
+        fail(
+            "TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_HOST_FILE must be one "
+            "exact absolute path."
+        )
+    configuration = mfa_sender_configuration(
+        account_values,
+        receipt_host_path,
+        payload["mode"],
+        require_new_receipt=False,
+    )
+    rendered = render_and_validate_account_compose(
+        payload,
+        repo_root,
+        env_path,
+        project_name,
+        environment,
+        (session_id, binding_id, account_id),
+    )
+    validate_mfa_sender_compose_mounts(rendered, account_values)
+    release_receipt_sha256 = validate_existing_mfa_sender_receipt(
+        receipt_host_path,
+        configuration,
+        payload,
+        file_digest,
+    )
+
+    if approved_plan is not None:
+        if (
+            approved_plan["releaseEvidence"]["releaseReceiptSha256"]
+            != release_receipt_sha256
+        ):
+            fail(
+                "Topomare MFA runtime-config plan does not bind the installed "
+                "release receipt."
+            )
+
+    # Close the source/manifest check window before the only mutating boundary.
+    if git_head(repo_root) != payload["sourceCommit"]:
+        fail("Source HEAD changed while runtime-config sync was being verified.")
+    require_clean_checkout(repo_root)
+    _, current_manifest_bytes = load_manifest(manifest_path)
+    if sha256_digest(current_manifest_bytes) != file_digest:
+        fail("Release manifest changed while runtime-config sync was being verified.")
+    if compose_file_digests(repo_root) != payload["compose"]["fileSha256s"]:
+        fail("Canonical Compose files changed while runtime-config sync was being verified.")
+
+    mount_mode = "rw" if args.action == "plan" else "ro"
+    tool_arguments = [
+        "--mode",
+        args.action,
+        "--plan-file",
+        plan_container_path,
+    ]
+    if expected_plan_sha256 is not None:
+        tool_arguments.extend(
+            ["--expected-plan-sha256", expected_plan_sha256]
+        )
+    command = canonical_account_compose_argv(
+        repo_root,
+        env_path,
+        project_name,
+        profiles=["account-runtime"],
+        subcommand=[
+            "run",
+            "--rm",
+            "--no-deps",
+            "--pull",
+            "never",
+            "-T",
+            "--volume",
+            f"{plan_host_directory}:{MFA_RUNTIME_CONFIG_PLAN_ROOT}:{mount_mode}",
+            "bot",
+            "npm",
+            "run",
+            "--silent",
+            "config:sync-topomare-mfa-runtime-binding",
+            "--",
+            *tool_arguments,
+        ],
+    )
+    try:
+        completed = subprocess.run(
+            command,
+            cwd=repo_root,
+            env=environment,
+            capture_output=True,
+            check=False,
+        )
+    except OSError as error:
+        fail(f"Could not execute the private runtime-config sync container: {error}")
+    if completed.returncode != 0:
+        fail("The private Topomare MFA runtime-config sync container failed closed.")
+
+    result = validate_mfa_runtime_config_sync_result(
+        completed.stdout,
+        args.action,
+        expected_plan_sha256,
+        release_receipt_sha256,
+        approved_plan,
+    )
+    if args.action == "plan":
+        installed_plan = validate_private_mfa_runtime_config_plan(
+            args.plan_file,
+            plan_owner_uid,
+            plan_group_gid,
+            result["planSha256"],
+        )
+        if (
+            installed_plan["planSha256"] != result["planSha256"]
+            or installed_plan["releaseEvidence"]["releaseReceiptSha256"]
+            != release_receipt_sha256
+        ):
+            fail("Topomare MFA runtime-config plan/result digest mismatch.")
+        validate_mfa_runtime_config_sync_result(
+            completed.stdout,
+            args.action,
+            result["planSha256"],
+            release_receipt_sha256,
+            installed_plan,
+        )
+    else:
+        installed_plan = validate_private_mfa_runtime_config_plan(
+            args.plan_file,
+            plan_owner_uid,
+            plan_group_gid,
+            expected_plan_sha256,
+        )
+        if installed_plan != approved_plan:
+            fail("Topomare MFA runtime-config plan changed during the operation.")
+    if validate_existing_mfa_sender_receipt(
+        receipt_host_path,
+        configuration,
+        payload,
+        file_digest,
+    ) != release_receipt_sha256:
+        fail("Installed Topomare MFA release receipt changed during the operation.")
+    sys.stdout.buffer.write(canonical_json_bytes(result) + b"\n")
+
+
 def path_argument(value: str) -> Path:
     return Path(value)
 
@@ -2011,6 +2649,53 @@ def build_parser() -> argparse.ArgumentParser:
     mfa_sender_receipt.add_argument("--generated-at")
     mfa_sender_receipt.add_argument("--output", type=path_argument, required=True)
     mfa_sender_receipt.set_defaults(handler=mfa_sender_receipt_command)
+
+    mfa_runtime_config_sync = subparsers.add_parser(
+        "mfa-runtime-config-sync",
+        help=(
+            "Verify one exact release-managed MFA account runtime, then run "
+            "the narrow plan/apply/rollback RuntimeBindingConfig sync in a "
+            "bot-only one-shot container."
+        ),
+    )
+    mfa_runtime_config_sync.add_argument(
+        "--manifest", type=path_argument, required=True
+    )
+    mfa_runtime_config_sync.add_argument(
+        "--mode", choices=MODES, required=True
+    )
+    mfa_runtime_config_sync.add_argument(
+        "--manifest-sha256",
+        default=os.environ.get("WABP_RELEASE_IMAGE_MANIFEST_SHA256"),
+        help="Detached sha256:<64-hex> WABP image-manifest digest.",
+    )
+    mfa_runtime_config_sync.add_argument(
+        "--repo-root", type=path_argument, default=Path.cwd()
+    )
+    mfa_runtime_config_sync.add_argument(
+        "--env-file", type=path_argument, required=True
+    )
+    mfa_runtime_config_sync.add_argument(
+        "--action", choices=("plan", "apply", "rollback"), required=True
+    )
+    mfa_runtime_config_sync.add_argument(
+        "--plan-file",
+        type=path_argument,
+        required=True,
+        help=(
+            "Private host plan file. Production requires a direct child of "
+            f"{MFA_RUNTIME_CONFIG_PLAN_HOST_ROOT}; the wrapper mounts only its "
+            "0700 owner-1000 directory into the one-shot bot container."
+        ),
+    )
+    mfa_runtime_config_sync.add_argument(
+        "--expected-plan-sha256",
+        help=(
+            "Required lowercase 64-hex plan self-digest for apply/rollback; "
+            "rejected for plan."
+        ),
+    )
+    mfa_runtime_config_sync.set_defaults(handler=mfa_runtime_config_sync_command)
     return parser
 
 
