@@ -10418,7 +10418,7 @@ describe('official.community-events', () => {
 
   it('durably schedules recorded event artifact deletion and records confirmed, submitted, and rejected outcomes', async () => {
     vi.useFakeTimers();
-    vi.setSystemTime(new Date('2026-07-01T00:10:00.000Z'));
+    vi.setSystemTime(new Date('2026-07-11T01:00:00.000Z'));
     const rootDir = mkdtempSync(path.join(tmpdir(), 'events-db-'));
     try {
       await migratePluginDatabases({
@@ -10484,7 +10484,7 @@ describe('official.community-events', () => {
           db,
           event: getEvent(db, eventId)!,
           actor: { wid: 'operator@c.us', label: 'Operator' },
-          now: new Date('2026-07-11T01:00:00.000Z'),
+          now: new Date(),
           deleteMessage
         });
 
@@ -10552,13 +10552,13 @@ describe('official.community-events', () => {
         });
 
         const firstRetryAt = rows.find((row) => row.messageId === 'planned-message-1')?.deletionNextAttemptAt;
-        expect(firstRetryAt).toBe('2026-07-01T00:11:00.000Z');
+        expect(firstRetryAt).toBe('2026-07-11T01:01:00.000Z');
         const restartQueueAdd = vi.fn().mockResolvedValue(undefined);
-        vi.setSystemTime(new Date('2026-07-01T00:10:30.000Z'));
+        vi.setSystemTime(new Date('2026-07-11T01:00:30.000Z'));
         await expect(recoverEventCancellationArtifactJobs({
           ...hookContext,
           queue: { add: restartQueueAdd } as never
-        }, { now: new Date('2026-07-01T00:10:30.000Z') })).resolves.toBe(1);
+        }, { now: new Date('2026-07-11T01:00:30.000Z') })).resolves.toBe(1);
         expect(restartQueueAdd).toHaveBeenCalledWith(
           'plugin.job',
           expect.objectContaining({
@@ -10581,7 +10581,7 @@ describe('official.community-events', () => {
         });
         const secondRetryAt = listEventAnnouncementMessages(db, eventId)
           .find((row) => row.messageId === 'planned-message-1')?.deletionNextAttemptAt;
-        expect(secondRetryAt).toBe('2026-07-01T00:15:00.000Z');
+        expect(secondRetryAt).toBe('2026-07-11T01:05:00.000Z');
 
         vi.setSystemTime(new Date(secondRetryAt!));
         await hooks.onPluginJob?.({
@@ -10597,7 +10597,7 @@ describe('official.community-events', () => {
           .find((row) => row.messageId === 'planned-message-1')).toMatchObject({
           deletionStatus: 'unconfirmed',
           deletionAttemptCount: 3,
-          deletionFinalizedAt: '2026-07-01T00:15:00.000Z'
+          deletionFinalizedAt: '2026-07-11T01:05:00.000Z'
         });
         expect(listEventAnnouncementMessages(db, eventId)
           .filter((row) => row.kind === 'cancellation_notice')).toEqual([
@@ -10631,7 +10631,7 @@ describe('official.community-events', () => {
         expect(listEventAnnouncementMessages(db, eventId, { includeDeleted: true })
           .find((row) => row.messageId === 'planned-message-1')).toMatchObject({
           deletionStatus: 'confirmed',
-          deletedAt: '2026-07-01T00:15:00.000Z'
+          deletedAt: '2026-07-11T01:05:00.000Z'
         });
         expect(getEvent(db, eventId)).toMatchObject({
           eventStatus: 'cancelled',
