@@ -35,6 +35,7 @@ export interface FlowStep {
   privateOnly?: boolean | undefined;
   groupOnly?: boolean | undefined;
   skipOnSymbolInput?: boolean | undefined;
+  resolveSkippedInput?: ((input: FlowStepInputResolutionInput) => FlowStepInputHandlerResult | undefined) | undefined;
 }
 
 export interface FlowStepInputResolutionInput {

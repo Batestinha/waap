@@ -3386,6 +3386,17 @@ export function resolveFlowStepInput(
   }
 
   if (step.skipOnSymbolInput && isSymbolOnlyFlowInput(normalized)) {
+    const skipResolution = step.resolveSkippedInput?.({ definition, state, step, input: normalized, message });
+    if (skipResolution?.status === 'error') {
+      return {
+        status: 'error',
+        state: preserveInitialPromptDelivery(state, skipResolution.state ?? state),
+        reply: skipResolution.reply
+      };
+    }
+    if (skipResolution?.status === 'use-value') {
+      return recordStepAndAdvance(definition, state, step, skipResolution.value);
+    }
     return recordStepAndAdvance(definition, state, step, step.kind === 'choice' ? [] : null);
   }
 

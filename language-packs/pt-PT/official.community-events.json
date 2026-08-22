@@ -90,7 +90,7 @@
   "official.community-events.flow.profile": "Que tipo de evento?",
   "official.community-events.flow.spanKind": "É uma saída de um dia ou um evento de vários dias?",
   "official.community-events.flow.endDate": "Em que data termina o evento? (por exemplo: 2026-07-13)",
-  "official.community-events.flow.endTime": "A que horas termina o evento? (por exemplo: 18:30)",
+  "official.community-events.flow.endTime": "A que horas termina o evento? (opcional; por omissão: 23:59; por exemplo: 18:30)",
   "official.community-events.flow.endInvalid": "Um evento de vários dias deve durar pelo menos 24 horas e no máximo 30 dias decorridos. Verifica a data e a hora de fim.",
   "official.community-events.span.dayTrip": "Saída de um dia",
   "official.community-events.span.multiDay": "Evento de vários dias",

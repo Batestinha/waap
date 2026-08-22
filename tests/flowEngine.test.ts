@@ -242,6 +242,49 @@ describe('flow step resolution', () => {
     });
   });
 
+  it('lets symbol-only skips validate and normalize their stored value', () => {
+    const optionalDefinition: FlowDefinition = {
+      ...definition,
+      initialStepId: 'optional',
+      steps: {
+        optional: {
+          id: 'optional',
+          kind: 'text',
+          prompt: 'Optional',
+          nextStepId: 'confirm',
+          skipOnSymbolInput: true,
+          resolveSkippedInput: ({ state: current }) => current.data.allowSkip === true
+            ? { status: 'use-value', value: 'default-value' }
+            : { status: 'error', reply: 'Cannot skip this value.' }
+        },
+        confirm: definition.steps.confirm!
+      }
+    };
+
+    expect(resolveFlowStepInput(optionalDefinition, {
+      currentStepId: 'optional',
+      history: [],
+      data: {}
+    }, '-')).toMatchObject({
+      status: 'error',
+      reply: 'Cannot skip this value.'
+    });
+    expect(resolveFlowStepInput(optionalDefinition, {
+      currentStepId: 'optional',
+      history: [],
+      data: { allowSkip: true }
+    }, '---')).toMatchObject({
+      status: 'continue',
+      state: {
+        currentStepId: 'confirm',
+        data: {
+          allowSkip: true,
+          optional: 'default-value'
+        }
+      }
+    });
+  });
+
   it('presents a private multi-choice FlowEngine step as submitted numbered text', async () => {
     const fixture = createChoiceFlowEngineFixture();
     const choiceDefinition: FlowDefinition = {

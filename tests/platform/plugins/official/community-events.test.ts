@@ -1655,6 +1655,38 @@ describe('official.community-events', () => {
       now: () => now
     });
     expect(resumed.initialStepId).toBe('confirm-climbing');
+
+    const invalidInitialData = eventInitialFlowData([profile], {
+      profileId: profile.id,
+      answers: {
+        place: 'Sintra',
+        startDate: '2026-07-11',
+        startTime: '09:30',
+        style: 'Bouldering'
+      },
+      spanKind: 'multi_day',
+      endLocalDate: '2026-08-20'
+    }, {
+      timezone: 'Europe/Lisbon',
+      locale: 'en',
+      now
+    });
+    const invalidDefinition = createEventFlowDefinition({
+      t: eventFlowTestT,
+      profiles: [profile],
+      timezone: 'Europe/Lisbon',
+      locale: 'en',
+      initialData: invalidInitialData,
+      now: () => now
+    });
+    expect(resolveFlowStepInput(invalidDefinition, {
+      currentStepId: invalidDefinition.initialStepId,
+      history: [],
+      data: invalidInitialData
+    }, '-')).toMatchObject({
+      status: 'error',
+      reply: 'official.community-events.flow.endInvalid'
+    });
   });
 
   it('lets event creators skip optional choice and date questions with symbol-only replies', () => {
@@ -1904,6 +1936,75 @@ describe('official.community-events', () => {
         calendar: { ...profile.calendar, durationMinutes: 24 * 60 }
       }]
     }).eventProfiles[0]?.calendar.durationMinutes).toBe(1439);
+  });
+
+  it('lets event creators skip the optional multi-day end time with a symbol-only reply', () => {
+    const baseProfile = parseEventsConfig({}).eventProfiles[0]!;
+    const profile = parseEventsConfig({
+      eventProfiles: [{
+        ...baseProfile,
+        optionalPromptSuffix: 'Use a symbol to skip.'
+      }]
+    }).eventProfiles[0]!;
+    const now = new Date('2026-06-27T00:00:00.000Z');
+    const initialData = eventInitialFlowData([profile], {
+      profileId: profile.id,
+      answers: {
+        place: 'Sintra',
+        startDate: '2026-07-11',
+        startTime: '09:30',
+        style: 'Bouldering'
+      },
+      spanKind: 'multi_day',
+      endLocalDate: '2026-07-12'
+    }, {
+      timezone: 'Europe/Lisbon',
+      locale: 'en',
+      now
+    });
+    const definition = createEventFlowDefinition({
+      t: eventFlowTestT,
+      profiles: [profile],
+      timezone: 'Europe/Lisbon',
+      locale: 'en',
+      initialData,
+      now: () => now
+    });
+
+    expect(definition.initialStepId).toBe('end-time-climbing');
+    expect(definition.steps['end-time-climbing']).toMatchObject({
+      kind: 'text',
+      skipOnSymbolInput: true,
+      prompt: 'official.community-events.flow.endTime\nUse a symbol to skip.'
+    });
+
+    const skipped = resolveFlowStepInput(definition, {
+      currentStepId: definition.initialStepId,
+      history: [],
+      data: initialData
+    }, '-');
+    expect(skipped.status).toBe('continue');
+    if (skipped.status !== 'continue') return;
+    expect(skipped.state.currentStepId).toBe('confirm-climbing');
+    expect(skipped.state.data['end-time-climbing']).toBeNull();
+
+    const answers = eventFlowAnswers({ state: skipped.state } as any, profile, 'Europe/Lisbon', 'en');
+    expect(answers).toMatchObject({
+      spanKind: 'multi_day',
+      endLocalDate: '2026-07-12',
+      endLocalTime: '23:59'
+    });
+    expect(answers?.endsAt.toISOString()).toBe('2026-07-12T22:59:00.000Z');
+
+    const resumed = createEventFlowDefinition({
+      t: eventFlowTestT,
+      profiles: [profile],
+      timezone: 'Europe/Lisbon',
+      locale: 'en',
+      initialData: skipped.state.data,
+      now: () => now
+    });
+    expect(resumed.initialStepId).toBe('confirm-climbing');
   });
 
   it('hydrates past dates only for updates and binds them to the completion warning', () => {
