@@ -49,7 +49,7 @@ describe('FlowEngine scope disambiguation contract', () => {
       { label: 'Beta', value: 'beta' },
       { label: 'Other conversations', value: 'other' }
     ]);
-    expect(step.maxSelectionsForState?.(state)).toBe(3);
+    expect(step.maxSelectionsForState?.(state)).toBe(4);
 
     const subset = resolveFlowStepInput(definition, {
       ...state,

@@ -107,6 +107,46 @@ describe('ChatArchiveExportService', () => {
     expect(listMessages).not.toHaveBeenCalled();
   });
 
+  it('loads the complete retained transcript when explicitly requested without truncation', async () => {
+    const listMessages = vi.fn(async () => [message('complete retained row')]);
+    const archive = {
+      listChats: vi.fn(async () => [{ chatId: 'group@g.us', chatDisplayName: 'Launch Group' }]),
+      measureMessages: vi.fn(async () => ({ messageCount: 20_001, bodyCharacterCount: 500_000 })),
+      listMessages
+    };
+    const service = new ChatArchiveExportService(
+      archive as never,
+      { canReadChat: vi.fn(async () => true) } as never
+    );
+
+    await expect(service.exportChat({
+      actorWid: 'member@c.us',
+      chatId: 'group@g.us',
+      format: 'json',
+      fullTranscript: true
+    })).resolves.toMatchObject({
+      filename: 'launch-group-archive.json',
+      coverage: { completeness: 'complete' }
+    });
+    expect(listMessages).toHaveBeenCalledWith(expect.objectContaining({
+      chatId: 'group@g.us',
+      order: 'asc'
+    }));
+  });
+
+  it('rejects conflicting full-transcript and bounded-message options', async () => {
+    const service = new ChatArchiveExportService(
+      {} as never,
+      { canReadChat: vi.fn(async () => true) } as never
+    );
+    await expect(service.exportChat({
+      actorWid: 'member@c.us',
+      chatId: 'group@g.us',
+      fullTranscript: true,
+      maxMessages: 100
+    })).rejects.toThrow('cannot also set maxMessages');
+  });
+
   it('keeps the newest bounded rows and records exact partial coverage when truncating oldest messages', async () => {
     const archived = ['zero', 'one', 'two', 'three'].map((bodyText, index) => message(bodyText, {
       searchDocumentId: `search-${index}`,

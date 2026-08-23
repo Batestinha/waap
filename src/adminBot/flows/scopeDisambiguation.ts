@@ -13,6 +13,7 @@ export interface FlowScopeDisambiguationInput {
   choicesForState(state: FlowState): FlowScopeChoice[];
   selection?: 'single' | 'multiple' | undefined;
   allOption?: { id: string; label: string } | undefined;
+  allOptionLabelForState?: ((state: FlowState) => string) | undefined;
   nextStepId?: string | undefined;
   terminal?: boolean | undefined;
   privateOnly?: boolean | undefined;
@@ -60,7 +61,7 @@ export function withFlowScopeDisambiguation(
           const choices = normalizedScopeChoices(input.choicesForState(state));
           return [
             ...(allOption ? [{
-              label: allOption.label,
+              label: input.allOptionLabelForState?.(state) ?? allOption.label,
               value: allOption.id,
               exclusive: true as const
             }] : []),
@@ -72,7 +73,7 @@ export function withFlowScopeDisambiguation(
         },
         minSelections: 1,
         maxSelectionsForState: (state) => selection === 'multiple'
-          ? Math.max(1, normalizedScopeChoices(input.choicesForState(state)).length)
+          ? Math.max(1, normalizedScopeChoices(input.choicesForState(state)).length + (allOption ? 1 : 0))
           : 1,
         ...(nextStepId ? { nextStepId } : {}),
         ...(input.privateOnly ? { privateOnly: true } : {}),

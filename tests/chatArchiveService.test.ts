@@ -2307,6 +2307,38 @@ describe('ChatArchiveService', () => {
     }));
   });
 
+  it('counts every matching row per selected chat without a result limit', async () => {
+    const groupBy = vi.fn(async () => [
+      { chatId: 'launch@g.us', _count: { chatId: 137 } },
+      { chatId: 'ops@g.us', _count: { chatId: 4 } }
+    ]);
+    const service = new ChatArchiveService({
+      waMessageSearchDocument: { groupBy }
+    } as never, 'test-bot', { runtimeBindingId: 'runtime-1' });
+
+    await expect(service.searchHitCounts({
+      query: 'incident report',
+      chatIds: ['launch@g.us', 'ops@g.us']
+    })).resolves.toEqual([
+      { chatId: 'launch@g.us', count: 137 },
+      { chatId: 'ops@g.us', count: 4 }
+    ]);
+
+    expect(groupBy).toHaveBeenCalledWith(expect.objectContaining({
+      by: ['chatId'],
+      _count: { chatId: true },
+      orderBy: { chatId: 'asc' },
+      where: expect.objectContaining({
+        runtimeBindingId: 'runtime-1',
+        redactedAt: null,
+        AND: expect.arrayContaining([
+          { searchText: { contains: 'incident report', mode: 'insensitive' } },
+          { chatId: { in: ['launch@g.us', 'ops@g.us'] } }
+        ])
+      })
+    }));
+  });
+
   it('pages newest archive messages with a snapshot-bound immutable key and id cursor', async () => {
     const asOf = new Date('2026-06-12T12:00:00.000Z');
     const sameTimestamp = new Date('2026-06-12T10:00:00.000Z');

@@ -91,6 +91,12 @@ export interface ChatArchiveExportInput {
    */
   maxMessages?: number | undefined;
   /**
+   * Requests the complete retained transcript without the ordinary synchronous
+   * message-count ceiling. Render-size and delivery-size safety checks still
+   * fail closed; this option never truncates the transcript.
+   */
+  fullTranscript?: boolean | undefined;
+  /**
    * `truncate_oldest` keeps the newest messages; `truncate_newest` keeps the oldest.
    * With `maxBytes`, `truncate_oldest` also removes the oldest messages until the
    * one rendered document fits. The default is `reject`, which never silently
@@ -427,7 +433,12 @@ export class ChatArchiveExportService {
     }
 
     const format = input.format ?? 'pdf';
-    const maxMessages = normalizedExportMaxMessages(input.maxMessages);
+    if (input.fullTranscript && input.maxMessages !== undefined) {
+      throw new TypeError('A full transcript export cannot also set maxMessages.');
+    }
+    const maxMessages = input.fullTranscript
+      ? Number.MAX_SAFE_INTEGER
+      : normalizedExportMaxMessages(input.maxMessages);
     const overflowStrategy = normalizedOverflowStrategy(input.overflowStrategy);
     const [chat] = await this.archive.listChats({ chatIds: [input.chatId], includeExpired: false });
     const chatTitle = chat?.chatDisplayName || chat?.groupDisplayName || input.chatId;

@@ -5418,9 +5418,7 @@ describe('operator console', () => {
       invocation: 'either',
       conversation: 'group_ack_then_private'
     });
-    expect(byCommand.get('/chatarchive search')).toMatchObject({
-      usage: '/chatarchive search [exact group title] search string'
-    });
+    expect(byCommand.has('/chatarchive search')).toBe(false);
     expect(byCommand.has('/archive export')).toBe(false);
     expect(byCommand.has('/history fetch')).toBe(false);
     expect(byCommand.get('/om revoke')).toMatchObject({

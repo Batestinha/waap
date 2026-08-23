@@ -167,6 +167,11 @@ export interface ChatArchiveSearchInput {
   now?: Date | undefined;
 }
 
+export interface ChatArchiveSearchHitCount {
+  chatId: string;
+  count: number;
+}
+
 export interface ChatArchiveListMessagesInput {
   query?: string | undefined;
   mode?: ChatArchiveSearchMode | undefined;
@@ -1427,18 +1432,53 @@ export class ChatArchiveService {
   }
 
   async search(input: ChatArchiveSearchInput): Promise<ChatArchiveSearchResult[]> {
+    const where = await this.searchWhere(input);
+    if (!where) {
+      return [];
+    }
+
+    const rows = await this.db.waMessageSearchDocument.findMany({
+      where,
+      include: archiveRowInclude(),
+      orderBy: {
+        timestamp: 'desc'
+      },
+      take: clampLimit(input.limit)
+    });
+
+    return this.withAuthorIdentities(rows.map(toSearchResult), stateAsOf(input.until, input.now));
+  }
+
+  async searchHitCounts(input: ChatArchiveSearchInput): Promise<ChatArchiveSearchHitCount[]> {
+    const where = await this.searchWhere(input);
+    if (!where) {
+      return [];
+    }
+    const rows = await this.db.waMessageSearchDocument.groupBy({
+      by: ['chatId'],
+      where,
+      _count: { chatId: true },
+      orderBy: { chatId: 'asc' }
+    });
+    return rows.map((row) => ({
+      chatId: row.chatId,
+      count: row._count.chatId
+    }));
+  }
+
+  private async searchWhere(
+    input: ChatArchiveSearchInput
+  ): Promise<Prisma.WaMessageSearchDocumentWhereInput | null> {
     const query = normalizeBodyText(input.query);
     if (!query) {
-      return [];
+      return null;
     }
-
     const chatIdFilter = await this.resolveSearchChatIds(input);
     if (chatIdFilter.kind === 'none') {
-      return [];
+      return null;
     }
     const communityRootExclusion = await this.communityRootGroupSearchPredicate(input);
-
-    const where: Prisma.WaMessageSearchDocumentWhereInput = {
+    return {
       runtimeBindingId: this.runtimeBindingId,
       redactedAt: null,
       AND: [
@@ -1452,17 +1492,6 @@ export class ChatArchiveService {
         ...(input.until ? [{ timestamp: { lt: input.until } }] : [])
       ]
     };
-
-    const rows = await this.db.waMessageSearchDocument.findMany({
-      where,
-      include: archiveRowInclude(),
-      orderBy: {
-        timestamp: 'desc'
-      },
-      take: clampLimit(input.limit)
-    });
-
-    return this.withAuthorIdentities(rows.map(toSearchResult), stateAsOf(input.until, input.now));
   }
 
   async listMessages(input: ChatArchiveListMessagesInput = {}): Promise<ChatArchiveSearchResult[]> {
