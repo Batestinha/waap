@@ -40,6 +40,21 @@ describe('legacy Gallery source retirement', () => {
       .toThrow(/does not exactly project/u);
   });
 
+  it('accepts an actor identity enrichment only after independent address resolution', async () => {
+    const store = await galleryStoreFixture();
+    const record = legacyRecord();
+    const { actorIdentityId: _actorIdentityId, ...value } = record.valueJson;
+    record.valueJson = value as ReturnType<typeof legacyBatch>;
+
+    expect(() => inspectExactLegacySource([record], [store]))
+      .toThrow(/identity enrichment is not independently verified/u);
+    expect(inspectExactLegacySource(
+      [record],
+      [store],
+      new Map([[record.id, 'identity-1']])
+    )).toMatchObject({ recordId: record.id });
+  });
+
   it('rejects nonterminal or ambiguous legacy prefixes', async () => {
     const store = await galleryStoreFixture();
     const nonterminal = legacyRecord();

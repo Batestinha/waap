@@ -144,7 +144,8 @@ export async function retireLegacyGallerySource(input: {
        ORDER BY id
        FOR UPDATE
     `);
-    const state = inspectExactLegacySource(records, stores);
+    const verifiedActorIdentityIds = await verifyActorIdentityEnrichments(tx, records);
+    const state = inspectExactLegacySource(records, stores, verifiedActorIdentityIds);
     const planSha256 = planDigest(state);
     if (input.mode === 'dry-run') return state;
     if (planSha256 !== input.expectedPlanSha256) {
@@ -208,7 +209,8 @@ export async function retireLegacyGallerySource(input: {
 
 export function inspectExactLegacySource(
   records: readonly LegacyPluginDataRow[],
-  stores: readonly GalleryStore[]
+  stores: readonly GalleryStore[],
+  verifiedActorIdentityIds: ReadonlyMap<string, string> = new Map()
 ): InspectedLegacySource {
   if (records.length !== 1 || !records[0]?.key.startsWith('upload-batch:')) {
     throw new LegacyGallerySourceRetirementError(
@@ -217,6 +219,12 @@ export function inspectExactLegacySource(
   }
   const record = records[0];
   const batch = legacyBatchSchema.parse(record.valueJson);
+  const actorIdentityId = batch.actorIdentityId ?? verifiedActorIdentityIds.get(record.id) ?? null;
+  if (actorIdentityId === null) {
+    throw new LegacyGallerySourceRetirementError(
+      'The legacy Gallery actor identity enrichment is not independently verified.'
+    );
+  }
   if (!TERMINAL_BATCH_STATUSES.has(batch.status)) {
     throw new LegacyGallerySourceRetirementError(
       'The legacy Gallery upload batch is not terminal.'
@@ -237,7 +245,7 @@ export function inspectExactLegacySource(
             'A legacy Gallery import receipt diverges from its source row.'
           );
         }
-        const projection = readAndVerifyTerminalProjection(database, batch);
+        const projection = readAndVerifyTerminalProjection(database, batch, actorIdentityId);
         receiptMatches.push({ accountId: store.accountId, receipt, projection });
       }
       database.exec('COMMIT;');
@@ -324,7 +332,11 @@ async function discoverSchema010GalleryStores(galleryRoot: string): Promise<Gall
   return stores;
 }
 
-function readAndVerifyTerminalProjection(database: DatabaseSync, batch: z.infer<typeof legacyBatchSchema>): unknown {
+function readAndVerifyTerminalProjection(
+  database: DatabaseSync,
+  batch: z.infer<typeof legacyBatchSchema>,
+  actorIdentityId: string
+): unknown {
   const row = database.prepare(
     'SELECT * FROM gallery_upload_batches WHERE id = ? AND scope_id = ?'
   ).get(batch.id, batch.scopeId) as Record<string, unknown> | undefined;
@@ -345,7 +357,7 @@ function readAndVerifyTerminalProjection(database: DatabaseSync, batch: z.infer<
     chat_id: normalizeWid(batch.groupWid ?? batch.chatId),
     collection_chat_id: normalizeWid(batch.groupWid ?? batch.chatId),
     actor_wid: normalizeWid(batch.actorWid),
-    actor_identity_id: batch.actorIdentityId ?? null,
+    actor_identity_id: actorIdentityId,
     piwigo_linked_wid: batch.piwigoLinkedWid ? normalizeWid(batch.piwigoLinkedWid) : null,
     actor_label: batch.actorLabel,
     onde: batch.onde,
@@ -422,6 +434,38 @@ function readAndVerifyTerminalProjection(database: DatabaseSync, batch: z.infer<
     );
   }
   return { batch: expectedBatch, files: expectedFiles };
+}
+
+async function verifyActorIdentityEnrichments(
+  tx: Prisma.TransactionClient,
+  records: readonly LegacyPluginDataRow[]
+): Promise<ReadonlyMap<string, string>> {
+  const verified = new Map<string, string>();
+  for (const record of records) {
+    const batch = legacyBatchSchema.parse(record.valueJson);
+    if (batch.actorIdentityId) continue;
+    const addresses = uniqueStrings([batch.actorWid, ...(batch.actorAliases ?? [])]);
+    if (addresses.length === 0) {
+      throw new LegacyGallerySourceRetirementError(
+        'The legacy Gallery actor has no durable address evidence.'
+      );
+    }
+    const candidates = await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+      SELECT DISTINCT identity.id
+        FROM "WaIdentity" AS identity
+        LEFT JOIN "WaIdentityAlias" AS alias ON alias."identityId" = identity.id
+       WHERE lower(identity.wid) IN (${Prisma.join(addresses)})
+          OR lower(alias.wid) IN (${Prisma.join(addresses)})
+       ORDER BY identity.id
+    `);
+    if (candidates.length !== 1 || !STABLE_ID.test(candidates[0]!.id)) {
+      throw new LegacyGallerySourceRetirementError(
+        'The legacy Gallery actor address does not resolve to one stable WABP identity.'
+      );
+    }
+    verified.set(record.id, candidates[0]!.id);
+  }
+  return verified;
 }
 
 function planDigest(state: InspectedLegacySource): string {
