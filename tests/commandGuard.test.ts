@@ -161,7 +161,7 @@ describe('CommandGuard community scope authorization', () => {
     });
   });
 
-  it('uses the inherited community scope for group commands', async () => {
+  it('disambiguates inherited and physical scopes for group commands', async () => {
     const db = {
       groupRegistry: {
         findUnique: vi.fn(async ({ where }: {
@@ -199,11 +199,13 @@ describe('CommandGuard community scope authorization', () => {
       plane: 'group_operation',
       mutation: 'none'
     }))).resolves.toMatchObject({
-      allowed: true,
-      scopeId: 'community-scope',
-      groupId: 'child-group',
-      groupWid: 'child@g.us',
-      managementMode: 'MANAGE'
+      allowed: false,
+      privateManagedTargetSelection: {
+        choices: [
+          { id: 'community-scope', scopeId: 'community-scope' },
+          { id: 'child-scope', scopeId: 'child-scope' }
+        ]
+      }
     });
   });
 });

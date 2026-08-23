@@ -340,42 +340,45 @@ export class IdentityAccessService {
     const sourceKind =
       input.isAdmin || input.isSuperAdmin ? KnownAccessSourceKind.MANAGED_GROUP_ADMIN : KnownAccessSourceKind.MANAGED_GROUP_MEMBER;
     const plane = input.isAdmin || input.isSuperAdmin ? KnownAccessPlane.GROUP_ADMIN : KnownAccessPlane.GROUP_MEMBER;
-    const scopeId = group.scopes[0]?.scopeId;
+    const scopeIds = group.scopes.length > 0
+      ? uniqueStrings(group.scopes.map((scope) => scope.scopeId))
+      : [undefined];
+    for (const scopeId of scopeIds) {
+      const existing = await this.db.identityAccessRecord.findFirst({
+        where: {
+          identityId: identity.id,
+          plane,
+          sourceKind,
+          runtimeBindingId: this.runtimeBindingId,
+          groupId: group.id,
+          scopeId: scopeId ?? null
+        }
+      });
 
-    const existing = await this.db.identityAccessRecord.findFirst({
-      where: {
-        identityId: identity.id,
-        plane,
-        sourceKind,
-        runtimeBindingId: this.runtimeBindingId,
-        groupId: group.id,
-        scopeId: scopeId ?? null
+      if (existing) {
+        await this.db.identityAccessRecord.update({
+          where: { id: existing.id },
+          data: {
+            active: true,
+            lastSeenAt: new Date()
+          }
+        });
+        continue;
       }
-    });
 
-    if (existing) {
-      await this.db.identityAccessRecord.update({
-        where: { id: existing.id },
+      await this.db.identityAccessRecord.create({
         data: {
+          runtimeBindingId: this.runtimeBindingId,
+          identityId: identity.id,
+          plane,
+          sourceKind,
+          groupId: group.id,
+          scopeId: scopeId ?? null,
           active: true,
           lastSeenAt: new Date()
         }
       });
-      return;
     }
-
-    await this.db.identityAccessRecord.create({
-      data: {
-        runtimeBindingId: this.runtimeBindingId,
-        identityId: identity.id,
-        plane,
-        sourceKind,
-        groupId: group.id,
-        scopeId: scopeId ?? null,
-        active: true,
-        lastSeenAt: new Date()
-      }
-    });
   }
 
   async syncManagedGroupParticipants(chatId: string, participants: GroupParticipant[]): Promise<number> {
@@ -388,30 +391,34 @@ export class IdentityAccessService {
     }
 
     const now = new Date();
-    const scopeId = group.scopes[0]?.scopeId;
+    const scopeIds = group.scopes.length > 0
+      ? uniqueStrings(group.scopes.map((scope) => scope.scopeId))
+      : [undefined];
     const currentIdentityIds: string[] = [];
     for (const participant of participants) {
       const identity = await this.identityAddresses.ensureIdentity(participant.wid, participant.displayName);
       currentIdentityIds.push(identity.id);
       const isAdmin = participant.isAdmin || participant.isSuperAdmin;
-      await this.rememberAccessRecord({
-        identityId: identity.id,
-        plane: isAdmin ? KnownAccessPlane.GROUP_ADMIN : KnownAccessPlane.GROUP_MEMBER,
-        sourceKind: isAdmin ? KnownAccessSourceKind.MANAGED_GROUP_ADMIN : KnownAccessSourceKind.MANAGED_GROUP_MEMBER,
-        groupId: group.id,
-        scopeId: scopeId ?? undefined
-      });
-      await this.db.identityAccessRecord.updateMany({
-        where: {
+      for (const scopeId of scopeIds) {
+        await this.rememberAccessRecord({
           identityId: identity.id,
-          runtimeBindingId: this.runtimeBindingId,
+          plane: isAdmin ? KnownAccessPlane.GROUP_ADMIN : KnownAccessPlane.GROUP_MEMBER,
+          sourceKind: isAdmin ? KnownAccessSourceKind.MANAGED_GROUP_ADMIN : KnownAccessSourceKind.MANAGED_GROUP_MEMBER,
           groupId: group.id,
-          scopeId: scopeId ?? null,
-          sourceKind: isAdmin ? KnownAccessSourceKind.MANAGED_GROUP_MEMBER : KnownAccessSourceKind.MANAGED_GROUP_ADMIN,
-          active: true
-        },
-        data: { active: false, lastSeenAt: now }
-      });
+          scopeId: scopeId ?? undefined
+        });
+        await this.db.identityAccessRecord.updateMany({
+          where: {
+            identityId: identity.id,
+            runtimeBindingId: this.runtimeBindingId,
+            groupId: group.id,
+            scopeId: scopeId ?? null,
+            sourceKind: isAdmin ? KnownAccessSourceKind.MANAGED_GROUP_MEMBER : KnownAccessSourceKind.MANAGED_GROUP_ADMIN,
+            active: true
+          },
+          data: { active: false, lastSeenAt: now }
+        });
+      }
     }
 
     await this.db.identityAccessRecord.updateMany({
@@ -644,6 +651,10 @@ export class IdentityAccessService {
       }
     };
   }
+}
+
+function uniqueStrings(values: string[]): string[] {
+  return [...new Set(values.map((value) => value.trim()).filter(Boolean))];
 }
 
 function fromDbPlane(plane: KnownAccessPlane): AccessPlane {

@@ -218,6 +218,8 @@ export const CORE_EN_MESSAGES: MessageCatalog = {
   'archive.search.resultLine': '{index}. {chat} · {timestamp} · {author}: {snippet}',
   'archive.search.more': '{count} additional match(es) are available in the selectable archives.',
 
+  'guard.scopeQuestion': 'Which scope should I use for this command?',
+
   'access.usageInspect': 'Usage: /am inspect @user|wid',
   'access.usageSources': 'Usage: /am sources @user|wid',
   'access.usageExplain': 'Usage: /am explain @user|wid [scopeId]',

@@ -2,6 +2,10 @@ import { z } from 'zod';
 import { FlowSessionStatus } from '@prisma/client';
 import { FlowEngine, type FlowPromptLock } from '../flows/flowEngine';
 import type { FlowDefinition, FlowState } from '../flows/flowTypes';
+import {
+  flowScopeSelection,
+  withFlowScopeDisambiguation
+} from '../flows/scopeDisambiguation';
 import { parseCommand, type ParsedCommand } from './commandParser';
 import type { PrivateManagedTargetSelection } from './commandGuard';
 import { messageActorSchema, type MessageActor } from '../../platform/identity/messageActor';
@@ -31,7 +35,8 @@ const pendingSelectionSchema = z.object({
   commandFailedText: z.string().min(1),
   choices: z.array(z.object({
     id: z.string().min(1),
-    label: z.string().min(1)
+    label: z.string().min(1),
+    scopeId: z.string().min(1)
   })).min(2),
   actor: messageActorSchema,
   message: z.object({
@@ -79,6 +84,7 @@ export interface PrivateManagedTargetFlowExecutionInput {
   actor: MessageActor;
   command: ParsedCommand;
   privateManagedTargetId: string;
+  scopeId: string;
 }
 
 export class PrivateManagedTargetFlow {
@@ -96,13 +102,10 @@ export class PrivateManagedTargetFlow {
   }
 
   async start(input: PrivateManagedTargetFlowStartInput): Promise<void> {
-    if (input.message.context !== 'private') {
-      throw new Error('Private managed target selection requires a private chat.');
-    }
     const pending = pendingSelectionSchema.parse({
       commandBody: input.command.rawBody,
       commandMentions: input.command.mentions,
-      question: input.t('core.guard.privateManagedTargetQuestion', {
+      question: input.selection.question ?? input.t('core.guard.privateManagedTargetQuestion', {
         command: commandInvocationName(input.command)
       }),
       commandFailedText: input.t('core.router.commandFailed'),
@@ -141,8 +144,8 @@ export class PrivateManagedTargetFlow {
       return true;
     }
     const parsed = pendingSelectionSchema.safeParse(snapshot.state.data.pending);
-    const selectedTargetId = selectedTargetIdFromState(snapshot.state);
-    if (!parsed.success || !selectedTargetId) {
+    const selected = selectedTargetFromState(snapshot.state);
+    if (!parsed.success || !selected) {
       const fallbackChatId = parsed.success ? parsed.data.message.chatId : snapshot.chatId;
       const fallbackText = parsed.success ? parsed.data.commandFailedText : this.fallbackT('core.router.commandFailed');
       if (!await this.flowEngine.acknowledgePromptLock(lock.flowPromptId)) {
@@ -174,7 +177,8 @@ export class PrivateManagedTargetFlow {
       message: restoreMessage(parsed.data),
       actor: parsed.data.actor,
       command,
-      privateManagedTargetId: selectedTargetId
+      privateManagedTargetId: selected.id,
+      scopeId: selected.scopeId
     });
     return true;
   }
@@ -182,29 +186,34 @@ export class PrivateManagedTargetFlow {
 
 function privateManagedTargetFlowDefinition(t: TranslateFn): FlowDefinition {
   const fallbackPrompt = t('core.guard.privateManagedTargetQuestion', { command: '' });
-  return {
+  const definition: FlowDefinition = {
     flowType: PRIVATE_MANAGED_TARGET_FLOW_TYPE,
     t,
-    initialStepId: PRIVATE_MANAGED_TARGET_STEP_ID,
-    context: 'private',
+    initialStepId: 'deferred-command',
+    context: 'either',
     timeoutMinutes: 10,
     completionReply: false,
     steps: {
-      [PRIVATE_MANAGED_TARGET_STEP_ID]: {
-        id: PRIVATE_MANAGED_TARGET_STEP_ID,
-        kind: 'choice',
+      'deferred-command': {
+        id: 'deferred-command',
+        kind: 'text',
         prompt: fallbackPrompt,
-        promptForState: (state) => pendingSelection(state)?.question ?? fallbackPrompt,
-        optionsForState: (state) => (pendingSelection(state)?.choices ?? []).map((choice) => ({
-          label: choice.label,
-          value: choice.id
-        })),
-        minSelections: 1,
-        maxSelections: 1,
         privateOnly: true
       }
     }
   };
+  return withFlowScopeDisambiguation(definition, {
+    stepId: PRIVATE_MANAGED_TARGET_STEP_ID,
+    prompt: fallbackPrompt,
+    promptForState: (state) => pendingSelection(state)?.question ?? fallbackPrompt,
+    choicesForState: (state) => (pendingSelection(state)?.choices ?? []).map((choice) => ({
+      id: choice.id,
+      label: choice.label,
+      scopeIds: [choice.scopeId]
+    })),
+    terminal: true,
+    privateOnly: false
+  });
 }
 
 function pendingSelection(state: FlowState): PendingSelection | undefined {
@@ -212,12 +221,13 @@ function pendingSelection(state: FlowState): PendingSelection | undefined {
   return parsed.success ? parsed.data : undefined;
 }
 
-function selectedTargetIdFromState(state: FlowState): string | undefined {
-  const value = state.data[PRIVATE_MANAGED_TARGET_STEP_ID];
-  if (!Array.isArray(value) || value.length !== 1 || typeof value[0] !== 'string') {
+function selectedTargetFromState(state: FlowState): PendingSelection['choices'][number] | undefined {
+  const pending = pendingSelection(state);
+  if (!pending) {
     return undefined;
   }
-  return value[0];
+  const selectedId = flowScopeSelection(privateManagedTargetFlowDefinition(() => ''), state)?.choiceIds[0];
+  return pending.choices.find((choice) => choice.id === selectedId);
 }
 
 function commandInvocationName(command: ParsedCommand): string {

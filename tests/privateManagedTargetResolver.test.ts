@@ -119,8 +119,8 @@ describe('PrivateManagedTargetResolver', () => {
       'scope-beta:community@g.us'
     ]);
     expect(privateManagedTargetSelection(targets).choices).toEqual([
-      { id: 'scope-alpha:community@g.us', label: 'Neighbourhood — Alpha Group' },
-      { id: 'scope-beta:community@g.us', label: 'Neighbourhood — Beta Group' }
+      { id: 'scope-alpha:community@g.us', label: 'Neighbourhood — Alpha Group', scopeId: 'scope-alpha' },
+      { id: 'scope-beta:community@g.us', label: 'Neighbourhood — Beta Group', scopeId: 'scope-beta' }
     ]);
     expect(selectPrivateManagedTargetPrefix(targets, 'Neighbourhood — Beta Group: status')).toMatchObject({
       kind: 'selected',
@@ -169,8 +169,8 @@ describe('PrivateManagedTargetResolver', () => {
   it('uses readable ordinals rather than raw IDs for duplicate names', () => {
     const targets = [target('scope-a', 'group-a', 'a@g.us', 'Team'), target('scope-b', 'group-b', 'b@g.us', 'Team')];
     expect(privateManagedTargetSelection(targets).choices).toEqual([
-      { id: 'scope-a:a@g.us', label: 'Team (1)' },
-      { id: 'scope-b:b@g.us', label: 'Team (2)' }
+      { id: 'scope-a:a@g.us', label: 'Team (1)', scopeId: 'scope-a' },
+      { id: 'scope-b:b@g.us', label: 'Team (2)', scopeId: 'scope-b' }
     ]);
     expect(selectPrivateManagedTargetPrefix(targets, 'Team (2): status')).toMatchObject({
       kind: 'selected',

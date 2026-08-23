@@ -831,6 +831,7 @@ async function main(): Promise<void> {
         command: input.command,
         actor: input.actor,
         privateManagedTargetId: input.privateManagedTargetId,
+        scopeId: input.scopeId,
         commandRouter: router,
         transport,
         outbox,
@@ -1988,7 +1989,8 @@ async function main(): Promise<void> {
 
   const resolvePlatformAssistantTarget = async (): Promise<PrivateAssistantTarget | undefined> => {
     const scopes = await pluginManager.listEnabledScopes(assistantManifest.pluginId);
-    const scope = scopes.find((candidate) => candidate.kind === 'GLOBAL') ?? scopes[0];
+    const scope = scopes.find((candidate) => candidate.kind === 'GLOBAL')
+      ?? (scopes.length === 1 ? scopes[0] : undefined);
     return scope
       ? {
           id: `platform:${scope.scopeId}`,

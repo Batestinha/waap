@@ -206,8 +206,8 @@ describe('routeReplyOrCommand flow prompt replies', () => {
         metadata: { conversation: 'same_chat' },
         privateManagedTargetSelection: {
           choices: [
-            { id: 'community-a@g.us', label: 'Community A' },
-            { id: 'community-b@g.us', label: 'Community B' }
+            { id: 'community-a@g.us', label: 'Community A', scopeId: 'scope-a' },
+            { id: 'community-b@g.us', label: 'Community B', scopeId: 'scope-b' }
           ]
         }
       })
@@ -233,8 +233,8 @@ describe('routeReplyOrCommand flow prompt replies', () => {
       command: expect.objectContaining({ namespace: 'event' }),
       selection: {
         choices: [
-          { id: 'community-a@g.us', label: 'Community A' },
-          { id: 'community-b@g.us', label: 'Community B' }
+          { id: 'community-a@g.us', label: 'Community A', scopeId: 'scope-a' },
+          { id: 'community-b@g.us', label: 'Community B', scopeId: 'scope-b' }
         ]
       }
     }));

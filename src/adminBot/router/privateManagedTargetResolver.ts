@@ -19,10 +19,12 @@ export interface PrivateManagedTarget {
 export interface PrivateManagedTargetChoice {
   id: string;
   label: string;
+  scopeId: string;
 }
 
 export interface PrivateManagedTargetSelection {
   choices: PrivateManagedTargetChoice[];
+  question?: string | undefined;
 }
 
 export interface PrivateManagedTargetListInput {
@@ -198,7 +200,8 @@ export function privateManagedTargetSelection(targets: PrivateManagedTarget[]): 
   return {
     choices: targets.map((target, index) => ({
       id: target.id,
-      label: labels[index] ?? target.displayName
+      label: labels[index] ?? target.displayName,
+      scopeId: target.scopeId
     }))
   };
 }

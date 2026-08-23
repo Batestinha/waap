@@ -133,6 +133,12 @@ export class CommandGuard {
     }
 
     const resolved = await this.resolveScope(context);
+    if (resolved.selection) {
+      return {
+        allowed: false,
+        privateManagedTargetSelection: resolved.selection
+      };
+    }
     const targetResolution = resolveCommandTargets({
       metadata,
       command: context.command,
@@ -475,6 +481,7 @@ export class CommandGuard {
     groupId?: string | undefined;
     groupWid?: string | undefined;
     managementMode?: 'OBSERVE' | 'ASSIST' | 'MANAGE' | undefined;
+    selection?: PrivateManagedTargetSelection | undefined;
   }> {
     if (context.message.context !== 'group') {
       if (context.scopeId) {
@@ -489,7 +496,34 @@ export class CommandGuard {
     const resolvedScopes = await this.scopeResolver.resolveGroupScopes(context.message.chatId);
     const resolved = context.scopeId
       ? resolvedScopes.find((scope) => scope.scopeId === context.scopeId)
-      : resolvedScopes[0];
+      : resolvedScopes.length === 1
+        ? resolvedScopes[0]
+        : undefined;
+    if (!context.scopeId && resolvedScopes.length > 1) {
+      const scopeModel = this.db.scope as PrismaClient['scope'] | undefined;
+      const scopeNames = scopeModel?.findMany
+        ? await scopeModel.findMany({
+            where: {
+              id: { in: resolvedScopes.map((scope) => scope.scopeId) },
+              whatsAppAccountId: this.whatsAppAccountId
+            },
+            select: { id: true, name: true }
+          }).catch(() => [])
+        : [];
+      const namesById = new Map(scopeNames.map((scope) => [scope.id, scope.name]));
+      return {
+        selection: {
+          question: context.t('core.guard.scopeQuestion'),
+          choices: resolvedScopes.map((scope) => ({
+            id: scope.scopeId,
+            scopeId: scope.scopeId,
+            label: namesById.get(scope.scopeId)?.trim()
+              || scope.groupDisplayName?.trim()
+              || scope.scopeId
+          }))
+        }
+      };
+    }
     if (!resolved) {
       return context.scopeId ? { scopeId: context.scopeId } : {};
     }

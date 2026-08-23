@@ -559,7 +559,7 @@ export class HelpCommand {
           chatId: context.message.chatId
         }
       },
-      include: { scopes: { take: 1 } }
+      include: { scopes: { take: 2, orderBy: { id: 'asc' } } }
     });
 
     if (!group || group.enrollmentStatus !== EnrollmentStatus.ENROLLED) {
@@ -579,7 +579,8 @@ export class HelpCommand {
 
     await this.rememberGroupCaller(context);
 
-    const scopeId = context.scopeId ?? group.scopes[0]?.scopeId;
+    const scopeId = context.scopeId
+      ?? (group.scopes.length === 1 ? group.scopes[0]?.scopeId : undefined);
     const groupId = context.groupId ?? group.id;
     const groupWid = context.groupWid ?? group.chatId;
     const classification = await this.classifyActor(context, actor, {

@@ -40,8 +40,8 @@ describe('PrivateManagedTargetFlow', () => {
       command,
       selection: {
         choices: [
-          { id: 'scope-community:community@g.us', label: 'Testing community' },
-          { id: 'scope-topo:topo@g.us', label: 'Topo & Maré' }
+          { id: 'scope-community:community@g.us', label: 'Testing community', scopeId: 'scope-community' },
+          { id: 'scope-topo:topo@g.us', label: 'Topo & Maré', scopeId: 'scope-topo' }
         ]
       },
       t: translate
@@ -93,8 +93,8 @@ describe('PrivateManagedTargetFlow', () => {
       command,
       selection: {
         choices: [
-          { id: 'community-a@g.us', label: 'Community A' },
-          { id: 'community-b@g.us', label: 'Community B' }
+          { id: 'community-a@g.us', label: 'Community A', scopeId: 'scope-a' },
+          { id: 'community-b@g.us', label: 'Community B', scopeId: 'scope-b' }
         ]
       },
       t: translate
@@ -107,8 +107,7 @@ describe('PrivateManagedTargetFlow', () => {
         completionReply: false,
         steps: {
           target: {
-            kind: 'choice',
-            privateOnly: true
+            kind: 'choice'
           }
         }
       },
@@ -118,8 +117,8 @@ describe('PrivateManagedTargetFlow', () => {
           commandBody: '/event',
           question: 'Which target for /event?',
           choices: [
-            { id: 'community-a@g.us', label: 'Community A' },
-            { id: 'community-b@g.us', label: 'Community B' }
+            { id: 'community-a@g.us', label: 'Community A', scopeId: 'scope-a' },
+            { id: 'community-b@g.us', label: 'Community B', scopeId: 'scope-b' }
           ]
         }
       }
@@ -175,7 +174,8 @@ describe('PrivateManagedTargetFlow', () => {
         namespace: 'event',
         rawBody: '/event'
       }),
-      privateManagedTargetId: 'community-b@g.us'
+      privateManagedTargetId: 'community-b@g.us',
+      scopeId: 'scope-b'
     });
     expect(firstExecute).not.toHaveBeenCalled();
   });
@@ -340,8 +340,8 @@ function completedSnapshot(): NonNullable<Awaited<ReturnType<FlowEngine['getSess
           question: 'Which target for /event?',
           commandFailedText: 'Command failed.',
           choices: [
-            { id: 'community-a@g.us', label: 'Community A' },
-            { id: 'community-b@g.us', label: 'Community B' }
+            { id: 'community-a@g.us', label: 'Community A', scopeId: 'scope-a' },
+            { id: 'community-b@g.us', label: 'Community B', scopeId: 'scope-b' }
           ],
           actor: {
             wid: 'owner@c.us',

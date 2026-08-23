@@ -14,6 +14,7 @@ export interface FlowScopeDisambiguationInput {
   selection?: 'single' | 'multiple' | undefined;
   allOption?: { id: string; label: string } | undefined;
   nextStepId?: string | undefined;
+  terminal?: boolean | undefined;
   privateOnly?: boolean | undefined;
   groupOnly?: boolean | undefined;
 }
@@ -44,7 +45,7 @@ export function withFlowScopeDisambiguation(
     choicesForState: input.choicesForState,
     ...(allOption ? { allOption } : {})
   };
-  const nextStepId = input.nextStepId ?? definition.initialStepId;
+  const nextStepId = input.terminal ? undefined : input.nextStepId ?? definition.initialStepId;
   return {
     ...definition,
     initialStepId: stepId,

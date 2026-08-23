@@ -209,6 +209,7 @@
   "archive.search.resultsHeader": "{count} mensagem(ns) arquivada(s) corresponderam a «{query}»:",
   "archive.search.resultLine": "{index}. {chat} · {timestamp} · por {author}: {snippet}",
   "archive.search.more": "Estão disponíveis mais {count} correspondência(s) nos arquivos selecionáveis.",
+  "guard.scopeQuestion": "Que âmbito devo usar para este comando?",
   "access.usageInspect": "Utilização: /am inspect @user|wid",
   "access.usageSources": "Utilização: /am sources @user|wid",
   "access.usageExplain": "Utilização: /am explain @user|wid [scopeId]",

@@ -275,8 +275,8 @@ describe('CommandRouter', () => {
         allowed: false,
         privateManagedTargetSelection: {
           choices: [
-            { id: 'community-a@g.us', label: 'Community A' },
-            { id: 'community-b@g.us', label: 'Community B' }
+            { id: 'community-a@g.us', label: 'Community A', scopeId: 'scope-a' },
+            { id: 'community-b@g.us', label: 'Community B', scopeId: 'scope-b' }
           ]
         }
       })
@@ -296,8 +296,8 @@ describe('CommandRouter', () => {
       response: { kind: 'none' },
       privateManagedTargetSelection: {
         choices: [
-          { id: 'community-a@g.us', label: 'Community A' },
-          { id: 'community-b@g.us', label: 'Community B' }
+          { id: 'community-a@g.us', label: 'Community A', scopeId: 'scope-a' },
+          { id: 'community-b@g.us', label: 'Community B', scopeId: 'scope-b' }
         ]
       }
     });
@@ -322,8 +322,8 @@ describe('CommandRouter', () => {
       response: { kind: 'none' },
       privateManagedTargetSelection: {
         choices: [
-          { id: 'scope-a:community-a@g.us', label: 'Community A' },
-          { id: 'scope-b:community-b@g.us', label: 'Community B' }
+          { id: 'scope-a:community-a@g.us', label: 'Community A', scopeId: 'scope-a' },
+          { id: 'scope-b:community-b@g.us', label: 'Community B', scopeId: 'scope-b' }
         ]
       }
     }));
@@ -333,8 +333,8 @@ describe('CommandRouter', () => {
       response: { kind: 'none' },
       privateManagedTargetSelection: {
         choices: [
-          { id: 'scope-a:community-a@g.us', label: 'Community A' },
-          { id: 'scope-b:community-b@g.us', label: 'Community B' }
+          { id: 'scope-a:community-a@g.us', label: 'Community A', scopeId: 'scope-a' },
+          { id: 'scope-b:community-b@g.us', label: 'Community B', scopeId: 'scope-b' }
         ]
       }
     });
