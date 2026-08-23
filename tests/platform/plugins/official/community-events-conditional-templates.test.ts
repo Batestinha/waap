@@ -314,6 +314,8 @@ describe('community-events conditional participant text', () => {
       locale: 'en',
       creatorDisplayName: 'Diogo'
     })).toThrow(expect.objectContaining<EventConditionalTextConfigurationError>({
+      name: 'EventConditionalTextConfigurationError',
+      message: expect.any(String),
       field: 'poll.options.going.label',
       code: 'rendered-empty'
     }));
@@ -342,6 +344,8 @@ describe('community-events conditional participant text', () => {
       locale: 'en',
       creatorDisplayName: 'Diogo'
     })).toThrow(expect.objectContaining<EventConditionalTextConfigurationError>({
+      name: 'EventConditionalTextConfigurationError',
+      message: expect.any(String),
       field: 'poll.options',
       code: 'duplicate-rendered-values'
     }));
@@ -358,6 +362,8 @@ describe('community-events conditional participant text', () => {
       locale: 'en',
       creatorDisplayName: 'Diogo'
     })).toThrow(expect.objectContaining<EventConditionalTextConfigurationError>({
+      name: 'EventConditionalTextConfigurationError',
+      message: expect.any(String),
       field: 'poll.options',
       code: 'rendered-too-long'
     }));
