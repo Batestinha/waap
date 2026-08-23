@@ -1,7 +1,12 @@
 import { FlowSessionStatus, PollSelectionRule } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
-import type { FlowEngine, FlowPromptLock, FlowPromptLockHandler } from '../src/adminBot/flows/flowEngine';
-import type { FlowDefinition, FlowState } from '../src/adminBot/flows/flowTypes';
+import type {
+  FlowEngine,
+  FlowPromptLock,
+  FlowPromptLockHandler,
+  FlowStartInput
+} from '../src/adminBot/flows/flowEngine';
+import type { FlowState } from '../src/adminBot/flows/flowTypes';
 import {
   PrivateAssistantScopeFlow,
   PRIVATE_ASSISTANT_SCOPE_FLOW_TYPE
@@ -27,10 +32,7 @@ describe('PrivateAssistantScopeFlow', () => {
       t: translate
     });
 
-    const start = harness.startFlow.mock.calls[0]?.[0] as {
-      definition: FlowDefinition;
-      initialData: Record<string, unknown>;
-    };
+    const start = harness.startFlow.mock.calls[0]![0];
     expect(start.definition.scopeDisambiguation).toMatchObject({
       stepId: 'scope',
       selection: 'single'
@@ -38,7 +40,7 @@ describe('PrivateAssistantScopeFlow', () => {
     expect(start.definition.steps.scope?.optionsForState?.({
       currentStepId: 'scope',
       history: [],
-      data: start.initialData
+      data: start.initialData!
     })).toEqual([
       { label: 'Community A', value: 'scope-a:a@g.us' },
       { label: 'Community B', value: 'scope-b:b@g.us' }
@@ -71,7 +73,7 @@ describe('PrivateAssistantScopeFlow', () => {
 
 function flowHarness(state?: FlowState) {
   let handler: FlowPromptLockHandler | undefined;
-  const startFlow = vi.fn(async () => ({}));
+  const startFlow = vi.fn(async (_input: FlowStartInput) => ({ flowSessionId: 'flow-1' }));
   const acknowledgePromptLock = vi.fn(async () => true);
   const engine = {
     register: vi.fn(),
@@ -130,7 +132,11 @@ function lock(): FlowPromptLock {
     stepId: 'scope',
     voterIdentityId: 'identity:person@c.us',
     voterWid: 'person@c.us',
-    selectedOptions: ['scope-b:b@g.us'],
+    selectedOptions: [{
+      id: 'scope-b:b@g.us',
+      label: 'Community B',
+      number: 2
+    }],
     selectionRule: PollSelectionRule.SINGLE
   };
 }

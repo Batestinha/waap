@@ -1577,6 +1577,7 @@ export class FlowEngine {
       initialPromptPreface
     ));
     const step = flowStepForState(rawStep, state);
+    const resolvedScopeId = initialScope?.scopeId ?? input.scopeId;
 
     const data: Prisma.FlowSessionUncheckedCreateInput = {
       runtimeBindingId: this.runtimeBindingId,
@@ -1589,8 +1590,8 @@ export class FlowEngine {
       identityId: input.identityId,
       stateJson: state as unknown as Prisma.InputJsonValue,
       expiresAt: new Date(Date.now() + input.definition.timeoutMinutes * 60_000),
-      ...((initialScope?.scopeId ?? input.scopeId)
-        ? { scopeId: initialScope?.scopeId ?? input.scopeId }
+      ...(resolvedScopeId
+        ? { scopeId: resolvedScopeId }
         : {}),
       ...(input.externalIdempotencyKey
         ? { externalIdempotencyKey: input.externalIdempotencyKey }
