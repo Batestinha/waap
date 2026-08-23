@@ -335,6 +335,8 @@ export function SchemaValueInput(props: {
         conditionVariables={props.ui.templateDialect === 'conditional-presence-v1'
           ? props.ui.templateConditionVariables
           : undefined}
+        templateActivation={props.ui.templateActivation}
+        emptyResult={props.ui.templateEmptyResult}
         multiline={props.ui.multiline}
         disabled={props.disabled}
         maxLength={props.schema.max}

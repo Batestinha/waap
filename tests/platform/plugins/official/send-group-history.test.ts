@@ -45,6 +45,8 @@ describe('official.send-group-history', () => {
 
   it('rejects unknown intro text template variables', () => {
     expect(() => parseSendGroupHistoryConfig({ introText: 'History for {roomTitle}.' })).toThrow(/unknown template variable/);
+    expect(() => parseSendGroupHistoryConfig({ introText: '{{#if roomTitle}}History{{/if}}' })).toThrow(/unknown template variable/);
+    expect(() => parseSendGroupHistoryConfig({ introText: '{{#if hasGroupDisplayName}}History' })).toThrow(/unclosed/);
   });
 
   it.each([
@@ -600,7 +602,7 @@ describe('official.send-group-history', () => {
     const hooks = createSendGroupHistoryHooks(runtimeContext({
       pluginId: sendGroupHistoryManifest.pluginId,
       manifest: sendGroupHistoryManifest,
-      config: { enabled: true, introText: 'History for {groupDisplayName}.' },
+      config: { enabled: true, introText: 'History {2026} for {groupDisplayName}.' },
       exportChatArchive
     }));
 
@@ -609,8 +611,70 @@ describe('official.send-group-history', () => {
     expect(actions).toContainEqual(expect.objectContaining({
       type: 'message.sendTextAndDocument',
       chatId: 'new@c.us',
-      text: 'History for Launch Group.'
+      text: 'History {2026} for Launch Group.'
     }));
+  });
+
+  it('renders conditional intro branches and suppresses empty optional captions', async () => {
+    const exportChatArchive = vi.fn(async () => archiveDocument());
+    const conditionalText = '{{#if hasGroupDisplayName}}History for {groupDisplayName}.{{else}}Group history.{{/if}}';
+    const hooks = createSendGroupHistoryHooks(runtimeContext({
+      pluginId: sendGroupHistoryManifest.pluginId,
+      manifest: sendGroupHistoryManifest,
+      config: { enabled: true, introText: conditionalText },
+      exportChatArchive
+    }));
+
+    const named = await hookActions(hooks.onParticipantChange?.(participantEvent()));
+    const unnamed = await hookActions(hooks.onParticipantChange?.(participantEvent({
+      eventId: 'join-2',
+      groupDisplayName: undefined,
+      affectedIdentities: [participantIdentity('other@c.us')]
+    })));
+
+    expect(named).toContainEqual(expect.objectContaining({ text: 'History for Launch Group.' }));
+    expect(unnamed).toContainEqual(expect.objectContaining({ text: 'Group history.' }));
+
+    const suppressingHooks = createSendGroupHistoryHooks(runtimeContext({
+      pluginId: sendGroupHistoryManifest.pluginId,
+      manifest: sendGroupHistoryManifest,
+      config: { enabled: true, introText: '{{#if hasGroupDisplayName}}Named history.{{/if}}' },
+      exportChatArchive
+    }));
+    const suppressed = await hookActions(suppressingHooks.onParticipantChange?.(participantEvent({
+      eventId: 'join-3',
+      groupDisplayName: undefined,
+      affectedIdentities: [participantIdentity('third@c.us')]
+    })));
+    const delivery = suppressed.find((action) => action.type === 'message.sendTextAndDocument');
+    expect(delivery).toEqual(expect.objectContaining({ type: 'message.sendTextAndDocument' }));
+    expect(delivery).not.toHaveProperty('text');
+  });
+
+  it('continues automatic document delivery when a localized caption template is malformed', async () => {
+    const context = runtimeContext({
+      pluginId: sendGroupHistoryManifest.pluginId,
+      manifest: sendGroupHistoryManifest,
+      config: { enabled: true },
+      exportChatArchive: vi.fn(async () => archiveDocument())
+    });
+    vi.spyOn(context.i18n, 'translatorForIdentity').mockResolvedValue((key) => (
+      key === 'official.send-group-history.introText'
+        ? '{{#if hasGroupDisplayName}}Broken'
+        : key
+    ));
+    const actions = await hookActions(createSendGroupHistoryHooks(context).onParticipantChange?.(participantEvent()));
+
+    expect(actions).toContainEqual(expect.objectContaining({
+      type: 'audit.record',
+      action: 'send-group-history.caption_skipped',
+      metadataJson: { reason: 'template-invalid' }
+    }));
+    expect(actions).toContainEqual(expect.objectContaining({
+      type: 'message.sendTextAndDocument',
+      file: expect.objectContaining({ filename: 'group-archive.pdf' })
+    }));
+    expect(actions.find((action) => action.type === 'message.sendTextAndDocument')).not.toHaveProperty('text');
   });
 
   it('skips empty archives', async () => {

@@ -31,6 +31,7 @@ import {
 } from '../../../../src/plugins/official/community-events/startTimeAgreementStore';
 import {
   eventsDatabase,
+  getEvent,
   insertEvent,
   type NewStoredEventRecord,
   type StoredEventRecord
@@ -210,6 +211,85 @@ describe('Community Events start-time agreement', () => {
       status: 'band_open',
       bandPollId: 'poll-start-time-band'
     });
+  });
+
+  it('applies a localized agreed time while preserving the original attendance ballot labels', async () => {
+    vi.useFakeTimers();
+    const now = new Date('2026-08-22T10:00:00.000Z');
+    vi.setSystemTime(now);
+    const baseProfile = startTimeAgreementProfile('named');
+    const profile = parseEventsConfig({
+      eventProfiles: [{
+        ...baseProfile,
+        poll: {
+          ...baseProfile.poll,
+          options: baseProfile.poll.options.map((option) => ({
+            ...option,
+            label: `{{#if startTime}}{{else}}${option.id} pending{{/if}}`
+          }))
+        }
+      }]
+    }).eventProfiles[0]!;
+    const config = parseEventsConfig({
+      enabled: true,
+      timezone: 'Europe/Lisbon',
+      eventProfiles: [profile]
+    });
+    const rootDir = await mkdtemp(path.join(os.tmpdir(), 'community-events-start-time-apply-'));
+    roots.push(rootDir);
+    const registry = await database(rootDir);
+    registries.push(registry);
+    const db = eventsDatabase(registry);
+    const event = dateOnlyEventRecord();
+    event.pollOptions = [
+      { id: 'going', label: 'Vou — votação original', responseClassId: 'event_group_member' },
+      { id: 'ride', label: 'Preciso de boleia — votação original', responseClassId: 'event_group_member' }
+    ];
+    insertEvent(db, event);
+    createEventStartTimeAgreement(db, {
+      eventId: event.id,
+      profile,
+      createdAt: now.toISOString()
+    });
+    db.run(
+      `UPDATE event_start_time_agreements
+          SET status = 'applying', winning_band = 'afternoon', resolved_local_time = '17:00',
+              resolved_at = ?, next_run_at = ?
+        WHERE event_id = ?`,
+      now.toISOString(),
+      now.toISOString(),
+      event.id
+    );
+    const context = startTimeRuntimeContext(registry, config, vi.fn());
+    const ptMessages: Record<string, string> = {
+      'official.community-events.profile.climbing.poll.titleTemplate': '{style} em {place}: {weekday}, {dd}-{mm}-{yy}{{#if startTime}}, {hour}h{minute}{{/if}} Por: {creatorDisplayName}',
+      'official.community-events.profile.climbing.group.titleTemplate': '{style} em {place}: {weekday}, {dd}-{mm}-{yy}{{#if startTime}}, {hour}h{minute}{{/if}}'
+    };
+    const translate = (key: string, params: Record<string, unknown> = {}) => (
+      ptMessages[key] ?? eventsManifest.defaultMessages?.[key] ?? key
+    ).replace(/\{([A-Za-z][A-Za-z0-9_-]*)\}/g, (token: string, name: string) =>
+      Object.hasOwn(params, name) ? String(params[name]) : token
+    );
+    vi.spyOn(context.i18n, 'resolveIdentityLocale').mockResolvedValue({
+      locale: 'pt-PT',
+      source: 'DEFAULT',
+      languagePackScopes: []
+    });
+    vi.spyOn(context.i18n, 'translatorForIdentity').mockResolvedValue(translate);
+
+    const actions = await handleEventStartTimeAgreementJob(context, startTimeJob(event.id));
+    const updated = getEvent(db, event.id);
+
+    expect(getEventStartTimeAgreement(db, event.id)?.status).toBe('applied');
+    expect(updated?.pollOptions).toEqual(event.pollOptions);
+    expect(updated?.pollQuestion).toBe(
+      'Bloco em Praia da Califórnia: domingo, 23-08-26, 17h00 Por: Diogo Batista'
+    );
+    expect(updated?.groupTitle).toBe('Bloco em Praia da Califórnia: domingo, 23-08-26, 17h00');
+    expect(actions).toContainEqual(expect.objectContaining({
+      type: 'message.sendText',
+      chatId: 'event-subgroup@g.us'
+    }));
   });
 });
 

@@ -488,6 +488,23 @@
           "widget": "text",
           "placeholder": "Event groups are created through guided event setup, so this community group suggestion will be declined. Let’s create the event now.",
           "multiline": true,
+          "templateDialect": "conditional-presence-v1",
+          "templateActivation": "when-used",
+          "templateVariables": [
+            {
+              "token": "creatorDisplayName",
+              "label": "Suggestion creator",
+              "sampleValue": "Diogo Batista"
+            }
+          ],
+          "templateConditionVariables": [
+            {
+              "token": "creatorDisplayName",
+              "label": "Suggestion creator",
+              "sampleValue": "Diogo Batista"
+            }
+          ],
+          "templateEmptyResult": "suppress",
           "helpText": "Private text sent when an eligible native subgroup suggestion is detected, immediately before event setup. The exact suggestion is rejected only after initial flow delivery succeeds; suggested titles and other suggestion metadata are not available as template variables."
         },
         "relatedCommandIds": [

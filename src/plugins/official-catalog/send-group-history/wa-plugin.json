@@ -238,11 +238,28 @@
         "schema": {
           "type": "string"
         },
-        "ui": {
-          "widget": "builder",
-          "builderId": "official.send-group-history.prepare-history.v1",
-          "helpText": "Caption sent with the first successfully prepared, within-limit archive document. Leave blank to send only the documents unless an omission notice is needed."
+    "ui": {
+      "widget": "builder",
+      "builderId": "official.send-group-history.prepare-history.v1",
+      "templateDialect": "conditional-presence-v1",
+      "templateActivation": "when-condition-used",
+      "templateVariables": [
+        {
+          "token": "groupDisplayName",
+          "label": "Group display name",
+          "sampleValue": "Walking Club"
         }
+      ],
+      "templateConditionVariables": [
+        {
+          "token": "hasGroupDisplayName",
+          "label": "Readable group name",
+          "sampleValue": "true"
+        }
+      ],
+      "templateEmptyResult": "suppress",
+      "helpText": "Caption sent with the first successfully prepared, within-limit archive document. Leave blank to send only the documents unless an omission notice is needed."
+    }
       },
       {
         "id": "plugin.official.send-group-history.dedupeTtlSeconds",

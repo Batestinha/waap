@@ -249,6 +249,69 @@ describe('send-group-history manual delivery', () => {
       ]
     });
   });
+
+  it('renders readable and fallback group-title branches during manual delivery', async () => {
+    const config = parseSendGroupHistoryConfig({
+      enabled: true,
+      formats: ['pdf'],
+      introText: '{{#if hasGroupDisplayName}}History for {groupDisplayName}.{{else}}Group history.{{/if}}'
+    });
+    const deliver = async (chatTitle: string) => {
+      const transport = new MockTransportAdapter();
+      const sendDocument = vi.spyOn(transport, 'sendDocument');
+      await deliverConfiguredGroupHistoryManually({
+        scopeId: 'scope-1',
+        chatId: 'group@g.us',
+        recipientWids: ['new@c.us'],
+        config,
+        i18n: { translatorForIdentity: vi.fn(async () => omissionTranslator()) },
+        transport,
+        chatArchiveExporter: {
+          exportChat: vi.fn(async () => ({ ...archiveDocument('pdf'), chatTitle }))
+        },
+        identityAddresses: new IdentityAddressTestDouble([{ wid: 'new@c.us' }]),
+        audit: { record: vi.fn(async () => undefined) }
+      });
+      return sendDocument.mock.calls[0]?.[2]?.caption;
+    };
+
+    await expect(deliver('Walking Club')).resolves.toBe('History for Walking Club.');
+    await expect(deliver('group@g.us')).resolves.toBe('Group history.');
+  });
+
+  it('continues manual document delivery when a localized caption template is malformed', async () => {
+    const transport = new MockTransportAdapter();
+    const sendDocument = vi.spyOn(transport, 'sendDocument');
+    const auditRecord = vi.fn<AuditLogger['record']>(async () => undefined);
+
+    await deliverConfiguredGroupHistoryManually({
+      scopeId: 'scope-1',
+      chatId: 'group@g.us',
+      recipientWids: ['new@c.us'],
+      config: parseSendGroupHistoryConfig({ enabled: true, formats: ['pdf'] }),
+      i18n: {
+        translatorForIdentity: vi.fn(async () => ((key: string) => (
+          key === 'official.send-group-history.introText'
+            ? '{{#if hasGroupDisplayName}}Broken'
+            : key
+        )))
+      },
+      transport,
+      chatArchiveExporter: { exportChat: vi.fn(async () => archiveDocument('pdf')) },
+      identityAddresses: new IdentityAddressTestDouble([{ wid: 'new@c.us' }]),
+      audit: { record: auditRecord }
+    });
+
+    expect(sendDocument).toHaveBeenCalledWith(
+      'new@c.us',
+      expect.objectContaining({ filename: 'group-archive.pdf' }),
+      expect.not.objectContaining({ caption: expect.any(String) })
+    );
+    expect(auditRecord).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'send-group-history.manual_caption_skipped',
+      metadataJson: { reason: 'template-invalid' }
+    }));
+  });
 });
 
 function omissionTranslator(): TranslateFn {

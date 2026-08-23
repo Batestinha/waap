@@ -40,6 +40,13 @@ export class ConditionalTemplateSyntaxError extends Error {
   }
 }
 
+export class ConditionalTemplateValidationError extends Error {
+  constructor(readonly issues: ConditionalTemplateValidationIssue[]) {
+    super(issues[0]?.message ?? 'Conditional template validation failed');
+    this.name = 'ConditionalTemplateValidationError';
+  }
+}
+
 interface ConditionFrame {
   node: Extract<ConditionalTemplateNode, { kind: 'condition' }>;
   parent: ConditionalTemplateNode[];
@@ -189,6 +196,45 @@ export function renderConditionalTemplate(
     ? (token: string) => values.get(token)
     : (token: string) => (values as Readonly<Record<string, string | undefined>>)[token];
   return renderConditionalTemplateNodes(nodes, valueFor);
+}
+
+/**
+ * Fields that historically stored literal prose can opt in without reinterpreting
+ * arbitrary legacy braces. The template language becomes active only when the
+ * source contains a guided condition or one of the field's declared tokens.
+ */
+export function conditionalTemplateIsActive(template: string, allowedTokens: Iterable<string>): boolean {
+  if (conditionalTemplateHasCondition(template)) return true;
+  for (const token of allowedTokens) {
+    if (template.includes(`{${token}}`)) return true;
+  }
+  return false;
+}
+
+export function conditionalTemplateHasCondition(template: string): boolean {
+  return /\{\{\s*#if(?:\s|\})/u.test(template);
+}
+
+export function validateConditionalTemplateIfActive(
+  template: string,
+  allowedTokens: Iterable<string>
+): ConditionalTemplateValidationIssue[] {
+  const tokens = [...allowedTokens];
+  return conditionalTemplateIsActive(template, tokens)
+    ? validateConditionalTemplate(template, tokens)
+    : [];
+}
+
+export function renderConditionalTemplateIfActive(
+  template: string,
+  allowedTokens: Iterable<string>,
+  values: Readonly<Record<string, string | undefined>> | ReadonlyMap<string, string>
+): string {
+  const tokens = [...allowedTokens];
+  if (!conditionalTemplateIsActive(template, tokens)) return template;
+  const issues = validateConditionalTemplate(template, tokens);
+  if (issues.length > 0) throw new ConditionalTemplateValidationError(issues);
+  return renderConditionalTemplate(template, values);
 }
 
 export function renameConditionalTemplateToken(template: string, oldToken: string, newToken: string): string {

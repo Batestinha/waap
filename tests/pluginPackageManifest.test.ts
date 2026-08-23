@@ -117,6 +117,7 @@ describe('plugin package manifest', () => {
         widget: 'text',
         helpText: 'Configure the message.',
         templateDialect: 'conditional-presence-v1',
+        templateActivation: 'when-used',
         templateVariables: [{ token: 'actor', label: 'Actor' }],
         templateConditionVariables: [{ token: 'actor', label: 'Actor' }],
         templateEmptyResult: 'suppress'
@@ -162,6 +163,19 @@ describe('plugin package manifest', () => {
         }]
       }
     }))).toThrow('must be unique');
+    expect(() => pluginPackageManifestSchema.parse(packageManifest({
+      operatorConsole: {
+        ...withConditional,
+        controls: [...metadata.controls, {
+          ...conditionalControl,
+          ui: {
+            ...conditionalControl.ui,
+            templateDialect: 'token-substitution-v1',
+            templateActivation: 'when-condition-used'
+          }
+        }]
+      }
+    }))).toThrow('activation mode');
   });
 
   it('accepts only safe operator-console plugin page renderers', () => {

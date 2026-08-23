@@ -41,6 +41,19 @@ function control(
   });
 }
 
+const assistantMessageTemplateVariables = [
+  { token: 'senderDisplayName', label: 'Sender display name', sampleValue: 'Diogo' }
+];
+
+const assistantMessageConditionVariables = [
+  ...assistantMessageTemplateVariables,
+  { token: 'isGroup', label: 'Group chat', sampleValue: 'true' },
+  { token: 'isPrivate', label: 'Private chat', sampleValue: 'true' },
+  { token: 'isMention', label: 'Mention request', sampleValue: 'true' },
+  { token: 'isDirect', label: 'Direct request', sampleValue: 'true' },
+  { token: 'isQuote', label: 'Quoted continuation', sampleValue: 'true' }
+];
+
 export const nlAssistantControls: ControlDescriptor[] = [
   control('enabled', 'Enabled', 'Enable the assistant in this scope.', 10, { type: 'boolean' }, { widget: 'toggle' }),
   control('respondToMentions', 'Group mention replies', 'Respond in group chat when the bot is mentioned. A plain mention starts a new assistant thread; a mention plus a reply to a bot assistant message continues from the quoted point.', 20, { type: 'boolean' }, { widget: 'toggle' }),
@@ -61,7 +74,13 @@ export const nlAssistantControls: ControlDescriptor[] = [
   }),
   control('acknowledgement.text', 'Acknowledgement text', 'Message sent when an assistant request is accepted. Leave blank for the localized default.', 70, { type: 'string', max: 500 }, {
     widget: 'text',
-    placeholder: 'I received your request and started thinking.'
+    placeholder: 'I received your request and started thinking.',
+    multiline: true,
+    templateDialect: 'conditional-presence-v1',
+    templateActivation: 'when-used',
+    templateVariables: assistantMessageTemplateVariables,
+    templateConditionVariables: assistantMessageConditionVariables,
+    templateEmptyResult: 'suppress'
   }),
   control('model.reasoningEffort', 'Reasoning effort', 'Reasoning effort hint for providers that support it.', 80, { type: 'enum', enum: optionValues(['minimal', 'low', 'medium', 'high']) }, { widget: 'select' }),
   control('model.endpoint', 'Endpoint', 'Optional provider endpoint override. Leave empty to use the built-in provider endpoint.', 100, { type: 'string', format: 'url' }, { widget: 'url' }),
@@ -77,6 +96,12 @@ export const nlAssistantControls: ControlDescriptor[] = [
   control('audit.storeQuestionText', 'Store question text', 'Store assistant question text for audit. This has privacy impact.', 210, { type: 'boolean' }, { widget: 'toggle' }),
   control('failure.text', 'Failure text', 'Message sent when the assistant provider or runtime call fails. Leave blank for the localized default.', 220, { type: 'string', max: 1000 }, {
     widget: 'text',
-    placeholder: 'I could not complete that assistant request. Please try again later.'
+    placeholder: 'I could not complete that assistant request. Please try again later.',
+    multiline: true,
+    templateDialect: 'conditional-presence-v1',
+    templateActivation: 'when-used',
+    templateVariables: assistantMessageTemplateVariables,
+    templateConditionVariables: assistantMessageConditionVariables,
+    templateEmptyResult: 'reject'
   })
 ];

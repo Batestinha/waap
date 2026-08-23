@@ -1,11 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import {
   conditionalTemplateBlock,
+  conditionalTemplateHasCondition,
+  conditionalTemplateIsActive,
   listConditionalTemplateConditions,
   renderConditionalTemplate,
+  renderConditionalTemplateIfActive,
   unwrapConditionalTemplateCondition,
   updateConditionalTemplateCondition,
   validateConditionalTemplate,
+  validateConditionalTemplateIfActive,
   validateConditionalTemplateSyntax
 } from '../../../src/platform/templates/conditionalTemplate';
 
@@ -60,5 +64,23 @@ describe('shared conditional templates', () => {
       { message: 'unknown template variable {missing}' }
     ]);
     expect(validateConditionalTemplateSyntax('{missing}')).toEqual([]);
+  });
+
+  it('keeps legacy prose literal until a declared token or condition activates the dialect', () => {
+    expect(conditionalTemplateHasCondition('Hello {actor}.')).toBe(false);
+    expect(conditionalTemplateHasCondition('{{#if actor}}Hello.{{/if}}')).toBe(true);
+    expect(conditionalTemplateIsActive('A literal {keepsake}.', ['actor'])).toBe(false);
+    expect(validateConditionalTemplateIfActive('A literal {keepsake}.', ['actor'])).toEqual([]);
+    expect(renderConditionalTemplateIfActive('A literal {keepsake}.', ['actor'], { actor: 'Diogo' }))
+      .toBe('A literal {keepsake}.');
+    expect(renderConditionalTemplateIfActive('Hello {actor}.', ['actor'], { actor: 'Diogo' }))
+      .toBe('Hello Diogo.');
+    expect(renderConditionalTemplateIfActive('{{#if actor}}Hello {actor}.{{/if}}', ['actor'], {}))
+      .toBe('');
+    expect(() => renderConditionalTemplateIfActive(
+      '{{#if actor}}Hello {typo}.{{/if}}',
+      ['actor'],
+      { actor: 'Diogo' }
+    )).toThrow('unknown template variable {typo}');
   });
 });

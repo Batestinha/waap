@@ -92,6 +92,12 @@ describe('official.nl-assistant', () => {
     expect(ASSISTANT_MODEL_PROVIDERS).toEqual(['deterministic', 'openai', 'anthropic', 'google', 'openrouter', 'ollama']);
     expect(parseAssistantConfig({ ambientContext: { maxMessages: 200 } }).ambientContext.maxMessages).toBe(200);
     expect(() => parseAssistantConfig({ ambientContext: { maxMessages: 201 } })).toThrow();
+    expect(() => parseAssistantConfig({
+      acknowledgement: { text: '{{#if unknown}}Working{{/if}}' }
+    })).toThrow('unknown template variable {unknown}');
+    expect(() => parseAssistantConfig({
+      failure: { text: '{{#if isPrivate}}Unavailable' }
+    })).toThrow('unclosed');
     expect(parseAssistantConfig({ advisoryOnly: false })).not.toHaveProperty('advisoryOnly');
   });
 
@@ -654,6 +660,58 @@ describe('official.nl-assistant', () => {
     expect(order).toEqual(['ack', 'model']);
   });
 
+  it('renders acknowledgement conditions from safe request context and suppresses empty output', async () => {
+    const conditional = assistantHarness({
+      config: {
+        enabled: true,
+        acknowledgement: {
+          enabled: true,
+          text: '{{#if isPrivate}}Private {{#if isDirect}}direct{{else}}quoted{{/if}} request.{{else}}Group request.{{/if}}'
+        }
+      },
+      model: fakeModel({ kind: 'final', text: 'assistant answer' })
+    });
+    await conditional.ask('what can you do?');
+    expect(conditional.transport.sentMessages).toContainEqual(expect.objectContaining({
+      payload: expect.objectContaining({ text: 'Private direct request.' })
+    }));
+
+    const suppressingModel = fakeModel({ kind: 'final', text: 'assistant answer' });
+    const suppressing = assistantHarness({
+      config: {
+        enabled: true,
+        acknowledgement: {
+          enabled: true,
+          text: '{{#if isGroup}}Group request accepted.{{/if}}'
+        }
+      },
+      model: suppressingModel
+    });
+    await suppressing.ask('what can you do?');
+    expect(suppressing.transport.sentMessages).toHaveLength(0);
+    expect(suppressingModel.decide).toHaveBeenCalledOnce();
+  });
+
+  it('uses the authoritative actor display name when message metadata has no sender name', async () => {
+    const harness = assistantHarness({
+      config: {
+        enabled: true,
+        acknowledgement: {
+          enabled: true,
+          text: '{{#if senderDisplayName}}Hi {senderDisplayName}.{{else}}Unknown sender.{{/if}}'
+        }
+      },
+      identityAddressFor: (wid) => identityAddressResolution(wid, [wid], wid, 'Resolved Diogo'),
+      model: fakeModel({ kind: 'final', text: 'assistant answer' })
+    });
+
+    await harness.ask('what can you do?');
+
+    expect(harness.transport.sentMessages).toContainEqual(expect.objectContaining({
+      payload: expect.objectContaining({ text: 'Hi Resolved Diogo.' })
+    }));
+  });
+
   it('does not send acknowledgement text for quota-blocked requests', async () => {
     const model = fakeModel({ kind: 'final', text: 'assistant answer' });
     const harness = assistantHarness({
@@ -756,6 +814,39 @@ describe('official.nl-assistant', () => {
     await expect(harness.ask('what can you do?')).resolves.toMatchObject({
       handled: true,
       text: 'The assistant is temporarily unavailable.'
+    });
+  });
+
+  it('renders safe failure conditions and audits a required template that produces no text', async () => {
+    const conditional = assistantHarness({
+      config: {
+        enabled: true,
+        failure: {
+          text: '{{#if isPrivate}}Private {{#if isDirect}}direct{{/if}} failure.{{else}}Group failure.{{/if}}'
+        }
+      },
+      model: throwingModel('provider unavailable')
+    });
+    await expect(conditional.ask('what can you do?')).resolves.toMatchObject({
+      text: 'Private direct failure.'
+    });
+
+    const empty = assistantHarness({
+      config: {
+        enabled: true,
+        failure: { text: '{{#if isGroup}}Group failure.{{/if}}' }
+      },
+      model: throwingModel('provider unavailable')
+    });
+    await expect(empty.ask('what can you do?')).resolves.toMatchObject({
+      text: 'I could not send the configured assistant message. Ask an administrator to review it.',
+      pluginActions: expect.arrayContaining([
+        expect.objectContaining({
+          type: 'audit.record',
+          action: 'assistant.message-template.invalid',
+          metadataJson: { field: 'failure.text', reason: 'rendered-empty' }
+        })
+      ])
     });
   });
 

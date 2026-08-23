@@ -24,6 +24,7 @@ import {
   resolveAssistantHelpSelection,
   sanitizeAssistantHelpExplanation,
   assistantHelpReferenceSchema,
+  ASSISTANT_MESSAGE_TEMPLATE_TOKENS,
   ASSISTANT_HELP_GET_TOOL,
   ASSISTANT_HELP_SEARCH_TOOL,
   type AssistantRunRegistry,
@@ -46,6 +47,7 @@ import {
   type AssistantHelpMatch,
   type ResolvedAssistantHelpSelection
 } from '../../../platform/nlAssistant';
+import { renderConditionalTemplateIfActive } from '../../../platform/templates/conditionalTemplate';
 import type { AppConfig } from '../../../platform/config/runtimeConfig';
 import { logger } from '../../../platform/logging/logger';
 import type { PluginAction } from '../../../platform/pluginRuntime/runtime/pluginActionTypes';
@@ -1008,13 +1010,23 @@ async function sendAcknowledgement(
   if (!config.acknowledgement.enabled || !input.runtime.sendStatusText) {
     return;
   }
-  const text = configuredOrLocalizedText(
+  const rendered = configuredOrLocalizedTemplateText(
     config.acknowledgement.text,
     translate,
     'official.nl-assistant.acknowledged',
-    localizedHelpText(undefined, 'official.nl-assistant.acknowledged')
+    localizedHelpText(undefined, 'official.nl-assistant.acknowledged'),
+    input
   );
+  const text = rendered.text;
   if (!text) {
+    if (rendered.invalidReason === 'invalid-template') {
+      logger.warn({
+        pluginId,
+        scopeId: input.scopeId,
+        field: 'acknowledgement.text',
+        reason: rendered.invalidReason
+      }, 'Assistant acknowledgement template produced no message');
+    }
     return;
   }
   try {
@@ -1083,13 +1095,21 @@ async function assistantFailureResult(
     messageId: input.message.id
   }, 'Assistant request failed');
   const translate = await resolveAssistantTranslate(input);
+  const rendered = configuredOrLocalizedTemplateText(
+    input.config.failure.text,
+    translate,
+    'official.nl-assistant.failed',
+    localizedHelpText(undefined, 'official.nl-assistant.failed'),
+    input
+  );
+  const text = rendered.text || configuredOrLocalizedText(
+    '',
+    translate,
+    'official.nl-assistant.templateConfigurationError',
+    localizedHelpText(undefined, 'official.nl-assistant.templateConfigurationError')
+  );
   return {
-    text: configuredOrLocalizedText(
-      input.config.failure.text,
-      translate,
-      'official.nl-assistant.failed',
-      localizedHelpText(undefined, 'official.nl-assistant.failed')
-    ),
+    text,
     reply: true,
     pluginActions: [
       assistantAuditRecordToPluginAction(assistantFailureAuditRecord({
@@ -1099,7 +1119,15 @@ async function assistantFailureResult(
         question: input.question,
         config: input.config,
         error
-      }))
+      })),
+      ...(rendered.invalidReason ? [{
+        type: 'audit.record' as const,
+        action: 'assistant.message-template.invalid',
+        metadataJson: {
+          field: 'failure.text',
+          reason: rendered.invalidReason
+        }
+      }] : [])
     ]
   };
 }
@@ -1119,6 +1147,31 @@ function configuredOrLocalizedText(
 ): string {
   const custom = configured.trim();
   return custom || translate?.(key, {})?.trim() || fallback;
+}
+
+function configuredOrLocalizedTemplateText(
+  configured: string,
+  translate: TranslateFn | undefined,
+  key: string,
+  fallback: string,
+  input: AssistantConversationInput
+): { text: string; invalidReason?: 'invalid-template' | 'rendered-empty' | undefined } {
+  const source = configured.trim() || translate?.(key, {})?.trim() || fallback;
+  try {
+    const text = renderConditionalTemplateIfActive(source, ASSISTANT_MESSAGE_TEMPLATE_TOKENS, {
+      senderDisplayName: input.message.senderDisplayName?.trim()
+        || input.actor.identityAddress.displayName?.trim()
+        || undefined,
+      isGroup: input.chatSurface === 'group' ? 'true' : undefined,
+      isPrivate: input.chatSurface === 'private' ? 'true' : undefined,
+      isMention: input.invocation === 'mention' ? 'true' : undefined,
+      isDirect: input.invocation === 'direct' ? 'true' : undefined,
+      isQuote: input.invocation === 'quote' ? 'true' : undefined
+    }).trim();
+    return text ? { text } : { text: '', invalidReason: 'rendered-empty' };
+  } catch {
+    return { text: '', invalidReason: 'invalid-template' };
+  }
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

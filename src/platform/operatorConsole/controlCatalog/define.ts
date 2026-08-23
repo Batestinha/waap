@@ -40,6 +40,9 @@ function validateDescriptor(input: ControlDescriptor): void {
   if (input.ui.templateDialect && input.schema.type !== 'string') {
     throw new Error(`Template control ${input.id} must use a string schema.`);
   }
+  if (input.ui.templateActivation && input.ui.templateDialect !== 'conditional-presence-v1') {
+    throw new Error(`Template activation mode on ${input.id} requires the conditional template dialect.`);
+  }
   if (input.ui.templateDialect === 'conditional-presence-v1') {
     if (!input.ui.templateConditionVariables?.length) {
       throw new Error(`Conditional template control ${input.id} must declare condition variables.`);

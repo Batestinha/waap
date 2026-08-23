@@ -1,6 +1,24 @@
 import { z } from 'zod';
+import { validateConditionalTemplateIfActive } from '../templates/conditionalTemplate';
 export const ASSISTANT_MODEL_PROVIDERS = ['deterministic', 'openai', 'anthropic', 'google', 'openrouter', 'ollama'] as const;
 export type AssistantModelProvider = typeof ASSISTANT_MODEL_PROVIDERS[number];
+
+export const ASSISTANT_MESSAGE_TEMPLATE_TOKENS = [
+  'senderDisplayName',
+  'isGroup',
+  'isPrivate',
+  'isMention',
+  'isDirect',
+  'isQuote'
+] as const;
+
+function assistantMessageTemplateSchema(maxLength: number) {
+  return z.string().max(maxLength).superRefine((template, ctx) => {
+    for (const issue of validateConditionalTemplateIfActive(template, ASSISTANT_MESSAGE_TEMPLATE_TOKENS)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: issue.message });
+    }
+  });
+}
 
 export const ASSISTANT_AMBIENT_CONTEXT_MAX_MESSAGES = 200;
 export const ASSISTANT_AMBIENT_CONTEXT_MAX_MESSAGE_CHARACTERS = 1000;
@@ -23,10 +41,10 @@ export const assistantConfigSchema = z.object({
   }).default({}),
   acknowledgement: z.object({
     enabled: z.boolean().default(false),
-    text: z.string().max(500).default('')
+    text: assistantMessageTemplateSchema(500).default('')
   }).default({}),
   failure: z.object({
-    text: z.string().max(1000).default('')
+    text: assistantMessageTemplateSchema(1000).default('')
   }).default({}),
   model: z.object({
     provider: z.enum(ASSISTANT_MODEL_PROVIDERS).default('deterministic'),

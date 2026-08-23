@@ -57,6 +57,7 @@
   "official.nl-assistant.questionTooLong": "A pergunta e demasiado longa. Limite={limit} caracteres.",
   "official.nl-assistant.acknowledged": "Recebi o teu pedido e comecei a pensar.",
   "official.nl-assistant.failed": "Nao consegui concluir esse pedido ao assistente. Tenta novamente mais tarde.",
+  "official.nl-assistant.templateConfigurationError": "Nao consegui enviar a mensagem configurada do assistente. Pede a um administrador para a rever.",
   "official.nl-assistant.permissionDenied": "O assistente não está disponível para ti neste grupo ou comunidade.",
   "official.nl-assistant.cancelled": "Pedido do assistente cancelado.",
   "official.nl-assistant.privateTargetQuestion": "Que grupo ou comunidade devo usar para este pedido?",

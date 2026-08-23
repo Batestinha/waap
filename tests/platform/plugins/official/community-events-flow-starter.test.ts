@@ -275,6 +275,63 @@ describe('community-events creation flow starter', () => {
     );
   });
 
+  it('localizes and renders conditional suggestion notices, including intentional suppression', async () => {
+    const localized = createFixture({
+      config: {
+        enabled: true,
+        timezone: 'Europe/Lisbon',
+        subgroupSuggestionConversion: {
+          policy: 'auto_convert',
+          preFlowNotice: { enabled: true }
+        }
+      }
+    });
+    const english = localized.i18n.translator('en');
+    vi.spyOn(localized.i18n, 'resolveIdentityLocale').mockResolvedValue({
+      locale: 'pt-PT',
+      source: 'DEFAULT',
+      languagePackScopes: []
+    });
+    vi.spyOn(localized.i18n, 'translator').mockReturnValue((key, params) =>
+      key === 'official.community-events.subgroupSuggestionConversion.preFlowNotice.template'
+        ? '{{#if creatorDisplayName}}Olá {creatorDisplayName}. Vamos criar o evento.{{/if}}'
+        : english(key, params)
+    );
+
+    await localized.starter.startAutomatic({
+      scopeId: 'scope-1',
+      actorIdentityId: 'identity-creator',
+      externalIdempotencyKey: 'suggestion:localized-notice',
+      origin: { chatId: 'announce@g.us', context: 'group' },
+      includeSuggestionRefusalNotice: true
+    });
+    expect(localized.startFlowForIdentity.mock.calls[0]?.[0]).toMatchObject({
+      initialPromptPreface: 'Olá Alice. Vamos criar o evento.'
+    });
+
+    const suppressed = createFixture({
+      config: {
+        enabled: true,
+        timezone: 'Europe/Lisbon',
+        subgroupSuggestionConversion: {
+          policy: 'auto_convert',
+          preFlowNotice: {
+            enabled: true,
+            template: '{{#if creatorDisplayName}}{{/if}}'
+          }
+        }
+      }
+    });
+    await suppressed.starter.startAutomatic({
+      scopeId: 'scope-1',
+      actorIdentityId: 'identity-creator',
+      externalIdempotencyKey: 'suggestion:suppressed-notice',
+      origin: { chatId: 'announce@g.us', context: 'group' },
+      includeSuggestionRefusalNotice: true
+    });
+    expect(suppressed.startFlowForIdentity.mock.calls[0]?.[0]).not.toHaveProperty('initialPromptPreface');
+  });
+
   it('reconstructs an exact event definition and completion handlers from a durable draft', async () => {
     const dataStore = new MemoryPluginDataStore();
     const startFlowForIdentity = vi.fn(async (input: any) => {

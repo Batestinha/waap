@@ -102,6 +102,7 @@ const operatorConsoleUiHintSchema = z.object({
     sampleValue: z.string().min(1).optional()
   }).strict()).min(1).optional(),
   templateDialect: z.enum(['token-substitution-v1', 'conditional-presence-v1']).optional(),
+  templateActivation: z.enum(['always', 'when-used', 'when-condition-used']).optional(),
   templateConditionVariables: z.array(z.object({
     token: z.string().regex(/^[A-Za-z][A-Za-z0-9_-]*$/),
     label: z.string().min(1),
@@ -185,6 +186,13 @@ export const operatorConsolePluginControlSchema = z.object({
   }
   if (control.ui.templateDialect && control.schema.type !== 'string') {
     ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Template controls must use a string schema', path: ['schema', 'type'] });
+  }
+  if (control.ui.templateActivation && control.ui.templateDialect !== 'conditional-presence-v1') {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: 'Template activation mode requires the conditional template dialect',
+      path: ['ui', 'templateActivation']
+    });
   }
   if (control.ui.templateDialect === 'conditional-presence-v1') {
     if (!control.ui.templateConditionVariables?.length) {

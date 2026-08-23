@@ -35,9 +35,13 @@ import {
   type OfficialEventsSortOrder
 } from './officialEventsListState';
 import {
+  EventConditionalTextConfigurationError,
+  renderEventConditionalText,
   renderEventTemplateText,
+  validateEventConditionalText,
   validateEventTemplateText
 } from '../../../../../plugins/official/community-events/template';
+import { renderSendGroupHistoryIntroText } from '../../../../../plugins/official/send-group-history/introText';
 
 const EVENT_CREATE_PERMISSION_PREFIX = 'events.create.';
 const EVENT_PERMISSION_ALL_VALUE = '__event_permission_all__';
@@ -46,7 +50,10 @@ const ASSISTANT_PERMISSION_ALL_VALUE = '__assistant_permission_all__';
 const PIWIGO_UPLOAD_PERMISSION = 'piwigo-gallery.upload';
 const PIWIGO_UPLOAD_ALL_VALUE = '__piwigo_upload_permission_all__';
 const SEND_GROUP_HISTORY_DISPLAY_TEMPLATE_VARIABLES = [
-  { token: 'groupDisplayName', label: 'Group display name' }
+  { token: 'groupDisplayName', label: 'Group display name', sampleValue: 'Walking Club' }
+];
+const SEND_GROUP_HISTORY_CONDITION_VARIABLES = [
+  { token: 'hasGroupDisplayName', label: 'Readable group name', sampleValue: 'true' }
 ];
 const SEND_GROUP_HISTORY_FORMAT_OPTIONS: StringListInputOption[] = [
   { value: 'pdf', label: 'PDF' },
@@ -1943,6 +1950,9 @@ function OfficialEventsAdoptionPanel(props: {
   const selectedGroup = adoptionOptionForValue(displayedGroupOptions, subgroupChatId);
   const reconciliationEventId = isCompletionMode ? selectedGroup?.eventId : undefined;
   const isReconciliation = isCompletionMode && Boolean(reconciliationEventId);
+  const adoptionTemplateIssues = selectedProfile && !isCompletionMode
+    ? eventAdoptionTemplateIssues(selectedProfile, answers)
+    : [];
   const profileOptions = profiles.map((profile) => ({
     value: profile.id,
     label: profile.label && profile.label !== profile.id ? `${profile.label} / ${profile.id}` : profile.id
@@ -1973,6 +1983,10 @@ function OfficialEventsAdoptionPanel(props: {
     }
     if (isCompletionMode && !reconciliationEventId) {
       message.error('The selected group does not have an exact active adopted event to complete. Refresh the options and try again.');
+      return;
+    }
+    if (adoptionTemplateIssues.length) {
+      message.error('Resolve the conditional text errors shown under Event Answers before adopting this event.');
       return;
     }
     const missing = isCompletionMode ? [] : selectedProfile.questions
@@ -2121,15 +2135,26 @@ function OfficialEventsAdoptionPanel(props: {
             description="Values to store on the adopted event. These answers fill event templates, calendar fields, and subgroup titles for the imported poll or group."
           >
             <div className="page-grid two-column">
-              {selectedProfile.questions.map((question) => (
+              {selectedProfile.questions.map((question, questionIndex) => (
                 <EventAdoptionAnswerInput
                   key={question.key}
+                  profile={selectedProfile}
                   question={question}
+                  questionIndex={questionIndex}
+                  answers={answers}
                   value={answers[question.key] ?? ''}
                   onChange={(value) => updateAnswer(question.key, value)}
                 />
               ))}
             </div>
+            {adoptionTemplateIssues.length ? (
+              <Alert
+                type="error"
+                showIcon
+                message="Event answer text cannot be rendered"
+                description={adoptionTemplateIssues.join(' ')}
+              />
+            ) : null}
           </BuilderSection>
         ) : !selectedProfile ? (
           <Empty description="No event profiles configured" />
@@ -2142,7 +2167,7 @@ function OfficialEventsAdoptionPanel(props: {
             type="primary"
             icon={isCompletionMode ? <RefreshCw size={15} /> : <Plus size={15} />}
             loading={submitting}
-            disabled={isCompletionMode && !isReconciliation}
+            disabled={(isCompletionMode && !isReconciliation) || adoptionTemplateIssues.length > 0}
             onClick={() => void submit()}
           >
             {isCompletionMode ? 'Complete lifecycle' : 'Adopt event'}
@@ -2154,34 +2179,44 @@ function OfficialEventsAdoptionPanel(props: {
 }
 
 function EventAdoptionAnswerInput(props: {
+  profile: EventsProfileDraft;
   question: EventsQuestionDraft;
+  questionIndex: number;
+  answers: Record<string, string>;
   value: string;
   onChange: (value: string) => void;
 }): ReactElement {
+  const presentation = eventAdoptionQuestionPresentation(props.profile, props.answers, props.questionIndex);
   if (props.question.type === 'choice') {
     return (
       <label className="events-field">
-        <span>{eventQuestionLabel(props.question)}</span>
+        <span>{eventQuestionLabel(props.question, presentation.prompt)}</span>
         <Select
           allowClear={!props.question.required}
           value={props.value || undefined}
           options={props.question.choices.map((choice) => ({
             value: choice.id,
-            label: choice.label || choice.id
+            label: presentation.choiceLabels.get(choice.id) || choice.id
           }))}
           onChange={(value) => props.onChange(value ?? '')}
         />
+        {presentation.issues.length ? (
+          <Typography.Text type="danger">{presentation.issues.join(' ')}</Typography.Text>
+        ) : null}
       </label>
     );
   }
   return (
     <label className="events-field">
-      <span>{eventQuestionLabel(props.question)}</span>
+      <span>{eventQuestionLabel(props.question, presentation.prompt)}</span>
       <Input
         value={props.value}
         placeholder={props.question.type === 'date' ? 'YYYY-MM-DD' : props.question.type === 'time' ? 'HH:mm' : undefined}
         onChange={(event) => props.onChange(event.target.value)}
       />
+      {presentation.issues.length ? (
+        <Typography.Text type="danger">{presentation.issues.join(' ')}</Typography.Text>
+      ) : null}
     </label>
   );
 }
@@ -2911,12 +2946,6 @@ function SendGroupHistoryPreparePanel(props: {
   };
 
   const saveIntroText = (nextText: string) => {
-    const invalidToken = firstUnknownSendGroupHistoryTemplateToken(nextText);
-    if (invalidToken) {
-      message.error(`Archive caption references unknown token {${invalidToken}}.`);
-      setIntroText(stringValue(props.config.introText, 'Here is the archived history for this group.'));
-      return;
-    }
     setIntroText(nextText);
     void saveSettings({ introText: nextText }, 'Archive caption saved.');
   };
@@ -3062,6 +3091,9 @@ function SendGroupHistoryPreparePanel(props: {
                       label="Archive caption"
                       value={introText}
                       variables={SEND_GROUP_HISTORY_DISPLAY_TEMPLATE_VARIABLES}
+                      conditionVariables={SEND_GROUP_HISTORY_CONDITION_VARIABLES}
+                      templateActivation="when-condition-used"
+                      emptyResult="suppress"
                       preview={introTextPreview}
                       multiline
                       onChange={setIntroText}
@@ -3877,15 +3909,18 @@ function OfficialEventsProfileBuilder(props: {
                   onChange={(value) => setDraft((current) => ({ ...current, announcementGroupWid: value ?? '' }))}
                 />
               </label>
-              <label className="events-field">
-                <span>Optional question instruction</span>
-                <Input.TextArea
-                  autoSize={{ minRows: 2, maxRows: 4 }}
-                  value={draft.optionalPromptSuffix}
-                  placeholder="Leave blank to use the localized default. This text is used for every optional event question."
-                  onChange={(event) => setDraft((current) => ({ ...current, optionalPromptSuffix: event.target.value }))}
-                />
-              </label>
+              <BuilderTokenTemplateInput
+                label="Optional question instruction"
+                value={draft.optionalPromptSuffix}
+                variables={eventOptionalPromptTemplateVariables(draft.questions)}
+                conditionVariables={eventOptionalPromptTemplateVariables(draft.questions)}
+                templateActivation="when-used"
+                emptyResult="suppress"
+                multiline
+                maxLength={500}
+                placeholder="Leave blank to use the localized default. This text is used for every optional event question."
+                onChange={(optionalPromptSuffix) => setDraft((current) => ({ ...current, optionalPromptSuffix }))}
+              />
             </div>
 
             {profileOptions.error ? <Alert type="warning" showIcon message="Unable to load profile options" description={profileOptions.error} /> : null}
@@ -4088,6 +4123,7 @@ function OfficialEventsProfileBuilder(props: {
               onChange={(responseClasses) => updatePoll({ responseClasses })}
             />
             <EventsOptionBuilder
+              profile={draft}
               options={draft.poll.options}
               responseClasses={draft.poll.responseClasses}
               onChange={(options) => updatePoll({ options })}
@@ -4529,8 +4565,10 @@ function EventsQuestionBuilder(props: {
       >
         <SortableContext items={questionIds} strategy={verticalListSortingStrategy}>
           <BuilderItemList>
-            {props.questions.map((question, index) => (
-              <SortableQuestionCard key={question.draftId} question={question}>
+            {props.questions.map((question, index) => {
+              const priorVariables = eventQuestionTemplateVariables(props.questions.slice(0, index));
+              return (
+                <SortableQuestionCard key={question.draftId} question={question}>
                 <div className="guided-builder-grid events-row-grid">
                   <label className="events-field">
                     <span>Key</span>
@@ -4544,10 +4582,16 @@ function EventsQuestionBuilder(props: {
                       onPressEnter={(event) => event.currentTarget.blur()}
                     />
                   </label>
-                  <label className="events-field">
-                    <span>Prompt</span>
-                    <Input value={question.prompt} onChange={(event) => update(index, { prompt: event.target.value })} />
-                  </label>
+                  <BuilderTokenTemplateInput
+                    label="Prompt"
+                    value={question.prompt}
+                    variables={priorVariables}
+                    conditionVariables={priorVariables}
+                    templateActivation="when-used"
+                    emptyResult="reject"
+                    multiline
+                    onChange={(prompt) => update(index, { prompt })}
+                  />
                   <label className="events-field">
                     <span>Answer type</span>
                     <Select
@@ -4567,11 +4611,13 @@ function EventsQuestionBuilder(props: {
                 {question.type === 'choice' ? (
                   <EventsQuestionChoiceBuilder
                     choices={question.choices}
+                    templateVariables={priorVariables}
                     onChange={(choices) => update(index, { choices })}
                   />
                 ) : null}
-              </SortableQuestionCard>
-            ))}
+                </SortableQuestionCard>
+              );
+            })}
           </BuilderItemList>
         </SortableContext>
       </DndContext>
@@ -4622,6 +4668,7 @@ function SortableQuestionCard(props: { question: EventsQuestionDraft; children: 
 
 function EventsQuestionChoiceBuilder(props: {
   choices: EventsQuestionChoiceDraft[];
+  templateVariables: BuilderTemplateVariable[];
   onChange: (choices: EventsQuestionChoiceDraft[]) => void;
 }): ReactElement {
   const update = (index: number, patch: Partial<EventsQuestionChoiceDraft>) => {
@@ -4635,10 +4682,15 @@ function EventsQuestionChoiceBuilder(props: {
             <span>Choice ID</span>
             <Input value={choice.id} onChange={(event) => update(index, { id: event.target.value })} />
           </label>
-          <label className="events-field">
-            <span>Choice label</span>
-            <Input value={choice.label} onChange={(event) => update(index, { label: event.target.value })} />
-          </label>
+          <BuilderTokenTemplateInput
+            label="Choice label"
+            value={choice.label}
+            variables={props.templateVariables}
+            conditionVariables={props.templateVariables}
+            templateActivation="when-used"
+            emptyResult="reject"
+            onChange={(label) => update(index, { label })}
+          />
           <Button danger type="text" icon={<Trash2 size={15} />} onClick={() => props.onChange(props.choices.filter((_, choiceIndex) => choiceIndex !== index))}>Remove</Button>
         </div>
       ))}
@@ -4705,6 +4757,7 @@ function EventsResponseClassBuilder(props: {
 }
 
 function EventsOptionBuilder(props: {
+  profile: EventsProfileDraft;
   options: EventsOptionDraft[];
   responseClasses: EventsResponseClassDraft[];
   onChange: (options: EventsOptionDraft[]) => void;
@@ -4742,10 +4795,15 @@ function EventsOptionBuilder(props: {
                   <span>ID</span>
                   <Input value={option.id} onChange={(event) => update(index, { id: event.target.value })} />
                 </label>
-                <label className="events-field">
-                  <span>Label</span>
-                  <Input value={option.label} onChange={(event) => update(index, { label: event.target.value })} />
-                </label>
+                <BuilderTokenTemplateInput
+                  label="Label"
+                  value={option.label}
+                  variables={eventsTemplateVariables(props.profile)}
+                  conditionVariables={eventsTemplateVariables(props.profile)}
+                  templateActivation="when-used"
+                  emptyResult="reject"
+                  onChange={(label) => update(index, { label })}
+                />
                 <label className="events-field">
                   <span>Response class</span>
                   <Select value={option.responseClassId || undefined} options={responseClassOptions} onChange={(value) => update(index, { responseClassId: value ?? '' })} />
@@ -4979,17 +5037,15 @@ function renderSendGroupHistoryIntroPreview(template: string, groups: JsonRecord
   const groupDisplayName = groups
     .map((group) => stringValue(group.displayName))
     .find(Boolean) ?? 'Group name';
-  return `Preview: ${template.replace(/\{groupDisplayName\}/g, groupDisplayName)}`;
-}
-
-function firstUnknownSendGroupHistoryTemplateToken(template: string): string | undefined {
-  for (const match of template.matchAll(/\{([A-Za-z][A-Za-z0-9_-]*)\}/g)) {
-    const token = match[1] ?? '';
-    if (token !== 'groupDisplayName') {
-      return token;
-    }
+  try {
+    return `Preview: ${renderSendGroupHistoryIntroText({
+      source: template,
+      groupDisplayName: groups.some((group) => stringValue(group.displayName)) ? groupDisplayName : undefined,
+      chatId: 'group@g.us'
+    }) || 'No output'}`;
+  } catch {
+    return 'Preview unavailable until the template is valid';
   }
-  return undefined;
 }
 
 function eventProfiles(config: JsonRecord): JsonRecord[] {
@@ -5646,9 +5702,146 @@ function eventQuestionType(value: unknown): EventQuestionType {
   return value === 'date' || value === 'time' || value === 'choice' ? value : 'text';
 }
 
-function eventQuestionLabel(question: EventsQuestionDraft): string {
-  const label = question.prompt || question.key || 'Answer';
+function eventQuestionLabel(question: EventsQuestionDraft, renderedPrompt?: string | undefined): string {
+  const label = renderedPrompt || question.prompt || question.key || 'Answer';
   return question.required ? `${label} *` : label;
+}
+
+function eventAdoptionPriorAnswerValues(
+  profile: EventsProfileDraft,
+  answers: Record<string, string>,
+  endExclusive: number
+): Record<string, string> {
+  const values: Record<string, string> = {};
+  profile.questions.slice(0, endExclusive).forEach((question, questionIndex) => {
+    const raw = answers[question.key]?.trim() ?? '';
+    if (!raw) return;
+    if (question.type !== 'choice') {
+      values[question.key] = raw;
+      return;
+    }
+    const allowedTokens = profile.questions.slice(0, questionIndex).map((candidate) => candidate.key);
+    const choice = question.choices.find((candidate) =>
+      candidate.id === raw
+      || candidate.label === raw
+      || renderEventAdoptionText(candidate.label, allowedTokens, values) === raw
+    );
+    values[question.key] = choice
+      ? renderEventAdoptionText(choice.label, allowedTokens, values) || raw
+      : raw;
+  });
+  return values;
+}
+
+interface EventAdoptionQuestionPresentation {
+  prompt: string;
+  choiceLabels: Map<string, string>;
+  issues: string[];
+}
+
+function eventAdoptionQuestionPresentation(
+  profile: EventsProfileDraft,
+  answers: Record<string, string>,
+  questionIndex: number
+): EventAdoptionQuestionPresentation {
+  const question = profile.questions[questionIndex];
+  if (!question) {
+    return { prompt: 'Answer', choiceLabels: new Map(), issues: ['Question configuration is unavailable.'] };
+  }
+  const allowedTokens = profile.questions.slice(0, questionIndex).map((candidate) => candidate.key);
+  const values = eventAdoptionPriorAnswerValues(profile, answers, questionIndex);
+  const issues: string[] = [];
+  const prompt = strictEventAdoptionText(
+    question.prompt,
+    allowedTokens,
+    values,
+    `questions.${question.key}.prompt`,
+    issues,
+    'Prompt'
+  ) || question.key || 'Answer';
+  const choiceLabels = new Map<string, string>();
+  for (const choice of question.choices) {
+    const label = strictEventAdoptionText(
+      choice.label,
+      allowedTokens,
+      values,
+      `questions.${question.key}.choices.${choice.id}.label`,
+      issues,
+      `Choice ${choice.id}`
+    ) || choice.id;
+    choiceLabels.set(choice.id, label);
+  }
+  const normalizedLabels = [...choiceLabels.values()].map((label) => label.toLowerCase());
+  if (new Set(normalizedLabels).size !== normalizedLabels.length) {
+    issues.push('Choice labels resolve to duplicate text with these answers.');
+  }
+  return { prompt, choiceLabels, issues };
+}
+
+function eventAdoptionTemplateIssues(
+  profile: EventsProfileDraft,
+  answers: Record<string, string>
+): string[] {
+  return profile.questions.flatMap((question, questionIndex) =>
+    eventAdoptionQuestionPresentation(profile, answers, questionIndex).issues
+      .map((issue) => `Question ${question.key}: ${issue}`)
+  );
+}
+
+function strictEventAdoptionText(
+  source: string,
+  allowedTokens: string[],
+  values: Record<string, string>,
+  field: string,
+  issues: string[],
+  label: string
+): string {
+  try {
+    return renderEventConditionalText({
+      source,
+      allowedTokens,
+      values,
+      emptyResult: 'reject',
+      field
+    })?.trim() ?? '';
+  } catch (error) {
+    issues.push(`${label} ${eventAdoptionTemplateErrorText(error)}.`);
+    return '';
+  }
+}
+
+function eventAdoptionTemplateErrorText(error: unknown): string {
+  if (!(error instanceof EventConditionalTextConfigurationError)) {
+    return 'has an invalid conditional template';
+  }
+  switch (error.code) {
+    case 'rendered-empty':
+      return 'resolves to no text with these answers';
+    case 'rendered-too-long':
+      return 'is too long after rendering';
+    case 'duplicate-rendered-values':
+      return 'resolves to duplicate text';
+    default:
+      return 'has an invalid conditional template';
+  }
+}
+
+function renderEventAdoptionText(
+  source: string,
+  allowedTokens: string[],
+  values: Record<string, string>
+): string {
+  try {
+    return renderEventConditionalText({
+      source,
+      allowedTokens,
+      values,
+      emptyResult: 'suppress',
+      field: 'operator-preview'
+    })?.trim() ?? '';
+  } catch {
+    return '';
+  }
 }
 
 function reconcileAdoptionAnswers(current: Record<string, string>, profile: EventsProfileDraft | undefined): Record<string, string> {
@@ -5708,10 +5901,31 @@ function reconcileEventQuestionReferences(current: EventsProfileDraft, questions
 }
 
 function eventsTemplateVariables(profile: EventsProfileDraft): BuilderTemplateVariable[] {
-  const questionVariables = profile.questions
-    .filter((question) => question.key)
-    .map((question) => ({ token: question.key, label: question.prompt || question.key }));
+  const questionVariables = eventQuestionTemplateVariables(profile.questions);
   return [...questionVariables, ...EVENTS_PROFILE_TEMPLATE_TOKENS, ...EVENTS_DATE_TEMPLATE_TOKENS];
+}
+
+function eventQuestionTemplateVariables(questions: EventsQuestionDraft[]): BuilderTemplateVariable[] {
+  return questions
+    .filter((question) => /^[A-Za-z][A-Za-z0-9_-]*$/.test(question.key))
+    .map((question) => ({
+      token: question.key,
+      label: question.prompt || question.key,
+      sampleValue: question.type === 'date'
+        ? '2026-08-23'
+        : question.type === 'time'
+          ? '17:00'
+          : question.type === 'choice'
+            ? question.choices[0]?.label || 'Choice'
+            : 'Sample answer'
+    }));
+}
+
+function eventOptionalPromptTemplateVariables(questions: EventsQuestionDraft[]): BuilderTemplateVariable[] {
+  const firstOptionalQuestionIndex = questions.findIndex((question) => !question.required);
+  return eventQuestionTemplateVariables(
+    questions.slice(0, firstOptionalQuestionIndex < 0 ? questions.length : firstOptionalQuestionIndex)
+  );
 }
 
 function renderEventsTemplatePreview(template: string, profile: EventsProfileDraft, locale = 'en', calendar?: EventCalendarDraft | undefined): string {
@@ -5919,6 +6133,7 @@ function validateEventProfileDraft(draft: EventsProfileDraft, responseClassIds: 
     if (!question.prompt) {
       throw new Error('Question prompts are required.');
     }
+    validateEventsConditionalTextOrThrow('Question prompt', question.prompt, questionKeys);
     if (questionKeys.has(question.key)) {
       throw new Error('Question keys must be unique.');
     }
@@ -5934,6 +6149,7 @@ function validateEventProfileDraft(draft: EventsProfileDraft, responseClassIds: 
         if (!choice.label) {
           throw new Error('Answer choice labels are required.');
         }
+        validateEventsConditionalTextOrThrow('Answer choice label', choice.label, questionKeys);
         if (choiceIds.has(choice.id)) {
           throw new Error('Answer choice IDs must be unique per question.');
         }
@@ -5942,6 +6158,17 @@ function validateEventProfileDraft(draft: EventsProfileDraft, responseClassIds: 
     }
     questionKeys.add(question.key);
   }
+  const firstOptionalQuestionIndex = draft.questions.findIndex((question) => !question.required);
+  const optionalSuffixTokens = new Set(
+    draft.questions
+      .slice(0, firstOptionalQuestionIndex < 0 ? draft.questions.length : firstOptionalQuestionIndex)
+      .map((question) => question.key)
+  );
+  validateEventsConditionalTextOrThrow(
+    'Optional question instruction',
+    draft.optionalPromptSuffix,
+    optionalSuffixTokens
+  );
   const startsAtDate = draft.questions.find((question) => question.key === draft.startsAtDateQuestionKey);
   if (!startsAtDate || startsAtDate.type !== 'date') {
     throw new Error('Date question must reference a date question.');
@@ -6085,6 +6312,9 @@ function validateEventProfileDraft(draft: EventsProfileDraft, responseClassIds: 
   const editAnnouncementTokens = new Set([...allowedTokens, ...EVENTS_EDIT_ANNOUNCEMENT_TEMPLATE_TOKENS.map((item) => item.token)]);
   const calendarHintTokens = new Set([...allowedTokens, ...EVENTS_CALENDAR_HINT_TEMPLATE_TOKENS.map((item) => item.token)]);
   const weatherTokens = new Set([...allowedTokens, ...EVENTS_WEATHER_TEMPLATE_TOKENS.map((item) => item.token)]);
+  for (const option of draft.poll.options) {
+    validateEventsConditionalTextOrThrow('Poll option label', option.label, allowedTokens);
+  }
   for (const [label, template] of [
     ['Poll title template', draft.poll.titleTemplate],
     ['Group title template', draft.group.titleTemplate],
@@ -6101,6 +6331,13 @@ function validateEventProfileDraft(draft: EventsProfileDraft, responseClassIds: 
 
 function validateEventsTemplateOrThrow(label: string, template: string, allowedTokens: Set<string>): void {
   const issue = validateEventTemplateText(template, allowedTokens)[0];
+  if (issue) {
+    throw new Error(`${label}: ${issue.message}.`);
+  }
+}
+
+function validateEventsConditionalTextOrThrow(label: string, template: string, allowedTokens: Set<string>): void {
+  const issue = validateEventConditionalText(template, allowedTokens)[0];
   if (issue) {
     throw new Error(`${label}: ${issue.message}.`);
   }

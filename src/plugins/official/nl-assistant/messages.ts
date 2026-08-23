@@ -59,6 +59,7 @@ export const assistantMessages: MessageCatalog = {
   'official.nl-assistant.questionTooLong': 'Question is too long. Limit={limit} characters.',
   'official.nl-assistant.acknowledged': 'I received your request and started thinking.',
   'official.nl-assistant.failed': 'I could not complete that assistant request. Please try again later.',
+  'official.nl-assistant.templateConfigurationError': 'I could not send the configured assistant message. Ask an administrator to review it.',
   'official.nl-assistant.permissionDenied': 'The assistant is not available to you in this group or community.',
   'official.nl-assistant.cancelled': 'Assistant request cancelled.',
   'official.nl-assistant.privateTargetQuestion': 'Which group or community should I use for this request?',

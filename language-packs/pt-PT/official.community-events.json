@@ -34,6 +34,7 @@
   "official.community-events.creatorMembershipPaused.outcomeAmbiguous.joinLink": "O WhatsApp não apresentou um resultado definitivo para a única operação automática de adesão ao grupo. A operação não será enviada novamente. A criação do evento está em pausa até entrares no grupo já criado «{title}»: {groupJoinUrl}\n\nAssim que confirmar que já és membro, continuarei automaticamente a configuração deste mesmo evento. Não cries um novo evento. ID do evento: {eventId}.",
   "official.community-events.creatorMembershipPaused.directAddNotObserved.joinLink": "O WhatsApp confirmou a adição automática ao grupo, mas uma verificação posterior ainda não te mostrou como membro. A criação do evento está em pausa até entrares no grupo já criado «{title}»: {groupJoinUrl}\n\nAssim que confirmar que já és membro, continuarei automaticamente a configuração deste mesmo evento. Não cries um novo evento. ID do evento: {eventId}.",
   "official.community-events.publishFailed": "Nao foi possivel publicar a sondagem do evento: {reason}",
+  "official.community-events.templateConfigurationInvalid": "A configuracao das mensagens deste evento e invalida. Pede a um administrador para rever o perfil do evento.",
   "official.community-events.unplannedPublishFailed": "Nao foi possivel criar o grupo de evento nao planeado: {reason}",
   "official.community-events.status": "events ativo={enabled} perfis={profiles} fusoHorario={timezone}",
   "official.community-events.none": "nenhum",

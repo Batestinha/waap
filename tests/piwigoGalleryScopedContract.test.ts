@@ -9,6 +9,7 @@ import { I18nService } from '../src/platform/i18n';
 import { OidcClientCredentialsTokenProvider } from '../src/platform/identity/clientCredentialsTokenProvider';
 import { MemoryPluginEphemeralStore } from '../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
 import type { PluginAction } from '../src/platform/pluginRuntime/runtime/pluginActionTypes';
+import type { PluginRuntimeContext } from '../src/platform/pluginRuntime/runtime/pluginRuntimeContext';
 import {
   createPluginDatabaseRegistry,
   migratePluginDatabases,
@@ -22,6 +23,7 @@ import {
   parsePiwigoGalleryConfig,
   PIWIGO_GALLERY_UNLIMITED_FILE_BYTES,
   renderPiwigoAlbumAnnouncementTemplate,
+  renderPiwigoMediaDumpDocumentsHint,
   resolvePiwigoUploadMaxBytes
 } from '../src/plugins/official/piwigo-gallery/config';
 import { selectAuthorizedPrivateGalleryScope } from '../src/plugins/official/piwigo-gallery/commands';
@@ -122,16 +124,38 @@ describe('Piwigo gallery scoped contract', () => {
 
   it('validates and renders operator-authored album announcement templates', () => {
     const config = parsePiwigoGalleryConfig({
-      newAlbumAnnouncementTemplate: 'Novo álbum {album} em {site}, por {user}.'
+      newAlbumAnnouncementTemplate: 'Novo álbum {album} em {site}, por {user}. Arquivo {2026}.'
     });
     expect(renderPiwigoAlbumAnnouncementTemplate(config.newAlbumAnnouncementTemplate, {
       album: 'Praia',
       site: 'topomare.de',
       user: 'Diogo'
-    })).toBe('Novo álbum Praia em topomare.de, por Diogo.');
+    })).toBe('Novo álbum Praia em topomare.de, por Diogo. Arquivo {2026}.');
+    expect(renderPiwigoAlbumAnnouncementTemplate(
+      '{{#if user}}Novo álbum {album}, por {user}.{{else}}Novo álbum {album}.{{/if}}',
+      { album: 'Praia', site: 'topomare.de', user: '' }
+    )).toBe('Novo álbum Praia.');
     expect(() => parsePiwigoGalleryConfig({
       newAlbumAnnouncementTemplate: 'Album {unknown}'
     })).toThrow('unknown announcement template variable {unknown}');
+    expect(() => parsePiwigoGalleryConfig({
+      newAlbumAnnouncementTemplate: '{{#if user}}Album {unknown}{{/if}}'
+    })).toThrow('unknown template variable {unknown}');
+
+    const legacyHint = parsePiwigoGalleryConfig({
+      mediaDumpDocumentsHint: 'Keep {keepsake} literal.'
+    }).mediaDumpDocumentsHint;
+    expect(renderPiwigoMediaDumpDocumentsHint(legacyHint, {
+      actorDisplayName: undefined,
+      isGroup: 'true',
+      isPrivate: undefined
+    })).toBe('Keep {keepsake} literal.');
+    expect(() => parsePiwigoGalleryConfig({
+      mediaDumpDocumentsHint: '{{#if isGroup}}Send documents'
+    })).toThrow('unclosed');
+    expect(() => parsePiwigoGalleryConfig({
+      mediaDumpDocumentsHint: '{{#if unknown}}Send documents{{/if}}'
+    })).toThrow('unknown template variable {unknown}');
   });
 
   it('uses the Topomare subject-bound Piwigo webservice namespace', async () => {
@@ -814,7 +838,7 @@ describe('Piwigo gallery scoped contract', () => {
       }]
     }));
     const enqueuePluginJob = vi.fn(async () => undefined);
-    const explainPermission = vi.fn(async () => ({ allowed: true }));
+    const explainPermission = vi.fn(async () => ({ allowed: true, reasons: [] }));
     const router = new CommandRouter(
       { authorize: vi.fn(async () => ({ allowed: true })) } as never,
       undefined,
@@ -1249,10 +1273,35 @@ describe('Piwigo gallery scoped contract', () => {
       payload: {
         chatId: 'group@g.us',
         messageId: 'album-message-1',
-        actorIdentityId: TEST_ACTOR_IDENTITY_ID
+        actorIdentityId: TEST_ACTOR_IDENTITY_ID,
+        actorDisplayName: 'Diogo Batista',
+        chatSurface: 'group'
       },
       dedupeKey: `${PIWIGO_GALLERY_MEDIA_DUMP_HINT_JOB}:scope-1:group@g.us:${TEST_ACTOR_IDENTITY_ID}:album-message-1`
     }]);
+  });
+
+  it('snapshots the authoritative actor display name when message metadata omits it', async () => {
+    const hooks = createPiwigoMessageHooks();
+    const event = piwigoMediaEvent('album-message-resolved-name', 'album', {
+      senderDisplayName: undefined
+    });
+    event.actor = {
+      ...event.actor,
+      identityAddress: {
+        ...event.actor.identityAddress,
+        displayName: 'Resolved Diogo'
+      }
+    };
+
+    const actions = await hooks.onMessage?.(event);
+
+    expect(actions).toEqual([
+      expect.objectContaining({
+        type: 'plugin.enqueueJob',
+        payload: expect.objectContaining({ actorDisplayName: 'Resolved Diogo' })
+      })
+    ]);
   });
 
   it('does not enqueue a media dump hint when the authoritative identity id is unavailable', async () => {
@@ -1285,6 +1334,31 @@ describe('Piwigo gallery scoped contract', () => {
       quotedMessageId: 'album-message-1',
       text: 'Dica editada via catalogo'
     }]);
+  });
+
+  it('audits a malformed localized document hint and keeps its cooldown', async () => {
+    const ephemeralStore = new MemoryPluginEphemeralStore(piwigoGalleryPlugin.manifest.pluginId);
+    const hooks = createPiwigoMessageHooks({
+      ephemeralStore,
+      i18n: piwigoTestI18n((key, params) => {
+        if (key === 'official.piwigo-gallery.mediaDumpDocumentsHint') {
+          return '{{#if isGroup}}Broken';
+        }
+        return translatePiwigoMessage(key, params);
+      })
+    });
+
+    const actions = await hooks.onPluginJob?.(piwigoMediaDumpHintJob('bad-localized-hint'));
+
+    expect(actions).toEqual([{
+      type: 'audit.record',
+      action: 'piwigo-gallery.media-dump-hint.skipped',
+      metadataJson: { reason: 'template-invalid' }
+    }]);
+    await expect(ephemeralStore.get(
+      `media-dump-reminder:scope-1:group@g.us:${TEST_ACTOR_IDENTITY_ID}`
+    )).resolves.toMatchObject({ messageId: 'bad-localized-hint' });
+    await expect(hooks.onPluginJob?.(piwigoMediaDumpHintJob('bad-localized-hint-2'))).resolves.toBeUndefined();
   });
 
   it('rejects legacy alias-only media dump hint jobs', async () => {
@@ -1343,7 +1417,9 @@ describe('Piwigo gallery scoped contract', () => {
       payload: {
         chatId: 'group@g.us',
         messageId: 'album-message-1',
-        actorIdentityId: TEST_ACTOR_IDENTITY_ID
+        actorIdentityId: TEST_ACTOR_IDENTITY_ID,
+        actorDisplayName: 'Diogo Batista',
+        chatSurface: 'group'
       },
       dedupeKey: `${PIWIGO_GALLERY_MEDIA_DUMP_HINT_JOB}:scope-1:group@g.us:${TEST_ACTOR_IDENTITY_ID}:album-message-1`
     }]);
@@ -1378,6 +1454,66 @@ describe('Piwigo gallery scoped contract', () => {
       quotedMessageId: 'album-message-1',
       text: 'Send these as documents and I will upload them.'
     }]);
+  });
+
+  it('renders private-safe media dump hint conditions and quietly dedupes empty output', async () => {
+    const ephemeralStore = new MemoryPluginEphemeralStore(piwigoGalleryPlugin.manifest.pluginId);
+    const hooks = createPiwigoMessageHooks({
+      ephemeralStore,
+      config: {
+        enabled: true,
+        mediaDumpDocumentsHint: '{{#if actorDisplayName}}Hi {actorDisplayName}. {{#if isGroup}}Group upload.{{else}}Private upload.{{/if}}{{/if}}'
+      }
+    });
+
+    const actions = await hooks.onPluginJob?.(piwigoMediaDumpHintJob('album-message-conditional', {
+      actorDisplayName: 'Diogo {{#if isPrivate}}unchanged{{/if}}',
+      chatSurface: 'private',
+      chatId: '351900000001@c.us'
+    }));
+    expect(actions).toEqual([{
+      type: 'message.sendText',
+      chatId: '351900000001@c.us',
+      quotedMessageId: 'album-message-conditional',
+      text: 'Hi Diogo {{#if isPrivate}}unchanged{{/if}}. Private upload.'
+    }]);
+
+    const suppressingStore = new MemoryPluginEphemeralStore(piwigoGalleryPlugin.manifest.pluginId);
+    const suppressingHooks = createPiwigoMessageHooks({
+      ephemeralStore: suppressingStore,
+      config: {
+        enabled: true,
+        mediaDumpDocumentsHint: '{{#if actorDisplayName}}Send documents.{{/if}}'
+      }
+    });
+    const emptyJob = piwigoMediaDumpHintJob('album-message-empty', { actorDisplayName: undefined });
+    expect(await suppressingHooks.onPluginJob?.(emptyJob)).toBeUndefined();
+    expect(await suppressingHooks.onPluginJob?.(piwigoMediaDumpHintJob('album-message-empty-2'))).toBeUndefined();
+    await expect(suppressingStore.get(
+      `media-dump-reminder:scope-1:group@g.us:${TEST_ACTOR_IDENTITY_ID}`
+    )).resolves.toMatchObject({ messageId: 'album-message-empty' });
+  });
+
+  it('authorizes private hint delivery against the managed target group', async () => {
+    const explainPermission = vi.fn(async () => ({ allowed: true, reasons: [] }));
+    const hooks = createPiwigoMessageHooks({ explainPermission });
+
+    const actions = await hooks.onPluginJob?.(piwigoMediaDumpHintJob('album-message-private', {
+      chatId: '351900000001@c.us',
+      chatSurface: 'private'
+    }));
+
+    expect(actions).toEqual([
+      expect.objectContaining({
+        type: 'message.sendText',
+        chatId: '351900000001@c.us'
+      })
+    ]);
+    expect(explainPermission).toHaveBeenCalledWith(expect.objectContaining({
+      scopeId: 'scope-1',
+      groupId: 'group-1',
+      groupWid: 'group@g.us'
+    }));
   });
 
   it('does not send media dump hints for repeated image and video media', async () => {
@@ -1742,7 +1878,7 @@ describe('Piwigo gallery scoped contract', () => {
       ephemeralStore: new MemoryPluginEphemeralStore(piwigoGalleryPlugin.manifest.pluginId),
       queue: { add: vi.fn().mockResolvedValue(undefined) } as never,
       i18n: piwigoTestI18n((key, params = {}) => key === 'official.piwigo-gallery.albumAnnouncementCaption'
-        ? `Novo álbum ${params.album} adicionado a ${params.site} por ${params.user}.`
+        ? 'Novo álbum {album} adicionado a {site} por {user}.'
         : translatePiwigoMessage(key, params)),
       configFor: vi.fn(async () => ({
         enabled: true,
@@ -1830,6 +1966,90 @@ describe('Piwigo gallery scoped contract', () => {
         expect.objectContaining({ position: 5, deliveryStatus: 'delivered' })
       ])
     });
+  });
+
+  it('suppresses an empty conditional album caption without suppressing media delivery', async () => {
+    saveAlbumAnnouncement(galleryDb, {
+      id: 'announcement-empty-caption',
+      dedupeKey: 'upload-empty-caption:7',
+      scopeId: 'scope-1',
+      albumId: '7',
+      albumName: 'Praia',
+      siteLabel: 'topomare.de',
+      userDisplayName: 'Diogo Batista',
+      observedAt: '2026-07-06T12:00:00.000Z',
+      announceAt: '2026-07-06T14:00:00.000Z',
+      status: 'pending',
+      files: [
+        { imageId: 1, sha256: sha256Text('media-1'), filename: 'first.jpg', mimeType: 'image/jpeg' }
+      ]
+    });
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      const method = new URL(url).searchParams.get('method');
+      if (method !== 'topomare.gallery.downloadAnnouncementMedia') {
+        throw new Error(`Unexpected Piwigo method: ${method}`);
+      }
+      expect(requestBodyParam(init, 'image_id')).toBe('1');
+      return piwigoOk({
+        schema_version: 1,
+        image_id: 1,
+        filename: 'media-1.jpg',
+        mime_type: 'image/jpeg',
+        size_bytes: Buffer.byteLength('media-1'),
+        content_base64: Buffer.from('media-1').toString('base64'),
+        sha256: sha256Text('media-1')
+      });
+    }));
+    const hooks = createPiwigoGalleryHooks({
+      pluginId: piwigoGalleryPlugin.manifest.pluginId,
+      manifest: piwigoGalleryPlugin.manifest,
+      config: galleryAppConfig() as never,
+      logger: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() } as never,
+      audit: { record: vi.fn(async () => undefined) },
+      dataStore: new MemoryPluginDataStore(),
+      databases,
+      ephemeralStore: new MemoryPluginEphemeralStore(piwigoGalleryPlugin.manifest.pluginId),
+      queue: { add: vi.fn().mockResolvedValue(undefined) } as never,
+      i18n: piwigoTestI18n(),
+      configFor: vi.fn(async () => ({
+        enabled: true,
+        newAlbumAnnouncementsEnabled: true,
+        announcementGroupWid: 'announcements@g.us',
+        newAlbumAnnouncementTemplate: '{{#if user}}{{/if}}'
+      })),
+      enabledFor: vi.fn(async () => true)
+    } as never);
+
+    const actions = await hooks.onPluginJob?.({
+      pluginId: piwigoGalleryPlugin.manifest.pluginId,
+      scopeId: 'scope-1',
+      groupWid: 'announcements@g.us',
+      jobName: PIWIGO_GALLERY_ANNOUNCE_NEW_ALBUM_JOB,
+      payload: { announcementId: 'announcement-empty-caption' },
+      runAt: new Date('2026-07-06T14:00:00.000Z'),
+      receivedAt: new Date('2026-07-06T14:00:00.000Z')
+    });
+
+    const media = actions?.find((action) => action.type === 'message.sendMedia');
+    expect(media).toEqual(expect.objectContaining({
+      type: 'message.sendMedia',
+      chatId: 'announcements@g.us'
+    }));
+    expect(media).not.toHaveProperty('caption');
+    expect(actions).toContainEqual(expect.objectContaining({
+      type: 'plugin.enqueueJob',
+      abortBatchOnFailure: true,
+      payload: expect.objectContaining({ announcementId: 'announcement-empty-caption', recoveryClaimId: expect.any(String) })
+    }));
+    expect(actions).toContainEqual(expect.objectContaining({
+      type: 'plugin.enqueueJob',
+      abortBatchOnFailure: true,
+      payload: expect.objectContaining({
+        announcementId: 'announcement-empty-caption',
+        position: 0,
+        phase: 'file-delivered'
+      })
+    }));
   });
 
   it('preserves concurrent document appends for the same active batch', async () => {
@@ -2260,6 +2480,7 @@ function createPiwigoMessageHooks(input: {
   ephemeralStore?: MemoryPluginEphemeralStore | undefined;
   i18n?: unknown;
   mediaStore?: unknown;
+  explainPermission?: PluginRuntimeContext['explainPermission'] | undefined;
 } = {}) {
   stubGallerySubjectContract();
   return createPiwigoGalleryHooks({
@@ -2272,6 +2493,7 @@ function createPiwigoMessageHooks(input: {
     databases,
     ephemeralStore: input.ephemeralStore ?? new MemoryPluginEphemeralStore(piwigoGalleryPlugin.manifest.pluginId),
     ...(input.mediaStore ? { mediaStore: input.mediaStore } : {}),
+    ...(input.explainPermission ? { explainPermission: input.explainPermission } : {}),
     queue: { add: vi.fn().mockResolvedValue(undefined) } as never,
     i18n: (input.i18n ?? piwigoTestI18n()) as never,
     configFor: vi.fn(async () => input.config ?? { enabled: true }),

@@ -4,7 +4,9 @@ import { Alert, Button, Checkbox, Input, Select, Space, Tooltip, Typography } fr
 import type { TextAreaRef } from 'antd/es/input/TextArea';
 import { HelpCircle, Pencil, Plus, Trash2 } from 'lucide-react';
 import {
+  conditionalTemplateIsActive,
   conditionalTemplateBlock,
+  conditionalTemplateHasCondition,
   listConditionalTemplateConditions,
   renderConditionalTemplate,
   unwrapConditionalTemplateCondition,
@@ -68,6 +70,8 @@ export function BuilderTokenTemplateInput(props: {
   value: string;
   variables: BuilderTemplateVariable[];
   conditionVariables?: BuilderTemplateVariable[] | undefined;
+  templateActivation?: 'always' | 'when-used' | 'when-condition-used' | undefined;
+  emptyResult?: 'reject' | 'suppress' | undefined;
   preview?: string | undefined;
   multiline?: boolean | undefined;
   disabled?: boolean | undefined;
@@ -127,16 +131,21 @@ export function BuilderTokenTemplateInput(props: {
     () => [...new Set([...props.variables, ...conditionVariables].map((variable) => variable.token))],
     [conditionVariables, props.variables]
   );
-  const syntaxIssue = conditionVariables.length > 0
+  const templateActivation = props.templateActivation ?? 'always';
+  const templateActive = conditionVariables.length > 0 && (
+    templateActivation === 'always'
+    || (templateActivation === 'when-used' && conditionalTemplateIsActive(props.value, allowedTokens))
+    || (templateActivation === 'when-condition-used' && conditionalTemplateHasCondition(props.value))
+  );
+  const syntaxIssue = templateActive
     ? validateConditionalTemplateSyntax(props.value)[0]?.message
     : undefined;
-  const validationIssue = conditionVariables.length > 0 && !syntaxIssue
-    ? validateConditionalTemplate(props.value, allowedTokens)[0]?.message
-    : syntaxIssue;
+  const validationIssue = syntaxIssue
+    ?? templateValidationIssues(props.value, allowedTokens, templateActive, templateActivation)[0]?.message;
   const conditions = useMemo(() => {
-    if (conditionVariables.length === 0 || syntaxIssue) return [];
+    if (!templateActive || syntaxIssue) return [];
     return listConditionalTemplateConditions(props.value);
-  }, [conditionVariables.length, props.value, syntaxIssue]);
+  }, [props.value, syntaxIssue, templateActive]);
   const usedConditionTokens = [...new Set(conditions.map((condition) => condition.token))];
   const guidedPreview = useMemo(() => {
     if (conditionVariables.length === 0 || validationIssue || usedConditionTokens.length === 0) return undefined;
@@ -200,7 +209,7 @@ export function BuilderTokenTemplateInput(props: {
             hasElse: conditionDraft.hasElse,
             ...(conditionDraft.hasElse ? { falsySource: conditionDraft.falsySource } : {})
           });
-      const issue = validateConditionalTemplate(next, allowedTokens)[0];
+      const issue = templateValidationIssues(next, allowedTokens, true, 'always')[0];
       if (issue || (props.maxLength !== undefined && next.length > props.maxLength)) return;
       props.onChange(next);
       props.onCommit?.(next);
@@ -259,7 +268,10 @@ export function BuilderTokenTemplateInput(props: {
         }}
         onBlur={(event) => {
           rememberSelection(event.target);
-          if (!validateConditionalTemplate(event.target.value, allowedTokens).length) {
+          const active = templateActivation === 'always'
+            || (templateActivation === 'when-used' && conditionalTemplateIsActive(event.target.value, allowedTokens))
+            || (templateActivation === 'when-condition-used' && conditionalTemplateHasCondition(event.target.value));
+          if (!templateValidationIssues(event.target.value, allowedTokens, active, templateActivation).length) {
             props.onCommit?.(event.target.value);
           }
         }}
@@ -402,11 +414,30 @@ export function BuilderTokenTemplateInput(props: {
               );
             })}
           </Space>
-          <Typography.Text type="secondary">Preview: {guidedPreview || 'No output'}</Typography.Text>
+          <Typography.Text type="secondary">
+            Preview: {guidedPreview || (props.emptyResult === 'reject'
+              ? 'No output — runtime rejects this result'
+              : 'No output — message is suppressed')}
+          </Typography.Text>
         </div>
       ) : null}
     </div>
   );
+}
+
+function templateValidationIssues(
+  source: string,
+  allowedTokens: string[],
+  active: boolean,
+  activation: 'always' | 'when-used' | 'when-condition-used'
+): ReturnType<typeof validateConditionalTemplate> {
+  if (active) return validateConditionalTemplate(source, allowedTokens);
+  if (activation !== 'when-condition-used') return [];
+  const allowed = new Set(allowedTokens);
+  const unknown = [...source.matchAll(/\{([A-Za-z][A-Za-z0-9_-]*)\}/g)]
+    .map((match) => match[1] ?? '')
+    .filter((token) => !allowed.has(token));
+  return [...new Set(unknown)].map((token) => ({ message: `unknown template variable {${token}}` }));
 }
 
 type TemplateConditionDraft = {

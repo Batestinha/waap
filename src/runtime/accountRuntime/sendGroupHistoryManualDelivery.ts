@@ -20,6 +20,7 @@ import {
   sendGroupHistoryOmissionAuditMetadata
 } from '../../plugins/official/send-group-history/delivery';
 import { sendableGroupHistoryMessageCount } from '../../plugins/official/send-group-history/systemMessages';
+import { renderSendGroupHistoryIntroText } from '../../plugins/official/send-group-history/introText';
 
 const PLUGIN_ID = 'official.send-group-history';
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -119,14 +120,26 @@ export async function deliverConfiguredGroupHistoryManually(input: {
 
     const t = await input.i18n.translatorForIdentity(recipient.identityId, input.scopeId);
     const introText = input.config.introText.trim();
-    const configuredText = introText.length > 0
-      ? renderIntroText(
-          introText === DEFAULT_ARCHIVE_HISTORY_INTRO_TEXT
-            ? t('official.send-group-history.introText')
-            : introText,
-          firstDocument.chatTitle || input.chatId
-        )
-      : undefined;
+    let renderedIntroText: string | undefined;
+    try {
+      renderedIntroText = introText.length > 0
+        ? renderIntroText(
+            introText === DEFAULT_ARCHIVE_HISTORY_INTRO_TEXT
+              ? t('official.send-group-history.introText')
+              : introText,
+            firstDocument.chatTitle,
+            input.chatId
+          )
+        : undefined;
+    } catch {
+      await input.audit.record({
+        scopeId: input.scopeId,
+        action: 'send-group-history.manual_caption_skipped',
+        targetJson: manualTarget(input, recipient),
+        metadataJson: { reason: 'template-invalid' }
+      });
+    }
+    const configuredText = renderedIntroText?.trim() || undefined;
     const firstDocumentText = appendSendGroupHistoryOmissionNotice(
       configuredText,
       preparation.omissions,
@@ -264,8 +277,12 @@ function manualTarget(
   };
 }
 
-function renderIntroText(text: string, groupDisplayName: string): string {
-  return text.replace(/\{groupDisplayName\}/g, groupDisplayName.trim() || groupDisplayName);
+function renderIntroText(text: string, groupDisplayName: string | undefined, chatId: string): string {
+  return renderSendGroupHistoryIntroText({
+    source: text,
+    groupDisplayName,
+    chatId
+  });
 }
 
 function errorMessage(error: unknown): string {

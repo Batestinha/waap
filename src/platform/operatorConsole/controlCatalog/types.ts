@@ -69,6 +69,7 @@ export interface ControlUiHint {
   dynamicOptions?: ControlDynamicOptionsHint | undefined;
   templateVariables?: ControlTemplateVariable[] | undefined;
   templateDialect?: 'token-substitution-v1' | 'conditional-presence-v1' | undefined;
+  templateActivation?: 'always' | 'when-used' | 'when-condition-used' | undefined;
   templateConditionVariables?: ControlTemplateVariable[] | undefined;
   templateEmptyResult?: 'reject' | 'suppress' | undefined;
   multiline?: boolean | undefined;

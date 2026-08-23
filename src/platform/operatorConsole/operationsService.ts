@@ -117,7 +117,10 @@ import {
 import { createPluginDatabaseRegistry } from '../pluginRuntime/runtime/pluginDatabase';
 import { EVENTS_PLUGIN_ID, eventsDatabases } from '../../plugins/official/community-events/manifest';
 import { eventProfileSchema, parseEventsConfig } from '../../plugins/official/community-events/config';
-import { renameEventTemplateToken } from '../../plugins/official/community-events/template';
+import {
+  renameEventConditionalTextToken,
+  renameEventTemplateToken
+} from '../../plugins/official/community-events/template';
 import {
   eventQuestionKeyRenameRecoveryDecision,
   eventQuestionKeyRenameAuthority,
@@ -5290,19 +5293,37 @@ function eventProfileWithRenamedQuestionKey(
   const renameTemplateToken = (template: string | undefined): string | undefined => template === undefined
     ? undefined
     : renameEventTemplateToken(template, oldKey, newKey);
+  const conditionalTokens = profile.questions.map((question) => question.key);
+  const renameConditionalTextToken = (source: string): string => renameEventConditionalTextToken(
+    source,
+    oldKey,
+    newKey,
+    conditionalTokens
+  );
   const renamed = eventProfileSchema.safeParse({
     ...profile,
+    optionalPromptSuffix: renameConditionalTextToken(profile.optionalPromptSuffix),
     startsAtDateQuestionKey: profile.startsAtDateQuestionKey === oldKey ? newKey : profile.startsAtDateQuestionKey,
     startsAtTimeQuestionKey: profile.startsAtTimeQuestionKey === oldKey ? newKey : profile.startsAtTimeQuestionKey,
     location: profile.location.source === 'question' && profile.location.questionKey === oldKey
       ? { ...profile.location, questionKey: newKey }
       : profile.location,
-    questions: profile.questions.map((question) => question.key === oldKey
-      ? { ...question, key: newKey }
-      : question),
+    questions: profile.questions.map((question) => ({
+      ...question,
+      key: question.key === oldKey ? newKey : question.key,
+      prompt: renameConditionalTextToken(question.prompt),
+      choices: question.choices.map((choice) => ({
+        ...choice,
+        label: renameConditionalTextToken(choice.label)
+      }))
+    })),
     poll: {
       ...profile.poll,
-      titleTemplate: renameTemplateToken(profile.poll.titleTemplate)
+      titleTemplate: renameTemplateToken(profile.poll.titleTemplate),
+      options: profile.poll.options.map((option) => ({
+        ...option,
+        label: renameConditionalTextToken(option.label)
+      }))
     },
     group: {
       ...profile.group,
