@@ -106,6 +106,62 @@ describe('plugin package manifest', () => {
     expect(() => pluginPackageManifestSchema.parse(packageManifest({
       operatorConsole: { ...metadata, controls: [{ ...metadata.controls[0], pluginId: 'other.plugin' }] }
     }))).toThrow('Operator-console control belongs to other.plugin');
+
+    const conditionalControl = {
+      path: 'messageTemplate',
+      label: 'Message template',
+      description: 'Message sent by the plugin.',
+      order: 40,
+      schema: { type: 'string', max: 500 },
+      ui: {
+        widget: 'text',
+        helpText: 'Configure the message.',
+        templateDialect: 'conditional-presence-v1',
+        templateVariables: [{ token: 'actor', label: 'Actor' }],
+        templateConditionVariables: [{ token: 'actor', label: 'Actor' }],
+        templateEmptyResult: 'suppress'
+      }
+    };
+    const withConditional = {
+      ...metadata,
+      configPaths: [...metadata.configPaths, 'messageTemplate'],
+      controls: [...metadata.controls, conditionalControl]
+    };
+    expect(pluginPackageManifestSchema.parse(packageManifest({ operatorConsole: withConditional })).operatorConsole)
+      .toMatchObject(withConditional);
+    expect(() => pluginPackageManifestSchema.parse(packageManifest({
+      operatorConsole: {
+        ...withConditional,
+        controls: [...metadata.controls, {
+          ...conditionalControl,
+          ui: { ...conditionalControl.ui, templateEmptyResult: undefined }
+        }]
+      }
+    }))).toThrow('empty-result policy');
+    expect(() => pluginPackageManifestSchema.parse(packageManifest({
+      operatorConsole: {
+        ...withConditional,
+        controls: [...metadata.controls, {
+          ...conditionalControl,
+          schema: { type: 'boolean' }
+        }]
+      }
+    }))).toThrow('string schema');
+    expect(() => pluginPackageManifestSchema.parse(packageManifest({
+      operatorConsole: {
+        ...withConditional,
+        controls: [...metadata.controls, {
+          ...conditionalControl,
+          ui: {
+            ...conditionalControl.ui,
+            templateConditionVariables: [
+              { token: 'actor', label: 'Actor' },
+              { token: 'actor', label: 'Actor again' }
+            ]
+          }
+        }]
+      }
+    }))).toThrow('must be unique');
   });
 
   it('accepts only safe operator-console plugin page renderers', () => {

@@ -98,8 +98,16 @@ const operatorConsoleUiHintSchema = z.object({
   dynamicOptions: operatorConsoleDynamicOptionsHintSchema.optional(),
   templateVariables: z.array(z.object({
     token: z.string().regex(/^[A-Za-z][A-Za-z0-9_-]*$/),
-    label: z.string().min(1)
+    label: z.string().min(1),
+    sampleValue: z.string().min(1).optional()
   }).strict()).min(1).optional(),
+  templateDialect: z.enum(['token-substitution-v1', 'conditional-presence-v1']).optional(),
+  templateConditionVariables: z.array(z.object({
+    token: z.string().regex(/^[A-Za-z][A-Za-z0-9_-]*$/),
+    label: z.string().min(1),
+    sampleValue: z.string().min(1).optional()
+  }).strict()).min(1).optional(),
+  templateEmptyResult: z.enum(['reject', 'suppress']).optional(),
   multiline: z.boolean().optional()
 }).strict();
 
@@ -174,6 +182,37 @@ export const operatorConsolePluginControlSchema = z.object({
   }
   if (looksSensitive(control.id ?? control.path) && !control.sensitivity.sensitive) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Secret-like controls must be marked sensitive', path: ['sensitivity'] });
+  }
+  if (control.ui.templateDialect && control.schema.type !== 'string') {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Template controls must use a string schema', path: ['schema', 'type'] });
+  }
+  if (control.ui.templateDialect === 'conditional-presence-v1') {
+    if (!control.ui.templateConditionVariables?.length) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Conditional template controls must declare condition variables',
+        path: ['ui', 'templateConditionVariables']
+      });
+    }
+    if (!control.ui.templateEmptyResult) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Conditional template controls must declare an empty-result policy',
+        path: ['ui', 'templateEmptyResult']
+      });
+    }
+  }
+  for (const [field, variables] of [
+    ['templateVariables', control.ui.templateVariables],
+    ['templateConditionVariables', control.ui.templateConditionVariables]
+  ] as const) {
+    if (variables && new Set(variables.map((variable) => variable.token)).size !== variables.length) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Template variable tokens must be unique',
+        path: ['ui', field]
+      });
+    }
   }
 });
 

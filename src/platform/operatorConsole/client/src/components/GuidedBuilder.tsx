@@ -1,13 +1,24 @@
 import type { KeyboardEvent, ReactElement, ReactNode } from 'react';
-import { useRef, useState } from 'react';
-import { Button, Input, Tooltip, Typography } from 'antd';
+import { useMemo, useRef, useState } from 'react';
+import { Alert, Button, Checkbox, Input, Select, Space, Tooltip, Typography } from 'antd';
 import type { TextAreaRef } from 'antd/es/input/TextArea';
-import { HelpCircle } from 'lucide-react';
+import { HelpCircle, Pencil, Plus, Trash2 } from 'lucide-react';
+import {
+  conditionalTemplateBlock,
+  listConditionalTemplateConditions,
+  renderConditionalTemplate,
+  unwrapConditionalTemplateCondition,
+  updateConditionalTemplateCondition,
+  validateConditionalTemplate,
+  validateConditionalTemplateSyntax,
+  type ConditionalTemplateConditionPath
+} from '../../../../templates/conditionalTemplate';
 import { useOperatorDraftActivity } from '../app/editActivity';
 
 export interface BuilderTemplateVariable {
   token: string;
   label: string;
+  sampleValue?: string | undefined;
 }
 
 export function GuidedBuilder(props: { children: ReactNode; className?: string | undefined }): ReactElement {
@@ -56,6 +67,7 @@ export function BuilderTokenTemplateInput(props: {
   label: string;
   value: string;
   variables: BuilderTemplateVariable[];
+  conditionVariables?: BuilderTemplateVariable[] | undefined;
   preview?: string | undefined;
   multiline?: boolean | undefined;
   disabled?: boolean | undefined;
@@ -67,6 +79,9 @@ export function BuilderTokenTemplateInput(props: {
   const inputRef = useRef<TextAreaRef | null>(null);
   const selectionRef = useRef({ start: props.value.length, end: props.value.length });
   const [focused, setFocused] = useState(false);
+  const [conditionDraft, setConditionDraft] = useState<TemplateConditionDraft | undefined>();
+  const [conditionPresence, setConditionPresence] = useState<Record<string, boolean>>({});
+  const [removingPath, setRemovingPath] = useState<ConditionalTemplateConditionPath | undefined>();
 
   useOperatorDraftActivity({ focused });
 
@@ -107,6 +122,111 @@ export function BuilderTokenTemplateInput(props: {
       selectionRef.current = { start: nextCaret, end: nextCaret };
     });
   };
+  const conditionVariables = props.conditionVariables ?? [];
+  const allowedTokens = useMemo(
+    () => [...new Set([...props.variables, ...conditionVariables].map((variable) => variable.token))],
+    [conditionVariables, props.variables]
+  );
+  const syntaxIssue = conditionVariables.length > 0
+    ? validateConditionalTemplateSyntax(props.value)[0]?.message
+    : undefined;
+  const validationIssue = conditionVariables.length > 0 && !syntaxIssue
+    ? validateConditionalTemplate(props.value, allowedTokens)[0]?.message
+    : syntaxIssue;
+  const conditions = useMemo(() => {
+    if (conditionVariables.length === 0 || syntaxIssue) return [];
+    return listConditionalTemplateConditions(props.value);
+  }, [conditionVariables.length, props.value, syntaxIssue]);
+  const usedConditionTokens = [...new Set(conditions.map((condition) => condition.token))];
+  const guidedPreview = useMemo(() => {
+    if (conditionVariables.length === 0 || validationIssue || usedConditionTokens.length === 0) return undefined;
+    const values = Object.fromEntries(props.variables.map((variable) => [
+      variable.token,
+      variable.sampleValue ?? variable.label
+    ]));
+    for (const variable of conditionVariables) {
+      if (conditionPresence[variable.token] !== false) {
+        values[variable.token] = variable.sampleValue ?? values[variable.token] ?? variable.label;
+      } else {
+        delete values[variable.token];
+      }
+    }
+    return renderConditionalTemplate(props.value, values);
+  }, [conditionPresence, conditionVariables, props.value, props.variables, validationIssue, usedConditionTokens.length]);
+
+  const startAddingCondition = () => {
+    const start = clampSelectionOffset(selectionRef.current.start, props.value);
+    const end = clampSelectionOffset(selectionRef.current.end, props.value);
+    const lower = Math.min(start, end);
+    const upper = Math.max(start, end);
+    setRemovingPath(undefined);
+    setConditionDraft({
+      mode: 'add',
+      token: conditionVariables[0]?.token ?? '',
+      truthySource: props.value.slice(lower, upper),
+      falsySource: '',
+      hasElse: false,
+      insertionStart: lower,
+      insertionEnd: upper,
+      activeBranch: 'truthy'
+    });
+  };
+  const startEditingCondition = (path: ConditionalTemplateConditionPath) => {
+    const condition = conditions.find((candidate) => templateConditionPathKey(candidate.path) === templateConditionPathKey(path));
+    if (!condition) return;
+    setRemovingPath(undefined);
+    setConditionDraft({
+      mode: 'edit',
+      path,
+      token: condition.token,
+      truthySource: condition.truthySource,
+      falsySource: condition.falsySource,
+      hasElse: condition.hasElse,
+      activeBranch: 'truthy'
+    });
+  };
+  const applyConditionDraft = () => {
+    if (!conditionDraft) return;
+    try {
+      const next = conditionDraft.mode === 'add'
+        ? `${props.value.slice(0, conditionDraft.insertionStart)}${conditionalTemplateBlock({
+            token: conditionDraft.token,
+            truthySource: conditionDraft.truthySource,
+            ...(conditionDraft.hasElse ? { falsySource: conditionDraft.falsySource } : {})
+          })}${props.value.slice(conditionDraft.insertionEnd)}`
+        : updateConditionalTemplateCondition(props.value, conditionDraft.path, {
+            token: conditionDraft.token,
+            truthySource: conditionDraft.truthySource,
+            hasElse: conditionDraft.hasElse,
+            ...(conditionDraft.hasElse ? { falsySource: conditionDraft.falsySource } : {})
+          });
+      const issue = validateConditionalTemplate(next, allowedTokens)[0];
+      if (issue || (props.maxLength !== undefined && next.length > props.maxLength)) return;
+      props.onChange(next);
+      props.onCommit?.(next);
+      setConditionDraft(undefined);
+      window.requestAnimationFrame(() => textArea()?.focus({ preventScroll: true }));
+    } catch {
+      // The inline validation below keeps the draft available for correction.
+    }
+  };
+  const conditionDraftIssue = conditionDraft
+    ? templateConditionDraftIssue(conditionDraft, allowedTokens, props.value, props.maxLength)
+    : undefined;
+  const appendDraftToken = (token: string) => {
+    setConditionDraft((current) => {
+      if (!current) return current;
+      return current.activeBranch === 'truthy'
+        ? { ...current, truthySource: `${current.truthySource}{${token}}` }
+        : { ...current, falsySource: `${current.falsySource}{${token}}` };
+    });
+  };
+  const removeCondition = (path: ConditionalTemplateConditionPath, preserve: 'truthy' | 'falsy' | 'none') => {
+    const next = unwrapConditionalTemplateCondition(props.value, path, preserve);
+    props.onChange(next);
+    props.onCommit?.(next);
+    setRemovingPath(undefined);
+  };
   return (
     <div
       className="guided-template-builder"
@@ -139,7 +259,9 @@ export function BuilderTokenTemplateInput(props: {
         }}
         onBlur={(event) => {
           rememberSelection(event.target);
-          props.onCommit?.(event.target.value);
+          if (!validateConditionalTemplate(event.target.value, allowedTokens).length) {
+            props.onCommit?.(event.target.value);
+          }
         }}
         onKeyDown={onEditorKeyDown}
         onKeyUp={(event) => rememberSelection(event.currentTarget)}
@@ -160,9 +282,176 @@ export function BuilderTokenTemplateInput(props: {
             <small>{variable.label}</small>
           </Button>
         ))}
+        {conditionVariables.length > 0 ? (
+          <Button
+            size="small"
+            icon={<Plus size={14} />}
+            disabled={Boolean(props.disabled) || Boolean(syntaxIssue)}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={startAddingCondition}
+          >
+            Add condition
+          </Button>
+        ) : null}
       </div>
+      {validationIssue ? <Alert type="error" showIcon message="Template needs attention" description={validationIssue} /> : null}
+      {conditionDraft ? (
+        <BuilderItemCard>
+          <Space direction="vertical" size="small" className="full-width">
+            <Typography.Text strong>{conditionDraft.mode === 'add' ? 'Add conditional text' : 'Edit conditional text'}</Typography.Text>
+            <label className="guided-field">
+              <span>When this value is available</span>
+              <Select
+                autoFocus
+                showSearch={conditionVariables.length > 8}
+                optionFilterProp="searchText"
+                value={conditionDraft.token || null}
+                options={conditionVariables.map((variable) => ({
+                  value: variable.token,
+                  label: variable.label,
+                  searchText: `${variable.label} ${variable.token}`
+                }))}
+                onChange={(token: string) => setConditionDraft((current) => current ? { ...current, token } : current)}
+              />
+            </label>
+            <label className="guided-field">
+              <span>Then show</span>
+              <Input.TextArea
+                autoSize={{ minRows: 2, maxRows: 6 }}
+                value={conditionDraft.truthySource}
+                onFocus={() => setConditionDraft((current) => current ? { ...current, activeBranch: 'truthy' } : current)}
+                onChange={(event) => setConditionDraft((current) => current ? { ...current, truthySource: event.target.value } : current)}
+              />
+            </label>
+            <Checkbox
+              checked={conditionDraft.hasElse}
+              onChange={(event) => setConditionDraft((current) => current ? { ...current, hasElse: event.target.checked } : current)}
+            >
+              Add otherwise text
+            </Checkbox>
+            {conditionDraft.hasElse ? (
+              <label className="guided-field">
+                <span>Otherwise show</span>
+                <Input.TextArea
+                  autoSize={{ minRows: 2, maxRows: 6 }}
+                  value={conditionDraft.falsySource}
+                  onFocus={() => setConditionDraft((current) => current ? { ...current, activeBranch: 'falsy' } : current)}
+                  onChange={(event) => setConditionDraft((current) => current ? { ...current, falsySource: event.target.value } : current)}
+                />
+              </label>
+            ) : null}
+            <div className="guided-token-palette guided-token-palette-compact">
+              {props.variables.map((variable) => (
+                <Button key={variable.token} size="small" onClick={() => appendDraftToken(variable.token)}>
+                  {`{${variable.token}}`} · {variable.label}
+                </Button>
+              ))}
+            </div>
+            {conditionDraftIssue ? <Alert type="error" showIcon message={conditionDraftIssue} /> : null}
+            <Space wrap>
+              <Button type="primary" disabled={Boolean(conditionDraftIssue)} onClick={applyConditionDraft}>Apply condition</Button>
+              <Button onClick={() => setConditionDraft(undefined)}>Cancel</Button>
+            </Space>
+          </Space>
+        </BuilderItemCard>
+      ) : null}
+      {conditions.length > 0 ? (
+        <div className="guided-condition-list">
+          <Typography.Text strong>Conditions</Typography.Text>
+          {conditions.map((condition) => {
+            const pathKey = templateConditionPathKey(condition.path);
+            const variable = conditionVariables.find((candidate) => candidate.token === condition.token);
+            const removing = removingPath && templateConditionPathKey(removingPath) === pathKey;
+            return (
+              <div className="guided-condition-row" key={pathKey} style={{ marginInlineStart: condition.depth * 14 }}>
+                <div>
+                  <Typography.Text>When {variable?.label ?? condition.token} has a value</Typography.Text>
+                  <Typography.Text type="secondary">{condition.hasElse ? 'With otherwise text' : 'No otherwise text'}</Typography.Text>
+                </div>
+                {removing ? (
+                  <Space wrap>
+                    <Button size="small" onClick={() => removeCondition(condition.path, 'truthy')}>Keep Then</Button>
+                    {condition.hasElse ? <Button size="small" onClick={() => removeCondition(condition.path, 'falsy')}>Keep Otherwise</Button> : null}
+                    <Button size="small" danger onClick={() => removeCondition(condition.path, 'none')}>Remove all text</Button>
+                    <Button size="small" onClick={() => setRemovingPath(undefined)}>Cancel</Button>
+                  </Space>
+                ) : (
+                  <Space>
+                    <Button type="text" size="small" icon={<Pencil size={14} />} aria-label={`Edit ${condition.token} condition`} onClick={() => startEditingCondition(condition.path)} />
+                    <Button type="text" danger size="small" icon={<Trash2 size={14} />} aria-label={`Remove ${condition.token} condition`} onClick={() => setRemovingPath(condition.path)} />
+                  </Space>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      ) : null}
+      {usedConditionTokens.length > 0 ? (
+        <div className="guided-template-preview" aria-live="polite">
+          <Space wrap>
+            {usedConditionTokens.map((token) => {
+              const variable = conditionVariables.find((candidate) => candidate.token === token);
+              return (
+                <Checkbox
+                  key={token}
+                  checked={conditionPresence[token] !== false}
+                  onChange={(event) => setConditionPresence((current) => ({ ...current, [token]: event.target.checked }))}
+                >
+                  {variable?.label ?? token} available
+                </Checkbox>
+              );
+            })}
+          </Space>
+          <Typography.Text type="secondary">Preview: {guidedPreview || 'No output'}</Typography.Text>
+        </div>
+      ) : null}
     </div>
   );
+}
+
+type TemplateConditionDraft = {
+  token: string;
+  truthySource: string;
+  falsySource: string;
+  hasElse: boolean;
+  activeBranch: 'truthy' | 'falsy';
+} & (
+  | { mode: 'add'; insertionStart: number; insertionEnd: number }
+  | { mode: 'edit'; path: ConditionalTemplateConditionPath }
+);
+
+function templateConditionDraftIssue(
+  draft: TemplateConditionDraft,
+  allowedTokens: string[],
+  currentValue: string,
+  maxLength: number | undefined
+): string | undefined {
+  if (!draft.token) return 'Choose a value for this condition.';
+  try {
+    const block = conditionalTemplateBlock({
+      token: draft.token,
+      truthySource: draft.truthySource,
+      ...(draft.hasElse ? { falsySource: draft.falsySource } : {})
+    });
+    const next = draft.mode === 'add'
+      ? `${currentValue.slice(0, draft.insertionStart)}${block}${currentValue.slice(draft.insertionEnd)}`
+      : updateConditionalTemplateCondition(currentValue, draft.path, {
+          token: draft.token,
+          truthySource: draft.truthySource,
+          hasElse: draft.hasElse,
+          ...(draft.hasElse ? { falsySource: draft.falsySource } : {})
+        });
+    const issue = validateConditionalTemplate(next, allowedTokens)[0];
+    if (issue) return issue.message;
+    if (maxLength !== undefined && next.length > maxLength) return `Template must be ${maxLength} characters or fewer.`;
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+  return undefined;
+}
+
+function templateConditionPathKey(path: ConditionalTemplateConditionPath): string {
+  return path.map((segment) => `${segment.index}:${segment.branch ?? 'node'}`).join('/');
 }
 
 function clampSelectionOffset(offset: number, value: string): number {

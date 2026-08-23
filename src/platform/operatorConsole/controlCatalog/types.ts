@@ -68,12 +68,16 @@ export interface ControlUiHint {
   hideWhenBuilderMounted?: boolean | undefined;
   dynamicOptions?: ControlDynamicOptionsHint | undefined;
   templateVariables?: ControlTemplateVariable[] | undefined;
+  templateDialect?: 'token-substitution-v1' | 'conditional-presence-v1' | undefined;
+  templateConditionVariables?: ControlTemplateVariable[] | undefined;
+  templateEmptyResult?: 'reject' | 'suppress' | undefined;
   multiline?: boolean | undefined;
 }
 
 export interface ControlTemplateVariable {
   token: string;
   label: string;
+  sampleValue?: string | undefined;
 }
 
 export interface ControlDynamicOptionsHint {

@@ -37,6 +37,22 @@ function validateDescriptor(input: ControlDescriptor): void {
   if (input.ui.widget === 'builder' && !input.ui.builderId) {
     throw new Error(`Builder control ${input.id} must declare ui.builderId.`);
   }
+  if (input.ui.templateDialect && input.schema.type !== 'string') {
+    throw new Error(`Template control ${input.id} must use a string schema.`);
+  }
+  if (input.ui.templateDialect === 'conditional-presence-v1') {
+    if (!input.ui.templateConditionVariables?.length) {
+      throw new Error(`Conditional template control ${input.id} must declare condition variables.`);
+    }
+    if (!input.ui.templateEmptyResult) {
+      throw new Error(`Conditional template control ${input.id} must declare its empty-result policy.`);
+    }
+  }
+  for (const variables of [input.ui.templateVariables, input.ui.templateConditionVariables]) {
+    if (variables && new Set(variables.map((variable) => variable.token)).size !== variables.length) {
+      throw new Error(`Template control ${input.id} must declare unique template variable tokens.`);
+    }
+  }
   if (
     (input.schema.unit === 'port' || input.schema.unit === 'milliseconds' || input.schema.unit === 'seconds' || input.schema.unit === 'minutes' || input.schema.unit === 'days' || input.schema.unit === 'bytes') &&
     (input.schema.min === undefined || input.schema.max === undefined)

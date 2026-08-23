@@ -4051,14 +4051,7 @@ function OfficialEventsProfileBuilder(props: {
               </div>
             </BuilderSection>
 
-            <Alert
-              type="info"
-              showIcon
-              message="Conditional template text"
-              description={<>Wrap optional text with <Typography.Text code>{'{{#if startTime}}...{{else}}...{{/if}}'}</Typography.Text>. Conditions can be nested, and the else block is optional.</>}
-            />
-
-            <div className="page-grid two-column">
+            <div className="page-grid single-column">
               <EventsTemplateBuilder
                 profile={draft}
                 label="Poll title template"
@@ -4842,6 +4835,7 @@ function EventsTemplateBuilder(props: {
       label={props.label}
       value={props.value}
       variables={variables}
+      conditionVariables={variables}
       preview={renderEventsTemplatePreview(props.value, props.profile, navigator.language || 'en')}
       multiline={props.multiline}
       onChange={props.onChange}
@@ -4883,6 +4877,7 @@ function EventsCalendarHintBuilder(props: {
           label="Hint template"
           value={props.value.template}
           variables={variables}
+          conditionVariables={variables}
           preview={renderEventsTemplatePreview(props.value.template, props.profile, navigator.language || 'en', props.calendar)}
           multiline
           onChange={(template) => update({ template })}

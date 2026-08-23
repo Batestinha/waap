@@ -5,7 +5,8 @@ import {
   renderConditionalTemplate,
   unwrapConditionalTemplateCondition,
   updateConditionalTemplateCondition,
-  validateConditionalTemplate
+  validateConditionalTemplate,
+  validateConditionalTemplateSyntax
 } from '../../../src/platform/templates/conditionalTemplate';
 
 describe('shared conditional templates', () => {
@@ -58,5 +59,6 @@ describe('shared conditional templates', () => {
     expect(validateConditionalTemplate('{{#if missing}}x{{/if}}', ['known'])).toEqual([
       { message: 'unknown template variable {missing}' }
     ]);
+    expect(validateConditionalTemplateSyntax('{missing}')).toEqual([]);
   });
 });

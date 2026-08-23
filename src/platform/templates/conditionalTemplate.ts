@@ -154,15 +154,9 @@ export function validateConditionalTemplate(
   template: string,
   allowedTokens: Iterable<string>
 ): ConditionalTemplateValidationIssue[] {
-  let nodes: ConditionalTemplateNode[];
-  try {
-    nodes = parseConditionalTemplate(template);
-  } catch (error) {
-    if (error instanceof ConditionalTemplateSyntaxError) {
-      return [{ message: error.message, offset: error.offset }];
-    }
-    throw error;
-  }
+  const syntaxIssues = validateConditionalTemplateSyntax(template);
+  if (syntaxIssues.length > 0) return syntaxIssues;
+  const nodes = parseConditionalTemplate(template);
 
   const allowed = new Set(allowedTokens);
   const unknown = new Set<string>();
@@ -172,6 +166,18 @@ export function validateConditionalTemplate(
     }
   });
   return [...unknown].map((token) => ({ message: `unknown template variable {${token}}` }));
+}
+
+export function validateConditionalTemplateSyntax(template: string): ConditionalTemplateValidationIssue[] {
+  try {
+    parseConditionalTemplate(template);
+    return [];
+  } catch (error) {
+    if (error instanceof ConditionalTemplateSyntaxError) {
+      return [{ message: error.message, offset: error.offset }];
+    }
+    throw error;
+  }
 }
 
 export function renderConditionalTemplate(

@@ -323,12 +323,18 @@ export function SchemaValueInput(props: {
       />
     );
   }
-  if (props.schema.type === 'string' && props.ui?.templateVariables?.length) {
+  if (
+    props.schema.type === 'string'
+    && (props.ui?.templateVariables?.length || props.ui?.templateDialect === 'conditional-presence-v1')
+  ) {
     return (
       <BuilderTokenTemplateInput
         label={props.ui.label ?? 'Message template'}
         value={String(props.value ?? '')}
-        variables={props.ui.templateVariables}
+        variables={props.ui.templateVariables ?? []}
+        conditionVariables={props.ui.templateDialect === 'conditional-presence-v1'
+          ? props.ui.templateConditionVariables
+          : undefined}
         multiline={props.ui.multiline}
         disabled={props.disabled}
         maxLength={props.schema.max}

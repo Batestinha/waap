@@ -3835,6 +3835,15 @@ describe('operator console', () => {
     expect(guidedBuilder).toContain('rememberSelection');
     expect(guidedBuilder).toContain('clampSelectionOffset');
     expect(guidedBuilder).toContain('setSelectionRange');
+    expect(guidedBuilder).toContain('Add condition');
+    expect(guidedBuilder).toContain('Edit conditional text');
+    expect(guidedBuilder).toContain('Then show');
+    expect(guidedBuilder).toContain('Otherwise show');
+    expect(guidedBuilder).toContain('Remove all text');
+    expect(guidedBuilder).toContain('aria-live="polite"');
+    expect(guidedBuilder).toContain('validateConditionalTemplateSyntax(props.value)');
+    expect(guidedBuilder).toContain('if (!validateConditionalTemplate(event.target.value, allowedTokens).length)');
+    expect(builderHost).toContain('conditionVariables={variables}');
     expect(builderHost).toContain('Response Classes');
     expect(builderHost).toContain('Poll Options');
     expect(builderHost).toContain('Poll Vote Counting');
@@ -4878,6 +4887,8 @@ describe('operator console', () => {
     expect(app).toContain('props.onCommit(checked)');
     expect(app).toContain('function SchemaValueInput');
     expect(app).toContain('props.ui?.templateVariables?.length');
+    expect(app).toContain("props.ui?.templateDialect === 'conditional-presence-v1'");
+    expect(app).toContain('props.ui.templateConditionVariables');
     expect(app).toContain('BuilderTokenTemplateInput');
     expect(app).toContain("supportedValuesOf('timeZone')");
     expect(app).toContain("schema.format !== 'timezone'");
