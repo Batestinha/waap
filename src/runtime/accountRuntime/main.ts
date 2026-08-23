@@ -173,6 +173,7 @@ import { askAssistant, askAssistantHelp } from '../../plugins/official/nl-assist
 import { cancelPendingAssistantToolApprovals } from '../../plugins/official/nl-assistant/execution';
 import { explainManagedAssistantAccess } from '../../plugins/official/nl-assistant/accessPolicy';
 import { selectPrivateAssistantManagedTarget } from './privateAssistantTargetSelection';
+import { PrivateAssistantScopeFlow } from './privateAssistantScopeFlow';
 import { adoptEventLifecycle } from '../../plugins/official/community-events/adoption';
 import { cancelEventLifecycle } from '../../plugins/official/community-events/cancellation';
 import { replayInitialEventCalendarHint } from './eventCalendarHintReplay';
@@ -1760,7 +1761,7 @@ async function main(): Promise<void> {
 
   type PrivateAssistantTargetResolution =
     | { kind: false }
-    | { kind: 'ambiguous'; text: string }
+    | { kind: 'ambiguous'; targets: ManagedPrivateAssistantTarget[] }
     | { kind: 'target'; target: PrivateAssistantTarget; question: string };
 
   const assistantReplyQuoteOptions = (message: NormalizedMessage, reason: string) => ({
@@ -1768,25 +1769,58 @@ async function main(): Promise<void> {
     quotedMessageId: message.id
   });
 
+  let privateAssistantScopeFlow: PrivateAssistantScopeFlow | undefined;
   const handlePrivateAssistantFallback = async (input: {
     message: NormalizedMessage;
     actor: MessageActor;
     text: string;
-  }): Promise<boolean> => {
+  }, selected?: { targetId: string; scopeId: string } | undefined): Promise<boolean> => {
     if (input.message.context !== 'private' || input.text.trim().startsWith('/')) {
       return false;
     }
     const actorAddress = requireStableIdentityAddress(input.actor);
-    const quotedTarget = await resolvePrivateAssistantQuoteTarget(input.message, input.actor);
+    const quotedTarget = selected
+      ? undefined
+      : await resolvePrivateAssistantQuoteTarget(input.message, input.actor);
     if (quotedTarget?.kind === false) {
       return false;
     }
-    const target = quotedTarget ?? await resolvePrivateAssistantTarget(input.message, input.actor, input.text);
+    const selectedTarget = selected
+      ? (await resolveManagedPrivateAssistantTargets(input.actor)).find((candidate) =>
+          candidate.id === selected.targetId && candidate.scopeId === selected.scopeId)
+      : undefined;
+    const target = selected
+      ? selectedTarget
+        ? { kind: 'target' as const, target: selectedTarget, question: input.text }
+        : { kind: false as const }
+      : quotedTarget ?? await resolvePrivateAssistantTarget(input.actor, input.text);
     if (!target.kind) {
       return false;
     }
     if (target.kind === 'ambiguous') {
-      await transport.sendText(input.message.chatId, target.text, assistantReplyQuoteOptions(input.message, 'assistant-private-ambiguous-target'));
+      if (!privateAssistantScopeFlow) {
+        throw new Error('Private assistant scope selection flow is not configured.');
+      }
+      const locale = await i18n.resolveLocale({
+        message: input.message,
+        actor: input.actor,
+        ...(target.targets[0]?.scopeId ? { scopeId: target.targets[0].scopeId } : {})
+      });
+      const t = i18n.translator(locale.locale, locale.languagePackScopes);
+      const labels = privateManagedTargetLabels(target.targets);
+      await privateAssistantScopeFlow.start({
+        message: input.message,
+        actor: input.actor,
+        text: input.text,
+        question: t('official.nl-assistant.privateTargetQuestion'),
+        failedText: t('official.nl-assistant.failed'),
+        choices: target.targets.map((candidate, index) => ({
+          id: candidate.id,
+          scopeId: candidate.scopeId,
+          label: labels[index] ?? candidate.displayName
+        })),
+        t
+      });
       return true;
     }
 
@@ -1896,25 +1930,6 @@ async function main(): Promise<void> {
     return true;
   };
 
-  const privateAssistantAmbiguousTargetMessage = async (
-    message: NormalizedMessage,
-    actor: MessageActor,
-    targets: PrivateAssistantTarget[]
-  ): Promise<string> => {
-    const locale = await i18n.resolveLocale({
-      message,
-      actor,
-      ...(targets[0]?.scopeId ? { scopeId: targets[0].scopeId } : {})
-    });
-    const t = i18n.translator(locale.locale, locale.languagePackScopes);
-    const labels = privateManagedTargetLabels(
-      targets.filter((target): target is ManagedPrivateAssistantTarget => target.plane === 'managed_group')
-    );
-    return t('official.nl-assistant.privateTargetAmbiguous', {
-      targets: labels.slice(0, 8).map((label) => `- ${label}`).join('\n')
-    });
-  };
-
   const resolvePrivateAssistantQuoteTarget = async (
     message: NormalizedMessage,
     actor: MessageActor
@@ -1945,7 +1960,6 @@ async function main(): Promise<void> {
   };
 
   const resolvePrivateAssistantTarget = async (
-    message: NormalizedMessage,
     actor: MessageActor,
     text: string
   ): Promise<PrivateAssistantTargetResolution> => {
@@ -1983,7 +1997,7 @@ async function main(): Promise<void> {
     }
     return {
       kind: 'ambiguous',
-      text: await privateAssistantAmbiguousTargetMessage(message, actor, selection.targets)
+      targets: selection.targets
     };
   };
 
@@ -2035,6 +2049,33 @@ async function main(): Promise<void> {
     });
     return targets.map((target) => ({ ...target, plane: 'managed_group' }));
   };
+
+  privateAssistantScopeFlow = new PrivateAssistantScopeFlow(
+    flowEngine,
+    async (selection) => {
+      const handled = await handlePrivateAssistantFallback({
+        message: selection.message,
+        actor: selection.actor,
+        text: selection.text
+      }, {
+        targetId: selection.targetId,
+        scopeId: selection.scopeId
+      });
+      if (!handled) {
+        const locale = await i18n.resolveLocale({
+          message: selection.message,
+          actor: selection.actor,
+          scopeId: selection.scopeId
+        });
+        await transport.sendText(
+          selection.message.chatId,
+          i18n.translator(locale.locale, locale.languagePackScopes)('official.nl-assistant.failed'),
+          assistantReplyQuoteOptions(selection.message, 'assistant-private-selected-target-unavailable')
+        );
+      }
+    },
+    i18n.translator('en')
+  );
 
   const dispatchFlowPromptLock = async (
     lock: FlowPromptLock,

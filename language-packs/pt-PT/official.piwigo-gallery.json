@@ -21,7 +21,6 @@
   "official.piwigo-gallery.disabled": "Os carregamentos para a galeria estão desativados para este grupo.",
   "official.piwigo-gallery.observeOnly": "Este grupo está em modo apenas-observação, por isso não é possível iniciar carregamentos para a galeria aqui.",
   "official.piwigo-gallery.status": "ativado={enabled}\nurl={url}\nautoFinalizeMinutes={auto}\nmaxFileBytes={max}\nnewAlbumAnnouncementsEnabled={announceEnabled}\nannouncementGroupWid={announcementGroup}\nnewAlbumAnnouncementDelayMinutes={announcementDelay}",
-  "official.piwigo-gallery.multipleAuthorizedGalleries": "A tua conta Topomare está autorizada para mais do que uma galeria. Escolhe uma com /gallery upload --scope NOME_OU_ID:\n\n{choices}",
   "official.piwigo-gallery.galleryScopeQuestion": "Que galeria devo usar?",
   "official.piwigo-gallery.accountRequired": "A tua conta Topomare não está autorizada para esta galeria. Inicia sessão em https://topomare.de para consultares os teus acessos.",
   "official.piwigo-gallery.noPeople": "O Piwigo não devolveu pessoas selecionáveis.",

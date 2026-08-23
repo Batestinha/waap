@@ -61,7 +61,7 @@ export const assistantMessages: MessageCatalog = {
   'official.nl-assistant.failed': 'I could not complete that assistant request. Please try again later.',
   'official.nl-assistant.permissionDenied': 'The assistant is not available to you in this group or community.',
   'official.nl-assistant.cancelled': 'Assistant request cancelled.',
-  'official.nl-assistant.privateTargetAmbiguous': 'I can help, but you belong to multiple managed groups or communities with the assistant enabled.\nStart your message with one exact group or community name:\n{targets}',
+  'official.nl-assistant.privateTargetQuestion': 'Which group or community should I use for this request?',
   'official.nl-assistant.approval.confirm': 'Confirm',
   'official.nl-assistant.approval.cancel': 'Cancel',
   'official.nl-assistant.approval.question': 'Confirm assistant tool execution?\n{calls}',

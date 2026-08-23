@@ -59,7 +59,7 @@
   "official.nl-assistant.failed": "Nao consegui concluir esse pedido ao assistente. Tenta novamente mais tarde.",
   "official.nl-assistant.permissionDenied": "O assistente não está disponível para ti neste grupo ou comunidade.",
   "official.nl-assistant.cancelled": "Pedido do assistente cancelado.",
-  "official.nl-assistant.privateTargetAmbiguous": "Posso ajudar, mas pertences a varios grupos ou comunidades geridos com o assistente ativo.\nComeca a mensagem com o nome exato de um grupo ou comunidade:\n{targets}",
+  "official.nl-assistant.privateTargetQuestion": "Que grupo ou comunidade devo usar para este pedido?",
   "official.nl-assistant.approval.confirm": "Confirmar",
   "official.nl-assistant.approval.cancel": "Cancelar",
   "official.nl-assistant.approval.question": "Confirmar execucao da ferramenta do assistente?\n{calls}",
