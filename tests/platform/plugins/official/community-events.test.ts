@@ -12487,6 +12487,7 @@ function eventFixture(
       provider: 'OpenStreetMap contributors'
     },
     startsAt,
+    localTime: overrides.localTime ?? '09:30',
     timezone: 'Europe/Lisbon',
     closeAt: '2026-07-11T00:30:00.000Z',
     cleanupAt: '2026-07-13T08:30:00.000Z',
@@ -12497,6 +12498,7 @@ function eventFixture(
     updatedAt: '2026-07-01T00:00:00.000Z',
     ...overrides,
     endsAt: overrides.endsAt ?? derivedEndsAt,
+    lifecycleCompleteAt: overrides.lifecycleCompleteAt ?? overrides.endsAt ?? derivedEndsAt,
     spanKind: overrides.spanKind ?? 'day_trip',
     calendarId,
     calendarOwnershipStatus: calendarId ? 'assigned' : 'none',

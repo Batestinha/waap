@@ -1,0 +1,363 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { PluginServiceCallInput } from '../../../../src/platform/pluginRuntime/pluginServices';
+import {
+  createPluginDatabaseRegistry,
+  migratePluginDatabases,
+  type PluginDatabaseRegistry
+} from '../../../../src/platform/pluginRuntime/runtime/pluginDatabase';
+import type { PluginRuntimeContext } from '../../../../src/platform/pluginRuntime/runtime/pluginRuntimeContext';
+import type { PluginJobEvent } from '../../../../src/platform/pluginRuntime/types';
+import {
+  parseEventsConfig,
+  type EventProfile
+} from '../../../../src/plugins/official/community-events/config';
+import { renderIcs } from '../../../../src/plugins/official/community-events/ics';
+import {
+  EVENTS_JOBS,
+  EVENTS_PLUGIN_ID,
+  eventsDatabases,
+  eventsManifest
+} from '../../../../src/plugins/official/community-events/manifest';
+import { materializeEventLifecycle } from '../../../../src/plugins/official/community-events/materialize';
+import {
+  handleEventStartTimeAgreementJob
+} from '../../../../src/plugins/official/community-events/startTimeAgreement';
+import {
+  createEventStartTimeAgreement,
+  getEventStartTimeAgreement
+} from '../../../../src/plugins/official/community-events/startTimeAgreementStore';
+import {
+  eventsDatabase,
+  insertEvent,
+  type NewStoredEventRecord,
+  type StoredEventRecord
+} from '../../../../src/plugins/official/community-events/store';
+import {
+  eventWeatherForecastJobRequests
+} from '../../../../src/plugins/official/community-events/weather';
+import {
+  POLL_ASSISTANT_AUTOMATION_SERVICE_ID,
+  POLL_ASSISTANT_ENSURE_POLL_METHOD,
+  type PollAssistantEnsurePollInput
+} from '../../../../src/plugins/official/poll-assistant/serviceApi';
+import { runtimeContext as baseRuntimeContext } from './testUtils';
+
+describe('Community Events start-time agreement', () => {
+  const roots: string[] = [];
+  const registries: PluginDatabaseRegistry[] = [];
+
+  afterEach(async () => {
+    vi.useRealTimers();
+    registries.splice(0).forEach((registry) => registry.closeAll());
+    await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
+  });
+
+  it('is opt-in and requires the configured start-time question to be optional', () => {
+    const baseProfile = parseEventsConfig({}).eventProfiles[0]!;
+
+    expect(baseProfile.startTimeAgreement).toMatchObject({
+      enabled: false,
+      voterDisclosure: 'named',
+      bandVotingWindowMinutes: 60,
+      exactTimeVotingWindowMinutes: 60
+    });
+
+    expect(() => parseEventsConfig({
+      eventProfiles: [{
+        ...baseProfile,
+        startTimeAgreement: { ...baseProfile.startTimeAgreement, enabled: true }
+      }]
+    })).toThrow(/start-time agreement requires the configured time question to be optional/);
+
+    const enabledProfile = startTimeAgreementProfile('hidden');
+    expect(enabledProfile.startTimeAgreement).toMatchObject({
+      enabled: true,
+      voterDisclosure: 'hidden'
+    });
+    expect(enabledProfile.questions.find((question) => question.key === 'startTime')?.required).toBe(false);
+  });
+
+  it('keeps an omitted-time event active through local end-of-day and exports it as tentative all-day without weather', () => {
+    const profile = startTimeAgreementProfile('named', true);
+    const materialized = materializeEventLifecycle({
+      profile,
+      answers: {
+        profileId: profile.id,
+        answers: {
+          place: 'Praia da Califórnia',
+          startDate: '2026-08-23',
+          style: 'Bloco'
+        },
+        startsAt: new Date('2026-08-22T23:00:00.000Z'),
+        spanKind: 'day_trip',
+        localDate: '2026-08-23'
+      },
+      timezone: 'Europe/Lisbon',
+      locale: 'pt-PT',
+      creatorDisplayName: 'Diogo Batista',
+      eventLocation: {
+        source: 'question',
+        displayLabel: 'Praia da Califórnia',
+        resolvedLabel: 'Praia da Califórnia, Sesimbra',
+        latitude: 38.4437,
+        longitude: -9.1011,
+        timezone: 'Europe/Lisbon',
+        query: 'Praia da Califórnia',
+        provider: 'nominatim'
+      }
+    });
+
+    expect(materialized.localTime).toBeUndefined();
+    expect(materialized.endsAt.toISOString()).toBe('2026-08-23T03:00:00.000Z');
+    expect(materialized.lifecycleCompleteAt.toISOString()).toBe('2026-08-23T23:00:00.000Z');
+    expect(materialized.cleanupAt.toISOString()).toBe('2026-08-25T23:00:00.000Z');
+
+    const event = storedDateOnlyEvent(materialized);
+    const ics = renderIcs([event], new Date('2026-08-20T12:00:00.000Z'));
+    expect(ics).toContain('DTSTART;VALUE=DATE:20260823');
+    expect(ics).toContain('DTEND;VALUE=DATE:20260824');
+    expect(ics).toContain('STATUS:TENTATIVE');
+    expect(ics).not.toContain('STATUS:CONFIRMED');
+    expect(eventWeatherForecastJobRequests({
+      event,
+      profile,
+      now: new Date('2026-08-22T10:00:00.000Z')
+    })).toEqual([]);
+  });
+
+  it('opens the first participant round as a private rolling-electorate ballot with configured disclosure and bot tiebreaking', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-08-22T10:00:00.000Z'));
+    const profile = startTimeAgreementProfile('hidden');
+    const config = parseEventsConfig({
+      enabled: true,
+      timezone: 'Europe/Lisbon',
+      eventProfiles: [profile]
+    });
+    const rootDir = await mkdtemp(path.join(os.tmpdir(), 'community-events-start-time-agreement-'));
+    roots.push(rootDir);
+    const registry = await database(rootDir);
+    registries.push(registry);
+    const db = eventsDatabase(registry);
+    const event = dateOnlyEventRecord();
+    insertEvent(db, event);
+    createEventStartTimeAgreement(db, {
+      eventId: event.id,
+      profile,
+      createdAt: '2026-08-22T10:00:00.000Z'
+    });
+
+    const serviceCall = vi.fn(async (request: PluginServiceCallInput) => {
+      const input = request.input as PollAssistantEnsurePollInput;
+      return {
+        kind: 'created' as const,
+        sourcePluginId: EVENTS_PLUGIN_ID,
+        sourceIdempotencyKey: input.sourceIdempotencyKey,
+        organizerIdentityId: event.actorIdentityId,
+        groupWid: input.groupWid,
+        pollId: 'poll-start-time-band',
+        roundId: 'round-start-time-band',
+        pollStatus: 'active' as const,
+        roundStatus: 'open' as const,
+        ballotDelivery: input.definition.ballotDelivery,
+        voterDisclosure: input.definition.voterDisclosure,
+        electorate: input.definition.electorate,
+        options: input.definition.options
+      };
+    });
+    const context = startTimeRuntimeContext(registry, config, serviceCall);
+    const job = startTimeJob(event.id);
+
+    await handleEventStartTimeAgreementJob(context, job);
+    expect(getEventStartTimeAgreement(db, event.id)?.status).toBe('band_pending');
+
+    await handleEventStartTimeAgreementJob(context, job);
+    expect(getEventStartTimeAgreement(db, event.id)).toMatchObject({
+      status: 'band_pending',
+      bandClosesAt: '2026-08-22T11:00:00.000Z'
+    });
+
+    await handleEventStartTimeAgreementJob(context, job);
+
+    expect(serviceCall).toHaveBeenCalledTimes(1);
+    const request = serviceCall.mock.calls[0]![0];
+    expect(request).toMatchObject({
+      serviceId: POLL_ASSISTANT_AUTOMATION_SERVICE_ID,
+      method: POLL_ASSISTANT_ENSURE_POLL_METHOD,
+      scopeId: 'scope-1',
+      actorIdentityId: 'identity-diogo',
+      groupWid: 'event-subgroup@g.us'
+    });
+    expect((request.input as PollAssistantEnsurePollInput).definition).toMatchObject({
+      purpose: 'decide',
+      closing: {
+        kind: 'deadline',
+        deadline: { mode: 'at', closesAt: '2026-08-22T11:00:00.000Z' }
+      },
+      quorum: { kind: 'none' },
+      electorate: { kind: 'group_members_until_cutoff' },
+      ballotDelivery: 'private',
+      voterDisclosure: 'hidden',
+      rule: { kind: 'plurality' },
+      tiePolicy: { kind: 'random_draw' }
+    });
+    expect((request.input as PollAssistantEnsurePollInput).definition.options.map((option) => option.id))
+      .toEqual(['morning', 'afternoon', 'evening']);
+    expect(getEventStartTimeAgreement(db, event.id)).toMatchObject({
+      status: 'band_open',
+      bandPollId: 'poll-start-time-band'
+    });
+  });
+});
+
+function startTimeAgreementProfile(
+  voterDisclosure: 'named' | 'hidden',
+  weatherEnabled = false
+): EventProfile {
+  const baseProfile = parseEventsConfig({}).eventProfiles[0]!;
+  return parseEventsConfig({
+    eventProfiles: [{
+      ...baseProfile,
+      questions: baseProfile.questions.map((question) => question.key === 'startTime'
+        ? { ...question, required: false }
+        : question),
+      startTimeAgreement: {
+        ...baseProfile.startTimeAgreement,
+        enabled: true,
+        voterDisclosure
+      },
+      weather: {
+        ...baseProfile.weather,
+        enabled: weatherEnabled
+      }
+    }]
+  }).eventProfiles[0]!;
+}
+
+async function database(rootDir: string): Promise<PluginDatabaseRegistry> {
+  const options = {
+    rootDir,
+    whatsAppAccountId: 'profile-1',
+    pluginId: EVENTS_PLUGIN_ID,
+    declarations: eventsDatabases
+  };
+  await migratePluginDatabases({
+    ...options,
+    packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+  });
+  const registry = createPluginDatabaseRegistry(options);
+  return registry;
+}
+
+function startTimeRuntimeContext(
+  registry: PluginDatabaseRegistry,
+  config: ReturnType<typeof parseEventsConfig>,
+  serviceCall: ReturnType<typeof vi.fn>
+): PluginRuntimeContext {
+  return {
+    ...baseRuntimeContext({
+      pluginId: EVENTS_PLUGIN_ID,
+      manifest: eventsManifest,
+      configFor: vi.fn().mockResolvedValue(config)
+    }),
+    databases: registry,
+    services: {
+      call: <Output = unknown>(request: PluginServiceCallInput): Promise<Output> =>
+        serviceCall(request) as Promise<Output>
+    }
+  };
+}
+
+function startTimeJob(eventId: string): PluginJobEvent {
+  return {
+    pluginId: EVENTS_PLUGIN_ID,
+    scopeId: 'scope-1',
+    groupId: 'group-1',
+    groupWid: 'announcement@g.us',
+    receivedAt: new Date(),
+    jobName: EVENTS_JOBS.startTimeAgreement,
+    payload: { eventId },
+    runAt: new Date()
+  };
+}
+
+function dateOnlyEventRecord(): NewStoredEventRecord & StoredEventRecord {
+  return {
+    id: 'evt-start-time-agreement',
+    scopeId: 'scope-1',
+    groupId: 'group-1',
+    groupWid: 'announcement@g.us',
+    profileId: 'climbing',
+    profileRevision: 'profile-revision-test',
+    profileLabel: 'Climbing',
+    origin: 'created',
+    eventStatus: 'active',
+    groupLifecycleStatus: 'poll_closed',
+    calendarStatus: 'included',
+    calendarId: 'events',
+    calendarOwnershipStatus: 'assigned',
+    actorIdentityId: 'identity-diogo',
+    actorWid: 'diogo@c.us',
+    actorLabel: 'Diogo Batista',
+    announcementGroupWid: 'announcement@g.us',
+    pollWaMsgId: 'attendance-poll',
+    pollGeneration: 1,
+    pollQuestion: "Bloco em 'Praia da Califórnia': domingo, 23-08-26 Por: Diogo Batista",
+    pollOptions: [{ id: 'going', label: 'Vou', responseClassId: 'event_group_member' }],
+    responseClasses: [{
+      id: 'event_group_member',
+      label: 'Event group member',
+      includeInEventGroup: true,
+      includeInAttendanceCount: true
+    }],
+    answers: {
+      place: 'Praia da Califórnia',
+      startDate: '2026-08-23',
+      style: 'Bloco'
+    },
+    startsAt: '2026-08-22T23:00:00.000Z',
+    startsAtUtc: '2026-08-22T23:00:00.000Z',
+    endsAt: '2026-08-23T03:00:00.000Z',
+    lifecycleCompleteAt: '2026-08-23T23:00:00.000Z',
+    spanKind: 'day_trip',
+    timezone: 'Europe/Lisbon',
+    localDate: '2026-08-23',
+    place: 'Praia da Califórnia',
+    closeAt: '2026-08-22T15:00:00.000Z',
+    cleanupAt: '2026-08-25T23:00:00.000Z',
+    groupTitle: "Bloco em 'Praia da Califórnia': domingo, 23-08-26",
+    calendarDurationMinutes: 240,
+    calendarLocation: 'Praia da Califórnia',
+    subgroupChatId: 'event-subgroup@g.us',
+    subgroupTitle: "Bloco em 'Praia da Califórnia': domingo, 23-08-26",
+    createdAt: '2026-08-22T09:00:00.000Z',
+    updatedAt: '2026-08-22T09:00:00.000Z',
+    closedAt: '2026-08-22T09:30:00.000Z'
+  };
+}
+
+function storedDateOnlyEvent(
+  materialized: ReturnType<typeof materializeEventLifecycle>
+): StoredEventRecord {
+  return {
+    ...dateOnlyEventRecord(),
+    pollQuestion: materialized.pollQuestion,
+    answers: materialized.answers,
+    ...(materialized.eventLocation ? { eventLocation: materialized.eventLocation } : {}),
+    startsAt: materialized.startsAt.toISOString(),
+    startsAtUtc: materialized.startsAt.toISOString(),
+    endsAt: materialized.endsAt.toISOString(),
+    lifecycleCompleteAt: materialized.lifecycleCompleteAt.toISOString(),
+    localDate: materialized.localDate,
+    ...(materialized.localTime ? { localTime: materialized.localTime } : {}),
+    closeAt: materialized.closeAt.toISOString(),
+    cleanupAt: materialized.cleanupAt.toISOString(),
+    groupTitle: materialized.groupTitle,
+    calendarDurationMinutes: materialized.calendarDurationMinutes,
+    ...(materialized.calendarLocation ? { calendarLocation: materialized.calendarLocation } : {}),
+    ...(materialized.calendarDescription ? { calendarDescription: materialized.calendarDescription } : {})
+  };
+}

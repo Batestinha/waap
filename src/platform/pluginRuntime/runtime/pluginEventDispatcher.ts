@@ -30,6 +30,7 @@ import type {
   PluginMessageEvent,
   PluginParticipantChangeEvent,
   PluginPrivateMessageRoute,
+  PluginPrivatePollVoteRoute,
   PluginPollVotePluginEvent,
   PluginRuntimeHooks
 } from '../types';
@@ -60,7 +61,10 @@ import {
 } from './pluginParticipantIdentity';
 import { projectPluginPollVote } from './pluginPollVoteIdentity';
 
-type HookName = Exclude<keyof PluginRuntimeHooks, 'resolvePrivateMessageRoute'>;
+type HookName = Exclude<
+  keyof PluginRuntimeHooks,
+  'resolvePrivateMessageRoute' | 'resolvePrivatePollVoteRoute'
+>;
 
 interface DispatchScope {
   scopeId: string;
@@ -467,6 +471,10 @@ export class PluginEventDispatcher {
         : undefined,
       resolvePluginParticipantIdentities(input.event.affectedWids, resolveIdentityOnce)
     ]);
+    const receivedAt = input.receivedAt ?? new Date();
+    const occurredAt = Number.isFinite(input.event.timestamp.getTime())
+      ? input.event.timestamp
+      : receivedAt;
     const botIdentityIds = [...new Set(input.botIdentityIds.map((identityId) => identityId.trim()).filter(Boolean))];
     const scopes = await this.resolveGroupScopes(input.event.chatId);
     await this.dispatchToPlugins({
@@ -481,9 +489,10 @@ export class PluginEventDispatcher {
         ...(scope.groupWid ? { groupWid: scope.groupWid } : {}),
         ...(scope.groupDisplayName ? { groupDisplayName: scope.groupDisplayName } : {}),
         ...(scope.managementMode ? { managementMode: scope.managementMode } : {}),
-        receivedAt: input.receivedAt ?? new Date(),
+        receivedAt,
         eventId: input.event.id,
         chatId: input.event.chatId,
+        occurredAt,
         ...(actorIdentity ? { actorIdentity } : {}),
         affectedIdentities,
         botIdentityIds,
@@ -525,17 +534,121 @@ export class PluginEventDispatcher {
   }
 
   async dispatchPollVote(input: DispatchPluginPollVoteInput): Promise<void> {
-    if (!input.vote.pollChatId) {
+    const voterIdentity = await this.deps.resolveIdentityAddress(input.vote.voterWid);
+    const pollChatId = input.vote.pollChatId?.trim();
+    if (!pollChatId) {
       return;
     }
-    const [scopes, voterIdentity] = await Promise.all([
-      this.resolveGroupScopes(input.vote.pollChatId),
-      this.deps.resolveIdentityAddress(input.vote.voterWid)
-    ]);
+    if (!pollChatId.toLowerCase().endsWith('@g.us')) {
+      const pollChatIdentity = await this.deps.resolveIdentityAddress(pollChatId);
+      if (pollChatIdentity.identityId !== voterIdentity.identityId) {
+        this.deps.logger.warn({
+          pollWaMsgId: input.vote.pollWaMsgId,
+          voterIdentityId: voterIdentity.identityId,
+          pollChatIdentityId: pollChatIdentity.identityId
+        }, 'Ignoring private poll vote whose chat does not belong to the voter');
+        return;
+      }
+      await this.dispatchPrivatePollVote(input, voterIdentity);
+      return;
+    }
+    const scopes = await this.resolveGroupScopes(pollChatId);
+    if (scopes.length === 0) {
+      return;
+    }
     await this.dispatchToPlugins({
       subscription: 'poll.vote',
       hookName: 'onPollVote',
       scopes,
+      actorIdentityId: voterIdentity.identityId,
+      buildEvent: (plugin, scope): PluginPollVotePluginEvent => ({
+        pluginId: plugin.manifest.pluginId,
+        scopeId: scope.scopeId,
+        ...(scope.groupId ? { groupId: scope.groupId } : {}),
+        ...(scope.groupWid ? { groupWid: scope.groupWid } : {}),
+        ...(scope.managementMode ? { managementMode: scope.managementMode } : {}),
+        receivedAt: input.receivedAt ?? new Date(),
+        vote: projectPluginPollVote(input.vote, voterIdentity)
+      })
+    });
+  }
+
+  private async dispatchPrivatePollVote(
+    input: DispatchPluginPollVoteInput,
+    voterIdentity: StableIdentityAddressResolution
+  ): Promise<void> {
+    await this.initialize();
+    const routeCandidates = this.deps.plugins.filter((plugin) => {
+      const hooks = this.hooks.get(plugin.manifest.pluginId);
+      return (plugin.manifest.eventSubscriptions ?? []).includes('poll.vote')
+        && typeof hooks?.resolvePrivatePollVoteRoute === 'function'
+        && typeof hooks.onPollVote === 'function';
+    });
+    if (routeCandidates.length === 0) {
+      return;
+    }
+
+    const routed: Array<{ pluginId: string; scope: DispatchScope }> = [];
+    for (const plugin of routeCandidates) {
+      const pluginId = plugin.manifest.pluginId;
+      const resolveRoute = this.hooks.get(pluginId)?.resolvePrivatePollVoteRoute;
+      if (!resolveRoute) {
+        continue;
+      }
+      try {
+        const route = await resolveRoute({
+          pluginId,
+          pollWaMsgId: input.vote.pollWaMsgId,
+          voterIdentityId: voterIdentity.identityId,
+          receivedAt: input.receivedAt ?? new Date()
+        });
+        if (!route) {
+          continue;
+        }
+        const scope = await this.resolveOwnedGroupRoute(route);
+        if (!scope) {
+          this.deps.logger.warn({
+            pluginId,
+            scopeId: route.scopeId,
+            groupId: route.groupId,
+            groupWid: route.groupWid
+          }, 'Ignoring invalid private plugin poll-vote route');
+          continue;
+        }
+        routed.push({ pluginId, scope });
+      } catch (error) {
+        this.deps.logger.error({ error, pluginId, hook: 'resolvePrivatePollVoteRoute' }, 'Plugin hook failed');
+        await this.deps.audit.record({
+          actorIdentityId: voterIdentity.identityId,
+          action: 'plugin.hook.failed',
+          targetJson: {
+            pluginId,
+            hook: 'resolvePrivatePollVoteRoute',
+            subscription: 'poll.vote'
+          },
+          metadataJson: {
+            reason: error instanceof Error ? error.message : String(error)
+          }
+        });
+      }
+    }
+
+    if (routed.length !== 1) {
+      if (routed.length > 1) {
+        this.deps.logger.warn({
+          pollWaMsgId: input.vote.pollWaMsgId,
+          pluginIds: routed.map((candidate) => candidate.pluginId)
+        }, 'Ignoring private poll vote with ambiguous persisted routes');
+      }
+      return;
+    }
+
+    const owner = routed[0]!;
+    await this.dispatchToPlugins({
+      subscription: 'poll.vote',
+      hookName: 'onPollVote',
+      scopes: [owner.scope],
+      targetPluginId: owner.pluginId,
       actorIdentityId: voterIdentity.identityId,
       buildEvent: (plugin, scope): PluginPollVotePluginEvent => ({
         pluginId: plugin.manifest.pluginId,
@@ -728,6 +841,12 @@ export class PluginEventDispatcher {
   }
 
   private async resolvePrivateMessageRoute(route: PluginPrivateMessageRoute): Promise<DispatchScope | undefined> {
+    return this.resolveOwnedGroupRoute(route);
+  }
+
+  private async resolveOwnedGroupRoute(
+    route: PluginPrivateMessageRoute | PluginPrivatePollVoteRoute
+  ): Promise<DispatchScope | undefined> {
     const scopeId = route.scopeId.trim();
     const groupWid = route.groupWid.trim().toLowerCase();
     const groupId = route.groupId?.trim();

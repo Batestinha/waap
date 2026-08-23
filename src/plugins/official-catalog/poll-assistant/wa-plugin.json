@@ -4,7 +4,7 @@
   "name": "Poll Assistant",
   "description": "Durable WhatsApp polls for decisions, response measurement, and structured quantity totals.",
   "kind": "managed_group",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "coreApiRange": ">=0.2.0",
   "entrypoint": "index.js",
   "messageNamespace": "official.poll-assistant",
@@ -82,12 +82,23 @@
       }
     ]
   },
-  "eventSubscriptions": ["poll.vote", "plugin.job"],
-  "services": [],
+  "eventSubscriptions": ["poll.vote", "participant.change", "plugin.job"],
+  "services": [
+    {
+      "serviceId": "official.poll-assistant.automation.v1",
+      "description": "Idempotent source-owned automated decision poll lifecycles.",
+      "methods": [
+        { "name": "ensurePoll", "access": "mutation" },
+        { "name": "resolvePoll", "access": "read", "availability": "installed" },
+        { "name": "resolveOutcome", "access": "mutation" },
+        { "name": "cancelPoll", "access": "mutation" }
+      ]
+    }
+  ],
   "requiredPermissions": ["polls.create", "polls.manage"],
   "requiredBotCapabilities": [],
   "dangerousActions": [],
-  "backgroundJobs": ["poll.publish", "poll.finalize", "poll.deliver", "poll.cleanup"],
+  "backgroundJobs": ["poll.publish", "poll.finalize", "poll.private-issue", "poll.deliver", "poll.cleanup"],
   "backgroundJobAvailability": "installed",
   "cancellation": {
     "workflows": [
@@ -114,7 +125,7 @@
   "dependencies": [
     {
       "pluginId": "official.doas",
-      "versionRange": ">=0.3.0",
+      "versionRange": ">=0.4.0",
       "optional": false
     }
   ],
@@ -131,7 +142,7 @@
       "resource": "transport.poll-history"
     }
   ],
-  "dataVersion": "1",
+  "dataVersion": "2",
   "assistant": {
     "summaryKey": "official.poll-assistant.assistant.summary",
     "summary": "Guided durable WhatsApp polls with operator presets, aggregate results, and confirmed lifecycle management.",
@@ -170,6 +181,7 @@
       "defaultPercentageQuorumBasisPoints",
       "maxActivePollsPerChat",
       "ballotRetentionDays",
+      "maxPrivateElectorateSize",
       "assistantExposeProvisionalResults"
     ],
     "controls": [
@@ -361,6 +373,20 @@
         "ui": {
           "helpText": "Days to retain Poll Assistant voter-level working data after terminal delivery. The independent chat archive follows its own retention policy; aggregate results remain stored.",
           "widget": "duration"
+        },
+        "relatedCommandIds": ["/poll", "/poll create", "/poll list", "/poll status", "/poll close", "/poll cancel", "/poll resolve"]
+      },
+      {
+        "id": "plugin.official.poll-assistant.maxPrivateElectorateSize",
+        "path": "maxPrivateElectorateSize",
+        "label": "Private ballot electorate limit",
+        "description": "Maximum eligible voters for a private multi-recipient poll. The platform limit is 250.",
+        "section": "Lifecycle limits",
+        "order": 320,
+        "schema": { "type": "number", "unit": "items", "min": 1, "max": 250 },
+        "ui": {
+          "helpText": "Maximum eligible voters for a private multi-recipient poll. The platform limit is 250.",
+          "widget": "number"
         },
         "relatedCommandIds": ["/poll", "/poll create", "/poll list", "/poll status", "/poll close", "/poll cancel", "/poll resolve"]
       },

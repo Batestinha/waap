@@ -1043,7 +1043,7 @@ describe('official.community-events event-record migrations', () => {
       voteRowsAfter: 2,
       voteTableRebuilt: false
     });
-    expect(eventsPlugin.manifest.dataVersion).toBe('13');
+    expect(eventsPlugin.manifest.dataVersion).toBe('14');
     migratedRegistry.closeAll();
   });
 });
@@ -1052,8 +1052,11 @@ function insertPreIdentityEvent(
   db: ReturnType<typeof eventsDatabase>,
   id: string
 ): void {
-  const hasCalendarId = db.all<{ name: string }>('PRAGMA table_info(event_records)')
-    .some((column) => column.name === 'calendar_id');
+  const columns = db.all<{ name: string }>('PRAGMA table_info(event_records)');
+  const hasCalendarId = columns.some((column) => column.name === 'calendar_id');
+  const hasLifecycleCompleteAt = columns.some(
+    (column) => column.name === 'lifecycle_complete_at'
+  );
   if (hasCalendarId) {
     db.run(
       `INSERT INTO event_records (
@@ -1063,7 +1066,9 @@ function insertPreIdentityEvent(
         actor_wid, actor_label, response_classes_json, answers_json,
         starts_at, timezone, close_at, cleanup_at, group_title,
         calendar_duration_minutes, created_at, updated_at, ends_at, span_kind
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ${hasLifecycleCompleteAt ? ', lifecycle_complete_at' : ''}
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+        ${hasLifecycleCompleteAt ? ', ?' : ''})`,
       id,
       'scope-1',
       'climbing',
@@ -1088,7 +1093,8 @@ function insertPreIdentityEvent(
       '2026-07-10T10:00:00.000Z',
       '2026-07-10T10:00:00.000Z',
       '2026-07-11T12:00:00.000Z',
-      'day_trip'
+      'day_trip',
+      ...(hasLifecycleCompleteAt ? ['2026-07-11T12:00:00.000Z'] : [])
     );
     return;
   }
@@ -1139,8 +1145,11 @@ function insertPreCalendarOwnershipEvent(
     error?: string;
   }
 ): void {
-  const hasSpan = db.all<{ name: string }>('PRAGMA table_info(event_records)')
-    .some((column) => column.name === 'ends_at');
+  const columns = db.all<{ name: string }>('PRAGMA table_info(event_records)');
+  const hasSpan = columns.some((column) => column.name === 'ends_at');
+  const hasLifecycleCompleteAt = columns.some(
+    (column) => column.name === 'lifecycle_complete_at'
+  );
   db.run(
     `INSERT INTO event_records (
       id, scope_id, profile_id, profile_revision, profile_label, origin,
@@ -1150,7 +1159,9 @@ function insertPreCalendarOwnershipEvent(
       starts_at, timezone, close_at, cleanup_at, group_title,
       calendar_duration_minutes, subgroup_chat_id, subgroup_title,
       created_at, updated_at, error${hasSpan ? ', ends_at, span_kind' : ''}
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?${hasSpan ? ', ?, ?' : ''})`,
+      ${hasLifecycleCompleteAt ? ', lifecycle_complete_at' : ''}
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+      ${hasSpan ? ', ?, ?' : ''}${hasLifecycleCompleteAt ? ', ?' : ''})`,
     input.id,
     'scope-1',
     input.profileId,
@@ -1177,7 +1188,8 @@ function insertPreCalendarOwnershipEvent(
     '2026-07-10T10:00:00.000Z',
     '2026-07-10T10:00:00.000Z',
     input.error ?? null,
-    ...(hasSpan ? ['2026-07-11T12:00:00.000Z', 'day_trip'] : [])
+    ...(hasSpan ? ['2026-07-11T12:00:00.000Z', 'day_trip'] : []),
+    ...(hasLifecycleCompleteAt ? ['2026-07-11T12:00:00.000Z'] : [])
   );
 }
 

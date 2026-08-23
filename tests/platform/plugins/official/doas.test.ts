@@ -8,16 +8,26 @@ import { parseDoasConfig } from '../../../../src/plugins/official/doas/config';
 import { doasPlugin } from '../../../../src/plugins/official/doas';
 import { doasManifest } from '../../../../src/plugins/official/doas/manifest';
 import {
+  publishDoasPrivatePoll,
   publishDoasPoll,
   registerDoasServices
 } from '../../../../src/plugins/official/doas/service';
 import {
+  DOAS_PRIVATE_POLL_PUBLISH_METHOD,
+  DOAS_PRIVATE_POLL_PUBLISH_TIMEOUT_MS,
+  DOAS_PRIVATE_POLL_RECONCILE_METHOD,
+  DOAS_PRIVATE_POLL_RECONCILE_TIMEOUT_MS,
+  DOAS_PRIVATE_POLL_RELEASE_METHOD,
+  DOAS_PRIVATE_POLL_RELEASE_TIMEOUT_MS,
+  DOAS_PRIVATE_POLL_SENDS_PER_MINUTE,
+  DOAS_PRIVATE_POLL_SERVICE_ID,
   DOAS_POLL_IDEMPOTENCY_KEY_MAX_BYTES,
   DOAS_POLL_PUBLISH_METHOD,
   DOAS_POLL_PUBLISH_TIMEOUT_MS,
   DOAS_POLL_RECONCILE_METHOD,
   DOAS_POLL_RECONCILE_TIMEOUT_MS,
-  doasPollPublishInputSchema
+  doasPollPublishInputSchema,
+  doasPrivatePollPublishInputSchema
 } from '../../../../src/plugins/official/doas/serviceApi';
 import { resolveDoasFanoutTargets } from '../../../../src/plugins/official/doas/targetResolver';
 import { validatePluginManifest } from '../../../../src/platform/pluginRuntime/manifest';
@@ -27,6 +37,7 @@ import { MockTransportAdapter } from '../../../support/transportTypes';
 import { commandHarness } from './testUtils';
 import { filterAvailableHelpCommands } from '../../../../src/adminBot/router/helpAvailability';
 import { IdentityAddressTestDouble, identityAddressResolution } from '../../../identityAddressTestDouble';
+import { MemoryPluginEphemeralStore } from '../../../../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
 
 describe('official.doas', () => {
   afterEach(() => {
@@ -35,12 +46,19 @@ describe('official.doas', () => {
 
   it('validates its manifest and default config', () => {
     expect(() => validatePluginManifest(doasManifest)).not.toThrow();
-    expect(doasManifest.version).toBe('0.3.0');
+    expect(doasManifest.version).toBe('0.4.0');
     expect(doasManifest.services?.find(
       (service) => service.serviceId === 'official.doas.poll.v1'
     )?.methods).toEqual(expect.arrayContaining([
       expect.objectContaining({ name: 'publish', access: 'mutation' }),
       expect.objectContaining({ name: 'reconcilePoll', access: 'read', availability: 'installed' })
+    ]));
+    expect(doasManifest.services?.find(
+      (service) => service.serviceId === DOAS_PRIVATE_POLL_SERVICE_ID
+    )?.methods).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: 'publish', access: 'mutation' }),
+      expect.objectContaining({ name: 'reconcilePoll', access: 'read', availability: 'installed' }),
+      expect.objectContaining({ name: 'releasePoll', access: 'mutation' })
     ]));
     expect(parseDoasConfig({})).toMatchObject({
       enabled: false,
@@ -58,13 +76,15 @@ describe('official.doas', () => {
     const declared = doasManifest.services
       ?.find((service) => service.serviceId === 'official.doas.poll.v1')
       ?.methods;
-    const registered = registerDoasServices({
+    const registrations = registerDoasServices({
       platform: { transport: new MockTransportAdapter() },
       audit: { record: vi.fn().mockResolvedValue(undefined) },
       enabledFor: vi.fn().mockResolvedValue(true),
       configFor: vi.fn().mockResolvedValue({ enabled: true }),
       coveredGroupsForScope: vi.fn().mockResolvedValue([])
-    } as never)[0]?.methods;
+    } as never);
+    const registered = registrations[0]?.methods;
+    const registeredPrivate = registrations[1]?.methods;
 
     expect(declared).toEqual(expect.arrayContaining([
       expect.objectContaining({
@@ -84,6 +104,20 @@ describe('official.doas', () => {
       expect.objectContaining({
         name: DOAS_POLL_RECONCILE_METHOD,
         timeoutMs: DOAS_POLL_RECONCILE_TIMEOUT_MS
+      })
+    ]));
+    expect(registeredPrivate).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        name: DOAS_PRIVATE_POLL_PUBLISH_METHOD,
+        timeoutMs: DOAS_PRIVATE_POLL_PUBLISH_TIMEOUT_MS
+      }),
+      expect.objectContaining({
+        name: DOAS_PRIVATE_POLL_RECONCILE_METHOD,
+        timeoutMs: DOAS_PRIVATE_POLL_RECONCILE_TIMEOUT_MS
+      }),
+      expect.objectContaining({
+        name: DOAS_PRIVATE_POLL_RELEASE_METHOD,
+        timeoutMs: DOAS_PRIVATE_POLL_RELEASE_TIMEOUT_MS
       })
     ]));
   });
@@ -121,6 +155,27 @@ describe('official.doas', () => {
       idempotencyKey: 'poll-assistant:publish:poll-1:round:1',
       sourcePluginId: 'official.somewhere-else',
       historyHoldOwner: 'official.poll-assistant'
+    }).success).toBe(false);
+  });
+
+  it('requires a durable identity-bound idempotency key for private polls', () => {
+    const input = {
+      groupWid: 'group@g.us',
+      recipientIdentityId: 'identity-recipient',
+      recipientDeliveryChatId: 'recipient@lid',
+      question: 'When?',
+      options: ['Morning', 'Afternoon']
+    };
+
+    expect(doasPrivatePollPublishInputSchema.safeParse(input).success).toBe(false);
+    expect(doasPrivatePollPublishInputSchema.parse({
+      ...input,
+      idempotencyKey: '  poll-assistant:private:poll-1:recipient-1  '
+    }).idempotencyKey).toBe('poll-assistant:private:poll-1:recipient-1');
+    expect(doasPrivatePollPublishInputSchema.safeParse({
+      ...input,
+      idempotencyKey: 'poll-assistant:private:poll-1:recipient-1',
+      recipientWid: 'forged@lid'
     }).success).toBe(false);
   });
 
@@ -659,6 +714,317 @@ describe('official.doas', () => {
       })
     }));
     expect(JSON.stringify(audit.record.mock.calls)).not.toContain(idempotencyKey);
+  });
+
+  it('publishes a pinned private poll only to a current non-bot group member', async () => {
+    const transport = new MockTransportAdapter();
+    const sendPoll = vi.spyOn(transport, 'sendPoll');
+    const audit = { record: vi.fn().mockResolvedValue(undefined) };
+    const identities = new IdentityAddressTestDouble([
+      {
+        wid: '351000000001@c.us',
+        aliases: ['351000000001@c.us', '10001@lid'],
+        deliveryChatId: '10001@lid',
+        identityId: 'identity-recipient'
+      },
+      {
+        wid: '351000000999@c.us',
+        aliases: ['351000000999@c.us', '10999@lid'],
+        deliveryChatId: '10999@lid',
+        identityId: 'identity-bot'
+      }
+    ]);
+    const privateService = registerDoasServices({
+      platform: { transport },
+      audit,
+      ephemeralStore: new MemoryPluginEphemeralStore('official.doas.private-test'),
+      enabledFor: vi.fn().mockResolvedValue(true),
+      configFor: vi.fn().mockResolvedValue({ enabled: true }),
+      coveredGroupsForScope: vi.fn().mockResolvedValue([{
+        scopeId: 'scope-1',
+        groupId: 'group-id',
+        groupWid: 'event@g.us',
+        managementMode: 'MANAGE'
+      }]),
+      getCurrentBotWid: vi.fn().mockResolvedValue('10999@lid'),
+      getGroupParticipants: vi.fn().mockResolvedValue([
+        { wid: '10001@lid', isAdmin: false, isSuperAdmin: false },
+        { wid: '10999@lid', isAdmin: true, isSuperAdmin: false }
+      ]),
+      resolveIdentityAddress: (wid: string) => identities.resolveStableIdentity(wid),
+      resolveStableIdentityById: (identityId: string) => identities.resolveStableIdentityById(identityId)
+    } as never)[1];
+    const publish = privateService.methods.find((method) => method.name === DOAS_PRIVATE_POLL_PUBLISH_METHOD)!;
+
+    await expect(publish.handler({
+      groupWid: 'event@g.us',
+      recipientIdentityId: 'identity-recipient',
+      recipientDeliveryChatId: '10001@lid',
+      question: 'When?',
+      options: ['Morning', 'Afternoon'],
+      idempotencyKey: 'poll-assistant:private:poll-1:identity-recipient',
+      reason: 'event start-time agreement'
+    } as never, {
+      callerPluginId: 'official.poll-assistant',
+      callerOwnedData: [{ resource: 'transport.poll-history' }],
+      providerPluginId: 'official.doas',
+      serviceId: DOAS_PRIVATE_POLL_SERVICE_ID,
+      method: DOAS_PRIVATE_POLL_PUBLISH_METHOD,
+      scopeId: 'scope-1',
+      groupWid: 'event@g.us',
+      actorIdentityId: 'identity-organizer',
+      actorWid: 'organizer@c.us'
+    })).resolves.toMatchObject({ messageId: expect.any(String) });
+
+    expect(sendPoll).toHaveBeenCalledWith(
+      '10001@lid',
+      'When?',
+      ['Morning', 'Afternoon'],
+      {
+        idempotencyKey: 'poll-assistant:private:poll-1:identity-recipient',
+        historyHoldOwner: 'official.poll-assistant',
+        requiredProviderId: 'whatsmeow',
+        requiredRemoteChatId: '10001@lid',
+        allowMultipleAnswers: false
+      }
+    );
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'doas.private_poll.published',
+      groupId: 'group-id',
+      targetJson: expect.objectContaining({ recipientIdentityId: 'identity-recipient' }),
+      metadataJson: expect.objectContaining({
+        historyHoldOwner: 'official.poll-assistant',
+        idempotencyKeySha256: expect.any(String)
+      })
+    }));
+    expect(JSON.stringify(audit.record.mock.calls)).not.toContain('poll-assistant:private:poll-1:identity-recipient');
+  });
+
+  it('rejects non-members, the bot identity, forged groups, and callers without poll-history ownership', async () => {
+    const transport = new MockTransportAdapter();
+    const identities = new IdentityAddressTestDouble([
+      { wid: 'member@lid', deliveryChatId: 'member@lid', identityId: 'identity-member' },
+      { wid: 'outsider@lid', deliveryChatId: 'outsider@lid', identityId: 'identity-outsider' },
+      { wid: 'bot@lid', deliveryChatId: 'bot@lid', identityId: 'identity-bot' }
+    ]);
+    const privateService = registerDoasServices({
+      platform: { transport },
+      audit: { record: vi.fn().mockResolvedValue(undefined) },
+      ephemeralStore: new MemoryPluginEphemeralStore('official.doas.private-rejection-test'),
+      enabledFor: vi.fn().mockResolvedValue(true),
+      configFor: vi.fn().mockResolvedValue({ enabled: true }),
+      coveredGroupsForScope: vi.fn().mockResolvedValue([{
+        scopeId: 'scope-1',
+        groupId: 'group-id',
+        groupWid: 'event@g.us',
+        managementMode: 'MANAGE'
+      }]),
+      getCurrentBotWid: vi.fn().mockResolvedValue('bot@lid'),
+      getGroupParticipants: vi.fn().mockResolvedValue([
+        { wid: 'member@lid', isAdmin: false, isSuperAdmin: false },
+        { wid: 'bot@lid', isAdmin: true, isSuperAdmin: false }
+      ]),
+      resolveIdentityAddress: (wid: string) => identities.resolveStableIdentity(wid),
+      resolveStableIdentityById: (identityId: string) => identities.resolveStableIdentityById(identityId)
+    } as never)[1];
+    const publish = privateService.methods[0];
+    const baseInput = {
+      groupWid: 'event@g.us',
+      recipientIdentityId: 'identity-outsider',
+      recipientDeliveryChatId: 'outsider@lid',
+      question: 'When?',
+      options: ['Morning', 'Afternoon'],
+      idempotencyKey: 'private-poll-key'
+    };
+    const baseCall = {
+      callerPluginId: 'official.poll-assistant',
+      callerOwnedData: [{ resource: 'transport.poll-history' }],
+      providerPluginId: 'official.doas',
+      serviceId: DOAS_PRIVATE_POLL_SERVICE_ID,
+      method: DOAS_PRIVATE_POLL_PUBLISH_METHOD,
+      scopeId: 'scope-1',
+      groupWid: 'event@g.us',
+      actorIdentityId: 'identity-organizer',
+      actorWid: 'organizer@c.us'
+    };
+
+    await expect(publish.handler(baseInput as never, baseCall as never)).rejects.toMatchObject({
+      certainty: 'not_sent',
+      code: 'delivery_rejected'
+    });
+    await expect(publish.handler({
+      ...baseInput,
+      recipientIdentityId: 'identity-bot',
+      recipientDeliveryChatId: 'bot@lid'
+    } as never, baseCall as never)).rejects.toMatchObject({ certainty: 'not_sent' });
+    await expect(publish.handler({
+      ...baseInput,
+      groupWid: 'forged@g.us'
+    } as never, baseCall as never)).rejects.toMatchObject({ certainty: 'not_sent' });
+    await expect(publish.handler(baseInput as never, {
+      ...baseCall,
+      callerOwnedData: []
+    } as never)).rejects.toMatchObject({ certainty: 'not_sent' });
+    expect(transport.sentMessages).toEqual([]);
+  });
+
+  it('reconciles and releases caller-owned private poll receipts after the recipient leaves', async () => {
+    const receiptRead = vi.fn().mockResolvedValue({
+      status: 'found',
+      providerId: 'whatsmeow',
+      messageId: 'private-poll-message',
+      remoteChatId: 'recipient@lid',
+      acceptedAt: '2026-08-23T12:00:00.000Z'
+    });
+    const receiptRelease = vi.fn().mockResolvedValue(true);
+    const transport = Object.assign(new MockTransportAdapter(), {
+      getPollSendReceipt: receiptRead,
+      releasePollSendReceipt: receiptRelease
+    });
+    const identities = new IdentityAddressTestDouble([
+      { wid: 'recipient@lid', deliveryChatId: 'recipient@lid', identityId: 'identity-recipient' },
+      { wid: 'bot@lid', deliveryChatId: 'bot@lid', identityId: 'identity-bot' }
+    ]);
+    const getGroupParticipants = vi.fn().mockResolvedValue([]);
+    const privateService = registerDoasServices({
+      platform: { transport },
+      audit: { record: vi.fn().mockResolvedValue(undefined) },
+      ephemeralStore: new MemoryPluginEphemeralStore('official.doas.private-receipt-test'),
+      enabledFor: vi.fn().mockResolvedValue(true),
+      configFor: vi.fn().mockResolvedValue({ enabled: true }),
+      coveredGroupsForScope: vi.fn().mockResolvedValue([{
+        scopeId: 'scope-1',
+        groupId: 'group-id',
+        groupWid: 'event@g.us',
+        managementMode: 'MANAGE'
+      }]),
+      getCurrentBotWid: vi.fn().mockResolvedValue('bot@lid'),
+      getGroupParticipants,
+      resolveIdentityAddress: (wid: string) => identities.resolveStableIdentity(wid),
+      resolveStableIdentityById: (identityId: string) => identities.resolveStableIdentityById(identityId)
+    } as never)[1];
+    const reconcile = privateService.methods[1];
+    const release = privateService.methods[2];
+    const input = {
+      groupWid: 'event@g.us',
+      recipientIdentityId: 'identity-recipient',
+      recipientDeliveryChatId: 'recipient@lid',
+      idempotencyKey: 'poll-assistant:private:poll-1:identity-recipient'
+    };
+    const call = {
+      callerPluginId: 'official.poll-assistant',
+      callerOwnedData: [{ resource: 'transport.poll-history' }],
+      providerPluginId: 'official.doas',
+      serviceId: DOAS_PRIVATE_POLL_SERVICE_ID,
+      scopeId: 'scope-1',
+      groupWid: 'event@g.us',
+      actorIdentityId: 'identity-organizer',
+      actorWid: 'organizer@c.us'
+    };
+
+    await expect(reconcile.handler(input, {
+      ...call,
+      method: DOAS_PRIVATE_POLL_RECONCILE_METHOD
+    } as never)).resolves.toMatchObject({ status: 'found', messageId: 'private-poll-message' });
+    await expect(release.handler(input, {
+      ...call,
+      method: DOAS_PRIVATE_POLL_RELEASE_METHOD
+    } as never)).resolves.toEqual({ released: true });
+    expect(receiptRead).toHaveBeenCalledWith(
+      'recipient@lid',
+      input.idempotencyKey,
+      { requiredProviderId: 'whatsmeow' }
+    );
+    expect(receiptRelease).toHaveBeenCalledWith(
+      'recipient@lid',
+      input.idempotencyKey,
+      'official.poll-assistant',
+      { requiredProviderId: 'whatsmeow' }
+    );
+    expect(getGroupParticipants).not.toHaveBeenCalled();
+  });
+
+  it('rate-limits new private poll issuances without charging idempotent retries twice', async () => {
+    const transport = new MockTransportAdapter();
+    const rateLimiter = new MemoryPluginEphemeralStore('official.doas.private-rate-test');
+    const admissionSpy = vi.spyOn(rateLimiter, 'admitRateLimit');
+    const deps = {
+      sender: transport,
+      audit: { record: vi.fn().mockResolvedValue(undefined) },
+      rateLimiter,
+      enabledFor: vi.fn().mockResolvedValue(true),
+      configFor: vi.fn().mockResolvedValue({ enabled: true })
+    };
+    const input = {
+      groupWid: 'event@g.us',
+      recipientIdentityId: 'identity-recipient',
+      question: 'When?',
+      options: ['Morning', 'Afternoon'],
+      idempotencyKey: 'private-poll-key-1',
+      actorIdentityId: 'identity-organizer',
+      actorWid: 'organizer@c.us',
+      sourcePluginId: 'official.poll-assistant',
+      scopeId: 'scope-1',
+      groupId: 'group-id',
+      recipientDeliveryChatId: 'recipient@lid',
+      deliveryChatId: 'recipient@lid'
+    };
+
+    await publishDoasPrivatePoll(deps, input);
+    await publishDoasPrivatePoll(deps, input);
+    for (let index = 2; index <= DOAS_PRIVATE_POLL_SENDS_PER_MINUTE; index += 1) {
+      await publishDoasPrivatePoll(deps, {
+        ...input,
+        idempotencyKey: `private-poll-key-${index}`
+      });
+    }
+    await expect(publishDoasPrivatePoll(deps, {
+      ...input,
+      idempotencyKey: `private-poll-key-${DOAS_PRIVATE_POLL_SENDS_PER_MINUTE + 1}`
+    })).rejects.toMatchObject({
+      code: 'rate_overlimit',
+      source: 'local_cooldown',
+      outcome: 'not_attempted'
+    });
+    expect(transport.sentMessages).toHaveLength(DOAS_PRIVATE_POLL_SENDS_PER_MINUTE + 1);
+    expect(admissionSpy).toHaveBeenCalledWith(expect.objectContaining({
+      dimensions: [
+        { key: 'private-poll:sends:runtime', limit: DOAS_PRIVATE_POLL_SENDS_PER_MINUTE },
+        { key: 'private-poll:sends:scope-1', limit: DOAS_PRIVATE_POLL_SENDS_PER_MINUTE }
+      ]
+    }));
+  });
+
+  it('returns an accepted private receipt even when the immediate audit sink is unavailable', async () => {
+    const transport = new MockTransportAdapter();
+    const onAuditFailure = vi.fn();
+    const sent = await publishDoasPrivatePoll({
+      sender: transport,
+      audit: { record: vi.fn().mockRejectedValue(new Error('audit database unavailable')) },
+      onAuditFailure,
+      rateLimiter: new MemoryPluginEphemeralStore('official.doas.private-audit-test'),
+      enabledFor: vi.fn().mockResolvedValue(true),
+      configFor: vi.fn().mockResolvedValue({ enabled: true })
+    }, {
+      groupWid: 'event@g.us',
+      recipientIdentityId: 'identity-recipient',
+      recipientDeliveryChatId: 'recipient@lid',
+      deliveryChatId: 'recipient@lid',
+      question: 'When?',
+      options: ['Morning', 'Afternoon'],
+      idempotencyKey: 'private-poll-audit-outbox',
+      actorIdentityId: 'identity-organizer',
+      actorWid: 'organizer@c.us',
+      sourcePluginId: 'official.poll-assistant',
+      scopeId: 'scope-1',
+      groupId: 'group-id'
+    });
+
+    expect(sent.messageId).toBeTruthy();
+    expect(onAuditFailure).toHaveBeenCalledWith(
+      expect.objectContaining({ message: 'audit database unavailable' }),
+      'doas.private_poll.published'
+    );
   });
 
   it('marks pre-send poll publication rejections as definitely not delivered', async () => {

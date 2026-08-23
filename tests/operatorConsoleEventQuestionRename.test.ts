@@ -114,6 +114,26 @@ describe('operator-console event question key rename', () => {
     expect(fixture.auditCreate).not.toHaveBeenCalled();
   });
 
+  it('rewrites condition subjects as well as ordinary template variables', async () => {
+    const fixture = await renameFixture();
+
+    const result = await fixture.operations.renameOfficialEventProfileQuestion({
+      runtimeBindingId: 'runtime-1',
+      scopeId: 'scope-1',
+      profileId: 'climbing',
+      oldKey: 'startTime',
+      newKey: 'departureTime',
+      expectedProfile: fixture.config.eventProfiles[0],
+      confirm: true
+    });
+
+    expect(result.profile.startsAtTimeQuestionKey).toBe('departureTime');
+    expect(result.profile.poll.titleTemplate).toContain('{{#if departureTime}} at {departureTime}{{/if}}');
+    expect(result.profile.poll.titleTemplate).not.toContain('startTime');
+    expect(getEvent(fixture.db, 'matching-event')?.answers).toHaveProperty('departureTime', '10:00');
+    expect(getEvent(fixture.db, 'matching-event')?.answers).not.toHaveProperty('startTime');
+  });
+
   it.each(['weekday', 'profileId', 'eventId', 'calendarSubscriptionUrl', 'weatherSummary'])(
     'rejects renaming an answer to reserved system template token %s before expansion',
     async (newKey) => {
@@ -458,7 +478,7 @@ async function renameFixture() {
       ...baseProfile,
       poll: {
         ...baseProfile.poll,
-        titleTemplate: '{style} at {place} on {startDate}: {creatorDisplayName}'
+        titleTemplate: '{style} at {place} on {startDate}{{#if startTime}} at {startTime}{{/if}}: {creatorDisplayName}'
       },
       group: {
         ...baseProfile.group,

@@ -46,8 +46,8 @@ export interface TranslationMetadataEntry {
 
 export type TranslationMetadata = Record<string, TranslationMetadataEntry>;
 
-const PLACEHOLDER_PATTERN = /\{[A-Za-z0-9_]+\}/g;
-const SLASH_COMMAND_PATTERN = /\/[A-Za-z][A-Za-z0-9_-]*(?:\s+[A-Za-z][A-Za-z0-9_-]*)?/g;
+const PLACEHOLDER_PATTERN = /\{\{\s*#if\s+[A-Za-z][A-Za-z0-9_-]*\s*\}\}|\{\{\s*else\s*\}\}|\{\{\s*\/if\s*\}\}|\{[A-Za-z][A-Za-z0-9_-]*\}/g;
+const SLASH_COMMAND_PATTERN = /(?<!\{)\/[A-Za-z][A-Za-z0-9_-]*(?:\s+[A-Za-z][A-Za-z0-9_-]*)?/g;
 
 export function fullTranslationKey(namespace: string, key: string): string {
   return `${namespace}.${key}`;

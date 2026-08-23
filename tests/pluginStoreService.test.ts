@@ -114,9 +114,9 @@ describe('PluginStoreService', () => {
     addPluginStoreDbModels(store);
     const service = new PluginStoreService(store.db, config());
 
-    await expect(service.install('official.doas', OPERATOR_IDENTITY_ID, '0.3.0')).resolves.toMatchObject({
+    await expect(service.install('official.doas', OPERATOR_IDENTITY_ID, '0.4.0')).resolves.toMatchObject({
       pluginId: 'official.doas',
-      version: '0.3.0',
+      version: '0.4.0',
       status: 'INSTALLED',
       trustLevel: 'OFFICIAL',
       sourceKind: 'BUNDLED'

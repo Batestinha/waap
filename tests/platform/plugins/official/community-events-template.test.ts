@@ -1,0 +1,96 @@
+import { describe, expect, it } from 'vitest';
+import { parseEventsConfig } from '../../../../src/plugins/official/community-events/config';
+import { renderEventTemplate } from '../../../../src/plugins/official/community-events/flow';
+import {
+  renameEventTemplateToken,
+  renderEventTemplateText,
+  validateEventTemplateText
+} from '../../../../src/plugins/official/community-events/template';
+
+describe('Community Events conditional templates', () => {
+  it('renders the requested Portuguese title with and without an optional start time', () => {
+    const baseProfile = parseEventsConfig({}).eventProfiles[0]!;
+    const template = "{style} em '{place}': {weekday}, {dd}-{mm}-{yy}{{#if startTime}}, {hour}h{minute}{{/if}} Por: {creatorDisplayName}";
+    const profile = parseEventsConfig({
+      eventProfiles: [{
+        ...baseProfile,
+        questions: baseProfile.questions.map((question) => question.key === 'startTime'
+          ? { ...question, required: false }
+          : question),
+        poll: { ...baseProfile.poll, titleTemplate: template }
+      }]
+    }).eventProfiles[0]!;
+    const startsAt = new Date('2026-08-23T16:00:00.000Z');
+    const common = {
+      template,
+      profile,
+      startsAt,
+      timezone: 'Europe/Lisbon',
+      locale: 'pt-PT',
+      creatorDisplayName: 'Diogo Batista'
+    };
+
+    expect(renderEventTemplate({
+      ...common,
+      answers: { style: 'Bloco', place: 'Praia da Califórnia' }
+    })).toBe("Bloco em 'Praia da Califórnia': domingo, 23-08-26 Por: Diogo Batista");
+
+    expect(renderEventTemplate({
+      ...common,
+      answers: { style: 'Bloco', place: 'Praia da Califórnia', startTime: '17:00' }
+    })).toBe("Bloco em 'Praia da Califórnia': domingo, 23-08-26, 17h00 Por: Diogo Batista");
+  });
+
+  it('supports nested conditions and one optional else branch', () => {
+    const template = '{{#if startTime}}at {startTime}{{#if place}} in {place}{{else}} somewhere{{/if}}{{else}}time undecided{{/if}}';
+
+    expect(renderEventTemplateText(template, { startTime: '17:00', place: 'Sesimbra' }))
+      .toBe('at 17:00 in Sesimbra');
+    expect(renderEventTemplateText(template, { startTime: '17:00' }))
+      .toBe('at 17:00 somewhere');
+    expect(renderEventTemplateText(template, {}))
+      .toBe('time undecided');
+  });
+
+  it('parses authored source before inserting answer text', () => {
+    const participantText = '{{#if startTime}}injected{{else}}rewritten{{/if}}';
+    expect(renderEventTemplateText('{place}{{#if startTime}}, {startTime}{{/if}}', {
+      place: participantText
+    })).toBe(participantText);
+  });
+
+  it.each([
+    ['{{#if startTime}}missing close', 'unclosed'],
+    ['{{else}}orphan', 'unexpected'],
+    ['{{/if}}', 'unexpected'],
+    ['{{#if startTime && place}}invalid{{/if}}', 'invalid template directive'],
+    ['{{#if answers.startTime}}invalid{{/if}}', 'invalid template directive'],
+    ['{{format startTime}}', 'invalid template directive'],
+    ['{answers.startTime}', 'invalid template variable']
+  ])('rejects malformed or expressive syntax: %s', (template, expectedMessage) => {
+    expect(validateEventTemplateText(template, ['startTime', 'place'])).toEqual([
+      expect.objectContaining({ message: expect.stringContaining(expectedMessage) })
+    ]);
+  });
+
+  it('validates condition variables against each template surface allow-list', () => {
+    const baseProfile = parseEventsConfig({}).eventProfiles[0]!;
+    expect(() => parseEventsConfig({
+      eventProfiles: [{
+        ...baseProfile,
+        poll: {
+          ...baseProfile.poll,
+          titleTemplate: '{{#if groupJoinUrl}}Join {groupJoinUrl}{{else}}No link{{/if}}'
+        }
+      }]
+    })).toThrow(/unknown template variable \{groupJoinUrl\}/);
+  });
+
+  it('renames variables in conditions and both branches without interpreting text values', () => {
+    expect(renameEventTemplateToken(
+      '{{#if startTime}}{startTime}{{else}}{{#if place}}{place}{{/if}}{{/if}}',
+      'startTime',
+      'departureTime'
+    )).toBe('{{#if departureTime}}{departureTime}{{else}}{{#if place}}{place}{{/if}}{{/if}}');
+  });
+});

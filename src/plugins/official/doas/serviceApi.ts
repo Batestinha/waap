@@ -5,6 +5,14 @@ export const DOAS_POLL_PUBLISH_METHOD = 'publish';
 export const DOAS_POLL_PUBLISH_TIMEOUT_MS = 90_000;
 export const DOAS_POLL_RECONCILE_METHOD = 'reconcilePoll';
 export const DOAS_POLL_RECONCILE_TIMEOUT_MS = 45_000;
+export const DOAS_PRIVATE_POLL_SERVICE_ID = 'official.doas.private-poll.v1';
+export const DOAS_PRIVATE_POLL_PUBLISH_METHOD = 'publish';
+export const DOAS_PRIVATE_POLL_PUBLISH_TIMEOUT_MS = 90_000;
+export const DOAS_PRIVATE_POLL_RECONCILE_METHOD = 'reconcilePoll';
+export const DOAS_PRIVATE_POLL_RECONCILE_TIMEOUT_MS = 45_000;
+export const DOAS_PRIVATE_POLL_RELEASE_METHOD = 'releasePoll';
+export const DOAS_PRIVATE_POLL_RELEASE_TIMEOUT_MS = 45_000;
+export const DOAS_PRIVATE_POLL_SENDS_PER_MINUTE = 30;
 export const DOAS_POLL_IDEMPOTENCY_KEY_MAX_BYTES = 512;
 
 const doasPollIdempotencyKeySchema = z.string()
@@ -86,7 +94,38 @@ export const doasPollReconcileOutputSchema = z.object({
   }
 });
 
+const doasPrivatePollRecipientSchema = z.object({
+  groupWid: z.string().trim().min(1),
+  recipientIdentityId: z.string().trim().min(1).max(200),
+  recipientDeliveryChatId: z.string().trim().min(1).max(200),
+  idempotencyKey: doasPollIdempotencyKeySchema
+});
+
+export const doasPrivatePollPublishInputSchema = doasPrivatePollRecipientSchema.extend({
+  question: z.string().trim().min(1),
+  options: z.array(z.string().trim().min(1)).min(1),
+  allowMultipleAnswers: z.boolean().optional(),
+  notAfter: z.string().datetime({ offset: true }).optional(),
+  reason: z.string().trim().min(1).optional()
+}).strict();
+
+export const doasPrivatePollPublishOutputSchema = doasPollPublishOutputSchema;
+
+export const doasPrivatePollReconcileInputSchema = doasPrivatePollRecipientSchema.strict();
+export const doasPrivatePollReconcileOutputSchema = doasPollReconcileOutputSchema;
+
+export const doasPrivatePollReleaseInputSchema = doasPrivatePollRecipientSchema.strict();
+export const doasPrivatePollReleaseOutputSchema = z.object({
+  released: z.boolean()
+}).strict();
+
 export type DoasPollPublishInput = z.infer<typeof doasPollPublishInputSchema>;
 export type DoasPollPublishOutput = z.infer<typeof doasPollPublishOutputSchema>;
 export type DoasPollReconcileInput = z.infer<typeof doasPollReconcileInputSchema>;
 export type DoasPollReconcileOutput = z.infer<typeof doasPollReconcileOutputSchema>;
+export type DoasPrivatePollPublishInput = z.infer<typeof doasPrivatePollPublishInputSchema>;
+export type DoasPrivatePollPublishOutput = z.infer<typeof doasPrivatePollPublishOutputSchema>;
+export type DoasPrivatePollReconcileInput = z.infer<typeof doasPrivatePollReconcileInputSchema>;
+export type DoasPrivatePollReconcileOutput = z.infer<typeof doasPrivatePollReconcileOutputSchema>;
+export type DoasPrivatePollReleaseInput = z.infer<typeof doasPrivatePollReleaseInputSchema>;
+export type DoasPrivatePollReleaseOutput = z.infer<typeof doasPrivatePollReleaseOutputSchema>;

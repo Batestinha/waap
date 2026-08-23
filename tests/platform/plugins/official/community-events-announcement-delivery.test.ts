@@ -825,6 +825,7 @@ function eventFixture(): NewStoredEventRecord & StoredEventRecord {
     startsAt: '2026-08-04T09:00:00.000Z',
     startsAtUtc: '2026-08-04T09:00:00.000Z',
     endsAt: '2026-08-04T12:00:00.000Z',
+    lifecycleCompleteAt: '2026-08-04T12:00:00.000Z',
     spanKind: 'day_trip',
     timezone: 'Europe/Lisbon',
     closeAt: '2026-08-03T09:00:00.000Z',

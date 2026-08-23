@@ -28,21 +28,36 @@ import {
   type PollElector
 } from '../../../../src/plugins/official/poll-assistant/domain';
 import { finalizePollRound } from '../../../../src/plugins/official/poll-assistant/finalization';
-import { handlePollAssistantVote } from '../../../../src/plugins/official/poll-assistant/hooks';
+import {
+  handlePollAssistantParticipantChange,
+  handlePollAssistantVote
+} from '../../../../src/plugins/official/poll-assistant/hooks';
 import {
   enqueuePollFinalizeJob,
   enqueuePollPublishJob
 } from '../../../../src/plugins/official/poll-assistant/jobs';
 import { publishPollRound } from '../../../../src/plugins/official/poll-assistant/publication';
+import { publishPrivatePollIssuance } from '../../../../src/plugins/official/poll-assistant/privatePublication';
 import { pollAssistantManifest } from '../../../../src/plugins/official/poll-assistant/manifest';
+import { registerPollAssistantServices } from '../../../../src/plugins/official/poll-assistant/service';
 import { recoverPollAssistantJobs } from '../../../../src/plugins/official/poll-assistant/recovery';
+import { calculatePollResult } from '../../../../src/plugins/official/poll-assistant/resultCalculator';
+import {
+  POLL_RESULT_MESSAGE_MAX_CODEPOINTS,
+  renderPollResult,
+  renderPollResultMessages
+} from '../../../../src/plugins/official/poll-assistant/resultRendering';
 import {
   capturePollElectorate,
+  cancelPoll,
+  claimPollRoundFinalization,
   claimPollRoundPublication,
   createPoll,
   getPollAggregate,
   getPollDelivery,
+  getPollRandomDrawAudit,
   getPollResult,
+  listPollPrivateIssuancesByRound,
   listPollBallots,
   markPollRoundPublished,
   pollsDatabase,
@@ -178,6 +193,587 @@ describe('official.poll-assistant ballot mapping and lifecycle', () => {
     });
   });
 
+  it('paces a capped rolling private electorate and updates it for joins and leaves', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(CREATED_AT));
+    const fixture = await openDatabase(roots, registries);
+    createPoll(fixture.db, createInput(privateDefinition('hidden')));
+    const queueAdd = vi.fn().mockResolvedValue(undefined);
+    const context = runtimeContext(fixture.registry, {
+      queueAdd,
+      config: { maxPrivateElectorateSize: 3 },
+      participants: [
+        { wid: '111@s.whatsapp.net', displayName: 'One', isAdmin: false, isSuperAdmin: false },
+        { wid: '222@s.whatsapp.net', displayName: 'Two', isAdmin: false, isSuperAdmin: false }
+      ]
+    });
+
+    await publishPollRound(context, 'poll-1', 'round-1', () => new Date(CREATED_AT));
+
+    const issuanceJobs = queueAdd.mock.calls.filter(([, job]) =>
+      job.payload.jobName === 'poll.private-issue');
+    expect(issuanceJobs).toHaveLength(2);
+    expect(issuanceJobs.map(([, , options]) => options.delay)).toEqual([0, 2_000]);
+    expect(listPollPrivateIssuancesByRound(fixture.db, 'round-1')).toHaveLength(2);
+
+    const joinedAt = new Date('2026-08-10T09:10:00.000Z');
+    await handlePollAssistantParticipantChange(context, {
+      pluginId: POLL_ASSISTANT_PLUGIN_ID,
+      scopeId: 'scope-1',
+      groupId: 'group-stable-1',
+      groupWid: 'group-1@g.us',
+      receivedAt: joinedAt,
+      eventId: 'join-3',
+      chatId: 'group-1@g.us',
+      affectedIdentities: [{
+        identityId: 'identity-3',
+        sourceWid: '333@s.whatsapp.net',
+        deliveryChatId: '333@s.whatsapp.net',
+        canonicalWid: '333@s.whatsapp.net',
+        mentionWid: '333@s.whatsapp.net',
+        addressBookWid: '333@s.whatsapp.net'
+      }],
+      botIdentityIds: ['identity-bot'],
+      action: 'join'
+    });
+    expect(listPollPrivateIssuancesByRound(fixture.db, 'round-1')).toHaveLength(3);
+
+    await handlePollAssistantParticipantChange(context, {
+      pluginId: POLL_ASSISTANT_PLUGIN_ID,
+      scopeId: 'scope-1',
+      groupId: 'group-stable-1',
+      groupWid: 'group-1@g.us',
+      receivedAt: new Date('2026-08-10T09:12:00.000Z'),
+      eventId: 'join-over-cap',
+      chatId: 'group-1@g.us',
+      affectedIdentities: [{
+        identityId: 'identity-4',
+        sourceWid: '444@s.whatsapp.net',
+        deliveryChatId: '444@s.whatsapp.net',
+        canonicalWid: '444@s.whatsapp.net',
+        mentionWid: '444@s.whatsapp.net',
+        addressBookWid: '444@s.whatsapp.net'
+      }],
+      botIdentityIds: ['identity-bot'],
+      action: 'join'
+    });
+    expect(listPollPrivateIssuancesByRound(fixture.db, 'round-1')).toHaveLength(3);
+
+    await handlePollAssistantParticipantChange(context, {
+      pluginId: POLL_ASSISTANT_PLUGIN_ID,
+      scopeId: 'scope-1',
+      groupId: 'group-stable-1',
+      groupWid: 'group-1@g.us',
+      receivedAt: new Date('2026-08-10T09:15:00.000Z'),
+      eventId: 'leave-1',
+      chatId: 'group-1@g.us',
+      affectedIdentities: [{
+        identityId: 'identity-1',
+        sourceWid: '111@s.whatsapp.net',
+        deliveryChatId: '111@s.whatsapp.net',
+        canonicalWid: '111@s.whatsapp.net',
+        mentionWid: '111@s.whatsapp.net',
+        addressBookWid: '111@s.whatsapp.net'
+      }],
+      botIdentityIds: ['identity-bot'],
+      action: 'leave'
+    });
+    expect(getPollAggregate(fixture.db, 'poll-1')?.electorate.map((elector) =>
+      elector.voterIdentityId)).toEqual(['identity-2', 'identity-3']);
+
+    await handlePollAssistantParticipantChange(context, {
+      pluginId: POLL_ASSISTANT_PLUGIN_ID,
+      scopeId: 'scope-1',
+      groupId: 'group-stable-1',
+      groupWid: 'group-1@g.us',
+      receivedAt: new Date('2026-08-10T09:16:00.000Z'),
+      eventId: 'rejoin-1',
+      chatId: 'group-1@g.us',
+      affectedIdentities: [{
+        identityId: 'identity-1',
+        displayName: 'One returned',
+        sourceWid: '111:2@s.whatsapp.net',
+        deliveryChatId: '111:2@s.whatsapp.net',
+        canonicalWid: '111@s.whatsapp.net',
+        mentionWid: '111@s.whatsapp.net',
+        addressBookWid: '111@s.whatsapp.net'
+      }],
+      botIdentityIds: ['identity-bot'],
+      action: 'join'
+    });
+    const rejoinedIssuance = listPollPrivateIssuancesByRound(fixture.db, 'round-1')
+      .find((issuance) => issuance.voterIdentityId === 'identity-1');
+    expect(rejoinedIssuance).toMatchObject({
+      voterIdentityId: 'identity-1',
+      voterWid: '111:2@s.whatsapp.net',
+      status: 'pending'
+    });
+    expect(rejoinedIssuance?.lastError).toBeUndefined();
+    expect(getPollAggregate(fixture.db, 'poll-1')?.electorate).toContainEqual(
+      expect.objectContaining({ voterIdentityId: 'identity-1', displayLabel: 'One returned' })
+    );
+
+    await handlePollAssistantParticipantChange(context, {
+      pluginId: POLL_ASSISTANT_PLUGIN_ID,
+      scopeId: 'scope-1',
+      groupId: 'group-stable-1',
+      groupWid: 'group-1@g.us',
+      receivedAt: new Date('2026-08-10T09:17:00.000Z'),
+      occurredAt: new Date('2026-08-10T09:15:30.000Z'),
+      eventId: 'delayed-leave-1',
+      chatId: 'group-1@g.us',
+      affectedIdentities: [{
+        identityId: 'identity-1',
+        sourceWid: '111@s.whatsapp.net',
+        deliveryChatId: '111@s.whatsapp.net',
+        canonicalWid: '111@s.whatsapp.net',
+        mentionWid: '111@s.whatsapp.net',
+        addressBookWid: '111@s.whatsapp.net'
+      }],
+      botIdentityIds: ['identity-bot'],
+      action: 'leave'
+    });
+    expect(getPollAggregate(fixture.db, 'poll-1')?.electorate.map((elector) =>
+      elector.voterIdentityId)).toContain('identity-1');
+
+    await handlePollAssistantParticipantChange(context, {
+      pluginId: POLL_ASSISTANT_PLUGIN_ID,
+      scopeId: 'scope-1',
+      groupId: 'group-stable-1',
+      groupWid: 'group-1@g.us',
+      receivedAt: new Date('2026-08-10T09:18:00.000Z'),
+      eventId: 'newer-leave-1',
+      chatId: 'group-1@g.us',
+      affectedIdentities: [{
+        identityId: 'identity-1',
+        sourceWid: '111@s.whatsapp.net',
+        deliveryChatId: '111@s.whatsapp.net',
+        canonicalWid: '111@s.whatsapp.net',
+        mentionWid: '111@s.whatsapp.net',
+        addressBookWid: '111@s.whatsapp.net'
+      }],
+      botIdentityIds: ['identity-bot'],
+      action: 'leave'
+    });
+    await handlePollAssistantParticipantChange(context, {
+      pluginId: POLL_ASSISTANT_PLUGIN_ID,
+      scopeId: 'scope-1',
+      groupId: 'group-stable-1',
+      groupWid: 'group-1@g.us',
+      receivedAt: new Date('2026-08-10T09:19:00.000Z'),
+      occurredAt: new Date('2026-08-10T09:17:30.000Z'),
+      eventId: 'delayed-rejoin-1',
+      chatId: 'group-1@g.us',
+      affectedIdentities: [{
+        identityId: 'identity-1',
+        sourceWid: '111@s.whatsapp.net',
+        deliveryChatId: '111@s.whatsapp.net',
+        canonicalWid: '111@s.whatsapp.net',
+        mentionWid: '111@s.whatsapp.net',
+        addressBookWid: '111@s.whatsapp.net'
+      }],
+      botIdentityIds: ['identity-bot'],
+      action: 'join'
+    });
+    expect(getPollAggregate(fixture.db, 'poll-1')?.electorate.map((elector) =>
+      elector.voterIdentityId)).not.toContain('identity-1');
+  });
+
+  it('recovers rolling electorate joins and leaves from a pre-cutoff provider snapshot', async () => {
+    const fixture = await openDatabase(roots, registries);
+    createPoll(fixture.db, createInput(privateDefinition('hidden')));
+    await publishPollRound(runtimeContext(fixture.registry, {
+      config: { maxPrivateElectorateSize: 3 },
+      participants: [
+        { wid: '111@s.whatsapp.net', displayName: 'One', isAdmin: false, isSuperAdmin: false },
+        { wid: '222@s.whatsapp.net', displayName: 'Two', isAdmin: false, isSuperAdmin: false }
+      ]
+    }), 'poll-1', 'round-1', () => new Date(CREATED_AT));
+
+    const queueAdd = vi.fn().mockResolvedValue(undefined);
+    await recoverPollAssistantJobs(runtimeContext(fixture.registry, {
+      queueAdd,
+      config: { maxPrivateElectorateSize: 3 },
+      snapshotObservedAt: new Date('2026-08-10T09:20:00.000Z'),
+      participants: [
+        { wid: '222@s.whatsapp.net', displayName: 'Two', isAdmin: false, isSuperAdmin: false },
+        { wid: '333@s.whatsapp.net', displayName: 'Three', isAdmin: false, isSuperAdmin: false }
+      ]
+    }), new Date('2026-08-10T09:20:01.000Z'));
+
+    expect(getPollAggregate(fixture.db, 'poll-1')?.electorate).toEqual([
+      expect.objectContaining({ voterIdentityId: 'identity-2', displayLabel: 'Two' }),
+      expect.objectContaining({ voterIdentityId: 'identity-3', displayLabel: 'Three' })
+    ]);
+    expect(listPollPrivateIssuancesByRound(fixture.db, 'round-1')).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ voterIdentityId: 'identity-1', status: 'failed' }),
+        expect.objectContaining({ voterIdentityId: 'identity-3', status: 'pending' })
+      ])
+    );
+    expect(queueAdd).toHaveBeenCalledWith(
+      'plugin.job',
+      expect.objectContaining({ payload: expect.objectContaining({ jobName: 'poll.private-issue' }) }),
+      expect.any(Object)
+    );
+  });
+
+  it('fences an in-flight finalizer for a delayed membership event that occurred before cutoff', async () => {
+    const fixture = await openDatabase(roots, registries);
+    createPoll(fixture.db, createInput(privateDefinition('hidden')));
+    const context = runtimeContext(fixture.registry, {
+      config: { maxPrivateElectorateSize: 3 },
+      participants: [
+        { wid: '111@s.whatsapp.net', displayName: 'One', isAdmin: false, isSuperAdmin: false },
+        { wid: '222@s.whatsapp.net', displayName: 'Two', isAdmin: false, isSuperAdmin: false }
+      ]
+    });
+    await publishPollRound(context, 'poll-1', 'round-1', () => new Date(CREATED_AT));
+    expect(claimPollRoundFinalization(fixture.db, {
+      roundId: 'round-1',
+      claimToken: 'finalizer-before-delayed-join',
+      now: FINALIZED_AT.toISOString(),
+      leaseExpiresAt: '2026-08-10T10:03:00.000Z'
+    })).toBeDefined();
+
+    await handlePollAssistantParticipantChange(context, {
+      pluginId: POLL_ASSISTANT_PLUGIN_ID,
+      scopeId: 'scope-1',
+      groupId: 'group-stable-1',
+      groupWid: 'group-1@g.us',
+      receivedAt: FINALIZED_AT,
+      occurredAt: new Date('2026-08-10T09:59:30.000Z'),
+      eventId: 'delayed-pre-cutoff-join',
+      chatId: 'group-1@g.us',
+      affectedIdentities: [{
+        identityId: 'identity-3',
+        displayName: 'Three',
+        sourceWid: '333@s.whatsapp.net',
+        deliveryChatId: '333@s.whatsapp.net',
+        canonicalWid: '333@s.whatsapp.net',
+        mentionWid: '333@s.whatsapp.net',
+        addressBookWid: '333@s.whatsapp.net'
+      }],
+      botIdentityIds: ['identity-bot'],
+      action: 'join'
+    });
+
+    expect(getPollAggregate(fixture.db, 'poll-1')).toMatchObject({
+      electorate: expect.arrayContaining([
+        expect.objectContaining({ voterIdentityId: 'identity-3' })
+      ]),
+      rounds: [{
+        status: 'open',
+        finalizationNextAttemptAt: '2026-08-10T09:59:30.000Z'
+      }]
+    });
+    expect(getPollAggregate(fixture.db, 'poll-1')?.rounds[0]?.finalizationClaimToken)
+      .toBeUndefined();
+  });
+
+  it('reconciles every ambiguous private issuance before committing the cutoff result', async () => {
+    const fixture = await openDatabase(roots, registries);
+    createPoll(fixture.db, createInput(privateDefinition('hidden')));
+    await publishPollRound(runtimeContext(fixture.registry, {
+      participants: [
+        { wid: '111@s.whatsapp.net', displayName: 'One', isAdmin: false, isSuperAdmin: false },
+        { wid: '222@s.whatsapp.net', displayName: 'Two', isAdmin: false, isSuperAdmin: false }
+      ]
+    }), 'poll-1', 'round-1', () => new Date(CREATED_AT));
+    const [first] = listPollPrivateIssuancesByRound(fixture.db, 'round-1');
+    fixture.db.run(
+      `UPDATE poll_private_issuances
+          SET status = 'uncertain', publication_started_at = ?, last_error = 'acknowledgement_lost'
+        WHERE id = ?`,
+      CREATED_AT,
+      first!.id
+    );
+    const servicesCall = vi.fn().mockResolvedValue({
+      status: 'found',
+      providerId: 'whatsmeow',
+      messageId: 'wa-private-1',
+      remoteChatId: '111@s.whatsapp.net',
+      acceptedAt: '2026-08-10T09:00:01.000Z'
+    });
+    const readback = vi.fn().mockResolvedValue({
+      pollWaMsgId: 'wa-private-1',
+      coverage: 'complete',
+      source: 'whatsmeow-history',
+      completeThrough: new Date('2026-08-10T10:30:00.000Z'),
+      votes: [{
+        ...readbackVote('private-vote-1', '111@s.whatsapp.net', '1) Option A', 1),
+        pollWaMsgId: 'wa-private-1'
+      }]
+    });
+    const auditRecord = vi.fn()
+      .mockRejectedValueOnce(new Error('audit sink temporarily unavailable'))
+      .mockResolvedValue(undefined);
+
+    await finalizePollRound(runtimeContext(fixture.registry, {
+      servicesCall,
+      readback,
+      auditRecord
+    }), 'poll-1', 'round-1', () => FINALIZED_AT);
+
+    expect(servicesCall).toHaveBeenCalledWith(expect.objectContaining({
+      method: 'reconcilePoll',
+      input: expect.objectContaining({
+        recipientIdentityId: 'identity-1',
+        recipientDeliveryChatId: '111@s.whatsapp.net'
+      })
+    }));
+    expect(listPollPrivateIssuancesByRound(fixture.db, 'round-1')).toEqual([
+      expect.objectContaining({
+        voterIdentityId: 'identity-1',
+        status: 'sent',
+        pollWaMessageId: 'wa-private-1'
+      }),
+      expect.objectContaining({
+        voterIdentityId: 'identity-2',
+        status: 'failed',
+        lastError: 'not_issued_before_cutoff'
+      })
+    ]);
+    expect(listPollPrivateIssuancesByRound(fixture.db, 'round-1')[0]?.publicationAuditSentAt)
+      .toBeUndefined();
+    expect(getPollResult(fixture.db, 'round-1')).toMatchObject({
+      responseCount: 1,
+      outcome: { status: 'selected', selectedOptionIds: ['option-a'] }
+    });
+    await recoverPollAssistantJobs(runtimeContext(fixture.registry, {
+      auditRecord
+    }), FINALIZED_AT);
+    expect(listPollPrivateIssuancesByRound(fixture.db, 'round-1')[0]).toMatchObject({
+      publicationAuditSentAt: FINALIZED_AT.toISOString()
+    });
+    expect(auditRecord).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'poll-assistant.private_ballot.published'
+    }));
+
+    await deliverPollMessage(runtimeContext(fixture.registry, {
+      sendText: vi.fn().mockResolvedValue({ messageId: 'wa-private-result' })
+    }), 'poll-result:round-1', () => new Date('2026-08-10T10:02:00.000Z'));
+    const releaseCall = vi.fn().mockResolvedValue({ released: true });
+    await cleanupPollBallots(runtimeContext(fixture.registry, {
+      servicesCall: releaseCall,
+      config: { ballotRetentionDays: 1 }
+    }), 'poll-1', () => new Date('2026-08-11T10:02:01.000Z'));
+    expect(releaseCall).toHaveBeenCalledWith(expect.objectContaining({
+      method: 'releasePoll',
+      input: expect.objectContaining({ recipientDeliveryChatId: '111@s.whatsapp.net' })
+    }));
+    expect(listPollPrivateIssuancesByRound(fixture.db, 'round-1')).toEqual([]);
+    expect(getPollAggregate(fixture.db, 'poll-1')?.electorate).toEqual([]);
+  });
+
+  it('revalidates the lifecycle after receipt reconciliation before sending a private ballot', async () => {
+    const fixture = await openDatabase(roots, registries);
+    createPoll(fixture.db, createInput(privateDefinition('hidden')));
+    await publishPollRound(runtimeContext(fixture.registry, {
+      participants: [
+        { wid: '111@s.whatsapp.net', displayName: 'One', isAdmin: false, isSuperAdmin: false }
+      ]
+    }), 'poll-1', 'round-1', () => new Date(CREATED_AT));
+    const issuance = listPollPrivateIssuancesByRound(fixture.db, 'round-1')[0]!;
+    let releaseReconcile!: () => void;
+    let markReconcileStarted!: () => void;
+    const reconcileStarted = new Promise<void>((resolve) => {
+      markReconcileStarted = resolve;
+    });
+    const reconcileGate = new Promise<void>((resolve) => {
+      releaseReconcile = resolve;
+    });
+    const servicesCall = vi.fn().mockImplementation(async (request: { method: string }) => {
+      if (request.method !== 'reconcilePoll') {
+        throw new Error('private publish should have been fenced');
+      }
+      markReconcileStarted();
+      await reconcileGate;
+      return { status: 'absent', providerId: 'whatsmeow' };
+    });
+    const publishing = publishPrivatePollIssuance(
+      runtimeContext(fixture.registry, { servicesCall }),
+      issuance.id,
+      () => new Date('2026-08-10T09:05:00.000Z')
+    );
+    await reconcileStarted;
+    expect(cancelPoll(fixture.db, {
+      pollId: 'poll-1',
+      cancelledByIdentityId: 'identity-organizer',
+      cancelledByWid: 'organizer@s.whatsapp.net',
+      delivery: {
+        id: 'cancel-private-race',
+        kind: 'cancelled',
+        deliveryKey: 'cancel-private-race',
+        chatId: 'group-1@g.us',
+        text: 'cancelled',
+        idempotencyKey: 'cancel-private-race'
+      },
+      cancelledAt: '2026-08-10T09:05:30.000Z'
+    })).toBe(true);
+    releaseReconcile();
+    await publishing;
+
+    expect(servicesCall).toHaveBeenCalledTimes(1);
+    expect(listPollPrivateIssuancesByRound(fixture.db, 'round-1')[0]).toMatchObject({
+      status: 'failed'
+    });
+  });
+
+  it('renders named private ballots without identifiers and keeps hidden results aggregate-only', () => {
+    const named = privateDefinition('named');
+    const ballots = [{
+      roundId: 'round-1',
+      voterIdentityId: 'identity-1',
+      voterWid: '111@s.whatsapp.net',
+      selectedOptionIds: ['option-a'],
+      source: { kind: 'transport_readback' as const, readbackId: 'readback-1' },
+      interactedAt: '2026-08-10T09:30:00.000Z'
+    }];
+    const result = calculatePollResult({
+      definition: named,
+      roundId: 'round-1',
+      electorateIdentityIds: ['identity-1'],
+      ballots,
+      cutoffAt: CLOSES_AT,
+      computedAt: FINALIZED_AT.toISOString()
+    });
+    const t = ((key: string, params?: Record<string, unknown>) =>
+      key === 'official.poll-assistant.result.namedBallot'
+        ? `${params?.voter}: ${params?.options}`
+        : key) as never;
+    const electorate = [{
+      voterIdentityId: 'identity-1',
+      voterWid: '111@s.whatsapp.net',
+      displayLabel: 'Ana\nFORGED RESULT'
+    }];
+    const namedText = renderPollResult({
+      definition: named,
+      result,
+      ballots,
+      electorate,
+      cutoffAtLabel: '10:00',
+      locale: 'pt-PT',
+      t
+    });
+    expect(namedText).toContain('Ana FORGED RESULT: Option A');
+    expect(namedText).not.toContain('\nFORGED RESULT');
+    expect(namedText).not.toContain('111@s.whatsapp.net');
+
+    const hiddenText = renderPollResult({
+      definition: privateDefinition('hidden'),
+      result,
+      ballots,
+      electorate,
+      cutoffAtLabel: '10:00',
+      locale: 'pt-PT',
+      t
+    });
+    expect(hiddenText).not.toContain('Ana');
+    expect(hiddenText).not.toContain('111@s.whatsapp.net');
+  });
+
+  it('paginates large named results within the safe message limit without losing voters', () => {
+    const definition = privateDefinition('named');
+    const electorate = Array.from({ length: 180 }, (_, index) => ({
+      voterIdentityId: `identity-${index + 1}`,
+      voterWid: `${10_000 + index}@s.whatsapp.net`,
+      displayLabel: `Participant ${String(index + 1).padStart(3, '0')} with a readable name`
+    }));
+    const ballots = electorate.map((elector, index) => ({
+      roundId: 'round-1',
+      voterIdentityId: elector.voterIdentityId,
+      voterWid: elector.voterWid,
+      selectedOptionIds: [index % 2 === 0 ? 'option-a' : 'option-b'],
+      source: { kind: 'transport_readback' as const, readbackId: 'readback-large' },
+      interactedAt: '2026-08-10T09:30:00.000Z'
+    }));
+    const result = calculatePollResult({
+      definition,
+      roundId: 'round-1',
+      electorateIdentityIds: electorate.map((elector) => elector.voterIdentityId),
+      ballots,
+      cutoffAt: CLOSES_AT,
+      computedAt: FINALIZED_AT.toISOString()
+    });
+    const t = ((key: string, params?: Record<string, unknown>) => {
+      if (key === 'official.poll-assistant.result.namedBallot') {
+        return `${params?.voter}: ${params?.options}`;
+      }
+      if (key === 'official.poll-assistant.result.namedBallotsPage') {
+        return `Ballots page ${params?.page}`;
+      }
+      return key;
+    }) as never;
+    const messages = renderPollResultMessages({
+      definition,
+      result,
+      ballots,
+      electorate,
+      cutoffAtLabel: '10:00',
+      locale: 'en',
+      t
+    });
+
+    expect(messages.length).toBeGreaterThan(2);
+    expect(messages.every((message) =>
+      [...message].length <= POLL_RESULT_MESSAGE_MAX_CODEPOINTS)).toBe(true);
+    const rendered = messages.join('\n');
+    for (const elector of electorate) {
+      expect(rendered.match(new RegExp(elector.displayLabel, 'g'))).toHaveLength(1);
+    }
+  });
+
+  it('audits a deterministic random draw that breaks a non-empty tie', async () => {
+    const fixture = await openDatabase(roots, registries);
+    createPoll(fixture.db, createInput(randomDrawDefinition()));
+    publishStoredPoll(fixture.db);
+    const auditRecord = vi.fn().mockResolvedValue(undefined);
+    const readback = vi.fn().mockResolvedValue({
+      pollWaMsgId: 'wa-poll-1',
+      coverage: 'complete',
+      source: 'whatsmeow-history',
+      completeThrough: new Date('2026-08-10T10:30:00.000Z'),
+      votes: [
+        readbackVote('vote-1', '111@s.whatsapp.net', '1) Option A', 1),
+        readbackVote('vote-2', '222@s.whatsapp.net', '2) Option B', 2)
+      ]
+    });
+
+    await finalizePollRound(runtimeContext(fixture.registry, {
+      readback,
+      auditRecord,
+      snapshotObservedAt: new Date('2026-08-10T10:30:00.000Z'),
+      participants: [
+        { wid: '111@s.whatsapp.net', isAdmin: false, isSuperAdmin: false },
+        { wid: '222@s.whatsapp.net', isAdmin: false, isSuperAdmin: false }
+      ]
+    }), 'poll-1', 'round-1', () => FINALIZED_AT);
+
+    expect(auditRecord).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'poll-assistant.tie.random-draw',
+      targetJson: { pollId: 'poll-1', roundId: 'round-1' },
+      metadataJson: expect.objectContaining({
+        eventKey: expect.stringMatching(/^poll-assistant:random-draw:round-1:/),
+        organizerIdentityId: 'identity-creator',
+        algorithm: 'sha256_lexicographic_v1',
+        tiedOptionIds: ['option-a', 'option-b'],
+        selectedOptionIds: [expect.stringMatching(/^option-[ab]$/)],
+        drawDigest: expect.stringMatching(/^[a-f0-9]{64}$/),
+        drawBasis: {
+          pollId: 'poll-1',
+          roundId: 'round-1',
+          cutoffAt: CLOSES_AT
+        }
+      })
+    }));
+    expect(auditRecord.mock.calls[0]?.[0]).not.toHaveProperty('actorIdentityId');
+    expect(getPollRandomDrawAudit(fixture.db, 'round-1')).toMatchObject({
+      eventKey: expect.stringMatching(/^poll-assistant:random-draw:round-1:/),
+      sentAt: FINALIZED_AT.toISOString()
+    });
+  });
+
   it('does not publish after its claim expires during pre-send reconciliation', async () => {
     const fixture = await openDatabase(roots, registries);
     createPoll(fixture.db, createInput(relativeDefinition()));
@@ -287,7 +883,10 @@ describe('official.poll-assistant ballot mapping and lifecycle', () => {
       logger,
       defaultTimeoutMs: 60_000
     });
-    serviceRegistry.register({ manifest: pollAssistantManifest }, undefined);
+    serviceRegistry.register(
+      { manifest: pollAssistantManifest },
+      registerPollAssistantServices({} as never)
+    );
     serviceRegistry.register({ manifest: doasManifest }, registrations);
     const caller = serviceRegistry.forPlugin(POLL_ASSISTANT_PLUGIN_ID);
     const publication = publishPollRound(runtimeContext(fixture.registry, {
@@ -931,7 +1530,7 @@ describe('official.poll-assistant ballot mapping and lifecycle', () => {
       'plugin.job',
       expect.objectContaining({ payload: expect.objectContaining({ jobName: 'poll.deliver' }) }),
       expect.objectContaining({
-        jobId: 'poll.deliver%3Apoll-result%3Around-1%3A2%3A2026-08-10T10%3A01%3A31.000Z'
+        jobId: 'poll.deliver%3Apoll-result%3Around-1%3A2'
       })
     );
 
@@ -1134,16 +1733,29 @@ function runtimeContext(
     participants?: Array<{ wid: string; displayName?: string; isAdmin: boolean; isSuperAdmin: boolean }>;
     snapshotObservedAt?: Date | undefined;
     identityOneDeliveryWid?: string | undefined;
+    auditRecord?: ReturnType<typeof vi.fn> | undefined;
   } = {}
 ): PluginRuntimeContext {
   const queueAdd = options.queueAdd ?? vi.fn().mockResolvedValue(undefined);
   const identity = (wid: string) => {
-    const id = wid.startsWith('bot') ? 'identity-bot' : wid.startsWith('111') ? 'identity-1' : 'identity-2';
+    const id = wid.startsWith('bot')
+      ? 'identity-bot'
+      : wid.startsWith('111')
+        ? 'identity-1'
+        : wid.startsWith('222')
+          ? 'identity-2'
+          : wid.startsWith('333')
+            ? 'identity-3'
+            : 'identity-4';
     const canonicalWid = id === 'identity-bot'
       ? 'bot@s.whatsapp.net'
       : id === 'identity-1'
         ? '111@s.whatsapp.net'
-        : '222@s.whatsapp.net';
+        : id === 'identity-2'
+          ? '222@s.whatsapp.net'
+          : id === 'identity-3'
+            ? '333@s.whatsapp.net'
+            : '444@s.whatsapp.net';
     const deliveryChatId = id === 'identity-1'
       ? options.identityOneDeliveryWid ?? canonicalWid
       : canonicalWid;
@@ -1183,7 +1795,7 @@ function runtimeContext(
       resolveScopeLocale: vi.fn().mockResolvedValue({ locale: options.locale ?? 'en' })
     },
     logger: { warn: vi.fn(), error: vi.fn(), info: vi.fn() },
-    audit: { record: vi.fn().mockResolvedValue(undefined) }
+    audit: { record: options.auditRecord ?? vi.fn().mockResolvedValue(undefined) }
   } as unknown as PluginRuntimeContext;
 }
 
@@ -1220,6 +1832,40 @@ function relativeDefinition(): PollDefinition {
     ...decideDefinition(),
     closing: { kind: 'deadline', deadline: { mode: 'after_publish', durationMinutes: 60 } }
   });
+}
+
+function privateDefinition(voterDisclosure: 'named' | 'hidden'): PollDefinition {
+  return pollDefinitionSchema.parse({
+    ...decideDefinition(),
+    electorate: { kind: 'group_members_until_cutoff' },
+    ballotDelivery: 'private',
+    voterDisclosure
+  });
+}
+
+function randomDrawDefinition(): PollDefinition {
+  return pollDefinitionSchema.parse({
+    ...decideDefinition(),
+    tiePolicy: { kind: 'random_draw' }
+  });
+}
+
+function readbackVote(
+  sourceWaMsgId: string,
+  voterWid: string,
+  optionName: string,
+  optionNumber: number
+) {
+  return {
+    pollWaMsgId: 'wa-poll-1',
+    sourceWaMsgId,
+    voterWid,
+    selectedOptions: [{ name: optionName, number: optionNumber }],
+    selectedOptionIds: [],
+    selectedOptionNames: [optionName],
+    selectedOptionNumbers: [optionNumber],
+    interactedAt: new Date('2026-08-10T09:30:00.000Z')
+  };
 }
 
 function tallyOverflowDefinition(): PollDefinition {

@@ -956,13 +956,13 @@
         "subgroups"
       ],
       "dataStored": [
-        "Plugin-owned SQLite event records with explicit day-trip or multi-day spans, poll votes, event subgroup participants, lifecycle logs, durable poll-replacement operations containing edited event data, editor identity references, WhatsApp message identifiers and deletion-confirmation retry state, and a durable subgroup-suggestion conversion ledger containing scoped group identifiers, authoritative creator identity references, flow-session references, and retry state."
+        "Plugin-owned SQLite event records with explicit day-trip or multi-day spans, poll votes, event subgroup participants, lifecycle logs, durable start-time agreement state, durable poll-replacement operations containing edited event data, editor identity references, WhatsApp message identifiers and deletion-confirmation retry state, and a durable subgroup-suggestion conversion ledger containing scoped group identifiers, authoritative creator identity references, flow-session references, and retry state."
       ],
       "versions": [
         {
-          "version": "0.10.0",
+          "version": "0.11.0",
           "coreApiRange": ">=0.2.0",
-          "dataVersion": "13",
+          "dataVersion": "14",
           "source": {
             "kind": "directory",
             "uri": "file:///app/src/plugins/official-catalog/community-events"
@@ -1156,6 +1156,7 @@
             "event.editRepair",
             "event.pollReplacement",
             "event.weatherForecast",
+            "event.startTimeAgreement",
             "event.questionKeyRenameRecovery",
             "event.suggestionReconcile"
           ],
@@ -1286,6 +1287,11 @@
             {
               "pluginId": "official.geocoder",
               "versionRange": ">=0.1.0"
+            },
+            {
+              "pluginId": "official.poll-assistant",
+              "versionRange": ">=0.2.0",
+              "optional": true
             },
             {
               "pluginId": "official.weather",
@@ -2480,13 +2486,13 @@
         "tally"
       ],
       "dataStored": [
-        "Account-scoped SQLite poll definitions, rounds, options, frozen electorates, vote events, materialized ballots, authoritative readbacks, aggregate results, deliveries, and tie resolutions. Poll Assistant working copies of voter-level data are purged after configured retention and terminal delivery; chat-archive copies follow the separate archive policy."
+        "Account-scoped SQLite poll definitions, rounds, options, electorates, private ballot issuance receipts, vote events, materialized ballots, authoritative readbacks, aggregate results, deliveries, and tie resolutions. Poll Assistant working copies of voter-level data are purged after configured retention and terminal delivery; chat-archive copies follow the separate archive policy."
       ],
       "versions": [
         {
-          "version": "0.1.0",
+          "version": "0.2.0",
           "coreApiRange": ">=0.2.0",
-          "dataVersion": "1",
+          "dataVersion": "2",
           "source": {
             "kind": "directory",
             "uri": "file:///app/src/plugins/official-catalog/poll-assistant"
@@ -2598,9 +2604,34 @@
           },
           "eventSubscriptions": [
             "poll.vote",
+            "participant.change",
             "plugin.job"
           ],
-          "services": [],
+          "services": [
+            {
+              "serviceId": "official.poll-assistant.automation.v1",
+              "description": "Idempotent source-owned automated decision poll lifecycles.",
+              "methods": [
+                {
+                  "name": "ensurePoll",
+                  "access": "mutation"
+                },
+                {
+                  "name": "resolvePoll",
+                  "access": "read",
+                  "availability": "installed"
+                },
+                {
+                  "name": "resolveOutcome",
+                  "access": "mutation"
+                },
+                {
+                  "name": "cancelPoll",
+                  "access": "mutation"
+                }
+              ]
+            }
+          ],
           "requiredPermissions": [
             "polls.create",
             "polls.manage"
@@ -2610,6 +2641,7 @@
           "backgroundJobs": [
             "poll.publish",
             "poll.finalize",
+            "poll.private-issue",
             "poll.deliver",
             "poll.cleanup"
           ],
@@ -2653,7 +2685,7 @@
           "dependencies": [
             {
               "pluginId": "official.doas",
-              "versionRange": ">=0.3.0",
+              "versionRange": ">=0.4.0",
               "optional": false
             }
           ],
@@ -2684,6 +2716,7 @@
               "defaultPercentageQuorumBasisPoints",
               "maxActivePollsPerChat",
               "ballotRetentionDays",
+              "maxPrivateElectorateSize",
               "assistantExposeProvisionalResults"
             ],
             "controls": [
@@ -3035,6 +3068,33 @@
                 "ui": {
                   "helpText": "Days to retain Poll Assistant voter-level working data after terminal delivery. The independent chat archive follows its own retention policy; aggregate results remain stored.",
                   "widget": "duration"
+                },
+                "relatedCommandIds": [
+                  "/poll",
+                  "/poll create",
+                  "/poll list",
+                  "/poll status",
+                  "/poll close",
+                  "/poll cancel",
+                  "/poll resolve"
+                ]
+              },
+              {
+                "id": "plugin.official.poll-assistant.maxPrivateElectorateSize",
+                "path": "maxPrivateElectorateSize",
+                "label": "Private ballot electorate limit",
+                "description": "Maximum eligible voters for a private multi-recipient poll. The platform limit is 250.",
+                "section": "Lifecycle limits",
+                "order": 320,
+                "schema": {
+                  "type": "number",
+                  "unit": "items",
+                  "min": 1,
+                  "max": 250
+                },
+                "ui": {
+                  "helpText": "Maximum eligible voters for a private multi-recipient poll. The platform limit is 250.",
+                  "widget": "number"
                 },
                 "relatedCommandIds": [
                   "/poll",

@@ -2355,6 +2355,7 @@ async function main(): Promise<void> {
       getCurrentBotWid: async () => currentBotWid ?? await transport.getCurrentBotWid().catch(() => undefined),
       resolveIdentityAddress: (wid: string) => identityAddresses.resolveStableIdentity(wid),
       resolveIdentityReference: (reference: string) => identityAddresses.resolveStableIdentityReference(reference),
+      resolveStableIdentityById: (identityId: string) => identityAddresses.resolveStableIdentityById(identityId),
       protectedWidsForActions: async () => {
         const [ownerWid, subowners] = await Promise.all([
           ownerManager.getOwnerWid(),
@@ -3054,7 +3055,7 @@ async function main(): Promise<void> {
           }
           return;
         }
-        if (vote.pollChatId) {
+        if (vote.pollChatId?.trim().toLowerCase().endsWith('@g.us')) {
           await groupManager.ensureCommunityInheritanceForGroup(vote.pollChatId, transport);
         }
         await pluginEventDispatcher.dispatchPollVote({ vote, receivedAt });

@@ -210,6 +210,7 @@ export interface PluginServiceRegistrationContext {
   getCurrentBotWid?(): Promise<string | undefined>;
   resolveIdentityAddress?(wid: string): Promise<StableIdentityAddressResolution>;
   resolveIdentityReference?(reference: string): Promise<StableIdentityAddressResolution>;
+  resolveStableIdentityById?(identityId: string): Promise<StableIdentityAddressResolution>;
   protectedWidsForActions?(): Promise<string[]>;
   pollVoteReadbackFor?(pollWaMsgId: string, options?: PollVoteReadbackOptions): Promise<PollVoteReadback>;
   communityGroupWidForScope?(scopeId: string): Promise<string | undefined>;
@@ -253,7 +254,10 @@ export interface PluginServiceRegistrationContext {
     targetIdentityId?: string | undefined;
   }): Promise<PluginPermissionExplanation>;
   platform: {
-    transport: Pick<TransportAdapter, 'getGroupCapabilities' | 'sendPoll'>;
+    transport: Pick<
+      TransportAdapter,
+      'getGroupCapabilities' | 'sendPoll' | 'getPollSendReceipt' | 'releasePollSendReceipt'
+    >;
     communityOperations?: PluginCommunityOperations | undefined;
   };
 }
@@ -378,12 +382,27 @@ export interface PluginPrivateMessageRoute {
 }
 
 /**
+ * Deliberately excludes ballot selections and delivery addresses. A plugin may
+ * use the provider poll message ID and stable voter identity only to resolve a
+ * durable private-ballot route it already owns.
+ */
+export interface PluginPrivatePollVoteRoutingEnvelope {
+  pluginId: string;
+  pollWaMsgId: string;
+  voterIdentityId: string;
+  receivedAt: Date;
+}
+
+export type PluginPrivatePollVoteRoute = PluginPrivateMessageRoute;
+
+/**
  * An identity principal resolved by the platform before a participant event is
  * exposed to plugins. Addresses are delivery metadata only; plugins must use
  * identityId for equality, authorization, and deduplication.
  */
 export interface PluginParticipantIdentity {
   identityId: string;
+  displayName?: string | undefined;
   sourceWid: string;
   deliveryChatId: string;
   canonicalWid: string;
@@ -394,6 +413,7 @@ export interface PluginParticipantIdentity {
 export interface PluginParticipantChangeEvent extends PluginBaseEvent {
   eventId: string;
   chatId: string;
+  occurredAt?: Date | undefined;
   groupDisplayName?: string | undefined;
   actorIdentity?: PluginParticipantIdentity | undefined;
   affectedIdentities: PluginParticipantIdentity[];
@@ -458,6 +478,9 @@ export interface PluginRuntimeHooks {
   resolvePrivateMessageRoute?(
     envelope: PluginPrivateMessageRoutingEnvelope
   ): Promise<PluginPrivateMessageRoute | void> | PluginPrivateMessageRoute | void;
+  resolvePrivatePollVoteRoute?(
+    envelope: PluginPrivatePollVoteRoutingEnvelope
+  ): Promise<PluginPrivatePollVoteRoute | void> | PluginPrivatePollVoteRoute | void;
   onMessage?(event: PluginMessageEvent): Promise<PluginAction[] | void> | PluginAction[] | void;
   onParticipantChange?(
     event: PluginParticipantChangeEvent

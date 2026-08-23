@@ -2225,7 +2225,7 @@ describe('official.community-events command flow startup', () => {
           pollWaMsgId: 'poll-1',
           pollGeneration: 2,
           groupLifecycleStatus: 'poll_open',
-          groupTitle: 'Trad in Sintra: Saturday, 11-07-26'
+          groupTitle: 'Trad in Sintra: Saturday, 11-07-26, 10h30'
         });
         expect(harness.doasPollServiceCall).toHaveBeenCalledWith(expect.objectContaining({
           method: DOAS_POLL_RECONCILE_METHOD
@@ -2892,7 +2892,7 @@ describe('official.community-events command flow startup', () => {
 
         const changedHandler = await completeEdit('flow-edit-changed', 'Trad');
         const expectedAnnouncement =
-          `EDIT ${eventId}: Bouldering in Sintra: Monday, 10-08-26 -> Trad in Sintra: Monday, 10-08-26 by Alice`;
+          `EDIT ${eventId}: Bouldering in Sintra: Monday, 10-08-26 -> Trad in Sintra: Monday, 10-08-26, 09h30 by Alice`;
         const announcements = () => activeTransport.sentMessages.filter((entry) =>
           entry.chatId === 'announce@g.us' && entry.kind === 'text'
         );
@@ -3036,8 +3036,8 @@ describe('official.community-events command flow startup', () => {
         expect(getEvent(db, eventId)).toMatchObject({
           id: eventId,
           subgroupChatId: 'event-group@g.us',
-          groupTitle: 'Bouldering in Cascais: Tuesday, 04-08-26',
-          subgroupTitle: 'Bouldering in Cascais: Tuesday, 04-08-26',
+          groupTitle: 'Bouldering in Cascais: Tuesday, 04-08-26, 15h30',
+          subgroupTitle: 'Bouldering in Cascais: Tuesday, 04-08-26, 15h30',
           answers: expect.objectContaining({ place: 'Cascais' }),
           eventLocation: {
             source: 'question',
@@ -3054,7 +3054,7 @@ describe('official.community-events command flow startup', () => {
         expect(activeTransport.sentMessages).toContainEqual({
           chatId: 'event-group@g.us',
           kind: 'setGroupSubject',
-          payload: { subject: 'Bouldering in Cascais: Tuesday, 04-08-26' }
+          payload: { subject: 'Bouldering in Cascais: Tuesday, 04-08-26, 15h30' }
         });
         expect(await ephemeralStore.get(`event-location-selection:${promptInput.subjectId}`)).toBeUndefined();
       } finally {
@@ -3148,8 +3148,8 @@ describe('official.community-events command flow startup', () => {
 
         expect(getEvent(db, eventId)).toMatchObject({
           id: eventId,
-          groupTitle: 'Bouldering in Merlin: Tuesday, 04-08-26',
-          subgroupTitle: 'Bouldering in Merlin: Tuesday, 04-08-26',
+          groupTitle: 'Bouldering in Merlin: Tuesday, 04-08-26, 15h30',
+          subgroupTitle: 'Bouldering in Merlin: Tuesday, 04-08-26, 15h30',
           answers: expect.objectContaining({ place: 'Merlin' }),
           eventLocation: {
             source: 'question',
@@ -3166,7 +3166,7 @@ describe('official.community-events command flow startup', () => {
         expect(activeTransport.sentMessages).toContainEqual({
           chatId: 'event-group@g.us',
           kind: 'setGroupSubject',
-          payload: { subject: 'Bouldering in Merlin: Tuesday, 04-08-26' }
+          payload: { subject: 'Bouldering in Merlin: Tuesday, 04-08-26, 15h30' }
         });
       } finally {
         harness.registry.closeAll();
@@ -3289,8 +3289,8 @@ describe('official.community-events command flow startup', () => {
 
         expect(getEvent(db, eventId)).toMatchObject({
           id: eventId,
-          groupTitle: 'Bouldering in Nowhere: Tuesday, 04-08-26',
-          subgroupTitle: 'Bouldering in Nowhere: Tuesday, 04-08-26',
+          groupTitle: 'Bouldering in Nowhere: Tuesday, 04-08-26, 15h30',
+          subgroupTitle: 'Bouldering in Nowhere: Tuesday, 04-08-26, 15h30',
           answers: expect.objectContaining({ place: 'Nowhere' }),
           eventLocation: {
             source: 'question',
@@ -3400,7 +3400,7 @@ describe('official.community-events command flow startup', () => {
         expect(activeTransport.sentMessages).toContainEqual({
           chatId: 'event-group@g.us',
           kind: 'setGroupSubject',
-          payload: { subject: 'Trad in Sintra: Saturday, 11-07-26' }
+          payload: { subject: 'Trad in Sintra: Saturday, 11-07-26, 09h30' }
         });
         expect(activeTransport.sentMessages.some((entry) =>
           entry.kind === 'text' && sentTextIncludes(entry, 'Event marked completed now') &&
@@ -3411,8 +3411,8 @@ describe('official.community-events command flow startup', () => {
           groupLifecycleStatus: 'poll_closed',
           calendarStatus: 'included',
           subgroupChatId: 'event-group@g.us',
-          groupTitle: 'Trad in Sintra: Saturday, 11-07-26',
-          subgroupTitle: 'Trad in Sintra: Saturday, 11-07-26',
+          groupTitle: 'Trad in Sintra: Saturday, 11-07-26, 09h30',
+          subgroupTitle: 'Trad in Sintra: Saturday, 11-07-26, 09h30',
           answers: expect.objectContaining({ style: 'Trad' }),
           cleanupAt: '2026-07-13T12:30:00.000Z'
         });
@@ -3421,7 +3421,7 @@ describe('official.community-events command flow startup', () => {
         );
         expect(listCalendarEvents(db, 'scope-1', 'events')).toContainEqual(expect.objectContaining({
           id: eventId,
-          groupTitle: 'Trad in Sintra: Saturday, 11-07-26',
+          groupTitle: 'Trad in Sintra: Saturday, 11-07-26, 09h30',
           calendarStatus: 'included'
         }));
         const cleanupRequest = harness.enqueuePluginJob.mock.calls
@@ -3606,7 +3606,7 @@ describe('official.community-events command flow startup', () => {
           eventStatus: 'completed',
           groupLifecycleStatus: 'poll_closed',
           subgroupChatId: 'event-group@g.us',
-          groupTitle: 'Trad in Sintra: Saturday, 11-07-26'
+          groupTitle: 'Trad in Sintra: Saturday, 11-07-26, 09h30'
         });
         expect(completedTransport.sentMessages.some((entry) =>
           entry.kind === 'text' && sentTextIncludes(entry, 'Event updated:')
@@ -3673,7 +3673,7 @@ describe('official.community-events command flow startup', () => {
         expect(confirmStep.promptForState(state)).not.toContain('Cleanup will start at the exact deadline');
         expect(confirmStep.optionsForState(state)).toContainEqual({ label: 'Yes', value: 'yes' });
 
-        vi.setSystemTime(new Date('2026-08-03T12:02:00.000Z'));
+        vi.setSystemTime(new Date('2026-08-03T16:02:00.000Z'));
         expect(confirmStep.optionsForState(state)).toContainEqual({ label: 'Yes', value: 'yes' });
         expect(confirmStep.optionsForState(state)).not.toContainEqual({ label: 'Yes', value: 'yes-complete' });
         const confirmation = resolveFlowStepInput(definition, state, '1');

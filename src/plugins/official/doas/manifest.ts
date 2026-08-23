@@ -2,6 +2,13 @@ import type { PluginManifest } from '../../../platform/pluginRuntime/manifest';
 import { doasConfigSchema } from './config';
 import { doasMessages } from './messages';
 import {
+  DOAS_PRIVATE_POLL_PUBLISH_METHOD,
+  DOAS_PRIVATE_POLL_PUBLISH_TIMEOUT_MS,
+  DOAS_PRIVATE_POLL_RECONCILE_METHOD,
+  DOAS_PRIVATE_POLL_RECONCILE_TIMEOUT_MS,
+  DOAS_PRIVATE_POLL_RELEASE_METHOD,
+  DOAS_PRIVATE_POLL_RELEASE_TIMEOUT_MS,
+  DOAS_PRIVATE_POLL_SERVICE_ID,
   DOAS_POLL_PUBLISH_METHOD,
   DOAS_POLL_PUBLISH_TIMEOUT_MS,
   DOAS_POLL_RECONCILE_METHOD,
@@ -34,7 +41,7 @@ export const DOAS_PERMISSIONS = {
 export const doasManifest: PluginManifest = {
   pluginId: DOAS_PLUGIN_ID,
   kind: 'managed_group',
-  version: '0.3.0',
+  version: '0.4.0',
   coreApiRange: '>=0.2.0',
   messageNamespace: 'official.doas',
   descriptionKey: 'official.doas.description',
@@ -212,6 +219,26 @@ export const doasManifest: PluginManifest = {
       availability: 'installed',
       timeoutMs: DOAS_POLL_RECONCILE_TIMEOUT_MS,
       description: 'Read the authoritative whatsmeow receipt for an idempotent poll publication.'
+    }]
+  }, {
+    serviceId: DOAS_PRIVATE_POLL_SERVICE_ID,
+    description: 'Membership-bound private WhatsApp poll publishing for scoped plugin workflows.',
+    methods: [{
+      name: DOAS_PRIVATE_POLL_PUBLISH_METHOD,
+      access: 'mutation',
+      timeoutMs: DOAS_PRIVATE_POLL_PUBLISH_TIMEOUT_MS,
+      description: 'Publish an idempotent private poll to a current member of the originating managed group.'
+    }, {
+      name: DOAS_PRIVATE_POLL_RECONCILE_METHOD,
+      access: 'read',
+      availability: 'installed',
+      timeoutMs: DOAS_PRIVATE_POLL_RECONCILE_TIMEOUT_MS,
+      description: 'Read the authoritative whatsmeow receipt for a private poll publication.'
+    }, {
+      name: DOAS_PRIVATE_POLL_RELEASE_METHOD,
+      access: 'mutation',
+      timeoutMs: DOAS_PRIVATE_POLL_RELEASE_TIMEOUT_MS,
+      description: 'Release the caller-owned whatsmeow history hold for one private poll publication.'
     }]
   }],
   assistant: {

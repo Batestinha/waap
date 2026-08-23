@@ -126,7 +126,9 @@ describe('official.poll-assistant guided flow', () => {
         ],
         rule: { purpose: 'count', kind: 'sum', unit: hundredNonBmpCharacters },
         closing: { kind: 'manual' },
-        quorum: { kind: 'none' }
+        quorum: { kind: 'none' },
+        ballotDelivery: 'group',
+        voterDisclosure: 'named'
       }
     }).rule).toEqual({ kind: 'sum', unit: hundredNonBmpCharacters });
 
@@ -137,7 +139,9 @@ describe('official.poll-assistant guided flow', () => {
       rule: { purpose: 'decide', kind: 'plurality' },
       closing: { kind: 'after_publish_duration', durationMinutes: 60 },
       quorum: { kind: 'percentage', minimumTurnoutBasisPoints: 5_000 },
-      tiePolicy: 'no_decision'
+      tiePolicy: 'no_decision',
+      ballotDelivery: 'group',
+      voterDisclosure: 'named'
     };
     const first = pollDefinitionFromCreationAnswers({ pollId: 'poll-stable', answers });
     const retry = pollDefinitionFromCreationAnswers({ pollId: 'poll-stable', answers });
@@ -174,7 +178,9 @@ describe('official.poll-assistant guided flow', () => {
         minimumResponses: 1,
         minimumTurnoutBasisPoints: 6_000
       },
-      tiePolicy: { mode: 'fixed' as const, kind: 'no_decision' as const }
+      tiePolicy: { mode: 'fixed' as const, kind: 'no_decision' as const },
+      ballotDelivery: { mode: 'fixed' as const, value: 'group' as const },
+      voterDisclosure: { mode: 'fixed' as const, value: 'named' as const }
     };
     const initialData = pollCreationPresetInitialData(preset);
     const definition = createPollCreationFlowDefinition({
@@ -918,6 +924,8 @@ function confirmedState(): FlowState {
       'decide-duration': 60,
       'decide-quorum': ['none'],
       'decide-tie-policy': ['no_decision'],
+      'ballot-delivery': ['group'],
+      'voter-disclosure': ['named'],
       confirm: ['yes']
     }
   };
@@ -1150,7 +1158,9 @@ function createStoredPoll(db: PluginDatabase, pollId: string, creatorIdentityId:
       rule: { purpose: 'decide', kind: 'plurality' },
       closing: { kind: 'manual' },
       quorum: { kind: 'none' },
-      tiePolicy: 'no_decision'
+      tiePolicy: 'no_decision',
+      ballotDelivery: 'group',
+      voterDisclosure: 'named'
     }
   });
   const creator = stableIdentity(creatorIdentityId);
@@ -1185,7 +1195,9 @@ function createTiePendingPoll(
       rule: { purpose: 'decide', kind: 'plurality' },
       closing: { kind: 'manual' },
       quorum: { kind: 'none' },
-      tiePolicy: 'authorized_choice'
+      tiePolicy: 'authorized_choice',
+      ballotDelivery: 'group',
+      voterDisclosure: 'named'
     }
   });
   const creator = stableIdentity(creatorIdentityId);

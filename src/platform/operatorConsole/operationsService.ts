@@ -117,6 +117,7 @@ import {
 import { createPluginDatabaseRegistry } from '../pluginRuntime/runtime/pluginDatabase';
 import { EVENTS_PLUGIN_ID, eventsDatabases } from '../../plugins/official/community-events/manifest';
 import { eventProfileSchema, parseEventsConfig } from '../../plugins/official/community-events/config';
+import { renameEventTemplateToken } from '../../plugins/official/community-events/template';
 import {
   eventQuestionKeyRenameRecoveryDecision,
   eventQuestionKeyRenameAuthority,
@@ -5288,7 +5289,7 @@ function eventProfileWithRenamedQuestionKey(
 ): ReturnType<typeof parseEventsConfig>['eventProfiles'][number] {
   const renameTemplateToken = (template: string | undefined): string | undefined => template === undefined
     ? undefined
-    : template.split(`{${oldKey}}`).join(`{${newKey}}`);
+    : renameEventTemplateToken(template, oldKey, newKey);
   const renamed = eventProfileSchema.safeParse({
     ...profile,
     startsAtDateQuestionKey: profile.startsAtDateQuestionKey === oldKey ? newKey : profile.startsAtDateQuestionKey,

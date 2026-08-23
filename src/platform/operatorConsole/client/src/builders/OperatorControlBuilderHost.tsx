@@ -34,6 +34,10 @@ import {
   type OfficialEventStatusVisibility,
   type OfficialEventsSortOrder
 } from './officialEventsListState';
+import {
+  renderEventTemplateText,
+  validateEventTemplateText
+} from '../../../../../plugins/official/community-events/template';
 
 const EVENT_CREATE_PERMISSION_PREFIX = 'events.create.';
 const EVENT_PERMISSION_ALL_VALUE = '__event_permission_all__';
@@ -144,6 +148,17 @@ interface EventsProfileDraft {
   optionalPromptSuffix: string;
   startsAtDateQuestionKey: string;
   startsAtTimeQuestionKey: string;
+  startTimeAgreement: {
+    enabled: boolean;
+    voterDisclosure: 'named' | 'hidden';
+    bandVotingWindowMinutes: number;
+    exactTimeVotingWindowMinutes: number;
+    candidateTimes: {
+      morning: string[];
+      afternoon: string[];
+      evening: string[];
+    };
+  };
   location: {
     source: 'question' | 'fixed';
     questionKey: string;
@@ -249,8 +264,10 @@ interface PollCreationPresetDraft {
   };
   tiePolicy: {
     mode: PollPresetFieldMode;
-    kind: 'no_decision' | 'authorized_choice' | 'status_quo';
+    kind: 'no_decision' | 'authorized_choice' | 'status_quo' | 'random_draw';
   };
+  ballotDelivery: { mode: PollPresetFieldMode; value: 'group' | 'private' };
+  voterDisclosure: { mode: PollPresetFieldMode; value: 'named' | 'hidden' };
 }
 
 interface PollPresetSaveRequest {
@@ -727,8 +744,48 @@ function PollAssistantCreationPresetsBuilder(
                     >
                       <Select
                         value={preset.tiePolicy.kind}
-                        options={pollSelectOptions(['no_decision', 'authorized_choice', 'status_quo'])}
+                        options={pollSelectOptions(['no_decision', 'authorized_choice', 'status_quo', 'random_draw'])}
                         onChange={(kind) => updatePreset(index, (current) => ({ ...current, tiePolicy: { ...current.tiePolicy, kind } }))}
+                      />
+                    </PollPresetPolicyRow>
+                    <PollPresetPolicyRow
+                      label="Ballot delivery"
+                      mode={preset.ballotDelivery.mode}
+                      onMode={(mode) => updatePreset(index, (current) => ({
+                        ...current,
+                        ballotDelivery: { ...current.ballotDelivery, mode }
+                      }))}
+                    >
+                      <Select
+                        value={preset.ballotDelivery.value}
+                        options={pollSelectOptions(['group', 'private'])}
+                        onChange={(value) => updatePreset(index, (current) => ({
+                          ...current,
+                          ballotDelivery: { ...current.ballotDelivery, value },
+                          voterDisclosure: value === 'group' && current.voterDisclosure.value === 'hidden'
+                            ? { ...current.voterDisclosure, value: 'named' }
+                            : current.voterDisclosure
+                        }))}
+                      />
+                    </PollPresetPolicyRow>
+                    <PollPresetPolicyRow
+                      label="Voter disclosure"
+                      mode={preset.voterDisclosure.mode}
+                      onMode={(mode) => updatePreset(index, (current) => ({
+                        ...current,
+                        voterDisclosure: { ...current.voterDisclosure, mode }
+                      }))}
+                    >
+                      <Select
+                        value={preset.voterDisclosure.value}
+                        options={pollSelectOptions(['named', 'hidden'])}
+                        onChange={(value) => updatePreset(index, (current) => ({
+                          ...current,
+                          voterDisclosure: { ...current.voterDisclosure, value },
+                          ballotDelivery: value === 'hidden'
+                            ? { ...current.ballotDelivery, value: 'private' }
+                            : current.ballotDelivery
+                        }))}
                       />
                     </PollPresetPolicyRow>
                   </Space>
@@ -780,6 +837,8 @@ function pollCreationPresetDraft(value: JsonRecord, index: number): PollCreation
   const closing = asRecord(value.closing);
   const quorum = asRecord(value.quorum);
   const tiePolicy = asRecord(value.tiePolicy);
+  const ballotDelivery = asRecord(value.ballotDelivery);
+  const voterDisclosure = asRecord(value.voterDisclosure);
   return {
     id: stringValue(value.id, `preset-${index + 1}`),
     label: stringValue(value.label, `Preset ${index + 1}`),
@@ -818,9 +877,17 @@ function pollCreationPresetDraft(value: JsonRecord, index: number): PollCreation
     },
     tiePolicy: {
       mode: pollPresetMode(tiePolicy.mode),
-      kind: ['authorized_choice', 'status_quo'].includes(stringValue(tiePolicy.kind))
-        ? stringValue(tiePolicy.kind) as 'authorized_choice' | 'status_quo'
+      kind: ['authorized_choice', 'status_quo', 'random_draw'].includes(stringValue(tiePolicy.kind))
+        ? stringValue(tiePolicy.kind) as 'authorized_choice' | 'status_quo' | 'random_draw'
         : 'no_decision'
+    },
+    ballotDelivery: {
+      mode: pollPresetMode(ballotDelivery.mode),
+      value: stringValue(ballotDelivery.value) === 'private' ? 'private' : 'group'
+    },
+    voterDisclosure: {
+      mode: pollPresetMode(voterDisclosure.mode),
+      value: stringValue(voterDisclosure.value) === 'hidden' ? 'hidden' : 'named'
     }
   };
 }
@@ -856,7 +923,9 @@ function pollCreationPresetRecord(preset: PollCreationPresetDraft): JsonRecord {
     countUnit: { ...preset.countUnit, value: preset.countUnit.value.trim() },
     closing: preset.closing,
     quorum: preset.quorum,
-    tiePolicy: preset.tiePolicy
+    tiePolicy: preset.tiePolicy,
+    ballotDelivery: preset.ballotDelivery,
+    voterDisclosure: preset.voterDisclosure
   };
 }
 
@@ -878,6 +947,14 @@ function validatePollCreationPresetDrafts(presets: PollCreationPresetDraft[]): v
       && (preset.decideRule.mode !== 'fixed' || preset.decideRule.kind !== 'approve_reject')
     ) {
       throw new Error(`Preset ${preset.id} may fix status quo only with a fixed approve/reject rule.`);
+    }
+    if (
+      preset.ballotDelivery.mode === 'fixed'
+      && preset.ballotDelivery.value === 'group'
+      && preset.voterDisclosure.mode === 'fixed'
+      && preset.voterDisclosure.value === 'hidden'
+    ) {
+      throw new Error(`Preset ${preset.id} cannot combine fixed group delivery with hidden voters.`);
     }
   }
   if (defaults > 1) throw new Error('Only one enabled preset may be the default.');
@@ -3382,6 +3459,20 @@ function OfficialEventsProfileBuilder(props: {
     ...current,
     group: { ...current.group, ...patch }
   }));
+  const updateStartTimeAgreement = (patch: Partial<EventsProfileDraft['startTimeAgreement']>) => setDraft((current) => ({
+    ...current,
+    startTimeAgreement: { ...current.startTimeAgreement, ...patch }
+  }));
+  const updateStartTimeCandidates = (
+    band: keyof EventsProfileDraft['startTimeAgreement']['candidateTimes'],
+    values: string[]
+  ) => setDraft((current) => ({
+    ...current,
+    startTimeAgreement: {
+      ...current.startTimeAgreement,
+      candidateTimes: { ...current.startTimeAgreement.candidateTimes, [band]: values }
+    }
+  }));
   const updateEventGroupHint = (patch: Partial<EventsProfileDraft['eventGroupHint']>) => setDraft((current) => ({
     ...current,
     eventGroupHint: { ...current.eventGroupHint, ...patch }
@@ -3809,6 +3900,85 @@ function OfficialEventsProfileBuilder(props: {
             />
 
             <BuilderSection
+              title="Start-Time Agreement"
+              description="When the organizer omits the optional start time, Poll Assistant privately sends ballots to event-group participants, coalesces the result, and updates the group and calendar. Existing and adopted events are not enrolled retroactively."
+            >
+              <Space direction="vertical" size="middle" className="full-width">
+                <Checkbox
+                  checked={draft.startTimeAgreement.enabled}
+                  onChange={(event) => {
+                    const enabled = event.target.checked;
+                    setDraft((current) => ({
+                      ...current,
+                      startTimeAgreement: { ...current.startTimeAgreement, enabled },
+                      questions: enabled
+                        ? current.questions.map((question) => question.key === current.startsAtTimeQuestionKey
+                          ? { ...question, required: false }
+                          : question)
+                        : current.questions
+                    }));
+                  }}
+                >
+                  Start a private agreement when no time is supplied
+                </Checkbox>
+                <Alert
+                  type="info"
+                  showIcon
+                  message="Private delivery is required"
+                  description="Ballots are always delivered in PM. Named disclosure may still be used; hidden disclosure is also valid. Group delivery cannot hide voters. Ties with at least one response are resolved by an audited bot random draw."
+                />
+                <div className="page-grid two-column">
+                  <label className="events-field">
+                    <span>Voter disclosure</span>
+                    <Select
+                      value={draft.startTimeAgreement.voterDisclosure}
+                      options={[
+                        { value: 'named', label: 'Named voters' },
+                        { value: 'hidden', label: 'Hidden voters' }
+                      ]}
+                      onChange={(voterDisclosure) => updateStartTimeAgreement({ voterDisclosure })}
+                    />
+                  </label>
+                  <label className="events-field">
+                    <span>Part-of-day round (minutes)</span>
+                    <InputNumber
+                      min={1}
+                      max={1440}
+                      value={draft.startTimeAgreement.bandVotingWindowMinutes}
+                      className="full-width"
+                      onChange={(value) => updateStartTimeAgreement({ bandVotingWindowMinutes: Number(value ?? 60) })}
+                    />
+                  </label>
+                  <label className="events-field">
+                    <span>Exact-time round (minutes)</span>
+                    <InputNumber
+                      min={1}
+                      max={1440}
+                      value={draft.startTimeAgreement.exactTimeVotingWindowMinutes}
+                      className="full-width"
+                      onChange={(value) => updateStartTimeAgreement({ exactTimeVotingWindowMinutes: Number(value ?? 60) })}
+                    />
+                  </label>
+                </div>
+                <div className="page-grid single-column">
+                  {(['morning', 'afternoon', 'evening'] as const).map((band) => (
+                    <label className="events-field" key={band}>
+                      <span>{band[0]!.toUpperCase() + band.slice(1)} candidates</span>
+                      <StringListInput
+                        mode="tags"
+                        maxCount={12}
+                        value={draft.startTimeAgreement.candidateTimes[band]}
+                        placeholder="Add HH:mm times"
+                        tokenSeparators={[',', '\n']}
+                        onChange={(values) => updateStartTimeCandidates(band, values)}
+                      />
+                    </label>
+                  ))}
+                </div>
+              </Space>
+            </BuilderSection>
+
+            <BuilderSection
               title="Event Location"
               description="Defines the canonical place used for the calendar and all event weather requests. Question answers are geocoded and confirmed by the event creator."
             >
@@ -3880,6 +4050,13 @@ function OfficialEventsProfileBuilder(props: {
                 )}
               </div>
             </BuilderSection>
+
+            <Alert
+              type="info"
+              showIcon
+              message="Conditional template text"
+              description={<>Wrap optional text with <Typography.Text code>{'{{#if startTime}}...{{else}}...{{/if}}'}</Typography.Text>. Conditions can be nested, and the else block is optional.</>}
+            />
 
             <div className="page-grid two-column">
               <EventsTemplateBuilder
@@ -4877,6 +5054,8 @@ function eventProfileDraftFromRecord(profile: JsonRecord): EventsProfileDraft {
   const group = asRecord(profile.group);
   const eventGroupHint = asRecord(profile.eventGroupHint);
   const eventEditAnnouncement = asRecord(profile.eventEditAnnouncement);
+  const startTimeAgreement = asRecord(profile.startTimeAgreement);
+  const startTimeCandidates = asRecord(startTimeAgreement.candidateTimes);
   const location = asRecord(profile.location);
   const calendar = asRecord(profile.calendar);
   const calendarHint = asRecord(calendar.hint);
@@ -4929,6 +5108,17 @@ function eventProfileDraftFromRecord(profile: JsonRecord): EventsProfileDraft {
     optionalPromptSuffix: stringValue(profile.optionalPromptSuffix, fallback.optionalPromptSuffix),
     startsAtDateQuestionKey: stringValue(profile.startsAtDateQuestionKey, 'startDate'),
     startsAtTimeQuestionKey: stringValue(profile.startsAtTimeQuestionKey, 'startTime'),
+    startTimeAgreement: {
+      enabled: startTimeAgreement.enabled === true,
+      voterDisclosure: startTimeAgreement.voterDisclosure === 'hidden' ? 'hidden' : 'named',
+      bandVotingWindowMinutes: Number(startTimeAgreement.bandVotingWindowMinutes ?? fallback.startTimeAgreement.bandVotingWindowMinutes),
+      exactTimeVotingWindowMinutes: Number(startTimeAgreement.exactTimeVotingWindowMinutes ?? fallback.startTimeAgreement.exactTimeVotingWindowMinutes),
+      candidateTimes: {
+        morning: stringListOrFallback(startTimeCandidates.morning, fallback.startTimeAgreement.candidateTimes.morning),
+        afternoon: stringListOrFallback(startTimeCandidates.afternoon, fallback.startTimeAgreement.candidateTimes.afternoon),
+        evening: stringListOrFallback(startTimeCandidates.evening, fallback.startTimeAgreement.candidateTimes.evening)
+      }
+    },
     location: {
       source: location.source === 'fixed' ? 'fixed' : 'question',
       questionKey: stringValue(location.questionKey, fallback.location.questionKey),
@@ -5041,6 +5231,16 @@ function eventProfileRecordFromDraft(draft: EventsProfileDraft, calendarIds = ne
     optionalPromptSuffix,
     startsAtDateQuestionKey: draft.startsAtDateQuestionKey.trim(),
     startsAtTimeQuestionKey: draft.startsAtTimeQuestionKey.trim(),
+    startTimeAgreement: {
+      ...draft.startTimeAgreement,
+      bandVotingWindowMinutes: Number(draft.startTimeAgreement.bandVotingWindowMinutes),
+      exactTimeVotingWindowMinutes: Number(draft.startTimeAgreement.exactTimeVotingWindowMinutes),
+      candidateTimes: {
+        morning: uniqueStrings(draft.startTimeAgreement.candidateTimes.morning),
+        afternoon: uniqueStrings(draft.startTimeAgreement.candidateTimes.afternoon),
+        evening: uniqueStrings(draft.startTimeAgreement.candidateTimes.evening)
+      }
+    },
     location: {
       ...draft.location,
       questionKey: draft.location.questionKey.trim(),
@@ -5110,6 +5310,17 @@ function eventProfileRecordFromDraft(draft: EventsProfileDraft, calendarIds = ne
     optionalPromptSuffix,
     startsAtDateQuestionKey: draft.startsAtDateQuestionKey.trim(),
     startsAtTimeQuestionKey: draft.startsAtTimeQuestionKey.trim(),
+    startTimeAgreement: {
+      enabled: draft.startTimeAgreement.enabled,
+      voterDisclosure: draft.startTimeAgreement.voterDisclosure,
+      bandVotingWindowMinutes: Number(draft.startTimeAgreement.bandVotingWindowMinutes),
+      exactTimeVotingWindowMinutes: Number(draft.startTimeAgreement.exactTimeVotingWindowMinutes),
+      candidateTimes: {
+        morning: uniqueStrings(draft.startTimeAgreement.candidateTimes.morning),
+        afternoon: uniqueStrings(draft.startTimeAgreement.candidateTimes.afternoon),
+        evening: uniqueStrings(draft.startTimeAgreement.candidateTimes.evening)
+      }
+    },
     location: draft.location.source === 'fixed'
       ? {
           source: 'fixed',
@@ -5170,6 +5381,17 @@ function defaultEventProfileDraft(id: string): EventsProfileDraft {
     optionalPromptSuffix: '',
     startsAtDateQuestionKey: 'startDate',
     startsAtTimeQuestionKey: 'startTime',
+    startTimeAgreement: {
+      enabled: false,
+      voterDisclosure: 'named',
+      bandVotingWindowMinutes: 60,
+      exactTimeVotingWindowMinutes: 60,
+      candidateTimes: {
+        morning: ['06:00', '06:30', '07:00', '07:30', '08:00', '08:30', '09:00', '09:30', '10:00', '10:30', '11:00', '11:30'],
+        afternoon: ['12:00', '12:30', '13:00', '13:30', '14:00', '14:30', '15:00', '15:30', '16:00', '16:30', '17:00', '17:30'],
+        evening: ['18:00', '18:30', '19:00', '19:30', '20:00', '20:30', '21:00', '21:30', '22:00', '22:30', '23:00', '23:30']
+      }
+    },
     location: {
       source: 'question',
       questionKey: 'place',
@@ -5419,6 +5641,12 @@ function uniqueStrings(values: string[]): string[] {
   return [...new Set(values.map((value) => value.trim()).filter(Boolean))];
 }
 
+function stringListOrFallback(value: unknown, fallback: string[]): string[] {
+  return Array.isArray(value)
+    ? value.map(String).map((item) => item.trim()).filter(Boolean)
+    : [...fallback];
+}
+
 function eventQuestionType(value: unknown): EventQuestionType {
   return value === 'date' || value === 'time' || value === 'choice' ? value : 'text';
 }
@@ -5529,7 +5757,21 @@ function renderEventsTemplatePreview(template: string, profile: EventsProfileDra
       question.type === 'choice' ? question.choices[0]?.label || question.prompt || question.key : question.prompt || question.key
     ] as [string, string])
   ]);
-  return template.replace(/\{([A-Za-z][A-Za-z0-9_-]*)\}/g, (_match, token: string) => samples.get(token) ?? `{${token}}`);
+  try {
+    const withOptionalAnswers = renderEventTemplateText(template, samples);
+    const withoutOptionalSamples = new Map(samples);
+    for (const question of profile.questions) {
+      if (!question.required) {
+        withoutOptionalSamples.delete(question.key);
+      }
+    }
+    const withoutOptionalAnswers = renderEventTemplateText(template, withoutOptionalSamples);
+    return withOptionalAnswers === withoutOptionalAnswers
+      ? withOptionalAnswers
+      : `With optional answers: ${withOptionalAnswers} · Without optional answers: ${withoutOptionalAnswers}`;
+  } catch (error) {
+    return `Template error: ${error instanceof Error ? error.message : String(error)}`;
+  }
 }
 
 function eventPreviewDateTokens(locale: string): Record<'weekday' | 'dd' | 'mm' | 'yy' | 'yyyy' | 'hour' | 'minute', string> {
@@ -5713,6 +5955,40 @@ function validateEventProfileDraft(draft: EventsProfileDraft, responseClassIds: 
   if (!startsAtTime || startsAtTime.type !== 'time') {
     throw new Error('Time question must reference a time question.');
   }
+  if (draft.startTimeAgreement.enabled && startsAtTime.required) {
+    throw new Error('Start-time agreement requires the selected time question to be optional.');
+  }
+  if (!Number.isInteger(draft.startTimeAgreement.bandVotingWindowMinutes)
+    || draft.startTimeAgreement.bandVotingWindowMinutes < 1
+    || draft.startTimeAgreement.bandVotingWindowMinutes > 1440) {
+    throw new Error('Part-of-day voting window must be between 1 and 1440 minutes.');
+  }
+  if (!Number.isInteger(draft.startTimeAgreement.exactTimeVotingWindowMinutes)
+    || draft.startTimeAgreement.exactTimeVotingWindowMinutes < 1
+    || draft.startTimeAgreement.exactTimeVotingWindowMinutes > 1440) {
+    throw new Error('Exact-time voting window must be between 1 and 1440 minutes.');
+  }
+  const allCandidateTimes: string[] = [];
+  const candidateHourRanges = { morning: [6, 11], afternoon: [12, 17], evening: [18, 23] } as const;
+  for (const [band, candidateTimes] of Object.entries(draft.startTimeAgreement.candidateTimes)) {
+    if (candidateTimes.length < 1 || candidateTimes.length > 12) {
+      throw new Error(`${band} must contain between 1 and 12 candidate times.`);
+    }
+    for (const candidateTime of candidateTimes) {
+      if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(candidateTime)) {
+        throw new Error(`Start-time candidate ${candidateTime} must use HH:mm in 24-hour time.`);
+      }
+      const range = candidateHourRanges[band as keyof typeof candidateHourRanges];
+      const hour = Number(candidateTime.slice(0, 2));
+      if (!range || hour < range[0] || hour > range[1]) {
+        throw new Error(`${band} candidate ${candidateTime} is outside its part-of-day range.`);
+      }
+      allCandidateTimes.push(candidateTime);
+    }
+  }
+  if (new Set(allCandidateTimes).size !== allCandidateTimes.length) {
+    throw new Error('Start-time candidates must be unique across morning, afternoon, and evening.');
+  }
   if (draft.location.source === 'question') {
     const locationQuestion = draft.questions.find((question) => question.key === draft.location.questionKey);
     if (!locationQuestion || (locationQuestion.type !== 'text' && locationQuestion.type !== 'choice')) {
@@ -5820,36 +6096,18 @@ function validateEventProfileDraft(draft: EventsProfileDraft, responseClassIds: 
     ['Calendar title template', draft.calendar.titleTemplate],
     ['Calendar description template', draft.calendar.descriptionTemplate]
   ] as const) {
-    for (const token of template.matchAll(/\{([A-Za-z][A-Za-z0-9_-]*)\}/g)) {
-      const tokenName = token[1] ?? '';
-      if (!allowedTokens.has(tokenName)) {
-        throw new Error(`${label} references unknown token {${tokenName}}.`);
-      }
-    }
+    validateEventsTemplateOrThrow(label, template, allowedTokens);
   }
-  for (const token of draft.eventGroupHint.template.matchAll(/\{([A-Za-z][A-Za-z0-9_-]*)\}/g)) {
-    const tokenName = token[1] ?? '';
-    if (!groupHintTokens.has(tokenName)) {
-      throw new Error(`Event group hint template references unknown token {${tokenName}}.`);
-    }
-  }
-  for (const token of draft.eventEditAnnouncement.template.matchAll(/\{([A-Za-z][A-Za-z0-9_-]*)\}/g)) {
-    const tokenName = token[1] ?? '';
-    if (!editAnnouncementTokens.has(tokenName)) {
-      throw new Error(`Event edit announcement template references unknown token {${tokenName}}.`);
-    }
-  }
-  for (const token of draft.calendar.hint.template.matchAll(/\{([A-Za-z][A-Za-z0-9_-]*)\}/g)) {
-    const tokenName = token[1] ?? '';
-    if (!calendarHintTokens.has(tokenName)) {
-      throw new Error(`Calendar hint template references unknown token {${tokenName}}.`);
-    }
-  }
-  for (const token of draft.weather.template.matchAll(/\{([A-Za-z][A-Za-z0-9_-]*)\}/g)) {
-    const tokenName = token[1] ?? '';
-    if (!weatherTokens.has(tokenName)) {
-      throw new Error(`Weather forecast template references unknown token {${tokenName}}.`);
-    }
+  validateEventsTemplateOrThrow('Event group hint template', draft.eventGroupHint.template, groupHintTokens);
+  validateEventsTemplateOrThrow('Event edit announcement template', draft.eventEditAnnouncement.template, editAnnouncementTokens);
+  validateEventsTemplateOrThrow('Calendar hint template', draft.calendar.hint.template, calendarHintTokens);
+  validateEventsTemplateOrThrow('Weather forecast template', draft.weather.template, weatherTokens);
+}
+
+function validateEventsTemplateOrThrow(label: string, template: string, allowedTokens: Set<string>): void {
+  const issue = validateEventTemplateText(template, allowedTokens)[0];
+  if (issue) {
+    throw new Error(`${label}: ${issue.message}.`);
   }
 }
 

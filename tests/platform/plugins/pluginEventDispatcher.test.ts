@@ -212,6 +212,76 @@ describe('PluginEventDispatcher', () => {
     expect(secondAmbiguousMessage).not.toHaveBeenCalled();
   });
 
+  it('reveals a private poll vote only to the plugin owning its durable message route', async () => {
+    const receivedAt = new Date('2026-08-03T12:05:00.000Z');
+    const resolveOwnerRoute = vi.fn().mockResolvedValue({
+      scopeId: 'scope-1',
+      groupId: 'group-1',
+      groupWid: 'group@g.us'
+    });
+    const resolveUnownedRoute = vi.fn().mockResolvedValue(undefined);
+    const ownerVote = vi.fn().mockReturnValue([{ type: 'audit.record', action: 'private-poll.seen' }]);
+    const unownedVote = vi.fn();
+    const actionExecutor = actionExecutorMock();
+    const dispatcher = dispatcherFor({
+      plugins: [
+        plugin('owner.plugin', ['poll.vote'], {
+          resolvePrivatePollVoteRoute: resolveOwnerRoute,
+          onPollVote: ownerVote
+        }),
+        plugin('unowned.plugin', ['poll.vote'], {
+          resolvePrivatePollVoteRoute: resolveUnownedRoute,
+          onPollVote: unownedVote
+        })
+      ],
+      manager: managerMock({ enabled: { 'owner.plugin': true, 'unowned.plugin': true } }),
+      actionExecutor
+    });
+
+    await dispatcher.dispatchPollVote({
+      vote: {
+        pollWaMsgId: 'private-poll-message',
+        pollChatId: 'user@c.us',
+        voterWid: 'user@c.us',
+        selectedOptions: [{ id: 'option-1', name: '17:00', number: 0 }],
+        selectedOptionIds: ['option-1'],
+        selectedOptionNames: ['17:00'],
+        selectedOptionNumbers: [0]
+      },
+      receivedAt
+    });
+
+    expect(resolveOwnerRoute).toHaveBeenCalledWith({
+      pluginId: 'owner.plugin',
+      pollWaMsgId: 'private-poll-message',
+      voterIdentityId: 'identity-user',
+      receivedAt
+    });
+    const routingEnvelope = resolveOwnerRoute.mock.calls[0]?.[0];
+    expect(routingEnvelope).not.toHaveProperty('selectedOptions');
+    expect(routingEnvelope).not.toHaveProperty('pollChatId');
+    expect(routingEnvelope).not.toHaveProperty('voterWid');
+    expect(resolveUnownedRoute).toHaveBeenCalledTimes(1);
+    expect(ownerVote).toHaveBeenCalledWith(expect.objectContaining({
+      pluginId: 'owner.plugin',
+      scopeId: 'scope-1',
+      groupId: 'group-1',
+      groupWid: 'group@g.us',
+      vote: expect.objectContaining({
+        pollWaMsgId: 'private-poll-message',
+        voterIdentityId: 'identity-user',
+        selectedOptionIds: ['option-1']
+      })
+    }));
+    expect(unownedVote).not.toHaveBeenCalled();
+    expect(actionExecutor.executeMany).toHaveBeenCalledWith(expect.objectContaining({
+      pluginId: 'owner.plugin',
+      scopeId: 'scope-1',
+      actorIdentityId: 'identity-user',
+      actions: [{ type: 'audit.record', action: 'private-poll.seen' }]
+    }));
+  });
+
   it('calls onMessage only for subscribed and enabled plugins', async () => {
     const onMessage = vi.fn().mockReturnValue([{ type: 'audit.record', action: 'seen' }]);
     const skipped = vi.fn();
@@ -944,14 +1014,14 @@ function actionExecutorMock() {
 
 function scopeResolverMock() {
   return {
-    resolveGroupScopes: vi.fn().mockResolvedValue([
-      {
-        scopeId: 'scope-1',
-        groupId: 'group-1',
-        groupWid: 'group@g.us',
-        managementMode: 'MANAGE'
-      }
-    ]),
+    resolveGroupScopes: vi.fn(async (groupWid: string) => groupWid === 'group@g.us'
+      ? [{
+          scopeId: 'scope-1',
+          groupId: 'group-1',
+          groupWid: 'group@g.us',
+          managementMode: 'MANAGE'
+        }]
+      : []),
     resolveGroupLifecycleScopes: vi.fn().mockResolvedValue([
       {
         scopeId: 'scope-1',

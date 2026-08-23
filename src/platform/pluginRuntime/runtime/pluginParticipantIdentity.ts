@@ -10,6 +10,7 @@ export function pluginParticipantIdentity(
 ): PluginParticipantIdentity {
   return {
     identityId: resolution.identityId,
+    ...(resolution.displayName?.trim() ? { displayName: resolution.displayName.trim() } : {}),
     sourceWid: resolution.originalWid,
     deliveryChatId: resolution.deliveryChatId,
     canonicalWid: resolution.canonicalWid,
