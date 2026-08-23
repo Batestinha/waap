@@ -15,6 +15,8 @@ export type FlowStepKind =
 export interface FlowOption {
   label: string;
   value: unknown;
+  /** Mutually exclusive controls such as All must be submitted on their own. */
+  exclusive?: true | undefined;
 }
 
 export interface FlowStep {
@@ -26,6 +28,14 @@ export interface FlowStep {
   mentionedWidsForState?: ((state: FlowState) => string[]) | undefined;
   promptSendOptionsForState?: ((state: FlowState) => SendTextOptions | undefined) | undefined;
   resolveInput?: ((input: FlowStepInputResolutionInput) => FlowStepInputHandlerResult | undefined) | undefined;
+  /**
+   * Performs service-backed input resolution without making every existing
+   * flow reducer asynchronous. FlowEngine awaits this only after handling its
+   * built-in cancel/back/context controls.
+   */
+  resolveInputAsync?: ((
+    input: FlowStepInputResolutionInput
+  ) => Promise<FlowStepInputHandlerResult | undefined>) | undefined;
   options?: FlowOption[] | undefined;
   minSelections?: number | undefined;
   maxSelections?: number | undefined;
@@ -50,6 +60,31 @@ export type FlowStepInputHandlerResult =
   | { status: 'use-value'; value: unknown }
   | { status: 'error'; state?: FlowState | undefined; reply: string };
 
+export interface FlowScopeChoice {
+  /** Stable opaque identifier used by the owning feature. */
+  id: string;
+  label: string;
+  /** One logical choice may resolve to more than one effective scope. */
+  scopeIds: string[];
+  /** True for pseudo-scopes such as Chat Archive's Other conversations. */
+  includesUnscoped?: boolean | undefined;
+}
+
+export interface FlowScopeSelection {
+  choiceIds: string[];
+  scopeIds: string[];
+  includesUnscoped: boolean;
+  selectedAll: boolean;
+}
+
+export interface FlowScopeDisambiguation {
+  stepId: string;
+  selection: 'single' | 'multiple';
+  choicesForState(state: FlowState): FlowScopeChoice[];
+  /** All is legal only for multiple selection and is always exclusive. */
+  allOption?: { id: string; label: string } | undefined;
+}
+
 export interface FlowDefinition {
   flowType: string;
   t: TranslateFn;
@@ -58,6 +93,8 @@ export interface FlowDefinition {
   timeoutMinutes: number;
   completionReply?: string | false | undefined;
   steps: Record<string, FlowStep>;
+  /** Metadata used by FlowEngine to own scope selection and session binding. */
+  scopeDisambiguation?: FlowScopeDisambiguation | undefined;
 }
 
 export interface FlowNavigationCheckpoint {

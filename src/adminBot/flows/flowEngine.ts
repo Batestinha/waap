@@ -47,6 +47,10 @@ import type {
   FlowStep,
   FlowStepPromptDelivery
 } from './flowTypes';
+import {
+  flowScopeBinding,
+  initialFlowScopeSelection
+} from './scopeDisambiguation';
 import { resolveRuntimeBindingId } from '../../platform/tenancy/accountTenant';
 import { promptSubjectBelongsToRuntime, runtimeBoundPromptSubjectType } from './runtimeBoundPrompt';
 
@@ -164,6 +168,8 @@ export interface FlowStartOptions {
   /** Immutable text delivered immediately before the first prompt. */
   initialPromptPreface?: string | undefined;
   scopeId?: string | undefined;
+  /** Validated opaque choice ids for callers that already resolved a scope. */
+  preselectedScopeChoiceIds?: string[] | undefined;
   initialData?: Record<string, unknown> | undefined;
   initialHistory?: string[] | undefined;
   privateDeliveryFallback?: PrivateDeliveryFallback | undefined;
@@ -1232,6 +1238,9 @@ export class FlowEngine {
       conversationContext: input.conversationContext ?? input.message.context,
       identityId: actorAddress.identityId,
       ...(input.scopeId ? { scopeId: input.scopeId } : {}),
+      ...(input.preselectedScopeChoiceIds
+        ? { preselectedScopeChoiceIds: input.preselectedScopeChoiceIds }
+        : {}),
       ...(input.initialData ? { initialData: input.initialData } : {}),
       ...(input.initialHistory ? { initialHistory: input.initialHistory } : {}),
       ...(input.privateDeliveryFallback ? { privateDeliveryFallback: input.privateDeliveryFallback } : {}),
@@ -1344,6 +1353,9 @@ export class FlowEngine {
         identityId: input.actorIdentityId,
         externalIdempotencyKey: input.externalIdempotencyKey,
         ...(input.scopeId ? { scopeId: input.scopeId } : {}),
+        ...(input.preselectedScopeChoiceIds
+          ? { preselectedScopeChoiceIds: input.preselectedScopeChoiceIds }
+          : {}),
         ...(input.initialData ? { initialData: input.initialData } : {}),
         ...(input.initialHistory ? { initialHistory: input.initialHistory } : {}),
         ...(input.privateDeliveryFallback ? { privateDeliveryFallback: input.privateDeliveryFallback } : {}),
@@ -1414,6 +1426,9 @@ export class FlowEngine {
         conversationContext: 'private',
         identityId: recipientAddress.identityId,
         ...(input.scopeId ? { scopeId: input.scopeId } : {}),
+        ...(input.preselectedScopeChoiceIds
+          ? { preselectedScopeChoiceIds: input.preselectedScopeChoiceIds }
+          : {}),
         ...(input.initialData ? { initialData: input.initialData } : {}),
         ...(input.initialHistory ? { initialHistory: input.initialHistory } : {}),
         ...(input.privateDeliveryFallback ? { privateDeliveryFallback: input.privateDeliveryFallback } : {}),
@@ -1522,7 +1537,22 @@ export class FlowEngine {
 
   private async startFlowSession(input: FlowSessionStartInput): Promise<FlowStartResult> {
     this.register(input.definition);
-    const startStepId = input.startStepId ?? input.definition.initialStepId;
+    const requestedStartStepId = input.startStepId ?? input.definition.initialStepId;
+    const baseState: FlowState = {
+      currentStepId: requestedStartStepId,
+      history: input.initialHistory ?? [],
+      data: flowInitialData(input.initialData, input.privateDeliveryFallback),
+      navigationStack: []
+    };
+    const initialScope = initialFlowScopeSelection({
+      definition: input.definition,
+      state: baseState,
+      requestedStartStepId,
+      ...(input.preselectedScopeChoiceIds
+        ? { preselectedChoiceIds: input.preselectedScopeChoiceIds }
+        : {})
+    });
+    const startStepId = initialScope?.startStepId ?? requestedStartStepId;
     const rawStep = input.definition.steps[startStepId];
     if (!rawStep) {
       throw new Error(`Flow ${input.definition.flowType} has no start step ${startStepId}`);
@@ -1541,12 +1571,11 @@ export class FlowEngine {
         'A non-choice initial prompt preface cannot use a private delivery fallback.'
       );
     }
-    const state = withInitialPromptDelivery(withNewPromptDelivery({
-      currentStepId: startStepId,
-      history: input.initialHistory ?? [],
-      data: flowInitialData(input.initialData, input.privateDeliveryFallback),
-      navigationStack: []
-    }, input.onSessionCreated ? 'preparing' : 'pending', initialPromptPreface));
+    const state = withInitialPromptDelivery(withNewPromptDelivery(
+      initialScope?.state ?? baseState,
+      input.onSessionCreated ? 'preparing' : 'pending',
+      initialPromptPreface
+    ));
     const step = flowStepForState(rawStep, state);
 
     const data: Prisma.FlowSessionUncheckedCreateInput = {
@@ -1560,7 +1589,9 @@ export class FlowEngine {
       identityId: input.identityId,
       stateJson: state as unknown as Prisma.InputJsonValue,
       expiresAt: new Date(Date.now() + input.definition.timeoutMinutes * 60_000),
-      ...(input.scopeId ? { scopeId: input.scopeId } : {}),
+      ...((initialScope?.scopeId ?? input.scopeId)
+        ? { scopeId: initialScope?.scopeId ?? input.scopeId }
+        : {}),
       ...(input.externalIdempotencyKey
         ? { externalIdempotencyKey: input.externalIdempotencyKey }
         : {})
@@ -1855,7 +1886,12 @@ export class FlowEngine {
       return;
     }
 
-    const resolution = resolveFlowStepInput(definition, state, input, message);
+    const resolution = await resolveFlowStepInputForEngine(
+      definition,
+      state,
+      input,
+      message
+    );
 
     await this.applyFlowResolution(session, definition, state, resolution);
   }
@@ -2259,11 +2295,13 @@ export class FlowEngine {
     if (resolution.status === 'continue') {
       const expiresAt = refreshedFlowExpiresAt(definition);
       const promptState = withNewPromptDelivery(resolution.state, 'pending');
+      const scopeBinding = flowScopeBinding(definition, resolution.state);
       this.preparingPromptSessions.add(session.id);
       try {
         const updated = await this.updateActiveSessionIfCurrent(session.id, expectedState, {
           stateJson: promptState as unknown as Prisma.InputJsonValue,
-          expiresAt
+          expiresAt,
+          ...(scopeBinding.resolved ? { scopeId: scopeBinding.scopeId } : {})
         });
         if (!updated) {
           return;
@@ -2287,11 +2325,13 @@ export class FlowEngine {
 
     const remainsActive = resolution.status === 'error';
     const expiresAt = remainsActive ? refreshedFlowExpiresAt(definition) : undefined;
+    const scopeBinding = flowScopeBinding(definition, resolution.state);
     const updated = await this.updateActiveSessionIfCurrent(session.id, expectedState, {
       status: resolution.status === 'complete'
         ? FlowSessionStatus.COMPLETED
         : FlowSessionStatus.ACTIVE,
       stateJson: resolution.state as unknown as Prisma.InputJsonValue,
+      ...(scopeBinding.resolved ? { scopeId: scopeBinding.scopeId } : {}),
       ...(expiresAt ? { expiresAt } : {})
     });
     if (!updated) {
@@ -2366,6 +2406,7 @@ export class FlowEngine {
       navigationStack: navigationStack.slice(0, -1)
     });
     const pendingState = withNewPromptDelivery(rewoundState, 'pending');
+    const scopeBinding = flowScopeBinding(definition, rewoundState);
     const targetStep = flowStepForState(rawTargetStep, pendingState);
     const currentRawStep = definition.steps[expectedState.currentStepId];
     const currentStep = currentRawStep
@@ -2390,7 +2431,8 @@ export class FlowEngine {
             },
             data: {
               stateJson: pendingState as unknown as Prisma.InputJsonValue,
-              expiresAt
+              expiresAt,
+              ...(scopeBinding.resolved ? { scopeId: scopeBinding.scopeId } : {})
             }
           });
           if (updated.count !== 1) {
@@ -3361,7 +3403,11 @@ export function resolveFlowStepInput(
   definition: FlowDefinition,
   state: FlowState,
   input: string,
-  message?: NormalizedMessage
+  message?: NormalizedMessage,
+  asyncStepResolution?: {
+    provided: true;
+    value: ReturnType<NonNullable<FlowStep['resolveInput']>>;
+  }
 ): FlowInputResolution {
   const rawStep = definition.steps[state.currentStepId];
   if (!rawStep) {
@@ -3405,7 +3451,8 @@ export function resolveFlowStepInput(
     const parsed = parseChoiceReply(normalized, {
       options: options.map((option, index) => ({
         label: option.label,
-        number: index + 1
+        number: index + 1,
+        ...(option.exclusive ? { exclusive: true as const } : {})
       })),
       minSelections: step.minSelections,
       maxSelections: step.maxSelections ?? 1
@@ -3430,7 +3477,9 @@ export function resolveFlowStepInput(
     return recordStepAndAdvance(definition, state, step, true);
   }
 
-  const stepResolution = step.resolveInput?.({ definition, state, step, input: normalized, message });
+  const stepResolution = asyncStepResolution?.provided
+    ? asyncStepResolution.value
+    : step.resolveInput?.({ definition, state, step, input: normalized, message });
   if (stepResolution?.status === 'error') {
     return {
       status: 'error',
@@ -3443,6 +3492,43 @@ export function resolveFlowStepInput(
   }
 
   return recordStepAndAdvance(definition, state, step, normalized);
+}
+
+async function resolveFlowStepInputForEngine(
+  definition: FlowDefinition,
+  state: FlowState,
+  input: string,
+  message?: NormalizedMessage
+): Promise<FlowInputResolution> {
+  const rawStep = definition.steps[state.currentStepId];
+  const step = rawStep ? flowStepForState(rawStep, state) : undefined;
+  if (!step?.resolveInputAsync) {
+    return resolveFlowStepInput(definition, state, input, message);
+  }
+  const normalized = input.trim();
+  const lowered = normalized.toLowerCase();
+  if (
+    isFlowCancelCommand(lowered)
+    || isFlowBackCommand(lowered)
+    || step.kind === 'choice'
+    || step.kind === 'confirmation'
+    || (step.privateOnly && message?.context === 'group')
+    || (step.groupOnly && message?.context === 'private')
+    || (step.skipOnSymbolInput && isSymbolOnlyFlowInput(normalized))
+  ) {
+    return resolveFlowStepInput(definition, state, input, message);
+  }
+  const resolution = await step.resolveInputAsync({
+    definition,
+    state,
+    step,
+    input: normalized,
+    message
+  });
+  return resolveFlowStepInput(definition, state, input, message, {
+    provided: true,
+    value: resolution
+  });
 }
 
 function isSymbolOnlyFlowInput(input: string): boolean {
@@ -3873,7 +3959,8 @@ function flowPromptOptionsForStep(
 ) {
   const businessOptions = (step.options ?? []).map((option, index) => ({
     id: `option-${index + 1}`,
-    label: option.label
+    label: option.label,
+    ...(option.exclusive ? { exclusive: true as const } : {})
   }));
   return canNavigateBack(state)
     ? [{
