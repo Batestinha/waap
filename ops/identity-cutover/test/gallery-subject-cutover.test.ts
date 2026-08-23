@@ -148,8 +148,11 @@ describe('Gallery schema-010 SQLite blocker inspection', () => {
     ['pending-upload-files', "INSERT INTO gallery_upload_batch_files VALUES ('staged', 0)"],
     ['link-requests', 'INSERT INTO gallery_link_requests DEFAULT VALUES'],
     ['registration-otps', 'INSERT INTO gallery_registration_otps DEFAULT VALUES'],
-    ['pending-album-announcements', "INSERT INTO gallery_album_announcements VALUES ('pending', NULL, NULL)"],
-    ['pending-album-announcement-files', "INSERT INTO gallery_album_announcement_files VALUES ('pending')"]
+    ['pending-album-announcements',
+      "INSERT INTO gallery_album_announcements VALUES ('announcement-1', 'pending', NULL, NULL)"],
+    ['active-album-announcement-files',
+      "INSERT INTO gallery_album_announcements VALUES ('announcement-1', 'announced', NULL, NULL); " +
+      "INSERT INTO gallery_album_announcement_files VALUES ('announcement-1', 'dispatching')"]
   ])('detects the %s guard category independently', async (category, insertSql) => {
     const root = await mkdtemp(join(tmpdir(), 'gallery-cutover-blocker-'));
     temporaryDirectories.push(root);
@@ -165,8 +168,12 @@ describe('Gallery schema-010 SQLite blocker inspection', () => {
       CREATE TABLE gallery_upload_batch_files (status TEXT, cleanup_pending INTEGER);
       CREATE TABLE gallery_link_requests (id TEXT);
       CREATE TABLE gallery_registration_otps (id TEXT);
-      CREATE TABLE gallery_album_announcements (status TEXT, claim_id TEXT, claim_expires_at TEXT);
-      CREATE TABLE gallery_album_announcement_files (delivery_status TEXT);
+      CREATE TABLE gallery_album_announcements (
+        id TEXT PRIMARY KEY, status TEXT, claim_id TEXT, claim_expires_at TEXT
+      );
+      CREATE TABLE gallery_album_announcement_files (
+        announcement_id TEXT, delivery_status TEXT
+      );
       ${insertSql};
     `);
     db.close();
@@ -178,6 +185,75 @@ describe('Gallery schema-010 SQLite blocker inspection', () => {
       category,
       count: 1
     }]);
+  });
+
+  it('blocks pending files only while their parent announcement is active', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'gallery-cutover-announcement-'));
+    temporaryDirectories.push(root);
+    const databasePath = join(root, 'gallery.sqlite');
+    const db = new DatabaseSync(databasePath);
+    db.exec(`
+      CREATE TABLE gallery_upload_drafts (id TEXT);
+      CREATE TABLE gallery_upload_batches (
+        status TEXT, finalization_claim_id TEXT, finalization_claimed_at TEXT,
+        finalization_claim_expires_at TEXT, terminal_notification_status TEXT
+      );
+      CREATE TABLE gallery_active_batch_identities (id TEXT);
+      CREATE TABLE gallery_upload_batch_files (status TEXT, cleanup_pending INTEGER);
+      CREATE TABLE gallery_link_requests (id TEXT);
+      CREATE TABLE gallery_registration_otps (id TEXT);
+      CREATE TABLE gallery_album_announcements (
+        id TEXT PRIMARY KEY, status TEXT, claim_id TEXT, claim_expires_at TEXT
+      );
+      CREATE TABLE gallery_album_announcement_files (
+        announcement_id TEXT, delivery_status TEXT
+      );
+      INSERT INTO gallery_album_announcements VALUES ('terminal', 'announced', NULL, NULL);
+      INSERT INTO gallery_album_announcements VALUES ('active', 'pending', NULL, NULL);
+      INSERT INTO gallery_album_announcement_files VALUES ('terminal', 'pending');
+      INSERT INTO gallery_album_announcement_files VALUES ('active', 'pending');
+    `);
+    db.close();
+
+    const blockers = await inspectGallerySqliteBlockers([
+      { accountId: 'account-1', path: databasePath }
+    ]);
+
+    expect(blockers.find(({ category }) => category === 'active-album-announcement-files'))
+      .toMatchObject({ count: 1 });
+  });
+
+  it('permits unselected pending files after a terminal announcement', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'gallery-cutover-announcement-'));
+    temporaryDirectories.push(root);
+    const databasePath = join(root, 'gallery.sqlite');
+    const db = new DatabaseSync(databasePath);
+    db.exec(`
+      CREATE TABLE gallery_upload_drafts (id TEXT);
+      CREATE TABLE gallery_upload_batches (
+        status TEXT, finalization_claim_id TEXT, finalization_claimed_at TEXT,
+        finalization_claim_expires_at TEXT, terminal_notification_status TEXT
+      );
+      CREATE TABLE gallery_active_batch_identities (id TEXT);
+      CREATE TABLE gallery_upload_batch_files (status TEXT, cleanup_pending INTEGER);
+      CREATE TABLE gallery_link_requests (id TEXT);
+      CREATE TABLE gallery_registration_otps (id TEXT);
+      CREATE TABLE gallery_album_announcements (
+        id TEXT PRIMARY KEY, status TEXT, claim_id TEXT, claim_expires_at TEXT
+      );
+      CREATE TABLE gallery_album_announcement_files (
+        announcement_id TEXT, delivery_status TEXT
+      );
+      INSERT INTO gallery_album_announcements VALUES ('terminal', 'announced', NULL, NULL);
+      INSERT INTO gallery_album_announcement_files VALUES ('terminal', 'pending');
+    `);
+    db.close();
+
+    const blockers = await inspectGallerySqliteBlockers([
+      { accountId: 'account-1', path: databasePath }
+    ]);
+
+    expect(blockers.every(({ count }) => count === 0)).toBe(true);
   });
 });
 

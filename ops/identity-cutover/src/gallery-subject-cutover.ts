@@ -98,9 +98,13 @@ const sqliteBlockerQueries = [
       WHERE status = 'pending' OR claim_id IS NOT NULL OR claim_expires_at IS NOT NULL`
   ],
   [
-    'pending-album-announcement-files',
+    'active-album-announcement-files',
     `SELECT COUNT(*) AS count FROM gallery_album_announcement_files
-      WHERE delivery_status IN ('pending', 'dispatching')`
+      AS file
+      JOIN gallery_album_announcements AS announcement
+        ON announcement.id = file.announcement_id
+      WHERE file.delivery_status = 'dispatching'
+         OR (file.delivery_status = 'pending' AND announcement.status = 'pending')`
   ]
 ] as const;
 

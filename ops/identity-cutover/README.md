@@ -57,6 +57,34 @@ final export. Record the operator-supplied freeze instant and epoch UUID, and
 retain independent physical backups. These tools do not stop writers and do not
 substitute for database backups.
 
+Before the capture epoch, retire the one residual legacy Gallery source row
+only when the reviewed cleanup proves that it is the sole remaining legacy
+prefix, is an `upload-batch` row, has one exact schema-010
+`gallery_legacy_imports` receipt, projects completely to one terminal SQLite
+batch and its files, and has no active batch claim. The cleanup hashes the
+source and projection in its private report and writes a WABP `AuditLog`; it
+never prints the source value. Take and restore-verify a PostgreSQL backup
+first, keep all writers stopped, and review the dry-run digest before apply:
+
+```sh
+npm run retire-legacy-gallery-source -- \
+  --dry-run \
+  --database-url-file /secure/cutover/wabp-database-url \
+  --gallery-root /absolute/path/to/plugin-databases \
+  --report /secure/cutover/legacy-gallery-source-retirement.plan.json
+
+npm run retire-legacy-gallery-source -- \
+  --apply \
+  --expected-plan-sha256 REVIEWED_LEGACY_SOURCE_RETIREMENT_PLAN_SHA256 \
+  --database-url-file /secure/cutover/wabp-database-url \
+  --gallery-root /absolute/path/to/plugin-databases \
+  --report /secure/cutover/legacy-gallery-source-retirement.apply.json
+```
+
+Freeze a new post-cleanup PostgreSQL backup as the schema-010 rollback source.
+Do not use the pre-cleanup backup for an ordinary Gallery rollback: the retired
+row was already imported and is not required by the schema-010 runtime.
+
 1. Capture deterministic WABP source receipts while writes are frozen. The
    command performs two complete PostgreSQL and gallery-store-set reads and
    aborts if either digest changes:
@@ -148,7 +176,9 @@ substitute for database backups.
    and receipt bytes, checks active Gallery `FlowSession`/`FlowPrompt` rows,
    legacy Gallery `PluginDataRecord` prefixes, every nonterminal or replayable
    BullMQ Gallery job in both current and orphaned WABP runtime queues discovered
-   in Redis, and every SQLite guard category:
+   in Redis, and every SQLite guard category. Pending delivery rows belonging
+   to a terminal album announcement are preserved but are not active work;
+   dispatching files and pending files on a pending announcement still block:
 
    ```sh
    npm run cutover-gallery-subject -- \
