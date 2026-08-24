@@ -29,7 +29,9 @@ import type {
 } from '../../../../src/platform/transport/transportTypes';
 import {
   TransportCommunityLinkError,
-  TransportCommunityLinkPreconditionError
+  TransportCommunityLinkPreconditionError,
+  TransportCommunitySubgroupPreCreateError,
+  TransportProviderUnavailableError
 } from '../../../../src/platform/transport/transportErrors';
 import { identityAddressResolution } from '../../../identityAddressTestDouble';
 import {
@@ -421,6 +423,26 @@ describe('official.community-events', () => {
       enabled: true,
       template: 'A custom operator-authored notice.'
     });
+  });
+
+  it('localizes waiting and terminal no-child provisioning notices in English and pt-PT', () => {
+    const ptCatalog = JSON.parse(readFileSync(
+      path.resolve('language-packs/pt-PT/official.community-events.json'),
+      'utf8'
+    )) as Record<string, string>;
+
+    expect(eventsManifest.defaultMessages['official.community-events.unplannedProvisioningPending'])
+      .toContain('was recorded, but its group setup is still waiting');
+    expect(eventsManifest.defaultMessages['official.community-events.provisioningTerminal.attemptsExhausted'])
+      .toContain('after all automatic attempts');
+    expect(eventsManifest.defaultMessages['official.community-events.provisioningTerminal.cleanupExpired'])
+      .toContain('before the event cleanup deadline');
+    expect(ptCatalog['official.community-events.unplannedProvisioningPending'])
+      .toContain('foi registado');
+    expect(ptCatalog['official.community-events.provisioningTerminal.attemptsExhausted'])
+      .toContain('todas as tentativas automáticas');
+    expect(ptCatalog['official.community-events.provisioningTerminal.cleanupExpired'])
+      .toContain('prazo de limpeza');
   });
 
   it('validates its manifest and renders the default climbing profile', () => {
@@ -6235,6 +6257,190 @@ describe('official.community-events', () => {
     }
   });
 
+  it('defers repeated Baileys health outages without consuming the current creation attempt', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-08-20T10:00:00.000Z'));
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-baileys-health-deferral-'));
+    try {
+      await migratePluginDatabases({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases,
+        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+      });
+      const registry = createPluginDatabaseRegistry({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases
+      });
+      try {
+        const eventId = 'evt-baileys-health-deferral';
+        const pollWaMsgId = 'poll-baileys-health-deferral';
+        const generation = 'baileys-health-generation';
+        const attempt = 5;
+        const initialRunAt = new Date('2026-08-20T10:00:00.000Z');
+        const db = eventsDatabase(registry);
+        insertEvent(db, eventFixture({
+          id: eventId,
+          pollWaMsgId,
+          eventStatus: 'failed',
+          groupLifecycleStatus: 'none',
+          calendarStatus: 'hidden',
+          cleanupAt: '2026-08-21T10:00:00.000Z',
+          provisioningRecoveryGeneration: generation,
+          provisioningRecoveryAttempt: attempt,
+          provisioningRecoveryNextRunAt: initialRunAt.toISOString()
+        }));
+        upsertVote(db, eventId, pollVote(
+          pollWaMsgId,
+          'bob@lid',
+          "I'm going",
+          1,
+          'going'
+        ));
+        const unavailable = new TransportProviderUnavailableError(
+          'baileys',
+          'Baileys feature provider is reconnecting.'
+        );
+        const transportFailure = new TransportCommunitySubgroupPreCreateError(
+          'baileys',
+          'community@g.us',
+          'not_created',
+          {
+            phase: 'require_provider',
+            title: 'Bouldering in Sintra',
+            participantCount: 1
+          },
+          unavailable
+        );
+        const providerHealthFailure = new ManagedCommunitySubgroupPreCreateError({
+          scopeId: 'scope-1',
+          parentCommunityWid: 'community@g.us',
+          title: 'Bouldering in Sintra',
+          creatorIdentityId: 'identity-alice',
+          providerId: 'baileys',
+          certainty: 'not_created',
+          details: transportFailure.details
+        }, transportFailure);
+        const childChatId = 'baileys-health-child@g.us';
+        const created = testManagedEventSubgroup(childChatId, 'Bouldering in Sintra');
+        let candidateAttempts = 0;
+        const serviceCall = vi.fn(async (request: PluginServiceCallInput) => {
+          if (request.method === COMMUNITY_SUBGROUPS_CANDIDATE_METHOD) {
+            candidateAttempts += 1;
+            if (candidateAttempts <= 2) {
+              throw providerHealthFailure;
+            }
+            return { created: testEventSubgroupCandidate(childChatId, created.title) };
+          }
+          if (
+            request.method === COMMUNITY_SUBGROUPS_RECONCILE_CREATOR_METHOD ||
+            request.method === COMMUNITY_SUBGROUPS_CONFIGURE_METHOD
+          ) {
+            return { created };
+          }
+          if (request.method === COMMUNITY_SUBGROUPS_COMPLETE_METHOD) {
+            return { created, participantCount: 1 };
+          }
+          throw new Error(`Unexpected subgroup method ${request.method}.`);
+        });
+        const queueAdd = vi.fn().mockResolvedValue(undefined);
+        const context = eventRecoveryRuntimeContext({
+          rootDir,
+          registry,
+          queueAdd,
+          overrides: {
+            services: {
+              call: <Output = unknown>(request: PluginServiceCallInput): Promise<Output> =>
+                serviceCall(request) as Promise<Output>
+            },
+            communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us'),
+            communityParentGroupWidForGroup: vi.fn().mockResolvedValue('community@g.us'),
+            botCapabilitiesFor: vi.fn().mockResolvedValue(groupCapabilities())
+          }
+        });
+        const hooks = createEventsHooks(context, { recoverJobs: false });
+        const job = (receivedAt: Date) => ({
+          pluginId: EVENTS_PLUGIN_ID,
+          scopeId: 'scope-1',
+          groupId: 'group-1',
+          groupWid: 'source@g.us',
+          receivedAt,
+          jobName: EVENTS_JOBS.provisioningRecovery,
+          payload: { eventId, generation, attempt },
+          runAt: receivedAt
+        } as const);
+
+        const firstActions = await hooks.onPluginJob!(job(initialRunAt));
+        const firstDeferred = getEvent(db, eventId)!;
+        expect(firstActions).toContainEqual(expect.objectContaining({
+          type: 'audit.record',
+          action: 'events.provisioning.recovery_retry_scheduled',
+          metadataJson: expect.objectContaining({
+            failedAttempt: attempt,
+            attempt
+          })
+        }));
+        expect(firstDeferred).toMatchObject({
+          provisioningRecoveryGeneration: generation,
+          provisioningRecoveryAttempt: attempt,
+          provisioningRecoveryNextRunAt: new Date(
+            initialRunAt.getTime() + 60_000
+          ).toISOString()
+        });
+
+        queueAdd.mockClear();
+        await recoverEventProvisioningJobs(context, { now: initialRunAt });
+        await recoverEventProvisioningJobs(context, { now: initialRunAt });
+        const replayJobIds = queueAdd.mock.calls.map((call) => call[2]?.jobId);
+        expect(replayJobIds).toHaveLength(2);
+        expect(replayJobIds[0]).toBe(replayJobIds[1]);
+
+        queueAdd.mockClear();
+        const secondRunAt = new Date(firstDeferred.provisioningRecoveryNextRunAt!);
+        vi.setSystemTime(secondRunAt);
+        await hooks.onPluginJob!(job(secondRunAt));
+        const secondDeferred = getEvent(db, eventId)!;
+        expect(secondDeferred).toMatchObject({
+          provisioningRecoveryGeneration: generation,
+          provisioningRecoveryAttempt: attempt,
+          provisioningRecoveryNextRunAt: new Date(
+            secondRunAt.getTime() + 60_000
+          ).toISOString()
+        });
+        const secondDeferralJobId = queueAdd.mock.calls.find((call) =>
+          call[1]?.payload?.jobName === EVENTS_JOBS.provisioningRecovery
+        )?.[2]?.jobId;
+        expect(secondDeferralJobId).toContain(encodeURIComponent(
+          secondDeferred.provisioningRecoveryNextRunAt!
+        ));
+
+        const recoveredAt = new Date(secondDeferred.provisioningRecoveryNextRunAt!);
+        vi.setSystemTime(recoveredAt);
+        const recoveredActions = await hooks.onPluginJob!(job(recoveredAt));
+        expect(recoveredActions).toContainEqual(expect.objectContaining({
+          type: 'audit.record',
+          action: 'events.provisioning.recovery_completed'
+        }));
+        expect(getEvent(db, eventId)).toMatchObject({
+          eventStatus: 'active',
+          groupLifecycleStatus: 'poll_closed',
+          calendarStatus: 'included',
+          subgroupChatId: childChatId
+        });
+        expect(getEvent(db, eventId)).not.toHaveProperty('provisioningRecoveryAttempt');
+        expect(candidateAttempts).toBe(3);
+      } finally {
+        registry.closeAll();
+      }
+    } finally {
+      vi.useRealTimers();
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
   it('explicitly bootstraps old no-child failures with an exact revision and idempotent cursor', async () => {
     const rootDir = mkdtempSync(path.join(tmpdir(), 'events-db-'));
     try {
@@ -6311,7 +6517,10 @@ describe('official.community-events', () => {
           status: 'enqueued',
           cursor: { attempt: 1, nextRunAt: runAt.toISOString() }
         });
-        expect(second).toEqual(first);
+        expect(second).toMatchObject({
+          status: 'rejected',
+          reason: expect.stringContaining('changed after revision')
+        });
         expect(stale).toMatchObject({
           status: 'rejected',
           reason: expect.stringContaining('changed after revision')
@@ -6328,8 +6537,7 @@ describe('official.community-events', () => {
           provisioningRecoveryNextRunAt: runAt.toISOString()
         });
         const queueJobIds = queueAdd.mock.calls.map((call) => call[2]?.jobId);
-        expect(queueJobIds).toHaveLength(2);
-        expect(queueJobIds[0]).toBe(queueJobIds[1]);
+        expect(queueJobIds).toHaveLength(1);
         expect(queueAdd).toHaveBeenNthCalledWith(1, 'plugin.job', {
           type: 'plugin.job',
           payload: expect.objectContaining({
@@ -6351,6 +6559,118 @@ describe('official.community-events', () => {
             attempt: 1
           })
         }));
+      } finally {
+        registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('safely rearms an exact halted no-child record only while Baileys is ready', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-precreate-manual-rearm-'));
+    try {
+      await migratePluginDatabases({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases,
+        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+      });
+      const registry = createPluginDatabaseRegistry({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases
+      });
+      try {
+        const expectedUpdatedAt = '2026-08-20T09:00:00.000Z';
+        const requestedAt = new Date('2026-08-20T10:00:00.000Z');
+        const db = eventsDatabase(registry);
+        for (const id of [
+          'evt-manual-rearm-ready',
+          'evt-manual-rearm-stale',
+          'evt-manual-rearm-unhealthy'
+        ]) {
+          insertEvent(db, eventFixture({
+            id,
+            pollWaMsgId: `poll-${id}`,
+            eventStatus: 'failed',
+            groupLifecycleStatus: 'none',
+            calendarStatus: 'hidden',
+            cleanupAt: '2026-08-21T10:00:00.000Z',
+            updatedAt: expectedUpdatedAt,
+            provisioningRecoveryGeneration: `old-${id}`,
+            provisioningRecoveryAttempt: EVENT_PROVISIONING_PRECREATE_MAX_ATTEMPTS,
+            provisioningRecoveryHaltedAt: expectedUpdatedAt,
+            error: 'deterministic attempts exhausted'
+          }));
+        }
+        const providerReady = vi.fn()
+          .mockResolvedValueOnce(true)
+          .mockResolvedValue(false);
+        const queueAdd = vi.fn().mockResolvedValue(undefined);
+        const context = eventRecoveryRuntimeContext({
+          rootDir,
+          registry,
+          queueAdd,
+          overrides: { transportProviderReady: providerReady }
+        });
+
+        const rearmed = await enqueueEventPreCreateProvisioningRecovery({
+          context,
+          scopeId: 'scope-1',
+          eventId: 'evt-manual-rearm-ready',
+          expectedUpdatedAt,
+          now: requestedAt
+        });
+        const stale = await enqueueEventPreCreateProvisioningRecovery({
+          context,
+          scopeId: 'scope-1',
+          eventId: 'evt-manual-rearm-stale',
+          expectedUpdatedAt: '2026-08-20T08:59:59.999Z',
+          now: requestedAt
+        });
+        const unhealthy = await enqueueEventPreCreateProvisioningRecovery({
+          context,
+          scopeId: 'scope-1',
+          eventId: 'evt-manual-rearm-unhealthy',
+          expectedUpdatedAt,
+          now: requestedAt
+        });
+
+        expect(rearmed).toMatchObject({
+          status: 'enqueued',
+          cursor: { attempt: 1, nextRunAt: requestedAt.toISOString() }
+        });
+        expect(rearmed.status === 'enqueued' && rearmed.cursor.generation)
+          .not.toBe('old-evt-manual-rearm-ready');
+        expect(getEvent(db, 'evt-manual-rearm-ready')).toMatchObject({
+          provisioningRecoveryGeneration: rearmed.status === 'enqueued'
+            ? rearmed.cursor.generation
+            : undefined,
+          provisioningRecoveryAttempt: 1,
+          provisioningRecoveryNextRunAt: requestedAt.toISOString()
+        });
+        expect(getEvent(db, 'evt-manual-rearm-ready'))
+          .not.toHaveProperty('provisioningRecoveryHaltedAt');
+        expect(stale).toMatchObject({
+          status: 'rejected',
+          reason: expect.stringContaining('changed after revision')
+        });
+        expect(unhealthy).toMatchObject({
+          status: 'rejected',
+          reason: expect.stringContaining('Baileys feature provider is not ready')
+        });
+        expect(getEvent(db, 'evt-manual-rearm-stale')).toMatchObject({
+          provisioningRecoveryGeneration: 'old-evt-manual-rearm-stale',
+          provisioningRecoveryHaltedAt: expectedUpdatedAt
+        });
+        expect(getEvent(db, 'evt-manual-rearm-unhealthy')).toMatchObject({
+          provisioningRecoveryGeneration: 'old-evt-manual-rearm-unhealthy',
+          provisioningRecoveryHaltedAt: expectedUpdatedAt
+        });
+        expect(queueAdd).toHaveBeenCalledTimes(1);
       } finally {
         registry.closeAll();
       }
@@ -6524,6 +6844,7 @@ describe('official.community-events', () => {
         }, new Error('bad-request'));
         const serviceCall = vi.fn().mockRejectedValue(definitiveFailure);
         const queueAdd = vi.fn().mockResolvedValue(undefined);
+        const sendText = vi.fn().mockResolvedValue({ messageId: 'terminal-notice' });
         const context = eventRecoveryRuntimeContext({
           rootDir,
           registry,
@@ -6533,7 +6854,15 @@ describe('official.community-events', () => {
               call: <Output = unknown>(request: PluginServiceCallInput): Promise<Output> =>
                 serviceCall(request) as Promise<Output>
             },
-            communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us')
+            communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us'),
+            resolveStableIdentityById: vi.fn().mockResolvedValue(identityAddressResolution(
+              'alice@c.us',
+              ['alice@c.us', 'alice@lid'],
+              'alice@lid',
+              'Alice',
+              'identity-alice'
+            )),
+            sendText
           }
         });
         const hooks = createEventsHooks(context, { recoverJobs: false });
@@ -6571,6 +6900,12 @@ describe('official.community-events', () => {
           provisioningRecoveryAttempt: EVENT_PROVISIONING_PRECREATE_MAX_ATTEMPTS
         });
         expect(getEvent(db, eventId)).not.toHaveProperty('provisioningRecoveryNextRunAt');
+        expect(sendText).toHaveBeenCalledOnce();
+        expect(sendText).toHaveBeenCalledWith(
+          'alice@lid',
+          expect.stringContaining('after all automatic attempts'),
+          { idempotencyKey: `community-events:precreate-terminal:${eventId}` }
+        );
         const failureLog = db.get<{ metadata_json: string }>(
           `SELECT metadata_json
              FROM event_logs
@@ -6601,6 +6936,7 @@ describe('official.community-events', () => {
         }));
         expect(serviceCall).toHaveBeenCalledTimes(1);
         expect(queueAdd).not.toHaveBeenCalled();
+        expect(sendText).toHaveBeenCalledOnce();
         expect(getEvent(db, eventId)?.error).toContain(
           `reached the maximum of ${EVENT_PROVISIONING_PRECREATE_MAX_ATTEMPTS} deterministic attempts`
         );
@@ -6777,6 +7113,7 @@ describe('official.community-events', () => {
         }, new Error('bad-request'));
         const serviceCall = vi.fn().mockRejectedValue(definitiveFailure);
         const queueAdd = vi.fn().mockResolvedValue(undefined);
+        const sendText = vi.fn().mockResolvedValue({ messageId: 'terminal-notice' });
         const context = eventRecoveryRuntimeContext({
           rootDir,
           registry,
@@ -6786,7 +7123,15 @@ describe('official.community-events', () => {
               call: <Output = unknown>(request: PluginServiceCallInput): Promise<Output> =>
                 serviceCall(request) as Promise<Output>
             },
-            communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us')
+            communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us'),
+            resolveStableIdentityById: vi.fn().mockResolvedValue(identityAddressResolution(
+              'alice@c.us',
+              ['alice@c.us', 'alice@lid'],
+              'alice@lid',
+              'Alice',
+              'identity-alice'
+            )),
+            sendText
           }
         });
         const job = {
@@ -6821,10 +7166,17 @@ describe('official.community-events', () => {
         expect(getEvent(db, eventId)).not.toHaveProperty('provisioningRecoveryGeneration');
         expect(getEvent(db, eventId)).not.toHaveProperty('provisioningRecoveryAttempt');
         expect(getEvent(db, eventId)).not.toHaveProperty('provisioningRecoveryNextRunAt');
+        expect(sendText).toHaveBeenCalledOnce();
+        expect(sendText).toHaveBeenCalledWith(
+          'alice@lid',
+          expect.stringContaining('before the event cleanup deadline'),
+          { idempotencyKey: `community-events:precreate-terminal:${eventId}` }
+        );
 
         await createEventsHooks(context, { recoverJobs: false }).onPluginJob!(job);
         expect(serviceCall).toHaveBeenCalledTimes(1);
         expect(queueAdd).not.toHaveBeenCalled();
+        expect(sendText).toHaveBeenCalledOnce();
       } finally {
         registry.closeAll();
       }
@@ -12328,6 +12680,7 @@ function eventRecoveryRuntimeContext(input: {
     i18n,
     configFor: vi.fn().mockResolvedValue(config),
     enabledFor: vi.fn().mockResolvedValue(true),
+    transportProviderReady: vi.fn().mockResolvedValue(true),
     ...input.overrides
   };
 }

@@ -2160,6 +2160,57 @@ describe('createTransportRouter', () => {
     });
   });
 
+  it('keeps a ready primary online when an eager feature provider cannot start', async () => {
+    const primary = new RecordingTransport('primary@mock', {
+      statusProviderId: 'whatsmeow',
+      transportReady: true,
+      transportConnected: true,
+      transportState: 'ready'
+    });
+    const baileysFeatures = new RecordingTransport('baileys@mock', {
+      startError: new Error('Baileys client is temporarily outdated')
+    });
+    const transport = createTransportRouter([
+      {
+        id: 'whatsmeow',
+        adapter: primary,
+        capabilities: transportCapabilitySet(['start', 'stop', 'sendText']),
+        eventMode: 'full'
+      },
+      {
+        id: 'baileys',
+        adapter: baileysFeatures,
+        capabilities: transportCapabilitySet(['start', 'stop', 'createCommunitySubgroupCandidate']),
+        eventMode: 'silent',
+        eagerStart: true
+      }
+    ], { mode: 'hybrid' });
+    const onReady = vi.fn();
+
+    await expect(transport.start({ onReady })).resolves.toBeUndefined();
+    const status = await transport.getTransportStatus?.();
+
+    expect(onReady).toHaveBeenCalledTimes(1);
+    expect(onReady).toHaveBeenCalledWith('primary@mock', { providerId: 'whatsmeow' });
+    expect(primary.calls).toEqual(['start']);
+    expect(baileysFeatures.calls).toEqual(['start']);
+    expect(status).toMatchObject({
+      mode: 'hybrid',
+      activeProviderId: 'whatsmeow',
+      components: [
+        { providerId: 'whatsmeow', role: 'primary', ready: true },
+        {
+          providerId: 'baileys',
+          role: 'feature',
+          ready: false,
+          connected: false,
+          state: 'unavailable',
+          message: 'Baileys client is temporarily outdated'
+        }
+      ]
+    });
+  });
+
   it('uses the configured socket provider as primary and starts all others lazily', async () => {
     const whatsmeowFeatures = new RecordingTransport('whatsmeow@mock', {
       statusProviderId: 'whatsmeow',
@@ -2496,6 +2547,7 @@ interface RecordingTransportOptions {
   transportConnected?: boolean | undefined;
   transportState?: TransportProviderState | undefined;
   transportMessage?: string | undefined;
+  startError?: Error | undefined;
   stopGate?: Promise<void> | undefined;
 }
 
@@ -2516,6 +2568,9 @@ class RecordingTransport extends MockTransportAdapter {
 
   override async start(...args: Parameters<MockTransportAdapter['start']>): ReturnType<MockTransportAdapter['start']> {
     this.calls.push('start');
+    if (this.options.startError) {
+      throw this.options.startError;
+    }
     return super.start(...args);
   }
 

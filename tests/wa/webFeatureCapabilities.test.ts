@@ -22,6 +22,13 @@ describe('Feature transport capabilities', () => {
     }
   });
 
+  it('starts the Baileys feature provider eagerly without enabling its runtime events', () => {
+    const provider = createBaileysFeatureTransportProvider(new MockTransportAdapter('baileys@mock'));
+
+    expect(provider.eagerStart).toBe(true);
+    expect(provider.eventMode).toBeUndefined();
+  });
+
   it('exposes fixed whatsmeow-owned stable reads and message pinning only through whatsmeow', () => {
     for (const methodName of WHATSMEOW_OWNED_TRANSPORT_METHOD_NAMES) {
       expect(transportMethodOwnerProviderId(methodName)).toBe('whatsmeow');
