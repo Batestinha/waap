@@ -48,6 +48,7 @@ const operatorConsoleEnvSchema = z.object({
   OPERATOR_CONSOLE_PORT: z.string().optional(),
   TOPOMARE_OPERATOR_CONSOLE_ORIGIN: z.literal(WABP_CONSOLE_CANONICAL_ORIGIN),
   TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN: tailscaleOriginSchema,
+  TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_TRUSTED_NETWORK_BYPASS: z.string().optional(),
   TOPOMARE_OPERATOR_CONSOLE_OWNER_USER_ID: z.string().uuid(),
   TOPOMARE_OPERATOR_CONSOLE_SESSION_URL: z.literal(OPERATOR_CONSOLE_SESSION_URL),
   TOPOMARE_OPERATOR_CONSOLE_SESSION_TIMEOUT_MS: z.string().optional(),
@@ -95,6 +96,10 @@ export function loadOperatorConsoleConfig(input: {
     port,
     publicOrigin,
     tailscaleOrigin,
+    tailscaleTrustedNetworkBypass: parseBoolean(
+      env.TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_TRUSTED_NETWORK_BYPASS,
+      false
+    ),
     ownerTopomareUserId: env.TOPOMARE_OPERATOR_CONSOLE_OWNER_USER_ID,
     sessionProjectionUrl: env.TOPOMARE_OPERATOR_CONSOLE_SESSION_URL,
     sessionProjectionTimeoutMs: parsePositiveInt(

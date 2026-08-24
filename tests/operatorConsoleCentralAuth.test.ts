@@ -204,6 +204,53 @@ describe('operator-console central authorization boundary', () => {
     expect(projectionFetch).toHaveBeenCalledTimes(1);
   });
 
+  it('trusts only the exact Tailscale origin when the production bypass is explicit', async () => {
+    const config = loadOperatorConsoleConfig({
+      repoRoot: process.cwd(),
+      env: {
+        OPERATOR_CONSOLE_HOST: '127.0.0.1',
+        TOPOMARE_OPERATOR_CONSOLE_ORIGIN: canonicalOrigin,
+        TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN: tailscaleOrigin,
+        TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_TRUSTED_NETWORK_BYPASS: 'true',
+        TOPOMARE_OPERATOR_CONSOLE_OWNER_USER_ID: ownerUserId,
+        TOPOMARE_OPERATOR_CONSOLE_SESSION_URL: OPERATOR_CONSOLE_SESSION_URL
+      } as NodeJS.ProcessEnv
+    });
+    const centralFetch = vi.fn();
+    const server = testServer(config, centralFetch as typeof fetch);
+
+    const tailscaleSession = await server.inject({
+      method: 'GET',
+      url: '/api/v1/operator-console/session',
+      headers: { host: new URL(tailscaleOrigin).host }
+    });
+    const tailscaleMutation = await server.inject({
+      method: 'POST',
+      url: '/api/v1/test-mutation',
+      headers: {
+        host: new URL(tailscaleOrigin).host,
+        origin: tailscaleOrigin,
+        'sec-fetch-site': 'same-origin'
+      }
+    });
+    const canonicalSession = await server.inject({
+      method: 'GET',
+      url: '/api/v1/operator-console/session',
+      headers: { host: new URL(canonicalOrigin).host }
+    });
+    await server.close();
+
+    expect(tailscaleSession.statusCode).toBe(200);
+    expect(tailscaleSession.json()).toMatchObject({
+      origin: tailscaleOrigin,
+      topomareUserId: ownerUserId,
+      permissions: { launch: true, full: true }
+    });
+    expect(tailscaleMutation.statusCode).toBe(200);
+    expect(canonicalSession.statusCode).toBe(401);
+    expect(centralFetch).not.toHaveBeenCalled();
+  });
+
   it.each([canonicalOrigin, tailscaleOrigin])(
     'brokers the complete central browser flow on %s without a domain gateway',
     async (origin) => {

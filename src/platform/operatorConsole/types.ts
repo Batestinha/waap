@@ -8,6 +8,7 @@ export interface OperatorConsoleConfig {
   port: number;
   publicOrigin: string;
   tailscaleOrigin: string;
+  tailscaleTrustedNetworkBypass: boolean;
   ownerTopomareUserId: string;
   sessionProjectionUrl: string;
   sessionProjectionTimeoutMs: number;

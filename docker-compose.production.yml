@@ -66,6 +66,7 @@ services:
       - no-new-privileges:true
     environment:
       WABP_MANAGED_RUNTIME_LAUNCH_MODE: observe-only
+      TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_TRUSTED_NETWORK_BYPASS: "true"
       START_ON_OPERATOR_CONSOLE_BOOT: "false"
       TAILSCALE_OPERATOR_START_ON_BOOT: "false"
       TAILSCALE_OPERATOR_RESTART_POLICY: "no"
@@ -87,6 +88,12 @@ services:
       - backups:/app/backups
       - tailscale-state:/app/data/tailscale-state:ro
       - ${PIWIGO_WABP_CONFIG_DIR:?PIWIGO_WABP_CONFIG_DIR is required for Piwigo integration}:/run/piwigo-wabp:ro
+      - type: bind
+        source: ./${BOT_ENV_FILE:?BOT_ENV_FILE is required for the observed account runtime}
+        target: /app/${BOT_ENV_FILE:?BOT_ENV_FILE is required for the observed account runtime}
+        read_only: true
+        bind:
+          create_host_path: false
 
   tailscale-operator-console:
     pull_policy: never

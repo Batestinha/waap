@@ -87,6 +87,12 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
         brokerRoute?.kind === 'callback' || !request.url.startsWith('/api/')
     });
     if (brokerRoute) {
+      if (deps.auth.isTrustedTailscaleRequest(request)) {
+        if (brokerRoute.kind === 'logout') {
+          return reply.code(204).send();
+        }
+        return reply.redirect(deps.config.tailscaleOrigin);
+      }
       if (brokerRoute.kind === 'logout') {
         deps.auth.requireCsrf(request);
       }
@@ -97,7 +103,7 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
     }
     try {
       const principal = await deps.auth.authenticateRequest(request);
-      if (isMutationRequest(request)) {
+      if (isMutationRequest(request) && !deps.auth.isTrustedTailscaleRequest(request)) {
         deps.auth.requireCsrf(request);
       }
       authenticatedPrincipals.set(request, principal);
