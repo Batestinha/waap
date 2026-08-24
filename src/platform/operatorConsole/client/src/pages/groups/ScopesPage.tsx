@@ -25,21 +25,21 @@ type ScopeConfigDrawer = 'plugins' | 'roles' | 'language' | 'archive';
 
 export function ScopesPage(props: RoutedPageProps): ReactElement {
   const runtimeBindingId = props.runtimeContext.selectedRuntimeBindingId || undefined;
-  const scopes = useOptionalPageData<unknown[]>(runtimeBindingId ? withQueryParams('/api/v1/scopes', { runtimeBindingId }) : null, props.refreshKey, props.onAuthLost);
-  const tree = useOptionalPageData<Record<string, unknown>>(runtimeBindingId ? withQueryParams('/api/v1/scopes/tree', { runtimeBindingId }) : null, props.refreshKey, props.onAuthLost);
-  const pluginStore = useOptionalPageData<JsonRecord>(runtimeBindingId ? withQueryParams('/api/v1/plugin-store', { runtimeBindingId }) : null, props.refreshKey, props.onAuthLost);
-  const language = useOptionalPageData<JsonRecord>(runtimeBindingId ? withQueryParams('/api/v1/language-packs/control-panel', { runtimeBindingId }) : null, props.refreshKey, props.onAuthLost);
-  const archivePolicy = useOptionalPageData<JsonRecord>(runtimeBindingId ? withQueryParams('/api/v1/chat/archive-policy', { runtimeBindingId }) : null, props.refreshKey, props.onAuthLost);
-  const permissions = useOptionalPageData<JsonRecord>(runtimeBindingId ? withQueryParams('/api/v1/permissions', { runtimeBindingId }) : null, props.refreshKey, props.onAuthLost);
   const [selectedScopeId, setSelectedScopeId] = useState<string | null>(null);
   const [scopeActionDrawer, setScopeActionDrawer] = useState<ScopeActionDrawer | null>(null);
+  const scopes = useOptionalPageData<unknown[]>(runtimeBindingId ? withQueryParams('/api/v1/scopes/list', { runtimeBindingId }) : null, props.refreshKey, props.onAuthLost);
+  const tree = useOptionalPageData<Record<string, unknown>>(runtimeBindingId ? withQueryParams('/api/v1/scopes/tree', { runtimeBindingId }) : null, props.refreshKey, props.onAuthLost);
+  const scopeDetail = useOptionalPageData<JsonRecord>(runtimeBindingId && selectedScopeId
+    ? withQueryParams('/api/v1/scopes/detail', { runtimeBindingId, scopeId: selectedScopeId })
+    : null, props.refreshKey, props.onAuthLost);
+  const duplicateArchivePolicy = useOptionalPageData<JsonRecord>(runtimeBindingId && scopeActionDrawer === 'duplicate'
+    ? withQueryParams('/api/v1/chat/archive-policy', { runtimeBindingId })
+    : null, props.refreshKey, props.onAuthLost);
   const reloadAll = () => {
     scopes.reload();
     tree.reload();
-    pluginStore.reload();
-    language.reload();
-    archivePolicy.reload();
-    permissions.reload();
+    scopeDetail.reload();
+    duplicateArchivePolicy.reload();
   };
   const actions = useOperatorActionRunner(reloadAll, runtimeBindingId);
   const scopeRows = useMemo(() => asArray(scopes.data).map(asRecord), [scopes.data]);
@@ -50,7 +50,6 @@ export function ScopesPage(props: RoutedPageProps): ReactElement {
   const selectedScopeKind = stringValue(selectedScope.kind);
   const selectedScopeIsRenamable = Boolean(selectedScope.id && selectedScopeKind !== 'GLOBAL');
   const selectedScopeIsDeletable = Boolean(selectedScope.id && selectedScopeKind !== 'GLOBAL');
-  const roles = roleNames(permissions.data ?? {});
 
   useEffect(() => {
     setSelectedScopeId(null);
@@ -120,19 +119,19 @@ export function ScopesPage(props: RoutedPageProps): ReactElement {
               emptyDescription="Select a scope in the hierarchy to manage plugins, language, archive policy, and roles."
             >
               {selectedScope.id ? (
-                <ScopeDetail
-                  scope={selectedScope}
-                  pluginStore={pluginStore.data ?? {}}
-                  actions={props.actions}
-                  languageData={language.data ?? {}}
-                  archivePolicy={asRecord((archivePolicy.data ?? {}).policy ?? archivePolicy.data)}
-                  roles={roles}
-                  runAction={actions.runAction}
-                  refreshKey={props.refreshKey}
-                  runtimeBindingId={runtimeBindingId}
-                  onAuthLost={props.onAuthLost}
-                  onChanged={reloadAll}
-                />
+                <AsyncBoundary state={scopeDetail}>
+                  {(data) => (
+                    <ScopeDetail
+                      scope={asRecord(data)}
+                      actions={props.actions}
+                      runAction={actions.runAction}
+                      refreshKey={props.refreshKey}
+                      runtimeBindingId={runtimeBindingId}
+                      onAuthLost={props.onAuthLost}
+                      onChanged={reloadAll}
+                    />
+                  )}
+                </AsyncBoundary>
               ) : null}
             </EntityWorkspace>
           )}
@@ -148,7 +147,7 @@ export function ScopesPage(props: RoutedPageProps): ReactElement {
       <DuplicateScopeDrawer
         open={scopeActionDrawer === 'duplicate'}
         source={selectedScope}
-        archivePolicy={asRecord((archivePolicy.data ?? {}).policy ?? archivePolicy.data)}
+        archivePolicy={asRecord((duplicateArchivePolicy.data ?? {}).policy ?? duplicateArchivePolicy.data)}
         onClose={() => setScopeActionDrawer(null)}
         runAction={actions.runAction}
         onCreated={setSelectedScopeId}
@@ -617,11 +616,7 @@ function formatScopeDeleteBlockers(blockers: JsonRecord): string {
 
 function ScopeDetail(props: {
   scope: JsonRecord;
-  pluginStore: JsonRecord;
   actions: OperatorConsoleActionDescriptor[];
-  languageData: JsonRecord;
-  archivePolicy: JsonRecord;
-  roles: string[];
   runAction: ReturnType<typeof useOperatorActionRunner>['runAction'];
   refreshKey: number;
   runtimeBindingId: string;
@@ -630,6 +625,18 @@ function ScopeDetail(props: {
 }): ReactElement {
   const [activeDrawer, setActiveDrawer] = useState<ScopeConfigDrawer | null>(null);
   const scopeId = stringValue(props.scope.id);
+  const pluginStore = useOptionalPageData<JsonRecord>(activeDrawer === 'plugins'
+    ? withQueryParams('/api/v1/plugin-store', { runtimeBindingId: props.runtimeBindingId })
+    : null, props.refreshKey, props.onAuthLost);
+  const language = useOptionalPageData<JsonRecord>(activeDrawer === 'language'
+    ? withQueryParams('/api/v1/language-packs/control-panel', { runtimeBindingId: props.runtimeBindingId })
+    : null, props.refreshKey, props.onAuthLost);
+  const archivePolicy = useOptionalPageData<JsonRecord>(activeDrawer === 'archive'
+    ? withQueryParams('/api/v1/chat/archive-policy', { runtimeBindingId: props.runtimeBindingId })
+    : null, props.refreshKey, props.onAuthLost);
+  const permissions = useOptionalPageData<JsonRecord>(activeDrawer === 'roles'
+    ? withQueryParams('/api/v1/permissions', { runtimeBindingId: props.runtimeBindingId })
+    : null, props.refreshKey, props.onAuthLost);
   useEffect(() => {
     setActiveDrawer(null);
   }, [scopeId]);
@@ -640,23 +647,28 @@ function ScopeDetail(props: {
         <ScopeSummaryPanel scope={props.scope} />
         <ScopeConfigMenu
           scope={props.scope}
-          pluginStore={props.pluginStore}
-          languageData={props.languageData}
-          archivePolicy={props.archivePolicy}
           onOpen={setActiveDrawer}
         />
       </Space>
       <Drawer title="Plugins" open={activeDrawer === 'plugins'} onClose={() => setActiveDrawer(null)} width={980} destroyOnClose>
-        <ScopePluginPanel scope={props.scope} pluginStore={props.pluginStore} actions={props.actions} runAction={props.runAction} refreshKey={props.refreshKey} runtimeBindingId={props.runtimeBindingId} onAuthLost={props.onAuthLost} onChanged={props.onChanged} />
+        <AsyncBoundary state={pluginStore}>
+          {(data) => <ScopePluginPanel scope={props.scope} pluginStore={asRecord(data)} actions={props.actions} runAction={props.runAction} refreshKey={props.refreshKey} runtimeBindingId={props.runtimeBindingId} onAuthLost={props.onAuthLost} onChanged={props.onChanged} />}
+        </AsyncBoundary>
       </Drawer>
       <Drawer title="Roles" open={activeDrawer === 'roles'} onClose={() => setActiveDrawer(null)} width={760} destroyOnClose>
-        <ScopeRolesPanel scope={props.scope} roles={props.roles} runAction={props.runAction} />
+        <AsyncBoundary state={permissions}>
+          {(data) => <ScopeRolesPanel scope={props.scope} roles={roleNames(asRecord(data))} runAction={props.runAction} />}
+        </AsyncBoundary>
       </Drawer>
       <Drawer title="Language" open={activeDrawer === 'language'} onClose={() => setActiveDrawer(null)} width={820} destroyOnClose>
-        <ScopeLanguagePanel scope={props.scope} languageData={props.languageData} runAction={props.runAction} />
+        <AsyncBoundary state={language}>
+          {(data) => <ScopeLanguagePanel scope={props.scope} languageData={asRecord(data)} runAction={props.runAction} />}
+        </AsyncBoundary>
       </Drawer>
       <Drawer title="Chat Archive" open={activeDrawer === 'archive'} onClose={() => setActiveDrawer(null)} width={760} destroyOnClose>
-        <ScopeArchivePanel scope={props.scope} policy={props.archivePolicy} runtimeBindingId={props.runtimeBindingId} onChanged={props.onChanged} />
+        <AsyncBoundary state={archivePolicy}>
+          {(data) => <ScopeArchivePanel scope={props.scope} policy={asRecord(asRecord(data).policy ?? data)} runtimeBindingId={props.runtimeBindingId} onChanged={props.onChanged} />}
+        </AsyncBoundary>
       </Drawer>
     </>
   );
@@ -684,22 +696,17 @@ function ScopeSummaryPanel(props: { scope: JsonRecord }): ReactElement {
 
 function ScopeConfigMenu(props: {
   scope: JsonRecord;
-  pluginStore: JsonRecord;
-  languageData: JsonRecord;
-  archivePolicy: JsonRecord;
   onOpen: (drawer: ScopeConfigDrawer) => void;
 }): ReactElement {
-  const pluginRows = installedPlugins(props.pluginStore);
   const instances = asArray(props.scope.pluginInstances).map(asRecord);
   const enabledPlugins = instances.filter((instance) => instance.enabled === true).length;
   const roleAssignments = asArray(props.scope.roleAssignments).length;
-  const locale = scopeCurrentLocale(props.scope, props.languageData);
-  const archive = scopeArchiveSummary(props.scope, props.archivePolicy);
+  const locale = scopeCurrentLocale(props.scope, {});
   const rows: Array<{ key: ScopeConfigDrawer; title: string; detail: string; tags: string[] }> = [
     {
       key: 'plugins',
       title: 'Plugins',
-      detail: `${countLabel(pluginRows.length, 'installed plugin')}, ${countLabel(enabledPlugins, 'enabled plugin')}, ${countLabel(instances.length, 'scope instance')}.`,
+      detail: `${countLabel(instances.length, 'scope plugin')}, ${countLabel(enabledPlugins, 'enabled plugin')}.`,
       tags: enabledPlugins ? ['enabled'] : ['none enabled']
     },
     {
@@ -717,8 +724,8 @@ function ScopeConfigMenu(props: {
     {
       key: 'archive',
       title: 'Chat Archive',
-      detail: archive.detail,
-      tags: archive.tags
+      detail: 'Open to review this scope’s archive policy.',
+      tags: ['on demand']
     }
   ];
   return (
@@ -1487,8 +1494,8 @@ function scopeNode(value: unknown, selectedScopeId: string | null, detailsById: 
 function ScopeHierarchyTitle(props: { scope: JsonRecord; selected: boolean }): ReactElement {
   const scopeId = stringValue(props.scope.id);
   const groupCount = scopeGroupCount(props.scope);
-  const pluginCount = asArray(props.scope.pluginInstances).length;
-  const roleCount = asArray(props.scope.roleAssignments).length;
+  const pluginCount = numberValue(props.scope.pluginCount, asArray(props.scope.pluginInstances).length);
+  const roleCount = numberValue(props.scope.roleAssignmentCount, asArray(props.scope.roleAssignments).length);
   const meta = [
     scopeId,
     countLabel(groupCount, 'group'),

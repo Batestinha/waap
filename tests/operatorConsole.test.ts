@@ -4537,6 +4537,18 @@ describe('operator console', () => {
       env: consoleEnv()
     });
     const operations = {
+      scopesList: vi.fn(async () => [{
+        id: 'scope-1',
+        name: 'Ops',
+        kind: 'SINGLE_GROUP',
+        groupCount: 1
+      }]),
+      scopeConsoleDetail: vi.fn(async () => ({
+        id: 'scope-1',
+        name: 'Ops',
+        kind: 'SINGLE_GROUP',
+        pluginInstances: [{ pluginId: 'official.doas', enabled: true }]
+      })),
       scopesDump: vi.fn(async () => [{
         id: 'scope-1',
         name: 'Ops',
@@ -4552,7 +4564,14 @@ describe('operator console', () => {
       operations: operations as never
     });
 
-    const response = await server.inject({ method: 'GET', url: '/api/v1/scopes', headers: await authenticatedHeaders(server) });
+    const headers = await authenticatedHeaders(server);
+    const response = await server.inject({ method: 'GET', url: '/api/v1/scopes', headers });
+    const list = await server.inject({ method: 'GET', url: '/api/v1/scopes/list', headers });
+    const detail = await server.inject({
+      method: 'GET',
+      url: '/api/v1/scopes/detail?runtimeBindingId=runtime-1&scopeId=scope-1',
+      headers
+    });
     await server.close();
 
     expect(response.statusCode).toBe(200);
@@ -4560,7 +4579,16 @@ describe('operator console', () => {
       id: 'scope-1',
       pluginInstances: [expect.objectContaining({ pluginId: 'official.doas' })]
     })]);
+    expect(list.statusCode).toBe(200);
+    expect(list.json()).toEqual([expect.objectContaining({ id: 'scope-1', groupCount: 1 })]);
+    expect(detail.statusCode).toBe(200);
+    expect(detail.json()).toEqual(expect.objectContaining({
+      id: 'scope-1',
+      pluginInstances: [expect.objectContaining({ pluginId: 'official.doas' })]
+    }));
     expect(operations.scopesDump).toHaveBeenCalledOnce();
+    expect(operations.scopesList).toHaveBeenCalledOnce();
+    expect(operations.scopeConsoleDetail).toHaveBeenCalledOnce();
   });
 
   it('declares and dispatches safe scope duplication with strict confirmation and defaults', async () => {
