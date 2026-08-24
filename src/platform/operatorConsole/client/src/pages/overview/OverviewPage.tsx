@@ -126,14 +126,14 @@ function OverviewRuntimes(props: { runtimes: OperatorConsoleOverviewRuntime[]; r
 
 function RuntimeRow(props: { runtime: OperatorConsoleOverviewRuntime; reload: () => void }): ReactElement {
   const actions: OperatorConsoleOverviewAction[] = [
-    {
+    ...(props.runtime.lifecycleActionsAvailable ? [{
       kind: 'request',
       label: props.runtime.running ? 'Restart' : 'Start',
       method: 'POST',
       path: `/api/v1/runtimes/${encodeURIComponent(props.runtime.envFile)}/${props.runtime.running ? 'restart' : 'start'}`,
       icon: props.runtime.running ? 'restart' : 'play',
       confirm: props.runtime.running
-    },
+    } satisfies OperatorConsoleOverviewAction] : []),
     {
       kind: 'navigate',
       label: 'Inspect',
@@ -156,6 +156,7 @@ function RuntimeRow(props: { runtime: OperatorConsoleOverviewRuntime; reload: ()
           <StatusTag value={props.runtime.bridgeActionsAvailable ? 'bridge available' : 'bridge unavailable'} positive={['bridge available']} negative={['bridge unavailable']} />
         </Space>
         {props.runtime.lastError ? <Typography.Text type="danger">{props.runtime.lastError}</Typography.Text> : null}
+        {!props.runtime.lifecycleActionsAvailable ? <Typography.Text type="secondary">Lifecycle is managed by the reviewed host release.</Typography.Text> : null}
         <Typography.Text code copyable>{props.runtime.runtimeBindingId}</Typography.Text>
       </div>
       <OperatorConsoleActions actions={actions} reload={props.reload} />

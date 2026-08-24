@@ -582,6 +582,7 @@ describe('operator console', () => {
           publicOrigin: 'http://localhost:3100',
           remoteEnabled: false,
           requireAuth: true,
+          lifecycleActionsAvailable: true,
           logs: ''
         }
       },
@@ -659,6 +660,41 @@ describe('operator console', () => {
       actorLabel: 'Operator',
       targetLabel: 'Ops bot'
     });
+  });
+
+  it('does not offer container lifecycle actions in observe-only production', () => {
+    const runtime = {
+      envFile: '.env.bot-a',
+      runtimeBindingId: 'runtime-a',
+      whatsAppSessionId: 'session-a',
+      whatsAppAccountId: 'account-a',
+      appBaseUrl: 'http://bot-a:3200',
+      runtimeBindingDisplayName: 'Runtime A',
+      whatsAppSessionDisplayName: null,
+      whatsAppSessionState: 'READY',
+      whatsAppSessionLastReadyAt: null,
+      whatsappSession: { relinkRequired: false },
+      bot: { running: false, managed: false, task: null, startedAt: null, exit: null }
+    };
+    const overview = buildOperatorConsoleOverview({
+      database: { ok: true, connected: true, migrated: true },
+      launcher: {
+        selectedEnvFile: runtime.envFile,
+        accounts: [],
+        runtimes: [runtime],
+        sessions: [],
+        transportProviders: [],
+        launcher: { lifecycleActionsAvailable: false }
+      } as never,
+      pluginStore: { plugins: [], registries: [], skippedRuntimePlugins: [] },
+      auditEvents: [],
+      connections: [{ envFile: runtime.envFile, error: 'Bot is stopped.' }]
+    });
+
+    expect(overview.runtimes[0]).toMatchObject({ lifecycleActionsAvailable: false });
+    expect(overview.incidents.find((incident) => incident.id === 'runtime-stopped-runtime-a')?.actions).toEqual([
+      expect.objectContaining({ kind: 'navigate', label: 'Inspect' })
+    ]);
   });
 
   it('shows an authenticated bridge failure instead of reporting the bridge available', () => {

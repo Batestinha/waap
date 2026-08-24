@@ -36,6 +36,7 @@ export function ContainerRuntimePage(props: RoutedPageProps): ReactElement {
                   <AccountBotCard
                     key={account.whatsAppAccountId}
                     account={account}
+                    lifecycleActionsAvailable={data.lifecycleActionsAvailable}
                     onManage={props.runtimeContext.setSelectedRuntimeBindingId}
                     onChanged={() => {
                       void state.reload();
@@ -56,6 +57,7 @@ export function ContainerRuntimePage(props: RoutedPageProps): ReactElement {
 
 function AccountBotCard(props: {
   account: ContainerRuntimeAccountState;
+  lifecycleActionsAvailable: boolean;
   onManage: (runtimeBindingId: string) => void;
   onChanged: () => void;
 }): ReactElement {
@@ -133,7 +135,7 @@ function AccountBotCard(props: {
           <Descriptions.Item label="Last start">{runtime?.bot.startedAt ?? 'Never'}</Descriptions.Item>
         </Descriptions>
         <Space wrap className="runtime-action-row">
-          {runtime ? (
+          {runtime && props.lifecycleActionsAvailable ? (
             <Space className="runtime-boot-action" size={8}>
               <Typography.Text strong>Start on Operator Console boot</Typography.Text>
               <Switch
@@ -157,31 +159,37 @@ function AccountBotCard(props: {
           >
             Manage bot
           </Button>
-          <Button
-            type="primary"
-            icon={<Play size={15} />}
-            disabled={!canStart}
-            loading={busyAction === 'start' || pendingAction === 'start'}
-            onClick={() => void requestRuntimeAction('start')}
-          >
-            Start
-          </Button>
-          <Button
-            icon={<Square size={15} />}
-            disabled={!canStop}
-            loading={busyAction === 'stop' || pendingAction === 'stop'}
-            onClick={() => void requestRuntimeAction('stop')}
-          >
-            Stop
-          </Button>
-          <Button
-            icon={<RotateCw size={15} />}
-            disabled={!canRestart}
-            loading={busyAction === 'restart' || pendingAction === 'restart'}
-            onClick={() => void requestRuntimeAction('restart')}
-          >
-            Restart
-          </Button>
+          {props.lifecycleActionsAvailable ? (
+            <>
+              <Button
+                type="primary"
+                icon={<Play size={15} />}
+                disabled={!canStart}
+                loading={busyAction === 'start' || pendingAction === 'start'}
+                onClick={() => void requestRuntimeAction('start')}
+              >
+                Start
+              </Button>
+              <Button
+                icon={<Square size={15} />}
+                disabled={!canStop}
+                loading={busyAction === 'stop' || pendingAction === 'stop'}
+                onClick={() => void requestRuntimeAction('stop')}
+              >
+                Stop
+              </Button>
+              <Button
+                icon={<RotateCw size={15} />}
+                disabled={!canRestart}
+                loading={busyAction === 'restart' || pendingAction === 'restart'}
+                onClick={() => void requestRuntimeAction('restart')}
+              >
+                Restart
+              </Button>
+            </>
+          ) : (
+            <Typography.Text type="secondary">Lifecycle is managed by the reviewed host release.</Typography.Text>
+          )}
         </Space>
       </Space>
     </Card>

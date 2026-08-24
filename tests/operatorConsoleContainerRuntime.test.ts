@@ -970,6 +970,12 @@ describe('operator console container runtime catalog', () => {
       await expect(operation()).rejects.toThrow('reviewed host release launcher');
     }
     expect(commands).toHaveLength(0);
+    await expect(accountRuntimes.launcherState()).resolves.toMatchObject({
+      launcher: { lifecycleActionsAvailable: false }
+    });
+    await expect(accountRuntimes.containerRuntimeState()).resolves.toMatchObject({
+      lifecycleActionsAvailable: false
+    });
   });
 
   it('launches named release runtimes only from the attested immutable image', async () => {
