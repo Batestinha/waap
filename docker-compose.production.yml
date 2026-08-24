@@ -89,9 +89,8 @@ services:
       - tailscale-state:/app/data/tailscale-state:ro
       - ${PIWIGO_WABP_CONFIG_DIR:?PIWIGO_WABP_CONFIG_DIR is required for Piwigo integration}:/run/piwigo-wabp:ro
       - type: bind
-        source: ./${BOT_ENV_FILE:?BOT_ENV_FILE is required for the observed account runtime}
+        source: ${WABP_OPERATOR_RUNTIME_DESCRIPTOR_FILE:?WABP_OPERATOR_RUNTIME_DESCRIPTOR_FILE is required for the observed account runtime}
         target: /app/${BOT_ENV_FILE:?BOT_ENV_FILE is required for the observed account runtime}
-        read_only: true
         bind:
           create_host_path: false
 

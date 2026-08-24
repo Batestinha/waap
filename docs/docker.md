@@ -71,6 +71,14 @@ their sole cutover authority. Production also refuses `DOCKER_HOST`,
 database, Redis, or Central-session dependencies. For a local rehearsal, use
 exact local image IDs:
 
+The production operator console also requires
+`WABP_OPERATOR_RUNTIME_DESCRIPTOR_FILE`: a mode-`0600` host file containing
+only the selected runtime/account/session IDs and internal runtime endpoint.
+The console mounts this one descriptor read-write so it can reconcile observed
+settings; credentials remain in their existing protected, read-only mounts.
+The exact Tailscale console origin trusts the private listener and does not
+broker Central sign-in, while `wabp.topomare.de` remains Central-authenticated.
+
 ```bash
 python3 ops/release/image_manifest.py record \
   --mode local-rehearsal \

@@ -78,6 +78,18 @@ assert.doesNotMatch(productionCompose, /host\.docker\.internal|host\.containers\
 assert.doesNotMatch(productionCompose, /docker\.sock/iu);
 assert.match(productionCompose, /^\s{4}user: "1000:1000"$/mu);
 assert.match(productionCompose, /^\s{6}WABP_MANAGED_RUNTIME_LAUNCH_MODE: observe-only$/mu);
+assert.match(
+  productionCompose,
+  /^\s{6}TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_TRUSTED_NETWORK_BYPASS: "true"$/mu
+);
+assert.match(
+  productionCompose,
+  /source: \$\{WABP_OPERATOR_RUNTIME_DESCRIPTOR_FILE:\?WABP_OPERATOR_RUNTIME_DESCRIPTOR_FILE is required for the observed account runtime\}/u
+);
+assert.match(
+  productionCompose,
+  /target: \/app\/\$\{BOT_ENV_FILE:\?BOT_ENV_FILE is required for the observed account runtime\}/u
+);
 assert.equal(
   productionCompose.match(/^\s{6}PIWIGO_WABP_CONFIG_DIR: \/run\/piwigo-wabp$/gmu)?.length,
   4
