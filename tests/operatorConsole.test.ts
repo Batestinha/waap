@@ -911,6 +911,7 @@ describe('operator console', () => {
           publicOrigin: 'http://localhost:3100',
           remoteEnabled: false,
           requireAuth: true,
+          lifecycleActionsAvailable: true,
           logs: ''
         }
       },
@@ -5368,6 +5369,7 @@ describe('operator console', () => {
           publicOrigin: 'http://localhost:3100',
           remoteEnabled: true,
           requireAuth: true,
+          lifecycleActionsAvailable: true,
           logs: ''
         }
       })),
