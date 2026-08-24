@@ -2974,6 +2974,61 @@ describe('BaileysAdapter', () => {
     expect(onReady).toHaveBeenCalledWith('351111111111@s.whatsapp.net');
   });
 
+  it('refreshes the WhatsApp Web version and resumes one pending subgroup mutation after status 405', async () => {
+    const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
+    writeFileSync(path.join(authPath, 'creds.json'), JSON.stringify({
+      me: { id: '351111111111@s.whatsapp.net' },
+      registered: true
+    }));
+    const fetchLatestWaWebVersion = vi.fn()
+      .mockResolvedValueOnce({ version: [2, 3000, 1], isLatest: true })
+      .mockResolvedValueOnce({ version: [2, 3000, 2], isLatest: true });
+    const baileys = fakeBaileysModule([], {
+      fetchLatestWaWebVersion,
+      connectionUpdates: [
+        [{ connection: 'connecting' }],
+        [{ connection: 'open' }]
+      ]
+    });
+    const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, {
+      authPath,
+      importBaileys: async () => baileys
+    });
+
+    await adapter.start({});
+    const makeWASocket = (baileys as {
+      makeWASocket: ReturnType<typeof vi.fn>;
+    }).makeWASocket;
+    const firstSocket = makeWASocket.mock.results[0]?.value as {
+      ev: { emit: (event: string, value: unknown) => void };
+    };
+    const linking = adapter.linkCommunityGroup('child@g.us', 'community@g.us');
+    await Promise.resolve();
+
+    firstSocket.ev.emit('connection.update', {
+      connection: 'close',
+      lastDisconnect: {
+        error: Object.assign(new Error('Connection Failure'), {
+          output: { statusCode: 405 }
+        })
+      }
+    });
+
+    await expect(linking).resolves.toBeUndefined();
+    expect(fetchLatestWaWebVersion).toHaveBeenCalledTimes(2);
+    expect(makeWASocket).toHaveBeenCalledTimes(2);
+    expect(makeWASocket.mock.calls[0]?.[0]).toMatchObject({ version: [2, 3000, 1] });
+    expect(makeWASocket.mock.calls[1]?.[0]).toMatchObject({ version: [2, 3000, 2] });
+    const replacementSocket = makeWASocket.mock.results[1]?.value as {
+      communityLinkGroup: ReturnType<typeof vi.fn>;
+    };
+    expect(replacementSocket.communityLinkGroup).toHaveBeenCalledTimes(1);
+    expect(replacementSocket.communityLinkGroup).toHaveBeenCalledWith(
+      'child@g.us',
+      'community@g.us'
+    );
+  });
+
   it('keeps pending community operations alive across a reconnectable socket close', async () => {
     const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
     writeFileSync(path.join(authPath, 'creds.json'), JSON.stringify({

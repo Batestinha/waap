@@ -159,6 +159,7 @@ const BAILEYS_COMMUNITY_VERIFY_ONLY_MAX_OBSERVATIONS = 3;
 const BAILEYS_COMMUNITY_STABLE_NEGATIVE_OBSERVATIONS = 2;
 const BAILEYS_BROWSER_NAME = 'Chrome';
 const BAILEYS_RECONNECTABLE_DISCONNECT_STATUS_CODES = new Set([
+  405, // connectionFailure / client outdated
   408, // connectionLost / timedOut
   428, // connectionClosed
   503, // unavailableService
