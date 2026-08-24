@@ -106,6 +106,7 @@ export function createBaileysFeatureTransportProvider(
     primaryEligible: true,
     linkable: true,
     defaultOrder: transportProviderDefaultOrder('baileys'),
+    eagerStart: true,
     eventMode
   };
 }

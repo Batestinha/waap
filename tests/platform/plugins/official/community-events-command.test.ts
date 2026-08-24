@@ -8,11 +8,18 @@ import { parseCommand } from '../../../../src/adminBot/router/commandParser';
 import { resolveFlowStepInput } from '../../../../src/adminBot/flows/flowEngine';
 import { I18nService } from '../../../../src/platform/i18n';
 import type { PluginServiceCallInput } from '../../../../src/platform/pluginRuntime/pluginServices';
-import { ManagedCommunitySubgroupProvisioningError } from '../../../../src/platform/pluginRuntime/runtime/pluginCommunityOperations';
+import {
+  ManagedCommunitySubgroupPreCreateError,
+  ManagedCommunitySubgroupProvisioningError
+} from '../../../../src/platform/pluginRuntime/runtime/pluginCommunityOperations';
 import { createPluginDatabaseRegistry, migratePluginDatabases } from '../../../../src/platform/pluginRuntime/runtime/pluginDatabase';
 import { MemoryPluginEphemeralStore } from '../../../../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
 import { MockTransportAdapter } from '../../../support/transportTypes';
-import { TransportCommunityLinkPreconditionError } from '../../../../src/platform/transport/transportErrors';
+import {
+  TransportCommunityLinkPreconditionError,
+  TransportCommunitySubgroupPreCreateError,
+  TransportProviderUnavailableError
+} from '../../../../src/platform/transport/transportErrors';
 import { eventsPlugin } from '../../../../src/plugins/official/community-events';
 import { parseEventsConfig } from '../../../../src/plugins/official/community-events/config';
 import {
@@ -737,6 +744,89 @@ describe('official.community-events command flow startup', () => {
         });
       } finally {
         registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('records an unplanned event and keeps its first attempt while Baileys recovers', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-command-baileys-health-'));
+    const providerUnavailable = new TransportProviderUnavailableError(
+      'baileys',
+      'Baileys feature provider is reconnecting.'
+    );
+    const transportFailure = new TransportCommunitySubgroupPreCreateError(
+      'baileys',
+      'community@g.us',
+      'not_created',
+      {
+        phase: 'require_provider',
+        title: 'Bouldering in Sintra',
+        participantCount: 1
+      },
+      providerUnavailable
+    );
+    const healthFailure = new ManagedCommunitySubgroupPreCreateError({
+      scopeId: 'scope-1',
+      parentCommunityWid: 'community@g.us',
+      title: 'Bouldering in Sintra',
+      creatorIdentityId: 'identity-creator',
+      providerId: 'baileys',
+      certainty: 'not_created',
+      details: transportFailure.details
+    }, transportFailure);
+    try {
+      const harness = await createCreationHarness(
+        rootDir,
+        eventsConfigWithCalendarHint({ sendOnUnplannedCreated: false }),
+        new MemoryPluginEphemeralStore(EVENTS_PLUGIN_ID),
+        {
+          subgroupServiceCall: vi.fn(async (request: PluginServiceCallInput) => {
+            expect(request.method).toBe(COMMUNITY_SUBGROUPS_CANDIDATE_METHOD);
+            throw healthFailure;
+          })
+        }
+      );
+      try {
+        await harness.completeEventFlow(2);
+
+        const db = eventsDatabase(harness.registry);
+        const rows = db.all<{ id: string }>('SELECT id FROM event_records');
+        expect(rows).toHaveLength(1);
+        const event = getEvent(db, rows[0]!.id)!;
+        expect(event).toMatchObject({
+          origin: 'unplanned',
+          eventStatus: 'failed',
+          groupLifecycleStatus: 'none',
+          provisioningRecoveryAttempt: 1,
+          provisioningRecoveryNextRunAt: expect.any(String)
+        });
+        expect(event.subgroupChatId).toBeUndefined();
+        expect(harness.enqueuePluginJob).toHaveBeenCalledWith(expect.objectContaining({
+          jobName: EVENTS_JOBS.provisioningRecovery,
+          payload: {
+            eventId: event.id,
+            generation: event.provisioningRecoveryGeneration,
+            attempt: 1
+          },
+          dedupeKey: expect.stringContaining(
+            `:${event.provisioningRecoveryGeneration}:1:${event.provisioningRecoveryNextRunAt}`
+          )
+        }));
+        expect(harness.activeTransport.sentMessages).toEqual(expect.arrayContaining([
+          expect.objectContaining({
+            chatId: 'creator@lid',
+            kind: 'text',
+            payload: {
+              text: expect.stringContaining(
+                'was recorded, but its group setup is still waiting'
+              )
+            }
+          })
+        ]));
+      } finally {
+        harness.registry.closeAll();
       }
     } finally {
       rmSync(rootDir, { recursive: true, force: true });

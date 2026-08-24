@@ -924,6 +924,12 @@ async function main(): Promise<void> {
       return transport.getGroupParticipantSnapshot(groupWid, { requiredProviderId: 'whatsmeow' });
     },
     getCurrentBotWid: async () => transport.getCurrentBotWid().catch(() => undefined),
+    transportProviderReady: async (providerId) => {
+      const status = await transport.getTransportStatus?.();
+      return status?.components.some((component) =>
+        component.providerId === providerId && component.ready
+      ) ?? false;
+    },
     isKnownContact: (wid) => transport.isKnownContact(wid),
       pollVoteReadbackFor: (pollWaMsgId, options) => transport.getPollVotes(pollWaMsgId, options),
     releasePollSendReceipt: (chatId, idempotencyKey, historyHoldOwner) => {

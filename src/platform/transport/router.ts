@@ -85,6 +85,7 @@ export interface TransportProviderBinding {
   linkable?: boolean | undefined;
   defaultOrder?: number | undefined;
   eventMode?: TransportProviderEventMode | undefined;
+  eagerStart?: boolean | undefined;
 }
 
 export interface TransportRouterOptions {
@@ -213,6 +214,7 @@ class TransportRouterCore {
   private readonly stoppingProviders = new Map<TransportProviderBinding, Promise<void>>();
   private readonly activeProviderInvocations = new Map<TransportProviderBinding, number>();
   private readonly lazyProviderIdleTimers = new Map<TransportProviderBinding, ReturnType<typeof setTimeout>>();
+  private readonly providerStartErrors = new Map<TransportProviderBinding, string>();
   private handlers: TransportEventHandlers = {};
 
   constructor(providers: readonly TransportProviderBinding[], options: TransportRouterOptions) {
@@ -243,8 +245,22 @@ class TransportRouterCore {
         if (this.shouldStartLazily(provider, index)) {
           continue;
         }
-        await provider.adapter.start(this.handlersForProvider(provider, index, handlers));
-        started.push(provider);
+        try {
+          await provider.adapter.start(this.handlersForProvider(provider, index, handlers));
+          this.providerStartErrors.delete(provider);
+          started.push(provider);
+        } catch (error) {
+          if (this.isIsolatedEagerFeature(provider, index)) {
+            const message = error instanceof Error ? error.message : String(error);
+            this.providerStartErrors.set(provider, message);
+            logger.warn(
+              { error, providerId: provider.id },
+              'Unable to start isolated WhatsApp feature provider; primary transport remains available'
+            );
+            continue;
+          }
+          throw error;
+        }
       }
       this.startedProviders = started;
     } catch (error) {
@@ -269,6 +285,7 @@ class TransportRouterCore {
       this.stopProvidersForShutdown()
     ]);
     this.startedProviders = [];
+    this.providerStartErrors.clear();
     this.handlers = {};
     failures.push(...results.flatMap((result) => result.status === 'rejected' ? [result.reason] : []));
     if (failures.length === 1) {
@@ -643,6 +660,18 @@ class TransportRouterCore {
       features: transportFeatureMethodNames(provider.capabilities),
       effectiveFeatures: transportFeatureMethodNames(provider.capabilities)
     };
+    const startError = this.providerStartErrors.get(provider);
+    if (startError && !this.startedProviders.includes(provider)) {
+      return {
+        providerId: provider.id as TransportProviderRuntimeId,
+        role,
+        ready: false,
+        connected: false,
+        state: 'unavailable',
+        ...providerCatalog,
+        message: startError
+      };
+    }
     if (this.shouldStartLazily(provider, index) && !this.startedProviders.includes(provider)) {
       return {
         providerId: provider.id as TransportProviderRuntimeId,
@@ -833,7 +862,14 @@ class TransportRouterCore {
   private shouldStartLazily(provider: TransportProviderBinding, index: number): boolean {
     return this.mode === 'hybrid' &&
       this.providerRole(provider, index) === 'feature' &&
+      provider.eagerStart !== true &&
       provider.eventMode !== 'full';
+  }
+
+  private isIsolatedEagerFeature(provider: TransportProviderBinding, index: number): boolean {
+    return this.mode === 'hybrid' &&
+      this.providerRole(provider, index) === 'feature' &&
+      provider.eagerStart === true;
   }
 
   private async ensureProviderStarted(provider: TransportProviderBinding): Promise<void> {
@@ -860,9 +896,13 @@ class TransportRouterCore {
     this.startingProviders.set(provider, started);
     try {
       await started;
+      this.providerStartErrors.delete(provider);
       if (!this.startedProviders.includes(provider)) {
         this.startedProviders = [...this.startedProviders, provider];
       }
+    } catch (error) {
+      this.providerStartErrors.set(provider, error instanceof Error ? error.message : String(error));
+      throw error;
     } finally {
       this.startingProviders.delete(provider);
     }
@@ -930,9 +970,13 @@ class TransportRouterCore {
     this.startingProviders.set(provider, started);
     try {
       await started;
+      this.providerStartErrors.delete(provider);
       if (!this.startedProviders.includes(provider)) {
         this.startedProviders = [...this.startedProviders, provider];
       }
+    } catch (error) {
+      this.providerStartErrors.set(provider, error instanceof Error ? error.message : String(error));
+      throw error;
     } finally {
       this.startingProviders.delete(provider);
     }
