@@ -1690,19 +1690,29 @@ describe('official.community-events command flow startup', () => {
     }
   });
 
-  it('prefers hosted calendar publication subscription URLs in event hints', async () => {
+  it('uses the authenticated Gallery calendar page in event hints', async () => {
     const rootDir = mkdtempSync(path.join(tmpdir(), 'events-command-db-'));
-    const fetchMock = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+    const fetchMock = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      if (String(url).endsWith('/protocol/openid-connect/token')) {
+        return new Response(JSON.stringify({
+          access_token: 'gallery-service-access-token',
+          token_type: 'Bearer',
+          expires_in: 300
+        }));
+      }
       const requestBody = init?.body as URLSearchParams;
       return new Response(JSON.stringify({
-        ok: true,
-        scope_id: 'scope-1',
-        calendar_id: 'events',
-        generation: Number(requestBody.get('generation')),
-        body_sha256: requestBody.get('body_sha256'),
-        subscription_url: 'https://topomare.example/plugins/local_event_calendar/feed.php?token=feed-token',
-        calendar_url: 'https://topomare.example/index.php?/calendar',
-        updated_on: '2026-07-16 21:18:54'
+        stat: 'ok',
+        result: {
+          scope_id: 'scope-1',
+          calendar_id: 'events',
+          label: requestBody.get('label'),
+          generation: Number(requestBody.get('generation')),
+          body_sha256: requestBody.get('body_sha256'),
+          calendar_url: 'https://gallery.topomare.de/calendar.php',
+          updated_on: '2026-07-16 21:18:54',
+          active: true
+        }
       }));
     });
     vi.stubGlobal('fetch', fetchMock);
@@ -1719,7 +1729,7 @@ describe('official.community-events command flow startup', () => {
           publication: {
             ...calendar.publication,
             enabled: true,
-            endpointUrl: 'https://topomare.example/ws.php?format=json&method=wabp.piwigo.calendar.publish'
+            endpointUrl: 'https://topomare.example/ws.php?method=wabp.piwigo.calendar.publish'
           }
         }]
       });
@@ -1732,7 +1742,7 @@ describe('official.community-events command flow startup', () => {
             chatId: 'announce@g.us',
             kind: 'text',
             payload: expect.objectContaining({
-              text: 'Subscribe to Events: https://topomare.example/plugins/local_event_calendar/feed.php?token=feed-token'
+              text: 'Subscribe to Events: https://gallery.topomare.de/calendar.php'
             })
           })
         ]));
@@ -4668,6 +4678,10 @@ async function createCreationHarness(
       WHATSAPP_ACCOUNT_ID: 'profile-1',
       PLUGIN_DATABASE_DIR: rootDir,
       RUNTIME_BINDING_ID: 'runtime-1',
+      TOPOMARE_OIDC_ISSUER: 'https://auth.topomare.de/realms/topomare',
+      TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_ID: 'wabp-gallery-calendar-publisher',
+      PIWIGO_CALENDAR_PUBLICATION_INTERNAL_HOST: 'topomare.example',
+      topomareWabpGalleryServiceOidcClientSecret: 'gallery-service-client-secret',
       piwigoCalendarPublicationSecret: 'test-calendar-publication-secret',
       OPERATOR_CONSOLE_PUBLIC_ORIGIN: 'https://operator.example'
     } as never,

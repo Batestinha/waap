@@ -429,7 +429,6 @@ export interface StoredCalendarPublicationStatus {
   endpointUrl?: string | undefined;
   feedId?: string | undefined;
   label?: string | undefined;
-  subscriptionUrl?: string | undefined;
   calendarUrl?: string | undefined;
   targetUpdatedAt?: string | undefined;
   lastSuccessAt?: string | undefined;
@@ -8015,12 +8014,7 @@ export function recordCalendarPublicationStatus(db: PluginDatabase, input: {
        endpoint_url = excluded.endpoint_url,
        feed_id = excluded.feed_id,
        label = excluded.label,
-       subscription_url = CASE
-         WHEN excluded.endpoint_url IS event_calendar_publication_status.endpoint_url
-          AND excluded.feed_id IS event_calendar_publication_status.feed_id
-           THEN COALESCE(excluded.subscription_url, event_calendar_publication_status.subscription_url)
-         ELSE excluded.subscription_url
-       END,
+       subscription_url = NULL,
        calendar_url = CASE
          WHEN excluded.endpoint_url IS event_calendar_publication_status.endpoint_url
           AND excluded.feed_id IS event_calendar_publication_status.feed_id
@@ -8062,7 +8056,7 @@ export function recordCalendarPublicationStatus(db: PluginDatabase, input: {
     publication?.endpointUrl || null,
     publication?.feedId || null,
     publication?.label || null,
-    publication?.subscriptionUrl || null,
+    null,
     publication?.calendarUrl || null,
     publication?.updatedAt || null,
     lastSuccessAt,
@@ -8688,7 +8682,6 @@ function calendarPublicationStatusFromRow(row: CalendarPublicationStatusRow): St
     ...(row.endpoint_url ? { endpointUrl: row.endpoint_url } : {}),
     ...(row.feed_id ? { feedId: row.feed_id } : {}),
     ...(row.label ? { label: row.label } : {}),
-    ...(row.subscription_url ? { subscriptionUrl: row.subscription_url } : {}),
     ...(row.calendar_url ? { calendarUrl: row.calendar_url } : {}),
     ...(row.target_updated_at ? { targetUpdatedAt: row.target_updated_at } : {}),
     ...(row.last_success_at ? { lastSuccessAt: row.last_success_at } : {}),

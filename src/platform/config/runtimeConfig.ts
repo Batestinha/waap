@@ -109,6 +109,11 @@ export const appConfigSchema = z.object({
   TOPOMARE_PIWIGO_GALLERY_CALLBACK_OIDC_CLIENT_ID: z.string().optional(),
   TOPOMARE_WABP_PROVIDER_NAMESPACE: z.string().optional().default(''),
   TOPOMARE_PIWIGO_PROVIDER_NAMESPACE: z.string().optional().default(''),
+  PIWIGO_WABP_CONFIG_GID: optionalGroupId,
+  PIWIGO_CALENDAR_PUBLICATION_INTERNAL_HOST: z.string().trim().optional().default('').refine(
+    (value) => value === '' || /^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?$/u.test(value),
+    'Invalid internal calendar publication host'
+  ),
   PIWIGO_CALENDAR_PUBLICATION_SECRET_FILE: z.string().optional().default(''),
   TOPOMARE_MFA_WHATSAPP_CONFIG_GID: optionalGroupId,
   TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_FILE: z.string().optional().default(''),
@@ -140,11 +145,21 @@ export const appConfigSchema = z.object({
   LOG_LEVEL: z.enum(['trace', 'debug', 'info', 'warn', 'error', 'fatal', 'silent']).default('info')
 });
 
-export type AppConfig = Omit<z.infer<typeof appConfigSchema>, 'WHATSAPP_SESSION_ID' | 'RUNTIME_BINDING_ID' | 'WA_BAILEYS_AUTH_PATH' | 'WA_BAILEYS_PASSKEY_SIGNER_MODULE'> & {
+export type AppConfig = Omit<
+  z.infer<typeof appConfigSchema>,
+  | 'WHATSAPP_SESSION_ID'
+  | 'RUNTIME_BINDING_ID'
+  | 'WA_BAILEYS_AUTH_PATH'
+  | 'WA_BAILEYS_PASSKEY_SIGNER_MODULE'
+  | 'PIWIGO_WABP_CONFIG_GID'
+  | 'PIWIGO_CALENDAR_PUBLICATION_INTERNAL_HOST'
+> & {
   WHATSAPP_SESSION_ID: string;
   RUNTIME_BINDING_ID: string;
   WA_BAILEYS_AUTH_PATH?: string | undefined;
   WA_BAILEYS_PASSKEY_SIGNER_MODULE?: string | undefined;
+  PIWIGO_WABP_CONFIG_GID?: number | undefined;
+  PIWIGO_CALENDAR_PUBLICATION_INTERNAL_HOST?: string | undefined;
   topomareWabpGalleryServiceOidcClientSecret: string;
   piwigoCalendarPublicationSecret: string;
   topomareMfaWhatsappBearerToken: string;
@@ -189,6 +204,8 @@ export const APP_CONFIG_ENV_BOOTSTRAP_KEYS = [
   'TOPOMARE_PIWIGO_GALLERY_CALLBACK_OIDC_CLIENT_ID',
   'TOPOMARE_WABP_PROVIDER_NAMESPACE',
   'TOPOMARE_PIWIGO_PROVIDER_NAMESPACE',
+  'PIWIGO_WABP_CONFIG_GID',
+  'PIWIGO_CALENDAR_PUBLICATION_INTERNAL_HOST',
   'PIWIGO_CALENDAR_PUBLICATION_SECRET_FILE',
   'TOPOMARE_MFA_WHATSAPP_CONFIG_GID',
   'TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_FILE',
@@ -214,7 +231,9 @@ export const APP_CONFIG_ENV_BOOTSTRAP_KEYS = [
 let cachedConfig: AppConfig | undefined;
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
-  cachedConfig ??= parseAppConfigEnv(loadRuntimeEnv(env).env);
+  cachedConfig ??= parseAppConfigEnv(
+    env === process.env ? loadRuntimeEnv(env).env : env
+  );
   return cachedConfig;
 }
 
@@ -226,13 +245,26 @@ export function parseAppConfigInput(input: Record<string, unknown>): AppConfig {
   const parsed = appConfigSchema.parse(input);
   const whatsAppSessionId = parsed.WHATSAPP_SESSION_ID.trim() || parsed.WHATSAPP_ACCOUNT_ID;
   const runtimeBindingId = parsed.RUNTIME_BINDING_ID.trim() || whatsAppSessionId;
+  const galleryCredentialConfigured = Boolean(
+    parsed.TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_SECRET_FILE
+    || parsed.PIWIGO_CALENDAR_PUBLICATION_SECRET_FILE
+  );
+  if (galleryCredentialConfigured && parsed.PIWIGO_WABP_CONFIG_GID === undefined) {
+    throw new Error('PIWIGO_WABP_CONFIG_GID is required with Gallery integration credential files.');
+  }
+  assertGalleryDeploymentSecretPaths(input, parsed);
+  const gallerySecretOwnerUid = galleryDeploymentSecretOwnerUid(input, parsed.NODE_ENV);
   const topomareWabpGalleryServiceOidcClientSecret = readStrictDeploymentSecretFile(
     parsed.TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_SECRET_FILE,
-    'TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_SECRET_FILE'
+    'TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_SECRET_FILE',
+    parsed.PIWIGO_WABP_CONFIG_GID,
+    gallerySecretOwnerUid
   );
   const piwigoCalendarPublicationSecret = readStrictDeploymentSecretFile(
     parsed.PIWIGO_CALENDAR_PUBLICATION_SECRET_FILE,
-    'PIWIGO_CALENDAR_PUBLICATION_SECRET_FILE'
+    'PIWIGO_CALENDAR_PUBLICATION_SECRET_FILE',
+    parsed.PIWIGO_WABP_CONFIG_GID,
+    gallerySecretOwnerUid
   );
   if (
     (
@@ -276,6 +308,14 @@ export function parseAppConfigInput(input: Record<string, unknown>): AppConfig {
   }
   const botInternalAdminToken = parsed.BOT_INTERNAL_ADMIN_TOKEN.trim()
     || readOptionalSecretFile(parsed.BOT_INTERNAL_ADMIN_TOKEN_FILE);
+  assertDistinctCalendarPublicationCredential({
+    calendarSecret: piwigoCalendarPublicationSecret,
+    calendarSecretFile: parsed.PIWIGO_CALENDAR_PUBLICATION_SECRET_FILE,
+    galleryOidcSecret: topomareWabpGalleryServiceOidcClientSecret,
+    galleryOidcSecretFile: parsed.TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_SECRET_FILE,
+    botAdminToken: botInternalAdminToken,
+    botAdminTokenFile: parsed.BOT_INTERNAL_ADMIN_TOKEN_FILE
+  });
   return {
     ...parsed,
     topomareWabpGalleryServiceOidcClientSecret,
@@ -291,6 +331,72 @@ export function parseAppConfigInput(input: Record<string, unknown>): AppConfig {
     WA_LOCAL_AUTH_PATH: parsed.WA_LOCAL_AUTH_PATH || (whatsAppSessionId ? whatsappSessionLocalAuthPath(whatsAppSessionId) : ''),
     WA_BAILEYS_AUTH_PATH: parsed.WA_BAILEYS_AUTH_PATH || (whatsAppSessionId ? whatsappSessionBaileysAuthPath(whatsAppSessionId) : '')
   };
+}
+
+function assertGalleryDeploymentSecretPaths(
+  input: Record<string, unknown>,
+  parsed: z.infer<typeof appConfigSchema>
+): void {
+  const releaseMode = String(input.WABP_RELEASE_MODE ?? process.env.WABP_RELEASE_MODE ?? '').trim();
+  if (parsed.NODE_ENV !== 'production' && releaseMode === '') {
+    return;
+  }
+  const expected = {
+    TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_SECRET_FILE:
+      '/run/piwigo-wabp/topomare-wabp-gallery-service-oidc-client-secret',
+    PIWIGO_CALENDAR_PUBLICATION_SECRET_FILE:
+      '/run/piwigo-wabp/piwigo-calendar-publication-secret'
+  } as const;
+  for (const [name, expectedPath] of Object.entries(expected)) {
+    const configured = parsed[name as keyof typeof expected];
+    if (configured && configured !== expectedPath) {
+      throw new Error(`${name} must use the exact release container path ${expectedPath}.`);
+    }
+  }
+}
+
+function galleryDeploymentSecretOwnerUid(
+  input: Record<string, unknown>,
+  nodeEnvironment: 'development' | 'test' | 'production'
+): number | undefined {
+  const releaseMode = String(
+    input.WABP_RELEASE_MODE ?? process.env.WABP_RELEASE_MODE ?? ''
+  ).trim();
+  if (!['', 'local-rehearsal', 'production'].includes(releaseMode)) {
+    throw new Error('WABP_RELEASE_MODE is invalid for Gallery integration secret ownership.');
+  }
+  return releaseMode === 'production' || (releaseMode === '' && nodeEnvironment === 'production')
+    ? 0
+    : process.getuid?.();
+}
+
+function assertDistinctCalendarPublicationCredential(input: {
+  calendarSecret: string;
+  calendarSecretFile: string;
+  galleryOidcSecret: string;
+  galleryOidcSecretFile: string;
+  botAdminToken: string;
+  botAdminTokenFile: string;
+}): void {
+  if (!input.calendarSecret) {
+    return;
+  }
+  if (!/^[A-Za-z0-9._~-]{32,256}$/u.test(input.calendarSecret)) {
+    throw new Error('PIWIGO_CALENDAR_PUBLICATION_SECRET_FILE contains invalid credential bytes.');
+  }
+  const calendarPath = input.calendarSecretFile.trim();
+  const otherPaths = [input.galleryOidcSecretFile, input.botAdminTokenFile]
+    .map((value) => value.trim())
+    .filter(Boolean);
+  if (otherPaths.includes(calendarPath)) {
+    throw new Error('PIWIGO_CALENDAR_PUBLICATION_SECRET_FILE must use a dedicated secret-file path.');
+  }
+  if (
+    (input.galleryOidcSecret && input.calendarSecret === input.galleryOidcSecret)
+    || (input.botAdminToken && input.calendarSecret === input.botAdminToken)
+  ) {
+    throw new Error('Calendar publication credential must differ from Gallery OIDC and bot-admin credentials.');
+  }
 }
 
 export function assertExplicitAccountRuntimeIdentity(env: NodeJS.ProcessEnv): void {

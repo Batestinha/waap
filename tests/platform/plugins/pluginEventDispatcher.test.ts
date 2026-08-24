@@ -12,6 +12,38 @@ import type { NormalizedMessage } from '../../../src/platform/transport/transpor
 import { identityAddressResolution } from '../../identityAddressTestDouble';
 
 describe('PluginEventDispatcher', () => {
+  it('fails closed and audits before registering hooks when runtime startup validation fails', async () => {
+    const validateRuntimeStartup = vi.fn()
+      .mockRejectedValueOnce(new Error('calendar publication credential missing'))
+      .mockResolvedValueOnce(undefined);
+    const registerHooks = vi.fn(() => ({}));
+    const audit = auditMock();
+    const dispatcher = dispatcherFor({
+      plugins: [{
+        manifest: manifest('validated.plugin', []),
+        validateRuntimeStartup,
+        registerHooks
+      }],
+      manager: managerMock({ enabled: { 'validated.plugin': true } }),
+      actionExecutor: actionExecutorMock(),
+      audit
+    });
+
+    await expect(dispatcher.initialize()).rejects.toThrow(
+      'Plugin runtime startup validation failed for validated.plugin.'
+    );
+    expect(registerHooks).not.toHaveBeenCalled();
+    expect(audit.record).toHaveBeenCalledWith({
+      action: 'plugin.runtime_startup_validation.failed',
+      targetJson: { pluginId: 'validated.plugin' },
+      metadataJson: { reason: 'calendar publication credential missing' }
+    });
+
+    await expect(dispatcher.initialize()).resolves.toBeUndefined();
+    expect(validateRuntimeStartup).toHaveBeenCalledTimes(2);
+    expect(registerHooks).toHaveBeenCalledOnce();
+  });
+
   it('exposes configured message deletion to plugin runtime contexts', async () => {
     const deleteMessage = vi.fn().mockResolvedValue(undefined);
     const dispatcher = dispatcherFor({

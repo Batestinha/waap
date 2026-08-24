@@ -192,7 +192,7 @@ describe('operator console', () => {
       apiPath: '/api/v1/operator-console/overview',
       path: '/operator-console/overview',
       mutation: 'none',
-      refreshIntervalMs: 2000
+      refreshIntervalMs: 10000
     });
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).not.toContain('overview');
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).not.toContain('audit-ops');
@@ -2845,19 +2845,26 @@ describe('operator console', () => {
     const calendarPath = path.join(repoRoot, 'account-1', 'official.community-events', 'calendar-exports', 'calendar', 'scope-1', 'events.ics');
     mkdirSync(path.dirname(calendarPath), { recursive: true });
     writeFileSync(calendarPath, 'BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n', 'utf8');
-    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (String(url).endsWith('/protocol/openid-connect/token')) {
+        return new Response(JSON.stringify({
+          access_token: 'gallery-service-access-token',
+          token_type: 'Bearer',
+          expires_in: 300
+        }));
+      }
       const requestBody = init?.body as URLSearchParams;
       return new Response(JSON.stringify({
         stat: 'ok',
         result: {
           scope_id: 'scope-1',
           calendar_id: 'events-published',
+          label: 'Events Feed',
           generation: Number(requestBody.get('generation')),
           body_sha256: requestBody.get('body_sha256'),
-          label: 'Events Feed',
-          subscription_url: 'https://receiver.example/feed.php?token=feed-token',
-          calendar_url: 'https://receiver.example/calendar',
-          updated_on: '2026-07-12 12:00:00'
+          calendar_url: 'https://gallery.topomare.de/calendar.php',
+          updated_on: '2026-07-12 12:00:00',
+          active: true
         }
       }));
     });
@@ -2873,8 +2880,8 @@ describe('operator console', () => {
             subscriptionToken: 'calendar-token',
             publication: {
               enabled: true,
-              endpointUrl: 'https://receiver.example/calendar/publish',
-              secretFieldName: 'bot_secret',
+              endpointUrl: 'https://receiver.example/ws.php?method=wabp.piwigo.calendar.publish',
+              secretFieldName: 'calendar_publication_secret',
               feedId: 'events-published',
               label: 'Events Feed'
             }
@@ -2951,21 +2958,24 @@ describe('operator console', () => {
         publication: {
           enabled: true,
           configured: true,
-          endpointUrl: 'https://receiver.example/calendar/publish',
+          endpointUrl: 'https://receiver.example/ws.php?method=wabp.piwigo.calendar.publish',
           feedId: 'events-published',
           label: 'Events Feed',
-          subscriptionUrl: 'https://receiver.example/feed.php?token=feed-token',
-          calendarUrl: 'https://receiver.example/calendar',
+          calendarUrl: 'https://gallery.topomare.de/calendar.php',
           updatedAt: '2026-07-12 12:00:00'
         }
       });
-    const publishInit = fetchMock.mock.calls[0]?.[1] as RequestInit | undefined;
+    const publicationCall = fetchMock.mock.calls.find(([url]) =>
+      String(url).includes('/ws.php?method=wabp.piwigo.calendar.publish')
+    );
+    const publishInit = publicationCall?.[1] as RequestInit | undefined;
     const publishBody = publishInit?.body as URLSearchParams;
     expect(fetchMock).toHaveBeenCalledWith(
-      'https://receiver.example/calendar/publish',
+      'https://receiver.example/ws.php?method=wabp.piwigo.calendar.publish',
       expect.objectContaining({ method: 'POST' })
     );
-    expect(publishBody.get('bot_secret')).toBe('secret');
+    expect(publishBody.get('calendar_publication_secret')).toBe('secret');
+    expect(publishBody.get('bot_secret')).toBeNull();
     expect(publishBody.get('scope_id')).toBe('scope-1');
     expect(publishBody.get('calendar_id')).toBe('events-published');
     expect(publishBody.get('label')).toBe('Events Feed');
@@ -3380,10 +3390,9 @@ describe('operator console', () => {
           enabled: true,
           configured: true,
           scopeId: 'scope-1',
-          endpointUrl: 'https://receiver.example/calendar/publish',
+          endpointUrl: 'https://receiver.example/ws.php?method=wabp.piwigo.calendar.publish',
           feedId: 'events',
           label: 'Events',
-          subscriptionUrl: 'https://receiver.example/feed.php?token=feed-token',
           calendarUrl: 'https://receiver.example/calendar',
           updatedAt: '2026-07-12 12:00:00',
           message: 'Calendar publication POST target is configured.',
@@ -3517,7 +3526,6 @@ describe('operator console', () => {
     expect(hideCalendarResponse.statusCode).toBe(200);
     expect(publishResponse.json()).toMatchObject({
       publication: {
-        subscriptionUrl: 'https://receiver.example/feed.php?token=feed-token',
         calendarUrl: 'https://receiver.example/calendar'
       }
     });
@@ -3937,8 +3945,8 @@ describe('operator console', () => {
     expect(builderHost).toContain('calendarId');
     expect(builderHost).toContain('Publish a scoped subscription feed for event subscribers.');
     expect(builderHost).toContain('Calendar title template');
-    expect(builderHost).toContain('External calendar subscriptions are unavailable');
-    expect(builderHost).toContain('future scoped machine capability');
+    expect(builderHost).toContain('Private subscription links are issued in Gallery');
+    expect(builderHost).toContain('Each centrally authorized Gallery user obtains and rotates their own revocable subscription link');
     expect(builderHost).toContain('Generated ICS');
     expect(builderHost).toContain('Events in feed');
     expect(builderHost).toContain('Local file updated');
@@ -3956,7 +3964,7 @@ describe('operator console', () => {
     expect(builderHost).not.toContain('<Statistic title="Scheduled"');
     expect(builderHost).toContain('Publication POST URL');
     expect(builderHost).toContain('Published feed ID');
-    expect(builderHost).toContain('dedicated file-backed deployment calendar secret');
+    expect(builderHost).toContain('dedicated file-backed receiver credential');
     expect(builderHost).not.toContain('<span>Shared secret</span>');
     expect(builderHost).toContain('Publish now');
     expect(builderHost).toContain('Last successful push');
@@ -6822,13 +6830,14 @@ function appConfig(input: {
     WHATSAPP_ACCOUNT_ID: input.WHATSAPP_ACCOUNT_ID,
     PLUGIN_DATABASE_DIR: input.PLUGIN_DATABASE_DIR ?? makeTempDir(),
     PIWIGO_GALLERY_DEFAULT_BASE_URL: input.PIWIGO_GALLERY_DEFAULT_BASE_URL ?? '',
-    TOPOMARE_OIDC_ISSUER: '',
-    TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_ID: '',
+    TOPOMARE_OIDC_ISSUER: 'https://auth.topomare.de/realms/topomare',
+    TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_ID: 'wabp-gallery-calendar-publisher',
     TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_SECRET_FILE: '',
     TOPOMARE_WABP_PROVIDER_NAMESPACE: '',
     TOPOMARE_PIWIGO_PROVIDER_NAMESPACE: '',
     PIWIGO_CALENDAR_PUBLICATION_SECRET_FILE: '',
-    topomareWabpGalleryServiceOidcClientSecret: '',
+    PIWIGO_CALENDAR_PUBLICATION_INTERNAL_HOST: 'receiver.example',
+    topomareWabpGalleryServiceOidcClientSecret: 'gallery-service-client-secret',
     piwigoCalendarPublicationSecret: input.piwigoCalendarPublicationSecret ?? '',
     APP_BASE_URL: 'http://localhost:3000',
     BOT_INTERNAL_ADMIN_TOKEN: '',

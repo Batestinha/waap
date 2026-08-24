@@ -97,7 +97,7 @@ describe('official.community-events durable calendar-hint recovery', () => {
         generation: 1,
         attempted: true,
         ok: true,
-        endpointUrl: 'https://calendar.example/publish',
+        endpointUrl: 'https://calendar.example/ws.php?method=wabp.piwigo.calendar.publish',
         feedId: 'events',
         label: 'Events',
         updatedAt: '2026-08-15T12:01:00.000Z'
@@ -136,7 +136,7 @@ describe('official.community-events durable calendar-hint recovery', () => {
     expect(sendText).toHaveBeenCalledOnce();
     expect(sendText).toHaveBeenCalledWith(
       'announce@g.us',
-      'Calendar: https://calendar.example/events.ics?token=hosted-token',
+      'Calendar: https://gallery.topomare.de/calendar.php',
       { idempotencyKey: `community-events:calendar_hint:${fixture.event.id}:initial` }
     );
     expect(getEventAnnouncementDeliveryClaim(
@@ -331,7 +331,7 @@ describe('official.community-events durable calendar-hint recovery', () => {
       'initial'
     )).toMatchObject({
       status: 'uncertain',
-      text: 'Calendar: https://calendar.example/events.ics?token=hosted-token',
+      text: 'Calendar: https://gallery.topomare.de/calendar.php',
       idempotencyKey: `community-events:calendar_hint:${fixture.event.id}:initial`
     });
 
@@ -354,11 +354,11 @@ describe('official.community-events durable calendar-hint recovery', () => {
     expect(sendText).toHaveBeenCalledTimes(2);
     expect(sendText.mock.calls.map(([, text, options]) => ({ text, options }))).toEqual([
       {
-        text: 'Calendar: https://calendar.example/events.ics?token=hosted-token',
+        text: 'Calendar: https://gallery.topomare.de/calendar.php',
         options: { idempotencyKey: `community-events:calendar_hint:${fixture.event.id}:initial` }
       },
       {
-        text: 'Calendar: https://calendar.example/events.ics?token=hosted-token',
+        text: 'Calendar: https://gallery.topomare.de/calendar.php',
         options: { idempotencyKey: `community-events:calendar_hint:${fixture.event.id}:initial` }
       }
     ]);
@@ -441,7 +441,7 @@ async function recoveryFixture(): Promise<RecoveryFixture> {
       publication: {
         ...calendar.publication,
         enabled: true,
-        endpointUrl: 'https://calendar.example/publish'
+        endpointUrl: 'https://calendar.example/ws.php?method=wabp.piwigo.calendar.publish'
       }
     }],
     eventProfiles: [{
@@ -524,10 +524,10 @@ function recordHealthyPublication(fixture: RecoveryFixture): void {
       generation: 1,
       attempted: true,
       ok: true,
-      endpointUrl: 'https://calendar.example/publish',
+      endpointUrl: 'https://calendar.example/ws.php?method=wabp.piwigo.calendar.publish',
       feedId: 'events',
       label: 'Events',
-      subscriptionUrl: 'https://calendar.example/events.ics?token=hosted-token',
+      calendarUrl: 'https://gallery.topomare.de/calendar.php',
       updatedAt: '2026-08-15T12:01:00.000Z'
     }
   });
@@ -545,7 +545,7 @@ function recordUnhealthyPublication(fixture: RecoveryFixture): void {
       generation: 2,
       attempted: true,
       ok: false,
-      endpointUrl: 'https://calendar.example/publish',
+      endpointUrl: 'https://calendar.example/ws.php?method=wabp.piwigo.calendar.publish',
       feedId: 'events',
       label: 'Events',
       error: 'receiver unavailable'

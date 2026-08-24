@@ -396,7 +396,6 @@ function publicationOutcomeFromStored(
     endpointUrl: status.endpointUrl ?? '',
     feedId: status.feedId ?? status.calendarId,
     label: status.label ?? status.calendarId,
-    ...(status.subscriptionUrl ? { subscriptionUrl: status.subscriptionUrl } : {}),
     ...(status.calendarUrl ? { calendarUrl: status.calendarUrl } : {}),
     ...(status.targetUpdatedAt ? { updatedAt: status.targetUpdatedAt } : {}),
     ...(status.lastError ? { error: status.lastError } : {})

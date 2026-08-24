@@ -208,7 +208,7 @@ export async function sendEventCalendarHint(input: {
         tokenConfigured: Boolean(calendar.subscriptionToken.trim()),
         runtimeBindingIdConfigured: Boolean(runtime.config.RUNTIME_BINDING_ID.trim()),
         operatorConsolePublicOriginConfigured: Boolean(origin),
-        hostedPublicationConfigured: Boolean(publicationStatus?.subscriptionUrl)
+        hostedPublicationConfigured: Boolean(publicationStatus?.calendarUrl)
       });
       return 'skipped';
     }
@@ -357,13 +357,19 @@ export function resolveEventCalendarHintSubscriptionUrl(input: {
   config: OfficialPluginCommandRuntime['config'];
   scopeId: string;
   calendar: Pick<EventCalendarResource, 'id' | 'subscriptionToken'>;
-  publicationStatus?: Pick<StoredCalendarPublicationStatus, 'ok' | 'subscriptionUrl'> | undefined;
+  publicationStatus?: Pick<
+    StoredCalendarPublicationStatus,
+    'publicationEnabled' | 'ok' | 'calendarUrl'
+  > | undefined;
 }): string {
-  const hostedSubscriptionUrl = input.publicationStatus?.ok === true
-    ? input.publicationStatus.subscriptionUrl?.trim() ?? ''
+  const hostedGalleryCalendarUrl = input.publicationStatus?.ok === true
+    ? input.publicationStatus.calendarUrl?.trim() ?? ''
     : '';
-  if (hostedSubscriptionUrl) {
-    return hostedSubscriptionUrl;
+  if (hostedGalleryCalendarUrl) {
+    return hostedGalleryCalendarUrl;
+  }
+  if (input.publicationStatus?.publicationEnabled) {
+    return '';
   }
   return botHostedEventCalendarSubscriptionUrl({
     config: input.config,

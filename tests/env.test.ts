@@ -142,6 +142,7 @@ describe('runtime env loading', () => {
       [
         'DATABASE_URL=postgresql://user:pass@localhost:5432/bot_a',
         'REDIS_URL=redis://localhost:6379/2',
+        'WHATSAPP_ACCOUNT_ID=bot-a',
         'SECRET_ENCRYPTION_KEY=test-secret-key-material',
         'PLUGIN_REGISTRY_INDEX_PATHS=./registry-a.json, https://registry.example.test/index.json',
         'PLUGIN_ALLOW_LOCAL_DEV=true'
@@ -166,6 +167,7 @@ describe('runtime env loading', () => {
       [
         'DATABASE_URL=postgresql://user:pass@localhost:5432/bot_a',
         'REDIS_URL=redis://localhost:6379/2',
+        'WHATSAPP_ACCOUNT_ID=bot-a',
         'SECRET_ENCRYPTION_KEY=test-secret-key-material',
         'PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium',
         'PUPPETEER_ARGS=--no-sandbox, --disable-setuid-sandbox'
@@ -182,15 +184,17 @@ describe('runtime env loading', () => {
     const serviceSecretPath = path.join(dir, 'gallery-service-secret');
     const calendarSecretPath = path.join(dir, 'calendar-publication-secret');
     writeFileSync(serviceSecretPath, 'gallery-service-secret-from-file\n');
-    writeFileSync(calendarSecretPath, 'calendar-secret-from-file\n');
-    chmodSync(serviceSecretPath, 0o640);
-    chmodSync(calendarSecretPath, 0o400);
+    writeFileSync(calendarSecretPath, 'calendar-publication-secret-from-file-20260824\n');
+    chmodSync(serviceSecretPath, 0o440);
+    chmodSync(calendarSecretPath, 0o440);
     writeFileSync(
       path.join(dir, '.env'),
       [
         'DATABASE_URL=postgresql://user:pass@localhost:5432/bot_a',
         'REDIS_URL=redis://localhost:6379/2',
+        'WHATSAPP_ACCOUNT_ID=bot-a',
         'SECRET_ENCRYPTION_KEY=test-secret-key-material',
+        `PIWIGO_WABP_CONFIG_GID=${process.getgid?.() ?? 0}`,
         'PIWIGO_GALLERY_DEFAULT_BASE_URL=https://gallery.topomare.de',
         'TOPOMARE_OIDC_ISSUER=https://id.topomare.de/realms/topomare',
         'TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_ID=topomare-wabp-gallery-service',
@@ -207,7 +211,7 @@ describe('runtime env loading', () => {
     expect(config.TOPOMARE_WABP_PROVIDER_NAMESPACE).toBe('wabp-production');
     expect(config.TOPOMARE_PIWIGO_PROVIDER_NAMESPACE).toBe('piwigo-production');
     expect(config.topomareWabpGalleryServiceOidcClientSecret).toBe('gallery-service-secret-from-file');
-    expect(config.piwigoCalendarPublicationSecret).toBe('calendar-secret-from-file');
+    expect(config.piwigoCalendarPublicationSecret).toBe('calendar-publication-secret-from-file-20260824');
   });
 
   it('rejects a world-readable Gallery service secret file', () => {
@@ -218,6 +222,7 @@ describe('runtime env loading', () => {
 
     expect(() => loadConfig({
       ...baseEnv(),
+      PIWIGO_WABP_CONFIG_GID: String(process.getgid?.() ?? 0),
       TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_SECRET_FILE: secretPath
     })).toThrow('TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_SECRET_FILE is configured but its secret file is unavailable or unsafe.');
   });
@@ -232,6 +237,7 @@ describe('runtime env loading', () => {
 
     expect(() => loadConfig({
       ...baseEnv(),
+      PIWIGO_WABP_CONFIG_GID: String(process.getgid?.() ?? 0),
       PIWIGO_CALENDAR_PUBLICATION_SECRET_FILE: linkPath
     })).toThrow('PIWIGO_CALENDAR_PUBLICATION_SECRET_FILE is configured but its secret file is unavailable or unsafe.');
   });
@@ -245,6 +251,7 @@ describe('runtime env loading', () => {
       [
         'DATABASE_URL=postgresql://user:pass@localhost:5432/bot_a',
         'REDIS_URL=redis://localhost:6379/2',
+        'WHATSAPP_ACCOUNT_ID=bot-a',
         'SECRET_ENCRYPTION_KEY=test-secret-key-material',
         'BOT_INTERNAL_ADMIN_TOKEN=',
         `BOT_INTERNAL_ADMIN_TOKEN_FILE=${tokenPath}`
@@ -621,6 +628,10 @@ function baseEnv(): NodeJS.ProcessEnv {
     APP_PORT: '3210',
     APP_BASE_URL: 'http://localhost:3210',
     SECRET_ENCRYPTION_KEY: 'test-secret-key-material',
+    TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_SECRET_FILE: '',
+    PIWIGO_CALENDAR_PUBLICATION_SECRET_FILE: '',
+    PIWIGO_CALENDAR_PUBLICATION_INTERNAL_HOST: '',
+    PIWIGO_WABP_CONFIG_GID: '',
     LOG_LEVEL: 'silent'
   };
 }

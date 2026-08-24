@@ -219,7 +219,10 @@ describe('official.community-events authoritative calendar publication', () => {
       releaseFirstPost = resolve;
     });
     const postedBodies: string[] = [];
-    const fetchMock = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+    const fetchMock = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      if (isOidcTokenRequest(url)) {
+        return oidcTokenResponse();
+      }
       const requestBody = init?.body;
       expect(requestBody).toBeInstanceOf(URLSearchParams);
       postedBodies.push((requestBody as URLSearchParams).get('ics_body') ?? '');
@@ -258,7 +261,7 @@ describe('official.community-events authoritative calendar publication', () => {
     releaseFirstPost();
     await Promise.all([firstWriter, secondWriter]);
 
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(postedBodies).toHaveLength(2);
     expect(postedBodies[0]).toContain('old-generation-description');
     expect(postedBodies[0]).not.toContain('new-generation-description');
     expect(postedBodies[1]).toContain('new-generation-description');
@@ -302,7 +305,10 @@ describe('official.community-events authoritative calendar publication', () => {
     }));
     const config = publicationConfig();
     const requests: URLSearchParams[] = [];
-    const fetchMock = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+    const fetchMock = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      if (isOidcTokenRequest(url)) {
+        return oidcTokenResponse();
+      }
       const requestBody = new URLSearchParams((init?.body as URLSearchParams).toString());
       requests.push(requestBody);
       if (requests.length === 1) {
@@ -334,7 +340,7 @@ describe('official.community-events authoritative calendar publication', () => {
       requestGeneration: false
     })).resolves.toMatchObject({ ok: true });
 
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(requests).toHaveLength(2);
     expect(requests[1]!.get('generation')).toBe(requests[0]!.get('generation'));
     expect(requests[1]!.get('body_sha256')).toBe(requests[0]!.get('body_sha256'));
     expect(requests[1]!.get('ics_body')).toBe(requests[0]!.get('ics_body'));
@@ -369,7 +375,10 @@ describe('official.community-events authoritative calendar publication', () => {
     }));
     const config = deploymentPublicationConfig();
     const requests: URLSearchParams[] = [];
-    vi.stubGlobal('fetch', vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      if (isOidcTokenRequest(url)) {
+        return oidcTokenResponse();
+      }
       const requestBody = new URLSearchParams((init?.body as URLSearchParams).toString());
       requests.push(requestBody);
       if (requests.length === 1) {
@@ -397,8 +406,9 @@ describe('official.community-events authoritative calendar publication', () => {
     })).resolves.toMatchObject({ ok: true });
 
     expect(requests).toHaveLength(2);
-    expect(requests[0]!.get('bot_secret')).toBe('old-deployment-secret');
-    expect(requests[1]!.get('bot_secret')).toBe('current-deployment-secret');
+    expect(requests[0]!.get('calendar_publication_secret')).toBe('old-deployment-secret');
+    expect(requests[1]!.get('calendar_publication_secret')).toBe('current-deployment-secret');
+    expect(requests[0]!.get('bot_secret')).toBeNull();
     expect(requests[1]!.get('generation')).toBe(requests[0]!.get('generation'));
     expect(requests[1]!.get('body_sha256')).toBe(requests[0]!.get('body_sha256'));
     expect(requests[1]!.get('ics_body')).toBe(requests[0]!.get('ics_body'));
@@ -446,9 +456,14 @@ describe('official.community-events authoritative calendar publication', () => {
     const firstPostRelease = new Promise<void>((resolve) => {
       releaseFirstPost = resolve;
     });
-    const fetchMock = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+    let publicationCalls = 0;
+    const fetchMock = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      if (isOidcTokenRequest(url)) {
+        return oidcTokenResponse();
+      }
       const requestBody = init?.body as URLSearchParams;
-      if (fetchMock.mock.calls.length === 1) {
+      publicationCalls += 1;
+      if (publicationCalls === 1) {
         markFirstPostStarted();
         await firstPostRelease;
       }
@@ -475,7 +490,7 @@ describe('official.community-events authoritative calendar publication', () => {
     await expect(staleWriter).rejects.toThrow(
       'Calendar publication configuration changed for scope-target/events; reload the effective configuration before retrying.'
     );
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(publicationCalls).toBe(1);
     const dirtyState = getEventCalendarPublicationGeneration(firstDb, 'scope-target', 'events');
     expect(dirtyState).toMatchObject({
       requestedConfigFingerprint: newerFingerprint,
@@ -491,7 +506,7 @@ describe('official.community-events authoritative calendar publication', () => {
     })).rejects.toThrow(
       'Calendar publication configuration changed for scope-target/events; reload the effective configuration before retrying.'
     );
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(publicationCalls).toBe(1);
     expect(getEventCalendarPublicationGeneration(firstDb, 'scope-target', 'events'))
       .toMatchObject({ requestedConfigFingerprint: newerFingerprint });
 
@@ -503,7 +518,7 @@ describe('official.community-events authoritative calendar publication', () => {
       calendarId: 'events',
       requestGeneration: false
     })).resolves.toMatchObject({ ok: true });
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(publicationCalls).toBe(2);
   });
 
   it('backfills existing assigned calendar feeds into fenced recovery during migration 029', async () => {
@@ -621,7 +636,10 @@ describe('official.community-events authoritative calendar publication', () => {
     const fetchStarted = new Promise<void>((resolve) => {
       markFetchStarted = resolve;
     });
-    vi.stubGlobal('fetch', vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      if (isOidcTokenRequest(url)) {
+        return oidcTokenResponse();
+      }
       requestBody = new URLSearchParams((init?.body as URLSearchParams).toString());
       markFetchStarted();
       return new Promise<Response>((resolve) => {
@@ -752,10 +770,12 @@ function calendarPublicationResponse(requestBody: URLSearchParams, updatedAt: st
     result: {
       scope_id: 'scope-target',
       calendar_id: 'events',
+      label: requestBody.get('label'),
       generation: Number(requestBody.get('generation')),
       body_sha256: requestBody.get('body_sha256'),
-      subscription_url: 'https://calendar.example/events.ics',
-      updated_on: updatedAt
+      calendar_url: 'https://gallery.topomare.de/calendar.php',
+      updated_on: updatedAt,
+      active: true
     }
   }), { status: 200, headers: { 'content-type': 'application/json' } });
 }
@@ -863,7 +883,7 @@ function publicationConfig(): ReturnType<typeof parseEventsConfig> {
       publication: {
         ...calendar.publication,
         enabled: true,
-        endpointUrl: 'https://calendar.example/publish'
+        endpointUrl: 'https://calendar.example/ws.php?method=wabp.piwigo.calendar.publish'
       }
     }))
   });
@@ -880,6 +900,22 @@ function testAppConfig(
   return {
     PLUGIN_DATABASE_DIR: rootDir,
     WHATSAPP_ACCOUNT_ID: 'account-1',
+    TOPOMARE_OIDC_ISSUER: 'https://auth.topomare.de/realms/topomare',
+    TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_ID: 'wabp-gallery-calendar-publisher',
+    PIWIGO_CALENDAR_PUBLICATION_INTERNAL_HOST: 'calendar.example',
+    topomareWabpGalleryServiceOidcClientSecret: 'gallery-service-client-secret',
     piwigoCalendarPublicationSecret: calendarPublicationSecret
   } as AppConfig;
+}
+
+function isOidcTokenRequest(url: string | URL | Request): boolean {
+  return String(url).endsWith('/protocol/openid-connect/token');
+}
+
+function oidcTokenResponse(): Response {
+  return new Response(JSON.stringify({
+    access_token: 'gallery-service-access-token',
+    token_type: 'Bearer',
+    expires_in: 300
+  }), { status: 200, headers: { 'content-type': 'application/json' } });
 }

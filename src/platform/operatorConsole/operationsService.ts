@@ -3093,7 +3093,7 @@ export class OperatorConsoleOperationsService {
       runtimeBindingId,
       feedId: outcome.feedId,
       endpointUrl: publication.endpointUrl,
-      subscriptionUrl: publication.subscriptionUrl
+      calendarUrl: publication.calendarUrl
     });
     const token = calendar.subscriptionToken.trim();
     return {
@@ -4119,7 +4119,6 @@ export class OperatorConsoleOperationsService {
       endpointUrl: string;
       feedId: string;
       label: string;
-      subscriptionUrl: string;
       calendarUrl: string;
       updatedAt: string;
       error: string;
@@ -4135,7 +4134,6 @@ export class OperatorConsoleOperationsService {
       endpointUrl: published.endpointUrl ?? target.endpointUrl,
       feedId: published.feedId ?? target.feedId,
       label: published.label ?? target.label,
-      subscriptionUrl: published.subscriptionUrl ?? '',
       calendarUrl: published.calendarUrl ?? target.calendarUrl,
       updatedAt: published.updatedAt ?? '',
       lastSuccessAt: published.lastSuccessAt ?? '',
@@ -5258,7 +5256,6 @@ function publicationStateFromStored(status: StoredCalendarPublicationStatus | un
   endpointUrl: string;
   feedId: string;
   label: string;
-  subscriptionUrl: string;
   calendarUrl: string;
   updatedAt: string;
   error: string;
@@ -5273,7 +5270,6 @@ function publicationStateFromStored(status: StoredCalendarPublicationStatus | un
     ...(status.endpointUrl ? { endpointUrl: status.endpointUrl } : {}),
     ...(status.feedId ? { feedId: status.feedId } : {}),
     ...(status.label ? { label: status.label } : {}),
-    ...(status.subscriptionUrl ? { subscriptionUrl: status.subscriptionUrl } : {}),
     ...(status.calendarUrl ? { calendarUrl: status.calendarUrl } : {}),
     ...(updatedAt ? { updatedAt } : {}),
     ...(status.lastError ? { error: status.lastError } : {}),

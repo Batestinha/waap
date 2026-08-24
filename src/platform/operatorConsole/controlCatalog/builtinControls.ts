@@ -417,6 +417,7 @@ export const builtinControls: ControlDescriptor[] = [
   internalBootstrapEnv({ key: 'TOPOMARE_PIWIGO_GALLERY_CALLBACK_OIDC_CLIENT_ID', reason: 'Exact Piwigo service client accepted only by the Gallery callback receiver.', order: 965 }),
   internalBootstrapEnv({ key: 'TOPOMARE_WABP_PROVIDER_NAMESPACE', reason: 'Stable Topomare provider namespace assigned to this WABP deployment.', order: 966 }),
   internalBootstrapEnv({ key: 'TOPOMARE_PIWIGO_PROVIDER_NAMESPACE', reason: 'Stable Topomare provider namespace expected from the target Piwigo deployment.', order: 967 }),
+  internalBootstrapEnv({ key: 'PIWIGO_CALENDAR_PUBLICATION_INTERNAL_HOST', reason: 'Exact private Piwigo hostname allowed for calendar publication requests.', order: 967.5 }),
   internalBootstrapEnv({ key: 'PIWIGO_CALENDAR_PUBLICATION_SECRET_FILE', reason: 'Absolute file containing the dedicated hosted-calendar publication secret.', order: 968 }),
   internalRuntimeBindingConfig({ key: 'TOPOMARE_MFA_WHATSAPP_CONFIG_GID', reason: 'Dedicated supplemental group selected and attested by the WABP MFA sender release workflow.', order: 969, schema: { type: 'number', min: 1 } }),
   internalRuntimeBindingConfig({ key: 'TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_FILE', reason: 'Exact receiver-only container bearer path selected and attested as one paired release setting.', order: 970, schema: { type: 'string', format: 'path' } }),

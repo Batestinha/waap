@@ -1762,7 +1762,6 @@ function EventsProfileCalendarSubscription(props: {
         const publication = asRecord(data.publication);
         const publicationEnabled = publication.enabled === true;
         const publicationConfigured = publication.configured === true;
-        const publicationSubscriptionUrl = stringValue(publication.subscriptionUrl);
         const publicationCalendarUrl = stringValue(publication.calendarUrl);
         const publicationFeedId = stringValue(publication.feedId);
         const publicationLabel = stringValue(publication.label);
@@ -1786,8 +1785,8 @@ function EventsProfileCalendarSubscription(props: {
                 <Alert
                   type="warning"
                   showIcon
-                  message="External calendar subscriptions are unavailable"
-                  description="Every operator-console API requires the sole-owner browser session. A future scoped machine capability is required before external subscribers can access generated calendars."
+                  message="Private subscription links are issued in Gallery"
+                  description="The WABP export is owner-private. Each centrally authorized Gallery user obtains and rotates their own revocable subscription link on the Gallery calendar page."
                 />
                 <Descriptions bordered size="small" column={1}>
                   <Descriptions.Item label="Export"><StatusTag value={data.enabled ? 'enabled' : 'disabled'} /></Descriptions.Item>
@@ -1821,7 +1820,7 @@ function EventsProfileCalendarSubscription(props: {
                     <span>Publication POST URL</span>
                     <Input
                       disabled={!props.calendar.publication.enabled}
-                      placeholder="https://example.test/calendar/publish"
+                      placeholder="http://gallery-runtime.internal.example.test/ws.php?method=wabp.piwigo.calendar.publish"
                       value={props.calendar.publication.endpointUrl}
                       onChange={(event) => props.onCalendarChanged({
                         publication: { ...props.calendar.publication, endpointUrl: event.target.value }
@@ -1834,22 +1833,8 @@ function EventsProfileCalendarSubscription(props: {
                   <Alert
                     type="info"
                     showIcon
-                    message="The publisher uses the dedicated file-backed deployment calendar secret. No secret is stored in this calendar configuration."
+                    message="The publisher uses the fixed calendar_publication_secret field, a dedicated file-backed receiver credential, and the Topomare Gallery service bearer. No secret is stored in this calendar configuration."
                   />
-                  <label className="events-field">
-                    <span>Secret field</span>
-                    <Input
-                      disabled={!props.calendar.publication.enabled}
-                      placeholder="bot_secret"
-                      value={props.calendar.publication.secretFieldName}
-                      onChange={(event) => props.onCalendarChanged({
-                        publication: { ...props.calendar.publication, secretFieldName: event.target.value }
-                      })}
-                      onBlur={(event) => void props.onCalendarSaved({
-                        publication: { ...props.calendar.publication, secretFieldName: event.target.value }
-                      })}
-                    />
-                  </label>
                   <label className="events-field">
                     <span>Published feed ID</span>
                     <Input
@@ -1883,7 +1868,7 @@ function EventsProfileCalendarSubscription(props: {
                   <Descriptions.Item label="Feed scope">{publicationEnabled ? props.scopeId : 'Disabled'}</Descriptions.Item>
                   <Descriptions.Item label="Feed ID">{publicationEnabled ? publicationFeedId || 'Use calendar ID' : 'Disabled'}</Descriptions.Item>
                   <Descriptions.Item label="Feed label">{publicationEnabled ? publicationLabel || 'Use calendar label' : 'Disabled'}</Descriptions.Item>
-                  <Descriptions.Item label="Subscription URL">{publicationSubscriptionUrl || 'No published subscription URL'}</Descriptions.Item>
+                  <Descriptions.Item label="Gallery calendar">{publicationCalendarUrl || 'No authenticated Gallery calendar page'}</Descriptions.Item>
                   {publicationUpdatedAt ? <Descriptions.Item label="Last publish">{publicationUpdatedAt}</Descriptions.Item> : null}
                   {publicationLastSuccessAt ? <Descriptions.Item label="Last successful push">{publicationLastSuccessAt}</Descriptions.Item> : null}
                   {publicationLastErrorAt ? <Descriptions.Item label="Last push error time">{publicationLastErrorAt}</Descriptions.Item> : null}
@@ -1894,7 +1879,6 @@ function EventsProfileCalendarSubscription(props: {
                   <Button type={publicationEnabled && publicationConfigured ? 'primary' : 'default'} icon={<Upload size={15} />} loading={publishing} disabled={!publicationEnabled || !publicationConfigured} onClick={() => void publishCalendar()}>
                     Publish now
                   </Button>
-                  <Button disabled={!publicationSubscriptionUrl} icon={<Copy size={15} />} onClick={() => void copyToClipboard(publicationSubscriptionUrl, message.success, message.error)}>Copy subscription URL</Button>
                   <Button disabled={!publicationCalendarUrl} {...(publicationCalendarUrl ? { href: publicationCalendarUrl, target: '_blank', rel: 'noreferrer' } : {})} icon={<ExternalLink size={15} />}>Open hosted calendar</Button>
                 </Space>
               </section>
@@ -5072,7 +5056,7 @@ function eventCalendarDraftFromRecord(calendar: JsonRecord): EventCalendarDraft 
     publication: {
       enabled: publication.enabled === true,
       endpointUrl: stringValue(publication.endpointUrl, fallback.publication.endpointUrl),
-      secretFieldName: stringValue(publication.secretFieldName, fallback.publication.secretFieldName),
+      secretFieldName: 'calendar_publication_secret',
       feedId: stringValue(publication.feedId, fallback.publication.feedId),
       label: stringValue(publication.label, fallback.publication.label),
       calendarUrl: stringValue(publication.calendarUrl, fallback.publication.calendarUrl)
@@ -5091,7 +5075,7 @@ function eventCalendarRecordFromDraft(calendar: EventCalendarDraft): JsonRecord 
     publication: {
       enabled: calendar.publication.enabled,
       endpointUrl: calendar.publication.endpointUrl.trim(),
-      secretFieldName: calendar.publication.secretFieldName.trim() || 'bot_secret',
+      secretFieldName: 'calendar_publication_secret',
       feedId: calendar.publication.feedId.trim(),
       label: calendar.publication.label.trim(),
       calendarUrl: calendar.publication.calendarUrl.trim()
@@ -5512,7 +5496,7 @@ function defaultEventCalendarDraft(id: string, label: string): EventCalendarDraf
     publication: {
       enabled: false,
       endpointUrl: '',
-      secretFieldName: 'bot_secret',
+      secretFieldName: 'calendar_publication_secret',
       feedId: '',
       label: '',
       calendarUrl: ''
@@ -6359,8 +6343,8 @@ function validateEventCalendarDraft(calendar: EventCalendarDraft): void {
   if (calendar.publication.feedId.trim() && !/^[a-z][a-z0-9-]*$/.test(calendar.publication.feedId.trim())) {
     throw new Error('Published feed ID must start with a lowercase letter and contain only lowercase letters, numbers, and hyphens.');
   }
-  if (calendar.publication.secretFieldName.trim() && !/^[A-Za-z_][A-Za-z0-9_.-]*$/.test(calendar.publication.secretFieldName.trim())) {
-    throw new Error('Secret field must start with a letter or underscore and contain only letters, numbers, dots, underscores, or hyphens.');
+  if (calendar.publication.secretFieldName !== 'calendar_publication_secret') {
+    throw new Error('Calendar publication uses the fixed calendar_publication_secret receiver field.');
   }
   for (const [label, value] of [
     ['Publication POST URL', calendar.publication.endpointUrl],
@@ -6372,6 +6356,23 @@ function validateEventCalendarDraft(calendar: EventCalendarDraft): void {
       } catch {
         throw new Error(`${label} must be a valid URL.`);
       }
+    }
+  }
+  if (calendar.publication.endpointUrl.trim()) {
+    const endpoint = new URL(calendar.publication.endpointUrl.trim());
+    const queryKeys = [...endpoint.searchParams.keys()].sort();
+    if (
+      !['http:', 'https:'].includes(endpoint.protocol)
+      || endpoint.username !== ''
+      || endpoint.password !== ''
+      || endpoint.port !== ''
+      || endpoint.pathname !== '/ws.php'
+      || endpoint.hash !== ''
+      || queryKeys.length !== 1
+      || queryKeys[0] !== 'method'
+      || endpoint.searchParams.get('method') !== 'wabp.piwigo.calendar.publish'
+    ) {
+      throw new Error('Publication POST URL must use the exact /ws.php?method=wabp.piwigo.calendar.publish route.');
     }
   }
 }

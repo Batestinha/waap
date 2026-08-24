@@ -190,7 +190,7 @@ const eventCalendarResourceObjectSchema = z.object({
   publication: z.object({
     enabled: z.boolean().default(false),
     endpointUrl: z.string().trim().url().or(z.literal('')).default(''),
-    secretFieldName: z.string().trim().regex(/^[A-Za-z_][A-Za-z0-9_.-]*$/).or(z.literal('')).default('bot_secret'),
+    secretFieldName: z.literal('calendar_publication_secret').default('calendar_publication_secret'),
     feedId: z.string().trim().regex(/^[a-z][a-z0-9-]*$/).or(z.literal('')).default(''),
     label: z.string().trim().default(''),
     calendarUrl: z.string().trim().url().or(z.literal('')).default('')
@@ -547,7 +547,7 @@ export const defaultEventsCalendarResource: EventCalendarResource = {
   publication: {
     enabled: false,
     endpointUrl: '',
-    secretFieldName: 'bot_secret',
+    secretFieldName: 'calendar_publication_secret',
     feedId: '',
     label: '',
     calendarUrl: ''
@@ -609,6 +609,14 @@ const eventsConfigObjectSchema = z.object({
       return;
     }
     const endpointUrl = normalizedCalendarPublicationEndpoint(calendar.publication.endpointUrl);
+    if (endpointUrl && !isExactCalendarPublicationEndpoint(endpointUrl)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'calendar publication endpoint must use exact /ws.php?method=wabp.piwigo.calendar.publish path and query',
+        path: ['calendars', index, 'publication', 'endpointUrl']
+      });
+      return;
+    }
     const feedId = calendar.publication.feedId || calendar.id;
     const targetKey = JSON.stringify([endpointUrl, feedId]);
     if (publicationTargets.has(targetKey)) {
@@ -638,6 +646,20 @@ function normalizedCalendarPublicationEndpoint(endpointUrl: string): string {
     return '';
   }
   return new URL(endpointUrl).toString();
+}
+
+function isExactCalendarPublicationEndpoint(endpointUrl: string): boolean {
+  const url = new URL(endpointUrl);
+  const keys = [...url.searchParams.keys()].sort();
+  return ['http:', 'https:'].includes(url.protocol)
+    && url.username === ''
+    && url.password === ''
+    && url.port === ''
+    && url.pathname === '/ws.php'
+    && url.hash === ''
+    && keys.length === 1
+    && keys[0] === 'method'
+    && url.searchParams.get('method') === 'wabp.piwigo.calendar.publish';
 }
 
 export const eventsConfigSchema = z.preprocess(normalizeEventsConfigInput, eventsConfigObjectSchema);
@@ -817,12 +839,28 @@ function normalizeEventsConfigInput(input: unknown): unknown {
   if (!isRecord(input)) {
     return input;
   }
-  if (!Array.isArray(input.eventProfiles)) {
-    return input;
-  }
   return {
     ...input,
-    eventProfiles: input.eventProfiles.map((profile) => normalizeEventProfileInput(profile))
+    ...(Array.isArray(input.calendars)
+      ? { calendars: input.calendars.map((calendar) => normalizeEventCalendarResourceInput(calendar)) }
+      : {}),
+    ...(Array.isArray(input.eventProfiles)
+      ? { eventProfiles: input.eventProfiles.map((profile) => normalizeEventProfileInput(profile)) }
+      : {})
+  };
+}
+
+function normalizeEventCalendarResourceInput(input: unknown): unknown {
+  if (!isRecord(input) || !isRecord(input.publication)) {
+    return input;
+  }
+  const { secretFieldName: _legacySecretFieldName, ...publication } = input.publication;
+  return {
+    ...input,
+    publication: {
+      ...publication,
+      secretFieldName: 'calendar_publication_secret'
+    }
   };
 }
 

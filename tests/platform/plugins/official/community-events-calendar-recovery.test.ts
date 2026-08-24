@@ -112,6 +112,10 @@ describe('official.community-events dirty calendar startup recovery', () => {
     const appConfig = {
       PLUGIN_DATABASE_DIR: rootDir,
       WHATSAPP_ACCOUNT_ID: 'account-1',
+      TOPOMARE_OIDC_ISSUER: 'https://auth.topomare.de/realms/topomare',
+      TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_ID: 'wabp-gallery-calendar-publisher',
+      PIWIGO_CALENDAR_PUBLICATION_INTERNAL_HOST: 'calendar.example',
+      topomareWabpGalleryServiceOidcClientSecret: 'gallery-service-client-secret',
       piwigoCalendarPublicationSecret: 'old-deployment-secret'
     } as AppConfig;
     const migrationOptions = {
@@ -134,27 +138,37 @@ describe('official.community-events dirty calendar startup recovery', () => {
         publication: {
           ...calendar.publication,
           enabled: true,
-          endpointUrl: 'https://calendar.example/publish'
+          endpointUrl: 'https://calendar.example/ws.php?method=wabp.piwigo.calendar.publish'
         }
       }))
     });
     const requestedSecrets: Array<string | null> = [];
-    vi.stubGlobal('fetch', vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      if (String(url).endsWith('/protocol/openid-connect/token')) {
+        return new Response(JSON.stringify({
+          access_token: 'gallery-service-access-token',
+          token_type: 'Bearer',
+          expires_in: 300
+        }));
+      }
       const body = new URLSearchParams((init?.body as URLSearchParams).toString());
-      requestedSecrets.push(body.get('bot_secret'));
+      requestedSecrets.push(body.get('calendar_publication_secret'));
       if (requestedSecrets.length === 1) {
-        return new Response(JSON.stringify({ ok: false, message: 'Invalid bot secret' }), {
+        return new Response(JSON.stringify({ stat: 'fail', message: 'Invalid publication secret' }), {
           status: 401
         });
       }
       return new Response(JSON.stringify({
-        ok: true,
+        stat: 'ok',
         result: {
           scope_id: body.get('scope_id'),
           calendar_id: body.get('calendar_id'),
+          label: body.get('label'),
           generation: Number(body.get('generation')),
           body_sha256: body.get('body_sha256'),
-          subscription_url: 'https://calendar.example/feed'
+          calendar_url: 'https://gallery.topomare.de/calendar.php',
+          updated_on: '2026-08-24T12:00:00Z',
+          active: true
         }
       }));
     }));

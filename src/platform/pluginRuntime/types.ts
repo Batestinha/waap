@@ -332,6 +332,8 @@ export interface PluginCancellationRegistration {
 
 export interface BotPlugin {
   manifest: PluginManifest;
+  /** Security-critical runtime validation that must complete before hooks or recovery start. */
+  validateRuntimeStartup?(context: PluginRuntimeContext): Promise<void> | void;
   registerCommands?(context: PluginCommandContext): void;
   registerCancellations?(context: PluginCommandContext): PluginCancellationRegistration[] | void;
   registerHooks?(context: PluginRuntimeContext): PluginRuntimeHooks | void;

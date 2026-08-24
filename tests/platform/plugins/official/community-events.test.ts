@@ -9159,7 +9159,7 @@ describe('official.community-events', () => {
                 publication: {
                   ...calendar.publication,
                   enabled: true,
-                  endpointUrl: 'https://calendar.example/publish'
+                  endpointUrl: 'https://calendar.example/ws.php?method=wabp.piwigo.calendar.publish'
                 }
               })),
               eventProfiles: [{
@@ -9522,7 +9522,7 @@ describe('official.community-events', () => {
             publication: {
               ...baseCalendar.publication,
               enabled: true,
-              endpointUrl: 'https://calendar.example/publish'
+              endpointUrl: 'https://calendar.example/ws.php?method=wabp.piwigo.calendar.publish'
             }
           }],
           eventProfiles: [profile]
@@ -9814,7 +9814,7 @@ describe('official.community-events', () => {
             publication: {
               ...baseCalendar.publication,
               enabled: true,
-              endpointUrl: 'https://calendar.example/publish'
+              endpointUrl: 'https://calendar.example/ws.php?method=wabp.piwigo.calendar.publish'
             }
           }]
         });
@@ -10039,20 +10039,32 @@ describe('official.community-events', () => {
                 publication: {
                   ...baseCalendar.publication,
                   enabled: true,
-                  endpointUrl: 'https://calendar.example/publish'
+                  endpointUrl: 'https://calendar.example/ws.php?method=wabp.piwigo.calendar.publish'
                 }
               }]
             }
           : baseConfig;
-        const fetchMock = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+        const fetchMock = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+          if (String(url).endsWith('/protocol/openid-connect/token')) {
+            return new Response(JSON.stringify({
+              access_token: 'gallery-service-access-token',
+              token_type: 'Bearer',
+              expires_in: 300
+            }));
+          }
           const requestBody = init?.body as URLSearchParams;
           return new Response(JSON.stringify({
-            ok: true,
-            scope_id: 'scope-1',
-            calendar_id: baseCalendar.id,
-            generation: Number(requestBody.get('generation')),
-            body_sha256: requestBody.get('body_sha256'),
-            updated_on: '2026-08-06 20:01:00'
+            stat: 'ok',
+            result: {
+              scope_id: 'scope-1',
+              calendar_id: baseCalendar.id,
+              label: requestBody.get('label'),
+              generation: Number(requestBody.get('generation')),
+              body_sha256: requestBody.get('body_sha256'),
+              calendar_url: 'https://gallery.topomare.de/calendar.php',
+              updated_on: '2026-08-06 20:01:00',
+              active: true
+            }
           }));
         });
         if (_kind === 'cancellation') {
@@ -10104,7 +10116,9 @@ describe('official.community-events', () => {
         expect(activeTransport.sendText).not.toHaveBeenCalled();
         expect(getUnplannedEventFinalization(db, event.id)).toMatchObject({ status: 'completed' });
         if (_kind === 'cancellation') {
-          expect(fetchMock).toHaveBeenCalledTimes(2);
+          expect(fetchMock.mock.calls.filter(([url]) =>
+            String(url).includes('/ws.php?method=wabp.piwigo.calendar.publish')
+          )).toHaveLength(2);
         }
       } finally {
         vi.unstubAllGlobals();
@@ -10464,7 +10478,7 @@ describe('official.community-events', () => {
             publication: {
               ...baseCalendar.publication,
               enabled: true,
-              endpointUrl: 'https://calendar.example/publish'
+              endpointUrl: 'https://calendar.example/ws.php?method=wabp.piwigo.calendar.publish'
             }
           }],
           eventProfiles: [{
@@ -10516,10 +10530,10 @@ describe('official.community-events', () => {
             generation: 1,
             attempted: true,
             ok: true,
-            endpointUrl: 'https://operator.example/publish',
+            endpointUrl: 'https://operator.example/ws.php?method=wabp.piwigo.calendar.publish',
             feedId: 'events',
             label: 'Events',
-            subscriptionUrl: 'https://operator.example/events.ics?token=calendar-token',
+            calendarUrl: 'https://gallery.topomare.de/calendar.php',
             updatedAt: '2026-07-31T14:00:00.000Z'
           }
         });
@@ -10555,19 +10569,29 @@ describe('official.community-events', () => {
         const activeTransport = {
           sendText: vi.fn().mockResolvedValue({ messageId: 'calendar-hint-new' })
         };
-        const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+        const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+          if (String(url).endsWith('/protocol/openid-connect/token')) {
+            return new Response(JSON.stringify({
+              access_token: 'gallery-service-access-token',
+              token_type: 'Bearer',
+              expires_in: 300
+            }));
+          }
           const body = init?.body as URLSearchParams;
           expect(body.get('scope_id')).toBe('scope-1');
           expect(body.get('calendar_id')).toBe('events');
           expect(body.get('activate')).toBe('0');
           return new Response(JSON.stringify({
-            ok: true,
+            stat: 'ok',
             result: {
               scope_id: 'scope-1',
               calendar_id: 'events',
+              label: body.get('label'),
               generation: Number(body.get('generation')),
               body_sha256: body.get('body_sha256'),
-              subscription_url: 'https://operator.example/events.ics?token=calendar-token'
+              calendar_url: 'https://gallery.topomare.de/calendar.php',
+              updated_on: '2026-08-24T12:00:00Z',
+              active: true
             }
           }));
         });
@@ -10624,7 +10648,7 @@ describe('official.community-events', () => {
         expect(activeTransport.sendText).toHaveBeenCalledOnce();
         expect(activeTransport.sendText).toHaveBeenCalledWith(
           'announce@g.us',
-          'Alice: subscribe to Events: https://operator.example/events.ics?token=calendar-token',
+          'Alice: subscribe to Events: https://gallery.topomare.de/calendar.php',
           { idempotencyKey: `community-events:calendar_hint:${eventId}:initial` }
         );
         expect(getGroupInviteCode).not.toHaveBeenCalled();
@@ -10663,7 +10687,9 @@ describe('official.community-events', () => {
         expect(activeTransport.sendText).toHaveBeenCalledOnce();
         expect(enqueuePluginJob).toHaveBeenCalledTimes(2);
         expect(registerManagedGroup).toHaveBeenCalledTimes(2);
-        expect(fetchMock).toHaveBeenCalledTimes(2);
+        expect(fetchMock.mock.calls.filter(([url]) =>
+          String(url).includes('/ws.php?method=wabp.piwigo.calendar.publish')
+        )).toHaveLength(2);
         expect(db.all('SELECT id FROM event_records')).toHaveLength(1);
       } finally {
         registry.closeAll();
@@ -12744,6 +12770,10 @@ function eventsRuntime(input: {
       WHATSAPP_ACCOUNT_ID: 'profile-1',
       PLUGIN_DATABASE_DIR: input.rootDir,
       RUNTIME_BINDING_ID: 'runtime-1',
+      TOPOMARE_OIDC_ISSUER: 'https://auth.topomare.de/realms/topomare',
+      TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_ID: 'wabp-gallery-calendar-publisher',
+      PIWIGO_CALENDAR_PUBLICATION_INTERNAL_HOST: 'calendar.example',
+      topomareWabpGalleryServiceOidcClientSecret: 'gallery-service-client-secret',
       piwigoCalendarPublicationSecret: 'test-calendar-publication-secret',
       OPERATOR_CONSOLE_PUBLIC_ORIGIN: 'https://operator.example'
     } as never,
@@ -12818,6 +12848,10 @@ function adoptionContext(input: {
       WHATSAPP_ACCOUNT_ID: 'profile-1',
       PLUGIN_DATABASE_DIR: input.rootDir,
       RUNTIME_BINDING_ID: 'runtime-1',
+      TOPOMARE_OIDC_ISSUER: 'https://auth.topomare.de/realms/topomare',
+      TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_ID: 'wabp-gallery-calendar-publisher',
+      PIWIGO_CALENDAR_PUBLICATION_INTERNAL_HOST: 'calendar.example',
+      topomareWabpGalleryServiceOidcClientSecret: 'gallery-service-client-secret',
       piwigoCalendarPublicationSecret: 'test-calendar-publication-secret',
       OPERATOR_CONSOLE_PUBLIC_ORIGIN: 'https://operator.example'
     } as never,

@@ -267,8 +267,28 @@ export class PluginEventDispatcher {
     }
     this.initialized = true;
     for (const plugin of this.deps.plugins) {
+      const context = this.runtimeContext(plugin);
       try {
-        const context = this.runtimeContext(plugin);
+        await plugin.validateRuntimeStartup?.(context);
+      } catch (error) {
+        this.deps.logger.error(
+          { error, pluginId: plugin.manifest.pluginId },
+          'Plugin runtime startup validation failed'
+        );
+        await this.deps.audit.record({
+          action: 'plugin.runtime_startup_validation.failed',
+          targetJson: { pluginId: plugin.manifest.pluginId },
+          metadataJson: {
+            reason: error instanceof Error ? error.message : String(error)
+          }
+        });
+        this.initialized = false;
+        throw new Error(
+          `Plugin runtime startup validation failed for ${plugin.manifest.pluginId}.`,
+          { cause: error }
+        );
+      }
+      try {
         this.hooks.set(plugin.manifest.pluginId, plugin.registerHooks?.(context) ?? {});
       } catch (error) {
         this.deps.logger.error({ error, pluginId: plugin.manifest.pluginId }, 'Plugin hook registration failed');

@@ -1,8 +1,41 @@
 import { createHash } from 'node:crypto';
+import { z } from 'zod';
 import type { AppConfig } from '../../../platform/config/runtimeConfig';
+import {
+  OidcClientCredentialsTokenProvider,
+  type ClientCredentialsTokenProvider
+} from '../../../platform/identity/clientCredentialsTokenProvider';
 import type { EventsConfig } from './config';
 
 const DEFAULT_PUBLICATION_TIMEOUT_MS = 15_000;
+const PUBLISH_EVENT_CALENDAR_METHOD = 'wabp.piwigo.calendar.publish';
+const CALENDAR_PUBLICATION_SECRET_FIELD = 'calendar_publication_secret';
+const MAX_PUBLICATION_RESPONSE_BYTES = 65_536;
+
+const calendarPublicationResultSchema = z.object({
+  scope_id: z.string().min(1).max(191),
+  calendar_id: z.string().min(1).max(191),
+  label: z.string().min(1).max(191),
+  generation: z.number().int().positive().safe(),
+  body_sha256: z.string().regex(/^[a-f0-9]{64}$/u),
+  calendar_url: z.string().url().refine((value) => new URL(value).protocol === 'https:'),
+  updated_on: z.string().min(1).max(64),
+  active: z.boolean()
+}).strict();
+
+const calendarPublicationEnvelopeSchema = z.object({
+  stat: z.literal('ok'),
+  result: calendarPublicationResultSchema
+}).strict();
+
+type CalendarPublicationAppConfig = Pick<
+  AppConfig,
+  | 'TOPOMARE_OIDC_ISSUER'
+  | 'TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_ID'
+  | 'PIWIGO_CALENDAR_PUBLICATION_INTERNAL_HOST'
+  | 'topomareWabpGalleryServiceOidcClientSecret'
+  | 'piwigoCalendarPublicationSecret'
+>;
 
 export interface CalendarPublicationOutcome {
   generation: number;
@@ -12,37 +45,28 @@ export interface CalendarPublicationOutcome {
   endpointUrl: string;
   feedId: string;
   label: string;
-  subscriptionUrl?: string | undefined;
   calendarUrl?: string | undefined;
   updatedAt?: string | undefined;
   error?: string | undefined;
 }
 
 export async function publishCalendarBody(input: {
-  appConfig: Pick<AppConfig, 'piwigoCalendarPublicationSecret'>;
+  appConfig: CalendarPublicationAppConfig;
   scopeId: string;
   calendar: EventsConfig['calendars'][number];
   icsBody: string;
   generation: number;
+  tokenProvider?: ClientCredentialsTokenProvider | undefined;
 }): Promise<CalendarPublicationOutcome | undefined> {
   if (!input.calendar.publication.enabled) {
     return undefined;
   }
   const target = calendarPublicationTarget(input.scopeId, input.calendar);
-  if (!target.endpointUrl) {
-    return {
-      enabled: true,
-      generation: input.generation,
-      attempted: false,
-      ok: false,
-      endpointUrl: '',
-      feedId: target.feedId,
-      label: target.label,
-      error: 'Calendar publication POST URL is not configured.'
-    };
-  }
-  const secret = calendarPublicationSecret(input.appConfig);
-  if (secret === undefined) {
+  const configurationError = calendarPublicationRuntimeConfigurationError(
+    input.appConfig,
+    input.calendar
+  );
+  if (configurationError) {
     return {
       enabled: true,
       generation: input.generation,
@@ -52,12 +76,26 @@ export async function publishCalendarBody(input: {
       feedId: target.feedId,
       label: target.label,
       calendarUrl: target.calendarUrl || undefined,
-      error: 'PIWIGO_CALENDAR_PUBLICATION_SECRET_FILE is not configured.'
+      error: configurationError
     };
   }
 
+  const secret = input.appConfig.piwigoCalendarPublicationSecret;
+  const tokens = input.tokenProvider ?? new OidcClientCredentialsTokenProvider({
+    issuer: input.appConfig.TOPOMARE_OIDC_ISSUER,
+    clientId: input.appConfig.TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_ID,
+    clientSecret: input.appConfig.topomareWabpGalleryServiceOidcClientSecret
+  });
   try {
-    const result = await postCalendarPublication(target, secret, input.icsBody, input.generation);
+    const bearer = await tokens.accessToken();
+    const result = await postCalendarPublication(
+      target,
+      secret,
+      bearer,
+      input.icsBody,
+      input.generation,
+      tokens
+    );
     return {
       enabled: true,
       generation: input.generation,
@@ -66,9 +104,8 @@ export async function publishCalendarBody(input: {
       endpointUrl: target.endpointUrl,
       feedId: target.feedId,
       label: target.label,
-      subscriptionUrl: result.subscriptionUrl || undefined,
-      calendarUrl: result.calendarUrl || target.calendarUrl || undefined,
-      updatedAt: result.updatedAt || undefined
+      calendarUrl: result.calendarUrl,
+      updatedAt: result.updatedAt
     };
   } catch (error) {
     return {
@@ -80,12 +117,30 @@ export async function publishCalendarBody(input: {
       feedId: target.feedId,
       label: target.label,
       calendarUrl: target.calendarUrl || undefined,
-      error: redactCalendarPublicationSecret(
+      error: redactCalendarPublicationSecrets(
         error instanceof Error ? error.message : String(error),
-        secret
+        [secret, input.appConfig.topomareWabpGalleryServiceOidcClientSecret]
       )
     };
   }
+}
+
+export function assertCalendarPublicationRuntimeReady(
+  appConfig: CalendarPublicationAppConfig,
+  calendar: EventsConfig['calendars'][number]
+): void {
+  if (!calendar.publication.enabled) {
+    return;
+  }
+  const error = calendarPublicationRuntimeConfigurationError(appConfig, calendar);
+  if (error) {
+    throw new Error(error);
+  }
+  new OidcClientCredentialsTokenProvider({
+    issuer: appConfig.TOPOMARE_OIDC_ISSUER,
+    clientId: appConfig.TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_ID,
+    clientSecret: appConfig.topomareWabpGalleryServiceOidcClientSecret
+  });
 }
 
 export function calendarPublicationTarget(
@@ -95,7 +150,7 @@ export function calendarPublicationTarget(
   enabled: boolean;
   scopeId: string;
   endpointUrl: string;
-  secretFieldName: string;
+  secretFieldName: typeof CALENDAR_PUBLICATION_SECRET_FIELD;
   feedId: string;
   label: string;
   calendarUrl: string;
@@ -104,134 +159,162 @@ export function calendarPublicationTarget(
     enabled: calendar.publication.enabled === true,
     scopeId,
     endpointUrl: calendar.publication.endpointUrl.trim(),
-    secretFieldName: calendar.publication.secretFieldName.trim() || 'bot_secret',
+    secretFieldName: CALENDAR_PUBLICATION_SECRET_FIELD,
     feedId: calendar.publication.feedId.trim() || calendar.id,
     label: calendar.publication.label.trim() || calendar.label,
     calendarUrl: calendar.publication.calendarUrl.trim()
   };
 }
 
-function calendarPublicationSecret(
-  appConfig: Pick<AppConfig, 'piwigoCalendarPublicationSecret'>
-): string | undefined {
-  const secret = appConfig.piwigoCalendarPublicationSecret;
-  return secret || undefined;
+function calendarPublicationRuntimeConfigurationError(
+  appConfig: CalendarPublicationAppConfig,
+  calendar: EventsConfig['calendars'][number]
+): string {
+  const target = calendarPublicationTarget('', calendar);
+  if (!target.endpointUrl) {
+    return 'Calendar publication POST URL is not configured.';
+  }
+  try {
+    assertExactCalendarPublicationEndpoint(
+      target.endpointUrl,
+      appConfig.PIWIGO_CALENDAR_PUBLICATION_INTERNAL_HOST ?? ''
+    );
+  } catch (error) {
+    return error instanceof Error ? error.message : 'Calendar publication endpoint is invalid.';
+  }
+  if (!appConfig.piwigoCalendarPublicationSecret) {
+    return 'PIWIGO_CALENDAR_PUBLICATION_SECRET_FILE is not configured.';
+  }
+  if (
+    !appConfig.TOPOMARE_OIDC_ISSUER
+    || !appConfig.TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_ID
+    || !appConfig.topomareWabpGalleryServiceOidcClientSecret
+  ) {
+    return 'Calendar publication requires the Topomare Gallery service OIDC credential.';
+  }
+  return '';
 }
 
-function redactCalendarPublicationSecret(message: string, secret: string): string {
-  return secret && message.includes(secret)
-    ? message.split(secret).join('[redacted]')
-    : message;
+export function assertExactCalendarPublicationEndpoint(
+  endpointUrl: string,
+  internalHost: string
+): void {
+  let parsed: URL;
+  try {
+    parsed = new URL(endpointUrl);
+  } catch {
+    throw new Error('Calendar publication endpoint is not a valid URL.');
+  }
+  const queryKeys = [...parsed.searchParams.keys()].sort();
+  if (
+    !['http:', 'https:'].includes(parsed.protocol)
+    || parsed.username !== ''
+    || parsed.password !== ''
+    || parsed.port !== ''
+    || parsed.pathname !== '/ws.php'
+    || parsed.hash !== ''
+    || queryKeys.length !== 1
+    || queryKeys[0] !== 'method'
+    || parsed.searchParams.get('method') !== PUBLISH_EVENT_CALENDAR_METHOD
+    || !internalHost
+    || parsed.hostname !== internalHost
+  ) {
+    throw new Error(
+      'Calendar publication endpoint must be the exact configured internal host /ws.php?method=wabp.piwigo.calendar.publish route.'
+    );
+  }
+}
+
+function redactCalendarPublicationSecrets(message: string, secrets: string[]): string {
+  return secrets.reduce(
+    (redacted, secret) => secret && redacted.includes(secret)
+      ? redacted.split(secret).join('[redacted]')
+      : redacted,
+    message
+  );
 }
 
 async function postCalendarPublication(
   target: ReturnType<typeof calendarPublicationTarget>,
   secret: string,
+  bearer: string,
   icsBody: string,
-  generation: number
-): Promise<{ subscriptionUrl: string; calendarUrl: string; updatedAt: string }> {
+  generation: number,
+  tokens: ClientCredentialsTokenProvider
+): Promise<{ calendarUrl: string; updatedAt: string }> {
   const bodySha256 = createHash('sha256').update(icsBody).digest('hex');
   const body = new URLSearchParams();
-  if (secret) {
-    body.set(target.secretFieldName, secret);
-  }
+  body.set(CALENDAR_PUBLICATION_SECRET_FIELD, secret);
+  body.set('format', 'json');
   body.set('scope_id', target.scopeId);
   body.set('calendar_id', target.feedId);
   body.set('label', target.label);
   body.set('ics_body', icsBody);
   body.set('generation', String(generation));
   body.set('body_sha256', bodySha256);
-  // Publishing a scoped feed must never replace the receiver's independently
-  // selected default feed. Feed activation is an explicit receiver-side choice.
   body.set('activate', '0');
 
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), DEFAULT_PUBLICATION_TIMEOUT_MS);
-  const response = await fetch(target.endpointUrl, {
-    method: 'POST',
-    body,
-    signal: controller.signal
-  }).finally(() => {
+  let response: Response;
+  try {
+    response = await fetch(target.endpointUrl, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${bearer}` },
+      body,
+      redirect: 'error',
+      signal: controller.signal
+    });
+  } finally {
     clearTimeout(timeout);
-  });
+  }
+  if (response.status === 401) {
+    tokens.invalidate();
+  }
+  const declaredLength = Number(response.headers.get('content-length') ?? '0');
+  if (Number.isFinite(declaredLength) && declaredLength > MAX_PUBLICATION_RESPONSE_BYTES) {
+    throw new Error('Calendar publisher response exceeded the size limit.');
+  }
   const text = await response.text();
-  const payload = parsePublicationPayload(text);
-  const result = publicationResultPayload(payload);
+  if (Buffer.byteLength(text, 'utf8') > MAX_PUBLICATION_RESPONSE_BYTES) {
+    throw new Error('Calendar publisher response exceeded the size limit.');
+  }
+  let payload: unknown;
+  try {
+    payload = JSON.parse(text);
+  } catch {
+    throw new Error(`Calendar publisher returned non-JSON HTTP ${response.status}.`);
+  }
   if (!response.ok) {
-    throw new Error(publicationErrorMessage(payload) || `Calendar publisher returned HTTP ${response.status}`);
+    throw new Error(`Calendar publisher returned HTTP ${response.status}.`);
   }
-  if (isRecord(payload) && payload.stat && payload.stat !== 'ok') {
-    throw new Error(publicationErrorMessage(payload) || 'Calendar publisher rejected the update.');
+  const envelope = calendarPublicationEnvelopeSchema.safeParse(payload);
+  if (!envelope.success) {
+    throw new Error('Calendar publisher returned an invalid success contract.');
   }
-  if (isRecord(payload) && payload.ok === false) {
-    throw new Error(publicationErrorMessage(payload) || 'Calendar publisher rejected the update.');
-  }
-  const publishedScopeId = stringField(result, 'scopeId') || stringField(result, 'scope_id');
-  const publishedCalendarId = stringField(result, 'calendarId') || stringField(result, 'calendar_id');
-  if (publishedScopeId !== target.scopeId || publishedCalendarId !== target.feedId) {
+  const result = envelope.data.result;
+  if (result.scope_id !== target.scopeId || result.calendar_id !== target.feedId) {
     throw new Error(
       `Calendar publisher did not confirm scoped target ${target.scopeId}/${target.feedId}.`
     );
   }
-  const publishedGeneration = numberField(result, 'generation');
-  if (publishedGeneration !== generation) {
+  if (result.generation !== generation) {
     throw new Error(
       `Calendar publisher did not confirm generation ${generation} for ${target.scopeId}/${target.feedId}.`
     );
   }
-  const publishedBodySha256 = stringField(result, 'bodySha256') || stringField(result, 'body_sha256');
-  if (publishedBodySha256 !== bodySha256) {
+  if (result.body_sha256 !== bodySha256) {
     throw new Error(
       `Calendar publisher did not confirm body SHA-256 for generation ${generation} at ${target.scopeId}/${target.feedId}.`
     );
   }
+  if (!result.active) {
+    throw new Error(
+      `Calendar publisher did not confirm an active target for ${target.scopeId}/${target.feedId}.`
+    );
+  }
   return {
-    subscriptionUrl: stringField(result, 'subscriptionUrl') || stringField(result, 'subscription_url'),
-    calendarUrl: stringField(result, 'calendarUrl') || stringField(result, 'calendar_url'),
-    updatedAt: stringField(result, 'updatedAt') || stringField(result, 'updated_on')
+    calendarUrl: result.calendar_url,
+    updatedAt: result.updated_on
   };
-}
-
-function parsePublicationPayload(text: string): unknown {
-  const trimmed = text.trim();
-  if (!trimmed) {
-    return {};
-  }
-  try {
-    return JSON.parse(trimmed) as unknown;
-  } catch {
-    return { message: trimmed };
-  }
-}
-
-function publicationResultPayload(payload: unknown): Record<string, unknown> {
-  if (!isRecord(payload)) {
-    return {};
-  }
-  const result = payload.result;
-  return isRecord(result) ? result : payload;
-}
-
-function publicationErrorMessage(payload: unknown): string {
-  if (!isRecord(payload)) {
-    return '';
-  }
-  return stringField(payload, 'message') || stringField(payload, 'error') || stringField(payload, 'err');
-}
-
-function stringField(record: Record<string, unknown>, key: string): string {
-  const value = record[key];
-  return typeof value === 'string' ? value : value === undefined || value === null ? '' : String(value);
-}
-
-function numberField(record: Record<string, unknown>, key: string): number | undefined {
-  const value = record[key];
-  const parsed = typeof value === 'number'
-    ? value
-    : typeof value === 'string' && value.trim() ? Number(value) : NaN;
-  return Number.isSafeInteger(parsed) && parsed >= 1 ? parsed : undefined;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }

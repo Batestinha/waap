@@ -977,9 +977,9 @@
       ],
       "versions": [
         {
-          "version": "0.11.0",
+          "version": "0.12.0",
           "coreApiRange": ">=0.2.0",
-          "dataVersion": "14",
+          "dataVersion": "15",
           "source": {
             "kind": "directory",
             "uri": "file:///app/src/plugins/official-catalog/community-events"

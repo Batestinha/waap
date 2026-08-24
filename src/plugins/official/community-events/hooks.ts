@@ -28,6 +28,7 @@ import {
   eventCalendarPublicationConfigFingerprint,
   writePublishAndRecordScopeCalendar
 } from './calendarStatus';
+import { assertCalendarPublicationRuntimeReady } from './calendarPublication';
 import { publishEventCalendarBeforeCommunityLink } from './communityLinkCalendar';
 import { eventCleanupJobRequest } from './cleanupScheduling';
 import { repairEventEdit } from './editRepair';
@@ -197,6 +198,28 @@ interface EventsHooksOptions {
   recoverJobs?: boolean | undefined;
   recoverCalendarPublications?: boolean | undefined;
   recoverJobHandoffs?: boolean | undefined;
+}
+
+export async function validateEventCalendarPublicationRuntimeStartup(
+  context: PluginRuntimeContext
+): Promise<void> {
+  const databaseScopes = listEventCalendarPublicationGenerations(
+    eventsDatabase(context.databases)
+  ).map((state) => state.scopeId);
+  const accountScopes = await context.dataStore.accountScopeIds?.();
+  const scopeIds = [...new Set([...(accountScopes ?? []), ...databaseScopes])]
+    .sort((left, right) => left.localeCompare(right));
+  for (const scopeId of scopeIds) {
+    if (!await context.enabledFor(scopeId)) {
+      continue;
+    }
+    const config = parseEventsConfig(await context.configFor(scopeId));
+    for (const calendar of config.calendars) {
+      if (calendar.enabled && calendar.publication.enabled) {
+        assertCalendarPublicationRuntimeReady(context.config, calendar);
+      }
+    }
+  }
 }
 
 export function createEventsHooks(context: PluginRuntimeContext, options: EventsHooksOptions = {}): PluginRuntimeHooks {
