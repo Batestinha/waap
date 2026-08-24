@@ -105,6 +105,12 @@ volumes with an exact list that omits `/var/run/docker.sock`. The console can
 still expose configuration and runtime health, but it cannot start, stop,
 migrate, restart, or recycle containers.
 
+The production overlay also applies explicit CPU and memory ceilings and sets
+every service to `restart: "no"`. After a host restart, recover Postgres and
+Redis first and wait for both health checks, then start the operator console,
+its Tailscale sidecar, and each named account runtime one at a time through the
+attested wrapper. Do not rely on Docker daemon restart order for dependencies.
+
 Named per-account lifecycle is a host orchestration operation through the same
 attested tool. `account-run` accepts only a repository-root
 `.env.bot-<safe-id>` regular file, rejects release-control overrides and host

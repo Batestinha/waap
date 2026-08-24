@@ -1098,6 +1098,13 @@ test('canonical Compose and documentation expose only the reviewed release bound
   assert.match(productionCompose, /build: !reset null/u);
   assert.match(productionCompose, /extra_hosts: !reset \[\]/u);
   assert.equal(productionCompose.match(/pull_policy: never/gu)?.length, 4);
+  assert.equal(productionCompose.match(/^\s{4}restart: "no"$/gmu)?.length, 7);
+  for (const limit of ["128m", "192m", "256m", "384m", "512m", "768m", "1g", "1536m"]) {
+    assert.match(productionCompose, new RegExp(`(?:mem_limit|memswap_limit): ${limit}`, "u"));
+  }
+  for (const quota of ["0.25", "0.5", "1.0"]) {
+    assert.match(productionCompose, new RegExp(`cpus: ${quota.replace(".", "\\.")}`, "u"));
+  }
   assert.doesNotMatch(productionCompose, /host\.docker\.internal|host-gateway/u);
   assert.doesNotMatch(productionCompose, /docker\.sock/u);
   assert.doesNotMatch(compose, /mfa-runtime-config-plans/u);
