@@ -185,7 +185,37 @@ export async function loadConfigWithDbOverrides(
     }
   }
 
-  return parseAppConfigInput(configInput);
+  const effective = parseAppConfigInput(configInput);
+  assertTopomareMfaRuntimeBindingMatchesRelease(base, effective);
+  return effective;
+}
+
+function assertTopomareMfaRuntimeBindingMatchesRelease(
+  releaseConfig: AppConfig,
+  effectiveConfig: AppConfig
+): void {
+  const releaseReceiverEnabled = topomareMfaReceiverFilesConfigured(releaseConfig);
+  const effectiveReceiverEnabled = topomareMfaReceiverFilesConfigured(effectiveConfig);
+  if (!releaseReceiverEnabled && !effectiveReceiverEnabled) return;
+
+  const driftingKeys = TOPOMARE_MFA_RUNTIME_BINDING_CONFIG_KEYS.filter(
+    (key) => releaseConfig[key] !== effectiveConfig[key]
+  );
+  if (driftingKeys.length === 0) return;
+
+  throw new Error(
+    'Database-backed Topomare MFA runtime configuration does not match the release environment '
+    + `for: ${driftingKeys.join(', ')}. `
+    + 'Run the audited Topomare MFA runtime-binding config sync before restarting.'
+  );
+}
+
+function topomareMfaReceiverFilesConfigured(config: AppConfig): boolean {
+  return Boolean(
+    config.TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_FILE
+    || config.TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_FILE
+    || config.TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_FILE
+  );
 }
 
 export class RuntimeConfigService {

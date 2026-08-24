@@ -349,6 +349,90 @@ describe('runtime env loading', () => {
     expect(config.CHAT_ARCHIVE_RETENTION_DAYS).toBe(14);
   });
 
+  it('fails startup when database overrides silently disable a release-configured MFA receiver', async () => {
+    const dir = makeTempDir();
+    const bearerFile = path.join(dir, 'mfa-bearer-token');
+    const fingerprintFile = path.join(dir, 'mfa-fingerprint-key');
+    writeFileSync(bearerFile, 'dedicated-receiver-token-with-entropy-1234\n', { mode: 0o440 });
+    writeFileSync(fingerprintFile, 'stable_fingerprint_key_abcdefghijklmnopqrstuvwxyz\n', { mode: 0o440 });
+    chmodSync(bearerFile, 0o440);
+    chmodSync(fingerprintFile, 0o440);
+
+    const db = {
+      runtimeBindingConfig: {
+        findUnique: vi.fn(async () => ({
+          configJson: {
+            TOPOMARE_MFA_WHATSAPP_CONFIG_GID: '',
+            TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_FILE: '',
+            TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_FILE: '',
+            TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_FILE: '',
+            TOPOMARE_MFA_WHATSAPP_RECIPIENT_LIMIT: 5,
+            TOPOMARE_MFA_WHATSAPP_ACCOUNT_LIMIT: 60,
+            TOPOMARE_MFA_WHATSAPP_RATE_WINDOW_SECONDS: 600,
+            TOPOMARE_MFA_WHATSAPP_SEND_TIMEOUT_MS: 2_500
+          }
+        }))
+      },
+      runtimeSetting: {
+        findUnique: vi.fn(),
+        findFirst: vi.fn()
+      }
+    };
+
+    await expect(loadConfigWithDbOverrides({
+      ...baseEnv(),
+      TOPOMARE_MFA_WHATSAPP_CONFIG_GID: String(process.getgid?.() ?? 1_000),
+      TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_FILE: bearerFile,
+      TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_FILE: fingerprintFile,
+      TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_FILE: path.join(dir, 'runtime-release-receipt.json')
+    }, db as never)).rejects.toThrow(
+      'Database-backed Topomare MFA runtime configuration does not match the release environment for: '
+      + 'TOPOMARE_MFA_WHATSAPP_CONFIG_GID, TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_FILE, '
+      + 'TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_FILE, TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_FILE. '
+      + 'Run the audited Topomare MFA runtime-binding config sync before restarting.'
+    );
+  });
+
+  it('accepts database-backed MFA settings only when they match the release environment', async () => {
+    const dir = makeTempDir();
+    const bearerFile = path.join(dir, 'mfa-bearer-token');
+    const fingerprintFile = path.join(dir, 'mfa-fingerprint-key');
+    const receiptFile = path.join(dir, 'runtime-release-receipt.json');
+    const configGid = process.getgid?.() ?? 1_000;
+    writeFileSync(bearerFile, 'dedicated-receiver-token-with-entropy-1234\n', { mode: 0o440 });
+    writeFileSync(fingerprintFile, 'stable_fingerprint_key_abcdefghijklmnopqrstuvwxyz\n', { mode: 0o440 });
+    chmodSync(bearerFile, 0o440);
+    chmodSync(fingerprintFile, 0o440);
+
+    const mfaConfig = {
+      TOPOMARE_MFA_WHATSAPP_CONFIG_GID: configGid,
+      TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_FILE: bearerFile,
+      TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_FILE: fingerprintFile,
+      TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_FILE: receiptFile,
+      TOPOMARE_MFA_WHATSAPP_RECIPIENT_LIMIT: 5,
+      TOPOMARE_MFA_WHATSAPP_ACCOUNT_LIMIT: 60,
+      TOPOMARE_MFA_WHATSAPP_RATE_WINDOW_SECONDS: 600,
+      TOPOMARE_MFA_WHATSAPP_SEND_TIMEOUT_MS: 2_500
+    };
+    const db = {
+      runtimeBindingConfig: {
+        findUnique: vi.fn(async () => ({ configJson: mfaConfig }))
+      },
+      runtimeSetting: {
+        findUnique: vi.fn(),
+        findFirst: vi.fn()
+      }
+    };
+
+    const config = await loadConfigWithDbOverrides({
+      ...baseEnv(),
+      ...Object.fromEntries(Object.entries(mfaConfig).map(([key, value]) => [key, String(value)]))
+    }, db as never);
+
+    expect(config.TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_FILE).toBe(bearerFile);
+    expect(config.TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_FILE).toBe(receiptFile);
+  });
+
   it('loads chat archive include policy from scopePolicies only', async () => {
     const service = new RuntimeConfigService({
       runtimeSetting: {
