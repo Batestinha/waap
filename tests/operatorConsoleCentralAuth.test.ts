@@ -265,6 +265,45 @@ describe('operator-console central authorization boundary', () => {
     expect(projectionFetch).toHaveBeenCalledTimes(2);
   });
 
+  it('coalesces identical control reads and bounds value-read concurrency', async () => {
+    const descriptors = Array.from({ length: 12 }, (_value, index) => ({ id: `control-${index}` }));
+    let activeReads = 0;
+    let maximumActiveReads = 0;
+    const controlValue = vi.fn(async (id: string) => {
+      activeReads += 1;
+      maximumActiveReads = Math.max(maximumActiveReads, activeReads);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      activeReads -= 1;
+      return { descriptor: { id }, value: id };
+    });
+    const controlCatalog = {
+      listControls: vi.fn(async () => descriptors),
+      controlValue,
+      catalog: vi.fn(async () => ({})),
+      search: vi.fn(async () => ({})),
+      getActionDescriptor: vi.fn()
+    };
+    const server = testServer(
+      testConfig(),
+      vi.fn(async () => projectionResponse(canonicalOrigin)) as typeof fetch,
+      Date.now,
+      controlCatalog as never
+    );
+    const request = {
+      method: 'GET' as const,
+      url: '/api/v1/operator-console/controls?runtimeBindingId=runtime-1&scopeId=scope-1',
+      headers: authenticatedHeaders(canonicalOrigin)
+    };
+
+    const responses = await Promise.all([server.inject(request), server.inject(request)]);
+    await server.close();
+
+    expect(responses.map((response) => response.statusCode)).toEqual([200, 200]);
+    expect(controlCatalog.listControls).toHaveBeenCalledTimes(1);
+    expect(controlValue).toHaveBeenCalledTimes(descriptors.length);
+    expect(maximumActiveReads).toBe(4);
+  });
+
   it('trusts only the exact Tailscale origin when the production bypass is explicit', async () => {
     const config = loadOperatorConsoleConfig({
       repoRoot: process.cwd(),
@@ -672,7 +711,14 @@ function testConfig() {
 function testServer(
   config: ReturnType<typeof testConfig>,
   projectionFetch: typeof fetch,
-  now: () => number = Date.now
+  now: () => number = Date.now,
+  controlCatalog: NonNullable<Parameters<typeof createOperatorConsoleServer>[0]['controlCatalog']> = {
+    catalog: vi.fn(async () => ({})),
+    search: vi.fn(async () => ({})),
+    listControls: vi.fn(async () => []),
+    controlValue: vi.fn(),
+    getActionDescriptor: vi.fn()
+  } as never
 ) {
   return createOperatorConsoleServer({
     config,
@@ -686,12 +732,7 @@ function testServer(
         server.post('/api/v1/test-mutation', async () => ({ ok: true }));
       }
     } as never,
-    controlCatalog: {
-      catalog: vi.fn(async () => ({})),
-      search: vi.fn(async () => ({})),
-      listControls: vi.fn(async () => []),
-      getActionDescriptor: vi.fn()
-    } as never,
+    controlCatalog,
     pluginPages: { moduleManifests: vi.fn(async () => []) }
   });
 }

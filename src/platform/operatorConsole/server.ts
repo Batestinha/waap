@@ -42,6 +42,10 @@ const FRONTEND_BUILD_METADATA_FILE = 'operator-console-build.json';
 const FRONTEND_BUILD_REQUEST_HEADER = 'x-operator-console-frontend-build-id';
 const FRONTEND_BUILD_RESPONSE_HEADER = 'x-operator-console-served-frontend-build-id';
 const FRONTEND_STALE_RESPONSE_HEADER = 'x-operator-console-frontend-stale';
+const CONTROL_READ_BATCH_SIZE = 4;
+
+type OperatorConsoleControlQuery = z.infer<typeof operatorConsoleControlQuerySchema>;
+type OperatorConsoleControlValue = Awaited<ReturnType<ControlCatalogService['controlValue']>>;
 
 export interface OperatorConsoleServerDeps {
   config: OperatorConsoleConfig;
@@ -70,6 +74,7 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
     undefined,
     { operations: deps.operations }
   );
+  const controlReads = createControlReadCoordinator(catalog);
   const tailscale = deps.tailscale ?? new TailscaleAccessService(deps.config);
   const whatsappLinks = deps.whatsappLinks ?? new OperatorConsoleWhatsAppLinkService(deps.config, deps.accountRuntimes);
   const whatsappWeb = deps.whatsappWeb ?? new OperatorConsoleWhatsAppWebSessionService(deps.config);
@@ -162,11 +167,7 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
   });
   server.get('/api/v1/operator-console/controls', async (request) => {
     const query = operatorConsoleControlQuerySchema.parse(request.query ?? {});
-    const descriptors = await catalog.listControls();
-    const controls = await Promise.all(descriptors
-      .filter((control) => query.runtimeBindingId || !controlRequiresRuntime(control))
-      .map((control) => catalog.controlValue(control.id, query)));
-    return { controls };
+    return controlReads(query);
   });
   server.get('/api/v1/operator-console/controls/:id', async (request) => {
     const { id } = operatorConsoleControlParamsSchema.parse(request.params);
@@ -232,6 +233,41 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
   });
 
   return server;
+}
+
+function createControlReadCoordinator(catalog: ControlCatalogService) {
+  const inFlight = new Map<string, Promise<{ controls: OperatorConsoleControlValue[] }>>();
+  let queue: Promise<void> = Promise.resolve();
+
+  return (query: OperatorConsoleControlQuery): Promise<{ controls: OperatorConsoleControlValue[] }> => {
+    const key = JSON.stringify([query.runtimeBindingId ?? null, query.scopeId ?? null]);
+    const existing = inFlight.get(key);
+    if (existing) {
+      return existing;
+    }
+
+    const scheduled = queue.then(async () => {
+      const descriptors = (await catalog.listControls())
+        .filter((control) => query.runtimeBindingId || !controlRequiresRuntime(control));
+      const controls: OperatorConsoleControlValue[] = [];
+      for (let offset = 0; offset < descriptors.length; offset += CONTROL_READ_BATCH_SIZE) {
+        controls.push(...await Promise.all(
+          descriptors.slice(offset, offset + CONTROL_READ_BATCH_SIZE)
+            .map((control) => catalog.controlValue(control.id, query))
+        ));
+      }
+      return { controls };
+    });
+    queue = scheduled.then(() => undefined, () => undefined);
+    inFlight.set(key, scheduled);
+    const clear = () => {
+      if (inFlight.get(key) === scheduled) {
+        inFlight.delete(key);
+      }
+    };
+    scheduled.then(clear, clear);
+    return scheduled;
+  };
 }
 
 interface OperatorConsoleFrontendBuildMetadata {
