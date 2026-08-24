@@ -9787,6 +9787,115 @@ describe('official.community-events', () => {
     }
   });
 
+  it('notifies the recovered event creator once while unrelated calendar publication retries', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-recovery-notice-db-'));
+    try {
+      await migratePluginDatabases({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases,
+        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+      });
+      const registry = createPluginDatabaseRegistry({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases
+      });
+      try {
+        const db = eventsDatabase(registry);
+        const base = parseEventsConfig({ enabled: true, timezone: 'Europe/Lisbon' });
+        const baseCalendar = base.calendars[0]!;
+        const config = parseEventsConfig({
+          ...base,
+          calendars: [{
+            ...baseCalendar,
+            publication: {
+              ...baseCalendar.publication,
+              enabled: true,
+              endpointUrl: 'https://calendar.example/publish'
+            }
+          }]
+        });
+        const profile = config.eventProfiles[0]!;
+        const event = pendingUnplannedEvent(db, { id: 'evt-recovery-notice-calendar-pending' });
+        const context = adoptionContext({ rootDir, registry, config });
+        const configuredRuntime = eventsRuntime({ rootDir, registry, config });
+        const runtime = {
+          ...configuredRuntime,
+          config: {
+            ...configuredRuntime.config,
+            piwigoCalendarPublicationSecret: ''
+          }
+        };
+        const activeTransport = {
+          sendText: vi.fn().mockResolvedValue({ messageId: 'recovery-notice' })
+        };
+        const firstNow = new Date('2026-08-06T20:01:00.000Z');
+
+        await expect(attemptUnplannedEventFinalization({
+          context,
+          runtime,
+          activeTransport,
+          event,
+          profile,
+          config,
+          locale: 'en',
+          creatorDisplayName: event.actorLabel,
+          trigger: 'unplanned_recovery',
+          notifyRecoveryCreator: true,
+          now: firstNow
+        })).resolves.toMatchObject({ status: 'retry_scheduled' });
+
+        expect(activeTransport.sendText).toHaveBeenCalledWith(
+          'operator@c.us',
+          expect.stringContaining(event.groupTitle),
+          { idempotencyKey: `community-events:unplanned-provisioning-recovered:${event.id}` }
+        );
+        expect(db.all(
+          `SELECT action FROM event_logs
+            WHERE event_id = ?
+              AND action = 'events.unplanned.recovery_creator_notified'`,
+          event.id
+        )).toHaveLength(1);
+        expect(getUnplannedEventFinalization(db, event.id)).toMatchObject({
+          status: 'pending',
+          attempt: 2,
+          lastError: expect.stringContaining('PIWIGO_CALENDAR_PUBLICATION_SECRET_FILE is not configured')
+        });
+
+        const retry = getUnplannedEventFinalization(db, event.id)!;
+        await expect(attemptUnplannedEventFinalization({
+          context,
+          runtime,
+          activeTransport,
+          event,
+          profile,
+          config,
+          locale: 'en',
+          creatorDisplayName: event.actorLabel,
+          trigger: 'unplanned_recovery',
+          notifyRecoveryCreator: true,
+          expected: retry,
+          now: new Date('2026-08-06T20:02:00.000Z')
+        })).resolves.toMatchObject({ status: 'retry_scheduled' });
+
+        expect(activeTransport.sendText).toHaveBeenCalledOnce();
+        expect(db.all(
+          `SELECT action FROM event_logs
+            WHERE event_id = ?
+              AND action = 'events.unplanned.recovery_creator_notified'`,
+          event.id
+        )).toHaveLength(1);
+      } finally {
+        registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
   it('keeps finalization pending behind an active calendar-hint lease and completes after reacquisition', async () => {
     const rootDir = mkdtempSync(path.join(tmpdir(), 'events-db-'));
     try {
