@@ -65,6 +65,9 @@ services:
       - label=disable
       - no-new-privileges:true
     environment:
+      # Keep V8 below the container ceiling so native buffers and response
+      # serialization retain deterministic headroom during catalog reads.
+      NODE_OPTIONS: "--max-old-space-size=320"
       WABP_MANAGED_RUNTIME_LAUNCH_MODE: observe-only
       TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_TRUSTED_NETWORK_BYPASS: "true"
       START_ON_OPERATOR_CONSOLE_BOOT: "false"

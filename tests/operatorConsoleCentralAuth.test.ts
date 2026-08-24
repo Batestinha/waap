@@ -269,16 +269,16 @@ describe('operator-console central authorization boundary', () => {
     const descriptors = Array.from({ length: 12 }, (_value, index) => ({ id: `control-${index}` }));
     let activeReads = 0;
     let maximumActiveReads = 0;
-    const controlValue = vi.fn(async (id: string) => {
+    const listedControlValue = vi.fn(async (descriptor: { id: string }) => {
       activeReads += 1;
       maximumActiveReads = Math.max(maximumActiveReads, activeReads);
       await new Promise<void>((resolve) => setImmediate(resolve));
       activeReads -= 1;
-      return { descriptor: { id }, value: id };
+      return { descriptor, value: descriptor.id };
     });
     const controlCatalog = {
       listControls: vi.fn(async () => descriptors),
-      controlValue,
+      listedControlValue,
       catalog: vi.fn(async () => ({})),
       search: vi.fn(async () => ({})),
       getActionDescriptor: vi.fn()
@@ -296,11 +296,12 @@ describe('operator-console central authorization boundary', () => {
     };
 
     const responses = await Promise.all([server.inject(request), server.inject(request)]);
+    const cached = await server.inject(request);
     await server.close();
 
-    expect(responses.map((response) => response.statusCode)).toEqual([200, 200]);
+    expect([...responses, cached].map((response) => response.statusCode)).toEqual([200, 200, 200]);
     expect(controlCatalog.listControls).toHaveBeenCalledTimes(1);
-    expect(controlValue).toHaveBeenCalledTimes(descriptors.length);
+    expect(listedControlValue).toHaveBeenCalledTimes(descriptors.length);
     expect(maximumActiveReads).toBe(4);
   });
 

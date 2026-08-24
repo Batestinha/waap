@@ -142,6 +142,18 @@ export class ControlCatalogService {
     return this.readDescriptor(descriptor, context);
   }
 
+  /**
+   * Read a descriptor returned by listControls without rebuilding the complete
+   * installed-package catalog for every value in a bulk console response.
+   * Callers must only pass descriptors obtained from this catalog instance.
+   */
+  async listedControlValue(
+    descriptor: ControlDescriptor,
+    context: ControlReadContext = {}
+  ): Promise<ControlValueResponse> {
+    return this.readDescriptor(descriptor, context);
+  }
+
   async patchControl(id: string, body: unknown): Promise<ControlValueResponse> {
     return (await this.patchControlWithResult(id, body)).control;
   }
