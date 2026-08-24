@@ -15,7 +15,7 @@ export function createOperatorAuthProvider(input: {
     async logout() {
       await api('/api/v1/auth/logout', { method: 'POST' });
       input.onAuthenticatedChange(false);
-      return { success: true, redirectTo: '/login' };
+      return { success: true, redirectTo: '/login?signedOut=1' };
     },
     async check() {
       const authenticated = await checkSession();
