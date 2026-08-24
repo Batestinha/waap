@@ -143,6 +143,9 @@ function OperatorConsoleApp(): ReactElement {
 
   useEffect(() => {
     const handle = window.setInterval(() => {
+      if (document.visibilityState !== 'visible') {
+        return;
+      }
       void api('/api/v1/health', { authOptional: true }).catch(() => undefined);
     }, FRONTEND_STALE_CHECK_INTERVAL_MS);
     return () => window.clearInterval(handle);
@@ -176,7 +179,7 @@ function OperatorConsoleApp(): ReactElement {
       return;
     }
     const handle = window.setInterval(() => {
-      if (isOperatorEditingActive()) {
+      if (document.visibilityState !== 'visible' || isOperatorEditingActive()) {
         return;
       }
       setRefreshKey((value) => value + 1);

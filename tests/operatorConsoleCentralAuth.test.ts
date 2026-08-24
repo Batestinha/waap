@@ -204,6 +204,67 @@ describe('operator-console central authorization boundary', () => {
     expect(projectionFetch).toHaveBeenCalledTimes(1);
   });
 
+  it('coalesces each concurrent authorization burst and revalidates after one second', async () => {
+    let now = 10_000;
+    const projectionFetch = vi.fn(async () => {
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      return projectionResponse(canonicalOrigin);
+    });
+    const server = testServer(testConfig(), projectionFetch as typeof fetch, () => now);
+
+    const responses = await Promise.all([
+      server.inject({ method: 'GET', url: '/api/settings', headers: authenticatedHeaders(canonicalOrigin) }),
+      server.inject({ method: 'GET', url: '/api/v1/operator-console/session', headers: authenticatedHeaders(canonicalOrigin) }),
+      server.inject({ method: 'GET', url: '/api/v1/operator-console/manifest', headers: authenticatedHeaders(canonicalOrigin) })
+    ]);
+    expect(responses.map((response) => response.statusCode)).toEqual([200, 200, 200]);
+    expect(projectionFetch).toHaveBeenCalledTimes(1);
+
+    const cached = await server.inject({
+      method: 'GET',
+      url: '/api/settings',
+      headers: authenticatedHeaders(canonicalOrigin)
+    });
+    expect(cached.statusCode).toBe(200);
+    expect(projectionFetch).toHaveBeenCalledTimes(1);
+
+    now += 1_001;
+    const revalidated = await server.inject({
+      method: 'GET',
+      url: '/api/settings',
+      headers: authenticatedHeaders(canonicalOrigin)
+    });
+    await server.close();
+
+    expect(revalidated.statusCode).toBe(200);
+    expect(projectionFetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('never serves an expired projection when Central becomes unavailable', async () => {
+    let now = 20_000;
+    const projectionFetch = vi.fn()
+      .mockResolvedValueOnce(projectionResponse(canonicalOrigin))
+      .mockRejectedValueOnce(new Error('central offline'));
+    const server = testServer(testConfig(), projectionFetch as typeof fetch, () => now);
+
+    const initial = await server.inject({
+      method: 'GET',
+      url: '/api/settings',
+      headers: authenticatedHeaders(canonicalOrigin)
+    });
+    now += 1_001;
+    const unavailable = await server.inject({
+      method: 'GET',
+      url: '/api/settings',
+      headers: authenticatedHeaders(canonicalOrigin)
+    });
+    await server.close();
+
+    expect(initial.statusCode).toBe(200);
+    expect(unavailable.statusCode).toBe(503);
+    expect(projectionFetch).toHaveBeenCalledTimes(2);
+  });
+
   it('trusts only the exact Tailscale origin when the production bypass is explicit', async () => {
     const config = loadOperatorConsoleConfig({
       repoRoot: process.cwd(),
@@ -608,10 +669,14 @@ function testConfig() {
   });
 }
 
-function testServer(config: ReturnType<typeof testConfig>, projectionFetch: typeof fetch) {
+function testServer(
+  config: ReturnType<typeof testConfig>,
+  projectionFetch: typeof fetch,
+  now: () => number = Date.now
+) {
   return createOperatorConsoleServer({
     config,
-    auth: new OperatorConsoleAuth(config, projectionFetch),
+    auth: new OperatorConsoleAuth(config, projectionFetch, now),
     accountRuntimes: { launcherState: vi.fn(async () => ({ ok: true })) } as never,
     operations: {} as never,
     registry: {

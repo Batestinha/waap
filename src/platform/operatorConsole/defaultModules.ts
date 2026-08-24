@@ -219,7 +219,7 @@ function overviewModule(): OperatorConsoleModule {
           apiPath: '/api/v1/operator-console/overview',
           renderer: 'overview',
           order: 1,
-          refreshIntervalMs: 2000,
+          refreshIntervalMs: 10000,
           mutation: 'none',
           permission: 'operator_console.read'
         },
@@ -528,7 +528,7 @@ function containerRuntimeModule(): OperatorConsoleModule {
         order: 31,
         navGroup: NAV_GROUPS.platform,
         navParentId: WHATSAPP_ACCOUNTS_PROVIDERS_PAGE_ID,
-        refreshIntervalMs: 2000,
+        refreshIntervalMs: 10000,
         mutation: 'durable',
         dangerous: true,
         permission: 'bot.runtime.manage',
