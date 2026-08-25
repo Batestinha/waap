@@ -66,6 +66,13 @@ export interface RegisteredCommand {
   subcommand: string;
   metadata: ResolvedCommandMetadata;
   registrationOrder: number;
+  dynamicAliasOwner?: string | undefined;
+}
+
+export interface AtomicCommandNamespaceAlias {
+  namespace: string;
+  metadata: CommandMetadata;
+  handler: CommandHandler;
 }
 
 interface CommandRegistration {
@@ -74,6 +81,7 @@ interface CommandRegistration {
   metadata: ResolvedCommandMetadata;
   handler: CommandHandler;
   registrationOrder: number;
+  dynamicAliasOwner?: string | undefined;
 }
 
 export class CommandRouter {
@@ -120,13 +128,76 @@ export class CommandRouter {
     this.registrationSequence += 1;
   }
 
+  /**
+   * Replaces one provider's catalog-declared top-level aliases as one in-memory
+   * operation. The existing catalog remains routable when any candidate is
+   * malformed, reserved, duplicated, or conflicts with another command.
+   */
+  replaceNamespaceAliasesAtomically(
+    owner: string,
+    aliases: readonly AtomicCommandNamespaceAlias[]
+  ): void {
+    const normalizedOwner = owner.trim();
+    if (!normalizedOwner || normalizedOwner.length > 160) {
+      throw new Error('Dynamic command alias owner is invalid.');
+    }
+
+    const prepared = aliases.map((alias) => {
+      const namespace = alias.namespace.trim().toLowerCase();
+      if (!/^[a-z][a-z0-9-]{0,47}$/u.test(namespace)) {
+        throw new Error(`Dynamic command alias is malformed: ${alias.namespace}`);
+      }
+      if (isReservedCoreCommandNamespace(namespace)) {
+        throw new Error(`Dynamic command alias is reserved: ${namespace}`);
+      }
+      return {
+        namespace,
+        subcommand: '*' as const,
+        metadata: resolveCommandMetadata(alias.metadata),
+        handler: alias.handler
+      };
+    });
+    const namespaces = new Set<string>();
+    for (const alias of prepared) {
+      if (namespaces.has(alias.namespace)) {
+        throw new Error(`Duplicate dynamic command alias: ${alias.namespace}`);
+      }
+      namespaces.add(alias.namespace);
+      const conflict = [...this.handlers.values()].find((registration) =>
+        registration.namespace === alias.namespace &&
+        registration.dynamicAliasOwner !== normalizedOwner
+      );
+      if (conflict) {
+        throw new Error(`Dynamic command alias conflicts with an installed command: ${alias.namespace}`);
+      }
+    }
+
+    const replacement = new Map(this.handlers);
+    for (const [key, registration] of replacement) {
+      if (registration.dynamicAliasOwner === normalizedOwner) replacement.delete(key);
+    }
+    for (const alias of prepared) {
+      const key = commandKey(alias.namespace, alias.subcommand);
+      replacement.set(key, {
+        ...alias,
+        dynamicAliasOwner: normalizedOwner,
+        registrationOrder: this.registrationSequence++
+      });
+    }
+    this.handlers.clear();
+    for (const [key, registration] of replacement) this.handlers.set(key, registration);
+  }
+
   listCommands(): RegisteredCommand[] {
     return [...this.handlers.values()]
       .map((registration) => ({
         namespace: registration.namespace,
         subcommand: registration.subcommand,
         metadata: registration.metadata,
-        registrationOrder: registration.registrationOrder
+        registrationOrder: registration.registrationOrder,
+        ...(registration.dynamicAliasOwner
+          ? { dynamicAliasOwner: registration.dynamicAliasOwner }
+          : {})
       }))
       .sort((left, right) => left.registrationOrder - right.registrationOrder);
   }

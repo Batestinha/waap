@@ -25,6 +25,8 @@ import { pollAssistantControls } from './poll-assistant/controls';
 import { pollAssistantPlugin } from './poll-assistant';
 import { weatherControls } from './weather/controls';
 import { weatherPlugin } from './weather';
+import { workspaceConnectorControls } from './workspace-connector/controls';
+import { workspaceConnectorPlugin } from './workspace-connector';
 
 const OFFICIAL_PLUGIN_SOURCE_ENTRIES = [
   officialPluginSource(addressBookSyncPlugin, 'address-book-sync'),
@@ -37,7 +39,8 @@ const OFFICIAL_PLUGIN_SOURCE_ENTRIES = [
   officialPluginSource(piwigoGalleryPlugin, 'piwigo-gallery'),
   officialPluginSource(pollAssistantPlugin, 'poll-assistant'),
   officialPluginSource(nlAssistantPlugin, 'nl-assistant'),
-  officialPluginSource(weatherPlugin, 'weather')
+  officialPluginSource(weatherPlugin, 'weather'),
+  officialPluginSource(workspaceConnectorPlugin, 'workspace-connector')
 ];
 
 export const OFFICIAL_PLUGINS: BotPlugin[] = defineOfficialPlugins(OFFICIAL_PLUGIN_SOURCE_ENTRIES.map((source) => source.plugin));
@@ -52,7 +55,8 @@ export const OFFICIAL_CATALOG_PLUGINS: BotPlugin[] = [
   geocoderPlugin,
   piwigoGalleryPlugin,
   pollAssistantPlugin,
-  weatherPlugin
+  weatherPlugin,
+  workspaceConnectorPlugin
 ];
 export const OFFICIAL_CATALOG_PLUGIN_SOURCES: PluginRuntimeSource[] = officialPluginSourcesFor(OFFICIAL_CATALOG_PLUGINS);
 
@@ -72,7 +76,8 @@ export const OFFICIAL_PLUGIN_CONTROLS = [
   ...piwigoGalleryControls,
   ...pollAssistantControls,
   ...nlAssistantControls,
-  ...weatherControls
+  ...weatherControls,
+  ...workspaceConnectorControls
 ];
 
 export const OFFICIAL_CATALOG_PLUGIN_CONTROLS = [
@@ -84,7 +89,8 @@ export const OFFICIAL_CATALOG_PLUGIN_CONTROLS = [
   ...geocoderControls,
   ...piwigoGalleryControls,
   ...pollAssistantControls,
-  ...weatherControls
+  ...weatherControls,
+  ...workspaceConnectorControls
 ];
 
 export const BUNDLED_OFFICIAL_PLUGIN_CONTROLS = OFFICIAL_PLUGIN_CONTROLS.filter((control) =>
@@ -128,5 +134,7 @@ export {
   pollAssistantControls,
   pollAssistantPlugin,
   weatherControls,
-  weatherPlugin
+  weatherPlugin,
+  workspaceConnectorControls,
+  workspaceConnectorPlugin
 };

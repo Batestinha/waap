@@ -40,11 +40,12 @@ describe('operator console container runtime catalog', () => {
 
     expect(compose).toContain(
       `      TOPOMARE_MFA_WHATSAPP_SEND_TIMEOUT_MS: \${TOPOMARE_MFA_WHATSAPP_SEND_TIMEOUT_MS:-2500}\n`
+      + `      ACCOUNT_RUNTIME_HOST_PORT: \${ACCOUNT_RUNTIME_HOST_PORT:?ACCOUNT_RUNTIME_HOST_PORT is required for the loopback account-runtime listener}\n`
       + `    group_add:\n      ${supplementalGroup}`
     );
     expect(compose).toContain(`  worker:\n    <<: *wa-bot-app\n    group_add:\n      ${supplementalGroup}`);
     expect(compose).toContain('- "${TOPOMARE_MFA_WHATSAPP_CONFIG_GID:-1000}"');
-    expect(compose.match(/TOPOMARE_MFA_WHATSAPP_CONFIG_GID/g)).toHaveLength(2);
+    expect(compose.match(/TOPOMARE_MFA_WHATSAPP_CONFIG_GID/g)).toHaveLength(3);
   });
 
   it('publishes the account runtime only through an explicit loopback host listener', () => {

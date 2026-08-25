@@ -4245,7 +4245,7 @@ export class OperatorConsoleOperationsService {
     registerPluginCommands(router, pluginManager, permissionManager);
     registerLanguageCommands(router, i18n);
     for (const plugin of loadedPlugins) {
-      plugin.registerCommands?.(this.pluginCommandContextForInventory({
+      await plugin.registerCommands?.(this.pluginCommandContextForInventory({
         plugin,
         router,
         permissionManager,

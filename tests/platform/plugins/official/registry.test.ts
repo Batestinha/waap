@@ -28,7 +28,8 @@ const officialPluginIds = [
   'official.piwigo-gallery',
   'official.poll-assistant',
   'official.nl-assistant',
-  'official.weather'
+  'official.weather',
+  'official.workspace-connector'
 ];
 
 const bundledOfficialPluginIds = [
@@ -245,7 +246,8 @@ describe('official plugin registry', () => {
                   'official.geocoder',
                   'official.piwigo-gallery',
                   'official.poll-assistant',
-                  'official.weather'
+                  'official.weather',
+                  'official.workspace-connector'
                 ]
               }
             },

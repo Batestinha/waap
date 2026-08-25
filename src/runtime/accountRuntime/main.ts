@@ -2770,7 +2770,7 @@ async function main(): Promise<void> {
   registerPluginCommands(router, pluginManager, permissionManager);
   registerLanguageCommands(router, i18n);
   for (const plugin of loadedPlugins) {
-    plugin.registerCommands?.(pluginCommandContextFor(plugin, assistantTools));
+    await plugin.registerCommands?.(pluginCommandContextFor(plugin, assistantTools));
     const declaredCancellations = new Map(plugin.manifest.cancellation.workflows.map((workflow) => [workflow.id, workflow]));
     const registrations = plugin.registerCancellations?.(pluginCommandContextFor(plugin, assistantTools)) ?? [];
     const registeredWorkflowIds = new Set<string>();

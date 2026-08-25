@@ -116,6 +116,70 @@ describe('PluginEventDispatcher', () => {
     });
   });
 
+  it('dispatches an exact-chat handler-authorized direct private route without a managed scope', async () => {
+    const onMessage = vi.fn().mockReturnValue([{ type: 'audit.record', action: 'direct.seen' }]);
+    const actionExecutor = actionExecutorMock();
+    const manager = managerMock({ enabled: { 'direct.plugin': false } });
+    const dispatcher = dispatcherFor({
+      plugins: [plugin('direct.plugin', ['private.message'], {
+        resolvePrivateMessageRoute: vi.fn().mockResolvedValue({
+          scopeId: 'direct:installation-1',
+          privateChatId: 'user@c.us'
+        }),
+        onMessage
+      })],
+      manager,
+      actionExecutor
+    });
+
+    await dispatcher.dispatchMessage({
+      message: privateMessage(),
+      actorWid: 'user@c.us',
+      isCommandLike: false,
+      mentionsBot: false
+    });
+
+    expect(onMessage).toHaveBeenCalledWith(expect.objectContaining({
+      pluginId: 'direct.plugin',
+      scopeId: 'direct:installation-1',
+      actorIdentityId: 'identity-user'
+    }));
+    expect(actionExecutor.executeMany).toHaveBeenCalledWith(expect.objectContaining({
+      pluginId: 'direct.plugin',
+      scopeId: 'direct:installation-1',
+      actorIdentityId: 'identity-user',
+      actions: [{ type: 'audit.record', action: 'direct.seen' }]
+    }));
+    expect(manager.resolveDispatchConfigs).toHaveBeenCalledWith({
+      pluginIds: ['direct.plugin'],
+      scopeIds: ['direct:installation-1']
+    });
+  });
+
+  it('rejects a direct private route bound to a different chat', async () => {
+    const onMessage = vi.fn();
+    const dispatcher = dispatcherFor({
+      plugins: [plugin('direct.plugin', ['private.message'], {
+        resolvePrivateMessageRoute: vi.fn().mockResolvedValue({
+          scopeId: 'direct:installation-1',
+          privateChatId: 'different-user@c.us'
+        }),
+        onMessage
+      })],
+      manager: managerMock({ enabled: { 'direct.plugin': false } }),
+      actionExecutor: actionExecutorMock()
+    });
+
+    await dispatcher.dispatchMessage({
+      message: privateMessage(),
+      actorWid: 'user@c.us',
+      isCommandLike: false,
+      mentionsBot: false
+    });
+
+    expect(onMessage).not.toHaveBeenCalled();
+  });
+
   it('ignores private messages when routing is absent, invalid, ambiguous, or disabled', async () => {
     const noRouteMessage = vi.fn();
     const wrongRouteMessage = vi.fn();

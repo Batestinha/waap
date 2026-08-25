@@ -46,6 +46,7 @@ describe('runtime env loading', () => {
         'APP_BASE_URL=http://localhost:3210',
         'TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_SECRET_FILE=',
         'PIWIGO_CALENDAR_PUBLICATION_SECRET_FILE=',
+        'WORKSPACE_CONNECTOR_OIDC_CLIENT_SECRET_FILE=',
         'SECRET_ENCRYPTION_KEY=test-secret-key-material',
         'LOG_LEVEL=silent'
       ].join('\n')
@@ -78,6 +79,35 @@ describe('runtime env loading', () => {
 
     expect(config.WA_PRIMARY_TRANSPORT_PROVIDER).toBe('whatsmeow');
     expect(config.WA_WEB_FEATURE_IDLE_TIMEOUT_MS).toBe(300000);
+  });
+
+  it('keeps the Workspace connector disabled by default and rejects partial deployment config', () => {
+    const disabled = loadConfig(baseEnv());
+    expect(disabled.WORKSPACE_CONNECTOR_BASE_URL).toBe('');
+    expect(disabled.workspaceConnectorOidcClientSecret).toBe('');
+
+    resetConfigForTests();
+    expect(() => loadConfig({
+      ...baseEnv(),
+      WORKSPACE_CONNECTOR_BASE_URL: 'https://hub.example.test/api'
+    })).toThrow('must be supplied all-or-none');
+  });
+
+  it('loads a complete file-backed Workspace connector deployment config', () => {
+    const dir = makeTempDir();
+    const secret = path.join(dir, 'workspace-connector-secret');
+    writeFileSync(secret, 'workspace-connector-test-secret');
+    chmodSync(secret, 0o600);
+    const config = loadConfig({
+      ...baseEnv(),
+      WORKSPACE_CONNECTOR_BASE_URL: 'https://hub.example.test/api',
+      WORKSPACE_CONNECTOR_OIDC_ISSUER: 'https://auth.example.test/realms/workspace',
+      WORKSPACE_CONNECTOR_OIDC_AUDIENCE: 'topomare-api',
+      WORKSPACE_CONNECTOR_OIDC_CLIENT_ID: 'wabp-workspace-connector',
+      WORKSPACE_CONNECTOR_OIDC_CLIENT_SECRET_FILE: secret,
+      WORKSPACE_CONNECTOR_INSTALLATION_ID: 'workspace-production'
+    });
+    expect(config.workspaceConnectorOidcClientSecret).toBe('workspace-connector-test-secret');
   });
 
   it('accepts a custom primary WhatsApp socket provider id', () => {

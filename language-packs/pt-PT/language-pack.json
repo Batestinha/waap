@@ -16,6 +16,7 @@
     "official.piwigo-gallery",
     "official.poll-assistant",
     "official.nl-assistant",
-    "official.weather"
+    "official.weather",
+    "official.workspace-connector"
   ]
 }

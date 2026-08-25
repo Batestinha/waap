@@ -15,6 +15,6 @@
     "exactOptionalPropertyTypes": true,
     "types": ["node", "vitest/globals"]
   },
-  "include": ["src", "tests", "vitest.config.ts"],
+  "include": ["src", "tests", "packages/workspace-connector-contracts/src", "vitest.config.ts"],
   "exclude": ["node_modules", "dist", "src/platform/operatorConsole/client"]
 }

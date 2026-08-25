@@ -1043,7 +1043,7 @@ describe('official.community-events event-record migrations', () => {
       voteRowsAfter: 2,
       voteTableRebuilt: false
     });
-    expect(eventsPlugin.manifest.dataVersion).toBe('14');
+    expect(eventsPlugin.manifest.dataVersion).toBe('15');
     migratedRegistry.closeAll();
   });
 });

@@ -72,6 +72,7 @@ interface DispatchScope {
   groupWid?: string | undefined;
   groupDisplayName?: string | undefined;
   managementMode?: 'OBSERVE' | 'ASSIST' | 'MANAGE' | undefined;
+  directPrivateChatId?: string | undefined;
 }
 
 export interface PluginEventDispatcherDeps {
@@ -383,13 +384,14 @@ export class PluginEventDispatcher {
         if (!route) {
           continue;
         }
-        const scope = await this.resolvePrivateMessageRoute(route);
+        const scope = await this.resolvePrivateMessageRoute(route, input.message.chatId);
         if (!scope) {
           this.deps.logger.warn({
             pluginId,
             scopeId: route.scopeId,
-            groupId: route.groupId,
-            groupWid: route.groupWid
+            groupId: 'groupId' in route ? route.groupId : undefined,
+            groupWid: 'groupWid' in route ? route.groupWid : undefined,
+            privateChatId: 'privateChatId' in route ? route.privateChatId : undefined
           }, 'Ignoring invalid private plugin message route');
           continue;
         }
@@ -762,7 +764,10 @@ export class PluginEventDispatcher {
           && plugin.manifest.backgroundJobAvailability === 'installed'
           && typeof input.targetJobName === 'string'
           && plugin.manifest.backgroundJobs.includes(input.targetJobName);
-        if (!configResolution && !installedJobDispatch) {
+        const handlerAuthorizedDirectPrivateDispatch = input.subscription === 'private.message'
+          && input.targetPluginId === pluginId
+          && Boolean(scope.directPrivateChatId);
+        if (!configResolution && !installedJobDispatch && !handlerAuthorizedDirectPrivateDispatch) {
           continue;
         }
         const hooks = this.hooks.get(pluginId);
@@ -841,12 +846,29 @@ export class PluginEventDispatcher {
     return scopes.map(toDispatchScope);
   }
 
-  private async resolvePrivateMessageRoute(route: PluginPrivateMessageRoute): Promise<DispatchScope | undefined> {
+  private async resolvePrivateMessageRoute(
+    route: PluginPrivateMessageRoute,
+    observedChatId: string
+  ): Promise<DispatchScope | undefined> {
+    if ('privateChatId' in route) {
+      const scopeId = route.scopeId.trim();
+      const privateChatId = route.privateChatId.trim().toLowerCase();
+      if (
+        !scopeId.startsWith('direct:')
+        || scopeId.length <= 'direct:'.length
+        || !privateChatId
+        || privateChatId.endsWith('@g.us')
+        || privateChatId !== observedChatId.trim().toLowerCase()
+      ) {
+        return undefined;
+      }
+      return { scopeId, directPrivateChatId: privateChatId };
+    }
     return this.resolveOwnedGroupRoute(route);
   }
 
   private async resolveOwnedGroupRoute(
-    route: PluginPrivateMessageRoute | PluginPrivatePollVoteRoute
+    route: Extract<PluginPrivateMessageRoute, { groupWid: string }> | PluginPrivatePollVoteRoute
   ): Promise<DispatchScope | undefined> {
     const scopeId = route.scopeId.trim();
     const groupWid = route.groupWid.trim().toLowerCase();

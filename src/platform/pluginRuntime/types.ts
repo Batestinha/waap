@@ -332,7 +332,7 @@ export interface PluginCancellationRegistration {
 
 export interface BotPlugin {
   manifest: PluginManifest;
-  registerCommands?(context: PluginCommandContext): void;
+  registerCommands?(context: PluginCommandContext): void | Promise<void>;
   registerCancellations?(context: PluginCommandContext): PluginCancellationRegistration[] | void;
   registerHooks?(context: PluginRuntimeContext): PluginRuntimeHooks | void;
   registerAssistantTools?(context: PluginCommandContext): AssistantTool[] | void;
@@ -375,11 +375,17 @@ export interface PluginPrivateMessageRoutingEnvelope {
   receivedAt: Date;
 }
 
-export interface PluginPrivateMessageRoute {
-  scopeId: string;
-  groupWid: string;
-  groupId?: string | undefined;
-}
+export type PluginPrivateMessageRoute =
+  | {
+      scopeId: string;
+      groupWid: string;
+      groupId?: string | undefined;
+    }
+  | {
+      /** Handler-authorized direct scope, bound to the exact originating chat. */
+      scopeId: `direct:${string}`;
+      privateChatId: string;
+    };
 
 /**
  * Deliberately excludes ballot selections and delivery addresses. A plugin may
@@ -393,7 +399,11 @@ export interface PluginPrivatePollVoteRoutingEnvelope {
   receivedAt: Date;
 }
 
-export type PluginPrivatePollVoteRoute = PluginPrivateMessageRoute;
+export interface PluginPrivatePollVoteRoute {
+  scopeId: string;
+  groupWid: string;
+  groupId?: string | undefined;
+}
 
 /**
  * An identity principal resolved by the platform before a participant event is

@@ -163,7 +163,8 @@ describe('official.community-events unplanned recovery hooks', () => {
         type: 'audit.record',
         action: 'events.provisioning.recovery_completed'
       }));
-      expect(resolveStableIdentityById).not.toHaveBeenCalled();
+      expect(resolveStableIdentityById).toHaveBeenCalledOnce();
+      expect(resolveStableIdentityById).toHaveBeenCalledWith(CREATOR_IDENTITY_ID);
       expect(resolveIdentityAddress).not.toHaveBeenCalled();
       expect(serviceCall.mock.calls.map(([request]) => request.method)).toEqual([
         COMMUNITY_SUBGROUPS_RECONCILE_CREATOR_METHOD,

@@ -579,9 +579,10 @@ describe('official.community-events authoritative calendar publication', () => {
     const registry = createPluginDatabaseRegistry(migrationOptions);
     registries.push(registry);
     // Migration 029 requests the initial feed, then migration 035 dirties it
-    // again because explicit spans change DTEND and event categories.
+    // again because explicit spans change DTEND and event categories, then 038
+    // adds the structured event snapshot used by Workspace projections.
     expect(getEventCalendarPublicationGeneration(eventsDatabase(registry), 'scope-target', 'events'))
-      .toMatchObject({ requestedGeneration: 2, localGeneration: 0, completedGeneration: 0 });
+      .toMatchObject({ requestedGeneration: 3, localGeneration: 0, completedGeneration: 0 });
   });
 
   it('contains a heartbeat database failure and releases the claim without an uncaught timer error', async () => {

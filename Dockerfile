@@ -72,8 +72,9 @@ COPY package.json package-lock.json .npmrc ./
 COPY vendor ./vendor
 RUN npm ci
 
-COPY Dockerfile docker-compose.yml docker-compose.production.yml docker-compose.dev.yml docker-compose.external-infra.yml docker-compose.host-ports.yml .dockerignore .env.docker.example tsconfig.json tsconfig.operator-console.json vite.operator-console.config.ts vitest.config.ts README.md AGENTS.md ./
+COPY Dockerfile docker-compose.yml docker-compose.production.yml docker-compose.dev.yml docker-compose.external-infra.yml docker-compose.host-ports.yml docker-compose.workspace-connector.yml .dockerignore .env.docker.example tsconfig.json tsconfig.operator-console.json vite.operator-console.config.ts vitest.config.ts README.md AGENTS.md ./
 COPY prisma ./prisma
+COPY packages ./packages
 COPY docs ./docs
 COPY language-packs ./language-packs
 COPY scripts ./scripts
@@ -82,7 +83,7 @@ COPY tests ./tests
 COPY --from=whatsmeow-daemon /out/wabp-whatsmeow-daemon /usr/local/bin/wabp-whatsmeow-daemon
 
 RUN npm run prisma:generate \
-  && NODE_OPTIONS=--max-old-space-size=1792 npm run build \
+  && NODE_OPTIONS=--max-old-space-size=3072 npm run build \
   && test "$(id -u node)" = 1000 \
   && test "$(id -g node)" = 1000 \
   && mkdir -p /app/data/wwebjs_auth /app/data/baileys_auth /app/data/operator-console-whatsapp-web /app/data/media-storage /app/data/plugin-installations /app/data/plugin-databases /app/logs /app/tmp /app/backups \

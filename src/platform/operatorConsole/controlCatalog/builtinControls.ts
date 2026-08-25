@@ -344,6 +344,12 @@ export const builtinControls: ControlDescriptor[] = [
   internalBootstrapEnv({ key: 'TOPOMARE_OPERATOR_CONSOLE_SESSION_URL', reason: 'Central no-store operator-console session projection endpoint.', order: 190 }),
   internalBootstrapEnv({ key: 'TOPOMARE_OPERATOR_CONSOLE_SESSION_TIMEOUT_MS', reason: 'Central session projection fail-closed timeout.', order: 200, schema: { type: 'number', unit: 'milliseconds', min: 1, max: 600000 } }),
   internalBootstrapEnv({ key: 'TOPOMARE_OPERATOR_CONSOLE_AUTH_BROKER_TIMEOUT_MS', reason: 'Central browser-auth broker fail-closed timeout.', order: 210, schema: { type: 'number', unit: 'milliseconds', min: 1, max: 600000 } }),
+  internalBootstrapEnv({ key: 'WORKSPACE_CONNECTOR_BASE_URL', reason: 'Canonical Workspace connector API base URL pinned by deployment.', order: 211, schema: { type: 'string', format: 'url' } }),
+  internalBootstrapEnv({ key: 'WORKSPACE_CONNECTOR_OIDC_ISSUER', reason: 'OIDC issuer for the deployment-scoped Workspace service identity.', order: 212, schema: { type: 'string', format: 'url' } }),
+  internalBootstrapEnv({ key: 'WORKSPACE_CONNECTOR_OIDC_AUDIENCE', reason: 'Exact audience of Workspace connector service tokens.', order: 213 }),
+  internalBootstrapEnv({ key: 'WORKSPACE_CONNECTOR_OIDC_CLIENT_ID', reason: 'Deployment-scoped OIDC client id for the Workspace connector.', order: 214 }),
+  internalBootstrapEnv({ key: 'WORKSPACE_CONNECTOR_OIDC_CLIENT_SECRET_FILE', reason: 'Absolute file containing the Workspace connector OIDC client secret.', order: 215, schema: { type: 'string', format: 'path' } }),
+  internalBootstrapEnv({ key: 'WORKSPACE_CONNECTOR_INSTALLATION_ID', reason: 'Stable installation id bound to this WABP deployment.', order: 216 }),
   bootstrap({ key: 'OPERATOR_CONSOLE_ALLOW_BROAD_BIND', description: 'Permit 0.0.0.0 container binding. Host published port should still remain private.', order: 220, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: true }),
   bootstrap({ key: 'LOG_LEVEL', description: 'Platform log level.', order: 270, schema: { type: 'enum', enum: enumOptions(['trace', 'debug', 'info', 'warn', 'error', 'fatal', 'silent']) }, ui: { widget: 'select' }, defaultValue: 'info' }),
 

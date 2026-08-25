@@ -16,6 +16,7 @@ export interface OfficialPluginCommandRuntime {
   ephemeralStore: PluginEphemeralStore;
   databases?: PluginDatabaseRegistry | undefined;
   mediaStore?: PluginMediaStore | undefined;
+  services?: PluginCommandContext['services'] | undefined;
   configFor(scopeId: string, actorIdentityId?: string | undefined): Promise<Record<string, unknown>>;
   setConfig(scopeId: string, config: Record<string, unknown>): Promise<void>;
   configureIdentity?: NonNullable<PluginCommandContext['configureIdentity']> | undefined;
@@ -46,6 +47,7 @@ export function requireOfficialCommandRuntime(context: PluginCommandContext): Of
     ephemeralStore: context.ephemeralStore,
     ...(context.databases ? { databases: context.databases } : {}),
     ...(context.mediaStore ? { mediaStore: context.mediaStore } : {}),
+    ...(context.services ? { services: context.services } : {}),
     configFor: context.configFor,
     setConfig: context.setConfig,
     ...(context.configureIdentity ? { configureIdentity: context.configureIdentity } : {}),

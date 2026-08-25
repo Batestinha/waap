@@ -110,6 +110,12 @@ export const appConfigSchema = z.object({
   TOPOMARE_WABP_PROVIDER_NAMESPACE: z.string().optional().default(''),
   TOPOMARE_PIWIGO_PROVIDER_NAMESPACE: z.string().optional().default(''),
   PIWIGO_CALENDAR_PUBLICATION_SECRET_FILE: z.string().optional().default(''),
+  WORKSPACE_CONNECTOR_BASE_URL: optionalUrlString,
+  WORKSPACE_CONNECTOR_OIDC_ISSUER: optionalUrlString,
+  WORKSPACE_CONNECTOR_OIDC_AUDIENCE: z.string().optional().default(''),
+  WORKSPACE_CONNECTOR_OIDC_CLIENT_ID: z.string().optional().default(''),
+  WORKSPACE_CONNECTOR_OIDC_CLIENT_SECRET_FILE: z.string().optional().default(''),
+  WORKSPACE_CONNECTOR_INSTALLATION_ID: z.string().optional().default(''),
   TOPOMARE_MFA_WHATSAPP_CONFIG_GID: optionalGroupId,
   TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_FILE: z.string().optional().default(''),
   TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_FILE: z.string().optional().default(''),
@@ -140,13 +146,32 @@ export const appConfigSchema = z.object({
   LOG_LEVEL: z.enum(['trace', 'debug', 'info', 'warn', 'error', 'fatal', 'silent']).default('info')
 });
 
-export type AppConfig = Omit<z.infer<typeof appConfigSchema>, 'WHATSAPP_SESSION_ID' | 'RUNTIME_BINDING_ID' | 'WA_BAILEYS_AUTH_PATH' | 'WA_BAILEYS_PASSKEY_SIGNER_MODULE'> & {
+export type AppConfig = Omit<
+  z.infer<typeof appConfigSchema>,
+  | 'WHATSAPP_SESSION_ID'
+  | 'RUNTIME_BINDING_ID'
+  | 'WA_BAILEYS_AUTH_PATH'
+  | 'WA_BAILEYS_PASSKEY_SIGNER_MODULE'
+  | 'WORKSPACE_CONNECTOR_BASE_URL'
+  | 'WORKSPACE_CONNECTOR_OIDC_ISSUER'
+  | 'WORKSPACE_CONNECTOR_OIDC_AUDIENCE'
+  | 'WORKSPACE_CONNECTOR_OIDC_CLIENT_ID'
+  | 'WORKSPACE_CONNECTOR_OIDC_CLIENT_SECRET_FILE'
+  | 'WORKSPACE_CONNECTOR_INSTALLATION_ID'
+> & {
   WHATSAPP_SESSION_ID: string;
   RUNTIME_BINDING_ID: string;
   WA_BAILEYS_AUTH_PATH?: string | undefined;
   WA_BAILEYS_PASSKEY_SIGNER_MODULE?: string | undefined;
   topomareWabpGalleryServiceOidcClientSecret: string;
   piwigoCalendarPublicationSecret: string;
+  WORKSPACE_CONNECTOR_BASE_URL?: string | undefined;
+  WORKSPACE_CONNECTOR_OIDC_ISSUER?: string | undefined;
+  WORKSPACE_CONNECTOR_OIDC_AUDIENCE?: string | undefined;
+  WORKSPACE_CONNECTOR_OIDC_CLIENT_ID?: string | undefined;
+  WORKSPACE_CONNECTOR_OIDC_CLIENT_SECRET_FILE?: string | undefined;
+  WORKSPACE_CONNECTOR_INSTALLATION_ID?: string | undefined;
+  workspaceConnectorOidcClientSecret?: string | undefined;
   topomareMfaWhatsappBearerToken: string;
   topomareMfaWhatsappFingerprintKey: string;
   topomareMfaWhatsappSecretOwnerUid?: number | undefined;
@@ -190,6 +215,12 @@ export const APP_CONFIG_ENV_BOOTSTRAP_KEYS = [
   'TOPOMARE_WABP_PROVIDER_NAMESPACE',
   'TOPOMARE_PIWIGO_PROVIDER_NAMESPACE',
   'PIWIGO_CALENDAR_PUBLICATION_SECRET_FILE',
+  'WORKSPACE_CONNECTOR_BASE_URL',
+  'WORKSPACE_CONNECTOR_OIDC_ISSUER',
+  'WORKSPACE_CONNECTOR_OIDC_AUDIENCE',
+  'WORKSPACE_CONNECTOR_OIDC_CLIENT_ID',
+  'WORKSPACE_CONNECTOR_OIDC_CLIENT_SECRET_FILE',
+  'WORKSPACE_CONNECTOR_INSTALLATION_ID',
   'TOPOMARE_MFA_WHATSAPP_CONFIG_GID',
   'TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_FILE',
   'TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_FILE',
@@ -234,6 +265,11 @@ export function parseAppConfigInput(input: Record<string, unknown>): AppConfig {
     parsed.PIWIGO_CALENDAR_PUBLICATION_SECRET_FILE,
     'PIWIGO_CALENDAR_PUBLICATION_SECRET_FILE'
   );
+  const workspaceConnectorOidcClientSecret = readStrictDeploymentSecretFile(
+    parsed.WORKSPACE_CONNECTOR_OIDC_CLIENT_SECRET_FILE,
+    'WORKSPACE_CONNECTOR_OIDC_CLIENT_SECRET_FILE'
+  );
+  assertWorkspaceConnectorDeploymentConfig(parsed, workspaceConnectorOidcClientSecret);
   if (
     (
       parsed.TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_FILE
@@ -280,6 +316,7 @@ export function parseAppConfigInput(input: Record<string, unknown>): AppConfig {
     ...parsed,
     topomareWabpGalleryServiceOidcClientSecret,
     piwigoCalendarPublicationSecret,
+    workspaceConnectorOidcClientSecret,
     topomareMfaWhatsappBearerToken,
     topomareMfaWhatsappFingerprintKey,
     ...(topomareMfaWhatsappSecretOwnerUid === undefined
@@ -291,6 +328,46 @@ export function parseAppConfigInput(input: Record<string, unknown>): AppConfig {
     WA_LOCAL_AUTH_PATH: parsed.WA_LOCAL_AUTH_PATH || (whatsAppSessionId ? whatsappSessionLocalAuthPath(whatsAppSessionId) : ''),
     WA_BAILEYS_AUTH_PATH: parsed.WA_BAILEYS_AUTH_PATH || (whatsAppSessionId ? whatsappSessionBaileysAuthPath(whatsAppSessionId) : '')
   };
+}
+
+function assertWorkspaceConnectorDeploymentConfig(
+  parsed: z.infer<typeof appConfigSchema>,
+  clientSecret: string
+): void {
+  const values = [
+    parsed.WORKSPACE_CONNECTOR_BASE_URL ?? '',
+    parsed.WORKSPACE_CONNECTOR_OIDC_ISSUER ?? '',
+    parsed.WORKSPACE_CONNECTOR_OIDC_AUDIENCE,
+    parsed.WORKSPACE_CONNECTOR_OIDC_CLIENT_ID,
+    parsed.WORKSPACE_CONNECTOR_OIDC_CLIENT_SECRET_FILE,
+    parsed.WORKSPACE_CONNECTOR_INSTALLATION_ID
+  ];
+  const configured = values.filter((value) => value !== '').length;
+  if (configured === 0) return;
+  if (configured !== values.length || clientSecret === '') {
+    throw new Error('Workspace connector deployment configuration must be supplied all-or-none.');
+  }
+  for (const [name, value] of [
+    ['WORKSPACE_CONNECTOR_BASE_URL', parsed.WORKSPACE_CONNECTOR_BASE_URL!],
+    ['WORKSPACE_CONNECTOR_OIDC_ISSUER', parsed.WORKSPACE_CONNECTOR_OIDC_ISSUER!]
+  ] as const) {
+    const url = new URL(value);
+    if (
+      url.protocol !== 'https:' || url.username || url.password || url.search || url.hash
+      || (url.pathname !== '/' && url.pathname.endsWith('/'))
+    ) {
+      throw new Error(`${name} must be a canonical HTTPS URL without credentials, query, or fragment.`);
+    }
+  }
+  for (const [name, value] of [
+    ['WORKSPACE_CONNECTOR_OIDC_AUDIENCE', parsed.WORKSPACE_CONNECTOR_OIDC_AUDIENCE],
+    ['WORKSPACE_CONNECTOR_OIDC_CLIENT_ID', parsed.WORKSPACE_CONNECTOR_OIDC_CLIENT_ID],
+    ['WORKSPACE_CONNECTOR_INSTALLATION_ID', parsed.WORKSPACE_CONNECTOR_INSTALLATION_ID]
+  ] as const) {
+    if (!/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,254}$/u.test(value)) {
+      throw new Error(`${name} is invalid.`);
+    }
+  }
 }
 
 export function assertExplicitAccountRuntimeIdentity(env: NodeJS.ProcessEnv): void {

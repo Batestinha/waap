@@ -42,12 +42,12 @@ export function assertHelpCoverage(commands: RegisteredCommand[], manifests: Plu
       continue;
     }
 
-    if (!manifestCommands.has(registeredUsage)) {
+    if (!command.dynamicAliasOwner && !manifestCommands.has(registeredUsage)) {
       problems.push(`${registeredUsage} is registered for ${command.metadata.pluginId} but is missing from its plugin manifest.`);
     }
 
     const manifest = manifestsByPlugin.get(command.metadata.pluginId);
-    if (manifest && command.metadata.help) {
+    if (manifest && command.metadata.help && !command.dynamicAliasOwner) {
       validatePluginCommandHelp(command, manifest, registeredUsage, problems);
     }
   }
