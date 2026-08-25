@@ -16,7 +16,6 @@ import { OperatorConsoleOperationsService } from '../src/platform/operatorConsol
 import { runtimeBridgeErrorMessage } from '../src/platform/operatorConsole/runtimeBridgeClient';
 import { OPERATOR_CONSOLE_ACTIONS } from '../src/platform/operatorConsole/actionDefinitions';
 import { OperatorConsoleAccountRuntimeService } from '../src/platform/operatorConsole/accountRuntimeService';
-import { getOperatorConsoleBootServiceState, setOperatorConsoleBootServiceEnabled } from '../src/platform/operatorConsole/bootService';
 import { ControlCatalogService } from '../src/platform/operatorConsole/controlCatalog';
 import { PluginStoreService } from '../src/platform/operatorConsole/pluginStoreService';
 import { buildOperatorConsoleOverview } from '../src/platform/operatorConsole/overviewService';
@@ -170,7 +169,6 @@ describe('operator console', () => {
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).toEqual([
       'operator-overview',
       'operator-notifications',
-      'console-auth-token',
       'platform-remote-access',
       'secret-resolution',
       'platform-language',
@@ -222,15 +220,7 @@ describe('operator console', () => {
       navGroup: { label: 'Operator Console' }
     });
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'platform-remote-access')).not.toHaveProperty('navParentId');
-    expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'console-auth-token')).toMatchObject({
-      title: 'Settings',
-      renderer: 'controls',
-      path: '/operator-console/settings',
-      controlFilter: {
-        ids: ['botSetting.operatorConsole.startOnBoot']
-      },
-      navGroup: { label: 'Operator Console' }
-    });
+    expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).not.toContain('console-auth-token');
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'secret-resolution')).toMatchObject({
       title: 'Secret Resolution',
       renderer: 'controls',
@@ -256,7 +246,6 @@ describe('operator console', () => {
       navSection: { id: 'account-bot' }
     });
     expect(manifest.modules.flatMap((module) => module.pages).filter((page) => page.navGroup?.label === 'Operator Console').map((page) => page.title)).toEqual([
-      'Settings',
       'Tailscale / remote access',
       'Secret Resolution'
     ]);
@@ -1259,138 +1248,6 @@ describe('operator console', () => {
       sensitive: true
     });
     expect(JSON.stringify(auditOperatorConsoleControlChange.mock.calls)).not.toContain('must-never-enter-audit-data');
-  });
-
-  it('applies the host boot service when the operator-console start-on-boot control is patched', async () => {
-    const repoRoot = makeTempDir();
-    vi.stubEnv('BOT_ENV_FILE', '.env');
-    const config = loadOperatorConsoleConfig({
-      repoRoot,
-      env: consoleEnv()
-    });
-    const rows = new Map<string, { valueJson: unknown; updatedAt: Date }>();
-    const db = {
-      pluginInstallation: {
-        findMany: vi.fn(async () => [])
-      },
-      botSetting: {
-        findUnique: vi.fn(async ({ where }: { where: { key: string } }) => rows.get(where.key) ?? null),
-        upsert: vi.fn(async (input: {
-          where: { key: string };
-          create: { key: string; valueJson: unknown };
-          update: { valueJson: unknown };
-        }) => {
-          const row = { valueJson: input.update.valueJson ?? input.create.valueJson, updatedAt: new Date('2026-07-01T00:00:00.000Z') };
-          rows.set(input.where.key, row);
-          return row;
-        }),
-        deleteMany: vi.fn(async ({ where }: { where: { key: string } }) => {
-          rows.delete(where.key);
-          return { count: 1 };
-        })
-      }
-    };
-    let hostEnabled = false;
-    const setBootServiceEnabled = vi.fn((input: { repoRoot: string; envFile: string; enabled: boolean }) => {
-      hostEnabled = input.enabled;
-      return {
-        serviceName: 'wa-bot-operator-console-default.service',
-        unitPath: path.join(repoRoot, 'user.service'),
-        warnings: []
-      };
-    });
-    const getBootServiceState = vi.fn(() => ({
-      serviceName: 'wa-bot-operator-console-default.service',
-      unitPath: path.join(repoRoot, 'user.service'),
-      supported: true,
-      enabled: hostEnabled,
-      warnings: []
-    }));
-    const service = new ControlCatalogService(config, db as never, undefined, { setBootServiceEnabled, getBootServiceState });
-
-    const disabled = await service.patchControl('botSetting.operatorConsole.startOnBoot', { value: false });
-    const enabled = await service.patchControl('botSetting.operatorConsole.startOnBoot', { value: true });
-
-    expect(enabled.descriptor.label).toBe('Start on machine boot');
-    expect(disabled.effectiveValue).toBe(false);
-    expect(enabled.effectiveValue).toBe(true);
-    expect(setBootServiceEnabled).toHaveBeenNthCalledWith(1, {
-      repoRoot,
-      envFile: '.env',
-      enabled: false
-    });
-    expect(setBootServiceEnabled).toHaveBeenNthCalledWith(2, {
-      repoRoot,
-      envFile: '.env',
-      enabled: true
-    });
-    expect(rows.get('operatorConsole.startOnBoot')?.valueJson).toBe(true);
-  });
-
-  it('reconciles the stored operator-console boot preference when the console starts', async () => {
-    const repoRoot = makeTempDir();
-    vi.stubEnv('BOT_ENV_FILE', '.env');
-    const config = loadOperatorConsoleConfig({
-      repoRoot,
-      env: consoleEnv()
-    });
-    const db = remoteAccessDb();
-    db.rows.set('operatorConsole.startOnBoot', { valueJson: true, updatedAt: new Date('2026-07-01T00:00:00.000Z') });
-    const setBootServiceEnabled = vi.fn(() => ({
-      serviceName: 'wa-bot-operator-console-default.service',
-      unitPath: path.join(repoRoot, 'user.service'),
-      warnings: []
-    }));
-    const accountRuntimes = new OperatorConsoleAccountRuntimeService(config, {
-      setBootServiceEnabled,
-      db: db as never
-    });
-
-    await accountRuntimes.reconcileOperatorConsoleBootService();
-
-    expect(setBootServiceEnabled).toHaveBeenCalledWith({
-      repoRoot,
-      envFile: '.env',
-      enabled: true
-    });
-  });
-
-  it('reads operator-console start-on-boot from the host systemd service instead of the optimistic default', async () => {
-    const repoRoot = makeTempDir();
-    vi.stubEnv('BOT_ENV_FILE', '.env');
-    const config = loadOperatorConsoleConfig({
-      repoRoot,
-      env: consoleEnv()
-    });
-    const db = {
-      pluginInstallation: {
-        findMany: vi.fn(async () => [])
-      },
-      botSetting: {
-        findUnique: vi.fn(async () => null)
-      }
-    };
-    const getBootServiceState = vi.fn(() => ({
-      serviceName: 'wa-bot-operator-console-default.service',
-      unitPath: path.join(repoRoot, 'user.service'),
-      supported: true,
-      enabled: false,
-      warnings: []
-    }));
-    const service = new ControlCatalogService(config, db as never, undefined, { getBootServiceState });
-
-    const control = await service.controlValue('botSetting.operatorConsole.startOnBoot');
-
-    expect(control.effectiveValue).toBe(false);
-    expect(control.defaultValue).toBe(true);
-    expect(control.source).toBe('internal');
-    expect(control.validationWarnings).toEqual(expect.arrayContaining([
-      'Stored/default boot setting is enabled but host boot startup is disabled.'
-    ]));
-    expect(getBootServiceState).toHaveBeenCalledWith({
-      repoRoot,
-      envFile: '.env'
-    });
   });
 
   it('registers official events profile permissions when event profile config is patched', async () => {
@@ -2531,18 +2388,13 @@ describe('operator console', () => {
       repoRoot,
       env: consoleEnv()
     });
-    const setBootServiceEnabled = vi.fn(() => ({
-      serviceName: 'wa-bot-operator-console-default.service',
-      unitPath: path.join(repoRoot, 'user.service'),
-      warnings: []
-    }));
     const db = remoteAccessDb();
     const registry = new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules());
     const server = createOperatorConsoleServer({
       config,
       auth: testOperatorConsoleAuth(config),
       registry,
-      accountRuntimes: new OperatorConsoleAccountRuntimeService(config, { setBootServiceEnabled, db: db as never }),
+      accountRuntimes: new OperatorConsoleAccountRuntimeService(config, { db: db as never }),
       operations: {} as never
     });
 
@@ -2553,8 +2405,7 @@ describe('operator console', () => {
       payload: {
         host: '100.94.230.31',
         port: 3100,
-        allowBroadBind: false,
-        startOnBoot: true
+        allowBroadBind: false
       }
     });
     await server.close();
@@ -2567,15 +2418,9 @@ describe('operator console', () => {
         publicOrigin: TEST_CONSOLE_CANONICAL_ORIGIN,
         tailscaleOrigin: '',
         remoteEnabled: true,
-        requireAuth: true,
-        startOnBoot: true
+        requireAuth: true
       },
       restartRequired: true
-    });
-    expect(setBootServiceEnabled).toHaveBeenCalledWith({
-      repoRoot,
-      envFile: '.env',
-      enabled: true
     });
     expect(response.body).not.toContain('adminToken');
     const envText = readFileSync(path.join(repoRoot, '.env'), 'utf8');
@@ -2584,8 +2429,6 @@ describe('operator console', () => {
     expect(envText).not.toContain('OPERATOR_CONSOLE_AUTH_REQUIRED');
     expect(envText).not.toContain('OPERATOR_CONSOLE_OPEN_BROWSER');
     expect(envText).not.toContain('OPERATOR_CONSOLE_ADMIN_TOKEN');
-    expect(envText).not.toContain('OPERATOR_CONSOLE_START_ON_BOOT');
-    expect(db.rows.get('operatorConsole.startOnBoot')?.valueJson).toBe(true);
   });
 
   it('restores runtime env files with live shared runtime infra instead of example placeholders', async () => {
@@ -2647,152 +2490,6 @@ describe('operator console', () => {
     expect(envText).toContain('WABP_BOT_NETWORK_ALIAS=wabp-live-bot');
     expect(envText).toContain('WABP_POSTGRES_NETWORK_ALIAS=wabp-live-postgres');
     expect(envText).toContain('WABP_REDIS_NETWORK_ALIAS=wabp-live-redis');
-  });
-
-  it('writes a browser-free user systemd service for operator console boot start', () => {
-    const repoRoot = makeTempDir();
-    const homeDir = makeTempDir();
-    const calls: Array<{ command: string; args: string[] }> = [];
-
-    const result = setOperatorConsoleBootServiceEnabled({
-      repoRoot,
-      envFile: '.env.bot-a',
-      enabled: true,
-      deps: {
-        platform: 'linux',
-        homeDir,
-        env: { USER: 'sidecar' } as NodeJS.ProcessEnv,
-        commandExists: (command) => ['systemctl', 'loginctl'].includes(command),
-        runCommand: (command, args) => {
-          calls.push({ command, args });
-          return { status: 0, stdout: command === 'loginctl' && args.includes('--value') ? 'yes\n' : '', stderr: '' };
-        }
-      }
-    });
-
-    const unit = readFileSync(result.unitPath, 'utf8');
-    expect(result.serviceName).toBe('wa-bot-operator-console-env-bot-a.service');
-    expect(unit).toContain(`WorkingDirectory=${repoRoot}`);
-    expect(unit).toContain('Environment="NO_OPEN=1"');
-    expect(unit).not.toContain('OPERATOR_CONSOLE_OPEN_BROWSER');
-    expect(unit).toContain('ExecStart="docker" "compose" "--env-file" ".env.bot-a" "-p" "wa-bot-bot-a" "up" "operator-console"');
-    expect(unit).toContain('WantedBy=default.target');
-    expect(calls).toEqual([
-      { command: 'systemctl', args: ['--user', 'daemon-reload'] },
-      { command: 'systemctl', args: ['--user', 'enable', result.serviceName] },
-      { command: 'loginctl', args: ['show-user', 'sidecar', '--property=Linger', '--value'] }
-    ]);
-  });
-
-  it('reads operator console boot start from systemd user enablement state', () => {
-    const repoRoot = makeTempDir();
-    const homeDir = makeTempDir();
-
-    const enabled = getOperatorConsoleBootServiceState({
-      repoRoot,
-      envFile: '.env',
-      deps: {
-        platform: 'linux',
-        homeDir,
-        commandExists: (command) => command === 'systemctl',
-        runCommand: () => ({ status: 0, stdout: 'enabled\n', stderr: '' })
-      }
-    });
-    const disabled = getOperatorConsoleBootServiceState({
-      repoRoot,
-      envFile: '.env',
-      deps: {
-        platform: 'linux',
-        homeDir,
-        commandExists: (command) => command === 'systemctl',
-        runCommand: () => ({ status: 1, stdout: 'disabled\n', stderr: '' })
-      }
-    });
-
-    expect(enabled).toMatchObject({
-      serviceName: 'wa-bot-operator-console-default.service',
-      supported: true,
-      enabled: true,
-      warnings: []
-    });
-    expect(disabled).toMatchObject({
-      serviceName: 'wa-bot-operator-console-default.service',
-      supported: true,
-      enabled: false,
-      warnings: []
-    });
-  });
-
-  it('applies Docker restart policies for operator console boot start inside the container runtime', () => {
-    const repoRoot = makeTempDir();
-    writeFileSync(path.join(repoRoot, '.env'), 'COMPOSE_INFRA_MODE=local\n', 'utf8');
-    const calls: Array<{ command: string; args: string[] }> = [];
-    const idsByService = new Map([
-      ['postgres', 'postgres-id'],
-      ['redis', 'redis-id'],
-      ['operator-console', 'operator-console-id']
-    ]);
-
-    setOperatorConsoleBootServiceEnabled({
-      repoRoot,
-      envFile: '.env',
-      enabled: true,
-      deps: {
-        env: { WA_BOT_CONTAINER_RUNTIME: 'docker' } as NodeJS.ProcessEnv,
-        runCommand: (command, args) => {
-          calls.push({ command, args });
-          const service = String(args.at(-1) ?? '');
-          if (command === 'docker' && args.slice(0, 3).join(' ') === 'compose ps -q' && idsByService.has(service)) {
-            return { status: 0, stdout: `${idsByService.get(service)}\n`, stderr: '' };
-          }
-          return { status: 0, stdout: '', stderr: '' };
-        }
-      }
-    });
-
-    expect(calls).toEqual([
-      { command: 'docker', args: ['compose', 'ps', '-q', 'postgres'] },
-      { command: 'docker', args: ['update', '--restart', 'unless-stopped', 'postgres-id'] },
-      { command: 'docker', args: ['compose', 'ps', '-q', 'redis'] },
-      { command: 'docker', args: ['update', '--restart', 'unless-stopped', 'redis-id'] },
-      { command: 'docker', args: ['compose', 'ps', '-q', 'operator-console'] },
-      { command: 'docker', args: ['update', '--restart', 'unless-stopped', 'operator-console-id'] }
-    ]);
-  });
-
-  it('reads operator console boot start from Docker restart policies inside the container runtime', () => {
-    const repoRoot = makeTempDir();
-    writeFileSync(path.join(repoRoot, '.env'), 'COMPOSE_INFRA_MODE=local\n', 'utf8');
-    const idsByService = new Map([
-      ['postgres', 'postgres-id'],
-      ['redis', 'redis-id'],
-      ['operator-console', 'operator-console-id']
-    ]);
-
-    const state = getOperatorConsoleBootServiceState({
-      repoRoot,
-      envFile: '.env',
-      deps: {
-        env: { WA_BOT_CONTAINER_RUNTIME: 'docker' } as NodeJS.ProcessEnv,
-        runCommand: (command, args) => {
-          const service = String(args.at(-1) ?? '');
-          if (command === 'docker' && args.slice(0, 3).join(' ') === 'compose ps -q' && idsByService.has(service)) {
-            return { status: 0, stdout: `${idsByService.get(service)}\n`, stderr: '' };
-          }
-          if (command === 'docker' && args[0] === 'inspect') {
-            return { status: 0, stdout: 'unless-stopped\n', stderr: '' };
-          }
-          return { status: 1, stdout: '', stderr: 'unexpected command' };
-        }
-      }
-    });
-
-    expect(state).toMatchObject({
-      serviceName: 'wa-bot-operator-console-default.service',
-      supported: true,
-      enabled: true,
-      warnings: []
-    });
   });
 
   it('reports missing migration tables without calling table-specific models', async () => {

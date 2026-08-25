@@ -20,15 +20,11 @@ export function remoteAccessViewFromConfig(config: OperatorConsoleConfig): Remot
     tailscaleOrigin: config.tailscaleOrigin,
     remoteEnabled: true,
     requireAuth: true,
-    allowBroadBind: config.allowBroadBind,
-    startOnBoot: config.startOnBoot
+    allowBroadBind: config.allowBroadBind
   };
 }
 
-export function remoteAccessViewFromEnvMap(
-  envMap: Record<string, string>,
-  startOnBoot = true
-): RemoteAccessConfigView {
+export function remoteAccessViewFromEnvMap(envMap: Record<string, string>): RemoteAccessConfigView {
   return {
     host: envMap.OPERATOR_CONSOLE_HOST || '127.0.0.1',
     port: parsePort(envMap.OPERATOR_CONSOLE_PORT, 3100),
@@ -36,21 +32,19 @@ export function remoteAccessViewFromEnvMap(
     tailscaleOrigin: envMap.TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN || '',
     remoteEnabled: true,
     requireAuth: true,
-    allowBroadBind: booleanValue(envMap.OPERATOR_CONSOLE_ALLOW_BROAD_BIND, false),
-    startOnBoot
+    allowBroadBind: booleanValue(envMap.OPERATOR_CONSOLE_ALLOW_BROAD_BIND, false)
   };
 }
 
 export function normalizeRemoteAccessSettings(
   input: unknown,
-  currentEnvMap: Record<string, string>,
-  currentStartOnBoot = true
+  currentEnvMap: Record<string, string>
 ): NormalizedRemoteAccessSettings {
   if (!input || typeof input !== 'object') {
     throw new Error('Remote access settings must be an object.');
   }
   const value = input as Record<string, unknown>;
-  const current = remoteAccessViewFromEnvMap(currentEnvMap, currentStartOnBoot);
+  const current = remoteAccessViewFromEnvMap(currentEnvMap);
   const host = stringValue(value.host, current.host).trim();
   if (!host) {
     throw new Error('OPERATOR_CONSOLE_HOST is required.');
@@ -67,8 +61,7 @@ export function normalizeRemoteAccessSettings(
       ...current,
       host,
       port,
-      allowBroadBind,
-      startOnBoot: booleanValue(value.startOnBoot, current.startOnBoot)
+      allowBroadBind
     }
   };
 }

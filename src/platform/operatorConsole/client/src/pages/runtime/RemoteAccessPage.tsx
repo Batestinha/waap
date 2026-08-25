@@ -44,7 +44,6 @@ function RemoteAccessForm(props: { data: RemoteAccessState; onSaved: () => void 
         </div>
         <Space wrap>
           <Form.Item name="allowBroadBind" valuePropName="checked"><Checkbox>Allow broad bind</Checkbox></Form.Item>
-          <Form.Item name="startOnBoot" valuePropName="checked"><Checkbox>Start on boot</Checkbox></Form.Item>
         </Space>
         <Button type="primary" htmlType="submit">Save remote access</Button>
       </Form>

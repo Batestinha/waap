@@ -69,8 +69,6 @@ import {
   type CommandSpec
 } from './processUtils';
 import { ensureLocalAuthPathWritable } from './localAuthPermissions';
-import { setOperatorConsoleBootServiceEnabled } from './bootService';
-import { BotSettingsService, OPERATOR_CONSOLE_START_ON_BOOT_SETTING_KEY } from '../settings';
 import {
   ensureWhatsAppAccountForPhone,
   formattedPhoneNumber,
@@ -164,7 +162,6 @@ export interface BotRuntimeRecycleOptions {
 }
 
 interface OperatorConsoleAccountRuntimeServiceDeps {
-  setBootServiceEnabled?: typeof setOperatorConsoleBootServiceEnabled | undefined;
   db?: PrismaClient | undefined;
   healthResponding?: typeof isAppHealthResponding | undefined;
   spawnProcess?: typeof spawn | undefined;
@@ -204,17 +201,13 @@ export class OperatorConsoleAccountRuntimeService {
   private readonly managed = new Map<string, ManagedRuntime>();
   private readonly launcherLogs: string[] = [];
   private readonly infrastructureServices = ['postgres', 'redis'];
-  private readonly setBootServiceEnabled: typeof setOperatorConsoleBootServiceEnabled;
   private readonly db: PrismaClient;
-  private readonly settings: BotSettingsService;
   private readonly healthResponding: typeof isAppHealthResponding;
   private readonly spawnProcess: typeof spawn;
   private sessionLinkActive: (whatsAppSessionId: string) => boolean = () => false;
 
   constructor(private readonly config: OperatorConsoleConfig, deps: OperatorConsoleAccountRuntimeServiceDeps = {}) {
-    this.setBootServiceEnabled = deps.setBootServiceEnabled ?? setOperatorConsoleBootServiceEnabled;
     this.db = deps.db ?? prisma;
-    this.settings = new BotSettingsService(this.db);
     this.healthResponding = deps.healthResponding ?? isAppHealthResponding;
     this.spawnProcess = deps.spawnProcess ?? spawn;
   }
@@ -900,34 +893,11 @@ export class OperatorConsoleAccountRuntimeService {
     }
   }
 
-  async reconcileOperatorConsoleBootService(): Promise<void> {
-    if (this.managedRuntimeIsObserveOnly()) {
-      this.appendLauncherLog('[operator-console] Production runtime lifecycle is observe-only; Docker restart policy is owned by the reviewed release launcher.');
-      return;
-    }
-    const envFile = selectedBotEnvFile(process.env);
-    try {
-      const enabled = await this.operatorConsoleStartOnBoot();
-      const result = this.setBootServiceEnabled({
-        repoRoot: this.config.repoRoot,
-        envFile,
-        enabled
-      });
-      this.appendLauncherLog(`[operator-console] Reconciled machine boot service ${result.serviceName} to ${enabled ? 'enabled' : 'disabled'}.`);
-      for (const warning of result.warnings) {
-        this.appendLauncherLog(`[operator-console] ${warning}`);
-      }
-    } catch (error) {
-      this.appendLauncherLog(`[operator-console] Machine boot service reconciliation failed: ${error instanceof Error ? error.message : String(error)}`);
-    }
-  }
-
   async remoteAccessSettings(): Promise<RemoteAccessSettingsState> {
     const envFile = selectedBotEnvFile(process.env);
     const envMap = this.readEnvMap(envFile);
-    const startOnBoot = await this.operatorConsoleStartOnBoot();
-    const effective = { ...remoteAccessViewFromConfig(this.config), startOnBoot };
-    const saved = remoteAccessViewFromEnvMap(envMap, startOnBoot);
+    const effective = remoteAccessViewFromConfig(this.config);
+    const saved = remoteAccessViewFromEnvMap(envMap);
     return {
       envFile,
       envPath: this.envPathForFile(envFile),
@@ -940,27 +910,7 @@ export class OperatorConsoleAccountRuntimeService {
   async saveRemoteAccessSettings(rawSettings: unknown): Promise<RemoteAccessSettingsState> {
     const envFile = selectedBotEnvFile(process.env);
     const envMap = this.readEnvMap(envFile);
-    const currentStartOnBoot = await this.operatorConsoleStartOnBoot();
-    const current = remoteAccessViewFromEnvMap(envMap, currentStartOnBoot);
-    const normalized = normalizeRemoteAccessSettings(rawSettings, envMap, currentStartOnBoot);
-    if (normalized.settings.startOnBoot || current.startOnBoot !== normalized.settings.startOnBoot) {
-      this.assertManagedRuntimeLifecycleAvailable();
-      const result = this.setBootServiceEnabled({
-        repoRoot: this.config.repoRoot,
-        envFile,
-        enabled: normalized.settings.startOnBoot
-      });
-      const action = normalized.settings.startOnBoot ? 'Enabled' : 'Disabled';
-      this.appendLauncherLog(`[operator-console] ${action} machine boot service ${result.serviceName}.`);
-      for (const warning of result.warnings) {
-        this.appendLauncherLog(`[operator-console] ${warning}`);
-      }
-    }
-    await this.settings.setBoolean(
-      OPERATOR_CONSOLE_START_ON_BOOT_SETTING_KEY,
-      normalized.settings.startOnBoot,
-      'Enable the operator console Compose wrapper boot service.'
-    );
+    const normalized = normalizeRemoteAccessSettings(rawSettings, envMap);
     writeEnvFile(
       this.envPathForFile(envFile),
       this.readEnvText(envFile),
@@ -1825,10 +1775,6 @@ export class OperatorConsoleAccountRuntimeService {
 
   private runtimeLogs(envFile: string): string {
     return this.ensureRuntime(envFile).logs.join('');
-  }
-
-  private async operatorConsoleStartOnBoot(): Promise<boolean> {
-    return this.settings.getBoolean(OPERATOR_CONSOLE_START_ON_BOOT_SETTING_KEY, true);
   }
 
   private appendRuntimeLog(envFile: string, message: string): void {

@@ -517,7 +517,6 @@ export interface RemoteAccessView {
   remoteEnabled: boolean;
   requireAuth: boolean;
   allowBroadBind: boolean;
-  startOnBoot: boolean;
 }
 
 export interface TailscaleAccessState {

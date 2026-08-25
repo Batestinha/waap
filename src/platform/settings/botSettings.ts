@@ -12,7 +12,6 @@ export const ASSISTANT_MODEL_CREDENTIAL_SETTING_KEYS = {
   ollama: 'modelCredentials.ollama.apiKey'
 } as const;
 export const LANGUAGE_PACK_TRANSLATE_ON_SYNC_SETTING_KEY = 'languagePack.translateOnSync';
-export const OPERATOR_CONSOLE_START_ON_BOOT_SETTING_KEY = 'operatorConsole.startOnBoot';
 
 export interface BotSettingSummary {
   key: string;

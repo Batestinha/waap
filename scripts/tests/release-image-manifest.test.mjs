@@ -1098,7 +1098,8 @@ test('canonical Compose and documentation expose only the reviewed release bound
   assert.match(productionCompose, /build: !reset null/u);
   assert.match(productionCompose, /extra_hosts: !reset \[\]/u);
   assert.equal(productionCompose.match(/pull_policy: never/gu)?.length, 4);
-  assert.equal(productionCompose.match(/^\s{4}restart: "no"$/gmu)?.length, 7);
+  assert.equal(productionCompose.match(/^\s{4}restart: "no"$/gmu)?.length, 3);
+  assert.equal(productionCompose.match(/^\s{4}restart: unless-stopped$/gmu)?.length, 4);
   for (const limit of ["128m", "192m", "256m", "384m", "512m", "768m", "1g", "1536m"]) {
     assert.match(productionCompose, new RegExp(`(?:mem_limit|memswap_limit): ${limit}`, "u"));
   }

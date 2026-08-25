@@ -17,7 +17,6 @@ export interface OperatorConsoleConfig {
   requireAuth: boolean;
   allowedOrigins: string[];
   allowBroadBind: boolean;
-  startOnBoot: boolean;
   maxBodyBytes: number;
   repoRoot: string;
   exampleEnvPath: string;
@@ -468,7 +467,6 @@ export interface RemoteAccessConfigView {
   remoteEnabled: boolean;
   requireAuth: boolean;
   allowBroadBind: boolean;
-  startOnBoot: boolean;
 }
 
 export interface RemoteAccessSettingsState {

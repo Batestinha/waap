@@ -8,7 +8,7 @@ import { composeEnvFileArgs, dockerComposeCommand } from '../processUtils';
 import { prisma } from '../../db/prisma';
 import { type AppConfig, loadConfig } from '../../config/runtimeConfig';
 import { validateRuntimeSettingValue } from '../../config/configModel';
-import { BotSettingsService, OPERATOR_CONSOLE_START_ON_BOOT_SETTING_KEY } from '../../settings';
+import { BotSettingsService } from '../../settings';
 import { BUNDLED_OFFICIAL_PLUGIN_CONTROLS, OFFICIAL_CATALOG_PLUGIN_CONTROLS } from '../../../plugins/official';
 import { eventProfilePermission, parseEventsConfig } from '../../../plugins/official/community-events/config';
 import { EVENTS_PLUGIN_ID } from '../../../plugins/official/community-events/manifest';
@@ -19,7 +19,6 @@ import { pluginLoadPolicyFromConfig, pluginManagerOptionsFromConfig } from '../.
 import { pluginPackageManifestSchema } from '../../pluginRuntime/manager/pluginPackageManifest';
 import { PluginRuntimeLoader } from '../../pluginRuntime/manager/pluginRuntimeLoader';
 import { PluginScopeResolver } from '../../pluginRuntime/runtime/pluginScopeResolver';
-import { getOperatorConsoleBootServiceState, setOperatorConsoleBootServiceEnabled } from '../bootService';
 import { defaultPiwigoAnnouncementGroupWidForScope } from '../../../plugins/official/piwigo-gallery/announcementDefaults';
 import { PIWIGO_GALLERY_PLUGIN_ID } from '../../../plugins/official/piwigo-gallery/manifest';
 import { OperatorConsoleOperationsService } from '../operationsService';
@@ -58,8 +57,6 @@ interface RuntimeControlContext {
 }
 
 interface ControlCatalogServiceDeps {
-  setBootServiceEnabled?: typeof setOperatorConsoleBootServiceEnabled | undefined;
-  getBootServiceState?: typeof getOperatorConsoleBootServiceState | undefined;
   operations?: Pick<OperatorConsoleOperationsService, 'commandInventory' | 'recoverCommunityEventJobs'> | undefined;
 }
 
@@ -84,8 +81,6 @@ export class ControlCatalogService {
   private readonly appConfig: AppConfig;
   private readonly staticControls: ControlDescriptor[];
   private readonly actions: ActionDescriptor[];
-  private readonly setBootServiceEnabled: typeof setOperatorConsoleBootServiceEnabled;
-  private readonly getBootServiceState: typeof getOperatorConsoleBootServiceState;
   private readonly operations: ControlCatalogServiceDeps['operations'];
   private readonly eventJobRecoveryByRuntime = new Map<string, EventJobRecoveryState>();
 
@@ -96,8 +91,6 @@ export class ControlCatalogService {
     deps: ControlCatalogServiceDeps = {}
   ) {
     this.appConfig = appConfig;
-    this.setBootServiceEnabled = deps.setBootServiceEnabled ?? setOperatorConsoleBootServiceEnabled;
-    this.getBootServiceState = deps.getBootServiceState ?? getOperatorConsoleBootServiceState;
     this.operations = deps.operations;
     this.staticControls = [...builtinControls, ...BUNDLED_OFFICIAL_PLUGIN_CONTROLS].sort(byOrder);
     this.actions = [...builtinActions].sort(byOrder);
@@ -236,17 +229,6 @@ export class ControlCatalogService {
         const value = descriptor.sensitivity.sensitive && row
           ? await new BotSettingsService(this.db).getSecret(descriptor.storage.key, this.appConfig)
           : row?.valueJson;
-        if (descriptor.storage.key === OPERATOR_CONSOLE_START_ON_BOOT_SETTING_KEY) {
-          const hostState = this.getBootServiceState({
-            repoRoot: this.config.repoRoot,
-            envFile: selectedBotEnvFile(process.env)
-          });
-          return {
-            configured: Boolean(row),
-            value: cloneMutationValue(value),
-            hostEnabled: hostState.enabled
-          };
-        }
         return { configured: Boolean(row), value: cloneMutationValue(value) };
       }
       case 'plugin-scope-config': {
@@ -406,35 +388,10 @@ export class ControlCatalogService {
   private async readBotSetting(descriptor: ControlDescriptor): Promise<ControlValueResponse> {
     const key = descriptor.storage.kind === 'bot-setting' ? descriptor.storage.key : descriptor.id;
     const row = await this.db.botSetting.findUnique({ where: { key } });
-    if (key === OPERATOR_CONSOLE_START_ON_BOOT_SETTING_KEY) {
-      return this.readOperatorConsoleStartOnBoot(descriptor, row);
-    }
     return this.valueResponse(descriptor, row?.valueJson ?? descriptor.defaultValue, row ? 'db' : 'default', {
       dbOverride: row?.valueJson,
       lastChanged: row ? { updatedAt: row.updatedAt.toISOString() } : undefined
     });
-  }
-
-  private readOperatorConsoleStartOnBoot(
-    descriptor: ControlDescriptor,
-    row: { valueJson: unknown; updatedAt: Date } | null
-  ): ControlValueResponse {
-    const hostState = this.getBootServiceState({
-      repoRoot: this.config.repoRoot,
-      envFile: selectedBotEnvFile(process.env)
-    });
-    const response = this.valueResponse(descriptor, hostState.enabled, 'internal', {
-      dbOverride: row?.valueJson,
-      lastChanged: row ? { updatedAt: row.updatedAt.toISOString() } : undefined
-    });
-    return {
-      ...response,
-      validationWarnings: [
-        ...response.validationWarnings,
-        ...hostState.warnings,
-        ...operatorConsoleStartOnBootDriftWarnings(descriptor, row?.valueJson, hostState.enabled)
-      ]
-    };
   }
 
   private async readPluginScopeConfig(descriptor: ControlDescriptor, context: ControlReadContext): Promise<ControlValueResponse> {
@@ -716,13 +673,6 @@ export class ControlCatalogService {
   private async patchBotSetting(descriptor: ControlDescriptor, value: unknown): Promise<void> {
     if (descriptor.storage.kind !== 'bot-setting') return;
     const key = descriptor.storage.key;
-    if (key === OPERATOR_CONSOLE_START_ON_BOOT_SETTING_KEY) {
-      this.setBootServiceEnabled({
-        repoRoot: this.config.repoRoot,
-        envFile: selectedBotEnvFile(process.env),
-        enabled: operatorConsoleStartOnBootValue(descriptor, value)
-      });
-    }
     if (value === undefined) {
       await this.db.botSetting.deleteMany({ where: { key } });
       return;
@@ -1049,28 +999,6 @@ function validateValue(descriptor: ControlDescriptor, value: unknown): unknown {
     throw httpError(400, `${descriptor.label} must be at least ${schema.min} characters.`);
   }
   return parsed;
-}
-
-function operatorConsoleStartOnBootValue(descriptor: ControlDescriptor, value: unknown): boolean {
-  const effective = value ?? descriptor.defaultValue;
-  if (typeof effective !== 'boolean') {
-    throw httpError(400, 'Operator console start-on-boot must be a boolean value.');
-  }
-  return effective;
-}
-
-function operatorConsoleStartOnBootDriftWarnings(
-  descriptor: ControlDescriptor,
-  dbValue: unknown,
-  hostEnabled: boolean
-): string[] {
-  const configured = typeof dbValue === 'boolean'
-    ? dbValue
-    : typeof descriptor.defaultValue === 'boolean' ? descriptor.defaultValue : undefined;
-  if (configured === undefined || configured === hostEnabled) {
-    return [];
-  }
-  return [`Stored/default boot setting is ${configured ? 'enabled' : 'disabled'} but host boot startup is ${hostEnabled ? 'enabled' : 'disabled'}.`];
 }
 
 function commandMatchesDynamicOptionFilter(

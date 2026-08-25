@@ -261,25 +261,11 @@ function overviewModule(): OperatorConsoleModule {
 function platformSettingsModule(): OperatorConsoleModule {
   const pages = [
     {
-      id: 'console-auth-token',
-      title: 'Settings',
-      description: 'Operator console lifecycle settings.',
-      path: '/operator-console/settings',
-      order: 10,
-      renderer: 'controls' as const,
-      navGroup: NAV_GROUPS.operatorConsole,
-      controlFilter: {
-        ids: [
-          'botSetting.operatorConsole.startOnBoot'
-        ]
-      }
-    },
-    {
       id: 'platform-remote-access',
       title: 'Tailscale / remote access',
       description: 'Remote operator-console access and private Tailscale exposure.',
       path: '/runtime/remote-access',
-      order: 20,
+      order: 10,
       renderer: 'remoteAccess' as const,
       navGroup: NAV_GROUPS.operatorConsole
     },

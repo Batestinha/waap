@@ -110,6 +110,7 @@ services:
       interval: 5s
       timeout: 5s
       retries: 20
+    restart: unless-stopped
 
   redis:
     # redis:7-alpine
@@ -126,6 +127,7 @@ services:
       interval: 5s
       timeout: 5s
       retries: 20
+    restart: unless-stopped
 
   migrate:
     <<: *wa-bot-app
@@ -301,6 +303,7 @@ services:
       default:
       wabp-integration:
       topomare-browser-control:
+    restart: unless-stopped
 
   # External calendar subscriptions have no runtime here pending a future scoped machine capability.
   tailscale-operator-console:

@@ -12,8 +12,7 @@ import {
 import {
   BotSettingsService,
   LANGUAGE_PACK_TRANSLATE_ON_SYNC_SETTING_KEY,
-  OPENAI_API_KEY_SETTING_KEY,
-  OPERATOR_CONSOLE_START_ON_BOOT_SETTING_KEY
+  OPENAI_API_KEY_SETTING_KEY
 } from '../src/platform/settings';
 import {
   ensureRuntimeBinding,
@@ -97,12 +96,6 @@ async function main(): Promise<void> {
       'Enable machine translation during language-pack generation by default.'
     );
   }
-  await settings.setBoolean(
-    OPERATOR_CONSOLE_START_ON_BOOT_SETTING_KEY,
-    parseEnvBoolean(loaded.env.OPERATOR_CONSOLE_START_ON_BOOT, true),
-    'Enable the operator console Compose wrapper boot service.'
-  );
-
   console.log(`Imported ${RUNTIME_BINDING_BOOTSTRAP_KEYS.length} runtime-binding bootstrap key(s) from ${loaded.envFile}${whatsAppSessionId ? '.' : ' when a WhatsApp session is configured.'}`);
   console.log(`Imported runtime setting: ${CHAT_ARCHIVE_POLICY_SETTING_KEY}.`);
   console.log('Imported DB-backed bot settings where env migration values were present.');

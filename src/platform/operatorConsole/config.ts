@@ -114,7 +114,6 @@ export function loadOperatorConsoleConfig(input: {
     requireAuth: true,
     allowedOrigins: [publicOrigin, tailscaleOrigin],
     allowBroadBind,
-    startOnBoot: true,
     maxBodyBytes: parsePositiveInt(rawEnv.OPERATOR_CONSOLE_MAX_BODY_BYTES, 64 * 1024),
     repoRoot: input.repoRoot,
     exampleEnvPath: path.join(input.repoRoot, '.env.docker.example'),

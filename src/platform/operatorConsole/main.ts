@@ -21,7 +21,6 @@ async function main(): Promise<void> {
   const accountRuntimes = new OperatorConsoleAccountRuntimeService(config);
   const restoredRuntimeEnvFiles = await accountRuntimes.restoreMissingRuntimeBindingEnvFiles();
   const reconciledRuntimeEnvFiles = await accountRuntimes.reconcileSharedRuntimeDeploymentEnvFiles();
-  await accountRuntimes.reconcileOperatorConsoleBootService();
   const whatsappLinks = new OperatorConsoleWhatsAppLinkService(config, accountRuntimes);
   const whatsappWeb = new OperatorConsoleWhatsAppWebSessionService(config);
   const recoveredLinks = await whatsappLinks.recoverOrphanedSessions();
