@@ -62,7 +62,9 @@ jobs:
         run: |
           set -Eeuo pipefail
           ./node_modules/.bin/vitest run \
+            tests/operatorConsoleCentralAuth.test.ts \
             tests/topomareMfaWhatsappConfig.test.ts \
+            tests/topomareMfaRuntimeBindingConfigSync.test.ts \
             tests/topomareMfaWhatsappReceiptStore.test.ts \
             tests/topomareMfaWhatsappReleaseReceipt.test.ts \
             tests/topomareMfaWhatsappServer.test.ts \

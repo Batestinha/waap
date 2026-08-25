@@ -219,7 +219,7 @@ function overviewModule(): OperatorConsoleModule {
           apiPath: '/api/v1/operator-console/overview',
           renderer: 'overview',
           order: 1,
-          refreshIntervalMs: 2000,
+          refreshIntervalMs: 10000,
           mutation: 'none',
           permission: 'operator_console.read'
         },
@@ -528,7 +528,7 @@ function containerRuntimeModule(): OperatorConsoleModule {
         order: 31,
         navGroup: NAV_GROUPS.platform,
         navParentId: WHATSAPP_ACCOUNTS_PROVIDERS_PAGE_ID,
-        refreshIntervalMs: 2000,
+        refreshIntervalMs: 10000,
         mutation: 'durable',
         dangerous: true,
         permission: 'bot.runtime.manage',
@@ -1072,7 +1072,7 @@ function scopesModule(): OperatorConsoleModule {
         navLabel: 'Scopes',
         description: 'Scope hierarchy used by plugins, permissions, and language settings.',
         path: '/bot/scopes',
-        apiPath: '/api/v1/scopes',
+        apiPath: '/api/v1/scopes/list',
         renderer: 'scopes',
         order: 41,
         navGroup: NAV_GROUPS.platform,
@@ -1084,6 +1084,8 @@ function scopesModule(): OperatorConsoleModule {
       }]
     },
     registerRoutes(server, deps) {
+      server.get('/api/v1/scopes/list', async (request) => deps.operations.scopesList(request.query ?? {}));
+      server.get('/api/v1/scopes/detail', async (request) => deps.operations.scopeConsoleDetail(request.query ?? {}));
       server.get('/api/v1/scopes', async (request) => deps.operations.scopesDump(request.query ?? {}));
       server.get('/api/v1/scopes/tree', async (request) => {
         const query = request.query as { rootScopeId?: string | undefined; runtimeBindingId?: string | undefined };

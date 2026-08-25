@@ -10,19 +10,37 @@ x-wabp-production-application: &wabp-production-application
 services:
   postgres:
     pull_policy: never
+    restart: "no"
+    mem_limit: 768m
+    memswap_limit: 1g
+    cpus: 1.0
 
   redis:
     pull_policy: never
+    restart: "no"
+    mem_limit: 256m
+    memswap_limit: 384m
+    cpus: 0.5
 
   migrate:
     <<: *wabp-production-application
     image: ${WABP_APPLICATION_IMAGE:?WABP_APPLICATION_IMAGE is release-manifest-owned}
+    restart: "no"
+    mem_limit: 512m
+    memswap_limit: 768m
+    cpus: 1.0
     environment:
       PIWIGO_WABP_CONFIG_DIR: /run/piwigo-wabp
 
   bot:
     <<: *wabp-production-application
     image: ${WABP_APPLICATION_IMAGE:?WABP_APPLICATION_IMAGE is release-manifest-owned}
+    # Account runtimes are started only after their reviewed dependencies pass
+    # the host resource gate. Docker daemon restart order is not sufficient.
+    restart: "no"
+    mem_limit: 1g
+    memswap_limit: 1536m
+    cpus: 1.0
     environment:
       PIWIGO_WABP_CONFIG_DIR: /run/piwigo-wabp
       BOT_INTERNAL_ADMIN_TOKEN: ""
@@ -31,6 +49,10 @@ services:
   operator-console:
     <<: *wabp-production-application
     image: ${WABP_OPERATOR_CONSOLE_IMAGE:?WABP_OPERATOR_CONSOLE_IMAGE is release-manifest-owned}
+    restart: "no"
+    mem_limit: 512m
+    memswap_limit: 768m
+    cpus: 0.5
     # Production is an observation/configuration plane. Runtime lifecycle is
     # performed by the reviewed host release launcher, never through a mounted
     # host Docker socket.
@@ -43,7 +65,13 @@ services:
       - label=disable
       - no-new-privileges:true
     environment:
+      # Keep both V8 generations below the container ceiling so Prisma, native
+      # buffers, and response serialization retain deterministic headroom.
+      NODE_OPTIONS: "--max-old-space-size=192 --max-semi-space-size=8"
+      MALLOC_ARENA_MAX: "2"
+      MALLOC_TRIM_THRESHOLD_: "65536"
       WABP_MANAGED_RUNTIME_LAUNCH_MODE: observe-only
+      TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_TRUSTED_NETWORK_BYPASS: "true"
       START_ON_OPERATOR_CONSOLE_BOOT: "false"
       TAILSCALE_OPERATOR_START_ON_BOOT: "false"
       TAILSCALE_OPERATOR_RESTART_POLICY: "no"
@@ -65,12 +93,25 @@ services:
       - backups:/app/backups
       - tailscale-state:/app/data/tailscale-state:ro
       - ${PIWIGO_WABP_CONFIG_DIR:?PIWIGO_WABP_CONFIG_DIR is required for Piwigo integration}:/run/piwigo-wabp:ro
+      - type: bind
+        source: ${WABP_OPERATOR_RUNTIME_DESCRIPTOR_FILE:?WABP_OPERATOR_RUNTIME_DESCRIPTOR_FILE is required for the observed account runtime}
+        target: /app/${BOT_ENV_FILE:?BOT_ENV_FILE is required for the observed account runtime}
+        bind:
+          create_host_path: false
 
   tailscale-operator-console:
     pull_policy: never
+    restart: "no"
+    mem_limit: 128m
+    memswap_limit: 192m
+    cpus: 0.25
 
   worker:
     <<: *wabp-production-application
     image: ${WABP_APPLICATION_IMAGE:?WABP_APPLICATION_IMAGE is release-manifest-owned}
+    restart: "no"
+    mem_limit: 512m
+    memswap_limit: 768m
+    cpus: 0.5
     environment:
       PIWIGO_WABP_CONFIG_DIR: /run/piwigo-wabp

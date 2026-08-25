@@ -143,6 +143,48 @@ describe('official plugin id migration', () => {
       }]
     });
   });
+
+  it('scrubs legacy calendar publication secrets after deployment-file cutover', async () => {
+    const state = migrationState();
+    state.pluginInstances.push({
+      id: 'events-legacy-publication',
+      pluginId: 'official.community-events',
+      scopeId: 'scope-publication',
+      enabled: true,
+      configJson: {
+        calendars: [{
+          id: 'events',
+          label: 'Events',
+          publication: {
+            enabled: true,
+            endpointUrl: 'https://gallery.example.test/calendar',
+            secretSource: 'piwigo-default',
+            secret: 'legacy-inline-secret',
+            secretFieldName: 'bot_secret',
+            feedId: 'events'
+          }
+        }]
+      } as never
+    });
+
+    const result = await migrateOfficialPluginIds(fakeDb(state));
+
+    expect(result.find((entry) => entry.pluginId === 'official.community-events')).toMatchObject({
+      pluginConfigsMigrated: 1
+    });
+    expect(state.pluginInstances.find((row) => row.id === 'events-legacy-publication')?.configJson).toEqual({
+      calendars: [{
+        id: 'events',
+        label: 'Events',
+        publication: {
+          enabled: true,
+          endpointUrl: 'https://gallery.example.test/calendar',
+          secretFieldName: 'bot_secret',
+          feedId: 'events'
+        }
+      }]
+    });
+  });
 });
 
 function migrationState() {

@@ -763,6 +763,7 @@ export class OperatorConsoleOperationsService {
   private readonly identityAddresses: Pick<IdentityAddressService, 'ensureIdentity' | 'resolveStableIdentity'>;
   private readonly operatorConsoleOwnerUserId: string;
   private readonly operatorConsoleActorWid: string;
+  private readonly migratedOfficialPluginRuntimeIds = new Set<string>();
 
   constructor(
     private readonly db: PrismaClient = prisma,
@@ -1252,6 +1253,19 @@ export class OperatorConsoleOperationsService {
     }
     await this.migrateOfficialPluginIdsForRuntime(context);
     return this.scopeManagerForRuntime(context).dumpScopes(parsed.scopeId) ?? [];
+  }
+
+  async scopeConsoleDetail(input: unknown = {}) {
+    const parsed = selectedRuntimeSchema.extend({
+      scopeId: z.string().trim().min(1)
+    }).parse(input ?? {});
+    const context = await this.resolveRuntimeContext(parsed);
+    const database = await this.databaseStatus();
+    if (!database.ok) {
+      return null;
+    }
+    await this.migrateOfficialPluginIdsForRuntime(context);
+    return this.scopeManagerForRuntime(context).getConsoleScope(parsed.scopeId);
   }
 
   async scopeTree(input: unknown = {}) {
@@ -2045,11 +2059,15 @@ export class OperatorConsoleOperationsService {
   }
 
   private async migrateOfficialPluginIdsForRuntime(context: SelectedRuntimeContext): Promise<void> {
+    if (this.migratedOfficialPluginRuntimeIds.has(context.runtimeBindingId)) {
+      return;
+    }
     const config = this.configForRuntime(context);
     await migrateOfficialPluginIds(this.db, {
       pluginDatabaseDir: config.PLUGIN_DATABASE_DIR,
       whatsAppAccountId: context.whatsAppAccountId
     });
+    this.migratedOfficialPluginRuntimeIds.add(context.runtimeBindingId);
   }
 
   private groupManagerForRuntime(context: SelectedRuntimeContext): GroupManager {

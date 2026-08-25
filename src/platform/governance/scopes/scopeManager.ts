@@ -33,7 +33,9 @@ const scopeInclude = Prisma.validator<Prisma.ScopeInclude>()({
   },
   _count: {
     select: {
-      groups: true
+      groups: true,
+      pluginInstances: true,
+      roleAssignments: true
     }
   }
 });
@@ -196,7 +198,9 @@ const scopeDumpInclude = Prisma.validator<Prisma.ScopeInclude>()({
   },
   _count: {
     select: {
-      groups: true
+      groups: true,
+      pluginInstances: true,
+      roleAssignments: true
     }
   }
 });
@@ -231,6 +235,8 @@ export interface ScopeSummary {
   parentScopeId?: string | undefined;
   parentName?: string | undefined;
   groupCount: number;
+  pluginCount: number;
+  roleAssignmentCount: number;
   createdAt: Date;
 }
 
@@ -509,6 +515,119 @@ export class ScopeManager {
           inheritedFromCommunityGroupId: link.inheritedFromCommunityGroupId
         }))
         .sort(compareGroups)
+    };
+  }
+
+  async getConsoleScope(scopeId: string) {
+    const scope = await this.getScope(scopeId);
+    if (!scope) {
+      return null;
+    }
+    const [
+      pluginInstances,
+      pluginIdentityConfigs,
+      pluginQuotaUsages,
+      roleAssignments,
+      permissionOverrides,
+      languagePacks,
+      localePreferences
+    ] = await Promise.all([
+      this.db.pluginInstance.findMany({
+        where: { scopeId },
+        select: { pluginId: true, enabled: true },
+        orderBy: [{ pluginId: 'asc' }]
+      }),
+      this.db.pluginIdentityConfig.findMany({
+        where: { whatsAppAccountId: this.whatsAppAccountId, scopeId },
+        select: { pluginId: true },
+        orderBy: [{ pluginId: 'asc' }]
+      }),
+      this.db.pluginQuotaUsage.findMany({
+        where: { scopeId },
+        select: {
+          pluginId: true,
+          identity: { select: { wid: true, displayName: true } },
+          provider: true,
+          periodKind: true,
+          periodKey: true,
+          scopeKey: true,
+          requestCount: true,
+          createdAt: true,
+          updatedAt: true
+        },
+        orderBy: [
+          { pluginId: 'asc' },
+          { provider: 'asc' },
+          { periodKind: 'asc' },
+          { periodKey: 'asc' }
+        ]
+      }),
+      this.db.roleAssignment.findMany({
+        where: { scopeId },
+        select: {
+          identity: { select: { wid: true, displayName: true } },
+          role: { select: { name: true } },
+          grantedBy: { select: { wid: true, displayName: true } },
+          expiresAt: true,
+          createdAt: true,
+          revokedAt: true
+        },
+        orderBy: [{ createdAt: 'asc' }]
+      }),
+      this.db.permissionOverride.findMany({
+        where: { scopeId },
+        select: {
+          identity: { select: { wid: true, displayName: true } },
+          permission: { select: { action: true } },
+          effect: true,
+          expiresAt: true,
+          createdAt: true
+        },
+        orderBy: [{ createdAt: 'asc' }]
+      }),
+      this.optionalLanguagePacks([scopeId]),
+      this.optionalLocalePreferences([scopeId])
+    ]);
+
+    return {
+      ...scope,
+      pluginInstances,
+      pluginIdentityConfigs,
+      pluginQuotaUsages: pluginQuotaUsages.map((usage) => ({
+        ...usage,
+        identity: identitySummary(usage.identity)
+      })),
+      roleAssignments: roleAssignments.map((assignment) => ({
+        identity: identitySummary(assignment.identity),
+        roleName: assignment.role.name,
+        ...(assignment.grantedBy ? { grantedBy: identitySummary(assignment.grantedBy) } : {}),
+        expiresAt: assignment.expiresAt,
+        createdAt: assignment.createdAt,
+        revokedAt: assignment.revokedAt
+      })),
+      permissionOverrides: permissionOverrides.map((override) => ({
+        identity: identitySummary(override.identity),
+        permissionAction: override.permission.action,
+        effect: override.effect,
+        expiresAt: override.expiresAt,
+        createdAt: override.createdAt
+      })),
+      languagePacks: languagePacks.map((pack) => ({
+        packId: pack.packId,
+        version: pack.version,
+        locale: pack.locale,
+        displayName: pack.displayName,
+        source: pack.source,
+        enabled: pack.enabled,
+        installedAt: pack.installedAt,
+        updatedAt: pack.updatedAt
+      })),
+      localePreferences: localePreferences.map((preference) => ({
+        subjectId: preference.subjectId,
+        locale: preference.locale,
+        createdAt: preference.createdAt,
+        updatedAt: preference.updatedAt
+      }))
     };
   }
 
@@ -898,6 +1017,8 @@ function toSummary(scope: ScopeRecord): ScopeSummary {
     parentScopeId: scope.parentScopeId ?? undefined,
     parentName: scope.parent?.name,
     groupCount: scope._count.groups,
+    pluginCount: scope._count.pluginInstances,
+    roleAssignmentCount: scope._count.roleAssignments,
     createdAt: scope.createdAt
   };
 }

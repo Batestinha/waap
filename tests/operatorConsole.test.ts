@@ -192,7 +192,7 @@ describe('operator console', () => {
       apiPath: '/api/v1/operator-console/overview',
       path: '/operator-console/overview',
       mutation: 'none',
-      refreshIntervalMs: 2000
+      refreshIntervalMs: 10000
     });
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).not.toContain('overview');
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).not.toContain('audit-ops');
@@ -582,6 +582,7 @@ describe('operator console', () => {
           publicOrigin: 'http://localhost:3100',
           remoteEnabled: false,
           requireAuth: true,
+          lifecycleActionsAvailable: true,
           logs: ''
         }
       },
@@ -659,6 +660,41 @@ describe('operator console', () => {
       actorLabel: 'Operator',
       targetLabel: 'Ops bot'
     });
+  });
+
+  it('does not offer container lifecycle actions in observe-only production', () => {
+    const runtime = {
+      envFile: '.env.bot-a',
+      runtimeBindingId: 'runtime-a',
+      whatsAppSessionId: 'session-a',
+      whatsAppAccountId: 'account-a',
+      appBaseUrl: 'http://bot-a:3200',
+      runtimeBindingDisplayName: 'Runtime A',
+      whatsAppSessionDisplayName: null,
+      whatsAppSessionState: 'READY',
+      whatsAppSessionLastReadyAt: null,
+      whatsappSession: { relinkRequired: false },
+      bot: { running: false, managed: false, task: null, startedAt: null, exit: null }
+    };
+    const overview = buildOperatorConsoleOverview({
+      database: { ok: true, connected: true, migrated: true },
+      launcher: {
+        selectedEnvFile: runtime.envFile,
+        accounts: [],
+        runtimes: [runtime],
+        sessions: [],
+        transportProviders: [],
+        launcher: { lifecycleActionsAvailable: false }
+      } as never,
+      pluginStore: { plugins: [], registries: [], skippedRuntimePlugins: [] },
+      auditEvents: [],
+      connections: [{ envFile: runtime.envFile, error: 'Bot is stopped.' }]
+    });
+
+    expect(overview.runtimes[0]).toMatchObject({ lifecycleActionsAvailable: false });
+    expect(overview.incidents.find((incident) => incident.id === 'runtime-stopped-runtime-a')?.actions).toEqual([
+      expect.objectContaining({ kind: 'navigate', label: 'Inspect' })
+    ]);
   });
 
   it('shows an authenticated bridge failure instead of reporting the bridge available', () => {
@@ -875,6 +911,7 @@ describe('operator console', () => {
           publicOrigin: 'http://localhost:3100',
           remoteEnabled: false,
           requireAuth: true,
+          lifecycleActionsAvailable: true,
           logs: ''
         }
       },
@@ -4506,6 +4543,18 @@ describe('operator console', () => {
       env: consoleEnv()
     });
     const operations = {
+      scopesList: vi.fn(async () => [{
+        id: 'scope-1',
+        name: 'Ops',
+        kind: 'SINGLE_GROUP',
+        groupCount: 1
+      }]),
+      scopeConsoleDetail: vi.fn(async () => ({
+        id: 'scope-1',
+        name: 'Ops',
+        kind: 'SINGLE_GROUP',
+        pluginInstances: [{ pluginId: 'official.doas', enabled: true }]
+      })),
       scopesDump: vi.fn(async () => [{
         id: 'scope-1',
         name: 'Ops',
@@ -4521,7 +4570,14 @@ describe('operator console', () => {
       operations: operations as never
     });
 
-    const response = await server.inject({ method: 'GET', url: '/api/v1/scopes', headers: await authenticatedHeaders(server) });
+    const headers = await authenticatedHeaders(server);
+    const response = await server.inject({ method: 'GET', url: '/api/v1/scopes', headers });
+    const list = await server.inject({ method: 'GET', url: '/api/v1/scopes/list', headers });
+    const detail = await server.inject({
+      method: 'GET',
+      url: '/api/v1/scopes/detail?runtimeBindingId=runtime-1&scopeId=scope-1',
+      headers
+    });
     await server.close();
 
     expect(response.statusCode).toBe(200);
@@ -4529,7 +4585,16 @@ describe('operator console', () => {
       id: 'scope-1',
       pluginInstances: [expect.objectContaining({ pluginId: 'official.doas' })]
     })]);
+    expect(list.statusCode).toBe(200);
+    expect(list.json()).toEqual([expect.objectContaining({ id: 'scope-1', groupCount: 1 })]);
+    expect(detail.statusCode).toBe(200);
+    expect(detail.json()).toEqual(expect.objectContaining({
+      id: 'scope-1',
+      pluginInstances: [expect.objectContaining({ pluginId: 'official.doas' })]
+    }));
     expect(operations.scopesDump).toHaveBeenCalledOnce();
+    expect(operations.scopesList).toHaveBeenCalledOnce();
+    expect(operations.scopeConsoleDetail).toHaveBeenCalledOnce();
   });
 
   it('declares and dispatches safe scope duplication with strict confirmation and defaults', async () => {
@@ -5338,6 +5403,7 @@ describe('operator console', () => {
           publicOrigin: 'http://localhost:3100',
           remoteEnabled: true,
           requireAuth: true,
+          lifecycleActionsAvailable: true,
           logs: ''
         }
       })),

@@ -245,6 +245,7 @@ export class OperatorConsoleAccountRuntimeService {
         publicOrigin: this.config.publicOrigin,
         remoteEnabled: this.config.remoteEnabled,
         requireAuth: this.config.requireAuth,
+        lifecycleActionsAvailable: !this.managedRuntimeIsObserveOnly(),
         logs: this.launcherLogs.join('')
       }
     };
@@ -448,6 +449,7 @@ export class OperatorConsoleAccountRuntimeService {
     });
     return {
       runtime: 'docker-compose',
+      lifecycleActionsAvailable: state.launcher.lifecycleActionsAvailable,
       accounts,
       counts: {
         total: accounts.length,

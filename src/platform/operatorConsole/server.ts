@@ -42,6 +42,12 @@ const FRONTEND_BUILD_METADATA_FILE = 'operator-console-build.json';
 const FRONTEND_BUILD_REQUEST_HEADER = 'x-operator-console-frontend-build-id';
 const FRONTEND_BUILD_RESPONSE_HEADER = 'x-operator-console-served-frontend-build-id';
 const FRONTEND_STALE_RESPONSE_HEADER = 'x-operator-console-frontend-stale';
+const CONTROL_READ_BATCH_SIZE = 4;
+const CONTROL_READ_SUCCESS_TTL_MS = 30_000;
+const CONTROL_READ_CACHE_MAX_ENTRIES = 16;
+
+type OperatorConsoleControlQuery = z.infer<typeof operatorConsoleControlQuerySchema>;
+type OperatorConsoleControlValue = Awaited<ReturnType<ControlCatalogService['controlValue']>>;
 
 export interface OperatorConsoleServerDeps {
   config: OperatorConsoleConfig;
@@ -70,6 +76,7 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
     undefined,
     { operations: deps.operations }
   );
+  const controlReads = createControlReadCoordinator(catalog);
   const tailscale = deps.tailscale ?? new TailscaleAccessService(deps.config);
   const whatsappLinks = deps.whatsappLinks ?? new OperatorConsoleWhatsAppLinkService(deps.config, deps.accountRuntimes);
   const whatsappWeb = deps.whatsappWeb ?? new OperatorConsoleWhatsAppWebSessionService(deps.config);
@@ -87,6 +94,12 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
         brokerRoute?.kind === 'callback' || !request.url.startsWith('/api/')
     });
     if (brokerRoute) {
+      if (deps.auth.isTrustedTailscaleRequest(request)) {
+        if (brokerRoute.kind === 'logout') {
+          return reply.code(204).send();
+        }
+        return reply.redirect(deps.config.tailscaleOrigin);
+      }
       if (brokerRoute.kind === 'logout') {
         deps.auth.requireCsrf(request);
       }
@@ -97,7 +110,7 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
     }
     try {
       const principal = await deps.auth.authenticateRequest(request);
-      if (isMutationRequest(request)) {
+      if (isMutationRequest(request) && !deps.auth.isTrustedTailscaleRequest(request)) {
         deps.auth.requireCsrf(request);
       }
       authenticatedPrincipals.set(request, principal);
@@ -156,11 +169,7 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
   });
   server.get('/api/v1/operator-console/controls', async (request) => {
     const query = operatorConsoleControlQuerySchema.parse(request.query ?? {});
-    const descriptors = await catalog.listControls();
-    const controls = await Promise.all(descriptors
-      .filter((control) => query.runtimeBindingId || !controlRequiresRuntime(control))
-      .map((control) => catalog.controlValue(control.id, query)));
-    return { controls };
+    return controlReads.read(query);
   });
   server.get('/api/v1/operator-console/controls/:id', async (request) => {
     const { id } = operatorConsoleControlParamsSchema.parse(request.params);
@@ -170,6 +179,7 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
   server.patch('/api/v1/operator-console/controls/:id', async (request) => {
     const { id } = operatorConsoleControlParamsSchema.parse(request.params);
     const mutation = await catalog.patchControlWithResult(id, request.body ?? {});
+    controlReads.invalidate();
     const descriptor = mutation.control.descriptor;
     if (mutation.changed && descriptor.auditAction) {
       await deps.operations.auditOperatorConsoleControlChange({
@@ -226,6 +236,74 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
   });
 
   return server;
+}
+
+function createControlReadCoordinator(catalog: ControlCatalogService) {
+  const inFlight = new Map<string, Promise<{ controls: OperatorConsoleControlValue[] }>>();
+  const successful = new Map<string, {
+    expiresAt: number;
+    value: { controls: OperatorConsoleControlValue[] };
+  }>();
+  let queue: Promise<void> = Promise.resolve();
+  let generation = 0;
+
+  const read = (query: OperatorConsoleControlQuery): Promise<{ controls: OperatorConsoleControlValue[] }> => {
+    const key = JSON.stringify([query.runtimeBindingId ?? null, query.scopeId ?? null]);
+    const now = Date.now();
+    for (const [cachedKey, cached] of successful) {
+      if (cached.expiresAt <= now) successful.delete(cachedKey);
+    }
+    const cached = successful.get(key);
+    if (cached) {
+      return Promise.resolve(cached.value);
+    }
+    const existing = inFlight.get(key);
+    if (existing) {
+      return existing;
+    }
+
+    const scheduledGeneration = generation;
+    const scheduled = queue.then(async () => {
+      const descriptors = (await catalog.listControls())
+        .filter((control) => query.runtimeBindingId || !controlRequiresRuntime(control));
+      const controls: OperatorConsoleControlValue[] = [];
+      for (let offset = 0; offset < descriptors.length; offset += CONTROL_READ_BATCH_SIZE) {
+        controls.push(...await Promise.all(
+          descriptors.slice(offset, offset + CONTROL_READ_BATCH_SIZE)
+            .map((control) => catalog.listedControlValue(control, query))
+        ));
+      }
+      const value = { controls };
+      if (scheduledGeneration === generation) {
+        if (successful.size >= CONTROL_READ_CACHE_MAX_ENTRIES) {
+          const oldestKey = successful.keys().next().value as string | undefined;
+          if (oldestKey !== undefined) successful.delete(oldestKey);
+        }
+        successful.set(key, {
+          expiresAt: Date.now() + CONTROL_READ_SUCCESS_TTL_MS,
+          value
+        });
+      }
+      return value;
+    });
+    queue = scheduled.then(() => undefined, () => undefined);
+    inFlight.set(key, scheduled);
+    const clear = () => {
+      if (inFlight.get(key) === scheduled) {
+        inFlight.delete(key);
+      }
+    };
+    scheduled.then(clear, clear);
+    return scheduled;
+  };
+
+  return {
+    read,
+    invalidate(): void {
+      generation += 1;
+      successful.clear();
+    }
+  };
 }
 
 interface OperatorConsoleFrontendBuildMetadata {

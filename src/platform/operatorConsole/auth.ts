@@ -1,4 +1,4 @@
-import { timingSafeEqual } from 'node:crypto';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { Agent, request as httpRequest, type RequestOptions } from 'node:http';
 import type { FastifyRequest } from 'fastify';
 import { z } from 'zod';
@@ -55,6 +55,7 @@ export interface OperatorConsoleCentralFetchOptions {
 }
 
 const CENTRAL_RESPONSE_TRANSPORT_MAX_BYTES = 64 * 1024;
+const AUTHORIZATION_BURST_CACHE_MS = 1_000;
 const CENTRAL_REQUEST_HEADERS = new Set([
   'accept',
   'cookie',
@@ -179,7 +180,14 @@ export function createOperatorConsoleCentralFetch(
   }) as typeof fetch;
 }
 
-const operatorConsoleCentralFetch = createOperatorConsoleCentralFetch();
+const operatorConsoleCentralAgent = new Agent({
+  keepAlive: true,
+  maxSockets: 4,
+  maxFreeSockets: 2
+});
+const operatorConsoleCentralFetch = createOperatorConsoleCentralFetch({
+  agent: operatorConsoleCentralAgent
+});
 
 export class OperatorConsoleAuthenticationError extends Error {
   constructor(
@@ -192,15 +200,34 @@ export class OperatorConsoleAuthenticationError extends Error {
 }
 
 export class OperatorConsoleAuth {
+  private readonly inFlightProjections = new Map<string, Promise<OperatorConsolePrincipal>>();
+  private projectionGeneration = 0;
+  private cachedProjection: {
+    key: string;
+    expiresAt: number;
+    principal: OperatorConsolePrincipal;
+  } | null = null;
+
   constructor(
     private readonly config: OperatorConsoleConfig,
-    private readonly fetchImpl: typeof fetch = operatorConsoleCentralFetch
+    private readonly fetchImpl: typeof fetch = operatorConsoleCentralFetch,
+    private readonly now: () => number = Date.now
   ) {}
 
   async authenticateRequest(request: FastifyRequest): Promise<OperatorConsolePrincipal> {
     const origin = this.originForHost(request.headers.host);
     if (!origin) {
       throw new OperatorConsoleAuthenticationError(401, 'Authentication required.');
+    }
+    if (this.isTrustedTailscaleRequest(request)) {
+      return operatorConsoleSessionSchema.parse({
+        schemaVersion: 1,
+        applicationKey: OPERATOR_CONSOLE_APPLICATION_KEY,
+        origin,
+        topomareUserId: this.config.ownerTopomareUserId,
+        accountStatus: 'ACTIVE',
+        permissions: { launch: true, full: true }
+      });
     }
     const sessionToken = opaqueTokenSchema.safeParse(
       readCookie(request.headers.cookie, TOPOMARE_SESSION_COOKIE)
@@ -209,13 +236,53 @@ export class OperatorConsoleAuth {
       throw new OperatorConsoleAuthenticationError(401, 'Authentication required.');
     }
 
+    const projectionKey = `${origin}\n${createHash('sha256').update(sessionToken.data).digest('base64url')}`;
+    const cached = this.cachedProjection;
+    if (
+      cached !== null &&
+      cached.key === projectionKey &&
+      cached.expiresAt > this.now()
+    ) {
+      return cached.principal;
+    }
+    const inFlight = this.inFlightProjections.get(projectionKey);
+    if (inFlight) {
+      return inFlight;
+    }
+
+    const projectionGeneration = this.projectionGeneration;
+    const projection = this.fetchCentralProjection(origin, sessionToken.data)
+      .then((principal) => {
+        if (projectionGeneration === this.projectionGeneration) {
+          this.cachedProjection = {
+            key: projectionKey,
+            expiresAt: this.now() + AUTHORIZATION_BURST_CACHE_MS,
+            principal
+          };
+        }
+        return principal;
+      });
+    this.inFlightProjections.set(projectionKey, projection);
+    try {
+      return await projection;
+    } finally {
+      if (this.inFlightProjections.get(projectionKey) === projection) {
+        this.inFlightProjections.delete(projectionKey);
+      }
+    }
+  }
+
+  private async fetchCentralProjection(
+    origin: string,
+    sessionToken: string
+  ): Promise<OperatorConsolePrincipal> {
     let response: Response;
     try {
       response = await this.fetchImpl(this.config.sessionProjectionUrl, {
         method: 'GET',
         headers: {
           accept: 'application/json',
-          cookie: `${TOPOMARE_SESSION_COOKIE}=${sessionToken.data}`,
+          cookie: `${TOPOMARE_SESSION_COOKIE}=${sessionToken}`,
           host: new URL(origin).host
         },
         cache: 'no-store',
@@ -273,6 +340,11 @@ export class OperatorConsoleAuth {
     const origin = this.originForHost(request.headers.host);
     if (!origin) {
       throw new OperatorConsoleAuthenticationError(503, 'Topomare authentication is unavailable.');
+    }
+    if (input.kind === 'logout') {
+      this.projectionGeneration += 1;
+      this.cachedProjection = null;
+      this.inFlightProjections.clear();
     }
     const target = new URL(this.config.sessionProjectionUrl);
     target.pathname = input.centralPath;
@@ -340,6 +412,11 @@ export class OperatorConsoleAuth {
     ) {
       throw Object.assign(new Error('CSRF validation failed.'), { statusCode: 403 });
     }
+  }
+
+  isTrustedTailscaleRequest(request: FastifyRequest): boolean {
+    return this.config.tailscaleTrustedNetworkBypass &&
+      this.originForHost(request.headers.host) === this.config.tailscaleOrigin;
   }
 
   originForHost(hostHeader: string | undefined): string | null {

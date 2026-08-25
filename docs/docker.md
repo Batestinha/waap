@@ -71,6 +71,14 @@ their sole cutover authority. Production also refuses `DOCKER_HOST`,
 database, Redis, or Central-session dependencies. For a local rehearsal, use
 exact local image IDs:
 
+The production operator console also requires
+`WABP_OPERATOR_RUNTIME_DESCRIPTOR_FILE`: a mode-`0600` host file containing
+only the selected runtime/account/session IDs and internal runtime endpoint.
+The console mounts this one descriptor read-write so it can reconcile observed
+settings; credentials remain in their existing protected, read-only mounts.
+The exact Tailscale console origin trusts the private listener and does not
+broker Central sign-in, while `wabp.topomare.de` remains Central-authenticated.
+
 ```bash
 python3 ops/release/image_manifest.py record \
   --mode local-rehearsal \
@@ -104,6 +112,12 @@ UID/GID 1000 with every capability dropped, and replaces its development
 volumes with an exact list that omits `/var/run/docker.sock`. The console can
 still expose configuration and runtime health, but it cannot start, stop,
 migrate, restart, or recycle containers.
+
+The production overlay also applies explicit CPU and memory ceilings and sets
+every service to `restart: "no"`. After a host restart, recover Postgres and
+Redis first and wait for both health checks, then start the operator console,
+its Tailscale sidecar, and each named account runtime one at a time through the
+attested wrapper. Do not rely on Docker daemon restart order for dependencies.
 
 Named per-account lifecycle is a host orchestration operation through the same
 attested tool. `account-run` accepts only a repository-root

@@ -130,6 +130,41 @@ describe('Piwigo Gallery schema-011 subject cutover', () => {
     )).toThrow(/terminal gallery upload batches cannot be revived/);
   });
 
+  it('preserves unselected pending files from a terminal announcement', async () => {
+    const fixture = await schema010Fixture();
+    fixture.database.run(
+      `INSERT INTO gallery_album_announcements (
+        id, dedupe_key, scope_id, album_name, site_label, user_display_name,
+        observed_at, announce_at, status, announced_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'announced', ?)`,
+      'terminal-announcement', 'terminal-dedupe', 'scope-1', 'Album', 'gallery.example',
+      'Gallery user', '2026-08-17T10:00:00.000Z', '2026-08-17T10:01:00.000Z',
+      '2026-08-17T10:02:00.000Z'
+    );
+    fixture.database.run(
+      `INSERT INTO gallery_album_announcement_files (
+        announcement_id, position, image_id, filename, mime_type
+      ) VALUES (?, 6, 112, 'unselected.jpg', 'image/jpeg')`,
+      'terminal-announcement'
+    );
+    fixture.registry.closeAll();
+
+    await expect(migratePluginDatabases({
+      ...fixture.options,
+      declarations: piwigoGalleryDatabases,
+      packageDir: path.resolve('src/plugins/official/piwigo-gallery'),
+      operatorMigrationApprovals: [PIWIGO_GALLERY_SUBJECT_CUTOVER_APPROVAL]
+    })).resolves.toBeUndefined();
+
+    const upgradedRegistry = createPluginDatabaseRegistry(fixture.options);
+    registries.push(upgradedRegistry);
+    expect(upgradedRegistry.open(PIWIGO_GALLERY_DATABASE).get(
+      `SELECT delivery_status FROM gallery_album_announcement_files
+        WHERE announcement_id = ? AND position = 6`,
+      'terminal-announcement'
+    )).toEqual({ delivery_status: 'pending' });
+  });
+
   it('enforces canonical lowercase UUID and positive Piwigo subject bindings in SQLite', async () => {
     const fixture = await schema010Fixture();
     fixture.registry.closeAll();

@@ -135,6 +135,7 @@ function overviewRuntime(
     relinkRequired: runtime.whatsappSession.relinkRequired,
     bridgeReachable: connection?.bridge.healthReachable ?? false,
     bridgeActionsAvailable: connection?.bridge.bridgeActionAvailability === 'available',
+    lifecycleActionsAvailable: launcher.launcher.lifecycleActionsAvailable !== false,
     whatsappReady: connection?.runtimeStatus?.whatsappReady ?? null,
     whatsappEnabled: true,
     transportState: connection?.runtimeStatus?.state ?? null,
@@ -208,10 +209,12 @@ function runtimeIncidents(runtimes: OperatorConsoleOverviewRuntime[]): OperatorC
         detail: `${runtime.label} is configured but not running.`,
         primaryLabel: runtime.label,
         referenceId: runtime.runtimeBindingId,
-        actions: [
-          requestAction('Start', 'POST', `/api/v1/runtimes/${encodeURIComponent(runtime.envFile)}/start`, 'play'),
-          inspectAccountsAction()
-        ]
+        actions: runtime.lifecycleActionsAvailable
+          ? [
+              requestAction('Start', 'POST', `/api/v1/runtimes/${encodeURIComponent(runtime.envFile)}/start`, 'play'),
+              inspectAccountsAction()
+            ]
+          : [inspectAccountsAction()]
       });
       continue;
     }
@@ -224,10 +227,12 @@ function runtimeIncidents(runtimes: OperatorConsoleOverviewRuntime[]): OperatorC
         detail: runtime.lastError ?? `${runtime.label} is running, but live bridge actions are unavailable.`,
         primaryLabel: runtime.label,
         referenceId: runtime.runtimeBindingId,
-        actions: [
-          requestAction('Restart', 'POST', `/api/v1/runtimes/${encodeURIComponent(runtime.envFile)}/restart`, 'restart', true),
-          inspectAccountsAction()
-        ]
+        actions: runtime.lifecycleActionsAvailable
+          ? [
+              requestAction('Restart', 'POST', `/api/v1/runtimes/${encodeURIComponent(runtime.envFile)}/restart`, 'restart', true),
+              inspectAccountsAction()
+            ]
+          : [inspectAccountsAction()]
       });
     }
     if (runtime.whatsappEnabled && runtime.whatsappReady === false) {

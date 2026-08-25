@@ -204,6 +204,154 @@ describe('operator-console central authorization boundary', () => {
     expect(projectionFetch).toHaveBeenCalledTimes(1);
   });
 
+  it('coalesces each concurrent authorization burst and revalidates after one second', async () => {
+    let now = 10_000;
+    const projectionFetch = vi.fn(async () => {
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      return projectionResponse(canonicalOrigin);
+    });
+    const server = testServer(testConfig(), projectionFetch as typeof fetch, () => now);
+
+    const responses = await Promise.all([
+      server.inject({ method: 'GET', url: '/api/settings', headers: authenticatedHeaders(canonicalOrigin) }),
+      server.inject({ method: 'GET', url: '/api/v1/operator-console/session', headers: authenticatedHeaders(canonicalOrigin) }),
+      server.inject({ method: 'GET', url: '/api/v1/operator-console/manifest', headers: authenticatedHeaders(canonicalOrigin) })
+    ]);
+    expect(responses.map((response) => response.statusCode)).toEqual([200, 200, 200]);
+    expect(projectionFetch).toHaveBeenCalledTimes(1);
+
+    const cached = await server.inject({
+      method: 'GET',
+      url: '/api/settings',
+      headers: authenticatedHeaders(canonicalOrigin)
+    });
+    expect(cached.statusCode).toBe(200);
+    expect(projectionFetch).toHaveBeenCalledTimes(1);
+
+    now += 1_001;
+    const revalidated = await server.inject({
+      method: 'GET',
+      url: '/api/settings',
+      headers: authenticatedHeaders(canonicalOrigin)
+    });
+    await server.close();
+
+    expect(revalidated.statusCode).toBe(200);
+    expect(projectionFetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('never serves an expired projection when Central becomes unavailable', async () => {
+    let now = 20_000;
+    const projectionFetch = vi.fn()
+      .mockResolvedValueOnce(projectionResponse(canonicalOrigin))
+      .mockRejectedValueOnce(new Error('central offline'));
+    const server = testServer(testConfig(), projectionFetch as typeof fetch, () => now);
+
+    const initial = await server.inject({
+      method: 'GET',
+      url: '/api/settings',
+      headers: authenticatedHeaders(canonicalOrigin)
+    });
+    now += 1_001;
+    const unavailable = await server.inject({
+      method: 'GET',
+      url: '/api/settings',
+      headers: authenticatedHeaders(canonicalOrigin)
+    });
+    await server.close();
+
+    expect(initial.statusCode).toBe(200);
+    expect(unavailable.statusCode).toBe(503);
+    expect(projectionFetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('coalesces identical control reads and bounds value-read concurrency', async () => {
+    const descriptors = Array.from({ length: 12 }, (_value, index) => ({ id: `control-${index}` }));
+    let activeReads = 0;
+    let maximumActiveReads = 0;
+    const listedControlValue = vi.fn(async (descriptor: { id: string }) => {
+      activeReads += 1;
+      maximumActiveReads = Math.max(maximumActiveReads, activeReads);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      activeReads -= 1;
+      return { descriptor, value: descriptor.id };
+    });
+    const controlCatalog = {
+      listControls: vi.fn(async () => descriptors),
+      listedControlValue,
+      catalog: vi.fn(async () => ({})),
+      search: vi.fn(async () => ({})),
+      getActionDescriptor: vi.fn()
+    };
+    const server = testServer(
+      testConfig(),
+      vi.fn(async () => projectionResponse(canonicalOrigin)) as typeof fetch,
+      Date.now,
+      controlCatalog as never
+    );
+    const request = {
+      method: 'GET' as const,
+      url: '/api/v1/operator-console/controls?runtimeBindingId=runtime-1&scopeId=scope-1',
+      headers: authenticatedHeaders(canonicalOrigin)
+    };
+
+    const responses = await Promise.all([server.inject(request), server.inject(request)]);
+    const cached = await server.inject(request);
+    await server.close();
+
+    expect([...responses, cached].map((response) => response.statusCode)).toEqual([200, 200, 200]);
+    expect(controlCatalog.listControls).toHaveBeenCalledTimes(1);
+    expect(listedControlValue).toHaveBeenCalledTimes(descriptors.length);
+    expect(maximumActiveReads).toBe(4);
+  });
+
+  it('trusts only the exact Tailscale origin when the production bypass is explicit', async () => {
+    const config = loadOperatorConsoleConfig({
+      repoRoot: process.cwd(),
+      env: {
+        OPERATOR_CONSOLE_HOST: '127.0.0.1',
+        TOPOMARE_OPERATOR_CONSOLE_ORIGIN: canonicalOrigin,
+        TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN: tailscaleOrigin,
+        TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_TRUSTED_NETWORK_BYPASS: 'true',
+        TOPOMARE_OPERATOR_CONSOLE_OWNER_USER_ID: ownerUserId,
+        TOPOMARE_OPERATOR_CONSOLE_SESSION_URL: OPERATOR_CONSOLE_SESSION_URL
+      } as NodeJS.ProcessEnv
+    });
+    const centralFetch = vi.fn();
+    const server = testServer(config, centralFetch as typeof fetch);
+
+    const tailscaleSession = await server.inject({
+      method: 'GET',
+      url: '/api/v1/operator-console/session',
+      headers: { host: new URL(tailscaleOrigin).host }
+    });
+    const tailscaleMutation = await server.inject({
+      method: 'POST',
+      url: '/api/v1/test-mutation',
+      headers: {
+        host: new URL(tailscaleOrigin).host,
+        origin: tailscaleOrigin,
+        'sec-fetch-site': 'same-origin'
+      }
+    });
+    const canonicalSession = await server.inject({
+      method: 'GET',
+      url: '/api/v1/operator-console/session',
+      headers: { host: new URL(canonicalOrigin).host }
+    });
+    await server.close();
+
+    expect(tailscaleSession.statusCode).toBe(200);
+    expect(tailscaleSession.json()).toMatchObject({
+      origin: tailscaleOrigin,
+      topomareUserId: ownerUserId,
+      permissions: { launch: true, full: true }
+    });
+    expect(tailscaleMutation.statusCode).toBe(200);
+    expect(canonicalSession.statusCode).toBe(401);
+    expect(centralFetch).not.toHaveBeenCalled();
+  });
+
   it.each([canonicalOrigin, tailscaleOrigin])(
     'brokers the complete central browser flow on %s without a domain gateway',
     async (origin) => {
@@ -561,10 +709,21 @@ function testConfig() {
   });
 }
 
-function testServer(config: ReturnType<typeof testConfig>, projectionFetch: typeof fetch) {
+function testServer(
+  config: ReturnType<typeof testConfig>,
+  projectionFetch: typeof fetch,
+  now: () => number = Date.now,
+  controlCatalog: NonNullable<Parameters<typeof createOperatorConsoleServer>[0]['controlCatalog']> = {
+    catalog: vi.fn(async () => ({})),
+    search: vi.fn(async () => ({})),
+    listControls: vi.fn(async () => []),
+    controlValue: vi.fn(),
+    getActionDescriptor: vi.fn()
+  } as never
+) {
   return createOperatorConsoleServer({
     config,
-    auth: new OperatorConsoleAuth(config, projectionFetch),
+    auth: new OperatorConsoleAuth(config, projectionFetch, now),
     accountRuntimes: { launcherState: vi.fn(async () => ({ ok: true })) } as never,
     operations: {} as never,
     registry: {
@@ -574,12 +733,7 @@ function testServer(config: ReturnType<typeof testConfig>, projectionFetch: type
         server.post('/api/v1/test-mutation', async () => ({ ok: true }));
       }
     } as never,
-    controlCatalog: {
-      catalog: vi.fn(async () => ({})),
-      search: vi.fn(async () => ({})),
-      listControls: vi.fn(async () => []),
-      getActionDescriptor: vi.fn()
-    } as never,
+    controlCatalog,
     pluginPages: { moduleManifests: vi.fn(async () => []) }
   });
 }

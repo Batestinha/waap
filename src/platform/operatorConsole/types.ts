@@ -8,6 +8,7 @@ export interface OperatorConsoleConfig {
   port: number;
   publicOrigin: string;
   tailscaleOrigin: string;
+  tailscaleTrustedNetworkBypass: boolean;
   ownerTopomareUserId: string;
   sessionProjectionUrl: string;
   sessionProjectionTimeoutMs: number;
@@ -201,6 +202,7 @@ export interface LauncherState {
     publicOrigin: string;
     remoteEnabled: boolean;
     requireAuth: boolean;
+    lifecycleActionsAvailable: boolean;
     logs: string;
   };
 }
@@ -231,6 +233,7 @@ export interface ContainerRuntimeAccountState {
 
 export interface ContainerRuntimeState {
   runtime: 'docker-compose';
+  lifecycleActionsAvailable: boolean;
   accounts: ContainerRuntimeAccountState[];
   counts: {
     total: number;
@@ -567,6 +570,7 @@ export interface OperatorConsoleOverviewRuntime {
   relinkRequired: boolean;
   bridgeReachable: boolean;
   bridgeActionsAvailable: boolean;
+  lifecycleActionsAvailable: boolean;
   whatsappReady: boolean | null;
   whatsappEnabled: boolean;
   transportState: string | null;

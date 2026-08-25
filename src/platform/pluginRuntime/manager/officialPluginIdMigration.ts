@@ -135,48 +135,69 @@ async function migrateCommunityEventsConfigShapes(db: MigrationDb): Promise<numb
 
 function migratedCommunityEventsConfig(value: unknown): Record<string, unknown> | undefined {
   const config = asRecord(value);
-  if (!Array.isArray(config.eventProfiles)) {
-    return undefined;
-  }
   let changed = false;
-  const eventProfiles = config.eventProfiles.map((candidate) => {
-    const profile = asRecord(candidate);
-    if (!Object.keys(profile).length) {
-      return candidate;
-    }
-    const calendar = asRecord(profile.calendar);
-    const weather = asRecord(profile.weather);
-    const {
-      locationQuestionKey: legacyLocationQuestionKey,
-      ...nextCalendar
-    } = calendar;
-    const {
-      locationSource: legacyLocationSource,
-      location: legacyWeatherLocation,
-      metrics: _legacyMetrics,
-      ...nextWeather
-    } = weather;
-    const hasCanonicalLocation = Object.keys(asRecord(profile.location)).length > 0;
-    const location = hasCanonicalLocation
-      ? profile.location
-      : migratedEventLocation(profile, legacyLocationSource, legacyWeatherLocation, legacyLocationQuestionKey);
-    if (
-      !hasCanonicalLocation ||
-      legacyLocationQuestionKey !== undefined ||
-      legacyLocationSource !== undefined ||
-      legacyWeatherLocation !== undefined ||
-      _legacyMetrics !== undefined
-    ) {
+  let nextConfig = config;
+  if (Array.isArray(config.eventProfiles)) {
+    const eventProfiles = config.eventProfiles.map((candidate) => {
+      const profile = asRecord(candidate);
+      if (!Object.keys(profile).length) {
+        return candidate;
+      }
+      const calendar = asRecord(profile.calendar);
+      const weather = asRecord(profile.weather);
+      const {
+        locationQuestionKey: legacyLocationQuestionKey,
+        ...nextCalendar
+      } = calendar;
+      const {
+        locationSource: legacyLocationSource,
+        location: legacyWeatherLocation,
+        metrics: _legacyMetrics,
+        ...nextWeather
+      } = weather;
+      const hasCanonicalLocation = Object.keys(asRecord(profile.location)).length > 0;
+      const location = hasCanonicalLocation
+        ? profile.location
+        : migratedEventLocation(profile, legacyLocationSource, legacyWeatherLocation, legacyLocationQuestionKey);
+      if (
+        !hasCanonicalLocation ||
+        legacyLocationQuestionKey !== undefined ||
+        legacyLocationSource !== undefined ||
+        legacyWeatherLocation !== undefined ||
+        _legacyMetrics !== undefined
+      ) {
+        changed = true;
+      }
+      return {
+        ...profile,
+        location,
+        ...(Object.keys(calendar).length ? { calendar: nextCalendar } : {}),
+        ...(Object.keys(weather).length ? { weather: nextWeather } : {})
+      };
+    });
+    nextConfig = { ...nextConfig, eventProfiles };
+  }
+  if (Array.isArray(config.calendars)) {
+    const calendars = config.calendars.map((candidate) => {
+      const calendar = asRecord(candidate);
+      const publication = asRecord(calendar.publication);
+      if (!Object.keys(calendar).length || !Object.keys(publication).length) {
+        return candidate;
+      }
+      const {
+        secret: legacyInlineSecret,
+        secretSource: legacySecretSource,
+        ...nextPublication
+      } = publication;
+      if (legacyInlineSecret === undefined && legacySecretSource === undefined) {
+        return candidate;
+      }
       changed = true;
-    }
-    return {
-      ...profile,
-      location,
-      ...(Object.keys(calendar).length ? { calendar: nextCalendar } : {}),
-      ...(Object.keys(weather).length ? { weather: nextWeather } : {})
-    };
-  });
-  return changed ? { ...config, eventProfiles } : undefined;
+      return { ...calendar, publication: nextPublication };
+    });
+    nextConfig = { ...nextConfig, calendars };
+  }
+  return changed ? nextConfig : undefined;
 }
 
 function migratedEventLocation(
