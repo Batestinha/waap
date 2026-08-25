@@ -1,8 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { AppConfig } from '../../../../src/platform/config/runtimeConfig';
 import { defaultEventsCalendarResource } from '../../../../src/plugins/official/community-events/config';
-import { publishWorkspaceCalendarProjection } from '../../../../src/plugins/official/community-events/workspaceCalendarPublication';
+import {
+  publishWorkspaceCalendarProjection,
+  workspaceCalendarProjectionEvent
+} from '../../../../src/plugins/official/community-events/workspaceCalendarPublication';
 import { WORKSPACE_CONNECTOR_PROJECTION_SERVICE_ID } from '../../../../src/plugins/official/workspace-connector/serviceApi';
+import type { StoredEventRecord } from '../../../../src/plugins/official/community-events/store';
 
 const configuredApp = {
   WORKSPACE_CONNECTOR_BASE_URL: 'https://workspace.example',
@@ -25,14 +29,14 @@ describe('Workspace calendar publication', () => {
       icsBody: 'BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n',
       events: [{
         eventId: 'event-1',
-        revision: 'a'.repeat(64),
+        revisionSha256: 'a'.repeat(64),
         title: 'Bouldering',
         startsAt: '2026-08-26T08:00:00.000Z',
         localDate: '2026-08-26',
         localTime: '09:00',
         timezone: 'Europe/Lisbon',
         place: 'Sintra',
-        eventStatus: 'active'
+        lifecycleStatus: 'active'
       }],
       generation: 7
     });
@@ -55,6 +59,29 @@ describe('Workspace calendar publication', () => {
     }));
   });
 
+  it('projects the complete calendar set independently of album eligibility', () => {
+    const withoutAlbumPlace = calendarEvent('event-no-place', {
+      calendarLocation: undefined,
+      place: undefined
+    });
+    const cancelled = calendarEvent('event-cancelled', {
+      eventStatus: 'cancelled',
+      calendarStatus: 'cancelled'
+    });
+
+    expect(workspaceCalendarProjectionEvent(withoutAlbumPlace, { eventProfiles: [] }))
+      .toMatchObject({
+        eventId: 'event-no-place',
+        title: 'event-no-place',
+        lifecycleStatus: 'active'
+      });
+    expect(workspaceCalendarProjectionEvent(cancelled, { eventProfiles: [] }))
+      .toMatchObject({
+        eventId: 'event-cancelled',
+        lifecycleStatus: 'cancelled'
+      });
+  });
+
   it('does not touch plugin services when the connector runtime is absent', async () => {
     const call = vi.fn();
     await expect(publishWorkspaceCalendarProjection({
@@ -70,3 +97,46 @@ describe('Workspace calendar publication', () => {
     expect(call).not.toHaveBeenCalled();
   });
 });
+
+function calendarEvent(
+  id: string,
+  overrides: Partial<StoredEventRecord> = {}
+): StoredEventRecord {
+  return {
+    id,
+    scopeId: 'scope-1',
+    profileId: 'climbing',
+    profileRevision: `revision-${id}`,
+    profileLabel: 'Climbing',
+    origin: 'created',
+    eventStatus: 'active',
+    groupLifecycleStatus: 'poll_open',
+    calendarStatus: 'included',
+    calendarId: 'events',
+    calendarOwnershipStatus: 'assigned',
+    actorIdentityId: `identity-${id}`,
+    actorWid: `${id}@c.us`,
+    actorLabel: id,
+    pollGeneration: 1,
+    pollOptions: [],
+    responseClasses: [],
+    answers: {},
+    startsAt: '2026-08-26T08:00:00.000Z',
+    startsAtUtc: '2026-08-26T08:00:00.000Z',
+    endsAt: '2026-08-26T11:00:00.000Z',
+    lifecycleCompleteAt: '2026-08-26T11:00:00.000Z',
+    spanKind: 'day_trip',
+    timezone: 'Europe/Lisbon',
+    localDate: '2026-08-26',
+    localTime: '09:00',
+    place: 'Sintra',
+    calendarLocation: 'Sintra',
+    closeAt: '2026-08-25T20:00:00.000Z',
+    cleanupAt: '2026-08-27T20:00:00.000Z',
+    groupTitle: id,
+    calendarDurationMinutes: 180,
+    createdAt: '2026-08-20T08:00:00.000Z',
+    updatedAt: '2026-08-20T08:00:00.000Z',
+    ...overrides
+  };
+}
