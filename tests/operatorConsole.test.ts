@@ -1401,6 +1401,13 @@ describe('operator console', () => {
     });
     let pluginInstance: unknown;
     const permissionUpsert = vi.fn(async () => ({}));
+    let finishFirstRecovery: (() => void) | undefined;
+    const firstRecovery = new Promise<void>((resolve) => {
+      finishFirstRecovery = resolve;
+    });
+    const recoverCommunityEventJobs = vi.fn()
+      .mockImplementationOnce(async () => firstRecovery)
+      .mockResolvedValue({ ok: true });
     const db = {
       pluginInstallation: {
         findMany: vi.fn(async () => [{
@@ -1440,7 +1447,7 @@ describe('operator console', () => {
     const service = new ControlCatalogService(config, db as never, undefined, {
       operations: {
         commandInventory: vi.fn(async () => []),
-        recoverCommunityEventJobs: vi.fn(async () => ({ ok: true }))
+        recoverCommunityEventJobs
       } as never
     });
     const eventProfiles = [{
@@ -1541,6 +1548,16 @@ describe('operator console', () => {
         })
       })
     }));
+
+    await service.patchControl('plugin.official.community-events.eventProfiles', {
+      value: [{ ...eventProfiles[0], label: 'Night Climb Updated' }],
+      runtimeBindingId: 'runtime-1',
+      scopeId: 'scope-1'
+    });
+    expect(recoverCommunityEventJobs).toHaveBeenCalledTimes(1);
+
+    finishFirstRecovery?.();
+    await vi.waitFor(() => expect(recoverCommunityEventJobs).toHaveBeenCalledTimes(2));
   });
 
   it('serves container runtime account bot state from runtime metadata', async () => {

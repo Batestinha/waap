@@ -63,6 +63,10 @@ interface ControlCatalogServiceDeps {
   operations?: Pick<OperatorConsoleOperationsService, 'commandInventory' | 'recoverCommunityEventJobs'> | undefined;
 }
 
+interface EventJobRecoveryState {
+  rerunRequested: boolean;
+}
+
 const PLATFORMS = [
   'compose-bootstrap',
   'container-runtime',
@@ -83,6 +87,7 @@ export class ControlCatalogService {
   private readonly setBootServiceEnabled: typeof setOperatorConsoleBootServiceEnabled;
   private readonly getBootServiceState: typeof getOperatorConsoleBootServiceState;
   private readonly operations: ControlCatalogServiceDeps['operations'];
+  private readonly eventJobRecoveryByRuntime = new Map<string, EventJobRecoveryState>();
 
   constructor(
     private readonly config: OperatorConsoleConfig,
@@ -757,7 +762,7 @@ export class ControlCatalogService {
         }
       ).setEnabled(descriptor.storage.pluginId, scopeId, enabled);
       if (enabled && descriptor.storage.pluginId === EVENTS_PLUGIN_ID) {
-        await this.recoverCommunityEventJobs(runtime);
+        this.scheduleCommunityEventJobRecovery(runtime);
       }
       return;
     }
@@ -795,15 +800,38 @@ export class ControlCatalogService {
       }
     });
     if (descriptor.storage.pluginId === EVENTS_PLUGIN_ID) {
-      await this.recoverCommunityEventJobs(runtime);
+      this.scheduleCommunityEventJobRecovery(runtime);
     }
   }
 
-  private async recoverCommunityEventJobs(runtime: RuntimeControlContext): Promise<void> {
-    if (!this.operations) {
-      throw httpError(503, 'Community Events recovery requires the selected account runtime bridge resolver.');
+  private scheduleCommunityEventJobRecovery(runtime: RuntimeControlContext): void {
+    const operations = this.operations;
+    if (!operations) {
+      return;
     }
-    await this.operations.recoverCommunityEventJobs(runtime.runtimeBindingId);
+    const runtimeBindingId = runtime.runtimeBindingId;
+    const pending = this.eventJobRecoveryByRuntime.get(runtimeBindingId);
+    if (pending) {
+      pending.rerunRequested = true;
+      return;
+    }
+    const state: EventJobRecoveryState = { rerunRequested: false };
+    this.eventJobRecoveryByRuntime.set(runtimeBindingId, state);
+    const recover = async (): Promise<void> => {
+      do {
+        state.rerunRequested = false;
+        try {
+          await operations.recoverCommunityEventJobs(runtimeBindingId);
+        } catch {
+          // Recovery is best-effort and must not turn an already-persisted config save into a failed request.
+        }
+      } while (state.rerunRequested);
+    };
+    void recover().finally(() => {
+      if (this.eventJobRecoveryByRuntime.get(runtimeBindingId) === state) {
+        this.eventJobRecoveryByRuntime.delete(runtimeBindingId);
+      }
+    });
   }
 
   private async assertScopeBelongsToInstance(scopeId: string, whatsAppAccountId: string): Promise<void> {
