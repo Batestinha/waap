@@ -1415,6 +1415,12 @@ describe('operator console', () => {
       optionalPromptSuffix: '',
       startsAtDateQuestionKey: 'startDate',
       startsAtTimeQuestionKey: 'startTime',
+      startTimeAgreement: {
+        enabled: false,
+        voterDisclosure: 'named',
+        bandVotingWindowMinutes: 45,
+        exactTimeVotingWindowMinutes: 20
+      },
       location: {
         source: 'question',
         questionKey: 'place'
@@ -1459,8 +1465,8 @@ describe('operator console', () => {
       startTimeAgreement: {
         enabled: false,
         voterDisclosure: 'named',
-        bandVotingWindowMinutes: 60,
-        exactTimeVotingWindowMinutes: 60,
+        bandVotingWindowMinutes: 45,
+        exactTimeVotingWindowMinutes: 20,
         candidateTimes: {
           morning: ['06:00', '06:30', '07:00', '07:30', '08:00', '08:30', '09:00', '09:30', '10:00', '10:30', '11:00', '11:30'],
           afternoon: ['12:00', '12:30', '13:00', '13:30', '14:00', '14:30', '15:00', '15:30', '16:00', '16:30', '17:00', '17:30'],

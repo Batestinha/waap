@@ -3981,7 +3981,11 @@ function OfficialEventsProfileBuilder(props: {
                       max={1440}
                       value={draft.startTimeAgreement.bandVotingWindowMinutes}
                       className="full-width"
-                      onChange={(value) => updateStartTimeAgreement({ bandVotingWindowMinutes: Number(value ?? 60) })}
+                      onChange={(value) => {
+                        if (value !== null) {
+                          updateStartTimeAgreement({ bandVotingWindowMinutes: value });
+                        }
+                      }}
                     />
                   </label>
                   <label className="events-field">
@@ -3991,7 +3995,11 @@ function OfficialEventsProfileBuilder(props: {
                       max={1440}
                       value={draft.startTimeAgreement.exactTimeVotingWindowMinutes}
                       className="full-width"
-                      onChange={(value) => updateStartTimeAgreement({ exactTimeVotingWindowMinutes: Number(value ?? 60) })}
+                      onChange={(value) => {
+                        if (value !== null) {
+                          updateStartTimeAgreement({ exactTimeVotingWindowMinutes: value });
+                        }
+                      }}
                     />
                   </label>
                 </div>
