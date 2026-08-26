@@ -73,11 +73,14 @@ exact local image IDs:
 
 The production operator console also requires
 `WABP_OPERATOR_RUNTIME_DESCRIPTOR_FILE`: a mode-`0600` host file containing
-the selected runtime configuration, including the host bind-source paths needed
-to recreate it. The console mounts this one descriptor read-write so it can
-reconcile settings and run the reviewed lifecycle plan; file-backed credentials
-remain in their protected, read-only mounts. Set `WABP_DOCKER_SOCKET_GID` to the
-numeric group owner reported by `stat -c %g /var/run/docker.sock`.
+the selected runtime/account/session IDs and internal runtime endpoint. The
+console mounts this sanitized descriptor read-write so it can reconcile settings.
+Host bind-source paths needed by child Compose commands use the dedicated
+`WABP_RUNTIME_*` variables shown in `.env.docker.example`; the console translates
+them only when launching the selected bot, so bot-only MFA ownership settings are
+never parsed as console application config. File-backed credentials remain in
+their protected, read-only mounts. Set `WABP_DOCKER_SOCKET_GID` to the numeric
+group owner reported by `stat -c %g /var/run/docker.sock`.
 The exact Tailscale console origin trusts the private listener and does not
 broker Central sign-in, while `wabp.topomare.de` remains Central-authenticated.
 

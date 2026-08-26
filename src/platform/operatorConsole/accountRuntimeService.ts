@@ -97,6 +97,7 @@ const LEGACY_SHARED_REDIS_HOST = 'wabp-redis';
 const DEFAULT_LOCAL_DATABASE_URL = 'postgresql://wa_bot:wa_bot@postgres:5432/wa_bot?schema=public';
 const DEFAULT_LOCAL_REDIS_URL = 'redis://redis:6379';
 const MANAGED_RUNTIME_LAUNCH_MODE_ENV = 'WABP_MANAGED_RUNTIME_LAUNCH_MODE';
+const MANAGED_RUNTIME_HOST_ENV_PREFIX = 'WABP_RUNTIME_';
 const RELEASE_MODE_ENV = 'WABP_RELEASE_MODE';
 const RELEASE_SOURCE_COMMIT_ENV = 'WABP_RELEASE_SOURCE_COMMIT';
 const RELEASE_MANIFEST_SHA256_ENV = 'WABP_RELEASE_IMAGE_MANIFEST_SHA256';
@@ -1835,18 +1836,41 @@ export class OperatorConsoleAccountRuntimeService {
       ...topomareMfaRuntimeDeploymentEnv(envMap),
       BOT_ENV_FILE: envFile
     };
+    const hostDeploymentEnv = this.managedRuntimeHostDeploymentEnv(envFile);
     if (envFile === DEFAULT_BOT_ENV_FILE) {
-      return merged;
+      return { ...merged, ...hostDeploymentEnv };
     }
     const resolvedMetadata = metadata ?? this.metadataFor(envFile, this.envForFile(envFile), envMap);
     return {
       ...merged,
       ...this.sharedRuntimeInfraEnv(merged),
+      ...hostDeploymentEnv,
       BOT_ENV_FILE: envFile,
       COMPOSE_PROJECT_NAME: composeProjectName(resolvedMetadata.safeBindingId),
       WHATSAPP_SESSION_ID: resolvedMetadata.whatsAppSessionId,
       RUNTIME_BINDING_ID: resolvedMetadata.runtimeBindingId,
       WHATSAPP_ACCOUNT_ID: resolvedMetadata.whatsAppAccountId
+    };
+  }
+
+  private managedRuntimeHostDeploymentEnv(envFile: string): Record<string, string> {
+    if (envFile !== selectedBotEnvFile(process.env)) {
+      return {};
+    }
+    const piwigoConfigDir = process.env[`${MANAGED_RUNTIME_HOST_ENV_PREFIX}PIWIGO_WABP_CONFIG_DIR`]?.trim();
+    const topomareSource = Object.fromEntries(TOPOMARE_MFA_RUNTIME_DEPLOYMENT_KEYS.map((key) => [
+      key,
+      process.env[`${MANAGED_RUNTIME_HOST_ENV_PREFIX}${key}`]?.trim() ?? ''
+    ]));
+    const topomareConfigGid = topomareSource.TOPOMARE_MFA_WHATSAPP_CONFIG_GID;
+    return {
+      ...(piwigoConfigDir ? { PIWIGO_WABP_CONFIG_DIR: piwigoConfigDir } : {}),
+      ...(topomareConfigGid
+        ? topomareMfaRuntimeDeploymentEnv({
+            ...topomareSource,
+            PIWIGO_WABP_CONFIG_GID: process.env.PIWIGO_WABP_CONFIG_GID
+          })
+        : {})
     };
   }
 

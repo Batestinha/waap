@@ -79,6 +79,7 @@ assert.equal(productionCompose.match(/\/var\/run\/docker\.sock/gu)?.length, 2);
 assert.match(productionCompose, /^\s{4}user: "1000:1000"$/mu);
 assert.doesNotMatch(productionCompose, /WABP_MANAGED_RUNTIME_LAUNCH_MODE: observe-only/u);
 assert.match(productionCompose, /WABP_DOCKER_SOCKET_GID is required for production lifecycle access/u);
+assert.match(productionCompose, /WABP_RUNTIME_PIWIGO_WABP_CONFIG_DIR is required for production lifecycle access/u);
 assert.match(
   productionCompose,
   /^\s{6}TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_TRUSTED_NETWORK_BYPASS: "true"$/mu

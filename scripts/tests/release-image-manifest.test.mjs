@@ -1117,6 +1117,7 @@ test('canonical Compose and documentation expose only the reviewed release bound
   assert.match(productionCompose, /^\s{4}user: "1000:1000"$/mu);
   assert.doesNotMatch(productionCompose, /WABP_MANAGED_RUNTIME_LAUNCH_MODE: observe-only/u);
   assert.match(productionCompose, /WABP_DOCKER_SOCKET_GID/u);
+  assert.match(productionCompose, /WABP_RUNTIME_PIWIGO_WABP_CONFIG_DIR/u);
   assert.match(productionCompose, /^\s{4}volumes: !override$/mu);
   assert.match(dockerDocs, /account-run/u);
   assert.match(dockerDocs, /attested release mode/u);

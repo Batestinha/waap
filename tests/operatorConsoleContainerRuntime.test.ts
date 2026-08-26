@@ -1063,6 +1063,54 @@ describe('operator console container runtime catalog', () => {
     }
   });
 
+  it('translates selected production host-bind metadata into the child release environment', async () => {
+    stubManagedRuntimeRelease();
+    vi.stubEnv('BOT_ENV_FILE', '.env.bot-a');
+    vi.stubEnv('PIWIGO_WABP_CONFIG_GID', '1001');
+    vi.stubEnv('WABP_RUNTIME_PIWIGO_WABP_CONFIG_DIR', '/host/piwigo-config');
+    const runtimeValues = {
+      TOPOMARE_MFA_WHATSAPP_CONFIG_GID: '1002',
+      TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_HOST_FILE: '/host/mfa/bearer-token',
+      TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_HOST_FILE: '/host/mfa/fingerprint-key',
+      TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_HOST_FILE: '/host/mfa/runtime-receipt.json',
+      TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_FILE: '/run/wabp-topomare-mfa/bearer-token',
+      TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_FILE: '/run/wabp-topomare-mfa/fingerprint-key',
+      TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_FILE: '/run/wabp-topomare-mfa/runtime-release-receipt.json',
+      TOPOMARE_MFA_WHATSAPP_RECIPIENT_LIMIT: '5',
+      TOPOMARE_MFA_WHATSAPP_ACCOUNT_LIMIT: '60',
+      TOPOMARE_MFA_WHATSAPP_RATE_WINDOW_SECONDS: '600',
+      TOPOMARE_MFA_WHATSAPP_SEND_TIMEOUT_MS: '2500'
+    } as const;
+    for (const [name, value] of Object.entries(runtimeValues)) {
+      vi.stubEnv(`WABP_RUNTIME_${name}`, value);
+    }
+    const commands: Array<{ command: string; args: string[]; env?: NodeJS.ProcessEnv }> = [];
+    const { accountRuntimes } = fixtureInstances({
+      envFile: '.env.bot-a',
+      envText: [
+        'WHATSAPP_SESSION_ID=session-a',
+        'RUNTIME_BINDING_ID=binding-a',
+        'WHATSAPP_ACCOUNT_ID=account-a',
+        'APP_PORT=3210',
+        'ACCOUNT_RUNTIME_HOST_PORT=3210',
+        'WABP_BOT_NETWORK_ALIAS=wabp-binding-a-bot',
+        'APP_BASE_URL=http://wabp-binding-a-bot:3210',
+        'PIWIGO_WABP_CONFIG_DIR=/run/piwigo-wabp',
+        'PIWIGO_WABP_CONFIG_GID=1001',
+        ''
+      ].join('\n'),
+      spawnProcess: recordingSpawn(commands)
+    });
+
+    await accountRuntimes.restartBot('.env.bot-a');
+    await waitFor(() => commands.length === 1);
+
+    expect(commands[0]?.env).toMatchObject({
+      PIWIGO_WABP_CONFIG_DIR: '/host/piwigo-config',
+      ...runtimeValues
+    });
+  });
+
   it('recreates release runtimes without a tag, pull, or build fallback', async () => {
     stubManagedRuntimeRelease();
     const commands: Array<{ command: string; args: string[]; env?: NodeJS.ProcessEnv }> = [];
