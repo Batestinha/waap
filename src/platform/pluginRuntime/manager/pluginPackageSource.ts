@@ -257,9 +257,8 @@ export class PluginPackageSourceService {
   }
 
   private async makeTempDir(): Promise<string> {
-    const parent = path.resolve(this.options.installDir, '.tmp');
-    await mkdir(parent, { recursive: true });
-    return realpath(await mkdtemp(path.join(parent, 'plugin-')));
+    const installDir = path.resolve(this.options.installDir);
+    return realpath(await mkdtemp(path.join(installDir, '.tmp-plugin-')));
   }
 
   private async resolveArchivePath(uri: string, tempDir: string): Promise<string> {

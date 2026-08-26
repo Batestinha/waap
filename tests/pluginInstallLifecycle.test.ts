@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -578,6 +578,37 @@ describe('plugin install lifecycle', () => {
     expect(store.pluginInstances).toHaveLength(0);
   });
 
+  it('installs beside an unwritable legacy staging directory and cleans its temporary package', async () => {
+    const sourceDir = tempDir();
+    const installDir = tempDir();
+    const archiveDir = tempDir();
+    const legacyTempDir = path.join(installDir, '.tmp');
+    mkdirSync(legacyTempDir);
+    chmodSync(legacyTempDir, 0o555);
+    createPluginPackage(sourceDir, { pluginId: 'vendor.remote', version: '1.0.0' });
+    const archivePath = createArchiveFromDirectory(sourceDir, path.join(archiveDir, 'remote.tgz'));
+    const store = createPluginDb();
+    const manager = registryArchiveManager({
+      store,
+      installDir,
+      uri: 'https://plugins.example.test/vendor.remote-1.0.0.tgz',
+      checksumSha256: sha256File(archivePath),
+      fetchImpl: archiveFetch(archivePath)
+    });
+
+    try {
+      await expect(manager.install('vendor.remote')).resolves.toMatchObject({
+        pluginId: 'vendor.remote',
+        version: '1.0.0'
+      });
+      expect(statSync(legacyTempDir).mode & 0o777).toBe(0o555);
+      expect(existsSync(path.join(installDir, 'vendor.remote', '1.0.0'))).toBe(true);
+      expect(readdirSync(installDir).filter((entry) => entry.startsWith('.tmp-plugin-'))).toEqual([]);
+    } finally {
+      chmodSync(legacyTempDir, 0o755);
+    }
+  });
+
   it('installs official registry directory packages as verified without local-dev policy', async () => {
     const sourceDir = tempDir();
     const installDir = tempDir();
@@ -641,6 +672,7 @@ describe('plugin install lifecycle', () => {
 
     await expect(manager.install('vendor.remote')).rejects.toThrow('checksum mismatch');
     expect(store.pluginInstallations).toHaveLength(0);
+    expect(readdirSync(installDir).filter((entry) => entry.startsWith('.tmp-plugin-'))).toEqual([]);
   });
 
   it('rejects HTTP registry archive URLs', async () => {
