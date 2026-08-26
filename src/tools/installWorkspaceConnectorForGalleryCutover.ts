@@ -97,8 +97,11 @@ async function main(): Promise<void> {
     if (planSha256 !== expectedPlanSha256) {
       throw new Error('Workspace connector installation plan changed after approval');
     }
-    if (plan.existingInstallation) {
-      throw new Error(`Workspace connector ${targetVersion} is already installed; use check with its installation receipt`);
+    if (plan.existingInstallation?.version === targetVersion &&
+        plan.existingInstallation.checksumSha256 === plan.plugin.packageChecksumSha256 &&
+        plan.existingInstallation.trustLevel === 'VERIFIED' &&
+        plan.existingInstallation.sourceKind === 'DIRECTORY') {
+      throw new Error(`Workspace connector ${targetVersion} already matches the reviewed package; use check with its installation receipt`);
     }
 
     process.env.REDIS_URL ??= 'redis://127.0.0.1:1';

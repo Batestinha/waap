@@ -55,6 +55,7 @@ describe('legacy Piwigo Gallery cutover operator', () => {
     expect(installer).toContain("modeSchema = z.enum(['plan', 'apply', 'check'])");
     expect(installer).toContain('Workspace connector installation plan changed after approval');
     expect(installer).toContain('manager.install(WORKSPACE_CONNECTOR_PLUGIN_ID, targetVersion)');
+    expect(installer).toContain("plan.existingInstallation?.version === targetVersion");
     expect(installer).toContain('activationModule.createPluginRuntimeActivationRequester');
     expect(installer).toContain("import('../platform/pluginRuntime/manager/pluginManager')");
     expect(installer).toContain("selection.plugin.trust !== 'official'");
