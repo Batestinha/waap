@@ -2313,6 +2313,75 @@ describe('official.nl-assistant', () => {
     ]);
   });
 
+  it('keeps member-enabled poll creation in the assistant command inventory', async () => {
+    const commands = [{
+      namespace: 'poll',
+      subcommand: 'create',
+      registrationOrder: 0,
+      metadata: {
+        plane: 'group_operation' as const,
+        invocation: 'group_only' as const,
+        conversation: 'same_chat' as const,
+        pluginId: 'official.poll-assistant',
+        permission: 'polls.create',
+        requiresManagedGroup: true,
+        requiresCurrentManagedGroupMembership: true,
+        currentManagedGroupMembershipMode: 'effective_scope' as const,
+        allowCurrentManagedGroupMemberConfigPath: 'allowMemberCreation',
+        mutation: 'durable' as const,
+        requiredBotCapabilities: ['botIsAdmin', 'canSend']
+      }
+    }];
+    const configFor = vi.fn()
+      .mockResolvedValueOnce({ allowMemberCreation: true })
+      .mockResolvedValueOnce({ allowMemberCreation: false });
+    const catalog = {
+      listManifests: () => [],
+      enabledFor: vi.fn().mockResolvedValue(true),
+      configFor
+    };
+    const explainPermission = vi.fn().mockImplementation(async (permissionInput: {
+      allowCurrentManagedGroupMember?: boolean | undefined;
+    }) => ({
+      allowed: permissionInput.allowCurrentManagedGroupMember === true,
+      reasons: []
+    }));
+    const inventoryInput = {
+      commands,
+      plane: 'managed_group' as const,
+      actorIdentityId: 'identity-member',
+      scopeId: 'scope-1',
+      groupId: 'group-1',
+      groupWid: 'group@g.us',
+      catalog,
+      botCapabilities: capabilities(),
+      explainPermission
+    };
+
+    await expect(commandInventoryForAssistant(inventoryInput)).resolves.toEqual([
+      expect.objectContaining({ usage: '/poll create' })
+    ]);
+    expect(configFor).toHaveBeenNthCalledWith(
+      1,
+      'official.poll-assistant',
+      'scope-1',
+      'identity-member'
+    );
+    expect(explainPermission).toHaveBeenNthCalledWith(1, expect.objectContaining({
+      action: 'polls.create',
+      groupId: 'group-1',
+      groupWid: 'group@g.us',
+      requiresCurrentManagedGroupMembership: true,
+      currentManagedGroupMembershipMode: 'effective_scope',
+      allowCurrentManagedGroupMember: true
+    }));
+
+    await expect(commandInventoryForAssistant(inventoryInput)).resolves.toEqual([]);
+    expect(explainPermission).toHaveBeenNthCalledWith(2, expect.not.objectContaining({
+      allowCurrentManagedGroupMember: true
+    }));
+  });
+
   it('summarizes official plugin config through control descriptors', async () => {
     const context = await buildAssistantContext({
       plane: 'managed_group',
