@@ -13,7 +13,7 @@ services:
       PLUGIN_DATABASE_DIR: /app/data/plugin-databases
     entrypoint: ["node", "dist/src/tools/cutoverLegacyPiwigoGallery.js"]
     command: ["--mode", "preview"]
-    networks: [wabp-runtime]
+    networks: [wabp-runtime, wabp-integration]
     volumes:
       - media-storage:/app/data/media-storage
       - plugin-databases:/app/data/plugin-databases
