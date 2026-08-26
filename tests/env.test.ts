@@ -7,6 +7,7 @@ import { loadRuntimeEnv, resolveBotEnvPath } from '../src/platform/config/env';
 import {
   assertExplicitAccountRuntimeIdentity,
   loadConfig,
+  parseAppConfigInput,
   resolveRuntimeAdminTokenForStartup,
   resetConfigForTests
 } from '../src/platform/config/runtimeConfig';
@@ -85,6 +86,8 @@ describe('runtime env loading', () => {
     const disabled = loadConfig(baseEnv());
     expect(disabled.WORKSPACE_CONNECTOR_BASE_URL).toBe('');
     expect(disabled.workspaceConnectorOidcClientSecret).toBe('');
+    expect(disabled.EVENT_CALENDAR_PUBLICATION_MODE).toBe('legacy');
+    expect(disabled.WORKSPACE_CONNECTOR_DELIVERY_POLL_ENABLED).toBe(false);
 
     resetConfigForTests();
     expect(() => loadConfig({
@@ -108,6 +111,42 @@ describe('runtime env loading', () => {
       WORKSPACE_CONNECTOR_INSTALLATION_ID: 'workspace-production'
     });
     expect(config.workspaceConnectorOidcClientSecret).toBe('workspace-connector-test-secret');
+  });
+
+  it('requires the connector for dual publication and closes the legacy secret in workspace mode', () => {
+    expect(() => parseAppConfigInput({
+      ...baseEnv(),
+      EVENT_CALENDAR_PUBLICATION_MODE: 'dual'
+    })).toThrow('required for dual or workspace calendar publication');
+
+    const dir = makeTempDir();
+    const workspaceSecret = path.join(dir, 'workspace-secret');
+    const legacySecret = path.join(dir, 'legacy-secret');
+    writeFileSync(workspaceSecret, 'workspace-connector-test-secret');
+    writeFileSync(legacySecret, 'legacy-publisher-test-secret');
+    chmodSync(workspaceSecret, 0o600);
+    chmodSync(legacySecret, 0o600);
+    expect(() => parseAppConfigInput({
+      ...baseEnv(),
+      EVENT_CALENDAR_PUBLICATION_MODE: 'dual',
+      WORKSPACE_CONNECTOR_BASE_URL: 'https://hub.example.test/api',
+      WORKSPACE_CONNECTOR_OIDC_ISSUER: 'https://auth.example.test/realms/workspace',
+      WORKSPACE_CONNECTOR_OIDC_AUDIENCE: 'topomare-api',
+      WORKSPACE_CONNECTOR_OIDC_CLIENT_ID: 'wabp-workspace-connector',
+      WORKSPACE_CONNECTOR_OIDC_CLIENT_SECRET_FILE: workspaceSecret,
+      WORKSPACE_CONNECTOR_INSTALLATION_ID: 'workspace-production'
+    })).toThrow('requires the legacy Piwigo publication secret');
+    expect(() => parseAppConfigInput({
+      ...baseEnv(),
+      EVENT_CALENDAR_PUBLICATION_MODE: 'workspace',
+      PIWIGO_CALENDAR_PUBLICATION_SECRET_FILE: legacySecret,
+      WORKSPACE_CONNECTOR_BASE_URL: 'https://hub.example.test/api',
+      WORKSPACE_CONNECTOR_OIDC_ISSUER: 'https://auth.example.test/realms/workspace',
+      WORKSPACE_CONNECTOR_OIDC_AUDIENCE: 'topomare-api',
+      WORKSPACE_CONNECTOR_OIDC_CLIENT_ID: 'wabp-workspace-connector',
+      WORKSPACE_CONNECTOR_OIDC_CLIENT_SECRET_FILE: workspaceSecret,
+      WORKSPACE_CONNECTOR_INSTALLATION_ID: 'workspace-production'
+    })).toThrow('forbids the legacy Piwigo publication secret');
   });
 
   it('accepts a custom primary WhatsApp socket provider id', () => {

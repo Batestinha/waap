@@ -110,12 +110,14 @@ export const appConfigSchema = z.object({
   TOPOMARE_WABP_PROVIDER_NAMESPACE: z.string().optional().default(''),
   TOPOMARE_PIWIGO_PROVIDER_NAMESPACE: z.string().optional().default(''),
   PIWIGO_CALENDAR_PUBLICATION_SECRET_FILE: z.string().optional().default(''),
+  EVENT_CALENDAR_PUBLICATION_MODE: z.enum(['legacy', 'dual', 'workspace']).default('legacy'),
   WORKSPACE_CONNECTOR_BASE_URL: optionalUrlString,
   WORKSPACE_CONNECTOR_OIDC_ISSUER: optionalUrlString,
   WORKSPACE_CONNECTOR_OIDC_AUDIENCE: z.string().optional().default(''),
   WORKSPACE_CONNECTOR_OIDC_CLIENT_ID: z.string().optional().default(''),
   WORKSPACE_CONNECTOR_OIDC_CLIENT_SECRET_FILE: z.string().optional().default(''),
   WORKSPACE_CONNECTOR_INSTALLATION_ID: z.string().optional().default(''),
+  WORKSPACE_CONNECTOR_DELIVERY_POLL_ENABLED: booleanValue(false),
   TOPOMARE_MFA_WHATSAPP_CONFIG_GID: optionalGroupId,
   TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_FILE: z.string().optional().default(''),
   TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_FILE: z.string().optional().default(''),
@@ -158,6 +160,8 @@ export type AppConfig = Omit<
   | 'WORKSPACE_CONNECTOR_OIDC_CLIENT_ID'
   | 'WORKSPACE_CONNECTOR_OIDC_CLIENT_SECRET_FILE'
   | 'WORKSPACE_CONNECTOR_INSTALLATION_ID'
+  | 'EVENT_CALENDAR_PUBLICATION_MODE'
+  | 'WORKSPACE_CONNECTOR_DELIVERY_POLL_ENABLED'
 > & {
   WHATSAPP_SESSION_ID: string;
   RUNTIME_BINDING_ID: string;
@@ -171,6 +175,8 @@ export type AppConfig = Omit<
   WORKSPACE_CONNECTOR_OIDC_CLIENT_ID?: string | undefined;
   WORKSPACE_CONNECTOR_OIDC_CLIENT_SECRET_FILE?: string | undefined;
   WORKSPACE_CONNECTOR_INSTALLATION_ID?: string | undefined;
+  EVENT_CALENDAR_PUBLICATION_MODE?: 'legacy' | 'dual' | 'workspace' | undefined;
+  WORKSPACE_CONNECTOR_DELIVERY_POLL_ENABLED?: boolean | undefined;
   workspaceConnectorOidcClientSecret?: string | undefined;
   topomareMfaWhatsappBearerToken: string;
   topomareMfaWhatsappFingerprintKey: string;
@@ -215,12 +221,14 @@ export const APP_CONFIG_ENV_BOOTSTRAP_KEYS = [
   'TOPOMARE_WABP_PROVIDER_NAMESPACE',
   'TOPOMARE_PIWIGO_PROVIDER_NAMESPACE',
   'PIWIGO_CALENDAR_PUBLICATION_SECRET_FILE',
+  'EVENT_CALENDAR_PUBLICATION_MODE',
   'WORKSPACE_CONNECTOR_BASE_URL',
   'WORKSPACE_CONNECTOR_OIDC_ISSUER',
   'WORKSPACE_CONNECTOR_OIDC_AUDIENCE',
   'WORKSPACE_CONNECTOR_OIDC_CLIENT_ID',
   'WORKSPACE_CONNECTOR_OIDC_CLIENT_SECRET_FILE',
   'WORKSPACE_CONNECTOR_INSTALLATION_ID',
+  'WORKSPACE_CONNECTOR_DELIVERY_POLL_ENABLED',
   'TOPOMARE_MFA_WHATSAPP_CONFIG_GID',
   'TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_FILE',
   'TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_FILE',
@@ -343,9 +351,26 @@ function assertWorkspaceConnectorDeploymentConfig(
     parsed.WORKSPACE_CONNECTOR_INSTALLATION_ID
   ];
   const configured = values.filter((value) => value !== '').length;
-  if (configured === 0) return;
+  if (configured === 0) {
+    if (parsed.EVENT_CALENDAR_PUBLICATION_MODE !== 'legacy') {
+      throw new Error('Workspace connector deployment configuration is required for dual or workspace calendar publication.');
+    }
+    return;
+  }
   if (configured !== values.length || clientSecret === '') {
     throw new Error('Workspace connector deployment configuration must be supplied all-or-none.');
+  }
+  if (
+    parsed.EVENT_CALENDAR_PUBLICATION_MODE === 'workspace'
+    && parsed.PIWIGO_CALENDAR_PUBLICATION_SECRET_FILE !== ''
+  ) {
+    throw new Error('Workspace-only calendar publication forbids the legacy Piwigo publication secret.');
+  }
+  if (
+    parsed.EVENT_CALENDAR_PUBLICATION_MODE === 'dual'
+    && parsed.PIWIGO_CALENDAR_PUBLICATION_SECRET_FILE === ''
+  ) {
+    throw new Error('Dual calendar publication requires the legacy Piwigo publication secret.');
   }
   for (const [name, value] of [
     ['WORKSPACE_CONNECTOR_BASE_URL', parsed.WORKSPACE_CONNECTOR_BASE_URL!],

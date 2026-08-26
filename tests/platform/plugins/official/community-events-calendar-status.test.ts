@@ -709,6 +709,62 @@ describe('official.community-events authoritative calendar publication', () => {
     ]);
   });
 
+  it('requires both calendar authorities in dual mode and only Workspace in active mode', async () => {
+    const rootDir = await mkdtemp(path.join(os.tmpdir(), 'community-events-calendar-cutover-'));
+    roots.push(rootDir);
+    const migrationOptions = {
+      rootDir,
+      whatsAppAccountId: 'account-1',
+      pluginId: EVENTS_PLUGIN_ID,
+      declarations: eventsDatabases,
+      packageDir: path.resolve('src/plugins/official/community-events')
+    };
+    await migratePluginDatabases(migrationOptions);
+    const registry = createPluginDatabaseRegistry(migrationOptions);
+    registries.push(registry);
+    const db = eventsDatabase(registry);
+    insertEvent(db, eventRecord('evt-cutover', {
+      calendarId: 'events',
+      calendarOwnershipStatus: 'assigned'
+    }));
+    const services = { call: vi.fn().mockResolvedValue({}) };
+    const connectorConfig = {
+      ...testAppConfig(rootDir),
+      WORKSPACE_CONNECTOR_BASE_URL: 'https://hub.example.test/api',
+      WORKSPACE_CONNECTOR_OIDC_ISSUER: 'https://auth.example.test/realms/workspace',
+      WORKSPACE_CONNECTOR_OIDC_AUDIENCE: 'topomare-api',
+      WORKSPACE_CONNECTOR_OIDC_CLIENT_ID: 'wabp-workspace-connector',
+      WORKSPACE_CONNECTOR_INSTALLATION_ID: 'workspace-production',
+      workspaceConnectorOidcClientSecret: 'workspace-connector-secret'
+    } as AppConfig;
+
+    await expect(writePublishAndRecordScopeCalendar({
+      appConfig: { ...connectorConfig, EVENT_CALENDAR_PUBLICATION_MODE: 'dual' },
+      db,
+      config: parseEventsConfig({}),
+      scopeId: 'scope-target',
+      calendarId: 'events',
+      services
+    })).resolves.toMatchObject({ ok: false, attempted: false });
+    expect(getEventCalendarPublicationGeneration(db, 'scope-target', 'events'))
+      .toMatchObject({ completedGeneration: 0 });
+
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(writePublishAndRecordScopeCalendar({
+      appConfig: { ...connectorConfig, EVENT_CALENDAR_PUBLICATION_MODE: 'workspace' },
+      db,
+      config: parseEventsConfig({}),
+      scopeId: 'scope-target',
+      calendarId: 'events',
+      requestGeneration: false,
+      services
+    })).resolves.toMatchObject({ ok: true, endpointUrl: 'workspace-connector' });
+    expect(fetchMock).not.toHaveBeenCalled();
+    const state = getEventCalendarPublicationGeneration(db, 'scope-target', 'events');
+    expect(state?.completedGeneration).toBe(state?.requestedGeneration);
+  });
+
   it('dirties the authoritative generation in the same transaction as each render-affecting row mutation', async () => {
     const rootDir = await mkdtemp(path.join(os.tmpdir(), 'community-events-calendar-trigger-'));
     roots.push(rootDir);
