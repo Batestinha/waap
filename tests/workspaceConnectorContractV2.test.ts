@@ -50,6 +50,12 @@ describe('workspace connector v2 contract', () => {
   });
 
   it('requires sessions for media collection and validates delivery sequence ordering', async () => {
+    expect(WorkspaceConnectorInvocationResultV2Schema.parse({
+      protocolVersion: 2,
+      invocationId: 'ambient-event-suppressed',
+      actions: [{ kind: 'noop' }]
+    }).actions).toEqual([{ kind: 'noop' }]);
+
     expect(() => WorkspaceConnectorInvocationResultV2Schema.parse({
       protocolVersion: 2,
       invocationId: 'invocation-1',

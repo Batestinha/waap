@@ -497,6 +497,7 @@ const requestMediaActionV2 = z.object({
 }).strict();
 
 export const WorkspaceConnectorActionV2Schema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('noop') }).strict(),
   replyActionV2,
   openUrlActionV2,
   choiceActionV2,
