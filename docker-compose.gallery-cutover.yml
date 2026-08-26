@@ -1,0 +1,40 @@
+name: ${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}
+
+services:
+  gallery-workspace-cutover:
+    image: ${WABP_APPLICATION_IMAGE:?WABP_APPLICATION_IMAGE is required}
+    pull_policy: missing
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: "${DATABASE_URL:-postgresql://wa_bot:wa_bot@${WABP_POSTGRES_NETWORK_ALIAS:-wabp-${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}-postgres}:5432/wa_bot?schema=public}"
+      RUNTIME_BINDING_ID: ${RUNTIME_BINDING_ID:?RUNTIME_BINDING_ID is required for Gallery cutover}
+      WHATSAPP_ACCOUNT_ID: ${WHATSAPP_ACCOUNT_ID:?WHATSAPP_ACCOUNT_ID is required for Gallery cutover}
+      MEDIA_STORAGE_DIR: /app/data/media-storage
+      PLUGIN_DATABASE_DIR: /app/data/plugin-databases
+    entrypoint: ["node", "dist/src/tools/cutoverLegacyPiwigoGallery.js"]
+    command: ["--mode", "preview"]
+    networks: [wabp-runtime]
+    volumes:
+      - media-storage:/app/data/media-storage
+      - plugin-databases:/app/data/plugin-databases
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=32m
+    cap_drop: [ALL]
+    security_opt:
+      - label=disable
+      - no-new-privileges:true
+    restart: "no"
+
+networks:
+  wabp-runtime:
+    external: true
+    name: ${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}_default
+
+volumes:
+  media-storage:
+    external: true
+    name: ${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}_media-storage
+  plugin-databases:
+    external: true
+    name: ${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}_plugin-databases

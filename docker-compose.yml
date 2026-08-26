@@ -142,17 +142,6 @@ services:
       - tools
     restart: "no"
 
-  gallery-workspace-cutover:
-    <<: *wa-bot-app
-    entrypoint: ["node", "dist/src/tools/cutoverLegacyPiwigoGallery.js"]
-    command: ["--mode", "plan"]
-    networks:
-      default:
-      wabp-integration:
-    profiles:
-      - tools
-    restart: "no"
-
   bot:
     <<: *wa-bot-app
     environment:
