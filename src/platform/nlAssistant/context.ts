@@ -1,6 +1,7 @@
 import type { RegisteredCommand } from '../../adminBot/router/commandRouter';
 import type { CommandRouteIdentity } from '../../adminBot/router/commandRoute';
 import type { CommandAssistantMetadata, CommandHelpMetadata } from '../../adminBot/router/commandMetadata';
+import { nestedConfigBoolean, type HelpPermissionInput } from '../../adminBot/router/helpAvailability';
 import type { PluginAssistantMetadata, PluginManifest } from '../pluginRuntime/manifest';
 import type { ControlDescriptor } from '../operatorConsole/controlCatalog/types';
 import type { NormalizedMessage } from '../transport/transportTypes';
@@ -275,13 +276,7 @@ export async function commandInventoryForAssistant(input: {
   groupWid?: string | undefined;
   catalog?: PluginRuntimeCatalog | undefined;
   botCapabilities?: PluginGroupCapabilities | undefined;
-  explainPermission?: ((input: {
-    actorIdentityId: string;
-    action: string;
-    scopeId: string;
-    pluginId?: string | undefined;
-    groupId?: string | undefined;
-  }) => Promise<PluginPermissionExplanation>) | undefined;
+  explainPermission?: ((input: HelpPermissionInput) => Promise<PluginPermissionExplanation>) | undefined;
 }): Promise<AssistantCommandSummary[]> {
   const summaries: AssistantCommandSummary[] = [];
   for (const command of input.commands) {
@@ -295,12 +290,28 @@ export async function commandInventoryForAssistant(input: {
       }
     }
     if (command.metadata.permission && input.scopeId && input.explainPermission) {
+      const requiresManagedGroup = command.metadata.requiresManagedGroup
+        ?? command.metadata.plane === 'group_operation';
+      const requiresCurrentManagedGroupMembership = command.metadata.requiresCurrentManagedGroupMembership
+        ?? Boolean(command.metadata.pluginId && requiresManagedGroup);
+      const allowCurrentManagedGroupMember = await assistantCommandAllowsCurrentManagedGroupMember({
+        command,
+        actorIdentityId: input.actorIdentityId,
+        scopeId: input.scopeId,
+        catalog: input.catalog
+      });
       const permission = await input.explainPermission({
         actorIdentityId: input.actorIdentityId,
         action: command.metadata.permission,
         scopeId: input.scopeId,
         ...(command.metadata.pluginId ? { pluginId: command.metadata.pluginId } : {}),
-        ...(input.groupId ? { groupId: input.groupId } : {})
+        ...(input.groupId ? { groupId: input.groupId } : {}),
+        ...(input.groupWid ? { groupWid: input.groupWid } : {}),
+        ...(requiresCurrentManagedGroupMembership ? { requiresCurrentManagedGroupMembership } : {}),
+        ...(command.metadata.currentManagedGroupMembershipMode
+          ? { currentManagedGroupMembershipMode: command.metadata.currentManagedGroupMembershipMode }
+          : {}),
+        ...(allowCurrentManagedGroupMember ? { allowCurrentManagedGroupMember } : {})
       });
       if (!permission.allowed) {
         continue;
@@ -322,6 +333,28 @@ export async function commandInventoryForAssistant(input: {
     });
   }
   return summaries;
+}
+
+async function assistantCommandAllowsCurrentManagedGroupMember(input: {
+  command: RegisteredCommand;
+  actorIdentityId: string;
+  scopeId: string;
+  catalog?: PluginRuntimeCatalog | undefined;
+}): Promise<boolean> {
+  const metadata = input.command.metadata;
+  if (metadata.allowCurrentManagedGroupMember === true) {
+    return true;
+  }
+  const pluginId = metadata.pluginId;
+  const configPath = metadata.allowCurrentManagedGroupMemberConfigPath;
+  const catalog = input.catalog;
+  if (!pluginId || !configPath || !catalog) {
+    return false;
+  }
+  return safeBoolean(async () => nestedConfigBoolean(
+    await catalog.configFor(pluginId, input.scopeId, input.actorIdentityId),
+    configPath
+  ) === true);
 }
 
 function summarizeCommandHelp(help: CommandHelpMetadata): CommandHelpSummary {
