@@ -8,15 +8,12 @@ import {
   PrismaClient
 } from '@prisma/client';
 import { z } from 'zod';
-import { PrismaAuditLogger } from '../platform/audit/auditLog';
-import { PluginManager } from '../platform/pluginRuntime/manager/pluginManager';
 import { PluginPackageSourceService } from '../platform/pluginRuntime/manager/pluginPackageSource';
 import {
   loadPluginRegistryIndex,
   selectCompatibleRegistryVersion
 } from '../platform/pluginRuntime/manager/pluginRegistryIndex';
 import { readPluginPackageManifest } from '../platform/pluginRuntime/manager/pluginPackageManifest';
-import { createPluginRuntimeActivationRequester } from '../platform/pluginRuntime/runtime/pluginRuntimeActivationSession';
 import {
   WORKSPACE_CONNECTOR_PLUGIN_ID,
   workspaceConnectorManifest
@@ -104,8 +101,15 @@ async function main(): Promise<void> {
       throw new Error(`Workspace connector ${targetVersion} is already installed; use check with its installation receipt`);
     }
 
-    const audit = new PrismaAuditLogger(prisma);
-    const manager = new PluginManager(prisma, [], audit, {
+    process.env.REDIS_URL ??= 'redis://127.0.0.1:1';
+    process.env.SECRET_ENCRYPTION_KEY ??= 'gallery-cutover-lifecycle-only-00000000000000000000000000000000';
+    const [auditModule, managerModule, activationModule] = await Promise.all([
+      import('../platform/audit/auditLog'),
+      import('../platform/pluginRuntime/manager/pluginManager'),
+      import('../platform/pluginRuntime/runtime/pluginRuntimeActivationSession')
+    ]);
+    const audit = new auditModule.PrismaAuditLogger(prisma);
+    const manager = new managerModule.PluginManager(prisma, [], audit, {
       installDir,
       pluginDatabaseDir,
       registryIndexPaths: [REGISTRY_URL],
@@ -114,7 +118,7 @@ async function main(): Promise<void> {
       allowUnverifiedLoad: false,
       whatsAppAccountId: accountId,
       runtimeBindingId,
-      requestRuntimeActivation: createPluginRuntimeActivationRequester({ db: prisma })
+      requestRuntimeActivation: activationModule.createPluginRuntimeActivationRequester({ db: prisma })
     });
     const result = await manager.install(WORKSPACE_CONNECTOR_PLUGIN_ID, targetVersion);
     const installation = await assertExactInstallation(plan.plugin.packageChecksumSha256);
