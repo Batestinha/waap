@@ -232,6 +232,57 @@ describe('WorkspaceConnectorClient', () => {
     await expect(client.catalog()).rejects.toThrow(/size limit/u);
   });
 
+  it('replaces the v2 scope directory with its exact generation and digest binding', async () => {
+    const payloadSha256 = 'd'.repeat(64);
+    const fetchMock = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      expect(String(url)).toBe('https://workspace.example/v1/workspace-connector/v2/scope-directory');
+      expect(JSON.parse(String(init?.body))).toMatchObject({
+        protocolVersion: 2,
+        installationId: 'wabp-primary',
+        generation: 5,
+        payloadSha256
+      });
+      return json({
+        protocolVersion: 2,
+        installationId: 'wabp-primary',
+        acceptedGeneration: 5,
+        payloadSha256,
+        appliedAt: '2026-08-26T12:00:00.000Z'
+      });
+    });
+    const client = new WorkspaceConnectorClient(connection, {
+      tokens: tokens(), fetch: fetchMock as typeof fetch
+    });
+
+    await expect(client.replaceScopeDirectoryV2({
+      protocolVersion: 2,
+      installationId: 'wabp-primary',
+      generation: 5,
+      payloadSha256,
+      idempotencyKey: 'scope-directory-5',
+      scopes: []
+    })).resolves.toMatchObject({ acceptedGeneration: 5, payloadSha256 });
+  });
+
+  it('rejects v2 media grants that redirect upload authority off the configured origin', async () => {
+    const client = new WorkspaceConnectorClient(connection, {
+      tokens: tokens(), fetch: vi.fn() as typeof fetch
+    });
+    const body = Buffer.from('proof');
+
+    expect(() => client.uploadGrantedMediaV2({
+      protocolVersion: 2,
+      grantId: '11111111-1111-4111-8111-111111111111',
+      uploadUrl: 'https://attacker.example/v1/workspace-connector/v2/media-grants/11111111-1111-4111-8111-111111111111',
+      bearerToken: 'x'.repeat(43),
+      expiresAt: '2099-01-01T00:00:00.000Z',
+      filename: 'proof.bin',
+      mimeType: 'application/octet-stream',
+      sizeBytes: body.length,
+      sha256: createHash('sha256').update(body).digest('hex')
+    }, body)).toThrow(/untrusted/u);
+  });
+
   it('canonicalizes object keys by stable code-unit order instead of host locale', () => {
     expect(workspaceConnectorCanonicalJson({ 'ä': 2, z: 1, nested: { b: 2, a: 1 } }))
       .toBe('{"nested":{"a":1,"b":2},"z":1,"ä":2}');

@@ -4,7 +4,7 @@
   "name": "Workspace Connector",
   "description": "Connect managed WhatsApp scopes to capabilities declared by an external Workspace authority.",
   "kind": "managed_group",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "coreApiRange": ">=0.2.0",
   "entrypoint": "index.js",
   "messageNamespace": "official.workspace-connector",
@@ -47,7 +47,7 @@
       }
     ]
   },
-  "eventSubscriptions": ["message", "private.message"],
+  "eventSubscriptions": ["message", "private.message", "group.scope.covered", "plugin.job"],
   "services": [
     {
       "serviceId": "official.workspace-connector.projection.v1",
@@ -64,9 +64,21 @@
   "requiredPermissions": [],
   "requiredBotCapabilities": [],
   "dangerousActions": [],
-  "backgroundJobs": [],
+  "backgroundJobs": ["workspace-connector.session-timer", "workspace-connector.ambient-event"],
   "cancellation": {
-    "workflows": []
+    "workflows": [
+      {
+        "id": "workspace-remote-session",
+        "description": "An active cancellable session owned by the connected Workspace.",
+        "mode": "plugin-handler",
+        "scope": "actor-chat",
+        "commands": ["/workspace"],
+        "cancellableStates": ["active", "collecting"],
+        "terminalStates": ["completed", "cancelled", "expired", "failed"],
+        "effects": ["cancel-remote-session", "delete-staged-media"],
+        "auditAction": "workspace-connector.session.cancel"
+      }
+    ]
   },
   "assistant": {
     "summary": "Application-neutral Workspace capability discovery, invocation, projection publication, outbound delivery, and bounded media handoff.",

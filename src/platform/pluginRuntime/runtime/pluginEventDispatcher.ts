@@ -121,6 +121,7 @@ export interface PluginEventDispatcherDeps {
   }) => Promise<void>) | undefined;
   sendAssistantStatusText?: NonNullable<PluginRuntimeContext['sendAssistantStatusText']> | undefined;
   sendText?: NonNullable<PluginRuntimeContext['sendText']> | undefined;
+  sendMedia?: NonNullable<PluginRuntimeContext['sendMedia']> | undefined;
   deleteMessage?: NonNullable<PluginRuntimeContext['deleteMessage']> | undefined;
   setGroupSubject?: NonNullable<PluginRuntimeContext['setGroupSubject']> | undefined;
   dataStoreFactory?: ((pluginId: string) => PluginDataStore) | undefined;
@@ -929,6 +930,7 @@ export class PluginEventDispatcher {
       ...(this.deps.rememberAssistantQuoteThreadMessage ? { rememberAssistantQuoteThreadMessage: this.deps.rememberAssistantQuoteThreadMessage } : {}),
       ...(this.deps.sendAssistantStatusText ? { sendAssistantStatusText: this.deps.sendAssistantStatusText } : {}),
       ...(this.deps.sendText ? { sendText: this.deps.sendText } : {}),
+      ...(this.deps.sendMedia ? { sendMedia: this.deps.sendMedia } : {}),
       ...(this.deps.deleteMessage ? { deleteMessage: this.deps.deleteMessage } : {}),
       ...(this.deps.setGroupSubject ? { setGroupSubject: this.deps.setGroupSubject } : {}),
       configFor: async (scopeId: string, actorIdentityId?: string | undefined) =>
@@ -980,6 +982,7 @@ export class PluginEventDispatcher {
         : {}),
       ...(this.deps.communityParentGroupWidForGroup ? { communityParentGroupWidForGroup: this.deps.communityParentGroupWidForGroup } : {}),
       ...(this.deps.isCommunityChildGroup ? { isCommunityChildGroup: this.deps.isCommunityChildGroup } : {}),
+      listEnabledScopes: () => this.deps.pluginManager.listEnabledScopes(pluginId),
       ...(this.deps.coveredGroupsForScope ? { coveredGroupsForScope: this.deps.coveredGroupsForScope } : {}),
       ...(this.deps.getGroupInviteCode ? { getGroupInviteCode: this.deps.getGroupInviteCode } : {}),
       ...(exportChatArchive ? {

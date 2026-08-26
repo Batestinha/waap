@@ -30,7 +30,9 @@ import type {
   PollVoteReadback,
   PollVoteReadbackOptions,
   QuotePolicy,
+  SendMediaOptions,
   SendTextOptions,
+  TransportFile,
   WhatsAppUserProfileNames
 } from '../../transport/transportTypes';
 import type { PluginManifest } from '../manifest';
@@ -103,6 +105,12 @@ export interface PluginCoveredGroup {
   managementMode: 'OBSERVE' | 'ASSIST' | 'MANAGE';
 }
 
+export interface PluginEnabledScope {
+  scopeId: string;
+  kind: string;
+  name: string;
+}
+
 export interface PluginChatArchiveExportInput {
   scopeId: string;
   actorWid: string;
@@ -164,6 +172,7 @@ export interface PluginRuntimeContext {
   ): Promise<CommunityGroupSuggestionRejectionResult>;
   communityParentGroupWidForGroup?(groupWid: string): Promise<string | undefined>;
   isCommunityChildGroup?(groupWid: string): Promise<boolean>;
+  listEnabledScopes?(): Promise<PluginEnabledScope[]>;
   coveredGroupsForScope?(scopeId: string): Promise<PluginCoveredGroup[]>;
   getGroupInviteCode?(groupWid: string): Promise<string | null>;
   exportChatArchive?(input: PluginChatArchiveExportInput): Promise<ChatArchiveExportDocument>;
@@ -253,6 +262,11 @@ export interface PluginRuntimeContext {
     quotedMessageId?: string | undefined;
   }): Promise<void>;
   sendText?(chatId: string, text: string, options?: SendTextOptions | undefined): Promise<OutboundSendResult>;
+  sendMedia?(
+    chatId: string,
+    file: TransportFile,
+    options?: SendMediaOptions | undefined
+  ): Promise<OutboundSendResult>;
   deleteMessage?(messageId: string): Promise<import('../../transport/transportTypes').MessageDeletionResult>;
   setGroupSubject?(chatId: string, subject: string): Promise<void>;
 }

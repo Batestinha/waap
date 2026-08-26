@@ -689,6 +689,14 @@ export const WorkspaceConnectorScopeDirectoryReplaceV2Schema = z.object({
   }).strict()).max(10_000)
 }).strict();
 
+export const WorkspaceConnectorScopeDirectoryReceiptV2Schema = z.object({
+  protocolVersion: z.literal(WORKSPACE_CONNECTOR_PROTOCOL_VERSION_V2),
+  installationId: id,
+  acceptedGeneration: z.number().int().positive(),
+  payloadSha256: sha256,
+  appliedAt: z.string().datetime()
+}).strict();
+
 export function workspaceConnectorCanonicalJson(value: unknown): string {
   return JSON.stringify(sortCanonicalValue(value));
 }
@@ -731,11 +739,14 @@ export type WorkspaceConnectorInvocationV2 = z.infer<typeof WorkspaceConnectorIn
 export type WorkspaceConnectorInvocationResultV2 = z.infer<typeof WorkspaceConnectorInvocationResultV2Schema>;
 export type WorkspaceConnectorSessionContinuationV2 = z.infer<typeof WorkspaceConnectorSessionContinuationV2Schema>;
 export type WorkspaceConnectorActionV2 = z.infer<typeof WorkspaceConnectorActionV2Schema>;
+export type WorkspaceConnectorScopeEvidenceV2 = z.infer<typeof WorkspaceConnectorScopeEvidenceV2Schema>;
 export type WorkspaceConnectorAmbientEventV2 = z.infer<typeof WorkspaceConnectorAmbientEventV2Schema>;
 export type WorkspaceConnectorMediaUploadMetadataV2 = z.infer<typeof WorkspaceConnectorMediaUploadMetadataV2Schema>;
 export type WorkspaceConnectorMediaGrantRequestV2 = z.infer<typeof WorkspaceConnectorMediaGrantRequestV2Schema>;
 export type WorkspaceConnectorMediaGrantV2 = z.infer<typeof WorkspaceConnectorMediaGrantV2Schema>;
 export type WorkspaceConnectorMediaUploadReceiptV2 = z.infer<typeof WorkspaceConnectorMediaUploadReceiptV2Schema>;
 export type WorkspaceConnectorDeliveryV2 = z.infer<typeof WorkspaceConnectorDeliveryV2Schema>;
+export type WorkspaceConnectorDeliveryMediaGrantV2 = z.infer<typeof WorkspaceConnectorDeliveryMediaGrantV2Schema>;
 export type WorkspaceConnectorDeliveryAckV2 = z.infer<typeof WorkspaceConnectorDeliveryAckV2Schema>;
 export type WorkspaceConnectorScopeDirectoryReplaceV2 = z.infer<typeof WorkspaceConnectorScopeDirectoryReplaceV2Schema>;
+export type WorkspaceConnectorScopeDirectoryReceiptV2 = z.infer<typeof WorkspaceConnectorScopeDirectoryReceiptV2Schema>;

@@ -7,6 +7,8 @@ import {
   WorkspaceConnectorDeliveryV2Schema,
   WorkspaceConnectorInvocationResultV2Schema,
   WorkspaceConnectorInvocationV2Schema,
+  WorkspaceConnectorScopeDirectoryReceiptV2Schema,
+  WorkspaceConnectorScopeDirectoryReplaceV2Schema,
   workspaceConnectorCatalogDigestPreimage
 } from '../packages/workspace-connector-contracts/src';
 
@@ -68,5 +70,27 @@ describe('workspace connector v2 contract', () => {
       ...delivery,
       sequence: { sequenceId: 'album-7', index: 2, total: 2 }
     })).toThrow(/less than total/u);
+  });
+
+  it('binds a scope-directory receipt to one exact replacement generation', () => {
+    expect(WorkspaceConnectorScopeDirectoryReplaceV2Schema.parse({
+      protocolVersion: 2,
+      installationId: 'wabp-primary',
+      generation: 3,
+      payloadSha256: 'd'.repeat(64),
+      idempotencyKey: `scope-directory:wabp-primary:3:${'d'.repeat(64)}`,
+      scopes: [{
+        scopeId: 'scope-1',
+        label: 'Lisbon community',
+        chats: [{ chatId: 'gallery@g.us', label: 'Gallery', kind: 'group' }]
+      }]
+    }).generation).toBe(3);
+    expect(WorkspaceConnectorScopeDirectoryReceiptV2Schema.parse({
+      protocolVersion: 2,
+      installationId: 'wabp-primary',
+      acceptedGeneration: 3,
+      payloadSha256: 'd'.repeat(64),
+      appliedAt: '2026-08-26T12:00:00.000Z'
+    }).acceptedGeneration).toBe(3);
   });
 });
