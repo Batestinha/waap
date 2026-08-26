@@ -69,6 +69,7 @@ services:
       MALLOC_ARENA_MAX: "2"
       MALLOC_TRIM_THRESHOLD_: "65536"
       WABP_DOCKER_SOCKET_GID: ${WABP_DOCKER_SOCKET_GID:?WABP_DOCKER_SOCKET_GID is required for production lifecycle access}
+      WABP_OPERATOR_RUNTIME_DESCRIPTOR_FILE: ${WABP_OPERATOR_RUNTIME_DESCRIPTOR_FILE:?WABP_OPERATOR_RUNTIME_DESCRIPTOR_FILE is required for the selected account runtime}
       # Host bind sources are launch metadata, not application runtime config.
       # Keep them under WABP_RUNTIME_* so console startup never parses bot-only
       # MFA ownership settings from its selected, sanitized descriptor.
