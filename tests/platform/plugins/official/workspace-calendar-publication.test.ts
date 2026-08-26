@@ -6,6 +6,7 @@ import {
   workspaceCalendarProjectionEvent
 } from '../../../../src/plugins/official/community-events/workspaceCalendarPublication';
 import { WORKSPACE_CONNECTOR_PROJECTION_SERVICE_ID } from '../../../../src/plugins/official/workspace-connector/serviceApi';
+import { PluginServiceNotInvokedError } from '../../../../src/platform/pluginRuntime/pluginServices';
 import type { StoredEventRecord } from '../../../../src/plugins/official/community-events/store';
 
 const configuredApp = {
@@ -95,6 +96,26 @@ describe('Workspace calendar publication', () => {
       generation: 1
     })).resolves.toBeUndefined();
     expect(call).not.toHaveBeenCalled();
+  });
+
+  it('preserves a safe pre-handler failure reason for rollout diagnosis', async () => {
+    const call = vi.fn().mockRejectedValue(new PluginServiceNotInvokedError(
+      'Plugin service provider official.workspace-connector is not enabled for scope scope-1.'
+    ));
+    await expect(publishWorkspaceCalendarProjection({
+      appConfig: configuredApp,
+      services: { call },
+      scopeId: 'scope-1',
+      timezone: 'Europe/Lisbon',
+      calendar: defaultEventsCalendarResource,
+      icsBody: 'BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n',
+      events: [],
+      generation: 1
+    })).resolves.toMatchObject({
+      attempted: false,
+      ok: false,
+      error: 'Workspace connector service was not invoked: Plugin service provider official.workspace-connector is not enabled for scope scope-1.'
+    });
   });
 });
 
