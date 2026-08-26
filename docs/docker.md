@@ -73,9 +73,11 @@ exact local image IDs:
 
 The production operator console also requires
 `WABP_OPERATOR_RUNTIME_DESCRIPTOR_FILE`: a mode-`0600` host file containing
-only the selected runtime/account/session IDs and internal runtime endpoint.
-The console mounts this one descriptor read-write so it can reconcile observed
-settings; credentials remain in their existing protected, read-only mounts.
+the selected runtime configuration, including the host bind-source paths needed
+to recreate it. The console mounts this one descriptor read-write so it can
+reconcile settings and run the reviewed lifecycle plan; file-backed credentials
+remain in their protected, read-only mounts. Set `WABP_DOCKER_SOCKET_GID` to the
+numeric group owner reported by `stat -c %g /var/run/docker.sock`.
 The exact Tailscale console origin trusts the private listener and does not
 broker Central sign-in, while `wabp.topomare.de` remains Central-authenticated.
 
@@ -107,21 +109,22 @@ change requires a newly reviewed manifest.
 
 The wrapper passes the verified release mode, source commit, detached manifest
 digest, and both exact image references into application containers. The
-production overlay forces the operator console to `observe-only`, runs it as
-UID/GID 1000 with every capability dropped, and replaces its development
-volumes with an exact list that omits `/var/run/docker.sock`. The console can
-still expose configuration and runtime health, but it cannot start, stop,
-migrate, restart, or recycle containers.
+production overlay runs the operator console as UID/GID 1000 with every
+capability dropped, mounts `/var/run/docker.sock`, and grants the configured
+socket supplemental group. Console lifecycle actions therefore use attested
+release mode: migrations and recreates remain bound to the verified image,
+`--no-build`, and `--pull never`. Docker socket access is host-root-equivalent,
+so the console's authentication and network boundary are part of the host
+security boundary.
 
 The production overlay also applies explicit CPU and memory ceilings. PostgreSQL,
-Redis, the operator console, and its Tailscale sidecar use
+Redis, the operator console, its Tailscale sidecar, and account runtimes use
 `restart: unless-stopped`, matching the ordinary Compose model, so Docker brings
-the complete console stack back after a host restart. One-shot migrations,
-workers, and named account runtimes keep their explicit lifecycle policies;
-start each named account runtime through the attested wrapper.
+them back after a host restart. One-shot migrations and workers keep their
+explicit lifecycle policies.
 
-Named per-account lifecycle is a host orchestration operation through the same
-attested tool. `account-run` accepts only a repository-root
+Named per-account lifecycle uses the same attested plan from either the operator
+console or the host CLI. `account-run` accepts only a repository-root
 `.env.bot-<safe-id>` regular file, rejects release-control overrides and host
 dependencies, verifies exact account identities and the externally networked
 Compose model, and then executes one fixed Docker Compose operation. Start runs
@@ -218,7 +221,7 @@ Compose creates named volumes for runtime state. Named runtime-binding projects 
 - `tailscale-state`: private operator-console Tailscale identity.
 - `backups`: local backup output.
 
-Do not delete `whatsapp-auth` unless you intend to relink or repair the WhatsApp Web feature provider. Do not delete `operator-console-whatsapp-web` unless you intend to log the operator-console plain WhatsApp Web browser out. Hybrid transport stores whatsmeow device state in the configured SQL store and keeps Web LocalAuth files in the auth volume only for Web-backed features. Backups may include secrets or auth material. Plugin installations execute trusted Node code when loaded. The development Compose path mounts `/var/run/docker.sock` for local lifecycle controls; the mandatory production overlay replaces that volume list and contains no host runtime socket.
+Do not delete `whatsapp-auth` unless you intend to relink or repair the WhatsApp Web feature provider. Do not delete `operator-console-whatsapp-web` unless you intend to log the operator-console plain WhatsApp Web browser out. Hybrid transport stores whatsmeow device state in the configured SQL store and keeps Web LocalAuth files in the auth volume only for Web-backed features. Backups may include secrets or auth material. Plugin installations execute trusted Node code when loaded. Both development and production operator-console paths mount `/var/run/docker.sock` for lifecycle controls; production keeps the console non-root and requires the socket's numeric supplemental group.
 
 The coordinated backup includes the Tailscale identity through a read-only
 operator-console mount. Stop the Tailscale sidecar and every other writer before
@@ -266,6 +269,6 @@ Normal mutable configuration lives in the database. `.env.docker.example` is boo
 
 The operator console binds to `0.0.0.0` inside the container so Docker can publish it to host loopback. Keep that host-side listener on loopback and expose it only through the canonical gateway or the configured Tailscale alternate; every browser request still requires the sole-owner central session.
 
-The development operator-console service mounts `/var/run/docker.sock` for local lifecycle actions. Production never does: it is an observe-only configuration plane, and reviewed operators use `ops/release/image_manifest.py` on the host solely to orchestrate immutable containers.
+The operator-console service mounts `/var/run/docker.sock` for lifecycle actions. Production runs those actions in attested release mode with immutable images and the same fixed Compose boundary as `ops/release/image_manifest.py`; the host CLI remains an equivalent recovery path.
 
 The real WhatsApp runtime uses the unofficial whatsmeow client for runtime ownership, with Chromium-backed WhatsApp Web started only for feature-gap probes. Use a dedicated WhatsApp session and keep the SQL store and Web auth volumes private.

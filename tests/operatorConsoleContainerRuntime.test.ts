@@ -953,8 +953,8 @@ describe('operator console container runtime catalog', () => {
     });
   });
 
-  it('keeps production operator-console lifecycle observe-only without spawning Docker', async () => {
-    vi.stubEnv('WABP_MANAGED_RUNTIME_LAUNCH_MODE', 'observe-only');
+  it('keeps lifecycle actions available in production release mode', async () => {
+    stubManagedRuntimeRelease();
     const commands: Array<{ command: string; args: string[] }> = [];
     const { accountRuntimes } = fixtureInstances({
       envFile: '.env.bot-a',
@@ -962,21 +962,13 @@ describe('operator console container runtime catalog', () => {
       spawnProcess: recordingSpawn(commands)
     });
 
-    for (const operation of [
-      () => accountRuntimes.startBot('.env.bot-a'),
-      () => accountRuntimes.stopBot('.env.bot-a'),
-      () => accountRuntimes.restartBot('.env.bot-a'),
-      () => accountRuntimes.recycleBotRuntime('.env.bot-a')
-    ]) {
-      await expect(operation()).rejects.toThrow('reviewed host release launcher');
-    }
-    expect(commands).toHaveLength(0);
     await expect(accountRuntimes.launcherState()).resolves.toMatchObject({
-      launcher: { lifecycleActionsAvailable: false }
+      launcher: { lifecycleActionsAvailable: true }
     });
     await expect(accountRuntimes.containerRuntimeState()).resolves.toMatchObject({
-      lifecycleActionsAvailable: false
+      lifecycleActionsAvailable: true
     });
+    expect(commands).toHaveLength(0);
   });
 
   it('launches named release runtimes only from the attested immutable image', async () => {

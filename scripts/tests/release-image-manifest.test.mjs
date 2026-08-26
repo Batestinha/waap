@@ -115,7 +115,7 @@ if "config" in remaining:
     }
     operator_environment = {
         **release_environment,
-        "WABP_MANAGED_RUNTIME_LAUNCH_MODE": "observe-only",
+        "WABP_DOCKER_SOCKET_GID": "964",
         "START_ON_OPERATOR_CONSOLE_BOOT": "false",
         "TAILSCALE_OPERATOR_START_ON_BOOT": "false",
         "TAILSCALE_OPERATOR_RESTART_POLICY": "no",
@@ -162,9 +162,13 @@ if "config" in remaining:
             "environment": operator_environment,
             "pull_policy": "never",
             "user": "1000:1000",
+            "group_add": ["1001", "964"],
             "cap_drop": ["ALL"],
             "security_opt": ["label=disable", "no-new-privileges:true"],
-            "volumes": [{"type": "volume", "source": "app-logs", "target": "/app/logs"}],
+            "volumes": [
+                {"type": "volume", "source": "app-logs", "target": "/app/logs"},
+                {"type": "bind", "source": "/var/run/docker.sock", "target": "/var/run/docker.sock"},
+            ],
         },
         "tailscale-operator-console": {"image": ${JSON.stringify(externalRefs.tailscale)}, "pull_policy": "never"},
         "worker": {"image": application, "environment": release_environment, "pull_policy": "never"},
@@ -177,7 +181,7 @@ if "config" in remaining:
     if os.environ.get("FAKE_COMPOSE_LOOPBACK_DEPENDENCY"):
         services["bot"]["environment"]["APP_BASE_URL"] = "http://127.0.0.1:3220"
     if os.environ.get("FAKE_COMPOSE_DOCKER_SOCKET"):
-        services["operator-console"]["volumes"].append({
+        services["bot"].setdefault("volumes", []).append({
             "type": "bind",
             "source": "/var/run/docker.sock",
             "target": "/var/run/docker.sock",
@@ -1098,8 +1102,8 @@ test('canonical Compose and documentation expose only the reviewed release bound
   assert.match(productionCompose, /build: !reset null/u);
   assert.match(productionCompose, /extra_hosts: !reset \[\]/u);
   assert.equal(productionCompose.match(/pull_policy: never/gu)?.length, 4);
-  assert.equal(productionCompose.match(/^\s{4}restart: "no"$/gmu)?.length, 3);
-  assert.equal(productionCompose.match(/^\s{4}restart: unless-stopped$/gmu)?.length, 4);
+  assert.equal(productionCompose.match(/^\s{4}restart: "no"$/gmu)?.length, 2);
+  assert.equal(productionCompose.match(/^\s{4}restart: unless-stopped$/gmu)?.length, 5);
   for (const limit of ["128m", "192m", "256m", "384m", "512m", "768m", "1g", "1536m"]) {
     assert.match(productionCompose, new RegExp(`(?:mem_limit|memswap_limit): ${limit}`, "u"));
   }
@@ -1107,15 +1111,16 @@ test('canonical Compose and documentation expose only the reviewed release bound
     assert.match(productionCompose, new RegExp(`cpus: ${quota.replace(".", "\\.")}`, "u"));
   }
   assert.doesNotMatch(productionCompose, /host\.docker\.internal|host-gateway/u);
-  assert.doesNotMatch(productionCompose, /docker\.sock/u);
+  assert.equal(productionCompose.match(/\/var\/run\/docker\.sock/gu)?.length, 2);
   assert.doesNotMatch(compose, /mfa-runtime-config-plans/u);
   assert.doesNotMatch(productionCompose, /mfa-runtime-config-plans/u);
   assert.match(productionCompose, /^\s{4}user: "1000:1000"$/mu);
-  assert.match(productionCompose, /^\s{6}WABP_MANAGED_RUNTIME_LAUNCH_MODE: observe-only$/mu);
+  assert.doesNotMatch(productionCompose, /WABP_MANAGED_RUNTIME_LAUNCH_MODE: observe-only/u);
+  assert.match(productionCompose, /WABP_DOCKER_SOCKET_GID/u);
   assert.match(productionCompose, /^\s{4}volumes: !override$/mu);
   assert.match(dockerDocs, /account-run/u);
-  assert.match(dockerDocs, /observe-only/u);
-  assert.match(dockerDocs, /mandatory production overlay replaces that volume list/u);
+  assert.match(dockerDocs, /attested release mode/u);
+  assert.match(dockerDocs, /Docker socket/u);
   assert.match(example, /ACCOUNT_RUNTIME_HOST_PORT=3220/u);
   assert.match(example, /WABP_RELEASE_IMAGE_MANIFEST/u);
   assert.match(

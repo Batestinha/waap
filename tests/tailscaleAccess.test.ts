@@ -15,14 +15,17 @@ describe('tailscale operator-console access', () => {
     for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
   });
 
-  it('keeps production observation mode free of Docker commands', async () => {
+  it('keeps lifecycle checks available in production release mode', async () => {
     const config = loadOperatorConsoleConfig({
       repoRoot: makeTempDir(),
       env: { OPERATOR_CONSOLE_HOST: '127.0.0.1' } as NodeJS.ProcessEnv
     });
     const commands: string[] = [];
     const service = new TailscaleAccessService(config, {
-      env: { WABP_MANAGED_RUNTIME_LAUNCH_MODE: 'observe-only' },
+      env: {
+        WABP_MANAGED_RUNTIME_LAUNCH_MODE: 'release',
+        TAILSCALE_OPERATOR_START_ON_BOOT: 'false'
+      },
       runCommand: async (command, args) => {
         commands.push([command, ...args].join(' '));
         return ok('');
@@ -32,16 +35,13 @@ describe('tailscale operator-console access', () => {
     await expect(service.state()).resolves.toMatchObject({
       available: false,
       running: false,
-      message: expect.stringContaining('no host Docker access')
+      message: expect.stringContaining('not present')
     });
     await expect(service.startOnBootIfEnabled()).resolves.toMatchObject({
       enabled: false,
       started: false
     });
-    await expect(service.connect()).rejects.toThrow('reviewed host release launcher');
-    await expect(service.disconnect()).rejects.toThrow('reviewed host release launcher');
-    await expect(service.setStartOnBoot(true)).rejects.toThrow('reviewed host release launcher');
-    expect(commands).toHaveLength(0);
+    expect(commands.length).toBeGreaterThan(0);
   });
 
   it('uses the preconfigured Tailscale alternate without mutating the central origin set', async () => {

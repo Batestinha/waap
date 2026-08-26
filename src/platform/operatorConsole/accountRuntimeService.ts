@@ -97,7 +97,6 @@ const LEGACY_SHARED_REDIS_HOST = 'wabp-redis';
 const DEFAULT_LOCAL_DATABASE_URL = 'postgresql://wa_bot:wa_bot@postgres:5432/wa_bot?schema=public';
 const DEFAULT_LOCAL_REDIS_URL = 'redis://redis:6379';
 const MANAGED_RUNTIME_LAUNCH_MODE_ENV = 'WABP_MANAGED_RUNTIME_LAUNCH_MODE';
-const MANAGED_RUNTIME_OBSERVE_ONLY_MODE = 'observe-only';
 const RELEASE_MODE_ENV = 'WABP_RELEASE_MODE';
 const RELEASE_SOURCE_COMMIT_ENV = 'WABP_RELEASE_SOURCE_COMMIT';
 const RELEASE_MANIFEST_SHA256_ENV = 'WABP_RELEASE_IMAGE_MANIFEST_SHA256';
@@ -238,7 +237,7 @@ export class OperatorConsoleAccountRuntimeService {
         publicOrigin: this.config.publicOrigin,
         remoteEnabled: this.config.remoteEnabled,
         requireAuth: this.config.requireAuth,
-        lifecycleActionsAvailable: !this.managedRuntimeIsObserveOnly(),
+        lifecycleActionsAvailable: true,
         logs: this.launcherLogs.join('')
       }
     };
@@ -871,10 +870,6 @@ export class OperatorConsoleAccountRuntimeService {
   }
 
   async startConfiguredRuntimesOnBoot(): Promise<void> {
-    if (this.managedRuntimeIsObserveOnly()) {
-      this.appendLauncherLog('[operator-console] Production runtime lifecycle is observe-only; boot starts are owned by the reviewed release launcher.');
-      return;
-    }
     for (const envFile of this.listEnvFiles()) {
       try {
         const env = this.envForFile(envFile);
@@ -991,7 +986,6 @@ export class OperatorConsoleAccountRuntimeService {
 
   async startBot(envFile: string, rawSettings?: unknown): Promise<void> {
     this.assertKnownEnvFile(envFile);
-    this.assertManagedRuntimeLifecycleAvailable();
     if (rawSettings !== undefined) {
       await this.saveSettings(envFile, rawSettings);
     }
@@ -1047,7 +1041,6 @@ export class OperatorConsoleAccountRuntimeService {
 
   async stopBot(envFile: string): Promise<void> {
     this.assertKnownEnvFile(envFile);
-    this.assertManagedRuntimeLifecycleAvailable();
     const runtime = this.ensureRuntime(envFile);
     beginLifecycle(runtime, 'stop');
     if (runtime.process) {
@@ -1116,7 +1109,6 @@ export class OperatorConsoleAccountRuntimeService {
 
   async restartBot(envFile: string): Promise<void> {
     this.assertKnownEnvFile(envFile);
-    this.assertManagedRuntimeLifecycleAvailable();
     const runtime = this.ensureRuntime(envFile);
     if (runtime.process || runtime.label) {
       throw lifecycleConflict(`Docker lifecycle command ${runtime.label ?? 'unknown'} is already running.`);
@@ -1148,7 +1140,6 @@ export class OperatorConsoleAccountRuntimeService {
    */
   async recycleBotRuntime(envFile: string, options: BotRuntimeRecycleOptions = {}): Promise<void> {
     this.assertKnownEnvFile(envFile);
-    this.assertManagedRuntimeLifecycleAvailable();
     const runtime = this.ensureRuntime(envFile);
     if (runtime.process || runtime.label) {
       throw lifecycleConflict(`Docker lifecycle command ${runtime.label ?? 'unknown'} is already running.`);
@@ -1806,18 +1797,6 @@ export class OperatorConsoleAccountRuntimeService {
   private assertKnownEnvFile(envFile: string): void {
     if (!this.listEnvFiles().includes(envFile)) {
       throw new Error(`Unknown bot env file: ${envFile}`);
-    }
-  }
-
-  private managedRuntimeIsObserveOnly(): boolean {
-    return process.env[MANAGED_RUNTIME_LAUNCH_MODE_ENV]?.trim() === MANAGED_RUNTIME_OBSERVE_ONLY_MODE;
-  }
-
-  private assertManagedRuntimeLifecycleAvailable(): void {
-    if (this.managedRuntimeIsObserveOnly()) {
-      throw lifecycleConflict(
-        'Production operator-console runtime lifecycle is observe-only; use the reviewed host release launcher for start, stop, restart, migration, and recycle operations.'
-      );
     }
   }
 

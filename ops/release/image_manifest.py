@@ -912,7 +912,7 @@ def validate_release_compose_model(rendered: dict[str, Any], mode: str) -> None:
                     dependency_name, environment[dependency_name], service_name
                 )
         serialized = canonical_json_bytes(value).decode("utf-8").lower()
-        if "docker.sock" in serialized:
+        if "docker.sock" in serialized and service_name != "operator-console":
             fail(
                 f"Rendered release service {service_name} mounts or references "
                 "a host Docker runtime socket."
@@ -933,11 +933,33 @@ def validate_release_compose_model(rendered: dict[str, Any], mode: str) -> None:
     if not isinstance(operator_console, dict):
         fail("Canonical Compose render has no operator-console service.")
     operator_environment = environment_map(operator_console, "operator-console")
-    if operator_environment.get("WABP_MANAGED_RUNTIME_LAUNCH_MODE") != "observe-only":
+    if operator_environment.get("WABP_MANAGED_RUNTIME_LAUNCH_MODE") != "release":
         fail(
-            "Rendered release operator-console must use the observe-only managed "
+            "Rendered release operator-console must use the attested release managed "
             "runtime mode."
         )
+    docker_socket_gid = operator_environment.get("WABP_DOCKER_SOCKET_GID")
+    if not isinstance(docker_socket_gid, str) or re.fullmatch(r"[1-9][0-9]*", docker_socket_gid) is None:
+        fail("Rendered release operator-console requires a positive numeric WABP_DOCKER_SOCKET_GID.")
+    if int(docker_socket_gid, 10) > 2_147_483_647 or docker_socket_gid == "65534":
+        fail("Rendered release operator-console WABP_DOCKER_SOCKET_GID is outside the allowed group-ID range.")
+    operator_groups = operator_console.get("group_add")
+    if not isinstance(operator_groups, list) or docker_socket_gid not in operator_groups:
+        fail("Rendered release operator-console must receive the Docker socket supplemental group.")
+    operator_volumes = operator_console.get("volumes")
+    operator_volume_items = operator_volumes if isinstance(operator_volumes, list) else []
+    docker_socket_mounts = [
+        volume
+        for volume in operator_volume_items if isinstance(volume, dict)
+        and volume.get("type") == "bind"
+        and volume.get("source") == "/var/run/docker.sock"
+        and volume.get("target") == "/var/run/docker.sock"
+    ]
+    if len(docker_socket_mounts) != 1:
+        fail("Rendered release operator-console must mount the exact host Docker runtime socket once.")
+    operator_serialized = canonical_json_bytes(operator_console).decode("utf-8").lower()
+    if operator_serialized.count("docker.sock") != 2 or operator_serialized.count("/var/run/docker.sock") != 2:
+        fail("Rendered release operator-console contains an unexpected Docker runtime socket reference.")
     if operator_console.get("user") != "1000:1000":
         fail("Rendered release operator-console must run as exact user 1000:1000.")
     if operator_console.get("cap_drop") != ["ALL"]:
@@ -2710,8 +2732,8 @@ def build_parser() -> argparse.ArgumentParser:
         "account-run",
         help=(
             "Verify the release and a reviewed named-account env file, then "
-            "execute one fixed container lifecycle operation without exposing "
-            "the Docker socket to the operator console."
+            "execute one fixed container lifecycle operation through the host "
+            "recovery path."
         ),
     )
     account_run.add_argument("--manifest", type=path_argument, required=True)

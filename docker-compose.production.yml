@@ -35,9 +35,7 @@ services:
   bot:
     <<: *wabp-production-application
     image: ${WABP_APPLICATION_IMAGE:?WABP_APPLICATION_IMAGE is release-manifest-owned}
-    # Account runtimes are started only after their reviewed dependencies pass
-    # the host resource gate. Docker daemon restart order is not sufficient.
-    restart: "no"
+    restart: unless-stopped
     mem_limit: 1g
     memswap_limit: 1536m
     cpus: 1.0
@@ -53,12 +51,12 @@ services:
     mem_limit: 512m
     memswap_limit: 768m
     cpus: 0.5
-    # Production is an observation/configuration plane. Runtime lifecycle is
-    # performed by the reviewed host release launcher, never through a mounted
-    # host Docker socket.
+    # Lifecycle commands retain the release launcher's immutable-image checks.
+    # The console stays non-root and receives only the Docker socket's group.
     user: "1000:1000"
     group_add:
       - "${PIWIGO_WABP_CONFIG_GID:?PIWIGO_WABP_CONFIG_GID is required for Gallery integration secret-file access}"
+      - "${WABP_DOCKER_SOCKET_GID:?WABP_DOCKER_SOCKET_GID is required for production lifecycle access}"
     cap_drop:
       - ALL
     security_opt: !override
@@ -70,7 +68,7 @@ services:
       NODE_OPTIONS: "--max-old-space-size=192 --max-semi-space-size=8"
       MALLOC_ARENA_MAX: "2"
       MALLOC_TRIM_THRESHOLD_: "65536"
-      WABP_MANAGED_RUNTIME_LAUNCH_MODE: observe-only
+      WABP_DOCKER_SOCKET_GID: ${WABP_DOCKER_SOCKET_GID:?WABP_DOCKER_SOCKET_GID is required for production lifecycle access}
       TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_TRUSTED_NETWORK_BYPASS: "true"
       START_ON_OPERATOR_CONSOLE_BOOT: "false"
       TAILSCALE_OPERATOR_START_ON_BOOT: "false"
@@ -93,9 +91,10 @@ services:
       - backups:/app/backups
       - tailscale-state:/app/data/tailscale-state:ro
       - ${PIWIGO_WABP_CONFIG_DIR:?PIWIGO_WABP_CONFIG_DIR is required for Piwigo integration}:/run/piwigo-wabp:ro
+      - /var/run/docker.sock:/var/run/docker.sock
       - type: bind
-        source: ${WABP_OPERATOR_RUNTIME_DESCRIPTOR_FILE:?WABP_OPERATOR_RUNTIME_DESCRIPTOR_FILE is required for the observed account runtime}
-        target: /app/${BOT_ENV_FILE:?BOT_ENV_FILE is required for the observed account runtime}
+        source: ${WABP_OPERATOR_RUNTIME_DESCRIPTOR_FILE:?WABP_OPERATOR_RUNTIME_DESCRIPTOR_FILE is required for the selected account runtime}
+        target: /app/${BOT_ENV_FILE:?BOT_ENV_FILE is required for the selected account runtime}
         bind:
           create_host_path: false
 

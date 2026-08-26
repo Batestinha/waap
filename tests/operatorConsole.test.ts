@@ -651,7 +651,7 @@ describe('operator console', () => {
     });
   });
 
-  it('does not offer container lifecycle actions in observe-only production', () => {
+  it('does not offer container lifecycle actions when backend metadata disables them', () => {
     const runtime = {
       envFile: '.env.bot-a',
       runtimeBindingId: 'runtime-a',

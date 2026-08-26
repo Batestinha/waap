@@ -75,20 +75,21 @@ assert.match(dockerfile, /case "\$architecture" in amd64\|arm64\)/u);
 assert.match(productionCompose, /build: !reset null/u);
 assert.match(productionCompose, /extra_hosts: !reset \[\]/u);
 assert.doesNotMatch(productionCompose, /host\.docker\.internal|host\.containers\.internal|host-gateway/iu);
-assert.doesNotMatch(productionCompose, /docker\.sock/iu);
+assert.equal(productionCompose.match(/\/var\/run\/docker\.sock/gu)?.length, 2);
 assert.match(productionCompose, /^\s{4}user: "1000:1000"$/mu);
-assert.match(productionCompose, /^\s{6}WABP_MANAGED_RUNTIME_LAUNCH_MODE: observe-only$/mu);
+assert.doesNotMatch(productionCompose, /WABP_MANAGED_RUNTIME_LAUNCH_MODE: observe-only/u);
+assert.match(productionCompose, /WABP_DOCKER_SOCKET_GID is required for production lifecycle access/u);
 assert.match(
   productionCompose,
   /^\s{6}TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_TRUSTED_NETWORK_BYPASS: "true"$/mu
 );
 assert.match(
   productionCompose,
-  /source: \$\{WABP_OPERATOR_RUNTIME_DESCRIPTOR_FILE:\?WABP_OPERATOR_RUNTIME_DESCRIPTOR_FILE is required for the observed account runtime\}/u
+  /source: \$\{WABP_OPERATOR_RUNTIME_DESCRIPTOR_FILE:\?WABP_OPERATOR_RUNTIME_DESCRIPTOR_FILE is required for the selected account runtime\}/u
 );
 assert.match(
   productionCompose,
-  /target: \/app\/\$\{BOT_ENV_FILE:\?BOT_ENV_FILE is required for the observed account runtime\}/u
+  /target: \/app\/\$\{BOT_ENV_FILE:\?BOT_ENV_FILE is required for the selected account runtime\}/u
 );
 assert.equal(
   productionCompose.match(/^\s{6}PIWIGO_WABP_CONFIG_DIR: \/run\/piwigo-wabp$/gmu)?.length,
