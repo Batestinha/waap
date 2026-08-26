@@ -82,6 +82,35 @@ describe('official.community-events scoped calendar publication', () => {
     expect(fetchMock).toHaveBeenCalledOnce();
   });
 
+  it('authorizes the publisher with the dedicated Gallery service identity', async () => {
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/protocol/openid-connect/token')) {
+        expect(init?.body).toBeInstanceOf(URLSearchParams);
+        return new Response(JSON.stringify({
+          access_token: 'service-access-token',
+          token_type: 'Bearer',
+          expires_in: 300
+        }));
+      }
+      expect(new Headers(init?.headers).get('authorization')).toBe('Bearer service-access-token');
+      return calendarPublicationResponse(init?.body as URLSearchParams);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(publishCalendarBody({
+      appConfig: publicationAppConfig('current-deployment-secret', {
+        TOPOMARE_OIDC_ISSUER: 'https://auth.example.test/realms/topomare',
+        TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_ID: 'topomare-wabp-gallery-service',
+        topomareWabpGalleryServiceOidcClientSecret: 'gallery-service-client-secret'
+      }),
+      scopeId: 'scope-topo',
+      calendar: configuredCalendar(),
+      icsBody: 'BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n',
+      generation: 9
+    })).resolves.toMatchObject({ ok: true, attempted: true });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
   it('fails before the request when the deployment calendar secret is unavailable', async () => {
     const fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);
@@ -254,9 +283,27 @@ function configuredCalendar(
 }
 
 function publicationAppConfig(
-  secret = 'deployment-calendar-secret'
-): Pick<AppConfig, 'piwigoCalendarPublicationSecret'> {
-  return { piwigoCalendarPublicationSecret: secret };
+  secret = 'deployment-calendar-secret',
+  overrides: Partial<Pick<
+    AppConfig,
+    | 'TOPOMARE_OIDC_ISSUER'
+    | 'TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_ID'
+    | 'topomareWabpGalleryServiceOidcClientSecret'
+  >> = {}
+): Pick<
+  AppConfig,
+  | 'piwigoCalendarPublicationSecret'
+  | 'TOPOMARE_OIDC_ISSUER'
+  | 'TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_ID'
+  | 'topomareWabpGalleryServiceOidcClientSecret'
+> {
+  return {
+    piwigoCalendarPublicationSecret: secret,
+    TOPOMARE_OIDC_ISSUER: '',
+    TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_ID: '',
+    topomareWabpGalleryServiceOidcClientSecret: '',
+    ...overrides
+  };
 }
 
 function calendarPublicationResponse(body: URLSearchParams): Response {
