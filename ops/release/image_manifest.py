@@ -62,7 +62,9 @@ DOTENV_ASSIGNMENT_RE = re.compile(
 MODES = ("local-rehearsal", "production")
 COMPOSE_PROJECT_NAME = "whatsapp-bot-platform"
 COMPOSE_FILES = ("docker-compose.yml", "docker-compose.production.yml")
-ACCOUNT_COMPOSE_FILES = (*COMPOSE_FILES, "docker-compose.external-infra.yml")
+ACCOUNT_BASE_COMPOSE_FILES = (*COMPOSE_FILES, "docker-compose.external-infra.yml")
+WORKSPACE_CONNECTOR_COMPOSE_FILE = "docker-compose.workspace-connector.yml"
+ACCOUNT_COMPOSE_FILES = (*ACCOUNT_BASE_COMPOSE_FILES, WORKSPACE_CONNECTOR_COMPOSE_FILE)
 COMPOSE_PROFILES = ("tools", "account-runtime", "worker")
 COMPOSE_SERVICES = {
     "postgres",
@@ -780,7 +782,7 @@ def account_compose_environment(
 ) -> dict[str, str]:
     environment = base_environment.copy()
     interpolation_names: set[str] = set()
-    for file_name in ACCOUNT_COMPOSE_FILES:
+    for file_name in account_compose_files(account_values):
         try:
             source = canonical_compose_path(repo_root, file_name).read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError) as error:
@@ -803,15 +805,46 @@ def account_compose_environment(
     return environment
 
 
+def account_compose_files(values: dict[str, str]) -> tuple[str, ...]:
+    connector_names = (
+        "WORKSPACE_CONNECTOR_BASE_URL",
+        "WORKSPACE_CONNECTOR_OIDC_ISSUER",
+        "WORKSPACE_CONNECTOR_OIDC_AUDIENCE",
+        "WORKSPACE_CONNECTOR_OIDC_CLIENT_ID",
+        "WORKSPACE_CONNECTOR_OIDC_CLIENT_SECRET_FILE",
+        "WORKSPACE_CONNECTOR_OIDC_CLIENT_SECRET_HOST_FILE",
+        "WORKSPACE_CONNECTOR_INSTALLATION_ID",
+    )
+    present = [bool(values.get(name, "").strip()) for name in connector_names]
+    if any(present) and not all(present):
+        fail("Workspace connector account configuration must be complete or absent.")
+    publication_mode = values.get("EVENT_CALENDAR_PUBLICATION_MODE", "legacy").strip()
+    if publication_mode not in ("legacy", "dual", "workspace"):
+        fail("EVENT_CALENDAR_PUBLICATION_MODE must be legacy, dual, or workspace.")
+    connector_enabled = all(present)
+    if publication_mode in ("dual", "workspace") and not connector_enabled:
+        fail("Dual or Workspace calendar publication requires the complete connector configuration.")
+    legacy_secret = values.get("PIWIGO_CALENDAR_PUBLICATION_SECRET_FILE", "").strip()
+    if publication_mode == "dual" and not legacy_secret:
+        fail("Dual calendar publication requires the legacy publication secret file.")
+    if publication_mode == "workspace" and legacy_secret:
+        fail("Workspace-only calendar publication forbids the legacy publication secret file.")
+    return (
+        *ACCOUNT_BASE_COMPOSE_FILES,
+        *([WORKSPACE_CONNECTOR_COMPOSE_FILE] if connector_enabled else []),
+    )
+
+
 def canonical_account_compose_argv(
     repo_root: Path,
     env_path: Path,
     project_name: str,
+    environment: dict[str, str],
     profiles: list[str],
     subcommand: list[str],
 ) -> list[str]:
     command = ["docker", "compose"]
-    for file_name in ACCOUNT_COMPOSE_FILES:
+    for file_name in account_compose_files(environment):
         command.extend(["--file", str(canonical_compose_path(repo_root, file_name))])
     command.extend(["--env-file", str(env_path), "--project-name", project_name])
     for profile in profiles:
@@ -1025,6 +1058,7 @@ def render_and_validate_account_compose(
         repo_root,
         env_path,
         project_name,
+        environment,
         profiles=["tools", "account-runtime"],
         subcommand=["config", "--format", "json"],
     )
@@ -1428,6 +1462,7 @@ def account_run_command(args: argparse.Namespace) -> None:
         repo_root,
         env_path,
         project_name,
+        environment,
         profiles=["tools"],
         subcommand=[
             "up",
@@ -1446,6 +1481,7 @@ def account_run_command(args: argparse.Namespace) -> None:
         repo_root,
         env_path,
         project_name,
+        environment,
         profiles=["account-runtime"],
         subcommand=[
             "up",
@@ -1470,6 +1506,7 @@ def account_run_command(args: argparse.Namespace) -> None:
             repo_root,
             env_path,
             project_name,
+            environment,
             profiles=["account-runtime"],
             subcommand=["stop", "bot"],
         )
@@ -1478,6 +1515,7 @@ def account_run_command(args: argparse.Namespace) -> None:
             repo_root,
             env_path,
             project_name,
+            environment,
             profiles=["account-runtime"],
             subcommand=["ps", "bot"],
         )
@@ -2589,6 +2627,7 @@ def mfa_runtime_config_sync_command(args: argparse.Namespace) -> None:
         repo_root,
         env_path,
         project_name,
+        environment,
         profiles=["account-runtime"],
         subcommand=[
             "run",

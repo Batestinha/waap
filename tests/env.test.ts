@@ -689,6 +689,9 @@ function baseEnv(): NodeJS.ProcessEnv {
     WHATSAPP_ACCOUNT_ID: 'bot-a',
     APP_PORT: '3210',
     APP_BASE_URL: 'http://localhost:3210',
+    TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_SECRET_FILE: '',
+    PIWIGO_CALENDAR_PUBLICATION_SECRET_FILE: '',
+    WORKSPACE_CONNECTOR_OIDC_CLIENT_SECRET_FILE: '',
     SECRET_ENCRYPTION_KEY: 'test-secret-key-material',
     LOG_LEVEL: 'silent'
   };
