@@ -847,13 +847,6 @@ export class OperatorConsoleAccountRuntimeService {
         continue;
       }
       const current = this.readEnvMap(envFile);
-      const metadata = this.metadataFor(envFile, this.envForFile(envFile), current);
-      await this.upsertRuntimeBindingConfig(
-        metadata.whatsAppAccountId,
-        metadata.whatsAppSessionId,
-        metadata.runtimeBindingId,
-        topomareMfaRuntimeDeploymentEnv(current)
-      );
       const changed = Object.entries(updates).some(([key, value]) => current[key] !== value);
       if (!changed) {
         continue;

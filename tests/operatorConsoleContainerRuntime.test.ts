@@ -1784,6 +1784,21 @@ describe('operator console container runtime catalog', () => {
   it('reconciles shared token and supplemental-group settings into existing named runtimes', async () => {
     const repoRoot = makeTempDir();
     const envFile = '.env.bot-a';
+    const runtimeBindingConfig = {
+      configJson: {
+        WA_LINK_METHOD: 'qr',
+        TOPOMARE_MFA_WHATSAPP_CONFIG_GID: '1002',
+        TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_FILE: '/run/wabp-topomare-mfa/bearer-token',
+        TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_FILE: '/run/wabp-topomare-mfa/fingerprint-key',
+        TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_FILE: '/run/wabp-topomare-mfa/runtime-release-receipt.json',
+        TOPOMARE_MFA_WHATSAPP_RECIPIENT_LIMIT: '5',
+        TOPOMARE_MFA_WHATSAPP_ACCOUNT_LIMIT: '60',
+        TOPOMARE_MFA_WHATSAPP_RATE_WINDOW_SECONDS: '600',
+        TOPOMARE_MFA_WHATSAPP_SEND_TIMEOUT_MS: '2500'
+      },
+      updatedAt: new Date('2026-06-16T10:00:00Z'),
+      importedFromEnvAt: new Date('2026-06-15T10:00:00Z')
+    };
     writeFileSync(path.join(repoRoot, '.env.docker.example'), [
       'BOT_INTERNAL_ADMIN_TOKEN=example-token-must-not-be-used',
       'BOT_INTERNAL_ADMIN_TOKEN_FILE=/example/token.txt',
@@ -1798,6 +1813,17 @@ describe('operator console container runtime catalog', () => {
       'APP_PORT=3210',
       'APP_BASE_URL=http://host.docker.internal:3210',
       'PIWIGO_WABP_CONFIG_GID=2000',
+      'TOPOMARE_MFA_WHATSAPP_CONFIG_GID=',
+      'TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_HOST_FILE=',
+      'TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_HOST_FILE=',
+      'TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_HOST_FILE=',
+      'TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_FILE=',
+      'TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_FILE=',
+      'TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_FILE=',
+      'TOPOMARE_MFA_WHATSAPP_RECIPIENT_LIMIT=5',
+      'TOPOMARE_MFA_WHATSAPP_ACCOUNT_LIMIT=60',
+      'TOPOMARE_MFA_WHATSAPP_RATE_WINDOW_SECONDS=600',
+      'TOPOMARE_MFA_WHATSAPP_SEND_TIMEOUT_MS=2500',
       ''
     ].join('\n'), 'utf8');
     vi.stubEnv('BOT_INTERNAL_ADMIN_TOKEN', '');
@@ -1808,8 +1834,9 @@ describe('operator console container runtime catalog', () => {
       repoRoot,
       env: { OPERATOR_CONSOLE_HOST: '127.0.0.1' } as NodeJS.ProcessEnv
     });
+    const db = fakeDb({ runtimeBindingConfig });
     const accountRuntimes = new OperatorConsoleAccountRuntimeService(config, {
-      db: fakeDb() as never,
+      db: db as never,
       healthResponding: async () => false
     });
 
@@ -1822,7 +1849,9 @@ describe('operator console container runtime catalog', () => {
     expect(reconciled).toContain('PIWIGO_WABP_CONFIG_DIR=/var/lib/piwigo/local/config');
     expect(reconciled).toContain('PIWIGO_WABP_CONFIG_GID=1001');
     expect(reconciled).not.toContain('PIWIGO_WABP_CONFIG_GID=2000');
+    expect(db.state.runtimeBindingConfig).toEqual(runtimeBindingConfig);
     await expect(accountRuntimes.reconcileSharedRuntimeDeploymentEnvFiles()).resolves.toBe(0);
+    expect(db.state.runtimeBindingConfig).toEqual(runtimeBindingConfig);
   });
 
   it('rejects an invalid shared supplemental-group setting during reconciliation', async () => {
