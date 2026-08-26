@@ -1,0 +1,27 @@
+{
+  "protocolVersion": 2,
+  "installationId": "topomare-primary",
+  "catalogRevision": 7,
+  "catalogDigestSha256": "32371b919ddf1a155677d4cf4c9500d834ce558039c4b3d4af20c59b7f319ffb",
+  "capabilityId": "gallery.media.upload.v1",
+  "scopeId": "scope-a",
+  "origin": { "chatId": "120363000000000000@g.us", "surface": "group" },
+  "current": { "chatId": "120363000000000000@g.us", "surface": "group" },
+  "scopeEvidence": {
+    "kind": "group_membership",
+    "scopeId": "scope-a",
+    "groupChatId": "120363000000000000@g.us",
+    "actorIsCurrentMember": true,
+    "checkedAt": "2026-08-26T10:00:00.000Z"
+  },
+  "locale": "pt-PT",
+  "eventId": "event-1",
+  "messageId": "message-1",
+  "idempotencyKey": "invoke:event-1",
+  "actor": {
+    "identityId": "identity-42",
+    "verifiedWhatsappNumber": "+351910000000",
+    "displayName": "Pessoa"
+  },
+  "arguments": ["upload"]
+}
