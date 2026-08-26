@@ -6,7 +6,7 @@ services:
     pull_policy: missing
     environment:
       NODE_ENV: production
-      DATABASE_URL: "${DATABASE_URL:-postgresql://wa_bot:wa_bot@${WABP_POSTGRES_NETWORK_ALIAS:-wabp-${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}-postgres}:5432/wa_bot?schema=public}"
+      DATABASE_URL: "${DATABASE_URL:-postgresql://wa_bot:wa_bot@postgres:5432/wa_bot?schema=public}"
       RUNTIME_BINDING_ID: ${RUNTIME_BINDING_ID:?RUNTIME_BINDING_ID is required for Gallery cutover}
       WHATSAPP_ACCOUNT_ID: ${WHATSAPP_ACCOUNT_ID:?WHATSAPP_ACCOUNT_ID is required for Gallery cutover}
       MEDIA_STORAGE_DIR: /app/data/media-storage

@@ -41,6 +41,8 @@ describe('legacy Piwigo Gallery cutover operator', () => {
     expect(compose).toContain('WABP_APPLICATION_IMAGE is required');
     expect(compose).toContain('plugin-databases:/app/data/plugin-databases');
     expect(compose).toContain('media-storage:/app/data/media-storage');
+    expect(compose).toContain('@postgres:5432/wa_bot?schema=public');
+    expect(compose).not.toContain('WABP_POSTGRES_NETWORK_ALIAS');
     expect(compose).not.toContain('PIWIGO_WABP_CONFIG');
     expect(compose).not.toContain('REDIS_URL');
   });
