@@ -41,7 +41,9 @@ import {
 import {
   createDurablePluginRemovalCoordinator,
   pluginRemovalStateSchema,
-  type PluginRemovalCoordinator
+  type PluginRemovalCoordinator,
+  type PluginRemovalPendingAccount,
+  type PluginRemovalPendingConsumer
 } from '../pluginRuntime/manager/pluginRemovalState';
 import {
   pluginLoadPolicyFromConfig,
@@ -151,6 +153,18 @@ export interface StorePluginRow {
   installBlockedReason?: string | undefined;
 }
 
+export interface OperatorConsolePluginRemovalStatus {
+  removalGeneration: string;
+  requestedAt: string;
+  purgeData: boolean;
+  targetRevision: number | null;
+  totalSnapshotConsumers: number;
+  abandonedConsumerCount: number;
+  pendingConsumers: PluginRemovalPendingConsumer[];
+  pendingAccounts: PluginRemovalPendingAccount[];
+  readyToFinalize: boolean;
+}
+
 interface RegistryLoadResult {
   source: OperatorConsoleRegistrySource;
   status: OperatorConsoleRegistryStatus;
@@ -253,6 +267,9 @@ export class PluginStoreService {
       enabledScopes,
       dependencyStatus: dependencyStatus(packageManifest?.dependencies ?? row?.dependencies ?? [], store.installations, store.instances),
       databases: await manager.pluginDatabaseSummaries(pluginId),
+      removalStatus: installation?.status === PluginInstallationStatus.REMOVING
+        ? await this.removalStatus(installation)
+        : null,
       safetyReview: safetyReview(row, installation, packageManifest),
       skippedRuntimePlugins: runtime.skipped.filter((entry) => entry.pluginId === pluginId)
     };
@@ -376,11 +393,50 @@ export class PluginStoreService {
     consumerKey: string,
     processInstanceId: string
   ) {
+    return this.abandonRemovalConsumers(pluginId, actorIdentityId, [{ consumerKey, processInstanceId }]);
+  }
+
+  async abandonRemovalConsumers(
+    pluginId: string,
+    actorIdentityId: string,
+    consumers: Array<{ consumerKey: string; processInstanceId: string }>
+  ) {
     const manager = await this.createPluginManager();
     return manager.abandonRemovalConsumers(pluginId, {
-      consumers: [{ consumerKey, processInstanceId }],
+      consumers,
       actorIdentityId
     });
+  }
+
+  private async removalStatus(installation: PluginInstallation): Promise<OperatorConsolePluginRemovalStatus> {
+    const state = pluginRemovalStateSchema.parse(installation.removalStateJson);
+    let pendingConsumers: PluginRemovalPendingConsumer[];
+    let pendingAccounts: PluginRemovalPendingAccount[];
+    if (!state.target) {
+      pendingConsumers = state.consumers.map((consumer) => ({
+        consumerKey: consumer.consumerKey,
+        expectedProcessInstanceId: consumer.processInstanceId,
+        observedProcessInstanceId: consumer.processInstanceId,
+        detail: 'The removal runtime revision has not been persisted.'
+      }));
+      pendingAccounts = [];
+    } else {
+      const coordinator = this.deps.coordinatePluginRemoval ?? createDurablePluginRemovalCoordinator(this.db);
+      const quiescence = await coordinator({ pluginInstallationId: installation.id, state });
+      pendingConsumers = quiescence.kind === 'pending' ? quiescence.consumers : [];
+      pendingAccounts = quiescence.kind === 'pending' ? quiescence.accounts : [];
+    }
+    return {
+      removalGeneration: state.generation,
+      requestedAt: state.requestedAt,
+      purgeData: state.purgeData,
+      targetRevision: state.target?.revision ?? null,
+      totalSnapshotConsumers: state.consumers.length,
+      abandonedConsumerCount: state.abandonedConsumers.length,
+      pendingConsumers,
+      pendingAccounts,
+      readyToFinalize: Boolean(state.target) && pendingConsumers.length === 0 && pendingAccounts.length === 0
+    };
   }
 
   async verify(pluginId: string, actorIdentityId: string) {

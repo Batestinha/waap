@@ -118,6 +118,15 @@ const pluginRemovalAbandonBodySchema = z.object({
   confirmation: z.literal('CONFIRM')
 }).strict();
 
+const pluginRemovalAbandonBatchBodySchema = z.object({
+  pluginId: z.string().trim().min(1),
+  consumers: z.array(z.object({
+    consumerKey: z.string().trim().min(1),
+    processInstanceId: z.string().trim().min(1)
+  }).strict()).min(1).max(1000),
+  confirmation: z.literal('CONFIRM')
+}).strict();
+
 const pluginTrustBodySchema = z.object({
   pluginId: z.string().min(1),
   trustLevel: z.enum(['VERIFIED', 'LOCAL_DEV', 'UNSAFE'])
@@ -1164,6 +1173,10 @@ function pluginsModule(): OperatorConsoleModule {
       server.post('/api/v1/plugins/removal/abandon', async (request) => {
         const { confirmation: _confirmation, ...input } = pluginRemovalAbandonBodySchema.parse(request.body);
         return deps.operations.abandonPluginRemovalConsumer(input);
+      });
+      server.post('/api/v1/plugins/removal/abandon-batch', async (request) => {
+        const { confirmation: _confirmation, ...input } = pluginRemovalAbandonBatchBodySchema.parse(request.body);
+        return deps.operations.abandonPluginRemovalConsumers(input);
       });
       server.post('/api/v1/plugins/verify', async (request) =>
         deps.operations.verifyPlugin(z.object({ pluginId: z.string().min(1) }).parse(request.body))

@@ -183,6 +183,62 @@ describe('PluginStoreService', () => {
     });
   });
 
+  it('reports exact pending runtime drain proofs on plugin detail', async () => {
+    const store = createPluginDb();
+    addPluginStoreDbModels(store);
+    store.pluginInstallations.push(installedPlugin('vendor.removing', {
+      status: 'REMOVING',
+      removalStateJson: {
+        schemaVersion: 1,
+        generation: 'removal-1',
+        requestedAt: new Date().toISOString(),
+        purgeData: false,
+        requiresOwnedDataAcks: false,
+        force: false,
+        disabledPlugins: ['vendor.removing'],
+        accountIds: [],
+        consumers: [{
+          consumerKey: 'account-runtime:binding-a',
+          consumerKind: 'ACCOUNT_RUNTIME',
+          processInstanceId: 'process-old',
+          runtimeBindingId: 'binding-a',
+          whatsAppAccountId: 'account-a'
+        }],
+        cleanup: { state: 'pending' },
+        abandonedConsumers: [],
+        target: { revision: 2, fingerprint: 'target-2' }
+      }
+    }));
+    const coordinatePluginRemoval = vi.fn(async () => ({
+      kind: 'pending' as const,
+      consumers: [{
+        consumerKey: 'account-runtime:binding-a',
+        expectedProcessInstanceId: 'process-old',
+        observedProcessInstanceId: 'process-new',
+        observedState: 'ACTIVE',
+        detail: 'The exact snapshotted process has not recorded a durable STOPPED acknowledgement.'
+      }],
+      accounts: []
+    }));
+    const service = new PluginStoreService(store.db, config(), { coordinatePluginRemoval });
+
+    const response = await service.getPlugin('vendor.removing');
+
+    expect(response.removalStatus).toMatchObject({
+      removalGeneration: 'removal-1',
+      purgeData: false,
+      targetRevision: 2,
+      totalSnapshotConsumers: 1,
+      abandonedConsumerCount: 0,
+      readyToFinalize: false,
+      pendingConsumers: [expect.objectContaining({
+        expectedProcessInstanceId: 'process-old',
+        observedProcessInstanceId: 'process-new'
+      })]
+    });
+    expect(coordinatePluginRemoval).toHaveBeenCalledOnce();
+  });
+
   it('forwards exact removal abandonment through the canonical operator identity', async () => {
     const store = createPluginDb();
     addPluginStoreDbModels(store);
@@ -203,6 +259,22 @@ describe('PluginStoreService', () => {
 
     expect(abandon).toHaveBeenCalledWith('vendor.removing', {
       consumers: [{ consumerKey: 'account-runtime:binding-a', processInstanceId: 'process-old' }],
+      actorIdentityId: OPERATOR_IDENTITY_ID
+    });
+
+    await expect(service.abandonRemovalConsumers(
+      'vendor.removing',
+      OPERATOR_IDENTITY_ID,
+      [
+        { consumerKey: 'account-runtime:binding-a', processInstanceId: 'process-old' },
+        { consumerKey: 'account-runtime:binding-a', processInstanceId: 'process-older' }
+      ]
+    )).resolves.toMatchObject({ kind: 'updated' });
+    expect(abandon).toHaveBeenLastCalledWith('vendor.removing', {
+      consumers: [
+        { consumerKey: 'account-runtime:binding-a', processInstanceId: 'process-old' },
+        { consumerKey: 'account-runtime:binding-a', processInstanceId: 'process-older' }
+      ],
       actorIdentityId: OPERATOR_IDENTITY_ID
     });
   });
