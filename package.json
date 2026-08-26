@@ -13,6 +13,7 @@
     "backup": "node scripts/backup.mjs",
     "backup:scheduler": "node scripts/backup-scheduler.mjs",
     "chat-archive:replay": "tsx scripts/replay-chat-archive.ts",
+    "gallery:workspace-cutover": "tsx src/tools/cutoverLegacyPiwigoGallery.ts",
     "config:import-env": "tsx scripts/import-env-config.ts",
     "config:sync-topomare-mfa-runtime-binding": "node dist/src/tools/syncTopomareMfaRuntimeBindingConfig.js",
     "operator-console": "docker compose up operator-console",
