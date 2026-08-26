@@ -11,12 +11,14 @@ services:
       WHATSAPP_ACCOUNT_ID: ${WHATSAPP_ACCOUNT_ID:?WHATSAPP_ACCOUNT_ID is required for Gallery cutover}
       MEDIA_STORAGE_DIR: /app/data/media-storage
       PLUGIN_DATABASE_DIR: /app/data/plugin-databases
+      PLUGIN_INSTALL_DIR: /app/data/plugin-installations
     entrypoint: ["node", "dist/src/tools/cutoverLegacyPiwigoGallery.js"]
     command: ["--mode", "preview"]
     networks: [wabp-runtime, wabp-integration]
     volumes:
       - media-storage:/app/data/media-storage
       - plugin-databases:/app/data/plugin-databases
+      - plugin-installations:/app/data/plugin-installations
     read_only: true
     tmpfs:
       - /tmp:rw,noexec,nosuid,nodev,size=32m
@@ -38,3 +40,6 @@ volumes:
   plugin-databases:
     external: true
     name: ${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}_plugin-databases
+  plugin-installations:
+    external: true
+    name: ${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}_plugin-installations

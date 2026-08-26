@@ -3,6 +3,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 const sourcePath = path.resolve('src/tools/cutoverLegacyPiwigoGallery.ts');
+const installerPath = path.resolve('src/tools/installWorkspaceConnectorForGalleryCutover.ts');
 const composePath = path.resolve('docker-compose.gallery-cutover.yml');
 
 describe('legacy Piwigo Gallery cutover operator', () => {
@@ -41,10 +42,22 @@ describe('legacy Piwigo Gallery cutover operator', () => {
     expect(compose).toContain('WABP_APPLICATION_IMAGE is required');
     expect(compose).toContain('plugin-databases:/app/data/plugin-databases');
     expect(compose).toContain('media-storage:/app/data/media-storage');
+    expect(compose).toContain('plugin-installations:/app/data/plugin-installations');
     expect(compose).toContain('@postgres:5432/wa_bot?schema=public');
     expect(compose).not.toContain('WABP_POSTGRES_NETWORK_ALIAS');
     expect(compose).toContain('networks: [wabp-runtime, wabp-integration]');
     expect(compose).not.toContain('PIWIGO_WABP_CONFIG');
     expect(compose).not.toContain('REDIS_URL');
+  });
+
+  it('installs the exact official connector through a digest-bound lifecycle operation', async () => {
+    const installer = await readFile(installerPath, 'utf8');
+    expect(installer).toContain("modeSchema = z.enum(['plan', 'apply', 'check'])");
+    expect(installer).toContain('Workspace connector installation plan changed after approval');
+    expect(installer).toContain('manager.install(WORKSPACE_CONNECTOR_PLUGIN_ID, targetVersion)');
+    expect(installer).toContain('createPluginRuntimeActivationRequester');
+    expect(installer).toContain("selection.plugin.trust !== 'official'");
+    expect(installer).toContain("installation.trustLevel !== 'VERIFIED'");
+    expect(installer).toContain('Stop account runtimes and workers before installing the cutover prerequisite');
   });
 });
