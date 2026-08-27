@@ -37,6 +37,13 @@ source "$config_file"
   exit 78
 }
 
+# The root-owned host unit verifies a checkout owned by the deployment account.
+# Scope Git's ownership exception to this one hard-coded repository and this
+# process tree; never mutate root's persistent Git configuration.
+export GIT_CONFIG_COUNT=1
+export GIT_CONFIG_KEY_0=safe.directory
+export GIT_CONFIG_VALUE_0="$WABP_CONSOLE_REPO_ROOT"
+
 run_release() {
   python3 "$WABP_CONSOLE_REPO_ROOT/ops/release/image_manifest.py" console-run \
     --mode "$WABP_CONSOLE_RELEASE_MODE" \
