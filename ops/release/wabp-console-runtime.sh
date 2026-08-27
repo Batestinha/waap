@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+unset BASH_ENV CDPATH DOCKER_CONTEXT DOCKER_HOST DOCKER_CONFIG COMPOSE_FILE COMPOSE_PROFILES
+
+readonly config_file=/etc/topomare/wabp-console-lifecycle.env
+[[ -f "$config_file" && ! -L "$config_file" ]] || {
+  printf 'error: WABP console lifecycle configuration is unavailable\n' >&2
+  exit 69
+}
+[[ "$(stat -c '%u:%g:%a' -- "$config_file")" == '0:0:600' ]] || {
+  printf 'error: WABP console lifecycle configuration must be root-owned mode 0600\n' >&2
+  exit 78
+}
+# shellcheck disable=SC1090
+source "$config_file"
+: "${WABP_CONSOLE_REPO_ROOT:?missing WABP_CONSOLE_REPO_ROOT}"
+: "${WABP_CONSOLE_RELEASE_MANIFEST:?missing WABP_CONSOLE_RELEASE_MANIFEST}"
+: "${WABP_CONSOLE_RELEASE_MANIFEST_SHA256:?missing WABP_CONSOLE_RELEASE_MANIFEST_SHA256}"
+: "${WABP_CONSOLE_RELEASE_MODE:?missing WABP_CONSOLE_RELEASE_MODE}"
+[[ "$WABP_CONSOLE_REPO_ROOT" == /home/sidecar/whatsapp-bot-platform ]] || {
+  printf 'error: unexpected WABP console repository root\n' >&2
+  exit 78
+}
+[[ "$WABP_CONSOLE_RELEASE_MANIFEST_SHA256" =~ ^sha256:[a-f0-9]{64}$ ]] || {
+  printf 'error: invalid WABP console release digest\n' >&2
+  exit 78
+}
+[[ "$WABP_CONSOLE_RELEASE_MODE" == production ]] || {
+  printf 'error: WABP console lifecycle requires production mode\n' >&2
+  exit 78
+}
+[[ "$WABP_CONSOLE_RELEASE_MANIFEST" == /protected/release-evidence/* ]] || {
+  printf 'error: WABP console release manifest is outside the protected evidence root\n' >&2
+  exit 78
+}
+
+run_release() {
+  python3 "$WABP_CONSOLE_REPO_ROOT/ops/release/image_manifest.py" console-run \
+    --mode "$WABP_CONSOLE_RELEASE_MODE" \
+    --manifest "$WABP_CONSOLE_RELEASE_MANIFEST" \
+    --manifest-sha256 "$WABP_CONSOLE_RELEASE_MANIFEST_SHA256" \
+    --repo-root "$WABP_CONSOLE_REPO_ROOT" \
+    --action "$1"
+}
+
+case "${1:-}" in
+  start)
+    run_release start
+    for _ in {1..60}; do
+      if curl --silent --fail --max-time 2 --header 'Host: wabp.topomare.de' \
+          http://127.0.0.1:3100/health >/dev/null; then
+        exit 0
+      fi
+      sleep 1
+    done
+    printf 'error: WABP operator console did not become ready\n' >&2
+    exit 1
+    ;;
+  stop)
+    run_release stop
+    ;;
+  status)
+    run_release status
+    ;;
+  *)
+    printf 'usage: %s start|stop|status\n' "$0" >&2
+    exit 64
+    ;;
+esac

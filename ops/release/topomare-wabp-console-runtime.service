@@ -1,0 +1,25 @@
+[Unit]
+Description=Release-bound WABP Docker operator-console runtime
+After=network-online.target docker.service
+Requires=docker.service
+PartOf=topomare-operator-console.service
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+ExecStart=/usr/local/libexec/topomare/wabp-console-runtime start
+ExecStop=/usr/local/libexec/topomare/wabp-console-runtime stop
+RemainAfterExit=yes
+TimeoutStartSec=5min
+TimeoutStopSec=2min
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=read-only
+ProtectSystem=strict
+ReadOnlyPaths=/etc/topomare/wabp-console-lifecycle.env
+RestrictAddressFamilies=AF_UNIX AF_INET
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+SystemCallArchitectures=native

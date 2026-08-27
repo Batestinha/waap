@@ -150,6 +150,25 @@ The other exact actions are `stop`, `restart`, `recycle`, `migrate`, and
 published host port. The ordinary Compose default remains the explicitly
 separate development path and may build source locally or use local images.
 
+The Topomare workspace treats WABP as a console hierarchy. Its host lifecycle
+unit starts and stops only the release-attested `operator-console` plane (and
+stops its Tailscale sidecar when the console is stopped); PostgreSQL, Redis,
+and named account bot projects are not stopped. When the console starts, its
+existing per-account `Start on console boot` settings decide which account
+runtimes start. Install `wabp-console-runtime.sh` and
+`topomare-wabp-console-runtime.service` from `ops/release`, then install the
+root-owned mode-`0600` configuration from
+`wabp-console-lifecycle.env.example`. The fixed host operation underneath that
+unit is also available for recovery and inspection:
+
+```bash
+python3 ops/release/image_manifest.py console-run \
+  --mode production \
+  --manifest /protected/release-evidence/wabp-production-images.json \
+  --manifest-sha256 sha256:<detached-manifest-digest> \
+  --action status
+```
+
 Verify, then launch only through the strict wrapper:
 
 ```bash

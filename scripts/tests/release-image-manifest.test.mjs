@@ -287,6 +287,15 @@ if "up" in remaining:
         "arguments": remaining,
     }, sort_keys=True))
     raise SystemExit(0)
+if remaining in (
+    ["stop", "tailscale-operator-console", "operator-console"],
+    ["ps", "operator-console", "tailscale-operator-console"],
+):
+    print(json.dumps({
+        "accountBotsControlled": False,
+        "arguments": remaining,
+    }, sort_keys=True))
+    raise SystemExit(0)
 if account_render and remaining == ["--profile", "account-runtime", "ps", "bot"]:
     print(json.dumps({
         "account": os.environ["WHATSAPP_ACCOUNT_ID"],
@@ -401,6 +410,17 @@ function runArgs(testFixture, extraCommand = []) {
   ];
 }
 
+function consoleRunArgs(testFixture, manifestSha256, action) {
+  return [
+    'console-run',
+    '--manifest', testFixture.manifest,
+    '--manifest-sha256', manifestSha256,
+    '--mode', 'local-rehearsal',
+    '--repo-root', testFixture.repo,
+    '--action', action
+  ];
+}
+
 function canonicalSha256(value) {
   const sort = (entry) => {
     if (Array.isArray(entry)) return entry.map(sort);
@@ -476,6 +496,51 @@ test('records exact application, console, external, source, and rendered-model e
   assert.deepEqual(JSON.parse(profiled.stdout).arguments, [
     '--profile', 'account-runtime', 'up', '-d', '--no-build', '--pull', 'never', 'bot'
   ]);
+});
+
+test('controls only the operator-console plane through the attested release', async (t) => {
+  const f = await fixture();
+  t.after(() => rm(f.root, { recursive: true, force: true }));
+  const recorded = invoke(f, recordArgs(f, 'local-rehearsal', imageId));
+  assert.equal(recorded.status, 0, recorded.stderr);
+  const detachedDigest = JSON.parse(recorded.stdout).manifestSha256;
+
+  const started = invoke(f, consoleRunArgs(f, detachedDigest, 'start'));
+  assert.equal(started.status, 0, started.stderr);
+  assert.deepEqual(JSON.parse(started.stdout).arguments, [
+    'up', '-d', '--no-build', '--pull', 'never', 'operator-console'
+  ]);
+
+  for (const [action, expected] of [
+    ['stop', ['stop', 'tailscale-operator-console', 'operator-console']],
+    ['status', ['ps', 'operator-console', 'tailscale-operator-console']]
+  ]) {
+    const invoked = invoke(f, consoleRunArgs(f, detachedDigest, action));
+    assert.equal(invoked.status, 0, invoked.stderr);
+    const output = JSON.parse(invoked.stdout);
+    assert.equal(output.accountBotsControlled, false);
+    assert.deepEqual(output.arguments, expected);
+  }
+});
+
+test('the host unit groups the Topomare adapter with only the WABP console plane', async () => {
+  const adapterUnit = await readFile(
+    path.join(sourceRoot, 'ops/release/topomare-operator-console.service'),
+    'utf8'
+  );
+  const consoleUnit = await readFile(
+    path.join(sourceRoot, 'ops/release/topomare-wabp-console-runtime.service'),
+    'utf8'
+  );
+  const helper = await readFile(
+    path.join(sourceRoot, 'ops/release/wabp-console-runtime.sh'),
+    'utf8'
+  );
+  assert.match(adapterUnit, /Requires=topomare-wabp-console-runtime\.service/u);
+  assert.match(adapterUnit, /After=topomare-wabp-console-runtime\.service/u);
+  assert.match(consoleUnit, /PartOf=topomare-operator-console\.service/u);
+  assert.match(helper, /image_manifest\.py" console-run/u);
+  assert.doesNotMatch(helper, /account-run/u);
 });
 
 test('runs named production account lifecycle only through a reviewed env file', async (t) => {

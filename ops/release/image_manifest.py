@@ -1533,6 +1533,49 @@ def account_run_command(args: argparse.Namespace) -> None:
         fail(f"Could not execute account runtime operator command {command[0]!r}: {error}")
 
 
+def console_run_command(args: argparse.Namespace) -> None:
+    """Control only the reviewed operator-console plane; account bots remain independent."""
+
+    repo_root = args.repo_root.resolve()
+    manifest_path = args.manifest.resolve()
+    payload, file_digest, environment = verify_manifest(
+        manifest_path,
+        repo_root,
+        required_mode=args.mode,
+        expected_manifest_digest=args.manifest_sha256,
+    )
+    environment["WABP_RELEASE_IMAGE_MANIFEST"] = str(manifest_path)
+    environment["WABP_RELEASE_IMAGE_MANIFEST_SHA256"] = file_digest
+    environment["WABP_RELEASE_MODE"] = payload["mode"]
+    environment["WABP_RELEASE_SOURCE_COMMIT"] = payload["sourceCommit"]
+    environment["WABP_MANAGED_RUNTIME_LAUNCH_MODE"] = "release"
+    if args.action == "start":
+        subcommand = [
+            "up", "-d", "--no-build", "--pull", "never", "operator-console"
+        ]
+    elif args.action == "stop":
+        subcommand = ["stop", "tailscale-operator-console", "operator-console"]
+    else:
+        subcommand = ["ps", "operator-console", "tailscale-operator-console"]
+    command = canonical_compose_argv(
+        repo_root,
+        profiles=[],
+        services=[],
+        subcommand=subcommand,
+    )
+    print(
+        f"Verified {payload['mode']} WABP operator-console release manifest "
+        f"{file_digest}; executing {args.action} without controlling account bots.",
+        file=sys.stderr,
+        flush=True,
+    )
+    try:
+        os.chdir(repo_root)
+        os.execvpe(command[0], command, environment)
+    except OSError as error:
+        fail(f"Could not execute operator-console lifecycle command {command[0]!r}: {error}")
+
+
 def strict_private_host_secret(
     account_values: dict[str, str],
     name: str,
@@ -2831,6 +2874,24 @@ def build_parser() -> argparse.ArgumentParser:
         required=True,
     )
     account_run.set_defaults(handler=account_run_command)
+
+    console_run = subparsers.add_parser(
+        "console-run",
+        help=(
+            "Verify the release and control only the operator console and its "
+            "console sidecar; account bot runtimes remain independent."
+        ),
+    )
+    console_run.add_argument("--manifest", type=path_argument, required=True)
+    console_run.add_argument("--mode", choices=MODES, required=True)
+    console_run.add_argument(
+        "--manifest-sha256",
+        default=os.environ.get("WABP_RELEASE_IMAGE_MANIFEST_SHA256"),
+        help="Detached sha256:<64-hex> release-evidence digest.",
+    )
+    console_run.add_argument("--repo-root", type=path_argument, default=Path.cwd())
+    console_run.add_argument("--action", choices=("start", "stop", "status"), required=True)
+    console_run.set_defaults(handler=console_run_command)
 
     mfa_sender_receipt = subparsers.add_parser(
         "mfa-receipt",

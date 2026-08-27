@@ -2,6 +2,8 @@
 Description=Topo & Maré release-bound WABP operator console
 After=network-online.target docker.service
 Wants=network-online.target
+Requires=topomare-wabp-console-runtime.service
+After=topomare-wabp-console-runtime.service
 
 [Service]
 Type=simple
