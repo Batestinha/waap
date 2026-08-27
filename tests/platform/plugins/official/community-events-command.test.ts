@@ -3319,6 +3319,8 @@ describe('official.community-events command flow startup', () => {
           recipientWids: ['creator@lid'],
           eligibleVoterIdentityIds: ['identity-creator']
         });
+        expect(promptInput.question).toContain('weather plugin needs a clear location');
+        expect(promptInput.question).toContain('does not change the event name or displayed place');
         expect(promptInput).not.toHaveProperty('presentation');
         expect(promptInput.privateDeliveryFallback).toEqual({
           chatId: 'event-group@g.us',

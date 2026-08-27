@@ -64,6 +64,7 @@ describe('official.poll-assistant guided flow', () => {
   it('restores a deterministic recipe, rejects rendered wire-label collisions, and materializes stable IDs', () => {
     const definition = createPollCreationFlowDefinition({
       t: keyTranslator,
+      locale: 'en',
       preferences,
       flowInstanceId: 'poll-stable',
       initialData: {}
@@ -71,6 +72,7 @@ describe('official.poll-assistant guided flow', () => {
     const restored = restorePollCreationFlowDefinition({
       flowType: definition.flowType,
       t: keyTranslator,
+      locale: 'en',
       preferences,
       initialData: {}
     });
@@ -156,6 +158,96 @@ describe('official.poll-assistant guided flow', () => {
     });
   });
 
+  it('accepts localized natural deadlines and returns specific validation errors', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-08-27T12:00:00.000Z'));
+    try {
+      const definition = createPollCreationFlowDefinition({
+        t: keyTranslator,
+        locale: 'pt-PT',
+        preferences,
+        flowInstanceId: 'poll-natural-deadline',
+        initialData: {}
+      });
+      const step = definition.steps['decide-deadline']!;
+      const resolve = (input: string) => step.resolveInput!({
+        definition,
+        step,
+        state: emptyState('decide-deadline'),
+        input
+      });
+
+      expect(step.prompt).toBe('official.poll-assistant.flow.deadline');
+      expect(resolve('amanhã às 18h30')).toEqual({
+        status: 'use-value',
+        value: '2026-08-28T17:30:00.000Z'
+      });
+      expect(resolve('2026-08-28 18:30')).toEqual({
+        status: 'use-value',
+        value: '2026-08-28T17:30:00.000Z'
+      });
+      expect(resolve('2026-08-28T18:30:00+02:00')).toEqual({
+        status: 'use-value',
+        value: '2026-08-28T16:30:00.000Z'
+      });
+      expect(resolve('daqui a 2 horas')).toEqual({
+        status: 'use-value',
+        value: '2026-08-27T14:00:00.000Z'
+      });
+      expect(resolve('amanhã')).toEqual({
+        status: 'error',
+        reply: 'official.poll-assistant.flow.deadline.missingTime'
+      });
+      expect(resolve('2026-08-27 12:00')).toEqual({
+        status: 'error',
+        reply: 'official.poll-assistant.flow.deadline.past'
+      });
+      expect(resolve('2026-09-30 18:30')).toEqual({
+        status: 'error',
+        reply: 'official.poll-assistant.flow.deadline.tooFar'
+      });
+      expect(resolve('quando der jeito')).toEqual({
+        status: 'error',
+        reply: 'official.poll-assistant.flow.deadline.invalid'
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps strict deadline formats available when natural parsing does not support the locale', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-08-27T12:00:00.000Z'));
+    try {
+      const definition = createPollCreationFlowDefinition({
+        t: keyTranslator,
+        locale: 'ko',
+        preferences,
+        flowInstanceId: 'poll-strict-deadline',
+        initialData: {}
+      });
+      const step = definition.steps['decide-deadline']!;
+      const resolve = (input: string) => step.resolveInput!({
+        definition,
+        step,
+        state: emptyState('decide-deadline'),
+        input
+      });
+
+      expect(step.prompt).toBe('official.poll-assistant.flow.deadline.strict');
+      expect(resolve('2026-08-28 18:30')).toEqual({
+        status: 'use-value',
+        value: '2026-08-28T17:30:00.000Z'
+      });
+      expect(resolve('tomorrow at 18:30')).toEqual({
+        status: 'error',
+        reply: 'official.poll-assistant.flow.deadline.unsupportedLocale'
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('skips operator-fixed mechanics while retaining content entry and confirmation', () => {
     const preset = {
       id: 'quick-decision',
@@ -185,6 +277,7 @@ describe('official.poll-assistant guided flow', () => {
     const initialData = pollCreationPresetInitialData(preset);
     const definition = createPollCreationFlowDefinition({
       t: keyTranslator,
+      locale: 'en',
       preferences: { ...preferences, preset },
       flowInstanceId: 'poll-policy',
       initialData
@@ -211,6 +304,7 @@ describe('official.poll-assistant guided flow', () => {
     };
     const approveRejectDefinition = createPollCreationFlowDefinition({
       t: keyTranslator,
+      locale: 'en',
       preferences: { ...preferences, preset: approveRejectPreset },
       flowInstanceId: 'poll-approve-reject-policy',
       initialData: pollCreationPresetInitialData(approveRejectPreset)

@@ -445,6 +445,21 @@ describe('official.community-events', () => {
       .toContain('prazo de limpeza');
   });
 
+  it('explains why an event location retry is needed without renaming the event', () => {
+    const ptCatalog = JSON.parse(readFileSync(
+      path.resolve('language-packs/pt-PT/official.community-events.json'),
+      'utf8'
+    )) as Record<string, string>;
+    const key = 'official.community-events.location.noResults';
+
+    expect(eventsManifest.defaultMessages[key]).toContain('weather plugin needs a clear location');
+    expect(eventsManifest.defaultMessages[key]).toContain(
+      'does not change the event name or displayed place'
+    );
+    expect(ptCatalog[key]).toContain('plugin de meteorologia precisa de uma localização clara');
+    expect(ptCatalog[key]).toContain('não altera o nome do evento nem o local apresentado');
+  });
+
   it('validates its manifest and renders the default climbing profile', () => {
     expect(() => validatePluginManifest(eventsManifest)).not.toThrow();
     const config = parseEventsConfig({});

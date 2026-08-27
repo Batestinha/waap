@@ -66,6 +66,10 @@ describe('official.community-events datetime parsing', () => {
       status: 'ok',
       date: new Date('2026-06-28T18:00:00.000Z')
     });
+    expect(parseEventDateTimeInput('amanhã às 18h30', { ...base, locale: 'pt-PT' })).toMatchObject({
+      status: 'ok',
+      date: new Date('2026-06-28T17:30:00.000Z')
+    });
     expect(parseEventDateTimeInput('daqui a 3 dias as 18:30', { ...base, locale: 'pt-PT' })).toMatchObject({
       status: 'ok',
       date: new Date('2026-06-30T17:30:00.000Z')
