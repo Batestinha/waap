@@ -1368,6 +1368,18 @@ export class OperatorConsoleOperationsService {
     );
   }
 
+  async abandonPluginRemovalConsumers(input: {
+    pluginId: string;
+    consumers: Array<{ consumerKey: string; processInstanceId: string }>;
+  }) {
+    const actorIdentityId = await this.ensureOperatorConsoleActorIdentityId();
+    return this.pluginStore.abandonRemovalConsumers(
+      input.pluginId,
+      actorIdentityId,
+      input.consumers
+    );
+  }
+
   async verifyPlugin(input: { pluginId: string }) {
     const actorIdentityId = await this.ensureOperatorConsoleActorIdentityId();
     return this.pluginStore.verify(input.pluginId, actorIdentityId);

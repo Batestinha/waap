@@ -1,0 +1,39 @@
+{
+  "protocolVersion": 2,
+  "workspaceId": "topomare",
+  "workspaceLabel": "Topo & Maré",
+  "revision": 7,
+  "aliases": [
+    {
+      "namespace": "gallery",
+      "capabilityId": "gallery.media.upload.v1",
+      "contexts": ["private", "group"],
+      "descriptionByLocale": {
+        "en": "Upload original media to Gallery",
+        "pt-PT": "Carregar multimédia original para a Galeria"
+      },
+      "usageByLocale": {
+        "en": "/gallery upload",
+        "pt-PT": "/gallery upload"
+      }
+    }
+  ],
+  "capabilities": [
+    {
+      "capabilityId": "gallery.media.upload.v1",
+      "interfaces": ["interactive", "ambient"],
+      "maximumPayloadBytes": 67108864,
+      "mediaMimeTypes": ["image/jpeg", "image/png"],
+      "cancellationSupported": true
+    }
+  ],
+  "ambientTriggers": [
+    {
+      "triggerId": "gallery.media-dump-hint.v1",
+      "capabilityId": "gallery.media.upload.v1",
+      "eventType": "whatsapp.media-album.v1",
+      "delaySeconds": 2
+    }
+  ],
+  "digestSha256": "32371b919ddf1a155677d4cf4c9500d834ce558039c4b3d4af20c59b7f319ffb"
+}

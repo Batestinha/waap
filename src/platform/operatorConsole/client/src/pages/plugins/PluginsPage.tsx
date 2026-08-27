@@ -1,7 +1,7 @@
 import type { ReactElement } from 'react';
 import { useEffect, useState } from 'react';
 import { Alert, App, Button, Card, Checkbox, Descriptions, Drawer, Form, Input, List, Select, Space, Tabs, Tag, Typography } from 'antd';
-import { CheckCircle2, Download, Plus, RefreshCw, Settings, ShieldCheck, Trash2 } from 'lucide-react';
+import { CheckCircle2, Download, Plus, RefreshCw, Settings, ShieldAlert, ShieldCheck, Trash2 } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData, usePageData } from '../../app/hooks';
 import { AsyncBoundary } from '../../components/AsyncState';
@@ -148,7 +148,9 @@ function PluginRowActions(props: { plugin: JsonRecord; onChanged: () => void }):
     try {
       const result = await api<JsonRecord>(path, { method: 'POST', bodyJson: body });
       if (result.kind === 'removing') {
-        message.warning('Plugin removal is pending runtime drain. Use Remove again to check and finalize it.');
+        const consumers = asArray(result.pendingConsumers).length;
+        const accounts = asArray(result.pendingAccounts).length;
+        message.warning(`Plugin removal is pending ${consumers} runtime drain acknowledgement(s) and ${accounts} account cleanup acknowledgement(s). Inspect the plugin for exact blockers.`);
       } else {
         message.success('Plugin operation completed.');
       }
@@ -272,7 +274,14 @@ function PluginDetailDrawer(props: { pluginId: string; open: boolean; onClose: (
           return (
             <Tabs
               items={[
-                { key: 'package', label: 'Package', children: <PluginPackagePanel plugin={plugin} onChanged={props.onChanged} /> },
+                {
+                  key: 'package',
+                  label: 'Package',
+                  children: <PluginPackagePanel plugin={plugin} detail={data} onChanged={() => {
+                    props.onChanged();
+                    detail.reload();
+                  }} />
+                },
                 { key: 'health', label: 'Safety & Health', children: <PluginHealthPanels plugin={plugin} detail={data} /> }
               ]}
             />
@@ -283,19 +292,32 @@ function PluginDetailDrawer(props: { pluginId: string; open: boolean; onClose: (
   );
 }
 
-function PluginPackagePanel(props: { plugin: JsonRecord; onChanged: () => void }): ReactElement {
+function PluginPackagePanel(props: { plugin: JsonRecord; detail: JsonRecord; onChanged: () => void }): ReactElement {
   const { message, modal } = App.useApp();
   const pluginId = stringValue(props.plugin.pluginId);
   const [trustLevel, setTrustLevel] = useState(stringValue(props.plugin.installedTrustLevel ?? props.plugin.trust, 'UNSAFE'));
   const [forceRemove, setForceRemove] = useState(false);
   const [purgeData, setPurgeData] = useState(false);
+  const [removalSearch, setRemovalSearch] = useState('');
+  const removalStatus = asRecord(props.detail.removalStatus);
+  const pendingConsumers = asArray(removalStatus.pendingConsumers).map(asRecord);
+  const pendingAccounts = asArray(removalStatus.pendingAccounts).map(asRecord);
+  const normalizedRemovalSearch = removalSearch.trim().toLowerCase();
+  const visiblePendingConsumers = pendingConsumers.filter((consumer) => !normalizedRemovalSearch || [
+    stringValue(consumer.consumerKey),
+    stringValue(consumer.expectedProcessInstanceId),
+    stringValue(consumer.observedProcessInstanceId),
+    stringValue(consumer.detail)
+  ].some((value) => value.toLowerCase().includes(normalizedRemovalSearch)));
   useEffect(() => setTrustLevel(stringValue(props.plugin.installedTrustLevel ?? props.plugin.trust, 'UNSAFE')), [props.plugin]);
   useEffect(() => setPurgeData(props.plugin.removalPurgeData === true), [props.plugin]);
   const run = async (endpoint: string, bodyJson: JsonRecord, success = 'Plugin action completed.') => {
     try {
       const result = await api<JsonRecord>(endpoint, { method: 'POST', bodyJson });
       if (result.kind === 'removing') {
-        message.warning('Plugin removal is pending runtime drain. Use Remove again to check and finalize it.');
+        const consumers = asArray(result.pendingConsumers).length;
+        const accounts = asArray(result.pendingAccounts).length;
+        message.warning(`Plugin removal is pending ${consumers} runtime drain acknowledgement(s) and ${accounts} account cleanup acknowledgement(s).`);
       } else {
         message.success(success);
       }
@@ -315,6 +337,20 @@ function PluginPackagePanel(props: { plugin: JsonRecord; onChanged: () => void }
       force: forceRemove,
       purgeData: props.plugin.removalPending === true ? props.plugin.removalPurgeData === true : purgeData
     }, 'Plugin removed.')
+  });
+  const abandon = (consumers: JsonRecord[]) => modal.confirm({
+    title: `Abandon ${consumers.length} runtime drain acknowledgement${consumers.length === 1 ? '' : 's'}?`,
+    content: 'This audited recovery action is only safe after verifying that every exact process listed is no longer able to write plugin data.',
+    okText: 'Abandon drain proof',
+    okButtonProps: { danger: true },
+    onOk: () => run('/api/v1/plugins/removal/abandon-batch', {
+      pluginId,
+      consumers: consumers.map((consumer) => ({
+        consumerKey: stringValue(consumer.consumerKey),
+        processInstanceId: stringValue(consumer.expectedProcessInstanceId)
+      })),
+      confirmation: 'CONFIRM'
+    }, 'Selected runtime drain acknowledgements abandoned.')
   });
   return (
     <Space direction="vertical" size="large" className="full-width">
@@ -344,6 +380,78 @@ function PluginPackagePanel(props: { plugin: JsonRecord; onChanged: () => void }
           </Space>
         </Space>
       </Card>
+      {props.plugin.removalPending === true ? (
+        <Card title="Removal drain blockers" extra={<Tag>{pendingConsumers.length} pending</Tag>}>
+          <Space direction="vertical" size="middle" className="full-width">
+            <Alert
+              showIcon
+              type={removalStatus.readyToFinalize === true ? 'success' : 'warning'}
+              message={removalStatus.readyToFinalize === true
+                ? 'All durable drain proofs are satisfied.'
+                : 'Plugin removal is waiting for exact runtime or account acknowledgements.'}
+              description={removalStatus.readyToFinalize === true
+                ? 'Use Continue plugin removal to finalize the non-running package cleanup.'
+                : `${pendingConsumers.length} runtime process(es) and ${pendingAccounts.length} account cleanup(s) remain.`}
+            />
+            {pendingConsumers.length > 0 ? (
+              <>
+                <Input.Search
+                  allowClear
+                  placeholder="Search consumer or process ID"
+                  value={removalSearch}
+                  onChange={(event) => setRemovalSearch(event.target.value)}
+                />
+                <Button
+                  danger
+                  icon={<ShieldAlert size={15} />}
+                  disabled={visiblePendingConsumers.length === 0}
+                  onClick={() => abandon(visiblePendingConsumers)}
+                >
+                  Abandon all {visiblePendingConsumers.length} filtered drain proofs
+                </Button>
+                <List
+                  dataSource={visiblePendingConsumers}
+                  pagination={visiblePendingConsumers.length > 10 ? { pageSize: 10, showSizeChanger: false } : false}
+                  locale={{ emptyText: 'No pending runtime drain proofs match this search.' }}
+                  renderItem={(consumer) => (
+                    <List.Item
+                      actions={[
+                        <Button
+                          key="abandon"
+                          danger
+                          size="small"
+                          icon={<ShieldAlert size={14} />}
+                          onClick={() => abandon([consumer])}
+                        >
+                          Abandon proof
+                        </Button>
+                      ]}
+                    >
+                      <List.Item.Meta
+                        title={stringValue(consumer.consumerKey, 'Unknown runtime consumer')}
+                        description={(
+                          <Space direction="vertical" size={2}>
+                            <Typography.Text copyable={{ text: stringValue(consumer.expectedProcessInstanceId) }}>
+                              Expected process {stringValue(consumer.expectedProcessInstanceId)}
+                            </Typography.Text>
+                            {consumer.observedProcessInstanceId ? (
+                              <Typography.Text type="secondary">
+                                Current process {stringValue(consumer.observedProcessInstanceId)} · {stringValue(consumer.observedState, 'unknown state')}
+                              </Typography.Text>
+                            ) : null}
+                            <Typography.Text type="secondary">{stringValue(consumer.detail)}</Typography.Text>
+                          </Space>
+                        )}
+                      />
+                    </List.Item>
+                  )}
+                />
+              </>
+            ) : null}
+            {pendingAccounts.length > 0 ? <ResourceList rows={pendingAccounts} /> : null}
+          </Space>
+        </Card>
+      ) : null}
     </Space>
   );
 }

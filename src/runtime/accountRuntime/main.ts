@@ -905,6 +905,7 @@ async function main(): Promise<void> {
       });
     },
     sendText: (chatId, text, options) => transport.sendText(chatId, text, options),
+    sendMedia: (chatId, file, options) => transport.sendMedia(chatId, file, options),
     deleteMessage: (messageId) => transport.deleteMessage(messageId),
     setGroupSubject: (chatId, subject) => groupManager.setGroupSubject(chatId, subject, transport),
     dataStoreFactory: (pluginId) => new PrismaPluginDataStore(pluginId, prisma, {

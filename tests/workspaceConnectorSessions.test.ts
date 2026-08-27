@@ -8,6 +8,7 @@ import { workspaceConnectorManifest } from '../src/plugins/official/workspace-co
 import {
   findWorkspaceMediaSession,
   rememberWorkspaceSession,
+  rememberWorkspaceSessionV2,
   reserveWorkspaceMediaFile
 } from '../src/plugins/official/workspace-connector/mediaSessions';
 import { testMessageActor } from './identityAddressTestDouble';
@@ -130,6 +131,68 @@ describe('Workspace connector sessions', () => {
     expect(deleteMedia).toHaveBeenCalledWith('staged-media-2');
     expect(client.requestMediaGrant).not.toHaveBeenCalled();
   });
+
+  it('enforces a v2 document-only request using the normalized WhatsApp message kind', async () => {
+    const dataStore = new MemoryPluginDataStore();
+    await rememberWorkspaceSessionV2({
+      store: dataStore,
+      result: {
+        protocolVersion: 2,
+        invocationId: 'invocation-v2',
+        session: { sessionId: 'session-v2', expiresAt },
+        actions: [{
+          kind: 'request_media',
+          route: { kind: 'current' },
+          prompt: 'Send original files',
+          acceptedMessageKinds: ['document'],
+          acceptedMimeTypes: ['image/*'],
+          maximumFileBytes: 10_000,
+          maximumFiles: 100,
+          collectionMode: 'append_until_finalize'
+        }]
+      },
+      actorIdentityId: actor.identityId,
+      actor,
+      actorPrivateChatId: '351911111111@c.us',
+      actorMentionWid: '351911111111@c.us',
+      scopeId: 'scope-1',
+      origin: { chatId: 'group@g.us', surface: 'group' },
+      groupWid: 'group@g.us',
+      scopeEvidence: {
+        kind: 'group_membership',
+        scopeId: 'scope-1',
+        groupChatId: 'group@g.us',
+        actorIsCurrentMember: true,
+        checkedAt: '2026-08-25T00:00:00.000Z'
+      },
+      capabilityId: 'gallery.upload.v2',
+      catalogRevision: 8,
+      catalogDigestSha256,
+      locale: 'en',
+      mediaChatId: 'group@g.us'
+    });
+    const requestMediaGrantV2 = vi.fn();
+
+    await expect(handleWorkspaceSessionMessage(
+      testContext(dataStore),
+      sessionClient({ requestMediaGrantV2 }),
+      'wabp-primary',
+      messageEvent({
+        id: 'compressed-image-message',
+        type: 'image',
+        body: '',
+        hasMedia: true,
+        mediaMimeType: 'image/jpeg',
+        media: { mimeType: 'image/jpeg', sizeBytes: 4 }
+      })
+    )).resolves.toEqual([expect.objectContaining({
+      text: expect.stringContaining('as a document')
+    })]);
+
+    expect(requestMediaGrantV2).not.toHaveBeenCalled();
+    await expect(findWorkspaceMediaSession(dataStore, actor.identityId, 'group@g.us'))
+      .resolves.toMatchObject({ schemaVersion: 2, sessionId: 'session-v2' });
+  });
 });
 
 async function remember(
@@ -204,10 +267,18 @@ function messageEvent(
   };
 }
 
-function sessionClient(overrides: { continueSession?: ReturnType<typeof vi.fn> } = {}) {
+function sessionClient(overrides: {
+  continueSession?: ReturnType<typeof vi.fn>;
+  continueSessionV2?: ReturnType<typeof vi.fn>;
+  requestMediaGrantV2?: ReturnType<typeof vi.fn>;
+  uploadGrantedMediaV2?: ReturnType<typeof vi.fn>;
+} = {}) {
   return {
     continueSession: overrides.continueSession ?? vi.fn(),
     requestMediaGrant: vi.fn(),
-    uploadGrantedMedia: vi.fn()
+    uploadGrantedMedia: vi.fn(),
+    ...(overrides.continueSessionV2 ? { continueSessionV2: overrides.continueSessionV2 } : {}),
+    ...(overrides.requestMediaGrantV2 ? { requestMediaGrantV2: overrides.requestMediaGrantV2 } : {}),
+    ...(overrides.uploadGrantedMediaV2 ? { uploadGrantedMediaV2: overrides.uploadGrantedMediaV2 } : {})
   };
 }

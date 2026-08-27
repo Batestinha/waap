@@ -78,11 +78,18 @@ account_prefix = [
     os.path.join(os.getcwd(), "docker-compose.production.yml"),
     "--file",
     os.path.join(os.getcwd(), "docker-compose.external-infra.yml"),
+]
+if os.environ.get("WORKSPACE_CONNECTOR_BASE_URL"):
+    account_prefix.extend([
+        "--file",
+        os.path.join(os.getcwd(), "docker-compose.workspace-connector.yml"),
+    ])
+account_prefix.extend([
     "--env-file",
     os.path.join(os.getcwd(), ".env.bot-account-a"),
     "--project-name",
     "wa-bot-binding-a",
-]
+])
 account_render = arguments[:len(account_prefix)] == account_prefix
 if account_render:
     remaining = arguments[len(account_prefix):]
@@ -305,10 +312,23 @@ raise SystemExit("unexpected fake compose command: " + " ".join(arguments))
       '# ${TOPOMARE_MFA_WHATSAPP_ACCOUNT_LIMIT:-60}',
       '# ${TOPOMARE_MFA_WHATSAPP_RATE_WINDOW_SECONDS:-600}',
       '# ${TOPOMARE_MFA_WHATSAPP_SEND_TIMEOUT_MS:-2500}',
+      '# ${EVENT_CALENDAR_PUBLICATION_MODE:-legacy}',
+      '# ${PIWIGO_CALENDAR_PUBLICATION_SECRET_FILE:-}',
+      '# ${WORKSPACE_CONNECTOR_BASE_URL:-}',
+      '# ${WORKSPACE_CONNECTOR_OIDC_ISSUER:-}',
+      '# ${WORKSPACE_CONNECTOR_OIDC_AUDIENCE:-}',
+      '# ${WORKSPACE_CONNECTOR_OIDC_CLIENT_ID:-}',
+      '# ${WORKSPACE_CONNECTOR_OIDC_CLIENT_SECRET_FILE:-}',
+      '# ${WORKSPACE_CONNECTOR_INSTALLATION_ID:-}',
       ''
     ].join('\n')),
     writeFile(path.join(repo, 'docker-compose.production.yml'), 'services: {}\n'),
-    writeFile(path.join(repo, 'docker-compose.external-infra.yml'), 'services: {}\n')
+    writeFile(path.join(repo, 'docker-compose.external-infra.yml'), 'services: {}\n'),
+    writeFile(path.join(repo, 'docker-compose.workspace-connector.yml'), [
+      'services: {}',
+      '# ${WORKSPACE_CONNECTOR_OIDC_CLIENT_SECRET_HOST_FILE:?}',
+      ''
+    ].join('\n'))
   ]);
   await Promise.all([git, docker].map((file) => chmod(file, 0o755)));
 
@@ -490,6 +510,34 @@ test('runs named production account lifecycle only through a reviewed env file',
   ]);
   assert.equal(status.status, 0, status.stderr);
   assert.deepEqual(JSON.parse(status.stdout), {
+    account: 'account-a',
+    arguments: ['ps', 'bot'],
+    binding: 'binding-a',
+    mode: 'release',
+    session: 'session-a'
+  });
+
+  const connectorEnv = [
+    validEnv.trimEnd(),
+    'EVENT_CALENDAR_PUBLICATION_MODE=workspace',
+    'PIWIGO_CALENDAR_PUBLICATION_SECRET_FILE=',
+    'WORKSPACE_CONNECTOR_BASE_URL=https://hub.example.test/api',
+    'WORKSPACE_CONNECTOR_OIDC_ISSUER=https://auth.example.test/realms/workspace',
+    'WORKSPACE_CONNECTOR_OIDC_AUDIENCE=topomare-api',
+    'WORKSPACE_CONNECTOR_OIDC_CLIENT_ID=wabp-workspace-connector',
+    'WORKSPACE_CONNECTOR_OIDC_CLIENT_SECRET_FILE=/run/secrets/workspace-connector-oidc-client-secret',
+    `WORKSPACE_CONNECTOR_OIDC_CLIENT_SECRET_HOST_FILE=${path.join(f.root, 'workspace-secret')}`,
+    'WORKSPACE_CONNECTOR_INSTALLATION_ID=workspace-production',
+    ''
+  ].join('\n');
+  await writeFile(envPath, connectorEnv);
+  const connectorStatus = invoke(f, [
+    'account-run', '--manifest', f.manifest, '--manifest-sha256', detachedDigest,
+    '--mode', 'local-rehearsal', '--repo-root', f.repo,
+    '--env-file', '.env.bot-account-a', '--action', 'status'
+  ]);
+  assert.equal(connectorStatus.status, 0, connectorStatus.stderr);
+  assert.deepEqual(JSON.parse(connectorStatus.stdout), {
     account: 'account-a',
     arguments: ['ps', 'bot'],
     binding: 'binding-a',

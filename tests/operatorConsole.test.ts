@@ -3552,7 +3552,11 @@ describe('operator console', () => {
     expect(app).not.toContain('/api/v1/plugins/scopes/enable');
     expect(app).not.toContain('/api/v1/plugins/scopes/disable');
     expect(pluginsPage).toContain("result.kind === 'removing'");
-    expect(pluginsPage).toContain('Plugin removal is pending runtime drain. Use Remove again to check and finalize it.');
+    expect(pluginsPage).toContain('Inspect the plugin for exact blockers.');
+    expect(pluginsPage).toContain('/api/v1/plugins/removal/abandon-batch');
+    expect(pluginsPage).toContain('Removal drain blockers');
+    expect(pluginsPage).toContain('Search consumer or process ID');
+    expect(pluginsPage).toContain('Abandon drain proof');
     expect(pluginsPage).toContain("props.plugin.removalPending === true ? 'Continue plugin removal' : 'Remove plugin'");
     expect(pluginsPage).toContain('purgeData: props.plugin.removalPurgeData === true');
     expect(app).toContain('function PluginConfigEditor');
@@ -4764,7 +4768,8 @@ describe('operator console', () => {
     const repoRoot = makeTempDir();
     const config = loadOperatorConsoleConfig({ repoRoot, env: consoleEnv() });
     const operations = {
-      abandonPluginRemovalConsumer: vi.fn(async (input: unknown) => ({ kind: 'updated', input }))
+      abandonPluginRemovalConsumer: vi.fn(async (input: unknown) => ({ kind: 'updated', input })),
+      abandonPluginRemovalConsumers: vi.fn(async (input: unknown) => ({ kind: 'updated', input }))
     };
     const server = createOperatorConsoleServer({
       config,
@@ -4792,12 +4797,35 @@ describe('operator console', () => {
       headers,
       payload: { ...input, confirmation: 'CONFIRM' }
     });
+    const batchInput = {
+      pluginId: 'vendor.removing',
+      consumers: [
+        { consumerKey: 'account-runtime:binding-a', processInstanceId: 'process-old' },
+        { consumerKey: 'account-runtime:binding-a', processInstanceId: 'process-older' }
+      ]
+    };
+    const batchPreviewOnly = await server.inject({
+      method: 'POST',
+      url: '/api/v1/plugins/removal/abandon-batch',
+      headers,
+      payload: batchInput
+    });
+    const batchConfirmed = await server.inject({
+      method: 'POST',
+      url: '/api/v1/plugins/removal/abandon-batch',
+      headers,
+      payload: { ...batchInput, confirmation: 'CONFIRM' }
+    });
     await server.close();
 
     expect(previewOnly.statusCode).toBe(400);
     expect(confirmed.statusCode).toBe(200);
     expect(operations.abandonPluginRemovalConsumer).toHaveBeenCalledOnce();
     expect(operations.abandonPluginRemovalConsumer).toHaveBeenCalledWith(input);
+    expect(batchPreviewOnly.statusCode).toBe(400);
+    expect(batchConfirmed.statusCode).toBe(200);
+    expect(operations.abandonPluginRemovalConsumers).toHaveBeenCalledOnce();
+    expect(operations.abandonPluginRemovalConsumers).toHaveBeenCalledWith(batchInput);
   });
 
   it('routes generic operator-console actions through the operations service', async () => {
