@@ -10,6 +10,7 @@ import {
 } from '../../../../src/platform/pluginRuntime/runtime/pluginDatabase';
 import type { PluginRuntimeContext } from '../../../../src/platform/pluginRuntime/runtime/pluginRuntimeContext';
 import type { PluginJobEvent } from '../../../../src/platform/pluginRuntime/types';
+import type { PluginParticipantChangeEvent } from '../../../../src/platform/pluginRuntime/types';
 import {
   parseEventsConfig,
   type EventProfile
@@ -21,18 +22,23 @@ import {
   eventsDatabases,
   eventsManifest
 } from '../../../../src/plugins/official/community-events/manifest';
+import { wakeStartTimeAgreementForParticipant } from '../../../../src/plugins/official/community-events/hooks';
 import { materializeEventLifecycle } from '../../../../src/plugins/official/community-events/materialize';
 import {
   handleEventStartTimeAgreementJob
 } from '../../../../src/plugins/official/community-events/startTimeAgreement';
 import {
+  claimEventStartTimeAgreement,
   createEventStartTimeAgreement,
-  getEventStartTimeAgreement
+  getEventStartTimeAgreement,
+  saveClaimedEventStartTimeAgreement,
+  wakeEventStartTimeAgreementForParticipant
 } from '../../../../src/plugins/official/community-events/startTimeAgreementStore';
 import {
   eventsDatabase,
   getEvent,
   insertEvent,
+  skipEventWeatherDelivery,
   type NewStoredEventRecord,
   type StoredEventRecord
 } from '../../../../src/plugins/official/community-events/store';
@@ -45,6 +51,7 @@ import {
   type PollAssistantEnsurePollInput
 } from '../../../../src/plugins/official/poll-assistant/serviceApi';
 import { runtimeContext as baseRuntimeContext } from './testUtils';
+import { identityAddressResolution } from '../../../identityAddressTestDouble';
 
 describe('Community Events start-time agreement', () => {
   const roots: string[] = [];
@@ -81,7 +88,7 @@ describe('Community Events start-time agreement', () => {
     expect(enabledProfile.questions.find((question) => question.key === 'startTime')?.required).toBe(false);
   });
 
-  it('keeps an omitted-time event active through local end-of-day and exports it as tentative all-day without weather', () => {
+  it('keeps an omitted-time event active through local end-of-day and schedules its weather forecast', () => {
     const profile = startTimeAgreementProfile('named', true);
     const materialized = materializeEventLifecycle({
       profile,
@@ -126,7 +133,198 @@ describe('Community Events start-time agreement', () => {
       event,
       profile,
       now: new Date('2026-08-22T10:00:00.000Z')
-    })).toEqual([]);
+    })).toEqual([expect.objectContaining({
+      jobName: EVENTS_JOBS.weatherForecast,
+      payload: expect.objectContaining({
+        eventId: event.id,
+        deliveryKind: 'forecast.poll-close'
+      })
+    })]);
+  });
+
+  it('keeps Poll Assistant paused until a due creation-time forecast is terminal', async () => {
+    vi.useFakeTimers();
+    const now = new Date('2026-08-22T10:00:00.000Z');
+    vi.setSystemTime(now);
+    const profile = startTimeAgreementProfile('named', true);
+    const config = parseEventsConfig({
+      enabled: true,
+      timezone: 'Europe/Lisbon',
+      eventProfiles: [profile]
+    });
+    const rootDir = await mkdtemp(path.join(os.tmpdir(), 'community-events-start-time-gates-'));
+    roots.push(rootDir);
+    const registry = await database(rootDir);
+    registries.push(registry);
+    const db = eventsDatabase(registry);
+    const event = dateOnlyEventRecord();
+    event.closeAt = '2026-08-22T09:00:00.000Z';
+    event.eventLocation = {
+      source: 'question',
+      displayLabel: 'Praia da Califórnia',
+      resolvedLabel: 'Praia da Califórnia, Sesimbra',
+      latitude: 38.4437,
+      longitude: -9.1011,
+      timezone: 'Europe/Lisbon',
+      query: 'Praia da Califórnia',
+      provider: 'nominatim'
+    };
+    insertEvent(db, event);
+    createEventStartTimeAgreement(db, {
+      eventId: event.id,
+      profile,
+      createdAt: now.toISOString()
+    });
+    const serviceCall = vi.fn();
+    const context = startTimeRuntimeContext(registry, config, serviceCall, []);
+
+    const weatherActions = await handleEventStartTimeAgreementJob(context, startTimeJob(event.id));
+
+    expect(weatherActions[0]).toMatchObject({
+      type: 'plugin.enqueueJob',
+      jobName: EVENTS_JOBS.weatherForecast,
+      abortBatchOnFailure: true
+    });
+    expect(serviceCall).not.toHaveBeenCalled();
+    expect(getEventStartTimeAgreement(db, event.id)).toMatchObject({
+      status: 'pending_subgroup',
+      lastError: 'waiting_for_weather'
+    });
+
+    skipEventWeatherDelivery(db, {
+      eventId: event.id,
+      eventUpdatedAt: event.updatedAt,
+      kind: 'forecast.poll-close',
+      scheduleKind: 'poll-close',
+      scheduledAt: event.closeAt,
+      reason: 'terminal-test-skip',
+      skippedAt: now.toISOString()
+    });
+    vi.setSystemTime(new Date('2026-08-22T10:00:30.000Z'));
+    await handleEventStartTimeAgreementJob(context, startTimeJob(event.id));
+
+    expect(getEventStartTimeAgreement(db, event.id)).toMatchObject({
+      status: 'pending_subgroup',
+      nextRunAt: '2026-08-22T23:00:00.000Z',
+      lastError: 'waiting_for_participant'
+    });
+  });
+
+  it('waits without starting a ballot when no other participant is present and fails closed on the event day', async () => {
+    vi.useFakeTimers();
+    const now = new Date('2026-08-22T10:00:00.000Z');
+    vi.setSystemTime(now);
+    const profile = startTimeAgreementProfile('named');
+    const config = parseEventsConfig({ enabled: true, timezone: 'Europe/Lisbon', eventProfiles: [profile] });
+    const rootDir = await mkdtemp(path.join(os.tmpdir(), 'community-events-start-time-participant-'));
+    roots.push(rootDir);
+    const registry = await database(rootDir);
+    registries.push(registry);
+    const db = eventsDatabase(registry);
+    const event = dateOnlyEventRecord();
+    insertEvent(db, event);
+    createEventStartTimeAgreement(db, { eventId: event.id, profile, createdAt: now.toISOString() });
+    const serviceCall = vi.fn();
+    const context = startTimeRuntimeContext(registry, config, serviceCall, ['bot@c.us', 'diogo@c.us']);
+
+    await handleEventStartTimeAgreementJob(context, startTimeJob(event.id));
+
+    expect(serviceCall).not.toHaveBeenCalled();
+    expect(getEventStartTimeAgreement(db, event.id)).toMatchObject({
+      status: 'pending_subgroup',
+      nextRunAt: '2026-08-22T23:00:00.000Z',
+      lastError: 'waiting_for_participant'
+    });
+
+    vi.setSystemTime(new Date('2026-08-22T23:00:00.000Z'));
+    const actions = await handleEventStartTimeAgreementJob(context, startTimeJob(event.id));
+
+    expect(getEventStartTimeAgreement(db, event.id)).toMatchObject({
+      status: 'blocked',
+      lastError: 'event_day_arrived_without_time'
+    });
+    expect(actions).toContainEqual(expect.objectContaining({
+      type: 'message.sendText',
+      chatId: 'diogo@c.us',
+      text: expect.stringContaining(`/event edit ${event.id}`)
+    }));
+    expect(serviceCall).toHaveBeenCalledTimes(4);
+    expect(serviceCall.mock.calls.every(([request]) => request.method === 'cancelPoll')).toBe(true);
+  });
+
+  it('durably wakes participant readiness when a non-bot, non-organizer member joins', async () => {
+    vi.useFakeTimers();
+    const now = new Date('2026-08-22T10:00:00.000Z');
+    vi.setSystemTime(now);
+    const profile = startTimeAgreementProfile('named');
+    const config = parseEventsConfig({ enabled: true, timezone: 'Europe/Lisbon', eventProfiles: [profile] });
+    const rootDir = await mkdtemp(path.join(os.tmpdir(), 'community-events-start-time-wakeup-'));
+    roots.push(rootDir);
+    const registry = await database(rootDir);
+    registries.push(registry);
+    const db = eventsDatabase(registry);
+    const event = dateOnlyEventRecord();
+    insertEvent(db, event);
+    createEventStartTimeAgreement(db, { eventId: event.id, profile, createdAt: now.toISOString() });
+    const context = startTimeRuntimeContext(registry, config, vi.fn(), []);
+    await handleEventStartTimeAgreementJob(context, startTimeJob(event.id));
+    const joinedAt = new Date('2026-08-22T10:05:00.000Z');
+
+    const actions = wakeStartTimeAgreementForParticipant(context, {
+      pluginId: EVENTS_PLUGIN_ID,
+      scopeId: event.scopeId,
+      groupId: event.groupId,
+      groupWid: event.groupWid,
+      receivedAt: joinedAt,
+      eventId: 'participant-event-1',
+      chatId: event.subgroupChatId!,
+      occurredAt: joinedAt,
+      affectedIdentities: [{
+        identityId: 'identity-guest',
+        sourceWid: 'guest@c.us',
+        deliveryChatId: 'guest@c.us',
+        canonicalWid: 'guest@c.us',
+        mentionWid: 'guest@c.us',
+        addressBookWid: 'guest@c.us'
+      }],
+      botIdentityIds: ['identity-bot'],
+      action: 'join'
+    } satisfies PluginParticipantChangeEvent);
+
+    expect(actions[0]).toMatchObject({
+      type: 'plugin.enqueueJob',
+      jobName: EVENTS_JOBS.startTimeAgreement,
+      runAt: joinedAt,
+      payload: { eventId: event.id }
+    });
+    expect(getEventStartTimeAgreement(db, event.id)?.nextRunAt).toBe(joinedAt.toISOString());
+  });
+
+  it('preserves a participant wake-up that races with an active readiness lease', async () => {
+    const now = new Date('2026-08-22T10:00:00.000Z');
+    const profile = startTimeAgreementProfile('named');
+    const rootDir = await mkdtemp(path.join(os.tmpdir(), 'community-events-start-time-wakeup-race-'));
+    roots.push(rootDir);
+    const registry = await database(rootDir);
+    registries.push(registry);
+    const db = eventsDatabase(registry);
+    const event = dateOnlyEventRecord();
+    insertEvent(db, event);
+    createEventStartTimeAgreement(db, { eventId: event.id, profile, createdAt: now.toISOString() });
+    const claimed = claimEventStartTimeAgreement(db, { eventId: event.id, now });
+    expect(claimed?.leaseToken).toBeTruthy();
+    const joinedAt = new Date(now.getTime() + 1_000);
+
+    wakeEventStartTimeAgreementForParticipant(db, {
+      eventId: event.id,
+      wokenAt: joinedAt.toISOString()
+    });
+    saveClaimedEventStartTimeAgreement(db, claimed!, {
+      now,
+      nextRunAt: new Date('2026-08-22T23:00:00.000Z')
+    });
+
+    expect(getEventStartTimeAgreement(db, event.id)?.nextRunAt).toBe(joinedAt.toISOString());
   });
 
   it('opens the first participant round as a private rolling-electorate ballot with configured disclosure and bot tiebreaking', async () => {
@@ -171,9 +369,6 @@ describe('Community Events start-time agreement', () => {
     });
     const context = startTimeRuntimeContext(registry, config, serviceCall);
     const job = startTimeJob(event.id);
-
-    await handleEventStartTimeAgreementJob(context, job);
-    expect(getEventStartTimeAgreement(db, event.id)?.status).toBe('band_pending');
 
     await handleEventStartTimeAgreementJob(context, job);
     expect(getEventStartTimeAgreement(db, event.id)).toMatchObject({
@@ -291,6 +486,52 @@ describe('Community Events start-time agreement', () => {
       chatId: 'event-subgroup@g.us'
     }));
   });
+
+  it('applies an agreed time to an event that never had an attendance poll', async () => {
+    vi.useFakeTimers();
+    const now = new Date('2026-08-22T10:00:00.000Z');
+    vi.setSystemTime(now);
+    const profile = startTimeAgreementProfile('named');
+    const config = parseEventsConfig({
+      enabled: true,
+      timezone: 'Europe/Lisbon',
+      eventProfiles: [profile]
+    });
+    const rootDir = await mkdtemp(path.join(os.tmpdir(), 'community-events-start-time-no-poll-'));
+    roots.push(rootDir);
+    const registry = await database(rootDir);
+    registries.push(registry);
+    const db = eventsDatabase(registry);
+    const event = dateOnlyEventRecord();
+    event.pollQuestion = undefined;
+    event.pollOptions = [];
+    insertEvent(db, event);
+    createEventStartTimeAgreement(db, { eventId: event.id, profile, createdAt: now.toISOString() });
+    db.run(
+      `UPDATE event_start_time_agreements
+          SET status = 'applying', winning_band = 'afternoon', resolved_local_time = '15:00',
+              resolved_at = ?, next_run_at = ?
+        WHERE event_id = ?`,
+      now.toISOString(),
+      now.toISOString(),
+      event.id
+    );
+
+    const actions = await handleEventStartTimeAgreementJob(
+      startTimeRuntimeContext(registry, config, vi.fn()),
+      startTimeJob(event.id)
+    );
+    const updated = getEvent(db, event.id);
+
+    expect(getEventStartTimeAgreement(db, event.id)?.status).toBe('applied');
+    expect(updated?.localTime).toBe('15:00');
+    expect(updated?.pollQuestion).toBeUndefined();
+    expect(updated?.pollOptions).toEqual([]);
+    expect(actions).toContainEqual(expect.objectContaining({
+      type: 'message.sendText',
+      chatId: 'event-subgroup@g.us'
+    }));
+  });
 });
 
 function startTimeAgreementProfile(
@@ -335,7 +576,8 @@ async function database(rootDir: string): Promise<PluginDatabaseRegistry> {
 function startTimeRuntimeContext(
   registry: PluginDatabaseRegistry,
   config: ReturnType<typeof parseEventsConfig>,
-  serviceCall: ReturnType<typeof vi.fn>
+  serviceCall: ReturnType<typeof vi.fn>,
+  participantWids: string[] = ['bot@c.us', 'participant@c.us']
 ): PluginRuntimeContext {
   return {
     ...baseRuntimeContext({
@@ -344,6 +586,29 @@ function startTimeRuntimeContext(
       configFor: vi.fn().mockResolvedValue(config)
     }),
     databases: registry,
+    getAuthoritativeGroupParticipantSnapshot: vi.fn().mockResolvedValue({
+      participants: participantWids.map((wid) => ({ wid, isAdmin: false, isSuperAdmin: false })),
+      providerId: 'whatsmeow',
+      observedAt: new Date(),
+      botWid: 'bot@c.us'
+    }),
+    resolveIdentityAddress: vi.fn(async (wid: string) => identityAddressResolution(
+      wid,
+      [wid],
+      wid,
+      undefined,
+      wid === 'bot@c.us'
+        ? 'identity-bot'
+        : wid === 'diogo@c.us'
+          ? 'identity-diogo'
+          : `identity-${wid}`
+    )),
+    resolveStableIdentityById: vi.fn(async (identityId: string) => {
+      if (identityId !== 'identity-diogo') {
+        throw new Error(`Unknown identity ${identityId}`);
+      }
+      return identityAddressResolution('diogo@c.us', ['diogo@c.us'], 'diogo@c.us', 'Diogo Batista', identityId);
+    }),
     services: {
       call: <Output = unknown>(request: PluginServiceCallInput): Promise<Output> =>
         serviceCall(request) as Promise<Output>

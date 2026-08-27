@@ -123,6 +123,7 @@
   "official.community-events.startTimeAgreement.band.evening": "Noite",
   "official.community-events.startTimeAgreement.applied": "Hora de inicio acordada: {time}. Atualizei o grupo do evento e o calendario.",
   "official.community-events.startTimeAgreement.manualRequired": "Nenhuma das horas candidatas configuradas ainda esta no futuro na data do evento. Escolhe qualquer hora futura nessa data com /event edit {eventId}.",
+  "official.community-events.startTimeAgreement.eventDayManualRequired": "O dia do evento chegou antes de ter sido acordada uma hora de inicio, por isso nao vou abrir nem continuar votacoes de hora. Escolhe tu a hora com /event edit {eventId}.",
   "official.community-events.startTimeAgreement.blocked": "Nao foi possivel concluir automaticamente o acordo da hora de inicio. Escolhe a hora com /event edit {eventId}.",
   "official.community-events.update.startedPrivate": "Enviei-te uma mensagem privada para atualizar este evento.",
   "official.community-events.update.startedInGroupFallback": "Nao consegui enviar-te mensagem privada, por isso iniciei a atualizacao do evento aqui.",

@@ -977,7 +977,7 @@
       ],
       "versions": [
         {
-          "version": "0.12.0",
+          "version": "0.12.1",
           "coreApiRange": ">=0.2.0",
           "dataVersion": "15",
           "source": {
@@ -1122,6 +1122,7 @@
           },
           "eventSubscriptions": [
             "message",
+            "participant.change",
             "poll.vote",
             "plugin.job",
             "group.dismantled"
