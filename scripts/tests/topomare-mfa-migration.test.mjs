@@ -8,6 +8,8 @@ import {
 const exact = {
   receiptExists: true,
   rateExists: true,
+  purposeConstraintDefinition:
+    "CHECK ((purpose = ANY (ARRAY['TOPOMARE_LOGIN_OTP'::text, 'TOPOMARE_PASSWORD_RECOVERY_OTP'::text])))",
   receiptColumns: [
     'id', 'whatsAppAccountId', 'purpose', 'fingerprintKeyNamespace',
     'fingerprintKeyId', 'challengeHmac', 'recipientHmac', 'payloadHmac',
@@ -59,10 +61,19 @@ const exact = {
 test('classifies only absent or exact MFA schema as deployable', () => {
   const absent = Object.fromEntries(Object.keys(exact).map((key) => [
     key,
-    key.endsWith('Exists') ? false : []
+    key.endsWith('Exists') ? false : key === 'purposeConstraintDefinition' ? '' : []
   ]));
   assert.equal(classifyTopomareMfaMigrationState(absent), 'absent');
   assert.equal(classifyTopomareMfaMigrationState(exact), 'exact-present');
+  assert.equal(classifyTopomareMfaMigrationState({
+    ...exact,
+    purposeConstraintDefinition: "CHECK ((purpose = 'TOPOMARE_LOGIN_OTP'::text))"
+  }), 'exact-login-only');
+  assert.equal(classifyTopomareMfaMigrationState({
+    ...exact,
+    purposeConstraintDefinition:
+      "CHECK ((purpose = ANY (ARRAY['TOPOMARE_LOGIN_OTP'::text, 'TOPOMARE_PASSWORD_RECOVERY_OTP'::text, 'UNREVIEWED'::text])))"
+  }), 'drift');
   assert.equal(classifyTopomareMfaMigrationState({
     ...exact,
     receiptConstraints: exact.receiptConstraints.slice(1)
@@ -72,6 +83,10 @@ test('classifies only absent or exact MFA schema as deployable', () => {
 test('binds the reviewed migration digest and current state into the plan', () => {
   const plan = buildTopomareMfaMigrationPlan('a'.repeat(64), 'absent');
   assert.equal(plan.plannedOutcome, 'applied');
+  assert.deepEqual(plan.migrationNames, [
+    '20260821010000_topomare_mfa_whatsapp_delivery',
+    '20260827010000_topomare_mfa_password_recovery_purpose'
+  ]);
   assert.match(plan.planSha256, /^[a-f0-9]{64}$/u);
   assert.throws(
     () => buildTopomareMfaMigrationPlan('a'.repeat(64), 'drift'),

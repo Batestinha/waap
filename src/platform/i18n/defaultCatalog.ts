@@ -7,6 +7,7 @@ export const CORE_EN_MESSAGES: MessageCatalog = {
   'router.notAuthorized': 'Not authorized.',
   'router.commandFailed': 'Command failed. Check the bot logs for details.',
   'mfa.topomareLoginOtp': 'Topomare sign-in code: {code}\n\nIt expires in 5 minutes. If you did not request this code, ignore this message.',
+  'mfa.topomarePasswordRecoveryOtp': 'Topomare password recovery code: {code}\n\nIt expires in 5 minutes. If you did not request this code, ignore this message.',
   'cancel.cancelled': 'Cancelled active work.',
   'cancel.nothing': 'Nothing active to cancel.',
 
@@ -441,4 +442,9 @@ export const CORE_EN_MESSAGES: MessageCatalog = {
   'language.reloadedAllForLocale': 'Reloaded all runtime language catalogs. Locale-specific reload for {locale} is not supported; active locales: {locales}.',
   'language.reloadFailed': 'Language catalog reload failed: {reason}. Previous runtime catalogs were preserved.',
   'language.builtInSource': 'built-in'
+};
+
+export const CORE_PT_PT_SECURITY_MESSAGES: MessageCatalog = {
+  'mfa.topomareLoginOtp': 'Código de início de sessão no Topomare: {code}\n\nExpira dentro de 5 minutos. Se não pediste este código, ignora esta mensagem.',
+  'mfa.topomarePasswordRecoveryOtp': 'Código de recuperação da palavra-passe do Topomare: {code}\n\nExpira dentro de 5 minutos. Se não pediste este código, ignora esta mensagem.'
 };

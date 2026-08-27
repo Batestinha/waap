@@ -21,8 +21,12 @@ import {
 import {
   TOPOMARE_MFA_WHATSAPP_BODY_LIMIT_BYTES,
   TOPOMARE_MFA_WHATSAPP_PATH,
+  TOPOMARE_MFA_WHATSAPP_PURPOSE,
+  TOPOMARE_PASSWORD_RECOVERY_WHATSAPP_PATH,
+  TOPOMARE_PASSWORD_RECOVERY_WHATSAPP_PURPOSE,
   TopomareMfaWhatsappAuthenticationError,
   TopomareMfaWhatsappHttpError,
+  type TopomareMfaWhatsappPurpose,
   type TopomareMfaWhatsappService
 } from '../../platform/integrations/topomareMfaWhatsapp/service';
 import {
@@ -194,53 +198,69 @@ function registerTopomareMfaWhatsappRoute(
       return reply.code(503).send({ error: 'service_unavailable' });
     });
 
-    mfaRoutes.post(TOPOMARE_MFA_WHATSAPP_PATH, {
-      bodyLimit: TOPOMARE_MFA_WHATSAPP_BODY_LIMIT_BYTES,
-      onRequest: async (request) => {
-        const requestDeadlineMs = service.beginRequestDeadline();
-        requestDeadlines.set(request, requestDeadlineMs);
-        service.authenticate(exactRawHeader(request, 'authorization'));
-        authenticatedRequests.add(request);
-        service.releaseReadiness();
-        if (
-          !transportReady
-          || !await service.transportReadyBeforeDeadline(transportReady, requestDeadlineMs)
-        ) {
-          throw new TopomareMfaWhatsappHttpError(503, 'service_unavailable');
-        }
-        const contentType = exactRawHeader(request, 'content-type');
-        if (
-          typeof contentType !== 'string'
-          || !/^application\/json(?:\s*;\s*charset=utf-8)?$/iu.test(contentType)
-        ) {
-          throw new TopomareMfaWhatsappHttpError(415, 'unsupported_media_type');
-        }
-        if (exactRawHeader(request, 'idempotency-key') === undefined) {
-          throw new TopomareMfaWhatsappHttpError(400, 'invalid_request');
-        }
-        const contentLength = request.headers['content-length'];
-        if (contentLength !== undefined) {
-          if (typeof contentLength !== 'string' || !/^(?:0|[1-9][0-9]*)$/u.test(contentLength)) {
+    const deliveryRoutes: ReadonlyArray<{
+      path: string;
+      purpose: TopomareMfaWhatsappPurpose;
+    }> = [
+      { path: TOPOMARE_MFA_WHATSAPP_PATH, purpose: TOPOMARE_MFA_WHATSAPP_PURPOSE },
+      {
+        path: TOPOMARE_PASSWORD_RECOVERY_WHATSAPP_PATH,
+        purpose: TOPOMARE_PASSWORD_RECOVERY_WHATSAPP_PURPOSE
+      }
+    ];
+    for (const deliveryRoute of deliveryRoutes) {
+      mfaRoutes.post(deliveryRoute.path, {
+        bodyLimit: TOPOMARE_MFA_WHATSAPP_BODY_LIMIT_BYTES,
+        onRequest: async (request) => {
+          const requestDeadlineMs = service.beginRequestDeadline();
+          requestDeadlines.set(request, requestDeadlineMs);
+          service.authenticate(exactRawHeader(request, 'authorization'));
+          authenticatedRequests.add(request);
+          service.releaseReadiness();
+          if (
+            !transportReady
+            || !await service.transportReadyBeforeDeadline(transportReady, requestDeadlineMs)
+          ) {
+            throw new TopomareMfaWhatsappHttpError(503, 'service_unavailable');
+          }
+          const contentType = exactRawHeader(request, 'content-type');
+          if (
+            typeof contentType !== 'string'
+            || !/^application\/json(?:\s*;\s*charset=utf-8)?$/iu.test(contentType)
+          ) {
+            throw new TopomareMfaWhatsappHttpError(415, 'unsupported_media_type');
+          }
+          if (exactRawHeader(request, 'idempotency-key') === undefined) {
             throw new TopomareMfaWhatsappHttpError(400, 'invalid_request');
           }
-          if (Number(contentLength) > TOPOMARE_MFA_WHATSAPP_BODY_LIMIT_BYTES) {
-            throw new TopomareMfaWhatsappHttpError(413, 'payload_too_large');
+          const contentLength = request.headers['content-length'];
+          if (contentLength !== undefined) {
+            if (
+              typeof contentLength !== 'string'
+              || !/^(?:0|[1-9][0-9]*)$/u.test(contentLength)
+            ) {
+              throw new TopomareMfaWhatsappHttpError(400, 'invalid_request');
+            }
+            if (Number(contentLength) > TOPOMARE_MFA_WHATSAPP_BODY_LIMIT_BYTES) {
+              throw new TopomareMfaWhatsappHttpError(413, 'payload_too_large');
+            }
           }
         }
-      }
-    }, async (request, reply) => {
-      serviceOwnedRequests.add(request);
-      const requestDeadlineMs = requestDeadlines.get(request);
-      if (requestDeadlineMs === undefined) {
-        throw new TopomareMfaWhatsappHttpError(503, 'service_unavailable');
-      }
-      await service.process(
-        request.body,
-        exactRawHeader(request, 'idempotency-key'),
-        requestDeadlineMs
-      );
-      return reply.code(204).send();
-    });
+      }, async (request, reply) => {
+        serviceOwnedRequests.add(request);
+        const requestDeadlineMs = requestDeadlines.get(request);
+        if (requestDeadlineMs === undefined) {
+          throw new TopomareMfaWhatsappHttpError(503, 'service_unavailable');
+        }
+        await service.process(
+          request.body,
+          exactRawHeader(request, 'idempotency-key'),
+          requestDeadlineMs,
+          deliveryRoute.purpose
+        );
+        return reply.code(204).send();
+      });
+    }
 
     mfaRoutes.get(TOPOMARE_MFA_RUNTIME_READINESS_PATH, async (request, reply) => {
       if (request.headers.host !== TOPOMARE_MFA_RUNTIME_READINESS_HOST) {

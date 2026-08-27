@@ -2,7 +2,11 @@ import { Prisma, type PrismaClient } from '@prisma/client';
 import type { AuditLogger } from '../audit/auditLog';
 import { PrismaAuditLogger } from '../audit/auditLog';
 import { IdentityAddressService } from '../identity/identityAddressService';
-import { CORE_EN_MESSAGES, CORE_MESSAGE_NAMESPACE } from './defaultCatalog';
+import {
+  CORE_EN_MESSAGES,
+  CORE_MESSAGE_NAMESPACE,
+  CORE_PT_PT_SECURITY_MESSAGES
+} from './defaultCatalog';
 import { localeFallbacks, normalizeLocale } from './locale';
 import { readLanguagePackDirectory } from './languagePackLoader';
 import { readyNaturalDateParserForLocale } from '../naturalDate/chronoLocale';
@@ -95,9 +99,14 @@ export class I18nService {
     this.audit = options.audit ?? (options.db ? new PrismaAuditLogger(options.db) : undefined);
     this.identityAddresses = options.db ? new IdentityAddressService(options.db) : undefined;
     this.defaultCatalogs.push({
-      locale: this.defaultLocale,
+      locale: 'en',
       namespace: CORE_MESSAGE_NAMESPACE,
       catalog: CORE_EN_MESSAGES
+    });
+    this.defaultCatalogs.push({
+      locale: 'pt-PT',
+      namespace: CORE_MESSAGE_NAMESPACE,
+      catalog: CORE_PT_PT_SECURITY_MESSAGES
     });
     this.registerDefaults();
   }
@@ -821,7 +830,10 @@ export class I18nService {
     for (const entry of this.defaultCatalogs) {
       this.registerScopedCatalog(GLOBAL_LANGUAGE_PACK_SCOPE, entry.locale, entry.namespace, entry.catalog);
       if (entry.locale === this.defaultLocale) {
-        this.installedLocaleNamesByScopeLocale.set(scopedLocaleKey(GLOBAL_LANGUAGE_PACK_SCOPE, this.defaultLocale), 'English');
+        this.installedLocaleNamesByScopeLocale.set(
+          scopedLocaleKey(GLOBAL_LANGUAGE_PACK_SCOPE, this.defaultLocale),
+          entry.locale === 'en' ? 'English' : 'Português (Portugal)'
+        );
       }
     }
   }

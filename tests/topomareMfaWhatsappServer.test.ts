@@ -7,6 +7,9 @@ import {
 } from '../src/platform/integrations/topomareMfaWhatsapp/releaseReceipt';
 import {
   TOPOMARE_MFA_WHATSAPP_PATH,
+  TOPOMARE_MFA_WHATSAPP_PURPOSE,
+  TOPOMARE_PASSWORD_RECOVERY_WHATSAPP_PATH,
+  TOPOMARE_PASSWORD_RECOVERY_WHATSAPP_PURPOSE,
   TopomareMfaWhatsappAuthenticationError,
   TopomareMfaWhatsappHttpError,
   type TopomareMfaWhatsappService
@@ -56,7 +59,38 @@ describe('account-runtime Topomare MFA WhatsApp route', () => {
     expect(receiver.process).toHaveBeenCalledWith(
       payload,
       'a'.repeat(43),
-      expect.any(Number)
+      expect.any(Number),
+      TOPOMARE_MFA_WHATSAPP_PURPOSE
+    );
+  });
+
+  it('binds password recovery payloads to the recovery route and idempotency format', async () => {
+    const receiver = receiverStub();
+    const server = mfaServer(receiver.service);
+    const payload = {
+      ...requestBody(),
+      purpose: TOPOMARE_PASSWORD_RECOVERY_WHATSAPP_PURPOSE,
+      locale: 'pt-PT'
+    };
+
+    const response = await server.inject({
+      method: 'POST',
+      url: TOPOMARE_PASSWORD_RECOVERY_WHATSAPP_PATH,
+      headers: {
+        authorization: 'Bearer dedicated-receiver-token',
+        'idempotency-key': `password-recovery-${'a'.repeat(43)}`,
+        'content-type': 'application/json'
+      },
+      payload
+    });
+    await server.close();
+
+    expect(response.statusCode).toBe(204);
+    expect(receiver.process).toHaveBeenCalledWith(
+      payload,
+      `password-recovery-${'a'.repeat(43)}`,
+      expect.any(Number),
+      TOPOMARE_PASSWORD_RECOVERY_WHATSAPP_PURPOSE
     );
   });
 
@@ -408,8 +442,9 @@ function receiverStub(options: {
 
 function requestBody() {
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     purpose: 'TOPOMARE_LOGIN_OTP',
+    locale: 'en',
     recipient: '+351900000001',
     code: '01234567',
     expiresInSeconds: 300

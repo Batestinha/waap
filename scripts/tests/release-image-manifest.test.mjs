@@ -640,7 +640,7 @@ test('emits only an exact account-scoped Topomare MFA release receipt and Compos
   assert.equal(receipt.version, '7.4.2');
   assert.equal(receipt.readinessPath, '/.well-known/topomare-mfa-runtime-readiness');
   assert.equal(
-    receipt.componentEvidence.deliveryUrl,
+    receipt.componentEvidence.deliveryRoutes[0].deliveryUrl,
     'https://mfa-delivery.internal.topomare.de:8443/v1/whatsapp/topomare-login-otp'
   );
   assert.equal(receipt.componentEvidence.imageManifestSha256, receipt.artifactSha256);
@@ -670,11 +670,21 @@ test('emits only an exact account-scoped Topomare MFA release receipt and Compos
     fingerprintKeyFile: '/run/wabp-topomare-mfa/fingerprint-key',
     fingerprintKeyId,
     fingerprintKeyNamespace,
-    idempotencyKeyFormat: 'base64url-43',
-    path: '/v1/whatsapp/topomare-login-otp',
-    purpose: 'TOPOMARE_LOGIN_OTP',
+    acceptedLocales: ['pt-PT', 'en'],
+    deliveryRoutes: [
+      {
+        idempotencyKeyFormat: 'base64url-43',
+        path: '/v1/whatsapp/topomare-login-otp',
+        purpose: 'TOPOMARE_LOGIN_OTP'
+      },
+      {
+        idempotencyKeyFormat: 'password-recovery-plus-base64url-43',
+        path: '/v1/whatsapp/topomare-password-recovery-otp',
+        purpose: 'TOPOMARE_PASSWORD_RECOVERY_OTP'
+      }
+    ],
     rateLimits: { account: 60, recipient: 5, windowSeconds: 600 },
-    requestSchemaVersion: 1,
+    requestSchemaVersion: 2,
     runtimeReceiptFile: '/run/wabp-topomare-mfa/runtime-release-receipt.json',
     runtimeBindingId: 'binding-a',
     secretOwnerUid: process.getuid?.() ?? 1_000,

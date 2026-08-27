@@ -13,6 +13,19 @@ const USER_IDENTITY_ID = 'identity-user';
 const MEMBER_IDENTITY_ID = 'identity-member';
 
 describe('I18nService', () => {
+  it('ships login and recovery OTP messages in both Hub locales', () => {
+    const i18n = new I18nService();
+
+    expect(i18n.translator('en')(
+      'core.mfa.topomarePasswordRecoveryOtp',
+      { code: '01234567' }
+    )).toContain('Topomare password recovery code: 01234567');
+    expect(i18n.translator('pt-PT')(
+      'core.mfa.topomareLoginOtp',
+      { code: '76543210' }
+    )).toContain('Código de início de sessão no Topomare: 76543210');
+  });
+
   it('installs a local language pack directory and uses its catalog', async () => {
     const db = createI18nDb();
     const sourcePath = await createLanguagePack({

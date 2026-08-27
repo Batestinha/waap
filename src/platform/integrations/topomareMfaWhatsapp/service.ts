@@ -24,21 +24,37 @@ import {
 } from './receiptStore';
 
 export const TOPOMARE_MFA_WHATSAPP_PATH = '/v1/whatsapp/topomare-login-otp';
+export const TOPOMARE_PASSWORD_RECOVERY_WHATSAPP_PATH =
+  '/v1/whatsapp/topomare-password-recovery-otp';
 export const TOPOMARE_MFA_WHATSAPP_BODY_LIMIT_BYTES = 1_024;
 export const TOPOMARE_MFA_WHATSAPP_PURPOSE = 'TOPOMARE_LOGIN_OTP' as const;
+export const TOPOMARE_PASSWORD_RECOVERY_WHATSAPP_PURPOSE =
+  'TOPOMARE_PASSWORD_RECOVERY_OTP' as const;
+export type TopomareMfaWhatsappPurpose =
+  | typeof TOPOMARE_MFA_WHATSAPP_PURPOSE
+  | typeof TOPOMARE_PASSWORD_RECOVERY_WHATSAPP_PURPOSE;
+export type TopomareMfaWhatsappLocale = 'pt-PT' | 'en';
 export const TOPOMARE_MFA_WHATSAPP_REQUEST_DEADLINE_MS = 4_500;
 export const TOPOMARE_MFA_WHATSAPP_MESSAGE_LIMIT_BYTES = 512;
 
-const IDEMPOTENCY_KEY_PATTERN = /^[A-Za-z0-9_-]{43}$/u;
+const LOGIN_IDEMPOTENCY_KEY_PATTERN = /^[A-Za-z0-9_-]{43}$/u;
+const RECOVERY_IDEMPOTENCY_KEY_PATTERN = /^password-recovery-[A-Za-z0-9_-]{43}$/u;
 const BEARER_TOKEN_PATTERN = /^[\x21-\x7e]{16,4096}$/u;
 const FINGERPRINT_KEY_PATTERN = /^[A-Za-z0-9_-]{43,128}$/u;
-const TOPOMARE_MFA_MESSAGE_KEY = 'core.mfa.topomareLoginOtp';
+const MESSAGE_KEYS: Record<TopomareMfaWhatsappPurpose, string> = {
+  TOPOMARE_LOGIN_OTP: 'core.mfa.topomareLoginOtp',
+  TOPOMARE_PASSWORD_RECOVERY_OTP: 'core.mfa.topomarePasswordRecoveryOtp'
+};
 const PROVIDER_MUTATION_RESERVE_MS = 750;
 const MINIMUM_PROVIDER_BUDGET_MS = 250;
 
 export const topomareMfaWhatsappRequestSchema = z.object({
-  schemaVersion: z.literal(1),
-  purpose: z.literal(TOPOMARE_MFA_WHATSAPP_PURPOSE),
+  schemaVersion: z.literal(2),
+  purpose: z.enum([
+    TOPOMARE_MFA_WHATSAPP_PURPOSE,
+    TOPOMARE_PASSWORD_RECOVERY_WHATSAPP_PURPOSE
+  ]),
+  locale: z.enum(['pt-PT', 'en']),
   recipient: z.string().regex(/^\+[1-9][0-9]{6,14}$/u),
   code: z.string().regex(/^[0-9]{8}$/u),
   expiresInSeconds: z.literal(300)
@@ -67,7 +83,7 @@ export interface TopomareMfaWhatsappServiceOptions {
   receipts: TopomareMfaWhatsappReceiptStore;
   identities: TopomareMfaWhatsappIdentityResolver;
   transport: TopomareMfaWhatsappTransport;
-  i18n: Pick<I18nService, 'translatorForIdentity'>;
+  i18n: Pick<I18nService, 'translator'>;
   audit: AuditLogger;
   releaseBinding: TopomareMfaReleaseBinding;
   now?: (() => Date) | undefined;
@@ -202,7 +218,8 @@ export class TopomareMfaWhatsappService {
   async process(
     body: unknown,
     idempotencyKeyHeader: string | string[] | undefined,
-    absoluteRequestDeadlineMs = this.beginRequestDeadline()
+    absoluteRequestDeadlineMs = this.beginRequestDeadline(),
+    expectedPurpose: TopomareMfaWhatsappPurpose = TOPOMARE_MFA_WHATSAPP_PURPOSE
   ): Promise<void> {
     const requestDeadlineMs = absoluteRequestDeadlineMs;
     const providerDeadlineMs = requestDeadlineMs - PROVIDER_MUTATION_RESERVE_MS;
@@ -219,10 +236,14 @@ export class TopomareMfaWhatsappService {
     );
     const requestResult = topomareMfaWhatsappRequestSchema.safeParse(body);
     const idempotencyKey = typeof idempotencyKeyHeader === 'string'
-      && IDEMPOTENCY_KEY_PATTERN.test(idempotencyKeyHeader)
+      && idempotencyPattern(expectedPurpose).test(idempotencyKeyHeader)
       ? idempotencyKeyHeader
       : undefined;
-    if (!requestResult.success || !idempotencyKey) {
+    if (
+      !requestResult.success
+      || requestResult.data.purpose !== expectedPurpose
+      || !idempotencyKey
+    ) {
       await this.auditBefore({ status: 'failed', failureCode: 'invalid_request' }, requestDeadlineMs);
       throw new TopomareMfaWhatsappHttpError(400, 'invalid_request');
     }
@@ -233,7 +254,7 @@ export class TopomareMfaWhatsappService {
     try {
       claim = await runBeforeDeadline(() => this.options.receipts.claim({
         whatsAppAccountId: this.whatsAppAccountId,
-        purpose: TOPOMARE_MFA_WHATSAPP_PURPOSE,
+        purpose: request.purpose,
         fingerprintKeyNamespace: this.options.config.fingerprintKeyNamespace,
         fingerprintKeyId: this.options.config.fingerprintKeyId,
         challengeHmac: fingerprints.challengeHmac,
@@ -354,15 +375,12 @@ export class TopomareMfaWhatsappService {
 
     let text: string;
     try {
-      const translate = await runBeforeDeadline(
-        () => this.options.i18n.translatorForIdentity(address.identityId),
-        providerDeadlineMs,
-        this.monotonicNow
-      );
-      text = translate(TOPOMARE_MFA_MESSAGE_KEY, { code: request.code });
+      const messageKey = MESSAGE_KEYS[request.purpose];
+      const translate = this.options.i18n.translator(request.locale);
+      text = translate(messageKey, { code: request.code });
       if (
         !text
-        || text === TOPOMARE_MFA_MESSAGE_KEY
+        || text === messageKey
         || occurrences(text, request.code) !== 1
         || Buffer.byteLength(text, 'utf8') > TOPOMARE_MFA_WHATSAPP_MESSAGE_LIMIT_BYTES
         || /[\0\r]/u.test(text)
@@ -401,7 +419,7 @@ export class TopomareMfaWhatsappService {
     try {
       result = await runBeforeDeadline(
         () => this.options.transport.sendText(address.deliveryChatId, text, {
-          idempotencyKey: `topomare-login-otp:v1:${fingerprints.challengeHmac}`,
+          idempotencyKey: `${providerIdempotencyPrefix(request.purpose)}:v2:${fingerprints.challengeHmac}`,
           requiredProviderId: 'whatsmeow',
           requiredRemoteChatId: address.deliveryChatId,
           waitForServerAck: true,
@@ -445,7 +463,7 @@ export class TopomareMfaWhatsappService {
       const providerReceiptHmac = this.hmac('provider-receipt', result.messageId);
       await runBeforeDeadline(() => this.options.receipts.complete({
         whatsAppAccountId: this.whatsAppAccountId,
-        purpose: TOPOMARE_MFA_WHATSAPP_PURPOSE,
+        purpose: request.purpose,
         challengeHmac: fingerprints.challengeHmac,
         payloadHmac: fingerprints.payloadHmac,
         claimToken: claim.claimToken,
@@ -474,11 +492,13 @@ export class TopomareMfaWhatsappService {
     idempotencyKey: string
   ): DeliveryFingerprints {
     return {
+      purpose: request.purpose,
       challengeHmac: this.hmac('challenge', idempotencyKey),
       recipientHmac: this.hmac('recipient', request.recipient),
       payloadHmac: this.hmac('payload', [
         request.schemaVersion,
         request.purpose,
+        request.locale,
         request.recipient,
         request.code,
         request.expiresInSeconds,
@@ -505,7 +525,7 @@ export class TopomareMfaWhatsappService {
   ): Promise<void> {
     await settleBeforeDeadline(() => this.options.receipts.fail({
       whatsAppAccountId: this.whatsAppAccountId,
-      purpose: TOPOMARE_MFA_WHATSAPP_PURPOSE,
+      purpose: fingerprints.purpose,
       challengeHmac: fingerprints.challengeHmac,
       payloadHmac: fingerprints.payloadHmac,
       claimToken,
@@ -528,6 +548,7 @@ export class TopomareMfaWhatsappService {
 
   private async audit(input: {
     status: string;
+    purpose?: TopomareMfaWhatsappPurpose | undefined;
     challengeHmac?: string | undefined;
     recipientHmac?: string | undefined;
     payloadHmac?: string | undefined;
@@ -540,7 +561,7 @@ export class TopomareMfaWhatsappService {
         ? 'topomare.mfaWhatsapp.delivered'
         : 'topomare.mfaWhatsapp.deliveryRejected',
       targetJson: {
-        purpose: TOPOMARE_MFA_WHATSAPP_PURPOSE,
+        purpose: input.purpose ?? 'UNRESOLVED',
         whatsAppAccountHmac: this.hmac('audit-whatsapp-account', this.whatsAppAccountId),
         whatsAppSessionHmac: this.hmac('audit-whatsapp-session', this.whatsAppSessionId),
         runtimeBindingHmac: this.hmac('audit-runtime-binding', this.runtimeBindingId),
@@ -562,11 +583,24 @@ export class TopomareMfaWhatsappService {
 }
 
 interface DeliveryFingerprints {
+  purpose: TopomareMfaWhatsappPurpose;
   challengeHmac: string;
   recipientHmac: string;
   payloadHmac: string;
   accountRateHmac: string;
   identityId?: string | undefined;
+}
+
+function idempotencyPattern(purpose: TopomareMfaWhatsappPurpose): RegExp {
+  return purpose === TOPOMARE_MFA_WHATSAPP_PURPOSE
+    ? LOGIN_IDEMPOTENCY_KEY_PATTERN
+    : RECOVERY_IDEMPOTENCY_KEY_PATTERN;
+}
+
+function providerIdempotencyPrefix(purpose: TopomareMfaWhatsappPurpose): string {
+  return purpose === TOPOMARE_MFA_WHATSAPP_PURPOSE
+    ? 'topomare-login-otp'
+    : 'topomare-password-recovery-otp';
 }
 
 function sha256(value: string): Buffer {

@@ -7,11 +7,14 @@ import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 import { PrismaClient } from '@prisma/client';
 
-const MIGRATION_NAME = '20260821010000_topomare_mfa_whatsapp_delivery';
-const MIGRATION_FILE = resolve(
+const MIGRATION_NAMES = [
+  '20260821010000_topomare_mfa_whatsapp_delivery',
+  '20260827010000_topomare_mfa_password_recovery_purpose'
+];
+const MIGRATION_FILES = MIGRATION_NAMES.map((name) => resolve(
   fileURLToPath(new URL('..', import.meta.url)),
-  `prisma/migrations/${MIGRATION_NAME}/migration.sql`
-);
+  `prisma/migrations/${name}/migration.sql`
+));
 const OPERATION = 'topomare-mfa-whatsapp-delivery-schema';
 
 const EXPECTED_RECEIPT_COLUMNS = [
@@ -65,6 +68,13 @@ const STATE_QUERY = `
   SELECT
     to_regclass('public."TopomareMfaWhatsappReceipt"') IS NOT NULL AS "receiptExists",
     to_regclass('public."TopomareMfaWhatsappRateWindow"') IS NOT NULL AS "rateExists",
+    COALESCE((
+      SELECT pg_get_constraintdef(purpose_constraint.oid)
+      FROM pg_constraint AS purpose_constraint
+      WHERE purpose_constraint.conrelid =
+          to_regclass('public."TopomareMfaWhatsappReceipt"')
+        AND purpose_constraint.conname = 'TopomareMfaWhatsappReceipt_purpose_check'
+    ), '') AS "purposeConstraintDefinition",
     ARRAY(
       SELECT attribute.attname::text
       FROM pg_attribute AS attribute
@@ -112,7 +122,7 @@ export function classifyTopomareMfaMigrationState(state) {
     && state.receiptColumns.length === 0 && state.rateColumns.length === 0
     && state.receiptConstraints.length === 0 && state.rateConstraints.length === 0
     && state.receiptIndexes.length === 0 && state.rateIndexes.length === 0;
-  if (absent) return 'absent';
+  if (absent && state.purposeConstraintDefinition === '') return 'absent';
   const exact = state.receiptExists && state.rateExists
     && arraysEqual(state.receiptColumns, EXPECTED_RECEIPT_COLUMNS)
     && arraysEqual(state.rateColumns, EXPECTED_RATE_COLUMNS)
@@ -120,24 +130,34 @@ export function classifyTopomareMfaMigrationState(state) {
     && arraysEqual(state.rateConstraints, EXPECTED_RATE_CONSTRAINTS)
     && arraysEqual(state.receiptIndexes, EXPECTED_RECEIPT_INDEXES)
     && arraysEqual(state.rateIndexes, EXPECTED_RATE_INDEXES);
-  return exact ? 'exact-present' : 'drift';
+  if (!exact) return 'drift';
+  const purposeConstraint = typeof state.purposeConstraintDefinition === 'string'
+    ? state.purposeConstraintDefinition.replace(/\s+/gu, ' ').trim()
+    : '';
+  if (purposeConstraint === "CHECK ((purpose = 'TOPOMARE_LOGIN_OTP'::text))") {
+    return 'exact-login-only';
+  }
+  if (purposeConstraint === "CHECK ((purpose = ANY (ARRAY['TOPOMARE_LOGIN_OTP'::text, 'TOPOMARE_PASSWORD_RECOVERY_OTP'::text])))") {
+    return 'exact-present';
+  }
+  return 'drift';
 }
 
 export function buildTopomareMfaMigrationPlan(migrationSha256, currentState) {
   if (!/^[a-f0-9]{64}$/u.test(migrationSha256)) {
     throw new Error('invalid migration digest');
   }
-  if (!['absent', 'exact-present'].includes(currentState)) {
+  if (!['absent', 'exact-login-only', 'exact-present'].includes(currentState)) {
     throw new Error('MFA migration database state is divergent');
   }
   const body = {
     schemaVersion: 1,
     kind: 'wabp-topomare-mfa-migration-plan',
     operation: OPERATION,
-    migrationName: MIGRATION_NAME,
-    migrationSha256,
+    migrationNames: MIGRATION_NAMES,
+    migrationBundleSha256: migrationSha256,
     currentState,
-    plannedOutcome: currentState === 'absent' ? 'applied' : 'unchanged'
+    plannedOutcome: currentState === 'exact-present' ? 'unchanged' : 'applied'
   };
   return { ...body, planSha256: digestCanonical(body) };
 }
@@ -146,8 +166,8 @@ async function main() {
   const input = parseArguments(process.argv.slice(2));
   const databaseUrl = process.env.WABP_MFA_POSTGRES_DATABASE_URL?.trim() ?? '';
   assertPrivatePostgresUrl(databaseUrl);
-  const migration = await stableReadMigration();
-  const migrationSha256 = createHash('sha256').update(migration).digest('hex');
+  const migrations = await stableReadMigrations();
+  const migrationSha256 = migrationBundleSha256(migrations);
   const prisma = new PrismaClient({ datasourceUrl: databaseUrl, log: [] });
   try {
     const initialState = await readState(prisma);
@@ -162,11 +182,11 @@ async function main() {
     if (input.expectedPlanSha256 !== plan.planSha256) {
       throw new Error('approved MFA migration plan does not match current state');
     }
-    if (plan.currentState === 'absent') {
-      const statements = migration.toString('utf8')
+    if (plan.currentState !== 'exact-present') {
+      const statements = migrations.flatMap((migration) => migration.bytes.toString('utf8')
         .split(/;\s*(?:\n|$)/u)
         .map((value) => value.trim())
-        .filter(Boolean);
+        .filter(Boolean));
       try {
         await prisma.$transaction(async (transaction) => {
           try {
@@ -185,7 +205,7 @@ async function main() {
           } catch {
             throw new Error('MFA migration transactional state query failed');
           }
-          if (refreshed !== 'absent') {
+          if (refreshed !== plan.currentState) {
             throw new Error('MFA migration state changed after approval');
           }
           for (let index = 0; index < statements.length; index += 1) {
@@ -211,8 +231,8 @@ async function main() {
       schemaVersion: 1,
       kind: 'wabp-topomare-mfa-migration-receipt',
       operation: OPERATION,
-      migrationName: MIGRATION_NAME,
-      migrationSha256,
+      migrationNames: MIGRATION_NAMES,
+      migrationBundleSha256: migrationSha256,
       planSha256: plan.planSha256,
       outcome: plan.plannedOutcome,
       prismaHistoryRecorded: false,
@@ -237,8 +257,16 @@ async function readState(prisma) {
   }
 }
 
-async function stableReadMigration() {
-  const handle = await open(MIGRATION_FILE, constants.O_RDONLY | constants.O_NOFOLLOW);
+async function stableReadMigrations() {
+  const migrations = [];
+  for (const [index, file] of MIGRATION_FILES.entries()) {
+    migrations.push({ name: MIGRATION_NAMES[index], bytes: await stableReadMigration(file) });
+  }
+  return migrations;
+}
+
+async function stableReadMigration(file) {
+  const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW);
   try {
     const before = await handle.stat();
     if (!before.isFile() || before.nlink !== 1 || before.size < 1 || before.size > 64 * 1024) {
@@ -254,6 +282,17 @@ async function stableReadMigration() {
   } finally {
     await handle.close();
   }
+}
+
+function migrationBundleSha256(migrations) {
+  const hash = createHash('sha256');
+  for (const migration of migrations) {
+    hash.update(migration.name, 'utf8');
+    hash.update('\0', 'utf8');
+    hash.update(migration.bytes);
+    hash.update('\0', 'utf8');
+  }
+  return hash.digest('hex');
 }
 
 function parseArguments(args) {

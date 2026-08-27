@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { Prisma, type PrismaClient } from '@prisma/client';
+import type { TopomareMfaWhatsappPurpose } from './service';
 
 const CLAIM_LEASE_MS = 15_000;
 const MAX_CLAIM_ATTEMPTS = 5;
@@ -14,7 +15,7 @@ export type TopomareMfaWhatsappClaim =
 export interface TopomareMfaWhatsappReceiptStore {
   claim(input: {
     whatsAppAccountId: string;
-    purpose: 'TOPOMARE_LOGIN_OTP';
+    purpose: TopomareMfaWhatsappPurpose;
     fingerprintKeyNamespace: string;
     fingerprintKeyId: string;
     challengeHmac: string;
@@ -27,7 +28,7 @@ export interface TopomareMfaWhatsappReceiptStore {
   }): Promise<TopomareMfaWhatsappClaim>;
   complete(input: {
     whatsAppAccountId: string;
-    purpose: 'TOPOMARE_LOGIN_OTP';
+    purpose: TopomareMfaWhatsappPurpose;
     challengeHmac: string;
     payloadHmac: string;
     claimToken: string;
@@ -36,7 +37,7 @@ export interface TopomareMfaWhatsappReceiptStore {
   }): Promise<void>;
   fail(input: {
     whatsAppAccountId: string;
-    purpose: 'TOPOMARE_LOGIN_OTP';
+    purpose: TopomareMfaWhatsappPurpose;
     challengeHmac: string;
     payloadHmac: string;
     claimToken: string;
@@ -82,7 +83,7 @@ export class PrismaTopomareMfaWhatsappReceiptStore implements TopomareMfaWhatsap
 
   async claim(input: {
     whatsAppAccountId: string;
-    purpose: 'TOPOMARE_LOGIN_OTP';
+    purpose: TopomareMfaWhatsappPurpose;
     fingerprintKeyNamespace: string;
     fingerprintKeyId: string;
     challengeHmac: string;
@@ -221,7 +222,7 @@ export class PrismaTopomareMfaWhatsappReceiptStore implements TopomareMfaWhatsap
 
   async complete(input: {
     whatsAppAccountId: string;
-    purpose: 'TOPOMARE_LOGIN_OTP';
+    purpose: TopomareMfaWhatsappPurpose;
     challengeHmac: string;
     payloadHmac: string;
     claimToken: string;
@@ -253,7 +254,7 @@ export class PrismaTopomareMfaWhatsappReceiptStore implements TopomareMfaWhatsap
 
   async fail(input: {
     whatsAppAccountId: string;
-    purpose: 'TOPOMARE_LOGIN_OTP';
+    purpose: TopomareMfaWhatsappPurpose;
     challengeHmac: string;
     payloadHmac: string;
     claimToken: string;

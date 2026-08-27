@@ -1,6 +1,6 @@
 # Topomare MFA WhatsApp Delivery
 
-The selected account runtime can provide one private, purpose-bound delivery
+The selected account runtime can provide two private, purpose-bound delivery
 boundary for the Topomare Keycloak MFA provider. It is disabled unless its
 dedicated supplemental group, bearer, stable fingerprint key, and
 artifact-derived runtime receipt are all configured. This boundary is
@@ -13,12 +13,13 @@ Production Keycloak calls the canonical private TLS URL:
 
 ```text
 https://mfa-delivery.internal.topomare.de:8443/v1/whatsapp/topomare-login-otp
+https://mfa-delivery.internal.topomare.de:8443/v1/whatsapp/topomare-password-recovery-otp
 ```
 
 The deployable gateway prerequisite is the separately reviewed Topomare release
 containing `ops/gateway/render-caddy.mjs`, `ops/gateway/policy.mjs`, and
 `ops/gateway/policy.v1.json`. That contract owns the private `:8443` TLS listener,
-permits only this exact `POST` route, preserves `Authorization` and
+permits only these exact `POST` routes, preserves `Authorization` and
 `Idempotency-Key`, and proxies to `http://127.0.0.1:3220`. It denies all other
 methods and paths and has no public or `wabp.topomare.de` route. Do not substitute
 a prose-only reverse-proxy rule, port 443, or another hostname.
@@ -45,15 +46,23 @@ Content-Type: application/json
 
 ```json
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "purpose": "TOPOMARE_LOGIN_OTP",
+  "locale": "pt-PT",
   "recipient": "+351900000001",
   "code": "01234567",
   "expiresInSeconds": 300
 }
 ```
 
-Unknown fields, alternate purposes, non-E.164 recipients, non-eight-digit codes,
+Password recovery uses the recovery route, purpose
+`TOPOMARE_PASSWORD_RECOVERY_OTP`, and an idempotency key formatted as
+`password-recovery-` followed by the 43-character challenge ID. Login uses the
+unprefixed challenge ID. The only accepted locales are `pt-PT` and `en`.
+Schema v1, a purpose on the wrong route, a wrong idempotency format, and any
+other locale fail closed.
+
+Unknown fields, route-mismatched purposes, non-E.164 recipients, non-eight-digit codes,
 alternate expiry, missing or repeated headers, non-JSON content, and bodies over
 1 KiB fail closed. Bearer authentication runs before Fastify parses the body.
 Success is exactly `204 No Content` with no body. Responses include
@@ -74,7 +83,7 @@ long-text chunking from turning one challenge into multiple messages. The servic
 uses one 4500 ms end-to-end deadline captured at HTTP request arrival, below
 Keycloak's 5000 ms request timeout. Release receipt verification, exact
 whatsmeow/sender-account readiness, header checks, body parsing, receipt work,
-identity/contact/i18n resolution, send, completion, and audit all consume that
+identity/contact resolution, localization, send, completion, and audit all consume that
 same budget; a delayed preflight cannot start a new delivery clock.
 The provider call is normally capped at 2500 ms (and may never exceed 3000 ms),
 uses the remaining request budget, and carries an absolute `notAfter` constraint
@@ -125,14 +134,22 @@ For claimed deliveries, the receipt table is the durable outcome record if the
 secondary audit-log write is unavailable. Reject unauthenticated traffic at the gateway as well; the
 runtime deliberately does not parse or audit its untrusted body.
 
+Localization is driven solely by the locale sent in the authenticated request,
+which is the Hub's current language for that authentication transaction. It
+does not consult the recipient's bot identity, group, scope, or an installed
+scope language pack. The security-critical English and Portuguese templates
+are built into the runtime; the checked-in `pt-PT` language pack contains the
+same entries. This outbound send bypasses inbound command and flow dispatch, so
+an unrelated ongoing bot flow is neither advanced nor cancelled.
+
 ## Rollout and rollback
 
-Before enabling the gateway, apply only the append-only Topomare MFA migration.
+Before enabling the gateway, apply only the append-only Topomare MFA migrations.
 Do not use the broad `prisma:migrate` command for a Phase-1 release while an
-older Gallery-only migration remains pending. The MFA migration is
+older Gallery-only migration remains pending. The MFA migration bundle is
 transactional and idempotent: the narrow command leaves Prisma history
 untouched, and a later ordinary migration deploy can revisit and record the
-same file after Gallery is approved. Supply the production URL only through the
+same files after Gallery is approved. Supply the production URL only through the
 deployment secret environment, review the complete dry-run digest, and freeze
 both outputs mode `0400`:
 
@@ -153,9 +170,11 @@ chmod 0400 /var/lib/wabp-topomare-mfa/migration.apply.json
 unset WABP_MFA_POSTGRES_DATABASE_URL plan_sha
 ```
 
-The command refuses partial tables, missing constraints/indexes, or state that
-changes after review. It serializes the exact two-table apply under a database
-advisory lock and emits a credential-free self-digested receipt only after an
+The command refuses partial tables, missing constraints/indexes, an unknown
+purpose constraint, or state that changes after review. It binds both the
+original receipt/rate migration and the additive password-recovery-purpose
+migration into one reviewed digest, serializes the apply under a database
+advisory lock, and emits a credential-free self-digested receipt only after an
 exact post-read. Install
 dedicated host files outside `PIWIGO_WABP_CONFIG_DIR` and configure only the
 selected account env with a dedicated supplemental group and the three
@@ -226,8 +245,9 @@ release-bound and contains only
 `schemaVersion`, `kind`, `component`, `releaseReceiptSha256`, `artifactSha256`,
 `configurationSha256`, and `componentEvidenceSha256`. A generic `/ready` 200 is
 not release evidence. The mounted receipt's component evidence fixes request
-schema 1, purpose, authorization mode, formats, 300-second expiry, 204 success,
-the exact `:8443` delivery URL, and the image-manifest digest.
+schema 2, both purpose-bound delivery routes and idempotency formats, accepted
+locales `pt-PT` and `en`, authorization mode, formats, 300-second expiry, 204
+success, the exact `:8443` delivery URLs, and the image-manifest digest.
 
 Restart only the selected runtime. Validate through the Topomare release smoke
 workflow with a non-production identity that the canonical route returns 204

@@ -21,17 +21,29 @@ export const TOPOMARE_MFA_RUNTIME_READINESS_HOST =
   'wabp-runtime.loopback.topomare.de';
 export const TOPOMARE_MFA_DELIVERY_URL =
   'https://mfa-delivery.internal.topomare.de:8443/v1/whatsapp/topomare-login-otp';
+export const TOPOMARE_PASSWORD_RECOVERY_DELIVERY_URL =
+  'https://mfa-delivery.internal.topomare.de:8443/v1/whatsapp/topomare-password-recovery-otp';
 
 const sha256Schema = z.string().regex(/^[a-f0-9]{64}$/u).refine(
   (value) => !/^0{64}$/u.test(value)
 );
 
 const componentEvidenceSchema = z.object({
-  deliveryUrl: z.literal(TOPOMARE_MFA_DELIVERY_URL),
-  requestSchemaVersion: z.literal(1),
-  purpose: z.literal('TOPOMARE_LOGIN_OTP'),
+  deliveryRoutes: z.tuple([
+    z.object({
+      deliveryUrl: z.literal(TOPOMARE_MFA_DELIVERY_URL),
+      purpose: z.literal('TOPOMARE_LOGIN_OTP'),
+      idempotencyKeyFormat: z.literal('base64url-43')
+    }).strict(),
+    z.object({
+      deliveryUrl: z.literal(TOPOMARE_PASSWORD_RECOVERY_DELIVERY_URL),
+      purpose: z.literal('TOPOMARE_PASSWORD_RECOVERY_OTP'),
+      idempotencyKeyFormat: z.literal('password-recovery-plus-base64url-43')
+    }).strict()
+  ]),
+  requestSchemaVersion: z.literal(2),
+  acceptedLocales: z.tuple([z.literal('pt-PT'), z.literal('en')]),
   authorization: z.literal('bearer-private-file'),
-  idempotencyKeyFormat: z.literal('base64url-43'),
   recipientFormat: z.literal('e164'),
   codeFormat: z.literal('ascii-8-digits'),
   expiresInSeconds: z.literal(300),
@@ -184,15 +196,25 @@ export function topomareMfaRuntimeConfigurationProjection(input: {
     fingerprintKeyId: input.config.fingerprintKeyId,
     fingerprintKeyNamespace: input.config.fingerprintKeyNamespace,
     fingerprintKeyFile: input.config.fingerprintKeyFile,
-    idempotencyKeyFormat: 'base64url-43',
-    path: '/v1/whatsapp/topomare-login-otp',
-    purpose: 'TOPOMARE_LOGIN_OTP',
+    acceptedLocales: ['pt-PT', 'en'],
+    deliveryRoutes: [
+      {
+        idempotencyKeyFormat: 'base64url-43',
+        path: '/v1/whatsapp/topomare-login-otp',
+        purpose: 'TOPOMARE_LOGIN_OTP'
+      },
+      {
+        idempotencyKeyFormat: 'password-recovery-plus-base64url-43',
+        path: '/v1/whatsapp/topomare-password-recovery-otp',
+        purpose: 'TOPOMARE_PASSWORD_RECOVERY_OTP'
+      }
+    ],
     rateLimits: {
       account: input.config.accountLimit,
       recipient: input.config.recipientLimit,
       windowSeconds: input.config.rateWindowMs / 1_000
     },
-    requestSchemaVersion: 1,
+    requestSchemaVersion: 2,
     runtimeReceiptFile: input.config.runtimeReceiptFile,
     runtimeBindingId: input.runtimeBindingId,
     secretOwnerUid: input.config.secretOwnerUid,

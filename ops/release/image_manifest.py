@@ -1875,15 +1875,25 @@ def mfa_sender_configuration(
         "fingerprintKeyId": fingerprint_key_id,
         "fingerprintKeyNamespace": fingerprint_key_namespace,
         "fingerprintKeyFile": fingerprint_key_file,
-        "idempotencyKeyFormat": "base64url-43",
-        "path": "/v1/whatsapp/topomare-login-otp",
-        "purpose": "TOPOMARE_LOGIN_OTP",
+        "acceptedLocales": ["pt-PT", "en"],
+        "deliveryRoutes": [
+            {
+                "idempotencyKeyFormat": "base64url-43",
+                "path": "/v1/whatsapp/topomare-login-otp",
+                "purpose": "TOPOMARE_LOGIN_OTP",
+            },
+            {
+                "idempotencyKeyFormat": "password-recovery-plus-base64url-43",
+                "path": "/v1/whatsapp/topomare-password-recovery-otp",
+                "purpose": "TOPOMARE_PASSWORD_RECOVERY_OTP",
+            },
+        ],
         "rateLimits": {
             "account": account_limit,
             "recipient": recipient_limit,
             "windowSeconds": rate_window_seconds,
         },
-        "requestSchemaVersion": 1,
+        "requestSchemaVersion": 2,
         "runtimeReceiptFile": runtime_receipt_file,
         "runtimeBindingId": required_account_value(
             account_values, "RUNTIME_BINDING_ID"
@@ -1974,14 +1984,27 @@ def validate_existing_mfa_sender_receipt(
     ).hexdigest()
     gallery_boundary = piwigo_gallery_upload_boundary_evidence(repo_root)
     expected_component_evidence = {
-        "deliveryUrl": validate_mfa_delivery_url(
-            "https://mfa-delivery.internal.topomare.de:8443"
-            "/v1/whatsapp/topomare-login-otp"
-        ),
-        "requestSchemaVersion": 1,
-        "purpose": "TOPOMARE_LOGIN_OTP",
+        "deliveryRoutes": [
+            {
+                "deliveryUrl": validate_mfa_delivery_url(
+                    "https://mfa-delivery.internal.topomare.de:8443"
+                    "/v1/whatsapp/topomare-login-otp"
+                ),
+                "purpose": "TOPOMARE_LOGIN_OTP",
+                "idempotencyKeyFormat": "base64url-43",
+            },
+            {
+                "deliveryUrl": (
+                    "https://mfa-delivery.internal.topomare.de:8443"
+                    "/v1/whatsapp/topomare-password-recovery-otp"
+                ),
+                "purpose": "TOPOMARE_PASSWORD_RECOVERY_OTP",
+                "idempotencyKeyFormat": "password-recovery-plus-base64url-43",
+            },
+        ],
+        "requestSchemaVersion": 2,
+        "acceptedLocales": ["pt-PT", "en"],
         "authorization": "bearer-private-file",
-        "idempotencyKeyFormat": "base64url-43",
         "recipientFormat": "e164",
         "codeFormat": "ascii-8-digits",
         "expiresInSeconds": 300,
@@ -2460,11 +2483,26 @@ def mfa_sender_receipt_command(args: argparse.Namespace) -> None:
         "artifactSha256": artifact_sha256,
         "configurationSha256": configuration_sha256,
         "componentEvidence": {
-            "deliveryUrl": validate_mfa_delivery_url(args.delivery_url),
-            "requestSchemaVersion": 1,
-            "purpose": "TOPOMARE_LOGIN_OTP",
+            "deliveryRoutes": [
+                {
+                    "deliveryUrl": validate_mfa_delivery_url(args.delivery_url),
+                    "purpose": "TOPOMARE_LOGIN_OTP",
+                    "idempotencyKeyFormat": "base64url-43",
+                },
+                {
+                    "deliveryUrl": (
+                        "https://mfa-delivery.internal.topomare.de:8443"
+                        "/v1/whatsapp/topomare-password-recovery-otp"
+                    ),
+                    "purpose": "TOPOMARE_PASSWORD_RECOVERY_OTP",
+                    "idempotencyKeyFormat": (
+                        "password-recovery-plus-base64url-43"
+                    ),
+                },
+            ],
+            "requestSchemaVersion": 2,
+            "acceptedLocales": ["pt-PT", "en"],
             "authorization": "bearer-private-file",
-            "idempotencyKeyFormat": "base64url-43",
             "recipientFormat": "e164",
             "codeFormat": "ascii-8-digits",
             "expiresInSeconds": 300,

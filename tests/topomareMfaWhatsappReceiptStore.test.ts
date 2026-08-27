@@ -128,6 +128,13 @@ describe('Topomare MFA WhatsApp append-only migration constraints', () => {
     expect(sql.match(/ON DELETE RESTRICT ON UPDATE CASCADE/gu)).toHaveLength(2);
     expect(sql).not.toMatch(/"(?:recipient|code|message|providerMessageId|bearerToken)"/iu);
     expect(sql).toContain('"providerReceiptHmac"');
+
+    const recoverySql = readFileSync(resolve(
+      'prisma/migrations/20260827010000_topomare_mfa_password_recovery_purpose/migration.sql'
+    ), 'utf8');
+    expect(recoverySql).toContain('DROP CONSTRAINT "TopomareMfaWhatsappReceipt_purpose_check"');
+    expect(recoverySql).toContain("'TOPOMARE_LOGIN_OTP'");
+    expect(recoverySql).toContain("'TOPOMARE_PASSWORD_RECOVERY_OTP'");
   });
 });
 

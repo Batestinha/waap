@@ -16,6 +16,7 @@ import {
 } from '../src/platform/integrations/topomareMfaWhatsapp/receiptStore';
 import {
   TOPOMARE_MFA_WHATSAPP_PURPOSE,
+  TOPOMARE_PASSWORD_RECOVERY_WHATSAPP_PURPOSE,
   hasTopomareMfaWhatsappAuthoritativeAccountIdentity,
   isTopomareMfaWhatsappTransportReady,
   TopomareMfaWhatsappAuthenticationError,
@@ -109,7 +110,7 @@ describe('Topomare MFA WhatsApp service', () => {
         deliveryAckTimeoutMs: 2_500,
         requestTimeoutMs: 2_500,
         notAfter: new Date('2026-08-21T10:00:04.750Z'),
-        idempotencyKey: expect.stringMatching(/^topomare-login-otp:v1:[a-f0-9]{64}$/u)
+        idempotencyKey: expect.stringMatching(/^topomare-login-otp:v2:[a-f0-9]{64}$/u)
       })
     );
     expect(fixture.receipts.completed).toHaveLength(1);
@@ -189,6 +190,56 @@ describe('Topomare MFA WhatsApp service', () => {
     await expect(fixture.service.process({ ...validRequest(), code: '76543210' }, CHALLENGE))
       .rejects.toMatchObject({ statusCode: 409, publicCode: 'conflict' });
     expect(fixture.sendText).toHaveBeenCalledOnce();
+  });
+
+  it('uses the request locale and purpose for password recovery delivery', async () => {
+    const fixture = serviceFixture();
+    const request = {
+      ...validRequest(),
+      purpose: TOPOMARE_PASSWORD_RECOVERY_WHATSAPP_PURPOSE,
+      locale: 'pt-PT' as const
+    };
+
+    await fixture.service.process(
+      request,
+      `password-recovery-${CHALLENGE}`,
+      fixture.service.beginRequestDeadline(),
+      TOPOMARE_PASSWORD_RECOVERY_WHATSAPP_PURPOSE
+    );
+
+    expect(fixture.translator).toHaveBeenCalledWith('pt-PT');
+    expect(fixture.sendText).toHaveBeenCalledWith(
+      '900000000001@lid',
+      `Código de recuperação da palavra-passe do Topomare: ${CODE}\n\nExpira dentro de 5 minutos.`,
+      expect.objectContaining({
+        idempotencyKey: expect.stringMatching(
+          /^topomare-password-recovery-otp:v2:[a-f0-9]{64}$/u
+        )
+      })
+    );
+    expect(fixture.receipts.claimInputs[0]?.purpose).toBe(
+      TOPOMARE_PASSWORD_RECOVERY_WHATSAPP_PURPOSE
+    );
+  });
+
+  it('rejects v1, a route-purpose mismatch, and a locale-changing replay', async () => {
+    const fixture = serviceFixture();
+    await expect(fixture.service.process(
+      { ...validRequest(), schemaVersion: 1 },
+      CHALLENGE
+    )).rejects.toMatchObject({ statusCode: 400, publicCode: 'invalid_request' });
+    await expect(fixture.service.process(
+      validRequest(),
+      `password-recovery-${CHALLENGE}`,
+      fixture.service.beginRequestDeadline(),
+      TOPOMARE_PASSWORD_RECOVERY_WHATSAPP_PURPOSE
+    )).rejects.toMatchObject({ statusCode: 400, publicCode: 'invalid_request' });
+
+    await fixture.service.process(validRequest(), CHALLENGE);
+    await expect(fixture.service.process(
+      { ...validRequest(), locale: 'pt-PT' },
+      CHALLENGE
+    )).rejects.toMatchObject({ statusCode: 409, publicCode: 'conflict' });
   });
 
   it('makes an uncertain provider outcome terminal instead of replaying it', async () => {
@@ -274,8 +325,9 @@ describe('Topomare MFA WhatsApp service', () => {
 
 function validRequest() {
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     purpose: TOPOMARE_MFA_WHATSAPP_PURPOSE,
+    locale: 'en' as const,
     recipient: RECIPIENT,
     code: CODE,
     expiresInSeconds: 300
@@ -309,6 +361,23 @@ function serviceFixture(options: {
       ack: 1
     };
   });
+  const translator = vi.fn((locale: string) => (
+    key: string,
+    params?: Record<string, unknown>
+  ) => {
+    if (options.renderedText !== undefined) return options.renderedText;
+    if (key === 'core.mfa.topomareLoginOtp') {
+      return locale === 'pt-PT'
+        ? `Código de início de sessão no Topomare: ${String(params?.code)}\n\nExpira dentro de 5 minutos.`
+        : `Topomare sign-in code: ${String(params?.code)}\n\nIt expires in 5 minutes.`;
+    }
+    if (key === 'core.mfa.topomarePasswordRecoveryOtp') {
+      return locale === 'pt-PT'
+        ? `Código de recuperação da palavra-passe do Topomare: ${String(params?.code)}\n\nExpira dentro de 5 minutos.`
+        : `Topomare password recovery code: ${String(params?.code)}\n\nIt expires in 5 minutes.`;
+    }
+    return key;
+  });
   const service = new TopomareMfaWhatsappService({
     whatsAppAccountId: options.whatsAppAccountId ?? 'account-1',
     whatsAppSessionId: options.whatsAppSessionId ?? 'session-1',
@@ -326,14 +395,7 @@ function serviceFixture(options: {
     receipts,
     identities: { resolveSensitiveStableIdentityReference },
     transport: { isKnownContact, sendText },
-    i18n: {
-      translatorForIdentity: vi.fn(async () => (key: string, params?: Record<string, unknown>) => (
-        key === 'core.mfa.topomareLoginOtp'
-          ? options.renderedText
-            ?? `Topomare sign-in code: ${String(params?.code)}\n\nIt expires in 5 minutes.`
-          : key
-      ))
-    },
+    i18n: { translator },
     audit: {
       record: vi.fn(async (record) => {
         auditRecords.push(record);
@@ -359,6 +421,7 @@ function serviceFixture(options: {
     resolveSensitiveStableIdentityReference,
     isKnownContact,
     sendText,
+    translator,
     auditRecords
   };
 }
