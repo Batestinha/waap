@@ -10,14 +10,14 @@ x-wabp-production-application: &wabp-production-application
 services:
   postgres:
     pull_policy: never
-    restart: unless-stopped
+    restart: on-failure
     mem_limit: 768m
     memswap_limit: 1g
     cpus: 1.0
 
   redis:
     pull_policy: never
-    restart: unless-stopped
+    restart: on-failure
     mem_limit: 256m
     memswap_limit: 384m
     cpus: 0.5
@@ -35,7 +35,7 @@ services:
   bot:
     <<: *wabp-production-application
     image: ${WABP_APPLICATION_IMAGE:?WABP_APPLICATION_IMAGE is release-manifest-owned}
-    restart: unless-stopped
+    restart: on-failure
     mem_limit: 1g
     memswap_limit: 1536m
     cpus: 1.0
@@ -47,7 +47,7 @@ services:
   operator-console:
     <<: *wabp-production-application
     image: ${WABP_OPERATOR_CONSOLE_IMAGE:?WABP_OPERATOR_CONSOLE_IMAGE is release-manifest-owned}
-    restart: unless-stopped
+    restart: on-failure
     mem_limit: 512m
     memswap_limit: 768m
     cpus: 0.5
@@ -116,7 +116,7 @@ services:
 
   tailscale-operator-console:
     pull_policy: never
-    restart: unless-stopped
+    restart: on-failure
     mem_limit: 128m
     memswap_limit: 192m
     cpus: 0.25
