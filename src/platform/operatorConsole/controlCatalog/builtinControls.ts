@@ -350,6 +350,8 @@ export const builtinControls: ControlDescriptor[] = [
   internalBootstrapEnv({ key: 'WORKSPACE_CONNECTOR_OIDC_CLIENT_ID', reason: 'Deployment-scoped OIDC client id for the Workspace connector.', order: 214 }),
   internalBootstrapEnv({ key: 'WORKSPACE_CONNECTOR_OIDC_CLIENT_SECRET_FILE', reason: 'Absolute file containing the Workspace connector OIDC client secret.', order: 215, schema: { type: 'string', format: 'path' } }),
   internalBootstrapEnv({ key: 'WORKSPACE_CONNECTOR_INSTALLATION_ID', reason: 'Stable installation id bound to this WABP deployment.', order: 216 }),
+  internalBootstrapEnv({ key: 'EVENT_CALENDAR_PUBLICATION_MODE', reason: 'Deployment-attested calendar authority mode; active Calendar-to-Workspace releases use workspace-only publication.', order: 217, schema: { type: 'enum', enum: enumOptions(['legacy', 'dual', 'workspace']) }, defaultValue: 'legacy' }),
+  internalBootstrapEnv({ key: 'WORKSPACE_CONNECTOR_DELIVERY_POLL_ENABLED', reason: 'Deployment-owned generic Workspace delivery polling switch; calendar-only releases keep it disabled.', order: 218, schema: { type: 'boolean' }, defaultValue: false }),
   bootstrap({ key: 'OPERATOR_CONSOLE_ALLOW_BROAD_BIND', description: 'Permit 0.0.0.0 container binding. Host published port should still remain private.', order: 220, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: true }),
   bootstrap({ key: 'LOG_LEVEL', description: 'Platform log level.', order: 270, schema: { type: 'enum', enum: enumOptions(['trace', 'debug', 'info', 'warn', 'error', 'fatal', 'silent']) }, ui: { widget: 'select' }, defaultValue: 'info' }),
 
