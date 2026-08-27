@@ -29,10 +29,15 @@ import {
   eventsManifest
 } from '../../../../src/plugins/official/community-events/manifest';
 import {
+  WORKSPACE_CONNECTOR_PROJECTION_REPLACE_METHOD,
+  WORKSPACE_CONNECTOR_PROJECTION_SERVICE_ID
+} from '../../../../src/plugins/official/workspace-connector/serviceApi';
+import {
   eventsDatabase,
   getEvent,
   getUnplannedEventFinalization,
   insertEvent,
+  markEventCalendarPublicationDirty,
   saveCreatedGroupParticipants,
   type NewStoredEventRecord
 } from '../../../../src/plugins/official/community-events/store';
@@ -219,6 +224,30 @@ describe('official.community-events unplanned recovery hooks', () => {
       }, expect.any(Object));
 
       queueAdd.mockClear();
+      serviceCall.mockClear();
+      Object.assign(context.config, {
+        EVENT_CALENDAR_PUBLICATION_MODE: 'workspace',
+        WORKSPACE_CONNECTOR_BASE_URL: 'https://workspace.example',
+        WORKSPACE_CONNECTOR_OIDC_ISSUER: 'https://identity.example/realms/test',
+        WORKSPACE_CONNECTOR_OIDC_AUDIENCE: 'workspace-api',
+        WORKSPACE_CONNECTOR_OIDC_CLIENT_ID: 'events-test',
+        WORKSPACE_CONNECTOR_INSTALLATION_ID: 'test-installation',
+        workspaceConnectorOidcClientSecret: 'test-client-secret'
+      });
+      markEventCalendarPublicationDirty(db, {
+        scopeId: SCOPE_ID,
+        calendarId: 'events',
+        updatedAt: '2026-08-06T22:45:59.000Z'
+      });
+      serviceCall.mockImplementation(async (request: PluginServiceCallInput) => {
+        if (
+          request.serviceId === WORKSPACE_CONNECTOR_PROJECTION_SERVICE_ID
+          && request.method === WORKSPACE_CONNECTOR_PROJECTION_REPLACE_METHOD
+        ) {
+          return completedSubgroup();
+        }
+        throw new Error(`Unexpected service ${request.serviceId}.${request.method}.`);
+      });
       const retryActions = await hooks.onPluginJob?.({
         pluginId: EVENTS_PLUGIN_ID,
         scopeId: SCOPE_ID,
@@ -238,6 +267,11 @@ describe('official.community-events unplanned recovery hooks', () => {
       expect(retryActions).toContainEqual(expect.objectContaining({
         type: 'audit.record',
         action: 'events.unplanned.finalization_retry_scheduled'
+      }));
+      expect(serviceCall).toHaveBeenCalledWith(expect.objectContaining({
+        serviceId: WORKSPACE_CONNECTOR_PROJECTION_SERVICE_ID,
+        method: WORKSPACE_CONNECTOR_PROJECTION_REPLACE_METHOD,
+        scopeId: SCOPE_ID
       }));
       expect(retryThree).toMatchObject({
         generation: retryTwo?.generation,
