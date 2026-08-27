@@ -102,6 +102,7 @@ export interface PluginCommandContext {
   communityParentGroupWidForGroup?(groupWid: string): Promise<string | undefined>;
   isCommunityChildGroup?(groupWid: string): Promise<boolean>;
   coveredGroupsForScope?: PluginRuntimeContext['coveredGroupsForScope'] | undefined;
+  currentMemberIdentityIdsForScope?: PluginRuntimeContext['currentMemberIdentityIdsForScope'] | undefined;
   getGroupInviteCode?(groupWid: string): Promise<string | null>;
   ensureChatArchivePolicyForScope?(scopeId: string): Promise<ChatArchivePolicy>;
   createGroup?(input: {
@@ -218,6 +219,7 @@ export interface PluginServiceRegistrationContext {
   communityParentGroupWidForGroup?(groupWid: string): Promise<string | undefined>;
   isCommunityChildGroup?(groupWid: string): Promise<boolean>;
   coveredGroupsForScope?: PluginRuntimeContext['coveredGroupsForScope'] | undefined;
+  currentMemberIdentityIdsForScope?: PluginRuntimeContext['currentMemberIdentityIdsForScope'] | undefined;
   getGroupInviteCode?(groupWid: string): Promise<string | null>;
   ensureChatArchivePolicyForScope?(scopeId: string): Promise<ChatArchivePolicy>;
   createGroup?(input: {

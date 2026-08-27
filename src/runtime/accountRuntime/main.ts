@@ -219,6 +219,8 @@ import { piwigoGalleryCallbackOidcConfigFromAppConfig } from '../../platform/int
 import { PrismaPiwigoGalleryCallbackReceiptStore } from '../../platform/integrations/piwigoGalleryCallback/receiptStore';
 import { PiwigoGalleryCallbackService } from '../../platform/integrations/piwigoGalleryCallback/service';
 import { PiwigoGalleryCallbackTokenVerifier } from '../../platform/integrations/piwigoGalleryCallback/tokenVerifier';
+import { topomareRegistrationLinkOidcConfigFromAppConfig } from '../../platform/integrations/topomareRegistrationLink/config';
+import { TopomareRegistrationLinkService } from '../../platform/integrations/topomareRegistrationLink/service';
 import { topomareMfaWhatsappConfigFromAppConfig } from '../../platform/integrations/topomareMfaWhatsapp/config';
 import { PrismaTopomareMfaWhatsappReceiptStore } from '../../platform/integrations/topomareMfaWhatsapp/receiptStore';
 import { loadTopomareMfaReleaseBinding } from '../../platform/integrations/topomareMfaWhatsapp/releaseReceipt';
@@ -677,6 +679,17 @@ async function main(): Promise<void> {
         audit: new PrismaAuditLogger(prisma)
       })
     : undefined;
+  const topomareRegistrationLinkOidcConfig =
+    topomareRegistrationLinkOidcConfigFromAppConfig(config);
+  const topomareRegistrationLink = topomareRegistrationLinkOidcConfig
+    ? new TopomareRegistrationLinkService({
+        config: topomareRegistrationLinkOidcConfig,
+        tokenVerifier: new PiwigoGalleryCallbackTokenVerifier(
+          topomareRegistrationLinkOidcConfig
+        ),
+        db: prisma
+      })
+    : undefined;
   const topomareMfaWhatsappConfig = topomareMfaWhatsappConfigFromAppConfig(config);
   const topomareMfaReleaseBinding = topomareMfaWhatsappConfig
     ? loadTopomareMfaReleaseBinding({
@@ -944,6 +957,8 @@ async function main(): Promise<void> {
     resolveIdentityAddress: (wid) => identityAddresses.resolveStableIdentity(wid),
     resolveStableIdentityById: (identityId) => identityAddresses.resolveStableIdentityById(identityId),
     coveredGroupsForScope: (scopeId) => pluginScopeResolver.resolveGroupsForEffectiveScope(scopeId),
+    currentMemberIdentityIdsForScope: (scopeId) =>
+      identityAccess.currentManagedGroupMemberIdentityIdsForScope(scopeId),
     getGroupInviteCode: (groupWid) => transport.getGroupInviteCode(groupWid),
     exportChatArchive: (input) => chatArchiveExporter.exportChat(input),
     exportChatArchiveSet: (input) => chatArchiveExporter.exportChatSet(input),
@@ -1038,6 +1053,7 @@ async function main(): Promise<void> {
   const server = createServer({
     config,
     ...(piwigoGalleryCallback ? { piwigoGalleryCallback } : {}),
+    ...(topomareRegistrationLink ? { topomareRegistrationLink } : {}),
     ...(topomareMfaWhatsapp ? { topomareMfaWhatsapp } : {}),
     ...(topomareMfaWhatsappTransportReady ? { topomareMfaWhatsappTransportReady } : {}),
     runtimeStatus: async () => {
@@ -2292,6 +2308,8 @@ async function main(): Promise<void> {
       communityParentGroupWidForGroup: pluginCommunityOperations.communityParentGroupWidForGroup,
       isCommunityChildGroup: pluginCommunityOperations.isCommunityChildGroup,
       coveredGroupsForScope: (scopeId) => pluginScopeResolver.resolveGroupsForEffectiveScope(scopeId),
+      currentMemberIdentityIdsForScope: (scopeId) =>
+        identityAccess.currentManagedGroupMemberIdentityIdsForScope(scopeId),
       ensureChatArchivePolicyForScope: pluginCommunityOperations.ensureChatArchivePolicyForScope,
       createGroup: pluginCommunityOperations.createGroup,
       registerManagedGroup: pluginCommunityOperations.registerManagedGroup,
@@ -2422,6 +2440,8 @@ async function main(): Promise<void> {
       communityParentGroupWidForGroup: pluginCommunityOperations.communityParentGroupWidForGroup,
       isCommunityChildGroup: pluginCommunityOperations.isCommunityChildGroup,
       coveredGroupsForScope: (scopeId) => pluginScopeResolver.resolveGroupsForEffectiveScope(scopeId),
+      currentMemberIdentityIdsForScope: (scopeId) =>
+        identityAccess.currentManagedGroupMemberIdentityIdsForScope(scopeId),
       ensureChatArchivePolicyForScope: pluginCommunityOperations.ensureChatArchivePolicyForScope,
       createGroup: pluginCommunityOperations.createGroup,
       registerManagedGroup: pluginCommunityOperations.registerManagedGroup,

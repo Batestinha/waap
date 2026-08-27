@@ -472,6 +472,12 @@ model FederatedSubjectLink {
   @@index([topomareUserId, revokedAt])
 }
 
+model TopomareRegistrationLinkReceipt {
+  idempotencyKey String   @id @db.VarChar(512)
+  requestSha256  String   @db.Char(64)
+  createdAt      DateTime @default(now())
+}
+
 model WaContactSnapshot {
   id              String   @id @default(cuid())
   wid             String   @unique

@@ -11,8 +11,8 @@ export const TOPOMARE_PIWIGO_GALLERY_CALLBACK_OIDC_CLIENT_ID =
 
 export interface PiwigoGalleryCallbackOidcConfig {
   issuer: string;
-  audience: typeof TOPOMARE_WABP_GALLERY_CALLBACK_OIDC_AUDIENCE;
-  clientId: typeof TOPOMARE_PIWIGO_GALLERY_CALLBACK_OIDC_CLIENT_ID;
+  audience: string;
+  clientId: string;
 }
 
 export function piwigoGalleryCallbackOidcConfigFromAppConfig(

@@ -421,6 +421,8 @@ export const builtinControls: ControlDescriptor[] = [
   internalBootstrapEnv({ key: 'TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_SECRET_FILE', reason: 'Absolute file containing the Topomare WABP Gallery service OIDC client secret.', order: 963 }),
   internalBootstrapEnv({ key: 'TOPOMARE_WABP_GALLERY_CALLBACK_OIDC_AUDIENCE', reason: 'Exact audience accepted only by the Piwigo Gallery callback receiver.', order: 964 }),
   internalBootstrapEnv({ key: 'TOPOMARE_PIWIGO_GALLERY_CALLBACK_OIDC_CLIENT_ID', reason: 'Exact Piwigo service client accepted only by the Gallery callback receiver.', order: 965 }),
+  internalBootstrapEnv({ key: 'TOPOMARE_REGISTRATION_PROVISIONER_OIDC_AUDIENCE', reason: 'Exact Topomare API audience accepted only for registration federated-link provisioning.', order: 965.1 }),
+  internalBootstrapEnv({ key: 'TOPOMARE_REGISTRATION_PROVISIONER_OIDC_CLIENT_ID', reason: 'Dedicated Topomare registration provisioner client accepted by the federated-link boundary.', order: 965.2 }),
   internalBootstrapEnv({ key: 'TOPOMARE_WABP_PROVIDER_NAMESPACE', reason: 'Stable Topomare provider namespace assigned to this WABP deployment.', order: 966 }),
   internalBootstrapEnv({ key: 'TOPOMARE_PIWIGO_PROVIDER_NAMESPACE', reason: 'Stable Topomare provider namespace expected from the target Piwigo deployment.', order: 967 }),
   internalBootstrapEnv({ key: 'PIWIGO_CALENDAR_PUBLICATION_SECRET_FILE', reason: 'Absolute file containing the dedicated hosted-calendar publication secret.', order: 968 }),

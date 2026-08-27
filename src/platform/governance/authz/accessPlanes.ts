@@ -223,6 +223,31 @@ export class IdentityAccessService {
     );
   }
 
+  async currentManagedGroupMemberIdentityIdsForScope(scopeId: string): Promise<string[]> {
+    const normalizedScopeId = scopeId.trim();
+    if (!normalizedScopeId) return [];
+    const effectiveGroups = await this.scopeResolver.resolveGroupsForEffectiveScope(normalizedScopeId);
+    const groupIds = [...new Set(effectiveGroups.map((group) => group.groupId))];
+    if (groupIds.length === 0) return [];
+    const records = await this.db.identityAccessRecord.findMany({
+      where: {
+        runtimeBindingId: this.runtimeBindingId,
+        active: true,
+        sourceKind: { in: MANAGED_GROUP_SOURCE_KINDS },
+        groupId: { in: groupIds },
+        group: {
+          is: {
+            runtimeBindingId: this.runtimeBindingId,
+            enrollmentStatus: EnrollmentStatus.ENROLLED
+          }
+        }
+      },
+      select: { identityId: true },
+      orderBy: { identityId: 'asc' }
+    });
+    return [...new Set(records.map((record) => record.identityId))];
+  }
+
   async hasCurrentManagedGroupMembership(input: {
     wid: string;
     scopeId?: string | undefined;

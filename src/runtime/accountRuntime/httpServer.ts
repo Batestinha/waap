@@ -18,6 +18,12 @@ import {
   PiwigoGalleryCallbackAuthenticationError,
   type PiwigoGalleryCallbackPrincipal
 } from '../../platform/integrations/piwigoGalleryCallback/tokenVerifier';
+import { TOPOMARE_REGISTRATION_LINK_PATH } from '../../platform/integrations/topomareRegistrationLink/config';
+import {
+  TOPOMARE_REGISTRATION_LINK_BODY_LIMIT_BYTES,
+  TopomareRegistrationLinkHttpError,
+  type TopomareRegistrationLinkService
+} from '../../platform/integrations/topomareRegistrationLink/service';
 import {
   TOPOMARE_MFA_WHATSAPP_BODY_LIMIT_BYTES,
   TOPOMARE_MFA_WHATSAPP_PATH,
@@ -92,6 +98,7 @@ export function createServer(input: {
   runtimeActions?: RuntimeAdminActionRegistry | undefined;
   runtimeStatus?: (() => RuntimeStatus | Promise<RuntimeStatus>) | undefined;
   piwigoGalleryCallback?: PiwigoGalleryCallbackService | undefined;
+  topomareRegistrationLink?: TopomareRegistrationLinkService | undefined;
   topomareMfaWhatsapp?: TopomareMfaWhatsappService | undefined;
   topomareMfaWhatsappTransportReady?: (() => Promise<boolean>) | undefined;
 }) {
@@ -140,6 +147,9 @@ export function createServer(input: {
   if (input.piwigoGalleryCallback) {
     registerPiwigoGalleryCallbackRoute(server, input.piwigoGalleryCallback);
   }
+  if (input.topomareRegistrationLink) {
+    registerTopomareRegistrationLinkRoute(server, input.topomareRegistrationLink);
+  }
   if (input.topomareMfaWhatsapp) {
     registerTopomareMfaWhatsappRoute(
       server,
@@ -149,6 +159,63 @@ export function createServer(input: {
   }
 
   return server;
+}
+
+function registerTopomareRegistrationLinkRoute(
+  server: FastifyInstance,
+  service: TopomareRegistrationLinkService
+): void {
+  void server.register(async (registrationRoutes: FastifyInstance) => {
+    const principals = new WeakMap<FastifyRequest, PiwigoGalleryCallbackPrincipal>();
+    registrationRoutes.addHook('onSend', async (_request, reply, payload) => {
+      void reply.header('cache-control', 'no-store');
+      void reply.header('pragma', 'no-cache');
+      void reply.header('x-content-type-options', 'nosniff');
+      return payload;
+    });
+    registrationRoutes.setErrorHandler((error: FastifyError, _request, reply) => {
+      if (error instanceof PiwigoGalleryCallbackAuthenticationError) {
+        return reply.code(401).send({ error: 'unauthorized' });
+      }
+      if (error instanceof TopomareRegistrationLinkHttpError) {
+        return reply.code(error.statusCode).send({ error: error.publicCode });
+      }
+      const fastifyError = error as { code?: string | undefined; statusCode?: number | undefined };
+      if (fastifyError.code === 'FST_ERR_CTP_BODY_TOO_LARGE' || fastifyError.statusCode === 413) {
+        return reply.code(413).send({ error: 'payload_too_large' });
+      }
+      if (error instanceof z.ZodError || fastifyError.statusCode === 400) {
+        return reply.code(400).send({ error: 'invalid_request' });
+      }
+      return reply.code(503).send({ error: 'service_unavailable' });
+    });
+    registrationRoutes.post(TOPOMARE_REGISTRATION_LINK_PATH, {
+      bodyLimit: TOPOMARE_REGISTRATION_LINK_BODY_LIMIT_BYTES,
+      onRequest: async (request) => {
+        const principal = await service.authenticate(exactRawHeader(request, 'authorization'));
+        const contentType = exactRawHeader(request, 'content-type');
+        if (
+          typeof contentType !== 'string'
+          || !/^application\/json(?:\s*;\s*charset=utf-8)?$/iu.test(contentType)
+        ) {
+          throw new TopomareRegistrationLinkHttpError(415, 'unsupported_media_type');
+        }
+        if (exactRawHeader(request, 'idempotency-key') === undefined) {
+          throw new TopomareRegistrationLinkHttpError(400, 'invalid_request');
+        }
+        principals.set(request, principal);
+      }
+    }, async (request, reply) => {
+      const principal = principals.get(request);
+      if (!principal) throw new PiwigoGalleryCallbackAuthenticationError();
+      await service.process(
+        request.body,
+        exactRawHeader(request, 'idempotency-key'),
+        principal
+      );
+      return reply.code(204).send();
+    });
+  });
 }
 
 function registerTopomareMfaWhatsappRoute(

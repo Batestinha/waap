@@ -174,6 +174,7 @@ export interface PluginRuntimeContext {
   isCommunityChildGroup?(groupWid: string): Promise<boolean>;
   listEnabledScopes?(): Promise<PluginEnabledScope[]>;
   coveredGroupsForScope?(scopeId: string): Promise<PluginCoveredGroup[]>;
+  currentMemberIdentityIdsForScope?(scopeId: string): Promise<string[]>;
   getGroupInviteCode?(groupWid: string): Promise<string | null>;
   exportChatArchive?(input: PluginChatArchiveExportInput): Promise<ChatArchiveExportDocument>;
   exportChatArchiveSet?(input: PluginChatArchiveExportInput): Promise<ChatArchiveExportDocumentSet>;

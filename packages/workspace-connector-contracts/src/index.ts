@@ -698,6 +698,42 @@ export const WorkspaceConnectorScopeDirectoryReceiptV2Schema = z.object({
   appliedAt: z.string().datetime()
 }).strict();
 
+export const WorkspaceScopeMembershipReplaceV1Schema = z.object({
+  schemaVersion: z.literal(1),
+  installationId: id,
+  generation: z.number().int().positive(),
+  capturedAt: z.string().datetime(),
+  payloadSha256: sha256,
+  idempotencyKey: opaqueId,
+  scopes: z.array(z.object({
+    scopeId: opaqueId,
+    memberIdentityIds: z.array(opaqueId).max(50_000)
+      .refine((values) => new Set(values).size === values.length, {
+        message: 'member identity IDs must be unique'
+      })
+  }).strict()).max(5_000)
+}).strict().superRefine((value, context) => {
+  const scopeIds = new Set<string>();
+  for (const [index, scope] of value.scopes.entries()) {
+    if (scopeIds.has(scope.scopeId)) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['scopes', index, 'scopeId'],
+        message: 'scope IDs must be unique'
+      });
+    }
+    scopeIds.add(scope.scopeId);
+  }
+});
+
+export const WorkspaceScopeMembershipReceiptV1Schema = z.object({
+  schemaVersion: z.literal(1),
+  installationId: id,
+  acceptedGeneration: z.number().int().positive(),
+  payloadSha256: sha256,
+  appliedAt: z.string().datetime()
+}).strict();
+
 export function workspaceConnectorCanonicalJson(value: unknown): string {
   return JSON.stringify(sortCanonicalValue(value));
 }
@@ -751,3 +787,5 @@ export type WorkspaceConnectorDeliveryMediaGrantV2 = z.infer<typeof WorkspaceCon
 export type WorkspaceConnectorDeliveryAckV2 = z.infer<typeof WorkspaceConnectorDeliveryAckV2Schema>;
 export type WorkspaceConnectorScopeDirectoryReplaceV2 = z.infer<typeof WorkspaceConnectorScopeDirectoryReplaceV2Schema>;
 export type WorkspaceConnectorScopeDirectoryReceiptV2 = z.infer<typeof WorkspaceConnectorScopeDirectoryReceiptV2Schema>;
+export type WorkspaceScopeMembershipReplaceV1 = z.infer<typeof WorkspaceScopeMembershipReplaceV1Schema>;
+export type WorkspaceScopeMembershipReceiptV1 = z.infer<typeof WorkspaceScopeMembershipReceiptV1Schema>;
