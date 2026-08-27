@@ -22,7 +22,9 @@ ProtectControlGroups=true
 RestrictAddressFamilies=AF_INET AF_UNIX
 RestrictNamespaces=true
 LockPersonality=true
-MemoryDenyWriteExecute=true
+# Node/V8 maps executable code pages during isolate startup. The remaining
+# sandbox controls stay enabled, but MemoryDenyWriteExecute would make this
+# reviewed JavaScript runtime trap before it can bind its loopback listener.
 SystemCallArchitectures=native
 
 [Install]
