@@ -1339,6 +1339,31 @@ describe('official.community-events', () => {
     expect(ics).toContain('\r\n ');
   });
 
+  it('advances the ICS sequence when an all-day event gains a start time', () => {
+    const allDay = eventFixture({
+      id: 'evt-sequence',
+      localDate: '2026-08-29',
+      localTime: undefined,
+      startsAt: '2026-08-28T23:00:00.000Z',
+      updatedAt: '2026-08-27T09:00:00.000Z'
+    });
+    const timed = eventFixture({
+      ...allDay,
+      localTime: '15:00',
+      startsAt: '2026-08-29T14:00:00.000Z',
+      updatedAt: '2026-08-27T09:32:53.163Z'
+    });
+
+    const allDayIcs = renderIcs([allDay], new Date('2026-08-27T10:00:00.000Z'));
+    const timedIcs = renderIcs([timed], new Date('2026-08-27T10:00:00.000Z'));
+    const allDaySequence = Number(/SEQUENCE:(\d+)/u.exec(allDayIcs)?.[1]);
+    const timedSequence = Number(/SEQUENCE:(\d+)/u.exec(timedIcs)?.[1]);
+
+    expect(allDayIcs).toContain('DTSTART;VALUE=DATE:20260829');
+    expect(timedIcs).toContain('DTSTART:20260829T140000Z');
+    expect(timedSequence).toBeGreaterThan(allDaySequence);
+  });
+
   it('uses the persisted event title when a profile has no calendar title template', () => {
     const baseConfig = parseEventsConfig({});
     const baseProfile = baseConfig.eventProfiles[0]!;
