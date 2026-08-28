@@ -24,6 +24,11 @@ async function fixture() {
   const repo = path.join(root, 'repo');
   const evidence = path.join(root, 'evidence');
   const bin = path.join(root, 'bin');
+  const receiverConfigGid = String(process.getgid?.() ?? 1_000);
+  const dockerSocketGid = receiverConfigGid === '964' ? '965' : '964';
+  const piwigoConfigGid = [receiverConfigGid, dockerSocketGid].includes('1001')
+    ? '1002'
+    : '1001';
   await Promise.all([mkdir(repo), mkdir(evidence), mkdir(bin)]);
   const runtimeBoundaryDir = path.join(repo, 'src/plugins/official/piwigo-gallery');
   const catalogBoundaryDir = path.join(repo, 'src/plugins/official-catalog/piwigo-gallery');
@@ -122,7 +127,7 @@ if "config" in remaining:
     }
     operator_environment = {
         **release_environment,
-        "WABP_DOCKER_SOCKET_GID": "964",
+        "WABP_DOCKER_SOCKET_GID": ${JSON.stringify(dockerSocketGid)},
         "START_ON_OPERATOR_CONSOLE_BOOT": "false",
         "TAILSCALE_OPERATOR_START_ON_BOOT": "false",
         "TAILSCALE_OPERATOR_RESTART_POLICY": "no",
@@ -169,7 +174,7 @@ if "config" in remaining:
             "environment": operator_environment,
             "pull_policy": "never",
             "user": "1000:1000",
-            "group_add": ["1001", "964"],
+            "group_add": [${JSON.stringify(piwigoConfigGid)}, ${JSON.stringify(dockerSocketGid)}],
             "cap_drop": ["ALL"],
             "security_opt": ["label=disable", "no-new-privileges:true"],
             "volumes": [
