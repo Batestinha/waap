@@ -349,10 +349,15 @@ describe('Community Events start-time agreement', () => {
       createdAt: '2026-08-22T10:00:00.000Z'
     });
 
+    let ensuredDefinition: PollAssistantEnsurePollInput['definition'] | undefined;
+    let resolvedClosesAt: string | null = null;
     const serviceCall = vi.fn(async (request: PluginServiceCallInput) => {
       const input = request.input as PollAssistantEnsurePollInput;
-      return {
-        kind: 'created' as const,
+      if (request.method === POLL_ASSISTANT_ENSURE_POLL_METHOD) {
+        ensuredDefinition = input.definition;
+      }
+      const definition = ensuredDefinition!;
+      const lifecycle = {
         sourcePluginId: EVENTS_PLUGIN_ID,
         sourceIdempotencyKey: input.sourceIdempotencyKey,
         organizerIdentityId: event.actorIdentityId,
@@ -361,24 +366,45 @@ describe('Community Events start-time agreement', () => {
         roundId: 'round-start-time-band',
         pollStatus: 'active' as const,
         roundStatus: 'open' as const,
-        ballotDelivery: input.definition.ballotDelivery,
-        voterDisclosure: input.definition.voterDisclosure,
-        electorate: input.definition.electorate,
-        options: input.definition.options
+        ballotDelivery: definition.ballotDelivery,
+        voterDisclosure: definition.voterDisclosure,
+        electorate: definition.electorate,
+        publicationNotBefore: '2026-08-22T10:00:00.000Z',
+        activationDeadlineAt: '2026-08-22T12:00:00.000Z',
+        activatedAt: null,
+        closesAt: resolvedClosesAt,
+        workingHoursPolicy: {
+          timezone: 'Europe/Lisbon',
+          workingHours: {
+            enabled: true,
+            windows: [
+              { days: [0, 1, 2, 3, 4], start: '12:00', end: '23:00' },
+              { days: [5, 6], start: '12:00', end: '01:00' }
+            ]
+          },
+          bypassWorkingHours: false
+        },
+        workingHoursOverrideAt: null,
+        options: definition.options
       };
+      return request.method === POLL_ASSISTANT_ENSURE_POLL_METHOD
+        ? { kind: 'created' as const, ...lifecycle }
+        : { kind: 'found' as const, ...lifecycle, outcome: { kind: 'open' as const } };
     });
     const context = startTimeRuntimeContext(registry, config, serviceCall);
     const job = startTimeJob(event.id);
 
     await handleEventStartTimeAgreementJob(context, job);
     expect(getEventStartTimeAgreement(db, event.id)).toMatchObject({
-      status: 'band_pending',
-      bandClosesAt: '2026-08-22T11:00:00.000Z'
+      status: 'band_open',
+      nextRunAt: '2026-08-22T10:00:30.000Z'
     });
+    expect(getEventStartTimeAgreement(db, event.id)?.bandClosesAt).toBeUndefined();
 
+    vi.setSystemTime(new Date('2026-08-22T10:00:30.000Z'));
     await handleEventStartTimeAgreementJob(context, job);
 
-    expect(serviceCall).toHaveBeenCalledTimes(1);
+    expect(serviceCall).toHaveBeenCalledTimes(2);
     const request = serviceCall.mock.calls[0]![0];
     expect(request).toMatchObject({
       serviceId: POLL_ASSISTANT_AUTOMATION_SERVICE_ID,
@@ -391,7 +417,12 @@ describe('Community Events start-time agreement', () => {
       purpose: 'decide',
       closing: {
         kind: 'deadline',
-        deadline: { mode: 'at', closesAt: '2026-08-22T11:00:00.000Z' }
+        deadline: {
+          mode: 'after_first_non_creator_response',
+          durationMinutes: 60,
+          activationTimeoutMinutes: 120,
+          activationCutoffAt: '2026-08-22T21:55:00.000Z'
+        }
       },
       quorum: { kind: 'none' },
       electorate: { kind: 'group_members_until_cutoff' },
@@ -402,9 +433,19 @@ describe('Community Events start-time agreement', () => {
     });
     expect((request.input as PollAssistantEnsurePollInput).definition.options.map((option) => option.id))
       .toEqual(['morning', 'afternoon', 'evening']);
+    expect((request.input as PollAssistantEnsurePollInput).bypassWorkingHours).toBeUndefined();
     expect(getEventStartTimeAgreement(db, event.id)).toMatchObject({
       status: 'band_open',
       bandPollId: 'poll-start-time-band'
+    });
+
+    resolvedClosesAt = '2026-08-22T11:01:00.000Z';
+    vi.setSystemTime(new Date('2026-08-22T10:01:00.000Z'));
+    await handleEventStartTimeAgreementJob(context, job);
+    expect(getEventStartTimeAgreement(db, event.id)).toMatchObject({
+      status: 'band_open',
+      bandClosesAt: resolvedClosesAt,
+      nextRunAt: '2026-08-22T11:01:15.000Z'
     });
   });
 
