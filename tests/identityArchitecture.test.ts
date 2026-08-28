@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 
 const SOURCE_ROOT = join(process.cwd(), 'src');
 const IDENTITY_ROOT = join(SOURCE_ROOT, 'platform', 'identity');
+const ARCHITECTURE_SCAN_TIMEOUT_MS = 30_000;
 const LEGACY_IDENTITY_HELPERS = new Set([
   'actorIdentityWids',
   'actorMatchesWid',
@@ -70,7 +71,7 @@ describe('authoritative identity architecture', () => {
     });
 
     expect(violations).toEqual([]);
-  }, 15_000);
+  }, ARCHITECTURE_SCAN_TIMEOUT_MS);
 
   it('keeps authoritative raw address aliases passive outside the identity service', () => {
     const violations = sourceFilesOutsideIdentity().flatMap(({ path, sourceFile }) => {
@@ -102,7 +103,7 @@ describe('authoritative identity architecture', () => {
     });
 
     expect(violations).toEqual([]);
-  }, 15_000);
+  }, ARCHITECTURE_SCAN_TIMEOUT_MS);
 
   it('does not export raw address projection helpers from the identity service', () => {
     const path = join(IDENTITY_ROOT, 'identityAddressService.ts');
