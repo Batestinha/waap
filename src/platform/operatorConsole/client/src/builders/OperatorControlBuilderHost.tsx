@@ -448,7 +448,6 @@ interface PollWorkingHoursWindowDraft {
 }
 
 interface PollWorkingHoursDraft {
-  enabled: boolean;
   windows: PollWorkingHoursWindowDraft[];
 }
 
@@ -482,10 +481,14 @@ function PollAssistantWorkingHoursBuilder(
       const serialized = JSON.stringify(next);
       if (serialized === baseline.current) return;
       setSaving(true);
+      const currentSchedule = asRecord(props.config.automationWorkingHours);
       await props.onConfigSaved(
-        { ...props.config, automationWorkingHours: next },
+        {
+          ...props.config,
+          automationWorkingHours: { ...currentSchedule, windows: next.windows }
+        },
         successMessage,
-        { reloadControls: false, changedConfigPaths: ['automationWorkingHours'] }
+        { reloadControls: false, changedConfigPaths: ['automationWorkingHours.windows'] }
       );
       baseline.current = serialized;
       setSaveError('');
@@ -509,17 +512,7 @@ function PollAssistantWorkingHoursBuilder(
   };
 
   return (
-    <Card
-      title="Automation working hours"
-      extra={(
-        <Switch
-          checked={draft.enabled}
-          checkedChildren="Enabled"
-          unCheckedChildren="Disabled"
-          onChange={(enabled) => update((current) => ({ ...current, enabled }))}
-        />
-      )}
-    >
+    <Card title="Automation working-hours windows">
       <Space direction="vertical" size="middle" style={{ width: '100%' }}>
         <Typography.Text type="secondary">
           Automated polls publish and arm first-response deadlines only inside these local-time windows. An end time earlier than its start continues into the following day.
@@ -621,7 +614,6 @@ function pollWorkingHoursDraft(config: JsonRecord): PollWorkingHoursDraft {
       : [];
   });
   return {
-    enabled: schedule.enabled !== false,
     windows: windows.length > 0 ? windows : [
       { days: [0, 1, 2, 3, 4], start: '12:00', end: '23:00' },
       { days: [5, 6], start: '12:00', end: '01:00' }

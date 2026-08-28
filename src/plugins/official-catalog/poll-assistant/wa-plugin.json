@@ -175,7 +175,8 @@
       "allowMemberCreation",
       "timezone",
       "creationPresets",
-      "automationWorkingHours",
+      "automationWorkingHours.enabled",
+      "automationWorkingHours.windows",
       "defaultClosingMode",
       "defaultDeadlineMinutes",
       "defaultActivationTimeoutMinutes",
@@ -247,15 +248,29 @@
         "relatedCommandIds": ["/poll", "/poll create", "/poll list", "/poll status", "/poll open", "/poll close", "/poll cancel", "/poll resolve"]
       },
       {
-        "id": "plugin.official.poll-assistant.automationWorkingHours",
-        "path": "automationWorkingHours",
-        "label": "Automation working hours",
-        "description": "Weekly local-time windows that gate automated poll publication and first-response activation. Overnight windows are supported; manual polls are unaffected.",
+        "id": "plugin.official.poll-assistant.automationWorkingHours.enabled",
+        "path": "automationWorkingHours.enabled",
+        "label": "Enforce automation working hours",
+        "description": "Gate automated poll publication and first-response activation to the configured weekly windows. Manual polls are unaffected.",
         "section": "Poll Assistant",
         "order": 50,
-        "schema": { "type": "object" },
+        "schema": { "type": "boolean" },
         "ui": {
-          "helpText": "Weekly local-time windows that gate automated poll publication and first-response activation. Overnight windows are supported; manual polls are unaffected.",
+          "helpText": "Gate automated poll publication and first-response activation to the configured weekly windows. Manual polls are unaffected.",
+          "widget": "toggle"
+        },
+        "relatedCommandIds": ["/poll", "/poll create", "/poll list", "/poll status", "/poll open", "/poll close", "/poll cancel", "/poll resolve"]
+      },
+      {
+        "id": "plugin.official.poll-assistant.automationWorkingHours.windows",
+        "path": "automationWorkingHours.windows",
+        "label": "Automation working-hours windows",
+        "description": "Weekly local-time windows that gate automated poll publication and first-response activation. Multiple and overnight windows are supported.",
+        "section": "Poll Assistant",
+        "order": 60,
+        "schema": { "type": "array", "items": { "type": "object" } },
+        "ui": {
+          "helpText": "Weekly local-time windows that gate automated poll publication and first-response activation. Multiple and overnight windows are supported.",
           "widget": "builder",
           "builderId": "official.poll-assistant.working-hours.v1"
         },
