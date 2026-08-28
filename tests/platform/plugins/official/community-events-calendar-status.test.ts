@@ -581,9 +581,10 @@ describe('official.community-events authoritative calendar publication', () => {
     // Migration 029 requests the initial feed, then migration 035 dirties it
     // again because explicit spans change DTEND and event categories, 038 adds
     // the structured event snapshot, and 039 replaces the incomplete
-    // album-eligible snapshot with the complete Workspace calendar event set.
+    // album-eligible snapshot with the complete Workspace calendar event set,
+    // and 040 republishes with revision-derived ICS sequences.
     expect(getEventCalendarPublicationGeneration(eventsDatabase(registry), 'scope-target', 'events'))
-      .toMatchObject({ requestedGeneration: 4, localGeneration: 0, completedGeneration: 0 });
+      .toMatchObject({ requestedGeneration: 5, localGeneration: 0, completedGeneration: 0 });
   });
 
   it('contains a heartbeat database failure and releases the claim without an uncaught timer error', async () => {

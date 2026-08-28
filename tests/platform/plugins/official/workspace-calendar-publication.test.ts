@@ -69,6 +69,11 @@ describe('Workspace calendar publication', () => {
       eventStatus: 'cancelled',
       calendarStatus: 'cancelled'
     });
+    const awaitingLinkRecovery = calendarEvent('event-awaiting-link', {
+      eventStatus: 'failed',
+      groupLifecycleStatus: 'poll_closed',
+      calendarStatus: 'included'
+    });
 
     expect(workspaceCalendarProjectionEvent(withoutAlbumPlace, { eventProfiles: [] }))
       .toMatchObject({
@@ -80,6 +85,11 @@ describe('Workspace calendar publication', () => {
       .toMatchObject({
         eventId: 'event-cancelled',
         lifecycleStatus: 'cancelled'
+      });
+    expect(workspaceCalendarProjectionEvent(awaitingLinkRecovery, { eventProfiles: [] }))
+      .toMatchObject({
+        eventId: 'event-awaiting-link',
+        lifecycleStatus: 'planned'
       });
   });
 

@@ -293,7 +293,7 @@ describe('language lifecycle commands', () => {
 
     await expect(i18n.reloadLanguagePacks({ locale: 'pt', actorIdentityId: ADMIN_IDENTITY_ID })).resolves.toEqual({
       kind: 'reloaded',
-      locales: ['en', 'pt'],
+      locales: ['en', 'pt', 'pt-PT'],
       requestedLocale: 'pt',
       targetedReloadSupported: false
     });
@@ -302,7 +302,7 @@ describe('language lifecycle commands', () => {
       action: 'language.reloaded',
       targetJson: expect.objectContaining({
         requestedLocale: 'pt',
-        locales: ['en', 'pt'],
+        locales: ['en', 'pt', 'pt-PT'],
         targetedReloadSupported: false
       })
     }));
