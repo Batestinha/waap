@@ -116,6 +116,7 @@ describe('official.poll-assistant v1 domain and calculators', () => {
       timezone: 'UTC',
       defaultClosingMode: 'deadline',
       defaultDeadlineMinutes: 1440,
+      defaultActivationTimeoutMinutes: 120,
       maxDeadlineMinutes: 44640,
       defaultQuorumMode: 'none',
       defaultAbsoluteQuorumResponses: 1,
@@ -124,6 +125,13 @@ describe('official.poll-assistant v1 domain and calculators', () => {
       maxPrivateElectorateSize: 250,
       ballotRetentionDays: 90,
       assistantExposeProvisionalResults: false,
+      automationWorkingHours: {
+        enabled: true,
+        windows: [
+          { days: [0, 1, 2, 3, 4], start: '12:00', end: '23:00' },
+          { days: [5, 6], start: '12:00', end: '01:00' }
+        ]
+      },
       creationPresets: []
     });
     expect(() => pollAssistantConfigSchema.parse({ legacyDeadline: 60 })).toThrow();
@@ -225,6 +233,27 @@ describe('official.poll-assistant v1 domain and calculators', () => {
       computedAt: COMPUTED_AT
     });
     expect(belowAbsoluteQuorum.outcome).toEqual({ status: 'quorum_not_met' });
+  });
+
+  it('defaults first-response activation to 120 minutes and rejects actor-only electorates', () => {
+    const firstResponse = pollDefinitionSchema.parse({
+      ...decideDefinition(),
+      closing: {
+        kind: 'deadline',
+        deadline: {
+          mode: 'after_first_non_creator_response',
+          durationMinutes: 60
+        }
+      }
+    });
+    expect(firstResponse.closing).toMatchObject({
+      deadline: { activationTimeoutMinutes: 120 }
+    });
+    expect(() => pollDefinitionSchema.parse({
+      ...firstResponse,
+      electorate: { kind: 'actor' },
+      ballotDelivery: 'private'
+    })).toThrow(/cannot wait for a non-creator response/i);
   });
 
   it('calculates ordered-scale median and modes independent of input order', () => {

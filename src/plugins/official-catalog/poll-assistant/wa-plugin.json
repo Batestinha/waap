@@ -14,6 +14,7 @@
     "/poll create",
     "/poll list",
     "/poll status",
+    "/poll open",
     "/poll close",
     "/poll cancel",
     "/poll resolve"
@@ -66,13 +67,14 @@
         "titleKey": "official.poll-assistant.help.close",
         "summaryKey": "official.poll-assistant.help.cancel",
         "order": 30,
-        "commands": ["/poll close", "/poll cancel", "/poll resolve"],
+        "commands": ["/poll open", "/poll close", "/poll cancel", "/poll resolve"],
         "exampleKeys": [
+          "official.poll-assistant.help.open.example",
           "official.poll-assistant.help.close.example",
           "official.poll-assistant.help.cancel.example",
           "official.poll-assistant.help.resolve.example"
         ],
-        "keywords": ["poll", "close", "cancel", "resolve", "tie"],
+        "keywords": ["poll", "open", "close", "cancel", "resolve", "tie"],
         "availability": {
           "invocation": "group_only",
           "requiredAccessPlane": "group_member",
@@ -98,7 +100,7 @@
   "requiredPermissions": ["polls.create", "polls.manage"],
   "requiredBotCapabilities": [],
   "dangerousActions": [],
-  "backgroundJobs": ["poll.publish", "poll.finalize", "poll.private-issue", "poll.deliver", "poll.cleanup"],
+  "backgroundJobs": ["poll.publish", "poll.activate", "poll.finalize", "poll.private-issue", "poll.deliver", "poll.cleanup"],
   "backgroundJobAvailability": "installed",
   "cancellation": {
     "workflows": [
@@ -142,7 +144,7 @@
       "resource": "transport.poll-history"
     }
   ],
-  "dataVersion": "2",
+  "dataVersion": "3",
   "assistant": {
     "summaryKey": "official.poll-assistant.assistant.summary",
     "summary": "Guided durable WhatsApp polls with operator presets, aggregate results, and confirmed lifecycle management.",
@@ -162,8 +164,8 @@
       {
         "intent": "poll_manage",
         "descriptionKey": "official.poll-assistant.assistant.workflow.manage",
-        "description": "Close an explicitly selected open poll through a confirmed, authorized action, or use commands to cancel and resolve ties.",
-        "commands": ["/poll close", "/poll cancel", "/poll resolve"]
+        "description": "Open a schedule-deferred automated poll or close a manageable poll through guided selection and confirmation; cancellation and tie resolution remain explicit.",
+        "commands": ["/poll open", "/poll close", "/poll cancel", "/poll resolve"]
       }
     ]
   },
@@ -173,8 +175,10 @@
       "allowMemberCreation",
       "timezone",
       "creationPresets",
+      "automationWorkingHours",
       "defaultClosingMode",
       "defaultDeadlineMinutes",
+      "defaultActivationTimeoutMinutes",
       "maxDeadlineMinutes",
       "defaultQuorumMode",
       "defaultAbsoluteQuorumResponses",
@@ -197,7 +201,7 @@
           "helpText": "Allow new Poll Assistant setup flows in this scope; committed poll lifecycles continue until terminal.",
           "widget": "toggle"
         },
-        "relatedCommandIds": ["/poll", "/poll create", "/poll list", "/poll status", "/poll close", "/poll cancel", "/poll resolve"]
+        "relatedCommandIds": ["/poll", "/poll create", "/poll list", "/poll status", "/poll open", "/poll close", "/poll cancel", "/poll resolve"]
       },
       {
         "id": "plugin.official.poll-assistant.allowMemberCreation",
@@ -211,7 +215,7 @@
           "helpText": "Allow current managed-group members to start polls without a separate polls.create grant.",
           "widget": "toggle"
         },
-        "relatedCommandIds": ["/poll", "/poll create", "/poll list", "/poll status", "/poll close", "/poll cancel", "/poll resolve"]
+        "relatedCommandIds": ["/poll", "/poll create", "/poll list", "/poll status", "/poll open", "/poll close", "/poll cancel", "/poll resolve"]
       },
       {
         "id": "plugin.official.poll-assistant.timezone",
@@ -225,7 +229,7 @@
           "helpText": "IANA timezone used to display poll deadlines and results.",
           "widget": "select"
         },
-        "relatedCommandIds": ["/poll", "/poll create", "/poll list", "/poll status", "/poll close", "/poll cancel", "/poll resolve"]
+        "relatedCommandIds": ["/poll", "/poll create", "/poll list", "/poll status", "/poll open", "/poll close", "/poll cancel", "/poll resolve"]
       },
       {
         "id": "plugin.official.poll-assistant.creationPresets",
@@ -240,7 +244,22 @@
           "widget": "builder",
           "builderId": "official.poll-assistant.creation-presets.v1"
         },
-        "relatedCommandIds": ["/poll", "/poll create", "/poll list", "/poll status", "/poll close", "/poll cancel", "/poll resolve"]
+        "relatedCommandIds": ["/poll", "/poll create", "/poll list", "/poll status", "/poll open", "/poll close", "/poll cancel", "/poll resolve"]
+      },
+      {
+        "id": "plugin.official.poll-assistant.automationWorkingHours",
+        "path": "automationWorkingHours",
+        "label": "Automation working hours",
+        "description": "Weekly local-time windows that gate automated poll publication and first-response activation. Overnight windows are supported; manual polls are unaffected.",
+        "section": "Poll Assistant",
+        "order": 50,
+        "schema": { "type": "object" },
+        "ui": {
+          "helpText": "Weekly local-time windows that gate automated poll publication and first-response activation. Overnight windows are supported; manual polls are unaffected.",
+          "widget": "builder",
+          "builderId": "official.poll-assistant.working-hours.v1"
+        },
+        "relatedCommandIds": ["/poll", "/poll create", "/poll list", "/poll status", "/poll open", "/poll close", "/poll cancel", "/poll resolve"]
       },
       {
         "id": "plugin.official.poll-assistant.defaultClosingMode",
@@ -253,6 +272,7 @@
           "type": "enum",
           "enum": [
             { "value": "deadline", "label": "Deadline" },
+            { "value": "after_first_non_creator_response", "label": "After first response" },
             { "value": "manual", "label": "Manual close" }
           ]
         },
@@ -261,10 +281,11 @@
           "widget": "segmented",
           "options": [
             { "value": "deadline", "label": "Deadline" },
+            { "value": "after_first_non_creator_response", "label": "After first response" },
             { "value": "manual", "label": "Manual close" }
           ]
         },
-        "relatedCommandIds": ["/poll", "/poll create", "/poll list", "/poll status", "/poll close", "/poll cancel", "/poll resolve"]
+        "relatedCommandIds": ["/poll", "/poll create", "/poll list", "/poll status", "/poll open", "/poll close", "/poll cancel", "/poll resolve"]
       },
       {
         "id": "plugin.official.poll-assistant.defaultDeadlineMinutes",
@@ -278,7 +299,7 @@
           "helpText": "Default number of minutes a deadline poll remains open after publication.",
           "widget": "duration"
         },
-        "relatedCommandIds": ["/poll", "/poll create", "/poll list", "/poll status", "/poll close", "/poll cancel", "/poll resolve"]
+        "relatedCommandIds": ["/poll", "/poll create", "/poll list", "/poll status", "/poll open", "/poll close", "/poll cancel", "/poll resolve"]
       },
       {
         "id": "plugin.official.poll-assistant.maxDeadlineMinutes",
@@ -292,7 +313,21 @@
           "helpText": "Maximum number of minutes allowed between publication and a configured deadline.",
           "widget": "duration"
         },
-        "relatedCommandIds": ["/poll", "/poll create", "/poll list", "/poll status", "/poll close", "/poll cancel", "/poll resolve"]
+        "relatedCommandIds": ["/poll", "/poll create", "/poll list", "/poll status", "/poll open", "/poll close", "/poll cancel", "/poll resolve"]
+      },
+      {
+        "id": "plugin.official.poll-assistant.defaultActivationTimeoutMinutes",
+        "path": "defaultActivationTimeoutMinutes",
+        "label": "Default activation timeout",
+        "description": "Minutes after publication before a first-response poll promotes a creator ballot or finalizes with no response.",
+        "section": "Poll defaults",
+        "order": 130,
+        "schema": { "type": "number", "unit": "minutes", "min": 1, "max": 44640 },
+        "ui": {
+          "helpText": "Minutes after publication before a first-response poll promotes a creator ballot or finalizes with no response.",
+          "widget": "duration"
+        },
+        "relatedCommandIds": ["/poll", "/poll create", "/poll list", "/poll status", "/poll open", "/poll close", "/poll cancel", "/poll resolve"]
       },
       {
         "id": "plugin.official.poll-assistant.defaultQuorumMode",
@@ -318,7 +353,7 @@
             { "value": "percentage", "label": "Electorate percentage" }
           ]
         },
-        "relatedCommandIds": ["/poll", "/poll create", "/poll list", "/poll status", "/poll close", "/poll cancel", "/poll resolve"]
+        "relatedCommandIds": ["/poll", "/poll create", "/poll list", "/poll status", "/poll open", "/poll close", "/poll cancel", "/poll resolve"]
       },
       {
         "id": "plugin.official.poll-assistant.defaultAbsoluteQuorumResponses",
@@ -332,7 +367,7 @@
           "helpText": "Default minimum respondent count when count-based turnout is selected.",
           "widget": "number"
         },
-        "relatedCommandIds": ["/poll", "/poll create", "/poll list", "/poll status", "/poll close", "/poll cancel", "/poll resolve"]
+        "relatedCommandIds": ["/poll", "/poll create", "/poll list", "/poll status", "/poll open", "/poll close", "/poll cancel", "/poll resolve"]
       },
       {
         "id": "plugin.official.poll-assistant.defaultPercentageQuorumBasisPoints",
@@ -346,7 +381,7 @@
           "helpText": "Default electorate percentage in basis points when percentage turnout is selected; 5000 means 50%.",
           "widget": "number"
         },
-        "relatedCommandIds": ["/poll", "/poll create", "/poll list", "/poll status", "/poll close", "/poll cancel", "/poll resolve"]
+        "relatedCommandIds": ["/poll", "/poll create", "/poll list", "/poll status", "/poll open", "/poll close", "/poll cancel", "/poll resolve"]
       },
       {
         "id": "plugin.official.poll-assistant.maxActivePollsPerChat",
@@ -360,7 +395,7 @@
           "helpText": "Maximum number of active or tie-pending polls allowed in one originating chat.",
           "widget": "number"
         },
-        "relatedCommandIds": ["/poll", "/poll create", "/poll list", "/poll status", "/poll close", "/poll cancel", "/poll resolve"]
+        "relatedCommandIds": ["/poll", "/poll create", "/poll list", "/poll status", "/poll open", "/poll close", "/poll cancel", "/poll resolve"]
       },
       {
         "id": "plugin.official.poll-assistant.ballotRetentionDays",
@@ -374,7 +409,7 @@
           "helpText": "Days to retain Poll Assistant voter-level working data after terminal delivery. The independent chat archive follows its own retention policy; aggregate results remain stored.",
           "widget": "duration"
         },
-        "relatedCommandIds": ["/poll", "/poll create", "/poll list", "/poll status", "/poll close", "/poll cancel", "/poll resolve"]
+        "relatedCommandIds": ["/poll", "/poll create", "/poll list", "/poll status", "/poll open", "/poll close", "/poll cancel", "/poll resolve"]
       },
       {
         "id": "plugin.official.poll-assistant.maxPrivateElectorateSize",
@@ -388,7 +423,7 @@
           "helpText": "Maximum eligible voters for a private multi-recipient poll. The platform limit is 250.",
           "widget": "number"
         },
-        "relatedCommandIds": ["/poll", "/poll create", "/poll list", "/poll status", "/poll close", "/poll cancel", "/poll resolve"]
+        "relatedCommandIds": ["/poll", "/poll create", "/poll list", "/poll status", "/poll open", "/poll close", "/poll cancel", "/poll resolve"]
       },
       {
         "id": "plugin.official.poll-assistant.assistantExposeProvisionalResults",
@@ -402,7 +437,7 @@
           "helpText": "Allow the natural-language assistant to expose aggregate event-derived tallies for open polls. These results are explicitly provisional; finalized results always use authoritative WhatsApp readback.",
           "widget": "toggle"
         },
-        "relatedCommandIds": ["/poll", "/poll create", "/poll list", "/poll status", "/poll close", "/poll cancel", "/poll resolve"]
+        "relatedCommandIds": ["/poll", "/poll create", "/poll list", "/poll status", "/poll open", "/poll close", "/poll cancel", "/poll resolve"]
       }
     ],
     "internalConfigPaths": []

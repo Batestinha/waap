@@ -2583,7 +2583,7 @@
         {
           "version": "0.2.0",
           "coreApiRange": ">=0.2.0",
-          "dataVersion": "2",
+          "dataVersion": "3",
           "source": {
             "kind": "directory",
             "uri": "file:///app/src/plugins/official-catalog/poll-assistant"
@@ -2593,6 +2593,7 @@
             "/poll create",
             "/poll list",
             "/poll status",
+            "/poll open",
             "/poll close",
             "/poll cancel",
             "/poll resolve"
@@ -2668,17 +2669,20 @@
                 "summaryKey": "official.poll-assistant.help.cancel",
                 "order": 30,
                 "commands": [
+                  "/poll open",
                   "/poll close",
                   "/poll cancel",
                   "/poll resolve"
                 ],
                 "exampleKeys": [
+                  "official.poll-assistant.help.open.example",
                   "official.poll-assistant.help.close.example",
                   "official.poll-assistant.help.cancel.example",
                   "official.poll-assistant.help.resolve.example"
                 ],
                 "keywords": [
                   "poll",
+                  "open",
                   "close",
                   "cancel",
                   "resolve",
@@ -2731,6 +2735,7 @@
           "dangerousActions": [],
           "backgroundJobs": [
             "poll.publish",
+            "poll.activate",
             "poll.finalize",
             "poll.private-issue",
             "poll.deliver",
@@ -2799,8 +2804,10 @@
               "allowMemberCreation",
               "timezone",
               "creationPresets",
+              "automationWorkingHours",
               "defaultClosingMode",
               "defaultDeadlineMinutes",
+              "defaultActivationTimeoutMinutes",
               "maxDeadlineMinutes",
               "defaultQuorumMode",
               "defaultAbsoluteQuorumResponses",
@@ -2830,6 +2837,7 @@
                   "/poll create",
                   "/poll list",
                   "/poll status",
+                  "/poll open",
                   "/poll close",
                   "/poll cancel",
                   "/poll resolve"
@@ -2854,6 +2862,7 @@
                   "/poll create",
                   "/poll list",
                   "/poll status",
+                  "/poll open",
                   "/poll close",
                   "/poll cancel",
                   "/poll resolve"
@@ -2880,6 +2889,7 @@
                   "/poll create",
                   "/poll list",
                   "/poll status",
+                  "/poll open",
                   "/poll close",
                   "/poll cancel",
                   "/poll resolve"
@@ -2908,6 +2918,33 @@
                   "/poll create",
                   "/poll list",
                   "/poll status",
+                  "/poll open",
+                  "/poll close",
+                  "/poll cancel",
+                  "/poll resolve"
+                ]
+              },
+              {
+                "id": "plugin.official.poll-assistant.automationWorkingHours",
+                "path": "automationWorkingHours",
+                "label": "Automation working hours",
+                "description": "Weekly local-time windows that gate automated poll publication and first-response activation. Overnight windows are supported; manual polls are unaffected.",
+                "section": "Poll Assistant",
+                "order": 50,
+                "schema": {
+                  "type": "object"
+                },
+                "ui": {
+                  "helpText": "Weekly local-time windows that gate automated poll publication and first-response activation. Overnight windows are supported; manual polls are unaffected.",
+                  "widget": "builder",
+                  "builderId": "official.poll-assistant.working-hours.v1"
+                },
+                "relatedCommandIds": [
+                  "/poll",
+                  "/poll create",
+                  "/poll list",
+                  "/poll status",
+                  "/poll open",
                   "/poll close",
                   "/poll cancel",
                   "/poll resolve"
@@ -2928,6 +2965,10 @@
                       "label": "Deadline"
                     },
                     {
+                      "value": "after_first_non_creator_response",
+                      "label": "After first response"
+                    },
+                    {
                       "value": "manual",
                       "label": "Manual close"
                     }
@@ -2942,6 +2983,10 @@
                       "label": "Deadline"
                     },
                     {
+                      "value": "after_first_non_creator_response",
+                      "label": "After first response"
+                    },
+                    {
                       "value": "manual",
                       "label": "Manual close"
                     }
@@ -2952,6 +2997,7 @@
                   "/poll create",
                   "/poll list",
                   "/poll status",
+                  "/poll open",
                   "/poll close",
                   "/poll cancel",
                   "/poll resolve"
@@ -2979,6 +3025,7 @@
                   "/poll create",
                   "/poll list",
                   "/poll status",
+                  "/poll open",
                   "/poll close",
                   "/poll cancel",
                   "/poll resolve"
@@ -3006,6 +3053,35 @@
                   "/poll create",
                   "/poll list",
                   "/poll status",
+                  "/poll open",
+                  "/poll close",
+                  "/poll cancel",
+                  "/poll resolve"
+                ]
+              },
+              {
+                "id": "plugin.official.poll-assistant.defaultActivationTimeoutMinutes",
+                "path": "defaultActivationTimeoutMinutes",
+                "label": "Default activation timeout",
+                "description": "Minutes after publication before a first-response poll promotes a creator ballot or finalizes with no response.",
+                "section": "Poll defaults",
+                "order": 130,
+                "schema": {
+                  "type": "number",
+                  "unit": "minutes",
+                  "min": 1,
+                  "max": 44640
+                },
+                "ui": {
+                  "helpText": "Minutes after publication before a first-response poll promotes a creator ballot or finalizes with no response.",
+                  "widget": "duration"
+                },
+                "relatedCommandIds": [
+                  "/poll",
+                  "/poll create",
+                  "/poll list",
+                  "/poll status",
+                  "/poll open",
                   "/poll close",
                   "/poll cancel",
                   "/poll resolve"
@@ -3058,6 +3134,7 @@
                   "/poll create",
                   "/poll list",
                   "/poll status",
+                  "/poll open",
                   "/poll close",
                   "/poll cancel",
                   "/poll resolve"
@@ -3085,6 +3162,7 @@
                   "/poll create",
                   "/poll list",
                   "/poll status",
+                  "/poll open",
                   "/poll close",
                   "/poll cancel",
                   "/poll resolve"
@@ -3111,6 +3189,7 @@
                   "/poll create",
                   "/poll list",
                   "/poll status",
+                  "/poll open",
                   "/poll close",
                   "/poll cancel",
                   "/poll resolve"
@@ -3138,6 +3217,7 @@
                   "/poll create",
                   "/poll list",
                   "/poll status",
+                  "/poll open",
                   "/poll close",
                   "/poll cancel",
                   "/poll resolve"
@@ -3165,6 +3245,7 @@
                   "/poll create",
                   "/poll list",
                   "/poll status",
+                  "/poll open",
                   "/poll close",
                   "/poll cancel",
                   "/poll resolve"
@@ -3192,6 +3273,7 @@
                   "/poll create",
                   "/poll list",
                   "/poll status",
+                  "/poll open",
                   "/poll close",
                   "/poll cancel",
                   "/poll resolve"
@@ -3216,6 +3298,7 @@
                   "/poll create",
                   "/poll list",
                   "/poll status",
+                  "/poll open",
                   "/poll close",
                   "/poll cancel",
                   "/poll resolve"

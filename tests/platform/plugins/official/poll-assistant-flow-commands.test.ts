@@ -25,6 +25,7 @@ import {
   POLL_ASSISTANT_PLUGIN_ID,
   pollAssistantDatabases
 } from '../../../../src/plugins/official/poll-assistant/database';
+import { pollDefinitionSchema } from '../../../../src/plugins/official/poll-assistant/domain';
 import {
   createPollCreationFlowDefinition,
   pollCreationPresetInitialData,
@@ -327,6 +328,7 @@ describe('official.poll-assistant command durability and authorization', () => {
   const registries: PluginDatabaseRegistry[] = [];
 
   afterEach(async () => {
+    vi.useRealTimers();
     registries.splice(0).forEach((registry) => registry.closeAll());
     await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
   });
@@ -794,6 +796,90 @@ describe('official.poll-assistant command durability and authorization', () => {
     expect(getPollAggregate(database.db, 'poll-denied')?.poll.status).toBe('active');
   });
 
+  it('guides question-first close selection and revalidates authorization before mutation', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(CREATED_AT));
+    const database = await openDatabase(roots, registries);
+    createOpenStoredPoll(database.db, 'poll-north', CREATOR_ID);
+    createOpenStoredPoll(database.db, 'poll-south', CREATOR_ID);
+    const harness = commandHarness(database.registry);
+    registerPollAssistantCommands(harness.context);
+    const close = requiredRoute(harness, 'poll:close');
+
+    const choices = await close(commandContext(CREATOR_ID));
+    expect(choices.text).toContain('Question poll-north:poll-north');
+    expect(choices.text).toContain('Question poll-south:poll-south');
+
+    const confirmation = await close(commandContext(CREATOR_ID, ['Question', 'poll-north']));
+    expect(confirmation.text).toContain('Question poll-north');
+    expect(confirmation.text).toContain('/poll close poll-north --confirm');
+
+    await expect(close(commandContext(CREATOR_ID, ['poll-north', '--confirm'])))
+      .resolves.toMatchObject({ text: 'actor:official.poll-assistant.close.queued' });
+    expect(getPollAggregate(database.db, 'poll-north')?.rounds[0]?.closesAt).toBe(CREATED_AT);
+
+    const singleCandidate = await close(commandContext(CREATOR_ID));
+    expect(singleCandidate.text).toContain('/poll close poll-south --confirm');
+
+    createOpenStoredPoll(database.db, 'poll-manager-stale', 'identity-other');
+    harness.explainPermission
+      .mockResolvedValueOnce({ allowed: true, reason: 'manager' })
+      .mockResolvedValueOnce({ allowed: false, reason: 'membership-changed' });
+    await expect(close(commandContext('identity-manager', [
+      'poll-manager-stale',
+      '--confirm'
+    ]))).resolves.toEqual({
+      handled: true,
+      text: 'actor:official.poll-assistant.lifecyclePermissionDenied'
+    });
+    expect(getPollAggregate(database.db, 'poll-manager-stale')?.rounds[0]?.closesAt)
+      .toBeUndefined();
+  });
+
+  it('opens a selected deferred automated poll only after confirmation', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(CREATED_AT));
+    const database = await openDatabase(roots, registries);
+    createDeferredAutomatedPoll(database.db, 'poll-breakfast', CREATOR_ID);
+    createDeferredAutomatedPoll(database.db, 'poll-lunch', CREATOR_ID);
+    const harness = commandHarness(database.registry);
+    registerPollAssistantCommands(harness.context);
+    const open = requiredRoute(harness, 'poll:open');
+
+    const choices = await open(commandContext(CREATOR_ID));
+    expect(choices.text).toContain('Question poll-breakfast:poll-breakfast');
+    expect(choices.text).toContain('Question poll-lunch:poll-lunch');
+    expect(getPollAggregate(database.db, 'poll-breakfast')?.poll.workingHoursOverrideAt)
+      .toBeUndefined();
+
+    const confirmation = await open(commandContext(CREATOR_ID, ['Question', 'poll-breakfast']));
+    expect(confirmation.text).toContain('/poll open poll-breakfast --confirm');
+    await expect(open(commandContext(CREATOR_ID, ['poll-breakfast', '--confirm'])))
+      .resolves.toEqual({
+        handled: true,
+        text: 'actor:official.poll-assistant.open.done'
+      });
+
+    expect(getPollAggregate(database.db, 'poll-breakfast')).toMatchObject({
+      poll: {
+        bypassWorkingHours: false,
+        workingHoursOverrideAt: CREATED_AT,
+        workingHoursOverrideByIdentityId: CREATOR_ID
+      },
+      rounds: [{ publicationNotBefore: CREATED_AT, workingHoursOverrideAt: CREATED_AT }]
+    });
+    expect(harness.queue.add).toHaveBeenCalledWith(
+      'plugin.job',
+      expect.objectContaining({
+        payload: expect.objectContaining({
+          jobName: 'poll.publish',
+          payload: { pollId: 'poll-breakfast', roundId: 'poll-breakfast:round:1' }
+        })
+      }),
+      expect.objectContaining({ delay: 0 })
+    );
+  });
+
   it('resolves numeric tie references by ordinal and localizes every rendered option', async () => {
     const database = await openDatabase(roots, registries);
     const definition = createTiePendingPoll(database.db, 'poll-tie', CREATOR_ID, ['2', 'Second']);
@@ -991,6 +1077,15 @@ function actorTranslator(key: string, params?: Record<string, unknown>): string 
   }
   if (key === 'official.poll-assistant.resolve.invalidSelection') {
     return `actor:${key}:${params?.count}:${params?.options}`;
+  }
+  if (key === 'official.poll-assistant.manage.choice') {
+    return `${params?.question}:${params?.pollId}`;
+  }
+  if (key === 'official.poll-assistant.manage.choose') {
+    return `actor:${key}:${params?.polls}`;
+  }
+  if (key === 'official.poll-assistant.manage.confirm') {
+    return `actor:${key}:${params?.question}:${params?.command}`;
   }
   return `actor:${key}`;
 }
@@ -1268,6 +1363,78 @@ function createStoredPoll(db: PluginDatabase, pollId: string, creatorIdentityId:
     creatorLabel: creator.displayName ?? creator.canonicalWid,
     roundId: `${pollId}:round:1`,
     publishIdempotencyKey: `poll-assistant:publish:${pollId}:round:1`,
+    maxActivePollsPerChat: 20,
+    createdAt: CREATED_AT
+  });
+}
+
+function createOpenStoredPoll(
+  db: PluginDatabase,
+  pollId: string,
+  creatorIdentityId: string
+): void {
+  createStoredPoll(db, pollId, creatorIdentityId);
+  db.run(
+    `UPDATE poll_rounds
+        SET status = 'open', published_at = ?, publication_outcome = 'accepted', updated_at = ?
+      WHERE id = ?`,
+    CREATED_AT,
+    CREATED_AT,
+    `${pollId}:round:1`
+  );
+}
+
+function createDeferredAutomatedPoll(
+  db: PluginDatabase,
+  pollId: string,
+  creatorIdentityId: string
+): void {
+  const manualDefinition = pollDefinitionFromCreationAnswers({
+    pollId,
+    answers: {
+      purpose: 'decide',
+      question: `Question ${pollId}`,
+      options: [{ label: 'North' }, { label: 'South' }],
+      rule: { purpose: 'decide', kind: 'plurality' },
+      closing: {
+        kind: 'after_first_non_creator_response',
+        durationMinutes: 60,
+        activationTimeoutMinutes: 120
+      },
+      quorum: { kind: 'none' },
+      tiePolicy: 'no_decision',
+      ballotDelivery: 'group',
+      voterDisclosure: 'named'
+    }
+  });
+  const definition = pollDefinitionSchema.parse({
+    ...manualDefinition,
+    electorate: { kind: 'group_members_until_cutoff' }
+  });
+  const creator = stableIdentity(creatorIdentityId);
+  createPoll(db, {
+    definition,
+    scopeId: SCOPE_ID,
+    chatId: GROUP_WID,
+    groupId: GROUP_ID,
+    creatorIdentityId,
+    creatorWid: creator.canonicalWid,
+    creatorLabel: creator.displayName ?? creator.canonicalWid,
+    roundId: `${pollId}:round:1`,
+    publishIdempotencyKey: `poll-assistant:publish:${pollId}:round:1`,
+    source: {
+      pluginId: 'official.community-events',
+      idempotencyKey: `source:${pollId}`,
+      requestSha256: 'a'.repeat(64)
+    },
+    automationPolicy: {
+      timezone: 'Europe/Lisbon',
+      workingHours: {
+        enabled: true,
+        windows: [{ days: [1], start: '12:00', end: '13:00' }]
+      },
+      bypassWorkingHours: false
+    },
     maxActivePollsPerChat: 20,
     createdAt: CREATED_AT
   });

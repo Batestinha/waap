@@ -23,6 +23,11 @@ import {
   deliverPollMessage
 } from '../../../../src/plugins/official/poll-assistant/delivery';
 import {
+  ensurePollActivationAnnouncement,
+  ensurePollPublicationAnnouncement
+} from '../../../../src/plugins/official/poll-assistant/announcements';
+import {
+  pollBallotSchema,
   pollDefinitionSchema,
   type PollDefinition,
   type PollElector
@@ -60,7 +65,10 @@ import {
   listPollPrivateIssuancesByRound,
   listPollBallots,
   markPollRoundPublished,
+  overridePollWorkingHours,
   pollsDatabase,
+  processPollRoundActivation,
+  recordPollVoteEvent,
   startPollRoundPublicationAttempt
 } from '../../../../src/plugins/official/poll-assistant/store';
 import { doasManifest } from '../../../../src/plugins/official/doas/manifest';
@@ -191,6 +199,300 @@ describe('official.poll-assistant ballot mapping and lifecycle', () => {
         closesAt: '2026-08-10T10:00:10.000Z'
       }]
     });
+  });
+
+  it('atomically arms the response window once and never restarts it after replay or retraction', async () => {
+    const fixture = await openDatabase(roots, registries);
+    createPoll(fixture.db, createInput(firstResponseDefinition()));
+    publishStoredPoll(fixture.db);
+
+    expect(getPollAggregate(fixture.db, 'poll-1')?.rounds[0]).toMatchObject({
+      activationDeadlineAt: '2026-08-10T11:00:00.000Z'
+    });
+    expect(getPollAggregate(fixture.db, 'poll-1')?.rounds[0]?.closesAt).toBeUndefined();
+
+    expect(recordPollVoteEvent(fixture.db, {
+      ballot: lifecycleBallot('identity-1', ['option-a'], 'vote-first', '2026-08-10T09:10:00.000Z'),
+      receivedAt: '2026-08-10T09:10:01.000Z'
+    })).toBe('materialized');
+    expect(recordPollVoteEvent(fixture.db, {
+      ballot: lifecycleBallot('identity-2', ['option-b'], 'vote-concurrent', '2026-08-10T09:10:00.000Z'),
+      receivedAt: '2026-08-10T09:10:01.000Z'
+    })).toBe('materialized');
+    expect(recordPollVoteEvent(fixture.db, {
+      ballot: lifecycleBallot('identity-1', ['option-a'], 'vote-first', '2026-08-10T09:10:00.000Z'),
+      receivedAt: '2026-08-10T09:10:02.000Z'
+    })).toBe('duplicate');
+    expect(recordPollVoteEvent(fixture.db, {
+      ballot: lifecycleBallot('identity-1', [], 'vote-retracted', '2026-08-10T09:11:00.000Z'),
+      receivedAt: '2026-08-10T09:11:01.000Z'
+    })).toBe('materialized');
+
+    expect(getPollAggregate(fixture.db, 'poll-1')?.rounds[0]).toMatchObject({
+      activatedAt: '2026-08-10T09:10:01.000Z',
+      closesAt: '2026-08-10T10:10:01.000Z',
+      activationTriggerKind: 'participant_response',
+      activationTriggerIdentityId: 'identity-1'
+    });
+  });
+
+  it('promotes a creator-only ballot at the persisted timeout after delayed recovery', async () => {
+    const fixture = await openDatabase(roots, registries);
+    createPoll(fixture.db, createInput(firstResponseDefinition()));
+    publishStoredPoll(fixture.db, [
+      ...electorate(),
+      { voterIdentityId: 'identity-creator', voterWid: 'creator@s.whatsapp.net' }
+    ]);
+    recordPollVoteEvent(fixture.db, {
+      ballot: pollBallotSchema.parse({
+        roundId: 'round-1',
+        voterIdentityId: 'identity-creator',
+        voterWid: 'creator@s.whatsapp.net',
+        selectedOptionIds: ['option-a'],
+        source: { kind: 'transport_event', waMessageId: 'creator-vote' },
+        interactedAt: '2026-08-10T09:15:00.000Z'
+      }),
+      receivedAt: '2026-08-10T09:15:01.000Z'
+    });
+
+    expect(processPollRoundActivation(fixture.db, {
+      roundId: 'round-1',
+      now: '2026-08-10T10:59:59.000Z'
+    })).toEqual({ kind: 'waiting' });
+    expect(processPollRoundActivation(fixture.db, {
+      roundId: 'round-1',
+      now: '2026-08-10T11:30:00.000Z'
+    })).toEqual({
+      kind: 'armed',
+      activatedAt: '2026-08-10T11:00:00.000Z',
+      closesAt: '2026-08-10T12:00:00.000Z',
+      triggerKind: 'creator_timeout'
+    });
+  });
+
+  it('preserves the exact no-response timeout after delayed recovery', async () => {
+    const fixture = await openDatabase(roots, registries);
+    createPoll(fixture.db, createInput(firstResponseDefinition()));
+    publishStoredPoll(fixture.db);
+
+    expect(processPollRoundActivation(fixture.db, {
+      roundId: 'round-1',
+      now: '2026-08-10T11:30:00.000Z'
+    })).toEqual({
+      kind: 'no_response',
+      closesAt: '2026-08-10T11:00:00.000Z'
+    });
+    expect(getPollAggregate(fixture.db, 'poll-1')?.rounds[0]).toMatchObject({
+      activatedAt: '2026-08-10T11:00:00.000Z',
+      closesAt: '2026-08-10T11:00:00.000Z',
+      activationTriggerKind: 'no_response_timeout'
+    });
+  });
+
+  it('snapshots automation working hours and rejects a bypass change on idempotent replay', async () => {
+    const fixture = await openDatabase(roots, registries);
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(CREATED_AT));
+    const queueAdd = vi.fn().mockResolvedValue(undefined);
+    const auditRecord = vi.fn().mockResolvedValue(undefined);
+    const serviceContext = {
+      ...runtimeContext(fixture.registry, { queueAdd, auditRecord }),
+      enabledFor: vi.fn().mockResolvedValue(true),
+      configFor: vi.fn().mockResolvedValue({ timezone: 'Europe/Lisbon' })
+    };
+    const ensure = registerPollAssistantServices(serviceContext as never)[0]!.methods.find(
+      (method) => method.name === 'ensurePoll'
+    )!;
+    const call = {
+      scopeId: 'scope-1',
+      callerPluginId: 'official.community-events',
+      actorIdentityId: 'identity-creator',
+      actorWid: 'creator@s.whatsapp.net',
+      groupId: 'group-stable-1',
+      groupWid: 'group-1@g.us'
+    };
+    const definition = pollDefinitionSchema.parse({
+      ...firstResponseDefinition(),
+      id: 'poll-automated'
+    });
+    const request = {
+      groupWid: 'group-1@g.us',
+      sourceIdempotencyKey: 'event-round-1',
+      definition
+    };
+
+    await expect(ensure.handler(request, call as never)).resolves.toMatchObject({
+      kind: 'created',
+      publicationNotBefore: '2026-08-10T11:00:00.000Z',
+      activationDeadlineAt: null,
+      closesAt: null,
+      workingHoursPolicy: {
+        timezone: 'Europe/Lisbon',
+        bypassWorkingHours: false
+      }
+    });
+    expect(queueAdd).toHaveBeenCalledWith(
+      'plugin.job',
+      expect.objectContaining({ payload: expect.objectContaining({ jobName: 'poll.publish' }) }),
+      expect.objectContaining({ delay: 2 * 60 * 60_000 })
+    );
+    await expect(ensure.handler({ ...request, bypassWorkingHours: true }, call as never))
+      .rejects.toThrow(/different canonical poll input/i);
+
+    const bypassDefinition = pollDefinitionSchema.parse({ ...definition, id: 'poll-bypassed' });
+    await expect(ensure.handler({
+      ...request,
+      definition: bypassDefinition,
+      sourceIdempotencyKey: 'event-round-2',
+      bypassWorkingHours: true
+    }, call as never)).resolves.toMatchObject({
+      publicationNotBefore: CREATED_AT,
+      workingHoursPolicy: { bypassWorkingHours: true }
+    });
+    expect(auditRecord).toHaveBeenLastCalledWith(expect.objectContaining({
+      metadataJson: expect.objectContaining({ bypassWorkingHours: true })
+    }));
+  });
+
+  it('arms a waiting out-of-hours response immediately after a persisted schedule override', async () => {
+    const fixture = await openDatabase(roots, registries);
+    createPoll(fixture.db, automatedFirstResponseInput());
+    publishStoredPoll(fixture.db);
+    recordPollVoteEvent(fixture.db, {
+      ballot: lifecycleBallot('identity-1', ['option-a'], 'deferred-vote', '2026-08-10T10:30:00.000Z'),
+      receivedAt: '2026-08-10T10:30:01.000Z'
+    });
+    expect(getPollAggregate(fixture.db, 'poll-1')?.rounds[0]).toMatchObject({
+      activationNotBefore: '2026-08-17T08:00:00.000Z',
+      activationTriggerKind: 'participant_response'
+    });
+    expect(getPollAggregate(fixture.db, 'poll-1')?.rounds[0]?.closesAt).toBeUndefined();
+
+    expect(overridePollWorkingHours(fixture.db, {
+      pollId: 'poll-1',
+      roundId: 'round-1',
+      actorIdentityId: 'identity-creator',
+      overriddenAt: '2026-08-10T10:35:00.000Z'
+    })).toBe('activation');
+    expect(processPollRoundActivation(fixture.db, {
+      roundId: 'round-1',
+      now: '2026-08-10T10:35:00.000Z'
+    })).toEqual({
+      kind: 'armed',
+      activatedAt: '2026-08-10T10:35:00.000Z',
+      closesAt: '2026-08-10T11:35:00.000Z',
+      triggerKind: 'participant_response'
+    });
+  });
+
+  it('persists an activation override until the next qualifying response arrives', async () => {
+    const fixture = await openDatabase(roots, registries);
+    createPoll(fixture.db, automatedFirstResponseInput());
+    publishStoredPoll(fixture.db);
+    expect(overridePollWorkingHours(fixture.db, {
+      pollId: 'poll-1',
+      roundId: 'round-1',
+      actorIdentityId: 'identity-creator',
+      overriddenAt: '2026-08-10T10:30:00.000Z'
+    })).toBe('activation');
+
+    recordPollVoteEvent(fixture.db, {
+      ballot: lifecycleBallot('identity-2', ['option-b'], 'post-override-vote', '2026-08-10T10:40:00.000Z'),
+      receivedAt: '2026-08-10T10:40:01.000Z'
+    });
+    expect(getPollAggregate(fixture.db, 'poll-1')).toMatchObject({
+      poll: {
+        workingHoursOverrideAt: '2026-08-10T10:30:00.000Z',
+        workingHoursOverrideByIdentityId: 'identity-creator'
+      },
+      rounds: [{
+        activatedAt: '2026-08-10T10:40:01.000Z',
+        closesAt: '2026-08-10T11:40:01.000Z',
+        activationTriggerIdentityId: 'identity-2'
+      }]
+    });
+  });
+
+  it('durably orders a full publication summary before the anonymous activation update', async () => {
+    const fixture = await openDatabase(roots, registries);
+    createPoll(fixture.db, createInput(pollDefinitionSchema.parse({
+      ...firstResponseDefinition(),
+      ballotDelivery: 'private',
+      voterDisclosure: 'hidden',
+      electorate: { kind: 'group_members_until_cutoff' }
+    })));
+    publishStoredPoll(fixture.db);
+    recordPollVoteEvent(fixture.db, {
+      ballot: lifecycleBallot('identity-1', ['option-a'], 'announcement-vote', '2026-08-10T09:10:00.000Z'),
+      receivedAt: '2026-08-10T09:10:01.000Z'
+    });
+    const queueAdd = vi.fn().mockResolvedValue(undefined);
+    const sendText = vi.fn().mockResolvedValue({ messageId: 'announcement-message' });
+    const context = runtimeContext(fixture.registry, {
+      queueAdd,
+      sendText,
+      config: { timezone: 'Europe/Lisbon' },
+      translate: defaultPollTranslator
+    });
+
+    expect(await ensurePollActivationAnnouncement(
+      context,
+      'round-1',
+      new Date('2026-08-10T09:10:02.000Z')
+    )).toBe(false);
+    expect(queueAdd).not.toHaveBeenCalled();
+    expect(await ensurePollPublicationAnnouncement(
+      context,
+      'round-1',
+      new Date('2026-08-10T09:10:03.000Z')
+    )).toBe(true);
+
+    expect(getPollDelivery(fixture.db, 'poll-announcement:round-1:published')).toMatchObject({
+      kind: 'announcement',
+      chatId: 'group-1@g.us',
+      deliveryBatchKey: 'poll-announcements:round-1',
+      deliverySequence: 0,
+      text: expect.stringContaining('Question: Which option?')
+    });
+    expect(getPollDelivery(fixture.db, 'poll-announcement:round-1:published')?.text).toContain(
+      '1. Option A\n2. Option B'
+    );
+    expect(getPollDelivery(fixture.db, 'poll-announcement:round-1:published')?.text).toContain(
+      '60 minutes after the first non-creator response; activation timeout 120 minutes'
+    );
+    expect(getPollDelivery(fixture.db, 'poll-announcement:round-1:published')?.text).toContain(
+      'Ballot delivery: A private native poll for each eligible voter'
+    );
+    expect(getPollDelivery(fixture.db, 'poll-announcement:round-1:activated')).toMatchObject({
+      kind: 'activation',
+      deliveryBatchKey: 'poll-announcements:round-1',
+      deliverySequence: 1
+    });
+
+    await deliverPollMessage(
+      context,
+      'poll-announcement:round-1:published',
+      () => new Date('2026-08-10T09:10:04.000Z')
+    );
+    expect(sendText).toHaveBeenCalledTimes(1);
+    expect(queueAdd).toHaveBeenLastCalledWith(
+      'plugin.job',
+      expect.objectContaining({
+        payload: expect.objectContaining({
+          jobName: 'poll.deliver',
+          payload: { deliveryId: 'poll-announcement:round-1:activated' }
+        })
+      }),
+      expect.any(Object)
+    );
+    await deliverPollMessage(
+      context,
+      'poll-announcement:round-1:activated',
+      () => new Date('2026-08-10T09:10:05.000Z')
+    );
+    expect(sendText).toHaveBeenCalledTimes(2);
+    expect(sendText.mock.calls[1]?.[1]).toContain('without identifying the triggering voter');
+    expect(sendText.mock.calls[1]?.[1]).toContain('11:10');
   });
 
   it('paces a capped rolling private electorate and updates it for joins and leaves', async () => {
@@ -1834,6 +2136,20 @@ function relativeDefinition(): PollDefinition {
   });
 }
 
+function firstResponseDefinition(): PollDefinition {
+  return pollDefinitionSchema.parse({
+    ...decideDefinition(),
+    closing: {
+      kind: 'deadline',
+      deadline: {
+        mode: 'after_first_non_creator_response',
+        durationMinutes: 60,
+        activationTimeoutMinutes: 120
+      }
+    }
+  });
+}
+
 function privateDefinition(voterDisclosure: 'named' | 'hidden'): PollDefinition {
   return pollDefinitionSchema.parse({
     ...decideDefinition(),
@@ -1901,6 +2217,25 @@ function createInput(definition: PollDefinition) {
   };
 }
 
+function automatedFirstResponseInput() {
+  return {
+    ...createInput(firstResponseDefinition()),
+    source: {
+      pluginId: 'official.community-events',
+      idempotencyKey: 'event-round-1',
+      requestSha256: 'a'.repeat(64)
+    },
+    automationPolicy: {
+      timezone: 'Europe/Lisbon',
+      workingHours: {
+        enabled: true,
+        windows: [{ days: [1], start: '09:00', end: '11:00' }]
+      },
+      bypassWorkingHours: false
+    }
+  };
+}
+
 function electorate(): PollElector[] {
   return [
     { voterIdentityId: 'identity-1', voterWid: '111@s.whatsapp.net' },
@@ -1908,7 +2243,7 @@ function electorate(): PollElector[] {
   ];
 }
 
-function publishStoredPoll(db: PluginDatabase): void {
+function publishStoredPoll(db: PluginDatabase, electors = electorate()): void {
   const claimToken = 'publication-claim';
   expect(claimPollRoundPublication(db, {
     roundId: 'round-1',
@@ -1919,7 +2254,7 @@ function publishStoredPoll(db: PluginDatabase): void {
   capturePollElectorate(db, {
     roundId: 'round-1',
     claimToken,
-    electorate: electorate(),
+    electorate: electors,
     capturedAt: CREATED_AT
   });
   startPollRoundPublicationAttempt(db, {
@@ -1933,6 +2268,28 @@ function publishStoredPoll(db: PluginDatabase): void {
     pollWaMessageId: 'wa-poll-1',
     acceptedAt: CREATED_AT
   })).toBe(true);
+}
+
+function lifecycleBallot(
+  voterIdentityId: string,
+  selectedOptionIds: string[],
+  sourceWaMessageId: string,
+  interactedAt: string
+) {
+  return pollBallotSchema.parse({
+    roundId: 'round-1',
+    voterIdentityId,
+    voterWid: `${voterIdentityId.replace('identity-', '')}@s.whatsapp.net`,
+    selectedOptionIds,
+    source: { kind: 'transport_event', waMessageId: sourceWaMessageId },
+    interactedAt
+  });
+}
+
+function defaultPollTranslator(key: string, params: Record<string, unknown> = {}): string {
+  const template = pollAssistantManifest.defaultMessages?.[key] ?? key;
+  return template.replace(/\{([A-Za-z][A-Za-z0-9_-]*)\}/g, (token, name: string) =>
+    Object.hasOwn(params, name) ? String(params[name]) : token);
 }
 
 async function openDatabase(
