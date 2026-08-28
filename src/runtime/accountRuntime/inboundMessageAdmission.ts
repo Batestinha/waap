@@ -22,6 +22,7 @@ export interface InboundMessageAdmissionCallbacks {
   archive: (message: NormalizedMessage) => Promise<{ archived: boolean } | undefined>;
   remember: (message: NormalizedMessage) => Promise<void>;
   claim: (message: NormalizedMessage, accountId: string) => Promise<AccountProcessingClaimDecision>;
+  release: (message: NormalizedMessage, accountId: string) => Promise<unknown>;
   operate: (message: NormalizedMessage) => Promise<void>;
 }
 
@@ -82,7 +83,19 @@ export async function admitInboundMessage(
     };
   }
 
-  await callbacks.operate(message);
+  try {
+    await callbacks.operate(message);
+  } catch (operationError) {
+    try {
+      await callbacks.release(message, claim.accountId);
+    } catch (releaseError) {
+      throw new AggregateError(
+        [operationError, releaseError],
+        'Inbound message handling failed and its processing claim could not be released.'
+      );
+    }
+    throw operationError;
+  }
   return {
     outcome: 'processed',
     accountId: claim.accountId,

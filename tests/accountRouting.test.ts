@@ -92,6 +92,22 @@ describe('WhatsAppAccountRoutingService', () => {
     expect(db.whatsAppAccountProcessingReceipt.createMany).toHaveBeenCalledOnce();
   });
 
+  it('releases only the current runtime binding processing claim after handling fails', async () => {
+    const db = routingDbFixture();
+    const service = routingService(db);
+
+    await expect(service.releaseMessageProcessing(message({
+      id: 'false_chat-1@g.us_stanza-1_user:12@lid'
+    }), 'account-a')).resolves.toBe(true);
+    expect(db.whatsAppAccountProcessingReceipt.deleteMany).toHaveBeenCalledWith({
+      where: {
+        whatsAppAccountId: 'account-a',
+        waMsgId: 'false_chat-1@g.us_stanza-1_user@lid',
+        firstRuntimeBindingId: 'binding-a'
+      }
+    });
+  });
+
   it.each(['update', 'system'] as const)('routes active %s observations to archive only without claiming them', async (kind) => {
     const db = routingDbFixture();
     const service = routingService(db);
@@ -484,7 +500,8 @@ function routingDbFixture(input: {
     whatsAppAccountProcessingReceipt: {
       createMany: vi.fn(async (_claim: { data: Array<{ waMsgId: string }> }) => ({
         count: input.duplicateReceipt ? 0 : 1
-      }))
+      })),
+      deleteMany: vi.fn(async () => ({ count: 1 }))
     }
   };
 }

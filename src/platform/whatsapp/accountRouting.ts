@@ -107,6 +107,18 @@ export class WhatsAppAccountRoutingService {
     });
   }
 
+  async releaseMessageProcessing(message: NormalizedMessage, accountId: string): Promise<boolean> {
+    const waMsgId = canonicalWhatsAppMessageId(message.id);
+    const released = await this.db.whatsAppAccountProcessingReceipt.deleteMany({
+      where: {
+        whatsAppAccountId: accountId,
+        waMsgId,
+        firstRuntimeBindingId: this.runtimeBindingId
+      }
+    });
+    return released.count === 1;
+  }
+
   async routePollVote(vote: PollVoteEvent): Promise<AccountRouteDecision> {
     const route = await this.routableSession();
     if ('disposition' in route) {

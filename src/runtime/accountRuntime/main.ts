@@ -2946,6 +2946,7 @@ async function main(): Promise<void> {
           archive: (candidate) => archiveIncomingMessage(candidate),
           remember: (candidate) => messageLedger.remember(candidate),
           claim: (candidate, accountId) => accountRouting.claimMessageProcessing(candidate, accountId),
+          release: (candidate, accountId) => accountRouting.releaseMessageProcessing(candidate, accountId),
           operate: async (message) => {
             await rememberOutboundAssistantThreadMessage({
               store: assistantThreadStore,

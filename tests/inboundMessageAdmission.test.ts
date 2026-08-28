@@ -79,6 +79,43 @@ describe('admitInboundMessage', () => {
 
     await expect(admitInboundMessage(callbacks)).resolves.toMatchObject({ outcome: 'processed' });
     expect(calls).toEqual(['archive', 'remember', 'claim', 'operate']);
+    expect(callbacks.release).not.toHaveBeenCalled();
+  });
+
+  it('releases the processing claim when operational handling fails', async () => {
+    const calls: string[] = [];
+    const callbacks = fixture(calls);
+    callbacks.claim.mockImplementation(async () => {
+      calls.push('claim');
+      return { claimed: true, accountId: 'account-a' };
+    });
+    callbacks.operate.mockImplementation(async () => {
+      calls.push('operate');
+      throw new Error('database unavailable');
+    });
+    callbacks.release.mockImplementation(async () => {
+      calls.push('release');
+    });
+
+    await expect(admitInboundMessage(callbacks)).rejects.toThrow('database unavailable');
+    expect(calls).toEqual(['claim', 'operate', 'release']);
+    expect(callbacks.release).toHaveBeenCalledWith(callbacks.observation.message, 'account-a');
+  });
+
+  it('preserves both failures when operational handling and claim release fail', async () => {
+    const callbacks = fixture();
+    const operationError = new Error('database unavailable');
+    const releaseError = new Error('claim release unavailable');
+    callbacks.operate.mockRejectedValue(operationError);
+    callbacks.release.mockRejectedValue(releaseError);
+
+    const failure = await admitInboundMessage(callbacks).catch((error: unknown) => error);
+
+    expect(failure).toBeInstanceOf(AggregateError);
+    expect(failure).toMatchObject({
+      message: 'Inbound message handling failed and its processing claim could not be released.',
+      errors: [operationError, releaseError]
+    });
   });
 
   it('does not operate after a duplicate claim', async () => {
@@ -157,6 +194,7 @@ function fixture(kindOrCalls: TransportMessageObservation['kind'] | string[] = '
       claimed: true,
       accountId: 'account-a'
     })),
+    release: vi.fn(async () => undefined),
     operate: vi.fn(async () => undefined)
   };
 }
