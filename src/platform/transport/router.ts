@@ -13,6 +13,7 @@ import type {
   TransportStatusSnapshot,
   TransportFile
 } from './transportTypes';
+import { mergePollVoteRevision } from './pollVoteOrdering';
 import {
   OPTIONAL_TRANSPORT_METHOD_NAME_SET,
   TRANSPORT_METHOD_NAME_SET,
@@ -501,7 +502,8 @@ class TransportRouterCore {
         }
         lastReadback = readback;
         for (const vote of readback.votes) {
-          votesByVoter.set(vote.voterWid, vote);
+          const existing = votesByVoter.get(vote.voterWid);
+          votesByVoter.set(vote.voterWid, mergePollVoteRevision(existing, vote));
         }
         if (readback.coverage === 'complete') {
           return readback;

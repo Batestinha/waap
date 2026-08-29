@@ -13,6 +13,7 @@ import {
 import { normalizeWhatsappWebMessage } from './whatsappWebNormalizer';
 import { downloadProfilePictureUrl } from './profilePicture';
 import { normalizePollVote, normalizePollVoteEvent } from './pollVoteNormalizer';
+import { mergePollVoteRevision } from './pollVoteOrdering';
 import { acceptedPairingCode } from './pairingCode';
 import { qrCodeMatrix } from './qrCodeMatrix';
 import { preparePollContent } from './pollContract';
@@ -655,7 +656,8 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
         for (const vote of votes) {
           const normalized = normalizePollVote(vote);
           if (normalized) {
-            votesByVoter.set(normalized.voterWid, normalized);
+            const existing = votesByVoter.get(normalized.voterWid);
+            votesByVoter.set(normalized.voterWid, mergePollVoteRevision(existing, normalized));
           }
         }
       } catch (error) {
@@ -678,7 +680,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       const privateVotes = Array.isArray(privateReadback?.votes) ? privateReadback.votes : [];
       for (const vote of privateVotes) {
         const interactedAt = vote.interactedAt ? new Date(vote.interactedAt) : undefined;
-        votesByVoter.set(vote.voterWid, {
+        const normalized: PollVoteUpdate = {
           pollWaMsgId: vote.pollWaMsgId,
           ...(vote.pollChatId ? { pollChatId: vote.pollChatId } : {}),
           voterWid: vote.voterWid,
@@ -687,7 +689,9 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
           selectedOptionNames: vote.selectedOptionNames,
           selectedOptionNumbers: vote.selectedOptionNumbers,
           ...(interactedAt && !Number.isNaN(interactedAt.getTime()) ? { interactedAt } : {})
-        });
+        };
+        const existing = votesByVoter.get(vote.voterWid);
+        votesByVoter.set(vote.voterWid, mergePollVoteRevision(existing, normalized));
       }
       if (privateReadback?.pollFound) {
         return {

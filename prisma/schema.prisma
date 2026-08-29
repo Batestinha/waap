@@ -1254,6 +1254,8 @@ model WaObjectStateEvent {
   actorWid          String?
   payloadJson       Json
   occurredAt        DateTime
+  receivedAt        DateTime?
+  receiptOrderingReviewRequired Boolean @default(false)
   removed           Boolean        @default(false)
   binding           RuntimeBinding @relation(fields: [runtimeBindingId], references: [id], onDelete: Cascade)
   targetMessage     WaMessage      @relation(fields: [targetWaMessageId], references: [id], onDelete: Cascade)
@@ -1261,6 +1263,7 @@ model WaObjectStateEvent {
   @@unique([runtimeBindingId, sourceWaMsgId])
   @@index([runtimeBindingId, targetWaMsgId, eventKind, occurredAt])
   @@index([runtimeBindingId, actorWid, eventKind, occurredAt])
+  @@index([receiptOrderingReviewRequired, eventKind])
   @@index([targetWaMessageId])
 }
 

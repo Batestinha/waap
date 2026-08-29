@@ -1,5 +1,6 @@
 import type { StableIdentityAddressResolution } from '../../identity/identityAddressService';
 import type { PollVoteUpdate } from '../../transport/transportTypes';
+import { mergePollVoteRevision } from '../../transport/pollVoteOrdering';
 import type { PluginPollVote } from '../types';
 
 export type StablePollVoterIdentityResolver = (
@@ -25,7 +26,8 @@ export async function resolvePluginPollVotes(
   for (const vote of votes) {
     const voter = await resolve(vote.voterWid);
     const projected = projectPluginPollVote(vote, voter);
-    byIdentityId.set(projected.voterIdentityId, projected);
+    const existing = byIdentityId.get(projected.voterIdentityId);
+    byIdentityId.set(projected.voterIdentityId, mergePollVoteRevision(existing, projected));
   }
   return [...byIdentityId.values()];
 }

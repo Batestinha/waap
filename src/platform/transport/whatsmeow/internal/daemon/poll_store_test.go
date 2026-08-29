@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"sort"
 	"strings"
 	"sync"
@@ -405,7 +406,11 @@ func (m *memoryPollRegistry) ResolveCreation(
 	return pollCreationRecord{}, false, nil
 }
 
-func (m *memoryPollRegistry) StorePollVote(ctx context.Context, accountID string, vote rpc.PollVoteUpdate) error {
+func (m *memoryPollRegistry) StorePollVote(ctx context.Context, accountID string, voteInput *rpc.PollVoteUpdate) error {
+	if voteInput == nil {
+		return errors.New("poll vote state event is unavailable")
+	}
+	vote := *voteInput
 	if m.outboundPollProviderMessageReleased(accountID, vote.PollWaMsgID) {
 		return errOutboundPollReceiptReleased
 	}
@@ -420,22 +425,36 @@ func (m *memoryPollRegistry) StorePollVote(ctx context.Context, accountID string
 	if m.votes[key] == nil {
 		m.votes[key] = map[string]rpc.PollVoteUpdate{}
 	}
+	receivedAt := m.now().UTC()
+	interactionUsesReceiptFallback := vote.InteractedAt != "" && vote.InteractedAt == vote.ReceivedAt
+	sourcePreviouslyStored := false
+	for _, revision := range m.voteHistory[key] {
+		if revision.vote.VoterWid == vote.VoterWid && revision.vote.SourceWaMsgID == vote.SourceWaMsgID {
+			sourcePreviouslyStored = true
+			vote.InteractedAt = revision.vote.InteractedAt
+			receivedAt = revision.receivedAt
+			break
+		}
+	}
+	vote.ReceivedAt = receivedAt.Format(time.RFC3339Nano)
+	if !sourcePreviouslyStored && interactionUsesReceiptFallback {
+		vote.InteractedAt = vote.ReceivedAt
+	}
 	existing, found := m.votes[key][vote.VoterWid]
-	voteAt, voteTimeErr := time.Parse(time.RFC3339Nano, vote.InteractedAt)
-	existingAt, existingTimeErr := time.Parse(time.RFC3339Nano, existing.InteractedAt)
-	newer := voteTimeErr == nil && (voteAt.After(existingAt) ||
-		(voteAt.Equal(existingAt) && vote.SourceWaMsgID >= existing.SourceWaMsgID))
-	if !found || existingTimeErr != nil || newer {
+	sameSourceEnrichment := found && vote.SourceWaMsgID == existing.SourceWaMsgID &&
+		pollVoteEventCompleteness(vote) > pollVoteEventCompleteness(existing)
+	if !found || comparePollVoteOrder(vote, existing) > 0 || sameSourceEnrichment {
 		m.votes[key][vote.VoterWid] = vote
 	}
 	m.voteHistory[key] = append(m.voteHistory[key], memoryPollVoteRevision{
 		vote:       vote,
-		receivedAt: m.now().UTC(),
+		receivedAt: receivedAt,
 	})
 	eventKey := accountID + "|" + vote.SourceWaMsgID
 	if existingEvent, exists := m.pollEvents[eventKey]; !exists || pollVoteEventCompleteness(vote) > pollVoteEventCompleteness(existingEvent) {
 		m.pollEvents[eventKey] = vote
 	}
+	*voteInput = vote
 	return nil
 }
 
@@ -471,11 +490,8 @@ func (m *memoryPollRegistry) ReadVotes(
 		}
 		for _, revision := range latestSourceRevisions {
 			vote := revision.vote
-			interactedAt, _ := time.Parse(time.RFC3339Nano, vote.InteractedAt)
 			existing, exists := rows[vote.VoterWid]
-			existingAt, existingParseErr := time.Parse(time.RFC3339Nano, existing.InteractedAt)
-			if !exists || existingParseErr != nil || interactedAt.After(existingAt) ||
-				(interactedAt.Equal(existingAt) && vote.SourceWaMsgID > existing.SourceWaMsgID) {
+			if !exists || comparePollVoteOrder(vote, existing) > 0 {
 				rows[vote.VoterWid] = vote
 			}
 		}
@@ -504,6 +520,7 @@ func (m *memoryPollRegistry) ReadObjectStateEvents(
 	type pendingStateEvent struct {
 		sourceWaMsgID string
 		occurredAt    time.Time
+		receivedAt    time.Time
 		pollVote      *rpc.PollVoteUpdate
 		objectUpdate  *rpc.ObjectStateUpdate
 	}
@@ -516,6 +533,7 @@ func (m *memoryPollRegistry) ReadObjectStateEvents(
 			pending = append(pending, pendingStateEvent{
 				sourceWaMsgID: vote.SourceWaMsgID,
 				occurredAt:    occurredAt,
+				receivedAt:    pollVoteOrderTime(vote.ReceivedAt),
 				pollVote:      &voteCopy,
 			})
 		}
@@ -533,6 +551,9 @@ func (m *memoryPollRegistry) ReadObjectStateEvents(
 	}
 	sort.Slice(pending, func(left, right int) bool {
 		if pending[left].occurredAt.Equal(pending[right].occurredAt) {
+			if !pending[left].receivedAt.Equal(pending[right].receivedAt) {
+				return pending[left].receivedAt.Before(pending[right].receivedAt)
+			}
 			return pending[left].sourceWaMsgID < pending[right].sourceWaMsgID
 		}
 		return pending[left].occurredAt.Before(pending[right].occurredAt)
@@ -775,6 +796,7 @@ func TestBuildPollVoteUpdateUsesCanonicalIdentityAndOptionMetadata(t *testing.T)
 		false,
 		[][]byte{hashes[1]},
 		time.Date(2026, 7, 26, 0, 0, 0, 0, time.UTC),
+		time.Date(2026, 7, 26, 0, 0, 1, 0, time.UTC),
 	)
 	if got.PollWaMsgID != creation.CanonicalMessageID {
 		t.Fatalf("PollWaMsgID = %q, want canonical %q", got.PollWaMsgID, creation.CanonicalMessageID)
@@ -790,6 +812,29 @@ func TestBuildPollVoteUpdateUsesCanonicalIdentityAndOptionMetadata(t *testing.T)
 	}
 	if len(got.SelectedOptionNumbers) != 1 || got.SelectedOptionNumbers[0] != 2 {
 		t.Fatalf("SelectedOptionNumbers = %#v", got.SelectedOptionNumbers)
+	}
+}
+
+func TestPollVoteInteractionTimeUsesSenderMillisecondsThenEnvelopeThenReceipt(t *testing.T) {
+	receivedAt := time.Date(2026, 8, 27, 22, 59, 59, 999000000, time.UTC)
+	envelopeAt := time.Date(2026, 8, 27, 22, 59, 58, 0, time.UTC)
+	senderAt := time.Date(2026, 8, 27, 22, 59, 57, 321000000, time.UTC)
+
+	withSender := pollVoteInteractionTime(&waE2E.PollUpdateMessage{
+		SenderTimestampMS: proto.Int64(senderAt.UnixMilli()),
+	}, envelopeAt, receivedAt)
+	if !withSender.Equal(senderAt) {
+		t.Fatalf("sender timestamp = %s, want millisecond value %s", withSender, senderAt)
+	}
+
+	withEnvelope := pollVoteInteractionTime(&waE2E.PollUpdateMessage{}, envelopeAt, receivedAt)
+	if !withEnvelope.Equal(envelopeAt) {
+		t.Fatalf("envelope fallback = %s, want %s", withEnvelope, envelopeAt)
+	}
+
+	withReceipt := pollVoteInteractionTime(&waE2E.PollUpdateMessage{}, time.Time{}, receivedAt)
+	if !withReceipt.Equal(receivedAt) {
+		t.Fatalf("receipt fallback = %s, want %s", withReceipt, receivedAt)
 	}
 }
 
@@ -903,7 +948,7 @@ func TestPollVotesEndpointReadsLatestBallotAtExactCutoff(t *testing.T) {
 		vote("vote-clear", base.Add(3*time.Minute), ""),
 	}
 	for _, update := range updates {
-		if err := registry.StorePollVote(context.Background(), creation.AccountID, update); err != nil {
+		if err := registry.StorePollVote(context.Background(), creation.AccountID, &update); err != nil {
 			t.Fatalf("StorePollVote(%q) error = %v", update.SourceWaMsgID, err)
 		}
 	}
@@ -960,6 +1005,56 @@ func TestPollVotesEndpointReadsLatestBallotAtExactCutoff(t *testing.T) {
 	}
 }
 
+func TestPollVoteReceiptOrderMakesSameInteractionWithdrawalAuthoritative(t *testing.T) {
+	registry := newMemoryPollRegistry()
+	accountID := "account@c.us"
+	base := time.Date(2026, 8, 27, 22, 59, 50, 0, time.UTC)
+	creation := pollCreationRecord{
+		AccountID:                   accountID,
+		CanonicalMessageID:          "poll-same-interaction-withdrawal",
+		StanzaID:                    "poll-same-interaction-withdrawal",
+		ChatID:                      "group@g.us",
+		CreatedAt:                   base,
+		VoteHistoryStartedAt:        &base,
+		VoteReceiptHistoryStartedAt: &base,
+	}
+	if err := registry.RegisterCreation(context.Background(), creation); err != nil {
+		t.Fatalf("RegisterCreation() error = %v", err)
+	}
+	interaction := base
+	registry.now = func() time.Time { return base.Add(time.Second) }
+	selected := rpc.PollVoteUpdate{
+		SourceWaMsgID:       "vote-z-selected",
+		PollWaMsgID:         creation.CanonicalMessageID,
+		PollChatID:          creation.ChatID,
+		VoterWid:            "pedro@lid",
+		SelectedOptionNames: []string{"1) Going"},
+		InteractedAt:        interaction.Format(time.RFC3339Nano),
+	}
+	if err := registry.StorePollVote(context.Background(), accountID, &selected); err != nil {
+		t.Fatalf("StorePollVote(selected) error = %v", err)
+	}
+
+	registry.now = func() time.Time { return base.Add(2 * time.Second) }
+	withdrawn := selected
+	withdrawn.SourceWaMsgID = "vote-a-withdrawn"
+	withdrawn.SelectedOptionNames = []string{}
+	if err := registry.StorePollVote(context.Background(), accountID, &withdrawn); err != nil {
+		t.Fatalf("StorePollVote(withdrawn) error = %v", err)
+	}
+
+	cutoff := base.Add(3 * time.Second)
+	_, votes, _, found, err := registry.ReadVotes(
+		context.Background(), accountID, creation.CanonicalMessageID, &cutoff,
+	)
+	if err != nil || !found || len(votes) != 1 {
+		t.Fatalf("ReadVotes() = %#v, found=%v, error=%v", votes, found, err)
+	}
+	if votes[0].SourceWaMsgID != withdrawn.SourceWaMsgID || len(votes[0].SelectedOptionNames) != 0 {
+		t.Fatalf("same-interaction projection = %#v, want later-received withdrawal", votes[0])
+	}
+}
+
 func TestPollVotesEndpointDoesNotBackdateLatePreCutoffArrival(t *testing.T) {
 	registry := newMemoryPollRegistry()
 	server := NewServer(Config{})
@@ -1007,7 +1102,7 @@ func TestPollVotesEndpointDoesNotBackdateLatePreCutoffArrival(t *testing.T) {
 	}
 
 	now = base.Add(20 * time.Minute)
-	if err := registry.StorePollVote(context.Background(), creation.AccountID, rpc.PollVoteUpdate{
+	if err := registry.StorePollVote(context.Background(), creation.AccountID, &rpc.PollVoteUpdate{
 		SourceWaMsgID:       "late-update",
 		PollWaMsgID:         creation.CanonicalMessageID,
 		PollChatID:          creation.ChatID,
@@ -1050,7 +1145,7 @@ func TestHistoricalPollVoteRevisionDoesNotMutateAnEarlierReceiptCutoff(t *testin
 		SelectedOptionNames: []string{"1) Option A"},
 		InteractedAt:        base.Add(4 * time.Minute).Format(time.RFC3339Nano),
 	}
-	if err := registry.StorePollVote(context.Background(), accountID, initialVote); err != nil {
+	if err := registry.StorePollVote(context.Background(), accountID, &initialVote); err != nil {
 		t.Fatalf("StorePollVote(initial) error = %v", err)
 	}
 	registry.now = func() time.Time { return cutoff.Add(time.Second) }
@@ -1066,7 +1161,7 @@ func TestHistoricalPollVoteRevisionDoesNotMutateAnEarlierReceiptCutoff(t *testin
 	richerVote.SelectedOptions = []rpc.PollVoteSelection{{Name: "1) Option A", Number: 1}}
 	richerVote.SelectedOptionIDs = []string{"provider-option-a"}
 	richerVote.SelectedOptionNumbers = []int{1}
-	if err := registry.StorePollVote(context.Background(), accountID, richerVote); err != nil {
+	if err := registry.StorePollVote(context.Background(), accountID, &richerVote); err != nil {
 		t.Fatalf("StorePollVote(richer duplicate) error = %v", err)
 	}
 	_, after, _, found, err := registry.ReadVotes(
@@ -1075,10 +1170,13 @@ func TestHistoricalPollVoteRevisionDoesNotMutateAnEarlierReceiptCutoff(t *testin
 	if err != nil || !found {
 		t.Fatalf("repeated historical read found=%v, error=%v", found, err)
 	}
-	beforeJSON, _ := json.Marshal(before)
-	afterJSON, _ := json.Marshal(after)
-	if !bytes.Equal(beforeJSON, afterJSON) {
-		t.Fatalf("historical cutoff mutated after richer duplicate: before=%s after=%s", beforeJSON, afterJSON)
+	if after[0].ReceivedAt != before[0].ReceivedAt || after[0].InteractedAt != before[0].InteractedAt {
+		t.Fatalf("richer replay changed source ordering: before=%#v after=%#v", before[0], after[0])
+	}
+	if len(after[0].SelectedOptionIDs) != 1 || after[0].SelectedOptionIDs[0] != "provider-option-a" {
+		beforeJSON, _ := json.Marshal(before)
+		afterJSON, _ := json.Marshal(after)
+		t.Fatalf("richer replay did not enrich payload: before=%s after=%s", beforeJSON, afterJSON)
 	}
 }
 
@@ -1323,7 +1421,7 @@ func TestOutboundPollHistoryHoldSurvivesArchiveCleanupUntilOwnedReceiptRelease(t
 		VoterWid:      "member@lid",
 		InteractedAt:  now.Format(time.RFC3339Nano),
 	}
-	if err := registry.StorePollVote(context.Background(), server.pollAccountID, lateVote); !errors.Is(
+	if err := registry.StorePollVote(context.Background(), server.pollAccountID, &lateVote); !errors.Is(
 		err, errOutboundPollReceiptReleased,
 	) {
 		t.Fatalf("delayed vote after release error = %v", err)
@@ -1526,7 +1624,7 @@ func TestOwnerWidePollHistoryReleaseIsAtomicScopedAndIdempotent(t *testing.T) {
 		VoterWid:      "member@lid",
 		InteractedAt:  now.Format(time.RFC3339Nano),
 	}
-	if err := registry.StorePollVote(context.Background(), server.pollAccountID, lateVote); !errors.Is(
+	if err := registry.StorePollVote(context.Background(), server.pollAccountID, &lateVote); !errors.Is(
 		err, errOutboundPollReceiptReleased,
 	) {
 		t.Fatalf("late vote for owner-purged poll error = %v", err)
@@ -1718,7 +1816,7 @@ func TestPendingOutboundPollCreationCapturesVoteBeforeProviderPromotion(t *testi
 		SelectedOptionNames: []string{"A"},
 		InteractedAt:        historyStartedAt.Add(2 * time.Second).Format(time.RFC3339Nano),
 	}
-	if err := registry.StorePollVote(context.Background(), server.pollAccountID, vote); err != nil {
+	if err := registry.StorePollVote(context.Background(), server.pollAccountID, &vote); err != nil {
 		t.Fatalf("store vote during pending send: %v", err)
 	}
 	_, votes, _, found, err := registry.ReadVotes(
@@ -1838,7 +1936,7 @@ func TestPollVoteRegistryReadbackRetainsSourceUpdateMessageID(t *testing.T) {
 		VoterWid:      "member@lid",
 		InteractedAt:  time.Now().UTC().Format(time.RFC3339Nano),
 	}
-	if err := registry.StorePollVote(context.Background(), creation.AccountID, vote); err != nil {
+	if err := registry.StorePollVote(context.Background(), creation.AccountID, &vote); err != nil {
 		t.Fatalf("StorePollVote() error = %v", err)
 	}
 	_, votes, _, found, err := registry.ReadVotes(context.Background(), creation.AccountID, creation.CanonicalMessageID, nil)
@@ -1848,6 +1946,171 @@ func TestPollVoteRegistryReadbackRetainsSourceUpdateMessageID(t *testing.T) {
 	if votes[0].SourceWaMsgID != vote.SourceWaMsgID {
 		t.Fatalf("SourceWaMsgID = %q, want %q", votes[0].SourceWaMsgID, vote.SourceWaMsgID)
 	}
+}
+
+func TestSQLPollRegistryOrdersReceiptsEnrichesSourcesAndReadsImmutableCutoff(t *testing.T) {
+	dsn := strings.TrimSpace(os.Getenv("WABP_TEST_POSTGRES_DSN"))
+	if dsn == "" {
+		t.Skip("WABP_TEST_POSTGRES_DSN is not configured")
+	}
+	ctx := context.Background()
+	registry, err := openSQLPollRegistry(ctx, "postgres", dsn)
+	if err != nil {
+		t.Fatalf("openSQLPollRegistry() error = %v", err)
+	}
+	t.Cleanup(func() { _ = registry.db.Close() })
+
+	seedTime := time.Now().UTC().Truncate(time.Millisecond)
+	historyStartedAt := seedTime.Add(-time.Hour)
+	interaction := seedTime.Add(-10 * time.Second)
+	creation := pollCreationRecord{
+		AccountID:                   "sql-ordering-account@c.us",
+		CanonicalMessageID:          "poll-sql-ordering",
+		StanzaID:                    "poll-sql-ordering",
+		ChatID:                      "group@g.us",
+		CreatorWID:                  "sql-ordering-account@c.us",
+		Options:                     []pollOptionRecord{{ID: "going", Name: "Going", Number: 1}},
+		CreatedAt:                   historyStartedAt,
+		VoteHistoryStartedAt:        &historyStartedAt,
+		VoteReceiptHistoryStartedAt: &historyStartedAt,
+	}
+	if err := registry.RegisterCreation(ctx, creation); err != nil {
+		t.Fatalf("RegisterCreation() error = %v", err)
+	}
+
+	selected := rpc.PollVoteUpdate{
+		SourceWaMsgID:         "vote-z-selected",
+		PollWaMsgID:           creation.CanonicalMessageID,
+		PollChatID:            creation.ChatID,
+		VoterWid:              "pedro@lid",
+		SelectedOptions:       []rpc.PollVoteSelection{{ID: "going", Name: "Going", Number: 1}},
+		SelectedOptionIDs:     []string{"going"},
+		SelectedOptionNames:   []string{"Going"},
+		SelectedOptionNumbers: []int{1},
+		InteractedAt:          interaction.Format(time.RFC3339Nano),
+		ReceivedAt:            interaction.Add(500 * time.Millisecond).Format(time.RFC3339Nano),
+	}
+	withdrawn := rpc.PollVoteUpdate{
+		SourceWaMsgID: "vote-a-withdrawn",
+		PollWaMsgID:   creation.CanonicalMessageID,
+		PollChatID:    creation.ChatID,
+		VoterWid:      "pedro@lid",
+		InteractedAt:  interaction.Format(time.RFC3339Nano),
+		ReceivedAt:    interaction.Add(700 * time.Millisecond).Format(time.RFC3339Nano),
+	}
+	partial := rpc.PollVoteUpdate{
+		SourceWaMsgID:     "vote-enriched",
+		PollWaMsgID:       creation.CanonicalMessageID,
+		PollChatID:        creation.ChatID,
+		VoterWid:          "enriched@lid",
+		SelectedOptions:   []rpc.PollVoteSelection{{ID: "going"}},
+		SelectedOptionIDs: []string{"going"},
+		InteractedAt:      interaction.Add(time.Second).Format(time.RFC3339Nano),
+		ReceivedAt:        interaction.Add(1100 * time.Millisecond).Format(time.RFC3339Nano),
+	}
+	richerReplay := partial
+	richerReplay.SelectedOptions = []rpc.PollVoteSelection{{ID: "going", Name: "Going", Number: 1}}
+	richerReplay.SelectedOptionNames = []string{"Going"}
+	richerReplay.SelectedOptionNumbers = []int{1}
+	richerReplay.InteractedAt = interaction.Add(30 * time.Second).Format(time.RFC3339Nano)
+	richerReplay.ReceivedAt = interaction.Add(31 * time.Second).Format(time.RFC3339Nano)
+	for _, vote := range []*rpc.PollVoteUpdate{&selected, &withdrawn, &partial, &richerReplay} {
+		if err := registry.StorePollVote(ctx, creation.AccountID, vote); err != nil {
+			t.Fatalf("StorePollVote(%q) error = %v", vote.SourceWaMsgID, err)
+		}
+	}
+	legacyInteraction := interaction.Add(2 * time.Second)
+	if _, err := registry.db.ExecContext(ctx, `
+		INSERT INTO wabp_poll_votes (
+			account_id, canonical_message_id, source_wa_msg_id, voter_wid, poll_chat_id,
+			selected_options_json, selected_option_ids_json, selected_option_names_json,
+			selected_option_numbers_json, interacted_at, received_at, payload_completeness
+		) VALUES ($1, $2, 'vote-z-legacy-current', 'legacy@lid', $3,
+			'[]'::jsonb, '[]'::jsonb, '[]'::jsonb, '[]'::jsonb, $4, NULL, 0)
+	`, creation.AccountID, creation.CanonicalMessageID, creation.ChatID, legacyInteraction); err != nil {
+		t.Fatalf("seed legacy current vote: %v", err)
+	}
+	legacySuccessor := rpc.PollVoteUpdate{
+		SourceWaMsgID: "vote-a-trustworthy-receipt",
+		PollWaMsgID:   creation.CanonicalMessageID,
+		PollChatID:    creation.ChatID,
+		VoterWid:      "legacy@lid",
+		InteractedAt:  legacyInteraction.Format(time.RFC3339Nano),
+	}
+	if err := registry.StorePollVote(ctx, creation.AccountID, &legacySuccessor); err != nil {
+		t.Fatalf("StorePollVote(legacy successor) error = %v", err)
+	}
+	var cutoff time.Time
+	if err := registry.db.QueryRowContext(ctx, `SELECT clock_timestamp()`).Scan(&cutoff); err != nil {
+		t.Fatalf("read SQL cutoff: %v", err)
+	}
+	cutoff = cutoff.UTC()
+	postCutoff := selected
+	postCutoff.SourceWaMsgID = "vote-post-cutoff"
+	postCutoff.InteractedAt = cutoff.Add(time.Millisecond).Format(time.RFC3339Nano)
+	postCutoff.ReceivedAt = ""
+	if err := registry.StorePollVote(ctx, creation.AccountID, &postCutoff); err != nil {
+		t.Fatalf("StorePollVote(%q) error = %v", postCutoff.SourceWaMsgID, err)
+	}
+
+	_, current, _, found, err := registry.ReadVotes(ctx, creation.AccountID, creation.CanonicalMessageID, nil)
+	if err != nil || !found {
+		t.Fatalf("current ReadVotes() found=%t error=%v", found, err)
+	}
+	currentPedro := requirePollVoteForVoter(t, current, "pedro@lid")
+	if currentPedro.SourceWaMsgID != postCutoff.SourceWaMsgID || len(currentPedro.SelectedOptionIDs) != 1 {
+		t.Fatalf("current Pedro vote = %#v", currentPedro)
+	}
+	currentEnriched := requirePollVoteForVoter(t, current, "enriched@lid")
+	if currentEnriched.InteractedAt != partial.InteractedAt || currentEnriched.ReceivedAt != partial.ReceivedAt ||
+		len(currentEnriched.SelectedOptionNames) != 1 || currentEnriched.SelectedOptionNames[0] != "Going" {
+		t.Fatalf("same-source enriched vote = %#v", currentEnriched)
+	}
+	currentLegacy := requirePollVoteForVoter(t, current, "legacy@lid")
+	if currentLegacy.SourceWaMsgID != legacySuccessor.SourceWaMsgID {
+		t.Fatalf("legacy current reconstruction = %#v, want trustworthy receipt revision", currentLegacy)
+	}
+	var reviewCount int
+	if err := registry.db.QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM wabp_poll_vote_ordering_review
+		WHERE account_id = $1 AND canonical_message_id = $2 AND voter_wid = 'legacy@lid'
+	`, creation.AccountID, creation.CanonicalMessageID).Scan(&reviewCount); err != nil || reviewCount != 1 {
+		t.Fatalf("legacy ordering review count = %d, error=%v", reviewCount, err)
+	}
+
+	_, historical, completeThrough, found, err := registry.ReadVotes(
+		ctx,
+		creation.AccountID,
+		creation.CanonicalMessageID,
+		&cutoff,
+	)
+	if err != nil || !found || completeThrough.Before(cutoff) {
+		t.Fatalf("historical ReadVotes() found=%t completeThrough=%s error=%v", found, completeThrough, err)
+	}
+	historicalPedro := requirePollVoteForVoter(t, historical, "pedro@lid")
+	if historicalPedro.SourceWaMsgID != withdrawn.SourceWaMsgID || len(historicalPedro.SelectedOptions) != 0 {
+		t.Fatalf("historical Pedro vote = %#v", historicalPedro)
+	}
+	historicalEnriched := requirePollVoteForVoter(t, historical, "enriched@lid")
+	if historicalEnriched.InteractedAt != partial.InteractedAt || historicalEnriched.ReceivedAt != partial.ReceivedAt ||
+		len(historicalEnriched.SelectedOptionNames) != 1 || historicalEnriched.SelectedOptionNames[0] != "Going" {
+		t.Fatalf("historical same-source enriched vote = %#v", historicalEnriched)
+	}
+}
+
+func requirePollVoteForVoter(
+	t *testing.T,
+	votes []rpc.PollVoteUpdate,
+	voterWid string,
+) rpc.PollVoteUpdate {
+	t.Helper()
+	for _, vote := range votes {
+		if vote.VoterWid == voterWid {
+			return vote
+		}
+	}
+	t.Fatalf("poll vote for %q was not found in %#v", voterWid, votes)
+	return rpc.PollVoteUpdate{}
 }
 
 func TestPendingObjectStateEndpointSurvivesServerRestartAndAcknowledgesExactSources(t *testing.T) {
@@ -1873,13 +2136,13 @@ func TestPendingObjectStateEndpointSurvivesServerRestartAndAcknowledgesExactSour
 			Location: &rpc.ObjectStateLiveLocation{Latitude: 38.7223, Longitude: -9.1393},
 		},
 	}
-	if err := registry.StorePollVote(context.Background(), accountID, vote); err != nil {
+	if err := registry.StorePollVote(context.Background(), accountID, &vote); err != nil {
 		t.Fatalf("StorePollVote() error = %v", err)
 	}
 	if err := registry.StoreObjectStateEvent(context.Background(), accountID, location); err != nil {
 		t.Fatalf("StoreObjectStateEvent() error = %v", err)
 	}
-	if err := registry.StorePollVote(context.Background(), "account-b@c.us", vote); err != nil {
+	if err := registry.StorePollVote(context.Background(), "account-b@c.us", &vote); err != nil {
 		t.Fatalf("StorePollVote(account B) error = %v", err)
 	}
 
@@ -1933,7 +2196,7 @@ func TestPendingObjectStateReadbackReturnsOldestRowsSoTerminalHeadCannotStarveQu
 		"false_group@g.us_vote-update-middle_member@lid",
 		"false_group@g.us_vote-update-newest_member@lid",
 	} {
-		if err := registry.StorePollVote(context.Background(), accountID, rpc.PollVoteUpdate{
+		if err := registry.StorePollVote(context.Background(), accountID, &rpc.PollVoteUpdate{
 			SourceWaMsgID: sourceWaMsgID,
 			PollWaMsgID:   "false_group@g.us_poll-origin_owner@lid",
 			PollChatID:    chatID,
@@ -2037,7 +2300,7 @@ func TestArchiveShadowMutationEndpointsAreAccountScopedGenericAndBounded(t *test
 	}
 	oldEventTime := now.Add(-60 * time.Hour).Format(time.RFC3339Nano)
 	for _, accountID := range []string{server.pollAccountID, "account-b@c.us"} {
-		if err := registry.StorePollVote(context.Background(), accountID, rpc.PollVoteUpdate{
+		if err := registry.StorePollVote(context.Background(), accountID, &rpc.PollVoteUpdate{
 			SourceWaMsgID: "vote-update-1",
 			PollWaMsgID:   oldPollID,
 			PollChatID:    "group@g.us",

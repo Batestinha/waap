@@ -857,6 +857,8 @@ export interface PollVoteSnapshot {
   selectedOptionNames: string[];
   selectedOptionNumbers: number[];
   interactedAt?: Date | undefined;
+  /** First durable platform receipt for this WhatsApp update source. */
+  receivedAt?: Date | undefined;
 }
 
 /**

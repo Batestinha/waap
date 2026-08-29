@@ -20,6 +20,7 @@ import {
   type TransportAdapter
 } from '../transport/transportTypes';
 import { resolveRuntimeBindingId, resolveWhatsAppAccountId } from '../tenancy/accountTenant';
+import { comparePollVoteRevisions } from '../transport/pollVoteOrdering';
 import { LocalChatArchiveMediaStore, type ChatArchiveMediaStore } from './chatArchiveMediaStore';
 import {
   eventResponseStateAt,
@@ -135,6 +136,7 @@ export interface ChatArchiveObjectStateRecoveryResult {
 
 interface ChatArchiveObjectStateCandidate {
   occurredAt?: Date | undefined;
+  receivedAt?: Date | undefined;
   sourceWaMsgId: string;
   targetWaMsgId: string;
   archive: () => Promise<ChatArchiveObjectStateWriteResult>;
@@ -148,6 +150,7 @@ export interface ArchiveObjectStateEventInput {
   actorWid?: string | undefined;
   payload: ChatArchiveObjectStatePayload;
   occurredAt: Date;
+  receivedAt?: Date | undefined;
   removed?: boolean | undefined;
 }
 
@@ -694,6 +697,7 @@ export class ChatArchiveService {
         .filter((vote) => !vote.pollChatId || vote.pollChatId === input.chatId)
         .map((vote) => ({
           occurredAt: vote.interactedAt,
+          receivedAt: vote.receivedAt,
           sourceWaMsgId: vote.sourceWaMsgId,
           targetWaMsgId: vote.pollWaMsgId,
           archive: () => this.archivePollVote(vote)
@@ -712,10 +716,7 @@ export class ChatArchiveService {
       && Number.isFinite(update.occurredAt.getTime())
       && (!input.since || update.occurredAt >= input.since)
       && (!input.until || update.occurredAt < input.until)
-    ).sort((left, right) =>
-      (left.occurredAt?.getTime() ?? 0) - (right.occurredAt?.getTime() ?? 0)
-      || left.sourceWaMsgId.localeCompare(right.sourceWaMsgId)
-    );
+    ).sort(compareObjectStateCandidates);
     await this.archiveAndResolveObjectStateCandidates(transport, updates).catch(() => undefined);
   }
 
@@ -732,6 +733,7 @@ export class ChatArchiveService {
     const rawCandidates: ChatArchiveObjectStateCandidate[] = [
       ...readback.pollVotes.map((vote) => ({
         occurredAt: vote.interactedAt,
+        receivedAt: vote.receivedAt,
         sourceWaMsgId: vote.sourceWaMsgId,
         targetWaMsgId: vote.pollWaMsgId,
         archive: () => this.archivePollVote(vote)
@@ -743,10 +745,9 @@ export class ChatArchiveService {
         archive: () => this.archiveTransportObjectStateUpdate(update)
       }))
     ];
-    const candidates = rawCandidates.filter((candidate) => candidate.sourceWaMsgId.trim()).sort((left, right) =>
-      objectStateCandidateTime(left) - objectStateCandidateTime(right)
-      || left.sourceWaMsgId.localeCompare(right.sourceWaMsgId)
-    );
+    const candidates = rawCandidates
+      .filter((candidate) => candidate.sourceWaMsgId.trim())
+      .sort(compareObjectStateCandidates);
     const resolved = await this.archiveAndResolveObjectStateCandidates(transport, candidates, now);
     return {
       supported: true,
@@ -1277,11 +1278,12 @@ export class ChatArchiveService {
     }
   }
 
-  async archivePollVote(vote: PollVoteEvent, receivedAt: Date = new Date()): Promise<ChatArchiveObjectStateWriteResult> {
+  async archivePollVote(vote: PollVoteEvent, receivedAt?: Date): Promise<ChatArchiveObjectStateWriteResult> {
     const sourceWaMsgId = vote.sourceWaMsgId.trim();
     const targetWaMsgId = vote.pollWaMsgId.trim();
     const actorWid = vote.voterWid.trim();
     const selectedOptions = normalizePollVoteSelections(vote);
+    const observedAt = receivedAt ?? new Date();
     return this.archiveObjectStateEvent({
       sourceWaMsgId,
       targetWaMsgId,
@@ -1293,7 +1295,8 @@ export class ChatArchiveService {
         kind: 'poll_vote',
         selectedOptions
       },
-      occurredAt: vote.interactedAt ?? receivedAt,
+      occurredAt: vote.interactedAt ?? observedAt,
+      ...(vote.receivedAt || receivedAt ? { receivedAt: vote.receivedAt ?? receivedAt } : {}),
       removed: selectedOptions.length === 0
     });
   }
@@ -1377,6 +1380,8 @@ export class ChatArchiveService {
           actorWid: true,
           payloadJson: true,
           occurredAt: true,
+          receivedAt: true,
+          receiptOrderingReviewRequired: true,
           removed: true
         }
       });
@@ -1394,6 +1399,35 @@ export class ChatArchiveService {
       const payloadJson = retainExistingObservation
         ? existingPayload as Prisma.InputJsonValue
         : payload as Prisma.InputJsonValue;
+      const competingPollRevisions = input.eventKind === 'POLL_VOTE' && actorWid
+        ? await tx.waObjectStateEvent.findMany({
+            where: {
+              runtimeBindingId: this.runtimeBindingId,
+              targetWaMsgId,
+              eventKind: 'POLL_VOTE',
+              actorWid,
+              occurredAt: input.occurredAt,
+              NOT: { sourceWaMsgId }
+            },
+            select: { id: true, receivedAt: true }
+          })
+        : [];
+      const receiptOrderingReviewRequired = Boolean(
+        existing?.receiptOrderingReviewRequired
+        || (
+          competingPollRevisions.length > 0
+          && (
+            !input.receivedAt
+            || competingPollRevisions.some((revision) => revision.receivedAt === null)
+          )
+        )
+      );
+      if (receiptOrderingReviewRequired && competingPollRevisions.length > 0) {
+        await tx.waObjectStateEvent.updateMany({
+          where: { id: { in: competingPollRevisions.map((revision) => revision.id) } },
+          data: { receiptOrderingReviewRequired: true }
+        });
+      }
       const event = await tx.waObjectStateEvent.upsert({
         where: {
           runtimeBindingId_sourceWaMsgId: {
@@ -1410,6 +1444,8 @@ export class ChatArchiveService {
           actorWid: actorWid || null,
           payloadJson,
           occurredAt: input.occurredAt,
+          receivedAt: input.receivedAt ?? null,
+          receiptOrderingReviewRequired,
           removed: input.removed === true
         },
         update: {
@@ -1418,6 +1454,8 @@ export class ChatArchiveService {
           occurredAt: existing && existing.occurredAt.getTime() < input.occurredAt.getTime()
             ? existing.occurredAt
             : input.occurredAt,
+          receivedAt: existing?.receivedAt ?? input.receivedAt ?? null,
+          receiptOrderingReviewRequired,
           removed: retainExistingObservation && existing ? existing.removed : input.removed === true
         },
         select: { id: true }
@@ -2885,6 +2923,8 @@ export class ChatArchiveService {
             actorWid: true,
             payloadJson: true,
             occurredAt: true,
+            receivedAt: true,
+            receiptOrderingReviewRequired: true,
             removed: true
           },
           orderBy: [
@@ -2951,6 +2991,8 @@ export class ChatArchiveService {
           : {}),
         payload,
         occurredAt: row.occurredAt,
+        receivedAt: row.receivedAt,
+        receiptOrderingReviewRequired: row.receiptOrderingReviewRequired,
         removed: row.removed
       };
       objectStateByTarget.set(row.targetWaMsgId, [
@@ -3678,6 +3720,21 @@ function objectStateCandidateTime(candidate: Pick<ChatArchiveObjectStateCandidat
   return Number.isFinite(timestamp) ? timestamp : Number.NEGATIVE_INFINITY;
 }
 
+function compareObjectStateCandidates(
+  left: ChatArchiveObjectStateCandidate,
+  right: ChatArchiveObjectStateCandidate
+): number {
+  return comparePollVoteRevisions({
+    interactedAt: left.occurredAt,
+    receivedAt: left.receivedAt,
+    sourceWaMsgId: left.sourceWaMsgId
+  }, {
+    interactedAt: right.occurredAt,
+    receivedAt: right.receivedAt,
+    sourceWaMsgId: right.sourceWaMsgId
+  });
+}
+
 function normalizePollVoteSelections(vote: PollVoteUpdate): Array<{
   id?: string | undefined;
   name?: string | undefined;
@@ -4227,6 +4284,8 @@ function anonymizedPollObjectStateEvents(
       actorWid: null,
       payload: event.payload,
       occurredAt: event.occurredAt,
+      receivedAt: event.receivedAt,
+      receiptOrderingReviewRequired: event.receiptOrderingReviewRequired,
       removed: event.removed
     };
   });

@@ -2001,6 +2001,7 @@ func TestHistoryPollVoteChangeAndClearAreChronologicalAndIdempotentWhenReplayedO
 		if err != nil {
 			t.Fatalf("EncryptPollVote(%q) error = %v", id, err)
 		}
+		pollUpdate.SenderTimestampMS = proto.Int64(at.UnixMilli())
 		return &events.Message{
 			Info: types.MessageInfo{
 				MessageSource: types.MessageSource{

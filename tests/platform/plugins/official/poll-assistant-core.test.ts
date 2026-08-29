@@ -466,6 +466,61 @@ describe('official.poll-assistant account-scoped store', () => {
     )?.count).toBe(3);
   });
 
+  it('orders exact-time revisions by first durable receipt and preserves same-source replay order', async () => {
+    const db = await openDatabase(roots, registries);
+    createPoll(db, createInput(decideDefinition()));
+    expect(publishPoll(db)).toBe(true);
+    const interactedAt = '2026-08-10T09:10:00.000Z';
+
+    expect(recordPollVoteEvent(db, {
+      ballot: ballot('identity-1', ['option-a'], 'vote-z-selected', interactedAt),
+      receivedAt: '2026-08-10T09:10:01.000Z'
+    })).toBe('materialized');
+    expect(recordPollVoteEvent(db, {
+      ballot: ballot('identity-1', [], 'vote-a-withdrawn', interactedAt),
+      receivedAt: '2026-08-10T09:10:02.000Z'
+    })).toBe('materialized');
+    expect(listPollBallots(db, 'round-1')).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        voterIdentityId: 'identity-1',
+        selectedOptionIds: [],
+        source: { kind: 'transport_event', waMessageId: 'vote-a-withdrawn' }
+      })
+    ]));
+
+    expect(recordPollVoteEvent(db, {
+      ballot: ballot('identity-2', [], 'vote-enriched', interactedAt),
+      receivedAt: '2026-08-10T09:10:03.000Z'
+    })).toBe('materialized');
+    expect(recordPollVoteEvent(db, {
+      ballot: ballot('identity-2', ['option-b'], 'vote-enriched', '2026-08-10T09:11:00.000Z'),
+      receivedAt: '2026-08-10T09:11:01.000Z'
+    })).toBe('materialized');
+    expect(db.get<{
+      interacted_at: string;
+      received_at: string;
+      selected_option_ids_json: string;
+    }>(
+      `SELECT interacted_at, received_at, selected_option_ids_json
+         FROM poll_vote_events
+        WHERE round_id = ? AND source_wa_message_id = ?`,
+      'round-1',
+      'vote-enriched'
+    )).toEqual({
+      interacted_at: interactedAt,
+      received_at: '2026-08-10T09:10:03.000Z',
+      selected_option_ids_json: '["option-b"]'
+    });
+    expect(listPollBallots(db, 'round-1')).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        voterIdentityId: 'identity-2',
+        selectedOptionIds: ['option-b'],
+        interactedAt,
+        source: { kind: 'transport_event', waMessageId: 'vote-enriched' }
+      })
+    ]));
+  });
+
   it('refuses cancellation while a publication send may be in flight', async () => {
     const db = await openDatabase(roots, registries);
     createPoll(db, createInput(decideDefinition()));

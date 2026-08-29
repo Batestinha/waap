@@ -560,6 +560,7 @@ type PollVoteUpdate struct {
 	SelectedOptionNames   []string            `json:"selectedOptionNames"`
 	SelectedOptionNumbers []int               `json:"selectedOptionNumbers"`
 	InteractedAt          string              `json:"interactedAt,omitempty"`
+	ReceivedAt            string              `json:"receivedAt,omitempty"`
 }
 
 type PollVoteReadback struct {

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { ChatArchiveAuthorIdentity } from './chatArchiveService';
+import { comparePollVoteRevisions } from '../transport/pollVoteOrdering';
 
 const pollVoteSelectionSchema = z.object({
   id: z.string().trim().min(1).optional(),
@@ -55,6 +56,8 @@ export interface ChatArchiveObjectStateEvent {
   actorIdentity?: ChatArchiveAuthorIdentity | undefined;
   payload: ChatArchiveObjectStatePayload;
   occurredAt: Date;
+  receivedAt?: Date | null | undefined;
+  receiptOrderingReviewRequired?: boolean | undefined;
   removed: boolean;
 }
 
@@ -63,6 +66,7 @@ export interface ChatArchivePollVote {
   actorIdentity?: ChatArchiveAuthorIdentity | undefined;
   selectedOptions: PollVoteStateEventPayload['selectedOptions'];
   occurredAt: Date;
+  receivedAt?: Date | undefined;
   sourceWaMsgId: string;
 }
 
@@ -124,6 +128,8 @@ export function pollStateAt(
       || event.payload.kind !== 'poll_vote'
       || !event.actorWid
       || event.occurredAt.getTime() > asOf.getTime()
+      || (event.receivedAt !== null && event.receivedAt !== undefined
+        && event.receivedAt.getTime() > asOf.getTime())
     ) {
       continue;
     }
@@ -131,11 +137,10 @@ export function pollStateAt(
     const existing = latestByActor.get(actorKey);
     if (
       !existing
-      || existing.occurredAt.getTime() < event.occurredAt.getTime()
-      || (
-        existing.occurredAt.getTime() === event.occurredAt.getTime()
-        && existing.sourceWaMsgId.localeCompare(event.sourceWaMsgId) < 0
-      )
+      || comparePollVoteRevisions(
+        archivePollVoteOrder(event),
+        archivePollVoteOrder(existing)
+      ) > 0
     ) {
       latestByActor.set(actorKey, event as ChatArchiveObjectStateEvent & { payload: PollVoteStateEventPayload });
     }
@@ -149,6 +154,7 @@ export function pollStateAt(
       ...(event.actorIdentity ? { actorIdentity: event.actorIdentity } : {}),
       selectedOptions: event.payload.selectedOptions,
       occurredAt: event.occurredAt,
+      ...(event.receivedAt ? { receivedAt: event.receivedAt } : {}),
       sourceWaMsgId: event.sourceWaMsgId
     }));
 
@@ -179,6 +185,16 @@ export function pollStateAt(
     options: [...optionStates.values()].sort(comparePollOptions),
     totalVoters: votes.length,
     asOf
+  };
+}
+
+function archivePollVoteOrder(
+  event: Pick<ChatArchiveObjectStateEvent, 'occurredAt' | 'receivedAt' | 'sourceWaMsgId'>
+) {
+  return {
+    interactedAt: event.occurredAt,
+    receivedAt: event.receivedAt ?? undefined,
+    sourceWaMsgId: event.sourceWaMsgId
   };
 }
 

@@ -89,6 +89,7 @@ import type {
   TransportStatusSnapshot,
   WhatsAppUserProfileNames
 } from './transportTypes';
+import { comparePollVoteRevisions } from './pollVoteOrdering';
 import {
   normalizedMessageArchiveMetadataSchema,
   parseNormalizedMessagePayload,
@@ -213,8 +214,9 @@ interface RpcNormalizedMessage extends Omit<NormalizedMessage, 'timestamp' | 're
   };
 }
 
-interface RpcPollVoteSnapshot extends Omit<PollVoteSnapshot, 'interactedAt'> {
+interface RpcPollVoteSnapshot extends Omit<PollVoteSnapshot, 'interactedAt' | 'receivedAt'> {
   interactedAt?: string | undefined;
+  receivedAt?: string | undefined;
 }
 
 interface RpcPollVoteEvent extends RpcPollVoteSnapshot {
@@ -2206,14 +2208,15 @@ function isTransportMessageObservationKind(value: unknown): value is TransportMe
 }
 
 function normalizeRpcPollVoteSnapshot(vote: RpcPollVoteSnapshot): PollVoteSnapshot {
-  const { interactedAt, ...rest } = vote;
+  const { interactedAt, receivedAt, ...rest } = vote;
   return {
     ...rest,
     selectedOptions: Array.isArray(vote.selectedOptions) ? vote.selectedOptions : [],
     selectedOptionIds: Array.isArray(vote.selectedOptionIds) ? vote.selectedOptionIds : [],
     selectedOptionNames: Array.isArray(vote.selectedOptionNames) ? vote.selectedOptionNames : [],
     selectedOptionNumbers: Array.isArray(vote.selectedOptionNumbers) ? vote.selectedOptionNumbers : [],
-    ...(interactedAt ? { interactedAt: new Date(interactedAt) } : {})
+    ...(interactedAt ? { interactedAt: parseRpcDate(interactedAt, 'poll vote interactedAt') } : {}),
+    ...(receivedAt ? { receivedAt: parseRpcDate(receivedAt, 'poll vote receivedAt') } : {})
   };
 }
 
@@ -2247,12 +2250,7 @@ function normalizeObjectStateEventReadback(response: ObjectStateEventsResponse):
 }
 
 function comparePollVoteEvents(left: PollVoteEvent, right: PollVoteEvent): number {
-  return compareHistoryStateUpdates(
-    left.interactedAt,
-    left.sourceWaMsgId,
-    right.interactedAt,
-    right.sourceWaMsgId
-  );
+  return comparePollVoteRevisions(left, right);
 }
 
 function compareObjectStateUpdates(left: ObjectStateUpdate, right: ObjectStateUpdate): number {

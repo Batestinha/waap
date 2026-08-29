@@ -45,6 +45,7 @@ import {
   adoptEventLifecycle,
   sendAdoptedEventGroupHint
 } from '../../../../src/plugins/official/community-events/adoption';
+import { voterWidsForResponseBehavior } from '../../../../src/plugins/official/community-events/attendance';
 import { sendClaimedEventAnnouncement } from '../../../../src/plugins/official/community-events/announcementDelivery';
 import { cancelEventLifecycle } from '../../../../src/plugins/official/community-events/cancellation';
 import { sendEventCalendarHint } from '../../../../src/plugins/official/community-events/calendarHint';
@@ -1569,7 +1570,18 @@ describe('official.community-events', () => {
           pluginId: EVENTS_PLUGIN_ID,
           scopeId: 'scope-1',
           receivedAt: new Date('2026-07-01T12:01:00.000Z'),
-          vote: pollVote('true_announce@g.us_poll-1', 'bob@c.us', "I'm going ✅", 1, undefined, 'identity-bob')
+          vote: pollVote(
+            'true_announce@g.us_poll-1',
+            'bob@c.us',
+            "I'm going ✅",
+            1,
+            undefined,
+            'identity-bob',
+            {
+              sourceWaMsgId: 'vote-bob-pn',
+              receivedAt: new Date('2000-01-01T00:00:02.000Z')
+            }
+          )
         });
 
         expect(listVotes(db, 'evt-poll-alias')).toEqual([
@@ -1580,6 +1592,104 @@ describe('official.community-events', () => {
             selectedOptionNumbers: [1]
           })
         ]);
+      } finally {
+        registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('treats Pedro\'s later same-interaction empty revision as an authoritative withdrawal', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-pedro-withdrawal-'));
+    try {
+      await migratePluginDatabases({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases,
+        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+      });
+      const registry = createPluginDatabaseRegistry({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases
+      });
+      try {
+        const db = eventsDatabase(registry);
+        const event = eventFixture({
+          id: 'evt-2ad4bae7',
+          pollWaMsgId: 'poll-pedro-attendance',
+          pollCloseCutoffAt: '2026-08-27T23:00:00.000Z'
+        });
+        insertEvent(db, event);
+        const interaction = new Date('2026-08-27T22:59:58.123Z');
+        for (const [index, voterWid] of [
+          'alice@lid',
+          'bruno@lid',
+          'carla@lid',
+          'diana@lid'
+        ].entries()) {
+          upsertVote(db, event.id, pollVote(
+            event.pollWaMsgId!,
+            voterWid,
+            "I'm going",
+            1,
+            'going',
+            `identity-${voterWid}`,
+            {
+              sourceWaMsgId: `vote-going-${index}`,
+              interactedAt: interaction,
+              receivedAt: new Date(interaction.getTime() + 100 + index)
+            }
+          ));
+        }
+        upsertVote(db, event.id, pollVote(
+          event.pollWaMsgId!,
+          'pedro@lid',
+          "I'm going",
+          1,
+          'going',
+          'identity-pedro',
+          {
+            sourceWaMsgId: 'vote-pedro-selected',
+            interactedAt: interaction,
+            receivedAt: new Date('2026-08-27T22:59:58.500Z')
+          }
+        ));
+        upsertVote(db, event.id, {
+          ...pollVote(
+            event.pollWaMsgId!,
+            'pedro@lid',
+            "I'm going",
+            1,
+            'going',
+            'identity-pedro'
+          ),
+          sourceWaMsgId: 'vote-pedro-withdrawn',
+          selectedOptions: [],
+          selectedOptionIds: [],
+          selectedOptionNames: [],
+          selectedOptionNumbers: [],
+          interactedAt: interaction,
+          receivedAt: new Date('2026-08-27T22:59:58.700Z')
+        });
+
+        const votes = listVotes(db, event.id);
+        expect(votes).toHaveLength(5);
+        expect(votes).toContainEqual(expect.objectContaining({
+          voterIdentityId: 'identity-pedro',
+          sourceWaMsgId: 'vote-pedro-withdrawn',
+          selectedOptionIds: [],
+          selectedOptionNames: [],
+          selectedOptionNumbers: []
+        }));
+        expect(voterWidsForResponseBehavior(
+          getEvent(db, event.id)!,
+          votes,
+          'includeInAttendanceCount'
+        )).toEqual(['alice@lid', 'bruno@lid', 'carla@lid', 'diana@lid']);
       } finally {
         registry.closeAll();
       }
@@ -2394,24 +2504,31 @@ describe('official.community-events', () => {
           pollWaMsgId: 'poll-1',
           coverage: 'complete' as const,
           source: 'mock',
+          completeThrough: new Date('2099-01-01T00:00:00.000Z'),
           votes: [
             {
+              sourceWaMsgId: 'vote-bob-going',
               pollWaMsgId: 'poll-1',
               pollChatId: 'announce@g.us',
               voterWid: 'bob@c.us',
               selectedOptions: [],
               selectedOptionIds: [],
               selectedOptionNames: ["I'm going ✅"],
-              selectedOptionNumbers: [1]
+              selectedOptionNumbers: [1],
+              interactedAt: new Date('2026-07-10T08:00:00.000Z'),
+              receivedAt: new Date('2026-07-10T08:00:01.000Z')
             },
             {
+              sourceWaMsgId: 'vote-carol-not-going',
               pollWaMsgId: 'poll-1',
               pollChatId: 'announce@g.us',
               voterWid: 'carol@c.us',
               selectedOptions: [],
               selectedOptionIds: [],
               selectedOptionNames: ["I can't go"],
-              selectedOptionNumbers: [3]
+              selectedOptionNumbers: [3],
+              interactedAt: new Date('2026-07-10T08:00:00.000Z'),
+              receivedAt: new Date('2026-07-10T08:00:01.000Z')
             }
           ]
         };
@@ -2494,7 +2611,9 @@ describe('official.community-events', () => {
         const closeActions = await hooks.onPluginJob?.(closeJob);
 
         expect(pollVoteReadbackFor).toHaveBeenCalledTimes(2);
-        expect(pollVoteReadbackFor).toHaveBeenCalledWith('poll-1');
+        const frozenCutoff = new Date(getEvent(db, eventId)!.pollCloseCutoffAt!);
+        expect(pollVoteReadbackFor).toHaveBeenNthCalledWith(1, 'poll-1', { asOf: frozenCutoff });
+        expect(pollVoteReadbackFor).toHaveBeenNthCalledWith(2, 'poll-1', { asOf: frozenCutoff });
         expect(listVotes(db, eventId)).toEqual([
           expect.objectContaining({
             voterWid: 'bob@c.us',
@@ -2678,6 +2797,107 @@ describe('official.community-events', () => {
         } as never, 'scope-1'), 'utf8');
         expect(jsonLog).toContain('"action":"event.closed"');
         expect(jsonLog).toContain('"action":"event.cleaned"');
+      } finally {
+        registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps the first close cutoff after a lagging readback and later event-time edit', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-close-cutoff-freeze-'));
+    try {
+      await migratePluginDatabases({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases,
+        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+      });
+      const registry = createPluginDatabaseRegistry({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases
+      });
+      try {
+        const db = eventsDatabase(registry);
+        const eventId = 'evt-close-cutoff-freeze';
+        insertEvent(db, eventFixture({
+          id: eventId,
+          pollWaMsgId: 'poll-close-cutoff-freeze',
+          closeAt: '2026-07-10T08:30:00.000Z'
+        }));
+        upsertVote(db, eventId, pollVote(
+          'poll-close-cutoff-freeze',
+          'stale@lid',
+          "I'm going",
+          1,
+          'going'
+        ));
+        const pollVoteReadbackFor = vi.fn().mockResolvedValue({
+          pollWaMsgId: 'poll-close-cutoff-freeze',
+          coverage: 'complete',
+          source: 'mock',
+          completeThrough: new Date('2026-07-10T08:29:59.999Z'),
+          votes: []
+        });
+        const hooks = createEventsHooks(eventRecoveryRuntimeContext({
+          rootDir,
+          registry,
+          overrides: { pollVoteReadbackFor }
+        }), { recoverJobs: false });
+        const closeJob = {
+          pluginId: EVENTS_PLUGIN_ID,
+          scopeId: 'scope-1',
+          groupId: 'group-1',
+          groupWid: 'source@g.us',
+          receivedAt: new Date('2026-08-29T12:00:00.000Z'),
+          jobName: EVENTS_JOBS.close,
+          payload: {
+            eventId,
+            pollGeneration: 1,
+            pollWaMsgId: 'poll-close-cutoff-freeze'
+          },
+          runAt: new Date('2026-08-29T12:00:00.000Z')
+        } as const;
+
+        await expect(hooks.onPluginJob?.(closeJob)).resolves.toContainEqual(expect.objectContaining({
+          type: 'audit.record',
+          action: 'events.close.readback_incomplete'
+        }));
+        const firstCutoff = getEvent(db, eventId)!.pollCloseCutoffAt;
+        expect(firstCutoff).toBe('2026-07-11T00:30:00.000Z');
+        expect(listVotes(db, eventId)).toContainEqual(expect.objectContaining({ voterWid: 'stale@lid' }));
+
+        db.run(
+          `UPDATE event_records
+              SET starts_at = ?, starts_at_utc = ?, ends_at = ?, close_at = ?, updated_at = ?
+            WHERE id = ?`,
+          '2027-07-11T08:30:00.000Z',
+          '2027-07-11T08:30:00.000Z',
+          '2027-07-11T11:30:00.000Z',
+          '2027-07-10T08:30:00.000Z',
+          '2026-08-29T12:01:00.000Z',
+          eventId
+        );
+
+        await expect(hooks.onPluginJob?.(closeJob)).resolves.toContainEqual(expect.objectContaining({
+          type: 'audit.record',
+          action: 'events.close.readback_incomplete'
+        }));
+        expect(getEvent(db, eventId)).toMatchObject({
+          pollCloseCutoffAt: firstCutoff,
+          groupLifecycleStatus: 'poll_open'
+        });
+        expect(pollVoteReadbackFor).toHaveBeenNthCalledWith(1, 'poll-close-cutoff-freeze', {
+          asOf: new Date(firstCutoff!)
+        });
+        expect(pollVoteReadbackFor).toHaveBeenNthCalledWith(2, 'poll-close-cutoff-freeze', {
+          asOf: new Date(firstCutoff!)
+        });
+        expect(listVotes(db, eventId)).toContainEqual(expect.objectContaining({ voterWid: 'stale@lid' }));
       } finally {
         registry.closeAll();
       }
@@ -2952,6 +3172,7 @@ describe('official.community-events', () => {
               pollWaMsgId: 'poll-unresolved-calendar-close',
               coverage: 'complete',
               source: 'mock',
+              completeThrough: new Date('2099-01-01T00:00:00.000Z'),
               votes: []
             }),
             resolveIdentityAddress: vi.fn(async (wid: string) => identityAddressResolution(wid))
@@ -3085,6 +3306,7 @@ describe('official.community-events', () => {
               pollWaMsgId,
               coverage: 'complete',
               source: 'mock',
+              completeThrough: new Date('2099-01-01T00:00:00.000Z'),
               votes: []
             }),
             resolveIdentityAddress: vi.fn(async (wid: string) => identityAddressResolution(wid))
@@ -3190,6 +3412,7 @@ describe('official.community-events', () => {
               pollWaMsgId,
               coverage: 'complete',
               source: 'mock',
+              completeThrough: new Date('2099-01-01T00:00:00.000Z'),
               votes: []
             }),
             resolveIdentityAddress: vi.fn(async (wid: string) => identityAddressResolution(wid))
@@ -3316,6 +3539,7 @@ describe('official.community-events', () => {
               pollWaMsgId,
               coverage: 'complete',
               source: 'mock',
+              completeThrough: new Date('2099-01-01T00:00:00.000Z'),
               votes: []
             }),
             resolveIdentityAddress: vi.fn(async (wid: string) => identityAddressResolution(wid)),
@@ -3700,6 +3924,7 @@ describe('official.community-events', () => {
               pollWaMsgId: 'poll-resume',
               coverage: 'complete',
               source: 'mock',
+              completeThrough: new Date('2099-01-01T00:00:00.000Z'),
               votes: [pollVote('poll-resume', 'voter@lid', "I'm going", 1, 'going')]
             })
           }
@@ -3942,6 +4167,7 @@ describe('official.community-events', () => {
               pollWaMsgId,
               coverage: 'complete',
               source: 'mock',
+              completeThrough: new Date('2099-01-01T00:00:00.000Z'),
               votes: [pollVote(pollWaMsgId, 'bob@lid', "I'm going", 1, 'going')]
             }),
             communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us'),
@@ -5716,6 +5942,7 @@ describe('official.community-events', () => {
             pollWaMsgId: 'poll-calendar-failure',
             coverage: 'complete',
             source: 'mock',
+            completeThrough: new Date('2099-01-01T00:00:00.000Z'),
             votes: [pollVote('poll-calendar-failure', 'bob@c.us', "I'm going", 1, 'going')]
           }),
           communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us'),
@@ -5925,6 +6152,7 @@ describe('official.community-events', () => {
               pollWaMsgId,
               coverage: 'complete',
               source: 'mock',
+              completeThrough: new Date('2099-01-01T00:00:00.000Z'),
               votes: [pollVote(pollWaMsgId, 'bob@lid', "I'm going", 1, 'going')]
             }),
             communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us'),
@@ -6141,6 +6369,7 @@ describe('official.community-events', () => {
               pollWaMsgId,
               coverage: 'complete',
               source: 'mock',
+              completeThrough: new Date('2099-01-01T00:00:00.000Z'),
               votes: [pollVote(pollWaMsgId, 'bob@lid', "I'm going", 1, 'going')]
             }),
             communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us'),
@@ -7877,6 +8106,7 @@ describe('official.community-events', () => {
               pollWaMsgId: 'poll-close-claimed',
               coverage: 'complete',
               source: 'mock',
+              completeThrough: new Date('2099-01-01T00:00:00.000Z'),
               votes: [pollVote('poll-close-claimed', 'bob@lid', "I'm going", 1, 'going')]
             }),
             resolveIdentityAddress: vi.fn(async (wid: string) => identityAddressResolution(wid))
@@ -8507,6 +8737,7 @@ describe('official.community-events', () => {
               pollWaMsgId,
               coverage: 'complete',
               source: 'mock',
+              completeThrough: new Date('2099-01-01T00:00:00.000Z'),
               votes: [pollVote(pollWaMsgId, attendeeWid, "I'm going", 1, 'going')]
             }),
             getGroupParticipants: vi.fn().mockResolvedValue([
@@ -8965,6 +9196,7 @@ describe('official.community-events', () => {
           pollWaMsgId: 'poll-adopt',
           coverage: 'complete',
           source: 'mock',
+          completeThrough: new Date('2099-01-01T00:00:00.000Z'),
           votes: [pollVote('poll-adopt', 'bob@c.us', "I'm going ✅", 1, 'going')]
         });
         const botCapabilitiesFor = vi.fn().mockResolvedValue(groupCapabilities());
@@ -9079,6 +9311,7 @@ describe('official.community-events', () => {
           pollWaMsgId: 'poll-adopt',
           coverage: 'complete',
           source: 'mock',
+          completeThrough: new Date('2099-01-01T00:00:00.000Z'),
           votes: [pollVote('poll-adopt', 'bob@c.us', "I'm going ✅", 1, 'going')]
         });
         const enqueuePluginJob = vi.fn().mockResolvedValue(undefined);
@@ -9185,6 +9418,7 @@ describe('official.community-events', () => {
           pollWaMsgId: 'poll-no-calendar',
           coverage: 'complete',
           source: 'mock',
+          completeThrough: new Date('2099-01-01T00:00:00.000Z'),
           votes: [pollVote('poll-no-calendar', 'bob@c.us', "I'm going ✅", 1, 'going')]
         });
         const enqueuePluginJob = vi.fn().mockResolvedValue(undefined);
@@ -9293,6 +9527,7 @@ describe('official.community-events', () => {
           pollWaMsgId: 'unused',
           coverage: 'complete',
           source: 'mock',
+          completeThrough: new Date('2099-01-01T00:00:00.000Z'),
           votes: []
         });
         const registerManagedGroup = vi.fn().mockResolvedValue(undefined);
@@ -12635,6 +12870,7 @@ describe('official.community-events', () => {
           pollWaMsgId: 'unused',
           coverage: 'complete',
           source: 'mock',
+          completeThrough: new Date('2099-01-01T00:00:00.000Z'),
           votes: []
         });
         const dismantleManagedGroup = vi.fn().mockResolvedValue({
@@ -12934,9 +13170,11 @@ function pollVote(
   optionName: string,
   optionNumber: number,
   optionId?: string | undefined,
-  voterIdentityId = `identity:${voterWid}`
+  voterIdentityId = `identity:${voterWid}`,
+  overrides: Partial<PluginPollVote> = {}
 ): PluginPollVote {
   return {
+    sourceWaMsgId: `vote:${pollWaMsgId}:${voterWid}`,
     pollWaMsgId,
     pollChatId: 'announce@g.us',
     voterIdentityId,
@@ -12944,7 +13182,10 @@ function pollVote(
     selectedOptions: [{ name: optionName, number: optionNumber, ...(optionId ? { id: optionId } : {}) }],
     selectedOptionIds: optionId ? [optionId] : [],
     selectedOptionNames: [optionName],
-    selectedOptionNumbers: [optionNumber]
+    selectedOptionNumbers: [optionNumber],
+    interactedAt: new Date('2000-01-01T00:00:00.000Z'),
+    receivedAt: new Date('2000-01-01T00:00:01.000Z'),
+    ...overrides
   };
 }
 

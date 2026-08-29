@@ -1043,7 +1043,110 @@ describe('official.community-events event-record migrations', () => {
       voteRowsAfter: 2,
       voteTableRebuilt: false
     });
-    expect(eventsPlugin.manifest.dataVersion).toBe('15');
+    expect(eventsPlugin.manifest.dataVersion).toBe('16');
+    migratedRegistry.closeAll();
+  });
+
+  it('adds immutable poll cutoffs and nullable vote receipt metadata to pre-041 data', async () => {
+    const rootDir = await mkdtemp(path.join(os.tmpdir(), 'community-events-poll-cutoff-'));
+    const preCutoffPackageDir = await mkdtemp(path.join(os.tmpdir(), 'community-events-pre-cutoff-'));
+    roots.push(rootDir, preCutoffPackageDir);
+    const sourceMigrationDir = path.resolve(
+      'src/plugins/official/community-events/migrations/events'
+    );
+    const preCutoffMigrationDir = path.join(preCutoffPackageDir, 'migrations', 'events');
+    await mkdir(preCutoffMigrationDir, { recursive: true });
+    const preCutoffMigrations = (await readdir(sourceMigrationDir))
+      .filter((name) => name.endsWith('.sql') && name < '041_');
+    await Promise.all(preCutoffMigrations.map((name) => copyFile(
+      path.join(sourceMigrationDir, name),
+      path.join(preCutoffMigrationDir, name)
+    )));
+    const migrationOptions = {
+      rootDir,
+      whatsAppAccountId: 'profile-1',
+      pluginId: EVENTS_PLUGIN_ID,
+      declarations: eventsDatabases
+    };
+    await migratePluginDatabases({ ...migrationOptions, packageDir: preCutoffPackageDir });
+    const legacyRegistry = createPluginDatabaseRegistry(migrationOptions);
+    const legacyDb = eventsDatabase(legacyRegistry);
+    insertEvent(legacyDb, {
+      ...migrationEvent('pre-cutoff-event'),
+      pollWaMsgId: 'poll-pre-cutoff'
+    });
+    legacyDb.run(
+      `INSERT INTO event_votes (
+         event_id, voter_identity_id, voter_wid,
+         selected_option_ids_json, selected_option_names_json,
+         selected_option_numbers_json, interacted_at, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      'pre-cutoff-event',
+      'identity-voter',
+      'voter@lid',
+      '["going"]',
+      '["Going"]',
+      '[1]',
+      '2026-07-10T10:01:00.000Z',
+      '2026-07-10T10:01:01.000Z'
+    );
+    legacyRegistry.closeAll();
+
+    await migratePluginDatabases({
+      ...migrationOptions,
+      packageDir: path.resolve('src/plugins/official/community-events')
+    });
+    const migratedRegistry = createPluginDatabaseRegistry(migrationOptions);
+    const migratedDb = eventsDatabase(migratedRegistry);
+
+    expect(migratedDb.all<{ name: string }>('PRAGMA table_info(event_records)'))
+      .toEqual(expect.arrayContaining([
+        expect.objectContaining({ name: 'poll_close_cutoff_at' })
+      ]));
+    expect(migratedDb.all<{ name: string }>('PRAGMA table_info(event_votes)'))
+      .toEqual(expect.arrayContaining([
+        expect.objectContaining({ name: 'source_wa_msg_id' }),
+        expect.objectContaining({ name: 'received_at' })
+      ]));
+    expect(getEvent(migratedDb, 'pre-cutoff-event')?.pollCloseCutoffAt).toBeUndefined();
+    expect(listVotes(migratedDb, 'pre-cutoff-event')).toEqual([
+      expect.objectContaining({
+        voterIdentityId: 'identity-voter',
+        voterWid: 'voter@lid',
+        selectedOptionIds: ['going'],
+        interactedAt: '2026-07-10T10:01:00.000Z'
+      })
+    ]);
+    expect(listVotes(migratedDb, 'pre-cutoff-event')[0]).not.toHaveProperty('sourceWaMsgId');
+    expect(listVotes(migratedDb, 'pre-cutoff-event')[0]).not.toHaveProperty('receivedAt');
+
+    migratedDb.run(
+      'UPDATE event_records SET poll_close_cutoff_at = ? WHERE id = ?',
+      '2026-07-10T23:30:00.000Z',
+      'pre-cutoff-event'
+    );
+    expect(() => migratedDb.run(
+      'UPDATE event_records SET poll_close_cutoff_at = ? WHERE id = ?',
+      '2026-07-10T23:31:00.000Z',
+      'pre-cutoff-event'
+    )).toThrow('event poll close cutoff is immutable');
+    expect(() => migratedDb.run(
+      `UPDATE event_records
+          SET poll_wa_msg_id = ?, poll_generation = ?, poll_close_cutoff_at = NULL
+        WHERE id = ?`,
+      'poll-replacement',
+      2,
+      'pre-cutoff-event'
+    )).not.toThrow();
+    expect(getEvent(migratedDb, 'pre-cutoff-event')).toMatchObject({
+      pollWaMsgId: 'poll-replacement',
+      pollGeneration: 2
+    });
+    expect(getEvent(migratedDb, 'pre-cutoff-event')?.pollCloseCutoffAt).toBeUndefined();
+    expect(migratedDb.get(
+      'SELECT name FROM _plugin_database_migrations WHERE name = ?',
+      '041_poll_close_cutoff_and_vote_receipts.sql'
+    )).toBeDefined();
     migratedRegistry.closeAll();
   });
 });

@@ -12,6 +12,7 @@ import {
   type ChatArchivePollState,
   type PollVoteStateEventPayload
 } from './chatArchiveObjectState';
+import { comparePollVoteRevisions } from '../transport/pollVoteOrdering';
 import type { ChatArchiveObjectView } from './chatArchiveObjectView';
 import {
   classifyChatArchiveRow,
@@ -130,10 +131,7 @@ export function buildChatArchiveTranscript(
       && archivedMessage.objectView.hideParticipantName;
     const latestPollVoteByActor = new Map<string, ChatArchiveObjectStateEvent>();
     const objectStateEvents = [...(message.objectStateEvents ?? [])]
-      .sort((left, right) =>
-        left.occurredAt.getTime() - right.occurredAt.getTime()
-        || left.sourceWaMsgId.localeCompare(right.sourceWaMsgId)
-      )
+      .sort(compareArchivedStateEvents)
       .flatMap((event): ChatArchiveTranscriptMessage[] => {
         const pollTransition = pollVoteTransition(event, latestPollVoteByActor);
         if (event.eventKind === 'POLL_VOTE' && event.actorWid) {
@@ -183,6 +181,7 @@ export function buildChatArchiveTranscript(
     messages: transcriptMessages.sort((left, right) =>
       left.timestamp.getTime() - right.timestamp.getTime()
       || transcriptKindOrder(left.kind) - transcriptKindOrder(right.kind)
+      || compareTranscriptObjectStateEvents(left, right)
       || left.id.localeCompare(right.id)
     )
   };
@@ -290,8 +289,38 @@ function anonymizedPollEvent(event: ChatArchiveObjectStateEvent): ChatArchiveObj
     actorWid: null,
     payload: event.payload,
     occurredAt: event.occurredAt,
+    receivedAt: event.receivedAt,
+    receiptOrderingReviewRequired: event.receiptOrderingReviewRequired,
     removed: event.removed
   };
+}
+
+function compareArchivedStateEvents(
+  left: ChatArchiveObjectStateEvent,
+  right: ChatArchiveObjectStateEvent
+): number {
+  if (left.eventKind !== 'POLL_VOTE' || right.eventKind !== 'POLL_VOTE') {
+    return left.occurredAt.getTime() - right.occurredAt.getTime()
+      || left.sourceWaMsgId.localeCompare(right.sourceWaMsgId);
+  }
+  return comparePollVoteRevisions({
+    interactedAt: left.occurredAt,
+    receivedAt: left.receivedAt ?? undefined,
+    sourceWaMsgId: left.sourceWaMsgId
+  }, {
+    interactedAt: right.occurredAt,
+    receivedAt: right.receivedAt ?? undefined,
+    sourceWaMsgId: right.sourceWaMsgId
+  });
+}
+
+function compareTranscriptObjectStateEvents(
+  left: ChatArchiveTranscriptMessage,
+  right: ChatArchiveTranscriptMessage
+): number {
+  const leftEvent = left.objectStateEvent?.event;
+  const rightEvent = right.objectStateEvent?.event;
+  return leftEvent && rightEvent ? compareArchivedStateEvents(leftEvent, rightEvent) : 0;
 }
 
 function transcriptKindOrder(kind: ChatArchiveTranscriptMessage['kind']): number {

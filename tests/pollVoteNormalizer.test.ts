@@ -8,7 +8,8 @@ describe('poll vote normalizer', () => {
       parentMessage: { id: { _serialized: pollWaMsgId } },
       voter: { _serialized: 'owner@c.us' },
       selectedOptions: [{ localId: 2, name: '1) Accept' }],
-      interractedAtTs: 1_717_000_000_000
+      interractedAtTs: 1_717_000_000_000,
+      receivedAt: 1_717_000_000_250
     });
 
     expect(vote).toMatchObject({
@@ -20,6 +21,7 @@ describe('poll vote normalizer', () => {
       selectedOptionNumbers: [1]
     });
     expect(vote?.interactedAt?.toISOString()).toBe('2024-05-29T16:26:40.000Z');
+    expect(vote?.receivedAt?.toISOString()).toBe('2024-05-29T16:26:40.250Z');
   });
 
   it('supports d.ts-style id fields and parent message keys', () => {

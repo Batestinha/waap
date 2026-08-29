@@ -38,6 +38,39 @@ describe('chat archive object state', () => {
     });
   });
 
+  it('uses receipt order for same-interaction select and withdrawal revisions', () => {
+    const selected = {
+      ...voteEvent('vote-z-selected', 'pedro@lid', ['option-a'], '2026-08-27T22:59:58.123Z'),
+      receivedAt: new Date('2026-08-27T22:59:58.500Z')
+    };
+    const withdrawn = {
+      ...voteEvent('vote-a-withdrawn', 'pedro@lid', [], '2026-08-27T22:59:58.123Z', true),
+      receivedAt: new Date('2026-08-27T22:59:58.700Z')
+    };
+
+    expect(pollStateAt(
+      [withdrawn, selected],
+      new Date('2026-08-27T23:00:00.000Z')
+    )).toMatchObject({ totalVoters: 0, votes: [] });
+  });
+
+  it('excludes a pre-cutoff interaction first received after the archive cutoff', () => {
+    const cutoff = new Date('2026-08-27T23:00:00.000Z');
+    const before = {
+      ...voteEvent('vote-before', 'pedro@lid', ['option-a'], '2026-08-27T22:59:58.000Z'),
+      receivedAt: new Date('2026-08-27T22:59:58.500Z')
+    };
+    const deliveredLate = {
+      ...voteEvent('vote-delivered-late', 'pedro@lid', [], '2026-08-27T22:59:59.000Z', true),
+      receivedAt: new Date('2026-08-27T23:00:00.500Z')
+    };
+
+    expect(pollStateAt([before, deliveredLate], cutoff)).toMatchObject({
+      totalVoters: 1,
+      votes: [expect.objectContaining({ sourceWaMsgId: 'vote-before' })]
+    });
+  });
+
   it('counts PN and LID observations for one identity as a single current vote', () => {
     const identity = {
       identityId: 'identity-alice',
@@ -230,6 +263,8 @@ describe('chat archive object state', () => {
       },
       waObjectStateEvent: {
         findUnique: vi.fn(async () => null),
+        findMany: vi.fn(async () => []),
+        updateMany: vi.fn(async () => ({ count: 0 })),
         upsert
       }
     };
@@ -275,6 +310,96 @@ describe('chat archive object state', () => {
           selectedOptions: [{ id: 'option-a', name: 'Alpha', ordinal: 1 }]
         }
       })
+    }));
+  });
+
+  it('preserves provider receipt time during replay and leaves legacy receipt time unknown', async () => {
+    const service = new ChatArchiveService({} as never, 'account-1', { runtimeBindingId: 'binding-1' });
+    const archiveObjectStateEvent = vi.spyOn(service, 'archiveObjectStateEvent').mockResolvedValue({
+      archived: true,
+      eventId: 'state-event-1',
+      sourceWaMsgId: 'vote-update-1',
+      targetWaMsgId: 'poll-1'
+    });
+    const vote = {
+      sourceWaMsgId: 'vote-update-1',
+      pollWaMsgId: 'poll-1',
+      pollChatId: 'group@g.us',
+      voterWid: 'alice@c.us',
+      selectedOptions: [],
+      selectedOptionIds: [],
+      selectedOptionNames: [],
+      selectedOptionNumbers: [],
+      interactedAt: new Date('2026-08-01T10:01:00.000Z')
+    } satisfies PollVoteUpdate & { sourceWaMsgId: string };
+
+    await service.archivePollVote(vote);
+    expect(archiveObjectStateEvent).toHaveBeenLastCalledWith(expect.not.objectContaining({
+      receivedAt: expect.anything()
+    }));
+
+    const firstReceipt = new Date('2026-08-01T10:01:00.250Z');
+    await service.archivePollVote(
+      { ...vote, receivedAt: firstReceipt },
+      new Date('2026-08-01T11:00:00.000Z')
+    );
+    expect(archiveObjectStateEvent).toHaveBeenLastCalledWith(expect.objectContaining({
+      receivedAt: firstReceipt
+    }));
+  });
+
+  it('flags legacy same-interaction poll revisions when one receipt time is unknown', async () => {
+    const upsert = vi.fn(async () => ({ id: 'state-event-new' }));
+    const updateMany = vi.fn(async () => ({ count: 1 }));
+    const tx = {
+      waMessage: {
+        findUnique: vi.fn(async () => ({
+          id: 'poll-row-1',
+          chatId: 'group@g.us',
+          messageType: 'poll',
+          payloadJson: {
+            version: 1,
+            kind: 'poll',
+            poll: {
+              question: 'Choose',
+              options: [{ id: 'option-a', name: 'Alpha', ordinal: 1 }],
+              selectableOptionsCount: 1,
+              allowAddOption: false,
+              hideParticipantName: false
+            }
+          },
+          searchDocument: { expiresAt: null, redactedAt: null }
+        }))
+      },
+      waObjectStateEvent: {
+        findUnique: vi.fn(async () => null),
+        findMany: vi.fn(async () => [{ id: 'state-event-legacy', receivedAt: null }]),
+        updateMany,
+        upsert
+      }
+    };
+    const service = new ChatArchiveService({
+      $transaction: vi.fn(async (operation) => operation(tx))
+    } as never, 'account-1', { runtimeBindingId: 'binding-1' });
+
+    await service.archiveObjectStateEvent({
+      sourceWaMsgId: 'vote-update-new',
+      targetWaMsgId: 'poll-1',
+      chatId: 'group@g.us',
+      eventKind: 'POLL_VOTE',
+      actorWid: 'alice@c.us',
+      payload: { version: 1, kind: 'poll_vote', selectedOptions: [] },
+      occurredAt: new Date('2026-08-01T10:01:00.000Z'),
+      receivedAt: new Date('2026-08-01T10:01:00.500Z'),
+      removed: true
+    });
+
+    expect(updateMany).toHaveBeenCalledWith({
+      where: { id: { in: ['state-event-legacy'] } },
+      data: { receiptOrderingReviewRequired: true }
+    });
+    expect(upsert).toHaveBeenCalledWith(expect.objectContaining({
+      create: expect.objectContaining({ receiptOrderingReviewRequired: true })
     }));
   });
 

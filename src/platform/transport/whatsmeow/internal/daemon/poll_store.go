@@ -86,7 +86,7 @@ type pollRegistry interface {
 	RegisterPendingOutboundCreation(context.Context, pollCreationRecord) error
 	PromotePendingOutboundCreation(context.Context, string, string, time.Time) error
 	ResolveCreation(context.Context, string, string) (pollCreationRecord, bool, error)
-	StorePollVote(context.Context, string, rpc.PollVoteUpdate) error
+	StorePollVote(context.Context, string, *rpc.PollVoteUpdate) error
 	ReadVotes(context.Context, string, string, *time.Time) (pollCreationRecord, []rpc.PollVoteUpdate, time.Time, bool, error)
 	ClaimOutboundPollSend(context.Context, string, string, string, string, string, string, string) (outboundPollSendAttempt, error)
 	AcceptOutboundPollSend(context.Context, string, string, string, string, string, string, time.Time) (outboundPollSendAttempt, error)
@@ -183,6 +183,10 @@ func (s *sqlPollRegistry) migrate(ctx context.Context) error {
 		)`,
 		`ALTER TABLE wabp_poll_votes
 			ADD COLUMN IF NOT EXISTS source_wa_msg_id TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE wabp_poll_votes
+			ADD COLUMN IF NOT EXISTS received_at TIMESTAMPTZ`,
+		`ALTER TABLE wabp_poll_votes
+			ADD COLUMN IF NOT EXISTS payload_completeness INTEGER NOT NULL DEFAULT 0`,
 		`CREATE INDEX IF NOT EXISTS wabp_poll_votes_poll_idx
 			ON wabp_poll_votes(account_id, canonical_message_id, interacted_at)`,
 		`CREATE TABLE IF NOT EXISTS wabp_poll_vote_history (
@@ -226,6 +230,55 @@ func (s *sqlPollRegistry) migrate(ctx context.Context) error {
 				account_id, canonical_message_id, received_at, voter_wid,
 				interacted_at DESC, source_wa_msg_id DESC, revision_id DESC
 			)`,
+		`UPDATE wabp_poll_votes AS current_vote
+			SET received_at = source_history.first_received_at,
+				payload_completeness = GREATEST(
+					current_vote.payload_completeness,
+					source_history.payload_completeness
+				)
+			FROM (
+				SELECT account_id, canonical_message_id, voter_wid, source_wa_msg_id,
+					MIN(received_at) AS first_received_at,
+					MAX(payload_completeness) AS payload_completeness
+				FROM wabp_poll_vote_history
+				GROUP BY account_id, canonical_message_id, voter_wid, source_wa_msg_id
+			) AS source_history
+			WHERE current_vote.account_id = source_history.account_id
+				AND current_vote.canonical_message_id = source_history.canonical_message_id
+				AND current_vote.voter_wid = source_history.voter_wid
+				AND current_vote.source_wa_msg_id = source_history.source_wa_msg_id
+				AND current_vote.received_at IS NULL`,
+		`CREATE TABLE IF NOT EXISTS wabp_poll_vote_ordering_review (
+			account_id TEXT NOT NULL,
+			canonical_message_id TEXT NOT NULL,
+			voter_wid TEXT NOT NULL,
+			interaction_second TIMESTAMPTZ NOT NULL,
+			source_wa_msg_ids_json JSONB NOT NULL,
+			reason TEXT NOT NULL,
+			detected_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+			resolved_at TIMESTAMPTZ,
+			PRIMARY KEY (account_id, canonical_message_id, voter_wid, interaction_second)
+		)`,
+		`INSERT INTO wabp_poll_vote_ordering_review (
+			account_id, canonical_message_id, voter_wid, interaction_second,
+			source_wa_msg_ids_json, reason
+		)
+		SELECT history.account_id, history.canonical_message_id, history.voter_wid,
+			date_trunc('second', history.interacted_at),
+			to_jsonb(array_agg(DISTINCT history.source_wa_msg_id ORDER BY history.source_wa_msg_id)),
+			'legacy_same_second_receipt_order_unrecoverable'
+		FROM wabp_poll_vote_history AS history
+		JOIN wabp_poll_creations AS creation
+			ON creation.account_id = history.account_id
+			AND creation.canonical_message_id = history.canonical_message_id
+		WHERE creation.vote_receipt_history_started_at IS NULL
+		GROUP BY history.account_id, history.canonical_message_id, history.voter_wid,
+			date_trunc('second', history.interacted_at)
+		HAVING COUNT(DISTINCT history.source_wa_msg_id) > 1
+		ON CONFLICT (account_id, canonical_message_id, voter_wid, interaction_second)
+		DO UPDATE SET
+			source_wa_msg_ids_json = EXCLUDED.source_wa_msg_ids_json,
+			reason = EXCLUDED.reason`,
 		`CREATE TABLE IF NOT EXISTS wabp_outbound_poll_sends (
 			account_id TEXT NOT NULL,
 			chat_id TEXT NOT NULL,
@@ -321,6 +374,8 @@ func (s *sqlPollRegistry) migrate(ctx context.Context) error {
 		)`,
 		`ALTER TABLE wabp_object_state_events
 			ADD COLUMN IF NOT EXISTS payload_completeness INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE wabp_object_state_events
+			ADD COLUMN IF NOT EXISTS received_at TIMESTAMPTZ`,
 		`CREATE INDEX IF NOT EXISTS wabp_object_state_events_chat_idx
 			ON wabp_object_state_events(account_id, chat_id, occurred_at, source_wa_msg_id)`,
 		`CREATE INDEX IF NOT EXISTS wabp_object_state_events_target_idx
@@ -599,31 +654,60 @@ func storeCurrentPollVote(
 	if err != nil {
 		return fmt.Errorf("parse poll vote interaction time: %w", err)
 	}
+	receivedAt, err := time.Parse(time.RFC3339Nano, vote.ReceivedAt)
+	if err != nil {
+		return fmt.Errorf("parse poll vote receipt time: %w", err)
+	}
+	payloadCompleteness := pollVoteEventCompleteness(vote)
 	_, err = executor.ExecContext(ctx, `
 		INSERT INTO wabp_poll_votes (
 			account_id, canonical_message_id, source_wa_msg_id, voter_wid, poll_chat_id, from_me,
 			selected_options_json, selected_option_ids_json, selected_option_names_json,
-			selected_option_numbers_json, interacted_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+			selected_option_numbers_json, interacted_at, received_at, payload_completeness
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 		ON CONFLICT (account_id, canonical_message_id, voter_wid) DO UPDATE SET
-			source_wa_msg_id = CASE
-				WHEN EXCLUDED.source_wa_msg_id <> '' THEN EXCLUDED.source_wa_msg_id
-				ELSE wabp_poll_votes.source_wa_msg_id
-			END,
+			source_wa_msg_id = EXCLUDED.source_wa_msg_id,
 			poll_chat_id = EXCLUDED.poll_chat_id,
 			from_me = EXCLUDED.from_me,
 			selected_options_json = EXCLUDED.selected_options_json,
 			selected_option_ids_json = EXCLUDED.selected_option_ids_json,
 			selected_option_names_json = EXCLUDED.selected_option_names_json,
 			selected_option_numbers_json = EXCLUDED.selected_option_numbers_json,
-			interacted_at = EXCLUDED.interacted_at
-		WHERE EXCLUDED.interacted_at > wabp_poll_votes.interacted_at
+			interacted_at = CASE
+				WHEN EXCLUDED.source_wa_msg_id = wabp_poll_votes.source_wa_msg_id
+					THEN wabp_poll_votes.interacted_at
+				ELSE EXCLUDED.interacted_at
+			END,
+			received_at = CASE
+				WHEN EXCLUDED.source_wa_msg_id = wabp_poll_votes.source_wa_msg_id
+					THEN COALESCE(wabp_poll_votes.received_at, EXCLUDED.received_at)
+				ELSE EXCLUDED.received_at
+			END,
+			payload_completeness = EXCLUDED.payload_completeness
+		WHERE (
+				EXCLUDED.source_wa_msg_id = wabp_poll_votes.source_wa_msg_id
+				AND EXCLUDED.payload_completeness > wabp_poll_votes.payload_completeness
+			)
 			OR (
-				EXCLUDED.interacted_at = wabp_poll_votes.interacted_at
-				AND EXCLUDED.source_wa_msg_id >= wabp_poll_votes.source_wa_msg_id
+				EXCLUDED.source_wa_msg_id <> wabp_poll_votes.source_wa_msg_id
+				AND (
+					EXCLUDED.interacted_at > wabp_poll_votes.interacted_at
+					OR (
+						EXCLUDED.interacted_at = wabp_poll_votes.interacted_at
+						AND (
+							wabp_poll_votes.received_at IS NULL
+							OR EXCLUDED.received_at > wabp_poll_votes.received_at
+							OR (
+								EXCLUDED.received_at = wabp_poll_votes.received_at
+								AND EXCLUDED.source_wa_msg_id > wabp_poll_votes.source_wa_msg_id
+							)
+						)
+					)
+				)
 			)
 	`, strings.TrimSpace(accountID), vote.PollWaMsgID, vote.SourceWaMsgID, vote.VoterWid, vote.PollChatID, vote.FromMe,
-		optionsJSON, optionIDsJSON, optionNamesJSON, optionNumbersJSON, interactedAt)
+		optionsJSON, optionIDsJSON, optionNamesJSON, optionNumbersJSON, interactedAt, receivedAt,
+		payloadCompleteness)
 	if err != nil {
 		return fmt.Errorf("persist poll vote for %q: %w", vote.PollWaMsgID, err)
 	}
@@ -656,14 +740,18 @@ func storeHistoricalPollVote(
 	if err != nil {
 		return fmt.Errorf("parse historical poll vote interaction time: %w", err)
 	}
+	receivedAt, err := time.Parse(time.RFC3339Nano, vote.ReceivedAt)
+	if err != nil {
+		return fmt.Errorf("parse historical poll vote receipt time: %w", err)
+	}
 	_, err = executor.ExecContext(ctx, `
 		INSERT INTO wabp_poll_vote_history (
 			account_id, canonical_message_id, source_wa_msg_id, voter_wid, poll_chat_id, from_me,
 			selected_options_json, selected_option_ids_json, selected_option_names_json,
 			selected_option_numbers_json, interacted_at, received_at, payload_completeness
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, clock_timestamp(), $12)
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 	`, strings.TrimSpace(accountID), vote.PollWaMsgID, vote.SourceWaMsgID, vote.VoterWid, vote.PollChatID,
-		vote.FromMe, optionsJSON, optionIDsJSON, optionNamesJSON, optionNumbersJSON, interactedAt,
+		vote.FromMe, optionsJSON, optionIDsJSON, optionNamesJSON, optionNumbersJSON, interactedAt, receivedAt,
 		pollVoteEventCompleteness(vote))
 	if err != nil {
 		return fmt.Errorf("persist historical poll vote for %q: %w", vote.PollWaMsgID, err)
@@ -708,36 +796,52 @@ func (s *sqlPollRegistry) ReadVotes(
 	query := `
 		SELECT source_wa_msg_id, voter_wid, poll_chat_id, from_me, selected_options_json,
 			selected_option_ids_json, selected_option_names_json,
-			selected_option_numbers_json, interacted_at
+			selected_option_numbers_json, interacted_at, received_at
 		FROM wabp_poll_votes
 		WHERE account_id = $1 AND canonical_message_id = $2
-		ORDER BY interacted_at, voter_wid
+		ORDER BY interacted_at, received_at NULLS FIRST, voter_wid
 	`
 	args := []any{strings.TrimSpace(accountID), creation.CanonicalMessageID}
 	if asOf != nil {
 		query = `
+			WITH source_order AS (
+				SELECT voter_wid, source_wa_msg_id,
+					(array_agg(interacted_at ORDER BY received_at, revision_id))[1] AS interacted_at,
+					MIN(received_at) AS received_at
+				FROM wabp_poll_vote_history
+				WHERE account_id = $1 AND canonical_message_id = $2
+				GROUP BY voter_wid, source_wa_msg_id
+			), source_payload AS (
+				SELECT DISTINCT ON (history.voter_wid, history.source_wa_msg_id)
+					history.source_wa_msg_id, history.voter_wid, history.poll_chat_id,
+					history.from_me, history.selected_options_json,
+					history.selected_option_ids_json, history.selected_option_names_json,
+					history.selected_option_numbers_json, source_order.interacted_at,
+					source_order.received_at
+				FROM wabp_poll_vote_history AS history
+				JOIN source_order
+					ON source_order.voter_wid = history.voter_wid
+					AND source_order.source_wa_msg_id = history.source_wa_msg_id
+				WHERE history.account_id = $1 AND history.canonical_message_id = $2
+				ORDER BY history.voter_wid, history.source_wa_msg_id,
+					history.payload_completeness DESC, history.received_at DESC,
+					history.revision_id DESC
+			), latest_votes AS (
+				SELECT DISTINCT ON (voter_wid)
+					source_wa_msg_id, voter_wid, poll_chat_id, from_me,
+					selected_options_json, selected_option_ids_json,
+					selected_option_names_json, selected_option_numbers_json,
+					interacted_at, received_at
+				FROM source_payload
+				WHERE interacted_at <= $3 AND received_at <= $3
+				ORDER BY voter_wid, interacted_at DESC, received_at DESC,
+					source_wa_msg_id DESC
+			)
 			SELECT source_wa_msg_id, voter_wid, poll_chat_id, from_me, selected_options_json,
 				selected_option_ids_json, selected_option_names_json,
-				selected_option_numbers_json, interacted_at
-			FROM (
-				SELECT DISTINCT ON (voter_wid)
-					source_wa_msg_id, voter_wid, poll_chat_id, from_me, selected_options_json,
-					selected_option_ids_json, selected_option_names_json,
-					selected_option_numbers_json, interacted_at
-				FROM (
-					SELECT DISTINCT ON (voter_wid, source_wa_msg_id)
-						revision_id, source_wa_msg_id, voter_wid, poll_chat_id, from_me,
-						selected_options_json, selected_option_ids_json, selected_option_names_json,
-						selected_option_numbers_json, interacted_at, received_at
-					FROM wabp_poll_vote_history
-					WHERE account_id = $1 AND canonical_message_id = $2
-						AND interacted_at <= $3 AND received_at <= $3
-					ORDER BY voter_wid, source_wa_msg_id, payload_completeness DESC,
-						received_at DESC, revision_id DESC
-				) AS source_revisions
-				ORDER BY voter_wid, interacted_at DESC, source_wa_msg_id DESC
-			) AS latest_votes
-			ORDER BY interacted_at, voter_wid
+				selected_option_numbers_json, interacted_at, received_at
+			FROM latest_votes
+			ORDER BY interacted_at, received_at, voter_wid
 		`
 		args = append(args, asOf.UTC())
 	}
@@ -755,6 +859,7 @@ func (s *sqlPollRegistry) ReadVotes(
 		var fromMe sql.NullBool
 		var optionsJSON, optionIDsJSON, optionNamesJSON, optionNumbersJSON []byte
 		var interactedAt time.Time
+		var receivedAt sql.NullTime
 		if err := rows.Scan(
 			&vote.SourceWaMsgID,
 			&vote.VoterWid,
@@ -765,6 +870,7 @@ func (s *sqlPollRegistry) ReadVotes(
 			&optionNamesJSON,
 			&optionNumbersJSON,
 			&interactedAt,
+			&receivedAt,
 		); err != nil {
 			return pollCreationRecord{}, nil, completeThrough, false, fmt.Errorf("scan poll vote for %q: %w", creation.CanonicalMessageID, err)
 		}
@@ -785,6 +891,9 @@ func (s *sqlPollRegistry) ReadVotes(
 			return pollCreationRecord{}, nil, completeThrough, false, fmt.Errorf("decode selected poll option numbers: %w", err)
 		}
 		vote.InteractedAt = interactedAt.UTC().Format(time.RFC3339Nano)
+		if receivedAt.Valid {
+			vote.ReceivedAt = receivedAt.Time.UTC().Format(time.RFC3339Nano)
+		}
 		votes = append(votes, vote)
 	}
 	if err := rows.Err(); err != nil {
@@ -852,8 +961,11 @@ func pollShadowDeletionKeys(messageIDs []string) ([]string, []string, error) {
 func (s *sqlPollRegistry) StorePollVote(
 	ctx context.Context,
 	accountID string,
-	vote rpc.PollVoteUpdate,
+	vote *rpc.PollVoteUpdate,
 ) error {
+	if vote == nil {
+		return errors.New("poll vote state event is unavailable")
+	}
 	if strings.TrimSpace(vote.SourceWaMsgID) == "" || strings.TrimSpace(vote.PollWaMsgID) == "" ||
 		strings.TrimSpace(vote.PollChatID) == "" || strings.TrimSpace(vote.VoterWid) == "" {
 		return errors.New("poll vote state event identity is incomplete")
@@ -866,14 +978,6 @@ func (s *sqlPollRegistry) StorePollVote(
 		return fmt.Errorf("poll creation %q is not registered", vote.PollWaMsgID)
 	}
 	vote.PollWaMsgID = creation.CanonicalMessageID
-	occurredAt, err := time.Parse(time.RFC3339Nano, vote.InteractedAt)
-	if err != nil {
-		return fmt.Errorf("parse poll vote state event time: %w", err)
-	}
-	payloadJSON, err := json.Marshal(vote)
-	if err != nil {
-		return fmt.Errorf("encode poll vote state event: %w", err)
-	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin durable poll vote transaction: %w", err)
@@ -882,10 +986,28 @@ func (s *sqlPollRegistry) StorePollVote(
 	if err := lockPollReceiptHistory(ctx, tx, accountID, vote.PollWaMsgID); err != nil {
 		return err
 	}
-	if err := storeCurrentPollVote(ctx, tx, accountID, vote); err != nil {
+	if err := canonicalizePollVoteSourceOrder(ctx, tx, accountID, vote); err != nil {
 		return err
 	}
-	if err := storeHistoricalPollVote(ctx, tx, accountID, vote); err != nil {
+	occurredAt, err := time.Parse(time.RFC3339Nano, vote.InteractedAt)
+	if err != nil {
+		return fmt.Errorf("parse poll vote state event time: %w", err)
+	}
+	receivedAt, err := time.Parse(time.RFC3339Nano, vote.ReceivedAt)
+	if err != nil {
+		return fmt.Errorf("parse poll vote state receipt time: %w", err)
+	}
+	payloadJSON, err := json.Marshal(vote)
+	if err != nil {
+		return fmt.Errorf("encode poll vote state event: %w", err)
+	}
+	if err := flagAmbiguousCurrentPollVote(ctx, tx, accountID, *vote, occurredAt); err != nil {
+		return err
+	}
+	if err := storeCurrentPollVote(ctx, tx, accountID, *vote); err != nil {
+		return err
+	}
+	if err := storeHistoricalPollVote(ctx, tx, accountID, *vote); err != nil {
 		return err
 	}
 	if err := storeObjectStateEvent(
@@ -897,13 +1019,86 @@ func (s *sqlPollRegistry) StorePollVote(
 		vote.PollChatID,
 		"poll_vote",
 		payloadJSON,
-		pollVoteEventCompleteness(vote),
+		pollVoteEventCompleteness(*vote),
 		occurredAt,
+		&receivedAt,
 	); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit durable poll vote transaction: %w", err)
+	}
+	return nil
+}
+
+func canonicalizePollVoteSourceOrder(
+	ctx context.Context,
+	queryer sqlPollQueryer,
+	accountID string,
+	vote *rpc.PollVoteUpdate,
+) error {
+	var interactedAt, receivedAt time.Time
+	interactionUsesReceiptFallback := vote.InteractedAt != "" && vote.InteractedAt == vote.ReceivedAt
+	err := queryer.QueryRowContext(ctx, `
+		SELECT interacted_at, received_at
+		FROM wabp_poll_vote_history
+		WHERE account_id = $1 AND canonical_message_id = $2
+			AND voter_wid = $3 AND source_wa_msg_id = $4
+		ORDER BY received_at, revision_id
+		LIMIT 1
+	`, strings.TrimSpace(accountID), vote.PollWaMsgID, vote.VoterWid, vote.SourceWaMsgID).Scan(
+		&interactedAt,
+		&receivedAt,
+	)
+	if err == nil {
+		vote.InteractedAt = interactedAt.UTC().Format(time.RFC3339Nano)
+		vote.ReceivedAt = receivedAt.UTC().Format(time.RFC3339Nano)
+		return nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("read first durable poll vote receipt: %w", err)
+	}
+	if err := queryer.QueryRowContext(ctx, `SELECT clock_timestamp()`).Scan(&receivedAt); err != nil {
+		return fmt.Errorf("capture first durable poll vote receipt: %w", err)
+	}
+	vote.ReceivedAt = receivedAt.UTC().Format(time.RFC3339Nano)
+	if interactionUsesReceiptFallback {
+		vote.InteractedAt = vote.ReceivedAt
+	}
+	return nil
+}
+
+func flagAmbiguousCurrentPollVote(
+	ctx context.Context,
+	executor sqlContextExecutor,
+	accountID string,
+	vote rpc.PollVoteUpdate,
+	interactedAt time.Time,
+) error {
+	_, err := executor.ExecContext(ctx, `
+		INSERT INTO wabp_poll_vote_ordering_review (
+			account_id, canonical_message_id, voter_wid, interaction_second,
+			source_wa_msg_ids_json, reason
+		)
+		SELECT $1, $2, $3, date_trunc('second', $5::timestamptz),
+			to_jsonb(ARRAY[
+				LEAST(source_wa_msg_id, $4),
+				GREATEST(source_wa_msg_id, $4)
+			]),
+			'legacy_current_row_receipt_order_unrecoverable'
+		FROM wabp_poll_votes
+		WHERE account_id = $1 AND canonical_message_id = $2 AND voter_wid = $3
+			AND source_wa_msg_id <> $4
+			AND interacted_at = $5
+			AND received_at IS NULL
+		ON CONFLICT (account_id, canonical_message_id, voter_wid, interaction_second)
+		DO UPDATE SET
+			source_wa_msg_ids_json = EXCLUDED.source_wa_msg_ids_json,
+			reason = EXCLUDED.reason
+	`, strings.TrimSpace(accountID), vote.PollWaMsgID, vote.VoterWid, vote.SourceWaMsgID,
+		interactedAt.UTC())
+	if err != nil {
+		return fmt.Errorf("flag ambiguous legacy poll vote ordering: %w", err)
 	}
 	return nil
 }
@@ -937,6 +1132,7 @@ func (s *sqlPollRegistry) StoreObjectStateEvent(
 		payloadJSON,
 		objectStateEventCompleteness(update),
 		occurredAt,
+		nil,
 	)
 }
 
@@ -950,6 +1146,7 @@ func (s *sqlPollRegistry) storeObjectStateEvent(
 	payloadJSON []byte,
 	payloadCompleteness int,
 	occurredAt time.Time,
+	receivedAt *time.Time,
 ) error {
 	return storeObjectStateEvent(
 		ctx,
@@ -962,6 +1159,7 @@ func (s *sqlPollRegistry) storeObjectStateEvent(
 		payloadJSON,
 		payloadCompleteness,
 		occurredAt,
+		receivedAt,
 	)
 }
 
@@ -976,22 +1174,31 @@ func storeObjectStateEvent(
 	payloadJSON []byte,
 	payloadCompleteness int,
 	occurredAt time.Time,
+	receivedAt *time.Time,
 ) error {
+	var receivedAtValue any
+	if receivedAt != nil {
+		receivedAtValue = receivedAt.UTC()
+	}
 	_, err := executor.ExecContext(ctx, `
 		INSERT INTO wabp_object_state_events (
 			account_id, source_wa_msg_id, target_wa_msg_id, chat_id,
-			event_kind, payload_json, payload_completeness, occurred_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+			event_kind, payload_json, payload_completeness, occurred_at, received_at
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 		ON CONFLICT (account_id, source_wa_msg_id) DO UPDATE SET
 			payload_json = EXCLUDED.payload_json,
 			payload_completeness = EXCLUDED.payload_completeness,
-			occurred_at = LEAST(wabp_object_state_events.occurred_at, EXCLUDED.occurred_at)
+			occurred_at = CASE
+				WHEN EXCLUDED.event_kind = 'poll_vote' THEN wabp_object_state_events.occurred_at
+				ELSE LEAST(wabp_object_state_events.occurred_at, EXCLUDED.occurred_at)
+			END,
+			received_at = COALESCE(wabp_object_state_events.received_at, EXCLUDED.received_at)
 		WHERE wabp_object_state_events.target_wa_msg_id = EXCLUDED.target_wa_msg_id
 			AND wabp_object_state_events.chat_id = EXCLUDED.chat_id
 			AND wabp_object_state_events.event_kind = EXCLUDED.event_kind
 			AND EXCLUDED.payload_completeness > wabp_object_state_events.payload_completeness
 	`, strings.TrimSpace(accountID), strings.TrimSpace(sourceWaMsgID), strings.TrimSpace(targetWaMsgID),
-		strings.TrimSpace(chatID), eventKind, payloadJSON, payloadCompleteness, occurredAt.UTC())
+		strings.TrimSpace(chatID), eventKind, payloadJSON, payloadCompleteness, occurredAt.UTC(), receivedAtValue)
 	if err != nil {
 		return fmt.Errorf("persist %s state event %q: %w", eventKind, sourceWaMsgID, err)
 	}
@@ -1019,6 +1226,34 @@ func pollVoteEventCompleteness(vote rpc.PollVoteUpdate) int {
 		}
 	}
 	return score
+}
+
+func comparePollVoteOrder(left rpc.PollVoteUpdate, right rpc.PollVoteUpdate) int {
+	leftInteraction := pollVoteOrderTime(left.InteractedAt)
+	rightInteraction := pollVoteOrderTime(right.InteractedAt)
+	if !leftInteraction.Equal(rightInteraction) {
+		if leftInteraction.Before(rightInteraction) {
+			return -1
+		}
+		return 1
+	}
+	leftReceipt := pollVoteOrderTime(left.ReceivedAt)
+	rightReceipt := pollVoteOrderTime(right.ReceivedAt)
+	if !leftReceipt.Equal(rightReceipt) {
+		if leftReceipt.Before(rightReceipt) {
+			return -1
+		}
+		return 1
+	}
+	return strings.Compare(left.SourceWaMsgID, right.SourceWaMsgID)
+}
+
+func pollVoteOrderTime(value string) time.Time {
+	parsed, err := time.Parse(time.RFC3339Nano, value)
+	if err != nil {
+		return time.Time{}
+	}
+	return parsed.UTC()
 }
 
 func objectStateEventCompleteness(update rpc.ObjectStateUpdate) int {
@@ -1057,10 +1292,10 @@ func (s *sqlPollRegistry) ReadObjectStateEvents(
 		return nil, nil, fmt.Errorf("object state readback limit must be between 1 and %d", maxObjectStateEventReadback)
 	}
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT source_wa_msg_id, event_kind, payload_json
+		SELECT source_wa_msg_id, event_kind, payload_json, received_at
 		FROM wabp_object_state_events
 		WHERE account_id = $1 AND ($2 = '' OR chat_id = $2)
-		ORDER BY occurred_at, source_wa_msg_id
+		ORDER BY occurred_at, received_at NULLS FIRST, source_wa_msg_id
 		LIMIT $3
 	`, strings.TrimSpace(accountID), strings.TrimSpace(chatID), limit)
 	if err != nil {
@@ -1072,7 +1307,8 @@ func (s *sqlPollRegistry) ReadObjectStateEvents(
 	for rows.Next() {
 		var sourceWaMsgID, eventKind string
 		var payloadJSON []byte
-		if err := rows.Scan(&sourceWaMsgID, &eventKind, &payloadJSON); err != nil {
+		var receivedAt sql.NullTime
+		if err := rows.Scan(&sourceWaMsgID, &eventKind, &payloadJSON, &receivedAt); err != nil {
 			return nil, nil, fmt.Errorf("scan archived object state event: %w", err)
 		}
 		switch eventKind {
@@ -1083,6 +1319,9 @@ func (s *sqlPollRegistry) ReadObjectStateEvents(
 			}
 			if vote.SourceWaMsgID != sourceWaMsgID {
 				return nil, nil, fmt.Errorf("poll vote state event %q has mismatched payload identity", sourceWaMsgID)
+			}
+			if receivedAt.Valid {
+				vote.ReceivedAt = receivedAt.Time.UTC().Format(time.RFC3339Nano)
 			}
 			pollVotes = append(pollVotes, vote)
 		case "event_response", "live_location":

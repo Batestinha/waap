@@ -3545,7 +3545,7 @@ func (s *Server) storeDurablePollVote(vote *rpc.PollVoteUpdate) error {
 	if err != nil {
 		return err
 	}
-	return registry.StorePollVote(context.Background(), accountID, *vote)
+	return registry.StorePollVote(context.Background(), accountID, vote)
 }
 
 func (s *Server) storeDurableObjectStateUpdate(update *rpc.ObjectStateUpdate) error {
@@ -3842,14 +3842,34 @@ func (s *Server) normalizePollVote(event *events.Message) (*rpc.PollVoteUpdate, 
 	if voter == "" {
 		return nil, true, errors.New("poll voter identity is unavailable")
 	}
-	interactedAt := event.Info.Timestamp
-	if interactedAt.IsZero() {
-		interactedAt = time.Now()
-	}
+	receivedAt := time.Now().UTC()
+	interactedAt := pollVoteInteractionTime(update, event.Info.Timestamp, receivedAt)
 	fromMe := event.Info.IsFromMe
 	sourceWaMsgID := pollVoteSourceMessageID(event, s.currentBotWid())
-	normalized := buildPollVoteUpdate(creation, sourceWaMsgID, voter, fromMe, vote.GetSelectedOptions(), interactedAt)
+	normalized := buildPollVoteUpdate(
+		creation,
+		sourceWaMsgID,
+		voter,
+		fromMe,
+		vote.GetSelectedOptions(),
+		interactedAt,
+		receivedAt,
+	)
 	return normalized, true, nil
+}
+
+func pollVoteInteractionTime(
+	update *waE2E.PollUpdateMessage,
+	envelopeTimestamp time.Time,
+	receivedAt time.Time,
+) time.Time {
+	if update != nil && update.SenderTimestampMS != nil && update.GetSenderTimestampMS() > 0 {
+		return time.UnixMilli(update.GetSenderTimestampMS()).UTC()
+	}
+	if !envelopeTimestamp.IsZero() {
+		return envelopeTimestamp.UTC()
+	}
+	return receivedAt.UTC()
 }
 
 func pollVoteSourceMessageID(event *events.Message, currentBotWid string) string {
@@ -3875,6 +3895,7 @@ func buildPollVoteUpdate(
 	fromMe bool,
 	selectedOptionHashes [][]byte,
 	interactedAt time.Time,
+	receivedAt time.Time,
 ) *rpc.PollVoteUpdate {
 	optionsByHash := make(map[string]pollOptionRecord, len(creation.Options))
 	for _, option := range creation.Options {
@@ -3909,6 +3930,7 @@ func buildPollVoteUpdate(
 		SelectedOptionNames:   selectedOptionNames,
 		SelectedOptionNumbers: selectedOptionNumbers,
 		InteractedAt:          interactedAt.UTC().Format(time.RFC3339Nano),
+		ReceivedAt:            receivedAt.UTC().Format(time.RFC3339Nano),
 	}
 }
 

@@ -44,7 +44,8 @@ export function normalizePollVoteSnapshot(vote: any): PollVoteSnapshot | null {
     selectedOptionIds,
     selectedOptionNames,
     selectedOptionNumbers,
-    interactedAt: timestampToDate(vote?.interractedAtTs ?? vote?.timestamp)
+    interactedAt: timestampToDate(vote?.interractedAtTs ?? vote?.timestamp),
+    receivedAt: timestampToDate(vote?.receivedAt)
   };
 }
 
@@ -113,6 +114,13 @@ function stringFromWidLike(value: any): string | undefined {
 }
 
 function timestampToDate(value: unknown): Date | undefined {
+  if (value instanceof Date) {
+    return Number.isFinite(value.getTime()) ? new Date(value.getTime()) : undefined;
+  }
+  if (typeof value === 'string' && value.trim() && !/^\d+(?:[.]\d+)?$/u.test(value.trim())) {
+    const parsed = new Date(value);
+    return Number.isFinite(parsed.getTime()) ? parsed : undefined;
+  }
   const numeric = Number(value);
   if (!Number.isFinite(numeric) || numeric <= 0) {
     return undefined;

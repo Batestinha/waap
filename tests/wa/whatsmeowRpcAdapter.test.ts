@@ -1721,7 +1721,8 @@ describe('WhatsmeowRpcAdapter', () => {
             selectedOptionIds: ['alpha'],
             selectedOptionNames: ['Alpha'],
             selectedOptionNumbers: [1],
-            interactedAt: '2026-08-04T10:06:00.000Z'
+            interactedAt: '2026-08-04T10:06:00.000Z',
+            receivedAt: '2026-08-04T10:06:00.250Z'
           }],
           objectStateUpdates: [{
             sourceWaMsgId: 'response-update-1',
@@ -1744,7 +1745,8 @@ describe('WhatsmeowRpcAdapter', () => {
     await expect(adapter.getPendingObjectStateUpdates?.(250)).resolves.toEqual({
       pollVotes: [expect.objectContaining({
         sourceWaMsgId: 'vote-update-1',
-        interactedAt: new Date('2026-08-04T10:06:00.000Z')
+        interactedAt: new Date('2026-08-04T10:06:00.000Z'),
+        receivedAt: new Date('2026-08-04T10:06:00.250Z')
       })],
       objectStateUpdates: [expect.objectContaining({
         sourceWaMsgId: 'response-update-1',
@@ -2230,7 +2232,8 @@ describe('WhatsmeowRpcAdapter', () => {
         selectedOptionIds: ['abc123'],
         selectedOptionNames: ['1) Alpha'],
         selectedOptionNumbers: [1],
-        interactedAt: '2026-07-15T12:00:00.000Z'
+        interactedAt: '2026-07-15T12:00:00.000Z',
+        receivedAt: '2026-07-15T12:00:00.250Z'
       }
     });
 
@@ -2239,6 +2242,7 @@ describe('WhatsmeowRpcAdapter', () => {
       pollWaMsgId: 'true_group@g.us_poll_bot@lid',
       voterWid: 'member@lid',
       interactedAt: new Date('2026-07-15T12:00:00.000Z'),
+      receivedAt: new Date('2026-07-15T12:00:00.250Z'),
       selectedOptionIds: ['abc123'],
       selectedOptionNumbers: [1]
     }));
@@ -2353,7 +2357,8 @@ describe('WhatsmeowRpcAdapter', () => {
         selectedOptionIds: ['abc123'],
         selectedOptionNames: ['1) Alpha'],
         selectedOptionNumbers: [1],
-        interactedAt: '2026-07-15T12:00:00.000Z'
+        interactedAt: '2026-07-15T12:00:00.000Z',
+        receivedAt: '2026-07-15T12:00:00.250Z'
       }]
     }));
     const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
@@ -2368,7 +2373,8 @@ describe('WhatsmeowRpcAdapter', () => {
           pollWaMsgId: 'true_group@g.us_poll_bot@lid',
           voterWid: 'member@lid',
           selectedOptionNames: ['1) Alpha'],
-          interactedAt: new Date('2026-07-15T12:00:00.000Z')
+          interactedAt: new Date('2026-07-15T12:00:00.000Z'),
+          receivedAt: new Date('2026-07-15T12:00:00.250Z')
         })
       ]
     });
