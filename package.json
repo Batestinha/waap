@@ -9,7 +9,7 @@
   },
   "scripts": {
     "audit:export": "tsx scripts/audit-export.ts",
-    "build": "npm run operator-console:build && tsc -p tsconfig.json",
+    "build": "npm run operator-console:build && tsc -p tsconfig.build.json",
     "backup": "node scripts/backup.mjs",
     "backup:scheduler": "node scripts/backup-scheduler.mjs",
     "chat-archive:replay": "tsx scripts/replay-chat-archive.ts",

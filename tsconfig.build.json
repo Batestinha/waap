@@ -1,0 +1,5 @@
+{
+  "extends": "./tsconfig.json",
+  "include": ["src", "packages/workspace-connector-contracts/src"],
+  "exclude": ["node_modules", "dist", "src/platform/operatorConsole/client"]
+}
