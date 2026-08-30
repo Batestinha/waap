@@ -522,6 +522,7 @@ export const WorkspaceConnectorTimerV2Schema = z.object({
 export const WorkspaceConnectorSessionDescriptorV2Schema = z.object({
   sessionId: opaqueId,
   expiresAt: z.string().datetime(),
+  continuationCapabilityId: id.optional(),
   timer: WorkspaceConnectorTimerV2Schema.optional()
 }).strict();
 

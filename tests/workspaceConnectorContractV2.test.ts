@@ -71,6 +71,19 @@ describe('workspace connector v2 contract', () => {
       }]
     })).toThrow(/expiring session/u);
 
+    expect(WorkspaceConnectorInvocationResultV2Schema.parse({
+      protocolVersion: 2,
+      invocationId: 'gallery-account-handoff',
+      session: {
+        sessionId: 'gallery-account-handoff-session',
+        expiresAt: '2026-08-30T12:10:00.000Z',
+        continuationCapabilityId: 'account.registration.v1'
+      },
+      actions: [{ kind: 'noop' }]
+    }).session).toMatchObject({
+      continuationCapabilityId: 'account.registration.v1'
+    });
+
     const delivery = await fixture('delivery.json') as Record<string, unknown>;
     expect(() => WorkspaceConnectorDeliveryV2Schema.parse({
       ...delivery,

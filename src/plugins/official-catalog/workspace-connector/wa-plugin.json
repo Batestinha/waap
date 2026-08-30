@@ -4,7 +4,7 @@
   "name": "Workspace Connector",
   "description": "Connect managed WhatsApp scopes to capabilities declared by an external Workspace authority.",
   "kind": "managed_group",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "coreApiRange": ">=0.2.0",
   "entrypoint": "index.js",
   "messageNamespace": "official.workspace-connector",

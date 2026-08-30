@@ -2,8 +2,12 @@ import { createHash } from 'node:crypto';
 import type { Logger } from 'pino';
 import { describe, expect, it, vi } from 'vitest';
 import type { PluginRuntimeContext } from '../src/platform/pluginRuntime/runtime/pluginRuntimeContext';
-import type { PluginMessageEvent } from '../src/platform/pluginRuntime/types';
-import { handleWorkspaceSessionMessage } from '../src/plugins/official/workspace-connector/hooks';
+import type { PluginCommandContext, PluginMessageEvent } from '../src/platform/pluginRuntime/types';
+import { registerWorkspaceConnectorCancellations } from '../src/plugins/official/workspace-connector/cancellations';
+import {
+  handleWorkspaceSessionMessage,
+  handleWorkspaceSessionTimer
+} from '../src/plugins/official/workspace-connector/hooks';
 import { workspaceConnectorManifest } from '../src/plugins/official/workspace-connector/manifest';
 import {
   findWorkspaceMediaSession,
@@ -193,6 +197,244 @@ describe('Workspace connector sessions', () => {
     await expect(findWorkspaceMediaSession(dataStore, actor.identityId, 'group@g.us'))
       .resolves.toMatchObject({ schemaVersion: 2, sessionId: 'session-v2' });
   });
+
+  it('keeps the originating capability while routing v2 continuations to the first validated target', async () => {
+    const dataStore = new MemoryPluginDataStore();
+    await rememberV2(dataStore, {
+      continuationCapabilityId: 'account.registration.v1',
+      actions: [{
+        kind: 'choice',
+        route: { kind: 'actor_private' },
+        prompt: 'Choose an account path',
+        choices: [{ id: 'create', label: 'Create account' }]
+      }]
+    });
+    const continueSessionV2 = vi.fn().mockResolvedValue({
+      protocolVersion: 2,
+      invocationId: 'registration-continuation',
+      session: { sessionId: 'session-v2', expiresAt },
+      actions: [{ kind: 'reply', route: { kind: 'current' }, text: 'Continuing setup.' }]
+    });
+
+    await expect(handleWorkspaceSessionMessage(
+      testContext(dataStore),
+      sessionClient({ continueSessionV2 }),
+      'wabp-primary',
+      messageEvent({
+        id: 'registration-choice',
+        chatId: '351911111111@c.us',
+        context: 'private',
+        body: '1'
+      })
+    )).resolves.toEqual([expect.objectContaining({ text: 'Continuing setup.' })]);
+
+    expect(continueSessionV2).toHaveBeenCalledWith(expect.objectContaining({
+      capabilityId: 'account.registration.v1',
+      sessionId: 'session-v2',
+      input: { kind: 'choice', choiceId: 'create' }
+    }));
+    await expect(findWorkspaceMediaSession(dataStore, actor.identityId, '351911111111@c.us'))
+      .resolves.toMatchObject({
+        capabilityId: 'workspace.gallery.upload.v2',
+        continuationCapabilityId: 'account.registration.v1'
+      });
+  });
+
+  it('continues legacy v2 sessions without handoff fields under their originating capability', async () => {
+    const dataStore = new MemoryPluginDataStore();
+    await rememberV2(dataStore, { omitCapabilitySnapshots: true });
+    const continueSessionV2 = vi.fn().mockResolvedValue({
+      protocolVersion: 2,
+      invocationId: 'legacy-compatible-continuation',
+      session: { sessionId: 'session-v2', expiresAt },
+      actions: [{ kind: 'reply', route: { kind: 'current' }, text: 'Continue.' }]
+    });
+
+    await handleWorkspaceSessionMessage(
+      testContext(dataStore),
+      sessionClient({ continueSessionV2 }),
+      'wabp-primary',
+      messageEvent({ id: 'legacy-compatible-text', body: 'continue' })
+    );
+
+    expect(continueSessionV2).toHaveBeenCalledWith(expect.objectContaining({
+      capabilityId: 'workspace.gallery.upload.v2'
+    }));
+    await expect(findWorkspaceMediaSession(dataStore, actor.identityId, 'group@g.us'))
+      .resolves.not.toHaveProperty('continuationCapabilityId');
+  });
+
+  it('fails closed when a v2 session changes its locked continuation target', async () => {
+    const dataStore = new MemoryPluginDataStore();
+    await rememberV2(dataStore, {
+      continuationCapabilityId: 'account.registration.v1',
+      actions: [{ kind: 'reply', route: { kind: 'current' }, text: 'Setup started.' }]
+    });
+    const continueSessionV2 = vi.fn().mockResolvedValue({
+      protocolVersion: 2,
+      invocationId: 'drifted-continuation',
+      session: {
+        sessionId: 'session-v2',
+        expiresAt,
+        continuationCapabilityId: 'account.recovery.v1'
+      },
+      actions: [{ kind: 'reply', route: { kind: 'current' }, text: 'Unsafe drift.' }]
+    });
+
+    await expect(handleWorkspaceSessionMessage(
+      testContext(dataStore),
+      sessionClient({ continueSessionV2 }),
+      'wabp-primary',
+      messageEvent({ id: 'registration-text', body: 'continue' })
+    )).resolves.toEqual([expect.objectContaining({
+      text: expect.stringContaining('temporarily unavailable')
+    })]);
+    await expect(findWorkspaceMediaSession(dataStore, actor.identityId, 'group@g.us'))
+      .resolves.toMatchObject({ continuationCapabilityId: 'account.registration.v1' });
+  });
+
+  it('rejects undeclared, non-interactive, and scope-disallowed continuation targets', async () => {
+    const dataStore = new MemoryPluginDataStore();
+    await expect(rememberV2(dataStore, {
+      continuationCapabilityId: 'account.registration.v1',
+      authenticatedInteractiveCapabilityIds: ['workspace.gallery.upload.v2'],
+      scopeAllowedCapabilityIds: ['workspace.gallery.upload.v2', 'account.registration.v1']
+    })).rejects.toThrow(/interactive and allowed/u);
+    await expect(rememberV2(dataStore, {
+      continuationCapabilityId: 'account.registration.v1',
+      authenticatedInteractiveCapabilityIds: ['workspace.gallery.upload.v2', 'account.registration.v1'],
+      scopeAllowedCapabilityIds: ['workspace.gallery.upload.v2']
+    })).rejects.toThrow(/interactive and allowed/u);
+    await expect(findWorkspaceMediaSession(dataStore, actor.identityId, 'group@g.us'))
+      .resolves.toBeUndefined();
+  });
+
+  it('binds v2 media grants to the validated continuation target', async () => {
+    const dataStore = new MemoryPluginDataStore();
+    await rememberV2(dataStore, {
+      continuationCapabilityId: 'account.registration.v1',
+      mediaChatId: 'group@g.us',
+      actions: [{
+        kind: 'request_media',
+        route: { kind: 'current' },
+        prompt: 'Send one document',
+        acceptedMessageKinds: ['document'],
+        acceptedMimeTypes: ['image/jpeg'],
+        maximumFileBytes: 1_024,
+        maximumFiles: 1,
+        collectionMode: 'single_batch'
+      }]
+    });
+    const bytes = Buffer.from('media');
+    const staged = {
+      id: 'staged-v2-media',
+      pluginId: workspaceConnectorManifest.pluginId,
+      messageId: 'registration-document',
+      filename: 'identity.jpg',
+      mimeType: 'image/jpeg',
+      sizeBytes: bytes.length,
+      sha256: createHash('sha256').update(bytes).digest('hex'),
+      createdAt: '2026-08-25T00:00:00.000Z'
+    };
+    const requestMediaGrantV2 = vi.fn().mockRejectedValue(new Error('remote unavailable'));
+
+    await expect(handleWorkspaceSessionMessage(
+      testContext(dataStore, {
+        stageMessage: vi.fn().mockResolvedValue({ ok: true, media: staged }),
+        read: vi.fn().mockResolvedValue({ media: staged, buffer: bytes }),
+        delete: vi.fn().mockResolvedValue(undefined)
+      }),
+      sessionClient({ requestMediaGrantV2, uploadGrantedMediaV2: vi.fn() }),
+      'wabp-primary',
+      messageEvent({
+        id: 'registration-document',
+        type: 'document',
+        body: '',
+        hasMedia: true,
+        mediaMimeType: 'image/jpeg',
+        media: { mimeType: 'image/jpeg', sizeBytes: bytes.length, filename: 'identity.jpg' }
+      })
+    )).resolves.toEqual([expect.objectContaining({
+      text: expect.stringContaining('could not accept')
+    })]);
+    expect(requestMediaGrantV2).toHaveBeenCalledWith(expect.objectContaining({
+      capabilityId: 'account.registration.v1',
+      sessionId: 'session-v2'
+    }));
+  });
+
+  it('routes timer continuations to the validated continuation target', async () => {
+    const dataStore = new MemoryPluginDataStore();
+    const timer = { timerId: 'registration-timeout', fireAt: '2098-12-31T23:59:00.000Z' };
+    await rememberV2(dataStore, {
+      continuationCapabilityId: 'account.registration.v1',
+      timer
+    });
+    const continueSessionV2 = vi.fn().mockResolvedValue({
+      protocolVersion: 2,
+      invocationId: 'registration-timer',
+      actions: [{ kind: 'complete', route: { kind: 'actor_private', fallback: 'none' }, text: 'Expired.' }]
+    });
+
+    await handleWorkspaceSessionTimer(
+      testContext(dataStore),
+      sessionClient({ continueSessionV2 }),
+      'wabp-primary',
+      {
+        pluginId: workspaceConnectorManifest.pluginId,
+        scopeId: 'scope-1',
+        groupWid: 'group@g.us',
+        receivedAt: new Date('2026-08-25T00:00:00.000Z'),
+        runAt: new Date(timer.fireAt),
+        jobName: 'workspace-connector.session-timer',
+        payload: {
+          sessionId: 'session-v2',
+          actorIdentityId: actor.identityId,
+          timerId: timer.timerId
+        }
+      }
+    );
+
+    expect(continueSessionV2).toHaveBeenCalledWith(expect.objectContaining({
+      capabilityId: 'account.registration.v1',
+      input: expect.objectContaining({ kind: 'timer', timerId: timer.timerId })
+    }));
+  });
+
+  it('routes cancellation to the validated continuation target', async () => {
+    const dataStore = new MemoryPluginDataStore();
+    await rememberV2(dataStore, { continuationCapabilityId: 'account.registration.v1' });
+    const continueSessionV2 = vi.fn().mockResolvedValue({
+      protocolVersion: 2,
+      invocationId: 'registration-cancel',
+      actions: [{ kind: 'complete', route: { kind: 'current' }, text: 'Cancelled.' }]
+    });
+    const cancellation = registerWorkspaceConnectorCancellations(
+      cancellationContext(dataStore),
+      () => ({ continueSessionV2 })
+    )[0]!;
+
+    await expect(cancellation.cancel({
+      message: normalizedMessage({
+        id: 'registration-cancel-message',
+        chatId: '351911111111@c.us',
+        context: 'private',
+        body: '/cancel'
+      }),
+      actor: testMessageActor('351911111111@c.us', undefined, {
+        identityId: actor.identityId,
+        displayName: actor.displayName
+      }),
+      actorIdentityId: actor.identityId,
+      actorWid: '351911111111@c.us',
+      scopeIds: ['scope-1'],
+      cancelledFlows: []
+    })).resolves.toMatchObject({ cancelled: true, text: 'Cancelled.' });
+    expect(continueSessionV2).toHaveBeenCalledWith(expect.objectContaining({
+      capabilityId: 'account.registration.v1',
+      input: { kind: 'cancel', reason: 'user' }
+    }));
+  });
 });
 
 async function remember(
@@ -221,6 +463,61 @@ async function remember(
   });
 }
 
+async function rememberV2(
+  store: MemoryPluginDataStore,
+  input: {
+    continuationCapabilityId?: string | undefined;
+    actions?: Parameters<typeof rememberWorkspaceSessionV2>[0]['result']['actions'] | undefined;
+    authenticatedInteractiveCapabilityIds?: string[] | undefined;
+    scopeAllowedCapabilityIds?: string[] | undefined;
+    omitCapabilitySnapshots?: boolean | undefined;
+    mediaChatId?: string | undefined;
+    timer?: { timerId: string; fireAt: string } | undefined;
+  } = {}
+) {
+  return rememberWorkspaceSessionV2({
+    store,
+    result: {
+      protocolVersion: 2,
+      invocationId: 'gallery-invocation',
+      session: {
+        sessionId: 'session-v2',
+        expiresAt,
+        ...(input.continuationCapabilityId
+          ? { continuationCapabilityId: input.continuationCapabilityId }
+          : {}),
+        ...(input.timer ? { timer: input.timer } : {})
+      },
+      actions: input.actions ?? [{ kind: 'reply', route: { kind: 'current' }, text: 'Ready.' }]
+    },
+    actorIdentityId: actor.identityId,
+    actor,
+    actorPrivateChatId: '351911111111@c.us',
+    actorMentionWid: '351911111111@c.us',
+    scopeId: 'scope-1',
+    origin: { chatId: 'group@g.us', surface: 'group' },
+    groupWid: 'group@g.us',
+    scopeEvidence: {
+      kind: 'group_membership',
+      scopeId: 'scope-1',
+      groupChatId: 'group@g.us',
+      actorIsCurrentMember: true,
+      checkedAt: '2026-08-25T00:00:00.000Z'
+    },
+    capabilityId: 'workspace.gallery.upload.v2',
+    catalogRevision: 8,
+    catalogDigestSha256,
+    ...(input.omitCapabilitySnapshots ? {} : {
+      authenticatedInteractiveCapabilityIds: input.authenticatedInteractiveCapabilityIds
+        ?? ['workspace.gallery.upload.v2', 'account.registration.v1'],
+      scopeAllowedCapabilityIds: input.scopeAllowedCapabilityIds
+        ?? ['workspace.gallery.upload.v2', 'account.registration.v1']
+    }),
+    locale: 'en',
+    ...(input.mediaChatId ? { mediaChatId: input.mediaChatId } : {})
+  });
+}
+
 function testContext(
   dataStore: MemoryPluginDataStore,
   mediaStore?: PluginRuntimeContext['mediaStore']
@@ -243,6 +540,22 @@ function testContext(
     } as unknown as Logger,
     ...(mediaStore ? { mediaStore } : {})
   };
+}
+
+function cancellationContext(dataStore: MemoryPluginDataStore): PluginCommandContext {
+  const base = testContext(dataStore);
+  return {
+    ...base,
+    config: {
+      ...base.config,
+      WORKSPACE_CONNECTOR_BASE_URL: 'https://workspace.example',
+      WORKSPACE_CONNECTOR_OIDC_ISSUER: 'https://identity.example/realms/workspace',
+      WORKSPACE_CONNECTOR_OIDC_AUDIENCE: 'workspace-api',
+      WORKSPACE_CONNECTOR_OIDC_CLIENT_ID: 'wabp',
+      WORKSPACE_CONNECTOR_INSTALLATION_ID: 'wabp-primary',
+      workspaceConnectorOidcClientSecret: 'test-client-secret'
+    }
+  } as unknown as PluginCommandContext;
 }
 
 function messageEvent(
