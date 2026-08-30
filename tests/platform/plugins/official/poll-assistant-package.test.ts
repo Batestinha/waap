@@ -38,7 +38,7 @@ describe('official.poll-assistant package integration', () => {
       pollAssistantPlugin.manifest,
       packageManifest
     )).not.toThrow();
-    expect(packageManifest.dataVersion).toBe('3');
+    expect(packageManifest.dataVersion).toBe('4');
 
     const registry = pluginRegistryIndexSchema.parse(readJson(
       path.join(repoRoot, 'src/plugins/official-catalog/index.json')
@@ -67,7 +67,8 @@ describe('official.poll-assistant package integration', () => {
     for (const migration of [
       '001_init.sql',
       '002_private_ballots.sql',
-      '003_timing_and_announcements.sql'
+      '003_timing_and_announcements.sql',
+      '004_source_survey_lifecycles.sql'
     ]) {
       const sourceMigration = readFileSync(path.join(
         repoRoot,

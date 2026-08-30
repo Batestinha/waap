@@ -45,6 +45,9 @@ import { publishPollRound } from '../../../../src/plugins/official/poll-assistan
 import { publishPrivatePollIssuance } from '../../../../src/plugins/official/poll-assistant/privatePublication';
 import { pollAssistantManifest } from '../../../../src/plugins/official/poll-assistant/manifest';
 import { registerPollAssistantServices } from '../../../../src/plugins/official/poll-assistant/service';
+import {
+  pollAssistantSourceSurveyDefinitionSchema
+} from '../../../../src/plugins/official/poll-assistant/lifecycleServiceApi';
 import { recoverPollAssistantJobs } from '../../../../src/plugins/official/poll-assistant/recovery';
 import { calculatePollResult } from '../../../../src/plugins/official/poll-assistant/resultCalculator';
 import {
@@ -60,6 +63,7 @@ import {
   createPoll,
   getPollAggregate,
   getPollDelivery,
+  getPollLifecycleSnapshot,
   getPollRandomDrawAudit,
   getPollResult,
   listPollPrivateIssuancesByRound,
@@ -2020,6 +2024,339 @@ describe('official.poll-assistant ballot mapping and lifecycle', () => {
   });
 });
 
+describe('official.poll-assistant source survey lifecycle service', () => {
+  const roots: string[] = [];
+  const registries: PluginDatabaseRegistry[] = [];
+
+  afterEach(async () => {
+    vi.useRealTimers();
+    registries.splice(0).forEach((registry) => registry.closeAll());
+    await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
+  });
+
+  it('accepts only named non-decision group surveys', () => {
+    expect(pollAssistantSourceSurveyDefinitionSchema.safeParse(sourceSurveyDefinition()).success)
+      .toBe(true);
+    expect(pollAssistantSourceSurveyDefinitionSchema.safeParse({
+      ...decideDefinition(),
+      id: 'source-decision'
+    }).success).toBe(false);
+    expect(pollAssistantSourceSurveyDefinitionSchema.safeParse({
+      ...sourceSurveyDefinition(),
+      ballotDelivery: 'private',
+      voterDisclosure: 'hidden'
+    }).success).toBe(false);
+  });
+
+  it('publishes exact source content and returns one immutable named ballot snapshot without generic copy', async () => {
+    const fixture = await openDatabase(roots, registries);
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(CREATED_AT));
+    const queueAdd = vi.fn().mockResolvedValue(undefined);
+    const serviceContext = {
+      ...runtimeContext(fixture.registry, { queueAdd }),
+      enabledFor: vi.fn().mockResolvedValue(true),
+      configFor: vi.fn().mockResolvedValue({ timezone: 'Europe/Lisbon' })
+    };
+    const lifecycle = registerPollAssistantServices(serviceContext as never)[1]!;
+    const ensure = lifecycle.methods.find((method) => method.name === 'ensurePoll')!;
+    const inspect = lifecycle.methods.find((method) => method.name === 'inspectPoll')!;
+    const call = lifecycleCall();
+    const input = lifecycleEnsureInput();
+
+    const created = await ensure.handler(input, call as never) as {
+      pollId: string;
+      roundId: string;
+    };
+    expect(created).toMatchObject({
+      kind: 'created',
+      presentationOwner: 'source_plugin',
+      question: 'Are you joining?',
+      options: [
+        { id: 'going', label: 'Going', ordinal: 1 },
+        { id: 'not-going', label: 'Not going', ordinal: 2 }
+      ]
+    });
+    expect(fixture.db.all<{ wire_label: string }>(
+      'SELECT wire_label FROM poll_options WHERE poll_id = ? ORDER BY ordinal',
+      created.pollId
+    )).toEqual([{ wire_label: 'Going' }, { wire_label: 'Not going' }]);
+    expect(getPollAggregate(fixture.db, created.pollId)).toMatchObject({
+      poll: { sourceLifecycleKind: 'survey', presentationOwner: 'source_plugin' },
+      rounds: [{ announcementsRequired: false }]
+    });
+
+    await expect(ensure.handler(input, call as never)).resolves.toMatchObject({ kind: 'existing' });
+    await expect(ensure.handler({
+      ...input,
+      definition: { ...input.definition, question: 'Changed question' }
+    }, call as never)).rejects.toThrow(/different canonical survey input/i);
+    expect(inspect.handler({
+      groupWid: input.groupWid,
+      sourceIdempotencyKey: input.sourceIdempotencyKey
+    }, { ...call, callerPluginId: 'official.other-plugin' } as never)).toEqual({
+      kind: 'unavailable',
+      reason: 'not_found'
+    });
+
+    const servicesCall = vi.fn().mockImplementation(async (request: {
+      method: string;
+      input: { question?: string; options?: string[] };
+    }) => {
+      if (request.method === 'reconcilePoll') {
+        return { status: 'absent', providerId: 'whatsmeow' };
+      }
+      expect(request.input).toMatchObject({
+        question: 'Are you joining?',
+        options: ['Going', 'Not going']
+      });
+      return {
+        messageId: 'wa-source-survey-1',
+        remoteChatId: 'group-1@g.us',
+        acceptedAt: CREATED_AT
+      };
+    });
+    await publishPollRound(runtimeContext(fixture.registry, {
+      queueAdd,
+      servicesCall,
+      participants: [{
+        wid: '111@s.whatsapp.net',
+        displayName: 'One',
+        isAdmin: false,
+        isSuperAdmin: false
+      }]
+    }), created.pollId, created.roundId, () => new Date(CREATED_AT));
+
+    await finalizePollRound(runtimeContext(fixture.registry, {
+      queueAdd,
+      readback: vi.fn().mockResolvedValue({
+        pollWaMsgId: 'wa-source-survey-1',
+        coverage: 'complete',
+        source: 'whatsmeow-history',
+        completeThrough: new Date('2026-08-10T10:00:01.000Z'),
+        votes: [{
+          pollWaMsgId: 'wa-source-survey-1',
+          sourceWaMsgId: 'vote-source-1',
+          voterWid: '111@s.whatsapp.net',
+          selectedOptions: [{ name: 'Going', number: 1 }],
+          selectedOptionIds: [],
+          selectedOptionNames: ['Going'],
+          selectedOptionNumbers: [1],
+          interactedAt: new Date('2026-08-10T09:30:00.000Z'),
+          receivedAt: new Date('2026-08-10T09:30:01.000Z')
+        }]
+      })
+    }), created.pollId, created.roundId, () => FINALIZED_AT);
+
+    expect(getPollDelivery(fixture.db, `poll-result:${created.roundId}`)).toBeUndefined();
+    expect(getPollDelivery(fixture.db, `poll-announcement:${created.roundId}:published`)).toBeUndefined();
+    const storedSnapshot = getPollLifecycleSnapshot(fixture.db, created.roundId);
+    expect(storedSnapshot).toMatchObject({
+      snapshot: {
+        sourcePluginId: 'official.community-events',
+        sourceIdempotencyKey: 'event:evt-1:attendance:1',
+        pollId: created.pollId,
+        roundId: created.roundId,
+        pollWaMessageId: 'wa-source-survey-1',
+        cutoffAt: CLOSES_AT,
+        ballots: [{
+          voterIdentityId: 'identity-1',
+          voterWid: '111@s.whatsapp.net',
+          selectedOptionIds: ['going'],
+          sourceWaMessageId: 'vote-source-1',
+          interactedAt: '2026-08-10T09:30:00.000Z',
+          receivedAt: '2026-08-10T09:30:01.000Z'
+        }]
+      },
+      snapshotSha256: expect.stringMatching(/^[a-f0-9]{64}$/)
+    });
+    expect(inspect.handler({
+      groupWid: input.groupWid,
+      sourceIdempotencyKey: input.sourceIdempotencyKey
+    }, call as never)).toMatchObject({
+      kind: 'found',
+      pollStatus: 'resolved',
+      roundStatus: 'finalized',
+      snapshotSha256: storedSnapshot!.snapshotSha256,
+      snapshot: storedSnapshot!.snapshot
+    });
+  });
+
+  it('retries source finalization when receipt evidence is missing', async () => {
+    const fixture = await openDatabase(roots, registries);
+    createPoll(fixture.db, {
+      ...createInput(sourceSurveyDefinition('poll-1')),
+      source: {
+        pluginId: 'official.community-events',
+        idempotencyKey: 'event:evt-1:attendance:1',
+        requestSha256: 'b'.repeat(64)
+      },
+      sourceLifecycleKind: 'survey',
+      presentationOwner: 'source_plugin',
+      exactOptionLabels: true,
+      automationPolicy: {
+        timezone: 'UTC',
+        workingHours: {
+          enabled: true,
+          windows: [{ days: [0], start: '00:00', end: '23:59' }]
+        },
+        bypassWorkingHours: true
+      }
+    });
+    publishStoredPoll(fixture.db, [{
+      voterIdentityId: 'identity-1',
+      voterWid: '111@s.whatsapp.net'
+    }]);
+    const queueAdd = vi.fn().mockResolvedValue(undefined);
+    await finalizePollRound(runtimeContext(fixture.registry, {
+      queueAdd,
+      readback: vi.fn().mockResolvedValue({
+        pollWaMsgId: 'wa-poll-1',
+        coverage: 'complete',
+        source: 'legacy-readback-without-receipt',
+        completeThrough: new Date('2026-08-10T10:00:01.000Z'),
+        votes: [{
+          ...readbackVote('vote-source-1', '111@s.whatsapp.net', 'Going', 1),
+          pollWaMsgId: 'wa-poll-1'
+        }]
+      })
+    }), 'poll-1', 'round-1', () => FINALIZED_AT);
+
+    expect(getPollResult(fixture.db, 'round-1')).toBeUndefined();
+    expect(getPollLifecycleSnapshot(fixture.db, 'round-1')).toBeUndefined();
+    expect(getPollAggregate(fixture.db, 'poll-1')?.rounds[0]).toMatchObject({
+      status: 'open',
+      finalizationAttempt: 1
+    });
+    expect(queueAdd).toHaveBeenCalledWith(
+      'plugin.job',
+      expect.objectContaining({ payload: expect.objectContaining({ jobName: 'poll.finalize' }) }),
+      expect.any(Object)
+    );
+  });
+
+  it('suppresses the generic failure delivery for source-owned presentation', async () => {
+    const fixture = await openDatabase(roots, registries);
+    createPoll(fixture.db, {
+      ...createInput(sourceSurveyDefinition('poll-1')),
+      source: {
+        pluginId: 'official.community-events',
+        idempotencyKey: 'event:evt-1:attendance:1',
+        requestSha256: 'c'.repeat(64)
+      },
+      sourceLifecycleKind: 'survey',
+      presentationOwner: 'source_plugin',
+      exactOptionLabels: true,
+      automationPolicy: {
+        timezone: 'UTC',
+        workingHours: {
+          enabled: true,
+          windows: [{ days: [0], start: '00:00', end: '23:59' }]
+        },
+        bypassWorkingHours: true
+      }
+    });
+    const queueAdd = vi.fn().mockResolvedValue(undefined);
+    await publishPollRound(runtimeContext(fixture.registry, {
+      queueAdd,
+      servicesCall: vi.fn(),
+      participants: [{ wid: '111@s.whatsapp.net', isAdmin: false, isSuperAdmin: false }]
+    }), 'poll-1', 'round-1', () => new Date('2026-08-10T10:00:01.000Z'));
+
+    expect(getPollAggregate(fixture.db, 'poll-1')).toMatchObject({
+      poll: { status: 'failed' },
+      rounds: [{ status: 'failed' }]
+    });
+    expect(getPollDelivery(fixture.db, 'poll-publication-failure:round-1')).toBeUndefined();
+    expect(queueAdd).not.toHaveBeenCalledWith(
+      'plugin.job',
+      expect.objectContaining({ payload: expect.objectContaining({ jobName: 'poll.deliver' }) }),
+      expect.any(Object)
+    );
+  });
+
+  it('authorizes finalize and cancel only to the creating plugin and binds action retries', async () => {
+    const fixture = await openDatabase(roots, registries);
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(CREATED_AT));
+    const queueAdd = vi.fn().mockResolvedValue(undefined);
+    const serviceContext = {
+      ...runtimeContext(fixture.registry, { queueAdd }),
+      enabledFor: vi.fn().mockResolvedValue(true),
+      configFor: vi.fn().mockResolvedValue({ timezone: 'UTC' })
+    };
+    const lifecycle = registerPollAssistantServices(serviceContext as never)[1]!;
+    const ensure = lifecycle.methods.find((method) => method.name === 'ensurePoll')!;
+    const finalize = lifecycle.methods.find((method) => method.name === 'finalizePoll')!;
+    const cancel = lifecycle.methods.find((method) => method.name === 'cancelPoll')!;
+    const call = lifecycleCall();
+    const input = lifecycleEnsureInput();
+    const created = await ensure.handler(input, call as never) as { pollId: string; roundId: string };
+    await publishPollRound(runtimeContext(fixture.registry, {
+      queueAdd,
+      servicesCall: vi.fn().mockImplementation(async (request: { method: string }) =>
+        request.method === 'reconcilePoll'
+          ? { status: 'absent', providerId: 'whatsmeow' }
+          : {
+              messageId: 'wa-source-survey-1',
+              remoteChatId: 'group-1@g.us',
+              acceptedAt: CREATED_AT
+            }),
+      participants: [{ wid: '111@s.whatsapp.net', isAdmin: false, isSuperAdmin: false }]
+    }), created.pollId, created.roundId, () => new Date(CREATED_AT));
+    vi.setSystemTime(new Date('2026-08-10T09:30:00.000Z'));
+    const finalizeInput = {
+      groupWid: input.groupWid,
+      sourceIdempotencyKey: input.sourceIdempotencyKey,
+      finalizationIdempotencyKey: 'event:evt-1:attendance:1:finalize'
+    };
+    await expect(finalize.handler(
+      finalizeInput,
+      { ...call, callerPluginId: 'official.other-plugin' } as never
+    )).rejects.toThrow(/no owned/i);
+    await expect(finalize.handler(finalizeInput, call as never)).resolves.toMatchObject({
+      kind: 'queued',
+      closesAt: '2026-08-10T09:30:00.000Z'
+    });
+    await expect(finalize.handler(finalizeInput, call as never)).resolves.toMatchObject({
+      kind: 'existing'
+    });
+    await expect(finalize.handler({
+      ...finalizeInput,
+      finalizationIdempotencyKey: 'different-finalize-key'
+    }, call as never)).rejects.toThrow(/already bound to different input/i);
+
+    const secondInput = {
+      ...lifecycleEnsureInput(),
+      sourceIdempotencyKey: 'event:evt-2:attendance:1',
+      definition: sourceSurveyDefinition('poll-source-survey-2')
+    };
+    const second = await ensure.handler(secondInput, call as never) as { pollId: string };
+    const cancelInput = {
+      groupWid: secondInput.groupWid,
+      sourceIdempotencyKey: secondInput.sourceIdempotencyKey,
+      cancellationIdempotencyKey: 'event:evt-2:attendance:1:cancel'
+    };
+    await expect(cancel.handler(
+      cancelInput,
+      { ...call, callerPluginId: 'official.other-plugin' } as never
+    )).rejects.toThrow(/no owned/i);
+    await expect(cancel.handler(cancelInput, call as never)).resolves.toMatchObject({
+      kind: 'cancelled',
+      pollStatus: 'cancelled'
+    });
+    expect(getPollDelivery(
+      fixture.db,
+      `poll-assistant:lifecycle:cancel:${second.pollId}`
+    )).toBeUndefined();
+    await expect(cancel.handler(cancelInput, call as never)).resolves.toMatchObject({ kind: 'existing' });
+    await expect(cancel.handler({
+      ...cancelInput,
+      cancellationIdempotencyKey: 'different-cancel-key'
+    }, call as never)).rejects.toThrow(/already bound to different input/i);
+  });
+});
+
 function runtimeContext(
   registry: PluginDatabaseRegistry,
   options: {
@@ -2199,6 +2536,45 @@ function tallyOverflowDefinition(): PollDefinition {
     electorate: { kind: 'members_at_publication' },
     rule: { kind: 'sum', unit: 'items' }
   });
+}
+
+function sourceSurveyDefinition(id = 'poll-source-survey') {
+  return pollAssistantSourceSurveyDefinitionSchema.parse({
+    schemaVersion: 1,
+    id,
+    question: 'Are you joining?',
+    purpose: 'measure',
+    options: [
+      { id: 'going', label: 'Going', ordinal: 1 },
+      { id: 'not-going', label: 'Not going', ordinal: 2 }
+    ],
+    closing: { kind: 'deadline', deadline: { mode: 'at', closesAt: CLOSES_AT } },
+    quorum: { kind: 'none' },
+    electorate: { kind: 'members_at_publication' },
+    ballotDelivery: 'group',
+    voterDisclosure: 'named',
+    rule: { kind: 'distribution', allowMultipleAnswers: false }
+  });
+}
+
+function lifecycleEnsureInput() {
+  return {
+    groupWid: 'group-1@g.us',
+    sourceIdempotencyKey: 'event:evt-1:attendance:1',
+    definition: sourceSurveyDefinition(),
+    presentationOwner: 'source_plugin' as const
+  };
+}
+
+function lifecycleCall() {
+  return {
+    scopeId: 'scope-1',
+    callerPluginId: 'official.community-events',
+    actorIdentityId: 'identity-creator',
+    actorWid: 'creator@s.whatsapp.net',
+    groupId: 'group-stable-1',
+    groupWid: 'group-1@g.us'
+  };
 }
 
 function createInput(definition: PollDefinition) {

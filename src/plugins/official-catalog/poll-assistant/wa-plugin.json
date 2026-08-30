@@ -4,7 +4,7 @@
   "name": "Poll Assistant",
   "description": "Durable WhatsApp polls for decisions, response measurement, and structured quantity totals.",
   "kind": "managed_group",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "coreApiRange": ">=0.2.0",
   "entrypoint": "index.js",
   "messageNamespace": "official.poll-assistant",
@@ -95,6 +95,16 @@
         { "name": "resolveOutcome", "access": "mutation" },
         { "name": "cancelPoll", "access": "mutation" }
       ]
+    },
+    {
+      "serviceId": "official.poll-assistant.lifecycle.v1",
+      "description": "Idempotent source-owned named survey lifecycles and immutable ballot snapshots.",
+      "methods": [
+        { "name": "ensurePoll", "access": "mutation" },
+        { "name": "inspectPoll", "access": "read", "availability": "installed" },
+        { "name": "finalizePoll", "access": "mutation" },
+        { "name": "cancelPoll", "access": "mutation" }
+      ]
     }
   ],
   "requiredPermissions": ["polls.create", "polls.manage"],
@@ -144,7 +154,7 @@
       "resource": "transport.poll-history"
     }
   ],
-  "dataVersion": "3",
+  "dataVersion": "4",
   "assistant": {
     "summaryKey": "official.poll-assistant.assistant.summary",
     "summary": "Guided durable WhatsApp polls with operator presets, aggregate results, and confirmed lifecycle management.",

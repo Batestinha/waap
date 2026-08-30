@@ -375,6 +375,8 @@ describe('official.poll-assistant account-scoped store', () => {
       'poll_ballots',
       'poll_deliveries',
       'poll_electorate',
+      'poll_lifecycle_actions',
+      'poll_lifecycle_snapshots',
       'poll_membership_transitions',
       'poll_options',
       'poll_private_issuances',

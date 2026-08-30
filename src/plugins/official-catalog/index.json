@@ -2577,13 +2577,13 @@
         "tally"
       ],
       "dataStored": [
-        "Account-scoped SQLite poll definitions, rounds, options, electorates, private ballot issuance receipts, vote events, materialized ballots, authoritative readbacks, aggregate results, deliveries, and tie resolutions. Poll Assistant working copies of voter-level data are purged after configured retention and terminal delivery; chat-archive copies follow the separate archive policy."
+        "Account-scoped SQLite poll definitions, rounds, options, electorates, private ballot issuance receipts, vote events, materialized ballots, authoritative readbacks, immutable source-lifecycle snapshots, aggregate results, deliveries, and tie resolutions. Poll Assistant working copies of voter-level data are purged after configured retention and terminal delivery; chat-archive copies follow the separate archive policy."
       ],
       "versions": [
         {
-          "version": "0.2.0",
+          "version": "0.3.0",
           "coreApiRange": ">=0.2.0",
-          "dataVersion": "3",
+          "dataVersion": "4",
           "source": {
             "kind": "directory",
             "uri": "file:///app/src/plugins/official-catalog/poll-assistant"
@@ -2718,6 +2718,29 @@
                 },
                 {
                   "name": "resolveOutcome",
+                  "access": "mutation"
+                },
+                {
+                  "name": "cancelPoll",
+                  "access": "mutation"
+                }
+              ]
+            },
+            {
+              "serviceId": "official.poll-assistant.lifecycle.v1",
+              "description": "Idempotent source-owned named survey lifecycles and immutable ballot snapshots.",
+              "methods": [
+                {
+                  "name": "ensurePoll",
+                  "access": "mutation"
+                },
+                {
+                  "name": "inspectPoll",
+                  "access": "read",
+                  "availability": "installed"
+                },
+                {
+                  "name": "finalizePoll",
                   "access": "mutation"
                 },
                 {
