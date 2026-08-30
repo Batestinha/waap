@@ -14,8 +14,8 @@ describe('plugin poll voter identity projection', () => {
     ));
 
     const votes = await resolvePluginPollVotes([
-      vote('351912345678@c.us', ['going']),
-      vote('118000720031768@lid', ['ride'])
+      vote('351912345678@c.us', ['going'], 1),
+      vote('118000720031768@lid', ['ride'], 2)
     ], resolve);
 
     expect(votes).toEqual([expect.objectContaining({
@@ -27,14 +27,17 @@ describe('plugin poll voter identity projection', () => {
   });
 });
 
-function vote(voterWid: string, selectedOptionIds: string[]): PollVoteUpdate {
+function vote(voterWid: string, selectedOptionIds: string[], revision: number): PollVoteUpdate {
   return {
+    sourceWaMsgId: `vote-${revision}`,
     pollWaMsgId: 'poll-1',
     pollChatId: 'announce@g.us',
     voterWid,
     selectedOptions: selectedOptionIds.map((id) => ({ id })),
     selectedOptionIds,
     selectedOptionNames: [],
-    selectedOptionNumbers: []
+    selectedOptionNumbers: [],
+    interactedAt: new Date(`2026-08-30T10:00:0${revision}.000Z`),
+    receivedAt: new Date(`2026-08-30T10:00:0${revision}.100Z`)
   };
 }

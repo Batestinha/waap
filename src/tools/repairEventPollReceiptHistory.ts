@@ -5,6 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { parseArgs } from 'node:util';
 import { Prisma, PrismaClient } from '@prisma/client';
 import { z } from 'zod';
+import { IdentityAddressService } from '../platform/identity/identityAddressService';
 import { comparePollVoteRevisions } from '../platform/transport/pollVoteOrdering';
 
 const REPAIR_ACTION = 'events.historical_poll_receipt_repair';
@@ -522,11 +523,12 @@ async function buildRepairPlan(
   const coverage = await readPollCoverage(prisma, event.poll_wa_msg_id, cutoff);
   const projected = projectReceiptOrderedVotes(revisions, cutoff);
   const projectedVotes: EventVoteSnapshot[] = [];
+  const identityAddresses = new IdentityAddressService(prisma);
   const existingIdentityByWid = new Map(
     readEventVoteSnapshot(db, eventId).map((vote) => [vote.voterWid, vote.voterIdentityId])
   );
   for (const vote of projected) {
-    const voterIdentityId = await resolveIdentityId(prisma, vote.voterWid);
+    const voterIdentityId = await resolveIdentityId(identityAddresses, vote.voterWid);
     const existingIdentityId = existingIdentityByWid.get(vote.voterWid);
     if (existingIdentityId && existingIdentityId !== voterIdentityId) {
       throw new Error(`Authoritative identity drift detected for ${vote.voterWid}.`);
@@ -844,16 +846,15 @@ async function readPollCoverage(
   };
 }
 
-async function resolveIdentityId(prisma: PrismaClient, wid: string): Promise<string> {
-  const [direct, alias] = await Promise.all([
-    prisma.waIdentity.findUnique({ where: { wid }, select: { id: true } }),
-    prisma.waIdentityAlias.findUnique({ where: { wid }, select: { identityId: true } })
-  ]);
-  const identities = new Set([direct?.id, alias?.identityId].filter((value): value is string => Boolean(value)));
-  if (identities.size !== 1) {
-    throw new Error(`Expected exactly one authoritative identity for ${wid}; found ${identities.size}.`);
+async function resolveIdentityId(
+  identityAddresses: Pick<IdentityAddressService, 'findByWid'>,
+  wid: string
+): Promise<string> {
+  const identity = await identityAddresses.findByWid(wid);
+  if (!identity) {
+    throw new Error(`Expected exactly one authoritative identity for ${wid}; found none.`);
   }
-  return [...identities][0]!;
+  return identity.id;
 }
 
 async function ensureCentralReceipt(
