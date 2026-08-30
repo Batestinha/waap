@@ -4,7 +4,7 @@
   "name": "Community Events",
   "description": "Guided event polls, unplanned event groups, event subgroup lifecycle, and scoped calendar export for managed communities.",
   "kind": "managed_group",
-  "version": "0.12.2",
+  "version": "0.13.0",
   "coreApiRange": ">=0.2.0",
   "entrypoint": "index.js",
   "messageNamespace": "official.community-events",
@@ -137,6 +137,7 @@
     "event.announcementDelivery",
     "event.editRepair",
     "event.pollReplacement",
+    "event.attendanceLifecycle",
     "event.weatherForecast",
     "event.startTimeAgreement",
     "event.questionKeyRenameRecovery",
@@ -272,8 +273,7 @@
     },
     {
       "pluginId": "official.poll-assistant",
-      "versionRange": ">=0.2.0",
-      "optional": true
+      "versionRange": ">=0.3.0"
     },
     {
       "pluginId": "official.weather",
@@ -299,7 +299,7 @@
       "resource": "transport.poll-history"
     }
   ],
-  "dataVersion": "16",
+  "dataVersion": "17",
   "assistant": {
     "summary": "Guided event creation with scoped polls, unplanned attendee subgroups, and calendar export.",
     "useCases": [
@@ -314,6 +314,7 @@
       "official.doas must be enabled for the target scope.",
       "official.community-subgroups must be installed so event subgroups use the shared creation policy.",
       "official.geocoder must be enabled for event profiles whose location comes from a question.",
+      "official.poll-assistant 0.3.0 or newer must be enabled in the target scope for new and replacement attendance polls.",
       "The bot must be an admin of the announcement and community groups.",
       "The caller needs the configured profile-specific events.create.* permission to create events.",
       "The event creator or an events.manage actor can cancel active events.",

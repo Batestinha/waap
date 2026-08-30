@@ -973,13 +973,13 @@
         "subgroups"
       ],
       "dataStored": [
-        "Plugin-owned SQLite event records with explicit day-trip or multi-day spans, poll votes, event subgroup participants, lifecycle logs, durable start-time agreement state, durable poll-replacement operations containing edited event data, editor identity references, WhatsApp message identifiers and deletion-confirmation retry state, and a durable subgroup-suggestion conversion ledger containing scoped group identifiers, authoritative creator identity references, flow-session references, and retry state."
+        "Plugin-owned SQLite event records with explicit day-trip or multi-day spans, legacy poll votes, immutable Poll Assistant attendance lifecycle requests/references/named final snapshots, event subgroup participants, lifecycle logs, durable start-time agreement state, durable poll-replacement operations containing edited event data, editor identity references, WhatsApp message identifiers and deletion-confirmation retry state, and a durable subgroup-suggestion conversion ledger containing scoped group identifiers, authoritative creator identity references, flow-session references, and retry state."
       ],
       "versions": [
         {
-          "version": "0.12.2",
+          "version": "0.13.0",
           "coreApiRange": ">=0.2.0",
-          "dataVersion": "16",
+          "dataVersion": "17",
           "source": {
             "kind": "directory",
             "uri": "file:///app/src/plugins/official-catalog/community-events"
@@ -1173,6 +1173,7 @@
             "event.announcementDelivery",
             "event.editRepair",
             "event.pollReplacement",
+            "event.attendanceLifecycle",
             "event.weatherForecast",
             "event.startTimeAgreement",
             "event.questionKeyRenameRecovery",
@@ -1308,8 +1309,7 @@
             },
             {
               "pluginId": "official.poll-assistant",
-              "versionRange": ">=0.2.0",
-              "optional": true
+              "versionRange": ">=0.3.0"
             },
             {
               "pluginId": "official.weather",

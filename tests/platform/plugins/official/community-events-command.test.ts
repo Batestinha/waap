@@ -56,10 +56,11 @@ import {
   COMMUNITY_SUBGROUPS_SERVICE_ID
 } from '../../../../src/plugins/official/community-subgroups/serviceApi';
 import {
-  DOAS_POLL_PUBLISH_METHOD,
-  DOAS_POLL_RECONCILE_METHOD,
-  DOAS_POLL_SERVICE_ID
-} from '../../../../src/plugins/official/doas/serviceApi';
+  POLL_ASSISTANT_LIFECYCLE_ENSURE_METHOD,
+  POLL_ASSISTANT_LIFECYCLE_INSPECT_METHOD,
+  POLL_ASSISTANT_LIFECYCLE_SERVICE_ID,
+  type PollAssistantLifecycleEnsureInput
+} from '../../../../src/plugins/official/poll-assistant/lifecycleServiceApi';
 import {
   GEOCODER_GEOCODE_METHOD,
   GEOCODER_SERVICE_ID
@@ -557,7 +558,7 @@ describe('official.community-events command flow startup', () => {
             messageIds: ['location-prompt-message']
           })
         };
-        const doasPollServiceCall = vi.fn();
+        const pollAssistantLifecycleServiceCall = vi.fn();
         const enqueuePluginJob = vi.fn().mockResolvedValue(undefined);
         const createSubgroupServiceCall = vi.fn(successfulCommunitySubgroupServiceCall);
         const pluginServiceCall = vi.fn(async (request: PluginServiceCallInput) => {
@@ -567,7 +568,7 @@ describe('official.community-events command flow startup', () => {
           if (request.serviceId === COMMUNITY_SUBGROUPS_SERVICE_ID) {
             return createSubgroupServiceCall(request as never);
           }
-          return doasPollServiceCall(request);
+          return pollAssistantLifecycleServiceCall(request);
         });
         const ensureChatArchivePolicyForScope = vi.fn().mockResolvedValue({ scopeIds: ['scope-1'] });
         const getGroupInviteCode = vi.fn().mockResolvedValue('invite-code');
@@ -658,7 +659,7 @@ describe('official.community-events command flow startup', () => {
         await expect(handler({ flowSessionId: 'flow-session-1' }, activeTransport)).resolves.toBe(true);
         await completeLocationSelection(flowEngine, activeTransport);
 
-        expect(doasPollServiceCall).not.toHaveBeenCalled();
+        expect(pollAssistantLifecycleServiceCall).not.toHaveBeenCalled();
         expect(createSubgroupServiceCall.mock.calls.map(([request]) => request.method)).toEqual([
           COMMUNITY_SUBGROUPS_CANDIDATE_METHOD,
           COMMUNITY_SUBGROUPS_RECONCILE_CREATOR_METHOD,
@@ -1307,13 +1308,13 @@ describe('official.community-events command flow startup', () => {
       try {
         await harness.completeEventFlow(24);
 
-        expect(harness.doasPollServiceCall).toHaveBeenCalledWith(expect.objectContaining({
-          serviceId: DOAS_POLL_SERVICE_ID,
-          method: DOAS_POLL_PUBLISH_METHOD,
+        expect(harness.pollAssistantLifecycleServiceCall).toHaveBeenCalledWith(expect.objectContaining({
+          serviceId: POLL_ASSISTANT_LIFECYCLE_SERVICE_ID,
+          method: POLL_ASSISTANT_LIFECYCLE_ENSURE_METHOD,
           groupWid: 'announce@g.us',
           input: expect.objectContaining({
             groupWid: 'announce@g.us',
-            sourcePluginId: EVENTS_PLUGIN_ID
+            presentationOwner: 'source_plugin'
           })
         }));
         expect(harness.activeTransport.sentMessages).toEqual(expect.arrayContaining([
@@ -1340,6 +1341,42 @@ describe('official.community-events command flow startup', () => {
     }
   });
 
+  it('does not persist a planned generation when Poll Assistant preflight is unavailable', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-command-pa-missing-'));
+    try {
+      const harness = await createCreationHarness(
+        rootDir,
+        eventsConfigWithCalendarHint({ sendOnPollPublished: false })
+      );
+      try {
+        harness.pollAssistantLifecycleServiceCall.mockRejectedValue(
+          new Error('Poll Assistant is disabled for this scope')
+        );
+
+        await harness.completeEventFlow(24);
+
+        expect(listCalendarEvents(eventsDatabase(harness.registry), 'scope-1', 'events'))
+          .toEqual([]);
+        expect(harness.enqueuePluginJob).not.toHaveBeenCalledWith(expect.objectContaining({
+          jobName: EVENTS_JOBS.attendanceLifecycle
+        }));
+        expect(harness.activeTransport.sentMessages).toEqual(expect.arrayContaining([
+          expect.objectContaining({
+            chatId: 'creator@lid',
+            kind: 'text',
+            payload: expect.objectContaining({
+              text: expect.stringContaining('Poll Assistant is disabled for this scope')
+            })
+          })
+        ]));
+      } finally {
+        harness.registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
   it('publishes geocoded events after Redis-style JSON serialization of pending location state', async () => {
     const rootDir = mkdtempSync(path.join(tmpdir(), 'events-command-db-'));
     try {
@@ -1351,12 +1388,14 @@ describe('official.community-events command flow startup', () => {
       try {
         await harness.completeEventFlow(24);
 
-        expect(harness.doasPollServiceCall).toHaveBeenCalledWith(expect.objectContaining({
-          serviceId: DOAS_POLL_SERVICE_ID,
-          method: DOAS_POLL_PUBLISH_METHOD,
+        expect(harness.pollAssistantLifecycleServiceCall).toHaveBeenCalledWith(expect.objectContaining({
+          serviceId: POLL_ASSISTANT_LIFECYCLE_SERVICE_ID,
+          method: POLL_ASSISTANT_LIFECYCLE_ENSURE_METHOD,
           input: expect.objectContaining({
             groupWid: 'announce@g.us',
-            question: expect.stringContaining('Sintra')
+            definition: expect.objectContaining({
+              question: expect.stringContaining('Sintra')
+            })
           })
         }));
         expect(harness.activeTransport.sentMessages).toEqual(expect.arrayContaining([
@@ -1427,7 +1466,7 @@ describe('official.community-events command flow startup', () => {
           expectedLocationOptions: [],
           expectedLocationQuestionKey: 'official.community-events.location.noResults'
         });
-        expect(harness.doasPollServiceCall).not.toHaveBeenCalled();
+        expect(harness.pollAssistantLifecycleServiceCall).not.toHaveBeenCalled();
 
         await completeLocationSelection(harness.flowEngine, harness.activeTransport, [{
           id: 'location-query',
@@ -1439,7 +1478,7 @@ describe('official.community-events command flow startup', () => {
           optionLabels: [],
           questionKey: 'official.community-events.location.noResults'
         });
-        expect(harness.doasPollServiceCall).not.toHaveBeenCalled();
+        expect(harness.pollAssistantLifecycleServiceCall).not.toHaveBeenCalled();
         expect(harness.pluginServiceCall).toHaveBeenCalledWith(expect.objectContaining({
           serviceId: GEOCODER_SERVICE_ID,
           method: GEOCODER_GEOCODE_METHOD,
@@ -1453,11 +1492,13 @@ describe('official.community-events command flow startup', () => {
           searchQuery: 'Sintra'
         });
 
-        expect(harness.doasPollServiceCall).toHaveBeenCalledWith(expect.objectContaining({
-          serviceId: DOAS_POLL_SERVICE_ID,
-          method: DOAS_POLL_PUBLISH_METHOD,
+        expect(harness.pollAssistantLifecycleServiceCall).toHaveBeenCalledWith(expect.objectContaining({
+          serviceId: POLL_ASSISTANT_LIFECYCLE_SERVICE_ID,
+          method: POLL_ASSISTANT_LIFECYCLE_ENSURE_METHOD,
           input: expect.objectContaining({
-            question: expect.stringContaining('Nowhere')
+            definition: expect.objectContaining({
+              question: expect.stringContaining('Nowhere')
+            })
           })
         }));
         const event = listCalendarEvents(eventsDatabase(harness.registry), 'scope-1', 'events')[0]!;
@@ -1500,7 +1541,7 @@ describe('official.community-events command flow startup', () => {
             isFreeText: true
           }]
         });
-        expect(harness.doasPollServiceCall).not.toHaveBeenCalled();
+        expect(harness.pollAssistantLifecycleServiceCall).not.toHaveBeenCalled();
         expect(harness.pluginServiceCall).toHaveBeenCalledWith(expect.objectContaining({
           serviceId: GEOCODER_SERVICE_ID,
           method: GEOCODER_GEOCODE_METHOD,
@@ -1515,11 +1556,13 @@ describe('official.community-events command flow startup', () => {
           optionLabels: ['Cascais, Lisbon, Portugal']
         });
 
-        expect(harness.doasPollServiceCall).toHaveBeenCalledWith(expect.objectContaining({
-          serviceId: DOAS_POLL_SERVICE_ID,
-          method: DOAS_POLL_PUBLISH_METHOD,
+        expect(harness.pollAssistantLifecycleServiceCall).toHaveBeenCalledWith(expect.objectContaining({
+          serviceId: POLL_ASSISTANT_LIFECYCLE_SERVICE_ID,
+          method: POLL_ASSISTANT_LIFECYCLE_ENSURE_METHOD,
           input: expect.objectContaining({
-            question: expect.stringContaining('Baía do Mexilhoeiro')
+            definition: expect.objectContaining({
+              question: expect.stringContaining('Baía do Mexilhoeiro')
+            })
           })
         }));
         expect(harness.activeTransport.sentMessages).toEqual(expect.arrayContaining([
@@ -1599,7 +1642,7 @@ describe('official.community-events command flow startup', () => {
         }));
         expect(await harness.ephemeralStore.get(`event-location-selection:${promptInput.subjectId}`))
           .toBeDefined();
-        expect(harness.doasPollServiceCall).not.toHaveBeenCalled();
+        expect(harness.pollAssistantLifecycleServiceCall).not.toHaveBeenCalled();
 
         await expect(handler({
           ...selection,
@@ -1607,7 +1650,9 @@ describe('official.community-events command flow startup', () => {
           voterWid: 'creator@lid'
         }, harness.activeTransport))
           .resolves.toBe(true);
-        expect(harness.doasPollServiceCall).toHaveBeenCalledTimes(1);
+        expect(harness.pollAssistantLifecycleServiceCall.mock.calls.filter(
+          ([request]) => request.method === POLL_ASSISTANT_LIFECYCLE_ENSURE_METHOD
+        )).toHaveLength(1);
         expect(harness.pluginContext.resolveIdentityAddress).not.toHaveBeenCalled();
       } finally {
         harness.registry.closeAll();
@@ -1681,7 +1726,7 @@ describe('official.community-events command flow startup', () => {
           request.method === GEOCODER_GEOCODE_METHOD &&
           String((request.input as { query?: unknown } | undefined)?.query ?? '') === '/cancel'
         )).toBe(false);
-        expect(harness.doasPollServiceCall).not.toHaveBeenCalled();
+        expect(harness.pollAssistantLifecycleServiceCall).not.toHaveBeenCalled();
       } finally {
         harness.registry.closeAll();
       }
@@ -1755,7 +1800,7 @@ describe('official.community-events command flow startup', () => {
       try {
         await harness.completeEventFlow(2);
 
-        expect(harness.doasPollServiceCall).not.toHaveBeenCalled();
+        expect(harness.pollAssistantLifecycleServiceCall).not.toHaveBeenCalled();
         const hint = harness.activeTransport.sentMessages.find((entry) =>
           entry.chatId === 'announce@g.us' &&
           sentTextIncludes(entry, 'Calendar: https://operator.example/api/v1/plugins/official.community-events/calendar/runtime-1/scope-1/events.ics?token=calendar-token')
@@ -1792,7 +1837,7 @@ describe('official.community-events command flow startup', () => {
       try {
         await harness.completeEventFlow(2);
 
-        expect(harness.doasPollServiceCall).not.toHaveBeenCalled();
+        expect(harness.pollAssistantLifecycleServiceCall).not.toHaveBeenCalled();
         expect(harness.activeTransport.sentMessages.some((entry) =>
           entry.chatId === 'announce@g.us' &&
           sentTextIncludes(entry, 'https://chat.whatsapp.com/invite-code')
@@ -1824,7 +1869,7 @@ describe('official.community-events command flow startup', () => {
       try {
         await harness.completeEventFlow(24);
 
-        expect(harness.doasPollServiceCall).toHaveBeenCalled();
+        expect(harness.pollAssistantLifecycleServiceCall).toHaveBeenCalled();
         expect(harness.activeTransport.sentMessages).toEqual(expect.arrayContaining([
           expect.objectContaining({
             chatId: 'creator@lid',
@@ -2317,14 +2362,19 @@ describe('official.community-events command flow startup', () => {
           groupLifecycleStatus: 'poll_open',
           groupTitle: 'Trad in Sintra: Saturday, 11-07-26, 10h30'
         });
-        expect(harness.doasPollServiceCall).toHaveBeenCalledWith(expect.objectContaining({
-          method: DOAS_POLL_RECONCILE_METHOD
+        expect(harness.pollAssistantLifecycleServiceCall).toHaveBeenCalledWith(expect.objectContaining({
+          serviceId: POLL_ASSISTANT_LIFECYCLE_SERVICE_ID,
+          method: POLL_ASSISTANT_LIFECYCLE_INSPECT_METHOD,
+          input: {
+            groupWid: 'announce@g.us',
+            sourceIdempotencyKey: `community-events:attendance:${eventId}:2`
+          }
         }));
-        expect(harness.doasPollServiceCall).toHaveBeenCalledWith(expect.objectContaining({
-          method: DOAS_POLL_PUBLISH_METHOD,
+        expect(harness.pollAssistantLifecycleServiceCall).toHaveBeenCalledWith(expect.objectContaining({
+          method: POLL_ASSISTANT_LIFECYCLE_ENSURE_METHOD,
           input: expect.objectContaining({
-            idempotencyKey: expect.stringContaining(`:${eventId}:2:`),
-            historyHoldOwner: EVENTS_PLUGIN_ID
+            sourceIdempotencyKey: `community-events:attendance:${eventId}:2`,
+            presentationOwner: 'source_plugin'
           })
         }));
         expect(harness.releasePollSendReceipt).not.toHaveBeenCalled();
@@ -2474,8 +2524,8 @@ describe('official.community-events command flow startup', () => {
           subgroupChatId: 'event-group@g.us'
         });
         expect(getEvent(db, eventId)).not.toHaveProperty('pollWaMsgId');
-        expect(harness.doasPollServiceCall).not.toHaveBeenCalledWith(expect.objectContaining({
-          method: DOAS_POLL_PUBLISH_METHOD
+        expect(harness.pollAssistantLifecycleServiceCall).not.toHaveBeenCalledWith(expect.objectContaining({
+          method: POLL_ASSISTANT_LIFECYCLE_ENSURE_METHOD
         }));
         expect(harness.enqueuePluginJob).toHaveBeenCalledWith(expect.objectContaining({
           jobName: EVENTS_JOBS.cancellationCleanup,
@@ -2605,9 +2655,9 @@ describe('official.community-events command flow startup', () => {
             providerRef: '12345'
           }
         });
-        harness.doasPollServiceCall.mockImplementation(async (request) => {
-          if (request.method === DOAS_POLL_RECONCILE_METHOD) {
-            return { status: 'absent', providerId: 'whatsmeow' };
+        harness.pollAssistantLifecycleServiceCall.mockImplementation(async (request) => {
+          if (request.method === POLL_ASSISTANT_LIFECYCLE_INSPECT_METHOD) {
+            return { kind: 'unavailable', reason: 'not_found' };
           }
           throw new Error('poll provider unavailable');
         });
@@ -4585,6 +4635,37 @@ async function successfulCommunitySubgroupServiceCall(request: PluginServiceCall
   throw new Error(`Unexpected subgroup service method ${request.method}.`);
 }
 
+function pollAssistantLifecycleEnsureOutput(request: PluginServiceCallInput) {
+  const input = request.input as PollAssistantLifecycleEnsureInput;
+  const definition = input.definition;
+  const closesAt = definition.closing.kind === 'deadline'
+    && definition.closing.deadline.mode === 'at'
+    ? definition.closing.deadline.closesAt
+    : null;
+  const allowMultipleAnswers = definition.purpose === 'measure'
+    && definition.rule.kind === 'distribution'
+    && definition.rule.allowMultipleAnswers;
+  return {
+    kind: 'created' as const,
+    sourcePluginId: EVENTS_PLUGIN_ID,
+    sourceIdempotencyKey: input.sourceIdempotencyKey,
+    organizerIdentityId: request.actorIdentityId,
+    groupWid: input.groupWid,
+    pollId: 'poll-assistant-poll-1',
+    roundId: 'poll-assistant-round-1',
+    pollStatus: 'active' as const,
+    roundStatus: 'open' as const,
+    presentationOwner: input.presentationOwner,
+    question: definition.question,
+    allowMultipleAnswers,
+    pollWaMessageId: 'poll-1',
+    closesAt,
+    options: definition.options.map(({ id, label, ordinal }) => ({ id, label, ordinal })),
+    snapshot: null,
+    snapshotSha256: null
+  };
+}
+
 async function createCreationHarness(
   rootDir: string,
   config: ReturnType<typeof parseEventsConfig>,
@@ -4629,10 +4710,15 @@ async function createCreationHarness(
     })
   };
   const activeTransport = new MockTransportAdapter();
-  const doasPollServiceCall = vi.fn(async (request: PluginServiceCallInput) =>
-    request.method === DOAS_POLL_RECONCILE_METHOD
-      ? { status: 'absent', providerId: 'whatsmeow' }
-      : { messageId: 'poll-1' });
+  const pollAssistantLifecycleServiceCall = vi.fn(async (request: PluginServiceCallInput) => {
+    if (request.method === POLL_ASSISTANT_LIFECYCLE_INSPECT_METHOD) {
+      return { kind: 'unavailable', reason: 'not_found' };
+    }
+    if (request.method === POLL_ASSISTANT_LIFECYCLE_ENSURE_METHOD) {
+      return pollAssistantLifecycleEnsureOutput(request);
+    }
+    throw new Error(`Unexpected Poll Assistant lifecycle method ${request.method}.`);
+  });
   const releasePollSendReceipt = vi.fn().mockResolvedValue(true);
   const createSubgroupServiceCall = options.subgroupServiceCall ??
     vi.fn(successfulCommunitySubgroupServiceCall);
@@ -4651,8 +4737,8 @@ async function createCreationHarness(
       }
       return sintraGeocodeOutput();
     }
-    if (request.serviceId === DOAS_POLL_SERVICE_ID) {
-      return doasPollServiceCall(request);
+    if (request.serviceId === POLL_ASSISTANT_LIFECYCLE_SERVICE_ID) {
+      return pollAssistantLifecycleServiceCall(request);
     }
     if (request.serviceId === COMMUNITY_SUBGROUPS_SERVICE_ID) {
       return createSubgroupServiceCall(request as never);
@@ -4814,7 +4900,7 @@ async function createCreationHarness(
     ephemeralStore,
     cancellationRegistrations,
     pluginServiceCall,
-    doasPollServiceCall,
+    pollAssistantLifecycleServiceCall,
     releasePollSendReceipt,
     createSubgroupServiceCall,
     dataStore,

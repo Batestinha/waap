@@ -22,6 +22,7 @@
   "official.community-events.location.invalid": "A selecao do local do evento ja nao e valida. Comeca de novo.",
   "official.community-events.location.wrongRequester": "O local do evento nao foi confirmado por quem iniciou o pedido.",
   "official.community-events.pollPublished": "Sondagem do evento publicada.",
+  "official.community-events.pollLifecycleQueued": "Evento registado. O Assistente de Sondagens está a publicar a sondagem de presenças e irá recuperá-la automaticamente se a entrega se atrasar.",
   "official.community-events.unplannedPublished": "Grupo de evento nao planeado criado.",
   "official.community-events.unplannedProvisioningPending": "O evento «{title}» foi registado, mas a configuração do respetivo grupo ainda está em espera. Vou tentar novamente de forma automática e confirmar quando estiver pronto. ID do evento: {eventId}.",
   "official.community-events.unplannedProvisioningOperatorRequired": "O grupo de evento «{title}» foi criado, mas a configuração automática parou porque a ligação à comunidade requer reconciliação por um operador. ID do evento: {eventId}.",

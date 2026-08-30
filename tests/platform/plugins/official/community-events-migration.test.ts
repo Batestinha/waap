@@ -13,6 +13,7 @@ import {
 } from '../../../../src/plugins/official/community-events/manifest';
 import {
   assignUnassignedEventCalendarOwnershipBatch,
+  bindEventPollAssistantAttendanceLifecycle,
   eventsDatabase,
   getEventCalendarPublicationGeneration,
   getEvent,
@@ -21,10 +22,15 @@ import {
   listCreatedGroupParticipants,
   listRecoverableEventWeatherDeliveries,
   listVotes,
+  persistEventPollAssistantAttendanceSnapshot,
   type EventGroupLifecycleStatus,
   type EventStatus,
   type NewStoredEventRecord
 } from '../../../../src/plugins/official/community-events/store';
+import {
+  eventAttendanceLifecycleRequest,
+  eventAttendanceSnapshotSha256
+} from '../../../../src/plugins/official/community-events/attendanceLifecycle';
 import { recoverUnplannedEventFinalizationJobs } from '../../../../src/plugins/official/community-events/hooks';
 import { finalizeEventIdentityMigration } from '../../../../src/plugins/official/community-events/identityMigration';
 import { eventsPlugin } from '../../../../src/plugins/official/community-events';
@@ -1043,7 +1049,7 @@ describe('official.community-events event-record migrations', () => {
       voteRowsAfter: 2,
       voteTableRebuilt: false
     });
-    expect(eventsPlugin.manifest.dataVersion).toBe('16');
+    expect(eventsPlugin.manifest.dataVersion).toBe('17');
     migratedRegistry.closeAll();
   });
 
@@ -1071,7 +1077,7 @@ describe('official.community-events event-record migrations', () => {
     await migratePluginDatabases({ ...migrationOptions, packageDir: preCutoffPackageDir });
     const legacyRegistry = createPluginDatabaseRegistry(migrationOptions);
     const legacyDb = eventsDatabase(legacyRegistry);
-    insertEvent(legacyDb, {
+    insertPreAttendanceLifecycleEvent(legacyDb, {
       ...migrationEvent('pre-cutoff-event'),
       pollWaMsgId: 'poll-pre-cutoff'
     });
@@ -1146,6 +1152,163 @@ describe('official.community-events event-record migrations', () => {
     expect(migratedDb.get(
       'SELECT name FROM _plugin_database_migrations WHERE name = ?',
       '041_poll_close_cutoff_and_vote_receipts.sql'
+    )).toBeDefined();
+    migratedRegistry.closeAll();
+  });
+
+  it('backfills legacy ownership and makes Poll Assistant lifecycle evidence immutable', async () => {
+    const rootDir = await mkdtemp(path.join(os.tmpdir(), 'community-events-pa-lifecycle-'));
+    const preLifecyclePackageDir = await mkdtemp(path.join(
+      os.tmpdir(),
+      'community-events-pre-pa-lifecycle-'
+    ));
+    roots.push(rootDir, preLifecyclePackageDir);
+    const sourceMigrationDir = path.resolve(
+      'src/plugins/official/community-events/migrations/events'
+    );
+    const preLifecycleMigrationDir = path.join(
+      preLifecyclePackageDir,
+      'migrations',
+      'events'
+    );
+    await mkdir(preLifecycleMigrationDir, { recursive: true });
+    const preLifecycleMigrations = (await readdir(sourceMigrationDir))
+      .filter((name) => name.endsWith('.sql') && name < '042_');
+    await Promise.all(preLifecycleMigrations.map((name) => copyFile(
+      path.join(sourceMigrationDir, name),
+      path.join(preLifecycleMigrationDir, name)
+    )));
+    const migrationOptions = {
+      rootDir,
+      whatsAppAccountId: 'profile-1',
+      pluginId: EVENTS_PLUGIN_ID,
+      declarations: eventsDatabases
+    };
+    await migratePluginDatabases({
+      ...migrationOptions,
+      packageDir: preLifecyclePackageDir
+    });
+    const legacyRegistry = createPluginDatabaseRegistry(migrationOptions);
+    const legacyDb = eventsDatabase(legacyRegistry);
+    insertPreAttendanceLifecycleEvent(legacyDb, {
+      ...migrationEvent('pre-lifecycle-event'),
+      announcementGroupWid: 'announce@g.us',
+      pollWaMsgId: 'legacy-poll',
+      pollGeneration: 1
+    });
+    legacyRegistry.closeAll();
+
+    await migratePluginDatabases({
+      ...migrationOptions,
+      packageDir: path.resolve('src/plugins/official/community-events')
+    });
+    const migratedRegistry = createPluginDatabaseRegistry(migrationOptions);
+    const migratedDb = eventsDatabase(migratedRegistry);
+    expect(getEvent(migratedDb, 'pre-lifecycle-event')?.attendanceLifecycle).toEqual({
+      owner: 'legacy_events'
+    });
+
+    const options = [
+      { id: 'going', label: 'Going', responseClassId: 'attending' },
+      { id: 'not-going', label: 'Not going', responseClassId: 'not_attending' }
+    ];
+    const closeAt = '2026-07-10T23:30:00.000Z';
+    const request = eventAttendanceLifecycleRequest({
+      eventId: 'pa-lifecycle-event',
+      generation: 1,
+      groupWid: 'announce@g.us',
+      question: 'Will you attend?',
+      options,
+      allowMultipleAnswers: false,
+      closeAt
+    });
+    insertEvent(migratedDb, {
+      ...migrationEvent('pa-lifecycle-event'),
+      announcementGroupWid: 'announce@g.us',
+      pollGeneration: 1,
+      pollQuestion: 'Will you attend?',
+      pollOptions: options,
+      attendanceLifecycle: {
+        owner: 'poll_assistant',
+        generation: 1,
+        sourceIdempotencyKey: request.sourceIdempotencyKey,
+        request
+      }
+    });
+    const bound = bindEventPollAssistantAttendanceLifecycle(migratedDb, {
+      eventId: 'pa-lifecycle-event',
+      scopeId: 'scope-1',
+      generation: 1,
+      sourceIdempotencyKey: request.sourceIdempotencyKey,
+      pollId: 'pa-poll-1',
+      roundId: 'pa-round-1',
+      pollWaMessageId: 'pa-message-1',
+      boundAt: '2026-07-10T10:01:00.000Z'
+    });
+    const duplicate = bindEventPollAssistantAttendanceLifecycle(migratedDb, {
+      eventId: bound.id,
+      scopeId: bound.scopeId,
+      generation: 1,
+      sourceIdempotencyKey: request.sourceIdempotencyKey,
+      pollId: 'pa-poll-1',
+      roundId: 'pa-round-1',
+      pollWaMessageId: 'pa-message-1',
+      boundAt: '2026-07-10T10:02:00.000Z'
+    });
+    expect(duplicate.updatedAt).toBe(bound.updatedAt);
+    expect(() => migratedDb.run(
+      `UPDATE event_records
+          SET attendance_lifecycle_owner = 'legacy_events',
+              attendance_lifecycle_generation = NULL,
+              attendance_lifecycle_source_key = NULL,
+              attendance_lifecycle_request_json = NULL,
+              attendance_lifecycle_poll_id = NULL,
+              attendance_lifecycle_round_id = NULL
+        WHERE id = ?`,
+      bound.id
+    )).toThrow('event Poll Assistant attendance lifecycle is immutable');
+
+    const snapshot = {
+      schemaVersion: 1 as const,
+      sourcePluginId: EVENTS_PLUGIN_ID,
+      sourceIdempotencyKey: request.sourceIdempotencyKey,
+      groupWid: 'announce@g.us',
+      pollId: 'pa-poll-1',
+      roundId: 'pa-round-1',
+      pollWaMessageId: 'pa-message-1',
+      cutoffAt: closeAt,
+      finalizedAt: '2026-07-10T23:31:00.000Z',
+      ballots: [{
+        voterIdentityId: 'identity-voter',
+        voterWid: 'voter@c.us',
+        selectedOptionIds: ['going'],
+        sourceWaMessageId: 'vote-1',
+        interactedAt: '2026-07-10T23:00:00.000Z',
+        receivedAt: '2026-07-10T23:00:01.000Z'
+      }]
+    };
+    const snapshotSha256 = eventAttendanceSnapshotSha256(snapshot);
+    persistEventPollAssistantAttendanceSnapshot(migratedDb, {
+      eventId: bound.id,
+      scopeId: bound.scopeId,
+      generation: 1,
+      sourceIdempotencyKey: request.sourceIdempotencyKey,
+      pollId: 'pa-poll-1',
+      roundId: 'pa-round-1',
+      snapshot,
+      snapshotSha256,
+      persistedAt: '2026-07-10T23:31:01.000Z'
+    });
+    expect(() => migratedDb.run(
+      `UPDATE event_records
+          SET attendance_lifecycle_snapshot_sha256 = ?
+        WHERE id = ?`,
+      'b'.repeat(64),
+      bound.id
+    )).toThrow('event Poll Assistant attendance lifecycle is immutable');
+    expect(migratedDb.get(
+      'SELECT name FROM _plugin_database_migrations WHERE name = ?',
+      '042_poll_assistant_attendance_lifecycles.sql'
     )).toBeDefined();
     migratedRegistry.closeAll();
   });
@@ -1342,6 +1505,79 @@ function insertPrePollReplacementEvent(
     event.createdAt,
     event.updatedAt,
     event.error ?? null
+  );
+}
+
+function insertPreAttendanceLifecycleEvent(
+  db: ReturnType<typeof eventsDatabase>,
+  event: NewStoredEventRecord
+): void {
+  const available = new Set(
+    db.all<{ name: string }>('PRAGMA table_info(event_records)').map((column) => column.name)
+  );
+  const entries: Array<[string, string | number | null]> = [
+    ['id', event.id],
+    ['scope_id', event.scopeId],
+    ['group_id', event.groupId ?? null],
+    ['group_wid', event.groupWid ?? null],
+    ['profile_id', event.profileId],
+    ['profile_revision', event.profileRevision],
+    ['profile_label', event.profileLabel],
+    ['origin', event.origin],
+    ['event_status', event.eventStatus],
+    ['group_lifecycle_status', event.groupLifecycleStatus],
+    ['calendar_status', event.calendarStatus],
+    ['calendar_id', event.calendarId ?? null],
+    ['calendar_ownership_status', event.calendarOwnershipStatus],
+    ['actor_identity_id', event.actorIdentityId],
+    ['actor_wid', event.actorWid],
+    ['actor_label', event.actorLabel],
+    ['announcement_group_wid', event.announcementGroupWid ?? null],
+    ['poll_wa_msg_id', event.pollWaMsgId ?? null],
+    ['poll_generation', event.pollGeneration ?? (event.pollWaMsgId ? 1 : 0)],
+    ['poll_close_cutoff_at', event.pollCloseCutoffAt ?? null],
+    ['poll_question', event.pollQuestion ?? null],
+    ['poll_options_json', JSON.stringify(event.pollOptions)],
+    ['response_classes_json', JSON.stringify(event.responseClasses)],
+    ['answers_json', JSON.stringify(event.answers)],
+    ['event_location_json', event.eventLocation ? JSON.stringify(event.eventLocation) : null],
+    ['starts_at', event.startsAt],
+    ['starts_at_utc', event.startsAtUtc ?? event.startsAt],
+    ['ends_at', event.endsAt ?? '2026-07-11T12:00:00.000Z'],
+    ['lifecycle_complete_at', event.lifecycleCompleteAt ?? '2026-07-11T12:00:00.000Z'],
+    ['span_kind', event.spanKind ?? 'day_trip'],
+    ['timezone', event.timezone],
+    ['local_date', event.localDate ?? null],
+    ['local_time', event.localTime ?? null],
+    ['place', event.place ?? null],
+    ['style', null],
+    ['close_at', event.closeAt],
+    ['cleanup_at', event.cleanupAt],
+    ['group_title', event.groupTitle],
+    ['calendar_duration_minutes', event.calendarDurationMinutes],
+    ['calendar_location', event.calendarLocation ?? null],
+    ['calendar_description', event.calendarDescription ?? null],
+    ['subgroup_chat_id', event.subgroupChatId ?? null],
+    ['subgroup_title', event.subgroupTitle ?? null],
+    ['created_at', event.createdAt],
+    ['updated_at', event.updatedAt],
+    ['closed_at', event.closedAt ?? null],
+    ['cleaned_at', event.cleanedAt ?? null],
+    ['cancelled_at', event.cancelledAt ?? null],
+    ['cancelled_by_wid', event.cancelledByWid ?? null],
+    ['cancelled_by_label', event.cancelledByLabel ?? null],
+    ['cancel_reason', event.cancelReason ?? null],
+    ['error', event.error ?? null],
+    ['provisioning_recovery_generation', event.provisioningRecoveryGeneration ?? null],
+    ['provisioning_recovery_attempt', event.provisioningRecoveryAttempt ?? null],
+    ['provisioning_recovery_next_run_at', event.provisioningRecoveryNextRunAt ?? null],
+    ['provisioning_recovery_halted_at', event.provisioningRecoveryHaltedAt ?? null]
+  ];
+  const applicableEntries = entries.filter(([column]) => available.has(column));
+  db.run(
+    `INSERT INTO event_records (${applicableEntries.map(([column]) => column).join(', ')})
+     VALUES (${applicableEntries.map(() => '?').join(', ')})`,
+    ...applicableEntries.map(([, value]) => value)
   );
 }
 

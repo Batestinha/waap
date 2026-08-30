@@ -46,6 +46,10 @@ import {
   sendAdoptedEventGroupHint
 } from '../../../../src/plugins/official/community-events/adoption';
 import { voterWidsForResponseBehavior } from '../../../../src/plugins/official/community-events/attendance';
+import {
+  eventAttendanceLifecycleRequest,
+  eventAttendanceSnapshotSha256
+} from '../../../../src/plugins/official/community-events/attendanceLifecycle';
 import { sendClaimedEventAnnouncement } from '../../../../src/plugins/official/community-events/announcementDelivery';
 import { cancelEventLifecycle } from '../../../../src/plugins/official/community-events/cancellation';
 import { sendEventCalendarHint } from '../../../../src/plugins/official/community-events/calendarHint';
@@ -143,6 +147,13 @@ import {
   type WeatherForecastOutput
 } from '../../../../src/plugins/official/weather/serviceApi';
 import { weatherManifest } from '../../../../src/plugins/official/weather/manifest';
+import {
+  POLL_ASSISTANT_LIFECYCLE_ENSURE_METHOD,
+  POLL_ASSISTANT_LIFECYCLE_CANCEL_METHOD,
+  POLL_ASSISTANT_LIFECYCLE_FINALIZE_METHOD,
+  POLL_ASSISTANT_LIFECYCLE_SERVICE_ID,
+  type PollAssistantLifecycleEnsureInput
+} from '../../../../src/plugins/official/poll-assistant/lifecycleServiceApi';
 
 const eventFlowTestT = (key: string, params?: Record<string, unknown>) => {
   if (key === 'official.community-events.flow.datePrompt') return `${params?.prompt} (date?)`;
@@ -2801,6 +2812,328 @@ describe('official.community-events', () => {
         registry.closeAll();
       }
     } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('finalizes Poll Assistant attendance snapshots without Events vote readback or vote storage', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-08-30T12:00:00.000Z'));
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-pa-attendance-close-'));
+    try {
+      await migratePluginDatabases({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases,
+        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+      });
+      const registry = createPluginDatabaseRegistry({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases
+      });
+      try {
+        const db = eventsDatabase(registry);
+        const eventId = 'evt-pa-attendance-close';
+        const closeAt = '2026-08-29T20:00:00.000Z';
+        const pollOptions = [
+          { id: 'going', label: "I'm going", responseClassId: 'event_group_member' },
+          { id: 'not-going', label: "I can't go", responseClassId: 'non_event_group_member' }
+        ];
+        const attendanceRequest = eventAttendanceLifecycleRequest({
+          eventId,
+          generation: 1,
+          groupWid: 'announce@g.us',
+          question: 'Bouldering in Sintra?',
+          options: pollOptions,
+          allowMultipleAnswers: false,
+          closeAt
+        });
+        insertEvent(db, eventFixture({
+          id: eventId,
+          pollWaMsgId: 'pa-attendance-message',
+          pollQuestion: 'Bouldering in Sintra?',
+          pollOptions,
+          responseClasses: [
+            {
+              id: 'event_group_member',
+              label: 'Event group member',
+              includeInEventGroup: true,
+              includeInAttendanceCount: true
+            },
+            {
+              id: 'non_event_group_member',
+              label: 'Non event group member',
+              includeInEventGroup: false,
+              includeInAttendanceCount: false
+            }
+          ],
+          closeAt,
+          startsAt: '2026-09-01T08:30:00.000Z',
+          startsAtUtc: '2026-09-01T08:30:00.000Z',
+          endsAt: '2026-09-01T11:30:00.000Z',
+          lifecycleCompleteAt: '2026-09-01T11:30:00.000Z',
+          cleanupAt: '2026-09-03T08:30:00.000Z',
+          attendanceLifecycle: {
+            owner: 'poll_assistant',
+            generation: 1,
+            sourceIdempotencyKey: attendanceRequest.sourceIdempotencyKey,
+            request: attendanceRequest,
+            pollId: 'pa-attendance-poll',
+            roundId: 'pa-attendance-round'
+          }
+        }));
+        recordEventAnnouncementMessage(db, {
+          eventId,
+          scopeId: 'scope-1',
+          kind: 'poll',
+          deliveryKey: 'attendance:1',
+          chatId: 'announce@g.us',
+          messageId: 'pa-attendance-message',
+          createdAt: '2026-08-20T12:00:00.000Z'
+        });
+        const snapshot = {
+          schemaVersion: 1 as const,
+          sourcePluginId: EVENTS_PLUGIN_ID,
+          sourceIdempotencyKey: attendanceRequest.sourceIdempotencyKey,
+          groupWid: 'announce@g.us',
+          pollId: 'pa-attendance-poll',
+          roundId: 'pa-attendance-round',
+          pollWaMessageId: 'pa-attendance-message',
+          cutoffAt: closeAt,
+          finalizedAt: '2026-08-29T20:00:01.000Z',
+          ballots: [
+            {
+              voterIdentityId: 'identity-bob',
+              voterWid: 'bob@c.us',
+              selectedOptionIds: ['going'],
+              sourceWaMessageId: 'vote-bob-going',
+              interactedAt: '2026-08-29T19:00:00.000Z',
+              receivedAt: '2026-08-29T19:00:01.000Z'
+            },
+            {
+              voterIdentityId: 'identity-carol',
+              voterWid: 'carol@c.us',
+              selectedOptionIds: [],
+              sourceWaMessageId: 'vote-carol-withdrawal',
+              interactedAt: '2026-08-29T19:30:00.000Z',
+              receivedAt: '2026-08-29T19:30:01.000Z'
+            }
+          ]
+        };
+        const snapshotSha256 = eventAttendanceSnapshotSha256(snapshot);
+        const lifecycleEnvelope = {
+          sourcePluginId: EVENTS_PLUGIN_ID,
+          sourceIdempotencyKey: attendanceRequest.sourceIdempotencyKey,
+          organizerIdentityId: 'identity-alice',
+          groupWid: 'announce@g.us',
+          pollId: 'pa-attendance-poll',
+          roundId: 'pa-attendance-round',
+          presentationOwner: 'source_plugin' as const,
+          question: attendanceRequest.definition.question,
+          allowMultipleAnswers: false,
+          pollWaMessageId: 'pa-attendance-message',
+          closesAt: closeAt,
+          options: attendanceRequest.definition.options.map(({ id, label, ordinal }) => ({
+            id,
+            label,
+            ordinal
+          }))
+        };
+        let ensureAttempts = 0;
+        let finalizeAttempts = 0;
+        const subgroupServiceCall = vi.fn(async (request: PluginServiceCallInput) => {
+          const serviceInput = request.input as {
+            chatId?: string | undefined;
+            title?: string | undefined;
+            participantWids?: string[] | undefined;
+            parentCommunityWid?: string | undefined;
+          };
+          if (request.method === COMMUNITY_SUBGROUPS_CANDIDATE_METHOD) {
+            return {
+              created: testEventSubgroupCandidate(
+                'event-group@g.us',
+                serviceInput.title ?? 'Bouldering in Sintra',
+                serviceInput.parentCommunityWid ?? 'community@g.us'
+              )
+            };
+          }
+          if (
+            request.method === COMMUNITY_SUBGROUPS_RECONCILE_CREATOR_METHOD
+            || request.method === COMMUNITY_SUBGROUPS_CONFIGURE_METHOD
+          ) {
+            return {
+              created: testManagedEventSubgroup(
+                serviceInput.chatId ?? 'event-group@g.us',
+                serviceInput.title ?? 'Bouldering in Sintra'
+              )
+            };
+          }
+          if (request.method === COMMUNITY_SUBGROUPS_COMPLETE_METHOD) {
+            const participantWids = serviceInput.participantWids ?? [];
+            return {
+              created: testManagedEventSubgroup(
+                serviceInput.chatId ?? 'event-group@g.us',
+                serviceInput.title ?? 'Bouldering in Sintra',
+                Object.fromEntries(participantWids.map((wid) => [wid, {
+                  statusCode: 200,
+                  message: 'added',
+                  isGroupCreator: false,
+                  isInviteV4Sent: false
+                }]))
+              ),
+              participantCount: participantWids.length
+            };
+          }
+          throw new Error(`Unexpected subgroup method ${request.method}.`);
+        });
+        const serviceCall = vi.fn(async (request: PluginServiceCallInput) => {
+          if (request.serviceId === POLL_ASSISTANT_LIFECYCLE_SERVICE_ID) {
+            if (request.method === POLL_ASSISTANT_LIFECYCLE_ENSURE_METHOD) {
+              expect(request.input as PollAssistantLifecycleEnsureInput).toEqual(attendanceRequest);
+              ensureAttempts += 1;
+              if (ensureAttempts === 1) {
+                throw new Error('Poll Assistant temporarily unavailable');
+              }
+              return {
+                kind: 'existing',
+                ...lifecycleEnvelope,
+                pollStatus: 'active',
+                roundStatus: 'open',
+                snapshot: null,
+                snapshotSha256: null
+              };
+            }
+            if (request.method === POLL_ASSISTANT_LIFECYCLE_FINALIZE_METHOD) {
+              finalizeAttempts += 1;
+              return finalizeAttempts === 1
+                ? {
+                    kind: 'queued',
+                    ...lifecycleEnvelope,
+                    pollStatus: 'active',
+                    roundStatus: 'finalizing',
+                    snapshot: null,
+                    snapshotSha256: null
+                  }
+                : {
+                    kind: 'finalized',
+                    ...lifecycleEnvelope,
+                    pollStatus: 'resolved',
+                    roundStatus: 'finalized',
+                    snapshot,
+                    snapshotSha256
+                  };
+            }
+          }
+          if (request.serviceId === COMMUNITY_SUBGROUPS_SERVICE_ID) {
+            return subgroupServiceCall(request);
+          }
+          throw new Error(`Unexpected service call ${request.serviceId}.${request.method}.`);
+        });
+        const pollVoteReadbackFor = vi.fn();
+        const context = eventRecoveryRuntimeContext({
+          rootDir,
+          registry,
+          overrides: {
+            services: { call: serviceCall as never },
+            pollVoteReadbackFor,
+            communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us'),
+            resolveIdentityAddress: vi.fn(async (wid: string) => identityAddressResolution(wid)),
+            ensureChatArchivePolicyForScope: vi.fn().mockResolvedValue({ scopeIds: ['scope-1'] }),
+            getGroupInviteCode: vi.fn().mockResolvedValue('invite-code'),
+            sendText: vi.fn().mockResolvedValue({ messageId: 'event-announcement' })
+          }
+        });
+        const hooks = createEventsHooks(context, { recoverJobs: false });
+        const duplicateVote = pollVote(
+          'pa-attendance-message',
+          'bob@c.us',
+          "I'm going",
+          1,
+          'going',
+          'identity-bob'
+        );
+        await hooks.onPollVote?.({
+          pluginId: EVENTS_PLUGIN_ID,
+          scopeId: 'scope-1',
+          receivedAt: new Date('2026-08-29T19:00:01.000Z'),
+          vote: duplicateVote
+        });
+        await hooks.onPollVote?.({
+          pluginId: EVENTS_PLUGIN_ID,
+          scopeId: 'scope-1',
+          receivedAt: new Date('2026-08-29T19:00:02.000Z'),
+          vote: duplicateVote
+        });
+        expect(listVotes(db, eventId)).toEqual([]);
+
+        const closeJob = {
+          pluginId: EVENTS_PLUGIN_ID,
+          scopeId: 'scope-1',
+          groupId: 'group-1',
+          groupWid: 'source@g.us',
+          receivedAt: new Date('2026-08-30T12:00:00.000Z'),
+          jobName: EVENTS_JOBS.close,
+          payload: {
+            eventId,
+            pollGeneration: 1,
+            pollWaMsgId: 'pa-attendance-message'
+          },
+          runAt: new Date(closeAt)
+        } as const;
+        const pending = await hooks.onPluginJob?.(closeJob);
+        expect(pending).toContainEqual(expect.objectContaining({
+          type: 'audit.record',
+          action: 'events.close.attendance_lifecycle_pending'
+        }));
+        expect(subgroupServiceCall).not.toHaveBeenCalled();
+        expect(getEvent(db, eventId)).toMatchObject({
+          eventStatus: 'active',
+          groupLifecycleStatus: 'poll_open'
+        });
+
+        const finalizationPending = await hooks.onPluginJob?.(closeJob);
+        expect(finalizationPending).toContainEqual(expect.objectContaining({
+          type: 'audit.record',
+          action: 'events.close.attendance_lifecycle_pending'
+        }));
+        expect(subgroupServiceCall).not.toHaveBeenCalled();
+
+        const closed = await hooks.onPluginJob?.(closeJob);
+        expect(pollVoteReadbackFor).not.toHaveBeenCalled();
+        expect(listVotes(db, eventId)).toEqual([]);
+        expect(subgroupServiceCall).toHaveBeenCalledWith(expect.objectContaining({
+          method: COMMUNITY_SUBGROUPS_COMPLETE_METHOD,
+          input: expect.objectContaining({ participantWids: ['bob@c.us'] })
+        }));
+        expect(closed).toContainEqual(expect.objectContaining({
+          type: 'audit.record',
+          action: 'events.closed',
+          metadataJson: expect.objectContaining({ attendeeCount: 1 })
+        }));
+        expect(getEvent(db, eventId)).toMatchObject({
+          eventStatus: 'active',
+          groupLifecycleStatus: 'poll_closed',
+          pollWaMsgId: 'pa-attendance-message',
+          pollCloseCutoffAt: closeAt,
+          attendanceLifecycle: {
+            owner: 'poll_assistant',
+            generation: 1,
+            pollId: 'pa-attendance-poll',
+            roundId: 'pa-attendance-round',
+            snapshotSha256,
+            snapshot
+          }
+        });
+        expect(ensureAttempts).toBe(3);
+        expect(finalizeAttempts).toBe(2);
+      } finally {
+        registry.closeAll();
+      }
+    } finally {
+      vi.useRealTimers();
       rmSync(rootDir, { recursive: true, force: true });
     }
   });
@@ -11148,6 +11481,157 @@ describe('official.community-events', () => {
         ]);
         expect(listEventAnnouncementMessages(db, eventId)[0]).not.toHaveProperty('deletionStatus');
         expect(enqueuePluginJob).not.toHaveBeenCalled();
+      } finally {
+        registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('persists late Poll Assistant references before scheduling cancellation cleanup', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-pa-cancel-db-'));
+    try {
+      await migratePluginDatabases({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases,
+        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+      });
+      const registry = createPluginDatabaseRegistry({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases
+      });
+      try {
+        const db = eventsDatabase(registry);
+        const eventId = 'evt-pa-cancel';
+        const options = [
+          { id: 'going', label: 'Going', responseClassId: 'attending' },
+          { id: 'not-going', label: 'Not going', responseClassId: 'not-attending' }
+        ];
+        const request = eventAttendanceLifecycleRequest({
+          eventId,
+          generation: 1,
+          groupWid: 'announce@g.us',
+          question: 'Will you attend?',
+          options,
+          allowMultipleAnswers: false,
+          closeAt: '2026-08-31T20:00:00.000Z'
+        });
+        insertEvent(db, eventFixture({
+          id: eventId,
+          pollWaMsgId: undefined,
+          pollQuestion: 'Will you attend?',
+          pollOptions: options,
+          responseClasses: [
+            {
+              id: 'attending',
+              label: 'Attending',
+              includeInEventGroup: true,
+              includeInAttendanceCount: true
+            },
+            {
+              id: 'not-attending',
+              label: 'Not attending',
+              includeInEventGroup: false,
+              includeInAttendanceCount: false
+            }
+          ],
+          closeAt: '2026-08-31T20:00:00.000Z',
+          startsAt: '2026-09-01T08:30:00.000Z',
+          startsAtUtc: '2026-09-01T08:30:00.000Z',
+          endsAt: '2026-09-01T11:30:00.000Z',
+          lifecycleCompleteAt: '2026-09-01T11:30:00.000Z',
+          cleanupAt: '2026-09-03T08:30:00.000Z',
+          attendanceLifecycle: {
+            owner: 'poll_assistant',
+            generation: 1,
+            sourceIdempotencyKey: request.sourceIdempotencyKey,
+            request
+          }
+        }));
+        const serviceCall = vi.fn(async (serviceRequest: PluginServiceCallInput) => {
+          expect(serviceRequest).toMatchObject({
+            serviceId: POLL_ASSISTANT_LIFECYCLE_SERVICE_ID,
+            method: POLL_ASSISTANT_LIFECYCLE_CANCEL_METHOD,
+            input: {
+              groupWid: 'announce@g.us',
+              sourceIdempotencyKey: request.sourceIdempotencyKey,
+              cancellationIdempotencyKey: `${request.sourceIdempotencyKey}:cancel`,
+              reason: 'weather changed'
+            }
+          });
+          return {
+            kind: 'cancelled',
+            sourcePluginId: EVENTS_PLUGIN_ID,
+            sourceIdempotencyKey: request.sourceIdempotencyKey,
+            organizerIdentityId: 'identity-alice',
+            groupWid: 'announce@g.us',
+            pollId: 'pa-cancel-poll',
+            roundId: 'pa-cancel-round',
+            pollStatus: 'cancelled',
+            roundStatus: 'cancelled',
+            presentationOwner: 'source_plugin',
+            question: request.definition.question,
+            allowMultipleAnswers: false,
+            pollWaMessageId: 'pa-late-poll-message',
+            closesAt: '2026-08-31T20:00:00.000Z',
+            options: request.definition.options.map(({ id, label, ordinal }) => ({
+              id,
+              label,
+              ordinal
+            })),
+            snapshot: null,
+            snapshotSha256: null
+          };
+        });
+        const context = {
+          ...adoptionContext({ rootDir, registry }),
+          services: { call: serviceCall as never }
+        } as PluginCommandContext;
+        const enqueuePluginJob = vi.fn().mockResolvedValue(undefined);
+
+        await expect(cancelEventLifecycle({
+          context,
+          runtime: eventsRuntime({ rootDir, registry, enqueuePluginJob }),
+          db,
+          event: getEvent(db, eventId)!,
+          actor: { wid: 'operator@c.us', label: 'Operator' },
+          now: new Date('2026-08-30T12:00:00.000Z'),
+          reason: 'weather changed'
+        })).resolves.toMatchObject({
+          status: 'cancelled',
+          announcementMessageDeletion: {
+            requested: true,
+            unconfirmed: [expect.objectContaining({
+              messageId: 'pa-late-poll-message'
+            })]
+          }
+        });
+        expect(getEvent(db, eventId)).toMatchObject({
+          eventStatus: 'cancelled',
+          pollWaMsgId: 'pa-late-poll-message',
+          attendanceLifecycle: {
+            owner: 'poll_assistant',
+            pollId: 'pa-cancel-poll',
+            roundId: 'pa-cancel-round',
+            cancelledAt: expect.any(String)
+          }
+        });
+        expect(listEventAnnouncementMessages(db, eventId)).toEqual([
+          expect.objectContaining({
+            kind: 'poll',
+            messageId: 'pa-late-poll-message',
+            deletionStatus: 'pending'
+          })
+        ]);
+        expect(enqueuePluginJob).toHaveBeenCalledWith(expect.objectContaining({
+          jobName: EVENTS_JOBS.cancellationCleanup,
+          payload: { eventId }
+        }));
       } finally {
         registry.closeAll();
       }

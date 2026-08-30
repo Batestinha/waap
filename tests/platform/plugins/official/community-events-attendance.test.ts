@@ -2,6 +2,12 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   eventSubgroupAttendeeCoverage
 } from '../../../../src/plugins/official/community-events/attendance';
+import {
+  eventAttendanceLifecycleRequest,
+  preflightEventAttendanceLifecycle
+} from '../../../../src/plugins/official/community-events/attendanceLifecycle';
+import { EVENTS_PLUGIN_ID } from '../../../../src/plugins/official/community-events/manifest';
+import type { PollAssistantLifecycleEnsureInput } from '../../../../src/plugins/official/poll-assistant/lifecycleServiceApi';
 import { identityAddressResolution } from '../../../identityAddressTestDouble';
 
 function address(wid: string, identityId: string, aliases: string[] = [wid]) {
@@ -76,3 +82,124 @@ describe('community-events attendee identity coverage', () => {
   });
 
 });
+
+describe('community-events Poll Assistant attendance contract', () => {
+  const request = eventAttendanceLifecycleRequest({
+    eventId: 'evt-contract',
+    generation: 3,
+    groupWid: 'announce@g.us',
+    question: 'Will you attend?',
+    options: [
+      { id: 'going', label: 'Going', responseClassId: 'attending' },
+      { id: 'not-going', label: 'Not going', responseClassId: 'not-attending' }
+    ],
+    allowMultipleAnswers: false,
+    closeAt: '2026-08-31T20:00:00.000Z'
+  });
+
+  it('builds a stable source-owned named survey with exact Event wording and options', () => {
+    expect(request).toEqual({
+      groupWid: 'announce@g.us',
+      sourceIdempotencyKey: 'community-events:attendance:evt-contract:3',
+      presentationOwner: 'source_plugin',
+      definition: {
+        schemaVersion: 1,
+        id: 'community-events:attendance:evt-contract:3',
+        purpose: 'measure',
+        question: 'Will you attend?',
+        options: [
+          { id: 'going', label: 'Going', ordinal: 1 },
+          { id: 'not-going', label: 'Not going', ordinal: 2 }
+        ],
+        closing: {
+          kind: 'deadline',
+          deadline: { mode: 'at', closesAt: '2026-08-31T20:00:00.000Z' }
+        },
+        quorum: { kind: 'none' },
+        electorate: { kind: 'members_at_publication' },
+        ballotDelivery: 'group',
+        voterDisclosure: 'named',
+        rule: { kind: 'distribution', allowMultipleAnswers: false }
+      }
+    });
+  });
+
+  it('fails before persistence when the lifecycle service is missing or the key conflicts', async () => {
+    const caller = {
+      scopeId: 'scope-1',
+      actorIdentityId: 'identity-organizer',
+      groupWid: 'announce@g.us'
+    };
+    await expect(preflightEventAttendanceLifecycle(caller, request))
+      .rejects.toThrow('Poll Assistant lifecycle service is unavailable');
+
+    const wrongGroupCall = vi.fn().mockResolvedValue({
+      kind: 'unavailable',
+      reason: 'wrong_group'
+    });
+    await expect(preflightEventAttendanceLifecycle({
+      ...caller,
+      services: { call: wrongGroupCall } as never
+    }, request)).rejects.toThrow('attendance key in another group');
+
+    const conflictingCall = vi.fn().mockResolvedValue({
+      ...foundLifecycle(request),
+      question: 'A conflicting question'
+    });
+    await expect(preflightEventAttendanceLifecycle({
+      ...caller,
+      services: { call: conflictingCall } as never
+    }, request)).rejects.toThrow('conflicting Community Events attendance lifecycle');
+  });
+
+  it('accepts not-found and exact immutable retries as availability preflights', async () => {
+    const call = vi.fn()
+      .mockResolvedValueOnce({ kind: 'unavailable', reason: 'not_found' })
+      .mockResolvedValueOnce(foundLifecycle(request));
+    const caller = {
+      services: { call } as never,
+      scopeId: 'scope-1',
+      actorIdentityId: 'identity-organizer',
+      groupWid: 'announce@g.us'
+    };
+    await expect(preflightEventAttendanceLifecycle(caller, request)).resolves.toEqual({
+      kind: 'unavailable',
+      reason: 'not_found'
+    });
+    await expect(preflightEventAttendanceLifecycle(caller, request)).resolves.toMatchObject({
+      kind: 'found',
+      sourceIdempotencyKey: request.sourceIdempotencyKey
+    });
+  });
+});
+
+function foundLifecycle(request: PollAssistantLifecycleEnsureInput) {
+  return {
+    kind: 'found' as const,
+    sourcePluginId: EVENTS_PLUGIN_ID,
+    sourceIdempotencyKey: request.sourceIdempotencyKey,
+    organizerIdentityId: 'identity-organizer',
+    groupWid: request.groupWid,
+    pollId: 'pa-poll',
+    roundId: 'pa-round',
+    pollStatus: 'active' as const,
+    roundStatus: 'open' as const,
+    presentationOwner: request.presentationOwner,
+    question: request.definition.question,
+    allowMultipleAnswers: request.definition.purpose === 'measure'
+      && request.definition.rule.kind === 'distribution'
+      && request.definition.rule.allowMultipleAnswers,
+    pollWaMessageId: 'pa-message',
+    closesAt: request.definition.closing.kind === 'deadline'
+      && request.definition.closing.deadline.mode === 'at'
+      ? request.definition.closing.deadline.closesAt
+      : null,
+    options: request.definition.options.map(({ id, label, ordinal }) => ({
+      id,
+      label,
+      ordinal
+    })),
+    snapshot: null,
+    snapshotSha256: null
+  };
+}

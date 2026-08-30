@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { PluginServiceCallInput } from '../../../../src/platform/pluginRuntime/pluginServices';
 import {
   createPluginDatabaseRegistry,
   migratePluginDatabases,
@@ -20,6 +21,12 @@ import {
   releaseEligibleEventPollReplacementReceipts,
   runEventPollReplacement
 } from '../../../../src/plugins/official/community-events/pollReplacement';
+import { eventAttendanceLifecycleRequest } from '../../../../src/plugins/official/community-events/attendanceLifecycle';
+import {
+  POLL_ASSISTANT_LIFECYCLE_ENSURE_METHOD,
+  POLL_ASSISTANT_LIFECYCLE_SERVICE_ID,
+  type PollAssistantLifecycleEnsureInput
+} from '../../../../src/plugins/official/poll-assistant/lifecycleServiceApi';
 import {
   abortEventPollReplacement,
   beginEventPollReplacement,
@@ -1176,6 +1183,212 @@ describe('community event open-poll replacement', () => {
     })).toBe(false);
     expect(listVotes(db, event.id)).toEqual([]);
   });
+
+  it('activates replacement generations through Poll Assistant without legacy fallback', async () => {
+    const { db } = await eventDatabase();
+    const event = insertOpenEvent(db);
+    upsertVote(db, event.id, vote('old-poll'));
+    const replacement = beginReplacement(db, event, { pollAssistant: true });
+    const serviceCall = vi.fn(async (request: PluginServiceCallInput) => pollAssistantEnsureOutput(
+      request,
+      'pa-message-2'
+    ));
+    const releasePollSendReceipt = vi.fn().mockResolvedValue(true);
+    const deleteMessage = vi.fn().mockResolvedValue(undefined);
+
+    const first = await runEventPollReplacement({
+      context: {
+        services: { call: serviceCall } as never,
+        releasePollSendReceipt
+      },
+      db,
+      operationId: replacement.operationId,
+      deleteMessage,
+      now: new Date('2099-01-01T00:00:00.000Z')
+    });
+
+    expect(first).toMatchObject({ status: 'completed' });
+    expect(serviceCall).toHaveBeenCalledWith(expect.objectContaining({
+      serviceId: POLL_ASSISTANT_LIFECYCLE_SERVICE_ID,
+      method: POLL_ASSISTANT_LIFECYCLE_ENSURE_METHOD,
+      input: expect.objectContaining({
+        sourceIdempotencyKey: `community-events:attendance:${event.id}:2`,
+        presentationOwner: 'source_plugin'
+      })
+    }));
+    const generationTwo = getEvent(db, event.id)!;
+    expect(generationTwo).toMatchObject({
+      pollWaMsgId: 'pa-message-2',
+      pollGeneration: 2,
+      attendanceLifecycle: {
+        owner: 'poll_assistant',
+        generation: 2,
+        sourceIdempotencyKey: `community-events:attendance:${event.id}:2`,
+        pollId: 'pa-poll-2',
+        roundId: 'pa-round-2'
+      }
+    });
+    expect(listVotes(db, event.id)).toEqual([]);
+    expect(releasePollSendReceipt).not.toHaveBeenCalled();
+    expect(deleteMessage).toHaveBeenCalledWith('old-poll');
+
+    const secondReplacement = beginReplacement(db, generationTwo, {
+      operationId: 'replace-2',
+      pollAssistant: true,
+      target: {
+        pollQuestion: 'Sport in Ericeira?',
+        closeAt: '2099-01-04T09:00:00.000Z',
+        startsAt: '2099-01-04T11:00:00.000Z',
+        startsAtUtc: '2099-01-04T11:00:00.000Z',
+        cleanupAt: '2099-01-06T11:00:00.000Z'
+      }
+    });
+    serviceCall.mockImplementation(async (request) => pollAssistantEnsureOutput(
+      request,
+      'pa-message-3'
+    ));
+    await expect(runEventPollReplacement({
+      context: {
+        services: { call: serviceCall } as never,
+        releasePollSendReceipt
+      },
+      db,
+      operationId: secondReplacement.operationId,
+      deleteMessage,
+      now: new Date('2099-01-01T00:01:00.000Z')
+    })).resolves.toMatchObject({ status: 'completed' });
+    expect(getEvent(db, event.id)).toMatchObject({
+      pollWaMsgId: 'pa-message-3',
+      pollGeneration: 3,
+      attendanceLifecycle: {
+        owner: 'poll_assistant',
+        generation: 3,
+        sourceIdempotencyKey: `community-events:attendance:${event.id}:3`,
+        pollId: 'pa-poll-3',
+        roundId: 'pa-round-3'
+      }
+    });
+    expect(serviceCall.mock.calls.every(([request]) =>
+      request.serviceId === POLL_ASSISTANT_LIFECYCLE_SERVICE_ID
+    )).toBe(true);
+  });
+
+  it('recovers an idempotent Poll Assistant replacement after publication is deferred', async () => {
+    const { db } = await eventDatabase();
+    const event = insertOpenEvent(db);
+    const replacement = beginReplacement(db, event, { pollAssistant: true });
+    const serviceCall = vi.fn()
+      .mockImplementationOnce(async (request) => pollAssistantEnsureOutput(request, null, {
+        roundStatus: 'publish_pending'
+      }))
+      .mockImplementationOnce(async (request) => pollAssistantEnsureOutput(request, 'pa-recovered'));
+
+    const pending = await runEventPollReplacement({
+      context: { services: { call: serviceCall } as never },
+      db,
+      operationId: replacement.operationId,
+      deleteMessage: vi.fn().mockResolvedValue(undefined),
+      now: new Date('2099-01-01T00:00:00.000Z')
+    });
+    expect(pending).toMatchObject({
+      status: 'pending',
+      error: 'Poll Assistant replacement publication is still pending.'
+    });
+    expect(getEvent(db, event.id)).toMatchObject({
+      pollWaMsgId: 'old-poll',
+      pollGeneration: 1,
+      attendanceLifecycle: { owner: 'legacy_events' }
+    });
+    expect(getEventPollReplacement(db, replacement.operationId)).toMatchObject({
+      status: 'pending',
+      attendanceLifecycle: {
+        owner: 'poll_assistant',
+        pollId: 'pa-poll-2',
+        roundId: 'pa-round-2'
+      }
+    });
+
+    await expect(runEventPollReplacement({
+      context: { services: { call: serviceCall } as never },
+      db,
+      operationId: replacement.operationId,
+      deleteMessage: vi.fn().mockResolvedValue(undefined),
+      now: new Date('2099-01-01T00:00:05.000Z')
+    })).resolves.toMatchObject({ status: 'completed' });
+    expect(getEvent(db, event.id)).toMatchObject({
+      pollWaMsgId: 'pa-recovered',
+      pollGeneration: 2,
+      attendanceLifecycle: { owner: 'poll_assistant' }
+    });
+    expect(serviceCall.mock.calls.map(([request]) =>
+      (request.input as PollAssistantLifecycleEnsureInput).sourceIdempotencyKey
+    )).toEqual([
+      `community-events:attendance:${event.id}:2`,
+      `community-events:attendance:${event.id}:2`
+    ]);
+  });
+
+  it('keeps the old generation authoritative when Poll Assistant is unavailable', async () => {
+    const { db } = await eventDatabase();
+    const event = insertOpenEvent(db);
+    const replacement = beginReplacement(db, event, { pollAssistant: true });
+
+    const result = await runEventPollReplacement({
+      context: {},
+      db,
+      operationId: replacement.operationId,
+      deleteMessage: vi.fn().mockResolvedValue(undefined),
+      now: new Date('2099-01-01T00:00:00.000Z')
+    });
+
+    expect(result).toMatchObject({
+      status: 'pending',
+      error: 'Poll Assistant lifecycle service is unavailable for replacement publication.'
+    });
+    expect(getEvent(db, event.id)).toMatchObject({
+      pollWaMsgId: 'old-poll',
+      pollGeneration: 1,
+      attendanceLifecycle: { owner: 'legacy_events' }
+    });
+    expect(getEventPollReplacement(db, replacement.operationId)).toMatchObject({
+      status: 'pending',
+      attendanceLifecycle: { owner: 'poll_assistant', generation: 2 }
+    });
+  });
+
+  it('retires a terminal Poll Assistant replacement without swapping or falling back', async () => {
+    const { db } = await eventDatabase();
+    const event = insertOpenEvent(db);
+    const replacement = beginReplacement(db, event, { pollAssistant: true });
+    const deleteMessage = vi.fn().mockResolvedValue(undefined);
+    const serviceCall = vi.fn(async (request: PluginServiceCallInput) =>
+      pollAssistantEnsureOutput(request, 'pa-cancelled-message', {
+        pollStatus: 'cancelled',
+        roundStatus: 'cancelled'
+      }));
+
+    const result = await runEventPollReplacement({
+      context: { services: { call: serviceCall } as never },
+      db,
+      operationId: replacement.operationId,
+      deleteMessage,
+      now: new Date('2099-01-01T00:00:00.000Z')
+    });
+
+    expect(result).toMatchObject({ status: 'aborted', retirementPending: false });
+    expect(getEvent(db, event.id)).toMatchObject({
+      pollWaMsgId: 'old-poll',
+      pollGeneration: 1,
+      attendanceLifecycle: { owner: 'legacy_events' }
+    });
+    expect(getEventPollReplacement(db, replacement.operationId)).toMatchObject({
+      status: 'aborted',
+      newPollWaMsgId: 'pa-cancelled-message',
+      attendanceLifecycle: { owner: 'poll_assistant', generation: 2 }
+    });
+    expect(deleteMessage).toHaveBeenCalledWith('pa-cancelled-message');
+    expect(deleteMessage).not.toHaveBeenCalledWith('old-poll');
+  });
 });
 
 async function eventDatabase() {
@@ -1223,12 +1436,20 @@ function insertOpenEvent(
     pollWaMsgId: 'old-poll',
     pollGeneration: 1,
     pollQuestion: 'Old event?',
-    pollOptions: [{ id: 'going', label: 'Going', responseClassId: 'attending' }],
+    pollOptions: [
+      { id: 'going', label: 'Going', responseClassId: 'attending' },
+      { id: 'not-going', label: 'Not going', responseClassId: 'not-attending' }
+    ],
     responseClasses: [{
       id: 'attending',
       label: 'Attending',
       includeInEventGroup: true,
       includeInAttendanceCount: true
+    }, {
+      id: 'not-attending',
+      label: 'Not attending',
+      includeInEventGroup: false,
+      includeInAttendanceCount: false
     }],
     answers: { place: 'Sintra', style: 'Bouldering' },
     startsAt: '2099-01-02T10:00:00.000Z',
@@ -1265,6 +1486,7 @@ function beginReplacement(
     operationId?: string;
     createdAt?: string;
     target?: Partial<EventPollReplacementTarget>;
+    pollAssistant?: boolean;
   } = {}
 ) {
   const operationId = options.operationId ?? 'replace-1';
@@ -1272,12 +1494,20 @@ function beginReplacement(
     profileLabel: 'Climbing',
     profileRevision: 'revision-2',
     pollQuestion: 'Trad in Cascais?',
-    pollOptions: [{ id: 'going', label: 'Going', responseClassId: 'attending' }],
+    pollOptions: [
+      { id: 'going', label: 'Going', responseClassId: 'attending' },
+      { id: 'not-going', label: 'Not going', responseClassId: 'not-attending' }
+    ],
     responseClasses: [{
       id: 'attending',
       label: 'Attending',
       includeInEventGroup: true,
       includeInAttendanceCount: true
+    }, {
+      id: 'not-attending',
+      label: 'Not attending',
+      includeInEventGroup: false,
+      includeInAttendanceCount: false
     }],
     answers: { place: 'Cascais', style: 'Trad' },
     startsAt: '2099-01-03T11:00:00.000Z',
@@ -1294,6 +1524,17 @@ function beginReplacement(
     allowMultipleAnswers: false,
     ...options.target
   };
+  const attendanceRequest = options.pollAssistant
+    ? eventAttendanceLifecycleRequest({
+        eventId: event.id,
+        generation: event.pollGeneration + 1,
+        groupWid: event.announcementGroupWid ?? event.groupWid!,
+        question: target.pollQuestion,
+        options: target.pollOptions,
+        allowMultipleAnswers: target.allowMultipleAnswers ?? false,
+        closeAt: target.closeAt
+      })
+    : undefined;
   return beginEventPollReplacement(db, {
     operationId,
     eventId: event.id,
@@ -1312,8 +1553,56 @@ function beginReplacement(
       operationId,
       nextPollGeneration: event.pollGeneration + 1
     }),
+    ...(attendanceRequest
+      ? {
+          attendanceLifecycle: {
+            owner: 'poll_assistant' as const,
+            generation: event.pollGeneration + 1,
+            sourceIdempotencyKey: attendanceRequest.sourceIdempotencyKey,
+            request: attendanceRequest
+          }
+        }
+      : {}),
     createdAt: options.createdAt ?? '2099-01-01T00:00:00.000Z'
   });
+}
+
+function pollAssistantEnsureOutput(
+  request: { input?: unknown; actorIdentityId?: string | undefined },
+  pollWaMessageId: string | null,
+  overrides: {
+    pollStatus?: 'active' | 'tie_pending' | 'resolved' | 'cancelled' | 'failed';
+    roundStatus?: 'publish_pending' | 'publishing' | 'open' | 'finalizing' | 'finalized' | 'tie_pending' | 'cancelled' | 'failed';
+  } = {}
+) {
+  const input = request.input as PollAssistantLifecycleEnsureInput;
+  const generation = Number(input.sourceIdempotencyKey.split(':').at(-1));
+  const definition = input.definition;
+  const closesAt = definition.closing.kind === 'deadline'
+    && definition.closing.deadline.mode === 'at'
+    ? definition.closing.deadline.closesAt
+    : null;
+  return {
+    kind: 'created' as const,
+    sourcePluginId: EVENTS_PLUGIN_ID,
+    sourceIdempotencyKey: input.sourceIdempotencyKey,
+    organizerIdentityId: request.actorIdentityId ?? 'identity-editor',
+    groupWid: input.groupWid,
+    pollId: `pa-poll-${generation}`,
+    roundId: `pa-round-${generation}`,
+    pollStatus: overrides.pollStatus ?? 'active',
+    roundStatus: overrides.roundStatus ?? 'open',
+    presentationOwner: input.presentationOwner,
+    question: definition.question,
+    allowMultipleAnswers: definition.purpose === 'measure'
+      && definition.rule.kind === 'distribution'
+      && definition.rule.allowMultipleAnswers,
+    pollWaMessageId,
+    closesAt,
+    options: definition.options.map(({ id, label, ordinal }) => ({ id, label, ordinal })),
+    snapshot: null,
+    snapshotSha256: null
+  };
 }
 
 function pollService(input: {
