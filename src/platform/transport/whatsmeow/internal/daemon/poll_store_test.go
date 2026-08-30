@@ -2019,6 +2019,37 @@ func TestSQLPollRegistryOrdersReceiptsEnrichesSourcesAndReadsImmutableCutoff(t *
 			t.Fatalf("StorePollVote(%q) error = %v", vote.SourceWaMsgID, err)
 		}
 	}
+	if _, err := registry.db.ExecContext(ctx, `
+		UPDATE wabp_poll_votes
+		SET source_wa_msg_id = $3,
+			selected_options_json = $4,
+			selected_option_ids_json = $5,
+			selected_option_names_json = $6,
+			selected_option_numbers_json = $7,
+			interacted_at = $8,
+			received_at = $9,
+			payload_completeness = $10
+		WHERE account_id = $1 AND canonical_message_id = $2 AND voter_wid = 'pedro@lid'
+	`, creation.AccountID, creation.CanonicalMessageID, selected.SourceWaMsgID,
+		mustMarshalJSON(t, selected.SelectedOptions), mustMarshalJSON(t, selected.SelectedOptionIDs),
+		mustMarshalJSON(t, selected.SelectedOptionNames), mustMarshalJSON(t, selected.SelectedOptionNumbers),
+		interaction, interaction.Add(500*time.Millisecond), pollVoteEventCompleteness(selected)); err != nil {
+		t.Fatalf("seed legacy receipt-misordered current vote: %v", err)
+	}
+	if err := registry.migrate(ctx); err != nil {
+		t.Fatalf("reconstruct receipt-ordered current vote: %v", err)
+	}
+	_, reconstructed, _, found, err := registry.ReadVotes(
+		ctx, creation.AccountID, creation.CanonicalMessageID, nil,
+	)
+	if err != nil || !found {
+		t.Fatalf("reconstructed ReadVotes() found=%t error=%v", found, err)
+	}
+	reconstructedPedro := requirePollVoteForVoter(t, reconstructed, "pedro@lid")
+	if reconstructedPedro.SourceWaMsgID != withdrawn.SourceWaMsgID ||
+		len(reconstructedPedro.SelectedOptionIDs) != 0 {
+		t.Fatalf("receipt-ordered current reconstruction = %#v", reconstructedPedro)
+	}
 	legacyInteraction := interaction.Add(2 * time.Second)
 	if _, err := registry.db.ExecContext(ctx, `
 		INSERT INTO wabp_poll_votes (
@@ -2401,6 +2432,15 @@ func performArchiveShadowMutationRequest(
 	response := httptest.NewRecorder()
 	server.Handler().ServeHTTP(response, request)
 	return response
+}
+
+func mustMarshalJSON(t *testing.T, value any) []byte {
+	t.Helper()
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		t.Fatalf("encode JSON fixture: %v", err)
+	}
+	return encoded
 }
 
 func pollCreationMessage(options ...string) *waE2E.Message {

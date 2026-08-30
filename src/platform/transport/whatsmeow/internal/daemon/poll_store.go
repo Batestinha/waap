@@ -230,24 +230,67 @@ func (s *sqlPollRegistry) migrate(ctx context.Context) error {
 				account_id, canonical_message_id, received_at, voter_wid,
 				interacted_at DESC, source_wa_msg_id DESC, revision_id DESC
 			)`,
-		`UPDATE wabp_poll_votes AS current_vote
-			SET received_at = source_history.first_received_at,
-				payload_completeness = GREATEST(
-					current_vote.payload_completeness,
-					source_history.payload_completeness
-				)
-			FROM (
-				SELECT account_id, canonical_message_id, voter_wid, source_wa_msg_id,
-					MIN(received_at) AS first_received_at,
-					MAX(payload_completeness) AS payload_completeness
-				FROM wabp_poll_vote_history
-				GROUP BY account_id, canonical_message_id, voter_wid, source_wa_msg_id
-			) AS source_history
-			WHERE current_vote.account_id = source_history.account_id
-				AND current_vote.canonical_message_id = source_history.canonical_message_id
-				AND current_vote.voter_wid = source_history.voter_wid
-				AND current_vote.source_wa_msg_id = source_history.source_wa_msg_id
-				AND current_vote.received_at IS NULL`,
+		`WITH source_order AS (
+			SELECT account_id, canonical_message_id, voter_wid, source_wa_msg_id,
+				(array_agg(interacted_at ORDER BY received_at, revision_id))[1] AS interacted_at,
+				MIN(received_at) AS received_at
+			FROM wabp_poll_vote_history
+			GROUP BY account_id, canonical_message_id, voter_wid, source_wa_msg_id
+		), source_payload AS (
+			SELECT DISTINCT ON (
+				history.account_id, history.canonical_message_id,
+				history.voter_wid, history.source_wa_msg_id
+			)
+				history.account_id, history.canonical_message_id,
+				history.source_wa_msg_id, history.voter_wid, history.poll_chat_id,
+				history.from_me, history.selected_options_json,
+				history.selected_option_ids_json, history.selected_option_names_json,
+				history.selected_option_numbers_json, source_order.interacted_at,
+				source_order.received_at, history.payload_completeness
+			FROM wabp_poll_vote_history AS history
+			JOIN source_order
+				ON source_order.account_id = history.account_id
+				AND source_order.canonical_message_id = history.canonical_message_id
+				AND source_order.voter_wid = history.voter_wid
+				AND source_order.source_wa_msg_id = history.source_wa_msg_id
+			ORDER BY history.account_id, history.canonical_message_id,
+				history.voter_wid, history.source_wa_msg_id,
+				history.payload_completeness DESC, history.received_at DESC,
+				history.revision_id DESC
+		), latest_votes AS (
+			SELECT DISTINCT ON (account_id, canonical_message_id, voter_wid)
+				account_id, canonical_message_id, source_wa_msg_id, voter_wid,
+				poll_chat_id, from_me, selected_options_json,
+				selected_option_ids_json, selected_option_names_json,
+				selected_option_numbers_json, interacted_at, received_at,
+				payload_completeness
+			FROM source_payload
+			ORDER BY account_id, canonical_message_id, voter_wid,
+				interacted_at DESC, received_at DESC, source_wa_msg_id DESC
+		)
+		INSERT INTO wabp_poll_votes (
+			account_id, canonical_message_id, source_wa_msg_id, voter_wid,
+			poll_chat_id, from_me, selected_options_json, selected_option_ids_json,
+			selected_option_names_json, selected_option_numbers_json, interacted_at,
+			received_at, payload_completeness
+		)
+		SELECT account_id, canonical_message_id, source_wa_msg_id, voter_wid,
+			poll_chat_id, from_me, selected_options_json, selected_option_ids_json,
+			selected_option_names_json, selected_option_numbers_json, interacted_at,
+			received_at, payload_completeness
+		FROM latest_votes
+		ON CONFLICT (account_id, canonical_message_id, voter_wid)
+		DO UPDATE SET
+			source_wa_msg_id = EXCLUDED.source_wa_msg_id,
+			poll_chat_id = EXCLUDED.poll_chat_id,
+			from_me = EXCLUDED.from_me,
+			selected_options_json = EXCLUDED.selected_options_json,
+			selected_option_ids_json = EXCLUDED.selected_option_ids_json,
+			selected_option_names_json = EXCLUDED.selected_option_names_json,
+			selected_option_numbers_json = EXCLUDED.selected_option_numbers_json,
+			interacted_at = EXCLUDED.interacted_at,
+			received_at = EXCLUDED.received_at,
+			payload_completeness = EXCLUDED.payload_completeness`,
 		`CREATE TABLE IF NOT EXISTS wabp_poll_vote_ordering_review (
 			account_id TEXT NOT NULL,
 			canonical_message_id TEXT NOT NULL,
