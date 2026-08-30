@@ -474,6 +474,8 @@ docker compose run --rm operator-console npm run backup:scheduler
 
 The scheduler creates a backup on startup by default, then every `BACKUP_INTERVAL_MINUTES`. It prunes old archives after each successful backup according to `BACKUP_RETENTION_COUNT`. Production deployments should run this script through Docker.
 
+Receipt-ordering corrections for already finalized Community Events polls use the digest-bound, idempotent procedure in [Historical Event Poll Receipt Repair](docs/event-poll-receipt-historical-repair.md).
+
 For restore, stop every account runtime, worker, operator console, backup/cutover job, whatsmeow daemon, browser-profile writer, and Tailscale sidecar that shares the capture epoch. Restore only into empty targets, and restore `platform.pgdump`, `whatsmeow.pgdump`, Redis, every plugin SQLite database, runtime/auth paths, and externally owned Piwigo secret/config files from the same epoch before starting services and running migrations. The executable disposable gate, complete authority inventory, exact restore order, and limits are in [WABP coordinated backup and restore rehearsal](docs/wabp-backup-restore-rehearsal.md).
 
 Run the isolated destroy/restore gate from a clean checkout:
