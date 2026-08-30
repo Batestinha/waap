@@ -55,6 +55,26 @@ describe('Piwigo Gallery callback service token verifier', () => {
   });
 
   it.each([
+    ['authorized-party claim', { client_id: undefined }],
+    ['client-id claim', { azp: undefined }]
+  ])('accepts the dedicated principal from the sole %s', async (_label, claims) => {
+    const fixture = verifierFixture();
+    await expect(fixture.verifier.authenticateAuthorizationHeader(
+      `Bearer ${fixture.token({ claims })}`
+    )).resolves.toMatchObject({
+      clientId: TOPOMARE_PIWIGO_GALLERY_CALLBACK_OIDC_CLIENT_ID,
+      subject: SUBJECT
+    });
+  });
+
+  it('rejects a token without an authorized client claim', async () => {
+    const fixture = verifierFixture();
+    await expect(fixture.verifier.authenticateAuthorizationHeader(
+      `Bearer ${fixture.token({ claims: { azp: undefined, client_id: undefined } })}`
+    )).rejects.toBeInstanceOf(PiwigoGalleryCallbackAuthenticationError);
+  });
+
+  it.each([
     ['algorithm', { header: { alg: 'HS256' } }],
     ['issuer', { claims: { iss: 'https://id.topomare.de/realms/other' } }],
     ['sole audience', { claims: { aud: [TOPOMARE_WABP_GALLERY_CALLBACK_OIDC_AUDIENCE, 'topomare-api'] } }],

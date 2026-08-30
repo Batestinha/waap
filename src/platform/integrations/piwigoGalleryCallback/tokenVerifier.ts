@@ -43,8 +43,8 @@ const jwtClaimsSchema = z.object({
   aud: z.union([z.string(), z.array(z.string())]),
   sub: z.string().min(1).max(160),
   typ: z.literal('Bearer'),
-  azp: z.string(),
-  client_id: z.string(),
+  azp: z.string().min(1).max(255).optional(),
+  client_id: z.string().min(1).max(255).optional(),
   exp: z.number().int().safe().positive(),
   iat: z.number().int().safe().positive(),
   nbf: z.number().int().safe().positive().optional(),
@@ -135,23 +135,30 @@ export class PiwigoGalleryCallbackTokenVerifier {
     }
     if (!verified) throw new Error('invalid JWT signature');
 
-    this.#assertClaims(claims);
+    const clientId = this.#assertClaims(claims);
     return {
       issuer: claims.iss,
       audience: this.#config.audience,
-      clientId: claims.client_id,
+      clientId,
       subject: claims.sub,
       ...(claims.jti ? { tokenId: claims.jti } : {})
     };
   }
 
-  #assertClaims(claims: z.infer<typeof jwtClaimsSchema>): void {
+  #assertClaims(claims: z.infer<typeof jwtClaimsSchema>): string {
     if (claims.iss !== this.#config.issuer) throw new Error('invalid issuer');
     const audiences = typeof claims.aud === 'string' ? [claims.aud] : claims.aud;
     if (audiences.length !== 1 || audiences[0] !== this.#config.audience) {
       throw new Error('invalid audience');
     }
-    if (claims.azp !== this.#config.clientId || claims.client_id !== this.#config.clientId) {
+    if (claims.azp === undefined && claims.client_id === undefined) {
+      throw new Error('missing client principal');
+    }
+    if (claims.azp !== undefined && claims.client_id !== undefined && claims.azp !== claims.client_id) {
+      throw new Error('ambiguous client principal');
+    }
+    const clientId = claims.azp ?? claims.client_id;
+    if (clientId !== this.#config.clientId) {
       throw new Error('invalid client principal');
     }
     if (!UUID_PATTERN.test(claims.sub)) throw new Error('invalid service subject');
@@ -165,6 +172,7 @@ export class PiwigoGalleryCallbackTokenVerifier {
     if (claims.nbf !== undefined && claims.nbf > nowSeconds + CLOCK_TOLERANCE_SECONDS) {
       throw new Error('inactive token');
     }
+    return clientId;
   }
 
   async #verificationKey(kid: string, forceRefresh: boolean): Promise<KeyObject> {
