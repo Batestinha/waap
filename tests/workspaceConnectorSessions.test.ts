@@ -204,7 +204,7 @@ describe('Workspace connector sessions', () => {
       continuationCapabilityId: 'account.registration.v1',
       actions: [{
         kind: 'choice',
-        route: { kind: 'actor_private' },
+        route: { kind: 'actor_private', fallback: 'none' },
         prompt: 'Choose an account path',
         choices: [{ id: 'create', label: 'Create account' }]
       }]
