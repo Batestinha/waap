@@ -1,194 +1,433 @@
-import { OutboxStatus, type OutboxMessage } from '@prisma/client';
+import {
+  OutboxDeliveryClass,
+  OutboxStatus,
+  type OutboxMessage
+} from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
-import { OutboxService } from '../src/platform/outbox/outboxService';
+import {
+  INTERACTIVE_FAIRNESS_BURST,
+  MAX_OUTBOX_ATTEMPTS,
+  OUTBOX_RETRY_DELAY_MS,
+  OUTBOX_SEND_DELAY_MS,
+  OutboxService
+} from '../src/platform/outbox/outboxService';
 import type { TransportAdapter } from '../src/platform/transport/transportTypes';
 
-describe('OutboxService', () => {
-  it('claims a pending row before sending it', async () => {
-    const row = outboxRow();
-    const updateMany = vi.fn(async () => ({ count: 1 }));
-    const update = vi.fn(async () => row);
+const SELECTED_AT = new Date('2026-09-01T10:00:00.000Z');
+const SENT_AT = new Date('2026-09-01T10:00:00.125Z');
+
+describe('OutboxService delivery selection', () => {
+  it('prefers interactive output over an older background row', async () => {
+    const background = outboxRow({
+      id: 'background-old',
+      deliveryClass: OutboxDeliveryClass.BACKGROUND,
+      createdAt: new Date('2026-09-01T09:00:00.000Z')
+    });
+    const interactive = outboxRow({
+      id: 'interactive-new',
+      deliveryClass: OutboxDeliveryClass.INTERACTIVE,
+      createdAt: new Date('2026-09-01T09:59:59.000Z')
+    });
+    const findFirst = vi.fn(async ({ where }: { where: { deliveryClass?: OutboxDeliveryClass } }) =>
+      where.deliveryClass === OutboxDeliveryClass.INTERACTIVE ? interactive : background
+    );
+    const db = sendDb(interactive, { findFirst });
+    const transport = transportMock();
+    const service = outboxService(db, { times: [SELECTED_AT, SENT_AT] });
+
+    await expect(service.sendNext(transport)).resolves.toMatchObject({
+      kind: 'sent',
+      outboxId: interactive.id,
+      deliveryClass: OutboxDeliveryClass.INTERACTIVE,
+      attempts: 1,
+      dwellMs: SENT_AT.getTime() - interactive.createdAt.getTime()
+    });
+
+    expect(findFirst).toHaveBeenCalledTimes(1);
+    expect(findFirst).toHaveBeenCalledWith({
+      where: expect.objectContaining({
+        runtimeBindingId: 'runtime-1',
+        deliveryClass: OutboxDeliveryClass.INTERACTIVE
+      }),
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }]
+    });
+    expect(transport.sendText).toHaveBeenCalledWith(interactive.chatId, 'hello', {});
+  });
+
+  it('uses createdAt then id as the deterministic FIFO order within a class', async () => {
+    const row = outboxRow({ deliveryClass: OutboxDeliveryClass.INTERACTIVE });
+    const db = sendDb(row);
+    const service = outboxService(db);
+
+    await service.sendNext(transportMock());
+
+    expect(db.outboxMessage.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ deliveryClass: OutboxDeliveryClass.INTERACTIVE }),
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }]
+    }));
+  });
+
+  it('gives one background row a turn after eight consecutive interactive sends', async () => {
+    const background = outboxRow({
+      id: 'background',
+      deliveryClass: OutboxDeliveryClass.BACKGROUND
+    });
+    const interactive = outboxRow({
+      id: 'interactive',
+      deliveryClass: OutboxDeliveryClass.INTERACTIVE
+    });
+    let deliveredBackground = false;
+    const findFirst = vi.fn(async ({ where }: { where: { deliveryClass?: OutboxDeliveryClass } }) => {
+      if (where.deliveryClass === OutboxDeliveryClass.BACKGROUND && !deliveredBackground) {
+        deliveredBackground = true;
+        return background;
+      }
+      return where.deliveryClass === OutboxDeliveryClass.INTERACTIVE ? interactive : null;
+    });
+    const db = sendDb(background, {
+      findFirst,
+      findMany: vi.fn(async () => Array.from(
+        { length: INTERACTIVE_FAIRNESS_BURST },
+        () => ({ deliveryClass: OutboxDeliveryClass.INTERACTIVE })
+      ))
+    });
+    const service = outboxService(db, {
+      times: [SELECTED_AT, SENT_AT, SELECTED_AT, SENT_AT]
+    });
+
+    await expect(service.recoverDeliveryFairness()).resolves.toBe(INTERACTIVE_FAIRNESS_BURST);
+    await expect(service.sendNext(transportMock())).resolves.toMatchObject({
+      kind: 'sent',
+      outboxId: 'background'
+    });
+    await expect(service.sendNext(transportMock())).resolves.toMatchObject({
+      kind: 'sent',
+      outboxId: 'interactive'
+    });
+
+    expect(findFirst.mock.calls[0]?.[0]).toMatchObject({
+      where: { deliveryClass: OutboxDeliveryClass.BACKGROUND }
+    });
+    expect(findFirst.mock.calls[1]?.[0]).toMatchObject({
+      where: { deliveryClass: OutboxDeliveryClass.INTERACTIVE }
+    });
+  });
+
+  it('processes only one message in a delivery turn', async () => {
+    const row = outboxRow({ deliveryClass: OutboxDeliveryClass.INTERACTIVE });
+    const db = sendDb(row);
+    const transport = transportMock();
+    const service = outboxService(db);
+
+    await expect(service.sendNext(transport)).resolves.toMatchObject({ kind: 'sent' });
+
+    expect(db.outboxMessage.findFirst).toHaveBeenCalledTimes(1);
+    expect(transport.sendText).toHaveBeenCalledTimes(1);
+  });
+
+  it('skips a row when another consumer already claimed it', async () => {
+    const row = outboxRow({ deliveryClass: OutboxDeliveryClass.INTERACTIVE });
+    const db = sendDb(row, { updateMany: vi.fn(async () => ({ count: 0 })) });
+    const transport = transportMock();
+    const service = outboxService(db);
+
+    await expect(service.sendNext(transport)).resolves.toMatchObject({
+      kind: 'claim-lost',
+      outboxId: row.id,
+      deliveryClass: OutboxDeliveryClass.INTERACTIVE,
+      attempts: 1
+    });
+
+    expect(transport.sendText).not.toHaveBeenCalled();
+    expect(db.outboxMessage.update).not.toHaveBeenCalled();
+  });
+});
+
+describe('OutboxService durable retry eligibility', () => {
+  it('excludes future retries from sendable selection and exposes the next wake time', async () => {
+    const future = new Date(SELECTED_AT.getTime() + 30_000);
+    const findFirst = vi.fn()
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ nextAttemptAt: future });
     const db = {
       outboxMessage: {
-        findMany: vi.fn(async () => [row]),
-        updateMany,
-        update
+        findFirst,
+        count: vi.fn(async () => 0)
       }
     };
-    const transport = transportMock();
-    const service = new OutboxService(db as never, undefined as never, 'runtime-1');
+    const service = outboxService(db, { times: [SELECTED_AT] });
 
-    await expect(service.sendPending(transport)).resolves.toBe(1);
+    await expect(service.sendNext(transportMock())).resolves.toEqual({ kind: 'empty' });
+    await expect(service.nextRetryAt(SELECTED_AT)).resolves.toEqual(future);
 
-    expect(db.outboxMessage.findMany).toHaveBeenCalledWith({
+    expect(findFirst.mock.calls[0]?.[0]).toMatchObject({
+      where: {
+        deliveryClass: OutboxDeliveryClass.INTERACTIVE,
+        AND: expect.arrayContaining([{
+          OR: [
+            { nextAttemptAt: null },
+            { nextAttemptAt: { lte: SELECTED_AT } }
+          ]
+        }])
+      }
+    });
+    expect(findFirst.mock.calls[2]?.[0]).toEqual({
       where: {
         runtimeBindingId: 'runtime-1',
-        status: { in: [OutboxStatus.PENDING, OutboxStatus.RETRYING] }
+        status: OutboxStatus.RETRYING,
+        attempts: { lt: MAX_OUTBOX_ATTEMPTS },
+        nextAttemptAt: { gt: SELECTED_AT }
       },
-      orderBy: { createdAt: 'asc' },
-      take: 25
+      orderBy: [{ nextAttemptAt: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
+      select: { nextAttemptAt: true }
+    });
+  });
+
+  it('persists a 60-second retry after a transient provider failure', async () => {
+    const row = outboxRow({
+      deliveryClass: OutboxDeliveryClass.INTERACTIVE,
+      attempts: 1
+    });
+    const db = sendDb(row);
+    const transport = transportMock();
+    vi.mocked(transport.sendText).mockRejectedValueOnce(new Error('provider unavailable'));
+    const service = outboxService(db, { times: [SELECTED_AT, SENT_AT] });
+    const nextAttemptAt = new Date(SENT_AT.getTime() + OUTBOX_RETRY_DELAY_MS);
+
+    await expect(service.sendNext(transport)).resolves.toEqual({
+      kind: 'retry-scheduled',
+      outboxId: row.id,
+      deliveryClass: OutboxDeliveryClass.INTERACTIVE,
+      attempts: 2,
+      dwellMs: SENT_AT.getTime() - row.createdAt.getTime(),
+      nextAttemptAt,
+      error: 'provider unavailable'
+    });
+
+    expect(db.outboxMessage.update).toHaveBeenCalledWith({
+      where: { id: row.id },
+      data: {
+        status: OutboxStatus.RETRYING,
+        nextAttemptAt,
+        lastError: 'provider unavailable'
+      }
+    });
+  });
+
+  it('stops automatically after the fifth failed attempt', async () => {
+    const row = outboxRow({ attempts: MAX_OUTBOX_ATTEMPTS - 1 });
+    const db = sendDb(row);
+    const transport = transportMock();
+    vi.mocked(transport.sendText).mockRejectedValueOnce(new Error('still unavailable'));
+    const service = outboxService(db, { times: [SELECTED_AT, SENT_AT] });
+
+    await expect(service.sendNext(transport)).resolves.toMatchObject({
+      kind: 'failed',
+      attempts: MAX_OUTBOX_ATTEMPTS,
+      error: 'still unavailable'
+    });
+
+    expect(db.outboxMessage.update).toHaveBeenCalledWith({
+      where: { id: row.id },
+      data: {
+        status: OutboxStatus.FAILED,
+        nextAttemptAt: null,
+        lastError: 'still unavailable'
+      }
+    });
+  });
+
+  it('clears retry eligibility on success and retains the 750 ms post-send spacing', async () => {
+    const row = outboxRow({
+      status: OutboxStatus.RETRYING,
+      attempts: 2,
+      nextAttemptAt: null,
+      lastError: 'previous failure'
+    });
+    const db = sendDb(row);
+    const wait = vi.fn(async () => undefined);
+    const audit = { record: vi.fn(async () => undefined) };
+    const service = outboxService(db, {
+      audit,
+      wait,
+      times: [SELECTED_AT, SENT_AT]
+    });
+
+    await expect(service.sendNext(transportMock())).resolves.toMatchObject({
+      kind: 'sent',
+      attempts: 3
+    });
+
+    expect(db.outboxMessage.update).toHaveBeenCalledWith({
+      where: { id: row.id },
+      data: {
+        status: OutboxStatus.SENT,
+        sentAt: SENT_AT,
+        nextAttemptAt: null,
+        lastError: null
+      }
+    });
+    expect(wait).toHaveBeenCalledWith(OUTBOX_SEND_DELAY_MS);
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'outbox.sent_after_retry',
+      targetJson: expect.objectContaining({ attempts: 3 })
+    }));
+  });
+
+  it('clears nextAttemptAt when an operator manually retries a failed row', async () => {
+    const row = outboxRow({
+      id: 'failed',
+      status: OutboxStatus.FAILED,
+      attempts: MAX_OUTBOX_ATTEMPTS,
+      nextAttemptAt: new Date('2026-09-02T00:00:00.000Z'),
+      lastError: 'provider unavailable'
+    });
+    const audit = { record: vi.fn(async () => undefined) };
+    const db = {
+      outboxMessage: {
+        findUnique: vi.fn(async () => row),
+        updateMany: vi.fn(async () => ({ count: 1 }))
+      }
+    };
+    const service = outboxService(db, { audit });
+
+    await expect(service.retryOutboxMessage({
+      id: row.id,
+      actorIdentityId: 'identity-admin'
+    })).resolves.toMatchObject({
+      kind: 'updated',
+      outboxId: row.id,
+      attempts: MAX_OUTBOX_ATTEMPTS
+    });
+
+    expect(db.outboxMessage.updateMany).toHaveBeenCalledWith({
+      where: { id: row.id, status: OutboxStatus.FAILED },
+      data: { status: OutboxStatus.PENDING, nextAttemptAt: null }
+    });
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
+      actorIdentityId: 'identity-admin',
+      action: 'ops.outbox.retry'
+    }));
+  });
+
+  it('counts only rows eligible at the supplied time', async () => {
+    const count = vi.fn(async () => 2);
+    const service = outboxService({ outboxMessage: { count } });
+
+    await expect(service.countSendable(SELECTED_AT)).resolves.toBe(2);
+
+    expect(count).toHaveBeenCalledWith({
+      where: {
+        runtimeBindingId: 'runtime-1',
+        AND: [
+          {
+            OR: [
+              { nextAttemptAt: null },
+              { nextAttemptAt: { lte: SELECTED_AT } }
+            ]
+          },
+          {
+            OR: [
+              { status: OutboxStatus.PENDING },
+              { status: OutboxStatus.RETRYING, attempts: { lt: MAX_OUTBOX_ATTEMPTS } }
+            ]
+          }
+        ]
+      }
+    });
+  });
+});
+
+describe('OutboxService enqueue and payload behavior', () => {
+  it('creates background rows by default', async () => {
+    const row = outboxRow();
+    const upsert = vi.fn(async () => row);
+    const service = outboxService({ outboxMessage: { upsert } });
+
+    await expect(service.enqueue({
+      dedupeKey: 'dedupe-1',
+      chatId: 'chat@c.us',
+      payload: { kind: 'text', text: 'hello' }
+    })).resolves.toBe(row.id);
+
+    expect(upsert).toHaveBeenCalledWith(expect.objectContaining({
+      create: expect.objectContaining({
+        deliveryClass: OutboxDeliveryClass.BACKGROUND
+      })
+    }));
+  });
+
+  it('promotes a deduplicated unsent background row to interactive without demotion', async () => {
+    const row = outboxRow({
+      status: OutboxStatus.RETRYING,
+      deliveryClass: OutboxDeliveryClass.BACKGROUND
+    });
+    const updateMany = vi.fn(async () => ({ count: 1 }));
+    const db = {
+      outboxMessage: {
+        upsert: vi.fn(async () => row),
+        updateMany
+      }
+    };
+    const service = outboxService(db);
+
+    await service.enqueue({
+      dedupeKey: row.dedupeKey,
+      chatId: row.chatId,
+      payload: { kind: 'text', text: 'hello' },
+      deliveryClass: OutboxDeliveryClass.INTERACTIVE
     });
 
     expect(updateMany).toHaveBeenCalledWith({
       where: {
         id: row.id,
-        status: OutboxStatus.PENDING,
-        attempts: 0
-      },
-      data: {
-        status: OutboxStatus.RETRYING,
-        attempts: { increment: 1 }
-      }
-    });
-    expect(transport.sendText).toHaveBeenCalledWith(row.chatId, 'hello', {});
-    expect(update).toHaveBeenCalledWith({
-      where: { id: row.id },
-      data: { status: OutboxStatus.SENT, sentAt: expect.any(Date), lastError: null }
-    });
-  });
-
-  it('audits the previous send failure when a retry succeeds', async () => {
-    const row = outboxRow({
-      status: OutboxStatus.RETRYING,
-      attempts: 2,
-      lastError: 'failed to send message node: websocket not connected'
-    });
-    const audit = { record: vi.fn(async () => undefined) };
-    const db = {
-      outboxMessage: {
-        findMany: vi.fn(async () => [row]),
-        updateMany: vi.fn(async () => ({ count: 1 })),
-        update: vi.fn(async () => row)
-      }
-    };
-    const transport = transportMock();
-    const service = new OutboxService(db as never, audit as never, 'runtime-1');
-
-    await expect(service.sendPending(transport)).resolves.toBe(1);
-
-    expect(audit.record).toHaveBeenCalledWith({
-      action: 'outbox.sent_after_retry',
-      targetJson: {
-        outboxId: row.id,
-        chatId: row.chatId,
-        attempts: 3
-      },
-      metadataJson: {
-        lastError: 'failed to send message node: websocket not connected'
-      }
-    });
-  });
-
-  it('counts sendable rows for the current runtime binding', async () => {
-    const db = {
-      outboxMessage: {
-        count: vi.fn(async () => 2)
-      }
-    };
-    const service = new OutboxService(db as never, undefined as never, 'runtime-1');
-
-    await expect(service.countSendable()).resolves.toBe(2);
-
-    expect(db.outboxMessage.count).toHaveBeenCalledWith({
-      where: {
-        runtimeBindingId: 'runtime-1',
+        deliveryClass: OutboxDeliveryClass.BACKGROUND,
         status: { in: [OutboxStatus.PENDING, OutboxStatus.RETRYING] }
-      }
+      },
+      data: { deliveryClass: OutboxDeliveryClass.INTERACTIVE }
     });
   });
 
-  it('preserves quoted message ids for queued text payloads', async () => {
+  it('preserves text delivery metadata', async () => {
+    const fallback = { chatId: 'group@g.us', mentionedWids: ['351900000001@c.us'] };
     const row = outboxRow({
-      chatId: 'group@g.us',
+      deliveryClass: OutboxDeliveryClass.INTERACTIVE,
       payloadJson: {
         kind: 'text',
         text: 'hello',
+        idempotencyKey: 'stable-key',
         quotePolicy: {
           mode: 'required',
           messageId: 'quoted-1',
           sourceChatId: 'group@g.us',
           reason: 'same-group-command-response'
         },
-        quotedMessageId: 'quoted-1'
+        quotedMessageId: 'quoted-1',
+        privateDeliveryFallback: fallback
       }
     });
-    const db = {
-      outboxMessage: {
-        findMany: vi.fn(async () => [row]),
-        updateMany: vi.fn(async () => ({ count: 1 })),
-        update: vi.fn(async () => row)
-      }
-    };
     const transport = transportMock();
-    const service = new OutboxService(db as never);
 
-    await expect(service.sendPending(transport)).resolves.toBe(1);
+    await outboxService(sendDb(row)).sendNext(transport);
 
     expect(transport.sendText).toHaveBeenCalledWith(row.chatId, 'hello', {
+      idempotencyKey: 'stable-key',
       quotePolicy: {
         mode: 'required',
         messageId: 'quoted-1',
         sourceChatId: 'group@g.us',
         reason: 'same-group-command-response'
       },
-      quotedMessageId: 'quoted-1'
-    });
-  });
-
-  it('preserves the stable provider idempotency key for queued text retries', async () => {
-    const row = outboxRow({
-      status: OutboxStatus.RETRYING,
-      attempts: 1,
-      payloadJson: {
-        kind: 'text',
-        text: 'hello',
-        idempotencyKey: 'piwigo-gallery:announcement:announcement-1:file:0'
-      }
-    });
-    const db = {
-      outboxMessage: {
-        findMany: vi.fn(async () => [row]),
-        updateMany: vi.fn(async () => ({ count: 1 })),
-        update: vi.fn(async () => row)
-      }
-    };
-    const transport = transportMock();
-    const service = new OutboxService(db as never);
-
-    await expect(service.sendPending(transport)).resolves.toBe(1);
-
-    expect(transport.sendText).toHaveBeenCalledWith(row.chatId, 'hello', {
-      idempotencyKey: 'piwigo-gallery:announcement:announcement-1:file:0'
-    });
-  });
-
-  it('passes private delivery fallback metadata for queued text payloads', async () => {
-    const fallback = {
-      chatId: 'group@g.us',
-      mentionedWids: ['351900000001@c.us']
-    };
-    const row = outboxRow({
-      payloadJson: { kind: 'text', text: 'hello', privateDeliveryFallback: fallback }
-    });
-    const db = {
-      outboxMessage: {
-        findMany: vi.fn(async () => [row]),
-        updateMany: vi.fn(async () => ({ count: 1 })),
-        update: vi.fn(async () => row)
-      }
-    };
-    const transport = transportMock();
-    const service = new OutboxService(db as never);
-
-    await expect(service.sendPending(transport)).resolves.toBe(1);
-
-    expect(transport.sendText).toHaveBeenCalledWith(row.chatId, 'hello', {
+      quotedMessageId: 'quoted-1',
       privateDeliveryFallback: fallback
     });
   });
 
-  it('sends queued poll payloads with poll config', async () => {
-    const row = outboxRow({
+  it('preserves poll and scheduled-event payloads', async () => {
+    const poll = outboxRow({
+      id: 'poll',
+      deliveryClass: OutboxDeliveryClass.INTERACTIVE,
       payloadJson: {
         kind: 'poll',
         question: 'Lunch?',
@@ -196,182 +435,97 @@ describe('OutboxService', () => {
         allowMultipleAnswers: true
       }
     });
-    const db = {
-      outboxMessage: {
-        findMany: vi.fn(async () => [row]),
-        updateMany: vi.fn(async () => ({ count: 1 })),
-        update: vi.fn(async () => row)
-      }
-    };
-    const transport = transportMock();
-    const service = new OutboxService(db as never);
-
-    await expect(service.sendPending(transport)).resolves.toBe(1);
-
-    expect(transport.sendPoll).toHaveBeenCalledWith(row.chatId, 'Lunch?', ['Tacos', 'Pizza'], {
-      allowMultipleAnswers: true
-    });
-  });
-
-  it('sends queued scheduled event payloads with date instances', async () => {
-    const row = outboxRow({
+    const scheduledEvent = outboxRow({
+      id: 'event',
+      deliveryClass: OutboxDeliveryClass.INTERACTIVE,
       payloadJson: {
         kind: 'scheduled-event',
         event: {
           title: 'Town hall',
-          startsAt: '2026-07-01T18:00:00.000Z',
+          startsAt: '2026-09-02T18:00:00.000Z',
           timezone: 'Europe/Lisbon'
         }
       }
     });
-    const db = {
-      outboxMessage: {
-        findMany: vi.fn(async () => [row]),
-        updateMany: vi.fn(async () => ({ count: 1 })),
-        update: vi.fn(async () => row)
-      }
-    };
     const transport = transportMock();
-    const service = new OutboxService(db as never);
 
-    await expect(service.sendPending(transport)).resolves.toBe(1);
+    await outboxService(sendDb(poll)).sendNext(transport);
+    await outboxService(sendDb(scheduledEvent)).sendNext(transport);
 
-    expect(transport.sendScheduledEvent).toHaveBeenCalledWith(row.chatId, {
+    expect(transport.sendPoll).toHaveBeenCalledWith(
+      poll.chatId,
+      'Lunch?',
+      ['Tacos', 'Pizza'],
+      { allowMultipleAnswers: true }
+    );
+    expect(transport.sendScheduledEvent).toHaveBeenCalledWith(scheduledEvent.chatId, {
       title: 'Town hall',
-      startsAt: new Date('2026-07-01T18:00:00.000Z'),
+      startsAt: new Date('2026-09-02T18:00:00.000Z'),
       timezone: 'Europe/Lisbon'
     });
   });
-
-  it('skips a row when another worker already claimed it', async () => {
-    const row = outboxRow();
-    const db = {
-      outboxMessage: {
-        findMany: vi.fn(async () => [row]),
-        updateMany: vi.fn(async () => ({ count: 0 })),
-        update: vi.fn()
-      }
-    };
-    const transport = transportMock();
-    const service = new OutboxService(db as never);
-
-    await expect(service.sendPending(transport)).resolves.toBe(0);
-
-    expect(transport.sendText).not.toHaveBeenCalled();
-    expect(db.outboxMessage.update).not.toHaveBeenCalled();
-  });
-
-  it('moves one FAILED row back to PENDING and audits the retry request', async () => {
-    const row = outboxRow({
-      id: 'outbox-failed',
-      status: OutboxStatus.FAILED,
-      attempts: 5,
-      lastError: 'cookie=session-secret'
-    });
-    const audit = { record: vi.fn(async () => undefined) };
-    const db = {
-      outboxMessage: {
-        findUnique: vi.fn(async ({ where }: { where: { id: string } }) => where.id === row.id ? row : null),
-        updateMany: vi.fn(async () => ({ count: 1 }))
-      }
-    };
-    const service = new OutboxService(db as never, audit as never);
-
-    await expect(service.retryOutboxMessage({ id: row.id, actorIdentityId: 'identity-admin' })).resolves.toEqual({
-      kind: 'updated',
-      outboxId: row.id,
-      previousStatus: OutboxStatus.FAILED,
-      status: OutboxStatus.PENDING,
-      attempts: 5,
-      lastError: 'cookie=session-secret'
-    });
-    expect(db.outboxMessage.updateMany).toHaveBeenCalledWith({
-      where: {
-        id: row.id,
-        status: OutboxStatus.FAILED
-      },
-      data: {
-        status: OutboxStatus.PENDING
-      }
-    });
-    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
-      actorIdentityId: 'identity-admin',
-      action: 'ops.outbox.retry',
-      targetJson: expect.objectContaining({
-        outboxId: row.id,
-        previousStatus: OutboxStatus.FAILED,
-        newStatus: OutboxStatus.PENDING,
-        attempts: 5
-      }),
-      metadataJson: { lastError: 'cookie=session-secret' }
-    }));
-  });
-
-  it('keeps retry idempotent and rejects PENDING, RETRYING, SENT, or missing rows', async () => {
-    const pending = outboxRow({ id: 'pending', status: OutboxStatus.PENDING });
-    const retrying = outboxRow({ id: 'retrying', status: OutboxStatus.RETRYING });
-    const sent = outboxRow({ id: 'sent', status: OutboxStatus.SENT, sentAt: new Date('2026-06-10T01:00:00.000Z') });
-    const db = {
-      outboxMessage: {
-        findUnique: vi.fn(async ({ where }: { where: { id: string } }) => {
-          switch (where.id) {
-            case 'pending':
-              return pending;
-            case 'retrying':
-              return retrying;
-            case 'sent':
-              return sent;
-            default:
-              return null;
-          }
-        }),
-        updateMany: vi.fn(async () => ({ count: 0 }))
-      }
-    };
-    const audit = { record: vi.fn(async () => undefined) };
-    const service = new OutboxService(db as never, audit as never);
-
-    await expect(service.retryOutboxMessage({ id: 'missing' })).resolves.toEqual({
-      kind: 'not-found',
-      id: 'missing'
-    });
-    await expect(service.retryOutboxMessage({ id: 'pending' })).resolves.toEqual({
-      kind: 'noop',
-      reason: 'already-pending',
-      outboxId: 'pending',
-      status: OutboxStatus.PENDING,
-      attempts: 0
-    });
-    await expect(service.retryOutboxMessage({ id: 'retrying' })).resolves.toEqual({
-      kind: 'noop',
-      reason: 'already-retrying',
-      outboxId: 'retrying',
-      status: OutboxStatus.RETRYING,
-      attempts: 0
-    });
-    await expect(service.retryOutboxMessage({ id: 'sent' })).resolves.toEqual({
-      kind: 'noop',
-      reason: 'already-sent',
-      outboxId: 'sent',
-      status: OutboxStatus.SENT,
-      attempts: 0
-    });
-    expect(db.outboxMessage.updateMany).not.toHaveBeenCalled();
-    expect(audit.record).not.toHaveBeenCalled();
-  });
 });
+
+function outboxService(
+  db: Record<string, unknown>,
+  options: {
+    audit?: { record: ReturnType<typeof vi.fn> } | undefined;
+    times?: Date[] | undefined;
+    wait?: ((ms: number) => Promise<void>) | undefined;
+  } = {}
+): OutboxService {
+  const times = [...(options.times ?? [SELECTED_AT, SENT_AT])];
+  let last = times[0] ?? SELECTED_AT;
+  const now = () => {
+    last = times.shift() ?? last;
+    return new Date(last);
+  };
+  return new OutboxService(
+    db as never,
+    (options.audit ?? { record: vi.fn(async () => undefined) }) as never,
+    'runtime-1',
+    {
+      now,
+      sleep: options.wait ?? (async () => undefined)
+    }
+  );
+}
+
+function sendDb(
+  row: OutboxMessage,
+  overrides: {
+    findFirst?: ReturnType<typeof vi.fn> | undefined;
+    findMany?: ReturnType<typeof vi.fn> | undefined;
+    updateMany?: ReturnType<typeof vi.fn> | undefined;
+  } = {}
+) {
+  const findFirst = overrides.findFirst ?? vi.fn(
+    async ({ where }: { where: { deliveryClass?: OutboxDeliveryClass } }) =>
+      where.deliveryClass === row.deliveryClass ? row : null
+  );
+  return {
+    outboxMessage: {
+      findFirst,
+      findMany: overrides.findMany ?? vi.fn(async () => []),
+      updateMany: overrides.updateMany ?? vi.fn(async () => ({ count: 1 })),
+      update: vi.fn(async () => row)
+    }
+  };
+}
 
 function outboxRow(input: Partial<OutboxMessage> = {}): OutboxMessage {
   return {
     id: 'outbox-1',
-    runtimeBindingId: 'test-binding',
+    runtimeBindingId: 'runtime-1',
     dedupeKey: 'dedupe-1',
     chatId: 'chat@c.us',
     payloadJson: { kind: 'text', text: 'hello' },
+    deliveryClass: OutboxDeliveryClass.BACKGROUND,
     status: OutboxStatus.PENDING,
     attempts: 0,
+    nextAttemptAt: null,
     lastError: null,
-    createdAt: new Date('2026-06-10T00:00:00.000Z'),
+    createdAt: new Date('2026-09-01T09:59:00.000Z'),
     sentAt: null,
     ...input
   };

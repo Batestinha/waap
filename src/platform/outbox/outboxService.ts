@@ -1,4 +1,10 @@
-import { OutboxStatus, Prisma, type OutboxMessage, type PrismaClient } from '@prisma/client';
+import {
+  OutboxDeliveryClass,
+  OutboxStatus,
+  Prisma,
+  type OutboxMessage,
+  type PrismaClient
+} from '@prisma/client';
 import type { AuditLogger } from '../audit/auditLog';
 import { PrismaAuditLogger } from '../audit/auditLog';
 import { prisma } from '../db/prisma';
@@ -26,8 +32,51 @@ export interface SerializedScheduledEvent {
   timezone: string;
 }
 
-const OUTBOX_SEND_DELAY_MS = 750;
-const MAX_OUTBOX_ATTEMPTS = 5;
+export const OUTBOX_SEND_DELAY_MS = 750;
+export const OUTBOX_RETRY_DELAY_MS = 60_000;
+export const MAX_OUTBOX_ATTEMPTS = 5;
+export const INTERACTIVE_FAIRNESS_BURST = 8;
+
+export type OutboxDeliveryTurnResult =
+  | { kind: 'empty' }
+  | {
+      kind: 'claim-lost';
+      outboxId: string;
+      deliveryClass: OutboxDeliveryClass;
+      attempts: number;
+      dwellMs: number;
+    }
+  | {
+      kind: 'sent';
+      outboxId: string;
+      deliveryClass: OutboxDeliveryClass;
+      attempts: number;
+      createdAt: Date;
+      sentAt: Date;
+      dwellMs: number;
+    }
+  | {
+      kind: 'retry-scheduled';
+      outboxId: string;
+      deliveryClass: OutboxDeliveryClass;
+      attempts: number;
+      dwellMs: number;
+      nextAttemptAt: Date;
+      error: string;
+    }
+  | {
+      kind: 'failed';
+      outboxId: string;
+      deliveryClass: OutboxDeliveryClass;
+      attempts: number;
+      dwellMs: number;
+      error: string;
+    };
+
+export interface OutboxServiceOptions {
+  now?: (() => Date) | undefined;
+  sleep?: ((ms: number) => Promise<void>) | undefined;
+}
 
 export type OutboxRetryResult =
   | { kind: 'not-found'; id: string }
@@ -49,13 +98,27 @@ export type OutboxRetryResult =
     };
 
 export class OutboxService {
+  private consecutiveInteractiveSends = 0;
+  private readonly now: () => Date;
+  private readonly wait: (ms: number) => Promise<void>;
+
   constructor(
     private readonly db: PrismaClient = prisma,
     private readonly audit: AuditLogger = new PrismaAuditLogger(db),
-    private readonly runtimeBindingId: string = resolveRuntimeBindingId()
-  ) {}
+    private readonly runtimeBindingId: string = resolveRuntimeBindingId(),
+    options: OutboxServiceOptions = {}
+  ) {
+    this.now = options.now ?? (() => new Date());
+    this.wait = options.sleep ?? sleep;
+  }
 
-  async enqueue(input: { dedupeKey: string; chatId: string; payload: OutboxPayload }): Promise<string> {
+  async enqueue(input: {
+    dedupeKey: string;
+    chatId: string;
+    payload: OutboxPayload;
+    deliveryClass?: OutboxDeliveryClass | undefined;
+  }): Promise<string> {
+    const deliveryClass = input.deliveryClass ?? OutboxDeliveryClass.BACKGROUND;
     const row = await this.db.outboxMessage.upsert({
       where: { dedupeKey: input.dedupeKey },
       create: {
@@ -63,88 +126,179 @@ export class OutboxService {
         dedupeKey: input.dedupeKey,
         chatId: input.chatId,
         payloadJson: input.payload as unknown as Prisma.InputJsonValue,
+        deliveryClass,
         status: OutboxStatus.PENDING
       },
       update: {}
     });
+    if (
+      deliveryClass === OutboxDeliveryClass.INTERACTIVE
+      && row.deliveryClass === OutboxDeliveryClass.BACKGROUND
+    ) {
+      await this.db.outboxMessage.updateMany({
+        where: {
+          id: row.id,
+          deliveryClass: OutboxDeliveryClass.BACKGROUND,
+          status: { in: [OutboxStatus.PENDING, OutboxStatus.RETRYING] }
+        },
+        data: {
+          deliveryClass: OutboxDeliveryClass.INTERACTIVE
+        }
+      });
+    }
     return row.id;
   }
 
-  async countSendable(): Promise<number> {
+  async countSendable(now = this.now()): Promise<number> {
     return this.db.outboxMessage.count({
-      where: this.sendableWhere()
+      where: this.sendableWhere(now)
     });
   }
 
-  async sendPending(transport: TransportAdapter, limit = 25): Promise<number> {
+  async nextRetryAt(now = this.now()): Promise<Date | undefined> {
+    const row = await this.db.outboxMessage.findFirst({
+      where: {
+        runtimeBindingId: this.runtimeBindingId,
+        status: OutboxStatus.RETRYING,
+        attempts: { lt: MAX_OUTBOX_ATTEMPTS },
+        nextAttemptAt: { gt: now }
+      },
+      orderBy: [{ nextAttemptAt: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
+      select: { nextAttemptAt: true }
+    });
+    return row?.nextAttemptAt ?? undefined;
+  }
+
+  async recoverDeliveryFairness(): Promise<number> {
     const rows = await this.db.outboxMessage.findMany({
       where: {
-        ...this.sendableWhere()
+        runtimeBindingId: this.runtimeBindingId,
+        status: OutboxStatus.SENT,
+        sentAt: { not: null }
       },
-      orderBy: { createdAt: 'asc' },
-      take: limit
+      orderBy: [{ sentAt: 'desc' }, { id: 'desc' }],
+      take: INTERACTIVE_FAIRNESS_BURST,
+      select: { deliveryClass: true }
     });
-    let sent = 0;
+    this.consecutiveInteractiveSends = 0;
     for (const row of rows) {
-      const claimedAttempts = row.attempts + 1;
-      const claimed = await this.db.outboxMessage.updateMany({
-        where: {
-          id: row.id,
-          status: row.status,
-          attempts: row.attempts
-        },
+      if (row.deliveryClass !== OutboxDeliveryClass.INTERACTIVE) {
+        break;
+      }
+      this.consecutiveInteractiveSends += 1;
+    }
+    return this.consecutiveInteractiveSends;
+  }
+
+  async sendNext(transport: TransportAdapter): Promise<OutboxDeliveryTurnResult> {
+    const selectedAt = this.now();
+    const row = await this.selectNext(selectedAt);
+    if (!row) {
+      return { kind: 'empty' };
+    }
+
+    const claimedAttempts = row.attempts + 1;
+    const claimed = await this.db.outboxMessage.updateMany({
+      where: {
+        id: row.id,
+        status: row.status,
+        attempts: row.attempts,
+        deliveryClass: row.deliveryClass,
+        OR: [
+          { nextAttemptAt: null },
+          { nextAttemptAt: { lte: selectedAt } }
+        ]
+      },
+      data: {
+        status: OutboxStatus.RETRYING,
+        attempts: { increment: 1 },
+        nextAttemptAt: new Date(selectedAt.getTime() + OUTBOX_RETRY_DELAY_MS)
+      }
+    });
+    if (claimed.count !== 1) {
+      return {
+        kind: 'claim-lost',
+        outboxId: row.id,
+        deliveryClass: row.deliveryClass,
+        attempts: claimedAttempts,
+        dwellMs: Math.max(0, selectedAt.getTime() - row.createdAt.getTime())
+      };
+    }
+
+    try {
+      await this.deliver(row, transport);
+      const sentAt = this.now();
+      await this.db.outboxMessage.update({
+        where: { id: row.id },
         data: {
-          status: OutboxStatus.RETRYING,
-          attempts: { increment: 1 }
+          status: OutboxStatus.SENT,
+          sentAt,
+          nextAttemptAt: null,
+          lastError: null
         }
       });
-      if (claimed.count !== 1) {
-        continue;
-      }
-
-      try {
-        const payload = readOutboxPayload(row);
-        if (payload.kind === 'text') {
-          await transport.sendText(row.chatId, payload.text, {
-            ...(payload.idempotencyKey ? { idempotencyKey: payload.idempotencyKey } : {}),
-            ...(payload.quotePolicy ? { quotePolicy: payload.quotePolicy } : {}),
-            ...(payload.quotedMessageId ? { quotedMessageId: payload.quotedMessageId } : {}),
-            ...(payload.privateDeliveryFallback ? { privateDeliveryFallback: payload.privateDeliveryFallback } : {})
-          });
-        } else if (payload.kind === 'poll') {
-          await transport.sendPoll(row.chatId, payload.question, payload.options, {
-            ...(payload.allowMultipleAnswers !== undefined ? { allowMultipleAnswers: payload.allowMultipleAnswers } : {})
-          });
-        } else if (payload.kind === 'scheduled-event') {
-          await transport.sendScheduledEvent(row.chatId, deserializeScheduledEvent(payload.event));
-        }
-        await this.db.outboxMessage.update({
-          where: { id: row.id },
-          data: { status: OutboxStatus.SENT, sentAt: new Date(), lastError: null }
-        });
-        if (row.lastError) {
-          await this.audit.record({
-            action: 'outbox.sent_after_retry',
-            targetJson: {
-              outboxId: row.id,
-              chatId: row.chatId,
-              attempts: claimedAttempts
-            },
-            metadataJson: {
-              lastError: row.lastError
-            }
-          }).catch(() => undefined);
-        }
-        sent += 1;
-        await sleep(OUTBOX_SEND_DELAY_MS);
-      } catch (error) {
-        await this.db.outboxMessage.update({
-          where: { id: row.id },
-          data: {
-            status: claimedAttempts >= MAX_OUTBOX_ATTEMPTS ? OutboxStatus.FAILED : OutboxStatus.RETRYING,
-            lastError: error instanceof Error ? error.message : String(error)
+      if (row.lastError) {
+        await this.audit.record({
+          action: 'outbox.sent_after_retry',
+          targetJson: {
+            outboxId: row.id,
+            chatId: row.chatId,
+            attempts: claimedAttempts
+          },
+          metadataJson: {
+            lastError: row.lastError
           }
-        });
+        }).catch(() => undefined);
+      }
+      this.recordSuccessfulClass(row.deliveryClass);
+      const result: OutboxDeliveryTurnResult = {
+        kind: 'sent',
+        outboxId: row.id,
+        deliveryClass: row.deliveryClass,
+        attempts: claimedAttempts,
+        createdAt: row.createdAt,
+        sentAt,
+        dwellMs: Math.max(0, sentAt.getTime() - row.createdAt.getTime())
+      };
+      await this.wait(OUTBOX_SEND_DELAY_MS);
+      return result;
+    } catch (error) {
+      const failedAt = this.now();
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      const exhausted = claimedAttempts >= MAX_OUTBOX_ATTEMPTS;
+      const nextAttemptAt = exhausted
+        ? undefined
+        : new Date(failedAt.getTime() + OUTBOX_RETRY_DELAY_MS);
+      await this.db.outboxMessage.update({
+        where: { id: row.id },
+        data: {
+          status: exhausted ? OutboxStatus.FAILED : OutboxStatus.RETRYING,
+          nextAttemptAt: nextAttemptAt ?? null,
+          lastError: errorMessage
+        }
+      });
+      const common = {
+        outboxId: row.id,
+        deliveryClass: row.deliveryClass,
+        attempts: claimedAttempts,
+        dwellMs: Math.max(0, failedAt.getTime() - row.createdAt.getTime()),
+        error: errorMessage
+      };
+      return nextAttemptAt
+        ? { kind: 'retry-scheduled', ...common, nextAttemptAt }
+        : { kind: 'failed', ...common };
+    }
+  }
+
+  async sendPending(transport: TransportAdapter, limit = 25): Promise<number> {
+    let sent = 0;
+    for (let turn = 0; turn < limit; turn += 1) {
+      const result = await this.sendNext(transport);
+      if (result.kind === 'empty') {
+        break;
+      }
+      if (result.kind === 'sent') {
+        sent += 1;
       }
     }
     return sent;
@@ -195,7 +349,8 @@ export class OutboxService {
         status: OutboxStatus.FAILED
       },
       data: {
-        status: OutboxStatus.PENDING
+        status: OutboxStatus.PENDING,
+        nextAttemptAt: null
       }
     });
     if (updated.count !== 1) {
@@ -256,13 +411,71 @@ export class OutboxService {
     };
   }
 
-  private sendableWhere(): Prisma.OutboxMessageWhereInput {
+  private async selectNext(now: Date): Promise<OutboxMessage | undefined> {
+    const classOrder = this.consecutiveInteractiveSends >= INTERACTIVE_FAIRNESS_BURST
+      ? [OutboxDeliveryClass.BACKGROUND, OutboxDeliveryClass.INTERACTIVE]
+      : [OutboxDeliveryClass.INTERACTIVE, OutboxDeliveryClass.BACKGROUND];
+    for (const deliveryClass of classOrder) {
+      const row = await this.db.outboxMessage.findFirst({
+        where: this.sendableWhere(now, deliveryClass),
+        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }]
+      });
+      if (row) {
+        return row;
+      }
+    }
+    return undefined;
+  }
+
+  private sendableWhere(now: Date, deliveryClass?: OutboxDeliveryClass): Prisma.OutboxMessageWhereInput {
     return {
       runtimeBindingId: this.runtimeBindingId,
-      status: { in: [OutboxStatus.PENDING, OutboxStatus.RETRYING] }
+      ...(deliveryClass ? { deliveryClass } : {}),
+      AND: [
+        {
+          OR: [
+            { nextAttemptAt: null },
+            { nextAttemptAt: { lte: now } }
+          ]
+        },
+        {
+          OR: [
+            { status: OutboxStatus.PENDING },
+            {
+              status: OutboxStatus.RETRYING,
+              attempts: { lt: MAX_OUTBOX_ATTEMPTS }
+            }
+          ]
+        }
+      ]
     };
   }
 
+  private async deliver(row: OutboxMessage, transport: TransportAdapter): Promise<void> {
+    const payload = readOutboxPayload(row);
+    if (payload.kind === 'text') {
+      await transport.sendText(row.chatId, payload.text, {
+        ...(payload.idempotencyKey ? { idempotencyKey: payload.idempotencyKey } : {}),
+        ...(payload.quotePolicy ? { quotePolicy: payload.quotePolicy } : {}),
+        ...(payload.quotedMessageId ? { quotedMessageId: payload.quotedMessageId } : {}),
+        ...(payload.privateDeliveryFallback ? { privateDeliveryFallback: payload.privateDeliveryFallback } : {})
+      });
+      return;
+    }
+    if (payload.kind === 'poll') {
+      await transport.sendPoll(row.chatId, payload.question, payload.options, {
+        ...(payload.allowMultipleAnswers !== undefined ? { allowMultipleAnswers: payload.allowMultipleAnswers } : {})
+      });
+      return;
+    }
+    await transport.sendScheduledEvent(row.chatId, deserializeScheduledEvent(payload.event));
+  }
+
+  private recordSuccessfulClass(deliveryClass: OutboxDeliveryClass): void {
+    this.consecutiveInteractiveSends = deliveryClass === OutboxDeliveryClass.INTERACTIVE
+      ? Math.min(INTERACTIVE_FAIRNESS_BURST, this.consecutiveInteractiveSends + 1)
+      : 0;
+  }
 }
 
 function readOutboxPayload(row: Pick<OutboxMessage, 'payloadJson'>): OutboxPayload {

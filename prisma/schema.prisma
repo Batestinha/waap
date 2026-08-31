@@ -84,6 +84,11 @@ enum OutboxStatus {
   FAILED
 }
 
+enum OutboxDeliveryClass {
+  INTERACTIVE
+  BACKGROUND
+}
+
 enum JobRecordStatus {
   PENDING
   RUNNING
@@ -1571,17 +1576,20 @@ model ActionRateLimit {
 }
 
 model OutboxMessage {
-  id               String       @id @default(cuid())
+  id               String              @id @default(cuid())
   runtimeBindingId String
-  dedupeKey        String       @unique
+  dedupeKey        String              @unique
   chatId           String
   payloadJson      Json
-  status           OutboxStatus @default(PENDING)
-  attempts         Int          @default(0)
+  deliveryClass    OutboxDeliveryClass @default(BACKGROUND)
+  status           OutboxStatus        @default(PENDING)
+  attempts         Int                 @default(0)
+  nextAttemptAt    DateTime?
   lastError        String?
-  createdAt        DateTime     @default(now())
+  createdAt        DateTime            @default(now())
   sentAt           DateTime?
 
+  @@index([runtimeBindingId, deliveryClass, status, nextAttemptAt, createdAt], map: "OutboxMessage_runtimeBindingId_deliveryClass_status_nextAttempt")
   @@index([runtimeBindingId, status, createdAt])
   @@index([status, createdAt])
   @@index([chatId, createdAt])

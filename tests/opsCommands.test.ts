@@ -1,4 +1,4 @@
-import { OutboxStatus, type OutboxMessage } from '@prisma/client';
+import { OutboxDeliveryClass, OutboxStatus, type OutboxMessage } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
 import { redactAuditValue } from '../src/platform/audit';
 import { I18nService } from '../src/platform/i18n';
@@ -340,8 +340,10 @@ function outboxRow(input: Partial<OutboxMessage> = {}): OutboxMessage {
     dedupeKey: 'dedupe-1',
     chatId: 'chat-1@g.us',
     payloadJson: { kind: 'text', text: 'hello there' },
+    deliveryClass: OutboxDeliveryClass.BACKGROUND,
     status: OutboxStatus.FAILED,
     attempts: 2,
+    nextAttemptAt: null,
     lastError: 'Bearer abc.def.ghi',
     createdAt: new Date('2026-06-11T00:00:00.000Z'),
     sentAt: null,
