@@ -433,6 +433,8 @@ describe('Community Events start-time agreement', () => {
     });
     expect((request.input as PollAssistantEnsurePollInput).definition.options.map((option) => option.id))
       .toEqual(['morning', 'afternoon', 'evening']);
+    expect((request.input as PollAssistantEnsurePollInput).workingHoursTimezone)
+      .toBe('Europe/Lisbon');
     expect((request.input as PollAssistantEnsurePollInput).bypassWorkingHours).toBeUndefined();
     expect(getEventStartTimeAgreement(db, event.id)).toMatchObject({
       status: 'band_open',

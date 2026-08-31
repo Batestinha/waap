@@ -302,7 +302,7 @@ describe('official.poll-assistant ballot mapping and lifecycle', () => {
     const serviceContext = {
       ...runtimeContext(fixture.registry, { queueAdd, auditRecord }),
       enabledFor: vi.fn().mockResolvedValue(true),
-      configFor: vi.fn().mockResolvedValue({ timezone: 'Europe/Lisbon' })
+      configFor: vi.fn().mockResolvedValue({ timezone: 'UTC' })
     };
     const ensure = registerPollAssistantServices(serviceContext as never)[0]!.methods.find(
       (method) => method.name === 'ensurePoll'
@@ -322,6 +322,7 @@ describe('official.poll-assistant ballot mapping and lifecycle', () => {
     const request = {
       groupWid: 'group-1@g.us',
       sourceIdempotencyKey: 'event-round-1',
+      workingHoursTimezone: 'Europe/Lisbon',
       definition
     };
 
