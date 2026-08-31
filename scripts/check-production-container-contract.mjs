@@ -82,7 +82,7 @@ assert.match(productionCompose, /WABP_DOCKER_SOCKET_GID is required for producti
 assert.match(productionCompose, /WABP_RUNTIME_PIWIGO_WABP_CONFIG_DIR is required for production lifecycle access/u);
 assert.match(
   productionCompose,
-  /^\s{6}TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_TRUSTED_NETWORK_BYPASS: "true"$/mu
+  /^\s{6}TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_TRUSTED_NETWORK_BYPASS: \$\{TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_TRUSTED_NETWORK_BYPASS:-true\}$/mu
 );
 assert.match(
   productionCompose,
