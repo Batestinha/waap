@@ -343,6 +343,28 @@ describe('official.poll-assistant ballot mapping and lifecycle', () => {
     );
     await expect(ensure.handler({ ...request, bypassWorkingHours: true }, call as never))
       .rejects.toThrow(/different canonical poll input/i);
+    await expect(ensure.handler({
+      ...request,
+      workingHoursTimezone: 'America/New_York'
+    }, call as never)).rejects.toThrow(/different canonical poll input/i);
+
+    const legacyDefinition = pollDefinitionSchema.parse({ ...definition, id: 'poll-legacy' });
+    const legacyRequest = {
+      groupWid: request.groupWid,
+      sourceIdempotencyKey: 'event-round-legacy',
+      definition: legacyDefinition
+    };
+    await expect(ensure.handler(legacyRequest, call as never)).resolves.toMatchObject({
+      kind: 'created',
+      workingHoursPolicy: { timezone: 'UTC' }
+    });
+    await expect(ensure.handler({
+      ...legacyRequest,
+      workingHoursTimezone: 'Europe/Lisbon'
+    }, call as never)).resolves.toMatchObject({
+      kind: 'existing',
+      workingHoursPolicy: { timezone: 'UTC' }
+    });
 
     const bypassDefinition = pollDefinitionSchema.parse({ ...definition, id: 'poll-bypassed' });
     await expect(ensure.handler({
