@@ -62,11 +62,26 @@ export async function enqueuePluginJob(
     runAt?: Date | undefined;
     delayMs?: number | undefined;
     dedupeKey?: string | undefined;
+    replaceRetainedTerminalJob?: boolean | undefined;
   }
 ): Promise<void> {
   const delay = input.runAt
     ? Math.max(0, input.runAt.getTime() - Date.now())
     : input.delayMs;
+  if (input.replaceRetainedTerminalJob && input.dedupeKey) {
+    const jobId = normalizeBullMqJobId(input.dedupeKey);
+    const retainedJob = await queue.getJob(jobId);
+    if (retainedJob) {
+      const state = await retainedJob.getState();
+      if (state === 'completed' || state === 'failed') {
+        // A concurrent sweep may already have removed or replaced this job.
+        // BullMQ's stable job ID makes the following add idempotent either way.
+        await queue.remove(jobId);
+      } else if (state !== 'unknown') {
+        return;
+      }
+    }
+  }
   await enqueueJob(queue, 'plugin.job', {
     pluginId: input.pluginId,
     jobName: input.jobName,

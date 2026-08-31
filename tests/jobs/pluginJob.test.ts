@@ -34,6 +34,86 @@ describe('plugin jobs', () => {
     );
   });
 
+  it.each(['failed', 'completed'] as const)(
+    'replaces a retained %s plugin job after normalizing its dedupe ID',
+    async (state) => {
+      const retainedJob = { getState: vi.fn().mockResolvedValue(state) };
+      const queue = {
+        getJob: vi.fn().mockResolvedValue(retainedJob),
+        // A zero result reproduces a concurrent remove/replacement race. The
+        // stable add below must still be attempted and remains idempotent.
+        remove: vi.fn().mockResolvedValue(state === 'failed' ? 0 : 1),
+        add: vi.fn().mockResolvedValue(undefined)
+      };
+
+      await enqueuePluginJob(queue as never, {
+        pluginId: 'test.plugin',
+        jobName: 'digest',
+        payload: { ok: true },
+        dedupeKey: 'test:plugin:digest',
+        replaceRetainedTerminalJob: true
+      });
+
+      expect(queue.getJob).toHaveBeenCalledWith('test%3Aplugin%3Adigest');
+      expect(retainedJob.getState).toHaveBeenCalledTimes(1);
+      expect(queue.remove).toHaveBeenCalledWith('test%3Aplugin%3Adigest');
+      expect(queue.add).toHaveBeenCalledWith(
+        'plugin.job',
+        expect.any(Object),
+        expect.objectContaining({ jobId: 'test%3Aplugin%3Adigest' })
+      );
+    }
+  );
+
+  it.each([
+    ['missing', undefined],
+    ['unknown', { getState: vi.fn().mockResolvedValue('unknown') }]
+  ] as const)('enqueues when the retained plugin job is %s', async (_case, retainedJob) => {
+    const queue = {
+      getJob: vi.fn().mockResolvedValue(retainedJob),
+      remove: vi.fn(),
+      add: vi.fn().mockResolvedValue(undefined)
+    };
+
+    await enqueuePluginJob(queue as never, {
+      pluginId: 'test.plugin',
+      jobName: 'digest',
+      payload: { ok: true },
+      dedupeKey: 'test:plugin:digest',
+      replaceRetainedTerminalJob: true
+    });
+
+    expect(queue.remove).not.toHaveBeenCalled();
+    expect(queue.add).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    'waiting',
+    'delayed',
+    'active',
+    'prioritized',
+    'waiting-children'
+  ] as const)('preserves a retained live plugin job in the %s state', async (state) => {
+    const queue = {
+      getJob: vi.fn().mockResolvedValue({
+        getState: vi.fn().mockResolvedValue(state)
+      }),
+      remove: vi.fn(),
+      add: vi.fn()
+    };
+
+    await enqueuePluginJob(queue as never, {
+      pluginId: 'test.plugin',
+      jobName: 'digest',
+      payload: { ok: true },
+      dedupeKey: 'test:plugin:digest',
+      replaceRetainedTerminalJob: true
+    });
+
+    expect(queue.remove).not.toHaveBeenCalled();
+    expect(queue.add).not.toHaveBeenCalled();
+  });
+
   it('dispatches plugin.job to the plugin event dispatcher', async () => {
     const pluginEvents = {
       dispatchPluginJob: vi.fn().mockResolvedValue(undefined)

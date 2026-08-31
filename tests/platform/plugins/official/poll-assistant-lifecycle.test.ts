@@ -708,6 +708,133 @@ describe('official.poll-assistant ballot mapping and lifecycle', () => {
       elector.voterIdentityId)).not.toContain('identity-1');
   });
 
+  it('replaces Bernardo\'s retained failed issuance job without duplicating publication', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(CREATED_AT));
+    const fixture = await openDatabase(roots, registries);
+    createPoll(fixture.db, createInput(privateDefinition('hidden')));
+
+    type QueueState = 'waiting' | 'failed' | 'completed';
+    const retainedJobStates = new Map<string, QueueState>();
+    const queueAdd = vi.fn(async (
+      _queueName: string,
+      _job: { payload: { jobName: string } },
+      options: { jobId?: string | undefined; delay?: number | undefined }
+    ) => {
+      if (options.jobId && !retainedJobStates.has(options.jobId)) {
+        retainedJobStates.set(options.jobId, 'waiting');
+      }
+    });
+    const queueGetJob = vi.fn(async (jobId: string) => retainedJobStates.has(jobId)
+      ? { getState: vi.fn(async () => retainedJobStates.get(jobId) ?? 'unknown') }
+      : undefined);
+    const queueRemove = vi.fn(async (jobId: string) =>
+      retainedJobStates.delete(jobId) ? 1 : 0);
+    const queueContext = runtimeContext(fixture.registry, {
+      queueAdd,
+      queueGetJob,
+      queueRemove,
+      participants: [
+        { wid: '111@s.whatsapp.net', displayName: 'Bernardo', isAdmin: false, isSuperAdmin: false }
+      ]
+    });
+
+    await publishPollRound(queueContext, 'poll-1', 'round-1', () => new Date(CREATED_AT));
+    expect(queueGetJob).not.toHaveBeenCalled();
+
+    const issuance = listPollPrivateIssuancesByRound(fixture.db, 'round-1')[0]!;
+    const initialPrivateJob = queueAdd.mock.calls.find(([, job]) =>
+      job.payload.jobName === 'poll.private-issue');
+    const retainedJobId = initialPrivateJob?.[2].jobId;
+    if (!retainedJobId) {
+      throw new Error('Expected the initial private issuance job to have a stable ID.');
+    }
+    retainedJobStates.set(retainedJobId, 'failed');
+    expect(issuance).toMatchObject({
+      voterIdentityId: 'identity-1',
+      status: 'pending',
+      attempt: 0
+    });
+
+    queueAdd.mockClear();
+    const sweepAt = new Date('2026-08-10T09:00:30.000Z');
+    vi.setSystemTime(sweepAt);
+    await recoverPollAssistantJobs(queueContext, sweepAt);
+
+    expect(queueGetJob).toHaveBeenCalledWith(retainedJobId);
+    expect(queueRemove).toHaveBeenCalledWith(retainedJobId);
+    const replacementJobs = queueAdd.mock.calls.filter(([, job]) =>
+      job.payload.jobName === 'poll.private-issue');
+    expect(replacementJobs).toHaveLength(1);
+    expect(replacementJobs[0]?.[2]).toMatchObject({ jobId: retainedJobId, delay: 0 });
+    expect(listPollPrivateIssuancesByRound(fixture.db, 'round-1')[0]).toMatchObject({
+      status: 'pending',
+      attempt: 0
+    });
+
+    queueAdd.mockClear();
+    await recoverPollAssistantJobs(queueContext, sweepAt);
+    expect(queueAdd.mock.calls.filter(([, job]) =>
+      job.payload.jobName === 'poll.private-issue')).toHaveLength(0);
+
+    const servicesCall = vi.fn(async (request: {
+      method: string;
+      input: { idempotencyKey: string };
+    }) => {
+      if (request.method === 'reconcilePoll') {
+        return { status: 'absent', providerId: 'whatsmeow' };
+      }
+      if (request.method === 'publish') {
+        return {
+          messageId: 'wa-private-bernardo',
+          remoteChatId: '111@s.whatsapp.net',
+          acceptedAt: '2026-08-10T09:00:31.000Z'
+        };
+      }
+      throw new Error(`Unexpected private publication method ${request.method}.`);
+    });
+    const publicationContext = runtimeContext(fixture.registry, {
+      queueAdd,
+      queueGetJob,
+      queueRemove,
+      servicesCall
+    });
+    await publishPrivatePollIssuance(
+      publicationContext,
+      issuance.id,
+      () => new Date('2026-08-10T09:00:31.000Z')
+    );
+    await publishPrivatePollIssuance(
+      publicationContext,
+      issuance.id,
+      () => new Date('2026-08-10T09:00:32.000Z')
+    );
+
+    const reconcileCalls = servicesCall.mock.calls.filter(([request]) =>
+      request.method === 'reconcilePoll');
+    const providerPublishCalls = servicesCall.mock.calls.filter(([request]) =>
+      request.method === 'publish');
+    expect(reconcileCalls).toHaveLength(1);
+    expect(providerPublishCalls).toHaveLength(1);
+    expect(reconcileCalls[0]?.[0].input.idempotencyKey).toBe(issuance.publishIdempotencyKey);
+    expect(providerPublishCalls[0]?.[0].input.idempotencyKey).toBe(issuance.publishIdempotencyKey);
+    expect(listPollPrivateIssuancesByRound(fixture.db, 'round-1')[0]).toMatchObject({
+      status: 'sent',
+      attempt: 1,
+      pollWaMessageId: 'wa-private-bernardo'
+    });
+
+    queueAdd.mockClear();
+    await recoverPollAssistantJobs(
+      publicationContext,
+      new Date('2026-08-10T09:01:00.000Z')
+    );
+    expect(queueAdd.mock.calls.filter(([, job]) =>
+      job.payload.jobName === 'poll.private-issue')).toHaveLength(0);
+    expect(servicesCall.mock.calls.filter(([request]) =>
+      request.method === 'publish')).toHaveLength(1);
+  });
+
   it('recovers rolling electorate joins and leaves from a pre-cutoff provider snapshot', async () => {
     const fixture = await openDatabase(roots, registries);
     createPoll(fixture.db, createInput(privateDefinition('hidden')));
@@ -2384,6 +2511,8 @@ function runtimeContext(
   registry: PluginDatabaseRegistry,
   options: {
     queueAdd?: ReturnType<typeof vi.fn> | undefined;
+    queueGetJob?: ReturnType<typeof vi.fn> | undefined;
+    queueRemove?: ReturnType<typeof vi.fn> | undefined;
     servicesCall?: ReturnType<typeof vi.fn> | undefined;
     readback?: ReturnType<typeof vi.fn> | undefined;
     sendText?: ReturnType<typeof vi.fn> | undefined;
@@ -2437,7 +2566,11 @@ function runtimeContext(
   return {
     pluginId: POLL_ASSISTANT_PLUGIN_ID,
     databases: registry,
-    queue: { add: queueAdd },
+    queue: {
+      add: queueAdd,
+      getJob: options.queueGetJob ?? vi.fn().mockResolvedValue(undefined),
+      remove: options.queueRemove ?? vi.fn().mockResolvedValue(0)
+    },
     services: { call: options.servicesCall ?? vi.fn() },
     getCurrentBotWid: vi.fn().mockResolvedValue('bot@s.whatsapp.net'),
     getGroupParticipants: vi.fn().mockResolvedValue(options.participants ?? []),
