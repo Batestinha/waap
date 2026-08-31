@@ -67,6 +67,13 @@ export class TailscaleAccessService {
   }
 
   async state(): Promise<TailscaleAccessState> {
+    if (!this.config.tailscaleOrigin) {
+      return this.baseState({
+        available: false,
+        running: false,
+        message: 'The legacy Tailscale operator-console alternate is disabled by central authority.'
+      });
+    }
     const [availability, running, logs] = await Promise.all([
       this.serviceAvailability(),
       this.serviceRunning(),
@@ -124,6 +131,9 @@ export class TailscaleAccessService {
   }
 
   async connect(): Promise<TailscaleAccessState> {
+    if (!this.config.tailscaleOrigin) {
+      throw new Error('The legacy Tailscale operator-console alternate is disabled by central authority.');
+    }
     await this.recreateNetworkNamespaceSidecar(SERVICE_NAME);
     const readiness = await this.waitForTailscaleDaemon(SERVICE_NAME);
     if (readiness.status !== 0) {
@@ -238,6 +248,9 @@ export class TailscaleAccessService {
   }
 
   async setStartOnBoot(enabled: boolean): Promise<TailscaleAccessState> {
+    if (enabled && !this.config.tailscaleOrigin) {
+      throw new Error('The legacy Tailscale operator-console alternate is disabled by central authority.');
+    }
     this.persistTailscaleEnv({
       [TAILSCALE_START_ON_BOOT_KEY]: String(enabled),
       [TAILSCALE_RESTART_POLICY_KEY]: enabled ? 'unless-stopped' : 'no'
@@ -248,6 +261,13 @@ export class TailscaleAccessService {
   }
 
   async startOnBootIfEnabled(): Promise<{ enabled: boolean; started: boolean; message: string | null }> {
+    if (!this.config.tailscaleOrigin) {
+      return {
+        enabled: false,
+        started: false,
+        message: 'The legacy Tailscale operator-console alternate is disabled by central authority.'
+      };
+    }
     if (!this.startOnBootEnabled()) {
       return { enabled: false, started: false, message: 'Tailscale sidecar boot start is disabled.' };
     }

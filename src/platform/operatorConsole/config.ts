@@ -43,11 +43,13 @@ const tailscaleOriginSchema = exactHttpsOriginSchema.superRefine((value, context
   }
 });
 
+const optionalTailscaleOriginSchema = z.union([z.literal(''), tailscaleOriginSchema]);
+
 const operatorConsoleEnvSchema = z.object({
   OPERATOR_CONSOLE_HOST: z.string().optional(),
   OPERATOR_CONSOLE_PORT: z.string().optional(),
   TOPOMARE_OPERATOR_CONSOLE_ORIGIN: z.literal(WABP_CONSOLE_CANONICAL_ORIGIN),
-  TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN: tailscaleOriginSchema,
+  TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN: optionalTailscaleOriginSchema,
   TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_TRUSTED_NETWORK_BYPASS: z.string().optional(),
   TOPOMARE_OPERATOR_CONSOLE_OWNER_USER_ID: z.string().uuid(),
   TOPOMARE_OPERATOR_CONSOLE_SESSION_URL: z.literal(OPERATOR_CONSOLE_SESSION_URL),
@@ -91,15 +93,20 @@ export function loadOperatorConsoleConfig(input: {
     throw new Error('The canonical and Tailscale operator-console origins must be distinct.');
   }
 
+  const tailscaleTrustedNetworkBypass = parseBoolean(
+    env.TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_TRUSTED_NETWORK_BYPASS,
+    false
+  );
+  if (!tailscaleOrigin && tailscaleTrustedNetworkBypass) {
+    throw new Error('The Tailscale trusted-network bypass requires an exact alternate origin.');
+  }
+
   return {
     host,
     port,
     publicOrigin,
     tailscaleOrigin,
-    tailscaleTrustedNetworkBypass: parseBoolean(
-      env.TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_TRUSTED_NETWORK_BYPASS,
-      false
-    ),
+    tailscaleTrustedNetworkBypass,
     ownerTopomareUserId: env.TOPOMARE_OPERATOR_CONSOLE_OWNER_USER_ID,
     sessionProjectionUrl: env.TOPOMARE_OPERATOR_CONSOLE_SESSION_URL,
     sessionProjectionTimeoutMs: parsePositiveInt(
@@ -112,7 +119,7 @@ export function loadOperatorConsoleConfig(input: {
     ),
     remoteEnabled: true,
     requireAuth: true,
-    allowedOrigins: [publicOrigin, tailscaleOrigin],
+    allowedOrigins: [publicOrigin, ...(tailscaleOrigin ? [tailscaleOrigin] : [])],
     allowBroadBind,
     maxBodyBytes: parsePositiveInt(rawEnv.OPERATOR_CONSOLE_MAX_BODY_BYTES, 64 * 1024),
     repoRoot: input.repoRoot,

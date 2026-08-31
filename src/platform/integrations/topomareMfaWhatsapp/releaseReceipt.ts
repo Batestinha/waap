@@ -20,26 +20,48 @@ export const TOPOMARE_MFA_RUNTIME_READINESS_PATH =
 export const TOPOMARE_MFA_RUNTIME_READINESS_HOST =
   'wabp-runtime.loopback.topomare.de';
 export const TOPOMARE_MFA_DELIVERY_URL =
-  'https://mfa-delivery.internal.topomare.de:8443/v1/whatsapp/topomare-login-otp';
+  'https://mfa-delivery.internal.topomare.de/v1/whatsapp/topomare-login-otp';
 export const TOPOMARE_PASSWORD_RECOVERY_DELIVERY_URL =
+  'https://mfa-delivery.internal.topomare.de/v1/whatsapp/topomare-password-recovery-otp';
+export const TOPOMARE_LEGACY_MFA_DELIVERY_URL =
+  'https://mfa-delivery.internal.topomare.de:8443/v1/whatsapp/topomare-login-otp';
+export const TOPOMARE_LEGACY_PASSWORD_RECOVERY_DELIVERY_URL =
   'https://mfa-delivery.internal.topomare.de:8443/v1/whatsapp/topomare-password-recovery-otp';
 
 const sha256Schema = z.string().regex(/^[a-f0-9]{64}$/u).refine(
   (value) => !/^0{64}$/u.test(value)
 );
 
+const canonicalDeliveryRoutesSchema = z.tuple([
+  z.object({
+    deliveryUrl: z.literal(TOPOMARE_MFA_DELIVERY_URL),
+    purpose: z.literal('TOPOMARE_LOGIN_OTP'),
+    idempotencyKeyFormat: z.literal('base64url-43')
+  }).strict(),
+  z.object({
+    deliveryUrl: z.literal(TOPOMARE_PASSWORD_RECOVERY_DELIVERY_URL),
+    purpose: z.literal('TOPOMARE_PASSWORD_RECOVERY_OTP'),
+    idempotencyKeyFormat: z.literal('password-recovery-plus-base64url-43')
+  }).strict()
+]);
+
+const legacyDeliveryRoutesSchema = z.tuple([
+  z.object({
+    deliveryUrl: z.literal(TOPOMARE_LEGACY_MFA_DELIVERY_URL),
+    purpose: z.literal('TOPOMARE_LOGIN_OTP'),
+    idempotencyKeyFormat: z.literal('base64url-43')
+  }).strict(),
+  z.object({
+    deliveryUrl: z.literal(TOPOMARE_LEGACY_PASSWORD_RECOVERY_DELIVERY_URL),
+    purpose: z.literal('TOPOMARE_PASSWORD_RECOVERY_OTP'),
+    idempotencyKeyFormat: z.literal('password-recovery-plus-base64url-43')
+  }).strict()
+]);
+
 const componentEvidenceSchema = z.object({
-  deliveryRoutes: z.tuple([
-    z.object({
-      deliveryUrl: z.literal(TOPOMARE_MFA_DELIVERY_URL),
-      purpose: z.literal('TOPOMARE_LOGIN_OTP'),
-      idempotencyKeyFormat: z.literal('base64url-43')
-    }).strict(),
-    z.object({
-      deliveryUrl: z.literal(TOPOMARE_PASSWORD_RECOVERY_DELIVERY_URL),
-      purpose: z.literal('TOPOMARE_PASSWORD_RECOVERY_OTP'),
-      idempotencyKeyFormat: z.literal('password-recovery-plus-base64url-43')
-    }).strict()
+  deliveryRoutes: z.union([
+    canonicalDeliveryRoutesSchema,
+    legacyDeliveryRoutesSchema
   ]),
   requestSchemaVersion: z.literal(2),
   acceptedLocales: z.tuple([z.literal('pt-PT'), z.literal('en')]),

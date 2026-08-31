@@ -37,6 +37,12 @@ EXTERNAL_RECEIPT_TIMESTAMP_RE = re.compile(
     r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z$"
 )
 BARE_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+MFA_LOGIN_PATH = "/v1/whatsapp/topomare-login-otp"
+MFA_PASSWORD_RECOVERY_PATH = "/v1/whatsapp/topomare-password-recovery-otp"
+MFA_DELIVERY_ORIGINS = (
+    "https://mfa-delivery.internal.topomare.de",
+    "https://mfa-delivery.internal.topomare.de:8443",
+)
 MFA_RUNTIME_CONFIG_PLAN_ROOT = Path(
     "/app/backups/topomare-mfa-runtime-config"
 )
@@ -2026,21 +2032,31 @@ def validate_existing_mfa_sender_receipt(
         canonical_json_bytes(configuration)
     ).hexdigest()
     gallery_boundary = piwigo_gallery_upload_boundary_evidence(repo_root)
+    component_evidence = receipt.get("componentEvidence")
+    delivery_routes = (
+        component_evidence.get("deliveryRoutes")
+        if isinstance(component_evidence, dict)
+        else None
+    )
+    delivery_url = (
+        delivery_routes[0].get("deliveryUrl")
+        if isinstance(delivery_routes, list)
+        and len(delivery_routes) == 2
+        and isinstance(delivery_routes[0], dict)
+        else None
+    )
+    if not isinstance(delivery_url, str):
+        fail("Installed Topomare MFA release receipt has invalid delivery routes.")
+    delivery_url = validate_mfa_delivery_url(delivery_url)
     expected_component_evidence = {
         "deliveryRoutes": [
             {
-                "deliveryUrl": validate_mfa_delivery_url(
-                    "https://mfa-delivery.internal.topomare.de:8443"
-                    "/v1/whatsapp/topomare-login-otp"
-                ),
+                "deliveryUrl": delivery_url,
                 "purpose": "TOPOMARE_LOGIN_OTP",
                 "idempotencyKeyFormat": "base64url-43",
             },
             {
-                "deliveryUrl": (
-                    "https://mfa-delivery.internal.topomare.de:8443"
-                    "/v1/whatsapp/topomare-password-recovery-otp"
-                ),
+                "deliveryUrl": mfa_password_recovery_delivery_url(delivery_url),
                 "purpose": "TOPOMARE_PASSWORD_RECOVERY_OTP",
                 "idempotencyKeyFormat": "password-recovery-plus-base64url-43",
             },
@@ -2421,12 +2437,12 @@ def validate_mfa_sender_compose_mounts(
 
 
 def validate_mfa_delivery_url(value: str) -> str:
-    expected = (
-        "https://mfa-delivery.internal.topomare.de:8443"
-        "/v1/whatsapp/topomare-login-otp"
-    )
-    if value != expected:
-        fail(f"Topomare MFA WhatsApp delivery URL must be exactly {expected}.")
+    expected = tuple(f"{origin}{MFA_LOGIN_PATH}" for origin in MFA_DELIVERY_ORIGINS)
+    if value not in expected:
+        fail(
+            "Topomare MFA WhatsApp delivery URL must use exactly the canonical "
+            "443 listener or the retained legacy 8443 rollback listener."
+        )
     try:
         parsed = urlsplit(value)
     except ValueError as error:
@@ -2436,7 +2452,7 @@ def validate_mfa_delivery_url(value: str) -> str:
         or not parsed.hostname
         or parsed.username is not None
         or parsed.password is not None
-        or parsed.path != "/v1/whatsapp/topomare-login-otp"
+        or parsed.path != MFA_LOGIN_PATH
         or parsed.query
         or parsed.fragment
     ):
@@ -2445,6 +2461,11 @@ def validate_mfa_delivery_url(value: str) -> str:
             "with the exact /v1/whatsapp/topomare-login-otp path."
         )
     return value
+
+
+def mfa_password_recovery_delivery_url(delivery_url: str) -> str:
+    normalized = validate_mfa_delivery_url(delivery_url)
+    return f"{normalized.removesuffix(MFA_LOGIN_PATH)}{MFA_PASSWORD_RECOVERY_PATH}"
 
 
 def mfa_sender_receipt_command(args: argparse.Namespace) -> None:
@@ -2513,6 +2534,7 @@ def mfa_sender_receipt_command(args: argparse.Namespace) -> None:
     ).hexdigest()
     gallery_boundary = piwigo_gallery_upload_boundary_evidence(repo_root)
     artifact_sha256 = file_digest.removeprefix("sha256:")
+    delivery_url = validate_mfa_delivery_url(args.delivery_url)
     body: dict[str, Any] = {
         "schemaVersion": 1,
         "kind": "topomare-external-runtime-release",
@@ -2528,15 +2550,12 @@ def mfa_sender_receipt_command(args: argparse.Namespace) -> None:
         "componentEvidence": {
             "deliveryRoutes": [
                 {
-                    "deliveryUrl": validate_mfa_delivery_url(args.delivery_url),
+                    "deliveryUrl": delivery_url,
                     "purpose": "TOPOMARE_LOGIN_OTP",
                     "idempotencyKeyFormat": "base64url-43",
                 },
                 {
-                    "deliveryUrl": (
-                        "https://mfa-delivery.internal.topomare.de:8443"
-                        "/v1/whatsapp/topomare-password-recovery-otp"
-                    ),
+                    "deliveryUrl": mfa_password_recovery_delivery_url(delivery_url),
                     "purpose": "TOPOMARE_PASSWORD_RECOVERY_OTP",
                     "idempotencyKeyFormat": (
                         "password-recovery-plus-base64url-43"

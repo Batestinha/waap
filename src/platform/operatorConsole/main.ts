@@ -52,7 +52,9 @@ async function main(): Promise<void> {
     accountRuntimes.appendLauncherLog(`[tailscale] ${tailscaleBoot.message}`);
   }
   if (config.remoteEnabled) {
-    console.log(`Remote mode is enabled for ${config.publicOrigin} with ${config.tailscaleOrigin} as its alternate.`);
+    console.log(config.tailscaleOrigin
+      ? `Remote mode is enabled for ${config.publicOrigin} with ${config.tailscaleOrigin} as its alternate.`
+      : `Remote mode is enabled for canonical origin ${config.publicOrigin}.`);
   }
 
   let shuttingDown = false;

@@ -764,14 +764,30 @@ test('emits only an exact account-scoped Topomare MFA release receipt and Compos
     whatsAppSessionId: 'session-a'
   }));
 
+  const canonicalReceiptPath = path.join(f.root, 'canonical-runtime-release-receipt.json');
+  await writeMfaEnv(canonicalReceiptPath);
+  const canonical = invoke(f, receiptArgs(
+    canonicalReceiptPath,
+    'https://mfa-delivery.internal.topomare.de/v1/whatsapp/topomare-login-otp'
+  ));
+  assert.equal(canonical.status, 0, canonical.stderr);
+  const canonicalReceipt = JSON.parse(await readFile(canonicalReceiptPath, 'utf8'));
+  assert.deepEqual(
+    canonicalReceipt.componentEvidence.deliveryRoutes.map(({ deliveryUrl }) => deliveryUrl),
+    [
+      'https://mfa-delivery.internal.topomare.de/v1/whatsapp/topomare-login-otp',
+      'https://mfa-delivery.internal.topomare.de/v1/whatsapp/topomare-password-recovery-otp'
+    ]
+  );
+
   const wrongUrlReceipt = path.join(f.root, 'wrong-url-receipt.json');
   await writeMfaEnv(wrongUrlReceipt);
   const wrongUrl = invoke(f, receiptArgs(
     wrongUrlReceipt,
-    'https://mfa-delivery.internal.topomare.de/v1/whatsapp/topomare-login-otp'
+    'https://mfa-delivery.internal.topomare.de:444/v1/whatsapp/topomare-login-otp'
   ));
   assert.notEqual(wrongUrl.status, 0);
-  assert.match(wrongUrl.stderr, /must be exactly/iu);
+  assert.match(wrongUrl.stderr, /must use exactly/iu);
 
   const leakedReceipt = path.join(f.root, 'leaked-receipt.json');
   await writeMfaEnv(leakedReceipt);

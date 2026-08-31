@@ -9,6 +9,8 @@ import {
   type TopomareMfaWhatsappRuntimeConfig
 } from '../src/platform/integrations/topomareMfaWhatsapp/config';
 import {
+  TOPOMARE_LEGACY_MFA_DELIVERY_URL,
+  TOPOMARE_LEGACY_PASSWORD_RECOVERY_DELIVERY_URL,
   TOPOMARE_MFA_DELIVERY_URL,
   TOPOMARE_PASSWORD_RECOVERY_DELIVERY_URL,
   loadTopomareMfaReleaseBinding,
@@ -47,26 +49,34 @@ describe('Topomare MFA WhatsApp artifact-derived release binding', () => {
     expect(fixture.receipt.componentEvidence.deliveryRoutes).toEqual([
       expect.objectContaining({
         deliveryUrl:
-          'https://mfa-delivery.internal.topomare.de:8443/v1/whatsapp/topomare-login-otp',
+          'https://mfa-delivery.internal.topomare.de/v1/whatsapp/topomare-login-otp',
         purpose: 'TOPOMARE_LOGIN_OTP'
       }),
       expect.objectContaining({
         deliveryUrl:
-          'https://mfa-delivery.internal.topomare.de:8443/v1/whatsapp/topomare-password-recovery-otp',
+          'https://mfa-delivery.internal.topomare.de/v1/whatsapp/topomare-password-recovery-otp',
         purpose: 'TOPOMARE_PASSWORD_RECOVERY_OTP'
       })
     ]);
     expect(fixture.receipt.componentEvidence.acceptedLocales).toEqual(['pt-PT', 'en']);
   });
 
-  it('re-reads the mounted receipt and rejects removal or a recomputed alternate host/port', () => {
+  it('retains the exact legacy listener only for a consistent rollback receipt', () => {
+    const fixture = receiptFixture({ deliveryUrl: TOPOMARE_LEGACY_MFA_DELIVERY_URL });
+
+    expect(() => loadTopomareMfaReleaseBinding(fixture.input)).not.toThrow();
+    expect(fixture.receipt.componentEvidence.deliveryRoutes[1].deliveryUrl)
+      .toContain(':8443/');
+  });
+
+  it('re-reads the mounted receipt and rejects removal or another host or port', () => {
     const fixture = receiptFixture();
     const binding = loadTopomareMfaReleaseBinding(fixture.input);
     rmSync(fixture.receiptFile);
     expect(() => binding.readiness()).toThrow(/unavailable, malformed, or unsafe/u);
 
     const alternate = receiptFixture({
-      deliveryUrl: 'https://mfa-delivery.internal.topomare.de/v1/whatsapp/topomare-login-otp'
+      deliveryUrl: 'https://mfa-delivery.internal.topomare.de:444/v1/whatsapp/topomare-login-otp'
     });
     expect(() => loadTopomareMfaReleaseBinding(alternate.input)).toThrow();
   });
@@ -142,7 +152,10 @@ function receiptFixture(options: {
         idempotencyKeyFormat: 'base64url-43'
       },
       {
-        deliveryUrl: TOPOMARE_PASSWORD_RECOVERY_DELIVERY_URL,
+        deliveryUrl: (options.deliveryUrl ?? TOPOMARE_MFA_DELIVERY_URL) ===
+          TOPOMARE_LEGACY_MFA_DELIVERY_URL
+          ? TOPOMARE_LEGACY_PASSWORD_RECOVERY_DELIVERY_URL
+          : TOPOMARE_PASSWORD_RECOVERY_DELIVERY_URL,
         purpose: 'TOPOMARE_PASSWORD_RECOVERY_OTP',
         idempotencyKeyFormat: 'password-recovery-plus-base64url-43'
       }

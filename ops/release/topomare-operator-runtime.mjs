@@ -11,12 +11,17 @@ import {
 } from "node:fs";
 import http from "node:http";
 import { dirname, join } from "node:path";
+import { pathToFileURL } from "node:url";
 
 const MAXIMUM_FILE_BYTES = 64_000_000;
 const SHA256 = /^[a-f0-9]{64}$/u;
 const COMMIT = /^[a-f0-9]{40}$/u;
 const RELEASE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{2,127}$/u;
 const SEMVER = /^[1-9][0-9]*\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9.-]+)?$/u;
+const CANONICAL_ORIGIN = "https://wabp.topomare.de";
+const CANONICAL_REDIRECT_URI = `${CANONICAL_ORIGIN}/api/v1/auth/callback`;
+const SESSION_URL =
+  "http://topomare-central-api:3200/v1/integrations/operator-console/session";
 const HOP_BY_HOP_HEADERS = new Set([
   "connection",
   "keep-alive",
@@ -93,6 +98,104 @@ function json(bytes, label) {
   }
 }
 
+function exactStringList(value, expected, label) {
+  invariant(Array.isArray(value) &&
+    JSON.stringify(value) === JSON.stringify(expected), `${label} is invalid`);
+}
+
+export function validateOperatorRuntimeDocuments(configuration, authority, receipt) {
+  const v2 = configuration?.schemaVersion === 2;
+  exactKeys(configuration, v2 ? [
+    "schemaVersion", "listenOrigin", "upstreamOrigin", "canonicalOrigin",
+    "oidcRedirectUris", "webOrigins", "corsOrigins", "sessionOrigins",
+    "readinessHost", "readinessPath"
+  ] : [
+    "schemaVersion", "listenOrigin", "upstreamOrigin", "canonicalOrigin",
+    "privateOrigin", "readinessHost", "readinessPath"
+  ], "operator configuration");
+  invariant((configuration.schemaVersion === 1 || v2) &&
+    configuration.listenOrigin === "http://127.0.0.1:3214" &&
+    configuration.upstreamOrigin === "http://127.0.0.1:3100" &&
+    configuration.canonicalOrigin === CANONICAL_ORIGIN &&
+    configuration.readinessHost === "operator-runtime.loopback.topomare.de" &&
+    configuration.readinessPath === "/.well-known/topomare-runtime-readiness",
+  "operator configuration contract is invalid");
+  if (v2) {
+    exactStringList(configuration.oidcRedirectUris, [CANONICAL_REDIRECT_URI],
+      "operator OIDC redirect URI set");
+    for (const key of ["webOrigins", "corsOrigins", "sessionOrigins"]) {
+      exactStringList(configuration[key], [CANONICAL_ORIGIN], `operator ${key}`);
+    }
+  } else {
+    invariant(/^https:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)+\.ts\.net$/u
+      .test(configuration.privateOrigin), "operator private origin is invalid");
+  }
+
+  exactKeys(authority, v2 ? [
+    "schemaVersion", "kind", "ownerUserId", "canonicalOrigin", "sessionUrl"
+  ] : [
+    "schemaVersion", "kind", "ownerUserId", "canonicalOrigin", "privateOrigin",
+    "sessionUrl"
+  ], "operator authority");
+  invariant(authority.schemaVersion === configuration.schemaVersion &&
+    authority.kind === "topomare-operator-authority" &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u
+      .test(authority.ownerUserId) &&
+    authority.canonicalOrigin === configuration.canonicalOrigin &&
+    authority.sessionUrl === SESSION_URL &&
+    (v2 || authority.privateOrigin === configuration.privateOrigin),
+  "operator authority contract is invalid");
+
+  exactKeys(receipt, [
+    "schemaVersion", "kind", "component", "releaseId", "sourceCommit", "version",
+    "loopbackOrigin", "readinessHost", "readinessPath", "artifactSha256",
+    "configurationSha256", "componentEvidence", "generatedAt", "receiptSha256"
+  ], "operator receipt");
+  exactKeys(receipt.componentEvidence, v2 ? [
+    "canonicalOrigin", "oidcRedirectUris", "webOrigins", "corsOrigins",
+    "sessionOrigins", "authorityManifestSha256"
+  ] : [
+    "canonicalOrigin", "privateOrigin", "authorityManifestSha256"
+  ], "operator receipt evidence");
+  const { receiptSha256, ...receiptBody } = receipt;
+  invariant(receipt.schemaVersion === configuration.schemaVersion &&
+    receipt.kind === "topomare-external-runtime-release" &&
+    receipt.component === "operator-console" &&
+    RELEASE_ID.test(receipt.releaseId) &&
+    COMMIT.test(receipt.sourceCommit) &&
+    SEMVER.test(receipt.version) &&
+    new Date(receipt.generatedAt).toISOString() === receipt.generatedAt &&
+    receipt.loopbackOrigin === configuration.listenOrigin &&
+    receipt.readinessHost === configuration.readinessHost &&
+    receipt.readinessPath === configuration.readinessPath &&
+    receipt.componentEvidence.canonicalOrigin === configuration.canonicalOrigin &&
+    SHA256.test(receipt.artifactSha256) && !/^0{64}$/u.test(receipt.artifactSha256) &&
+    SHA256.test(receipt.configurationSha256) &&
+    !/^0{64}$/u.test(receipt.configurationSha256) &&
+    SHA256.test(receipt.componentEvidence.authorityManifestSha256) &&
+    !/^0{64}$/u.test(receipt.componentEvidence.authorityManifestSha256) &&
+    SHA256.test(receiptSha256) && receiptSha256 === digest(receiptBody),
+  "operator receipt contract is invalid");
+  if (v2) {
+    for (const key of ["oidcRedirectUris", "webOrigins", "corsOrigins", "sessionOrigins"]) {
+      invariant(JSON.stringify(receipt.componentEvidence[key]) ===
+        JSON.stringify(configuration[key]), `operator receipt ${key} differs from configuration`);
+    }
+  } else {
+    invariant(receipt.componentEvidence.privateOrigin === configuration.privateOrigin,
+      "operator receipt private origin differs from configuration");
+  }
+}
+
+export function allowedOperatorRuntimeHosts(configuration) {
+  return new Set([
+    new URL(configuration.canonicalOrigin).host,
+    ...(configuration.schemaVersion === 1
+      ? [new URL(configuration.privateOrigin).host]
+      : [])
+  ]);
+}
+
 function loadReleaseBinding() {
   const executable = realpathSync(process.argv[1]);
   const releaseDirectory = dirname(executable);
@@ -111,63 +214,13 @@ function loadReleaseBinding() {
   const authority = json(authorityBytes, "operator authority");
   const receipt = json(receiptBytes, "operator receipt");
 
-  exactKeys(configuration, [
-    "schemaVersion", "listenOrigin", "upstreamOrigin", "canonicalOrigin",
-    "privateOrigin", "readinessHost", "readinessPath"
-  ], "operator configuration");
-  invariant(configuration.schemaVersion === 1 &&
-    configuration.listenOrigin === "http://127.0.0.1:3214" &&
-    configuration.upstreamOrigin === "http://127.0.0.1:3100" &&
-    configuration.canonicalOrigin === "https://wabp.topomare.de" &&
-    /^https:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)+\.ts\.net$/u.test(configuration.privateOrigin) &&
-    configuration.readinessHost === "operator-runtime.loopback.topomare.de" &&
-    configuration.readinessPath === "/.well-known/topomare-runtime-readiness",
-  "operator configuration contract is invalid");
-
-  exactKeys(authority, [
-    "schemaVersion", "kind", "ownerUserId", "canonicalOrigin", "privateOrigin",
-    "sessionUrl"
-  ], "operator authority");
-  invariant(authority.schemaVersion === 1 &&
-    authority.kind === "topomare-operator-authority" &&
-    /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u
-      .test(authority.ownerUserId) &&
-    authority.canonicalOrigin === configuration.canonicalOrigin &&
-    authority.privateOrigin === configuration.privateOrigin &&
-    authority.sessionUrl ===
-      "http://topomare-central-api:3200/v1/integrations/operator-console/session",
-  "operator authority contract is invalid");
-
-  exactKeys(receipt, [
-    "schemaVersion", "kind", "component", "releaseId", "sourceCommit", "version",
-    "loopbackOrigin", "readinessHost", "readinessPath", "artifactSha256",
-    "configurationSha256", "componentEvidence", "generatedAt", "receiptSha256"
-  ], "operator receipt");
-  const { receiptSha256, ...receiptBody } = receipt;
-  exactKeys(receipt.componentEvidence, [
-    "canonicalOrigin", "privateOrigin", "authorityManifestSha256"
-  ], "operator receipt evidence");
-  invariant(receipt.schemaVersion === 1 &&
-    receipt.kind === "topomare-external-runtime-release" &&
-    receipt.component === "operator-console" &&
-    RELEASE_ID.test(receipt.releaseId) &&
-    COMMIT.test(receipt.sourceCommit) &&
-    SEMVER.test(receipt.version) &&
-    new Date(receipt.generatedAt).toISOString() === receipt.generatedAt &&
-    receipt.loopbackOrigin === configuration.listenOrigin &&
-    receipt.readinessHost === configuration.readinessHost &&
-    receipt.readinessPath === configuration.readinessPath &&
-    receipt.componentEvidence.canonicalOrigin === configuration.canonicalOrigin &&
-    receipt.componentEvidence.privateOrigin === configuration.privateOrigin &&
-    SHA256.test(receipt.artifactSha256) && !/^0{64}$/u.test(receipt.artifactSha256) &&
-    SHA256.test(receipt.configurationSha256) &&
-    !/^0{64}$/u.test(receipt.configurationSha256) &&
+  validateOperatorRuntimeDocuments(configuration, authority, receipt);
+  invariant(
     receipt.artifactSha256 === createHash("sha256").update(executableBytes).digest("hex") &&
     receipt.configurationSha256 ===
       createHash("sha256").update(configurationBytes).digest("hex") &&
     receipt.componentEvidence.authorityManifestSha256 ===
-      createHash("sha256").update(authorityBytes).digest("hex") &&
-    SHA256.test(receiptSha256) && receiptSha256 === digest(receiptBody),
+      createHash("sha256").update(authorityBytes).digest("hex"),
   "operator receipt does not bind the installed release");
 
   return Object.freeze({ configuration, receipt });
@@ -224,7 +277,8 @@ function probeUpstream(origin) {
   });
 }
 
-const server = http.createServer(async (request, response) => {
+export function startOperatorRuntime() {
+  const server = http.createServer(async (request, response) => {
   try {
     const binding = loadReleaseBinding();
     const host = exactRawHeader(request, "host");
@@ -241,10 +295,7 @@ const server = http.createServer(async (request, response) => {
       response.end(`${JSON.stringify(readinessResponse(binding))}\n`);
       return;
     }
-    const allowedHosts = new Set([
-      new URL(binding.configuration.canonicalOrigin).host,
-      new URL(binding.configuration.privateOrigin).host
-    ]);
+    const allowedHosts = allowedOperatorRuntimeHosts(binding.configuration);
     if (!allowedHosts.has(host)) {
       response.writeHead(404, { "cache-control": "no-store" });
       response.end();
@@ -277,7 +328,13 @@ const server = http.createServer(async (request, response) => {
   }
 });
 
-server.requestTimeout = 20_000;
-server.headersTimeout = 10_000;
-server.keepAliveTimeout = 5_000;
-server.listen(3214, "127.0.0.1");
+  server.requestTimeout = 20_000;
+  server.headersTimeout = 10_000;
+  server.keepAliveTimeout = 5_000;
+  server.listen(3214, "127.0.0.1");
+  return server;
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  startOperatorRuntime();
+}

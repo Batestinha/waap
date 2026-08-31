@@ -44,6 +44,54 @@ describe('tailscale operator-console access', () => {
     expect(commands.length).toBeGreaterThan(0);
   });
 
+  it('supports a canonical-only release with the legacy alternate disabled', async () => {
+    const config = loadOperatorConsoleConfig({
+      repoRoot: makeTempDir(),
+      env: {
+        OPERATOR_CONSOLE_HOST: '127.0.0.1',
+        TOPOMARE_OPERATOR_CONSOLE_ORIGIN: 'https://wabp.topomare.de',
+        TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN: '',
+        TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_TRUSTED_NETWORK_BYPASS: 'false',
+        TOPOMARE_OPERATOR_CONSOLE_OWNER_USER_ID: '018fd3dd-7f55-7c33-b2c7-66c6f7f14d2a',
+        TOPOMARE_OPERATOR_CONSOLE_SESSION_URL: OPERATOR_CONSOLE_SESSION_URL
+      } as NodeJS.ProcessEnv
+    });
+    const runCommand = vi.fn<RunCommand>();
+    const service = new TailscaleAccessService(config, {
+      runCommand,
+      env: { TAILSCALE_OPERATOR_START_ON_BOOT: 'true' } as NodeJS.ProcessEnv
+    });
+
+    expect(config.allowedOrigins).toEqual(['https://wabp.topomare.de']);
+    expect(config.tailscaleOrigin).toBe('');
+    await expect(service.state()).resolves.toMatchObject({
+      available: false,
+      running: false,
+      message: expect.stringContaining('disabled by central authority')
+    });
+    await expect(service.connect()).rejects.toThrow('disabled by central authority');
+    await expect(service.startOnBootIfEnabled()).resolves.toMatchObject({
+      enabled: false,
+      started: false,
+      message: expect.stringContaining('disabled by central authority')
+    });
+    expect(runCommand).not.toHaveBeenCalled();
+  });
+
+  it('rejects a trusted-network bypass without an exact alternate origin', () => {
+    expect(() => loadOperatorConsoleConfig({
+      repoRoot: makeTempDir(),
+      env: {
+        OPERATOR_CONSOLE_HOST: '127.0.0.1',
+        TOPOMARE_OPERATOR_CONSOLE_ORIGIN: 'https://wabp.topomare.de',
+        TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN: '',
+        TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_TRUSTED_NETWORK_BYPASS: 'true',
+        TOPOMARE_OPERATOR_CONSOLE_OWNER_USER_ID: '018fd3dd-7f55-7c33-b2c7-66c6f7f14d2a',
+        TOPOMARE_OPERATOR_CONSOLE_SESSION_URL: OPERATOR_CONSOLE_SESSION_URL
+      } as NodeJS.ProcessEnv
+    })).toThrow('requires an exact alternate origin');
+  });
+
   it('uses the preconfigured Tailscale alternate without mutating the central origin set', async () => {
     const repoRoot = makeTempDir();
     const canonicalOrigin = 'https://wabp.topomare.de';
