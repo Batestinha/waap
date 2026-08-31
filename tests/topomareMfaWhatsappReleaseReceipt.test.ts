@@ -65,7 +65,7 @@ describe('Topomare MFA WhatsApp artifact-derived release binding', () => {
     const fixture = receiptFixture({ deliveryUrl: TOPOMARE_LEGACY_MFA_DELIVERY_URL });
 
     expect(() => loadTopomareMfaReleaseBinding(fixture.input)).not.toThrow();
-    expect(fixture.receipt.componentEvidence.deliveryRoutes[1].deliveryUrl)
+    expect(fixture.receipt.componentEvidence.deliveryRoutes[1]?.deliveryUrl)
       .toContain(':8443/');
   });
 
