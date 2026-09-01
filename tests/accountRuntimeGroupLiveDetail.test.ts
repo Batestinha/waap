@@ -1,0 +1,226 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  OPTIONAL_LIVE_DETAIL_TIMEOUT_MS,
+  REQUIRED_LIVE_DETAIL_TIMEOUT_MS,
+  groupLiveDetail
+} from '../src/runtime/accountRuntime/groupLiveDetail';
+import type {
+  GroupCapabilities,
+  GroupMetadataSnapshot,
+  TransportAdapter,
+  TransportPrivateProbeHealthReport
+} from '../src/platform/transport/transportTypes';
+import { IdentityAddressTestDouble } from './identityAddressTestDouble';
+
+const CHAT_ID = '120363427548927966@g.us';
+const BOT_WID = '351920121402@c.us';
+
+describe('account runtime group live detail', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it.each([
+    {
+      name: 'group',
+      metadata: metadata(),
+      isSuperAdmin: false,
+      controlId: 'group.dismantle'
+    },
+    {
+      name: 'community child group',
+      metadata: metadata({ linkedParent: '120363400000000000@g.us' }),
+      isSuperAdmin: false,
+      controlId: 'group.dismantle'
+    },
+    {
+      name: 'community',
+      metadata: metadata({ isCommunity: true }),
+      isSuperAdmin: true,
+      controlId: 'community.dismantle'
+    }
+  ])('keeps the $name dismantle control usable when optional Web evidence hangs', async ({
+    metadata: liveMetadata,
+    isSuperAdmin,
+    controlId
+  }) => {
+    vi.useFakeTimers();
+    const never = new Promise<never>(() => undefined);
+    const detailPromise = groupLiveDetail({
+      chatId: CHAT_ID,
+      getCachedStatus: async () => null,
+      transport: transport({
+        getGroupMetadataSnapshot: async () => liveMetadata,
+        getGroupParticipants: async () => [{
+          wid: BOT_WID,
+          isAdmin: true,
+          isSuperAdmin
+        }],
+        getKnownContacts: async () => never,
+        getPrivateProbeStatuses: async () => never,
+        canSendGroupHistoryBundle: async () => never
+      }),
+      identities: identities()
+    });
+    let settled = false;
+    void detailPromise.then(() => {
+      settled = true;
+    });
+
+    await vi.advanceTimersByTimeAsync(OPTIONAL_LIVE_DETAIL_TIMEOUT_MS - 1);
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    const detail = await detailPromise;
+
+    expect(detail.liveError).toBeUndefined();
+    expect(detail.liveWarnings).toEqual(expect.arrayContaining([
+      expect.stringContaining('contacts:'),
+      expect.stringContaining('private probes:'),
+      expect.stringContaining('group history sender gate:')
+    ]));
+    expect(controlState(detail, controlId)?.availability).toMatchObject({
+      visible: true,
+      enabled: true
+    });
+    if (controlId === 'group.dismantle') {
+      expect(controlState(detail, 'group.messageHistoryOnAdd')?.availability).toMatchObject({
+        enabled: false,
+        reason: 'WhatsApp group-history sender availability is unavailable for this chat.'
+      });
+    }
+  });
+
+  it('fails closed without inferring an ordinary group when authoritative metadata is missing', async () => {
+    const detail = await groupLiveDetail({
+      chatId: CHAT_ID,
+      getCachedStatus: async () => null,
+      transport: transport({
+        getGroupMetadataSnapshot: async () => metadata({ source: 'not-found' })
+      }),
+      identities: identities()
+    });
+
+    expect(detail.nativeControls).toBeUndefined();
+    expect(detail.liveError).toContain(`metadata: WhatsApp did not return authoritative metadata for ${CHAT_ID}.`);
+  });
+
+  it('fails closed when authoritative participant role evidence is unavailable', async () => {
+    const detail = await groupLiveDetail({
+      chatId: CHAT_ID,
+      getCachedStatus: async () => null,
+      transport: transport({
+        getGroupParticipants: async () => {
+          throw new Error('participant evidence unavailable');
+        }
+      }),
+      identities: identities()
+    });
+
+    expect(detail.nativeControls).toBeUndefined();
+    expect(detail.liveError).toContain('participants: participant evidence unavailable');
+  });
+
+  it('fails closed when stable bot or participant identity resolution fails', async () => {
+    const detail = await groupLiveDetail({
+      chatId: CHAT_ID,
+      getCachedStatus: async () => null,
+      transport: transport(),
+      identities: {
+        resolveStableIdentity: async () => {
+          throw new Error('stable identity store unavailable');
+        }
+      }
+    });
+
+    expect(detail.nativeControls).toBeUndefined();
+    expect(detail.liveError).toContain('stable identity: bot');
+    expect(detail.liveError).toContain('stable identity store unavailable');
+  });
+
+  it('bounds required stable-identity evidence within the shared eight-second deadline', async () => {
+    vi.useFakeTimers();
+    const detailPromise = groupLiveDetail({
+      chatId: CHAT_ID,
+      getCachedStatus: async () => null,
+      transport: transport(),
+      identities: {
+        resolveStableIdentity: async () => new Promise<never>(() => undefined)
+      }
+    });
+    let settled = false;
+    void detailPromise.then(() => {
+      settled = true;
+    });
+
+    await vi.advanceTimersByTimeAsync(REQUIRED_LIVE_DETAIL_TIMEOUT_MS - 1);
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    const detail = await detailPromise;
+
+    expect(detail.nativeControls).toBeUndefined();
+    expect(detail.liveError).toContain('stable identity: live detail evidence timed out after 8000ms');
+  });
+});
+
+function transport(overrides: Partial<TransportAdapter> = {}): TransportAdapter {
+  return {
+    getGroupMetadataSnapshot: async () => metadata(),
+    getGroupParticipants: async () => [{
+      wid: BOT_WID,
+      isAdmin: true,
+      isSuperAdmin: false
+    }],
+    getGroupCapabilities: async () => capabilities(),
+    getKnownContacts: async () => [],
+    getCurrentBotWid: async () => BOT_WID,
+    getPrivateProbeStatuses: async () => privateProbeReport(),
+    canSendGroupHistoryBundle: async () => true,
+    ...overrides
+  } as TransportAdapter;
+}
+
+function identities(): IdentityAddressTestDouble {
+  return new IdentityAddressTestDouble([{
+    wid: BOT_WID,
+    identityId: 'identity:bot'
+  }]);
+}
+
+function metadata(overrides: Partial<GroupMetadataSnapshot> = {}): GroupMetadataSnapshot {
+  return {
+    chatId: CHAT_ID,
+    metadataKeys: [],
+    source: 'whatsmeow.GetGroupInfo',
+    ...overrides
+  };
+}
+
+function capabilities(): GroupCapabilities {
+  return {
+    botIsMember: true,
+    botIsAdmin: true,
+    botIsSuperAdmin: false,
+    canSend: true,
+    canChangeInfo: true,
+    canAddMembers: true,
+    canRemoveMembers: true,
+    canPromoteDemote: true,
+    canDeleteMessages: true,
+    canApproveMembers: true,
+    canManageInvite: true,
+    canSetSubject: true,
+    canSetDescription: true
+  };
+}
+
+function privateProbeReport(): TransportPrivateProbeHealthReport {
+  return {
+    generatedAt: '2026-09-01T00:00:00.000Z',
+    sessionReadyState: 'ready',
+    probes: []
+  };
+}
+
+function controlState(detail: Awaited<ReturnType<typeof groupLiveDetail>>, controlId: string) {
+  return detail.nativeControls?.controls.find((control) => control.descriptor.id === controlId);
+}

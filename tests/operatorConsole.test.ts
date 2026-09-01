@@ -3862,7 +3862,13 @@ describe('operator console', () => {
     expect(app).toContain('memberOptionPathsForNativeControl(control)');
     expect(app).toContain('optionsByPath[path] = options');
     expect(app).toContain('optionFilterProp="label"');
-    expect(app).toContain('Live WhatsApp details are unavailable');
+    expect(app).toContain('Required live WhatsApp evidence is unavailable');
+    expect(app).toContain('Some optional WhatsApp details are unavailable');
+    expect(app).toContain('Loading live WhatsApp details...');
+    expect(app).toContain('description={props.live.liveError}');
+    expect(app).toContain('action={retry}');
+    expect(app).toContain('{ signal: request.signal }');
+    expect(app).not.toContain('Refresh live details to load native WhatsApp controls.');
     expect(app).toContain('Attach scope');
     expect(modules).toContain('Groups & Communities');
     expect(modules).toContain('/api/v1/groups/:chatId/enrollment');

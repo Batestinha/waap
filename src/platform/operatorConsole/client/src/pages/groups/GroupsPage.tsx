@@ -1,5 +1,5 @@
 import type { ReactElement } from 'react';
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, App, Badge, Button, Card, Collapse, Descriptions, Drawer, Empty, Form, Input, Popconfirm, Segmented, Select, Space, Switch, Tabs, Tag, Tooltip, Typography } from 'antd';
 import { GitBranch, Play, Plus, RefreshCw, Settings, ShieldAlert, Trash2 } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
@@ -11,6 +11,7 @@ import { EntityRail, EntityWorkspace, WorkbenchLayout, WorkspaceStack } from '..
 import type { JsonRecord } from '../../components/value';
 import { SchemaValueInput, StringListInput } from '../../components/SchemaForm';
 import type { ControlSchemaMetadata, ControlUiHint } from '../../types';
+import { LatestRequestController } from './latestRequest';
 import { memberDisplayName, memberOptionPathsForNativeControl, memberOptionsForNativeControl, type WidSelectOption } from './memberOptions';
 
 type GroupKind = 'community' | 'announcement' | 'child' | 'standalone' | 'orphan';
@@ -107,6 +108,7 @@ interface LiveDetail {
   contacts?: Array<{ wid: string; identityId: string; displayName?: string }> | undefined;
   botIdentityId?: string | undefined;
   nativeControls?: NativeControlsState | undefined;
+  liveWarnings?: string[] | undefined;
   liveError?: string | undefined;
 }
 
@@ -665,7 +667,15 @@ function NativeControlsPanel(props: {
     .filter((control) => (!included.size || included.has(control.descriptor.section)) && !excluded.has(control.descriptor.section))
     .sort((left, right) => left.descriptor.section.localeCompare(right.descriptor.section) || left.descriptor.order - right.descriptor.order);
   if (!props.nativeControls) {
-    return <Alert type="info" showIcon message="Refresh live details to load native WhatsApp controls." />;
+    return (
+      <Alert
+        type="info"
+        showIcon
+        message={props.live?.liveError
+          ? 'Native controls are unavailable because required live WhatsApp evidence failed.'
+          : 'Loading native WhatsApp controls...'}
+      />
+    );
   }
   if (!controls.length) {
     return <Alert type="info" showIcon message="No native controls apply to this chat section." />;
@@ -1108,25 +1118,53 @@ function GroupDetailWorkspace(props: {
   const [live, setLive] = useState<LiveDetail | null>(null);
   const [loading, setLoading] = useState(false);
   const group = props.selected?.group;
+  const selectedTargetKey = group ? `${props.runtimeBindingId ?? ''}\n${group.chatId}` : '';
+  const groupRef = useRef(group);
+  const targetKeyRef = useRef(selectedTargetKey);
+  const liveRequests = useRef(new LatestRequestController());
+  groupRef.current = group;
+  targetKeyRef.current = selectedTargetKey;
 
-  const loadLive = async () => {
-    if (!group) return;
+  const loadLive = useCallback(async () => {
+    const chatId = groupRef.current?.chatId;
+    if (!chatId) return;
+    const requestTargetKey = `${props.runtimeBindingId ?? ''}\n${chatId}`;
+    const request = liveRequests.current.begin();
+    const isCurrent = () => request.isCurrent() && targetKeyRef.current === requestTargetKey;
     setLoading(true);
     try {
       const params = new URLSearchParams();
       if (props.runtimeBindingId) params.set('runtimeBindingId', props.runtimeBindingId);
-      setLive(await api<LiveDetail>(`/api/v1/groups/${encodeURIComponent(group.chatId)}/live?${params.toString()}`));
+      const query = params.toString();
+      const detail = await api<LiveDetail>(
+        `/api/v1/groups/${encodeURIComponent(chatId)}/live${query ? `?${query}` : ''}`,
+        { signal: request.signal }
+      );
+      if (isCurrent()) {
+        setLive(detail);
+      }
     } catch (error) {
-      setLive({ status: group, participants: [], liveError: errorMessage(error) });
+      if (isCurrent()) {
+        setLive({ status: groupRef.current ?? null, participants: [], liveError: errorMessage(error) });
+      }
     } finally {
-      setLoading(false);
+      if (isCurrent()) {
+        request.finish();
+        setLoading(false);
+      }
     }
-  };
+  }, [props.runtimeBindingId]);
 
   useEffect(() => {
     setLive(null);
-    if (group) void loadLive();
-  }, [group?.chatId, props.runtimeBindingId]);
+    if (group) {
+      void loadLive();
+    } else {
+      liveRequests.current.cancel();
+      setLoading(false);
+    }
+    return () => liveRequests.current.cancel();
+  }, [group?.chatId, loadLive]);
 
   const run = async (work: () => Promise<unknown>, success: string): Promise<unknown | undefined> => {
     try {
@@ -1153,48 +1191,89 @@ function GroupDetailWorkspace(props: {
       emptyDescription="Select a group or community to manage WhatsApp settings, members, scopes, and lifecycle."
     >
       {group ? (
-        <Tabs
-          items={[
-            {
-              key: 'overview',
-              label: 'Overview',
-              children: <OverviewTab group={group} kind={props.selected?.kind ?? 'standalone'} live={live} loading={loading} onRefresh={loadLive} />
-            },
-            {
-              key: 'management',
-              label: 'Management',
-              children: <ManagementTab group={group} kind={props.selected?.kind ?? 'standalone'} runtimeBindingId={props.runtimeBindingId} run={run} />
-            },
-            {
-              key: 'members',
-              label: 'Members',
-              children: <MembersTab group={group} runtimeBindingId={props.runtimeBindingId} live={live} loading={loading} nativeCatalogControls={props.nativeCatalogControls} modal={props.modal} run={run} />
-            },
-            {
-              key: 'settings',
-              label: 'WhatsApp Settings',
-              children: <SettingsTab group={group} runtimeBindingId={props.runtimeBindingId} live={live} nativeCatalogControls={props.nativeCatalogControls} modal={props.modal} run={run} />
-            },
-            {
-              key: 'community',
-              label: 'Community Links',
-              children: <CommunityLinksTab group={group} runtimeBindingId={props.runtimeBindingId} live={live} nativeCatalogControls={props.nativeCatalogControls} modal={props.modal} run={run} />
-            },
-            {
-              key: 'scopes',
-              label: 'Scopes',
-              children: <ScopesTab group={group} scopes={props.scopes} runtimeBindingId={props.runtimeBindingId} run={run} />
-            },
-            {
-              key: 'danger',
-              label: 'Danger Zone',
-              children: <DangerTab group={group} kind={props.selected?.kind ?? 'standalone'} runtimeBindingId={props.runtimeBindingId} live={live} nativeCatalogControls={props.nativeCatalogControls} modal={props.modal} run={run} />
-            }
-          ]}
-        />
+        <WorkspaceStack>
+          <LiveDetailFeedback live={live} loading={loading} onRetry={loadLive} />
+          <Tabs
+            items={[
+              {
+                key: 'overview',
+                label: 'Overview',
+                children: <OverviewTab group={group} kind={props.selected?.kind ?? 'standalone'} live={live} loading={loading} onRefresh={loadLive} />
+              },
+              {
+                key: 'management',
+                label: 'Management',
+                children: <ManagementTab group={group} kind={props.selected?.kind ?? 'standalone'} runtimeBindingId={props.runtimeBindingId} run={run} />
+              },
+              {
+                key: 'members',
+                label: 'Members',
+                children: <MembersTab group={group} runtimeBindingId={props.runtimeBindingId} live={live} loading={loading} nativeCatalogControls={props.nativeCatalogControls} modal={props.modal} run={run} />
+              },
+              {
+                key: 'settings',
+                label: 'WhatsApp Settings',
+                children: <SettingsTab group={group} runtimeBindingId={props.runtimeBindingId} live={live} nativeCatalogControls={props.nativeCatalogControls} modal={props.modal} run={run} />
+              },
+              {
+                key: 'community',
+                label: 'Community Links',
+                children: <CommunityLinksTab group={group} runtimeBindingId={props.runtimeBindingId} live={live} nativeCatalogControls={props.nativeCatalogControls} modal={props.modal} run={run} />
+              },
+              {
+                key: 'scopes',
+                label: 'Scopes',
+                children: <ScopesTab group={group} scopes={props.scopes} runtimeBindingId={props.runtimeBindingId} run={run} />
+              },
+              {
+                key: 'danger',
+                label: 'Danger Zone',
+                children: <DangerTab group={group} kind={props.selected?.kind ?? 'standalone'} runtimeBindingId={props.runtimeBindingId} live={live} nativeCatalogControls={props.nativeCatalogControls} modal={props.modal} run={run} />
+              }
+            ]}
+          />
+        </WorkspaceStack>
       ) : null}
     </EntityWorkspace>
   );
+}
+
+function LiveDetailFeedback(props: {
+  live: LiveDetail | null;
+  loading: boolean;
+  onRetry: () => Promise<void>;
+}): ReactElement | null {
+  if (props.loading) {
+    return <Alert type="info" showIcon message="Loading live WhatsApp details..." />;
+  }
+  const retry = <Button size="small" icon={<RefreshCw size={14} />} onClick={() => void props.onRetry()}>Retry</Button>;
+  if (props.live?.liveError) {
+    return (
+      <Alert
+        type="error"
+        showIcon
+        message="Required live WhatsApp evidence is unavailable"
+        description={props.live.liveError}
+        action={retry}
+      />
+    );
+  }
+  if (props.live?.liveWarnings?.length) {
+    return (
+      <Alert
+        type="warning"
+        showIcon
+        message="Some optional WhatsApp details are unavailable"
+        description={(
+          <ul>
+            {props.live.liveWarnings.map((warning, index) => <li key={`${index}:${warning}`}>{warning}</li>)}
+          </ul>
+        )}
+        action={retry}
+      />
+    );
+  }
+  return null;
 }
 
 function OverviewTab(props: {
@@ -1207,9 +1286,6 @@ function OverviewTab(props: {
   return (
     <Space direction="vertical" size="middle" className="full-width">
       <Button loading={props.loading} icon={<RefreshCw size={15} />} onClick={() => void props.onRefresh()}>Refresh live details</Button>
-      {props.live?.liveError ? (
-        <Alert type="warning" showIcon message="Live WhatsApp details are unavailable" description={props.live.liveError} />
-      ) : null}
       <Descriptions bordered column={1} size="small">
         <Descriptions.Item label="Type">{kindLabel(props.kind)}</Descriptions.Item>
         <Descriptions.Item label="Chat ID">{props.group.chatId}</Descriptions.Item>

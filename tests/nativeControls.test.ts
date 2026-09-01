@@ -335,6 +335,24 @@ describe('native WhatsApp controls', () => {
       enabled: false,
       reason: 'WhatsApp group-history sender is not enabled for this chat.'
     });
+
+    expect(nativeControlAvailability(descriptor!, {
+      targetKind: 'group',
+      role,
+      capabilities: capabilities(),
+      privateProbeStatuses: [{
+        id: 'group.historyBundle.send',
+        risk: 'mutation',
+        modules: ['WAWebSendHistoryBundleAction'],
+        fallback: 'unsupported',
+        status: 'available',
+        lastCheckedAt: '2026-07-03T00:00:00.000Z'
+      }]
+    })).toMatchObject({
+      visible: true,
+      enabled: false,
+      reason: 'WhatsApp group-history sender availability is unavailable for this chat.'
+    });
   });
 
   it('derives current control values from WhatsApp metadata fields', () => {

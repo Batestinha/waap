@@ -708,8 +708,14 @@ export function nativeControlAvailability(descriptor: NativeControlDescriptor, i
       return disabled(descriptor, input.targetKind, `Bot capability missing: ${capability}.`);
     }
   }
-  if (descriptor.id === 'group.messageHistoryOnAdd' && input.targetFeatures?.groupHistoryBundleSend === false) {
-    return disabled(descriptor, input.targetKind, 'WhatsApp group-history sender is not enabled for this chat.');
+  if (descriptor.id === 'group.messageHistoryOnAdd' && input.targetFeatures?.groupHistoryBundleSend !== true) {
+    return disabled(
+      descriptor,
+      input.targetKind,
+      input.targetFeatures?.groupHistoryBundleSend === false
+        ? 'WhatsApp group-history sender is not enabled for this chat.'
+        : 'WhatsApp group-history sender availability is unavailable for this chat.'
+    );
   }
   if (descriptor.implementation !== 'implemented' || !descriptor.runtimeActionId) {
     return disabled(descriptor, input.targetKind, descriptor.unsupportedReason ?? 'Runtime mutation is not implemented yet.');

@@ -39,8 +39,7 @@ import {
   type TransportAdapter,
   type TransportFile,
   type TransportReadyInfo,
-  type TransportStatusSnapshot,
-  type TransportPrivateProbeHealthReport
+  type TransportStatusSnapshot
 } from '../../platform/transport/transportTypes';
 import { CommandRouter } from '../../adminBot/router/commandRouter';
 import { CommandGuard } from '../../adminBot/router/commandGuard';
@@ -102,11 +101,9 @@ import {
   assertNativeControlTargetsExcludeBot,
   nativeControlById,
   nativeControlByRuntimeActionId,
-  nativeControlStates,
-  nativeControlTargetKind,
-  parseNativeControlValue,
-  resolveNativeControlIdentitySnapshot
+  parseNativeControlValue
 } from '../../platform/whatsappControls/nativeControls';
+import { groupLiveDetail } from './groupLiveDetail';
 import { createPluginCommunityOperations } from '../../platform/pluginRuntime/runtime/pluginCommunityOperations';
 import { createPluginDatabaseRegistry } from '../../platform/pluginRuntime/runtime/pluginDatabase';
 import { PluginEventDispatcher } from '../../platform/pluginRuntime/runtime/pluginEventDispatcher';
@@ -3335,7 +3332,6 @@ function isWhatsappWebFeatureProviderNavigationRace(error: unknown): boolean {
 }
 
 const OPERATOR_CONSOLE_ACTOR_WID = 'operator-console@system';
-const LIVE_DETAIL_TIMEOUT_MS = 8000;
 const runtimeGroupChatIdSchema = z.string().trim().regex(/^[^\s@]+@g\.us$/i).transform((value) => value.toLowerCase());
 const runtimeArchiveChatIdSchema = z.string().trim().regex(/^[^\s@]+@(g\.us|c\.us|lid|s\.whatsapp\.net)$/i).transform((value) => value.toLowerCase());
 const runtimeTransportProviderIdSchema = z.string().trim().min(1);
@@ -3587,53 +3583,12 @@ function createRuntimeAdminActions(input: {
         }
         case 'group.liveDetail': {
           const parsed = runtimeActionSchemas.groupChat.parse(body);
-          const errors: string[] = [];
-          const [status, metadata, participants, capabilities, contacts, botWid, privateProbes, groupHistoryBundleSend] = await Promise.all([
-            liveDetailValue('cached status', input.groups.getGroupStatus(parsed.chatId), null, errors),
-            liveDetailValue('metadata', input.transport.getGroupMetadataSnapshot(parsed.chatId), undefined, errors),
-            liveDetailValue('participants', input.transport.getGroupParticipants(parsed.chatId), [], errors),
-            liveDetailValue('capabilities', input.transport.getGroupCapabilities(parsed.chatId), undefined, errors),
-            liveDetailValue('contacts', input.transport.getKnownContacts(), [], errors),
-            liveDetailValue('bot identity', input.transport.getCurrentBotWid(), undefined, errors),
-            liveDetailValue(
-              'private probes',
-              input.transport.getPrivateProbeStatuses
-                ? input.transport.getPrivateProbeStatuses()
-                : Promise.resolve(undefined as TransportPrivateProbeHealthReport | undefined),
-              undefined as TransportPrivateProbeHealthReport | undefined,
-              errors
-            ),
-            liveDetailValue('group history sender gate', input.transport.canSendGroupHistoryBundle(parsed.chatId), undefined, errors)
-          ]);
-          const targetKind = nativeControlTargetKind(metadata);
-          const nativeControlIdentity = await resolveNativeControlIdentitySnapshot({
-            metadata,
-            participants,
-            contacts,
-            botWid,
+          return groupLiveDetail({
+            chatId: parsed.chatId,
+            getCachedStatus: () => input.groups.getGroupStatus(parsed.chatId),
+            transport: input.transport,
             identities: input.identityAddresses
           });
-          errors.push(...nativeControlIdentity.resolutionErrors.map((error) => `stable identity: ${error}`));
-          return {
-            status,
-            metadata,
-            participants: nativeControlIdentity.participants,
-            capabilities,
-            contacts: nativeControlIdentity.contacts,
-            ...(nativeControlIdentity.botIdentityId ? { botIdentityId: nativeControlIdentity.botIdentityId } : {}),
-            nativeControls: nativeControlStates({
-              targetKind,
-              metadata,
-              identity: nativeControlIdentity,
-              capabilities,
-              privateProbeStatuses: privateProbes?.probes,
-              targetFeatures: {
-                groupHistoryBundleSend
-              }
-            }),
-            ...(privateProbes ? { privateProbes } : {}),
-            ...(errors.length ? { liveError: liveDetailErrorMessage(errors) } : {})
-          };
         }
         case 'group.create': {
           const parsed = runtimeActionSchemas.groupCreate.parse(body);
@@ -4453,41 +4408,6 @@ async function boundOwnerIdentityId(owners: OwnerManager): Promise<string> {
     throw httpError(409, 'No bound owner is available for this runtime action.');
   }
   return ownerIdentityId;
-}
-
-async function liveDetailValue<T>(label: string, promise: Promise<T>, fallback: T, errors: string[]): Promise<T> {
-  try {
-    return await withLiveDetailTimeout(promise);
-  } catch (error) {
-    errors.push(`${label}: ${runtimeErrorMessage(error)}`);
-    return fallback;
-  }
-}
-
-function withLiveDetailTimeout<T>(promise: Promise<T>): Promise<T> {
-  let timeout: ReturnType<typeof setTimeout> | undefined;
-  return new Promise<T>((resolve, reject) => {
-    timeout = setTimeout(() => {
-      reject(new Error('WhatsApp runtime is not ready or live detail timed out after ' + LIVE_DETAIL_TIMEOUT_MS + 'ms.'));
-    }, LIVE_DETAIL_TIMEOUT_MS);
-    promise.then(resolve, reject).finally(() => {
-      if (timeout) {
-        clearTimeout(timeout);
-      }
-    });
-  });
-}
-
-function liveDetailErrorMessage(errors: string[]): string {
-  const detail = errors.join('; ');
-  if (isWhatsappRuntimeNotReadyError(detail)) {
-    return 'WhatsApp runtime is not ready or linked. Re-link the WhatsApp session or wait for the runtime to become ready, then refresh live details.';
-  }
-  return detail;
-}
-
-function isWhatsappRuntimeNotReadyError(message: string): boolean {
-  return /Cannot read properties of undefined \(reading 'getChat'\)|not ready|not linked|Session closed|Target closed|Protocol error/i.test(message);
 }
 
 async function executeNativeControlMutation(
