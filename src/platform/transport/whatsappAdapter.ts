@@ -580,7 +580,9 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     attempt: WebClientStartAttempt,
     operation: string
   ): Promise<void> {
-    const results = await Promise.allSettled([...attempt.clients].map((client) => client.destroy()));
+    const results = await Promise.allSettled(
+      [...attempt.clients].map((client) => Promise.resolve().then(() => client.destroy()))
+    );
     for (const result of results) {
       if (result.status === 'rejected') {
         this.recordRawError(operation, result.reason, undefined, 'debug');

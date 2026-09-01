@@ -869,6 +869,48 @@ describe('WhatsappWebJsAdapter', () => {
     }
   });
 
+  it('contains synchronous client-destroy failures during timed-out startup cleanup', async () => {
+    vi.useFakeTimers();
+    let releaseFirstInitialization!: () => void;
+    const firstInitialization = new Promise<void>((resolve) => {
+      releaseFirstInitialization = resolve;
+    });
+    const firstClient = new FakeWhatsappClient();
+    firstClient.initializeGate = firstInitialization;
+    const synchronousDestroy = vi.fn((): Promise<void> => {
+      throw new Error('synchronous destroy failure');
+    });
+    firstClient.destroy = synchronousDestroy;
+    const secondClient = new FakeWhatsappClient();
+    const createClient = vi.fn()
+      .mockReturnValueOnce(firstClient)
+      .mockReturnValueOnce(secondClient);
+    const adapter = new WhatsappWebJsAdapter({
+      WA_WEB_FEATURE_START_TIMEOUT_MS: 10_000
+    } as AppConfig, { createClient });
+
+    try {
+      const firstStart = adapter.start({});
+      const firstStartRejection = expect(firstStart).rejects.toMatchObject({
+        name: 'TransportProviderUnavailableError',
+        providerId: 'web'
+      });
+      await vi.advanceTimersByTimeAsync(10_000);
+
+      await firstStartRejection;
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(synchronousDestroy).toHaveBeenCalled();
+      await expect(adapter.start({})).resolves.toBeUndefined();
+    } finally {
+      releaseFirstInitialization();
+      await Promise.resolve();
+      await Promise.resolve();
+      await adapter.stop();
+      vi.useRealTimers();
+    }
+  });
+
   it('normalizes outgoing self messages as sent by the current WhatsApp session', async () => {
     fake.client = new FakeWhatsappClient();
     const adapter = new WhatsappWebJsAdapter({} as AppConfig);
