@@ -20,6 +20,48 @@ describe('account runtime group live detail', () => {
     vi.useRealTimers();
   });
 
+  it('finishes required evidence before starting optional enrichment', async () => {
+    let releaseMetadata!: () => void;
+    const metadataGate = new Promise<void>((resolve) => {
+      releaseMetadata = resolve;
+    });
+    const getGroupCapabilities = vi.fn(async () => capabilities());
+    const getKnownContacts = vi.fn(async () => []);
+    const getPrivateProbeStatuses = vi.fn(async () => privateProbeReport());
+    const canSendGroupHistoryBundle = vi.fn(async () => true);
+    const detailPromise = groupLiveDetail({
+      chatId: CHAT_ID,
+      getCachedStatus: async () => null,
+      transport: transport({
+        getGroupMetadataSnapshot: async () => {
+          await metadataGate;
+          return metadata();
+        },
+        getGroupCapabilities,
+        getKnownContacts,
+        getPrivateProbeStatuses,
+        canSendGroupHistoryBundle
+      }),
+      identities: identities()
+    });
+
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(getGroupCapabilities).not.toHaveBeenCalled();
+    expect(getKnownContacts).not.toHaveBeenCalled();
+    expect(getPrivateProbeStatuses).not.toHaveBeenCalled();
+    expect(canSendGroupHistoryBundle).not.toHaveBeenCalled();
+
+    releaseMetadata();
+    const detail = await detailPromise;
+
+    expect(getGroupCapabilities).toHaveBeenCalledWith(CHAT_ID);
+    expect(getKnownContacts).toHaveBeenCalled();
+    expect(getPrivateProbeStatuses).toHaveBeenCalled();
+    expect(canSendGroupHistoryBundle).toHaveBeenCalledWith(CHAT_ID);
+    expect(detail.liveError).toBeUndefined();
+  });
+
   it.each([
     {
       name: 'group',

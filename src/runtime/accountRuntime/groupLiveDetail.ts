@@ -45,11 +45,16 @@ export async function groupLiveDetail(input: {
   transport: GroupLiveDetailTransport;
   identities: NativeControlIdentityResolver;
 }): Promise<GroupLiveDetailResult> {
-  const requiredDeadline = Date.now() + REQUIRED_LIVE_DETAIL_TIMEOUT_MS;
-  const optionalDeadline = Date.now() + OPTIONAL_LIVE_DETAIL_TIMEOUT_MS;
-  const requiredPromise = resolveRequiredEvidence(input, requiredDeadline);
-  const optionalPromise = resolveOptionalEvidence(input, optionalDeadline);
-  const [required, optional] = await Promise.all([requiredPromise, optionalPromise]);
+  // Keep optional enrichment from competing with fail-closed role evidence for
+  // the stable transport lane or host resources during Web degradation.
+  const required = await resolveRequiredEvidence(
+    input,
+    Date.now() + REQUIRED_LIVE_DETAIL_TIMEOUT_MS
+  );
+  const optional = await resolveOptionalEvidence(
+    input,
+    Date.now() + OPTIONAL_LIVE_DETAIL_TIMEOUT_MS
+  );
   const identity = required.errors.length === 0 ? required.identity : undefined;
   const nativeControls = required.metadata && identity
     ? nativeControlStates({
