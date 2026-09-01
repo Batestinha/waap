@@ -40,6 +40,31 @@ describe('dedicated outbox delivery queue', () => {
     }
   });
 
+  it('leaves a stable follow-up when a per-message wake is already active', async () => {
+    const activeWake = { getState: vi.fn().mockResolvedValue('active') };
+    const waitingWake = { getState: vi.fn().mockResolvedValue('waiting') };
+    const queue = queueMock();
+    queue.add
+      .mockResolvedValueOnce(activeWake)
+      .mockResolvedValueOnce(waitingWake);
+    const wake = createOutboxWakeCallback(queue as never);
+
+    await wake({ outboxId: 'outbox-1', reason: 'manual-retry' });
+
+    expect(queue.add).toHaveBeenNthCalledWith(
+      1,
+      OUTBOX_WAKE_JOB_NAME,
+      expect.objectContaining({ reason: 'manual-retry' }),
+      expect.objectContaining({ jobId: 'wake%3Amessage%3Aoutbox-1' })
+    );
+    expect(queue.add).toHaveBeenNthCalledWith(
+      2,
+      OUTBOX_WAKE_JOB_NAME,
+      expect.objectContaining({ reason: 'manual-retry:active-follow-up' }),
+      expect.objectContaining({ jobId: 'wake%3Amessage-follow-up%3Aoutbox-1' })
+    );
+  });
+
   it('schedules persisted future eligibility with a stable delayed wake', async () => {
     const queue = queueMock();
     const wakeAt = new Date(NOW.getTime() + 60_000);
@@ -274,7 +299,7 @@ describe('dedicated outbox delivery queue', () => {
 function queueMock() {
   return {
     name: 'outbox-jobs.runtime-1',
-    add: vi.fn().mockResolvedValue(undefined)
+    add: vi.fn().mockResolvedValue({ getState: vi.fn().mockResolvedValue('waiting') })
   };
 }
 

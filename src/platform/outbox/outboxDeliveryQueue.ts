@@ -66,7 +66,7 @@ export async function enqueueOutboxWake(
     continuationSlot?: number | undefined;
     nowMs?: number | undefined;
   }
-): Promise<void> {
+): Promise<Job<OutboxWakeJobData, OutboxDeliveryTurnResult, typeof OUTBOX_WAKE_JOB_NAME>> {
   const nowMs = input.nowMs ?? Date.now();
   const delay = input.wakeAt
     ? Math.max(0, input.wakeAt.getTime() - nowMs)
@@ -82,7 +82,7 @@ export async function enqueueOutboxWake(
     jobId: normalizeBullMqJobId(jobId),
     ...(delay > 0 ? { delay } : {})
   };
-  await queue.add(OUTBOX_WAKE_JOB_NAME, {
+  return queue.add(OUTBOX_WAKE_JOB_NAME, {
     reason: input.reason,
     requestedAt: new Date(nowMs).toISOString(),
     ...(input.continuationSlot !== undefined
@@ -94,10 +94,24 @@ export async function enqueueOutboxWake(
 export function createOutboxWakeCallback(
   queue: OutboxDeliveryQueue
 ): (input: { outboxId: string; reason: string }) => Promise<void> {
-  return (input) => enqueueOutboxWake(queue, {
-    reason: input.reason,
-    idempotencyKey: `message:${input.outboxId}`
-  });
+  return async (input) => {
+    const wake = await enqueueOutboxWake(queue, {
+      reason: input.reason,
+      idempotencyKey: `message:${input.outboxId}`
+    });
+    if (await wake.getState() !== 'active') {
+      return;
+    }
+
+    // BullMQ deduplicates a same-ID add even while that job is active. A
+    // producer can persist new eligibility after the active turn's final
+    // PostgreSQL check, so leave one stable follow-up wake in that narrow
+    // race rather than waiting for a restart or reconnect sweep.
+    await enqueueOutboxWake(queue, {
+      reason: `${input.reason}:active-follow-up`,
+      idempotencyKey: `message-follow-up:${input.outboxId}`
+    });
+  };
 }
 
 export async function enqueueOutboxWakeIfNeeded(
