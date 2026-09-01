@@ -80,6 +80,7 @@ describe('runtime env loading', () => {
 
     expect(config.WA_PRIMARY_TRANSPORT_PROVIDER).toBe('whatsmeow');
     expect(config.WA_WEB_FEATURE_IDLE_TIMEOUT_MS).toBe(300000);
+    expect(config.WA_WEB_FEATURE_START_TIMEOUT_MS).toBe(120000);
   });
 
   it('keeps the Workspace connector disabled by default and rejects partial deployment config', () => {
@@ -172,6 +173,23 @@ describe('runtime env loading', () => {
     });
 
     expect(config.WA_WEB_FEATURE_IDLE_TIMEOUT_MS).toBe(60000);
+  });
+
+  it('loads and bounds the WhatsApp Web feature start timeout from env', () => {
+    const config = loadConfig({
+      ...baseEnv(),
+      WA_WEB_FEATURE_START_TIMEOUT_MS: '45000'
+    });
+
+    expect(config.WA_WEB_FEATURE_START_TIMEOUT_MS).toBe(45000);
+    expect(() => parseAppConfigInput({
+      ...baseEnv(),
+      WA_WEB_FEATURE_START_TIMEOUT_MS: '9999'
+    })).toThrow();
+    expect(() => parseAppConfigInput({
+      ...baseEnv(),
+      WA_WEB_FEATURE_START_TIMEOUT_MS: '600001'
+    })).toThrow();
   });
 
   it('keeps chat archive retention defaults out of runtime env overrides', () => {

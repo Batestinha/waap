@@ -126,6 +126,8 @@ type StartOptions struct {
 	ResetPhoneNumber string
 }
 
+const healthDisplayNameFallbackTimeout = 250 * time.Millisecond
+
 type Server struct {
 	config Config
 	broker *Broker
@@ -260,23 +262,7 @@ func (s *Server) Close() {
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	response := rpc.HealthResponse{
-		ProviderID: providerID,
-		Ready:      s.started && s.client != nil && s.client.IsLoggedIn(),
-		Connected:  s.client != nil && s.client.IsConnected(),
-	}
-	if s.client != nil && s.client.Store != nil {
-		if s.client.Store.ID != nil {
-			response.UserJID = platformUserWid(*s.client.Store.ID)
-		}
-		if !s.client.Store.LID.IsEmpty() {
-			response.LID = s.client.Store.LID.String()
-		}
-		response.DisplayName = currentClientDisplayName(r.Context(), s.client)
-	}
-	writeJSON(w, http.StatusOK, response)
+	writeJSON(w, http.StatusOK, s.health(r.Context()))
 }
 
 func (s *Server) handleCapabilities(w http.ResponseWriter, r *http.Request) {
@@ -2622,21 +2608,22 @@ func (s *Server) Unpair(ctx context.Context) error {
 
 func (s *Server) health(ctx context.Context) rpc.HealthResponse {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	client := s.client
 	response := rpc.HealthResponse{
 		ProviderID: providerID,
-		Ready:      s.started && s.client != nil && s.client.IsLoggedIn(),
-		Connected:  s.client != nil && s.client.IsConnected(),
+		Ready:      s.started && client != nil && client.IsLoggedIn(),
+		Connected:  client != nil && client.IsConnected(),
 	}
-	if s.client != nil && s.client.Store != nil {
-		if s.client.Store.ID != nil {
-			response.UserJID = platformUserWid(*s.client.Store.ID)
+	if client != nil && client.Store != nil {
+		if client.Store.ID != nil {
+			response.UserJID = platformUserWid(*client.Store.ID)
 		}
-		if !s.client.Store.LID.IsEmpty() {
-			response.LID = s.client.Store.LID.String()
+		if !client.Store.LID.IsEmpty() {
+			response.LID = client.Store.LID.String()
 		}
-		response.DisplayName = currentClientDisplayName(ctx, s.client)
 	}
+	s.mu.Unlock()
+	response.DisplayName = currentClientDisplayName(ctx, client)
 	return response
 }
 
@@ -2756,8 +2743,9 @@ func (s *Server) currentBotWid() string {
 
 func (s *Server) currentDisplayName(ctx context.Context) string {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	return currentClientDisplayName(ctx, s.client)
+	client := s.client
+	s.mu.Unlock()
+	return currentClientDisplayName(ctx, client)
 }
 
 func currentClientDisplayName(ctx context.Context, client *whatsmeow.Client) string {
@@ -2768,7 +2756,9 @@ func currentClientDisplayName(ctx context.Context, client *whatsmeow.Client) str
 	if displayName != "" || client.Store.ID == nil || client.Store.Contacts == nil {
 		return displayName
 	}
-	contact, err := client.Store.Contacts.GetContact(ctx, *client.Store.ID)
+	fallbackCtx, cancel := context.WithTimeout(ctx, healthDisplayNameFallbackTimeout)
+	defer cancel()
+	contact, err := client.Store.Contacts.GetContact(fallbackCtx, *client.Store.ID)
 	if err != nil {
 		return ""
 	}

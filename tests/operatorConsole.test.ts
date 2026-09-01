@@ -5520,6 +5520,67 @@ describe('operator console', () => {
     });
   });
 
+  it('bounds the read-only live-detail bridge action at twelve seconds with HTTP 504', async () => {
+    vi.useFakeTimers();
+    let actionSignal: AbortSignal | undefined;
+    const fetchMock = vi.fn(async (url: URL, init?: RequestInit) => {
+      if (String(url).includes('/internal/runtime/status')) {
+        return new Response(JSON.stringify(runtimeBridgeStatusFixture(
+          'docker-local',
+          'docker-local',
+          'docker-local'
+        )), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      actionSignal = init?.signal ?? undefined;
+      return new Promise<Response>((_resolve, reject) => {
+        actionSignal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const operations = new OperatorConsoleOperationsService({} as never, {
+      WHATSAPP_SESSION_ID: 'docker-local',
+      RUNTIME_BINDING_ID: 'docker-local',
+      WHATSAPP_ACCOUNT_ID: 'docker-local',
+      MEDIA_STORAGE_DIR: '/tmp/operator-console-test-media'
+    } as never, process.cwd(), {
+      operatorConsoleOwnerUserId: TEST_CONSOLE_OWNER_USER_ID,
+      identityAddresses: operatorConsoleIdentityAddresses(),
+      runtimeBridgeTarget: () => ({
+        whatsAppSessionId: 'docker-local',
+        runtimeBindingId: 'docker-local',
+        whatsAppAccountId: 'docker-local',
+        appBaseUrl: 'http://localhost:3000',
+        token: 'bridge-token'
+      })
+    });
+    const internal = operations as unknown as {
+      executeRuntimeBridgeAction(actionId: string, body: unknown, envFile?: string): Promise<unknown>;
+    };
+
+    try {
+      const detail = internal.executeRuntimeBridgeAction(
+        'group.liveDetail',
+        { chatId: '120363427548927966@g.us' },
+        '.env.docker-local'
+      );
+      const rejection = expect(detail).rejects.toMatchObject({
+        name: 'RuntimeBridgeTimeoutError',
+        kind: 'runtime_bridge_timeout',
+        statusCode: 504,
+        message: expect.stringContaining('timed out after 12000ms')
+      });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(actionSignal?.aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(11_999);
+      expect(actionSignal?.aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      await rejection;
+      expect(actionSignal?.aborted).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('passes the inactive group tree query flag to the selected binding manager', async () => {
     const operations = new OperatorConsoleOperationsService(runtimeBindingDb({ envFile: '.env' }) as never, appConfig({ WHATSAPP_ACCOUNT_ID: 'docker-local' }));
     const communityTree = vi.fn(async () => ({

@@ -812,6 +812,63 @@ describe('WhatsappWebJsAdapter', () => {
     expect(secondClient.initializeCalls).toBe(1);
   });
 
+  it('times out Web startup, cleans the owned client, fences late completion, and allows retry', async () => {
+    vi.useFakeTimers();
+    let releaseFirstInitialization!: () => void;
+    const firstInitialization = new Promise<void>((resolve) => {
+      releaseFirstInitialization = resolve;
+    });
+    let releaseFirstDestroy!: () => void;
+    const firstDestroy = new Promise<void>((resolve) => {
+      releaseFirstDestroy = resolve;
+    });
+    const firstClient = new FakeWhatsappClient();
+    firstClient.info.wid._serialized = 'stale@c.us';
+    firstClient.initializeGate = firstInitialization;
+    firstClient.destroyGate = firstDestroy;
+    const secondClient = new FakeWhatsappClient();
+    secondClient.info.wid._serialized = 'retry@c.us';
+    const createClient = vi.fn()
+      .mockReturnValueOnce(firstClient)
+      .mockReturnValueOnce(secondClient);
+    const onReady = vi.fn();
+    const adapter = new WhatsappWebJsAdapter({
+      WA_WEB_FEATURE_START_TIMEOUT_MS: 10_000
+    } as AppConfig, { createClient });
+
+    try {
+      const firstStart = adapter.start({ onReady });
+      const firstStartRejection = expect(firstStart).rejects.toMatchObject({
+        name: 'TransportProviderUnavailableError',
+        providerId: 'web',
+        message: 'WhatsApp Web feature provider startup timed out after 10000ms.'
+      });
+      await vi.advanceTimersByTimeAsync(10_000);
+
+      await firstStartRejection;
+      expect(firstClient.removeAllListenersCalls).toBeGreaterThanOrEqual(1);
+      expect(firstClient.destroyCalls).toBeGreaterThanOrEqual(1);
+      expect(firstClient.listeners.size).toBe(0);
+
+      await expect(adapter.start({ onReady })).resolves.toBeUndefined();
+      await expect(adapter.getCurrentBotWid()).resolves.toBe('retry@c.us');
+      expect(createClient).toHaveBeenCalledTimes(2);
+
+      releaseFirstInitialization();
+      await Promise.resolve();
+      await Promise.resolve();
+      await firstClient.emit('ready');
+
+      expect(onReady).not.toHaveBeenCalled();
+      await expect(adapter.getCurrentBotWid()).resolves.toBe('retry@c.us');
+    } finally {
+      releaseFirstInitialization();
+      releaseFirstDestroy();
+      await adapter.stop();
+      vi.useRealTimers();
+    }
+  });
+
   it('normalizes outgoing self messages as sent by the current WhatsApp session', async () => {
     fake.client = new FakeWhatsappClient();
     const adapter = new WhatsappWebJsAdapter({} as AppConfig);
@@ -2596,6 +2653,8 @@ class FakeWhatsappClient {
   removeAllListenersCalls = 0;
   attachEventListenersCalls = 0;
   initializeError: Error | undefined;
+  initializeGate: Promise<void> | undefined;
+  destroyGate: Promise<void> | undefined;
   syncHistoryCalls: string[] = [];
   syncHistoryResult = false;
   pollVoteCalls: string[] = [];
@@ -2707,10 +2766,12 @@ class FakeWhatsappClient {
     if (this.initializeError) {
       throw this.initializeError;
     }
+    await this.initializeGate;
   }
 
   async destroy(): Promise<void> {
     this.destroyCalls += 1;
+    await this.destroyGate;
   }
 
   async attachEventListeners(): Promise<void> {

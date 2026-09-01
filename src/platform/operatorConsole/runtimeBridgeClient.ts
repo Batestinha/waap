@@ -10,6 +10,7 @@ export interface RuntimeBridgeTargetIdentity {
 
 export type RuntimeBridgeClientErrorKind =
   | 'runtime_bridge_unreachable'
+  | 'runtime_bridge_timeout'
   | 'runtime_bridge_auth_failed'
   | 'runtime_status_http_error'
   | 'runtime_status_invalid'
@@ -26,6 +27,23 @@ export class RuntimeBridgeClientError extends Error {
   }
 }
 
+export class RuntimeBridgeTimeoutError extends RuntimeBridgeClientError {
+  constructor(
+    appBaseUrl: string,
+    timeoutMs: number,
+    operation = 'status check'
+  ) {
+    super(
+      'runtime_bridge_timeout',
+      `Bot runtime bridge ${operation} at ${appBaseUrl} timed out after ${timeoutMs}ms. Start or restart the selected account and try again.`,
+      504
+    );
+    this.name = 'RuntimeBridgeTimeoutError';
+  }
+}
+
+export const RUNTIME_BRIDGE_STATUS_TIMEOUT_MS = 5_000;
+
 export async function fetchRuntimeBridgeStatus(
   target: RuntimeBridgeTargetIdentity
 ): Promise<BotRuntimeConnectionStatus> {
@@ -36,38 +54,61 @@ export async function fetchRuntimeBridgeStatus(
     headers['x-wa-bot-admin-token'] = token;
   }
 
-  let response: Response;
+  const controller = new AbortController();
+  let timedOut = false;
+  const timeout = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, RUNTIME_BRIDGE_STATUS_TIMEOUT_MS);
+  if (typeof timeout === 'object' && typeof timeout.unref === 'function') {
+    timeout.unref();
+  }
   try {
-    response = await fetch(url, { headers });
+    const response = await fetch(url, { headers, signal: controller.signal });
+    const payload = await response.json().catch((error) => {
+      if (timedOut) {
+        throw error;
+      }
+      return null;
+    }) as unknown;
+    if (!response.ok) {
+      throw new RuntimeBridgeClientError(
+        response.status === 401 || response.status === 403
+          ? 'runtime_bridge_auth_failed'
+          : 'runtime_status_http_error',
+        runtimeBridgeErrorMessage(payload) ?? `Bot runtime bridge status returned HTTP ${response.status}.`,
+        response.status
+      );
+    }
+    if (!isBotRuntimeConnectionStatus(payload)) {
+      throw new RuntimeBridgeClientError(
+        'runtime_status_invalid',
+        'Bot runtime status returned an invalid response.',
+        502
+      );
+    }
+
+    assertRuntimeIdentity(target, payload);
+    return payload;
   } catch (error) {
+    if (error instanceof RuntimeBridgeClientError) {
+      throw error;
+    }
+    if (timedOut) {
+      throw new RuntimeBridgeTimeoutError(
+        target.appBaseUrl,
+        RUNTIME_BRIDGE_STATUS_TIMEOUT_MS
+      );
+    }
     const detail = error instanceof Error ? error.message : String(error);
     throw new RuntimeBridgeClientError(
       'runtime_bridge_unreachable',
       `Bot runtime bridge is not reachable at ${target.appBaseUrl}: ${detail}. Start or restart the selected account and try again.`,
       502
     );
+  } finally {
+    clearTimeout(timeout);
   }
-
-  const payload = await response.json().catch(() => null) as unknown;
-  if (!response.ok) {
-    throw new RuntimeBridgeClientError(
-      response.status === 401 || response.status === 403
-        ? 'runtime_bridge_auth_failed'
-        : 'runtime_status_http_error',
-      runtimeBridgeErrorMessage(payload) ?? `Bot runtime bridge status returned HTTP ${response.status}.`,
-      response.status
-    );
-  }
-  if (!isBotRuntimeConnectionStatus(payload)) {
-    throw new RuntimeBridgeClientError(
-      'runtime_status_invalid',
-      'Bot runtime status returned an invalid response.',
-      502
-    );
-  }
-
-  assertRuntimeIdentity(target, payload);
-  return payload;
 }
 
 export function runtimeBridgeErrorMessage(payload: unknown): string | undefined {

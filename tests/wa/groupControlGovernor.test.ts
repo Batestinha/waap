@@ -40,6 +40,9 @@ describe('GroupControlGovernor', () => {
     expect(TRANSPORT_GROUP_CONTROL_POLICIES.claimRequiredGroupCreatorAdd).toEqual({
       lane: 'bypass'
     });
+    expect(TRANSPORT_GROUP_CONTROL_POLICIES.canSendGroupHistoryBundle).toEqual({
+      lane: 'bypass'
+    });
   });
 
   it('serializes group control in admission order and spaces from completion', async () => {

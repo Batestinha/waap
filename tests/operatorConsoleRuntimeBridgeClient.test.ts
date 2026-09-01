@@ -40,8 +40,39 @@ describe('operator-console runtime bridge client', () => {
     });
     expect(fetchMock).toHaveBeenCalledWith(
       new URL('http://runtime-a:3200/internal/runtime/status'),
-      { headers: { 'x-wa-bot-admin-token': 'bridge-token' } }
+      expect.objectContaining({
+        headers: { 'x-wa-bot-admin-token': 'bridge-token' },
+        signal: expect.any(AbortSignal)
+      })
     );
+  });
+
+  it('classifies a five-second status timeout distinctly as HTTP 504', async () => {
+    vi.useFakeTimers();
+    let requestSignal: AbortSignal | undefined;
+    vi.stubGlobal('fetch', vi.fn(async (_url, init) => {
+      requestSignal = init?.signal ?? undefined;
+      return new Promise<Response>((_resolve, reject) => {
+        requestSignal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+      });
+    }));
+
+    try {
+      const status = fetchRuntimeBridgeStatus(target);
+      const rejection = expect(status).rejects.toMatchObject({
+        name: 'RuntimeBridgeTimeoutError',
+        kind: 'runtime_bridge_timeout',
+        statusCode: 504,
+        message: expect.stringContaining('timed out after 5000ms')
+      });
+      await vi.advanceTimersByTimeAsync(4_999);
+      expect(requestSignal?.aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      await rejection;
+      expect(requestSignal?.aborted).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('classifies authentication failures and preserves the actionable server message', async () => {

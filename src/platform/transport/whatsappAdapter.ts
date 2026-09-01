@@ -32,6 +32,7 @@ import {
   isTransportProviderUnavailableError,
   normalizeStructuredTransportRateLimitError,
   TransportDeliveryError,
+  TransportProviderUnavailableError,
   TransportRateLimitError
 } from './transportErrors';
 import {
@@ -159,6 +160,7 @@ const DEFAULT_HISTORY_PREPARATION_WAIT_MS = 4_000;
 const MAX_HISTORY_PREPARATION_WAIT_MS = 30_000;
 const READY_FALLBACK_POLL_INTERVAL_MS = 1_000;
 const READY_FALLBACK_MAX_POLLS = 120;
+const DEFAULT_WEB_FEATURE_START_TIMEOUT_MS = 120_000;
 const ACK_ERROR = -1;
 const ACK_SERVER = 1;
 const DEFAULT_DELIVERY_ACK_TIMEOUT_MS = 30_000;
@@ -188,6 +190,26 @@ interface WhatsappWebJsAdapterOptions {
   nativeGroupMutationPacer?: NativeGroupMutationPacer | undefined;
 }
 
+interface WebClientStartAttempt {
+  id: number;
+  active: boolean;
+  clients: Set<WhatsappClientLike>;
+}
+
+class WebFeatureStartTimeoutError extends Error {
+  constructor(readonly timeoutMs: number) {
+    super(`WhatsApp Web feature provider startup timed out after ${timeoutMs}ms.`);
+    this.name = 'WebFeatureStartTimeoutError';
+  }
+}
+
+class WebFeatureStartSupersededError extends Error {
+  constructor() {
+    super('WhatsApp Web feature provider startup was superseded.');
+    this.name = 'WebFeatureStartSupersededError';
+  }
+}
+
 export class WhatsappWebJsAdapter implements TransportAdapter {
   private client: WhatsappClientLike | undefined;
   private handlers: TransportEventHandlers = {};
@@ -206,6 +228,8 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
   private readyFallbackEventListenersAttached = false;
   private readonly ackWaiters = new Map<string, AckWaiter[]>();
   private readonly recentAcks = new Map<string, number>();
+  private nextStartAttemptId = 0;
+  private startAttempt: WebClientStartAttempt | undefined;
 
   constructor(
     private readonly config: AppConfig,
@@ -217,22 +241,59 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
   }
 
   async start(handlers: TransportEventHandlers): Promise<void> {
+    if (this.startAttempt?.active) {
+      throw new TransportProviderUnavailableError('web', 'WhatsApp Web feature provider is already starting or running.');
+    }
+    const attempt: WebClientStartAttempt = {
+      id: ++this.nextStartAttemptId,
+      active: true,
+      clients: new Set()
+    };
+    this.startAttempt = attempt;
     this.handlers = handlers;
     this.readyDelivered = false;
     this.stopReadyFallbackPoll();
-    this.client = this.createRegisteredClient();
-    await this.initializeClientWithRetry();
+    const client = this.createRegisteredClient(attempt);
+    this.client = client;
+    const initialization = this.initializeClientWithRetry(attempt, client);
+    void initialization.then(
+      () => this.cleanupLateStartAttempt(attempt),
+      () => this.cleanupLateStartAttempt(attempt)
+    );
+    try {
+      await withWebFeatureStartTimeout(
+        initialization,
+        webFeatureStartTimeoutMs(this.config.WA_WEB_FEATURE_START_TIMEOUT_MS)
+      );
+    } catch (error) {
+      attempt.active = false;
+      this.cleanupStartAttempt(attempt, 'client.startFailed');
+      if (error instanceof WebFeatureStartTimeoutError) {
+        throw new TransportProviderUnavailableError('web', error.message);
+      }
+      throw error;
+    }
   }
 
-  private createRegisteredClient(): WhatsappClientLike {
+  private createRegisteredClient(attempt: WebClientStartAttempt): WhatsappClientLike {
     this.readyFallbackEventListenersAttached = false;
     const client = this.createClient(this.config);
-    this.registerClientEventHandlers(client);
+    attempt.clients.add(client);
+    this.registerClientEventHandlers(client, attempt);
     return client;
   }
 
-  private registerClientEventHandlers(client: WhatsappClientLike): void {
-    client.on('qr', (qr: string) => {
+  private registerClientEventHandlers(client: WhatsappClientLike, attempt: WebClientStartAttempt): void {
+    const on = (event: string, listener: (...args: any[]) => unknown): void => {
+      client.on(event, (...args: any[]) => {
+        if (!attempt.active || this.startAttempt !== attempt || this.client !== client) {
+          return undefined;
+        }
+        return listener(...args);
+      });
+    };
+
+    on('qr', (qr: string) => {
       // eslint-disable-next-line @typescript-eslint/no-var-requires
       const qrcode = require('qrcode-terminal') as { generate(value: string, options?: Record<string, unknown>): void };
       qrcode.generate(qr, { small: true });
@@ -242,23 +303,23 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       });
     });
 
-    client.on('code', (code: string) => {
+    on('code', (code: string) => {
       return this.runEventHandler('code', async () => {
         logger.info({ code }, 'WhatsApp pairing code received. Enter it from the dedicated WhatsApp session linked-devices screen.');
         await this.handlers.onPairingCode?.(code);
       });
     });
 
-    client.on('authenticated', () => {
+    on('authenticated', () => {
       logger.info('WhatsApp client authenticated');
       this.startReadyFallbackPoll();
     });
 
-    client.on('ready', () => {
+    on('ready', () => {
       return this.emitReadyOnce('ready-event');
     });
 
-    client.on('disconnected', (reason: string) => {
+    on('disconnected', (reason: string) => {
       this.readyDelivered = false;
       this.stopReadyFallbackPoll();
       return this.runEventHandler('disconnected', async () => {
@@ -267,7 +328,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       });
     });
 
-    client.on('message', (message: any) => {
+    on('message', (message: any) => {
       return this.runEventHandler('message', async () => {
         const normalized = await this.normalizeMessage(message);
         this.cacheMessage(normalized.id, message);
@@ -282,7 +343,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       });
     });
 
-    client.on('message_create', (message: any) => {
+    on('message_create', (message: any) => {
       return this.runEventHandler('message_create', async () => {
         const normalized = await this.normalizeMessage(message);
         this.cacheMessage(normalized.id, message);
@@ -299,11 +360,11 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       });
     });
 
-    client.on('message_ack', (message: any, ack: number) => {
+    on('message_ack', (message: any, ack: number) => {
       this.rememberAck(rawMessageId(message), ack);
     });
 
-    client.on('vote_update', (vote: any) => {
+    on('vote_update', (vote: any) => {
       return this.runEventHandler('vote_update', async () => {
         const normalizedVote = normalizePollVoteEvent(vote);
         if (normalizedVote) {
@@ -315,7 +376,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     });
 
     for (const eventName of ['group_join', 'group_leave', 'group_admin_changed', 'group_membership_request']) {
-      client.on(eventName, (event: any) => {
+      on(eventName, (event: any) => {
         return this.runEventHandler(eventName, async () => {
           const normalized = normalizeParticipantChangeEvent(eventName, event);
           if (!normalized) {
@@ -328,11 +389,18 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     }
   }
 
-  private async initializeClientWithRetry(): Promise<void> {
+  private async initializeClientWithRetry(
+    attempt: WebClientStartAttempt,
+    client: WhatsappClientLike
+  ): Promise<void> {
     try {
-      await this.requireClient().initialize();
+      await client.initialize();
+      this.assertStartAttemptActive(attempt, client);
       return;
     } catch (error) {
+      if (!attempt.active) {
+        throw error;
+      }
       this.recordRawError('client.initialize', error, {
         authStrategy: this.config.WA_AUTH_STRATEGY,
         whatsAppSessionId: this.config.WHATSAPP_SESSION_ID
@@ -342,6 +410,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       }
 
       const cleanup = await cleanupStaleChromiumProfileLocks(this.config);
+      this.assertStartAttemptActive(attempt, client);
       if (cleanup.skippedReason) {
         logger.warn({
           error: describeError(error),
@@ -357,9 +426,12 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
         profileDir: cleanup.profileDir,
         removedFiles: cleanup.removedFiles
       }, 'Removed stale Chromium profile locks; retrying WhatsApp initialization');
-      await this.destroyFailedClientBeforeRetry();
-      this.client = this.createRegisteredClient();
-      await this.requireClient().initialize();
+      await this.destroyFailedClientBeforeRetry(attempt, client);
+      this.assertStartAttemptActive(attempt);
+      const retryClient = this.createRegisteredClient(attempt);
+      this.client = retryClient;
+      await retryClient.initialize();
+      this.assertStartAttemptActive(attempt, retryClient);
     }
   }
 
@@ -446,29 +518,90 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     return this.config.WA_AUTH_STRATEGY === 'local' && isChromiumProfileLockError(error);
   }
 
-  private async destroyFailedClientBeforeRetry(): Promise<void> {
-    const client = this.client;
-    this.client = undefined;
+  private async destroyFailedClientBeforeRetry(
+    attempt: WebClientStartAttempt,
+    client: WhatsappClientLike
+  ): Promise<void> {
+    if (this.client === client) {
+      this.client = undefined;
+    }
+    client.removeAllListeners?.();
     try {
-      await client?.destroy();
+      await client.destroy();
     } catch (error) {
       this.recordRawError('client.destroyFailedBeforeRetry', error, undefined, 'debug');
       logger.debug({ error }, 'Unable to destroy failed WhatsApp client before retry');
     } finally {
-      client?.removeAllListeners?.();
+      attempt.clients.delete(client);
       this.resetClientRuntimeState({ clearHandlers: false });
       this.releaseClientRuntimeMemory('client.destroyFailedBeforeRetry');
     }
   }
 
+  private assertStartAttemptActive(
+    attempt: WebClientStartAttempt,
+    client?: WhatsappClientLike | undefined
+  ): void {
+    if (
+      !attempt.active ||
+      this.startAttempt !== attempt ||
+      (client !== undefined && this.client !== client)
+    ) {
+      throw new WebFeatureStartSupersededError();
+    }
+  }
+
+  private cleanupStartAttempt(attempt: WebClientStartAttempt, operation: string): void {
+    for (const client of attempt.clients) {
+      client.removeAllListeners?.();
+    }
+    if (this.startAttempt === attempt) {
+      this.startAttempt = undefined;
+      if (this.client && attempt.clients.has(this.client)) {
+        this.client = undefined;
+      }
+      this.resetClientRuntimeState({ clearHandlers: true });
+    }
+    void this.destroyStartAttemptClients(attempt, operation);
+    this.releaseClientRuntimeMemory(operation);
+  }
+
+  private cleanupLateStartAttempt(attempt: WebClientStartAttempt): void {
+    if (attempt.active) {
+      return;
+    }
+    for (const client of attempt.clients) {
+      client.removeAllListeners?.();
+    }
+    void this.destroyStartAttemptClients(attempt, 'client.startLateCompletion');
+  }
+
+  private async destroyStartAttemptClients(
+    attempt: WebClientStartAttempt,
+    operation: string
+  ): Promise<void> {
+    const results = await Promise.allSettled([...attempt.clients].map((client) => client.destroy()));
+    for (const result of results) {
+      if (result.status === 'rejected') {
+        this.recordRawError(operation, result.reason, undefined, 'debug');
+        logger.debug({ error: result.reason }, 'Unable to destroy a failed WhatsApp Web startup client');
+      }
+    }
+  }
+
   async stop(): Promise<void> {
     this.rejectAckWaiters(new Error('WhatsApp transport stopped before message delivery was acknowledged.'));
+    const attempt = this.startAttempt;
+    if (attempt) {
+      attempt.active = false;
+      this.startAttempt = undefined;
+    }
     const client = this.client;
     this.client = undefined;
+    client?.removeAllListeners?.();
     try {
       await client?.destroy();
     } finally {
-      client?.removeAllListeners?.();
       this.resetClientRuntimeState({ clearHandlers: true });
       this.releaseClientRuntimeMemory('client.stop');
     }
@@ -504,6 +637,10 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     try {
       await client.logout();
     } finally {
+      if (this.startAttempt) {
+        this.startAttempt.active = false;
+        this.startAttempt = undefined;
+      }
       this.client = undefined;
       client.removeAllListeners?.();
       this.resetClientRuntimeState({ clearHandlers: true });
@@ -3425,6 +3562,34 @@ function normalizeMessageCacheLimit(value: number | undefined): number {
     return DEFAULT_MESSAGE_CACHE_LIMIT;
   }
   return Math.floor(requested);
+}
+
+function webFeatureStartTimeoutMs(value: number | undefined): number {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 10_000 || value > 600_000) {
+    return DEFAULT_WEB_FEATURE_START_TIMEOUT_MS;
+  }
+  return value;
+}
+
+function withWebFeatureStartTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timeout = setTimeout(() => {
+      reject(new WebFeatureStartTimeoutError(timeoutMs));
+    }, timeoutMs);
+    if (typeof timeout === 'object' && typeof timeout.unref === 'function') {
+      timeout.unref();
+    }
+    promise.then(
+      (value) => {
+        clearTimeout(timeout);
+        resolve(value);
+      },
+      (error) => {
+        clearTimeout(timeout);
+        reject(error);
+      }
+    );
+  });
 }
 
 function normalizeHistoryPreparationWaitMs(value: number | undefined): number {

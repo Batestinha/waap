@@ -346,6 +346,45 @@ describe('createTransportRouter', () => {
     expect(webFeatures.calls).toEqual(['start', 'setGroupMemberTag:chat@g.us:speaker', 'deleteChat:chat@g.us']);
   });
 
+  it('does not let a never-settling Web history probe occupy the stable group-control lane', async () => {
+    let releaseHistoryProbe!: () => void;
+    const historyProbeGate = new Promise<void>((resolve) => {
+      releaseHistoryProbe = resolve;
+    });
+    const stable = new MockTransportAdapter('stable@mock');
+    const webFeatures = new MockTransportAdapter('web@mock');
+    const historyProbe = vi.spyOn(webFeatures, 'canSendGroupHistoryBundle').mockImplementation(async () => {
+      await historyProbeGate;
+      return true;
+    });
+    const stableParticipants = vi.spyOn(stable, 'getGroupParticipants').mockResolvedValue([]);
+    const transport = createTransportRouter([
+      {
+        id: 'whatsmeow',
+        adapter: stable,
+        capabilities: transportCapabilitySet(['start', 'stop', 'getGroupParticipants']),
+        eventMode: 'full'
+      },
+      {
+        id: 'web',
+        adapter: webFeatures,
+        capabilities: transportCapabilitySet(['start', 'stop', 'canSendGroupHistoryBundle']),
+        eventMode: 'silent'
+      }
+    ], { mode: 'hybrid' });
+
+    await transport.start({});
+    const pendingHistoryProbe = transport.canSendGroupHistoryBundle('chat@g.us');
+    await vi.waitFor(() => expect(historyProbe).toHaveBeenCalledOnce());
+
+    await expect(transport.getGroupParticipants('chat@g.us')).resolves.toEqual([]);
+    expect(stableParticipants).toHaveBeenCalledOnce();
+
+    releaseHistoryProbe();
+    await expect(pendingHistoryProbe).resolves.toBe(true);
+    await transport.stop();
+  });
+
   it('falls through incomplete whatsmeow and Baileys readback before accepting complete Web coverage', async () => {
     const primary = new RecordingTransport('primary@mock', {
       pollVotes: [],

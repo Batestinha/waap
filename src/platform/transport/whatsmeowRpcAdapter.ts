@@ -135,6 +135,7 @@ const EVENT_STREAM_RECONNECT_BASE_DELAY_MS = 250;
 const EVENT_STREAM_RECONNECT_MAX_DELAY_MS = 30_000;
 const MAX_ARCHIVE_SHADOW_MUTATION_BATCH = 1000;
 const MEDIA_FILE_DOWNLOAD_TIMEOUT_MS = 10 * 60_000;
+const WHATSMEOW_HEALTH_REQUEST_TIMEOUT_MS = 2_000;
 
 interface HealthResponse {
   providerId: string;
@@ -364,7 +365,12 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
   }
 
   async unpair(): Promise<void> {
-    const health = await this.request<HealthResponse>('GET', '/v1/health');
+    const health = await this.request<HealthResponse>(
+      'GET',
+      '/v1/health',
+      undefined,
+      WHATSMEOW_HEALTH_REQUEST_TIMEOUT_MS
+    );
     const botWid = platformBotWidFromUserJid(health.userJid);
     if (!health.ready || !botWid) {
       this.ready = false;
@@ -378,7 +384,12 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
 
   async getTransportStatus(): Promise<TransportStatusSnapshot> {
     try {
-      const health = await this.request<HealthResponse>('GET', '/v1/health');
+      const health = await this.request<HealthResponse>(
+        'GET',
+        '/v1/health',
+        undefined,
+        WHATSMEOW_HEALTH_REQUEST_TIMEOUT_MS
+      );
       const userWid = platformBotWidFromUserJid(health.userJid);
       const ready = health.ready && Boolean(userWid);
       this.readinessKnown = true;
@@ -428,7 +439,12 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
   }
 
   async getCurrentBotWid(): Promise<string> {
-    const health = await this.request<HealthResponse>('GET', '/v1/health');
+    const health = await this.request<HealthResponse>(
+      'GET',
+      '/v1/health',
+      undefined,
+      WHATSMEOW_HEALTH_REQUEST_TIMEOUT_MS
+    );
     const botWid = platformBotWidFromUserJid(health.userJid);
     if (!botWid) {
       throw new Error('Whatsmeow daemon is not paired yet.');

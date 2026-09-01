@@ -102,6 +102,7 @@ import type {
 import {
   fetchRuntimeBridgeStatus,
   RuntimeBridgeClientError,
+  RuntimeBridgeTimeoutError,
   runtimeBridgeErrorMessage
 } from './runtimeBridgeClient';
 import { PrismaAuditLogger } from '../audit/auditLog';
@@ -747,6 +748,8 @@ interface OperatorConsoleOperationsServiceDeps {
   operatorConsoleOwnerUserId?: string | undefined;
   identityAddresses?: Pick<IdentityAddressService, 'ensureIdentity' | 'resolveStableIdentity'> | undefined;
 }
+
+const RUNTIME_BRIDGE_LIVE_DETAIL_ACTION_TIMEOUT_MS = 12_000;
 
 export class OperatorConsoleOperationsService {
   private readonly groups: GroupManager;
@@ -2680,31 +2683,71 @@ export class OperatorConsoleOperationsService {
       headers['x-wa-bot-admin-token'] = token;
     }
 
-    let response: Response;
+    const timeoutMs = actionId === 'group.liveDetail'
+      ? RUNTIME_BRIDGE_LIVE_DETAIL_ACTION_TIMEOUT_MS
+      : undefined;
+    const controller = timeoutMs === undefined ? undefined : new AbortController();
+    let timedOut = false;
+    const timeout = timeoutMs === undefined
+      ? undefined
+      : setTimeout(() => {
+          timedOut = true;
+          controller?.abort();
+        }, timeoutMs);
+    if (timeout && typeof timeout === 'object' && typeof timeout.unref === 'function') {
+      timeout.unref();
+    }
     try {
-      response = await fetch(url, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify(body ?? {})
-      });
-    } catch (error) {
-      const detail = error instanceof Error ? error.message : String(error);
-      throw httpError(
-        502,
-        `Unable to reach bot runtime bridge at ${target.appBaseUrl}: ${detail}. Start or restart the selected account and try again.`
-      );
-    }
+      let response: Response;
+      try {
+        response = await fetch(url, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify(body ?? {}),
+          ...(controller ? { signal: controller.signal } : {})
+        });
+      } catch (error) {
+        if (timedOut && timeoutMs !== undefined) {
+          throw new RuntimeBridgeTimeoutError(
+            target.appBaseUrl,
+            timeoutMs,
+            `action ${actionId}`
+          );
+        }
+        const detail = error instanceof Error ? error.message : String(error);
+        throw httpError(
+          502,
+          `Unable to reach bot runtime bridge at ${target.appBaseUrl}: ${detail}. Start or restart the selected account and try again.`
+        );
+      }
 
-    const payload = await response.json().catch(() => null) as {
-      ok?: boolean;
-      result?: unknown;
-      error?: string;
-      message?: string;
-    } | null;
-    if (!response.ok) {
-      throw httpError(response.status, runtimeBridgeErrorMessage(payload) ?? `Bot runtime bridge returned HTTP ${response.status}.`);
+      let payload: {
+        ok?: boolean;
+        result?: unknown;
+        error?: string;
+        message?: string;
+      } | null;
+      try {
+        payload = await response.json() as typeof payload;
+      } catch (error) {
+        if (timedOut && timeoutMs !== undefined) {
+          throw new RuntimeBridgeTimeoutError(
+            target.appBaseUrl,
+            timeoutMs,
+            `action ${actionId}`
+          );
+        }
+        payload = null;
+      }
+      if (!response.ok) {
+        throw httpError(response.status, runtimeBridgeErrorMessage(payload) ?? `Bot runtime bridge returned HTTP ${response.status}.`);
+      }
+      return payload?.result;
+    } finally {
+      if (timeout) {
+        clearTimeout(timeout);
+      }
     }
-    return payload?.result;
   }
 
   private async assertRuntimeBridgeTarget(target: RuntimeBridgeActionTarget): Promise<BotRuntimeConnectionStatus> {

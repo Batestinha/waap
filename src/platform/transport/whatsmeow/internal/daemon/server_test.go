@@ -1128,6 +1128,56 @@ func TestContactProfileNamesReadsOnlyPushNameAndUsernameAcrossAliases(t *testing
 	}
 }
 
+func TestHealthDisplayNameFallbackDoesNotHoldServerMutex(t *testing.T) {
+	botPN := types.NewJID("351920121402", types.DefaultUserServer)
+	contacts := &blockingContactStore{
+		fakeContactStore: fakeContactStore{
+			botPN: types.ContactInfo{Found: true, PushName: "Runtime Bot"},
+		},
+		started: make(chan struct{}, 1),
+		release: make(chan struct{}),
+	}
+	server := NewServer(Config{})
+	server.client = &whatsmeow.Client{Store: &store.Device{
+		ID:       &botPN,
+		Contacts: contacts,
+	}}
+
+	healthDone := make(chan rpc.HealthResponse, 1)
+	go func() {
+		healthDone <- server.health(context.Background())
+	}()
+	select {
+	case <-contacts.started:
+	case <-time.After(time.Second):
+		t.Fatal("health did not enter the contact-store fallback")
+	}
+
+	mutexAcquired := make(chan struct{})
+	go func() {
+		server.mu.Lock()
+		server.started = true
+		server.mu.Unlock()
+		close(mutexAcquired)
+	}()
+	select {
+	case <-mutexAcquired:
+	case <-time.After(100 * time.Millisecond):
+		close(contacts.release)
+		t.Fatal("health held the server mutex while the contact store was blocked")
+	}
+
+	close(contacts.release)
+	select {
+	case response := <-healthDone:
+		if response.DisplayName != "Runtime Bot" {
+			t.Fatalf("DisplayName = %q, want Runtime Bot", response.DisplayName)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("health did not finish after the contact store was released")
+	}
+}
+
 func TestIsSaveableContactJIDRejectsGroupJIDs(t *testing.T) {
 	groupJID, err := types.ParseJID("120363000000000000@g.us")
 	if err != nil {
@@ -1147,6 +1197,25 @@ func TestIsSaveableContactJIDRejectsGroupJIDs(t *testing.T) {
 }
 
 type fakeContactStore map[types.JID]types.ContactInfo
+
+type blockingContactStore struct {
+	fakeContactStore
+	started chan struct{}
+	release chan struct{}
+}
+
+func (f *blockingContactStore) GetContact(ctx context.Context, user types.JID) (types.ContactInfo, error) {
+	select {
+	case f.started <- struct{}{}:
+	default:
+	}
+	select {
+	case <-f.release:
+		return f.fakeContactStore[user], nil
+	case <-ctx.Done():
+		return types.ContactInfo{}, ctx.Err()
+	}
+}
 
 func (f fakeContactStore) PutPushName(context.Context, types.JID, string) (bool, string, error) {
 	return false, "", nil
