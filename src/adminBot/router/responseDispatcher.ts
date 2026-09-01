@@ -1,3 +1,4 @@
+import { OutboxDeliveryClass } from '@prisma/client';
 import type { ConversationMode, ResolvedCommandMetadata } from './commandMetadata';
 import {
   optionalQuotePolicy,
@@ -8,7 +9,7 @@ import {
   type TransportAdapter
 } from '../../platform/transport/transportTypes';
 import type { OutboxService } from '../../platform/outbox/outboxService';
-import { enqueueJob, type BotJobQueue } from '../../platform/jobs/queue';
+import type { BotJobQueue } from '../../platform/jobs/queue';
 import { UserLabelService, type UserFacingText } from '../../platform/identity/userLabel';
 import { requireIdentityAddress, type MessageActor } from '../../platform/identity/messageActor';
 
@@ -67,6 +68,7 @@ export async function dispatchCommandResponse(input: {
     await input.outbox.enqueue({
       dedupeKey: buildDedupeKey(input.message, chatId, input.responsePath ?? '0', input.dedupeKeyPrefix),
       chatId,
+      deliveryClass: OutboxDeliveryClass.INTERACTIVE,
       payload: {
         kind: 'text',
         text,
@@ -75,9 +77,6 @@ export async function dispatchCommandResponse(input: {
         ...(privateDeliveryFallback ? { privateDeliveryFallback } : {})
       }
     });
-    if (input.queue) {
-      await enqueueJob(input.queue, 'outbox.send', { limit: 25 });
-    }
     return;
   }
 

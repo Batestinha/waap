@@ -3,6 +3,12 @@ import { loadConfigWithDbOverrides, RuntimeConfigService } from '../config/confi
 import { ensureRuntimeBinding } from '../tenancy/accountTenant';
 import { logger } from '../logging/logger';
 import { OutboxService } from '../outbox/outboxService';
+import {
+  createOutboxDeliveryQueue,
+  createOutboxDeliveryWorker,
+  createOutboxWakeCallback,
+  getOutboxQueueName
+} from '../outbox/outboxDeliveryQueue';
 import { createRuntimeTransport } from '../transport/factory';
 import type { TransportAdapter } from '../transport/transportTypes';
 import { OWNER_ONBOARDING_DECISION_PURPOSE, OwnerManager } from '../governance/owners/ownerManager';
@@ -139,6 +145,13 @@ async function main(): Promise<void> {
     logger
   });
   const queue = createJobQueue(config);
+  const outboxQueue = createOutboxDeliveryQueue(config);
+  const outbox = new OutboxService(
+    prisma,
+    new PrismaAuditLogger(prisma),
+    config.RUNTIME_BINDING_ID,
+    { wake: createOutboxWakeCallback(outboxQueue) }
+  );
   const flowEngine = new FlowEngine(
     transport,
     prisma,
@@ -149,7 +162,6 @@ async function main(): Promise<void> {
     async ({ session }) => i18n.translatorForIdentity(session.identityId, session.scopeId),
     identityAddresses
   );
-  const outbox = new OutboxService(prisma, new PrismaAuditLogger(prisma), config.RUNTIME_BINDING_ID);
   const groupManager = new GroupManager(prisma, new PrismaAuditLogger(prisma), config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
   const pluginCommunityOperations = createPluginCommunityOperations({
     db: prisma,
@@ -378,19 +390,50 @@ async function main(): Promise<void> {
   });
   logger.info(ownedDataReconciliation, 'Plugin-owned data startup reconciliation completed');
   await pluginEvents.initialize();
-  const startupRecovery = await recoverStartupJobs(queue, prisma, config.RUNTIME_BINDING_ID);
+  const recoveredInteractiveBurst = await outbox.recoverDeliveryFairness();
+  const startupRecovery = await recoverStartupJobs(
+    queue,
+    outboxQueue,
+    outbox,
+    prisma,
+    config.RUNTIME_BINDING_ID
+  );
+  logger.info({ recoveredInteractiveBurst }, 'Outbox delivery fairness state recovered');
   logger.info(startupRecovery, 'Startup job recovery completed');
   await handleTransportReady(accountMatch.accountWid);
 
-  const worker = createBotJobWorker(config, {
+  const outboxWorker = createOutboxDeliveryWorker(config, {
     transport,
     outbox,
-    queue,
-    flowEngine,
-    groups: groupManager,
-    contacts: new ContactCacheService(),
-    pluginEvents
+    queue: outboxQueue,
+    logger
   });
+  let worker: ReturnType<typeof createBotJobWorker>;
+  try {
+    worker = createBotJobWorker(config, {
+      transport,
+      outboxQueue,
+      flowEngine,
+      groups: groupManager,
+      contacts: new ContactCacheService(),
+      pluginEvents
+    });
+  } catch (error) {
+    await outboxWorker.close().catch(() => undefined);
+    throw error;
+  }
+  const [generalJobCounts, outboxJobCounts] = await Promise.all([
+    queue.getJobCounts('waiting', 'active', 'delayed', 'failed', 'completed', 'paused'),
+    outboxQueue.getJobCounts('waiting', 'active', 'delayed', 'failed', 'completed', 'paused')
+  ]);
+  logger.info({
+    generalQueueName: queue.name,
+    outboxQueueName: getOutboxQueueName(config),
+    generalJobCounts,
+    outboxJobCounts,
+    generalConcurrency: 1,
+    outboxConcurrency: 1
+  }, 'Standalone general and outbox workers started');
   await activePluginRuntime.markActive(
     pluginRuntime.plugins.map((plugin) => plugin.manifest),
     pluginRuntime.skipped
@@ -413,13 +456,13 @@ async function main(): Promise<void> {
       }
       try {
         const inboundDrained = inboundIngress.beginDrain();
-        await Promise.all([
-          transport.stop(),
-          inboundDrained
-        ]);
+        await inboundDrained;
         await worker.close();
+        await outboxWorker.close();
+        await transport.stop();
         await pluginEvents.shutdown();
         await queue.close();
+        await outboxQueue.close();
         await pluginEphemeralStores.close();
         for (const registry of pluginDatabaseRegistries) {
           registry.closeAll();

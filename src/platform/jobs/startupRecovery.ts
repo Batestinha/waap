@@ -7,12 +7,19 @@ import {
 import { scheduleFlowSessionExpirationJob } from '../../adminBot/flows/flowEngine';
 import { enqueueJob, type BotJobQueue } from './queue';
 import {
+  enqueueOutboxWake,
+  type OutboxDeliveryQueue
+} from '../outbox/outboxDeliveryQueue';
+import type { OutboxService } from '../outbox/outboxService';
+import {
   promptSubjectBelongsToRuntime,
   promptUsesLocalReconciliation
 } from '../../adminBot/flows/runtimeBoundPrompt';
 
 export interface StartupRecoveryResult {
   pendingOutboxMessages: number;
+  eligibleOutboxMessages: number;
+  nextOutboxRetryAt?: Date | undefined;
   openFlowPrompts: number;
   expiringStandaloneFlowPrompts: number;
   expiredFlowSessions: number;
@@ -20,17 +27,28 @@ export interface StartupRecoveryResult {
 
 export async function recoverStartupJobs(
   queue: BotJobQueue,
+  outboxQueue: OutboxDeliveryQueue,
+  outbox: Pick<OutboxService, 'countSendable' | 'nextRetryAt'>,
   db: PrismaClient = prisma,
   runtimeBindingId?: string | undefined
 ): Promise<StartupRecoveryResult> {
   const now = new Date();
-  const [pendingOutboxMessages, openFlowPrompts, expiringStandaloneFlowPrompts, activeFlowSessions] = await Promise.all([
+  const [
+    pendingOutboxMessages,
+    eligibleOutboxMessages,
+    nextOutboxRetryAt,
+    openFlowPrompts,
+    expiringStandaloneFlowPrompts,
+    activeFlowSessions
+  ] = await Promise.all([
     db.outboxMessage.count({
       where: {
         ...(runtimeBindingId ? { runtimeBindingId } : {}),
         status: { in: [OutboxStatus.PENDING, OutboxStatus.RETRYING] }
       }
     }),
+    outbox.countSendable(now),
+    outbox.nextRetryAt(now),
     db.flowPrompt.findMany({
       where: {
         status: FlowPromptStatus.OPEN,
@@ -83,9 +101,18 @@ export async function recoverStartupJobs(
     && promptSubjectBelongsToRuntime(flowPrompt.subjectType, runtimeBindingId)
   );
 
-  if (pendingOutboxMessages > 0) {
-    await enqueueJob(queue, 'outbox.send', { limit: 25 }, {
-      jobId: 'startup:outbox.send'
+  if (eligibleOutboxMessages > 0) {
+    await enqueueOutboxWake(outboxQueue, {
+      reason: 'startup-recovery',
+      idempotencyKey: 'startup-recovery',
+      nowMs: now.getTime()
+    });
+  } else if (nextOutboxRetryAt) {
+    await enqueueOutboxWake(outboxQueue, {
+      reason: 'startup-recovery:retry',
+      idempotencyKey: 'startup-recovery',
+      wakeAt: nextOutboxRetryAt,
+      nowMs: now.getTime()
     });
   }
 
@@ -106,6 +133,8 @@ export async function recoverStartupJobs(
 
   return {
     pendingOutboxMessages,
+    eligibleOutboxMessages,
+    ...(nextOutboxRetryAt ? { nextOutboxRetryAt } : {}),
     openFlowPrompts: recoverableFlowPrompts.length,
     expiringStandaloneFlowPrompts: recoverableExpiringFlowPrompts.length,
     expiredFlowSessions: activeFlowSessions.filter((session) => session.expiresAt < now).length

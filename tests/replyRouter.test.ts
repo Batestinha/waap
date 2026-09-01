@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { PollSelectionRule } from '@prisma/client';
+import { OutboxDeliveryClass, PollSelectionRule } from '@prisma/client';
 import type { FlowPromptLock } from '../src/adminBot/flows/flowEngine';
 import type { CommandRouter } from '../src/adminBot/router/commandRouter';
 import { routeReplyOrCommand } from '../src/adminBot/router/replyRouter';
@@ -237,6 +237,40 @@ describe('routeReplyOrCommand flow prompt replies', () => {
           { id: 'community-b@g.us', label: 'Community B', scopeId: 'scope-b' }
         ]
       }
+    }));
+  });
+
+  it('marks plugin actions executed synchronously by a command as interactive', async () => {
+    const executeMany = vi.fn().mockResolvedValue(undefined);
+    const commandRouter = {
+      resolveActor: vi.fn(async (input: NormalizedMessage) => testMessageActor(input.senderWid)),
+      route: vi.fn().mockResolvedValue({
+        handled: true,
+        response: { kind: 'none' },
+        metadata: { conversation: 'same_chat', pluginId: 'test.plugin' },
+        scopeId: 'scope-1',
+        pluginActions: [{ type: 'message.sendText', chatId: 'owner@c.us', text: 'done' }]
+      })
+    } as unknown as CommandRouter;
+
+    await routeReplyOrCommand({
+      message: message({
+        body: '/test',
+        context: 'private',
+        chatId: 'owner@c.us',
+        senderWid: 'owner@c.us'
+      }),
+      commandRouter,
+      flowLookup: flowLookup({}),
+      transport: new MockTransportAdapter(),
+      pluginActionExecutor: { executeMany } as never,
+      pluginManifests: [{ pluginId: 'test.plugin' }] as never
+    });
+
+    expect(executeMany).toHaveBeenCalledWith(expect.objectContaining({
+      pluginId: 'test.plugin',
+      deliveryClass: OutboxDeliveryClass.INTERACTIVE,
+      actions: [{ type: 'message.sendText', chatId: 'owner@c.us', text: 'done' }]
     }));
   });
 });

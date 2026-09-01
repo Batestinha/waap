@@ -35,6 +35,7 @@
     "lint": "npm run typecheck && npm run operator-console:lint-ui",
     "outbox:status": "tsx scripts/outbox-status.ts",
     "outbox:retry": "tsx scripts/outbox-retry.ts",
+    "outbox:latency": "tsx scripts/outbox-interactive-latency.ts",
     "probes:check": "tsx scripts/check-whatsapp-private-probes.ts",
     "probes:check:mutating": "tsx scripts/check-whatsapp-private-probes.ts --mutating",
     "prisma:generate": "XDG_CACHE_HOME=.cache prisma generate",

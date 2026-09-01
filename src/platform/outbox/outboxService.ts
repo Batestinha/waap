@@ -76,6 +76,7 @@ export type OutboxDeliveryTurnResult =
 export interface OutboxServiceOptions {
   now?: (() => Date) | undefined;
   sleep?: ((ms: number) => Promise<void>) | undefined;
+  wake?: ((input: { outboxId: string; reason: string }) => Promise<void>) | undefined;
 }
 
 export type OutboxRetryResult =
@@ -101,6 +102,7 @@ export class OutboxService {
   private consecutiveInteractiveSends = 0;
   private readonly now: () => Date;
   private readonly wait: (ms: number) => Promise<void>;
+  private readonly wake?: ((input: { outboxId: string; reason: string }) => Promise<void>) | undefined;
 
   constructor(
     private readonly db: PrismaClient = prisma,
@@ -110,6 +112,7 @@ export class OutboxService {
   ) {
     this.now = options.now ?? (() => new Date());
     this.wait = options.sleep ?? sleep;
+    this.wake = options.wake;
   }
 
   async enqueue(input: {
@@ -145,6 +148,9 @@ export class OutboxService {
           deliveryClass: OutboxDeliveryClass.INTERACTIVE
         }
       });
+    }
+    if (row.status === OutboxStatus.PENDING || row.status === OutboxStatus.RETRYING) {
+      await this.wake?.({ outboxId: row.id, reason: 'message-enqueued' });
     }
     return row.id;
   }
@@ -290,20 +296,6 @@ export class OutboxService {
     }
   }
 
-  async sendPending(transport: TransportAdapter, limit = 25): Promise<number> {
-    let sent = 0;
-    for (let turn = 0; turn < limit; turn += 1) {
-      const result = await this.sendNext(transport);
-      if (result.kind === 'empty') {
-        break;
-      }
-      if (result.kind === 'sent') {
-        sent += 1;
-      }
-    }
-    return sent;
-  }
-
   async retryOutboxMessage(input: { id: string; actorIdentityId?: string | undefined }): Promise<OutboxRetryResult> {
     const row = await this.db.outboxMessage.findUnique({
       where: { id: input.id }
@@ -400,6 +392,7 @@ export class OutboxService {
       },
       ...(row.lastError ? { metadataJson: { lastError: row.lastError } } : {})
     });
+    await this.wake?.({ outboxId: row.id, reason: 'manual-retry' });
 
     return {
       kind: 'updated',

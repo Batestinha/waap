@@ -6,7 +6,7 @@ export type BotJobQueue = Queue<BotJob, void, JobType>;
 
 const queueNamePrefix = 'bot-jobs';
 
-export function createRedisConnection(config: AppConfig): ConnectionOptions {
+export function createRedisConnection(config: Pick<AppConfig, 'REDIS_URL'>): ConnectionOptions {
   const url = new URL(config.REDIS_URL);
   const db = url.pathname.length > 1 ? Number(url.pathname.slice(1)) : undefined;
   return {

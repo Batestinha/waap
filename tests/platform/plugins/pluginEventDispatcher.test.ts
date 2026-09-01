@@ -110,6 +110,7 @@ describe('PluginEventDispatcher', () => {
       sourceMessage: expect.objectContaining({ body: 'private secret' }),
       actions: [{ type: 'audit.record', action: 'private.seen' }]
     }));
+    expect(actionExecutor.executeMany.mock.calls[0]?.[0]).not.toHaveProperty('deliveryClass');
     expect(manager.resolveDispatchConfigs).toHaveBeenCalledWith({
       pluginIds: ['owner.plugin'],
       scopeIds: ['scope-1']
@@ -578,10 +579,13 @@ describe('PluginEventDispatcher', () => {
   });
 
   it('passes plugin services to plugin job hooks', async () => {
-    const onPluginJob = vi.fn();
+    const onPluginJob = vi.fn().mockReturnValue([
+      { type: 'message.sendText', chatId: 'group@g.us', text: 'background digest' }
+    ]);
     const releasePollSendReceipt = vi.fn().mockResolvedValue(true);
     const boundServices = { call: vi.fn() };
     const services = { forPlugin: vi.fn(() => boundServices) };
+    const actionExecutor = actionExecutorMock();
     let registeredContext: unknown;
     const dispatcher = dispatcherFor({
       plugins: [
@@ -594,7 +598,7 @@ describe('PluginEventDispatcher', () => {
         }
       ],
       manager: managerMock({ enabled: { 'target.plugin': true } }),
-      actionExecutor: actionExecutorMock(),
+      actionExecutor,
       services,
       releasePollSendReceipt
     });
@@ -630,6 +634,10 @@ describe('PluginEventDispatcher', () => {
     );
     expect(services.forPlugin).toHaveBeenCalledWith('target.plugin');
     expect(onPluginJob).toHaveBeenCalledTimes(1);
+    expect(actionExecutor.executeMany).toHaveBeenCalledWith(expect.objectContaining({
+      actions: [{ type: 'message.sendText', chatId: 'group@g.us', text: 'background digest' }]
+    }));
+    expect(actionExecutor.executeMany.mock.calls[0]?.[0]).not.toHaveProperty('deliveryClass');
   });
 
   it('fails targeted plugin jobs after auditing hook failures', async () => {

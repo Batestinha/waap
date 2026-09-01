@@ -224,7 +224,7 @@ Piwigo workflow state is stored transactionally in an account-scoped, plugin-own
 
 `/ops outbox` and `/ops outbox-show` are private, bounded, sanitized read-only operations commands for persisted outbox state.
 
-`/ops outbox-retry` is a dangerous bot-admin command that moves one `FAILED` outbox record back to `PENDING` so the normal outbox worker can pick it up. It does not send directly from the command path, and it does not retry `SENT`, already-`PENDING`, or already-`RETRYING` rows.
+`/ops outbox-retry` is a dangerous bot-admin command that moves one `FAILED` outbox record back to `PENDING`, clears its persisted retry time, and wakes the dedicated outbox worker. It does not send directly from the command path, and it does not retry `SENT`, already-`PENDING`, or already-`RETRYING` rows.
 
 Plugin package lifecycle is distinct from scope activation. `/plugin install`, `/plugin install-source`, `/plugin update`, `/plugin remove`, `/plugin verify`, and `/plugin trust` mutate installation or review state and are dangerous private bot-admin commands. Structural lifecycle changes advance a durable global plugin revision. Each running account runtime and standalone worker keeps its loaded command/event/service graph immutable, reports its loaded revision, then exits gracefully after the reply grace period; Docker restarts it from the existing image and shared plugin volumes. `/plugin reload [plugin.id|all]` forces the same coordinated recycle without pretending to hot-reload only part of the graph. Pending outbox/jobs remain durable across the recycle. If a crashed process can never supply its exact drain acknowledgement, `/plugin removal-abandon plugin.id consumerKey processInstanceId CONFIRM` is the explicit, audited recovery path; operators must verify that exact process cannot still write plugin data before using it, then retry `/plugin remove`. `/plugin list`, `/plugin enable`, `/plugin disable`, `/plugin config`, `/plugin config-unset`, `/plugin config-reset`, and `/plugin status` accept an explicit `scopeId` or `--scope scopeId` where applicable, while still falling back to the current/global scope. Enablement and configuration remain live operations and do not require a recycle. `/plugin config-unset` and `/plugin config-reset` remove explicit config overrides only; they do not install, remove, reload, or delete plugin config.
 
@@ -393,7 +393,9 @@ FlowPrompt rules:
 
 ## Jobs And Outbox
 
-BullMQ job types are `flowPrompt.reconcile`, `outbox.send`, `group.capabilityCheck`, and `contacts.refresh`. The app starts an embedded worker after WhatsApp is ready so runtime jobs share the app-owned whatsmeow connection and any on-demand Web feature-provider browser profile. Do not run the `worker` Compose profile concurrently with the app when `ENABLE_WHATSAPP_RUNTIME=true`; a separate worker process must not own WhatsApp transport state for the same linked-device session.
+General BullMQ jobs use `bot-jobs.<runtimeBindingId>`; durable outbound delivery uses the separate `outbox-jobs.<runtimeBindingId>` queue. The account runtime starts both single-concurrency workers after WhatsApp is ready so jobs share the app-owned whatsmeow connection and any on-demand Web feature-provider browser profile. The standalone worker starts the same pair. Do not run the `worker` Compose profile concurrently with the app when `ENABLE_WHATSAPP_RUNTIME=true`; two processes must never consume either queue while owning transport state for the same linked-device session.
+
+`outbox.send` remains a recognized general job only for rolling upgrades. A new worker forwards that legacy job into the dedicated queue and never sends a message from the general worker. PostgreSQL `OutboxMessage` rows remain the source of truth; BullMQ entries are idempotent wake hints.
 
 For mock-runtime development or future transport-sharing deployments, a standalone worker service remains available:
 
@@ -401,9 +403,11 @@ For mock-runtime development or future transport-sharing deployments, a standalo
 docker compose --profile worker up worker
 ```
 
-Queues are scoped by `WHATSAPP_ACCOUNT_ID`, so accounts sharing Redis do not consume each other's jobs.
+Both queues are scoped by `RUNTIME_BINDING_ID`, so runtimes sharing Redis do not consume each other's jobs. Runtime diagnostics report general-job and outbox-queue counts separately.
 
-The outbox stores outbound payloads before sending, deduplicates by key, marks sent only after transport success, retries transient failures, and delays between sends to reduce duplicate or bursty output.
+The outbox stores outbound payloads before sending, deduplicates by key, and marks sent only after transport success. Every dedicated worker turn selects and claims one eligible row. `INTERACTIVE` command responses and synchronous command-triggered outbox actions take priority over `BACKGROUND` hooks, schedules, recovery, and later plugin jobs; FIFO order is preserved within each class, with one background turn after eight consecutive interactive sends when both classes are waiting. Deduplication may promote an unsent background row to interactive but never demotes it.
+
+Transient failures persist `nextAttemptAt` 60 seconds in the future and stop automatically after five attempts. Legacy `RETRYING` rows without a retry timestamp are immediately eligible. A successful or manual retry clears `nextAttemptAt`. Successful sends retain 750 ms post-send pacing, and each turn yields back to BullMQ before another row is selected.
 
 Inspect persisted outbox state locally without starting WhatsApp runtime:
 
@@ -418,7 +422,15 @@ docker compose run --rm operator-console npm run outbox:retry -- --id outbox-id
 docker compose run --rm operator-console npm run outbox:retry -- --id outbox-id --confirm
 ```
 
-The status and retry scripts are local-only, redacted by default, and bounded. `outbox:retry` only changes persisted outbox state; it does not send directly or require WhatsApp runtime. Persisted job status inspection is not exposed yet because the current runtime does not maintain a trustworthy `JobRecord` mirror for BullMQ worker state.
+The status and retry scripts are local-only, redacted by default, and bounded. `outbox:retry` changes persisted state and publishes an idempotent Redis wake; it does not send directly or require WhatsApp runtime. Persisted job status inspection is not exposed yet because the current runtime does not maintain a trustworthy `JobRecord` mirror for BullMQ worker state.
+
+After a sequential, rate-limited self-chat or organic command sample, verify first-attempt interactive dwell from the deployment timestamp:
+
+```bash
+docker compose run --rm operator-console npm run outbox:latency -- --since 2026-09-01T12:00:00Z --min-samples 20 --max-p95-ms 3000
+```
+
+The check excludes retried/provider-failure rows, requires at least 20 samples, and fails unless nearest-rank p95 from `createdAt` to `sentAt` is strictly below three seconds. See [dedicated outbox delivery](docs/outbox-delivery.md) for queue ownership, recovery, diagnostics, and rollout verification.
 
 Inbound WhatsApp messages are recorded in `WaMessage` with a body hash and processed timestamp before command routing. For WhatsApp accounts with multiple linked-device sessions, account-level archive receipts dedupe archive capture and account-level processing receipts dedupe routed command/plugin handling across devices without storing full message text.
 

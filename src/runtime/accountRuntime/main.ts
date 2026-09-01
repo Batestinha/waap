@@ -1,6 +1,7 @@
 import { basename, extname } from 'node:path';
 import { z } from 'zod';
 import {
+  OutboxDeliveryClass,
   PluginRuntimeActivationState,
   PluginRuntimeConsumerKind,
   Prisma,
@@ -21,6 +22,13 @@ import { executeCommunitySubgroupLinkProbeAction } from './communitySubgroupLink
 import { executeCommunitySubgroupLinkRearmAction } from './communitySubgroupLinkRearmAction';
 import { provisionRuntimeCommunitySubgroup } from './communitySubgroupProvisioning';
 import { OutboxService } from '../../platform/outbox/outboxService';
+import {
+  createOutboxDeliveryQueue,
+  createOutboxDeliveryWorker,
+  createOutboxWakeCallback,
+  enqueueOutboxWakeIfNeeded,
+  getOutboxQueueName
+} from '../../platform/outbox/outboxDeliveryQueue';
 import { createRuntimeTransport } from '../../platform/transport/factory';
 import {
   mentionsFromWids,
@@ -47,7 +55,7 @@ import {
   type PrivateManagedTarget
 } from '../../adminBot/router/privateManagedTargetResolver';
 import { createJobQueue, enqueuePluginJob } from '../../platform/jobs/queue';
-import { createBotJobWorker, enqueueOutboxSendIfNeeded } from '../../platform/jobs/botJobProcessor';
+import { createBotJobWorker } from '../../platform/jobs/botJobProcessor';
 import { recoverStartupJobs } from '../../platform/jobs/startupRecovery';
 import { registerHelpCommand, resolveHelpPrincipals } from '../../adminBot/router/help';
 import { buildHelpCatalog } from '../../adminBot/router/helpCatalog';
@@ -288,7 +296,13 @@ async function main(): Promise<void> {
     logger
   });
   const queue = createJobQueue(config);
-  const outbox = new OutboxService(prisma, new PrismaAuditLogger(prisma), config.RUNTIME_BINDING_ID);
+  const outboxQueue = createOutboxDeliveryQueue(config);
+  const outbox = new OutboxService(
+    prisma,
+    new PrismaAuditLogger(prisma),
+    config.RUNTIME_BINDING_ID,
+    { wake: createOutboxWakeCallback(outboxQueue) }
+  );
   const i18n = new I18nService({ db: prisma, whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID });
   const chatArchiveAccess = new ChatArchiveAccessService(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
   const chatArchiveExporter = new ChatArchiveExportService(chatArchive, chatArchiveAccess);
@@ -748,6 +762,7 @@ async function main(): Promise<void> {
   const assistantPlatformContext = async () => {
     const [
       jobCounts,
+      outboxJobCounts,
       outboxCounts,
       chatArchivePolicy,
       archivedMessages,
@@ -756,6 +771,8 @@ async function main(): Promise<void> {
       enabledPluginInstances
     ] = await Promise.all([
       queue.getJobCounts('waiting', 'active', 'delayed', 'failed', 'completed', 'paused')
+        .catch((): Record<string, number> => ({})),
+      outboxQueue.getJobCounts('waiting', 'active', 'delayed', 'failed', 'completed', 'paused')
         .catch((): Record<string, number> => ({})),
       prisma.outboxMessage.groupBy({ by: ['status'], _count: { _all: true } }),
       runtimeConfig.chatArchivePolicy(config),
@@ -769,7 +786,8 @@ async function main(): Promise<void> {
       .join(' ') || 'none';
     return {
       summaries: [
-        `queue waiting=${Number(jobCounts.waiting ?? 0)} active=${Number(jobCounts.active ?? 0)} delayed=${Number(jobCounts.delayed ?? 0)} failed=${Number(jobCounts.failed ?? 0)} completed=${Number(jobCounts.completed ?? 0)} paused=${Number(jobCounts.paused ?? 0)}`,
+        `generalQueue waiting=${Number(jobCounts.waiting ?? 0)} active=${Number(jobCounts.active ?? 0)} delayed=${Number(jobCounts.delayed ?? 0)} failed=${Number(jobCounts.failed ?? 0)} completed=${Number(jobCounts.completed ?? 0)} paused=${Number(jobCounts.paused ?? 0)}`,
+        `outboxQueue waiting=${Number(outboxJobCounts.waiting ?? 0)} active=${Number(outboxJobCounts.active ?? 0)} delayed=${Number(outboxJobCounts.delayed ?? 0)} failed=${Number(outboxJobCounts.failed ?? 0)} completed=${Number(outboxJobCounts.completed ?? 0)} paused=${Number(outboxJobCounts.paused ?? 0)}`,
         `outbox ${outboxSummary}`,
         `chatArchive enabled=true documents=${archivedMessages} scopes=${chatArchivePolicy.scopeIds?.length ?? 0} scopePolicies=${Object.keys(chatArchivePolicy.scopePolicies ?? {}).length} retentionDays=${chatArchivePolicy.retentionDays ?? 'default'}`,
         `scopes total=${scopeCount} managedGroups=${managedGroupCount}`,
@@ -1026,6 +1044,7 @@ async function main(): Promise<void> {
     process.exit(1);
   });
   let worker: ReturnType<typeof createBotJobWorker> | undefined;
+  let outboxWorker: ReturnType<typeof createOutboxDeliveryWorker> | undefined;
   let runtimeDraining = false;
   let verifiedReadyInFlight: Promise<void> | undefined;
   let initializeVerifiedPluginRuntime: (() => Promise<void>) | undefined;
@@ -1152,20 +1171,36 @@ async function main(): Promise<void> {
     })
   });
 
-  const startEmbeddedWorker = (): void => {
-    if (runtimeDraining || worker) {
+  const startEmbeddedWorker = async (): Promise<void> => {
+    if (runtimeDraining || worker || outboxWorker) {
       return;
     }
-    worker = createBotJobWorker(config, {
+    const nextOutboxWorker = createOutboxDeliveryWorker(config, {
       transport,
       outbox,
-      queue,
-      flowEngine,
-      groups: groupManager,
-      contacts: new ContactCacheService(),
-      pluginEvents: pluginEventDispatcher
+      queue: outboxQueue,
+      logger
     });
-    logger.info('Embedded job worker started');
+    try {
+      worker = createBotJobWorker(config, {
+        transport,
+        outboxQueue,
+        flowEngine,
+        groups: groupManager,
+        contacts: new ContactCacheService(),
+        pluginEvents: pluginEventDispatcher
+      });
+      outboxWorker = nextOutboxWorker;
+    } catch (error) {
+      await nextOutboxWorker.close().catch(() => undefined);
+      throw error;
+    }
+    logger.info({
+      generalQueueName: queue.name,
+      outboxQueueName: getOutboxQueueName(config),
+      generalConcurrency: 1,
+      outboxConcurrency: 1
+    }, 'Embedded general and outbox workers started');
   };
 
   const runTransportReadyHooksOnce = async (
@@ -1257,18 +1292,18 @@ async function main(): Promise<void> {
       if (runtimeDraining) {
         return;
       }
-      startEmbeddedWorker();
+      await startEmbeddedWorker();
       if (!pluginRuntimeMarkedActive) {
         await activePluginRuntime.markActive(loadedPluginManifests, pluginRuntime.skipped);
         pluginRuntimeMarkedActive = true;
         inboundIngress.open();
       }
-      await enqueueOutboxSendIfNeeded(queue, outbox, {
-        limit: 25,
-        reason: `transport-ready:${source}`
+      await enqueueOutboxWakeIfNeeded(outboxQueue, outbox, {
+        reason: `transport-ready:${source}`,
+        idempotencyKey: `transport-ready:${source}`
       }).catch((error) => {
-        logger.warn({ error: describeRuntimeError(error), source }, 'Unable to enqueue transport-ready outbox drain');
-        return 0;
+        logger.warn({ error: describeRuntimeError(error), source }, 'Unable to enqueue transport-ready outbox wake');
+        return { eligibleMessages: 0, enqueued: false };
       });
       startCapabilityRefreshTimer();
       startParticipantRefreshTimer();
@@ -1926,6 +1961,7 @@ async function main(): Promise<void> {
       ...(target.target.groupId ? { groupId: target.target.groupId } : {}),
       ...(target.target.groupWid ? { groupWid: target.target.groupWid } : {}),
       ...(target.target.managementMode ? { managementMode: target.target.managementMode } : {}),
+      deliveryClass: OutboxDeliveryClass.INTERACTIVE,
       actions: result.pluginActions
     });
     const sent = await transport.sendText(input.message.chatId, result.text, assistantReplyQuoteOptions(input.message, 'assistant-private-response'));
@@ -2344,6 +2380,7 @@ async function main(): Promise<void> {
           ...(input.groupId ? { groupId: input.groupId } : {}),
           ...(input.groupWid ? { groupWid: input.groupWid } : {}),
           ...(input.managementMode ? { managementMode: input.managementMode } : {}),
+          deliveryClass: OutboxDeliveryClass.INTERACTIVE,
           ...(input.sourceMessage ? { sourceMessage: input.sourceMessage } : {}),
           actions: input.actions,
           ...(input.signal ? { signal: input.signal } : {})
@@ -2763,6 +2800,7 @@ async function main(): Promise<void> {
           ...(input.target.groupId ? { groupId: input.target.groupId } : {}),
           ...(input.target.groupWid ? { groupWid: input.target.groupWid } : {}),
           ...(input.context.managementMode ? { managementMode: input.context.managementMode } : {}),
+          deliveryClass: OutboxDeliveryClass.INTERACTIVE,
           actions: result.pluginActions
         });
       }
@@ -2838,7 +2876,15 @@ async function main(): Promise<void> {
       });
       logger.info(ownedDataReconciliation, 'Plugin-owned data startup reconciliation completed');
       await pluginEventDispatcher.initialize();
-      const startupRecovery = await recoverStartupJobs(queue, prisma, config.RUNTIME_BINDING_ID);
+      const recoveredInteractiveBurst = await outbox.recoverDeliveryFairness();
+      const startupRecovery = await recoverStartupJobs(
+        queue,
+        outboxQueue,
+        outbox,
+        prisma,
+        config.RUNTIME_BINDING_ID
+      );
+      logger.info({ recoveredInteractiveBurst }, 'Outbox delivery fairness state recovered');
       logger.info(startupRecovery, 'Startup job recovery completed');
       await recoverPendingObjectStateArchiveUpdates('post-start');
       startObjectStateArchiveRecoveryTimer();
@@ -3220,18 +3266,17 @@ async function main(): Promise<void> {
         stopObjectStateArchiveRecoveryTimer();
         stopArchiveRetentionTimer();
         const inboundDrained = inboundIngress.beginDrain();
-        await Promise.all([
-          server.close(),
-          transport.stop(),
-          inboundDrained
-        ]);
+        await Promise.all([server.close(), inboundDrained]);
         await primaryProviderRefreshInFlight;
         // Readiness and refresh ingress are now fenced and drained, so the
         // embedded worker reference is stable and cannot be recreated after
         // this close.
         await worker?.close();
+        await outboxWorker?.close();
+        await transport.stop();
         await pluginEventDispatcher?.shutdown();
         await queue.close();
+        await outboxQueue.close();
         await pluginEphemeralStores.close();
         for (const registry of pluginDatabaseRegistries) {
           registry.closeAll();

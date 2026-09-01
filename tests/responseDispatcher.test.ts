@@ -1,3 +1,4 @@
+import { OutboxDeliveryClass } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
 import { MockTransportAdapter, type NormalizedMessage } from './support/transportTypes';
 import { dispatchCommandResponse, type CommandResponse } from '../src/adminBot/router/responseDispatcher';
@@ -25,13 +26,10 @@ describe('dispatchCommandResponse', () => {
     expect(enqueue).toHaveBeenCalledWith({
       dedupeKey: 'command-response:message-1:user@c.us:0:text',
       chatId: 'user@c.us',
+      deliveryClass: OutboxDeliveryClass.INTERACTIVE,
       payload: { kind: 'text', text: 'Queued reply' }
     });
-    expect(add).toHaveBeenCalledWith(
-      'outbox.send',
-      { type: 'outbox.send', payload: { limit: 25 } },
-      expect.objectContaining({ attempts: 3 })
-    );
+    expect(add).not.toHaveBeenCalled();
     expect(transport.sentMessages).toHaveLength(0);
   });
 
@@ -50,6 +48,41 @@ describe('dispatchCommandResponse', () => {
         chatId: 'user@c.us',
         kind: 'text',
         payload: { text: 'Direct reply' }
+      }
+    ]);
+  });
+
+  it('enqueues multi-part command output in declared order within the interactive class', async () => {
+    const enqueue = vi.fn<OutboxService['enqueue']>(async () => 'outbox-1');
+
+    await dispatchCommandResponse({
+      message: normalizedMessage(),
+      metadata: resolveCommandMetadata({ plane: 'system', interaction: 'private_same_chat', mutation: 'none' }),
+      response: {
+        kind: 'multi',
+        responses: [
+          { kind: 'text', text: 'first' },
+          { kind: 'text', text: 'second' }
+        ]
+      },
+      transport: new MockTransportAdapter(),
+      outbox: { enqueue } as unknown as OutboxService
+    });
+
+    expect(enqueue.mock.calls.map(([input]) => ({
+      dedupeKey: input.dedupeKey,
+      text: input.payload.kind === 'text' ? input.payload.text : '',
+      deliveryClass: input.deliveryClass
+    }))).toEqual([
+      {
+        dedupeKey: 'command-response:message-1:user@c.us:0:text',
+        text: 'first',
+        deliveryClass: OutboxDeliveryClass.INTERACTIVE
+      },
+      {
+        dedupeKey: 'command-response:message-1:user@c.us:1:text',
+        text: 'second',
+        deliveryClass: OutboxDeliveryClass.INTERACTIVE
       }
     ]);
   });
@@ -203,6 +236,7 @@ describe('dispatchCommandResponse', () => {
     expect(enqueue).toHaveBeenCalledWith({
       dedupeKey: 'command-response:message-1:118000720031768@lid:0:text',
       chatId: '118000720031768@lid',
+      deliveryClass: OutboxDeliveryClass.INTERACTIVE,
       payload: {
         kind: 'text',
         text: 'Started.',
@@ -249,6 +283,7 @@ describe('dispatchCommandResponse', () => {
     expect(enqueue).toHaveBeenCalledWith({
       dedupeKey: 'command-response:message-1:user@c.us:0:text',
       chatId: 'user@c.us',
+      deliveryClass: OutboxDeliveryClass.INTERACTIVE,
       payload: {
         kind: 'text',
         text: 'Caller-specific help.'

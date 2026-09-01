@@ -1,7 +1,13 @@
 #!/usr/bin/env node
 import { PrismaClient } from '@prisma/client';
+import { z } from 'zod';
+import {
+  createOutboxDeliveryQueue,
+  createOutboxWakeCallback
+} from '../src/platform/outbox/outboxDeliveryQueue';
 import { OutboxService } from '../src/platform/outbox/outboxService';
 import { formatOutboxTarget, OpsService } from '../src/platform/operations';
+import { resolveRuntimeBindingId } from '../src/platform/tenancy/accountTenant';
 
 const { loadSelectedEnv } = require('./operator-console-lib.mjs') as {
   loadSelectedEnv: (repoRoot: string) => void;
@@ -128,13 +134,21 @@ export async function runOutboxRetry(input: {
 async function main(): Promise<void> {
   loadSelectedEnv(repoRoot);
   const prisma = new PrismaClient();
+  const runtimeBindingId = resolveRuntimeBindingId();
+  const outboxQueue = createOutboxDeliveryQueue({
+    REDIS_URL: z.string().url().parse(process.env.REDIS_URL),
+    RUNTIME_BINDING_ID: runtimeBindingId
+  });
   try {
     await runOutboxRetry({
       argv: process.argv.slice(2),
       ops: new OpsService(prisma),
-      outbox: new OutboxService(prisma)
+      outbox: new OutboxService(prisma, undefined, runtimeBindingId, {
+        wake: createOutboxWakeCallback(outboxQueue)
+      })
     });
   } finally {
+    await outboxQueue.close();
     await prisma.$disconnect();
   }
 }

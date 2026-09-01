@@ -2,7 +2,10 @@
 import { createHash } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
 import { loadConfig } from '../src/platform/config/runtimeConfig';
-import { createJobQueue, enqueueJob } from '../src/platform/jobs/queue';
+import {
+  createOutboxDeliveryQueue,
+  createOutboxWakeCallback
+} from '../src/platform/outbox/outboxDeliveryQueue';
 import { OutboxService } from '../src/platform/outbox/outboxService';
 
 interface Args {
@@ -16,7 +19,7 @@ async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
   const config = loadConfig();
   const prisma = new PrismaClient();
-  const queue = createJobQueue(config);
+  const outboxQueue = createOutboxDeliveryQueue(config);
   try {
     const account = await prisma.whatsAppAccount.findUnique({ where: { id: config.WHATSAPP_ACCOUNT_ID } });
     if (!account?.wid) {
@@ -28,15 +31,15 @@ async function main(): Promise<void> {
       throw new Error('Soak self-chat body must be a slash command.');
     }
 
-    const outbox = new OutboxService(prisma);
+    const outbox = new OutboxService(prisma, undefined, config.RUNTIME_BINDING_ID, {
+      wake: createOutboxWakeCallback(outboxQueue)
+    });
     const dedupeKey = `soak-self-command:${Date.now()}:${createHash('sha256').update(body).digest('hex').slice(0, 12)}`;
     const outboxId = await outbox.enqueue({
       dedupeKey,
       chatId: account.wid,
       payload: { kind: 'text', text: body }
     });
-    await enqueueJob(queue, 'outbox.send', { limit: 25 });
-
     const status = await waitForOutbox(prisma, outboxId, args.waitMs);
     console.log(JSON.stringify({
       outboxId,
@@ -46,7 +49,7 @@ async function main(): Promise<void> {
       redacted: true
     }, null, 2));
   } finally {
-    await queue.close();
+    await outboxQueue.close();
     await prisma.$disconnect();
   }
 }

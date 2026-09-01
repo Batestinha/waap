@@ -45,6 +45,10 @@ import { registerScopeCommands } from '../../adminBot/commands/scopeCommands';
 import { AuditService, registerAuditCommands } from '../audit';
 import { OpsService, registerOpsCommands } from '../operations';
 import { OutboxService } from '../outbox/outboxService';
+import {
+  createOutboxDeliveryQueue,
+  createOutboxWakeCallback
+} from '../outbox/outboxDeliveryQueue';
 import { PluginManager } from '../pluginRuntime/manager/pluginManager';
 import { registerPluginCommands } from '../../adminBot/commands/pluginCommands';
 import { registerChatArchiveCommands } from '../../adminBot/commands/chatArchiveCommands';
@@ -1840,7 +1844,7 @@ export class OperatorConsoleOperationsService {
       case 'outbox.retry': {
         const context = await this.runtimeContextFromBody(body);
         const actorIdentityId = await this.ensureOperatorConsoleActorIdentityId();
-        return this.outboxServiceForRuntime(context).retryOutboxMessage({
+        return this.retryOutboxForRuntime(context, {
           id: actionSchemas.outboxShow.parse(body).id,
           actorIdentityId
         });
@@ -2113,8 +2117,21 @@ export class OperatorConsoleOperationsService {
     return new OpsService(this.db, context.whatsAppAccountId, context.runtimeBindingId);
   }
 
-  private outboxServiceForRuntime(context: SelectedRuntimeContext): OutboxService {
-    return new OutboxService(this.db, new PrismaAuditLogger(this.db), context.runtimeBindingId);
+  private async retryOutboxForRuntime(
+    context: SelectedRuntimeContext,
+    input: { id: string; actorIdentityId: string }
+  ) {
+    const outboxQueue = createOutboxDeliveryQueue(this.configForRuntime(context));
+    try {
+      return await new OutboxService(
+        this.db,
+        new PrismaAuditLogger(this.db),
+        context.runtimeBindingId,
+        { wake: createOutboxWakeCallback(outboxQueue) }
+      ).retryOutboxMessage(input);
+    } finally {
+      await outboxQueue.close();
+    }
   }
 
   private runtimeConfigForRuntime(context: SelectedRuntimeContext): RuntimeConfigService {

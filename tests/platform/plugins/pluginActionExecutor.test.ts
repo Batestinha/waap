@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { IdentityAddressTestDouble, identityAddressResolution } from '../../identityAddressTestDouble';
 import { z } from 'zod';
-import { EnrollmentStatus, ManagementMode } from '@prisma/client';
+import { EnrollmentStatus, ManagementMode, OutboxDeliveryClass } from '@prisma/client';
 import { AssistantCancelledError } from '../../../src/platform/nlAssistant/cancellation';
 import { PluginActionExecutor } from '../../../src/platform/pluginRuntime/runtime/pluginActionExecutor';
 import type { PluginManifest } from '../../../src/platform/pluginRuntime/manifest';
@@ -554,15 +554,46 @@ describe('PluginActionExecutor', () => {
     expect(outbox.enqueue).toHaveBeenCalledWith(expect.objectContaining({
       dedupeKey: 'plugin:test.plugin:scope-1:album-announcement:announcement-1:file:0',
       chatId: 'group@g.us',
+      deliveryClass: OutboxDeliveryClass.BACKGROUND,
       payload: {
         kind: 'text',
         text: 'assistant answer',
         idempotencyKey: 'album-announcement:announcement-1:file:0'
       }
     }));
-    expect(queue.add).toHaveBeenCalledTimes(1);
+    expect(queue.add).not.toHaveBeenCalled();
     expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'plugin.action.executed' }));
     expect(audit.record).not.toHaveBeenCalledWith(expect.objectContaining({ action: 'plugin.action.failed' }));
+  });
+
+  it('tags synchronous command-triggered outbox actions as interactive', async () => {
+    class CapabilityErrorTransport extends MockTransportAdapter {
+      override async getGroupCapabilities(): Promise<GroupCapabilities> {
+        throw new Error('capability unavailable');
+      }
+    }
+    const outbox = { enqueue: vi.fn().mockResolvedValue('outbox-1') };
+    const executor = executorFor({
+      transport: new CapabilityErrorTransport(),
+      audit: auditMock(),
+      outbox
+    });
+
+    await executor.execute({
+      ...baseInput([]),
+      managementMode: 'MANAGE',
+      deliveryClass: OutboxDeliveryClass.INTERACTIVE,
+      action: {
+        type: 'message.sendText',
+        chatId: 'group@g.us',
+        text: 'command action'
+      }
+    });
+
+    expect(outbox.enqueue).toHaveBeenCalledWith(expect.objectContaining({
+      deliveryClass: OutboxDeliveryClass.INTERACTIVE,
+      payload: { kind: 'text', text: 'command action' }
+    }));
   });
 
   it('audits direct group send capability lookup failures without failing the hook', async () => {
@@ -674,6 +705,7 @@ describe('PluginActionExecutor', () => {
 
     expect(outbox.enqueue).toHaveBeenCalledWith(expect.objectContaining({
       chatId: 'group@g.us',
+      deliveryClass: OutboxDeliveryClass.BACKGROUND,
       payload: {
         kind: 'poll',
         question: 'Lunch?',
@@ -683,6 +715,7 @@ describe('PluginActionExecutor', () => {
     }));
     expect(outbox.enqueue).toHaveBeenCalledWith(expect.objectContaining({
       chatId: 'group@g.us',
+      deliveryClass: OutboxDeliveryClass.BACKGROUND,
       payload: {
         kind: 'scheduled-event',
         event: {
@@ -692,7 +725,7 @@ describe('PluginActionExecutor', () => {
         }
       }
     }));
-    expect(queue.add).toHaveBeenCalledTimes(2);
+    expect(queue.add).not.toHaveBeenCalled();
   });
 
   it('executes declared dangerous actions in MANAGE mode when capabilities permit', async () => {

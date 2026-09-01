@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import type { ManagementMode } from '@prisma/client';
+import { OutboxDeliveryClass, type ManagementMode } from '@prisma/client';
 import type { AuditLogger } from '../../audit/auditLog';
 import type { BotJobQueue } from '../../jobs/queue';
-import { enqueueJob, enqueuePluginJob } from '../../jobs/queue';
+import { enqueuePluginJob } from '../../jobs/queue';
 import { serializeScheduledEvent, type OutboxService } from '../../outbox/outboxService';
 import {
   requiredQuotePolicy,
@@ -89,6 +89,7 @@ export interface ExecutePluginActionInput {
   groupId?: string | undefined;
   groupWid?: string | undefined;
   managementMode?: ManagementMode | undefined;
+  deliveryClass?: OutboxDeliveryClass | undefined;
   action: PluginAction;
   sourceMessage?: NormalizedMessage | undefined;
   signal?: AbortSignal | undefined;
@@ -474,6 +475,7 @@ export class PluginActionExecutor {
               ? `plugin:${input.pluginId}:${input.scopeId}:${action.idempotencyKey}`
               : `plugin:${input.pluginId}:${input.scopeId}:${randomUUID()}`,
             chatId: action.chatId,
+            deliveryClass: input.deliveryClass ?? OutboxDeliveryClass.BACKGROUND,
             payload: {
               kind: 'text',
               text: action.text,
@@ -483,7 +485,6 @@ export class PluginActionExecutor {
               ...(action.privateDeliveryFallback ? { privateDeliveryFallback: action.privateDeliveryFallback } : {})
             }
           });
-          await enqueueJob(this.deps.queue, 'outbox.send', { limit: 25 });
         } else {
           const result = await this.deps.transport.sendText(action.chatId, action.text, {
             ...(action.idempotencyKey ? { idempotencyKey: action.idempotencyKey } : {}),
@@ -500,6 +501,7 @@ export class PluginActionExecutor {
           await this.deps.outbox.enqueue({
             dedupeKey: `plugin:${input.pluginId}:${input.scopeId}:${randomUUID()}`,
             chatId: action.chatId,
+            deliveryClass: input.deliveryClass ?? OutboxDeliveryClass.BACKGROUND,
             payload: {
               kind: 'poll',
               question: action.question,
@@ -507,7 +509,6 @@ export class PluginActionExecutor {
               ...(action.allowMultipleAnswers !== undefined ? { allowMultipleAnswers: action.allowMultipleAnswers } : {})
             }
           });
-          await enqueueJob(this.deps.queue, 'outbox.send', { limit: 25 });
         } else {
           const result = await this.deps.transport.sendPoll(action.chatId, action.question, action.options, {
             ...(action.allowMultipleAnswers !== undefined ? { allowMultipleAnswers: action.allowMultipleAnswers } : {})
@@ -520,9 +521,9 @@ export class PluginActionExecutor {
           await this.deps.outbox.enqueue({
             dedupeKey: `plugin:${input.pluginId}:${input.scopeId}:${randomUUID()}`,
             chatId: action.chatId,
+            deliveryClass: input.deliveryClass ?? OutboxDeliveryClass.BACKGROUND,
             payload: { kind: 'scheduled-event', event: serializeScheduledEvent(action.event) }
           });
-          await enqueueJob(this.deps.queue, 'outbox.send', { limit: 25 });
         } else {
           const result = await this.deps.transport.sendScheduledEvent(action.chatId, action.event);
           if (result) {

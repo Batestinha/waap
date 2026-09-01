@@ -3,19 +3,16 @@ import type { FlowEngine } from '../../adminBot/flows/flowEngine';
 import type { AppConfig } from '../config/runtimeConfig';
 import { logger } from '../logging/logger';
 import type { GroupManager } from '../governance/groups/groupManager';
-import type { OutboxService } from '../outbox/outboxService';
+import { enqueueOutboxWake, type OutboxDeliveryQueue } from '../outbox/outboxDeliveryQueue';
 import type { TransportAdapter } from '../transport/transportTypes';
 import type { ContactCacheService } from '../governance/authz/contactCache';
 import type { PluginEventDispatcher } from '../pluginRuntime/runtime/pluginEventDispatcher';
 import type { BotJob, JobType } from './jobTypes';
-import { createRedisConnection, enqueueJob, getBotQueueName, type BotJobQueue } from './queue';
-
-export const OUTBOX_RETRY_DELAY_MS = 60_000;
+import { createRedisConnection, getBotQueueName } from './queue';
 
 export interface BotJobProcessorDeps {
   transport: TransportAdapter;
-  outbox: OutboxService;
-  queue?: BotJobQueue | undefined;
+  outboxQueue: OutboxDeliveryQueue;
   flowEngine: FlowEngine;
   groups: GroupManager;
   contacts: ContactCacheService;
@@ -42,15 +39,15 @@ export async function processBotJob(job: Job<BotJob, void, JobType>, deps: BotJo
       await deps.contacts.refresh(deps.transport);
       break;
     case 'outbox.send': {
-      const limit = job.data.payload.limit ?? 25;
-      const sent = await deps.outbox.sendPending(deps.transport, limit);
-      if (deps.queue) {
-        await enqueueOutboxSendIfNeeded(deps.queue, deps.outbox, {
-          limit,
-          delayMs: sent >= limit ? 0 : OUTBOX_RETRY_DELAY_MS,
-          reason: sent >= limit ? 'continue' : 'retry'
-        });
-      }
+      await enqueueOutboxWake(deps.outboxQueue, {
+        reason: 'legacy-general-queue-forward',
+        idempotencyKey: `legacy:${job.id ?? job.timestamp}`
+      });
+      logger.info({
+        generalJobId: job.id,
+        legacyLimit: job.data.payload.limit,
+        outboxQueueName: deps.outboxQueue.name
+      }, 'Forwarded legacy outbox job to the dedicated delivery queue');
       break;
     }
     case 'plugin.job':
@@ -80,34 +77,4 @@ export function createBotJobWorker(config: AppConfig, deps: BotJobProcessorDeps)
   worker.on('completed', (job) => logger.info({ jobId: job.id, name: job.name }, 'job completed'));
   worker.on('failed', (job, error) => logger.error({ jobId: job?.id, error }, 'job failed'));
   return worker;
-}
-
-export async function enqueueOutboxSendIfNeeded(
-  queue: BotJobQueue,
-  outbox: Pick<OutboxService, 'countSendable'>,
-  input: {
-    limit?: number | undefined;
-    delayMs?: number | undefined;
-    reason: string;
-  }
-): Promise<number> {
-  const remaining = await outbox.countSendable();
-  if (remaining <= 0) {
-    return remaining;
-  }
-  const delayMs = input.delayMs ?? 0;
-  await enqueueJob(queue, 'outbox.send', { limit: input.limit ?? 25 }, {
-    ...(delayMs > 0 ? { delay: delayMs } : {}),
-    jobId: outboxRetryJobId(delayMs, Date.now(), input.reason)
-  });
-  return remaining;
-}
-
-function outboxRetryJobId(delayMs: number, nowMs: number, reason = 'retry'): string {
-  const normalizedReason = reason.trim().replace(/[^A-Za-z0-9_.-]+/g, '.') || 'retry';
-  if (delayMs <= 0) {
-    return `outbox.${normalizedReason}:${nowMs}`;
-  }
-  const retryAtMs = nowMs + delayMs;
-  return `outbox.${normalizedReason}:${Math.floor(retryAtMs / OUTBOX_RETRY_DELAY_MS)}`;
 }

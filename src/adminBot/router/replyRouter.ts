@@ -1,3 +1,4 @@
+import { OutboxDeliveryClass } from '@prisma/client';
 import { parseIncomingMessage } from './commandParser';
 import type { CommandRouter } from './commandRouter';
 import type { ParsedCommand } from './commandParser';
@@ -206,6 +207,7 @@ export async function executeParsedCommand(input: {
         ...(result.groupId ? { groupId: result.groupId } : {}),
         ...(result.groupWid ? { groupWid: result.groupWid } : {}),
         ...(result.managementMode ? { managementMode: result.managementMode } : {}),
+        deliveryClass: OutboxDeliveryClass.INTERACTIVE,
         sourceMessage: input.message,
         actions: result.pluginActions,
         ...(input.signal ? { signal: input.signal } : {})

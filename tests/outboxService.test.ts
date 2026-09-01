@@ -290,7 +290,8 @@ describe('OutboxService durable retry eligibility', () => {
         updateMany: vi.fn(async () => ({ count: 1 }))
       }
     };
-    const service = outboxService(db, { audit });
+    const wake = vi.fn(async () => undefined);
+    const service = outboxService(db, { audit, wake });
 
     await expect(service.retryOutboxMessage({
       id: row.id,
@@ -309,6 +310,7 @@ describe('OutboxService durable retry eligibility', () => {
       actorIdentityId: 'identity-admin',
       action: 'ops.outbox.retry'
     }));
+    expect(wake).toHaveBeenCalledWith({ outboxId: row.id, reason: 'manual-retry' });
   });
 
   it('counts only rows eligible at the supplied time', async () => {
@@ -343,7 +345,8 @@ describe('OutboxService enqueue and payload behavior', () => {
   it('creates background rows by default', async () => {
     const row = outboxRow();
     const upsert = vi.fn(async () => row);
-    const service = outboxService({ outboxMessage: { upsert } });
+    const wake = vi.fn(async () => undefined);
+    const service = outboxService({ outboxMessage: { upsert } }, { wake });
 
     await expect(service.enqueue({
       dedupeKey: 'dedupe-1',
@@ -356,6 +359,7 @@ describe('OutboxService enqueue and payload behavior', () => {
         deliveryClass: OutboxDeliveryClass.BACKGROUND
       })
     }));
+    expect(wake).toHaveBeenCalledWith({ outboxId: row.id, reason: 'message-enqueued' });
   });
 
   it('promotes a deduplicated unsent background row to interactive without demotion', async () => {
@@ -472,6 +476,7 @@ function outboxService(
     audit?: { record: ReturnType<typeof vi.fn> } | undefined;
     times?: Date[] | undefined;
     wait?: ((ms: number) => Promise<void>) | undefined;
+    wake?: ((input: { outboxId: string; reason: string }) => Promise<void>) | undefined;
   } = {}
 ): OutboxService {
   const times = [...(options.times ?? [SELECTED_AT, SENT_AT])];
@@ -486,7 +491,8 @@ function outboxService(
     'runtime-1',
     {
       now,
-      sleep: options.wait ?? (async () => undefined)
+      sleep: options.wait ?? (async () => undefined),
+      ...(options.wake ? { wake: options.wake } : {})
     }
   );
 }
