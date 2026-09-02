@@ -4,6 +4,7 @@ import { acceptedPairingCode } from '../../src/platform/transport/pairingCode';
 import { buildGroupParticipantIdentityEvidence } from '../../src/platform/identity/groupParticipantIdentityEvidence';
 import {
   createTransportRouter as createPlatformTransportRouter,
+  TRANSPORT_PROVIDER_STATUS_TIMEOUT_MS,
   TransportCapabilityError,
   type TransportProviderBinding,
   type TransportRouterOptions
@@ -2138,6 +2139,42 @@ describe('createTransportRouter', () => {
         cooldownPersistence: { state: 'healthy' }
       }
     });
+  });
+
+  it('bounds a provider status read that never settles', async () => {
+    vi.useFakeTimers();
+    const primary = new RecordingTransport('primary@mock');
+    vi.spyOn(primary, 'getTransportStatus').mockImplementation(async () => new Promise<never>(() => undefined));
+    const transport = createTransportRouter([{
+      id: 'whatsmeow',
+      adapter: primary,
+      capabilities: transportCapabilitySet(['start', 'stop']),
+      eventMode: 'full'
+    }], { mode: 'hybrid', primaryProviderId: 'whatsmeow' });
+
+    try {
+      const statusPromise = transport.getTransportStatus?.();
+      let settled = false;
+      void statusPromise?.then(() => {
+        settled = true;
+      });
+
+      await vi.advanceTimersByTimeAsync(TRANSPORT_PROVIDER_STATUS_TIMEOUT_MS - 1);
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+
+      await expect(statusPromise).resolves.toMatchObject({
+        components: [{
+          providerId: 'whatsmeow',
+          ready: false,
+          connected: false,
+          state: 'unavailable',
+          message: `whatsmeow transport status timed out after ${TRANSPORT_PROVIDER_STATUS_TIMEOUT_MS}ms.`
+        }]
+      });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('reports Web as a feature provider when hybrid uses whatsmeow-owned events', async () => {

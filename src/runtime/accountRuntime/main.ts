@@ -18,6 +18,7 @@ import {
 import { ensureRuntimeBinding } from '../../platform/tenancy/accountTenant';
 import { logger } from '../../platform/logging/logger';
 import { createServer, defaultRuntimeStatus, type RuntimeAdminActionRegistry, type RuntimeStatus } from './httpServer';
+import { runtimeStatusSnapshot } from './runtimeStatusSnapshot';
 import { executeCommunitySubgroupLinkProbeAction } from './communitySubgroupLinkProbeAction';
 import { executeCommunitySubgroupLinkRearmAction } from './communitySubgroupLinkRearmAction';
 import { provisionRuntimeCommunitySubgroup } from './communitySubgroupProvisioning';
@@ -1072,16 +1073,16 @@ async function main(): Promise<void> {
     ...(topomareRegistrationLink ? { topomareRegistrationLink } : {}),
     ...(topomareMfaWhatsapp ? { topomareMfaWhatsapp } : {}),
     ...(topomareMfaWhatsappTransportReady ? { topomareMfaWhatsappTransportReady } : {}),
-    runtimeStatus: async () => {
-      const refreshed = await refreshPrimaryTransportProviderFromDb('status');
-      const transportStatus = refreshed.transport ?? await transport.getTransportStatus?.();
-      await reconcileRuntimeReadinessFromTransportStatus(transportStatus, 'status');
-      return {
-        ...runtimeStatus,
-        pluginRuntime: activePluginRuntime.snapshot(),
-        ...(transportStatus ? { transport: transportStatus } : {})
-      };
-    },
+    runtimeStatus: () => runtimeStatusSnapshot({
+      current: runtimeStatus,
+      pluginRuntime: activePluginRuntime.snapshot(),
+      refreshPrimaryProvider: () => refreshPrimaryTransportProviderFromDb('status'),
+      getTransportStatus: async () => transport.getTransportStatus?.(),
+      reconcileReadiness: (status) => reconcileRuntimeReadinessFromTransportStatus(status, 'status'),
+      onBackgroundError: (phase, error) => {
+        logger.warn({ phase, error: describeRuntimeError(error) }, 'Runtime status background reconciliation failed');
+      }
+    }),
     runtimeActions: createRuntimeAdminActions({
       groups: groupManager,
       accounts: accountManager,

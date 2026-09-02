@@ -48,6 +48,8 @@ import {
 } from './transportFileLoader';
 import type { GroupControlGovernorRuntime } from './groupControlGovernor';
 
+export const TRANSPORT_PROVIDER_STATUS_TIMEOUT_MS = 2_000;
+
 const PRIVATE_ADDRESS_FIRST_ARGUMENT_METHODS = new Set<TransportMethodName>([
   'sendText',
   'sendPoll',
@@ -674,6 +676,19 @@ class TransportRouterCore {
         message: startError
       };
     }
+    if (this.startingProviders.has(provider)) {
+      return {
+        providerId: provider.id as TransportProviderRuntimeId,
+        role,
+        ready: false,
+        connected: false,
+        state: 'starting',
+        ...providerCatalog,
+        message: role === 'primary'
+          ? `${provider.id} primary provider is starting.`
+          : `${provider.id} secondary provider is starting on demand.`
+      };
+    }
     if (this.shouldStartLazily(provider, index) && !this.startedProviders.includes(provider)) {
       return {
         providerId: provider.id as TransportProviderRuntimeId,
@@ -686,7 +701,10 @@ class TransportRouterCore {
       };
     }
     try {
-      const snapshot = await provider.adapter.getTransportStatus?.();
+      const status = provider.adapter.getTransportStatus?.();
+      const snapshot = status
+        ? await withProviderStatusTimeout(status, provider.id)
+        : undefined;
       const component = snapshot?.components.find((entry) => entry.providerId === provider.id) ?? snapshot?.components[0];
       if (component) {
         return {
@@ -1293,6 +1311,32 @@ function providerMetadataForBinding(provider: TransportProviderBinding): Transpo
     defaultOrder: provider.defaultOrder ?? transportProviderDefaultOrder(provider.id),
     capabilities: sortedTransportMethodNames(provider.capabilities)
   };
+}
+
+async function withProviderStatusTimeout<T>(
+  status: Promise<T>,
+  providerId: TransportProviderId
+): Promise<T> {
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      status,
+      new Promise<T>((_resolve, reject) => {
+        timeout = setTimeout(() => {
+          reject(new Error(
+            `${providerId} transport status timed out after ${TRANSPORT_PROVIDER_STATUS_TIMEOUT_MS}ms.`
+          ));
+        }, TRANSPORT_PROVIDER_STATUS_TIMEOUT_MS);
+        if (typeof timeout === 'object' && typeof timeout.unref === 'function') {
+          timeout.unref();
+        }
+      })
+    ]);
+  } finally {
+    if (timeout) {
+      clearTimeout(timeout);
+    }
+  }
 }
 
 function isGroupChatId(chatId: string): boolean {
