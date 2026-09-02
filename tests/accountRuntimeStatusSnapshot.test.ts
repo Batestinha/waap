@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import { defaultRuntimeStatus } from '../src/runtime/accountRuntime/httpServer';
-import { runtimeStatusSnapshot } from '../src/runtime/accountRuntime/runtimeStatusSnapshot';
+import {
+  createSingleFlightRuntimeReadinessReconciler,
+  runtimeReadinessIdentityIsCurrent,
+  runtimeStatusSnapshot
+} from '../src/runtime/accountRuntime/runtimeStatusSnapshot';
 import type { AppConfig } from '../src/platform/config/runtimeConfig';
 import type { TransportStatusSnapshot } from '../src/platform/transport/transportTypes';
 
@@ -58,5 +62,49 @@ describe('account runtime status snapshot', () => {
     expect(refreshPrimaryProvider).toHaveBeenCalledOnce();
     expect(reconcileReadiness).toHaveBeenCalledWith(transportStatus);
     expect(onBackgroundError).not.toHaveBeenCalled();
+  });
+
+  it('coalesces overlapping background readiness reconciliations', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const work = vi.fn(async () => gate);
+    const reconcile = createSingleFlightRuntimeReadinessReconciler(work);
+    const status = {} as TransportStatusSnapshot;
+
+    const first = reconcile(status, 'first');
+    const second = reconcile(status, 'second');
+    await Promise.resolve();
+
+    expect(work).toHaveBeenCalledOnce();
+    expect(work).toHaveBeenCalledWith(status, 'first');
+
+    release();
+    await Promise.all([first, second]);
+    await reconcile(status, 'third');
+
+    expect(work).toHaveBeenCalledTimes(2);
+    expect(work).toHaveBeenLastCalledWith(status, 'third');
+  });
+
+  it('skips stable identity work when the ready provider already matches the runtime', () => {
+    expect(runtimeReadinessIdentityIsCurrent({
+      whatsappReady: true,
+      runtimeBotWid: '351920121402@c.us',
+      currentBotIdentityId: 'identity:bot',
+      providerBotWid: '351920121402@c.us'
+    })).toBe(true);
+    expect(runtimeReadinessIdentityIsCurrent({
+      whatsappReady: true,
+      runtimeBotWid: '351920121402@c.us',
+      providerBotWid: '351920121402@c.us'
+    })).toBe(false);
+    expect(runtimeReadinessIdentityIsCurrent({
+      whatsappReady: false,
+      runtimeBotWid: '351920121402@c.us',
+      currentBotIdentityId: 'identity:bot',
+      providerBotWid: '351920121402@c.us'
+    })).toBe(false);
   });
 });

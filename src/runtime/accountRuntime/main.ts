@@ -18,7 +18,11 @@ import {
 import { ensureRuntimeBinding } from '../../platform/tenancy/accountTenant';
 import { logger } from '../../platform/logging/logger';
 import { createServer, defaultRuntimeStatus, type RuntimeAdminActionRegistry, type RuntimeStatus } from './httpServer';
-import { runtimeStatusSnapshot } from './runtimeStatusSnapshot';
+import {
+  createSingleFlightRuntimeReadinessReconciler,
+  runtimeReadinessIdentityIsCurrent,
+  runtimeStatusSnapshot
+} from './runtimeStatusSnapshot';
 import { executeCommunitySubgroupLinkProbeAction } from './communitySubgroupLinkProbeAction';
 import { executeCommunitySubgroupLinkRearmAction } from './communitySubgroupLinkRearmAction';
 import { provisionRuntimeCommunitySubgroup } from './communitySubgroupProvisioning';
@@ -1526,7 +1530,7 @@ async function main(): Promise<void> {
     return refresh;
   };
 
-  const reconcileRuntimeReadinessFromTransportStatus = async (
+  const reconcileRuntimeReadinessFromTransportStatus = createSingleFlightRuntimeReadinessReconciler(async (
     status: TransportStatusSnapshot | undefined,
     source: string
   ): Promise<void> => {
@@ -1536,6 +1540,14 @@ async function main(): Promise<void> {
       return;
     }
     if (primary.userWid) {
+      if (runtimeReadinessIdentityIsCurrent({
+        whatsappReady: runtimeStatus.whatsappReady,
+        runtimeBotWid: runtimeStatus.botWid,
+        currentBotIdentityId,
+        providerBotWid: primary.userWid
+      })) {
+        return;
+      }
       const primaryIdentityId = (await identityAddresses.resolveStableIdentity(primary.userWid)).identityId;
       if (
         !runtimeStatus.whatsappReady ||
@@ -1554,7 +1566,7 @@ async function main(): Promise<void> {
       delete runtimeStatus.qrCode;
       delete runtimeStatus.lastError;
     }
-  };
+  });
 
   const startPrimaryProviderRefreshTimer = (): void => {
     if (runtimeDraining || !transport.setPrimaryProviderId || primaryProviderRefreshTimer) {
