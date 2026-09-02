@@ -56,6 +56,15 @@ export interface ProviderPinnedContactOptions {
   requiredProviderId?: TransportProviderRuntimeId | undefined;
 }
 
+export interface GroupControlReadOptions {
+  /** Require one concrete provider; the router must not consult another group store. */
+  requiredProviderId?: TransportProviderRuntimeId | undefined;
+  /** Move an operator-facing read ahead of background reconciliation work. */
+  governorPriority?: 'interactive' | undefined;
+  /** Cancel work that has not completed before the caller's evidence deadline. */
+  signal?: AbortSignal | undefined;
+}
+
 export interface SendTextOptions {
   /** Stable logical send key. Supporting transports reuse one provider message ID on retries. */
   idempotencyKey?: string | undefined;
@@ -237,9 +246,7 @@ export interface GroupParticipantSnapshot {
   botWid: string;
 }
 
-export interface GroupParticipantSnapshotOptions {
-  requiredProviderId?: TransportProviderRuntimeId | undefined;
-}
+export type GroupParticipantSnapshotOptions = GroupControlReadOptions;
 
 export interface PollCharacterLimits {
   titleMaxCharacters?: number | undefined;
@@ -1197,13 +1204,13 @@ export interface TransportAdapter {
   ): Promise<CreatedCommunitySubgroupCandidate>;
   createCommunity(title: string, options?: CreateCommunityOptions): Promise<CreatedCommunity>;
   deactivateCommunity(chatId: string): Promise<void>;
-  getGroupMetadataSnapshot(chatId: string): Promise<GroupMetadataSnapshot>;
-  getGroupParticipants(chatId: string): Promise<GroupParticipant[]>;
+  getGroupMetadataSnapshot(chatId: string, options?: GroupControlReadOptions): Promise<GroupMetadataSnapshot>;
+  getGroupParticipants(chatId: string, options?: GroupControlReadOptions): Promise<GroupParticipant[]>;
   getGroupParticipantSnapshot?(
     chatId: string,
     options?: GroupParticipantSnapshotOptions
   ): Promise<GroupParticipantSnapshot>;
-  getGroupCapabilities(chatId: string): Promise<GroupCapabilities>;
+  getGroupCapabilities(chatId: string, options?: GroupControlReadOptions): Promise<GroupCapabilities>;
   canSendGroupHistoryBundle(chatId: string): Promise<boolean>;
   getKnownChats?(): Promise<KnownChat[]>;
   addParticipant(chatId: string, participantWid: string): Promise<AddParticipantResult>;

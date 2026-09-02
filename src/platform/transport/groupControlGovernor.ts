@@ -211,9 +211,18 @@ export interface GroupControlGovernorStatus {
 }
 
 export interface GroupControlGovernorRuntime {
-  run<T>(method: RoutedTransportMethodName, operation: () => Promise<T>): Promise<T>;
+  run<T>(
+    method: RoutedTransportMethodName,
+    operation: () => Promise<T>,
+    options?: GroupControlGovernorRunOptions
+  ): Promise<T>;
   status(): GroupControlGovernorStatus;
   close(): Promise<void>;
+}
+
+export interface GroupControlGovernorRunOptions {
+  priority?: 'interactive' | undefined;
+  signal?: AbortSignal | undefined;
 }
 
 export function createGroupControlGovernorRuntime(
@@ -221,7 +230,7 @@ export function createGroupControlGovernorRuntime(
   closeCooldownPersistence: () => Promise<void>
 ): GroupControlGovernorRuntime {
   return {
-    run: (method, operation) => governor.run(method, operation),
+    run: (method, operation, options) => governor.run(method, operation, options),
     status: () => governor.status(),
     close: async () => {
       const failures: unknown[] = [];
@@ -265,6 +274,9 @@ class GroupControlCooldownStoreTimeoutError extends Error {
 interface QueuedOperation {
   method: RoutedTransportMethodName;
   priority: 'mutation' | 'read';
+  interactive: boolean;
+  signal?: AbortSignal | undefined;
+  abortListener?: (() => void) | undefined;
   operation: () => Promise<unknown>;
   resolve: (value: unknown) => void;
   reject: (error: unknown) => void;
@@ -315,6 +327,7 @@ export class GroupControlGovernor {
   private lastCooldownStoreWarningAtMs: number | undefined;
   private cooldownStoreRetryAtMs = 0;
   private nextDispatchAtMs = 0;
+  private consecutiveInteractiveReads = 0;
   private closed = false;
 
   constructor(options: GroupControlGovernorOptions) {
@@ -331,11 +344,18 @@ export class GroupControlGovernor {
     this.onEvent = options.onEvent;
   }
 
-  run<T>(method: RoutedTransportMethodName, operation: () => Promise<T>): Promise<T> {
+  run<T>(
+    method: RoutedTransportMethodName,
+    operation: () => Promise<T>,
+    options: GroupControlGovernorRunOptions = {}
+  ): Promise<T> {
     if (this.closed) {
       return Promise.reject(new GroupControlGovernorClosedError(this.accountId));
     }
     const trafficPolicy = TRANSPORT_GROUP_CONTROL_POLICIES[method];
+    if (options.priority === 'interactive' && trafficPolicy.lane !== 'bypass' && trafficPolicy.priority !== 'read') {
+      return Promise.reject(new Error('Interactive group-control priority is only available for reads.'));
+    }
     if (trafficPolicy.lane === 'bypass') {
       this.counters.bypassed += 1;
       const active = Promise.resolve().then(operation);
@@ -352,10 +372,20 @@ export class GroupControlGovernor {
       const entry: QueuedOperation = {
         method,
         priority: trafficPolicy.priority,
+        interactive: options.priority === 'interactive',
+        ...(options.signal ? { signal: options.signal } : {}),
         operation,
         resolve: (value) => resolve(value as T),
         reject
       };
+      if (entry.signal?.aborted) {
+        reject(groupControlAbortReason(entry.signal));
+        return;
+      }
+      if (entry.signal) {
+        entry.abortListener = () => this.abortQueuedEntry(entry);
+        entry.signal.addEventListener('abort', entry.abortListener, { once: true });
+      }
       this.queue.push(entry);
       this.emit('queued', entry);
       this.ensurePump();
@@ -427,7 +457,7 @@ export class GroupControlGovernor {
 
   private async pumpQueues(): Promise<void> {
     while (!this.closed) {
-      const entry = this.queue.shift();
+      const entry = this.takeNextEntry();
       if (!entry) {
         return;
       }
@@ -446,9 +476,12 @@ export class GroupControlGovernor {
     let policy: GroupControlGovernorPolicy;
     try {
       policy = validatePolicy(await this.policyProvider());
+      throwIfGroupControlAborted(entry.signal);
       await this.waitUntilEligible(entry, policy);
+      throwIfGroupControlAborted(entry.signal);
     } catch (error) {
       this.counters.failed += 1;
+      this.detachAbortListener(entry);
       entry.reject(this.closed ? new GroupControlGovernorClosedError(this.accountId) : error);
       return;
     }
@@ -459,6 +492,7 @@ export class GroupControlGovernor {
     }
 
     this.currentWaiting = undefined;
+    this.detachAbortListener(entry);
     this.inFlight = { entry, startedAtMs: this.now() };
     this.counters.dispatched += 1;
     this.emit('dispatched', entry);
@@ -517,6 +551,7 @@ export class GroupControlGovernor {
     policy: GroupControlGovernorPolicy
   ): Promise<void> {
     while (true) {
+      throwIfGroupControlAborted(entry.signal);
       if (this.closed) {
         throw new GroupControlGovernorClosedError(this.accountId);
       }
@@ -535,6 +570,7 @@ export class GroupControlGovernor {
           this.noteCooldownStoreFailure(entry, error);
         }
       }
+      throwIfGroupControlAborted(entry.signal);
       const nowMs = this.now();
       const retryAtMs = Math.max(
         this.nextDispatchAtMs,
@@ -639,11 +675,57 @@ export class GroupControlGovernor {
     const waiting = this.currentWaiting;
     for (const entry of this.queue) {
       this.counters.failed += 1;
+      this.detachAbortListener(entry);
       entry.reject(error);
     }
     this.queue.length = 0;
     if (waiting) {
       this.emit('closed', waiting);
+    }
+  }
+
+  private takeNextEntry(): QueuedOperation | undefined {
+    const interactiveIndex = this.queue.findIndex((entry) => entry.interactive);
+    const ordinaryIndex = this.queue.findIndex((entry) => !entry.interactive);
+    const useInteractive = interactiveIndex >= 0 && (
+      this.consecutiveInteractiveReads < 2 || ordinaryIndex < 0
+    );
+    const index = useInteractive ? interactiveIndex : ordinaryIndex;
+    if (index < 0) {
+      return undefined;
+    }
+    const [entry] = this.queue.splice(index, 1);
+    if (!entry) {
+      return undefined;
+    }
+    if (entry.interactive) {
+      this.consecutiveInteractiveReads += 1;
+    } else {
+      this.consecutiveInteractiveReads = 0;
+    }
+    return entry;
+  }
+
+  private abortQueuedEntry(entry: QueuedOperation): void {
+    const error = groupControlAbortReason(entry.signal);
+    const queueIndex = this.queue.indexOf(entry);
+    if (queueIndex >= 0) {
+      this.queue.splice(queueIndex, 1);
+      this.counters.failed += 1;
+      this.detachAbortListener(entry);
+      this.emit('failed', entry);
+      entry.reject(error);
+      return;
+    }
+    if (this.currentWaiting === entry) {
+      this.waitController?.abort(error);
+    }
+  }
+
+  private detachAbortListener(entry: QueuedOperation): void {
+    if (entry.signal && entry.abortListener) {
+      entry.signal.removeEventListener('abort', entry.abortListener);
+      entry.abortListener = undefined;
     }
   }
 
@@ -830,4 +912,17 @@ function abortableSleep(milliseconds: number, signal: AbortSignal): Promise<void
     };
     signal.addEventListener('abort', onAbort, { once: true });
   });
+}
+
+function throwIfGroupControlAborted(signal: AbortSignal | undefined): void {
+  if (signal?.aborted) {
+    throw groupControlAbortReason(signal);
+  }
+}
+
+function groupControlAbortReason(signal: AbortSignal | undefined): Error {
+  if (signal?.reason instanceof Error) {
+    return signal.reason;
+  }
+  return new Error('Group-control read was canceled before completion.');
 }

@@ -1,4 +1,5 @@
 import type {
+  GroupControlReadOptions,
   NormalizedMessage,
   PollVoteReadback,
   PollVoteUpdate,
@@ -74,6 +75,12 @@ const GROUP_PARTICIPANT_ADDRESS_SECOND_ARGUMENT_METHODS = new Set<TransportMetho
 const GROUP_PARTICIPANT_ADDRESS_ARRAY_SECOND_ARGUMENT_METHODS = new Set<TransportMethodName>([
   'createGroup',
   'addParticipantsWithHistory'
+]);
+const GROUP_CONTROL_READ_OPTION_METHODS = new Set<TransportMethodName>([
+  'getGroupMetadataSnapshot',
+  'getGroupParticipants',
+  'getGroupParticipantSnapshot',
+  'getGroupCapabilities'
 ]);
 
 export type TransportProviderEventMode = 'full' | 'silent';
@@ -155,7 +162,7 @@ function sendAddressOptionsIndex(methodName: TransportMethodName): number | unde
   return undefined;
 }
 
-function requiredSendProviderId(
+function requiredProviderIdForInvocation(
   methodName: TransportMethodName,
   args: readonly unknown[]
 ): TransportProviderRuntimeId | undefined {
@@ -166,22 +173,22 @@ function requiredSendProviderId(
     && methodName !== 'releasePollSendReceipt'
     && methodName !== 'releasePollSendReceiptsByOwner'
     && methodName !== 'reactivatePollSendHistoryOwner'
+    && methodName !== 'getGroupMetadataSnapshot'
+    && methodName !== 'getGroupParticipants'
     && methodName !== 'getGroupParticipantSnapshot'
+    && methodName !== 'getGroupCapabilities'
     && methodName !== 'isKnownContact'
   ) {
     return undefined;
   }
-  const optionsIndex = methodName === 'sendPoll'
+  const optionsIndex = methodName === 'sendPoll' || methodName === 'releasePollSendReceipt'
     ? 3
     : methodName === 'isKnownContact'
+      || GROUP_CONTROL_READ_OPTION_METHODS.has(methodName)
+      || methodName === 'releasePollSendReceiptsByOwner'
+      || methodName === 'reactivatePollSendHistoryOwner'
       ? 1
-      : methodName === 'getGroupParticipantSnapshot'
-        ? 1
-        : methodName === 'releasePollSendReceipt'
-          ? 3
-          : methodName === 'releasePollSendReceiptsByOwner' || methodName === 'reactivatePollSendHistoryOwner'
-            ? 1
-            : 2;
+      : 2;
   const options = args[optionsIndex];
   if (!isRecord(options)) {
     return undefined;
@@ -192,6 +199,24 @@ function requiredSendProviderId(
   return providerId || undefined;
 }
 
+function groupControlGovernorRunOptions(
+  methodName: TransportMethodName,
+  args: readonly unknown[]
+): { priority?: 'interactive' | undefined; signal?: AbortSignal | undefined } | undefined {
+  if (!GROUP_CONTROL_READ_OPTION_METHODS.has(methodName) || !isRecord(args[1])) {
+    return undefined;
+  }
+  const options = args[1] as GroupControlReadOptions;
+  const signal = isAbortSignal(options.signal) ? options.signal : undefined;
+  if (options.governorPriority !== 'interactive' && !signal) {
+    return undefined;
+  }
+  return {
+    ...(options.governorPriority === 'interactive' ? { priority: 'interactive' as const } : {}),
+    ...(signal ? { signal } : {})
+  };
+}
+
 function transportMethodRequiresIdentityAddresses(methodName: TransportMethodName): boolean {
   return PRIVATE_ADDRESS_FIRST_ARGUMENT_METHODS.has(methodName)
     || GROUP_PARTICIPANT_ADDRESS_SECOND_ARGUMENT_METHODS.has(methodName)
@@ -200,6 +225,14 @@ function transportMethodRequiresIdentityAddresses(methodName: TransportMethodNam
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isAbortSignal(value: unknown): value is AbortSignal {
+  return typeof value === 'object'
+    && value !== null
+    && 'aborted' in value
+    && typeof (value as AbortSignal).addEventListener === 'function'
+    && typeof (value as AbortSignal).removeEventListener === 'function';
 }
 
 class TransportRouterCore {
@@ -442,11 +475,15 @@ class TransportRouterCore {
     if (methodName === 'stop') {
       return this.stop();
     }
-    return this.groupControlGovernor.run(methodName, () => this.invokeRouted(methodName, args));
+    return this.groupControlGovernor.run(
+      methodName,
+      () => this.invokeRouted(methodName, args),
+      groupControlGovernorRunOptions(methodName, args)
+    );
   }
 
   private async invokeRouted(methodName: TransportMethodName, args: readonly unknown[]): Promise<unknown> {
-    const requiredProviderId = requiredSendProviderId(methodName, args);
+    const requiredProviderId = requiredProviderIdForInvocation(methodName, args);
     const providers = requiredProviderId
       ? this.providersFor(methodName).filter((provider) => provider.id === requiredProviderId)
       : this.providersFor(methodName);

@@ -65,6 +65,45 @@ function createTransportRouter(
 }
 
 describe('createTransportRouter', () => {
+  it('pins interactive group reads and forwards their deadline to the governor', async () => {
+    const whatsmeow = new MockTransportAdapter();
+    const fallback = new MockTransportAdapter();
+    const whatsmeowMetadata = vi.spyOn(whatsmeow, 'getGroupMetadataSnapshot').mockRejectedValue(
+      new TransportProviderUnavailableError('whatsmeow', 'temporarily unavailable')
+    );
+    const fallbackMetadata = vi.spyOn(fallback, 'getGroupMetadataSnapshot');
+    const governor = createTestGroupControlGovernorRuntime();
+    const governorRun = vi.spyOn(governor, 'run');
+    const transport = createTransportRouter([{
+      id: 'whatsmeow',
+      adapter: whatsmeow,
+      capabilities: transportCapabilitySet(['getGroupMetadataSnapshot'])
+    }, {
+      id: 'baileys',
+      adapter: fallback,
+      capabilities: transportCapabilitySet(['getGroupMetadataSnapshot'])
+    }], {
+      mode: 'hybrid',
+      primaryProviderId: 'whatsmeow',
+      groupControlGovernor: governor
+    });
+    const controller = new AbortController();
+
+    await expect(transport.getGroupMetadataSnapshot('group@g.us', {
+      requiredProviderId: 'whatsmeow',
+      governorPriority: 'interactive',
+      signal: controller.signal
+    })).rejects.toBeInstanceOf(TransportProviderUnavailableError);
+
+    expect(whatsmeowMetadata).toHaveBeenCalledOnce();
+    expect(fallbackMetadata).not.toHaveBeenCalled();
+    expect(governorRun).toHaveBeenCalledWith(
+      'getGroupMetadataSnapshot',
+      expect.any(Function),
+      { priority: 'interactive', signal: controller.signal }
+    );
+  });
+
   it('never falls back when Poll Assistant operations require whatsmeow', async () => {
     const whatsmeow = new MockTransportAdapter();
     const fallback = new MockTransportAdapter();

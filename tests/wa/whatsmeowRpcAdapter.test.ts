@@ -21,6 +21,7 @@ import {
 } from '../support/transportTypes';
 import {
   nativeGroupMutationRequestTimeoutMs,
+  WHATSMEOW_GROUP_READ_REQUEST_TIMEOUT_MS,
   WhatsmeowRpcAdapter,
   whatsmeowStoreDsn
 } from '../../src/platform/transport/whatsmeowRpcAdapter';
@@ -108,6 +109,44 @@ describe('WhatsmeowRpcAdapter', () => {
       await vi.advanceTimersByTimeAsync(1);
       await rejection;
       expect(requestSignal?.aborted).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('bounds native group reads and forwards caller cancellation', async () => {
+    vi.useFakeTimers();
+    const requestSignals: AbortSignal[] = [];
+    const fetchImpl = vi.fn<typeof fetch>(async (_url, init) => {
+      const signal = init?.signal;
+      if (!signal) {
+        throw new Error('missing request signal');
+      }
+      requestSignals.push(signal);
+      return new Promise<Response>((_resolve, reject) => {
+        signal.addEventListener('abort', () => reject(new Error('group read aborted')), { once: true });
+      });
+    });
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    try {
+      const timedRead = adapter.getGroupCapabilities('group@g.us');
+      const timedRejection = expect(timedRead).rejects.toThrow('group read aborted');
+      await vi.advanceTimersByTimeAsync(WHATSMEOW_GROUP_READ_REQUEST_TIMEOUT_MS - 1);
+      expect(requestSignals[0]?.aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      await timedRejection;
+      expect(requestSignals[0]?.aborted).toBe(true);
+
+      const controller = new AbortController();
+      const canceledRead = adapter.getGroupMetadataSnapshot('group@g.us', {
+        signal: controller.signal
+      });
+      const canceledRejection = expect(canceledRead).rejects.toThrow('group read aborted');
+      await Promise.resolve();
+      controller.abort(new Error('operator deadline elapsed'));
+      await canceledRejection;
+      expect(requestSignals[1]?.aborted).toBe(true);
     } finally {
       vi.useRealTimers();
     }

@@ -6,6 +6,7 @@ import {
 } from '../src/runtime/accountRuntime/groupLiveDetail';
 import type {
   GroupCapabilities,
+  GroupControlReadOptions,
   GroupMetadataSnapshot,
   TransportAdapter,
   TransportPrivateProbeHealthReport
@@ -55,11 +56,69 @@ describe('account runtime group live detail', () => {
     releaseMetadata();
     const detail = await detailPromise;
 
-    expect(getGroupCapabilities).toHaveBeenCalledWith(CHAT_ID);
+    expect(getGroupCapabilities).toHaveBeenCalledWith(CHAT_ID, expect.objectContaining({
+      requiredProviderId: 'whatsmeow',
+      governorPriority: 'interactive',
+      signal: expect.any(AbortSignal)
+    }));
     expect(getKnownContacts).toHaveBeenCalled();
     expect(getPrivateProbeStatuses).toHaveBeenCalled();
     expect(canSendGroupHistoryBundle).toHaveBeenCalledWith(CHAT_ID);
     expect(detail.liveError).toBeUndefined();
+  });
+
+  it('cancels provider-pinned interactive role reads at the shared evidence deadline', async () => {
+    vi.useFakeTimers();
+    let metadataSignal: AbortSignal | undefined;
+    let participantSignal: AbortSignal | undefined;
+    const pendingRead = (
+      options: GroupControlReadOptions | undefined,
+      capture: (signal: AbortSignal) => void
+    ) => new Promise<never>((_resolve, reject) => {
+      const signal = options?.signal;
+      if (!signal) {
+        reject(new Error('missing group-read deadline'));
+        return;
+      }
+      capture(signal);
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+    });
+    const getGroupMetadataSnapshot = vi.fn((
+      _chatId: string,
+      options?: GroupControlReadOptions
+    ) => pendingRead(options, (signal) => {
+      metadataSignal = signal;
+    }));
+    const getGroupParticipants = vi.fn((
+      _chatId: string,
+      options?: GroupControlReadOptions
+    ) => pendingRead(options, (signal) => {
+      participantSignal = signal;
+    }));
+    const detailPromise = groupLiveDetail({
+      chatId: CHAT_ID,
+      getCachedStatus: async () => null,
+      transport: transport({
+        getGroupMetadataSnapshot,
+        getGroupParticipants
+      }),
+      identities: identities()
+    });
+
+    await vi.advanceTimersByTimeAsync(REQUIRED_LIVE_DETAIL_TIMEOUT_MS);
+    const detail = await detailPromise;
+
+    expect(metadataSignal?.aborted).toBe(true);
+    expect(participantSignal?.aborted).toBe(true);
+    expect(getGroupMetadataSnapshot).toHaveBeenCalledWith(CHAT_ID, expect.objectContaining({
+      requiredProviderId: 'whatsmeow',
+      governorPriority: 'interactive'
+    }));
+    expect(getGroupParticipants).toHaveBeenCalledWith(CHAT_ID, expect.objectContaining({
+      requiredProviderId: 'whatsmeow',
+      governorPriority: 'interactive'
+    }));
+    expect(detail.liveError).toContain('live detail evidence timed out after 8000ms');
   });
 
   it.each([

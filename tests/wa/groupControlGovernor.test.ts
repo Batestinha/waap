@@ -102,6 +102,74 @@ describe('GroupControlGovernor', () => {
     await expect(second).resolves.toBe('second');
   });
 
+  it('advances interactive reads ahead of background work without starving the ordinary queue', async () => {
+    const clock = new ManualClock(1_000);
+    const governor = createGovernor(clock, {
+      mutationSpacingMs: 0,
+      readSpacingMs: 0,
+      spacingJitterMs: 0
+    });
+    const activeGate = deferred<void>();
+    const order: string[] = [];
+    const active = governor.run('getGroupCapabilities', async () => {
+      order.push('active');
+      await activeGate.promise;
+    });
+    await flushAsyncWork();
+
+    const background = governor.run('getKnownGroups', async () => {
+      order.push('background');
+    });
+    const firstInteractive = governor.run('getGroupMetadataSnapshot', async () => {
+      order.push('interactive-1');
+    }, { priority: 'interactive' });
+    const secondInteractive = governor.run('getGroupParticipants', async () => {
+      order.push('interactive-2');
+    }, { priority: 'interactive' });
+    const thirdInteractive = governor.run('getGroupCapabilities', async () => {
+      order.push('interactive-3');
+    }, { priority: 'interactive' });
+
+    activeGate.resolve();
+    await Promise.all([active, background, firstInteractive, secondInteractive, thirdInteractive]);
+
+    expect(order).toEqual([
+      'active',
+      'interactive-1',
+      'interactive-2',
+      'background',
+      'interactive-3'
+    ]);
+  });
+
+  it('removes a canceled interactive read before provider dispatch', async () => {
+    const clock = new ManualClock(1_000);
+    const governor = createGovernor(clock, {
+      mutationSpacingMs: 0,
+      readSpacingMs: 0,
+      spacingJitterMs: 0
+    });
+    const activeGate = deferred<void>();
+    const active = governor.run('getKnownGroups', async () => activeGate.promise);
+    await flushAsyncWork();
+    const controller = new AbortController();
+    let invoked = false;
+    const canceled = governor.run('getGroupMetadataSnapshot', async () => {
+      invoked = true;
+    }, {
+      priority: 'interactive',
+      signal: controller.signal
+    });
+
+    controller.abort(new Error('operator deadline elapsed'));
+
+    await expect(canceled).rejects.toThrow('operator deadline elapsed');
+    expect(invoked).toBe(false);
+    expect(governor.status().queued).toEqual({ total: 0, mutations: 0, reads: 0 });
+    activeGate.resolve();
+    await active;
+  });
+
   it('does not make message sends wait behind an active group mutation', async () => {
     const clock = new ManualClock(1_000);
     const governor = createGovernor(clock);

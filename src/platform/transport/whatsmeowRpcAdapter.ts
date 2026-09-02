@@ -49,6 +49,7 @@ import type {
   DownloadMediaToFileResult,
   DownloadedMedia,
   GroupCapabilities,
+  GroupControlReadOptions,
   GroupMetadataSnapshot,
   GroupParticipant,
   GroupParticipantSnapshot,
@@ -136,6 +137,7 @@ const EVENT_STREAM_RECONNECT_MAX_DELAY_MS = 30_000;
 const MAX_ARCHIVE_SHADOW_MUTATION_BATCH = 1000;
 const MEDIA_FILE_DOWNLOAD_TIMEOUT_MS = 10 * 60_000;
 const WHATSMEOW_HEALTH_REQUEST_TIMEOUT_MS = 2_000;
+export const WHATSMEOW_GROUP_READ_REQUEST_TIMEOUT_MS = 5_000;
 
 interface HealthResponse {
   providerId: string;
@@ -1056,24 +1058,54 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     return this.unsupported('deactivateCommunity');
   }
 
-  getGroupMetadataSnapshot(chatId: string): Promise<GroupMetadataSnapshot> {
-    return this.request<GroupMetadataSnapshot>('GET', `/v1/groups/${encodeURIComponent(chatId)}/metadata`);
+  getGroupMetadataSnapshot(
+    chatId: string,
+    options: GroupControlReadOptions = {}
+  ): Promise<GroupMetadataSnapshot> {
+    return this.request<GroupMetadataSnapshot>(
+      'GET',
+      `/v1/groups/${encodeURIComponent(chatId)}/metadata`,
+      undefined,
+      WHATSMEOW_GROUP_READ_REQUEST_TIMEOUT_MS,
+      false,
+      undefined,
+      options.signal
+    );
   }
 
-  getGroupParticipants(chatId: string): Promise<GroupParticipant[]> {
-    return this.request<GroupParticipant[]>('GET', `/v1/groups/${encodeURIComponent(chatId)}/participants`);
+  getGroupParticipants(
+    chatId: string,
+    options: GroupControlReadOptions = {}
+  ): Promise<GroupParticipant[]> {
+    return this.request<GroupParticipant[]>(
+      'GET',
+      `/v1/groups/${encodeURIComponent(chatId)}/participants`,
+      undefined,
+      WHATSMEOW_GROUP_READ_REQUEST_TIMEOUT_MS,
+      false,
+      undefined,
+      options.signal
+    );
   }
 
   async getGroupParticipantSnapshot(
     chatId: string,
-    _options?: GroupParticipantSnapshotOptions
+    options?: GroupParticipantSnapshotOptions
   ): Promise<GroupParticipantSnapshot> {
     const snapshot = await this.request<{
       participants: GroupParticipant[];
       providerId: string;
       observedAt: string;
       botWid: string;
-    }>('GET', `/v1/groups/${encodeURIComponent(chatId)}/participant-snapshot`);
+    }>(
+      'GET',
+      `/v1/groups/${encodeURIComponent(chatId)}/participant-snapshot`,
+      undefined,
+      WHATSMEOW_GROUP_READ_REQUEST_TIMEOUT_MS,
+      false,
+      undefined,
+      options?.signal
+    );
     if (snapshot.providerId !== 'whatsmeow' || !snapshot.botWid.trim()) {
       throw new Error('Whatsmeow returned an invalid authoritative participant snapshot.');
     }
@@ -1085,8 +1117,19 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     };
   }
 
-  getGroupCapabilities(chatId: string): Promise<GroupCapabilities> {
-    return this.request<GroupCapabilities>('GET', `/v1/groups/${encodeURIComponent(chatId)}/capabilities`);
+  getGroupCapabilities(
+    chatId: string,
+    options: GroupControlReadOptions = {}
+  ): Promise<GroupCapabilities> {
+    return this.request<GroupCapabilities>(
+      'GET',
+      `/v1/groups/${encodeURIComponent(chatId)}/capabilities`,
+      undefined,
+      WHATSMEOW_GROUP_READ_REQUEST_TIMEOUT_MS,
+      false,
+      undefined,
+      options.signal
+    );
   }
 
   canSendGroupHistoryBundle(_chatId: string): Promise<boolean> {
@@ -1777,12 +1820,19 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     body?: unknown,
     timeoutMs = 30000,
     deliveryOperation = false,
-    transportMethod?: string | undefined
+    transportMethod?: string | undefined,
+    callerSignal?: AbortSignal | undefined
   ): Promise<T> {
     if (this.readinessKnown && !this.ready && !isWhatsmeowLifecyclePath(path)) {
       throw new TransportProviderUnavailableError('whatsmeow', 'Whatsmeow daemon is connected but not paired yet.');
     }
     const controller = new AbortController();
+    const abortFromCaller = () => controller.abort(callerSignal?.reason);
+    if (callerSignal?.aborted) {
+      abortFromCaller();
+    } else {
+      callerSignal?.addEventListener('abort', abortFromCaller, { once: true });
+    }
     const timeout = setTimeout(() => controller.abort(), timeoutMs);
     try {
       const init: RequestInit = {
@@ -1871,6 +1921,7 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
       );
     } finally {
       clearTimeout(timeout);
+      callerSignal?.removeEventListener('abort', abortFromCaller);
     }
   }
 

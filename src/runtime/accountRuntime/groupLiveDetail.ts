@@ -1,6 +1,7 @@
 import type { GroupInspectionSummary } from '../../platform/governance/groups/groupManager';
 import type {
   GroupCapabilities,
+  GroupControlReadOptions,
   GroupMetadataSnapshot,
   TransportAdapter,
   TransportPrivateProbeHealthReport
@@ -96,17 +97,19 @@ async function resolveRequiredEvidence(
   errors: string[];
 }> {
   const errors: string[] = [];
+  const readDeadline = groupControlReadDeadline(deadline, REQUIRED_LIVE_DETAIL_TIMEOUT_MS);
+  const readOptions = interactiveWhatsmeowReadOptions(readDeadline.signal);
   const [metadataResult, participantsResult, botWidResult] = await Promise.all([
     captureLiveDetailEvidence(
       'metadata',
-      input.transport.getGroupMetadataSnapshot(input.chatId),
+      input.transport.getGroupMetadataSnapshot(input.chatId, readOptions),
       deadline,
       REQUIRED_LIVE_DETAIL_TIMEOUT_MS,
       errors
     ),
     captureLiveDetailEvidence(
       'participants',
-      input.transport.getGroupParticipants(input.chatId),
+      input.transport.getGroupParticipants(input.chatId, readOptions),
       deadline,
       REQUIRED_LIVE_DETAIL_TIMEOUT_MS,
       errors
@@ -118,7 +121,7 @@ async function resolveRequiredEvidence(
       REQUIRED_LIVE_DETAIL_TIMEOUT_MS,
       errors
     )
-  ]);
+  ]).finally(readDeadline.clear);
   const metadata = metadataResult.ok ? metadataResult.value : undefined;
   if (metadata?.source === 'not-found') {
     errors.push(`metadata: WhatsApp did not return authoritative metadata for ${input.chatId}.`);
@@ -173,6 +176,8 @@ async function resolveOptionalEvidence(
   warnings: string[];
 }> {
   const warnings: string[] = [];
+  const readDeadline = groupControlReadDeadline(deadline, OPTIONAL_LIVE_DETAIL_TIMEOUT_MS);
+  const readOptions = interactiveWhatsmeowReadOptions(readDeadline.signal);
   const privateProbeStatus = input.transport.getPrivateProbeStatuses
     ? input.transport.getPrivateProbeStatuses()
     : Promise.reject(new Error('the selected transport does not expose private WhatsApp Web probe status'));
@@ -186,7 +191,7 @@ async function resolveOptionalEvidence(
     ),
     captureLiveDetailEvidence(
       'capabilities',
-      input.transport.getGroupCapabilities(input.chatId),
+      input.transport.getGroupCapabilities(input.chatId, readOptions),
       deadline,
       OPTIONAL_LIVE_DETAIL_TIMEOUT_MS,
       warnings
@@ -212,7 +217,7 @@ async function resolveOptionalEvidence(
       OPTIONAL_LIVE_DETAIL_TIMEOUT_MS,
       warnings
     )
-  ]);
+  ]).finally(readDeadline.clear);
 
   let contacts: NativeControlIdentitySnapshot['contacts'] = [];
   if (contactsResult.ok) {
@@ -284,6 +289,32 @@ function withLiveDetailDeadline<T>(promise: Promise<T>, deadline: number, timeou
       }
     );
   });
+}
+
+function interactiveWhatsmeowReadOptions(signal: AbortSignal): GroupControlReadOptions {
+  return {
+    requiredProviderId: 'whatsmeow',
+    governorPriority: 'interactive',
+    signal
+  };
+}
+
+function groupControlReadDeadline(
+  deadline: number,
+  timeoutMs: number
+): { signal: AbortSignal; clear: () => void } {
+  const controller = new AbortController();
+  const remainingMs = Math.max(0, deadline - Date.now());
+  const timeout = setTimeout(() => {
+    controller.abort(new Error(`live detail evidence timed out after ${timeoutMs}ms`));
+  }, remainingMs);
+  if (typeof timeout === 'object' && typeof timeout.unref === 'function') {
+    timeout.unref();
+  }
+  return {
+    signal: controller.signal,
+    clear: () => clearTimeout(timeout)
+  };
 }
 
 function requiredLiveDetailError(errors: string[]): string {
