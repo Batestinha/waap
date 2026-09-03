@@ -425,6 +425,35 @@ describe('createTransportRouter', () => {
     await transport.stop();
   });
 
+  it('reads lazy Web private-probe health without starting the Web provider', async () => {
+    const stable = new RecordingTransport('stable@mock');
+    const webFeatures = new RecordingTransport('web@mock');
+    const getPrivateProbeStatuses = vi.spyOn(webFeatures, 'getPrivateProbeStatuses');
+    const transport = createTransportRouter([
+      {
+        id: 'whatsmeow',
+        adapter: stable,
+        capabilities: transportCapabilitySet(['start', 'stop', 'getGroupParticipants']),
+        eventMode: 'full'
+      },
+      {
+        id: 'web',
+        adapter: webFeatures,
+        capabilities: transportCapabilitySet(['start', 'stop', 'getPrivateProbeStatuses']),
+        eventMode: 'silent'
+      }
+    ], { mode: 'hybrid' });
+
+    await transport.start({});
+    await expect(transport.getPrivateProbeStatuses?.()).resolves.toMatchObject({
+      sessionReadyState: 'mock'
+    });
+
+    expect(getPrivateProbeStatuses).toHaveBeenCalledOnce();
+    expect(webFeatures.calls).toEqual([]);
+    await transport.stop();
+  });
+
   it('falls through incomplete whatsmeow and Baileys readback before accepting complete Web coverage', async () => {
     const primary = new RecordingTransport('primary@mock', {
       pollVotes: [],

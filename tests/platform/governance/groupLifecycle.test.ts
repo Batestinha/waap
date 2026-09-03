@@ -500,6 +500,83 @@ describe('dismantleManagedGroup', () => {
     ]);
   });
 
+  it('lets community deactivation detach the mandatory announcement group', async () => {
+    const transport = new MockTransportAdapter(
+      'bot@mock',
+      [
+        { chatId: 'community@g.us', displayName: 'Community' },
+        { chatId: 'announcement@g.us', displayName: 'Announcements' }
+      ],
+      [],
+      {},
+      {
+        'community@g.us': { chatId: 'community@g.us', isCommunity: true, metadataKeys: [], source: 'chat.groupMetadata' },
+        'announcement@g.us': {
+          chatId: 'announcement@g.us',
+          linkedParent: 'community@g.us',
+          isCommunityAnnounce: true,
+          metadataKeys: [],
+          source: 'chat.groupMetadata'
+        }
+      },
+      capabilities({ botIsSuperAdmin: true })
+    );
+
+    const result = await dismantleCommunity({ transport, chatId: 'community@g.us' });
+
+    expect(result.childResults?.[0]?.steps).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        name: 'unlinkCommunity',
+        status: 'skipped',
+        message: 'WhatsApp announcement groups are detached by community deactivation.'
+      })
+    ]));
+    expect(transport.sentMessages.map((entry) => `${entry.kind}:${entry.chatId}`)).not.toContain(
+      'unlinkCommunityGroup:community@g.us'
+    );
+    expect(result.communityDeactivated).toBe(true);
+  });
+
+  it('resumes community dismantle when a previously processed child is already absent', async () => {
+    class PartiallyDismantledCommunityTransport extends MockTransportAdapter {
+      override async getGroupCapabilities(chatId?: string): Promise<GroupCapabilities> {
+        if (chatId === 'missing-child@g.us') {
+          throw new TransportGroupNotFoundError('child already absent');
+        }
+        return super.getGroupCapabilities(chatId);
+      }
+
+      override async getGroupMetadataSnapshot(chatId: string) {
+        if (chatId === 'missing-child@g.us') {
+          throw new TransportGroupNotFoundError('child already absent');
+        }
+        return super.getGroupMetadataSnapshot(chatId);
+      }
+    }
+    const transport = new PartiallyDismantledCommunityTransport(
+      'bot@mock',
+      [
+        { chatId: 'community@g.us', displayName: 'Community' },
+        { chatId: 'missing-child@g.us', displayName: 'Missing child' }
+      ],
+      [],
+      {},
+      {
+        'community@g.us': { chatId: 'community@g.us', isCommunity: true, metadataKeys: [], source: 'chat.groupMetadata' },
+        'missing-child@g.us': { chatId: 'missing-child@g.us', linkedParent: 'community@g.us', metadataKeys: [], source: 'chat.groupMetadata' }
+      },
+      capabilities({ botIsSuperAdmin: true })
+    );
+
+    await expect(dismantleCommunity({ transport, chatId: 'community@g.us' })).resolves.toMatchObject({
+      communityDeactivated: true,
+      childResults: [expect.objectContaining({
+        chatId: 'missing-child@g.us',
+        alreadyAbsent: true
+      })]
+    });
+  });
+
   it('does not dismantle the leftover root group when the deactivateCommunity step fails', async () => {
     class DeactivateFailsTransport extends MockTransportAdapter {
       override async deactivateCommunity(chatId: string): Promise<void> {

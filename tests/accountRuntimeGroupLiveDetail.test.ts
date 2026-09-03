@@ -176,7 +176,9 @@ describe('account runtime group live detail', () => {
     expect(detail.liveError).toBeUndefined();
     expect(detail.liveWarnings).toEqual(expect.arrayContaining([
       expect.stringContaining('contacts:'),
-      expect.stringContaining('private probes:'),
+      expect.stringContaining('private probes:')
+    ]));
+    expect(detail.liveWarnings).not.toEqual(expect.arrayContaining([
       expect.stringContaining('group history sender gate:')
     ]));
     expect(controlState(detail, controlId)?.availability).toMatchObject({
@@ -318,7 +320,14 @@ function privateProbeReport(): TransportPrivateProbeHealthReport {
   return {
     generatedAt: '2026-09-01T00:00:00.000Z',
     sessionReadyState: 'ready',
-    probes: []
+    probes: ['group.historyBundle.check', 'group.historyBundle.send'].map((id) => ({
+      id,
+      risk: id.endsWith('.send') ? 'mutation' : 'read-only',
+      modules: ['mock'],
+      fallback: 'unsupported',
+      status: 'available',
+      lastCheckedAt: '2026-09-01T00:00:00.000Z'
+    }))
   };
 }
 

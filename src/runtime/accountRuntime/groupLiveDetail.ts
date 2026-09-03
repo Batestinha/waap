@@ -178,10 +178,18 @@ async function resolveOptionalEvidence(
   const warnings: string[] = [];
   const readDeadline = groupControlReadDeadline(deadline, OPTIONAL_LIVE_DETAIL_TIMEOUT_MS);
   const readOptions = interactiveWhatsmeowReadOptions(readDeadline.signal);
-  const privateProbeStatus = input.transport.getPrivateProbeStatuses
-    ? input.transport.getPrivateProbeStatuses()
-    : Promise.reject(new Error('the selected transport does not expose private WhatsApp Web probe status'));
-  const [statusResult, capabilitiesResult, contactsResult, privateProbesResult, historyGateResult] = await Promise.all([
+  const contactIdentity = resolveOptionalContactIdentity(input, deadline, warnings);
+  const privateProbes = captureLiveDetailEvidence(
+    'private probes',
+    input.transport.getPrivateProbeStatuses
+      ? input.transport.getPrivateProbeStatuses()
+      : Promise.reject(new Error('the selected transport does not expose private WhatsApp Web probe status')),
+    deadline,
+    OPTIONAL_LIVE_DETAIL_TIMEOUT_MS,
+    warnings
+  );
+  const historyGate = resolveOptionalGroupHistoryGate(input, privateProbes, deadline, warnings);
+  const [statusResult, capabilitiesResult, contacts, privateProbesResult, groupHistoryBundleSend] = await Promise.all([
     captureLiveDetailEvidence(
       'cached status',
       input.getCachedStatus(),
@@ -196,55 +204,80 @@ async function resolveOptionalEvidence(
       OPTIONAL_LIVE_DETAIL_TIMEOUT_MS,
       warnings
     ),
-    captureLiveDetailEvidence(
-      'contacts',
-      input.transport.getKnownContacts(),
-      deadline,
-      OPTIONAL_LIVE_DETAIL_TIMEOUT_MS,
-      warnings
-    ),
-    captureLiveDetailEvidence(
-      'private probes',
-      privateProbeStatus,
-      deadline,
-      OPTIONAL_LIVE_DETAIL_TIMEOUT_MS,
-      warnings
-    ),
-    captureLiveDetailEvidence(
-      'group history sender gate',
-      input.transport.canSendGroupHistoryBundle(input.chatId),
-      deadline,
-      OPTIONAL_LIVE_DETAIL_TIMEOUT_MS,
-      warnings
-    )
+    contactIdentity,
+    privateProbes,
+    historyGate
   ]).finally(readDeadline.clear);
-
-  let contacts: NativeControlIdentitySnapshot['contacts'] = [];
-  if (contactsResult.ok) {
-    const contactIdentityResult = await captureLiveDetailEvidence(
-      'contact stable identity',
-      resolveNativeControlIdentitySnapshot({
-        contacts: contactsResult.value,
-        identities: input.identities
-      }),
-      deadline,
-      OPTIONAL_LIVE_DETAIL_TIMEOUT_MS,
-      warnings
-    );
-    if (contactIdentityResult.ok) {
-      contacts = contactIdentityResult.value.contacts;
-      warnings.push(...contactIdentityResult.value.resolutionErrors.map((error) => `contact stable identity: ${error}`));
-    }
-  }
 
   return {
     status: statusResult.ok ? statusResult.value : null,
     capabilities: capabilitiesResult.ok ? capabilitiesResult.value : undefined,
     contacts,
     privateProbes: privateProbesResult.ok ? privateProbesResult.value : undefined,
-    groupHistoryBundleSend: historyGateResult.ok ? historyGateResult.value : undefined,
+    groupHistoryBundleSend,
     warnings
   };
+}
+
+async function resolveOptionalContactIdentity(
+  input: Pick<Parameters<typeof resolveOptionalEvidence>[0], 'transport' | 'identities'>,
+  deadline: number,
+  warnings: string[]
+): Promise<NativeControlIdentitySnapshot['contacts']> {
+  const contacts = await captureLiveDetailEvidence(
+    'contacts',
+    input.transport.getKnownContacts(),
+    deadline,
+    OPTIONAL_LIVE_DETAIL_TIMEOUT_MS,
+    warnings
+  );
+  if (!contacts.ok) {
+    return [];
+  }
+  const identity = await captureLiveDetailEvidence(
+    'contact stable identity',
+    resolveNativeControlIdentitySnapshot({
+      contacts: contacts.value,
+      identities: input.identities
+    }),
+    deadline,
+    OPTIONAL_LIVE_DETAIL_TIMEOUT_MS,
+    warnings
+  );
+  if (!identity.ok) {
+    return [];
+  }
+  warnings.push(...identity.value.resolutionErrors.map((error) => `contact stable identity: ${error}`));
+  return identity.value.contacts;
+}
+
+async function resolveOptionalGroupHistoryGate(
+  input: Pick<Parameters<typeof resolveOptionalEvidence>[0], 'chatId' | 'transport'>,
+  privateProbes: Promise<LiveDetailEvidence<TransportPrivateProbeHealthReport>>,
+  deadline: number,
+  warnings: string[]
+): Promise<boolean | undefined> {
+  const report = await privateProbes;
+  if (!report.ok || !groupHistoryPrivateProbesAvailable(report.value)) {
+    return undefined;
+  }
+  const historyGate = await captureLiveDetailEvidence(
+    'group history sender gate',
+    input.transport.canSendGroupHistoryBundle(input.chatId),
+    deadline,
+    OPTIONAL_LIVE_DETAIL_TIMEOUT_MS,
+    warnings
+  );
+  return historyGate.ok ? historyGate.value : undefined;
+}
+
+function groupHistoryPrivateProbesAvailable(report: TransportPrivateProbeHealthReport): boolean {
+  const available = new Set(
+    report.probes
+      .filter((probe) => probe.status === 'available')
+      .map((probe) => probe.id)
+  );
+  return available.has('group.historyBundle.check') && available.has('group.historyBundle.send');
 }
 
 type LiveDetailEvidence<T> =

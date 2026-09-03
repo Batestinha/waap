@@ -64,6 +64,7 @@ export async function dismantleManagedGroup(input: {
   identityAddresses: DismantleIdentityAddressResolver;
   chatId: string;
   beforeGroupDismantle?: ((chatId: string) => Promise<void>) | undefined;
+  skipCommunityUnlinkReason?: string | undefined;
 }): Promise<DismantleManagedGroupResult> {
   const steps: DismantleManagedGroupStep[] = [];
 
@@ -186,7 +187,14 @@ export async function dismantleManagedGroup(input: {
 
   let communityUnlinked = false;
   let communityUnlinkFailed: string | undefined;
-  if (linkedParentChatId) {
+  if (linkedParentChatId && input.skipCommunityUnlinkReason) {
+    steps.push({
+      name: 'unlinkCommunity',
+      status: 'skipped',
+      message: input.skipCommunityUnlinkReason,
+      details: { parentCommunityChatId: linkedParentChatId }
+    });
+  } else if (linkedParentChatId) {
     try {
       await input.transport.unlinkCommunityGroup(input.chatId, linkedParentChatId);
       communityUnlinked = true;
@@ -336,6 +344,9 @@ export async function dismantleCommunity(input: {
       transport: input.transport,
       identityAddresses: input.identityAddresses,
       chatId: child.chatId,
+      ...(child.isCommunityAnnounce
+        ? { skipCommunityUnlinkReason: 'WhatsApp announcement groups are detached by community deactivation.' }
+        : {}),
       ...(input.beforeGroupDismantle ? { beforeGroupDismantle: input.beforeGroupDismantle } : {})
     });
     childResults.push(childResult);
@@ -581,6 +592,9 @@ async function assertCommunityDismantlePreflight(input: {
   const nonAdminChildren: string[] = [];
   for (const child of input.children) {
     const capabilities = await input.transport.getGroupCapabilities(child.chatId).catch((error) => {
+      if (isTransportGroupNotFoundError(error)) {
+        return null;
+      }
       failures.push(`Unable to check child group admin capability for ${child.chatId}: ${errorMessage(error)}`);
       return null;
     });
