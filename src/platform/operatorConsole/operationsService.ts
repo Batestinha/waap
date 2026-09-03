@@ -883,18 +883,7 @@ export class OperatorConsoleOperationsService {
         SELECT table_name
         FROM information_schema.tables
         WHERE table_schema = 'public'
-          AND table_name IN (
-            'GroupRegistry',
-            'PluginInstance',
-            'PluginInstallation',
-            'PluginRegistrySource',
-            'OutboxMessage',
-            'AuditLog',
-            'BotSetting',
-            'LanguagePackInstallation',
-            'WaMessageSearchDocument',
-            'WaMessageMedia'
-          )
+          AND table_name IN (${Prisma.join(REQUIRED_OPERATOR_CONSOLE_TABLES)})
       `;
       const existing = new Set(rows.map((row) => row.table_name));
       const missingTables = REQUIRED_OPERATOR_CONSOLE_TABLES.filter((table) => !existing.has(table));

@@ -2507,6 +2507,19 @@ describe('operator console', () => {
     });
   });
 
+  it('reports a migrated database when every required table is present', async () => {
+    const operations = new OperatorConsoleOperationsService(
+      migratedLanguageDb() as never,
+      {} as never
+    );
+
+    await expect(operations.databaseStatus()).resolves.toEqual({
+      ok: true,
+      connected: true,
+      migrated: true
+    });
+  });
+
   it('builds language control-panel data from source packs and installed rows', async () => {
     const repoRoot = makeTempDir();
     writeLanguagePackSource(repoRoot, 'pt-PT', {
@@ -6370,6 +6383,7 @@ function migratedLanguageDb(input: {
     'PluginInstallation',
     'PluginRegistrySource',
     'OutboxMessage',
+    'JobRecord',
     'AuditLog',
     'BotSetting',
     'LanguagePackInstallation',
