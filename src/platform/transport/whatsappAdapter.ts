@@ -1316,7 +1316,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       return;
     }
     this.notePrivateProbeError('community.deactivate', 'Community deactivate verification failed.');
-    throw new Error('WhatsApp community deactivate verification failed: community metadata still reports an active community.');
+    throw new Error('WhatsApp community deactivate verification failed: community state could not be verified as deactivated.');
   }
 
   async getGroupMetadataSnapshot(chatId: string): Promise<GroupMetadataSnapshot> {
@@ -2528,9 +2528,9 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
         if (findTransportRateLimitError(normalized)) {
           throw normalized;
         }
-        return null;
+        return undefined;
       });
-      if (!metadata || metadata.source === 'not-found' || metadata.isCommunity !== true) {
+      if (metadata && metadata.source !== 'not-found' && metadata.isCommunity !== true) {
         return true;
       }
     }

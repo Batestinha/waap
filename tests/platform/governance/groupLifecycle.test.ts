@@ -173,7 +173,8 @@ describe('dismantleManagedGroup', () => {
     })).resolves.toMatchObject({
       chatId: 'stale-left-group@g.us',
       leaveFailed: 'already left',
-      left: false,
+      left: true,
+      whatsAppAbsenceVerified: true,
       chatDeleted: true
     });
 
@@ -182,6 +183,28 @@ describe('dismantleManagedGroup', () => {
       'deleteChat'
     ]);
     await expect(transport.getKnownGroups()).resolves.toEqual([]);
+  });
+
+  it('does not trust a successful leave acknowledgement while WhatsApp still lists the group', async () => {
+    const transport = new MockTransportAdapter('bot@mock', [
+      { chatId: 'still-live@g.us', displayName: 'Still Live' }
+    ]);
+    vi.spyOn(transport, 'leaveGroup').mockResolvedValue(undefined);
+    vi.spyOn(transport, 'deleteChat').mockRejectedValue(new Error('local chat delete failed'));
+
+    await expect(dismantleManagedGroup({
+      transport,
+      chatId: 'still-live@g.us'
+    })).resolves.toMatchObject({
+      chatId: 'still-live@g.us',
+      left: false,
+      whatsAppAbsenceVerified: false,
+      whatsAppAbsenceVerificationFailed: expect.stringContaining('remains in the authoritative joined-group listing'),
+      steps: expect.arrayContaining([
+        expect.objectContaining({ name: 'leaveGroup', status: 'succeeded' }),
+        expect.objectContaining({ name: 'verifyWhatsAppAbsence', status: 'failed' })
+      ])
+    });
   });
 
   it('skips chat deletion when no configured transport provider supports it', async () => {
@@ -534,6 +557,13 @@ describe('dismantleManagedGroup', () => {
     expect(transport.sentMessages.map((entry) => `${entry.kind}:${entry.chatId}`)).not.toContain(
       'unlinkCommunityGroup:community@g.us'
     );
+    expect(transport.sentMessages.map((entry) => `${entry.kind}:${entry.chatId}`)).toEqual([
+      'deactivateCommunity:community@g.us',
+      'leaveGroup:announcement@g.us',
+      'deleteChat:announcement@g.us',
+      'leaveGroup:community@g.us',
+      'deleteChat:community@g.us'
+    ]);
     expect(result.communityDeactivated).toBe(true);
   });
 
@@ -543,7 +573,7 @@ describe('dismantleManagedGroup', () => {
         if (chatId === 'missing-child@g.us') {
           throw new TransportGroupNotFoundError('child already absent');
         }
-        return super.getGroupCapabilities(chatId);
+        return super.getGroupCapabilities();
       }
 
       override async getGroupMetadataSnapshot(chatId: string) {
@@ -716,13 +746,17 @@ describe('dismantleManagedGroup', () => {
     expect(markedLeftChatIds).toEqual([]);
     expect(result).toMatchObject({
       managementMarkedLeft: false,
-      steps: [
+      steps: expect.arrayContaining([
+        expect.objectContaining({
+          name: 'verifyWhatsAppAbsence',
+          status: 'failed'
+        }),
         expect.objectContaining({
           name: 'managementCleanup',
           status: 'skipped',
-          message: 'Group still appears live and the bot did not leave.'
+          message: 'Group still appears in the authoritative WhatsApp joined-group listing.'
         })
-      ]
+      ])
     });
   });
 });

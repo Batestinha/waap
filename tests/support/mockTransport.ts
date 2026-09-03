@@ -825,6 +825,10 @@ export class MockTransportAdapter implements TransportAdapter {
 
   async leaveGroup(chatId: string): Promise<void> {
     this.sent.push({ chatId, kind: 'leaveGroup', payload: {} });
+    const index = this.groups.findIndex((group) => group.chatId === chatId);
+    if (index >= 0) {
+      this.groups.splice(index, 1);
+    }
   }
 
   async deleteChat(chatId: string): Promise<boolean> {

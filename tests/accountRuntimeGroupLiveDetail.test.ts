@@ -56,14 +56,19 @@ describe('account runtime group live detail', () => {
     releaseMetadata();
     const detail = await detailPromise;
 
-    expect(getGroupCapabilities).toHaveBeenCalledWith(CHAT_ID, expect.objectContaining({
-      requiredProviderId: 'whatsmeow',
-      governorPriority: 'interactive',
-      signal: expect.any(AbortSignal)
-    }));
+    expect(getGroupCapabilities).not.toHaveBeenCalled();
     expect(getKnownContacts).toHaveBeenCalled();
     expect(getPrivateProbeStatuses).toHaveBeenCalled();
     expect(canSendGroupHistoryBundle).toHaveBeenCalledWith(CHAT_ID);
+    expect(detail.capabilities).toMatchObject({
+      botIsMember: true,
+      botIsAdmin: true,
+      canSend: true,
+      canRemoveMembers: true
+    });
+    expect(detail.liveWarnings).not.toEqual(expect.arrayContaining([
+      expect.stringContaining('capabilities:')
+    ]));
     expect(detail.liveError).toBeUndefined();
   });
 

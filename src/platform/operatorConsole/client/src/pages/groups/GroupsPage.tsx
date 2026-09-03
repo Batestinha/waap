@@ -1115,6 +1115,7 @@ function operationStepLabel(name: string): string {
     removeParticipants: 'Remove participants',
     unlinkCommunity: 'Unlink from community',
     leaveGroup: 'Leave group',
+    verifyWhatsAppAbsence: 'Verify WhatsApp absence',
     deleteChat: 'Delete chat',
     managementCleanup: 'Management cleanup'
   };

@@ -216,6 +216,22 @@ export class NativeControlOperationRunner implements NativeControlOperationServi
     const input = operationInput(payload);
     try {
       const result = await this.options.execute(input);
+      if (this.options.isComplete && !this.options.isComplete(result)) {
+        const error = new Error('Native WhatsApp control did not satisfy its authoritative completion check.');
+        await this.db.jobRecord.update({
+          where: { id: operationId },
+          data: {
+            status: JobRecordStatus.FAILED,
+            lastError: operationErrorMessage(error),
+            payloadJson: jsonValue({
+              ...payload,
+              result: jsonValue(result)
+            })
+          }
+        });
+        await this.notifySafely(() => this.options.onFailed?.(input, operationId, error), operationId, 'failure');
+        return;
+      }
       await this.db.jobRecord.update({
         where: { id: operationId },
         data: {
@@ -333,7 +349,7 @@ function operationSnapshot(
     attempts: job.attempts,
     createdAt: job.createdAt.toISOString(),
     updatedAt: job.updatedAt.toISOString(),
-    ...(job.status === JobRecordStatus.COMPLETED ? { result: payload.result } : {}),
+    ...(payload.result !== undefined ? { result: payload.result } : {}),
     ...(job.lastError ? { error: job.lastError } : {})
   };
 }

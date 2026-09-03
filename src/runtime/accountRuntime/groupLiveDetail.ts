@@ -20,7 +20,6 @@ export const OPTIONAL_LIVE_DETAIL_TIMEOUT_MS = 2_000;
 type GroupLiveDetailTransport = Pick<TransportAdapter,
   | 'getGroupMetadataSnapshot'
   | 'getGroupParticipants'
-  | 'getGroupCapabilities'
   | 'getKnownContacts'
   | 'getCurrentBotWid'
   | 'getPrivateProbeStatuses'
@@ -57,12 +56,15 @@ export async function groupLiveDetail(input: {
     Date.now() + OPTIONAL_LIVE_DETAIL_TIMEOUT_MS
   );
   const identity = required.errors.length === 0 ? required.identity : undefined;
+  const capabilities = required.metadata && identity
+    ? groupCapabilitiesFromRequiredEvidence(required.metadata, identity)
+    : undefined;
   const nativeControls = required.metadata && identity
     ? nativeControlStates({
         targetKind: nativeControlTargetKind(required.metadata),
         metadata: required.metadata,
         identity,
-        capabilities: optional.capabilities,
+        capabilities,
         privateProbeStatuses: optional.privateProbes?.probes,
         targetFeatures: {
           groupHistoryBundleSend: optional.groupHistoryBundleSend
@@ -74,7 +76,7 @@ export async function groupLiveDetail(input: {
     status: optional.status,
     ...(required.metadata ? { metadata: required.metadata } : {}),
     participants: identity?.participants ?? [],
-    ...(optional.capabilities ? { capabilities: optional.capabilities } : {}),
+    ...(capabilities ? { capabilities } : {}),
     contacts: optional.contacts,
     ...(identity?.botIdentityId ? { botIdentityId: identity.botIdentityId } : {}),
     ...(nativeControls ? { nativeControls } : {}),
@@ -169,15 +171,12 @@ async function resolveOptionalEvidence(
   deadline: number
 ): Promise<{
   status: GroupInspectionSummary | null;
-  capabilities: GroupCapabilities | undefined;
   contacts: NativeControlIdentitySnapshot['contacts'];
   privateProbes: TransportPrivateProbeHealthReport | undefined;
   groupHistoryBundleSend: boolean | undefined;
   warnings: string[];
 }> {
   const warnings: string[] = [];
-  const readDeadline = groupControlReadDeadline(deadline, OPTIONAL_LIVE_DETAIL_TIMEOUT_MS);
-  const readOptions = interactiveWhatsmeowReadOptions(readDeadline.signal);
   const contactIdentity = resolveOptionalContactIdentity(input, deadline, warnings);
   const privateProbes = captureLiveDetailEvidence(
     'private probes',
@@ -189,7 +188,7 @@ async function resolveOptionalEvidence(
     warnings
   );
   const historyGate = resolveOptionalGroupHistoryGate(input, privateProbes, deadline, warnings);
-  const [statusResult, capabilitiesResult, contacts, privateProbesResult, groupHistoryBundleSend] = await Promise.all([
+  const [statusResult, contacts, privateProbesResult, groupHistoryBundleSend] = await Promise.all([
     captureLiveDetailEvidence(
       'cached status',
       input.getCachedStatus(),
@@ -197,25 +196,47 @@ async function resolveOptionalEvidence(
       OPTIONAL_LIVE_DETAIL_TIMEOUT_MS,
       warnings
     ),
-    captureLiveDetailEvidence(
-      'capabilities',
-      input.transport.getGroupCapabilities(input.chatId, readOptions),
-      deadline,
-      OPTIONAL_LIVE_DETAIL_TIMEOUT_MS,
-      warnings
-    ),
     contactIdentity,
     privateProbes,
     historyGate
-  ]).finally(readDeadline.clear);
+  ]);
 
   return {
     status: statusResult.ok ? statusResult.value : null,
-    capabilities: capabilitiesResult.ok ? capabilitiesResult.value : undefined,
     contacts,
     privateProbes: privateProbesResult.ok ? privateProbesResult.value : undefined,
     groupHistoryBundleSend,
     warnings
+  };
+}
+
+function groupCapabilitiesFromRequiredEvidence(
+  metadata: GroupMetadataSnapshot,
+  identity: NativeControlIdentitySnapshot
+): GroupCapabilities {
+  const bot = identity.participants.find((participant) => participant.isBot);
+  const botIsMember = Boolean(bot);
+  const botIsSuperAdmin = bot?.isSuperAdmin === true;
+  const botIsAdmin = botIsSuperAdmin || bot?.isAdmin === true;
+  const raw = metadata.raw && typeof metadata.raw === 'object' && !Array.isArray(metadata.raw)
+    ? metadata.raw as Record<string, unknown>
+    : {};
+  const isAnnounce = metadata.isCommunityAnnounce === true || raw.isAnnounce === true;
+  const membersCanAdd = raw.memberAddMode === 'all_member_add';
+  return {
+    botIsMember,
+    botIsAdmin,
+    botIsSuperAdmin,
+    canSend: botIsMember && (!isAnnounce || botIsAdmin),
+    canChangeInfo: botIsAdmin,
+    canAddMembers: botIsAdmin || membersCanAdd,
+    canRemoveMembers: botIsAdmin,
+    canPromoteDemote: botIsAdmin,
+    canDeleteMessages: botIsAdmin,
+    canApproveMembers: botIsAdmin,
+    canManageInvite: botIsAdmin,
+    canSetSubject: botIsAdmin,
+    canSetDescription: botIsAdmin
   };
 }
 

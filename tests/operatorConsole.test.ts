@@ -12,7 +12,10 @@ import { OperatorConsoleAuth } from '../src/platform/operatorConsole/auth';
 import { createDefaultOperatorConsoleModules } from '../src/platform/operatorConsole/defaultModules';
 import { OperatorConsoleModuleRegistry } from '../src/platform/operatorConsole/moduleRegistry';
 import { createOperatorConsoleServer } from '../src/platform/operatorConsole/server';
-import { OperatorConsoleOperationsService } from '../src/platform/operatorConsole/operationsService';
+import {
+  OperatorConsoleOperationsService,
+  durableDismantleResultComplete
+} from '../src/platform/operatorConsole/operationsService';
 import { runtimeBridgeErrorMessage } from '../src/platform/operatorConsole/runtimeBridgeClient';
 import { OPERATOR_CONSOLE_ACTIONS } from '../src/platform/operatorConsole/actionDefinitions';
 import { OperatorConsoleAccountRuntimeService } from '../src/platform/operatorConsole/accountRuntimeService';
@@ -2518,6 +2521,24 @@ describe('operator console', () => {
       connected: true,
       migrated: true
     });
+  });
+
+  it('requires explicit authoritative WhatsApp absence before completing durable dismantles', () => {
+    expect(durableDismantleResultComplete({ left: true })).toBe(false);
+    expect(durableDismantleResultComplete({
+      left: true,
+      whatsAppAbsenceVerified: true
+    })).toBe(true);
+    expect(durableDismantleResultComplete({
+      communityDeactivated: true,
+      whatsAppAbsenceVerified: true,
+      childResults: [{ whatsAppAbsenceVerified: false }]
+    })).toBe(false);
+    expect(durableDismantleResultComplete({
+      communityDeactivated: true,
+      whatsAppAbsenceVerified: true,
+      childResults: [{ whatsAppAbsenceVerified: true }]
+    })).toBe(true);
   });
 
   it('builds language control-panel data from source packs and installed rows', async () => {

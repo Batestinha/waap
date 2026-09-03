@@ -24,7 +24,7 @@ export class IdentityAddressTestDouble implements Pick<IdentityAddressService,
   | 'resolveGroupParticipantEvidenceByIdentityId'
   | 'correlateGroupParticipantEvidence'
 > {
-  private readonly mappings = new Map<string, IdentityAddressResolution>();
+  private readonly mappings = new Map<string, StableIdentityAddressResolution>();
   private readonly mappingsByIdentityId = new Map<string, StableIdentityAddressResolution>();
 
   constructor(entries: Array<{

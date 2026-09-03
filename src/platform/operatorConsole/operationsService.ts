@@ -826,7 +826,7 @@ export class OperatorConsoleOperationsService {
     this.operatorConsoleActorWid = operatorConsoleActorWid(this.operatorConsoleOwnerUserId);
     this.nativeControlOperations = deps.nativeControlOperations ?? new NativeControlOperationRunner(this.db, {
       execute: (operation) => this.executeDurableNativeControlOperation(operation),
-      isComplete: (result) => nativeControlMutationStatus(result) === 'succeeded',
+      isComplete: durableDismantleResultComplete,
       onSucceeded: (operation, operationId, result) => this.recordNativeControlAudit({
         runtimeBindingId: operation.runtimeBindingId,
         chatId: operation.chatId,
@@ -5226,6 +5226,16 @@ function sanitizeNativeControlErrorMessage(value: string): string {
 }
 
 type NativeControlMutationStatus = 'queued' | 'running' | 'succeeded' | 'partial' | 'failed';
+
+export function durableDismantleResultComplete(result: unknown): boolean {
+  if (!isRecord(result) || result.whatsAppAbsenceVerified !== true) {
+    return false;
+  }
+  if (!Array.isArray(result.childResults)) {
+    return true;
+  }
+  return result.communityDeactivated === true && result.childResults.every(durableDismantleResultComplete);
+}
 
 function nativeControlMutationStatus(result: unknown): NativeControlMutationStatus {
   if (!isRecord(result)) {

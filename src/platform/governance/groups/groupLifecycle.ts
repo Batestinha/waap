@@ -18,6 +18,7 @@ export type DismantleManagedGroupStepName =
   | 'removeParticipants'
   | 'unlinkCommunity'
   | 'leaveGroup'
+  | 'verifyWhatsAppAbsence'
   | 'deleteChat'
   | 'managementCleanup';
 
@@ -44,6 +45,8 @@ export interface DismantleManagedGroupResult {
   communityUnlinked: boolean;
   communityUnlinkFailed?: string | undefined;
   left: boolean;
+  whatsAppAbsenceVerified?: boolean | undefined;
+  whatsAppAbsenceVerificationFailed?: string | undefined;
   leaveFailed?: string | undefined;
   chatDeleted: boolean;
   chatDeleteFailed?: string | undefined;
@@ -211,20 +214,20 @@ export async function dismantleManagedGroup(input: {
     steps.push({ name: 'unlinkCommunity', status: 'skipped', message: 'Group is not linked to a parent community.' });
   }
 
-  let left = capabilities?.botIsMember === false;
+  let leaveAcknowledged = capabilities?.botIsMember === false;
   let leaveFailed: string | undefined;
-  if (left) {
+  if (leaveAcknowledged) {
     steps.push({ name: 'leaveGroup', status: 'skipped', message: 'Bot is already not a group member.' });
   } else {
     try {
       await input.transport.leaveGroup(input.chatId);
-      left = true;
+      leaveAcknowledged = true;
     } catch (error) {
       leaveFailed = errorMessage(error);
     }
     steps.push({
       name: 'leaveGroup',
-      status: left ? 'succeeded' : 'failed',
+      status: leaveAcknowledged ? 'succeeded' : 'failed',
       ...(leaveFailed ? { message: leaveFailed } : {})
     });
   }
@@ -245,7 +248,7 @@ export async function dismantleManagedGroup(input: {
     status: chatDeleted ? 'succeeded' : chatDeleteSkippedReason ? 'skipped' : 'failed',
     ...(chatDeleteSkippedReason || chatDeleteFailed ? { message: chatDeleteSkippedReason ?? chatDeleteFailed } : {})
   });
-  return {
+  const result: DismantleManagedGroupResult = {
     chatId: input.chatId,
     alreadyAbsent: false,
     steps,
@@ -258,12 +261,14 @@ export async function dismantleManagedGroup(input: {
     ...(linkedParentChatId ? { linkedParentChatId } : {}),
     communityUnlinked,
     ...(communityUnlinkFailed ? { communityUnlinkFailed } : {}),
-    left,
+    left: false,
     ...(leaveFailed ? { leaveFailed } : {}),
     chatDeleted,
     ...(chatDeleteFailed ? { chatDeleteFailed } : {}),
     ...(chatDeleteSkippedReason ? { chatDeleteSkippedReason } : {})
   };
+  await verifyWhatsAppAbsence(input.transport, result);
+  return result;
 }
 
 export class GroupDismantlePreflightError extends Error {
@@ -339,24 +344,34 @@ export async function dismantleCommunity(input: {
   await input.beforeGroupDismantle?.(input.chatId);
 
   const childResults: DismantleManagedGroupResult[] = [];
-  for (const child of children) {
+  const regularChildren = children.filter((child) => !child.isCommunityAnnounce);
+  const announcementChildren = children.filter((child) => child.isCommunityAnnounce);
+  const dismantleChild = async (
+    child: CommunityLinkedGroup,
+    options: { archiveBeforeMutation: boolean; announcementAfterDeactivation: boolean }
+  ): Promise<void> => {
     const childResult = await dismantleManagedGroup({
       transport: input.transport,
       identityAddresses: input.identityAddresses,
       chatId: child.chatId,
-      ...(child.isCommunityAnnounce
+      ...(options.announcementAfterDeactivation
         ? { skipCommunityUnlinkReason: 'WhatsApp announcement groups are detached by community deactivation.' }
         : {}),
-      ...(input.beforeGroupDismantle ? { beforeGroupDismantle: input.beforeGroupDismantle } : {})
+      ...(options.archiveBeforeMutation && input.beforeGroupDismantle
+        ? { beforeGroupDismantle: input.beforeGroupDismantle }
+        : {})
     });
     childResults.push(childResult);
     const completed = groupDismantleCompleted(childResult);
     steps.push({
       name: 'dismantleCommunityChild',
       status: completed ? 'succeeded' : 'failed',
-      ...(completed ? {} : { message: 'Community child group dismantle did not leave or delete the chat.' }),
+      ...(completed ? {} : { message: 'Community child group remains in the authoritative WhatsApp joined-group listing.' }),
       details: { chatId: child.chatId }
     });
+  };
+  for (const child of regularChildren) {
+    await dismantleChild(child, { archiveBeforeMutation: true, announcementAfterDeactivation: false });
   }
 
   const incompleteChildren = childResults.filter((result) => !groupDismantleCompleted(result));
@@ -371,6 +386,14 @@ export async function dismantleCommunity(input: {
     return emptyCommunityDismantleResult(input.chatId, steps, childResults, {
       communityDeactivateFailed: message
     });
+  }
+
+  // WhatsApp owns the mandatory announcement group as part of the community.
+  // Archive it before deactivation, then leave it only after WhatsApp has
+  // detached it. Leaving it while the community is active may be acknowledged
+  // as successful without changing membership.
+  for (const child of announcementChildren) {
+    await input.beforeGroupDismantle?.(child.chatId);
   }
 
   let communityDeactivated = false;
@@ -393,6 +416,10 @@ export async function dismantleCommunity(input: {
     });
   }
 
+  for (const child of announcementChildren) {
+    await dismantleChild(child, { archiveBeforeMutation: false, announcementAfterDeactivation: true });
+  }
+
   const rootResult = await dismantleManagedGroup({
     transport: input.transport,
     identityAddresses: input.identityAddresses,
@@ -402,7 +429,7 @@ export async function dismantleCommunity(input: {
   steps.push({
     name: 'dismantleCommunityRootGroup',
     status: rootCompleted ? 'succeeded' : 'failed',
-    ...(rootCompleted ? {} : { message: 'Leftover CommunityRootGroup dismantle did not leave or delete the chat.' }),
+    ...(rootCompleted ? {} : { message: 'Leftover CommunityRootGroup remains in the authoritative WhatsApp joined-group listing.' }),
     details: { chatId: input.chatId }
   });
 
@@ -445,13 +472,11 @@ async function markDismantledGroupResultLeftForArchiveLineage(
   if (result.alreadyAbsent) {
     return;
   }
-  const absentFromLiveGroups = !liveChatIds.has(result.chatId);
-  if (absentFromLiveGroups || result.left) {
-    const reason = absentFromLiveGroups && result.chatDeleted
+  applyWhatsAppAbsenceVerification(result, liveChatIds);
+  if (result.whatsAppAbsenceVerified === true) {
+    const reason = result.chatDeleted
       ? 'WhatsApp chat absent from live discovery after dismantle'
-      : result.left
-        ? 'bot left WhatsApp chat after dismantle flow'
-        : 'group absent from live discovery after dismantle flow';
+      : 'group absent from live discovery after dismantle flow';
     try {
       const markedRows = await groups.markLeft(result.chatId);
       const markedLeft = markedRows === undefined || markedRows > 0;
@@ -464,7 +489,7 @@ async function markDismantledGroupResultLeftForArchiveLineage(
           : 'Group was not marked left in management.',
         details: {
           reason,
-          absentFromLiveGroups,
+          absentFromLiveGroups: true,
           retainedForArchiveLineage: markedLeft,
           ...(markedRows !== undefined ? { markedRows } : {})
         }
@@ -479,7 +504,7 @@ async function markDismantledGroupResultLeftForArchiveLineage(
         name: 'managementCleanup',
         status: 'failed',
         message: result.managementMarkLeftFailed,
-        details: { reason, absentFromLiveGroups }
+        details: { reason, absentFromLiveGroups: true }
       });
     }
     return;
@@ -488,8 +513,86 @@ async function markDismantledGroupResultLeftForArchiveLineage(
   result.steps.push({
     name: 'managementCleanup',
     status: 'skipped',
-    message: 'Group still appears live and the bot did not leave.'
+    message: 'Group still appears in the authoritative WhatsApp joined-group listing.'
   });
+}
+
+async function verifyWhatsAppAbsence(
+  transport: Pick<TransportAdapter, 'getKnownGroups'>,
+  result: DismantleManagedGroupResult
+): Promise<void> {
+  const liveGroups = await transport.getKnownGroups().catch((error) => {
+    recordWhatsAppAbsenceVerificationFailure(
+      result,
+      `Authoritative WhatsApp joined-group verification failed: ${errorMessage(error)}`
+    );
+    return null;
+  });
+  if (!liveGroups) {
+    return;
+  }
+  applyWhatsAppAbsenceVerification(
+    result,
+    new Set(liveGroups.map((group) => group.chatId))
+  );
+}
+
+function applyWhatsAppAbsenceVerification(
+  result: DismantleManagedGroupResult,
+  liveChatIds: Set<string>
+): void {
+  if (result.alreadyAbsent) {
+    result.left = false;
+    result.whatsAppAbsenceVerified = true;
+    return;
+  }
+  const absent = !liveChatIds.has(result.chatId);
+  result.left = absent;
+  result.whatsAppAbsenceVerified = absent;
+  if (absent) {
+    delete result.whatsAppAbsenceVerificationFailed;
+    upsertWhatsAppAbsenceStep(result, {
+      name: 'verifyWhatsAppAbsence',
+      status: 'succeeded',
+      message: 'Group is absent from the authoritative WhatsApp joined-group listing.',
+      details: { absentFromLiveGroups: true }
+    });
+    return;
+  }
+  const message = 'WhatsApp acknowledged the lifecycle requests, but the group remains in the authoritative joined-group listing.';
+  result.whatsAppAbsenceVerificationFailed = message;
+  upsertWhatsAppAbsenceStep(result, {
+    name: 'verifyWhatsAppAbsence',
+    status: 'failed',
+    message,
+    details: { absentFromLiveGroups: false }
+  });
+}
+
+function recordWhatsAppAbsenceVerificationFailure(
+  result: DismantleManagedGroupResult,
+  message: string
+): void {
+  result.left = false;
+  result.whatsAppAbsenceVerified = false;
+  result.whatsAppAbsenceVerificationFailed = message;
+  upsertWhatsAppAbsenceStep(result, {
+    name: 'verifyWhatsAppAbsence',
+    status: 'failed',
+    message
+  });
+}
+
+function upsertWhatsAppAbsenceStep(
+  result: DismantleManagedGroupResult,
+  step: DismantleManagedGroupStep
+): void {
+  const index = result.steps.findIndex((candidate) => candidate.name === 'verifyWhatsAppAbsence');
+  if (index >= 0) {
+    result.steps[index] = step;
+  } else {
+    result.steps.push(step);
+  }
 }
 
 function appendManagementCleanupFailure(result: DismantleManagedGroupResult, message: string): void {
@@ -499,6 +602,7 @@ function appendManagementCleanupFailure(result: DismantleManagedGroupResult, mes
   if (result.alreadyAbsent) {
     return;
   }
+  recordWhatsAppAbsenceVerificationFailure(result, message);
   result.managementMarkedLeft = false;
   result.managementMarkLeftFailed = message;
   result.steps.push({
@@ -655,7 +759,7 @@ function emptyCommunityDismantleResult(
 }
 
 function groupDismantleCompleted(result: DismantleManagedGroupResult): boolean {
-  return result.alreadyAbsent || result.left || result.chatDeleted || result.managementMarkedLeft === true;
+  return result.alreadyAbsent || result.whatsAppAbsenceVerified === true;
 }
 
 function alreadyAbsentDismantleResult(
@@ -670,6 +774,7 @@ function alreadyAbsentDismantleResult(
     failedParticipantRemovals: [],
     communityUnlinked: false,
     left: false,
+    whatsAppAbsenceVerified: true,
     chatDeleted: false
   };
 }

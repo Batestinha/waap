@@ -88,7 +88,7 @@ describe('NativeControlOperationRunner', () => {
     });
   });
 
-  it('requeues a completed operation whose domain result is partial', async () => {
+  it('fails an incomplete domain result, preserves its evidence, and retries it on explicit start', async () => {
     const database = memoryJobDatabase();
     const execute = vi.fn()
       .mockResolvedValueOnce({ steps: [{ name: 'deactivateCommunity', status: 'failed' }] })
@@ -102,8 +102,10 @@ describe('NativeControlOperationRunner', () => {
     const first = await runner.start(operation('partial@g.us'));
     await vi.waitFor(async () => {
       await expect(runner.status(first.operationId, 'runtime-1')).resolves.toMatchObject({
-        status: 'succeeded',
-        attempts: 1
+        status: 'failed',
+        attempts: 1,
+        error: 'Native WhatsApp control did not satisfy its authoritative completion check.',
+        result: { steps: [{ name: 'deactivateCommunity', status: 'failed' }] }
       });
     });
 
