@@ -656,6 +656,44 @@ describe('dismantleManagedGroup', () => {
     ]);
   });
 
+  it('does not trust a community deactivate acknowledgement without stable metadata evidence', async () => {
+    const transport = new MockTransportAdapter(
+      'bot@mock',
+      [{ chatId: 'community@g.us', displayName: 'Community' }],
+      [],
+      {},
+      {
+        'community@g.us': {
+          chatId: 'community@g.us',
+          isCommunity: true,
+          metadataKeys: [],
+          source: 'whatsmeow.GetGroupInfo'
+        }
+      },
+      capabilities({ botIsSuperAdmin: true })
+    );
+    const deactivateCommunity = vi.spyOn(transport, 'deactivateCommunity').mockResolvedValue(undefined);
+    const leaveGroup = vi.spyOn(transport, 'leaveGroup');
+
+    await expect(dismantleCommunity({
+      transport,
+      chatId: 'community@g.us'
+    })).resolves.toMatchObject({
+      chatId: 'community@g.us',
+      communityDeactivated: false,
+      communityDeactivateFailed: 'Authoritative WhatsApp metadata still identifies community@g.us as an active community.',
+      left: false,
+      steps: expect.arrayContaining([expect.objectContaining({
+        name: 'deactivateCommunity',
+        status: 'failed',
+        message: 'Authoritative WhatsApp metadata still identifies community@g.us as an active community.'
+      })])
+    });
+
+    expect(deactivateCommunity).toHaveBeenCalledOnce();
+    expect(leaveGroup).not.toHaveBeenCalled();
+  });
+
   it('marks deleted community children left while retaining pre-unlink archive lineage', async () => {
     const markedLeftChatIds: string[] = [];
     const transport = new MockTransportAdapter(

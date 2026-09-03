@@ -398,8 +398,13 @@ export async function dismantleCommunity(input: {
 
   let communityDeactivated = false;
   let communityDeactivateFailed: string | undefined;
+  let communityDeactivateEvidence: Record<string, unknown> | undefined;
   try {
     await input.transport.deactivateCommunity(input.chatId);
+    communityDeactivateEvidence = await verifyAuthoritativeCommunityDeactivation(
+      input.transport,
+      input.chatId
+    );
     communityDeactivated = true;
   } catch (error) {
     communityDeactivateFailed = errorMessage(error);
@@ -407,7 +412,8 @@ export async function dismantleCommunity(input: {
   steps.push({
     name: 'deactivateCommunity',
     status: communityDeactivated ? 'succeeded' : 'failed',
-    ...(communityDeactivateFailed ? { message: communityDeactivateFailed } : {})
+    ...(communityDeactivateFailed ? { message: communityDeactivateFailed } : {}),
+    ...(communityDeactivateEvidence ? { details: communityDeactivateEvidence } : {})
   });
   if (!communityDeactivated) {
     return emptyCommunityDismantleResult(input.chatId, steps, childResults, {
@@ -439,6 +445,32 @@ export async function dismantleCommunity(input: {
     communityDeactivated,
     childResults
   };
+}
+
+async function verifyAuthoritativeCommunityDeactivation(
+  transport: Pick<TransportAdapter, 'getGroupMetadataSnapshot'>,
+  chatId: string
+): Promise<Record<string, unknown>> {
+  try {
+    const metadata = await transport.getGroupMetadataSnapshot(chatId);
+    if (metadata.isCommunity !== false) {
+      throw new Error(
+        `Authoritative WhatsApp metadata still identifies ${chatId} as an active community.`
+      );
+    }
+    return {
+      source: metadata.source,
+      isCommunity: false
+    };
+  } catch (error) {
+    if (isTransportGroupNotFoundError(error)) {
+      return {
+        source: 'whatsmeow.GetGroupInfo',
+        absentFromWhatsApp: true
+      };
+    }
+    throw error;
+  }
 }
 
 export async function markDismantledGroupsLeftForArchiveLineage(input: {

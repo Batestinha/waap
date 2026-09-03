@@ -1054,8 +1054,8 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     return normalizeSuccessfulRpcRateLimitObservation(response, 'createCommunity');
   }
 
-  deactivateCommunity(_chatId: string): Promise<void> {
-    return this.unsupported('deactivateCommunity');
+  async deactivateCommunity(chatId: string): Promise<void> {
+    await this.postOk('/v1/communities/deactivate', { chatId }, 'deactivateCommunity');
   }
 
   getGroupMetadataSnapshot(

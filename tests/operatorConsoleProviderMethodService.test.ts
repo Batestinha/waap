@@ -6,6 +6,7 @@ describe('OperatorConsoleProviderMethodService', () => {
     ['pinMessage', 'whatsmeow'],
     ['unpinMessage', 'whatsmeow'],
     ['getCommunityLinkedGroups', 'whatsmeow'],
+    ['deactivateCommunity', 'whatsmeow'],
     ['listCommunityGroupSuggestions', 'baileys'],
     ['rejectCommunityGroupSuggestion', 'baileys'],
     ['createCommunitySubgroupCandidate', 'baileys'],
@@ -98,6 +99,9 @@ describe('OperatorConsoleProviderMethodService', () => {
       }, {
         methodName: 'createCommunitySubgroupCandidate',
         ownerProviderId: 'baileys'
+      }, {
+        methodName: 'deactivateCommunity',
+        ownerProviderId: 'whatsmeow'
       }, {
         methodName: 'getGroupMetadataSnapshot',
         ownerProviderId: 'whatsmeow'

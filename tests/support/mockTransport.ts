@@ -511,6 +511,13 @@ export class MockTransportAdapter implements TransportAdapter {
 
   async deactivateCommunity(chatId: string): Promise<void> {
     this.sent.push({ chatId, kind: 'deactivateCommunity', payload: {} });
+    const metadata = this.groupMetadataSnapshots[chatId];
+    if (metadata) {
+      this.groupMetadataSnapshots[chatId] = {
+        ...metadata,
+        isCommunity: false
+      };
+    }
   }
 
   async getGroupMetadataSnapshot(chatId: string): Promise<GroupMetadataSnapshot> {

@@ -1581,6 +1581,21 @@ describe('WhatsmeowRpcAdapter', () => {
     });
   });
 
+  it('deactivates a community through the native whatsmeow RPC endpoint', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({ ok: true }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.deactivateCommunity('community@g.us')).resolves.toBeUndefined();
+
+    expect(fetchImpl).toHaveBeenCalledWith(
+      'http://127.0.0.1:32145/v1/communities/deactivate',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ chatId: 'community@g.us' })
+      })
+    );
+  });
+
   it('derives bounded compound RPC timeouts from every planned primitive mutation', () => {
     expect(nativeGroupMutationRequestTimeoutMs(
       { quietPeriodMs: 60_000, jitterMs: 10_000 },

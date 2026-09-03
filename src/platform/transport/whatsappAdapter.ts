@@ -2530,7 +2530,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
         }
         return undefined;
       });
-      if (metadata && metadata.source !== 'not-found' && metadata.isCommunity !== true) {
+      if (metadata && metadata.source !== 'not-found' && metadata.isCommunity === false) {
         return true;
       }
     }

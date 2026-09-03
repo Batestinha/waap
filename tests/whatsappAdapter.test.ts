@@ -1799,6 +1799,38 @@ describe('WhatsappWebJsAdapter', () => {
     }
   });
 
+  it('does not treat community metadata with a missing type flag as verified deactivation', async () => {
+    vi.useFakeTimers();
+    fake.client = new FakeWhatsappClient();
+    const deprecatedCastStanza = vi.fn(async () => ({ tag: 'iq', attrs: {}, content: [] }));
+    const wap = wapTestModule();
+    const requireModule = vi.fn((moduleName: string) => {
+      if (moduleName === 'WAWap') return wap;
+      if (moduleName === 'WADeprecatedSendIq') return { deprecatedCastStanza };
+      throw new Error('missing ' + moduleName);
+    });
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+
+    try {
+      await withPageGlobals({ require: requireModule }, async () => {
+        await adapter.start({});
+        const metadata = vi.spyOn(adapter, 'getGroupMetadataSnapshot').mockResolvedValue({
+          chatId: 'community@g.us',
+          metadataKeys: [],
+          source: 'chat.groupMetadata'
+        });
+        const pending = adapter.deactivateCommunity('community@g.us');
+        const assertion = expect(pending).rejects.toThrow('community state could not be verified as deactivated');
+
+        await vi.advanceTimersByTimeAsync(4000);
+        await assertion;
+        expect(metadata).toHaveBeenCalledTimes(8);
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('fails private group property mutations when metadata verification does not change', async () => {
     vi.useFakeTimers();
     fake.client = new FakeWhatsappClient();
