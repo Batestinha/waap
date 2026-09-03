@@ -67,6 +67,36 @@ describe('account runtime group live detail', () => {
     expect(detail.liveError).toBeUndefined();
   });
 
+  it('resolves optional contacts through one passive persisted-identity batch', async () => {
+    const contactWid = '351900000099@c.us';
+    const identityAuthority = identities();
+    identityAuthority.set(contactWid, [contactWid], contactWid, undefined, 'identity:contact');
+    const resolveStableIdentity = vi.spyOn(identityAuthority, 'resolveStableIdentity');
+    const resolvePersistedStableIdentities = vi.spyOn(
+      identityAuthority,
+      'resolvePersistedStableIdentities'
+    );
+
+    const detail = await groupLiveDetail({
+      chatId: CHAT_ID,
+      getCachedStatus: async () => null,
+      transport: transport({
+        getKnownContacts: async () => [{ wid: contactWid, displayName: 'Known contact' }]
+      }),
+      identities: identityAuthority
+    });
+
+    expect(resolvePersistedStableIdentities).toHaveBeenCalledOnce();
+    expect(resolvePersistedStableIdentities).toHaveBeenCalledWith([contactWid], 'web');
+    expect(resolveStableIdentity).not.toHaveBeenCalledWith(contactWid);
+    expect(detail.contacts).toEqual([{
+      wid: contactWid,
+      identityId: 'identity:contact',
+      displayName: 'Known contact'
+    }]);
+    expect(detail.liveWarnings).toBeUndefined();
+  });
+
   it('cancels provider-pinned interactive role reads at the shared evidence deadline', async () => {
     vi.useFakeTimers();
     let metadataSignal: AbortSignal | undefined;

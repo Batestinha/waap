@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Prisma, PrismaClient, WaIdentity } from '@prisma/client';
 import { IdentityAddressService } from '../src/platform/identity/identityAddressService';
 
@@ -104,6 +104,46 @@ describe('IdentityAddressService repository integration', () => {
     );
   });
 
+  it('batch-resolves persisted contact identities without probing or mutating WhatsApp state', async () => {
+    const db = identityDb({
+      identities: [
+        identity({ id: 'phone-id', wid: '351900000001@c.us', displayName: 'Phone contact' }),
+        identity({ id: 'lid-id', wid: '219606660714619@lid' })
+      ],
+      aliases: [
+        { identityId: 'phone-id', wid: '351900000001@s.whatsapp.net' },
+        { identityId: 'lid-id', wid: '219606660714619@lid' }
+      ]
+    });
+    const getContactAliases = vi.fn(async () => ['unexpected@lid']);
+    const resolver = new IdentityAddressService(db);
+    resolver.bindSource({ getContactAliases });
+
+    const matches = await resolver.resolvePersistedStableIdentities([
+      '351900000001@s.whatsapp.net',
+      '219606660714619:46@lid',
+      'unknown@lid'
+    ], 'web');
+
+    expect(matches).toHaveLength(2);
+    expect(matches[0]).toMatchObject({
+      wid: '351900000001@s.whatsapp.net',
+      resolution: {
+        identityId: 'phone-id',
+        deliveryChatId: '351900000001@c.us',
+        displayName: 'Phone contact'
+      }
+    });
+    expect(matches[1]).toMatchObject({
+      wid: '219606660714619:46@lid',
+      resolution: {
+        identityId: 'lid-id',
+        deliveryChatId: '219606660714619@lid'
+      }
+    });
+    expect(getContactAliases).not.toHaveBeenCalled();
+  });
+
   it('creates and resolves an explicitly validated platform system principal', async () => {
     const db = identityDb({ identities: [], aliases: [] });
     const resolver = new IdentityAddressService(db);
@@ -163,9 +203,35 @@ function identityDb(input: {
     },
     $executeRaw: async () => 1,
     waIdentity: {
-      findMany: async (args: { where: { wid: { in: string[] } } }) => {
+      findMany: async (args: {
+        where: {
+          wid?: { in: string[] };
+          OR?: Array<{
+            wid?: { in: string[] };
+            aliases?: { some: { wid: { in: string[] } } };
+          }>;
+        };
+        include?: { aliases?: unknown };
+      }) => {
+        if (args.where.OR) {
+          const primaryWids = args.where.OR.flatMap((clause) => clause.wid?.in ?? []);
+          const aliasWids = args.where.OR.flatMap((clause) => clause.aliases?.some.wid.in ?? []);
+          const matchingAliasIdentityIds = new Set(aliases
+            .filter((alias) => aliasWids.includes(alias.wid))
+            .map((alias) => alias.identityId));
+          return input.identities
+            .filter((identityRow) => (
+              primaryWids.includes(identityRow.wid) || matchingAliasIdentityIds.has(identityRow.id)
+            ))
+            .map((row) => ({
+              ...row,
+              aliases: aliases
+                .filter((alias) => alias.identityId === row.id)
+                .map((alias) => ({ wid: alias.wid }))
+            }));
+        }
         return input.identities
-          .filter((identityRow) => args.where.wid.in.includes(identityRow.wid))
+          .filter((identityRow) => (args.where.wid?.in ?? []).includes(identityRow.wid))
           .map((row) => ({ id: row.id }));
       },
       findUnique: async (args: { where: { id?: string; wid?: string }; include?: { aliases?: unknown } }) => {

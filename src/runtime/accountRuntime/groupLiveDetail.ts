@@ -236,10 +236,7 @@ async function resolveOptionalContactIdentity(
   }
   const identity = await captureLiveDetailEvidence(
     'contact stable identity',
-    resolveNativeControlIdentitySnapshot({
-      contacts: contacts.value,
-      identities: input.identities
-    }),
+    resolveOptionalStableContacts(contacts.value, input.identities),
     deadline,
     OPTIONAL_LIVE_DETAIL_TIMEOUT_MS,
     warnings
@@ -249,6 +246,37 @@ async function resolveOptionalContactIdentity(
   }
   warnings.push(...identity.value.resolutionErrors.map((error) => `contact stable identity: ${error}`));
   return identity.value.contacts;
+}
+
+async function resolveOptionalStableContacts(
+  contacts: Awaited<ReturnType<GroupLiveDetailTransport['getKnownContacts']>>,
+  identities: NativeControlIdentityResolver
+): Promise<Pick<NativeControlIdentitySnapshot, 'contacts' | 'resolutionErrors'>> {
+  if (!identities.resolvePersistedStableIdentities) {
+    return resolveNativeControlIdentitySnapshot({ contacts, identities });
+  }
+  const matches = await identities.resolvePersistedStableIdentities(
+    contacts.map((contact) => contact.wid),
+    'web'
+  );
+  const byWid = new Map<string, (typeof matches)[number]['resolution']>();
+  for (const match of matches) {
+    byWid.set(match.wid, match.resolution);
+  }
+  const resolved = contacts.flatMap((contact) => {
+    const resolution = byWid.get(contact.wid);
+    return resolution
+      ? [{
+          wid: resolution.deliveryChatId,
+          identityId: resolution.identityId,
+          ...(contact.displayName ? { displayName: contact.displayName } : {})
+        }]
+      : [];
+  });
+  return {
+    contacts: [...new Map(resolved.map((contact) => [contact.identityId, contact])).values()],
+    resolutionErrors: []
+  };
 }
 
 async function resolveOptionalGroupHistoryGate(

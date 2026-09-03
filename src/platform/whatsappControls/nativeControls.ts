@@ -6,9 +6,13 @@ import type {
   GroupParticipant,
   JsonValue,
   KnownContact,
+  TransportProviderRuntimeId,
   TransportPrivateProbeStatus
 } from '../transport/transportTypes';
-import type { StableIdentityAddressResolution } from '../identity/identityAddressService';
+import type {
+  PersistedStableIdentityMatch,
+  StableIdentityAddressResolution
+} from '../identity/identityAddressService';
 
 export type NativeControlTargetKind =
   | 'group'
@@ -110,6 +114,10 @@ export interface NativeControlIdentitySnapshot {
 
 export interface NativeControlIdentityResolver {
   resolveStableIdentity(wid: string): Promise<StableIdentityAddressResolution>;
+  resolvePersistedStableIdentities?(
+    wids: string[],
+    providerId?: TransportProviderRuntimeId
+  ): Promise<PersistedStableIdentityMatch[]>;
 }
 
 export interface NativeControlTargetFeatures {

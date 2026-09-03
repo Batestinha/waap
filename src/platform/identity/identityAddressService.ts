@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { prisma } from '../db/prisma';
 import type { TransportProviderRuntimeId } from '../transport/transportTypes';
 import {
+  IdentityAddressConflictError,
   IdentityRepository,
   type IdentityAddressInput,
   type IdentityWithAliases
@@ -41,6 +42,11 @@ export interface IdentityAddressResolution {
 export type StableIdentityAddressResolution = IdentityAddressResolution & {
   identityId: string;
 };
+
+export interface PersistedStableIdentityMatch {
+  wid: string;
+  resolution: StableIdentityAddressResolution;
+}
 
 export const identityAddressResolutionSchema = z.object({
   displayName: z.string().optional(),
@@ -351,6 +357,62 @@ export class IdentityAddressService {
       providerId,
       identity.displayName
     );
+  }
+
+  /**
+   * Resolve many already-persisted addresses without probing WhatsApp or
+   * mutating identity state. This is the bounded read path for optional UI
+   * enrichment such as known-contact selectors.
+   */
+  async resolvePersistedStableIdentities(
+    wids: string[],
+    providerId: TransportProviderRuntimeId = this.defaultProviderId
+  ): Promise<PersistedStableIdentityMatch[]> {
+    const requestedWids = [...new Set(wids.map((wid) => wid.trim()).filter(Boolean))];
+    const identities = await this.identities.findAllByWids(normalizedAliases(requestedWids));
+    const identitiesByWid = new Map<string, IdentityWithAliases[]>();
+    for (const identity of identities) {
+      for (const wid of normalizedAliases([
+        identity.wid,
+        ...identity.aliases.map((alias) => alias.wid)
+      ])) {
+        const candidates = identitiesByWid.get(wid) ?? [];
+        if (!candidates.some((candidate) => candidate.id === identity.id)) {
+          candidates.push(identity);
+        }
+        identitiesByWid.set(wid, candidates);
+      }
+    }
+    return requestedWids.flatMap((wid): PersistedStableIdentityMatch[] => {
+      const correlationWids = normalizedAliases([wid]);
+      const candidateById = new Map<string, IdentityWithAliases>();
+      for (const correlationWid of correlationWids) {
+        for (const identity of identitiesByWid.get(correlationWid) ?? []) {
+          candidateById.set(identity.id, identity);
+        }
+      }
+      const candidates = [...candidateById.values()];
+      if (candidates.length > 1) {
+        throw new IdentityAddressConflictError(
+          correlationWids,
+          candidates.map((identity) => identity.id)
+        );
+      }
+      const identity = candidates[0];
+      if (!identity) {
+        return [];
+      }
+      return [{
+        wid,
+        resolution: resolvedStableAddress(
+          wid,
+          [identity.wid, ...identity.aliases.map((alias) => alias.wid)],
+          identity.id,
+          providerId,
+          identity.displayName
+        )
+      }];
+    });
   }
 
   /**

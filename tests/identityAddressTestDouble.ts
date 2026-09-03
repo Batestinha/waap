@@ -17,6 +17,7 @@ export class IdentityAddressTestDouble implements Pick<IdentityAddressService,
   | 'contactLookupAddresses'
   | 'ensureIdentity'
   | 'resolve'
+  | 'resolvePersistedStableIdentities'
   | 'resolveStableIdentity'
   | 'resolveStableIdentityById'
   | 'resolveStableIdentityReference'
@@ -61,6 +62,17 @@ export class IdentityAddressTestDouble implements Pick<IdentityAddressService,
 
   async resolveStableIdentity(wid: string): Promise<StableIdentityAddressResolution> {
     return await this.resolve(wid) as StableIdentityAddressResolution;
+  }
+
+  async resolvePersistedStableIdentities(wids: string[]): Promise<Array<{
+    wid: string;
+    resolution: StableIdentityAddressResolution;
+  }>> {
+    return wids.flatMap((wid) => {
+      const normalizedWid = normalizeTestWid(wid);
+      const resolution = this.mappings.get(wid) ?? this.mappings.get(normalizedWid);
+      return resolution ? [{ wid, resolution }] : [];
+    });
   }
 
   async resolveStableIdentityReference(reference: string): Promise<StableIdentityAddressResolution> {

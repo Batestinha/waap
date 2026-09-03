@@ -51,6 +51,22 @@ export class IdentityRepository {
     });
   }
 
+  async findAllByWids(wids: string[]): Promise<IdentityWithAliases[]> {
+    const cleanWids = unique(wids.filter(Boolean));
+    if (cleanWids.length === 0) {
+      return [];
+    }
+    return await this.db.waIdentity.findMany({
+      where: {
+        OR: [
+          { wid: { in: cleanWids } },
+          { aliases: { some: { wid: { in: cleanWids } } } }
+        ]
+      },
+      include: { aliases: { select: { wid: true } } }
+    });
+  }
+
   async ensureIdentity(wid: string, displayName?: string, aliases: IdentityAddressInput[] = []): Promise<WaIdentity> {
     const allAliases = uniqueAddresses([{ wid, source: 'primary' }, ...aliases]);
     if (!wid || allAliases.length === 0) {
