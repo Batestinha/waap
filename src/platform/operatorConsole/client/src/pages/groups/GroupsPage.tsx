@@ -199,13 +199,20 @@ export function GroupsPage(props: RoutedPageProps): ReactElement {
   const run = async (work: () => Promise<unknown>, success: string): Promise<unknown | undefined> => {
     try {
       const result = await work();
+      const operation = nativeControlOperationProgress(result);
       const failedSteps = failedOperationSteps(result);
-      if (failedSteps.length > 0) {
+      if (operation?.status === 'queued' || operation?.status === 'running') {
+        message.info(`${success} The operation is running in the background.`);
+      } else if (operation?.status === 'failed') {
+        message.error(operation.error ?? `${success} The operation failed.`);
+      } else if (failedSteps.length > 0) {
         message.warning(`${success} ${failedSteps.length} step(s) need attention.`);
       } else {
         message.success(success);
       }
-      tree.reload();
+      if (operation?.status !== 'queued' && operation?.status !== 'running') {
+        tree.reload();
+      }
       return result;
     } catch (error) {
       message.error(errorMessage(error));
@@ -737,11 +744,63 @@ function NativeControlField(props: {
   const { descriptor, availability } = props.control;
   const [draft, setDraft] = useState<unknown>(() => nativeControlDraft(props.control, props.defaultValue));
   const [lastResult, setLastResult] = useState<unknown>(undefined);
+  const [operationPollError, setOperationPollError] = useState<string | null>(null);
+  const runRef = useRef(props.run);
+  runRef.current = props.run;
+  const activeOperation = nativeControlOperationProgress(lastResult);
+  const operationPending = activeOperation?.status === 'queued' || activeOperation?.status === 'running';
   const draftResetKey = nativeControlDraftResetKey(props.control, props.defaultValue);
   useEffect(() => {
     setDraft(nativeControlDraft(props.control, props.defaultValue));
     setLastResult(undefined);
+    setOperationPollError(null);
   }, [draftResetKey]);
+  useEffect(() => {
+    if (!operationPending || !activeOperation || !props.runtimeBindingId) {
+      return;
+    }
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const poll = async () => {
+      try {
+        const result = await api(
+          withQueryParams(
+            `/api/v1/whatsapp/native-controls/operations/${encodeURIComponent(activeOperation.operationId)}`,
+            { runtimeBindingId: props.runtimeBindingId }
+          )
+        );
+        if (cancelled) {
+          return;
+        }
+        setOperationPollError(null);
+        const progress = nativeControlOperationProgress(result);
+        if (progress?.status === 'queued' || progress?.status === 'running') {
+          setLastResult(result);
+          timer = setTimeout(() => void poll(), 3_000);
+          return;
+        }
+        const remembered = await runRef.current(
+          () => Promise.resolve(result),
+          `${descriptor.label} applied.`
+        );
+        if (!cancelled) {
+          setLastResult(remembered);
+        }
+      } catch (error) {
+        if (!cancelled) {
+          setOperationPollError(errorMessage(error));
+          timer = setTimeout(() => void poll(), 5_000);
+        }
+      }
+    };
+    timer = setTimeout(() => void poll(), 1_500);
+    return () => {
+      cancelled = true;
+      if (timer) {
+        clearTimeout(timer);
+      }
+    };
+  }, [activeOperation?.operationId, descriptor.label, operationPending, props.runtimeBindingId]);
   const disabled = !availability.enabled;
   const actionLike = descriptor.mutationKind === 'action' ||
     descriptor.mutationKind === 'destructive' ||
@@ -808,13 +867,22 @@ function NativeControlField(props: {
           />
         ) : null}
         <Button
-          disabled={disabled}
+          disabled={disabled || operationPending}
+          loading={operationPending}
           danger={descriptor.dangerous}
           icon={descriptor.dangerous ? <ShieldAlert size={15} /> : <Play size={15} />}
           onClick={() => void commit()}
         >
-          {actionLike ? 'Run' : 'Apply'}
+          {operationPending ? 'Running' : actionLike ? 'Run' : 'Apply'}
         </Button>
+        {operationPollError ? (
+          <Alert
+            type="warning"
+            showIcon
+            message="Operation status is temporarily unavailable"
+            description={`${operationPollError} Status polling will retry automatically.`}
+          />
+        ) : null}
         {lastResult !== undefined ? (
           <>
             <OperationResultSummary result={lastResult} />
@@ -855,6 +923,35 @@ function OperationResultSummary(props: { result: unknown }): ReactElement | null
   );
 }
 
+interface NativeControlOperationProgress {
+  operationId: string;
+  status: 'queued' | 'running' | 'succeeded' | 'failed';
+  error?: string | undefined;
+}
+
+function nativeControlOperationProgress(result: unknown): NativeControlOperationProgress | undefined {
+  const direct = recordValue(result);
+  const nested = recordValue(direct?.result);
+  for (const candidate of [direct, nested]) {
+    if (
+      typeof candidate?.operationId === 'string' &&
+      (
+        candidate.status === 'queued' ||
+        candidate.status === 'running' ||
+        candidate.status === 'succeeded' ||
+        candidate.status === 'failed'
+      )
+    ) {
+      return {
+        operationId: candidate.operationId,
+        status: candidate.status,
+        ...(typeof candidate.error === 'string' ? { error: candidate.error } : {})
+      };
+    }
+  }
+  return undefined;
+}
+
 interface OperationStepView {
   name: string;
   status: string;
@@ -877,13 +974,8 @@ function operationAttentionSteps(result: unknown): OperationStepView[] {
 }
 
 function operationSteps(result: unknown): OperationStepView[] {
-  const record = recordValue(result);
-  const nested = recordValue(record?.result);
-  const rawSteps = Array.isArray(record?.steps)
-    ? record.steps
-    : Array.isArray(nested?.steps)
-      ? nested.steps
-      : [];
+  const record = resultRecords(result).find((entry) => Array.isArray(entry.steps));
+  const rawSteps = Array.isArray(record?.steps) ? record.steps : [];
   return rawSteps.flatMap((step) => {
     const stepRecord = recordValue(step);
     if (!stepRecord) {
@@ -949,9 +1041,15 @@ function bulkTargetSteps(result: unknown): OperationStepView[] {
 }
 
 function resultRecords(result: unknown): Record<string, unknown>[] {
-  const record = recordValue(result);
-  const nested = recordValue(record?.result);
-  return [record, nested].filter((entry): entry is Record<string, unknown> => Boolean(entry));
+  const records: Record<string, unknown>[] = [];
+  const seen = new Set<object>();
+  let current = recordValue(result);
+  while (current && !seen.has(current) && records.length < 4) {
+    records.push(current);
+    seen.add(current);
+    current = recordValue(current.result);
+  }
+  return records;
 }
 
 function operationSummaryAlertType(
@@ -1169,14 +1267,21 @@ function GroupDetailWorkspace(props: {
   const run = async (work: () => Promise<unknown>, success: string): Promise<unknown | undefined> => {
     try {
       const result = await work();
+      const operation = nativeControlOperationProgress(result);
       const failedSteps = failedOperationSteps(result);
-      if (failedSteps.length > 0) {
+      if (operation?.status === 'queued' || operation?.status === 'running') {
+        message.info(`${success} The operation is running in the background.`);
+      } else if (operation?.status === 'failed') {
+        message.error(operation.error ?? `${success} The operation failed.`);
+      } else if (failedSteps.length > 0) {
         message.warning(`${success} ${failedSteps.length} step(s) need attention.`);
       } else {
         message.success(success);
       }
-      props.onChanged();
-      await loadLive();
+      if (operation?.status !== 'queued' && operation?.status !== 'running') {
+        props.onChanged();
+        await loadLive();
+      }
       return result;
     } catch (error) {
       message.error(errorMessage(error));

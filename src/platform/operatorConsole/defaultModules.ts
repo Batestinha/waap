@@ -1042,6 +1042,12 @@ function groupsModule(): OperatorConsoleModule {
       server.post('/api/v1/whatsapp/native-controls/mutate', async (request) =>
         deps.operations.mutateNativeControl(request.body ?? {})
       );
+      server.get('/api/v1/whatsapp/native-controls/operations/:operationId', async (request) =>
+        deps.operations.nativeControlOperation({
+          ...(request.params as { operationId: string }),
+          ...(request.query as { runtimeBindingId?: string | undefined })
+        })
+      );
       server.post('/api/v1/whatsapp/native-controls/bulk', async (request) =>
         deps.operations.bulkMutateNativeControl(request.body ?? {})
       );

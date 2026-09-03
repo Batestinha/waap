@@ -12,10 +12,90 @@ interface PrivateOperationOverrides {
     body: unknown,
     runtimeBindingId: string
   ): Promise<unknown>;
+  queueNativeControlOperation(input: {
+    runtimeBindingId: string;
+    chatId: string;
+    controlId: string;
+    actionId: string;
+    body: unknown;
+  }): Promise<{
+    operationId: string;
+    runtimeBindingId: string;
+    controlId: string;
+    chatId: string;
+    status: 'succeeded';
+    attempts: number;
+    createdAt: string;
+    updatedAt: string;
+    result: unknown;
+  }>;
   recordNativeControlAudit(): Promise<void>;
 }
 
 describe('operator console native control status', () => {
+  it('queues dismantle controls without holding the runtime bridge request open', async () => {
+    const start = vi.fn(async (input: {
+      runtimeBindingId: string;
+      controlId: string;
+      chatId: string;
+      actionId: string;
+      body: unknown;
+    }) => ({
+      operationId: 'native-control-queued',
+      runtimeBindingId: input.runtimeBindingId,
+      controlId: input.controlId,
+      chatId: input.chatId,
+      status: 'queued' as const,
+      attempts: 0,
+      createdAt: '2026-09-03T12:00:00.000Z',
+      updatedAt: '2026-09-03T12:00:00.000Z'
+    }));
+    const operations = new OperatorConsoleOperationsService({
+      groupRegistry: { findUnique: vi.fn(async () => null) },
+      auditLog: { create: vi.fn(async () => ({ id: 'audit-1' })) }
+    } as never, {} as never, process.cwd(), {
+      operatorConsoleOwnerUserId: '00000000-0000-4000-8000-000000000001',
+      nativeControlOperations: {
+        start,
+        status: vi.fn(async () => null),
+        recover: vi.fn(async () => 0)
+      }
+    });
+    const privateOverrides = operations as unknown as PrivateOperationOverrides;
+    const executeRuntimeBridgeActionForBinding = vi.fn();
+    privateOverrides.nativeControlAvailabilityForTarget = async () => ({ enabled: true });
+    privateOverrides.executeRuntimeBridgeActionForBinding = executeRuntimeBridgeActionForBinding;
+
+    await expect(operations.mutateNativeControl({
+      runtimeBindingId: 'runtime-1',
+      chatId: 'group@g.us',
+      controlId: 'group.dismantle',
+      value: {},
+      confirm: true
+    })).resolves.toMatchObject({
+      controlId: 'group.dismantle',
+      chatId: 'group@g.us',
+      status: 'queued',
+      result: {
+        operationId: 'native-control-queued',
+        status: 'queued'
+      }
+    });
+
+    expect(start).toHaveBeenCalledWith({
+      runtimeBindingId: 'runtime-1',
+      chatId: 'group@g.us',
+      controlId: 'group.dismantle',
+      actionId: 'native.group.dismantle',
+      body: {
+        controlId: 'group.dismantle',
+        chatId: 'group@g.us',
+        value: {}
+      }
+    });
+    expect(executeRuntimeBridgeActionForBinding).not.toHaveBeenCalled();
+  });
+
   it('marks lifecycle-step failures as partial native control mutations', async () => {
     const operations = new OperatorConsoleOperationsService({} as never, {} as never);
     const privateOverrides = operations as unknown as PrivateOperationOverrides;
@@ -35,7 +115,17 @@ describe('operator console native control status', () => {
     };
 
     privateOverrides.nativeControlAvailabilityForTarget = async () => ({ enabled: true });
-    privateOverrides.executeRuntimeBridgeActionForBinding = async () => result;
+    privateOverrides.queueNativeControlOperation = async (input) => ({
+      operationId: 'native-control-test',
+      runtimeBindingId: input.runtimeBindingId,
+      controlId: input.controlId,
+      chatId: input.chatId,
+      status: 'succeeded',
+      attempts: 1,
+      createdAt: '2026-09-03T12:00:00.000Z',
+      updatedAt: '2026-09-03T12:01:00.000Z',
+      result
+    });
     privateOverrides.recordNativeControlAudit = async () => undefined;
 
     await expect(operations.mutateNativeControl({
@@ -48,7 +138,7 @@ describe('operator console native control status', () => {
       controlId: 'group.dismantle',
       chatId: 'group@g.us',
       status: 'partial',
-      result
+      result: expect.objectContaining({ result })
     });
   });
 

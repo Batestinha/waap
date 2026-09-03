@@ -170,6 +170,12 @@ import { normalizeSendGroupHistoryDocumentSet } from '../../plugins/official/sen
 import { sendableGroupHistoryMessageCount } from '../../plugins/official/send-group-history/systemMessages';
 import { migrateOfficialPluginIds } from '../pluginRuntime/manager/officialPluginIdMigration';
 import { OUTBOUND_DOCUMENT_MAX_BYTES } from '../transport/transportFileLoader';
+import {
+  NativeControlOperationRunner,
+  type NativeControlOperationInput,
+  type NativeControlOperationService,
+  type NativeControlOperationSnapshot
+} from './nativeControlOperationRunner';
 
 const REQUIRED_OPERATOR_CONSOLE_TABLES = [
   'GroupRegistry',
@@ -177,6 +183,7 @@ const REQUIRED_OPERATOR_CONSOLE_TABLES = [
   'PluginInstallation',
   'PluginRegistrySource',
   'OutboxMessage',
+  'JobRecord',
   'AuditLog',
   'BotSetting',
   'LanguagePackInstallation',
@@ -666,6 +673,11 @@ const communityChildCreateInputSchema = groupRuntimeInputSchema.extend({
 
 const communityDismantleInputSchema = groupRuntimeInputSchema.strict();
 
+const nativeControlOperationInputSchema = z.object({
+  operationId: z.string().trim().min(1).max(128),
+  runtimeBindingId: z.string().trim().min(1)
+}).strict();
+
 const nativeControlMutationInputSchema = groupRuntimeInputSchema.extend({
   controlId: z.string().trim().min(1),
   chatId: groupChatIdSchema,
@@ -747,9 +759,16 @@ interface OperatorConsoleOperationsServiceDeps {
   publicOrigin?: string | undefined;
   operatorConsoleOwnerUserId?: string | undefined;
   identityAddresses?: Pick<IdentityAddressService, 'ensureIdentity' | 'resolveStableIdentity'> | undefined;
+  nativeControlOperations?: NativeControlOperationService | undefined;
 }
 
 const RUNTIME_BRIDGE_LIVE_DETAIL_ACTION_TIMEOUT_MS = 12_000;
+const DURABLE_OPERATION_BRIDGE_RETRY_MS = 3_000;
+const DURABLE_OPERATION_BRIDGE_RETRY_LIMIT = 100;
+const DURABLE_NATIVE_CONTROL_IDS = new Set([
+  'community.dismantle',
+  'group.dismantle'
+]);
 
 export class OperatorConsoleOperationsService {
   private readonly groups: GroupManager;
@@ -770,6 +789,7 @@ export class OperatorConsoleOperationsService {
   private readonly identityAddresses: Pick<IdentityAddressService, 'ensureIdentity' | 'resolveStableIdentity'>;
   private readonly operatorConsoleOwnerUserId: string;
   private readonly operatorConsoleActorWid: string;
+  private readonly nativeControlOperations: NativeControlOperationService;
   private readonly migratedOfficialPluginRuntimeIds = new Set<string>();
 
   constructor(
@@ -804,6 +824,28 @@ export class OperatorConsoleOperationsService {
       deps.operatorConsoleOwnerUserId ?? process.env.TOPOMARE_OPERATOR_CONSOLE_OWNER_USER_ID
     );
     this.operatorConsoleActorWid = operatorConsoleActorWid(this.operatorConsoleOwnerUserId);
+    this.nativeControlOperations = deps.nativeControlOperations ?? new NativeControlOperationRunner(this.db, {
+      execute: (operation) => this.executeDurableNativeControlOperation(operation),
+      isComplete: (result) => nativeControlMutationStatus(result) === 'succeeded',
+      onSucceeded: (operation, operationId, result) => this.recordNativeControlAudit({
+        runtimeBindingId: operation.runtimeBindingId,
+        chatId: operation.chatId,
+        controlId: operation.controlId,
+        bulk: Boolean(operation.bulkId),
+        ...(operation.bulkId ? { bulkId: operation.bulkId } : {}),
+        operationId,
+        result
+      }),
+      onFailed: (operation, operationId, error) => this.recordNativeControlFailureAudit({
+        runtimeBindingId: operation.runtimeBindingId,
+        chatId: operation.chatId,
+        controlId: operation.controlId,
+        bulk: Boolean(operation.bulkId),
+        ...(operation.bulkId ? { bulkId: operation.bulkId } : {}),
+        operationId,
+        error
+      })
+    });
   }
 
   async providerMethodCatalog(): Promise<unknown> {
@@ -1014,7 +1056,13 @@ export class OperatorConsoleOperationsService {
 
   async dismantleWhatsappGroup(input: unknown = {}) {
     const parsed = actionSchemas.groupChat.merge(groupRuntimeInputSchema).parse(input ?? {});
-    return this.executeRuntimeBridgeActionForBinding('group.dismantle', { chatId: parsed.chatId }, parsed.runtimeBindingId);
+    return this.queueNativeControlOperation({
+      runtimeBindingId: parsed.runtimeBindingId,
+      chatId: parsed.chatId,
+      controlId: 'group.dismantle',
+      actionId: 'native.group.dismantle',
+      body: { controlId: 'group.dismantle', chatId: parsed.chatId, value: {} }
+    });
   }
 
   async createWhatsappCommunityChildGroup(input: unknown = {}) {
@@ -1044,9 +1092,26 @@ export class OperatorConsoleOperationsService {
 
   async dismantleWhatsappCommunity(input: unknown = {}) {
     const parsed = actionSchemas.groupChat.merge(communityDismantleInputSchema).parse(input ?? {});
-    return this.executeRuntimeBridgeActionForBinding('community.dismantle', {
-      chatId: parsed.chatId
-    }, parsed.runtimeBindingId);
+    return this.queueNativeControlOperation({
+      runtimeBindingId: parsed.runtimeBindingId,
+      chatId: parsed.chatId,
+      controlId: 'community.dismantle',
+      actionId: 'native.community.dismantle',
+      body: { controlId: 'community.dismantle', chatId: parsed.chatId, value: {} }
+    });
+  }
+
+  async nativeControlOperation(input: unknown = {}) {
+    const parsed = nativeControlOperationInputSchema.parse(input ?? {});
+    const operation = await this.nativeControlOperations.status(parsed.operationId, parsed.runtimeBindingId);
+    if (!operation) {
+      throw httpError(404, `Unknown native control operation: ${parsed.operationId}`);
+    }
+    return operation;
+  }
+
+  async recoverNativeControlOperations(): Promise<number> {
+    return this.nativeControlOperations.recover();
   }
 
   async nativeControlCatalog(_input: unknown = {}) {
@@ -1072,6 +1137,39 @@ export class OperatorConsoleOperationsService {
     const availability = await this.nativeControlAvailabilityForTarget(parsed.runtimeBindingId, parsed.chatId, descriptor.id);
     if (!availability.enabled) {
       throw httpError(409, availability.reason ?? `${descriptor.label} is not available for ${parsed.chatId}.`);
+    }
+    if (DURABLE_NATIVE_CONTROL_IDS.has(descriptor.id)) {
+      let operation: NativeControlOperationSnapshot;
+      try {
+        operation = await this.queueNativeControlOperation({
+          runtimeBindingId: parsed.runtimeBindingId,
+          chatId: parsed.chatId,
+          controlId: descriptor.id,
+          actionId: descriptor.runtimeActionId,
+          body: {
+            controlId: descriptor.id,
+            chatId: parsed.chatId,
+            value
+          }
+        });
+      } catch (error) {
+        await this.recordNativeControlFailureAudit({
+          runtimeBindingId: parsed.runtimeBindingId,
+          chatId: parsed.chatId,
+          controlId: descriptor.id,
+          bulk: false,
+          error
+        });
+        throw error;
+      }
+      return {
+        controlId: descriptor.id,
+        chatId: parsed.chatId,
+        status: operation.status === 'succeeded'
+          ? nativeControlMutationStatus(operation.result)
+          : operation.status,
+        result: operation
+      };
     }
     let result: unknown;
     try {
@@ -1151,6 +1249,18 @@ export class OperatorConsoleOperationsService {
         }
         if (dryRun) {
           results.push({ chatId, status: 'would_run' });
+          continue;
+        }
+        if (DURABLE_NATIVE_CONTROL_IDS.has(descriptor.id)) {
+          const operation = await this.queueNativeControlOperation({
+            runtimeBindingId: parsed.runtimeBindingId,
+            chatId,
+            controlId: descriptor.id,
+            actionId: descriptor.runtimeActionId,
+            body: { controlId: descriptor.id, chatId, value },
+            bulkId
+          });
+          results.push({ chatId, status: operation.status, result: operation });
           continue;
         }
         const result = await this.executeRuntimeBridgeActionForBinding(descriptor.runtimeActionId, {
@@ -2542,12 +2652,73 @@ export class OperatorConsoleOperationsService {
     };
   }
 
+  private async queueNativeControlOperation(
+    input: NativeControlOperationInput
+  ): Promise<NativeControlOperationSnapshot> {
+    const operation = await this.nativeControlOperations.start(input);
+    try {
+      const group = await this.db.groupRegistry.findUnique({
+        where: {
+          runtimeBindingId_chatId: {
+            runtimeBindingId: input.runtimeBindingId,
+            chatId: input.chatId
+          }
+        },
+        select: { id: true }
+      }).catch(() => null);
+      await new PrismaAuditLogger(this.db).record({
+        ...(group?.id ? { groupId: group.id } : {}),
+        action: input.bulkId
+          ? 'whatsapp.native_control.bulk.target_queued'
+          : 'whatsapp.native_control.queued',
+        targetJson: {
+          runtimeBindingId: input.runtimeBindingId,
+          chatId: input.chatId,
+          controlId: input.controlId,
+          operationId: operation.operationId,
+          ...(input.bulkId ? { bulkId: input.bulkId } : {})
+        },
+        metadataJson: {
+          status: operation.status,
+          attempts: operation.attempts
+        }
+      });
+    } catch (error) {
+      logger.warn({
+        operationId: operation.operationId,
+        controlId: input.controlId,
+        auditError: summarizeNativeControlFailure(error)
+      }, 'Queued native WhatsApp control audit could not be recorded');
+    }
+    return operation;
+  }
+
+  private async executeDurableNativeControlOperation(input: NativeControlOperationInput): Promise<unknown> {
+    let bridgeAttempt = 0;
+    while (true) {
+      try {
+        return await this.executeRuntimeBridgeActionForBinding(
+          input.actionId,
+          input.body,
+          input.runtimeBindingId
+        );
+      } catch (error) {
+        if (!isRetryableRuntimeBridgeFailure(error) || bridgeAttempt >= DURABLE_OPERATION_BRIDGE_RETRY_LIMIT) {
+          throw error;
+        }
+        bridgeAttempt += 1;
+        await waitForDurableOperationBridgeRetry();
+      }
+    }
+  }
+
   private async recordNativeControlAudit(input: {
     runtimeBindingId: string;
     chatId: string;
     controlId: string;
     bulk: boolean;
     bulkId?: string | undefined;
+    operationId?: string | undefined;
     result: unknown;
   }): Promise<void> {
     const group = await this.db.groupRegistry.findUnique({
@@ -2566,7 +2737,8 @@ export class OperatorConsoleOperationsService {
         runtimeBindingId: input.runtimeBindingId,
         chatId: input.chatId,
         controlId: input.controlId,
-        ...(input.bulkId ? { bulkId: input.bulkId } : {})
+        ...(input.bulkId ? { bulkId: input.bulkId } : {}),
+        ...(input.operationId ? { operationId: input.operationId } : {})
       },
       metadataJson: summarizeNativeControlResult(input.result)
     });
@@ -2578,6 +2750,7 @@ export class OperatorConsoleOperationsService {
     controlId: string;
     bulk: boolean;
     bulkId?: string | undefined;
+    operationId?: string | undefined;
     error: unknown;
   }): Promise<void> {
     try {
@@ -2597,7 +2770,8 @@ export class OperatorConsoleOperationsService {
           runtimeBindingId: input.runtimeBindingId,
           chatId: input.chatId,
           controlId: input.controlId,
-          ...(input.bulkId ? { bulkId: input.bulkId } : {})
+          ...(input.bulkId ? { bulkId: input.bulkId } : {}),
+          ...(input.operationId ? { operationId: input.operationId } : {})
         },
         metadataJson: summarizeNativeControlFailure(input.error)
       });
@@ -5062,13 +5236,19 @@ function sanitizeNativeControlErrorMessage(value: string): string {
   return message.length <= 240 ? message : `${message.slice(0, 239)}…`;
 }
 
-type NativeControlMutationStatus = 'succeeded' | 'partial' | 'failed';
+type NativeControlMutationStatus = 'queued' | 'running' | 'succeeded' | 'partial' | 'failed';
 
 function nativeControlMutationStatus(result: unknown): NativeControlMutationStatus {
   if (!isRecord(result)) {
     return 'succeeded';
   }
-  if (result.status === 'partial' || result.status === 'failed' || result.status === 'succeeded') {
+  if (
+    result.status === 'queued' ||
+    result.status === 'running' ||
+    result.status === 'partial' ||
+    result.status === 'failed' ||
+    result.status === 'succeeded'
+  ) {
     return result.status;
   }
   const stepSummary = summarizeOperationSteps(result.steps);
@@ -5142,6 +5322,22 @@ function summarizeNativeBulkResults(results: Array<{ status?: unknown }>): Recor
 
 function errorMessageText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+function isRetryableRuntimeBridgeFailure(error: unknown): boolean {
+  if (!isRecord(error)) {
+    return false;
+  }
+  return error.statusCode === 502 || error.statusCode === 503 || error.statusCode === 504;
+}
+
+function waitForDurableOperationBridgeRetry(): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, DURABLE_OPERATION_BRIDGE_RETRY_MS);
+    if (typeof timer === 'object' && typeof timer.unref === 'function') {
+      timer.unref();
+    }
+  });
 }
 
 function parseKnownType(value: string | undefined): KnownTypeFilter | undefined {

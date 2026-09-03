@@ -47,6 +47,20 @@ describe('operator console mutation result validation', () => {
     })).toBeNull();
   });
 
+  it('accepts queued native control operation receipts', () => {
+    expect(mutationCompletionError({
+      controlId: 'group.dismantle',
+      chatId: 'group@g.us',
+      status: 'queued',
+      result: {
+        operationId: 'native-control-operation',
+        controlId: 'group.dismantle',
+        chatId: 'group@g.us',
+        status: 'queued'
+      }
+    })).toBeNull();
+  });
+
   it('formats blocked scope deletes with cleanup blockers', () => {
     expect(mutationCompletionError({
       deleted: false,

@@ -47,6 +47,12 @@ async function main(): Promise<void> {
   }
   console.log(`Operator console: ${config.publicOrigin}`);
   await accountRuntimes.startConfiguredRuntimesOnBoot();
+  const recoveredNativeControlOperations = await operations.recoverNativeControlOperations();
+  if (recoveredNativeControlOperations) {
+    accountRuntimes.appendLauncherLog(
+      `[operator-console] Resumed ${recoveredNativeControlOperations} interrupted native control operation${recoveredNativeControlOperations === 1 ? '' : 's'}.`
+    );
+  }
   const tailscaleBoot = await tailscale.startOnBootIfEnabled();
   if (tailscaleBoot.message) {
     accountRuntimes.appendLauncherLog(`[tailscale] ${tailscaleBoot.message}`);
