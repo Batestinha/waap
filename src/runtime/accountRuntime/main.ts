@@ -1365,6 +1365,14 @@ async function main(): Promise<void> {
             disconnectedAt: new Date()
           }
         }).catch(() => undefined),
+        prisma.whatsAppProviderLink.updateMany({
+          where: {
+            whatsAppAccountId: account.id,
+            providerId: { not: providerId },
+            role: 'primary'
+          },
+          data: { role: 'feature' }
+        }).catch(() => undefined),
         prisma.whatsAppProviderLink.upsert({
           where: {
             whatsAppAccountId_providerId: {
@@ -1432,6 +1440,14 @@ async function main(): Promise<void> {
           readyAt: now,
           lastError: null
         }
+      }),
+      prisma.whatsAppProviderLink.updateMany({
+        where: {
+          whatsAppAccountId: account.id,
+          providerId: { not: providerId },
+          role: 'primary'
+        },
+        data: { role: 'feature' }
       }),
       prisma.whatsAppProviderLink.upsert({
         where: {

@@ -36,6 +36,37 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
     expect(db.rows.get('ready')?.state).toBe(WhatsAppSessionState.READY);
   });
 
+  it('fails an orphaned secondary-provider link without downgrading the linked primary session', async () => {
+    const db = linkDbFixture({
+      wid: '351111111111@c.us',
+      whatsAppAccountId: 'account-a',
+      accountWid: '351111111111@c.us'
+    });
+    Object.assign(db.rows.get('session-a')!, { state: WhatsAppSessionState.STARTING });
+    db.providerLinks.set('account-a:web', {
+      whatsAppAccountId: 'account-a',
+      whatsAppSessionId: 'session-a',
+      providerId: 'web',
+      role: 'feature',
+      status: WhatsAppProviderLinkStatus.LINKING,
+      linkedWid: '351111111111@c.us',
+      lastError: null
+    });
+    const service = new OperatorConsoleWhatsAppLinkService({ repoRoot: process.cwd() } as never, {} as never, db as never);
+
+    await expect(service.recoverOrphanedSessions()).resolves.toBe(2);
+
+    expect(db.rows.get('session-a')).toMatchObject({
+      state: WhatsAppSessionState.READY,
+      lastError: null
+    });
+    expect(db.providerLinks.get('account-a:web')).toMatchObject({
+      status: WhatsAppProviderLinkStatus.ERROR,
+      lastError: 'Linker process was not active after operator console startup. Start linking again.'
+    });
+    expect(db.rows.get('session-a')?.logs).toContain('Recovered the primary WhatsApp session after an orphaned secondary-provider linker.');
+  });
+
   it('requires explicit runtime stop confirmation before linking a running session', async () => {
     vi.mocked(fork).mockClear();
     const db = linkDbFixture({ wid: null });
@@ -186,7 +217,37 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
       SESSION_LINKER_PROVIDER_ID: 'web'
     });
     expect(linkerEnv).not.toHaveProperty('SESSION_LINKER_EXIT_ON_READY');
-    expect(linkerEnv).toMatchObject({ WA_WEB_FEATURE_START_TIMEOUT_MS: '600000' });
+    expect(linkerEnv).toMatchObject({
+      BOT_ENV_FILE: '/dev/null',
+      WA_PRIMARY_TRANSPORT_PROVIDER: 'whatsmeow',
+      WA_WEB_FEATURE_START_TIMEOUT_MS: '600000',
+      TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_FILE: '',
+      TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_FILE: '',
+      TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_FILE: '',
+      WORKSPACE_CONNECTOR_OIDC_CLIENT_SECRET_FILE: '',
+      BOT_INTERNAL_ADMIN_TOKEN_FILE: ''
+    });
+  });
+
+  it('passes the operator-selected primary provider to a secondary-provider linker', async () => {
+    vi.mocked(fork).mockClear();
+    const db = linkDbFixture({ whatsAppAccountId: 'account-a' });
+    const profiles = {
+      runningRuntimesForSession: vi.fn(async () => []),
+      stopBot: vi.fn(async () => undefined)
+    };
+    const service = new OperatorConsoleWhatsAppLinkService({ repoRoot: process.cwd() } as never, profiles as never, db as never);
+
+    await service.startSessionLink('session-a', {
+      providerId: 'web',
+      primaryProviderId: 'baileys',
+      whatsAppAccountId: 'account-a'
+    });
+
+    expect(vi.mocked(fork).mock.calls.at(-1)?.[2]?.env).toMatchObject({
+      SESSION_LINKER_PROVIDER_ID: 'web',
+      WA_PRIMARY_TRANSPORT_PROVIDER: 'baileys'
+    });
   });
 
   it('coalesces concurrent starts for the same WhatsApp session', async () => {
@@ -447,6 +508,48 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
     child.emit('exit', 1, null);
 
     await rejection;
+  });
+
+  it('surfaces an early secondary-linker exit and preserves the primary session', async () => {
+    vi.mocked(fork).mockClear();
+    const child = linkerChild();
+    vi.mocked(fork).mockReturnValueOnce(child as never);
+    const db = linkDbFixture({
+      wid: '351111111111@c.us',
+      whatsAppAccountId: 'account-a',
+      accountWid: '351111111111@c.us'
+    });
+    const profiles = {
+      runningRuntimesForSession: vi.fn(async () => []),
+      stopBot: vi.fn(async () => undefined)
+    };
+    const service = new OperatorConsoleWhatsAppLinkService({ repoRoot: process.cwd() } as never, profiles as never, db as never);
+
+    await service.startSessionLink('session-a', {
+      providerId: 'web',
+      primaryProviderId: 'whatsmeow',
+      whatsAppAccountId: 'account-a'
+    });
+    child.emit('exit', 1, null);
+    await flushPromises();
+
+    expect(db.providerLinks.get('account-a:web')).toMatchObject({
+      status: WhatsAppProviderLinkStatus.ERROR,
+      lastError: expect.stringContaining('exited before web setup completed')
+    });
+    expect(db.rows.get('session-a')).toMatchObject({
+      state: WhatsAppSessionState.READY,
+      lastError: null,
+      wid: '351111111111@c.us'
+    });
+    await expect(service.sessionState('session-a')).resolves.toMatchObject({
+      session: {
+        active: false,
+        providers: expect.arrayContaining([
+          expect.objectContaining({ providerId: 'web', status: 'error', active: false })
+        ])
+      }
+    });
   });
 
   it('times out an unacknowledged pairing code request and permits a later request', async () => {
@@ -1595,9 +1698,12 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
       lastError: null
     });
     expect(db.rows.get('session-a')).toMatchObject({
-      state: WhatsAppSessionState.FAILED,
-      lastError: 'late websocket failure'
+      state: WhatsAppSessionState.READY,
+      lastError: null
     });
+    expect(db.rows.get('session-a')?.logs).toContain(
+      'web secondary-provider linker failed without changing the primary session: late websocket failure'
+    );
     expect(db.rows.get('session-a')?.logs).toContain('Preserved linked web provider status after linker failure');
   });
 
@@ -1667,7 +1773,7 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
       await flushPromises();
 
       expect(consoleError).not.toHaveBeenCalled();
-      expect(db.whatsAppSession.update).toHaveBeenLastCalledWith(expect.objectContaining({
+      expect(db.whatsAppSession.update).toHaveBeenCalledWith(expect.objectContaining({
         where: { id: 'session-a' },
         data: expect.objectContaining({ state: WhatsAppSessionState.FAILED })
       }));
@@ -2020,7 +2126,7 @@ function linkDbFixture(options: {
     findMany: vi.fn(async ({ where }: { where?: { state?: { in?: WhatsAppSessionState[] } } } = {}) =>
       [...rows.values()]
         .filter((row) => !where?.state?.in || where.state.in.includes(row.state))
-        .map((row) => ({ id: row.id }))),
+        .map((row) => ({ id: row.id, wid: row.wid }))),
     findUnique: vi.fn(async ({ where, include }: { where: { id: string }; include?: { providerLinks?: unknown } }) => {
       const row = rows.get(where.id);
       if (!row) {
@@ -2166,9 +2272,24 @@ function linkDbFixture(options: {
     })
   };
   const whatsAppProviderLink = {
+    findMany: vi.fn(async ({ where }: {
+      where?: { status?: WhatsAppProviderLinkStatus };
+    } = {}) => [...providerLinks.values()].filter((link) => (
+      !where?.status || link.status === where.status
+    ))),
     findUnique: vi.fn(async ({ where }: {
       where: { whatsAppAccountId_providerId: { whatsAppAccountId: string; providerId: string } };
     }) => providerLinks.get(`${where.whatsAppAccountId_providerId.whatsAppAccountId}:${where.whatsAppAccountId_providerId.providerId}`) ?? null),
+    update: vi.fn(async ({ where, data }: {
+      where: { whatsAppAccountId_providerId: { whatsAppAccountId: string; providerId: string } };
+      data: Record<string, unknown>;
+    }) => {
+      const key = `${where.whatsAppAccountId_providerId.whatsAppAccountId}:${where.whatsAppAccountId_providerId.providerId}`;
+      const existing = providerLinks.get(key);
+      if (!existing) throw new Error(`Missing provider link ${key}`);
+      Object.assign(existing, data);
+      return existing;
+    }),
     upsert: vi.fn(async ({ where, create, update }: {
       where: { whatsAppAccountId_providerId: { whatsAppAccountId: string; providerId: string } };
       create: Record<string, unknown>;
@@ -2182,21 +2303,28 @@ function linkDbFixture(options: {
     }),
     updateMany: vi.fn(async ({ where, data }: {
       where: {
-        whatsAppAccountId: string;
+        whatsAppAccountId?: string;
         providerId?: { not?: string };
-        status?: { not?: WhatsAppProviderLinkStatus };
+        status?: WhatsAppProviderLinkStatus | { not?: WhatsAppProviderLinkStatus };
+        role?: string;
       };
       data: Record<string, unknown>;
     }) => {
       let count = 0;
       for (const link of providerLinks.values()) {
-        if (link.whatsAppAccountId !== where.whatsAppAccountId) {
+        if (where.whatsAppAccountId && link.whatsAppAccountId !== where.whatsAppAccountId) {
           continue;
         }
         if (where.providerId?.not && link.providerId === where.providerId.not) {
           continue;
         }
-        if (where.status?.not && link.status === where.status.not) {
+        if (typeof where.status === 'string' && link.status !== where.status) {
+          continue;
+        }
+        if (typeof where.status === 'object' && where.status?.not && link.status === where.status.not) {
+          continue;
+        }
+        if (where.role && link.role !== where.role) {
           continue;
         }
         Object.assign(link, data);

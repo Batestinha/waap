@@ -46,6 +46,33 @@ describe('operator console LocalAuth permissions', () => {
 
     expect(runtimeUserChildEnvironment({ HOME: '/home/sidecar' })).toEqual({});
   });
+
+  it('isolates the session linker from bot-only secret files and integration configuration', async () => {
+    mockGetuid(1000);
+    const { sessionLinkerChildEnvironment } = await import('../src/platform/operatorConsole/localAuthPermissions');
+
+    expect(sessionLinkerChildEnvironment({
+      BOT_ENV_FILE: '.env.selected-bot',
+      TOPOMARE_MFA_WHATSAPP_CONFIG_GID: '2000',
+      TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_FILE: '/run/secrets/mfa-token',
+      TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_FILE: '/run/secrets/mfa-fingerprint',
+      TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_FILE: '/run/secrets/mfa-receipt',
+      WORKSPACE_CONNECTOR_BASE_URL: 'https://workspace.example.test',
+      WORKSPACE_CONNECTOR_OIDC_CLIENT_SECRET_FILE: '/run/secrets/workspace',
+      EVENT_CALENDAR_PUBLICATION_MODE: 'workspace',
+      BOT_INTERNAL_ADMIN_TOKEN: 'not-for-the-linker'
+    })).toMatchObject({
+      BOT_ENV_FILE: '/dev/null',
+      TOPOMARE_MFA_WHATSAPP_CONFIG_GID: '',
+      TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_FILE: '',
+      TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_FILE: '',
+      TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_FILE: '',
+      WORKSPACE_CONNECTOR_BASE_URL: '',
+      WORKSPACE_CONNECTOR_OIDC_CLIENT_SECRET_FILE: '',
+      EVENT_CALENDAR_PUBLICATION_MODE: 'legacy',
+      BOT_INTERNAL_ADMIN_TOKEN: ''
+    });
+  });
 });
 
 function mockGetuid(uid: number): void {

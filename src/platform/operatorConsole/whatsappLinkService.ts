@@ -7,7 +7,7 @@ import { prisma } from '../db/prisma';
 import { safeFileComponent, whatsappSessionBaileysAuthPath, whatsappSessionLocalAuthPath } from './envFile';
 import type { OperatorConsoleConfig } from './types';
 import type { OperatorConsoleAccountRuntimeService } from './accountRuntimeService';
-import { ensureLocalAuthPathWritable, runtimeUserChildEnvironment, runtimeUserChildOptions } from './localAuthPermissions';
+import { ensureLocalAuthPathWritable, runtimeUserChildOptions, sessionLinkerChildEnvironment } from './localAuthPermissions';
 import {
   cleanWhatsAppAccountDisplayName,
   ensureWhatsAppAccountForPhone,
@@ -81,13 +81,16 @@ type LinkerChildMessage = {
   message: string;
 };
 
-interface ManagedSessionLink {
+interface ManagedProviderTarget {
   sessionId: string;
-  child: ChildProcess;
-  mode: 'link' | 'unlink';
   whatsAppAccountId?: string | undefined;
   providerId?: TransportProviderRuntimeId | undefined;
   primaryProviderId: PrimaryTransportProviderId;
+}
+
+interface ManagedSessionLink extends ManagedProviderTarget {
+  child: ChildProcess;
+  mode: 'link' | 'unlink';
   stopping: boolean;
   forgetAfterUnlinked?: boolean;
 }
@@ -193,17 +196,62 @@ export class OperatorConsoleWhatsAppLinkService {
   }
 
   async recoverOrphanedSessions(): Promise<number> {
-    const sessions = await this.db.whatsAppSession.findMany({
-      where: { state: { in: activeStates() } },
-      select: { id: true }
-    });
+    const staleMessage = 'Linker process was not active after operator console startup. Start linking again.';
+    const [sessions, providerLinks] = await Promise.all([
+      this.db.whatsAppSession.findMany({
+        where: { state: { in: activeStates() } },
+        select: { id: true, wid: true }
+      }),
+      this.db.whatsAppProviderLink.findMany({
+        where: { status: WhatsAppProviderLinkStatus.LINKING },
+        select: {
+          whatsAppAccountId: true,
+          whatsAppSessionId: true,
+          providerId: true,
+          role: true
+        }
+      })
+    ]);
     await Promise.all(sessions.map(async (session) => {
-      await this.setState(session.id, WhatsAppSessionState.DISCONNECTED, {
-        lastError: 'Linker process was not active after operator console startup. Start linking again.'
-      });
-      await this.appendLog(session.id, 'Marked stale WhatsApp session linking state disconnected during operator console startup.');
+      const staleLinks = providerLinks.filter((link) => link.whatsAppSessionId === session.id);
+      const secondaryOnly = Boolean(session.wid)
+        && staleLinks.length > 0
+        && staleLinks.every((link) => link.role !== 'primary');
+      if (secondaryOnly) {
+        await this.setState(session.id, WhatsAppSessionState.READY, {
+          lastError: null,
+          clearQr: true,
+          clearPairingCode: true
+        });
+        await this.appendLog(session.id, 'Recovered the primary WhatsApp session after an orphaned secondary-provider linker.');
+      } else {
+        await this.setState(session.id, WhatsAppSessionState.DISCONNECTED, {
+          lastError: staleMessage
+        });
+        await this.appendLog(session.id, 'Marked stale WhatsApp session linking state disconnected during operator console startup.');
+      }
     }));
-    return sessions.length;
+    await Promise.all(providerLinks.map(async (link) => {
+      await this.db.whatsAppProviderLink.update({
+        where: {
+          whatsAppAccountId_providerId: {
+            whatsAppAccountId: link.whatsAppAccountId,
+            providerId: link.providerId
+          }
+        },
+        data: {
+          status: WhatsAppProviderLinkStatus.ERROR,
+          lastError: staleMessage
+        }
+      });
+      if (link.whatsAppSessionId) {
+        await this.appendLog(
+          link.whatsAppSessionId,
+          `Marked stale ${link.providerId} provider linking state failed during operator console startup.`
+        );
+      }
+    }));
+    return sessions.length + providerLinks.length;
   }
 
   async sessionState(sessionId: string): Promise<unknown> {
@@ -332,7 +380,10 @@ export class OperatorConsoleWhatsAppLinkService {
       const deleted = await this.deleteSessionRecord(sessionId);
       return { ...deleted, stoppedRuntimes };
     }
-    const child = this.spawnLinker(sessionId, 'unlink');
+    await this.setState(sessionId, WhatsAppSessionState.UNLINKING, { lastError: null });
+    const child = this.spawnLinker(sessionId, 'unlink', {
+      primaryProviderId: DEFAULT_PRIMARY_PROVIDER_ID
+    });
     const managed: ManagedSessionLink = {
       sessionId,
       child,
@@ -341,7 +392,6 @@ export class OperatorConsoleWhatsAppLinkService {
       stopping: false,
       forgetAfterUnlinked: true
     };
-    await this.setState(sessionId, WhatsAppSessionState.UNLINKING, { lastError: null });
     this.registerChild(managed);
     await this.appendLog(sessionId, `Started WhatsApp unlinker before forgetting ${sessionId}.`);
     return {
@@ -381,7 +431,10 @@ export class OperatorConsoleWhatsAppLinkService {
         ...(await this.sessionState(sessionId) as Record<string, unknown>)
       };
     }
-    const child = this.spawnLinker(sessionId, 'unlink');
+    await this.setState(sessionId, WhatsAppSessionState.UNLINKING, { lastError: null });
+    const child = this.spawnLinker(sessionId, 'unlink', {
+      primaryProviderId: DEFAULT_PRIMARY_PROVIDER_ID
+    });
     const managed: ManagedSessionLink = {
       sessionId,
       child,
@@ -389,7 +442,6 @@ export class OperatorConsoleWhatsAppLinkService {
       primaryProviderId: DEFAULT_PRIMARY_PROVIDER_ID,
       stopping: false
     };
-    await this.setState(sessionId, WhatsAppSessionState.UNLINKING, { lastError: null });
     this.registerChild(managed);
     await this.appendLog(sessionId, `Started WhatsApp unlinker for ${sessionId}.`);
     return {
@@ -426,7 +478,11 @@ export class OperatorConsoleWhatsAppLinkService {
     }
     const stoppedRuntimes = await this.stopSessionRuntimes(sessionId, input, `unlinking ${input.providerId}`);
     await this.stopManagedLinkerBeforeForget(sessionId);
-    const child = this.spawnLinker(sessionId, 'unlink', { providerId: input.providerId });
+    await this.setState(sessionId, WhatsAppSessionState.UNLINKING, { lastError: null });
+    const child = this.spawnLinker(sessionId, 'unlink', {
+      providerId: input.providerId,
+      primaryProviderId: input.primaryProviderId
+    });
     const managed: ManagedSessionLink = {
       sessionId,
       child,
@@ -436,7 +492,6 @@ export class OperatorConsoleWhatsAppLinkService {
       primaryProviderId: input.primaryProviderId,
       stopping: false
     };
-    await this.setState(sessionId, WhatsAppSessionState.UNLINKING, { lastError: null });
     this.registerChild(managed);
     await this.appendLog(sessionId, `Started ${input.providerId} unlinker for ${sessionId}.`);
     return {
@@ -562,25 +617,38 @@ export class OperatorConsoleWhatsAppLinkService {
       clearQr: true,
       clearPairingCode: true
     });
-    const child = this.spawnLinker(sessionId, 'link', {
-      providerId,
-      ...(account?.id ? { whatsAppAccountId: account.id } : {}),
-      resetAuthOnStart: input.resetAuth && !featureProvider,
-      ...(accountPhoneNumber ? { pairingPhoneNumber: accountPhoneNumber } : {})
-    });
-    const managed: ManagedSessionLink = {
+    const target: ManagedProviderTarget = {
       sessionId,
-      child,
-      mode: 'link',
       ...(account?.id ? { whatsAppAccountId: account.id } : {}),
       providerId,
-      primaryProviderId: input.primaryProviderId,
-      stopping: false
+      primaryProviderId: input.primaryProviderId
     };
-    await this.setProviderLinkStatus(managed, WhatsAppProviderLinkStatus.LINKING, {
+    await this.setProviderLinkStatus(target, WhatsAppProviderLinkStatus.LINKING, {
       linkedWid: session.wid ?? account?.wid ?? null,
       lastError: null
     });
+    let child: ChildProcess;
+    try {
+      child = this.spawnLinker(sessionId, 'link', {
+        providerId,
+        primaryProviderId: input.primaryProviderId,
+        ...(account?.id ? { whatsAppAccountId: account.id } : {}),
+        resetAuthOnStart: input.resetAuth && !featureProvider,
+        ...(accountPhoneNumber ? { pairingPhoneNumber: accountPhoneNumber } : {})
+      });
+    } catch (error) {
+      const detail = `Unable to start ${providerId} linker: ${errorMessage(error)}`;
+      await this.failSession(target, detail);
+      throw new Error(detail);
+    }
+    const managed: ManagedSessionLink = {
+      ...target,
+      child,
+      mode: 'link',
+      stopping: false
+    };
+    // Attach listeners before the first await after fork. A linker can reject
+    // invalid startup configuration and exit in less than one event-loop turn.
     this.registerChild(managed);
     await this.appendLog(sessionId, `Started WhatsApp linker for ${sessionId}.`);
     return {
@@ -685,6 +753,7 @@ export class OperatorConsoleWhatsAppLinkService {
 
   private spawnLinker(sessionId: string, mode: 'link' | 'unlink', options: {
     providerId?: TransportProviderRuntimeId | undefined;
+    primaryProviderId?: PrimaryTransportProviderId | undefined;
     whatsAppAccountId?: string | undefined;
     resetAuthOnStart?: boolean | undefined;
     pairingPhoneNumber?: string | null | undefined;
@@ -700,7 +769,7 @@ export class OperatorConsoleWhatsAppLinkService {
         `Unable to prepare Web feature LocalAuth directory ${localAuthPath}; continuing with whatsmeow-owned linking: ${message}`
       ).catch(() => undefined);
     }
-    const runtimeEnv = runtimeUserChildEnvironment();
+    const runtimeEnv = sessionLinkerChildEnvironment();
     return fork(script, [], {
       cwd: this.config.repoRoot,
       execArgv: [],
@@ -714,7 +783,9 @@ export class OperatorConsoleWhatsAppLinkService {
         WHATSAPP_ACCOUNT_ID: 'session-linker',
         WA_AUTH_STRATEGY: 'local',
         WA_LOCAL_AUTH_PATH: localAuthPath,
+        WA_BAILEYS_AUTH_PATH: '',
         WA_LINK_METHOD: 'qr',
+        WA_PRIMARY_TRANSPORT_PROVIDER: options.primaryProviderId ?? DEFAULT_PRIMARY_PROVIDER_ID,
         WA_WEB_FEATURE_START_TIMEOUT_MS: '600000',
         ...(options.pairingPhoneNumber ? { WA_PAIRING_PHONE_NUMBER: options.pairingPhoneNumber } : {}),
         ...(options.resetAuthOnStart ? { WA_WHATSMEOW_RESET_AUTH_ON_START: 'true' } : {}),
@@ -990,36 +1061,67 @@ export class OperatorConsoleWhatsAppLinkService {
   }
 
   private async handleExit(managed: ManagedSessionLink, code: number | null, signal: NodeJS.Signals | null): Promise<void> {
-    this.managed.delete(managed.sessionId);
+    const current = this.managed.get(managed.sessionId);
+    if (current && current !== managed) {
+      return;
+    }
+    if (current === managed) {
+      this.managed.delete(managed.sessionId);
+    }
     this.rejectSessionPairingCodeRequests(
       managed.sessionId,
       `WhatsApp linker exited before the pairing code request completed (code=${code ?? 'null'} signal=${signal ?? 'null'}).`
     );
     const session = await this.db.whatsAppSession.findUnique({
       where: { id: managed.sessionId },
-      select: { state: true }
+      select: { state: true, wid: true }
     });
-    if (
-      !session ||
-      session.state === WhatsAppSessionState.READY ||
-      session.state === WhatsAppSessionState.UNLINKED ||
-      session.state === WhatsAppSessionState.FAILED
-    ) {
+    if (!session) {
+      return;
+    }
+    const providerLink = await this.providerLinkForManaged(managed);
+    const providerFinished = managed.mode === 'link'
+      ? providerLink?.status === WhatsAppProviderLinkStatus.LINKED
+        || providerLink?.status === WhatsAppProviderLinkStatus.MISMATCHED
+        || providerLink?.status === WhatsAppProviderLinkStatus.ERROR
+      : providerLink?.status === WhatsAppProviderLinkStatus.UNLINKED;
+    const unboundSessionFinished = !providerLink && (
+      session.state === WhatsAppSessionState.READY
+      || session.state === WhatsAppSessionState.UNLINKED
+      || session.state === WhatsAppSessionState.FAILED
+    );
+    if (providerFinished || unboundSessionFinished) {
       return;
     }
     if (managed.stopping) {
-      await this.setState(managed.sessionId, WhatsAppSessionState.DISCONNECTED, {
-        disconnectedAt: new Date()
-      });
+      const providerId = managed.providerId ?? managed.primaryProviderId;
+      const featureProvider = providerId !== managed.primaryProviderId;
+      if (featureProvider && session.wid) {
+        if (providerLink?.status === WhatsAppProviderLinkStatus.LINKING) {
+          await this.setProviderLinkStatus(managed, WhatsAppProviderLinkStatus.UNLINKED, {
+            linkedWid: null,
+            lastError: null
+          });
+        }
+        await this.setState(managed.sessionId, WhatsAppSessionState.READY, {
+          lastError: null,
+          clearQr: true,
+          clearPairingCode: true
+        });
+      } else {
+        await this.setState(managed.sessionId, WhatsAppSessionState.DISCONNECTED, {
+          disconnectedAt: new Date()
+        });
+      }
       return;
     }
-    await this.setState(managed.sessionId, WhatsAppSessionState.FAILED, {
-      disconnectedAt: new Date(),
-      lastError: `Linker exited with code=${code ?? 'null'} signal=${signal ?? 'null'}.`
-    });
+    await this.failSession(
+      managed,
+      `Linker exited before ${managed.providerId ?? managed.primaryProviderId} setup completed (code=${code ?? 'null'} signal=${signal ?? 'null'}).`
+    );
   }
 
-  private async failSession(managed: ManagedSessionLink, message: string): Promise<void> {
+  private async failSession(managed: ManagedProviderTarget, message: string): Promise<void> {
     this.rejectSessionPairingCodeRequests(managed.sessionId, message);
     const providerId = managed.providerId ?? managed.primaryProviderId;
     const existingLink = await this.providerLinkForManaged(managed);
@@ -1032,6 +1134,22 @@ export class OperatorConsoleWhatsAppLinkService {
       await this.setProviderLinkStatus(managed, WhatsAppProviderLinkStatus.ERROR, {
         lastError: message
       });
+    }
+    const featureProvider = providerId !== managed.primaryProviderId;
+    const session = featureProvider
+      ? await this.db.whatsAppSession.findUnique({
+        where: { id: managed.sessionId },
+        select: { wid: true }
+      }).catch(() => null)
+      : null;
+    if (featureProvider && session?.wid) {
+      await this.setState(managed.sessionId, WhatsAppSessionState.READY, {
+        lastError: null,
+        clearQr: true,
+        clearPairingCode: true
+      });
+      await this.appendLog(managed.sessionId, `${providerId} secondary-provider linker failed without changing the primary session: ${message}`);
+      return;
     }
     await this.setState(managed.sessionId, WhatsAppSessionState.FAILED, {
       disconnectedAt: new Date(),
@@ -1179,7 +1297,7 @@ export class OperatorConsoleWhatsAppLinkService {
   }
 
   private async setProviderLinkStatus(
-    managed: ManagedSessionLink,
+    managed: ManagedProviderTarget,
     status: WhatsAppProviderLinkStatus,
     data: {
       linkedWid?: string | null | undefined;
@@ -1200,6 +1318,16 @@ export class OperatorConsoleWhatsAppLinkService {
       ...(data.lastReadyAt !== undefined ? { lastReadyAt: data.lastReadyAt } : {}),
       ...(data.lastError !== undefined ? { lastError: data.lastError } : {})
     };
+    if (status === WhatsAppProviderLinkStatus.LINKED && providerId === managed.primaryProviderId) {
+      await this.db.whatsAppProviderLink.updateMany({
+        where: {
+          whatsAppAccountId,
+          providerId: { not: providerId },
+          role: 'primary'
+        },
+        data: { role: 'feature' }
+      }).catch(() => undefined);
+    }
     await this.db.whatsAppProviderLink.upsert({
       where: {
         whatsAppAccountId_providerId: {
@@ -1216,7 +1344,7 @@ export class OperatorConsoleWhatsAppLinkService {
     }).catch(() => undefined);
   }
 
-  private async providerLinkForManaged(managed: ManagedSessionLink): Promise<SessionProviderLinkRow | null> {
+  private async providerLinkForManaged(managed: ManagedProviderTarget): Promise<SessionProviderLinkRow | null> {
     const whatsAppAccountId = managed.whatsAppAccountId;
     if (!whatsAppAccountId) {
       return null;
@@ -1320,32 +1448,20 @@ export class OperatorConsoleWhatsAppLinkService {
     if (!input.whatsAppAccountId) {
       return;
     }
-    await this.db.whatsAppProviderLink.upsert({
-      where: {
-        whatsAppAccountId_providerId: {
-          whatsAppAccountId: input.whatsAppAccountId,
-          providerId: input.providerId
-        }
-      },
-      create: {
+    await this.setProviderLinkStatus(
+      {
+        sessionId: input.sessionId,
         whatsAppAccountId: input.whatsAppAccountId,
-        whatsAppSessionId: input.sessionId,
         providerId: input.providerId,
-        role: input.providerId === input.primaryProviderId ? 'primary' : 'feature',
-        status: WhatsAppProviderLinkStatus.LINKED,
-        linkedWid: input.linkedWid,
-        lastReadyAt: input.lastReadyAt,
-        lastError: null
+        primaryProviderId: input.primaryProviderId
       },
-      update: {
-        whatsAppSessionId: input.sessionId,
-        role: input.providerId === input.primaryProviderId ? 'primary' : 'feature',
-        status: WhatsAppProviderLinkStatus.LINKED,
+      WhatsAppProviderLinkStatus.LINKED,
+      {
         linkedWid: input.linkedWid,
         lastReadyAt: input.lastReadyAt,
         lastError: null
       }
-    }).catch(() => undefined);
+    );
   }
 
   private async setState(sessionId: string, state?: WhatsAppSessionState | undefined, data: {
@@ -1943,6 +2059,12 @@ function providerStoredLinkStatus(
   }
   if (link?.status === WhatsAppProviderLinkStatus.LINKING) {
     return 'linking';
+  }
+  if (link?.status === WhatsAppProviderLinkStatus.MISMATCHED) {
+    return 'mismatched';
+  }
+  if (link?.status === WhatsAppProviderLinkStatus.ERROR) {
+    return 'error';
   }
   if (savedCredentials) {
     return 'saved_credentials';

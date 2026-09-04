@@ -239,7 +239,9 @@ function LinkPrimaryProviderForm(props: {
 function AccountRailActions(props: { account: WhatsAppAccountGroup; onChanged: () => void }): ReactElement {
   const { message, modal } = App.useApp();
   const providerLinks = props.account.providerLinks ?? [];
-  const primary = providerLinks.find((link) => link.role === 'primary' && link.status === 'LINKED')
+  const configuredPrimaryProviderId = primaryProviderIdForAccount(props.account);
+  const primary = providerLinks.find((link) => link.providerId === configuredPrimaryProviderId)
+    ?? providerLinks.find((link) => link.role === 'primary' && link.status === 'LINKED')
     ?? providerLinks.find((link) => link.role === 'primary');
   const deleteAccount = () => {
     if (!props.account.whatsAppAccountId) {
@@ -638,7 +640,7 @@ function PrimaryWhatsAppLinkPanel(props: {
     <Card
       title="Primary Provider"
       size="small"
-      extra={<StatusTag value={providerStatusLabel(props.provider.status)} positive={['linked']} negative={['unlinked', 'unlinking']} />}
+      extra={<StatusTag value={providerStatusLabel(props.provider.status)} positive={['linked']} negative={['unlinked', 'unlinking', 'mismatched', 'error']} />}
     >
       <Space direction="vertical" size="middle" className="full-width">
         <Descriptions bordered size="small" column={1}>
@@ -813,7 +815,7 @@ function AdditionalProvidersPanel(props: {
                       <StatusTag
                         value={providerStatusLabel(provider.status)}
                         positive={['linked', 'on demand']}
-                        negative={['unlinked', 'unlinking']}
+                        negative={['unlinked', 'unlinking', 'mismatched', 'error']}
                       />
                     </Space>
                   )}
@@ -949,9 +951,10 @@ function primaryProviderOptions(providers: TransportProviderMetadata[], current?
 }
 
 function primaryProviderIdForAccount(account: WhatsAppAccountGroup): SocketTransportProviderId {
+  const configuredPrimary = selectAccountRuntime(account.runtimes)?.settings.waPrimaryTransportProvider;
   const linkedPrimary = account.providerLinks.find((link) => link.role === 'primary' && link.status === 'LINKED')?.providerId;
   const knownPrimary = account.providerLinks.find((link) => link.role === 'primary')?.providerId;
-  return normalizeProviderId(linkedPrimary ?? knownPrimary);
+  return normalizeProviderId(configuredPrimary ?? linkedPrimary ?? knownPrimary);
 }
 
 function pairingCodeForProvider(
