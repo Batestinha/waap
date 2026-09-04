@@ -32,6 +32,7 @@ import { eventsManifest, EVENTS_JOBS, EVENTS_PLUGIN_ID, eventsDatabases } from '
 import { materializeEventLifecycle } from '../../../../src/plugins/official/community-events/materialize';
 import { resumeEventProvisioning } from '../../../../src/plugins/official/community-events/provisioningRecovery';
 import {
+  bindEventPollAssistantAttendanceLifecycle,
   eventsDatabase,
   getEvent,
   getEventAnnouncementDeliveryClaim,
@@ -1298,6 +1299,303 @@ describe('official.community-events command flow startup', () => {
     }
   });
 
+  it('reports immediate poll publication exactly once without waiting', async () => {
+    vi.useFakeTimers({
+      toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval']
+    });
+    vi.setSystemTime(new Date('2026-09-01T12:00:00.000Z'));
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-command-immediate-poll-'));
+    try {
+      const harness = await createCreationHarness(
+        rootDir,
+        eventsConfigWithCalendarHint({ sendOnPollPublished: false })
+      );
+      try {
+        const startedAt = Date.now();
+        await harness.completeEventFlow(24);
+
+        const event = listCalendarEvents(eventsDatabase(harness.registry), 'scope-1', 'events')[0]!;
+        const notifications = harness.activeTransport.sentMessages.filter((entry) =>
+          entry.chatId === 'creator@lid' &&
+          sentTextIncludes(entry, eventsManifest.defaultMessages['official.community-events.pollPublished'] ?? '')
+        );
+        expect(Date.now()).toBe(startedAt);
+        expect(notifications).toEqual([expect.objectContaining({
+          kind: 'text',
+          payload: {
+            text: eventsManifest.defaultMessages['official.community-events.pollPublished'],
+            options: {
+              idempotencyKey: `community-events:event-creation:${event.id}:creator-notification`
+            }
+          }
+        })]);
+      } finally {
+        vi.clearAllTimers();
+        harness.registry.closeAll();
+      }
+    } finally {
+      vi.useRealTimers();
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('reports recovered poll publication after a post-commit queue timeout without duplicating the event', async () => {
+    vi.useFakeTimers({
+      toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval']
+    });
+    vi.setSystemTime(new Date('2026-09-01T12:00:00.000Z'));
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-command-recovered-poll-'));
+    try {
+      const harness = await createCreationHarness(
+        rootDir,
+        eventsConfigWithCalendarHint({ sendOnPollPublished: false })
+      );
+      try {
+        const db = eventsDatabase(harness.registry);
+        harness.pollAssistantLifecycleServiceCall.mockImplementation(async (request) => {
+          if (request.method === POLL_ASSISTANT_LIFECYCLE_INSPECT_METHOD) {
+            return { kind: 'unavailable', reason: 'not_found' };
+          }
+          throw new Error('initial poll publication timed out');
+        });
+        harness.enqueuePluginJob.mockImplementation(async (request) => {
+          if (request.jobName === EVENTS_JOBS.attendanceLifecycle) {
+            throw new Error('queue handoff timed out after 5000ms');
+          }
+        });
+        harness.queueAdd.mockImplementation(async (_name, job) => {
+          const pluginJob = (job as { payload?: { jobName?: string; payload?: { eventId?: string } } }).payload;
+          if (pluginJob?.jobName !== EVENTS_JOBS.attendanceLifecycle || !pluginJob.payload?.eventId) {
+            return;
+          }
+          const event = getEvent(db, pluginJob.payload.eventId)!;
+          bindEventPollAssistantAttendanceLifecycle(db, {
+            eventId: event.id,
+            scopeId: event.scopeId,
+            generation: event.pollGeneration,
+            sourceIdempotencyKey: event.attendanceLifecycle!.sourceIdempotencyKey,
+            pollId: 'poll-assistant-poll-recovered',
+            roundId: 'poll-assistant-round-recovered',
+            pollWaMessageId: 'poll-recovered-after-handoff',
+            boundAt: new Date().toISOString()
+          });
+        });
+        createEventsHooks({
+          ...harness.pluginContext,
+          flowEngine: undefined,
+          logger: {
+            debug: vi.fn(),
+            info: vi.fn(),
+            warn: vi.fn(),
+            error: vi.fn()
+          }
+        } as never, {
+          recoverJobs: false,
+          recoverJobHandoffs: true
+        });
+
+        const completion = harness.completeEventFlow(24);
+        await waitForFakeTimerCount(2);
+        await vi.advanceTimersByTimeAsync(EVENT_QUEUE_HANDOFF_RECOVERY_SWEEP_MS);
+        await completion;
+
+        const rows = db.all<{ id: string }>('SELECT id FROM event_records');
+        expect(rows).toHaveLength(1);
+        const event = getEvent(db, rows[0]!.id)!;
+        expect(event.pollWaMsgId).toBe('poll-recovered-after-handoff');
+        expect(harness.pollAssistantLifecycleServiceCall.mock.calls.filter(([request]) =>
+          request.method === POLL_ASSISTANT_LIFECYCLE_ENSURE_METHOD
+        )).toHaveLength(1);
+        expect(harness.queueAdd).toHaveBeenCalledWith('plugin.job', {
+          type: 'plugin.job',
+          payload: expect.objectContaining({
+            pluginId: EVENTS_PLUGIN_ID,
+            jobName: EVENTS_JOBS.complete,
+            payload: { eventId: event.id }
+          })
+        }, expect.any(Object));
+        const creatorMessages = harness.activeTransport.sentMessages.filter((entry) =>
+          entry.chatId === 'creator@lid'
+        );
+        expect(creatorMessages.filter((entry) =>
+          sentTextIncludes(entry, eventsManifest.defaultMessages['official.community-events.pollPublished'] ?? '')
+        )).toHaveLength(1);
+        expect(creatorMessages.some((entry) => sentTextIncludes(entry, 'Could not publish'))).toBe(false);
+        expect(db.all<{ action: string }>(
+          `SELECT action FROM event_logs WHERE event_id = ? AND action = 'event.post_commit_deferred'`,
+          event.id
+        )).toHaveLength(2);
+      } finally {
+        vi.clearAllTimers();
+        harness.registry.closeAll();
+      }
+    } finally {
+      vi.useRealTimers();
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('reports queued publication without an error when no poll binds within 35 seconds', async () => {
+    vi.useFakeTimers({
+      toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval']
+    });
+    vi.setSystemTime(new Date('2026-09-01T12:00:00.000Z'));
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-command-queued-poll-'));
+    try {
+      const harness = await createCreationHarness(
+        rootDir,
+        eventsConfigWithCalendarHint({ sendOnPollPublished: false })
+      );
+      try {
+        harness.pollAssistantLifecycleServiceCall.mockImplementation(async (request) => {
+          if (request.method === POLL_ASSISTANT_LIFECYCLE_INSPECT_METHOD) {
+            return { kind: 'unavailable', reason: 'not_found' };
+          }
+          throw new Error('poll publication deferred');
+        });
+
+        const completion = harness.completeEventFlow(24);
+        await waitForFakeTimerCount(1);
+        await vi.advanceTimersByTimeAsync(35_000);
+        await completion;
+
+        const event = listCalendarEvents(eventsDatabase(harness.registry), 'scope-1', 'events')[0]!;
+        expect(event.pollWaMsgId).toBeUndefined();
+        const creatorMessages = harness.activeTransport.sentMessages.filter((entry) =>
+          entry.chatId === 'creator@lid'
+        );
+        expect(creatorMessages).toEqual([expect.objectContaining({
+          payload: {
+            text: eventsManifest.defaultMessages['official.community-events.pollLifecycleQueued'],
+            options: {
+              idempotencyKey: `community-events:event-creation:${event.id}:creator-notification`
+            }
+          }
+        })]);
+        expect(creatorMessages.some((entry) => sentTextIncludes(entry, 'Could not publish'))).toBe(false);
+      } finally {
+        vi.clearAllTimers();
+        harness.registry.closeAll();
+      }
+    } finally {
+      vi.useRealTimers();
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('recovers a missing completion-job handoff during the periodic sweep', async () => {
+    vi.useFakeTimers({
+      toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval']
+    });
+    vi.setSystemTime(new Date('2026-09-01T12:00:00.000Z'));
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-command-completion-handoff-'));
+    try {
+      const harness = await createCreationHarness(
+        rootDir,
+        eventsConfigWithCalendarHint({ sendOnPollPublished: false })
+      );
+      try {
+        harness.enqueuePluginJob.mockImplementation(async (request) => {
+          if (request.jobName === EVENTS_JOBS.complete) {
+            throw new Error('completion queue handoff unavailable');
+          }
+        });
+        createEventsHooks({
+          ...harness.pluginContext,
+          flowEngine: undefined,
+          logger: {
+            debug: vi.fn(),
+            info: vi.fn(),
+            warn: vi.fn(),
+            error: vi.fn()
+          }
+        } as never, {
+          recoverJobs: false,
+          recoverJobHandoffs: true
+        });
+
+        await harness.completeEventFlow(24);
+        const db = eventsDatabase(harness.registry);
+        const event = listCalendarEvents(db, 'scope-1', 'events')[0]!;
+        expect(db.all<{ metadata_json: string }>(
+          `SELECT metadata_json
+             FROM event_logs
+            WHERE event_id = ? AND action = 'event.post_commit_deferred'`,
+          event.id
+        ).map((row) => JSON.parse(row.metadata_json))).toContainEqual(expect.objectContaining({
+          phase: 'completion_job_enqueue',
+          reason: 'completion queue handoff unavailable'
+        }));
+
+        harness.queueAdd.mockClear();
+        await vi.advanceTimersByTimeAsync(EVENT_QUEUE_HANDOFF_RECOVERY_SWEEP_MS);
+
+        expect(harness.queueAdd).toHaveBeenCalledWith('plugin.job', {
+          type: 'plugin.job',
+          payload: expect.objectContaining({
+            pluginId: EVENTS_PLUGIN_ID,
+            jobName: EVENTS_JOBS.complete,
+            scopeId: 'scope-1',
+            payload: { eventId: event.id }
+          })
+        }, expect.objectContaining({
+          jobId: expect.stringContaining(`${EVENTS_JOBS.complete}%3A${event.id}%3Astartup`)
+        }));
+      } finally {
+        vi.clearAllTimers();
+        harness.registry.closeAll();
+      }
+    } finally {
+      vi.useRealTimers();
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('records creator-notification failure internally without sending a contradictory error', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-command-notification-failure-'));
+    try {
+      const harness = await createCreationHarness(
+        rootDir,
+        eventsConfigWithCalendarHint({ sendOnPollPublished: false })
+      );
+      try {
+        const originalSendText = harness.activeTransport.sendText.bind(harness.activeTransport);
+        vi.spyOn(harness.activeTransport, 'sendText').mockImplementation(async (chatId, text, options) => {
+          if (
+            chatId === 'creator@lid' &&
+            text === eventsManifest.defaultMessages['official.community-events.pollPublished']
+          ) {
+            throw new Error('creator notification transport unavailable');
+          }
+          return originalSendText(chatId, text, options);
+        });
+
+        await harness.completeEventFlow(24);
+
+        const db = eventsDatabase(harness.registry);
+        const event = listCalendarEvents(db, 'scope-1', 'events')[0]!;
+        expect(event.pollWaMsgId).toBe('poll-1');
+        expect(harness.activeTransport.sentMessages.some((entry) =>
+          sentTextIncludes(entry, 'Could not publish')
+        )).toBe(false);
+        const diagnostics = db.all<{ metadata_json: string }>(
+          `SELECT metadata_json
+             FROM event_logs
+            WHERE event_id = ? AND action = 'event.post_commit_deferred'`,
+          event.id
+        ).map((row) => JSON.parse(row.metadata_json));
+        expect(diagnostics).toContainEqual(expect.objectContaining({
+          phase: 'creator_notification',
+          reason: 'creator notification transport unavailable'
+        }));
+      } finally {
+        harness.registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
   it('sends the configured calendar hint after publishing an event poll', async () => {
     const rootDir = mkdtempSync(path.join(tmpdir(), 'events-command-db-'));
     try {
@@ -1328,9 +1626,9 @@ describe('official.community-events command flow startup', () => {
           expect.objectContaining({
             chatId: 'creator@lid',
             kind: 'text',
-            payload: {
+            payload: expect.objectContaining({
               text: eventsManifest.defaultMessages['official.community-events.pollPublished']
-            }
+            })
           })
         ]));
       } finally {
@@ -1369,6 +1667,11 @@ describe('official.community-events command flow startup', () => {
             })
           })
         ]));
+        const log = readFileSync(eventJsonLogPath({
+          WHATSAPP_ACCOUNT_ID: 'profile-1',
+          PLUGIN_DATABASE_DIR: rootDir
+        } as never, 'scope-1'), 'utf8');
+        expect(log).toContain('"action":"event.publish_failed"');
       } finally {
         harness.registry.closeAll();
       }
@@ -1402,9 +1705,9 @@ describe('official.community-events command flow startup', () => {
           expect.objectContaining({
             chatId: 'creator@lid',
             kind: 'text',
-            payload: {
+            payload: expect.objectContaining({
               text: eventsManifest.defaultMessages['official.community-events.pollPublished']
-            }
+            })
           })
         ]));
         expect(harness.activeTransport.sentMessages.some((entry) =>
@@ -1569,9 +1872,9 @@ describe('official.community-events command flow startup', () => {
           expect.objectContaining({
             chatId: 'creator@lid',
             kind: 'text',
-            payload: {
+            payload: expect.objectContaining({
               text: eventsManifest.defaultMessages['official.community-events.pollPublished']
-            }
+            })
           })
         ]));
         const event = listCalendarEvents(eventsDatabase(harness.registry), 'scope-1', 'events')[0]!;
@@ -1874,9 +2177,9 @@ describe('official.community-events command flow startup', () => {
           expect.objectContaining({
             chatId: 'creator@lid',
             kind: 'text',
-            payload: {
+            payload: expect.objectContaining({
               text: eventsManifest.defaultMessages['official.community-events.pollPublished']
-            }
+            })
           })
         ]));
         expect(harness.activeTransport.sentMessages.some((entry) =>
@@ -2780,7 +3083,7 @@ describe('official.community-events command flow startup', () => {
           logger: { error: vi.fn() }
         } as never, {
           now: new Date('2026-07-01T12:00:30.000Z')
-        })).resolves.toBe(1);
+        })).resolves.toBe(2);
         expect(queueAdd).toHaveBeenCalledWith('plugin.job', {
           type: 'plugin.job',
           payload: expect.objectContaining({
@@ -2795,6 +3098,17 @@ describe('official.community-events command flow startup', () => {
           })
         }, expect.objectContaining({
           jobId: expect.stringContaining(`${EVENTS_JOBS.close}%3A${eventId}`)
+        }));
+        expect(queueAdd).toHaveBeenCalledWith('plugin.job', {
+          type: 'plugin.job',
+          payload: expect.objectContaining({
+            pluginId: EVENTS_PLUGIN_ID,
+            jobName: EVENTS_JOBS.complete,
+            scopeId: 'scope-1',
+            payload: { eventId }
+          })
+        }, expect.objectContaining({
+          jobId: expect.stringContaining(`${EVENTS_JOBS.complete}%3A${eventId}%3Astartup`)
         }));
       } finally {
         harness.registry.closeAll();
@@ -4533,6 +4847,18 @@ function sentTextIncludes(entry: { payload: unknown }, text: string): boolean {
     entry.payload !== null &&
     typeof (entry.payload as { text?: unknown }).text === 'string' &&
     (entry.payload as { text: string }).text.includes(text);
+}
+
+async function waitForFakeTimerCount(minimum: number): Promise<void> {
+  for (let attempt = 0; attempt < 200; attempt += 1) {
+    if (vi.getTimerCount() >= minimum) {
+      return;
+    }
+    await new Promise<void>((resolve) => {
+      setImmediate(resolve);
+    });
+  }
+  throw new Error(`Expected at least ${minimum} pending fake timer(s), found ${vi.getTimerCount()}.`);
 }
 
 function eventInputDateHoursFromNow(hours: number): [string, string] {
