@@ -38,6 +38,42 @@ describe('Feature transport capabilities', () => {
     }
   });
 
+  it('keeps owner-only community deactivation inside the Web private-probe boundary', () => {
+    expect(WEB_FEATURE_TRANSPORT_METHOD_NAME_SET.has('deactivateCommunity')).toBe(true);
+    expect(BAILEYS_FEATURE_TRANSPORT_METHOD_NAME_SET.has('deactivateCommunity')).toBe(false);
+    expect(WHATSMEOW_HYBRID_TRANSPORT_METHOD_NAME_SET.has('deactivateCommunity')).toBe(false);
+    expect(transportMethodOwnerProviderId('deactivateCommunity')).toBeUndefined();
+  });
+
+  it('starts the lazy Web provider for owner-only community deactivation', async () => {
+    const whatsmeow = new MockTransportAdapter('whatsmeow@mock');
+    const web = new MockTransportAdapter('web@mock');
+    const transport = createTransportRouter([
+      {
+        id: 'whatsmeow',
+        adapter: whatsmeow,
+        capabilities: transportCapabilitySet(['start', 'stop']),
+        eventMode: 'full'
+      },
+      createWebFeatureTransportProvider(web)
+    ], {
+      mode: 'hybrid',
+      primaryProviderId: 'whatsmeow',
+      groupControlGovernor: createTestGroupControlGovernorRuntime()
+    });
+
+    await transport.start({});
+    await expect(transport.deactivateCommunity('community@g.us')).resolves.toBeUndefined();
+    await transport.stop();
+
+    expect(web.sentMessages).toContainEqual({
+      chatId: 'community@g.us',
+      kind: 'deactivateCommunity',
+      payload: {}
+    });
+    expect(whatsmeow.sentMessages).toEqual([]);
+  });
+
   it('uses Web for poll readback while preferring Baileys for socket feature operations', async () => {
     const primary = new MockTransportAdapter('primary@mock');
     const baileysFeatures = new MockTransportAdapter('baileys@mock');

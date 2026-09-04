@@ -138,13 +138,6 @@ const MAX_ARCHIVE_SHADOW_MUTATION_BATCH = 1000;
 const MEDIA_FILE_DOWNLOAD_TIMEOUT_MS = 10 * 60_000;
 const WHATSMEOW_HEALTH_REQUEST_TIMEOUT_MS = 2_000;
 export const WHATSMEOW_GROUP_READ_REQUEST_TIMEOUT_MS = 5_000;
-/**
- * The daemon's underlying whatsmeow IQ deadline is 75 seconds. Keep the HTTP
- * client alive beyond that boundary so the daemon can return the authoritative
- * WhatsApp result instead of having its request context canceled at the
- * generic 30-second RPC deadline.
- */
-export const WHATSMEOW_COMMUNITY_DEACTIVATE_REQUEST_TIMEOUT_MS = 90_000;
 
 interface HealthResponse {
   providerId: string;
@@ -1061,15 +1054,11 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     return normalizeSuccessfulRpcRateLimitObservation(response, 'createCommunity');
   }
 
-  async deactivateCommunity(chatId: string): Promise<void> {
-    await this.request<Record<string, unknown>>(
-      'POST',
-      '/v1/communities/deactivate',
-      { chatId },
-      WHATSMEOW_COMMUNITY_DEACTIVATE_REQUEST_TIMEOUT_MS,
-      false,
-      'deactivateCommunity'
-    );
+  deactivateCommunity(_chatId: string): Promise<void> {
+    // A w:g2 community-leave IQ can leave a membership, but it does not perform
+    // the owner-only deactivation workflow. Keep that feature gap in the Web
+    // private-probe adapter instead of advertising a misleading native method.
+    return this.unsupported('deactivateCommunity');
   }
 
   getGroupMetadataSnapshot(

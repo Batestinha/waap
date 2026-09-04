@@ -92,7 +92,6 @@ var supportedMethods = []string{
 	"getGroupCapabilities",
 	"createGroup",
 	"createCommunity",
-	"deactivateCommunity",
 	"addParticipant",
 	"claimRequiredGroupCreatorAdd",
 	"addRequiredGroupCreatorOnce",
@@ -222,7 +221,6 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/groups/{jid}/capabilities", s.handleGroupCapabilities)
 	mux.HandleFunc("POST /v1/groups/create", s.handleCreateGroup)
 	mux.HandleFunc("POST /v1/communities/create", s.handleCreateCommunity)
-	mux.HandleFunc("POST /v1/communities/deactivate", s.handleDeactivateCommunity)
 	mux.HandleFunc("POST /v1/groups/participants/add", s.handleAddParticipant)
 	mux.HandleFunc("POST /v1/groups/required-creator/claim", s.handleClaimRequiredGroupCreatorAdd)
 	mux.HandleFunc("POST /v1/groups/required-creator/add-once", s.handleAddRequiredGroupCreatorOnce)
@@ -2367,23 +2365,6 @@ func (s *Server) handleLeaveGroup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := client.LeaveGroup(r.Context(), chat); err != nil {
-		writeProviderError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
-}
-
-func (s *Server) handleDeactivateCommunity(w http.ResponseWriter, r *http.Request) {
-	var request rpc.ChatRequest
-	if err := decodeRequiredJSON(r, &request); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	client, community, ok := s.clientAndChat(w, request.ChatID)
-	if !ok {
-		return
-	}
-	if err := client.DeactivateCommunity(r.Context(), community); err != nil {
 		writeProviderError(w, err)
 		return
 	}

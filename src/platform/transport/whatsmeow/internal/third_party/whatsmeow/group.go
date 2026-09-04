@@ -195,24 +195,6 @@ func (cli *Client) LeaveGroup(ctx context.Context, jid types.JID) error {
 	return err
 }
 
-// DeactivateCommunity dismantles a parent community through the community
-// leave IQ. WhatsApp keeps the former parent and announcement chats around as
-// ordinary groups for the caller to leave separately.
-func (cli *Client) DeactivateCommunity(ctx context.Context, jid types.JID) error {
-	_, err := cli.sendGroupIQ(ctx, iqSet, types.GroupServerJID, deactivateCommunityNode(jid))
-	return err
-}
-
-func deactivateCommunityNode(jid types.JID) waBinary.Node {
-	return waBinary.Node{
-		Tag: "leave",
-		Content: []waBinary.Node{{
-			Tag:   "community",
-			Attrs: waBinary.Attrs{"id": jid},
-		}},
-	}
-}
-
 type ParticipantChange string
 
 const (

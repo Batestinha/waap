@@ -1369,11 +1369,14 @@ describe('official.community-events command flow startup', () => {
             return;
           }
           const event = getEvent(db, pluginJob.payload.eventId)!;
+          if (event.attendanceLifecycle?.owner !== 'poll_assistant') {
+            throw new Error('Expected the persisted poll-assistant attendance lifecycle.');
+          }
           bindEventPollAssistantAttendanceLifecycle(db, {
             eventId: event.id,
             scopeId: event.scopeId,
             generation: event.pollGeneration,
-            sourceIdempotencyKey: event.attendanceLifecycle!.sourceIdempotencyKey,
+            sourceIdempotencyKey: event.attendanceLifecycle.sourceIdempotencyKey,
             pollId: 'poll-assistant-poll-recovered',
             roundId: 'poll-assistant-round-recovered',
             pollWaMessageId: 'poll-recovered-after-handoff',

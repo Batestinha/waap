@@ -270,37 +270,51 @@ describe('WhatsApp private probes', () => {
     expect(setGroupProperty).toHaveBeenNthCalledWith(2, chat, 'allow_non_admin_sub_group_creation', false);
   });
 
-  it('deactivates communities through the WhatsApp community iq fallback', async () => {
-    const deprecatedCastStanza = vi.fn(async () => ({ tag: 'iq', attrs: {}, content: [] }));
-    const wap = {
-      generateId: () => 'iq-1',
-      wap: (tag: string, attrs: Record<string, unknown>, content: unknown[] = []) => ({ tag, attrs, content })
-    };
+  it('prefers the owner-only WhatsApp community deactivation job', async () => {
+    const createWid = vi.fn((wid: string) => ({ _serialized: wid }));
+    const deactivateCommunity = vi.fn(async () => true);
+    const deprecatedCastStanza = vi.fn();
 
     await withPageGlobals({
       require: (moduleName: string) => {
-        if (moduleName === 'WAWap') return wap;
+        if (moduleName === 'WAWebWidFactory') return { createWid };
+        if (moduleName === 'WAWebCommunityDeactivateJob') return { deactivateCommunity };
         if (moduleName === 'WADeprecatedSendIq') return { deprecatedCastStanza };
         throw new Error('missing ' + moduleName);
       }
     }, async () => {
       await expect(detectPrivateProbe(fakePage(), 'community.deactivate')).resolves.toMatchObject({
-        status: 'available'
+        status: 'available',
+        detail: 'Using WAWebCommunityDeactivateJob.'
       });
       await expect(executePrivateProbe(fakePage(), 'community.deactivate', {
         communityJid: 'community@g.us'
       })).resolves.toBeNull();
     });
 
-    expect(deprecatedCastStanza).toHaveBeenCalledWith({
-      tag: 'iq',
-      attrs: { id: 'iq-1', to: '@g.us', type: 'set', xmlns: 'w:g2' },
-      content: [{
-        tag: 'leave',
-        attrs: {},
-        content: [{ tag: 'community', attrs: { id: 'community@g.us' }, content: [] }]
-      }]
+    expect(createWid).toHaveBeenCalledWith('community@g.us');
+    expect(deactivateCommunity).toHaveBeenCalledWith({ _serialized: 'community@g.us' });
+    expect(deprecatedCastStanza).not.toHaveBeenCalled();
+  });
+
+  it('does not substitute the legacy community-leave IQ for owner deactivation', async () => {
+    const deprecatedCastStanza = vi.fn(async () => ({ tag: 'iq', attrs: {}, content: [] }));
+
+    await withPageGlobals({
+      require: (moduleName: string) => {
+        if (moduleName === 'WADeprecatedSendIq') return { deprecatedCastStanza };
+        throw new Error('missing ' + moduleName);
+      }
+    }, async () => {
+      await expect(detectPrivateProbe(fakePage(), 'community.deactivate')).resolves.toMatchObject({
+        status: 'unsupported'
+      });
+      await expect(executePrivateProbe(fakePage(), 'community.deactivate', {
+        communityJid: 'community@g.us'
+      })).rejects.toThrow('community deactivation job');
     });
+
+    expect(deprecatedCastStanza).not.toHaveBeenCalled();
   });
 
   it('creates groups through the private create-group probe', async () => {

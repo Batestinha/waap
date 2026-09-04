@@ -82,7 +82,6 @@ const WHATSMEOW_PLATFORM_METHODS: MethodMatcher = {
   GetUserInfo: ['getKnownContacts', 'getContactAliases', 'getUserProfileNames'],
   GetProfilePictureInfo: ['downloadProfilePicture'],
   CreateGroup: ['createGroup'],
-  DeactivateCommunity: ['deactivateCommunity'],
   UpdateGroupParticipants: [
     'addParticipant',
     'claimRequiredGroupCreatorAdd',

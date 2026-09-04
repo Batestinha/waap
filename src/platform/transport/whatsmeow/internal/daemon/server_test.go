@@ -394,15 +394,6 @@ func TestSupportedMethodsIncludesAccountDisplayName(t *testing.T) {
 	t.Fatalf("supportedMethods does not include setAccountDisplayName")
 }
 
-func TestSupportedMethodsIncludesCommunityDeactivate(t *testing.T) {
-	for _, method := range supportedMethods {
-		if method == "deactivateCommunity" {
-			return
-		}
-	}
-	t.Fatalf("supportedMethods does not include deactivateCommunity")
-}
-
 func TestSupportedMethodsIncludesNativeMessagePinning(t *testing.T) {
 	for _, want := range []string{"pinMessage", "unpinMessage"} {
 		found := false

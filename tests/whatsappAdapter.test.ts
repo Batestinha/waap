@@ -1740,11 +1740,12 @@ describe('WhatsappWebJsAdapter', () => {
         participants: []
       }
     };
-    const deprecatedCastStanza = vi.fn(async () => ({ tag: 'iq', attrs: {}, content: [] }));
-    const wap = wapTestModule();
+    const communityWid = { _serialized: 'community@g.us' };
+    const createWid = vi.fn(() => communityWid);
+    const deactivateCommunity = vi.fn(async () => true);
     const requireModule = vi.fn((moduleName: string) => {
-      if (moduleName === 'WAWap') return wap;
-      if (moduleName === 'WADeprecatedSendIq') return { deprecatedCastStanza };
+      if (moduleName === 'WAWebWidFactory') return { createWid };
+      if (moduleName === 'WAWebCommunityDeactivateJob') return { deactivateCommunity };
       throw new Error('missing ' + moduleName);
     });
     const adapter = new WhatsappWebJsAdapter({} as AppConfig);
@@ -1754,25 +1755,18 @@ describe('WhatsappWebJsAdapter', () => {
       await adapter.deactivateCommunity('community@g.us');
     });
 
-    expect(deprecatedCastStanza).toHaveBeenCalledWith({
-      tag: 'iq',
-      attrs: { id: 'iq-1', to: '@g.us', type: 'set', xmlns: 'w:g2' },
-      content: [{
-        tag: 'leave',
-        attrs: {},
-        content: [{ tag: 'community', attrs: { id: 'community@g.us' }, content: [] }]
-      }]
-    });
+    expect(createWid).toHaveBeenCalledWith('community@g.us');
+    expect(deactivateCommunity).toHaveBeenCalledWith(communityWid);
   });
 
   it('does not treat unavailable community metadata as verified deactivation', async () => {
     vi.useFakeTimers();
     fake.client = new FakeWhatsappClient();
-    const deprecatedCastStanza = vi.fn(async () => ({ tag: 'iq', attrs: {}, content: [] }));
-    const wap = wapTestModule();
+    const createWid = vi.fn((wid: string) => ({ _serialized: wid }));
+    const deactivateCommunity = vi.fn(async () => true);
     const requireModule = vi.fn((moduleName: string) => {
-      if (moduleName === 'WAWap') return wap;
-      if (moduleName === 'WADeprecatedSendIq') return { deprecatedCastStanza };
+      if (moduleName === 'WAWebWidFactory') return { createWid };
+      if (moduleName === 'WAWebCommunityDeactivateJob') return { deactivateCommunity };
       throw new Error('missing ' + moduleName);
     });
     const adapter = new WhatsappWebJsAdapter({} as AppConfig);
@@ -1802,11 +1796,11 @@ describe('WhatsappWebJsAdapter', () => {
   it('does not treat community metadata with a missing type flag as verified deactivation', async () => {
     vi.useFakeTimers();
     fake.client = new FakeWhatsappClient();
-    const deprecatedCastStanza = vi.fn(async () => ({ tag: 'iq', attrs: {}, content: [] }));
-    const wap = wapTestModule();
+    const createWid = vi.fn((wid: string) => ({ _serialized: wid }));
+    const deactivateCommunity = vi.fn(async () => true);
     const requireModule = vi.fn((moduleName: string) => {
-      if (moduleName === 'WAWap') return wap;
-      if (moduleName === 'WADeprecatedSendIq') return { deprecatedCastStanza };
+      if (moduleName === 'WAWebWidFactory') return { createWid };
+      if (moduleName === 'WAWebCommunityDeactivateJob') return { deactivateCommunity };
       throw new Error('missing ' + moduleName);
     });
     const adapter = new WhatsappWebJsAdapter({} as AppConfig);

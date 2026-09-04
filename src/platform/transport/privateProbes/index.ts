@@ -270,8 +270,8 @@ export const PRIVATE_PROBES: PrivateProbeDescriptor[] = [
   {
     id: 'community.deactivate',
     risk: 'dangerous-mutation',
-    modules: ['WAWebCommunityDeactivateJob', 'WAWebGroupCommunityJob', 'WAWebWidFactory', 'WAWap', 'WADeprecatedSendIq'],
-    fallback: 'Legacy WhatsApp community leave IQ stanza when current community deactivation internals are unavailable.'
+    modules: ['WAWebCommunityDeactivateJob', 'WAWebGroupCommunityJob', 'WAWebWidFactory'],
+    fallback: 'Unsupported when WhatsApp Web does not expose its owner-only community deactivation job.'
   },
   {
     id: 'community.memberAddPermission.set',
@@ -696,16 +696,13 @@ export async function runPrivateProbeInPage(
           ['WAWebCommunityDeactivateJob', ['deactivateCommunity', 'deactivate', 'deleteCommunity', 'sendDeactivateCommunity']],
           ['WAWebGroupCommunityJob', ['deactivateCommunity', 'deleteCommunity']]
         ]);
-        if (current.status === 'available') {
-          const widFactory = requireMethods([['WAWebWidFactory', ['createWid']]]);
-          return widFactory.status === 'available'
-            ? { status: 'available', detail: current.detail }
-            : widFactory;
+        if (current.status !== 'available') {
+          return current;
         }
-        return requireMethods([
-          ['WAWap', ['wap']],
-          ['WADeprecatedSendIq', ['deprecatedCastStanza']]
-        ]);
+        const widFactory = requireMethods([['WAWebWidFactory', ['createWid']]]);
+        return widFactory.status === 'available'
+          ? { status: 'available', detail: current.detail }
+          : widFactory;
       }
       case 'community.memberAddPermission.set':
       case 'community.groupCreatePermission.set': {
@@ -1440,26 +1437,7 @@ export async function runPrivateProbeInPage(
     if (await deactivateCommunityWithCurrentJob(communityJid)) {
       return;
     }
-    const requireModule = getRequire();
-    if (!requireModule) {
-      throw new Error('WhatsApp runtime module loader is unavailable.');
-    }
-    const wap = requireModule('WAWap');
-    const sendIq = requireModule('WADeprecatedSendIq');
-    if (typeof wap?.wap !== 'function' || typeof sendIq?.deprecatedCastStanza !== 'function') {
-      throw new Error('WhatsApp community deactivate modules are unavailable.');
-    }
-    const stanza = wap.wap('iq', {
-      id: typeof wap.generateId === 'function' ? wap.generateId() : 'community-' + Date.now(),
-      to: '@g.us',
-      type: 'set',
-      xmlns: 'w:g2'
-    }, [
-      wap.wap('leave', {}, [
-        wap.wap('community', { id: communityJid })
-      ])
-    ]);
-    await sendIq.deprecatedCastStanza(stanza);
+    throw new Error('WhatsApp owner-only community deactivation job is unavailable.');
   }
 
   async function deactivateCommunityWithCurrentJob(communityJid: string): Promise<boolean> {

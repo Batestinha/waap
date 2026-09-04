@@ -163,6 +163,9 @@ export const WEB_FEATURE_TRANSPORT_METHOD_NAMES = [
   'getChatMessages',
   'getKnownChats',
   'downloadProfilePicture',
+  // Sole-owner dismantle requires WhatsApp's current Web deactivation job;
+  // the legacy w:g2 community-leave IQ is not an equivalent operation.
+  'deactivateCommunity',
   'canSendGroupHistoryBundle',
   'addParticipantsWithHistory',
   'setGroupMemberTag',
@@ -271,7 +274,6 @@ export const WHATSMEOW_DAEMON_TRANSPORT_METHOD_NAMES = [
   'saveContactToAddressBook',
   'createGroup',
   'createCommunity',
-  'deactivateCommunity',
   'getGroupMetadataSnapshot',
   'getGroupParticipants',
   'getGroupParticipantSnapshot',
@@ -338,7 +340,6 @@ export const WHATSMEOW_HYBRID_TRANSPORT_METHOD_NAMES = [
   'saveContactToAddressBook',
   'createGroup',
   'createCommunity',
-  'deactivateCommunity',
   'getGroupMetadataSnapshot',
   'getGroupParticipants',
   'getGroupParticipantSnapshot',
@@ -405,7 +406,6 @@ export const WHATSMEOW_TARGET_TRANSPORT_METHOD_NAMES = [
   'saveContactToAddressBook',
   'createGroup',
   'createCommunity',
-  'deactivateCommunity',
   'getGroupMetadataSnapshot',
   'getGroupParticipants',
   'getGroupParticipantSnapshot',
@@ -460,7 +460,6 @@ export const BAILEYS_OWNED_TRANSPORT_METHOD_NAME_SET = new Set<TransportMethodNa
 
 export const WHATSMEOW_OWNED_TRANSPORT_METHOD_NAMES = [
   'getCommunityLinkedGroups',
-  'deactivateCommunity',
   'getUserProfileNames',
   'getGroupMetadataSnapshot',
   'pinMessage',
