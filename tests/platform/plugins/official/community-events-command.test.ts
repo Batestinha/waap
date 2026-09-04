@@ -3683,8 +3683,10 @@ describe('official.community-events command flow startup', () => {
           recipientWids: ['creator@lid'],
           eligibleVoterIdentityIds: ['identity-creator']
         });
-        expect(promptInput.question).toContain('weather plugin needs a clear location');
-        expect(promptInput.question).toContain('does not change the event name or displayed place');
+        expect(promptInput.question).toContain('still in progress — nothing failed');
+        expect(promptInput.question).toContain('coordinates used for the weather forecast');
+        expect(promptInput.question).toContain('Enter a more specific search');
+        expect(promptInput.question).toContain('does not change the name or location shown in the event');
         expect(promptInput).not.toHaveProperty('presentation');
         expect(promptInput.privateDeliveryFallback).toEqual({
           chatId: 'event-group@g.us',

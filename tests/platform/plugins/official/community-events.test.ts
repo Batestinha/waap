@@ -4,6 +4,7 @@ import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { resolveFlowStepInput } from '../../../../src/adminBot/flows/flowEngine';
 import { I18nService } from '../../../../src/platform/i18n';
+import { sourceTextHash } from '../../../../src/platform/i18n/languagePackTranslation';
 import { logger } from '../../../../src/platform/logging/logger';
 import type { PluginServiceCallInput } from '../../../../src/platform/pluginRuntime/pluginServices';
 import {
@@ -163,6 +164,10 @@ const eventFlowTestT = (key: string, params?: Record<string, unknown>) => {
   if (key === 'official.community-events.flow.optionalPromptSuffix') return 'Reply with any symbol to skip.';
   return key;
 };
+
+function messagePlaceholders(value: string): string[] {
+  return value.match(/\{[A-Za-z][A-Za-z0-9_-]*\}/g) ?? [];
+}
 
 const TEST_REQUIRED_CREATOR: RequiredCreatorBinding = {
   identityId: 'identity-alice',
@@ -457,19 +462,54 @@ describe('official.community-events', () => {
       .toContain('prazo de limpeza');
   });
 
-  it('explains why an event location retry is needed without renaming the event', () => {
+  it('reassures and guides weather-location disambiguation in English and pt-PT', () => {
     const ptCatalog = JSON.parse(readFileSync(
       path.resolve('language-packs/pt-PT/official.community-events.json'),
       'utf8'
     )) as Record<string, string>;
-    const key = 'official.community-events.location.noResults';
+    const translationMetadata = JSON.parse(readFileSync(
+      path.resolve('language-packs/pt-PT/_translation-meta.json'),
+      'utf8'
+    )) as Record<string, { sourceHash?: string }>;
+    const selectKey = 'official.community-events.location.select';
+    const noResultsKey = 'official.community-events.location.noResults';
+    const englishSelect = eventsManifest.defaultMessages[selectKey] ?? '';
+    const englishNoResults = eventsManifest.defaultMessages[noResultsKey] ?? '';
+    const portugueseSelect = ptCatalog[selectKey] ?? '';
+    const portugueseNoResults = ptCatalog[noResultsKey] ?? '';
 
-    expect(eventsManifest.defaultMessages[key]).toContain('weather plugin needs a clear location');
-    expect(eventsManifest.defaultMessages[key]).toContain(
-      'does not change the event name or displayed place'
+    expect(englishSelect).toContain('still in progress — nothing failed');
+    expect(englishSelect).toContain('coordinates used for the weather forecast');
+    expect(englishSelect).toContain('does not change the name or location shown in the event');
+    expect(englishSelect).toContain('Reply with the correct number');
+    expect(englishSelect).toContain('enter a more specific search');
+    expect(englishSelect).toContain('locality or municipality');
+    expect(englishNoResults).toContain('still in progress — nothing failed');
+    expect(englishNoResults).toContain('coordinates used for the weather forecast');
+    expect(englishNoResults).toContain('Enter a more specific search');
+    expect(englishNoResults).toContain('/cancel, or /stop');
+
+    expect(portugueseSelect).toBe(
+      'Este pedido continua em curso — nada falhou. Este passo serve apenas para confirmar as coordenadas usadas na previsão meteorológica; não altera o nome nem o local apresentado no evento.\n\n' +
+      'Qual destes resultados corresponde a “{displayPlace}”? Pesquisa usada: “{searchQuery}”. Responde com o número correto. Se nenhum corresponder, escreve uma pesquisa mais específica, como a localidade ou o concelho.'
     );
-    expect(ptCatalog[key]).toContain('plugin de meteorologia precisa de uma localização clara');
-    expect(ptCatalog[key]).toContain('não altera o nome do evento nem o local apresentado');
+    expect(portugueseNoResults).toContain('continua em curso — nada falhou');
+    expect(portugueseNoResults).toContain('coordenadas usadas na previsão meteorológica');
+    expect(portugueseNoResults).toContain('não altera o nome nem o local apresentado no evento');
+    expect(portugueseNoResults).toContain('Escreve uma pesquisa mais específica');
+    expect(portugueseNoResults).toContain('localidade ou o concelho');
+    expect(portugueseNoResults).toContain('/cancel, ou /stop');
+
+    expect(messagePlaceholders(englishSelect)).toEqual(['{displayPlace}', '{searchQuery}']);
+    expect(messagePlaceholders(portugueseSelect)).toEqual(['{displayPlace}', '{searchQuery}']);
+    expect(messagePlaceholders(englishNoResults)).toEqual(['{searchQuery}']);
+    expect(messagePlaceholders(portugueseNoResults)).toEqual(['{searchQuery}']);
+    expect(translationMetadata[
+      `official.community-events.${noResultsKey}`
+    ]?.sourceHash).toBe(sourceTextHash(englishNoResults));
+    expect(translationMetadata[
+      `official.community-events.${selectKey}`
+    ]?.sourceHash).toBe(sourceTextHash(englishSelect));
   });
 
   it('validates its manifest and renders the default climbing profile', () => {
