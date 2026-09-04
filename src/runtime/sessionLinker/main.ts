@@ -4,7 +4,11 @@ import { createRuntimeTransport } from '../../platform/transport/factory';
 import { DEFAULT_GROUP_CONTROL_GOVERNOR_POLICY } from '../../platform/transport/groupControlGovernor';
 import { acknowledgedPairingCodeValue } from '../../platform/transport/pairingCode';
 import type { TransportAdapter, TransportProviderRuntimeId, TransportQrCode, TransportReadyInfo } from '../../platform/transport/transportTypes';
-import { linkerTargetIsReady, startSessionLinkerTransport } from './targetProvider';
+import {
+  linkerTargetIsReady,
+  startSessionLinkerTransport,
+  waitForSessionLinkerProviderCommand
+} from './targetProvider';
 import { stopSessionLinkerTransport } from './transportShutdown';
 import { IdentityAddressService } from '../../platform/identity/identityAddressService';
 import { prisma } from '../../platform/db/prisma';
@@ -199,7 +203,7 @@ async function handleParentMessage(message: ParentMessage): Promise<void> {
   if (message.type === 'requestPairingCode') {
     activePairingCodeRequestId = message.requestId;
     try {
-      const currentTransport = await requireStartedTransport();
+      const currentTransport = await requirePairingCodeTransport(message.providerId);
       if (message.providerId && currentTransport.requestProviderPairingCode) {
         const code = await currentTransport.requestProviderPairingCode(
           message.providerId,
@@ -241,6 +245,23 @@ async function requireStartedTransport(): Promise<TransportAdapter> {
   if (!transport) {
     throw new Error('Current transport does not support pairing-code requests.');
   }
+  return transport;
+}
+
+async function requirePairingCodeTransport(
+  providerId?: TransportProviderRuntimeId | undefined
+): Promise<TransportAdapter> {
+  if (!providerId) {
+    return requireStartedTransport();
+  }
+  if (!transport || !transportStart) {
+    throw new Error('Current transport does not support pairing-code requests.');
+  }
+  await waitForSessionLinkerProviderCommand({
+    transport,
+    transportStart,
+    providerId
+  });
   return transport;
 }
 

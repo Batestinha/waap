@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   linkerTargetIsReady,
-  startSessionLinkerTransport
+  startSessionLinkerTransport,
+  waitForSessionLinkerProviderCommand
 } from '../src/runtime/sessionLinker/targetProvider.js';
 import type {
   TransportAdapter,
@@ -74,5 +75,47 @@ describe('session linker target readiness', () => {
     });
 
     expect(transport.requestProviderQrCode).not.toHaveBeenCalled();
+  });
+
+  it('allows pairing commands once the target provider is starting without waiting for authentication', async () => {
+    const transportStart = new Promise<void>(() => undefined);
+    const transport = {
+      getTransportStatus: vi.fn(async () => ({
+        mode: 'hybrid' as const,
+        fallbackActive: false,
+        components: [{
+          providerId: 'web',
+          role: 'feature' as const,
+          ready: false,
+          connected: true,
+          state: 'starting' as const
+        }]
+      }))
+    } as unknown as TransportAdapter;
+
+    await expect(waitForSessionLinkerProviderCommand({
+      transport,
+      transportStart,
+      providerId: 'web',
+      timeoutMs: 100
+    })).resolves.toBeUndefined();
+  });
+
+  it('propagates provider startup failures while waiting to request a pairing code', async () => {
+    const transport = {
+      getTransportStatus: vi.fn(async () => ({
+        mode: 'hybrid' as const,
+        fallbackActive: false,
+        components: []
+      }))
+    } as unknown as TransportAdapter;
+
+    await expect(waitForSessionLinkerProviderCommand({
+      transport,
+      transportStart: Promise.reject(new Error('provider startup failed')),
+      providerId: 'web',
+      timeoutMs: 100,
+      pollIntervalMs: 1
+    })).rejects.toThrow('provider startup failed');
   });
 });

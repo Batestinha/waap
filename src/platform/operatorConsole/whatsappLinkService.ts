@@ -102,6 +102,7 @@ interface PairingCodeInput {
   primaryProviderId: PrimaryTransportProviderId;
   phoneNumber: string;
   showNotification: boolean;
+  waitForResult: boolean;
   resetAuth?: boolean | undefined;
   stopRunningRuntime?: boolean | undefined;
   whatsAppAccountId?: string | undefined;
@@ -148,6 +149,7 @@ interface AccountProviderLogoutResult {
 
 export class OperatorConsoleWhatsAppLinkService {
   private readonly managed = new Map<string, ManagedSessionLink>();
+  private readonly pendingSessionStarts = new Map<string, Promise<unknown>>();
   private readonly pendingPairingCodeRequests = new Map<string, PendingPairingCodeRequest>();
   private readonly identityAddresses: Pick<
     IdentityAddressService,
@@ -230,7 +232,8 @@ export class OperatorConsoleWhatsAppLinkService {
         session,
         this.managed.get(sessionId),
         runtimeTransport,
-        this.identityAddresses
+        this.identityAddresses,
+        this.hasPendingPairingCodeRequest(sessionId)
       )
     };
   }
@@ -279,6 +282,10 @@ export class OperatorConsoleWhatsAppLinkService {
         intervalMs: PAIRING_CODE_INTERVAL_MS
       });
       await this.appendLog(managed.sessionId, `Requested ${input.providerId} pairing code for ${redactedPhone(phoneNumber)}.`);
+      if (!input.waitForResult) {
+        void completion.catch((error) => this.recordDeferredPairingCodeFailure(sessionId, input.providerId, error));
+        return this.sessionState(sessionId);
+      }
       await completion;
       return this.sessionState(sessionId);
     } catch (error) {
@@ -504,6 +511,23 @@ export class OperatorConsoleWhatsAppLinkService {
     if (this.managed.has(sessionId)) {
       return this.sessionState(sessionId);
     }
+    const pending = this.pendingSessionStarts.get(sessionId);
+    if (pending) {
+      await pending;
+      return this.sessionState(sessionId);
+    }
+    const start = this.startLinkSessionOnce(sessionId, rawInput);
+    this.pendingSessionStarts.set(sessionId, start);
+    try {
+      return await start;
+    } finally {
+      if (this.pendingSessionStarts.get(sessionId) === start) {
+        this.pendingSessionStarts.delete(sessionId);
+      }
+    }
+  }
+
+  private async startLinkSessionOnce(sessionId: string, rawInput: unknown): Promise<unknown> {
     const session = await this.db.whatsAppSession.findUnique({
       where: { id: sessionId },
       select: { id: true, wid: true }
@@ -691,6 +715,7 @@ export class OperatorConsoleWhatsAppLinkService {
         WA_AUTH_STRATEGY: 'local',
         WA_LOCAL_AUTH_PATH: localAuthPath,
         WA_LINK_METHOD: 'qr',
+        WA_WEB_FEATURE_START_TIMEOUT_MS: '600000',
         ...(options.pairingPhoneNumber ? { WA_PAIRING_PHONE_NUMBER: options.pairingPhoneNumber } : {}),
         ...(options.resetAuthOnStart ? { WA_WHATSMEOW_RESET_AUTH_ON_START: 'true' } : {}),
         WA_PAIRING_CODE_INTERVAL_MS: String(PAIRING_CODE_INTERVAL_MS),
@@ -1062,6 +1087,20 @@ export class OperatorConsoleWhatsAppLinkService {
         timeout
       });
     });
+  }
+
+  private hasPendingPairingCodeRequest(sessionId: string): boolean {
+    return [...this.pendingPairingCodeRequests.values()].some((pending) => pending.sessionId === sessionId);
+  }
+
+  private async recordDeferredPairingCodeFailure(
+    sessionId: string,
+    providerId: TransportProviderRuntimeId,
+    error: unknown
+  ): Promise<void> {
+    const detail = errorMessage(error);
+    await this.setState(sessionId, undefined, { lastError: detail }).catch(() => undefined);
+    await this.appendLog(sessionId, `${providerId} pairing code request failed after it was accepted: ${detail}`).catch(() => undefined);
   }
 
   private resolvePairingCodeRequest(requestId: string, code: string): void {
@@ -1484,6 +1523,7 @@ function normalizePairingCodeInput(rawInput: unknown): PairingCodeInput {
     primaryProviderId,
     phoneNumber,
     showNotification: input.showNotification !== false,
+    waitForResult: input.waitForResult !== false,
     ...(input.resetAuth === true ? { resetAuth: true } : {}),
     ...(input.stopRunningRuntime === true ? { stopRunningRuntime: true } : {}),
     ...(typeof input.whatsAppAccountId === 'string' && input.whatsAppAccountId.trim()
@@ -1604,7 +1644,8 @@ async function sessionView(session: {
   updatedAt: Date;
   providerLinks?: SessionProviderLinkRow[] | undefined;
 }, managed: ManagedSessionLink | undefined, runtimeTransport: TransportStatusSnapshot | undefined,
-identityAddresses: Pick<IdentityAddressService, 'findByWid'>): Promise<unknown> {
+identityAddresses: Pick<IdentityAddressService, 'findByWid'>,
+pairingCodePending: boolean): Promise<unknown> {
   const providers = await sessionProviderViews(session, managed, runtimeTransport, identityAddresses);
   return {
     whatsAppSessionId: session.id,
@@ -1618,6 +1659,7 @@ identityAddresses: Pick<IdentityAddressService, 'findByWid'>): Promise<unknown> 
     providers,
     qrCode: session.qrCodeJson,
     pairingCode: session.pairingCodeJson,
+    pairingCodePending,
     lastQrAt: session.lastQrAt?.toISOString() ?? null,
     readyAt: session.readyAt?.toISOString() ?? null,
     disconnectedAt: session.disconnectedAt?.toISOString() ?? null,

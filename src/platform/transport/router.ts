@@ -88,6 +88,11 @@ const PASSIVE_LAZY_PROVIDER_METHODS = new Set<TransportMethodName>([
   // a host-expensive probe.
   'getPrivateProbeStatuses'
 ]);
+const STARTING_PROVIDER_SAFE_METHODS = new Set<TransportMethodName>([
+  // Pairing-code generation runs against the login page while a provider's
+  // start promise is intentionally waiting for authentication to finish.
+  'requestPairingCode'
+]);
 
 export type TransportProviderEventMode = 'full' | 'silent';
 
@@ -1057,9 +1062,13 @@ class TransportRouterCore {
     }
     const startsLazyProvider = this.shouldStartLazily(provider, index) &&
       !PASSIVE_LAZY_PROVIDER_METHODS.has(methodName);
+    const canUseStartingProvider = STARTING_PROVIDER_SAFE_METHODS.has(methodName) &&
+      this.startingProviders.has(provider);
     if (startsLazyProvider) {
       this.clearLazyProviderIdleTimer(provider);
-      await this.ensureProviderStarted(provider);
+      if (!canUseStartingProvider) {
+        await this.ensureProviderStarted(provider);
+      }
       this.noteProviderInvocationStarted(provider);
     }
     try {

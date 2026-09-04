@@ -686,6 +686,40 @@ describe('createTransportRouter', () => {
     expect(primary.calls).toEqual([]);
   });
 
+  it('requests a pairing code while an interactive feature provider is waiting for authentication', async () => {
+    let releaseStart!: () => void;
+    const startGate = new Promise<void>((resolve) => {
+      releaseStart = resolve;
+    });
+    const primary = new RecordingTransport('primary@mock');
+    const webFeatures = new RecordingTransport('web@mock', { startGate });
+    const transport = createTransportRouter([
+      {
+        id: 'whatsmeow',
+        adapter: primary,
+        capabilities: transportCapabilitySet(['start', 'stop', 'sendText']),
+        eventMode: 'full'
+      },
+      {
+        id: 'web',
+        adapter: webFeatures,
+        capabilities: transportCapabilitySet(['start', 'stop', 'requestPairingCode']),
+        eventMode: 'silent'
+      }
+    ], { mode: 'hybrid' });
+
+    await transport.start({});
+    const qrSetup = transport.requestProviderQrCode?.('web');
+    await vi.waitFor(() => expect(webFeatures.calls).toContain('start'));
+
+    await expect(transport.requestProviderPairingCode?.('web', '+351 999 000 111')).resolves.toBe('PAIR1234');
+    expect(webFeatures.calls).toContain('requestPairingCode:+351 999 000 111');
+
+    releaseStart();
+    await qrSetup;
+    await transport.stop();
+  });
+
   it('starts provider QR setup through the selected feature provider without stopping the primary provider', async () => {
     const primary = new RecordingTransport('primary@mock');
     const webFeatures = new EventfulTransport('web@mock');
@@ -2692,6 +2726,7 @@ interface RecordingTransportOptions {
   transportState?: TransportProviderState | undefined;
   transportMessage?: string | undefined;
   startError?: Error | undefined;
+  startGate?: Promise<void> | undefined;
   stopGate?: Promise<void> | undefined;
 }
 
@@ -2715,7 +2750,8 @@ class RecordingTransport extends MockTransportAdapter {
     if (this.options.startError) {
       throw this.options.startError;
     }
-    return super.start(...args);
+    await super.start(...args);
+    await this.options.startGate;
   }
 
   override async stop(): ReturnType<MockTransportAdapter['stop']> {

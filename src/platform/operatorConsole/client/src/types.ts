@@ -399,6 +399,7 @@ export interface WhatsAppSessionLinkState {
       receivedAt?: string | undefined;
       matrix?: string[] | undefined;
     } | null;
+    pairingCodePending?: boolean | undefined;
     pairingCode: {
       code?: string | undefined;
       providerId?: string | undefined;

@@ -186,6 +186,26 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
       SESSION_LINKER_PROVIDER_ID: 'web'
     });
     expect(linkerEnv).not.toHaveProperty('SESSION_LINKER_EXIT_ON_READY');
+    expect(linkerEnv).toMatchObject({ WA_WEB_FEATURE_START_TIMEOUT_MS: '600000' });
+  });
+
+  it('coalesces concurrent starts for the same WhatsApp session', async () => {
+    vi.mocked(fork).mockClear();
+    const db = linkDbFixture({ whatsAppAccountId: 'account-a' });
+    const profiles = {
+      runningRuntimesForSession: vi.fn(async () => []),
+      stopBot: vi.fn(async () => undefined)
+    };
+    const service = new OperatorConsoleWhatsAppLinkService({ repoRoot: process.cwd() } as never, profiles as never, db as never);
+
+    const [first, second] = await Promise.all([
+      service.startSessionLink('session-a', { providerId: 'web', whatsAppAccountId: 'account-a' }),
+      service.startSessionLink('session-a', { providerId: 'web', whatsAppAccountId: 'account-a' })
+    ]);
+
+    expect(first).toMatchObject({ session: { active: true, activeProviderId: 'web' } });
+    expect(second).toMatchObject({ session: { active: true, activeProviderId: 'web' } });
+    expect(vi.mocked(fork)).toHaveBeenCalledTimes(1);
   });
 
   it('rejects secondary-provider linking before a WhatsApp account exists', async () => {
@@ -317,6 +337,51 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
           code: 'ABCD1234',
           providerId: 'whatsmeow'
         }
+      }
+    });
+  });
+
+  it('accepts console pairing-code requests immediately and exposes their pending state', async () => {
+    vi.mocked(fork).mockClear();
+    const child = new EventEmitter() as EventEmitter & {
+      send: ReturnType<typeof vi.fn>;
+      exitCode: number | null;
+      signalCode: NodeJS.Signals | null;
+    };
+    child.send = vi.fn();
+    child.exitCode = null;
+    child.signalCode = null;
+    vi.mocked(fork).mockReturnValueOnce(child as never);
+    const db = linkDbFixture({ wid: null });
+    const profiles = {
+      runningRuntimesForSession: vi.fn(async () => []),
+      stopBot: vi.fn(async () => undefined)
+    };
+    const service = new OperatorConsoleWhatsAppLinkService({ repoRoot: process.cwd() } as never, profiles as never, db as never);
+
+    await service.startSessionLink('session-a');
+    await expect(service.requestPairingCode('session-a', {
+      phoneNumber: '+351 912 345 678',
+      waitForResult: false
+    })).resolves.toMatchObject({
+      session: { pairingCodePending: true }
+    });
+
+    const sent = child.send.mock.calls[0]?.[0] as { requestId: string };
+    child.emit('message', {
+      type: 'pairingCode',
+      requestId: sent.requestId,
+      providerId: 'whatsmeow',
+      code: 'ABCD1234',
+      receivedAt: '2026-06-30T00:04:00.000Z',
+      expiresAt: '2026-06-30T00:07:00.000Z'
+    });
+    await flushPromises();
+
+    await expect(service.sessionState('session-a')).resolves.toMatchObject({
+      session: {
+        pairingCodePending: false,
+        pairingCode: { code: 'ABCD1234' }
       }
     });
   });

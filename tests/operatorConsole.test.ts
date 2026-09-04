@@ -2118,7 +2118,9 @@ describe('operator console', () => {
     expect(app).toContain('PairingCodeRequestForm');
     expect(app).toContain('/api/v1/whatsapp-sessions/${encodeURIComponent(props.account.whatsAppSessionId)}/pairing-code');
     expect(app).toContain('const result = await api<WhatsAppSessionLinkState>');
-    expect(app).toContain('loading={requesting}');
+    expect(app).toContain('waitForResult: false');
+    expect(app).toContain('loading={requesting || Boolean(props.pending)}');
+    expect(app).toContain('Pairing code request accepted. The code will appear here automatically.');
     expect(app).toContain('pairing code received.');
     expect(app).not.toContain('pairing code requested.');
     expect(app).toContain('Pairing code request failed');

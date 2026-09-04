@@ -453,7 +453,7 @@ function SessionLinkingPanel(props: {
     providerId: LinkableTransportProviderId,
     phoneNumber: string,
     sessionActive: boolean
-  ): Promise<{ code?: string | undefined; canceled?: boolean | undefined } | void> => {
+  ): Promise<{ code?: string | undefined; pending?: boolean | undefined; canceled?: boolean | undefined } | void> => {
     let stopRunningRuntime = false;
     if (!sessionActive && props.account.runningRuntimes > 0) {
       stopRunningRuntime = await confirmExternalLinkerRuntimeStop(providerId, 'request a pairing code');
@@ -467,6 +467,7 @@ function SessionLinkingPanel(props: {
         providerId,
         primaryProviderId,
         phoneNumber,
+        waitForResult: false,
         ...(props.account.whatsAppAccountId ? { whatsAppAccountId: props.account.whatsAppAccountId } : {}),
         ...(shouldResetPrimaryAuth(providerId) ? { resetAuth: true } : {}),
         ...(stopRunningRuntime ? { stopRunningRuntime: true } : {})
@@ -474,10 +475,13 @@ function SessionLinkingPanel(props: {
     });
     props.linkState.reload();
     const code = result.session.pairingCode?.code;
-    if (!code) {
-      throw new Error(`${transportProviderLabel(providerId, props.transportProviders)} did not return a pairing code.`);
+    if (code) {
+      return { code };
     }
-    return { code };
+    if (result.session.pairingCodePending) {
+      return { pending: true };
+    }
+    throw new Error(`${transportProviderLabel(providerId, props.transportProviders)} did not return a pairing code.`);
   };
 
   const unlinkProvider = (providerId: LinkableTransportProviderId) => {
@@ -614,7 +618,7 @@ function PrimaryWhatsAppLinkPanel(props: {
   onRuntimeRecovery: (action: WhatsAppAccountRecoveryAction) => Promise<void>;
   onStartLink: () => Promise<void>;
   onUnlinkProvider: () => void;
-  onRequestPairingCode: (phoneNumber: string) => Promise<{ code?: string | undefined; canceled?: boolean | undefined } | void>;
+  onRequestPairingCode: (phoneNumber: string) => Promise<{ code?: string | undefined; pending?: boolean | undefined; canceled?: boolean | undefined } | void>;
 }): ReactElement {
   const linked = providerIsConfirmedLinked(props.provider);
   const providerActive = props.provider.active;
@@ -714,6 +718,7 @@ function PrimaryWhatsAppLinkPanel(props: {
             provider={props.provider}
             qrCode={qrCodeForProvider(props.session.session.qrCode, props.provider.providerId)}
             pairingCode={pairingCodeForProvider(props.session.session.pairingCode, props.provider.providerId)}
+            pairingCodePending={props.session.session.pairingCodePending}
             stale={props.stale}
             canCancel={props.canCancel}
             qrEmptyDescription="Waiting for WhatsApp QR update"
@@ -744,7 +749,7 @@ function AdditionalProvidersPanel(props: {
   onRequestPairingCode: (
     providerId: LinkableTransportProviderId,
     phoneNumber: string
-  ) => Promise<{ code?: string | undefined; canceled?: boolean | undefined } | void>;
+  ) => Promise<{ code?: string | undefined; pending?: boolean | undefined; canceled?: boolean | undefined } | void>;
 }): ReactElement {
   const activeProvider = props.providers.find((provider) => provider.active);
   const linkedCount = props.providers.filter(providerIsConfirmedLinked).length;
@@ -829,6 +834,7 @@ function AdditionalProvidersPanel(props: {
             provider={activeProvider}
             qrCode={qrCodeForProvider(props.session.session.qrCode, activeProvider.providerId)}
             pairingCode={pairingCodeForProvider(props.session.session.pairingCode, activeProvider.providerId)}
+            pairingCodePending={props.session.session.pairingCodePending}
             stale={props.stale}
             canCancel={props.canCancel}
             qrEmptyDescription="Waiting for WhatsApp QR update"
@@ -850,6 +856,7 @@ function ActiveLinkingPanel(props: {
   provider: WhatsAppSessionProviderLinkState;
   qrCode?: WhatsAppQrCodeView | null | undefined;
   pairingCode?: WhatsAppPairingCodeView | null | undefined;
+  pairingCodePending?: boolean | undefined;
   stale?: boolean | undefined;
   canCancel: boolean;
   qrEmptyDescription: string;
@@ -858,7 +865,7 @@ function ActiveLinkingPanel(props: {
   phoneNumber: string | null;
   onCancelLinking: () => Promise<void>;
   onRefresh: () => void;
-  onRequestPairingCode: (phoneNumber: string) => Promise<{ code?: string | undefined; canceled?: boolean | undefined } | void>;
+  onRequestPairingCode: (phoneNumber: string) => Promise<{ code?: string | undefined; pending?: boolean | undefined; canceled?: boolean | undefined } | void>;
 }): ReactElement {
   return (
     <Space direction="vertical" size="middle" className="full-width">
@@ -871,6 +878,7 @@ function ActiveLinkingPanel(props: {
       <PairingCodeRequestForm
         id={`active:${props.provider.providerId}`}
         pairingCode={props.pairingCode}
+        pending={props.pairingCodePending}
         successMessage={props.successMessage}
         phoneNumber={props.phoneNumber}
         disabled={!props.provider.canRequestPairingCode}
@@ -1219,9 +1227,10 @@ function PairingCodeRequestForm(props: {
   id: string;
   disabled?: boolean | undefined;
   pairingCode?: WhatsAppPairingCodeView | null | undefined;
+  pending?: boolean | undefined;
   phoneNumber?: string | null | undefined;
   successMessage: string;
-  onRequestPairingCode: (phoneNumber: string) => Promise<{ code?: string | undefined; canceled?: boolean | undefined } | void>;
+  onRequestPairingCode: (phoneNumber: string) => Promise<{ code?: string | undefined; pending?: boolean | undefined; canceled?: boolean | undefined } | void>;
 }): ReactElement {
   const { message } = App.useApp();
   const [phoneNumber, setPhoneNumber] = useState(props.phoneNumber ?? '');
@@ -1236,6 +1245,10 @@ function PairingCodeRequestForm(props: {
     try {
       const result = await props.onRequestPairingCode(phoneNumber);
       if (result?.canceled) {
+        return;
+      }
+      if (result?.pending) {
+        message.info('Pairing code request accepted. The code will appear here automatically.');
         return;
       }
       setRequestedCode(result?.code ?? '');
@@ -1259,8 +1272,8 @@ function PairingCodeRequestForm(props: {
         <Button
           icon={<RefreshCw size={15} />}
           onClick={() => void requestPairingCode()}
-          loading={requesting}
-          disabled={requesting || props.disabled || !phoneNumber.trim()}
+          loading={requesting || Boolean(props.pending)}
+          disabled={requesting || props.pending || props.disabled || !phoneNumber.trim()}
         >
           Request code
         </Button>
