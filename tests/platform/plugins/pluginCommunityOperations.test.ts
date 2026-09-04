@@ -3041,10 +3041,20 @@ describe('PluginCommunityOperations', () => {
       chatDeleted: true,
       managementMarkedLeft: true,
     });
-    expect(calls).toEqual(['metadata', 'archive', 'participants', 'remove', 'leave', 'deleteChat', 'knownGroups', 'markLeft']);
+    expect(calls).toEqual([
+      'metadata',
+      'archive',
+      'participants',
+      'remove',
+      'leave',
+      'deleteChat',
+      'knownGroups',
+      'knownGroups',
+      'markLeft'
+    ]);
   });
 
-  it('marks management left after leaving even when the live group list still returns the chat', async () => {
+  it('does not mark management left while the authoritative live group list still returns the chat', async () => {
     const markLeft = vi.fn(async () => 1);
     const ops = createPluginCommunityOperations({
       db: {} as never,
@@ -3082,22 +3092,18 @@ describe('PluginCommunityOperations', () => {
       scopeId: 'scope-1',
       chatId: 'event-group@g.us'
     })).resolves.toMatchObject({
-      left: true,
+      left: false,
       chatDeleted: true,
-      managementMarkedLeft: true,
+      managementMarkedLeft: false,
       steps: expect.arrayContaining([
         expect.objectContaining({
           name: 'managementCleanup',
-          status: 'succeeded',
-          details: expect.objectContaining({
-            reason: 'bot left WhatsApp chat after dismantle flow',
-            absentFromLiveGroups: false,
-            retainedForArchiveLineage: true
-          })
+          status: 'skipped',
+          message: 'Group still appears in the authoritative WhatsApp joined-group listing.'
         })
       ])
     });
-    expect(markLeft).toHaveBeenCalledWith('event-group@g.us');
+    expect(markLeft).not.toHaveBeenCalled();
   });
 
   it('unlinks a community child group after participant removals and before leaving', async () => {
@@ -3182,7 +3188,18 @@ describe('PluginCommunityOperations', () => {
         })
       ])
     });
-    expect(calls).toEqual(['metadata', 'archive', 'participants', 'remove', 'unlink', 'leave', 'deleteChat', 'knownGroups', 'markLeft']);
+    expect(calls).toEqual([
+      'metadata',
+      'archive',
+      'participants',
+      'remove',
+      'unlink',
+      'leave',
+      'deleteChat',
+      'knownGroups',
+      'knownGroups',
+      'markLeft'
+    ]);
   });
 
   it('does not mutate group membership when archive replay fails', async () => {
