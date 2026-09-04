@@ -93,6 +93,7 @@ interface ManagedSessionLink extends ManagedProviderTarget {
   mode: 'link' | 'unlink';
   stopping: boolean;
   forgetAfterUnlinked?: boolean;
+  eventQueue?: Promise<void>;
 }
 
 interface LinkNewSessionInput {
@@ -301,6 +302,11 @@ export class OperatorConsoleWhatsAppLinkService {
         ...(input.resetAuth ? { resetAuth: true } : {}),
         ...(input.stopRunningRuntime ? { stopRunningRuntime: true } : {})
       });
+      managed = this.managed.get(sessionId);
+      if (!managed && await this.providerPairingAlreadyCompleted(sessionId, input.providerId)) {
+        await this.appendLog(sessionId, `${input.providerId} linked before a pairing code was needed.`);
+        return this.sessionState(sessionId);
+      }
       managed = this.requireManaged(sessionId);
     }
     if (managed.mode !== 'link') {
@@ -318,6 +324,10 @@ export class OperatorConsoleWhatsAppLinkService {
       throw new Error(`Pairing-code phone ${redactedPhone(input.phoneNumber)} does not match selected WhatsApp account ${redactedPhone(accountPhoneNumber)}.`);
     }
     const phoneNumber = accountPhoneNumber ?? input.phoneNumber;
+    if (await this.providerPairingAlreadyCompleted(sessionId, input.providerId)) {
+      await this.appendLog(sessionId, `${input.providerId} linked before a pairing code was needed.`);
+      return this.sessionState(sessionId);
+    }
     const requestId = randomBytes(12).toString('hex');
     const completion = this.registerPairingCodeRequest(managed.sessionId, input.providerId, requestId);
     try {
@@ -339,6 +349,13 @@ export class OperatorConsoleWhatsAppLinkService {
     } catch (error) {
       const detail = errorMessage(error);
       this.rejectPairingCodeRequest(requestId, detail);
+      if (await this.providerPairingAlreadyCompleted(sessionId, input.providerId)) {
+        await this.appendLog(
+          sessionId,
+          `Ignored obsolete ${input.providerId} pairing-code failure because the provider is already linked.`
+        );
+        return this.sessionState(sessionId);
+      }
       await this.setState(sessionId, undefined, { lastError: detail });
       throw error;
     }
@@ -678,9 +695,19 @@ export class OperatorConsoleWhatsAppLinkService {
   }
 
   private runChildTask(managed: ManagedSessionLink, eventName: string, task: () => Promise<void>): void {
-    void Promise.resolve()
+    const previous = managed.eventQueue ?? Promise.resolve();
+    managed.eventQueue = previous
+      .catch(() => undefined)
       .then(task)
-      .catch((error) => this.reportChildTaskError(managed, eventName, error));
+      .catch(async (error) => {
+        try {
+          await this.reportChildTaskError(managed, eventName, error);
+        } catch (reportError) {
+          console.error(
+            `WhatsApp linker ${eventName} error reporting failed for ${managed.sessionId}: ${errorMessage(reportError)}`
+          );
+        }
+      });
   }
 
   private async reportChildTaskError(
@@ -826,6 +853,13 @@ export class OperatorConsoleWhatsAppLinkService {
         }
         return;
       case 'pairingCodeError':
+        if (message.requestId && !this.pendingPairingCodeRequests.has(message.requestId)) {
+          await this.appendLog(
+            managed.sessionId,
+            `Ignored obsolete pairing-code failure after its request had already completed.`
+          );
+          return;
+        }
         await this.setState(managed.sessionId, undefined, { lastError: message.message });
         await this.appendLog(managed.sessionId, `Pairing code request failed: ${message.message}`);
         if (message.requestId) {
@@ -983,6 +1017,16 @@ export class OperatorConsoleWhatsAppLinkService {
               clearQr: true,
               clearPairingCode: true
             });
+          }
+          const completedPairingRequests = this.resolveSessionPairingCodeRequestsAsLinked(
+            managed.sessionId,
+            providerId
+          );
+          if (completedPairingRequests > 0) {
+            await this.appendLog(
+              managed.sessionId,
+              `${providerId} became ready before its pairing-code request completed; no pairing code was needed.`
+            );
           }
         }
         await this.appendLog(managed.sessionId, `WhatsApp session linked as ${message.botWid}.`);
@@ -1217,6 +1261,13 @@ export class OperatorConsoleWhatsAppLinkService {
     error: unknown
   ): Promise<void> {
     const detail = errorMessage(error);
+    if (await this.providerPairingAlreadyCompleted(sessionId, providerId)) {
+      await this.appendLog(
+        sessionId,
+        `Ignored obsolete ${providerId} pairing-code failure because the provider is already linked.`
+      ).catch(() => undefined);
+      return;
+    }
     await this.setState(sessionId, undefined, { lastError: detail }).catch(() => undefined);
     await this.appendLog(sessionId, `${providerId} pairing code request failed after it was accepted: ${detail}`).catch(() => undefined);
   }
@@ -1229,6 +1280,20 @@ export class OperatorConsoleWhatsAppLinkService {
     clearTimeout(pending.timeout);
     this.pendingPairingCodeRequests.delete(requestId);
     pending.resolve(code);
+  }
+
+  private resolveSessionPairingCodeRequestsAsLinked(
+    sessionId: string,
+    providerId: TransportProviderRuntimeId
+  ): number {
+    let completed = 0;
+    for (const [requestId, pending] of this.pendingPairingCodeRequests) {
+      if (pending.sessionId === sessionId && pending.providerId === providerId) {
+        this.resolvePairingCodeRequest(requestId, '');
+        completed += 1;
+      }
+    }
+    return completed;
   }
 
   private rejectPairingCodeRequest(requestId: string, message: string): void {
@@ -1247,6 +1312,33 @@ export class OperatorConsoleWhatsAppLinkService {
         this.rejectPairingCodeRequest(requestId, message);
       }
     }
+  }
+
+  private async providerPairingAlreadyCompleted(
+    sessionId: string,
+    providerId: TransportProviderRuntimeId
+  ): Promise<boolean> {
+    const session = await this.db.whatsAppSession.findUnique({
+      where: { id: sessionId },
+      select: { whatsAppAccountId: true, wid: true }
+    }).catch(() => null);
+    if (!session?.whatsAppAccountId || !session.wid) {
+      return false;
+    }
+    const link = await this.db.whatsAppProviderLink.findUnique({
+      where: {
+        whatsAppAccountId_providerId: {
+          whatsAppAccountId: session.whatsAppAccountId,
+          providerId
+        }
+      },
+      select: { status: true, linkedWid: true }
+    }).catch(() => null);
+    return Boolean(
+      link?.status === WhatsAppProviderLinkStatus.LINKED &&
+      link.linkedWid &&
+      await authoritativeAddressesMatch(this.identityAddresses, session.wid, link.linkedWid)
+    );
   }
 
   private async targetAccountForSession(

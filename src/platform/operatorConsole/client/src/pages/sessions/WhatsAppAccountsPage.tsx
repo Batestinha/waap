@@ -47,6 +47,13 @@ interface WhatsAppAccountGroup {
   runtimes: AccountRuntimeState[];
 }
 
+interface PairingCodeRequestResult {
+  code?: string | undefined;
+  pending?: boolean | undefined;
+  canceled?: boolean | undefined;
+  linked?: boolean | undefined;
+}
+
 type SocketTransportProviderId = string;
 
 const DEFAULT_PRIMARY_TRANSPORT_PROVIDER_ID = 'whatsmeow';
@@ -455,7 +462,7 @@ function SessionLinkingPanel(props: {
     providerId: LinkableTransportProviderId,
     phoneNumber: string,
     sessionActive: boolean
-  ): Promise<{ code?: string | undefined; pending?: boolean | undefined; canceled?: boolean | undefined } | void> => {
+  ): Promise<PairingCodeRequestResult | void> => {
     let stopRunningRuntime = false;
     if (!sessionActive && props.account.runningRuntimes > 0) {
       stopRunningRuntime = await confirmExternalLinkerRuntimeStop(providerId, 'request a pairing code');
@@ -479,6 +486,10 @@ function SessionLinkingPanel(props: {
     const code = result.session.pairingCode?.code;
     if (code) {
       return { code };
+    }
+    const provider = result.session.providers?.find((entry) => entry.providerId === providerId);
+    if (provider && providerIsConfirmedLinked(provider)) {
+      return { linked: true };
     }
     if (result.session.pairingCodePending) {
       return { pending: true };
@@ -620,7 +631,7 @@ function PrimaryWhatsAppLinkPanel(props: {
   onRuntimeRecovery: (action: WhatsAppAccountRecoveryAction) => Promise<void>;
   onStartLink: () => Promise<void>;
   onUnlinkProvider: () => void;
-  onRequestPairingCode: (phoneNumber: string) => Promise<{ code?: string | undefined; pending?: boolean | undefined; canceled?: boolean | undefined } | void>;
+  onRequestPairingCode: (phoneNumber: string) => Promise<PairingCodeRequestResult | void>;
 }): ReactElement {
   const linked = providerIsConfirmedLinked(props.provider);
   const providerActive = props.provider.active;
@@ -751,7 +762,7 @@ function AdditionalProvidersPanel(props: {
   onRequestPairingCode: (
     providerId: LinkableTransportProviderId,
     phoneNumber: string
-  ) => Promise<{ code?: string | undefined; pending?: boolean | undefined; canceled?: boolean | undefined } | void>;
+  ) => Promise<PairingCodeRequestResult | void>;
 }): ReactElement {
   const activeProvider = props.providers.find((provider) => provider.active);
   const linkedCount = props.providers.filter(providerIsConfirmedLinked).length;
@@ -867,7 +878,7 @@ function ActiveLinkingPanel(props: {
   phoneNumber: string | null;
   onCancelLinking: () => Promise<void>;
   onRefresh: () => void;
-  onRequestPairingCode: (phoneNumber: string) => Promise<{ code?: string | undefined; pending?: boolean | undefined; canceled?: boolean | undefined } | void>;
+  onRequestPairingCode: (phoneNumber: string) => Promise<PairingCodeRequestResult | void>;
 }): ReactElement {
   return (
     <Space direction="vertical" size="middle" className="full-width">
@@ -1233,7 +1244,7 @@ function PairingCodeRequestForm(props: {
   pending?: boolean | undefined;
   phoneNumber?: string | null | undefined;
   successMessage: string;
-  onRequestPairingCode: (phoneNumber: string) => Promise<{ code?: string | undefined; pending?: boolean | undefined; canceled?: boolean | undefined } | void>;
+  onRequestPairingCode: (phoneNumber: string) => Promise<PairingCodeRequestResult | void>;
 }): ReactElement {
   const { message } = App.useApp();
   const [phoneNumber, setPhoneNumber] = useState(props.phoneNumber ?? '');
@@ -1252,6 +1263,10 @@ function PairingCodeRequestForm(props: {
       }
       if (result?.pending) {
         message.info('Pairing code request accepted. The code will appear here automatically.');
+        return;
+      }
+      if (result?.linked) {
+        message.success('Provider linked; no pairing code was needed.');
         return;
       }
       setRequestedCode(result?.code ?? '');

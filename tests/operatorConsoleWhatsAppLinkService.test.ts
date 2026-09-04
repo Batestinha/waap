@@ -483,6 +483,86 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
     });
   });
 
+  it('treats provider readiness as success when it overtakes an in-flight pairing-code request', async () => {
+    vi.mocked(fork).mockClear();
+    const child = linkerChild();
+    vi.mocked(fork).mockReturnValueOnce(child as never);
+    const db = linkDbFixture({
+      wid: '351111111111@c.us',
+      whatsAppAccountId: 'account-a',
+      accountPhoneNumber: '351111111111',
+      accountWid: '351111111111@c.us',
+      accountIdentityId: 'identity-1'
+    });
+    const profiles = {
+      runningRuntimesForSession: vi.fn(async () => []),
+      stopBot: vi.fn(async () => undefined),
+      createBotForLinkedSession: vi.fn(async () => ({ runtimeBindingId: 'binding-a' }))
+    };
+    const service = new OperatorConsoleWhatsAppLinkService(
+      { repoRoot: process.cwd() } as never,
+      profiles as never,
+      db as never
+    );
+
+    await service.startSessionLink('session-a', {
+      providerId: 'web',
+      primaryProviderId: 'whatsmeow',
+      whatsAppAccountId: 'account-a'
+    });
+    await expect(service.requestPairingCode('session-a', {
+      providerId: 'web',
+      primaryProviderId: 'whatsmeow',
+      whatsAppAccountId: 'account-a',
+      phoneNumber: '+351 111 111 111',
+      waitForResult: false
+    })).resolves.toMatchObject({
+      session: { pairingCodePending: true }
+    });
+
+    const request = child.send.mock.calls.find(([message]) => (
+      (message as { type?: string }).type === 'requestPairingCode'
+    ))?.[0] as { requestId: string };
+    child.emit('message', {
+      type: 'ready',
+      providerId: 'web',
+      botWid: '351111111111@s.whatsapp.net',
+      identity: readyIdentityMatch('account-a', 'identity-1', '351111111111@c.us', '351111111111'),
+      displayName: 'Magnelson'
+    });
+    child.emit('message', {
+      type: 'pairingCodeError',
+      requestId: request.requestId,
+      message: 'WhatsApp page runtime is unavailable.'
+    });
+    child.emit('exit', 0, null);
+
+    await vi.waitFor(() => {
+      expect(db.providerLinks.get('account-a:web')).toMatchObject({
+        status: WhatsAppProviderLinkStatus.LINKED,
+        linkedWid: '351111111111@c.us',
+        lastError: null
+      });
+      expect(db.rows.get('session-a')).toMatchObject({
+        state: WhatsAppSessionState.READY,
+        lastError: null
+      });
+      expect(db.rows.get('session-a')?.logs).toContain(
+        'web became ready before its pairing-code request completed; no pairing code was needed.'
+      );
+      expect(db.rows.get('session-a')?.logs).toContain(
+        'Ignored obsolete pairing-code failure after its request had already completed.'
+      );
+    });
+    await expect(service.sessionState('session-a')).resolves.toMatchObject({
+      session: {
+        active: false,
+        pairingCodePending: false,
+        lastError: null
+      }
+    });
+  });
+
   it('rejects pending pairing code requests when the linker exits', async () => {
     vi.mocked(fork).mockClear();
     const child = new EventEmitter() as EventEmitter & {
