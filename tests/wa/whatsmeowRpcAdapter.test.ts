@@ -21,6 +21,7 @@ import {
 } from '../support/transportTypes';
 import {
   nativeGroupMutationRequestTimeoutMs,
+  WHATSMEOW_COMMUNITY_DEACTIVATE_REQUEST_TIMEOUT_MS,
   WHATSMEOW_GROUP_READ_REQUEST_TIMEOUT_MS,
   WhatsmeowRpcAdapter,
   whatsmeowStoreDsn
@@ -1594,6 +1595,38 @@ describe('WhatsmeowRpcAdapter', () => {
         body: JSON.stringify({ chatId: 'community@g.us' })
       })
     );
+  });
+
+  it('keeps community deactivation alive beyond the daemon IQ deadline', async () => {
+    vi.useFakeTimers();
+    let requestSignal: AbortSignal | undefined;
+    const fetchImpl = vi.fn<typeof fetch>(async (_url, init) => {
+      requestSignal = init?.signal ?? undefined;
+      return new Promise<Response>((_resolve, reject) => {
+        requestSignal?.addEventListener(
+          'abort',
+          () => reject(new Error('community deactivate request aborted')),
+          { once: true }
+        );
+      });
+    });
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    try {
+      const operation = adapter.deactivateCommunity('community@g.us');
+      const rejection = expect(operation).rejects.toThrow('community deactivate request aborted');
+      await vi.advanceTimersByTimeAsync(75_000);
+      expect(requestSignal?.aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(
+        WHATSMEOW_COMMUNITY_DEACTIVATE_REQUEST_TIMEOUT_MS - 75_000 - 1
+      );
+      expect(requestSignal?.aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      await rejection;
+      expect(requestSignal?.aborted).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('derives bounded compound RPC timeouts from every planned primitive mutation', () => {

@@ -138,6 +138,13 @@ const MAX_ARCHIVE_SHADOW_MUTATION_BATCH = 1000;
 const MEDIA_FILE_DOWNLOAD_TIMEOUT_MS = 10 * 60_000;
 const WHATSMEOW_HEALTH_REQUEST_TIMEOUT_MS = 2_000;
 export const WHATSMEOW_GROUP_READ_REQUEST_TIMEOUT_MS = 5_000;
+/**
+ * The daemon's underlying whatsmeow IQ deadline is 75 seconds. Keep the HTTP
+ * client alive beyond that boundary so the daemon can return the authoritative
+ * WhatsApp result instead of having its request context canceled at the
+ * generic 30-second RPC deadline.
+ */
+export const WHATSMEOW_COMMUNITY_DEACTIVATE_REQUEST_TIMEOUT_MS = 90_000;
 
 interface HealthResponse {
   providerId: string;
@@ -1055,7 +1062,14 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
   }
 
   async deactivateCommunity(chatId: string): Promise<void> {
-    await this.postOk('/v1/communities/deactivate', { chatId }, 'deactivateCommunity');
+    await this.request<Record<string, unknown>>(
+      'POST',
+      '/v1/communities/deactivate',
+      { chatId },
+      WHATSMEOW_COMMUNITY_DEACTIVATE_REQUEST_TIMEOUT_MS,
+      false,
+      'deactivateCommunity'
+    );
   }
 
   getGroupMetadataSnapshot(
