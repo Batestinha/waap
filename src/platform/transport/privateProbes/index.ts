@@ -692,16 +692,17 @@ export async function runPrivateProbeInPage(
           ['WAWebCommunityCreateStore', ['createCommunity', 'create']]
         ]);
       case 'community.deactivate': {
-        const current = requireAnyModuleMethod([
-          ['WAWebCommunityDeactivateJob', ['deactivateCommunity', 'deactivate', 'deleteCommunity', 'sendDeactivateCommunity']],
-          ['WAWebGroupCommunityJob', ['deactivateCommunity', 'deleteCommunity']]
-        ]);
-        if (current.status !== 'available') {
-          return current;
+        await ensureCommunityDeactivateJob(1_250);
+        const job = resolveCommunityDeactivateJob();
+        if (!job) {
+          return {
+            status: 'unsupported',
+            detail: 'WhatsApp owner-only community deactivation job is unavailable after bounded lazy-module loading.'
+          };
         }
         const widFactory = requireMethods([['WAWebWidFactory', ['createWid']]]);
         return widFactory.status === 'available'
-          ? { status: 'available', detail: current.detail }
+          ? { status: 'available', detail: `Using ${job.moduleName}.` }
           : widFactory;
       }
       case 'community.memberAddPermission.set':
@@ -869,6 +870,144 @@ export async function runPrivateProbeInPage(
     } catch {
       return undefined;
     }
+  }
+
+  type CommunityDeactivateJob = {
+    moduleName: string;
+    moduleValue: any;
+    methodName: string;
+    method: (...args: any[]) => unknown;
+    argument: 'wid' | 'parentGroup';
+  };
+
+  function resolveCommunityDeactivateJob(): CommunityDeactivateJob | undefined {
+    const candidates: Array<{
+      moduleName: string;
+      methods: Array<[string, CommunityDeactivateJob['argument']]>;
+    }> = [
+      {
+        moduleName: 'WAWebGroupCommunityJob',
+        methods: [
+          ['sendDeactivateCommunity', 'parentGroup'],
+          ['deactivateCommunity', 'wid'],
+          ['deleteCommunity', 'wid']
+        ]
+      },
+      {
+        moduleName: 'WAWebCommunityDeactivateJob',
+        methods: [
+          ['sendDeactivateCommunity', 'parentGroup'],
+          ['deactivateCommunity', 'wid'],
+          ['deactivate', 'wid'],
+          ['deleteCommunity', 'wid']
+        ]
+      }
+    ];
+    for (const candidate of candidates) {
+      const required = requireOptional(candidate.moduleName);
+      for (const moduleValue of [required, required?.default]) {
+        if (!moduleValue) {
+          continue;
+        }
+        for (const [methodName, argument] of candidate.methods) {
+          const method = moduleValue[methodName];
+          if (typeof method === 'function') {
+            return {
+              moduleName: candidate.moduleName,
+              moduleValue,
+              methodName,
+              method,
+              argument
+            };
+          }
+        }
+      }
+    }
+    return undefined;
+  }
+
+  async function ensureCommunityDeactivateJob(timeoutMs: number): Promise<boolean> {
+    if (resolveCommunityDeactivateJob()) {
+      return true;
+    }
+    const requiredBootloader = requireOptional('Bootloader');
+    const bootloader = typeof requiredBootloader?.loadModules === 'function'
+      ? requiredBootloader
+      : requiredBootloader?.default;
+    if (typeof bootloader?.loadModules !== 'function') {
+      return false;
+    }
+
+    // Current Meta-loader builds register WAWebGroupCommunityJob only after a
+    // community UI bundle is requested. Keep both the known bundle list and
+    // rename fallback bounded so capability reads cannot fan out downloads.
+    const preferredComponents = [
+      'WAWebDeactivateCommunityDrawer.react',
+      'WAWebCommunityFlow.react',
+      'WAWebNewGroupFlow.react'
+    ];
+    const componentMap = bootloader.__debug?.componentMap;
+    let components = preferredComponents;
+    if (componentMap && typeof componentMap.has === 'function' && typeof componentMap.keys === 'function') {
+      components = preferredComponents.filter((component) => componentMap.has(component));
+      if (components.length === 0) {
+        components = [];
+        for (const component of componentMap.keys()) {
+          if (components.length >= 8) {
+            break;
+          }
+          if (typeof component === 'string' && /communit/i.test(component)) {
+            components.push(component);
+          }
+        }
+      }
+    }
+
+    const startedAt = Date.now();
+    for (const component of [...new Set(components)]) {
+      const remainingMs = timeoutMs - (Date.now() - startedAt);
+      if (remainingMs <= 0) {
+        break;
+      }
+      try {
+        await bootloadPrivateProbeComponent(bootloader, component, remainingMs);
+      } catch {
+        continue;
+      }
+      if (resolveCommunityDeactivateJob()) {
+        return true;
+      }
+    }
+    return Boolean(resolveCommunityDeactivateJob());
+  }
+
+  function bootloadPrivateProbeComponent(
+    bootloader: { loadModules(components: string[], callback: () => void, context: string): unknown },
+    component: string,
+    timeoutMs: number
+  ): Promise<void> {
+    return new Promise<void>((resolve, reject) => {
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          reject(new Error(`WhatsApp component ${component} did not load before the private-probe deadline.`));
+        }
+      }, timeoutMs);
+      try {
+        bootloader.loadModules([component], () => {
+          if (!settled) {
+            settled = true;
+            clearTimeout(timer);
+            resolve();
+          }
+        }, 'WABP');
+      } catch (error) {
+        settled = true;
+        clearTimeout(timer);
+        reject(error);
+      }
+    });
   }
 
   function requireAnyModules(groups: string[][]): PrivateProbeDetection {
@@ -1441,33 +1580,24 @@ export async function runPrivateProbeInPage(
   }
 
   async function deactivateCommunityWithCurrentJob(communityJid: string): Promise<boolean> {
+    await ensureCommunityDeactivateJob(15_000);
     const widFactory = requireOptional('WAWebWidFactory');
     if (typeof widFactory?.createWid !== 'function') {
       return false;
     }
     const communityWid = widFactory.createWid(communityJid);
-    const candidates: Array<[string, string[]]> = [
-      ['WAWebCommunityDeactivateJob', ['deactivateCommunity', 'deactivate', 'deleteCommunity', 'sendDeactivateCommunity']],
-      ['WAWebGroupCommunityJob', ['deactivateCommunity', 'deleteCommunity']]
-    ];
-    for (const [moduleName, methodNames] of candidates) {
-      const moduleValue = requireOptional(moduleName);
-      if (!moduleValue) {
-        continue;
-      }
-      for (const methodName of methodNames) {
-        const method = moduleValue?.[methodName];
-        if (typeof method !== 'function') {
-          continue;
-        }
-        const result = await method.call(moduleValue, communityWid);
-        if (result === false) {
-          throw new Error('WhatsApp community deactivate operation was rejected.');
-        }
-        return true;
-      }
+    const job = resolveCommunityDeactivateJob();
+    if (!job) {
+      return false;
     }
-    return false;
+    const argument = job.argument === 'parentGroup'
+      ? { parentGroupId: communityWid }
+      : communityWid;
+    const result = await job.method.call(job.moduleValue, argument);
+    if (result === false) {
+      throw new Error('WhatsApp community deactivate operation was rejected.');
+    }
+    return true;
   }
 
   async function setCommunityMemberAddPermission(input: unknown): Promise<boolean> {

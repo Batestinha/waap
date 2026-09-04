@@ -607,7 +607,7 @@ describe('dismantleManagedGroup', () => {
     });
   });
 
-  it('does not dismantle the leftover root group when the deactivateCommunity step fails', async () => {
+  it('recovers a deactivation transport error when authoritative state already changed', async () => {
     class DeactivateFailsTransport extends MockTransportAdapter {
       override async deactivateCommunity(chatId: string): Promise<void> {
         await super.deactivateCommunity(chatId);
@@ -634,17 +634,20 @@ describe('dismantleManagedGroup', () => {
       chatId: 'community@g.us'
     })).resolves.toMatchObject({
       chatId: 'community@g.us',
-      communityDeactivated: false,
-      communityDeactivateFailed: 'deactivateCommunity unsupported',
-      left: false,
-      chatDeleted: false,
+      communityDeactivated: true,
+      left: true,
+      chatDeleted: true,
       childResults: [expect.objectContaining({
         chatId: 'child@g.us',
         left: true,
         chatDeleted: true
       })],
       steps: expect.arrayContaining([
-        expect.objectContaining({ name: 'deactivateCommunity', status: 'failed', message: 'deactivateCommunity unsupported' })
+        expect.objectContaining({
+          name: 'deactivateCommunity',
+          status: 'succeeded',
+          details: expect.objectContaining({ recoveredAfterTransportFailure: true })
+        })
       ])
     });
 
@@ -652,8 +655,53 @@ describe('dismantleManagedGroup', () => {
       'unlinkCommunityGroup:community@g.us',
       'leaveGroup:child@g.us',
       'deleteChat:child@g.us',
-      'deactivateCommunity:community@g.us'
+      'deactivateCommunity:community@g.us',
+      'leaveGroup:community@g.us',
+      'deleteChat:community@g.us'
     ]);
+  });
+
+  it('does not dismantle the leftover root when deactivation fails and WhatsApp stays active', async () => {
+    class DeactivateUnavailableTransport extends MockTransportAdapter {
+      override async deactivateCommunity(): Promise<void> {
+        throw new Error('deactivateCommunity unsupported');
+      }
+    }
+    const transport = new DeactivateUnavailableTransport(
+      'bot@mock',
+      [{ chatId: 'community@g.us', displayName: 'Community' }],
+      [],
+      {},
+      {
+        'community@g.us': {
+          chatId: 'community@g.us',
+          isCommunity: true,
+          metadataKeys: [],
+          source: 'whatsmeow.GetGroupInfo'
+        }
+      },
+      capabilities({ botIsSuperAdmin: true })
+    );
+    const leaveGroup = vi.spyOn(transport, 'leaveGroup');
+
+    await expect(dismantleCommunity({
+      transport,
+      chatId: 'community@g.us'
+    })).resolves.toMatchObject({
+      chatId: 'community@g.us',
+      communityDeactivated: false,
+      communityDeactivateFailed: 'deactivateCommunity unsupported',
+      left: false,
+      steps: expect.arrayContaining([
+        expect.objectContaining({
+          name: 'deactivateCommunity',
+          status: 'failed',
+          message: 'deactivateCommunity unsupported'
+        })
+      ])
+    });
+
+    expect(leaveGroup).not.toHaveBeenCalled();
   });
 
   it('does not trust a community deactivate acknowledgement without stable metadata evidence', async () => {

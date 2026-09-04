@@ -399,15 +399,26 @@ export async function dismantleCommunity(input: {
   let communityDeactivated = false;
   let communityDeactivateFailed: string | undefined;
   let communityDeactivateEvidence: Record<string, unknown> | undefined;
+  let communityDeactivateTransportFailed: string | undefined;
   try {
     await input.transport.deactivateCommunity(input.chatId);
+  } catch (error) {
+    communityDeactivateTransportFailed = errorMessage(error);
+  }
+  try {
     communityDeactivateEvidence = await verifyAuthoritativeCommunityDeactivation(
       input.transport,
       input.chatId
     );
+    if (communityDeactivateTransportFailed) {
+      communityDeactivateEvidence = {
+        ...communityDeactivateEvidence,
+        recoveredAfterTransportFailure: true
+      };
+    }
     communityDeactivated = true;
   } catch (error) {
-    communityDeactivateFailed = errorMessage(error);
+    communityDeactivateFailed = communityDeactivateTransportFailed ?? errorMessage(error);
   }
   steps.push({
     name: 'deactivateCommunity',

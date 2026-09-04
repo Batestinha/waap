@@ -297,6 +297,48 @@ describe('WhatsApp private probes', () => {
     expect(deprecatedCastStanza).not.toHaveBeenCalled();
   });
 
+  it('bootloads the current lazy community job and uses its object-shaped request', async () => {
+    const communityWid = { _serialized: 'community@g.us' };
+    const createWid = vi.fn(() => communityWid);
+    const sendDeactivateCommunity = vi.fn(async () => true);
+    let communityJobLoaded = false;
+    const loadModules = vi.fn((components: string[], callback: () => void) => {
+      expect(components).toEqual(['WAWebDeactivateCommunityDrawer.react']);
+      communityJobLoaded = true;
+      callback();
+    });
+
+    await withPageGlobals({
+      require: (moduleName: string) => {
+        if (moduleName === 'WAWebWidFactory') return { createWid };
+        if (moduleName === 'WAWebGroupCommunityJob') {
+          return communityJobLoaded ? { sendDeactivateCommunity } : null;
+        }
+        if (moduleName === 'Bootloader') {
+          return {
+            loadModules,
+            __debug: {
+              componentMap: new Map([['WAWebDeactivateCommunityDrawer.react', {}]])
+            }
+          };
+        }
+        throw new Error('missing ' + moduleName);
+      }
+    }, async () => {
+      await expect(detectPrivateProbe(serializingPage(), 'community.deactivate')).resolves.toMatchObject({
+        status: 'available',
+        detail: 'Using WAWebGroupCommunityJob.'
+      });
+      await expect(executePrivateProbe(serializingPage(), 'community.deactivate', {
+        communityJid: 'community@g.us'
+      })).resolves.toBeNull();
+    });
+
+    expect(loadModules).toHaveBeenCalledOnce();
+    expect(createWid).toHaveBeenCalledWith('community@g.us');
+    expect(sendDeactivateCommunity).toHaveBeenCalledWith({ parentGroupId: communityWid });
+  });
+
   it('does not substitute the legacy community-leave IQ for owner deactivation', async () => {
     const deprecatedCastStanza = vi.fn(async () => ({ tag: 'iq', attrs: {}, content: [] }));
 
