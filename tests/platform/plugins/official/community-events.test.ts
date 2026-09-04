@@ -3365,6 +3365,92 @@ describe('official.community-events', () => {
     }
   });
 
+  it('keeps a poll open and schedules close retry when config resolution loses PostgreSQL', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-07-11T00:30:00.000Z'));
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-close-config-postgres-retry-'));
+    try {
+      await migratePluginDatabases({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases,
+        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+      });
+      const registry = createPluginDatabaseRegistry({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases
+      });
+      try {
+        const db = eventsDatabase(registry);
+        const eventId = 'evt-close-config-postgres-retry';
+        insertEvent(db, eventFixture({
+          id: eventId,
+          pollWaMsgId: 'poll-close-config-postgres-retry',
+          closeAt: '2026-07-11T00:30:00.000Z'
+        }));
+        const databaseError = Object.assign(new Error(
+          "Invalid `prisma.scopeGroup.findMany()` invocation: Can't reach database server at `postgres:5432`."
+        ), { code: 'P1001' });
+        const context = eventRecoveryRuntimeContext({
+          rootDir,
+          registry,
+          overrides: {
+            configFor: vi.fn().mockRejectedValue(databaseError)
+          }
+        });
+
+        const actions = await createEventsHooks(context, { recoverJobs: false }).onPluginJob!({
+          pluginId: EVENTS_PLUGIN_ID,
+          scopeId: 'scope-1',
+          groupId: 'group-1',
+          groupWid: 'source@g.us',
+          receivedAt: new Date(),
+          jobName: EVENTS_JOBS.close,
+          payload: {
+            eventId,
+            pollGeneration: 1,
+            pollWaMsgId: 'poll-close-config-postgres-retry'
+          },
+          runAt: new Date()
+        });
+
+        expect(getEvent(db, eventId)).toMatchObject({
+          eventStatus: 'active',
+          groupLifecycleStatus: 'poll_open',
+          calendarStatus: 'included',
+          pollWaMsgId: 'poll-close-config-postgres-retry'
+        });
+        expect(getEvent(db, eventId)?.error).toBeUndefined();
+        expect(actions).toContainEqual(expect.objectContaining({
+          type: 'plugin.enqueueJob',
+          jobName: EVENTS_JOBS.close,
+          runAt: new Date('2026-07-11T00:31:00.000Z'),
+          payload: {
+            eventId,
+            pollGeneration: 1,
+            pollWaMsgId: 'poll-close-config-postgres-retry'
+          }
+        }));
+        expect(actions).toContainEqual(expect.objectContaining({
+          type: 'audit.record',
+          action: 'events.close.infrastructure_retry_scheduled'
+        }));
+        expect(db.all<{ action: string }>(
+          'SELECT action FROM event_logs WHERE event_id = ? ORDER BY created_at ASC',
+          eventId
+        )).toContainEqual({ action: 'events.close.infrastructure_retry_scheduled' });
+      } finally {
+        registry.closeAll();
+      }
+    } finally {
+      vi.useRealTimers();
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
   it('does not fail a replacement generation when stale poll readback rejects', async () => {
     const rootDir = mkdtempSync(path.join(tmpdir(), 'events-close-readback-generation-race-'));
     try {
@@ -8868,6 +8954,92 @@ describe('official.community-events', () => {
         }, expect.objectContaining({
           jobId: `${EVENTS_JOBS.close}%3Aevt-open-poll%3Astartup%3A2026-07-10T08%3A30%3A00.000Z%3A2026-07-09T00%3A00%3A00.000Z`
         }));
+      } finally {
+        registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('rearms only stranded close failures caused by retryable database outages', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-close-database-rearm-'));
+    try {
+      await migratePluginDatabases({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases,
+        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+      });
+      const registry = createPluginDatabaseRegistry({
+        rootDir,
+        whatsAppAccountId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases
+      });
+      try {
+        const db = eventsDatabase(registry);
+        const retryableEventId = 'evt-close-database-rearm';
+        const terminalEventId = 'evt-close-permanent-failure';
+        const failedAt = '2026-07-09T00:00:00.000Z';
+        insertEvent(db, eventFixture({
+          id: retryableEventId,
+          pollWaMsgId: 'poll-close-database-rearm',
+          eventStatus: 'failed',
+          groupLifecycleStatus: 'none',
+          calendarStatus: 'hidden',
+          error: "Invalid `prisma.scopeGroup.findMany()` invocation: Can't reach database server at `postgres:5432`.",
+          updatedAt: failedAt
+        }));
+        insertEvent(db, eventFixture({
+          id: terminalEventId,
+          pollWaMsgId: 'poll-close-permanent-failure',
+          eventStatus: 'failed',
+          groupLifecycleStatus: 'none',
+          calendarStatus: 'hidden',
+          error: 'Event configuration is permanently invalid.',
+          updatedAt: failedAt
+        }));
+        const queueAdd = vi.fn().mockResolvedValue(undefined);
+        const context = eventRecoveryRuntimeContext({ rootDir, registry, queueAdd });
+        const recoveredAt = new Date('2026-07-09T01:00:00.000Z');
+
+        const enqueued = await recoverEventCloseJobs(context, { now: recoveredAt });
+
+        expect(enqueued).toBe(1);
+        expect(getEvent(db, retryableEventId)).toMatchObject({
+          eventStatus: 'active',
+          groupLifecycleStatus: 'poll_open',
+          calendarStatus: 'included',
+          updatedAt: recoveredAt.toISOString()
+        });
+        expect(getEvent(db, retryableEventId)?.error).toBeUndefined();
+        expect(getEvent(db, terminalEventId)).toMatchObject({
+          eventStatus: 'failed',
+          groupLifecycleStatus: 'none',
+          calendarStatus: 'hidden',
+          error: 'Event configuration is permanently invalid.',
+          updatedAt: failedAt
+        });
+        expect(queueAdd).toHaveBeenCalledTimes(1);
+        expect(queueAdd).toHaveBeenCalledWith('plugin.job', {
+          type: 'plugin.job',
+          payload: expect.objectContaining({
+            pluginId: EVENTS_PLUGIN_ID,
+            jobName: EVENTS_JOBS.close,
+            scopeId: 'scope-1',
+            payload: {
+              eventId: retryableEventId,
+              pollGeneration: 1,
+              pollWaMsgId: 'poll-close-database-rearm'
+            }
+          })
+        }, expect.any(Object));
+        expect(db.all<{ action: string }>(
+          'SELECT action FROM event_logs WHERE event_id = ? ORDER BY created_at ASC',
+          retryableEventId
+        )).toContainEqual({ action: 'events.close.infrastructure_failure_rearmed' });
       } finally {
         registry.closeAll();
       }
