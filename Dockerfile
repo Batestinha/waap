@@ -85,7 +85,7 @@ COPY --from=whatsmeow-daemon /out/wabp-whatsmeow-daemon /usr/local/bin/wabp-what
 RUN npm run prisma:generate \
   && NODE_OPTIONS=--max-old-space-size=1024 npm run operator-console:build
 
-RUN NODE_OPTIONS=--max-old-space-size=1280 ./node_modules/.bin/tsc -p tsconfig.build.json \
+RUN NODE_OPTIONS=--max-old-space-size=1536 ./node_modules/.bin/tsc -p tsconfig.build.json \
   && test "$(id -u node)" = 1000 \
   && test "$(id -g node)" = 1000 \
   && mkdir -p /app/data/wwebjs_auth /app/data/baileys_auth /app/data/operator-console-whatsapp-web /app/data/media-storage /app/data/plugin-installations /app/data/plugin-databases /app/logs /app/tmp /app/backups \
