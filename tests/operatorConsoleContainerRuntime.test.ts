@@ -45,7 +45,20 @@ describe('operator console container runtime catalog', () => {
     );
     expect(compose).toContain(`  worker:\n    <<: *wa-bot-app\n    group_add:\n      ${supplementalGroup}`);
     expect(compose).toContain('- "${TOPOMARE_MFA_WHATSAPP_CONFIG_GID:-1000}"');
-    expect(compose.match(/TOPOMARE_MFA_WHATSAPP_CONFIG_GID/g)).toHaveLength(3);
+    expect(compose.match(/TOPOMARE_MFA_WHATSAPP_CONFIG_GID/g)).toHaveLength(4);
+  });
+
+  it('keeps receiver-only MFA files out of operator console bootstrap config', () => {
+    const compose = readFileSync(path.join(process.cwd(), 'docker-compose.yml'), 'utf8');
+    const operatorConsole = compose.slice(
+      compose.indexOf('  operator-console:'),
+      compose.indexOf('  tailscale-operator-console:')
+    );
+
+    expect(operatorConsole).toContain('      TOPOMARE_MFA_WHATSAPP_CONFIG_GID: ""');
+    expect(operatorConsole).toContain('      TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_FILE: ""');
+    expect(operatorConsole).toContain('      TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_FILE: ""');
+    expect(operatorConsole).toContain('      TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_FILE: ""');
   });
 
   it('publishes the account runtime only through an explicit loopback host listener', () => {
