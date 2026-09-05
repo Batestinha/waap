@@ -132,6 +132,31 @@ describe('official.poll-assistant ballot mapping and lifecycle', () => {
     }, target)).toThrow(/immutable option snapshot/i);
   });
 
+  it('maps transport-numbered votes for source surveys with exact stored labels', () => {
+    expect(mapPluginPollVoteToBallot({
+      voterIdentityId: 'identity-1',
+      voterWid: '111@s.whatsapp.net',
+      pollWaMsgId: 'wa-source-survey-1',
+      sourceWaMsgId: 'vote-source-1',
+      selectedOptions: [{ name: '1) Going', number: 1 }],
+      selectedOptionIds: [],
+      selectedOptionNames: ['1) Going'],
+      selectedOptionNumbers: [1],
+      interactedAt: new Date('2026-08-10T09:30:00.000Z')
+    }, {
+      roundId: 'source-survey-round-1',
+      pollWaMessageId: 'wa-source-survey-1',
+      allowMultipleAnswers: false,
+      options: [
+        { optionId: 'going', ordinal: 1, wireLabel: 'Going' },
+        { optionId: 'not-going', ordinal: 2, wireLabel: 'Not going' }
+      ]
+    })).toMatchObject({
+      voterIdentityId: 'identity-1',
+      selectedOptionIds: ['going']
+    });
+  });
+
   it('freezes one stable elector per PN/LID identity and excludes every bot alias', async () => {
     const fixture = await openDatabase(roots, registries);
     createPoll(fixture.db, createInput(relativeDefinition()));
@@ -2288,9 +2313,9 @@ describe('official.poll-assistant source survey lifecycle service', () => {
           pollWaMsgId: 'wa-source-survey-1',
           sourceWaMsgId: 'vote-source-1',
           voterWid: '111@s.whatsapp.net',
-          selectedOptions: [{ name: 'Going', number: 1 }],
+          selectedOptions: [{ name: '1) Going', number: 1 }],
           selectedOptionIds: [],
-          selectedOptionNames: ['Going'],
+          selectedOptionNames: ['1) Going'],
           selectedOptionNumbers: [1],
           interactedAt: new Date('2026-08-10T09:30:00.000Z'),
           receivedAt: new Date('2026-08-10T09:30:01.000Z')
@@ -2366,7 +2391,7 @@ describe('official.poll-assistant source survey lifecycle service', () => {
         source: 'legacy-readback-without-receipt',
         completeThrough: new Date('2026-08-10T10:00:01.000Z'),
         votes: [{
-          ...readbackVote('vote-source-1', '111@s.whatsapp.net', 'Going', 1),
+          ...readbackVote('vote-source-1', '111@s.whatsapp.net', '1) Going', 1),
           pollWaMsgId: 'wa-poll-1'
         }]
       })
