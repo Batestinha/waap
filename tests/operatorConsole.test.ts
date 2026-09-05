@@ -22,8 +22,15 @@ import { OperatorConsoleAccountRuntimeService } from '../src/platform/operatorCo
 import { ControlCatalogService } from '../src/platform/operatorConsole/controlCatalog';
 import { PluginStoreService } from '../src/platform/operatorConsole/pluginStoreService';
 import { buildOperatorConsoleOverview } from '../src/platform/operatorConsole/overviewService';
-import { whatsappSessionLocalAuthPath, loadAccountRuntimeSettings, normalizeCreateAccountRuntimeInput } from '../src/platform/operatorConsole/envFile';
+import {
+  loadAccountRuntimeSettings,
+  loadOperatorConsoleSelectedEnv,
+  normalizeCreateAccountRuntimeInput,
+  TOPOMARE_MFA_RUNTIME_DEPLOYMENT_KEYS,
+  whatsappSessionLocalAuthPath
+} from '../src/platform/operatorConsole/envFile';
 import { AccountManager } from '../src/platform/governance/accounts/accountManager';
+import { loadRuntimeEnv } from '../src/platform/config/env';
 import { PermissionManager } from '../src/platform/governance/permissions/permissionManager';
 import { OwnerManager } from '../src/platform/governance/owners/ownerManager';
 import { ScopeManager } from '../src/platform/governance/scopes/scopeManager';
@@ -76,6 +83,41 @@ describe('operator console', () => {
   it('defaults to loopback and allows private-interface binds with always-on auth', () => {
     expect(() => assertAllowedBind({ host: '127.0.0.1' })).not.toThrow();
     expect(() => assertAllowedBind({ host: '192.168.10.20' })).not.toThrow();
+  });
+
+  it('loads a selected runtime descriptor without inheriting receiver-only MFA configuration', () => {
+    const repoRoot = makeTempDir();
+    writeFileSync(path.join(repoRoot, '.env.bot-a'), [
+      'DATABASE_URL=postgresql://user:pass@postgres:5432/wa_bot',
+      'TOPOMARE_MFA_WHATSAPP_CONFIG_GID=1002',
+      'TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_HOST_FILE=/host/mfa/bearer-token',
+      'TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_HOST_FILE=/host/mfa/fingerprint-key',
+      'TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_HOST_FILE=/host/mfa/runtime-receipt.json',
+      'TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_FILE=/run/wabp-topomare-mfa/bearer-token',
+      'TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_FILE=/run/wabp-topomare-mfa/fingerprint-key',
+      'TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_FILE=/run/wabp-topomare-mfa/runtime-receipt.json',
+      'TOPOMARE_MFA_WHATSAPP_RECIPIENT_LIMIT=7',
+      'TOPOMARE_MFA_WHATSAPP_ACCOUNT_LIMIT=70',
+      'TOPOMARE_MFA_WHATSAPP_RATE_WINDOW_SECONDS=700',
+      'TOPOMARE_MFA_WHATSAPP_SEND_TIMEOUT_MS=2700'
+    ].join('\n'));
+    const env: NodeJS.ProcessEnv = {
+      BOT_ENV_FILE: '.env.bot-a',
+      TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_FILE: '/inherited/receiver-secret'
+    };
+
+    loadOperatorConsoleSelectedEnv(repoRoot, env);
+    const reloadedEnv = loadRuntimeEnv(env, repoRoot).env;
+
+    expect(env.DATABASE_URL).toBe('postgresql://user:pass@postgres:5432/wa_bot');
+    for (const key of TOPOMARE_MFA_RUNTIME_DEPLOYMENT_KEYS) {
+      expect(reloadedEnv[key]).not.toContain('/host/mfa/');
+      expect(reloadedEnv[key]).not.toContain('/run/wabp-topomare-mfa/');
+      expect(reloadedEnv[key]).not.toBe('1002');
+    }
+    expect(reloadedEnv.TOPOMARE_MFA_WHATSAPP_CONFIG_GID).toBe('');
+    expect(reloadedEnv.TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_FILE).toBe('');
+    expect(reloadedEnv.TOPOMARE_MFA_WHATSAPP_RECIPIENT_LIMIT).toBe('5');
   });
 
   it('refuses broad remote binds unless explicitly allowed', () => {

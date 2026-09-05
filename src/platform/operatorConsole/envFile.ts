@@ -33,6 +33,20 @@ export const TOPOMARE_MFA_RUNTIME_DEPLOYMENT_KEYS = [
   'TOPOMARE_MFA_WHATSAPP_SEND_TIMEOUT_MS'
 ] as const;
 
+const OPERATOR_CONSOLE_MFA_ENV_SHADOWS = {
+  TOPOMARE_MFA_WHATSAPP_CONFIG_GID: '',
+  TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_HOST_FILE: '',
+  TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_HOST_FILE: '',
+  TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_HOST_FILE: '',
+  TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_FILE: '',
+  TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_FILE: '',
+  TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_FILE: '',
+  TOPOMARE_MFA_WHATSAPP_RECIPIENT_LIMIT: '5',
+  TOPOMARE_MFA_WHATSAPP_ACCOUNT_LIMIT: '60',
+  TOPOMARE_MFA_WHATSAPP_RATE_WINDOW_SECONDS: '600',
+  TOPOMARE_MFA_WHATSAPP_SEND_TIMEOUT_MS: '2500'
+} as const satisfies Record<(typeof TOPOMARE_MFA_RUNTIME_DEPLOYMENT_KEYS)[number], string>;
+
 export const EDITABLE_ENV_KEYS = [
   'BOT_ENV_FILE',
   'COMPOSE_INFRA_MODE',
@@ -69,19 +83,49 @@ export function resolveEnvPath(repoRoot: string, env: NodeJS.ProcessEnv = proces
   return path.resolve(repoRoot, selectedBotEnvFile(env));
 }
 
-export function loadSelectedEnv(repoRoot: string, env: NodeJS.ProcessEnv = process.env): {
+export function loadSelectedEnv(
+  repoRoot: string,
+  env: NodeJS.ProcessEnv = process.env,
+  options: { excludedKeys?: readonly string[] } = {}
+): {
   env: NodeJS.ProcessEnv;
   envFile: string;
   envPath: string;
 } {
   const envFile = selectedBotEnvFile(env);
   const envPath = resolveEnvPath(repoRoot, env);
+  const loadedEnv: NodeJS.ProcessEnv = {};
   dotenv.config({
     path: envPath,
-    processEnv: env,
+    processEnv: loadedEnv,
     quiet: true
   });
+  const excludedKeys = new Set(options.excludedKeys ?? []);
+  for (const [key, value] of Object.entries(loadedEnv)) {
+    if (!excludedKeys.has(key) && env[key] === undefined) {
+      env[key] = value;
+    }
+  }
   return { env, envFile, envPath };
+}
+
+/**
+ * Load the selected managed-runtime descriptor without making the operator
+ * console process an MFA receiver. Runtime launch configuration is read from
+ * the descriptor explicitly by OperatorConsoleAccountRuntimeService.
+ */
+export function loadOperatorConsoleSelectedEnv(
+  repoRoot: string,
+  env: NodeJS.ProcessEnv = process.env
+): ReturnType<typeof loadSelectedEnv> {
+  for (const key of TOPOMARE_MFA_RUNTIME_DEPLOYMENT_KEYS) {
+    delete env[key];
+  }
+  const loaded = loadSelectedEnv(repoRoot, env, {
+    excludedKeys: TOPOMARE_MFA_RUNTIME_DEPLOYMENT_KEYS
+  });
+  Object.assign(env, OPERATOR_CONSOLE_MFA_ENV_SHADOWS);
+  return loaded;
 }
 
 export function listBotEnvFiles(repoRoot: string): string[] {

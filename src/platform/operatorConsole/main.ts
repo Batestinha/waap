@@ -5,7 +5,6 @@ import { OperatorConsoleOperationsService } from './operationsService';
 import { createOperatorConsoleServer } from './server';
 import { OperatorConsoleModuleRegistry } from './moduleRegistry';
 import { createDefaultOperatorConsoleModules } from './defaultModules';
-import { loadSelectedEnv } from './envFile';
 import { TailscaleAccessService } from './tailscaleAccess';
 import { OperatorConsoleWhatsAppLinkService } from './whatsappLinkService';
 import { OperatorConsoleWhatsAppWebSessionService } from './whatsappWebSessionService';
@@ -14,7 +13,6 @@ import { assertContainerRuntime } from '../runtime/containerRuntime';
 
 async function main(): Promise<void> {
   const repoRoot = process.cwd();
-  loadSelectedEnv(repoRoot, process.env);
   assertContainerRuntime('Operator console', 'docker compose up operator-console');
   const config = loadOperatorConsoleConfig({ repoRoot, env: process.env });
   const auth = new OperatorConsoleAuth(config);
