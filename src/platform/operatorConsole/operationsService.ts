@@ -139,6 +139,7 @@ import {
 import { calendarPublicationTarget, type CalendarPublicationOutcome } from '../../plugins/official/community-events/calendarPublication';
 import { eventsCalendarSubscriptionUrl } from '../../plugins/official/community-events/calendarSubscription';
 import { eventCalendarHintReplayResultSchema } from '../../plugins/official/community-events/operatorActions';
+import { eventAttendanceVotesFromSnapshot } from '../../plugins/official/community-events/attendanceLifecycle';
 import { scopeCalendarPath } from '../../plugins/official/community-events/ics';
 import {
   assertScopeEventCalendarOwnershipResolved,
@@ -3592,7 +3593,7 @@ export class OperatorConsoleOperationsService {
       const db = eventsDatabase(registry);
       const warnings: string[] = [];
       let events: StoredEventRecord[] = [];
-      let votesByEvent = new Map<string, StoredEventVote[]>();
+      let votesByEvent = new Map<string, EventVoteSummarySelection[]>();
       try {
         events = listScopeEvents(db, scopeId);
       } catch (error) {
@@ -3603,7 +3604,13 @@ export class OperatorConsoleOperationsService {
       }
       if (events.length) {
         try {
-          votesByEvent = new Map(events.map((event) => [event.id, listVotes(db, event.id)]));
+          votesByEvent = new Map(events.map((event) => [
+            event.id,
+            event.attendanceLifecycle?.owner === 'poll_assistant'
+              && event.attendanceLifecycle.snapshot
+              ? eventAttendanceVotesFromSnapshot(event, event.attendanceLifecycle.snapshot)
+              : listVotes(db, event.id)
+          ]));
         } catch (error) {
           if (!isMissingPluginDatabaseTable(error)) {
             throw error;
@@ -5440,7 +5447,7 @@ function calendarEventsOrEmpty(
 
 function officialEventsScopeEventSummary(
   event: StoredEventRecord,
-  votes: StoredEventVote[],
+  votes: EventVoteSummarySelection[],
   artifacts: ReturnType<typeof listEventAnnouncementMessages>
 ): OfficialEventsScopeEventSummary {
   const attendanceOptionIds = new Set(event.pollOptions
@@ -5500,6 +5507,8 @@ function officialEventsScopeEventSummary(
     }
   };
 }
+
+type EventVoteSummarySelection = Pick<StoredEventVote, 'selectedOptionIds'>;
 
 async function calendarFileUpdatedAt(
   appConfig: AppConfig,

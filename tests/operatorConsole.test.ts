@@ -46,7 +46,12 @@ import {
   DEFAULT_EVENT_WEATHER_TEMPLATE,
   parseEventsConfig
 } from '../src/plugins/official/community-events/config';
+import {
+  eventAttendanceLifecycleRequest,
+  eventAttendanceSnapshotSha256
+} from '../src/plugins/official/community-events/attendanceLifecycle';
 import { EVENTS_PLUGIN_ID, eventsDatabases } from '../src/plugins/official/community-events/manifest';
+import type { PollAssistantLifecycleSnapshot } from '../src/plugins/official/poll-assistant/lifecycleServiceApi';
 import {
   eventsDatabase,
   getEvent,
@@ -3056,6 +3061,122 @@ describe('operator console', () => {
           label: 'Available child group'
         }
       ]
+    });
+  });
+
+  it('reports Poll Assistant attendance snapshots in Community Events vote counts', async () => {
+    const repoRoot = makeTempDir();
+    await migratePluginDatabases({
+      rootDir: repoRoot,
+      whatsAppAccountId: 'account-1',
+      pluginId: EVENTS_PLUGIN_ID,
+      declarations: eventsDatabases,
+      packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+    });
+    const event = operatorCalendarEventFixture({
+      id: 'evt-poll-assistant-summary',
+      groupLifecycleStatus: 'poll_closed',
+      pollGeneration: 1,
+      closedAt: '2026-07-11T00:31:00.000Z',
+      pollOptions: [
+        { id: 'going', label: 'Going', responseClassId: 'attending' },
+        { id: 'ride', label: 'Needs a ride', responseClassId: 'not_attending' }
+      ],
+      responseClasses: [
+        { id: 'attending', label: 'Attending', includeInEventGroup: true, includeInAttendanceCount: true },
+        { id: 'not_attending', label: 'Not attending', includeInEventGroup: false, includeInAttendanceCount: false }
+      ]
+    });
+    const request = eventAttendanceLifecycleRequest({
+      eventId: event.id,
+      generation: 1,
+      groupWid: event.groupWid!,
+      question: event.pollQuestion!,
+      options: event.pollOptions,
+      allowMultipleAnswers: false,
+      closeAt: event.closeAt
+    });
+    const snapshot: PollAssistantLifecycleSnapshot = {
+      schemaVersion: 1,
+      sourcePluginId: EVENTS_PLUGIN_ID,
+      sourceIdempotencyKey: request.sourceIdempotencyKey,
+      groupWid: event.groupWid!,
+      pollId: request.definition.id,
+      roundId: 'round-poll-assistant-summary',
+      pollWaMessageId: event.pollWaMsgId!,
+      cutoffAt: event.closeAt,
+      finalizedAt: '2026-07-11T00:31:00.000Z',
+      ballots: [
+        {
+          voterIdentityId: 'identity-one',
+          voterWid: 'one@c.us',
+          selectedOptionIds: ['going'],
+          sourceWaMessageId: 'vote-one',
+          interactedAt: '2026-07-10T20:00:00.000Z',
+          receivedAt: '2026-07-10T20:00:01.000Z'
+        },
+        {
+          voterIdentityId: 'identity-two',
+          voterWid: 'two@c.us',
+          selectedOptionIds: ['ride'],
+          sourceWaMessageId: 'vote-two',
+          interactedAt: '2026-07-10T20:01:00.000Z',
+          receivedAt: '2026-07-10T20:01:01.000Z'
+        }
+      ]
+    };
+    const registry = createPluginDatabaseRegistry({
+      rootDir: repoRoot,
+      whatsAppAccountId: 'account-1',
+      pluginId: EVENTS_PLUGIN_ID,
+      declarations: eventsDatabases
+    });
+    try {
+      insertEvent(eventsDatabase(registry), {
+        ...event,
+        attendanceLifecycle: {
+          owner: 'poll_assistant',
+          generation: 1,
+          sourceIdempotencyKey: request.sourceIdempotencyKey,
+          request,
+          pollId: snapshot.pollId,
+          roundId: snapshot.roundId,
+          snapshotSha256: eventAttendanceSnapshotSha256(snapshot),
+          snapshot,
+          finalizedAt: snapshot.finalizedAt
+        }
+      });
+    } finally {
+      registry.closeAll();
+    }
+
+    const eventsConfig = parseEventsConfig({ enabled: true, timezone: 'UTC' });
+    vi.spyOn(PluginStoreService.prototype, 'createPluginManager').mockResolvedValue({
+      resolveConfig: vi.fn(async () => ({ config: eventsConfig }))
+    } as never);
+    const operations = new OperatorConsoleOperationsService({
+      ...runtimeBindingDb({
+        runtimeBindingId: 'runtime-1',
+        whatsAppSessionId: 'session-1',
+        whatsAppAccountId: 'account-1',
+        envFile: null
+      }),
+      scope: { findFirst: vi.fn(async () => ({ id: 'scope-1' })) }
+    } as never, appConfig({
+      WHATSAPP_ACCOUNT_ID: 'operator-console',
+      PLUGIN_DATABASE_DIR: repoRoot
+    }), repoRoot, { identityAddresses: operatorConsoleIdentityAddresses() });
+
+    await expect(operations.officialEventsForScope({
+      scopeId: 'scope-1',
+      runtimeBindingId: 'runtime-1'
+    })).resolves.toMatchObject({
+      events: [{
+        id: event.id,
+        groupLifecycleStatus: 'poll_closed',
+        voteCount: 2,
+        attendanceCount: 1
+      }]
     });
   });
 
