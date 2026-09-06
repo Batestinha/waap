@@ -132,6 +132,26 @@ if "config" in remaining:
         "TAILSCALE_OPERATOR_START_ON_BOOT": "false",
         "TAILSCALE_OPERATOR_RESTART_POLICY": "no",
     }
+    operator_volumes = [
+        {"type": "volume", "source": "app-logs", "target": "/app/logs"},
+        {"type": "bind", "source": "/var/run/docker.sock", "target": "/var/run/docker.sock"},
+    ]
+    if os.environ.get("FAKE_OPERATOR_RUNTIME_SELECTION"):
+        operator_environment.update({
+            name: value for name, value in os.environ.items()
+            if name.startswith("WABP_RUNTIME_")
+        })
+        operator_environment.update({
+            "BOT_ENV_FILE": os.environ["BOT_ENV_FILE"],
+            "PIWIGO_WABP_CONFIG_GID": os.environ["PIWIGO_WABP_CONFIG_GID"],
+            "WABP_OPERATOR_RUNTIME_DESCRIPTOR_FILE":
+                os.environ["WABP_OPERATOR_RUNTIME_DESCRIPTOR_FILE"],
+        })
+        operator_volumes.append({
+            "type": "bind",
+            "source": os.environ["WABP_OPERATOR_RUNTIME_DESCRIPTOR_FILE"],
+            "target": "/app/" + os.environ["BOT_ENV_FILE"],
+        })
     bot_environment = dict(release_environment)
     bot_volumes = []
     if account_render:
@@ -177,10 +197,7 @@ if "config" in remaining:
             "group_add": [${JSON.stringify(piwigoConfigGid)}, ${JSON.stringify(dockerSocketGid)}],
             "cap_drop": ["ALL"],
             "security_opt": ["label=disable", "no-new-privileges:true"],
-            "volumes": [
-                {"type": "volume", "source": "app-logs", "target": "/app/logs"},
-                {"type": "bind", "source": "/var/run/docker.sock", "target": "/var/run/docker.sock"},
-            ],
+            "volumes": operator_volumes,
         },
         "tailscale-operator-console": {"image": ${JSON.stringify(externalRefs.tailscale)}, "pull_policy": "never"},
         "worker": {"image": application, "environment": release_environment, "pull_policy": "never"},
@@ -282,7 +299,7 @@ if account_render and remaining[:9] == [
     print(json.dumps({**result_body, "resultSha256": result_sha}, sort_keys=True, separators=(",", ":")))
     raise SystemExit(0)
 if "up" in remaining:
-    print(json.dumps({
+    result = {
         "application": os.environ["WABP_APPLICATION_IMAGE"],
         "operatorConsole": os.environ["WABP_OPERATOR_CONSOLE_IMAGE"],
         "manifestSha256": os.environ["WABP_RELEASE_IMAGE_MANIFEST_SHA256"],
@@ -290,7 +307,12 @@ if "up" in remaining:
         "managedRuntimeLaunchMode": os.environ["WABP_MANAGED_RUNTIME_LAUNCH_MODE"],
         "sourceCommit": os.environ["WABP_RELEASE_SOURCE_COMMIT"],
         "arguments": remaining,
-    }, sort_keys=True))
+    }
+    if os.environ.get("WABP_RUNTIME_TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_HOST_FILE"):
+        result["receiptHostFile"] = os.environ[
+            "WABP_RUNTIME_TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_HOST_FILE"
+        ]
+    print(json.dumps(result, sort_keys=True))
     raise SystemExit(0)
 if remaining in (
     ["stop", "tailscale-operator-console", "operator-console"],
@@ -528,6 +550,156 @@ test('controls only the operator-console plane through the attested release', as
   }
 });
 
+test('self-corrects a stale selected MFA receipt before console launch', async (t) => {
+  const f = await fixture();
+  t.after(() => rm(f.root, { recursive: true, force: true }));
+  const configGid = String(process.getgid?.() ?? 1_000);
+  const piwigoGid = configGid === '1001' ? '1002' : '1001';
+  const descriptorPath = path.join(f.root, 'selected-runtime.env');
+  const envPath = path.join(f.repo, '.env.bot-account-a');
+  const receiptDirectory = path.join(f.root, 'receipts');
+  const staleReceiptPath = path.join(
+    receiptDirectory,
+    'mfa-sender-runtime-release.stale.json'
+  );
+  const validReceiptPath = path.join(
+    receiptDirectory,
+    'mfa-sender-runtime-release.current.json'
+  );
+  const bearerPath = path.join(f.root, 'receiver-bearer');
+  const fingerprintPath = path.join(f.root, 'receiver-fingerprint');
+  const piwigoPath = path.join(f.root, 'piwigo');
+  await Promise.all([
+    mkdir(receiptDirectory),
+    mkdir(piwigoPath),
+    writeFile(
+      bearerPath,
+      'dedicated_receiver_bearer_abcdefghijklmnopqrstuvwxyz',
+      { mode: 0o440 }
+    ),
+    writeFile(
+      fingerprintPath,
+      'stable_fingerprint_key_abcdefghijklmnopqrstuvwxyz',
+      { mode: 0o440 }
+    )
+  ]);
+  await Promise.all([chmod(bearerPath, 0o440), chmod(fingerprintPath, 0o440)]);
+  const descriptor = [
+    'BOT_ENV_FILE=.env.bot-account-a',
+    'WHATSAPP_SESSION_ID=session-a',
+    'RUNTIME_BINDING_ID=binding-a',
+    'WHATSAPP_ACCOUNT_ID=account-a',
+    'APP_PORT=3220',
+    'ACCOUNT_RUNTIME_HOST_PORT=3220',
+    'APP_BASE_URL=http://wabp-binding-a-bot:3220',
+    'WABP_BOT_NETWORK_ALIAS=wabp-binding-a-bot',
+    'BOT_INTERNAL_ADMIN_TOKEN=',
+    'BOT_INTERNAL_ADMIN_TOKEN_FILE=/run/operator/admin-token',
+    'PIWIGO_WABP_CONFIG_DIR=/run/piwigo-wabp',
+    `PIWIGO_WABP_CONFIG_GID=${piwigoGid}`,
+    ''
+  ].join('\n');
+  await writeFile(descriptorPath, descriptor, { mode: 0o600 });
+  await chmod(descriptorPath, 0o600);
+  const accountEnv = [
+    'COMPOSE_INFRA_MODE=external',
+    'WHATSAPP_SESSION_ID=session-a',
+    'RUNTIME_BINDING_ID=binding-a',
+    'WHATSAPP_ACCOUNT_ID=account-a',
+    'APP_PORT=3220',
+    'ACCOUNT_RUNTIME_HOST_PORT=3220',
+    'WABP_BOT_NETWORK_ALIAS=wabp-binding-a-bot',
+    'APP_BASE_URL=http://wabp-binding-a-bot:3220',
+    'DATABASE_URL=postgresql://wa_bot:secret@wabp-shared-postgres:5432/wa_bot',
+    'REDIS_URL=redis://wabp-shared-redis:6379',
+    `PIWIGO_WABP_CONFIG_DIR=${piwigoPath}`,
+    `PIWIGO_WABP_CONFIG_GID=${piwigoGid}`,
+    `TOPOMARE_MFA_WHATSAPP_CONFIG_GID=${configGid}`,
+    `TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_HOST_FILE=${bearerPath}`,
+    `TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_HOST_FILE=${fingerprintPath}`,
+    `TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_HOST_FILE=${validReceiptPath}`,
+    'TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_FILE=/run/wabp-topomare-mfa/bearer-token',
+    'TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_FILE=/run/wabp-topomare-mfa/fingerprint-key',
+    'TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_FILE=/run/wabp-topomare-mfa/runtime-release-receipt.json',
+    'TOPOMARE_MFA_WHATSAPP_RECIPIENT_LIMIT=5',
+    'TOPOMARE_MFA_WHATSAPP_ACCOUNT_LIMIT=60',
+    'TOPOMARE_MFA_WHATSAPP_RATE_WINDOW_SECONDS=600',
+    'TOPOMARE_MFA_WHATSAPP_SEND_TIMEOUT_MS=2500',
+    ''
+  ].join('\n');
+  await writeFile(envPath, accountEnv, { mode: 0o600 });
+  await chmod(envPath, 0o600);
+  const selectionEnvironment = {
+    FAKE_OPERATOR_RUNTIME_SELECTION: '1',
+    BOT_ENV_FILE: '.env.bot-account-a',
+    PIWIGO_WABP_CONFIG_GID: piwigoGid,
+    WABP_OPERATOR_RUNTIME_DESCRIPTOR_FILE: descriptorPath,
+    WABP_RUNTIME_PIWIGO_WABP_CONFIG_DIR: piwigoPath,
+    WABP_RUNTIME_TOPOMARE_MFA_WHATSAPP_CONFIG_GID: configGid,
+    WABP_RUNTIME_TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_HOST_FILE: bearerPath,
+    WABP_RUNTIME_TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_HOST_FILE: fingerprintPath,
+    WABP_RUNTIME_TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_HOST_FILE: staleReceiptPath,
+    WABP_RUNTIME_TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_FILE:
+      '/run/wabp-topomare-mfa/bearer-token',
+    WABP_RUNTIME_TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_FILE:
+      '/run/wabp-topomare-mfa/fingerprint-key',
+    WABP_RUNTIME_TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_FILE:
+      '/run/wabp-topomare-mfa/runtime-release-receipt.json',
+    WABP_RUNTIME_TOPOMARE_MFA_WHATSAPP_RECIPIENT_LIMIT: '5',
+    WABP_RUNTIME_TOPOMARE_MFA_WHATSAPP_ACCOUNT_LIMIT: '60',
+    WABP_RUNTIME_TOPOMARE_MFA_WHATSAPP_RATE_WINDOW_SECONDS: '600',
+    WABP_RUNTIME_TOPOMARE_MFA_WHATSAPP_SEND_TIMEOUT_MS: '2500'
+  };
+  const recorded = invoke(
+    f,
+    recordArgs(f, 'local-rehearsal', imageId),
+    selectionEnvironment
+  );
+  assert.equal(recorded.status, 0, recorded.stderr);
+  const detachedDigest = JSON.parse(recorded.stdout).manifestSha256;
+  const receipt = invoke(f, [
+    'mfa-receipt',
+    '--manifest', f.manifest,
+    '--manifest-sha256', detachedDigest,
+    '--mode', 'local-rehearsal',
+    '--repo-root', f.repo,
+    '--env-file', '.env.bot-account-a',
+    '--delivery-url',
+    'https://mfa-delivery.internal.topomare.de/v1/whatsapp/topomare-login-otp',
+    '--release-id', 'wabp-current-release',
+    '--version', '7.4.2',
+    '--generated-at', '2026-09-06T09:00:00.000Z',
+    '--output', validReceiptPath
+  ], selectionEnvironment);
+  assert.equal(receipt.status, 0, receipt.stderr);
+  const stale = JSON.parse(await readFile(validReceiptPath, 'utf8'));
+  stale.sourceCommit = 'f'.repeat(40);
+  const { receiptSha256: _oldDigest, ...staleBody } = stale;
+  stale.receiptSha256 = canonicalSha256(staleBody);
+  await writeFile(staleReceiptPath, `${JSON.stringify(stale, null, 2)}\n`, {
+    mode: 0o440
+  });
+  await chmod(staleReceiptPath, 0o440);
+
+  const started = invoke(
+    f,
+    consoleRunArgs(f, detachedDigest, 'start'),
+    selectionEnvironment
+  );
+  assert.equal(started.status, 0, started.stderr);
+  assert.equal(JSON.parse(started.stdout).receiptHostFile, validReceiptPath);
+  assert.match(started.stderr, /Validated Topomare MFA receipt selection/u);
+
+  await rm(validReceiptPath);
+  const missing = invoke(
+    f,
+    consoleRunArgs(f, detachedDigest, 'start'),
+    selectionEnvironment
+  );
+  assert.notEqual(missing.status, 0);
+  assert.match(missing.stderr, /No protected Topomare MFA receipt binds/iu);
+});
+
 test('the host unit groups the Topomare adapter with only the WABP console plane', async () => {
   const adapterUnit = await readFile(
     path.join(sourceRoot, 'ops/release/topomare-operator-console.service'),
@@ -544,7 +716,9 @@ test('the host unit groups the Topomare adapter with only the WABP console plane
   assert.match(adapterUnit, /Requires=topomare-wabp-console-runtime\.service/u);
   assert.match(adapterUnit, /After=topomare-wabp-console-runtime\.service/u);
   assert.match(consoleUnit, /PartOf=topomare-operator-console\.service/u);
-  assert.match(helper, /image_manifest\.py" console-run/u);
+  assert.match(helper, /\/usr\/local\/libexec\/topomare\/wabp-image-manifest/u);
+  assert.match(helper, /0:0:755/u);
+  assert.match(helper, /"\$release_tool" console-run/u);
   assert.doesNotMatch(helper, /account-run/u);
 });
 

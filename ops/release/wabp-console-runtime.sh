@@ -6,12 +6,21 @@ export PATH
 unset BASH_ENV CDPATH DOCKER_CONTEXT DOCKER_HOST DOCKER_CONFIG COMPOSE_FILE COMPOSE_PROFILES
 
 readonly config_file=/etc/topomare/wabp-console-lifecycle.env
+readonly release_tool=/usr/local/libexec/topomare/wabp-image-manifest
 [[ -f "$config_file" && ! -L "$config_file" ]] || {
   printf 'error: WABP console lifecycle configuration is unavailable\n' >&2
   exit 69
 }
 [[ "$(stat -c '%u:%g:%a' -- "$config_file")" == '0:0:600' ]] || {
   printf 'error: WABP console lifecycle configuration must be root-owned mode 0600\n' >&2
+  exit 78
+}
+[[ -f "$release_tool" && ! -L "$release_tool" ]] || {
+  printf 'error: WABP release lifecycle tool is unavailable\n' >&2
+  exit 69
+}
+[[ "$(stat -c '%u:%g:%a' -- "$release_tool")" == '0:0:755' ]] || {
+  printf 'error: WABP release lifecycle tool must be root-owned mode 0755\n' >&2
   exit 78
 }
 # shellcheck disable=SC1090
@@ -45,7 +54,7 @@ export GIT_CONFIG_KEY_0=safe.directory
 export GIT_CONFIG_VALUE_0="$WABP_CONSOLE_REPO_ROOT"
 
 run_release() {
-  python3 "$WABP_CONSOLE_REPO_ROOT/ops/release/image_manifest.py" console-run \
+  python3 "$release_tool" console-run \
     --mode "$WABP_CONSOLE_RELEASE_MODE" \
     --manifest "$WABP_CONSOLE_RELEASE_MANIFEST" \
     --manifest-sha256 "$WABP_CONSOLE_RELEASE_MANIFEST_SHA256" \

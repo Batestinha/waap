@@ -52,6 +52,23 @@ MFA_RUNTIME_CONFIG_PLAN_HOST_ROOT = Path(
 MFA_RUNTIME_CONFIG_PLAN_NAME_RE = re.compile(
     r"^[A-Za-z0-9][A-Za-z0-9._-]{2,127}\.json$"
 )
+MFA_RUNTIME_RECEIPT_PRODUCTION_ROOT = Path("/srv/topomare-private/wabp")
+MFA_RUNTIME_RECEIPT_NAME_RE = re.compile(
+    r"^mfa-sender-runtime-release(?:[A-Za-z0-9._-]*)\.json$"
+)
+TOPOMARE_MFA_RUNTIME_DEPLOYMENT_KEYS = (
+    "TOPOMARE_MFA_WHATSAPP_CONFIG_GID",
+    "TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_HOST_FILE",
+    "TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_HOST_FILE",
+    "TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_HOST_FILE",
+    "TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_FILE",
+    "TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_FILE",
+    "TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_FILE",
+    "TOPOMARE_MFA_WHATSAPP_RECIPIENT_LIMIT",
+    "TOPOMARE_MFA_WHATSAPP_ACCOUNT_LIMIT",
+    "TOPOMARE_MFA_WHATSAPP_RATE_WINDOW_SECONDS",
+    "TOPOMARE_MFA_WHATSAPP_SEND_TIMEOUT_MS",
+)
 PIWIGO_GALLERY_BOUNDARY_PATH = Path(
     "src/plugins/official/piwigo-gallery/upload-only-boundary.v1.json"
 )
@@ -682,6 +699,10 @@ def parse_account_env(path_value: Path) -> dict[str, str]:
         text = path_value.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as error:
         fail(f"Cannot read UTF-8 account runtime env file {path_value}: {error}")
+    return parse_account_env_text(text, str(path_value))
+
+
+def parse_account_env_text(text: str, label: str) -> dict[str, str]:
     values: dict[str, str] = {}
     assignment = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$")
     for line_number, line in enumerate(text.splitlines(), start=1):
@@ -690,7 +711,7 @@ def parse_account_env(path_value: Path) -> dict[str, str]:
         match = assignment.fullmatch(line)
         if match is None:
             fail(
-                f"Account runtime env file {path_value.name}:{line_number} "
+                f"Account runtime env file {label}:{line_number} "
                 "must contain one literal KEY=VALUE assignment."
             )
         name, raw_value = match.groups()
@@ -719,6 +740,58 @@ def parse_account_env(path_value: Path) -> dict[str, str]:
             fail(f"Account runtime env file may not define {reason} variable {name}.")
         values[name] = value
     return values
+
+
+def read_stable_private_runtime_descriptor(path_value: Path) -> dict[str, str]:
+    raw_path = str(path_value)
+    if not path_value.is_absolute() or os.path.normpath(raw_path) != raw_path:
+        fail("WABP operator runtime descriptor must use one exact absolute path.")
+    descriptor: int | None = None
+    try:
+        path_metadata = path_value.lstat()
+        descriptor = os.open(
+            path_value,
+            os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0),
+        )
+        before = os.fstat(descriptor)
+        if (
+            before.st_dev != path_metadata.st_dev
+            or before.st_ino != path_metadata.st_ino
+            or not stat.S_ISREG(before.st_mode)
+            or before.st_nlink != 1
+            or stat.S_IMODE(before.st_mode) != 0o600
+            or not 1 <= before.st_size <= MAX_DOTENV_BYTES
+        ):
+            fail("WABP operator runtime descriptor is not a private mode-0600 regular file.")
+        chunks: list[bytes] = []
+        remaining = MAX_DOTENV_BYTES + 1
+        while remaining > 0:
+            chunk = os.read(descriptor, remaining)
+            if not chunk:
+                break
+            chunks.append(chunk)
+            remaining -= len(chunk)
+        raw = b"".join(chunks)
+        after = os.fstat(descriptor)
+        if (
+            len(raw) != before.st_size
+            or after.st_dev != before.st_dev
+            or after.st_ino != before.st_ino
+            or after.st_size != before.st_size
+            or after.st_mtime_ns != before.st_mtime_ns
+            or after.st_ctime_ns != before.st_ctime_ns
+        ):
+            fail("WABP operator runtime descriptor changed while it was being read.")
+        try:
+            text = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            fail("WABP operator runtime descriptor is not valid UTF-8.")
+        return parse_account_env_text(text, str(path_value))
+    except OSError as error:
+        fail(f"Cannot read WABP operator runtime descriptor {path_value}: {error}")
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
 
 
 def required_account_value(values: dict[str, str], name: str) -> str:
@@ -1550,6 +1623,26 @@ def console_run_command(args: argparse.Namespace) -> None:
         required_mode=args.mode,
         expected_manifest_digest=args.manifest_sha256,
     )
+    if args.action == "start":
+        rendered, _ = render_and_validate_compose(
+            payload["images"], repo_root, environment, payload["mode"]
+        )
+        selected_receipt = resolve_operator_mfa_sender_receipt(
+            rendered,
+            payload,
+            file_digest,
+            repo_root,
+        )
+        if selected_receipt is not None:
+            environment[
+                "WABP_RUNTIME_TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_HOST_FILE"
+            ] = str(selected_receipt)
+            print(
+                "Validated Topomare MFA receipt selection "
+                f"{selected_receipt} for release manifest {file_digest}.",
+                file=sys.stderr,
+                flush=True,
+            )
     environment["WABP_RELEASE_IMAGE_MANIFEST"] = str(manifest_path)
     environment["WABP_RELEASE_IMAGE_MANIFEST_SHA256"] = file_digest
     environment["WABP_RELEASE_MODE"] = payload["mode"]
@@ -2094,6 +2187,143 @@ def validate_existing_mfa_sender_receipt(
     if hashlib.sha256(canonical_json_bytes(receipt_body)).hexdigest() != receipt_sha256:
         fail("Installed Topomare MFA release receipt self-digest is invalid.")
     return receipt_sha256
+
+
+def resolve_operator_mfa_sender_receipt(
+    rendered: dict[str, Any],
+    payload: dict[str, Any],
+    manifest_file_digest: str,
+    repo_root: Path,
+) -> Path | None:
+    services = rendered.get("services")
+    if not isinstance(services, dict):
+        fail("Canonical Compose render has no service mapping.")
+    operator_console = services.get("operator-console")
+    if not isinstance(operator_console, dict):
+        fail("Canonical Compose render has no operator-console service.")
+    operator_environment = environment_map(operator_console, "operator-console")
+    config_gid = operator_environment.get(
+        "WABP_RUNTIME_TOPOMARE_MFA_WHATSAPP_CONFIG_GID"
+    )
+    if config_gid in (None, ""):
+        return None
+    if not isinstance(config_gid, str):
+        fail("Rendered operator-console MFA launch metadata must use string values.")
+
+    descriptor_raw = operator_environment.get(
+        "WABP_OPERATOR_RUNTIME_DESCRIPTOR_FILE"
+    )
+    selected_env_file = operator_environment.get("BOT_ENV_FILE")
+    if not isinstance(descriptor_raw, str) or not descriptor_raw.strip():
+        fail("MFA receipt selection requires WABP_OPERATOR_RUNTIME_DESCRIPTOR_FILE.")
+    if (
+        not isinstance(selected_env_file, str)
+        or ACCOUNT_ENV_FILE_RE.fullmatch(selected_env_file) is None
+    ):
+        fail("MFA receipt selection requires one named BOT_ENV_FILE.")
+    descriptor_path = Path(descriptor_raw)
+    descriptor_mounts = [
+        volume
+        for volume in operator_console.get("volumes", [])
+        if isinstance(volume, dict)
+        and volume.get("type") == "bind"
+        and volume.get("source") == descriptor_raw
+        and volume.get("target") == f"/app/{selected_env_file}"
+    ]
+    if len(descriptor_mounts) != 1:
+        fail(
+            "MFA receipt selection requires the exact selected runtime descriptor mount."
+        )
+
+    account_values = read_stable_private_runtime_descriptor(descriptor_path)
+    for name in TOPOMARE_MFA_RUNTIME_DEPLOYMENT_KEYS:
+        value = operator_environment.get(f"WABP_RUNTIME_{name}")
+        if not isinstance(value, str):
+            fail(f"Rendered operator-console launch metadata {name} must be a string.")
+        account_values[name] = value.strip()
+    piwigo_gid = operator_environment.get("PIWIGO_WABP_CONFIG_GID")
+    if isinstance(piwigo_gid, str):
+        account_values["PIWIGO_WABP_CONFIG_GID"] = piwigo_gid.strip()
+    piwigo_host_directory = operator_environment.get(
+        "WABP_RUNTIME_PIWIGO_WABP_CONFIG_DIR"
+    )
+    if isinstance(piwigo_host_directory, str):
+        account_values["PIWIGO_WABP_CONFIG_DIR"] = piwigo_host_directory.strip()
+
+    configured_raw = required_account_value(
+        account_values, "TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_HOST_FILE"
+    )
+    configured_path = Path(configured_raw)
+    if (
+        not configured_path.is_absolute()
+        or os.path.normpath(configured_raw) != configured_raw
+        or MFA_RUNTIME_RECEIPT_NAME_RE.fullmatch(configured_path.name) is None
+    ):
+        fail(
+            "Configured Topomare MFA receipt must be one canonical release-receipt path."
+        )
+    receipt_root = configured_path.parent
+    if (
+        payload["mode"] == "production"
+        and receipt_root != MFA_RUNTIME_RECEIPT_PRODUCTION_ROOT
+    ):
+        fail(
+            "Production Topomare MFA receipt selection is outside the protected receipt root."
+        )
+
+    configuration = mfa_sender_configuration(
+        account_values,
+        configured_path,
+        payload["mode"],
+        require_new_receipt=False,
+    )
+    try:
+        validate_existing_mfa_sender_receipt(
+            configured_path,
+            configuration,
+            payload,
+            manifest_file_digest,
+            repo_root,
+        )
+        return configured_path
+    except ManifestError:
+        pass
+
+    try:
+        entries = list(receipt_root.iterdir())
+    except OSError as error:
+        fail(f"Cannot inspect protected Topomare MFA receipt directory: {error}")
+    if len(entries) > 512:
+        fail("Protected Topomare MFA receipt directory exceeds the selection limit.")
+    matches: list[Path] = []
+    for candidate in sorted(entries):
+        if (
+            candidate == configured_path
+            or MFA_RUNTIME_RECEIPT_NAME_RE.fullmatch(candidate.name) is None
+        ):
+            continue
+        try:
+            validate_existing_mfa_sender_receipt(
+                candidate,
+                configuration,
+                payload,
+                manifest_file_digest,
+                repo_root,
+            )
+        except ManifestError:
+            continue
+        matches.append(candidate)
+    if not matches:
+        fail(
+            "No protected Topomare MFA receipt binds the selected runtime and "
+            "verified release manifest."
+        )
+    if len(matches) != 1:
+        fail(
+            "Multiple protected Topomare MFA receipts bind the selected runtime "
+            "and verified release manifest; selection is ambiguous."
+        )
+    return matches[0]
 
 
 def open_strict_private_plan_directory(

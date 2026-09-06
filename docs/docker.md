@@ -155,9 +155,17 @@ unit starts and stops only the release-attested `operator-console` plane (and
 stops its Tailscale sidecar when the console is stopped); PostgreSQL, Redis,
 and named account bot projects are not stopped. When the console starts, its
 existing per-account `Start on console boot` settings decide which account
-runtimes start. Install `wabp-console-runtime.sh` and
-`topomare-wabp-console-runtime.service` from `ops/release`, then install the
-root-owned mode-`0600` configuration from
+runtimes start. Before that launch, the host release verifier checks the
+configured Topomare MFA sender receipt against the selected account descriptor,
+receiver secrets, source commit, and exact image-manifest digest. If the
+configured receipt is stale, it scans only the protected receipt directory and
+selects the unique fully valid match. No match or multiple matches fail the
+console launch closed, before an account bot can enter a restart loop.
+
+Install `image_manifest.py` as the root-owned mode-`0755`
+`/usr/local/libexec/topomare/wabp-image-manifest`, then install
+`wabp-console-runtime.sh` and `topomare-wabp-console-runtime.service` from
+`ops/release`. Install the root-owned mode-`0600` configuration from
 `wabp-console-lifecycle.env.example`. The fixed host operation underneath that
 unit is also available for recovery and inspection:
 
