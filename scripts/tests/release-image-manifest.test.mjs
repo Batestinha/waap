@@ -546,6 +546,8 @@ test('the host unit groups the Topomare adapter with only the WABP console plane
   assert.match(consoleUnit, /PartOf=topomare-operator-console\.service/u);
   assert.match(helper, /image_manifest\.py" console-run/u);
   assert.doesNotMatch(helper, /account-run/u);
+  assert.doesNotMatch(helper, /\/home\/sidecar\/whatsapp-bot-platform/u);
+  assert.match(helper, /realpath -e -- "\$WABP_CONSOLE_REPO_ROOT"/u);
 });
 
 test('runs named production account lifecycle only through a reviewed env file', async (t) => {

@@ -158,8 +158,10 @@ existing per-account `Start on console boot` settings decide which account
 runtimes start. Install `wabp-console-runtime.sh` and
 `topomare-wabp-console-runtime.service` from `ops/release`, then install the
 root-owned mode-`0600` configuration from
-`wabp-console-lifecycle.env.example`. The fixed host operation underneath that
-unit is also available for recovery and inspection:
+`wabp-console-lifecycle.env.example`. Set `WABP_CONSOLE_REPO_ROOT` to the
+canonical absolute checkout path on the deployment host; the wrapper rejects
+symlinked roots and release controllers. The fixed host operation underneath
+that unit is also available for recovery and inspection:
 
 ```bash
 python3 ops/release/image_manifest.py console-run \
