@@ -3,12 +3,30 @@ set -Eeuo pipefail
 
 SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 REPO_ROOT=$(cd -- "${SCRIPT_DIR}/../.." && pwd)
-COMPOSE_FILE=${SCRIPT_DIR}/compose.yaml
+REHEARSAL_COMPOSE_FILE=${SCRIPT_DIR}/compose.yaml
 RUN_ROOT=${REPO_ROOT}/tmp/wabp-backup-restore-rehearsal
 REPORT_DIR=${WABP_REHEARSAL_REPORT_DIR:-${REPO_ROOT}/tmp/wabp-backup-restore-rehearsal-reports}
 RUN_STAMP=$(date -u +%Y%m%d%H%M%S)
 RUN_NONCE=$(printf '%04x' "${RANDOM}")
 PROJECT=${WABP_REHEARSAL_PROJECT_NAME:-wabp-restore-rehearsal-${RUN_STAMP}-${RUN_NONCE}}
+WABP_REHEARSAL_MODE=fixture
+if (( $# > 0 )); then
+  if (( $# != 6 )) || [[ $1 != --production-archive || $3 != --expectations || $5 != --expectations-sha256 ]]; then
+    echo 'Usage: run.sh [--production-archive FILE --expectations FILE --expectations-sha256 HEX]' >&2
+    exit 64
+  fi
+  WABP_REHEARSAL_MODE=production-archive
+  PRODUCTION_ARCHIVE=$2
+  PRODUCTION_EXPECTATIONS=$4
+  PRODUCTION_EXPECTATIONS_SHA256=$6
+  # Production material must never be forwarded to a remote Docker context.
+  unset DOCKER_CONTEXT COMPOSE_FILE COMPOSE_PROFILES
+  export DOCKER_HOST=unix:///var/run/docker.sock
+  [[ -S /var/run/docker.sock ]] || { echo 'Production rehearsal requires a local disposable Docker host.' >&2; exit 1; }
+  command -v python3 >/dev/null || { echo 'Production archive preflight requires Python 3.' >&2; exit 1; }
+fi
+export WABP_REHEARSAL_MODE
+export WABP_REHEARSAL_CUTOVER_ID=${PROJECT}
 
 if [[ ! ${PROJECT} =~ ^wabp-restore-rehearsal-[0-9]{14}-[0-9a-f]{4}$ ]]; then
   echo "Refusing unsafe rehearsal project name: ${PROJECT}" >&2
@@ -52,14 +70,14 @@ PROJECT_CLEANED=0
 CLEANUP_ARMED=0
 
 compose() {
-  docker compose --env-file /dev/null --file "${COMPOSE_FILE}" --project-name "${PROJECT}" "$@"
+  docker compose --env-file /dev/null --file "${REHEARSAL_COMPOSE_FILE}" --project-name "${PROJECT}" "$@"
 }
 
 assert_project_resources_absent() {
   local containers volumes networks
-  containers=$(docker ps --all --quiet --filter "label=com.docker.compose.project=${PROJECT}")
-  volumes=$(docker volume ls --quiet --filter "label=com.docker.compose.project=${PROJECT}")
-  networks=$(docker network ls --quiet --filter "label=com.docker.compose.project=${PROJECT}")
+  containers=$(docker ps --all --quiet --filter "label=com.docker.compose.project=${PROJECT}") || return 1
+  volumes=$(docker volume ls --quiet --filter "label=com.docker.compose.project=${PROJECT}") || return 1
+  networks=$(docker network ls --quiet --filter "label=com.docker.compose.project=${PROJECT}") || return 1
   if [[ -n ${containers}${volumes}${networks} ]]; then
     echo "Project-scoped rehearsal resources remain after cleanup." >&2
     return 1
@@ -91,10 +109,35 @@ remove_remaining_project_volumes() {
 
 destroy_project_state() {
   local cleanup_status=0
+  assert_project_resource_labels || return 1
   compose down --volumes --remove-orphans --timeout 20 || cleanup_status=1
   remove_remaining_project_volumes || cleanup_status=1
   assert_project_resources_absent || cleanup_status=1
   return "${cleanup_status}"
+}
+
+# Refuse the entire destructive phase if even one matching object lacks both
+# independent ownership labels. This includes one-off/orphan containers.
+assert_project_resource_labels() {
+  local kind object labels ids
+  for kind in container volume network; do
+    case ${kind} in
+      container) ids=$(docker ps --all --quiet --filter "label=com.docker.compose.project=${PROJECT}") || return 1 ;;
+      volume) ids=$(docker volume ls --quiet --filter "label=com.docker.compose.project=${PROJECT}") || return 1 ;;
+      network) ids=$(docker network ls --quiet --filter "label=com.docker.compose.project=${PROJECT}") || return 1 ;;
+    esac
+    while IFS= read -r object; do
+      [[ -n ${object} ]] || continue
+      if [[ ${kind} == container ]]; then
+        labels=$(docker container inspect --format '{{ index .Config.Labels "com.docker.compose.project" }}|{{ index .Config.Labels "com.topomare.rehearsal.project" }}|{{ index .Config.Labels "com.topomare.rehearsal.kind" }}|{{ index .Config.Labels "de.topomare.rehearsal.cutover" }}' "${object}") || return 1
+      else
+        labels=$(docker "${kind}" inspect --format '{{ index .Labels "com.docker.compose.project" }}|{{ index .Labels "com.topomare.rehearsal.project" }}|{{ index .Labels "com.topomare.rehearsal.kind" }}|{{ index .Labels "de.topomare.rehearsal.cutover" }}' "${object}") || return 1
+      fi
+      [[ ${labels} == "${PROJECT}|${PROJECT}|wabp-backup-restore-v1|${WABP_REHEARSAL_CUTOVER_ID}" ]] || {
+        echo 'Refusing cleanup: resource ownership labels differ.' >&2; return 1;
+      }
+    done <<< "${ids}"
+  done
 }
 
 cleanup_project() {
@@ -105,8 +148,8 @@ cleanup_project() {
   destroy_project_state || cleanup_status=1
   if docker image inspect "${WABP_REHEARSAL_APP_IMAGE}" >/dev/null 2>&1; then
     local image_project
-    image_project=$(docker image inspect --format '{{ index .Config.Labels "com.topomare.rehearsal.project" }}' "${WABP_REHEARSAL_APP_IMAGE}")
-    if [[ ${image_project} != "${PROJECT}" ]]; then
+    image_project=$(docker image inspect --format '{{ index .Config.Labels "com.topomare.rehearsal.project" }}|{{ index .Config.Labels "com.topomare.rehearsal.kind" }}|{{ index .Config.Labels "de.topomare.rehearsal.cutover" }}' "${WABP_REHEARSAL_APP_IMAGE}")
+    if [[ ${image_project} != "${PROJECT}|wabp-backup-restore-v1|${WABP_REHEARSAL_CUTOVER_ID}" ]]; then
       echo "Refusing to remove an image without the exact rehearsal project label." >&2
       cleanup_status=1
     elif ! docker image rm "${WABP_REHEARSAL_APP_IMAGE}" >/dev/null; then
@@ -121,7 +164,13 @@ cleanup_project() {
 
 remove_test_root() {
   case ${TEST_ROOT} in
-    "${RUN_ROOT}"/${PROJECT}.*) rm -rf -- "${TEST_ROOT}" ;;
+    "${RUN_ROOT}"/${PROJECT}.*)
+      [[ -d ${TEST_ROOT} && ! -L ${TEST_ROOT} ]] || return 1
+      # Verified source modes may legitimately be 0500. Make only generated
+      # copied directories removable, without following restored symlinks.
+      find -P "${TEST_ROOT}" -type d -exec chmod u+rwx -- {} +
+      rm -rf -- "${TEST_ROOT}"
+      ;;
     *) echo "Refusing unsafe temporary directory cleanup: ${TEST_ROOT}" >&2; return 1 ;;
   esac
 }
@@ -134,13 +183,21 @@ on_exit() {
   fi
   if (( status != 0 )) && [[ ${WABP_REHEARSAL_RETAIN_FAILURE_ARTIFACTS:-0} == 1 ]]; then
     chmod -R go-rwx "${TEST_ROOT}" 2>/dev/null || true
-    echo "Rehearsal failed; protected fixture artifacts retained at ${TEST_ROOT}" >&2
+    echo "Rehearsal failed; protected secret-equivalent artifacts retained at ${TEST_ROOT}" >&2
   else
     remove_test_root || status=1
   fi
   exit "${status}"
 }
 trap on_exit EXIT
+
+if [[ ${WABP_REHEARSAL_MODE} == production-archive ]]; then
+  # Detached pins, safe extraction, and every manifest byte/mode are checked
+  # before CLEANUP_ARMED or any Docker resource creation. Only private COPIES
+  # enter the disposable bind mount, never the supplied archive's parent path.
+  WABP_REHEARSAL_CUTOVER_ID=$(node "${SCRIPT_DIR}/scripts/stage-production-archive.mjs" \
+    "${PRODUCTION_ARCHIVE}" "${PRODUCTION_EXPECTATIONS}" "${PRODUCTION_EXPECTATIONS_SHA256}" "${ARTIFACT_DIR}")
+fi
 
 assert_project_resources_absent
 if docker image inspect "${WABP_REHEARSAL_APP_IMAGE}" >/dev/null 2>&1; then
@@ -161,6 +218,7 @@ node "${SCRIPT_DIR}/scripts/image-inventory.mjs" \
   redis docker.io/library/redis@sha256:e7723ff73d963f5cc6d9c4643ea3d989527a402a319239054e9472a7fb9219a2 \
   > "${ARTIFACT_DIR}/image-inventory.json"
 
+if [[ ${WABP_REHEARSAL_MODE} == fixture ]]; then
 echo "[2/9] Create source state with current migrations and every WABP authority"
 compose up --detach --wait --wait-timeout 60 postgres redis
 compose --profile rehearsal run --rm migrate
@@ -189,6 +247,9 @@ node "${SCRIPT_DIR}/scripts/verify-backup.mjs" \
 
 echo "[5/9] Destroy only the labeled disposable source state"
 destroy_project_state
+else
+  echo '[2-5/9] Offline production archive: no source capture, seeding, or source-state destruction'
+fi
 
 echo "[6/9] Recreate and prove empty restore targets"
 compose up --detach --wait --wait-timeout 60 postgres redis
@@ -200,6 +261,11 @@ if [[ ${non_system_tables} != 0 || ${redis_keys} != 0 ]]; then
   echo "A recreated restore target was not empty." >&2
   exit 1
 fi
+for database in {0..15}; do
+  [[ $(compose exec -T redis redis-cli --raw -n "${database}" DBSIZE) == 0 ]] || {
+    echo 'A Redis restore database was not empty.' >&2; exit 1;
+  }
+done
 
 echo "[7/9] Restore PostgreSQL, filesystem/auth state, Gallery SQLite, and Redis"
 compose --profile rehearsal run --rm restore-postgres
@@ -207,10 +273,16 @@ compose --profile rehearsal run --rm --no-deps restore-files
 compose stop --timeout 20 redis
 compose --profile rehearsal run --rm --no-deps restore-redis
 compose up --detach --wait --wait-timeout 60 redis
-compose --profile rehearsal run --rm migrate
+if [[ ${WABP_REHEARSAL_MODE} == fixture ]]; then
+  compose --profile rehearsal run --rm migrate
+fi
 
 echo "[8/9] Validate migrations, identity, callback/idempotency, and storage integrity"
-compose --profile rehearsal run --rm verifier
+if [[ ${WABP_REHEARSAL_MODE} == production-archive ]]; then
+  compose --profile rehearsal run --rm verifier node /rehearsal/verify-production.mjs
+else
+  compose --profile rehearsal run --rm verifier
+fi
 running_services=$(compose ps --services --status running | sort)
 if [[ ${running_services} != $'postgres\nredis' ]]; then
   echo "Unexpected running service after restore verification." >&2

@@ -1,4 +1,5 @@
-destroy table inet topomare_wabp_port_guard
+add table inet topomare_wabp_port_guard
+delete table inet topomare_wabp_port_guard
 
 table inet topomare_wabp_port_guard {
 	chain input_guard {

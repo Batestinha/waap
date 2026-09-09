@@ -6,18 +6,35 @@ x-wabp-production-application: &wabp-production-application
   build: !reset null
   extra_hosts: !reset []
   pull_policy: never
+  user: "62003:62003"
+  volumes: !override
+    - whatsapp-auth:/app/data/wwebjs_auth
+    - baileys-auth:/app/data/baileys_auth
+    - media-storage:/app/data/media-storage
+    - plugin-installations:/app/data/plugin-installations
+    - plugin-databases:/app/data/plugin-databases
+    - app-logs:/app/logs
+    - app-tmp:/app/tmp
+    - piwigo-wabp-config:/run/piwigo-wabp:ro
 
 services:
   postgres:
     pull_policy: never
-    restart: on-failure
+    restart: "no"
     mem_limit: 768m
     memswap_limit: 1g
     cpus: 1.0
+    ports: !override
+      - name: lifecycle-broker-database
+        target: 5432
+        published: "${WABP_BROKER_DATABASE_PORT:?WABP_BROKER_DATABASE_PORT is required}"
+        host_ip: 127.0.0.1
+        protocol: tcp
 
   redis:
     pull_policy: never
-    restart: on-failure
+    user: "62003:62003"
+    restart: "no"
     mem_limit: 256m
     memswap_limit: 384m
     cpus: 0.5
@@ -30,16 +47,18 @@ services:
     memswap_limit: 768m
     cpus: 1.0
     environment:
+      HOME: /app/tmp
       PIWIGO_WABP_CONFIG_DIR: /run/piwigo-wabp
 
   bot:
     <<: *wabp-production-application
     image: ${WABP_APPLICATION_IMAGE:?WABP_APPLICATION_IMAGE is release-manifest-owned}
-    restart: on-failure
+    restart: "no"
     mem_limit: 1g
     memswap_limit: 1536m
     cpus: 1.0
     environment:
+      HOME: /app/tmp
       PIWIGO_WABP_CONFIG_DIR: /run/piwigo-wabp
       BOT_INTERNAL_ADMIN_TOKEN: ""
       BOT_INTERNAL_ADMIN_TOKEN_FILE: /run/piwigo-wabp/wabp-bot-admin-token.txt
@@ -47,45 +66,29 @@ services:
   operator-console:
     <<: *wabp-production-application
     image: ${WABP_OPERATOR_CONSOLE_IMAGE:?WABP_OPERATOR_CONSOLE_IMAGE is release-manifest-owned}
-    restart: on-failure
+    restart: "no"
     mem_limit: 512m
     memswap_limit: 768m
     cpus: 0.5
-    # Lifecycle commands retain the release launcher's immutable-image checks.
-    # The console stays non-root and receives only the Docker socket's group.
-    user: "1000:1000"
+    # Docker control exists only in the root-owned host lifecycle broker.
     group_add:
       - "${PIWIGO_WABP_CONFIG_GID:?PIWIGO_WABP_CONFIG_GID is required for Gallery integration secret-file access}"
-      - "${WABP_DOCKER_SOCKET_GID:?WABP_DOCKER_SOCKET_GID is required for production lifecycle access}"
     cap_drop:
       - ALL
     security_opt: !override
-      - label=disable
       - no-new-privileges:true
     environment:
+      HOME: /app/tmp
       # Keep both V8 generations below the container ceiling so Prisma, native
       # buffers, and response serialization retain deterministic headroom.
       NODE_OPTIONS: "--max-old-space-size=192 --max-semi-space-size=8"
       MALLOC_ARENA_MAX: "2"
       MALLOC_TRIM_THRESHOLD_: "65536"
-      WABP_DOCKER_SOCKET_GID: ${WABP_DOCKER_SOCKET_GID:?WABP_DOCKER_SOCKET_GID is required for production lifecycle access}
-      WABP_OPERATOR_RUNTIME_DESCRIPTOR_FILE: ${WABP_OPERATOR_RUNTIME_DESCRIPTOR_FILE:?WABP_OPERATOR_RUNTIME_DESCRIPTOR_FILE is required for the selected account runtime}
-      # Host bind sources are launch metadata, not application runtime config.
-      # Keep them under WABP_RUNTIME_* so console startup never parses bot-only
-      # MFA ownership settings from its selected, sanitized descriptor.
-      WABP_RUNTIME_PIWIGO_WABP_CONFIG_DIR: ${WABP_RUNTIME_PIWIGO_WABP_CONFIG_DIR:?WABP_RUNTIME_PIWIGO_WABP_CONFIG_DIR is required for production lifecycle access}
-      WABP_RUNTIME_TOPOMARE_MFA_WHATSAPP_CONFIG_GID: ${WABP_RUNTIME_TOPOMARE_MFA_WHATSAPP_CONFIG_GID:-}
-      WABP_RUNTIME_TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_HOST_FILE: ${WABP_RUNTIME_TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_HOST_FILE:-}
-      WABP_RUNTIME_TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_HOST_FILE: ${WABP_RUNTIME_TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_HOST_FILE:-}
-      WABP_RUNTIME_TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_HOST_FILE: ${WABP_RUNTIME_TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_HOST_FILE:-}
-      WABP_RUNTIME_TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_FILE: ${WABP_RUNTIME_TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_FILE:-}
-      WABP_RUNTIME_TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_FILE: ${WABP_RUNTIME_TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_FILE:-}
-      WABP_RUNTIME_TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_FILE: ${WABP_RUNTIME_TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_FILE:-}
-      WABP_RUNTIME_TOPOMARE_MFA_WHATSAPP_RECIPIENT_LIMIT: ${WABP_RUNTIME_TOPOMARE_MFA_WHATSAPP_RECIPIENT_LIMIT:-5}
-      WABP_RUNTIME_TOPOMARE_MFA_WHATSAPP_ACCOUNT_LIMIT: ${WABP_RUNTIME_TOPOMARE_MFA_WHATSAPP_ACCOUNT_LIMIT:-60}
-      WABP_RUNTIME_TOPOMARE_MFA_WHATSAPP_RATE_WINDOW_SECONDS: ${WABP_RUNTIME_TOPOMARE_MFA_WHATSAPP_RATE_WINDOW_SECONDS:-600}
-      WABP_RUNTIME_TOPOMARE_MFA_WHATSAPP_SEND_TIMEOUT_MS: ${WABP_RUNTIME_TOPOMARE_MFA_WHATSAPP_SEND_TIMEOUT_MS:-2500}
-      TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_TRUSTED_NETWORK_BYPASS: ${TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_TRUSTED_NETWORK_BYPASS:-true}
+      WABP_RUNTIME_CONFIG_ROOT: /runtime-bindings
+      WABP_LIFECYCLE_BROKER_SOCKET: /run/topomare/wabp/lifecycle.sock
+      WABP_COORDINATED_RELEASE_DIGEST: ${WABP_COORDINATED_RELEASE_DIGEST:?WABP_COORDINATED_RELEASE_DIGEST is required}
+      WABP_LIFECYCLE_BROKER_TIMEOUT_MS: ${WABP_LIFECYCLE_BROKER_TIMEOUT_MS:-1200000}
+      TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_TRUSTED_NETWORK_BYPASS: "false"
       START_ON_OPERATOR_CONSOLE_BOOT: "false"
       TAILSCALE_OPERATOR_START_ON_BOOT: "false"
       TAILSCALE_OPERATOR_RESTART_POLICY: "no"
@@ -105,18 +108,18 @@ services:
       - app-logs:/app/logs
       - app-tmp:/app/tmp
       - backups:/app/backups
-      - tailscale-state:/app/data/tailscale-state:ro
-      - ${PIWIGO_WABP_CONFIG_DIR:?PIWIGO_WABP_CONFIG_DIR is required for Piwigo integration}:/run/piwigo-wabp:ro
-      - /var/run/docker.sock:/var/run/docker.sock
+      - piwigo-wabp-config:/run/piwigo-wabp:ro
+      - runtime-config:/runtime-bindings
       - type: bind
-        source: ${WABP_OPERATOR_RUNTIME_DESCRIPTOR_FILE:?WABP_OPERATOR_RUNTIME_DESCRIPTOR_FILE is required for the selected account runtime}
-        target: /app/${BOT_ENV_FILE:?BOT_ENV_FILE is required for the selected account runtime}
+        source: /run/topomare/wabp/lifecycle.sock
+        target: /run/topomare/wabp/lifecycle.sock
         bind:
           create_host_path: false
 
   tailscale-operator-console:
+    profiles: [retired-tailscale]
     pull_policy: never
-    restart: on-failure
+    restart: "no"
     mem_limit: 128m
     memswap_limit: 192m
     cpus: 0.25
@@ -129,4 +132,72 @@ services:
     memswap_limit: 768m
     cpus: 0.5
     environment:
+      HOME: /app/tmp
       PIWIGO_WABP_CONFIG_DIR: /run/piwigo-wabp
+
+  backup:
+    <<: *wabp-production-application
+    image: ${WABP_APPLICATION_IMAGE:?WABP_APPLICATION_IMAGE is release-manifest-owned}
+    restart: "no"
+    mem_limit: 768m
+    memswap_limit: 1g
+    cpus: 1.0
+    environment:
+      HOME: /app/tmp
+      PIWIGO_WABP_CONFIG_DIR: /run/piwigo-wabp
+      BACKUP_INCLUDE_POSTGRES: "true"
+      BACKUP_INCLUDE_WHATSMEOW_POSTGRES: "true"
+      BACKUP_INCLUDE_REDIS: "true"
+      BACKUP_INCLUDE_PLUGIN_SQLITE: "true"
+      BACKUP_INCLUDE_FILESYSTEM_PATHS: "true"
+      BACKUP_INCLUDE_PATHS: /app/data/wwebjs_auth,/app/data/baileys_auth,/app/data/operator-console-whatsapp-web,/app/data/media-storage,/app/data/plugin-installations,/runtime-bindings
+    volumes: !override
+      - whatsapp-auth:/app/data/wwebjs_auth:ro
+      - baileys-auth:/app/data/baileys_auth:ro
+      - operator-console-whatsapp-web:/app/data/operator-console-whatsapp-web:ro
+      - media-storage:/app/data/media-storage:ro
+      - plugin-installations:/app/data/plugin-installations:ro
+      - plugin-databases:/app/data/plugin-databases:ro
+      - backups:/app/backups
+      - runtime-config:/runtime-bindings:ro
+
+volumes:
+  postgres-data:
+    name: topomare-wabp-postgres-v1
+    external: true
+  redis-data:
+    name: topomare-wabp-redis-v1
+    external: true
+  whatsapp-auth:
+    name: topomare-wabp-whatsapp-auth-v1
+    external: true
+  baileys-auth:
+    name: topomare-wabp-baileys-auth-v1
+    external: true
+  operator-console-whatsapp-web:
+    name: topomare-wabp-operator-console-whatsapp-web-v1
+    external: true
+  media-storage:
+    name: topomare-wabp-media-v1
+    external: true
+  plugin-installations:
+    name: topomare-wabp-plugin-installations-v1
+    external: true
+  plugin-databases:
+    name: topomare-wabp-plugin-databases-v1
+    external: true
+  app-logs:
+    name: topomare-wabp-logs-v1
+    external: true
+  app-tmp:
+    name: topomare-wabp-tmp-v1
+    external: true
+  backups:
+    name: topomare-wabp-backups-v1
+    external: true
+  piwigo-wabp-config:
+    name: topomare-wabp-piwigo-config-v1
+    external: true
+  runtime-config:
+    name: topomare-wabp-runtime-config-v1
+    external: true

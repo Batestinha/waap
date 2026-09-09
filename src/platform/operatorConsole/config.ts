@@ -46,6 +46,7 @@ const tailscaleOriginSchema = exactHttpsOriginSchema.superRefine((value, context
 const optionalTailscaleOriginSchema = z.union([z.literal(''), tailscaleOriginSchema]);
 
 const operatorConsoleEnvSchema = z.object({
+  WABP_RUNTIME_CONFIG_ROOT: z.string().optional(),
   OPERATOR_CONSOLE_HOST: z.string().optional(),
   OPERATOR_CONSOLE_PORT: z.string().optional(),
   TOPOMARE_OPERATOR_CONSOLE_ORIGIN: z.literal(WABP_CONSOLE_CANONICAL_ORIGIN),
@@ -83,6 +84,10 @@ export function loadOperatorConsoleConfig(input: {
     ...rawEnv
   });
   const host = env.OPERATOR_CONSOLE_HOST || '127.0.0.1';
+  if (env.WABP_RUNTIME_CONFIG_ROOT && !path.isAbsolute(env.WABP_RUNTIME_CONFIG_ROOT)) {
+    throw new Error('WABP_RUNTIME_CONFIG_ROOT must be an absolute path.');
+  }
+  const runtimeRoot = path.resolve(env.WABP_RUNTIME_CONFIG_ROOT || input.repoRoot);
   const port = parsePort(env.OPERATOR_CONSOLE_PORT, 3100);
   const allowBroadBind = parseBoolean(env.OPERATOR_CONSOLE_ALLOW_BROAD_BIND, false);
   assertAllowedBind({ host, allowBroadBind });
@@ -123,6 +128,7 @@ export function loadOperatorConsoleConfig(input: {
     allowBroadBind,
     maxBodyBytes: parsePositiveInt(rawEnv.OPERATOR_CONSOLE_MAX_BODY_BYTES, 64 * 1024),
     repoRoot: input.repoRoot,
+    runtimeRoot,
     exampleEnvPath: path.join(input.repoRoot, '.env.docker.example'),
     logLimit: parsePositiveInt(rawEnv.OPERATOR_CONSOLE_LOG_LIMIT, 500),
     stopTimeoutMs: {

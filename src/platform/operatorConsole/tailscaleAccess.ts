@@ -395,7 +395,7 @@ export class TailscaleAccessService {
 
   private persistTailscaleEnv(updates: Record<string, string>): void {
     const envFile = selectedBotEnvFile(this.env);
-    const envPath = path.resolve(this.config.repoRoot, envFile);
+    const envPath = path.resolve(this.config.runtimeRoot ?? this.config.repoRoot, envFile);
     const sourceText = readEnvText(envPath, this.config.exampleEnvPath);
     writeEnvFile(envPath, sourceText, updates, TAILSCALE_ENV_KEYS);
   }
@@ -458,7 +458,7 @@ export class TailscaleAccessService {
 
   private composeCommandEnv(): NodeJS.ProcessEnv {
     const envFile = selectedBotEnvFile(this.env);
-    const envPath = path.resolve(this.config.repoRoot, envFile);
+    const envPath = path.resolve(this.config.runtimeRoot ?? this.config.repoRoot, envFile);
     const envFromFile = existsSync(envPath) ? readEnvMap(envPath, this.config.exampleEnvPath) : {};
     const commandEnv: NodeJS.ProcessEnv = { ...envFromFile };
     for (const [key, value] of Object.entries(this.env)) {

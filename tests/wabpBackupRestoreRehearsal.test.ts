@@ -43,7 +43,7 @@ describe('WABP backup/restore rehearsal policy', () => {
     expect(compose).toContain('WABP_REHEARSAL_HOST_GID: ${WABP_REHEARSAL_HOST_GID:?');
     expect(seed).toContain('writeHostOwnedEvidenceFile(expectationsPath');
     expect(verifier).toContain('writeHostOwnedEvidenceFile(outputPath');
-    expect(compose.match(/cap_add:\n(?:\s+- [A-Z_]+\n)*\s+- CHOWN/gu)).toHaveLength(5);
+    expect(compose.match(/cap_add:\r?\n(?:\s+- [A-Z_]+\r?\n)*\s+- CHOWN/gu)).toHaveLength(5);
     expect(backupHandoff).toContain('handoffExistingHostEvidenceFile(archivePath)');
     expect(backupHandoff).toContain('handoffExistingHostEvidenceFile(checksumPath)');
     expect(evidenceHandoff).toContain('constants.O_NOFOLLOW');
@@ -61,8 +61,8 @@ describe('WABP backup/restore rehearsal policy', () => {
     expect(compose.split('\n').filter((line) => line.trim() === `image: ${redisImage}`)).toHaveLength(2);
     expect(run).toContain(`postgres ${postgresImage}`);
     expect(run).toContain(`redis ${redisImage}`);
-    expect(productionCompose).toContain(`image: ${postgresImage}`);
-    expect(productionCompose).toContain(`image: ${redisImage}`);
+    expect(productionCompose).toContain(`image: \${WABP_POSTGRES_IMAGE:-${postgresImage}}`);
+    expect(productionCompose).toContain(`image: \${WABP_REDIS_IMAGE:-${redisImage}}`);
   });
 
   it('uses one validated project scope for destructive cleanup', () => {
@@ -104,7 +104,7 @@ describe('WABP backup/restore rehearsal policy', () => {
       '/app/data/operator-console-whatsapp-web',
       '/app/data/media-storage',
       '/app/data/plugin-installations',
-      '/app/data/tailscale-state'
+      '/runtime-bindings'
     ]) {
       expect(backup).toContain(`'${authority}'`);
       expect(restoreFiles).toContain(authority);
@@ -113,8 +113,14 @@ describe('WABP backup/restore rehearsal policy', () => {
     expect(restoreFiles).toContain('chown --reference="${source_path}" -- "${target_path}"');
     expect(restoreFiles).toContain('chmod --reference="${source_path}" -- "${target_path}"');
     expect(restoreFiles).toContain("stat -c '%u:%g:%a'");
-    expect(compose).toContain('tailscale-state:/app/data/tailscale-state:z');
-    expect(productionCompose).toContain('tailscale-state:/app/data/tailscale-state:ro');
+    expect(compose).toContain('runtime-config:/runtime-bindings');
+    expect(backup).toContain("'/app/data/tailscale-state'");
+    expect(backup).toContain("'/app/data/plugin-databases'");
+    for (const excludedPath of ['/app/backups', '/app/logs', '/app/output', '/app/tmp']) {
+      expect(backup).toContain(`'${excludedPath}'`);
+      expect(compose).not.toContain(`${excludedPath},`);
+    }
+    expect(compose).not.toContain('tailscale-state');
     expect(backup).toContain('backupVersion: 3');
     expect(backup).toContain('captureBackupEntryMode');
     expect(artifactVerifier).toContain('applyVerifiedBackupEntryModes');

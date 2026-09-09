@@ -1,0 +1,32 @@
+{
+  "schemaVersion": "topomare.portability-assets.v1",
+  "repository": "whatsapp-bot-platform",
+  "activeAssets": [
+    ".env.docker.example",
+    "Dockerfile",
+    "docker-compose.yml",
+    "docker-compose.production.yml",
+    "ops/release/image_manifest.py",
+    "ops/release/topomare-wabp-console-runtime.service",
+    "ops/release/wabp-console-lifecycle.env.example",
+    "ops/release/wabp-console-runtime.sh",
+    "ops/portability/build-lifecycle-broker.sh",
+    "ops/portability/coordinated-backup.sh",
+    "ops/portability/provision-lifecycle-role.py",
+    "ops/portability/systemd/topomare-wabp-coordinated-backup@.service",
+    "ops/portability/systemd/topomare-wabp-lifecycle.service",
+    "ops/portability/systemd/topomare-wabp-lifecycle.socket",
+    "src/platform/transport/whatsmeow/cmd/wabp-lifecycle-broker/main.go",
+    "src/platform/transport/whatsmeow/internal/lifecyclebroker/broker.go",
+    "src/platform/transport/whatsmeow/internal/lifecyclebroker/file_owner_linux.go",
+    "src/platform/transport/whatsmeow/internal/lifecyclebroker/lifecycle_lock_linux.go",
+    "ops/portability/volume-bindings.v1.json",
+    "ops/portability/runtime-configuration.v1.json",
+    "prisma/migrations/20260908000000_lifecycle_broker_boundary/migration.sql",
+    "scripts/backup.mjs",
+    "scripts/lib/backup-entry-mode-contract.mjs",
+    "scripts/lib/postgres-extension-contract.mjs",
+    "scripts/operator-console-lib.mjs"
+  ],
+  "allowedFindings": {}
+}

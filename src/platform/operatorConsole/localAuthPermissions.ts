@@ -1,8 +1,8 @@
 import { chownSync, lstatSync, mkdirSync, readdirSync } from 'node:fs';
-import path from 'node:path';
+import { posix as path } from 'node:path';
 
-const DEFAULT_RUNTIME_UID = 1000;
-const DEFAULT_RUNTIME_GID = 1000;
+const DEFAULT_RUNTIME_UID = 62003;
+const DEFAULT_RUNTIME_GID = 62003;
 const DEFAULT_RUNTIME_HOME = '/app/tmp/runtime-user-home';
 
 /**

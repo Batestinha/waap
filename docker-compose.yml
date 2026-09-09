@@ -99,7 +99,7 @@ x-wa-bot-app: &wa-bot-app
 services:
   postgres:
     # postgres:16-alpine
-    image: docker.io/library/postgres@sha256:cf78e76683b9ca8c5733cbbdce6c9262b45b6767934dd0a95e671f9a0fc20685
+    image: ${WABP_POSTGRES_IMAGE:-docker.io/library/postgres@sha256:cf78e76683b9ca8c5733cbbdce6c9262b45b6767934dd0a95e671f9a0fc20685}
     environment:
       POSTGRES_DB: wa_bot
       POSTGRES_USER: wa_bot
@@ -120,7 +120,7 @@ services:
 
   redis:
     # redis:7-alpine
-    image: docker.io/library/redis@sha256:e7723ff73d963f5cc6d9c4643ea3d989527a402a319239054e9472a7fb9219a2
+    image: ${WABP_REDIS_IMAGE:-docker.io/library/redis@sha256:e7723ff73d963f5cc6d9c4643ea3d989527a402a319239054e9472a7fb9219a2}
     volumes:
       - redis-data:/data
     networks:
@@ -160,7 +160,7 @@ services:
       ACCOUNT_RUNTIME_HOST_PORT: ${ACCOUNT_RUNTIME_HOST_PORT:?ACCOUNT_RUNTIME_HOST_PORT is required for the loopback account-runtime listener}
     group_add:
       - "${PIWIGO_WABP_CONFIG_GID:?PIWIGO_WABP_CONFIG_GID is required for Gallery integration secret-file access}"
-      - "${TOPOMARE_MFA_WHATSAPP_CONFIG_GID:-1000}"
+      - "${TOPOMARE_MFA_WHATSAPP_CONFIG_GID:?TOPOMARE_MFA_WHATSAPP_CONFIG_GID is required}"
     command: ["node", "--expose-gc", "dist/src/runtime/accountRuntime/main.js"]
     restart: unless-stopped
     profiles:
@@ -310,7 +310,6 @@ services:
       - backups:/app/backups
       - tailscale-state:/app/data/tailscale-state:ro
       - ${PIWIGO_WABP_CONFIG_DIR:?PIWIGO_WABP_CONFIG_DIR is required for Piwigo integration}:/run/piwigo-wabp:ro
-      - /var/run/docker.sock:/var/run/docker.sock
     depends_on:
       postgres:
         condition: service_healthy
@@ -352,6 +351,22 @@ services:
     profiles:
       - worker
 
+  backup:
+    <<: *wa-bot-app
+    command: ["npm", "run", "backup"]
+    volumes:
+      - whatsapp-auth:/app/data/wwebjs_auth
+      - baileys-auth:/app/data/baileys_auth
+      - operator-console-whatsapp-web:/app/data/operator-console-whatsapp-web
+      - media-storage:/app/data/media-storage
+      - plugin-installations:/app/data/plugin-installations
+      - plugin-databases:/app/data/plugin-databases
+      - backups:/app/backups
+      - runtime-config:/runtime-bindings:ro
+    profiles:
+      - backup
+    restart: "no"
+
 volumes:
   postgres-data:
     name: ${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}_postgres-data
@@ -375,6 +390,10 @@ volumes:
     name: ${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}_app-tmp
   backups:
     name: ${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}_backups
+  piwigo-wabp-config:
+    name: ${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}_piwigo-wabp-config
+  runtime-config:
+    name: ${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}_runtime-config
   tailscale-state:
     name: ${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}_tailscale-state
 

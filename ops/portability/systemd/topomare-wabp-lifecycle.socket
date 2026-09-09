@@ -1,0 +1,17 @@
+[Unit]
+Description=Topo & Maré WABP lifecycle broker socket
+Before=topomare-wabp.service
+
+[Socket]
+ListenStream=/run/topomare/wabp/lifecycle.sock
+Service=topomare-wabp-lifecycle.service
+SocketUser=root
+SocketGroup=topomare-wabp
+SocketMode=0660
+DirectoryMode=0750
+RemoveOnStop=true
+Backlog=16
+MaxConnections=16
+
+[Install]
+WantedBy=sockets.target

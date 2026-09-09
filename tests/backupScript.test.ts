@@ -7,8 +7,20 @@ import { describe, expect, it } from 'vitest';
 
 const repoRoot = path.resolve(__dirname, '..');
 const backupScript = path.join(repoRoot, 'scripts', 'backup.mjs');
+const backupExtractor = path.join(repoRoot, 'tests', 'helpers', 'extract-synthetic-backup.py');
 
 describe('backup script', () => {
+  it('validates bounded synthetic extraction without GNU tar or relaxed host isolation', () => {
+    const result = spawnSync(process.platform === 'win32' ? 'python' : 'python3', [
+      '-I', '-B', '-S', path.join(repoRoot, 'tests', 'helpers', 'extract-synthetic-backup.test.py')
+    ], { encoding: 'utf8', timeout: 20_000, maxBuffer: 64 * 1024, windowsHide: true });
+    expect(result.error).toBeUndefined();
+    expect(result.signal).toBeNull();
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stderr).toContain('Ran 15 tests');
+    if (process.platform !== 'win32') expect(result.stderr).not.toContain('skipped');
+  });
+
   it('omits optional extension selectors when the authoritative database has none', async () => {
     const fixture = await createFixture();
     const databaseUrl = 'postgresql://backup_user:backup-pass@localhost:5432/backup_db?schema=public';
@@ -25,7 +37,9 @@ describe('backup script', () => {
       '--no-owner',
       '--no-privileges'
     ]);
-    expect(pgDump[0]?.args[4]).toMatch(/--file=.*\/databases\/postgres\/platform\.pgdump$/);
+    expect(pgDump[0]?.args[4]).toMatch(
+      /--file=.*[\\/]databases[\\/]postgres[\\/]platform\.pgdump$/
+    );
     expect(pgDump[0]?.args.slice(5)).toEqual([
       '--schema=public',
       'postgresql://backup_user:backup-pass@localhost:5432/backup_db'
@@ -106,9 +120,28 @@ describe('backup script', () => {
       '--compress=9',
       '--no-owner',
       '--no-privileges',
-      expect.stringMatching(/--file=.*\/databases\/postgres\/platform\.pgdump$/)
+      expect.stringMatching(/--file=.*[\\/]databases[\\/]postgres[\\/]platform\.pgdump$/)
     ]);
     expect(pgDump[0]?.args[5]).toBe(malformedUrl);
+  });
+
+  it.each([
+    '/app/backups',
+    '/app/logs',
+    '/app/output',
+    '/app/tmp',
+    '/app/data/plugin-databases',
+    '/app/data/tailscale-state'
+  ])('rejects non-authoritative filesystem authority %s even when absent', async (forbiddenPath) => {
+    const fixture = await createFixture();
+    const result = runBackup(
+      fixture,
+      'postgresql://backup_user:backup-pass@localhost:5432/backup_db?schema=public',
+      { BACKUP_INCLUDE_PATHS: forbiddenPath }
+    );
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('must not include non-authoritative, retired, or separately snapshotted state');
   });
 
   it('captures Postgres, whatsmeow Postgres, Redis, plugin SQLite, manifests, and checksums', async () => {
@@ -178,18 +211,18 @@ describe('backup script', () => {
       expect.objectContaining({
         path: expect.stringMatching(/paths\/.+\/gallery\/profile-a$/),
         type: 'directory',
-        mode: 0o750
+        mode: process.platform === 'win32' ? 0o666 : 0o750
       }),
       expect.objectContaining({
         path: expect.stringMatching(/paths\/.+\/gallery\/profile-a\/original\.jpg$/),
         type: 'file',
-        mode: 0o640
+        mode: process.platform === 'win32' ? 0o666 : 0o640
       })
     ]));
     expect(existsSync(path.join(rootDir, 'databases/plugin-sqlite/profile-a/official.community-events/events.sqlite'))).toBe(true);
     expect((await stat(path.join(rootDir, ...manifest.files.find(
       (entry: { path: string }) => entry.path.endsWith('/gallery/profile-a/original.jpg')
-    ).path.split('/')))).mode & 0o777).toBe(0o640);
+    ).path.split('/')))).mode & 0o777).toBe(process.platform === 'win32' ? 0o666 : 0o640);
   });
 });
 
@@ -208,6 +241,7 @@ interface FakeCall {
 
 async function createFixture(): Promise<Fixture> {
   const root = await rmSafe(path.join(os.tmpdir(), `backup-script-${Date.now()}-${Math.random().toString(16).slice(2)}`));
+  await mkdir(root, { mode: 0o700 });
   const binDir = path.join(root, 'bin');
   const mediaDir = path.join(root, 'media-storage');
   const pluginDatabaseDir = path.join(root, 'plugin-databases');
@@ -244,12 +278,31 @@ function runBackup(
       BACKUP_INCLUDE_WHATSMEOW_POSTGRES: 'false',
       BACKUP_FAKE_ARGS_PATH: fixture.argsPath,
       PATH: `${fixture.binDir}${path.delimiter}${process.env.PATH ?? ''}`,
+      ...(process.platform === 'win32' ? {
+        BACKUP_PG_DUMP_COMMAND_JSON: JSON.stringify([
+          process.execPath, path.join(fixture.binDir, 'pg_dump.cjs')
+        ]),
+        BACKUP_PSQL_COMMAND_JSON: JSON.stringify([
+          process.execPath, path.join(fixture.binDir, 'psql.cjs')
+        ]),
+        BACKUP_REDIS_CLI_COMMAND_JSON: JSON.stringify([
+          process.execPath, path.join(fixture.binDir, 'redis-cli.cjs')
+        ])
+      } : {}),
       ...extraEnv
     }
   });
 }
 
 async function installFakeCommand(binDir: string, name: string, source: string): Promise<void> {
+  if (process.platform === 'win32') {
+    const sourcePath = path.join(binDir, `${name}.cjs`);
+    const commandPath = path.join(binDir, `${name}.cmd`);
+    await writeFile(sourcePath, source, 'utf8');
+    await writeFile(commandPath,
+      `@"${process.execPath}" "%~dp0${name}.cjs" %*\r\n`, 'utf8');
+    return;
+  }
   const commandPath = path.join(binDir, name);
   await writeFile(commandPath, source, 'utf8');
   await chmod(commandPath, 0o755);
@@ -266,12 +319,20 @@ async function extractBackup(fixture: Fixture, result: ReturnType<typeof runBack
     checksumPath: string;
   };
   const extractDir = path.join(fixture.root, 'extract');
-  await mkdir(extractDir, { recursive: true });
-  const tarResult = spawnSync('tar', ['-xzf', output.archivePath, '-C', extractDir], {
-    encoding: 'utf8'
+  await mkdir(extractDir, { mode: 0o700 });
+  const backupRoot = path.basename(output.archivePath, '.tar.gz');
+  const extraction = spawnSync(process.platform === 'win32' ? 'python' : 'python3', [
+    '-I', '-B', '-S', backupExtractor, output.archivePath, extractDir, backupRoot, output.archiveSha256
+  ], {
+    encoding: 'utf8', timeout: 10_000, maxBuffer: 64 * 1024, windowsHide: true
   });
-  expect(tarResult.status).toBe(0);
-  const rootDir = path.join(extractDir, path.basename(output.archivePath, '.tar.gz'));
+  expect(extraction.error, 'synthetic archive extractor must start and finish').toBeUndefined();
+  expect(extraction.signal).toBeNull();
+  expect(extraction.status, extraction.stderr).toBe(0);
+  expect(JSON.parse(extraction.stdout)).toMatchObject({
+    archiveSha256: output.archiveSha256, posixModesVerified: process.platform !== 'win32'
+  });
+  const rootDir = path.join(extractDir, backupRoot);
   const manifest = JSON.parse(await readFile(path.join(rootDir, 'manifest.json'), 'utf8'));
   return { manifest, output, rootDir };
 }

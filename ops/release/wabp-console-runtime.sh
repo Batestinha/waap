@@ -5,7 +5,7 @@ PATH=/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
 unset BASH_ENV CDPATH DOCKER_CONTEXT DOCKER_HOST DOCKER_CONFIG COMPOSE_FILE COMPOSE_PROFILES
 
-readonly config_file=/etc/topomare/wabp-console-lifecycle.env
+readonly config_file=/etc/topomare/wabp/console-lifecycle.env
 readonly release_tool=/usr/local/libexec/topomare/wabp-image-manifest
 [[ -f "$config_file" && ! -L "$config_file" ]] || {
   printf 'error: WABP console lifecycle configuration is unavailable\n' >&2
@@ -29,7 +29,8 @@ source "$config_file"
 : "${WABP_CONSOLE_RELEASE_MANIFEST:?missing WABP_CONSOLE_RELEASE_MANIFEST}"
 : "${WABP_CONSOLE_RELEASE_MANIFEST_SHA256:?missing WABP_CONSOLE_RELEASE_MANIFEST_SHA256}"
 : "${WABP_CONSOLE_RELEASE_MODE:?missing WABP_CONSOLE_RELEASE_MODE}"
-[[ "$WABP_CONSOLE_REPO_ROOT" == /home/sidecar/whatsapp-bot-platform ]] || {
+: "${WABP_COORDINATED_RELEASE_DIGEST:?missing WABP_COORDINATED_RELEASE_DIGEST}"
+[[ "$WABP_CONSOLE_REPO_ROOT" == /opt/topomare/wabp/current ]] || {
   printf 'error: unexpected WABP console repository root\n' >&2
   exit 78
 }
@@ -37,12 +38,25 @@ source "$config_file"
   printf 'error: invalid WABP console release digest\n' >&2
   exit 78
 }
+[[ "$WABP_COORDINATED_RELEASE_DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]] || {
+  printf 'error: invalid coordinated release digest\n' >&2
+  exit 78
+}
 [[ "$WABP_CONSOLE_RELEASE_MODE" == production ]] || {
   printf 'error: WABP console lifecycle requires production mode\n' >&2
   exit 78
 }
-[[ "$WABP_CONSOLE_RELEASE_MANIFEST" == /protected/release-evidence/* ]] || {
-  printf 'error: WABP console release manifest is outside the protected evidence root\n' >&2
+[[ "$WABP_CONSOLE_RELEASE_MANIFEST" == /etc/topomare/wabp/release-manifest.json ]] || {
+  printf 'error: WABP console release manifest is not canonical\n' >&2
+  exit 78
+}
+readonly security_overlay=/etc/topomare/wabp/compose.security.yaml
+[[ -f "$security_overlay" && ! -L "$security_overlay" ]] || {
+  printf 'error: WABP security overlay is unavailable\n' >&2
+  exit 69
+}
+[[ "$(stat -c '%u:%g:%a' -- "$security_overlay")" == '0:0:644' ]] || {
+  printf 'error: WABP security overlay must be root-owned mode 0644\n' >&2
   exit 78
 }
 
@@ -58,7 +72,9 @@ run_release() {
     --mode "$WABP_CONSOLE_RELEASE_MODE" \
     --manifest "$WABP_CONSOLE_RELEASE_MANIFEST" \
     --manifest-sha256 "$WABP_CONSOLE_RELEASE_MANIFEST_SHA256" \
+    --coordinated-release-digest "$WABP_COORDINATED_RELEASE_DIGEST" \
     --repo-root "$WABP_CONSOLE_REPO_ROOT" \
+    --security-overlay "$security_overlay" \
     --action "$1"
 }
 

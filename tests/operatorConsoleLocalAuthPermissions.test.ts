@@ -1,8 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+const processHadGetuid = typeof process.getuid === 'function';
+
 describe('operator console LocalAuth permissions', () => {
   afterEach(() => {
     vi.restoreAllMocks();
+    if (!processHadGetuid) Reflect.deleteProperty(process, 'getuid');
     vi.resetModules();
     vi.doUnmock('node:fs');
   });
@@ -37,7 +40,7 @@ describe('operator console LocalAuth permissions', () => {
     });
     expect(mkdirSync).toHaveBeenCalledWith('/app/tmp/runtime-home/.config', { recursive: true });
     expect(mkdirSync).toHaveBeenCalledWith('/app/tmp/runtime-home/.cache/puppeteer', { recursive: true });
-    expect(chownSync).toHaveBeenCalledWith('/app/tmp/runtime-home', 1000, 1000);
+    expect(chownSync).toHaveBeenCalledWith('/app/tmp/runtime-home', 62003, 62003);
   });
 
   it('does not override child environment when no runtime user switch is needed', async () => {
@@ -76,5 +79,12 @@ describe('operator console LocalAuth permissions', () => {
 });
 
 function mockGetuid(uid: number): void {
+  if (typeof process.getuid !== 'function') {
+    Object.defineProperty(process, 'getuid', {
+      configurable: true,
+      value: () => uid
+    });
+    return;
+  }
   vi.spyOn(process as NodeJS.Process & { getuid: () => number }, 'getuid').mockReturnValue(uid);
 }

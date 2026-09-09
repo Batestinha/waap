@@ -334,7 +334,7 @@ async function seedFilesystemAuthorities() {
     ['/app/data/operator-console-whatsapp-web/Default/Cookies', 'operator-browser-cookie-rehearsal\n', 0o600],
     ['/app/data/media-storage/gallery/account-rehearsal/coast-original.jpg', Buffer.from(Array.from({ length: 256 }, (_, index) => index)), 0o640],
     ['/app/data/plugin-installations/official.piwigo-gallery/package.json', '{"id":"official.piwigo-gallery","version":"0.17.0"}\n', 0o640],
-    ['/app/data/tailscale-state/tailscaled.state', '{"machine":"tailscale-rehearsal-only"}\n', 0o600]
+    ['/runtime-bindings/runtime-rehearsal.json', '{"schemaVersion":"topomare.wabp.runtime-binding.v1","runtimeBindingId":"runtime-rehearsal"}\n', 0o600]
   ];
   const evidence = [];
   for (const [filePath, content, mode] of fixtures) {

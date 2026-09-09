@@ -156,17 +156,17 @@ both outputs mode `0400`:
 ```bash
 : "${WABP_MFA_POSTGRES_DATABASE_URL:?load the private production URL from the deployment secret store}"
 npm run prisma:migrate:topomare-mfa -- --mode dry-run \
-  > /var/lib/wabp-topomare-mfa/migration.plan.json
-chmod 0400 /var/lib/wabp-topomare-mfa/migration.plan.json
+  > /var/lib/topomare/wabp/mfa-migration/migration.plan.json
+chmod 0400 /var/lib/topomare/wabp/mfa-migration/migration.plan.json
 plan_sha="$(node -e '
   const value = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
   if (!/^[a-f0-9]{64}$/.test(value.planSha256 ?? "")) process.exit(64);
   process.stdout.write(value.planSha256);
-' /var/lib/wabp-topomare-mfa/migration.plan.json)"
+' /var/lib/topomare/wabp/mfa-migration/migration.plan.json)"
 npm run prisma:migrate:topomare-mfa -- --mode apply \
   --expected-plan-sha256 "$plan_sha" \
-  > /var/lib/wabp-topomare-mfa/migration.apply.json
-chmod 0400 /var/lib/wabp-topomare-mfa/migration.apply.json
+  > /var/lib/topomare/wabp/mfa-migration/migration.apply.json
+chmod 0400 /var/lib/topomare/wabp/mfa-migration/migration.apply.json
 unset WABP_MFA_POSTGRES_DATABASE_URL plan_sha
 ```
 
@@ -178,8 +178,9 @@ advisory lock, and emits a credential-free self-digested receipt only after an
 exact post-read. Install
 dedicated host files outside `PIWIGO_WABP_CONFIG_DIR` and configure only the
 selected account env with a dedicated supplemental group and the three
-host/container pairs. In production, reserve a numeric GID that is neither the
-image `node` GID (`1000`) nor `PIWIGO_WABP_CONFIG_GID`; install bearer and
+host/container pairs. In production, reserve the dedicated `wabp-mfa`
+supplemental GID `62009`, which is distinct from application GID `62003` and
+`PIWIGO_WABP_CONFIG_GID`; install bearer and
 fingerprint files as `root:<dedicated-gid>` mode `0440`. The selected bot alone
 receives this supplemental group. The release producer must run as root so it
 can install the receipt with the same ownership and mode (a local rehearsal
@@ -192,10 +193,10 @@ for a dedicated non-system test database, then run
 is absent; the normal unit suite may skip this isolated destructive-schema test.
 
 ```env
-TOPOMARE_MFA_WHATSAPP_CONFIG_GID=1002
-TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_HOST_FILE=/var/lib/wabp-topomare-mfa/bearer-token
-TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_HOST_FILE=/var/lib/wabp-topomare-mfa/fingerprint-key
-TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_HOST_FILE=/var/lib/wabp-topomare-mfa/runtime-release-receipt.json
+TOPOMARE_MFA_WHATSAPP_CONFIG_GID=62009
+TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_HOST_FILE=/etc/topomare/wabp/mfa/account-a/bearer-token
+TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_HOST_FILE=/etc/topomare/wabp/mfa/account-a/fingerprint-key
+TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_HOST_FILE=/etc/topomare/wabp/mfa/account-a/runtime-release-receipt.json
 TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_FILE=/run/wabp-topomare-mfa/bearer-token
 TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_FILE=/run/wabp-topomare-mfa/fingerprint-key
 TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_FILE=/run/wabp-topomare-mfa/runtime-release-receipt.json
@@ -209,7 +210,7 @@ python3 ops/release/image_manifest.py mfa-receipt \
   --mode production --repo-root <wabp-repository> --env-file <selected-account-env> \
   --delivery-url https://mfa-delivery.internal.topomare.de:8443/v1/whatsapp/topomare-login-otp \
   --release-id <reviewed-release-id> --version <reviewed-deployment-semver> \
-  --output /var/lib/wabp-topomare-mfa/runtime-release-receipt.json
+  --output /etc/topomare/wabp/mfa/account-a/runtime-release-receipt.json
 ```
 
 `--version` is the independently reviewed WABP deployment release version bound

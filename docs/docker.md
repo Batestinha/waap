@@ -21,7 +21,7 @@ docker compose --profile tools run --rm migrate
 docker compose up operator-console
 ```
 
-The commands above are the local source-building path, not a production launch. The operator-console port is published on host loopback for the domain gateway. Browsers use `https://wabp.topomare.de` or the exact configured Tailscale alternate; the loopback port is not an authentication origin. Start the Central runtime first so its external, internal-only `topomare-browser-control` Docker network and exact `topomare-central-api` alias exist. The WABP operator console is the only service in this Compose model attached to that control network, and its Central session URL is pinned to `http://topomare-central-api:3200/v1/integrations/operator-console/session`. The base Compose project does not start a default WhatsApp bot; account runtimes are started from account-specific env files with explicit `WHATSAPP_SESSION_ID`, `RUNTIME_BINDING_ID`, and `WHATSAPP_ACCOUNT_ID`. Postgres and Redis are private Compose services by default and are not published to host ports. Named WhatsApp runtime bindings reach the intended Compose project's Postgres and Redis through project-scoped Docker network aliases such as `wabp-whatsapp-bot-platform-postgres` and `wabp-whatsapp-bot-platform-redis`. Keep `WABP_POSTGRES_NETWORK_ALIAS`, `WABP_REDIS_NETWORK_ALIAS`, and `WABP_BOT_NETWORK_ALIAS` unique per Compose project; generic aliases like `wabp-postgres`, `wabp-redis`, and `wabp-bot` are unsafe when multiple bot projects share the same integration network.
+The commands above are the local source-building path, not a production launch. The operator-console port is published on host loopback for the domain gateway; the loopback port is not an authentication origin. Start the Central runtime first so its external, internal-only `topomare-browser-control` Docker network and exact `topomare-central-api` alias exist. The WABP operator console is the only service in this Compose model attached to that control network, and its Central session URL is pinned to `http://topomare-central-api:3200/v1/integrations/operator-console/session`. The base Compose project does not start a default WhatsApp bot; account runtimes are started from account-specific env files with explicit `WHATSAPP_SESSION_ID`, `RUNTIME_BINDING_ID`, and `WHATSAPP_ACCOUNT_ID`. Postgres and Redis are private Compose services in development. Production publishes only Postgres on the profile-selected loopback port so the least-privileged host lifecycle broker can resolve runtime bindings. Named WhatsApp runtime bindings reach the intended Compose project's Postgres and Redis through project-scoped Docker network aliases such as `wabp-whatsapp-bot-platform-postgres` and `wabp-whatsapp-bot-platform-redis`. Keep `WABP_POSTGRES_NETWORK_ALIAS`, `WABP_REDIS_NETWORK_ALIAS`, and `WABP_BOT_NETWORK_ALIAS` unique per Compose project; generic aliases like `wabp-postgres`, `wabp-redis`, and `wabp-bot` are unsafe when multiple bot projects share the same integration network.
 
 ## Development Runtime
 
@@ -52,11 +52,11 @@ A passing dev run proves the edit loop. The rebuilt image path proves the deploy
 
 Build, test, and publish candidate images before the deployment window. The
 cutover path never builds, pulls, or accepts a mutable image tag. The canonical
-base Compose file pins Postgres, Redis, and Tailscale to registry digests, and
+base Compose file pins Postgres and Redis to registry digests, and
 the mandatory `docker-compose.production.yml` removes all build and
 host-gateway paths while requiring manifest-owned application references;
 pre-stage
-those three images and both WABP references on the target Docker daemon before
+those two images and both WABP references on the target Docker daemon before
 recording release evidence. The Central runtime must already own the exact
 external `topomare-browser-control` network; do not create a substitute network
 or route the console to Central through a public hostname or host gateway.
@@ -64,30 +64,41 @@ or route the console to Central through a public hostname or host gateway.
 Record from the exact clean deployment commit with the final `.env` already in
 place. Do not put `WABP_APPLICATION_IMAGE`, `WABP_OPERATOR_CONSOLE_IMAGE`,
 `WABP_MANAGED_RUNTIME_LAUNCH_MODE`, `WABP_RELEASE_MODE`, or
-`WABP_RELEASE_SOURCE_COMMIT` in the shell or `.env`; the manifest wrapper is
+`WABP_RELEASE_SOURCE_COMMIT`, or `WABP_COORDINATED_RELEASE_DIGEST` in the shell
+or `.env`; the manifest wrapper is
 their sole cutover authority. Production also refuses `DOCKER_HOST`,
 `DOCKER_CONTEXT`, Docker platform overrides, alternate Compose controls,
 `host.docker.internal`, `host-gateway`, and host/loopback URLs for application,
 database, Redis, or Central-session dependencies. For a local rehearsal, use
 exact local image IDs:
 
-The production operator console also requires
-`WABP_OPERATOR_RUNTIME_DESCRIPTOR_FILE`: a mode-`0600` host file containing
-the selected runtime/account/session IDs and internal runtime endpoint. The
-console mounts this sanitized descriptor read-write so it can reconcile settings.
-Host bind-source paths needed by child Compose commands use the dedicated
-`WABP_RUNTIME_*` variables shown in `.env.docker.example`; the console translates
-them only when launching the selected bot, so bot-only MFA ownership settings are
-never parsed as console application config. File-backed credentials remain in
-their protected, read-only mounts. Set `WABP_DOCKER_SOCKET_GID` to the numeric
-group owner reported by `stat -c %g /var/run/docker.sock`.
-The exact Tailscale console origin trusts the private listener and does not
-broker Central sign-in, while `wabp.topomare.de` remains Central-authenticated.
+Production runtime descriptors are mode-controlled `.env.bot-<binding-id>` files
+under `/etc/topomare/wabp/runtime-bindings`. The console sees that directory at
+`/runtime-bindings`, but it has no Docker socket and cannot choose a host path,
+project, image, volume, network, command, or arbitrary environment key. It sends
+only the allowlisted action, runtime-binding ID, request ID, and expected signed
+release-set digest over `/run/topomare/wabp/lifecycle.sock`. The root-owned host
+broker authenticates peer UID 62003, resolves the binding through the
+`wabp_lifecycle_runtime_bindings_v1` view using the least-privileged
+`wabp_lifecycle_agent` login, and invokes the immutable release template. The
+production Tailscale console sidecar is retired; `wabp.topomare.de` remains
+Central-authenticated through the shared gateway.
+
+After a fresh PostgreSQL restore and application migration, run the staged
+`ops/portability/provision-lifecycle-role.py` as root with the documented
+root-only admin/password files. PostgreSQL roles and ACLs are cluster-global
+and are intentionally absent from the authoritative `pg_dump --no-privileges`
+archive. The provisioner therefore recreates and normalizes both lifecycle
+roles and the view grant, rotates the login to SCRAM, proves the exact
+read-only membership/ownership boundary, and only then installs the broker's
+mode-0400 URL credential. An existing different output credential is rejected
+before the database password is changed; rotation requires an explicit
+operator procedure.
 
 ```bash
 python3 ops/release/image_manifest.py record \
   --mode local-rehearsal \
-  --output /protected/release-evidence/wabp-rehearsal-images.json \
+  --output ./release-evidence/wabp-rehearsal-images.json \
   --application-ref sha256:<tested-application-image-id> \
   --operator-console-ref sha256:<tested-console-image-id>
 ```
@@ -98,7 +109,7 @@ digest-only references. A tag, including a `tag@digest` alias, is refused:
 ```bash
 python3 ops/release/image_manifest.py record \
   --mode production \
-  --output /protected/release-evidence/wabp-production-images.json \
+  --output ./release-evidence/wabp-production-images.json \
   --application-ref registry.example/topomare/wabp@sha256:<registry-digest> \
   --operator-console-ref registry.example/topomare/wabp-console@sha256:<registry-digest>
 ```
@@ -111,24 +122,31 @@ manifest also binds both canonical production Compose files and the runtime
 change requires a newly reviewed manifest.
 
 The wrapper passes the verified release mode, source commit, detached manifest
-digest, and both exact image references into application containers. The
-production overlay runs the operator console as UID/GID 1000 with every
-capability dropped, mounts `/var/run/docker.sock`, and grants the configured
-socket supplemental group. Console lifecycle actions therefore use attested
-release mode: migrations and recreates remain bound to the verified image,
-`--no-build`, and `--pull never`. Docker socket access is host-root-equivalent,
-so the console's authentication and network boundary are part of the host
-security boundary.
+digest, signed coordinated-release digest, and both exact image references into
+application containers. Every WABP application container runs as UID/GID 62003.
+The operator console drops every capability and receives only the lifecycle
+socket. Production launch additionally requires the exact root-owned generated
+AppArmor or SELinux Compose overlay. That overlay replaces the complete security
+option list, requires `no-new-privileges`, attaches every WABP container to
+`topomare-wabp.slice`, and applies the primary-service OOM preference. Migrations
+and recreates remain bound to the verified image, `--no-build`, and `--pull never`.
 
-The production overlay also applies explicit CPU and memory ceilings. PostgreSQL,
-Redis, the operator console, its Tailscale sidecar, and account runtimes use
-`restart: unless-stopped`, matching the ordinary Compose model, so Docker brings
-them back after a host restart. One-shot migrations and workers keep their
-explicit lifecycle policies.
+The production overlay also applies explicit CPU and memory ceilings. Every
+container, including PostgreSQL, Redis and separate account runtimes, uses
+`restart: "no"`. The release validator rejects daemon-managed restart policies:
+only the storage-gated systemd lifecycle and attested broker may start containers.
 
-Named per-account lifecycle uses the same attested plan from either the operator
-console or the host CLI. `account-run` accepts only a repository-root
-`.env.bot-<safe-id>` regular file, rejects release-control overrides and host
+The `backup` profile is also one-shot. Production backup is admitted only by
+`topomare-wabp-coordinated-backup@<capture-id>.service`; its release-gated
+orchestrator stops every account/core writer, shares the broker lifecycle lock,
+proves that only the canonical healthy PostgreSQL and Redis authority
+containers remain, and emits a root-owned capture receipt. It deliberately
+leaves all writers stopped until the coordinated recovery controller decides
+whether to copy, cut over, resume, or roll back.
+
+Named per-account lifecycle uses the same attested release mode and plan from either the operator
+console or the host CLI. `account-run` accepts only a direct child of the fixed
+runtime root matching `.env.bot-<safe-id>`, rejects release-control overrides and host
 dependencies, verifies exact account identities and the externally networked
 Compose model, and then executes one fixed Docker Compose operation. Start runs
 the migration one-shot before recreating the bot from the pre-staged image;
@@ -137,9 +155,14 @@ every image launch uses `--no-build --pull never`. For example:
 ```bash
 python3 ops/release/image_manifest.py account-run \
   --mode production \
-  --manifest /protected/release-evidence/wabp-production-images.json \
+  --manifest /etc/topomare/wabp/release-manifest.json \
   --manifest-sha256 sha256:<detached-manifest-digest> \
+  --coordinated-release-digest sha256:<signed-release-set-digest> \
+  --repo-root /opt/topomare/wabp/current \
+  --security-overlay /etc/topomare/wabp/compose.security.yaml \
+  --env-root /etc/topomare/wabp/runtime-bindings \
   --env-file .env.bot-account-a \
+  --expected-runtime-binding-id account-a \
   --action start
 ```
 
@@ -217,7 +240,7 @@ POSTGRES_HOST_PORT=55432 REDIS_HOST_PORT=56379 \
 
 For shared or managed infrastructure outside the default Compose project, set `COMPOSE_INFRA_MODE=external` and configure `DATABASE_URL` / `REDIS_URL` to point at reachable external services. Operator lifecycle commands then use `docker-compose.external-infra.yml` and do not start local Postgres or Redis.
 
-For private tailnet access without installing Tailscale on the host, open the operator console through its configured domain and use Tailscale Access. The console manages the `tailscale-operator-console` Compose sidecar, which shares the operator-console network namespace and serves the local console through Tailscale Serve. If `TAILSCALE_AUTHKEY` is unset, the page shows the Tailscale login URL from the sidecar; after approval, use Connect again to finish Serve setup. The complete central login flow is brokered by WABP on this direct path. External calendar subscriptions are unavailable because calendar API requests require the sole-owner browser session; a separate scoped machine capability must be designed before external subscribers are supported. Owner-only local export and configured outbound publication remain available.
+The production operator console is reached only through the shared Caddy and Cloudflare tunnel route. The legacy `tailscale-operator-console` service remains behind the explicit `retired-tailscale` profile for rollback evidence and is never enabled by the production release. External calendar subscriptions remain unavailable because calendar API requests require the sole-owner browser session; a separate scoped machine capability must be designed before external subscribers are supported. Owner-only local export and configured outbound publication remain available.
 
 The mock runtime is the default for dry local platform testing. When `ENABLE_WHATSAPP_RUNTIME=true`, `WA_PRIMARY_TRANSPORT_PROVIDER=whatsmeow` is the default live transport owner. The selected primary-eligible socket provider owns inbound events, readiness, and stable operations. Provider preference is primary provider, secondary socket providers, then WhatsApp Web providers; non-primary providers remain on-demand feature providers, with Web excluded from primary-provider selection. Future socket libraries can be added as provider bindings/metadata without adding platform-level provider enums. Feature providers stop after `WA_WEB_FEATURE_IDLE_TIMEOUT_MS` of idle time. Set the timeout to `0` to keep feature providers warm until bot shutdown. To link a real WhatsApp session, open WhatsApp Accounts & Providers, choose a primary socket provider, then start QR linking or request a pairing code. QR linking does not require an operator-entered account phone or display name; pairing-code login asks only for the phone number WhatsApp needs to issue the code. The first primary-provider ready event creates or reuses the durable `WhatsAppAccount`.
 
@@ -237,7 +260,10 @@ The operator console's WhatsApp Web page is a separate plain Chromium session fo
 
 ## Persistent Volumes
 
-Compose creates named volumes for runtime state. Named runtime-binding projects mount these same volumes through `WABP_SHARED_VOLUME_PREFIX`, which defaults to `whatsapp-bot-platform`.
+Development Compose creates project-scoped volumes. Production requires the
+stable external names declared in `docker-compose.production.yml`; bootstrap
+creates each as a bind-backed named volume from
+`ops/portability/volume-bindings.v1.json`.
 
 - `postgres-data`: PostgreSQL data when `COMPOSE_INFRA_MODE=local`.
 - `redis-data`: Redis job/plugin state and persisted account group-control cooldowns when `COMPOSE_INFRA_MODE=local`.
@@ -248,14 +274,16 @@ Compose creates named volumes for runtime state. Named runtime-binding projects 
 - `plugin-databases`: plugin-owned SQLite databases.
 - `app-logs`: bot/operator logs.
 - `app-tmp`: temporary runtime files.
-- `tailscale-state`: private operator-console Tailscale identity.
+- `runtime-config`: mutable broker-reviewed account descriptors.
 - `backups`: local backup output.
 
-Do not delete `whatsapp-auth` unless you intend to relink or repair the WhatsApp Web feature provider. Do not delete `operator-console-whatsapp-web` unless you intend to log the operator-console plain WhatsApp Web browser out. Hybrid transport stores whatsmeow device state in the configured SQL store and keeps Web LocalAuth files in the auth volume only for Web-backed features. Backups may include secrets or auth material. Plugin installations execute trusted Node code when loaded. Both development and production operator-console paths mount `/var/run/docker.sock` for lifecycle controls; production keeps the console non-root and requires the socket's numeric supplemental group.
+Do not delete `whatsapp-auth` unless you intend to relink or repair the WhatsApp Web feature provider. Do not delete `operator-console-whatsapp-web` unless you intend to log the operator-console plain WhatsApp Web browser out. Hybrid transport stores whatsmeow device state in the configured SQL store and keeps Web LocalAuth files in the auth volume only for Web-backed features. Backups may include secrets or auth material. Plugin installations execute trusted Node code when loaded. Only the development console mounts the Docker socket; the production console has no Docker API access.
 
-The coordinated backup includes the Tailscale identity through a read-only
-operator-console mount. Stop the Tailscale sidecar and every other writer before
-the capture. See [WABP coordinated backup and restore rehearsal](wabp-backup-restore-rehearsal.md)
+The coordinated backup captures PostgreSQL and whatsmeow dumps, Redis RDB,
+plugin SQLite, auth/browser state, runtime configuration, and authoritative
+media only after every account runtime, worker, scheduler, console, and writer
+has stopped. Historical backup archives, logs, output, and temporary data are
+excluded. See [WABP coordinated backup and restore rehearsal](wabp-backup-restore-rehearsal.md)
 for the complete authority set and disposable destroy/restore gate.
 
 ## Commands
@@ -299,6 +327,10 @@ Normal mutable configuration lives in the database. `.env.docker.example` is boo
 
 The operator console binds to `0.0.0.0` inside the container so Docker can publish it to host loopback. Keep that host-side listener on loopback and expose it only through the canonical gateway or the configured Tailscale alternate; every browser request still requires the sole-owner central session.
 
-The operator-console service mounts `/var/run/docker.sock` for lifecycle actions. Production runs those actions in attested release mode with immutable images and the same fixed Compose boundary as `ops/release/image_manifest.py`; the host CLI remains an equivalent recovery path.
+Production lifecycle actions cross only `/run/topomare/wabp/lifecycle.sock`.
+The broker validates peer credentials, the signed release-set digest, the
+least-privileged database view, immutable release files, the root-owned MAC
+overlay, and the fixed account-run grammar before it can reach Docker. The host
+CLI is an operator recovery path with the same release gate.
 
 The real WhatsApp runtime uses the unofficial whatsmeow client for runtime ownership, with Chromium-backed WhatsApp Web started only for feature-gap probes. Use a dedicated WhatsApp session and keep the SQL store and Web auth volumes private.

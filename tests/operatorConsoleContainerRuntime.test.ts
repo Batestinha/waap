@@ -20,6 +20,7 @@ const RELEASE_APPLICATION_IMAGE = `ghcr.io/batestinha/whatsapp-bot-platform@sha2
 const RELEASE_CONSOLE_IMAGE = `ghcr.io/batestinha/whatsapp-bot-platform-console@sha256:${'b'.repeat(64)}`;
 const RELEASE_MANIFEST_SHA256 = `sha256:${'c'.repeat(64)}`;
 const RELEASE_SOURCE_COMMIT = 'd'.repeat(40);
+const DOCKER_COMMAND = process.platform === 'win32' ? 'docker.exe' : 'docker';
 type SpawnProcess = NonNullable<ConstructorParameters<typeof OperatorConsoleAccountRuntimeService>[1]>['spawnProcess'];
 
 describe('operator console container runtime catalog', () => {
@@ -44,8 +45,10 @@ describe('operator console container runtime catalog', () => {
       + `    group_add:\n      ${supplementalGroup}`
     );
     expect(compose).toContain(`  worker:\n    <<: *wa-bot-app\n    group_add:\n      ${supplementalGroup}`);
-    expect(compose).toContain('- "${TOPOMARE_MFA_WHATSAPP_CONFIG_GID:-1000}"');
-    expect(compose.match(/TOPOMARE_MFA_WHATSAPP_CONFIG_GID/g)).toHaveLength(3);
+    expect(compose).toContain(
+      '- "${TOPOMARE_MFA_WHATSAPP_CONFIG_GID:?TOPOMARE_MFA_WHATSAPP_CONFIG_GID is required}"'
+    );
+    expect(compose.match(/^.*TOPOMARE_MFA_WHATSAPP_CONFIG_GID.*$/gm)).toHaveLength(2);
   });
 
   it('keeps receiver-only MFA configuration out of the rendered operator console service', () => {
@@ -650,14 +653,14 @@ describe('operator console container runtime catalog', () => {
       ok: true,
       actionId: 'compose.bot.restart',
       command: {
-        command: 'docker',
+        command: DOCKER_COMMAND,
         args: ['compose', 'up', '-d', '--build', '--force-recreate', 'bot'],
         display: 'docker compose up -d --build --force-recreate bot'
       }
     });
     expect(service.executeDockerLifecycleAction('compose.bot.restart', { confirm: true, envFile: '.env.bot-a' })).toMatchObject({
       command: {
-        command: 'docker',
+        command: DOCKER_COMMAND,
         args: [
           'compose',
           '-f',
@@ -967,7 +970,7 @@ describe('operator console container runtime catalog', () => {
   });
 
   it('keeps lifecycle actions available in production release mode', async () => {
-    stubManagedRuntimeRelease();
+    stubManagedRuntimeRelease('production');
     const commands: Array<{ command: string; args: string[] }> = [];
     const { accountRuntimes } = fixtureInstances({
       envFile: '.env.bot-a',
@@ -981,6 +984,20 @@ describe('operator console container runtime catalog', () => {
     await expect(accountRuntimes.containerRuntimeState()).resolves.toMatchObject({
       lifecycleActionsAvailable: true
     });
+    expect(commands).toHaveLength(0);
+  });
+
+  it('fails closed when production lifecycle has no host broker', async () => {
+    stubManagedRuntimeRelease('production');
+    const commands: Array<{ command: string; args: string[] }> = [];
+    const { accountRuntimes } = fixtureInstances({
+      envFile: '.env.bot-a',
+      envText: 'WHATSAPP_SESSION_ID=session-a\nRUNTIME_BINDING_ID=binding-a\nWHATSAPP_ACCOUNT_ID=account-a\nAPP_PORT=3210\nACCOUNT_RUNTIME_HOST_PORT=3210\nWABP_BOT_NETWORK_ALIAS=wabp-binding-a-bot\nAPP_BASE_URL=http://wabp-binding-a-bot:3210\n',
+      spawnProcess: recordingSpawn(commands)
+    });
+
+    await expect(accountRuntimes.startBot('.env.bot-a'))
+      .rejects.toThrow('Production account lifecycle requires the host lifecycle broker');
     expect(commands).toHaveLength(0);
   });
 
@@ -1012,7 +1029,7 @@ describe('operator console container runtime catalog', () => {
     ]);
     expect(commands[1]?.env).toMatchObject({
       WABP_MANAGED_RUNTIME_LAUNCH_MODE: 'release',
-      WABP_RELEASE_MODE: 'production',
+      WABP_RELEASE_MODE: 'local-rehearsal',
       WABP_RELEASE_SOURCE_COMMIT: RELEASE_SOURCE_COMMIT,
       WABP_RELEASE_IMAGE_MANIFEST_SHA256: RELEASE_MANIFEST_SHA256,
       WABP_APPLICATION_IMAGE: RELEASE_APPLICATION_IMAGE,
@@ -1153,7 +1170,7 @@ describe('operator console container runtime catalog', () => {
       envText: 'WHATSAPP_SESSION_ID=session-a\nRUNTIME_BINDING_ID=binding-a\nWHATSAPP_ACCOUNT_ID=account-a\n',
       spawnProcess: recordingSpawn([])
     });
-    await expect(mutable.accountRuntimes.restartBot('.env.mutable')).rejects.toThrow('not an immutable production release reference');
+    await expect(mutable.accountRuntimes.restartBot('.env.mutable')).rejects.toThrow('not an immutable local-rehearsal release reference');
 
     stubManagedRuntimeRelease();
     const overriddenCommands: Array<{ command: string; args: string[] }> = [];
@@ -1355,7 +1372,7 @@ describe('operator console container runtime catalog', () => {
     await waitFor(() => commands.length === 1);
 
     expect(commands[0]).toMatchObject({
-      command: 'docker',
+      command: DOCKER_COMMAND,
       args: [
         'compose',
         '-f',
@@ -1412,7 +1429,7 @@ describe('operator console container runtime catalog', () => {
 
     expect(commands).toHaveLength(1);
     expect(commands[0]).toMatchObject({
-      command: 'docker',
+      command: DOCKER_COMMAND,
       args: [
         'compose',
         '-f',
@@ -2412,9 +2429,9 @@ function recordingSpawn(commands: Array<{ command: string; args: string[]; env?:
   }) as SpawnProcess;
 }
 
-function stubManagedRuntimeRelease(): void {
+function stubManagedRuntimeRelease(mode: 'local-rehearsal' | 'production' = 'local-rehearsal'): void {
   vi.stubEnv('WABP_MANAGED_RUNTIME_LAUNCH_MODE', 'release');
-  vi.stubEnv('WABP_RELEASE_MODE', 'production');
+  vi.stubEnv('WABP_RELEASE_MODE', mode);
   vi.stubEnv('WABP_RELEASE_SOURCE_COMMIT', RELEASE_SOURCE_COMMIT);
   vi.stubEnv('WABP_RELEASE_IMAGE_MANIFEST_SHA256', RELEASE_MANIFEST_SHA256);
   vi.stubEnv('WABP_APPLICATION_IMAGE', RELEASE_APPLICATION_IMAGE);

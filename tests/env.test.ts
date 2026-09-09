@@ -205,7 +205,9 @@ describe('runtime env loading', () => {
       ].join('\n')
     );
 
-    const enabledConfig = loadConfig(loadRuntimeEnv({ NODE_ENV: 'test' }, dir).env);
+    const enabledConfig = loadConfig(loadRuntimeEnv({
+      NODE_ENV: 'test', BOT_ENV_FILE: path.join(dir, '.env')
+    }, dir).env);
     expect(enabledConfig.CHAT_ARCHIVE_RETENTION_DAYS).toBe(90);
 
     resetConfigForTests();
@@ -218,7 +220,9 @@ describe('runtime env loading', () => {
         'SECRET_ENCRYPTION_KEY=test-secret-key-material'
       ].join('\n')
     );
-    const defaultConfig = loadConfig(loadRuntimeEnv({ NODE_ENV: 'test' }, defaultDir).env);
+    const defaultConfig = loadConfig(loadRuntimeEnv({
+      NODE_ENV: 'test', BOT_ENV_FILE: path.join(defaultDir, '.env')
+    }, defaultDir).env);
     expect(defaultConfig.CHAT_ARCHIVE_RETENTION_DAYS).toBe(90);
   });
 
@@ -235,7 +239,9 @@ describe('runtime env loading', () => {
       ].join('\n')
     );
 
-    const config = loadConfig(loadRuntimeEnv({ NODE_ENV: 'test' }, dir).env);
+    const config = loadConfig(loadRuntimeEnv({
+      NODE_ENV: 'test', BOT_ENV_FILE: path.join(dir, '.env')
+    }, dir).env);
     expect(config.PLUGIN_INSTALL_DIR).toBe('/app/data/plugin-installations');
     expect(config.PLUGIN_DATABASE_DIR).toBe('/app/data/plugin-databases');
     expect(config.PLUGIN_REGISTRY_INDEX_PATHS).toEqual([]);
@@ -259,7 +265,9 @@ describe('runtime env loading', () => {
       ].join('\n')
     );
 
-    const config = loadConfig(loadRuntimeEnv({ NODE_ENV: 'test' }, dir).env);
+    const config = loadConfig(loadRuntimeEnv({
+      NODE_ENV: 'test', BOT_ENV_FILE: path.join(dir, '.env')
+    }, dir).env);
     expect(config.PUPPETEER_EXECUTABLE_PATH).toBe('/usr/bin/chromium');
     expect(config.PUPPETEER_ARGS).toEqual(['--no-sandbox', '--disable-setuid-sandbox']);
   });
@@ -338,7 +346,9 @@ describe('runtime env loading', () => {
       ].join('\n')
     );
 
-    const config = loadConfig(loadRuntimeEnv({ NODE_ENV: 'test' }, dir).env);
+    const config = loadConfig(loadRuntimeEnv({
+      NODE_ENV: 'test', BOT_ENV_FILE: path.join(dir, '.env')
+    }, dir).env);
     expect(config.BOT_INTERNAL_ADMIN_TOKEN).toBe('runtime-admin-token-from-file');
   });
 

@@ -14,6 +14,20 @@ x-dev-app-volumes: &dev-app-volumes
   - ./vite.operator-console.config.ts:/app/vite.operator-console.config.ts:ro
   - ./vitest.config.ts:/app/vitest.config.ts:ro
 
+x-dev-operator-volumes: &dev-operator-volumes
+  - ./src:/app/src
+  - ./prisma:/app/prisma
+  - ./scripts:/app/scripts
+  - ./tests:/app/tests
+  - ./language-packs:/app/language-packs
+  - ./package.json:/app/package.json:ro
+  - ./package-lock.json:/app/package-lock.json:ro
+  - ./tsconfig.json:/app/tsconfig.json:ro
+  - ./tsconfig.operator-console.json:/app/tsconfig.operator-console.json:ro
+  - ./vite.operator-console.config.ts:/app/vite.operator-console.config.ts:ro
+  - ./vitest.config.ts:/app/vitest.config.ts:ro
+  - /var/run/docker.sock:/var/run/docker.sock
+
 x-dev-watch-env: &dev-watch-env
   NODE_ENV: development
 
@@ -36,7 +50,7 @@ services:
     environment:
       <<: *dev-watch-env
       TAILSCALE_OPERATOR_START_ON_BOOT: "false"
-    volumes: *dev-app-volumes
+    volumes: *dev-operator-volumes
     command:
       - sh
       - -lc

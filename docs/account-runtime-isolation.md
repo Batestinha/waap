@@ -37,7 +37,8 @@ Runtime leases elect the active processor for the account runtime. A stale lease
 
 ## Runtime Selection
 
-Each `.env` or `.env.*` file selects:
+Each development `.env` or `.env.*` file, and each production broker-owned
+`.env.bot-<binding-id>` descriptor, selects:
 
 - `WHATSAPP_SESSION_ID`
 - `RUNTIME_BINDING_ID`
@@ -101,9 +102,9 @@ npm run topomare:port-plan:check
 The check is fail-closed: missing, duplicate, non-numeric, out-of-range, or
 colliding assignments in any required example manifest reject the release.
 
-The default `.env` Compose project owns local `postgres` and `redis`. Named `.env.*` runtime bindings use `COMPOSE_INFRA_MODE=external` and project-scoped Docker network aliases such as `wabp-whatsapp-bot-platform-postgres` and `wabp-whatsapp-bot-platform-redis`, so they update the intended operator-console database instead of accidentally resolving another bot project's database. They also mount the same persistent volumes through `WABP_SHARED_VOLUME_PREFIX`, including WhatsApp Web feature-provider auth storage; whatsmeow device state is shared through the configured SQL store. Keep `WABP_POSTGRES_NETWORK_ALIAS`, `WABP_REDIS_NETWORK_ALIAS`, and `WABP_BOT_NETWORK_ALIAS` unique for every Compose project attached to the shared integration network.
+The default development `.env` Compose project owns local `postgres` and `redis`. Named runtime bindings use `COMPOSE_INFRA_MODE=external` and project-scoped Docker network aliases such as `wabp-whatsapp-bot-platform-postgres` and `wabp-whatsapp-bot-platform-redis`, so they update the intended operator-console database instead of accidentally resolving another bot project's database. They also mount the same persistent volumes through `WABP_SHARED_VOLUME_PREFIX`, including WhatsApp Web feature-provider auth storage; whatsmeow device state is shared through the configured SQL store. Keep `WABP_POSTGRES_NETWORK_ALIAS`, `WABP_REDIS_NETWORK_ALIAS`, and `WABP_BOT_NETWORK_ALIAS` unique for every Compose project attached to the shared integration network.
 
-`COMPOSE_INFRA_MODE=external` is also for deployments where `DATABASE_URL` and `REDIS_URL` point to managed services outside the Compose project. The development operator lifecycle, production console lifecycle, and production attested `account-run` host launcher use `docker-compose.external-infra.yml`, skip local `postgres`/`redis` startup, run migrations against the configured database, then start the bot. The production console mounts the host Docker socket and executes the same immutable, attested release plan.
+`COMPOSE_INFRA_MODE=external` is also for deployments where `DATABASE_URL` and `REDIS_URL` point to managed services outside the Compose project. The development operator lifecycle and production attested `account-run` host launcher use `docker-compose.external-infra.yml`, skip local `postgres`/`redis` startup, run migrations against the configured database, then start the bot. The production console has no Docker API access. It sends only the allowlisted action, runtime-binding ID, request ID, and expected coordinated-release digest over `/run/topomare/wabp/lifecycle.sock`; the root-owned broker validates peer credentials and resolves the descriptor through its least-privileged database view before invoking the immutable release plan.
 
 ## Storage
 

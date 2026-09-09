@@ -22,9 +22,14 @@ if [ "${non_system_tables}" != "0" ]; then
   exit 1
 fi
 
-pg_restore --exit-on-error --clean --if-exists --no-owner --no-privileges \
-  --dbname "${database_url}" "${platform_dump}"
-pg_restore --exit-on-error --clean --if-exists --no-owner --no-privileges \
-  --dbname "${database_url}" "${whatsmeow_dump}"
+for dump in "${platform_dump}" "${whatsmeow_dump}"; do
+  # PostgreSQL errors may include a failing row's private data. Do not emit them
+  # into terminal/CI evidence; exact inventories provide the independent gate.
+  if ! pg_restore --exit-on-error --clean --if-exists --no-owner --no-privileges \
+    --dbname "${database_url}" "${dump}" >/dev/null 2>&1; then
+    echo 'restore-postgres: isolated dump restore failed (private SQL diagnostics suppressed)' >&2
+    exit 1
+  fi
+done
 
 printf '%s\n' '{"postgresRestored":true,"authorities":["platform","whatsmeow"]}'

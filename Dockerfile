@@ -11,7 +11,10 @@ COPY src/platform/transport/whatsmeow ./
 COPY tests/fixtures/normalized-message-payloads.json /tests/fixtures/normalized-message-payloads.json
 RUN go test ./... \
   && (cd internal/third_party/whatsmeow && go test .) \
-  && CGO_ENABLED=0 go build -o /out/wabp-whatsmeow-daemon ./cmd/wabp-whatsmeow-daemon
+  && CGO_ENABLED=0 go build -trimpath -ldflags='-s -w -buildid=' \
+    -o /out/wabp-whatsmeow-daemon ./cmd/wabp-whatsmeow-daemon \
+  && CGO_ENABLED=0 go build -trimpath -ldflags='-s -w -buildid=' \
+    -o /out/wabp-lifecycle-broker ./cmd/wabp-lifecycle-broker
 
 # docker:29.7.2-cli (Docker CLI 29.7.2, Compose 5.4.0), reviewed 2026-08-20.
 FROM docker.io/library/docker@sha256:000bb62ff495f986c9f5578eb67cc2cb98b91138eda81d7762d5371eb8a497fe AS docker-cli
@@ -72,6 +75,10 @@ COPY package.json package-lock.json .npmrc ./
 COPY vendor ./vendor
 RUN npm ci
 
+RUN groupadd --gid 62003 topomare-wabp \
+  && useradd --uid 62003 --gid 62003 --home-dir /app --no-create-home \
+    --shell /usr/sbin/nologin topomare-wabp
+
 COPY Dockerfile docker-compose.yml docker-compose.production.yml docker-compose.dev.yml docker-compose.external-infra.yml docker-compose.host-ports.yml docker-compose.workspace-connector.yml .dockerignore .env.docker.example tsconfig.json tsconfig.build.json tsconfig.operator-console.json vite.operator-console.config.ts vitest.config.ts README.md AGENTS.md ./
 COPY prisma ./prisma
 COPY packages ./packages
@@ -81,19 +88,20 @@ COPY scripts ./scripts
 COPY src ./src
 COPY tests ./tests
 COPY --from=whatsmeow-daemon /out/wabp-whatsmeow-daemon /usr/local/bin/wabp-whatsmeow-daemon
+COPY --from=whatsmeow-daemon /out/wabp-lifecycle-broker /usr/local/bin/wabp-lifecycle-broker
 
 RUN npm run prisma:generate \
   && NODE_OPTIONS=--max-old-space-size=1024 npm run operator-console:build
 
 RUN NODE_OPTIONS=--max-old-space-size=1536 ./node_modules/.bin/tsc -p tsconfig.build.json \
-  && test "$(id -u node)" = 1000 \
-  && test "$(id -g node)" = 1000 \
+  && test "$(id -u topomare-wabp)" = 62003 \
+  && test "$(id -g topomare-wabp)" = 62003 \
   && mkdir -p /app/data/wwebjs_auth /app/data/baileys_auth /app/data/operator-console-whatsapp-web /app/data/media-storage /app/data/plugin-installations /app/data/plugin-databases /app/logs /app/tmp /app/backups \
-  && chown -R node:node /app
+  && chown -R topomare-wabp:topomare-wabp /app
 
 ENV NODE_ENV=production
 
-USER node
+USER topomare-wabp
 
 EXPOSE 3000 3100
 

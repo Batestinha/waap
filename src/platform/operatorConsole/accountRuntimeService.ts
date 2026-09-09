@@ -85,6 +85,11 @@ import {
   RuntimeBridgeClientError
 } from './runtimeBridgeClient';
 import { pluginRemovalStateSchema } from '../pluginRuntime/manager/pluginRemovalState';
+import {
+  UnixLifecycleBrokerClient,
+  type LifecycleBroker,
+  type LifecycleBrokerAction
+} from './lifecycleBrokerClient';
 
 const START_ON_OPERATOR_CONSOLE_BOOT_KEY = 'START_ON_OPERATOR_CONSOLE_BOOT';
 const SHARED_INFRA_COMPOSE_MODE = 'external';
@@ -101,13 +106,15 @@ const MANAGED_RUNTIME_HOST_ENV_PREFIX = 'WABP_RUNTIME_';
 const RELEASE_MODE_ENV = 'WABP_RELEASE_MODE';
 const RELEASE_SOURCE_COMMIT_ENV = 'WABP_RELEASE_SOURCE_COMMIT';
 const RELEASE_MANIFEST_SHA256_ENV = 'WABP_RELEASE_IMAGE_MANIFEST_SHA256';
+const COORDINATED_RELEASE_DIGEST_ENV = 'WABP_COORDINATED_RELEASE_DIGEST';
 const APPLICATION_IMAGE_ENV = 'WABP_APPLICATION_IMAGE';
 const OPERATOR_CONSOLE_IMAGE_ENV = 'WABP_OPERATOR_CONSOLE_IMAGE';
 const RELEASE_ATTESTATION_ENV_KEYS = [
   MANAGED_RUNTIME_LAUNCH_MODE_ENV,
   RELEASE_MODE_ENV,
   RELEASE_SOURCE_COMMIT_ENV,
-  RELEASE_MANIFEST_SHA256_ENV
+  RELEASE_MANIFEST_SHA256_ENV,
+  COORDINATED_RELEASE_DIGEST_ENV
 ] as const;
 const RELEASE_MANAGED_RUNTIME_ENV_KEYS = [
   ...RELEASE_ATTESTATION_ENV_KEYS,
@@ -165,6 +172,7 @@ interface OperatorConsoleAccountRuntimeServiceDeps {
   db?: PrismaClient | undefined;
   healthResponding?: typeof isAppHealthResponding | undefined;
   spawnProcess?: typeof spawn | undefined;
+  lifecycleBroker?: LifecycleBroker | null | undefined;
 }
 
 interface HealthProbeTarget {
@@ -204,12 +212,16 @@ export class OperatorConsoleAccountRuntimeService {
   private readonly db: PrismaClient;
   private readonly healthResponding: typeof isAppHealthResponding;
   private readonly spawnProcess: typeof spawn;
+  private readonly lifecycleBroker: LifecycleBroker | null;
   private sessionLinkActive: (whatsAppSessionId: string) => boolean = () => false;
 
   constructor(private readonly config: OperatorConsoleConfig, deps: OperatorConsoleAccountRuntimeServiceDeps = {}) {
     this.db = deps.db ?? prisma;
     this.healthResponding = deps.healthResponding ?? isAppHealthResponding;
     this.spawnProcess = deps.spawnProcess ?? spawn;
+    this.lifecycleBroker = deps.lifecycleBroker === undefined
+      ? UnixLifecycleBrokerClient.fromEnvironment(process.env)
+      : deps.lifecycleBroker;
   }
 
   setSessionLinkActiveChecker(checker: (whatsAppSessionId: string) => boolean): void {
@@ -583,7 +595,7 @@ export class OperatorConsoleAccountRuntimeService {
   }
 
   listEnvFiles(): string[] {
-    return listBotEnvFiles(this.config.repoRoot);
+    return listBotEnvFiles(this.config.runtimeRoot ?? this.config.repoRoot);
   }
 
   private resolveRuntimeEnvFile(envFile?: string | undefined): string {
@@ -1013,6 +1025,12 @@ export class OperatorConsoleAccountRuntimeService {
         throw lifecycleConflict(duplicate.message);
       }
 
+      if (this.lifecycleBroker) {
+        await this.runBrokerLifecycle(envFile, metadata, 'start');
+        return;
+      }
+      this.assertUnbrokeredLifecycleAllowed();
+
       const launch = this.managedRuntimeLaunchPlan(envFile, metadata, envMap);
       const generation = runtime.generation + 1;
       runtime.generation = generation;
@@ -1037,6 +1055,16 @@ export class OperatorConsoleAccountRuntimeService {
     this.assertKnownEnvFile(envFile);
     const runtime = this.ensureRuntime(envFile);
     beginLifecycle(runtime, 'stop');
+    if (this.lifecycleBroker) {
+      const envMap = this.readEnvMap(envFile);
+      await this.runBrokerLifecycle(
+        envFile,
+        this.metadataFor(envFile, this.envForFile(envFile), envMap),
+        'stop'
+      );
+      return;
+    }
+    this.assertUnbrokeredLifecycleAllowed();
     if (runtime.process) {
       await this.interruptManagedProcess(envFile, runtime, 'bot stop');
     }
@@ -1111,6 +1139,11 @@ export class OperatorConsoleAccountRuntimeService {
     const envMap = this.readEnvMap(envFile);
     const metadata = this.metadataFor(envFile, this.envForFile(envFile), envMap);
     this.prepareLocalAuthPermissions(envFile, metadata, envMap);
+    if (this.lifecycleBroker) {
+      await this.runBrokerLifecycle(envFile, metadata, 'restart');
+      return;
+    }
+    this.assertUnbrokeredLifecycleAllowed();
     const launch = this.managedRuntimeLaunchPlan(envFile, metadata, envMap);
 
     const generation = runtime.generation + 1;
@@ -1144,6 +1177,28 @@ export class OperatorConsoleAccountRuntimeService {
     const envMap = this.readEnvMap(envFile);
     const metadata = this.metadataFor(envFile, this.envForFile(envFile), envMap);
     this.prepareLocalAuthPermissions(envFile, metadata, envMap);
+    if (this.lifecycleBroker) {
+      const generation = await this.runBrokerLifecycle(envFile, metadata, 'restart', finalTask);
+      if (options.waitForHealth === false) return;
+      const current = this.ensureRuntime(envFile);
+      current.label = 'plugin runtime health check';
+      current.exit = null;
+      try {
+        const target = await this.waitForRuntimeHealth(metadata, generation, {
+          timeoutMs: positiveIntegerValue(options.healthTimeoutMs, 30_000),
+          pollIntervalMs: positiveIntegerValue(options.healthPollIntervalMs, 250)
+        });
+        current.label = null;
+        current.exit = { task: finalTask, code: 0, signal: null, exitedAt: new Date().toISOString() };
+        this.appendRuntimeLog(envFile, `Recycled plugin runtime is healthy at ${target.label}.`);
+      } catch (error) {
+        current.label = null;
+        failLifecycle(current, 'plugin runtime health check', error instanceof Error ? error.message : String(error));
+        throw error;
+      }
+      return;
+    }
+    this.assertUnbrokeredLifecycleAllowed();
     const launch = this.managedRuntimeLaunchPlan(envFile, metadata, envMap);
 
     const generation = runtime.generation + 1;
@@ -1634,6 +1689,63 @@ export class OperatorConsoleAccountRuntimeService {
     return child;
   }
 
+  private async runBrokerLifecycle(
+    envFile: string,
+    metadata: AccountRuntimeMetadata,
+    action: LifecycleBrokerAction,
+    task = lifecycleFinalTask(action)
+  ): Promise<number> {
+    if (!this.lifecycleBroker) {
+      throw new Error('Lifecycle broker is unavailable.');
+    }
+    const runtime = this.ensureRuntime(envFile);
+    const generation = runtime.generation + 1;
+    runtime.generation = generation;
+    runtime.label = `broker ${action}`;
+    runtime.exit = null;
+    this.appendRuntimeLog(
+      envFile,
+      `Submitting ${action} for runtime binding ${metadata.runtimeBindingId} to the host lifecycle broker.`
+    );
+    try {
+      const response = await this.lifecycleBroker.request(action, metadata.runtimeBindingId);
+      if (generation !== runtime.generation) {
+        throw new Error('Lifecycle broker response was superseded by another request.');
+      }
+      this.appendRuntimeLog(envFile, response.output || `Lifecycle broker ${response.status}.`);
+      runtime.exit = {
+        task,
+        code: response.exitCode,
+        signal: null,
+        exitedAt: new Date().toISOString(),
+        ...(response.status === 'failed'
+          ? { reason: response.output || 'Lifecycle broker rejected the request.' }
+          : {})
+      };
+      if (response.status === 'failed') {
+        throw new Error(response.output || 'Lifecycle broker request failed.');
+      }
+      runtime.startedAt = action === 'stop' ? null : new Date().toISOString();
+      return generation;
+    } catch (error) {
+      if (!runtime.exit) {
+        failLifecycle(runtime, task, error instanceof Error ? error.message : String(error));
+      }
+      throw error;
+    } finally {
+      runtime.label = null;
+    }
+  }
+
+  private assertUnbrokeredLifecycleAllowed(): void {
+    if (
+      process.env[MANAGED_RUNTIME_LAUNCH_MODE_ENV]?.trim() === 'release'
+      && process.env[RELEASE_MODE_ENV]?.trim() === 'production'
+    ) {
+      throw new Error('Production account lifecycle requires the host lifecycle broker.');
+    }
+  }
+
   private async findExternalBot(
     metadata: AccountRuntimeMetadata,
     _cleanStalePid: boolean,
@@ -1799,7 +1911,7 @@ export class OperatorConsoleAccountRuntimeService {
   }
 
   private envPathForFile(envFile: string): string {
-    return path.resolve(this.config.repoRoot, envFile);
+    return path.resolve(this.config.runtimeRoot ?? this.config.repoRoot, envFile);
   }
 
   private composeCommand(envFile: string, args: string[]): CommandSpec {
@@ -2016,7 +2128,7 @@ export class OperatorConsoleAccountRuntimeService {
 
   private metadataFor(envFile: string, env: NodeJS.ProcessEnv, envMap: Record<string, string>): AccountRuntimeMetadata {
     return resolveAccountRuntimeMetadata({
-      repoRoot: this.config.repoRoot,
+      repoRoot: this.config.runtimeRoot ?? this.config.repoRoot,
       env: { ...env, BOT_ENV_FILE: envFile },
       envMap: envFile === DEFAULT_BOT_ENV_FILE ? envMap : {
         ...envMap,

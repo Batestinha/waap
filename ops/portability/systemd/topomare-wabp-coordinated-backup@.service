@@ -1,0 +1,39 @@
+[Unit]
+Description=Topo & Maré WABP coordinated backup (%i)
+Requires=docker.service
+After=docker.service topomare-wabp.service
+Conflicts=topomare-wabp-lifecycle.service topomare-wabp-lifecycle.socket
+Before=topomare-wabp-lifecycle.service topomare-wabp-lifecycle.socket
+ConditionPathIsMountPoint=/var/lib/topomare
+ConditionPathIsMountPoint=/srv/topomare-data
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+WorkingDirectory=/opt/topomare/wabp/current
+LoadCredential=release-digest:/etc/topomare/enabled-release-set.sha256
+LoadCredential=manifest-digest:/etc/topomare/wabp/release-manifest.sha256
+ExecStartPre=/usr/bin/install -d -o root -g root -m 0700 /run/topomare/wabp/validated-descriptors
+ExecStart=/opt/topomare/wabp/current/ops/portability/coordinated-backup.sh %i
+TimeoutStartSec=45min
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+ProtectProc=invisible
+ProcSubset=pid
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+SystemCallArchitectures=native
+ReadWritePaths=/var/lib/topomare/wabp/backups /var/lib/topomare/recovery-receipts/wabp /run/topomare/wabp

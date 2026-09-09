@@ -18,6 +18,9 @@ grep -Fxq 'Before=docker.service' "${unit}"
 grep -Fxq 'Requires=topomare-wabp-account-runtime-port-guard.service' "${dropin}"
 grep -Fxq 'After=topomare-wabp-account-runtime-port-guard.service' "${dropin}"
 grep -Fxq 'ExecStartPre=/usr/local/libexec/topomare-wabp/wabp-account-runtime-port-guard.sh apply' "${dropin}"
+[[ $(sed -n '1p' "${nft_file}") == 'add table inet topomare_wabp_port_guard' ]]
+[[ $(sed -n '2p' "${nft_file}") == 'delete table inet topomare_wabp_port_guard' ]]
+! grep -Fq 'destroy table' "${nft_file}"
 grep -Fq 'ct status dnat meta l4proto tcp ct original proto-dst 3200 counter drop' "${nft_file}"
 grep -Fq 'iifname != "lo" tcp dport 3200 counter drop' "${nft_file}"
 ! grep -Fq 'ct status dnat tcp dport 3200' "${nft_file}"

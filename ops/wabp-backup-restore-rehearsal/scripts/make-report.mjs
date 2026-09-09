@@ -15,11 +15,15 @@ const [artifact, restore, images] = await Promise.all([
 const report = {
   schemaVersion: 1,
   result: 'PASS',
+  mode: artifact.mode ?? 'fixture',
   project: requiredEnv('COMPOSE_PROJECT_NAME'),
   gitCommit: requiredEnv('WABP_REHEARSAL_GIT_COMMIT'),
   composeConfigSha256: requiredEnv('WABP_REHEARSAL_COMPOSE_CONFIG_SHA256'),
-  sourceWritersQuiesced: true,
-  sourceStateDestroyed: true,
+  sourceCaptureObserved: artifact.mode !== 'production-archive',
+  sourceWritersQuiesced: artifact.mode === 'production-archive' ? null : true,
+  sourceStateDestroyed: artifact.mode !== 'production-archive',
+  ...(artifact.mode === 'production-archive' ? { expectationsSha256: artifact.expectationsSha256,
+    suppliedProvenance: artifact.suppliedProvenance, cutoverId: artifact.suppliedProvenance.cutoverId } : {}),
   emptyRestoreTargetsVerified: true,
   cleanupVerified: true,
   artifact: {
@@ -32,12 +36,13 @@ const report = {
     postgresExtensions: artifact.postgresExtensions,
     redisIncluded: artifact.redisIncluded,
     galleryArchivePath: artifact.galleryArchivePath,
+    sqliteArchivePaths: artifact.sqliteArchivePaths,
     filesystemAuthorities: artifact.filesystemAuthorities
   },
   restore,
   images: images.images
 };
-await writeFile(outputPath, `${JSON.stringify(report, null, 2)}\n`, { mode: 0o600 });
+await writeFile(outputPath, `${JSON.stringify(report, null, 2)}\n`, { mode: 0o600, flag: 'wx' });
 process.stdout.write(`${JSON.stringify({ result: 'PASS', reportPath: outputPath })}\n`);
 
 async function readJson(filePath) {

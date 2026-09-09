@@ -1,0 +1,143 @@
+package lifecyclebroker
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"unicode/utf8"
+)
+
+type fakeBindings struct {
+	envFile string
+	err     error
+}
+
+func (f fakeBindings) ResolveBinding(context.Context, string) (string, error) {
+	if f.envFile == "" {
+		f.envFile = ".env.bot-account-a"
+	}
+	return f.envFile, f.err
+}
+
+type fakeExecutor struct {
+	action  string
+	binding string
+	envFile string
+	code    int
+	output  string
+	err     error
+}
+
+func (f *fakeExecutor) Execute(_ context.Context, action, binding, envFile string) (int, string, error) {
+	f.action, f.binding, f.envFile = action, binding, envFile
+	return f.code, f.output, f.err
+}
+
+func validRequest() string {
+	return `{"schemaVersion":"topomare.wabp.lifecycle.v1","action":"start","runtimeBindingId":"binding-123","requestId":"request-123","expectedReleaseDigest":"sha256:` + strings.Repeat("a", 64) + `"}`
+}
+
+func TestHandlerAcceptsOnlyCorrelatedAllowlistedRequests(t *testing.T) {
+	executor := &fakeExecutor{output: "started"}
+	handler := Handler{
+		ExpectedPeerUID:     62003,
+		ExpectedReleaseHash: "sha256:" + strings.Repeat("a", 64),
+		Bindings:            fakeBindings{},
+		Executor:            executor,
+	}
+	response := handler.Handle(context.Background(), 62003, strings.NewReader(validRequest()))
+	if response.Status != "succeeded" || response.ExitCode == nil || *response.ExitCode != 0 {
+		t.Fatalf("unexpected response: %#v", response)
+	}
+	if executor.action != "start" || executor.binding != "binding-123" || executor.envFile != ".env.bot-account-a" {
+		t.Fatalf("unexpected execution: %#v", executor)
+	}
+
+	wrongPeer := handler.Handle(context.Background(), 1000, strings.NewReader(validRequest()))
+	if wrongPeer.Status != "failed" || !strings.Contains(wrongPeer.Output, "peer credential") {
+		t.Fatalf("wrong peer was not rejected: %#v", wrongPeer)
+	}
+
+	unknown := handler
+	unknown.Bindings = fakeBindings{err: errors.New("not found")}
+	if result := unknown.Handle(context.Background(), 62003, strings.NewReader(validRequest())); !strings.Contains(result.Output, "not found") {
+		t.Fatalf("unknown binding was not rejected: %#v", result)
+	}
+}
+
+func TestHandlerRejectsUnsafeResolvedDescriptor(t *testing.T) {
+	handler := Handler{
+		ExpectedPeerUID:     62003,
+		ExpectedReleaseHash: "sha256:" + strings.Repeat("a", 64),
+		Bindings:            fakeBindings{envFile: "../.env.bot-escape"},
+		Executor:            &fakeExecutor{},
+	}
+	result := handler.Handle(context.Background(), 62003, strings.NewReader(validRequest()))
+	if !strings.Contains(result.Output, "unsafe descriptor") {
+		t.Fatalf("unsafe resolved descriptor was not rejected: %#v", result)
+	}
+}
+
+func TestHandlerRejectsFieldsActionsAndReleaseMismatch(t *testing.T) {
+	handler := Handler{
+		ExpectedPeerUID:     62003,
+		ExpectedReleaseHash: "sha256:" + strings.Repeat("a", 64),
+		Bindings:            fakeBindings{},
+		Executor:            &fakeExecutor{},
+	}
+	extra := strings.TrimSuffix(validRequest(), "}") + `,"command":"id"}`
+	if result := handler.Handle(context.Background(), 62003, strings.NewReader(extra)); result.Status != "failed" {
+		t.Fatal("arbitrary command field was accepted")
+	}
+	duplicate := strings.Replace(validRequest(), `"action":"start"`, `"action":"start","action":"stop"`, 1)
+	if result := handler.Handle(context.Background(), 62003, strings.NewReader(duplicate)); !strings.Contains(result.Output, "duplicate field") {
+		t.Fatalf("duplicate field was not rejected: %#v", result)
+	}
+	arbitrary := strings.Replace(validRequest(), `"action":"start"`, `"action":"exec"`, 1)
+	if result := handler.Handle(context.Background(), 62003, strings.NewReader(arbitrary)); result.Status != "failed" {
+		t.Fatal("arbitrary action was accepted")
+	}
+	stale := strings.Replace(validRequest(), strings.Repeat("a", 64), strings.Repeat("b", 64), 1)
+	if result := handler.Handle(context.Background(), 62003, strings.NewReader(stale)); !strings.Contains(result.Output, "enabled release") {
+		t.Fatalf("stale release was not rejected: %#v", result)
+	}
+}
+
+func TestOutputIsBounded(t *testing.T) {
+	executor := &fakeExecutor{code: 1, output: strings.Repeat("x", maxOutput+100), err: errors.New("failed")}
+	handler := Handler{
+		ExpectedPeerUID:     62003,
+		ExpectedReleaseHash: "sha256:" + strings.Repeat("a", 64),
+		Bindings:            fakeBindings{},
+		Executor:            executor,
+	}
+	result := handler.Handle(context.Background(), 62003, strings.NewReader(validRequest()))
+	if len(result.Output) != maxOutput {
+		t.Fatalf("output length = %d", len(result.Output))
+	}
+	invalid := bounded(string(bytes.Repeat([]byte{0xff}, maxOutput+100)))
+	if !utf8.ValidString(invalid) || len([]byte(invalid)) > maxOutput {
+		t.Fatalf("invalid UTF-8 was not normalized within the output bound")
+	}
+}
+
+func TestLifecycleDatabaseURLIsPinnedToLeastPrivilegedLoopback(t *testing.T) {
+	valid := "postgresql://wabp_lifecycle_agent:secret@127.0.0.1:35432/wa_bot?sslmode=disable&connect_timeout=5"
+	if err := ValidateLifecycleDatabaseURL(valid); err != nil {
+		t.Fatalf("valid lifecycle database URL was rejected: %v", err)
+	}
+	for _, candidate := range []string{
+		"postgresql://wa_bot:secret@127.0.0.1:35432/wa_bot?sslmode=disable",
+		"postgresql://wabp_lifecycle_agent:secret@postgres:5432/wa_bot?sslmode=disable",
+		"postgresql://wabp_lifecycle_agent:secret@127.0.0.1/wa_bot?sslmode=disable",
+		"postgresql://wabp_lifecycle_agent:secret@127.0.0.1:35432/other?sslmode=disable",
+		"postgresql://wabp_lifecycle_agent:secret@127.0.0.1:35432/wa_bot?sslmode=require",
+		"postgresql://wabp_lifecycle_agent:secret@127.0.0.1:35432/wa_bot?sslmode=disable&options=-csearch_path%3Dpublic",
+	} {
+		if err := ValidateLifecycleDatabaseURL(candidate); err == nil {
+			t.Fatalf("unsafe lifecycle database URL was accepted: %s", candidate)
+		}
+	}
+}

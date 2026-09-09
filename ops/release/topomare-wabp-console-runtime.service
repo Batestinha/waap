@@ -1,5 +1,5 @@
 [Unit]
-Description=Release-bound WABP Docker operator-console runtime
+Description=Release-bound WABP operator-console runtime
 After=network-online.target docker.service
 Requires=docker.service
 PartOf=topomare-operator-console.service
@@ -17,7 +17,7 @@ NoNewPrivileges=true
 PrivateTmp=true
 ProtectHome=read-only
 ProtectSystem=strict
-ReadOnlyPaths=/etc/topomare/wabp-console-lifecycle.env
+ReadOnlyPaths=/etc/topomare/wabp/console-lifecycle.env /etc/topomare/wabp/release-manifest.json /etc/topomare/wabp/compose.security.yaml /etc/topomare/enabled-release-set.sha256
 RestrictAddressFamilies=AF_UNIX AF_INET
 RestrictNamespaces=true
 RestrictRealtime=true

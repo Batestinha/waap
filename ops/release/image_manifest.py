@@ -8,6 +8,8 @@ import hashlib
 import json
 import os
 import re
+import secrets
+import shutil
 import stat
 import subprocess
 import sys
@@ -16,11 +18,26 @@ from pathlib import Path
 from typing import Any, NoReturn
 from urllib.parse import urlsplit
 
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - production is Linux; tests also run on Windows.
+    fcntl = None  # type: ignore[assignment]
+
 
 SCHEMA_VERSION = 2
 MAX_MANIFEST_BYTES = 128 * 1024
 MAX_DOTENV_BYTES = 1024 * 1024
-ACCOUNT_ENV_FILE_RE = re.compile(r"^\.env\.bot-[A-Za-z0-9_.-]+$")
+MAX_SECURITY_OVERLAY_BYTES = 32 * 1024
+MAX_DOCKER_INSPECT_BYTES = 4 * 1024 * 1024
+PRODUCTION_SECURITY_OVERLAY = Path("/etc/topomare/wabp/compose.security.yaml")
+PRODUCTION_RUNTIME_CONFIG_ROOT = Path("/etc/topomare/wabp/runtime-bindings")
+PRODUCTION_BACKUP_ARTIFACT_ROOT = Path("/var/lib/topomare/wabp/backups")
+PRODUCTION_BACKUP_RECEIPT_ROOT = Path("/var/lib/topomare/recovery-receipts/wabp")
+PRODUCTION_LIFECYCLE_LOCK = Path("/run/topomare/wabp/lifecycle.lock")
+PRODUCTION_VALIDATED_DESCRIPTOR_ROOT = Path("/run/topomare/wabp/validated-descriptors")
+STAGED_SOURCE_IDENTITY = ".topomare-source.json"
+SOURCE_REPOSITORY = "https://github.com/Batestinha/whatsapp-bot-platform"
+ACCOUNT_ENV_FILE_RE = re.compile(r"^\.env\.bot-[a-z0-9][a-z0-9_.-]{0,127}$")
 ACCOUNT_ID_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9_.-]*[A-Za-z0-9])?$")
 NETWORK_ALIAS_RE = re.compile(r"^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$")
 COMPOSE_INTERPOLATION_RE = re.compile(
@@ -88,24 +105,25 @@ COMPOSE_FILES = ("docker-compose.yml", "docker-compose.production.yml")
 ACCOUNT_BASE_COMPOSE_FILES = (*COMPOSE_FILES, "docker-compose.external-infra.yml")
 WORKSPACE_CONNECTOR_COMPOSE_FILE = "docker-compose.workspace-connector.yml"
 ACCOUNT_COMPOSE_FILES = (*ACCOUNT_BASE_COMPOSE_FILES, WORKSPACE_CONNECTOR_COMPOSE_FILE)
-COMPOSE_PROFILES = ("tools", "account-runtime", "worker")
+COMPOSE_PROFILES = ("tools", "account-runtime", "worker", "backup")
 COMPOSE_SERVICES = {
     "postgres",
     "redis",
     "migrate",
     "bot",
     "operator-console",
-    "tailscale-operator-console",
     "worker",
+    "backup",
 }
 PROFILE_SERVICES = {
     "migrate": "tools",
     "bot": "account-runtime",
     "worker": "worker",
+    "backup": "backup",
 }
 
 APPLICATION_IMAGE_SPECS = (
-    ("application", "WABP_APPLICATION_IMAGE", ("migrate", "bot", "worker")),
+    ("application", "WABP_APPLICATION_IMAGE", ("migrate", "bot", "worker", "backup")),
     ("operatorConsole", "WABP_OPERATOR_CONSOLE_IMAGE", ("operator-console",)),
 )
 EXTERNAL_IMAGE_SPECS = (
@@ -119,12 +137,23 @@ EXTERNAL_IMAGE_SPECS = (
         "redis",
         "docker.io/library/redis@sha256:e7723ff73d963f5cc6d9c4643ea3d989527a402a319239054e9472a7fb9219a2",
     ),
-    (
-        "tailscaleOperatorConsole",
-        "tailscale-operator-console",
-        "docker.io/tailscale/tailscale@sha256:25cde9ad76020b0e29229136d0c38b5962e9a0e1774ffac9b0df68e4a37d6cf0",
-    ),
 )
+
+WABP_VOLUME_NAMES = {
+    "topomare-wabp-postgres-v1",
+    "topomare-wabp-redis-v1",
+    "topomare-wabp-whatsapp-auth-v1",
+    "topomare-wabp-baileys-auth-v1",
+    "topomare-wabp-operator-console-whatsapp-web-v1",
+    "topomare-wabp-media-v1",
+    "topomare-wabp-plugin-installations-v1",
+    "topomare-wabp-plugin-databases-v1",
+    "topomare-wabp-logs-v1",
+    "topomare-wabp-tmp-v1",
+    "topomare-wabp-backups-v1",
+    "topomare-wabp-piwigo-config-v1",
+    "topomare-wabp-runtime-config-v1",
+}
 
 TOP_LEVEL_KEYS = {
     "schemaVersion",
@@ -161,11 +190,12 @@ PAYLOAD_KEYS = (
 )
 RELEASE_IMAGE_ENVIRONMENT_VARIABLES = {
     environment_variable for _, environment_variable, _ in APPLICATION_IMAGE_SPECS
-}
+} | {"WABP_POSTGRES_IMAGE", "WABP_REDIS_IMAGE"}
 RELEASE_RUNTIME_CONTROL_VARIABLES = {
     "WABP_MANAGED_RUNTIME_LAUNCH_MODE",
     "WABP_RELEASE_MODE",
     "WABP_RELEASE_SOURCE_COMMIT",
+    "WABP_COORDINATED_RELEASE_DIGEST",
 }
 ACCOUNT_LAUNCH_OWNED_ENVIRONMENT_VARIABLES = {
     "BOT_ENV_FILE",
@@ -208,6 +238,16 @@ def fail(message: str) -> NoReturn:
     raise ManifestError(message)
 
 
+def resolved_command(
+    args: list[str], environment: dict[str, str] | None = None
+) -> list[str]:
+    search_path = (environment or os.environ).get("PATH")
+    executable = shutil.which(args[0], path=search_path)
+    if executable is None:
+        fail(f"Could not resolve required executable {args[0]!r} on the fixed PATH.")
+    return [executable, *args[1:]]
+
+
 def run_checked(
     args: list[str],
     cwd: Path | None = None,
@@ -215,7 +255,7 @@ def run_checked(
 ) -> str:
     try:
         completed = subprocess.run(
-            args,
+            resolved_command(args, environment),
             cwd=cwd,
             env=environment,
             text=True,
@@ -233,7 +273,53 @@ def run_checked(
     return completed.stdout.strip()
 
 
+def staged_source_identity(repo_root: Path) -> dict[str, str]:
+    identity_path = repo_root / STAGED_SOURCE_IDENTITY
+    try:
+        root_metadata = repo_root.stat()
+        metadata = identity_path.lstat()
+        raw = identity_path.read_bytes()
+    except OSError as error:
+        fail(f"Cannot inspect staged source identity {identity_path}: {error}")
+    if (
+        not stat.S_ISDIR(root_metadata.st_mode)
+        or root_metadata.st_mode & 0o022
+        or stat.S_ISLNK(metadata.st_mode)
+        or not stat.S_ISREG(metadata.st_mode)
+        or metadata.st_nlink != 1
+        or metadata.st_mode & 0o022
+        or len(raw) > 4096
+        or (os.name != "nt" and (root_metadata.st_uid != 0 or metadata.st_uid != 0))
+    ):
+        fail("Staged source identity or immutable release root has unsafe metadata.")
+    try:
+        value = json.loads(raw, object_pairs_hook=reject_duplicate_keys)
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        fail(f"Staged source identity is invalid JSON: {error}")
+    expected_keys = {
+        "schemaVersion", "service", "repository", "commit", "tree",
+    }
+    if not isinstance(value, dict) or set(value) != expected_keys:
+        fail("Staged source identity has unexpected fields.")
+    if (
+        value["schemaVersion"] != "topomare.staged-source.v1"
+        or value["service"] != "wabp"
+        or value["repository"] != SOURCE_REPOSITORY
+        or not SOURCE_COMMIT_RE.fullmatch(value["commit"] or "")
+        or not SOURCE_COMMIT_RE.fullmatch(value["tree"] or "")
+        or raw != canonical_json_bytes(value) + b"\n"
+    ):
+        fail("Staged source identity does not match the coordinated release contract.")
+    if os.name != "nt":
+        expected_root = Path("/opt/topomare/wabp/releases") / value["commit"]
+        if repo_root.resolve() != expected_root:
+            fail("Staged WABP source is outside its immutable release directory.")
+    return value
+
+
 def git_head(repo_root: Path) -> str:
+    if not (repo_root / ".git").exists():
+        return staged_source_identity(repo_root)["commit"]
     head = run_checked(["git", "rev-parse", "--verify", "HEAD"], cwd=repo_root)
     if not SOURCE_COMMIT_RE.fullmatch(head):
         fail(f"Git returned an invalid source commit: {head!r}")
@@ -241,6 +327,9 @@ def git_head(repo_root: Path) -> str:
 
 
 def require_clean_checkout(repo_root: Path) -> None:
+    if not (repo_root / ".git").exists():
+        staged_source_identity(repo_root)
+        return
     dirty = run_checked(
         ["git", "status", "--porcelain", "--untracked-files=normal"],
         cwd=repo_root,
@@ -641,6 +730,8 @@ def release_environment(
     reject_override_channels(repo_root, environment)
     for component, environment_variable, _ in APPLICATION_IMAGE_SPECS:
         environment[environment_variable] = images[component]["configuredRef"]
+    environment["WABP_POSTGRES_IMAGE"] = EXTERNAL_IMAGE_SPECS[0][2]
+    environment["WABP_REDIS_IMAGE"] = EXTERNAL_IMAGE_SPECS[1][2]
     environment["WABP_MANAGED_RUNTIME_LAUNCH_MODE"] = "release"
     environment["WABP_RELEASE_MODE"] = mode
     environment["WABP_RELEASE_SOURCE_COMMIT"] = source_commit
@@ -648,6 +739,9 @@ def release_environment(
     # written. Normalize this reviewed slot while hashing the Compose model;
     # run_command replaces it with the verified exact digest before launch.
     environment["WABP_RELEASE_IMAGE_MANIFEST_SHA256"] = (
+        RUNTIME_MANIFEST_DIGEST_PLACEHOLDER
+    )
+    environment["WABP_COORDINATED_RELEASE_DIGEST"] = (
         RUNTIME_MANIFEST_DIGEST_PLACEHOLDER
     )
     return environment
@@ -658,6 +752,7 @@ def canonical_compose_argv(
     profiles: list[str],
     services: list[str],
     subcommand: list[str],
+    security_overlay: Path | None = None,
 ) -> list[str]:
     command = [
         "docker",
@@ -667,6 +762,8 @@ def canonical_compose_argv(
         command.extend(
             ["--file", str(canonical_compose_path(repo_root, file_name))]
         )
+    if security_overlay is not None:
+        command.extend(["--file", str(security_overlay)])
     command.extend(["--project-name", COMPOSE_PROJECT_NAME])
     for profile in profiles:
         command.extend(["--profile", profile])
@@ -675,12 +772,12 @@ def canonical_compose_argv(
     return command
 
 
-def strict_account_env_path(repo_root: Path, value: Path) -> Path:
+def strict_account_env_path(env_root: Path, value: Path) -> Path:
     if value.is_absolute() or value.parent != Path("."):
-        fail("Account runtime env file must be a repository-root relative file name.")
+        fail("Account runtime env file must be a runtime-root relative file name.")
     if ACCOUNT_ENV_FILE_RE.fullmatch(value.name) is None:
         fail("Account runtime env file must match .env.bot-<safe-id>.")
-    path_value = repo_root / value.name
+    path_value = env_root / value.name
     try:
         metadata = path_value.lstat()
     except OSError as error:
@@ -742,7 +839,10 @@ def parse_account_env_text(text: str, label: str) -> dict[str, str]:
     return values
 
 
-def read_stable_private_runtime_descriptor(path_value: Path) -> dict[str, str]:
+def read_stable_private_runtime_descriptor(
+    path_value: Path,
+    expected_owner_uid: int | None = None,
+) -> dict[str, str]:
     raw_path = str(path_value)
     if not path_value.is_absolute() or os.path.normpath(raw_path) != raw_path:
         fail("WABP operator runtime descriptor must use one exact absolute path.")
@@ -760,6 +860,10 @@ def read_stable_private_runtime_descriptor(path_value: Path) -> dict[str, str]:
             or not stat.S_ISREG(before.st_mode)
             or before.st_nlink != 1
             or stat.S_IMODE(before.st_mode) != 0o600
+            or (
+                expected_owner_uid is not None
+                and before.st_uid != expected_owner_uid
+            )
             or not 1 <= before.st_size <= MAX_DOTENV_BYTES
         ):
             fail("WABP operator runtime descriptor is not a private mode-0600 regular file.")
@@ -921,15 +1025,116 @@ def canonical_account_compose_argv(
     environment: dict[str, str],
     profiles: list[str],
     subcommand: list[str],
+    security_overlay: Path | None = None,
 ) -> list[str]:
     command = ["docker", "compose"]
     for file_name in account_compose_files(environment):
         command.extend(["--file", str(canonical_compose_path(repo_root, file_name))])
+    if security_overlay is not None:
+        command.extend(["--file", str(security_overlay)])
     command.extend(["--env-file", str(env_path), "--project-name", project_name])
     for profile in profiles:
         command.extend(["--profile", profile])
     command.extend(subcommand)
     return command
+
+
+def expected_security_overlay(backend: str) -> bytes:
+    option = (
+        "apparmor=topomare-wabp"
+        if backend == "apparmor"
+        else "label=type:container_t"
+    )
+    lines = [
+        "# Generated from topomare.host-profile.v1; do not edit on a host.",
+        "services:",
+    ]
+    for service_name in sorted(COMPOSE_SERVICES):
+        lines.extend(
+            (
+                f"  {service_name}:",
+                "    cgroup_parent: topomare-wabp.slice",
+                "    oom_score_adj: -900",
+                '    restart: "no"',
+                "    security_opt: !override",
+                f"      - {option}",
+                "      - no-new-privileges:true",
+            )
+        )
+    return ("\n".join(lines) + "\n").encode("utf-8")
+
+
+def validate_security_overlay(value: Path | None, mode: str) -> Path | None:
+    if value is None:
+        if mode == "production":
+            fail("Production lifecycle commands require the generated security overlay.")
+        return None
+    raw_value = str(value)
+    if not value.is_absolute() or os.path.normpath(raw_value) != raw_value:
+        fail("Security overlay path must be exact and absolute.")
+    if mode == "production" and value != PRODUCTION_SECURITY_OVERLAY:
+        fail(
+            "Production security overlay must be "
+            f"{PRODUCTION_SECURITY_OVERLAY}."
+        )
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    descriptor: int | None = None
+    try:
+        descriptor = os.open(value, flags)
+        before = os.fstat(descriptor)
+        expected_uid = 0 if mode == "production" else os.geteuid()
+        if (
+            not stat.S_ISREG(before.st_mode)
+            or before.st_uid != expected_uid
+            or before.st_mode & 0o022
+            or before.st_size > MAX_SECURITY_OVERLAY_BYTES
+        ):
+            fail(
+                "Security overlay must be a bounded, owner-controlled, "
+                "non-writable regular file."
+            )
+        chunks: list[bytes] = []
+        remaining = MAX_SECURITY_OVERLAY_BYTES + 1
+        while remaining > 0:
+            chunk = os.read(descriptor, remaining)
+            if not chunk:
+                break
+            chunks.append(chunk)
+            remaining -= len(chunk)
+        raw = b"".join(chunks)
+        after = os.fstat(descriptor)
+    except OSError as error:
+        fail(f"Cannot inspect security overlay {value}: {error}")
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
+    if (
+        len(raw) != before.st_size
+        or before.st_dev != after.st_dev
+        or before.st_ino != after.st_ino
+        or before.st_size != after.st_size
+        or before.st_mtime_ns != after.st_mtime_ns
+    ):
+        fail("Security overlay changed while it was being validated.")
+    expected = {
+        expected_security_overlay("apparmor"),
+        expected_security_overlay("selinux"),
+    }
+    if raw not in expected:
+        fail("Security overlay is not an exact generated AppArmor or SELinux overlay.")
+    return value
+
+
+def runtime_coordinated_release_digest(
+    value: str | None,
+    mode: str,
+    local_fallback: str,
+) -> str:
+    if value is None:
+        if mode == "production":
+            fail("Production lifecycle commands require a coordinated release digest.")
+        return local_fallback
+    return validate_sha256_field(value, "The coordinated release digest")
 
 
 def load_rendered_model(raw: str) -> dict[str, Any]:
@@ -997,6 +1202,11 @@ def validate_release_compose_model(rendered: dict[str, Any], mode: str) -> None:
                 f"Rendered release service {service_name} must set pull_policy "
                 "to never."
             )
+        if value.get("restart") != "no":
+            fail(
+                f"Rendered release service {service_name} must set restart to no; "
+                "only the storage-gated host lifecycle may start containers."
+            )
         image = value.get("image")
         if mode == "production" and (
             not isinstance(image, str) or REGISTRY_DIGEST_RE.fullmatch(image) is None
@@ -1024,7 +1234,7 @@ def validate_release_compose_model(rendered: dict[str, Any], mode: str) -> None:
                     dependency_name, environment[dependency_name], service_name
                 )
         serialized = canonical_json_bytes(value).decode("utf-8").lower()
-        if "docker.sock" in serialized and service_name != "operator-console":
+        if "docker.sock" in serialized:
             fail(
                 f"Rendered release service {service_name} mounts or references "
                 "a host Docker runtime socket."
@@ -1041,6 +1251,32 @@ def validate_release_compose_model(rendered: dict[str, Any], mode: str) -> None:
                 "dependency."
             )
 
+    postgres = services.get("postgres")
+    if isinstance(postgres, dict):
+        ports = postgres.get("ports")
+        if not isinstance(ports, list) or len(ports) != 1:
+            fail("Rendered release PostgreSQL must publish exactly one broker-only loopback port.")
+        publication = ports[0]
+        if not isinstance(publication, dict):
+            fail("Rendered release PostgreSQL port must use the long Compose syntax.")
+        published = publication.get("published")
+        try:
+            published_port = int(published)
+        except (TypeError, ValueError):
+            fail("Rendered release PostgreSQL broker port must be an integer.")
+        if not 1 <= published_port <= 65535:
+            fail("Rendered release PostgreSQL broker port is outside the TCP port range.")
+        if (
+            publication.get("target") != 5432
+            or publication.get("host_ip") != "127.0.0.1"
+            or publication.get("protocol") != "tcp"
+            or publication.get("name") != "lifecycle-broker-database"
+        ):
+            fail(
+                "Rendered release PostgreSQL may expose only the named 127.0.0.1 "
+                "lifecycle-broker port targeting TCP 5432."
+            )
+
     operator_console = services.get("operator-console")
     if not isinstance(operator_console, dict):
         fail("Canonical Compose render has no operator-console service.")
@@ -1050,30 +1286,36 @@ def validate_release_compose_model(rendered: dict[str, Any], mode: str) -> None:
             "Rendered release operator-console must use the attested release managed "
             "runtime mode."
         )
-    docker_socket_gid = operator_environment.get("WABP_DOCKER_SOCKET_GID")
-    if not isinstance(docker_socket_gid, str) or re.fullmatch(r"[1-9][0-9]*", docker_socket_gid) is None:
-        fail("Rendered release operator-console requires a positive numeric WABP_DOCKER_SOCKET_GID.")
-    if int(docker_socket_gid, 10) > 2_147_483_647 or docker_socket_gid == "65534":
-        fail("Rendered release operator-console WABP_DOCKER_SOCKET_GID is outside the allowed group-ID range.")
-    operator_groups = operator_console.get("group_add")
-    if not isinstance(operator_groups, list) or docker_socket_gid not in operator_groups:
-        fail("Rendered release operator-console must receive the Docker socket supplemental group.")
+    if "WABP_DOCKER_SOCKET_GID" in operator_environment:
+        fail("Rendered release operator-console may not receive a Docker socket group.")
+    if operator_environment.get("WABP_RUNTIME_CONFIG_ROOT") != "/runtime-bindings":
+        fail("Rendered release operator-console must use the fixed runtime descriptor root.")
+    if operator_environment.get("WABP_LIFECYCLE_BROKER_SOCKET") != "/run/topomare/wabp/lifecycle.sock":
+        fail("Rendered release operator-console must use the fixed lifecycle broker socket.")
+    coordinated_digest = operator_environment.get("WABP_COORDINATED_RELEASE_DIGEST")
+    if not isinstance(coordinated_digest, str) or IMAGE_ID_RE.fullmatch(coordinated_digest) is None:
+        fail("Rendered release operator-console requires an exact coordinated release digest.")
     operator_volumes = operator_console.get("volumes")
     operator_volume_items = operator_volumes if isinstance(operator_volumes, list) else []
-    docker_socket_mounts = [
+    bind_mounts = [
         volume
         for volume in operator_volume_items if isinstance(volume, dict)
         and volume.get("type") == "bind"
-        and volume.get("source") == "/var/run/docker.sock"
-        and volume.get("target") == "/var/run/docker.sock"
     ]
-    if len(docker_socket_mounts) != 1:
-        fail("Rendered release operator-console must mount the exact host Docker runtime socket once.")
+    broker_mounts = [
+        volume for volume in bind_mounts
+        if volume.get("source") == "/run/topomare/wabp/lifecycle.sock"
+        and volume.get("target") == "/run/topomare/wabp/lifecycle.sock"
+        and isinstance(volume.get("bind"), dict)
+        and volume["bind"].get("create_host_path") is False
+    ]
+    if len(bind_mounts) != 1 or len(broker_mounts) != 1:
+        fail("Rendered release operator-console may bind only the exact lifecycle broker socket.")
     operator_serialized = canonical_json_bytes(operator_console).decode("utf-8").lower()
-    if operator_serialized.count("docker.sock") != 2 or operator_serialized.count("/var/run/docker.sock") != 2:
-        fail("Rendered release operator-console contains an unexpected Docker runtime socket reference.")
-    if operator_console.get("user") != "1000:1000":
-        fail("Rendered release operator-console must run as exact user 1000:1000.")
+    if "docker.sock" in operator_serialized:
+        fail("Rendered release operator-console contains a Docker runtime socket reference.")
+    if operator_console.get("user") != "62003:62003":
+        fail("Rendered release operator-console must run as the reserved WABP identity 62003:62003.")
     if operator_console.get("cap_drop") != ["ALL"]:
         fail("Rendered release operator-console must drop every Linux capability.")
     security_options = operator_console.get("security_opt")
@@ -1175,7 +1417,12 @@ def render_and_validate_account_compose(
 
 def run_or_fail(command: list[str], repo_root: Path, environment: dict[str, str]) -> None:
     try:
-        completed = subprocess.run(command, cwd=repo_root, env=environment, check=False)
+        completed = subprocess.run(
+            resolved_command(command, environment),
+            cwd=repo_root,
+            env=environment,
+            check=False,
+        )
     except OSError as error:
         fail(f"Could not execute {command[0]!r}: {error}")
     if completed.returncode != 0:
@@ -1183,6 +1430,23 @@ def run_or_fail(command: list[str], repo_root: Path, environment: dict[str, str]
             f"Account runtime operator command failed ({' '.join(command)}): "
             f"exit {completed.returncode}"
         )
+
+
+def replace_with_command(
+    command: list[str],
+    repo_root: Path,
+    environment: dict[str, str],
+    description: str,
+) -> NoReturn:
+    resolved = resolved_command(command, environment)
+    try:
+        os.chdir(repo_root)
+        if os.name == "nt":
+            completed = subprocess.run(resolved, env=environment, check=False)
+            raise SystemExit(completed.returncode)
+        os.execve(resolved[0], resolved, environment)
+    except OSError as error:
+        fail(f"Could not execute {description} {command[0]!r}: {error}")
 
 
 def verify_manifest(
@@ -1479,16 +1743,22 @@ def run_command(args: argparse.Namespace) -> None:
         required_mode=args.mode,
         expected_manifest_digest=args.manifest_sha256,
     )
+    security_overlay = validate_security_overlay(args.security_overlay, args.mode)
+    coordinated_digest = runtime_coordinated_release_digest(
+        args.coordinated_release_digest, args.mode, file_digest
+    )
     environment["WABP_RELEASE_IMAGE_MANIFEST"] = str(manifest_path)
     environment["WABP_RELEASE_IMAGE_MANIFEST_SHA256"] = file_digest
     environment["WABP_RELEASE_MODE"] = payload["mode"]
     environment["WABP_RELEASE_SOURCE_COMMIT"] = payload["sourceCommit"]
     environment["WABP_MANAGED_RUNTIME_LAUNCH_MODE"] = "release"
+    environment["WABP_COORDINATED_RELEASE_DIGEST"] = coordinated_digest
     release_command = canonical_compose_argv(
         repo_root,
         profiles=profiles,
         services=services,
         subcommand=["up", "-d", "--no-build", "--pull", "never"],
+        security_overlay=security_overlay,
     )
     print(
         f"Verified {payload['mode']} WABP release manifest {file_digest} for "
@@ -1496,15 +1766,134 @@ def run_command(args: argparse.Namespace) -> None:
         file=sys.stderr,
         flush=True,
     )
+    replace_with_command(release_command, repo_root, environment, "release command")
+
+
+def validated_account_env_snapshot(
+    account_values: dict[str, str],
+    mode: str,
+    original_path: Path,
+) -> tuple[Path, Any]:
+    if mode != "production":
+        return original_path, lambda: None
+    root_metadata = PRODUCTION_VALIDATED_DESCRIPTOR_ROOT.lstat()
+    if (
+        not stat.S_ISDIR(root_metadata.st_mode)
+        or stat.S_ISLNK(root_metadata.st_mode)
+        or root_metadata.st_uid != 0
+        or stat.S_IMODE(root_metadata.st_mode) != 0o700
+    ):
+        fail(
+            "Validated runtime descriptor root must be a root-owned mode-0700 "
+            f"directory: {PRODUCTION_VALIDATED_DESCRIPTOR_ROOT}"
+        )
+    content = "".join(
+        f"{name}={json.dumps(value, ensure_ascii=False)}\n"
+        for name, value in sorted(account_values.items())
+    ).encode("utf-8")
+    if not content or len(content) > MAX_DOTENV_BYTES:
+        fail("Validated runtime descriptor snapshot is empty or oversized.")
+    snapshot = PRODUCTION_VALIDATED_DESCRIPTOR_ROOT / (
+        f"descriptor-{os.getpid()}-{secrets.token_hex(12)}.env"
+    )
+    descriptor: int | None = None
     try:
-        os.chdir(repo_root)
-        os.execvpe(release_command[0], release_command, environment)
+        descriptor = os.open(
+            snapshot,
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0),
+            0o600,
+        )
+        written = 0
+        while written < len(content):
+            written += os.write(descriptor, content[written:])
+        os.fsync(descriptor)
     except OSError as error:
-        fail(f"Could not execute release command {release_command[0]!r}: {error}")
+        if descriptor is not None:
+            os.close(descriptor)
+            descriptor = None
+        try:
+            snapshot.unlink(missing_ok=True)
+        except OSError:
+            pass
+        fail(f"Cannot create validated runtime descriptor snapshot: {error}")
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
+
+    def cleanup() -> None:
+        try:
+            metadata = snapshot.lstat()
+            if (
+                not stat.S_ISREG(metadata.st_mode)
+                or stat.S_ISLNK(metadata.st_mode)
+                or metadata.st_uid != 0
+                or metadata.st_nlink != 1
+                or stat.S_IMODE(metadata.st_mode) != 0o600
+            ):
+                fail("Validated runtime descriptor snapshot changed before cleanup.")
+            snapshot.unlink()
+        except FileNotFoundError:
+            return
+        except OSError as error:
+            fail(f"Cannot remove validated runtime descriptor snapshot: {error}")
+
+    return snapshot, cleanup
+
+
+def prepare_account_runtime(
+    payload: dict[str, Any],
+    repo_root: Path,
+    env_root: Path,
+    env_file: Path,
+    release_env: dict[str, str],
+) -> tuple[Path, Path, Any, str, str, str, str, dict[str, str]]:
+    env_path = strict_account_env_path(env_root, env_file)
+    expected_owner_uid = 62003 if payload["mode"] == "production" else os.geteuid()
+    account_values = read_stable_private_runtime_descriptor(
+        env_path,
+        expected_owner_uid=expected_owner_uid,
+    )
+    project_name, session_id, binding_id, account_id = validate_account_env(
+        account_values
+    )
+    release_env["BOT_ENV_FILE"] = env_path.name
+    release_env["COMPOSE_PROJECT_NAME"] = project_name
+    release_env["WHATSAPP_SESSION_ID"] = session_id
+    release_env["RUNTIME_BINDING_ID"] = binding_id
+    release_env["WHATSAPP_ACCOUNT_ID"] = account_id
+    environment = account_compose_environment(repo_root, release_env, account_values)
+    compose_env_path, cleanup = validated_account_env_snapshot(
+        account_values,
+        payload["mode"],
+        env_path,
+    )
+    try:
+        render_and_validate_account_compose(
+            payload,
+            repo_root,
+            compose_env_path,
+            project_name,
+            environment,
+            (session_id, binding_id, account_id),
+        )
+    except BaseException:
+        cleanup()
+        raise
+    return (
+        env_path,
+        compose_env_path,
+        cleanup,
+        project_name,
+        session_id,
+        binding_id,
+        account_id,
+        environment,
+    )
 
 
 def account_run_command(args: argparse.Namespace) -> None:
     repo_root = args.repo_root.resolve()
+    env_root = args.env_root.resolve()
     manifest_path = args.manifest.resolve()
     payload, file_digest, release_env = verify_manifest(
         manifest_path,
@@ -1512,34 +1901,45 @@ def account_run_command(args: argparse.Namespace) -> None:
         required_mode=args.mode,
         expected_manifest_digest=args.manifest_sha256,
     )
-    env_path = strict_account_env_path(repo_root, args.env_file)
-    account_values = parse_account_env(env_path)
-    project_name, session_id, binding_id, account_id = validate_account_env(
-        account_values
+    security_overlay = validate_security_overlay(args.security_overlay, args.mode)
+    coordinated_digest = runtime_coordinated_release_digest(
+        args.coordinated_release_digest, args.mode, file_digest
     )
     release_env["WABP_RELEASE_IMAGE_MANIFEST"] = str(manifest_path)
     release_env["WABP_RELEASE_IMAGE_MANIFEST_SHA256"] = file_digest
     release_env["WABP_RELEASE_MODE"] = payload["mode"]
     release_env["WABP_RELEASE_SOURCE_COMMIT"] = payload["sourceCommit"]
     release_env["WABP_MANAGED_RUNTIME_LAUNCH_MODE"] = "release"
-    release_env["BOT_ENV_FILE"] = env_path.name
-    release_env["COMPOSE_PROJECT_NAME"] = project_name
-    release_env["WHATSAPP_SESSION_ID"] = session_id
-    release_env["RUNTIME_BINDING_ID"] = binding_id
-    release_env["WHATSAPP_ACCOUNT_ID"] = account_id
-    environment = account_compose_environment(repo_root, release_env, account_values)
-    render_and_validate_account_compose(
+    release_env["WABP_COORDINATED_RELEASE_DIGEST"] = coordinated_digest
+    (
+        env_path,
+        compose_env_path,
+        cleanup_descriptor,
+        project_name,
+        session_id,
+        binding_id,
+        account_id,
+        environment,
+    ) = prepare_account_runtime(
         payload,
         repo_root,
-        env_path,
-        project_name,
-        environment,
-        (session_id, binding_id, account_id),
+        env_root,
+        args.env_file,
+        release_env,
     )
+    if args.mode == "production" and args.expected_runtime_binding_id is None:
+        cleanup_descriptor()
+        fail("Production account lifecycle requires the broker-resolved runtime binding ID.")
+    if (
+        args.expected_runtime_binding_id is not None
+        and args.expected_runtime_binding_id != binding_id
+    ):
+        cleanup_descriptor()
+        fail("Broker-resolved runtime binding ID does not match the reviewed descriptor.")
 
     migration = canonical_account_compose_argv(
         repo_root,
-        env_path,
+        compose_env_path,
         project_name,
         environment,
         profiles=["tools"],
@@ -1555,10 +1955,11 @@ def account_run_command(args: argparse.Namespace) -> None:
             "--force-recreate",
             "migrate",
         ],
+        security_overlay=security_overlay,
     )
     bot_up = canonical_account_compose_argv(
         repo_root,
-        env_path,
+        compose_env_path,
         project_name,
         environment,
         profiles=["account-runtime"],
@@ -1572,31 +1973,38 @@ def account_run_command(args: argparse.Namespace) -> None:
             "--force-recreate",
             "bot",
         ],
+        security_overlay=security_overlay,
     )
     if args.action == "start":
-        run_or_fail(migration, repo_root, environment)
+        run_migration_first = True
         command = bot_up
     elif args.action in ("restart", "recycle"):
+        run_migration_first = False
         command = bot_up
     elif args.action == "migrate":
+        run_migration_first = False
         command = migration
     elif args.action == "stop":
+        run_migration_first = False
         command = canonical_account_compose_argv(
             repo_root,
-            env_path,
+            compose_env_path,
             project_name,
             environment,
             profiles=["account-runtime"],
             subcommand=["stop", "bot"],
+            security_overlay=security_overlay,
         )
     else:
+        run_migration_first = False
         command = canonical_account_compose_argv(
             repo_root,
-            env_path,
+            compose_env_path,
             project_name,
             environment,
             profiles=["account-runtime"],
             subcommand=["ps", "bot"],
+            security_overlay=security_overlay,
         )
 
     print(
@@ -1605,11 +2013,19 @@ def account_run_command(args: argparse.Namespace) -> None:
         file=sys.stderr,
         flush=True,
     )
-    try:
-        os.chdir(repo_root)
-        os.execvpe(command[0], command, environment)
-    except OSError as error:
-        fail(f"Could not execute account runtime operator command {command[0]!r}: {error}")
+    if args.mode == "production":
+        try:
+            if run_migration_first:
+                run_or_fail(migration, repo_root, environment)
+            run_or_fail(command, repo_root, environment)
+        finally:
+            cleanup_descriptor()
+    else:
+        if run_migration_first:
+            run_or_fail(migration, repo_root, environment)
+        replace_with_command(
+            command, repo_root, environment, "account runtime operator command"
+        )
 
 
 def console_run_command(args: argparse.Namespace) -> None:
@@ -1623,44 +2039,30 @@ def console_run_command(args: argparse.Namespace) -> None:
         required_mode=args.mode,
         expected_manifest_digest=args.manifest_sha256,
     )
-    if args.action == "start":
-        rendered, _ = render_and_validate_compose(
-            payload["images"], repo_root, environment, payload["mode"]
-        )
-        selected_receipt = resolve_operator_mfa_sender_receipt(
-            rendered,
-            payload,
-            file_digest,
-            repo_root,
-        )
-        if selected_receipt is not None:
-            environment[
-                "WABP_RUNTIME_TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_HOST_FILE"
-            ] = str(selected_receipt)
-            print(
-                "Validated Topomare MFA receipt selection "
-                f"{selected_receipt} for release manifest {file_digest}.",
-                file=sys.stderr,
-                flush=True,
-            )
+    security_overlay = validate_security_overlay(args.security_overlay, args.mode)
+    coordinated_digest = runtime_coordinated_release_digest(
+        args.coordinated_release_digest, args.mode, file_digest
+    )
     environment["WABP_RELEASE_IMAGE_MANIFEST"] = str(manifest_path)
     environment["WABP_RELEASE_IMAGE_MANIFEST_SHA256"] = file_digest
     environment["WABP_RELEASE_MODE"] = payload["mode"]
     environment["WABP_RELEASE_SOURCE_COMMIT"] = payload["sourceCommit"]
     environment["WABP_MANAGED_RUNTIME_LAUNCH_MODE"] = "release"
+    environment["WABP_COORDINATED_RELEASE_DIGEST"] = coordinated_digest
     if args.action == "start":
         subcommand = [
             "up", "-d", "--no-build", "--pull", "never", "operator-console"
         ]
     elif args.action == "stop":
-        subcommand = ["stop", "tailscale-operator-console", "operator-console"]
+        subcommand = ["stop", "operator-console"]
     else:
-        subcommand = ["ps", "operator-console", "tailscale-operator-console"]
+        subcommand = ["ps", "operator-console"]
     command = canonical_compose_argv(
         repo_root,
         profiles=[],
         services=[],
         subcommand=subcommand,
+        security_overlay=security_overlay,
     )
     print(
         f"Verified {payload['mode']} WABP operator-console release manifest "
@@ -1668,11 +2070,345 @@ def console_run_command(args: argparse.Namespace) -> None:
         file=sys.stderr,
         flush=True,
     )
+    replace_with_command(
+        command, repo_root, environment, "operator-console lifecycle command"
+    )
+
+
+def inspect_quiesced_wabp_authorities(
+    repo_root: Path,
+    environment: dict[str, str],
+) -> list[dict[str, str]]:
+    raw_ids = run_checked(
+        ["docker", "ps", "--quiet", "--no-trunc"],
+        cwd=repo_root,
+        environment=environment,
+    )
+    container_ids = raw_ids.splitlines() if raw_ids else []
+    if any(re.fullmatch(r"[a-f0-9]{64}", value) is None for value in container_ids):
+        fail("Docker returned an invalid running-container ID during quiescence proof.")
+    if not container_ids:
+        fail("WABP PostgreSQL and Redis are not running for the coordinated backup.")
+    raw_inspect = run_checked(
+        ["docker", "inspect", *container_ids],
+        cwd=repo_root,
+        environment=environment,
+    )
+    if len(raw_inspect.encode("utf-8")) > MAX_DOCKER_INSPECT_BYTES:
+        fail("Docker inspection exceeded the coordinated-backup evidence bound.")
     try:
-        os.chdir(repo_root)
-        os.execvpe(command[0], command, environment)
+        inspected = json.loads(raw_inspect, object_pairs_hook=reject_duplicate_keys)
+    except json.JSONDecodeError as error:
+        fail(f"Docker returned invalid inspection JSON: {error}")
+    if not isinstance(inspected, list) or len(inspected) != len(container_ids):
+        fail("Docker inspection did not return every running container exactly once.")
+
+    allowed: dict[str, dict[str, str]] = {}
+    for container in inspected:
+        if not isinstance(container, dict):
+            fail("Docker inspection contains a non-object container record.")
+        configuration = container.get("Config")
+        state = container.get("State")
+        mounts = container.get("Mounts")
+        if not isinstance(configuration, dict) or not isinstance(state, dict) or not isinstance(mounts, list):
+            fail("Docker inspection omitted container configuration, state, or mounts.")
+        labels = configuration.get("Labels") or {}
+        if not isinstance(labels, dict):
+            fail("Docker inspection returned malformed Compose labels.")
+        project = labels.get("com.docker.compose.project")
+        service = labels.get("com.docker.compose.service")
+        mount_names = {
+            mount.get("Name")
+            for mount in mounts
+            if isinstance(mount, dict) and isinstance(mount.get("Name"), str)
+        }
+        touches_wabp = bool(mount_names & WABP_VOLUME_NAMES)
+        has_wabp_project = project == COMPOSE_PROJECT_NAME or (
+            isinstance(project, str) and project.startswith("wa-bot-")
+        )
+        if not touches_wabp and not has_wabp_project:
+            continue
+        if project != COMPOSE_PROJECT_NAME or service not in {"postgres", "redis"}:
+            fail(
+                "WABP coordinated backup refused a running application writer or "
+                f"unknown authority consumer: project={project!r} service={service!r}."
+            )
+        if service in allowed:
+            fail(f"WABP coordinated backup found duplicate running {service} containers.")
+        health = state.get("Health")
+        health_status = health.get("Status") if isinstance(health, dict) else None
+        if state.get("Status") != "running" or health_status != "healthy":
+            fail(f"WABP {service} must be running and healthy during logical capture.")
+        expected_volume = (
+            "topomare-wabp-postgres-v1"
+            if service == "postgres"
+            else "topomare-wabp-redis-v1"
+        )
+        if expected_volume not in mount_names:
+            fail(f"WABP {service} is not attached to its canonical authoritative volume.")
+        identifier = container.get("Id")
+        image = configuration.get("Image")
+        if not isinstance(identifier, str) or re.fullmatch(r"[a-f0-9]{64}", identifier) is None:
+            fail("Docker inspection returned an invalid WABP authority container ID.")
+        if not isinstance(image, str) or not image:
+            fail("Docker inspection returned an invalid WABP authority image reference.")
+        allowed[service] = {
+            "containerId": identifier,
+            "health": health_status,
+            "image": image,
+            "service": service,
+        }
+    if set(allowed) != {"postgres", "redis"}:
+        fail("WABP coordinated backup requires exactly the canonical PostgreSQL and Redis authorities.")
+    return [allowed[name] for name in ("postgres", "redis")]
+
+
+def safe_production_backup_artifact(path_value: Path, expected_sha256: str) -> None:
+    descriptor: int | None = None
+    try:
+        path_metadata = path_value.lstat()
+        descriptor = os.open(path_value, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        before = os.fstat(descriptor)
+        if (
+            before.st_dev != path_metadata.st_dev
+            or before.st_ino != path_metadata.st_ino
+            or not stat.S_ISREG(before.st_mode)
+            or before.st_nlink != 1
+            or before.st_uid != 62003
+            or stat.S_IMODE(before.st_mode) != 0o600
+        ):
+            fail("Coordinated backup artifact is not a private owner-62003 regular file.")
+        digest = hashlib.sha256()
+        while True:
+            chunk = os.read(descriptor, 1024 * 1024)
+            if not chunk:
+                break
+            digest.update(chunk)
+        after = os.fstat(descriptor)
+        if (
+            before.st_dev != after.st_dev
+            or before.st_ino != after.st_ino
+            or before.st_size != after.st_size
+            or before.st_mtime_ns != after.st_mtime_ns
+            or before.st_ctime_ns != after.st_ctime_ns
+        ):
+            fail("Coordinated backup artifact changed while it was being verified.")
+        if digest.hexdigest() != expected_sha256:
+            fail("Coordinated backup archive digest does not match the producer result.")
     except OSError as error:
-        fail(f"Could not execute operator-console lifecycle command {command[0]!r}: {error}")
+        fail(f"Cannot verify coordinated backup artifact {path_value}: {error}")
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
+
+
+def coordinated_backup_command(args: argparse.Namespace) -> None:
+    if args.mode != "production":
+        fail("Coordinated backup is a production-only, Linux host operation.")
+    if os.geteuid() != 0 or fcntl is None:
+        fail("Coordinated backup must run as root on Linux.")
+    if re.fullmatch(r"[a-z0-9][a-z0-9._-]{2,127}", args.reason) is None:
+        fail("Coordinated backup reason must be a safe lowercase operation ID.")
+
+    repo_root = args.repo_root.resolve()
+    env_root = args.env_root.resolve()
+    receipt_root = args.receipt_root.resolve()
+    if env_root != PRODUCTION_RUNTIME_CONFIG_ROOT:
+        fail(f"Production runtime descriptors must be under {PRODUCTION_RUNTIME_CONFIG_ROOT}.")
+    if receipt_root != PRODUCTION_BACKUP_RECEIPT_ROOT:
+        fail(f"Production backup receipts must be written under {PRODUCTION_BACKUP_RECEIPT_ROOT}.")
+    for directory, expected_uid in ((env_root, 62003), (receipt_root, 0)):
+        metadata = directory.lstat()
+        if (
+            not stat.S_ISDIR(metadata.st_mode)
+            or stat.S_ISLNK(metadata.st_mode)
+            or metadata.st_uid != expected_uid
+            or metadata.st_mode & 0o022
+        ):
+            fail(f"Coordinated backup directory has unsafe ownership or mode: {directory}")
+
+    lock_descriptor: int | None = None
+    descriptor_cleanups: list[Any] = []
+    try:
+        lock_descriptor = os.open(
+            PRODUCTION_LIFECYCLE_LOCK,
+            os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0),
+            0o600,
+        )
+        lock_metadata = os.fstat(lock_descriptor)
+        if (
+            not stat.S_ISREG(lock_metadata.st_mode)
+            or lock_metadata.st_nlink != 1
+            or lock_metadata.st_uid != 0
+            or stat.S_IMODE(lock_metadata.st_mode) != 0o600
+        ):
+            fail("WABP lifecycle lock is not a private root-owned regular file.")
+        try:
+            fcntl.flock(lock_descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            fail("A WABP lifecycle operation is already active; backup remains blocked.")
+
+        manifest_path = args.manifest.resolve()
+        payload, file_digest, release_env = verify_manifest(
+            manifest_path,
+            repo_root,
+            required_mode=args.mode,
+            expected_manifest_digest=args.manifest_sha256,
+        )
+        security_overlay = validate_security_overlay(args.security_overlay, args.mode)
+        coordinated_digest = runtime_coordinated_release_digest(
+            args.coordinated_release_digest, args.mode, file_digest
+        )
+        release_env.update({
+            "WABP_RELEASE_IMAGE_MANIFEST": str(manifest_path),
+            "WABP_RELEASE_IMAGE_MANIFEST_SHA256": file_digest,
+            "WABP_RELEASE_MODE": payload["mode"],
+            "WABP_RELEASE_SOURCE_COMMIT": payload["sourceCommit"],
+            "WABP_MANAGED_RUNTIME_LAUNCH_MODE": "release",
+            "WABP_COORDINATED_RELEASE_DIGEST": coordinated_digest,
+        })
+
+        descriptors: list[tuple[Path, str, dict[str, str], Any]] = []
+        for entry in sorted(env_root.iterdir(), key=lambda candidate: candidate.name):
+            if entry.name.startswith(".env.bot-") and ACCOUNT_ENV_FILE_RE.fullmatch(entry.name) is None:
+                fail(f"Runtime descriptor root contains an unsafe account filename: {entry.name}")
+            if ACCOUNT_ENV_FILE_RE.fullmatch(entry.name) is None:
+                continue
+            metadata = entry.lstat()
+            if (
+                not stat.S_ISREG(metadata.st_mode)
+                or stat.S_ISLNK(metadata.st_mode)
+                or metadata.st_nlink != 1
+                or metadata.st_uid != 62003
+                or stat.S_IMODE(metadata.st_mode) != 0o600
+            ):
+                fail(f"Runtime descriptor is not a private owner-62003 file: {entry}")
+            account_release_env = dict(release_env)
+            (
+                _,
+                compose_env_path,
+                cleanup_descriptor,
+                project_name,
+                _,
+                _,
+                _,
+                environment,
+            ) = prepare_account_runtime(
+                payload,
+                repo_root,
+                env_root,
+                Path(entry.name),
+                account_release_env,
+            )
+            descriptor_cleanups.append(cleanup_descriptor)
+            descriptors.append((compose_env_path, project_name, environment, cleanup_descriptor))
+
+        stopped_bindings: list[str] = []
+        for compose_env_path, project_name, environment, cleanup_descriptor in descriptors:
+            binding_id = environment["RUNTIME_BINDING_ID"]
+            stop_command = canonical_account_compose_argv(
+                repo_root,
+                compose_env_path,
+                project_name,
+                environment,
+                profiles=["account-runtime"],
+                subcommand=["stop", "bot"],
+                security_overlay=security_overlay,
+            )
+            run_or_fail(stop_command, repo_root, environment)
+            cleanup_descriptor()
+            stopped_bindings.append(binding_id)
+
+        core_stop = canonical_compose_argv(
+            repo_root,
+            profiles=["account-runtime", "worker"],
+            services=[],
+            subcommand=["stop", "--timeout", "90", "bot", "operator-console", "worker"],
+            security_overlay=security_overlay,
+        )
+        run_or_fail(core_stop, repo_root, release_env)
+        authorities = inspect_quiesced_wabp_authorities(repo_root, release_env)
+
+        backup_command = canonical_compose_argv(
+            repo_root,
+            profiles=["backup"],
+            services=[],
+            subcommand=[
+                "run", "--rm", "--no-deps", "--pull", "never", "-T",
+                "backup", "npm", "run", "backup", "--", f"--reason={args.reason}",
+            ],
+            security_overlay=security_overlay,
+        )
+        backup_stdout = run_checked(backup_command, cwd=repo_root, environment=release_env)
+        try:
+            backup_result = json.loads(backup_stdout, object_pairs_hook=reject_duplicate_keys)
+        except json.JSONDecodeError as error:
+            fail(f"Official WABP backup returned invalid JSON: {error}")
+        if not isinstance(backup_result, dict):
+            fail("Official WABP backup result must be one JSON object.")
+        archive_path = backup_result.get("archivePath")
+        archive_sha256 = backup_result.get("archiveSha256")
+        checksum_path = backup_result.get("checksumPath")
+        if (
+            not isinstance(archive_path, str)
+            or Path(archive_path).parent != Path("/app/backups")
+            or not Path(archive_path).name.startswith("backup-")
+            or not Path(archive_path).name.endswith(".tar.gz")
+            or not isinstance(archive_sha256, str)
+            or BARE_SHA256_RE.fullmatch(archive_sha256) is None
+            or checksum_path != f"{archive_path}.sha256"
+        ):
+            fail("Official WABP backup result contains an unsafe artifact identity.")
+        host_archive = PRODUCTION_BACKUP_ARTIFACT_ROOT / Path(archive_path).name
+        host_checksum = PRODUCTION_BACKUP_ARTIFACT_ROOT / Path(checksum_path).name
+        safe_production_backup_artifact(host_archive, archive_sha256)
+        checksum_expected = hashlib.sha256(
+            f"{archive_sha256}  {Path(archive_path).name}\n".encode("utf-8")
+        ).hexdigest()
+        safe_production_backup_artifact(host_checksum, checksum_expected)
+        if inspect_quiesced_wabp_authorities(repo_root, release_env) != authorities:
+            fail("WABP authority container identity changed during the coordinated backup.")
+
+        captured_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+        receipt_body = {
+            "schemaVersion": "topomare.wabp.coordinated-backup.v1",
+            "capturedAt": captured_at,
+            "reason": args.reason,
+            "sourceCommit": payload["sourceCommit"],
+            "manifestSha256": file_digest,
+            "coordinatedReleaseDigest": coordinated_digest,
+            "stoppedRuntimeBindingIds": stopped_bindings,
+            "runningAuthorities": authorities,
+            "archive": {
+                "file": host_archive.name,
+                "sha256": archive_sha256,
+                "checksumFile": host_checksum.name,
+            },
+        }
+        receipt = {
+            **receipt_body,
+            "receiptSha256": sha256_digest(canonical_json_bytes(receipt_body)),
+        }
+        timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        receipt_path = receipt_root / f"{timestamp}-{args.reason}.json"
+        write_new_manifest(receipt_path, canonical_manifest_bytes(receipt))
+        print(json.dumps({
+            "archive": str(host_archive),
+            "archiveSha256": archive_sha256,
+            "receipt": str(receipt_path),
+            "receiptSha256": receipt["receiptSha256"],
+            "writersRemainStopped": True,
+        }, sort_keys=True))
+    except OSError as error:
+        fail(f"Coordinated backup host boundary failed: {error}")
+    finally:
+        for cleanup_descriptor in reversed(descriptor_cleanups):
+            cleanup_descriptor()
+        if lock_descriptor is not None:
+            try:
+                fcntl.flock(lock_descriptor, fcntl.LOCK_UN)
+            finally:
+                os.close(lock_descriptor)
 
 
 def strict_private_host_secret(
@@ -2392,8 +3128,8 @@ def validate_mfa_runtime_config_plan_host_path(
             "Production Topomare MFA runtime-config plans must be direct children "
             f"of {MFA_RUNTIME_CONFIG_PLAN_HOST_ROOT}."
         )
-    expected_owner_uid = 1_000 if release_mode == "production" else os.geteuid()
-    expected_group_gid = 1_000 if release_mode == "production" else os.getegid()
+    expected_owner_uid = 62_003 if release_mode == "production" else os.geteuid()
+    expected_group_gid = 62_003 if release_mode == "production" else os.getegid()
     directory_descriptor = open_strict_private_plan_directory(
         path_value.parent,
         expected_owner_uid,
@@ -2979,7 +3715,7 @@ def mfa_runtime_config_sync_command(args: argparse.Namespace) -> None:
     )
     try:
         completed = subprocess.run(
-            command,
+            resolved_command(command, environment),
             cwd=repo_root,
             env=environment,
             capture_output=True,
@@ -3094,6 +3830,8 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     run.add_argument("--repo-root", type=path_argument, default=Path.cwd())
+    run.add_argument("--security-overlay", type=path_argument)
+    run.add_argument("--coordinated-release-digest")
     run.add_argument("command", nargs=argparse.REMAINDER)
     run.set_defaults(handler=run_command)
 
@@ -3116,7 +3854,16 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     account_run.add_argument("--repo-root", type=path_argument, default=Path.cwd())
+    account_run.add_argument("--security-overlay", type=path_argument)
+    account_run.add_argument("--coordinated-release-digest")
+    account_run.add_argument(
+        "--env-root",
+        type=path_argument,
+        default=Path.cwd(),
+        help="Directory containing mutable .env.bot-<safe-id> runtime descriptors.",
+    )
     account_run.add_argument("--env-file", type=path_argument, required=True)
+    account_run.add_argument("--expected-runtime-binding-id")
     account_run.add_argument(
         "--action",
         choices=("start", "stop", "restart", "recycle", "migrate", "status"),
@@ -3128,7 +3875,7 @@ def build_parser() -> argparse.ArgumentParser:
         "console-run",
         help=(
             "Verify the release and control only the operator console and its "
-            "console sidecar; account bot runtimes remain independent."
+            "console companion; account bot runtimes remain independent."
         ),
     )
     console_run.add_argument("--manifest", type=path_argument, required=True)
@@ -3139,8 +3886,40 @@ def build_parser() -> argparse.ArgumentParser:
         help="Detached sha256:<64-hex> release-evidence digest.",
     )
     console_run.add_argument("--repo-root", type=path_argument, default=Path.cwd())
+    console_run.add_argument("--security-overlay", type=path_argument)
+    console_run.add_argument("--coordinated-release-digest")
     console_run.add_argument("--action", choices=("start", "stop", "status"), required=True)
     console_run.set_defaults(handler=console_run_command)
+
+    coordinated_backup = subparsers.add_parser(
+        "coordinated-backup",
+        help=(
+            "Stop every reviewed WABP writer, prove only healthy PostgreSQL and "
+            "Redis remain, run the official backup, and emit a root-owned receipt."
+        ),
+    )
+    coordinated_backup.add_argument("--manifest", type=path_argument, required=True)
+    coordinated_backup.add_argument("--mode", choices=MODES, required=True)
+    coordinated_backup.add_argument(
+        "--manifest-sha256",
+        default=os.environ.get("WABP_RELEASE_IMAGE_MANIFEST_SHA256"),
+        help="Detached sha256:<64-hex> WABP image-manifest digest.",
+    )
+    coordinated_backup.add_argument("--repo-root", type=path_argument, default=Path.cwd())
+    coordinated_backup.add_argument("--security-overlay", type=path_argument)
+    coordinated_backup.add_argument("--coordinated-release-digest", required=True)
+    coordinated_backup.add_argument(
+        "--env-root",
+        type=path_argument,
+        default=PRODUCTION_RUNTIME_CONFIG_ROOT,
+    )
+    coordinated_backup.add_argument(
+        "--receipt-root",
+        type=path_argument,
+        default=PRODUCTION_BACKUP_RECEIPT_ROOT,
+    )
+    coordinated_backup.add_argument("--reason", required=True)
+    coordinated_backup.set_defaults(handler=coordinated_backup_command)
 
     mfa_sender_receipt = subparsers.add_parser(
         "mfa-receipt",
@@ -3207,7 +3986,7 @@ def build_parser() -> argparse.ArgumentParser:
         help=(
             "Private host plan file. Production requires a direct child of "
             f"{MFA_RUNTIME_CONFIG_PLAN_HOST_ROOT}; the wrapper mounts only its "
-            "0700 owner-1000 directory into the one-shot bot container."
+            "0700 owner-62003 directory into the one-shot bot container."
         ),
     )
     mfa_runtime_config_sync.add_argument(

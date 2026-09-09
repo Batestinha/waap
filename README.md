@@ -118,9 +118,9 @@ One provider-specific visibility limit remains: the upstream Baileys generic `gr
 
 The operator console also includes a plain `https://web.whatsapp.com` browser surface under WhatsApp > WhatsApp Web. It is separate from the bot transport stack and starts Chromium lazily only when the page or optional floating overlay requests it. The floating overlay is enabled by default and can be set to view-only, interactive, or locked mode from that page. Messages sent through this browser are ordinary WhatsApp Web actions and bypass bot plugin governance, bot rate limits, and command auditing.
 
-`WhatsAppAccount` is the durable WhatsApp WID and owns behavior, scopes, policy, plugin identity, locale preferences, archive policy, and its single runnable `RuntimeBinding`. `WhatsAppSession` is one linked-device/auth record: whatsmeow device state lives in the SQL store, while WhatsApp Web LocalAuth/RemoteAuth is feature-provider storage. `RuntimeBinding` is the concrete env/process binding for one account and one selected session. Scopes decide which groups and workflows are active for that account; there is no separate behavior-routing table or reusable behavior-template layer. Each `.env.*` file selects `WHATSAPP_SESSION_ID`, `RUNTIME_BINDING_ID`, and `WHATSAPP_ACCOUNT_ID`. See `docs/account-runtime-isolation.md` for the account, session, runtime, Compose, and shared-DB boundaries.
+`WhatsAppAccount` is the durable WhatsApp WID and owns behavior, scopes, policy, plugin identity, locale preferences, archive policy, and its single runnable `RuntimeBinding`. `WhatsAppSession` is one linked-device/auth record: whatsmeow device state lives in the SQL store, while WhatsApp Web LocalAuth/RemoteAuth is feature-provider storage. `RuntimeBinding` is the concrete env/process binding for one account and one selected session. Scopes decide which groups and workflows are active for that account; there is no separate behavior-routing table or reusable behavior-template layer. Development uses `.env.*` files directly. Production stores mode-controlled `.env.bot-<binding-id>` descriptors under `/etc/topomare/wabp/runtime-bindings`; only the host lifecycle broker resolves and launches them. See `docs/account-runtime-isolation.md` for the account, session, runtime, Compose, and shared-DB boundaries.
 
-`COMPOSE_INFRA_MODE=local` is the default for the root `.env` project and starts local Postgres and Redis before migrations and bot startup. Named `.env.*` runtime bindings are launched in external-infra mode against the configured project-scoped DB/Redis aliases. Set `COMPOSE_INFRA_MODE=external` in `.env` only when `DATABASE_URL` and `REDIS_URL` point to external services reachable from the app containers; lifecycle commands then use `docker-compose.external-infra.yml` and skip project-local Postgres/Redis startup.
+`COMPOSE_INFRA_MODE=local` is the development default for the root `.env` project and starts local Postgres and Redis before migrations and bot startup. Named development env files and broker-launched production descriptors use external-infra mode against the configured project-scoped DB/Redis aliases. Set `COMPOSE_INFRA_MODE=external` in local `.env` only when `DATABASE_URL` and `REDIS_URL` point to services reachable from the app containers; lifecycle commands then use `docker-compose.external-infra.yml` and skip project-local Postgres/Redis startup.
 
 For deployments that need `whatsapp-web.js` RemoteAuth for the Web feature provider, set `WA_AUTH_STRATEGY=remote` and provide `WA_REMOTE_AUTH_STORE_MODULE` as a CommonJS module path that exports a RemoteAuth-compatible store, either as `module.exports`, `exports.store`, or `exports.default`. The platform loads the store inside the WhatsApp adapter boundary and passes it to `RemoteAuth` with `WA_REMOTE_AUTH_BACKUP_INTERVAL_MS`.
 
@@ -153,7 +153,7 @@ TAILSCALE_OPERATOR_START_ON_BOOT=true
 TAILSCALE_OPERATOR_RESTART_POLICY=unless-stopped
 ```
 
-The Tailscale Access page includes a `Start Tailscale when operator console starts` toggle. It writes these Tailscale boot settings to the selected env file and keeps the Compose sidecar restart policy aligned with the toggle.
+The Tailscale Access page and its start toggle remain available only for local development and rollback inspection. The production overlay places the sidecar behind the explicit `retired-tailscale` profile and never starts it.
 
 The console process may still bind privately behind the canonical domain gateway:
 
@@ -161,18 +161,18 @@ The console process may still bind privately behind the canonical domain gateway
 OPERATOR_CONSOLE_HOST=0.0.0.0
 OPERATOR_CONSOLE_PORT=3100
 TOPOMARE_OPERATOR_CONSOLE_ORIGIN=https://wabp.topomare.de
-TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN=https://wa-bot-operator-console.tailfc55f6.ts.net
+TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN=
 TOPOMARE_OPERATOR_CONSOLE_OWNER_USER_ID=<owner UUID>
 TOPOMARE_OPERATOR_CONSOLE_SESSION_URL=http://topomare-central-api:3200/v1/integrations/operator-console/session
 ```
 
 The console refuses broad binds such as `0.0.0.0` unless `OPERATOR_CONSOLE_ALLOW_BROAD_BIND=true` is explicitly set behind the domain gateway or Tailscale Serve. Direct port exposure is not an authentication path.
 
-The operator-console service mounts `/var/run/docker.sock` for Compose lifecycle actions. The mandatory production overlay keeps the console at UID/GID 1000 with all capabilities dropped, adds only the socket's configured supplemental group, and keeps lifecycle commands in attested release mode. Docker socket access is host-root-equivalent; restrict operator-console authentication and network exposure accordingly.
+The development operator console may mount `/var/run/docker.sock`. Production instead runs every WABP application process as reserved UID/GID 62003, drops all console capabilities, and mounts only `/run/topomare/wabp/lifecycle.sock`. The root-owned host broker authenticates that peer, resolves an allowlisted binding through a least-privileged PostgreSQL view, and executes only the immutable release gate with the signed coordinated-release digest. It rejects arbitrary paths, projects, commands, images, volumes, networks, and environment keys.
 
-Bootstrap & Recovery can write bind startup values to the selected env file. The canonical origin, Tailscale alternate, owner UUID, and central session endpoint are coordinated deployment values and are not mutable console controls.
+Bootstrap & Recovery can write bootstrap values to the selected env file. The canonical origin, owner UUID, central session endpoint, broker socket, and runtime root are coordinated deployment values and are not mutable console controls.
 
-PostgreSQL, Redis, the operator console, and its Tailscale sidecar declare `restart: unless-stopped` in both ordinary and production Compose models, so the console stack returns automatically after a host restart. This is a deployment invariant rather than a mutable operator-console setting. Each account's separate `Start on console boot` setting remains development-only when the console has local Docker lifecycle access; production account lifecycle stays with the attested host launcher.
+All production containers, including separate account runtimes, use `restart: "no"`. Only the storage-gated systemd lifecycle and attested host broker may start them; Docker restart policies must not bypass missing-storage admission. Each account's separate `Start on console boot` setting remains development-only when the console has local Docker lifecycle access.
 
 Operator console growth is registry- and catalog-driven. Domain modules contribute a manifest and routes through the operator-console module registry, and the frontend discovers pages from `GET /api/v1/operator-console/manifest`. Controls and actions are described by `src/platform/operatorConsole/controlCatalog`; new knobs must register a descriptor or an explicit internal classification. See `docs/operator-console-control-catalog.md`.
 
@@ -208,7 +208,7 @@ Poll Assistant is an official-catalog plugin for durable Decide, Measure, and Ta
 
 The official Piwigo gallery plugin does not own user registration, account linking, passwords, OTPs, resets, credential validation, or login. Topomare owns accounts and gallery access centrally at `https://topomare.de`; WABP exposes no Gallery command, Piwigo method, callback, or external action that creates or authenticates a Piwigo account. The canonical `upload-only-boundary.v1.json` is enforced before outbound service-token acquisition and is copied byte-for-byte into the official catalog. Its canonical SHA-256 is bound into the WABP MFA runtime receipt so the Topomare rollout can cross-check the running image's exact Gallery surface.
 
-`official.workspace-connector` is the post-rollout replacement boundary. It discovers capability aliases from one authenticated Workspace, invokes them with stable identity IDs, publishes generation-fenced projections, polls generic outbound deliveries, and hands bounded media bytes to opaque Workspace sessions. It contains no Piwigo, Gallery, registration, calendar, Rockdev, rock database, or climbing-ingest business rules. Mount its separate file-backed client secret with `docker-compose.workspace-connector.yml`; the host file must be a regular non-symlink file owned by container UID 1000, use mode `0400`, and be passed with both `WORKSPACE_CONNECTOR_OIDC_CLIENT_SECRET_HOST_FILE` and the container target `WORKSPACE_CONNECTOR_OIDC_CLIENT_SECRET_FILE=/run/secrets/workspace-connector-oidc-client-secret`. Installing the plugin does not enable it for a scope. The current Piwigo upload-only plugin remains a rollback target until the Workspace-owned Gallery handler passes live ownership and ACL checks, then it is disabled rather than repurposed.
+`official.workspace-connector` is the post-rollout replacement boundary. It discovers capability aliases from one authenticated Workspace, invokes them with stable identity IDs, publishes generation-fenced projections, polls generic outbound deliveries, and hands bounded media bytes to opaque Workspace sessions. It contains no Piwigo, Gallery, registration, calendar, Rockdev, rock database, or climbing-ingest business rules. Mount its separate file-backed client secret with `docker-compose.workspace-connector.yml`; the host file must be a regular non-symlink file owned by container UID 62003, use mode `0400`, and be passed with both `WORKSPACE_CONNECTOR_OIDC_CLIENT_SECRET_HOST_FILE` and the container target `WORKSPACE_CONNECTOR_OIDC_CLIENT_SECRET_FILE=/run/secrets/workspace-connector-oidc-client-secret`. Installing the plugin does not enable it for a scope. The current Piwigo upload-only plugin remains a rollback target until the Workspace-owned Gallery handler passes live ownership and ACL checks, then it is disabled rather than repurposed.
 
 The connector also publishes generation-fenced authoritative scope membership for Workspace-owned capabilities such as `/register`; stale publication is explicit and never inferred as a leave. WABP only relays the opaque interactive actions returned by Workspace and never receives a password. When `TOPOMARE_REGISTRATION_PROVISIONER_OIDC_AUDIENCE` and `TOPOMARE_REGISTRATION_PROVISIONER_OIDC_CLIENT_ID` are both configured, the account runtime exposes one no-store internal endpoint that lets that exact service principal bind an existing stable WABP identity to an opaque Topomare/Keycloak subject. The binding is collision-checked, audited, and durably idempotent; issuer/provider configuration alone leaves the endpoint disabled.
 
@@ -473,7 +473,7 @@ BACKUP_INCLUDE_WHATSMEOW_POSTGRES=true
 BACKUP_INCLUDE_REDIS=true
 BACKUP_INCLUDE_PLUGIN_SQLITE=true
 BACKUP_INCLUDE_FILESYSTEM_PATHS=true
-BACKUP_INCLUDE_PATHS=/app/data/wwebjs_auth,/app/data/baileys_auth,/app/data/operator-console-whatsapp-web,/app/data/media-storage,/app/data/plugin-installations,/app/data/tailscale-state
+BACKUP_INCLUDE_PATHS=/app/data/wwebjs_auth,/app/data/baileys_auth,/app/data/operator-console-whatsapp-web,/app/data/media-storage,/app/data/plugin-installations,/runtime-bindings
 ```
 
 `npm run backup` must be run inside a container and requires PostgreSQL client tools plus `redis-cli`; the repository image includes those tools. Use a `pg_dump` major version compatible with the PostgreSQL server major version; mismatched newer clients can generate dumps that older servers cannot restore. If `REDIS_URL` points at a managed provider that blocks RDB export, disable `BACKUP_INCLUDE_REDIS` and use the provider's native snapshot as the Redis backup source. Because backups include database secrets, runtime auth, plugin code, and media paths by default, treat every backup archive as secret material: store it encrypted, restrict access, and do not attach it to issues or logs. Do not include `BACKUP_DIR` itself in `BACKUP_INCLUDE_PATHS`.
@@ -484,7 +484,7 @@ Run periodic automatic backups as a separate supervised process:
 docker compose run --rm operator-console npm run backup:scheduler
 ```
 
-The scheduler creates a backup on startup by default, then every `BACKUP_INTERVAL_MINUTES`. It prunes old archives after each successful backup according to `BACKUP_RETENTION_COUNT`. Production deployments should run this script through Docker.
+The scheduler creates a backup on startup by default, then every `BACKUP_INTERVAL_MINUTES`. It prunes old archives after each successful backup according to `BACKUP_RETENTION_COUNT`. It is a local-development facility only. Production uses `topomare-wabp-coordinated-backup@<capture-id>.service`; that controller serializes against lifecycle operations, stops every writer, verifies the signed release and canonical authority containers, invokes the one-shot `backup` profile, and leaves writers stopped for the recovery controller.
 
 Receipt-ordering corrections for already finalized Community Events polls use the digest-bound, idempotent procedure in [Historical Event Poll Receipt Repair](docs/event-poll-receipt-historical-repair.md).
 

@@ -19,6 +19,7 @@ export interface OperatorConsoleConfig {
   allowBroadBind: boolean;
   maxBodyBytes: number;
   repoRoot: string;
+  runtimeRoot?: string | undefined;
   exampleEnvPath: string;
   logLimit: number;
   stopTimeoutMs: {

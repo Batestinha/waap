@@ -75,26 +75,31 @@ assert.match(dockerfile, /case "\$architecture" in amd64\|arm64\)/u);
 assert.match(productionCompose, /build: !reset null/u);
 assert.match(productionCompose, /extra_hosts: !reset \[\]/u);
 assert.doesNotMatch(productionCompose, /host\.docker\.internal|host\.containers\.internal|host-gateway/iu);
-assert.equal(productionCompose.match(/\/var\/run\/docker\.sock/gu)?.length, 2);
-assert.match(productionCompose, /^\s{4}user: "1000:1000"$/mu);
+assert.doesNotMatch(productionCompose, /\/(?:var\/)?run\/docker\.sock/u);
+assert.match(productionCompose, /^\s{2}user: "62003:62003"$/mu);
+assert.match(dockerfile, /useradd --uid 62003 --gid 62003/u);
+assert.match(dockerfile, /^USER topomare-wabp$/mu);
 assert.doesNotMatch(productionCompose, /WABP_MANAGED_RUNTIME_LAUNCH_MODE: observe-only/u);
-assert.match(productionCompose, /WABP_DOCKER_SOCKET_GID is required for production lifecycle access/u);
-assert.match(productionCompose, /WABP_RUNTIME_PIWIGO_WABP_CONFIG_DIR is required for production lifecycle access/u);
+assert.doesNotMatch(productionCompose, /WABP_DOCKER_SOCKET_GID|WABP_OPERATOR_RUNTIME_DESCRIPTOR_FILE/u);
+assert.match(productionCompose, /WABP_RUNTIME_CONFIG_ROOT: \/runtime-bindings/u);
+assert.match(productionCompose, /WABP_LIFECYCLE_BROKER_SOCKET: \/run\/topomare\/wabp\/lifecycle\.sock/u);
+assert.match(productionCompose, /WABP_COORDINATED_RELEASE_DIGEST is required/u);
 assert.match(
   productionCompose,
-  /^\s{6}TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_TRUSTED_NETWORK_BYPASS: \$\{TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_TRUSTED_NETWORK_BYPASS:-true\}$/mu
+  /^\s{6}TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_TRUSTED_NETWORK_BYPASS: "false"$/mu
 );
 assert.match(
   productionCompose,
-  /source: \$\{WABP_OPERATOR_RUNTIME_DESCRIPTOR_FILE:\?WABP_OPERATOR_RUNTIME_DESCRIPTOR_FILE is required for the selected account runtime\}/u
+  /source: \/run\/topomare\/wabp\/lifecycle\.sock/u
 );
 assert.match(
   productionCompose,
-  /target: \/app\/\$\{BOT_ENV_FILE:\?BOT_ENV_FILE is required for the selected account runtime\}/u
+  /target: \/run\/topomare\/wabp\/lifecycle\.sock/u
 );
+assert.match(productionCompose, /^\s{4}profiles: \[retired-tailscale\]$/mu);
 assert.equal(
   productionCompose.match(/^\s{6}PIWIGO_WABP_CONFIG_DIR: \/run\/piwigo-wabp$/gmu)?.length,
-  4
+  5
 );
 assert.equal(productionCompose.match(/^\s{6}BOT_INTERNAL_ADMIN_TOKEN: ""$/gmu)?.length, 2);
 assert.equal(
@@ -107,12 +112,12 @@ assert.match(productionCompose, /^\s{4}volumes: !override$/mu);
 assert.match(productionCompose, /^\s{4}cap_drop:\n\s{6}- ALL$/mu);
 assert.match(productionCompose, /no-new-privileges:true/u);
 assert.equal(productionCompose.match(/pull_policy: never/gu)?.length, 4);
-for (const service of ['migrate', 'bot', 'operator-console', 'worker']) {
+for (const service of ['migrate', 'bot', 'operator-console', 'worker', 'backup']) {
   assert.match(productionCompose, new RegExp(`^  ${service}:$`, 'mu'));
 }
 assert.equal(
   productionCompose.match(/\$\{WABP_APPLICATION_IMAGE:\?WABP_APPLICATION_IMAGE is release-manifest-owned\}/gu)?.length,
-  3
+  4
 );
 
 for (const requiredRuntimeContract of [

@@ -15,9 +15,9 @@ const otherImageId = `sha256:${'c'.repeat(64)}`;
 const productionRef = `registry.example.test/topomare/wabp@sha256:${'d'.repeat(64)}`;
 const externalRefs = {
   postgres: 'docker.io/library/postgres@sha256:cf78e76683b9ca8c5733cbbdce6c9262b45b6767934dd0a95e671f9a0fc20685',
-  redis: 'docker.io/library/redis@sha256:e7723ff73d963f5cc6d9c4643ea3d989527a402a319239054e9472a7fb9219a2',
-  tailscale: 'docker.io/tailscale/tailscale@sha256:25cde9ad76020b0e29229136d0c38b5962e9a0e1774ffac9b0df68e4a37d6cf0'
+  redis: 'docker.io/library/redis@sha256:e7723ff73d963f5cc6d9c4643ea3d989527a402a319239054e9472a7fb9219a2'
 };
+const retiredTailscaleRef = 'docker.io/tailscale/tailscale@sha256:25cde9ad76020b0e29229136d0c38b5962e9a0e1774ffac9b0df68e4a37d6cf0';
 
 async function fixture() {
   const root = await mkdtemp(path.join(tmpdir(), 'wabp-release-manifest-test-'));
@@ -25,11 +25,13 @@ async function fixture() {
   const evidence = path.join(root, 'evidence');
   const bin = path.join(root, 'bin');
   const receiverConfigGid = String(process.getgid?.() ?? 1_000);
-  const dockerSocketGid = receiverConfigGid === '964' ? '965' : '964';
-  const piwigoConfigGid = [receiverConfigGid, dockerSocketGid].includes('1001')
+  const piwigoConfigGid = receiverConfigGid === '1001'
     ? '1002'
     : '1001';
   await Promise.all([mkdir(repo), mkdir(evidence), mkdir(bin)]);
+  // This fixture models the editable checkout path. Immutable staged trees are
+  // accepted only below /opt/topomare/wabp/releases/<commit> on Linux.
+  await mkdir(path.join(repo, '.git'));
   const runtimeBoundaryDir = path.join(repo, 'src/plugins/official/piwigo-gallery');
   const catalogBoundaryDir = path.join(repo, 'src/plugins/official-catalog/piwigo-gallery');
   await Promise.all([
@@ -45,9 +47,16 @@ async function fixture() {
     writeFile(path.join(catalogBoundaryDir, 'upload-only-boundary.v1.json'), galleryBoundaryBytes)
   ]);
 
-  const git = path.join(bin, 'git');
-  const docker = path.join(bin, 'docker');
-  await writeFile(git, `#!/bin/sh
+  const windows = process.platform === 'win32';
+  const git = path.join(bin, windows ? 'git.cmd' : 'git');
+  const docker = path.join(bin, windows ? 'docker.cmd' : 'docker');
+  const dockerProgram = windows ? path.join(bin, 'docker-fake.py') : docker;
+  await writeFile(git, windows ? `@echo off
+if "%1"=="rev-parse" (echo %FAKE_GIT_HEAD%& exit /b 0)
+if "%1"=="status" (<nul set /p "=%FAKE_GIT_STATUS%"& exit /b 0)
+echo unexpected fake git command: %* 1>&2
+exit /b 9
+` : `#!/bin/sh
 set -eu
 case "$1" in
   rev-parse) printf '%s\\n' "$FAKE_GIT_HEAD" ;;
@@ -55,7 +64,7 @@ case "$1" in
   *) printf 'unexpected fake git command: %s\\n' "$*" >&2; exit 9 ;;
 esac
 `);
-  await writeFile(docker, `#!/usr/bin/env python3
+  await writeFile(dockerProgram, `#!/usr/bin/env python3
 import json
 import os
 import sys
@@ -111,6 +120,7 @@ if "config" in remaining:
         "--profile", "tools",
         "--profile", "account-runtime",
         "--profile", "worker",
+        "--profile", "backup",
         "config", "--format", "json",
     ])
     if remaining != expected_config:
@@ -124,34 +134,26 @@ if "config" in remaining:
         "WABP_RELEASE_MODE": os.environ["WABP_RELEASE_MODE"],
         "WABP_RELEASE_SOURCE_COMMIT": os.environ["WABP_RELEASE_SOURCE_COMMIT"],
         "WABP_RELEASE_IMAGE_MANIFEST_SHA256": os.environ["WABP_RELEASE_IMAGE_MANIFEST_SHA256"],
+        "WABP_COORDINATED_RELEASE_DIGEST": os.environ["WABP_COORDINATED_RELEASE_DIGEST"],
     }
     operator_environment = {
         **release_environment,
-        "WABP_DOCKER_SOCKET_GID": ${JSON.stringify(dockerSocketGid)},
+        "WABP_RUNTIME_CONFIG_ROOT": "/runtime-bindings",
+        "WABP_LIFECYCLE_BROKER_SOCKET": "/run/topomare/wabp/lifecycle.sock",
         "START_ON_OPERATOR_CONSOLE_BOOT": "false",
         "TAILSCALE_OPERATOR_START_ON_BOOT": "false",
         "TAILSCALE_OPERATOR_RESTART_POLICY": "no",
     }
     operator_volumes = [
         {"type": "volume", "source": "app-logs", "target": "/app/logs"},
-        {"type": "bind", "source": "/var/run/docker.sock", "target": "/var/run/docker.sock"},
-    ]
-    if os.environ.get("FAKE_OPERATOR_RUNTIME_SELECTION"):
-        operator_environment.update({
-            name: value for name, value in os.environ.items()
-            if name.startswith("WABP_RUNTIME_")
-        })
-        operator_environment.update({
-            "BOT_ENV_FILE": os.environ["BOT_ENV_FILE"],
-            "PIWIGO_WABP_CONFIG_GID": os.environ["PIWIGO_WABP_CONFIG_GID"],
-            "WABP_OPERATOR_RUNTIME_DESCRIPTOR_FILE":
-                os.environ["WABP_OPERATOR_RUNTIME_DESCRIPTOR_FILE"],
-        })
-        operator_volumes.append({
+        {"type": "volume", "source": "runtime-config", "target": "/runtime-bindings"},
+        {
             "type": "bind",
-            "source": os.environ["WABP_OPERATOR_RUNTIME_DESCRIPTOR_FILE"],
-            "target": "/app/" + os.environ["BOT_ENV_FILE"],
-        })
+            "source": "/run/topomare/wabp/lifecycle.sock",
+            "target": "/run/topomare/wabp/lifecycle.sock",
+            "bind": {"create_host_path": False},
+        },
+    ]
     bot_environment = dict(release_environment)
     bot_volumes = []
     if account_render:
@@ -179,7 +181,17 @@ if "config" in remaining:
                     "bind": {"create_host_path": False},
                 })
     services = {
-        "postgres": {"image": ${JSON.stringify(externalRefs.postgres)}, "pull_policy": "never"},
+        "postgres": {
+            "image": ${JSON.stringify(externalRefs.postgres)},
+            "pull_policy": "never",
+            "ports": [{
+                "name": "lifecycle-broker-database",
+                "target": 5432,
+                "published": os.environ.get("WABP_BROKER_DATABASE_PORT", "35432"),
+                "host_ip": os.environ.get("FAKE_POSTGRES_HOST_IP", "127.0.0.1"),
+                "protocol": "tcp",
+            }],
+        },
         "redis": {"image": os.environ.get("FAKE_COMPOSE_REDIS_IMAGE", ${JSON.stringify(externalRefs.redis)}), "pull_policy": "never"},
         "migrate": {"image": application, "environment": release_environment, "pull_policy": "never"},
         "bot": {
@@ -193,15 +205,19 @@ if "config" in remaining:
             "image": console,
             "environment": operator_environment,
             "pull_policy": "never",
-            "user": "1000:1000",
-            "group_add": [${JSON.stringify(piwigoConfigGid)}, ${JSON.stringify(dockerSocketGid)}],
+            "user": "62003:62003",
+            "group_add": [${JSON.stringify(piwigoConfigGid)}],
             "cap_drop": ["ALL"],
-            "security_opt": ["label=disable", "no-new-privileges:true"],
+            "security_opt": ["no-new-privileges:true"],
             "volumes": operator_volumes,
         },
-        "tailscale-operator-console": {"image": ${JSON.stringify(externalRefs.tailscale)}, "pull_policy": "never"},
         "worker": {"image": application, "environment": release_environment, "pull_policy": "never"},
+        "backup": {"image": application, "environment": release_environment, "pull_policy": "never"},
     }
+    for value in services.values():
+        value["restart"] = "no"
+    if os.environ.get("FAKE_COMPOSE_RESTART"):
+        services["bot"]["restart"] = os.environ["FAKE_COMPOSE_RESTART"]
     if os.environ.get("FAKE_COMPOSE_BUILD_SERVICE"):
         services[os.environ["FAKE_COMPOSE_BUILD_SERVICE"]]["build"] = {"context": "."}
     if os.environ.get("FAKE_COMPOSE_HOST_DEPENDENCY"):
@@ -305,18 +321,15 @@ if "up" in remaining:
         "manifestSha256": os.environ["WABP_RELEASE_IMAGE_MANIFEST_SHA256"],
         "mode": os.environ["WABP_RELEASE_MODE"],
         "managedRuntimeLaunchMode": os.environ["WABP_MANAGED_RUNTIME_LAUNCH_MODE"],
+        "coordinatedReleaseDigest": os.environ["WABP_COORDINATED_RELEASE_DIGEST"],
         "sourceCommit": os.environ["WABP_RELEASE_SOURCE_COMMIT"],
         "arguments": remaining,
     }
-    if os.environ.get("WABP_RUNTIME_TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_HOST_FILE"):
-        result["receiptHostFile"] = os.environ[
-            "WABP_RUNTIME_TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_HOST_FILE"
-        ]
     print(json.dumps(result, sort_keys=True))
     raise SystemExit(0)
 if remaining in (
-    ["stop", "tailscale-operator-console", "operator-console"],
-    ["ps", "operator-console", "tailscale-operator-console"],
+    ["stop", "operator-console"],
+    ["ps", "operator-console"],
 ):
     print(json.dumps({
         "accountBotsControlled": False,
@@ -334,6 +347,9 @@ if account_render and remaining == ["--profile", "account-runtime", "ps", "bot"]
     raise SystemExit(0)
 raise SystemExit("unexpected fake compose command: " + " ".join(arguments))
 `);
+  if (windows) {
+    await writeFile(docker, '@echo off\r\npython "%~dp0docker-fake.py" %*\r\n');
+  }
   await Promise.all([
     writeFile(path.join(repo, 'docker-compose.yml'), [
       'services: {}',
@@ -366,7 +382,7 @@ raise SystemExit("unexpected fake compose command: " + " ".join(arguments))
       ''
     ].join('\n'))
   ]);
-  await Promise.all([git, docker].map((file) => chmod(file, 0o755)));
+  await Promise.all([...new Set([git, docker, dockerProgram])].map((file) => chmod(file, 0o755)));
 
   const environment = { ...process.env };
   for (const name of [
@@ -384,14 +400,17 @@ raise SystemExit("unexpected fake compose command: " + " ".join(arguments))
     'WABP_APPLICATION_IMAGE',
     'WABP_OPERATOR_CONSOLE_IMAGE',
     'WABP_RELEASE_IMAGE_MANIFEST_SHA256',
+    'WABP_COORDINATED_RELEASE_DIGEST',
     'WABP_MANAGED_RUNTIME_LAUNCH_MODE',
     'WABP_RELEASE_MODE',
     'WABP_RELEASE_SOURCE_COMMIT'
   ]) {
     delete environment[name];
   }
+  const inheritedPath = environment.PATH ?? environment.Path ?? '';
+  delete environment.Path;
   Object.assign(environment, {
-    PATH: `${bin}:${environment.PATH}`,
+    PATH: `${bin}${path.delimiter}${inheritedPath}`,
     FAKE_GIT_HEAD: sourceCommit,
     FAKE_GIT_STATUS: '',
     FAKE_DOCKER_DEFAULT_ID: imageId
@@ -405,7 +424,7 @@ raise SystemExit("unexpected fake compose command: " + " ".join(arguments))
 }
 
 function invoke(testFixture, args, environment = {}) {
-  return spawnSync('python3', [tool, ...args], {
+  return spawnSync(process.platform === 'win32' ? 'python' : 'python3', [tool, ...args], {
     cwd: testFixture.repo,
     encoding: 'utf8',
     env: { ...testFixture.environment, ...environment }
@@ -482,16 +501,15 @@ test('records exact application, console, external, source, and rendered-model e
   assert.equal(manifest.mode, 'local-rehearsal');
   assert.equal(manifest.sourceCommit, sourceCommit);
   assert.deepEqual(Object.keys(manifest.images).sort(), ['application', 'operatorConsole']);
-  assert.deepEqual(manifest.images.application.services, ['migrate', 'bot', 'worker']);
+  assert.deepEqual(manifest.images.application.services, ['migrate', 'bot', 'worker', 'backup']);
   assert.deepEqual(manifest.images.operatorConsole.services, ['operator-console']);
   assert.equal(manifest.images.application.configuredRef, imageId);
   assert.equal(manifest.images.operatorConsole.imageId, imageId);
   assert.deepEqual(Object.keys(manifest.externalImages).sort(), [
-    'postgres', 'redis', 'tailscaleOperatorConsole'
+    'postgres', 'redis'
   ]);
   assert.equal(manifest.externalImages.postgres.configuredRef, externalRefs.postgres);
   assert.equal(manifest.externalImages.redis.configuredRef, externalRefs.redis);
-  assert.equal(manifest.externalImages.tailscaleOperatorConsole.configuredRef, externalRefs.tailscale);
   assert.deepEqual(manifest.compose.files, ['docker-compose.yml', 'docker-compose.production.yml']);
   assert.match(manifest.compose.fileSha256s['docker-compose.yml'], /^sha256:[0-9a-f]{64}$/u);
   assert.match(manifest.compose.fileSha256s['docker-compose.production.yml'], /^sha256:[0-9a-f]{64}$/u);
@@ -514,6 +532,7 @@ test('records exact application, console, external, source, and rendered-model e
   assert.equal(launch.operatorConsole, imageId);
   assert.equal(launch.mode, 'local-rehearsal');
   assert.equal(launch.managedRuntimeLaunchMode, 'release');
+  assert.equal(launch.coordinatedReleaseDigest, launch.manifestSha256);
   assert.equal(launch.sourceCommit, sourceCommit);
   assert.match(launch.manifestSha256, /^sha256:[0-9a-f]{64}$/u);
   assert.deepEqual(launch.arguments, ['up', '-d', '--no-build', '--pull', 'never']);
@@ -539,8 +558,8 @@ test('controls only the operator-console plane through the attested release', as
   ]);
 
   for (const [action, expected] of [
-    ['stop', ['stop', 'tailscale-operator-console', 'operator-console']],
-    ['status', ['ps', 'operator-console', 'tailscale-operator-console']]
+    ['stop', ['stop', 'operator-console']],
+    ['status', ['ps', 'operator-console']]
   ]) {
     const invoked = invoke(f, consoleRunArgs(f, detachedDigest, action));
     assert.equal(invoked.status, 0, invoked.stderr);
@@ -550,7 +569,7 @@ test('controls only the operator-console plane through the attested release', as
   }
 });
 
-test('self-corrects a stale selected MFA receipt before console launch', async (t) => {
+test('legacy host runtime selection cannot alter the brokered console launch', async (t) => {
   const f = await fixture();
   t.after(() => rm(f.root, { recursive: true, force: true }));
   const configGid = String(process.getgid?.() ?? 1_000);
@@ -687,8 +706,8 @@ test('self-corrects a stale selected MFA receipt before console launch', async (
     selectionEnvironment
   );
   assert.equal(started.status, 0, started.stderr);
-  assert.equal(JSON.parse(started.stdout).receiptHostFile, validReceiptPath);
-  assert.match(started.stderr, /Validated Topomare MFA receipt selection/u);
+  assert.equal(JSON.parse(started.stdout).receiptHostFile, undefined);
+  assert.doesNotMatch(started.stderr, /Validated Topomare MFA receipt selection/u);
 
   await rm(validReceiptPath);
   const missing = invoke(
@@ -696,8 +715,8 @@ test('self-corrects a stale selected MFA receipt before console launch', async (
     consoleRunArgs(f, detachedDigest, 'start'),
     selectionEnvironment
   );
-  assert.notEqual(missing.status, 0);
-  assert.match(missing.stderr, /No protected Topomare MFA receipt binds/iu);
+  assert.equal(missing.status, 0, missing.stderr);
+  assert.equal(JSON.parse(missing.stdout).receiptHostFile, undefined);
 });
 
 test('the host unit groups the Topomare adapter with only the WABP console plane', async () => {
@@ -1258,6 +1277,14 @@ test('rejects mutable refs, source drift, image drift, model drift, and manifest
   assert.notEqual(buildPath.status, 0);
   assert.match(buildPath.stderr, /retains a build path/iu);
 
+  for (const policy of ['always', 'unless-stopped', 'on-failure', 'on-failure:3']) {
+    const daemonRestart = invoke(f, [
+      'verify', '--manifest', f.manifest, '--repo-root', f.repo
+    ], { FAKE_COMPOSE_RESTART: policy });
+    assert.notEqual(daemonRestart.status, 0);
+    assert.match(daemonRestart.stderr, /must set restart to no/iu);
+  }
+
   const hostDependency = invoke(f, [
     'verify', '--manifest', f.manifest, '--repo-root', f.repo
   ], { FAKE_COMPOSE_HOST_DEPENDENCY: '1' });
@@ -1281,6 +1308,10 @@ test('rejects mutable refs, source drift, image drift, model drift, and manifest
   });
   assert.notEqual(changedExternal.status, 0);
   assert.match(changedExternal.stderr, /external image for redis/iu);
+
+  const publicPostgres = invoke(f, runArgs(f), { FAKE_POSTGRES_HOST_IP: '0.0.0.0' });
+  assert.notEqual(publicPostgres.status, 0);
+  assert.match(publicPostgres.stderr, /127\.0\.0\.1 lifecycle-broker port/iu);
 
   const manifest = JSON.parse(await readFile(f.manifest, 'utf8'));
   manifest.images.application.imageId = otherImageId;
@@ -1414,15 +1445,16 @@ test('canonical Compose and documentation expose only the reviewed release bound
     2
   );
   for (const reference of Object.values(externalRefs)) {
-    assert.ok(compose.includes(`image: ${reference}`), `missing pinned ${reference}`);
+    assert.ok(compose.includes(`:-${reference}}`), `missing pinned ${reference}`);
   }
+  assert.ok(compose.includes(`image: ${retiredTailscaleRef}`));
+  assert.match(productionCompose, /tailscale-operator-console:\n\s+profiles: \[retired-tailscale\]/u);
   assert.doesNotMatch(compose, /^\s*image:\s+(?:postgres:16-alpine|redis:7-alpine)\s*$/mu);
   assert.match(productionCompose, /build: !reset null/u);
   assert.match(productionCompose, /extra_hosts: !reset \[\]/u);
   assert.equal(productionCompose.match(/pull_policy: never/gu)?.length, 4);
-  assert.equal(productionCompose.match(/^\s{4}restart: "no"$/gmu)?.length, 2);
-  assert.equal(productionCompose.match(/^\s{4}restart: on-failure$/gmu)?.length, 5);
-  assert.doesNotMatch(productionCompose, /restart: unless-stopped/u);
+  assert.equal(productionCompose.match(/^\s{4}restart: "no"$/gmu)?.length, 8);
+  assert.doesNotMatch(productionCompose, /restart: (?:unless-stopped|always|on-failure)/u);
   for (const limit of ["128m", "192m", "256m", "384m", "512m", "768m", "1g", "1536m"]) {
     assert.match(productionCompose, new RegExp(`(?:mem_limit|memswap_limit): ${limit}`, "u"));
   }
@@ -1430,13 +1462,15 @@ test('canonical Compose and documentation expose only the reviewed release bound
     assert.match(productionCompose, new RegExp(`cpus: ${quota.replace(".", "\\.")}`, "u"));
   }
   assert.doesNotMatch(productionCompose, /host\.docker\.internal|host-gateway/u);
-  assert.equal(productionCompose.match(/\/var\/run\/docker\.sock/gu)?.length, 2);
+  assert.equal(productionCompose.match(/\/var\/run\/docker\.sock/gu)?.length ?? 0, 0);
+  assert.equal(productionCompose.match(/\/run\/topomare\/wabp\/lifecycle\.sock/gu)?.length, 3);
   assert.doesNotMatch(compose, /mfa-runtime-config-plans/u);
   assert.doesNotMatch(productionCompose, /mfa-runtime-config-plans/u);
-  assert.match(productionCompose, /^\s{4}user: "1000:1000"$/mu);
+  assert.match(productionCompose, /^\s{2}user: "62003:62003"$/mu);
   assert.doesNotMatch(productionCompose, /WABP_MANAGED_RUNTIME_LAUNCH_MODE: observe-only/u);
-  assert.match(productionCompose, /WABP_DOCKER_SOCKET_GID/u);
-  assert.match(productionCompose, /WABP_RUNTIME_PIWIGO_WABP_CONFIG_DIR/u);
+  assert.doesNotMatch(productionCompose, /WABP_DOCKER_SOCKET_GID/u);
+  assert.match(productionCompose, /WABP_RUNTIME_CONFIG_ROOT: \/runtime-bindings/u);
+  assert.match(productionCompose, /WABP_LIFECYCLE_BROKER_SOCKET: \/run\/topomare\/wabp\/lifecycle\.sock/u);
   assert.match(productionCompose, /^\s{4}volumes: !override$/mu);
   assert.match(dockerDocs, /account-run/u);
   assert.match(dockerDocs, /attested release mode/u);

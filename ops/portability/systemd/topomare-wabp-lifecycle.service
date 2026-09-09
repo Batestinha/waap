@@ -1,0 +1,42 @@
+[Unit]
+Description=Topo & Maré WABP restricted lifecycle broker
+Requires=topomare-wabp-lifecycle.socket docker.service
+After=docker.service
+
+[Service]
+Type=simple
+User=root
+Group=root
+WorkingDirectory=/opt/topomare/wabp/current
+Environment=PYTHONDONTWRITEBYTECODE=1
+LoadCredential=database-url:/etc/topomare/wabp/secrets/lifecycle-database-url
+LoadCredential=release-digest:/etc/topomare/enabled-release-set.sha256
+LoadCredential=manifest-digest:/etc/topomare/wabp/release-manifest.sha256
+ExecStartPre=/usr/bin/install -d -o root -g root -m 0700 /run/topomare/wabp/validated-descriptors
+ExecStart=/usr/local/libexec/topomare-wabp-lifecycle-broker --database-url-file %d/database-url --release-digest-file %d/release-digest --manifest-digest-file %d/manifest-digest
+Restart=on-failure
+RestartSec=2s
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectHome=true
+ProtectSystem=strict
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+ProtectProc=invisible
+ProcSubset=pid
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+SystemCallArchitectures=native
+UMask=0077
+ReadWritePaths=/run/topomare/wabp
+
+[Install]
+Also=topomare-wabp-lifecycle.socket

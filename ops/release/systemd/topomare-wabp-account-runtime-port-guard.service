@@ -1,7 +1,8 @@
 [Unit]
 Description=Topomare WABP account-runtime host-port guard
-After=local-fs.target firewalld.service
-Before=docker.service
+After=local-fs.target
+Before=network-pre.target docker.service
+Wants=network-pre.target
 
 [Service]
 Type=oneshot

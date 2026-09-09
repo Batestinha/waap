@@ -305,7 +305,7 @@ export class ControlCatalogService {
     if (envFile !== DEFAULT_BOT_ENV_FILE) {
       return 'external';
     }
-    const envMap = readEnvMap(path.resolve(this.config.repoRoot, envFile), this.config.exampleEnvPath);
+    const envMap = readEnvMap(path.resolve(this.config.runtimeRoot ?? this.config.repoRoot, envFile), this.config.exampleEnvPath);
     return normalizeComposeInfraMode(envMap.COMPOSE_INFRA_MODE);
   }
 
@@ -953,7 +953,7 @@ export class ControlCatalogService {
   }
 
   private envPath(envFile: string): string {
-    return `${this.config.repoRoot}/${envFile}`;
+    return `${this.config.runtimeRoot ?? this.config.repoRoot}/${envFile}`;
   }
 }
 

@@ -13,7 +13,7 @@ import {
   statSync,
   writeFileSync
 } from 'node:fs';
-import { basename, dirname, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
@@ -29,9 +29,17 @@ const DEFAULT_INCLUDE_PATHS = [
   '/app/data/operator-console-whatsapp-web',
   '/app/data/media-storage',
   '/app/data/plugin-installations',
-  '/app/data/tailscale-state'
+  '/runtime-bindings'
 ].join(',');
 const DEFAULT_PLUGIN_DATABASE_DIR = '/app/data/plugin-databases';
+const FORBIDDEN_FILESYSTEM_INCLUDE_ROOTS = [
+  '/app/backups',
+  '/app/logs',
+  '/app/output',
+  '/app/tmp',
+  '/app/data/plugin-databases',
+  '/app/data/tailscale-state'
+].map((entry) => resolve(entry));
 const currentDir = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(currentDir, '..');
 const require = createRequire(import.meta.url);
@@ -120,12 +128,41 @@ function splitList(value) {
     .filter(Boolean);
 }
 
-function run(name, args, options = {}) {
-  const result = spawnSync(name, args, {
+const commandEnvironment = Object.freeze({
+  pg_dump: 'BACKUP_PG_DUMP_COMMAND_JSON',
+  psql: 'BACKUP_PSQL_COMMAND_JSON',
+  'redis-cli': 'BACKUP_REDIS_CLI_COMMAND_JSON'
+});
+
+function commandInvocation(name, args) {
+  const raw = process.env[commandEnvironment[name]];
+  if (!raw) return { command: name, args };
+  let configured;
+  try {
+    configured = JSON.parse(raw);
+  } catch {
+    throw new Error(`${commandEnvironment[name]} must be a JSON string array`);
+  }
+  if (!Array.isArray(configured) || configured.length === 0 ||
+      configured.some((entry) => typeof entry !== 'string' || entry.length === 0 ||
+        entry.includes('\0') || /[\r\n]/u.test(entry)) ||
+      !isAbsolute(configured[0])) {
+    throw new Error(`${commandEnvironment[name]} must name an absolute executable and safe arguments`);
+  }
+  return { command: configured[0], args: [...configured.slice(1), ...args] };
+}
+
+function spawnCommand(name, args, options = {}) {
+  const invocation = commandInvocation(name, args);
+  return spawnSync(invocation.command, invocation.args, {
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
     ...options
   });
+}
+
+function run(name, args, options = {}) {
+  const result = spawnCommand(name, args, options);
 
   if (result.error) {
     throw result.error;
@@ -141,10 +178,7 @@ function run(name, args, options = {}) {
 
 function commandVersion(name) {
   try {
-    const result = spawnSync(name, ['--version'], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe']
-    });
+    const result = spawnCommand(name, ['--version']);
     if (result.error || result.status !== 0) {
       return undefined;
     }
@@ -168,11 +202,11 @@ function redactSensitiveText(value) {
 function copyIfPresent(sourcePath, targetRoot, copiedPaths, backupRoot) {
   const absoluteSource = resolve(sourcePath);
 
+  assertPathCanBeIncluded(absoluteSource, backupRoot);
+
   if (!existsSync(absoluteSource)) {
     return;
   }
-
-  assertPathCanBeIncluded(absoluteSource, backupRoot);
 
   const targetPath = join(targetRoot, archivePathForIncludedPath(absoluteSource));
   mkdirSync(dirname(targetPath), { recursive: true });
@@ -229,6 +263,16 @@ function assertPathCanBeIncluded(sourcePath, backupRoot) {
   const relativeToBackupRoot = relative(resolve(backupRoot), sourcePath);
   if (relativeToBackupRoot === '' || (!relativeToBackupRoot.startsWith('..') && !relativeToBackupRoot.startsWith(sep))) {
     throw new Error(`BACKUP_INCLUDE_PATHS must not include BACKUP_DIR or a path inside it: ${sourcePath}`);
+  }
+  const resolvedSource = resolve(sourcePath);
+  const forbiddenRoot = FORBIDDEN_FILESYSTEM_INCLUDE_ROOTS.find((root) => {
+    const relativeToRoot = relative(root, resolvedSource);
+    return relativeToRoot === '' || (!relativeToRoot.startsWith('..') && !relativeToRoot.startsWith(sep));
+  });
+  if (forbiddenRoot) {
+    throw new Error(
+      `BACKUP_INCLUDE_PATHS must not include non-authoritative, retired, or separately snapshotted state under ${forbiddenRoot}: ${sourcePath}`
+    );
   }
 }
 
@@ -324,7 +368,7 @@ function pgDumpArgs(databaseUrl, targetPath, extensions) {
 
 function postgresInstalledExtensions(databaseUrl) {
   const parsed = parsePostgresUrl(databaseUrl);
-  const result = spawnSync('psql', [
+  const result = spawnCommand('psql', [
     '--no-psqlrc',
     '--tuples-only',
     '--no-align',
@@ -355,7 +399,7 @@ function postgresInstalledExtensions(databaseUrl) {
 
 function postgresSchemaExists(databaseUrl, schema) {
   const parsed = parsePostgresUrl(databaseUrl);
-  const result = spawnSync('psql', [
+  const result = spawnCommand('psql', [
     '--no-psqlrc',
     '--tuples-only',
     '--no-align',
@@ -661,6 +705,12 @@ async function main() {
   const includeFilesystemPaths = args.includePaths && booleanEnv('BACKUP_INCLUDE_FILESYSTEM_PATHS', true);
   const pluginDatabaseDir = process.env.PLUGIN_DATABASE_DIR || DEFAULT_PLUGIN_DATABASE_DIR;
 
+  if (includeFilesystemPaths) {
+    for (const includePath of includePaths) {
+      assertPathCanBeIncluded(resolve(includePath), backupRoot);
+    }
+  }
+
   mkdirSync(backupRoot, { recursive: true });
 
   const backupId = `backup-${timestamp()}`;
@@ -720,12 +770,17 @@ async function main() {
     );
 
     createArchive(stagingDir, archivePath);
+    chmodSync(archivePath, 0o600);
   } finally {
     rmSync(stagingWorkDir, { recursive: true, force: true });
   }
 
   const archiveSha256 = await sha256File(archivePath);
-  writeFileSync(checksumPath, `${archiveSha256}  ${basename(archivePath)}\n`, 'utf8');
+  writeFileSync(checksumPath, `${archiveSha256}  ${basename(archivePath)}\n`, {
+    encoding: 'utf8',
+    mode: 0o600
+  });
+  chmodSync(checksumPath, 0o600);
 
   const pruned = pruneBackups(backupRoot, retentionCount);
   writeFileSync(
