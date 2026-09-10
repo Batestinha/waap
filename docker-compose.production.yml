@@ -8,14 +8,14 @@ x-wabp-production-application: &wabp-production-application
   pull_policy: never
   user: "62003:62003"
   volumes: !override
-    - whatsapp-auth:/app/data/wwebjs_auth
-    - baileys-auth:/app/data/baileys_auth
-    - media-storage:/app/data/media-storage
-    - plugin-installations:/app/data/plugin-installations
-    - plugin-databases:/app/data/plugin-databases
-    - app-logs:/app/logs
-    - app-tmp:/app/tmp
-    - piwigo-wabp-config:/run/piwigo-wabp:ro
+    - { type: volume, source: whatsapp-auth, target: /app/data/wwebjs_auth, volume: { nocopy: true } }
+    - { type: volume, source: baileys-auth, target: /app/data/baileys_auth, volume: { nocopy: true } }
+    - { type: volume, source: media-storage, target: /app/data/media-storage, volume: { nocopy: true } }
+    - { type: volume, source: plugin-installations, target: /app/data/plugin-installations, volume: { nocopy: true } }
+    - { type: volume, source: plugin-databases, target: /app/data/plugin-databases, volume: { nocopy: true } }
+    - { type: volume, source: app-logs, target: /app/logs, volume: { nocopy: true } }
+    - { type: volume, source: app-tmp, target: /app/tmp, volume: { nocopy: true } }
+    - { type: volume, source: piwigo-wabp-config, target: /run/piwigo-wabp, read_only: true, volume: { nocopy: true } }
 
 services:
   postgres:
@@ -45,14 +45,14 @@ services:
     build: !reset null
     extra_hosts: !reset []
     volumes: !override
-      - whatsapp-auth:/app/data/wwebjs_auth
-      - baileys-auth:/app/data/baileys_auth
-      - media-storage:/app/data/media-storage
-      - plugin-installations:/app/data/plugin-installations
-      - plugin-databases:/app/data/plugin-databases
-      - app-logs:/app/logs
-      - app-tmp:/app/tmp
-      - piwigo-wabp-config:/run/piwigo-wabp:ro
+      - { type: volume, source: whatsapp-auth, target: /app/data/wwebjs_auth, volume: { nocopy: true } }
+      - { type: volume, source: baileys-auth, target: /app/data/baileys_auth, volume: { nocopy: true } }
+      - { type: volume, source: media-storage, target: /app/data/media-storage, volume: { nocopy: true } }
+      - { type: volume, source: plugin-installations, target: /app/data/plugin-installations, volume: { nocopy: true } }
+      - { type: volume, source: plugin-databases, target: /app/data/plugin-databases, volume: { nocopy: true } }
+      - { type: volume, source: app-logs, target: /app/logs, volume: { nocopy: true } }
+      - { type: volume, source: app-tmp, target: /app/tmp, volume: { nocopy: true } }
+      - { type: volume, source: piwigo-wabp-config, target: /run/piwigo-wabp, read_only: true, volume: { nocopy: true } }
     image: ${WABP_APPLICATION_IMAGE:?WABP_APPLICATION_IMAGE is release-manifest-owned}
     restart: "no"
     mem_limit: 512m
@@ -67,14 +67,14 @@ services:
     build: !reset null
     extra_hosts: !reset []
     volumes: !override
-      - whatsapp-auth:/app/data/wwebjs_auth
-      - baileys-auth:/app/data/baileys_auth
-      - media-storage:/app/data/media-storage
-      - plugin-installations:/app/data/plugin-installations
-      - plugin-databases:/app/data/plugin-databases
-      - app-logs:/app/logs
-      - app-tmp:/app/tmp
-      - piwigo-wabp-config:/run/piwigo-wabp:ro
+      - { type: volume, source: whatsapp-auth, target: /app/data/wwebjs_auth, volume: { nocopy: true } }
+      - { type: volume, source: baileys-auth, target: /app/data/baileys_auth, volume: { nocopy: true } }
+      - { type: volume, source: media-storage, target: /app/data/media-storage, volume: { nocopy: true } }
+      - { type: volume, source: plugin-installations, target: /app/data/plugin-installations, volume: { nocopy: true } }
+      - { type: volume, source: plugin-databases, target: /app/data/plugin-databases, volume: { nocopy: true } }
+      - { type: volume, source: app-logs, target: /app/logs, volume: { nocopy: true } }
+      - { type: volume, source: app-tmp, target: /app/tmp, volume: { nocopy: true } }
+      - { type: volume, source: piwigo-wabp-config, target: /run/piwigo-wabp, read_only: true, volume: { nocopy: true } }
     image: ${WABP_APPLICATION_IMAGE:?WABP_APPLICATION_IMAGE is release-manifest-owned}
     restart: "no"
     mem_limit: 1g
@@ -124,17 +124,17 @@ services:
       BOT_INTERNAL_ADMIN_TOKEN: ""
       BOT_INTERNAL_ADMIN_TOKEN_FILE: /run/piwigo-wabp/wabp-bot-admin-token.txt
     volumes: !override
-      - whatsapp-auth:/app/data/wwebjs_auth
-      - baileys-auth:/app/data/baileys_auth
-      - operator-console-whatsapp-web:/app/data/operator-console-whatsapp-web
-      - media-storage:/app/data/media-storage
-      - plugin-installations:/app/data/plugin-installations
-      - plugin-databases:/app/data/plugin-databases
-      - app-logs:/app/logs
-      - app-tmp:/app/tmp
-      - backups:/app/backups
-      - piwigo-wabp-config:/run/piwigo-wabp:ro
-      - runtime-config:/runtime-bindings
+      - { type: volume, source: whatsapp-auth, target: /app/data/wwebjs_auth, volume: { nocopy: true } }
+      - { type: volume, source: baileys-auth, target: /app/data/baileys_auth, volume: { nocopy: true } }
+      - { type: volume, source: operator-console-whatsapp-web, target: /app/data/operator-console-whatsapp-web, volume: { nocopy: true } }
+      - { type: volume, source: media-storage, target: /app/data/media-storage, volume: { nocopy: true } }
+      - { type: volume, source: plugin-installations, target: /app/data/plugin-installations, volume: { nocopy: true } }
+      - { type: volume, source: plugin-databases, target: /app/data/plugin-databases, volume: { nocopy: true } }
+      - { type: volume, source: app-logs, target: /app/logs, volume: { nocopy: true } }
+      - { type: volume, source: app-tmp, target: /app/tmp, volume: { nocopy: true } }
+      - { type: volume, source: backups, target: /app/backups, volume: { nocopy: true } }
+      - { type: volume, source: piwigo-wabp-config, target: /run/piwigo-wabp, read_only: true, volume: { nocopy: true } }
+      - { type: volume, source: runtime-config, target: /runtime-bindings, volume: { nocopy: true } }
       - type: bind
         source: /run/topomare/wabp/lifecycle.sock
         target: /run/topomare/wabp/lifecycle.sock
@@ -154,14 +154,14 @@ services:
     build: !reset null
     extra_hosts: !reset []
     volumes: !override
-      - whatsapp-auth:/app/data/wwebjs_auth
-      - baileys-auth:/app/data/baileys_auth
-      - media-storage:/app/data/media-storage
-      - plugin-installations:/app/data/plugin-installations
-      - plugin-databases:/app/data/plugin-databases
-      - app-logs:/app/logs
-      - app-tmp:/app/tmp
-      - piwigo-wabp-config:/run/piwigo-wabp:ro
+      - { type: volume, source: whatsapp-auth, target: /app/data/wwebjs_auth, volume: { nocopy: true } }
+      - { type: volume, source: baileys-auth, target: /app/data/baileys_auth, volume: { nocopy: true } }
+      - { type: volume, source: media-storage, target: /app/data/media-storage, volume: { nocopy: true } }
+      - { type: volume, source: plugin-installations, target: /app/data/plugin-installations, volume: { nocopy: true } }
+      - { type: volume, source: plugin-databases, target: /app/data/plugin-databases, volume: { nocopy: true } }
+      - { type: volume, source: app-logs, target: /app/logs, volume: { nocopy: true } }
+      - { type: volume, source: app-tmp, target: /app/tmp, volume: { nocopy: true } }
+      - { type: volume, source: piwigo-wabp-config, target: /run/piwigo-wabp, read_only: true, volume: { nocopy: true } }
     image: ${WABP_APPLICATION_IMAGE:?WABP_APPLICATION_IMAGE is release-manifest-owned}
     restart: "no"
     mem_limit: 512m
@@ -190,14 +190,14 @@ services:
       BACKUP_INCLUDE_FILESYSTEM_PATHS: "true"
       BACKUP_INCLUDE_PATHS: /app/data/wwebjs_auth,/app/data/baileys_auth,/app/data/operator-console-whatsapp-web,/app/data/media-storage,/app/data/plugin-installations,/runtime-bindings
     volumes: !override
-      - whatsapp-auth:/app/data/wwebjs_auth:ro
-      - baileys-auth:/app/data/baileys_auth:ro
-      - operator-console-whatsapp-web:/app/data/operator-console-whatsapp-web:ro
-      - media-storage:/app/data/media-storage:ro
-      - plugin-installations:/app/data/plugin-installations:ro
-      - plugin-databases:/app/data/plugin-databases:ro
-      - backups:/app/backups
-      - runtime-config:/runtime-bindings:ro
+      - { type: volume, source: whatsapp-auth, target: /app/data/wwebjs_auth, read_only: true, volume: { nocopy: true } }
+      - { type: volume, source: baileys-auth, target: /app/data/baileys_auth, read_only: true, volume: { nocopy: true } }
+      - { type: volume, source: operator-console-whatsapp-web, target: /app/data/operator-console-whatsapp-web, read_only: true, volume: { nocopy: true } }
+      - { type: volume, source: media-storage, target: /app/data/media-storage, read_only: true, volume: { nocopy: true } }
+      - { type: volume, source: plugin-installations, target: /app/data/plugin-installations, read_only: true, volume: { nocopy: true } }
+      - { type: volume, source: plugin-databases, target: /app/data/plugin-databases, read_only: true, volume: { nocopy: true } }
+      - { type: volume, source: backups, target: /app/backups, volume: { nocopy: true } }
+      - { type: volume, source: runtime-config, target: /runtime-bindings, read_only: true, volume: { nocopy: true } }
 
 volumes:
   postgres-data:
