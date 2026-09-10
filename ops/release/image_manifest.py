@@ -842,7 +842,13 @@ def parse_account_env_text(text: str, label: str) -> dict[str, str]:
 def read_stable_private_runtime_descriptor(
     path_value: Path,
     expected_owner_uid: int | None = None,
+    host_runtime_environment: bool = False,
 ) -> dict[str, str]:
+    if host_runtime_environment and (
+        path_value != Path("/etc/topomare/wabp/runtime.env")
+        or expected_owner_uid != 0
+    ):
+        fail("Host runtime environment must be the canonical root-owned file.")
     raw_path = str(path_value)
     if not path_value.is_absolute() or os.path.normpath(raw_path) != raw_path:
         fail("WABP operator runtime descriptor must use one exact absolute path.")
@@ -890,6 +896,14 @@ def read_stable_private_runtime_descriptor(
             text = raw.decode("utf-8")
         except UnicodeDecodeError:
             fail("WABP operator runtime descriptor is not valid UTF-8.")
+        if host_runtime_environment:
+            # Match the existing coordinated manifest recorder: runtime values
+            # are shared, but Compose control channels never enter the child.
+            text = "\n".join(
+                line for line in text.splitlines()
+                if not (line.split("=", 1)[0].strip().startswith("COMPOSE_")
+                        and line.split("=", 1)[0].strip() != "COMPOSE_INFRA_MODE")
+            )
         return parse_account_env_text(text, str(path_value))
     except OSError as error:
         fail(f"Cannot read WABP operator runtime descriptor {path_value}: {error}")
@@ -1896,6 +1910,15 @@ def account_run_command(args: argparse.Namespace) -> None:
     repo_root = args.repo_root.resolve()
     env_root = args.env_root.resolve()
     manifest_path = args.manifest.resolve()
+    if args.mode == "production":
+        if env_root != Path("/etc/topomare/wabp/runtime-bindings"):
+            fail("Production lifecycle requires the canonical runtime root.")
+        reject_override_channels(repo_root, os.environ.copy())
+        os.environ.update(read_stable_private_runtime_descriptor(
+            Path("/etc/topomare/wabp/runtime.env"),
+            expected_owner_uid=0,
+            host_runtime_environment=True,
+        ))
     payload, file_digest, release_env = verify_manifest(
         manifest_path,
         repo_root,
