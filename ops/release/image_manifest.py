@@ -1307,7 +1307,8 @@ def validate_release_compose_model(rendered: dict[str, Any], mode: str) -> None:
         if volume.get("source") == "/run/topomare/wabp/lifecycle.sock"
         and volume.get("target") == "/run/topomare/wabp/lifecycle.sock"
         and isinstance(volume.get("bind"), dict)
-        and volume["bind"].get("create_host_path") is False
+        # Native Compose omits this explicitly false option from its JSON model.
+        and volume["bind"].get("create_host_path", False) is False
     ]
     if len(bind_mounts) != 1 or len(broker_mounts) != 1:
         fail("Rendered release operator-console may bind only the exact lifecycle broker socket.")
