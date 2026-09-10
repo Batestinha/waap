@@ -3420,13 +3420,13 @@ def validate_mfa_sender_compose_mounts(
             fail("Rendered account bot does not have the exact three MFA mounts.")
         for target, source in expected.items():
             mount = receiver_mounts[target]
-            bind = mount.get("bind")
+            bind = mount.get("bind", {})
             if (
                 mount.get("type") != "bind"
                 or mount.get("source") != source
                 or mount.get("read_only") is not True
                 or not isinstance(bind, dict)
-                or bind.get("create_host_path") is not False
+                or bind.get("create_host_path", False) is not False
             ):
                 fail(f"Rendered account bot MFA mount {target} is not exact and read-only.")
 
@@ -3463,6 +3463,20 @@ def mfa_password_recovery_delivery_url(delivery_url: str) -> str:
     return f"{normalized.removesuffix(MFA_LOGIN_PATH)}{MFA_PASSWORD_RECOVERY_PATH}"
 
 
+def mfa_account_descriptor(args: argparse.Namespace, repo_root: Path) -> tuple[Path, dict[str, str]]:
+    selected_root = getattr(args, "env_root", None)
+    if selected_root is None:
+        env_path = strict_account_env_path(repo_root, args.env_file)
+        return env_path, parse_account_env(env_path)
+    env_root = selected_root.resolve()
+    if args.mode == "production" and env_root != PRODUCTION_RUNTIME_CONFIG_ROOT:
+        fail("Production MFA tools require the canonical private runtime root.")
+    env_path = strict_account_env_path(env_root, args.env_file)
+    return env_path, read_stable_private_runtime_descriptor(
+        env_path, expected_owner_uid=62003 if args.mode == "production" else os.geteuid()
+    )
+
+
 def mfa_sender_receipt_command(args: argparse.Namespace) -> None:
     repo_root = args.repo_root.resolve()
     output_path = args.output.resolve()
@@ -3496,8 +3510,7 @@ def mfa_sender_receipt_command(args: argparse.Namespace) -> None:
     except ValueError as error:
         fail(f"Topomare external runtime generatedAt is invalid: {error}")
 
-    env_path = strict_account_env_path(repo_root, args.env_file)
-    account_values = parse_account_env(env_path)
+    env_path, account_values = mfa_account_descriptor(args, repo_root)
     project_name, session_id, binding_id, account_id = validate_account_env(
         account_values
     )
@@ -3615,8 +3628,7 @@ def mfa_runtime_config_sync_command(args: argparse.Namespace) -> None:
         required_mode=args.mode,
         expected_manifest_digest=args.manifest_sha256,
     )
-    env_path = strict_account_env_path(repo_root, args.env_file)
-    account_values = parse_account_env(env_path)
+    env_path, account_values = mfa_account_descriptor(args, repo_root)
     project_name, session_id, binding_id, account_id = validate_account_env(
         account_values
     )
@@ -3724,6 +3736,7 @@ def mfa_runtime_config_sync_command(args: argparse.Namespace) -> None:
         project_name,
         environment,
         profiles=["account-runtime"],
+        security_overlay=validate_security_overlay(args.security_overlay, args.mode),
         subcommand=[
             "run",
             "--rm",
@@ -3965,6 +3978,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Detached sha256:<64-hex> WABP image-manifest digest.",
     )
     mfa_sender_receipt.add_argument("--repo-root", type=path_argument, default=Path.cwd())
+    mfa_sender_receipt.add_argument("--env-root", type=path_argument)
     mfa_sender_receipt.add_argument("--env-file", type=path_argument, required=True)
     mfa_sender_receipt.add_argument("--delivery-url", required=True)
     mfa_sender_receipt.add_argument("--release-id", required=True)
@@ -4002,6 +4016,8 @@ def build_parser() -> argparse.ArgumentParser:
     mfa_runtime_config_sync.add_argument(
         "--repo-root", type=path_argument, default=Path.cwd()
     )
+    mfa_runtime_config_sync.add_argument("--env-root", type=path_argument)
+    mfa_runtime_config_sync.add_argument("--security-overlay", type=path_argument)
     mfa_runtime_config_sync.add_argument(
         "--env-file", type=path_argument, required=True
     )

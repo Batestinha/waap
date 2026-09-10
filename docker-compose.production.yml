@@ -75,6 +75,21 @@ services:
       - { type: volume, source: app-logs, target: /app/logs, volume: { nocopy: true } }
       - { type: volume, source: app-tmp, target: /app/tmp, volume: { nocopy: true } }
       - { type: volume, source: piwigo-wabp-config, target: /run/piwigo-wabp, read_only: true, volume: { nocopy: true } }
+      - type: bind
+        source: ${TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_HOST_FILE:?dedicated MFA bearer file is required}
+        target: /run/wabp-topomare-mfa/bearer-token
+        read_only: true
+        bind: { create_host_path: false }
+      - type: bind
+        source: ${TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_HOST_FILE:?dedicated MFA fingerprint file is required}
+        target: /run/wabp-topomare-mfa/fingerprint-key
+        read_only: true
+        bind: { create_host_path: false }
+      - type: bind
+        source: ${TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_HOST_FILE:?exact MFA runtime receipt is required}
+        target: /run/wabp-topomare-mfa/runtime-release-receipt.json
+        read_only: true
+        bind: { create_host_path: false }
     image: ${WABP_APPLICATION_IMAGE:?WABP_APPLICATION_IMAGE is release-manifest-owned}
     restart: "no"
     mem_limit: 1g
