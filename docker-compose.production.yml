@@ -41,6 +41,18 @@ services:
 
   migrate:
     <<: *wabp-production-application
+    # Compose reset/override tags must occur on the service, not only an anchor.
+    build: !reset null
+    extra_hosts: !reset []
+    volumes: !override
+      - whatsapp-auth:/app/data/wwebjs_auth
+      - baileys-auth:/app/data/baileys_auth
+      - media-storage:/app/data/media-storage
+      - plugin-installations:/app/data/plugin-installations
+      - plugin-databases:/app/data/plugin-databases
+      - app-logs:/app/logs
+      - app-tmp:/app/tmp
+      - piwigo-wabp-config:/run/piwigo-wabp:ro
     image: ${WABP_APPLICATION_IMAGE:?WABP_APPLICATION_IMAGE is release-manifest-owned}
     restart: "no"
     mem_limit: 512m
@@ -52,6 +64,17 @@ services:
 
   bot:
     <<: *wabp-production-application
+    build: !reset null
+    extra_hosts: !reset []
+    volumes: !override
+      - whatsapp-auth:/app/data/wwebjs_auth
+      - baileys-auth:/app/data/baileys_auth
+      - media-storage:/app/data/media-storage
+      - plugin-installations:/app/data/plugin-installations
+      - plugin-databases:/app/data/plugin-databases
+      - app-logs:/app/logs
+      - app-tmp:/app/tmp
+      - piwigo-wabp-config:/run/piwigo-wabp:ro
     image: ${WABP_APPLICATION_IMAGE:?WABP_APPLICATION_IMAGE is release-manifest-owned}
     restart: "no"
     mem_limit: 1g
@@ -65,6 +88,8 @@ services:
 
   operator-console:
     <<: *wabp-production-application
+    build: !reset null
+    extra_hosts: !reset []
     image: ${WABP_OPERATOR_CONSOLE_IMAGE:?WABP_OPERATOR_CONSOLE_IMAGE is release-manifest-owned}
     restart: "no"
     mem_limit: 512m
@@ -126,6 +151,17 @@ services:
 
   worker:
     <<: *wabp-production-application
+    build: !reset null
+    extra_hosts: !reset []
+    volumes: !override
+      - whatsapp-auth:/app/data/wwebjs_auth
+      - baileys-auth:/app/data/baileys_auth
+      - media-storage:/app/data/media-storage
+      - plugin-installations:/app/data/plugin-installations
+      - plugin-databases:/app/data/plugin-databases
+      - app-logs:/app/logs
+      - app-tmp:/app/tmp
+      - piwigo-wabp-config:/run/piwigo-wabp:ro
     image: ${WABP_APPLICATION_IMAGE:?WABP_APPLICATION_IMAGE is release-manifest-owned}
     restart: "no"
     mem_limit: 512m
@@ -137,6 +173,8 @@ services:
 
   backup:
     <<: *wabp-production-application
+    build: !reset null
+    extra_hosts: !reset []
     image: ${WABP_APPLICATION_IMAGE:?WABP_APPLICATION_IMAGE is release-manifest-owned}
     restart: "no"
     mem_limit: 768m
