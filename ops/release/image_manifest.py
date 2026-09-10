@@ -2335,7 +2335,10 @@ def coordinated_backup_command(args: argparse.Namespace) -> None:
             services=[],
             subcommand=[
                 "run", "--rm", "--no-deps", "--pull", "never", "-T",
-                "backup", "npm", "run", "backup", "--", f"--reason={args.reason}",
+                # Coordinated recovery archives are retained indefinitely. Keep
+                # this override local to the capture, not ordinary backups.
+                "--env", "BACKUP_RETENTION_COUNT=0",
+                "backup", "npm", "run", "--silent", "backup", "--", f"--reason={args.reason}",
             ],
             security_overlay=security_overlay,
         )
@@ -2346,6 +2349,8 @@ def coordinated_backup_command(args: argparse.Namespace) -> None:
             fail(f"Official WABP backup returned invalid JSON: {error}")
         if not isinstance(backup_result, dict):
             fail("Official WABP backup result must be one JSON object.")
+        if backup_result.get("pruned") != []:
+            fail("Coordinated WABP backup must report no pruned archives.")
         archive_path = backup_result.get("archivePath")
         archive_sha256 = backup_result.get("archiveSha256")
         checksum_path = backup_result.get("checksumPath")

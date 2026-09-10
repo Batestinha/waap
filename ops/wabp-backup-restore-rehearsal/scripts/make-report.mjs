@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 import { readFile, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 
 const [artifactEvidencePath, restoreEvidencePath, imageInventoryPath, outputPath] = process.argv.slice(2);
 if (!artifactEvidencePath || !restoreEvidencePath || !imageInventoryPath || !outputPath) {
@@ -12,6 +13,21 @@ const [artifact, restore, images] = await Promise.all([
   readJson(restoreEvidencePath),
   readJson(imageInventoryPath)
 ]);
+const nativeCredentials = artifact.mode === 'production-archive' ? null
+  : await readJson(join(dirname(artifactEvidencePath), 'native-credential-verification.json'));
+if (artifact.mode !== 'production-archive' && (!nativeCredentials ||
+    nativeCredentials.schemaVersion !== 'topomare.wabp.native-backup-credentials.v1' ||
+    nativeCredentials.result !== 'PASS' || nativeCredentials.postgresServiceFilesRemoved !== 3 ||
+    !/^[0-9a-f]{64}$/u.test(nativeCredentials.helperSha256 ?? '') ||
+    !/^psql \(PostgreSQL\) 16\./u.test(nativeCredentials.clients?.psql ?? '') ||
+    !/^pg_dump \(PostgreSQL\) 16\./u.test(nativeCredentials.clients?.pgDump ?? '') ||
+    !/^redis-cli 7\./u.test(nativeCredentials.clients?.redisCli ?? '') ||
+    nativeCredentials.tlsPositiveHandshakeVerified !== false || nativeCredentials.productionCredentialsUsed !== false ||
+    !['postgresServiceOptionsVerified', 'postgresPrivateFileModesVerified', 'postgresPlaintextFixtureVerified',
+      'postgresWrongPasswordRefused', 'postgresRequiredTlsRefused', 'redisAclAuthenticationVerified', 'redisWrongPasswordRefused',
+      'redisFixtureUserRemoved', 'officialBackupUsedNativeCredentialRoutes'].every((key) => nativeCredentials[key] === true))) {
+  throw new Error('Native backup credential fixture proof is incomplete.');
+}
 const report = {
   schemaVersion: 1,
   result: 'PASS',
@@ -26,6 +42,7 @@ const report = {
     suppliedProvenance: artifact.suppliedProvenance, cutoverId: artifact.suppliedProvenance.cutoverId } : {}),
   emptyRestoreTargetsVerified: true,
   cleanupVerified: true,
+  ...(nativeCredentials ? { nativeCredentials } : {}),
   artifact: {
     backupId: artifact.backupId,
     archiveFile: artifact.archiveFile,

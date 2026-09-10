@@ -154,4 +154,19 @@ describe('WABP backup/restore rehearsal policy', () => {
     expect(verifier).toContain('idempotency key is immutable');
     expect(verifier).toContain('migrationsSha256');
   });
+
+  it('requires actual native credential proof only in the synthetic fixture branch', () => {
+    const native = read('ops/wabp-backup-restore-rehearsal/scripts/native-credential-fixture.mjs');
+    expect(backupHandoff).toContain("process.env.WABP_REHEARSAL_MODE === 'fixture'");
+    expect(backupHandoff).toContain('withNativeBackupCredentialFixture(runBackup)');
+    expect(backupHandoff).toContain('native?.result ?? runBackup(process.env)');
+    expect(native).toContain("'ACL', 'WHOAMI'");
+    expect(native).toContain("'ACL', 'DELUSER', USER");
+    expect(native).toContain("server does not support SSL, but SSL was required");
+    expect(native).toContain('tlsPositiveHandshakeVerified: false');
+    expect(native).toContain('productionCredentialsUsed: false');
+    expect(report).toContain("artifact.mode === 'production-archive' ? null");
+    expect(report).toContain('Native backup credential fixture proof is incomplete.');
+    expect(report).toContain('...(nativeCredentials ? { nativeCredentials } : {})');
+  });
 });

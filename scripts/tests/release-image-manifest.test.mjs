@@ -480,6 +480,17 @@ function canonicalSha256(value) {
   return createHash('sha256').update(JSON.stringify(sort(value))).digest('hex');
 }
 
+test('coordinated backup disables pruning without weakening writer quiescence', () => {
+  const result = spawnSync(process.platform === 'win32' ? 'python' : 'python3', [
+    '-I', '-B', '-S', path.join(sourceRoot, 'scripts/tests/coordinated-backup.test.py')
+  ], { encoding: 'utf8', timeout: 20_000, maxBuffer: 64 * 1024, windowsHide: true });
+  assert.equal(result.error, undefined);
+  assert.equal(result.signal, null);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stderr, /Ran 5 tests/u);
+  assert.doesNotMatch(result.stderr, /skipped/iu);
+});
+
 test('records exact application, console, external, source, and rendered-model evidence', async (t) => {
   const f = await fixture();
   t.after(() => rm(f.root, { recursive: true, force: true }));

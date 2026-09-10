@@ -50,6 +50,11 @@ describe('portable WABP host contract', () => {
     expect(coordinator).toContain('inspect_quiesced_wabp_authorities');
     expect(coordinator).toContain('writersRemainStopped');
     expect(coordinator).toContain('PRODUCTION_VALIDATED_DESCRIPTOR_ROOT');
+    expect(coordinator).toContain('"--env", "BACKUP_RETENTION_COUNT=0"');
+    for (const authority of ['POSTGRES', 'WHATSMEOW_POSTGRES', 'REDIS', 'PLUGIN_SQLITE', 'FILESYSTEM_PATHS']) {
+      expect(production).toContain(`BACKUP_INCLUDE_${authority}: "true"`);
+    }
+    expect(production).not.toContain('BACKUP_RETENTION_COUNT');
     expect(unit).toContain('Conflicts=topomare-wabp-lifecycle.service topomare-wabp-lifecycle.socket');
     for (const excluded of ['/app/backups', '/app/logs', '/app/output', '/app/tmp', '/app/data/tailscale-state']) {
       expect(backup).toContain(`'${excluded}'`);
