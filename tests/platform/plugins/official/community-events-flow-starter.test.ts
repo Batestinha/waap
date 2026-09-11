@@ -266,9 +266,9 @@ describe('community-events creation flow starter', () => {
       initialPromptPreface: 'This suggestion will be refused; create the event here instead.'
     });
     const prefacedDefinition = fixture.startFlowForIdentity.mock.calls[0]?.[0].definition;
-    expect(prefacedDefinition.initialStepId).toBe('q-climbing-place');
+    expect(prefacedDefinition.initialStepId).toBe('event-span');
     expect(prefacedDefinition.steps[prefacedDefinition.initialStepId]).toMatchObject({
-      kind: 'text'
+      kind: 'choice'
     });
     expect(fixture.startFlowForIdentity.mock.calls[1]?.[0]).not.toHaveProperty(
       'initialPromptPreface'
@@ -386,7 +386,7 @@ describe('community-events creation flow starter', () => {
     );
     expect(recovered).toMatchObject({
       flowType: draft!.flowType,
-      initialStepId: 'q-climbing-place'
+      initialStepId: 'event-span'
     });
     expect(completionHandlers).toHaveBeenCalledWith(
       draft!.flowType,

@@ -93,7 +93,7 @@ describe('community-events conditional participant text', () => {
       locale: 'en',
       now: () => now
     });
-    expect(definition.initialStepId).toBe(`q-${profile.id}-place`);
+    expect(definition.initialStepId).toBe('event-span');
     expect(definition.steps[`q-${profile.id}-startDate`]?.prompt).toBe('startDate');
     expect(definition.steps[`q-${profile.id}-style`]?.options).toEqual([
       { label: 'social', value: 'social' },

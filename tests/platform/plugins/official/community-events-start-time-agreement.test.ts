@@ -47,6 +47,7 @@ import {
 } from '../../../../src/plugins/official/community-events/weather';
 import {
   POLL_ASSISTANT_AUTOMATION_SERVICE_ID,
+  POLL_ASSISTANT_CANCEL_POLL_METHOD,
   POLL_ASSISTANT_ENSURE_POLL_METHOD,
   type PollAssistantEnsurePollInput
 } from '../../../../src/plugins/official/poll-assistant/serviceApi';
@@ -86,6 +87,45 @@ describe('Community Events start-time agreement', () => {
       voterDisclosure: 'hidden'
     });
     expect(enabledProfile.questions.find((question) => question.key === 'startTime')?.required).toBe(false);
+  });
+
+  it.each(['pending_subgroup', 'band_open', 'applying'] as const)('cancels a recovered multi-day agreement at %s without requesting or applying a time', async (status) => {
+    vi.useFakeTimers();
+    const now = new Date('2026-08-22T10:00:00.000Z');
+    vi.setSystemTime(now);
+    const profile = startTimeAgreementProfile('named');
+    const config = parseEventsConfig({ enabled: true, timezone: 'Europe/Lisbon', eventProfiles: [profile] });
+    const rootDir = await mkdtemp(path.join(os.tmpdir(), 'community-events-multi-day-no-agreement-'));
+    roots.push(rootDir);
+    const registry = await database(rootDir);
+    registries.push(registry);
+    const db = eventsDatabase(registry);
+    const event = {
+      ...dateOnlyEventRecord(),
+      spanKind: 'multi_day' as const,
+      endsAt: '2026-08-25T22:59:00.000Z',
+      lifecycleCompleteAt: '2026-08-25T23:00:00.000Z',
+      cleanupAt: '2026-08-27T23:00:00.000Z',
+      calendarDurationMinutes: 3 * 24 * 60 - 1
+    };
+    insertEvent(db, event);
+    createEventStartTimeAgreement(db, { eventId: event.id, profile, createdAt: now.toISOString() });
+    db.run('UPDATE event_start_time_agreements SET status = ? WHERE event_id = ?', status, event.id);
+    const before = getEvent(db, event.id);
+    const serviceCall = vi.fn(async (_input: PluginServiceCallInput) => ({ status: 'cancelled' }));
+    const context = startTimeRuntimeContext(registry, config, serviceCall, ['bot@c.us', 'diogo@c.us', 'participant@c.us']);
+
+    const actions = await handleEventStartTimeAgreementJob(context, startTimeJob(event.id));
+
+    expect(getEventStartTimeAgreement(db, event.id)).toMatchObject({ status: 'cancelled', lastError: 'multi_day_event' });
+    expect(getEvent(db, event.id)).toEqual(before);
+    expect(serviceCall).toHaveBeenCalled();
+    expect(serviceCall.mock.calls.every(([call]) => call.method === POLL_ASSISTANT_CANCEL_POLL_METHOD)).toBe(true);
+    expect(actions).not.toContainEqual(expect.objectContaining({ type: 'message.sendText' }));
+    expect(actions).not.toContainEqual(expect.objectContaining({ type: 'plugin.enqueueJob' }));
+    serviceCall.mockClear();
+    expect(await handleEventStartTimeAgreementJob(context, startTimeJob(event.id))).toEqual([]);
+    expect(serviceCall).not.toHaveBeenCalled();
   });
 
   it('keeps an omitted-time event active through local end-of-day and schedules its weather forecast', () => {

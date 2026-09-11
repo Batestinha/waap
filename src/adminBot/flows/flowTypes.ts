@@ -42,6 +42,8 @@ export interface FlowStep {
   maxSelectionsForState?: ((state: FlowState) => number | undefined) | undefined;
   nextStepId?: string | undefined;
   nextStepIdByValue?: Record<string, string> | undefined;
+  /** Selects the next step using the state after this answer has been recorded. */
+  nextStepIdForState?: ((state: FlowState) => string | undefined) | undefined;
   privateOnly?: boolean | undefined;
   groupOnly?: boolean | undefined;
   skipOnSymbolInput?: boolean | undefined;

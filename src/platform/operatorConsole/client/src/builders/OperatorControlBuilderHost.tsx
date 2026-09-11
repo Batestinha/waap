@@ -42,6 +42,7 @@ import {
   validateEventTemplateText
 } from '../../../../../plugins/official/community-events/template';
 import { renderSendGroupHistoryIntroText } from '../../../../../plugins/official/send-group-history/introText';
+import { eventTemplatePreviewScenario, eventTemplatePreviewValues, renderEventsTemplatePreview } from './eventsTemplatePreview';
 import {
   EVENT_SPAN_CONDITION_VARIABLES,
   EVENT_SPAN_TEMPLATE_TOKENS,
@@ -5033,6 +5034,7 @@ function EventsOptionBuilder(props: {
                   value={option.label}
                   variables={eventsTemplateVariables(props.profile)}
                   conditionVariables={[...EVENT_SPAN_CONDITION_VARIABLES, ...eventsTemplateVariables(props.profile)]}
+                  previewForConditions={(conditions) => eventTemplatePreviewScenario(props.profile, conditions, navigator.language || 'en')}
                   templateActivation="when-used"
                   emptyResult="reject"
                   onChange={(label) => update(index, { label })}
@@ -5128,6 +5130,7 @@ function EventsTemplateBuilder(props: {
       variables={variables}
       conditionVariables={[...EVENT_SPAN_CONDITION_VARIABLES, ...variables]}
       preview={renderEventsTemplatePreview(props.value, props.profile, navigator.language || 'en')}
+      previewForConditions={(conditions) => eventTemplatePreviewScenario(props.profile, conditions, navigator.language || 'en')}
       multiline={props.multiline}
       onChange={props.onChange}
     />
@@ -5170,6 +5173,7 @@ function EventsCalendarHintBuilder(props: {
           variables={variables}
           conditionVariables={[...EVENT_SPAN_CONDITION_VARIABLES, ...variables]}
           preview={renderEventsTemplatePreview(props.value.template, props.profile, navigator.language || 'en', props.calendar)}
+          previewForConditions={(conditions) => eventTemplatePreviewScenario(props.profile, conditions, navigator.language || 'en', props.calendar)}
           multiline
           onChange={(template) => update({ template })}
         />
@@ -6135,7 +6139,9 @@ function reconcileEventQuestionReferences(current: EventsProfileDraft, questions
 
 function eventsTemplateVariables(profile: EventsProfileDraft): BuilderTemplateVariable[] {
   const questionVariables = eventQuestionTemplateVariables(profile.questions);
-  return [...questionVariables, ...EVENTS_PROFILE_TEMPLATE_TOKENS, ...EVENTS_DATE_TEMPLATE_TOKENS, ...EVENT_SPAN_TEMPLATE_VARIABLES];
+  const samples = eventTemplatePreviewValues(profile, false, navigator.language || 'en');
+  return [...questionVariables, ...EVENTS_PROFILE_TEMPLATE_TOKENS, ...EVENTS_DATE_TEMPLATE_TOKENS, ...EVENT_SPAN_TEMPLATE_VARIABLES]
+    .map((variable) => ({ ...variable, sampleValue: samples[variable.token] ?? variable.label }));
 }
 
 function eventQuestionTemplateVariables(questions: EventsQuestionDraft[]): BuilderTemplateVariable[] {
@@ -6159,105 +6165,6 @@ function eventOptionalPromptTemplateVariables(questions: EventsQuestionDraft[]):
   return eventQuestionTemplateVariables(
     questions.slice(0, firstOptionalQuestionIndex < 0 ? questions.length : firstOptionalQuestionIndex)
   );
-}
-
-function renderEventsTemplatePreview(template: string, profile: EventsProfileDraft, locale = 'en', calendar?: EventCalendarDraft | undefined): string {
-  if (!template.trim()) return 'No preview';
-  const sampleDate = eventPreviewDateTokens(locale);
-  const calendarId = calendar?.id || profile.calendar.calendarId || 'events';
-  const samples = new Map<string, string>([
-    ['profileId', profile.id || 'event'],
-    ['profileLabel', profile.label || 'Event'],
-    ['creatorDisplayName', 'Operator'],
-    ['eventId', 'evt-1234abcd'],
-    ['groupDisplayName', profile.group.titleTemplate || 'Event group'],
-    ['groupJoinUrl', 'https://chat.whatsapp.com/example'],
-    ['subgroupChatId', 'event-group@g.us'],
-    ['calendarId', calendarId],
-    ['calendarDisplayName', calendar?.label || calendarId],
-    ['calendarSubscriptionUrl', 'https://calendar.example/events.ics?token=example'],
-    ['weatherDate', '2026-07-18'],
-    ['weatherLocation', 'Lisbon'],
-    ['weatherSummary', 'High: 28 °C, Low: 18 °C, Precipitation: 0 mm, Wind speed: 14 km/h'],
-    ['temperatureMax', '28 °C'],
-    ['temperatureMin', '18 °C'],
-    ['precipitation', '0 mm'],
-    ['precipitationProbability', '10 %'],
-    ['windSpeed', '14 km/h'],
-    ['windGust', '22 km/h'],
-    ['windDirection', '315 °'],
-    ['weatherCode', '1'],
-    ['weekday', sampleDate.weekday],
-    ['dd', sampleDate.dd],
-    ['mm', sampleDate.mm],
-    ['yy', sampleDate.yy],
-    ['yyyy', sampleDate.yyyy],
-    ['hour', sampleDate.hour],
-    ['minute', sampleDate.minute],
-    ...Object.entries(eventPreviewSpanTokens(locale, false)),
-    ...profile.questions.map((question) => [
-      question.key,
-      question.type === 'choice' ? question.choices[0]?.label || question.prompt || question.key : question.prompt || question.key
-    ] as [string, string])
-  ]);
-  try {
-    const withOptionalAnswers = renderEventTemplateText(template, samples);
-    const withoutOptionalSamples = new Map(samples);
-    for (const question of profile.questions) {
-      if (!question.required) {
-        withoutOptionalSamples.delete(question.key);
-      }
-    }
-    const withoutOptionalAnswers = renderEventTemplateText(template, withoutOptionalSamples);
-    const dayTripPreview = withOptionalAnswers === withoutOptionalAnswers
-      ? withOptionalAnswers
-      : `With optional answers: ${withOptionalAnswers} · Without optional answers: ${withoutOptionalAnswers}`;
-    const multiDaySamples = new Map([...samples, ...Object.entries(eventPreviewSpanTokens(locale, true))]);
-    const multiDayPreview = renderEventTemplateText(template, multiDaySamples);
-    return multiDayPreview === withOptionalAnswers
-      ? dayTripPreview
-      : `Day trip: ${dayTripPreview} · More than one day: ${multiDayPreview}`;
-  } catch (error) {
-    return `Template error: ${error instanceof Error ? error.message : String(error)}`;
-  }
-}
-
-function eventPreviewSpanTokens(locale: string, multiDay: boolean): Record<string, string> {
-  const date = new Date(Date.UTC(2026, 6, multiDay ? 20 : 18, 22, 30));
-  const tokens = eventPreviewDateTokens(locale, date);
-  return {
-    spanKind: multiDay ? 'multi_day' : 'day_trip',
-    isMultiDay: multiDay ? 'true' : '',
-    endsAt: `${tokens.weekday}, ${tokens.dd}-${tokens.mm}-${tokens.yy} ${tokens.hour}:${tokens.minute} Europe/Lisbon`,
-    endDate: new Intl.DateTimeFormat(locale, { timeZone: 'Europe/Lisbon', dateStyle: 'medium' }).format(date),
-    endTime: new Intl.DateTimeFormat(locale, { timeZone: 'Europe/Lisbon', timeStyle: 'short' }).format(date),
-    ...Object.fromEntries(Object.entries(tokens)
-      .map(([token, value]) => [`end${token[0]!.toUpperCase()}${token.slice(1)}`, value]))
-  };
-}
-
-function eventPreviewDateTokens(locale: string, date = new Date(Date.UTC(2026, 6, 18, 18, 30))): Record<'weekday' | 'dd' | 'mm' | 'yy' | 'yyyy' | 'hour' | 'minute', string> {
-  const parts = new Intl.DateTimeFormat(locale || 'en', {
-    timeZone: 'Europe/Lisbon',
-    weekday: 'short',
-    year: '2-digit',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    hourCycle: 'h23'
-  }).formatToParts(date);
-  const value = (type: string) => parts.find((part) => part.type === type)?.value ?? '';
-  const yyyy = new Intl.DateTimeFormat(locale || 'en', { timeZone: 'Europe/Lisbon', year: 'numeric' }).format(date);
-  return {
-    weekday: value('weekday'),
-    dd: value('day'),
-    mm: value('month'),
-    yy: value('year'),
-    yyyy,
-    hour: value('hour'),
-    minute: value('minute')
-  };
 }
 
 function eventPollOptionSelectOptions(options: EventsOptionDraft[]): StringListInputOption[] {

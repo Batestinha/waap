@@ -3557,7 +3557,10 @@ function recordStepAndAdvance(
   step: FlowStep,
   value: unknown
 ): FlowInputResolution {
-  const nextStepId = nextStepIdFor(step, value);
+  const answeredData = { ...state.data, [step.id]: value };
+  const nextStepId = step.nextStepIdForState
+    ? step.nextStepIdForState({ ...state, data: answeredData })
+    : nextStepIdFor(step, value);
   const priorValuePresent = Object.prototype.hasOwnProperty.call(state.data, step.id);
   const checkpoint: FlowNavigationCheckpoint = {
     stepId: step.id,
@@ -3567,10 +3570,7 @@ function recordStepAndAdvance(
   const nextState = preserveInitialPromptDelivery(state, {
     currentStepId: nextStepId ?? step.id,
     history: [...state.history, step.id],
-    data: {
-      ...state.data,
-      [step.id]: value
-    },
+    data: answeredData,
     navigationStack: [...(state.navigationStack ?? []), checkpoint]
   });
 

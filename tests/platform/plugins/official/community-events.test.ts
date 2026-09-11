@@ -2125,7 +2125,7 @@ describe('official.community-events', () => {
       now: () => now
     });
 
-    expect(definition.initialStepId).toBe('span-climbing');
+    expect(definition.initialStepId).toBe('event-span');
     const multiDay = resolveFlowStepInput(definition, {
       currentStepId: definition.initialStepId,
       history: [],
@@ -2133,7 +2133,7 @@ describe('official.community-events', () => {
     }, '2');
     expect(multiDay.status).toBe('continue');
     if (multiDay.status !== 'continue') return;
-    expect(multiDay.state.currentStepId).toBe('poll-phase-climbing');
+    expect(multiDay.state.currentStepId).toBe('event-poll-phase');
     const pollPhase = resolveFlowStepInput(definition, multiDay.state, selectedPhase === 'poll' ? '1' : '2');
     expect(pollPhase.status).toBe('continue');
     if (pollPhase.status !== 'continue') return;
@@ -2162,7 +2162,8 @@ describe('official.community-events', () => {
       endLocalDate: '2026-07-12',
       endLocalTime: '09:30'
     });
-    expect(answers?.startsAt.toISOString()).toBe('2026-07-11T08:30:00.000Z');
+    expect(answers?.startsAt.toISOString()).toBe('2026-07-10T23:00:00.000Z');
+    expect(answers?.localTime).toBeUndefined();
     expect(answers?.endsAt.toISOString()).toBe('2026-07-12T08:30:00.000Z');
 
     const materialized = materializeEventLifecycle({
@@ -2172,8 +2173,8 @@ describe('official.community-events', () => {
       locale: 'en',
       creatorDisplayName: 'Alice'
     });
-    expect(materialized.calendarDurationMinutes).toBe(24 * 60);
-    expect(materialized.cleanupAt.toISOString()).toBe('2026-07-14T08:30:00.000Z');
+    expect(materialized.calendarDurationMinutes).toBe(33.5 * 60);
+    expect(materialized.cleanupAt.toISOString()).toBe('2026-07-14T23:00:00.000Z');
     expect(parseEventsConfig({
       eventProfiles: [{
         ...profile,
@@ -2397,7 +2398,11 @@ describe('official.community-events', () => {
     });
 
     expect(initialData).toMatchObject({ profile: 'climbing' });
-    expect(definition.initialStepId).toBe('q-climbing-place');
+    expect(definition.initialStepId).toBe('event-span');
+    const dayTrip = resolveFlowStepInput(definition, {
+      currentStepId: definition.initialStepId, history: [], data: initialData
+    }, '1');
+    expect(dayTrip.state.currentStepId).toBe('q-climbing-place');
     expect(definition.steps.profile).toMatchObject({
       kind: 'choice',
       minSelections: 1,

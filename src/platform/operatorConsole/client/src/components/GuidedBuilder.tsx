@@ -73,6 +73,10 @@ export function BuilderTokenTemplateInput(props: {
   templateActivation?: 'always' | 'when-used' | 'when-condition-used' | undefined;
   emptyResult?: 'reject' | 'suppress' | undefined;
   preview?: string | undefined;
+  previewForConditions?: ((presence: Readonly<Record<string, boolean>>) => {
+    values: Record<string, string | undefined>;
+    unavailableTokens?: string[] | undefined;
+  }) | undefined;
   multiline?: boolean | undefined;
   disabled?: boolean | undefined;
   maxLength?: number | undefined;
@@ -147,21 +151,24 @@ export function BuilderTokenTemplateInput(props: {
     return listConditionalTemplateConditions(props.value);
   }, [props.value, syntaxIssue, templateActive]);
   const usedConditionTokens = [...new Set(conditions.map((condition) => condition.token))];
+  const previewScenario = props.previewForConditions?.(Object.fromEntries(
+    usedConditionTokens.map((token) => [token, conditionPresence[token] !== false])
+  ));
   const guidedPreview = useMemo(() => {
     if (conditionVariables.length === 0 || validationIssue || usedConditionTokens.length === 0) return undefined;
-    const values = Object.fromEntries(props.variables.map((variable) => [
+    const values: Record<string, string | undefined> = previewScenario ? { ...previewScenario.values } : Object.fromEntries(props.variables.map((variable) => [
       variable.token,
       variable.sampleValue ?? variable.label
     ]));
     for (const variable of conditionVariables) {
       if (conditionPresence[variable.token] !== false) {
-        values[variable.token] = variable.sampleValue ?? values[variable.token] ?? variable.label;
+        if (!previewScenario) values[variable.token] = variable.sampleValue ?? values[variable.token] ?? variable.label;
       } else {
         delete values[variable.token];
       }
     }
     return renderConditionalTemplate(props.value, values);
-  }, [conditionPresence, conditionVariables, props.value, props.variables, validationIssue, usedConditionTokens.length]);
+  }, [conditionPresence, conditionVariables, props.value, props.variables, validationIssue, usedConditionTokens.length, previewScenario]);
 
   const startAddingCondition = () => {
     const start = clampSelectionOffset(selectionRef.current.start, props.value);
@@ -406,7 +413,8 @@ export function BuilderTokenTemplateInput(props: {
               return (
                 <Checkbox
                   key={token}
-                  checked={conditionPresence[token] !== false}
+                  checked={conditionPresence[token] !== false && !previewScenario?.unavailableTokens?.includes(token)}
+                  disabled={Boolean(previewScenario?.unavailableTokens?.includes(token))}
                   onChange={(event) => setConditionPresence((current) => ({ ...current, [token]: event.target.checked }))}
                 >
                   {variable?.label ?? token} available
