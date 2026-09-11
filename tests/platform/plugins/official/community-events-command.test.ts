@@ -2734,7 +2734,7 @@ describe('official.community-events command flow startup', () => {
           history: [],
           data: startInput.initialData
         };
-        for (const answer of ['Sintra', '2026-07-11', '10:30', 'Trad', '1']) {
+        for (const answer of ['1', 'Sintra', '2026-07-11', '10:30', 'Trad']) {
           const resolution = resolveFlowStepInput(definition, state, answer);
           expect(resolution.status).toBe('continue');
           state = resolution.state;
@@ -2891,7 +2891,7 @@ describe('official.community-events command flow startup', () => {
           history: [],
           data: startInput.initialData
         };
-        for (const answer of ['Sintra', '2026-08-22', '09:30', 'Trad', '1']) {
+        for (const answer of ['1', 'Sintra', '2026-08-22', '09:30', 'Trad']) {
           const resolution = resolveFlowStepInput(definition, state, answer);
           expect(resolution.status).toBe('continue');
           state = resolution.state;
@@ -3420,7 +3420,7 @@ describe('official.community-events command flow startup', () => {
             history: [],
             data: startInput.initialData
           };
-          for (const answer of ['Sintra', '2026-08-10', '09:30', style, '1']) {
+          for (const answer of ['1', 'Sintra', '2026-08-10', '09:30', style]) {
             const resolution = resolveFlowStepInput(definition, state, answer);
             expect(resolution.status).toBe('continue');
             state = resolution.state;
@@ -3926,7 +3926,7 @@ describe('official.community-events command flow startup', () => {
           history: [],
           data: startInput.initialData
         };
-        for (const answer of ['Sintra', '2026-07-11', '09:30', 'Trad', '1']) {
+        for (const answer of ['1', 'Sintra', '2026-07-11', '09:30', 'Trad']) {
           const resolution = resolveFlowStepInput(definition, state, answer);
           expect(resolution.status).toBe('continue');
           state = resolution.state;
@@ -4084,7 +4084,7 @@ describe('official.community-events command flow startup', () => {
           history: [],
           data: startInput.initialData
         };
-        for (const answer of ['Sintra', '2026-07-11', '09:30', 'Bouldering', '1']) {
+        for (const answer of ['1', 'Sintra', '2026-07-11', '09:30', 'Bouldering']) {
           const resolution = resolveFlowStepInput(definition, state, answer);
           expect(resolution.status).toBe('continue');
           state = resolution.state;
@@ -4136,7 +4136,7 @@ describe('official.community-events command flow startup', () => {
           history: [],
           data: completedStartInput.initialData
         };
-        for (const answer of ['Sintra', '2026-07-11', '09:30', 'Trad', '1']) {
+        for (const answer of ['1', 'Sintra', '2026-07-11', '09:30', 'Trad']) {
           const resolution = resolveFlowStepInput(completedDefinition, completedState, answer);
           expect(resolution.status).toBe('continue');
           completedState = resolution.state;
@@ -4217,7 +4217,7 @@ describe('official.community-events command flow startup', () => {
           history: [],
           data: startInput.initialData
         };
-        for (const answer of ['Sintra', '2026-08-03', '13:01', 'Bouldering', '1']) {
+        for (const answer of ['1', 'Sintra', '2026-08-03', '13:01', 'Bouldering']) {
           const resolution = resolveFlowStepInput(definition, state, answer);
           expect(resolution.status).toBe('continue');
           state = resolution.state;
@@ -4914,7 +4914,7 @@ async function completeRegisteredOpenPollEdit(
     history: [],
     data: startInput.initialData
   };
-  for (const answer of ['Sintra', '2026-07-11', '10:30', 'Trad', '1']) {
+  for (const answer of ['1', 'Sintra', '2026-07-11', '10:30', 'Trad']) {
     const resolution = resolveFlowStepInput(definition, state, answer);
     expect(resolution.status).toBe('continue');
     state = resolution.state;
@@ -5512,7 +5512,7 @@ async function startTitleUpdateToLocationPrompt(
     history: [],
     data: startInput.initialData
   };
-  for (const answer of [input.place, input.localDate, input.localTime, input.style, '1']) {
+  for (const answer of ['1', input.place, input.localDate, input.localTime, input.style]) {
     const resolution = resolveFlowStepInput(definition, state, answer);
     expect(resolution.status).toBe('continue');
     state = resolution.state;
