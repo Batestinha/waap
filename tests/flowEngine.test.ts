@@ -65,6 +65,20 @@ afterEach(() => {
 });
 
 describe('flow step resolution', () => {
+  it('routes using the newly recorded answer without mutating the prior state', () => {
+    const nextStepIdForState = vi.fn((answered: FlowState) => Array.isArray(answered.data.menu) && answered.data.menu[0] === 'a' ? 'confirm' : undefined);
+    const branching: FlowDefinition = {
+      ...definition,
+      steps: { ...definition.steps, menu: { ...definition.steps.menu!, nextStepIdForState } }
+    };
+    const continued = resolveFlowStepInput(branching, state, '1');
+    expect(continued.status).toBe('continue');
+    expect(continued.state.currentStepId).toBe('confirm');
+    expect(nextStepIdForState).toHaveBeenCalledWith(expect.objectContaining({ data: { menu: ['a'] } }));
+    expect(state.data).toEqual({});
+    expect(resolveFlowStepInput(branching, state, '2').status).toBe('complete');
+  });
+
   it('resolves menu choices and advances', () => {
     const result = resolveFlowStepInput(definition, state, '1');
     expect(result.status).toBe('continue');

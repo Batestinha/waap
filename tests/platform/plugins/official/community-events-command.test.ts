@@ -30,6 +30,7 @@ import {
 import { eventJsonLogPath } from '../../../../src/plugins/official/community-events/log';
 import { eventsManifest, EVENTS_JOBS, EVENTS_PLUGIN_ID, eventsDatabases } from '../../../../src/plugins/official/community-events/manifest';
 import { materializeEventLifecycle } from '../../../../src/plugins/official/community-events/materialize';
+import { getEventStartTimeAgreement } from '../../../../src/plugins/official/community-events/startTimeAgreementStore';
 import { resumeEventProvisioning } from '../../../../src/plugins/official/community-events/provisioningRecovery';
 import {
   bindEventPollAssistantAttendanceLifecycle,
@@ -117,12 +118,22 @@ describe('official.community-events command flow startup', () => {
   it.each(['poll', 'unplanned'] as const)('creates a future multi-day event using the selected %s route', async (pollPhase) => {
     const rootDir = mkdtempSync(path.join(tmpdir(), 'events-multi-day-route-'));
     try {
-      const harness = await createCreationHarness(rootDir, parseEventsConfig({ enabled: true }));
+      const profile = parseEventsConfig({}).eventProfiles[0]!;
+      const harness = await createCreationHarness(rootDir, parseEventsConfig({
+        enabled: true,
+        eventProfiles: [{
+          ...profile,
+          questions: profile.questions.map((question) => question.key === profile.startsAtTimeQuestionKey ? { ...question, required: false } : question),
+          startTimeAgreement: { ...profile.startTimeAgreement, enabled: true }
+        }]
+      }));
       try {
         await harness.completeEventFlow(96, { pollPhase });
         const events = listCalendarEvents(eventsDatabase(harness.registry), 'scope-1', 'events');
         expect(events).toHaveLength(1);
         expect(events[0]).toMatchObject({ spanKind: 'multi_day', origin: pollPhase === 'poll' ? 'created' : 'unplanned' });
+        expect(events[0]?.localTime).toBeUndefined();
+        expect(getEventStartTimeAgreement(eventsDatabase(harness.registry), events[0]!.id)).toBeUndefined();
         if (pollPhase === 'unplanned') {
           expect(harness.pollAssistantLifecycleServiceCall).not.toHaveBeenCalled();
           expect(harness.createSubgroupServiceCall).toHaveBeenCalledWith(expect.objectContaining({ method: COMMUNITY_SUBGROUPS_CANDIDATE_METHOD }));
@@ -391,7 +402,7 @@ describe('official.community-events command flow startup', () => {
         profile: 'climbing'
       }),
       definition: expect.objectContaining({
-        initialStepId: 'q-climbing-place'
+        initialStepId: 'event-span'
       }),
       privateDeliveryFallback: {
         chatId: 'group@g.us',
@@ -414,7 +425,7 @@ describe('official.community-events command flow startup', () => {
       history: [],
       data: startInput.initialData
     };
-    for (const answer of ['Sintra', ...eventInputDateHoursFromNow(24), 'Bouldering', '1', '1']) {
+    for (const answer of ['1', 'Sintra', ...eventInputDateHoursFromNow(24), 'Bouldering', '1']) {
       const resolution = resolveFlowStepInput(definition, state, answer);
       expect(['continue', 'complete']).toContain(resolution.status);
       state = resolution.state;
@@ -725,7 +736,7 @@ describe('official.community-events command flow startup', () => {
           history: [],
           data: startInput.initialData
         };
-        for (const answer of ['Sintra', ...eventInputDateHoursFromNow(2), 'Bouldering', '1', '1']) {
+        for (const answer of ['1', 'Sintra', ...eventInputDateHoursFromNow(2), 'Bouldering', '1']) {
           const resolution = resolveFlowStepInput(definition, state, answer);
           expect(['continue', 'complete']).toContain(resolution.status);
           state = resolution.state;
@@ -5242,10 +5253,10 @@ async function createCreationHarness(
       data: startInput.initialData
     };
     const place = options.place ?? 'Sintra';
-    const spanAnswers = options.pollPhase
-      ? ['2', options.pollPhase === 'poll' ? '1' : '2', ...eventInputDateHoursFromNow(hours + 48), '1']
-      : ['1', '1'];
-    for (const answer of [place, ...eventInputDateHoursFromNow(hours), 'Bouldering', ...spanAnswers]) {
+    const creationAnswers = options.pollPhase
+      ? ['2', options.pollPhase === 'poll' ? '1' : '2', place, eventInputDateHoursFromNow(hours)[0]!, 'Bouldering', ...eventInputDateHoursFromNow(hours + 48), '1']
+      : ['1', place, ...eventInputDateHoursFromNow(hours), 'Bouldering', '1'];
+    for (const answer of creationAnswers) {
       const resolution = resolveFlowStepInput(definition, state, answer);
       expect(['continue', 'complete']).toContain(resolution.status);
       state = resolution.state;
