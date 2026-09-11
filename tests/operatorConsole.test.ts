@@ -2217,7 +2217,7 @@ describe('operator console', () => {
     expect(app).not.toContain('Provider Routing');
     expect(app).toContain('Primary Provider');
     expect(app).toContain('Waiting for WhatsApp QR update');
-    expect(css).toContain('.whatsapp-web-overlay-launcher {\n    display: none;');
+    expect(css.replace(/\r\n/g, '\n')).toContain('.whatsapp-web-overlay-launcher {\n    display: none;');
     expect(app).not.toContain("data.account.wid ?? 'Unlinked'");
     expect(app).toContain('Request code');
     expect(app).not.toContain('Forget account');
