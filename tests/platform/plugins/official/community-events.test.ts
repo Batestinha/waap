@@ -587,6 +587,7 @@ describe('official.community-events', () => {
       prefill: {
         profileId: 'climbing',
         spanKind: 'day_trip',
+        pollPhase: 'poll',
         answers: {
           place: 'Sintra',
           startDate: '2026-07-11',
@@ -1777,6 +1778,7 @@ describe('official.community-events', () => {
     const initialData = eventInitialFlowData([profile], {
       profileId: 'climbing',
       spanKind: 'day_trip',
+      pollPhase: 'poll',
       answers: {
         place: 'Sintra',
         startDate: '2026-07-11',
@@ -1840,6 +1842,7 @@ describe('official.community-events', () => {
     const initialData = eventInitialFlowData([profile], {
       profileId: 'climbing',
       spanKind: 'day_trip',
+      pollPhase: 'poll',
       answers: {
         place: 'Sintra',
         startDate: '2026-07-11',
@@ -1942,6 +1945,7 @@ describe('official.community-events', () => {
     const choiceInitialData = eventInitialFlowData([choiceProfile], {
       profileId: 'climbing',
       spanKind: 'day_trip',
+      pollPhase: 'poll',
       answers: {
         place: 'Sintra',
         startDate: '2026-07-11',
@@ -1989,6 +1993,7 @@ describe('official.community-events', () => {
     const dateInitialData = eventInitialFlowData([dateProfile], {
       profileId: 'climbing',
       spanKind: 'day_trip',
+      pollPhase: 'poll',
       answers: {
         place: 'Sintra',
         startDate: '2026-07-11',
@@ -2027,6 +2032,7 @@ describe('official.community-events', () => {
     const initialData = eventInitialFlowData([profile], {
       profileId: 'climbing',
       spanKind: 'day_trip',
+      pollPhase: 'poll',
       answers: {
         place: 'Sintra',
         style: 'Bouldering'
@@ -2338,6 +2344,7 @@ describe('official.community-events', () => {
     const initialData = eventInitialFlowData([profile], {
       profileId: 'climbing',
       spanKind: 'day_trip',
+      pollPhase: 'poll',
       answers: {
         place: 'Sintra',
         startDate: '2026-07-11',
@@ -2402,7 +2409,8 @@ describe('official.community-events', () => {
     const dayTrip = resolveFlowStepInput(definition, {
       currentStepId: definition.initialStepId, history: [], data: initialData
     }, '1');
-    expect(dayTrip.state.currentStepId).toBe('q-climbing-place');
+    expect(dayTrip.state.currentStepId).toBe('event-poll-phase');
+    expect(resolveFlowStepInput(definition, dayTrip.state, '1').state.currentStepId).toBe('q-climbing-place');
     expect(definition.steps.profile).toMatchObject({
       kind: 'choice',
       minSelections: 1,
@@ -2880,7 +2888,12 @@ describe('official.community-events', () => {
     }
   });
 
-  it.each([false, true])('finalizes scheduled or manually closed Poll Assistant attendance without Events vote readback (manual=%s)', async (manual) => {
+  it.each([
+    { manual: false, spanKind: 'day_trip', edited: false },
+    { manual: true, spanKind: 'day_trip', edited: false },
+    { manual: true, spanKind: 'day_trip', edited: true },
+    { manual: true, spanKind: 'multi_day', edited: true }
+  ] as const)('finalizes Poll Assistant attendance (manual=$manual, span=$spanKind, edited=$edited)', async ({ manual, spanKind, edited }) => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-08-30T12:00:00.000Z'));
     const rootDir = mkdtempSync(path.join(tmpdir(), 'events-pa-attendance-close-'));
@@ -2901,6 +2914,7 @@ describe('official.community-events', () => {
       try {
         const db = eventsDatabase(registry);
         const eventId = 'evt-pa-attendance-close';
+        const generation = edited ? 2 : 1;
         const closeAt = manual ? '2026-08-30T12:00:00.000Z' : '2026-08-29T20:00:00.000Z';
         const scheduledCloseAt = manual ? '2026-08-31T20:00:00.000Z' : closeAt;
         const pollOptions = [
@@ -2909,7 +2923,7 @@ describe('official.community-events', () => {
         ];
         const attendanceRequest = eventAttendanceLifecycleRequest({
           eventId,
-          generation: 1,
+          generation,
           groupWid: 'announce@g.us',
           question: 'Bouldering in Sintra?',
           options: pollOptions,
@@ -2918,6 +2932,8 @@ describe('official.community-events', () => {
         });
         insertEvent(db, eventFixture({
           id: eventId,
+          spanKind,
+          pollGeneration: generation,
           pollWaMsgId: 'pa-attendance-message',
           pollQuestion: 'Bouldering in Sintra?',
           pollOptions,
@@ -2938,12 +2954,13 @@ describe('official.community-events', () => {
           closeAt: scheduledCloseAt,
           startsAt: '2026-09-01T08:30:00.000Z',
           startsAtUtc: '2026-09-01T08:30:00.000Z',
-          endsAt: '2026-09-01T11:30:00.000Z',
-          lifecycleCompleteAt: '2026-09-01T11:30:00.000Z',
+          calendarDurationMinutes: spanKind === 'multi_day' ? 27 * 60 : 3 * 60,
+          endsAt: spanKind === 'multi_day' ? '2026-09-02T11:30:00.000Z' : '2026-09-01T11:30:00.000Z',
+          lifecycleCompleteAt: spanKind === 'multi_day' ? '2026-09-02T11:30:00.000Z' : '2026-09-01T11:30:00.000Z',
           cleanupAt: '2026-09-03T08:30:00.000Z',
           attendanceLifecycle: {
             owner: 'poll_assistant',
-            generation: 1,
+            generation,
             sourceIdempotencyKey: attendanceRequest.sourceIdempotencyKey,
             request: attendanceRequest,
             pollId: 'pa-attendance-poll',
@@ -2953,11 +2970,11 @@ describe('official.community-events', () => {
         if (manual) {
           expect(requestEventPollClose(db, { eventId, scopeId: 'scope-1', actorIdentityId: 'identity-alice', requestedAt: new Date() })?.pollCloseCutoffAt).toBe(closeAt);
         }
-        recordEventAnnouncementMessage(db, {
+        const pollArtifact = recordEventAnnouncementMessage(db, {
           eventId,
           scopeId: 'scope-1',
           kind: 'poll',
-          deliveryKey: 'attendance:1',
+          deliveryKey: edited ? 'edit-operation-1' : 'attendance:1',
           chatId: 'announce@g.us',
           messageId: 'pa-attendance-message',
           createdAt: '2026-08-20T12:00:00.000Z'
@@ -3147,7 +3164,7 @@ describe('official.community-events', () => {
           jobName: EVENTS_JOBS.close,
           payload: {
             eventId,
-            pollGeneration: 1,
+            pollGeneration: generation,
             pollWaMsgId: 'pa-attendance-message'
           },
           runAt: new Date(closeAt)
@@ -3189,7 +3206,7 @@ describe('official.community-events', () => {
           pollCloseCutoffAt: closeAt,
           attendanceLifecycle: {
             owner: 'poll_assistant',
-            generation: 1,
+            generation,
             pollId: 'pa-attendance-poll',
             roundId: 'pa-attendance-round',
             snapshotSha256,
@@ -3198,6 +3215,8 @@ describe('official.community-events', () => {
         });
         expect(ensureAttempts).toBe(3);
         expect(finalizeAttempts).toBe(2);
+        expect(listEventAnnouncementMessages(db, eventId, { includeDeleted: true }).filter(message => message.kind === 'poll'))
+          .toEqual([pollArtifact]);
       } finally {
         registry.closeAll();
       }

@@ -115,7 +115,12 @@ function testCandidateCreatorParticipant() {
 }
 
 describe('official.community-events command flow startup', () => {
-  it.each(['poll', 'unplanned'] as const)('creates a future multi-day event using the selected %s route', async (pollPhase) => {
+  it.each([
+    { spanKind: 'day_trip', pollPhase: 'poll' },
+    { spanKind: 'day_trip', pollPhase: 'unplanned' },
+    { spanKind: 'multi_day', pollPhase: 'poll' },
+    { spanKind: 'multi_day', pollPhase: 'unplanned' }
+  ] as const)('creates a future $spanKind event using the selected $pollPhase route', async ({ spanKind, pollPhase }) => {
     const rootDir = mkdtempSync(path.join(tmpdir(), 'events-multi-day-route-'));
     try {
       const profile = parseEventsConfig({}).eventProfiles[0]!;
@@ -128,11 +133,12 @@ describe('official.community-events command flow startup', () => {
         }]
       }));
       try {
-        await harness.completeEventFlow(96, { pollPhase });
+        await harness.completeEventFlow(96, { spanKind, pollPhase });
         const events = listCalendarEvents(eventsDatabase(harness.registry), 'scope-1', 'events');
         expect(events).toHaveLength(1);
-        expect(events[0]).toMatchObject({ spanKind: 'multi_day', origin: pollPhase === 'poll' ? 'created' : 'unplanned' });
-        expect(events[0]?.localTime).toBeUndefined();
+        expect(events[0]).toMatchObject({ spanKind, origin: pollPhase === 'poll' ? 'created' : 'unplanned' });
+        if (spanKind === 'multi_day') expect(events[0]?.localTime).toBeUndefined();
+        else expect(events[0]?.localTime).toBeTruthy();
         expect(getEventStartTimeAgreement(eventsDatabase(harness.registry), events[0]!.id)).toBeUndefined();
         if (pollPhase === 'unplanned') {
           expect(harness.pollAssistantLifecycleServiceCall).not.toHaveBeenCalled();
@@ -180,7 +186,7 @@ describe('official.community-events command flow startup', () => {
     } finally { vi.useRealTimers(); rmSync(rootDir, { recursive: true, force: true }); }
   });
 
-  it('closes by title, preserves the cutoff on retries, and rejects another identity', async () => {
+  it.each(['day_trip', 'multi_day'] as const)('closes a %s poll by title, preserves the cutoff on retries, and rejects another identity', async (spanKind) => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-07-10T12:00:00Z'));
     const rootDir = mkdtempSync(path.join(tmpdir(), 'events-manual-close-retry-'));
@@ -188,7 +194,10 @@ describe('official.community-events command flow startup', () => {
       const harness = await createCreationHarness(rootDir, parseEventsConfig({ enabled: true }));
       try {
         const db = eventsDatabase(harness.registry);
-        const eventId = insertEventFixture(db, { groupTitle: 'Cascais climbing' });
+        const eventId = insertEventFixture(db, {
+          groupTitle: 'Cascais climbing', spanKind,
+          ...(spanKind === 'multi_day' ? { calendarDurationMinutes: 48 * 60 } : {})
+        });
         const denied = await harness.run(`/event poll close ${eventId}`, { senderWid: 'other@c.us' });
         expect(denied.response).toMatchObject({ text: eventsManifest.defaultMessages['official.community-events.pollClose.permissionDenied'] });
         expect(getEvent(db, eventId)?.pollCloseCutoffAt).toBeUndefined();
@@ -425,7 +434,7 @@ describe('official.community-events command flow startup', () => {
       history: [],
       data: startInput.initialData
     };
-    for (const answer of ['1', 'Sintra', ...eventInputDateHoursFromNow(24), 'Bouldering', '1']) {
+    for (const answer of ['1', '1', 'Sintra', ...eventInputDateHoursFromNow(24), 'Bouldering', '1']) {
       const resolution = resolveFlowStepInput(definition, state, answer);
       expect(['continue', 'complete']).toContain(resolution.status);
       state = resolution.state;
@@ -736,7 +745,7 @@ describe('official.community-events command flow startup', () => {
           history: [],
           data: startInput.initialData
         };
-        for (const answer of ['1', 'Sintra', ...eventInputDateHoursFromNow(2), 'Bouldering', '1']) {
+        for (const answer of ['1', '1', 'Sintra', ...eventInputDateHoursFromNow(2), 'Bouldering', '1']) {
           const resolution = resolveFlowStepInput(definition, state, answer);
           expect(['continue', 'complete']).toContain(resolution.status);
           state = resolution.state;
@@ -5215,6 +5224,7 @@ async function createCreationHarness(
   const cancellationRegistrations = eventsPlugin.registerCancellations?.(pluginContext as never) ?? [];
 
   const startEventFlowToLocationPrompt = async (hours: number, options: {
+    spanKind?: 'day_trip' | 'multi_day' | undefined;
     pollPhase?: 'poll' | 'unplanned' | undefined;
     place?: string | undefined;
     expectedLocationOptions?: string[] | undefined;
@@ -5253,9 +5263,9 @@ async function createCreationHarness(
       data: startInput.initialData
     };
     const place = options.place ?? 'Sintra';
-    const creationAnswers = options.pollPhase
+    const creationAnswers = options.spanKind === 'multi_day'
       ? ['2', options.pollPhase === 'poll' ? '1' : '2', place, eventInputDateHoursFromNow(hours)[0]!, 'Bouldering', ...eventInputDateHoursFromNow(hours + 48), '1']
-      : ['1', place, ...eventInputDateHoursFromNow(hours), 'Bouldering', '1'];
+      : ['1', options.pollPhase === 'unplanned' ? '2' : '1', place, ...eventInputDateHoursFromNow(hours), 'Bouldering', '1'];
     for (const answer of creationAnswers) {
       const resolution = resolveFlowStepInput(definition, state, answer);
       expect(['continue', 'complete']).toContain(resolution.status);
@@ -5302,6 +5312,7 @@ async function createCreationHarness(
   };
 
   const completeEventFlow = async (hours: number, options: {
+    spanKind?: 'day_trip' | 'multi_day' | undefined;
     pollPhase?: 'poll' | 'unplanned' | undefined;
     place?: string | undefined;
     locationSelectedOptions?: Array<{
