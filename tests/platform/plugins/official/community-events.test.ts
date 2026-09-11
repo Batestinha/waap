@@ -76,6 +76,7 @@ import {
 import { eventsManifest, EVENTS_DATABASE, EVENTS_JOBS, EVENTS_PLUGIN_ID, eventsDatabases } from '../../../../src/plugins/official/community-events/manifest';
 import {
   createEventFlowDefinition,
+  restoreEventFlowDefinition,
   eventFlowAnswers,
   eventFlowPastCompletionConfirmed,
   eventInitialFlowData,
@@ -123,6 +124,7 @@ import {
   getEventWeatherDelivery,
   haltClaimedEventPreCreateProvisioning,
   insertEvent,
+  requestEventPollClose,
   listCalendarEvents,
   listCreatedGroupParticipants,
   listEventAnnouncementMessages,
@@ -1892,6 +1894,7 @@ describe('official.community-events', () => {
         style: 'Bouldering'
       },
       spanKind: 'multi_day',
+      pollPhase: 'poll',
       endLocalDate: '2026-08-20'
     }, {
       timezone: 'Europe/Lisbon',
@@ -2097,7 +2100,7 @@ describe('official.community-events', () => {
       .toContain('When: Tuesday, 30-06-26 18:30 Europe/Lisbon');
   });
 
-  it('captures explicit day-trip and multi-day spans with elapsed-duration boundaries', () => {
+  it.each(['poll', 'unplanned'] as const)('captures event spans and restores the selected %s phase', (selectedPhase) => {
     const profile = parseEventsConfig({}).eventProfiles[0]!;
     const now = new Date('2026-06-27T00:00:00.000Z');
     const initialData = eventInitialFlowData([profile], {
@@ -2130,9 +2133,22 @@ describe('official.community-events', () => {
     }, '2');
     expect(multiDay.status).toBe('continue');
     if (multiDay.status !== 'continue') return;
-    expect(multiDay.state.currentStepId).toBe('end-date-climbing');
+    expect(multiDay.state.currentStepId).toBe('poll-phase-climbing');
+    const pollPhase = resolveFlowStepInput(definition, multiDay.state, selectedPhase === 'poll' ? '1' : '2');
+    expect(pollPhase.status).toBe('continue');
+    if (pollPhase.status !== 'continue') return;
+    expect(pollPhase.state.currentStepId).toBe('end-date-climbing');
+    const restored = restoreEventFlowDefinition({
+      flowType: definition.flowType,
+      t: eventFlowTestT,
+      profiles: [profile],
+      timezone: 'Europe/Lisbon',
+      locale: 'en',
+      initialData: JSON.parse(JSON.stringify(pollPhase.state.data))
+    });
+    expect(restored.initialStepId).toBe('end-date-climbing');
 
-    const withEndDate = resolveFlowStepInput(definition, multiDay.state, '2026-07-12');
+    const withEndDate = resolveFlowStepInput(definition, pollPhase.state, '2026-07-12');
     expect(withEndDate.status).toBe('continue');
     if (withEndDate.status !== 'continue') return;
     const withEndTime = resolveFlowStepInput(definition, withEndDate.state, '09:30');
@@ -2141,6 +2157,7 @@ describe('official.community-events', () => {
     const answers = eventFlowAnswers({ state: withEndTime.state } as any, profile, 'Europe/Lisbon', 'en');
     expect(answers).toMatchObject({
       spanKind: 'multi_day',
+      pollPhase: selectedPhase,
       localDate: '2026-07-11',
       endLocalDate: '2026-07-12',
       endLocalTime: '09:30'
@@ -2183,6 +2200,7 @@ describe('official.community-events', () => {
         style: 'Bouldering'
       },
       spanKind: 'multi_day',
+      pollPhase: 'poll',
       endLocalDate: '2026-07-12'
     }, {
       timezone: 'Europe/Lisbon',
@@ -2218,6 +2236,7 @@ describe('official.community-events', () => {
     const answers = eventFlowAnswers({ state: skipped.state } as any, profile, 'Europe/Lisbon', 'en');
     expect(answers).toMatchObject({
       spanKind: 'multi_day',
+      pollPhase: 'poll',
       endLocalDate: '2026-07-12',
       endLocalTime: '23:59'
     });
@@ -2856,7 +2875,7 @@ describe('official.community-events', () => {
     }
   });
 
-  it('finalizes Poll Assistant attendance snapshots without Events vote readback or vote storage', async () => {
+  it.each([false, true])('finalizes scheduled or manually closed Poll Assistant attendance without Events vote readback (manual=%s)', async (manual) => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-08-30T12:00:00.000Z'));
     const rootDir = mkdtempSync(path.join(tmpdir(), 'events-pa-attendance-close-'));
@@ -2877,7 +2896,8 @@ describe('official.community-events', () => {
       try {
         const db = eventsDatabase(registry);
         const eventId = 'evt-pa-attendance-close';
-        const closeAt = '2026-08-29T20:00:00.000Z';
+        const closeAt = manual ? '2026-08-30T12:00:00.000Z' : '2026-08-29T20:00:00.000Z';
+        const scheduledCloseAt = manual ? '2026-08-31T20:00:00.000Z' : closeAt;
         const pollOptions = [
           { id: 'going', label: "I'm going", responseClassId: 'event_group_member' },
           { id: 'not-going', label: "I can't go", responseClassId: 'non_event_group_member' }
@@ -2889,7 +2909,7 @@ describe('official.community-events', () => {
           question: 'Bouldering in Sintra?',
           options: pollOptions,
           allowMultipleAnswers: false,
-          closeAt
+          closeAt: scheduledCloseAt
         });
         insertEvent(db, eventFixture({
           id: eventId,
@@ -2910,7 +2930,7 @@ describe('official.community-events', () => {
               includeInAttendanceCount: false
             }
           ],
-          closeAt,
+          closeAt: scheduledCloseAt,
           startsAt: '2026-09-01T08:30:00.000Z',
           startsAtUtc: '2026-09-01T08:30:00.000Z',
           endsAt: '2026-09-01T11:30:00.000Z',
@@ -2925,6 +2945,9 @@ describe('official.community-events', () => {
             roundId: 'pa-attendance-round'
           }
         }));
+        if (manual) {
+          expect(requestEventPollClose(db, { eventId, scopeId: 'scope-1', actorIdentityId: 'identity-alice', requestedAt: new Date() })?.pollCloseCutoffAt).toBe(closeAt);
+        }
         recordEventAnnouncementMessage(db, {
           eventId,
           scopeId: 'scope-1',
@@ -3047,6 +3070,7 @@ describe('official.community-events', () => {
               };
             }
             if (request.method === POLL_ASSISTANT_LIFECYCLE_FINALIZE_METHOD) {
+              if (manual) expect(request.input).toMatchObject({ cutoffAt: closeAt });
               finalizeAttempts += 1;
               return finalizeAttempts === 1
                 ? {

@@ -2450,7 +2450,7 @@ describe('official.poll-assistant source survey lifecycle service', () => {
     );
   });
 
-  it('authorizes finalize and cancel only to the creating plugin and binds action retries', async () => {
+  it.each([undefined, '2026-08-10T09:25:00.000Z'])('authorizes finalize and cancel, preserving an optional durable cutoff (%s)', async (cutoffAt) => {
     const fixture = await openDatabase(roots, registries);
     vi.useFakeTimers();
     vi.setSystemTime(new Date(CREATED_AT));
@@ -2483,7 +2483,8 @@ describe('official.poll-assistant source survey lifecycle service', () => {
     const finalizeInput = {
       groupWid: input.groupWid,
       sourceIdempotencyKey: input.sourceIdempotencyKey,
-      finalizationIdempotencyKey: 'event:evt-1:attendance:1:finalize'
+      finalizationIdempotencyKey: 'event:evt-1:attendance:1:finalize',
+      ...(cutoffAt ? { cutoffAt } : {})
     };
     await expect(finalize.handler(
       finalizeInput,
@@ -2491,7 +2492,7 @@ describe('official.poll-assistant source survey lifecycle service', () => {
     )).rejects.toThrow(/no owned/i);
     await expect(finalize.handler(finalizeInput, call as never)).resolves.toMatchObject({
       kind: 'queued',
-      closesAt: '2026-08-10T09:30:00.000Z'
+      closesAt: cutoffAt ?? '2026-08-10T09:30:00.000Z'
     });
     await expect(finalize.handler(finalizeInput, call as never)).resolves.toMatchObject({
       kind: 'existing'
