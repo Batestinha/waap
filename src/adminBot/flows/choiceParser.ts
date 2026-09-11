@@ -3,6 +3,7 @@ import type { TranslateFn } from '../../platform/i18n';
 export interface ChoiceReplyOption {
   label: string;
   number: number;
+  replyAliases?: string[] | undefined;
   exclusive?: true | undefined;
 }
 
@@ -27,7 +28,7 @@ export interface ChoiceReplyParseOptions {
 
 /**
  * Parses one complete choice submission. Numeric input is the canonical path;
- * an exact, uniquely matching option label is accepted as a forgiving
+ * an exact, uniquely matching option label or alias is accepted as a forgiving
  * single-selection fallback.
  */
 export function parseChoiceReply(
@@ -60,6 +61,7 @@ export function parseChoiceReply(
   const normalizedLabel = normalizeChoiceLabel(submitted);
   const labelMatches = options.options.filter((option) => (
     normalizeChoiceLabel(option.label) === normalizedLabel
+    || matchesChoiceReplyAlias(submitted, option)
   ));
   if (labelMatches.length > 1) {
     return { ok: false, error: { code: 'ambiguous_label' } };
@@ -133,6 +135,11 @@ function validateSelectionCount(
     return { ok: false, error: { code: 'max_selections', count: maxSelections } };
   }
   return { ok: true, selections };
+}
+
+export function matchesChoiceReplyAlias(input: string, option: Pick<ChoiceReplyOption, 'replyAliases'>): boolean {
+  const normalized = normalizeChoiceLabel(input);
+  return option.replyAliases?.some((alias) => normalizeChoiceLabel(alias) === normalized) ?? false;
 }
 
 function normalizeChoiceLabel(value: string): string {

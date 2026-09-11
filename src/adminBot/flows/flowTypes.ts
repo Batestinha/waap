@@ -15,6 +15,8 @@ export type FlowStepKind =
 export interface FlowOption {
   label: string;
   value: unknown;
+  /** Exact text shortcuts accepted in addition to the displayed label and number. */
+  replyAliases?: string[] | undefined;
   /** Mutually exclusive controls such as All must be submitted on their own. */
   exclusive?: true | undefined;
 }

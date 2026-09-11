@@ -44,6 +44,19 @@ describe('choice reply parser', () => {
     })).toEqual({ ok: false, error: { code: 'ambiguous_label' } });
   });
 
+  it('accepts a reply alias without reserving the first numbered option', () => {
+    const aliased = [{ number: 1, label: 'New choice' }, { number: 2, label: 'Saved choice', replyAliases: ['='] }];
+    expect(parseChoiceReply(' = ', { options: aliased, maxSelections: 1 })).toEqual({ ok: true, selections: [2] });
+    expect(parseChoiceReply('1', { options: aliased, maxSelections: 1 })).toEqual({ ok: true, selections: [1] });
+    expect(parseChoiceReply('==', { options: aliased, maxSelections: 1 })).toEqual({ ok: false, error: { code: 'unrecognized' } });
+  });
+
+  it('rejects a reply alias shared by more than one option', () => {
+    expect(parseChoiceReply('=', {
+      options: [{ number: 1, label: 'One', replyAliases: ['='] }, { number: 2, label: 'Two', replyAliases: ['='] }]
+    })).toEqual({ ok: false, error: { code: 'ambiguous_label' } });
+  });
+
   it('rejects unsupported words instead of retaining legacy all/none commands', () => {
     expect(parseChoiceReply('all', { options, maxSelections: 3 }))
       .toEqual({ ok: false, error: { code: 'unrecognized' } });

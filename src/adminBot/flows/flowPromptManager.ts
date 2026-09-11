@@ -72,6 +72,7 @@ export type FlowPromptTranslatorResolver = (
 export type FlowPromptOptionInput = string | {
   id: string;
   label: string;
+  replyAliases?: string[] | undefined;
   control?: 'back' | undefined;
   exclusive?: true | undefined;
   suppressLockNotice?: true | undefined;
@@ -81,6 +82,7 @@ export interface FlowPromptOption {
   id: string;
   label: string;
   number: number;
+  replyAliases?: string[] | undefined;
   isFreeText?: boolean | undefined;
   control?: 'back' | undefined;
   exclusive?: true | undefined;
@@ -1359,6 +1361,7 @@ function normalizeOptions(
     const control = typeof option === 'string' ? undefined : option.control;
     const exclusive = typeof option === 'string' ? undefined : option.exclusive;
     const suppressLockNotice = typeof option === 'string' ? undefined : option.suppressLockNotice;
+    const replyAliases = typeof option === 'string' ? [] : (option.replyAliases ?? []).map((alias) => alias.trim()).filter(Boolean);
     if (id === FLOW_PROMPT_BACK_OPTION_ID && control !== 'back') {
       throw new Error(`FlowPrompt option id ${FLOW_PROMPT_BACK_OPTION_ID} is reserved for the Back control.`);
     }
@@ -1378,6 +1381,7 @@ function normalizeOptions(
       id,
       label,
       number: index + 1,
+      ...(replyAliases.length ? { replyAliases } : {}),
       ...(control === 'back' ? { control: 'back' as const } : {}),
       ...(exclusive === true ? { exclusive: true as const } : {}),
       ...(suppressLockNotice === true
@@ -1521,6 +1525,7 @@ function readOptions(flowPrompt: Pick<FlowPrompt, 'optionsJson'>): FlowPromptOpt
       id?: unknown;
       label?: unknown;
       number?: unknown;
+      replyAliases?: unknown;
       isFreeText?: unknown;
       control?: unknown;
       exclusive?: unknown;
@@ -1530,10 +1535,14 @@ function readOptions(flowPrompt: Pick<FlowPrompt, 'optionsJson'>): FlowPromptOpt
       return [];
     }
     const number = typeof row.number === 'number' ? row.number : index + 1;
+    const replyAliases = Array.isArray(row.replyAliases)
+      ? row.replyAliases.filter((alias): alias is string => typeof alias === 'string' && alias.trim().length > 0)
+      : [];
     return [{
       id: row.id,
       label: row.label,
       number,
+      ...(replyAliases.length ? { replyAliases } : {}),
       ...(row.isFreeText === true ? { isFreeText: true } : {}),
       ...(row.control === 'back' ? { control: 'back' as const } : {}),
       ...(row.exclusive === true ? { exclusive: true } : {}),

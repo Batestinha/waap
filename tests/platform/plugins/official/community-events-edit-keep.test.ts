@@ -45,7 +45,7 @@ describe('Community Events saved edit answers', () => {
 
   it.each([
     ['en', dayPrefill], ['en', multiPrefill], ['pt-PT', dayPrefill], ['pt-PT', multiPrefill]
-  ] as const)('keeps every saved answer and optional omission using 1 (%s, %j)', (locale, prefill) => {
+  ] as const)('keeps every saved answer and optional omission using = (%s, %j)', (locale, prefill) => {
     const withOptional: EventProfile = {
       ...profile,
       questions: [...profile.questions, ...(['text', 'date', 'time', 'choice'] as const).map(type => ({
@@ -65,9 +65,9 @@ describe('Community Events saved edit answers', () => {
       const label = expectedLabels[step.id] ?? t('official.community-events.flow.unset');
       const prompt = step.promptForState?.(state) ?? step.prompt;
       expect(prompt).toContain(label);
-      expect(prompt).toContain('1');
-      if (step.kind === 'choice') expect((step.optionsForState?.(state) ?? step.options)?.[0]?.label).toBe(label);
-      const result = resolveFlowStepInput(definition, state, '1');
+      expect(prompt).toContain('=');
+      if (step.kind === 'choice') expect((step.optionsForState?.(state) ?? step.options)?.find(option => option.replyAliases?.includes('='))?.label).toBe(label);
+      const result = resolveFlowStepInput(definition, state, '=');
       expect(result.status, JSON.stringify(result)).toBe('continue');
       state = result.state;
     }
@@ -80,25 +80,26 @@ describe('Community Events saved edit answers', () => {
     expect(resolveFlowStepInput(definition, state, '1').status).toBe('complete');
   });
 
-  it('keeps the original locked choice first after an answer is changed or revisited', () => {
+  it('keeps the original locked choice with = after an answer is changed or revisited, preserving numbered choices', () => {
     const { definition, initialData } = edit();
     const state: FlowState = {
       currentStepId: 'q-climbing-style', history: [], data: { ...initialData, 'q-climbing-style': ['sport'] }
     };
     const step = definition.steps[state.currentStepId]!;
-    expect(step.optionsForState?.(state)?.map(option => option.label)).toEqual(['Trad', 'Bouldering', 'Sport']);
-    expect(resolveFlowStepInput(definition, state, '1').state.data[state.currentStepId]).toEqual(['trad']);
-    expect(resolveFlowStepInput(definition, state, '2').state.data[state.currentStepId]).toEqual(['bouldering']);
+    expect(step.optionsForState?.(state)?.map(option => option.label)).toEqual(['Bouldering', 'Sport', 'Trad']);
+    expect(resolveFlowStepInput(definition, state, '=').state.data[state.currentStepId]).toEqual(['trad']);
+    expect(resolveFlowStepInput(definition, state, '1').state.data[state.currentStepId]).toEqual(['bouldering']);
     expect(resolveFlowStepInput(definition, state, 'Trad').state.data[state.currentStepId]).toEqual(['trad']);
     const place = { ...state, currentStepId: 'q-climbing-place', data: { ...state.data, 'q-climbing-place': 'Cascais' } };
-    expect(definition.steps[place.currentStepId]?.promptForState?.(place)).toContain('1. Keep: Sintra');
-    expect(resolveFlowStepInput(definition, place, '1').state.data[place.currentStepId]).toBe('Sintra');
+    expect(definition.steps[place.currentStepId]?.promptForState?.(place)).toContain('= Keep: Sintra');
+    expect(resolveFlowStepInput(definition, place, '=').state.data[place.currentStepId]).toBe('Sintra');
+    expect(resolveFlowStepInput(definition, place, '1').state.data[place.currentStepId]).toBe('1');
   });
 
   it('retains a historical choice that is no longer in the configured list', () => {
     const { definition, initialData } = edit({ ...dayPrefill, answers: { ...dayPrefill.answers, style: 'Retired style' } });
     const state: FlowState = { currentStepId: 'q-climbing-style', history: [], data: initialData };
-    const result = resolveFlowStepInput(definition, state, '1');
+    const result = resolveFlowStepInput(definition, state, '=');
     expect(result.status).toBe('continue');
     expect(eventFlowAnswers({ state: result.state } as never, profile, 'Europe/Lisbon')?.answers.style).toBe('Retired style');
   });
@@ -109,7 +110,7 @@ describe('Community Events saved edit answers', () => {
       ...multiPrefill, answers: { ...multiPrefill.answers, startDate: '2026-07-25' }
     }, { timezone: 'Europe/Lisbon', locale: 'en', now: now() });
     const state: FlowState = { currentStepId: 'end-time-climbing', history: [], data: { ...initialData, ...changed, 'event-span': ['multi_day'] } };
-    const result = resolveFlowStepInput(definition, state, '1');
+    const result = resolveFlowStepInput(definition, state, '=');
     expect(result.status).toBe('error');
     expect('reply' in result && result.reply).toBe(eventsMessages['official.community-events.flow.endInvalid']);
     expect(result.state.currentStepId).toBe('end-time-climbing');
@@ -119,7 +120,21 @@ describe('Community Events saved edit answers', () => {
     const { definition, initialData } = edit({ ...dayPrefill, answers: { ...dayPrefill.answers, startDate: 'tomorrow' } });
     vi.setSystemTime(new Date('2026-07-02T00:00:00Z'));
     const state: FlowState = { currentStepId: 'q-climbing-startDate', history: [], data: initialData };
-    expect(definition.steps[state.currentStepId]?.promptForState?.(state)).toContain('1. Keep: 2026-07-02');
-    expect(resolveFlowStepInput(definition, state, '1').state.data[state.currentStepId]).toMatchObject({ normalized: '2026-07-02' });
+    expect(definition.steps[state.currentStepId]?.promptForState?.(state)).toContain('= Keep: 2026-07-02');
+    expect(resolveFlowStepInput(definition, state, ' = ').state.data[state.currentStepId]).toMatchObject({ normalized: '2026-07-02' });
+  });
+
+  it('keeps optional saved answers with = and clears them with -', () => {
+    const optional: EventProfile = { ...profile, questions: profile.questions.map(question => ({ ...question, required: false })) };
+    const { definition, initialData } = edit(dayPrefill, optional);
+    for (const [stepId, saved] of [['q-climbing-place', 'Sintra'], ['q-climbing-startTime', '19:30'], ['q-climbing-style', 'Trad']]) {
+      const state: FlowState = { currentStepId: stepId!, history: [], data: initialData };
+      const kept = resolveFlowStepInput(definition, state, '=');
+      expect(kept.status).toBe('continue');
+      expect(JSON.stringify(kept.state.data[stepId!])).toContain(saved === 'Trad' ? 'trad' : saved!);
+      const cleared = resolveFlowStepInput(definition, state, '-');
+      expect(cleared.status).toBe('continue');
+      expect(cleared.state.data[stepId!]).toEqual(stepId === 'q-climbing-style' ? [null] : null);
+    }
   });
 });

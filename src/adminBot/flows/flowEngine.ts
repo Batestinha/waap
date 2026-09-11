@@ -27,7 +27,7 @@ import { CORE_EN_MESSAGES } from '../../platform/i18n/defaultCatalog';
 import type { TranslateFn } from '../../platform/i18n';
 import { IdentityAddressService } from '../../platform/identity/identityAddressService';
 import { requireStableIdentityAddress, type MessageActor } from '../../platform/identity/messageActor';
-import { parseChoiceReply, renderChoiceReplyError } from './choiceParser';
+import { matchesChoiceReplyAlias, parseChoiceReply, renderChoiceReplyError } from './choiceParser';
 import {
   FLOW_PROMPT_BACK_OPTION_ID,
   FlowPromptManager,
@@ -3425,7 +3425,8 @@ export function resolveFlowStepInput(
     return { status: 'error', state, reply: definition.t('core.flow.groupOnly') };
   }
 
-  if (step.skipOnSymbolInput && isSymbolOnlyFlowInput(normalized)) {
+  const choiceAlias = step.kind === 'choice' && step.options?.some((option) => matchesChoiceReplyAlias(normalized, option));
+  if (step.skipOnSymbolInput && isSymbolOnlyFlowInput(normalized) && !choiceAlias) {
     const skipResolution = step.resolveSkippedInput?.({ definition, state, step, input: normalized, message });
     if (skipResolution?.status === 'error') {
       return {
@@ -3446,6 +3447,7 @@ export function resolveFlowStepInput(
       options: options.map((option, index) => ({
         label: option.label,
         number: index + 1,
+        ...(option.replyAliases?.length ? { replyAliases: option.replyAliases } : {}),
         ...(option.exclusive ? { exclusive: true as const } : {})
       })),
       minSelections: step.minSelections,
@@ -3953,6 +3955,7 @@ function flowPromptOptionsForStep(
   const businessOptions = (step.options ?? []).map((option, index) => ({
     id: `option-${index + 1}`,
     label: option.label,
+    ...(option.replyAliases?.length ? { replyAliases: option.replyAliases } : {}),
     ...(option.exclusive ? { exclusive: true as const } : {})
   }));
   if (step.kind !== 'choice' || !canNavigateBack(state)) return businessOptions;

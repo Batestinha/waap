@@ -710,7 +710,7 @@ describe('flow step resolution', () => {
     });
   });
 
-  it('keeps saved event answers at number 1 in delivered menus and supports Back at the end', async () => {
+  it('keeps saved event answers with = through delivered menus and supports numbered choices and Back', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-07-01T00:00:00Z'));
     const fixture = createChoiceFlowEngineFixture();
@@ -736,25 +736,31 @@ describe('flow step resolution', () => {
       flowTypePrefix: 'official.community-events.update', timezone: 'Europe/Lisbon', locale: 'en', completeMessageKey: false
     });
     await fixture.engine.startFlow({ definition: editDefinition, message: message('/event edit'), initialData });
-    for (let index = 0; index < 3; index++) await fixture.engine.handleFlowInput(message('1'), '1');
+    for (let index = 0; index < 3; index++) await fixture.engine.handleFlowInput(message('='), '=');
     expect(fixture.session.stateJson.currentStepId).toBe('q-climbing-style');
     expect(fixture.flowPrompts.at(-1)?.optionsJson).toEqual([
-      expect.objectContaining({ id: 'option-1', number: 1, label: 'Trad' }),
-      expect.objectContaining({ id: 'option-2', number: 2, label: 'Sport' }),
+      expect.objectContaining({ id: 'option-1', number: 1, label: 'Sport' }),
+      expect.objectContaining({ id: 'option-2', number: 2, label: 'Trad', replyAliases: ['='] }),
       expect.objectContaining({ id: 'core-flow-control-back', number: 3, control: 'back' })
     ]);
     expect(fixture.menuOptions).toEqual([
-      expect.objectContaining({ optionNumber: 1, valueJson: 'trad' }),
-      expect.objectContaining({ optionNumber: 2, valueJson: 'sport' }),
+      expect.objectContaining({ optionNumber: 1, valueJson: 'sport' }),
+      expect.objectContaining({ optionNumber: 2, valueJson: 'trad' }),
       expect.objectContaining({ optionNumber: 3, valueJson: { id: 'core-flow-control-back', control: 'back' } })
     ]);
     await fixture.engine.handleFlowInput(message('3'), '3');
     expect(fixture.session.stateJson.currentStepId).toBe('q-climbing-startDate');
-    await fixture.engine.handleFlowInput(message('1'), '1');
+    await fixture.engine.handleFlowInput(message('='), '=');
     expect(fixture.session.stateJson.currentStepId).toBe('q-climbing-style');
-    for (let index = 0; index < 4; index++) await fixture.engine.handleFlowInput(message('1'), '1');
+    await fixture.engine.handleFlowInput(message('1'), '1');
+    expect(fixture.session.stateJson.data['q-climbing-style']).toEqual(['sport']);
+    await fixture.engine.handleFlowInput(message('/back'), '/back');
+    expect(fixture.session.stateJson.currentStepId).toBe('q-climbing-style');
+    for (let index = 0; index < 4; index++) await fixture.engine.handleFlowInput(message('='), '=');
     expect(fixture.session.stateJson.currentStepId).toBe('confirm-climbing');
     expect(fixture.flowPrompts.at(-1)?.optionsJson[0]).toMatchObject({ number: 1, label: 'Yes' });
+    await fixture.engine.handleFlowInput(message('='), '=');
+    expect(fixture.session.status).toBe(FlowSessionStatus.ACTIVE);
     await fixture.engine.handleFlowInput(message('1'), '1');
     expect(fixture.session.status).toBe(FlowSessionStatus.COMPLETED);
     expect(eventFlowAnswers({ state: fixture.session.stateJson } as never, profile, 'Europe/Lisbon')).toMatchObject({
