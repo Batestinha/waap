@@ -187,7 +187,11 @@ export interface PluginCommandContext {
   sendAssistantStatusText?: PluginRuntimeContext['sendAssistantStatusText'] | undefined;
 }
 
+/** Domain operations shared by commands and actor-aware plugin services. */
+export type PluginOperationContext = Omit<PluginCommandContext, 'router' | 'permissions'>;
+
 export interface PluginServiceRegistrationContext {
+  flowEngine?: FlowEngine | undefined;
   pluginId: string;
   manifest: PluginManifest;
   config: AppConfig;
@@ -256,6 +260,7 @@ export interface PluginServiceRegistrationContext {
     targetIdentityId?: string | undefined;
   }): Promise<PluginPermissionExplanation>;
   platform: {
+    workflowTransport?: Pick<TransportAdapter, 'sendText' | 'deleteMessage' | 'setGroupSubject'> | undefined;
     transport: Pick<
       TransportAdapter,
       'getGroupCapabilities' | 'sendPoll' | 'getPollSendReceipt' | 'releasePollSendReceipt'

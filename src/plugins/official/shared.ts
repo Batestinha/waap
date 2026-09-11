@@ -27,7 +27,7 @@ export interface OfficialPluginCommandRuntime {
   enqueuePluginJob: NonNullable<PluginCommandContext['enqueuePluginJob']>;
 }
 
-export function requireOfficialCommandRuntime(context: PluginCommandContext): OfficialPluginCommandRuntime {
+export function requireOfficialCommandRuntime(context: Omit<PluginCommandContext, 'router' | 'permissions'>): OfficialPluginCommandRuntime {
   if (
     !context.pluginId ||
     !context.manifest ||

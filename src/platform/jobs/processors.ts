@@ -1,3 +1,4 @@
+import { workflowAuthorizer } from '../workflows/authorization';
 import { PluginRuntimeActivationState, PluginRuntimeConsumerKind } from '@prisma/client';
 import { loadConfigWithDbOverrides, RuntimeConfigService } from '../config/configModel';
 import { ensureRuntimeBinding } from '../tenancy/accountTenant';
@@ -197,6 +198,12 @@ async function main(): Promise<void> {
     logger,
     explainPermission: explainPluginPermission
   });
+  flowEngine.configureWorkflowActions({
+    manifests: () => pluginRuntime.plugins.map((plugin) => plugin.manifest),
+    enabled: (pluginId, scopeId) => pluginManager.isEnabled(pluginId, scopeId),
+    services: pluginServiceRegistry,
+    authorize: workflowAuthorizer({ explainPermission: explainPluginPermission, capabilitiesFor: (groupWid) => transport.getGroupCapabilities(groupWid) })
+  });
   const pluginScopeResolver = new PluginScopeResolver(
     prisma,
     config.WHATSAPP_ACCOUNT_ID,
@@ -209,6 +216,7 @@ async function main(): Promise<void> {
       pluginId,
       manifest: plugin.manifest,
       config,
+      flowEngine,
       logger: logger.child({ pluginId }),
       audit: new PrismaAuditLogger(prisma),
       dataStore: new PrismaPluginDataStore(pluginId, prisma, {
@@ -258,6 +266,7 @@ async function main(): Promise<void> {
       explainPermission: explainPluginPermission,
       platform: {
         transport,
+        workflowTransport: transport,
         communityOperations: pluginCommunityOperations
       }
     };

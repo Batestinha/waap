@@ -11,6 +11,9 @@ import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { workflowDigest } from '../../platform/workflows/contracts';
 import { PrismaWorkflowRunStore } from '../../platform/workflows/store';
+import type { WorkflowRunRecord } from '../../platform/workflows/store';
+import { WorkflowActionCatalog, type WorkflowActionCatalogDeps } from '../../platform/workflows/actionCatalog';
+import { WorkflowExecutor } from '../../platform/workflows/executor';
 import type { AssistantToolContext } from '../../platform/nlAssistant/tools';
 import { parseCommand } from '../router/commandParser';
 import { ASSISTANT_FLOW_OWNER, assistantFlowExecution, assistantFlowOwner, assistantFlowOwnerSchema, sameAssistantFlowOwner, type AssistantFlowOwner, type AssistantFlowInput } from './assistantFlow';
@@ -849,6 +852,41 @@ export class FlowEngine {
 
   get workflowRuns(): PrismaWorkflowRunStore { return new PrismaWorkflowRunStore(this.db, this.runtimeBindingId); }
   get workflowRuntimeBindingId(): string { return this.runtimeBindingId; }
+  workflowActions?: WorkflowActionCatalog | undefined;
+  workflowExecutor?: WorkflowExecutor | undefined;
+  private readonly workflowRunHandlers = new Map<string, (run: WorkflowRunRecord, transport: TransportAdapter) => Promise<void>>();
+
+  configureWorkflowActions(deps: WorkflowActionCatalogDeps): void {
+    this.workflowActions = new WorkflowActionCatalog(deps);
+    this.workflowExecutor = new WorkflowExecutor(this.workflowRuns, this.workflowActions);
+  }
+
+  registerWorkflowRunHandler(kind: string, handler: (run: WorkflowRunRecord, transport: TransportAdapter) => Promise<void>): void {
+    if (this.workflowRunHandlers.has(kind)) throw new Error(`Duplicate workflow runner: ${kind}`);
+    this.workflowRunHandlers.set(kind, handler);
+  }
+
+  async enqueueWorkflowRun(runId: string, delayMs = 0): Promise<void> {
+    if (!this.queue) throw new Error('Workflow job queue is unavailable');
+    await enqueueJob(this.queue, 'workflow.reconcile', { runId }, {
+      delay: delayMs, jobId: `workflow:${runId}:${Math.floor((Date.now() + delayMs) / 30000)}`
+    });
+  }
+
+  async reconcileWorkflowRun(runId: string): Promise<void> {
+    const run = await this.workflowRuns.get(runId);
+    if (!run || !['ready', 'running', 'pending'].includes(run.status)) return;
+    if (run.state.kind === 'actions') {
+      if (!this.workflowExecutor) throw new Error('Workflow action executor is unavailable');
+      await this.workflowExecutor.run(runId);
+    } else {
+      const handler = this.workflowRunHandlers.get(run.state.kind);
+      if (!handler) throw new Error('Workflow continuation runner is unavailable');
+      await handler(run, this.transport);
+    }
+    const current = await this.workflowRuns.get(runId);
+    if (current && ['ready', 'running', 'pending'].includes(current.status)) await this.enqueueWorkflowRun(runId, 30000);
+  }
 
   async cancelAssistantWorkflow(runId: string, actorIdentityId: string): Promise<void> {
     await this.db.flowSession.updateMany({ where: { runtimeBindingId: this.runtimeBindingId, identityId: actorIdentityId,

@@ -248,6 +248,7 @@ export async function runConfirmedAssistant(input: AssistantRunInput & {
 
 export function registerAssistantTaskApproval(engine: FlowEngine | undefined, resume: (run: WorkflowRunRecord, transport: TransportAdapter) => Promise<void>): void {
   if (typeof engine?.registerPromptHandler !== 'function') return;
+  engine.registerWorkflowRunHandler?.('assistant', resume);
   engine.registerPromptHandler(ASSISTANT_TASK_APPROVAL_PURPOSE, async (lock, transport) => {
     if (!lock.subjectId || lock.selectedOptions.length !== 1) return false;
     const [decision, digest] = lock.selectedOptions[0]!.id.split(':');
@@ -256,7 +257,10 @@ export function registerAssistantTaskApproval(engine: FlowEngine | undefined, re
     await store.approve(lock.subjectId, lock.voterIdentityId, digest, decision);
     const run = await store.get(lock.subjectId);
     if (!run || run.state.principal.actorIdentityId !== lock.voterIdentityId || run.state.proposalDigest !== digest) return false;
-    if (decision === 'confirm' && ['ready', 'running', 'pending'].includes(run.status)) await resume(run, transport);
+    if (decision === 'confirm' && ['ready', 'running', 'pending'].includes(run.status)) {
+      await engine.enqueueWorkflowRun?.(run.id, 30000);
+      await resume(run, transport);
+    }
     const current = await store.get(run.id);
     if (current?.leaseToken && ['ready', 'running', 'pending'].includes(current.status)) throw new Error('Task execution is already claimed; retry its approval continuation');
     await engine.acknowledgePromptLock(lock.flowPromptId);

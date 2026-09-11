@@ -131,6 +131,13 @@ export async function recoverStartupJobs(
     await scheduleFlowSessionExpirationJob(queue, flowSession.id, flowSession.expiresAt);
   }
 
+  if (db.workflowRun?.findMany) {
+    const workflows = await db.workflowRun.findMany({ where: {
+      ...(runtimeBindingId ? { runtimeBindingId } : {}), status: { in: ['ready', 'running', 'pending'] }
+    }, select: { id: true } });
+    for (const run of workflows) await enqueueJob(queue, 'workflow.reconcile', { runId: run.id }, { jobId: `startup:workflow:${run.id}:${now.getTime()}` });
+  }
+
   return {
     pendingOutboxMessages,
     eligibleOutboxMessages,

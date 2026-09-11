@@ -2,6 +2,7 @@ export const JOB_TYPES = [
   'flowSession.expire',
   'flowPrompt.expire',
   'flowPrompt.reconcile',
+  'workflow.reconcile',
   'outbox.send',
   'group.capabilityCheck',
   'contacts.refresh',
@@ -14,6 +15,7 @@ export interface BotJobPayloads {
   'flowSession.expire': { flowSessionId: string };
   'flowPrompt.expire': { flowPromptId: string };
   'flowPrompt.reconcile': { flowPromptId: string };
+  'workflow.reconcile': { runId: string };
   'outbox.send': { limit?: number };
   'group.capabilityCheck': { chatId: string };
   'contacts.refresh': Record<string, never>;

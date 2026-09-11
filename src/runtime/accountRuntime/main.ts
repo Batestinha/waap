@@ -115,6 +115,7 @@ import { PluginEventDispatcher } from '../../platform/pluginRuntime/runtime/plug
 import { resolvePluginParticipantIdentities } from '../../platform/pluginRuntime/runtime/pluginParticipantIdentity';
 import { PluginExternalActionRegistry } from '../../platform/pluginRuntime/runtime/pluginExternalActionRegistry';
 import { PluginServiceRegistry } from '../../platform/pluginRuntime/runtime/pluginServiceRegistry';
+import { workflowAuthorizer } from '../../platform/workflows/authorization';
 import type { PluginRuntimeContext } from '../../platform/pluginRuntime/runtime/pluginRuntimeContext';
 import { PluginScopeResolver } from '../../platform/pluginRuntime/runtime/pluginScopeResolver';
 import {
@@ -817,6 +818,12 @@ async function main(): Promise<void> {
     },
     identityAddresses
   );
+  flowEngine.configureWorkflowActions({
+    manifests: () => loadedPluginManifests,
+    enabled: (pluginId, scopeId) => pluginManager.isEnabled(pluginId, scopeId),
+    services: pluginServiceRegistry,
+    authorize: workflowAuthorizer({ explainPermission: explainPluginPermission, capabilitiesFor: (groupWid) => transport.getGroupCapabilities(groupWid) })
+  });
   const executeAssistantToolPluginActions = async (input: {
         tool: AssistantTool;
         actorIdentityId: string;
@@ -2452,6 +2459,7 @@ async function main(): Promise<void> {
       pluginId,
       manifest: plugin.manifest,
       config,
+      flowEngine,
       logger: logger.child({ pluginId }),
       audit: new PrismaAuditLogger(prisma),
       dataStore,
@@ -2511,6 +2519,7 @@ async function main(): Promise<void> {
       explainPermission: explainPluginPermission,
       platform: {
         transport,
+        workflowTransport: transport,
         communityOperations: pluginCommunityOperations
       }
     };
