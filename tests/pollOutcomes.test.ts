@@ -23,6 +23,11 @@ import { registerPollCreateAction } from '../src/plugins/official/poll-assistant
 import type { PluginServiceRegistrationContext } from '../src/platform/pluginRuntime/types';
 import type { PreparedAction, WorkflowActionResult } from '../src/platform/workflows/contracts';
 import { testMessageActor } from './identityAddressTestDouble';
+import type { FlowEngine } from '../src/adminBot/flows/flowEngine';
+import type { FlowState } from '../src/adminBot/flows/flowTypes';
+import { attachPollOutcomeFlow } from '../src/plugins/official/poll-assistant/outcomeFlow';
+import { createPollCreationFlowDefinition, pollCreationPresetInitialData } from '../src/plugins/official/poll-assistant/flow';
+import type { PollCreationRecipe } from '../src/plugins/official/poll-assistant/flowStarter';
 
 const roots: { path: string; registry: PluginDatabaseRegistry }[] = [];
 afterEach(async () => {
@@ -88,6 +93,33 @@ async function fixture(policy: 'automatic' | 'requester_confirmation' = 'automat
 }
 
 describe('configured poll consequences', () => {
+  it('restores a preset review without silently selecting its policy or retaining a different draft program', async () => {
+    const f = await fixture();
+    const preset = pollCreationPresetSchema.parse({ id: 'equipment', label: 'Equipment',
+      purpose: { mode: 'fixed', value: 'count' }, countUnit: { mode: 'fixed', value: 'crashpads' },
+      closing: { mode: 'fixed', kind: 'manual' }, quorum: { mode: 'fixed', kind: 'none' },
+      ballotDelivery: { mode: 'fixed', value: 'group' }, voterDisclosure: { mode: 'fixed', value: 'named' }, outcome: { program: f.config.program } });
+    const preferences = { timezone: 'Europe/Lisbon', maxDeadlineMinutes: 60, defaultClosing: { kind: 'manual' as const }, defaultQuorum: { kind: 'none' as const }, preset };
+    const initialData = pollCreationPresetInitialData(preset);
+    const t = await f.context.i18n.translatorForIdentity('requester', 'scope');
+    const base = createPollCreationFlowDefinition({ t, locale: 'en', preferences, flowInstanceId: 'review-poll', initialData });
+    const recipe = { schemaVersion: 1, flowType: base.flowType, pollId: 'review-poll', roundId: 'review-round', scopeId: 'scope',
+      actorIdentityId: 'requester', actorWid: 'requester@c.us', actorLabel: 'Requester', originGroupWid: 'group@g.us', originChatId: 'group@g.us',
+      locale: 'en', languagePackScopes: [], preferences, createdAt: timestamp } satisfies PollCreationRecipe;
+    const definition = attachPollOutcomeFlow(base, f.engine as unknown as FlowEngine, recipe, t);
+    const step = definition.steps['outcome-review']!;
+    const saved = { version: 1, nodes: [{ ...f.config.program.nodes[0]!, id: 'custom', input: { target: 'custom' } }] };
+    const state: FlowState = { currentStepId: step.id, history: [], data: { ...initialData, 'count-question': 'How many crashpads?',
+      'count-options': [{ label: 'None', numericValue: 0 }, { label: 'Two', numericValue: 2 }], 'outcome-enabled': ['preset'], 'outcome-save': saved } };
+    const review = () => step.resolveInputAsync!({ definition, step, state, input: t('official.poll-assistant.outcome.continue') });
+    expect((await review())?.status).toBe('error');
+    state.data['outcome-policy'] = ['automatic'];
+    const fromPreset = await review();
+    expect(fromPreset).toMatchObject({ status: 'use-value', value: { policy: 'automatic', program: { nodes: [{ id: 'a' }, { id: 'b' }, { id: 'c' }] } } });
+    state.data['outcome-enabled'] = ['configure'];
+    expect(await review()).toMatchObject({ status: 'use-value', value: { program: { nodes: [{ id: 'custom' }] } } });
+    expect(f.db.all('SELECT id FROM polls')).toHaveLength(1);
+  });
   it('creates a complete count poll once and waits for publication before reporting success', async () => {
     const f = await fixture();
     const actor = testMessageActor('requester@c.us', undefined, { identityId: 'requester' }).identityAddress;
