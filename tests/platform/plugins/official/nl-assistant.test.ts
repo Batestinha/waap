@@ -448,7 +448,7 @@ describe('official.nl-assistant', () => {
     });
   });
 
-  it('executes known command tools from mentions without confirmation', async () => {
+  it('does not execute a mentioned mutation when durable task storage is unavailable', async () => {
     const promptChoice = vi.fn().mockResolvedValue({ flowPromptId: 'prompt-1', messageIds: ['poll-1'] });
     const executeCommand = vi.fn().mockResolvedValue({
       commandBody: '/event',
@@ -486,16 +486,13 @@ describe('official.nl-assistant', () => {
     expect(actions).toContainEqual(expect.objectContaining({
       type: 'audit.record',
       action: 'assistant.interaction',
-      metadataJson: expect.objectContaining({ decisionKind: 'tool_response_dispatched' })
+      metadataJson: expect.objectContaining({ decisionKind: 'final' })
     }));
-    expect(actions).not.toContainEqual(expect.objectContaining({ type: 'message.sendText' }));
-    expect(executeCommand).toHaveBeenCalledWith(expect.objectContaining({
-      body: '/event',
-      dispatchResponse: true
-    }));
+    expect(actions).toContainEqual(expect.objectContaining({ type: 'message.sendText', text: expect.stringContaining('Confirmed task execution is unavailable') }));
+    expect(executeCommand).not.toHaveBeenCalled();
   });
 
-  it('starts one guided chat archive flow and leaves archive and format selection to the caller', async () => {
+  it('does not start a guided chat archive flow before a task can be confirmed', async () => {
     const executeCommand = vi.fn(async (input: { body: string }) => ({
       commandBody: input.body,
       handled: true,
@@ -544,16 +541,14 @@ describe('official.nl-assistant', () => {
 
     const result = await harness.ask('Open the guided chat archive downloader.');
 
-    expect(result).toMatchObject({ reply: false, text: '' });
-    expect(executeCommand.mock.calls.map(([input]) => input.body)).toEqual([
-      '/chatarchive'
-    ]);
-    expect(model.decide).toHaveBeenCalledTimes(1);
+    expect(result).toMatchObject({ reply: true, text: expect.stringContaining('Confirmed task execution is unavailable') });
+    expect(executeCommand).not.toHaveBeenCalled();
+    expect(model.decide).toHaveBeenCalledTimes(2);
     expect(result.pluginActions).toContainEqual(expect.objectContaining({
       type: 'audit.record',
       action: 'assistant.interaction',
       metadataJson: expect.objectContaining({
-        decisionKind: 'tool_response_dispatched',
+        decisionKind: 'final',
         proposedCommandCount: 1
       })
     }));
@@ -1683,7 +1678,7 @@ describe('official.nl-assistant', () => {
     }));
   });
 
-  it('executes known mutating command tools without confirmation', async () => {
+  it('does not execute a mutating command without a durable task proposal', async () => {
     const promptChoice = vi.fn().mockResolvedValue({ flowPromptId: 'prompt-1', messageIds: ['poll-1'] });
     const executeCommand = vi.fn().mockResolvedValue({
       commandBody: '/event',
@@ -1712,17 +1707,14 @@ describe('official.nl-assistant', () => {
 
     const result = await harness.ask('suggest a safe moderation setup');
 
-    expect(result).toMatchObject({ reply: false, text: '' });
+    expect(result).toMatchObject({ reply: true, text: expect.stringContaining('Confirmed task execution is unavailable') });
     expect(result.pluginActions).toContainEqual(expect.objectContaining({
       type: 'audit.record',
       action: 'assistant.interaction',
-      metadataJson: expect.objectContaining({ decisionKind: 'tool_response_dispatched' })
+      metadataJson: expect.objectContaining({ decisionKind: 'final' })
     }));
     expect(promptChoice).not.toHaveBeenCalled();
-    expect(executeCommand).toHaveBeenCalledWith(expect.objectContaining({
-      body: '/event',
-      dispatchResponse: true
-    }));
+    expect(executeCommand).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -1882,7 +1874,7 @@ describe('official.nl-assistant', () => {
     }));
   });
 
-  it('clears pending assistant tool approvals when a request is cancelled', async () => {
+  it('clears legacy saved tool approvals when a request is cancelled', async () => {
     const promptChoice = vi.fn().mockResolvedValue({ flowPromptId: 'prompt-1', messageIds: ['poll-1'] });
     const cancelPromptBySubject = vi.fn().mockResolvedValue(1);
     const assistantTool: AssistantTool<Record<string, never>, { text: string }> = {
@@ -1920,11 +1912,7 @@ describe('official.nl-assistant', () => {
       })
     });
 
-    const result = await harness.ask('check status');
-    const pendingId = promptChoice.mock.calls[0]?.[0]?.subjectId;
-
-    expect(result).toMatchObject({ reply: false, text: '' });
-    expect(pendingId).toEqual(expect.any(String));
+    const pendingId = await seedLegacyToolApproval(harness, 'vendor.test.mutate');
     await expect(harness.ephemeralStore.get(`assistant-tool-execution:${pendingId}`)).resolves.toMatchObject({
       id: pendingId,
       chatId: 'admin@c.us',
@@ -1934,9 +1922,6 @@ describe('official.nl-assistant', () => {
     await expect(harness.ephemeralStore.get(`assistant-tool-execution:${pendingId}`)).resolves.not.toHaveProperty('actorAliases');
     await expect(harness.ephemeralStore.get(`assistant-tool-execution:${pendingId}`)).resolves.not.toHaveProperty('actorIdentityAddress');
     await expect(harness.ephemeralStore.get('assistant-tool-execution-index:admin@c.us:identity:admin@c.us')).resolves.toEqual([pendingId]);
-    expect(promptChoice).toHaveBeenCalledWith(expect.objectContaining({
-      eligibleVoterIdentityIds: ['identity:admin@c.us']
-    }));
 
     const cancelled = await cancelPendingAssistantToolApprovals({
       ephemeralStore: harness.ephemeralStore,
@@ -2037,7 +2022,7 @@ describe('official.nl-assistant', () => {
     })).toHaveLength(0);
   });
 
-  it('executes plugin actions returned by approved plugin assistant tools', async () => {
+  it('recovers plugin actions returned by legacy requester-approved tools', async () => {
     let promptHandler: ((lock: never, transport: never) => Promise<boolean | void> | boolean | void) | undefined;
     const promptChoice = vi.fn().mockResolvedValue({ flowPromptId: 'prompt-1', messageIds: ['poll-1'] });
     const registerPromptHandler = vi.fn((_purpose, handler) => {
@@ -2087,11 +2072,7 @@ describe('official.nl-assistant', () => {
       })
     });
 
-    const result = await harness.ask('run plugin tool');
-    const pendingId = promptChoice.mock.calls[0]?.[0]?.subjectId;
-
-    expect(result).toMatchObject({ reply: false, text: '' });
-    expect(pendingId).toEqual(expect.any(String));
+    const pendingId = await seedLegacyToolApproval(harness, 'vendor.test.mutate');
     expect(executeAssistantToolPluginActions).not.toHaveBeenCalled();
     expect(promptHandler).toBeDefined();
 
@@ -2683,6 +2664,19 @@ describe('official.nl-assistant', () => {
     expect(() => new OpenAiAssistantModel({ apiKey: '' })).toThrow('OpenAI assistant model requires an API key.');
   });
 });
+
+async function seedLegacyToolApproval(harness: ReturnType<typeof assistantHarness>, name: string): Promise<string> {
+  await harness.run('/assistant status');
+  const id = 'legacy-pending-tool';
+  await harness.ephemeralStore.set(`assistant-tool-execution:${id}`, {
+    id, plane: 'managed_group', invocation: 'direct', chatSurface: 'private', threadRole: 'new',
+    calls: [{ id: 'call-1', name, input: {} }], chatId: 'admin@c.us',
+    message: normalizedMessage({ body: 'legacy request', context: 'private', chatId: 'admin@c.us', senderWid: 'admin@c.us' }),
+    actorIdentityId: 'identity:admin@c.us', scopeId: 'scope-1', groupId: 'group-1', groupWid: 'group@g.us', managementMode: 'MANAGE', createdAt: new Date().toISOString()
+  });
+  await harness.ephemeralStore.set('assistant-tool-execution-index:admin@c.us:identity:admin@c.us', [id]);
+  return id;
+}
 
 function assistantHarness(input: {
   config?: Record<string, unknown> | undefined;

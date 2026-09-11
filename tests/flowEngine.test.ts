@@ -1795,6 +1795,41 @@ function message(body: string, overrides: Partial<NormalizedMessage> = {}): Norm
   };
 }
 
+describe('assistant-owned flow inputs', () => {
+  it('requires a current approval and keeps internal prompts off the transport', async () => {
+    const fixture = createChoiceFlowEngineFixture();
+    const owner = { runId: 'task', operationId: 'step', runtimeBindingId: 'runtime-1', scopeId: 'scope-1', actorIdentityId: 'identity:owner@c.us' };
+    let approved = false;
+    fixture.db.workflowRun = { findFirst: async () => ({ status: approved ? 'running' : 'awaiting_approval', stateJson: {
+      principal: { actorIdentityId: owner.actorIdentityId, scopeId: owner.scopeId },
+      proposalDigest: 'proposal', ...(approved ? { approvedDigest: 'proposal' } : {})
+    } }) };
+    fixture.db.flowPrompt.upsert = async ({ where, create }: any) => await fixture.db.flowPrompt.findUnique({ where }) ?? fixture.db.flowPrompt.create({ data: create });
+    fixture.db.flowPrompt.findMany = async () => fixture.flowPrompts.filter((prompt) => prompt.status === 'OPEN');
+    fixture.db.flowPrompt.count = async () => fixture.flowPrompts.filter((prompt) => prompt.status === 'LOCKED').length;
+    const start = () => fixture.engine.startFlow({ definition, message: message('/choose', {
+      chatId: 'group@g.us', authorWid: 'owner@c.us', senderWid: 'owner@c.us', context: 'group'
+    }) });
+    await expect(fixture.engine.withAssistantWorkflow(owner, start)).rejects.toThrow('not currently approved');
+    expect(fixture.session).toBeUndefined();
+    approved = true;
+    await fixture.engine.withAssistantWorkflow(owner, start);
+    expect(fixture.transport.sentMessages).toEqual([]);
+    const snapshot = await fixture.engine.inspectAssistantWorkflow(owner);
+    expect(snapshot.inputs).toHaveLength(1);
+    const prompt = snapshot.inputs[0]!;
+    await expect(fixture.engine.answerAssistantWorkflow({ owner, id: prompt.id, type: 'prompt', revision: prompt.revision,
+      optionIds: [prompt.options[0]!.id], actor: testMessageActor('intruder@c.us') })).rejects.toThrow('original requester');
+    await expect(fixture.engine.answerAssistantWorkflow({ owner, id: prompt.id, type: 'prompt', revision: 'stale',
+      optionIds: [prompt.options[0]!.id], actor: testMessageActor('owner@c.us') })).rejects.toThrow('changed');
+    const answered = await fixture.engine.answerAssistantWorkflow({ owner, id: prompt.id, type: 'prompt', revision: prompt.revision,
+      optionIds: [prompt.options[0]!.id], actor: testMessageActor('owner@c.us') });
+    expect(answered.accepted).toBe(true);
+    expect(fixture.transport.sentMessages).toEqual([]);
+    expect(fixture.session.stateJson.data.menu).toBeDefined();
+  });
+});
+
 function createExpiryRaceFixture() {
   const session = {
     id: 'flow-session-expiry-race',

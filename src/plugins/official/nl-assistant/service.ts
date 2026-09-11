@@ -72,11 +72,13 @@ import { assistantAuditRecordToPluginAction, assistantAuditRecordsToPluginAction
 import { explainManagedAssistantAccess } from './accessPolicy';
 import { summarizeOfficialPluginConfig } from './contextSummaries';
 import { executeAssistantToolCall } from './execution';
+import { runConfirmedAssistant, taskContinuation } from './taskWorkflow';
 import { assistantMessages } from './messages';
 
 const pluginId = 'official.nl-assistant';
 
 export interface AssistantConversationRuntime {
+  executeAssistantToolPluginActions?: import('../../../platform/pluginRuntime/types').PluginCommandContext['executeAssistantToolPluginActions'];
   config: AppConfig;
   ephemeralStore: PluginEphemeralStore;
   mediaStore?: PluginMediaStore | undefined;
@@ -628,7 +630,13 @@ async function askAssistantWithSignal(
   throwIfAborted(signal);
   const model = input.model ?? await createAssistantModelFromSettings(assistantConfig, input.runtime.config);
   throwIfAborted(signal);
-  const quota = await checkAssistantQuota({
+  const existingTasks = await input.runtime.flowEngine?.workflowRuns?.list({
+    actorIdentityId: requireAssistantActorIdentityId(input.actor), chatId: input.message.chatId
+  }) ?? [];
+  const ownTasks = existingTasks.filter((run) => run.state.kind === 'assistant' && run.state.principal.scopeId === input.scopeId);
+  const existingTask = ownTasks.find((run) => run.state.sourceKey === input.message.id)
+    ?? (input.message.replyTo && ownTasks.length === 1 ? ownTasks[0] : undefined);
+  const quota = existingTask && taskContinuation(existingTask).quotaReserved ? { kind: 'allowed' as const, auditRecords: [] } : await checkAssistantQuota({
     quotaKey: pluginId,
     config: assistantConfig,
     actorIdentityId: requireAssistantActorIdentityId(input.actor),
@@ -690,7 +698,26 @@ async function askAssistantWithSignal(
     ...(input.runtime.assistantPlatformContext ? { assistantPlatformContext: input.runtime.assistantPlatformContext } : {})
   };
   const toolPluginActions: PluginAction[] = [];
-  const result = await runAssistant({
+  const executeTaskTool = async (call: import('../../../platform/nlAssistant').AssistantToolCall, executionContext = toolContext, approvedWorkflow = false) => {
+    const executed = await executeAssistantToolCall({
+      call, approvedWorkflow, config: assistantConfig, plane: input.plane, invocation: input.invocation,
+      chatSurface: input.chatSurface, threadRole: assistantThreadRole(input.invocation), message: input.message,
+      actor: input.actor, scopeId: input.scopeId, groupId: input.groupId, groupWid, managementMode: input.managementMode,
+      toolContext: executionContext,
+      runtime: { ephemeralStore: input.runtime.ephemeralStore, toolRegistry, flowEngine: input.runtime.flowEngine }, signal
+    });
+    if (approvedWorkflow && executed.pluginActions.length) {
+      const tool = toolRegistry.get(call.name)!;
+      if (!input.runtime.executeAssistantToolPluginActions) throw new Error('Task plugin action executor is unavailable');
+      await input.runtime.executeAssistantToolPluginActions({ tool, actorIdentityId: requireAssistantActorIdentityId(input.actor),
+        scopeId: input.scopeId, groupId: input.groupId, groupWid, managementMode: input.managementMode,
+        sourceMessage: input.message, actions: executed.pluginActions, signal });
+    } else toolPluginActions.push(...executed.pluginActions);
+    return executed.result;
+  };
+  const result = await runConfirmedAssistant({
+    toolContext, registry: toolRegistry, run: existingTask,
+    executeApproved: (call, executionContext) => executeTaskTool(call, executionContext, true),
     question: input.question,
     context: assistantContext,
     config: assistantConfig,

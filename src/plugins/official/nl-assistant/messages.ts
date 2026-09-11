@@ -1,6 +1,12 @@
 import type { MessageCatalog } from '../../../platform/i18n';
 
 export const assistantMessages: MessageCatalog = {
+  'official.nl-assistant.task.proposal': 'I understood that you want me to:\n{summary}\n\nSettings:\n{fields}\n\nShall I proceed?',
+  'official.nl-assistant.task.confirm': 'Confirm and proceed',
+  'official.nl-assistant.task.cancel': 'Cancel',
+  'official.nl-assistant.task.busy': 'This task is already being processed.',
+  'official.nl-assistant.task.paused': 'The task is saved but is not finished. I need to resolve the remaining inputs or verify a pending operation before continuing.',
+  'official.nl-assistant.task.continuation': 'Requester clarification or continuation',
   'official.nl-assistant.description': 'Natural-language assistant for managed group operations.',
   'official.nl-assistant.help.family': 'Assistant',
   'official.nl-assistant.help.command': 'Ask scoped group or platform operations questions with audited assistant tools.',

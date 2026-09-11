@@ -57,7 +57,8 @@ const assistantMessageConditionVariables = [
 export const nlAssistantControls: ControlDescriptor[] = [
   control('enabled', 'Enabled', 'Enable the assistant in this scope.', 10, { type: 'boolean' }, { widget: 'toggle' }),
   control('respondToMentions', 'Group mention replies', 'Respond in group chat when the bot is mentioned. A plain mention starts a new assistant thread; a mention plus a reply to a bot assistant message continues from the quoted point.', 20, { type: 'boolean' }, { widget: 'toggle' }),
-  control('requireConfirmation', 'Confirm non-command tools', 'Require confirmation before assistant tools that are not normal slash-command execution. Known commands still run through the audited command path without an extra assistant confirmation.', 30, { type: 'boolean' }, { widget: 'toggle' }),
+  control('requireConfirmation', 'Legacy tool confirmation', 'Compatibility setting for older pending tool requests. New tasks always require the requester to confirm a complete proposal before execution.', 30, { type: 'boolean' }, { widget: 'toggle' }),
+  control('maxWorkflowTurns', 'Task turn limit', 'Maximum model turns before an unfinished task is saved and paused.', 115, { type: 'number', unit: 'items', min: 1, max: 128 }, { widget: 'number' }),
   control('allowCommandExecution', 'Allow command tool', 'Allow the assistant to execute known slash commands through the normal parser, guard, access-plane checks, rate limits, response dispatch, and audit path. Unavailable or blocked command families are rejected.', 40, { type: 'boolean' }, { widget: 'toggle' }),
   control('access.allowScopeMemberMentions', 'Assistant access', 'Manage who may invoke the assistant in this scope.', 45, { type: 'boolean' }, {
     widget: 'builder',

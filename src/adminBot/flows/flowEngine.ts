@@ -9,6 +9,11 @@ import {
 } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
+import { workflowDigest } from '../../platform/workflows/contracts';
+import { PrismaWorkflowRunStore } from '../../platform/workflows/store';
+import type { AssistantToolContext } from '../../platform/nlAssistant/tools';
+import { parseCommand } from '../router/commandParser';
+import { ASSISTANT_FLOW_OWNER, assistantFlowExecution, assistantFlowOwner, assistantFlowOwnerSchema, sameAssistantFlowOwner, type AssistantFlowOwner, type AssistantFlowInput } from './assistantFlow';
 import { prisma } from '../../platform/db/prisma';
 import type { AuditLogger } from '../../platform/audit/auditLog';
 import { enqueueJob, type BotJobQueue } from '../../platform/jobs/queue';
@@ -826,7 +831,119 @@ export class FlowEngine {
     return !current || current.status !== FlowPromptStatus.LOCKED;
   }
 
-  promptChoice(input: FlowPromptPromptInput, transport: TransportAdapter = this.transport): Promise<FlowPromptPromptResult> {
+  private readonly assistantCommandPreparations = new Map<string, (input: { body: string; context: AssistantToolContext; answers?: Record<string, string> | undefined }) => Promise<unknown>>();
+
+  registerAssistantCommandPreparation(route: string, prepare: (input: { body: string; context: AssistantToolContext; answers?: Record<string, string> | undefined }) => Promise<unknown>): void {
+    if (this.assistantCommandPreparations.has(route)) throw new Error(`Duplicate assistant command preparation: ${route}`);
+    this.assistantCommandPreparations.set(route, prepare);
+  }
+
+  async prepareAssistantCommand(input: { body: string; context: AssistantToolContext; answers?: Record<string, string> | undefined }): Promise<unknown> {
+    const parsed = parseCommand(input.body);
+    if (!parsed) throw new Error('Invalid command');
+    const prepare = this.assistantCommandPreparations.get(`${parsed.namespace}.${parsed.subcommand ?? '*'}`);
+    if (prepare) return prepare(input);
+    return { body: input.body, fields: [], requiresDiscoveryAfterApproval: true,
+      instruction: 'Describe the intended outcome completely in the proposal. If the command opens a menu with unspecified values, ask for those values and confirm an updated proposal before answering.' };
+  }
+
+  get workflowRuns(): PrismaWorkflowRunStore { return new PrismaWorkflowRunStore(this.db, this.runtimeBindingId); }
+  get workflowRuntimeBindingId(): string { return this.runtimeBindingId; }
+
+  async cancelAssistantWorkflow(runId: string, actorIdentityId: string): Promise<void> {
+    await this.db.flowSession.updateMany({ where: { runtimeBindingId: this.runtimeBindingId, identityId: actorIdentityId,
+      status: FlowSessionStatus.ACTIVE, stateJson: { path: ['data', ASSISTANT_FLOW_OWNER, 'runId'], equals: runId }
+    }, data: { status: FlowSessionStatus.CANCELLED } });
+    await this.db.flowPrompt.updateMany({ where: { deliveryRoute: 'assistant', status: { in: [FlowPromptStatus.OPEN, FlowPromptStatus.LOCKED] },
+      deliveryPlanJson: { path: [ASSISTANT_FLOW_OWNER, 'runId'], equals: runId }
+    }, data: { status: FlowPromptStatus.CANCELLED } });
+  }
+
+  async withAssistantWorkflow<T>(owner: AssistantFlowOwner, execute: () => Promise<T>): Promise<T> {
+    await this.assertAssistantWorkflow(owner);
+    return assistantFlowExecution.run(owner, execute);
+  }
+
+  private async assertAssistantWorkflow(input: AssistantFlowOwner): Promise<void> {
+    const owner = assistantFlowOwnerSchema.parse(input);
+    if (owner.runtimeBindingId !== this.runtimeBindingId) throw new Error('Workflow belongs to another runtime');
+    const run = await this.db.workflowRun.findFirst({ where: { id: owner.runId, runtimeBindingId: this.runtimeBindingId } });
+    const state = run?.stateJson as Record<string, unknown> | undefined;
+    const principal = state?.principal as Record<string, unknown> | undefined;
+    if (!run || !['ready', 'running', 'pending'].includes(run.status)
+      || !state?.approvedDigest || state.approvedDigest !== state.proposalDigest
+      || principal?.actorIdentityId !== owner.actorIdentityId || principal.scopeId !== owner.scopeId) {
+      throw new Error('Workflow is not currently approved for this requester and scope');
+    }
+  }
+
+  async inspectAssistantWorkflow(owner: AssistantFlowOwner): Promise<{
+    inputs: AssistantFlowInput[]; sessions: { id: string; flowType: string; status: string }[]; pendingHandlers: number;
+  }> {
+    await this.assertAssistantWorkflow(owner);
+    const sessions = await this.db.flowSession.findMany({ where: {
+      runtimeBindingId: this.runtimeBindingId, identityId: owner.actorIdentityId,
+      stateJson: { path: ['data', ASSISTANT_FLOW_OWNER, 'runId'], equals: owner.runId }
+    }, orderBy: { createdAt: 'asc' }, take: 100 });
+    const owned = sessions.filter((session) => sameAssistantFlowOwner(assistantFlowOwner(parseFlowState(session.stateJson).data), owner));
+    const inputs = await this.prompts.assistantInputs(owner);
+    for (const session of owned) {
+      if (session.status !== FlowSessionStatus.ACTIVE || session.expiresAt <= new Date()) continue;
+      const raw = await this.resolveDefinitionForSnapshot(flowSessionSnapshot(session));
+      if (!raw) throw new Error(`Flow definition unavailable: ${session.flowType}`);
+      const definition = await this.definitionForSession(session, raw);
+      const state = parseFlowState(session.stateJson);
+      const rawStep = definition.steps[state.currentStepId];
+      if (!rawStep) throw new Error('Unknown flow step');
+      const step = flowStepForState(rawStep, state);
+      if (step.kind === 'choice') continue;
+      inputs.push({ id: session.id, type: 'session', purpose: session.flowType, stepId: step.id,
+        kind: step.kind, question: step.promptForState?.(state) ?? step.prompt,
+        options: [], minSelections: 1, maxSelections: 1, revision: workflowDigest(state) });
+    }
+    const pendingHandlers = await this.db.flowPrompt.count({ where: { status: FlowPromptStatus.LOCKED, deliveryRoute: 'assistant',
+      deliveryPlanJson: { path: [ASSISTANT_FLOW_OWNER, 'runId'], equals: owner.runId } } });
+    return { inputs, sessions: owned.map(({ id, flowType, status }) => ({ id, flowType, status })), pendingHandlers };
+  }
+
+  async answerAssistantWorkflow(input: {
+    owner: AssistantFlowOwner; id: string; type: 'prompt' | 'session'; revision: string;
+    actor: MessageActor; optionIds?: string[] | undefined; text?: string | undefined;
+  }): Promise<{ accepted: boolean; reply?: string | undefined }> {
+    if (requireStableIdentityAddress(input.actor).identityId !== input.owner.actorIdentityId) throw new Error('Only the original requester can advance this workflow');
+    return this.withAssistantWorkflow(input.owner, async () => {
+      if (input.type === 'prompt') {
+        const result = await this.prompts.answerForAssistant({ ...input, promptId: input.id, actorWid: input.actor.wid });
+        if (result.handled && result.locked) return { accepted: await this.dispatchPromptLock(result.lock) };
+        return { accepted: false, reply: result.handled ? result.reason : 'missing' };
+      }
+      const session = await this.db.flowSession.findUnique({ where: { id: input.id } });
+      if (!session || session.runtimeBindingId !== this.runtimeBindingId || session.identityId !== input.owner.actorIdentityId
+        || session.status !== FlowSessionStatus.ACTIVE || session.expiresAt <= new Date()) throw new Error('Flow is unavailable');
+      const state = parseFlowState(session.stateJson);
+      if (!sameAssistantFlowOwner(assistantFlowOwner(state.data), input.owner)) throw new Error('Flow is outside this workflow');
+      if (workflowDigest(state) !== input.revision) throw new Error('Flow changed; inspect it again');
+      const raw = await this.resolveDefinitionForSnapshot(flowSessionSnapshot(session));
+      if (!raw) throw new Error('Flow definition unavailable');
+      const definition = await this.definitionForSession(session, raw);
+      const step = definition.steps[state.currentStepId];
+      if (!step || !['text', 'confirmation'].includes(step.kind) || input.text === undefined) throw new Error('This step needs a supported human input');
+      const resolution = await resolveFlowStepInputForEngine(definition, state, input.text);
+      await this.applyFlowResolution(session, definition, state, resolution);
+      return { accepted: resolution.status !== 'error', ...('reply' in resolution ? { reply: resolution.reply } : {}) };
+    });
+  }
+
+  async promptChoice(input: FlowPromptPromptInput, transport: TransportAdapter = this.transport): Promise<FlowPromptPromptResult> {
+    let owner = assistantFlowExecution.getStore();
+    if (!owner && input.flowSessionId) {
+      const session = await this.getSessionSnapshot(input.flowSessionId);
+      owner = session ? assistantFlowOwner(session.state.data) : undefined;
+    }
+    if (owner) {
+      await this.assertAssistantWorkflow(owner);
+      return this.prompts.promptForAssistant(input, owner);
+    }
     return this.prompts.prompt(input, transport);
   }
 
@@ -1092,6 +1209,16 @@ export class FlowEngine {
     transport: TransportAdapter,
     recovering: boolean
   ): Promise<boolean> {
+    const owner = lock.assistantWorkflow;
+    if (owner) {
+      const persistedPrompt = await this.db.flowPrompt.findUnique({ where: { id: lock.flowPromptId }, select: { deliveryPlanJson: true } });
+      if (!sameAssistantFlowOwner(assistantFlowOwner(persistedPrompt?.deliveryPlanJson), owner)) return false;
+      try { await this.assertAssistantWorkflow(owner); } catch { return false; }
+      if (lock.voterIdentityId !== owner.actorIdentityId) return false;
+      if (!sameAssistantFlowOwner(assistantFlowExecution.getStore(), owner)) {
+        return assistantFlowExecution.run(owner, () => this.dispatchPromptLockInternal(lock, transport, recovering));
+      }
+    }
     if (!promptSubjectBelongsToRuntime(lock.subjectType, this.runtimeBindingId)) {
       return false;
     }
@@ -1536,12 +1663,17 @@ export class FlowEngine {
   }
 
   private async startFlowSession(input: FlowSessionStartInput): Promise<FlowStartResult> {
+    const owner = assistantFlowExecution.getStore();
+    if (owner) {
+      await this.assertAssistantWorkflow(owner);
+      if (input.identityId !== owner.actorIdentityId || (input.scopeId && input.scopeId !== owner.scopeId)) throw new Error('Assistant flow would change requester or scope');
+    }
     this.register(input.definition);
     const requestedStartStepId = input.startStepId ?? input.definition.initialStepId;
     const baseState: FlowState = {
       currentStepId: requestedStartStepId,
       history: input.initialHistory ?? [],
-      data: flowInitialData(input.initialData, input.privateDeliveryFallback),
+      data: { ...flowInitialData(input.initialData, input.privateDeliveryFallback), ...(owner ? { [ASSISTANT_FLOW_OWNER]: owner } : {}) },
       navigationStack: []
     };
     const initialScope = initialFlowScopeSelection({
@@ -2274,7 +2406,7 @@ export class FlowEngine {
     if (resolution.status === 'cancelled') {
       if (
         await this.cancelSessionIfActive(session.id)
-        && resolution.reply
+        && resolution.reply && !assistantFlowOwner(expectedState.data)
       ) {
         const sent = await this.transport.sendText(
           session.chatId,
@@ -2341,7 +2473,7 @@ export class FlowEngine {
     ) {
       return;
     }
-    if (resolution.reply) {
+    if (resolution.reply && !assistantFlowOwner(expectedState.data)) {
       const sent = await this.transport.sendText(session.chatId, resolution.reply, flowSendTextOptions(resolution.state));
       await this.applyPrivateDeliveryFallbackResult(session.id, sent);
     }
@@ -3077,7 +3209,7 @@ export class FlowEngine {
   ): Promise<FlowState> {
     const delivery = currentStepPromptDelivery(state);
     if (
-      step.kind === 'choice'
+      assistantFlowOwner(state.data) || step.kind === 'choice'
       || !delivery?.prefaceText
       || delivery.prefaceDeliveredAt
     ) {
@@ -3205,6 +3337,10 @@ export class FlowEngine {
       };
     }
 
+    if (assistantFlowOwner(state.data)) {
+      await this.assertAssistantWorkflow(assistantFlowOwner(state.data)!);
+      return { deliveryCompletedNow: true };
+    }
     const directPromptKey = promptDelivery?.prefaceText
       ? transportIdempotencyKeyForPart(deliveryKey, 'prompt')
       : deliveryKey;

@@ -98,6 +98,7 @@ export function createAssistantHooks(
         config,
         runtime: {
           config: context.config,
+          executeAssistantToolPluginActions: context.executeAssistantToolPluginActions,
           ...(context.flowEngine ? { flowEngine: context.flowEngine } : {}),
           ephemeralStore: context.ephemeralStore,
           ...(context.mediaStore ? { mediaStore: context.mediaStore } : {}),

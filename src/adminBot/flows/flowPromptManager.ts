@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import { workflowDigest } from '../../platform/workflows/contracts';
+import { ASSISTANT_FLOW_OWNER, assistantFlowOwner, sameAssistantFlowOwner, type AssistantFlowInput, type AssistantFlowOwner } from './assistantFlow';
 import {
   FlowPromptStatus,
   FlowSessionStatus,
@@ -140,6 +142,7 @@ export type FlowPromptExpirationResult =
   | { status: 'missing'; flowPromptId: string };
 
 export interface FlowPromptLock {
+  assistantWorkflow?: AssistantFlowOwner | undefined;
   flowPromptId: string;
   purpose: string;
   flowSessionId?: string | undefined;
@@ -217,6 +220,71 @@ export class FlowPromptManager {
     private readonly resolveFlowSessionTranslator?: FlowPromptTranslatorResolver | undefined
   ) {
     this.userLabels = new UserLabelService(db, identityAddresses);
+  }
+
+  async promptForAssistant(input: FlowPromptPromptInput, owner: AssistantFlowOwner): Promise<FlowPromptPromptResult> {
+    const normalized = normalizePromptInput({ ...input, announceLock: false, expirationNoticeText: false }, this.fallbackT, this.runtimeBindingId);
+    if (owner.runtimeBindingId !== this.runtimeBindingId
+      || normalized.eligibleVoterIdentityIds.length !== 1
+      || normalized.eligibleVoterIdentityIds[0] !== owner.actorIdentityId) {
+      throw new Error('Assistant prompts must belong exclusively to the workflow requester');
+    }
+    const deliveryKey = input.questionSendOptions?.idempotencyKey ?? `assistant-prompt-${workflowDigest([
+      owner, input.purpose, input.subjectId ?? null, input.stepId ?? null, normalized.question, normalized.options
+    ])}`;
+    const prompt = await this.db.flowPrompt.upsert({
+      where: { deliveryKey }, update: {}, create: {
+        purpose: normalized.purpose, question: normalized.question,
+        flowSessionId: normalized.flowSessionId ?? null, stepId: normalized.stepId ?? null,
+        subjectType: normalized.subjectType ?? null, subjectId: normalized.subjectId ?? null,
+        optionsJson: normalized.options as unknown as Prisma.InputJsonValue,
+        eligibleVoterIdentityIdsJson: [owner.actorIdentityId],
+        selectionRule: normalized.selectionRule, minSelections: normalized.minSelections, maxSelections: normalized.maxSelections,
+        status: FlowPromptStatus.OPEN, expiresAt: normalized.expiresAt ?? null,
+        deliveryKey, deliveryRoute: 'assistant', deliveryCompletedAt: new Date(),
+        deliveryPlanJson: { [ASSISTANT_FLOW_OWNER]: owner }
+      }
+    });
+    if (!sameAssistantFlowOwner(assistantFlowOwner(prompt.deliveryPlanJson), owner)) throw new Error('Prompt ownership conflict');
+    return { flowPromptId: prompt.id, messageIds: [], hasPollMessages: false, deliveryCompletedNow: true };
+  }
+
+  async assistantInputs(owner: AssistantFlowOwner): Promise<AssistantFlowInput[]> {
+    const prompts = await this.db.flowPrompt.findMany({ where: {
+      deliveryRoute: 'assistant', status: FlowPromptStatus.OPEN,
+      deliveryPlanJson: { path: [ASSISTANT_FLOW_OWNER, 'runId'], equals: owner.runId },
+      OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }]
+    }, orderBy: { createdAt: 'asc' }, take: 100 });
+    return prompts.filter((prompt) => sameAssistantFlowOwner(assistantFlowOwner(prompt.deliveryPlanJson), owner)).map(assistantPromptInput);
+  }
+
+  async answerForAssistant(input: {
+    owner: AssistantFlowOwner; promptId: string; revision: string; actorWid: string; optionIds?: string[] | undefined; text?: string | undefined;
+  }): Promise<FlowPromptObservationResult> {
+    const prompt = await this.db.flowPrompt.findUnique({ where: { id: input.promptId } });
+    if (!prompt || !sameAssistantFlowOwner(assistantFlowOwner(prompt.deliveryPlanJson), input.owner)) throw new Error('Prompt is outside this workflow');
+    if (assistantPromptInput(prompt).revision !== input.revision) throw new Error('Prompt changed; inspect it again');
+    const options = readOptions(prompt);
+    let selected: FlowPromptOption[];
+    if (input.text !== undefined) {
+      if (input.optionIds?.length) throw new Error('Supply option IDs or text, not both');
+      const freeText = options.find((option) => option.isFreeText);
+      if (!freeText || !input.text.trim()) throw new Error('This prompt does not accept free text');
+      selected = [{ ...freeText, label: input.text.trim() }];
+    } else {
+      const ids = input.optionIds ?? [];
+      if (new Set(ids).size !== ids.length) throw new Error('Duplicate option IDs');
+      selected = ids.map((id) => {
+        const option = options.find((candidate) => candidate.id === id && !candidate.isFreeText);
+        if (!option) throw new Error('Unknown option ID');
+        return option;
+      });
+    }
+    return this.consumeSelection({ flowPrompt: prompt, voterIdentityId: input.owner.actorIdentityId,
+      voterWid: input.actorWid, selectedOptions: selected,
+      rawSelection: { ids: selected.map((option) => option.id), names: selected.map((option) => option.label), numbers: selected.map((option) => option.number) },
+      source: 'assistant_workflow'
+    });
   }
 
   async prompt(input: FlowPromptPromptInput, transport: TransportAdapter): Promise<FlowPromptPromptResult> {
@@ -1223,6 +1291,16 @@ export class FlowPromptManager {
   }
 }
 
+function assistantPromptInput(prompt: FlowPrompt): AssistantFlowInput {
+  const metadata = {
+    id: prompt.id, type: 'prompt' as const, purpose: prompt.purpose,
+    ...(prompt.stepId ? { stepId: prompt.stepId } : {}), kind: 'choice', question: prompt.question,
+    options: readOptions(prompt).map((option) => ({ id: option.id, label: option.label, ...(option.isFreeText ? { freeText: true } : {}) })),
+    minSelections: prompt.minSelections, maxSelections: prompt.maxSelections ?? 1
+  };
+  return { ...metadata, revision: workflowDigest([metadata, prompt.status]) };
+}
+
 function normalizePromptInput(
   input: FlowPromptPromptInput,
   fallbackT: TranslateFn,
@@ -1639,13 +1717,14 @@ function readNumberArray(value: unknown): number[] {
 }
 
 function buildLock(
-  flowPrompt: Pick<FlowPrompt, 'id' | 'purpose' | 'flowSessionId' | 'stepId' | 'subjectType' | 'subjectId' | 'selectionRule'>,
+  flowPrompt: Pick<FlowPrompt, 'id' | 'purpose' | 'flowSessionId' | 'stepId' | 'subjectType' | 'subjectId' | 'selectionRule'> & { deliveryPlanJson?: unknown },
   voterIdentityId: string,
   voterWid: string,
   selectedOptions: FlowPromptOption[]
 ): FlowPromptLock {
   return {
     flowPromptId: flowPrompt.id,
+    ...(assistantFlowOwner(flowPrompt.deliveryPlanJson) ? { assistantWorkflow: assistantFlowOwner(flowPrompt.deliveryPlanJson) } : {}),
     purpose: flowPrompt.purpose,
     voterIdentityId,
     voterWid,

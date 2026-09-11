@@ -817,6 +817,36 @@ async function main(): Promise<void> {
     },
     identityAddresses
   );
+  const executeAssistantToolPluginActions = async (input: {
+        tool: AssistantTool;
+        actorIdentityId: string;
+        scopeId: string;
+        groupId?: string | undefined;
+        groupWid?: string | undefined;
+        managementMode?: 'OBSERVE' | 'ASSIST' | 'MANAGE' | undefined;
+        sourceMessage?: NormalizedMessage | undefined;
+        actions: PluginAction[];
+        signal?: AbortSignal | undefined;
+      }) => {
+        const ownerPluginId = input.tool.descriptor.pluginId ?? assistantManifest.pluginId;
+        const manifest = loadedPluginManifests.find((candidate) => candidate.pluginId === ownerPluginId);
+        if (!manifest) {
+          throw new Error(`No manifest available for assistant tool plugin ${ownerPluginId}.`);
+        }
+        await pluginActionExecutor.executeMany({
+          pluginId: ownerPluginId,
+          manifest,
+          scopeId: input.scopeId,
+          actorIdentityId: input.actorIdentityId,
+          ...(input.groupId ? { groupId: input.groupId } : {}),
+          ...(input.groupWid ? { groupWid: input.groupWid } : {}),
+          ...(input.managementMode ? { managementMode: input.managementMode } : {}),
+          deliveryClass: OutboxDeliveryClass.INTERACTIVE,
+          ...(input.sourceMessage ? { sourceMessage: input.sourceMessage } : {}),
+          actions: input.actions,
+          ...(input.signal ? { signal: input.signal } : {})
+        });
+      };
   const executeCommand = async (input: PluginCommandExecutionInput): Promise<PluginCommandExecutionResult> => {
     const command = parseCommand(input.body);
     if (!command) {
@@ -1952,6 +1982,7 @@ async function main(): Promise<void> {
         flowEngine,
         ephemeralStore: assistantEphemeralStore,
         executeCommand,
+        executeAssistantToolPluginActions,
         commandInventory: () => router.listCommands(),
         catalog: assistantCatalog,
         botCapabilitiesFor: (groupWid) => transport.getGroupCapabilities(groupWid),
@@ -1982,6 +2013,7 @@ async function main(): Promise<void> {
       deliveryClass: OutboxDeliveryClass.INTERACTIVE,
       actions: result.pluginActions
     });
+    if (!result.reply || !result.text) return true;
     const sent = await transport.sendText(input.message.chatId, result.text, assistantReplyQuoteOptions(input.message, 'assistant-private-response'));
     if (sent.messageId) {
       await rememberOutboundAssistantThreadMessage({
@@ -2374,36 +2406,7 @@ async function main(): Promise<void> {
       getGroupInviteCode: (groupWid: string) => transport.getGroupInviteCode(groupWid),
       explainPermission: explainPluginPermission,
       executeCommand,
-      executeAssistantToolPluginActions: async (input: {
-        tool: AssistantTool;
-        actorIdentityId: string;
-        scopeId: string;
-        groupId?: string | undefined;
-        groupWid?: string | undefined;
-        managementMode?: 'OBSERVE' | 'ASSIST' | 'MANAGE' | undefined;
-        sourceMessage?: NormalizedMessage | undefined;
-        actions: PluginAction[];
-        signal?: AbortSignal | undefined;
-      }) => {
-        const ownerPluginId = input.tool.descriptor.pluginId ?? assistantManifest.pluginId;
-        const manifest = loadedPluginManifests.find((candidate) => candidate.pluginId === ownerPluginId);
-        if (!manifest) {
-          throw new Error(`No manifest available for assistant tool plugin ${ownerPluginId}.`);
-        }
-        await pluginActionExecutor.executeMany({
-          pluginId: ownerPluginId,
-          manifest,
-          scopeId: input.scopeId,
-          actorIdentityId: input.actorIdentityId,
-          ...(input.groupId ? { groupId: input.groupId } : {}),
-          ...(input.groupWid ? { groupWid: input.groupWid } : {}),
-          ...(input.managementMode ? { managementMode: input.managementMode } : {}),
-          deliveryClass: OutboxDeliveryClass.INTERACTIVE,
-          ...(input.sourceMessage ? { sourceMessage: input.sourceMessage } : {}),
-          actions: input.actions,
-          ...(input.signal ? { signal: input.signal } : {})
-        });
-      },
+      executeAssistantToolPluginActions,
       commandInventory: () => router.listCommands(),
       assistantPlatformContext,
       assistantTools,

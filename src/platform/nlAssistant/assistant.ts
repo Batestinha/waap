@@ -11,7 +11,7 @@ import { ASSISTANT_RESPONSE_DISPATCHED_FIELD } from './tools';
 import { isAssistantCancellation, throwIfAborted } from './cancellation';
 import { ASSISTANT_FINAL_TEXT_MAX_CHARACTERS } from './limits';
 
-const MAX_ASSISTANT_STEPS = 6;
+const MAX_ASSISTANT_STEPS = 32;
 
 export const assistantToolCallSchema = z.object({
   id: z.string().min(1).max(120),
@@ -56,6 +56,9 @@ export interface AssistantRunInput {
   signal?: AbortSignal | undefined;
   cancelledText?: string | undefined;
   beforeFirstModelTurn?: (() => Promise<void>) | undefined;
+  history?: AssistantTurnHistoryEntry[] | undefined;
+  onHistory?: ((history: AssistantTurnHistoryEntry[]) => Promise<void>) | undefined;
+  continueAfterDispatch?: boolean | undefined;
 }
 
 export interface AssistantRunResult {
@@ -66,8 +69,10 @@ export interface AssistantRunResult {
 
 export async function runAssistant(input: AssistantRunInput): Promise<AssistantRunResult> {
   const model = input.model ?? createAssistantModel(input.config);
-  const history: AssistantTurnHistoryEntry[] = [];
-  const maxSteps = input.maxSteps ?? MAX_ASSISTANT_STEPS;
+  const history: AssistantTurnHistoryEntry[] = [...(input.history ?? [])];
+  const maxSteps = Math.min(128, input.maxSteps ?? input.config.maxWorkflowTurns ?? MAX_ASSISTANT_STEPS);
+  let lastProgress = '';
+  let repeatedAttempts = 0;
   let beforeFirstModelTurnCalled = false;
 
   try {
@@ -109,8 +114,10 @@ export async function runAssistant(input: AssistantRunInput): Promise<AssistantR
           input: call.input ?? {}
         }));
         throwIfAborted(input.signal);
+        if (results.at(-1)?.status === 'needs_approval') break;
       }
       history.push({ turn, results });
+      await input.onHistory?.(history);
 
       if (results.some((result) => result.status === 'needs_approval')) {
         return {
@@ -119,13 +126,17 @@ export async function runAssistant(input: AssistantRunInput): Promise<AssistantR
           history
         };
       }
-      if (results.some(toolResultDispatchedAssistantResponse)) {
+      if (!input.continueAfterDispatch && results.some(toolResultDispatchedAssistantResponse)) {
         return {
           kind: 'tool_response_dispatched',
           text: '',
           history
         };
       }
+      const progress = JSON.stringify(results.map(({ name, status, content }) => ({ name, status, content })));
+      repeatedAttempts = progress === lastProgress ? repeatedAttempts + 1 : 1;
+      lastProgress = progress;
+      if (repeatedAttempts >= 3) return { kind: 'stopped', text: 'The task is paused because three attempts made no progress.', history };
     }
   } catch (error) {
     if (isAssistantCancellation(error)) {

@@ -51,6 +51,7 @@ export interface AssistantToolContext {
   botCapabilities?: GroupCapabilities | undefined;
   mediaStore?: PluginMediaStore | undefined;
   flowEngine?: FlowEngine | undefined;
+  workflowOperationId?: string | undefined;
   ephemeralStore: PluginEphemeralStore;
   executeCommand?: ((input: PluginCommandExecutionInput) => Promise<PluginCommandExecutionResult>) | undefined;
   explainPermission?: ((input: {

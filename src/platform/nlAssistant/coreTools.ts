@@ -332,7 +332,7 @@ function commandExecuteTool(): AssistantTool<z.infer<typeof commandExecuteInputS
         message: executionMessage(ctx, input.body),
         actor: ctx.actor,
         scopeId: ctx.scopeId,
-        dispatchResponse: true,
+        dispatchResponse: !ctx.workflowOperationId,
         ...(ctx.signal ? { signal: ctx.signal } : {})
       });
       throwIfAborted(ctx.signal);
@@ -343,7 +343,7 @@ function commandExecuteTool(): AssistantTool<z.infer<typeof commandExecuteInputS
           handled: result.handled,
           ...(result.responseText ? {
             responseText: result.responseText,
-            [ASSISTANT_RESPONSE_DISPATCHED_FIELD]: true
+            [ASSISTANT_RESPONSE_DISPATCHED_FIELD]: !ctx.workflowOperationId
           } : {})
         }
       };
@@ -397,7 +397,7 @@ interface CommandExecutionRejection {
   route?: CommandRouteIdentity | undefined;
 }
 
-function commandExecutionRejection(ctx: AssistantToolContext, command: string): CommandExecutionRejection | undefined {
+export function commandExecutionRejection(ctx: AssistantToolContext, command: string): CommandExecutionRejection | undefined {
   const parsed = parseCommand(command);
   if (!parsed) {
     return { reason: 'command does not parse' };
@@ -448,6 +448,7 @@ function commandBlockedAuditAction(
 function executionMessage(ctx: AssistantToolContext, command: string) {
   return {
     ...ctx.message,
+    ...(ctx.workflowOperationId ? { id: ctx.workflowOperationId } : {}),
     id: `${ctx.message.id}:assistant-tool-command:${Date.now()}`,
     body: command,
     type: 'chat',

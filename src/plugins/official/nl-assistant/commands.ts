@@ -9,6 +9,7 @@ import {
   buildAssistantContext,
   commandInventoryForAssistant,
   createCoreAssistantTools,
+  createAssistantModelFromSettings,
   parseAssistantConfig,
   StaticAssistantToolRegistry,
   type AssistantConfig,
@@ -22,6 +23,8 @@ import {
   type PendingAssistantToolExecution
 } from './execution';
 import { summarizeOfficialPluginConfig } from './contextSummaries';
+import { registerAssistantTaskApproval, runConfirmedAssistant, taskContinuation } from './taskWorkflow';
+import { executeAssistantToolCall } from './execution';
 
 const pluginId = 'official.nl-assistant';
 
@@ -37,6 +40,36 @@ export function registerAssistantCommands(
 ): void {
   const runtime = requireOfficialCommandRuntime(context);
   const router = context.router;
+  registerAssistantTaskApproval(context.flowEngine, async (run, transport) => {
+    const pending = taskContinuation(run).pending;
+    pending.message.timestamp = new Date(pending.message.timestamp);
+    const toolContext = await toolContextFromPending(context, runtime, pending);
+    const registry = new StaticAssistantToolRegistry([...createCoreAssistantTools(), ...(context.assistantTools ?? [])]);
+    const execute = async (call: import('../../../platform/nlAssistant').AssistantToolCall, activeContext = toolContext, approvedWorkflow = false) => {
+      const execution = await executeAssistantToolCall({ call, approvedWorkflow,
+        config: toolContext.assistantConfig, plane: pending.plane, invocation: pending.invocation,
+        chatSurface: pending.chatSurface, threadRole: pending.threadRole, message: pending.message,
+        actor: toolContext.actor, scopeId: pending.scopeId, groupId: pending.groupId, groupWid: pending.groupWid,
+        managementMode: pending.managementMode, toolContext: activeContext,
+        runtime: { flowEngine: context.flowEngine, ephemeralStore: runtime.ephemeralStore, toolRegistry: registry }
+      });
+      const tool = registry.get(call.name);
+      if (tool && execution.pluginActions.length) {
+        if (!context.executeAssistantToolPluginActions) throw new Error('Task plugin action executor is unavailable');
+        await context.executeAssistantToolPluginActions({ tool, actorIdentityId: pending.actorIdentityId,
+          scopeId: pending.scopeId, groupId: pending.groupId, groupWid: pending.groupWid, managementMode: pending.managementMode,
+          sourceMessage: pending.message, actions: execution.pluginActions });
+      }
+      return execution.result;
+    };
+    const result = await runConfirmedAssistant({ run, question: run.state.request,
+      context: toolContext.context, config: toolContext.assistantConfig, toolContext, registry,
+      tools: registry.list().map((tool) => tool.descriptor),
+      model: options.model ?? await createAssistantModelFromSettings(toolContext.assistantConfig, context.config),
+      executeTool: (call) => execute(call), executeApproved: (call, activeContext) => execute(call, activeContext, true)
+    });
+    if (result.text) await transport.sendText(pending.chatId, result.text, { idempotencyKey: `${run.id}:response:${run.revision}` });
+  });
   registerAssistantToolApprovalPromptHandler({
     flowEngine: context.flowEngine,
     ephemeralStore: runtime.ephemeralStore,
@@ -418,6 +451,12 @@ function configPatch(args: string[], current: AssistantConfig): Record<string, u
           return undefined;
         }
         patch.maxQuestionLength = parsed;
+        break;
+      }
+      case 'maxWorkflowTurns': {
+        const parsed = Number(value);
+        if (!Number.isSafeInteger(parsed) || parsed < 1 || parsed > 128) return undefined;
+        patch.maxWorkflowTurns = parsed;
         break;
       }
       case 'quota.enabled': {

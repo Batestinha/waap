@@ -31,6 +31,8 @@ export interface AssistantToolExecutionRuntime {
 }
 
 export interface AssistantToolExecutionInput {
+  /** Set only by the durable task executor after checking the saved approval. */
+  approvedWorkflow?: boolean | undefined;
   call: AssistantToolCall;
   config: AssistantConfig;
   plane: AssistantPlane;
@@ -268,6 +270,11 @@ export function registerAssistantToolApprovalPromptHandler(runtime: AssistantToo
         });
         continue;
       }
+      const currentPermission = await permissionForTool(toolContext, tool);
+      if (!currentPermission.allowed || !toolContext.context.caller.permission.allowed) {
+        results.push({ id: call.id, name: call.name, status: 'denied', content: { error: 'Permission changed before confirmation.' } });
+        continue;
+      }
       const executed = await executeApprovedTool(tool, toolContext, call, parsed.data, toolContext.signal);
       results.push(executed.result);
       if (executed.pluginActions.length > 0) {
@@ -376,6 +383,13 @@ export async function cancelPendingAssistantToolApprovals(input: {
   await input.ephemeralStore.delete(indexKey);
 
   let cancelled = 0;
+  const taskRuns = await input.flowEngine?.workflowRuns?.list({ actorIdentityId: input.actorIdentityId, chatId: input.chatId }) ?? [];
+  for (const run of taskRuns) {
+    if (run.state.kind === 'assistant' && await input.flowEngine!.workflowRuns.cancel(run.id, input.actorIdentityId)) {
+      cancelled += 1;
+      await input.flowEngine!.cancelAssistantWorkflow(run.id, input.actorIdentityId);
+    }
+  }
   for (const pendingId of pendingIds) {
     const pending = await readPendingToolExecution(input.ephemeralStore, pendingId);
     if (pending) {
@@ -433,6 +447,7 @@ async function requiresApproval(
   tool: AssistantTool,
   parsedInput: unknown
 ): Promise<boolean> {
+  if (input.approvedWorkflow) return false;
   if (tool.requiresApproval) {
     return tool.requiresApproval(input.toolContext, parsedInput);
   }

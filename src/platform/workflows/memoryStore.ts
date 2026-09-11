@@ -20,7 +20,7 @@ export class MemoryWorkflowRunStore implements WorkflowRunStore {
   }
   async claim(id: string): Promise<WorkflowRunRecord | undefined> {
     const record = this.runs.get(id);
-    if (!record || record.leaseToken || !['ready', 'running', 'pending'].includes(record.status)) return undefined;
+    if (!record || record.leaseToken || !['preparing', 'awaiting_input', 'ready', 'running', 'pending'].includes(record.status)) return undefined;
     record.leaseToken = randomUUID();
     record.revision += 1;
     return this.get(id);

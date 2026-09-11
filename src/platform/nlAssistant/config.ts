@@ -52,6 +52,7 @@ export const assistantConfigSchema = z.object({
     endpoint: z.string().url().or(z.literal('')).default('')
   }).default({}),
   maxQuestionLength: z.number().int().positive().max(4000).default(800),
+  maxWorkflowTurns: z.number().int().min(1).max(128).default(32),
   ambientContext: z.object({
     enabled: z.boolean().default(false),
     maxMessages: z.number().int().min(0).max(ASSISTANT_AMBIENT_CONTEXT_MAX_MESSAGES).default(12),
