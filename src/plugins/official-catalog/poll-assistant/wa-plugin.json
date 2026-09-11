@@ -94,13 +94,15 @@
           "/poll open",
           "/poll close",
           "/poll cancel",
-          "/poll resolve"
+          "/poll resolve",
+          "/poll actions"
         ],
         "exampleKeys": [
           "official.poll-assistant.help.open.example",
           "official.poll-assistant.help.close.example",
           "official.poll-assistant.help.cancel.example",
-          "official.poll-assistant.help.resolve.example"
+          "official.poll-assistant.help.resolve.example",
+          "official.poll-assistant.outcome.help.example"
         ],
         "keywords": [
           "poll",

@@ -40,7 +40,7 @@ export function registerAssistantCommands(
 ): void {
   const runtime = requireOfficialCommandRuntime(context);
   const router = context.router;
-  registerAssistantTaskApproval(context.flowEngine, async (run, transport) => {
+  registerAssistantTaskApproval(context.flowEngine, async (run, sender) => {
     const pending = taskContinuation(run).pending;
     pending.message.timestamp = new Date(pending.message.timestamp);
     const toolContext = await toolContextFromPending(context, runtime, pending);
@@ -69,7 +69,7 @@ export function registerAssistantCommands(
       executeTool: (call) => execute(call), executeApproved: (call, activeContext) => execute(call, activeContext, true)
     });
     if (result.text) {
-      const sent = await transport.sendText(pending.chatId, result.text, { idempotencyKey: `${run.id}:response:${run.revision}` });
+      const sent = await sender.sendText(pending.chatId, result.text, { idempotencyKey: `${run.id}:response:${run.revision}` });
       if (sent.messageId) await recordAssistantTaskReply(context.flowEngine, run.id, sent.messageId);
     }
   });

@@ -10,7 +10,6 @@ import type { WorkflowRunRecord } from '../../../platform/workflows/store';
 import type { PendingAssistantToolExecution } from './execution';
 import { assistantMessages } from './messages';
 import { commandExecutionRejection } from '../../../platform/nlAssistant/coreTools';
-import type { TransportAdapter } from '../../../platform/transport/transportTypes';
 import { parseCommand } from '../../../adminBot/router/commandParser';
 import { resolveCommandRoute } from '../../../adminBot/router/commandRoute';
 import type { NormalizedMessage } from '../../../platform/transport/transportTypes';
@@ -331,8 +330,9 @@ export async function runConfirmedAssistant(input: AssistantRunInput & {
   } finally { await store.release(run); }
 }
 
-const taskResumers = new WeakMap<FlowEngine, (run: WorkflowRunRecord, transport: TransportAdapter) => Promise<void>>();
-export function registerAssistantTaskApproval(engine: FlowEngine | undefined, resume: (run: WorkflowRunRecord, transport: TransportAdapter) => Promise<void>): void {
+type AssistantTaskResumer = Parameters<FlowEngine['registerWorkflowRunHandler']>[1];
+const taskResumers = new WeakMap<FlowEngine, AssistantTaskResumer>();
+export function registerAssistantTaskApproval(engine: FlowEngine | undefined, resume: AssistantTaskResumer): void {
   if (typeof engine?.registerPromptHandler !== 'function') return;
   const registered = taskResumers.has(engine);
   taskResumers.set(engine, resume);
