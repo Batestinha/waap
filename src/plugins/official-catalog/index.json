@@ -977,9 +977,9 @@
       ],
       "versions": [
         {
-          "version": "0.13.0",
+          "version": "0.14.0",
           "coreApiRange": ">=0.2.0",
-          "dataVersion": "17",
+          "dataVersion": "18",
           "source": {
             "kind": "directory",
             "uri": "file:///app/src/plugins/official-catalog/community-events"
@@ -989,6 +989,7 @@
             "/event new",
             "/event edit",
             "/event list",
+            "/event poll",
             "/event status",
             "/event cancel"
           ],
@@ -1099,6 +1100,27 @@
                 ]
               },
               {
+                "topicId": "close-event-polls",
+                "titleKey": "official.community-events.help.pollClose.title",
+                "summaryKey": "official.community-events.help.pollClose",
+                "order": 45,
+                "commands": [
+                  "/event poll"
+                ],
+                "instructionKeys": [
+                  "official.community-events.help.pollClose.instruction"
+                ],
+                "exampleKeys": [
+                  "official.community-events.help.pollClose.example"
+                ],
+                "keywords": [
+                  "poll",
+                  "close",
+                  "early",
+                  "creator"
+                ]
+              },
+              {
                 "topicId": "cancel-events",
                 "titleKey": "official.community-events.help.cancel.title",
                 "summaryKey": "official.community-events.help.cancel.summary",
@@ -1128,6 +1150,46 @@
             "group.dismantled"
           ],
           "services": [
+            {
+              "serviceId": "official.community-events.workflow.v1",
+              "description": "Prepare, apply and inspect requester-authorized event changes through the event lifecycle.",
+              "methods": [
+                {
+                  "name": "editDescribe",
+                  "access": "read"
+                },
+                {
+                  "name": "editPrepare",
+                  "access": "read"
+                },
+                {
+                  "name": "editExecute",
+                  "access": "mutation",
+                  "timeoutMs": 120000
+                },
+                {
+                  "name": "editInspect",
+                  "access": "read"
+                },
+                {
+                  "name": "cancelDescribe",
+                  "access": "read"
+                },
+                {
+                  "name": "cancelPrepare",
+                  "access": "read"
+                },
+                {
+                  "name": "cancelExecute",
+                  "access": "mutation",
+                  "timeoutMs": 120000
+                },
+                {
+                  "name": "cancelInspect",
+                  "access": "read"
+                }
+              ]
+            },
             {
               "serviceId": "official.community-events.album-source.v1",
               "description": "List and resolve scoped community events as immutable album metadata sources.",
@@ -1264,11 +1326,12 @@
               },
               {
                 "id": "event-edit-selection",
-                "description": "Pending interactive event selection before a structured event update starts.",
+                "description": "Pending interactive event selection before an event update or creator poll close.",
                 "mode": "plugin-handler",
                 "scope": "actor-chat",
                 "commands": [
-                  "/event edit"
+                  "/event edit",
+                  "/event poll"
                 ],
                 "cancellableStates": [
                   "active"
@@ -1645,6 +1708,278 @@
               }
             ],
             "internalConfigPaths": []
+          },
+          "workflowActions": [
+            {
+              "actionId": "official.community-events.edit",
+              "version": 1,
+              "titleKey": "official.community-events.workflow.edit.title",
+              "descriptionKey": "official.community-events.workflow.edit.description",
+              "sources": [
+                "assistant",
+                "poll_outcome"
+              ],
+              "serviceId": "official.community-events.workflow.v1",
+              "methods": {
+                "describe": "editDescribe",
+                "prepare": "editPrepare",
+                "execute": "editExecute",
+                "inspect": "editInspect"
+              },
+              "inputSchema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "eventId",
+                  "patch"
+                ],
+                "properties": {
+                  "eventId": {
+                    "type": "string",
+                    "title": "Event",
+                    "format": "event-reference",
+                    "x-workflow-target": true
+                  },
+                  "patch": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "answers": {
+                        "type": "object",
+                        "title": "Event fields",
+                        "additionalProperties": {
+                          "type": "string"
+                        }
+                      },
+                      "spanKind": {
+                        "type": "string",
+                        "enum": [
+                          "day_trip",
+                          "multi_day"
+                        ]
+                      },
+                      "endLocalDate": {
+                        "type": "string",
+                        "format": "date"
+                      },
+                      "endLocalTime": {
+                        "type": "string",
+                        "format": "time"
+                      },
+                      "location": {
+                        "type": "object",
+                        "properties": {
+                          "source": {
+                            "type": "string",
+                            "enum": [
+                              "question",
+                              "fixed"
+                            ]
+                          },
+                          "displayLabel": {
+                            "type": "string"
+                          },
+                          "resolvedLabel": {
+                            "type": "string"
+                          },
+                          "latitude": {
+                            "type": "number",
+                            "minimum": -90,
+                            "maximum": 90
+                          },
+                          "longitude": {
+                            "type": "number",
+                            "minimum": -180,
+                            "maximum": 180
+                          },
+                          "timezone": {
+                            "type": "string"
+                          },
+                          "query": {
+                            "type": "string"
+                          },
+                          "provider": {
+                            "type": "string"
+                          },
+                          "providerRef": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "source",
+                          "displayLabel",
+                          "resolvedLabel",
+                          "latitude",
+                          "longitude",
+                          "timezone"
+                        ]
+                      }
+                    }
+                  },
+                  "confirmPastCompletion": {
+                    "type": "boolean",
+                    "default": false
+                  }
+                }
+              },
+              "outputSchema": {
+                "type": "object",
+                "properties": {
+                  "eventId": {
+                    "type": "string"
+                  },
+                  "updatedAt": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "previousUpdatedAt": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "appliedFields": {
+                    "type": "object",
+                    "additionalProperties": {}
+                  }
+                },
+                "required": [
+                  "eventId",
+                  "updatedAt"
+                ]
+              },
+              "requiredPermissions": [],
+              "requiredBotCapabilities": []
+            },
+            {
+              "actionId": "official.community-events.cancel",
+              "version": 1,
+              "titleKey": "official.community-events.workflow.cancel.title",
+              "descriptionKey": "official.community-events.workflow.cancel.description",
+              "sources": [
+                "assistant",
+                "poll_outcome"
+              ],
+              "serviceId": "official.community-events.workflow.v1",
+              "methods": {
+                "describe": "cancelDescribe",
+                "prepare": "cancelPrepare",
+                "execute": "cancelExecute",
+                "inspect": "cancelInspect"
+              },
+              "inputSchema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "eventId"
+                ],
+                "properties": {
+                  "eventId": {
+                    "type": "string",
+                    "title": "Event",
+                    "format": "event-reference",
+                    "x-workflow-target": true
+                  },
+                  "calendarDisposition": {
+                    "type": "string",
+                    "enum": [
+                      "cancelled",
+                      "hidden"
+                    ],
+                    "default": "cancelled"
+                  },
+                  "deleteAnnouncementMessages": {
+                    "type": "boolean",
+                    "default": true
+                  },
+                  "reason": {
+                    "type": "string"
+                  }
+                }
+              },
+              "outputSchema": {
+                "type": "object",
+                "properties": {
+                  "eventId": {
+                    "type": "string"
+                  },
+                  "updatedAt": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "previousUpdatedAt": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "appliedFields": {
+                    "type": "object",
+                    "additionalProperties": {}
+                  }
+                },
+                "required": [
+                  "eventId",
+                  "updatedAt"
+                ]
+              },
+              "requiredPermissions": [],
+              "requiredBotCapabilities": []
+            }
+          ],
+          "assistant": {
+            "summary": "Guided event creation with scoped polls, unplanned attendee subgroups, and calendar export.",
+            "useCases": [
+              "Create day-trip or multi-day event polls from configured profiles, or create event subgroups directly when the creator skips the poll or its close time has already passed.",
+              "Cancel active event lifecycles by creator or event manager.",
+              "Close polls before the event, gather attendees, and create event subgroups.",
+              "Export one calendar file per scope.",
+              "When weather is enabled, send forecasts 15, 12, 7, 2 and 1 days before the event, on the event day and daily during multi-day events. Send immediately for groups created within the forecast window; each update covers the remaining event days available.",
+              "For community scopes, treat the community and its child groups as one logical event target; do not ask the user to choose between child groups just because they belong to the same community."
+            ],
+            "prerequisites": [
+              "official.doas must be enabled for the target scope.",
+              "official.community-subgroups must be installed so event subgroups use the shared creation policy.",
+              "official.geocoder must be enabled for event profiles whose location comes from a question.",
+              "official.poll-assistant 0.3.0 or newer must be enabled in the target scope for new and replacement attendance polls.",
+              "The bot must be an admin of the announcement and community groups.",
+              "The caller needs the configured profile-specific events.create.* permission to create events.",
+              "The event creator or an events.manage actor can cancel active events.",
+              "Event-day weather forecasts require official.weather to be installed, enabled, and configured for the same scope. The weather plugin metric controls determine which atmospheric and marine values are sent."
+            ],
+            "workflows": [
+              {
+                "intent": "event_create",
+                "description": "Start a guided event creation flow.",
+                "commands": [
+                  "/event new"
+                ]
+              },
+              {
+                "intent": "event_edit",
+                "description": "Update an event by ID, title, or current event subgroup.",
+                "commands": [
+                  "/event edit"
+                ]
+              },
+              {
+                "intent": "event_list",
+                "description": "List future active events in chronological order.",
+                "commands": [
+                  "/event list"
+                ]
+              },
+              {
+                "intent": "event_status",
+                "description": "Inspect event plugin status for the current scope.",
+                "commands": [
+                  "/event status"
+                ]
+              },
+              {
+                "intent": "event_cancel",
+                "description": "Cancel an active event lifecycle.",
+                "commands": [
+                  "/event cancel"
+                ]
+              }
+            ]
           }
         }
       ]
@@ -2581,9 +2916,9 @@
       ],
       "versions": [
         {
-          "version": "0.3.0",
+          "version": "0.4.0",
           "coreApiRange": ">=0.2.0",
-          "dataVersion": "4",
+          "dataVersion": "5",
           "source": {
             "kind": "directory",
             "uri": "file:///app/src/plugins/official-catalog/poll-assistant"
@@ -2596,7 +2931,8 @@
             "/poll open",
             "/poll close",
             "/poll cancel",
-            "/poll resolve"
+            "/poll resolve",
+            "/poll actions"
           ],
           "help": {
             "featureId": "poll-assistant",
@@ -2704,6 +3040,27 @@
           ],
           "services": [
             {
+              "serviceId": "official.poll-assistant.create-action.v1",
+              "methods": [
+                {
+                  "name": "describe",
+                  "access": "read"
+                },
+                {
+                  "name": "prepare",
+                  "access": "read"
+                },
+                {
+                  "name": "execute",
+                  "access": "mutation"
+                },
+                {
+                  "name": "inspect",
+                  "access": "read"
+                }
+              ]
+            },
+            {
               "serviceId": "official.poll-assistant.automation.v1",
               "description": "Idempotent source-owned automated decision poll lifecycles.",
               "methods": [
@@ -2804,8 +3161,7 @@
           "dependencies": [
             {
               "pluginId": "official.doas",
-              "versionRange": ">=0.4.0",
-              "optional": false
+              "versionRange": ">=0.4.0"
             }
           ],
           "databases": [
@@ -2935,7 +3291,10 @@
                 "ui": {
                   "helpText": "Configure named poll-creation policies. Fixed fields are supplied by the operator and skipped in chat; suggested fields remain creator-selectable and are shown first.",
                   "widget": "builder",
-                  "builderId": "official.poll-assistant.creation-presets.v1"
+                  "builderId": "official.poll-assistant.creation-presets.v1",
+                  "builderEndpoints": {
+                    "actions": "/api/v1/operator-console/workflow-actions"
+                  }
                 },
                 "relatedCommandIds": [
                   "/poll",
@@ -3358,6 +3717,222 @@
               }
             ],
             "internalConfigPaths": []
+          },
+          "workflowActions": [
+            {
+              "actionId": "official.poll-assistant.create",
+              "version": 1,
+              "sources": [
+                "assistant"
+              ],
+              "titleKey": "official.poll-assistant.outcome.createTitle",
+              "descriptionKey": "official.poll-assistant.outcome.createDescription",
+              "serviceId": "official.poll-assistant.create-action.v1",
+              "methods": {
+                "describe": "describe",
+                "prepare": "prepare",
+                "execute": "execute",
+                "inspect": "inspect"
+              },
+              "requiredPermissions": [],
+              "requiredBotCapabilities": [
+                "botIsAdmin",
+                "canSend"
+              ],
+              "inputSchema": {
+                "type": "object",
+                "required": [
+                  "groupWid",
+                  "definition"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "groupWid": {
+                    "type": "string",
+                    "title": "Group"
+                  },
+                  "definition": {
+                    "type": "object",
+                    "description": "Poll definition schema version 1. Use id \"draft\" and stable option IDs option:1, option:2, etc. All rules, closing, quorum, ballot delivery and disclosure must be explicit.",
+                    "required": [
+                      "schemaVersion",
+                      "id",
+                      "purpose",
+                      "question",
+                      "options",
+                      "closing",
+                      "quorum",
+                      "electorate",
+                      "ballotDelivery",
+                      "voterDisclosure",
+                      "rule"
+                    ],
+                    "properties": {
+                      "schemaVersion": {
+                        "const": 1
+                      },
+                      "id": {
+                        "type": "string"
+                      },
+                      "purpose": {
+                        "enum": [
+                          "decide",
+                          "measure",
+                          "count"
+                        ]
+                      },
+                      "question": {
+                        "type": "string"
+                      },
+                      "options": {
+                        "type": "array",
+                        "minItems": 2,
+                        "maxItems": 12,
+                        "items": {
+                          "type": "object",
+                          "required": [
+                            "id",
+                            "label",
+                            "ordinal"
+                          ],
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "label": {
+                              "type": "string"
+                            },
+                            "ordinal": {
+                              "type": "integer"
+                            },
+                            "numericValue": {
+                              "type": "integer",
+                              "minimum": 0
+                            }
+                          }
+                        }
+                      },
+                      "closing": {
+                        "type": "object",
+                        "description": "kind manual, or kind deadline with deadline: {mode:after_publish,durationMinutes} / {mode:at,closesAt ISO timestamp} / {mode:after_first_non_creator_response,durationMinutes,activationTimeoutMinutes}"
+                      },
+                      "quorum": {
+                        "type": "object",
+                        "description": "kind none, absolute with minimumResponses, or percentage with minimumTurnoutBasisPoints"
+                      },
+                      "electorate": {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "enum": [
+                              "members_at_publication",
+                              "group_members_until_cutoff"
+                            ]
+                          }
+                        }
+                      },
+                      "ballotDelivery": {
+                        "enum": [
+                          "group",
+                          "private"
+                        ]
+                      },
+                      "voterDisclosure": {
+                        "enum": [
+                          "named",
+                          "hidden"
+                        ]
+                      },
+                      "rule": {
+                        "type": "object",
+                        "description": "decide: plurality, approval, single_non_transferable or multiwinner_approval with seats, approve_reject with approveOptionId/rejectOptionId/minimumApprovalBasisPoints; measure: distribution with allowMultipleAnswers or ordered_scale; count: sum with unit"
+                      },
+                      "tiePolicy": {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "enum": [
+                              "no_decision",
+                              "authorized_choice",
+                              "status_quo",
+                              "random_draw"
+                            ]
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "outcome": {
+                    "type": "object",
+                    "required": [
+                      "policy",
+                      "program"
+                    ],
+                    "properties": {
+                      "policy": {
+                        "enum": [
+                          "automatic",
+                          "requester_confirmation"
+                        ]
+                      },
+                      "program": {
+                        "type": "object",
+                        "description": "Version 1 workflow graph. Each node has id, actionId, version, input, conditions, bindings and dependsOn. Use only declared poll_outcome actions. Option references use stable definition option IDs."
+                      }
+                    }
+                  }
+                }
+              },
+              "outputSchema": {
+                "type": "object",
+                "properties": {
+                  "pollId": {
+                    "type": "string"
+                  },
+                  "roundId": {
+                    "type": "string"
+                  },
+                  "messageId": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          ],
+          "assistant": {
+            "summary": "Guided durable WhatsApp polls with operator presets, aggregate results, and confirmed lifecycle management.",
+            "summaryKey": "official.poll-assistant.assistant.summary",
+            "workflows": [
+              {
+                "intent": "poll_create",
+                "description": "Start the guided Decide, Measure, or Tally setup flow, using an operator-selected poll preset when available.",
+                "descriptionKey": "official.poll-assistant.assistant.workflow.create",
+                "commands": [
+                  "/poll",
+                  "/poll create"
+                ]
+              },
+              {
+                "intent": "poll_inspect",
+                "description": "List polls in the originating group and retrieve aggregate results; open-poll tallies are available only when enabled by the operator.",
+                "descriptionKey": "official.poll-assistant.assistant.workflow.inspect",
+                "commands": [
+                  "/poll list",
+                  "/poll status"
+                ]
+              },
+              {
+                "intent": "poll_manage",
+                "description": "Open a schedule-deferred automated poll or close a manageable poll through guided selection and confirmation; cancellation and tie resolution remain explicit.",
+                "descriptionKey": "official.poll-assistant.assistant.workflow.manage",
+                "commands": [
+                  "/poll open",
+                  "/poll close",
+                  "/poll cancel",
+                  "/poll resolve"
+                ]
+              }
+            ]
           }
         }
       ]
@@ -3368,7 +3943,11 @@
       "description": "Connect managed WhatsApp scopes to capabilities declared by an external Workspace authority.",
       "trust": "official",
       "category": "integration",
-      "tags": ["workspace", "connector", "capabilities"],
+      "tags": [
+        "workspace",
+        "connector",
+        "capabilities"
+      ],
       "networkAccess": [
         "Configured Workspace HTTPS API and configured OIDC issuer."
       ],
@@ -3380,23 +3959,40 @@
             "kind": "directory",
             "uri": "file:///app/src/plugins/official-catalog/workspace-connector"
           },
-          "commands": ["/workspace", "/workspace status"],
+          "commands": [
+            "/workspace",
+            "/workspace status"
+          ],
           "help": {
             "featureId": "workspace-connector",
             "titleKey": "official.workspace-connector.help.feature.title",
             "summaryKey": "official.workspace-connector.help.feature.summary",
             "order": 110,
-            "aliases": ["workspace", "hub"],
+            "aliases": [
+              "workspace",
+              "hub"
+            ],
             "topics": [
               {
                 "topicId": "workspace-status",
                 "titleKey": "official.workspace-connector.help.status.title",
                 "summaryKey": "official.workspace-connector.help.status.summary",
                 "order": 10,
-                "commands": ["/workspace", "/workspace status"],
-                "instructionKeys": ["official.workspace-connector.help.status.instruction"],
-                "exampleKeys": ["official.workspace-connector.help.status.example"],
-                "keywords": ["workspace", "status", "capability"],
+                "commands": [
+                  "/workspace",
+                  "/workspace status"
+                ],
+                "instructionKeys": [
+                  "official.workspace-connector.help.status.instruction"
+                ],
+                "exampleKeys": [
+                  "official.workspace-connector.help.status.example"
+                ],
+                "keywords": [
+                  "workspace",
+                  "status",
+                  "capability"
+                ],
                 "availability": {
                   "invocation": "group_only",
                   "requiredAccessPlane": "group_member"
@@ -3407,15 +4003,33 @@
                 "titleKey": "official.workspace-connector.help.invoke.title",
                 "summaryKey": "official.workspace-connector.help.invoke.summary",
                 "order": 20,
-                "commands": ["/workspace"],
-                "instructionKeys": ["official.workspace-connector.help.invoke.instruction"],
-                "exampleKeys": ["official.workspace-connector.help.invoke.example"],
-                "keywords": ["workspace", "capability", "register"],
-                "availability": { "invocation": "either" }
+                "commands": [
+                  "/workspace"
+                ],
+                "instructionKeys": [
+                  "official.workspace-connector.help.invoke.instruction"
+                ],
+                "exampleKeys": [
+                  "official.workspace-connector.help.invoke.example"
+                ],
+                "keywords": [
+                  "workspace",
+                  "capability",
+                  "register"
+                ],
+                "availability": {
+                  "invocation": "either"
+                }
               }
             ]
           },
-          "eventSubscriptions": ["message", "private.message", "participant.change", "group.scope.covered", "plugin.job"],
+          "eventSubscriptions": [
+            "message",
+            "private.message",
+            "participant.change",
+            "group.scope.covered",
+            "plugin.job"
+          ],
           "services": [
             {
               "serviceId": "official.workspace-connector.projection.v1",
@@ -3432,7 +4046,10 @@
           "requiredPermissions": [],
           "requiredBotCapabilities": [],
           "dangerousActions": [],
-          "backgroundJobs": ["workspace-connector.session-timer", "workspace-connector.ambient-event"],
+          "backgroundJobs": [
+            "workspace-connector.session-timer",
+            "workspace-connector.ambient-event"
+          ],
           "cancellation": {
             "workflows": [
               {
@@ -3440,10 +4057,23 @@
                 "description": "An active cancellable session owned by the connected Workspace.",
                 "mode": "plugin-handler",
                 "scope": "actor-chat",
-                "commands": ["/workspace"],
-                "cancellableStates": ["active", "collecting"],
-                "terminalStates": ["completed", "cancelled", "expired", "failed"],
-                "effects": ["cancel-remote-session", "delete-staged-media"],
+                "commands": [
+                  "/workspace"
+                ],
+                "cancellableStates": [
+                  "active",
+                  "collecting"
+                ],
+                "terminalStates": [
+                  "completed",
+                  "cancelled",
+                  "expired",
+                  "failed"
+                ],
+                "effects": [
+                  "cancel-remote-session",
+                  "delete-staged-media"
+                ],
                 "auditAction": "workspace-connector.session.cancel"
               }
             ]
@@ -3463,12 +4093,19 @@
               {
                 "intent": "workspace_capability",
                 "description": "Inspect or invoke a capability declared by the authenticated Workspace catalog.",
-                "commands": ["/workspace", "/workspace status"]
+                "commands": [
+                  "/workspace",
+                  "/workspace status"
+                ]
               }
             ]
           },
           "operatorConsole": {
-            "configPaths": ["enabled", "allowedCapabilities", "deliveryChatId"],
+            "configPaths": [
+              "enabled",
+              "allowedCapabilities",
+              "deliveryChatId"
+            ],
             "controls": [
               {
                 "id": "plugin.official.workspace-connector.enabled",
@@ -3477,12 +4114,16 @@
                 "description": "Enable the Workspace connector for this managed scope.",
                 "section": "Workspace connector",
                 "order": 10,
-                "schema": { "type": "boolean" },
+                "schema": {
+                  "type": "boolean"
+                },
                 "ui": {
                   "widget": "toggle",
                   "helpText": "Enable the Workspace connector for this managed scope."
                 },
-                "relatedCommandIds": ["/workspace status"]
+                "relatedCommandIds": [
+                  "/workspace status"
+                ]
               },
               {
                 "id": "plugin.official.workspace-connector.allowedCapabilities",
@@ -3494,13 +4135,19 @@
                 "schema": {
                   "type": "array",
                   "max": 128,
-                  "items": { "type": "string", "min": 1, "max": 160 }
+                  "items": {
+                    "type": "string",
+                    "min": 1,
+                    "max": 160
+                  }
                 },
                 "ui": {
                   "widget": "tags",
                   "helpText": "Exact Workspace capability identifiers this scope may invoke or publish."
                 },
-                "relatedCommandIds": ["/workspace"]
+                "relatedCommandIds": [
+                  "/workspace"
+                ]
               },
               {
                 "id": "plugin.official.workspace-connector.deliveryChatId",
@@ -3509,12 +4156,18 @@
                 "description": "Exact WhatsApp chat ID for Workspace deliveries addressed to this configured scope.",
                 "section": "Workspace connector",
                 "order": 30,
-                "schema": { "type": "string", "min": 1, "max": 512 },
+                "schema": {
+                  "type": "string",
+                  "min": 1,
+                  "max": 512
+                },
                 "ui": {
                   "widget": "text",
                   "helpText": "Only this exact chat receives generic Workspace deliveries for the scope."
                 },
-                "relatedCommandIds": ["/workspace status"]
+                "relatedCommandIds": [
+                  "/workspace status"
+                ]
               }
             ],
             "internalConfigPaths": []

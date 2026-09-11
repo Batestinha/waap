@@ -15,6 +15,8 @@ import { permissionAccessRows } from './permissionAccessState';
 import { BuilderItemCard, BuilderItemList, BuilderSection, BuilderTokenTemplateInput, GuidedBuilder, type BuilderTemplateVariable } from '../components/GuidedBuilder';
 import { SchemaForm, StringListInput, type StringListInputOption } from '../components/SchemaForm';
 import { StatusTag } from '../components/StatusTag';
+import { WorkflowProgramBuilder, type WorkflowBuilderAction } from './WorkflowProgramBuilder';
+import type { WorkflowProgram } from '../../../../workflows/contracts';
 import { asArray, asRecord, displayNameForRecord, readableDisplayNameForRecord, numberValue, rowKey, stringValue, type JsonRecord } from '../components/value';
 import type { ControlValueResponse } from '../types';
 import {
@@ -251,6 +253,7 @@ type PollPresetFieldMode = 'ask' | 'suggest' | 'fixed';
 type PollPresetPurpose = 'decide' | 'measure' | 'count';
 
 interface PollCreationPresetDraft {
+  outcome?: { program: WorkflowProgram } | undefined;
   id: string;
   label: string;
   enabled: boolean;
@@ -643,6 +646,10 @@ function PollAssistantCreationPresetsBuilder(
   props: OperatorControlBuilderProps
 ): ReactElement {
   const { message, modal } = App.useApp();
+  const actionEndpoint = props.control.descriptor.ui.builderEndpoints?.actions;
+  const actionCatalog = useOptionalPageData<{ actions: WorkflowBuilderAction[] }>(actionEndpoint ? withQueryParams(actionEndpoint, {
+    runtimeBindingId: stringValue(props.context.runtimeBindingId), scopeId: stringValue(props.context.scopeId)
+  }) : null, props.refreshKey, props.onAuthLost);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const initialPresets = useMemo(
     () => pollCreationPresetDrafts(props.config),
@@ -1017,6 +1024,13 @@ function PollAssistantCreationPresetsBuilder(
                         }))}
                       />
                     </PollPresetPolicyRow>
+                    {actionCatalog.error ? <Alert type="warning" message={actionCatalog.error} /> : null}
+                    <WorkflowProgramBuilder actions={actionCatalog.data?.actions ?? []} value={preset.outcome?.program}
+                      onChange={(program, commit) => updatePreset(index, (current) => {
+                        const next = { ...current };
+                        if (program) next.outcome = { program }; else delete next.outcome;
+                        return next;
+                      }, commit)} />
                   </Space>
                 </BuilderItemCard>
               ))}
@@ -1069,6 +1083,7 @@ function pollCreationPresetDraft(value: JsonRecord, index: number): PollCreation
   const ballotDelivery = asRecord(value.ballotDelivery);
   const voterDisclosure = asRecord(value.voterDisclosure);
   return {
+    ...(asRecord(value.outcome).program ? { outcome: value.outcome as { program: WorkflowProgram } } : {}),
     id: stringValue(value.id, `preset-${index + 1}`),
     label: stringValue(value.label, `Preset ${index + 1}`),
     enabled: value.enabled !== false,
@@ -1145,6 +1160,7 @@ function ensureDefaultPollPreset(presets: PollCreationPresetDraft[]): PollCreati
 
 function pollCreationPresetRecord(preset: PollCreationPresetDraft): JsonRecord {
   return {
+    ...(preset.outcome ? { outcome: preset.outcome } : {}),
     id: preset.id.trim(),
     label: preset.label.trim(),
     enabled: preset.enabled,

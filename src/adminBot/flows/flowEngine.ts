@@ -9,7 +9,7 @@ import {
 } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import { workflowDigest } from '../../platform/workflows/contracts';
+import { workflowDigest, type WorkflowActionResult } from '../../platform/workflows/contracts';
 import { PrismaWorkflowRunStore } from '../../platform/workflows/store';
 import type { WorkflowRunRecord } from '../../platform/workflows/store';
 import { WorkflowActionCatalog, type WorkflowActionCatalogDeps } from '../../platform/workflows/actionCatalog';
@@ -835,9 +835,21 @@ export class FlowEngine {
   }
 
   private readonly assistantCommandPreparations = new Map<string, (input: { body: string; context: AssistantToolContext; answers?: Record<string, string> | undefined }) => Promise<unknown>>();
+  private readonly assistantCommandVerifiers = new Map<string, (owner: AssistantFlowOwner, sessions: { id: string; flowType: string; status: string }[]) => Promise<WorkflowActionResult | undefined>>();
+
+  registerAssistantCommandVerification(route: string, verify: (owner: AssistantFlowOwner, sessions: { id: string; flowType: string; status: string }[]) => Promise<WorkflowActionResult | undefined>): void {
+    this.assistantCommandVerifiers.set(route, verify);
+  }
+
+  async verifyAssistantCommand(body: string, owner: AssistantFlowOwner, sessions: { id: string; flowType: string; status: string }[]): Promise<WorkflowActionResult | undefined> {
+    await this.assertAssistantWorkflow(owner);
+    const parsed = parseCommand(body);
+    if (!parsed) return undefined;
+    return (this.assistantCommandVerifiers.get(`${parsed.namespace}.${parsed.subcommand ?? '*'}`)
+      ?? this.assistantCommandVerifiers.get(`${parsed.namespace}.*`))?.(owner, sessions);
+  }
 
   registerAssistantCommandPreparation(route: string, prepare: (input: { body: string; context: AssistantToolContext; answers?: Record<string, string> | undefined }) => Promise<unknown>): void {
-    if (this.assistantCommandPreparations.has(route)) throw new Error(`Duplicate assistant command preparation: ${route}`);
     this.assistantCommandPreparations.set(route, prepare);
   }
 
@@ -854,6 +866,7 @@ export class FlowEngine {
   get workflowRuntimeBindingId(): string { return this.runtimeBindingId; }
   workflowActions?: WorkflowActionCatalog | undefined;
   workflowExecutor?: WorkflowExecutor | undefined;
+  assistantContinuationQueue?: BotJobQueue | undefined;
   private readonly workflowRunHandlers = new Map<string, (run: WorkflowRunRecord, transport: TransportAdapter) => Promise<void>>();
 
   configureWorkflowActions(deps: WorkflowActionCatalogDeps): void {
@@ -868,7 +881,9 @@ export class FlowEngine {
 
   async enqueueWorkflowRun(runId: string, delayMs = 0): Promise<void> {
     if (!this.queue) throw new Error('Workflow job queue is unavailable');
-    await enqueueJob(this.queue, 'workflow.reconcile', { runId }, {
+    const run = await this.workflowRuns.get(runId);
+    const queue = run?.state.kind === 'assistant' ? this.assistantContinuationQueue ?? this.queue : this.queue;
+    await enqueueJob(queue, 'workflow.reconcile', { runId }, {
       delay: delayMs, jobId: `workflow:${runId}:${Math.floor((Date.now() + delayMs) / 30000)}`
     });
   }
@@ -881,6 +896,7 @@ export class FlowEngine {
       await this.workflowExecutor.run(runId);
     } else {
       const handler = this.workflowRunHandlers.get(run.state.kind);
+      if (!handler && this.assistantContinuationQueue) { await this.enqueueWorkflowRun(runId); return; }
       if (!handler) throw new Error('Workflow continuation runner is unavailable');
       await handler(run, this.transport);
     }
@@ -1747,7 +1763,9 @@ export class FlowEngine {
       initialPromptPreface
     ));
     const step = flowStepForState(rawStep, state);
-    const resolvedScopeId = initialScope?.scopeId ?? input.scopeId;
+    const resolvedScopeId = initialScope?.scopeId ?? input.scopeId ?? owner?.scopeId;
+    const workflowOwner = assistantFlowOwner(state.data);
+    if (workflowOwner && resolvedScopeId !== workflowOwner.scopeId) throw new Error('Flow scope differs from the confirmed task');
 
     const data: Prisma.FlowSessionUncheckedCreateInput = {
       runtimeBindingId: this.runtimeBindingId,
@@ -2436,6 +2454,9 @@ export class FlowEngine {
     expectedState: FlowState,
     resolution: FlowInputResolution
   ): Promise<void> {
+    const workflowOwner = assistantFlowOwner(expectedState.data);
+    const workflowScope = flowScopeBinding(definition, resolution.state);
+    if (workflowOwner && workflowScope.resolved && workflowScope.scopeId !== workflowOwner.scopeId) throw new Error('Flow scope differs from the confirmed task');
     if (resolution.status === 'back') {
       await this.applyBackNavigation(session, definition, expectedState, { kind: 'slash' });
       return;

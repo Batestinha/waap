@@ -510,7 +510,7 @@ export function assertRuntimeManifestMatchesPackage(
     normalizeExternalActionDeclarations(packageManifest.externalActions)
   );
   compareJson('services', normalizeServiceDeclarations(runtimeManifest.services ?? []), normalizeServiceDeclarations(packageManifest.services));
-  compareJson('workflowActions', runtimeManifest.workflowActions ?? [], packageManifest.workflowActions);
+  compareJson('workflowActions', (runtimeManifest.workflowActions ?? []).map((action) => workflowActionDeclarationSchema.parse(action)), packageManifest.workflowActions);
   compareDependencies(runtimeManifest.dependencies ?? [], packageManifest.dependencies);
   compareJson('databases', runtimeManifest.databases ?? [], packageManifest.databases);
   compareJson('ownedData', runtimeManifest.ownedData ?? [], packageManifest.ownedData);

@@ -23,7 +23,7 @@ import {
   type PendingAssistantToolExecution
 } from './execution';
 import { summarizeOfficialPluginConfig } from './contextSummaries';
-import { registerAssistantTaskApproval, runConfirmedAssistant, taskContinuation } from './taskWorkflow';
+import { recordAssistantTaskReply, registerAssistantTaskApproval, runConfirmedAssistant, taskContinuation } from './taskWorkflow';
 import { executeAssistantToolCall } from './execution';
 
 const pluginId = 'official.nl-assistant';
@@ -68,7 +68,10 @@ export function registerAssistantCommands(
       model: options.model ?? await createAssistantModelFromSettings(toolContext.assistantConfig, context.config),
       executeTool: (call) => execute(call), executeApproved: (call, activeContext) => execute(call, activeContext, true)
     });
-    if (result.text) await transport.sendText(pending.chatId, result.text, { idempotencyKey: `${run.id}:response:${run.revision}` });
+    if (result.text) {
+      const sent = await transport.sendText(pending.chatId, result.text, { idempotencyKey: `${run.id}:response:${run.revision}` });
+      if (sent.messageId) await recordAssistantTaskReply(context.flowEngine, run.id, sent.messageId);
+    }
   });
   registerAssistantToolApprovalPromptHandler({
     flowEngine: context.flowEngine,

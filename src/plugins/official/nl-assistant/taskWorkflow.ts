@@ -4,7 +4,8 @@ import type { AssistantFlowOwner } from '../../../adminBot/flows/assistantFlow';
 import { requireStableIdentityAddress } from '../../../platform/identity/messageActor';
 import { runAssistant, type AssistantRunInput, type AssistantRunResult, type AssistantTurnHistoryEntry } from '../../../platform/nlAssistant/assistant';
 import type { AssistantToolCall, AssistantToolContext, AssistantToolDescriptor, AssistantToolRegistry, AssistantToolResult } from '../../../platform/nlAssistant/tools';
-import { workflowDigest } from '../../../platform/workflows/contracts';
+import { workflowDigest, type WorkflowNode, type WorkflowActionResult } from '../../../platform/workflows/contracts';
+import { assistantActionDescriptors, assistantActionInputSchema, assistantActionNode } from './actionTools';
 import type { WorkflowRunRecord } from '../../../platform/workflows/store';
 import type { PendingAssistantToolExecution } from './execution';
 import { assistantMessages } from './messages';
@@ -12,6 +13,7 @@ import { commandExecutionRejection } from '../../../platform/nlAssistant/coreToo
 import type { TransportAdapter } from '../../../platform/transport/transportTypes';
 import { parseCommand } from '../../../adminBot/router/commandParser';
 import { resolveCommandRoute } from '../../../adminBot/router/commandRoute';
+import type { NormalizedMessage } from '../../../platform/transport/transportTypes';
 
 export const ASSISTANT_TASK_APPROVAL_PURPOSE = 'official.nl-assistant.task.confirm.v1';
 const fieldSchema = z.object({ field: z.string().min(1).max(300), label: z.string().min(1).max(300), values: z.array(z.string().max(12000)).min(1).max(100) }).strict();
@@ -35,7 +37,9 @@ interface Continuation {
   pending: PendingAssistantToolExecution;
   specification?: Specification | undefined;
   history: AssistantTurnHistoryEntry[];
-  receipts: Record<string, { status: 'running' | 'completed' | 'uncertain'; result?: AssistantToolResult | undefined }>;
+  receipts: Record<string, { status: 'running' | 'pending' | 'completed' | 'uncertain'; result?: AssistantToolResult | undefined }>;
+  preparedActions?: Record<string, WorkflowNode> | undefined;
+  replyMessageIds?: string[] | undefined;
   quotaReserved: boolean;
   answeredFields?: Record<string, string[]> | undefined;
 }
@@ -47,6 +51,7 @@ const answerSchema = z.object({
 const objectSchema = (properties: Record<string, unknown>, required: string[] = []) => ({ type: 'object', properties, required, additionalProperties: false });
 const stringSchema = { type: 'string' };
 export const assistantTaskDescriptors: AssistantToolDescriptor[] = [
+  ...assistantActionDescriptors,
   {
     name: 'assistant.task.propose', description: 'Prepare a complete task for the original requester to confirm before commands or live menus start. Include exact tools, inputs and menu field values (field = step ID or standalone purpose). Replaces an earlier proposal; changed values need fresh approval.',
     inputSchema: objectSchema({ summary: stringSchema, steps: { type: 'array', items: objectSchema({
@@ -80,8 +85,23 @@ export async function findAssistantTask(context: AssistantToolContext): Promise<
   const runs = await context.flowEngine.workflowRuns.list({ actorIdentityId: requireStableIdentityAddress(context.actor).identityId, chatId: context.message.chatId });
   const matching = runs.filter((run) => run.state.kind === 'assistant' && run.state.principal.scopeId === context.scopeId);
   // An unrelated new request must not accidentally continue a task in another reply branch.
-  return matching.find((run) => run.state.sourceKey === context.message.id)
-    ?? (context.message.replyTo && matching.length === 1 ? matching[0] : undefined);
+  return matchAssistantTask(matching, context.message, context.context.conversation?.messages.map((message) => message.waMsgId));
+}
+
+export function matchAssistantTask(runs: WorkflowRunRecord[], message: Pick<NormalizedMessage, 'id' | 'replyTo'>, threadIds: string[] = []): WorkflowRunRecord | undefined {
+  return runs.find((run) => run.state.sourceKey === message.id)
+    ?? runs.find((run) => message.replyTo && (message.replyTo.messageId === run.state.sourceKey
+      || taskContinuation(run).replyMessageIds?.includes(message.replyTo.messageId)))
+    ?? [...runs].sort((a, b) => threadIds.indexOf(b.state.sourceKey) - threadIds.indexOf(a.state.sourceKey)).find((run) => threadIds.includes(run.state.sourceKey));
+}
+
+export async function recordAssistantTaskReply(engine: FlowEngine, runId: string, messageId: string): Promise<void> {
+  const run = await engine.workflowRuns.get(runId);
+  if (!run || run.leaseToken || run.status === 'cancelled') return;
+  const continuation = taskContinuation(run);
+  continuation.replyMessageIds = [...new Set([...(continuation.replyMessageIds ?? []), messageId])].slice(-100);
+  run.state.continuation = clean(continuation);
+  await engine.workflowRuns.save(run);
 }
 
 export async function runConfirmedAssistant(input: AssistantRunInput & {
@@ -122,20 +142,51 @@ export async function runConfirmedAssistant(input: AssistantRunInput & {
   };
   const owner = (step: string): AssistantFlowOwner => ({ runId: run.id, operationId: step,
     runtimeBindingId: engine.workflowRuntimeBindingId, scopeId: context.scopeId, actorIdentityId });
-  const inspect = async () => Promise.all((continuation.specification?.steps ?? []).map(async (step) => ({
-    step: step.id, receipt: continuation.receipts[step.id] ?? null, ...await engine.inspectAssistantWorkflow(owner(step.id))
-  })));
+  const inspect = async () => Promise.all((continuation.specification?.steps ?? []).map(async (step) => {
+    const snapshot = await engine.inspectAssistantWorkflow(owner(step.id));
+    const outcome = step.tool === 'command.execute' && !snapshot.inputs.length && !snapshot.pendingHandlers
+      ? await engine.verifyAssistantCommand?.(String(step.input.body), owner(step.id), snapshot.sessions) : undefined;
+    return { step: step.id, receipt: continuation.receipts[step.id] ?? null, ...snapshot, ...(outcome ? { outcome } : {}) };
+  }));
   const ensureApproved = () => {
     if (!run.state.approvedDigest || run.state.approvedDigest !== run.state.proposalDigest) throw new Error('Prepare a task proposal and wait for the requester to confirm it first.');
     if (!context.assistantConfig.enabled || !context.context.caller.permission.allowed || !context.assistantConfig.allowCommandExecution) throw new Error('Task permission is no longer available');
   };
+  const recordActionResult = async (step: string, call: AssistantToolCall, action: WorkflowActionResult) => {
+    const response = result(call, ['completed', 'pending'].includes(action.status) ? 'ok' : 'error', action);
+    continuation.receipts[step] = { status: action.status === 'completed' ? 'completed' : action.status === 'pending' ? 'pending' : 'uncertain', result: response };
+    await persist();
+    return response;
+  };
   try {
     if (run.state.approvedDigest) {
+      ensureApproved();
       run.status = 'running';
       continuation.history = continuation.history.map((entry) => ({ ...entry, results: entry.results.map((result) =>
         result.name === 'assistant.task.propose' && result.status === 'needs_approval'
           ? { ...result, status: 'ok' as const, content: { approved: true, specification: continuation.specification } } : result) }));
       await persist();
+      // Waiting for a durable provider operation needs receipt inspection, not another model turn.
+      for (const [step, node] of Object.entries(continuation.preparedActions ?? {})) {
+        const receipt = continuation.receipts[step];
+        if (receipt && ['pending', 'running'].includes(receipt.status) && engine.workflowActions) {
+          const action = await engine.workflowActions.inspect(run.state.principal, node, `${run.id}:${step}`);
+          await recordActionResult(step, { id: receipt.result?.id ?? step, name: 'assistant.actions.execute', input: {} }, action);
+        }
+      }
+      const tasks = continuation.specification?.steps ?? [];
+      const commandSnapshots = tasks.some((step) => step.tool === 'command.execute') ? await inspect() : [];
+      if (commandSnapshots.some((snapshot) => snapshot.outcome?.status === 'pending')
+        && commandSnapshots.every((snapshot) => snapshot.receipt?.status === 'completed' && !snapshot.inputs.length && !snapshot.pendingHandlers)
+        && input.question === run.state.request) {
+        run.status = 'pending'; await persist(); await engine.enqueueWorkflowRun?.(run.id, 30000);
+        return { kind: 'tool_response_dispatched', text: '', history: continuation.history };
+      }
+      if (tasks.length && tasks.every((step) => ['completed', 'pending'].includes(continuation.receipts[step.id]?.status ?? ''))
+        && Object.values(continuation.receipts).some((receipt) => receipt.status === 'pending') && input.question === run.state.request) {
+        run.status = 'pending'; await persist(); await engine.enqueueWorkflowRun?.(run.id, 30000);
+        return { kind: 'tool_response_dispatched', text: '', history: continuation.history };
+      }
     }
     const resumed = continuation.history.length > 0;
     const response = await runAssistant({ ...input,
@@ -145,6 +196,14 @@ export async function runConfirmedAssistant(input: AssistantRunInput & {
       onHistory: async (history) => { continuation.history = history; await persist(); },
       executeTool: async (call) => {
         try {
+          if (call.name.startsWith('assistant.actions.') && call.name !== 'assistant.actions.execute') {
+            if (!engine.workflowActions) throw new Error('Action catalog unavailable');
+            if (call.name === 'assistant.actions.list') return result(call, 'ok', { actions: await engine.workflowActions.list(run.state.principal) });
+            const action = assistantActionInputSchema.parse(call.input);
+            if (call.name === 'assistant.actions.describe') return result(call, 'ok', await engine.workflowActions.describe(run.state.principal, action.actionId, action.version, action.input));
+            if (call.name === 'assistant.actions.prepare') return result(call, 'ok', await engine.workflowActions.prepare(run.state.principal, assistantActionNode('preview', action)));
+            throw new Error('Unknown action tool');
+          }
           if (call.name === 'assistant.commands.prepare') {
             const { body, answers } = z.object({ body: z.string().min(1).max(2000), answers: z.record(z.string()).optional() }).strict().parse(call.input);
             const rejection = commandExecutionRejection(context, body);
@@ -153,7 +212,15 @@ export async function runConfirmedAssistant(input: AssistantRunInput & {
           }
           if (call.name === 'assistant.task.propose') {
             const specification = assistantTaskSpecificationSchema.parse(call.input);
+            const preparedActions: Record<string, WorkflowNode> = {};
             for (const step of specification.steps) {
+              if (step.tool === 'assistant.actions.execute') {
+                if (!engine.workflowActions) throw new Error('Action catalog unavailable');
+                const node = assistantActionNode(step.id, step.input);
+                preparedActions[step.id] = continuation.receipts[step.id] && continuation.preparedActions?.[step.id]
+                  ? continuation.preparedActions[step.id]! : { ...node, prepared: await engine.workflowActions.prepare(run.state.principal, node) };
+                continue;
+              }
               const tool = input.registry.get(step.tool);
               if (!tool || step.tool.startsWith('assistant.task.') || step.tool.startsWith('assistant.flow.')) throw new Error(`Unavailable task tool ${step.tool}`);
               tool.inputSchema.parse(step.input);
@@ -175,16 +242,20 @@ export async function runConfirmedAssistant(input: AssistantRunInput & {
               }
             }
             continuation.specification = specification;
+            continuation.preparedActions = preparedActions;
+            specification.summary += Object.keys(preparedActions).length ? '\n\n' + Object.values(preparedActions).map((node) => node.prepared!.summary).join('\n\n') : '';
             run.state.summary = specification.summary;
             run.state.continuation = clean(continuation);
             run = await store.propose(run, new Date(Date.now() + 10 * 60_000));
             continuation = taskContinuation(run);
-            await engine.promptChoice({ purpose: ASSISTANT_TASK_APPROVAL_PURPOSE, subjectType: 'AssistantTask', subjectId: run.id,
+            const proposalPrompt = await engine.promptChoice({ purpose: ASSISTANT_TASK_APPROVAL_PURPOSE, subjectType: 'AssistantTask', subjectId: run.id,
               question: renderTaskProposal(context, specification),
               options: [{ id: `confirm:${run.state.proposalDigest}`, label: taskText(context, 'confirm') }, { id: `cancel:${run.state.proposalDigest}`, label: taskText(context, 'cancel') }],
               recipientWids: [context.message.chatId], eligibleVoterIdentityIds: [actorIdentityId], expiresAt: new Date(run.state.approvalExpiresAt!),
               questionSendOptions: { idempotencyKey: `${run.id}:proposal:${run.revision}` }
             });
+            continuation.replyMessageIds = [...new Set([...(continuation.replyMessageIds ?? []), ...(proposalPrompt.messageIds ?? [])])].slice(-100);
+            await persist();
             return result(call, 'needs_approval', { summary: specification.summary, taskId: run.id });
           }
           if (call.name === 'assistant.flow.inspect') { ensureApproved(); return result(call, 'ok', { steps: await inspect() }); }
@@ -210,13 +281,22 @@ export async function runConfirmedAssistant(input: AssistantRunInput & {
             }
             return result(call, 'ok', applied);
           }
-          const tool = input.registry.get(call.name);
           if (!taskCallNeedsApproval(context, input.registry, call)) return input.executeTool(call);
           ensureApproved();
           const matches = continuation.specification!.steps.filter((step) => step.tool === call.name && workflowDigest(step.input) === workflowDigest(call.input));
           const step = matches.find((candidate) => !continuation.receipts[candidate.id]) ?? matches.at(-1);
           if (!step) throw new Error('Tool call is outside the confirmed specification');
           const receipt = continuation.receipts[step.id];
+          if (call.name === 'assistant.actions.execute') {
+            const node = continuation.preparedActions?.[step.id];
+            if (!node || !engine.workflowActions) throw new Error('No approved action preparation');
+            if (receipt?.status === 'completed') return { ...receipt.result!, id: call.id };
+            const operationId = `${run.id}:${step.id}`;
+            if (receipt) return recordActionResult(step.id, call, await engine.workflowActions.inspect(run.state.principal, node, operationId));
+            continuation.receipts[step.id] = { status: 'running' };
+            await persist();
+            return recordActionResult(step.id, call, await engine.withAssistantWorkflow(owner(step.id), () => engine.workflowActions!.execute(run.state.principal, node, node.prepared!.input, operationId, {})));
+          }
           if (receipt?.result) return { ...receipt.result, id: call.id };
           if (receipt) return result(call, 'error', { error: 'The previous attempt has no conclusive receipt. Inspect its flow before retrying; this command will not be repeated automatically.' });
           continuation.receipts[step.id] = { status: 'running' };
@@ -230,15 +310,20 @@ export async function runConfirmedAssistant(input: AssistantRunInput & {
     });
     continuation.history = response.history;
     if (response.kind === 'pending_approval') { await persist(); return response; }
-    if (response.kind === 'clarify' || response.kind === 'stopped') run.status = 'awaiting_input';
+    if (response.kind === 'clarify' || response.kind === 'stopped') {
+      run.status = response.kind === 'stopped' && Object.values(continuation.receipts).some((receipt) => receipt.status === 'pending') ? 'pending' : 'awaiting_input';
+      if (run.status === 'pending') await engine.enqueueWorkflowRun?.(run.id, 30000);
+    }
     else if (response.kind === 'cancelled' || response.kind === 'refusal') run.status = 'cancelled';
     else if (!continuation.specification) run.status = 'completed';
     else {
       ensureApproved();
       const snapshots = await inspect();
       const finished = snapshots.every((snapshot) => snapshot.receipt?.status === 'completed' && !snapshot.inputs.length && !snapshot.pendingHandlers
-        && snapshot.sessions.every((session) => session.status === 'COMPLETED'));
-      run.status = finished ? 'completed' : 'awaiting_input';
+        && snapshot.sessions.every((session) => session.status === 'COMPLETED') && (!snapshot.outcome || snapshot.outcome.status === 'completed'));
+      run.status = finished ? 'completed' : snapshots.some((snapshot) => snapshot.outcome?.status === 'pending')
+        || Object.values(continuation.receipts).some((receipt) => receipt.status === 'pending') ? 'pending' : 'awaiting_input';
+      if (run.status === 'pending') await engine.enqueueWorkflowRun?.(run.id, 30000);
       if (!finished) { await persist(); return { ...response, kind: 'stopped', text: taskText(context, 'paused') }; }
     }
     await persist();
@@ -246,9 +331,13 @@ export async function runConfirmedAssistant(input: AssistantRunInput & {
   } finally { await store.release(run); }
 }
 
+const taskResumers = new WeakMap<FlowEngine, (run: WorkflowRunRecord, transport: TransportAdapter) => Promise<void>>();
 export function registerAssistantTaskApproval(engine: FlowEngine | undefined, resume: (run: WorkflowRunRecord, transport: TransportAdapter) => Promise<void>): void {
   if (typeof engine?.registerPromptHandler !== 'function') return;
-  engine.registerWorkflowRunHandler?.('assistant', resume);
+  const registered = taskResumers.has(engine);
+  taskResumers.set(engine, resume);
+  if (registered) return;
+  engine.registerWorkflowRunHandler?.('assistant', (run, transport) => taskResumers.get(engine)!(run, transport));
   engine.registerPromptHandler(ASSISTANT_TASK_APPROVAL_PURPOSE, async (lock, transport) => {
     if (!lock.subjectId || lock.selectedOptions.length !== 1) return false;
     const [decision, digest] = lock.selectedOptions[0]!.id.split(':');
@@ -259,7 +348,7 @@ export function registerAssistantTaskApproval(engine: FlowEngine | undefined, re
     if (!run || run.state.principal.actorIdentityId !== lock.voterIdentityId || run.state.proposalDigest !== digest) return false;
     if (decision === 'confirm' && ['ready', 'running', 'pending'].includes(run.status)) {
       await engine.enqueueWorkflowRun?.(run.id, 30000);
-      await resume(run, transport);
+      await taskResumers.get(engine)!(run, transport);
     }
     const current = await store.get(run.id);
     if (current?.leaseToken && ['ready', 'running', 'pending'].includes(current.status)) throw new Error('Task execution is already claimed; retry its approval continuation');
@@ -272,6 +361,7 @@ function result(call: AssistantToolCall, status: AssistantToolResult['status'], 
   return { id: call.id, name: call.name, status, content };
 }
 function taskCallNeedsApproval(context: AssistantToolContext, registry: AssistantToolRegistry, call: AssistantToolCall): boolean {
+  if (call.name === 'assistant.actions.execute') return true;
   const tool = registry.get(call.name);
   if (!tool) return false; // The regular executor returns an unknown-tool error.
   if (call.name === 'command.execute') {

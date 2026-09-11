@@ -1,4 +1,5 @@
 {
+  "official.community-events.workflow.cleanupReview": "O evento foi cancelado, mas a limpeza das mensagens precisa de revisão.",
   "official.community-events.workflow.edit.title": "Editar um evento",
   "official.community-events.workflow.edit.description": "Alterar qualquer campo disponível no editor de eventos, incluindo perguntas, datas, horas, duração e local, com atualização do calendário e do ciclo de vida.",
   "official.community-events.workflow.cancel.title": "Cancelar um evento",

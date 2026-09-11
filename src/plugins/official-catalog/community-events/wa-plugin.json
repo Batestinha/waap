@@ -4,7 +4,7 @@
   "name": "Community Events",
   "description": "Guided event polls, unplanned event groups, event subgroup lifecycle, and scoped calendar export for managed communities.",
   "kind": "managed_group",
-  "version": "0.13.0",
+  "version": "0.14.0",
   "coreApiRange": ">=0.2.0",
   "entrypoint": "index.js",
   "messageNamespace": "official.community-events",
@@ -23,75 +23,147 @@
     "titleKey": "official.community-events.help.feature.title",
     "summaryKey": "official.community-events.help.feature.summary",
     "order": 20,
-    "aliases": ["event", "calendar", "activities"],
+    "aliases": [
+      "event",
+      "calendar",
+      "activities"
+    ],
     "topics": [
       {
         "topicId": "overview-events",
         "titleKey": "official.community-events.help.feature.title",
         "summaryKey": "official.community-events.help.feature.summary",
         "order": 5,
-        "commands": ["/event"],
-        "exampleKeys": ["official.community-events.help.overview.example"],
-        "keywords": ["event", "help", "usage"]
+        "commands": [
+          "/event"
+        ],
+        "exampleKeys": [
+          "official.community-events.help.overview.example"
+        ],
+        "keywords": [
+          "event",
+          "help",
+          "usage"
+        ]
       },
       {
         "topicId": "create-events",
         "titleKey": "official.community-events.help.create.title",
         "summaryKey": "official.community-events.help.create.summary",
         "order": 10,
-        "commands": ["/event new"],
-        "instructionKeys": ["official.community-events.help.create.instruction"],
-        "exampleKeys": ["official.community-events.help.create.example"],
-        "keywords": ["create", "poll", "activity", "calendar"]
+        "commands": [
+          "/event new"
+        ],
+        "instructionKeys": [
+          "official.community-events.help.create.instruction"
+        ],
+        "exampleKeys": [
+          "official.community-events.help.create.example"
+        ],
+        "keywords": [
+          "create",
+          "poll",
+          "activity",
+          "calendar"
+        ]
       },
       {
         "topicId": "edit-events",
         "titleKey": "official.community-events.help.edit.title",
         "summaryKey": "official.community-events.help.edit.summary",
         "order": 20,
-        "commands": ["/event edit"],
-        "instructionKeys": ["official.community-events.help.edit.instruction"],
-        "exampleKeys": ["official.community-events.help.edit.example"],
-        "keywords": ["edit", "update", "rename", "date"]
+        "commands": [
+          "/event edit"
+        ],
+        "instructionKeys": [
+          "official.community-events.help.edit.instruction"
+        ],
+        "exampleKeys": [
+          "official.community-events.help.edit.example"
+        ],
+        "keywords": [
+          "edit",
+          "update",
+          "rename",
+          "date"
+        ]
       },
       {
         "topicId": "list-events",
         "titleKey": "official.community-events.help.list.title",
         "summaryKey": "official.community-events.help.list.summary",
         "order": 30,
-        "commands": ["/event list"],
-        "instructionKeys": ["official.community-events.help.list.instruction"],
-        "exampleKeys": ["official.community-events.help.list.example"],
-        "keywords": ["list", "future", "upcoming"]
+        "commands": [
+          "/event list"
+        ],
+        "instructionKeys": [
+          "official.community-events.help.list.instruction"
+        ],
+        "exampleKeys": [
+          "official.community-events.help.list.example"
+        ],
+        "keywords": [
+          "list",
+          "future",
+          "upcoming"
+        ]
       },
       {
         "topicId": "inspect-events",
         "titleKey": "official.community-events.help.inspect.title",
         "summaryKey": "official.community-events.help.inspect.summary",
         "order": 40,
-        "commands": ["/event status"],
-        "exampleKeys": ["official.community-events.help.status.example"],
-        "keywords": ["status", "configuration"]
+        "commands": [
+          "/event status"
+        ],
+        "exampleKeys": [
+          "official.community-events.help.status.example"
+        ],
+        "keywords": [
+          "status",
+          "configuration"
+        ]
       },
       {
         "topicId": "close-event-polls",
         "titleKey": "official.community-events.help.pollClose.title",
         "summaryKey": "official.community-events.help.pollClose",
         "order": 45,
-        "commands": ["/event poll"],
-        "instructionKeys": ["official.community-events.help.pollClose.instruction"],
-        "exampleKeys": ["official.community-events.help.pollClose.example"],
-        "keywords": ["poll", "close", "early", "creator"]
+        "commands": [
+          "/event poll"
+        ],
+        "instructionKeys": [
+          "official.community-events.help.pollClose.instruction"
+        ],
+        "exampleKeys": [
+          "official.community-events.help.pollClose.example"
+        ],
+        "keywords": [
+          "poll",
+          "close",
+          "early",
+          "creator"
+        ]
       },
       {
         "topicId": "cancel-events",
         "titleKey": "official.community-events.help.cancel.title",
         "summaryKey": "official.community-events.help.cancel.summary",
         "order": 50,
-        "commands": ["/event cancel"],
-        "instructionKeys": ["official.community-events.help.cancel.instruction"],
-        "exampleKeys": ["official.community-events.help.cancel.example"],
-        "keywords": ["cancel", "remove", "stop"]
+        "commands": [
+          "/event cancel"
+        ],
+        "instructionKeys": [
+          "official.community-events.help.cancel.instruction"
+        ],
+        "exampleKeys": [
+          "official.community-events.help.cancel.example"
+        ],
+        "keywords": [
+          "cancel",
+          "remove",
+          "stop"
+        ]
       }
     ]
   },
@@ -103,6 +175,46 @@
     "group.dismantled"
   ],
   "services": [
+    {
+      "serviceId": "official.community-events.workflow.v1",
+      "description": "Prepare, apply and inspect requester-authorized event changes through the event lifecycle.",
+      "methods": [
+        {
+          "name": "editDescribe",
+          "access": "read"
+        },
+        {
+          "name": "editPrepare",
+          "access": "read"
+        },
+        {
+          "name": "editExecute",
+          "access": "mutation",
+          "timeoutMs": 120000
+        },
+        {
+          "name": "editInspect",
+          "access": "read"
+        },
+        {
+          "name": "cancelDescribe",
+          "access": "read"
+        },
+        {
+          "name": "cancelPrepare",
+          "access": "read"
+        },
+        {
+          "name": "cancelExecute",
+          "access": "mutation",
+          "timeoutMs": 120000
+        },
+        {
+          "name": "cancelInspect",
+          "access": "read"
+        }
+      ]
+    },
     {
       "serviceId": "official.community-events.album-source.v1",
       "description": "List and resolve scoped community events as immutable album metadata sources.",
@@ -311,15 +423,15 @@
       "resource": "transport.poll-history"
     }
   ],
-  "dataVersion": "17",
+  "dataVersion": "18",
   "assistant": {
     "summary": "Guided event creation with scoped polls, unplanned attendee subgroups, and calendar export.",
     "useCases": [
-      "Create event polls from configured profiles, or create unplanned event subgroups when the poll close time has already passed.",
+      "Create day-trip or multi-day event polls from configured profiles, or create event subgroups directly when the creator skips the poll or its close time has already passed.",
       "Cancel active event lifecycles by creator or event manager.",
       "Close polls before the event, gather attendees, and create event subgroups.",
       "Export one calendar file per scope.",
-      "Optionally send event-day weather forecasts into created event groups when the poll closes and, when configured, once per day.",
+      "When weather is enabled, send forecasts 15, 12, 7, 2 and 1 days before the event, on the event day and daily during multi-day events. Send immediately for groups created within the forecast window; each update covers the remaining event days available.",
       "For community scopes, treat the community and its child groups as one logical event target; do not ask the user to choose between child groups just because they belong to the same community."
     ],
     "prerequisites": [
@@ -680,5 +792,219 @@
       }
     ],
     "internalConfigPaths": []
-  }
+  },
+  "workflowActions": [
+    {
+      "actionId": "official.community-events.edit",
+      "version": 1,
+      "titleKey": "official.community-events.workflow.edit.title",
+      "descriptionKey": "official.community-events.workflow.edit.description",
+      "sources": [
+        "assistant",
+        "poll_outcome"
+      ],
+      "serviceId": "official.community-events.workflow.v1",
+      "methods": {
+        "describe": "editDescribe",
+        "prepare": "editPrepare",
+        "execute": "editExecute",
+        "inspect": "editInspect"
+      },
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "eventId",
+          "patch"
+        ],
+        "properties": {
+          "eventId": {
+            "type": "string",
+            "title": "Event",
+            "format": "event-reference",
+            "x-workflow-target": true
+          },
+          "patch": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "answers": {
+                "type": "object",
+                "title": "Event fields",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              },
+              "spanKind": {
+                "type": "string",
+                "enum": [
+                  "day_trip",
+                  "multi_day"
+                ]
+              },
+              "endLocalDate": {
+                "type": "string",
+                "format": "date"
+              },
+              "endLocalTime": {
+                "type": "string",
+                "format": "time"
+              },
+              "location": {
+                "type": "object",
+                "properties": {
+                  "source": {
+                    "type": "string",
+                    "enum": [
+                      "question",
+                      "fixed"
+                    ]
+                  },
+                  "displayLabel": {
+                    "type": "string"
+                  },
+                  "resolvedLabel": {
+                    "type": "string"
+                  },
+                  "latitude": {
+                    "type": "number",
+                    "minimum": -90,
+                    "maximum": 90
+                  },
+                  "longitude": {
+                    "type": "number",
+                    "minimum": -180,
+                    "maximum": 180
+                  },
+                  "timezone": {
+                    "type": "string"
+                  },
+                  "query": {
+                    "type": "string"
+                  },
+                  "provider": {
+                    "type": "string"
+                  },
+                  "providerRef": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "source",
+                  "displayLabel",
+                  "resolvedLabel",
+                  "latitude",
+                  "longitude",
+                  "timezone"
+                ]
+              }
+            }
+          },
+          "confirmPastCompletion": {
+            "type": "boolean",
+            "default": false
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "eventId": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "previousUpdatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "appliedFields": {
+            "type": "object",
+            "additionalProperties": {}
+          }
+        },
+        "required": [
+          "eventId",
+          "updatedAt"
+        ]
+      },
+      "requiredPermissions": [],
+      "requiredBotCapabilities": []
+    },
+    {
+      "actionId": "official.community-events.cancel",
+      "version": 1,
+      "titleKey": "official.community-events.workflow.cancel.title",
+      "descriptionKey": "official.community-events.workflow.cancel.description",
+      "sources": [
+        "assistant",
+        "poll_outcome"
+      ],
+      "serviceId": "official.community-events.workflow.v1",
+      "methods": {
+        "describe": "cancelDescribe",
+        "prepare": "cancelPrepare",
+        "execute": "cancelExecute",
+        "inspect": "cancelInspect"
+      },
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "eventId"
+        ],
+        "properties": {
+          "eventId": {
+            "type": "string",
+            "title": "Event",
+            "format": "event-reference",
+            "x-workflow-target": true
+          },
+          "calendarDisposition": {
+            "type": "string",
+            "enum": [
+              "cancelled",
+              "hidden"
+            ],
+            "default": "cancelled"
+          },
+          "deleteAnnouncementMessages": {
+            "type": "boolean",
+            "default": true
+          },
+          "reason": {
+            "type": "string"
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "eventId": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "previousUpdatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "appliedFields": {
+            "type": "object",
+            "additionalProperties": {}
+          }
+        },
+        "required": [
+          "eventId",
+          "updatedAt"
+        ]
+      },
+      "requiredPermissions": [],
+      "requiredBotCapabilities": []
+    }
+  ]
 }

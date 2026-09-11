@@ -51,7 +51,8 @@ export async function recoverStartupJobs(
     outbox.nextRetryAt(now),
     db.flowPrompt.findMany({
       where: {
-        status: FlowPromptStatus.OPEN,
+          status: FlowPromptStatus.OPEN,
+          AND: [{ OR: [{ deliveryRoute: null }, { deliveryRoute: { not: 'assistant' } }] }],
         OR: [
           { expiresAt: null },
           { expiresAt: { gt: now } }

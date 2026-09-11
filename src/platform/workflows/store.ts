@@ -7,6 +7,7 @@ export type WorkflowRunStatus = 'preparing' | 'awaiting_approval' | 'awaiting_in
 export interface WorkflowNodeState {
   status: 'ready' | 'running' | 'pending' | 'completed' | 'blocked' | 'failed' | 'skipped';
   attempts: number;
+  generation?: number | undefined;
   result?: WorkflowActionResult | undefined;
 }
 export interface WorkflowRunState {
@@ -18,6 +19,7 @@ export interface WorkflowRunState {
   program?: WorkflowProgram | undefined;
   sourceResult?: unknown;
   proposalDigest?: string | undefined;
+  proposalVersion?: number | undefined;
   approvalExpiresAt?: string | undefined;
   approvedDigest?: string | undefined;
   nodes: Record<string, WorkflowNodeState>;
@@ -37,7 +39,7 @@ export interface WorkflowRunStore {
   claim(id: string): Promise<WorkflowRunRecord | undefined>;
   release(record: WorkflowRunRecord): Promise<void>;
   propose(record: WorkflowRunRecord, expiresAt: Date): Promise<WorkflowRunRecord>;
-  approve(id: string, actorIdentityId: string, digest: string, decision: 'confirm' | 'cancel', sourceMessageId?: string): Promise<boolean>;
+  approve(id: string, actorIdentityId: string, digest: string, decision: 'confirm' | 'cancel' | 'policy', sourceMessageId?: string): Promise<boolean>;
   cancel(id: string, actorIdentityId: string): Promise<boolean>;
   list(principal?: Pick<WorkflowPrincipal, 'actorIdentityId' | 'chatId'>): Promise<WorkflowRunRecord[]>;
 }
@@ -111,8 +113,9 @@ export class PrismaWorkflowRunStore implements WorkflowRunStore {
   }
 
   async propose(record: WorkflowRunRecord, expiresAt: Date): Promise<WorkflowRunRecord> {
-    const digest = proposalDigest(record.state);
-    const state = { ...record.state, proposalDigest: digest, approvalExpiresAt: expiresAt.toISOString() };
+    const state: WorkflowRunState = { ...record.state, proposalVersion: (record.state.proposalVersion ?? 0) + 1, approvalExpiresAt: expiresAt.toISOString() };
+    const digest = proposalDigest(state);
+    state.proposalDigest = digest;
     delete state.approvedDigest;
     const next = { ...record, state, status: 'awaiting_approval' as const };
     await this.db.$transaction(async (tx) => {
@@ -130,17 +133,18 @@ export class PrismaWorkflowRunStore implements WorkflowRunStore {
     return next;
   }
 
-  async approve(id: string, actorIdentityId: string, digest: string, decision: 'confirm' | 'cancel', sourceMessageId?: string): Promise<boolean> {
+  async approve(id: string, actorIdentityId: string, digest: string, decision: 'confirm' | 'cancel' | 'policy', sourceMessageId?: string): Promise<boolean> {
     return this.db.$transaction(async (tx) => {
       const row = await tx.workflowRun.findFirst({ where: { id, runtimeBindingId: this.runtimeBindingId, actorIdentityId, status: 'awaiting_approval' } });
       if (!row) return false;
       const state = row.stateJson as unknown as WorkflowRunState;
+      if (decision === 'policy' && !hasFrozenPolicyAuthorization(state, sourceMessageId)) return false;
       if (state.proposalDigest !== digest || !state.approvalExpiresAt || Date.parse(state.approvalExpiresAt) <= Date.now()
         || proposalDigest(state) !== digest) return false;
       const saved = await tx.workflowRun.updateMany({
         where: { id, revision: row.revision, status: 'awaiting_approval' },
-        data: { status: decision === 'confirm' ? 'ready' : 'cancelled', revision: { increment: 1 },
-          stateJson: json({ ...state, ...(decision === 'confirm' ? { approvedDigest: digest } : {}) }) }
+        data: { status: decision !== 'cancel' ? 'ready' : 'cancelled', revision: { increment: 1 },
+          stateJson: json({ ...state, ...(decision !== 'cancel' ? { approvedDigest: digest } : {}) }) }
       });
       if (saved.count !== 1) return false;
       await tx.workflowApproval.create({ data: {
@@ -172,8 +176,16 @@ export class PrismaWorkflowRunStore implements WorkflowRunStore {
 
 export function proposalDigest(state: WorkflowRunState): string {
   return workflowDigest({ principal: state.principal, request: state.request, summary: state.summary,
+    proposalVersion: state.proposalVersion ?? 0,
     program: state.program ?? null, sourceResult: state.sourceResult ?? null,
-    specification: state.continuation?.specification ?? null });
+    specification: state.continuation?.specification ?? null, preparedActions: state.continuation?.preparedActions ?? null,
+    frozenPolicy: state.continuation?.frozenPolicy ?? null });
+}
+export function hasFrozenPolicyAuthorization(state: WorkflowRunState, sourceId?: string): boolean {
+  const grant = state.continuation?.frozenPolicy as Record<string, unknown> | undefined;
+  return state.kind === 'actions' && state.principal.source === 'poll_outcome' && Boolean(state.sourceResult)
+    && grant?.policy === 'automatic' && grant.requesterIdentityId === state.principal.actorIdentityId
+    && grant.approvalSourceId === sourceId && grant.programDigest === workflowDigest(state.program);
 }
 function json(value: unknown): Prisma.InputJsonValue { return JSON.parse(canonicalJson(value)) as Prisma.InputJsonValue; }
 function fromRow(row: { id: string; revision: number; status: string; stateJson: unknown; leaseToken: string | null }): WorkflowRunRecord {

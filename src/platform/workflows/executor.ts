@@ -56,7 +56,7 @@ export class WorkflowExecutor {
           }
           if (dependencies.some((dependency) => dependency?.status !== 'completed')) continue;
           attempted.add(node.id);
-          const operationId = `${record.id}:${node.id}`;
+          const operationId = `${record.id}:${node.id}${state.generation ? `:review:${state.generation}` : ''}`;
           const outputs = Object.fromEntries(Object.entries(record.state.nodes).flatMap(([nodeId, snapshot]) =>
             snapshot.result?.status === 'completed' ? [[nodeId, snapshot.result.output]] : []));
           let result: WorkflowActionResult;

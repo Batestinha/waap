@@ -25,6 +25,11 @@ export function createJobQueue(config: AppConfig): BotJobQueue {
   }) as BotJobQueue;
 }
 
+/** Assistant continuations require the account runtime's command and tool registries. */
+export function createAssistantContinuationQueue(config: AppConfig): BotJobQueue {
+  return new Queue<BotJob>(`${getBotQueueName(config)}.assistant`, { connection: createRedisConnection(config) }) as BotJobQueue;
+}
+
 export function getBotQueueName(config: Pick<AppConfig, 'RUNTIME_BINDING_ID'>): string {
   const instanceId = config.RUNTIME_BINDING_ID.trim().replace(/[^A-Za-z0-9_.-]+/g, '.').replace(/^\.+|\.+$/g, '');
   return `${queueNamePrefix}.${instanceId || 'default'}`;

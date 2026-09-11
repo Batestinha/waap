@@ -18,6 +18,7 @@ import {
   type PrismaClient
 } from '@prisma/client';
 import { z } from 'zod';
+import { pluginPackageManifestSchema } from '../pluginRuntime/manager/pluginPackageManifest';
 import { prisma } from '../db/prisma';
 import { CommandRouter } from '../../adminBot/router/commandRouter';
 import { CommandGuard } from '../../adminBot/router/commandGuard';
@@ -1411,6 +1412,24 @@ export class OperatorConsoleOperationsService {
       };
     }
     return this.pluginStore.getStore(context);
+  }
+
+  async workflowActionMetadata(input: unknown = {}) {
+    const query = z.object({ runtimeBindingId: optionalRuntimeBindingIdSchema, scopeId: z.string().min(1).optional() }).parse(input);
+    if (query.runtimeBindingId) await this.resolveRuntimeContext(query);
+    const installations = await this.db.pluginInstallation.findMany({ where: { status: 'INSTALLED' }, orderBy: { installedAt: 'desc' } });
+    const instances = query.scopeId ? await this.db.pluginInstance.findMany({ where: { scopeId: query.scopeId, enabled: true } }) : undefined;
+    const seen = new Set<string>();
+    return { actions: installations.flatMap((installation) => {
+      if (seen.has(installation.pluginId) || (instances && !instances.some((instance) => instance.pluginId === installation.pluginId))) return [];
+      seen.add(installation.pluginId);
+      const manifest = pluginPackageManifestSchema.safeParse(installation.packageManifestJson);
+      if (!manifest.success) return [];
+      const defaults = BUNDLED_PLUGINS.find((plugin) => plugin.manifest.pluginId === installation.pluginId)?.manifest.defaultMessages ?? {};
+      return manifest.data.workflowActions.filter((action) => action.sources.includes('poll_outcome')).map((action) => ({ ...action,
+        pluginId: installation.pluginId, label: defaults[action.titleKey] ?? `${manifest.data.name}: ${action.actionId.split('.').at(-1)}`,
+        description: defaults[action.descriptionKey] ?? manifest.data.description }));
+    }) };
   }
 
   async pluginStoreDetail(pluginId: string, input: unknown = {}) {

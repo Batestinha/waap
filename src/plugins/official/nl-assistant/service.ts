@@ -72,7 +72,7 @@ import { assistantAuditRecordToPluginAction, assistantAuditRecordsToPluginAction
 import { explainManagedAssistantAccess } from './accessPolicy';
 import { summarizeOfficialPluginConfig } from './contextSummaries';
 import { executeAssistantToolCall } from './execution';
-import { runConfirmedAssistant, taskContinuation } from './taskWorkflow';
+import { matchAssistantTask, runConfirmedAssistant, taskContinuation } from './taskWorkflow';
 import { assistantMessages } from './messages';
 
 const pluginId = 'official.nl-assistant';
@@ -634,8 +634,7 @@ async function askAssistantWithSignal(
     actorIdentityId: requireAssistantActorIdentityId(input.actor), chatId: input.message.chatId
   }) ?? [];
   const ownTasks = existingTasks.filter((run) => run.state.kind === 'assistant' && run.state.principal.scopeId === input.scopeId);
-  const existingTask = ownTasks.find((run) => run.state.sourceKey === input.message.id)
-    ?? (input.message.replyTo && ownTasks.length === 1 ? ownTasks[0] : undefined);
+  const existingTask = matchAssistantTask(ownTasks, input.message, quoteThread?.messages.map((message) => message.waMsgId));
   const quota = existingTask && taskContinuation(existingTask).quotaReserved ? { kind: 'allowed' as const, auditRecords: [] } : await checkAssistantQuota({
     quotaKey: pluginId,
     config: assistantConfig,

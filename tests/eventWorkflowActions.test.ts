@@ -126,4 +126,34 @@ describe('declared event actions', () => {
     f.context.explainPermission.mockResolvedValue({ allowed: false, reasons: [] });
     await expect(f.invoke('cancelExecute', { input, guard: prepared.guard, operationId: 'denied', predecessors: {} })).rejects.toThrow('permission');
   });
+
+  it('does not let an unrelated predecessor hide a conflicting organizer edit', async () => {
+    const f = await fixture();
+    const time = { eventId: 'event', patch: { answers: { startTime: '11:00' } } };
+    const style = { eventId: 'event', patch: { answers: { style: 'Sport climbing' } } };
+    const timePreview = await f.invoke<PreparedAction>('editPrepare', { input: time });
+    const stylePreview = await f.invoke<PreparedAction>('editPrepare', { input: style });
+    const before = getEvent(f.db, 'event')!;
+    f.db.run('UPDATE event_records SET answers_json = ?, updated_at = ? WHERE id = ?', JSON.stringify({ ...before.answers, style: 'Trad climbing' }), '2026-09-12T12:00:00Z', 'event');
+    await f.invoke('editExecute', { input: time, guard: timePreview.guard, operationId: 'time', predecessors: {} });
+    const first = await f.invoke<WorkflowActionResult>('editInspect', { operationId: 'time' });
+    expect(first.status).toBe('completed');
+    const second = await f.invoke<WorkflowActionResult>('editExecute', { input: style, guard: stylePreview.guard, operationId: 'style', predecessors: { time: first.status === 'completed' ? first.output : {} } });
+    expect(second.status).toBe('blocked');
+    expect(getEvent(f.db, 'event')?.answers.style).toBe('Trad climbing');
+  });
+
+  it('allows a dependent edit of the exact field changed by its approved predecessor', async () => {
+    const f = await fixture();
+    const firstInput = { eventId: 'event', patch: { answers: { style: 'Sport climbing' } } };
+    const secondInput = { eventId: 'event', patch: { answers: { style: 'Trad climbing' } } };
+    const firstPreview = await f.invoke<PreparedAction>('editPrepare', { input: firstInput });
+    const secondPreview = await f.invoke<PreparedAction>('editPrepare', { input: secondInput });
+    await f.invoke('editExecute', { input: firstInput, guard: firstPreview.guard, operationId: 'one', predecessors: {} });
+    const first = await f.invoke<WorkflowActionResult>('editInspect', { operationId: 'one' });
+    expect(first.status).toBe('completed');
+    const second = await f.invoke<WorkflowActionResult>('editExecute', { input: secondInput, guard: secondPreview.guard, operationId: 'two', predecessors: { one: first.status === 'completed' ? first.output : {} } });
+    expect(['completed', 'pending']).toContain(second.status);
+    expect(getEvent(f.db, 'event')?.answers.style).toBe('Trad climbing');
+  });
 });

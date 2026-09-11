@@ -4,11 +4,12 @@ import { MemoryWorkflowRunStore } from '../src/platform/workflows/memoryStore';
 import { parseAssistantConfig } from '../src/platform/nlAssistant/config';
 import { StaticAssistantToolRegistry, type AssistantToolContext } from '../src/platform/nlAssistant/tools';
 import type { AssistantModelTurn } from '../src/platform/nlAssistant/assistant';
-import { runConfirmedAssistant } from '../src/plugins/official/nl-assistant/taskWorkflow';
+import { matchAssistantTask, runConfirmedAssistant } from '../src/plugins/official/nl-assistant/taskWorkflow';
 import { testMessageActor } from './identityAddressTestDouble';
 import { previewAssistantFlow } from '../src/adminBot/flows/assistantFlowPreview';
 import { createPollCreationFlowDefinition } from '../src/plugins/official/poll-assistant/flow';
 import { pollAssistantMessages } from '../src/plugins/official/poll-assistant/messages';
+import type { WorkflowNode } from '../src/platform/workflows/contracts';
 
 const specification = { summary: 'Collect crashpad counts for Saturday.', steps: [
   { id: 'poll', tool: 'test.create', input: { target: 'Saturday' }, inputs: [{ field: 'question', label: 'Poll question', values: ['How many crashpads can you bring?'] }] }
@@ -57,6 +58,39 @@ function fixture() {
 }
 
 describe('confirmed assistant tasks', () => {
+  it('prepares declared actions on the server and waits for a real publication receipt', async () => {
+    const f = fixture();
+    const prepare = vi.fn(async (_principal: unknown, node: WorkflowNode) => ({ input: node.input, guard: { version: 'reviewed' }, effects: [], summary: 'Publish a crashpad count poll for Saturday.' }));
+    const execute = vi.fn(async () => ({ status: 'pending', operationId: 'op', summary: 'Publishing' }));
+    const inspect = vi.fn(async () => ({ status: 'pending', operationId: 'op', summary: 'Publishing' }));
+    Object.assign(f.context.flowEngine!, { workflowActions: { prepare, execute, inspect }, enqueueWorkflowRun: vi.fn(async () => undefined) });
+    const action = { actionId: 'fixture.poll.create', version: 1, input: { question: 'Crashpads?' } };
+    await f.run([call('assistant.actions.execute', action), call('assistant.task.propose', {
+      summary: 'Create the requested poll.', steps: [{ id: 'poll', tool: 'assistant.actions.execute', input: action, inputs: [] }]
+    })]);
+    expect(execute).not.toHaveBeenCalled();
+    expect(f.promptChoice).toHaveBeenCalledWith(expect.objectContaining({ question: expect.stringContaining('Publish a crashpad count poll') }));
+    const run = await f.approve();
+    const pending = await f.run([call('assistant.actions.execute', action), finish], run);
+    expect(pending.kind).toBe('stopped');
+    expect((await f.store.get(run!.id))?.status).toBe('pending');
+    expect(execute).toHaveBeenCalledOnce();
+    const waiting = await f.run([], await f.store.get(run!.id));
+    expect(waiting.text).toBe('');
+    inspect.mockResolvedValue({ status: 'completed', output: { pollId: 'poll' }, summary: 'Published' } as never);
+    await f.run([call('assistant.actions.execute', action), finish], await f.store.get(run!.id));
+    expect((await f.store.get(run!.id))?.status).toBe('completed');
+    expect(execute).toHaveBeenCalledOnce();
+  });
+
+  it('does not attach an unrelated quote to the requester’s other task', async () => {
+    const f = fixture();
+    await f.run([call('assistant.task.propose', specification)]);
+    const runs = await f.store.list();
+    expect(matchAssistantTask(runs, { id: 'new-request', replyTo: { messageId: 'unrelated' } })).toBeUndefined();
+    expect(matchAssistantTask(runs, { id: 'continued', replyTo: { messageId: 'approval-message' } })?.id).toBe(runs[0]!.id);
+    expect(matchAssistantTask(runs, { id: 'continued' }, ['request', 'bot-answer'])?.id).toBe(runs[0]!.id);
+  });
   it('requires a proposal even when legacy confirmation is disabled and the tool opts out', async () => {
     const f = fixture();
     const result = await f.run([call('test.create', { target: 'Saturday' }), call('assistant.task.propose', specification)]);

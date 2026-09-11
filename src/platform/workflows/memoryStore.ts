@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { proposalDigest, type WorkflowRunRecord, type WorkflowRunState, type WorkflowRunStatus, type WorkflowRunStore } from './store';
+import { hasFrozenPolicyAuthorization, proposalDigest, type WorkflowRunRecord, type WorkflowRunState, type WorkflowRunStatus, type WorkflowRunStore } from './store';
 import { workflowDigest, type WorkflowPrincipal } from './contracts';
 
 /** Test/local harness implementation with the same revision and approval fences. */
@@ -32,6 +32,7 @@ export class MemoryWorkflowRunStore implements WorkflowRunStore {
   }
   async propose(record: WorkflowRunRecord, expiresAt: Date): Promise<WorkflowRunRecord> {
     const next = structuredClone(record);
+    next.state.proposalVersion = (next.state.proposalVersion ?? 0) + 1;
     next.state.proposalDigest = proposalDigest(next.state);
     next.state.approvalExpiresAt = expiresAt.toISOString();
     delete next.state.approvedDigest;
@@ -39,13 +40,14 @@ export class MemoryWorkflowRunStore implements WorkflowRunStore {
     if (!await this.save(next)) throw new Error('Workflow changed while preparing its proposal');
     return next;
   }
-  async approve(id: string, actorIdentityId: string, digest: string, decision: 'confirm' | 'cancel'): Promise<boolean> {
+  async approve(id: string, actorIdentityId: string, digest: string, decision: 'confirm' | 'cancel' | 'policy', sourceMessageId?: string): Promise<boolean> {
     const record = this.runs.get(id);
+    if (record && decision === 'policy' && !hasFrozenPolicyAuthorization(record.state, sourceMessageId)) return false;
     if (!record || record.status !== 'awaiting_approval' || record.state.principal.actorIdentityId !== actorIdentityId
       || record.state.proposalDigest !== digest || proposalDigest(record.state) !== digest
       || !record.state.approvalExpiresAt || Date.parse(record.state.approvalExpiresAt) <= Date.now()) return false;
-    record.status = decision === 'confirm' ? 'ready' : 'cancelled';
-    if (decision === 'confirm') record.state.approvedDigest = digest;
+    record.status = decision !== 'cancel' ? 'ready' : 'cancelled';
+    if (decision !== 'cancel') record.state.approvedDigest = digest;
     record.revision += 1;
     return true;
   }

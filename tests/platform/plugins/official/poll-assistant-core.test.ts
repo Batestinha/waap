@@ -379,6 +379,8 @@ describe('official.poll-assistant account-scoped store', () => {
       'poll_lifecycle_snapshots',
       'poll_membership_transitions',
       'poll_options',
+      'poll_outcome_configurations',
+      'poll_outcome_handoffs',
       'poll_private_issuances',
       'poll_random_draw_audits',
       'poll_readbacks',
@@ -387,6 +389,7 @@ describe('official.poll-assistant account-scoped store', () => {
       'poll_round_options',
       'poll_rounds',
       'poll_vote_events',
+      'poll_workflow_operations',
       'polls'
     ]);
     expect(pollAssistantDatabases).toEqual([{

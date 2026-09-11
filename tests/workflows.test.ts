@@ -15,7 +15,8 @@ const action = workflowActionDeclarationSchema.parse({
   titleKey: 'fixture.equipment.action', descriptionKey: 'fixture.equipment.description',
   sources: ['assistant', 'poll_outcome'], serviceId: 'fixture.equipment.v1',
   methods: { describe: 'describe', prepare: 'prepare', execute: 'execute', inspect: 'inspect' },
-  inputSchema: { type: 'object' }, outputSchema: { type: 'object' }
+  inputSchema: { type: 'object', properties: { target: { type: 'string' }, quantity: { type: 'number' } } },
+  outputSchema: { type: 'object', properties: { quantity: { type: 'number' } } }
 });
 const manifest: PluginManifest = {
   pluginId: 'fixture.equipment', kind: 'managed_group', version: '1.0.0', coreApiRange: '>=0.2.0',

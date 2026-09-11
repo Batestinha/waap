@@ -42,7 +42,7 @@ import { ContactCacheService } from '../governance/authz/contactCache';
 import { PolicyEngine } from '../governance/authz/policyEngine';
 import { IdentityAddressService } from '../identity/identityAddressService';
 import { createBotJobWorker } from './botJobProcessor';
-import { createJobQueue } from './queue';
+import { createJobQueue, createAssistantContinuationQueue } from './queue';
 import { recoverStartupJobs } from './startupRecovery';
 import { scheduleContactRefresh } from './contactRefresh';
 import { PrismaAuditLogger } from '../audit/auditLog';
@@ -146,6 +146,7 @@ async function main(): Promise<void> {
     logger
   });
   const queue = createJobQueue(config);
+  const assistantContinuationQueue = createAssistantContinuationQueue(config);
   const outboxQueue = createOutboxDeliveryQueue(config);
   const outbox = new OutboxService(
     prisma,
@@ -204,6 +205,7 @@ async function main(): Promise<void> {
     services: pluginServiceRegistry,
     authorize: workflowAuthorizer({ explainPermission: explainPluginPermission, capabilitiesFor: (groupWid) => transport.getGroupCapabilities(groupWid) })
   });
+  flowEngine.assistantContinuationQueue = assistantContinuationQueue;
   const pluginScopeResolver = new PluginScopeResolver(
     prisma,
     config.WHATSAPP_ACCOUNT_ID,
@@ -471,6 +473,7 @@ async function main(): Promise<void> {
         await transport.stop();
         await pluginEvents.shutdown();
         await queue.close();
+        await assistantContinuationQueue.close();
         await outboxQueue.close();
         await pluginEphemeralStores.close();
         for (const registry of pluginDatabaseRegistries) {

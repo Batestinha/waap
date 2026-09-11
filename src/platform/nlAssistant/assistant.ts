@@ -73,6 +73,7 @@ export async function runAssistant(input: AssistantRunInput): Promise<AssistantR
   const maxSteps = Math.min(128, input.maxSteps ?? input.config.maxWorkflowTurns ?? MAX_ASSISTANT_STEPS);
   let lastProgress = '';
   let repeatedAttempts = 0;
+  const seenProgress = new Set<string>();
   let beforeFirstModelTurnCalled = false;
 
   try {
@@ -134,7 +135,9 @@ export async function runAssistant(input: AssistantRunInput): Promise<AssistantR
         };
       }
       const progress = JSON.stringify(results.map(({ name, status, content }) => ({ name, status, content })));
-      repeatedAttempts = progress === lastProgress ? repeatedAttempts + 1 : 1;
+      repeatedAttempts = progress === lastProgress || seenProgress.has(progress) || results.every((result) => result.status === 'error' || result.status === 'denied')
+        ? repeatedAttempts + 1 : 0;
+      seenProgress.add(progress);
       lastProgress = progress;
       if (repeatedAttempts >= 3) return { kind: 'stopped', text: 'The task is paused because three attempts made no progress.', history };
     }

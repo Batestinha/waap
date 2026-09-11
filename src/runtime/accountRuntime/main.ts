@@ -58,7 +58,7 @@ import {
   PrivateManagedTargetResolver,
   type PrivateManagedTarget
 } from '../../adminBot/router/privateManagedTargetResolver';
-import { createJobQueue, enqueuePluginJob } from '../../platform/jobs/queue';
+import { createJobQueue, createAssistantContinuationQueue, enqueuePluginJob } from '../../platform/jobs/queue';
 import { createBotJobWorker } from '../../platform/jobs/botJobProcessor';
 import { recoverStartupJobs } from '../../platform/jobs/startupRecovery';
 import { registerHelpCommand, resolveHelpPrincipals } from '../../adminBot/router/help';
@@ -299,6 +299,7 @@ async function main(): Promise<void> {
     logger
   });
   const queue = createJobQueue(config);
+  const assistantContinuationQueue = createAssistantContinuationQueue(config);
   const outboxQueue = createOutboxDeliveryQueue(config);
   const outbox = new OutboxService(
     prisma,
@@ -824,6 +825,7 @@ async function main(): Promise<void> {
     services: pluginServiceRegistry,
     authorize: workflowAuthorizer({ explainPermission: explainPluginPermission, capabilitiesFor: (groupWid) => transport.getGroupCapabilities(groupWid) })
   });
+  flowEngine.assistantContinuationQueue = assistantContinuationQueue;
   const executeAssistantToolPluginActions = async (input: {
         tool: AssistantTool;
         actorIdentityId: string;
@@ -1083,6 +1085,7 @@ async function main(): Promise<void> {
     process.exit(1);
   });
   let worker: ReturnType<typeof createBotJobWorker> | undefined;
+  let assistantWorker: ReturnType<typeof createBotJobWorker> | undefined;
   let outboxWorker: ReturnType<typeof createOutboxDeliveryWorker> | undefined;
   let runtimeDraining = false;
   let verifiedReadyInFlight: Promise<void> | undefined;
@@ -1229,7 +1232,9 @@ async function main(): Promise<void> {
         contacts: new ContactCacheService(),
         pluginEvents: pluginEventDispatcher
       });
-      outboxWorker = nextOutboxWorker;
+        outboxWorker = nextOutboxWorker;
+        assistantWorker = createBotJobWorker(config, { transport, outboxQueue, flowEngine, groups: groupManager,
+          contacts: new ContactCacheService(), pluginEvents: pluginEventDispatcher }, assistantContinuationQueue.name);
     } catch (error) {
       await nextOutboxWorker.close().catch(() => undefined);
       throw error;
@@ -3302,10 +3307,12 @@ async function main(): Promise<void> {
         // embedded worker reference is stable and cannot be recreated after
         // this close.
         await worker?.close();
+        await assistantWorker?.close();
         await outboxWorker?.close();
         await transport.stop();
         await pluginEventDispatcher?.shutdown();
         await queue.close();
+        await assistantContinuationQueue.close();
         await outboxQueue.close();
         await pluginEphemeralStores.close();
         for (const registry of pluginDatabaseRegistries) {

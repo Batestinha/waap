@@ -1,4 +1,5 @@
 import type { PluginManifest } from '../pluginRuntime/manifest';
+import { assertWorkflowBindings } from './schemaValidation';
 import type { PluginServiceRegistryProvider } from '../pluginRuntime/pluginServices';
 import {
   preparedActionSchema, workflowActionDeclarationSchema, workflowActionResultSchema,
@@ -45,7 +46,8 @@ export class WorkflowActionCatalog {
     }));
   }
 
-  async prepareProgram(principal: WorkflowPrincipal, program: WorkflowProgram): Promise<WorkflowProgram> {
+  async prepareProgram(principal: WorkflowPrincipal, program: WorkflowProgram, resultSchema?: Record<string, unknown>): Promise<WorkflowProgram> {
+    assertWorkflowBindings(program, new Map((await this.list(principal)).map((action) => [`${action.actionId}@${action.version}`, action])), resultSchema);
     const nodes: WorkflowNode[] = [];
     for (const node of program.nodes) nodes.push({ ...node, prepared: await this.prepare(principal, node) });
     const prepared = { ...program, nodes };

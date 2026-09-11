@@ -70,9 +70,9 @@ export async function processBotJob(job: Job<BotJob, void, JobType>, deps: BotJo
   }
 }
 
-export function createBotJobWorker(config: AppConfig, deps: BotJobProcessorDeps): Worker<BotJob, void, JobType> {
+export function createBotJobWorker(config: AppConfig, deps: BotJobProcessorDeps, queueName = getBotQueueName(config)): Worker<BotJob, void, JobType> {
   const worker = new Worker<BotJob, void, JobType>(
-    getBotQueueName(config),
+    queueName,
     (job) => processBotJob(job, deps),
     { connection: createRedisConnection(config) }
   );

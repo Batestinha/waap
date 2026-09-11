@@ -163,6 +163,7 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
   server.get('/api/v1/operator-console/manifest', async (request) =>
     deps.registry.manifest(deps.config, await pluginPages.moduleManifests(), frontendStatusForRequest(frontendBuild, request)));
   server.get('/api/v1/operator-console/catalog', async () => catalog.catalog());
+  server.get('/api/v1/operator-console/workflow-actions', async (request) => deps.operations.workflowActionMetadata(request.query));
   server.get('/api/v1/operator-console/catalog/search', async (request) => {
     const query = request.query as { q?: string | undefined };
     return catalog.search(query.q ?? '');

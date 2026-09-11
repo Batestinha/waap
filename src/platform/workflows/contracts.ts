@@ -105,7 +105,7 @@ export type WorkflowProgram = z.infer<typeof workflowProgramSchema>;
 
 export const workflowActionResultSchema = z.discriminatedUnion('status', [
   z.object({ status: z.literal('completed'), output: jsonRecord, summary: z.string() }).strict(),
-  z.object({ status: z.literal('pending'), operationId: id, summary: z.string() }).strict(),
+  z.object({ status: z.literal('pending'), operationId: z.string().min(1).max(512), summary: z.string() }).strict(),
   z.object({ status: z.literal('blocked'), reason: z.string(), retryable: z.boolean().default(false) }).strict(),
   z.object({ status: z.literal('failed'), reason: z.string(), retryable: z.boolean().default(false) }).strict()
 ]);
@@ -171,7 +171,7 @@ export function workflowConditionMatches(condition: z.infer<typeof workflowCondi
 }
 
 export function bindWorkflowInput(node: WorkflowNode, result: unknown, outputs: Record<string, unknown>): Record<string, unknown> {
-  const input = JSON.parse(canonicalJson(node.input)) as Record<string, unknown>;
+  const input = JSON.parse(canonicalJson(node.prepared?.input ?? node.input)) as Record<string, unknown>;
   for (const binding of node.bindings) {
     let value = workflowPath(binding.source.kind === 'result' ? result : outputs[binding.source.nodeId], binding.source.path);
     if (value === undefined) throw new Error(`Missing input for ${node.id}:${binding.inputPath.join('.')}`);

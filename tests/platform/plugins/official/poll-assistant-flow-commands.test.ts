@@ -3,6 +3,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { FlowSessionSnapshot } from '../../../../src/adminBot/flows/flowEngine';
+import type { FlowEngine } from '../../../../src/adminBot/flows/flowEngine';
+import { attachPollOutcomeFlow } from '../../../../src/plugins/official/poll-assistant/outcomeFlow';
+import { workflowProgramSchema } from '../../../../src/platform/workflows/contracts';
 import type { FlowState } from '../../../../src/adminBot/flows/flowTypes';
 import type { CommandContext, CommandHandler } from '../../../../src/adminBot/router/commandRouter';
 import type { StableIdentityAddressResolution } from '../../../../src/platform/identity/identityAddressService';
@@ -295,6 +298,18 @@ describe('official.poll-assistant guided flow', () => {
       'decide-quorum-percentage': 6_000,
       'decide-tie-policy': ['no_decision']
     });
+
+    const program = workflowProgramSchema.parse({ version: 1, nodes: [{ id: 'edit', actionId: 'fixture.event.edit', version: 1,
+      input: { eventId: 'event' }, conditions: [{ path: ['status'], operator: 'eq', value: 'selected' }] }] });
+    const consequenceRecipe = { scopeId: SCOPE_ID, actorIdentityId: CREATOR_ID, actorWid: 'creator@c.us',
+      originGroupWid: GROUP_WID, preferences: { ...preferences, preset: { ...preset, outcome: { program } } } } as PollCreationRecipe;
+    const withOutcomes = attachPollOutcomeFlow(definition, { workflowActions: {}, workflowRuntimeBindingId: 'runtime' } as FlowEngine, consequenceRecipe, keyTranslator);
+    expect(withOutcomes.steps['decide-options']?.nextStepId).toBe('outcome-enabled');
+    expect(withOutcomes.steps['outcome-enabled']?.nextStepIdByValue?.preset).toBe('outcome-policy');
+    expect(withOutcomes.steps['outcome-policy']?.options?.map((option) => option.value)).toEqual(['requester_confirmation', 'automatic']);
+    expect(withOutcomes.steps['outcome-policy']?.nextStepId).toBe('outcome-review');
+    expect(withOutcomes.steps['outcome-review']?.nextStepId).toBe('confirm');
+    expect(() => attachPollOutcomeFlow(definition, {} as FlowEngine, consequenceRecipe, keyTranslator)).toThrow('catalog unavailable');
 
     const approveRejectPreset = {
       ...preset,
@@ -1235,7 +1250,7 @@ function commandHarness(registry?: PluginDatabaseRegistry): CommandHarness {
       };
     },
     completionHandler() {
-      const handler = [...promptHandlers.values()][0];
+      const handler = [...promptHandlers].find(([purpose]) => purpose.startsWith('flow.'))?.[1];
       if (!handler) throw new Error('No completion handler was registered.');
       return handler;
     },
