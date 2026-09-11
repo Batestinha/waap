@@ -31,6 +31,7 @@ export function categoryForDomain(domain: OperatorConsoleNotificationDomain): No
 
 const FAILURE_RULES: Record<string, { category: NotificationCategory; domain: OperatorConsoleNotificationDomain; title: string }> = {
   'plugin.hook.failed': { category: 'plugin-problems', domain: 'plugins', title: 'Plugin action failed' },
+  'plugin.externalAction.failed': { category: 'plugin-problems', domain: 'plugins', title: 'Plugin external action failed' },
   'assistant.failed': { category: 'plugin-problems', domain: 'plugins', title: 'Assistant action failed' },
   'operator_console.action.failed': { category: 'system-problems', domain: 'system', title: 'Console action failed' },
   'plugin.activation.failed': { category: 'plugin-problems', domain: 'plugins', title: 'Plugin activation failed' },

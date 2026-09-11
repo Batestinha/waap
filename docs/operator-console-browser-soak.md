@@ -36,7 +36,7 @@ screenshots under `tmp/operator-console-browser-soak/<timestamp>/`.
 
 ## Configuration
 
-- `OPERATOR_CONSOLE_SOAK_BASE_URL`: exact console origin. It defaults to the canonical `https://wabp.topomare.de`; set it to the exact configured Tailscale origin to verify the alternate path.
+- `OPERATOR_CONSOLE_SOAK_BASE_URL`: exact console origin. It defaults to the canonical `https://wabp.topomare.de`. Alternate browser hosts are rejected.
 - `OPERATOR_CONSOLE_SOAK_USER_DATA_DIR`: dedicated Chromium profile used to retain the central Topomare session between headed and headless runs. There is no local-token or API-session fallback.
 - `OPERATOR_CONSOLE_SOAK_LOGIN_TIMEOUT_MS`: maximum time allowed to complete the interactive Topomare login in a headed run. Defaults to five minutes.
 - `OPERATOR_CONSOLE_SOAK_DURATION_MS`: total soak duration. A full desktop and mobile manifest pass always completes even if it exceeds this duration.

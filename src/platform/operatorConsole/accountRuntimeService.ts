@@ -2792,7 +2792,7 @@ function lifecycleMessage(
         : phase === 'container'
           ? `${action === 'stop' ? 'stopping' : 'recreating and starting'} the bot container`
           : 'running preflight checks';
-  return `${actionLabel} requested â€” ${progress}.`;
+  return `${actionLabel} requested — ${progress}.`;
 }
 
 function lifecycleConflict(message: string): Error & { statusCode: number } {

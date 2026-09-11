@@ -48,9 +48,19 @@ export async function operatorNotificationSnapshot(deps: OperatorConsoleOverview
       const state = overviewRuntime(runtime, connection, launcher.value);
       // A configured but never-started runtime is not an outage.
       if (!state.running && !state.lastReadyAt && !runtime.bot.exit?.code && !runtime.settings.startOnOperatorConsoleBoot) return null;
+      if (state.running && !state.bridgeReachable) {
+        result.incidents.push({ id: `runtime-bridge:${state.runtimeBindingId}`, severity: 'warning', domain: 'runtime', title: 'Bot runtime is unreachable', detail: state.lastError ?? `The console cannot reach ${state.label}.`, primaryLabel: state.label, referenceId: state.runtimeBindingId, actions: [inspectAccountsAction()] });
+        result.completeDomains = result.completeDomains.filter((domain) => domain !== 'whatsapp');
+      }
       return state;
     }));
-    result.incidents.push(...runtimeIncidents(states.filter((state): state is OperatorConsoleOverviewRuntime => state !== null)));
+    for (const state of states) {
+      if (!state) continue;
+      for (const incident of runtimeIncidents([state])) {
+        if (incident.domain === 'whatsapp' && !state.running) continue;
+        result.incidents.push(incident.id.startsWith('whatsapp-not-ready-') ? { ...incident, severity: 'warning' } : incident);
+      }
+    }
     result.incidents.push(...whatsappAccountIncidents(launcher.value));
   }
   if (store.status === 'fulfilled') {

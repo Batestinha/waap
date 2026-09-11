@@ -16,7 +16,7 @@ Target: restore first-class operator workflows inside the current Ant/Refine cli
 | Area | Status | Notes |
 | --- | --- | --- |
 | Remote access saved/effective settings | restored | Dedicated Ant form shows saved/effective settings. |
-| Tailscale status/connect/disconnect/start-on-boot/copy URL/logs | restored | Restored as an Ant page section under Remote Access. |
+| App-managed Tailscale and remote-access setup | removed | Canonical HTTPS access uses central authentication. |
 | Platform language selector | restored | Restored with installed locale choices. |
 | Language pack generate/check | restored | Restored with explicit confirmation for generation/check. |
 | Language source pack install | restored | Restored for platform and scope installs. |

@@ -2233,14 +2233,9 @@ describe('createTransportRouter', () => {
       components: [
         { providerId: 'whatsmeow', role: 'primary', ready: false, connected: true },
         { providerId: 'web', role: 'feature', ready: false, connected: false, state: 'idle' }
-      ],
-      groupControlGovernor: {
-        accountId: 'test-account',
-        closed: false,
-        queued: { total: 0, mutations: 0, reads: 0 },
-        cooldownPersistence: { state: 'healthy' }
-      }
+      ]
     });
+    expect(status).not.toHaveProperty('groupControlGovernor');
   });
 
   it('bounds a provider status read that never settles', async () => {

@@ -25,7 +25,6 @@ This is a TypeScript/Node.js WhatsApp bot hosting platform. whatsmeow owns the l
 - During implementation, run long-lived app services through the dev Compose path: `npm run dev` for bot plus operator console, `npm run dev:console` for operator-console-only work, and `npm run dev:worker` for standalone worker work.
 - The dev Compose path is the only place source bind mounts and watch commands belong. Keep source bind mounts, watch commands, and dev-only frontend ports in `docker-compose.dev.yml`; do not add them to `docker-compose.yml`.
 - Use the dev operator-console frontend at `http://localhost:5173`. It is served by Vite and proxies API calls to the operator-console backend on `3100`.
-- Dev operator-console runs disable Tailscale sidecar auto-start. Validate Tailscale Access and remote-access lifecycle changes through the rebuilt image-backed console path.
 - Do not use host Node processes as the runtime path for the bot, operator-console backend, or worker. Host commands are acceptable for one-off validation such as typecheck, lint, and tests.
 - Dependency, Dockerfile, package-lock, OS package, or generated-runtime-file changes require rebuilding the image before relying on the dev path, because dev services still use image-owned dependencies and tools.
 

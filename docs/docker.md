@@ -33,11 +33,11 @@ npm run dev:console
 npm run dev:worker
 ```
 
-`npm run dev` starts an account bot, operator-console backend, and Vite operator-console frontend, and it requires the selected Compose env to provide explicit account runtime ids. Vite is available at `http://localhost:5173` for frontend development, but localhost is not a central-auth browser origin and cannot obtain an authenticated console API session. Use the canonical HTTPS gateway or exact configured Tailscale origin for end-to-end auth checks. `npm run dev:console` starts only the operator-console backend plus Vite frontend. `npm run dev:worker` starts the standalone worker with source bind mounts.
+`npm run dev` starts an account bot, operator-console backend, and Vite operator-console frontend, and it requires the selected Compose env to provide explicit account runtime ids. Vite is available at `http://localhost:5173` for frontend development, but localhost is not a central-auth browser origin and cannot obtain an authenticated console API session. Use the canonical HTTPS gateway for end-to-end auth checks. `npm run dev:console` starts only the operator-console backend plus Vite frontend. `npm run dev:worker` starts the standalone worker with source bind mounts.
 
 Source bind mounts and watch commands belong only in `docker-compose.dev.yml`. Do not add them to the base `docker-compose.yml`. The dev services still use the image's installed dependencies and tools, so rebuild the image after dependency, Dockerfile, package-lock, OS package, or generated-runtime-file changes.
 
-The dev operator-console backend disables Tailscale sidecar auto-start. Use the image-backed console path when validating Tailscale Access or remote-access lifecycle changes.
+App-managed Tailscale and remote-access setup have been removed; validate central authentication through the canonical HTTPS gateway.
 
 Before handoff, verify the affected image-backed service, for example:
 
@@ -175,7 +175,7 @@ separate development path and may build source locally or use local images.
 
 The Topomare workspace treats WABP as a console hierarchy. Its host lifecycle
 unit starts and stops only the release-attested `operator-console` plane (and
-stops its Tailscale sidecar when the console is stopped); PostgreSQL, Redis,
+preserves existing retired Tailscale state); PostgreSQL, Redis,
 and named account bot projects are not stopped. When the console starts, its
 existing per-account `Start on console boot` settings decide which account
 runtimes start. Before that launch, the host release verifier checks the
@@ -240,7 +240,7 @@ POSTGRES_HOST_PORT=55432 REDIS_HOST_PORT=56379 \
 
 For shared or managed infrastructure outside the default Compose project, set `COMPOSE_INFRA_MODE=external` and configure `DATABASE_URL` / `REDIS_URL` to point at reachable external services. Operator lifecycle commands then use `docker-compose.external-infra.yml` and do not start local Postgres or Redis.
 
-The production operator console is reached only through the shared Caddy and Cloudflare tunnel route. The legacy `tailscale-operator-console` service remains behind the explicit `retired-tailscale` profile for rollback evidence and is never enabled by the production release. External calendar subscriptions remain unavailable because calendar API requests require the sole-owner browser session; a separate scoped machine capability must be designed before external subscribers are supported. Owner-only local export and configured outbound publication remain available.
+The production operator console is reached only through the shared Caddy and Cloudflare tunnel route. The app-managed Tailscale service and settings are removed; existing retired state volumes are preserved. External calendar subscriptions remain unavailable because calendar API requests require the sole-owner browser session; a separate scoped machine capability must be designed before external subscribers are supported. Owner-only local export and configured outbound publication remain available.
 
 The mock runtime is the default for dry local platform testing. When `ENABLE_WHATSAPP_RUNTIME=true`, `WA_PRIMARY_TRANSPORT_PROVIDER=whatsmeow` is the default live transport owner. The selected primary-eligible socket provider owns inbound events, readiness, and stable operations. Provider preference is primary provider, secondary socket providers, then WhatsApp Web providers; non-primary providers remain on-demand feature providers, with Web excluded from primary-provider selection. Future socket libraries can be added as provider bindings/metadata without adding platform-level provider enums. Feature providers stop after `WA_WEB_FEATURE_IDLE_TIMEOUT_MS` of idle time. Set the timeout to `0` to keep feature providers warm until bot shutdown. To link a real WhatsApp session, open WhatsApp Accounts & Providers, choose a primary socket provider, then start QR linking or request a pairing code. QR linking does not require an operator-entered account phone or display name; pairing-code login asks only for the phone number WhatsApp needs to issue the code. The first primary-provider ready event creates or reuses the durable `WhatsAppAccount`.
 
@@ -250,7 +250,7 @@ The shared transport router admits every WhatsApp group/community read and mutat
 
 Provider adapters surface throttling as structured 429 errors. The failed operation is returned to its caller without automatic replay. Create-group routing tries another socket only when the current provider proves it was unavailable before dispatch; ambiguous outcomes are never resubmitted. If a group is successfully created but a participant result row is 429, the adapter returns the successful create result without replay and the governor still opens the account cooldown. The governor records a 60-second initial cooldown, doubles it on repeated strikes up to 15 minutes, adds up to 5 seconds of jitter, honors a longer provider `Retry-After`, and resets the strike count after 30 quiet minutes. Once a request reaches the head of the lane, it may wait up to 10 seconds by default for spacing or cooldown eligibility; queue backlog time is additional. A longer eligibility delay is returned as a local structured 429 with outcome `not_attempted` and the retry timing.
 
-Redis stores only the per-account cooldown deadline, strike count, and last-rate-limit timestamp so a container restart cannot immediately resume group-control traffic at full speed. The request queue is deliberately not distributed or persisted: it belongs to the one process that owns the live WhatsApp transport. Each Redis cooldown read or write is bounded to 2 seconds. A failure or timeout opens a 60-second degraded circuit before the next persistence probe, while in-memory pacing and known cooldown state remain active for that process. Do not run an account bot and standalone worker concurrently against the same linked-device session. The selected account's live policy is stored under the `transport.groupControlGovernor` `RuntimeSetting`; edit it without restarting the bot under WhatsApp Accounts & Providers > Traffic policy, and inspect live queue, cooldown, persistence health, and counters under Traffic status.
+Redis stores only the per-account cooldown deadline, strike count, and last-rate-limit timestamp so a container restart cannot immediately resume group-control traffic at full speed. The request queue is deliberately not distributed or persisted: it belongs to the one process that owns the live WhatsApp transport. Each Redis cooldown read or write is bounded to 2 seconds. A failure or timeout opens a 60-second degraded circuit before the next persistence probe, while in-memory pacing and known cooldown state remain active for that process. Do not run an account bot and standalone worker concurrently against the same linked-device session. The selected account's live policy is stored under the `transport.groupControlGovernor` `RuntimeSetting`; edit it without restarting the bot under WhatsApp Accounts & Providers > Traffic policy, using the described presets, basic controls and collapsed Advanced controls.
 
 The governor reduces locally generated bursts but cannot guarantee zero 429 responses: WhatsApp's effective provider limits are undocumented, dynamic, and may account for activity outside this client.
 
@@ -325,7 +325,7 @@ Normal mutable configuration lives in the database. `.env.docker.example` is boo
 
 ## Security Notes
 
-The operator console binds to `0.0.0.0` inside the container so Docker can publish it to host loopback. Keep that host-side listener on loopback and expose it only through the canonical gateway or the configured Tailscale alternate; every browser request still requires the sole-owner central session.
+The operator console binds to `0.0.0.0` inside the container so Docker can publish it to host loopback. Keep that host-side listener on loopback and expose it only through the canonical gateway; every browser request still requires the sole-owner central session.
 
 Production lifecycle actions cross only `/run/topomare/wabp/lifecycle.sock`.
 The broker validates peer credentials, the signed release-set digest, the

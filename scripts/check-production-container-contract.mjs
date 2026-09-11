@@ -84,10 +84,7 @@ assert.doesNotMatch(productionCompose, /WABP_DOCKER_SOCKET_GID|WABP_OPERATOR_RUN
 assert.match(productionCompose, /WABP_RUNTIME_CONFIG_ROOT: \/runtime-bindings/u);
 assert.match(productionCompose, /WABP_LIFECYCLE_BROKER_SOCKET: \/run\/topomare\/wabp\/lifecycle\.sock/u);
 assert.match(productionCompose, /WABP_COORDINATED_RELEASE_DIGEST is required/u);
-assert.match(
-  productionCompose,
-  /^\s{6}TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_TRUSTED_NETWORK_BYPASS: "false"$/mu
-);
+assert.doesNotMatch(productionCompose, /TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_TRUSTED_NETWORK_BYPASS/u);
 assert.match(
   productionCompose,
   /source: \/run\/topomare\/wabp\/lifecycle\.sock/u
@@ -96,7 +93,7 @@ assert.match(
   productionCompose,
   /target: \/run\/topomare\/wabp\/lifecycle\.sock/u
 );
-assert.match(productionCompose, /^\s{4}profiles: \[retired-tailscale\]$/mu);
+assert.doesNotMatch(productionCompose, /tailscale-operator-console|retired-tailscale/u);
 assert.equal(
   productionCompose.match(/^\s{6}PIWIGO_WABP_CONFIG_DIR: \/run\/piwigo-wabp$/gmu)?.length,
   5

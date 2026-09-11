@@ -3,9 +3,7 @@
 The WABP operator console implements the Topomare operator-console v1 session
 contract introduced by Topomare platform commit `4973fcb` (equivalent contract
 commit `3dd7104`). The canonical browser origin is fixed at
-`https://wabp.topomare.de`. One exact preconfigured
-`https://*.ts.net` origin is supported as an alternate; it does not replace the
-canonical origin.
+`https://wabp.topomare.de`. Alternate browser hosts and app-managed Tailscale access are no longer supported.
 
 ## Authorization boundary
 
@@ -38,20 +36,19 @@ rejected.
 
 ```env
 TOPOMARE_OPERATOR_CONSOLE_ORIGIN=https://wabp.topomare.de
-TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN=https://wa-bot-operator-console.tailfc55f6.ts.net
 TOPOMARE_OPERATOR_CONSOLE_OWNER_USER_ID=<sole owner UUID>
 TOPOMARE_OPERATOR_CONSOLE_SESSION_URL=http://topomare-central-api:3200/v1/integrations/operator-console/session
 TOPOMARE_OPERATOR_CONSOLE_SESSION_TIMEOUT_MS=3000
 TOPOMARE_OPERATOR_CONSOLE_AUTH_BROKER_TIMEOUT_MS=15000
 ```
 
-The central API must register both browser origins under the same
+The central API must register the canonical browser origin under the same
 `operator-console` application and exact-owner policy. The session endpoint is
 pinned to the exact `topomare-central-api` alias, port 3200, and projection path
 on the external, internal-only `topomare-browser-control` Docker network. Only
 the WABP operator-console service joins that network from this Compose project;
 PostgreSQL, Redis, bots, and workers do not. Plain HTTP exists only on this
-container-to-container control network. Both browser origins and every
+container-to-container control network. The browser origin and every
 login/callback redirect remain exact HTTPS origins, and WABP overwrites the
 upstream `Host` with the browser host selected by the request.
 
@@ -63,8 +60,8 @@ Install `ops/release/topomare-operator-runtime.mjs` as the immutable
 with its exact non-secret `runtime.json`, authority manifest, and derived
 release receipt. The companion systemd unit runs it as the reviewed Topomare
 Operator UID/GID on `127.0.0.1:3214`. On every request it reopens those files,
-validates their metadata and digests, and proxies only the two approved browser
-hosts to the console on `127.0.0.1:3100`. Its separate exact-Host readiness
+validates their metadata and digests, and proxies only the canonical browser
+host to the console on `127.0.0.1:3100`. Its separate exact-Host readiness
 route additionally requires the console's `/health` contract. Unknown hosts,
 ambiguous Host headers, changed release files, and unavailable upstreams fail
 closed.
@@ -81,8 +78,8 @@ accepted production bridge.
 
 WABP brokers only the three central browser-auth routes listed below. It sends
 them to the central API origin derived from
-`TOPOMARE_OPERATOR_CONSOLE_SESSION_URL`, while retaining the exact canonical or
-Tailscale browser host that selected the central application. The broker never
+`TOPOMARE_OPERATOR_CONSOLE_SESSION_URL`, while retaining the exact canonical
+browser host that selected the central application. The broker never
 forwards `Authorization`, arbitrary cookies, or a browser request body. It
 forwards only the route-specific Topomare login/session/CSRF cookies, and it
 accepts only the central secure host-only cookies and response shape required
@@ -93,10 +90,6 @@ for that step.
 | `GET /api/v1/auth/login` | `GET /v1/auth/login` |
 | `GET /api/v1/auth/callback` | `GET /v1/auth/callback` |
 | `POST /api/v1/auth/logout` | `POST /v1/auth/logout` |
-
-This broker is required for the alternate path: Tailscale Serve may continue
-to target WABP on port 3100 directly, and the complete login, callback, session,
-and logout flow remains available without traversing the public gateway.
 
 Public gateway rules are ordered. First, route the exact machine callback
 `POST /integrations/piwigo/album-upload-observed` to the intended WABP account
@@ -122,9 +115,9 @@ and configured outbound publication remain available.
 Before starting the candidate console, verify that the Central runtime created
 the internal `topomare-browser-control` network and its API owns only the exact
 `topomare-central-api` alias there. Before routing browser traffic, verify that the central owner account is
-active and holds `app.launch` plus `operator_console.full`, the two registered
-origins exactly match WABP configuration, and the central callback URI exists
-for each host. Then verify on both origins:
+active and holds `app.launch` plus `operator_console.full`, the registered
+origin exactly matches WABP configuration, and the central callback URI exists
+for that host. Then verify on the canonical origin:
 
 1. an unauthenticated API request returns `401`;
 2. owner login returns to the same origin and the protected manifest loads;
@@ -132,7 +125,7 @@ for each host. Then verify on both origins:
 4. logout revokes the central session;
 5. a different user, wrong-host replay, missing permission, and unavailable
    central projection all fail closed;
-6. Tailscale Serve reports the preconfigured alternate hostname exactly.
+6. legacy Tailscale and other alternate hosts are rejected.
 
 The loopback-published container port is an upstream transport only. Its host
 header is not an accepted browser origin. DNS, certificates, gateway routing,

@@ -331,20 +331,13 @@ describe('operator console', () => {
       refreshIntervalMs: 5000
     });
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'group-control-traffic')).toMatchObject({
-      title: 'Group Control Traffic',
+      title: 'Traffic policy',
       renderer: 'controls',
       controlFilter: { domains: ['whatsapp-accounts-providers'] },
       runtimeContext: 'single-required',
       navParentId: 'whatsapp-accounts-providers'
     });
-    expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'group-control-governor-status')).toMatchObject({
-      title: 'Group Control Status',
-      renderer: 'workbench',
-      apiPath: '/api/v1/group-control-governor/status',
-      runtimeContext: 'single-required',
-      refreshIntervalMs: 5000,
-      navParentId: 'whatsapp-accounts-providers'
-    });
+    expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'group-control-governor-status')).toBeUndefined();
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).not.toContain('whatsapp-sessions');
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).not.toContain('providers');
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'accounts')).toBeUndefined();
@@ -356,13 +349,11 @@ describe('operator console', () => {
       navSection: { id: 'account-bot' },
       refreshIntervalMs: 15000
     });
-    expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'plugin-sideload')).toMatchObject({
-      title: 'Plugin Sideload',
-      navLabel: 'Sideload',
-      path: '/plugins/sideload',
-      renderer: 'pluginSideload',
-      navGroup: { label: 'Platform' },
-      order: 20
+    const pages = manifest.modules.flatMap((module) => module.pages);
+    expect(pages.find((page) => page.id === 'plugin-sideload')).toBeUndefined();
+    expect(pages.find((page) => page.id === 'plugin-catalog')).toMatchObject({
+      routeAliases: [{ path: '/plugins/sideload', search: '?sideload=1' }],
+      rendererOptions: { sideload: { apiPath: '/api/v1/plugins/sideload', label: 'Sideload', queryKey: 'sideload' } }
     });
     expect(manifest.modules.find((module) => module.id === 'whatsapp-accounts-providers')?.actions).not.toEqual(expect.arrayContaining([
       expect.objectContaining({ id: 'whatsapp.pairing.request' }),
@@ -415,85 +406,6 @@ describe('operator console', () => {
         status: 'implemented'
       })
     ]));
-  });
-
-  it('serves selected-runtime group-control governor status through the metadata page route', async () => {
-    const routes = new Map<string, (request: { query?: unknown }) => Promise<unknown>>();
-    const server = {
-      get: vi.fn((route: string, handler: (request: { query?: unknown }) => Promise<unknown>) => {
-        routes.set(`GET ${route}`, handler);
-      }),
-      post: vi.fn(),
-      patch: vi.fn(),
-      delete: vi.fn()
-    };
-    const runtime = {
-      runtimeBindingId: 'runtime-1',
-      runtimeBindingDisplayName: 'Lisbon Bot',
-      whatsAppAccountId: 'account-1',
-      whatsAppAccountDisplayName: 'Magnelson',
-      whatsAppAccountFormattedPhoneNumber: '+351 912 345 678',
-      whatsAppAccountWid: '351912345678@c.us',
-      envFile: '.env.runtime-1'
-    };
-    const accountRuntimes = {
-      runtimeStatesForRuntimeBindings: vi.fn(async () => [runtime]),
-      whatsappConnectionStatus: vi.fn(async () => ({
-        runtimeStatus: {
-          state: 'ready',
-          transport: {
-            groupControlGovernor: {
-              accountId: 'account-1',
-              closed: false,
-              queued: { total: 1, mutations: 1, reads: 0 },
-              waiting: { method: 'addParticipant', priority: 'mutation' },
-              nextDispatchAtMs: 4_102_444_790_000,
-              cooldown: {
-                untilMs: 4_102_444_800_000,
-                strikeCount: 2,
-                lastRateLimitAtMs: 4_102_444_700_000
-              },
-              cooldownPersistence: { state: 'healthy', lastSuccessAtMs: 4_102_444_700_000 },
-              counters: {
-                bypassed: 0,
-                queued: 2,
-                dispatched: 1,
-                completed: 0,
-                failed: 1,
-                providerRateLimits: 1,
-                localDeferrals: 0,
-                cooldownStoreFailures: 0
-              }
-            }
-          }
-        },
-        runtimeStatusError: null
-      }))
-    };
-    const module = createDefaultOperatorConsoleModules()
-      .find((candidate) => candidate.manifest.id === 'whatsapp-accounts-providers');
-    expect(module).toBeDefined();
-    module!.registerRoutes(server as never, { accountRuntimes } as never);
-
-    const handler = routes.get('GET /api/v1/group-control-governor/status');
-    expect(handler).toBeDefined();
-    await expect(handler!({ query: { runtimeBindingId: 'runtime-1' } })).resolves.toMatchObject({
-      account: {
-        label: 'Lisbon Bot',
-        runtimeBindingId: 'runtime-1',
-        whatsAppAccountId: 'account-1',
-        connectionState: 'ready'
-      },
-      governor: {
-        state: 'cooldown',
-        queue: { total: 1, mutations: 1, reads: 0 },
-        currentOperation: { method: 'addParticipant', priority: 'mutation' },
-        providerCooldown: { active: true, strikeCount: 2 },
-        cooldownPersistence: { state: 'healthy' }
-      }
-    });
-    expect(accountRuntimes.runtimeStatesForRuntimeBindings).toHaveBeenCalledWith(['runtime-1']);
-    expect(accountRuntimes.whatsappConnectionStatus).toHaveBeenCalledWith('.env.runtime-1');
   });
 
   it('builds an actionable operator-console overview from runtime, plugin, and audit signals', () => {
@@ -1811,7 +1723,7 @@ describe('operator console', () => {
       linkedMediaUrlForId?: ((mediaId: string) => string) | undefined;
     };
     expect(inline.disposition).toBe('inline');
-    expect(inlineInput.linkedMediaUrlForId?.('media / ?# Ã¼')).toBe(
+    expect(inlineInput.linkedMediaUrlForId?.('media / ?# ü')).toBe(
       '/api/v1/chat/archive/media/media%20%2F%20%3F%23%20%C3%BC/download?runtimeBindingId=binding+%2F+%3F%26&disposition=inline'
     );
     expect(exportChat.mock.calls[1]?.[0]).not.toHaveProperty('linkedMediaUrlForId');
@@ -2909,7 +2821,7 @@ describe('operator console', () => {
         findFirst: vi.fn(async () => ({ id: 'scope-1' }))
       },
       groupRegistry: {
-        findFirst: vi.fn(async () => ({ chatId: 'community@g.us', displayName: 'Topo & MarÃ©' })),
+        findFirst: vi.fn(async () => ({ chatId: 'community@g.us', displayName: 'Topo & Maré' })),
         findUnique: vi.fn(async () => ({ chatId: 'announce@g.us', displayName: 'Announcements' })),
         findMany: vi.fn(async () => [
           {
@@ -3515,7 +3427,7 @@ describe('operator console', () => {
     expect(app).not.toContain('location.hash = id;');
     expect(app).not.toContain('currentHashPage()');
     expect(app).toContain('const PAGE_RENDERERS');
-    expect(app).toContain('remoteAccess:');
+    expect(app).not.toContain('remoteAccess:');
     expect(app).toContain('language:');
     expect(app).toContain('renderOperatorConsolePage(routedProps)');
     expect(app).toContain('/api/v1/operator-console/session');
@@ -3624,8 +3536,9 @@ describe('operator console', () => {
     expect(app).toContain('function RegistriesPanel');
     expect(app).toContain('/api/v1/plugin-store/registries');
     expect(app).toContain('Add registry');
-    expect(app).toContain('function PluginSideloadPage');
-    expect(app).toContain('/api/v1/plugins/sideload');
+    expect(app).toContain('function PluginSideloadForm');
+    expect(pluginsPage).toContain('<PluginSideloadForm');
+    expect(modules).toContain('/api/v1/plugins/sideload');
     expect(app).toContain('Install source');
     expect(modules).toContain("path: '/plugins/wabs'");
     expect(app).not.toContain('Downloaded Plugins');
@@ -3658,7 +3571,7 @@ describe('operator console', () => {
     expect(app).toContain('inlineBuilderControlsFor');
     expect(app).toContain("stringValue(storage.path) !== 'enabled' || control.descriptor.ui.widget === 'builder'");
     expect(app).toContain('No UI controls are registered for this plugin scope.');
-    expect(scopesPage).toContain('props.scopeName} Â· {props.scopeId');
+    expect(scopesPage).toContain('props.scopeName} · {props.scopeId');
     expect(pluginsPage).not.toContain('OperatorControlBuilderHost');
     expect(pluginsPage).not.toContain('builderControlsFor');
     expect(pluginsPage).not.toContain('OPERATOR_CONTROL_BUILDERS');
@@ -3698,7 +3611,7 @@ describe('operator console', () => {
     expect(guidedBuilder).toContain('validateConditionalTemplateSyntax(props.value)');
     expect(guidedBuilder).toContain('templateValidationIssues(event.target.value, allowedTokens, active, templateActivation)');
     expect(guidedBuilder).toContain("activation !== 'when-condition-used'");
-    expect(guidedBuilder).toContain('No output â€” runtime rejects this result');
+    expect(guidedBuilder).toContain('No output — runtime rejects this result');
     expect(builderHost).toContain('conditionVariables={[...EVENT_SPAN_CONDITION_VARIABLES, ...variables]}');
     expect(builderHost).toContain('Response Classes');
     expect(builderHost).toContain('Poll Options');
@@ -4331,8 +4244,8 @@ describe('operator console', () => {
     expect(app).toContain("{ value: 'txt'");
     expect(app).toContain("{ value: 'json'");
     expect(app).toContain('Complete archive');
-    expect(app).toContain('Partial archive â€” keep newest');
-    expect(app).toContain('Partial archive â€” keep oldest');
+    expect(app).toContain('Partial archive — keep newest');
+    expect(app).toContain('Partial archive — keep oldest');
     expect(app).toContain("return 'truncate_oldest'");
     expect(app).toContain("return 'truncate_newest'");
     expect(app).toContain('aria-label="Download chat archive"');
@@ -4623,8 +4536,8 @@ describe('operator console', () => {
     expect(app).not.toContain('JSON body');
     expect(modules).not.toContain('operator-console-settings');
     expect(modules).toContain('platform-language');
-    expect(modules).toContain('platform-remote-access');
-    expect(modules).toContain('secret-resolution');
+    expect(modules).not.toContain('platform-remote-access');
+    expect(modules).not.toContain('secret-resolution');
     expect(modules).not.toContain("id: 'overview'");
     expect(modules).not.toContain("id: 'developer-actions'");
     expect(modules).not.toContain("id: 'advanced-catalog'");
@@ -4806,7 +4719,7 @@ describe('operator console', () => {
     expect(app).toContain('window.location.replace(centralLoginUrl(returnTo))');
     expect(app).toContain("new URLSearchParams(window.location.search).get('signedOut') === '1'");
     expect(app).toContain("redirectTo: '/login?signedOut=1'");
-    expect(app).toContain('Opening the secure Topomare sessionâ€¦');
+    expect(app).toContain('Opening the secure Topomare session…');
     expect(app).toContain('x-topomare-csrf');
     expect(app).not.toContain("'/api/v1/auth/session'");
     expect(app).toContain('BrowserRouter');

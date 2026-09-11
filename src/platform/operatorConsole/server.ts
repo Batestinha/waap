@@ -201,7 +201,7 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
     if (actionId === TRAFFIC_PRESET_ACTION) {
       const result = await catalog.applyTrafficPreset(request.body ?? {});
       controlReads.invalidate();
-      await deps.operations.auditOperatorConsoleControlChange({ auditAction: 'operator_console.traffic.preset', controlId: actionId, plane: 'db-runtime-setting', storageKind: 'runtime-setting', clear: false, sensitive: false });
+      await deps.operations.auditOperatorConsoleControlChange({ auditAction: 'operator_console.traffic.preset', controlId: actionId, plane: 'db-runtime-setting', storageKind: 'runtime-setting', runtimeBindingId: (request.body as { runtimeBindingId: string }).runtimeBindingId, clear: false, sensitive: false });
       return result;
     }
     if (action?.plane === 'docker-lifecycle-action') {

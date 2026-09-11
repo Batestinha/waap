@@ -239,7 +239,7 @@ function overviewModule(): OperatorConsoleModule {
           renderer: 'notifications',
           rendererOptions: { preferencesApiPath: '/api/v1/operator-console/notifications/preferences', summaryApiPath: '/api/v1/operator-console/notifications/summary' },
           order: 2,
-          refreshIntervalMs: 10000,
+          refreshIntervalMs: 30000,
           mutation: 'none',
           permission: 'operator_console.read'
         }
@@ -255,7 +255,11 @@ function overviewModule(): OperatorConsoleModule {
         operations: deps.operations
       }));
       server.get('/api/v1/operator-console/notifications/preferences', async () => notifications.preferences());
-      server.patch('/api/v1/operator-console/notifications/preferences', async (request) => notifications.updatePreferences(request.body ?? {}));
+      server.patch('/api/v1/operator-console/notifications/preferences', async (request) => {
+        const result = await notifications.updatePreferences(request.body ?? {});
+        await deps.operations.auditOperatorConsoleControlChange({ auditAction: 'operator_console.notifications.preferences', controlId: 'notifications.preferences', plane: 'db-runtime-setting', storageKind: 'runtime-setting', clear: false, sensitive: false });
+        return result;
+      });
       server.get('/api/v1/operator-console/notifications/summary', async () => notifications.summary());
       server.get('/api/v1/operator-console/notifications', async (request) => notifications.list(request.query ?? {}));
       server.patch('/api/v1/operator-console/notifications/:id', async (request) => {

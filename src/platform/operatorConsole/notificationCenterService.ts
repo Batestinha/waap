@@ -32,7 +32,7 @@ const updateSchema = z.object({ read: z.boolean().optional(), dismissed: z.boole
 type Row = Prisma.OperatorConsoleNotificationGetPayload<Record<string, never>>;
 type Db = Prisma.TransactionClient;
 type Cursor = { at: string; id: string };
-type Observation = { episode?: number; since: number; last: number; missingSince?: number; domain: OperatorConsoleNotificationDomain };
+type Observation = { episode?: number; announced?: boolean; since: number; last: number; missingSince?: number; domain: OperatorConsoleNotificationDomain };
 interface CollectorState {
   version: 2; cutoverAt: string; cursor: Cursor | null; observations: Record<string, Observation>;
   operatorStops: string[]; lastSuccessAt: string | null; lastCollectedAt: string | null; incomplete: string[];
@@ -154,7 +154,7 @@ export class OperatorConsoleNotificationCenterService implements OperatorConsole
         present.add(sourceId);
         const previous = state.observations[sourceId];
         const observation: Observation = previous ?? { episode: now.getTime(), since: now.getTime(), last: now.getTime(), domain: incident.domain };
-        if (now.getTime() - observation.last > NOTIFICATION_COLLECTION_INTERVAL_MS * 2.5) observation.since = now.getTime();
+        if (now.getTime() - observation.last > NOTIFICATION_COLLECTION_INTERVAL_MS * 2.5 || (!observation.announced && observation.missingSince !== undefined)) observation.since = now.getTime();
         delete observation.missingSince;
         observation.last = now.getTime();
         state.observations[sourceId] = observation;
@@ -164,6 +164,7 @@ export class OperatorConsoleNotificationCenterService implements OperatorConsole
         await this.upsert(tx, { sourceKind: 'incident.v2', sourceId, category, severity: incident.severity, domain: incident.domain,
           title: incident.title, detail: incident.detail, primaryLabel: incident.primaryLabel ?? null, referenceId: incident.referenceId ?? null,
           actions: incident.actions, metadata: { source: 'incident', episode: observation.episode ?? observation.since }, occurredAt: now }, now, !previous);
+        observation.announced = true;
       }
       for (const [id, observation] of Object.entries(state.observations)) {
         if (present.has(id)) continue;
@@ -255,12 +256,13 @@ export function notificationTransition(existing: Pick<Row, 'severity' | 'resolve
   source: NotificationSource, now: Date, newEpisode: boolean): Prisma.OperatorConsoleNotificationUpdateInput {
   if (!existing) return {};
   const event = source.sourceKind === 'audit.event.v2';
-  const recurring = !event && Boolean(existing.resolvedAt) && newEpisode;
+  const quietFailure = source.sourceKind === 'audit.problem.v2' && source.occurredAt.getTime() - existing.lastOccurredAt.getTime() >= QUIET_FAILURE_MS;
+  const recurring = !event && (Boolean(existing.resolvedAt) || quietFailure) && newEpisode;
   const escalated = source.severity === 'critical' && existing.severity !== 'critical';
   const actualOccurrence = source.sourceKind !== 'incident.v2' || recurring;
   return {
     ...(actualOccurrence ? { occurrenceCount: { increment: 1 }, lastOccurredAt: source.occurredAt } : {}),
-    ...(recurring || escalated ? { readAt: null, dismissedAt: null, resolvedAt: null, occurredAt: now } : {})
+    ...(recurring || escalated ? { readAt: null, dismissedAt: null, resolvedAt: null, occurredAt: now, lastOccurredAt: source.occurredAt } : {})
   };
 }
 export function notificationSourceFromAudit(event: AuditEventRecord): NotificationSource | null {

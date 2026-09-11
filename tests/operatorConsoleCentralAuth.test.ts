@@ -610,7 +610,7 @@ describe('operator-console central authorization boundary', () => {
       'x-topomare-csrf': 'x'.repeat(43)
     })).statusCode).toBe(403);
     expect((await request(authenticatedHeaders(canonicalOrigin))).statusCode).toBe(200);
-    expect((await request(authenticatedHeaders(tailscaleOrigin))).statusCode).toBe(503);
+    expect((await request(authenticatedHeaders(tailscaleOrigin))).statusCode).toBe(400);
     expect((await request({
       ...authenticatedHeaders(canonicalOrigin),
       host: 'wabp.topomare.de.evil.example'

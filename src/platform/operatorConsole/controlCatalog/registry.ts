@@ -506,7 +506,7 @@ export class ControlCatalogService {
           command.familyKey,
           command.permission,
           command.dangerous ? 'dangerous' : ''
-        ].filter(Boolean).join(' Â· '),
+        ].filter(Boolean).join(' · '),
         searchText: [
           command.command,
           command.usage,
@@ -539,7 +539,7 @@ export class ControlCatalogService {
       .map(([familyKey, summary]) => ({
         value: familyKey,
         label: familyKey,
-        reference: `${summary.count} ${summary.count === 1 ? 'command' : 'commands'}${summary.dangerous ? ' Â· includes dangerous' : ''}`,
+        reference: `${summary.count} ${summary.count === 1 ? 'command' : 'commands'}${summary.dangerous ? ' · includes dangerous' : ''}`,
         searchText: familyKey
       }));
   }

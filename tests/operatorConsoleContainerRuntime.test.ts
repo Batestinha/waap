@@ -11,11 +11,11 @@ import {
   OperatorConsoleAccountRuntimeService
 } from '../src/platform/operatorConsole/accountRuntimeService';
 import { OperatorConsoleOperationsService } from '../src/platform/operatorConsole/operationsService';
+import { TRAFFIC_PRESETS } from '../src/platform/operatorConsole/trafficPolicy';
 
 const tempDirs: string[] = [];
 const originalBotEnvFile = process.env.BOT_ENV_FILE;
 const SELECTED_RUNTIME = { runtimeBindingId: 'docker-local' };
-const TAILSCALE_CONSOLE_IMAGE = 'docker.io/tailscale/tailscale@sha256:25cde9ad76020b0e29229136d0c38b5962e9a0e1774ffac9b0df68e4a37d6cf0';
 const RELEASE_APPLICATION_IMAGE = `ghcr.io/batestinha/whatsapp-bot-platform@sha256:${'a'.repeat(64)}`;
 const RELEASE_CONSOLE_IMAGE = `ghcr.io/batestinha/whatsapp-bot-platform-console@sha256:${'b'.repeat(64)}`;
 const RELEASE_MANIFEST_SHA256 = `sha256:${'c'.repeat(64)}`;
@@ -55,7 +55,7 @@ describe('operator console container runtime catalog', () => {
     const compose = readFileSync(path.join(process.cwd(), 'docker-compose.yml'), 'utf8');
     const operatorConsole = compose.slice(
       compose.indexOf('  operator-console:'),
-      compose.indexOf('  tailscale-operator-console:')
+      compose.indexOf('\nvolumes:')
     );
 
     expect(operatorConsole).toContain(
@@ -89,11 +89,12 @@ describe('operator console container runtime catalog', () => {
     expect(example).not.toContain('TOPOMARE_OIDC_ISSUER=https://id.topomare.de/');
   });
 
-  it('pins the sole Tailscale console runtime to an immutable digest', () => {
+  it('removes the app-managed Tailscale service', () => {
     const compose = readFileSync(path.join(process.cwd(), 'docker-compose.yml'), 'utf8');
     const tailscaleImageLines = compose.match(/^\s+image:\s+docker\.io\/tailscale\/tailscale\S*$/gm) ?? [];
 
-    expect(tailscaleImageLines).toEqual([`    image: ${TAILSCALE_CONSOLE_IMAGE}`]);
+    expect(tailscaleImageLines).toEqual([]);
+    expect(compose).not.toContain('tailscale-operator-console:');
     expect(compose).not.toContain('tailscale/tailscale:latest');
   });
 
@@ -625,12 +626,27 @@ describe('operator console container runtime catalog', () => {
     expect(lowMaximumDb.state.runtimeSetting).toBeNull();
   });
 
-  it('rejects invalid port, URL, and short secret values', async () => {
+  it('applies complete account traffic presets atomically and rejects unknown selections', async () => {
+    const db = fakeDb();
+    const { service } = fixture({ db });
+    for (const preset of [...TRAFFIC_PRESETS].reverse()) {
+      const result = await service.applyTrafficPreset({ ...SELECTED_RUNTIME, presetId: preset.id });
+      expect(db.state.runtimeSetting?.valueJson).toEqual(preset.values);
+      expect(result.controls).toHaveLength(8);
+    }
+    expect(db.$executeRaw).toHaveBeenCalledTimes(3);
+    await expect(service.applyTrafficPreset({ ...SELECTED_RUNTIME, presetId: 'unknown' })).rejects.toThrow('Unknown traffic preset');
+    await expect(service.applyTrafficPreset({ presetId: 'standard' })).rejects.toThrow();
+    expect(db.state.runtimeSetting?.valueJson).toEqual(TRAFFIC_PRESETS[0]!.values);
+    expect(db.$executeRaw).toHaveBeenCalledTimes(3);
+  });
+
+  it('rejects invalid ports and editing deployment-owned secret configuration', async () => {
     const { service } = fixture();
 
     await expect(service.patchControl('bootstrap.OPERATOR_CONSOLE_PORT', { value: 70000 })).rejects.toThrow('at most 65535');
-    await expect(service.patchControl('bootstrap.VAULT_ADDR', { value: 'not-a-url' })).rejects.toThrow('valid URL');
-    await expect(service.patchControl('bootstrap.SECRET_ENCRYPTION_KEY', { value: 'short' })).rejects.toThrow('at least 16');
+    await expect(service.patchControl('bootstrap.VAULT_ADDR', { value: 'not-a-url' })).rejects.toThrow('Unknown operator-console control');
+    await expect(service.patchControl('internal.SECRET_ENCRYPTION_KEY', { value: 'short' })).rejects.toThrow('not configurable');
   });
 
   it('redacts secret controls to configured state', async () => {
@@ -638,7 +654,7 @@ describe('operator console container runtime catalog', () => {
       envText: 'WHATSAPP_ACCOUNT_ID=docker-local\nSECRET_ENCRYPTION_KEY=super-secret-material\n'
     });
 
-    const value = await service.controlValue('bootstrap.SECRET_ENCRYPTION_KEY');
+    const value = await service.controlValue('internal.SECRET_ENCRYPTION_KEY');
 
     expect(value.redacted).toBe(true);
     expect(value.effectiveValue).toEqual({ configured: true });

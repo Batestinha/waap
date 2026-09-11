@@ -60,7 +60,7 @@ function ConfiguredControls(props: { controls: ControlValueResponse[]; layout?: 
   return <Space direction="vertical" size="large" className="full-width">
     {presets.length ? <Space direction="vertical" className="full-width">
       <Typography.Text strong>Preset</Typography.Text>
-      <Select aria-label="Traffic preset" value={selected?.id ?? 'custom'} disabled={saving} loading={saving}
+      <Select aria-label="Preset" value={selected?.id ?? 'custom'} disabled={saving} loading={saving}
         style={{ minWidth: 240 }} onChange={(value) => void selectPreset(value)}
         options={[...presets.map(({ id, label }) => ({ value: id, label })), { value: 'custom', label: 'Custom', disabled: true }]} />
       <Typography.Text type="secondary">{selected?.description ?? 'Your saved timing values. Choose a preset to replace all timing values.'}</Typography.Text>

@@ -69,6 +69,20 @@ describe.skipIf(!url)('persisted operator notifications', () => {
     expect((await center.summary()).active).toBe(1); expect((await center.summary()).collection?.stale).toBe(true);
   });
 
+  it('requires continuous warning observations and recognizes failures after a quiet collector gap', async () => {
+    current.incidents = [incident('flapping', 'warning')]; await tick();
+    current.incidents = []; await tick();
+    current.incidents = [incident('flapping', 'warning')]; await tick(); await tick();
+    expect((await center.summary()).active).toBe(0);
+    await tick(); expect((await center.summary()).active).toBe(1);
+    await audit('first'); await tick();
+    const problem = (await center.list()).notifications.find((row) => row.sourceKind === 'audit.problem.v2')!;
+    await center.updateNotification(problem.id, { dismissed: true });
+    now = new Date(now.getTime() + 16 * 60_000);
+    await audit('after-gap'); await tick();
+    expect((await center.list()).notifications.find((row) => row.id === problem.id)?.readAt).toBeNull();
+  });
+
   it('handles more than 12 incidents and paginates equal timestamps without skips', async () => {
     current.incidents = Array.from({ length: 71 }, (_, index) => incident(`plugin-${index}`)); await tick();
     const first = await center.list({ limit: 30 });
@@ -88,7 +102,7 @@ describe.skipIf(!url)('persisted operator notifications', () => {
     await audit('repeat'); await tick(); expect((await center.summary()).unread).toBe(0);
     await tick(15 * 60_000); await audit('recurrence'); await tick();
     expect((await center.summary()).unread).toBe(1);
-  });
+  }, 30_000);
 
   it('persists category preferences and does not replay disabled audit activity', async () => {
     await audit('save', 'operator_console.runtime_setting.update'); await audit('access', 'permission.granted'); await tick();

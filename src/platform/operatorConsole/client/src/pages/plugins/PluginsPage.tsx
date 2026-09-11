@@ -40,7 +40,7 @@ export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'instal
             <PluginRuntimeActivationPanel summary={data.runtimeActivation} />
             <Card
               title={props.mode === 'catalog' ? 'Plugin Catalog' : 'Installed Plugins'}
-              extra={props.mode === 'catalog' ? <Space><Button icon={<Settings size={15} />} onClick={() => setRegistriesOpen(true)}>Registries</Button>{sideloadQuery ? <Button icon={<Plus size={15} />} onClick={() => setSideloadOpen(true)}>{stringValue(sideload.label)}</Button> : null}</Space> : null}
+              extra={props.mode === 'catalog' ? <Space wrap><Button icon={<Settings size={15} />} onClick={() => setRegistriesOpen(true)}>Registries</Button>{sideloadQuery ? <Button icon={<Plus size={15} />} onClick={() => setSideloadOpen(true)}>{stringValue(sideload.label)}</Button> : null}</Space> : null}
             >
               <ResourceList
                 rows={rows}
