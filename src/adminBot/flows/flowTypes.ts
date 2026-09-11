@@ -37,6 +37,8 @@ export interface FlowStep {
     input: FlowStepInputResolutionInput
   ) => Promise<FlowStepInputHandlerResult | undefined>) | undefined;
   options?: FlowOption[] | undefined;
+  /** Keep business option numbers stable when the first choice has a special meaning. */
+  backOptionPosition?: 'first' | 'last' | undefined;
   minSelections?: number | undefined;
   maxSelections?: number | undefined;
   maxSelectionsForState?: ((state: FlowState) => number | undefined) | undefined;

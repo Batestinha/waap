@@ -5,6 +5,9 @@ import { FlowEngine, resolveFlowStepInput } from '../src/adminBot/flows/flowEngi
 import type { FlowDefinition, FlowState } from '../src/adminBot/flows/flowTypes';
 import { MockTransportAdapter, type NormalizedMessage } from './support/transportTypes';
 import { IdentityAddressTestDouble, testMessageActor } from './identityAddressTestDouble';
+import { parseEventsConfig } from '../src/plugins/official/community-events/config';
+import { createEventFlowDefinition, eventFlowAnswers, eventInitialFlowData } from '../src/plugins/official/community-events/flow';
+import { eventsMessages } from '../src/plugins/official/community-events/messages';
 
 const t = (key: string, params?: Record<string, unknown>) => {
   if (key === 'core.flow.startHelp') return 'To leave this guided setup before it finishes, send /cancel.';
@@ -704,6 +707,58 @@ describe('flow step resolution', () => {
     expect(fixture.session.stateJson).toMatchObject({
       currentStepId: 'branched',
       data: { menu: ['b'] }
+    });
+  });
+
+  it('keeps saved event answers at number 1 in delivered menus and supports Back at the end', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-07-01T00:00:00Z'));
+    const fixture = createChoiceFlowEngineFixture();
+    const original = parseEventsConfig({}).eventProfiles[0]!;
+    const profile = {
+      ...original,
+      questions: [...original.questions.map(question => question.key === 'style'
+        ? { ...question, type: 'choice' as const, choices: [{ id: 'sport', label: 'Sport' }, { id: 'trad', label: 'Trad' }] }
+        : question), { key: 'optional', type: 'choice' as const, prompt: 'Optional?', required: false, choices: [{ id: 'yes', label: 'Yes' }] }]
+    };
+    const prefill = {
+      spanKind: 'multi_day' as const,
+      answers: { place: 'Sintra', startDate: '2026-07-18', style: 'Trad' },
+      endLocalDate: '2026-07-20', endLocalTime: '18:45'
+    };
+    const eventT: typeof t = (key, params) => {
+      const source = eventsMessages[key as keyof typeof eventsMessages];
+      return source ? Object.entries(params ?? {}).reduce((text, [name, value]) => text.replaceAll(`{${name}}`, String(value)), source) : t(key, params);
+    };
+    const initialData = eventInitialFlowData([profile], prefill, { timezone: 'Europe/Lisbon', locale: 'en', now: new Date() });
+    const editDefinition = createEventFlowDefinition({
+      t: eventT, profiles: [profile], prefill, initialData, askPrefilledQuestions: true,
+      flowTypePrefix: 'official.community-events.update', timezone: 'Europe/Lisbon', locale: 'en', completeMessageKey: false
+    });
+    await fixture.engine.startFlow({ definition: editDefinition, message: message('/event edit'), initialData });
+    for (let index = 0; index < 3; index++) await fixture.engine.handleFlowInput(message('1'), '1');
+    expect(fixture.session.stateJson.currentStepId).toBe('q-climbing-style');
+    expect(fixture.flowPrompts.at(-1)?.optionsJson).toEqual([
+      expect.objectContaining({ id: 'option-1', number: 1, label: 'Trad' }),
+      expect.objectContaining({ id: 'option-2', number: 2, label: 'Sport' }),
+      expect.objectContaining({ id: 'core-flow-control-back', number: 3, control: 'back' })
+    ]);
+    expect(fixture.menuOptions).toEqual([
+      expect.objectContaining({ optionNumber: 1, valueJson: 'trad' }),
+      expect.objectContaining({ optionNumber: 2, valueJson: 'sport' }),
+      expect.objectContaining({ optionNumber: 3, valueJson: { id: 'core-flow-control-back', control: 'back' } })
+    ]);
+    await fixture.engine.handleFlowInput(message('3'), '3');
+    expect(fixture.session.stateJson.currentStepId).toBe('q-climbing-startDate');
+    await fixture.engine.handleFlowInput(message('1'), '1');
+    expect(fixture.session.stateJson.currentStepId).toBe('q-climbing-style');
+    for (let index = 0; index < 4; index++) await fixture.engine.handleFlowInput(message('1'), '1');
+    expect(fixture.session.stateJson.currentStepId).toBe('confirm-climbing');
+    expect(fixture.flowPrompts.at(-1)?.optionsJson[0]).toMatchObject({ number: 1, label: 'Yes' });
+    await fixture.engine.handleFlowInput(message('1'), '1');
+    expect(fixture.session.status).toBe(FlowSessionStatus.COMPLETED);
+    expect(eventFlowAnswers({ state: fixture.session.stateJson } as never, profile, 'Europe/Lisbon')).toMatchObject({
+      spanKind: 'multi_day', answers: prefill.answers, endLocalDate: '2026-07-20', endLocalTime: '18:45'
     });
   });
 

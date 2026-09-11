@@ -1366,8 +1366,8 @@ function normalizeOptions(
       if (id !== FLOW_PROMPT_BACK_OPTION_ID) {
         throw new Error(`FlowPrompt Back controls must use option id ${FLOW_PROMPT_BACK_OPTION_ID}.`);
       }
-      if (index !== 0) {
-        throw new Error('FlowPrompt Back controls must be the first option.');
+      if (index !== 0 && index !== options.length - 1) {
+        throw new Error('FlowPrompt Back controls must be the first or last option.');
       }
       if (exclusive !== true || suppressLockNotice !== true) {
         throw new Error('FlowPrompt Back controls must be exclusive and suppress lock notices.');

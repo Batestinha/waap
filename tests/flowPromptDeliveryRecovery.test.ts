@@ -1142,8 +1142,14 @@ describe('FlowEngine active-step prompt delivery recovery', () => {
     expect(locked.prompt.status).toBe(FlowPromptStatus.CANCELLED);
   });
 
-  it('recovers a durable Back lock even when its business purpose is non-recoverable', async () => {
+  it.each(['first', 'last'] as const)('recovers a durable Back lock in the %s position even when its business purpose is non-recoverable', async (position) => {
     const locked = lockedBackChoiceFixture();
+    if (position === 'last') {
+      const options = locked.prompt.optionsJson;
+      locked.prompt.optionsJson = [...options].reverse().map((option, index) => ({ ...option, number: index + 1 }));
+      locked.lock.selectedOptions[0]!.number = 2;
+      locked.definition.steps.choice!.backOptionPosition = 'last';
+    }
     const transport = new IdempotencyCapturingTransport();
     const engine = new FlowEngine(
       transport,

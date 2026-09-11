@@ -1959,7 +1959,7 @@ export class FlowEngine {
       || prompt.status !== FlowPromptStatus.LOCKED
       || !prompt.deliveryCompletedAt
       || !deliveryKey
-      || !persistedPromptHasExactBackControl(prompt.optionsJson, prompt.lockedOptionIdsJson)
+      || !persistedPromptHasExactBackControl(prompt.optionsJson, prompt.lockedOptionIdsJson, lock.selectedOptions[0]?.number)
       || prompt.flowSessionId !== lock.flowSessionId
       || prompt.stepId !== lock.stepId
       || prompt.purpose !== lock.purpose
@@ -2241,24 +2241,17 @@ export class FlowEngine {
     client: Pick<PrismaClient, 'menuOption'> | Prisma.TransactionClient = this.db
   ): Promise<void> {
     await client.menuOption.deleteMany({ where: { flowSessionId } });
-    const backOption = step.kind === 'choice' && canNavigateBack(state)
-      ? [{
-          flowSessionId,
-          optionNumber: 1,
-          label: t('core.flow.backChoice'),
-          valueJson: {
-            id: FLOW_PROMPT_BACK_OPTION_ID,
-            control: 'back'
-          } as Prisma.InputJsonValue
-        }]
-      : [];
-    const businessOptions = (step.options ?? []).map((option, index) => ({
-      flowSessionId,
-      optionNumber: index + 1 + backOption.length,
-      label: option.label,
-      valueJson: option.value as Prisma.InputJsonValue
-    }));
-    const options = [...backOption, ...businessOptions];
+    const options = flowPromptOptionsForStep(step, state, t).map((option, index) => {
+      const value = option.id === FLOW_PROMPT_BACK_OPTION_ID
+        ? { id: FLOW_PROMPT_BACK_OPTION_ID, control: 'back' }
+        : step.options![businessFlowOptionIndex(option.id)!]!.value;
+      return {
+        flowSessionId,
+        optionNumber: index + 1,
+        label: option.label,
+        valueJson: value === null ? Prisma.JsonNull : value as Prisma.InputJsonValue
+      };
+    });
     if (options.length === 0) {
       return;
     }
@@ -3926,13 +3919,13 @@ function isBackControlOption(option: FlowPromptLock['selectedOptions'][number]):
     suppressLockNotice?: unknown;
   };
   return option.id === FLOW_PROMPT_BACK_OPTION_ID
-    && option.number === 1
+    && Number.isSafeInteger(option.number) && option.number > 0
     && control.control === 'back'
     && control.exclusive === true
     && control.suppressLockNotice === true;
 }
 
-function persistedPromptHasExactBackControl(options: unknown, lockedOptionIds: unknown): boolean {
+function persistedPromptHasExactBackControl(options: unknown, lockedOptionIds: unknown, selectedNumber: number | undefined): boolean {
   if (
     !Array.isArray(lockedOptionIds)
     || lockedOptionIds.length !== 1
@@ -3941,16 +3934,15 @@ function persistedPromptHasExactBackControl(options: unknown, lockedOptionIds: u
   ) {
     return false;
   }
-  const first = options[0];
-  if (!first || typeof first !== 'object' || Array.isArray(first)) {
-    return false;
-  }
-  const option = first as Record<string, unknown>;
-  return option.id === FLOW_PROMPT_BACK_OPTION_ID
-    && option.number === 1
-    && option.control === 'back'
-    && option.exclusive === true
-    && option.suppressLockNotice === true;
+  const controls = options.filter((option) => option && typeof option === 'object'
+    && !Array.isArray(option) && hasBackControlMarker(option));
+  if (controls.length !== 1) return false;
+  const option = controls[0];
+  const index = options.indexOf(option);
+  return (index === 0 || index === options.length - 1)
+    && option.number === index + 1
+    && option.number === selectedNumber
+    && isBackControlOption(option);
 }
 
 function flowPromptOptionsForStep(
@@ -3963,15 +3955,17 @@ function flowPromptOptionsForStep(
     label: option.label,
     ...(option.exclusive ? { exclusive: true as const } : {})
   }));
-  return canNavigateBack(state)
-    ? [{
-        id: FLOW_PROMPT_BACK_OPTION_ID,
-        label: t('core.flow.backChoice'),
-        control: 'back' as const,
-        exclusive: true as const,
-        suppressLockNotice: true as const
-      }, ...businessOptions]
-    : businessOptions;
+  if (step.kind !== 'choice' || !canNavigateBack(state)) return businessOptions;
+  const backOption = {
+    id: FLOW_PROMPT_BACK_OPTION_ID,
+    label: t('core.flow.backChoice'),
+    control: 'back' as const,
+    exclusive: true as const,
+    suppressLockNotice: true as const
+  };
+  return step.backOptionPosition === 'last'
+    ? [...businessOptions, backOption]
+    : [backOption, ...businessOptions];
 }
 
 function businessFlowOptionIndex(optionId: string): number | undefined {

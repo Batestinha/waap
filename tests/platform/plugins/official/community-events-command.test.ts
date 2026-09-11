@@ -4084,7 +4084,7 @@ describe('official.community-events command flow startup', () => {
           history: [],
           data: startInput.initialData
         };
-        for (const answer of ['1', 'Sintra', '2026-07-11', '09:30', 'Bouldering']) {
+        for (const answer of ['1', '1', '1', '1', '1']) {
           const resolution = resolveFlowStepInput(definition, state, answer);
           expect(resolution.status).toBe('continue');
           state = resolution.state;

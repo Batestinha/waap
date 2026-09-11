@@ -44,8 +44,8 @@ describe('Community Events duration-first editing', () => {
     };
 
     expect(state.currentStepId).toBe('event-span');
-    expect(definition.steps[state.currentStepId]?.prompt).toBe(t('official.community-events.flow.spanKind'));
-    answer(selectedSpan === 'multi_day' ? '2' : '1');
+    expect(definition.steps[state.currentStepId]?.prompt).toContain(t('official.community-events.flow.spanKind'));
+    answer(selectedSpan === storedSpan ? '1' : '2');
     expect(state.currentStepId).toBe('q-climbing-place');
     expect(definition.steps[state.currentStepId]?.promptForState?.(state)).toContain('Sintra');
     answer('Cascais');

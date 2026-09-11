@@ -59,9 +59,10 @@ describe('FlowPromptManager', () => {
     {
       options: [
         { id: 'continue', label: 'Continue' },
-        flowBackOption()
+        flowBackOption(),
+        { id: 'other', label: 'Other' }
       ],
-      error: 'FlowPrompt Back controls must be the first option.'
+      error: 'FlowPrompt Back controls must be the first or last option.'
     }
   ] as const)('rejects a non-canonical Back option: $error', async ({ options, error }) => {
     const fixture = createFlowPromptFixture();
