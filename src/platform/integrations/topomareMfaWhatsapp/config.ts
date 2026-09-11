@@ -50,7 +50,6 @@ export function topomareMfaWhatsappConfigFromAppConfig(
     | 'TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_SECRET_FILE'
     | 'PIWIGO_CALENDAR_PUBLICATION_SECRET_FILE'
     | 'SECRET_ENCRYPTION_KEY'
-    | 'VAULT_TOKEN'
     | 'topomareWabpGalleryServiceOidcClientSecret'
     | 'piwigoCalendarPublicationSecret'
     | 'topomareMfaWhatsappBearerToken'
@@ -109,7 +108,6 @@ export function topomareMfaWhatsappConfigFromAppConfig(
     config.topomareWabpGalleryServiceOidcClientSecret,
     config.piwigoCalendarPublicationSecret,
     config.SECRET_ENCRYPTION_KEY,
-    config.VAULT_TOKEN
   ].filter((value) => value !== '');
   if (
     secretsEqual(config.topomareMfaWhatsappBearerToken, config.topomareMfaWhatsappFingerprintKey)

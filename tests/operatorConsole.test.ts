@@ -133,15 +133,14 @@ describe('operator console', () => {
     expect(() => assertAllowedBind({ host: '0.0.0.0' })).not.toThrow();
   });
 
-  it('pins the canonical domain, exact Tailscale alternate, owner, and central projection', () => {
+  it('pins the canonical domain, owner, and central projection', () => {
     const config = loadOperatorConsoleConfig({ repoRoot: makeTempDir(), env: consoleEnv() });
 
     expect(config).toMatchObject({
       publicOrigin: TEST_CONSOLE_CANONICAL_ORIGIN,
-      tailscaleOrigin: TEST_CONSOLE_TAILSCALE_ORIGIN,
       ownerTopomareUserId: TEST_CONSOLE_OWNER_USER_ID,
       sessionProjectionUrl: OPERATOR_CONSOLE_SESSION_URL,
-      allowedOrigins: [TEST_CONSOLE_CANONICAL_ORIGIN, TEST_CONSOLE_TAILSCALE_ORIGIN]
+      allowedOrigins: [TEST_CONSOLE_CANONICAL_ORIGIN]
     });
     expect(() => loadOperatorConsoleConfig({
       repoRoot: makeTempDir(),
@@ -151,13 +150,7 @@ describe('operator console', () => {
       repoRoot: makeTempDir(),
       env: consoleEnv({ TOPOMARE_OPERATOR_CONSOLE_ORIGIN: 'http://wabp.topomare.de' })
     })).toThrow();
-    expect(() => loadOperatorConsoleConfig({
-      repoRoot: makeTempDir(),
-      env: consoleEnv({
-        TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN:
-          'http://wa-bot-operator-console.example.ts.net'
-      })
-    })).toThrow();
+
     for (const sessionUrl of [
       'https://topomare-central-api:3200/v1/integrations/operator-console/session',
       'http://topomare-central-api/v1/integrations/operator-console/session',
@@ -173,7 +166,7 @@ describe('operator console', () => {
     }
   });
 
-  it('accepts only centrally projected sessions on the two exact hosts', async () => {
+  it('accepts centrally projected sessions only on the canonical host', async () => {
     const repoRoot = makeTempDir();
     const config = loadOperatorConsoleConfig({ repoRoot, env: consoleEnv() });
     const server = createOperatorConsoleServer({
@@ -196,7 +189,7 @@ describe('operator console', () => {
     await server.close();
 
     expect(canonicalResponse.statusCode).toBe(200);
-    expect(tailscaleResponse.statusCode).toBe(200);
+    expect(tailscaleResponse.statusCode).toBe(400);
     expect(hostileResponse.statusCode).toBe(400);
     expect(hostileResponse.json()).toEqual({ error: 'Untrusted request host.' });
   });
@@ -219,20 +212,16 @@ describe('operator console', () => {
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).toEqual([
       'operator-overview',
       'operator-notifications',
-      'platform-remote-access',
-      'secret-resolution',
       'platform-language',
       'chat-archive',
       'whatsapp-accounts-providers',
       'group-control-traffic',
-      'group-control-governor-status',
       'container-runtime',
       'whatsapp-web',
       'scopes',
       'groups',
       'access-permissions',
       'plugin-catalog',
-      'plugin-sideload'
     ]);
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'operator-overview')).toMatchObject({
       title: 'Overview',
@@ -260,29 +249,14 @@ describe('operator console', () => {
       apiPath: '/api/v1/plugin-store',
       path: '/plugins/wabs',
       navGroup: { label: 'Platform' },
-      navSection: { id: 'platform-plugins', label: 'Plugins' }
+      order: 20
     });
     expect(manifest.modules.flatMap((module) => module.pages).flatMap((page) => page.navGroup ? [page.navGroup.label] : [])).not.toContain('Plugins');
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).not.toContain('plugin-management');
-    expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'platform-remote-access')).toMatchObject({
-      title: 'Tailscale / remote access',
-      renderer: 'remoteAccess',
-      navGroup: { label: 'Operator Console' }
-    });
-    expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'platform-remote-access')).not.toHaveProperty('navParentId');
+
+    expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'platform-remote-access')).toBeUndefined();
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).not.toContain('console-auth-token');
-    expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'secret-resolution')).toMatchObject({
-      title: 'Secret Resolution',
-      renderer: 'controls',
-      controlFilter: {
-        ids: expect.arrayContaining([
-          'bootstrap.SECRET_PROVIDER',
-          'bootstrap.SECRET_ENCRYPTION_KEY',
-          'bootstrap.VAULT_TOKEN'
-        ])
-      },
-      navGroup: { label: 'Operator Console' }
-    });
+
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'platform-language')).toMatchObject({
       title: 'Language',
       renderer: 'language',
@@ -295,10 +269,7 @@ describe('operator console', () => {
       navParentId: 'whatsapp-accounts-providers',
       navSection: { id: 'account-bot' }
     });
-    expect(manifest.modules.flatMap((module) => module.pages).filter((page) => page.navGroup?.label === 'Operator Console').map((page) => page.title)).toEqual([
-      'Tailscale / remote access',
-      'Secret Resolution'
-    ]);
+    expect(manifest.modules.flatMap((module) => module.pages).filter((page) => page.navGroup?.label === 'Operator Console').map((page) => page.title)).toEqual([]);
     expect(manifest.modules.flatMap((module) => module.pages).filter((page) => page.navGroup?.label === 'Platform').map((page) => page.title)).toEqual(expect.arrayContaining([
       'Bot containers',
       'WhatsApp Accounts & Providers',
@@ -313,8 +284,7 @@ describe('operator console', () => {
     expect(manifest.modules.flatMap((module) => module.pages).filter((page) => page.navParentId === 'whatsapp-accounts-providers').map((page) => page.title)).toEqual([
       'Language',
       'Chat Archive',
-      'Group Control Traffic',
-      'Group Control Status',
+      'Traffic policy',
       'Bot containers',
       'WhatsApp Web',
       'Scopes',
@@ -392,7 +362,7 @@ describe('operator console', () => {
       path: '/plugins/sideload',
       renderer: 'pluginSideload',
       navGroup: { label: 'Platform' },
-      navSection: { id: 'platform-plugins', label: 'Plugins' }
+      order: 20
     });
     expect(manifest.modules.find((module) => module.id === 'whatsapp-accounts-providers')?.actions).not.toEqual(expect.arrayContaining([
       expect.objectContaining({ id: 'whatsapp.pairing.request' }),
@@ -1525,42 +1495,13 @@ describe('operator console', () => {
     expect(accountRuntimes.containerRuntimeState).toHaveBeenCalledOnce();
   });
 
-  it('serves Tailscale access state and connect actions through the module route', async () => {
-    const repoRoot = makeTempDir();
-    const config = loadOperatorConsoleConfig({
-      repoRoot,
-      env: consoleEnv()
-    });
-    const tailscale = {
-      state: vi.fn(async () => ({ mode: 'compose-sidecar', serviceName: 'tailscale-operator-console', available: true })),
-      connect: vi.fn(async () => ({ ok: true, serving: true })),
-      disconnect: vi.fn(async () => ({ ok: true, serving: false })),
-      setStartOnBoot: vi.fn(async (enabled: boolean) => ({ ok: true, startOnBoot: enabled }))
-    };
-    const server = createOperatorConsoleServer({
-      config,
-      auth: testOperatorConsoleAuth(config),
-      registry: new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules()),
-      accountRuntimes: { launcherState: vi.fn() } as never,
-      operations: {} as never,
-      tailscale: tailscale as never
-    });
-
-    const headers = await authenticatedHeaders(server);
-    const [state, connect, startOnBoot] = await Promise.all([
-      server.inject({ method: 'GET', url: '/api/v1/platform-settings/tailscale-access', headers }),
-      server.inject({ method: 'POST', url: '/api/v1/platform-settings/tailscale-access/connect', payload: {}, headers }),
-      server.inject({ method: 'PATCH', url: '/api/v1/platform-settings/tailscale-access/start-on-boot', payload: { enabled: false }, headers })
-    ]);
+  it('does not expose retired remote-access or traffic-status APIs', async () => {
+    const config = loadOperatorConsoleConfig({ repoRoot: makeTempDir(), env: consoleEnv() });
+    const server = createOperatorConsoleServer({ config, auth: testOperatorConsoleAuth(config), registry: new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules()), accountRuntimes: {} as never, operations: {} as never });
+    for (const url of ['/api/v1/platform-settings/remote-access', '/api/v1/platform-settings/tailscale-access', '/api/v1/group-control-governor/status']) {
+      expect((await server.inject({ method: 'GET', url, headers: authenticatedRequestHeaders() })).statusCode).toBe(404);
+    }
     await server.close();
-
-    expect(state.statusCode).toBe(200);
-    expect(state.json()).toMatchObject({ serviceName: 'tailscale-operator-console', available: true });
-    expect(connect.statusCode).toBe(200);
-    expect(startOnBoot.statusCode).toBe(200);
-    expect(tailscale.state).toHaveBeenCalledOnce();
-    expect(tailscale.connect).toHaveBeenCalledOnce();
-    expect(tailscale.setStartOnBoot).toHaveBeenCalledWith(false);
   });
 
   it('serves WhatsApp connection status through the module route', async () => {
@@ -1870,7 +1811,7 @@ describe('operator console', () => {
       linkedMediaUrlForId?: ((mediaId: string) => string) | undefined;
     };
     expect(inline.disposition).toBe('inline');
-    expect(inlineInput.linkedMediaUrlForId?.('media / ?# ü')).toBe(
+    expect(inlineInput.linkedMediaUrlForId?.('media / ?# Ã¼')).toBe(
       '/api/v1/chat/archive/media/media%20%2F%20%3F%23%20%C3%BC/download?runtimeBindingId=binding+%2F+%3F%26&disposition=inline'
     );
     expect(exportChat.mock.calls[1]?.[0]).not.toHaveProperty('linkedMediaUrlForId');
@@ -2433,55 +2374,7 @@ describe('operator console', () => {
     expect(revokeSubowner).toHaveBeenNthCalledWith(2, 'identity-owner', 'd@c.us');
   });
 
-  it('saves bind settings without making central authorization mutable', async () => {
-    const repoRoot = makeTempDir();
-    writeFileSync(path.join(repoRoot, '.env'), 'OPERATOR_CONSOLE_HOST=127.0.0.1\nOPERATOR_CONSOLE_PORT=3100\n', 'utf8');
-    const config = loadOperatorConsoleConfig({
-      repoRoot,
-      env: consoleEnv()
-    });
-    const db = remoteAccessDb();
-    const registry = new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules());
-    const server = createOperatorConsoleServer({
-      config,
-      auth: testOperatorConsoleAuth(config),
-      registry,
-      accountRuntimes: new OperatorConsoleAccountRuntimeService(config, { db: db as never }),
-      operations: {} as never
-    });
 
-    const response = await server.inject({
-      method: 'POST',
-      url: '/api/v1/platform-settings/remote-access',
-      headers: await authenticatedHeaders(server),
-      payload: {
-        host: '100.94.230.31',
-        port: 3100,
-        allowBroadBind: false
-      }
-    });
-    await server.close();
-
-    expect(response.statusCode).toBe(200);
-    expect(response.json()).toMatchObject({
-      saved: {
-        host: '100.94.230.31',
-        port: 3100,
-        publicOrigin: TEST_CONSOLE_CANONICAL_ORIGIN,
-        tailscaleOrigin: '',
-        remoteEnabled: true,
-        requireAuth: true
-      },
-      restartRequired: true
-    });
-    expect(response.body).not.toContain('adminToken');
-    const envText = readFileSync(path.join(repoRoot, '.env'), 'utf8');
-    expect(envText).toContain('OPERATOR_CONSOLE_HOST=100.94.230.31');
-    expect(envText).not.toContain('OPERATOR_CONSOLE_REMOTE_ENABLED');
-    expect(envText).not.toContain('OPERATOR_CONSOLE_AUTH_REQUIRED');
-    expect(envText).not.toContain('OPERATOR_CONSOLE_OPEN_BROWSER');
-    expect(envText).not.toContain('OPERATOR_CONSOLE_ADMIN_TOKEN');
-  });
 
   it('restores runtime env files with live shared runtime infra instead of example placeholders', async () => {
     const repoRoot = makeTempDir();
@@ -3016,7 +2909,7 @@ describe('operator console', () => {
         findFirst: vi.fn(async () => ({ id: 'scope-1' }))
       },
       groupRegistry: {
-        findFirst: vi.fn(async () => ({ chatId: 'community@g.us', displayName: 'Topo & Maré' })),
+        findFirst: vi.fn(async () => ({ chatId: 'community@g.us', displayName: 'Topo & MarÃ©' })),
         findUnique: vi.fn(async () => ({ chatId: 'announce@g.us', displayName: 'Announcements' })),
         findMany: vi.fn(async () => [
           {
@@ -3765,7 +3658,7 @@ describe('operator console', () => {
     expect(app).toContain('inlineBuilderControlsFor');
     expect(app).toContain("stringValue(storage.path) !== 'enabled' || control.descriptor.ui.widget === 'builder'");
     expect(app).toContain('No UI controls are registered for this plugin scope.');
-    expect(scopesPage).toContain('props.scopeName} · {props.scopeId');
+    expect(scopesPage).toContain('props.scopeName} Â· {props.scopeId');
     expect(pluginsPage).not.toContain('OperatorControlBuilderHost');
     expect(pluginsPage).not.toContain('builderControlsFor');
     expect(pluginsPage).not.toContain('OPERATOR_CONTROL_BUILDERS');
@@ -3805,7 +3698,7 @@ describe('operator console', () => {
     expect(guidedBuilder).toContain('validateConditionalTemplateSyntax(props.value)');
     expect(guidedBuilder).toContain('templateValidationIssues(event.target.value, allowedTokens, active, templateActivation)');
     expect(guidedBuilder).toContain("activation !== 'when-condition-used'");
-    expect(guidedBuilder).toContain('No output — runtime rejects this result');
+    expect(guidedBuilder).toContain('No output â€” runtime rejects this result');
     expect(builderHost).toContain('conditionVariables={[...EVENT_SPAN_CONDITION_VARIABLES, ...variables]}');
     expect(builderHost).toContain('Response Classes');
     expect(builderHost).toContain('Poll Options');
@@ -4438,8 +4331,8 @@ describe('operator console', () => {
     expect(app).toContain("{ value: 'txt'");
     expect(app).toContain("{ value: 'json'");
     expect(app).toContain('Complete archive');
-    expect(app).toContain('Partial archive — keep newest');
-    expect(app).toContain('Partial archive — keep oldest');
+    expect(app).toContain('Partial archive â€” keep newest');
+    expect(app).toContain('Partial archive â€” keep oldest');
     expect(app).toContain("return 'truncate_oldest'");
     expect(app).toContain("return 'truncate_newest'");
     expect(app).toContain('aria-label="Download chat archive"');
@@ -4913,7 +4806,7 @@ describe('operator console', () => {
     expect(app).toContain('window.location.replace(centralLoginUrl(returnTo))');
     expect(app).toContain("new URLSearchParams(window.location.search).get('signedOut') === '1'");
     expect(app).toContain("redirectTo: '/login?signedOut=1'");
-    expect(app).toContain('Opening the secure Topomare session…');
+    expect(app).toContain('Opening the secure Topomare sessionâ€¦');
     expect(app).toContain('x-topomare-csrf');
     expect(app).not.toContain("'/api/v1/auth/session'");
     expect(app).toContain('BrowserRouter');
@@ -6851,7 +6744,6 @@ function appConfig(input: {
     piwigoCalendarPublicationSecret: input.piwigoCalendarPublicationSecret ?? '',
     APP_BASE_URL: 'http://localhost:3000',
     BOT_INTERNAL_ADMIN_TOKEN: '',
-    SECRET_PROVIDER: 'local',
     SECRET_ENCRYPTION_KEY: 'dev-only-change-me-secret-key-material'
   } as never;
 }

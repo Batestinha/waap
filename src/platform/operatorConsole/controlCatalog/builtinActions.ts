@@ -1,3 +1,4 @@
+import { TRAFFIC_PRESET_ACTION, TRAFFIC_PRESETS } from '../trafficPolicy';
 import { OPERATOR_CONSOLE_ACTIONS } from '../actionDefinitions';
 import { defineAction } from './define';
 import type { ActionDescriptor, ControlSchemaMetadata } from './types';
@@ -163,6 +164,13 @@ export const schemaBackedOperatorActions: ActionDescriptor[] = OPERATOR_CONSOLE_
 }));
 
 export const builtinActions: ActionDescriptor[] = [
+  defineAction({
+    id: TRAFFIC_PRESET_ACTION, label: 'Traffic preset', description: 'Apply all timing values of a traffic preset to the selected account.',
+    plane: 'db-runtime-setting', domain: 'whatsapp-accounts-providers', section: 'Traffic policy', order: 299,
+    visibility: 'host', ui: { widget: 'action' }, permission: 'bot.runtime.manage', dangerous: false,
+    inputSchema: { type: 'object', properties: { runtimeBindingId: { type: 'string', required: true }, presetId: { type: 'enum', required: true, enum: TRAFFIC_PRESETS.map(({ id, label }) => ({ value: id, label })) } } },
+    auditAction: 'operator_console.traffic.preset', relatedCommandIds: [], runtimeBridgeRequired: false
+  }),
   ...dockerLifecycleActions,
   ...schemaBackedOperatorActions
 ];

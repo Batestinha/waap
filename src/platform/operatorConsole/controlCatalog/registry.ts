@@ -1,3 +1,4 @@
+import { trafficPresetPolicy } from '../trafficPolicy';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { ConfigRestartRequirement, PluginInstallationStatus, Prisma, type PrismaClient } from '@prisma/client';
@@ -7,7 +8,7 @@ import type { OperatorConsoleCommandSummary, OperatorConsoleConfig } from '../ty
 import { composeEnvFileArgs, dockerComposeCommand } from '../processUtils';
 import { prisma } from '../../db/prisma';
 import { type AppConfig, loadConfig } from '../../config/runtimeConfig';
-import { validateRuntimeSettingValue } from '../../config/configModel';
+import { GROUP_CONTROL_GOVERNOR_SETTING_KEY, validateRuntimeSettingValue } from '../../config/configModel';
 import { BotSettingsService } from '../../settings';
 import { BUNDLED_OFFICIAL_PLUGIN_CONTROLS, OFFICIAL_CATALOG_PLUGIN_CONTROLS } from '../../../plugins/official';
 import { eventProfilePermission, parseEventsConfig } from '../../../plugins/official/community-events/config';
@@ -196,6 +197,15 @@ export class ControlCatalogService {
       changed: !isDeepStrictEqual(before, after),
       auditContext: controlAuditContext(descriptor, patch)
     };
+  }
+
+  async applyTrafficPreset(body: unknown): Promise<{ controls: ControlValueResponse[] }> {
+    const input = z.object({ runtimeBindingId: z.string().min(1), presetId: z.string().min(1) }).strict().parse(body);
+    const policy = trafficPresetPolicy(input.presetId);
+    const runtime = await this.runtimeControlContext(input);
+    await this.writeRuntimeSetting(runtime, GROUP_CONTROL_GOVERNOR_SETTING_KEY, () => ({ ...policy }));
+    const descriptors = this.staticControls.filter((control) => control.storage.kind === 'runtime-setting' && control.storage.key === GROUP_CONTROL_GOVERNOR_SETTING_KEY);
+    return { controls: await Promise.all(descriptors.map((descriptor) => this.readDescriptor(descriptor, input))) };
   }
 
   private async controlMutationState(
@@ -496,7 +506,7 @@ export class ControlCatalogService {
           command.familyKey,
           command.permission,
           command.dangerous ? 'dangerous' : ''
-        ].filter(Boolean).join(' · '),
+        ].filter(Boolean).join(' Â· '),
         searchText: [
           command.command,
           command.usage,
@@ -529,7 +539,7 @@ export class ControlCatalogService {
       .map(([familyKey, summary]) => ({
         value: familyKey,
         label: familyKey,
-        reference: `${summary.count} ${summary.count === 1 ? 'command' : 'commands'}${summary.dangerous ? ' · includes dangerous' : ''}`,
+        reference: `${summary.count} ${summary.count === 1 ? 'command' : 'commands'}${summary.dangerous ? ' Â· includes dangerous' : ''}`,
         searchText: familyKey
       }));
   }
@@ -639,14 +649,20 @@ export class ControlCatalogService {
     }
     const { key, path } = descriptor.storage;
     const runtime = await this.runtimeControlContext(context);
+    await this.writeRuntimeSetting(runtime, key, (current) => {
+      setPath(current, path, value);
+      return current;
+    });
+  }
+
+  private async writeRuntimeSetting(runtime: RuntimeControlContext, key: string, update: (current: Record<string, unknown>) => Record<string, unknown>): Promise<void> {
     const lockKey = `operator-console:runtime-setting:${runtime.whatsAppAccountId}:${key}`;
     await this.db.$transaction(async (tx) => {
       await tx.$executeRaw(
         Prisma.sql`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 6912473::bigint))`
       );
       const existing = await this.findRuntimeSetting(key, runtime.whatsAppAccountId, tx);
-      const nextRecord = { ...(isRecord(existing?.valueJson) ? existing.valueJson : {}) };
-      setPath(nextRecord, path, value);
+      const nextRecord = update({ ...(isRecord(existing?.valueJson) ? existing.valueJson : {}) });
       validateRuntimeSettingValue(key, nextRecord);
       await tx.runtimeSetting.upsert({
         where: {

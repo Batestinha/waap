@@ -1,7 +1,6 @@
 import type { ReactElement } from 'react';
 import { ArchivePage } from '../pages/archive/ArchivePage';
 import { AccessPage } from '../pages/access/AccessPage';
-import { PluginSideloadPage } from '../pages/developer/PluginSideloadPage';
 import { GroupsPage } from '../pages/groups/GroupsPage';
 import { NotificationCenterPage } from '../pages/notifications/NotificationCenterPage';
 import { OverviewPage } from '../pages/overview/OverviewPage';
@@ -10,7 +9,6 @@ import { PluginsPage } from '../pages/plugins/PluginsPage';
 import { ContainerRuntimePage } from '../pages/runtime/ContainerRuntimePage';
 import { ControlsPage } from '../pages/runtime/ControlsPage';
 import { LanguagePage } from '../pages/runtime/LanguagePage';
-import { RemoteAccessPage } from '../pages/runtime/RemoteAccessPage';
 import { ResourcePage } from '../pages/runtime/ResourcePage';
 import { WorkbenchPage } from '../pages/runtime/WorkbenchPage';
 import { WhatsAppAccountsProvidersPage } from '../pages/sessions/WhatsAppAccountsPage';
@@ -26,7 +24,6 @@ const PAGE_RENDERERS = {
   controls: (props) => <ControlsPage {...props} />,
   resource: (props) => <ResourcePage {...props} />,
   workbench: (props) => <WorkbenchPage {...props} />,
-  remoteAccess: (props) => <RemoteAccessPage {...props} />,
   whatsAppAccountsProviders: (props) => <WhatsAppAccountsProvidersPage {...props} />,
   containerRuntime: (props) => <ContainerRuntimePage {...props} />,
   groups: (props) => <GroupsPage {...props} />,
@@ -34,7 +31,6 @@ const PAGE_RENDERERS = {
   pluginCatalog: (props) => <PluginsPage {...props} mode="catalog" />,
   permissions: (props) => <AccessPage {...props} />,
   language: (props) => <LanguagePage {...props} />,
-  pluginSideload: (props) => <PluginSideloadPage {...props} />,
   chatArchive: (props) => <ArchivePage {...props} />,
   whatsAppWeb: (props) => <WhatsAppWebPage {...props} />
 } satisfies Record<OperatorConsolePageRenderer, OperatorPageRenderer>;

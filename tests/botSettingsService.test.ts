@@ -55,7 +55,6 @@ describe('BotSettingsService', () => {
     const db = settingsDb();
     const settings = new BotSettingsService(db as never);
     const config = {
-      SECRET_PROVIDER: 'local',
       SECRET_ENCRYPTION_KEY: 'test-secret-key-material'
     };
 

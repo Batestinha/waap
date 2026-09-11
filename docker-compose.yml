@@ -66,11 +66,7 @@ x-wa-bot-app: &wa-bot-app
     WORKSPACE_CONNECTOR_DELIVERY_POLL_ENABLED: ${WORKSPACE_CONNECTOR_DELIVERY_POLL_ENABLED:-false}
     BOT_INTERNAL_ADMIN_TOKEN: ${BOT_INTERNAL_ADMIN_TOKEN:-}
     BOT_INTERNAL_ADMIN_TOKEN_FILE: ${BOT_INTERNAL_ADMIN_TOKEN_FILE:-}
-    SECRET_PROVIDER: ${SECRET_PROVIDER:-local}
     SECRET_ENCRYPTION_KEY: ${SECRET_ENCRYPTION_KEY:-dev-only-change-me-secret-key-material}
-    VAULT_ADDR: ${VAULT_ADDR:-}
-    VAULT_TOKEN: ${VAULT_TOKEN:-}
-    VAULT_TRANSIT_KEY: ${VAULT_TRANSIT_KEY:-wa-bot}
     PLUGIN_OFFICIAL_REGISTRY_URL: ${PLUGIN_OFFICIAL_REGISTRY_URL:-file:///app/src/plugins/official-catalog/index.json}
     MEDIA_STORAGE_DIR: ${MEDIA_STORAGE_DIR:-/app/data/media-storage}
     PLUGIN_DATABASE_DIR: ${PLUGIN_DATABASE_DIR:-/app/data/plugin-databases}
@@ -273,11 +269,7 @@ services:
       WORKSPACE_CONNECTOR_DELIVERY_POLL_ENABLED: ${WORKSPACE_CONNECTOR_DELIVERY_POLL_ENABLED:-false}
       BOT_INTERNAL_ADMIN_TOKEN: ${BOT_INTERNAL_ADMIN_TOKEN:-}
       BOT_INTERNAL_ADMIN_TOKEN_FILE: ${BOT_INTERNAL_ADMIN_TOKEN_FILE:-}
-      SECRET_PROVIDER: ${SECRET_PROVIDER:-local}
       SECRET_ENCRYPTION_KEY: ${SECRET_ENCRYPTION_KEY:-dev-only-change-me-secret-key-material}
-      VAULT_ADDR: ${VAULT_ADDR:-}
-      VAULT_TOKEN: ${VAULT_TOKEN:-}
-      VAULT_TRANSIT_KEY: ${VAULT_TRANSIT_KEY:-wa-bot}
       PLUGIN_OFFICIAL_REGISTRY_URL: ${PLUGIN_OFFICIAL_REGISTRY_URL:-file:///app/src/plugins/official-catalog/index.json}
       PLUGIN_DATABASE_DIR: ${PLUGIN_DATABASE_DIR:-/app/data/plugin-databases}
       PLUGIN_DISABLE_OFFICIAL_REGISTRY: ${PLUGIN_DISABLE_OFFICIAL_REGISTRY:-false}
@@ -288,14 +280,11 @@ services:
       OPERATOR_CONSOLE_PORT: ${OPERATOR_CONSOLE_PORT:-3100}
       OPERATOR_CONSOLE_ALLOW_BROAD_BIND: ${OPERATOR_CONSOLE_ALLOW_BROAD_BIND:-true}
       TOPOMARE_OPERATOR_CONSOLE_ORIGIN: ${TOPOMARE_OPERATOR_CONSOLE_ORIGIN:-https://wabp.topomare.de}
-      TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN: ${TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN:-}
       TOPOMARE_OPERATOR_CONSOLE_OWNER_USER_ID: ${TOPOMARE_OPERATOR_CONSOLE_OWNER_USER_ID:?TOPOMARE_OPERATOR_CONSOLE_OWNER_USER_ID is required}
       TOPOMARE_OPERATOR_CONSOLE_SESSION_URL: ${TOPOMARE_OPERATOR_CONSOLE_SESSION_URL:?TOPOMARE_OPERATOR_CONSOLE_SESSION_URL is required}
       TOPOMARE_OPERATOR_CONSOLE_SESSION_TIMEOUT_MS: ${TOPOMARE_OPERATOR_CONSOLE_SESSION_TIMEOUT_MS:-3000}
       TOPOMARE_OPERATOR_CONSOLE_AUTH_BROKER_TIMEOUT_MS: ${TOPOMARE_OPERATOR_CONSOLE_AUTH_BROKER_TIMEOUT_MS:-15000}
       START_ON_OPERATOR_CONSOLE_BOOT: ${START_ON_OPERATOR_CONSOLE_BOOT:-false}
-      TAILSCALE_OPERATOR_START_ON_BOOT: ${TAILSCALE_OPERATOR_START_ON_BOOT:-false}
-      TAILSCALE_OPERATOR_RESTART_POLICY: ${TAILSCALE_OPERATOR_RESTART_POLICY:-no}
     ports:
       - "127.0.0.1:${OPERATOR_CONSOLE_PORT:-3100}:${OPERATOR_CONSOLE_PORT:-3100}"
     volumes:
@@ -308,7 +297,6 @@ services:
       - app-logs:/app/logs
       - app-tmp:/app/tmp
       - backups:/app/backups
-      - tailscale-state:/app/data/tailscale-state:ro
       - ${PIWIGO_WABP_CONFIG_DIR:?PIWIGO_WABP_CONFIG_DIR is required for Piwigo integration}:/run/piwigo-wabp:ro
     depends_on:
       postgres:
@@ -322,23 +310,6 @@ services:
     restart: unless-stopped
 
   # External calendar subscriptions have no runtime here pending a future scoped machine capability.
-  tailscale-operator-console:
-    image: docker.io/tailscale/tailscale@sha256:25cde9ad76020b0e29229136d0c38b5962e9a0e1774ffac9b0df68e4a37d6cf0
-    entrypoint: ["/usr/local/bin/tailscaled"]
-    command: ["--socket=/tmp/tailscaled.sock", "--statedir=/var/lib/tailscale", "--tun=userspace-networking"]
-    network_mode: "service:operator-console"
-    environment:
-      TS_AUTHKEY: ${TAILSCALE_AUTHKEY:-}
-      TS_STATE_DIR: /var/lib/tailscale
-      TS_HOSTNAME: ${TAILSCALE_OPERATOR_HOSTNAME:-wa-bot-operator-console}
-      TS_USERSPACE: ${TAILSCALE_USERSPACE:-true}
-      TS_ACCEPT_DNS: ${TAILSCALE_ACCEPT_DNS:-false}
-    volumes:
-      - tailscale-state:/var/lib/tailscale
-    depends_on:
-      - operator-console
-    restart: ${TAILSCALE_OPERATOR_RESTART_POLICY:-unless-stopped}
-
   worker:
     <<: *wa-bot-app
     group_add:
@@ -394,8 +365,6 @@ volumes:
     name: ${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}_piwigo-wabp-config
   runtime-config:
     name: ${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}_runtime-config
-  tailscale-state:
-    name: ${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}_tailscale-state
 
 networks:
   wabp-integration:

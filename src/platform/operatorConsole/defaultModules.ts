@@ -6,7 +6,7 @@ import { operatorConsoleOverview } from './overviewService';
 import { OperatorConsoleNotificationCenterService } from './notificationCenterService';
 import { ASSISTANT_MODEL_PROVIDERS, testAssistantModelProvider } from '../nlAssistant';
 import { chatArchiveHtmlContentSecurityPolicy } from '../chatArchive/chatArchiveHtmlEnhancement';
-import type { GroupControlGovernorStatus } from '../transport/groupControlGovernor';
+import { TRAFFIC_CONTROL_LAYOUT } from './trafficPolicy';
 
 const envFileParamsSchema = z.object({
   envFile: z.string().min(1)
@@ -74,9 +74,7 @@ const runtimeNamesBodySchema = z.object({
   whatsAppAccountDisplayName: z.string().trim().nullable().optional()
 });
 
-const tailscaleStartOnBootSchema = z.object({
-  enabled: z.boolean()
-});
+
 
 const pluginIdBodySchema = z.object({
   pluginId: z.string().min(1),
@@ -180,13 +178,11 @@ const assistantProviderTestSchema = z.object({
 });
 
 const NAV_GROUPS = {
-  operatorConsole: { id: 'operator-console', label: 'Operator Console', order: 10, icon: 'runtime' },
   platform: { id: 'platform', label: 'Platform', order: 20, icon: 'whatsapp' }
 } satisfies Record<string, OperatorConsoleNavGroup>;
 
 const NAV_SECTIONS = {
   accountBot: { id: 'account-bot', label: 'Bot', order: 40, icon: 'bot' },
-  platformPlugins: { id: 'platform-plugins', label: 'Plugins', order: 90, icon: 'plugins' }
 } satisfies Record<string, OperatorConsoleNavSection>;
 
 const WHATSAPP_ACCOUNTS_PROVIDERS_PAGE_ID = 'whatsapp-accounts-providers';
@@ -221,6 +217,7 @@ function overviewModule(): OperatorConsoleModule {
       pages: [
         {
           id: 'operator-overview',
+          routeAliases: [{ path: '/runtime/remote-access' }, { path: '/runtime/secrets' }],
           title: 'Overview',
           navLabel: 'Overview',
           description: 'Operational health, attention items, and next actions for the WhatsApp bot platform.',
@@ -240,6 +237,7 @@ function overviewModule(): OperatorConsoleModule {
           path: '/operator-console/notifications',
           apiPath: '/api/v1/operator-console/notifications',
           renderer: 'notifications',
+          rendererOptions: { preferencesApiPath: '/api/v1/operator-console/notifications/preferences', summaryApiPath: '/api/v1/operator-console/notifications/summary' },
           order: 2,
           refreshIntervalMs: 10000,
           mutation: 'none',
@@ -256,6 +254,8 @@ function overviewModule(): OperatorConsoleModule {
         accountRuntimes: deps.accountRuntimes,
         operations: deps.operations
       }));
+      server.get('/api/v1/operator-console/notifications/preferences', async () => notifications.preferences());
+      server.patch('/api/v1/operator-console/notifications/preferences', async (request) => notifications.updatePreferences(request.body ?? {}));
       server.get('/api/v1/operator-console/notifications/summary', async () => notifications.summary());
       server.get('/api/v1/operator-console/notifications', async (request) => notifications.list(request.query ?? {}));
       server.patch('/api/v1/operator-console/notifications/:id', async (request) => {
@@ -269,33 +269,6 @@ function overviewModule(): OperatorConsoleModule {
 
 function platformSettingsModule(): OperatorConsoleModule {
   const pages = [
-    {
-      id: 'platform-remote-access',
-      title: 'Tailscale / remote access',
-      description: 'Remote operator-console access and private Tailscale exposure.',
-      path: '/runtime/remote-access',
-      order: 10,
-      renderer: 'remoteAccess' as const,
-      navGroup: NAV_GROUPS.operatorConsole
-    },
-    {
-      id: 'secret-resolution',
-      title: 'Secret Resolution',
-      description: 'Secret provider and encryption bootstrap settings.',
-      path: '/runtime/secrets',
-      order: 30,
-      renderer: 'controls' as const,
-      navGroup: NAV_GROUPS.operatorConsole,
-      controlFilter: {
-        ids: [
-          'bootstrap.SECRET_PROVIDER',
-          'bootstrap.SECRET_ENCRYPTION_KEY',
-          'bootstrap.VAULT_ADDR',
-          'bootstrap.VAULT_TOKEN',
-          'bootstrap.VAULT_TRANSIT_KEY'
-        ]
-      }
-    },
     {
       id: 'platform-language',
       title: 'Language',
@@ -326,7 +299,7 @@ function platformSettingsModule(): OperatorConsoleModule {
     manifest: {
       id: 'platform-settings',
       title: 'Platform Settings',
-      description: 'Private remote access, language, and chat archive settings.',
+      description: 'Language and chat archive settings.',
       navOrder: 20,
       permissions: ['operator_console.read', 'bot.runtime.manage'],
       actions: [
@@ -350,7 +323,6 @@ function platformSettingsModule(): OperatorConsoleModule {
               }
             }
           : {}),
-        ...(page.controlFilter ? { controlFilter: page.controlFilter } : {}),
         order: page.order,
         navGroup: page.navGroup,
         ...(page.navParentId ? { navParentId: page.navParentId } : {}),
@@ -361,15 +333,6 @@ function platformSettingsModule(): OperatorConsoleModule {
       }))
     },
     registerRoutes(server, deps) {
-      server.get('/api/v1/platform-settings/remote-access', async () => deps.accountRuntimes.remoteAccessSettings());
-      server.post('/api/v1/platform-settings/remote-access', async (request) => deps.accountRuntimes.saveRemoteAccessSettings(request.body));
-      server.get('/api/v1/platform-settings/tailscale-access', async () => deps.tailscale.state());
-      server.post('/api/v1/platform-settings/tailscale-access/connect', async () => deps.tailscale.connect());
-      server.post('/api/v1/platform-settings/tailscale-access/disconnect', async () => deps.tailscale.disconnect());
-      server.patch('/api/v1/platform-settings/tailscale-access/start-on-boot', async (request) => {
-        const body = tailscaleStartOnBootSchema.parse(request.body ?? {});
-        return deps.tailscale.setStartOnBoot(body.enabled);
-      });
       server.get('/api/v1/language-packs/control-panel', async (request) => deps.operations.languagePackControlPanel(request.query ?? {}));
       server.get('/api/v1/language-packs/sources', async (request) => deps.operations.languagePackSources(request.query ?? {}));
       server.get('/api/v1/language-packs', async (request) => deps.operations.languagePacks(request.query ?? {}));
@@ -612,13 +575,15 @@ function whatsAppAccountsProvidersModule(): OperatorConsoleModule {
         },
         {
           id: 'group-control-traffic',
-          title: 'Group Control Traffic',
+          title: 'Traffic policy',
           navLabel: 'Traffic policy',
           description: 'Tune account-wide pacing and adaptive cooldowns for WhatsApp group and community controls.',
           path: '/platform/whatsapp-accounts-providers/group-control-traffic',
           apiPath: '/api/v1/operator-console/controls',
           renderer: 'controls',
           controlFilter: { domains: ['whatsapp-accounts-providers'] },
+          rendererOptions: TRAFFIC_CONTROL_LAYOUT,
+          routeAliases: [{ path: '/platform/whatsapp-accounts-providers/group-control-status' }],
           order: 31,
           navGroup: NAV_GROUPS.platform,
           navParentId: WHATSAPP_ACCOUNTS_PROVIDERS_PAGE_ID,
@@ -627,29 +592,6 @@ function whatsAppAccountsProvidersModule(): OperatorConsoleModule {
           mutation: 'durable',
           permission: 'bot.runtime.manage'
         },
-        {
-          id: 'group-control-governor-status',
-          title: 'Group Control Status',
-          navLabel: 'Traffic status',
-          description: 'Inspect the selected account runtime queue, provider cooldown, persistence health, and counters.',
-          path: '/platform/whatsapp-accounts-providers/group-control-status',
-          apiPath: '/api/v1/group-control-governor/status',
-          renderer: 'workbench',
-          rendererOptions: {
-            sections: [
-              { kind: 'resource', title: 'Account runtime', valuePath: 'account' },
-              { kind: 'resource', title: 'Group-control governor', valuePath: 'governor' }
-            ]
-          },
-          order: 32,
-          navGroup: NAV_GROUPS.platform,
-          navParentId: WHATSAPP_ACCOUNTS_PROVIDERS_PAGE_ID,
-          navSection: NAV_SECTIONS.accountBot,
-          runtimeContext: 'single-required',
-          refreshIntervalMs: 5000,
-          mutation: 'none',
-          permission: 'operator_console.read'
-        }
       ]
     },
     registerRoutes(server, deps) {
@@ -666,31 +608,6 @@ function whatsAppAccountsProvidersModule(): OperatorConsoleModule {
         return deps.operations.saveProviderMethodPolicy(whatsAppAccountId, request.body ?? {});
       });
       server.get('/api/v1/accounts', async () => deps.accountRuntimes.launcherState());
-      server.get('/api/v1/group-control-governor/status', async (request) => {
-        const { runtimeBindingId } = runtimeBindingQuerySchema.parse(request.query ?? {});
-        const [runtime] = await deps.accountRuntimes.runtimeStatesForRuntimeBindings([runtimeBindingId]);
-        if (!runtime) {
-          throw Object.assign(new Error(`Unknown bot runtime binding ${runtimeBindingId}.`), { statusCode: 404 });
-        }
-        const connection = await deps.accountRuntimes.whatsappConnectionStatus(runtime.envFile);
-        return {
-          account: {
-            label: runtime.runtimeBindingDisplayName
-              ?? runtime.whatsAppAccountDisplayName
-              ?? runtime.whatsAppAccountFormattedPhoneNumber
-              ?? runtime.whatsAppAccountWid
-              ?? runtime.runtimeBindingId,
-            runtimeBindingId: runtime.runtimeBindingId,
-            whatsAppAccountId: runtime.whatsAppAccountId,
-            envFile: runtime.envFile,
-            connectionState: connection.runtimeStatus?.state ?? 'unavailable'
-          },
-          governor: groupControlGovernorWorkbenchStatus(
-            connection.runtimeStatus?.transport.groupControlGovernor,
-            connection.runtimeStatusError
-          )
-        };
-      });
       server.delete('/api/v1/whatsapp-accounts/:whatsAppAccountId', async (request) => {
         const { whatsAppAccountId } = whatsAppAccountIdParamsSchema.parse(request.params);
         const providerLogout = await deps.whatsappLinks.unlinkAccountProvidersForDeletion(whatsAppAccountId, request.body);
@@ -840,50 +757,6 @@ function whatsAppAccountsProvidersModule(): OperatorConsoleModule {
       });
     }
   };
-}
-
-function groupControlGovernorWorkbenchStatus(
-  governor: GroupControlGovernorStatus | undefined,
-  runtimeStatusError: { kind: string; message: string } | null
-): Record<string, unknown> {
-  if (!governor) {
-    return {
-      state: 'unavailable',
-      message: runtimeStatusError?.message ?? 'The selected bot runtime has not reported group-control governor status.'
-    };
-  }
-  const nowMs = Date.now();
-  const coolingDown = (governor.cooldown?.untilMs ?? 0) > nowMs;
-  return {
-    state: governor.closed
-      ? 'closed'
-      : coolingDown
-        ? 'cooldown'
-        : governor.inFlight
-          ? 'active'
-          : governor.waiting
-            ? 'waiting'
-            : 'ready',
-    queue: governor.queued,
-    currentOperation: governor.inFlight ?? governor.waiting ?? null,
-    nextDispatchAt: timestampIso(governor.nextDispatchAtMs),
-    providerCooldown: governor.cooldown ? {
-      active: coolingDown,
-      until: timestampIso(governor.cooldown.untilMs),
-      strikeCount: governor.cooldown.strikeCount,
-      lastRateLimitAt: timestampIso(governor.cooldown.lastRateLimitAtMs)
-    } : null,
-    cooldownPersistence: governor.cooldownPersistence,
-    counters: governor.counters
-  };
-}
-
-function timestampIso(value: number | undefined): string | null {
-  if (value === undefined || !Number.isSafeInteger(value) || value < 0) {
-    return null;
-  }
-  const date = new Date(value);
-  return Number.isFinite(date.getTime()) ? date.toISOString() : null;
 }
 
 function accessPermissionsModule(): OperatorConsoleModule {
@@ -1121,28 +994,14 @@ function pluginsModule(): OperatorConsoleModule {
           path: '/plugins/wabs',
           apiPath: '/api/v1/plugin-store',
           renderer: 'pluginCatalog',
-          order: 90,
+          order: 20,
           navGroup: NAV_GROUPS.platform,
-          navSection: NAV_SECTIONS.platformPlugins,
+          rendererOptions: { sideload: { apiPath: '/api/v1/plugins/sideload', label: 'Sideload', permission: 'plugin.install', queryKey: 'sideload' } },
+          routeAliases: [{ path: '/plugins/sideload', search: '?sideload=1' }],
           refreshIntervalMs: 5000,
           mutation: 'durable',
           permission: 'plugin.inspect'
         },
-        {
-          id: 'plugin-sideload',
-          title: 'Plugin Sideload',
-          navLabel: 'Sideload',
-          description: 'Install a plugin package from an explicit source for development or controlled operations.',
-          path: '/plugins/sideload',
-          apiPath: '/api/v1/plugin-store',
-          renderer: 'pluginSideload',
-          order: 95,
-          navGroup: NAV_GROUPS.platform,
-          navSection: NAV_SECTIONS.platformPlugins,
-          mutation: 'durable',
-          dangerous: true,
-          permission: 'plugin.install'
-        }
       ]
     },
     registerRoutes(server, deps) {

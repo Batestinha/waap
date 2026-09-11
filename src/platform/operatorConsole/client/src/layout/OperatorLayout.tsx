@@ -173,11 +173,10 @@ function groupChildren(
   );
   const directPages = groupPages.filter((page) => !page.navParentId && !page.navSection && !parentPageIds.has(page.id));
   return [
-    ...parentPages.map((page) => ({
+    ...[...parentPages, ...directPages].sort(pageSort).map((page) => parentPageIds.has(page.id) ? ({
       ...parentPageMenuItem(page, navigateToPage),
       children: parentChildren(groupId, page.id, groupPages, runtimeContext)
-    })),
-    ...directPages.map(pageMenuItem),
+    }) : pageMenuItem(page)),
     ...sections.map((section) => sectionMenuItem(groupId, section, groupPages, runtimeContext))
   ] as NonNullable<MenuProps['items']>;
 }

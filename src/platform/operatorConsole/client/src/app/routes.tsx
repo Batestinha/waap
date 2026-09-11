@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react';
 import { Result } from 'antd';
-import { useLocation } from 'react-router-dom';
+import { Navigate, useLocation } from 'react-router-dom';
 import type { OperatorConsoleActionDescriptor, OperatorConsoleManifest, OperatorConsolePageDescriptor, RuntimeContextSelection } from '../types';
 import { pageIdForPath } from './paths';
 import { renderOperatorConsolePage } from './pageRenderers';
@@ -22,6 +22,9 @@ export function PageRouter(props: {
   onAuthLost: () => void;
 }): ReactElement {
   const location = useLocation();
+  const redirect = props.pages.flatMap((page) => (page.routeAliases ?? []).map((alias) => ({ page, alias })))
+    .find(({ alias }) => alias.path === location.pathname.replace(/\/+$/, ''));
+  if (redirect) return <Navigate replace to={redirect.page.path + (redirect.alias.search ?? location.search)} />;
   const pageId = pageIdForPath(location.pathname, props.pages);
   const page = props.pages.find((candidate) => candidate.id === pageId)
     ?? props.pages[0];

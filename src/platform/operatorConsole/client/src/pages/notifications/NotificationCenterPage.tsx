@@ -1,10 +1,12 @@
 import type { ReactElement } from 'react';
-import { useMemo, useState } from 'react';
-import { App, Button, Empty, Input, Select, Segmented, Space, Tag, Typography } from 'antd';
-import { Eye, RefreshCw, RotateCw, Search, Trash2 } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Alert, App, Button, Drawer, Empty, Input, Select, Segmented, Space, Tag, Typography } from 'antd';
+import { Eye, RefreshCw, RotateCw, Search, Settings, Trash2 } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
-import { usePageData } from '../../app/hooks';
-import { api, errorMessage } from '../../api/client';
+import { NOTIFICATIONS_CHANGED, notificationsChanged } from '../../api/notificationEvents';
+import { NotificationPreferences } from './NotificationPreferences';
+import type { AsyncState } from '../../components/AsyncState';
+import { ApiError, api, errorMessage } from '../../api/client';
 import { AsyncBoundary } from '../../components/AsyncState';
 import { OperatorConsoleActions } from '../../components/OperatorConsoleActions';
 import { StatusTag } from '../../components/StatusTag';
@@ -50,12 +52,14 @@ export function NotificationCenterPage(props: RoutedPageProps): ReactElement {
     domain,
     q: query
   }), [props.page.apiPath, status, severity, domain, query]);
-  const state = usePageData<OperatorConsoleNotificationListResponse>(path, props.refreshKey, props.onAuthLost);
+  const state = useNotificationPages(path, props.refreshKey, props.onAuthLost);
   return (
     <AsyncBoundary state={state}>
       {(data) => (
         <NotificationCenterContent
           data={data}
+          preferencesApiPath={String(props.page.rendererOptions?.preferencesApiPath ?? '')}
+          loadMore={state.loadMore}
           status={status}
           setStatus={setStatus}
           severity={severity}
@@ -66,7 +70,6 @@ export function NotificationCenterPage(props: RoutedPageProps): ReactElement {
           setQuery={setQuery}
           reload={() => {
             state.reload();
-            void props.runtimeContext.reload();
           }}
         />
       )}
@@ -76,6 +79,8 @@ export function NotificationCenterPage(props: RoutedPageProps): ReactElement {
 
 function NotificationCenterContent(props: {
   data: OperatorConsoleNotificationListResponse;
+  preferencesApiPath: string;
+  loadMore: () => void;
   status: OperatorConsoleNotificationStatus;
   setStatus: (status: OperatorConsoleNotificationStatus) => void;
   severity: OperatorConsoleNotificationSeverity | undefined;
@@ -87,10 +92,11 @@ function NotificationCenterContent(props: {
   reload: () => void;
 }): ReactElement {
   const { message } = App.useApp();
+  const [preferencesOpen, setPreferencesOpen] = useState(false);
   const markAllRead = async () => {
     try {
       await api('/api/v1/operator-console/notifications/read-all', { method: 'POST', bodyJson: {} });
-      message.success('Notifications marked read.');
+      notificationsChanged();
       props.reload();
     } catch (error) {
       message.error(errorMessage(error));
@@ -98,6 +104,7 @@ function NotificationCenterContent(props: {
   };
   return (
     <Space direction="vertical" size="large" className="full-width notification-center-page">
+      {props.data.summary.collection?.stale ? <Alert type="warning" showIcon message="Notification sources are delayed" description={props.data.summary.collection.message} /> : null}
       <div className="notification-toolbar">
         <Space wrap size="small">
           <StatusTag value={`${props.data.summary.unread} unread`} positive={['0 unread']} negative={props.data.summary.unread ? [`${props.data.summary.unread} unread`] : []} />
@@ -106,6 +113,7 @@ function NotificationCenterContent(props: {
           <Typography.Text type="secondary">Updated {formatTimestamp(props.data.generatedAt)}</Typography.Text>
         </Space>
         <Space wrap size="small" className="notification-toolbar-actions">
+          {props.preferencesApiPath ? <Button icon={<Settings size={15} />} onClick={() => setPreferencesOpen(true)}>Notification settings</Button> : null}
           <Button icon={<Eye size={15} />} onClick={() => void markAllRead()} disabled={!props.data.summary.unread}>Mark all read</Button>
           <Button icon={<RefreshCw size={15} />} onClick={props.reload}>Refresh</Button>
         </Space>
@@ -142,6 +150,10 @@ function NotificationCenterContent(props: {
         />
       </div>
       <NotificationList notifications={props.data.notifications} reload={props.reload} />
+      {props.data.nextCursor ? <Button onClick={props.loadMore}>Load more</Button> : null}
+      <Drawer title="Notification settings" open={preferencesOpen} onClose={() => setPreferencesOpen(false)} width={560} destroyOnClose>
+        <NotificationPreferences apiPath={props.preferencesApiPath} />
+      </Drawer>
     </Space>
   );
 }
@@ -161,13 +173,13 @@ function NotificationList(props: { notifications: OperatorConsoleNotification[];
 
 function NotificationItem(props: { notification: OperatorConsoleNotification; reload: () => void }): ReactElement {
   const { message } = App.useApp();
-  const update = async (body: Record<string, unknown>, success: string) => {
+  const update = async (body: Record<string, unknown>, _success: string) => {
     try {
       await api(`/api/v1/operator-console/notifications/${encodeURIComponent(props.notification.id)}`, {
         method: 'PATCH',
         bodyJson: body
       });
-      message.success(success);
+      notificationsChanged();
       props.reload();
     } catch (error) {
       message.error(errorMessage(error));
@@ -186,6 +198,8 @@ function NotificationItem(props: { notification: OperatorConsoleNotification; re
           {props.notification.primaryLabel ? <Typography.Text strong>{props.notification.primaryLabel}</Typography.Text> : null}
         </Space>
         <Typography.Title level={4}>{props.notification.title}</Typography.Title>
+        {props.notification.occurrenceCount > 1 ? <Tag>{props.notification.occurrenceCount} occurrences</Tag> : null}
+        {props.notification.archivedAt ? <Tag>Archived</Tag> : null}
         <Typography.Paragraph type="secondary">{props.notification.detail}</Typography.Paragraph>
         <Space size={[4, 4]} wrap>
           <Typography.Text type="secondary">{formatTimestamp(props.notification.occurredAt)}</Typography.Text>
@@ -242,4 +256,36 @@ function formatTimestamp(value: string): string {
     return value;
   }
   return date.toLocaleString();
+}
+
+function useNotificationPages(path: string, refreshKey: number, onAuthLost: () => void): AsyncState<OperatorConsoleNotificationListResponse> & { loadMore: () => void } {
+  const [pagination, setPagination] = useState({ path, count: 1 });
+  const count = pagination.path === path ? pagination.count : 1;
+  const [data, setData] = useState<OperatorConsoleNotificationListResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [localRefresh, setLocalRefresh] = useState(0);
+  const reload = useCallback(() => setLocalRefresh((value) => value + 1), []);
+  useEffect(() => { window.addEventListener(NOTIFICATIONS_CHANGED, reload); return () => window.removeEventListener(NOTIFICATIONS_CHANGED, reload); }, [reload]);
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true); setError('');
+    void (async () => {
+      const rows = new Map<string, OperatorConsoleNotification>();
+      let response: OperatorConsoleNotificationListResponse | null = null;
+      let cursor: string | null = null;
+      for (let page = 0; page < count; page++) {
+        response = await api<OperatorConsoleNotificationListResponse>(path + (cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''));
+        response.notifications.forEach((notification) => rows.set(notification.id, notification));
+        cursor = response.nextCursor;
+        if (!cursor || cancelled) break;
+      }
+      if (!cancelled && response) setData({ ...response, notifications: [...rows.values()] });
+    })().catch((reason) => {
+      if (reason instanceof ApiError && reason.status === 401) onAuthLost();
+      if (!cancelled) setError(errorMessage(reason));
+    }).finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+  }, [path, count, refreshKey, localRefresh, onAuthLost]);
+  return { data, loading, error, reload, loadMore: () => setPagination({ path, count: count + 1 }) };
 }

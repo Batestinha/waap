@@ -78,8 +78,8 @@ describe('operator-console central authorization boundary', () => {
         return;
       }
       if (target.pathname === '/v1/integrations/operator-console/session') {
-        const origin = request.headers.host === new URL(tailscaleOrigin).host
-          ? tailscaleOrigin
+        const origin = request.headers.host === new URL(canonicalOrigin).host
+          ? canonicalOrigin
           : canonicalOrigin;
         const body = JSON.stringify(projectionPayload(origin));
         response.writeHead(200, {
@@ -111,13 +111,13 @@ describe('operator-console central authorization boundary', () => {
     wireAgent.createConnection = () => connect({ host: '127.0.0.1', port: address.port });
     const wireFetch = createOperatorConsoleCentralFetch({ agent: wireAgent });
     const server = testServer(testConfig(), wireFetch);
-    const host = new URL(tailscaleOrigin).host;
+    const host = new URL(canonicalOrigin).host;
 
     try {
       const login = await server.inject({
         method: 'GET',
         url: '/api/v1/auth/login?returnTo=%2Fruntime',
-        headers: { host, origin: tailscaleOrigin, 'sec-fetch-site': 'same-origin' }
+        headers: { host, origin: canonicalOrigin, 'sec-fetch-site': 'same-origin' }
       });
       const callback = await server.inject({
         method: 'GET',
@@ -133,12 +133,12 @@ describe('operator-console central authorization boundary', () => {
       const session = await server.inject({
         method: 'GET',
         url: '/api/v1/operator-console/session',
-        headers: authenticatedHeaders(tailscaleOrigin)
+        headers: authenticatedHeaders(canonicalOrigin)
       });
       const logout = await server.inject({
         method: 'POST',
         url: '/api/v1/auth/logout',
-        headers: authenticatedHeaders(tailscaleOrigin)
+        headers: authenticatedHeaders(canonicalOrigin)
       });
 
       expect(observed.map(({ method, url }) => `${method} ${url}`)).toEqual([
@@ -153,13 +153,13 @@ describe('operator-console central authorization boundary', () => {
       expect(observed[2]?.cookie).toBe(`__Host-topomare-session=${sessionToken}`);
       expect(observed[3]).toMatchObject({
         cookie: `__Host-topomare-session=${sessionToken}; __Host-topomare-csrf=${csrfToken}`,
-        origin: tailscaleOrigin,
+        origin: canonicalOrigin,
         csrf: csrfToken
       });
       expect([login.statusCode, callback.statusCode, session.statusCode, logout.statusCode])
         .toEqual([302, 302, 200, 204]);
       expect(session.json()).toMatchObject({
-        origin: tailscaleOrigin,
+        origin: canonicalOrigin,
         topomareUserId: ownerUserId
       });
     } finally {
@@ -305,7 +305,7 @@ describe('operator-console central authorization boundary', () => {
     expect(maximumActiveReads).toBe(4);
   });
 
-  it('trusts only the exact Tailscale origin when the production bypass is explicit', async () => {
+  it('rejects the retired alternate even when legacy bypass variables are present', async () => {
     const config = loadOperatorConsoleConfig({
       repoRoot: process.cwd(),
       env: {
@@ -341,18 +341,14 @@ describe('operator-console central authorization boundary', () => {
     });
     await server.close();
 
-    expect(tailscaleSession.statusCode).toBe(200);
-    expect(tailscaleSession.json()).toMatchObject({
-      origin: tailscaleOrigin,
-      topomareUserId: ownerUserId,
-      permissions: { launch: true, full: true }
-    });
-    expect(tailscaleMutation.statusCode).toBe(200);
+    expect(tailscaleSession.statusCode).toBe(400);
+
+    expect(tailscaleMutation.statusCode).toBe(400);
     expect(canonicalSession.statusCode).toBe(401);
     expect(centralFetch).not.toHaveBeenCalled();
   });
 
-  it.each([canonicalOrigin, tailscaleOrigin])(
+  it.each([canonicalOrigin])(
     'brokers the complete central browser flow on %s without a domain gateway',
     async (origin) => {
       const host = new URL(origin).host;

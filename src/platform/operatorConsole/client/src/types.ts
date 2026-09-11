@@ -11,6 +11,7 @@ import type {
   OperatorConsoleNotificationSeverity,
   OperatorConsoleNotificationStatus,
   OperatorConsoleNotificationSummary,
+  NotificationPreferencesResponse,
   OperatorConsoleOverviewAction,
   OperatorConsoleOverviewActionIcon,
   OperatorConsoleOverviewAuditEvent,
@@ -54,6 +55,7 @@ export type {
   OperatorConsoleNotificationSeverity,
   OperatorConsoleNotificationStatus,
   OperatorConsoleNotificationSummary,
+  NotificationPreferencesResponse,
   OperatorConsoleOverviewAction,
   OperatorConsoleOverviewActionIcon,
   OperatorConsoleOverviewAuditEvent,
@@ -499,43 +501,6 @@ export interface TransportStatusSnapshot {
   fallbackActive: boolean;
   fallbackReason?: string;
   components: TransportProviderStatus[];
-  groupControlGovernor?: GroupControlGovernorStatus;
-}
-
-export interface RemoteAccessState {
-  envFile: string;
-  envPath: string;
-  effective: RemoteAccessView;
-  saved: RemoteAccessView;
-  restartRequired: boolean;
-}
-
-export interface RemoteAccessView {
-  host: string;
-  port: number;
-  publicOrigin: string;
-  tailscaleOrigin: string;
-  remoteEnabled: boolean;
-  requireAuth: boolean;
-  allowBroadBind: boolean;
-}
-
-export interface TailscaleAccessState {
-  mode: string;
-  serviceName: string;
-  available: boolean;
-  running: boolean;
-  startOnBoot: boolean;
-  loggedIn: boolean;
-  serving: boolean;
-  loginUrl: string | null;
-  url: string | null;
-  tailscaleIp: string | null;
-  dnsName: string | null;
-  publicOrigin: string | null;
-  message: string | null;
-  lastError: string | null;
-  logs: string;
 }
 
 export interface WhatsappConnectionState {

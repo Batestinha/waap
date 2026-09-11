@@ -1,14 +1,12 @@
+import type { NotificationCategory, NotificationPreferencesResponse } from './notificationPolicy';
+export type { NotificationCategory, NotificationPreferencesResponse } from './notificationPolicy';
 import type { ControlSchemaMetadata } from './controlCatalog/types';
-import type { GroupControlGovernorStatus } from '../transport/groupControlGovernor';
 
-export type { GroupControlGovernorStatus } from '../transport/groupControlGovernor';
 
 export interface OperatorConsoleConfig {
   host: string;
   port: number;
   publicOrigin: string;
-  tailscaleOrigin: string;
-  tailscaleTrustedNetworkBypass: boolean;
   ownerTopomareUserId: string;
   sessionProjectionUrl: string;
   sessionProjectionTimeoutMs: number;
@@ -407,7 +405,6 @@ export interface TransportStatusSnapshot {
   fallbackActive: boolean;
   fallbackReason?: string | undefined;
   components: TransportProviderStatus[];
-  groupControlGovernor?: GroupControlGovernorStatus | undefined;
 }
 
 export interface PluginRuntimeActivationSnapshot {
@@ -458,42 +455,6 @@ export interface WhatsappConnectionState {
   bridge: RuntimeBridgeStatus;
   runtimeStatus: BotRuntimeConnectionStatus | null;
   runtimeStatusError: { kind: string; message: string } | null;
-}
-
-export interface RemoteAccessConfigView {
-  host: string;
-  port: number;
-  publicOrigin: string;
-  tailscaleOrigin: string;
-  remoteEnabled: boolean;
-  requireAuth: boolean;
-  allowBroadBind: boolean;
-}
-
-export interface RemoteAccessSettingsState {
-  envFile: string;
-  envPath: string;
-  effective: RemoteAccessConfigView;
-  saved: RemoteAccessConfigView;
-  restartRequired: boolean;
-}
-
-export interface TailscaleAccessState {
-  mode: 'compose-sidecar';
-  serviceName: string;
-  available: boolean;
-  running: boolean;
-  startOnBoot: boolean;
-  loggedIn: boolean;
-  serving: boolean;
-  loginUrl: string | null;
-  url: string | null;
-  tailscaleIp: string | null;
-  dnsName: string | null;
-  publicOrigin: string | null;
-  message: string | null;
-  lastError: string | null;
-  logs: string;
 }
 
 export type OperatorConsoleDatabaseStatus =
@@ -642,6 +603,10 @@ export type OperatorConsoleNotificationDomain = OperatorConsoleOverviewIncident[
 export type OperatorConsoleNotificationStatus = 'active' | 'unread' | 'read' | 'dismissed' | 'resolved' | 'all';
 
 export interface OperatorConsoleNotification {
+  category: NotificationCategory;
+  occurrenceCount: number;
+  lastOccurredAt: string;
+  archivedAt: string | null;
   id: string;
   sourceKind: string;
   sourceId: string;
@@ -669,6 +634,7 @@ export interface OperatorConsoleNotificationListResponse {
 }
 
 export interface OperatorConsoleNotificationSummary {
+  collection?: { lastSuccessAt: string | null; stale: boolean; message: string | null } | undefined;
   generatedAt: string;
   active: number;
   unread: number;
@@ -764,6 +730,7 @@ export interface OperatorConsolePageDescriptor {
   navLabel: string;
   description: string;
   path: string;
+  routeAliases?: Array<{ path: string; search?: string }> | undefined;
   apiPath: string;
   renderer: OperatorConsolePageRenderer;
   rendererOptions?: Record<string, unknown> | undefined;
@@ -809,7 +776,6 @@ export type OperatorConsolePageRenderer =
   | 'controls'
   | 'resource'
   | 'workbench'
-  | 'remoteAccess'
   | 'whatsAppAccountsProviders'
   | 'containerRuntime'
   | 'groups'
@@ -817,6 +783,5 @@ export type OperatorConsolePageRenderer =
   | 'pluginCatalog'
   | 'permissions'
   | 'language'
-  | 'pluginSideload'
   | 'chatArchive'
   | 'whatsAppWeb';

@@ -428,7 +428,6 @@ class TransportRouterCore {
       ...(activeProvider ? { activeProviderId: activeProvider.providerId } : {}),
       fallbackActive: false,
       components,
-      groupControlGovernor: this.groupControlGovernor.status()
     };
   }
 

@@ -1,5 +1,7 @@
 import type { ReactElement } from 'react';
 import { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { PluginSideloadForm } from '../developer/PluginSideloadForm';
 import { Alert, App, Button, Card, Checkbox, Descriptions, Drawer, Form, Input, List, Select, Space, Tabs, Tag, Typography } from 'antd';
 import { CheckCircle2, Download, Plus, RefreshCw, Settings, ShieldAlert, ShieldCheck, Trash2 } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
@@ -17,6 +19,15 @@ export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'instal
   const store = usePageData<PluginStoreResponse>('/api/v1/plugin-store', props.refreshKey, props.onAuthLost);
   const [selectedPluginId, setSelectedPluginId] = useState('');
   const [registriesOpen, setRegistriesOpen] = useState(false);
+  const [search, setSearch] = useSearchParams();
+  const sideload = asRecord(props.page.rendererOptions?.sideload);
+  const sideloadQuery = stringValue(sideload.queryKey);
+  const sideloadOpen = Boolean(sideloadQuery && search.get(sideloadQuery) === '1');
+  const setSideloadOpen = (open: boolean) => {
+    const next = new URLSearchParams(search);
+    if (open) next.set(sideloadQuery, '1'); else next.delete(sideloadQuery);
+    setSearch(next, { replace: !open });
+  };
 
   return (
     <AsyncBoundary state={store}>
@@ -29,7 +40,7 @@ export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'instal
             <PluginRuntimeActivationPanel summary={data.runtimeActivation} />
             <Card
               title={props.mode === 'catalog' ? 'Plugin Catalog' : 'Installed Plugins'}
-              extra={props.mode === 'catalog' ? <Button icon={<Settings size={15} />} onClick={() => setRegistriesOpen(true)}>Registries</Button> : null}
+              extra={props.mode === 'catalog' ? <Space><Button icon={<Settings size={15} />} onClick={() => setRegistriesOpen(true)}>Registries</Button>{sideloadQuery ? <Button icon={<Plus size={15} />} onClick={() => setSideloadOpen(true)}>{stringValue(sideload.label)}</Button> : null}</Space> : null}
             >
               <ResourceList
                 rows={rows}
@@ -40,6 +51,9 @@ export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'instal
             </Card>
             <Drawer title="Plugin Registries" open={registriesOpen} onClose={() => setRegistriesOpen(false)} width={760} destroyOnClose>
               <RegistriesPanel data={data} onChanged={store.reload} />
+            </Drawer>
+            <Drawer title="Sideload plugin" open={sideloadOpen} onClose={() => setSideloadOpen(false)} width={560} destroyOnClose>
+              <PluginSideloadForm apiPath={stringValue(sideload.apiPath)} onInstalled={() => { setSideloadOpen(false); store.reload(); }} />
             </Drawer>
             <PluginDetailDrawer
               pluginId={selectedPluginId}

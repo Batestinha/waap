@@ -1,6 +1,5 @@
 import { z } from 'zod';
 import type { GroupParticipantIdentityEvidence } from '../identity/groupParticipantIdentityEvidence';
-import type { GroupControlGovernorStatus } from './groupControlGovernor';
 
 export type ChatContext = 'private' | 'group';
 export type OutboundAddressMode = 'pn' | 'lid' | 'direct';
@@ -330,7 +329,6 @@ export interface TransportStatusSnapshot {
   fallbackActive: boolean;
   fallbackReason?: string | undefined;
   components: TransportProviderStatus[];
-  groupControlGovernor?: GroupControlGovernorStatus | undefined;
 }
 
 export interface TransportFile {

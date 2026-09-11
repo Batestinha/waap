@@ -128,10 +128,7 @@ services:
       WABP_LIFECYCLE_BROKER_SOCKET: /run/topomare/wabp/lifecycle.sock
       WABP_COORDINATED_RELEASE_DIGEST: ${WABP_COORDINATED_RELEASE_DIGEST:?WABP_COORDINATED_RELEASE_DIGEST is required}
       WABP_LIFECYCLE_BROKER_TIMEOUT_MS: ${WABP_LIFECYCLE_BROKER_TIMEOUT_MS:-1200000}
-      TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_TRUSTED_NETWORK_BYPASS: "false"
       START_ON_OPERATOR_CONSOLE_BOOT: "false"
-      TAILSCALE_OPERATOR_START_ON_BOOT: "false"
-      TAILSCALE_OPERATOR_RESTART_POLICY: "no"
       # The host source is selected by PIWIGO_WABP_CONFIG_DIR during Compose
       # interpolation, but the production process must use the fixed mounted
       # path rather than the host-only pathname.
@@ -155,14 +152,6 @@ services:
         target: /run/topomare/wabp/lifecycle.sock
         bind:
           create_host_path: false
-
-  tailscale-operator-console:
-    profiles: [retired-tailscale]
-    pull_policy: never
-    restart: "no"
-    mem_limit: 128m
-    memswap_limit: 192m
-    cpus: 0.25
 
   worker:
     <<: *wabp-production-application

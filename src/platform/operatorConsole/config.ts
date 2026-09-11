@@ -9,49 +9,11 @@ export const TOPOMARE_BROWSER_CONTROL_ORIGIN = 'http://topomare-central-api:3200
 export const OPERATOR_CONSOLE_SESSION_URL =
   `${TOPOMARE_BROWSER_CONTROL_ORIGIN}${OPERATOR_CONSOLE_SESSION_PATH}` as const;
 
-const exactHttpsOriginSchema = z.string().url().superRefine((value, context) => {
-  const url = new URL(value);
-  if (
-    url.protocol !== 'https:' ||
-    url.port ||
-    url.username ||
-    url.password ||
-    url.pathname !== '/' ||
-    url.search ||
-    url.hash ||
-    url.origin !== value
-  ) {
-    context.addIssue({
-      code: z.ZodIssueCode.custom,
-      message: 'operator-console origins must be exact HTTPS origins without ports, paths, queries, or fragments'
-    });
-  }
-});
-
-const tailscaleOriginSchema = exactHttpsOriginSchema.superRefine((value, context) => {
-  const labels = new URL(value).hostname.toLowerCase().split('.');
-  if (
-    labels.length < 4 ||
-    labels.at(-2) !== 'ts' ||
-    labels.at(-1) !== 'net' ||
-    labels.slice(0, -2).some((label) => !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))
-  ) {
-    context.addIssue({
-      code: z.ZodIssueCode.custom,
-      message: 'TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN must be one exact Tailscale HTTPS origin'
-    });
-  }
-});
-
-const optionalTailscaleOriginSchema = z.union([z.literal(''), tailscaleOriginSchema]);
-
 const operatorConsoleEnvSchema = z.object({
   WABP_RUNTIME_CONFIG_ROOT: z.string().optional(),
   OPERATOR_CONSOLE_HOST: z.string().optional(),
   OPERATOR_CONSOLE_PORT: z.string().optional(),
   TOPOMARE_OPERATOR_CONSOLE_ORIGIN: z.literal(WABP_CONSOLE_CANONICAL_ORIGIN),
-  TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN: optionalTailscaleOriginSchema,
-  TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_TRUSTED_NETWORK_BYPASS: z.string().optional(),
   TOPOMARE_OPERATOR_CONSOLE_OWNER_USER_ID: z.string().uuid(),
   TOPOMARE_OPERATOR_CONSOLE_SESSION_URL: z.literal(OPERATOR_CONSOLE_SESSION_URL),
   TOPOMARE_OPERATOR_CONSOLE_SESSION_TIMEOUT_MS: z.string().optional(),
@@ -72,9 +34,6 @@ export function loadOperatorConsoleConfig(input: {
   const env = operatorConsoleEnvSchema.parse({
     TOPOMARE_OPERATOR_CONSOLE_ORIGIN:
       rawEnv.TOPOMARE_OPERATOR_CONSOLE_ORIGIN ?? process.env.TOPOMARE_OPERATOR_CONSOLE_ORIGIN,
-    TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN:
-      rawEnv.TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN ??
-      process.env.TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN,
     TOPOMARE_OPERATOR_CONSOLE_OWNER_USER_ID:
       rawEnv.TOPOMARE_OPERATOR_CONSOLE_OWNER_USER_ID ??
       process.env.TOPOMARE_OPERATOR_CONSOLE_OWNER_USER_ID,
@@ -93,25 +52,10 @@ export function loadOperatorConsoleConfig(input: {
   assertAllowedBind({ host, allowBroadBind });
 
   const publicOrigin = env.TOPOMARE_OPERATOR_CONSOLE_ORIGIN;
-  const tailscaleOrigin = env.TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN;
-  if (publicOrigin === tailscaleOrigin) {
-    throw new Error('The canonical and Tailscale operator-console origins must be distinct.');
-  }
-
-  const tailscaleTrustedNetworkBypass = parseBoolean(
-    env.TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_TRUSTED_NETWORK_BYPASS,
-    false
-  );
-  if (!tailscaleOrigin && tailscaleTrustedNetworkBypass) {
-    throw new Error('The Tailscale trusted-network bypass requires an exact alternate origin.');
-  }
-
   return {
     host,
     port,
     publicOrigin,
-    tailscaleOrigin,
-    tailscaleTrustedNetworkBypass,
     ownerTopomareUserId: env.TOPOMARE_OPERATOR_CONSOLE_OWNER_USER_ID,
     sessionProjectionUrl: env.TOPOMARE_OPERATOR_CONSOLE_SESSION_URL,
     sessionProjectionTimeoutMs: parsePositiveInt(
@@ -124,7 +68,7 @@ export function loadOperatorConsoleConfig(input: {
     ),
     remoteEnabled: true,
     requireAuth: true,
-    allowedOrigins: [publicOrigin, ...(tailscaleOrigin ? [tailscaleOrigin] : [])],
+    allowedOrigins: [publicOrigin],
     allowBroadBind,
     maxBodyBytes: parsePositiveInt(rawEnv.OPERATOR_CONSOLE_MAX_BODY_BYTES, 64 * 1024),
     repoRoot: input.repoRoot,

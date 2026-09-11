@@ -94,11 +94,7 @@ export const PLATFORM_BOOTSTRAP_KEYS = [
   'ACCOUNT_RUNTIME_HOST_PORT',
   'BOT_INTERNAL_ADMIN_TOKEN',
   'BOT_INTERNAL_ADMIN_TOKEN_FILE',
-  'SECRET_PROVIDER',
   'SECRET_ENCRYPTION_KEY',
-  'VAULT_ADDR',
-  'VAULT_TOKEN',
-  'VAULT_TRANSIT_KEY'
 ] as const satisfies readonly (keyof AppConfig)[];
 
 const chatArchiveScopePolicySchema = z.object({

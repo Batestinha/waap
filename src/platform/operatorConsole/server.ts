@@ -1,3 +1,5 @@
+import { OperatorConsoleNotificationCenterService } from './notificationCenterService';
+import { TRAFFIC_PRESET_ACTION } from './trafficPolicy';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import fastify, { type FastifyError, type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
@@ -15,7 +17,6 @@ import { OperatorConsoleOperationsService } from './operationsService';
 import { OperatorConsoleModuleRegistry } from './moduleRegistry';
 import { ControlCatalogService } from './controlCatalog';
 import type { ControlDescriptor } from './controlCatalog';
-import { TailscaleAccessService } from './tailscaleAccess';
 import { OperatorConsoleWhatsAppLinkService } from './whatsappLinkService';
 import { OperatorConsoleWhatsAppWebSessionService } from './whatsappWebSessionService';
 import { OperatorConsolePluginPageService, type OperatorConsolePluginPageProvider } from './pluginPageService';
@@ -57,7 +58,6 @@ export interface OperatorConsoleServerDeps {
   registry: OperatorConsoleModuleRegistry;
   whatsappLinks?: OperatorConsoleWhatsAppLinkService | undefined;
   whatsappWeb?: OperatorConsoleWhatsAppWebSessionService | undefined;
-  tailscale?: TailscaleAccessService | undefined;
   controlCatalog?: ControlCatalogService | undefined;
   pluginPages?: OperatorConsolePluginPageProvider | undefined;
   notifications?: OperatorConsoleNotificationCenterProvider | undefined;
@@ -77,10 +77,12 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
     { operations: deps.operations }
   );
   const controlReads = createControlReadCoordinator(catalog);
-  const tailscale = deps.tailscale ?? new TailscaleAccessService(deps.config);
   const whatsappLinks = deps.whatsappLinks ?? new OperatorConsoleWhatsAppLinkService(deps.config, deps.accountRuntimes);
   const whatsappWeb = deps.whatsappWeb ?? new OperatorConsoleWhatsAppWebSessionService(deps.config);
   const pluginPages = deps.pluginPages ?? new OperatorConsolePluginPageService();
+  const notifications = deps.notifications ?? new OperatorConsoleNotificationCenterService({ accountRuntimes: deps.accountRuntimes, operations: deps.operations });
+  server.addHook('onReady', async () => { deps.notifications?.start?.(); });
+  server.addHook('onClose', async () => { await deps.notifications?.stop?.(); });
   const authenticatedPrincipals = new WeakMap<FastifyRequest, OperatorConsolePrincipal>();
 
   server.addHook('onRequest', async (request, reply) => {
@@ -94,12 +96,6 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
         brokerRoute?.kind === 'callback' || !request.url.startsWith('/api/')
     });
     if (brokerRoute) {
-      if (deps.auth.isTrustedTailscaleRequest(request)) {
-        if (brokerRoute.kind === 'logout') {
-          return reply.code(204).send();
-        }
-        return reply.redirect(deps.config.tailscaleOrigin);
-      }
       if (brokerRoute.kind === 'logout') {
         deps.auth.requireCsrf(request);
       }
@@ -110,7 +106,7 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
     }
     try {
       const principal = await deps.auth.authenticateRequest(request);
-      if (isMutationRequest(request) && !deps.auth.isTrustedTailscaleRequest(request)) {
+      if (isMutationRequest(request)) {
         deps.auth.requireCsrf(request);
       }
       authenticatedPrincipals.set(request, principal);
@@ -202,6 +198,12 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
   server.post('/api/v1/operator-console/actions/:actionId', async (request) => {
     const { actionId } = operatorConsoleActionParamsSchema.parse(request.params);
     const action = catalog.getActionDescriptor(actionId);
+    if (actionId === TRAFFIC_PRESET_ACTION) {
+      const result = await catalog.applyTrafficPreset(request.body ?? {});
+      controlReads.invalidate();
+      await deps.operations.auditOperatorConsoleControlChange({ auditAction: 'operator_console.traffic.preset', controlId: actionId, plane: 'db-runtime-setting', storageKind: 'runtime-setting', clear: false, sensitive: false });
+      return result;
+    }
     if (action?.plane === 'docker-lifecycle-action') {
       catalog.executeDockerLifecycleAction(actionId, request.body ?? {});
       if (actionId === 'compose.bot.start' || actionId === 'compose.bot.stop' || actionId === 'compose.bot.restart') {
@@ -224,14 +226,14 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
     config: deps.config,
     accountRuntimes: deps.accountRuntimes,
     operations: deps.operations,
-    tailscale,
     whatsappLinks,
     whatsappWeb,
-    notifications: deps.notifications
+    notifications
   });
 
   server.get('/', (_request, reply) => sendStatic(reply, staticRoot, 'index.html', { spaFallback: false }));
   server.get('/*', (request, reply) => {
+    if (request.url.startsWith('/api/')) return reply.code(404).send({ error: 'Not found.' });
     const params = request.params as { '*': string | undefined };
     return sendStatic(reply, staticRoot, params['*'] || 'index.html', { spaFallback: true });
   });

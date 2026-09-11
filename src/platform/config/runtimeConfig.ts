@@ -131,11 +131,7 @@ export const appConfigSchema = z.object({
   TOPOMARE_MFA_WHATSAPP_SEND_TIMEOUT_MS: z.coerce.number().int().min(500).max(3_000).default(2_500),
   BOT_INTERNAL_ADMIN_TOKEN: z.string().optional().default(''),
   BOT_INTERNAL_ADMIN_TOKEN_FILE: z.string().optional().default(''),
-  SECRET_PROVIDER: z.enum(['local', 'vault']).default('local'),
   SECRET_ENCRYPTION_KEY: z.string().min(16),
-  VAULT_ADDR: optionalUrlString,
-  VAULT_TOKEN: z.string().optional().default(''),
-  VAULT_TRANSIT_KEY: z.string().optional().default('wa-bot'),
   MEDIA_STORAGE_DIR: z.string().min(1).default('/app/data/media-storage'),
   PLUGIN_INSTALL_DIR: z.string().min(1).default('/app/data/plugin-installations'),
   PLUGIN_DATABASE_DIR: z.string().min(1).default('/app/data/plugin-databases'),
@@ -247,11 +243,7 @@ export const APP_CONFIG_ENV_BOOTSTRAP_KEYS = [
   'BOT_INTERNAL_ADMIN_TOKEN_FILE',
   'PUPPETEER_EXECUTABLE_PATH',
   'PUPPETEER_ARGS',
-  'SECRET_PROVIDER',
   'SECRET_ENCRYPTION_KEY',
-  'VAULT_ADDR',
-  'VAULT_TOKEN',
-  'VAULT_TRANSIT_KEY',
   'PLUGIN_DATABASE_DIR',
   'LOG_LEVEL'
 ] as const satisfies readonly (keyof AppConfig)[];

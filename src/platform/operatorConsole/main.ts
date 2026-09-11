@@ -1,3 +1,4 @@
+import { OperatorConsoleNotificationCenterService } from './notificationCenterService';
 import { loadOperatorConsoleConfig } from './config';
 import { OperatorConsoleAuth } from './auth';
 import { OperatorConsoleAccountRuntimeService } from './accountRuntimeService';
@@ -5,7 +6,6 @@ import { OperatorConsoleOperationsService } from './operationsService';
 import { createOperatorConsoleServer } from './server';
 import { OperatorConsoleModuleRegistry } from './moduleRegistry';
 import { createDefaultOperatorConsoleModules } from './defaultModules';
-import { TailscaleAccessService } from './tailscaleAccess';
 import { OperatorConsoleWhatsAppLinkService } from './whatsappLinkService';
 import { OperatorConsoleWhatsAppWebSessionService } from './whatsappWebSessionService';
 import { prisma } from '../db/prisma';
@@ -29,8 +29,8 @@ async function main(): Promise<void> {
     operatorConsoleOwnerUserId: config.ownerTopomareUserId
   });
   const registry = new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules());
-  const tailscale = new TailscaleAccessService(config);
-  const server = createOperatorConsoleServer({ config, auth, accountRuntimes, operations, registry, tailscale, whatsappLinks, whatsappWeb });
+  const notifications = new OperatorConsoleNotificationCenterService({ accountRuntimes, operations });
+  const server = createOperatorConsoleServer({ config, auth, accountRuntimes, operations, registry, whatsappLinks, whatsappWeb, notifications });
 
   await server.listen({ host: config.host, port: config.port });
   accountRuntimes.appendLauncherLog(`Operator console: ${config.publicOrigin}`);
@@ -51,16 +51,6 @@ async function main(): Promise<void> {
       `[operator-console] Resumed ${recoveredNativeControlOperations} interrupted native control operation${recoveredNativeControlOperations === 1 ? '' : 's'}.`
     );
   }
-  const tailscaleBoot = await tailscale.startOnBootIfEnabled();
-  if (tailscaleBoot.message) {
-    accountRuntimes.appendLauncherLog(`[tailscale] ${tailscaleBoot.message}`);
-  }
-  if (config.remoteEnabled) {
-    console.log(config.tailscaleOrigin
-      ? `Remote mode is enabled for ${config.publicOrigin} with ${config.tailscaleOrigin} as its alternate.`
-      : `Remote mode is enabled for canonical origin ${config.publicOrigin}.`);
-  }
-
   let shuttingDown = false;
   const shutdown = async () => {
     if (shuttingDown) {

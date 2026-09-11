@@ -49,7 +49,6 @@ services:
   operator-console:
     environment:
       <<: *dev-watch-env
-      TAILSCALE_OPERATOR_START_ON_BOOT: "false"
     volumes: *dev-operator-volumes
     command:
       - sh

@@ -4,17 +4,11 @@ import type { AppConfig } from '../config/runtimeConfig';
 export class SecretStore {
   private readonly key: Buffer;
 
-  constructor(config: AppConfig) {
-    this.config = config;
+  constructor(config: Pick<AppConfig, 'SECRET_ENCRYPTION_KEY'>) {
     this.key = normalizeKey(config.SECRET_ENCRYPTION_KEY);
   }
 
-  private readonly config: AppConfig;
-
   encryptSecret(plainText: string): string {
-    if (this.config.SECRET_PROVIDER !== 'local') {
-      throw new Error('Use encryptSecretAsync when SECRET_PROVIDER is not local.');
-    }
     return this.encryptLocal(plainText);
   }
 
@@ -26,16 +20,10 @@ export class SecretStore {
   }
 
   async encryptSecretAsync(plainText: string): Promise<string> {
-    if (this.config.SECRET_PROVIDER === 'vault') {
-      return this.encryptVault(plainText);
-    }
     return this.encryptLocal(plainText);
   }
 
   async decryptSecretAsync(ref: string): Promise<string> {
-    if (ref.startsWith('vault:')) {
-      return this.decryptVault(ref);
-    }
     return this.decryptLocal(ref);
   }
 
@@ -61,50 +49,7 @@ export class SecretStore {
     return decrypted.toString('utf8');
   }
 
-  private async encryptVault(plainText: string): Promise<string> {
-    const response = await this.vaultRequest<{ data?: { ciphertext?: string } }>('encrypt', {
-      plaintext: Buffer.from(plainText, 'utf8').toString('base64')
-    });
-    const ciphertext = response.data?.ciphertext;
-    if (!ciphertext) {
-      throw new Error('Vault transit encrypt response did not include ciphertext.');
-    }
-    return `vault:v1:${encodeURIComponent(this.config.VAULT_TRANSIT_KEY)}:${ciphertext}`;
-  }
 
-  private async decryptVault(ref: string): Promise<string> {
-    const [provider, version, key, ...ciphertextParts] = ref.split(':');
-    const ciphertext = ciphertextParts.join(':');
-    if (provider !== 'vault' || version !== 'v1' || !key || !ciphertext) {
-      throw new Error('Unsupported Vault secret reference format.');
-    }
-    const response = await this.vaultRequest<{ data?: { plaintext?: string } }>('decrypt', {
-      ciphertext
-    }, decodeURIComponent(key));
-    const plaintext = response.data?.plaintext;
-    if (!plaintext) {
-      throw new Error('Vault transit decrypt response did not include plaintext.');
-    }
-    return Buffer.from(plaintext, 'base64').toString('utf8');
-  }
-
-  private async vaultRequest<T>(operation: 'encrypt' | 'decrypt', body: unknown, key = this.config.VAULT_TRANSIT_KEY): Promise<T> {
-    if (!this.config.VAULT_ADDR || !this.config.VAULT_TOKEN) {
-      throw new Error('VAULT_ADDR and VAULT_TOKEN are required when SECRET_PROVIDER=vault.');
-    }
-    const response = await fetch(`${this.config.VAULT_ADDR.replace(/\/$/, '')}/v1/transit/${operation}/${encodeURIComponent(key)}`, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        'x-vault-token': this.config.VAULT_TOKEN
-      },
-      body: JSON.stringify(body)
-    });
-    if (!response.ok) {
-      throw new Error(`Vault transit ${operation} failed with HTTP ${response.status}.`);
-    }
-    return response.json() as Promise<T>;
-  }
 }
 
 function normalizeKey(raw: string): Buffer {

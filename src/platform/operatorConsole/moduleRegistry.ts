@@ -7,7 +7,6 @@ import type {
 } from './types';
 import type { OperatorConsoleAccountRuntimeService } from './accountRuntimeService';
 import type { OperatorConsoleOperationsService } from './operationsService';
-import type { TailscaleAccessService } from './tailscaleAccess';
 import type { OperatorConsoleWhatsAppLinkService } from './whatsappLinkService';
 import type { OperatorConsoleWhatsAppWebSessionService } from './whatsappWebSessionService';
 import type { OperatorConsoleNotificationCenterProvider } from './notificationCenterService';
@@ -16,7 +15,6 @@ export interface OperatorConsoleModuleRouteDeps {
   config: OperatorConsoleConfig;
   accountRuntimes: OperatorConsoleAccountRuntimeService;
   operations: OperatorConsoleOperationsService;
-  tailscale: TailscaleAccessService;
   whatsappLinks: OperatorConsoleWhatsAppLinkService;
   whatsappWeb: OperatorConsoleWhatsAppWebSessionService;
   notifications?: OperatorConsoleNotificationCenterProvider | undefined;

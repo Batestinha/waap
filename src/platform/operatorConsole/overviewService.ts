@@ -17,7 +17,70 @@ import type { OperatorConsoleOperationsService } from './operationsService';
 
 const OVERVIEW_ACCOUNTS_PATH = '/platform/whatsapp-accounts-providers';
 const OVERVIEW_PLUGINS_PATH = '/plugins/wabs';
-const OVERVIEW_REMOTE_ACCESS_PATH = '/runtime/remote-access';
+const OVERVIEW_REMOTE_ACCESS_PATH = '/operator-console/overview';
+
+export interface OperatorNotificationSnapshot {
+  incidents: OperatorConsoleOverviewIncident[];
+  completeDomains: OperatorConsoleOverviewIncident['domain'][];
+  stoppedByOperator: string[];
+  startedByOperator: string[];
+}
+
+/** The collector consumes full source data, independently of dashboard display limits. */
+export async function operatorNotificationSnapshot(deps: OperatorConsoleOverviewDeps): Promise<OperatorNotificationSnapshot> {
+  const [launcher, database, store] = await Promise.allSettled([
+    deps.accountRuntimes.launcherState(), deps.operations.databaseStatus(), deps.operations.pluginStoreOverview()
+  ]);
+  const result: OperatorNotificationSnapshot = { incidents: [], completeDomains: [], stoppedByOperator: [], startedByOperator: [] };
+  if (database.status === 'fulfilled') {
+    result.incidents.push(...databaseIncidents(database.value));
+    result.completeDomains.push('database');
+  }
+  if (launcher.status === 'fulfilled') {
+    result.completeDomains.push('runtime', 'whatsapp');
+    const states = await Promise.all(launcher.value.runtimes.map(async (runtime) => {
+      const connection = await deps.accountRuntimes.whatsappConnectionStatus(runtime.envFile)
+        .then((value) => ({ envFile: runtime.envFile, connection: value }))
+        .catch((error: unknown) => ({ envFile: runtime.envFile, error: errorMessage(error) }));
+      const lifecycle = runtime.bot.lifecycle;
+      if (lifecycle?.action === 'stop' && (lifecycle.status === 'succeeded' || lifecycle.status === 'pending')) result.stoppedByOperator.push(runtime.runtimeBindingId);
+      if (runtime.bot.running || (lifecycle && lifecycle.action !== 'stop')) result.startedByOperator.push(runtime.runtimeBindingId);
+      const state = overviewRuntime(runtime, connection, launcher.value);
+      // A configured but never-started runtime is not an outage.
+      if (!state.running && !state.lastReadyAt && !runtime.bot.exit?.code && !runtime.settings.startOnOperatorConsoleBoot) return null;
+      return state;
+    }));
+    result.incidents.push(...runtimeIncidents(states.filter((state): state is OperatorConsoleOverviewRuntime => state !== null)));
+    result.incidents.push(...whatsappAccountIncidents(launcher.value));
+  }
+  if (store.status === 'fulfilled') {
+    result.completeDomains.push('plugins');
+    const data = record(store.value);
+    for (const raw of array(data.plugins)) {
+      const plugin = record(raw);
+      if (plugin.installed !== true) continue;
+      const pluginId = stringValue(plugin.pluginId);
+      const label = stringValue(plugin.name, pluginId);
+      if (plugin.compatible === false) result.incidents.push({ id: `plugin-incompatible:${pluginId}`, severity: 'critical', domain: 'plugins', title: 'Installed plugin is incompatible', detail: `${label} is incompatible with this runtime.`, primaryLabel: label, referenceId: pluginId, actions: [pluginsAction()] });
+      if (plugin.updateAvailable === true) {
+        const version = stringValue(plugin.latestCompatibleVersion);
+        result.incidents.push({ id: `plugin-update:${pluginId}:${version}`, severity: 'info', domain: 'plugins', title: 'Plugin update available', detail: `${label}${version ? ` ${version}` : ''} is available.`, primaryLabel: label, referenceId: pluginId, actions: [pluginsAction()] });
+      }
+    }
+    for (const raw of array(data.registries)) {
+      const registry = record(raw);
+      if (registry.ok !== false) continue;
+      const id = stringValue(registry.id ?? registry.url);
+      result.incidents.push({ id: `plugin-registry:${id}`, severity: 'warning', domain: 'plugins', title: 'Plugin registry needs attention', detail: stringValue(registry.lastError, 'The registry could not be checked.'), primaryLabel: stringValue(registry.name, id), referenceId: id, actions: [pluginsAction()] });
+    }
+    for (const raw of array(data.skippedRuntimePlugins)) {
+      const plugin = record(raw);
+      const id = stringValue(plugin.pluginId, 'unknown');
+      result.incidents.push({ id: `plugin-skipped:${id}`, severity: 'warning', domain: 'plugins', title: 'Plugin could not start', detail: stringValue(plugin.reason, 'The runtime skipped this plugin.'), primaryLabel: id, referenceId: id, actions: [pluginsAction()] });
+    }
+  }
+  return result;
+}
 
 export interface OperatorConsoleOverviewDeps {
   accountRuntimes: OperatorConsoleAccountRuntimeService;

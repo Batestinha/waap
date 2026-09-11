@@ -205,53 +205,7 @@ function isTransportStatusSnapshot(value: unknown): boolean {
     (value.fallbackReason === undefined || typeof value.fallbackReason === 'string') &&
     Array.isArray(value.components) &&
     value.components.length > 0 &&
-    value.components.every(isTransportProviderStatus) &&
-    (value.groupControlGovernor === undefined || isGroupControlGovernorStatus(value.groupControlGovernor));
-}
-
-function isGroupControlGovernorStatus(value: unknown): boolean {
-  return isRecord(value) &&
-    typeof value.accountId === 'string' &&
-    typeof value.closed === 'boolean' &&
-    isRecord(value.queued) &&
-    isNonNegativeInteger(value.queued.total) &&
-    isNonNegativeInteger(value.queued.mutations) &&
-    isNonNegativeInteger(value.queued.reads) &&
-    (value.inFlight === undefined || (
-      isRecord(value.inFlight) &&
-      typeof value.inFlight.method === 'string' &&
-      isGroupControlPriority(value.inFlight.priority) &&
-      isNonNegativeInteger(value.inFlight.startedAtMs)
-    )) &&
-    (value.waiting === undefined || (
-      isRecord(value.waiting) &&
-      typeof value.waiting.method === 'string' &&
-      isGroupControlPriority(value.waiting.priority)
-    )) &&
-    (value.nextDispatchAtMs === undefined || isNonNegativeInteger(value.nextDispatchAtMs)) &&
-    (value.cooldown === undefined || (
-      isRecord(value.cooldown) &&
-      isNonNegativeInteger(value.cooldown.untilMs) &&
-      isNonNegativeInteger(value.cooldown.strikeCount) &&
-      isNonNegativeInteger(value.cooldown.lastRateLimitAtMs)
-    )) &&
-    isRecord(value.cooldownPersistence) &&
-    ['healthy', 'degraded'].includes(String(value.cooldownPersistence.state)) &&
-    (value.cooldownPersistence.lastSuccessAtMs === undefined ||
-      isNonNegativeInteger(value.cooldownPersistence.lastSuccessAtMs)) &&
-    (value.cooldownPersistence.lastFailureAtMs === undefined ||
-      isNonNegativeInteger(value.cooldownPersistence.lastFailureAtMs)) &&
-    isRecord(value.counters) &&
-    [
-      value.counters.bypassed,
-      value.counters.queued,
-      value.counters.dispatched,
-      value.counters.completed,
-      value.counters.failed,
-      value.counters.providerRateLimits,
-      value.counters.localDeferrals,
-      value.counters.cooldownStoreFailures
-    ].every(isNonNegativeInteger);
+    value.components.every(isTransportProviderStatus);
 }
 
 function isGroupControlPriority(value: unknown): boolean {

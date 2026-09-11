@@ -26,7 +26,6 @@ import type {
   ExternalBotState,
   LauncherState,
   ManagedExitState,
-  RemoteAccessSettingsState,
   RuntimeBridgeStatus,
   RuntimeContextState,
   WhatsappConnectionState,
@@ -53,14 +52,6 @@ import {
   writeEnvFile
 } from './envFile';
 import { prisma } from '../db/prisma';
-import {
-  normalizeRemoteAccessSettings,
-  remoteAccessRestartRequired,
-  remoteAccessSettingsToEnvUpdates,
-  remoteAccessViewFromConfig,
-  remoteAccessViewFromEnvMap,
-  REMOTE_ACCESS_ENV_KEYS
-} from './remoteAccessSettings';
 import {
   composeProjectName,
   composeEnvFileArgs,
@@ -892,34 +883,6 @@ export class OperatorConsoleAccountRuntimeService {
         this.appendRuntimeLog(envFile, `Operator-console boot start failed: ${error instanceof Error ? error.message : String(error)}`);
       }
     }
-  }
-
-  async remoteAccessSettings(): Promise<RemoteAccessSettingsState> {
-    const envFile = selectedBotEnvFile(process.env);
-    const envMap = this.readEnvMap(envFile);
-    const effective = remoteAccessViewFromConfig(this.config);
-    const saved = remoteAccessViewFromEnvMap(envMap);
-    return {
-      envFile,
-      envPath: this.envPathForFile(envFile),
-      effective,
-      saved,
-      restartRequired: remoteAccessRestartRequired(effective, saved)
-    };
-  }
-
-  async saveRemoteAccessSettings(rawSettings: unknown): Promise<RemoteAccessSettingsState> {
-    const envFile = selectedBotEnvFile(process.env);
-    const envMap = this.readEnvMap(envFile);
-    const normalized = normalizeRemoteAccessSettings(rawSettings, envMap);
-    writeEnvFile(
-      this.envPathForFile(envFile),
-      this.readEnvText(envFile),
-      remoteAccessSettingsToEnvUpdates(normalized),
-      REMOTE_ACCESS_ENV_KEYS
-    );
-    this.appendLauncherLog(`[operator-console] Saved remote access settings to ${envFile}; restart required to apply bind changes.`);
-    return this.remoteAccessSettings();
   }
 
   async saveSettings(envFile: string, rawSettings: unknown): Promise<void> {
@@ -2829,7 +2792,7 @@ function lifecycleMessage(
         : phase === 'container'
           ? `${action === 'stop' ? 'stopping' : 'recreating and starting'} the bot container`
           : 'running preflight checks';
-  return `${actionLabel} requested — ${progress}.`;
+  return `${actionLabel} requested â€” ${progress}.`;
 }
 
 function lifecycleConflict(message: string): Error & { statusCode: number } {

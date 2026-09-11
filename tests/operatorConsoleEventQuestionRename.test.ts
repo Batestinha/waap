@@ -565,7 +565,6 @@ async function renameFixture() {
     MEDIA_STORAGE_DIR: path.join(rootDir, 'media'),
     APP_BASE_URL: 'http://localhost:3000',
     BOT_INTERNAL_ADMIN_TOKEN: '',
-    SECRET_PROVIDER: 'local',
     SECRET_ENCRYPTION_KEY: 'dev-only-change-me-secret-key-material'
   } as never, process.cwd(), {
     identityAddresses: new IdentityAddressTestDouble([{

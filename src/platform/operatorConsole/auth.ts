@@ -219,16 +219,6 @@ export class OperatorConsoleAuth {
     if (!origin) {
       throw new OperatorConsoleAuthenticationError(401, 'Authentication required.');
     }
-    if (this.isTrustedTailscaleRequest(request)) {
-      return operatorConsoleSessionSchema.parse({
-        schemaVersion: 1,
-        applicationKey: OPERATOR_CONSOLE_APPLICATION_KEY,
-        origin,
-        topomareUserId: this.config.ownerTopomareUserId,
-        accountStatus: 'ACTIVE',
-        permissions: { launch: true, full: true }
-      });
-    }
     const sessionToken = opaqueTokenSchema.safeParse(
       readCookie(request.headers.cookie, TOPOMARE_SESSION_COOKIE)
     );
@@ -412,11 +402,6 @@ export class OperatorConsoleAuth {
     ) {
       throw Object.assign(new Error('CSRF validation failed.'), { statusCode: 403 });
     }
-  }
-
-  isTrustedTailscaleRequest(request: FastifyRequest): boolean {
-    return this.config.tailscaleTrustedNetworkBypass &&
-      this.originForHost(request.headers.host) === this.config.tailscaleOrigin;
   }
 
   originForHost(hostHeader: string | undefined): string | null {

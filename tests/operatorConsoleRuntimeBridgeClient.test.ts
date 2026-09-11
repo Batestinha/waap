@@ -118,17 +118,10 @@ describe('operator-console runtime bridge client', () => {
     });
   });
 
-  it('rejects malformed group-control governor status', async () => {
+  it('accepts legacy diagnostic extras while validating the supported transport fields', async () => {
     const status = runtimeStatus();
-    const transport = status.transport as Record<string, unknown>;
-    const governor = transport.groupControlGovernor as Record<string, unknown>;
-    governor.queued = { total: 'zero', mutations: 0, reads: 0 };
     vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(status)));
-
-    await expect(fetchRuntimeBridgeStatus(target)).rejects.toMatchObject({
-      kind: 'runtime_status_invalid',
-      statusCode: 502
-    });
+    await expect(fetchRuntimeBridgeStatus(target)).resolves.toMatchObject({ whatsappReady: true });
   });
 });
 

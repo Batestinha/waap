@@ -5,512 +5,288 @@ import type { AuditEventRecord } from '../audit';
 import { prisma } from '../db/prisma';
 import type { OperatorConsoleAccountRuntimeService } from './accountRuntimeService';
 import type { OperatorConsoleOperationsService } from './operationsService';
-import { operatorConsoleOverview } from './overviewService';
-import type {
-  OperatorConsoleNotification,
-  OperatorConsoleNotificationDomain,
-  OperatorConsoleNotificationListResponse,
-  OperatorConsoleNotificationSeverity,
-  OperatorConsoleNotificationStatus,
-  OperatorConsoleNotificationSummary,
-  OperatorConsoleOverviewAction,
-  OperatorConsoleOverviewActionIcon,
-  OperatorConsoleOverviewIncident
-} from './types';
+import { operatorNotificationSnapshot, type OperatorNotificationSnapshot } from './overviewService';
+import { NOTIFICATION_CATEGORIES, categoryForDomain, classifyNotificationAudit, notificationPreferences, notificationPreferencesPatchSchema,
+  type NotificationCategory, type NotificationPreferencesResponse } from './notificationPolicy';
+import type { OperatorConsoleNotification, OperatorConsoleNotificationDomain, OperatorConsoleNotificationListResponse,
+  OperatorConsoleNotificationSeverity, OperatorConsoleNotificationStatus, OperatorConsoleNotificationSummary,
+  OperatorConsoleOverviewAction, OperatorConsoleOverviewActionIcon } from './types';
 
-const NOTIFICATION_LIST_LIMIT_DEFAULT = 30;
-const NOTIFICATION_LIST_LIMIT_MAX = 100;
-const AUDIT_NOTIFICATION_SCAN_LIMIT = 50;
-
-const notificationSeveritySchema = z.enum(['info', 'warning', 'critical']);
-const notificationDomainSchema = z.enum(['database', 'runtime', 'whatsapp', 'plugins', 'security', 'system']);
+export const NOTIFICATION_COLLECTION_INTERVAL_MS = 30_000;
+export const NOTIFICATION_STATE_KEY = 'operatorConsole.notifications.collector.v2';
+export const NOTIFICATION_PREFERENCES_KEY = 'operatorConsole.notifications.preferences';
+const TRANSIENT_MS = 60_000;
+const QUIET_FAILURE_MS = 15 * 60_000;
+const BATCH_SIZE = 250;
+const LIST_DEFAULT = 30;
 const notificationStatusSchema = z.enum(['active', 'unread', 'read', 'dismissed', 'resolved', 'all']);
-
-const notificationListQuerySchema = z.object({
+const querySchema = z.object({
   status: z.preprocess(firstQueryValue, notificationStatusSchema.optional()).default('active'),
-  severity: z.preprocess(firstQueryValue, notificationSeveritySchema.optional()),
-  domain: z.preprocess(firstQueryValue, notificationDomainSchema.optional()),
-  q: z.preprocess(firstQueryValue, z.string().trim().min(1).max(200).optional()),
-  cursor: z.preprocess(firstQueryValue, z.string().trim().min(1).optional()),
-  limit: z.preprocess(firstQueryValue, z.coerce.number().int().positive().max(NOTIFICATION_LIST_LIMIT_MAX).optional())
+  severity: z.preprocess(firstQueryValue, z.enum(['info', 'warning', 'critical']).optional()),
+  domain: z.preprocess(firstQueryValue, z.enum(['database', 'runtime', 'whatsapp', 'plugins', 'security', 'system']).optional()),
+  q: z.preprocess(firstQueryValue, z.string().trim().max(200).optional()),
+  cursor: z.preprocess(firstQueryValue, z.string().optional()),
+  limit: z.preprocess(firstQueryValue, z.coerce.number().int().min(1).max(100).optional())
 });
-
-const notificationUpdateSchema = z.object({
-  read: z.boolean().optional(),
-  dismissed: z.boolean().optional(),
-  resolved: z.boolean().optional()
-});
-
+const updateSchema = z.object({ read: z.boolean().optional(), dismissed: z.boolean().optional(), resolved: z.boolean().optional() }).strict();
+type Row = Prisma.OperatorConsoleNotificationGetPayload<Record<string, never>>;
+type Db = Prisma.TransactionClient;
+type Cursor = { at: string; id: string };
+type Observation = { episode?: number; since: number; last: number; missingSince?: number; domain: OperatorConsoleNotificationDomain };
+interface CollectorState {
+  version: 2; cutoverAt: string; cursor: Cursor | null; observations: Record<string, Observation>;
+  operatorStops: string[]; lastSuccessAt: string | null; lastCollectedAt: string | null; incomplete: string[];
+}
+export interface NotificationSource {
+  sourceKind: 'incident.v2' | 'audit.problem.v2' | 'audit.event.v2'; sourceId: string;
+  category: NotificationCategory; domain: OperatorConsoleNotificationDomain; severity: OperatorConsoleNotificationSeverity;
+  title: string; detail: string; primaryLabel: string | null; referenceId: string | null;
+  actions: OperatorConsoleOverviewAction[]; metadata: Record<string, unknown>; occurredAt: Date;
+}
 export interface OperatorConsoleNotificationCenterProvider {
   summary(): Promise<OperatorConsoleNotificationSummary>;
   list(input?: unknown): Promise<OperatorConsoleNotificationListResponse>;
   updateNotification(id: string, input?: unknown): Promise<OperatorConsoleNotification>;
   markAllRead(input?: unknown): Promise<OperatorConsoleNotificationSummary>;
+  preferences(): Promise<NotificationPreferencesResponse>;
+  updatePreferences(input: unknown): Promise<NotificationPreferencesResponse>;
+  start?(): void;
+  stop?(): Promise<void>;
 }
-
 export interface OperatorConsoleNotificationCenterDeps {
-  accountRuntimes: OperatorConsoleAccountRuntimeService;
-  operations: OperatorConsoleOperationsService;
-  db?: PrismaClient | undefined;
+  accountRuntimes: OperatorConsoleAccountRuntimeService; operations: OperatorConsoleOperationsService;
+  db?: PrismaClient | undefined; now?: (() => Date) | undefined;
+  snapshot?: (() => Promise<OperatorNotificationSnapshot>) | undefined;
 }
-
-interface NotificationSourceRecord {
-  sourceKind: string;
-  sourceId: string;
-  severity: OperatorConsoleNotificationSeverity;
-  domain: OperatorConsoleNotificationDomain;
-  title: string;
-  detail: string;
-  primaryLabel: string | null;
-  referenceId: string | null;
-  actions: OperatorConsoleOverviewAction[];
-  metadata: Record<string, unknown>;
-  occurredAt: Date;
-}
-
-type NotificationRow = Prisma.OperatorConsoleNotificationGetPayload<Record<string, never>>;
 
 export class OperatorConsoleNotificationCenterService implements OperatorConsoleNotificationCenterProvider {
   private readonly db: PrismaClient;
+  private readonly now: () => Date;
+  private timer: ReturnType<typeof setTimeout> | undefined;
+  private running = false;
+  private inFlight: Promise<void> | undefined;
+  private lastFailure: string | null = null;
+  constructor(private readonly deps: OperatorConsoleNotificationCenterDeps) { this.db = deps.db ?? prisma; this.now = deps.now ?? (() => new Date()); }
 
-  constructor(private readonly deps: OperatorConsoleNotificationCenterDeps) {
-    this.db = deps.db ?? prisma;
+  start(): void {
+    if (this.running) return;
+    this.running = true;
+    const tick = async () => {
+      try { await this.collect(); } catch { /* Exposed in collection health; never convert a read failure into recovery. */ }
+      if (this.running) { this.timer = setTimeout(() => void tick(), NOTIFICATION_COLLECTION_INTERVAL_MS); this.timer.unref(); }
+    };
+    void tick();
   }
-
-  async summary(): Promise<OperatorConsoleNotificationSummary> {
-    await this.refreshSources();
-    return this.summaryCounts();
+  async stop(): Promise<void> {
+    this.running = false;
+    if (this.timer) clearTimeout(this.timer);
+    await this.inFlight?.catch(() => undefined);
   }
-
+  collect(): Promise<void> {
+    if (this.inFlight) return this.inFlight;
+    this.inFlight = this.collectOnce().then(() => { this.lastFailure = null; })
+      .catch((error: unknown) => { this.lastFailure = 'Notification collection is temporarily unavailable.'; throw error; })
+      .finally(() => { this.inFlight = undefined; });
+    return this.inFlight;
+  }
+  async preferences(): Promise<NotificationPreferencesResponse> {
+    const row = await this.db.botSetting.findUnique({ where: { key: NOTIFICATION_PREFERENCES_KEY } });
+    const values = notificationPreferences(row?.valueJson);
+    return { categories: NOTIFICATION_CATEGORIES.map((category) => ({ ...category, enabled: values[category.id] })) };
+  }
+  async updatePreferences(input: unknown): Promise<NotificationPreferencesResponse> {
+    const patch = notificationPreferencesPatchSchema.parse(input);
+    await this.db.$transaction(async (tx) => {
+      await collectorLock(tx);
+      const row = await tx.botSetting.findUnique({ where: { key: NOTIFICATION_PREFERENCES_KEY } });
+      const values = { ...notificationPreferences(row?.valueJson), ...patch.categories };
+      await tx.botSetting.upsert({ where: { key: NOTIFICATION_PREFERENCES_KEY }, create: { key: NOTIFICATION_PREFERENCES_KEY, valueJson: values }, update: { valueJson: values } });
+    });
+    return this.preferences();
+  }
+  async summary(): Promise<OperatorConsoleNotificationSummary> { return this.summaryCounts(); }
   async list(input: unknown = {}): Promise<OperatorConsoleNotificationListResponse> {
-    const query = notificationListQuerySchema.parse(input ?? {});
-    await this.refreshSources();
-    const limit = query.limit ?? NOTIFICATION_LIST_LIMIT_DEFAULT;
-    const rows = await this.db.operatorConsoleNotification.findMany({
-      where: notificationListWhere(query),
-      orderBy: [{ lastSeenAt: 'desc' }, { id: 'desc' }],
-      take: limit + 1
-    });
-    const visibleRows = rows.slice(0, limit);
-    return {
-      generatedAt: new Date().toISOString(),
-      notifications: visibleRows.map(notificationDto),
-      nextCursor: rows.length > limit ? encodeCursor(rows[limit]) : null,
-      summary: await this.summaryCounts()
-    };
+    const query = querySchema.parse(input);
+    const where = await this.listWhere(query);
+    const limit = query.limit ?? LIST_DEFAULT;
+    const rows = await this.db.operatorConsoleNotification.findMany({ where, orderBy: [{ occurredAt: 'desc' }, { id: 'desc' }], take: limit + 1 });
+    const visible = rows.slice(0, limit);
+    return { generatedAt: this.now().toISOString(), notifications: visible.map(notificationDto),
+      nextCursor: rows.length > limit ? encodeCursor(visible[visible.length - 1]!) : null, summary: await this.summaryCounts() };
   }
-
   async updateNotification(id: string, input: unknown = {}): Promise<OperatorConsoleNotification> {
-    const body = notificationUpdateSchema.parse(input ?? {});
-    const now = new Date();
+    const body = updateSchema.parse(input);
+    const now = this.now();
     const data: Prisma.OperatorConsoleNotificationUpdateInput = {};
-    if (body.read !== undefined) {
-      data.readAt = body.read ? now : null;
-    }
-    if (body.dismissed !== undefined) {
-      data.dismissedAt = body.dismissed ? now : null;
-      if (body.dismissed) {
-        data.readAt = now;
-      }
-    }
-    if (body.resolved !== undefined) {
-      data.resolvedAt = body.resolved ? now : null;
-    }
-    const row = await this.db.operatorConsoleNotification.update({
-      where: { id },
-      data
-    });
-    return notificationDto(row);
+    if (body.read !== undefined) data.readAt = body.read ? now : null;
+    if (body.dismissed !== undefined) { data.dismissedAt = body.dismissed ? now : null; if (body.dismissed) data.readAt = now; }
+    if (body.resolved !== undefined) data.resolvedAt = body.resolved ? now : null;
+    if (body.dismissed === false) data.archivedAt = null;
+    return notificationDto(await this.db.operatorConsoleNotification.update({ where: { id }, data }));
   }
-
   async markAllRead(_input: unknown = {}): Promise<OperatorConsoleNotificationSummary> {
-    await this.refreshSources();
-    await this.db.operatorConsoleNotification.updateMany({
-      where: {
-        readAt: null,
-        dismissedAt: null,
-        resolvedAt: null
-      },
-      data: { readAt: new Date() }
-    });
+    await this.db.operatorConsoleNotification.updateMany({ where: { ...await this.activeWhere(), readAt: null }, data: { readAt: this.now() } });
     return this.summaryCounts();
   }
 
-  private async refreshSources(): Promise<void> {
-    const now = new Date();
-    const overview = await operatorConsoleOverview({
-      accountRuntimes: this.deps.accountRuntimes,
-      operations: this.deps.operations
-    });
-    const incidentSources = overview.incidents.map(notificationFromIncident);
-    const currentIncidentSourceIds = incidentSources.map((source) => source.sourceId);
-    await Promise.all(incidentSources.map((source) => this.upsertSource(source, now)));
-    await this.resolveMissingOverviewIncidents(currentIncidentSourceIds, now);
-
-    const auditEvents = await this.deps.operations.auditRecent({ limit: AUDIT_NOTIFICATION_SCAN_LIMIT }).catch(() => []);
-    await Promise.all(auditEvents
-      .map(notificationFromAuditEvent)
-      .filter((source): source is NotificationSourceRecord => Boolean(source))
-      .map((source) => this.upsertSource(source, now)));
-  }
-
-  private async upsertSource(input: NotificationSourceRecord, now: Date): Promise<void> {
-    const contentHash = notificationContentHash(input);
-    const existing = await this.db.operatorConsoleNotification.findUnique({
-      where: { sourceKind_sourceId: { sourceKind: input.sourceKind, sourceId: input.sourceId } }
-    });
-    const baseData = notificationWriteData(input, contentHash, now);
-    if (!existing) {
-      await this.db.operatorConsoleNotification.create({
-        data: {
-          sourceKind: input.sourceKind,
-          sourceId: input.sourceId,
-          firstSeenAt: now,
-          ...baseData
-        }
-      });
-      return;
-    }
-
-    const resetState = Boolean(existing.resolvedAt) || (existing.contentHash !== contentHash && !existing.dismissedAt);
-    await this.db.operatorConsoleNotification.update({
-      where: { id: existing.id },
-      data: {
-        ...baseData,
-        resolvedAt: null,
-        ...(resetState ? { readAt: null, dismissedAt: null } : {})
+  private async collectOnce(): Promise<void> {
+    const now = this.now();
+    const snapshot = await (this.deps.snapshot?.() ?? operatorNotificationSnapshot(this.deps));
+    await this.db.$transaction(async (tx) => {
+      await collectorLock(tx);
+      const stateRow = await tx.botSetting.findUnique({ where: { key: NOTIFICATION_STATE_KEY } });
+      const state = (stateRow?.valueJson ?? {
+        version: 2, cutoverAt: now.toISOString(), cursor: null, observations: {}, operatorStops: [], lastSuccessAt: null, lastCollectedAt: null, incomplete: []
+      }) as unknown as CollectorState;
+      if (state.lastCollectedAt && state.lastCollectedAt >= now.toISOString()) return;
+      const preferenceRow = await tx.botSetting.findUnique({ where: { key: NOTIFICATION_PREFERENCES_KEY } });
+      const preferences = notificationPreferences(preferenceRow?.valueJson);
+      const stopped = new Set(state.operatorStops);
+      snapshot.stoppedByOperator.forEach((id) => stopped.add(id));
+      snapshot.startedByOperator.forEach((id) => stopped.delete(id));
+      state.operatorStops = [...stopped];
+      const present = new Set<string>();
+      for (const incident of snapshot.incidents) {
+        const update = incident.id.startsWith('plugin-update:');
+        if (incident.severity === 'info' && !update) continue;
+        if (incident.id.startsWith('runtime-stopped-') && stopped.has(incident.id.slice('runtime-stopped-'.length))) continue;
+        const sourceId = incident.id;
+        present.add(sourceId);
+        const previous = state.observations[sourceId];
+        const observation: Observation = previous ?? { episode: now.getTime(), since: now.getTime(), last: now.getTime(), domain: incident.domain };
+        if (now.getTime() - observation.last > NOTIFICATION_COLLECTION_INTERVAL_MS * 2.5) observation.since = now.getTime();
+        delete observation.missingSince;
+        observation.last = now.getTime();
+        state.observations[sourceId] = observation;
+        const category = update ? 'plugin-updates' : categoryForDomain(incident.domain);
+        if (!preferences[category]) continue;
+        if (!update && incident.severity !== 'critical' && now.getTime() - observation.since < TRANSIENT_MS) continue;
+        await this.upsert(tx, { sourceKind: 'incident.v2', sourceId, category, severity: incident.severity, domain: incident.domain,
+          title: incident.title, detail: incident.detail, primaryLabel: incident.primaryLabel ?? null, referenceId: incident.referenceId ?? null,
+          actions: incident.actions, metadata: { source: 'incident', episode: observation.episode ?? observation.since }, occurredAt: now }, now, !previous);
       }
-    });
+      for (const [id, observation] of Object.entries(state.observations)) {
+        if (present.has(id)) continue;
+        if (!snapshot.completeDomains.includes(observation.domain)) { delete observation.missingSince; continue; }
+        observation.missingSince ??= now.getTime();
+        if (now.getTime() - observation.missingSince < TRANSIENT_MS) continue;
+        await tx.operatorConsoleNotification.updateMany({ where: { sourceKind: 'incident.v2', sourceId: id, resolvedAt: null }, data: { resolvedAt: now } });
+        delete state.observations[id];
+      }
+      // Advance a durable keyset cursor in the same transaction as grouped notifications.
+      // Bounded batches avoid one audit burst monopolizing the collector.
+      let drained = false;
+      for (let batch = 0; batch < 4; batch++) {
+        const rows = await tx.auditLog.findMany({
+          where: { AND: [{ createdAt: { gt: new Date(state.cutoverAt), lte: now } }, ...(state.cursor ? [{ OR: [
+            { createdAt: { gt: new Date(state.cursor.at) } }, { createdAt: new Date(state.cursor.at), id: { gt: state.cursor.id } }
+          ] }] : [])] },
+          orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], take: BATCH_SIZE,
+          include: { actor: { select: { wid: true, displayName: true } }, scope: { select: { name: true } }, group: { select: { displayName: true, chatId: true } } }
+        });
+        for (const row of rows) {
+          const event: AuditEventRecord = { ...row, actorWid: row.actor?.wid, actorDisplayName: row.actor?.displayName,
+            scopeName: row.scope?.name, groupDisplayName: row.group?.displayName, groupChatId: row.group?.chatId };
+          const source = notificationSourceFromAudit(event);
+          if (source && preferences[source.category]) await this.upsert(tx, source, now, true);
+          state.cursor = { at: row.createdAt.toISOString(), id: row.id };
+        }
+        if (rows.length < BATCH_SIZE) { drained = true; break; }
+      }
+      if (drained) await tx.operatorConsoleNotification.updateMany({ where: {
+        sourceKind: 'audit.problem.v2', resolvedAt: null, lastOccurredAt: { lte: new Date(now.getTime() - QUIET_FAILURE_MS) }
+      }, data: { resolvedAt: now } });
+      state.incomplete = ['database', 'runtime', 'whatsapp', 'plugins'].filter((domain) => !snapshot.completeDomains.includes(domain as OperatorConsoleNotificationDomain));
+      if (!state.incomplete.length) state.lastSuccessAt = now.toISOString();
+      state.lastCollectedAt = now.toISOString();
+      await tx.botSetting.upsert({ where: { key: NOTIFICATION_STATE_KEY }, create: { key: NOTIFICATION_STATE_KEY, valueJson: jsonValue(state) }, update: { valueJson: jsonValue(state) } });
+    }, { timeout: 60_000 });
   }
 
-  private async resolveMissingOverviewIncidents(currentSourceIds: string[], now: Date): Promise<void> {
-    await this.db.operatorConsoleNotification.updateMany({
-      where: {
-        sourceKind: 'overview.incident',
-        resolvedAt: null,
-        ...(currentSourceIds.length ? { sourceId: { notIn: currentSourceIds } } : {})
-      },
-      data: { resolvedAt: now }
-    });
+  private async upsert(tx: Db, source: NotificationSource, now: Date, newEpisode: boolean): Promise<void> {
+    const where = { sourceKind_sourceId: { sourceKind: source.sourceKind, sourceId: source.sourceId } };
+    const existing = await tx.operatorConsoleNotification.findUnique({ where });
+    const transition = notificationTransition(existing, source, now, source.sourceKind === 'incident.v2' ? asRecord(existing?.metadataJson).episode !== source.metadata.episode : newEpisode);
+    const data = { category: source.category, severity: source.severity, domain: source.domain, title: source.title, detail: source.detail,
+      primaryLabel: source.primaryLabel, referenceId: source.referenceId, actionsJson: jsonValue(source.actions), metadataJson: jsonValue(source.metadata),
+      contentHash: createHash('sha256').update(source.sourceKind + ':' + source.sourceId).digest('hex'), lastSeenAt: now };
+    await tx.operatorConsoleNotification.upsert({ where, create: { sourceKind: source.sourceKind, sourceId: source.sourceId, ...data,
+      firstSeenAt: now, occurredAt: source.occurredAt, lastOccurredAt: source.occurredAt }, update: { ...data, ...transition } });
   }
-
-  private async summaryCounts(): Promise<OperatorConsoleNotificationSummary> {
-    const [active, unread, dismissed, resolved, critical, warning, info] = await Promise.all([
-      this.db.operatorConsoleNotification.count({ where: activeWhere() }),
-      this.db.operatorConsoleNotification.count({ where: { ...activeWhere(), readAt: null } }),
-      this.db.operatorConsoleNotification.count({ where: { dismissedAt: { not: null } } }),
-      this.db.operatorConsoleNotification.count({ where: { dismissedAt: null, resolvedAt: { not: null } } }),
-      this.db.operatorConsoleNotification.count({ where: { ...activeWhere(), severity: 'critical' } }),
-      this.db.operatorConsoleNotification.count({ where: { ...activeWhere(), severity: 'warning' } }),
-      this.db.operatorConsoleNotification.count({ where: { ...activeWhere(), severity: 'info' } })
-    ]);
-    return {
-      generatedAt: new Date().toISOString(),
-      active,
-      unread,
-      dismissed,
-      resolved,
-      critical,
-      warning,
-      info
+  private async activeWhere(): Promise<Prisma.OperatorConsoleNotificationWhereInput> {
+    const prefs = await this.preferences();
+    return { dismissedAt: null, resolvedAt: null, archivedAt: null, category: { in: prefs.categories.filter((category) => category.enabled).map((category) => category.id) } };
+  }
+  private async listWhere(query: z.infer<typeof querySchema>): Promise<Prisma.OperatorConsoleNotificationWhereInput> {
+    const active = await this.activeWhere();
+    const statuses: Record<OperatorConsoleNotificationStatus, Prisma.OperatorConsoleNotificationWhereInput> = {
+      active, unread: { ...active, readAt: null }, read: { archivedAt: null, readAt: { not: null } },
+      dismissed: { dismissedAt: { not: null } }, resolved: { OR: [{ resolvedAt: { not: null } }, { archivedAt: { not: null } }] }, all: {}
     };
-  }
-}
-
-function notificationListWhere(query: z.infer<typeof notificationListQuerySchema>): Prisma.OperatorConsoleNotificationWhereInput {
-  const conditions: Prisma.OperatorConsoleNotificationWhereInput[] = [];
-  conditions.push(statusWhere(query.status));
-  if (query.severity) {
-    conditions.push({ severity: query.severity });
-  }
-  if (query.domain) {
-    conditions.push({ domain: query.domain });
-  }
-  if (query.q) {
-    conditions.push(searchWhere(query.q));
-  }
-  if (query.cursor) {
-    conditions.push(cursorWhere(query.cursor));
-  }
-  return conditions.length ? { AND: conditions } : {};
-}
-
-function statusWhere(status: OperatorConsoleNotificationStatus): Prisma.OperatorConsoleNotificationWhereInput {
-  switch (status) {
-    case 'unread':
-      return { ...activeWhere(), readAt: null };
-    case 'read':
-      return { ...activeWhere(), readAt: { not: null } };
-    case 'dismissed':
-      return { dismissedAt: { not: null } };
-    case 'resolved':
-      return { dismissedAt: null, resolvedAt: { not: null } };
-    case 'all':
-      return {};
-    case 'active':
-    default:
-      return activeWhere();
-  }
-}
-
-function activeWhere(): Prisma.OperatorConsoleNotificationWhereInput {
-  return {
-    dismissedAt: null,
-    resolvedAt: null
-  };
-}
-
-function searchWhere(query: string): Prisma.OperatorConsoleNotificationWhereInput {
-  return {
-    OR: [
-      { title: { contains: query, mode: 'insensitive' } },
-      { detail: { contains: query, mode: 'insensitive' } },
-      { primaryLabel: { contains: query, mode: 'insensitive' } },
-      { referenceId: { contains: query, mode: 'insensitive' } },
-      { sourceId: { contains: query, mode: 'insensitive' } }
-    ]
-  };
-}
-
-function cursorWhere(value: string): Prisma.OperatorConsoleNotificationWhereInput {
-  const decoded = decodeCursor(value);
-  if (!decoded) {
-    return {};
-  }
-  return {
-    OR: [
-      { lastSeenAt: { lt: decoded.lastSeenAt } },
-      { lastSeenAt: decoded.lastSeenAt, id: { lt: decoded.id } }
-    ]
-  };
-}
-
-function encodeCursor(row: NotificationRow | undefined): string | null {
-  if (!row) {
-    return null;
-  }
-  return Buffer.from(JSON.stringify({
-    lastSeenAt: row.lastSeenAt.toISOString(),
-    id: row.id
-  }), 'utf8').toString('base64url');
-}
-
-function decodeCursor(value: string): { lastSeenAt: Date; id: string } | null {
-  try {
-    const parsed = JSON.parse(Buffer.from(value, 'base64url').toString('utf8')) as { lastSeenAt?: unknown; id?: unknown };
-    const lastSeenAt = typeof parsed.lastSeenAt === 'string' ? new Date(parsed.lastSeenAt) : null;
-    const id = typeof parsed.id === 'string' ? parsed.id.trim() : '';
-    if (!lastSeenAt || Number.isNaN(lastSeenAt.valueOf()) || !id) {
-      return null;
+    const conditions: Prisma.OperatorConsoleNotificationWhereInput[] = [statuses[query.status]];
+    if (query.severity) conditions.push({ severity: query.severity });
+    if (query.domain) conditions.push({ domain: query.domain });
+    if (query.q) conditions.push({ OR: ['title', 'detail', 'primaryLabel', 'referenceId'].map((field) => ({ [field]: { contains: query.q, mode: 'insensitive' } })) });
+    if (query.cursor) {
+      let cursor: Cursor;
+      try { cursor = JSON.parse(Buffer.from(query.cursor, 'base64url').toString('utf8')) as Cursor; } catch { throw Object.assign(new Error('Invalid notification cursor.'), { statusCode: 400 }); }
+      if (!cursor.id || !cursor.at || !Number.isFinite(Date.parse(cursor.at))) throw Object.assign(new Error('Invalid notification cursor.'), { statusCode: 400 });
+      conditions.push({ OR: [{ occurredAt: { lt: new Date(cursor.at) } }, { occurredAt: new Date(cursor.at), id: { lt: cursor.id } }] });
     }
-    return { lastSeenAt, id };
-  } catch {
-    return null;
+    return { AND: conditions };
+  }
+  private async summaryCounts(): Promise<OperatorConsoleNotificationSummary> {
+    const activeWhere = await this.activeWhere();
+    const count = (where: Prisma.OperatorConsoleNotificationWhereInput) => this.db.operatorConsoleNotification.count({ where });
+    const [active, unread, dismissed, resolved, critical, warning, info, stateRow] = await Promise.all([
+      count(activeWhere), count({ ...activeWhere, readAt: null }), count({ dismissedAt: { not: null } }),
+      count({ OR: [{ resolvedAt: { not: null } }, { archivedAt: { not: null } }] }),
+      count({ ...activeWhere, severity: 'critical' }), count({ ...activeWhere, severity: 'warning' }), count({ ...activeWhere, severity: 'info' }),
+      this.db.botSetting.findUnique({ where: { key: NOTIFICATION_STATE_KEY } })
+    ]);
+    const state = stateRow?.valueJson as unknown as CollectorState | undefined;
+    const stale = Boolean(this.lastFailure || !state?.lastSuccessAt || state.incomplete?.length || this.now().getTime() - Date.parse(state.lastSuccessAt) > 90_000);
+    return { generatedAt: this.now().toISOString(), active, unread, dismissed, resolved, critical, warning, info,
+      collection: { lastSuccessAt: state?.lastSuccessAt ?? null, stale, message: stale ? this.lastFailure ?? 'Some notification sources are unavailable. Existing alerts are retained.' : null } };
   }
 }
 
-function notificationFromIncident(incident: OperatorConsoleOverviewIncident): NotificationSourceRecord {
+export function notificationTransition(existing: Pick<Row, 'severity' | 'resolvedAt' | 'lastOccurredAt' | 'occurrenceCount'> | null,
+  source: NotificationSource, now: Date, newEpisode: boolean): Prisma.OperatorConsoleNotificationUpdateInput {
+  if (!existing) return {};
+  const event = source.sourceKind === 'audit.event.v2';
+  const recurring = !event && Boolean(existing.resolvedAt) && newEpisode;
+  const escalated = source.severity === 'critical' && existing.severity !== 'critical';
+  const actualOccurrence = source.sourceKind !== 'incident.v2' || recurring;
   return {
-    sourceKind: 'overview.incident',
-    sourceId: incident.id,
-    severity: incident.severity,
-    domain: incident.domain,
-    title: incident.title,
-    detail: incident.detail,
-    primaryLabel: incident.primaryLabel ?? null,
-    referenceId: incident.referenceId ?? null,
-    actions: incident.actions,
-    metadata: { source: 'overview', domain: incident.domain },
-    occurredAt: new Date()
+    ...(actualOccurrence ? { occurrenceCount: { increment: 1 }, lastOccurredAt: source.occurredAt } : {}),
+    ...(recurring || escalated ? { readAt: null, dismissedAt: null, resolvedAt: null, occurredAt: now } : {})
   };
 }
-
-function notificationFromAuditEvent(event: AuditEventRecord): NotificationSourceRecord | null {
-  if (!auditEventShouldNotify(event.action)) {
-    return null;
-  }
-  const targetLabel = labelFromAuditValue(event.targetJson)
-    ?? event.groupDisplayName?.trim()
-    ?? event.scopeName?.trim()
-    ?? event.groupChatId?.trim()
-    ?? event.scopeId?.trim()
-    ?? null;
-  const actorLabel = event.actorDisplayName?.trim() || event.actorWid?.trim() || 'system';
-  const title = auditTitle(event.action);
-  return {
-    sourceKind: 'audit.event',
-    sourceId: event.id,
-    severity: auditSeverity(event.action),
-    domain: auditDomain(event.action),
-    title,
-    detail: targetLabel
-      ? `${actorLabel} performed ${event.action} for ${targetLabel}.`
-      : `${actorLabel} performed ${event.action}.`,
-    primaryLabel: targetLabel,
-    referenceId: event.id,
-    actions: auditActions(event.action),
-    metadata: {
-      source: 'audit',
-      action: event.action,
-      actorWid: event.actorWid ?? null,
-      scopeId: event.scopeId ?? null,
-      groupId: event.groupId ?? null
-    },
-    occurredAt: event.createdAt
-  };
+export function notificationSourceFromAudit(event: AuditEventRecord): NotificationSource | null {
+  const rule = classifyNotificationAudit(event);
+  if (!rule) return null;
+  const bucket = Math.floor(event.createdAt.getTime() / (5 * 60_000));
+  const key = [rule.category, rule.resourceId, event.action, ...(rule.problem ? [] : [event.actorWid ?? 'system', String(bucket)])].join(':');
+  const actor = event.actorDisplayName || event.actorWid || 'System';
+  const metadata = asRecord(event.metadataJson);
+  const detail = rule.problem ? stringValue(metadata.error ?? metadata.reason ?? metadata.message) || `${rule.title} for ${rule.targetLabel}.`
+    : `${actor}: ${event.action} for ${rule.targetLabel}.`;
+  const path = rule.domain === 'plugins' ? '/plugins/wabs' : rule.domain === 'security' ? '/bot/access' : '/operator-console/overview';
+  return { sourceKind: rule.problem ? 'audit.problem.v2' : 'audit.event.v2', sourceId: createHash('sha256').update(key).digest('hex'),
+    category: rule.category, domain: rule.domain, severity: rule.severity, title: rule.title, detail,
+    primaryLabel: rule.targetLabel, referenceId: event.id, actions: [{ kind: 'navigate', label: 'Inspect', path, icon: 'eye' }],
+    metadata: { action: event.action, resourceId: rule.resourceId }, occurredAt: event.createdAt };
 }
-
-function auditEventShouldNotify(action: string): boolean {
-  return [
-    'operator_console.',
-    'owner.',
-    'subowner.',
-    'permission.',
-    'plugin.',
-    'group.deletedFromManagement',
-    'group.enrolled',
-    'group.unenrolled',
-    'scope.created',
-    'assistant.tool.denied',
-    'assistant.failed',
-    'plugin.hook.failed'
-  ].some((prefix) => action.startsWith(prefix));
-}
-
-function auditTitle(action: string): string {
-  if (action.startsWith('permission.') || action.startsWith('owner.') || action.startsWith('subowner.')) {
-    return 'Access control changed';
-  }
-  if (action.startsWith('plugin.trust')) {
-    return 'Plugin trust changed';
-  }
-  if (action.startsWith('plugin.')) {
-    return 'Plugin state changed';
-  }
-  if (action.startsWith('operator_console.')) {
-    return 'Operator console changed';
-  }
-  if (action.startsWith('group.') || action.startsWith('scope.')) {
-    return 'Managed scope changed';
-  }
-  if (action.includes('failed') || action.includes('denied')) {
-    return 'Operational action needs review';
-  }
-  return 'Operator activity recorded';
-}
-
-function auditSeverity(action: string): OperatorConsoleNotificationSeverity {
-  if (action.includes('failed') || action.includes('denied') || action.includes('blocked')) {
-    return 'warning';
-  }
-  if (
-    action.startsWith('owner.') ||
-    action.startsWith('subowner.') ||
-    action.startsWith('permission.') ||
-    action.startsWith('plugin.trust') ||
-    action.startsWith('operator_console.bootstrap')
-  ) {
-    return 'warning';
-  }
-  return 'info';
-}
-
-function auditDomain(action: string): OperatorConsoleNotificationDomain {
-  if (action.startsWith('owner.') || action.startsWith('subowner.') || action.startsWith('permission.')) {
-    return 'security';
-  }
-  if (action.startsWith('plugin.') || action.startsWith('plugin.hook')) {
-    return 'plugins';
-  }
-  if (action.startsWith('group.') || action.startsWith('scope.')) {
-    return 'whatsapp';
-  }
-  return 'system';
-}
-
-function auditActions(action: string): OperatorConsoleOverviewAction[] {
-  if (action.startsWith('owner.') || action.startsWith('subowner.') || action.startsWith('permission.')) {
-    return [navigateAction('Open access', '/bot/access', 'eye')];
-  }
-  if (action.startsWith('plugin.')) {
-    return [navigateAction('Open plugins', '/plugins/wabs', 'settings')];
-  }
-  if (action.startsWith('group.')) {
-    return [navigateAction('Open groups', '/bot/people/groups', 'eye')];
-  }
-  if (action.startsWith('scope.')) {
-    return [navigateAction('Open scopes', '/bot/scopes', 'eye')];
-  }
-  if (action.startsWith('operator_console.')) {
-    return [navigateAction('Open settings', '/operator-console/settings', 'settings')];
-  }
-  return [];
-}
-
-function navigateAction(label: string, path: string, icon: OperatorConsoleOverviewActionIcon): OperatorConsoleOverviewAction {
-  return {
-    kind: 'navigate',
-    label,
-    path,
-    icon
-  };
-}
-
-function notificationWriteData(
-  input: NotificationSourceRecord,
-  contentHash: string,
-  now: Date
-): Omit<Prisma.OperatorConsoleNotificationUncheckedCreateInput, 'id' | 'sourceKind' | 'sourceId' | 'firstSeenAt'> {
-  return {
-    contentHash,
-    severity: input.severity,
-    domain: input.domain,
-    title: input.title,
-    detail: input.detail,
-    primaryLabel: input.primaryLabel,
-    referenceId: input.referenceId,
-    actionsJson: jsonValue(input.actions),
-    metadataJson: jsonValue(input.metadata),
-    occurredAt: input.occurredAt,
-    lastSeenAt: now
-  };
-}
-
-function notificationContentHash(input: NotificationSourceRecord): string {
-  return createHash('sha256')
-    .update(stableJson({
-      severity: input.severity,
-      domain: input.domain,
-      title: input.title,
-      detail: input.detail,
-      primaryLabel: input.primaryLabel,
-      referenceId: input.referenceId,
-      actions: input.actions,
-      metadata: input.metadata
-    }))
-    .digest('hex');
-}
-
-function notificationDto(row: NotificationRow): OperatorConsoleNotification {
-  return {
-    id: row.id,
-    sourceKind: row.sourceKind,
-    sourceId: row.sourceId,
-    severity: notificationSeverity(row.severity),
-    domain: notificationDomain(row.domain),
-    title: row.title,
-    detail: row.detail,
-    primaryLabel: row.primaryLabel,
-    referenceId: row.referenceId,
-    actions: actionsFromJson(row.actionsJson),
-    metadata: recordFromJson(row.metadataJson),
-    occurredAt: row.occurredAt.toISOString(),
-    firstSeenAt: row.firstSeenAt.toISOString(),
-    lastSeenAt: row.lastSeenAt.toISOString(),
-    readAt: row.readAt?.toISOString() ?? null,
-    dismissedAt: row.dismissedAt?.toISOString() ?? null,
-    resolvedAt: row.resolvedAt?.toISOString() ?? null
-  };
+async function collectorLock(tx: Db): Promise<void> { await tx.$executeRaw(Prisma.sql`SELECT pg_advisory_xact_lock(hashtextextended('operator-console-notifications-v2', 6912473::bigint))`); }
+function encodeCursor(row: Row): string { return Buffer.from(JSON.stringify({ at: row.occurredAt.toISOString(), id: row.id })).toString('base64url'); }
+function notificationDto(row: Row): OperatorConsoleNotification {
+  return { id: row.id, sourceKind: row.sourceKind, sourceId: row.sourceId, category: row.category as NotificationCategory,
+    occurrenceCount: row.occurrenceCount, lastOccurredAt: row.lastOccurredAt.toISOString(), archivedAt: row.archivedAt?.toISOString() ?? null,
+    severity: notificationSeverity(row.severity), domain: notificationDomain(row.domain), title: row.title, detail: row.detail,
+    primaryLabel: row.primaryLabel, referenceId: row.referenceId, actions: actionsFromJson(row.actionsJson), metadata: recordFromJson(row.metadataJson),
+    occurredAt: row.occurredAt.toISOString(), firstSeenAt: row.firstSeenAt.toISOString(), lastSeenAt: row.lastSeenAt.toISOString(),
+    readAt: row.readAt?.toISOString() ?? null, dismissedAt: row.dismissedAt?.toISOString() ?? null, resolvedAt: row.resolvedAt?.toISOString() ?? null };
 }
 
 function actionsFromJson(value: unknown): OperatorConsoleOverviewAction[] {

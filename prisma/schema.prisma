@@ -1691,6 +1691,10 @@ model AuditLog {
 }
 
 model OperatorConsoleNotification {
+  category        String    @default("routine-activity")
+  occurrenceCount Int       @default(1)
+  lastOccurredAt  DateTime   @default(now())
+  archivedAt      DateTime?
   id           String    @id @default(cuid())
   sourceKind   String
   sourceId     String
@@ -1712,6 +1716,7 @@ model OperatorConsoleNotification {
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
 
+  @@index([category, occurredAt, id])
   @@unique([sourceKind, sourceId])
   @@index([dismissedAt, resolvedAt, readAt, lastSeenAt], map: "OperatorConsoleNotification_dismissedAt_resolvedAt_readAt_lastS")
   @@index([severity, lastSeenAt])

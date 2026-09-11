@@ -1,3 +1,4 @@
+import { queueControlMutation } from '../api/controlMutations';
 import type { ReactElement, ReactNode } from 'react';
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import type { SelectProps } from 'antd';
@@ -13,7 +14,9 @@ export function SchemaForm(props: {
   runtimeBindingId?: string;
   scopeId?: string;
   onChanged: () => void;
+  onSaved?: ((control: ControlValueResponse) => void) | undefined;
   onMessage: (type: 'success' | 'warning' | 'error', message: string) => void;
+  showSectionTitles?: boolean | undefined;
   renderAfterControl?: (control: ControlValueResponse) => ReactNode;
 }): ReactElement {
   const visible = useMemo(() => props.controls
@@ -35,13 +38,14 @@ export function SchemaForm(props: {
     <Space direction="vertical" size="large" className="full-width">
       {[...sections.entries()].map(([section, controls]) => (
         <section key={section}>
-          <h3>{section}</h3>
+          {props.showSectionTitles !== false ? <h3>{section}</h3> : null}
           <Space direction="vertical" size="middle" className="full-width">
             {controls.map((control) => (
               <Fragment key={control.descriptor.id}>
                 <ControlField
                   control={control}
                   onChanged={props.onChanged}
+                  onSaved={props.onSaved}
                   onMessage={props.onMessage}
                   {...(props.runtimeBindingId ? { runtimeBindingId: props.runtimeBindingId } : {})}
                   {...(props.scopeId ? { scopeId: props.scopeId } : {})}
@@ -61,12 +65,15 @@ function ControlField(props: {
   runtimeBindingId?: string;
   scopeId?: string;
   onChanged: () => void;
+  onSaved?: ((control: ControlValueResponse) => void) | undefined;
   onMessage: (type: 'success' | 'warning' | 'error', message: string) => void;
 }): ReactElement {
   const { descriptor } = props.control;
   const [draft, setDraft] = useState<unknown>(() => controlDraft(props.control));
   const baselineDraft = useRef<unknown>(controlDraft(props.control));
   const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState('');
+  const [saved, setSaved] = useState(false);
   const [focused, setFocused] = useState(false);
   const dirty = !sameDraftValue(draft, baselineDraft.current);
 
@@ -100,8 +107,9 @@ function ControlField(props: {
       return;
     }
     setSaving(true);
+    setSaveError('');
     try {
-      const savedControl = await api<ControlValueResponse>(`/api/v1/operator-console/controls/${encodeURIComponent(descriptor.id)}`, {
+      const savedControl = await queueControlMutation(props.runtimeBindingId, () => api<ControlValueResponse>(`/api/v1/operator-console/controls/${encodeURIComponent(descriptor.id)}`, {
         method: 'PATCH',
         bodyJson: {
           value: parseControlValue(value, descriptor.schema),
@@ -109,15 +117,15 @@ function ControlField(props: {
           ...(props.runtimeBindingId ? { runtimeBindingId: props.runtimeBindingId } : {}),
           ...(props.scopeId ? { scopeId: props.scopeId } : {})
         }
-      });
+      }));
       const savedDraft = controlDraft(savedControl);
       baselineDraft.current = savedDraft;
       setDraft(savedDraft);
-      props.onMessage('success', `Saved ${descriptor.label}.`);
+      setSaved(true);
+      props.onSaved?.(savedControl);
       props.onChanged();
     } catch (error) {
-      props.onMessage('error', errorMessage(error));
-      setDraft(baselineDraft.current);
+      setSaveError(errorMessage(error));
     } finally {
       setSaving(false);
     }
@@ -135,8 +143,9 @@ function ControlField(props: {
     <Form.Item
       label={<ControlLabel label={descriptor.label} tooltip={tooltip} />}
       className="schema-form-item"
+      validateStatus={saveError ? 'error' : props.control.validationWarnings.length ? 'warning' : ''}
+      help={saveError || (saving ? 'Savingâ€¦' : saved && !dirty ? 'Saved' : undefined)}
       {...(help ? { extra: <Typography.Text type="secondary">{help}</Typography.Text> } : {})}
-      {...(props.control.validationWarnings.length ? { validateStatus: 'warning' as const } : {})}
     >
       <div
         data-operator-editor

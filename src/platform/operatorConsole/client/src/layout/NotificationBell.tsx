@@ -1,10 +1,11 @@
 import type { ReactElement } from 'react';
 import { useCallback, useEffect, useState } from 'react';
-import { Badge, Button, Empty, Popover, Space, Tooltip, Typography } from 'antd';
+import { Alert, Badge, Button, Empty, Popover, Space, Tooltip, Typography } from 'antd';
 import { Bell, Eye } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { routeForPage } from '../app/paths';
-import { api } from '../api/client';
+import { api, errorMessage } from '../api/client';
+import { NOTIFICATIONS_CHANGED, notificationsChanged } from '../api/notificationEvents';
 import type {
   OperatorConsoleNotification,
   OperatorConsoleNotificationListResponse,
@@ -12,12 +13,13 @@ import type {
   OperatorConsolePageDescriptor
 } from '../types';
 
-const SUMMARY_REFRESH_INTERVAL_MS = 10000;
+
 
 export function NotificationBell(props: { pages: OperatorConsolePageDescriptor[] }): ReactElement {
   const [summary, setSummary] = useState<OperatorConsoleNotificationSummary | null>(null);
   const [preview, setPreview] = useState<OperatorConsoleNotification[]>([]);
   const [open, setOpen] = useState(false);
+  const [error, setError] = useState('');
   const navigate = useNavigate();
   const notificationsPage = props.pages.find((page) => page.id === 'operator-notifications');
   const notificationsPath = notificationsPage ? routeForPage(notificationsPage) : '/operator-console/notifications';
@@ -25,8 +27,9 @@ export function NotificationBell(props: { pages: OperatorConsolePageDescriptor[]
   const reloadSummary = useCallback(async () => {
     try {
       setSummary(await api<OperatorConsoleNotificationSummary>('/api/v1/operator-console/notifications/summary'));
-    } catch {
-      setSummary(null);
+      setError('');
+    } catch (reason) {
+      setError(errorMessage(reason));
     }
   }, []);
 
@@ -35,16 +38,16 @@ export function NotificationBell(props: { pages: OperatorConsolePageDescriptor[]
       const response = await api<OperatorConsoleNotificationListResponse>('/api/v1/operator-console/notifications?status=unread&limit=5');
       setPreview(response.notifications);
       setSummary(response.summary);
-    } catch {
-      setPreview([]);
+    } catch (reason) {
+      setError(errorMessage(reason));
     }
   }, []);
 
   useEffect(() => {
     void reloadSummary();
-    const handle = window.setInterval(() => void reloadSummary(), SUMMARY_REFRESH_INTERVAL_MS);
+    const handle = window.setInterval(() => void reloadSummary(), notificationsPage?.refreshIntervalMs ?? 30000);
     return () => window.clearInterval(handle);
-  }, [reloadSummary]);
+  }, [reloadSummary, notificationsPage?.refreshIntervalMs]);
 
   useEffect(() => {
     if (open) {
@@ -53,10 +56,18 @@ export function NotificationBell(props: { pages: OperatorConsolePageDescriptor[]
   }, [open, reloadPreview]);
 
   const markAllRead = async () => {
+    try {
     await api('/api/v1/operator-console/notifications/read-all', { method: 'POST', bodyJson: {} });
     await reloadPreview();
-    await reloadSummary();
+    notificationsChanged();
+    } catch (reason) { setError(errorMessage(reason)); }
   };
+
+  useEffect(() => {
+    const changed = () => { void reloadSummary(); if (open) void reloadPreview(); };
+    window.addEventListener(NOTIFICATIONS_CHANGED, changed);
+    return () => window.removeEventListener(NOTIFICATIONS_CHANGED, changed);
+  }, [open, reloadSummary, reloadPreview]);
 
   const openCenter = () => {
     setOpen(false);
@@ -75,6 +86,7 @@ export function NotificationBell(props: { pages: OperatorConsolePageDescriptor[]
             <Typography.Text strong>Notifications</Typography.Text>
             <Typography.Text type="secondary">{summary ? `${summary.unread} unread` : 'Unavailable'}</Typography.Text>
           </div>
+          {error || summary?.collection?.stale ? <Alert type="warning" showIcon message="Notifications are temporarily delayed" /> : null}
           {preview.length ? (
             <div className="notification-popover-list">
               {preview.map((notification) => (
@@ -93,7 +105,7 @@ export function NotificationBell(props: { pages: OperatorConsolePageDescriptor[]
               ))}
             </div>
           ) : (
-            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No unread notifications" />
+            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={error ? "Notifications unavailable" : "No unread notifications"} />
           )}
           <Space wrap size="small" className="notification-popover-actions">
             <Button size="small" icon={<Eye size={15} />} disabled={!summary?.unread} onClick={() => void markAllRead()}>Mark all read</Button>
