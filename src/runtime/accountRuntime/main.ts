@@ -1638,17 +1638,9 @@ async function main(): Promise<void> {
     }
     participantRefreshInFlight = true;
     try {
-      const groups = await groupManager.listGroups('ENROLLED');
-      if (!groups.ok) {
-        logger.warn({ reason, filter: groups.filter }, 'Unable to list enrolled groups for participant refresh');
-        return;
-      }
-
-      let participantCount = 0;
-      for (const group of groups.groups) {
-        participantCount += await groupManager.syncCurrentGroupMembers(group.chatId, transport);
-      }
-      logger.info({ reason, groupCount: groups.groups.length, participantCount }, 'Refreshed enrolled group participants');
+      const result = await groupManager.syncEnrolledGroupMembers(transport);
+      logger.info({ reason, ...result }, 'Refreshed enrolled group participants');
+      if (result.failures.length) logger.warn({ reason, failures: result.failures }, 'Some group participant refreshes failed');
     } catch (error) {
       logger.warn({ reason, error }, 'Enrolled group participant refresh failed');
     } finally {
@@ -3895,15 +3887,7 @@ function createRuntimeAdminActions(input: {
           return { count: await input.accounts.refreshContacts(input.transport) };
         case 'account.refreshKnownAccounts': {
           const contactCount = await input.accounts.refreshContacts(input.transport);
-          const groups = await input.groups.listGroups('ENROLLED');
-          if (!groups.ok) {
-            return { contactCount, groupCount: 0, participantCount: 0 };
-          }
-          let participantCount = 0;
-          for (const group of groups.groups) {
-            participantCount += await input.groups.syncCurrentGroupMembers(group.chatId, input.transport);
-          }
-          return { contactCount, groupCount: groups.groups.length, participantCount };
+          return { contactCount, ...await input.groups.syncEnrolledGroupMembers(input.transport) };
         }
         case 'whatsapp.pairing.request':
           if (!input.transport.requestPairingCode) {

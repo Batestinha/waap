@@ -1565,6 +1565,38 @@ select {
   gap: 10px;
 }
 
+.permission-member-list {
+  max-height: 320px;
+  overflow-y: auto;
+  border: 1px solid var(--ant-color-border, #424242);
+  border-radius: 6px;
+}
+
+.permission-member-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 12px;
+  overflow-wrap: anywhere;
+}
+
+.permission-member-row + .permission-member-row {
+  border-top: 1px solid var(--ant-color-border-secondary, #303030);
+}
+
+.permission-member-row .ant-checkbox-wrapper-disabled {
+  color: var(--ant-color-text, rgba(255, 255, 255, 0.86));
+}
+
+.permission-member-row .ant-checkbox-disabled.ant-checkbox-checked .ant-checkbox-inner {
+  background-color: var(--ant-color-primary, #1668dc);
+  border-color: var(--ant-color-primary, #1668dc);
+}
+
+.permission-member-row .ant-checkbox-disabled.ant-checkbox-checked .ant-checkbox-inner::after {
+  border-color: #fff;
+}
+
 .events-permission-field,
 .event-permission-inline,
 .event-permission-inline .ant-space-item,

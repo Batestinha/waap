@@ -3806,7 +3806,7 @@ describe('operator console', () => {
     expect(guidedBuilder).toContain('templateValidationIssues(event.target.value, allowedTokens, active, templateActivation)');
     expect(guidedBuilder).toContain("activation !== 'when-condition-used'");
     expect(guidedBuilder).toContain('No output — runtime rejects this result');
-    expect(builderHost).toContain('conditionVariables={variables}');
+    expect(builderHost).toContain('conditionVariables={[...EVENT_SPAN_CONDITION_VARIABLES, ...variables]}');
     expect(builderHost).toContain('Response Classes');
     expect(builderHost).toContain('Poll Options');
     expect(builderHost).toContain('Poll Vote Counting');
@@ -3841,11 +3841,11 @@ describe('operator console', () => {
     expect(builderHost).toContain('Managed-scope access was not saved');
     expect(builderHost).toContain('active members of any managed group enrolled in the effective scope');
     expect(builderHost).toContain('Permission changes are not applied');
-    expect(builderHost).toContain('selected in an unapplied draft');
+    expect(builderHost).toContain('explicit grants');
     expect(builderHost).toContain('Apply permission changes');
-    expect(builderHost).toContain('onBlur={() => applyPermissionSelection(false)}');
+    expect(builderHost).toContain('applyPermissionSelection(false, next)');
     expect(builderHost).toContain('permissionConfirmOpen.current = true');
-    expect(builderHost).toContain('Leave the selector to review and confirm this desired permission state');
+    expect(builderHost).toContain('Review and confirm the permission change');
     expect(builderHost).toContain('optionFilterProp="label"');
     expect(builderHost).toContain('Announcement group override');
     expect(builderHost).toContain('key={index}');

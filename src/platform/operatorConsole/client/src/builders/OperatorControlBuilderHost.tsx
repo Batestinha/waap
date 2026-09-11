@@ -11,6 +11,7 @@ import { ApiError, api, errorMessage, runOperatorAction, withQueryParams } from 
 import { createLatestAsyncQueue, createStructuralMutationBarrier } from '../app/latestAsyncQueue';
 import { useOperatorDraftActivity } from '../app/editActivity';
 import { AsyncBoundary } from '../components/AsyncState';
+import { permissionAccessRows } from './permissionAccessState';
 import { BuilderItemCard, BuilderItemList, BuilderSection, BuilderTokenTemplateInput, GuidedBuilder, type BuilderTemplateVariable } from '../components/GuidedBuilder';
 import { SchemaForm, StringListInput, type StringListInputOption } from '../components/SchemaForm';
 import { StatusTag } from '../components/StatusTag';
@@ -49,11 +50,8 @@ import {
 } from '../../../../../plugins/official/community-events/templateVariables';
 
 const EVENT_CREATE_PERMISSION_PREFIX = 'events.create.';
-const EVENT_PERMISSION_ALL_VALUE = '__event_permission_all__';
 const ASSISTANT_ALLOWED_PERMISSION = 'assistant.allowed';
-const ASSISTANT_PERMISSION_ALL_VALUE = '__assistant_permission_all__';
 const PIWIGO_UPLOAD_PERMISSION = 'piwigo-gallery.upload';
-const PIWIGO_UPLOAD_ALL_VALUE = '__piwigo_upload_permission_all__';
 const SEND_GROUP_HISTORY_DISPLAY_TEMPLATE_VARIABLES = [
   { token: 'groupDisplayName', label: 'Group display name', sampleValue: 'Walking Club' }
 ];
@@ -1333,14 +1331,15 @@ function NlAssistantProviderPanel(props: {
 
 interface DesiredPermissionSelectorProps {
   action: string;
+  pluginId: string;
+  scopeMemberAccess: boolean;
+  scopeAccess: JsonRecord;
   previousAction?: string | undefined;
   accounts: JsonRecord[];
   overrides: JsonRecord[];
   scopeId: string;
   runtimeBindingId: string;
   inventoryLoading: boolean;
-  allValue: string;
-  allLabel: string;
   subjectLabel: string;
   reason: string;
   successMessage: string;
@@ -1348,11 +1347,14 @@ interface DesiredPermissionSelectorProps {
   onApplied: () => void | Promise<void>;
 }
 
-function DesiredPermissionSelector(props: DesiredPermissionSelectorProps): ReactElement {
+export function DesiredPermissionSelector(props: DesiredPermissionSelectorProps): ReactElement {
   const { message, modal } = App.useApp();
   const [draftSelection, setDraftSelection] = useState<string[]>([]);
   const [permissionSaveError, setPermissionSaveError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [memberSearch, setMemberSearch] = useState('');
+  const [accessFilter, setAccessFilter] = useState<'all' | 'allowed' | 'denied'>('all');
+  const [refreshingMembers, setRefreshingMembers] = useState(false);
   const permissionConfirmOpen = useRef(false);
   const saveInFlight = useRef<Promise<void> | null>(null);
   const previousAction = props.previousAction && props.previousAction !== props.action
@@ -1360,26 +1362,6 @@ function DesiredPermissionSelector(props: DesiredPermissionSelectorProps): React
     : undefined;
   const sourceAction = previousAction ?? props.action;
   const selectableAccounts = props.accounts.filter((account) => Boolean(eventAccountIdentityId(account)));
-  const accountValues = uniqueStrings(selectableAccounts.map(eventAccountIdentityId)).sort();
-  const allSelected = accountValues.length > 0 && accountValues.every((value) => draftSelection.includes(value));
-  const accountOptions = [
-    ...(accountValues.length ? [{
-      value: props.allValue,
-      label: props.allLabel,
-      reference: allSelected ? `Deselect ${props.allLabel.toLowerCase()}` : `Select ${props.allLabel.toLowerCase()}`,
-      searchText: `${props.allLabel} select all deselect all`,
-      key: props.allValue,
-      isAll: true
-    }] : []),
-    ...selectableAccounts.map((account, index) => ({
-      value: eventAccountIdentityId(account),
-      label: eventAccountLabel(account),
-      reference: eventAccountReferenceAddresses(account).join(' / '),
-      searchText: `${eventAccountSearchText(account)} ${eventAccountIdentityId(account)}`,
-      key: eventAccountIdentityId(account) || rowKey(account, index),
-      isAll: false
-    }))
-  ];
   const currentSelection = eventPermissionSelection(sourceAction, selectableAccounts, props.overrides);
   const currentSelectionKey = JSON.stringify({ sourceAction, currentSelection });
   const desiredIdentityIds = uniqueStrings(draftSelection).sort();
@@ -1389,11 +1371,24 @@ function DesiredPermissionSelector(props: DesiredPermissionSelectorProps): React
     setDraftSelection(currentSelection);
   }, [currentSelectionKey]);
 
-  const applyPermissionSelection = (notifyWhenUnchanged = true) => {
+  const accessRows = permissionAccessRows({
+    accounts: selectableAccounts, overrides: props.overrides, action: sourceAction,
+    explicitIdentityIds: desiredIdentityIds, allowScopeMembers: props.scopeMemberAccess,
+    pluginEnabled: asArray(props.scopeAccess.enabledPluginIds).includes(props.pluginId)
+  });
+  const members = accessRows.filter(row => row.currentMember);
+  const allowedCount = members.filter(row => row.allowed).length;
+  const visibleRows = accessRows.filter(row =>
+    (accessFilter === 'all' || (accessFilter === 'allowed' ? row.allowed : !row.allowed)) &&
+    `${eventAccountSearchText(row.account)} ${row.identityId} ${row.source}`.toLowerCase().includes(memberSearch.toLowerCase())
+  ).sort((left, right) => Number(right.currentMember) - Number(left.currentMember));
+  const failedGroups = asArray(props.scopeAccess.groups).map(asRecord).filter(group => group.participantSyncStatus === 'failed');
+
+  const applyPermissionSelection = (notifyWhenUnchanged = true, selection = desiredIdentityIds) => {
     if (permissionConfirmOpen.current || saveInFlight.current) {
       return;
     }
-    if (!changed) {
+    if (!previousAction && JSON.stringify(selection) === JSON.stringify(currentSelection)) {
       if (notifyWhenUnchanged) {
         message.info(`No ${props.subjectLabel.toLowerCase()} changes to apply.`);
       }
@@ -1403,8 +1398,8 @@ function DesiredPermissionSelector(props: DesiredPermissionSelectorProps): React
     modal.confirm({
       title: `Apply ${props.subjectLabel.toLowerCase()}`,
       content: previousAction
-        ? `Replace explicit ALLOW overrides for ${props.action} with the ${desiredIdentityIds.length} selected identities and atomically clear overrides for ${previousAction}?`
-        : `Replace explicit ALLOW overrides for ${props.action} with the ${desiredIdentityIds.length} selected identities?`,
+        ? `Replace explicit ALLOW overrides for ${props.action} with the ${selection.length} selected identities and atomically clear overrides for ${previousAction}?`
+        : `Apply ${selection.length} explicit grants for ${props.action}? Access provided by scope membership and roles remains active.`,
       okButtonProps: { danger: true, loading: saving },
       onCancel: () => {
         setDraftSelection(currentSelection);
@@ -1426,7 +1421,7 @@ function DesiredPermissionSelector(props: DesiredPermissionSelectorProps): React
             ...(previousAction ? { previousAction } : {}),
             scopeId: props.scopeId,
             runtimeBindingId: props.runtimeBindingId,
-            identityIds: desiredIdentityIds,
+            identityIds: selection,
             confirm: true,
             reason: props.reason
           });
@@ -1455,46 +1450,46 @@ function DesiredPermissionSelector(props: DesiredPermissionSelectorProps): React
 
   return (
     <Space direction="vertical" size={8} className="full-width">
-      {/* StringListInput exception: permission assignment uses a synthetic all-identities option with custom readable-account rendering. */}
-      <Select
-        mode="multiple"
-        allowClear
-        showSearch
-        className="event-permission-select full-width"
-        loading={props.inventoryLoading || saving}
-        disabled={!accountOptions.length || saving}
-        placeholder="Add users"
-        value={draftSelection}
-        options={accountOptions}
-        optionLabelProp="label"
-        optionFilterProp="searchText"
-        popupMatchSelectWidth={360}
-        maxTagCount="responsive"
-        onOpenChange={(open) => {
-          if (!open) {
-            applyPermissionSelection(false);
-          }
-        }}
-        onBlur={() => applyPermissionSelection(false)}
-        onChange={(values) => {
-          if (values.includes(props.allValue)) {
-            setDraftSelection(allSelected ? [] : accountValues);
-            return;
-          }
-          setDraftSelection(values.filter((value) => value !== props.allValue));
-        }}
-        optionRender={(option) => {
-          const data = option.data as typeof accountOptions[number];
-          return (
-            <Space direction="vertical" size={0} className={data.isAll ? 'event-permission-option event-permission-option-all' : 'event-permission-option'}>
-              <Typography.Text>{data.label}</Typography.Text>
-              {data.reference && data.reference !== data.label ? (
-                <Typography.Text type="secondary">{data.reference}</Typography.Text>
-              ) : null}
-            </Space>
-          );
-        }}
-      />
+      <Typography.Text strong>
+        {changed ? 'Draft: ' : ''}{allowedCount} of {members.length} current members have access
+      </Typography.Text>
+      <Typography.Text type="secondary">
+        {members.length - allowedCount} without access · {currentSelection.length} explicit grants
+      </Typography.Text>
+      <Input.Search allowClear placeholder="Search all members" value={memberSearch} onChange={event => setMemberSearch(event.target.value)} />
+      <Space wrap>
+        <Radio.Group size="small" value={accessFilter} onChange={event => setAccessFilter(event.target.value)}
+          options={[{ label: 'All', value: 'all' }, { label: 'With access', value: 'allowed' }, { label: 'Without access', value: 'denied' }]} />
+        <Button size="small" icon={<RefreshCw size={14} />} loading={refreshingMembers} disabled={saving}
+          onClick={async () => {
+            setRefreshingMembers(true);
+            try {
+              const result = await runOperatorAction<JsonRecord>('account.refreshKnownAccounts', { runtimeBindingId: props.runtimeBindingId });
+              if (asArray(result.failures).length) message.warning('Some groups could not be refreshed. Check the membership sync status.');
+              await props.onApplied();
+            } catch (error) { message.error(errorMessage(error)); }
+            finally { setRefreshingMembers(false); }
+          }}>Refresh members</Button>
+      </Space>
+      {failedGroups.length ? <Alert type="warning" showIcon message="Membership sync needs attention"
+        description={`Access uses the last recorded membership. Could not refresh: ${failedGroups.map(group => stringValue(group.displayName)).join(', ')}.`} /> : null}
+      <div className="permission-member-list" role="group" aria-label={`${props.subjectLabel} members`}>
+        {visibleRows.map(row => (
+          <div className="permission-member-row" key={row.identityId}>
+            <Tooltip title={row.inherited ? `${row.source} grants this access independently of explicit user grants.` : undefined}>
+              <Checkbox checked={row.allowed} disabled={!row.editable || props.inventoryLoading || saving}
+                onChange={event => {
+                  const next = event.target.checked ? uniqueStrings([...desiredIdentityIds, row.identityId]).sort()
+                    : desiredIdentityIds.filter(id => id !== row.identityId);
+                  setDraftSelection(next);
+                  applyPermissionSelection(false, next);
+                }}>{eventAccountLabel(row.account)}</Checkbox>
+            </Tooltip>
+            <Typography.Text type="secondary">{row.source}{row.explicit && row.source !== 'Explicit grant' ? ' · explicit grant saved' : ''}</Typography.Text>
+          </div>
+        ))}
+        {!visibleRows.length ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No matching members" /> : null}
+      </div>
       <Space wrap>
         <Button
           icon={<ShieldAlert size={15} />}
@@ -1504,16 +1499,14 @@ function DesiredPermissionSelector(props: DesiredPermissionSelectorProps): React
         >
           Apply permission changes
         </Button>
-        <Typography.Text type={changed ? 'warning' : 'secondary'}>
-          {draftSelection.length} {changed ? 'selected in an unapplied draft' : 'applied'}
-        </Typography.Text>
+        {changed ? <Typography.Text type="warning">{draftSelection.length} explicit grants in an unapplied draft</Typography.Text> : null}
       </Space>
       {changed ? (
         <Alert
           type="warning"
           showIcon
           message="Permission changes are not applied"
-          description="Leave the selector to review and confirm this desired permission state, or choose Apply permission changes as a fallback."
+          description="Review and confirm the permission change, or choose Apply permission changes as a fallback."
         />
       ) : null}
       {permissionSaveError ? (
@@ -1524,7 +1517,7 @@ function DesiredPermissionSelector(props: DesiredPermissionSelectorProps): React
           description={permissionSaveError}
         />
       ) : null}
-      {!accountOptions.length ? (
+      {!selectableAccounts.length ? (
         <Empty
           image={Empty.PRESENTED_IMAGE_SIMPLE}
           description={props.inventoryLoading ? 'Loading accounts' : 'No scoped accounts with canonical identities found'}
@@ -1619,16 +1612,14 @@ function NlAssistantAccessPanel(props: {
   onChanged: () => void;
   onConfigSaved: (nextConfig: JsonRecord, successMessage?: string, options?: OperatorControlBuilderSaveOptions) => void | Promise<void>;
 }): ReactElement {
-  const [inventory, setInventory] = useState<JsonRecord>({});
-  const [inventoryLoading, setInventoryLoading] = useState(false);
-  const [inventoryError, setInventoryError] = useState('');
+
   const [localRefresh, setLocalRefresh] = useState(0);
   const [allowScopeMemberMentions, setAllowScopeMemberMentions] = useState(() =>
     asRecord(props.config.access).allowScopeMemberMentions === true
   );
   const permissions = useOptionalPageData<JsonRecord>(
     props.runtimeBindingId && props.scopeId
-      ? withQueryParams('/api/v1/permissions', { runtimeBindingId: props.runtimeBindingId, filter: props.scopeId })
+      ? withQueryParams('/api/v1/permissions', { runtimeBindingId: props.runtimeBindingId, filter: props.scopeId, scopeId: props.scopeId })
       : null,
     props.refreshKey + localRefresh,
     props.onAuthLost
@@ -1638,41 +1629,9 @@ function NlAssistantAccessPanel(props: {
     setAllowScopeMemberMentions(asRecord(props.config.access).allowScopeMemberMentions === true);
   }, [props.config]);
 
-  useEffect(() => {
-    if (!props.runtimeBindingId) {
-      setInventory({});
-      setInventoryLoading(false);
-      setInventoryError('');
-      return;
-    }
-    let cancelled = false;
-    setInventoryLoading(true);
-    setInventoryError('');
-    void runOperatorAction<JsonRecord>('account.list', { runtimeBindingId: props.runtimeBindingId })
-      .then((nextInventory) => {
-        if (!cancelled) {
-          setInventory(nextInventory);
-        }
-      })
-      .catch((error) => {
-        if (error instanceof ApiError && error.status === 401) {
-          props.onAuthLost();
-          return;
-        }
-        if (!cancelled) {
-          setInventoryError(errorMessage(error));
-        }
-      })
-      .finally(() => {
-        if (!cancelled) {
-          setInventoryLoading(false);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [props.runtimeBindingId, props.refreshKey, localRefresh, props.onAuthLost]);
-
+  const inventory = asRecord(permissions.data?.scopeAccess);
+  const inventoryLoading = permissions.loading;
+  const inventoryError = permissions.error;
   const overrideRows = asArray(permissions.data?.overrides).map(asRecord)
     .filter((override) =>
       stringValue(override.scopeId) === props.scopeId &&
@@ -1707,13 +1666,14 @@ function NlAssistantAccessPanel(props: {
             <>
               <DesiredPermissionSelector
                 action={ASSISTANT_ALLOWED_PERMISSION}
+                pluginId="official.nl-assistant"
+                scopeMemberAccess={allowScopeMemberMentions}
+                scopeAccess={inventory}
                 accounts={accounts}
                 overrides={overrideRows}
                 scopeId={props.scopeId}
                 runtimeBindingId={props.runtimeBindingId}
                 inventoryLoading={inventoryLoading}
-                allValue={ASSISTANT_PERMISSION_ALL_VALUE}
-                allLabel="All listed users"
                 subjectLabel="Assistant access"
                 reason="Natural-language assistant access"
                 successMessage="Assistant access saved."
@@ -1749,9 +1709,7 @@ function PiwigoGalleryAccessPanel(props: {
   onChanged: () => void;
   onConfigSaved: (nextConfig: JsonRecord, successMessage?: string, options?: OperatorControlBuilderSaveOptions) => void | Promise<void>;
 }): ReactElement {
-  const [inventory, setInventory] = useState<JsonRecord>({});
-  const [inventoryLoading, setInventoryLoading] = useState(false);
-  const [inventoryError, setInventoryError] = useState('');
+
   const [localRefresh, setLocalRefresh] = useState(0);
   const initialAccess = (): PiwigoScopeAccessDraft => ({
     allowScopeMemberUploads: asRecord(props.config.access).allowScopeMemberUploads === true
@@ -1761,7 +1719,7 @@ function PiwigoGalleryAccessPanel(props: {
   const pendingAccessKeysRef = useRef(new Set<PiwigoScopeAccessKey>());
   const permissions = useOptionalPageData<JsonRecord>(
     props.runtimeBindingId && props.scopeId
-      ? withQueryParams('/api/v1/permissions', { runtimeBindingId: props.runtimeBindingId, filter: props.scopeId })
+      ? withQueryParams('/api/v1/permissions', { runtimeBindingId: props.runtimeBindingId, filter: props.scopeId, scopeId: props.scopeId })
       : null,
     props.refreshKey + localRefresh,
     props.onAuthLost
@@ -1777,41 +1735,9 @@ function PiwigoGalleryAccessPanel(props: {
     setAllowScopeMemberUploads(nextDraft.allowScopeMemberUploads);
   }, [props.config]);
 
-  useEffect(() => {
-    if (!props.runtimeBindingId) {
-      setInventory({});
-      setInventoryLoading(false);
-      setInventoryError('');
-      return;
-    }
-    let cancelled = false;
-    setInventoryLoading(true);
-    setInventoryError('');
-    void runOperatorAction<JsonRecord>('account.list', { runtimeBindingId: props.runtimeBindingId })
-      .then((nextInventory) => {
-        if (!cancelled) {
-          setInventory(nextInventory);
-        }
-      })
-      .catch((error) => {
-        if (error instanceof ApiError && error.status === 401) {
-          props.onAuthLost();
-          return;
-        }
-        if (!cancelled) {
-          setInventoryError(errorMessage(error));
-        }
-      })
-      .finally(() => {
-        if (!cancelled) {
-          setInventoryLoading(false);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [props.runtimeBindingId, props.refreshKey, localRefresh, props.onAuthLost]);
-
+  const inventory = asRecord(permissions.data?.scopeAccess);
+  const inventoryLoading = permissions.loading;
+  const inventoryError = permissions.error;
   const overrideRows = asArray(permissions.data?.overrides).map(asRecord)
     .filter((override) =>
       stringValue(override.scopeId) === props.scopeId &&
@@ -1858,7 +1784,6 @@ function PiwigoGalleryAccessPanel(props: {
                 title="Upload Access"
                 description="People who may start and finalize gallery uploads."
                 permissionAction={PIWIGO_UPLOAD_PERMISSION}
-                allValue={PIWIGO_UPLOAD_ALL_VALUE}
                 reason="Piwigo gallery upload access"
                 accounts={accounts}
                 overrides={overrideRows}
@@ -1866,6 +1791,7 @@ function PiwigoGalleryAccessPanel(props: {
                 runtimeBindingId={props.runtimeBindingId}
                 inventoryLoading={inventoryLoading}
                 scopeMemberChecked={allowScopeMemberUploads}
+                scopeAccess={inventory}
                 onScopeMemberChange={(nextValue) => saveScopeMemberAccess('allowScopeMemberUploads', nextValue)}
                 onChanged={() => {
                   permissions.reload();
@@ -1891,7 +1817,6 @@ function PiwigoPermissionSelector(props: {
   title: string;
   description: string;
   permissionAction: string;
-  allValue: string;
   reason: string;
   accounts: JsonRecord[];
   overrides: JsonRecord[];
@@ -1899,6 +1824,7 @@ function PiwigoPermissionSelector(props: {
   runtimeBindingId: string;
   inventoryLoading: boolean;
   scopeMemberChecked: boolean;
+  scopeAccess: JsonRecord;
   onScopeMemberChange: (nextValue: boolean) => Promise<void>;
   onChanged: () => void;
 }): ReactElement {
@@ -1911,13 +1837,14 @@ function PiwigoPermissionSelector(props: {
       </Space>
       <DesiredPermissionSelector
         action={props.permissionAction}
+        pluginId="official.piwigo-gallery"
+        scopeMemberAccess={props.scopeMemberChecked}
+        scopeAccess={props.scopeAccess}
         accounts={props.accounts}
         overrides={props.overrides}
         scopeId={props.scopeId}
         runtimeBindingId={props.runtimeBindingId}
         inventoryLoading={props.inventoryLoading}
-        allValue={props.allValue}
-        allLabel="All listed users"
         subjectLabel={props.title}
         reason={props.reason}
         successMessage={`${props.title} saved.`}
@@ -4600,9 +4527,7 @@ function EventsProfilePermissionAssignment(props: {
   onScopeMemberAccessChange: (enabled: boolean) => Promise<void>;
   onBeforeApply: () => Promise<boolean>;
 }): ReactElement {
-  const [inventory, setInventory] = useState<JsonRecord>({});
-  const [inventoryLoading, setInventoryLoading] = useState(false);
-  const [inventoryError, setInventoryError] = useState('');
+
   const [localRefresh, setLocalRefresh] = useState(0);
   const [pendingPreviousAction, setPendingPreviousAction] = useState<string | undefined>();
   const previousProfileKey = useRef(props.profileKey);
@@ -4620,46 +4545,11 @@ function EventsProfilePermissionAssignment(props: {
   const previousAction = sourceProfileAction !== permission.draftAction ? sourceProfileAction : undefined;
   const permissions = useOptionalPageData<JsonRecord>(
     props.runtimeBindingId && props.scopeId
-      ? withQueryParams('/api/v1/permissions', { runtimeBindingId: props.runtimeBindingId, filter: props.scopeId })
+      ? withQueryParams('/api/v1/permissions', { runtimeBindingId: props.runtimeBindingId, filter: props.scopeId, scopeId: props.scopeId })
       : null,
     props.refreshKey + localRefresh,
     props.onAuthLost
   );
-
-  useEffect(() => {
-    if (!props.runtimeBindingId) {
-      setInventory({});
-      setInventoryLoading(false);
-      setInventoryError('');
-      return;
-    }
-    let cancelled = false;
-    setInventoryLoading(true);
-    setInventoryError('');
-    void runOperatorAction<JsonRecord>('account.list', { runtimeBindingId: props.runtimeBindingId })
-      .then((nextInventory) => {
-        if (!cancelled) {
-          setInventory(nextInventory);
-        }
-      })
-      .catch((error) => {
-        if (error instanceof ApiError && error.status === 401) {
-          props.onAuthLost();
-          return;
-        }
-        if (!cancelled) {
-          setInventoryError(errorMessage(error));
-        }
-      })
-      .finally(() => {
-        if (!cancelled) {
-          setInventoryLoading(false);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [props.runtimeBindingId, props.refreshKey, localRefresh, props.onAuthLost]);
 
   useEffect(() => {
     if (previousProfileKey.current !== props.profileKey) {
@@ -4675,6 +4565,9 @@ function EventsProfilePermissionAssignment(props: {
     }
   }, [props.profileKey, props.profilePermissionAction]);
 
+  const inventory = asRecord(permissions.data?.scopeAccess);
+  const inventoryLoading = permissions.loading;
+  const inventoryError = permissions.error;
   const overrideRows = asArray(permissions.data?.overrides).map(asRecord)
     .filter((override) =>
       stringValue(override.scopeId) === props.scopeId &&
@@ -4691,14 +4584,15 @@ function EventsProfilePermissionAssignment(props: {
           <>
             <DesiredPermissionSelector
               action={permission.draftAction}
+              pluginId="official.community-events"
+              scopeMemberAccess={props.scopeMemberAccess}
+              scopeAccess={inventory}
               previousAction={previousAction}
               accounts={accounts}
               overrides={overrideRows}
               scopeId={props.scopeId}
               runtimeBindingId={props.runtimeBindingId}
               inventoryLoading={inventoryLoading}
-              allValue={EVENT_PERMISSION_ALL_VALUE}
-              allLabel="All members"
               subjectLabel={`${permission.label} permissions`}
               reason={`Event profile permission ${permission.label}`}
               successMessage="Event permissions saved."

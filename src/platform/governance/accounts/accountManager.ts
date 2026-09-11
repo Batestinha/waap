@@ -401,7 +401,7 @@ export class AccountManager {
   async refreshGroup(chatId: string, transport: TransportAdapter): Promise<number> {
     try {
       const participants = await transport.getGroupParticipants(chatId);
-      return await this.access.syncManagedGroupParticipants(chatId, participants);
+      return await this.access.syncManagedGroupParticipants(chatId, participants, transport);
     } catch (error) {
       await this.markParticipantSyncFailed(chatId, error);
       throw error;

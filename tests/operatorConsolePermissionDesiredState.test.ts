@@ -23,12 +23,17 @@ describe('operator-console desired permission editors', () => {
     );
 
     expect(selector.match(/runOperatorAction\('permission\.reconcileAllows'/g)).toHaveLength(1);
-    expect(selector).toContain('identityIds: desiredIdentityIds');
+    expect(selector).toContain('identityIds: selection');
     expect(selector).toContain('...(previousAction ? { previousAction } : {})');
     expect(selector).toContain('saveInFlight.current');
     expect(selector).not.toContain("runOperatorAction('permission.allow'");
     expect(selector).not.toContain("runOperatorAction('permission.clearOverride'");
     expect(selector).not.toContain('targetWid');
+    expect(selector).toContain('permissionAccessRows');
+    expect(selector).toContain('checked={row.allowed}');
+    expect(selector).toContain('Search all members');
+    expect(selector).toContain('Without access');
+    expect(selector).toContain('current members have access');
 
     expect(builderHost.match(/<DesiredPermissionSelector/g)).toHaveLength(3);
     expect(builderHost).toContain('previousAction={previousAction}');

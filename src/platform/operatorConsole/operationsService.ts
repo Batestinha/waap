@@ -29,6 +29,7 @@ import { OwnerManager } from '../governance/owners/ownerManager';
 import { SubownerManager } from '../governance/subowners/subownerManager';
 import { registerSubownerCommands } from '../../adminBot/commands/subownerCommands';
 import { PermissionManager } from '../governance/permissions/permissionManager';
+import { scopePermissionInventory } from '../governance/permissions/scopePermissionInventory';
 import { registerPermissionCommands } from '../../adminBot/commands/permissionCommands';
 import { AccountManager, type AccessPlaneFilter, type KnownTypeFilter } from '../governance/accounts/accountManager';
 import { registerAccountCommands } from '../../adminBot/commands/accountCommands';
@@ -2927,11 +2928,13 @@ export class OperatorConsoleOperationsService {
 
   async permissionsView(input: unknown = {}) {
     const parsed = selectedRuntimeSchema.extend({
-      filter: z.string().optional()
+      filter: z.string().optional(),
+      scopeId: z.string().trim().min(1).optional()
     }).parse(input ?? {});
     const context = await this.resolveRuntimeContext(parsed);
     const database = await this.databaseStatus();
     if (!database.ok) {
+      if (parsed.scopeId) throw httpError(503, 'Membership and permission data are unavailable.');
       return { roles: [], assignments: [], overrides: [], database };
     }
     const permissions = this.permissionManagerForRuntime(context);
@@ -2941,7 +2944,12 @@ export class OperatorConsoleOperationsService {
       permissions.listAssignments(parsedFilter),
       permissions.listOverrides(parsedFilter)
     ]);
-    return { roles, assignments, overrides };
+    const scopeAccess = parsed.scopeId ? await scopePermissionInventory(this.db, {
+      scopeId: parsed.scopeId,
+      whatsAppAccountId: context.whatsAppAccountId,
+      runtimeBindingId: context.runtimeBindingId
+    }) : undefined;
+    return { roles, assignments, overrides, ...(scopeAccess ? { scopeAccess } : {}) };
   }
 
   private async setAccountScopedRole(input: { wid: string; scopeId: string; roleName?: string | undefined }, permissions: PermissionManager) {

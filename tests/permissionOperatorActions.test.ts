@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import Fastify from 'fastify';
+import { createDefaultOperatorConsoleModules } from '../src/platform/operatorConsole/defaultModules';
 import { PermissionManager } from '../src/platform/governance/permissions/permissionManager';
 import { OPERATOR_CONSOLE_ACTIONS } from '../src/platform/operatorConsole/actionDefinitions';
 import { OperatorConsoleOperationsService } from '../src/platform/operatorConsole/operationsService';
@@ -6,6 +8,19 @@ import { OperatorConsoleOperationsService } from '../src/platform/operatorConsol
 describe('operator-console permission actions', () => {
   afterEach(() => {
     vi.restoreAllMocks();
+  });
+
+  it('forwards the selected scope to the member inventory API', async () => {
+    const server = Fastify();
+    const permissionsView = vi.fn(async () => ({ scopeAccess: { rows: [{ identityId: 'ungranted-member' }] } }));
+    createDefaultOperatorConsoleModules().find(module => module.manifest.id === 'access-permissions')!
+      .registerRoutes(server, { operations: { permissionsView } } as never);
+    try {
+      const response = await server.inject('/api/v1/permissions?runtimeBindingId=runtime-1&scopeId=scope-1&filter=scope-1');
+      expect(response.statusCode).toBe(200);
+      expect(permissionsView).toHaveBeenCalledWith({ runtimeBindingId: 'runtime-1', scopeId: 'scope-1', filter: 'scope-1' });
+      expect(response.json().scopeAccess.rows).toEqual([{ identityId: 'ungranted-member' }]);
+    } finally { await server.close(); }
   });
 
   it('declares and dispatches canonical desired-state allow reconciliation', async () => {

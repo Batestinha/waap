@@ -7,7 +7,7 @@ import {
   type PrismaClient
 } from '@prisma/client';
 import { prisma } from '../../db/prisma';
-import { IdentityAddressService } from '../../identity/identityAddressService';
+import { IdentityAddressService, type IdentityAddressSource } from '../../identity/identityAddressService';
 import type { GroupParticipant } from '../../transport/transportTypes';
 import { ensureRuntimeBinding, resolveRuntimeBindingId, resolveWhatsAppAccountId, resolveWhatsAppSessionId } from '../../tenancy/accountTenant';
 import { PluginScopeResolver } from '../../pluginRuntime/runtime/pluginScopeResolver';
@@ -406,7 +406,7 @@ export class IdentityAccessService {
     }
   }
 
-  async syncManagedGroupParticipants(chatId: string, participants: GroupParticipant[]): Promise<number> {
+  async syncManagedGroupParticipants(chatId: string, participants: GroupParticipant[], source?: IdentityAddressSource): Promise<number> {
     const group = await this.db.groupRegistry.findUnique({
       where: this.groupChatWhere(chatId),
       include: { scopes: true }
@@ -419,9 +419,16 @@ export class IdentityAccessService {
     const scopeIds = group.scopes.length > 0
       ? uniqueStrings(group.scopes.map((scope) => scope.scopeId))
       : [undefined];
-    const currentIdentityIds: string[] = [];
+    const identityAddresses = source ? new IdentityAddressService(this.db) : this.identityAddresses;
+    if (source) identityAddresses.bindSource(source);
+    // Resolve the complete roster before changing membership, so a failed identity lookup
+    // cannot leave a partially updated membership snapshot.
+    const resolved = [];
     for (const participant of participants) {
-      const identity = await this.identityAddresses.ensureIdentity(participant.wid, participant.displayName);
+      resolved.push({ participant, identity: await identityAddresses.ensureIdentity(participant.wid, participant.displayName) });
+    }
+    const currentIdentityIds: string[] = [];
+    for (const { participant, identity } of resolved) {
       currentIdentityIds.push(identity.id);
       const isAdmin = participant.isAdmin || participant.isSuperAdmin;
       for (const scopeId of scopeIds) {

@@ -1044,11 +1044,26 @@ export class GroupManager {
   async syncCurrentGroupMembers(chatId: string, transport: TransportAdapter): Promise<number> {
     try {
       const participants = await transport.getGroupParticipants(chatId);
-      return await this.access.syncManagedGroupParticipants(chatId, participants);
+      return await this.access.syncManagedGroupParticipants(chatId, participants, transport);
     } catch (error) {
       await this.markParticipantSyncFailed(chatId, error);
       throw error;
     }
+  }
+
+  async syncEnrolledGroupMembers(transport: TransportAdapter) {
+    const groups = await this.listGroups('ENROLLED');
+    if (!groups.ok) throw new Error('Unable to list enrolled groups for participant refresh.');
+    let participantCount = 0;
+    const failures: Array<{ chatId: string; displayName: string; error: string }> = [];
+    for (const group of groups.groups) {
+      try {
+        participantCount += await this.syncCurrentGroupMembers(group.chatId, transport);
+      } catch (error) {
+        failures.push({ chatId: group.chatId, displayName: group.displayName, error: error instanceof Error ? error.message : String(error) });
+      }
+    }
+    return { groupCount: groups.groups.length, participantCount, failures };
   }
 
   private async markParticipantSyncFailed(chatId: string, error: unknown): Promise<void> {
