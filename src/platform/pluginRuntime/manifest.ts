@@ -1,4 +1,5 @@
 import type { z } from 'zod';
+import { workflowActionDeclarationSchema, type WorkflowActionDeclaration } from '../workflows/contracts';
 import type { MessageCatalog } from '../i18n';
 import { isSemver, isSemverRange } from './semver';
 import { reservedCoreCommandNamespace } from '../commands/reservedCommands';
@@ -168,6 +169,7 @@ export interface PluginManifest {
   cancellation: PluginCancellationManifest;
   externalActions?: PluginExternalActionDeclaration[] | undefined;
   services?: PluginServiceDeclaration[] | undefined;
+  workflowActions?: WorkflowActionDeclaration[] | undefined;
   dependencies?: PluginDependency[] | undefined;
   databases?: PluginDatabaseManifest[] | undefined;
   ownedData?: PluginOwnedDataDeclaration[] | undefined;
@@ -239,6 +241,24 @@ export function validatePluginManifest(manifest: PluginManifest): PluginManifest
   }
   validateServiceDeclarations(manifest);
   validateExternalActionDeclarations(manifest);
+  const workflowIds = new Set<string>();
+  for (const declaration of manifest.workflowActions ?? []) {
+    const action = workflowActionDeclarationSchema.parse(declaration);
+    if (!action.actionId.startsWith(`${manifest.pluginId}.`) || workflowIds.has(action.actionId)) {
+      throw new Error(`Invalid or duplicate workflow action ${action.actionId}`);
+    }
+    workflowIds.add(action.actionId);
+    const service = manifest.services?.find((candidate) => candidate.serviceId === action.serviceId);
+    for (const [role, methodName] of Object.entries(action.methods)) {
+      const method = service?.methods.find((candidate) => candidate.name === methodName);
+      if (!method || method.access !== (role === 'execute' ? 'mutation' : 'read')) {
+        throw new Error(`Workflow action ${action.actionId} requires a declared ${role} service method`);
+      }
+    }
+    for (const key of [action.titleKey, action.descriptionKey]) {
+      if (!manifest.defaultMessages[key]) throw new Error(`Workflow action ${action.actionId} has no message ${key}`);
+    }
+  }
   const databaseNames = new Set<string>();
   for (const database of manifest.databases ?? []) {
     if (!/^[a-z][a-z0-9_-]*$/.test(database.name)) {

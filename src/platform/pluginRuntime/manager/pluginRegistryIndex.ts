@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
+import { workflowActionDeclarationSchema } from '../../workflows/contracts';
 import {
   pluginDependencySchema,
   pluginCancellationManifestSchema,
@@ -54,6 +55,7 @@ export const registryPluginVersionSchema = z.object({
   cancellation: pluginCancellationManifestSchema,
   externalActions: z.array(pluginExternalActionDeclarationSchema).default([]),
   services: z.array(pluginServiceDeclarationSchema).default([]),
+  workflowActions: z.array(workflowActionDeclarationSchema).optional(),
   dependencies: z.array(pluginDependencySchema).default([]),
   databases: z.array(pluginDatabaseManifestSchema).default([]),
   ownedData: z.array(pluginOwnedDataDeclarationSchema).default([]),

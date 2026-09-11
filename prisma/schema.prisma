@@ -2,6 +2,69 @@ generator client {
   provider = "prisma-client-js"
 }
 
+model WorkflowRun {
+  id               String   @id
+  runtimeBindingId String
+  scopeId          String
+  actorIdentityId  String
+  chatId           String
+  source           String
+  sourceKey        String
+  status           String
+  revision         Int      @default(0)
+  stateJson        Json
+  leaseToken       String?
+  leaseExpiresAt   DateTime?
+  nextAttemptAt    DateTime?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+  proposals        WorkflowProposal[]
+  approvals        WorkflowApproval[]
+  nodes            WorkflowNodeExecution[]
+
+  @@unique([runtimeBindingId, source, sourceKey])
+  @@index([runtimeBindingId, status, nextAttemptAt])
+  @@index([runtimeBindingId, actorIdentityId, chatId, status])
+}
+
+model WorkflowProposal {
+  id          String   @id
+  runId       String
+  revision    Int
+  digest      String
+  proposalJson Json
+  expiresAt   DateTime
+  createdAt   DateTime @default(now())
+  run         WorkflowRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+
+  @@unique([runId, revision])
+}
+
+model WorkflowApproval {
+  id              String   @id
+  runId           String
+  proposalDigest  String
+  actorIdentityId String
+  decision        String
+  sourceMessageId String?
+  createdAt       DateTime @default(now())
+  run             WorkflowRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+
+  @@unique([runId, proposalDigest])
+}
+
+model WorkflowNodeExecution {
+  id          String   @id
+  runId       String
+  nodeId      String
+  status      String
+  stateJson   Json
+  updatedAt   DateTime @updatedAt
+  run         WorkflowRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+
+  @@unique([runId, nodeId])
+}
+
 datasource db {
   provider = "postgresql"
   url      = env("DATABASE_URL")

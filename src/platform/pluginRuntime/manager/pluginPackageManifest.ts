@@ -2,6 +2,7 @@ import { constants as fsConstants } from 'node:fs';
 import { access, lstat, readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
+import { workflowActionDeclarationSchema } from '../../workflows/contracts';
 import type { BotPlugin } from '../types';
 import type { HelpAvailabilityMetadata, PluginAssistantMetadata, PluginCancellationManifest, PluginCancellationWorkflow, PluginDatabaseManifest, PluginDependency, PluginHelpMetadata, PluginKind, PluginManifest } from '../manifest';
 import {
@@ -263,6 +264,7 @@ export const pluginPackageManifestSchema = z.object({
   cancellation: pluginCancellationManifestSchema,
   externalActions: z.array(pluginExternalActionDeclarationSchema).default([]),
   services: z.array(pluginServiceDeclarationSchema).default([]),
+  workflowActions: z.array(workflowActionDeclarationSchema).default([]),
   dependencies: z.array(pluginDependencySchema).default([]),
   databases: z.array(pluginDatabaseManifestSchema).default([]),
   ownedData: z.array(pluginOwnedDataDeclarationSchema).default([]),
@@ -457,6 +459,7 @@ export function packageManifestToStoredManifest(packageManifest: PluginPackageMa
     cancellation: packageManifest.cancellation,
     externalActions: packageManifest.externalActions,
     services: packageManifest.services,
+    workflowActions: packageManifest.workflowActions,
     dependencies: packageManifest.dependencies,
     databases: packageManifest.databases,
     ownedData: packageManifest.ownedData,
@@ -507,6 +510,7 @@ export function assertRuntimeManifestMatchesPackage(
     normalizeExternalActionDeclarations(packageManifest.externalActions)
   );
   compareJson('services', normalizeServiceDeclarations(runtimeManifest.services ?? []), normalizeServiceDeclarations(packageManifest.services));
+  compareJson('workflowActions', runtimeManifest.workflowActions ?? [], packageManifest.workflowActions);
   compareDependencies(runtimeManifest.dependencies ?? [], packageManifest.dependencies);
   compareJson('databases', runtimeManifest.databases ?? [], packageManifest.databases);
   compareJson('ownedData', runtimeManifest.ownedData ?? [], packageManifest.ownedData);
