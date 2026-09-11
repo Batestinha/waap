@@ -51,13 +51,16 @@ export class PrismaWorkflowRunStore implements WorkflowRunStore {
   async create(state: WorkflowRunState, status: WorkflowRunStatus): Promise<WorkflowRunRecord> {
     this.assertRuntime(state);
     const id = `workflow-${workflowDigest([this.runtimeBindingId, state.principal.source, state.sourceKey])}`;
-    const row = await this.db.workflowRun.upsert({
-      where: { id }, update: {}, create: {
+    // Empty-update upserts may be emulated as SELECT + INSERT by Prisma. A
+    // concurrent handoff must use PostgreSQL's atomic insert-if-absent instead.
+    await this.db.workflowRun.createMany({
+      skipDuplicates: true, data: {
         id, runtimeBindingId: this.runtimeBindingId, scopeId: state.principal.scopeId,
         actorIdentityId: state.principal.actorIdentityId, chatId: state.principal.chatId,
         source: state.principal.source, sourceKey: state.sourceKey, status, stateJson: json(state)
       }
     });
+    const row = await this.db.workflowRun.findUniqueOrThrow({ where: { id } });
     const record = fromRow(row);
     if (canonicalJson(record.state.principal) !== canonicalJson(state.principal)) throw new Error('Workflow source key is bound to another principal');
     return record;
