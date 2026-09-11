@@ -12,9 +12,10 @@ export async function scopePermissionInventory(db: PrismaClient, input: {
   const { scopeId, whatsAppAccountId, runtimeBindingId } = input;
   const resolver = new PluginScopeResolver(db, whatsAppAccountId, runtimeBindingId);
   const access = new IdentityAccessService(db, whatsAppAccountId, runtimeBindingId);
-  const [scopeIds, memberIds] = await Promise.all([
+  const [scopeIds, memberIds, effectiveGroups] = await Promise.all([
     resolver.resolveEffectiveScopeIds(scopeId),
-    access.currentManagedGroupMemberIdentityIdsForScope(scopeId)
+    access.currentManagedGroupMemberIdentityIdsForScope(scopeId),
+    resolver.resolveGroupsForEffectiveScope(scopeId)
   ]);
   const now = new Date();
   const [overrides, assignments, administrators, session, plugins, groups] = await Promise.all([
@@ -37,7 +38,10 @@ export async function scopePermissionInventory(db: PrismaClient, input: {
       select: { pluginId: true, enabled: true }
     }),
     db.groupRegistry.findMany({
-      where: { runtimeBindingId, enrollmentStatus: EnrollmentStatus.ENROLLED },
+      where: {
+        runtimeBindingId, enrollmentStatus: EnrollmentStatus.ENROLLED,
+        id: { in: [...new Set(effectiveGroups.map(group => group.groupId))] }
+      },
       select: { displayName: true, participantSyncStatus: true, participantsSyncedAt: true }
     })
   ]);

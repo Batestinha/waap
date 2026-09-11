@@ -1465,8 +1465,7 @@ export function DesiredPermissionSelector(props: DesiredPermissionSelectorProps)
           onClick={async () => {
             setRefreshingMembers(true);
             try {
-              const result = await runOperatorAction<JsonRecord>('account.refreshKnownAccounts', { runtimeBindingId: props.runtimeBindingId });
-              if (asArray(result.failures).length) message.warning('Some groups could not be refreshed. Check the membership sync status.');
+              await runOperatorAction<JsonRecord>('account.refreshKnownAccounts', { runtimeBindingId: props.runtimeBindingId });
               await props.onApplied();
             } catch (error) { message.error(errorMessage(error)); }
             finally { setRefreshingMembers(false); }
@@ -4017,20 +4016,6 @@ function OfficialEventsProfileBuilder(props: {
                   placeholder={draft.id || 'event'}
                   onChange={(event) => setDraft((current) => ({ ...current, permissionSuffix: event.target.value }))}
                 />
-                <EventsProfilePermissionAssignment
-                  profileKey={stringValue(selected.id)}
-                  profilePermissionAction={eventProfilePermissionAction(selected)}
-                  draftPermissionAction={eventProfilePermissionActionFromDraft(draft)}
-                  label={draft.label || draft.id || 'Event'}
-                  scopeMemberAccess={draft.allowScopeMemberCreation}
-                  scopeId={props.scopeId}
-                  runtimeBindingId={props.runtimeBindingId}
-                  refreshKey={props.refreshKey}
-                  onAuthLost={props.onAuthLost}
-                  scopeMemberAccessSaving={savingProfile}
-                  onScopeMemberAccessChange={saveScopeMemberAccess}
-                  onBeforeApply={() => saveProfileDraft(draft)}
-                />
               </div>
               <label className="events-field">
                 <span>Date question</span>
@@ -4075,6 +4060,23 @@ function OfficialEventsProfileBuilder(props: {
                 onChange={(optionalPromptSuffix) => setDraft((current) => ({ ...current, optionalPromptSuffix }))}
               />
             </div>
+
+            <BuilderSection title="Event creation access">
+              <EventsProfilePermissionAssignment
+                profileKey={stringValue(selected.id)}
+                profilePermissionAction={eventProfilePermissionAction(selected)}
+                draftPermissionAction={eventProfilePermissionActionFromDraft(draft)}
+                label={draft.label || draft.id || 'Event'}
+                scopeMemberAccess={draft.allowScopeMemberCreation}
+                scopeId={props.scopeId}
+                runtimeBindingId={props.runtimeBindingId}
+                refreshKey={props.refreshKey}
+                onAuthLost={props.onAuthLost}
+                scopeMemberAccessSaving={savingProfile}
+                onScopeMemberAccessChange={saveScopeMemberAccess}
+                onBeforeApply={() => saveProfileDraft(draft)}
+              />
+            </BuilderSection>
 
             {profileOptions.error ? <Alert type="warning" showIcon message="Unable to load profile options" description={profileOptions.error} /> : null}
             {asArray(profileOptions.data?.warnings).map((warning, index) => (
