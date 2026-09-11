@@ -1584,7 +1584,8 @@ select {
   border-top: 1px solid var(--ant-color-border-secondary, #303030);
 }
 
-.permission-member-row .ant-checkbox-wrapper-disabled {
+.permission-member-row .ant-checkbox-wrapper-disabled,
+.permission-member-row .ant-checkbox-wrapper-disabled > span:last-child {
   color: var(--ant-color-text, rgba(255, 255, 255, 0.86));
 }
 
