@@ -14,7 +14,7 @@
     "/event new",
     "/event edit",
     "/event list",
-    "/event poll close",
+    "/event poll",
     "/event status",
     "/event cancel"
   ],
@@ -78,7 +78,7 @@
         "titleKey": "official.community-events.help.pollClose.title",
         "summaryKey": "official.community-events.help.pollClose",
         "order": 45,
-        "commands": ["/event poll close"],
+        "commands": ["/event poll"],
         "instructionKeys": ["official.community-events.help.pollClose.instruction"],
         "exampleKeys": ["official.community-events.help.pollClose.example"],
         "keywords": ["poll", "close", "early", "creator"]
@@ -244,7 +244,7 @@
         "scope": "actor-chat",
         "commands": [
           "/event edit",
-          "/event poll close"
+          "/event poll"
         ],
         "cancellableStates": [
           "active"
