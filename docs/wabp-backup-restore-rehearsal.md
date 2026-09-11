@@ -68,6 +68,21 @@ production gateway. Fake auth bytes prove archive/restore integrity without
 asserting that a live upstream session is still valid. Live login, callback
 routing, and external-secret checks remain deployment checks.
 
+Fixture mode also checks the rebuilt image's real PostgreSQL 16 and Redis 7
+clients before its normal backup. Private 0700/0600 PostgreSQL service files
+must preserve the password query override, literal `+`, application name and
+server options, then disappear after both successful and refused connections.
+An incorrect PostgreSQL password must specifically fail authentication, so a
+trust-authenticated server cannot masquerade as credential compatibility.
+The plaintext fixture must reject `sslmode=require` specifically because its
+server does not support TLS; this is **not** a positive TLS handshake or a
+production TLS compatibility proof. A previously absent, fixed synthetic Redis
+ACL user is created with its password on stdin; native authentication and a
+wrong-password refusal are checked, and the official backup uses that same
+child-only authentication route. `finally` removes only that user and verifies
+its absence. The sanitized final report retains `nativeCredentials` evidence.
+The offline production-archive branch does not run these synthetic mutations.
+
 ## Offline production-archive input
 
 The same runner can consume an **already captured** archive. This mode never
@@ -241,6 +256,31 @@ authoritative trees read-only, writes only to the backup volume, verifies the
 mode-0600 archive and checksum through their stable host binding, and creates a
 mode-0600 root-owned receipt under
 `/var/lib/topomare/recovery-receipts/wabp`.
+
+The coordinated command explicitly passes `BACKUP_RETENTION_COUNT=0` to the
+one-shot backup and requires an empty `pruned` result: it never expires earlier
+archives or checksum sidecars. All five database/cache/SQLite/filesystem capture
+flags remain enabled. Ordinary, non-coordinated backups retain their existing
+configurable retention policy (14 archives by default).
+This one-shot uses `npm run --silent backup` so its stdout is the official JSON
+result, without npm's lifecycle banner; ordinary npm invocations are unchanged.
+
+The official backup no longer places PostgreSQL or Redis passwords in native
+command arguments. PostgreSQL uses a fresh mode-0700 temporary directory and
+mode-0600 `PGSERVICEFILE`, outside the backup root, removed in `finally` before
+filesystem capture. The service preserves supported ordinary URI connection
+options, including `sslpassword`, TLS verification and query overrides. Nested
+or ambient service definitions, non-URI/multi-host authority forms, malformed
+escapes, control characters, trailing service-value whitespace and overlong
+service lines are refused without printing the input. Redis uses child-only
+`REDISCLI_AUTH`, retaining its ACL user, database and TLS selection; unsupported
+URI queries and NUL passwords are refused. Native failure diagnostics are
+withheld because they may echo credential values; failures still stop capture.
+The private service file is transient plaintext, never an archive member; a
+forced process kill can leave its private temporary directory for operator
+cleanup. POSIX file privacy and real native-client compatibility require the
+Linux image gate, not Windows fake-command tests. This change does not adapt
+historical deployments or prove that source writers have been stopped.
 
 Successful capture intentionally leaves writers and the lifecycle broker
 stopped. Copy and verify the archive at both recovery destinations before an

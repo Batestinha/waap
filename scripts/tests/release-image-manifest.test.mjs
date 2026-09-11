@@ -154,6 +154,10 @@ if "config" in remaining:
             "bind": {"create_host_path": False},
         },
     ]
+    if os.environ.get("FAKE_BROKER_BIND_OMITTED_FALSE"):
+        operator_volumes[-1]["bind"] = {}
+    if os.environ.get("FAKE_BROKER_BIND_CREATE_TRUE"):
+        operator_volumes[-1]["bind"] = {"create_host_path": True}
     bot_environment = dict(release_environment)
     bot_volumes = []
     if account_render:
@@ -479,6 +483,31 @@ function canonicalSha256(value) {
   };
   return createHash('sha256').update(JSON.stringify(sort(value))).digest('hex');
 }
+
+test('coordinated backup disables pruning without weakening writer quiescence', () => {
+  const result = spawnSync(process.platform === 'win32' ? 'python' : 'python3', [
+    '-I', '-B', '-S', path.join(sourceRoot, 'scripts/tests/coordinated-backup.test.py')
+  ], { encoding: 'utf8', timeout: 20_000, maxBuffer: 64 * 1024, windowsHide: true });
+  assert.equal(result.error, undefined);
+  assert.equal(result.signal, null);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stderr, /Ran 5 tests/u);
+  assert.doesNotMatch(result.stderr, /skipped/iu);
+});
+
+test('accepts native omitted false broker bind but rejects directory creation', async (t) => {
+  const accepted = await fixture();
+  const rejected = await fixture();
+  t.after(() => rm(accepted.root, { recursive: true, force: true }));
+  t.after(() => rm(rejected.root, { recursive: true, force: true }));
+  const native = invoke(accepted, recordArgs(accepted, 'production', productionRef),
+    { FAKE_BROKER_BIND_OMITTED_FALSE: '1' });
+  assert.equal(native.status, 0, native.stderr);
+  const unsafe = invoke(rejected, recordArgs(rejected, 'production', productionRef),
+    { FAKE_BROKER_BIND_CREATE_TRUE: '1' });
+  assert.notEqual(unsafe.status, 0);
+  assert.match(unsafe.stderr, /exact lifecycle broker socket/iu);
+});
 
 test('records exact application, console, external, source, and rendered-model evidence', async (t) => {
   const f = await fixture();

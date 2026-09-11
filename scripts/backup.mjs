@@ -20,6 +20,7 @@ import { createRequire } from 'node:module';
 import { loadSelectedEnv } from './operator-console-lib.mjs';
 import { captureBackupEntryMode } from './lib/backup-entry-mode-contract.mjs';
 import { normalizePostgresExtensionNames } from './lib/postgres-extension-contract.mjs';
+import { redisAuthentication, withPostgresCredentials } from './lib/backup-native-credentials.mjs';
 
 const DEFAULT_BACKUP_DIR = '/app/backups';
 const DEFAULT_RETENTION_COUNT = 14;
@@ -154,11 +155,18 @@ function commandInvocation(name, args) {
 
 function spawnCommand(name, args, options = {}) {
   const invocation = commandInvocation(name, args);
-  return spawnSync(invocation.command, invocation.args, {
+  const result = spawnSync(invocation.command, invocation.args, {
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
     ...options
   });
+  if (Object.hasOwn(commandEnvironment, name)) {
+    // Native tools can echo credentials or service-file lines on failure.
+    // Keep exit/signal failure behavior, never forward their raw diagnostics.
+    if (result.error) result.error = new Error(`Native backup ${name} could not complete`);
+    result.stderr = result.status === 0 ? '' : `Native backup ${name} failed`;
+  }
+  return result;
 }
 
 function run(name, args, options = {}) {
@@ -334,8 +342,9 @@ function createPostgresDumps(targetRoot, stagingDir, includeWhatsmeowPostgres) {
     const extensions = capturesDatabaseExtensions
       ? postgresInstalledExtensions(target.databaseUrl)
       : [];
-    const args = pgDumpArgs(target.databaseUrl, dumpPath, extensions);
-    run('pg_dump', args);
+    withPostgresCredentials(target.databaseUrl, (connection, env) => {
+      run('pg_dump', pgDumpArgs(connection, dumpPath, extensions, parsed.schema), { env });
+    });
     assertFileCreated(dumpPath, 'PostgreSQL dump');
     extensionCapturedDatabases.add(parsed.databaseKey);
     dumps.push({
@@ -353,22 +362,20 @@ function createPostgresDumps(targetRoot, stagingDir, includeWhatsmeowPostgres) {
   return dumps;
 }
 
-function pgDumpArgs(databaseUrl, targetPath, extensions) {
+function pgDumpArgs(connection, targetPath, extensions, schema) {
   const args = ['--format=custom', '--compress=9', '--no-owner', '--no-privileges', `--file=${targetPath}`];
-  const parsed = parsePostgresUrl(databaseUrl);
-  if (parsed.schema) {
-    args.push(`--schema=${parsed.schema}`);
+  if (schema) {
+    args.push(`--schema=${schema}`);
     for (const extension of extensions) {
       args.push(`--extension=${extension}`);
     }
   }
-  args.push(parsed.connectionUrl);
+  args.push(connection);
   return args;
 }
 
 function postgresInstalledExtensions(databaseUrl) {
-  const parsed = parsePostgresUrl(databaseUrl);
-  const result = spawnCommand('psql', [
+  const result = withPostgresCredentials(databaseUrl, (connection, env) => spawnCommand('psql', [
     '--no-psqlrc',
     '--tuples-only',
     '--no-align',
@@ -378,11 +385,12 @@ function postgresInstalledExtensions(databaseUrl) {
        FROM pg_catalog.pg_extension
       WHERE extname <> 'plpgsql'
       ORDER BY extname`,
-    parsed.connectionUrl
+    connection
   ], {
+    env,
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe']
-  });
+  }));
 
   if (result.error) {
     throw result.error;
@@ -398,26 +406,26 @@ function postgresInstalledExtensions(databaseUrl) {
 }
 
 function postgresSchemaExists(databaseUrl, schema) {
-  const parsed = parsePostgresUrl(databaseUrl);
-  const result = spawnCommand('psql', [
+  const result = withPostgresCredentials(databaseUrl, (connection, env) => spawnCommand('psql', [
     '--no-psqlrc',
     '--tuples-only',
     '--no-align',
     '--set=ON_ERROR_STOP=1',
     '--command',
     `SELECT 1 FROM information_schema.schemata WHERE schema_name = ${postgresStringLiteral(schema)}`,
-    parsed.connectionUrl
+    connection
   ], {
+    env,
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe']
-  });
+  }));
 
   if (result.error) {
     throw result.error;
   }
   if (result.status !== 0) {
     const stderr = redactSensitiveText(result.stderr?.trim() ?? '');
-    throw new Error(`Unable to check PostgreSQL schema ${schema}${stderr ? `: ${stderr}` : ''}`);
+    throw new Error(`Unable to check PostgreSQL schema${stderr ? `: ${stderr}` : ''}`);
   }
   return result.stdout.trim() === '1';
 }
@@ -495,7 +503,8 @@ function createRedisDump(targetPath, stagingDir) {
   }
 
   mkdirSync(dirname(targetPath), { recursive: true });
-  run('redis-cli', redisDumpArgs(redisUrl, targetPath));
+  const authentication = redisAuthentication(redisUrl);
+  run('redis-cli', [...authentication.args, '--rdb', targetPath], { env: authentication.env });
   assertFileCreated(targetPath, 'Redis dump');
   return {
     included: true,
@@ -503,20 +512,6 @@ function createRedisDump(targetPath, stagingDir) {
     format: 'redis rdb',
     redisCliVersion: commandVersion('redis-cli')
   };
-}
-
-function redisDumpArgs(redisUrl, targetPath) {
-  const args = [];
-  try {
-    const parsed = new URL(redisUrl);
-    if (parsed.protocol === 'rediss:') {
-      args.push('--tls');
-    }
-  } catch {
-    // redis-cli can still report the malformed URL with its own diagnostics.
-  }
-  args.push('-u', redisUrl, '--rdb', targetPath);
-  return args;
 }
 
 function createPluginSqliteBackups(sourceRoot, targetRoot, stagingDir) {

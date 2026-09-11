@@ -842,7 +842,13 @@ def parse_account_env_text(text: str, label: str) -> dict[str, str]:
 def read_stable_private_runtime_descriptor(
     path_value: Path,
     expected_owner_uid: int | None = None,
+    host_runtime_environment: bool = False,
 ) -> dict[str, str]:
+    if host_runtime_environment and (
+        path_value != Path("/etc/topomare/wabp/runtime.env")
+        or expected_owner_uid != 0
+    ):
+        fail("Host runtime environment must be the canonical root-owned file.")
     raw_path = str(path_value)
     if not path_value.is_absolute() or os.path.normpath(raw_path) != raw_path:
         fail("WABP operator runtime descriptor must use one exact absolute path.")
@@ -890,6 +896,14 @@ def read_stable_private_runtime_descriptor(
             text = raw.decode("utf-8")
         except UnicodeDecodeError:
             fail("WABP operator runtime descriptor is not valid UTF-8.")
+        if host_runtime_environment:
+            # Match the existing coordinated manifest recorder: runtime values
+            # are shared, but Compose control channels never enter the child.
+            text = "\n".join(
+                line for line in text.splitlines()
+                if not (line.split("=", 1)[0].strip().startswith("COMPOSE_")
+                        and line.split("=", 1)[0].strip() != "COMPOSE_INFRA_MODE")
+            )
         return parse_account_env_text(text, str(path_value))
     except OSError as error:
         fail(f"Cannot read WABP operator runtime descriptor {path_value}: {error}")
@@ -1307,7 +1321,8 @@ def validate_release_compose_model(rendered: dict[str, Any], mode: str) -> None:
         if volume.get("source") == "/run/topomare/wabp/lifecycle.sock"
         and volume.get("target") == "/run/topomare/wabp/lifecycle.sock"
         and isinstance(volume.get("bind"), dict)
-        and volume["bind"].get("create_host_path") is False
+        # Native Compose omits this explicitly false option from its JSON model.
+        and volume["bind"].get("create_host_path", False) is False
     ]
     if len(bind_mounts) != 1 or len(broker_mounts) != 1:
         fail("Rendered release operator-console may bind only the exact lifecycle broker socket.")
@@ -1895,6 +1910,15 @@ def account_run_command(args: argparse.Namespace) -> None:
     repo_root = args.repo_root.resolve()
     env_root = args.env_root.resolve()
     manifest_path = args.manifest.resolve()
+    if args.mode == "production":
+        if env_root != Path("/etc/topomare/wabp/runtime-bindings"):
+            fail("Production lifecycle requires the canonical runtime root.")
+        reject_override_channels(repo_root, os.environ.copy())
+        os.environ.update(read_stable_private_runtime_descriptor(
+            Path("/etc/topomare/wabp/runtime.env"),
+            expected_owner_uid=0,
+            host_runtime_environment=True,
+        ))
     payload, file_digest, release_env = verify_manifest(
         manifest_path,
         repo_root,
@@ -2335,7 +2359,10 @@ def coordinated_backup_command(args: argparse.Namespace) -> None:
             services=[],
             subcommand=[
                 "run", "--rm", "--no-deps", "--pull", "never", "-T",
-                "backup", "npm", "run", "backup", "--", f"--reason={args.reason}",
+                # Coordinated recovery archives are retained indefinitely. Keep
+                # this override local to the capture, not ordinary backups.
+                "--env", "BACKUP_RETENTION_COUNT=0",
+                "backup", "npm", "run", "--silent", "backup", "--", f"--reason={args.reason}",
             ],
             security_overlay=security_overlay,
         )
@@ -2346,6 +2373,8 @@ def coordinated_backup_command(args: argparse.Namespace) -> None:
             fail(f"Official WABP backup returned invalid JSON: {error}")
         if not isinstance(backup_result, dict):
             fail("Official WABP backup result must be one JSON object.")
+        if backup_result.get("pruned") != []:
+            fail("Coordinated WABP backup must report no pruned archives.")
         archive_path = backup_result.get("archivePath")
         archive_sha256 = backup_result.get("archiveSha256")
         checksum_path = backup_result.get("checksumPath")
@@ -3391,13 +3420,13 @@ def validate_mfa_sender_compose_mounts(
             fail("Rendered account bot does not have the exact three MFA mounts.")
         for target, source in expected.items():
             mount = receiver_mounts[target]
-            bind = mount.get("bind")
+            bind = mount.get("bind", {})
             if (
                 mount.get("type") != "bind"
                 or mount.get("source") != source
                 or mount.get("read_only") is not True
                 or not isinstance(bind, dict)
-                or bind.get("create_host_path") is not False
+                or bind.get("create_host_path", False) is not False
             ):
                 fail(f"Rendered account bot MFA mount {target} is not exact and read-only.")
 
@@ -3434,6 +3463,20 @@ def mfa_password_recovery_delivery_url(delivery_url: str) -> str:
     return f"{normalized.removesuffix(MFA_LOGIN_PATH)}{MFA_PASSWORD_RECOVERY_PATH}"
 
 
+def mfa_account_descriptor(args: argparse.Namespace, repo_root: Path) -> tuple[Path, dict[str, str]]:
+    selected_root = getattr(args, "env_root", None)
+    if selected_root is None:
+        env_path = strict_account_env_path(repo_root, args.env_file)
+        return env_path, parse_account_env(env_path)
+    env_root = selected_root.resolve()
+    if args.mode == "production" and env_root != PRODUCTION_RUNTIME_CONFIG_ROOT:
+        fail("Production MFA tools require the canonical private runtime root.")
+    env_path = strict_account_env_path(env_root, args.env_file)
+    return env_path, read_stable_private_runtime_descriptor(
+        env_path, expected_owner_uid=62003 if args.mode == "production" else os.geteuid()
+    )
+
+
 def mfa_sender_receipt_command(args: argparse.Namespace) -> None:
     repo_root = args.repo_root.resolve()
     output_path = args.output.resolve()
@@ -3467,8 +3510,7 @@ def mfa_sender_receipt_command(args: argparse.Namespace) -> None:
     except ValueError as error:
         fail(f"Topomare external runtime generatedAt is invalid: {error}")
 
-    env_path = strict_account_env_path(repo_root, args.env_file)
-    account_values = parse_account_env(env_path)
+    env_path, account_values = mfa_account_descriptor(args, repo_root)
     project_name, session_id, binding_id, account_id = validate_account_env(
         account_values
     )
@@ -3586,8 +3628,7 @@ def mfa_runtime_config_sync_command(args: argparse.Namespace) -> None:
         required_mode=args.mode,
         expected_manifest_digest=args.manifest_sha256,
     )
-    env_path = strict_account_env_path(repo_root, args.env_file)
-    account_values = parse_account_env(env_path)
+    env_path, account_values = mfa_account_descriptor(args, repo_root)
     project_name, session_id, binding_id, account_id = validate_account_env(
         account_values
     )
@@ -3695,6 +3736,7 @@ def mfa_runtime_config_sync_command(args: argparse.Namespace) -> None:
         project_name,
         environment,
         profiles=["account-runtime"],
+        security_overlay=validate_security_overlay(args.security_overlay, args.mode),
         subcommand=[
             "run",
             "--rm",
@@ -3936,6 +3978,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Detached sha256:<64-hex> WABP image-manifest digest.",
     )
     mfa_sender_receipt.add_argument("--repo-root", type=path_argument, default=Path.cwd())
+    mfa_sender_receipt.add_argument("--env-root", type=path_argument)
     mfa_sender_receipt.add_argument("--env-file", type=path_argument, required=True)
     mfa_sender_receipt.add_argument("--delivery-url", required=True)
     mfa_sender_receipt.add_argument("--release-id", required=True)
@@ -3973,6 +4016,8 @@ def build_parser() -> argparse.ArgumentParser:
     mfa_runtime_config_sync.add_argument(
         "--repo-root", type=path_argument, default=Path.cwd()
     )
+    mfa_runtime_config_sync.add_argument("--env-root", type=path_argument)
+    mfa_runtime_config_sync.add_argument("--security-overlay", type=path_argument)
     mfa_runtime_config_sync.add_argument(
         "--env-file", type=path_argument, required=True
     )

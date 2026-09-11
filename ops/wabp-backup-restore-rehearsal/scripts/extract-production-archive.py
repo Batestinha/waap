@@ -25,7 +25,19 @@ def relative(value):
     return value
 
 
-def extract(archive, destination, root, manifest_sha):
+def extract(archive, destination, root, manifest_sha, *, quarantined_symlinks=None):
+    # Actual migration may retain explicitly pinned Chromium IPC links in a
+    # separate private receipt instead of activating stale host socket/locks.
+    # Ordinary callers retain the unchanged reject-unsafe-links behavior.
+    quarantine = dict(quarantined_symlinks or {})
+    for name, target in quarantine.items():
+        relative(name)
+        require(name.startswith(root + '/paths/app/data/wwebjs_auth/') and
+                pathlib.PurePosixPath(name).name.split('.stale-', 1)[0] in
+                ('SingletonCookie', 'SingletonLock', 'SingletonSocket') and
+                isinstance(target, str) and target and len(target) <= 1024 and
+                not any(ord(c) < 32 or ord(c) == 127 for c in target),
+                'quarantine is restricted to exact Chromium IPC symlinks')
     destination = pathlib.Path(destination)
     require(destination.is_dir() and not destination.is_symlink() and
             str(destination.resolve()) == str(destination) and not list(destination.iterdir()),
@@ -44,7 +56,10 @@ def extract(archive, destination, root, manifest_sha):
             require(member.size >= 0, 'negative archive size')
             total += member.size
             require(total <= MAX_BYTES, 'archive exceeds extracted byte bound')
-            if member.issym():
+            if name in quarantine:
+                require(member.issym() and member.linkname == quarantine[name],
+                        'quarantined IPC link differs from the pinned manifest')
+            elif member.issym():
                 target = member.linkname
                 require(target and len(target) <= 1024 and '\\' not in target and
                         not target.startswith('/') and not any(ord(c) < 32 or ord(c) == 127 for c in target),
@@ -59,6 +74,7 @@ def extract(archive, destination, root, manifest_sha):
             entries[name] = member
             source.members.clear()
     require(manifest_found and root in entries and entries[root].isdir(), 'missing manifest or backup root')
+    require(set(quarantine).issubset(entries), 'missing quarantined IPC link')
     for name in entries:
         for parent in pathlib.PurePosixPath(name).parents:
             if str(parent) == '.':
@@ -83,7 +99,7 @@ def extract(archive, destination, root, manifest_sha):
             source.members.clear()
     # Links are created last; neither regular extraction nor chmod traverses them.
     for name, member in entries.items():
-        if member.issym():
+        if member.issym() and name not in quarantine:
             os.symlink(member.linkname, destination / name)
 
 
