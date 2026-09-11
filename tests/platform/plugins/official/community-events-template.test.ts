@@ -54,12 +54,12 @@ describe('Community Events conditional templates', () => {
     expect(renderEventTemplate({
       ...common,
       answers: { style: 'Bloco', place: 'Praia da Califórnia' }
-    })).toBe("Bloco em 'Praia da Califórnia': domingo, 23-08-26 Por: Diogo Batista");
+    })).toBe("Bloco em 'Praia da Califórnia': dom, 23-08-26 Por: Diogo Batista");
 
     expect(renderEventTemplate({
       ...common,
       answers: { style: 'Bloco', place: 'Praia da Califórnia', startTime: '17:00' }
-    })).toBe("Bloco em 'Praia da Califórnia': domingo, 23-08-26, 17h00 Por: Diogo Batista");
+    })).toBe("Bloco em 'Praia da Califórnia': dom, 23-08-26, 17h00 Por: Diogo Batista");
   });
 
   it('supports nested conditions and one optional else branch', () => {

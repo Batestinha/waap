@@ -260,9 +260,9 @@ describe('community-events conditional participant text', () => {
     });
 
     expect(noTimeLifecycle.pollQuestion)
-      .toBe('Bloco em "Praia da Califórnia": Sunday, 30-08-26 Por: Diogo Batista');
+      .toBe('Bloco em "Praia da Califórnia": Sun, 30-08-26 Por: Diogo Batista');
     expect(timedLifecycle.pollQuestion)
-      .toBe('Bloco em "Praia da Califórnia": Sunday, 30-08-26, 17h00 Por: Diogo Batista');
+      .toBe('Bloco em "Praia da Califórnia": Sun, 30-08-26, 17h00 Por: Diogo Batista');
     expect(noTimeLifecycle.pollOptions.map((option) => option.label)).toEqual([
       'Going, time TBD',
       'Not going, time TBD'

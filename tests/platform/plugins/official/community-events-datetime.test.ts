@@ -46,7 +46,7 @@ describe('official.community-events datetime parsing', () => {
     });
     expect(parseEventDateTimeInput('3 days from now', base)).toMatchObject({
       status: 'missing_time',
-      promptDate: 'Tuesday, 30-06-26'
+      promptDate: 'Tue, 30-06-26'
     });
   });
 
@@ -76,7 +76,7 @@ describe('official.community-events datetime parsing', () => {
     });
     expect(parseEventDateTimeInput('daqui a 3 dias', { ...base, locale: 'pt-PT' })).toMatchObject({
       status: 'missing_time',
-      promptDate: 'terça-feira, 30-06-26'
+      promptDate: 'ter, 30-06-26'
     });
   });
 
@@ -169,6 +169,6 @@ describe('official.community-events datetime parsing', () => {
 
   it('formats normalized confirmation datetimes', () => {
     expect(formatEventDateTime(new Date('2026-06-30T17:30:00.000Z'), 'Europe/Lisbon'))
-      .toBe('Tuesday, 30-06-26 18:30 Europe/Lisbon');
+      .toBe('Tue, 30-06-26 18:30 Europe/Lisbon');
   });
 });

@@ -1,5 +1,5 @@
 import type { CSSProperties, ReactElement, ReactNode } from 'react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { closestCenter, DndContext, KeyboardSensor, PointerSensor, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core';
 import { restrictToVerticalAxis } from '@dnd-kit/modifiers';
 import { arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
@@ -51,6 +51,7 @@ import {
 } from '../../../../../plugins/official/community-events/templateVariables';
 
 const EVENT_CREATE_PERMISSION_PREFIX = 'events.create.';
+const EventTemplateLocaleContext = createContext('en');
 const ASSISTANT_ALLOWED_PERMISSION = 'assistant.allowed';
 const PIWIGO_UPLOAD_PERMISSION = 'piwigo-gallery.upload';
 const SEND_GROUP_HISTORY_DISPLAY_TEMPLATE_VARIABLES = [
@@ -3975,6 +3976,7 @@ function OfficialEventsProfileBuilder(props: {
   };
 
   return (
+    <EventTemplateLocaleContext.Provider value={stringValue(profileOptions.data?.locale, 'en')}>
     <div
       ref={builderRootRef}
       data-operator-editor
@@ -4453,7 +4455,7 @@ function OfficialEventsProfileBuilder(props: {
 
             <BuilderSection
               title="Weather"
-              description="Sends event-day forecast messages into the event subgroup when official.weather is installed and enabled for the scope."
+              description="Sends forecasts for the remaining event days into the event subgroup when official.weather is installed and enabled for the scope."
             >
               <Space direction="vertical" size="middle" className="full-width">
                 <Space wrap>
@@ -4461,32 +4463,23 @@ function OfficialEventsProfileBuilder(props: {
                     checked={draft.weather.enabled}
                     onChange={(event) => updateWeather({ enabled: event.target.checked })}
                   >
-                    Send event-day forecast
-                  </Checkbox>
-                  <Checkbox
-                    disabled={!draft.weather.enabled}
-                    checked={draft.weather.sendOnPollClose}
-                    onChange={(event) => updateWeather({ sendOnPollClose: event.target.checked })}
-                  >
-                    Send when poll closes
-                  </Checkbox>
-                  <Checkbox
-                    disabled={!draft.weather.enabled}
-                    checked={draft.weather.sendDaily}
-                    onChange={(event) => updateWeather({ sendDaily: event.target.checked })}
-                  >
-                    Also send every day at
+                    Send event forecasts
                   </Checkbox>
                   <label className="events-field">
-                    <span>Daily send time</span>
+                    <span>Forecast send time</span>
                     <Input
                       type="time"
-                      disabled={!draft.weather.enabled || !draft.weather.sendDaily}
+                      disabled={!draft.weather.enabled}
                       value={draft.weather.sendAtLocalTime}
                       onChange={(event) => updateWeather({ sendAtLocalTime: event.target.value })}
                     />
                   </label>
                 </Space>
+                <Typography.Paragraph type="secondary">
+                  Updates are sent 15, 12, 7, 2 and 1 days before the event, on the event day, and daily during multi-day events.
+                  Open-Meteo&apos;s 16-day window includes today. Groups created inside that window receive an immediate forecast,
+                  followed by the remaining scheduled updates. Each update includes the remaining event days available within the forecast window.
+                </Typography.Paragraph>
                 <Alert
                   type="info"
                   showIcon
@@ -4513,6 +4506,7 @@ function OfficialEventsProfileBuilder(props: {
         </Space>
       </Card>
     </div>
+    </EventTemplateLocaleContext.Provider>
   );
 }
 
@@ -4893,6 +4887,7 @@ function EventsOptionBuilder(props: {
   onChange: (options: EventsOptionDraft[]) => void;
   onCountingChange: (options: EventsOptionDraft[], responseClasses: EventsResponseClassDraft[]) => void;
 }): ReactElement {
+  const locale = useContext(EventTemplateLocaleContext);
   const responseClassOptions = props.responseClasses.map((responseClass) => ({ value: responseClass.id, label: responseClass.label || responseClass.id }));
   const defaultResponseClassId = props.responseClasses[0]?.id ?? '';
   const update = (index: number, patch: Partial<EventsOptionDraft>) => {
@@ -4928,9 +4923,9 @@ function EventsOptionBuilder(props: {
                 <BuilderTokenTemplateInput
                   label="Label"
                   value={option.label}
-                  variables={eventsTemplateVariables(props.profile)}
-                  conditionVariables={[...EVENT_SPAN_CONDITION_VARIABLES, ...eventsTemplateVariables(props.profile)]}
-                  previewForConditions={(conditions) => eventTemplatePreviewScenario(props.profile, conditions, navigator.language || 'en')}
+                  variables={eventsTemplateVariables(props.profile, locale)}
+                  conditionVariables={[...EVENT_SPAN_CONDITION_VARIABLES, ...eventsTemplateVariables(props.profile, locale)]}
+                  previewForConditions={(conditions) => eventTemplatePreviewScenario(props.profile, conditions, locale)}
                   templateActivation="when-used"
                   emptyResult="reject"
                   onChange={(label) => update(index, { label })}
@@ -5018,15 +5013,16 @@ function EventsTemplateBuilder(props: {
   extraVariables?: BuilderTemplateVariable[] | undefined;
   onChange: (value: string) => void;
 }): ReactElement {
-  const variables = [...eventsTemplateVariables(props.profile), ...(props.extraVariables ?? [])];
+  const locale = useContext(EventTemplateLocaleContext);
+  const variables = [...eventsTemplateVariables(props.profile, locale), ...(props.extraVariables ?? [])];
   return (
     <BuilderTokenTemplateInput
       label={props.label}
       value={props.value}
       variables={variables}
       conditionVariables={[...EVENT_SPAN_CONDITION_VARIABLES, ...variables]}
-      preview={renderEventsTemplatePreview(props.value, props.profile, navigator.language || 'en')}
-      previewForConditions={(conditions) => eventTemplatePreviewScenario(props.profile, conditions, navigator.language || 'en')}
+      preview={renderEventsTemplatePreview(props.value, props.profile, locale)}
+      previewForConditions={(conditions) => eventTemplatePreviewScenario(props.profile, conditions, locale)}
       multiline={props.multiline}
       onChange={props.onChange}
     />
@@ -5039,7 +5035,8 @@ function EventsCalendarHintBuilder(props: {
   value: EventsProfileDraft['calendar']['hint'];
   onChange: (value: EventsProfileDraft['calendar']['hint']) => void;
 }): ReactElement {
-  const variables = [...eventsTemplateVariables(props.profile), ...EVENTS_CALENDAR_HINT_TEMPLATE_TOKENS];
+  const locale = useContext(EventTemplateLocaleContext);
+  const variables = [...eventsTemplateVariables(props.profile, locale), ...EVENTS_CALENDAR_HINT_TEMPLATE_TOKENS];
   const update = (patch: Partial<EventsProfileDraft['calendar']['hint']>) => {
     props.onChange({ ...props.value, ...patch });
   };
@@ -5068,8 +5065,8 @@ function EventsCalendarHintBuilder(props: {
           value={props.value.template}
           variables={variables}
           conditionVariables={[...EVENT_SPAN_CONDITION_VARIABLES, ...variables]}
-          preview={renderEventsTemplatePreview(props.value.template, props.profile, navigator.language || 'en', props.calendar)}
-          previewForConditions={(conditions) => eventTemplatePreviewScenario(props.profile, conditions, navigator.language || 'en', props.calendar)}
+          preview={renderEventsTemplatePreview(props.value.template, props.profile, locale, props.calendar)}
+          previewForConditions={(conditions) => eventTemplatePreviewScenario(props.profile, conditions, locale, props.calendar)}
           multiline
           onChange={(template) => update({ template })}
         />
@@ -6033,9 +6030,9 @@ function reconcileEventQuestionReferences(current: EventsProfileDraft, questions
   };
 }
 
-function eventsTemplateVariables(profile: EventsProfileDraft): BuilderTemplateVariable[] {
+function eventsTemplateVariables(profile: EventsProfileDraft, locale = 'en'): BuilderTemplateVariable[] {
   const questionVariables = eventQuestionTemplateVariables(profile.questions);
-  const samples = eventTemplatePreviewValues(profile, false, navigator.language || 'en');
+  const samples = eventTemplatePreviewValues(profile, false, locale);
   return [...questionVariables, ...EVENTS_PROFILE_TEMPLATE_TOKENS, ...EVENTS_DATE_TEMPLATE_TOKENS, ...EVENT_SPAN_TEMPLATE_VARIABLES]
     .map((variable) => ({ ...variable, sampleValue: samples[variable.token] ?? variable.label }));
 }
@@ -6354,10 +6351,7 @@ function validateEventProfileDraft(draft: EventsProfileDraft, responseClassIds: 
     throw new Error('Calendar hint template is required.');
   }
   if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(draft.weather.sendAtLocalTime)) {
-    throw new Error('Weather daily send time must use HH:mm in 24-hour time.');
-  }
-  if (draft.weather.enabled && !draft.weather.sendOnPollClose && !draft.weather.sendDaily) {
-    throw new Error('Weather requires at least one send trigger.');
+    throw new Error('Weather forecast send time must use HH:mm in 24-hour time.');
   }
   if (!draft.weather.template.trim()) {
     throw new Error('Weather forecast template is required.');

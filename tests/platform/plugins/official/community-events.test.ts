@@ -101,6 +101,10 @@ import {
 } from '../../../../src/plugins/official/community-events/eventLocation';
 import {
   EVENT_WEATHER_FORECAST_POLL_CLOSE_KIND,
+  eventWeatherForecastJobRequests,
+  eventWeatherForecastDaySelection,
+  selectEventWeatherForecastDays,
+  renderEventWeatherForecastDays,
   renderEventWeatherForecast
 } from '../../../../src/plugins/official/community-events/weather';
 import {
@@ -113,6 +117,7 @@ import {
   claimInitialEventPreCreateProvisioningAttempt,
   checkpointClaimedEventProvisioningChild,
   completeEventWeatherDelivery,
+  deferEventWeatherDelivery,
   eventsDatabase,
   expireKnownChildEventProvisioningForCleanup,
   completeUnplannedEventProvisioning,
@@ -541,7 +546,7 @@ describe('official.community-events', () => {
       startsAt: startsAt!,
       timezone: 'Europe/Lisbon',
       creatorDisplayName: 'Alice'
-    })).toBe('Bouldering in Sintra: Saturday, 11-07-26 By: Alice');
+    })).toBe('Bouldering in Sintra: Sat, 11-07-26 By: Alice');
     expect(renderEventTemplate({
       template: profile.eventGroupHint.template,
       profile,
@@ -652,7 +657,7 @@ describe('official.community-events', () => {
           sendDaily: false
         }
       }]
-    })).toThrow(/at least one send trigger/);
+    })).not.toThrow();
     expect(() => parseEventsConfig({
       eventProfiles: [{
         ...baseProfile,
@@ -767,7 +772,7 @@ describe('official.community-events', () => {
       event: eventFixture({
         groupLifecycleStatus: 'poll_closed',
         subgroupChatId: 'event-group@g.us',
-        subgroupTitle: 'weather-e2e in Lisbon weather E2E: Sunday, 26-07-26',
+        subgroupTitle: 'weather-e2e in Lisbon weather E2E: Sun, 26-07-26',
         startsAt: '2026-07-26T08:00:00.000Z',
         startsAtUtc: '2026-07-26T08:00:00.000Z',
         localDate: '2026-07-26',
@@ -796,7 +801,7 @@ describe('official.community-events', () => {
     });
 
     expect(messages.meteorologicalText).toBe([
-      'Weather for weather-e2e in Lisbon weather E2E: Sunday, 26-07-26 on 2026-07-26:',
+      'Weather for weather-e2e in Lisbon weather E2E: Sun, 26-07-26 on 2026-07-26:',
       '*Temperature*: High: 29 °C, Low: 19.6 °C',
       '*Relative humidity*: Maximum: 82 %, Minimum: 47 %, Mean: 64 %',
       '*Precipitation*: 0 mm, Precipitation chance: 0 %',
@@ -881,7 +886,7 @@ describe('official.community-events', () => {
     });
 
     expect(messages.meteorologicalText).toBe([
-      'Previsao do tempo para Praia da California: terça-feira, 28-07-26',
+      'Previsao do tempo para Praia da California: ter, 28-07-26',
       '*Temperatura*: Maxima: 27,2 °C, Minima: 18,3 °C',
       '*Humidade relativa*: Maxima: 97 %, Minima: 54 %, Media: 75 %',
       '*Precipitacao*: 0 mm, Probabilidade de precipitacao: 0 %',
@@ -2103,7 +2108,7 @@ describe('official.community-events', () => {
       minute: 30
     });
     expect(definition.steps['confirm-climbing']?.promptForState?.(withTime.state))
-      .toContain('When: Tuesday, 30-06-26 18:30 Europe/Lisbon');
+      .toContain('When: Tue, 30-06-26 18:30 Europe/Lisbon');
   });
 
   it.each(['poll', 'unplanned'] as const)('captures event spans and restores the selected %s phase', (selectedPhase) => {
@@ -2377,7 +2382,7 @@ describe('official.community-events', () => {
     expect(answers?.startsAt.toISOString()).toBe('2026-07-10T23:00:00.000Z');
     expect(answers?.answers).not.toHaveProperty('startTime');
     expect(definition.steps['confirm-climbing']?.promptForState?.(skipped.state))
-      .toContain('When: Saturday, 11-07-26 00:00 Europe/Lisbon');
+      .toContain('When: Sat, 11-07-26 00:00 Europe/Lisbon');
     const materialized = materializeEventLifecycle({
       profile,
       answers: answers!,
@@ -2456,7 +2461,7 @@ describe('official.community-events', () => {
           actorLabel: 'Alice',
           announcementGroupWid: 'announce@g.us',
           pollWaMsgId: 'poll-1',
-          pollQuestion: 'Bouldering in Sintra: Saturday, 11-07-26 By: Alice',
+          pollQuestion: 'Bouldering in Sintra: Sat, 11-07-26 By: Alice',
           pollOptions: [
             { id: 'going', label: "I'm going ✅", responseClassId: 'event_group_member' },
             { id: 'ride', label: "I want to go, but I'll need a ride 🚗", responseClassId: 'event_group_member' },
@@ -2471,7 +2476,7 @@ describe('official.community-events', () => {
           timezone: 'Europe/Lisbon',
           closeAt: '2026-07-11T00:30:00.000Z',
           cleanupAt: '2026-12-31T08:30:00.000Z',
-          groupTitle: 'Bouldering in Sintra: Saturday, 11-07-26',
+          groupTitle: 'Bouldering in Sintra: Sat, 11-07-26',
           calendarDurationMinutes: 180,
           calendarLocation: 'Sintra',
           createdAt: '2026-07-01T00:00:00.000Z',
@@ -2716,7 +2721,7 @@ describe('official.community-events', () => {
           actorIdentityId: 'identity-alice',
           groupWid: 'community@g.us',
           input: {
-            title: 'Bouldering in Sintra: Saturday, 11-07-26',
+            title: 'Bouldering in Sintra: Sat, 11-07-26',
             parentCommunityWid: 'community@g.us'
           }
         }));
@@ -4892,7 +4897,190 @@ describe('official.community-events', () => {
     }
   });
 
+  it.each(['day_trip', 'multi_day'] as const)('schedules all forecast checkpoints for distant %s events', (spanKind) => {
+    const event = eventFixture({
+      spanKind,
+      startsAt: '2026-10-21T08:00:00.000Z',
+      localDate: '2026-10-21',
+      calendarDurationMinutes: spanKind === 'multi_day' ? 7 * 24 * 60 : 180,
+      cleanupAt: '2026-11-01T00:00:00.000Z',
+      closedAt: '2026-09-11T18:00:00.000Z',
+      subgroupChatId: 'event-group@g.us',
+      groupLifecycleStatus: 'poll_closed'
+    });
+    const profile = parseEventsConfig({ eventProfiles: [{
+      ...parseEventsConfig({}).eventProfiles[0]!,
+      weather: { enabled: true, sendDaily: false, sendOnPollClose: false, sendAtLocalTime: '07:00' }
+    }] }).eventProfiles[0]!;
+    const jobs = eventWeatherForecastJobRequests({ event, profile, now: new Date('2026-09-11T18:00:00.000Z') });
+    expect(jobs.slice(0, 6).map((job) => job.runAt?.toISOString())).toEqual([
+      '2026-10-06T06:00:00.000Z', '2026-10-09T06:00:00.000Z', '2026-10-14T06:00:00.000Z',
+      '2026-10-19T06:00:00.000Z', '2026-10-20T06:00:00.000Z', '2026-10-21T06:00:00.000Z'
+    ]);
+    if (spanKind === 'multi_day') {
+      expect(jobs.slice(6).map((job) => job.runAt?.toISOString())).toEqual([
+        '2026-10-22T06:00:00.000Z', '2026-10-23T06:00:00.000Z', '2026-10-24T06:00:00.000Z',
+        '2026-10-25T07:00:00.000Z', '2026-10-26T07:00:00.000Z', '2026-10-27T07:00:00.000Z',
+        '2026-10-28T07:00:00.000Z'
+      ]);
+    } else {
+      expect(jobs).toHaveLength(6);
+    }
+  });
+
+  it.each(['day_trip', 'multi_day'] as const)('sends immediately for a %s group created between checkpoints', (spanKind) => {
+    const profile = parseEventsConfig({}).eventProfiles[0]!;
+    profile.weather.enabled = true;
+    const event = eventFixture({
+      spanKind,
+      startsAt: '2026-10-21T08:00:00.000Z',
+      localDate: '2026-10-21',
+      closedAt: '2026-10-16T11:00:00.000Z',
+      subgroupChatId: 'event-group@g.us',
+      cleanupAt: '2026-10-25T00:00:00.000Z'
+    });
+    const requests = eventWeatherForecastJobRequests({ event, profile, now: new Date(event.closedAt!) });
+    expect(requests.map((request) => request.payload.deliveryKind)).toEqual([
+      'forecast.poll-close', 'forecast.daily.2026-10-19', 'forecast.daily.2026-10-20', 'forecast.daily.2026-10-21'
+    ]);
+    expect(requests[0]?.runAt).toBeUndefined();
+    const onCheckpoint = { ...event, closedAt: '2026-10-19T05:00:00.000Z' };
+    expect(eventWeatherForecastJobRequests({ event: onCheckpoint, profile, now: new Date(onCheckpoint.closedAt) })
+      .map((request) => request.payload.deliveryKind)).toEqual([
+      'forecast.poll-close', 'forecast.daily.2026-10-20', 'forecast.daily.2026-10-21'
+    ]);
+  });
+
+  it('includes only remaining occupied event days, capped by the provider window', () => {
+    const event = eventFixture({
+      spanKind: 'multi_day', startsAt: '2026-10-21T08:00:00.000Z', localDate: '2026-10-21',
+      endsAt: '2026-10-29T00:00:00.000Z', cleanupAt: '2026-11-01T00:00:00.000Z'
+    });
+    expect(eventWeatherForecastDaySelection(event, new Date('2026-10-06T06:00:00.000Z'))).toEqual({ startDay: 15, endDay: 15 });
+    expect(eventWeatherForecastDaySelection(event, new Date('2026-10-09T06:00:00.000Z'))).toEqual({ startDay: 12, endDay: 15 });
+    expect(eventWeatherForecastDaySelection(event, new Date('2026-10-20T06:00:00.000Z'))).toEqual({ startDay: 1, endDay: 8 });
+    const report: WeatherForecastOutput = {
+      provider: 'open-meteo', fetchedAt: '2026-10-22T06:00:00.000Z',
+      location: { label: 'Sintra', latitude: 38.8029, longitude: -9.3817, timezone: 'Europe/Lisbon' },
+      units: { temperatureUnit: 'celsius', windSpeedUnit: 'kmh', precipitationUnit: 'mm' },
+      days: Array.from({ length: 10 }, (_, index) => ({
+        date: `2026-10-${20 + index}`, temperatureMax: { value: 20 + index, unit: '°C' },
+        marine: { requested: ['wave'], unavailable: [], tideEvents: [], waveHeightMax: { value: 1, unit: 'm' } }
+      }))
+    };
+    const i18n = new I18nService();
+    i18n.registerDefaultCatalog(i18n.getDefaultLocale(), eventsManifest.messageNamespace, eventsManifest.defaultMessages);
+    i18n.registerDefaultCatalog(i18n.getDefaultLocale(), weatherManifest.messageNamespace, weatherManifest.defaultMessages);
+    const profile = parseEventsConfig({}).eventProfiles[0]!;
+    profile.weather.template = 'Forecast {weatherDate}: {weekday}, {dd}-{mm}-{yy}\n{weatherSummary}';
+    for (let day = 21; day <= 28; day += 1) {
+      const now = new Date(`2026-10-${day}T07:00:00.000Z`);
+      expect(eventWeatherForecastDaySelection(event, now)).toEqual({ startDay: 0, endDay: 28 - day });
+      const days = selectEventWeatherForecastDays(report, event, now);
+      expect(days.map((entry) => entry.date)).toEqual(Array.from({ length: 29 - day }, (_, index) => `2026-10-${day + index}`));
+      const rendered = renderEventWeatherForecastDays({ event, profile, report, forecastDays: days, t: i18n.translator('en'), locale: 'en' });
+      for (let remaining = day; remaining <= 28; remaining += 1) {
+        expect(rendered.meteorologicalText).toContain(`2026-10-${remaining}`);
+        expect(rendered.meteorologicalText).toContain(`${remaining}-10-26`);
+        expect(rendered.marineText).toContain(`${remaining}-10-2026`);
+      }
+      expect(rendered.meteorologicalText).not.toContain(`2026-10-${day - 1}`);
+      expect(rendered.meteorologicalText).not.toContain('2026-10-29');
+      expect(rendered.marineText).not.toContain(`${day - 1}-10-2026`);
+    }
+  });
+
+  it('schedules early event-day forecasts before the end and drops elapsed checkpoints', () => {
+    const profile = parseEventsConfig({}).eventProfiles[0]!;
+    profile.weather.enabled = true;
+    const event = eventFixture({
+      startsAt: '2026-10-21T00:00:00.000Z', localDate: '2026-10-21', localTime: '01:00',
+      closedAt: '2026-09-11T18:00:00.000Z', subgroupChatId: 'event-group@g.us', cleanupAt: '2026-10-23T00:00:00.000Z'
+    });
+    const requests = eventWeatherForecastJobRequests({ event, profile, now: new Date('2026-10-20T12:00:00.000Z') });
+    expect(requests.map((request) => request.payload.scheduledAt)).toEqual([
+      '2026-10-20T06:00:00.000Z', '2026-10-20T23:00:00.000Z'
+    ]);
+  });
+
+  it('retires distant legacy weather retries and defers checkpoints without calling the provider', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-09-11T18:00:00.000Z'));
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-weather-cadence-'));
+    try {
+      await migratePluginDatabases({ rootDir, whatsAppAccountId: 'profile-1', pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases, packageDir: path.join(process.cwd(), 'src/plugins/official/community-events') });
+      const registry = createPluginDatabaseRegistry({ rootDir, whatsAppAccountId: 'profile-1', pluginId: EVENTS_PLUGIN_ID, declarations: eventsDatabases });
+      try {
+        const db = eventsDatabase(registry);
+        const event = eventFixture({
+          id: 'evt-distant-weather', startsAt: '2026-10-21T08:00:00.000Z', localDate: '2026-10-21',
+          closedAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+          groupLifecycleStatus: 'poll_closed', subgroupChatId: 'event-group@g.us', cleanupAt: '2026-10-25T00:00:00.000Z'
+        });
+        insertEvent(db, event);
+        deferEventWeatherDelivery(db, { eventId: event.id, eventUpdatedAt: event.updatedAt,
+          kind: 'forecast.poll-close', scheduleKind: 'poll-close', scheduledAt: event.closedAt!,
+          nextRunAt: new Date(Date.now() + 60_000).toISOString(), reason: 'event_day_forecast_unavailable' });
+        const profile = parseEventsConfig({}).eventProfiles[0]!;
+        profile.weather.enabled = true;
+        const config = parseEventsConfig({ enabled: true, eventProfiles: [profile] });
+        const call = vi.fn().mockRejectedValue(new Error('temporary provider outage'));
+        const sendText = vi.fn().mockResolvedValue({ messageId: 'forecast-confirmed' });
+        const queueAdd = vi.fn().mockResolvedValue(undefined);
+        const context = eventRecoveryRuntimeContext({ rootDir, registry, config, queueAdd, overrides: { services: { call }, sendText } });
+        vi.spyOn(context.i18n, 'resolveScopeLocale').mockResolvedValue({
+          locale: 'pt-PT', source: 'SCOPE', subjectId: event.scopeId, languagePackScopes: []
+        });
+        profile.weather.template = '{weekday} {weatherDate}: {weatherSummary}';
+        config.eventProfiles[0]!.weather.template = profile.weather.template;
+        expect(await recoverEventWeatherForecastJobs(context)).toBe(6);
+        expect(getEventWeatherDelivery(db, event.id, 'forecast.poll-close', event.updatedAt)).toMatchObject({
+          status: 'skipped', attempt: 1, error: 'forecast_schedule_changed'
+        });
+        expect(call).not.toHaveBeenCalled();
+        const requests = eventWeatherForecastJobRequests({ event, profile });
+        const hooks = createEventsHooks(context, { recoverJobs: false });
+        const request = requests[0]!;
+        const job = { ...request, pluginId: EVENTS_PLUGIN_ID, receivedAt: new Date(), runAt: request.runAt! };
+        const earlyActions = await hooks.onPluginJob?.(job);
+        expect(earlyActions).toContainEqual(expect.objectContaining({ action: 'events.weather_forecast.deferred' }));
+        expect(call).not.toHaveBeenCalled();
+        expect(getEventWeatherDelivery(db, event.id, request.payload.deliveryKind, event.updatedAt)).toBeUndefined();
+        vi.setSystemTime(request.runAt!);
+        await hooks.onPluginJob?.(job);
+        const pending = getEventWeatherDelivery(db, event.id, request.payload.deliveryKind, event.updatedAt)!;
+        expect(pending).toMatchObject({ status: 'pending', attempt: 1, error: 'temporary provider outage' });
+        expect(call).toHaveBeenCalledWith(expect.objectContaining({ input: expect.objectContaining({ selection: { startDay: 15, endDay: 15 } }) }));
+        call.mockResolvedValue({ kind: 'forecast', report: {
+          provider: 'open-meteo', fetchedAt: new Date().toISOString(), location: { label: 'Sintra' },
+          days: [{ date: '2026-10-21', temperatureMax: { value: 20, unit: '°C' } }]
+        } });
+        vi.setSystemTime(new Date(pending.nextRunAt!));
+        await hooks.onPluginJob?.(job);
+        expect(sendText).toHaveBeenCalledOnce();
+        expect(sendText.mock.calls[0]?.[1]).toContain('2026-10-21');
+        expect(sendText.mock.calls[0]?.[1]).toContain('qua 2026-10-21');
+        expect(sendText.mock.calls[0]?.[1]).not.toContain('2026-10-06');
+        await hooks.onPluginJob?.(job);
+        expect(sendText).toHaveBeenCalledOnce();
+        vi.setSystemTime(new Date('2026-10-15T12:00:00.000Z'));
+        const missed = requests[2]!;
+        await hooks.onPluginJob?.({ ...missed, pluginId: EVENTS_PLUGIN_ID, receivedAt: new Date(), runAt: missed.runAt! });
+        expect(call).toHaveBeenCalledTimes(2);
+        expect(getEventWeatherDelivery(db, event.id, missed.payload.deliveryKind, event.updatedAt)).toMatchObject({ status: 'skipped', error: 'forecast_date_passed' });
+      } finally {
+        registry.closeAll();
+      }
+    } finally {
+      vi.useRealTimers();
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
   it('queues a configured weather forecast for an event subgroup once', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-09-11T10:00:00.000Z'));
     const rootDir = mkdtempSync(path.join(tmpdir(), 'events-db-'));
     try {
       await migratePluginDatabases({
@@ -5089,6 +5277,7 @@ describe('official.community-events', () => {
         registry.closeAll();
       }
     } finally {
+      vi.useRealTimers();
       rmSync(rootDir, { recursive: true, force: true });
     }
   });
@@ -5710,7 +5899,7 @@ describe('official.community-events', () => {
     }
   });
 
-  it('schedules optional daily weather forecasts after the poll-close forecast', async () => {
+  it('schedules event-day weather after the immediate creation forecast', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-07-10T09:00:00.000Z'));
     const rootDir = mkdtempSync(path.join(tmpdir(), 'events-db-'));
@@ -5821,7 +6010,7 @@ describe('official.community-events', () => {
 
         expect(weatherServiceCall).toHaveBeenCalledWith(expect.objectContaining({
           input: expect.objectContaining({
-            selection: { startDay: 0, endDay: 1 },
+            selection: { startDay: 1, endDay: 1 },
             includeMarine: true
           })
         }));

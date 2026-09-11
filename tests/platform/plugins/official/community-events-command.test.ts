@@ -2767,7 +2767,7 @@ describe('official.community-events command flow startup', () => {
           pollWaMsgId: 'poll-1',
           pollGeneration: 2,
           groupLifecycleStatus: 'poll_open',
-          groupTitle: 'Trad in Sintra: Saturday, 11-07-26, 10h30'
+          groupTitle: 'Trad in Sintra: Sat, 11-07-26, 10h30'
         });
         expect(harness.pollAssistantLifecycleServiceCall).toHaveBeenCalledWith(expect.objectContaining({
           serviceId: POLL_ASSISTANT_LIFECYCLE_SERVICE_ID,
@@ -3279,8 +3279,8 @@ describe('official.community-events command flow startup', () => {
           groupLifecycleStatus: 'poll_closed',
           pollWaMsgId: 'poll-edit-status-race',
           subgroupChatId: 'event-group@g.us',
-          groupTitle: 'Bouldering in Sintra: Saturday, 11-07-26',
-          subgroupTitle: 'Bouldering in Sintra: Saturday, 11-07-26',
+          groupTitle: 'Bouldering in Sintra: Sat, 11-07-26',
+          subgroupTitle: 'Bouldering in Sintra: Sat, 11-07-26',
           closedAt: '2026-07-11T00:30:00.000Z',
           eventLocation: {
             source: 'question',
@@ -3376,8 +3376,8 @@ describe('official.community-events command flow startup', () => {
           pollWaMsgId: 'poll-edit-announcement',
           groupLifecycleStatus: 'poll_closed',
           subgroupChatId: 'event-group@g.us',
-          groupTitle: 'Bouldering in Sintra: Monday, 10-08-26',
-          subgroupTitle: 'Bouldering in Sintra: Monday, 10-08-26',
+          groupTitle: 'Bouldering in Sintra: Mon, 10-08-26',
+          subgroupTitle: 'Bouldering in Sintra: Mon, 10-08-26',
           answers: {
             place: 'Sintra',
             startDate: '2026-08-10',
@@ -3450,7 +3450,7 @@ describe('official.community-events command flow startup', () => {
 
         const changedHandler = await completeEdit('flow-edit-changed', 'Trad');
         const expectedAnnouncement =
-          `EDIT ${eventId}: Bouldering in Sintra: Monday, 10-08-26 -> Trad in Sintra: Monday, 10-08-26, 09h30 by Alice`;
+          `EDIT ${eventId}: Bouldering in Sintra: Mon, 10-08-26 -> Trad in Sintra: Mon, 10-08-26, 09h30 by Alice`;
         const announcements = () => activeTransport.sentMessages.filter((entry) =>
           entry.chatId === 'announce@g.us' && entry.kind === 'text'
         );
@@ -3513,8 +3513,8 @@ describe('official.community-events command flow startup', () => {
           groupLifecycleStatus: 'poll_closed',
           pollWaMsgId: 'poll-title-location',
           subgroupChatId: 'event-group@g.us',
-          groupTitle: 'Bouldering in Sintra: Saturday, 11-07-26',
-          subgroupTitle: 'Bouldering in Sintra: Saturday, 11-07-26',
+          groupTitle: 'Bouldering in Sintra: Sat, 11-07-26',
+          subgroupTitle: 'Bouldering in Sintra: Sat, 11-07-26',
           closedAt: '2026-07-11T00:30:00.000Z',
           eventLocation: {
             source: 'question',
@@ -3594,8 +3594,8 @@ describe('official.community-events command flow startup', () => {
         expect(getEvent(db, eventId)).toMatchObject({
           id: eventId,
           subgroupChatId: 'event-group@g.us',
-          groupTitle: 'Bouldering in Cascais: Tuesday, 04-08-26, 15h30',
-          subgroupTitle: 'Bouldering in Cascais: Tuesday, 04-08-26, 15h30',
+          groupTitle: 'Bouldering in Cascais: Tue, 04-08-26, 15h30',
+          subgroupTitle: 'Bouldering in Cascais: Tue, 04-08-26, 15h30',
           answers: expect.objectContaining({ place: 'Cascais' }),
           eventLocation: {
             source: 'question',
@@ -3612,7 +3612,7 @@ describe('official.community-events command flow startup', () => {
         expect(activeTransport.sentMessages).toContainEqual({
           chatId: 'event-group@g.us',
           kind: 'setGroupSubject',
-          payload: { subject: 'Bouldering in Cascais: Tuesday, 04-08-26, 15h30' }
+          payload: { subject: 'Bouldering in Cascais: Tue, 04-08-26, 15h30' }
         });
         expect(await ephemeralStore.get(`event-location-selection:${promptInput.subjectId}`)).toBeUndefined();
       } finally {
@@ -3636,8 +3636,8 @@ describe('official.community-events command flow startup', () => {
           groupLifecycleStatus: 'poll_closed',
           pollWaMsgId: 'poll-title-location-refine',
           subgroupChatId: 'event-group@g.us',
-          groupTitle: 'Bouldering in Sintra: Saturday, 11-07-26',
-          subgroupTitle: 'Bouldering in Sintra: Saturday, 11-07-26',
+          groupTitle: 'Bouldering in Sintra: Sat, 11-07-26',
+          subgroupTitle: 'Bouldering in Sintra: Sat, 11-07-26',
           closedAt: '2026-07-11T00:30:00.000Z',
           eventLocation: {
             source: 'question',
@@ -3706,8 +3706,8 @@ describe('official.community-events command flow startup', () => {
 
         expect(getEvent(db, eventId)).toMatchObject({
           id: eventId,
-          groupTitle: 'Bouldering in Merlin: Tuesday, 04-08-26, 15h30',
-          subgroupTitle: 'Bouldering in Merlin: Tuesday, 04-08-26, 15h30',
+          groupTitle: 'Bouldering in Merlin: Tue, 04-08-26, 15h30',
+          subgroupTitle: 'Bouldering in Merlin: Tue, 04-08-26, 15h30',
           answers: expect.objectContaining({ place: 'Merlin' }),
           eventLocation: {
             source: 'question',
@@ -3724,7 +3724,7 @@ describe('official.community-events command flow startup', () => {
         expect(activeTransport.sentMessages).toContainEqual({
           chatId: 'event-group@g.us',
           kind: 'setGroupSubject',
-          payload: { subject: 'Bouldering in Merlin: Tuesday, 04-08-26, 15h30' }
+          payload: { subject: 'Bouldering in Merlin: Tue, 04-08-26, 15h30' }
         });
       } finally {
         harness.registry.closeAll();
@@ -3747,7 +3747,7 @@ describe('official.community-events command flow startup', () => {
           groupLifecycleStatus: 'poll_closed',
           pollWaMsgId: 'poll-title-location-empty',
           subgroupChatId: 'event-group@g.us',
-          subgroupTitle: 'Bouldering in Sintra: Saturday, 11-07-26',
+          subgroupTitle: 'Bouldering in Sintra: Sat, 11-07-26',
           eventLocation: {
             source: 'question',
             displayLabel: 'Sintra',
@@ -3851,8 +3851,8 @@ describe('official.community-events command flow startup', () => {
 
         expect(getEvent(db, eventId)).toMatchObject({
           id: eventId,
-          groupTitle: 'Bouldering in Nowhere: Tuesday, 04-08-26, 15h30',
-          subgroupTitle: 'Bouldering in Nowhere: Tuesday, 04-08-26, 15h30',
+          groupTitle: 'Bouldering in Nowhere: Tue, 04-08-26, 15h30',
+          subgroupTitle: 'Bouldering in Nowhere: Tue, 04-08-26, 15h30',
           answers: expect.objectContaining({ place: 'Nowhere' }),
           eventLocation: {
             source: 'question',
@@ -3962,7 +3962,7 @@ describe('official.community-events command flow startup', () => {
         expect(activeTransport.sentMessages).toContainEqual({
           chatId: 'event-group@g.us',
           kind: 'setGroupSubject',
-          payload: { subject: 'Trad in Sintra: Saturday, 11-07-26, 09h30' }
+          payload: { subject: 'Trad in Sintra: Sat, 11-07-26, 09h30' }
         });
         expect(activeTransport.sentMessages.some((entry) =>
           entry.kind === 'text' && sentTextIncludes(entry, 'Event marked completed now') &&
@@ -3973,8 +3973,8 @@ describe('official.community-events command flow startup', () => {
           groupLifecycleStatus: 'poll_closed',
           calendarStatus: 'included',
           subgroupChatId: 'event-group@g.us',
-          groupTitle: 'Trad in Sintra: Saturday, 11-07-26, 09h30',
-          subgroupTitle: 'Trad in Sintra: Saturday, 11-07-26, 09h30',
+          groupTitle: 'Trad in Sintra: Sat, 11-07-26, 09h30',
+          subgroupTitle: 'Trad in Sintra: Sat, 11-07-26, 09h30',
           answers: expect.objectContaining({ style: 'Trad' }),
           cleanupAt: '2026-07-13T12:30:00.000Z'
         });
@@ -3983,7 +3983,7 @@ describe('official.community-events command flow startup', () => {
         );
         expect(listCalendarEvents(db, 'scope-1', 'events')).toContainEqual(expect.objectContaining({
           id: eventId,
-          groupTitle: 'Trad in Sintra: Saturday, 11-07-26, 09h30',
+          groupTitle: 'Trad in Sintra: Sat, 11-07-26, 09h30',
           calendarStatus: 'included'
         }));
         const cleanupRequest = harness.enqueuePluginJob.mock.calls
@@ -4168,7 +4168,7 @@ describe('official.community-events command flow startup', () => {
           eventStatus: 'completed',
           groupLifecycleStatus: 'poll_closed',
           subgroupChatId: 'event-group@g.us',
-          groupTitle: 'Trad in Sintra: Saturday, 11-07-26, 09h30'
+          groupTitle: 'Trad in Sintra: Sat, 11-07-26, 09h30'
         });
         expect(completedTransport.sentMessages.some((entry) =>
           entry.kind === 'text' && sentTextIncludes(entry, 'Event updated:')
@@ -4197,7 +4197,7 @@ describe('official.community-events command flow startup', () => {
           groupLifecycleStatus: 'poll_closed',
           pollWaMsgId: 'poll-title-time-crossing',
           subgroupChatId: 'event-group@g.us',
-          subgroupTitle: 'Bouldering in Sintra: Monday, 03-08-26',
+          subgroupTitle: 'Bouldering in Sintra: Mon, 03-08-26',
           closedAt: '2026-08-03T11:00:00.000Z',
           eventLocation: {
             source: 'question',
@@ -5802,7 +5802,7 @@ function insertEventFixture(db: ReturnType<typeof eventsDatabase>, overrides: Pa
     actorLabel: 'creator@c.us',
     announcementGroupWid: 'announce@g.us',
     pollWaMsgId: 'poll-1',
-    pollQuestion: 'Bouldering in Sintra: Saturday, 11-07-26 By: creator@c.us',
+    pollQuestion: 'Bouldering in Sintra: Sat, 11-07-26 By: creator@c.us',
     pollOptions: [
       { id: 'going', label: "I'm going", responseClassId: 'event_group_member' }
     ],
@@ -5814,7 +5814,7 @@ function insertEventFixture(db: ReturnType<typeof eventsDatabase>, overrides: Pa
     timezone: 'Europe/Lisbon',
     closeAt: '2026-07-11T00:30:00.000Z',
     cleanupAt: '2026-07-13T08:30:00.000Z',
-    groupTitle: 'Bouldering in Sintra: Saturday, 11-07-26',
+    groupTitle: 'Bouldering in Sintra: Sat, 11-07-26',
     calendarDurationMinutes: 180,
     calendarLocation: 'Sintra',
     createdAt: '2026-07-01T00:00:00.000Z',

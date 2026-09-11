@@ -179,6 +179,9 @@ describe('Community Events start-time agreement', () => {
         eventId: event.id,
         deliveryKind: 'forecast.poll-close'
       })
+    }), expect.objectContaining({
+      runAt: new Date('2026-08-23T06:00:00.000Z'),
+      payload: expect.objectContaining({ deliveryKind: 'forecast.daily.2026-08-23' })
     })]);
   });
 
@@ -549,9 +552,12 @@ describe('Community Events start-time agreement', () => {
       Object.hasOwn(params, name) ? String(params[name]) : token
     );
     vi.spyOn(context.i18n, 'resolveIdentityLocale').mockResolvedValue({
-      locale: 'pt-PT',
+      locale: 'en',
       source: 'DEFAULT',
       languagePackScopes: []
+    });
+    vi.spyOn(context.i18n, 'resolveScopeLocale').mockResolvedValue({
+      locale: 'pt-PT', source: 'SCOPE', subjectId: event.scopeId, languagePackScopes: []
     });
     vi.spyOn(context.i18n, 'translatorForIdentity').mockResolvedValue(translate);
 
@@ -561,9 +567,9 @@ describe('Community Events start-time agreement', () => {
     expect(getEventStartTimeAgreement(db, event.id)?.status).toBe('applied');
     expect(updated?.pollOptions).toEqual(event.pollOptions);
     expect(updated?.pollQuestion).toBe(
-      'Bloco em Praia da Califórnia: domingo, 23-08-26, 17h00 Por: Diogo Batista'
+      'Bloco em Praia da Califórnia: dom, 23-08-26, 17h00 Por: Diogo Batista'
     );
-    expect(updated?.groupTitle).toBe('Bloco em Praia da Califórnia: domingo, 23-08-26, 17h00');
+    expect(updated?.groupTitle).toBe('Bloco em Praia da Califórnia: dom, 23-08-26, 17h00');
     expect(actions).toContainEqual(expect.objectContaining({
       type: 'message.sendText',
       chatId: 'event-subgroup@g.us'

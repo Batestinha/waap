@@ -3380,6 +3380,9 @@ export class OperatorConsoleOperationsService {
     const { scopeId, runtimeBindingId } = eventProfileOptionsRuntimeParamsSchema.parse(input ?? {});
     const context = await this.resolveRuntimeContext({ runtimeBindingId });
     await this.assertScopeForRuntime(context, scopeId);
+    const i18n = new I18nService({ db: this.db, whatsAppAccountId: context.whatsAppAccountId });
+    await i18n.loadInstalledLanguagePacks();
+    const locale = await i18n.resolveScopeLocale(scopeId);
     const communityGroup = await this.eventsCommunityGroupForScope(context, scopeId);
     const config = await this.eventsConfigForScope(scopeId, context);
     const questionKeyRenameRecovery = this.inspectOfficialEventQuestionKeyRenames(context, scopeId, config);
@@ -3396,6 +3399,7 @@ export class OperatorConsoleOperationsService {
       scopeId,
       runtimeBindingId,
       communityGroup,
+      locale: locale.locale,
       announcementGroup,
       childGroupOptions,
       calendarOptions: config.calendars.map((calendar) => ({
