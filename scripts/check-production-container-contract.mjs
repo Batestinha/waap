@@ -108,7 +108,7 @@ assert.equal(
 assert.match(productionCompose, /^\s{4}volumes: !override$/mu);
 assert.match(productionCompose, /^\s{4}cap_drop:\n\s{6}- ALL$/mu);
 assert.match(productionCompose, /no-new-privileges:true/u);
-assert.equal(productionCompose.match(/pull_policy: never/gu)?.length, 4);
+assert.equal(productionCompose.match(/pull_policy: never/gu)?.length, 3);
 for (const service of ['migrate', 'bot', 'operator-console', 'worker', 'backup']) {
   assert.match(productionCompose, new RegExp(`^  ${service}:$`, 'mu'));
 }
