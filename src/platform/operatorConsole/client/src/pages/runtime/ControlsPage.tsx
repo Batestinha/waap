@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react';
 import { useEffect, useState } from 'react';
-import { Alert, App, Card, Collapse, Select, Space, Typography } from 'antd';
+import { Alert, App, Card, Collapse, Form, Select, Space, Typography } from 'antd';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData } from '../../app/hooks';
 import { AsyncBoundary } from '../../components/AsyncState';
@@ -53,9 +53,9 @@ function ConfiguredControls(props: { controls: ControlValueResponse[]; layout?: 
     } catch (nextError) { setError(errorMessage(nextError)); }
     finally { setSaving(false); }
   };
-  const form = (rows: ControlValueResponse[]) => <SchemaForm controls={rows}
+  const form = (rows: ControlValueResponse[]) => <Form layout="vertical" component="div"><SchemaForm controls={rows}
     {...(props.runtimeBindingId ? { runtimeBindingId: props.runtimeBindingId } : {})}
-    showSectionTitles={!props.layout?.groups} onSaved={saved} onChanged={() => undefined} onMessage={(type, text) => void message[type](text)} />;
+    showSectionTitles={!props.layout?.groups} onSaved={saved} onChanged={() => undefined} onMessage={(type, text) => void message[type](text)} /></Form>;
   const groups = props.layout?.groups;
   return <Space direction="vertical" size="large" className="full-width">
     {presets.length ? <Space direction="vertical" className="full-width">
