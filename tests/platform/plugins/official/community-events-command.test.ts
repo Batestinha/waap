@@ -114,6 +114,87 @@ function testCandidateCreatorParticipant() {
 }
 
 describe('official.community-events command flow startup', () => {
+  it.each(['poll', 'unplanned'] as const)('creates a future multi-day event using the selected %s route', async (pollPhase) => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-multi-day-route-'));
+    try {
+      const harness = await createCreationHarness(rootDir, parseEventsConfig({ enabled: true }));
+      try {
+        await harness.completeEventFlow(96, { pollPhase });
+        const events = listCalendarEvents(eventsDatabase(harness.registry), 'scope-1', 'events');
+        expect(events).toHaveLength(1);
+        expect(events[0]).toMatchObject({ spanKind: 'multi_day', origin: pollPhase === 'poll' ? 'created' : 'unplanned' });
+        if (pollPhase === 'unplanned') {
+          expect(harness.pollAssistantLifecycleServiceCall).not.toHaveBeenCalled();
+          expect(harness.createSubgroupServiceCall).toHaveBeenCalledWith(expect.objectContaining({ method: COMMUNITY_SUBGROUPS_CANDIDATE_METHOD }));
+        } else {
+          expect(harness.pollAssistantLifecycleServiceCall).toHaveBeenCalled();
+          expect(harness.createSubgroupServiceCall).not.toHaveBeenCalled();
+        }
+      } finally { harness.registry.closeAll(); }
+    } finally { rmSync(rootDir, { recursive: true, force: true }); }
+  });
+
+  it.each(['selected', 'wrong_actor', 'no_longer_open'] as const)('disambiguates creator polls and rechecks the selected event (%s)', async (outcome) => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-07-10T12:00:00Z'));
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-manual-poll-close-'));
+    try {
+      const harness = await createCreationHarness(rootDir, parseEventsConfig({ enabled: true }));
+      try {
+        const db = eventsDatabase(harness.registry);
+        const first = insertEventFixture(db, { id: 'evt-first', pollWaMsgId: 'poll-first', groupTitle: 'Sintra trip' });
+        const second = insertEventFixture(db, { id: 'evt-second', pollWaMsgId: 'poll-second', groupTitle: 'Cascais trip' });
+        insertEventFixture(db, { id: 'evt-other', actorIdentityId: 'identity-other', pollWaMsgId: 'poll-other' });
+        const message = { context: 'private' as const, chatId: 'creator@lid', senderWid: 'creator@lid' };
+        await harness.run('/event poll close', message);
+        const prompt = harness.flowEngine.promptChoice.mock.calls.at(-1)![0];
+        expect(prompt.question).toBe(eventsManifest.defaultMessages['official.community-events.pollClose.select']);
+        expect(prompt.options.map((option: { id: string }) => option.id).sort()).toEqual([first, second]);
+        expect(harness.enqueuePluginJob).not.toHaveBeenCalled();
+        if (outcome === 'no_longer_open') db.run("UPDATE event_records SET group_lifecycle_status = 'poll_closed' WHERE id = ?", first);
+        await eventEditSelectionHandler(harness.flowEngine)({
+          flowPromptId: 'close-selection', subjectId: prompt.subjectId,
+          voterIdentityId: outcome === 'wrong_actor' ? 'identity-other' : 'identity-creator',
+          voterWid: 'creator@lid', selectedOptions: [{ id: first, label: 'Sintra trip', number: 1 }]
+        }, harness.activeTransport);
+        expect(getEvent(db, second)?.pollCloseCutoffAt).toBeUndefined();
+        if (outcome === 'selected') {
+          expect(getEvent(db, first)).toMatchObject({ closeAt: new Date().toISOString(), pollCloseCutoffAt: new Date().toISOString() });
+          expect(harness.enqueuePluginJob).toHaveBeenCalledWith(expect.objectContaining({ jobName: EVENTS_JOBS.close, payload: { eventId: first, pollGeneration: 1, pollWaMsgId: 'poll-first' } }));
+        } else {
+          expect(getEvent(db, first)?.pollCloseCutoffAt).toBeUndefined();
+          expect(harness.enqueuePluginJob).not.toHaveBeenCalled();
+        }
+      } finally { harness.registry.closeAll(); }
+    } finally { vi.useRealTimers(); rmSync(rootDir, { recursive: true, force: true }); }
+  });
+
+  it('closes by title, preserves the cutoff on retries, and rejects another identity', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-07-10T12:00:00Z'));
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-manual-close-retry-'));
+    try {
+      const harness = await createCreationHarness(rootDir, parseEventsConfig({ enabled: true }));
+      try {
+        const db = eventsDatabase(harness.registry);
+        const eventId = insertEventFixture(db, { groupTitle: 'Cascais climbing' });
+        const denied = await harness.run(`/event poll close ${eventId}`, { senderWid: 'other@c.us' });
+        expect(denied.response).toMatchObject({ text: eventsManifest.defaultMessages['official.community-events.pollClose.permissionDenied'] });
+        expect(getEvent(db, eventId)?.pollCloseCutoffAt).toBeUndefined();
+        harness.enqueuePluginJob.mockRejectedValueOnce(new Error('queue unavailable'));
+        await harness.run('/event poll close Cascais climbing', { senderWid: 'creator@lid' });
+        const cutoff = getEvent(db, eventId)?.pollCloseCutoffAt;
+        expect(cutoff).toBe(new Date().toISOString());
+        vi.setSystemTime(new Date('2026-07-10T12:05:00Z'));
+        await harness.run(`/event poll close ${eventId}`, { senderWid: 'creator@lid' });
+        expect(getEvent(db, eventId)?.pollCloseCutoffAt).toBe(cutoff);
+        expect(harness.enqueuePluginJob).toHaveBeenCalledTimes(2);
+        expect(harness.flowEngine.startFlow).not.toHaveBeenCalled();
+        expect(harness.flowEngine.promptChoice).not.toHaveBeenCalled();
+      } finally { harness.registry.closeAll(); }
+    } finally { vi.useRealTimers(); rmSync(rootDir, { recursive: true, force: true }); }
+  });
+
   it('declares every plugin-handled cancellation workflow in the plugin manifest', async () => {
     const rootDir = mkdtempSync(path.join(tmpdir(), 'events-cancellation-manifest-db-'));
     try {
@@ -5123,6 +5204,7 @@ async function createCreationHarness(
   const cancellationRegistrations = eventsPlugin.registerCancellations?.(pluginContext as never) ?? [];
 
   const startEventFlowToLocationPrompt = async (hours: number, options: {
+    pollPhase?: 'poll' | 'unplanned' | undefined;
     place?: string | undefined;
     expectedLocationOptions?: string[] | undefined;
     expectedLocationQuestionKey?: string | undefined;
@@ -5160,7 +5242,10 @@ async function createCreationHarness(
       data: startInput.initialData
     };
     const place = options.place ?? 'Sintra';
-    for (const answer of [place, ...eventInputDateHoursFromNow(hours), 'Bouldering', '1', '1']) {
+    const spanAnswers = options.pollPhase
+      ? ['2', options.pollPhase === 'poll' ? '1' : '2', ...eventInputDateHoursFromNow(hours + 48), '1']
+      : ['1', '1'];
+    for (const answer of [place, ...eventInputDateHoursFromNow(hours), 'Bouldering', ...spanAnswers]) {
       const resolution = resolveFlowStepInput(definition, state, answer);
       expect(['continue', 'complete']).toContain(resolution.status);
       state = resolution.state;
@@ -5206,6 +5291,7 @@ async function createCreationHarness(
   };
 
   const completeEventFlow = async (hours: number, options: {
+    pollPhase?: 'poll' | 'unplanned' | undefined;
     place?: string | undefined;
     locationSelectedOptions?: Array<{
       id: string;

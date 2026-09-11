@@ -8,6 +8,27 @@ import {
 } from '../../../../src/plugins/official/community-events/template';
 
 describe('Community Events conditional templates', () => {
+  it('includes formatted local end dates only for the selected multi-day option', () => {
+    const base = parseEventsConfig({}).eventProfiles[0]!;
+    const template = '{dd}-{mm}-{yy}{{#if isMultiDay}}{{#if endDate}} até {endDd}-{endMm}-{endYy}, {endHour}h{endMinute}{{/if}}{{else}} (dia){{/if}}';
+    const profile = parseEventsConfig({ eventProfiles: [{
+      ...base,
+      poll: { ...base.poll, titleTemplate: template },
+      group: { ...base.group, titleTemplate: template },
+      calendar: { ...base.calendar, titleTemplate: template, descriptionTemplate: template }
+    }] }).eventProfiles[0]!;
+    const common = {
+      template, profile, answers: {}, startsAt: new Date('2026-08-23T16:00:00Z'),
+      timezone: 'Europe/Lisbon', locale: 'pt-PT', creatorDisplayName: 'Diogo'
+    };
+    expect(renderEventTemplate({ ...common, spanKind: 'multi_day', endsAt: new Date('2026-08-25T23:30:00Z') }))
+      .toBe('23-08-26 até 26-08-26, 00h30');
+    expect(renderEventTemplate({ ...common, spanKind: 'day_trip', endsAt: new Date('2026-08-23T19:00:00Z') }))
+      .toBe('23-08-26 (dia)');
+    expect(renderEventTemplate({ ...common, spanKind: 'multi_day' })).toBe('23-08-26');
+    expect(renderEventTemplate({ ...common })).toBe('23-08-26 (dia)');
+  });
+
   it('renders the requested Portuguese title with and without an optional start time', () => {
     const baseProfile = parseEventsConfig({}).eventProfiles[0]!;
     const template = "{style} em '{place}': {weekday}, {dd}-{mm}-{yy}{{#if startTime}}, {hour}h{minute}{{/if}} Por: {creatorDisplayName}";

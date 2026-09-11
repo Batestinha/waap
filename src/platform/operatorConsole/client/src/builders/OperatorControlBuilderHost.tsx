@@ -42,6 +42,11 @@ import {
   validateEventTemplateText
 } from '../../../../../plugins/official/community-events/template';
 import { renderSendGroupHistoryIntroText } from '../../../../../plugins/official/send-group-history/introText';
+import {
+  EVENT_SPAN_CONDITION_VARIABLES,
+  EVENT_SPAN_TEMPLATE_TOKENS,
+  EVENT_SPAN_TEMPLATE_VARIABLES
+} from '../../../../../plugins/official/community-events/templateVariables';
 
 const EVENT_CREATE_PERMISSION_PREFIX = 'events.create.';
 const EVENT_PERMISSION_ALL_VALUE = '__event_permission_all__';
@@ -5027,7 +5032,7 @@ function EventsOptionBuilder(props: {
                   label="Label"
                   value={option.label}
                   variables={eventsTemplateVariables(props.profile)}
-                  conditionVariables={eventsTemplateVariables(props.profile)}
+                  conditionVariables={[...EVENT_SPAN_CONDITION_VARIABLES, ...eventsTemplateVariables(props.profile)]}
                   templateActivation="when-used"
                   emptyResult="reject"
                   onChange={(label) => update(index, { label })}
@@ -5121,7 +5126,7 @@ function EventsTemplateBuilder(props: {
       label={props.label}
       value={props.value}
       variables={variables}
-      conditionVariables={variables}
+      conditionVariables={[...EVENT_SPAN_CONDITION_VARIABLES, ...variables]}
       preview={renderEventsTemplatePreview(props.value, props.profile, navigator.language || 'en')}
       multiline={props.multiline}
       onChange={props.onChange}
@@ -5163,7 +5168,7 @@ function EventsCalendarHintBuilder(props: {
           label="Hint template"
           value={props.value.template}
           variables={variables}
-          conditionVariables={variables}
+          conditionVariables={[...EVENT_SPAN_CONDITION_VARIABLES, ...variables]}
           preview={renderEventsTemplatePreview(props.value.template, props.profile, navigator.language || 'en', props.calendar)}
           multiline
           onChange={(template) => update({ template })}
@@ -6130,7 +6135,7 @@ function reconcileEventQuestionReferences(current: EventsProfileDraft, questions
 
 function eventsTemplateVariables(profile: EventsProfileDraft): BuilderTemplateVariable[] {
   const questionVariables = eventQuestionTemplateVariables(profile.questions);
-  return [...questionVariables, ...EVENTS_PROFILE_TEMPLATE_TOKENS, ...EVENTS_DATE_TEMPLATE_TOKENS];
+  return [...questionVariables, ...EVENTS_PROFILE_TEMPLATE_TOKENS, ...EVENTS_DATE_TEMPLATE_TOKENS, ...EVENT_SPAN_TEMPLATE_VARIABLES];
 }
 
 function eventQuestionTemplateVariables(questions: EventsQuestionDraft[]): BuilderTemplateVariable[] {
@@ -6189,6 +6194,7 @@ function renderEventsTemplatePreview(template: string, profile: EventsProfileDra
     ['yyyy', sampleDate.yyyy],
     ['hour', sampleDate.hour],
     ['minute', sampleDate.minute],
+    ...Object.entries(eventPreviewSpanTokens(locale, false)),
     ...profile.questions.map((question) => [
       question.key,
       question.type === 'choice' ? question.choices[0]?.label || question.prompt || question.key : question.prompt || question.key
@@ -6203,16 +6209,34 @@ function renderEventsTemplatePreview(template: string, profile: EventsProfileDra
       }
     }
     const withoutOptionalAnswers = renderEventTemplateText(template, withoutOptionalSamples);
-    return withOptionalAnswers === withoutOptionalAnswers
+    const dayTripPreview = withOptionalAnswers === withoutOptionalAnswers
       ? withOptionalAnswers
       : `With optional answers: ${withOptionalAnswers} · Without optional answers: ${withoutOptionalAnswers}`;
+    const multiDaySamples = new Map([...samples, ...Object.entries(eventPreviewSpanTokens(locale, true))]);
+    const multiDayPreview = renderEventTemplateText(template, multiDaySamples);
+    return multiDayPreview === withOptionalAnswers
+      ? dayTripPreview
+      : `Day trip: ${dayTripPreview} · More than one day: ${multiDayPreview}`;
   } catch (error) {
     return `Template error: ${error instanceof Error ? error.message : String(error)}`;
   }
 }
 
-function eventPreviewDateTokens(locale: string): Record<'weekday' | 'dd' | 'mm' | 'yy' | 'yyyy' | 'hour' | 'minute', string> {
-  const date = new Date(Date.UTC(2026, 6, 18, 18, 30));
+function eventPreviewSpanTokens(locale: string, multiDay: boolean): Record<string, string> {
+  const date = new Date(Date.UTC(2026, 6, multiDay ? 20 : 18, 22, 30));
+  const tokens = eventPreviewDateTokens(locale, date);
+  return {
+    spanKind: multiDay ? 'multi_day' : 'day_trip',
+    isMultiDay: multiDay ? 'true' : '',
+    endsAt: `${tokens.weekday}, ${tokens.dd}-${tokens.mm}-${tokens.yy} ${tokens.hour}:${tokens.minute} Europe/Lisbon`,
+    endDate: new Intl.DateTimeFormat(locale, { timeZone: 'Europe/Lisbon', dateStyle: 'medium' }).format(date),
+    endTime: new Intl.DateTimeFormat(locale, { timeZone: 'Europe/Lisbon', timeStyle: 'short' }).format(date),
+    ...Object.fromEntries(Object.entries(tokens)
+      .map(([token, value]) => [`end${token[0]!.toUpperCase()}${token.slice(1)}`, value]))
+  };
+}
+
+function eventPreviewDateTokens(locale: string, date = new Date(Date.UTC(2026, 6, 18, 18, 30))): Record<'weekday' | 'dd' | 'mm' | 'yy' | 'yyyy' | 'hour' | 'minute', string> {
   const parts = new Intl.DateTimeFormat(locale || 'en', {
     timeZone: 'Europe/Lisbon',
     weekday: 'short',
@@ -6535,7 +6559,7 @@ function validateEventProfileDraft(draft: EventsProfileDraft, responseClassIds: 
   if (!draft.weather.template.trim()) {
     throw new Error('Weather forecast template is required.');
   }
-  const allowedTokens = new Set([...questionKeys, ...EVENTS_PROFILE_TEMPLATE_TOKENS.map((item) => item.token), ...EVENTS_DATE_TEMPLATE_TOKENS.map((item) => item.token)]);
+  const allowedTokens = new Set([...questionKeys, ...EVENTS_PROFILE_TEMPLATE_TOKENS.map((item) => item.token), ...EVENTS_DATE_TEMPLATE_TOKENS.map((item) => item.token), ...EVENT_SPAN_TEMPLATE_TOKENS]);
   const groupHintTokens = new Set([...allowedTokens, ...EVENTS_GROUP_HINT_TEMPLATE_TOKENS.map((item) => item.token)]);
   const editAnnouncementTokens = new Set([...allowedTokens, ...EVENTS_EDIT_ANNOUNCEMENT_TEMPLATE_TOKENS.map((item) => item.token)]);
   const calendarHintTokens = new Set([...allowedTokens, ...EVENTS_CALENDAR_HINT_TEMPLATE_TOKENS.map((item) => item.token)]);
