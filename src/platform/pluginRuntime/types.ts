@@ -59,6 +59,7 @@ import type {
 } from './runtime/pluginRuntimeContext';
 
 export interface PluginCommandContext {
+  identityAccess?: import('../../../packages/plugin-sdk/src/identity-access').PluginIdentityAccess | undefined;
   logger?: Logger | undefined;
   clockFor?(scopeId: string, context?: ScopeClockContext): Promise<ScopeClock>;
   router: CommandRouter;
@@ -197,6 +198,7 @@ export interface PluginCommandContext {
 export type PluginOperationContext = Omit<PluginCommandContext, 'router' | 'permissions'>;
 
 export interface PluginServiceRegistrationContext {
+  identityAccess?: import('../../../packages/plugin-sdk/src/identity-access').PluginIdentityAccess | undefined;
   enqueuePluginJob?(input: import('../../../packages/plugin-sdk/src/jobs').PluginJobInput): Promise<void>;
   clockFor?(scopeId: string, context?: ScopeClockContext): Promise<ScopeClock>;
   flowEngine?: FlowEngine | undefined;

@@ -1,3 +1,4 @@
+import { AccountPluginIdentityAccess } from '../../platform/pluginRuntime/runtime/pluginIdentityAccess';
 import type { ScopeClockContext } from '../../platform/governance/scopes/scopeClock';
 import { createPluginGroupTimezoneResolver } from '../../platform/pluginRuntime/runtime/pluginGroupTimezones';
 import { basename, extname } from 'node:path';
@@ -963,6 +964,7 @@ async function main(): Promise<void> {
   );
   const assistantTools: AssistantTool[] = [];
   pluginEventDispatcher = new PluginEventDispatcher({
+    identityAccessFactory: (pluginId) => new AccountPluginIdentityAccess(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID, pluginId, config.TOPOMARE_OIDC_ISSUER),
     plugins: loadedPlugins,
     config,
     pluginManager,
@@ -2385,6 +2387,7 @@ async function main(): Promise<void> {
       mediaStore: pluginMediaStore.forPlugin(pluginId),
       ...(databases ? { databases } : {}),
       services: pluginServiceRegistry.forPlugin(pluginId),
+      identityAccess: new AccountPluginIdentityAccess(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID, pluginId, config.TOPOMARE_OIDC_ISSUER),
       clockFor: (scopeId: string, context?: ScopeClockContext) => pluginManager.clockFor(scopeId, context),
       configFor: async (scopeId: string, actorIdentityId?: string | undefined) => (await pluginManager.resolveConfig(pluginId, scopeId, actorIdentityId)).config,
       enabledFor: (scopeId: string) => pluginManager.isEnabled(pluginId, scopeId),
@@ -2472,8 +2475,8 @@ async function main(): Promise<void> {
         delayMs?: number | undefined;
         dedupeKey?: string | undefined;
       }) => enqueuePluginJob(queue, {
-        pluginId,
-        ...input
+        ...input,
+        pluginId
       })
     };
   };
@@ -2495,6 +2498,7 @@ async function main(): Promise<void> {
       mediaStore: pluginMediaStore.forPlugin(pluginId),
       ...(databases ? { databases } : {}),
       services: pluginServiceRegistry.forPlugin(pluginId),
+      identityAccess: new AccountPluginIdentityAccess(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID, pluginId, config.TOPOMARE_OIDC_ISSUER),
       queue,
       enqueuePluginJob: (input) => enqueuePluginJob(queue, { ...input, pluginId }),
       i18n,

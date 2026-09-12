@@ -21,7 +21,7 @@ import { pluginLoadPolicyFromConfig, pluginManagerOptionsFromConfig } from '../.
 import { pluginPackageManifestSchema } from '../../pluginRuntime/manager/pluginPackageManifest';
 import { PluginRuntimeLoader } from '../../pluginRuntime/manager/pluginRuntimeLoader';
 import { PluginScopeResolver } from '../../pluginRuntime/runtime/pluginScopeResolver';
-import { defaultPiwigoAnnouncementGroupWidForScope } from '../../../plugins/official/piwigo-gallery/announcementDefaults';
+import { defaultCommunityAnnouncementGroupWidForScope } from '../../governance/groups/communityAnnouncementDefaults';
 import { PIWIGO_GALLERY_PLUGIN_ID } from '../../../plugins/official/piwigo-gallery/manifest';
 import { OperatorConsoleOperationsService } from '../operationsService';
 import { builtinActions } from './builtinActions';
@@ -453,7 +453,7 @@ export class ControlCatalogService {
     staticDefaultValue: unknown
   ): Promise<unknown> {
     if (isPiwigoAnnouncementGroupControl(descriptor)) {
-      const defaultGroupWid = await defaultPiwigoAnnouncementGroupWidForScope({
+      const defaultGroupWid = await defaultCommunityAnnouncementGroupWidForScope({
         db: this.db,
         runtimeBindingId: runtime.runtimeBindingId,
         scopeId

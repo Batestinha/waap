@@ -9,7 +9,7 @@ export function pluginWorkflowOperationContext(context: PluginServiceRegistratio
       if (!context.platform.transport.releasePollSendReceipt) throw new Error('Poll receipt release is unavailable');
       return context.platform.transport.releasePollSendReceipt(chatId, key, context.pluginId, { requiredProviderId: 'whatsmeow' });
     },
-    enqueuePluginJob: (input) => enqueuePluginJob(context.queue, { pluginId: context.pluginId, ...input }) };
+    enqueuePluginJob: (input) => enqueuePluginJob(context.queue, { ...input, pluginId: context.pluginId }) };
 }
 
 export function pluginWorkflowGroupCapabilities(context: PluginServiceRegistrationContext, groupWid: string) {

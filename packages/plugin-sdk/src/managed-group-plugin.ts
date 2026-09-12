@@ -3,6 +3,8 @@ import { requireDurableCommandRuntime } from './durable-plugin';
 import type { PluginCoveredGroup } from './hook-plugin';
 import type { PluginLifecycleHooks, PluginLogger } from './plugin-lifecycle';
 import type { PluginManifest } from './manifest';
+import type { PluginIdentityAccess } from './identity-access';
+import type { PluginExternalActionRegistration } from './external-actions';
 import type { PluginDatabaseRegistry } from './database';
 import type { PluginRuntimeHooks } from './hooks';
 import type { PluginCancellationRegistration } from './cancellations';
@@ -15,6 +17,12 @@ import type { GroupCapabilities, GroupParticipant, WhatsAppUserProfileNames, Com
   CreatedGroup, SendTextOptions, SendMediaOptions, TransportFile, OutboundSendResult, MessageDeletionResult, TransportAdapter, QuotePolicy, GroupMetadataSnapshot, CommunityLinkedGroup } from './transport';
 
 export interface ManagedGroupCapabilities {
+  identityAccess?: PluginIdentityAccess | undefined;
+  catalog?: {
+    listManifests(): PluginManifest[];
+    enabledFor(pluginId: string, scopeId: string): Promise<boolean>;
+    configFor(pluginId: string, scopeId: string, actorIdentityId?: string): Promise<Record<string, unknown>>;
+  } | undefined;
   getGroupMetadataSnapshot?(groupWid: string): Promise<GroupMetadataSnapshot>;
   getCommunityLinkedGroups?(parentCommunityWid: string): Promise<CommunityLinkedGroup[]>;
   setConfig?(scopeId: string, config: Record<string, unknown>): Promise<void>;
@@ -116,4 +124,5 @@ export interface ManagedGroupPlugin<Configuration = unknown> {
   registerHooks?(context: ManagedGroupRuntimeContext<Configuration>): PluginRuntimeHooks | void;
   registerAssistantTools?(context: ManagedGroupCommandContext<Configuration>): AssistantTool[] | void;
   registerServices?(context: ManagedGroupServiceContext<Configuration>): PluginServiceRegistration[] | void;
+  registerExternalActions?(context: ManagedGroupRuntimeContext<Configuration>): PluginExternalActionRegistration<any, any>[] | void;
 }

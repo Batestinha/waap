@@ -1,3 +1,4 @@
+import { bindHostPluginJobs } from './platform/plugins/official/testUtils';
 import { createHash } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
@@ -283,7 +284,7 @@ describe('Piwigo gallery scoped contract', () => {
       false,
       new I18nService()
     );
-    piwigoGalleryPlugin.registerCommands?.({
+    piwigoGalleryPlugin.registerCommands?.(bindHostPluginJobs({
       router,
       permissions: {} as never,
       config: {} as never,
@@ -299,7 +300,7 @@ describe('Piwigo gallery scoped contract', () => {
       enabledFor: async () => true,
       setConfig: vi.fn(async () => undefined),
       enqueuePluginJob: vi.fn(async () => undefined)
-    });
+    }, true));
 
     const commands = router.listCommands();
     const galleryUpload = commands.find((command) => command.namespace === 'gallery' && command.subcommand === 'upload');
@@ -365,7 +366,7 @@ describe('Piwigo gallery scoped contract', () => {
       false,
       new I18nService()
     );
-    piwigoGalleryPlugin.registerCommands?.({
+    piwigoGalleryPlugin.registerCommands?.(bindHostPluginJobs({
       router,
       permissions: {} as never,
       config: galleryAppConfig() as never,
@@ -385,7 +386,7 @@ describe('Piwigo gallery scoped contract', () => {
       enabledFor: async () => true,
       setConfig: vi.fn(async () => undefined),
       enqueuePluginJob: vi.fn(async () => undefined)
-    });
+    }, true));
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
       const method = new URL(url).searchParams.get('method');
       if (method === 'topomare.gallery.integrationStatus') {
@@ -479,7 +480,7 @@ describe('Piwigo gallery scoped contract', () => {
       false,
       new I18nService()
     );
-    piwigoGalleryPlugin.registerCommands?.({
+    piwigoGalleryPlugin.registerCommands?.(bindHostPluginJobs({
       router,
       permissions: {} as never,
       config: galleryAppConfig() as never,
@@ -511,7 +512,7 @@ describe('Piwigo gallery scoped contract', () => {
         metadataKeys: ['subject'],
         source: 'whatsmeow.GetGroupInfo' as const
       }))
-    });
+    }, true));
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
       const method = new URL(url).searchParams.get('method');
       if (method === 'topomare.gallery.peopleForSubject') {
@@ -603,7 +604,7 @@ describe('Piwigo gallery scoped contract', () => {
       false,
       new I18nService()
     );
-    piwigoGalleryPlugin.registerCommands?.({
+    piwigoGalleryPlugin.registerCommands?.(bindHostPluginJobs({
       router,
       permissions: {} as never,
       config: galleryAppConfig() as never,
@@ -627,7 +628,7 @@ describe('Piwigo gallery scoped contract', () => {
       enabledFor: async () => true,
       setConfig: vi.fn(async () => undefined),
       enqueuePluginJob: vi.fn(async () => undefined)
-    });
+    }, true));
     const fetchMock = vi.fn(async (url: string) => {
       const method = new URL(url).searchParams.get('method');
       if (method === 'topomare.gallery.integrationStatus') {
@@ -1627,7 +1628,7 @@ describe('Piwigo gallery scoped contract', () => {
       throw new Error(`Unexpected Piwigo method: ${method}`);
     }));
 
-    const hooks = createPiwigoGalleryHooks({
+    const hooks = createPiwigoGalleryHooks(bindHostPluginJobs({
       pluginId: piwigoGalleryPlugin.manifest.pluginId,
       manifest: piwigoGalleryPlugin.manifest,
       config: galleryAppConfig() as never,
@@ -1658,7 +1659,7 @@ describe('Piwigo gallery scoped contract', () => {
       configFor: vi.fn(async () => ({ enabled: true })),
       enabledFor: vi.fn(async () => true),
       ...piwigoIdentityRuntime()
-    } as never);
+    }) as never);
 
     const actions = await hooks.onPluginJob?.({
       pluginId: piwigoGalleryPlugin.manifest.pluginId,
@@ -1740,7 +1741,7 @@ describe('Piwigo gallery scoped contract', () => {
       }
       throw new Error(`Unexpected Piwigo method: ${method}`);
     }));
-    const hooks = createPiwigoGalleryHooks({
+    const hooks = createPiwigoGalleryHooks(bindHostPluginJobs({
       pluginId: piwigoGalleryPlugin.manifest.pluginId,
       manifest: piwigoGalleryPlugin.manifest,
       config: galleryAppConfig() as never,
@@ -1771,7 +1772,7 @@ describe('Piwigo gallery scoped contract', () => {
       configFor: vi.fn(async () => ({ enabled: true })),
       enabledFor: vi.fn(async () => true),
       ...piwigoIdentityRuntime()
-    } as never);
+    }) as never);
 
     const actions = await hooks.onPluginJob?.({
       pluginId: piwigoGalleryPlugin.manifest.pluginId,
@@ -1867,7 +1868,7 @@ describe('Piwigo gallery scoped contract', () => {
       }
       throw new Error(`Unexpected Piwigo method: ${method}`);
     }));
-    const hooks = createPiwigoGalleryHooks({
+    const hooks = createPiwigoGalleryHooks(bindHostPluginJobs({
       pluginId: piwigoGalleryPlugin.manifest.pluginId,
       manifest: piwigoGalleryPlugin.manifest,
       config: galleryAppConfig() as never,
@@ -1887,7 +1888,7 @@ describe('Piwigo gallery scoped contract', () => {
         newAlbumAnnouncementDelayMinutes: 120
       })),
       enabledFor: vi.fn(async () => true)
-    } as never);
+    }) as never);
 
     let actions = await hooks.onPluginJob?.({
       pluginId: piwigoGalleryPlugin.manifest.pluginId,
@@ -2000,7 +2001,7 @@ describe('Piwigo gallery scoped contract', () => {
         sha256: sha256Text('media-1')
       });
     }));
-    const hooks = createPiwigoGalleryHooks({
+    const hooks = createPiwigoGalleryHooks(bindHostPluginJobs({
       pluginId: piwigoGalleryPlugin.manifest.pluginId,
       manifest: piwigoGalleryPlugin.manifest,
       config: galleryAppConfig() as never,
@@ -2018,7 +2019,7 @@ describe('Piwigo gallery scoped contract', () => {
         newAlbumAnnouncementTemplate: '{{#if user}}{{/if}}'
       })),
       enabledFor: vi.fn(async () => true)
-    } as never);
+    }) as never);
 
     const actions = await hooks.onPluginJob?.({
       pluginId: piwigoGalleryPlugin.manifest.pluginId,
@@ -2080,7 +2081,7 @@ describe('Piwigo gallery scoped contract', () => {
     };
     createBatch(galleryDb, batch);
     stubGallerySubjectContract();
-    const hooks = createPiwigoGalleryHooks({
+    const hooks = createPiwigoGalleryHooks(bindHostPluginJobs({
       pluginId: piwigoGalleryPlugin.manifest.pluginId,
       manifest: piwigoGalleryPlugin.manifest,
       config: galleryAppConfig() as never,
@@ -2118,7 +2119,7 @@ describe('Piwigo gallery scoped contract', () => {
       i18n: piwigoTestI18n(),
       configFor: vi.fn(async () => ({ enabled: true })),
       enabledFor: vi.fn(async () => true)
-    } as never);
+    }) as never);
 
     const results = await Promise.all([
       hooks.onMessage?.(piwigoDocumentEvent('message-a')),
@@ -2309,7 +2310,7 @@ function piwigoCommandRuntimeContext(
   patch: Record<string, unknown> = {}
 ) {
   stubGallerySubjectContract();
-  return {
+  return bindHostPluginJobs({
     router,
     permissions: {} as never,
     config: galleryAppConfig() as never,
@@ -2326,7 +2327,7 @@ function piwigoCommandRuntimeContext(
     setConfig: vi.fn(async () => undefined),
     enqueuePluginJob: vi.fn(async () => undefined),
     ...patch
-  } as never;
+  }, true) as never;
 }
 
 async function routePiwigoCommand(
@@ -2483,7 +2484,7 @@ function createPiwigoMessageHooks(input: {
   explainPermission?: PluginRuntimeContext['explainPermission'] | undefined;
 } = {}) {
   stubGallerySubjectContract();
-  return createPiwigoGalleryHooks({
+  return createPiwigoGalleryHooks(bindHostPluginJobs({
     pluginId: piwigoGalleryPlugin.manifest.pluginId,
     manifest: piwigoGalleryPlugin.manifest,
     config: galleryAppConfig() as never,
@@ -2499,7 +2500,7 @@ function createPiwigoMessageHooks(input: {
     configFor: vi.fn(async () => input.config ?? { enabled: true }),
     enabledFor: vi.fn(async () => true),
     ...piwigoIdentityRuntime()
-  } as never);
+  }) as never);
 }
 
 function piwigoIdentityRuntime() {

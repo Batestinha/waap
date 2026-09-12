@@ -1,3 +1,4 @@
+import { bindHostPluginJobs } from './platform/plugins/official/testUtils';
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -160,7 +161,7 @@ describe('Piwigo gallery upload-flow completion handler', () => {
       createdAt: '2026-08-03T09:14:00.000Z'
     });
 
-    piwigoGalleryPlugin.registerCommands?.({
+    piwigoGalleryPlugin.registerCommands?.(bindHostPluginJobs({
       router: { register: vi.fn() } as never,
       permissions: {} as never,
       config: galleryAppConfig() as never,
@@ -182,7 +183,7 @@ describe('Piwigo gallery upload-flow completion handler', () => {
       enqueuePluginJob,
       services: { call: serviceCall as never },
       getGroupMetadataSnapshot
-    });
+    }, true));
 
     const handler = registeredCompletionHandler(registerPromptHandler);
     const transport = new MockTransportAdapter();
@@ -355,7 +356,7 @@ describe('Piwigo gallery upload-flow completion handler', () => {
       }))
     };
 
-    piwigoGalleryPlugin.registerCommands?.({
+    piwigoGalleryPlugin.registerCommands?.(bindHostPluginJobs({
       router: { register: vi.fn() } as never,
       permissions: {} as never,
       config: galleryAppConfig() as never,
@@ -375,7 +376,7 @@ describe('Piwigo gallery upload-flow completion handler', () => {
       enabledFor: vi.fn(async () => true),
       setConfig: vi.fn(async () => undefined),
       enqueuePluginJob: vi.fn(async () => undefined)
-    });
+    }, true));
 
     const handler = registeredCompletionHandler(registerPromptHandler);
     const transport = new MockTransportAdapter();

@@ -1,6 +1,6 @@
 import { EnrollmentStatus, type PrismaClient } from '@prisma/client';
 
-export async function defaultPiwigoAnnouncementGroupWidForScope(input: {
+export async function defaultCommunityAnnouncementGroupWidForScope(input: {
   db: PrismaClient;
   runtimeBindingId: string;
   scopeId: string;

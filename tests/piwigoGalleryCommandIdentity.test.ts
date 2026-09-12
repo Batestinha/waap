@@ -1,3 +1,4 @@
+import { bindHostPluginJobs } from './platform/plugins/official/testUtils';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { CommandRouter } from '../src/adminBot/router/commandRouter';
 import { parseCommand } from '../src/adminBot/router/commandParser';
@@ -102,7 +103,7 @@ function commandHarness() {
   const translate = (key: string, params: Record<string, unknown> = {}) =>
     (piwigoGalleryMessages[key] ?? key)
       .replace(/\{([^}]+)\}/g, (_, name: string) => String(params[name] ?? ''));
-  registerPiwigoGalleryCommands({
+  registerPiwigoGalleryCommands(bindHostPluginJobs({
     router,
     permissions: {} as never,
     config: {
@@ -131,7 +132,7 @@ function commandHarness() {
     enabledFor: vi.fn(async () => true),
     setConfig: vi.fn(async () => undefined),
     enqueuePluginJob: vi.fn(async () => undefined)
-  });
+  }, true));
   return {
     configFor,
     route: async (body: string, message: NormalizedMessage) => {

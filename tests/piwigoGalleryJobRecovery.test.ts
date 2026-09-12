@@ -1,3 +1,4 @@
+import { bindHostPluginJobs } from './platform/plugins/official/testUtils';
 import { createHash } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
@@ -1059,7 +1060,7 @@ function createHooks(
     undefined,
     'identity-actor'
   );
-  const hooks = createPiwigoGalleryHooks({
+  const hooks = createPiwigoGalleryHooks(bindHostPluginJobs({
     pluginId: PIWIGO_GALLERY_PLUGIN_ID,
     manifest: piwigoGalleryPlugin.manifest,
     config: {
@@ -1093,7 +1094,7 @@ function createHooks(
       return actorIdentity;
     }),
     ...contextPatch
-  } as never);
+  }) as never);
   return { hooks, queueAdd };
 }
 

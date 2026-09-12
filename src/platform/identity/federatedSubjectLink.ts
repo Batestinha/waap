@@ -1,10 +1,10 @@
+import { stableWaIdentityIdSchema, topomareUserIdSchema } from '../../../packages/plugin-sdk/src/identity-access';
+export { stableWaIdentityIdSchema, topomareUserIdSchema } from '../../../packages/plugin-sdk/src/identity-access';
 import type { FederatedSubjectLink } from '@prisma/client';
 import { z } from 'zod';
 
 export const federatedIssuerSchema = z.string().url();
 export const federatedSubjectSchema = z.string().min(1).max(512);
-export const topomareUserIdSchema = z.string().uuid();
-export const stableWaIdentityIdSchema = z.string().min(1).max(255);
 
 export const federatedIdentityLookupSchema = z.object({
   issuer: federatedIssuerSchema,

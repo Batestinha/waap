@@ -1,6 +1,6 @@
 {
   "name": "@wabs/plugin-sdk",
-  "version": "0.3.8",
+  "version": "0.3.9",
   "description": "Portable contracts and helpers for WABP plugins.",
   "license": "MIT",
   "type": "commonjs",
@@ -291,6 +291,10 @@
     "./managed-group-plugin": {
       "types": "./dist/managed-group-plugin.d.ts",
       "default": "./dist/managed-group-plugin.js"
+    },
+    "./identity-access": {
+      "types": "./dist/identity-access.d.ts",
+      "default": "./dist/identity-access.js"
     }
   },
   "typesVersions": {
@@ -501,6 +505,9 @@
       ],
       "managed-group-plugin": [
         "dist/managed-group-plugin.d.ts"
+      ],
+      "identity-access": [
+        "dist/identity-access.d.ts"
       ]
     }
   },

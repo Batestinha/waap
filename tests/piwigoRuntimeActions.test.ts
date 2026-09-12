@@ -1,3 +1,4 @@
+import { bindHostPluginJobs } from './platform/plugins/official/testUtils';
 import { createHash } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
@@ -797,7 +798,7 @@ async function createHarness(options: HarnessOptions = {}) {
   const databases = createPluginDatabaseRegistry(databaseOptions);
   databaseRegistries.push(databases);
   const queue = { add: vi.fn(async () => undefined) };
-  const context = {
+  const context = bindHostPluginJobs({
     pluginId: PIWIGO_GALLERY_PLUGIN_ID,
     manifest: piwigoGalleryManifest,
     whatsAppAccountId: 'account-1',
@@ -830,7 +831,7 @@ async function createHarness(options: HarnessOptions = {}) {
         groupWid,
         managementMode: 'MANAGE' as const
       })))
-  } as unknown as PluginExternalActionRegistrationContext;
+  }) as unknown as PluginExternalActionRegistrationContext;
   const registrations = createPiwigoGalleryExternalActions(context);
   const isEnabled = vi.fn(async (_pluginId: string, scopeId: string) => scopeId === 'scope-1');
   const actions = new PluginExternalActionRegistry({

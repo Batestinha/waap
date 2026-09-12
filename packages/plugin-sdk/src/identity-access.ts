@@ -1,0 +1,30 @@
+import { z } from 'zod';
+
+export const stableWaIdentityIdSchema = z.string().min(1).max(255);
+export const topomareUserIdSchema = z.string().uuid();
+
+export interface VerifiedFederatedSubject {
+  issuer: string;
+  subject: string;
+  topomareUserId: string;
+  identityId: string;
+  verifiedAt: Date;
+  revokedAt: null;
+}
+
+export interface PluginIdentityScopeMembership {
+  scopeId: string;
+  groupId: string;
+  groupWid: string;
+  managementMode?: 'OBSERVE' | 'ASSIST' | 'MANAGE' | undefined;
+  scopeLabel?: string | undefined;
+  label: string;
+  /** Raw enabled instance layers in inheritance order, for existing plugin-owned merge contracts. */
+  enabledConfigLayers: Record<string, unknown>[];
+}
+
+/** Host-bound account, runtime and plugin access. This provides no address lookup or database handle. */
+export interface PluginIdentityAccess {
+  listEnabledScopeMemberships(identityId: string): Promise<PluginIdentityScopeMembership[]>;
+  resolveSubjectForIdentity(input: { issuer: string; identityId: string }): Promise<VerifiedFederatedSubject>;
+}

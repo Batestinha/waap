@@ -7,6 +7,14 @@ import type { UserFacingText } from './user-text';
 import type { ResolvedCommandTargets } from './command-targets';
 import type { CommandMetadata, ResolvedCommandMetadata } from './command-metadata';
 
+export function parseBoolean(input: string | undefined): boolean | undefined {
+  if (!input) return undefined;
+  const normalized = input.toLowerCase();
+  if (['on', 'true', 'yes', '1', 'enabled'].includes(normalized)) return true;
+  if (['off', 'false', 'no', '0', 'disabled'].includes(normalized)) return false;
+  return undefined;
+}
+
 export type CommandResponse =
   | { kind: 'none' }
   | {

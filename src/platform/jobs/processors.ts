@@ -1,3 +1,4 @@
+import { AccountPluginIdentityAccess } from '../pluginRuntime/runtime/pluginIdentityAccess';
 import { workflowAuthorizer } from '../workflows/authorization';
 import { PluginRuntimeActivationState, PluginRuntimeConsumerKind } from '@prisma/client';
 import { loadConfigWithDbOverrides, RuntimeConfigService } from '../config/configModel';
@@ -228,9 +229,11 @@ async function main(): Promise<void> {
       mediaStore: pluginMediaStore.forPlugin(pluginId),
       ...(databases ? { databases } : {}),
       services: pluginServiceRegistry.forPlugin(pluginId),
+      identityAccess: new AccountPluginIdentityAccess(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID, pluginId, config.TOPOMARE_OIDC_ISSUER),
       queue,
       enqueuePluginJob: (input) => enqueuePluginJob(queue, { ...input, pluginId }),
       i18n,
+      clockFor: (scopeId, context) => pluginManager.clockFor(scopeId, context),
       configFor: async (scopeId: string, actorIdentityId?: string | undefined) =>
         (await pluginManager.resolveConfig(pluginId, scopeId, actorIdentityId)).config,
       enabledFor: (scopeId: string) => pluginManager.isEnabled(pluginId, scopeId),
@@ -278,6 +281,7 @@ async function main(): Promise<void> {
     pluginServiceRegistry.register(plugin, plugin.registerServices?.(pluginServiceRegistrationContextFor(plugin)));
   }
   const pluginEvents = new PluginEventDispatcher({
+    identityAccessFactory: (pluginId) => new AccountPluginIdentityAccess(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID, pluginId, config.TOPOMARE_OIDC_ISSUER),
     plugins: pluginRuntime.plugins,
     config,
     pluginManager,

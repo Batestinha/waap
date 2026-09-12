@@ -104,19 +104,7 @@ function assistantTagsFromUsage(usage: string | undefined): string[] {
 }
 
 
-export function parseBoolean(input: string | undefined): boolean | undefined {
-  if (!input) {
-    return undefined;
-  }
-  const normalized = input.toLowerCase();
-  if (['on', 'true', 'yes', '1', 'enabled'].includes(normalized)) {
-    return true;
-  }
-  if (['off', 'false', 'no', '0', 'disabled'].includes(normalized)) {
-    return false;
-  }
-  return undefined;
-}
+export { parseBoolean } from '../../../packages/plugin-sdk/src/commands';
 
 export function parsePositiveInteger(input: string | undefined): number | undefined {
   if (!input) {
