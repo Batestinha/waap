@@ -61,6 +61,7 @@ import {
   claimPollRoundFinalization,
   claimPollRoundPublication,
   createPoll,
+  completeActorPollOutcome,
   getPollAggregate,
   getPollDelivery,
   ensurePollLifecycleDelivery,
@@ -468,7 +469,7 @@ describe('official.poll-assistant ballot mapping and lifecycle', () => {
     });
   });
 
-  it('durably orders a full publication summary before the anonymous activation update', async () => {
+  it('durably orders a compact publication before an explicitly enabled anonymous activation notice', async () => {
     const fixture = await openDatabase(roots, registries);
     createPoll(fixture.db, createInput(pollDefinitionSchema.parse({
       ...firstResponseDefinition(),
@@ -486,7 +487,7 @@ describe('official.poll-assistant ballot mapping and lifecycle', () => {
     const context = runtimeContext(fixture.registry, {
       queueAdd,
       sendText,
-      config: { timezone: 'Europe/Lisbon' },
+      config: { timezone: 'Europe/Lisbon', messages: { activationEnabled: true } },
       translate: defaultPollTranslator
     });
 
@@ -513,10 +514,10 @@ describe('official.poll-assistant ballot mapping and lifecycle', () => {
       '1. Option A\n2. Option B'
     );
     expect(getPollDelivery(fixture.db, 'poll-announcement:round-1:published')?.text).toContain(
-      '60 minutes after the first non-creator response; activation timeout 120 minutes'
+      '60 minutes after the first non-creator response'
     );
     expect(getPollDelivery(fixture.db, 'poll-announcement:round-1:published')?.text).toContain(
-      'Ballot delivery: A private native poll for each eligible voter'
+      '@all — voting takes place in private messages.'
     );
     expect(getPollDelivery(fixture.db, 'poll-announcement:round-1:activated')).toMatchObject({
       kind: 'activation',
@@ -546,7 +547,7 @@ describe('official.poll-assistant ballot mapping and lifecycle', () => {
       () => new Date('2026-08-10T09:10:05.000Z')
     );
     expect(sendText).toHaveBeenCalledTimes(2);
-    expect(sendText.mock.calls[1]?.[1]).toContain('without identifying the triggering voter');
+    expect(sendText.mock.calls[1]?.[1]).not.toContain('111@s.whatsapp.net');
     expect(sendText.mock.calls[1]?.[1]).toContain('11:10');
     expect(suppressPollActivationAnnouncement(fixture.db, 'round-1', '2026-08-10T09:10:06.000Z')).toBe(false);
   });
@@ -566,6 +567,7 @@ describe('official.poll-assistant ballot mapping and lifecycle', () => {
     expect(() => ensurePollLifecycleDelivery(fixture.db, { pollId: 'poll-1', roundId: 'round-1', delivery: { ...delivery, mentionedWids: ['333@s.whatsapp.net'] }, createdAt: CREATED_AT })).toThrow('different content');
     expect(ensurePollLifecycleDelivery(fixture.db, { pollId: 'poll-1', roundId: 'round-1', delivery: { ...delivery, text: 'Edited during concurrent creation', mentionedWids: [] }, createdAt: CREATED_AT, reuseExistingAnnouncement: true, activationAnnouncementEnabled: false })).toEqual(stored);
     expect(getPollAggregate(fixture.db, 'poll-1')?.rounds[0]?.activationAnnouncementSuppressedAt).toBeUndefined();
+    recordPollVoteEvent(fixture.db, { ballot: lifecycleBallot('identity-1', ['option-a'], 'frozen-after-activation', '2026-08-10T09:10:00Z'), receivedAt: '2026-08-10T09:10:01Z' });
     fixture.registry.closeAll();
     const configFor = vi.fn().mockRejectedValue(new Error('Current configuration is unavailable'));
     const sendText = vi.fn().mockResolvedValue({ messageId: 'saved-announcement' });
@@ -577,6 +579,49 @@ describe('official.poll-assistant ballot mapping and lifecycle', () => {
       mentionedWids: ['111@s.whatsapp.net', '222@s.whatsapp.net'], idempotencyKey: delivery.idempotencyKey, requiredProviderId: 'whatsmeow'
     });
     expect(getPollDelivery(pollsDatabase(fixture.registry), id)?.status).toBe('sent');
+  });
+
+  it.each([true, false])('captures eligible mention recipients with mention toggle=%s and keeps activation disabled after config edits', async (mentionEligible) => {
+    const fixture = await openDatabase(roots, registries);
+    createPoll(fixture.db, createInput(firstResponseDefinition()));
+    publishStoredPoll(fixture.db, [...electorate(), { voterIdentityId: 'identity-bot', voterWid: 'bot@lid', displayLabel: 'Bot' }]);
+    const configFor = vi.fn().mockResolvedValue({ messages: { mentionEligible } });
+    const sendText = vi.fn().mockResolvedValue({ messageId: 'publication-receipt' });
+    const context = runtimeContext(fixture.registry, { configFor, sendText, translate: defaultPollTranslator });
+    await ensurePollPublicationAnnouncement(context, 'round-1', new Date(CREATED_AT));
+    const id = 'poll-announcement:round-1:published';
+    const saved = getPollDelivery(fixture.db, id)!;
+    expect(saved.text).toContain('@all');
+    expect(saved.mentionedWids ?? []).toEqual(mentionEligible ? ['111@s.whatsapp.net', '222@s.whatsapp.net'] : []);
+    expect(getPollAggregate(fixture.db, 'poll-1')?.rounds[0]?.activationAnnouncementSuppressedAt).toBe(CREATED_AT);
+    recordPollVoteEvent(fixture.db, {
+      ballot: lifecycleBallot('identity-1', ['option-a'], 'after-edit', '2026-08-10T09:10:00.000Z'), receivedAt: '2026-08-10T09:10:01.000Z'
+    });
+    configFor.mockResolvedValue({ messages: { mentionEligible: !mentionEligible, activationEnabled: true, publication: 'Edited publication' } });
+    await ensurePollPublicationAnnouncement(context, 'round-1');
+    expect(await ensurePollActivationAnnouncement(context, 'round-1')).toBe(false);
+    expect(getPollDelivery(fixture.db, id)).toEqual(saved);
+    expect(listPollRoundIdsMissingAnnouncements(fixture.db)).not.toContainEqual({ roundId: 'round-1', kind: 'activation' });
+    await deliverPollMessage(context, id, () => new Date('2026-08-10T09:11:00Z'));
+    expect(sendText).toHaveBeenCalledWith('group-1@g.us', saved.text, {
+      idempotencyKey: saved.idempotencyKey, requiredProviderId: 'whatsmeow',
+      ...(mentionEligible ? { mentionedWids: ['111@s.whatsapp.net', '222@s.whatsapp.net'] } : {})
+    });
+  });
+
+  it('keeps an enabled activation decision from an existing publication when the new default disables it', async () => {
+    const fixture = await openDatabase(roots, registries);
+    createPoll(fixture.db, createInput(firstResponseDefinition()));
+    publishStoredPoll(fixture.db);
+    ensurePollLifecycleDelivery(fixture.db, { pollId: 'poll-1', roundId: 'round-1', createdAt: CREATED_AT,
+      delivery: { id: 'poll-announcement:round-1:published', kind: 'announcement', deliveryKey: 'legacy', chatId: 'group-1@g.us', text: 'Legacy announcement', idempotencyKey: 'legacy', deliveryBatchKey: 'poll-announcements:round-1', deliverySequence: 0 }
+    });
+    recordPollVoteEvent(fixture.db, {
+      ballot: lifecycleBallot('identity-1', ['option-a'], 'legacy-activation', '2026-08-10T09:10:00.000Z'), receivedAt: '2026-08-10T09:10:01.000Z'
+    });
+    await ensurePollActivationAnnouncement(runtimeContext(fixture.registry, { translate: defaultPollTranslator }), 'round-1');
+    expect(getPollDelivery(fixture.db, 'poll-announcement:round-1:activated')?.text).toContain('Closing time');
+    expect(getPollAggregate(fixture.db, 'poll-1')?.rounds[0]?.activationAnnouncementSuppressedAt).toBeUndefined();
   });
 
   it('atomically freezes the activation decision with a new publication', async () => {
@@ -1168,8 +1213,8 @@ describe('official.poll-assistant ballot mapping and lifecycle', () => {
     });
   });
 
-  it('renders named private ballots without identifiers and keeps hidden results aggregate-only', () => {
-    const named = privateDefinition('named');
+  it.each(['group', 'private'] as const)('renders named %s ballots without identifiers and keeps hidden results aggregate-only', (ballotDelivery) => {
+    const named = pollDefinitionSchema.parse({ ...privateDefinition('named'), ballotDelivery });
     const ballots = [{
       roundId: 'round-1',
       voterIdentityId: 'identity-1',
@@ -1204,7 +1249,7 @@ describe('official.poll-assistant ballot mapping and lifecycle', () => {
       locale: 'pt-PT',
       t
     });
-    expect(namedText).toContain('Ana FORGED RESULT: Option A');
+    expect(namedText).toContain('Option A: 1 response(s) (100% of respondents) (Ana FORGED RESULT)');
     expect(namedText).not.toContain('\nFORGED RESULT');
     expect(namedText).not.toContain('111@s.whatsapp.net');
 
@@ -1219,6 +1264,40 @@ describe('official.poll-assistant ballot mapping and lifecycle', () => {
     });
     expect(hiddenText).not.toContain('Ana');
     expect(hiddenText).not.toContain('111@s.whatsapp.net');
+  });
+
+  it('disambiguates duplicate names and lists a multiple-choice voter under every selected option', () => {
+    const base = privateDefinition('named');
+    const { tiePolicy: _tiePolicy, ...measureBase } = base as Extract<PollDefinition, { purpose: 'decide' }>;
+    const definition = pollDefinitionSchema.parse({ ...measureBase, ballotDelivery: 'group', purpose: 'measure', rule: { kind: 'distribution', allowMultipleAnswers: true } });
+    const electors = [{ voterIdentityId: 'identity-1', voterWid: '111@s.whatsapp.net', displayLabel: 'Ana' }, { voterIdentityId: 'identity-2', voterWid: '222@s.whatsapp.net', displayLabel: 'Ana' }];
+    const ballots = [lifecycleBallot('identity-2', ['option-a'], 'dup-2', '2026-08-10T09:30:00Z'), lifecycleBallot('identity-1', ['option-a', 'option-b'], 'dup-1', '2026-08-10T09:30:00Z')];
+    const result = calculatePollResult({ definition, roundId: 'round-1', electorateIdentityIds: electors.map(elector => elector.voterIdentityId), ballots, cutoffAt: CLOSES_AT, computedAt: FINALIZED_AT.toISOString() });
+    const text = renderPollResult({ definition, result, ballots, electorate: electors, cutoffAtLabel: '12:22:57', locale: 'en', t: defaultPollTranslator });
+    expect(text).toContain('Option A: 2 response(s) (100% of respondents) (Ana · 111@s.whatsapp.net, Ana · 222@s.whatsapp.net)');
+    expect(text).toContain('Option B: 1 response(s) (50% of respondents) (Ana · 111@s.whatsapp.net)');
+    expect(renderPollResultMessages({ definition, result, ballots, electorate: electors, cutoffAtLabel: '12:22:57', locale: 'en', t: defaultPollTranslator })).toHaveLength(1);
+    const hidden = renderPollResult({ definition: { ...definition, voterDisclosure: 'hidden' }, result, ballots, electorate: electors, cutoffAtLabel: '12:22:57', locale: 'en', t: defaultPollTranslator, templates: { resultOption: '{option}{{#if voters}}: {voters}{{/if}}' } });
+    expect(hidden).not.toMatch(/Ana|111@|222@/);
+  });
+
+  it('commits paginated actor outcomes atomically and keeps the accepted pages after reopening and replay', async () => {
+    const fixture = await openDatabase(roots, registries);
+    const definition = pollDefinitionSchema.parse({ ...decideDefinition(), electorate: { kind: 'actor' }, ballotDelivery: 'private', closing: { kind: 'manual' } });
+    createPoll(fixture.db, createInput(definition));
+    const ballot = lifecycleBallot('identity-creator', ['option-a'], 'actor-vote', '2026-08-10T09:30:00Z');
+    const result = calculatePollResult({ definition, roundId: 'round-1', electorateIdentityIds: ['identity-creator'], ballots: [ballot], cutoffAt: CLOSES_AT, computedAt: FINALIZED_AT.toISOString() });
+    const base = { pollId: 'poll-1', result, inputSha256: 'a'.repeat(64), actionIdempotencyKey: 'actor-resolution', actionRequestSha256: 'b'.repeat(64), actionResponse: { status: 'resolved' }, completedAt: FINALIZED_AT.toISOString() };
+    const delivery = { id: 'actor-page-1', kind: 'result' as const, deliveryKey: 'actor-page-1', idempotencyKey: 'actor-page-1', chatId: 'group-1@g.us', text: 'First page', deliveryBatchKey: 'actor-result', deliverySequence: 0 };
+    const second = { ...delivery, id: 'actor-page-2', deliveryKey: 'actor-page-2', idempotencyKey: 'actor-page-2', text: 'Second page', deliverySequence: 1 };
+    expect(() => completeActorPollOutcome(fixture.db, { ...base, delivery, additionalDeliveries: [{ ...second, deliverySequence: 2 }] })).toThrow('contiguous');
+    expect(getPollResult(fixture.db, 'round-1')).toBeUndefined();
+    expect(completeActorPollOutcome(fixture.db, { ...base, delivery, additionalDeliveries: [second] })).toBe('completed');
+    fixture.registry.closeAll();
+    const db = pollsDatabase(fixture.registry);
+    expect(getPollDelivery(db, 'actor-page-2')).toMatchObject({ text: 'Second page', deliveryBatchKey: 'actor-result', deliverySequence: 1 });
+    expect(completeActorPollOutcome(db, { ...base, delivery: { ...delivery, text: 'Changed after accepted writes' }, additionalDeliveries: [second] })).toBe('existing');
+    expect(getPollDelivery(db, 'actor-page-1')?.text).toBe('First page');
   });
 
   it('paginates large named results within the safe message limit without losing voters', () => {
@@ -1266,7 +1345,7 @@ describe('official.poll-assistant ballot mapping and lifecycle', () => {
     expect(messages.length).toBeGreaterThan(2);
     expect(messages.every((message) =>
       [...message].length <= POLL_RESULT_MESSAGE_MAX_CODEPOINTS)).toBe(true);
-    const rendered = messages.join('\n');
+    const rendered = messages.join('');
     for (const elector of electorate) {
       expect(rendered.match(new RegExp(elector.displayLabel, 'g'))).toHaveLength(1);
     }
@@ -2018,7 +2097,7 @@ describe('official.poll-assistant ballot mapping and lifecycle', () => {
     const context = runtimeContext(fixture.registry, {
       queueAdd,
       readback,
-      config: { timezone: 'Europe/Lisbon' },
+      config: { timezone: 'Europe/Lisbon', messages: { result: 'Cutoff: {cutoffAt}\n{optionResults}' } },
       locale: 'pt-PT',
       translate
     });
@@ -2041,12 +2120,9 @@ describe('official.poll-assistant ballot mapping and lifecycle', () => {
     });
     expect(getPollDelivery(fixture.db, 'poll-result:round-1')).toMatchObject({
       status: 'pending',
-      text: expect.stringContaining('official.poll-assistant.result.summary')
+      text: expect.stringContaining('Cutoff:')
     });
-    expect(translate).toHaveBeenCalledWith(
-      'official.poll-assistant.result.summary',
-      expect.objectContaining({ cutoffAt: expect.stringMatching(/11:00/) })
-    );
+    expect(getPollDelivery(fixture.db, 'poll-result:round-1')?.text).toContain('11:00:00');
     expect(queueAdd).toHaveBeenCalledWith(
       'plugin.job',
       expect.objectContaining({ payload: expect.objectContaining({ jobName: 'poll.deliver' }) }),
@@ -2091,7 +2167,7 @@ describe('official.poll-assistant ballot mapping and lifecycle', () => {
     );
     expect(sendText).toHaveBeenCalledWith(
       'group-1@g.us',
-      expect.stringContaining('official.poll-assistant.result.summary'),
+      expect.stringContaining('Cutoff:'),
       {
         idempotencyKey: 'poll-assistant:result:poll-1:round-1:v1',
         requiredProviderId: 'whatsmeow'

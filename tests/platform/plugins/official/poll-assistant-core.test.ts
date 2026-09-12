@@ -111,6 +111,7 @@ describe('official.poll-assistant v1 domain and calculators', () => {
 
   it('parses a strict configuration with greenfield close and quorum defaults', () => {
     expect(parsePollAssistantConfig({})).toEqual({
+      messages: expect.objectContaining({ activationEnabled: false, mentionEligible: true }),
       allowCreation: true,
       allowMemberCreation: true,
       timezone: 'UTC',

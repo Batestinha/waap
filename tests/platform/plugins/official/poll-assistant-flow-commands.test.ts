@@ -939,7 +939,7 @@ describe('official.poll-assistant command durability and authorization', () => {
     );
     expect(JSON.parse(resolution!.selected_option_ids_json)).toEqual([definition.options[1]!.id]);
     expect(getPollDelivery(database.db, 'poll-assistant:resolve:poll-tie')?.text).toContain(
-      `group:official.poll-assistant.status.option:2:Second:${definition.options[1]!.id}`
+      'group:official.poll-assistant.template.tieResolved:Question poll-tie:Second'
     );
     expect(getPollDelivery(database.db, 'poll-assistant:resolve:poll-tie')?.text)
       .not.toContain(`:1:2:${definition.options[0]!.id}`);
@@ -1106,6 +1106,7 @@ function actorTranslator(key: string, params?: Record<string, unknown>): string 
 }
 
 function groupTranslator(key: string, params?: Record<string, unknown>): string {
+  if (key === 'official.poll-assistant.template.tieResolved') return `group:${key}:${params?.question}:${params?.options}`;
   if (key === 'official.poll-assistant.status.option') {
     return `group:${key}:${params?.ordinal}:${params?.label}:${params?.optionId}`;
   }
@@ -1311,6 +1312,7 @@ function commandHarness(registry?: PluginDatabaseRegistry): CommandHarness {
     flowEngine,
     queue,
     i18n: {
+      resolveScopeLocale: vi.fn().mockResolvedValue({ locale: 'en' }),
       resolveIdentityLocale: vi.fn().mockResolvedValue({ locale: 'en', languagePackScopes: [] }),
       translator: vi.fn((): TranslateFn => actorTranslator),
       translatorForScope: vi.fn(async (): Promise<TranslateFn> => groupTranslator)

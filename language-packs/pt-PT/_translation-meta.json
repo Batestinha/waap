@@ -2084,7 +2084,7 @@
     "targetLocale": "pt-PT",
     "sourceHash": "c2a11fd2e70e8b41b7d1bfff9da540ad878683eeb0f921ac3ee9462b06bffc1b",
     "provider": "codex",
-    "translatedAt": "2026-09-12T15:22:25.903Z",
+    "translatedAt": "2026-09-12T15:35:00.849Z",
     "status": "machine",
     "warnings": []
   },
@@ -2093,7 +2093,7 @@
     "targetLocale": "pt-PT",
     "sourceHash": "6b3e065cbaef5e48b50f335c40d6b9935d7eb94976cff9f5f9ccb621a6ce75fd",
     "provider": "codex",
-    "translatedAt": "2026-09-12T15:22:25.903Z",
+    "translatedAt": "2026-09-12T15:35:00.849Z",
     "status": "machine",
     "warnings": []
   },
@@ -2102,7 +2102,7 @@
     "targetLocale": "pt-PT",
     "sourceHash": "04b7eb8a8eed31be73ded9f3f9d917ae358e24e59b80da4ab52c571c2067389b",
     "provider": "codex",
-    "translatedAt": "2026-09-12T15:22:25.903Z",
+    "translatedAt": "2026-09-12T15:35:00.849Z",
     "status": "machine",
     "warnings": []
   },
@@ -2111,7 +2111,7 @@
     "targetLocale": "pt-PT",
     "sourceHash": "b16ee960c72b0b86a7d10f0133af6bba3d52afafbeedf6c2a94a4b6325a6c964",
     "provider": "codex",
-    "translatedAt": "2026-09-12T15:22:25.903Z",
+    "translatedAt": "2026-09-12T15:35:00.849Z",
     "status": "machine",
     "warnings": []
   },
@@ -2120,7 +2120,7 @@
     "targetLocale": "pt-PT",
     "sourceHash": "9baec3678eb624a054516d14051c70928a9428b50881a584ea23e7d614da6f9d",
     "provider": "codex",
-    "translatedAt": "2026-09-12T15:22:25.903Z",
+    "translatedAt": "2026-09-12T15:35:00.849Z",
     "status": "machine",
     "warnings": []
   },
@@ -2129,7 +2129,7 @@
     "targetLocale": "pt-PT",
     "sourceHash": "e588abb53f23cbb136403d9d4170549ba918ab70f67ce36f179c09075038e4b1",
     "provider": "codex",
-    "translatedAt": "2026-09-12T15:22:25.903Z",
+    "translatedAt": "2026-09-12T15:35:00.849Z",
     "status": "machine",
     "warnings": []
   },
@@ -2138,7 +2138,7 @@
     "targetLocale": "pt-PT",
     "sourceHash": "7dc63befc8d00e8a5baa661de6554fe91a91eba0a675fa45f166c4d9b83b87ca",
     "provider": "codex",
-    "translatedAt": "2026-09-12T15:22:25.903Z",
+    "translatedAt": "2026-09-12T15:35:00.849Z",
     "status": "machine",
     "warnings": []
   },
@@ -2147,7 +2147,7 @@
     "targetLocale": "pt-PT",
     "sourceHash": "9cdf6cf3652a15ea8026f8bf93d1d0c6128646bf6e84b3dbfd228bf62f9c48e1",
     "provider": "codex",
-    "translatedAt": "2026-09-12T15:22:25.904Z",
+    "translatedAt": "2026-09-12T15:35:00.849Z",
     "status": "machine",
     "warnings": []
   },
@@ -2156,7 +2156,7 @@
     "targetLocale": "pt-PT",
     "sourceHash": "6279fc504019752d07c7f70396cb1c8c437fbade68d0537fae8b9a8b6b7239d2",
     "provider": "codex",
-    "translatedAt": "2026-09-12T15:22:25.904Z",
+    "translatedAt": "2026-09-12T15:35:00.849Z",
     "status": "machine",
     "warnings": []
   },
@@ -2165,7 +2165,7 @@
     "targetLocale": "pt-PT",
     "sourceHash": "6b2c94817271b736145d5d2d8044cf9bedd47e29ac02653e8c08d3e48c860954",
     "provider": "codex",
-    "translatedAt": "2026-09-12T15:22:25.904Z",
+    "translatedAt": "2026-09-12T15:35:00.849Z",
     "status": "machine",
     "warnings": []
   },
@@ -2174,7 +2174,7 @@
     "targetLocale": "pt-PT",
     "sourceHash": "dd9289d1a1636da934d5ebaf9e197653d37cbd1379ae9c27e60a01ffa017cf02",
     "provider": "codex",
-    "translatedAt": "2026-09-12T15:22:25.904Z",
+    "translatedAt": "2026-09-12T15:35:00.850Z",
     "status": "machine",
     "warnings": []
   },
@@ -2183,7 +2183,7 @@
     "targetLocale": "pt-PT",
     "sourceHash": "cb8203fe801451f2598ec9fda86be4627f9c347b141fc28d3db97d0a14d3a4a4",
     "provider": "codex",
-    "translatedAt": "2026-09-12T15:22:25.904Z",
+    "translatedAt": "2026-09-12T15:35:00.850Z",
     "status": "machine",
     "warnings": []
   },
@@ -2192,7 +2192,7 @@
     "targetLocale": "pt-PT",
     "sourceHash": "15a745ad430b5339f6f9f1d79d5af46addc878e231032d4db9e32acca6a03580",
     "provider": "codex",
-    "translatedAt": "2026-09-12T15:22:25.904Z",
+    "translatedAt": "2026-09-12T15:35:00.850Z",
     "status": "machine",
     "warnings": []
   },
@@ -2201,7 +2201,7 @@
     "targetLocale": "pt-PT",
     "sourceHash": "cb17dd428ad29870c2df9fac8dae706e3644ef21095508c05ed353653e37772f",
     "provider": "codex",
-    "translatedAt": "2026-09-12T15:22:25.904Z",
+    "translatedAt": "2026-09-12T15:35:00.850Z",
     "status": "machine",
     "warnings": []
   },
@@ -2210,7 +2210,7 @@
     "targetLocale": "pt-PT",
     "sourceHash": "160b78c045147699033d3ad510d81d04b0e75f0a16c1b7ae51f649b2ff1c84f6",
     "provider": "codex",
-    "translatedAt": "2026-09-12T15:22:25.904Z",
+    "translatedAt": "2026-09-12T15:35:00.850Z",
     "status": "machine",
     "warnings": []
   },
@@ -2219,7 +2219,7 @@
     "targetLocale": "pt-PT",
     "sourceHash": "b8e48c31bdaa5b86071e0749e126f0810257467b895622f77e34b0c915078fd5",
     "provider": "codex",
-    "translatedAt": "2026-09-12T15:22:25.904Z",
+    "translatedAt": "2026-09-12T15:35:00.850Z",
     "status": "machine",
     "warnings": []
   },
@@ -2228,7 +2228,7 @@
     "targetLocale": "pt-PT",
     "sourceHash": "55a631efc14125498dc6cbf3f6bbe2e695aeb7ff3fa1fcc6f07b903f0a122961",
     "provider": "codex",
-    "translatedAt": "2026-09-12T15:22:25.904Z",
+    "translatedAt": "2026-09-12T15:35:00.850Z",
     "status": "machine",
     "warnings": []
   },
@@ -2237,7 +2237,52 @@
     "targetLocale": "pt-PT",
     "sourceHash": "2097debd98a13157f42c486552b761e1d1b0dc26274794fe7cfd912b75833ad9",
     "provider": "codex",
-    "translatedAt": "2026-09-12T15:22:25.904Z",
+    "translatedAt": "2026-09-12T15:35:00.850Z",
+    "status": "machine",
+    "warnings": []
+  },
+  "official.poll-assistant.official.poll-assistant.announcement.delivery.group": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "89873a150b0997f0c2663ec17a4463e4f59967b19cc7cf4e42587661c8d123ad",
+    "provider": "codex",
+    "translatedAt": "2026-09-12T15:35:00.850Z",
+    "status": "machine",
+    "warnings": []
+  },
+  "official.poll-assistant.official.poll-assistant.announcement.delivery.private": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "b98f271c57cd865b717b7aae23d6f7cef166358ca925e18cbf576507c169b8a1",
+    "provider": "codex",
+    "translatedAt": "2026-09-12T15:35:00.850Z",
+    "status": "machine",
+    "warnings": []
+  },
+  "official.poll-assistant.official.poll-assistant.announcement.delivery.privateUnderway": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "21d7825937165a986f9179d74c2c162bf893fe90858716124ce8ab1ecea3099a",
+    "provider": "codex",
+    "translatedAt": "2026-09-12T15:35:00.850Z",
+    "status": "machine",
+    "warnings": []
+  },
+  "official.poll-assistant.official.poll-assistant.announcement.delivery.actor": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "64de293d10353e2bf19ecd2f6a63a8f5c7c034dbac16161eeace4c8919ca1677",
+    "provider": "codex",
+    "translatedAt": "2026-09-12T15:35:00.850Z",
+    "status": "machine",
+    "warnings": []
+  },
+  "official.poll-assistant.official.poll-assistant.announcement.closing.afterFirstResponse": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "bfa3efcaa2ca28e49ef835050b769906bfa76a4bf6efa6932c8e17bdecf1a9db",
+    "provider": "codex",
+    "translatedAt": "2026-09-12T15:35:00.850Z",
     "status": "machine",
     "warnings": []
   }
