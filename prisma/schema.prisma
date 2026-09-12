@@ -1114,6 +1114,9 @@ model LanguagePackInstallation {
   enabled           Boolean                     @default(true)
   manifestJson      Json
   catalogsJson      Json
+  sourceCatalogsJson Json?
+  sourceProvenanceJson Json?
+  refreshConflictsJson Json?
   installedAt       DateTime                    @default(now())
   updatedAt         DateTime                    @updatedAt
   account           WhatsAppAccount             @relation(fields: [whatsAppAccountId], references: [id], onDelete: Cascade)

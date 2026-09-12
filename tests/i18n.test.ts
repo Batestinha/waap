@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { PrismaClient } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
+import { languageCatalogsSha256, type LanguageCatalogContribution } from '../src/platform/i18n/languagePackRefresh';
 import { I18nService } from '../src/platform/i18n';
 import type { LocalePreferenceSubjectKind } from '../src/platform/i18n';
 import { isNaturalDateParserReadyForLocale } from '../src/platform/naturalDate/chronoLocale';
@@ -241,6 +242,70 @@ describe('I18nService', () => {
     expect(otherRuntime.translate('pt', 'core.router.unknownCommand')).toBe('Comando atualizado.');
   });
 
+  it('preserves custom text and disabled state when source defaults advance, including reinstall', async () => {
+    const db = createI18nDb();
+    const sourcePath = await createLanguagePack({ packId: 'community.pt', locale: 'pt', displayName: 'Portuguese',
+      catalog: { 'router.unknownCommand': 'Old', 'router.commandFailed': 'Old failure' } });
+    const i18n = new I18nService({ db });
+    await i18n.installFromDirectory(sourcePath);
+    const [pack] = await db.languagePackInstallation.findMany();
+    await db.languagePackInstallation.update({ where: { id: pack!.id }, data: {
+      enabled: false, catalogsJson: { core: { 'router.unknownCommand': 'Custom', 'router.commandFailed': 'Old failure' } }
+    } });
+    await writeFile(path.join(sourcePath, 'core.json'), JSON.stringify({ 'router.unknownCommand': 'New', 'router.commandFailed': 'New failure' }), 'utf8');
+    await i18n.refreshSourceBackedLanguagePacks();
+    expect(await i18n.listInstalledPacks()).toMatchObject([{ enabled: false, sourceBaselineKnown: true,
+      refreshConflicts: [{ namespace: 'core', key: 'router.unknownCommand', reason: 'customized' }] }]);
+    await i18n.installFromDirectory(sourcePath);
+    expect(i18n.translate('pt', 'core.router.unknownCommand')).toBe('Custom');
+    expect(i18n.translate('pt', 'core.router.commandFailed')).toBe('New failure');
+  });
+
+  it('retains plugin catalogs and provenance after their source is no longer installed', async () => {
+    const db = createI18nDb();
+    const sourcePath = await createLanguagePack({ packId: 'community.pt', locale: 'pt', displayName: 'Portuguese', catalog: { 'router.unknownCommand': 'Core' } });
+    let contributions: LanguageCatalogContribution[] = [{ namespace: 'official.fixture', locale: 'pt', catalog: { greeting: 'Hello' }, provenance: {
+      kind: 'plugin', source: 'official.fixture', version: '1.0.0', packageSha256: 'a'.repeat(64), catalogSha256: languageCatalogsSha256({ 'official.fixture': { greeting: 'Hello' } })
+    } }];
+    const catalogSources = vi.fn(async () => contributions);
+    const i18n = new I18nService({ db, whatsAppAccountId: 'tenant-a', catalogSources });
+    await i18n.installFromDirectory(sourcePath);
+    expect(catalogSources).toHaveBeenCalledWith('tenant-a', 'pt');
+    contributions = [];
+    await i18n.refreshSourceBackedLanguagePacks();
+    await i18n.loadInstalledLanguagePacks();
+    expect(i18n.translate('pt', 'official.fixture.greeting')).toBe('Hello');
+    const [pack] = await db.languagePackInstallation.findMany();
+    expect(pack?.manifestJson).toMatchObject({ namespaces: ['core', 'official.fixture'] });
+    expect(pack?.sourceProvenanceJson).toMatchObject({ 'official.fixture': { packageSha256: 'a'.repeat(64) } });
+  });
+
+  it('rejects a mismatched plugin catalog digest before overwriting stored catalogs', async () => {
+    const db = createI18nDb();
+    const sourcePath = await createLanguagePack({ packId: 'community.pt', locale: 'pt', displayName: 'Portuguese', catalog: { 'router.unknownCommand': 'Core' } });
+    await new I18nService({ db }).installFromDirectory(sourcePath);
+    const i18n = new I18nService({ db, catalogSources: async () => [{ namespace: 'official.fixture', locale: 'pt', catalog: { greeting: 'Changed' }, provenance: {
+      kind: 'plugin', source: 'official.fixture', version: '1.0.0', packageSha256: 'a'.repeat(64), catalogSha256: 'b'.repeat(64)
+    } }] });
+    const before = await db.languagePackInstallation.findMany();
+    await expect(i18n.refreshSourceBackedLanguagePacks()).rejects.toThrow('digest mismatch');
+    expect(await db.languagePackInstallation.findMany()).toEqual(before);
+  });
+
+  it('rejects a stale refresh without losing a concurrent edit', async () => {
+    const db = createI18nDb();
+    const sourcePath = await createLanguagePack({ packId: 'community.pt', locale: 'pt', displayName: 'Portuguese', catalog: { 'router.unknownCommand': 'Old' } });
+    await new I18nService({ db }).installFromDirectory(sourcePath);
+    await writeFile(path.join(sourcePath, 'core.json'), JSON.stringify({ 'router.unknownCommand': 'New' }), 'utf8');
+    const i18n = new I18nService({ db, catalogSources: async () => {
+      const [pack] = await db.languagePackInstallation.findMany();
+      await db.languagePackInstallation.update({ where: { id: pack!.id }, data: { catalogsJson: { core: { 'router.unknownCommand': 'Concurrent edit' } } } });
+      return [];
+    } });
+    await expect(i18n.refreshSourceBackedLanguagePacks()).rejects.toThrow('Missing or changed language pack');
+    expect((await db.languagePackInstallation.findMany())[0]?.catalogsJson).toEqual({ core: { 'router.unknownCommand': 'Concurrent edit' } });
+  });
+
   it('ignores identity language packs and preferences in groups', async () => {
     const db = createI18nDb();
     const i18n = new I18nService({ db });
@@ -332,6 +397,7 @@ function createI18nDb(): PrismaClient {
     enabled: boolean;
     manifestJson: unknown;
     catalogsJson: unknown;
+    updatedAt: Date;
   }> = [];
   const preferences: Array<{
     subjectKind: LocalePreferenceSubjectKind;
@@ -357,11 +423,12 @@ function createI18nDb(): PrismaClient {
         );
         if (existing) {
           Object.assign(existing, update);
-          return existing;
+          existing.updatedAt = new Date(existing.updatedAt.getTime() + 1);
+          return structuredClone(existing);
         }
-        const row = { id: `pack-${packs.length + 1}`, ...create };
+        const row = { id: `pack-${packs.length + 1}`, updatedAt: new Date(), ...create };
         packs.push(row);
-        return row;
+        return structuredClone(row);
       }),
       findMany: vi.fn(async ({ where, orderBy }: {
         where?: {
@@ -382,10 +449,10 @@ function createI18nDb(): PrismaClient {
           (where?.scopeId === undefined || pack.scopeId === where.scopeId) &&
           (where?.source?.not === undefined || pack.source != null)
         );
-        return orderBy ? [...rows].sort((left, right) => left.locale.localeCompare(right.locale)) : rows;
+        return structuredClone(orderBy ? [...rows].sort((left, right) => left.locale.localeCompare(right.locale)) : rows);
       }),
       update: vi.fn(async ({ where, data }: {
-        where: { id: string };
+        where: { id: string; whatsAppAccountId?: string; updatedAt?: Date };
         data: Partial<{
           displayName: string;
           source: string | null;
@@ -393,12 +460,15 @@ function createI18nDb(): PrismaClient {
           catalogsJson: unknown;
         }>;
       }) => {
-        const existing = packs.find((pack) => pack.id === where.id);
+        const existing = packs.find((pack) => pack.id === where.id &&
+          (where.whatsAppAccountId === undefined || pack.whatsAppAccountId === where.whatsAppAccountId) &&
+          (where.updatedAt === undefined || pack.updatedAt.getTime() === where.updatedAt.getTime()));
         if (!existing) {
-          throw new Error(`Missing language pack ${where.id}`);
+          throw new Error(`Missing or changed language pack ${where.id}`);
         }
         Object.assign(existing, data);
-        return existing;
+        existing.updatedAt = new Date(existing.updatedAt.getTime() + 1);
+        return structuredClone(existing);
       }),
       updateMany: vi.fn(async ({ where, data }: {
         where: { scopeKind: LocalePreferenceSubjectKind; scopeId: string; locale: string };

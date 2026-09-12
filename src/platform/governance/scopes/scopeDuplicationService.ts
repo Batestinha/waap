@@ -245,7 +245,10 @@ export class ScopeDuplicationService {
             source: true,
             enabled: true,
             manifestJson: true,
-            catalogsJson: true
+            catalogsJson: true,
+            sourceCatalogsJson: true,
+            sourceProvenanceJson: true,
+            refreshConflictsJson: true
           }
         });
         if (installations.length > 0) {
@@ -261,7 +264,10 @@ export class ScopeDuplicationService {
               source: installation.source,
               enabled: installation.enabled,
               manifestJson: copyJson(installation.manifestJson),
-              catalogsJson: copyJson(installation.catalogsJson)
+              catalogsJson: copyJson(installation.catalogsJson),
+              sourceCatalogsJson: installation.sourceCatalogsJson == null ? Prisma.DbNull : copyJson(installation.sourceCatalogsJson),
+              sourceProvenanceJson: installation.sourceProvenanceJson == null ? Prisma.DbNull : copyJson(installation.sourceProvenanceJson),
+              refreshConflictsJson: installation.refreshConflictsJson == null ? Prisma.DbNull : copyJson(installation.refreshConflictsJson)
             }))
           });
           counts.languagePackInstallations = copied.count;

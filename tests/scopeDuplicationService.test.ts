@@ -41,6 +41,9 @@ describe('ScopeDuplicationService', () => {
         enabled: true,
         manifestJson: { locale: 'pt-PT' },
         catalogsJson: { core: { hello: 'Olá' } },
+        sourceCatalogsJson: { core: { hello: 'Original' } },
+        sourceProvenanceJson: { core: { kind: 'directory', source: '/packs/pt', version: '1.0.0', catalogSha256: 'a'.repeat(64) } },
+        refreshConflictsJson: [{ namespace: 'core', key: 'hello', reason: 'customized' }],
         installedAt: new Date('2020-01-01')
       }],
       localePreferences: [{ id: 'locale-1', locale: 'pt-PT', createdAt: new Date('2020-01-01') }]
@@ -81,6 +84,11 @@ describe('ScopeDuplicationService', () => {
     expect(harness.tx.permissionOverride.findMany).not.toHaveBeenCalled();
     expect(harness.forbiddenCalls()).toEqual([]);
 
+    expect(harness.tx.languagePackInstallation.createMany.mock.calls[0]?.[0].data).toMatchObject([{
+      catalogsJson: { core: { hello: 'Olá' } }, sourceCatalogsJson: { core: { hello: 'Original' } },
+      sourceProvenanceJson: { core: { source: '/packs/pt' } },
+      refreshConflictsJson: [{ namespace: 'core', key: 'hello', reason: 'customized' }]
+    }]);
     const copiedPlugins = harness.tx.pluginInstance.createMany.mock.calls[0]?.[0].data;
     expect(copiedPlugins).toEqual([
       { pluginId: 'plugin.one', scopeId: DESTINATION_ID, enabled: true, configJson: { mode: 'one' } },

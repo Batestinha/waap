@@ -3047,10 +3047,14 @@ export class OperatorConsoleOperationsService {
     if (!database.ok) {
       return [];
     }
-    return this.db.languagePackInstallation.findMany({
+    const packs = await this.db.languagePackInstallation.findMany({
       where: { whatsAppAccountId: context.whatsAppAccountId },
       orderBy: [{ scopeKind: 'asc' }, { scopeId: 'asc' }, { locale: 'asc' }, { packId: 'asc' }]
     });
+    return packs.map(pack => ({ ...pack,
+      sourceBaselineKnown: pack.sourceCatalogsJson != null,
+      refreshConflictCount: Array.isArray(pack.refreshConflictsJson) ? pack.refreshConflictsJson.length : 0
+    }));
   }
 
   async languagePackControlPanel(input: unknown = {}) {

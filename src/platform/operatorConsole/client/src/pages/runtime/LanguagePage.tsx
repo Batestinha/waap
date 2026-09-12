@@ -133,7 +133,7 @@ function InstalledPacksCard(props: { data: JsonRecord; runAction: ReturnType<typ
     <Card title="Installed Packs">
       <ResourceList
         rows={asArray(props.data.installedPacks)}
-        preferredColumns={['displayName', 'locale', 'scopeKind', 'scopeId', 'packId', 'version', 'enabled']}
+        preferredColumns={['displayName', 'locale', 'scopeKind', 'scopeId', 'packId', 'version', 'enabled', 'refreshConflictCount']}
         actions={(row) => {
           const pack = asRecord(row);
           return (

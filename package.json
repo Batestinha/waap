@@ -57,7 +57,8 @@
     "verify:image:bot": "docker compose --profile account-runtime up -d --build bot",
     "verify:image:console": "docker compose up -d --build operator-console",
     "verify:image:worker": "docker compose --profile worker up -d --build worker",
-    "language-pack:completeness": "tsx src/tools/checkLanguagePackCompleteness.ts"
+    "language-pack:completeness": "tsx src/tools/checkLanguagePackCompleteness.ts",
+    "language-pack:baselines": "tsx src/tools/languagePackBaselines.ts"
   },
   "dependencies": {
     "@ant-design/pro-components": "^2.8.10",

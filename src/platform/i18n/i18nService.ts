@@ -1,4 +1,5 @@
-import { Prisma, type PrismaClient } from '@prisma/client';
+import { languageCatalogsSha256, languagePackRefreshConflictsSchema, languagePackSourceProvenanceSchema, mergeLanguagePackCatalogs, type LanguageCatalogSourceProvider, type LanguagePackRefreshConflict } from './languagePackRefresh';
+import { Prisma, type PrismaClient, type LanguagePackInstallation } from '@prisma/client';
 import type { AuditLogger } from '../audit/auditLog';
 import { PrismaAuditLogger } from '../audit/auditLog';
 import { IdentityAddressService } from '../identity/identityAddressService';
@@ -28,6 +29,7 @@ import type {
 import { ensureWhatsAppAccount, resolveWhatsAppAccountId } from '../tenancy/accountTenant';
 
 interface I18nServiceOptions {
+  catalogSources?: LanguageCatalogSourceProvider | undefined;
   db?: PrismaClient | undefined;
   defaultLocale?: string | undefined;
   audit?: AuditLogger | undefined;
@@ -41,6 +43,8 @@ interface LocalePreferenceRecord {
 }
 
 interface InstalledPackRecord {
+  refreshConflicts: LanguagePackRefreshConflict[];
+  sourceBaselineKnown: boolean;
   scopeKind: LocalePreferenceSubjectKind;
   scopeId: string;
   packId: string;
@@ -215,7 +219,7 @@ export class I18nService {
     const normalizedScope = normalizeLanguagePackScope(scope);
     await this.assertIdentitySubject(normalizedScope.kind, normalizedScope.subjectId);
     const definition = await readLanguagePackDirectory(sourcePath);
-    await db.languagePackInstallation.upsert({
+    const installed = await db.languagePackInstallation.upsert({
       where: {
         whatsAppAccountId_scopeKind_scopeId_packId_version_locale: {
           whatsAppAccountId: this.whatsAppAccountId,
@@ -237,17 +241,14 @@ export class I18nService {
         source: definition.source ?? null,
         enabled: true,
         manifestJson: toJsonInput(definition.manifest),
-        catalogsJson: toJsonInput(definition.catalogs)
+        catalogsJson: toJsonInput(definition.catalogs),
+        sourceCatalogsJson: toJsonInput(definition.catalogs),
+        refreshConflictsJson: []
       },
-      update: {
-        displayName: definition.manifest.displayName,
-        source: definition.source ?? null,
-        enabled: true,
-        manifestJson: toJsonInput(definition.manifest),
-        catalogsJson: toJsonInput(definition.catalogs)
-      }
+      update: { enabled: true }
     });
-    this.registerLanguagePack(definition, normalizedScope);
+    const refreshed = await this.refreshInstalledLanguagePack(installed, definition);
+    this.registerLanguagePack(refreshed, normalizedScope);
     return definition.manifest;
   }
 
@@ -433,7 +434,9 @@ export class I18nService {
       locale: pack.locale,
       displayName: pack.displayName,
       source: pack.source,
-      enabled: pack.enabled
+      enabled: pack.enabled,
+      refreshConflicts: languagePackRefreshConflictsSchema.parse(pack.refreshConflictsJson ?? []),
+      sourceBaselineKnown: pack.sourceCatalogsJson != null
     }));
   }
 
@@ -791,16 +794,40 @@ export class I18nService {
           `Language pack source ${pack.source} no longer matches installed pack ${pack.packId}@${pack.version} for ${pack.locale}.`
         );
       }
-      await db.languagePackInstallation.update({
-        where: { id: pack.id },
-        data: {
-          displayName: definition.manifest.displayName,
-          source: definition.source ?? null,
-          manifestJson: toJsonInput(definition.manifest),
-          catalogsJson: toJsonInput(definition.catalogs)
-        }
-      });
+      await this.refreshInstalledLanguagePack(pack, definition);
     }
+  }
+
+  private async refreshInstalledLanguagePack(pack: LanguagePackInstallation, definition: LanguagePackDefinition): Promise<LanguagePackDefinition> {
+    const catalogs = { ...definition.catalogs };
+    const provenance = languagePackSourceProvenanceSchema.parse(pack.sourceProvenanceJson ?? {});
+    for (const [namespace, catalog] of Object.entries(catalogs)) provenance[namespace] = {
+      kind: 'directory', source: definition.source ?? pack.source ?? definition.manifest.packId,
+      version: definition.manifest.version, catalogSha256: languageCatalogsSha256({ [namespace]: catalog })
+    };
+    const contributions = await this.options.catalogSources?.(pack.whatsAppAccountId, pack.locale) ?? [];
+    const contributed = new Set<string>();
+    for (const contribution of contributions) {
+      if (normalizeLocale(contribution.locale) !== normalizeLocale(pack.locale)) throw new Error('Language source locale mismatch');
+      if (contributed.has(contribution.namespace)) throw new Error(`Multiple plugin language sources for ${contribution.namespace}`);
+      contributed.add(contribution.namespace);
+      const source = languagePackSourceProvenanceSchema.parse({ [contribution.namespace]: contribution.provenance });
+      const fragment = languagePackCatalogsSchema.parse({ [contribution.namespace]: contribution.catalog });
+      if (contribution.provenance.catalogSha256 !== languageCatalogsSha256(fragment)) throw new Error('Plugin language source digest mismatch');
+      Object.assign(catalogs, fragment);
+      Object.assign(provenance, source);
+    }
+    const merged = mergeLanguagePackCatalogs({ current: pack.catalogsJson, previousSource: pack.sourceCatalogsJson,
+      incoming: catalogs, previousConflicts: pack.refreshConflictsJson });
+    const manifest = { ...definition.manifest, namespaces: Object.keys(merged.catalogs).sort() };
+    // Fence edits made while the source was read; a concurrent edit makes this refresh fail without overwriting it.
+    await this.requireDb().languagePackInstallation.update({
+      where: { id: pack.id, whatsAppAccountId: pack.whatsAppAccountId, updatedAt: pack.updatedAt },
+      data: { displayName: manifest.displayName, source: definition.source ?? pack.source,
+        manifestJson: toJsonInput(manifest), catalogsJson: toJsonInput(merged.catalogs),
+        sourceCatalogsJson: toJsonInput(merged.sourceCatalogs), sourceProvenanceJson: toJsonInput(provenance), refreshConflictsJson: toJsonInput(merged.conflicts) }
+    });
+    return { ...definition, manifest, catalogs: merged.catalogs };
   }
 
   private readyResolvedLocale(locale: ResolvedLocale): ResolvedLocale {
