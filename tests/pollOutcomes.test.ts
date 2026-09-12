@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { enqueuePluginJob } from '../src/platform/jobs/queue';
 import { mkdtemp, rm } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
@@ -89,6 +90,7 @@ async function fixture(policy: 'automatic' | 'requester_confirmation' = 'automat
   i18n.registerDefaultCatalog('en', 'official.poll-assistant', pollAssistantMessages);
   const context = { pluginId: 'official.poll-assistant', databases: registry, flowEngine: engine, i18n, enabledFor: async () => true,
     queue: { add: vi.fn(async () => undefined) } } as unknown as PluginRuntimeContext;
+  context.enqueuePluginJob = (input) => enqueuePluginJob(context.queue, { ...input, pluginId: context.pluginId });
   return { db, registry, definition, config, result, finalize, context, engine, store, applied, authorize, promptChoice, handlers };
 }
 

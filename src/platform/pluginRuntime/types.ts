@@ -197,6 +197,7 @@ export interface PluginCommandContext {
 export type PluginOperationContext = Omit<PluginCommandContext, 'router' | 'permissions'>;
 
 export interface PluginServiceRegistrationContext {
+  enqueuePluginJob?(input: import('../../../packages/plugin-sdk/src/jobs').PluginJobInput): Promise<void>;
   clockFor?(scopeId: string, context?: ScopeClockContext): Promise<ScopeClock>;
   flowEngine?: FlowEngine | undefined;
   pluginId: string;

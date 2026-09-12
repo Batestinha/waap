@@ -42,7 +42,7 @@ import { ContactCacheService } from '../governance/authz/contactCache';
 import { PolicyEngine } from '../governance/authz/policyEngine';
 import { IdentityAddressService } from '../identity/identityAddressService';
 import { createBotJobWorker } from './botJobProcessor';
-import { createJobQueue, createAssistantContinuationQueue } from './queue';
+import { createJobQueue, createAssistantContinuationQueue, enqueuePluginJob } from './queue';
 import { recoverStartupJobs } from './startupRecovery';
 import { scheduleContactRefresh } from './contactRefresh';
 import { PrismaAuditLogger } from '../audit/auditLog';
@@ -229,6 +229,7 @@ async function main(): Promise<void> {
       ...(databases ? { databases } : {}),
       services: pluginServiceRegistry.forPlugin(pluginId),
       queue,
+      enqueuePluginJob: (input) => enqueuePluginJob(queue, { ...input, pluginId }),
       i18n,
       configFor: async (scopeId: string, actorIdentityId?: string | undefined) =>
         (await pluginManager.resolveConfig(pluginId, scopeId, actorIdentityId)).config,

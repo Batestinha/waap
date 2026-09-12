@@ -2,6 +2,8 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { PluginJobInput } from '../../../../packages/plugin-sdk/src/jobs';
+import { enqueuePluginJob } from '../../../../src/platform/jobs/queue';
 import type { AssistantTool, AssistantToolContext } from '../../../../src/platform/nlAssistant';
 import {
   createPluginDatabaseRegistry,
@@ -81,9 +83,14 @@ describe('official.poll-assistant assistant tools', () => {
     });
 
     const queueAdd = vi.fn().mockResolvedValue(undefined);
+    const queue = { add: queueAdd };
     const tools = pollAssistantPlugin.registerAssistantTools?.({
+      pluginId: POLL_ASSISTANT_PLUGIN_ID,
       databases: registry,
-      queue: { add: queueAdd },
+      queue,
+      enqueuePluginJob: (input: PluginJobInput) => enqueuePluginJob(queue as never, {
+        ...input, pluginId: POLL_ASSISTANT_PLUGIN_ID
+      }),
       configFor: vi.fn().mockResolvedValue({ assistantExposeProvisionalResults: true }),
       explainPermission: vi.fn().mockResolvedValue({ allowed: false, reasons: ['not granted'] })
     } as never) ?? [];
@@ -187,9 +194,14 @@ describe('official.poll-assistant assistant tools', () => {
     });
     publishPoll(db, 'round-private', 'wa-poll-private');
 
+    const queue = { add: vi.fn().mockResolvedValue(undefined) };
     const tools = pollAssistantPlugin.registerAssistantTools?.({
+      pluginId: POLL_ASSISTANT_PLUGIN_ID,
       databases: registry,
-      queue: { add: vi.fn().mockResolvedValue(undefined) },
+      queue,
+      enqueuePluginJob: (input: PluginJobInput) => enqueuePluginJob(queue as never, {
+        ...input, pluginId: POLL_ASSISTANT_PLUGIN_ID
+      }),
       configFor: vi.fn().mockResolvedValue({ assistantExposeProvisionalResults: false })
     } as never) ?? [];
     const resultTool = requiredTool(tools, 'official.poll-assistant.results.get');

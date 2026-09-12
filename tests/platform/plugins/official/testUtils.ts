@@ -1,3 +1,4 @@
+import { enqueuePluginJob } from '../../../../src/platform/jobs/queue';
 import { vi } from 'vitest';
 import type { Logger } from 'pino';
 import { I18nService } from '../../../../src/platform/i18n';
@@ -82,6 +83,7 @@ export function runtimeContext(input: {
 }): PluginRuntimeContext {
   const i18n = new I18nService();
   i18n.registerDefaultCatalog(i18n.getDefaultLocale(), input.manifest.messageNamespace, input.manifest.defaultMessages);
+  const queue = { add: vi.fn().mockResolvedValue(undefined) } as never;
   return {
     pluginId: input.pluginId,
     manifest: input.manifest,
@@ -90,7 +92,8 @@ export function runtimeContext(input: {
     audit: input.audit ?? { record: vi.fn().mockResolvedValue(undefined) },
     dataStore: input.dataStore ?? new MemoryPluginDataStore(),
     ephemeralStore: input.ephemeralStore ?? new MemoryPluginEphemeralStore(input.pluginId),
-    queue: { add: vi.fn().mockResolvedValue(undefined) } as never,
+    queue,
+    enqueuePluginJob: (job) => enqueuePluginJob(queue, { ...job, pluginId: input.pluginId }),
     i18n,
     configFor: input.configFor ?? vi.fn().mockResolvedValue(input.config ?? {}),
     enabledFor: vi.fn().mockResolvedValue(true),

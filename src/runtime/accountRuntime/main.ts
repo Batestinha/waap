@@ -2496,6 +2496,7 @@ async function main(): Promise<void> {
       ...(databases ? { databases } : {}),
       services: pluginServiceRegistry.forPlugin(pluginId),
       queue,
+      enqueuePluginJob: (input) => enqueuePluginJob(queue, { ...input, pluginId }),
       i18n,
       clockFor: (scopeId: string, context?: ScopeClockContext) => pluginManager.clockFor(scopeId, context),
       configFor: async (scopeId: string, actorIdentityId?: string | undefined) =>

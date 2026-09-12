@@ -1,3 +1,4 @@
+import { enqueuePluginJob } from '../../../../src/platform/jobs/queue';
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -2697,6 +2698,7 @@ function runtimeContext(
   } = {}
 ): PluginRuntimeContext {
   const queueAdd = options.queueAdd ?? vi.fn().mockResolvedValue(undefined);
+  const queue = { add: queueAdd, getJob: options.queueGetJob ?? vi.fn().mockResolvedValue(undefined), remove: options.queueRemove ?? vi.fn().mockResolvedValue(0) };
   const identity = (wid: string) => {
     const id = wid.startsWith('bot')
       ? 'identity-bot'
@@ -2735,11 +2737,8 @@ function runtimeContext(
   return {
     pluginId: POLL_ASSISTANT_PLUGIN_ID,
     databases: registry,
-    queue: {
-      add: queueAdd,
-      getJob: options.queueGetJob ?? vi.fn().mockResolvedValue(undefined),
-      remove: options.queueRemove ?? vi.fn().mockResolvedValue(0)
-    },
+    queue,
+    enqueuePluginJob: (input: import('../../../../packages/plugin-sdk/src/jobs').PluginJobInput) => enqueuePluginJob(queue as never, { ...input, pluginId: POLL_ASSISTANT_PLUGIN_ID }),
     services: { call: options.servicesCall ?? vi.fn() },
     getCurrentBotWid: vi.fn().mockResolvedValue('bot@s.whatsapp.net'),
     getGroupParticipants: vi.fn().mockResolvedValue(options.participants ?? []),

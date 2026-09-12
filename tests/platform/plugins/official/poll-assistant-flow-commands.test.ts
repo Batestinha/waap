@@ -2,6 +2,8 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { PluginJobInput } from '../../../../packages/plugin-sdk/src/jobs';
+import { enqueuePluginJob } from '../../../../src/platform/jobs/queue';
 import type { FlowSessionSnapshot } from '../../../../src/adminBot/flows/flowEngine';
 import type { FlowEngine } from '../../../../src/adminBot/flows/flowEngine';
 import { attachPollOutcomeFlow } from '../../../../src/plugins/official/poll-assistant/outcomeFlow';
@@ -1325,7 +1327,9 @@ function commandHarness(registry?: PluginDatabaseRegistry): CommandHarness {
     configFor,
     enabledFor,
     setConfig: vi.fn(),
-    enqueuePluginJob: vi.fn(),
+    enqueuePluginJob: vi.fn((input: PluginJobInput) => enqueuePluginJob(queue as never, {
+      ...input, pluginId: POLL_ASSISTANT_PLUGIN_ID
+    })),
     resolveStableIdentityById: vi.fn(async (identityId: string) => stableIdentity(identityId)),
     explainPermission
   } as unknown as PluginCommandContext;

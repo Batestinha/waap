@@ -1,6 +1,6 @@
 {
   "name": "@wabs/plugin-sdk",
-  "version": "0.3.6",
+  "version": "0.3.7",
   "description": "Portable contracts and helpers for WABP plugins.",
   "license": "MIT",
   "type": "commonjs",
@@ -203,6 +203,70 @@
     "./integration-plugin": {
       "types": "./dist/integration-plugin.d.ts",
       "default": "./dist/integration-plugin.js"
+    },
+    "./transport-errors": {
+      "types": "./dist/transport-errors.d.ts",
+      "default": "./dist/transport-errors.js"
+    },
+    "./poll-readback": {
+      "types": "./dist/poll-readback.d.ts",
+      "default": "./dist/poll-readback.js"
+    },
+    "./poll-ordering": {
+      "types": "./dist/poll-ordering.d.ts",
+      "default": "./dist/poll-ordering.js"
+    },
+    "./poll-contract": {
+      "types": "./dist/poll-contract.d.ts",
+      "default": "./dist/poll-contract.js"
+    },
+    "./message-ids": {
+      "types": "./dist/message-ids.d.ts",
+      "default": "./dist/message-ids.js"
+    },
+    "./chrono-locale": {
+      "types": "./dist/chrono-locale.d.ts",
+      "default": "./dist/chrono-locale.js"
+    },
+    "./localized-date-time": {
+      "types": "./dist/localized-date-time.d.ts",
+      "default": "./dist/localized-date-time.js"
+    },
+    "./choice-parser": {
+      "types": "./dist/choice-parser.d.ts",
+      "default": "./dist/choice-parser.js"
+    },
+    "./workflow-form": {
+      "types": "./dist/workflow-form.d.ts",
+      "default": "./dist/workflow-form.js"
+    },
+    "./error-identity": {
+      "types": "./dist/error-identity.d.ts",
+      "default": "./dist/error-identity.js"
+    },
+    "./database": {
+      "types": "./dist/database.d.ts",
+      "default": "./dist/database.js"
+    },
+    "./workflow-store": {
+      "types": "./dist/workflow-store.d.ts",
+      "default": "./dist/workflow-store.js"
+    },
+    "./flow-input": {
+      "types": "./dist/flow-input.d.ts",
+      "default": "./dist/flow-input.js"
+    },
+    "./flow-preview": {
+      "types": "./dist/flow-preview.d.ts",
+      "default": "./dist/flow-preview.js"
+    },
+    "./durable-flow": {
+      "types": "./dist/durable-flow.d.ts",
+      "default": "./dist/durable-flow.js"
+    },
+    "./durable-plugin": {
+      "types": "./dist/durable-plugin.d.ts",
+      "default": "./dist/durable-plugin.js"
     }
   },
   "typesVersions": {
@@ -347,6 +411,54 @@
       ],
       "integration-plugin": [
         "dist/integration-plugin.d.ts"
+      ],
+      "transport-errors": [
+        "dist/transport-errors.d.ts"
+      ],
+      "poll-readback": [
+        "dist/poll-readback.d.ts"
+      ],
+      "poll-ordering": [
+        "dist/poll-ordering.d.ts"
+      ],
+      "poll-contract": [
+        "dist/poll-contract.d.ts"
+      ],
+      "message-ids": [
+        "dist/message-ids.d.ts"
+      ],
+      "chrono-locale": [
+        "dist/chrono-locale.d.ts"
+      ],
+      "localized-date-time": [
+        "dist/localized-date-time.d.ts"
+      ],
+      "choice-parser": [
+        "dist/choice-parser.d.ts"
+      ],
+      "workflow-form": [
+        "dist/workflow-form.d.ts"
+      ],
+      "error-identity": [
+        "dist/error-identity.d.ts"
+      ],
+      "database": [
+        "dist/database.d.ts"
+      ],
+      "workflow-store": [
+        "dist/workflow-store.d.ts"
+      ],
+      "flow-input": [
+        "dist/flow-input.d.ts"
+      ],
+      "flow-preview": [
+        "dist/flow-preview.d.ts"
+      ],
+      "durable-flow": [
+        "dist/durable-flow.d.ts"
+      ],
+      "durable-plugin": [
+        "dist/durable-plugin.d.ts"
       ]
     }
   },
@@ -355,7 +467,8 @@
     "prepack": "npm run build"
   },
   "dependencies": {
-    "zod": "3.25.76"
+    "zod": "3.25.76",
+    "chrono-node": "2.9.1"
   },
   "engines": {
     "node": ">=22"

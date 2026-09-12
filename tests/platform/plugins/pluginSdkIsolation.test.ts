@@ -8,12 +8,31 @@ import type { HookPlugin } from '../../../packages/plugin-sdk/src/hook-plugin';
 import type { CommandPlugin } from '../../../packages/plugin-sdk/src/command-plugin';
 import { AssistantCancelledError, isAssistantCancellation } from '../../../src/platform/nlAssistant/cancellation';
 import { ChatArchiveExportTooLargeError, isChatArchiveExportTooLargeError } from '../../../src/platform/chatArchive/chatArchiveExportService';
+import * as transportErrors from '../../../src/platform/transport/transportErrors';
+import { IncompletePollVoteReadbackError } from '../../../src/platform/transport/pollVoteReadback';
 import type { ArchiveHookPluginContext } from '../../../packages/plugin-sdk/src/archive-hook-plugin';
 import type { CommunityCommandPluginContext, CommunityServicePluginContext } from '../../../packages/plugin-sdk/src/community-operations';
 import { testMessageActor } from '../../identityAddressTestDouble';
 import { MemoryPluginEphemeralStore } from '../../../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
 
 describe('independently bundled plugin SDK', () => {
+  it('preserves transport delivery certainty and error identity across independent packages', async () => {
+    const foreign = await isolatedBundle(`export * from './packages/plugin-sdk/src/transport-errors'; export { IncompletePollVoteReadbackError } from './packages/plugin-sdk/src/poll-readback';`) as typeof transportErrors & { IncompletePollVoteReadbackError: typeof IncompletePollVoteReadbackError };
+    const throttled = new foreign.TransportRateLimitError({ providerId: 'fixture', method: 'sendText', source: 'provider', outcome: 'not_attempted', retryAfterMs: 50 });
+    expect(transportErrors.isTransportRateLimitError(throttled)).toBe(true);
+    expect(transportErrors.findTransportRateLimitError(new Error('wrapped', { cause: throttled }))).toBe(throttled);
+    const missing = new foreign.TransportGroupNotFoundError();
+    expect(missing).toBeInstanceOf(transportErrors.TransportGroupNotFoundError);
+    expect(missing).toBeInstanceOf(transportErrors.TransportDeliveryError);
+    expect(missing).not.toBeInstanceOf(transportErrors.TransportFileTooLargeError);
+    expect(transportErrors.isDefinitelyNotSentTransportError(missing)).toBe(true);
+    const uncertain = new foreign.TransportDeliveryError('fixture timeout', 'unknown', 'delivery_unknown');
+    expect(transportErrors.isDefinitelyNotSentTransportError(uncertain)).toBe(false);
+    expect(transportErrors.isTransportRateLimitError({ name: 'TransportRateLimitError', retryAfterMs: 50 })).toBe(false);
+    const readback = new foreign.IncompletePollVoteReadbackError({ coverage: 'incomplete', pollWaMsgId: 'fixture-poll', votes: [] } as never);
+    expect(readback).toBeInstanceOf(IncompletePollVoteReadbackError);
+  });
+
   it('bundles subgroup flows with portable state capabilities and retains disabled settings and actor checks', async () => {
     const bundled = await isolatedBundle(`export { default as plugin } from './src/plugins/official/community-subgroups';`, ['src/plugins/official/community-subgroups/']) as {
       plugin: CommandPlugin<CommunityCommandPluginContext, CommunityServicePluginContext>;

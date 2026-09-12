@@ -39,9 +39,9 @@ export interface IntegrationRuntimeContext<Configuration> extends IntegrationSer
   i18n: PluginIdentityI18n;
   mediaStore?: PluginMediaStore | undefined;
   enqueuePluginJob?: PluginJobContext['enqueuePluginJob'] | undefined;
-  coveredGroupsForScope?(scopeId: string): Promise<PluginCoveredGroup[]>;
+  coveredGroupsForScope?: ((scopeId: string) => Promise<PluginCoveredGroup[]>) | undefined;
   listEnabledScopes?(): Promise<PluginEnabledScope[]>;
-  currentMemberIdentityIdsForScope?(scopeId: string): Promise<string[]>;
+  currentMemberIdentityIdsForScope?: ((scopeId: string) => Promise<string[]>) | undefined;
   resolveStableIdentityById?(identityId: string): Promise<StableIdentityAddressResolution>;
   sendText?(chatId: string, text: string, options?: SendTextOptions): Promise<OutboundSendResult>;
   sendMedia?(chatId: string, file: TransportFile, options?: SendMediaOptions): Promise<OutboundSendResult>;
