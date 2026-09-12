@@ -1,3 +1,4 @@
+import type { ScopeClockMetadata } from '../../governance/scopes/scopeClock';
 import { defineControl } from './define';
 import type { ControlDescriptor } from './types';
 import type {
@@ -9,8 +10,9 @@ export function pluginPackageControlDescriptors(input: {
   pluginId: string;
   pluginName: string;
   operatorConsole: PluginOperatorConsoleMetadata;
+  scopeClock?: ScopeClockMetadata | undefined;
 }): ControlDescriptor[] {
-  return input.operatorConsole.controls.map((control) =>
+  return input.operatorConsole.controls.filter((control) => !input.scopeClock?.timezoneConfigPaths.includes(control.path)).map((control) =>
     pluginPackageControlDescriptor(input.pluginId, input.pluginName, control)
   );
 }

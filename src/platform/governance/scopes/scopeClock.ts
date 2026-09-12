@@ -144,3 +144,25 @@ export function bindScopeClockDefaults(config: Record<string, unknown>, metadata
   }
   return result;
 }
+
+/** Do not turn derived defaults into saved overrides, or overwrite historical values during unrelated edits. */
+export function preserveStoredScopeClockDefaults(config: Record<string, unknown>, metadata: ScopeClockMetadata | undefined, stored: Record<string, unknown>): Record<string, unknown> {
+  if (!metadata?.timezoneConfigPaths.length) return config;
+  const result = structuredClone(config);
+  for (const path of scopeClockMetadataSchema.parse(metadata).timezoneConfigPaths) {
+    const parts = path.split('.');
+    let previous: Record<string, unknown> | undefined = stored;
+    let target: Record<string, unknown> = result;
+    for (const part of parts.slice(0, -1)) {
+      const old: unknown = previous?.[part];
+      previous = old && typeof old === 'object' && !Array.isArray(old) ? old as Record<string, unknown> : undefined;
+      const child = target[part];
+      if (!child || typeof child !== 'object' || Array.isArray(child)) target[part] = {};
+      target = target[part] as Record<string, unknown>;
+    }
+    const leaf = parts.at(-1)!;
+    if (previous && Object.hasOwn(previous, leaf)) target[leaf] = structuredClone(previous[leaf]);
+    else delete target[leaf];
+  }
+  return result;
+}

@@ -1,5 +1,5 @@
 import { currentScopeClockContext } from '../../governance/scopes/scopeClockContext';
-import { ScopeClockService, bindScopeClockDefaults, type ScopeClockContext, type GroupTimezoneResolver } from '../../governance/scopes/scopeClock';
+import { ScopeClockService, bindScopeClockDefaults, preserveStoredScopeClockDefaults, type ScopeClockContext, type GroupTimezoneResolver } from '../../governance/scopes/scopeClock';
 import {
   rm,
   stat
@@ -944,10 +944,13 @@ export class PluginManager {
     if (!manifest) {
       throw new Error(`Unknown plugin: ${pluginId}`);
     }
-    const parsed = manifest.configSchema.parse(config);
     const current = await this.db.pluginInstance.findUnique({
       where: { pluginId_scopeId: { pluginId, scopeId } }
     });
+    if (manifest.scopeClock?.timezoneConfigPaths.length && (!config || typeof config !== 'object' || Array.isArray(config))) throw new Error('Plugin configuration must be an object');
+    const parsed = manifest.scopeClock?.timezoneConfigPaths.length
+      ? preserveStoredScopeClockDefaults(await this.resolvedConfig(manifest, scopeId, asConfigRecord(config)), manifest.scopeClock, asConfigRecord(current?.configJson))
+      : manifest.configSchema.parse(config);
     await this.db.pluginInstance.upsert({
       where: { pluginId_scopeId: { pluginId, scopeId } },
       create: {
@@ -2592,7 +2595,7 @@ export class PluginManager {
       for (const inheritedScopeId of scopeIds) {
         mergeConfigRecords(merged, byScope.get(inheritedScopeId) ?? {});
       }
-      manifest.configSchema.parse(merged);
+      await this.resolvedConfig(manifest, scopeId, merged);
       return { ok: true };
     } catch (error) {
       return { ok: false, reason: error instanceof Error ? error.message : String(error) };
@@ -2636,7 +2639,7 @@ export class PluginManager {
         mergeConfigRecords(merged, asConfigRecord(userWide.configJson));
       }
       mergeConfigRecords(merged, scopedIdentityConfig);
-      manifest.configSchema.parse(merged);
+      await this.resolvedConfig(manifest, scopeId, merged);
       return { ok: true };
     } catch (error) {
       return { ok: false, reason: error instanceof Error ? error.message : String(error) };

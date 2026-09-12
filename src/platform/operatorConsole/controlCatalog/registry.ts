@@ -1,3 +1,4 @@
+import { ScopeClockService, bindScopeClockDefaults, preserveStoredScopeClockDefaults } from '../../governance/scopes/scopeClock';
 import { trafficPresetPolicy } from '../trafficPolicy';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
@@ -743,7 +744,10 @@ export class ControlCatalogService {
     });
     const next = cloneJsonRecord(existing?.configJson);
     setPath(next, descriptor.storage.path, value);
-    const parsed = manifest.configSchema.parse(next);
+    const validatedInput = manifest.scopeClock?.timezoneConfigPaths.length
+      ? bindScopeClockDefaults(next, manifest.scopeClock, (await new ScopeClockService(this.db, runtime.whatsAppAccountId).clockFor(scopeId)).timezone)
+      : next;
+    const parsed = preserveStoredScopeClockDefaults(manifest.configSchema.parse(validatedInput), manifest.scopeClock, cloneJsonRecord(existing?.configJson));
     if (!isRecord(parsed)) {
       throw httpError(400, `Plugin ${descriptor.storage.pluginId} config schema must resolve to an object.`);
     }
@@ -837,7 +841,7 @@ export class ControlCatalogService {
 
   private async allControls(): Promise<ControlDescriptor[]> {
     return dedupeControls([
-      ...this.staticControls,
+      ...this.staticControls.filter((control) => !isDerivedClockControl(control, getPluginManifest)),
       ...await this.installedPackageControls()
     ]).sort(byOrder);
   }
@@ -860,7 +864,7 @@ export class ControlCatalogService {
         }
         seenPlugins.add(installation.pluginId);
         if (officialCatalogPluginIds.has(installation.pluginId)) {
-          controls.push(...officialCatalogControlsForPlugin(installation.pluginId));
+          controls.push(...officialCatalogControlsForPlugin(installation.pluginId).filter((control) => !isDerivedClockControl(control, getOfficialPluginManifest)));
           continue;
         }
         const packageManifest = pluginPackageManifestSchema.safeParse(installation.packageManifestJson);
@@ -870,7 +874,8 @@ export class ControlCatalogService {
         controls.push(...pluginPackageControlDescriptors({
           pluginId: packageManifest.data.pluginId,
           pluginName: packageManifest.data.name,
-          operatorConsole: packageManifest.data.operatorConsole
+          operatorConsole: packageManifest.data.operatorConsole,
+          scopeClock: packageManifest.data.scopeClock
         }));
       }
       return controls;
@@ -1188,4 +1193,9 @@ function httpError(statusCode: number, message: string): Error & { statusCode: n
   const error = new Error(message) as Error & { statusCode: number };
   error.statusCode = statusCode;
   return error;
+}
+
+function isDerivedClockControl(control: ControlDescriptor, manifestFor: (pluginId: string) => PluginManifest | undefined): boolean {
+  return control.storage.kind === 'plugin-scope-config'
+    && (manifestFor(control.storage.pluginId)?.scopeClock?.timezoneConfigPaths.includes(control.storage.path) ?? false);
 }

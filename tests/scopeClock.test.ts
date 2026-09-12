@@ -4,7 +4,7 @@ import type { BotPlugin } from '../src/platform/pluginRuntime/types';
 import type { PrismaClient } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
-import { ScopeClockService, bindScopeClockDefaults, scopeClockMetadataSchema, scopeTimezoneSchema } from '../src/platform/governance/scopes/scopeClock';
+import { ScopeClockService, bindScopeClockDefaults, preserveStoredScopeClockDefaults, scopeClockMetadataSchema, scopeTimezoneSchema } from '../src/platform/governance/scopes/scopeClock';
 import { ScopeManager } from '../src/platform/governance/scopes/scopeManager';
 import { PluginManager } from '../src/platform/pluginRuntime/manager/pluginManager';
 import { validatePluginManifest } from '../src/platform/pluginRuntime/manifest';
@@ -28,7 +28,11 @@ function harness() {
         return { count: 1 };
       })
     },
-    pluginInstance: { findMany: vi.fn(async () => instances) }
+    pluginInstance: {
+      findMany: vi.fn(async () => instances),
+      findUnique: vi.fn(async () => instances[0]),
+      upsert: vi.fn(async ({ update }: any) => { Object.assign(instances[0]!, update); return instances[0]; })
+    }
   } as unknown as PrismaClient;
   return { scopes, instances, db, clocks: new ScopeClockService(db, 'account') };
 }
@@ -89,6 +93,10 @@ describe('scope clock', () => {
     const config = { defaults: { timezone: 'America/New_York' }, event: { timezone: 'Asia/Tokyo' } };
     expect(bindScopeClockDefaults(config, { timezoneConfigPaths: ['defaults.timezone'] }, 'Europe/Lisbon')).toEqual({ defaults: { timezone: 'Europe/Lisbon' }, event: { timezone: 'Asia/Tokyo' } });
     expect(config.defaults.timezone).toBe('America/New_York');
+    const metadata = { timezoneConfigPaths: ['defaults.timezone'] };
+    const bound = bindScopeClockDefaults(config, metadata, 'Europe/Lisbon');
+    expect(preserveStoredScopeClockDefaults(bound, metadata, config)).toEqual(config);
+    expect(preserveStoredScopeClockDefaults(bound, metadata, { event: config.event })).toEqual({ defaults: {}, event: config.event });
     expect(scopeClockMetadataSchema.safeParse({ timezoneConfigPaths: ['__proto__.timezone'] }).success).toBe(false);
     expect(scopeClockMetadataSchema.safeParse({ timezoneConfigPaths: ['zone', 'zone'] }).success).toBe(false);
   });
@@ -166,5 +174,9 @@ describe('scope clock', () => {
     expect(contextual.config.local).toEqual({ zone: 'Asia/Tokyo' });
     expect(contextualBatch).toMatchObject({ kind: 'enabled', config: contextual.config });
     expect((await manager.resolveConfig(manifest.pluginId, 'child')).config.local).toEqual({ zone: 'Europe/Lisbon' });
+    await manager.configure(manifest.pluginId, 'child', { local: { zone: 'Asia/Tokyo' }, value: 8 });
+    expect(instances[0]!.configJson).toEqual({ local: { zone: 'invalid legacy timezone' }, value: 8 });
+    expect((await manager.resolveConfig(manifest.pluginId, 'child')).config).toEqual({ local: { zone: 'Europe/Lisbon' }, value: 8 });
+    await expect(manager.configure(manifest.pluginId, 'child', null)).rejects.toThrow('must be an object');
   });
 });
