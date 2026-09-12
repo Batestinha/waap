@@ -22,10 +22,11 @@ describe('independently bundled plugin SDK', () => {
     const context: CommunityCommandPluginContext = {
       pluginId: bundled.plugin.manifest.pluginId, manifest: bundled.plugin.manifest,
       router: { register: (...args: unknown[]) => { registrations.push(args); }, listCommands: () => [], replaceNamespaceAliasesAtomically: () => {} },
-      i18n: { translator: () => (key: string) => key },
+      i18n: { translator: () => (key: string) => key, translatorForIdentity: async () => (key: string) => key },
       configFor: async () => ({ enabled: false, maxParticipants: 7, creationPolicy: { joinApproval: true } }),
       dataStore: { get: async () => undefined, list: async () => [], set: async () => {}, delete: async () => 0 },
       flowEngine: {
+        registerDefinitionResolver: () => undefined,
         startFlow: async () => { throw new Error('Unexpected flow while subgroup plugin is disabled'); },
         getSessionSnapshot: async () => undefined,
         registerPromptHandler: () => { throw new Error('Unexpected prompt handler while disabled'); }

@@ -2,7 +2,7 @@ import type { PluginCommandContext as HostPluginCommandContext, PluginServiceReg
 import { describe, expect, it, vi } from 'vitest';
 import { PollSelectionRule } from '@prisma/client';
 import type { FlowDefinition } from '../../../../src/adminBot/flows/flowTypes';
-import type { FlowPromptLockHandler, FlowSessionSnapshot } from '../../../../src/adminBot/flows/flowEngine';
+import type { FlowDefinitionResolverRegistration, FlowPromptLockHandler, FlowSessionSnapshot, FlowStartInput } from '../../../../src/adminBot/flows/flowEngine';
 import { CommandRouter } from '../../../../src/adminBot/router/commandRouter';
 import { parseCommand } from '../../../../src/adminBot/router/commandParser';
 import { I18nService } from '../../../../src/platform/i18n';
@@ -38,6 +38,70 @@ const REQUIRED_CREATOR = {
 } as const;
 
 describe('official.community-subgroups', () => {
+  it.each(['create', 'pin'] as const)('resumes a legacy %s draft through a fresh plugin registration', async (kind) => {
+    const previous = createHarness();
+    await previous.run(kind === 'create' ? '/subgroup create' : '/pin', { id: 'command-1', replyTo: { messageId: 'quoted-1' } });
+    const definition = startedDefinition(previous.flowEngine);
+    const key = `${kind === 'create' ? 'community-subgroup-draft' : 'community-subgroup-pin'}:scope-1:flow-1`;
+    const draft = await previous.dataStore.get<Record<string, unknown>>(key);
+    expect(draft).toBeDefined();
+    if (kind === 'pin') {
+      delete draft!.actorIdentityId;
+      delete draft!.promptQuotedMessageId;
+    }
+    const restarted = createHarness();
+    await restarted.dataStore.set(key, draft);
+    const resolver = restarted.flowEngine.registerDefinitionResolver.mock.calls
+      .map(([registration]) => registration).find((registration) => definition.flowType.startsWith(registration.flowTypePrefix))!;
+    const snapshot: FlowSessionSnapshot = {
+      id: 'flow-1', flowType: definition.flowType, status: 'ACTIVE', chatId: 'group@g.us',
+      identityId: 'identity:user@c.us', scopeId: 'scope-1',
+      state: { currentStepId: definition.initialStepId, history: [], data: {} },
+      expiresAt: new Date('2099-01-01T00:00:00Z')
+    };
+    const resolved = await resolver.resolve(snapshot);
+    expect(resolved?.flowType).toBe(definition.flowType);
+    expect(Object.keys(resolved!.steps)).toEqual(Object.keys(definition.steps));
+    expect(restarted.flowEngine.registerPromptHandler).toHaveBeenCalledTimes(1);
+    expect(await restarted.dataStore.get(key)).toEqual(draft);
+  });
+
+  it('rejects draft binding drift without registering an effect handler', async () => {
+    const harness = createHarness();
+    await harness.run('/subgroup create');
+    const definition = startedDefinition(harness.flowEngine);
+    const draft = await harness.dataStore.get<Record<string, unknown>>('community-subgroup-draft:scope-1:flow-1');
+    const restarted = createHarness();
+    await restarted.dataStore.set('community-subgroup-draft:scope-1:flow-1', draft);
+    const resolver = restarted.flowEngine.registerDefinitionResolver.mock.calls[0]![0];
+    const snapshot: FlowSessionSnapshot = {
+      id: 'flow-1', flowType: definition.flowType, status: 'ACTIVE', chatId: 'group@g.us',
+      identityId: 'identity:user@c.us', scopeId: 'scope-1',
+      state: { currentStepId: 'title', history: [], data: {} }, expiresAt: new Date('2099-01-01T00:00:00Z')
+    };
+    for (const changed of [{ scopeId: 'other-scope' }, { identityId: 'other-identity' }, { chatId: 'other@g.us' }, { id: 'other-session' }, { flowType: 'unrelated.flow' }]) {
+      expect(await resolver.resolve({ ...snapshot, ...changed })).toBeUndefined();
+    }
+    expect(restarted.flowEngine.registerPromptHandler).not.toHaveBeenCalled();
+    expect(await resolver.resolve(snapshot)).toBeDefined();
+  });
+
+  it.each(['create', 'pin'] as const)('persists the %s draft before the first prompt and cleans only a failed preparation', async (kind) => {
+    const harness = createHarness();
+    const key = `${kind === 'create' ? 'community-subgroup-draft' : 'community-subgroup-pin'}:scope-1:flow-1`;
+    harness.flowEngine.startFlow.mockImplementationOnce(async (input) => {
+      const session = { id: 'flow-1', flowType: input.definition.flowType } as FlowSessionSnapshot;
+      expect(await harness.dataStore.get(key)).toBeUndefined();
+      await input.onSessionCreated?.(session);
+      expect(await harness.dataStore.get(key)).toMatchObject({ flowSessionId: session.id, flowType: session.flowType });
+      await input.onSessionStartFailed?.(session, new Error('fixture preparation failure'));
+      expect(await harness.dataStore.get(key)).toBeUndefined();
+      return { flowSessionId: session.id };
+    });
+    await harness.run(kind === 'create' ? '/subgroup create' : '/pin', { replyTo: { messageId: 'quoted-1' } });
+    expect(await harness.dataStore.get(key)).toBeUndefined();
+  });
+
   it('declares long timeouts for managed subgroup creation and resumption', () => {
     expect(communitySubgroupsPlugin.manifest.services?.[0]?.methods).toContainEqual(expect.objectContaining({
       name: COMMUNITY_SUBGROUPS_CANDIDATE_METHOD,
@@ -603,7 +667,11 @@ function createHarness(input: {
   const dataStore = new MemoryPluginDataStore();
   const currentMetadata = () => input.metadata ?? defaultChildMetadata();
   const flowEngine = {
-    startFlow: vi.fn(async (_input: { definition: FlowDefinition }) => ({ flowSessionId: 'flow-1' })),
+    startFlow: vi.fn(async (input: FlowStartInput) => {
+      await input.onSessionCreated?.({ id: 'flow-1', flowType: input.definition.flowType } as FlowSessionSnapshot);
+      return { flowSessionId: 'flow-1' };
+    }),
+    registerDefinitionResolver: vi.fn((_registration: FlowDefinitionResolverRegistration) => undefined),
     registerPromptHandler: vi.fn((_purpose: string, _handler: FlowPromptLockHandler) => undefined),
     getSessionSnapshot: vi.fn(async (): Promise<FlowSessionSnapshot | undefined> => undefined)
   };
@@ -655,6 +723,7 @@ function createHarness(input: {
     router,
     dataStore,
     flowEngine,
+    commandContext,
     eventsEnabledFor,
     async run(body: string, messageOverrides: Partial<NormalizedMessage> = {}) {
       const message = normalizedMessage({

@@ -2,6 +2,7 @@ import type { PluginCommandContext } from './command-plugin';
 import type { PluginManifest } from './manifest';
 import type { PluginDataStore } from './data-store';
 import type { PluginFlowEngine } from './flow-engine';
+import type { TranslateFn } from './i18n';
 
 export interface PluginStateContext {
   pluginId?: string | undefined;
@@ -12,6 +13,9 @@ export interface PluginStateContext {
 
 export interface StatefulPluginCommandContext extends PluginCommandContext, PluginStateContext {
   flowEngine: PluginFlowEngine;
+  i18n: PluginCommandContext['i18n'] & {
+    translatorForIdentity(identityId: string, scopeId?: string): Promise<TranslateFn>;
+  };
 }
 
 /** Validate only the capabilities used by a plugin's stateful operations. */

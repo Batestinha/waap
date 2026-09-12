@@ -110,6 +110,7 @@ export type FlowIdentityStartInspection =
 
 /** Durable flow operations supplied by the host, without exposing its database. */
 export interface PluginFlowEngine {
+  registerDefinitionResolver(registration: FlowDefinitionResolverRegistration): void;
   startFlow(input: FlowStartInput): Promise<FlowStartResult>;
   getSessionSnapshot(sessionId: string): Promise<FlowSessionSnapshot | undefined>;
   registerPromptHandler(purpose: string, handler: FlowPromptLockHandler, options?: FlowPromptLockHandlerOptions): void;

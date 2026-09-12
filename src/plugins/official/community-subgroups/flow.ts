@@ -20,8 +20,9 @@ export interface SubgroupFlowAnswers {
 
 export function createSubgroupFlowDefinition(input: {
   t: TranslateFn;
+  flowType?: string | undefined;
 }): FlowDefinition {
-  const flowType = `official.community-subgroups.create.${randomUUID()}`;
+  const flowType = input.flowType ?? `official.community-subgroups.create.${randomUUID()}`;
   return {
     flowType,
     t: input.t,
@@ -96,9 +97,10 @@ export function createSubgroupFlowDefinition(input: {
 
 export function createPinDurationFlowDefinition(input: {
   t: TranslateFn;
+  flowType?: string | undefined;
   promptQuotedMessageId?: string | undefined;
 }): FlowDefinition {
-  const flowType = `official.community-subgroups.pin.${randomUUID()}`;
+  const flowType = input.flowType ?? `official.community-subgroups.pin.${randomUUID()}`;
   return {
     flowType,
     t: input.t,
