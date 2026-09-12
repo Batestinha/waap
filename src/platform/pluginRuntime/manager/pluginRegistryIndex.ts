@@ -1,4 +1,5 @@
 import { scopeClockMetadataSchema } from '../../governance/scopes/scopeClock';
+import { pluginConfigurationMetadataSchema, validatePluginConfigurationMetadata } from '../../../../packages/plugin-sdk/src/configuration';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
@@ -44,6 +45,7 @@ export const registryPluginVersionSchema = z.object({
   coreApiRange: semverRangeSchema,
   dataVersion: z.string().min(1).optional(),
   scopeClock: scopeClockMetadataSchema.optional(),
+  configuration: pluginConfigurationMetadataSchema.optional(),
   source: registrySourceSchema,
   checksumSha256: z.string().regex(/^[a-f0-9]{64}$/i).optional(),
   signature: pluginSignatureSchema.optional(),
@@ -116,6 +118,13 @@ export const registryPluginSchema = z.object({
   networkAccess: z.array(z.string().min(1)).optional(),
   configUiSchema: z.unknown().optional(),
   versions: z.array(registryPluginVersionSchema).min(1)
+}).superRefine((plugin, ctx) => {
+  for (const [index, version] of plugin.versions.entries()) {
+    try { validatePluginConfigurationMetadata({ pluginId: plugin.pluginId, ...version }); } catch (error) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['versions', index, 'configuration'],
+        message: error instanceof Error ? error.message : String(error) });
+    }
+  }
 });
 
 export const pluginRegistryIndexSchema = z.object({

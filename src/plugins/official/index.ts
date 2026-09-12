@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { registerPluginConfigControls } from '../../platform/pluginRuntime/runtime/pluginConfigControls';
 import type { BotPlugin } from '../../platform/pluginRuntime/types';
 import type { PluginRuntimeSource } from '../../platform/pluginRuntime/manager/pluginRuntimeLoader';
 import type { PluginConfigInternalPath } from '../../platform/operatorConsole/controlCatalog/pluginControlCoverage';
@@ -98,6 +99,8 @@ export const BUNDLED_OFFICIAL_PLUGIN_CONTROLS = OFFICIAL_PLUGIN_CONTROLS.filter(
 );
 
 export const OFFICIAL_PLUGIN_INTERNAL_CONFIG_PATHS: PluginConfigInternalPath[] = [];
+
+for (const plugin of OFFICIAL_PLUGINS) registerPluginConfigControls(plugin.manifest, OFFICIAL_PLUGIN_CONTROLS);
 
 function officialPluginSource(plugin: BotPlugin, directory: string): PluginRuntimeSource {
   return {

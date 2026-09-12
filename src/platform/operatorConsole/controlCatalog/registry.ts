@@ -1,3 +1,4 @@
+import { pluginConfigurationPermissionActions } from '../../../../packages/plugin-sdk/src/configuration';
 import { ScopeClockService, bindScopeClockDefaults, preserveStoredScopeClockDefaults } from '../../governance/scopes/scopeClock';
 import { trafficPresetPolicy } from '../trafficPolicy';
 import path from 'node:path';
@@ -12,8 +13,6 @@ import { type AppConfig, loadConfig } from '../../config/runtimeConfig';
 import { GROUP_CONTROL_GOVERNOR_SETTING_KEY, validateRuntimeSettingValue } from '../../config/configModel';
 import { BotSettingsService } from '../../settings';
 import { BUNDLED_OFFICIAL_PLUGIN_CONTROLS, OFFICIAL_CATALOG_PLUGIN_CONTROLS } from '../../../plugins/official';
-import { eventProfilePermission, parseEventsConfig } from '../../../plugins/official/community-events/config';
-import { EVENTS_PLUGIN_ID } from '../../../plugins/official/community-events/manifest';
 import { BUNDLED_PLUGIN_SOURCES, getOfficialPluginManifest, getPluginManifest } from '../../pluginRuntime/registry';
 import type { PluginManifest } from '../../pluginRuntime/manifest';
 import { PluginManager } from '../../pluginRuntime/manager/pluginManager';
@@ -22,7 +21,6 @@ import { pluginPackageManifestSchema } from '../../pluginRuntime/manager/pluginP
 import { PluginRuntimeLoader } from '../../pluginRuntime/manager/pluginRuntimeLoader';
 import { PluginScopeResolver } from '../../pluginRuntime/runtime/pluginScopeResolver';
 import { defaultCommunityAnnouncementGroupWidForScope } from '../../governance/groups/communityAnnouncementDefaults';
-import { PIWIGO_GALLERY_PLUGIN_ID } from '../../../plugins/official/piwigo-gallery/manifest';
 import { OperatorConsoleOperationsService } from '../operationsService';
 import { builtinActions } from './builtinActions';
 import { builtinControls } from './builtinControls';
@@ -46,7 +44,6 @@ const controlPatchSchema = z.object({
   scopeId: z.string().min(1).optional()
 });
 
-const EVENTS_PROFILE_CONTROL_ID = 'plugin.official.community-events.eventProfiles';
 
 interface RuntimeControlContext {
   runtimeBindingId: string;
@@ -59,10 +56,10 @@ interface RuntimeControlContext {
 }
 
 interface ControlCatalogServiceDeps {
-  operations?: Pick<OperatorConsoleOperationsService, 'commandInventory' | 'recoverCommunityEventJobs'> | undefined;
+  operations?: Pick<OperatorConsoleOperationsService, 'commandInventory' | 'runPluginConfigurationAction'> | undefined;
 }
 
-interface EventJobRecoveryState {
+interface ConfigurationActionState {
   rerunRequested: boolean;
 }
 
@@ -84,7 +81,7 @@ export class ControlCatalogService {
   private readonly staticControls: ControlDescriptor[];
   private readonly actions: ActionDescriptor[];
   private readonly operations: ControlCatalogServiceDeps['operations'];
-  private readonly eventJobRecoveryByRuntime = new Map<string, EventJobRecoveryState>();
+  private readonly configurationActionsByRuntime = new Map<string, ConfigurationActionState>();
 
   constructor(
     private readonly config: OperatorConsoleConfig,
@@ -184,7 +181,6 @@ export class ControlCatalogService {
         break;
       case 'plugin-scope-config':
         await this.patchPluginScopeConfig(descriptor, patch, value);
-        await this.syncEventProfilePermissionActions(descriptor.id, value);
         break;
       default:
         throw httpError(400, `Control ${id} is read-only or not directly patchable.`);
@@ -275,21 +271,10 @@ export class ControlCatalogService {
     }
   }
 
-  private async syncEventProfilePermissionActions(controlId: string, value: unknown): Promise<void> {
-    if (controlId !== EVENTS_PROFILE_CONTROL_ID || !Array.isArray(value)) {
-      return;
-    }
-    const config = parseEventsConfig({ eventProfiles: value });
-    for (const profile of config.eventProfiles) {
-      const action = eventProfilePermission(profile);
-      await this.db.permission.upsert({
-        where: { action },
-        create: {
-          action,
-          description: `Allows ${action} for official.community-events.`
-        },
-        update: {}
-      });
+  private async syncConfigurationPermissions(manifest: PluginManifest, config: unknown): Promise<void> {
+    for (const action of pluginConfigurationPermissionActions(manifest.configuration, config)) {
+      await this.db.permission.upsert({ where: { action },
+        create: { action, description: `Allows ${action} for ${manifest.pluginId}.` }, update: {} });
     }
   }
 
@@ -452,7 +437,7 @@ export class ControlCatalogService {
     scopeId: string,
     staticDefaultValue: unknown
   ): Promise<unknown> {
-    if (isPiwigoAnnouncementGroupControl(descriptor)) {
+    if (descriptor.ui.defaultSource === 'community-announcement-group') {
       const defaultGroupWid = await defaultCommunityAnnouncementGroupWidForScope({
         db: this.db,
         runtimeBindingId: runtime.runtimeBindingId,
@@ -728,8 +713,8 @@ export class ControlCatalogService {
           runtimeBindingId: runtime.runtimeBindingId
         }
       ).setEnabled(descriptor.storage.pluginId, scopeId, enabled);
-      if (enabled && descriptor.storage.pluginId === EVENTS_PLUGIN_ID) {
-        this.scheduleCommunityEventJobRecovery(runtime);
+      if (enabled && manifest.configuration?.changedActionId) {
+        this.schedulePluginConfigurationAction(runtime, manifest.pluginId);
       }
       return;
     }
@@ -769,37 +754,39 @@ export class ControlCatalogService {
         configJson: parsed as Prisma.InputJsonObject
       }
     });
-    if (descriptor.storage.pluginId === EVENTS_PLUGIN_ID) {
-      this.scheduleCommunityEventJobRecovery(runtime);
+    await this.syncConfigurationPermissions(manifest, parsed);
+    if (manifest.configuration?.changedActionId) {
+      this.schedulePluginConfigurationAction(runtime, manifest.pluginId);
     }
   }
 
-  private scheduleCommunityEventJobRecovery(runtime: RuntimeControlContext): void {
+  private schedulePluginConfigurationAction(runtime: RuntimeControlContext, pluginId: string): void {
     const operations = this.operations;
     if (!operations) {
       return;
     }
     const runtimeBindingId = runtime.runtimeBindingId;
-    const pending = this.eventJobRecoveryByRuntime.get(runtimeBindingId);
+    const key = `${runtimeBindingId}:${pluginId}`;
+    const pending = this.configurationActionsByRuntime.get(key);
     if (pending) {
       pending.rerunRequested = true;
       return;
     }
-    const state: EventJobRecoveryState = { rerunRequested: false };
-    this.eventJobRecoveryByRuntime.set(runtimeBindingId, state);
+    const state: ConfigurationActionState = { rerunRequested: false };
+    this.configurationActionsByRuntime.set(key, state);
     const recover = async (): Promise<void> => {
       do {
         state.rerunRequested = false;
         try {
-          await operations.recoverCommunityEventJobs(runtimeBindingId);
+          await operations.runPluginConfigurationAction(runtimeBindingId, pluginId);
         } catch {
           // Recovery is best-effort and must not turn an already-persisted config save into a failed request.
         }
       } while (state.rerunRequested);
     };
     void recover().finally(() => {
-      if (this.eventJobRecoveryByRuntime.get(runtimeBindingId) === state) {
-        this.eventJobRecoveryByRuntime.delete(runtimeBindingId);
+      if (this.configurationActionsByRuntime.get(key) === state) {
+        this.configurationActionsByRuntime.delete(key);
       }
     });
   }
@@ -1104,12 +1091,6 @@ function isTopLevelPluginEnablementControl(control: ControlDescriptor): boolean 
   return control.storage.kind === 'plugin-scope-config' &&
     control.storage.path === 'enabled' &&
     control.schema.type === 'boolean';
-}
-
-function isPiwigoAnnouncementGroupControl(control: ControlDescriptor): boolean {
-  return control.storage.kind === 'plugin-scope-config' &&
-    control.storage.pluginId === PIWIGO_GALLERY_PLUGIN_ID &&
-    control.storage.path === 'announcementGroupWid';
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

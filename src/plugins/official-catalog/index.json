@@ -994,7 +994,7 @@
       "versions": [
         {
           "version": "0.15.1",
-          "coreApiRange": "^0.3.1",
+          "coreApiRange": "^0.3.3",
           "dataVersion": "18",
           "source": {
             "kind": "directory",
@@ -1430,8 +1430,9 @@
             ],
             "controls": [
               {
-                "id": "plugin.official.community-events.enabled",
+                "pluginId": "official.community-events",
                 "path": "enabled",
+                "id": "plugin.official.community-events.enabled",
                 "label": "Enabled",
                 "description": "Enable guided event creation in this scope.",
                 "section": "Community Events",
@@ -1440,18 +1441,25 @@
                   "type": "boolean"
                 },
                 "ui": {
-                  "widget": "toggle",
-                  "helpText": "Enable guided event creation in this scope."
+                  "helpText": "Enable guided event creation in this scope.",
+                  "widget": "toggle"
+                },
+                "dangerous": false,
+                "sensitivity": {
+                  "sensitive": false,
+                  "redact": "none"
                 },
                 "relatedCommandIds": [
                   "/event new",
                   "/event edit",
                   "/event status"
-                ]
+                ],
+                "relatedActionIds": []
               },
               {
-                "id": "plugin.official.community-events.timezone",
+                "pluginId": "official.community-events",
                 "path": "timezone",
+                "id": "plugin.official.community-events.timezone",
                 "label": "Timezone",
                 "description": "IANA timezone used when combining event date and time answers.",
                 "section": "Community Events",
@@ -1461,18 +1469,25 @@
                   "format": "timezone"
                 },
                 "ui": {
-                  "widget": "select",
-                  "helpText": "IANA timezone used when combining event date and time answers."
+                  "helpText": "IANA timezone used when combining event date and time answers.",
+                  "widget": "select"
+                },
+                "dangerous": false,
+                "sensitivity": {
+                  "sensitive": false,
+                  "redact": "none"
                 },
                 "relatedCommandIds": [
                   "/event new",
                   "/event edit",
                   "/event status"
-                ]
+                ],
+                "relatedActionIds": []
               },
               {
-                "id": "plugin.official.community-events.subgroupSuggestionConversion.policy",
+                "pluginId": "official.community-events",
                 "path": "subgroupSuggestionConversion.policy",
+                "id": "plugin.official.community-events.subgroupSuggestionConversion.policy",
                 "label": "Subgroup suggestion conversion",
                 "description": "Choose whether eligible WhatsApp community subgroup suggestions are ignored or automatically converted into fresh blank event-creation flows. Suggested group titles are discarded and never used as event prefill.",
                 "section": "Community Events",
@@ -1491,6 +1506,7 @@
                   ]
                 },
                 "ui": {
+                  "helpText": "Choose whether eligible WhatsApp community subgroup suggestions are ignored or automatically converted into fresh blank event-creation flows. Suggested group titles are discarded and never used as event prefill.",
                   "widget": "segmented",
                   "options": [
                     {
@@ -1501,23 +1517,28 @@
                       "value": "auto_convert",
                       "label": "Automatically convert"
                     }
-                  ],
-                  "helpText": "Choose whether eligible WhatsApp community subgroup suggestions are ignored or automatically converted into fresh blank event-creation flows. Suggested group titles are discarded and never used as event prefill."
+                  ]
                 },
                 "dangerous": true,
                 "confirmation": {
                   "required": true,
                   "message": "Automatically converting subgroup suggestions starts a fresh blank event-creation flow and then rejects the native WhatsApp suggestion. The suggested group title is discarded."
                 },
+                "sensitivity": {
+                  "sensitive": false,
+                  "redact": "none"
+                },
                 "relatedCommandIds": [
                   "/event new",
                   "/event edit",
                   "/event status"
-                ]
+                ],
+                "relatedActionIds": []
               },
               {
-                "id": "plugin.official.community-events.subgroupSuggestionConversion.preFlowNotice.enabled",
+                "pluginId": "official.community-events",
                 "path": "subgroupSuggestionConversion.preFlowNotice.enabled",
+                "id": "plugin.official.community-events.subgroupSuggestionConversion.preFlowNotice.enabled",
                 "label": "Suggestion refusal notice",
                 "description": "Send a private explanation to the suggestion creator immediately before the fresh event-creation flow prompt.",
                 "section": "Community Events",
@@ -1526,31 +1547,39 @@
                   "type": "boolean"
                 },
                 "ui": {
-                  "widget": "toggle",
-                  "helpText": "Send a private explanation to the suggestion creator immediately before the fresh event-creation flow prompt."
+                  "helpText": "Send a private explanation to the suggestion creator immediately before the fresh event-creation flow prompt.",
+                  "widget": "toggle"
+                },
+                "dangerous": false,
+                "sensitivity": {
+                  "sensitive": false,
+                  "redact": "none"
                 },
                 "relatedCommandIds": [
                   "/event new",
                   "/event edit",
                   "/event status"
-                ]
+                ],
+                "relatedActionIds": []
               },
               {
-                "id": "plugin.official.community-events.subgroupSuggestionConversion.preFlowNotice.template",
+                "pluginId": "official.community-events",
                 "path": "subgroupSuggestionConversion.preFlowNotice.template",
+                "id": "plugin.official.community-events.subgroupSuggestionConversion.preFlowNotice.template",
                 "label": "Suggestion refusal notice text",
                 "description": "Private text sent when an eligible native subgroup suggestion is detected, immediately before event setup. The exact suggestion is rejected only after initial flow delivery succeeds; suggested titles and other suggestion metadata are not available as template variables.",
                 "section": "Community Events",
                 "order": 50,
                 "schema": {
                   "type": "string",
-                  "max": 1000,
-                  "required": true
+                  "required": true,
+                  "max": 1000
                 },
                 "ui": {
+                  "helpText": "Private text sent when an eligible native subgroup suggestion is detected, immediately before event setup. The exact suggestion is rejected only after initial flow delivery succeeds; suggested titles and other suggestion metadata are not available as template variables.",
                   "widget": "text",
-                  "placeholder": "Event groups are created through guided event setup, so this community group suggestion will be declined. Let’s create the event now.",
                   "multiline": true,
+                  "placeholder": "Event groups are created through guided event setup, so this community group suggestion will be declined. Let’s create the event now.",
                   "templateDialect": "conditional-presence-v1",
                   "templateActivation": "when-used",
                   "templateVariables": [
@@ -1567,18 +1596,24 @@
                       "sampleValue": "Diogo Batista"
                     }
                   ],
-                  "templateEmptyResult": "suppress",
-                  "helpText": "Private text sent when an eligible native subgroup suggestion is detected, immediately before event setup. The exact suggestion is rejected only after initial flow delivery succeeds; suggested titles and other suggestion metadata are not available as template variables."
+                  "templateEmptyResult": "suppress"
+                },
+                "dangerous": false,
+                "sensitivity": {
+                  "sensitive": false,
+                  "redact": "none"
                 },
                 "relatedCommandIds": [
                   "/event new",
                   "/event edit",
                   "/event status"
-                ]
+                ],
+                "relatedActionIds": []
               },
               {
-                "id": "plugin.official.community-events.eventProfiles",
+                "pluginId": "official.community-events",
                 "path": "eventProfiles",
+                "id": "plugin.official.community-events.eventProfiles",
                 "label": "Event profiles",
                 "description": "Event profile definitions, canonical locations, calendars, and event forecast delivery managed by the event profile builder.",
                 "section": "Community Events",
@@ -1590,6 +1625,7 @@
                   }
                 },
                 "ui": {
+                  "helpText": "Event profile definitions, canonical locations, calendars, and event forecast delivery managed by the event profile builder.",
                   "widget": "builder",
                   "builderId": "official.community-events.event-profiles.v1",
                   "builderEndpoints": {
@@ -1598,18 +1634,24 @@
                     "calendarState": "/api/v1/plugins/official.community-events/calendar/:scopeId/:calendarId",
                     "publish": "/api/v1/plugins/official.community-events/calendar/:scopeId/:calendarId/publish",
                     "rotateToken": "/api/v1/plugins/official.community-events/calendar/:scopeId/:calendarId/token"
-                  },
-                  "helpText": "Event profile definitions, canonical locations, calendars, and event forecast delivery managed by the event profile builder."
+                  }
+                },
+                "dangerous": false,
+                "sensitivity": {
+                  "sensitive": false,
+                  "redact": "none"
                 },
                 "relatedCommandIds": [
                   "/event new",
                   "/event edit",
                   "/event status"
-                ]
+                ],
+                "relatedActionIds": []
               },
               {
-                "id": "plugin.official.community-events.calendars",
+                "pluginId": "official.community-events",
                 "path": "calendars",
+                "id": "plugin.official.community-events.calendars",
                 "label": "Event calendars",
                 "description": "Reusable calendar export resources managed by the event profile builder.",
                 "section": "Community Events",
@@ -1621,20 +1663,27 @@
                   }
                 },
                 "ui": {
+                  "helpText": "Reusable calendar export resources managed by the event profile builder.",
                   "widget": "builder",
                   "builderId": "official.community-events.event-profiles.v1",
-                  "hideWhenBuilderMounted": true,
-                  "helpText": "Reusable calendar export resources managed by the event profile builder."
+                  "hideWhenBuilderMounted": true
+                },
+                "dangerous": false,
+                "sensitivity": {
+                  "sensitive": false,
+                  "redact": "none"
                 },
                 "relatedCommandIds": [
                   "/event new",
                   "/event edit",
                   "/event status"
-                ]
+                ],
+                "relatedActionIds": []
               },
               {
-                "id": "plugin.official.community-events.adoption",
+                "pluginId": "official.community-events",
                 "path": "adoption",
+                "id": "plugin.official.community-events.adoption",
                 "label": "Adopt existing event",
                 "description": "Adopt an existing WhatsApp poll or event group into official.community-events lifecycle management.",
                 "section": "Community Events",
@@ -1644,24 +1693,31 @@
                   "properties": {}
                 },
                 "ui": {
+                  "helpText": "Adopt an existing WhatsApp poll or event group into official.community-events lifecycle management.",
                   "widget": "builder",
                   "builderId": "official.community-events.adoption.v1",
                   "builderEndpoints": {
                     "options": "/api/v1/plugins/official.community-events/adoptions/:scopeId/options",
                     "adopt": "/api/v1/plugins/official.community-events/adoptions"
                   },
-                  "hideWhenBuilderMounted": true,
-                  "helpText": "Adopt an existing WhatsApp poll or event group into official.community-events lifecycle management."
+                  "hideWhenBuilderMounted": true
+                },
+                "dangerous": false,
+                "sensitivity": {
+                  "sensitive": false,
+                  "redact": "none"
                 },
                 "relatedCommandIds": [
                   "/event new",
                   "/event edit",
                   "/event status"
-                ]
+                ],
+                "relatedActionIds": []
               },
               {
-                "id": "plugin.official.community-events.cleanup.retryDelaysMinutes",
+                "pluginId": "official.community-events",
                 "path": "cleanup.retryDelaysMinutes",
+                "id": "plugin.official.community-events.cleanup.retryDelaysMinutes",
                 "label": "Cleanup retry delays",
                 "description": "Retry delays, in minutes, for subgroup transcript capture or deletion failures.",
                 "section": "Community Events",
@@ -1673,18 +1729,25 @@
                   }
                 },
                 "ui": {
-                  "widget": "number",
-                  "helpText": "Retry delays, in minutes, for subgroup transcript capture or deletion failures."
+                  "helpText": "Retry delays, in minutes, for subgroup transcript capture or deletion failures.",
+                  "widget": "number"
+                },
+                "dangerous": false,
+                "sensitivity": {
+                  "sensitive": false,
+                  "redact": "none"
                 },
                 "relatedCommandIds": [
                   "/event new",
                   "/event edit",
                   "/event status"
-                ]
+                ],
+                "relatedActionIds": []
               },
               {
-                "id": "plugin.official.community-events.cleanup.lastFailureMessage",
+                "pluginId": "official.community-events",
                 "path": "cleanup.lastFailureMessage",
+                "id": "plugin.official.community-events.cleanup.lastFailureMessage",
                 "label": "Cleanup failure",
                 "description": "Most recent subgroup transcript capture or deletion failure.",
                 "section": "Community Events",
@@ -1693,18 +1756,25 @@
                   "type": "string"
                 },
                 "ui": {
-                  "widget": "text",
-                  "helpText": "Most recent subgroup transcript capture or deletion failure."
+                  "helpText": "Most recent subgroup transcript capture or deletion failure.",
+                  "widget": "text"
+                },
+                "dangerous": false,
+                "sensitivity": {
+                  "sensitive": false,
+                  "redact": "none"
                 },
                 "relatedCommandIds": [
                   "/event new",
                   "/event edit",
                   "/event status"
-                ]
+                ],
+                "relatedActionIds": []
               },
               {
-                "id": "plugin.official.community-events.cleanup.lastFailureAt",
+                "pluginId": "official.community-events",
                 "path": "cleanup.lastFailureAt",
+                "id": "plugin.official.community-events.cleanup.lastFailureAt",
                 "label": "Cleanup failure time",
                 "description": "ISO timestamp for the most recent subgroup cleanup failure.",
                 "section": "Community Events",
@@ -1713,14 +1783,20 @@
                   "type": "string"
                 },
                 "ui": {
-                  "widget": "text",
-                  "helpText": "ISO timestamp for the most recent subgroup cleanup failure."
+                  "helpText": "ISO timestamp for the most recent subgroup cleanup failure.",
+                  "widget": "text"
+                },
+                "dangerous": false,
+                "sensitivity": {
+                  "sensitive": false,
+                  "redact": "none"
                 },
                 "relatedCommandIds": [
                   "/event new",
                   "/event edit",
                   "/event status"
-                ]
+                ],
+                "relatedActionIds": []
               }
             ],
             "internalConfigPaths": []
@@ -2058,7 +2134,20 @@
               "scope": "account",
               "timeoutMs": 120000
             }
-          ]
+          ],
+          "configuration": {
+            "changedActionId": "official.community-events.recoverJobs",
+            "permissionDeclarations": [
+              {
+                "arrayPath": "eventProfiles",
+                "prefix": "events.create.",
+                "valuePaths": [
+                  "permissionSuffix",
+                  "id"
+                ]
+              }
+            ]
+          }
         }
       ]
     },
@@ -2075,8 +2164,8 @@
       ],
       "versions": [
         {
-          "version": "0.17.2",
-          "coreApiRange": "^0.3.0",
+          "version": "0.17.3",
+          "coreApiRange": "^0.3.3",
           "source": {
             "kind": "directory",
             "uri": "file:///app/src/plugins/official-catalog/piwigo-gallery"
@@ -2191,8 +2280,9 @@
             ],
             "controls": [
               {
-                "id": "plugin.official.piwigo-gallery.enabled",
+                "pluginId": "official.piwigo-gallery",
                 "path": "enabled",
+                "id": "plugin.official.piwigo-gallery.enabled",
                 "label": "Enabled",
                 "description": "Enable Piwigo gallery uploads in this scope.",
                 "section": "Piwigo Gallery",
@@ -2201,13 +2291,25 @@
                   "type": "boolean"
                 },
                 "ui": {
-                  "widget": "toggle",
-                  "helpText": "Enable Piwigo gallery uploads in this scope."
-                }
+                  "helpText": "Enable Piwigo gallery uploads in this scope.",
+                  "widget": "toggle"
+                },
+                "dangerous": false,
+                "sensitivity": {
+                  "sensitive": false,
+                  "redact": "none"
+                },
+                "relatedCommandIds": [
+                  "/gallery status",
+                  "/gallery configure",
+                  "/gallery upload"
+                ],
+                "relatedActionIds": []
               },
               {
-                "id": "plugin.official.piwigo-gallery.access.allowScopeMemberUploads",
+                "pluginId": "official.piwigo-gallery",
                 "path": "access.allowScopeMemberUploads",
+                "id": "plugin.official.piwigo-gallery.access.allowScopeMemberUploads",
                 "label": "Gallery upload access",
                 "description": "Manage who may upload to the Piwigo gallery in this scope.",
                 "section": "Piwigo Gallery",
@@ -2216,14 +2318,26 @@
                   "type": "boolean"
                 },
                 "ui": {
+                  "helpText": "Manage who may upload to the Piwigo gallery in this scope.",
                   "widget": "builder",
-                  "builderId": "official.piwigo-gallery.access.v1",
-                  "helpText": "Manage who may upload to the Piwigo gallery in this scope."
-                }
+                  "builderId": "official.piwigo-gallery.access.v1"
+                },
+                "dangerous": false,
+                "sensitivity": {
+                  "sensitive": false,
+                  "redact": "none"
+                },
+                "relatedCommandIds": [
+                  "/gallery status",
+                  "/gallery configure",
+                  "/gallery upload"
+                ],
+                "relatedActionIds": []
               },
               {
-                "id": "plugin.official.piwigo-gallery.autoFinalizeMinutes",
+                "pluginId": "official.piwigo-gallery",
                 "path": "autoFinalizeMinutes",
+                "id": "plugin.official.piwigo-gallery.autoFinalizeMinutes",
                 "label": "Auto-finalize minutes",
                 "description": "Minutes after the last accepted document before a gallery upload is finalized automatically.",
                 "section": "Piwigo Gallery",
@@ -2234,13 +2348,25 @@
                   "max": 1440
                 },
                 "ui": {
-                  "widget": "number",
-                  "helpText": "Minutes after the last accepted document before a gallery upload is finalized automatically."
-                }
+                  "helpText": "Minutes after the last accepted document before a gallery upload is finalized automatically.",
+                  "widget": "number"
+                },
+                "dangerous": false,
+                "sensitivity": {
+                  "sensitive": false,
+                  "redact": "none"
+                },
+                "relatedCommandIds": [
+                  "/gallery status",
+                  "/gallery configure",
+                  "/gallery upload"
+                ],
+                "relatedActionIds": []
               },
               {
-                "id": "plugin.official.piwigo-gallery.maxFileBytes",
+                "pluginId": "official.piwigo-gallery",
                 "path": "maxFileBytes",
+                "id": "plugin.official.piwigo-gallery.maxFileBytes",
                 "label": "Max file size",
                 "description": "Optional WhatsApp document size cap for gallery uploads. Set 0 for no plugin-specific limit.",
                 "section": "Piwigo Gallery",
@@ -2252,13 +2378,25 @@
                   "max": 26843545600
                 },
                 "ui": {
-                  "widget": "number",
-                  "helpText": "Set 0 to rely on WhatsApp, available storage, and the gallery server without an additional plugin cap."
-                }
+                  "helpText": "Set 0 to rely on WhatsApp, available storage, and the gallery server without an additional plugin cap.",
+                  "widget": "number"
+                },
+                "dangerous": false,
+                "sensitivity": {
+                  "sensitive": false,
+                  "redact": "none"
+                },
+                "relatedCommandIds": [
+                  "/gallery status",
+                  "/gallery configure",
+                  "/gallery upload"
+                ],
+                "relatedActionIds": []
               },
               {
-                "id": "plugin.official.piwigo-gallery.mediaDumpDocumentsHint",
+                "pluginId": "official.piwigo-gallery",
                 "path": "mediaDumpDocumentsHint",
+                "id": "plugin.official.piwigo-gallery.mediaDumpDocumentsHint",
                 "label": "Media dump hint",
                 "description": "Optional quote-reply text sent when WhatsApp photos/videos arrive as a media dump.",
                 "section": "Piwigo Gallery",
@@ -2268,8 +2406,8 @@
                   "max": 500
                 },
                 "ui": {
-                  "widget": "text",
                   "helpText": "Custom WhatsApp reply for media-dump albums. Leave empty to use the default localized message: If you send those files as documents instead of as media (preserves quality), I can upload them directly to the gallery for you.",
+                  "widget": "text",
                   "placeholder": "If you send those files as documents instead of as media (preserves quality), I can upload them directly to the gallery for you.",
                   "multiline": true,
                   "templateDialect": "conditional-presence-v1",
@@ -2299,11 +2437,23 @@
                     }
                   ],
                   "templateEmptyResult": "suppress"
-                }
+                },
+                "dangerous": false,
+                "sensitivity": {
+                  "sensitive": false,
+                  "redact": "none"
+                },
+                "relatedCommandIds": [
+                  "/gallery status",
+                  "/gallery configure",
+                  "/gallery upload"
+                ],
+                "relatedActionIds": []
               },
               {
-                "id": "plugin.official.piwigo-gallery.newAlbumAnnouncementsEnabled",
+                "pluginId": "official.piwigo-gallery",
                 "path": "newAlbumAnnouncementsEnabled",
+                "id": "plugin.official.piwigo-gallery.newAlbumAnnouncementsEnabled",
                 "label": "New album announcements",
                 "description": "Announce newly populated Piwigo albums to a WhatsApp group.",
                 "section": "Piwigo Gallery",
@@ -2312,13 +2462,25 @@
                   "type": "boolean"
                 },
                 "ui": {
-                  "widget": "toggle",
-                  "helpText": "Announce newly populated Piwigo albums to a WhatsApp group."
-                }
+                  "helpText": "Announce newly populated Piwigo albums to a WhatsApp group.",
+                  "widget": "toggle"
+                },
+                "dangerous": false,
+                "sensitivity": {
+                  "sensitive": false,
+                  "redact": "none"
+                },
+                "relatedCommandIds": [
+                  "/gallery status",
+                  "/gallery configure",
+                  "/gallery upload"
+                ],
+                "relatedActionIds": []
               },
               {
-                "id": "plugin.official.piwigo-gallery.announcementGroupWid",
+                "pluginId": "official.piwigo-gallery",
                 "path": "announcementGroupWid",
+                "id": "plugin.official.piwigo-gallery.announcementGroupWid",
                 "label": "Announcement group",
                 "description": "WhatsApp group JID inside this scope where new album announcements are sent.",
                 "section": "Piwigo Gallery",
@@ -2327,15 +2489,58 @@
                   "type": "string"
                 },
                 "ui": {
+                  "helpText": "WhatsApp group inside this scope that receives new-album announcements. Community scopes default to their WhatsApp announcement group when one is known.",
                   "widget": "entity-picker",
                   "label": "Group",
-                  "helpText": "WhatsApp group inside this scope that receives new-album announcements. Community scopes default to their WhatsApp announcement group when one is known.",
-                  "placeholder": "Select announcement group"
-                }
+                  "placeholder": "Select announcement group",
+                  "defaultSource": "community-announcement-group"
+                },
+                "dangerous": false,
+                "sensitivity": {
+                  "sensitive": false,
+                  "redact": "none"
+                },
+                "relatedCommandIds": [
+                  "/gallery status",
+                  "/gallery configure",
+                  "/gallery upload"
+                ],
+                "relatedActionIds": []
               },
               {
-                "id": "plugin.official.piwigo-gallery.newAlbumAnnouncementTemplate",
+                "pluginId": "official.piwigo-gallery",
+                "path": "newAlbumAnnouncementDelayMinutes",
+                "id": "plugin.official.piwigo-gallery.newAlbumAnnouncementDelayMinutes",
+                "label": "Announcement delay minutes",
+                "description": "Minutes after Piwigo reports a new album upload before the WhatsApp album announcement is sent.",
+                "section": "Piwigo Gallery",
+                "order": 100,
+                "schema": {
+                  "type": "number",
+                  "unit": "minutes",
+                  "min": 1,
+                  "max": 1440
+                },
+                "ui": {
+                  "helpText": "Minutes after Piwigo reports a new album upload before the WhatsApp album announcement is sent.",
+                  "widget": "number"
+                },
+                "dangerous": false,
+                "sensitivity": {
+                  "sensitive": false,
+                  "redact": "none"
+                },
+                "relatedCommandIds": [
+                  "/gallery status",
+                  "/gallery configure",
+                  "/gallery upload"
+                ],
+                "relatedActionIds": []
+              },
+              {
+                "pluginId": "official.piwigo-gallery",
                 "path": "newAlbumAnnouncementTemplate",
+                "id": "plugin.official.piwigo-gallery.newAlbumAnnouncementTemplate",
                 "label": "Announcement text",
                 "description": "Optional WhatsApp caption template for a new album announcement.",
                 "section": "Piwigo Gallery",
@@ -2345,9 +2550,9 @@
                   "max": 500
                 },
                 "ui": {
+                  "helpText": "Use {album}, {site}, and {user}. Leave empty to use the localized message for the scope.",
                   "widget": "text",
                   "label": "Announcement template",
-                  "helpText": "Use {album}, {site}, and {user}. Leave empty to use the localized message for the scope.",
                   "placeholder": "New album {album} added to {site} by {user}.",
                   "multiline": true,
                   "templateDialect": "conditional-presence-v1",
@@ -2387,25 +2592,18 @@
                     }
                   ],
                   "templateEmptyResult": "suppress"
-                }
-              },
-              {
-                "id": "plugin.official.piwigo-gallery.newAlbumAnnouncementDelayMinutes",
-                "path": "newAlbumAnnouncementDelayMinutes",
-                "label": "Announcement delay minutes",
-                "description": "Minutes after Piwigo reports a new album upload before the WhatsApp album announcement is sent.",
-                "section": "Piwigo Gallery",
-                "order": 100,
-                "schema": {
-                  "type": "number",
-                  "min": 1,
-                  "max": 1440,
-                  "unit": "minutes"
                 },
-                "ui": {
-                  "widget": "number",
-                  "helpText": "Minutes after Piwigo reports a new album upload before the WhatsApp album announcement is sent."
-                }
+                "dangerous": false,
+                "sensitivity": {
+                  "sensitive": false,
+                  "redact": "none"
+                },
+                "relatedCommandIds": [
+                  "/gallery status",
+                  "/gallery configure",
+                  "/gallery upload"
+                ],
+                "relatedActionIds": []
               }
             ],
             "internalConfigPaths": []

@@ -38,19 +38,19 @@ import {
   type OfficialEventsSortOrder
 } from './officialEventsListState';
 import {
-  EventConditionalTextConfigurationError,
-  renderEventConditionalText,
-  renderEventTemplateText,
-  validateEventConditionalText,
-  validateEventTemplateText
-} from '../../../../../plugins/official/community-events/template';
-import { renderSendGroupHistoryIntroText } from '../../../../../plugins/official/send-group-history/introText';
+  ConditionalTextConfigurationError as EventConditionalTextConfigurationError,
+  renderCheckedConditionalText as renderEventConditionalText,
+  renderConditionalTemplate as renderEventTemplateText,
+  validateConditionalTemplateIfActive as validateEventConditionalText,
+  validateConditionalTemplate as validateEventTemplateText,
+  renderOptionalNameTemplate
+} from '../../../../../../packages/plugin-sdk/src/templates';
 import { eventTemplatePreviewScenario, eventTemplatePreviewValues, renderEventsTemplatePreview } from './eventsTemplatePreview';
 import {
-  EVENT_SPAN_CONDITION_VARIABLES,
-  EVENT_SPAN_TEMPLATE_TOKENS,
-  EVENT_SPAN_TEMPLATE_VARIABLES
-} from '../../../../../plugins/official/community-events/templateVariables';
+  DATE_SPAN_CONDITION_VARIABLES as EVENT_SPAN_CONDITION_VARIABLES,
+  DATE_SPAN_TEMPLATE_TOKENS as EVENT_SPAN_TEMPLATE_TOKENS,
+  DATE_SPAN_TEMPLATE_VARIABLES as EVENT_SPAN_TEMPLATE_VARIABLES
+} from '../../../../../../packages/plugin-sdk/src/date-template';
 
 const EVENT_CREATE_PERMISSION_PREFIX = 'events.create.';
 const EventTemplateLocaleContext = createContext('en');
@@ -5184,10 +5184,10 @@ function renderSendGroupHistoryIntroPreview(template: string, groups: JsonRecord
     .map((group) => stringValue(group.displayName))
     .find(Boolean) ?? 'Group name';
   try {
-    return `Preview: ${renderSendGroupHistoryIntroText({
+    return `Preview: ${renderOptionalNameTemplate({
       source: template,
-      groupDisplayName: groups.some((group) => stringValue(group.displayName)) ? groupDisplayName : undefined,
-      chatId: 'group@g.us'
+      name: groups.some((group) => stringValue(group.displayName)) ? groupDisplayName : undefined,
+      referenceId: 'group@g.us', nameToken: 'groupDisplayName', presenceToken: 'hasGroupDisplayName'
     }) || 'No output'}`;
   } catch {
     return 'Preview unavailable until the template is valid';

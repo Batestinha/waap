@@ -49,7 +49,11 @@ export const eventsManifest: PluginManifest = {
   pluginId: EVENTS_PLUGIN_ID,
   kind: 'managed_group',
   version: '0.15.1',
-  coreApiRange: '^0.3.1',
+  coreApiRange: '^0.3.3',
+  configuration: {
+    changedActionId: 'official.community-events.recoverJobs',
+    permissionDeclarations: [{ arrayPath: 'eventProfiles', prefix: 'events.create.', valuePaths: ['permissionSuffix', 'id'] }]
+  },
   messageNamespace: 'official.community-events',
   descriptionKey: 'official.community-events.description',
   defaultMessages: eventsMessages,

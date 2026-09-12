@@ -1,3 +1,4 @@
+import { pluginConfigurationMetadataSchema, validatePluginConfigurationMetadata } from '../../../../packages/plugin-sdk/src/configuration';
 import { scopeClockMetadataSchema } from '../../governance/scopes/scopeClock';
 import { constants as fsConstants } from 'node:fs';
 import { access, lstat, readFile, realpath } from 'node:fs/promises';
@@ -271,6 +272,7 @@ export const pluginPackageManifestSchema = z.object({
   ownedData: z.array(pluginOwnedDataDeclarationSchema).default([]),
   dataVersion: z.string().min(1).optional(),
   scopeClock: scopeClockMetadataSchema.optional(),
+  configuration: pluginConfigurationMetadataSchema.optional(),
   assistant: pluginAssistantMetadataSchema.optional(),
   help: pluginHelpMetadataSchema.optional(),
   operatorConsole: pluginOperatorConsoleMetadataSchema.default({
@@ -280,6 +282,9 @@ export const pluginPackageManifestSchema = z.object({
     internalConfigPaths: []
   })
 }).superRefine((manifest, ctx) => {
+  try { validatePluginConfigurationMetadata(manifest); } catch (error) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['configuration'], message: error instanceof Error ? error.message : String(error) });
+  }
   if (manifest.backgroundJobAvailability === 'installed') {
     if (manifest.backgroundJobs.length === 0) {
       ctx.addIssue({
@@ -467,6 +472,7 @@ export function packageManifestToStoredManifest(packageManifest: PluginPackageMa
     ownedData: packageManifest.ownedData,
     dataVersion: packageManifest.dataVersion,
     scopeClock: packageManifest.scopeClock,
+    configuration: packageManifest.configuration,
     assistant: packageManifest.assistant,
     help: packageManifest.help,
     operatorConsole: packageManifest.operatorConsole
@@ -524,6 +530,7 @@ export function assertRuntimeManifestMatchesPackage(
   compareJson('ownedData', runtimeManifest.ownedData ?? [], packageManifest.ownedData);
   compareField('dataVersion', runtimeManifest.dataVersion ?? '', packageManifest.dataVersion ?? '');
   compareJson('scopeClock', runtimeManifest.scopeClock ?? null, packageManifest.scopeClock ?? null);
+  compareJson('configuration', runtimeManifest.configuration ? pluginConfigurationMetadataSchema.parse(runtimeManifest.configuration) : null, packageManifest.configuration ?? null);
   compareJson('assistant', runtimeManifest.assistant ?? null, packageManifest.assistant ?? null);
   compareJson('help', runtimeManifest.help ?? null, packageManifest.help ?? null);
 }

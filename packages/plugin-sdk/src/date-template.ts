@@ -53,3 +53,26 @@ export function dateSpanTemplateValues(input: {
     } : {})
   };
 }
+
+export const DATE_SPAN_TEMPLATE_VARIABLES = [
+  { token: 'spanKind', label: 'Duration type' },
+  { token: 'endsAt', label: 'End date and time' },
+  { token: 'endDate', label: 'End date' },
+  { token: 'endTime', label: 'End time' },
+  { token: 'endWeekday', label: 'End weekday' },
+  { token: 'endDd', label: 'End day' },
+  { token: 'endMm', label: 'End month' },
+  { token: 'endYy', label: 'End 2-digit year' },
+  { token: 'endYyyy', label: 'End year' },
+  { token: 'endHour', label: 'End hour' },
+  { token: 'endMinute', label: 'End minute' }
+];
+
+export const DATE_SPAN_CONDITION_VARIABLES = [
+  { token: 'isMultiDay', label: 'More than one day', sampleValue: 'true' }
+];
+
+export const DATE_SPAN_TEMPLATE_TOKENS = [
+  ...DATE_SPAN_TEMPLATE_VARIABLES,
+  ...DATE_SPAN_CONDITION_VARIABLES
+].map((variable) => variable.token);

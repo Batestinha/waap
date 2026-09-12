@@ -96,6 +96,7 @@ const operatorConsoleUiHintSchema = z.object({
   builderEndpoints: z.record(z.string().min(1), z.string().min(1)).optional(),
   hideWhenBuilderMounted: z.boolean().optional(),
   dynamicOptions: operatorConsoleDynamicOptionsHintSchema.optional(),
+  defaultSource: z.literal('community-announcement-group').optional(),
   templateVariables: z.array(z.object({
     token: z.string().regex(/^[A-Za-z][A-Za-z0-9_-]*$/),
     label: z.string().min(1),

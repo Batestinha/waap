@@ -1,3 +1,4 @@
+import { validatePluginConfigurationMetadata } from '../../../packages/plugin-sdk/src/configuration';
 import { scopeTimezoneSchema } from '../governance/scopes/scopeClock';
 import type { Dirent } from 'node:fs';
 import {
@@ -1528,12 +1529,8 @@ export class OperatorConsoleOperationsService {
   async enablePluginScope(input: { pluginId: string; scopeId: string; runtimeBindingId?: string | undefined }) {
     const context = await this.resolveRuntimeContext(input);
     const result = await this.pluginStore.enable(input.pluginId, input.scopeId, context);
-    if (input.pluginId === EVENTS_PLUGIN_ID) {
-      return {
-        ...result,
-        eventJobRecovery: await this.recoverCommunityEventJobs(context.runtimeBindingId)
-      };
-    }
+    const configurationEffect = await this.runPluginConfigurationAction(context.runtimeBindingId, input.pluginId);
+    if (configurationEffect !== undefined) return { ...result, configurationEffect };
     if (input.pluginId !== SEND_GROUP_HISTORY_PLUGIN_ID) {
       return result;
     }
@@ -1572,19 +1569,19 @@ export class OperatorConsoleOperationsService {
   async configurePluginScope(input: { pluginId: string; scopeId: string; config?: unknown; runtimeBindingId?: string | undefined }) {
     const context = await this.resolveRuntimeContext(input);
     const result = await this.pluginStore.configure(input.pluginId, input.scopeId, input.config ?? {}, context);
-    if (input.pluginId !== EVENTS_PLUGIN_ID) {
-      return result;
-    }
-    return {
-      ...result,
-      eventJobRecovery: await this.recoverCommunityEventJobs(context.runtimeBindingId)
-    };
+    const configurationEffect = await this.runPluginConfigurationAction(context.runtimeBindingId, input.pluginId);
+    return configurationEffect === undefined ? result : { ...result, configurationEffect };
   }
 
-  async recoverCommunityEventJobs(runtimeBindingId: string): Promise<unknown> {
+  async runPluginConfigurationAction(runtimeBindingId: string, pluginId: string): Promise<unknown> {
     try {
+      const context = await this.resolveRuntimeContext({ runtimeBindingId });
+      const manager = await this.pluginStore.createPluginManager(context);
+      const manifest = manager.listManifests().find(candidate => candidate.pluginId === pluginId);
+      if (!manifest?.configuration?.changedActionId) return undefined;
+      validatePluginConfigurationMetadata(manifest);
       return await this.executeRuntimeBridgeActionForBinding(
-        'official.community-events.recoverJobs',
+        manifest.configuration.changedActionId,
         {},
         runtimeBindingId
       );

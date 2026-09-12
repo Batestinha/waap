@@ -4,6 +4,7 @@ import type { CommandAssistantMetadata, CommandHelpMetadata } from '../../adminB
 import { nestedConfigBoolean, type HelpPermissionInput } from '../../adminBot/router/helpAvailability';
 import type { PluginAssistantMetadata, PluginManifest } from '../pluginRuntime/manifest';
 import type { ControlDescriptor } from '../operatorConsole/controlCatalog/types';
+import { pluginConfigControls } from '../pluginRuntime/runtime/pluginConfigControls';
 import type { NormalizedMessage } from '../transport/transportTypes';
 import type { ResolvedLocale } from '../i18n/types';
 import type {
@@ -450,7 +451,8 @@ async function summarizePlugin(
 ): Promise<AssistantPluginSummary> {
   const enabled = catalog ? await safeBoolean(() => catalog.enabledFor(manifest.pluginId, scopeId)) : false;
   const config = catalog ? await safeRecord(() => catalog.configFor(manifest.pluginId, scopeId)) : {};
-  const summary = summarizeConfig
+  const controls = pluginConfigControls(manifest);
+  const summary = controls.length ? summarizePluginConfigFromControls(config, controls) : summarizeConfig
     ? await summarizeConfig({ manifest, pluginId: manifest.pluginId, config })
     : summarizeUnknownPluginConfig(config);
   return {

@@ -237,6 +237,60 @@ export function renderConditionalTemplateIfActive(
   return renderConditionalTemplate(template, values);
 }
 
+export type ConditionalTextFailureCode = 'invalid-template' | 'rendered-empty' | 'rendered-too-long' | 'duplicate-rendered-values';
+
+export class ConditionalTextConfigurationError extends Error {
+  constructor(readonly field: string, readonly code: ConditionalTextFailureCode) {
+    super(`Conditional text configuration failed for ${field}: ${code}`);
+    this.name = 'ConditionalTextConfigurationError';
+  }
+}
+
+export function renderCheckedConditionalText(input: {
+  source: string;
+  allowedTokens: Iterable<string>;
+  values: Readonly<Record<string, string | undefined>>;
+  emptyResult: 'reject' | 'suppress';
+  field: string;
+  maxLength?: number | undefined;
+}): string | undefined {
+  let rendered: string;
+  try {
+    rendered = renderConditionalTemplateIfActive(input.source, input.allowedTokens, input.values);
+  } catch {
+    throw new ConditionalTextConfigurationError(input.field, 'invalid-template');
+  }
+  if (!rendered.trim()) {
+    if (input.emptyResult === 'suppress') return undefined;
+    throw new ConditionalTextConfigurationError(input.field, 'rendered-empty');
+  }
+  if (input.maxLength !== undefined && [...rendered].length > input.maxLength) {
+    throw new ConditionalTextConfigurationError(input.field, 'rendered-too-long');
+  }
+  return rendered;
+}
+
+/** Display a readable name when available, retaining legacy literal braces. */
+export function renderOptionalNameTemplate(input: {
+  source: string;
+  name?: string | undefined;
+  referenceId: string;
+  nameToken: string;
+  presenceToken: string;
+}): string {
+  const candidate = input.name?.trim();
+  const name = candidate && candidate !== input.referenceId.trim() ? candidate : undefined;
+  const values: Record<string, string | undefined> = {
+    [input.nameToken]: name || input.referenceId,
+    [input.presenceToken]: name ? 'true' : undefined
+  };
+  if (conditionalTemplateHasCondition(input.source)) {
+    return renderConditionalTemplateIfActive(input.source, Object.keys(values), values);
+  }
+  return input.source.replace(/\{([A-Za-z][A-Za-z0-9_-]*)\}/g, (match, token: string) =>
+    Object.hasOwn(values, token) ? values[token] ?? '' : match);
+}
+
 export function renameConditionalTemplateToken(template: string, oldToken: string, newToken: string): string {
   if (oldToken === newToken) {
     return template;

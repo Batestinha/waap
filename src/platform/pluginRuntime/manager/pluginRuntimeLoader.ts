@@ -1,4 +1,6 @@
 import { importPluginModule } from './pluginModule';
+import { registerPluginConfigControls } from '../runtime/pluginConfigControls';
+import { pluginPackageControlDescriptors } from '../../operatorConsole/controlCatalog/pluginPackageControls';
 import { PluginInstallationStatus, type PluginInstallation, type PrismaClient } from '@prisma/client';
 import { prisma } from '../../db/prisma';
 import { logger } from '../../logging/logger';
@@ -119,6 +121,12 @@ export class PluginRuntimeLoader {
     const plugin = extractBotPlugin(moduleValue);
     validatePluginManifest(plugin.manifest);
     assertRuntimeManifestMatchesPackage(plugin.manifest, packageManifest);
+    registerPluginConfigControls(plugin.manifest, pluginPackageControlDescriptors({
+      pluginId: packageManifest.pluginId,
+      pluginName: packageManifest.name,
+      operatorConsole: packageManifest.operatorConsole,
+      scopeClock: packageManifest.scopeClock
+    }));
     return {
       plugin,
       packageDir: installation.installedPath

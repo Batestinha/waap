@@ -1194,7 +1194,7 @@ describe('operator console', () => {
     const firstRecovery = new Promise<void>((resolve) => {
       finishFirstRecovery = resolve;
     });
-    const recoverCommunityEventJobs = vi.fn()
+    const runPluginConfigurationAction = vi.fn()
       .mockImplementationOnce(async () => firstRecovery)
       .mockResolvedValue({ ok: true });
     const db = {
@@ -1236,7 +1236,7 @@ describe('operator console', () => {
     const service = new ControlCatalogService(config, db as never, undefined, {
       operations: {
         commandInventory: vi.fn(async () => []),
-        recoverCommunityEventJobs
+        runPluginConfigurationAction
       } as never
     });
     const eventProfiles = [{
@@ -1343,10 +1343,10 @@ describe('operator console', () => {
       runtimeBindingId: 'runtime-1',
       scopeId: 'scope-1'
     });
-    expect(recoverCommunityEventJobs).toHaveBeenCalledTimes(1);
+    expect(runPluginConfigurationAction).toHaveBeenCalledTimes(1);
 
     finishFirstRecovery?.();
-    await vi.waitFor(() => expect(recoverCommunityEventJobs).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(runPluginConfigurationAction).toHaveBeenCalledTimes(2));
   });
 
   it('serves container runtime account bot state from runtime metadata', async () => {

@@ -68,6 +68,7 @@ export interface ControlUiHint {
   builderEndpoints?: Record<string, string> | undefined;
   hideWhenBuilderMounted?: boolean | undefined;
   dynamicOptions?: ControlDynamicOptionsHint | undefined;
+  defaultSource?: 'community-announcement-group' | undefined;
   templateVariables?: ControlTemplateVariable[] | undefined;
   templateDialect?: 'token-substitution-v1' | 'conditional-presence-v1' | undefined;
   templateActivation?: 'always' | 'when-used' | 'when-condition-used' | undefined;

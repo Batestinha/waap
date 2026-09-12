@@ -1,4 +1,5 @@
 import type { z } from 'zod';
+import { validatePluginConfigurationMetadata, type PluginConfigurationMetadata } from './configuration';
 import { scopeClockMetadataSchema, type ScopeClockMetadata } from './clock';
 import { workflowActionDeclarationSchema, type WorkflowActionDeclaration } from './workflows';
 import type { MessageCatalog } from './i18n';
@@ -152,6 +153,7 @@ export interface PluginDatabaseManifest {
 }
 
 export interface PluginManifest {
+  configuration?: PluginConfigurationMetadata | undefined;
   scopeClock?: ScopeClockMetadata | undefined;
   pluginId: string;
   kind: PluginKind;
@@ -184,6 +186,7 @@ export interface PluginManifest {
 }
 
 export function validatePluginManifest(manifest: PluginManifest): PluginManifest {
+  validatePluginConfigurationMetadata(manifest);
   if (manifest.scopeClock) scopeClockMetadataSchema.parse(manifest.scopeClock);
   if (!/^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)+$/.test(manifest.pluginId)) {
     throw new Error(`Invalid pluginId: ${manifest.pluginId}`);
