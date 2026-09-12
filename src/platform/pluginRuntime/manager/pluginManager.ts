@@ -1,3 +1,4 @@
+import { importPluginModule } from './pluginModule';
 import { currentScopeClockContext } from '../../governance/scopes/scopeClockContext';
 import { ScopeClockService, bindScopeClockDefaults, preserveStoredScopeClockDefaults, type ScopeClockContext, type GroupTimezoneResolver } from '../../governance/scopes/scopeClock';
 import {
@@ -1459,7 +1460,7 @@ export class PluginManager {
       throw new Error(`Plugin ${prepared.packageManifest.pluginId} is not compatible with core API ${PLUGIN_CORE_API_VERSION}.`);
     }
     const entrypoint = await resolvePluginEntrypoint(prepared.packageDir, prepared.packageManifest.entrypoint);
-    const moduleValue = await import(entrypoint);
+    const moduleValue = await importPluginModule(entrypoint);
     const plugin = extractBotPlugin(moduleValue);
     validatePluginManifest(plugin.manifest);
     assertRuntimeManifestMatchesPackage(plugin.manifest, prepared.packageManifest);

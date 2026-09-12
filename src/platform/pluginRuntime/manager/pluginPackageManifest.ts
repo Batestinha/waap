@@ -479,7 +479,12 @@ export function isPackageCompatibleWithCore(packageManifest: Pick<PluginPackageM
 
 export function extractBotPlugin(moduleValue: unknown): BotPlugin {
   const moduleObject = asRecord(moduleValue);
-  const candidate = moduleObject?.default ?? moduleObject?.plugin ?? moduleValue;
+  let candidate = moduleObject?.default ?? moduleObject?.plugin ?? moduleValue;
+  const commonJsExports = asRecord(candidate);
+  // Native import wraps transpiled CommonJS exports in its own default export.
+  if (!isBotPlugin(candidate) && commonJsExports?.__esModule === true) {
+    candidate = commonJsExports.default ?? commonJsExports.plugin;
+  }
   if (!isBotPlugin(candidate)) {
     throw new Error('Plugin entrypoint must export a BotPlugin as default, plugin, or module.exports.');
   }

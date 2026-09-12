@@ -1,3 +1,4 @@
+import { importPluginModule } from './pluginModule';
 import { PluginInstallationStatus, type PluginInstallation, type PrismaClient } from '@prisma/client';
 import { prisma } from '../../db/prisma';
 import { logger } from '../../logging/logger';
@@ -114,7 +115,7 @@ export class PluginRuntimeLoader {
       return undefined;
     }
     const entrypoint = await resolvePluginEntrypoint(installation.installedPath, packageManifest.entrypoint);
-    const moduleValue = await import(entrypoint);
+    const moduleValue = await importPluginModule(entrypoint);
     const plugin = extractBotPlugin(moduleValue);
     validatePluginManifest(plugin.manifest);
     assertRuntimeManifestMatchesPackage(plugin.manifest, packageManifest);

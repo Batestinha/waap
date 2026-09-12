@@ -73,6 +73,7 @@ RUN docker --version \
 
 COPY package.json package-lock.json .npmrc ./
 COPY vendor ./vendor
+COPY packages/plugin-module-loader ./packages/plugin-module-loader
 RUN npm ci
 
 RUN groupadd --gid 62003 topomare-wabp \
