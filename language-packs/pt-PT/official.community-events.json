@@ -121,7 +121,7 @@
   "official.community-events.span.dayTrip": "Saída de um dia",
   "official.community-events.span.multiDay": "Evento de vários dias",
   "official.community-events.flow.confirm": "Criar este evento?\n\n{summary}",
-  "official.community-events.flow.confirmSummary": "{profile} · {span}\nDe: {startsAt}\nAté: {endsAt}",
+  "official.community-events.flow.confirmSummary": "{profile} · {span}\nDe: {startsAt}\nAté: {endsAt}\nFuso horário: {timezone}",
   "official.community-events.flow.complete": "A criar o evento.",
   "official.community-events.flow.yes": "Sim",
   "official.community-events.flow.no": "Nao",
@@ -247,5 +247,7 @@
   "official.community-events.help.pollClose": "Fecha uma sondagem aberta de um evento criado por ti e avança para a criação do grupo.",
   "official.community-events.help.pollClose.title": "Fechar antecipadamente uma sondagem de evento",
   "official.community-events.help.pollClose.instruction": "Usa /event poll close. Se tiveres mais do que uma sondagem de evento aberta, escolhe o evento na mensagem de seleção. Também podes incluir o ID ou título do evento.",
-  "official.community-events.help.pollClose.example": "/event poll close Boulder em Sintra"
+  "official.community-events.help.pollClose.example": "/event poll close Boulder em Sintra",
+  "official.community-events.flow.timezone": "Fuso horário do evento: indica um fuso IANA, como Europe/Lisbon ou Asia/Tokyo. Responde = para manter {timezone}. Este fuso aplica-se ao evento e ao seu grupo.",
+  "official.community-events.flow.timezoneInvalid": "Indica um fuso horário IANA válido, como Europe/Lisbon ou Asia/Tokyo."
 }
