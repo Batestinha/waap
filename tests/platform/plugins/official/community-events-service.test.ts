@@ -1,3 +1,4 @@
+import { bindHostPluginJobs } from './testUtils';
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -178,7 +179,7 @@ function serviceMethod(
   enabled = true,
   serviceId = EVENT_ALBUM_SOURCE_SERVICE_ID
 ) {
-  const registrations = eventsPlugin.registerServices?.({
+  const registrations = eventsPlugin.registerServices?.(bindHostPluginJobs({
     pluginId: eventsPlugin.manifest.pluginId,
     manifest: eventsPlugin.manifest,
     config: {} as never,
@@ -192,7 +193,7 @@ function serviceMethod(
     configFor: vi.fn(async () => ({ enabled })),
     enabledFor: vi.fn(async () => enabled),
     platform: { transport: {} as never }
-  });
+  }));
   const method = registrations?.find((registration) => registration.serviceId === serviceId)
     ?.methods.find((candidate) => candidate.name === name);
   if (!method) {

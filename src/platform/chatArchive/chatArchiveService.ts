@@ -1,3 +1,5 @@
+import { ChatArchiveSkipReason, ChatArchiveScopePolicy, ChatArchivePolicy, ChatArchiveReplayResult } from '../../../packages/plugin-sdk/src/archive-policy';
+export { type ChatArchiveSkipReason, type ChatArchiveScopePolicy, type ChatArchivePolicy, type ChatArchiveReplayResult } from '../../../packages/plugin-sdk/src/archive-policy';
 import { createHash, randomUUID } from 'node:crypto';
 import { ChatContext as PrismaChatContext, EnrollmentStatus, Prisma, ScopeKind, type PrismaClient, type Scope } from '@prisma/client';
 import { prisma } from '../db/prisma';
@@ -47,30 +49,11 @@ import {
 
 export type ChatArchiveSearchMode = 'literal' | 'tokens';
 
-export type ChatArchiveSkipReason =
-  | 'private-chat'
-  | 'bot-message'
-  | 'command-message'
-  | 'community-root-group'
-  | 'unmanaged-group'
-  | 'unbound-scope'
-  | 'redacted-message';
 
-export interface ChatArchiveScopePolicy {
-  includePrivateChats?: boolean | undefined;
-  includeBotMessages?: boolean | undefined;
-  includeCommands?: boolean | undefined;
-  communityMemberAccess?: boolean | undefined;
-}
 
-export interface ChatArchivePolicy {
-  archiveAllManagedGroups?: boolean | undefined;
-  archivePrivateChats?: boolean | undefined;
-  communityMemberAccess?: boolean | undefined;
-  scopeIds?: string[] | undefined;
-  scopePolicies?: Record<string, ChatArchiveScopePolicy> | undefined;
-  retentionDays?: number | undefined;
-}
+
+
+
 
 export interface ChatArchiveMessageOptions {
   chatDisplayName?: string | undefined;
@@ -448,20 +431,7 @@ export interface ChatArchiveReplayOptions {
   allowUnmanagedGroupChats?: boolean | undefined;
 }
 
-export interface ChatArchiveReplayResult {
-  chatId: string;
-  notRunReason?: 'group_not_found' | undefined;
-  historyPreparation?: ChatHistoryPreparationResult | undefined;
-  historySync?: ChatHistorySyncResult | undefined;
-  error?: string | undefined;
-  fetched: number;
-  considered: number;
-  archived: number;
-  skipped: number;
-  skippedReasons: Partial<Record<ChatArchiveSkipReason, number>>;
-  since?: Date | undefined;
-  until?: Date | undefined;
-}
+
 
 const DEFAULT_SEARCH_LIMIT = 20;
 const MAX_SEARCH_LIMIT = 100;

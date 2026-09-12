@@ -1,0 +1,119 @@
+import type { DurablePluginCommandContext, DurablePluginRuntimeContext, DurablePluginServiceContext, DurableCommandRuntime } from './durable-plugin';
+import { requireDurableCommandRuntime } from './durable-plugin';
+import type { PluginCoveredGroup } from './hook-plugin';
+import type { PluginLifecycleHooks, PluginLogger } from './plugin-lifecycle';
+import type { PluginManifest } from './manifest';
+import type { PluginDatabaseRegistry } from './database';
+import type { PluginRuntimeHooks } from './hooks';
+import type { PluginCancellationRegistration } from './cancellations';
+import type { PluginServiceRegistration } from './services';
+import type { AssistantTool } from './assistant-tools';
+import type { ChatArchivePolicy } from './archive-policy';
+import type { PluginChatArchiveExportInput, ChatArchiveExportDocument, ChatArchiveExportDocumentSet } from './chat-archive';
+import type { CommunitySuggestionTargetInput, CommunitySuggestionTarget, PluginGroupDismantleResult, PluginCommunityOperations } from './managed-group-operations';
+import type { GroupCapabilities, GroupParticipant, WhatsAppUserProfileNames, CommunityGroupSuggestion, CommunityGroupSuggestionRejectionResult,
+  CreatedGroup, SendTextOptions, SendMediaOptions, TransportFile, OutboundSendResult, MessageDeletionResult, TransportAdapter, QuotePolicy, GroupMetadataSnapshot, CommunityLinkedGroup } from './transport';
+
+export interface ManagedGroupCapabilities {
+  getGroupMetadataSnapshot?(groupWid: string): Promise<GroupMetadataSnapshot>;
+  getCommunityLinkedGroups?(parentCommunityWid: string): Promise<CommunityLinkedGroup[]>;
+  setConfig?(scopeId: string, config: Record<string, unknown>): Promise<void>;
+  sendAssistantStatusText?: ((input: { chatId: string; text: string; quotePolicy?: QuotePolicy | undefined; quotedMessageId?: string | undefined }) => Promise<void>) | undefined;
+  botCapabilitiesFor?(groupWid: string): Promise<GroupCapabilities | undefined>;
+  getGroupParticipants?(groupWid: string): Promise<GroupParticipant[]>;
+  getUserProfileNames?(wids: string[]): Promise<WhatsAppUserProfileNames[]>;
+  isKnownContact?(wid: string): Promise<boolean>;
+  transportProviderReady?(providerId: string): Promise<boolean>;
+  protectedWidsForActions?(): Promise<string[]>;
+  communityGroupWidForScope?: ((scopeId: string) => Promise<string | undefined>) | undefined;
+  communityAnnouncementGroupWidForScope?(scopeId: string): Promise<string | undefined>;
+  resolveCommunitySuggestionTarget?(
+    input: CommunitySuggestionTargetInput
+  ): Promise<CommunitySuggestionTarget>;
+  listCommunityGroupSuggestions?(
+    communityJid: string,
+    joinedSubgroupHintJid: string
+  ): Promise<CommunityGroupSuggestion[]>;
+  rejectCommunityGroupSuggestion?(
+    suggestion: CommunityGroupSuggestion,
+    joinedSubgroupHintJid: string
+  ): Promise<CommunityGroupSuggestionRejectionResult>;
+  communityParentGroupWidForGroup?(groupWid: string): Promise<string | undefined>;
+  isCommunityChildGroup?(groupWid: string): Promise<boolean>;
+  getGroupInviteCode?(groupWid: string): Promise<string | null>;
+  exportChatArchive?(input: PluginChatArchiveExportInput): Promise<ChatArchiveExportDocument>;
+  exportChatArchiveSet?(input: PluginChatArchiveExportInput): Promise<ChatArchiveExportDocumentSet>;
+  ensureChatArchivePolicyForScope?: ((scopeId: string) => Promise<ChatArchivePolicy>) | undefined;
+  createGroup?(input: {
+    title: string;
+    participantWids: string[];
+    autoSendInviteV4?: boolean | undefined;
+  }): Promise<CreatedGroup>;
+  registerManagedGroup?(input: {
+    scopeId: string;
+    chatId: string;
+    displayName?: string | undefined;
+  }): Promise<void>;
+  detachManagedGroup?(input: {
+    scopeId: string;
+    chatId: string;
+  }): Promise<void>;
+  removeParticipant?(chatId: string, participantWid: string): Promise<void>;
+  leaveGroup?(chatId: string): Promise<void>;
+  dismantleManagedGroup?(input: {
+    scopeId: string;
+    chatId: string;
+    reason?: string | undefined;
+  }): Promise<PluginGroupDismantleResult>;
+  sendText?(chatId: string, text: string, options?: SendTextOptions | undefined): Promise<OutboundSendResult>;
+  sendMedia?(
+    chatId: string,
+    file: TransportFile,
+    options?: SendMediaOptions | undefined
+  ): Promise<OutboundSendResult>;
+  deleteMessage?(messageId: string): Promise<MessageDeletionResult>;
+  setGroupSubject?(chatId: string, subject: string): Promise<void>;
+  coveredGroupsForScope?: ((scopeId: string) => Promise<PluginCoveredGroup[]>) | undefined;
+  currentMemberIdentityIdsForScope?: ((scopeId: string) => Promise<string[]>) | undefined;
+}
+export interface ManagedGroupCommandContext<Configuration = unknown> extends DurablePluginCommandContext<Configuration>, ManagedGroupCapabilities {
+  logger?: PluginLogger | undefined;
+}
+export type ManagedGroupOperationContext<Configuration = unknown> = Omit<ManagedGroupCommandContext<Configuration>, 'router'>;
+export interface ManagedGroupRuntimeContext<Configuration = unknown> extends DurablePluginRuntimeContext<Configuration>, ManagedGroupCapabilities {
+  logger: PluginLogger;
+}
+export interface ManagedGroupServiceContext<Configuration = unknown> extends DurablePluginServiceContext<Configuration>, ManagedGroupCapabilities {
+  logger: PluginLogger;
+  platform: { transport: DurablePluginServiceContext['platform']['transport']; communityOperations?: PluginCommunityOperations | undefined;
+    workflowTransport?: Pick<TransportAdapter, 'sendText' | 'deleteMessage' | 'setGroupSubject'> | undefined };
+}
+export function requireManagedGroupCommandRuntime<Configuration>(context: ManagedGroupOperationContext<Configuration>): ManagedGroupCommandRuntime<Configuration> {
+  return { ...requireDurableCommandRuntime(context),
+    ...(context.communityGroupWidForScope ? { communityGroupWidForScope: context.communityGroupWidForScope } : {}),
+    ...(context.ensureChatArchivePolicyForScope ? { ensureChatArchivePolicyForScope: context.ensureChatArchivePolicyForScope } : {}),
+    ...(context.sendAssistantStatusText ? { sendAssistantStatusText: context.sendAssistantStatusText } : {}) };
+}
+export type ManagedGroupCommandRuntime<Configuration = unknown> =
+  Omit<DurableCommandRuntime<Configuration>, 'databases' | 'mediaStore' | 'services'>
+  & Partial<Pick<DurableCommandRuntime<Configuration>, 'databases' | 'mediaStore' | 'services'>>
+  & Pick<ManagedGroupCapabilities, 'communityGroupWidForScope' | 'ensureChatArchivePolicyForScope' | 'sendAssistantStatusText'>;
+export function pluginWorkflowOperationContext<Configuration>(context: ManagedGroupServiceContext<Configuration>): ManagedGroupOperationContext<Configuration> {
+  if (!context.flowEngine || !context.enqueuePluginJob) throw new Error('Plugin workflow runtime is unavailable');
+  return { ...context, flowEngine: context.flowEngine,
+    releasePollSendReceipt: (chatId, key) => {
+      if (!context.platform.transport.releasePollSendReceipt) throw new Error('Poll receipt release is unavailable');
+      return context.platform.transport.releasePollSendReceipt(chatId, key, context.pluginId, { requiredProviderId: 'whatsmeow' });
+    } };
+}
+export interface ManagedGroupPlugin<Configuration = unknown> {
+  manifest: PluginManifest;
+  resolveGroupTimezone?(context: { scopeId: string; groupWid: string; databases?: PluginDatabaseRegistry | undefined }):
+    { timezone: string; resourceId: string } | undefined | Promise<{ timezone: string; resourceId: string } | undefined>;
+  lifecycle?: PluginLifecycleHooks | undefined;
+  registerCommands?(context: ManagedGroupCommandContext<Configuration>): void | Promise<void>;
+  registerCancellations?(context: ManagedGroupCommandContext<Configuration>): PluginCancellationRegistration[] | void;
+  registerHooks?(context: ManagedGroupRuntimeContext<Configuration>): PluginRuntimeHooks | void;
+  registerAssistantTools?(context: ManagedGroupCommandContext<Configuration>): AssistantTool[] | void;
+  registerServices?(context: ManagedGroupServiceContext<Configuration>): PluginServiceRegistration[] | void;
+}

@@ -1,6 +1,6 @@
 {
   "name": "@wabs/plugin-sdk",
-  "version": "0.3.7",
+  "version": "0.3.8",
   "description": "Portable contracts and helpers for WABP plugins.",
   "license": "MIT",
   "type": "commonjs",
@@ -267,6 +267,30 @@
     "./durable-plugin": {
       "types": "./dist/durable-plugin.d.ts",
       "default": "./dist/durable-plugin.js"
+    },
+    "./archive-policy": {
+      "types": "./dist/archive-policy.d.ts",
+      "default": "./dist/archive-policy.js"
+    },
+    "./community-errors": {
+      "types": "./dist/community-errors.d.ts",
+      "default": "./dist/community-errors.js"
+    },
+    "./managed-group-operations": {
+      "types": "./dist/managed-group-operations.d.ts",
+      "default": "./dist/managed-group-operations.js"
+    },
+    "./poll-vote-identity": {
+      "types": "./dist/poll-vote-identity.d.ts",
+      "default": "./dist/poll-vote-identity.js"
+    },
+    "./plugin-lifecycle": {
+      "types": "./dist/plugin-lifecycle.d.ts",
+      "default": "./dist/plugin-lifecycle.js"
+    },
+    "./managed-group-plugin": {
+      "types": "./dist/managed-group-plugin.d.ts",
+      "default": "./dist/managed-group-plugin.js"
     }
   },
   "typesVersions": {
@@ -459,6 +483,24 @@
       ],
       "durable-plugin": [
         "dist/durable-plugin.d.ts"
+      ],
+      "archive-policy": [
+        "dist/archive-policy.d.ts"
+      ],
+      "community-errors": [
+        "dist/community-errors.d.ts"
+      ],
+      "managed-group-operations": [
+        "dist/managed-group-operations.d.ts"
+      ],
+      "poll-vote-identity": [
+        "dist/poll-vote-identity.d.ts"
+      ],
+      "plugin-lifecycle": [
+        "dist/plugin-lifecycle.d.ts"
+      ],
+      "managed-group-plugin": [
+        "dist/managed-group-plugin.d.ts"
       ]
     }
   },

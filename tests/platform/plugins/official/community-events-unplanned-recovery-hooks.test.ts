@@ -1,3 +1,4 @@
+import { bindHostPluginJobs } from './testUtils';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -652,7 +653,7 @@ function runtimeContext(input: {
     enabled: true,
     timezone: 'Europe/Lisbon'
   });
-  return {
+  return bindHostPluginJobs({
     pluginId: EVENTS_PLUGIN_ID,
     manifest: eventsManifest,
     config: {
@@ -677,7 +678,7 @@ function runtimeContext(input: {
     communityParentGroupWidForGroup: vi.fn().mockResolvedValue(undefined),
     resolveIdentityAddress: input.resolveIdentityAddress,
     resolveStableIdentityById: input.resolveStableIdentityById
-  };
+  });
 }
 
 function groupCapabilities(): GroupCapabilities {

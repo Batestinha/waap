@@ -1,3 +1,7 @@
+import { CommunitySuggestionTargetInput, CommunitySuggestionTarget, PluginCommunityOperations } from '../../../../packages/plugin-sdk/src/managed-group-operations';
+export { type CommunitySuggestionTargetInput, type CommunitySuggestionTarget, type PluginCommunityOperations } from '../../../../packages/plugin-sdk/src/managed-group-operations';
+import { ManagedCommunitySubgroupProvisioningStage, ManagedCommunitySubgroupProvisioningContext, ManagedCommunitySubgroupPreCreateContext, ManagedCommunitySubgroupProvisioningError, ManagedCommunitySubgroupPreCreateError, isManagedCommunitySubgroupProvisioningError, isManagedCommunitySubgroupPreCreateError } from '../../../../packages/plugin-sdk/src/community-errors';
+export { type ManagedCommunitySubgroupProvisioningStage, type ManagedCommunitySubgroupProvisioningContext, type ManagedCommunitySubgroupPreCreateContext, ManagedCommunitySubgroupProvisioningError, ManagedCommunitySubgroupPreCreateError, isManagedCommunitySubgroupProvisioningError, isManagedCommunitySubgroupPreCreateError } from '../../../../packages/plugin-sdk/src/community-errors';
 import type { ManagedCommunitySubgroupProvisioningResult, ManagedCommunitySubgroupCandidateResult, ManagedCommunitySubgroupConfigurationResult, CompleteManagedCommunitySubgroupInput, ConfigureManagedCommunitySubgroupInput, ReconcileManagedCommunitySubgroupCreatorInput, ManagedCommunitySubgroupCreationPolicy, PluginCommunitySubgroupOperations } from '../../../../packages/plugin-sdk/src/community-operations';
 export type { ManagedCommunitySubgroupProvisioningResult, ManagedCommunitySubgroupCandidateResult, ManagedCommunitySubgroupConfigurationResult, CompleteManagedCommunitySubgroupInput, ConfigureManagedCommunitySubgroupInput, ReconcileManagedCommunitySubgroupCreatorInput, ManagedCommunitySubgroupCreationPolicy } from '../../../../packages/plugin-sdk/src/community-operations';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -56,151 +60,25 @@ export interface PluginCommunityOperationsDeps {
   chatArchive: ChatArchiveService;
 }
 
-export type ManagedCommunitySubgroupProvisioningStage =
-  | 'create_candidate'
-  | 'register_standalone'
-  | 'reconcile_creator'
-  | 'reconcile_attendees'
-  | 'link_parent'
-  | 'register_linked_child'
-  | 'reconcile_settings'
-  | 'reconcile_parent_policy';
 
-export interface ManagedCommunitySubgroupProvisioningContext {
-  scopeId: string;
-  parentCommunityWid: string;
-  created: ManagedCommunitySubgroup;
-  standaloneRegistered: boolean;
-  attendeesReconciled: boolean;
-  communityLinkConfirmed: boolean;
-  linkedChildRegistered: boolean;
-}
 
-export interface ManagedCommunitySubgroupPreCreateContext {
-  scopeId: string;
-  parentCommunityWid: string;
-  title: string;
-  creatorIdentityId: string;
-  providerId: string;
-  certainty: TransportCommunitySubgroupPreCreateCertainty;
-  details: TransportCommunitySubgroupPreCreateDetails;
-}
 
-export interface CommunitySuggestionTargetInput {
-  scopeId: string;
-  communityJid?: string | undefined;
-}
 
-export interface CommunitySuggestionTarget {
-  communityJid: string;
-  joinedSubgroupHintJid: string;
-}
 
-export class ManagedCommunitySubgroupProvisioningError extends Error {
-  readonly code = 'managed_community_subgroup_provisioning_failed';
-  readonly recoveryDisposition: TransportCommunityLinkRecoveryDisposition | undefined;
-  readonly mutationDisposition: TransportCommunityLinkMutationDisposition | undefined;
-  readonly preconditionReason: TransportCommunityLinkPreconditionReason | undefined;
 
-  constructor(
-    readonly stage: ManagedCommunitySubgroupProvisioningStage,
-    readonly provisioning: ManagedCommunitySubgroupProvisioningContext,
-    cause: unknown
-  ) {
-    super(
-      `Managed community subgroup failed while ${managedCommunitySubgroupProvisioningStageLabel(stage)}: ${errorMessage(cause)}`,
-      { cause }
-    );
-    this.name = 'ManagedCommunitySubgroupProvisioningError';
-    this.recoveryDisposition = communityLinkRecoveryDisposition(cause);
-    this.mutationDisposition = communityLinkMutationDisposition(cause);
-    this.preconditionReason = communityLinkPreconditionReason(cause);
-  }
 
-  get created(): ManagedCommunitySubgroup {
-    return this.provisioning.created;
-  }
-}
 
-export class ManagedCommunitySubgroupPreCreateError extends Error {
-  readonly code = 'managed_community_subgroup_pre_create_failed';
-  readonly stage = 'create_standalone' as const;
 
-  constructor(
-    readonly provisioning: ManagedCommunitySubgroupPreCreateContext,
-    cause: unknown
-  ) {
-    super(
-      `Managed community subgroup failed before returning a community subgroup: ${errorMessage(cause)}`,
-      { cause }
-    );
-    this.name = 'ManagedCommunitySubgroupPreCreateError';
-  }
 
-  get retryableWithoutCheckpoint(): boolean {
-    return this.provisioning.certainty === 'not_created';
-  }
-}
 
-export function isManagedCommunitySubgroupProvisioningError(
-  error: unknown
-): error is ManagedCommunitySubgroupProvisioningError {
-  return error instanceof ManagedCommunitySubgroupProvisioningError;
-}
 
-export function isManagedCommunitySubgroupPreCreateError(
-  error: unknown
-): error is ManagedCommunitySubgroupPreCreateError {
-  return error instanceof ManagedCommunitySubgroupPreCreateError;
-}
 
-export interface PluginCommunityOperations extends PluginCommunitySubgroupOperations {
-  communityGroupWidForScope(scopeId: string): Promise<string | undefined>;
-  communityAnnouncementGroupWidForScope(scopeId: string): Promise<string | undefined>;
-  resolveCommunitySuggestionTarget(input: CommunitySuggestionTargetInput): Promise<CommunitySuggestionTarget>;
-  communityParentGroupWidForGroup(groupWid: string): Promise<string | undefined>;
-  isCommunityChildGroup(groupWid: string): Promise<boolean>;
-  ensureChatArchivePolicyForScope(scopeId: string): Promise<ChatArchivePolicy>;
-  createGroup(input: {
-    title: string;
-    participantWids: string[];
-    autoSendInviteV4?: boolean | undefined;
-  }): Promise<CreatedGroup>;
-  registerManagedGroup(input: {
-    scopeId: string;
-    chatId: string;
-    displayName?: string | undefined;
-  }): Promise<void>;
-  detachManagedGroup(input: {
-    scopeId: string;
-    chatId: string;
-  }): Promise<void>;
-  removeParticipant(chatId: string, participantWid: string): Promise<void>;
-  leaveGroup(chatId: string): Promise<void>;
-  dismantleManagedGroup(input: {
-    scopeId: string;
-    chatId: string;
-    reason?: string | undefined;
-  }): Promise<{
-    chatId: string;
-    alreadyAbsent: boolean;
-    removedWids: string[];
-    failedRemovals: Array<{ wid: string; reason: string }>;
-    archiveReplay: ChatArchiveReplayResult;
-    steps: DismantleManagedGroupResult['steps'];
-    linkedParentChatId?: string | undefined;
-    communityUnlinked: boolean;
-    communityUnlinkFailed?: string | undefined;
-    left: boolean;
-    leaveFailed?: string | undefined;
-    chatDeleted: boolean;
-    chatDeleteFailed?: string | undefined;
-    communityDeactivated?: boolean | undefined;
-    communityDeactivateFailed?: string | undefined;
-    managementMarkedLeft: boolean;
-    managementMarkLeftFailed?: string | undefined;
-  }>;
-}
+
+
+
+
+
+
 
 export function createPluginCommunityOperations(
   deps: PluginCommunityOperationsDeps

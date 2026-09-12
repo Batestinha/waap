@@ -1,3 +1,4 @@
+import { bindHostPluginJobs } from './testUtils';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -1600,7 +1601,7 @@ describe('official.community-events', () => {
           id: 'evt-poll-alias',
           pollWaMsgId: 'true_announce@g.us_poll-1_bot@lid'
         }));
-        const context: PluginRuntimeContext = {
+        const context: PluginRuntimeContext = bindHostPluginJobs({
           pluginId: EVENTS_PLUGIN_ID,
           manifest: eventsManifest,
           config: {
@@ -1616,7 +1617,7 @@ describe('official.community-events', () => {
           i18n: new I18nService(),
           configFor: vi.fn().mockResolvedValue({}),
           enabledFor: vi.fn().mockResolvedValue(true)
-        };
+        });
         const hooks = createEventsHooks(context, { recoverJobs: false });
 
         await hooks.onPollVote?.({
@@ -2629,7 +2630,7 @@ describe('official.community-events', () => {
             reason: 'poll_not_registered'
           })
           .mockResolvedValue(completePollReadback);
-        const context: PluginRuntimeContext = {
+        const context: PluginRuntimeContext = bindHostPluginJobs({
           pluginId: EVENTS_PLUGIN_ID,
           manifest: eventsManifest,
           config: {
@@ -2651,7 +2652,7 @@ describe('official.community-events', () => {
             enabledFor: vi.fn().mockResolvedValue(true),
             configFor: vi.fn().mockResolvedValue({})
           },
-          resolveIdentityAddress: async (wid) => identityAddressResolution(wid),
+          resolveIdentityAddress: async (wid: string) => identityAddressResolution(wid),
           pollVoteReadbackFor,
           communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us'),
           getGroupInviteCode,
@@ -2660,7 +2661,7 @@ describe('official.community-events', () => {
           ensureChatArchivePolicyForScope,
           setConfig,
           dismantleManagedGroup
-        };
+        });
         const hooks = createEventsHooks(context, { recoverJobs: false });
         upsertVote(db, eventId, pollVote('poll-1', 'stale@c.us', "I'm going ✅", 1, 'going'));
         const closeJob = {
@@ -5163,7 +5164,7 @@ describe('official.community-events', () => {
         const i18n = new I18nService();
         i18n.registerDefaultCatalog(i18n.getDefaultLocale(), eventsManifest.messageNamespace, eventsManifest.defaultMessages);
         i18n.registerDefaultCatalog(i18n.getDefaultLocale(), weatherManifest.messageNamespace, weatherManifest.defaultMessages);
-        const context: PluginRuntimeContext = {
+        const context: PluginRuntimeContext = bindHostPluginJobs({
           pluginId: EVENTS_PLUGIN_ID,
           manifest: eventsManifest,
           config: {
@@ -5184,7 +5185,7 @@ describe('official.community-events', () => {
           sendText,
           configFor: vi.fn().mockResolvedValue(config),
           enabledFor: vi.fn().mockResolvedValue(true)
-        };
+        });
         const hooks = createEventsHooks(context, { recoverJobs: false });
 
         const pollClosePayload = {
@@ -5361,7 +5362,7 @@ describe('official.community-events', () => {
         const configFor = vi.fn().mockResolvedValue(config);
         const i18n = new I18nService();
         i18n.registerDefaultCatalog(i18n.getDefaultLocale(), eventsManifest.messageNamespace, eventsManifest.defaultMessages);
-        const context: PluginRuntimeContext = {
+        const context: PluginRuntimeContext = bindHostPluginJobs({
           pluginId: EVENTS_PLUGIN_ID,
           manifest: eventsManifest,
           config: {
@@ -5381,7 +5382,7 @@ describe('official.community-events', () => {
           sendText,
           configFor,
           enabledFor: vi.fn().mockResolvedValue(true)
-        };
+        });
         const hooks = createEventsHooks(context, { recoverJobs: false });
         const job = {
           pluginId: EVENTS_PLUGIN_ID,
@@ -5605,7 +5606,7 @@ describe('official.community-events', () => {
         });
         const i18n = new I18nService();
         i18n.registerDefaultCatalog(i18n.getDefaultLocale(), eventsManifest.messageNamespace, eventsManifest.defaultMessages);
-        const context: PluginRuntimeContext = {
+        const context: PluginRuntimeContext = bindHostPluginJobs({
           pluginId: EVENTS_PLUGIN_ID,
           manifest: eventsManifest,
           config: {
@@ -5626,7 +5627,7 @@ describe('official.community-events', () => {
           sendText,
           configFor: vi.fn().mockResolvedValue(config),
           enabledFor: vi.fn().mockResolvedValue(true)
-        };
+        });
         const hooks = createEventsHooks(context, { recoverJobs: false });
 
         const pendingActions = hooks.onPluginJob?.({
@@ -5823,7 +5824,7 @@ describe('official.community-events', () => {
           eventsManifest.messageNamespace,
           eventsManifest.defaultMessages
         );
-        const context: PluginRuntimeContext = {
+        const context: PluginRuntimeContext = bindHostPluginJobs({
           pluginId: EVENTS_PLUGIN_ID,
           manifest: eventsManifest,
           config: {
@@ -5841,7 +5842,7 @@ describe('official.community-events', () => {
           sendText,
           configFor: vi.fn().mockResolvedValue(config),
           enabledFor: vi.fn().mockResolvedValue(true)
-        };
+        });
         const hooks = createEventsHooks(context, { recoverJobs: false });
         const actions = await hooks.onPluginJob?.({
           pluginId: EVENTS_PLUGIN_ID,
@@ -5967,7 +5968,7 @@ describe('official.community-events', () => {
         const sendText = vi.fn().mockResolvedValue({ messageId: 'weather-daily-source-1' });
         const i18n = new I18nService();
         i18n.registerDefaultCatalog(i18n.getDefaultLocale(), eventsManifest.messageNamespace, eventsManifest.defaultMessages);
-        const context: PluginRuntimeContext = {
+        const context: PluginRuntimeContext = bindHostPluginJobs({
           pluginId: EVENTS_PLUGIN_ID,
           manifest: eventsManifest,
           config: {
@@ -5988,7 +5989,7 @@ describe('official.community-events', () => {
           sendText,
           configFor: vi.fn().mockResolvedValue(config),
           enabledFor: vi.fn().mockResolvedValue(true)
-        };
+        });
         const hooks = createEventsHooks(context, { recoverJobs: false });
 
         const actions = await hooks.onPluginJob?.({
@@ -6082,7 +6083,7 @@ describe('official.community-events', () => {
           return { status: 'confirmed' as const, provider: 'test' };
         });
         const setConfig = vi.fn().mockResolvedValue(undefined);
-        const context: PluginRuntimeContext = {
+        const context: PluginRuntimeContext = bindHostPluginJobs({
           pluginId: EVENTS_PLUGIN_ID,
           manifest: eventsManifest,
           config: {
@@ -6100,7 +6101,7 @@ describe('official.community-events', () => {
           enabledFor: vi.fn().mockResolvedValue(true),
           setConfig,
           deleteMessage
-        };
+        });
         const hooks = createEventsHooks(context, { recoverJobs: false });
 
         await hooks.onGroupDismantled?.({
@@ -6222,7 +6223,7 @@ describe('official.community-events', () => {
         const queueAdd = vi.fn().mockResolvedValue(undefined);
         const deleteMessage = vi.fn().mockResolvedValue(undefined);
         const configFor = vi.fn().mockResolvedValue(parseEventsConfig({ enabled: true }));
-        const context: PluginRuntimeContext = {
+        const context: PluginRuntimeContext = bindHostPluginJobs({
           pluginId: EVENTS_PLUGIN_ID,
           manifest: eventsManifest,
           config: {
@@ -6240,7 +6241,7 @@ describe('official.community-events', () => {
           enabledFor: vi.fn().mockResolvedValue(true),
           setConfig: vi.fn().mockResolvedValue(undefined),
           deleteMessage
-        };
+        });
         const hooks = createEventsHooks(context, { recoverJobs: false });
 
         await hooks.onGroupDismantled?.({
@@ -6387,7 +6388,7 @@ describe('official.community-events', () => {
           claimedAt: '2026-07-14T00:00:00.000Z',
           leaseExpiresAt: '2026-07-14T00:02:00.000Z'
         })).toBe('claimed');
-        const context: PluginRuntimeContext = {
+        const context: PluginRuntimeContext = bindHostPluginJobs({
           pluginId: EVENTS_PLUGIN_ID,
           manifest: eventsManifest,
           config: {
@@ -6404,7 +6405,7 @@ describe('official.community-events', () => {
           configFor: vi.fn().mockResolvedValue(parseEventsConfig({ enabled: true })),
           enabledFor: vi.fn().mockResolvedValue(true),
           setConfig: vi.fn().mockResolvedValue(undefined)
-        };
+        });
         const hooks = createEventsHooks(context, { recoverJobs: false });
         const job = {
           pluginId: EVENTS_PLUGIN_ID,
@@ -6505,7 +6506,7 @@ describe('official.community-events', () => {
           return originalRun(sql, ...params);
         }) as typeof db.run);
         const deleteMessage = vi.fn().mockResolvedValue(undefined);
-        const context: PluginRuntimeContext = {
+        const context: PluginRuntimeContext = bindHostPluginJobs({
           pluginId: EVENTS_PLUGIN_ID,
           manifest: eventsManifest,
           config: {
@@ -6524,7 +6525,7 @@ describe('official.community-events', () => {
           setConfig: vi.fn().mockResolvedValue(undefined),
           dismantleManagedGroup,
           deleteMessage
-        };
+        });
         const hooks = createEventsHooks(context, { recoverJobs: false });
         const cleanup = hooks.onPluginJob!({
           pluginId: EVENTS_PLUGIN_ID,
@@ -6616,7 +6617,7 @@ describe('official.community-events', () => {
           warn: vi.fn(),
           error: vi.fn()
         };
-        const context: PluginRuntimeContext = {
+        const context: PluginRuntimeContext = bindHostPluginJobs({
           pluginId: EVENTS_PLUGIN_ID,
           manifest: eventsManifest,
           config: {
@@ -6633,7 +6634,7 @@ describe('official.community-events', () => {
           i18n: new I18nService(),
           configFor: vi.fn().mockResolvedValue(parseEventsConfig({ enabled: true, timezone: 'Europe/Lisbon' })),
           enabledFor: vi.fn().mockResolvedValue(true),
-          resolveIdentityAddress: async (wid) => identityAddressResolution(wid),
+          resolveIdentityAddress: async (wid: string) => identityAddressResolution(wid),
           pollVoteReadbackFor: vi.fn().mockResolvedValue({
             pollWaMsgId: 'poll-calendar-failure',
             coverage: 'complete',
@@ -6643,7 +6644,7 @@ describe('official.community-events', () => {
           }),
           communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us'),
           ensureChatArchivePolicyForScope: vi.fn().mockResolvedValue({ scopeIds: ['scope-1'] })
-        };
+        });
         const hooks = createEventsHooks(context, { recoverJobs: false });
         const closeJob = {
           pluginId: EVENTS_PLUGIN_ID,
@@ -8884,7 +8885,7 @@ describe('official.community-events', () => {
         }));
         const queueAdd = vi.fn().mockResolvedValue(undefined);
 
-        const enqueued = await recoverEventCleanupJobs({
+        const enqueued = await recoverEventCleanupJobs(bindHostPluginJobs({
           pluginId: EVENTS_PLUGIN_ID,
           manifest: eventsManifest,
           config: {
@@ -8900,7 +8901,7 @@ describe('official.community-events', () => {
           i18n: new I18nService(),
           configFor: vi.fn().mockResolvedValue(parseEventsConfig({ enabled: true, timezone: 'Europe/Lisbon' })),
           enabledFor: vi.fn().mockResolvedValue(true)
-        });
+        }));
 
         expect(enqueued).toBe(1);
         expect(queueAdd).toHaveBeenCalledWith('plugin.job', {
@@ -9152,7 +9153,7 @@ describe('official.community-events', () => {
         });
         const queueAdd = vi.fn().mockResolvedValue(undefined);
 
-        const enqueued = await recoverEventCloseJobs({
+        const enqueued = await recoverEventCloseJobs(bindHostPluginJobs({
           pluginId: EVENTS_PLUGIN_ID,
           manifest: eventsManifest,
           config: {
@@ -9168,7 +9169,7 @@ describe('official.community-events', () => {
           i18n: new I18nService(),
           configFor: vi.fn().mockResolvedValue(currentConfig),
           enabledFor: vi.fn().mockResolvedValue(true)
-        }, { now: new Date('2026-07-09T00:00:00.000Z') });
+        }), { now: new Date('2026-07-09T00:00:00.000Z') });
 
         expect(enqueued).toBe(1);
         expect(getEvent(db, 'evt-open-poll')).toMatchObject({
@@ -9830,7 +9831,7 @@ describe('official.community-events', () => {
         });
         const queueAdd = vi.fn().mockResolvedValue(undefined);
 
-        const enqueued = await recoverEventCloseJobs({
+        const enqueued = await recoverEventCloseJobs(bindHostPluginJobs({
           pluginId: EVENTS_PLUGIN_ID,
           manifest: eventsManifest,
           config: {
@@ -9846,7 +9847,7 @@ describe('official.community-events', () => {
           i18n: new I18nService(),
           configFor: vi.fn().mockResolvedValue(currentConfig),
           enabledFor: vi.fn().mockResolvedValue(true)
-        }, { now: new Date('2026-07-10T12:00:00.000Z') });
+        }), { now: new Date('2026-07-10T12:00:00.000Z') });
 
         expect(enqueued).toBe(1);
         expect(getEvent(db, 'evt-due-open-poll')).toMatchObject({
@@ -9919,7 +9920,7 @@ describe('official.community-events', () => {
         });
         const queueAdd = vi.fn().mockResolvedValue(undefined);
 
-        const enqueued = await recoverEventCloseJobs({
+        const enqueued = await recoverEventCloseJobs(bindHostPluginJobs({
           pluginId: EVENTS_PLUGIN_ID,
           manifest: eventsManifest,
           config: {
@@ -9935,7 +9936,7 @@ describe('official.community-events', () => {
           i18n: new I18nService(),
           configFor: vi.fn().mockResolvedValue(currentConfig),
           enabledFor: vi.fn().mockResolvedValue(true)
-        }, { now: new Date('2026-07-12T00:00:00.000Z') });
+        }), { now: new Date('2026-07-12T00:00:00.000Z') });
 
         expect(enqueued).toBe(0);
         expect(queueAdd).not.toHaveBeenCalled();
@@ -12331,10 +12332,10 @@ describe('official.community-events', () => {
         expect(firstRetryAt).toBe('2026-07-11T01:01:00.000Z');
         const restartQueueAdd = vi.fn().mockResolvedValue(undefined);
         vi.setSystemTime(new Date('2026-07-11T01:00:30.000Z'));
-        await expect(recoverEventCancellationArtifactJobs({
+        await expect(recoverEventCancellationArtifactJobs(bindHostPluginJobs({
           ...hookContext,
           queue: { add: restartQueueAdd } as never
-        }, { now: new Date('2026-07-11T01:00:30.000Z') })).resolves.toBe(1);
+        }), { now: new Date('2026-07-11T01:00:30.000Z') })).resolves.toBe(1);
         expect(restartQueueAdd).toHaveBeenCalledWith(
           'plugin.job',
           expect.objectContaining({
@@ -13449,7 +13450,7 @@ describe('official.community-events', () => {
           throw new Error('archive unavailable');
         });
         const setConfig = vi.fn(async () => undefined);
-        const context: PluginRuntimeContext = {
+        const context: PluginRuntimeContext = bindHostPluginJobs({
           pluginId: EVENTS_PLUGIN_ID,
           manifest: eventsManifest,
           config: {
@@ -13467,7 +13468,7 @@ describe('official.community-events', () => {
           enabledFor: vi.fn().mockResolvedValue(true),
           setConfig,
           dismantleManagedGroup
-        };
+        });
         const hooks = createEventsHooks(context, { recoverJobs: false });
 
         const cleanupActions = await hooks.onPluginJob?.({
@@ -13572,7 +13573,7 @@ describe('official.community-events', () => {
           })).toBe(true);
           return parseEventsConfig({ enabled: true, timezone: 'Europe/Lisbon' });
         });
-        const context: PluginRuntimeContext = {
+        const context: PluginRuntimeContext = bindHostPluginJobs({
           pluginId: EVENTS_PLUGIN_ID,
           manifest: eventsManifest,
           config: {
@@ -13590,7 +13591,7 @@ describe('official.community-events', () => {
           enabledFor: vi.fn().mockResolvedValue(true),
           setConfig: vi.fn().mockResolvedValue(undefined),
           dismantleManagedGroup
-        };
+        });
         const actions = await createEventsHooks(context, { recoverJobs: false }).onPluginJob?.({
           pluginId: EVENTS_PLUGIN_ID,
           scopeId: event.scopeId,
@@ -13677,7 +13678,7 @@ describe('official.community-events', () => {
           managementMarkedLeft: true
         });
         const setConfig = vi.fn(async () => undefined);
-        const context: PluginRuntimeContext = {
+        const context: PluginRuntimeContext = bindHostPluginJobs({
           pluginId: EVENTS_PLUGIN_ID,
           manifest: eventsManifest,
           config: {
@@ -13695,7 +13696,7 @@ describe('official.community-events', () => {
           enabledFor: vi.fn().mockResolvedValue(true),
           setConfig,
           dismantleManagedGroup
-        };
+        });
         const hooks = createEventsHooks(context, { recoverJobs: false });
 
         const cleanupActions = await hooks.onPluginJob?.({
@@ -13824,7 +13825,7 @@ describe('official.community-events', () => {
           chatDeleted: false,
           managementMarkedLeft: false
         });
-        const hooks = createEventsHooks({
+        const hooks = createEventsHooks(bindHostPluginJobs({
           pluginId: EVENTS_PLUGIN_ID,
           manifest: eventsManifest,
           config: {
@@ -13840,10 +13841,10 @@ describe('official.community-events', () => {
           i18n: new I18nService(),
           configFor: vi.fn().mockResolvedValue(parseEventsConfig({ enabled: true, timezone: 'Europe/Lisbon' })),
           enabledFor: vi.fn().mockResolvedValue(true),
-          resolveIdentityAddress: async (wid) => identityAddressResolution(wid),
+          resolveIdentityAddress: async (wid: string) => identityAddressResolution(wid),
           pollVoteReadbackFor,
           dismantleManagedGroup
-        }, { recoverJobs: false });
+        }), { recoverJobs: false });
 
         const closeActions = await hooks.onPluginJob?.({
           pluginId: EVENTS_PLUGIN_ID,
@@ -13982,7 +13983,7 @@ function eventRecoveryRuntimeContext(input: {
     enabled: true,
     timezone: 'Europe/Lisbon'
   });
-  return {
+  return bindHostPluginJobs({
     pluginId: EVENTS_PLUGIN_ID,
     manifest: eventsManifest,
     config: {
@@ -14000,7 +14001,7 @@ function eventRecoveryRuntimeContext(input: {
     enabledFor: vi.fn().mockResolvedValue(true),
     transportProviderReady: vi.fn().mockResolvedValue(true),
     ...input.overrides
-  };
+  });
 }
 
 function adoptionContext(input: {
@@ -14020,7 +14021,7 @@ function adoptionContext(input: {
 }): PluginCommandContext {
   const i18n = new I18nService();
   i18n.registerDefaultCatalog(i18n.getDefaultLocale(), eventsManifest.messageNamespace, eventsManifest.defaultMessages);
-  return {
+  return bindHostPluginJobs({
     router: {} as never,
     permissions: {} as never,
     config: {
@@ -14075,7 +14076,7 @@ function adoptionContext(input: {
     ...(input.getGroupInviteCode ? { getGroupInviteCode: input.getGroupInviteCode } : {}),
     ...(input.pollVoteReadbackFor ? { pollVoteReadbackFor: input.pollVoteReadbackFor } : {}),
     ...(input.registerManagedGroup ? { registerManagedGroup: input.registerManagedGroup } : {})
-  };
+  }, true);
 }
 
 function groupCapabilities(overrides: Partial<GroupCapabilities> = {}): GroupCapabilities {

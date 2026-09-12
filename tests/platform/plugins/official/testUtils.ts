@@ -22,6 +22,19 @@ import { parseCommand } from '../../../../src/adminBot/router/commandParser';
 import { MockTransportAdapter, type NormalizedMessage } from '../../../support/transportTypes';
 import { identityAddressResolution, testMessageActor } from '../../../identityAddressTestDouble';
 
+/** Model the host capability after a fixture has selected or overridden its queue. */
+export function bindHostPluginJobs<T extends object>(context: T, preserveExisting = false): NoInfer<T> & { enqueuePluginJob: NonNullable<PluginRuntimeContext['enqueuePluginJob']> } {
+  type JobFixture = Pick<PluginRuntimeContext, 'pluginId' | 'queue' | 'enqueuePluginJob'>;
+  const existing = preserveExisting ? (context as T & JobFixture).enqueuePluginJob : undefined;
+  const bound: T & { enqueuePluginJob: NonNullable<PluginRuntimeContext['enqueuePluginJob']> } = {
+    ...context, enqueuePluginJob: existing ?? ((input) => {
+      const current = bound as typeof bound & JobFixture;
+      if (!current.pluginId || !current.queue) throw new Error('Fixture requires a plugin owner and queue');
+      return enqueuePluginJob(current.queue, { ...input, pluginId: current.pluginId });
+    }) };
+  return bound;
+}
+
 export class MemoryPluginDataStore implements PluginDataStore {
   private readonly records = new Map<string, PluginDataStoreRecord>();
   private nextId = 1;

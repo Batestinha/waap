@@ -77,7 +77,7 @@ export interface DurablePluginServiceContext<Configuration = unknown> extends Du
   platform: { transport: Pick<TransportAdapter, 'getGroupCapabilities' | 'sendPoll' | 'getPollSendReceipt' | 'releasePollSendReceipt'> };
 }
 
-export function requireDurableCommandRuntime<Configuration>(context: DurablePluginCommandContext<Configuration>) {
+export function requireDurableCommandRuntime<Configuration>(context: Omit<DurablePluginCommandContext<Configuration>, 'router'>) {
   const state = requirePluginStateContext(context);
   if (!context.ephemeralStore || !context.setConfig || !context.enqueuePluginJob) throw new Error('Plugin commands require durable state and host-bound scheduling.');
   return { ...state, config: context.config, databases: context.databases, mediaStore: context.mediaStore,

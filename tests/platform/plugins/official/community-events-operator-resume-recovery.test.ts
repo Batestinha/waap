@@ -1,3 +1,4 @@
+import { bindHostPluginJobs } from './testUtils';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -617,7 +618,7 @@ function recoveryContext(input: {
     eventsManifest.messageNamespace,
     eventsManifest.defaultMessages
   );
-  return {
+  return bindHostPluginJobs({
     pluginId: EVENTS_PLUGIN_ID,
     manifest: eventsManifest,
     config: {
@@ -641,5 +642,5 @@ function recoveryContext(input: {
         input.serviceCall(request) as Promise<Output>
     },
     communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us')
-  };
+  });
 }

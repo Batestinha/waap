@@ -1,3 +1,6 @@
+import { bindHostPluginJobs } from './testUtils';
+import { enqueuePluginJob as enqueueHostPluginJob } from '../../../../src/platform/jobs/queue';
+import type { PluginCommandContext } from '../../../../src/platform/pluginRuntime/types';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -284,7 +287,7 @@ describe('official.community-events command flow startup', () => {
       getSessionSnapshot: vi.fn()
     };
 
-    eventsPlugin.registerCommands?.({
+    eventsPlugin.registerCommands?.(bindHostPluginJobs({
       router,
       permissions: {} as never,
       config: {} as never,
@@ -301,7 +304,7 @@ describe('official.community-events command flow startup', () => {
       communityAnnouncementGroupWidForScope: vi.fn().mockResolvedValue('announce@g.us'),
       explainPermission: vi.fn(),
       enqueuePluginJob: vi.fn().mockResolvedValue(undefined)
-    });
+    }, true));
 
     const usageMessage = normalizedMessage({
       body: '/event',
@@ -389,7 +392,7 @@ describe('official.community-events command flow startup', () => {
       identityId: actorIdentityId
     }));
 
-    eventsPlugin.registerCommands?.({
+    eventsPlugin.registerCommands?.(bindHostPluginJobs({
       router,
       permissions: {} as never,
       config: {} as never,
@@ -408,7 +411,7 @@ describe('official.community-events command flow startup', () => {
       resolveStableIdentityById,
       explainPermission,
       enqueuePluginJob: vi.fn().mockResolvedValue(undefined)
-    });
+    }, true));
 
     const message = normalizedMessage({
       body: '/event new',
@@ -608,7 +611,7 @@ describe('official.community-events command flow startup', () => {
       getSessionSnapshot: vi.fn()
     };
 
-    eventsPlugin.registerCommands?.({
+    eventsPlugin.registerCommands?.(bindHostPluginJobs({
       router,
       permissions: {} as never,
       config: {} as never,
@@ -625,7 +628,7 @@ describe('official.community-events command flow startup', () => {
       communityAnnouncementGroupWidForScope: vi.fn().mockResolvedValue('announce@g.us'),
       explainPermission: vi.fn(),
       enqueuePluginJob: vi.fn().mockResolvedValue(undefined)
-    });
+    }, true));
 
     const message = normalizedMessage({
       body: '/event new',
@@ -707,7 +710,7 @@ describe('official.community-events command flow startup', () => {
         });
         const ensureChatArchivePolicyForScope = vi.fn().mockResolvedValue({ scopeIds: ['scope-1'] });
         const getGroupInviteCode = vi.fn().mockResolvedValue('invite-code');
-        eventsPlugin.registerCommands?.({
+        eventsPlugin.registerCommands?.(bindHostPluginJobs({
           router,
           permissions: {} as never,
           config: {
@@ -745,7 +748,7 @@ describe('official.community-events command flow startup', () => {
           )),
           explainPermission: vi.fn(async () => ({ allowed: true, reasons: [] })),
           enqueuePluginJob
-        });
+        }, true));
 
         const body = '/event new';
         const message = normalizedMessage({
@@ -1317,7 +1320,7 @@ describe('official.community-events command flow startup', () => {
         });
 
         const recoveryResult = await resumeEventProvisioning({
-          context: {
+          context: bindHostPluginJobs({
             ...harness.pluginContext,
             logger: {
               debug: vi.fn(),
@@ -1343,7 +1346,7 @@ describe('official.community-events command flow startup', () => {
               )),
             sendText: (chatId: string, text: string, options?: object) =>
               harness.activeTransport.sendText(chatId, text, options as never)
-          } as never,
+          }) as never,
           scopeId: failedEvent.scopeId,
           eventId: failedEvent.id,
           subgroupChatId: checkpointedCreated.chatId,
@@ -1517,7 +1520,7 @@ describe('official.community-events command flow startup', () => {
             boundAt: new Date().toISOString()
           });
         });
-        createEventsHooks({
+        createEventsHooks(bindHostPluginJobs({
           ...harness.pluginContext,
           flowEngine: undefined,
           logger: {
@@ -1526,7 +1529,7 @@ describe('official.community-events command flow startup', () => {
             warn: vi.fn(),
             error: vi.fn()
           }
-        } as never, {
+        }) as never, {
           recoverJobs: false,
           recoverJobHandoffs: true
         });
@@ -1637,7 +1640,7 @@ describe('official.community-events command flow startup', () => {
             throw new Error('completion queue handoff unavailable');
           }
         });
-        createEventsHooks({
+        createEventsHooks(bindHostPluginJobs({
           ...harness.pluginContext,
           flowEngine: undefined,
           logger: {
@@ -1646,7 +1649,7 @@ describe('official.community-events command flow startup', () => {
             warn: vi.fn(),
             error: vi.fn()
           }
-        } as never, {
+        }) as never, {
           recoverJobs: false,
           recoverJobHandoffs: true
         });
@@ -3122,11 +3125,11 @@ describe('official.community-events command flow startup', () => {
 
         const { queueAdd } = harness;
         queueAdd.mockClear();
-        createEventsHooks({
+        createEventsHooks(bindHostPluginJobs({
           ...harness.pluginContext,
           flowEngine: undefined,
           logger: { error: vi.fn() }
-        } as never, {
+        }) as never, {
           recoverJobs: false,
           recoverJobHandoffs: true
         });
@@ -3186,7 +3189,7 @@ describe('official.community-events command flow startup', () => {
           }
           if (
             request.jobName === EVENTS_JOBS.pollReplacement &&
-            request.dedupeKey.includes(':close-repair:') &&
+            request.dedupeKey?.includes(':close-repair:') &&
             !fallbackRejected
           ) {
             fallbackRejected = true;
@@ -3214,11 +3217,11 @@ describe('official.community-events command flow startup', () => {
 
         const { queueAdd } = harness;
         queueAdd.mockClear();
-        await expect(recoverEventQueueHandoffs({
+        await expect(recoverEventQueueHandoffs(bindHostPluginJobs({
           ...harness.pluginContext,
           flowEngine: undefined,
           logger: { error: vi.fn() }
-        } as never, {
+        }) as never, {
           now: new Date('2026-07-01T12:00:30.000Z')
         })).resolves.toBe(2);
         expect(queueAdd).toHaveBeenCalledWith('plugin.job', {
@@ -5220,9 +5223,11 @@ async function createCreationHarness(
   });
 
   const dataStore = new MemoryPluginDataStore();
-  const enqueuePluginJob = vi.fn().mockResolvedValue(undefined);
+  const enqueuePluginJob = vi.fn<NonNullable<PluginCommandContext['enqueuePluginJob']>>(async (input) => {
+    await enqueueHostPluginJob(pluginContext.queue, { ...input, pluginId: EVENTS_PLUGIN_ID });
+  });
   const queueAdd = vi.fn().mockResolvedValue(undefined);
-  const pluginContext = {
+  const pluginContext = bindHostPluginJobs({
     router,
     permissions: {} as never,
     config: {
@@ -5259,7 +5264,7 @@ async function createCreationHarness(
       testIdentityAddress(`${identityId.replace(/^identity-/, '')}@c.us`)),
     explainPermission: vi.fn(async () => ({ allowed: true, reasons: [] })),
     enqueuePluginJob
-  };
+  }, true);
 
   eventsPlugin.registerCommands?.(pluginContext as never);
   const cancellationRegistrations = eventsPlugin.registerCancellations?.(pluginContext as never) ?? [];
@@ -5454,7 +5459,7 @@ async function createCancellationHarness(rootDir: string, overrides: {
   }));
   const resolveIdentityAddress = vi.fn(async (wid: string) => testIdentityAddress(wid));
 
-  eventsPlugin.registerCommands?.({
+  eventsPlugin.registerCommands?.(bindHostPluginJobs({
     router,
     permissions: {} as never,
     config: {
@@ -5479,7 +5484,7 @@ async function createCancellationHarness(rootDir: string, overrides: {
     explainPermission,
     enqueuePluginJob: vi.fn().mockResolvedValue(undefined),
     ...(overrides.dismantleManagedGroup ? { dismantleManagedGroup: overrides.dismantleManagedGroup } : {})
-  });
+  }, true));
 
   return {
     registry,

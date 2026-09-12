@@ -1,3 +1,5 @@
+import { PluginGroupDismantleResult } from '../../../../packages/plugin-sdk/src/managed-group-operations';
+export { type PluginGroupDismantleResult } from '../../../../packages/plugin-sdk/src/managed-group-operations';
 import type { PluginChatArchiveExportInput } from '../../../../packages/plugin-sdk/src/chat-archive';
 export type { PluginChatArchiveExportInput } from '../../../../packages/plugin-sdk/src/chat-archive';
 import type { PluginCoveredGroup } from '../../../../packages/plugin-sdk/src/hook-plugin';
@@ -255,24 +257,4 @@ export interface PluginRuntimeContext {
   ): Promise<OutboundSendResult>;
   deleteMessage?(messageId: string): Promise<import('../../transport/transportTypes').MessageDeletionResult>;
   setGroupSubject?(chatId: string, subject: string): Promise<void>;
-}
-
-export interface PluginGroupDismantleResult {
-  chatId: string;
-  alreadyAbsent: boolean;
-  removedWids: string[];
-  failedRemovals: Array<{ wid: string; reason: string }>;
-  archiveReplay: ChatArchiveReplayResult;
-  steps: DismantleManagedGroupStep[];
-  linkedParentChatId?: string | undefined;
-  communityUnlinked: boolean;
-  communityUnlinkFailed?: string | undefined;
-  left: boolean;
-  leaveFailed?: string | undefined;
-  chatDeleted: boolean;
-  chatDeleteFailed?: string | undefined;
-  communityDeactivated?: boolean | undefined;
-  communityDeactivateFailed?: string | undefined;
-  managementMarkedLeft: boolean;
-  managementMarkLeftFailed?: string | undefined;
 }

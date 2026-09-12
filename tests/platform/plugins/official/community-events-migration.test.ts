@@ -1,9 +1,10 @@
 import { copyFile, mkdir, mkdtemp, readdir, rm } from 'node:fs/promises';
+import { bindHostPluginJobs } from './testUtils';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  createPluginDatabaseRegistry,
+  createPluginDatabaseRegistry as createDatabaseRegistry,
   migratePluginDatabases
 } from '../../../../src/platform/pluginRuntime/runtime/pluginDatabase';
 import {
@@ -35,10 +36,19 @@ import { recoverUnplannedEventFinalizationJobs } from '../../../../src/plugins/o
 import { finalizeEventIdentityMigration } from '../../../../src/plugins/official/community-events/identityMigration';
 import { eventsPlugin } from '../../../../src/plugins/official/community-events';
 
+const openRegistries = new Set<ReturnType<typeof createDatabaseRegistry>>();
+function createPluginDatabaseRegistry(options: Parameters<typeof createDatabaseRegistry>[0]) {
+  const registry = createDatabaseRegistry(options);
+  openRegistries.add(registry);
+  return registry;
+}
+
 describe('official.community-events event-record migrations', () => {
   const roots: string[] = [];
 
   afterEach(async () => {
+    for (const registry of openRegistries) registry.closeAll();
+    openRegistries.clear();
     await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
   });
 
@@ -632,10 +642,11 @@ describe('official.community-events event-record migrations', () => {
     });
 
     const queueAdd = vi.fn().mockResolvedValue(undefined);
-    await expect(recoverUnplannedEventFinalizationJobs({
+    await expect(recoverUnplannedEventFinalizationJobs(bindHostPluginJobs({
+      pluginId: EVENTS_PLUGIN_ID,
       databases: migratedRegistry,
-      queue: { add: queueAdd }
-    } as never)).resolves.toBe(1);
+      queue: { add: queueAdd } as never
+    }) as never)).resolves.toBe(1);
     expect(queueAdd).toHaveBeenCalledWith('plugin.job', {
       type: 'plugin.job',
       payload: expect.objectContaining({

@@ -1,3 +1,4 @@
+import { bindHostPluginJobs } from './testUtils';
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -471,7 +472,7 @@ async function recoveryFixture(): Promise<RecoveryFixture> {
     eventsManifest.messageNamespace,
     eventsManifest.defaultMessages
   );
-  const context: PluginRuntimeContext = {
+  const context: PluginRuntimeContext = bindHostPluginJobs({
     pluginId: EVENTS_PLUGIN_ID,
     manifest: eventsManifest,
     config: appConfig,
@@ -486,7 +487,7 @@ async function recoveryFixture(): Promise<RecoveryFixture> {
     enabledFor: vi.fn().mockResolvedValue(true),
     coveredGroupsForScope: vi.fn().mockResolvedValue([coveredAnnouncementGroup('MANAGE')]),
     botCapabilitiesFor: vi.fn().mockResolvedValue(groupCapabilities())
-  };
+  });
   return { rootDir, registry, db, event, config, appConfig, queueAdd, context };
 }
 

@@ -1,3 +1,4 @@
+import { bindHostPluginJobs } from './testUtils';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -45,8 +46,11 @@ const creatorWid = '351900000001@s.whatsapp.net';
 
 describe('rejected legacy event child replacement', () => {
   const roots: string[] = [];
+  const registries: ReturnType<typeof createPluginDatabaseRegistry>[] = [];
   afterEach(() => {
+    for (const registry of registries.splice(0)) registry.closeAll();
     for (const root of roots.splice(0)) {
+      if (path.dirname(path.resolve(root)) !== path.resolve(tmpdir()) || !path.basename(root).startsWith('events-replace-rejected-child-')) throw new Error('Unexpected fixture cleanup path');
       rmSync(root, { recursive: true, force: true });
     }
   });
@@ -403,6 +407,7 @@ describe('rejected legacy event child replacement', () => {
       pluginId: EVENTS_PLUGIN_ID,
       declarations: eventsDatabases
     });
+    registries.push(registry);
     const db = eventsDatabase(registry);
     insertEvent(db, failedRejectedEvent(eventId));
     saveCreatedGroupParticipants(db, eventId, {
@@ -437,12 +442,12 @@ function replacementContext(
   queueAdd: ReturnType<typeof vi.fn>,
   dismantleManagedGroup: ReturnType<typeof vi.fn>
 ): PluginRuntimeContext {
-  return {
+  return bindHostPluginJobs({
     ...runtimeContext({ pluginId: EVENTS_PLUGIN_ID, manifest: eventsManifest }),
     databases: registry,
     queue: { add: queueAdd } as never,
     dismantleManagedGroup
-  };
+  });
 }
 
 function replacementInput(

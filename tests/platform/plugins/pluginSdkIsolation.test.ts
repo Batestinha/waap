@@ -9,6 +9,7 @@ import type { CommandPlugin } from '../../../packages/plugin-sdk/src/command-plu
 import { AssistantCancelledError, isAssistantCancellation } from '../../../src/platform/nlAssistant/cancellation';
 import { ChatArchiveExportTooLargeError, isChatArchiveExportTooLargeError } from '../../../src/platform/chatArchive/chatArchiveExportService';
 import * as transportErrors from '../../../src/platform/transport/transportErrors';
+import * as communityErrors from '../../../packages/plugin-sdk/src/community-errors';
 import { IncompletePollVoteReadbackError } from '../../../src/platform/transport/pollVoteReadback';
 import type { ArchiveHookPluginContext } from '../../../packages/plugin-sdk/src/archive-hook-plugin';
 import type { CommunityCommandPluginContext, CommunityServicePluginContext } from '../../../packages/plugin-sdk/src/community-operations';
@@ -16,6 +17,25 @@ import { testMessageActor } from '../../identityAddressTestDouble';
 import { MemoryPluginEphemeralStore } from '../../../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
 
 describe('independently bundled plugin SDK', () => {
+  it('preserves subgroup creation uncertainty and checkpoints across independent packages', async () => {
+    const foreign = await isolatedBundle(`export * from './packages/plugin-sdk/src/community-errors';`) as typeof communityErrors;
+    const uncertain = new foreign.ManagedCommunitySubgroupPreCreateError({
+      scopeId: 'fixture-scope', parentCommunityWid: 'fixture-community@g.us', title: 'Fixture subgroup',
+      creatorIdentityId: 'fixture-creator', providerId: 'fixture', certainty: 'unknown', details: {}
+    } as never, new Error('Fixture timeout'));
+    expect(communityErrors.isManagedCommunitySubgroupPreCreateError(uncertain)).toBe(true);
+    expect(uncertain.retryableWithoutCheckpoint).toBe(false);
+    const notCreated = new foreign.ManagedCommunitySubgroupPreCreateError({ ...uncertain.provisioning, certainty: 'not_created' }, new Error('Fixture unavailable'));
+    expect(notCreated.retryableWithoutCheckpoint).toBe(true);
+    const checkpoint = new foreign.ManagedCommunitySubgroupProvisioningError('link_parent', {
+      scopeId: 'fixture-scope', created: { chatId: 'created-fixture@g.us' }
+    } as never, new Error('Fixture linking failure'));
+    expect(communityErrors.isManagedCommunitySubgroupProvisioningError(checkpoint)).toBe(true);
+    expect(checkpoint.stage).toBe('link_parent');
+    expect(checkpoint.created.chatId).toBe('created-fixture@g.us');
+    expect(communityErrors.isManagedCommunitySubgroupPreCreateError({ code: uncertain.code })).toBe(false);
+  });
+
   it('preserves transport delivery certainty and error identity across independent packages', async () => {
     const foreign = await isolatedBundle(`export * from './packages/plugin-sdk/src/transport-errors'; export { IncompletePollVoteReadbackError } from './packages/plugin-sdk/src/poll-readback';`) as typeof transportErrors & { IncompletePollVoteReadbackError: typeof IncompletePollVoteReadbackError };
     const throttled = new foreign.TransportRateLimitError({ providerId: 'fixture', method: 'sendText', source: 'provider', outcome: 'not_attempted', retryAfterMs: 50 });

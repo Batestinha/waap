@@ -29,6 +29,37 @@ describe('event timezone declarations', () => {
     expect(() => eventAnswersInTimezone(answers, 'Europe/Lisbon')).toThrow('does not exist');
   });
 
+  it('resolves relative dates against the selected location and the original answer instant across a restart', () => {
+    const answers = eventFlowAnswersFromRaw({ profile: parseEventsConfig({}).eventProfiles[0]!,
+      answers: { place: 'Tokyo', startDate: 'tomorrow', startTime: '09:30', style: 'Bouldering' },
+      timezone: 'America/New_York', locale: 'en', spanKind: 'day_trip',
+      now: new Date('2026-09-12T23:30:00.000Z') })!;
+    expect(answers.localDate).toBe('2026-09-13');
+    const saved = JSON.parse(JSON.stringify(answers));
+    const restored = { ...saved, startsAt: new Date(saved.startsAt), endsAt: new Date(saved.endsAt) };
+    const inferred = eventAnswersInTimezone(restored, 'Asia/Tokyo');
+    expect(inferred.localDate).toBe('2026-09-14');
+    expect(inferred.answers.startDate).toBe('2026-09-14');
+    expect(inferred.startsAt.toISOString()).toBe('2026-09-14T00:30:00.000Z');
+    expect(eventAnswersInTimezone(inferred, 'Asia/Tokyo')).toEqual(inferred);
+    expect(answers.answers.startDate).toBe('2026-09-13');
+  });
+
+  it('uses the location for both relative dates in a multi-day event while keeping legacy civil dates fixed', () => {
+    const answers = eventFlowAnswersFromRaw({ profile: parseEventsConfig({}).eventProfiles[0]!,
+      answers: { place: 'Tokyo', startDate: 'tomorrow', style: 'Bouldering' },
+      timezone: 'America/New_York', locale: 'en', spanKind: 'multi_day',
+      endLocalDate: 'in 3 days', endLocalTime: '18:00', now: new Date('2026-09-12T23:30:00.000Z') })!;
+    const inferred = eventAnswersInTimezone(answers, 'Asia/Tokyo');
+    expect(inferred.localDate).toBe('2026-09-14');
+    expect(inferred.endLocalDate).toBe('2026-09-16');
+    expect(inferred.endsAt.toISOString()).toBe('2026-09-16T09:00:00.000Z');
+    const legacy = { ...answers, startDateReference: undefined, endDateReference: undefined };
+    const preserved = eventAnswersInTimezone(legacy, 'Asia/Tokyo');
+    expect(preserved.localDate).toBe(answers.localDate);
+    expect(preserved.endLocalDate).toBe(answers.endLocalDate);
+  });
+
   it('resolves only the live event group in its owning scope and retains stored timezone snapshots', async () => {
     const rootDir = await mkdtemp(path.join(os.tmpdir(), 'events-timezone-'));
     const options = { rootDir, whatsAppAccountId: 'account-1', pluginId: EVENTS_PLUGIN_ID, declarations: eventsDatabases };

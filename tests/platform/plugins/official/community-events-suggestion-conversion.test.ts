@@ -1,3 +1,4 @@
+import { bindHostPluginJobs } from './testUtils';
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -318,7 +319,7 @@ function runtimeHarness(
     };
   });
   const audit = { record: vi.fn(async () => undefined) };
-  const context = {
+  const context = bindHostPluginJobs({
     pluginId: EVENTS_PLUGIN_ID,
     manifest: {} as never,
     config: {} as never,
@@ -358,7 +359,7 @@ function runtimeHarness(
     resolveIdentityAddress: vi.fn(async () => stableCreator()),
     resolveStableIdentityById: vi.fn(async () => stableCreator()),
     explainPermission: vi.fn(async () => ({ allowed: true, reasons: [] }))
-  } as unknown as PluginRuntimeContext;
+  }) as unknown as PluginRuntimeContext;
   return {
     context,
     list,
