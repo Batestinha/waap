@@ -42,14 +42,14 @@ jobs:
           set -Eeuo pipefail
           chromium_path="$(command -v google-chrome || command -v chromium || true)"
           if [ -n "$chromium_path" ]; then export PUPPETEER_EXECUTABLE_PATH="$chromium_path"; fi
-          mkdir -p .cache/validation
-          ./node_modules/.bin/vitest run --maxWorkers=2 --reporter=default --reporter=json --outputFile=.cache/validation/vitest.json
+          mkdir -p validation-results
+          ./node_modules/.bin/vitest run --maxWorkers=2 --reporter=default --reporter=json --outputFile=validation-results/vitest.json
       - name: Retain results for the exact source commit
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: wabp-regressions-${{ github.sha }}
-          path: .cache/validation/
+          path: validation-results/
           retention-days: 14
           if-no-files-found: ignore
 

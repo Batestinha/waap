@@ -1,3 +1,5 @@
+import { requireScopeId } from '../../../packages/plugin-sdk/src/commands';
+export { requireScopeId } from '../../../packages/plugin-sdk/src/commands';
 import { randomUUID } from 'node:crypto';
 import type { CommandMetadata, CommandTargetSpec } from '../../adminBot/router/commandMetadata';
 import type { CommandContext } from '../../adminBot/router/commandRouter';
@@ -101,13 +103,6 @@ function assistantTagsFromUsage(usage: string | undefined): string[] {
     : [];
 }
 
-export function requireScopeId(context: CommandContext): string {
-  const scopeId = context.targets?.scope?.id ?? context.scopeId;
-  if (!scopeId) {
-    throw new Error('This plugin command requires a managed group scope.');
-  }
-  return scopeId;
-}
 
 export function parseBoolean(input: string | undefined): boolean | undefined {
   if (!input) {

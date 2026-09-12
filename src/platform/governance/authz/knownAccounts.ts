@@ -1,3 +1,5 @@
+import type { KnownAccountType } from '../../../../packages/plugin-sdk/src/access-types';
+export type { KnownAccountType } from '../../../../packages/plugin-sdk/src/access-types';
 import { KnownAccessSourceKind, type PrismaClient } from '@prisma/client';
 import { prisma } from '../../db/prisma';
 import type { TransportAdapter } from '../../transport/transportTypes';
@@ -6,7 +8,7 @@ import { IdentityAccessService, type AccessPlane } from './accessPlanes';
 import { ContactCacheService } from './contactCache';
 import { resolveRuntimeBindingId, resolveWhatsAppAccountId } from '../../tenancy/accountTenant';
 
-export type KnownAccountType = 'bot_admin' | 'bot_group' | 'bot_contact';
+
 
 export interface KnownAccountClassification {
   known: boolean;

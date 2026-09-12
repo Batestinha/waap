@@ -1,12 +1,62 @@
 import { build } from 'esbuild';
 import { runInNewContext } from 'node:vm';
+import * as crypto from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { isPluginServiceNotInvokedError, PluginServiceNotInvokedError } from '../../../src/platform/pluginRuntime/pluginServices';
 import type { HookPlugin } from '../../../packages/plugin-sdk/src/hook-plugin';
+import type { CommandPlugin } from '../../../packages/plugin-sdk/src/command-plugin';
+import { AssistantCancelledError, isAssistantCancellation } from '../../../src/platform/nlAssistant/cancellation';
 import { MemoryPluginEphemeralStore } from '../../../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
 
 describe('independently bundled plugin SDK', () => {
+  it('recognizes cancellation across independently installed SDK copies', async () => {
+    const bundled = await isolatedBundle(`export { AssistantCancelledError, throwIfAborted } from './packages/plugin-sdk/src/cancellation';`) as {
+      AssistantCancelledError: typeof AssistantCancelledError;
+      throwIfAborted(signal: AbortSignal): void;
+    };
+    const error = new bundled.AssistantCancelledError();
+    expect(error).not.toBeInstanceOf(AssistantCancelledError);
+    expect(isAssistantCancellation(error)).toBe(true);
+    expect(isAssistantCancellation(new Error('Assistant request cancelled.'))).toBe(false);
+    const controller = new AbortController();
+    controller.abort('Stopped');
+    try {
+      bundled.throwIfAborted(controller.signal);
+      throw new Error('Expected cancellation');
+    } catch (error) {
+      expect(isAssistantCancellation(error)).toBe(true);
+    }
+  });
+
+  it('bundles weather commands, assistant tools and service contracts without host or provider implementations', async () => {
+    const bundled = await isolatedBundle(`export { default as plugin } from './src/plugins/official/weather';`, ['src/plugins/official/weather/']) as { plugin: CommandPlugin };
+    const registrations: unknown[][] = [];
+    const context = {
+      router: {
+        register: (...args: unknown[]) => { registrations.push(args); },
+        listCommands: () => [],
+        replaceNamespaceAliasesAtomically: () => { throw new Error('Unexpected alias mutation'); }
+      },
+      i18n: { translator: () => (key: string) => key }
+    };
+    await bundled.plugin.registerCommands?.(context);
+    expect(registrations).toHaveLength(1);
+    expect(registrations[0]?.slice(0, 2)).toEqual(['weather', '*']);
+    expect(registrations[0]?.[2]).toMatchObject({ pluginId: 'official.weather', mutation: 'none' });
+    const tools = bundled.plugin.registerAssistantTools?.(context);
+    expect(tools?.[0]?.descriptor).toMatchObject({ name: 'official.weather.query', approval: 'never' });
+    expect(tools?.[0]?.inputSchema.safeParse({ location: 'Lisbon', startDay: 2, endDay: 1 }).success).toBe(false);
+    const services = bundled.plugin.registerServices?.({
+      pluginId: 'official.weather', manifest: bundled.plugin.manifest,
+      ephemeralStore: new MemoryPluginEphemeralStore('official.weather'),
+      enabledFor: async () => true,
+      configFor: async () => ({ enabled: false, units: { temperatureUnit: 'fahrenheit' } })
+    });
+    expect(services?.[0]?.serviceId).toBe('official.weather.v2');
+    expect(bundled.plugin.manifest.configSchema.parse({ units: { temperatureUnit: 'fahrenheit' } })).toMatchObject({ units: { temperatureUnit: 'fahrenheit' } });
+  });
+
   it('recognizes a pre-invocation failure across package copies without class identity', async () => {
     const plugin = await isolatedBundle(`
       export { PluginServiceNotInvokedError } from './packages/plugin-sdk/src/services';
@@ -83,6 +133,12 @@ async function isolatedBundle(contents: string, ownPluginRoots: string[] = []): 
   // An extracted helper must not pull in host configuration or implementation.
   expect(Object.keys(result.metafile.inputs).map(file => file.replaceAll('\\', '/')).filter(file => file.startsWith('src/') && !ownPluginRoots.some(root => file.startsWith(root)))).toEqual([]);
   const module = { exports: {} };
-  runInNewContext(result.outputFiles[0]!.text, { module, exports: module.exports }, { timeout: 5_000 });
+  runInNewContext(result.outputFiles[0]!.text, {
+    module, exports: module.exports, URL,
+    require: (id: string) => {
+      if (id === 'node:crypto') return crypto;
+      throw new Error(`Unexpected isolated plugin import: ${id}`);
+    }
+  }, { timeout: 5_000 });
   return module.exports;
 }

@@ -1,6 +1,6 @@
 {
   "name": "@wabs/plugin-sdk",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "Portable contracts and helpers for WABP plugins.",
   "license": "MIT",
   "type": "commonjs",
@@ -107,6 +107,42 @@
     "./hook-plugin": {
       "types": "./dist/hook-plugin.d.ts",
       "default": "./dist/hook-plugin.js"
+    },
+    "./access-types": {
+      "types": "./dist/access-types.d.ts",
+      "default": "./dist/access-types.js"
+    },
+    "./command-metadata": {
+      "types": "./dist/command-metadata.d.ts",
+      "default": "./dist/command-metadata.js"
+    },
+    "./command-parser": {
+      "types": "./dist/command-parser.d.ts",
+      "default": "./dist/command-parser.js"
+    },
+    "./command-targets": {
+      "types": "./dist/command-targets.d.ts",
+      "default": "./dist/command-targets.js"
+    },
+    "./user-text": {
+      "types": "./dist/user-text.d.ts",
+      "default": "./dist/user-text.js"
+    },
+    "./commands": {
+      "types": "./dist/commands.d.ts",
+      "default": "./dist/commands.js"
+    },
+    "./cancellation": {
+      "types": "./dist/cancellation.d.ts",
+      "default": "./dist/cancellation.js"
+    },
+    "./assistant-tools": {
+      "types": "./dist/assistant-tools.d.ts",
+      "default": "./dist/assistant-tools.js"
+    },
+    "./command-plugin": {
+      "types": "./dist/command-plugin.d.ts",
+      "default": "./dist/command-plugin.js"
     }
   },
   "typesVersions": {
@@ -179,6 +215,33 @@
       ],
       "hook-plugin": [
         "dist/hook-plugin.d.ts"
+      ],
+      "access-types": [
+        "dist/access-types.d.ts"
+      ],
+      "command-metadata": [
+        "dist/command-metadata.d.ts"
+      ],
+      "command-parser": [
+        "dist/command-parser.d.ts"
+      ],
+      "command-targets": [
+        "dist/command-targets.d.ts"
+      ],
+      "user-text": [
+        "dist/user-text.d.ts"
+      ],
+      "commands": [
+        "dist/commands.d.ts"
+      ],
+      "cancellation": [
+        "dist/cancellation.d.ts"
+      ],
+      "assistant-tools": [
+        "dist/assistant-tools.d.ts"
+      ],
+      "command-plugin": [
+        "dist/command-plugin.d.ts"
       ]
     }
   },

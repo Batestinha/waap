@@ -1,3 +1,5 @@
+import type { AccessPlane, CurrentManagedGroupMembershipMode } from '../../../../packages/plugin-sdk/src/access-types';
+export type { AccessPlane, CurrentManagedGroupMembershipMode } from '../../../../packages/plugin-sdk/src/access-types';
 import {
   EnrollmentStatus,
   KnownAccessPlane,
@@ -12,8 +14,8 @@ import type { GroupParticipant } from '../../transport/transportTypes';
 import { ensureRuntimeBinding, resolveRuntimeBindingId, resolveWhatsAppAccountId, resolveWhatsAppSessionId } from '../../tenancy/accountTenant';
 import { PluginScopeResolver } from '../../pluginRuntime/runtime/pluginScopeResolver';
 
-export type AccessPlane = 'bot_admin' | 'group_admin' | 'group_member';
-export type CurrentManagedGroupMembershipMode = 'current_group' | 'effective_scope';
+
+
 
 export interface ManagedGroupAccessTarget {
   groupId: string;

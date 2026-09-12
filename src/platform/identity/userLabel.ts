@@ -1,3 +1,5 @@
+import type { UserRefToken, UserFacingText, UserFacingTextPart } from '../../../packages/plugin-sdk/src/user-text';
+export type { UserRefToken, UserFacingText, UserFacingTextPart } from '../../../packages/plugin-sdk/src/user-text';
 import type { PrismaClient } from '@prisma/client';
 import { prisma } from '../db/prisma';
 import type { TransportAdapter } from '../transport/transportTypes';
@@ -11,15 +13,6 @@ export interface UserLabelInput {
   displayName?: string | null | undefined;
   transport?: Pick<TransportAdapter, 'getKnownContacts'> | undefined;
 }
-
-export interface UserRefToken {
-  kind: 'user_ref';
-  wid: string;
-  displayName?: string | null | undefined;
-}
-
-export type UserFacingTextPart = string | UserRefToken;
-export type UserFacingText = string | UserFacingTextPart[];
 
 type UserLabelIdentityAddresses = Pick<
   IdentityAddressService,

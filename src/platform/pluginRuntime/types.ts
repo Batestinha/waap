@@ -57,6 +57,7 @@ import type {
 } from './runtime/pluginRuntimeContext';
 
 export interface PluginCommandContext {
+  logger?: Logger | undefined;
   clockFor?(scopeId: string, context?: ScopeClockContext): Promise<ScopeClock>;
   router: CommandRouter;
   permissions: PermissionManager;

@@ -1,3 +1,5 @@
+import type { CommandRouteInput, CommandContext, CommandResult, CommandHandler, RoutedCommandResult, RegisteredCommand, AtomicCommandNamespaceAlias } from '../../../packages/plugin-sdk/src/commands';
+export type { CommandRouteInput, CommandContext, CommandResult, CommandHandler, RoutedCommandResult, RegisteredCommand, AtomicCommandNamespaceAlias } from '../../../packages/plugin-sdk/src/commands';
 import { withScopeClockContext } from '../../platform/governance/scopes/scopeClockContext';
 import type { ParsedCommand } from './commandParser';
 import type { NormalizedMessage, TransportAdapter } from '../../platform/transport/transportTypes';
@@ -9,72 +11,13 @@ import {
   type CommandMetadata,
   type ResolvedCommandMetadata
 } from './commandMetadata';
-import type { CommandResponse } from './responseDispatcher';
-import type { UserFacingText } from '../../platform/identity/userLabel';
 import { messageWithActor, resolveMessageActor, type MessageActor } from '../../platform/identity/messageActor';
 import type { AuditLogger } from '../../platform/audit/auditLog';
 import { IdentityAddressService } from '../../platform/identity/identityAddressService';
-import { I18nService, type TranslateFn } from '../../platform/i18n';
-import type { PluginAction } from '../../platform/pluginRuntime/runtime/pluginActionTypes';
-import type { ResolvedCommandTargets } from './commandTargets';
-import type { PrivateManagedTargetSelection } from './commandGuard';
+import { I18nService } from '../../platform/i18n';
 import { isAssistantCancellation, throwIfAborted } from '../../platform/nlAssistant/cancellation';
 import { isReservedCoreCommandNamespace } from '../../platform/commands/reservedCommands';
 import { commandRouteCandidates } from './commandRoute';
-
-export interface CommandRouteInput {
-  message: NormalizedMessage;
-  command: ParsedCommand;
-  transport: TransportAdapter;
-  actor?: MessageActor | undefined;
-  scopeId?: string | undefined;
-  privateManagedTargetId?: string | undefined;
-  signal?: AbortSignal | undefined;
-}
-
-export interface CommandContext extends CommandRouteInput {
-  locale: string;
-  t: TranslateFn;
-  groupId?: string | undefined;
-  groupWid?: string | undefined;
-  managementMode?: 'OBSERVE' | 'ASSIST' | 'MANAGE' | undefined;
-  targets?: ResolvedCommandTargets | undefined;
-  remainingArgs?: string[] | undefined;
-}
-
-export interface CommandResult {
-  handled: boolean;
-  text?: UserFacingText;
-  response?: CommandResponse | undefined;
-  pluginActions?: PluginAction[] | undefined;
-  privateManagedTargetSelection?: PrivateManagedTargetSelection | undefined;
-}
-
-export type CommandHandler = (context: CommandContext) => Promise<CommandResult>;
-
-export interface RoutedCommandResult extends CommandResult {
-  metadata: ResolvedCommandMetadata;
-  scopeId?: string | undefined;
-  groupId?: string | undefined;
-  groupWid?: string | undefined;
-  managementMode?: 'OBSERVE' | 'ASSIST' | 'MANAGE' | undefined;
-  targets?: ResolvedCommandTargets | undefined;
-  remainingArgs?: string[] | undefined;
-}
-
-export interface RegisteredCommand {
-  namespace: string;
-  subcommand: string;
-  metadata: ResolvedCommandMetadata;
-  registrationOrder: number;
-  dynamicAliasOwner?: string | undefined;
-}
-
-export interface AtomicCommandNamespaceAlias {
-  namespace: string;
-  metadata: CommandMetadata;
-  handler: CommandHandler;
-}
 
 interface CommandRegistration {
   namespace: string;

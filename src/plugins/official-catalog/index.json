@@ -2427,8 +2427,8 @@
       ],
       "versions": [
         {
-          "version": "0.4.1",
-          "coreApiRange": ">=0.2.0",
+          "version": "0.4.2",
+          "coreApiRange": "^0.3.0",
           "source": {
             "kind": "directory",
             "uri": "file:///app/src/plugins/official-catalog/weather"

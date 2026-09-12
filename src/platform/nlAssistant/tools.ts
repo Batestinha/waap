@@ -1,10 +1,11 @@
-import { z } from 'zod';
+import type { AssistantTool as PortableAssistantTool } from '../../../packages/plugin-sdk/src/assistant-tools';
+export type { AssistantToolMutation, AssistantToolApprovalPolicy, AssistantToolDescriptor, AssistantToolRunResult, AssistantToolCall, AssistantToolResult } from '../../../packages/plugin-sdk/src/assistant-tools';
+export { ASSISTANT_RESPONSE_DISPATCHED_FIELD, jsonSchemaForZodObject, emptyObjectSchema, emptyJsonSchema } from '../../../packages/plugin-sdk/src/assistant-tools';
 import type { FlowEngine } from '../../adminBot/flows/flowEngine';
 import type { CommandRouter } from '../../adminBot/router/commandRouter';
 import type { MessageActor } from '../identity/messageActor';
 import type { AppConfig } from '../config/runtimeConfig';
 import type { TranslateFn } from '../i18n';
-import type { PluginAction } from '../pluginRuntime/runtime/pluginActionTypes';
 import type { PluginCommandExecutionInput, PluginCommandExecutionResult } from '../pluginRuntime/runtime/pluginCommandExecution';
 import type { PluginEphemeralStore } from '../pluginRuntime/runtime/pluginEphemeralStore';
 import type { PluginMediaStore } from '../pluginRuntime/runtime/pluginMediaStore';
@@ -13,22 +14,6 @@ import type { GroupCapabilities, NormalizedMessage } from '../transport/transpor
 import type { AssistantChatSurface, AssistantInvocationKind, AssistantThreadRole } from './audit';
 import type { AssistantConfig } from './config';
 import type { AssistantContext, AssistantPlane } from './context';
-
-export type AssistantToolMutation = 'none' | 'cache' | 'durable';
-export type AssistantToolApprovalPolicy = 'never' | 'on-mutation' | 'always';
-export const ASSISTANT_RESPONSE_DISPATCHED_FIELD = 'assistantResponseDispatched';
-
-export interface AssistantToolDescriptor {
-  name: string;
-  description: string;
-  inputSchema: Record<string, unknown>;
-  outputSchema: Record<string, unknown>;
-  permission?: string | undefined;
-  pluginId?: string | undefined;
-  mutation: AssistantToolMutation;
-  dangerous: boolean;
-  approval: AssistantToolApprovalPolicy;
-}
 
 export interface AssistantToolContext {
   appConfig: AppConfig;
@@ -64,31 +49,7 @@ export interface AssistantToolContext {
   assistantPlatformContext?: (() => Promise<{ summaries: string[] }>) | undefined;
 }
 
-export interface AssistantToolRunResult {
-  content: unknown;
-  pluginActions?: PluginAction[] | undefined;
-}
-
-export interface AssistantTool<I = unknown, O = unknown> {
-  descriptor: AssistantToolDescriptor;
-  inputSchema: z.ZodType<I>;
-  outputSchema: z.ZodType<O>;
-  requiresApproval?(ctx: AssistantToolContext, input: I): Promise<boolean> | boolean;
-  run(ctx: AssistantToolContext, input: I): Promise<AssistantToolRunResult> | AssistantToolRunResult;
-}
-
-export interface AssistantToolCall {
-  id: string;
-  name: string;
-  input: unknown;
-}
-
-export interface AssistantToolResult {
-  id: string;
-  name: string;
-  status: 'ok' | 'denied' | 'needs_approval' | 'error';
-  content: unknown;
-}
+export interface AssistantTool<I = unknown, O = unknown> extends PortableAssistantTool<I, O, AssistantToolContext> {}
 
 export interface AssistantToolRegistry {
   list(): AssistantTool[];
@@ -121,18 +82,3 @@ export class StaticAssistantToolRegistry implements AssistantToolRegistry {
     return this.tools.get(name);
   }
 }
-
-export function jsonSchemaForZodObject(
-  properties: Record<string, Record<string, unknown>>,
-  required: string[] = []
-): Record<string, unknown> {
-  return {
-    type: 'object',
-    additionalProperties: false,
-    properties,
-    required
-  };
-}
-
-export const emptyObjectSchema = z.object({}).strict();
-export const emptyJsonSchema = jsonSchemaForZodObject({});

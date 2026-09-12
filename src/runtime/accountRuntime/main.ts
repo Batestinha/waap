@@ -2371,6 +2371,7 @@ async function main(): Promise<void> {
     });
     const databases = databaseRegistryFor(plugin);
     return {
+      logger: logger.child({ pluginId }),
       router,
       permissions: permissionManager,
       config,

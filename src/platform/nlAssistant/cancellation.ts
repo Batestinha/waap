@@ -1,28 +1,6 @@
+import { AssistantCancelledError } from '../../../packages/plugin-sdk/src/cancellation';
+export { AssistantCancelledError, throwIfAborted, isAssistantCancellation } from '../../../packages/plugin-sdk/src/cancellation';
 import { randomUUID } from 'node:crypto';
-
-export class AssistantCancelledError extends Error {
-  constructor(message = 'Assistant request cancelled.') {
-    super(message);
-    this.name = 'AssistantCancelledError';
-  }
-}
-
-export function throwIfAborted(signal?: AbortSignal | undefined): void {
-  if (!signal?.aborted) {
-    return;
-  }
-  const reason = signal.reason;
-  if (reason instanceof Error) {
-    throw reason;
-  }
-  throw new AssistantCancelledError(typeof reason === 'string' ? reason : undefined);
-}
-
-export function isAssistantCancellation(error: unknown): boolean {
-  return error instanceof AssistantCancelledError ||
-    (error instanceof DOMException && error.name === 'AbortError') ||
-    (error instanceof Error && error.name === 'AbortError');
-}
 
 export interface AssistantRunRegistration {
   runtimeBindingId: string;

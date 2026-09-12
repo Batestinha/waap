@@ -1,0 +1,26 @@
+import type { PluginCommandRouter } from './commands';
+import type { ScopeClock, ScopeClockContext } from './clock';
+import type { TranslateFn } from './i18n';
+import type { PluginManifest } from './manifest';
+import type { PluginServiceCaller, PluginServiceRegistration } from './services';
+import type { ServicePluginContext } from './service-plugin';
+import type { AssistantTool } from './assistant-tools';
+
+export interface PluginDiagnosticLogger {
+  warn(fields: Record<string, unknown>, message: string): void;
+}
+
+export interface PluginCommandContext {
+  router: PluginCommandRouter;
+  i18n: { translator(locale: string): TranslateFn };
+  logger?: PluginDiagnosticLogger | undefined;
+  services?: PluginServiceCaller | undefined;
+  clockFor?(scopeId: string, context?: ScopeClockContext): Promise<ScopeClock>;
+}
+
+export interface CommandPlugin {
+  manifest: PluginManifest;
+  registerCommands?(context: PluginCommandContext): void | Promise<void>;
+  registerAssistantTools?(context: PluginCommandContext): AssistantTool[] | void;
+  registerServices?(context: ServicePluginContext): PluginServiceRegistration[] | void;
+}

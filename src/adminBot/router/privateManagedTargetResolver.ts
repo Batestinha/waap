@@ -1,3 +1,5 @@
+import type { PrivateManagedTargetChoice, PrivateManagedTargetSelection } from '../../../packages/plugin-sdk/src/commands';
+export type { PrivateManagedTargetChoice, PrivateManagedTargetSelection } from '../../../packages/plugin-sdk/src/commands';
 import type { PrismaClient } from '@prisma/client';
 import type { IdentityAccessService } from '../../platform/governance/authz/accessPlanes';
 import type {
@@ -14,17 +16,6 @@ export interface PrivateManagedTarget {
   displayName: string;
   matchNames: string[];
   internalMatchIds: string[];
-}
-
-export interface PrivateManagedTargetChoice {
-  id: string;
-  label: string;
-  scopeId: string;
-}
-
-export interface PrivateManagedTargetSelection {
-  choices: PrivateManagedTargetChoice[];
-  question?: string | undefined;
 }
 
 export interface PrivateManagedTargetListInput {

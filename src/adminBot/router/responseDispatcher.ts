@@ -1,3 +1,5 @@
+import type { CommandResponse } from '../../../packages/plugin-sdk/src/commands';
+export type { CommandResponse } from '../../../packages/plugin-sdk/src/commands';
 import { OutboxDeliveryClass } from '@prisma/client';
 import type { ConversationMode, ResolvedCommandMetadata } from './commandMetadata';
 import {
@@ -10,19 +12,8 @@ import {
 } from '../../platform/transport/transportTypes';
 import type { OutboxService } from '../../platform/outbox/outboxService';
 import type { BotJobQueue } from '../../platform/jobs/queue';
-import { UserLabelService, type UserFacingText } from '../../platform/identity/userLabel';
+import { UserLabelService } from '../../platform/identity/userLabel';
 import { requireIdentityAddress, type MessageActor } from '../../platform/identity/messageActor';
-
-export type CommandResponse =
-  | { kind: 'none' }
-  | {
-      kind: 'text';
-      text: UserFacingText;
-      chatId?: string | undefined;
-      quotedMessageId?: string | undefined;
-      disablePrivateDeliveryFallback?: boolean | undefined;
-    }
-  | { kind: 'multi'; responses: CommandResponse[] };
 
 export async function dispatchCommandResponse(input: {
   message: NormalizedMessage;

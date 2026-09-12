@@ -13,7 +13,7 @@ import {
   WEATHER_SERVICE_ID,
   type WeatherQueryOutput
 } from '../../../../src/plugins/official/weather/serviceApi';
-import { MemoryPluginDataStore, normalizedMessage } from './testUtils';
+import { normalizedMessage } from './testUtils';
 import { testMessageActor } from '../../../identityAddressTestDouble';
 
 describe('official.weather', () => {
@@ -668,17 +668,10 @@ function serviceMethod(
   const registrations = weatherPlugin.registerServices?.({
     pluginId: weatherPlugin.manifest.pluginId,
     manifest: weatherPlugin.manifest,
-    config: {} as never,
-    logger: {} as never,
-    audit: {} as never,
-    dataStore: {} as never,
     ephemeralStore: new MemoryPluginEphemeralStore(weatherPlugin.manifest.pluginId),
-    queue: {} as never,
-    i18n: {} as never,
     ...(services ? { services } : {}),
     configFor: vi.fn(async () => config),
-    enabledFor: vi.fn(async () => true),
-    platform: { transport: {} as never }
+    enabledFor: vi.fn(async () => true)
   });
   const method = registrations?.[0]?.methods.find((candidate) => candidate.name === WEATHER_QUERY_METHOD);
   if (!method) {
@@ -725,20 +718,8 @@ function commandHarness(services: { call: <Output = unknown>(input: PluginServic
   } as never, undefined, false, i18n);
   weatherPlugin.registerCommands?.({
     router,
-    permissions: {} as never,
-    config: {} as never,
-    flowEngine: {} as never,
-    queue: { add: vi.fn().mockResolvedValue(undefined) } as never,
     i18n,
-    pluginId: weatherPlugin.manifest.pluginId,
-    manifest: weatherPlugin.manifest,
-    dataStore: new MemoryPluginDataStore(),
-    ephemeralStore: new MemoryPluginEphemeralStore(weatherPlugin.manifest.pluginId),
-    services,
-    configFor: vi.fn(async () => ({ enabled: true })),
-    enabledFor: vi.fn(async () => true),
-    setConfig: vi.fn(),
-    enqueuePluginJob: vi.fn()
+    services
   });
   return {
     async run(body: string) {
