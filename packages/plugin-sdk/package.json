@@ -1,0 +1,143 @@
+{
+  "name": "@wabs/plugin-sdk",
+  "version": "0.3.0",
+  "description": "Portable contracts and helpers for WABP plugins.",
+  "license": "MIT",
+  "type": "commonjs",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./templates": {
+      "types": "./dist/templates.d.ts",
+      "default": "./dist/templates.js"
+    },
+    "./services": {
+      "types": "./dist/services.d.ts",
+      "default": "./dist/services.js"
+    },
+    "./owned-data": {
+      "types": "./dist/owned-data.d.ts",
+      "default": "./dist/owned-data.js"
+    },
+    "./external-actions": {
+      "types": "./dist/external-actions.d.ts",
+      "default": "./dist/external-actions.js"
+    },
+    "./workflows": {
+      "types": "./dist/workflows.d.ts",
+      "default": "./dist/workflows.js"
+    },
+    "./semver": {
+      "types": "./dist/semver.d.ts",
+      "default": "./dist/semver.js"
+    },
+    "./reserved-commands": {
+      "types": "./dist/reserved-commands.d.ts",
+      "default": "./dist/reserved-commands.js"
+    },
+    "./controls-types": {
+      "types": "./dist/controls-types.d.ts",
+      "default": "./dist/controls-types.js"
+    },
+    "./controls": {
+      "types": "./dist/controls.d.ts",
+      "default": "./dist/controls.js"
+    },
+    "./manifest": {
+      "types": "./dist/manifest.d.ts",
+      "default": "./dist/manifest.js"
+    },
+    "./clock": {
+      "types": "./dist/clock.d.ts",
+      "default": "./dist/clock.js"
+    },
+    "./i18n": {
+      "types": "./dist/i18n.d.ts",
+      "default": "./dist/i18n.js"
+    },
+    "./ephemeral-store": {
+      "types": "./dist/ephemeral-store.d.ts",
+      "default": "./dist/ephemeral-store.js"
+    },
+    "./service-plugin": {
+      "types": "./dist/service-plugin.d.ts",
+      "default": "./dist/service-plugin.js"
+    },
+    "./version": {
+      "types": "./dist/version.d.ts",
+      "default": "./dist/version.js"
+    }
+  },
+  "typesVersions": {
+    "*": {
+      "templates": [
+        "dist/templates.d.ts"
+      ],
+      "services": [
+        "dist/services.d.ts"
+      ],
+      "owned-data": [
+        "dist/owned-data.d.ts"
+      ],
+      "external-actions": [
+        "dist/external-actions.d.ts"
+      ],
+      "workflows": [
+        "dist/workflows.d.ts"
+      ],
+      "semver": [
+        "dist/semver.d.ts"
+      ],
+      "reserved-commands": [
+        "dist/reserved-commands.d.ts"
+      ],
+      "controls-types": [
+        "dist/controls-types.d.ts"
+      ],
+      "controls": [
+        "dist/controls.d.ts"
+      ],
+      "manifest": [
+        "dist/manifest.d.ts"
+      ],
+      "clock": [
+        "dist/clock.d.ts"
+      ],
+      "i18n": [
+        "dist/i18n.d.ts"
+      ],
+      "ephemeral-store": [
+        "dist/ephemeral-store.d.ts"
+      ],
+      "service-plugin": [
+        "dist/service-plugin.d.ts"
+      ],
+      "version": [
+        "dist/version.d.ts"
+      ]
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "prepack": "npm run build"
+  },
+  "dependencies": {
+    "zod": "3.25.76"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "devDependencies": {
+    "@types/node": "22.19.20",
+    "typescript": "5.9.3"
+  }
+}

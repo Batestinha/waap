@@ -9,7 +9,7 @@
   },
   "scripts": {
     "audit:export": "tsx scripts/audit-export.ts",
-    "build": "npm run operator-console:build && tsc -p tsconfig.build.json",
+    "build": "npm run plugin-sdk:build && npm run operator-console:build && tsc -p tsconfig.build.json",
     "backup": "node scripts/backup.mjs",
     "backup:scheduler": "node scripts/backup-scheduler.mjs",
     "chat-archive:replay": "tsx scripts/replay-chat-archive.ts",
@@ -58,7 +58,8 @@
     "verify:image:console": "docker compose up -d --build operator-console",
     "verify:image:worker": "docker compose --profile worker up -d --build worker",
     "language-pack:completeness": "tsx src/tools/checkLanguagePackCompleteness.ts",
-    "language-pack:baselines": "tsx src/tools/languagePackBaselines.ts"
+    "language-pack:baselines": "tsx src/tools/languagePackBaselines.ts",
+    "plugin-sdk:build": "tsc -p packages/plugin-sdk/tsconfig.json"
   },
   "dependencies": {
     "@ant-design/pro-components": "^2.8.10",

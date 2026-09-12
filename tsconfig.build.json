@@ -1,8 +1,18 @@
 {
   "extends": "./tsconfig.json",
   "compilerOptions": {
-    "types": ["node"]
+    "types": [
+      "node"
+    ]
   },
-  "include": ["src", "packages/workspace-connector-contracts/src"],
-  "exclude": ["node_modules", "dist", "src/platform/operatorConsole/client"]
+  "include": [
+    "src",
+    "packages/workspace-connector-contracts/src",
+    "packages/plugin-sdk/src"
+  ],
+  "exclude": [
+    "node_modules",
+    "dist",
+    "src/platform/operatorConsole/client"
+  ]
 }

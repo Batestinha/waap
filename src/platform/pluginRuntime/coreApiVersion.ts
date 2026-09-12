@@ -1,1 +1,1 @@
-export const PLUGIN_CORE_API_VERSION = '0.3.0';
+export { PLUGIN_CORE_API_VERSION } from '../../../packages/plugin-sdk/src/version';

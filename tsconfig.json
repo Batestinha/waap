@@ -3,7 +3,10 @@
     "target": "ES2022",
     "module": "CommonJS",
     "moduleResolution": "Node",
-    "lib": ["ES2022", "DOM"],
+    "lib": [
+      "ES2022",
+      "DOM"
+    ],
     "rootDir": ".",
     "outDir": "dist",
     "strict": true,
@@ -13,8 +16,21 @@
     "forceConsistentCasingInFileNames": true,
     "noUncheckedIndexedAccess": true,
     "exactOptionalPropertyTypes": true,
-    "types": ["node", "vitest/globals"]
+    "types": [
+      "node",
+      "vitest/globals"
+    ]
   },
-  "include": ["src", "tests", "packages/workspace-connector-contracts/src", "vitest.config.ts"],
-  "exclude": ["node_modules", "dist", "src/platform/operatorConsole/client"]
+  "include": [
+    "src",
+    "tests",
+    "packages/workspace-connector-contracts/src",
+    "vitest.config.ts",
+    "packages/plugin-sdk/src"
+  ],
+  "exclude": [
+    "node_modules",
+    "dist",
+    "src/platform/operatorConsole/client"
+  ]
 }

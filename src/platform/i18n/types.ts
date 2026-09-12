@@ -8,11 +8,8 @@ export interface LanguagePackScope {
   subjectId: string;
 }
 
-export type MessageValue = string | number | boolean | Date | null | undefined;
-export type MessageParams = Record<string, MessageValue>;
-export type MessageCatalog = Record<string, string>;
-
-export type TranslateFn = (key: string, params?: MessageParams | undefined) => string;
+import type { MessageCatalog } from '../../../packages/plugin-sdk/src/i18n';
+export type { MessageValue, MessageParams, MessageCatalog, TranslateFn } from '../../../packages/plugin-sdk/src/i18n';
 
 export interface LanguagePackManifest {
   packId: string;

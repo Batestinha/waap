@@ -14,34 +14,8 @@ const PORTUGUESE_WEEKDAY_INDEX: Record<string, number> = {
   sabado: 6
 };
 
-export interface LocalizedDateParts {
-  year: number;
-  month: number;
-  day: number;
-}
-
-export interface LocalizedDateTimeParseOptions {
-  timezone: string;
-  locale: string;
-  now?: Date | undefined;
-}
-
-export type LocalizedDateTimeParseResult =
-  | {
-      status: 'ok';
-      raw: string;
-      date: Date;
-      hadExplicitTime: true;
-    }
-  | {
-      status: 'missing_time';
-      raw: string;
-      date: LocalizedDateParts;
-    }
-  | {
-      status: 'invalid';
-      reason: 'empty' | 'unrecognized' | 'unsupported_locale';
-    };
+import type { LocalizedDateParts, LocalizedDateTimeParseOptions, LocalizedDateTimeParseResult } from '../../../packages/plugin-sdk/src/clock';
+export type { LocalizedDateParts, LocalizedDateTimeParseOptions, LocalizedDateTimeParseResult } from '../../../packages/plugin-sdk/src/clock';
 
 /**
  * Parses an absolute or natural-language date/time without applying a domain

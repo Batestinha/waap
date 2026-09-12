@@ -1,4 +1,3 @@
-import { z } from 'zod';
 import type { Logger } from 'pino';
 import type { AuditLogger } from '../../audit/auditLog';
 import type { PluginManifest } from '../manifest';
@@ -204,25 +203,19 @@ export class PluginExternalActionRegistry {
 }
 
 function parseInput(record: RegisteredPluginExternalAction, body: unknown): unknown {
-  try {
-    return record.registration.inputSchema.parse(body);
-  } catch (error) {
-    if (error instanceof z.ZodError) {
-      throw externalActionError(400, `Invalid input for plugin external action ${record.declaration.actionId}.`);
-    }
-    throw error;
+  const parsed = record.registration.inputSchema.safeParse(body);
+  if (!parsed.success) {
+    throw externalActionError(400, `Invalid input for plugin external action ${record.declaration.actionId}.`);
   }
+  return parsed.data;
 }
 
 function parseOutput(record: RegisteredPluginExternalAction, output: unknown): unknown {
-  try {
-    return record.registration.outputSchema.parse(output);
-  } catch (error) {
-    if (error instanceof z.ZodError) {
-      throw externalActionError(500, `Invalid output from plugin external action ${record.declaration.actionId}.`);
-    }
-    throw error;
+  const parsed = record.registration.outputSchema.safeParse(output);
+  if (!parsed.success) {
+    throw externalActionError(500, `Invalid output from plugin external action ${record.declaration.actionId}.`);
   }
+  return parsed.data;
 }
 
 function externalActionError(statusCode: number, message: string): Error & { statusCode: number } {

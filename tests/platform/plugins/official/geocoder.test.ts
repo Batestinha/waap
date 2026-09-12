@@ -33,9 +33,9 @@ describe('official.geocoder', () => {
     expect(geocoderPlugin.manifest.commands).toEqual([]);
     expect(geocoderPlugin.manifest.eventSubscriptions).toEqual([]);
     expect(geocoderPlugin.manifest.backgroundJobs).toEqual([]);
-    expect(geocoderPlugin.registerCommands).toBeUndefined();
-    expect(geocoderPlugin.registerHooks).toBeUndefined();
-    expect(geocoderPlugin.registerAssistantTools).toBeUndefined();
+    expect(geocoderPlugin).not.toHaveProperty('registerCommands');
+    expect(geocoderPlugin).not.toHaveProperty('registerHooks');
+    expect(geocoderPlugin).not.toHaveProperty('registerAssistantTools');
     expect(assistantCoverageIssues({
       commands: [],
       manifests: [geocoderPlugin.manifest],
@@ -164,13 +164,7 @@ function serviceMethod(
   const registrations = geocoderPlugin.registerServices?.({
     pluginId: geocoderPlugin.manifest.pluginId,
     manifest: geocoderPlugin.manifest,
-    config: {} as never,
-    logger: {} as never,
-    audit: {} as never,
-    dataStore: {} as never,
     ephemeralStore,
-    queue: {} as never,
-    i18n: {} as never,
     configFor: vi.fn(async () => ({
       defaultLanguage: 'pt-PT',
       cache: {
@@ -187,8 +181,7 @@ function serviceMethod(
         }
       }
     })),
-    enabledFor: vi.fn(async () => true),
-    platform: { transport: {} as never }
+    enabledFor: vi.fn(async () => true)
   });
   const method = registrations?.[0]?.methods.find((candidate) => candidate.name === methodName);
   if (!method) {
