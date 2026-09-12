@@ -9,7 +9,7 @@ import type { TranslateFn } from '../../../../src/platform/i18n';
 import { TransportFileTooLargeError } from '../../../../src/platform/transport/transportErrors';
 import { OUTBOUND_DOCUMENT_MAX_BYTES } from '../../../../src/platform/transport/transportFileLoader';
 import { parseSendGroupHistoryConfig } from '../../../../src/plugins/official/send-group-history/config';
-import { deliverConfiguredGroupHistoryManually } from '../../../../src/runtime/accountRuntime/sendGroupHistoryManualDelivery';
+import { deliverConfiguredGroupHistoryManually } from '../../../../src/plugins/official/send-group-history/manualDelivery';
 import { IdentityAddressTestDouble } from '../../../identityAddressTestDouble';
 import { MockTransportAdapter } from '../../../support/transportTypes';
 

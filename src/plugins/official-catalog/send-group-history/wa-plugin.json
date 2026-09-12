@@ -4,8 +4,8 @@
   "name": "Send Group History",
   "description": "Send existing archived group history to new members as private archive documents.",
   "kind": "managed_group",
-  "version": "0.4.3",
-  "coreApiRange": "^0.3.0",
+  "version": "0.4.4",
+  "coreApiRange": "^0.3.2",
   "entrypoint": "index.js",
   "messageNamespace": "official.send-group-history",
   "descriptionKey": "official.send-group-history.description",
@@ -15,15 +15,30 @@
     "titleKey": "official.send-group-history.help.feature.title",
     "summaryKey": "official.send-group-history.help.feature.summary",
     "order": 110,
-    "aliases": ["welcome history", "archive delivery"],
-    "topics": [{
-      "topicId": "welcome-history",
-      "titleKey": "official.send-group-history.help.delivery.title",
-      "summaryKey": "official.send-group-history.help.delivery.summary",
-      "instructionKeys": ["official.send-group-history.help.delivery.instruction"],
-      "keywords": ["history", "archive", "new member", "welcome"],
-      "availability": { "invocation": "either", "permission": "plugin.configure" }
-    }]
+    "aliases": [
+      "welcome history",
+      "archive delivery"
+    ],
+    "topics": [
+      {
+        "topicId": "welcome-history",
+        "titleKey": "official.send-group-history.help.delivery.title",
+        "summaryKey": "official.send-group-history.help.delivery.summary",
+        "instructionKeys": [
+          "official.send-group-history.help.delivery.instruction"
+        ],
+        "keywords": [
+          "history",
+          "archive",
+          "new member",
+          "welcome"
+        ],
+        "availability": {
+          "invocation": "either",
+          "permission": "plugin.configure"
+        }
+      }
+    ]
   },
   "eventSubscriptions": [
     "participant.change"
@@ -238,28 +253,28 @@
         "schema": {
           "type": "string"
         },
-    "ui": {
-      "widget": "builder",
-      "builderId": "official.send-group-history.prepare-history.v1",
-      "templateDialect": "conditional-presence-v1",
-      "templateActivation": "when-condition-used",
-      "templateVariables": [
-        {
-          "token": "groupDisplayName",
-          "label": "Group display name",
-          "sampleValue": "Walking Club"
+        "ui": {
+          "widget": "builder",
+          "builderId": "official.send-group-history.prepare-history.v1",
+          "templateDialect": "conditional-presence-v1",
+          "templateActivation": "when-condition-used",
+          "templateVariables": [
+            {
+              "token": "groupDisplayName",
+              "label": "Group display name",
+              "sampleValue": "Walking Club"
+            }
+          ],
+          "templateConditionVariables": [
+            {
+              "token": "hasGroupDisplayName",
+              "label": "Readable group name",
+              "sampleValue": "true"
+            }
+          ],
+          "templateEmptyResult": "suppress",
+          "helpText": "Caption sent with the first successfully prepared, within-limit archive document. Leave blank to send only the documents unless an omission notice is needed."
         }
-      ],
-      "templateConditionVariables": [
-        {
-          "token": "hasGroupDisplayName",
-          "label": "Readable group name",
-          "sampleValue": "true"
-        }
-      ],
-      "templateEmptyResult": "suppress",
-      "helpText": "Caption sent with the first successfully prepared, within-limit archive document. Leave blank to send only the documents unless an omission notice is needed."
-    }
       },
       {
         "id": "plugin.official.send-group-history.dedupeTtlSeconds",
@@ -281,5 +296,13 @@
       }
     ],
     "internalConfigPaths": []
-  }
+  },
+  "externalActions": [
+    {
+      "actionId": "official.send-group-history.manualSend",
+      "access": "mutation",
+      "scope": "account",
+      "timeoutMs": 120000
+    }
+  ]
 }

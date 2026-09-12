@@ -4,6 +4,8 @@ import type { PluginRuntimeHooks } from './hooks';
 import type { StableIdentityAddressResolution } from './identity';
 import type { WhatsAppUserProfileNames } from './transport';
 import type { PluginJobInput } from './jobs';
+import type { PluginOperatorActionContext } from './operator-actions';
+import type { PluginExternalActionRegistration } from './external-actions';
 
 export interface PluginCoveredGroup {
   scopeId: string;
@@ -15,15 +17,16 @@ export interface PluginCoveredGroup {
 
 /** Capabilities supplied by the host; no host configuration or account database is imported. */
 export interface PluginHookContext extends ServicePluginContext {
-  listEnabledScopes?(): Promise<Array<{ scopeId: string }>>;
-  enqueuePluginJob?(input: PluginJobInput): Promise<unknown>;
-  coveredGroupsForScope?(scopeId: string): Promise<PluginCoveredGroup[]>;
-  getUserProfileNames?(wids: string[]): Promise<WhatsAppUserProfileNames[]>;
-  isKnownContact?(wid: string): Promise<boolean>;
-  resolveIdentityAddress?(wid: string): Promise<StableIdentityAddressResolution>;
+  listEnabledScopes?: (() => Promise<Array<{ scopeId: string }>>) | undefined;
+  enqueuePluginJob?: ((input: PluginJobInput) => Promise<unknown>) | undefined;
+  coveredGroupsForScope?: ((scopeId: string) => Promise<PluginCoveredGroup[]>) | undefined;
+  getUserProfileNames?: ((wids: string[]) => Promise<WhatsAppUserProfileNames[]>) | undefined;
+  isKnownContact?: ((wid: string) => Promise<boolean>) | undefined;
+  resolveIdentityAddress?: ((wid: string) => Promise<StableIdentityAddressResolution>) | undefined;
 }
 
 export interface HookPlugin<C extends PluginHookContext = PluginHookContext> {
   manifest: PluginManifest;
   registerHooks(context: C): PluginRuntimeHooks | void;
+  registerExternalActions?(context: PluginOperatorActionContext): PluginExternalActionRegistration<any, any>[] | void;
 }

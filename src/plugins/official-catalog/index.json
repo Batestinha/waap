@@ -19,8 +19,8 @@
       ],
       "versions": [
         {
-          "version": "0.2.1",
-          "coreApiRange": "^0.3.0",
+          "version": "0.2.2",
+          "coreApiRange": "^0.3.2",
           "source": {
             "kind": "directory",
             "uri": "file:///app/src/plugins/official-catalog/address-book-sync"
@@ -186,7 +186,15 @@
               }
             ],
             "internalConfigPaths": []
-          }
+          },
+          "externalActions": [
+            {
+              "actionId": "official.address-book-sync.backfill",
+              "access": "mutation",
+              "scope": "account",
+              "timeoutMs": 120000
+            }
+          ]
         }
       ]
     },
@@ -206,8 +214,8 @@
       ],
       "versions": [
         {
-          "version": "0.4.3",
-          "coreApiRange": "^0.3.0",
+          "version": "0.4.4",
+          "coreApiRange": "^0.3.2",
           "source": {
             "kind": "directory",
             "uri": "file:///app/src/plugins/official-catalog/send-group-history"
@@ -451,7 +459,15 @@
               }
             ],
             "internalConfigPaths": []
-          }
+          },
+          "externalActions": [
+            {
+              "actionId": "official.send-group-history.manualSend",
+              "access": "mutation",
+              "scope": "account",
+              "timeoutMs": 120000
+            }
+          ]
         }
       ]
     },

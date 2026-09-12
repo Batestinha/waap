@@ -1,26 +1,22 @@
-import type { AuditLogger } from '../../platform/audit/auditLog';
-import type { ChatArchiveExportService } from '../../platform/chatArchive/chatArchiveExportService';
-import type { I18nService } from '../../platform/i18n';
-import type {
-  IdentityAddressService,
-  StableIdentityAddressResolution
-} from '../../platform/identity/identityAddressService';
-import { isTransportFileTooLargeError } from '../../platform/transport/transportErrors';
-import { OUTBOUND_DOCUMENT_MAX_BYTES } from '../../platform/transport/transportFileLoader';
-import type { OutboundSendResult, TransportAdapter, TransportFile } from '../../platform/transport/transportTypes';
+import type { PluginAuditLogger as AuditLogger, PluginScopedI18n as I18nService } from '../../../../packages/plugin-sdk/src/durable-plugin';
+import type { PluginOperatorArchiveService } from '../../../../packages/plugin-sdk/src/operator-actions';
+import type { StableIdentityAddressResolution } from '../../../../packages/plugin-sdk/src/identity';
+import { isTransportFileTooLargeError } from '../../../../packages/plugin-sdk/src/transport-errors';
+import { OUTBOUND_DOCUMENT_MAX_BYTES } from '../../../../packages/plugin-sdk/src/transport-limits';
+import type { OutboundSendResult, TransportAdapter, TransportFile } from '../../../../packages/plugin-sdk/src/transport';
 import {
   DEFAULT_ARCHIVE_HISTORY_INTRO_TEXT,
   type SendGroupHistoryConfig
-} from '../../plugins/official/send-group-history/config';
+} from './config';
 import {
   ARCHIVE_DOCUMENT_TOO_LARGE_REASON,
   appendSendGroupHistoryOmissionNotice,
   prepareSendGroupHistoryDocuments,
   sendGroupHistoryDocumentSetAuditMetadata,
   sendGroupHistoryOmissionAuditMetadata
-} from '../../plugins/official/send-group-history/delivery';
-import { sendableGroupHistoryMessageCount } from '../../plugins/official/send-group-history/systemMessages';
-import { renderSendGroupHistoryIntroText } from '../../plugins/official/send-group-history/introText';
+} from './delivery';
+import { sendableGroupHistoryMessageCount } from './systemMessages';
+import { renderSendGroupHistoryIntroText } from './introText';
 
 const PLUGIN_ID = 'official.send-group-history';
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -31,10 +27,10 @@ export async function deliverConfiguredGroupHistoryManually(input: {
   recipientWids: string[];
   config: SendGroupHistoryConfig;
   i18n: Pick<I18nService, 'translatorForIdentity'>;
-  transport: TransportAdapter;
-  chatArchiveExporter: Pick<ChatArchiveExportService, 'exportChat'>
-    & Partial<Pick<ChatArchiveExportService, 'exportChatSet'>>;
-  identityAddresses: Pick<IdentityAddressService, 'resolveStableIdentity'>;
+  transport: Pick<TransportAdapter, 'sendDocument'>;
+  chatArchiveExporter: Pick<PluginOperatorArchiveService, 'exportChat'>
+    & Partial<Pick<PluginOperatorArchiveService, 'exportChatSet'>>;
+  identityAddresses: { resolveStableIdentity(wid: string): Promise<StableIdentityAddressResolution> };
   audit: AuditLogger;
   now?: Date | undefined;
 }): Promise<Record<string, unknown>> {
@@ -46,13 +42,13 @@ export async function deliverConfiguredGroupHistoryManually(input: {
   for (const requestedWid of input.recipientWids) {
     const recipient = await input.identityAddresses.resolveStableIdentity(requestedWid);
     const exportInput = (format: SendGroupHistoryConfig['formats'][number]) => ({
+        scopeId: input.scopeId,
         actorWid: recipient.canonicalWid,
         chatId: input.chatId,
         format,
         ...(since ? { since } : {}),
         maxBytes: OUTBOUND_DOCUMENT_MAX_BYTES,
-        overflowStrategy: 'truncate_oldest' as const,
-        skipAuthorization: true
+        overflowStrategy: 'truncate_oldest' as const
       });
     const preparation = input.chatArchiveExporter.exportChatSet
       ? await prepareSendGroupHistoryDocuments({
@@ -246,7 +242,7 @@ interface ManualBundleSendResult {
 }
 
 async function sendManualBundle(
-  transport: TransportAdapter,
+  transport: Pick<TransportAdapter, 'sendDocument'>,
   recipient: StableIdentityAddressResolution,
   file: TransportFile,
   text: string | undefined

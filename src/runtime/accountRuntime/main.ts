@@ -1,3 +1,4 @@
+import { createPluginOperatorCapabilities } from '../../platform/pluginRuntime/runtime/pluginOperatorCapabilities';
 import { AccountPluginIdentityAccess } from '../../platform/pluginRuntime/runtime/pluginIdentityAccess';
 import type { ScopeClockContext } from '../../platform/governance/scopes/scopeClock';
 import { createPluginGroupTimezoneResolver } from '../../platform/pluginRuntime/runtime/pluginGroupTimezones';
@@ -115,7 +116,6 @@ import { groupLiveDetail } from './groupLiveDetail';
 import { createPluginCommunityOperations } from '../../platform/pluginRuntime/runtime/pluginCommunityOperations';
 import { createPluginDatabaseRegistry } from '../../platform/pluginRuntime/runtime/pluginDatabase';
 import { PluginEventDispatcher } from '../../platform/pluginRuntime/runtime/pluginEventDispatcher';
-import { resolvePluginParticipantIdentities } from '../../platform/pluginRuntime/runtime/pluginParticipantIdentity';
 import { PluginExternalActionRegistry } from '../../platform/pluginRuntime/runtime/pluginExternalActionRegistry';
 import { PluginServiceRegistry } from '../../platform/pluginRuntime/runtime/pluginServiceRegistry';
 import { workflowAuthorizer } from '../../platform/workflows/authorization';
@@ -188,18 +188,6 @@ import { cancelPendingAssistantToolApprovals } from '../../plugins/official/nl-a
 import { explainManagedAssistantAccess } from '../../plugins/official/nl-assistant/accessPolicy';
 import { selectPrivateAssistantManagedTarget } from './privateAssistantTargetSelection';
 import { PrivateAssistantScopeFlow } from './privateAssistantScopeFlow';
-import { parseSendGroupHistoryConfig } from '../../plugins/official/send-group-history/config';
-import { deliverConfiguredGroupHistoryManually } from './sendGroupHistoryManualDelivery';
-import { addressBookSyncManifest } from '../../plugins/official/address-book-sync/manifest';
-import { parseAddressBookSyncConfig, type AddressBookSyncConfig } from '../../plugins/official/address-book-sync/config';
-import {
-  ADDRESS_BOOK_SYNC_PLUGIN_ID,
-  planAddressBookSync
-} from '../../plugins/official/address-book-sync/sync';
-import {
-  findAddressBookSyncRepairCandidates,
-  planAddressBookSyncRepairs
-} from '../../plugins/official/address-book-sync/repair';
 import type { PluginCommandExecutionInput, PluginCommandExecutionResult } from '../../platform/pluginRuntime/runtime/pluginCommandExecution';
 import type {
   PluginCancellationRegistration,
@@ -225,8 +213,6 @@ import {
   TopomareMfaWhatsappService
 } from '../../platform/integrations/topomareMfaWhatsapp/service';
 
-const SEND_GROUP_HISTORY_PLUGIN_ID = 'official.send-group-history';
-const ADDRESS_BOOK_SYNC_BACKFILL_RESULT_LIMIT = 200;
 const PRIMARY_TRANSPORT_PROVIDER_REFRESH_INTERVAL_MS = 10_000;
 const GROUP_CAPABILITY_REFRESH_INTERVAL_MS = 60_000;
 const GROUP_PARTICIPANT_REFRESH_INTERVAL_MS = 15 * 60 * 1000;
@@ -1126,7 +1112,6 @@ async function main(): Promise<void> {
       identityAddresses,
       db: prisma,
       pluginActionExecutor,
-      addressBookSyncEphemeralStore: pluginEphemeralStores.create(ADDRESS_BOOK_SYNC_PLUGIN_ID),
       currentBotIdentityId: () => currentBotIdentityId,
       audit: new PrismaAuditLogger(prisma),
       queue,
@@ -2470,6 +2455,9 @@ async function main(): Promise<void> {
       whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID,
       runtimeBindingId: config.RUNTIME_BINDING_ID,
       flowEngine,
+      operator: createPluginOperatorCapabilities({ db: prisma, accountId: config.WHATSAPP_ACCOUNT_ID,
+        manifest: plugin.manifest, scopeResolver: pluginScopeResolver, archive: chatArchiveExporter,
+        actions: pluginActionExecutor, transport, getCurrentBotIdentityId: () => currentBotIdentityId }),
       commandContext: () => pluginCommandContextFor(plugin, assistantTools),
       runtimeContext: () => pluginEventDispatcher.runtimeContextForPlugin(plugin.manifest.pluginId),
       sendText: (chatId, text, options) => transport.sendText(chatId, text, options),
@@ -3194,19 +3182,6 @@ const runtimeActionSchemas = {
     chatId: runtimeGroupChatIdSchema,
     value: z.unknown().optional()
   }).strict(),
-  sendGroupHistoryManual: z.object({
-    scopeId: z.string().trim().min(1),
-    chatId: runtimeGroupChatIdSchema,
-    recipientWids: z.array(z.string().trim().min(1)).min(1).max(10)
-  }).strict(),
-  addressBookSyncBackfill: z.object({
-    scopeId: z.string().trim().min(1),
-    chatId: runtimeGroupChatIdSchema.optional(),
-    participantWids: z.array(z.string().trim().min(1)).max(2000).optional(),
-    mode: z.enum(['unknown-members', 'repair-phone-fallbacks']).default('unknown-members'),
-    dryRun: z.boolean().default(true),
-    actorWid: z.string().trim().min(1).optional()
-  }).strict(),
   groupScopeLink: z.object({
     scopeId: z.string().trim().min(1),
     chatId: runtimeGroupChatIdSchema
@@ -3259,7 +3234,6 @@ function createRuntimeAdminActions(input: {
   identityAddresses: IdentityAddressService;
   db: PrismaClient;
   pluginActionExecutor: PluginActionExecutor;
-  addressBookSyncEphemeralStore: PluginEphemeralStore;
   currentBotIdentityId: () => string | undefined;
   audit: PrismaAuditLogger;
   queue: ReturnType<typeof createJobQueue>;
@@ -3283,10 +3257,6 @@ function createRuntimeAdminActions(input: {
           return executeCommunitySubgroupLinkProbeAction(input.transport, input.identityAddresses, body);
         case 'community.subgroupLink.rearmNeverAttempted':
           return executeCommunitySubgroupLinkRearmAction(input.transport, body);
-        case 'official.address-book-sync.backfill':
-          return backfillAddressBookSync(body, input);
-        case 'official.send-group-history.manualSend':
-          return sendConfiguredGroupHistoryManually(body, input);
         case 'group.discover': {
           const groups = await input.groups.discover(input.transport);
           await input.groups.refreshCapabilitySnapshots(input.transport);
@@ -3682,423 +3652,6 @@ function createRuntimeAdminActions(input: {
       }
     }
   };
-}
-
-async function backfillAddressBookSync(
-  body: unknown,
-  input: {
-    transport: TransportAdapter;
-    db: PrismaClient;
-    pluginManager: PluginManager;
-    scopeResolver: PluginScopeResolver;
-    identityAddresses: IdentityAddressService;
-    pluginActionExecutor: PluginActionExecutor;
-    addressBookSyncEphemeralStore: PluginEphemeralStore;
-    currentBotIdentityId: () => string | undefined;
-    audit: PrismaAuditLogger;
-  }
-): Promise<unknown> {
-  const parsed = runtimeActionSchemas.addressBookSyncBackfill.parse(body);
-  if (!parsed.chatId && parsed.participantWids?.length) {
-    throw httpError(400, 'participantWids can only be used when chatId is provided.');
-  }
-  const actorIdentityId = (
-    await input.identityAddresses.resolveStableIdentity(parsed.actorWid || OPERATOR_CONSOLE_ACTOR_WID)
-  ).identityId;
-  const config = parseAddressBookSyncConfig(
-    (await input.pluginManager.resolveConfig(ADDRESS_BOOK_SYNC_PLUGIN_ID, parsed.scopeId, actorIdentityId)).config
-  );
-  if (parsed.mode === 'repair-phone-fallbacks') {
-    if (parsed.participantWids?.length) {
-      throw httpError(400, 'participantWids cannot be used when repairing historical phone fallback names.');
-    }
-    if (parsed.chatId) {
-      const repairScope = await resolveBackfillScope(input.scopeResolver, parsed.scopeId, parsed.chatId);
-      if (!repairScope) {
-        throw httpError(409, `Group ${parsed.chatId} is not covered by scope ${parsed.scopeId}.`);
-      }
-      if (!parsed.dryRun && repairScope.managementMode !== 'MANAGE') {
-        throw httpError(409, `Address book repair requires MANAGE mode; ${parsed.chatId} is currently ${repairScope.managementMode}.`);
-      }
-    }
-    return repairAddressBookSyncPhoneFallbacks(parsed, input, actorIdentityId);
-  }
-  const scopes = parsed.chatId
-    ? [await resolveBackfillScope(input.scopeResolver, parsed.scopeId, parsed.chatId)]
-    : await input.scopeResolver.resolveGroupsForEffectiveScope(parsed.scopeId);
-  const targetScopes = scopes.filter((scope): scope is AddressBookSyncBackfillScope => Boolean(scope));
-
-  if (parsed.chatId && targetScopes.length === 0) {
-    throw httpError(409, `Group ${parsed.chatId} is not covered by scope ${parsed.scopeId}.`);
-  }
-
-  if (!config.enabled && !parsed.dryRun) {
-    throw httpError(409, 'official.address-book-sync must be enabled for this scope before running backfill.');
-  }
-
-  const groupResults = [];
-  for (const scope of targetScopes) {
-    if (!parsed.dryRun && scope.managementMode !== 'MANAGE') {
-      if (parsed.chatId) {
-        throw httpError(409, `Address book backfill requires MANAGE mode; ${scope.groupWid} is currently ${scope.managementMode}.`);
-      }
-      groupResults.push(addressBookSyncBackfillSkippedGroupResult(parsed, scope, 'not-manage-mode'));
-      continue;
-    }
-    if (!config.enabled) {
-      groupResults.push(addressBookSyncBackfillSkippedGroupResult(parsed, scope, 'plugin-disabled'));
-      continue;
-    }
-    if (config.exemptGroupChatIds.map((chatId) => chatId.trim()).includes(scope.groupWid)) {
-      groupResults.push(addressBookSyncBackfillSkippedGroupResult(parsed, scope, 'exempt-group'));
-      continue;
-    }
-
-    groupResults.push(await backfillAddressBookSyncGroup(parsed, scope, config, input, actorIdentityId));
-  }
-
-  const result = summarizeAddressBookSyncBackfill(parsed, config.enabled, groupResults);
-
-  if (targetScopes.length > 0) {
-    await input.audit.record({
-      actorIdentityId,
-      scopeId: parsed.scopeId,
-      ...(parsed.chatId && targetScopes[0]?.groupId ? { groupId: targetScopes[0].groupId } : {}),
-      action: parsed.dryRun ? 'address-book-sync.backfill_dry_run' : 'address-book-sync.backfill_run',
-      targetJson: {
-        pluginId: ADDRESS_BOOK_SYNC_PLUGIN_ID,
-        scopeId: parsed.scopeId,
-        ...(parsed.chatId ? { chatId: parsed.chatId } : {})
-      },
-      metadataJson: {
-        groupCount: targetScopes.length,
-        summary: {
-          scanned: result.scanned,
-          saveRequests: result.saveRequests,
-          wouldSave: result.wouldSave,
-          skipped: result.skipped,
-          skippedReasons: result.skippedReasons
-        }
-      }
-    });
-  }
-
-  return result;
-}
-
-type AddressBookSyncBackfillInput = z.infer<typeof runtimeActionSchemas.addressBookSyncBackfill>;
-
-async function repairAddressBookSyncPhoneFallbacks(
-  parsed: AddressBookSyncBackfillInput,
-  input: {
-    transport: TransportAdapter;
-    db: PrismaClient;
-    pluginActionExecutor: PluginActionExecutor;
-    audit: PrismaAuditLogger;
-  },
-  actorIdentityId: string
-): Promise<Record<string, unknown>> {
-  const auditRows = await input.db.auditLog.findMany({
-    where: {
-      action: 'plugin.action.executed',
-      scopeId: parsed.scopeId,
-      AND: [
-        { targetJson: { path: ['pluginId'], equals: ADDRESS_BOOK_SYNC_PLUGIN_ID } },
-        { targetJson: { path: ['actionType'], equals: 'contact.saveToAddressBook' } }
-      ]
-    },
-    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }]
-  });
-  const knownContacts = await input.transport.getKnownContacts();
-  const candidateDiscovery = findAddressBookSyncRepairCandidates({
-    auditRows,
-    knownContacts,
-    ...(parsed.chatId ? { chatId: parsed.chatId } : {})
-  });
-  const profiles = await getAddressBookProfileNamesInBatches(
-    input.transport,
-    candidateDiscovery.candidates.map((candidate) => candidate.wid)
-  );
-  const plan = planAddressBookSyncRepairs({
-    candidates: candidateDiscovery.candidates,
-    preliminaryResults: candidateDiscovery.preliminaryResults,
-    profiles,
-    dryRun: parsed.dryRun
-  });
-  for (const repair of plan.repairs) {
-    if (!parsed.dryRun) {
-      await input.pluginActionExecutor.execute({
-        pluginId: ADDRESS_BOOK_SYNC_PLUGIN_ID,
-        manifest: addressBookSyncManifest,
-        scopeId: parsed.scopeId,
-        actorIdentityId,
-        groupId: repair.candidate.groupId,
-        groupWid: repair.candidate.sourceGroupWid,
-        managementMode: 'MANAGE',
-        action: {
-          type: 'contact.saveToAddressBook',
-          wid: repair.candidate.wid,
-          contactName: repair.contactName,
-          sourceGroupWid: repair.candidate.sourceGroupWid,
-          reason: 'official.address-book-sync.repair-phone-fallback'
-        }
-      });
-    }
-  }
-
-  const skippedReasons: Record<string, number> = {};
-  for (const result of plan.results) {
-    if (result.status === 'skipped' && result.reason) {
-      skippedReasons[result.reason] = (skippedReasons[result.reason] ?? 0) + 1;
-    }
-  }
-  const summary = {
-    auditedContactSaves: auditRows.length,
-    nonPhoneFallbackSaves: candidateDiscovery.nonPhoneFallbackCount,
-    eligiblePhoneFallbacks: candidateDiscovery.candidates.length,
-    repairRequests: plan.results.filter((result) => result.status === 'repair_requested').length,
-    wouldRepair: plan.results.filter((result) => result.status === 'would_repair').length,
-    skipped: plan.results.filter((result) => result.status === 'skipped').length,
-    skippedReasons
-  };
-  await input.audit.record({
-    actorIdentityId,
-    scopeId: parsed.scopeId,
-    action: parsed.dryRun
-      ? 'address-book-sync.phone_name_repair_dry_run'
-      : 'address-book-sync.phone_name_repair_run',
-    targetJson: {
-      pluginId: ADDRESS_BOOK_SYNC_PLUGIN_ID,
-      scopeId: parsed.scopeId,
-      ...(parsed.chatId ? { chatId: parsed.chatId } : {})
-    },
-    metadataJson: summary
-  });
-  return {
-    pluginId: ADDRESS_BOOK_SYNC_PLUGIN_ID,
-    mode: parsed.mode,
-    scopeId: parsed.scopeId,
-    ...(parsed.chatId ? { chatId: parsed.chatId } : {}),
-    dryRun: parsed.dryRun,
-    ...summary,
-    results: plan.results.slice(0, ADDRESS_BOOK_SYNC_BACKFILL_RESULT_LIMIT),
-    resultLimit: ADDRESS_BOOK_SYNC_BACKFILL_RESULT_LIMIT,
-    resultsTruncated: plan.results.length > ADDRESS_BOOK_SYNC_BACKFILL_RESULT_LIMIT
-  };
-}
-
-async function getAddressBookProfileNamesInBatches(
-  transport: TransportAdapter,
-  wids: string[]
-): Promise<Awaited<ReturnType<TransportAdapter['getUserProfileNames']>>> {
-  const profiles: Awaited<ReturnType<TransportAdapter['getUserProfileNames']>> = [];
-  for (let offset = 0; offset < wids.length; offset += 512) {
-    profiles.push(...await transport.getUserProfileNames(wids.slice(offset, offset + 512)));
-  }
-  return profiles;
-}
-
-interface AddressBookSyncBackfillScope {
-  scopeId: string;
-  groupId: string;
-  groupWid: string;
-  groupDisplayName?: string | undefined;
-  managementMode: 'OBSERVE' | 'ASSIST' | 'MANAGE';
-}
-
-interface AddressBookSyncBackfillGroupResult {
-  chatId: string;
-  groupId: string;
-  groupDisplayName?: string | undefined;
-  managementMode: 'OBSERVE' | 'ASSIST' | 'MANAGE';
-  participantCount: number;
-  targetCount: number;
-  scanned: number;
-  saveRequests: number;
-  wouldSave: number;
-  skipped: number;
-  skippedReasons: Record<string, number>;
-  results: unknown[];
-  resultLimit: number;
-  resultsTruncated: boolean;
-  skippedGroupReason?: string | undefined;
-}
-
-async function backfillAddressBookSyncGroup(
-  parsed: AddressBookSyncBackfillInput,
-  scope: AddressBookSyncBackfillScope,
-  config: AddressBookSyncConfig,
-  input: {
-    transport: TransportAdapter;
-    identityAddresses: IdentityAddressService;
-    pluginActionExecutor: PluginActionExecutor;
-    addressBookSyncEphemeralStore: PluginEphemeralStore;
-    currentBotIdentityId: () => string | undefined;
-  },
-  actorIdentityId: string
-): Promise<AddressBookSyncBackfillGroupResult> {
-  const participants = await input.transport.getGroupParticipants(scope.groupWid);
-  const targetWids = parsed.participantWids?.length
-    ? parsed.participantWids
-    : participants.map((participant) => participant.wid);
-  const targetIdentities = await resolvePluginParticipantIdentities(
-    targetWids,
-    (wid) => input.identityAddresses.resolveStableIdentity(wid)
-  );
-  const botIdentityId = input.currentBotIdentityId();
-  const plan = await planAddressBookSync({
-    runtime: {
-      ephemeralStore: input.addressBookSyncEphemeralStore,
-      isKnownContact: (wid) => input.transport.isKnownContact(wid),
-      getUserProfileNames: (wids) => input.transport.getUserProfileNames(wids),
-      resolveIdentityAddress: (wid) => input.identityAddresses.resolveStableIdentity(wid)
-    },
-    target: {
-      scopeId: parsed.scopeId,
-      chatId: scope.groupWid,
-      participantAction: 'backfill'
-    },
-    config,
-    targetIdentities,
-    botIdentityIds: botIdentityId ? [botIdentityId] : [],
-    dryRun: parsed.dryRun
-  });
-
-  if (!parsed.dryRun && plan.actions.length > 0) {
-    await input.pluginActionExecutor.executeMany({
-      pluginId: ADDRESS_BOOK_SYNC_PLUGIN_ID,
-      manifest: addressBookSyncManifest,
-      scopeId: parsed.scopeId,
-      actorIdentityId,
-      groupId: scope.groupId,
-      groupWid: scope.groupWid,
-      managementMode: scope.managementMode,
-      actions: plan.actions
-    });
-  }
-
-  return {
-    chatId: scope.groupWid,
-    groupId: scope.groupId,
-    ...(scope.groupDisplayName ? { groupDisplayName: scope.groupDisplayName } : {}),
-    managementMode: scope.managementMode,
-    participantCount: participants.length,
-    targetCount: targetWids.length,
-    ...plan.summary,
-    results: plan.results.slice(0, ADDRESS_BOOK_SYNC_BACKFILL_RESULT_LIMIT),
-    resultLimit: ADDRESS_BOOK_SYNC_BACKFILL_RESULT_LIMIT,
-    resultsTruncated: plan.results.length > ADDRESS_BOOK_SYNC_BACKFILL_RESULT_LIMIT
-  };
-}
-
-function summarizeAddressBookSyncBackfill(
-  parsed: AddressBookSyncBackfillInput,
-  enabled: boolean,
-  groupResults: AddressBookSyncBackfillGroupResult[]
-): Record<string, unknown> {
-  const skippedReasons: Record<string, number> = {};
-  const totals = {
-    participantCount: 0,
-    targetCount: 0,
-    scanned: 0,
-    saveRequests: 0,
-    wouldSave: 0,
-    skipped: 0
-  };
-  for (const group of groupResults) {
-    totals.participantCount += group.participantCount;
-    totals.targetCount += group.targetCount;
-    totals.scanned += group.scanned;
-    totals.saveRequests += group.saveRequests;
-    totals.wouldSave += group.wouldSave;
-    totals.skipped += group.skipped;
-    for (const [reason, count] of Object.entries(group.skippedReasons)) {
-      skippedReasons[reason] = (skippedReasons[reason] ?? 0) + count;
-    }
-  }
-  return {
-    pluginId: ADDRESS_BOOK_SYNC_PLUGIN_ID,
-    scopeId: parsed.scopeId,
-    ...(parsed.chatId ? { chatId: parsed.chatId } : {}),
-    dryRun: parsed.dryRun,
-    enabled,
-    groupCount: groupResults.length,
-    processedGroupCount: groupResults.filter((group) => !group.skippedGroupReason).length,
-    skippedGroupCount: groupResults.filter((group) => group.skippedGroupReason).length,
-    ...totals,
-    skippedReasons,
-    groups: groupResults
-  };
-}
-
-async function resolveBackfillScope(
-  scopeResolver: PluginScopeResolver,
-  scopeId: string,
-  chatId: string
-): Promise<{ scopeId: string; groupId: string; groupWid: string; managementMode: 'OBSERVE' | 'ASSIST' | 'MANAGE' } | undefined> {
-  const groupScopes = await scopeResolver.resolveGroupScopes(chatId);
-  for (const groupScope of groupScopes) {
-    if (groupScope.scopeId === scopeId) {
-      return { ...groupScope, scopeId };
-    }
-    const effectiveScopeIds = await scopeResolver.resolveEffectiveScopeIds(groupScope.scopeId).catch((): string[] => []);
-    if (effectiveScopeIds.includes(scopeId)) {
-      return { ...groupScope, scopeId };
-    }
-  }
-  return undefined;
-}
-
-function addressBookSyncBackfillSkippedGroupResult(
-  _parsed: AddressBookSyncBackfillInput,
-  scope: AddressBookSyncBackfillScope,
-  reason: string
-): AddressBookSyncBackfillGroupResult {
-  return {
-    chatId: scope.groupWid,
-    groupId: scope.groupId,
-    ...(scope.groupDisplayName ? { groupDisplayName: scope.groupDisplayName } : {}),
-    managementMode: scope.managementMode,
-    participantCount: 0,
-    targetCount: 0,
-    scanned: 0,
-    saveRequests: 0,
-    wouldSave: 0,
-    skipped: 0,
-    skippedReasons: { [reason]: 1 },
-    results: [],
-    resultLimit: ADDRESS_BOOK_SYNC_BACKFILL_RESULT_LIMIT,
-    resultsTruncated: false,
-    skippedGroupReason: reason
-  };
-}
-
-async function sendConfiguredGroupHistoryManually(
-  body: unknown,
-  input: {
-    i18n: I18nService;
-    transport: TransportAdapter;
-    chatArchiveExporter: ChatArchiveExportService;
-    pluginManager: PluginManager;
-    identityAddresses: IdentityAddressService;
-    audit: PrismaAuditLogger;
-  }
-): Promise<unknown> {
-  const parsed = runtimeActionSchemas.sendGroupHistoryManual.parse(body);
-  const pluginConfig = parseSendGroupHistoryConfig(
-    (await input.pluginManager.resolveConfig(SEND_GROUP_HISTORY_PLUGIN_ID, parsed.scopeId)).config
-  );
-  return deliverConfiguredGroupHistoryManually({
-    scopeId: parsed.scopeId,
-    chatId: parsed.chatId,
-    recipientWids: parsed.recipientWids,
-    config: pluginConfig,
-    i18n: input.i18n,
-    transport: input.transport,
-    chatArchiveExporter: input.chatArchiveExporter,
-    identityAddresses: input.identityAddresses,
-    audit: input.audit
-  });
 }
 
 function errorMessage(error: unknown): string {

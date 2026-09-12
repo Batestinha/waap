@@ -296,6 +296,7 @@ export interface PluginExternalActionContacts {
 
 export interface PluginExternalActionRegistrationContext
   extends Omit<PluginServiceRegistrationContext, 'platform'> {
+  operator?: import('../../../packages/plugin-sdk/src/operator-actions').PluginOperatorCapabilities | undefined;
   commandContext?: (() => Omit<PluginCommandContext, 'router'>) | undefined;
   runtimeContext?: (() => import('./runtime/pluginRuntimeContext').PluginRuntimeContext) | undefined;
   sendText?: NonNullable<import('../../../packages/plugin-sdk/src/managed-group-plugin').ManagedGroupCapabilities['sendText']>;
