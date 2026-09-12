@@ -17,7 +17,8 @@
     "exactOptionalPropertyTypes": true,
     "types": [
       "node"
-    ]
+    ],
+    "newLine": "lf"
   },
   "include": [
     "src"
