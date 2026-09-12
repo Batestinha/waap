@@ -585,6 +585,7 @@ describe('plugin install lifecycle', () => {
     const legacyTempDir = path.join(installDir, '.tmp');
     mkdirSync(legacyTempDir);
     chmodSync(legacyTempDir, 0o555);
+    const legacyMode = statSync(legacyTempDir).mode & 0o777;
     createPluginPackage(sourceDir, { pluginId: 'vendor.remote', version: '1.0.0' });
     const archivePath = createArchiveFromDirectory(sourceDir, path.join(archiveDir, 'remote.tgz'));
     const store = createPluginDb();
@@ -601,8 +602,9 @@ describe('plugin install lifecycle', () => {
         pluginId: 'vendor.remote',
         version: '1.0.0'
       });
-      expect(statSync(legacyTempDir).mode & 0o777).toBe(0o555);
-      expect(existsSync(path.join(installDir, 'vendor.remote', '1.0.0'))).toBe(true);
+      expect(statSync(legacyTempDir).mode & 0o777).toBe(legacyMode);
+      expect(store.pluginInstallations[0]!.installedPath).toContain(`${path.sep}.artifacts${path.sep}vendor.remote${path.sep}1.0.0${path.sep}`);
+      expect(existsSync(store.pluginInstallations[0]!.installedPath)).toBe(true);
       expect(readdirSync(installDir).filter((entry) => entry.startsWith('.tmp-plugin-'))).toEqual([]);
     } finally {
       chmodSync(legacyTempDir, 0o755);

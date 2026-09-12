@@ -805,7 +805,7 @@ export class PluginManager {
     await this.db.pluginInstallation.update({
       where: { id: installation.id },
       data: {
-        checksumSha256,
+        // Verification must never rewrite the release's pinned archive identity.
         trustLevel,
         lastVerifiedAt: new Date(),
         lastError: trustLevel === 'UNSAFE' ? 'Checksum changed since installation.' : null
@@ -1368,6 +1368,9 @@ export class PluginManager {
       registryVersion: selection.version,
       trustLevel: registryTrustToInstallationTrust(selection.plugin.trust)
     });
+    if (prepared.packageManifest.pluginId !== pluginId || prepared.packageManifest.version !== selection.version.version) {
+      throw new Error('Registry release identity does not match the downloaded plugin package');
+    }
     const result = await this.installPreparedPackage(prepared, actorIdentityId);
     changedPluginIds.add(result.pluginId);
     return result;
@@ -1378,6 +1381,10 @@ export class PluginManager {
       throw new Error(`Plugin ${prepared.packageManifest.pluginId} is currently being removed and cannot be installed or updated.`);
     }
     const previous = await this.activeInstallation(prepared.packageManifest.pluginId);
+    if (previous && previous.version === prepared.packageManifest.version && previous.checksumSha256 &&
+        previous.checksumSha256 !== prepared.checksumSha256 && previous.sourceKind !== 'DIRECTORY' && previous.sourceKind !== 'BUNDLED') {
+      throw new Error(`Plugin ${prepared.packageManifest.pluginId}@${prepared.packageManifest.version} already names different immutable bytes; publish a new version`);
+    }
     const runtimePlugin = await this.loadPreparedRuntimePlugin(prepared);
     if (runtimePlugin) {
       await this.runLifecycleHooks(runtimePlugin, prepared, previous);

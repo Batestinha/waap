@@ -144,3 +144,14 @@ Supported sideload source kinds are `directory`, `archive`, `signed_bundle`, `np
 - In-process Node plugins are not a strong sandbox. Once loaded, trusted plugin code runs with normal Node process privileges.
 - Updates that add dangerous actions should be reviewed before installation and before any scope is enabled.
 - All install, update, remove, trust, enable, config, registry-source, and sideload changes from the operator console are audited with `source: "operator-console"` metadata.
+
+
+## Immutable release preparation
+
+Archive and Git packages are prepared privately and published by atomic rename under `PLUGIN_INSTALL_DIR/.artifacts/<plugin-id>/<version>/<source-sha256>-<content-sha256>`. The stored installation path binds the exact source artifact and extracted files. Preparing a candidate never replaces an existing version directory. Identical preparations reuse verified contents; changed bytes get a distinct path, and the manager rejects reuse of an already installed immutable version with a different source digest before importing code or running hooks. Legacy source-backed paths and local development directories remain readable.
+
+Verification retains the pinned source checksum. It checks extracted files against their content identity and reports drift without adopting the changed checksum. Unreferenced prepared candidates may remain on disk after validation failure; release-aware retention must protect every active, previous and retained release before removing unreferenced artifacts.
+
+`PluginPackageSourceService({ requireVerifiedSignature: true, ... })` is the preparation boundary for adoption and automated promotion. It accepts only archives with a matching expected checksum and a valid Ed25519 signature from independently configured trusted keys. Registry `official` labels and explicit trust arguments cannot bypass this requirement. The ordinary manual sideload policy remains separate.
+
+Both local and downloaded archives have a default 50 MiB compressed limit and 256 MiB expanded tar limit. Extraction validates header checksums, bounds, end markers and unique paths, rejects links/devices and ambiguous package roots, and never runs package code. Git preparation checks the private snapshot against the source before publishing it. Plugin installation, configuration adoption and data migrations remain separate operations.

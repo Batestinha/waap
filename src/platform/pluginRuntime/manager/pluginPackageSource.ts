@@ -60,6 +60,9 @@ export interface PluginPackageSourceOptions {
   installDir: string;
   policy: PluginLoadPolicy;
   maxPackageBytes?: number | undefined;
+  maxExpandedBytes?: number | undefined;
+  /** Automated adoption/promotion must prove publisher trust independently of registry labels. */
+  requireVerifiedSignature?: boolean | undefined;
   fetchImpl?: typeof fetch | undefined;
   execFile?: ExecFile | undefined;
   npmResolver?: NpmPluginResolver | undefined;
@@ -67,6 +70,7 @@ export interface PluginPackageSourceOptions {
 }
 
 export const DEFAULT_PLUGIN_MAX_PACKAGE_BYTES = 50 * 1024 * 1024;
+export const DEFAULT_PLUGIN_MAX_EXPANDED_BYTES = 256 * 1024 * 1024;
 
 const defaultExecFile: ExecFile = async (file, args, options) => {
   const execFile = promisify(execFileCallback);
@@ -87,6 +91,7 @@ export class PluginPackageSourceService {
   private readonly gitResolver: GitPluginResolver;
   private readonly fetchImpl: typeof fetch;
   private readonly maxPackageBytes: number;
+  private readonly maxExpandedBytes: number;
 
   constructor(private readonly options: PluginPackageSourceOptions) {
     this.execFile = options.execFile ?? defaultExecFile;
@@ -94,6 +99,10 @@ export class PluginPackageSourceService {
     this.gitResolver = options.gitResolver ?? new GitClonePluginResolver(this.execFile);
     this.fetchImpl = options.fetchImpl ?? fetch;
     this.maxPackageBytes = options.maxPackageBytes ?? DEFAULT_PLUGIN_MAX_PACKAGE_BYTES;
+    this.maxExpandedBytes = options.maxExpandedBytes ?? DEFAULT_PLUGIN_MAX_EXPANDED_BYTES;
+    for (const limit of [this.maxPackageBytes, this.maxExpandedBytes]) {
+      if (!Number.isSafeInteger(limit) || limit <= 0) throw new Error('Plugin package limits must be positive integers');
+    }
   }
 
   async prepare(input: {
@@ -101,6 +110,9 @@ export class PluginPackageSourceService {
     trustLevel?: PluginTrustLevel | undefined;
     registryVersion?: RegistryPluginVersion | undefined;
   }): Promise<PreparedPluginPackage> {
+    if (this.options.requireVerifiedSignature && input.source.kind !== 'archive' && input.source.kind !== 'signed_bundle') {
+      throw new Error('Verified release preparation requires a signed immutable archive');
+    }
     await mkdir(this.options.installDir, { recursive: true });
     const tempDir = await this.makeTempDir();
     try {
@@ -133,7 +145,16 @@ export class PluginPackageSourceService {
   async checksumPath(targetPath: string): Promise<string> {
     const stat = await lstat(targetPath);
     if (stat.isDirectory()) {
-      return hashDirectory(targetPath);
+      const contentSha256 = await hashDirectory(targetPath, this.maxExpandedBytes);
+      const root = await realpath(this.options.installDir);
+      const relative = path.relative(root, await realpath(targetPath)).split(path.sep);
+      if (relative.length === 4 && relative[0] === '.artifacts') {
+        const identity = /^([a-f0-9]{64})-([a-f0-9]{64})$/.exec(relative[3]!);
+        if (!identity) throw new Error('Invalid installed plugin artifact identity');
+        // The database retains this exact path, binding archive identity and extracted content.
+        return identity[2] === contentSha256 ? identity[1]! : contentSha256;
+      }
+      return contentSha256;
     }
     if (stat.isFile()) {
       return hashFile(targetPath);
@@ -151,7 +172,7 @@ export class PluginPackageSourceService {
     }
     const packageDir = await realpath(localPath(source.uri));
     const packageManifest = await readPluginPackageManifest(packageDir);
-    const checksumSha256 = await hashDirectory(packageDir);
+    const checksumSha256 = await hashDirectory(packageDir, this.maxExpandedBytes);
     return {
       packageDir,
       packageManifest,
@@ -186,11 +207,17 @@ export class PluginPackageSourceService {
     if (expectedChecksum && expectedChecksum.toLowerCase() !== checksumSha256.toLowerCase()) {
       throw new Error(`Plugin archive checksum mismatch for ${source.uri}.`);
     }
-    await extractSafeTarGz(archivePath, tempDir);
-    const packageRoot = await findExtractedPackageRoot(tempDir);
-    const packageManifest = await readPluginPackageManifest(packageRoot);
-    const installedPackageDir = await this.installExtractedPackage(packageRoot, packageManifest);
     const signature = sourceSignature ?? registryVersion?.signature;
+    const verifiedTrust = trustFromRegistryOrSignature({ checksumSha256, signature, policy: this.options.policy, fallback: 'UNSAFE' });
+    if (this.options.requireVerifiedSignature && (!expectedChecksum || !signature || (verifiedTrust !== 'OFFICIAL' && verifiedTrust !== 'VERIFIED'))) {
+      throw new Error('Plugin release requires a matching checksum and valid trusted publisher signature');
+    }
+    const extractionDir = path.join(tempDir, 'extracted');
+    await mkdir(extractionDir);
+    await extractSafeTarGz(archivePath, extractionDir, this.maxExpandedBytes);
+    const packageRoot = await findExtractedPackageRoot(extractionDir);
+    const packageManifest = await readPluginPackageManifest(packageRoot);
+    const installedPackageDir = await this.installExtractedPackage(packageRoot, packageManifest, checksumSha256);
     return {
       packageDir: installedPackageDir,
       packageManifest,
@@ -200,12 +227,7 @@ export class PluginPackageSourceService {
       ...(packageName ? { packageName } : {}),
       ...(signature ? { signature } : {}),
       ...(signature?.keyId ? { signerKeyId: signature.keyId } : {}),
-      trustLevel: trustLevel ?? trustFromRegistryOrSignature({
-        checksumSha256,
-        signature,
-        policy: this.options.policy,
-        fallback: 'UNSAFE'
-      })
+      trustLevel: this.options.requireVerifiedSignature ? verifiedTrust : trustLevel ?? verifiedTrust
     };
   }
 
@@ -218,16 +240,18 @@ export class PluginPackageSourceService {
   ): Promise<PreparedPluginPackage> {
     const sourceDir = await realpath(localPath(source.uri));
     const packageManifest = await readPluginPackageManifest(sourceDir);
-    const destination = path.resolve(this.options.installDir, packageManifest.pluginId, packageManifest.version);
-    await mkdir(path.dirname(destination), { recursive: true });
-    await rm(destination, { recursive: true, force: true });
-    await cp(sourceDir, destination, {
-      recursive: true,
-      dereference: false,
-      errorOnExist: false
-    });
-    const packageDir = await realpath(destination);
-    const checksumSha256 = await hashDirectory(packageDir);
+    // Validate the source first, copy privately, then hash the copy before publishing its path.
+    const sourceSha256 = await hashDirectory(sourceDir, this.maxExpandedBytes);
+    const staging = await this.makeTempDir();
+    let packageDir: string;
+    let checksumSha256: string;
+    try {
+      const copy = path.join(staging, 'package');
+      await cp(sourceDir, copy, { recursive: true, dereference: false, errorOnExist: true });
+      checksumSha256 = await hashDirectory(copy, this.maxExpandedBytes);
+      if (checksumSha256 !== sourceSha256) throw new Error('Plugin source changed while preparing its snapshot');
+      packageDir = await this.installExtractedPackage(copy, packageManifest, checksumSha256);
+    } finally { await rm(staging, { recursive: true, force: true }); }
     return {
       packageDir,
       packageManifest,
@@ -245,14 +269,39 @@ export class PluginPackageSourceService {
     };
   }
 
-  private async installExtractedPackage(packageRoot: string, packageManifest: PluginPackageManifest): Promise<string> {
-    const destination = path.resolve(this.options.installDir, packageManifest.pluginId, packageManifest.version);
-    if (!isPathInside(destination, path.resolve(this.options.installDir))) {
-      throw new Error(`Install path escapes plugin install directory: ${destination}`);
+  private async installExtractedPackage(packageRoot: string, packageManifest: PluginPackageManifest, checksumSha256: string): Promise<string> {
+    const contentSha256 = await hashDirectory(packageRoot, this.maxExpandedBytes);
+    const root = await realpath(this.options.installDir);
+    let parent = root;
+    for (const segment of ['.artifacts', packageManifest.pluginId, packageManifest.version]) {
+      parent = path.join(parent, segment);
+      if (!isPathInside(parent, root)) throw new Error('Install path escapes plugin install directory');
+      await mkdir(parent, { recursive: true });
+      const stat = await lstat(parent);
+      if (!stat.isDirectory() || stat.isSymbolicLink() || !isPathInside(await realpath(parent), root)) {
+        throw new Error('Plugin artifact parent must be a real directory inside the install root');
+      }
     }
-    await mkdir(path.dirname(destination), { recursive: true });
-    await rm(destination, { recursive: true, force: true });
-    await rename(packageRoot, destination);
+    // A candidate with the same version but different bytes receives a separate immutable path.
+    // No operation here removes or replaces a previous package, even if later runtime checks fail.
+    const destination = path.join(parent, `${checksumSha256}-${contentSha256}`);
+    const verifyExisting = async () => {
+      const stat = await lstat(destination);
+      if (!stat.isDirectory() || stat.isSymbolicLink() || await hashDirectory(destination, this.maxExpandedBytes) !== contentSha256) {
+        throw new Error('Existing plugin artifact content does not match its immutable identity');
+      }
+    };
+    try {
+      await lstat(destination);
+      await verifyExisting();
+      return realpath(destination);
+    } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+    try {
+      await rename(packageRoot, destination);
+    } catch (error) {
+      if (!['EEXIST', 'ENOTEMPTY', 'EPERM'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error;
+      await verifyExisting();
+    }
     return realpath(destination);
   }
 
@@ -273,7 +322,22 @@ export class PluginPackageSourceService {
         fetchImpl: this.fetchImpl
       });
     }
-    return localPath(uri);
+    const source = await open(localPath(uri), 'r');
+    const destination = path.join(tempDir, 'local-plugin-archive.tgz');
+    try {
+      const stat = await source.stat();
+      if (!stat.isFile() || stat.size > this.maxPackageBytes) throw new Error(`Plugin archive exceeds maximum size of ${this.maxPackageBytes} bytes or is not a regular file`);
+      const bytes = Buffer.alloc(Math.min(stat.size + 1, this.maxPackageBytes + 1));
+      let size = 0;
+      while (size < bytes.length) {
+        const read = await source.read(bytes, size, bytes.length - size, null);
+        if (!read.bytesRead) break;
+        size += read.bytesRead;
+      }
+      if (size !== stat.size) throw new Error('Plugin archive changed while preparing its snapshot');
+      await writeFile(destination, bytes.subarray(0, size), { flag: 'wx' });
+      return destination;
+    } finally { await source.close(); }
   }
 }
 
@@ -327,46 +391,60 @@ function trustFromRegistryOrSignature(input: {
 }
 
 function isSafeArchiveEntry(entry: string): boolean {
-  const normalized = path.posix.normalize(entry.replace(/\\/g, '/'));
-  return normalized !== '.' &&
-    !normalized.startsWith('../') &&
-    normalized !== '..' &&
-    !normalized.includes('/../') &&
-    !path.posix.isAbsolute(normalized);
+  const normalized = path.posix.normalize(entry);
+  return !entry.includes('\\') && !entry.includes(':') && !entry.includes('\0') &&
+    normalized !== '.' && !normalized.startsWith('../') && normalized !== '..' &&
+    !path.posix.isAbsolute(normalized) && entry.split('/').every(part => part !== '..' && (part === '.' || !/[. ]$/.test(part)));
 }
 
-async function extractSafeTarGz(archivePath: string, destination: string): Promise<void> {
-  const archive = gunzipSync(await readFile(archivePath));
+async function extractSafeTarGz(archivePath: string, destination: string, maxExpandedBytes: number): Promise<void> {
+  const archive = gunzipSync(await readFile(archivePath), { maxOutputLength: maxExpandedBytes });
   let offset = 0;
+  const seen = new Set<string>();
   while (offset + 512 <= archive.length) {
     const header = archive.subarray(offset, offset + 512);
     if (header.every((byte) => byte === 0)) {
+      if (offset + 1024 > archive.length || archive.subarray(offset).some(byte => byte !== 0)) {
+        throw new Error('Plugin archive has invalid end markers or trailing content');
+      }
       return;
     }
     const name = tarString(header, 0, 100);
     const prefix = tarString(header, 345, 155);
     const entryName = prefix ? `${prefix}/${name}` : name;
     const typeFlag = tarString(header, 156, 1) || '0';
-    const size = parseInt(tarString(header, 124, 12).trim() || '0', 8);
-    if (!entryName || !isSafeArchiveEntry(entryName)) {
-      throw new Error(`Plugin archive contains unsafe path: ${entryName}`);
-    }
-    if (typeFlag !== '0' && typeFlag !== '5' && typeFlag !== '\0') {
-      throw new Error('Plugin archive contains unsupported link or device entries.');
-    }
+    const size = tarOctal(header, 124, 12);
+    const expectedHeaderSum = tarOctal(header, 148, 8);
+    const headerSum = header.reduce((sum, byte, index) => sum + (index >= 148 && index < 156 ? 32 : byte), 0);
+    if (headerSum !== expectedHeaderSum) throw new Error('Plugin archive header checksum mismatch');
+    if (!entryName || !isSafeArchiveEntry(entryName)) throw new Error(`Plugin archive contains unsafe path: ${entryName}`);
+    if (typeFlag !== '0' && typeFlag !== '5') throw new Error('Plugin archive contains unsupported link or device entries.');
     const target = path.resolve(destination, entryName);
-    if (!isPathInside(target, path.resolve(destination))) {
-      throw new Error(`Plugin archive contains unsafe path: ${entryName}`);
-    }
+    if (!isPathInside(target, path.resolve(destination))) throw new Error(`Plugin archive contains unsafe path: ${entryName}`);
+    const normalized = path.posix.normalize(entryName).replace(/\/$/, '');
+    if (seen.has(normalized)) throw new Error('Plugin archive contains a duplicate entry');
+    seen.add(normalized);
+    if (seen.size > 100_000) throw new Error('Plugin archive contains too many entries');
     const dataOffset = offset + 512;
+    const nextOffset = dataOffset + Math.ceil(size / 512) * 512;
+    if (nextOffset > archive.length || (typeFlag === '5' && size !== 0)) throw new Error('Plugin archive contains truncated or invalid entry content');
     if (typeFlag === '5') {
       await mkdir(target, { recursive: true });
     } else {
       await mkdir(path.dirname(target), { recursive: true });
-      await writeFile(target, archive.subarray(dataOffset, dataOffset + size));
+      await writeFile(target, archive.subarray(dataOffset, dataOffset + size), { flag: 'wx' });
     }
-    offset = dataOffset + Math.ceil(size / 512) * 512;
+    offset = nextOffset;
   }
+  throw new Error('Plugin archive is missing complete end markers');
+}
+
+function tarOctal(header: Buffer, offset: number, length: number): number {
+  const value = tarString(header, offset, length).trim();
+  if (!/^[0-7]+$/.test(value)) throw new Error('Plugin archive contains an invalid numeric header');
+  const parsed = Number.parseInt(value, 8);
+  if (!Number.isSafeInteger(parsed) || parsed < 0) throw new Error('Plugin archive contains an invalid numeric header');
+  return parsed;
 }
 
 function tarString(header: Buffer, offset: number, length: number): string {
@@ -376,18 +454,15 @@ function tarString(header: Buffer, offset: number, length: number): string {
 }
 
 async function findExtractedPackageRoot(tempDir: string): Promise<string> {
-  if (await hasPackageManifest(tempDir)) {
-    return realpath(tempDir);
-  }
+  const candidates: string[] = [];
+  if (await hasPackageManifest(tempDir)) candidates.push(tempDir);
   const entries = await readdir(tempDir, { withFileTypes: true });
-  const candidates = entries.filter((entry) => entry.isDirectory());
-  for (const candidate of candidates) {
-    const candidatePath = path.join(tempDir, candidate.name);
-    if (await hasPackageManifest(candidatePath)) {
-      return realpath(candidatePath);
-    }
+  for (const entry of entries.filter(entry => entry.isDirectory())) {
+    const candidate = path.join(tempDir, entry.name);
+    if (await hasPackageManifest(candidate)) candidates.push(candidate);
   }
-  throw new Error('Plugin archive does not contain wa-plugin.json at the root or one top-level directory.');
+  if (candidates.length !== 1) throw new Error('Plugin archive must contain exactly one wa-plugin.json package at the root or one top-level directory.');
+  return realpath(candidates[0]!);
 }
 
 async function hasPackageManifest(packageDir: string): Promise<boolean> {
@@ -410,15 +485,21 @@ async function hashFile(filePath: string): Promise<string> {
   return hash.digest('hex');
 }
 
-async function hashDirectory(directoryPath: string): Promise<string> {
+async function hashDirectory(directoryPath: string, maxBytes = DEFAULT_PLUGIN_MAX_EXPANDED_BYTES): Promise<string> {
   const root = await realpath(directoryPath);
   const files = await listDirectoryFiles(root);
   const hash = createHash('sha256');
+  let bytes = 0;
   for (const file of files.sort()) {
     const relative = path.relative(root, file).replace(/\\/g, '/');
     hash.update(relative);
     hash.update('\0');
-    hash.update(await readFile(file));
+    const stat = await lstat(file);
+    bytes += stat.size;
+    if (!stat.isFile() || stat.nlink !== 1 || bytes > maxBytes) throw new Error('Plugin directory exceeds expanded size limit or contains a non-regular file');
+    const content = await readFile(file);
+    if (content.length !== stat.size) throw new Error('Plugin file changed while hashing its content');
+    hash.update(content);
     hash.update('\0');
   }
   return hash.digest('hex');
@@ -437,7 +518,10 @@ async function listDirectoryFiles(directoryPath: string): Promise<string[]> {
       files.push(...await listDirectoryFiles(target));
     } else if (entry.isFile()) {
       files.push(await realpath(target));
+    } else {
+      throw new Error('Plugin package contains a non-regular file');
     }
+    if (files.length > 100_000) throw new Error('Plugin package contains too many files');
   }
   return files;
 }
@@ -497,8 +581,9 @@ async function writeResponseBodyToFile(
 ): Promise<void> {
   const file = await open(destination, 'w');
   let bytes = 0;
+  let failed = false;
+  const reader = body.getReader();
   try {
-    const reader = body.getReader();
     while (true) {
       const { done, value } = await reader.read();
       if (done) {
@@ -508,13 +593,16 @@ async function writeResponseBodyToFile(
       if (bytes > maxPackageBytes) {
         throw new Error(`Plugin archive exceeds maximum size of ${maxPackageBytes} bytes.`);
       }
-      await file.write(Buffer.from(value));
+      await file.writeFile(value);
     }
   } catch (error) {
-    await rm(destination, { force: true });
+    failed = true;
     throw error;
   } finally {
+    if (failed) await reader.cancel().catch(() => undefined);
+    reader.releaseLock();
     await file.close();
+    if (failed) await rm(destination, { force: true });
   }
 }
 
