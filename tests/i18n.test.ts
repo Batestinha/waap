@@ -410,6 +410,7 @@ function createI18nDb(): PrismaClient {
   ]);
 
   return {
+    pluginInstallation: { findMany: vi.fn(async () => []) },
     languagePackInstallation: {
       upsert: vi.fn(async ({ where, create, update }) => {
         const key = where.whatsAppAccountId_scopeKind_scopeId_packId_version_locale ?? where.scopeKind_scopeId_packId_version_locale;

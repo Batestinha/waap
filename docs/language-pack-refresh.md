@@ -14,3 +14,9 @@ Before the first rollout:
 Installed plugin packages may contribute locale fragments through the language source provider. Contributions must carry the exact catalog digest and package provenance. Runtime source composition validates locale and namespace uniqueness; it does not fetch registries or give packages deployment authority.
 
 Refresh uses an update timestamp fence. A concurrent database edit aborts that refresh without overwriting the edit. Reload reports the failure and keeps the prior in-memory catalog until the next explicit reload or startup.
+
+## Installed plugin catalogs
+
+Standalone archives can include `locales/<normalized locale>/<messageNamespace>.json`. The namespace must equal the plugin ID or be nested beneath it; every message key must begin with that namespace. WABP reads these as data without importing the plugin. The installed identity, package version, compatibility range and package checksum bind the contribution. Symbolic links, foreign namespaces, duplicate sources and catalogs over 4 MiB are rejected.
+
+These are shared package defaults. The refresh merges them separately into each account's installed language pack through the same three-way preservation path. A plugin package update can advance untouched defaults and add keys, while customized text and deliberate deletions remain. Removing a package does not delete its retained language catalogs or source baseline. No extra locale installation step is required for an existing source-backed language pack.

@@ -1,3 +1,4 @@
+import { installedPluginLanguageCatalogs } from './pluginLanguageCatalogs';
 import { languageCatalogsSha256, languagePackRefreshConflictsSchema, languagePackSourceProvenanceSchema, mergeLanguagePackCatalogs, type LanguageCatalogSourceProvider, type LanguagePackRefreshConflict } from './languagePackRefresh';
 import { Prisma, type PrismaClient, type LanguagePackInstallation } from '@prisma/client';
 import type { AuditLogger } from '../audit/auditLog';
@@ -96,9 +97,11 @@ export class I18nService {
   private readonly audit?: AuditLogger | undefined;
   private readonly identityAddresses?: IdentityAddressService | undefined;
   private readonly whatsAppAccountId: string;
+  private readonly catalogSources: LanguageCatalogSourceProvider | undefined;
 
   constructor(private readonly options: I18nServiceOptions = {}) {
     this.defaultLocale = normalizeLocale(options.defaultLocale ?? 'en');
+    this.catalogSources = options.catalogSources ?? (options.db ? installedPluginLanguageCatalogs(options.db) : undefined);
     this.whatsAppAccountId = resolveWhatsAppAccountId(options.whatsAppAccountId);
     this.audit = options.audit ?? (options.db ? new PrismaAuditLogger(options.db) : undefined);
     this.identityAddresses = options.db ? new IdentityAddressService(options.db) : undefined;
@@ -805,7 +808,7 @@ export class I18nService {
       kind: 'directory', source: definition.source ?? pack.source ?? definition.manifest.packId,
       version: definition.manifest.version, catalogSha256: languageCatalogsSha256({ [namespace]: catalog })
     };
-    const contributions = await this.options.catalogSources?.(pack.whatsAppAccountId, pack.locale) ?? [];
+    const contributions = await this.catalogSources?.(pack.whatsAppAccountId, pack.locale) ?? [];
     const contributed = new Set<string>();
     for (const contribution of contributions) {
       if (normalizeLocale(contribution.locale) !== normalizeLocale(pack.locale)) throw new Error('Language source locale mismatch');
