@@ -4,7 +4,7 @@
   "name": "Poll Assistant",
   "description": "Durable WhatsApp polls for decisions, response measurement, and structured quantity totals.",
   "kind": "managed_group",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "coreApiRange": ">=0.2.0",
   "entrypoint": "index.js",
   "messageNamespace": "official.poll-assistant",
@@ -264,7 +264,7 @@
       "resource": "transport.poll-history"
     }
   ],
-  "dataVersion": "5",
+  "dataVersion": "6",
   "assistant": {
     "summary": "Guided durable WhatsApp polls with operator presets, aggregate results, and confirmed lifecycle management.",
     "summaryKey": "official.poll-assistant.assistant.summary",

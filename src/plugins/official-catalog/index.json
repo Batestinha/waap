@@ -2916,9 +2916,9 @@
       ],
       "versions": [
         {
-          "version": "0.4.0",
+          "version": "0.4.1",
           "coreApiRange": ">=0.2.0",
-          "dataVersion": "5",
+          "dataVersion": "6",
           "source": {
             "kind": "directory",
             "uri": "file:///app/src/plugins/official-catalog/poll-assistant"

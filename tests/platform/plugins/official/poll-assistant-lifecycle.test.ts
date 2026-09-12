@@ -63,6 +63,9 @@ import {
   createPoll,
   getPollAggregate,
   getPollDelivery,
+  ensurePollLifecycleDelivery,
+  suppressPollActivationAnnouncement,
+  listPollRoundIdsMissingAnnouncements,
   getPollLifecycleSnapshot,
   getPollRandomDrawAudit,
   getPollResult,
@@ -545,6 +548,56 @@ describe('official.poll-assistant ballot mapping and lifecycle', () => {
     expect(sendText).toHaveBeenCalledTimes(2);
     expect(sendText.mock.calls[1]?.[1]).toContain('without identifying the triggering voter');
     expect(sendText.mock.calls[1]?.[1]).toContain('11:10');
+    expect(suppressPollActivationAnnouncement(fixture.db, 'round-1', '2026-08-10T09:10:06.000Z')).toBe(false);
+  });
+
+  it('reuses frozen publication text and real mention metadata before loading edited configuration', async () => {
+    const fixture = await openDatabase(roots, registries);
+    createPoll(fixture.db, createInput(firstResponseDefinition()));
+    publishStoredPoll(fixture.db);
+    const id = 'poll-announcement:round-1:published';
+    const delivery = {
+      id, kind: 'announcement' as const, deliveryKey: `${id}:v1`, chatId: 'group-1@g.us',
+      text: 'Saved publication', mentionedWids: ['222@s.whatsapp.net', '111@s.whatsapp.net', '222@s.whatsapp.net'],
+      idempotencyKey: `poll-assistant:${id}:v1`, deliveryBatchKey: 'poll-announcements:round-1', deliverySequence: 0
+    };
+    const stored = ensurePollLifecycleDelivery(fixture.db, { pollId: 'poll-1', roundId: 'round-1', delivery, createdAt: CREATED_AT });
+    expect(stored.mentionedWids).toEqual(['111@s.whatsapp.net', '222@s.whatsapp.net']);
+    expect(() => ensurePollLifecycleDelivery(fixture.db, { pollId: 'poll-1', roundId: 'round-1', delivery: { ...delivery, mentionedWids: ['333@s.whatsapp.net'] }, createdAt: CREATED_AT })).toThrow('different content');
+    fixture.registry.closeAll();
+    const configFor = vi.fn().mockRejectedValue(new Error('Current configuration is unavailable'));
+    const sendText = vi.fn().mockResolvedValue({ messageId: 'saved-announcement' });
+    const context = runtimeContext(fixture.registry, { configFor, sendText });
+    expect(await ensurePollPublicationAnnouncement(context, 'round-1')).toBe(true);
+    expect(configFor).not.toHaveBeenCalled();
+    await deliverPollMessage(context, id, () => new Date('2026-08-10T09:01:00Z'));
+    expect(sendText).toHaveBeenCalledWith('group-1@g.us', 'Saved publication', {
+      mentionedWids: ['111@s.whatsapp.net', '222@s.whatsapp.net'], idempotencyKey: delivery.idempotencyKey, requiredProviderId: 'whatsmeow'
+    });
+    expect(getPollDelivery(pollsDatabase(fixture.registry), id)?.status).toBe('sent');
+  });
+
+  it('retains activation suppression across reopening and excludes it from recovery batches', async () => {
+    const fixture = await openDatabase(roots, registries);
+    createPoll(fixture.db, createInput(firstResponseDefinition()));
+    publishStoredPoll(fixture.db);
+    recordPollVoteEvent(fixture.db, {
+      ballot: lifecycleBallot('identity-1', ['option-a'], 'suppressed-activation', '2026-08-10T09:10:00.000Z'),
+      receivedAt: '2026-08-10T09:10:01.000Z'
+    });
+    expect(listPollRoundIdsMissingAnnouncements(fixture.db)).toContainEqual({ roundId: 'round-1', kind: 'activation' });
+    expect(suppressPollActivationAnnouncement(fixture.db, 'round-1', '2026-08-10T09:10:02.000Z')).toBe(true);
+    fixture.registry.closeAll();
+    const reopened = pollsDatabase(fixture.registry);
+    expect(listPollRoundIdsMissingAnnouncements(reopened)).not.toContainEqual({ roundId: 'round-1', kind: 'activation' });
+    const configFor = vi.fn().mockRejectedValue(new Error('Edited configuration must not reactivate this delivery'));
+    expect(await ensurePollActivationAnnouncement(runtimeContext(fixture.registry, { configFor }), 'round-1')).toBe(false);
+    expect(configFor).not.toHaveBeenCalled();
+    expect(() => ensurePollLifecycleDelivery(reopened, {
+      pollId: 'poll-1', roundId: 'round-1', createdAt: CREATED_AT,
+      delivery: { id: 'poll-announcement:round-1:activated', kind: 'activation', deliveryKey: 'activation', chatId: 'group-1@g.us', text: 'Late activation', idempotencyKey: 'activation', deliveryBatchKey: 'poll-announcements:round-1', deliverySequence: 1 }
+    })).toThrow('suppressed');
+    expect(getPollAggregate(reopened, 'poll-1')?.rounds[0]?.activationAnnouncementSuppressedAt).toBe('2026-08-10T09:10:02.000Z');
   });
 
   it('paces a capped rolling private electorate and updates it for joins and leaves', async () => {
