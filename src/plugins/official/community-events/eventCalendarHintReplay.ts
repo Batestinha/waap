@@ -1,24 +1,24 @@
-import type { PluginCommandContext } from '../../platform/pluginRuntime/types';
-import type { CalendarHintTextTransport } from '../../plugins/official/community-events/calendarHint';
+import type { PluginOperationContext as PluginCommandContext } from './runtime';
+import type { CalendarHintTextTransport } from './calendarHint';
 import {
   authorizeEventCalendarHintTarget,
   sendEventCalendarHint,
   type CalendarHintTrigger,
   type EventCalendarHintResult
-} from '../../plugins/official/community-events/calendarHint';
-import { parseEventsConfig } from '../../plugins/official/community-events/config';
+} from './calendarHint';
+import { parseEventsConfig } from './config';
 import {
   eventCalendarHintReplayInputSchema,
   type EventCalendarHintReplayResult
-} from '../../plugins/official/community-events/operatorActions';
+} from './operatorActions';
 import {
   eventsDatabase,
   getEvent,
   getEventAnnouncementDeliveryClaim,
   type EventCalendarHintDeliveryIntent,
   type StoredEventRecord
-} from '../../plugins/official/community-events/store';
-import { requireOfficialCommandRuntime } from '../../plugins/official/shared';
+} from './store';
+import { requireOfficialCommandRuntime } from './runtime';
 
 const GROUP_WID_PATTERN = /^[^\s@]+@g\.us$/i;
 const INITIAL_CALENDAR_HINT_DELIVERY_KEY = 'initial';

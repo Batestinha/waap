@@ -17,7 +17,7 @@ import {
   durableDismantleResultComplete
 } from '../src/platform/operatorConsole/operationsService';
 import { runtimeBridgeErrorMessage } from '../src/platform/operatorConsole/runtimeBridgeClient';
-import { publishEventCalendarFromOperator } from '../src/runtime/accountRuntime/eventCalendarPublication';
+import { publishEventCalendarFromOperator } from '../src/plugins/official/community-events/eventCalendarPublication';
 import type { PluginRuntimeContext } from '../src/platform/pluginRuntime/runtime/pluginRuntimeContext';
 import { OPERATOR_CONSOLE_ACTIONS } from '../src/platform/operatorConsole/actionDefinitions';
 import { OperatorConsoleAccountRuntimeService } from '../src/platform/operatorConsole/accountRuntimeService';
@@ -1080,10 +1080,7 @@ describe('operator console', () => {
     const catalogBody = catalog.json();
     const controls = catalogBody.controls as Array<{ id: string; schema?: unknown; ui?: unknown }>;
     expect(controls.find((control) => control.id === 'bootstrap.DATABASE_URL')).toBeTruthy();
-    expect(controls.find((control) => control.id === 'plugin.official.community-events.timezone')).toMatchObject({
-      schema: { type: 'string', format: 'timezone' },
-      ui: { widget: 'select' }
-    });
+    expect(controls.find((control) => control.id === 'plugin.official.community-events.timezone')).toBeUndefined();
     expect(controls.find((control) => control.id === 'botSetting.modelCredentials.openai.apiKey')).toBeTruthy();
     expect(controls.find((control) => control.id === 'botSetting.modelCredentials.anthropic.apiKey')).toBeTruthy();
     expect(controls.find((control) => control.id === 'botSetting.modelCredentials.google.apiKey')).toBeTruthy();
@@ -1096,7 +1093,7 @@ describe('operator console', () => {
     ]));
   });
 
-  it('validates timezone formatted controls', async () => {
+  it('rejects independent plugin timezone edits now governed by the scope clock', async () => {
     const repoRoot = makeTempDir();
     const config = loadOperatorConsoleConfig({
       repoRoot,
@@ -1108,7 +1105,7 @@ describe('operator console', () => {
       value: 'Not/A_Timezone',
       scopeId: 'scope-1',
       runtimeBindingId: 'runtime-1'
-    })).rejects.toThrow('Timezone must be a valid IANA timezone.');
+    })).rejects.toThrow('Unknown operator-console control');
   });
 
   it('audits changed control PATCHes with descriptor metadata and omits submitted values', async () => {
@@ -1219,7 +1216,7 @@ describe('operator console', () => {
         }))
       },
       scope: {
-        findFirst: vi.fn(async () => ({ id: 'scope-1' }))
+        findFirst: vi.fn(async () => ({ id: 'scope-1', whatsAppAccountId: 'account-1', parentScopeId: null, timezone: 'Europe/Lisbon' }))
       },
       pluginInstance: {
         findUnique: vi.fn(async () => pluginInstance),
@@ -3734,10 +3731,8 @@ describe('operator console', () => {
     expect(operationsService).toContain('setOfficialEventCalendarDisposition');
     expect(operationsService).toContain("messageType: 'poll_creation'");
     expect(operationsService).not.toContain("mode: z.enum(['poll', 'group', 'pair'])");
-    expect(botRuntimeMain).toContain("mode: z.enum(['poll', 'group'])");
-    expect(botRuntimeMain).toContain("case 'official.community-events.terminate'");
-    expect(botRuntimeMain).toContain("case 'official.community-events.retryCancellationCleanup'");
-    expect(botRuntimeMain).toContain("case 'official.community-events.calendarHintReplay'");
+    expect(botRuntimeMain).not.toContain('plugins/official/community-events/');
+    expect(botRuntimeMain).toContain('input.pluginExternalActions.execute(actionId, body)');
     expect(botRuntimeMain).toContain('sendText: (chatId, text, options) => transport.sendText(chatId, text, options)');
     expect(botRuntimeMain).not.toContain("mode: z.enum(['poll', 'group', 'pair'])");
     expect(modules).toContain('/events/:scopeId/:eventId/calendar-hint/replay');

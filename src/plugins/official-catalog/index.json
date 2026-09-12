@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "registryName": "WBPG Official Plugin Registry",
+  "registryName": "WABS Official Plugin Registry",
   "generatedAt": "2026-08-10T00:00:00.000Z",
   "plugins": [
     {
@@ -471,8 +471,8 @@
       ],
       "versions": [
         {
-          "version": "0.1.1",
-          "coreApiRange": "^0.3.0",
+          "version": "0.1.2",
+          "coreApiRange": "^0.3.1",
           "source": {
             "kind": "directory",
             "uri": "file:///app/src/plugins/official-catalog/community-permanent-member-tag"
@@ -977,8 +977,8 @@
       ],
       "versions": [
         {
-          "version": "0.15.0",
-          "coreApiRange": "^0.3.0",
+          "version": "0.15.1",
+          "coreApiRange": "^0.3.1",
           "dataVersion": "18",
           "source": {
             "kind": "directory",
@@ -1986,7 +1986,63 @@
               "timezone"
             ],
             "providesGroupTimezones": true
-          }
+          },
+          "externalActions": [
+            {
+              "actionId": "official.community-events.adopt",
+              "access": "mutation",
+              "scope": "scope",
+              "timeoutMs": 120000
+            },
+            {
+              "actionId": "official.community-events.terminate",
+              "access": "mutation",
+              "scope": "account",
+              "timeoutMs": 120000
+            },
+            {
+              "actionId": "official.community-events.retryCancellationCleanup",
+              "access": "mutation",
+              "scope": "account",
+              "timeoutMs": 120000
+            },
+            {
+              "actionId": "official.community-events.calendarHintReplay",
+              "access": "mutation",
+              "scope": "scope",
+              "timeoutMs": 120000
+            },
+            {
+              "actionId": "official.community-events.publishCalendar",
+              "access": "mutation",
+              "scope": "scope",
+              "timeoutMs": 120000
+            },
+            {
+              "actionId": "official.community-events.resumeProvisioning",
+              "access": "mutation",
+              "scope": "account",
+              "timeoutMs": 120000
+            },
+            {
+              "actionId": "official.community-events.retryPreCreateProvisioning",
+              "access": "mutation",
+              "scope": "account",
+              "timeoutMs": 120000
+            },
+            {
+              "actionId": "official.community-events.replaceRejectedChild",
+              "access": "mutation",
+              "scope": "account",
+              "timeoutMs": 120000
+            },
+            {
+              "actionId": "official.community-events.recoverJobs",
+              "access": "mutation",
+              "scope": "account",
+              "timeoutMs": 120000
+            }
+          ]
         }
       ]
     },

@@ -1,5 +1,5 @@
-import { renderEventTemplateText } from '../../../../../plugins/official/community-events/template';
-import { eventSpanTemplateValues, formatEventTemplateDate } from '../../../../../plugins/official/community-events/templateDates';
+import { renderConditionalTemplate as renderEventTemplateText } from '../../../../../../packages/plugin-sdk/src/templates';
+import { dateSpanTemplateValues, formatTemplateDate as formatEventTemplateDate } from '../../../../../../packages/plugin-sdk/src/date-template';
 
 interface PreviewProfile {
   id: string;
@@ -28,7 +28,7 @@ export function eventTemplatePreviewValues(
   const timezone = 'Europe/Lisbon';
   const startsAt = new Date(multiDay ? '2026-07-17T23:00:00Z' : '2026-07-18T18:30:00Z');
   const endsAt = new Date(multiDay ? '2026-07-20T22:30:00Z' : '2026-07-18T22:30:00Z');
-  const dates = eventSpanTemplateValues({ startsAt, endsAt, timezone, locale, spanKind: multiDay ? 'multi_day' : 'day_trip' });
+  const dates = dateSpanTemplateValues({ startsAt, endsAt, timezone, locale, multiDay, spanKind: multiDay ? 'multi_day' : 'day_trip' });
   const calendarId = calendar?.id || profile.calendar.calendarId || 'events';
   return {
     profileId: profile.id || 'event',

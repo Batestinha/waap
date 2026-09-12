@@ -4,8 +4,8 @@
   "name": "Community Events",
   "description": "Guided event polls, unplanned event groups, event subgroup lifecycle, and scoped calendar export for managed communities.",
   "kind": "managed_group",
-  "version": "0.15.0",
-  "coreApiRange": "^0.3.0",
+  "version": "0.15.1",
+  "coreApiRange": "^0.3.1",
   "entrypoint": "index.js",
   "messageNamespace": "official.community-events",
   "descriptionKey": "official.community-events.description",
@@ -1012,5 +1012,61 @@
       "timezone"
     ],
     "providesGroupTimezones": true
-  }
+  },
+  "externalActions": [
+    {
+      "actionId": "official.community-events.adopt",
+      "access": "mutation",
+      "scope": "scope",
+      "timeoutMs": 120000
+    },
+    {
+      "actionId": "official.community-events.terminate",
+      "access": "mutation",
+      "scope": "account",
+      "timeoutMs": 120000
+    },
+    {
+      "actionId": "official.community-events.retryCancellationCleanup",
+      "access": "mutation",
+      "scope": "account",
+      "timeoutMs": 120000
+    },
+    {
+      "actionId": "official.community-events.calendarHintReplay",
+      "access": "mutation",
+      "scope": "scope",
+      "timeoutMs": 120000
+    },
+    {
+      "actionId": "official.community-events.publishCalendar",
+      "access": "mutation",
+      "scope": "scope",
+      "timeoutMs": 120000
+    },
+    {
+      "actionId": "official.community-events.resumeProvisioning",
+      "access": "mutation",
+      "scope": "account",
+      "timeoutMs": 120000
+    },
+    {
+      "actionId": "official.community-events.retryPreCreateProvisioning",
+      "access": "mutation",
+      "scope": "account",
+      "timeoutMs": 120000
+    },
+    {
+      "actionId": "official.community-events.replaceRejectedChild",
+      "access": "mutation",
+      "scope": "account",
+      "timeoutMs": 120000
+    },
+    {
+      "actionId": "official.community-events.recoverJobs",
+      "access": "mutation",
+      "scope": "account",
+      "timeoutMs": 120000
+    }
+  ]
 }

@@ -188,26 +188,6 @@ import { cancelPendingAssistantToolApprovals } from '../../plugins/official/nl-a
 import { explainManagedAssistantAccess } from '../../plugins/official/nl-assistant/accessPolicy';
 import { selectPrivateAssistantManagedTarget } from './privateAssistantTargetSelection';
 import { PrivateAssistantScopeFlow } from './privateAssistantScopeFlow';
-import { adoptEventLifecycle } from '../../plugins/official/community-events/adoption';
-import { cancelEventLifecycle } from '../../plugins/official/community-events/cancellation';
-import { replayInitialEventCalendarHint } from './eventCalendarHintReplay';
-import { publishEventCalendarFromOperator } from './eventCalendarPublication';
-import { recoverEventJobs } from '../../plugins/official/community-events/hooks';
-import { EVENTS_JOBS, EVENTS_PLUGIN_ID } from '../../plugins/official/community-events/manifest';
-import {
-  enqueueEventPreCreateProvisioningRecovery,
-  resumeEventProvisioningFromOperator
-} from '../../plugins/official/community-events/provisioningRecovery';
-import {
-  replaceRejectedEventChildFromOperator
-} from '../../plugins/official/community-events/legacyChildReplacement';
-import {
-  eventsDatabase,
-  getEvent,
-  getEventRequiredCreatorReference,
-  retryEventArtifactDeletionCleanup
-} from '../../plugins/official/community-events/store';
-import { requireOfficialCommandRuntime } from '../../plugins/official/shared';
 import { parseSendGroupHistoryConfig } from '../../plugins/official/send-group-history/config';
 import { deliverConfiguredGroupHistoryManually } from './sendGroupHistoryManualDelivery';
 import { addressBookSyncManifest } from '../../plugins/official/address-book-sync/manifest';
@@ -246,8 +226,6 @@ import {
 } from '../../platform/integrations/topomareMfaWhatsapp/service';
 
 const SEND_GROUP_HISTORY_PLUGIN_ID = 'official.send-group-history';
-const COMMUNITY_PERMANENT_MEMBER_TAG_PLUGIN_ID = 'official.community-permanent-member-tag';
-const COMMUNITY_MEMBER_TAG_RECONCILE_JOB = 'reconcile-covered-groups';
 const ADDRESS_BOOK_SYNC_BACKFILL_RESULT_LIMIT = 200;
 const PRIMARY_TRANSPORT_PROVIDER_REFRESH_INTERVAL_MS = 10_000;
 const GROUP_CAPABILITY_REFRESH_INTERVAL_MS = 60_000;
@@ -1117,14 +1095,6 @@ async function main(): Promise<void> {
   let objectStateArchiveRecoveryInFlight = false;
   let archiveRetentionTimer: ReturnType<typeof setInterval> | undefined;
   let archiveRetentionInFlight = false;
-  let officialEventsAdopt: ((body: unknown) => Promise<unknown>) | undefined;
-  let officialEventsTerminate: ((body: unknown) => Promise<unknown>) | undefined;
-  let officialEventsRetryCancellationCleanup: ((body: unknown) => Promise<unknown>) | undefined;
-  let officialEventsCalendarHintReplay: ((body: unknown) => Promise<unknown>) | undefined;
-  let officialEventsResumeProvisioning: ((body: unknown) => Promise<unknown>) | undefined;
-  let officialEventsRetryPreCreateProvisioning: ((body: unknown) => Promise<unknown>) | undefined;
-  let officialEventsReplaceRejectedChild: ((body: unknown) => Promise<unknown>) | undefined;
-  let officialEventsRecoverJobs: (() => Promise<unknown>) | undefined;
   const server = createServer({
     config,
     ...(piwigoGalleryCallback ? { piwigoGalleryCallback } : {}),
@@ -1161,63 +1131,6 @@ async function main(): Promise<void> {
       audit: new PrismaAuditLogger(prisma),
       queue,
       pluginExternalActions: pluginExternalActionRegistry,
-      officialEventsAdopt: async (body) => {
-        if (!officialEventsAdopt) {
-          throw new Error('official.community-events adoption is not initialized.');
-        }
-        return officialEventsAdopt(body);
-      },
-      officialEventsTerminate: async (body) => {
-        if (!officialEventsTerminate) {
-          throw new Error('official.community-events termination is not initialized.');
-        }
-        return officialEventsTerminate(body);
-      },
-      officialEventsRetryCancellationCleanup: async (body) => {
-        if (!officialEventsRetryCancellationCleanup) {
-          throw new Error('Community event cancellation cleanup retry is unavailable.');
-        }
-        return officialEventsRetryCancellationCleanup(body);
-      },
-      officialEventsCalendarHintReplay: async (body) => {
-        if (!officialEventsCalendarHintReplay) {
-          throw new Error('official.community-events calendar-hint replay is not initialized.');
-        }
-        return officialEventsCalendarHintReplay(body);
-      },
-      officialEventsPublishCalendar: async (body) => {
-        if (!pluginEventDispatcher) {
-          throw new Error('Plugin event dispatcher is not initialized.');
-        }
-        return publishEventCalendarFromOperator({
-          context: pluginEventDispatcher.runtimeContextForPlugin(EVENTS_PLUGIN_ID),
-          request: body
-        });
-      },
-      officialEventsResumeProvisioning: async (body) => {
-        if (!officialEventsResumeProvisioning) {
-          throw new Error('official.community-events provisioning recovery is not initialized.');
-        }
-        return officialEventsResumeProvisioning(body);
-      },
-      officialEventsRetryPreCreateProvisioning: async (body) => {
-        if (!officialEventsRetryPreCreateProvisioning) {
-          throw new Error('official.community-events pre-create provisioning recovery is not initialized.');
-        }
-        return officialEventsRetryPreCreateProvisioning(body);
-      },
-      officialEventsReplaceRejectedChild: async (body) => {
-        if (!officialEventsReplaceRejectedChild) {
-          throw new Error('official.community-events rejected-child replacement is not initialized.');
-        }
-        return officialEventsReplaceRejectedChild(body);
-      },
-      officialEventsRecoverJobs: async () => {
-        if (!officialEventsRecoverJobs) {
-          throw new Error('official.community-events job recovery is not initialized.');
-        }
-        return officialEventsRecoverJobs();
-      },
       runGroupDismantle,
       runCommunityDismantle,
       markWhatsappUnpaired: () => {
@@ -1287,7 +1200,6 @@ async function main(): Promise<void> {
       await ownerManager.handleBotReady(normalizedBotWid);
       await permissionManager.seedDefaults();
       await pluginManager.syncDefinitions();
-      await scheduleCommunityMemberTagReconciliation(pluginManager, queue);
       await scheduleContactRefresh(queue);
       readyHandledForIdentityId = botIdentityId;
     })();
@@ -1344,18 +1256,10 @@ async function main(): Promise<void> {
         logger.warn({ error: describeRuntimeError(error) }, 'Unable to recover pending help navigation prompts');
         return 0;
       });
-      const recoveredEventJobs = loadedPlugins.some((plugin) => plugin.manifest.pluginId === EVENTS_PLUGIN_ID)
-        ? await recoverEventJobs(
-            pluginEventDispatcher.runtimeContextForPlugin(EVENTS_PLUGIN_ID),
-            { startupBeforeWorker: worker === undefined }
-          ).catch((error) => {
-            logger.warn(
-              { error: describeRuntimeError(error) },
-              'Unable to recover community event jobs after transport readiness'
-            );
-            return 0;
-          })
-        : 0;
+      await pluginEventDispatcher.dispatchRuntimeReady({
+        botIdentityId: currentBotIdentityId,
+        startupBeforeWorker: worker === undefined
+      });
       if (runtimeDraining) {
         return;
       }
@@ -1378,8 +1282,7 @@ async function main(): Promise<void> {
         botWid: normalizedBotWid,
         source,
         readyHooks: runReadyHooks,
-        recoveredHelpPrompts,
-        recoveredEventJobs
+        recoveredHelpPrompts
       }, 'WhatsApp runtime ready');
     })();
     verifiedReadyInFlight = ready;
@@ -2567,6 +2470,19 @@ async function main(): Promise<void> {
       whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID,
       runtimeBindingId: config.RUNTIME_BINDING_ID,
       flowEngine,
+      commandContext: () => pluginCommandContextFor(plugin, assistantTools),
+      runtimeContext: () => pluginEventDispatcher.runtimeContextForPlugin(plugin.manifest.pluginId),
+      sendText: (chatId, text, options) => transport.sendText(chatId, text, options),
+      deleteMessage: (messageId) => transport.deleteMessage(messageId),
+      probeCommunitySubgroupLink: async (input) => {
+        const evidence = [];
+        for (const participant of input.requiredParticipants) {
+          const resolved = await identityAddresses.resolveGroupParticipantEvidenceByIdentityId(participant.identityId);
+          identityAddresses.correlateGroupParticipantEvidence([resolved], { jid: participant.participantWid });
+          evidence.push(resolved);
+        }
+        return transport.probeCommunitySubgroupLink(input.subgroupChatId, input.parentCommunityJid, evidence);
+      },
       platform: {
         messaging: {
           sendText: (chatId, text, options, signal) => {
@@ -2599,187 +2515,6 @@ async function main(): Promise<void> {
       plugin.registerExternalActions?.(pluginExternalActionRegistrationContextFor(plugin))
     );
   }
-  officialEventsAdopt = async (body: unknown): Promise<unknown> => {
-    const parsed = runtimeActionSchemas.officialEventsAdopt.parse(body);
-    const plugin = loadedPlugins.find((candidate) => candidate.manifest.pluginId === EVENTS_PLUGIN_ID);
-    if (!plugin) {
-      throw new Error('official.community-events is not loaded in this bot runtime.');
-    }
-    return adoptEventLifecycle({
-      context: pluginCommandContextFor(plugin, assistantTools),
-      activeTransport: {
-        sendText: (chatId, text, options) => transport.sendText(chatId, text, options)
-      },
-      adoption: parsed
-    });
-  };
-  officialEventsTerminate = async (body: unknown): Promise<unknown> => {
-    const parsed = runtimeActionSchemas.officialEventsTerminate.parse(body);
-    const plugin = loadedPlugins.find((candidate) => candidate.manifest.pluginId === EVENTS_PLUGIN_ID);
-    if (!plugin) {
-      throw new Error('official.community-events is not loaded in this bot runtime.');
-    }
-    const context = pluginCommandContextFor(plugin, assistantTools);
-    const runtime = requireOfficialCommandRuntime(context);
-    const db = eventsDatabase(runtime.databases);
-    const event = getEvent(db, parsed.eventId);
-    if (!event || event.scopeId !== parsed.scopeId) {
-      return {
-        status: 'not_found',
-        reason: `Unknown event ${parsed.eventId} in scope ${parsed.scopeId}.`
-      };
-    }
-    return cancelEventLifecycle({
-      context,
-      runtime,
-      db,
-      event,
-      actor: {
-        wid: parsed.actorWid || OPERATOR_CONSOLE_ACTOR_WID,
-        label: parsed.actorLabel || 'Operator Console'
-      },
-      calendarDisposition: parsed.calendarDisposition,
-      deleteAnnouncementMessages: parsed.deleteAnnouncementMessages,
-      deleteMessage: (messageId) => transport.deleteMessage(messageId),
-      ...(parsed.reason ? { reason: parsed.reason } : {})
-    });
-  };
-  officialEventsRetryCancellationCleanup = async (body: unknown): Promise<unknown> => {
-    const parsed = runtimeActionSchemas.officialEventsRetryCancellationCleanup.parse(body);
-    const plugin = loadedPlugins.find((candidate) => candidate.manifest.pluginId === EVENTS_PLUGIN_ID);
-    if (!plugin) {
-      throw new Error('official.community-events is not loaded in this bot runtime.');
-    }
-    const context = pluginCommandContextFor(plugin, assistantTools);
-    const runtime = requireOfficialCommandRuntime(context);
-    const event = getEvent(eventsDatabase(runtime.databases), parsed.eventId);
-    if (!event || event.scopeId !== parsed.scopeId || event.eventStatus !== 'cancelled') {
-      return { status: 'not_available', reason: 'The cancelled event was not found.' };
-    }
-    const retryAt = new Date().toISOString();
-    const rearmedArtifacts = retryEventArtifactDeletionCleanup(
-      eventsDatabase(runtime.databases),
-      event.id,
-      retryAt
-    );
-    if (rearmedArtifacts === 0) {
-      return { status: 'not_available', reason: 'No cancellation messages require another cleanup attempt.' };
-    }
-    await runtime.enqueuePluginJob({
-      jobName: EVENTS_JOBS.cancellationCleanup,
-      scopeId: event.scopeId,
-      ...(event.groupId ? { groupId: event.groupId } : {}),
-      ...(event.groupWid ? { groupWid: event.groupWid } : {}),
-      payload: { eventId: event.id },
-      dedupeKey: `${EVENTS_JOBS.cancellationCleanup}:${event.id}:operator:${retryAt}`
-    });
-    return { status: 'queued', eventId: event.id, rearmedArtifacts };
-  };
-  officialEventsCalendarHintReplay = async (body: unknown): Promise<unknown> => {
-    const plugin = loadedPlugins.find((candidate) => candidate.manifest.pluginId === EVENTS_PLUGIN_ID);
-    if (!plugin) {
-      throw new Error('official.community-events is not loaded in this bot runtime.');
-    }
-    return replayInitialEventCalendarHint({
-      context: pluginCommandContextFor(plugin, assistantTools),
-      activeTransport: {
-        sendText: (chatId, text, options) => transport.sendText(chatId, text, options)
-      },
-      request: body
-    });
-  };
-  officialEventsResumeProvisioning = async (body: unknown): Promise<unknown> => {
-    if (!pluginEventDispatcher) {
-      throw new Error('Plugin event dispatcher is not initialized.');
-    }
-    const parsed = runtimeActionSchemas.officialEventsResumeProvisioning.parse(body);
-    return resumeEventProvisioningFromOperator({
-      context: pluginEventDispatcher.runtimeContextForPlugin(EVENTS_PLUGIN_ID),
-      ...parsed,
-      actorWid: parsed.actorWid || OPERATOR_CONSOLE_ACTOR_WID,
-      actorLabel: parsed.actorLabel || 'Operator Console'
-    });
-  };
-  officialEventsRetryPreCreateProvisioning = async (body: unknown): Promise<unknown> => {
-    if (!pluginEventDispatcher) {
-      throw new Error('Plugin event dispatcher is not initialized.');
-    }
-    const parsed = runtimeActionSchemas.officialEventsRetryPreCreateProvisioning.parse(body);
-    return enqueueEventPreCreateProvisioningRecovery({
-      context: pluginEventDispatcher.runtimeContextForPlugin(EVENTS_PLUGIN_ID),
-      scopeId: parsed.scopeId,
-      eventId: parsed.eventId,
-      expectedUpdatedAt: parsed.expectedUpdatedAt
-    });
-  };
-  officialEventsReplaceRejectedChild = async (body: unknown): Promise<unknown> => {
-    if (!pluginEventDispatcher) {
-      throw new Error('Plugin event dispatcher is not initialized.');
-    }
-    const parsed = runtimeActionSchemas.officialEventsReplaceRejectedChild.parse(body);
-    const context = pluginEventDispatcher.runtimeContextForPlugin(EVENTS_PLUGIN_ID);
-    const db = eventsDatabase(context.databases);
-    const event = getEvent(db, parsed.eventId);
-    if (!event || event.scopeId !== parsed.scopeId) {
-      return {
-        status: 'not_found',
-        reason: `Unknown event ${parsed.eventId} in scope ${parsed.scopeId}.`
-      };
-    }
-    if (!context.communityGroupWidForScope) {
-      throw new Error('Plugin runtime does not expose the managed community mapping.');
-    }
-    const parentCommunityJid = await context.communityGroupWidForScope(parsed.scopeId);
-    if (!parentCommunityJid) {
-      return {
-        status: 'rejected',
-        reason: `Scope ${parsed.scopeId} has no configured parent community.`,
-        event
-      };
-    }
-    return replaceRejectedEventChildFromOperator({
-      context,
-      ...parsed,
-      actorWid: parsed.actorWid || OPERATOR_CONSOLE_ACTOR_WID,
-      actorLabel: parsed.actorLabel || 'Operator Console',
-      expectedParentCommunityJid: parentCommunityJid,
-      probeRejectedChildLink: async () => {
-        const current = getEvent(db, parsed.eventId);
-        const creatorIdentityId = current?.actorIdentityId?.trim();
-        if (!current || current.scopeId !== parsed.scopeId || !creatorIdentityId) {
-          throw new Error(`Event ${parsed.eventId} has no authoritative creator identity.`);
-        }
-        const creatorReference = getEventRequiredCreatorReference(
-          db,
-          current.id,
-          creatorIdentityId
-        );
-        if (!creatorReference) {
-          throw new Error(`Event ${current.id} has no authoritative required-creator checkpoint.`);
-        }
-        const creatorEvidence = await identityAddresses.resolveGroupParticipantEvidenceByIdentityId(
-          creatorReference.identityId
-        );
-        identityAddresses.correlateGroupParticipantEvidence(
-          [creatorEvidence],
-          { jid: creatorReference.participantWid }
-        );
-        return transport.probeCommunitySubgroupLink(
-          parsed.rejectedSubgroupChatId,
-          parentCommunityJid,
-          [creatorEvidence]
-        );
-      }
-    });
-  };
-  officialEventsRecoverJobs = async (): Promise<unknown> => {
-    if (!pluginEventDispatcher) {
-      throw new Error('Plugin event dispatcher is not initialized.');
-    }
-    const context = pluginEventDispatcher.runtimeContextForPlugin(EVENTS_PLUGIN_ID);
-    const enqueued = await recoverEventJobs(context);
-    return { enqueued };
-  };
   assistantTools.push(...loadedPlugins.flatMap((plugin) =>
     plugin.registerAssistantTools?.(pluginCommandContextFor(plugin, [])) ?? []
   ));
@@ -3504,75 +3239,6 @@ const runtimeActionSchemas = {
   transportPollVotes: z.object({
     pollWaMsgId: z.string().trim().min(1)
   }).strict(),
-  officialEventsAdopt: z.object({
-    eventId: z.string().trim().min(1).optional(),
-    scopeId: z.string().trim().min(1),
-    mode: z.enum(['poll', 'group']),
-    profileId: z.string().trim().min(1),
-    answers: z.record(z.string()).default({}),
-    locale: z.string().trim().min(1).optional(),
-    pollWaMsgId: z.string().trim().min(1).optional(),
-    subgroupChatId: runtimeGroupChatIdSchema.optional(),
-    eventLocation: z.object({
-      source: z.enum(['question', 'fixed']),
-      displayLabel: z.string().trim().min(1),
-      resolvedLabel: z.string().trim().min(1),
-      latitude: z.number().min(-90).max(90),
-      longitude: z.number().min(-180).max(180),
-      timezone: z.string().trim().min(1),
-      query: z.string().trim().min(1).optional(),
-      provider: z.string().trim().min(1).optional(),
-      providerRef: z.string().trim().min(1).optional()
-    }).strict().optional(),
-    actorIdentityId: z.string().trim().min(1)
-  }).strict(),
-  officialEventsTerminate: z.object({
-    scopeId: z.string().trim().min(1),
-    eventId: z.string().trim().min(1),
-    reason: z.string().trim().min(1).max(500).optional(),
-    calendarDisposition: z.enum(['cancelled', 'hidden']).default('hidden'),
-    deleteAnnouncementMessages: z.boolean().default(true),
-    actorWid: z.string().trim().min(1).optional(),
-    actorLabel: z.string().trim().min(1).optional()
-  }).strict(),
-  officialEventsRetryCancellationCleanup: z.object({
-    scopeId: z.string().trim().min(1),
-    eventId: z.string().trim().min(1)
-  }).strict(),
-  officialEventsResumeProvisioning: z.object({
-    scopeId: z.string().trim().min(1),
-    eventId: z.string().trim().min(1),
-    subgroupChatId: runtimeGroupChatIdSchema,
-    subgroupTitle: z.string().trim().min(1).optional(),
-    participants: z.record(z.object({
-      statusCode: z.number().int().optional(),
-      message: z.string().optional(),
-      isGroupCreator: z.boolean(),
-      isInviteV4Sent: z.boolean()
-    }).strict()).optional(),
-    actorWid: z.string().trim().min(1).optional(),
-    actorLabel: z.string().trim().min(1).optional()
-  }).strict(),
-  officialEventsRetryPreCreateProvisioning: z.object({
-    scopeId: z.string().trim().min(1),
-    eventId: z.string().trim().min(1),
-    expectedUpdatedAt: z.string().datetime()
-  }).strict(),
-  officialEventsReplaceRejectedChild: z.object({
-    scopeId: z.string().trim().min(1),
-    eventId: z.string().trim().min(1),
-    rejectedSubgroupChatId: runtimeGroupChatIdSchema,
-    expectedUpdatedAt: z.string().datetime(),
-    expectedProvisioningGeneration: z.string().trim().min(1),
-    expectedProvisioningAttempt: z.number().int().positive(),
-    expectedProvisioningHaltedAt: z.string().datetime(),
-    operationId: z.string().uuid(),
-    failureKind: z.literal('community_link_rejected'),
-    confirm: z.literal(true),
-    reason: z.string().trim().min(1).max(1_000),
-    actorWid: z.string().trim().min(1).optional(),
-    actorLabel: z.string().trim().min(1).optional()
-  }).strict(),
   ownerSession: z.object({
     sessionId: z.string().trim().min(1)
   })
@@ -3598,15 +3264,6 @@ function createRuntimeAdminActions(input: {
   audit: PrismaAuditLogger;
   queue: ReturnType<typeof createJobQueue>;
   pluginExternalActions: PluginExternalActionRegistry;
-  officialEventsAdopt: (body: unknown) => Promise<unknown>;
-  officialEventsTerminate: (body: unknown) => Promise<unknown>;
-  officialEventsRetryCancellationCleanup: (body: unknown) => Promise<unknown>;
-  officialEventsCalendarHintReplay: (body: unknown) => Promise<unknown>;
-  officialEventsPublishCalendar: (body: unknown) => Promise<unknown>;
-  officialEventsResumeProvisioning: (body: unknown) => Promise<unknown>;
-  officialEventsRetryPreCreateProvisioning: (body: unknown) => Promise<unknown>;
-  officialEventsReplaceRejectedChild: (body: unknown) => Promise<unknown>;
-  officialEventsRecoverJobs: () => Promise<unknown>;
   runGroupDismantle(input: {
     chatId: string;
     scopeId?: string | undefined;
@@ -3622,24 +3279,6 @@ function createRuntimeAdminActions(input: {
   return {
     async execute(actionId, body) {
       switch (actionId) {
-        case 'official.community-events.adopt':
-          return input.officialEventsAdopt(body);
-        case 'official.community-events.terminate':
-          return input.officialEventsTerminate(body);
-        case 'official.community-events.retryCancellationCleanup':
-          return input.officialEventsRetryCancellationCleanup(body);
-        case 'official.community-events.calendarHintReplay':
-          return input.officialEventsCalendarHintReplay(body);
-        case 'official.community-events.publishCalendar':
-          return input.officialEventsPublishCalendar(body);
-        case 'official.community-events.resumeProvisioning':
-          return input.officialEventsResumeProvisioning(body);
-        case 'official.community-events.retryPreCreateProvisioning':
-          return input.officialEventsRetryPreCreateProvisioning(body);
-        case 'official.community-events.replaceRejectedChild':
-          return input.officialEventsReplaceRejectedChild(body);
-        case 'official.community-events.recoverJobs':
-          return input.officialEventsRecoverJobs();
         case 'community.subgroupLink.probe':
           return executeCommunitySubgroupLinkProbeAction(input.transport, input.identityAddresses, body);
         case 'community.subgroupLink.rearmNeverAttempted':
@@ -4878,33 +4517,6 @@ function summarizeChatArchiveReplay(results: ChatArchiveReplayResult[]) {
     failed,
     skippedReasons
   };
-}
-
-async function scheduleCommunityMemberTagReconciliation(
-  pluginManager: PluginManager,
-  queue: ReturnType<typeof createJobQueue>
-): Promise<void> {
-  if (!pluginManager.listManifests().some((manifest) => manifest.pluginId === COMMUNITY_PERMANENT_MEMBER_TAG_PLUGIN_ID)) {
-    return;
-  }
-  const scopes = await pluginManager.listEnabledScopes(COMMUNITY_PERMANENT_MEMBER_TAG_PLUGIN_ID);
-  for (const scope of scopes) {
-    await enqueuePluginJob(queue, {
-      pluginId: COMMUNITY_PERMANENT_MEMBER_TAG_PLUGIN_ID,
-      jobName: COMMUNITY_MEMBER_TAG_RECONCILE_JOB,
-      scopeId: scope.scopeId,
-      payload: {
-        trigger: 'runtime-ready'
-      }
-    });
-  }
-  if (scopes.length > 0) {
-    logger.info({
-      pluginId: COMMUNITY_PERMANENT_MEMBER_TAG_PLUGIN_ID,
-      jobName: COMMUNITY_MEMBER_TAG_RECONCILE_JOB,
-      scopeCount: scopes.length
-    }, 'Scheduled community member tag reconciliation');
-  }
 }
 
 function uniqueNonEmptyStrings(values: Array<string | undefined>): string[] {

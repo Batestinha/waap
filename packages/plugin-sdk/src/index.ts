@@ -9,3 +9,4 @@ export * from './hook-plugin';
 export * from './hooks';
 export * from './actions';
 export * from './command-plugin';
+export * from './date-template';

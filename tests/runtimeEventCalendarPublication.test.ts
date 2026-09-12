@@ -12,7 +12,7 @@ import type { PluginRuntimeContext } from '../src/platform/pluginRuntime/runtime
 import { parseEventsConfig } from '../src/plugins/official/community-events/config';
 import { EVENTS_PLUGIN_ID, eventsDatabases } from '../src/plugins/official/community-events/manifest';
 import { eventsDatabase, getCalendarPublicationStatus, insertEvent } from '../src/plugins/official/community-events/store';
-import { publishEventCalendarFromOperator } from '../src/runtime/accountRuntime/eventCalendarPublication';
+import { publishEventCalendarFromOperator } from '../src/plugins/official/community-events/eventCalendarPublication';
 
 const resources: Array<{ rootDir: string; registry: PluginDatabaseRegistry }> = [];
 

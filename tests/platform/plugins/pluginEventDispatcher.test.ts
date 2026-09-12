@@ -13,6 +13,47 @@ import { identityAddressResolution } from '../../identityAddressTestDouble';
 import { enqueuePluginJob } from '../../../packages/plugin-sdk/src/jobs';
 
 describe('PluginEventDispatcher', () => {
+  it('retries failed readiness recovery and acknowledges each plugin only after success', async () => {
+    const first = vi.fn();
+    const second = vi.fn().mockRejectedValueOnce(new Error('recovery unavailable')).mockResolvedValue(undefined);
+    const dispatcher = dispatcherFor({ plugins: [plugin('fixture.first', [], { onRuntimeReady: first }),
+      plugin('fixture.second', [], { onRuntimeReady: second })],
+      manager: managerMock({ enabled: {} }), actionExecutor: actionExecutorMock() });
+    const input = { botIdentityId: 'identity-bot', startupBeforeWorker: true };
+    await expect(dispatcher.dispatchRuntimeReady(input)).rejects.toThrow('recovery unavailable');
+    await dispatcher.dispatchRuntimeReady(input);
+    expect(first.mock.calls.map(call => call[0].firstReadyForIdentity)).toEqual([true, false]);
+    expect(second.mock.calls.map(call => call[0].firstReadyForIdentity)).toEqual([true, true]);
+    await dispatcher.dispatchRuntimeReady({ ...input, startupBeforeWorker: false });
+    expect(second).toHaveBeenLastCalledWith({ ...input, startupBeforeWorker: false, firstReadyForIdentity: false });
+    await dispatcher.dispatchRuntimeReady({ ...input, botIdentityId: 'replacement-identity' });
+    expect(second).toHaveBeenLastCalledWith({ ...input, botIdentityId: 'replacement-identity', firstReadyForIdentity: true });
+    await dispatcher.shutdown();
+  });
+
+  it('waits for readiness recovery before shutting down and admits no later hooks', async () => {
+    let release!: () => void;
+    let entered!: () => void;
+    const readyEntered = new Promise<void>(resolve => { entered = resolve; });
+    const readyBlocked = new Promise<void>(resolve => { release = resolve; });
+    const onShutdown = vi.fn();
+    const later = vi.fn();
+    const dispatcher = dispatcherFor({ plugins: [plugin('fixture.first', [], {
+      onRuntimeReady: async () => { entered(); await readyBlocked; }, onShutdown
+    }), plugin('fixture.second', [], { onRuntimeReady: later })],
+      manager: managerMock({ enabled: {} }), actionExecutor: actionExecutorMock() });
+    const ready = dispatcher.dispatchRuntimeReady({ botIdentityId: 'identity-bot', startupBeforeWorker: true });
+    await readyEntered;
+    const stopping = dispatcher.shutdown();
+    expect(onShutdown).not.toHaveBeenCalled();
+    release();
+    await Promise.all([ready, stopping]);
+    expect(onShutdown).toHaveBeenCalledOnce();
+    expect(later).not.toHaveBeenCalled();
+    await dispatcher.dispatchRuntimeReady({ botIdentityId: 'identity-bot', startupBeforeWorker: false });
+    expect(later).not.toHaveBeenCalled();
+  });
+
   it('binds queued plugin work to its owner and preserves the payload and deduplication key', async () => {
     const dispatcher = dispatcherFor({
       plugins: [plugin('owner.plugin', [], {})],

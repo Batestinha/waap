@@ -1,6 +1,6 @@
 {
   "name": "@wabs/plugin-sdk",
-  "version": "0.3.9",
+  "version": "0.3.10",
   "description": "Portable contracts and helpers for WABP plugins.",
   "license": "MIT",
   "type": "commonjs",
@@ -295,6 +295,10 @@
     "./identity-access": {
       "types": "./dist/identity-access.d.ts",
       "default": "./dist/identity-access.js"
+    },
+    "./date-template": {
+      "types": "./dist/date-template.d.ts",
+      "default": "./dist/date-template.js"
     }
   },
   "typesVersions": {

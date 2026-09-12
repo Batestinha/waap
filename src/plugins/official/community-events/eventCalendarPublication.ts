@@ -1,8 +1,8 @@
 import { z } from 'zod';
-import type { PluginRuntimeContext } from '../../platform/pluginRuntime/runtime/pluginRuntimeContext';
-import { writePublishAndRecordScopeCalendar } from '../../plugins/official/community-events/calendarStatus';
-import { parseEventsConfig } from '../../plugins/official/community-events/config';
-import { eventsDatabase } from '../../plugins/official/community-events/store';
+import type { PluginRuntimeContext } from './runtime';
+import { writePublishAndRecordScopeCalendar } from './calendarStatus';
+import { parseEventsConfig } from './config';
+import { eventsDatabase } from './store';
 
 const requestSchema = z.object({
   scopeId: z.string().trim().min(1),

@@ -1,3 +1,4 @@
+import { eventOperatorActionDeclarations } from './operatorActions';
 import type { PluginManifest } from '../../../../packages/plugin-sdk/src/manifest';
 import { POLL_HISTORY_OWNED_DATA_RESOURCE } from '../../../../packages/plugin-sdk/src/owned-data';
 import { eventsConfigSchema } from './config';
@@ -47,8 +48,8 @@ export const eventsDatabases = [{
 export const eventsManifest: PluginManifest = {
   pluginId: EVENTS_PLUGIN_ID,
   kind: 'managed_group',
-  version: '0.15.0',
-  coreApiRange: '^0.3.0',
+  version: '0.15.1',
+  coreApiRange: '^0.3.1',
   messageNamespace: 'official.community-events',
   descriptionKey: 'official.community-events.description',
   defaultMessages: eventsMessages,
@@ -138,6 +139,7 @@ export const eventsManifest: PluginManifest = {
       }
     ]
   },
+  externalActions: eventOperatorActionDeclarations,
   eventSubscriptions: ['message', 'participant.change', 'poll.vote', 'plugin.job', 'group.dismantled'],
   services: [
     {

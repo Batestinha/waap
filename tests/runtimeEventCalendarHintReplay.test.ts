@@ -24,7 +24,7 @@ import {
   prepareEventCalendarHintDelivery,
   type NewStoredEventRecord
 } from '../src/plugins/official/community-events/store';
-import { replayInitialEventCalendarHint } from '../src/runtime/accountRuntime/eventCalendarHintReplay';
+import { replayInitialEventCalendarHint } from '../src/plugins/official/community-events/eventCalendarHintReplay';
 
 describe('runtime event calendar-hint replay', () => {
   const roots: string[] = [];

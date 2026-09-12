@@ -66,7 +66,7 @@ import { projectPluginPollVote } from './pluginPollVoteIdentity';
 
 type HookName = Exclude<
   keyof PluginRuntimeHooks,
-  'resolvePrivateMessageRoute' | 'resolvePrivatePollVoteRoute'
+  'resolvePrivateMessageRoute' | 'resolvePrivatePollVoteRoute' | 'onRuntimeReady' | 'onShutdown'
 >;
 
 interface DispatchScope {
@@ -265,6 +265,7 @@ export class PluginEventDispatcher {
   private activeDispatches = 0;
   private readonly dispatchDrainWaiters = new Set<() => void>();
   private shutdownPromise: Promise<void> | undefined;
+  private readonly readyIdentityByPlugin = new Map<string, string>();
 
   constructor(private readonly deps: PluginEventDispatcherDeps) {}
 
@@ -289,6 +290,33 @@ export class PluginEventDispatcher {
             reason: error instanceof Error ? error.message : String(error)
           }
         });
+      }
+    }
+  }
+
+  async dispatchRuntimeReady(input: { botIdentityId: string; startupBeforeWorker: boolean }): Promise<void> {
+    if (!this.acceptingDispatches) return;
+    this.activeDispatches += 1;
+    try {
+      await this.initialize();
+      for (const [pluginId, hooks] of this.hooks) {
+        if (!this.acceptingDispatches) return;
+        if (!hooks.onRuntimeReady) continue;
+        try {
+          await hooks.onRuntimeReady({ ...input,
+            firstReadyForIdentity: this.readyIdentityByPlugin.get(pluginId) !== input.botIdentityId });
+          this.readyIdentityByPlugin.set(pluginId, input.botIdentityId);
+        } catch (error) {
+          this.deps.logger.error({ error, pluginId }, 'Plugin readiness recovery failed');
+          // Do not start workers while a plugin is reconciling interrupted work.
+          throw error;
+        }
+      }
+    } finally {
+      this.activeDispatches -= 1;
+      if (this.activeDispatches === 0) {
+        for (const resolve of this.dispatchDrainWaiters) resolve();
+        this.dispatchDrainWaiters.clear();
       }
     }
   }

@@ -14,7 +14,19 @@ import type { ChatArchivePolicy } from './archive-policy';
 import type { PluginChatArchiveExportInput, ChatArchiveExportDocument, ChatArchiveExportDocumentSet } from './chat-archive';
 import type { CommunitySuggestionTargetInput, CommunitySuggestionTarget, PluginGroupDismantleResult, PluginCommunityOperations } from './managed-group-operations';
 import type { GroupCapabilities, GroupParticipant, WhatsAppUserProfileNames, CommunityGroupSuggestion, CommunityGroupSuggestionRejectionResult,
-  CreatedGroup, SendTextOptions, SendMediaOptions, TransportFile, OutboundSendResult, MessageDeletionResult, TransportAdapter, QuotePolicy, GroupMetadataSnapshot, CommunityLinkedGroup } from './transport';
+  CreatedGroup, SendTextOptions, SendMediaOptions, TransportFile, OutboundSendResult, MessageDeletionResult, TransportAdapter, QuotePolicy, GroupMetadataSnapshot, CommunityLinkedGroup, CommunitySubgroupLinkProbe } from './transport';
+
+export interface PluginSubgroupLinkProbeInput {
+  subgroupChatId: string;
+  parentCommunityJid: string;
+  requiredParticipants: Array<{ identityId: string; participantWid: string }>;
+}
+
+export interface ManagedGroupExternalActionContext<Configuration = unknown> extends ManagedGroupRuntimeContext<Configuration> {
+  commandContext?: (() => ManagedGroupOperationContext<Configuration>) | undefined;
+  runtimeContext?: (() => ManagedGroupRuntimeContext<Configuration>) | undefined;
+  probeCommunitySubgroupLink?: ((input: PluginSubgroupLinkProbeInput) => Promise<CommunitySubgroupLinkProbe>) | undefined;
+}
 
 export interface ManagedGroupCapabilities {
   identityAccess?: PluginIdentityAccess | undefined;
@@ -124,5 +136,5 @@ export interface ManagedGroupPlugin<Configuration = unknown> {
   registerHooks?(context: ManagedGroupRuntimeContext<Configuration>): PluginRuntimeHooks | void;
   registerAssistantTools?(context: ManagedGroupCommandContext<Configuration>): AssistantTool[] | void;
   registerServices?(context: ManagedGroupServiceContext<Configuration>): PluginServiceRegistration[] | void;
-  registerExternalActions?(context: ManagedGroupRuntimeContext<Configuration>): PluginExternalActionRegistration<any, any>[] | void;
+  registerExternalActions?(context: ManagedGroupExternalActionContext<Configuration>): PluginExternalActionRegistration<any, any>[] | void;
 }

@@ -296,6 +296,11 @@ export interface PluginExternalActionContacts {
 
 export interface PluginExternalActionRegistrationContext
   extends Omit<PluginServiceRegistrationContext, 'platform'> {
+  commandContext?: (() => Omit<PluginCommandContext, 'router'>) | undefined;
+  runtimeContext?: (() => import('./runtime/pluginRuntimeContext').PluginRuntimeContext) | undefined;
+  sendText?: NonNullable<import('../../../packages/plugin-sdk/src/managed-group-plugin').ManagedGroupCapabilities['sendText']>;
+  deleteMessage?: NonNullable<import('../../../packages/plugin-sdk/src/managed-group-plugin').ManagedGroupCapabilities['deleteMessage']>;
+  probeCommunitySubgroupLink?: import('../../../packages/plugin-sdk/src/managed-group-plugin').ManagedGroupExternalActionContext['probeCommunitySubgroupLink'];
   whatsAppAccountId: string;
   runtimeBindingId: string;
   flowEngine: FlowEngine;

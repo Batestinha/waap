@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   COMMUNITY_MEMBER_TAG_RECONCILE_JOB,
   createCommunityPermanentMemberTagHooks
@@ -9,6 +9,20 @@ import { identityAddressResolution } from '../../../identityAddressTestDouble';
 import { pluginParticipantIdentity } from '../../../../src/platform/pluginRuntime/runtime/pluginParticipantIdentity';
 
 describe('official.community-permanent-member-tag', () => {
+  it('restores its scope reconciliation jobs through the owner-bound queue on initial readiness', async () => {
+    const enqueuePluginJob = vi.fn().mockResolvedValue(undefined);
+    const context = runtimeContext({ pluginId: communityPermanentMemberTagManifest.pluginId,
+      manifest: communityPermanentMemberTagManifest, config: {} });
+    context.listEnabledScopes = async () => [{ scopeId: 'scope-retained', enabled: true }] as never;
+    context.enqueuePluginJob = enqueuePluginJob;
+    const hooks = createCommunityPermanentMemberTagHooks(context);
+    await hooks.onRuntimeReady?.({ botIdentityId: 'bot-identity', firstReadyForIdentity: true, startupBeforeWorker: true });
+    expect(enqueuePluginJob).toHaveBeenCalledExactlyOnceWith({ jobName: COMMUNITY_MEMBER_TAG_RECONCILE_JOB,
+      scopeId: 'scope-retained', payload: { trigger: 'runtime-ready' } });
+    await hooks.onRuntimeReady?.({ botIdentityId: 'bot-identity', firstReadyForIdentity: false, startupBeforeWorker: false });
+    expect(enqueuePluginJob).toHaveBeenCalledOnce();
+  });
+
   it('sets the configured member tag when a group becomes covered by a scope', async () => {
     const hooks = createCommunityPermanentMemberTagHooks(runtimeContext({
       pluginId: communityPermanentMemberTagManifest.pluginId,

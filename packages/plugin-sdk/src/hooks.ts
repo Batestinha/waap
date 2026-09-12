@@ -144,6 +144,12 @@ export interface PluginGroupDismantledEvent extends PluginBaseEvent {
 }
 
 export interface PluginRuntimeHooks {
+  /** Called only after the host verifies its account identity, before workers start. */
+  onRuntimeReady?(event: {
+    botIdentityId: string;
+    firstReadyForIdentity: boolean;
+    startupBeforeWorker: boolean;
+  }): Promise<void> | void;
   onShutdown?(): Promise<void> | void;
   resolvePrivateMessageRoute?(
     envelope: PluginPrivateMessageRoutingEnvelope
@@ -162,4 +168,3 @@ export interface PluginRuntimeHooks {
   onPluginJob?(job: PluginJobEvent): Promise<PluginAction[] | void> | PluginAction[] | void;
   onGroupDismantled?(event: PluginGroupDismantledEvent): Promise<void> | void;
 }
-

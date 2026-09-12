@@ -1,7 +1,8 @@
+import { registerEventsExternalActions } from './externalActions';
 import { eventsDatabase, getEventTimezoneForGroup } from './store';
 import type { BotPlugin } from './runtime';
 import { registerEventsCancellations, registerEventsCommands } from './commands';
-import { createEventsHooks } from './hooks';
+import { createEventsHooks, recoverEventJobs } from './hooks';
 import { migrateEventIdentityData } from './identityMigration';
 import { eventsManifest } from './manifest';
 import { registerEventAlbumSourceServices } from './service';
@@ -22,12 +23,16 @@ export const eventsPlugin: BotPlugin = {
     return registerEventsCancellations(context);
   },
   registerHooks(context) {
-    return createEventsHooks(context, {
+    const hooks = createEventsHooks(context, {
       recoverJobs: false,
       recoverCalendarPublications: true,
       recoverJobHandoffs: true
     });
+    return { ...hooks, async onRuntimeReady(event) {
+      await recoverEventJobs(context, { startupBeforeWorker: event.startupBeforeWorker });
+    } };
   },
+  registerExternalActions: registerEventsExternalActions,
   registerServices(context) {
     return [...registerEventAlbumSourceServices(context), ...registerEventWorkflowServices(context)];
   }
