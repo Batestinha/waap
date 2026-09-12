@@ -188,6 +188,7 @@ import { PrivateAssistantScopeFlow } from './privateAssistantScopeFlow';
 import { adoptEventLifecycle } from '../../plugins/official/community-events/adoption';
 import { cancelEventLifecycle } from '../../plugins/official/community-events/cancellation';
 import { replayInitialEventCalendarHint } from './eventCalendarHintReplay';
+import { publishEventCalendarFromOperator } from './eventCalendarPublication';
 import { recoverEventJobs } from '../../plugins/official/community-events/hooks';
 import { EVENTS_JOBS, EVENTS_PLUGIN_ID } from '../../plugins/official/community-events/manifest';
 import {
@@ -1170,6 +1171,15 @@ async function main(): Promise<void> {
           throw new Error('official.community-events calendar-hint replay is not initialized.');
         }
         return officialEventsCalendarHintReplay(body);
+      },
+      officialEventsPublishCalendar: async (body) => {
+        if (!pluginEventDispatcher) {
+          throw new Error('Plugin event dispatcher is not initialized.');
+        }
+        return publishEventCalendarFromOperator({
+          context: pluginEventDispatcher.runtimeContextForPlugin(EVENTS_PLUGIN_ID),
+          request: body
+        });
       },
       officialEventsResumeProvisioning: async (body) => {
         if (!officialEventsResumeProvisioning) {
@@ -3573,6 +3583,7 @@ function createRuntimeAdminActions(input: {
   officialEventsTerminate: (body: unknown) => Promise<unknown>;
   officialEventsRetryCancellationCleanup: (body: unknown) => Promise<unknown>;
   officialEventsCalendarHintReplay: (body: unknown) => Promise<unknown>;
+  officialEventsPublishCalendar: (body: unknown) => Promise<unknown>;
   officialEventsResumeProvisioning: (body: unknown) => Promise<unknown>;
   officialEventsRetryPreCreateProvisioning: (body: unknown) => Promise<unknown>;
   officialEventsReplaceRejectedChild: (body: unknown) => Promise<unknown>;
@@ -3600,6 +3611,8 @@ function createRuntimeAdminActions(input: {
           return input.officialEventsRetryCancellationCleanup(body);
         case 'official.community-events.calendarHintReplay':
           return input.officialEventsCalendarHintReplay(body);
+        case 'official.community-events.publishCalendar':
+          return input.officialEventsPublishCalendar(body);
         case 'official.community-events.resumeProvisioning':
           return input.officialEventsResumeProvisioning(body);
         case 'official.community-events.retryPreCreateProvisioning':

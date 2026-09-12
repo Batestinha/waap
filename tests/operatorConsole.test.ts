@@ -17,6 +17,8 @@ import {
   durableDismantleResultComplete
 } from '../src/platform/operatorConsole/operationsService';
 import { runtimeBridgeErrorMessage } from '../src/platform/operatorConsole/runtimeBridgeClient';
+import { publishEventCalendarFromOperator } from '../src/runtime/accountRuntime/eventCalendarPublication';
+import type { PluginRuntimeContext } from '../src/platform/pluginRuntime/runtime/pluginRuntimeContext';
 import { OPERATOR_CONSOLE_ACTIONS } from '../src/platform/operatorConsole/actionDefinitions';
 import { OperatorConsoleAccountRuntimeService } from '../src/platform/operatorConsole/accountRuntimeService';
 import { ControlCatalogService } from '../src/platform/operatorConsole/controlCatalog';
@@ -56,6 +58,7 @@ import {
   eventsDatabase,
   getEvent,
   insertEvent,
+  recordCalendarPublicationStatus,
   type NewStoredEventRecord,
   type StoredEventRecord
 } from '../src/plugins/official/community-events/store';
@@ -2441,7 +2444,7 @@ describe('operator console', () => {
     });
   });
 
-  it('serves official events calendar subscriptions through scoped tokens', async () => {
+  it('serves scoped calendar subscriptions and publishes through the selected runtime', async () => {
     const repoRoot = makeTempDir();
     await migratePluginDatabases({
       rootDir: repoRoot,
@@ -2453,21 +2456,28 @@ describe('operator console', () => {
     const calendarPath = path.join(repoRoot, 'account-1', 'official.community-events', 'calendar-exports', 'calendar', 'scope-1', 'events.ics');
     mkdirSync(path.dirname(calendarPath), { recursive: true });
     writeFileSync(calendarPath, 'BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n', 'utf8');
-    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
-      const requestBody = init?.body as URLSearchParams;
-      return new Response(JSON.stringify({
-        stat: 'ok',
-        result: {
-          scope_id: 'scope-1',
-          calendar_id: 'events-published',
-          generation: Number(requestBody.get('generation')),
-          body_sha256: requestBody.get('body_sha256'),
-          label: 'Events Feed',
-          subscription_url: 'https://receiver.example/feed.php?token=feed-token',
-          calendar_url: 'https://receiver.example/calendar',
-          updated_on: '2026-07-12 12:00:00'
-        }
-      }));
+    const fetchMock = vi.fn(async (url: URL, _init?: RequestInit) => {
+      if (url.pathname === '/internal/runtime/status') {
+        return new Response(JSON.stringify(runtimeBridgeStatusFixture('session-1', 'runtime-1', 'account-1')));
+      }
+      const publication = {
+        enabled: true, attempted: true, ok: true, generation: 1,
+        endpointUrl: 'workspace-connector', feedId: 'events', label: 'Events Feed',
+        updatedAt: '2026-07-12T12:00:00.000Z'
+      };
+      const registry = createPluginDatabaseRegistry({
+        rootDir: repoRoot, whatsAppAccountId: 'account-1', pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases
+      });
+      try {
+        recordCalendarPublicationStatus(eventsDatabase(registry), {
+          scopeId: 'scope-1', calendarId: 'events', generation: 1,
+          generatedAt: publication.updatedAt, generatedEventCount: 0, publication
+        });
+      } finally {
+        registry.closeAll();
+      }
+      return new Response(JSON.stringify({ ok: true, result: publication }));
     });
     vi.stubGlobal('fetch', fetchMock);
     const eventsConfig = parseEventsConfig({ enabled: true, timezone: 'UTC' });
@@ -2499,7 +2509,7 @@ describe('operator console', () => {
           id: 'runtime-1',
           whatsAppSessionId: 'session-1',
           whatsAppAccountId: 'account-1',
-          envFile: null
+          envFile: '.env.selected-calendar-runtime'
         }))
       },
       waIdentity: {
@@ -2519,7 +2529,11 @@ describe('operator console', () => {
       repoRoot,
       {
         publicOrigin: 'https://console.example.test',
-        identityAddresses: operatorConsoleIdentityAddresses()
+        identityAddresses: operatorConsoleIdentityAddresses(),
+        runtimeBridgeTarget: () => ({
+          whatsAppSessionId: 'session-1', runtimeBindingId: 'runtime-1', whatsAppAccountId: 'account-1',
+          appBaseUrl: 'http://calendar-runtime:3000', token: 'calendar-bridge-token'
+        })
       }
     );
 
@@ -2559,26 +2573,21 @@ describe('operator console', () => {
         publication: {
           enabled: true,
           configured: true,
-          endpointUrl: 'https://receiver.example/calendar/publish',
-          feedId: 'events-published',
+          endpointUrl: 'workspace-connector',
+          feedId: 'events',
           label: 'Events Feed',
-          subscriptionUrl: 'https://receiver.example/feed.php?token=feed-token',
-          calendarUrl: 'https://receiver.example/calendar',
-          updatedAt: '2026-07-12 12:00:00'
+          updatedAt: '2026-07-12T12:00:00.000Z'
         }
       });
-    const publishInit = fetchMock.mock.calls[0]?.[1] as RequestInit | undefined;
-    const publishBody = publishInit?.body as URLSearchParams;
-    expect(fetchMock).toHaveBeenCalledWith(
-      'https://receiver.example/calendar/publish',
-      expect.objectContaining({ method: 'POST' })
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      new URL('http://calendar-runtime:3000/internal/admin/actions/official.community-events.publishCalendar'),
+      expect.objectContaining({
+        method: 'POST',
+        headers: expect.objectContaining({ 'x-wa-bot-admin-token': 'calendar-bridge-token' }),
+        body: JSON.stringify({ scopeId: 'scope-1', calendarId: 'events' })
+      })
     );
-    expect(publishBody.get('bot_secret')).toBe('secret');
-    expect(publishBody.get('scope_id')).toBe('scope-1');
-    expect(publishBody.get('calendar_id')).toBe('events-published');
-    expect(publishBody.get('label')).toBe('Events Feed');
-    expect(publishBody.get('ics_body')).toContain('BEGIN:VCALENDAR');
-    expect(publishBody.get('activate')).toBe('0');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(PluginStoreService.prototype.createPluginManager).toHaveBeenCalledWith(expect.objectContaining({
       runtimeBindingId: 'runtime-1',
       whatsAppAccountId: 'account-1'
@@ -3042,6 +3051,7 @@ describe('operator console', () => {
       { identityAddresses: operatorConsoleIdentityAddresses() }
     );
 
+    simulateCalendarRuntime(operations, repoRoot, eventsConfig);
     await expect(operations.setOfficialEventCalendarDisposition({
       scopeId: 'scope-1',
       eventId: 'evt-console-calendar',
@@ -6489,9 +6499,7 @@ async function legacyOperatorCalendarOwnershipHarness(eventIds: string[]): Promi
       create: vi.fn(async () => ({}))
     }
   };
-  return {
-    repoRoot,
-    operations: new OperatorConsoleOperationsService(
+  const operations = new OperatorConsoleOperationsService(
       db as never,
       appConfig({
         WHATSAPP_ACCOUNT_ID: 'operator-console',
@@ -6499,8 +6507,39 @@ async function legacyOperatorCalendarOwnershipHarness(eventIds: string[]): Promi
       }),
       repoRoot,
       { identityAddresses: operatorConsoleIdentityAddresses() }
-    )
+    );
+  simulateCalendarRuntime(operations, repoRoot, eventsConfig);
+  return { repoRoot, operations };
+}
+
+function simulateCalendarRuntime(
+  operations: OperatorConsoleOperationsService,
+  rootDir: string,
+  config: ReturnType<typeof parseEventsConfig>
+): void {
+  const bridge = operations as unknown as {
+    executeRuntimeBridgeActionForBinding(action: string, request: unknown, bindingId: string): Promise<unknown>;
   };
+  vi.spyOn(bridge, 'executeRuntimeBridgeActionForBinding').mockImplementation(async (action, request, bindingId) => {
+    expect(action).toBe('official.community-events.publishCalendar');
+    expect(bindingId).toBe('runtime-1');
+    const registry = createPluginDatabaseRegistry({
+      rootDir, whatsAppAccountId: 'account-1', pluginId: EVENTS_PLUGIN_ID, declarations: eventsDatabases
+    });
+    try {
+      return await publishEventCalendarFromOperator({
+        context: {
+          config: appConfig({ WHATSAPP_ACCOUNT_ID: 'account-1', PLUGIN_DATABASE_DIR: rootDir }),
+          databases: registry,
+          enabledFor: async () => true,
+          configFor: async () => config
+        } as unknown as PluginRuntimeContext,
+        request
+      });
+    } finally {
+      registry.closeAll();
+    }
+  });
 }
 
 function insertLegacyOperatorCalendarEvent(

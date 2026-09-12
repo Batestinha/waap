@@ -134,10 +134,7 @@ import {
   eventQuestionKeyRenameAuthorityRevision
 } from '../../plugins/official/community-events/questionKeyRenameRecovery';
 import { eventProfileQuestionSchemaRevision } from '../../plugins/official/community-events/profileRevision';
-import {
-  renderCurrentScopeCalendarDocument,
-  writePublishAndRecordScopeCalendar
-} from '../../plugins/official/community-events/calendarStatus';
+import { renderCurrentScopeCalendarDocument } from '../../plugins/official/community-events/calendarStatus';
 import { calendarPublicationTarget, type CalendarPublicationOutcome } from '../../plugins/official/community-events/calendarPublication';
 import { eventsCalendarSubscriptionUrl } from '../../plugins/official/community-events/calendarSubscription';
 import { eventCalendarHintReplayResultSchema } from '../../plugins/official/community-events/operatorActions';
@@ -3326,18 +3323,12 @@ export class OperatorConsoleOperationsService {
       pluginId: EVENTS_PLUGIN_ID,
       declarations: eventsDatabases
     });
-    let outcome: CalendarPublicationOutcome | undefined;
     try {
-      outcome = await writePublishAndRecordScopeCalendar({
-        appConfig: selectedConfig,
-        db: eventsDatabase(registry),
-        config,
-        scopeId,
-        calendarId
-      });
+      assertScopeEventCalendarOwnershipResolved(eventsDatabase(registry), scopeId);
     } finally {
       registry.closeAll();
     }
+    const outcome = await this.publishEventsCalendarForRuntime(context, scopeId, calendarId);
     if (!outcome) {
       throw httpError(400, 'Calendar publication is not enabled for this calendar.');
     }
@@ -3370,6 +3361,18 @@ export class OperatorConsoleOperationsService {
       exportStatus,
       publication
     };
+  }
+
+  private async publishEventsCalendarForRuntime(
+    context: SelectedRuntimeContext,
+    scopeId: string,
+    calendarId: string
+  ): Promise<CalendarPublicationOutcome | undefined> {
+    return await this.executeRuntimeBridgeActionForBinding(
+      'official.community-events.publishCalendar',
+      { scopeId, calendarId },
+      context.runtimeBindingId
+    ) as CalendarPublicationOutcome | undefined;
   }
 
   async rotateEventsCalendarSubscriptionToken(input: unknown = {}) {
@@ -3818,13 +3821,7 @@ export class OperatorConsoleOperationsService {
         updateEventCalendarStatus(db, { eventId, calendarStatus: calendarDisposition, updatedAt });
         changed = true;
       }
-      publication = await writePublishAndRecordScopeCalendar({
-        appConfig: selectedConfig,
-        db,
-        config,
-        scopeId,
-        calendarId
-      });
+      publication = await this.publishEventsCalendarForRuntime(context, scopeId, calendarId);
     } finally {
       registry.closeAll();
     }
@@ -3903,13 +3900,7 @@ export class OperatorConsoleOperationsService {
       if (unresolvedCount === 0) {
         for (const calendar of config.calendars.filter((candidate) => candidate.enabled)) {
           try {
-            const publication = await writePublishAndRecordScopeCalendar({
-              appConfig: selectedConfig,
-              db,
-              config,
-              scopeId: parsed.scopeId,
-              calendarId: calendar.id
-            });
+            const publication = await this.publishEventsCalendarForRuntime(context, parsed.scopeId, calendar.id);
             publications.push({
               calendarId: calendar.id,
               ...(publication ? { publication } : {})
@@ -4401,11 +4392,12 @@ export class OperatorConsoleOperationsService {
     }> = {}
   ) {
     const target = calendarPublicationTarget(scopeId, calendar);
+    const endpointUrl = published.endpointUrl ?? target.endpointUrl;
     return {
       enabled: target.enabled,
-      configured: Boolean(target.endpointUrl),
+      configured: Boolean(endpointUrl),
       scopeId: target.scopeId,
-      endpointUrl: published.endpointUrl ?? target.endpointUrl,
+      endpointUrl,
       feedId: published.feedId ?? target.feedId,
       label: published.label ?? target.label,
       subscriptionUrl: published.subscriptionUrl ?? '',
@@ -4414,9 +4406,9 @@ export class OperatorConsoleOperationsService {
       lastSuccessAt: published.lastSuccessAt ?? '',
       lastErrorAt: published.lastErrorAt ?? '',
       message: target.enabled
-        ? target.endpointUrl
-          ? 'Calendar publication POST target is configured.'
-          : 'Configure the calendar publication POST URL before publishing.'
+        ? endpointUrl
+          ? 'Calendar publisher is configured for the selected bot.'
+          : 'Configure calendar publication for the selected bot before publishing.'
         : 'Calendar publication is not enabled for this calendar.',
       lastError: published.error ?? null as string | null
     };
