@@ -1,3 +1,5 @@
+import type { PluginChatArchiveExportInput } from '../../../../packages/plugin-sdk/src/chat-archive';
+export type { PluginChatArchiveExportInput } from '../../../../packages/plugin-sdk/src/chat-archive';
 import type { PluginCoveredGroup } from '../../../../packages/plugin-sdk/src/hook-plugin';
 import type { ScopeClock, ScopeClockContext } from '../../governance/scopes/scopeClock';
 import type { Logger } from 'pino';
@@ -105,18 +107,6 @@ export interface PluginEnabledScope {
   scopeId: string;
   kind: string;
   name: string;
-}
-
-export interface PluginChatArchiveExportInput {
-  scopeId: string;
-  actorWid: string;
-  chatId: string;
-  format: ChatArchiveExportFormat;
-  since?: Date | undefined;
-  until?: Date | undefined;
-  skipAuthorization?: boolean | undefined;
-  maxBytes?: number | undefined;
-  overflowStrategy?: ChatArchiveExportOverflowStrategy | undefined;
 }
 
 export interface PluginRuntimeContext {

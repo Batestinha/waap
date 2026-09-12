@@ -1,0 +1,116 @@
+export type ChatArchiveExportFormat = 'html' | 'txt' | 'json' | 'pdf';
+export type ChatArchiveExportOverflowStrategy = 'reject' | 'truncate_oldest' | 'truncate_newest';
+export type ChatArchiveExportCompleteness = 'complete' | 'partial';
+
+export interface ChatArchiveExportMessageRange {
+  firstMessageAt: Date;
+  lastMessageAt: Date;
+}
+
+export interface ChatArchiveExportCoverage {
+  completeness: ChatArchiveExportCompleteness;
+  totalMessageCount: number;
+  includedMessageCount: number;
+  omittedMessageCount: number;
+  includedRange: ChatArchiveExportMessageRange | null;
+  omittedRange: ChatArchiveExportMessageRange | null;
+  overflowStrategy: Exclude<ChatArchiveExportOverflowStrategy, 'reject'> | null;
+}
+
+export interface ChatArchiveExportDocument {
+  filename: string;
+  mimeType: string;
+  buffer: Buffer;
+  messageCount: number;
+  messageTypeCounts?: Record<string, number> | undefined;
+  placeholderMessageTypeCounts?: Record<string, number> | undefined;
+  chatTitle: string;
+  format: ChatArchiveExportFormat;
+  /** Present on documents produced by ChatArchiveExportService. Optional for legacy adapters. */
+  coverage?: ChatArchiveExportCoverage | undefined;
+  /** @deprecated Retained for document sets returned by legacy exporters. */
+  part?: ChatArchiveExportDocumentPart | undefined;
+}
+
+export interface ChatArchiveExportDocumentPart {
+  partNumber: number;
+  partCount: number;
+  firstMessageAt: Date | null;
+  lastMessageAt: Date | null;
+}
+
+export interface ChatArchiveExportDocumentSet {
+  format: ChatArchiveExportFormat;
+  documents: ChatArchiveExportDocument[];
+  messageCount: number;
+  messageTypeCounts?: Record<string, number> | undefined;
+  placeholderMessageTypeCounts?: Record<string, number> | undefined;
+  chatTitle: string;
+  coverage?: ChatArchiveExportCoverage | undefined;
+  generatedAt?: Date | undefined;
+  timelineEntryCount?: number | undefined;
+}
+
+export interface ChatArchiveExportSummary {
+  filename: string;
+  mimeType: string;
+  sizeBytes: number;
+  messageCount: number;
+  chatTitle: string;
+  format: ChatArchiveExportFormat;
+  coverage?: ChatArchiveExportCoverage | undefined;
+}
+
+export interface ChatArchiveExportTooLargeDetails extends ChatArchiveExportSummary {
+  maxBytes: number;
+}
+
+const tooLargeBrand = Symbol.for('@wabs/plugin-sdk/archive-export-too-large');
+
+export class ChatArchiveExportTooLargeError extends Error {
+  readonly [tooLargeBrand] = true;
+  readonly code = 'archive_export_too_large' as const;
+  readonly statusCode = 413 as const;
+  readonly filename: string;
+  readonly mimeType: string;
+  readonly sizeBytes: number;
+  readonly maxBytes: number;
+  readonly messageCount: number;
+  readonly chatTitle: string;
+  readonly format: ChatArchiveExportFormat;
+  readonly coverage: ChatArchiveExportCoverage | undefined;
+
+  constructor(details: ChatArchiveExportTooLargeDetails) {
+    super(
+      `Archive export ${details.filename} is ${details.sizeBytes} bytes and exceeds the ${details.maxBytes}-byte limit.`
+    );
+    this.name = 'ChatArchiveExportTooLargeError';
+    this.filename = details.filename;
+    this.mimeType = details.mimeType;
+    this.sizeBytes = details.sizeBytes;
+    this.maxBytes = details.maxBytes;
+    this.messageCount = details.messageCount;
+    this.chatTitle = details.chatTitle;
+    this.format = details.format;
+    this.coverage = details.coverage;
+  }
+}
+
+export function isChatArchiveExportTooLargeError(error: unknown): error is ChatArchiveExportTooLargeError {
+  return error instanceof ChatArchiveExportTooLargeError ||
+    (typeof error === 'object' && error !== null && Reflect.get(error, tooLargeBrand) === true);
+}
+
+
+export interface PluginChatArchiveExportInput {
+  scopeId: string;
+  actorWid: string;
+  chatId: string;
+  format: ChatArchiveExportFormat;
+  since?: Date | undefined;
+  until?: Date | undefined;
+  skipAuthorization?: boolean | undefined;
+  maxBytes?: number | undefined;
+  overflowStrategy?: ChatArchiveExportOverflowStrategy | undefined;
+}
+

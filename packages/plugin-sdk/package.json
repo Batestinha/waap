@@ -1,6 +1,6 @@
 {
   "name": "@wabs/plugin-sdk",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "description": "Portable contracts and helpers for WABP plugins.",
   "license": "MIT",
   "type": "commonjs",
@@ -143,6 +143,18 @@
     "./command-plugin": {
       "types": "./dist/command-plugin.d.ts",
       "default": "./dist/command-plugin.js"
+    },
+    "./chat-archive": {
+      "types": "./dist/chat-archive.d.ts",
+      "default": "./dist/chat-archive.js"
+    },
+    "./transport-limits": {
+      "types": "./dist/transport-limits.d.ts",
+      "default": "./dist/transport-limits.js"
+    },
+    "./archive-hook-plugin": {
+      "types": "./dist/archive-hook-plugin.d.ts",
+      "default": "./dist/archive-hook-plugin.js"
     }
   },
   "typesVersions": {
@@ -242,6 +254,15 @@
       ],
       "command-plugin": [
         "dist/command-plugin.d.ts"
+      ],
+      "chat-archive": [
+        "dist/chat-archive.d.ts"
+      ],
+      "transport-limits": [
+        "dist/transport-limits.d.ts"
+      ],
+      "archive-hook-plugin": [
+        "dist/archive-hook-plugin.d.ts"
       ]
     }
   },

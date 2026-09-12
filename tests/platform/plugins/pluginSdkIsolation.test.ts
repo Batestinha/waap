@@ -7,9 +7,37 @@ import { isPluginServiceNotInvokedError, PluginServiceNotInvokedError } from '..
 import type { HookPlugin } from '../../../packages/plugin-sdk/src/hook-plugin';
 import type { CommandPlugin } from '../../../packages/plugin-sdk/src/command-plugin';
 import { AssistantCancelledError, isAssistantCancellation } from '../../../src/platform/nlAssistant/cancellation';
+import { ChatArchiveExportTooLargeError, isChatArchiveExportTooLargeError } from '../../../src/platform/chatArchive/chatArchiveExportService';
+import type { ArchiveHookPluginContext } from '../../../packages/plugin-sdk/src/archive-hook-plugin';
 import { MemoryPluginEphemeralStore } from '../../../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
 
 describe('independently bundled plugin SDK', () => {
+  it('recognizes archive export limits across independent SDK copies', async () => {
+    const bundled = await isolatedBundle(`export { ChatArchiveExportTooLargeError } from './packages/plugin-sdk/src/chat-archive';`) as { ChatArchiveExportTooLargeError: typeof ChatArchiveExportTooLargeError };
+    const error = new bundled.ChatArchiveExportTooLargeError({ filename: 'fixture.pdf', mimeType: 'application/pdf', sizeBytes: 101, maxBytes: 100, messageCount: 2, chatTitle: 'Fixture group', format: 'pdf' });
+    expect(error).not.toBeInstanceOf(ChatArchiveExportTooLargeError);
+    expect(isChatArchiveExportTooLargeError(error)).toBe(true);
+    expect(error.maxBytes).toBe(100);
+    expect(isChatArchiveExportTooLargeError(new Error('Archive too large'))).toBe(false);
+  });
+
+  it('bundles history delivery without the host archive renderer or account database', async () => {
+    const bundled = await isolatedBundle(`export { default as plugin } from './src/plugins/official/send-group-history';`, ['src/plugins/official/send-group-history/']) as { plugin: HookPlugin<ArchiveHookPluginContext> };
+    const scopes: string[] = [];
+    const hooks = bundled.plugin.registerHooks({
+      pluginId: bundled.plugin.manifest.pluginId, manifest: bundled.plugin.manifest,
+      ephemeralStore: new MemoryPluginEphemeralStore(bundled.plugin.manifest.pluginId),
+      enabledFor: async () => true,
+      configFor: async scopeId => { scopes.push(scopeId); return { enabled: false, introText: 'Preserved caption' }; },
+      logger: { warn: () => { throw new Error('Unexpected disabled-hook diagnostic'); } },
+      i18n: { translatorForIdentity: async () => () => { throw new Error('Unexpected disabled-hook translation'); } },
+      exportChatArchive: async () => { throw new Error('Unexpected export while disabled'); }
+    });
+    expect(await hooks?.onParticipantChange?.({ pluginId: bundled.plugin.manifest.pluginId, scopeId: 'fixture-scope', eventId: 'fixture-join', chatId: 'fixture@g.us', receivedAt: new Date(), action: 'join', affectedIdentities: [], botIdentityIds: [] })).toBeUndefined();
+    expect(scopes).toEqual(['fixture-scope']);
+    expect(bundled.plugin.manifest.configSchema.parse({ introText: 'Preserved caption', formats: ['txt', 'html'] })).toMatchObject({ introText: 'Preserved caption', formats: ['txt', 'html'] });
+  });
+
   it('recognizes cancellation across independently installed SDK copies', async () => {
     const bundled = await isolatedBundle(`export { AssistantCancelledError, throwIfAborted } from './packages/plugin-sdk/src/cancellation';`) as {
       AssistantCancelledError: typeof AssistantCancelledError;

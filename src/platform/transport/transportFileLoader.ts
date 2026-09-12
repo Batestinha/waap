@@ -3,7 +3,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { TransportFileTooLargeError } from './transportErrors';
 import type { TransportFile } from './transportTypes';
 
-export const OUTBOUND_DOCUMENT_MAX_BYTES = 100 * 1024 * 1024;
+export { OUTBOUND_DOCUMENT_MAX_BYTES } from '../../../packages/plugin-sdk/src/transport-limits';
 
 /** Largest Buffer supported by this Node.js runtime. */
 export const NODE_BUFFER_MAX_BYTES = bufferConstants.MAX_LENGTH;

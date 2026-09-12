@@ -20,7 +20,7 @@ export interface PluginHookContext extends ServicePluginContext {
   resolveIdentityAddress?(wid: string): Promise<StableIdentityAddressResolution>;
 }
 
-export interface HookPlugin {
+export interface HookPlugin<C extends PluginHookContext = PluginHookContext> {
   manifest: PluginManifest;
-  registerHooks(context: PluginHookContext): PluginRuntimeHooks | void;
+  registerHooks(context: C): PluginRuntimeHooks | void;
 }
