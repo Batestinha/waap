@@ -92,6 +92,7 @@ COPY --from=whatsmeow-daemon /out/wabp-whatsmeow-daemon /usr/local/bin/wabp-what
 COPY --from=whatsmeow-daemon /out/wabp-lifecycle-broker /usr/local/bin/wabp-lifecycle-broker
 
 RUN npm run prisma:generate \
+  && npm run contracts:verify \
   && npm run plugin-sdk:build \
   && NODE_OPTIONS=--max-old-space-size=1024 npm run operator-console:build
 

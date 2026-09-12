@@ -13,7 +13,7 @@ import type { TopomareMfaWhatsappRuntimeConfig } from './config';
 import {
   PIWIGO_GALLERY_UPLOAD_ONLY_BOUNDARY_SHA256,
   piwigoGalleryUploadOnlyBoundary
-} from '../../../plugins/official/piwigo-gallery/uploadOnlyBoundary';
+} from '../piwigoGalleryCallback/contracts/uploadOnlyBoundary';
 
 export const TOPOMARE_MFA_RUNTIME_READINESS_PATH =
   '/.well-known/topomare-mfa-runtime-readiness';

@@ -13,7 +13,7 @@ import type {
   PiwigoGalleryCallbackPrincipal,
   PiwigoGalleryCallbackTokenVerifier
 } from './tokenVerifier';
-import { piwigoGalleryUploadOnlyBoundary } from '../../../plugins/official/piwigo-gallery/uploadOnlyBoundary';
+import { piwigoGalleryUploadOnlyBoundary } from './contracts/uploadOnlyBoundary';
 
 export const PIWIGO_GALLERY_CALLBACK_PATH =
   piwigoGalleryUploadOnlyBoundary.inboundPiwigoCallback.path;

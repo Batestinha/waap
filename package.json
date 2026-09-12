@@ -59,7 +59,8 @@
     "verify:image:worker": "docker compose --profile worker up -d --build worker",
     "language-pack:completeness": "tsx src/tools/checkLanguagePackCompleteness.ts",
     "language-pack:baselines": "tsx src/tools/languagePackBaselines.ts",
-    "plugin-sdk:build": "tsc -p packages/plugin-sdk/tsconfig.json"
+    "plugin-sdk:build": "tsc -p packages/plugin-sdk/tsconfig.json",
+    "contracts:verify": "node scripts/verify-vendored-contracts.mjs"
   },
   "dependencies": {
     "@ant-design/pro-components": "^2.8.10",
