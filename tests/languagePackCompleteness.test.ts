@@ -27,7 +27,9 @@ describe('checked-in language packs', () => {
       catalogs: {
         core: {
           hello: 'Hello.',
-          commandOnly: '/event'
+          commandOnly: '/event',
+          neutralRow: '{ordinal}. {label}{{#if voters}} ({voters}){{/if}}',
+          proseWithVariable: 'Hello {name}.'
         }
       }
     });
@@ -37,7 +39,9 @@ describe('checked-in language packs', () => {
       sourceCatalogs: {
         core: {
           hello: 'Hello.',
-          commandOnly: '/event'
+          commandOnly: '/event',
+          neutralRow: '{ordinal}. {label}{{#if voters}} ({voters}){{/if}}',
+          proseWithVariable: 'Hello {name}.'
         }
       }
     });
@@ -47,7 +51,8 @@ describe('checked-in language packs', () => {
         kind: 'source-placeholder',
         namespace: 'core',
         key: 'hello'
-      })
+      }),
+      expect.objectContaining({ kind: 'source-placeholder', namespace: 'core', key: 'proseWithVariable' })
     ]);
   });
 });

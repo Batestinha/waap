@@ -564,6 +564,8 @@ describe('official.poll-assistant ballot mapping and lifecycle', () => {
     const stored = ensurePollLifecycleDelivery(fixture.db, { pollId: 'poll-1', roundId: 'round-1', delivery, createdAt: CREATED_AT });
     expect(stored.mentionedWids).toEqual(['111@s.whatsapp.net', '222@s.whatsapp.net']);
     expect(() => ensurePollLifecycleDelivery(fixture.db, { pollId: 'poll-1', roundId: 'round-1', delivery: { ...delivery, mentionedWids: ['333@s.whatsapp.net'] }, createdAt: CREATED_AT })).toThrow('different content');
+    expect(ensurePollLifecycleDelivery(fixture.db, { pollId: 'poll-1', roundId: 'round-1', delivery: { ...delivery, text: 'Edited during concurrent creation', mentionedWids: [] }, createdAt: CREATED_AT, reuseExistingAnnouncement: true, activationAnnouncementEnabled: false })).toEqual(stored);
+    expect(getPollAggregate(fixture.db, 'poll-1')?.rounds[0]?.activationAnnouncementSuppressedAt).toBeUndefined();
     fixture.registry.closeAll();
     const configFor = vi.fn().mockRejectedValue(new Error('Current configuration is unavailable'));
     const sendText = vi.fn().mockResolvedValue({ messageId: 'saved-announcement' });
@@ -575,6 +577,18 @@ describe('official.poll-assistant ballot mapping and lifecycle', () => {
       mentionedWids: ['111@s.whatsapp.net', '222@s.whatsapp.net'], idempotencyKey: delivery.idempotencyKey, requiredProviderId: 'whatsmeow'
     });
     expect(getPollDelivery(pollsDatabase(fixture.registry), id)?.status).toBe('sent');
+  });
+
+  it('atomically freezes the activation decision with a new publication', async () => {
+    const fixture = await openDatabase(roots, registries);
+    createPoll(fixture.db, createInput(firstResponseDefinition()));
+    publishStoredPoll(fixture.db);
+    ensurePollLifecycleDelivery(fixture.db, {
+      pollId: 'poll-1', roundId: 'round-1', createdAt: CREATED_AT, activationAnnouncementEnabled: false,
+      delivery: { id: 'poll-announcement:round-1:published', kind: 'announcement', deliveryKey: 'publication', chatId: 'group-1@g.us', text: 'Publication', idempotencyKey: 'publication' }
+    });
+    expect(getPollAggregate(fixture.db, 'poll-1')?.rounds[0]?.activationAnnouncementSuppressedAt).toBe(CREATED_AT);
+    expect(getPollDelivery(fixture.db, 'poll-announcement:round-1:published')?.text).toBe('Publication');
   });
 
   it('retains activation suppression across reopening and excludes it from recovery batches', async () => {

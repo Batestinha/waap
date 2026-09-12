@@ -246,5 +246,19 @@
   "official.poll-assistant.outcome.field.total": "Total final",
   "official.poll-assistant.outcome.field.responseCount": "Número de participantes",
   "official.poll-assistant.outcome.field.turnoutBasisPoints": "Participação (pontos base)",
-  "official.poll-assistant.outcome.field.quorumMet": "Quórum atingido"
+  "official.poll-assistant.outcome.field.quorumMet": "Quórum atingido",
+  "official.poll-assistant.template.publication": "{deliveryNotice}\n\nPergunta: {question}\nOpções:\n{options}\n\nFinalidade: {purpose}\nRegra: {rule}\nEncerramento: {closing}{{#if postVoteAction}}\n\n{postVoteAction}{{/if}}",
+  "official.poll-assistant.template.publicationOption": "{ordinal}. {label}",
+  "official.poll-assistant.template.activation": "Encerramento de «{question}»: {closing}",
+  "official.poll-assistant.template.result": "Sondagem encerrada: «{question}»\n\n*{outcome}*\n\nRespostas: {responseCount} de {eligibleCount} eleitores elegíveis ({turnoutPercent}%)\n\n{optionResults}",
+  "official.poll-assistant.template.resultOption": "{option}: {count} resposta(s) ({respondentPercent}% dos participantes){{#if voters}} ({voters}){{/if}}",
+  "official.poll-assistant.template.selected": "Selecionado: {options}",
+  "official.poll-assistant.template.selectedByRandomDraw": "Selecionado por sorteio: {options}",
+  "official.poll-assistant.template.tie": "Empate: {tiedOptions}{{#if certainOptions}}; já selecionado: {certainOptions}{{/if}}. Lugares restantes: {remainingSeats}.",
+  "official.poll-assistant.template.noDecision": "Sem decisão: {tiedOptions}{{#if certainOptions}}; já selecionado: {certainOptions}{{/if}}.",
+  "official.poll-assistant.template.quorumNotMet": "Participação insuficiente.",
+  "official.poll-assistant.template.measuredDistribution": "Respostas medidas.",
+  "official.poll-assistant.template.measuredScale": "Mediana: {medianOptions}; moda: {modeOptions}.",
+  "official.poll-assistant.template.counted": "Total: {total} {unit}.",
+  "official.poll-assistant.template.tieResolved": "Empate resolvido para «{question}»: {options}."
 }

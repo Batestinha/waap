@@ -4,8 +4,8 @@
   "name": "Community Events",
   "description": "Guided event polls, unplanned event groups, event subgroup lifecycle, and scoped calendar export for managed communities.",
   "kind": "managed_group",
-  "version": "0.14.1",
-  "coreApiRange": ">=0.2.0",
+  "version": "0.14.2",
+  "coreApiRange": "^0.3.0",
   "entrypoint": "index.js",
   "messageNamespace": "official.community-events",
   "descriptionKey": "official.community-events.description",
@@ -1006,5 +1006,11 @@
       "requiredPermissions": [],
       "requiredBotCapabilities": []
     }
-  ]
+  ],
+  "scopeClock": {
+    "timezoneConfigPaths": [
+      "timezone"
+    ],
+    "providesGroupTimezones": true
+  }
 }

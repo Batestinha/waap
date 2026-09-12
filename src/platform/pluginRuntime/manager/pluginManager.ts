@@ -276,12 +276,12 @@ export class PluginManager {
     return new ScopeClockService(this.db, this.whatsAppAccountId, this.groupTimezoneResolver).clockFor(scopeId, context);
   }
 
-  private async resolvedConfig(manifest: PluginManifest, scopeId: string, merged: Record<string, unknown>, clockContext?: ScopeClockContext): Promise<Record<string, unknown>> {
+  private async resolvedConfig(manifest: PluginManifest, scopeId: string, merged: Record<string, unknown>, clockContext?: ScopeClockContext, forSave = false): Promise<Record<string, unknown>> {
     const paths = manifest.scopeClock?.timezoneConfigPaths;
     const config = paths?.length
       ? bindScopeClockDefaults(merged, manifest.scopeClock!, (await this.clockFor(scopeId, clockContext)).timezone)
       : merged;
-    return manifest.configSchema.parse(config);
+    return (forSave ? manifest.configSchema : manifest.runtimeConfigSchema ?? manifest.configSchema).parse(config);
   }
 
   private readonly manifests: readonly PluginManifest[];
@@ -949,7 +949,7 @@ export class PluginManager {
     });
     if (manifest.scopeClock?.timezoneConfigPaths.length && (!config || typeof config !== 'object' || Array.isArray(config))) throw new Error('Plugin configuration must be an object');
     const parsed = manifest.scopeClock?.timezoneConfigPaths.length
-      ? preserveStoredScopeClockDefaults(await this.resolvedConfig(manifest, scopeId, asConfigRecord(config)), manifest.scopeClock, asConfigRecord(current?.configJson))
+      ? preserveStoredScopeClockDefaults(await this.resolvedConfig(manifest, scopeId, asConfigRecord(config), undefined, true), manifest.scopeClock, asConfigRecord(current?.configJson))
       : manifest.configSchema.parse(config);
     await this.db.pluginInstance.upsert({
       where: { pluginId_scopeId: { pluginId, scopeId } },
@@ -2595,7 +2595,7 @@ export class PluginManager {
       for (const inheritedScopeId of scopeIds) {
         mergeConfigRecords(merged, byScope.get(inheritedScopeId) ?? {});
       }
-      await this.resolvedConfig(manifest, scopeId, merged);
+      await this.resolvedConfig(manifest, scopeId, merged, undefined, true);
       return { ok: true };
     } catch (error) {
       return { ok: false, reason: error instanceof Error ? error.message : String(error) };
@@ -2639,7 +2639,7 @@ export class PluginManager {
         mergeConfigRecords(merged, asConfigRecord(userWide.configJson));
       }
       mergeConfigRecords(merged, scopedIdentityConfig);
-      await this.resolvedConfig(manifest, scopeId, merged);
+      await this.resolvedConfig(manifest, scopeId, merged, undefined, true);
       return { ok: true };
     } catch (error) {
       return { ok: false, reason: error instanceof Error ? error.message : String(error) };

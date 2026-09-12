@@ -165,6 +165,8 @@ export interface PluginManifest {
   requiredPermissions: string[];
   requiredBotCapabilities: string[];
   configSchema: z.ZodTypeAny;
+  /** Optional tolerant reader; writes always use configSchema. */
+  runtimeConfigSchema?: z.ZodTypeAny | undefined;
   dangerousActions: string[];
   backgroundJobs: string[];
   backgroundJobAvailability?: PluginBackgroundJobAvailability | undefined;

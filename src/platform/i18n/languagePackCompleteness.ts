@@ -134,5 +134,7 @@ function isSourcePlaceholder(value: string, sourceValue: string): boolean {
   if (/^\/[A-Za-z][A-Za-z0-9_-]*$/.test(source)) {
     return false;
   }
-  return value.trim() === source && /[A-Za-z]/.test(source);
+  // A row consisting only of variables and punctuation has no prose to translate.
+  const prose = source.replace(/\{\{(?:#if [A-Za-z_][A-Za-z0-9_]*|else|\/if)\}\}|\{[A-Za-z_][A-Za-z0-9_]*\}/g, '');
+  return value.trim() === source && /[A-Za-z]/.test(prose);
 }

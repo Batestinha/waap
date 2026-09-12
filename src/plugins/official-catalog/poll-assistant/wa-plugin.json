@@ -4,8 +4,8 @@
   "name": "Poll Assistant",
   "description": "Durable WhatsApp polls for decisions, response measurement, and structured quantity totals.",
   "kind": "managed_group",
-  "version": "0.4.1",
-  "coreApiRange": ">=0.2.0",
+  "version": "0.4.2",
+  "coreApiRange": "^0.3.0",
   "entrypoint": "index.js",
   "messageNamespace": "official.poll-assistant",
   "descriptionKey": "official.poll-assistant.description",
@@ -302,12 +302,25 @@
   },
   "operatorConsole": {
     "configPaths": [
+      "messages.publication",
+      "messages.publicationOption",
+      "messages.activation",
+      "messages.result",
+      "messages.resultOption",
+      "messages.selected",
+      "messages.selectedByRandomDraw",
+      "messages.tie",
+      "messages.noDecision",
+      "messages.quorumNotMet",
+      "messages.measuredDistribution",
+      "messages.measuredScale",
+      "messages.counted",
+      "messages.tieResolved",
+      "messages.activationEnabled",
+      "messages.mentionEligible",
       "allowCreation",
       "allowMemberCreation",
       "timezone",
-      "creationPresets",
-      "automationWorkingHours.enabled",
-      "automationWorkingHours.windows",
       "defaultClosingMode",
       "defaultDeadlineMinutes",
       "defaultActivationTimeoutMinutes",
@@ -316,14 +329,2150 @@
       "defaultAbsoluteQuorumResponses",
       "defaultPercentageQuorumBasisPoints",
       "maxActivePollsPerChat",
-      "ballotRetentionDays",
       "maxPrivateElectorateSize",
-      "assistantExposeProvisionalResults"
+      "ballotRetentionDays",
+      "assistantExposeProvisionalResults",
+      "automationWorkingHours.enabled",
+      "automationWorkingHours.windows",
+      "creationPresets"
     ],
     "controls": [
       {
-        "id": "plugin.official.poll-assistant.allowCreation",
+        "pluginId": "official.poll-assistant",
+        "path": "messages.publication",
+        "id": "plugin.official.poll-assistant.messages.publication",
+        "label": "Publication",
+        "description": "Edit this message using variables and optional conditions. Leave blank to restore the localized compact default.",
+        "section": "Messages",
+        "order": 500,
+        "schema": {
+          "type": "string",
+          "max": 14000
+        },
+        "ui": {
+          "helpText": "Edit this message using variables and optional conditions. Leave blank to restore the localized compact default.",
+          "widget": "text",
+          "multiline": true,
+          "templateDialect": "conditional-presence-v1",
+          "templateActivation": "always",
+          "templateEmptyResult": "reject",
+          "templateVariables": [
+            {
+              "token": "pollId",
+              "label": "Poll Id",
+              "sampleValue": "poll-example"
+            },
+            {
+              "token": "question",
+              "label": "Question",
+              "sampleValue": "Morning or afternoon?"
+            },
+            {
+              "token": "timezone",
+              "label": "Timezone",
+              "sampleValue": "Europe/Lisbon"
+            },
+            {
+              "token": "cutoffAt",
+              "label": "Cutoff At",
+              "sampleValue": "12:22:57"
+            },
+            {
+              "token": "deliveryNotice",
+              "label": "Delivery Notice",
+              "sampleValue": "@all — poll published in this group."
+            },
+            {
+              "token": "options",
+              "label": "Options",
+              "sampleValue": "Afternoon"
+            },
+            {
+              "token": "purpose",
+              "label": "Purpose",
+              "sampleValue": "Decision"
+            },
+            {
+              "token": "rule",
+              "label": "Rule",
+              "sampleValue": "Most votes"
+            },
+            {
+              "token": "closing",
+              "label": "Closing",
+              "sampleValue": "12:22:57"
+            },
+            {
+              "token": "quorum",
+              "label": "Quorum",
+              "sampleValue": "50%"
+            },
+            {
+              "token": "tiePolicy",
+              "label": "Tie Policy",
+              "sampleValue": "Authorized choice"
+            },
+            {
+              "token": "ballotDelivery",
+              "label": "Ballot Delivery",
+              "sampleValue": "Group"
+            },
+            {
+              "token": "voterDisclosure",
+              "label": "Voter Disclosure",
+              "sampleValue": "Named"
+            },
+            {
+              "token": "activationTimeout",
+              "label": "Activation Timeout",
+              "sampleValue": "120 minutes"
+            },
+            {
+              "token": "postVoteAction",
+              "label": "Post Vote Action",
+              "sampleValue": "The selected option updates the event."
+            }
+          ],
+          "templateConditionVariables": [
+            {
+              "token": "pollId",
+              "label": "Poll Id",
+              "sampleValue": "poll-example"
+            },
+            {
+              "token": "question",
+              "label": "Question",
+              "sampleValue": "Morning or afternoon?"
+            },
+            {
+              "token": "timezone",
+              "label": "Timezone",
+              "sampleValue": "Europe/Lisbon"
+            },
+            {
+              "token": "cutoffAt",
+              "label": "Cutoff At",
+              "sampleValue": "12:22:57"
+            },
+            {
+              "token": "deliveryNotice",
+              "label": "Delivery Notice",
+              "sampleValue": "@all — poll published in this group."
+            },
+            {
+              "token": "options",
+              "label": "Options",
+              "sampleValue": "Afternoon"
+            },
+            {
+              "token": "purpose",
+              "label": "Purpose",
+              "sampleValue": "Decision"
+            },
+            {
+              "token": "rule",
+              "label": "Rule",
+              "sampleValue": "Most votes"
+            },
+            {
+              "token": "closing",
+              "label": "Closing",
+              "sampleValue": "12:22:57"
+            },
+            {
+              "token": "quorum",
+              "label": "Quorum",
+              "sampleValue": "50%"
+            },
+            {
+              "token": "tiePolicy",
+              "label": "Tie Policy",
+              "sampleValue": "Authorized choice"
+            },
+            {
+              "token": "ballotDelivery",
+              "label": "Ballot Delivery",
+              "sampleValue": "Group"
+            },
+            {
+              "token": "voterDisclosure",
+              "label": "Voter Disclosure",
+              "sampleValue": "Named"
+            },
+            {
+              "token": "activationTimeout",
+              "label": "Activation Timeout",
+              "sampleValue": "120 minutes"
+            },
+            {
+              "token": "postVoteAction",
+              "label": "Post Vote Action",
+              "sampleValue": "The selected option updates the event."
+            }
+          ],
+          "placeholder": "{deliveryNotice}\n\nQuestion: {question}\nOptions:\n{options}\n\nPurpose: {purpose}\nRule: {rule}\nClosing: {closing}{{#if postVoteAction}}\n\n{postVoteAction}{{/if}}"
+        },
+        "dangerous": false,
+        "sensitivity": {
+          "sensitive": false,
+          "redact": "none"
+        },
+        "relatedCommandIds": [
+          "/poll",
+          "/poll create",
+          "/poll list",
+          "/poll status",
+          "/poll open",
+          "/poll close",
+          "/poll cancel",
+          "/poll resolve"
+        ],
+        "relatedActionIds": []
+      },
+      {
+        "pluginId": "official.poll-assistant",
+        "path": "messages.publicationOption",
+        "id": "plugin.official.poll-assistant.messages.publicationOption",
+        "label": "Publication option row",
+        "description": "Edit this message using variables and optional conditions. Leave blank to restore the localized compact default.",
+        "section": "Messages",
+        "order": 501,
+        "schema": {
+          "type": "string",
+          "max": 14000
+        },
+        "ui": {
+          "helpText": "Edit this message using variables and optional conditions. Leave blank to restore the localized compact default.",
+          "widget": "text",
+          "multiline": true,
+          "templateDialect": "conditional-presence-v1",
+          "templateActivation": "always",
+          "templateEmptyResult": "reject",
+          "templateVariables": [
+            {
+              "token": "ordinal",
+              "label": "Ordinal",
+              "sampleValue": "1"
+            },
+            {
+              "token": "label",
+              "label": "Label",
+              "sampleValue": "Afternoon"
+            },
+            {
+              "token": "option",
+              "label": "Option",
+              "sampleValue": "Afternoon"
+            }
+          ],
+          "templateConditionVariables": [
+            {
+              "token": "ordinal",
+              "label": "Ordinal",
+              "sampleValue": "1"
+            },
+            {
+              "token": "label",
+              "label": "Label",
+              "sampleValue": "Afternoon"
+            },
+            {
+              "token": "option",
+              "label": "Option",
+              "sampleValue": "Afternoon"
+            }
+          ],
+          "placeholder": "{ordinal}. {label}"
+        },
+        "dangerous": false,
+        "sensitivity": {
+          "sensitive": false,
+          "redact": "none"
+        },
+        "relatedCommandIds": [
+          "/poll",
+          "/poll create",
+          "/poll list",
+          "/poll status",
+          "/poll open",
+          "/poll close",
+          "/poll cancel",
+          "/poll resolve"
+        ],
+        "relatedActionIds": []
+      },
+      {
+        "pluginId": "official.poll-assistant",
+        "path": "messages.activation",
+        "id": "plugin.official.poll-assistant.messages.activation",
+        "label": "Activation notice",
+        "description": "Edit this message using variables and optional conditions. Leave blank to restore the localized compact default.",
+        "section": "Messages",
+        "order": 502,
+        "schema": {
+          "type": "string",
+          "max": 14000
+        },
+        "ui": {
+          "helpText": "Edit this message using variables and optional conditions. Leave blank to restore the localized compact default.",
+          "widget": "text",
+          "multiline": true,
+          "templateDialect": "conditional-presence-v1",
+          "templateActivation": "always",
+          "templateEmptyResult": "reject",
+          "templateVariables": [
+            {
+              "token": "pollId",
+              "label": "Poll Id",
+              "sampleValue": "poll-example"
+            },
+            {
+              "token": "question",
+              "label": "Question",
+              "sampleValue": "Morning or afternoon?"
+            },
+            {
+              "token": "timezone",
+              "label": "Timezone",
+              "sampleValue": "Europe/Lisbon"
+            },
+            {
+              "token": "cutoffAt",
+              "label": "Cutoff At",
+              "sampleValue": "12:22:57"
+            },
+            {
+              "token": "closing",
+              "label": "Closing",
+              "sampleValue": "12:22:57"
+            },
+            {
+              "token": "closesAt",
+              "label": "Closes At",
+              "sampleValue": "12:22:57"
+            }
+          ],
+          "templateConditionVariables": [
+            {
+              "token": "pollId",
+              "label": "Poll Id",
+              "sampleValue": "poll-example"
+            },
+            {
+              "token": "question",
+              "label": "Question",
+              "sampleValue": "Morning or afternoon?"
+            },
+            {
+              "token": "timezone",
+              "label": "Timezone",
+              "sampleValue": "Europe/Lisbon"
+            },
+            {
+              "token": "cutoffAt",
+              "label": "Cutoff At",
+              "sampleValue": "12:22:57"
+            },
+            {
+              "token": "closing",
+              "label": "Closing",
+              "sampleValue": "12:22:57"
+            },
+            {
+              "token": "closesAt",
+              "label": "Closes At",
+              "sampleValue": "12:22:57"
+            }
+          ],
+          "placeholder": "Closing time for «{question}»: {closing}"
+        },
+        "dangerous": false,
+        "sensitivity": {
+          "sensitive": false,
+          "redact": "none"
+        },
+        "relatedCommandIds": [
+          "/poll",
+          "/poll create",
+          "/poll list",
+          "/poll status",
+          "/poll open",
+          "/poll close",
+          "/poll cancel",
+          "/poll resolve"
+        ],
+        "relatedActionIds": []
+      },
+      {
+        "pluginId": "official.poll-assistant",
+        "path": "messages.result",
+        "id": "plugin.official.poll-assistant.messages.result",
+        "label": "Result",
+        "description": "Edit this message using variables and optional conditions. Leave blank to restore the localized compact default.",
+        "section": "Messages",
+        "order": 503,
+        "schema": {
+          "type": "string",
+          "max": 14000
+        },
+        "ui": {
+          "helpText": "Edit this message using variables and optional conditions. Leave blank to restore the localized compact default.",
+          "widget": "text",
+          "multiline": true,
+          "templateDialect": "conditional-presence-v1",
+          "templateActivation": "always",
+          "templateEmptyResult": "reject",
+          "templateVariables": [
+            {
+              "token": "pollId",
+              "label": "Poll Id",
+              "sampleValue": "poll-example"
+            },
+            {
+              "token": "question",
+              "label": "Question",
+              "sampleValue": "Morning or afternoon?"
+            },
+            {
+              "token": "timezone",
+              "label": "Timezone",
+              "sampleValue": "Europe/Lisbon"
+            },
+            {
+              "token": "cutoffAt",
+              "label": "Cutoff At",
+              "sampleValue": "12:22:57"
+            },
+            {
+              "token": "outcome",
+              "label": "Outcome",
+              "sampleValue": "Selected: Afternoon"
+            },
+            {
+              "token": "responseCount",
+              "label": "Response Count",
+              "sampleValue": "2"
+            },
+            {
+              "token": "eligibleCount",
+              "label": "Eligible Count",
+              "sampleValue": "4"
+            },
+            {
+              "token": "turnoutPercent",
+              "label": "Turnout Percent",
+              "sampleValue": "50"
+            },
+            {
+              "token": "optionResults",
+              "label": "Option Results",
+              "sampleValue": "Afternoon: 2 responses (100% of respondents) (Ana, Rui)"
+            }
+          ],
+          "templateConditionVariables": [
+            {
+              "token": "pollId",
+              "label": "Poll Id",
+              "sampleValue": "poll-example"
+            },
+            {
+              "token": "question",
+              "label": "Question",
+              "sampleValue": "Morning or afternoon?"
+            },
+            {
+              "token": "timezone",
+              "label": "Timezone",
+              "sampleValue": "Europe/Lisbon"
+            },
+            {
+              "token": "cutoffAt",
+              "label": "Cutoff At",
+              "sampleValue": "12:22:57"
+            },
+            {
+              "token": "outcome",
+              "label": "Outcome",
+              "sampleValue": "Selected: Afternoon"
+            },
+            {
+              "token": "responseCount",
+              "label": "Response Count",
+              "sampleValue": "2"
+            },
+            {
+              "token": "eligibleCount",
+              "label": "Eligible Count",
+              "sampleValue": "4"
+            },
+            {
+              "token": "turnoutPercent",
+              "label": "Turnout Percent",
+              "sampleValue": "50"
+            },
+            {
+              "token": "optionResults",
+              "label": "Option Results",
+              "sampleValue": "Afternoon: 2 responses (100% of respondents) (Ana, Rui)"
+            }
+          ],
+          "placeholder": "Poll closed: «{question}»\n\n*{outcome}*\n\nResponses: {responseCount} of {eligibleCount} eligible voters ({turnoutPercent}%)\n\n{optionResults}"
+        },
+        "dangerous": false,
+        "sensitivity": {
+          "sensitive": false,
+          "redact": "none"
+        },
+        "relatedCommandIds": [
+          "/poll",
+          "/poll create",
+          "/poll list",
+          "/poll status",
+          "/poll open",
+          "/poll close",
+          "/poll cancel",
+          "/poll resolve"
+        ],
+        "relatedActionIds": []
+      },
+      {
+        "pluginId": "official.poll-assistant",
+        "path": "messages.resultOption",
+        "id": "plugin.official.poll-assistant.messages.resultOption",
+        "label": "Result option row",
+        "description": "Edit this message using variables and optional conditions. Leave blank to restore the localized compact default.",
+        "section": "Messages",
+        "order": 504,
+        "schema": {
+          "type": "string",
+          "max": 14000
+        },
+        "ui": {
+          "helpText": "Edit this message using variables and optional conditions. Leave blank to restore the localized compact default.",
+          "widget": "text",
+          "multiline": true,
+          "templateDialect": "conditional-presence-v1",
+          "templateActivation": "always",
+          "templateEmptyResult": "reject",
+          "templateVariables": [
+            {
+              "token": "ordinal",
+              "label": "Ordinal",
+              "sampleValue": "1"
+            },
+            {
+              "token": "option",
+              "label": "Option",
+              "sampleValue": "Afternoon"
+            },
+            {
+              "token": "count",
+              "label": "Count",
+              "sampleValue": "2"
+            },
+            {
+              "token": "respondentPercent",
+              "label": "Respondent Percent",
+              "sampleValue": "100"
+            },
+            {
+              "token": "eligiblePercent",
+              "label": "Eligible Percent",
+              "sampleValue": "50"
+            },
+            {
+              "token": "voters",
+              "label": "Voters",
+              "sampleValue": "Ana, Rui"
+            }
+          ],
+          "templateConditionVariables": [
+            {
+              "token": "ordinal",
+              "label": "Ordinal",
+              "sampleValue": "1"
+            },
+            {
+              "token": "option",
+              "label": "Option",
+              "sampleValue": "Afternoon"
+            },
+            {
+              "token": "count",
+              "label": "Count",
+              "sampleValue": "2"
+            },
+            {
+              "token": "respondentPercent",
+              "label": "Respondent Percent",
+              "sampleValue": "100"
+            },
+            {
+              "token": "eligiblePercent",
+              "label": "Eligible Percent",
+              "sampleValue": "50"
+            },
+            {
+              "token": "voters",
+              "label": "Voters",
+              "sampleValue": "Ana, Rui"
+            }
+          ],
+          "placeholder": "{option}: {count} response(s) ({respondentPercent}% of respondents){{#if voters}} ({voters}){{/if}}"
+        },
+        "dangerous": false,
+        "sensitivity": {
+          "sensitive": false,
+          "redact": "none"
+        },
+        "relatedCommandIds": [
+          "/poll",
+          "/poll create",
+          "/poll list",
+          "/poll status",
+          "/poll open",
+          "/poll close",
+          "/poll cancel",
+          "/poll resolve"
+        ],
+        "relatedActionIds": []
+      },
+      {
+        "pluginId": "official.poll-assistant",
+        "path": "messages.selected",
+        "id": "plugin.official.poll-assistant.messages.selected",
+        "label": "Selection wording",
+        "description": "Edit this message using variables and optional conditions. Leave blank to restore the localized compact default.",
+        "section": "Messages",
+        "order": 505,
+        "schema": {
+          "type": "string",
+          "max": 14000
+        },
+        "ui": {
+          "helpText": "Edit this message using variables and optional conditions. Leave blank to restore the localized compact default.",
+          "widget": "text",
+          "multiline": true,
+          "templateDialect": "conditional-presence-v1",
+          "templateActivation": "always",
+          "templateEmptyResult": "reject",
+          "templateVariables": [
+            {
+              "token": "pollId",
+              "label": "Poll Id",
+              "sampleValue": "poll-example"
+            },
+            {
+              "token": "question",
+              "label": "Question",
+              "sampleValue": "Morning or afternoon?"
+            },
+            {
+              "token": "timezone",
+              "label": "Timezone",
+              "sampleValue": "Europe/Lisbon"
+            },
+            {
+              "token": "cutoffAt",
+              "label": "Cutoff At",
+              "sampleValue": "12:22:57"
+            },
+            {
+              "token": "options",
+              "label": "Options",
+              "sampleValue": "Afternoon"
+            },
+            {
+              "token": "certainOptions",
+              "label": "Certain Options",
+              "sampleValue": "Afternoon"
+            },
+            {
+              "token": "tiedOptions",
+              "label": "Tied Options",
+              "sampleValue": "Morning and afternoon"
+            },
+            {
+              "token": "remainingSeats",
+              "label": "Remaining Seats",
+              "sampleValue": "1"
+            },
+            {
+              "token": "medianOptions",
+              "label": "Median Options",
+              "sampleValue": "Afternoon"
+            },
+            {
+              "token": "modeOptions",
+              "label": "Mode Options",
+              "sampleValue": "Afternoon"
+            },
+            {
+              "token": "total",
+              "label": "Total",
+              "sampleValue": "2"
+            },
+            {
+              "token": "unit",
+              "label": "Unit",
+              "sampleValue": "items"
+            }
+          ],
+          "templateConditionVariables": [
+            {
+              "token": "pollId",
+              "label": "Poll Id",
+              "sampleValue": "poll-example"
+            },
+            {
+              "token": "question",
+              "label": "Question",
+              "sampleValue": "Morning or afternoon?"
+            },
+            {
+              "token": "timezone",
+              "label": "Timezone",
+              "sampleValue": "Europe/Lisbon"
+            },
+            {
+              "token": "cutoffAt",
+              "label": "Cutoff At",
+              "sampleValue": "12:22:57"
+            },
+            {
+              "token": "options",
+              "label": "Options",
+              "sampleValue": "Afternoon"
+            },
+            {
+              "token": "certainOptions",
+              "label": "Certain Options",
+              "sampleValue": "Afternoon"
+            },
+            {
+              "token": "tiedOptions",
+              "label": "Tied Options",
+              "sampleValue": "Morning and afternoon"
+            },
+            {
+              "token": "remainingSeats",
+              "label": "Remaining Seats",
+              "sampleValue": "1"
+            },
+            {
+              "token": "medianOptions",
+              "label": "Median Options",
+              "sampleValue": "Afternoon"
+            },
+            {
+              "token": "modeOptions",
+              "label": "Mode Options",
+              "sampleValue": "Afternoon"
+            },
+            {
+              "token": "total",
+              "label": "Total",
+              "sampleValue": "2"
+            },
+            {
+              "token": "unit",
+              "label": "Unit",
+              "sampleValue": "items"
+            }
+          ],
+          "placeholder": "Selected: {options}"
+        },
+        "dangerous": false,
+        "sensitivity": {
+          "sensitive": false,
+          "redact": "none"
+        },
+        "relatedCommandIds": [
+          "/poll",
+          "/poll create",
+          "/poll list",
+          "/poll status",
+          "/poll open",
+          "/poll close",
+          "/poll cancel",
+          "/poll resolve"
+        ],
+        "relatedActionIds": []
+      },
+      {
+        "pluginId": "official.poll-assistant",
+        "path": "messages.selectedByRandomDraw",
+        "id": "plugin.official.poll-assistant.messages.selectedByRandomDraw",
+        "label": "Random draw wording",
+        "description": "Edit this message using variables and optional conditions. Leave blank to restore the localized compact default.",
+        "section": "Messages",
+        "order": 506,
+        "schema": {
+          "type": "string",
+          "max": 14000
+        },
+        "ui": {
+          "helpText": "Edit this message using variables and optional conditions. Leave blank to restore the localized compact default.",
+          "widget": "text",
+          "multiline": true,
+          "templateDialect": "conditional-presence-v1",
+          "templateActivation": "always",
+          "templateEmptyResult": "reject",
+          "templateVariables": [
+            {
+              "token": "pollId",
+              "label": "Poll Id",
+              "sampleValue": "poll-example"
+            },
+            {
+              "token": "question",
+              "label": "Question",
+              "sampleValue": "Morning or afternoon?"
+            },
+            {
+              "token": "timezone",
+              "label": "Timezone",
+              "sampleValue": "Europe/Lisbon"
+            },
+            {
+              "token": "cutoffAt",
+              "label": "Cutoff At",
+              "sampleValue": "12:22:57"
+            },
+            {
+              "token": "options",
+              "label": "Options",
+              "sampleValue": "Afternoon"
+            },
+            {
+              "token": "certainOptions",
+              "label": "Certain Options",
+              "sampleValue": "Afternoon"
+            },
+            {
+              "token": "tiedOptions",
+              "label": "Tied Options",
+              "sampleValue": "Morning and afternoon"
+            },
+            {
+              "token": "remainingSeats",
+              "label": "Remaining Seats",
+              "sampleValue": "1"
+            },
+            {
+              "token": "medianOptions",
+              "label": "Median Options",
+              "sampleValue": "Afternoon"
+            },
+            {
+              "token": "modeOptions",
+              "label": "Mode Options",
+              "sampleValue": "Afternoon"
+            },
+            {
+              "token": "total",
+              "label": "Total",
+              "sampleValue": "2"
+            },
+            {
+              "token": "unit",
+              "label": "Unit",
+              "sampleValue": "items"
+            }
+          ],
+          "templateConditionVariables": [
+            {
+              "token": "pollId",
+              "label": "Poll Id",
+              "sampleValue": "poll-example"
+            },
+            {
+              "token": "question",
+              "label": "Question",
+              "sampleValue": "Morning or afternoon?"
+            },
+            {
+              "token": "timezone",
+              "label": "Timezone",
+              "sampleValue": "Europe/Lisbon"
+            },
+            {
+              "token": "cutoffAt",
+              "label": "Cutoff At",
+              "sampleValue": "12:22:57"
+            },
+            {
+              "token": "options",
+              "label": "Options",
+              "sampleValue": "Afternoon"
+            },
+            {
+              "token": "certainOptions",
+              "label": "Certain Options",
+              "sampleValue": "Afternoon"
+            },
+            {
+              "token": "tiedOptions",
+              "label": "Tied Options",
+              "sampleValue": "Morning and afternoon"
+            },
+            {
+              "token": "remainingSeats",
+              "label": "Remaining Seats",
+              "sampleValue": "1"
+            },
+            {
+              "token": "medianOptions",
+              "label": "Median Options",
+              "sampleValue": "Afternoon"
+            },
+            {
+              "token": "modeOptions",
+              "label": "Mode Options",
+              "sampleValue": "Afternoon"
+            },
+            {
+              "token": "total",
+              "label": "Total",
+              "sampleValue": "2"
+            },
+            {
+              "token": "unit",
+              "label": "Unit",
+              "sampleValue": "items"
+            }
+          ],
+          "placeholder": "Selected by random draw: {options}"
+        },
+        "dangerous": false,
+        "sensitivity": {
+          "sensitive": false,
+          "redact": "none"
+        },
+        "relatedCommandIds": [
+          "/poll",
+          "/poll create",
+          "/poll list",
+          "/poll status",
+          "/poll open",
+          "/poll close",
+          "/poll cancel",
+          "/poll resolve"
+        ],
+        "relatedActionIds": []
+      },
+      {
+        "pluginId": "official.poll-assistant",
+        "path": "messages.tie",
+        "id": "plugin.official.poll-assistant.messages.tie",
+        "label": "Tie wording",
+        "description": "Edit this message using variables and optional conditions. Leave blank to restore the localized compact default.",
+        "section": "Messages",
+        "order": 507,
+        "schema": {
+          "type": "string",
+          "max": 14000
+        },
+        "ui": {
+          "helpText": "Edit this message using variables and optional conditions. Leave blank to restore the localized compact default.",
+          "widget": "text",
+          "multiline": true,
+          "templateDialect": "conditional-presence-v1",
+          "templateActivation": "always",
+          "templateEmptyResult": "reject",
+          "templateVariables": [
+            {
+              "token": "pollId",
+              "label": "Poll Id",
+              "sampleValue": "poll-example"
+            },
+            {
+              "token": "question",
+              "label": "Question",
+              "sampleValue": "Morning or afternoon?"
+            },
+            {
+              "token": "timezone",
+              "label": "Timezone",
+              "sampleValue": "Europe/Lisbon"
+            },
+            {
+              "token": "cutoffAt",
+              "label": "Cutoff At",
+              "sampleValue": "12:22:57"
+            },
+            {
+              "token": "options",
+              "label": "Options",
+              "sampleValue": "Afternoon"
+            },
+            {
+              "token": "certainOptions",
+              "label": "Certain Options",
+              "sampleValue": "Afternoon"
+            },
+            {
+              "token": "tiedOptions",
+              "label": "Tied Options",
+              "sampleValue": "Morning and afternoon"
+            },
+            {
+              "token": "remainingSeats",
+              "label": "Remaining Seats",
+              "sampleValue": "1"
+            },
+            {
+              "token": "medianOptions",
+              "label": "Median Options",
+              "sampleValue": "Afternoon"
+            },
+            {
+              "token": "modeOptions",
+              "label": "Mode Options",
+              "sampleValue": "Afternoon"
+            },
+            {
+              "token": "total",
+              "label": "Total",
+              "sampleValue": "2"
+            },
+            {
+              "token": "unit",
+              "label": "Unit",
+              "sampleValue": "items"
+            }
+          ],
+          "templateConditionVariables": [
+            {
+              "token": "pollId",
+              "label": "Poll Id",
+              "sampleValue": "poll-example"
+            },
+            {
+              "token": "question",
+              "label": "Question",
+              "sampleValue": "Morning or afternoon?"
+            },
+            {
+              "token": "timezone",
+              "label": "Timezone",
+              "sampleValue": "Europe/Lisbon"
+            },
+            {
+              "token": "cutoffAt",
+              "label": "Cutoff At",
+              "sampleValue": "12:22:57"
+            },
+            {
+              "token": "options",
+              "label": "Options",
+              "sampleValue": "Afternoon"
+            },
+            {
+              "token": "certainOptions",
+              "label": "Certain Options",
+              "sampleValue": "Afternoon"
+            },
+            {
+              "token": "tiedOptions",
+              "label": "Tied Options",
+              "sampleValue": "Morning and afternoon"
+            },
+            {
+              "token": "remainingSeats",
+              "label": "Remaining Seats",
+              "sampleValue": "1"
+            },
+            {
+              "token": "medianOptions",
+              "label": "Median Options",
+              "sampleValue": "Afternoon"
+            },
+            {
+              "token": "modeOptions",
+              "label": "Mode Options",
+              "sampleValue": "Afternoon"
+            },
+            {
+              "token": "total",
+              "label": "Total",
+              "sampleValue": "2"
+            },
+            {
+              "token": "unit",
+              "label": "Unit",
+              "sampleValue": "items"
+            }
+          ],
+          "placeholder": "Tie: {tiedOptions}{{#if certainOptions}}; already selected: {certainOptions}{{/if}}. Remaining places: {remainingSeats}."
+        },
+        "dangerous": false,
+        "sensitivity": {
+          "sensitive": false,
+          "redact": "none"
+        },
+        "relatedCommandIds": [
+          "/poll",
+          "/poll create",
+          "/poll list",
+          "/poll status",
+          "/poll open",
+          "/poll close",
+          "/poll cancel",
+          "/poll resolve"
+        ],
+        "relatedActionIds": []
+      },
+      {
+        "pluginId": "official.poll-assistant",
+        "path": "messages.noDecision",
+        "id": "plugin.official.poll-assistant.messages.noDecision",
+        "label": "No decision wording",
+        "description": "Edit this message using variables and optional conditions. Leave blank to restore the localized compact default.",
+        "section": "Messages",
+        "order": 508,
+        "schema": {
+          "type": "string",
+          "max": 14000
+        },
+        "ui": {
+          "helpText": "Edit this message using variables and optional conditions. Leave blank to restore the localized compact default.",
+          "widget": "text",
+          "multiline": true,
+          "templateDialect": "conditional-presence-v1",
+          "templateActivation": "always",
+          "templateEmptyResult": "reject",
+          "templateVariables": [
+            {
+              "token": "pollId",
+              "label": "Poll Id",
+              "sampleValue": "poll-example"
+            },
+            {
+              "token": "question",
+              "label": "Question",
+              "sampleValue": "Morning or afternoon?"
+            },
+            {
+              "token": "timezone",
+              "label": "Timezone",
+              "sampleValue": "Europe/Lisbon"
+            },
+            {
+              "token": "cutoffAt",
+              "label": "Cutoff At",
+              "sampleValue": "12:22:57"
+            },
+            {
+              "token": "options",
+              "label": "Options",
+              "sampleValue": "Afternoon"
+            },
+            {
+              "token": "certainOptions",
+              "label": "Certain Options",
+              "sampleValue": "Afternoon"
+            },
+            {
+              "token": "tiedOptions",
+              "label": "Tied Options",
+              "sampleValue": "Morning and afternoon"
+            },
+            {
+              "token": "remainingSeats",
+              "label": "Remaining Seats",
+              "sampleValue": "1"
+            },
+            {
+              "token": "medianOptions",
+              "label": "Median Options",
+              "sampleValue": "Afternoon"
+            },
+            {
+              "token": "modeOptions",
+              "label": "Mode Options",
+              "sampleValue": "Afternoon"
+            },
+            {
+              "token": "total",
+              "label": "Total",
+              "sampleValue": "2"
+            },
+            {
+              "token": "unit",
+              "label": "Unit",
+              "sampleValue": "items"
+            }
+          ],
+          "templateConditionVariables": [
+            {
+              "token": "pollId",
+              "label": "Poll Id",
+              "sampleValue": "poll-example"
+            },
+            {
+              "token": "question",
+              "label": "Question",
+              "sampleValue": "Morning or afternoon?"
+            },
+            {
+              "token": "timezone",
+              "label": "Timezone",
+              "sampleValue": "Europe/Lisbon"
+            },
+            {
+              "token": "cutoffAt",
+              "label": "Cutoff At",
+              "sampleValue": "12:22:57"
+            },
+            {
+              "token": "options",
+              "label": "Options",
+              "sampleValue": "Afternoon"
+            },
+            {
+              "token": "certainOptions",
+              "label": "Certain Options",
+              "sampleValue": "Afternoon"
+            },
+            {
+              "token": "tiedOptions",
+              "label": "Tied Options",
+              "sampleValue": "Morning and afternoon"
+            },
+            {
+              "token": "remainingSeats",
+              "label": "Remaining Seats",
+              "sampleValue": "1"
+            },
+            {
+              "token": "medianOptions",
+              "label": "Median Options",
+              "sampleValue": "Afternoon"
+            },
+            {
+              "token": "modeOptions",
+              "label": "Mode Options",
+              "sampleValue": "Afternoon"
+            },
+            {
+              "token": "total",
+              "label": "Total",
+              "sampleValue": "2"
+            },
+            {
+              "token": "unit",
+              "label": "Unit",
+              "sampleValue": "items"
+            }
+          ],
+          "placeholder": "No decision: {tiedOptions}{{#if certainOptions}}; already selected: {certainOptions}{{/if}}."
+        },
+        "dangerous": false,
+        "sensitivity": {
+          "sensitive": false,
+          "redact": "none"
+        },
+        "relatedCommandIds": [
+          "/poll",
+          "/poll create",
+          "/poll list",
+          "/poll status",
+          "/poll open",
+          "/poll close",
+          "/poll cancel",
+          "/poll resolve"
+        ],
+        "relatedActionIds": []
+      },
+      {
+        "pluginId": "official.poll-assistant",
+        "path": "messages.quorumNotMet",
+        "id": "plugin.official.poll-assistant.messages.quorumNotMet",
+        "label": "Insufficient turnout wording",
+        "description": "Edit this message using variables and optional conditions. Leave blank to restore the localized compact default.",
+        "section": "Messages",
+        "order": 509,
+        "schema": {
+          "type": "string",
+          "max": 14000
+        },
+        "ui": {
+          "helpText": "Edit this message using variables and optional conditions. Leave blank to restore the localized compact default.",
+          "widget": "text",
+          "multiline": true,
+          "templateDialect": "conditional-presence-v1",
+          "templateActivation": "always",
+          "templateEmptyResult": "reject",
+          "templateVariables": [
+            {
+              "token": "pollId",
+              "label": "Poll Id",
+              "sampleValue": "poll-example"
+            },
+            {
+              "token": "question",
+              "label": "Question",
+              "sampleValue": "Morning or afternoon?"
+            },
+            {
+              "token": "timezone",
+              "label": "Timezone",
+              "sampleValue": "Europe/Lisbon"
+            },
+            {
+              "token": "cutoffAt",
+              "label": "Cutoff At",
+              "sampleValue": "12:22:57"
+            },
+            {
+              "token": "options",
+              "label": "Options",
+              "sampleValue": "Afternoon"
+            },
+            {
+              "token": "certainOptions",
+              "label": "Certain Options",
+              "sampleValue": "Afternoon"
+            },
+            {
+              "token": "tiedOptions",
+              "label": "Tied Options",
+              "sampleValue": "Morning and afternoon"
+            },
+            {
+              "token": "remainingSeats",
+              "label": "Remaining Seats",
+              "sampleValue": "1"
+            },
+            {
+              "token": "medianOptions",
+              "label": "Median Options",
+              "sampleValue": "Afternoon"
+            },
+            {
+              "token": "modeOptions",
+              "label": "Mode Options",
+              "sampleValue": "Afternoon"
+            },
+            {
+              "token": "total",
+              "label": "Total",
+              "sampleValue": "2"
+            },
+            {
+              "token": "unit",
+              "label": "Unit",
+              "sampleValue": "items"
+            }
+          ],
+          "templateConditionVariables": [
+            {
+              "token": "pollId",
+              "label": "Poll Id",
+              "sampleValue": "poll-example"
+            },
+            {
+              "token": "question",
+              "label": "Question",
+              "sampleValue": "Morning or afternoon?"
+            },
+            {
+              "token": "timezone",
+              "label": "Timezone",
+              "sampleValue": "Europe/Lisbon"
+            },
+            {
+              "token": "cutoffAt",
+              "label": "Cutoff At",
+              "sampleValue": "12:22:57"
+            },
+            {
+              "token": "options",
+              "label": "Options",
+              "sampleValue": "Afternoon"
+            },
+            {
+              "token": "certainOptions",
+              "label": "Certain Options",
+              "sampleValue": "Afternoon"
+            },
+            {
+              "token": "tiedOptions",
+              "label": "Tied Options",
+              "sampleValue": "Morning and afternoon"
+            },
+            {
+              "token": "remainingSeats",
+              "label": "Remaining Seats",
+              "sampleValue": "1"
+            },
+            {
+              "token": "medianOptions",
+              "label": "Median Options",
+              "sampleValue": "Afternoon"
+            },
+            {
+              "token": "modeOptions",
+              "label": "Mode Options",
+              "sampleValue": "Afternoon"
+            },
+            {
+              "token": "total",
+              "label": "Total",
+              "sampleValue": "2"
+            },
+            {
+              "token": "unit",
+              "label": "Unit",
+              "sampleValue": "items"
+            }
+          ],
+          "placeholder": "Insufficient turnout."
+        },
+        "dangerous": false,
+        "sensitivity": {
+          "sensitive": false,
+          "redact": "none"
+        },
+        "relatedCommandIds": [
+          "/poll",
+          "/poll create",
+          "/poll list",
+          "/poll status",
+          "/poll open",
+          "/poll close",
+          "/poll cancel",
+          "/poll resolve"
+        ],
+        "relatedActionIds": []
+      },
+      {
+        "pluginId": "official.poll-assistant",
+        "path": "messages.measuredDistribution",
+        "id": "plugin.official.poll-assistant.messages.measuredDistribution",
+        "label": "Distribution wording",
+        "description": "Edit this message using variables and optional conditions. Leave blank to restore the localized compact default.",
+        "section": "Messages",
+        "order": 510,
+        "schema": {
+          "type": "string",
+          "max": 14000
+        },
+        "ui": {
+          "helpText": "Edit this message using variables and optional conditions. Leave blank to restore the localized compact default.",
+          "widget": "text",
+          "multiline": true,
+          "templateDialect": "conditional-presence-v1",
+          "templateActivation": "always",
+          "templateEmptyResult": "reject",
+          "templateVariables": [
+            {
+              "token": "pollId",
+              "label": "Poll Id",
+              "sampleValue": "poll-example"
+            },
+            {
+              "token": "question",
+              "label": "Question",
+              "sampleValue": "Morning or afternoon?"
+            },
+            {
+              "token": "timezone",
+              "label": "Timezone",
+              "sampleValue": "Europe/Lisbon"
+            },
+            {
+              "token": "cutoffAt",
+              "label": "Cutoff At",
+              "sampleValue": "12:22:57"
+            },
+            {
+              "token": "options",
+              "label": "Options",
+              "sampleValue": "Afternoon"
+            },
+            {
+              "token": "certainOptions",
+              "label": "Certain Options",
+              "sampleValue": "Afternoon"
+            },
+            {
+              "token": "tiedOptions",
+              "label": "Tied Options",
+              "sampleValue": "Morning and afternoon"
+            },
+            {
+              "token": "remainingSeats",
+              "label": "Remaining Seats",
+              "sampleValue": "1"
+            },
+            {
+              "token": "medianOptions",
+              "label": "Median Options",
+              "sampleValue": "Afternoon"
+            },
+            {
+              "token": "modeOptions",
+              "label": "Mode Options",
+              "sampleValue": "Afternoon"
+            },
+            {
+              "token": "total",
+              "label": "Total",
+              "sampleValue": "2"
+            },
+            {
+              "token": "unit",
+              "label": "Unit",
+              "sampleValue": "items"
+            }
+          ],
+          "templateConditionVariables": [
+            {
+              "token": "pollId",
+              "label": "Poll Id",
+              "sampleValue": "poll-example"
+            },
+            {
+              "token": "question",
+              "label": "Question",
+              "sampleValue": "Morning or afternoon?"
+            },
+            {
+              "token": "timezone",
+              "label": "Timezone",
+              "sampleValue": "Europe/Lisbon"
+            },
+            {
+              "token": "cutoffAt",
+              "label": "Cutoff At",
+              "sampleValue": "12:22:57"
+            },
+            {
+              "token": "options",
+              "label": "Options",
+              "sampleValue": "Afternoon"
+            },
+            {
+              "token": "certainOptions",
+              "label": "Certain Options",
+              "sampleValue": "Afternoon"
+            },
+            {
+              "token": "tiedOptions",
+              "label": "Tied Options",
+              "sampleValue": "Morning and afternoon"
+            },
+            {
+              "token": "remainingSeats",
+              "label": "Remaining Seats",
+              "sampleValue": "1"
+            },
+            {
+              "token": "medianOptions",
+              "label": "Median Options",
+              "sampleValue": "Afternoon"
+            },
+            {
+              "token": "modeOptions",
+              "label": "Mode Options",
+              "sampleValue": "Afternoon"
+            },
+            {
+              "token": "total",
+              "label": "Total",
+              "sampleValue": "2"
+            },
+            {
+              "token": "unit",
+              "label": "Unit",
+              "sampleValue": "items"
+            }
+          ],
+          "placeholder": "Responses measured."
+        },
+        "dangerous": false,
+        "sensitivity": {
+          "sensitive": false,
+          "redact": "none"
+        },
+        "relatedCommandIds": [
+          "/poll",
+          "/poll create",
+          "/poll list",
+          "/poll status",
+          "/poll open",
+          "/poll close",
+          "/poll cancel",
+          "/poll resolve"
+        ],
+        "relatedActionIds": []
+      },
+      {
+        "pluginId": "official.poll-assistant",
+        "path": "messages.measuredScale",
+        "id": "plugin.official.poll-assistant.messages.measuredScale",
+        "label": "Scale wording",
+        "description": "Edit this message using variables and optional conditions. Leave blank to restore the localized compact default.",
+        "section": "Messages",
+        "order": 511,
+        "schema": {
+          "type": "string",
+          "max": 14000
+        },
+        "ui": {
+          "helpText": "Edit this message using variables and optional conditions. Leave blank to restore the localized compact default.",
+          "widget": "text",
+          "multiline": true,
+          "templateDialect": "conditional-presence-v1",
+          "templateActivation": "always",
+          "templateEmptyResult": "reject",
+          "templateVariables": [
+            {
+              "token": "pollId",
+              "label": "Poll Id",
+              "sampleValue": "poll-example"
+            },
+            {
+              "token": "question",
+              "label": "Question",
+              "sampleValue": "Morning or afternoon?"
+            },
+            {
+              "token": "timezone",
+              "label": "Timezone",
+              "sampleValue": "Europe/Lisbon"
+            },
+            {
+              "token": "cutoffAt",
+              "label": "Cutoff At",
+              "sampleValue": "12:22:57"
+            },
+            {
+              "token": "options",
+              "label": "Options",
+              "sampleValue": "Afternoon"
+            },
+            {
+              "token": "certainOptions",
+              "label": "Certain Options",
+              "sampleValue": "Afternoon"
+            },
+            {
+              "token": "tiedOptions",
+              "label": "Tied Options",
+              "sampleValue": "Morning and afternoon"
+            },
+            {
+              "token": "remainingSeats",
+              "label": "Remaining Seats",
+              "sampleValue": "1"
+            },
+            {
+              "token": "medianOptions",
+              "label": "Median Options",
+              "sampleValue": "Afternoon"
+            },
+            {
+              "token": "modeOptions",
+              "label": "Mode Options",
+              "sampleValue": "Afternoon"
+            },
+            {
+              "token": "total",
+              "label": "Total",
+              "sampleValue": "2"
+            },
+            {
+              "token": "unit",
+              "label": "Unit",
+              "sampleValue": "items"
+            }
+          ],
+          "templateConditionVariables": [
+            {
+              "token": "pollId",
+              "label": "Poll Id",
+              "sampleValue": "poll-example"
+            },
+            {
+              "token": "question",
+              "label": "Question",
+              "sampleValue": "Morning or afternoon?"
+            },
+            {
+              "token": "timezone",
+              "label": "Timezone",
+              "sampleValue": "Europe/Lisbon"
+            },
+            {
+              "token": "cutoffAt",
+              "label": "Cutoff At",
+              "sampleValue": "12:22:57"
+            },
+            {
+              "token": "options",
+              "label": "Options",
+              "sampleValue": "Afternoon"
+            },
+            {
+              "token": "certainOptions",
+              "label": "Certain Options",
+              "sampleValue": "Afternoon"
+            },
+            {
+              "token": "tiedOptions",
+              "label": "Tied Options",
+              "sampleValue": "Morning and afternoon"
+            },
+            {
+              "token": "remainingSeats",
+              "label": "Remaining Seats",
+              "sampleValue": "1"
+            },
+            {
+              "token": "medianOptions",
+              "label": "Median Options",
+              "sampleValue": "Afternoon"
+            },
+            {
+              "token": "modeOptions",
+              "label": "Mode Options",
+              "sampleValue": "Afternoon"
+            },
+            {
+              "token": "total",
+              "label": "Total",
+              "sampleValue": "2"
+            },
+            {
+              "token": "unit",
+              "label": "Unit",
+              "sampleValue": "items"
+            }
+          ],
+          "placeholder": "Median: {medianOptions}; mode: {modeOptions}."
+        },
+        "dangerous": false,
+        "sensitivity": {
+          "sensitive": false,
+          "redact": "none"
+        },
+        "relatedCommandIds": [
+          "/poll",
+          "/poll create",
+          "/poll list",
+          "/poll status",
+          "/poll open",
+          "/poll close",
+          "/poll cancel",
+          "/poll resolve"
+        ],
+        "relatedActionIds": []
+      },
+      {
+        "pluginId": "official.poll-assistant",
+        "path": "messages.counted",
+        "id": "plugin.official.poll-assistant.messages.counted",
+        "label": "Count wording",
+        "description": "Edit this message using variables and optional conditions. Leave blank to restore the localized compact default.",
+        "section": "Messages",
+        "order": 512,
+        "schema": {
+          "type": "string",
+          "max": 14000
+        },
+        "ui": {
+          "helpText": "Edit this message using variables and optional conditions. Leave blank to restore the localized compact default.",
+          "widget": "text",
+          "multiline": true,
+          "templateDialect": "conditional-presence-v1",
+          "templateActivation": "always",
+          "templateEmptyResult": "reject",
+          "templateVariables": [
+            {
+              "token": "pollId",
+              "label": "Poll Id",
+              "sampleValue": "poll-example"
+            },
+            {
+              "token": "question",
+              "label": "Question",
+              "sampleValue": "Morning or afternoon?"
+            },
+            {
+              "token": "timezone",
+              "label": "Timezone",
+              "sampleValue": "Europe/Lisbon"
+            },
+            {
+              "token": "cutoffAt",
+              "label": "Cutoff At",
+              "sampleValue": "12:22:57"
+            },
+            {
+              "token": "options",
+              "label": "Options",
+              "sampleValue": "Afternoon"
+            },
+            {
+              "token": "certainOptions",
+              "label": "Certain Options",
+              "sampleValue": "Afternoon"
+            },
+            {
+              "token": "tiedOptions",
+              "label": "Tied Options",
+              "sampleValue": "Morning and afternoon"
+            },
+            {
+              "token": "remainingSeats",
+              "label": "Remaining Seats",
+              "sampleValue": "1"
+            },
+            {
+              "token": "medianOptions",
+              "label": "Median Options",
+              "sampleValue": "Afternoon"
+            },
+            {
+              "token": "modeOptions",
+              "label": "Mode Options",
+              "sampleValue": "Afternoon"
+            },
+            {
+              "token": "total",
+              "label": "Total",
+              "sampleValue": "2"
+            },
+            {
+              "token": "unit",
+              "label": "Unit",
+              "sampleValue": "items"
+            }
+          ],
+          "templateConditionVariables": [
+            {
+              "token": "pollId",
+              "label": "Poll Id",
+              "sampleValue": "poll-example"
+            },
+            {
+              "token": "question",
+              "label": "Question",
+              "sampleValue": "Morning or afternoon?"
+            },
+            {
+              "token": "timezone",
+              "label": "Timezone",
+              "sampleValue": "Europe/Lisbon"
+            },
+            {
+              "token": "cutoffAt",
+              "label": "Cutoff At",
+              "sampleValue": "12:22:57"
+            },
+            {
+              "token": "options",
+              "label": "Options",
+              "sampleValue": "Afternoon"
+            },
+            {
+              "token": "certainOptions",
+              "label": "Certain Options",
+              "sampleValue": "Afternoon"
+            },
+            {
+              "token": "tiedOptions",
+              "label": "Tied Options",
+              "sampleValue": "Morning and afternoon"
+            },
+            {
+              "token": "remainingSeats",
+              "label": "Remaining Seats",
+              "sampleValue": "1"
+            },
+            {
+              "token": "medianOptions",
+              "label": "Median Options",
+              "sampleValue": "Afternoon"
+            },
+            {
+              "token": "modeOptions",
+              "label": "Mode Options",
+              "sampleValue": "Afternoon"
+            },
+            {
+              "token": "total",
+              "label": "Total",
+              "sampleValue": "2"
+            },
+            {
+              "token": "unit",
+              "label": "Unit",
+              "sampleValue": "items"
+            }
+          ],
+          "placeholder": "Counted: {total} {unit}."
+        },
+        "dangerous": false,
+        "sensitivity": {
+          "sensitive": false,
+          "redact": "none"
+        },
+        "relatedCommandIds": [
+          "/poll",
+          "/poll create",
+          "/poll list",
+          "/poll status",
+          "/poll open",
+          "/poll close",
+          "/poll cancel",
+          "/poll resolve"
+        ],
+        "relatedActionIds": []
+      },
+      {
+        "pluginId": "official.poll-assistant",
+        "path": "messages.tieResolved",
+        "id": "plugin.official.poll-assistant.messages.tieResolved",
+        "label": "Tie resolution notice",
+        "description": "Edit this message using variables and optional conditions. Leave blank to restore the localized compact default.",
+        "section": "Messages",
+        "order": 513,
+        "schema": {
+          "type": "string",
+          "max": 14000
+        },
+        "ui": {
+          "helpText": "Edit this message using variables and optional conditions. Leave blank to restore the localized compact default.",
+          "widget": "text",
+          "multiline": true,
+          "templateDialect": "conditional-presence-v1",
+          "templateActivation": "always",
+          "templateEmptyResult": "reject",
+          "templateVariables": [
+            {
+              "token": "pollId",
+              "label": "Poll Id",
+              "sampleValue": "poll-example"
+            },
+            {
+              "token": "question",
+              "label": "Question",
+              "sampleValue": "Morning or afternoon?"
+            },
+            {
+              "token": "timezone",
+              "label": "Timezone",
+              "sampleValue": "Europe/Lisbon"
+            },
+            {
+              "token": "cutoffAt",
+              "label": "Cutoff At",
+              "sampleValue": "12:22:57"
+            },
+            {
+              "token": "options",
+              "label": "Options",
+              "sampleValue": "Afternoon"
+            },
+            {
+              "token": "certainOptions",
+              "label": "Certain Options",
+              "sampleValue": "Afternoon"
+            },
+            {
+              "token": "tiedOptions",
+              "label": "Tied Options",
+              "sampleValue": "Morning and afternoon"
+            },
+            {
+              "token": "remainingSeats",
+              "label": "Remaining Seats",
+              "sampleValue": "1"
+            },
+            {
+              "token": "medianOptions",
+              "label": "Median Options",
+              "sampleValue": "Afternoon"
+            },
+            {
+              "token": "modeOptions",
+              "label": "Mode Options",
+              "sampleValue": "Afternoon"
+            },
+            {
+              "token": "total",
+              "label": "Total",
+              "sampleValue": "2"
+            },
+            {
+              "token": "unit",
+              "label": "Unit",
+              "sampleValue": "items"
+            },
+            {
+              "token": "resolver",
+              "label": "Resolver",
+              "sampleValue": "Ana"
+            }
+          ],
+          "templateConditionVariables": [
+            {
+              "token": "pollId",
+              "label": "Poll Id",
+              "sampleValue": "poll-example"
+            },
+            {
+              "token": "question",
+              "label": "Question",
+              "sampleValue": "Morning or afternoon?"
+            },
+            {
+              "token": "timezone",
+              "label": "Timezone",
+              "sampleValue": "Europe/Lisbon"
+            },
+            {
+              "token": "cutoffAt",
+              "label": "Cutoff At",
+              "sampleValue": "12:22:57"
+            },
+            {
+              "token": "options",
+              "label": "Options",
+              "sampleValue": "Afternoon"
+            },
+            {
+              "token": "certainOptions",
+              "label": "Certain Options",
+              "sampleValue": "Afternoon"
+            },
+            {
+              "token": "tiedOptions",
+              "label": "Tied Options",
+              "sampleValue": "Morning and afternoon"
+            },
+            {
+              "token": "remainingSeats",
+              "label": "Remaining Seats",
+              "sampleValue": "1"
+            },
+            {
+              "token": "medianOptions",
+              "label": "Median Options",
+              "sampleValue": "Afternoon"
+            },
+            {
+              "token": "modeOptions",
+              "label": "Mode Options",
+              "sampleValue": "Afternoon"
+            },
+            {
+              "token": "total",
+              "label": "Total",
+              "sampleValue": "2"
+            },
+            {
+              "token": "unit",
+              "label": "Unit",
+              "sampleValue": "items"
+            },
+            {
+              "token": "resolver",
+              "label": "Resolver",
+              "sampleValue": "Ana"
+            }
+          ],
+          "placeholder": "Tie resolved for «{question}»: {options}."
+        },
+        "dangerous": false,
+        "sensitivity": {
+          "sensitive": false,
+          "redact": "none"
+        },
+        "relatedCommandIds": [
+          "/poll",
+          "/poll create",
+          "/poll list",
+          "/poll status",
+          "/poll open",
+          "/poll close",
+          "/poll cancel",
+          "/poll resolve"
+        ],
+        "relatedActionIds": []
+      },
+      {
+        "pluginId": "official.poll-assistant",
+        "path": "messages.activationEnabled",
+        "id": "plugin.official.poll-assistant.messages.activationEnabled",
+        "label": "Announce activation",
+        "description": "Send a separate closing-time announcement after activation. New announcements are disabled by default.",
+        "section": "Messages",
+        "order": 520,
+        "schema": {
+          "type": "boolean"
+        },
+        "ui": {
+          "helpText": "Send a separate closing-time announcement after activation. New announcements are disabled by default.",
+          "widget": "toggle"
+        },
+        "dangerous": false,
+        "sensitivity": {
+          "sensitive": false,
+          "redact": "none"
+        },
+        "relatedCommandIds": [
+          "/poll",
+          "/poll create",
+          "/poll list",
+          "/poll status",
+          "/poll open",
+          "/poll close",
+          "/poll cancel",
+          "/poll resolve"
+        ],
+        "relatedActionIds": []
+      },
+      {
+        "pluginId": "official.poll-assistant",
+        "path": "messages.mentionEligible",
+        "id": "plugin.official.poll-assistant.messages.mentionEligible",
+        "label": "Notify eligible voters",
+        "description": "Include actual mentions of eligible voters in new publication announcements, excluding the bot.",
+        "section": "Messages",
+        "order": 521,
+        "schema": {
+          "type": "boolean"
+        },
+        "ui": {
+          "helpText": "Include actual mentions of eligible voters in new publication announcements, excluding the bot.",
+          "widget": "toggle"
+        },
+        "dangerous": false,
+        "sensitivity": {
+          "sensitive": false,
+          "redact": "none"
+        },
+        "relatedCommandIds": [
+          "/poll",
+          "/poll create",
+          "/poll list",
+          "/poll status",
+          "/poll open",
+          "/poll close",
+          "/poll cancel",
+          "/poll resolve"
+        ],
+        "relatedActionIds": []
+      },
+      {
+        "pluginId": "official.poll-assistant",
         "path": "allowCreation",
+        "id": "plugin.official.poll-assistant.allowCreation",
         "label": "Accept new polls",
         "description": "Allow new Poll Assistant setup flows in this scope; committed poll lifecycles continue until terminal.",
         "section": "Poll Assistant",
@@ -335,6 +2484,11 @@
           "helpText": "Allow new Poll Assistant setup flows in this scope; committed poll lifecycles continue until terminal.",
           "widget": "toggle"
         },
+        "dangerous": false,
+        "sensitivity": {
+          "sensitive": false,
+          "redact": "none"
+        },
         "relatedCommandIds": [
           "/poll",
           "/poll create",
@@ -344,11 +2498,13 @@
           "/poll close",
           "/poll cancel",
           "/poll resolve"
-        ]
+        ],
+        "relatedActionIds": []
       },
       {
-        "id": "plugin.official.poll-assistant.allowMemberCreation",
+        "pluginId": "official.poll-assistant",
         "path": "allowMemberCreation",
+        "id": "plugin.official.poll-assistant.allowMemberCreation",
         "label": "Members may create polls",
         "description": "Allow current managed-group members to start polls without a separate polls.create grant.",
         "section": "Poll Assistant",
@@ -360,6 +2516,11 @@
           "helpText": "Allow current managed-group members to start polls without a separate polls.create grant.",
           "widget": "toggle"
         },
+        "dangerous": false,
+        "sensitivity": {
+          "sensitive": false,
+          "redact": "none"
+        },
         "relatedCommandIds": [
           "/poll",
           "/poll create",
@@ -369,11 +2530,13 @@
           "/poll close",
           "/poll cancel",
           "/poll resolve"
-        ]
+        ],
+        "relatedActionIds": []
       },
       {
-        "id": "plugin.official.poll-assistant.timezone",
+        "pluginId": "official.poll-assistant",
         "path": "timezone",
+        "id": "plugin.official.poll-assistant.timezone",
         "label": "Timezone",
         "description": "IANA timezone used to display poll deadlines and results.",
         "section": "Poll Assistant",
@@ -387,6 +2550,11 @@
           "helpText": "IANA timezone used to display poll deadlines and results.",
           "widget": "select"
         },
+        "dangerous": false,
+        "sensitivity": {
+          "sensitive": false,
+          "redact": "none"
+        },
         "relatedCommandIds": [
           "/poll",
           "/poll create",
@@ -396,11 +2564,13 @@
           "/poll close",
           "/poll cancel",
           "/poll resolve"
-        ]
+        ],
+        "relatedActionIds": []
       },
       {
-        "id": "plugin.official.poll-assistant.creationPresets",
+        "pluginId": "official.poll-assistant",
         "path": "creationPresets",
+        "id": "plugin.official.poll-assistant.creationPresets",
         "label": "Creation presets",
         "description": "Configure named poll-creation policies. Fixed fields are supplied by the operator and skipped in chat; suggested fields remain creator-selectable and are shown first.",
         "section": "Poll Assistant",
@@ -419,6 +2589,11 @@
             "actions": "/api/v1/operator-console/workflow-actions"
           }
         },
+        "dangerous": false,
+        "sensitivity": {
+          "sensitive": false,
+          "redact": "none"
+        },
         "relatedCommandIds": [
           "/poll",
           "/poll create",
@@ -428,11 +2603,13 @@
           "/poll close",
           "/poll cancel",
           "/poll resolve"
-        ]
+        ],
+        "relatedActionIds": []
       },
       {
-        "id": "plugin.official.poll-assistant.automationWorkingHours.enabled",
+        "pluginId": "official.poll-assistant",
         "path": "automationWorkingHours.enabled",
+        "id": "plugin.official.poll-assistant.automationWorkingHours.enabled",
         "label": "Enforce automation working hours",
         "description": "Gate automated poll publication and first-response activation to the configured weekly windows. Manual polls are unaffected.",
         "section": "Poll Assistant",
@@ -444,6 +2621,11 @@
           "helpText": "Gate automated poll publication and first-response activation to the configured weekly windows. Manual polls are unaffected.",
           "widget": "toggle"
         },
+        "dangerous": false,
+        "sensitivity": {
+          "sensitive": false,
+          "redact": "none"
+        },
         "relatedCommandIds": [
           "/poll",
           "/poll create",
@@ -453,11 +2635,13 @@
           "/poll close",
           "/poll cancel",
           "/poll resolve"
-        ]
+        ],
+        "relatedActionIds": []
       },
       {
-        "id": "plugin.official.poll-assistant.automationWorkingHours.windows",
+        "pluginId": "official.poll-assistant",
         "path": "automationWorkingHours.windows",
+        "id": "plugin.official.poll-assistant.automationWorkingHours.windows",
         "label": "Automation working-hours windows",
         "description": "Weekly local-time windows that gate automated poll publication and first-response activation. Multiple and overnight windows are supported.",
         "section": "Poll Assistant",
@@ -473,6 +2657,11 @@
           "widget": "builder",
           "builderId": "official.poll-assistant.working-hours.v1"
         },
+        "dangerous": false,
+        "sensitivity": {
+          "sensitive": false,
+          "redact": "none"
+        },
         "relatedCommandIds": [
           "/poll",
           "/poll create",
@@ -482,11 +2671,13 @@
           "/poll close",
           "/poll cancel",
           "/poll resolve"
-        ]
+        ],
+        "relatedActionIds": []
       },
       {
-        "id": "plugin.official.poll-assistant.defaultClosingMode",
+        "pluginId": "official.poll-assistant",
         "path": "defaultClosingMode",
+        "id": "plugin.official.poll-assistant.defaultClosingMode",
         "label": "Default closing mode",
         "description": "Closing choice shown first in the guided poll setup flow.",
         "section": "Poll defaults",
@@ -526,6 +2717,11 @@
             }
           ]
         },
+        "dangerous": false,
+        "sensitivity": {
+          "sensitive": false,
+          "redact": "none"
+        },
         "relatedCommandIds": [
           "/poll",
           "/poll create",
@@ -535,11 +2731,13 @@
           "/poll close",
           "/poll cancel",
           "/poll resolve"
-        ]
+        ],
+        "relatedActionIds": []
       },
       {
-        "id": "plugin.official.poll-assistant.defaultDeadlineMinutes",
+        "pluginId": "official.poll-assistant",
         "path": "defaultDeadlineMinutes",
+        "id": "plugin.official.poll-assistant.defaultDeadlineMinutes",
         "label": "Default duration",
         "description": "Default number of minutes a deadline poll remains open after publication.",
         "section": "Poll defaults",
@@ -554,6 +2752,11 @@
           "helpText": "Default number of minutes a deadline poll remains open after publication.",
           "widget": "duration"
         },
+        "dangerous": false,
+        "sensitivity": {
+          "sensitive": false,
+          "redact": "none"
+        },
         "relatedCommandIds": [
           "/poll",
           "/poll create",
@@ -563,11 +2766,13 @@
           "/poll close",
           "/poll cancel",
           "/poll resolve"
-        ]
+        ],
+        "relatedActionIds": []
       },
       {
-        "id": "plugin.official.poll-assistant.maxDeadlineMinutes",
+        "pluginId": "official.poll-assistant",
         "path": "maxDeadlineMinutes",
+        "id": "plugin.official.poll-assistant.maxDeadlineMinutes",
         "label": "Maximum duration",
         "description": "Maximum number of minutes allowed between publication and a configured deadline.",
         "section": "Poll defaults",
@@ -582,6 +2787,11 @@
           "helpText": "Maximum number of minutes allowed between publication and a configured deadline.",
           "widget": "duration"
         },
+        "dangerous": false,
+        "sensitivity": {
+          "sensitive": false,
+          "redact": "none"
+        },
         "relatedCommandIds": [
           "/poll",
           "/poll create",
@@ -591,11 +2801,13 @@
           "/poll close",
           "/poll cancel",
           "/poll resolve"
-        ]
+        ],
+        "relatedActionIds": []
       },
       {
-        "id": "plugin.official.poll-assistant.defaultActivationTimeoutMinutes",
+        "pluginId": "official.poll-assistant",
         "path": "defaultActivationTimeoutMinutes",
+        "id": "plugin.official.poll-assistant.defaultActivationTimeoutMinutes",
         "label": "Default activation timeout",
         "description": "Minutes after publication before a first-response poll promotes a creator ballot or finalizes with no response.",
         "section": "Poll defaults",
@@ -610,6 +2822,11 @@
           "helpText": "Minutes after publication before a first-response poll promotes a creator ballot or finalizes with no response.",
           "widget": "duration"
         },
+        "dangerous": false,
+        "sensitivity": {
+          "sensitive": false,
+          "redact": "none"
+        },
         "relatedCommandIds": [
           "/poll",
           "/poll create",
@@ -619,11 +2836,13 @@
           "/poll close",
           "/poll cancel",
           "/poll resolve"
-        ]
+        ],
+        "relatedActionIds": []
       },
       {
-        "id": "plugin.official.poll-assistant.defaultQuorumMode",
+        "pluginId": "official.poll-assistant",
         "path": "defaultQuorumMode",
+        "id": "plugin.official.poll-assistant.defaultQuorumMode",
         "label": "Default turnout rule",
         "description": "Minimum-turnout choice shown first in the guided poll setup flow.",
         "section": "Turnout defaults",
@@ -663,6 +2882,11 @@
             }
           ]
         },
+        "dangerous": false,
+        "sensitivity": {
+          "sensitive": false,
+          "redact": "none"
+        },
         "relatedCommandIds": [
           "/poll",
           "/poll create",
@@ -672,11 +2896,13 @@
           "/poll close",
           "/poll cancel",
           "/poll resolve"
-        ]
+        ],
+        "relatedActionIds": []
       },
       {
-        "id": "plugin.official.poll-assistant.defaultAbsoluteQuorumResponses",
+        "pluginId": "official.poll-assistant",
         "path": "defaultAbsoluteQuorumResponses",
+        "id": "plugin.official.poll-assistant.defaultAbsoluteQuorumResponses",
         "label": "Default respondent count",
         "description": "Default minimum respondent count when count-based turnout is selected.",
         "section": "Turnout defaults",
@@ -691,6 +2917,11 @@
           "helpText": "Default minimum respondent count when count-based turnout is selected.",
           "widget": "number"
         },
+        "dangerous": false,
+        "sensitivity": {
+          "sensitive": false,
+          "redact": "none"
+        },
         "relatedCommandIds": [
           "/poll",
           "/poll create",
@@ -700,11 +2931,13 @@
           "/poll close",
           "/poll cancel",
           "/poll resolve"
-        ]
+        ],
+        "relatedActionIds": []
       },
       {
-        "id": "plugin.official.poll-assistant.defaultPercentageQuorumBasisPoints",
+        "pluginId": "official.poll-assistant",
         "path": "defaultPercentageQuorumBasisPoints",
+        "id": "plugin.official.poll-assistant.defaultPercentageQuorumBasisPoints",
         "label": "Default turnout basis points",
         "description": "Default electorate percentage in basis points when percentage turnout is selected; 5000 means 50%.",
         "section": "Turnout defaults",
@@ -718,6 +2951,11 @@
           "helpText": "Default electorate percentage in basis points when percentage turnout is selected; 5000 means 50%.",
           "widget": "number"
         },
+        "dangerous": false,
+        "sensitivity": {
+          "sensitive": false,
+          "redact": "none"
+        },
         "relatedCommandIds": [
           "/poll",
           "/poll create",
@@ -727,11 +2965,13 @@
           "/poll close",
           "/poll cancel",
           "/poll resolve"
-        ]
+        ],
+        "relatedActionIds": []
       },
       {
-        "id": "plugin.official.poll-assistant.maxActivePollsPerChat",
+        "pluginId": "official.poll-assistant",
         "path": "maxActivePollsPerChat",
+        "id": "plugin.official.poll-assistant.maxActivePollsPerChat",
         "label": "Active poll limit",
         "description": "Maximum number of active or tie-pending polls allowed in one originating chat.",
         "section": "Lifecycle limits",
@@ -746,6 +2986,11 @@
           "helpText": "Maximum number of active or tie-pending polls allowed in one originating chat.",
           "widget": "number"
         },
+        "dangerous": false,
+        "sensitivity": {
+          "sensitive": false,
+          "redact": "none"
+        },
         "relatedCommandIds": [
           "/poll",
           "/poll create",
@@ -755,11 +3000,13 @@
           "/poll close",
           "/poll cancel",
           "/poll resolve"
-        ]
+        ],
+        "relatedActionIds": []
       },
       {
-        "id": "plugin.official.poll-assistant.ballotRetentionDays",
+        "pluginId": "official.poll-assistant",
         "path": "ballotRetentionDays",
+        "id": "plugin.official.poll-assistant.ballotRetentionDays",
         "label": "Ballot retention",
         "description": "Days to retain Poll Assistant voter-level working data after terminal delivery. The independent chat archive follows its own retention policy; aggregate results remain stored.",
         "section": "Lifecycle limits",
@@ -774,6 +3021,11 @@
           "helpText": "Days to retain Poll Assistant voter-level working data after terminal delivery. The independent chat archive follows its own retention policy; aggregate results remain stored.",
           "widget": "duration"
         },
+        "dangerous": false,
+        "sensitivity": {
+          "sensitive": false,
+          "redact": "none"
+        },
         "relatedCommandIds": [
           "/poll",
           "/poll create",
@@ -783,11 +3035,13 @@
           "/poll close",
           "/poll cancel",
           "/poll resolve"
-        ]
+        ],
+        "relatedActionIds": []
       },
       {
-        "id": "plugin.official.poll-assistant.maxPrivateElectorateSize",
+        "pluginId": "official.poll-assistant",
         "path": "maxPrivateElectorateSize",
+        "id": "plugin.official.poll-assistant.maxPrivateElectorateSize",
         "label": "Private ballot electorate limit",
         "description": "Maximum eligible voters for a private multi-recipient poll. The platform limit is 250.",
         "section": "Lifecycle limits",
@@ -802,6 +3056,11 @@
           "helpText": "Maximum eligible voters for a private multi-recipient poll. The platform limit is 250.",
           "widget": "number"
         },
+        "dangerous": false,
+        "sensitivity": {
+          "sensitive": false,
+          "redact": "none"
+        },
         "relatedCommandIds": [
           "/poll",
           "/poll create",
@@ -811,11 +3070,13 @@
           "/poll close",
           "/poll cancel",
           "/poll resolve"
-        ]
+        ],
+        "relatedActionIds": []
       },
       {
-        "id": "plugin.official.poll-assistant.assistantExposeProvisionalResults",
+        "pluginId": "official.poll-assistant",
         "path": "assistantExposeProvisionalResults",
+        "id": "plugin.official.poll-assistant.assistantExposeProvisionalResults",
         "label": "Assistant may show live tallies",
         "description": "Allow the natural-language assistant to expose aggregate event-derived tallies for open polls. These results are explicitly provisional; finalized results always use authoritative WhatsApp readback.",
         "section": "Assistant access",
@@ -827,6 +3088,11 @@
           "helpText": "Allow the natural-language assistant to expose aggregate event-derived tallies for open polls. These results are explicitly provisional; finalized results always use authoritative WhatsApp readback.",
           "widget": "toggle"
         },
+        "dangerous": false,
+        "sensitivity": {
+          "sensitive": false,
+          "redact": "none"
+        },
         "relatedCommandIds": [
           "/poll",
           "/poll create",
@@ -836,7 +3102,8 @@
           "/poll close",
           "/poll cancel",
           "/poll resolve"
-        ]
+        ],
+        "relatedActionIds": []
       }
     ],
     "internalConfigPaths": []
@@ -1021,5 +3288,10 @@
         }
       }
     }
-  ]
+  ],
+  "scopeClock": {
+    "timezoneConfigPaths": [
+      "timezone"
+    ]
+  }
 }
