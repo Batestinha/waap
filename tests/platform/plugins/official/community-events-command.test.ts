@@ -3529,7 +3529,10 @@ describe('official.community-events command flow startup', () => {
     }
   });
 
-  it('disambiguates a changed /event edit location before mutating the exact event', async () => {
+  it.each([
+    { place: 'Sintra', label: 'Sintra, Lisbon, Portugal', timezone: 'Europe/Lisbon', latitude: 38.8029, longitude: -9.3817 },
+    { place: 'Ponta Delgada', label: 'Ponta Delgada, Azores, Portugal', timezone: 'Atlantic/Azores', latitude: 37.7412, longitude: -25.6756 }
+  ])('disambiguates an event location change from $timezone before updating its local schedule', async (previousLocation) => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-08-03T12:00:00.000Z'));
     const rootDir = mkdtempSync(path.join(tmpdir(), 'events-title-location-db-'));
@@ -3544,6 +3547,7 @@ describe('official.community-events command flow startup', () => {
         const db = eventsDatabase(harness.registry);
         const eventId = insertEventFixture(db, {
           groupLifecycleStatus: 'poll_closed',
+          timezone: previousLocation.timezone,
           pollWaMsgId: 'poll-title-location',
           subgroupChatId: 'event-group@g.us',
           groupTitle: 'Bouldering in Sintra: Sat, 11-07-26',
@@ -3551,12 +3555,12 @@ describe('official.community-events command flow startup', () => {
           closedAt: '2026-07-11T00:30:00.000Z',
           eventLocation: {
             source: 'question',
-            displayLabel: 'Sintra',
-            resolvedLabel: 'Sintra, Lisbon, Portugal',
-            latitude: 38.8029,
-            longitude: -9.3817,
-            timezone: 'Europe/Lisbon',
-            query: 'Sintra',
+            displayLabel: previousLocation.place,
+            resolvedLabel: previousLocation.label,
+            latitude: previousLocation.latitude,
+            longitude: previousLocation.longitude,
+            timezone: previousLocation.timezone,
+            query: previousLocation.place,
             provider: 'nominatim',
             providerRef: '12345'
           }
@@ -3626,6 +3630,10 @@ describe('official.community-events command flow startup', () => {
 
         expect(getEvent(db, eventId)).toMatchObject({
           id: eventId,
+          timezone: 'Europe/Lisbon',
+          localDate: '2026-08-04',
+          localTime: '15:30',
+          startsAt: '2026-08-04T14:30:00.000Z',
           subgroupChatId: 'event-group@g.us',
           groupTitle: 'Bouldering in Cascais: Tue, 04-08-26, 15h30',
           subgroupTitle: 'Bouldering in Cascais: Tue, 04-08-26, 15h30',
