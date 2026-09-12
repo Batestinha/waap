@@ -96,7 +96,7 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
         brokerRoute?.kind === 'callback' || !request.url.startsWith('/api/')
     });
     if (brokerRoute) {
-      if (brokerRoute.kind === 'logout') {
+      if ((brokerRoute.kind === 'logout' || brokerRoute.kind === 'workspace-logout')) {
         deps.auth.requireCsrf(request);
       }
       return;
@@ -112,7 +112,7 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
       authenticatedPrincipals.set(request, principal);
     } catch (error) {
       if (error instanceof OperatorConsoleAuthenticationError) {
-        return reply.code(error.statusCode).send({ error: error.message });
+        return reply.code(error.statusCode).send({ error: error.message, ...('code' in error && error.code ? { code: error.code } : {}) });
       }
       throw error;
     }
@@ -133,7 +133,7 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
 
   server.setErrorHandler((error: FastifyError, _request, reply) => {
     const statusCode = error.statusCode && error.statusCode >= 400 ? error.statusCode : 400;
-    reply.code(statusCode).send({ error: error.message });
+    reply.code(statusCode).send({ error: error.message, ...('code' in error && error.code ? { code: error.code } : {}) });
   });
 
   server.get('/health', async () => ({ ok: true, service: 'operator-console' }));
@@ -151,6 +151,14 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
     sendBrowserAuthBrokerResponse(reply, await deps.auth.brokerBrowserAuthRequest(request, {
       kind: 'logout',
       centralPath: '/v1/auth/logout'
+    })));
+  server.get('/api/v1/auth/hub', async (request, reply) =>
+    sendBrowserAuthBrokerResponse(reply, await deps.auth.brokerBrowserAuthRequest(request, {
+      kind: 'hub', centralPath: '/v1/auth/hub'
+    })));
+  server.post('/api/v1/auth/logout/workspace', async (request, reply) =>
+    sendBrowserAuthBrokerResponse(reply, await deps.auth.brokerBrowserAuthRequest(request, {
+      kind: 'workspace-logout', centralPath: '/v1/auth/logout/workspace'
     })));
   server.get('/api/v1/health', async () => ({ ok: true, service: 'operator-console' }));
   server.get('/api/settings', async () => deps.accountRuntimes.launcherState());
@@ -471,6 +479,8 @@ interface BrowserAuthBrokerRoute {
 
 function browserAuthBrokerRoute(request: FastifyRequest): BrowserAuthBrokerRoute | null {
   const pathname = request.url.split('?', 1)[0];
+  if (request.method === 'GET' && pathname === '/api/v1/auth/hub') return { kind: 'hub' };
+  if (request.method === 'POST' && pathname === '/api/v1/auth/logout/workspace') return { kind: 'workspace-logout' };
   if (request.method === 'GET' && pathname === '/api/v1/auth/login') {
     return { kind: 'login' };
   }

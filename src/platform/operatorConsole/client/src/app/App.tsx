@@ -1,5 +1,6 @@
+import { AUTH_INVALID_EVENT, SIGNED_OUT_EVENT, resetLoginAttempt } from "../api/browser-auth";
 import type { ReactElement } from 'react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Refine } from '@refinedev/core';
 import routerProvider from '@refinedev/react-router';
 import { App as AntApp, Button, ConfigProvider, Result, Spin, theme } from 'antd';
@@ -57,6 +58,10 @@ export function App(): ReactElement {
 }
 
 function OperatorConsoleApp(): ReactElement {
+  const authEpoch = useRef(0);
+  const lastManifest = useRef<OperatorConsoleManifest | null>(null);
+  const signedOutRef = useRef(false);
+  const [signedOut, setSignedOut] = useState(false);
   const [manifest, setManifest] = useState<OperatorConsoleManifest | null>(null);
   const [session, setSession] = useState<OperatorConsoleSession | null>(null);
   const [authenticated, setAuthenticated] = useState<boolean | null>(null);
@@ -92,18 +97,25 @@ function OperatorConsoleApp(): ReactElement {
     }
   }, [authenticated, applyRuntimeContext]);
 
-  const reloadBootstrap = useCallback(() => {
+  const reloadBootstrap = useCallback((authorizationOnly = false) => {
+    if (signedOutRef.current) return;
+    const epoch = ++authEpoch.current;
     setBootstrapError('');
     void (async () => {
       try {
         const [nextManifest, nextSession] = await Promise.all([
-          api<OperatorConsoleManifest>('/api/v1/operator-console/manifest', { authOptional: true }),
-          api<OperatorConsoleSession>('/api/v1/operator-console/session', { authOptional: true })
+          authorizationOnly && lastManifest.current ? Promise.resolve(lastManifest.current)
+            : api<OperatorConsoleManifest>('/api/v1/operator-console/manifest', { authOptional: true, signal: AbortSignal.timeout(10_000) }),
+          api<OperatorConsoleSession>('/api/v1/operator-console/session', { authOptional: true, signal: AbortSignal.timeout(10_000) })
         ]);
+        if (epoch !== authEpoch.current) return;
+        resetLoginAttempt();
+        lastManifest.current = nextManifest;
         setManifest(nextManifest);
         setSession(nextSession);
         setAuthenticated(true);
       } catch (error) {
+        if (epoch !== authEpoch.current) return;
         setManifest(null);
         setSession(null);
         if (error instanceof ApiError && error.status === 401) {
@@ -115,6 +127,33 @@ function OperatorConsoleApp(): ReactElement {
       }
     })();
   }, []);
+
+  useEffect(() => {
+    const check = () => reloadBootstrap(true);
+    const visible = () => { if (document.visibilityState === 'visible') check(); };
+    const signOut = () => {
+      signedOutRef.current = true;
+      lastManifest.current = null;
+      ++authEpoch.current;
+      setSignedOut(true);
+      setAuthenticated(false);
+      setSession(null);
+      setManifest(null);
+    };
+    window.addEventListener('focus', check);
+    window.addEventListener('pageshow', check);
+    document.addEventListener('visibilitychange', visible);
+    window.addEventListener(AUTH_INVALID_EVENT, check);
+    window.addEventListener(SIGNED_OUT_EVENT, signOut);
+    return () => {
+      ++authEpoch.current;
+      window.removeEventListener('focus', check);
+      window.removeEventListener('pageshow', check);
+      document.removeEventListener('visibilitychange', visible);
+      window.removeEventListener(AUTH_INVALID_EVENT, check);
+      window.removeEventListener(SIGNED_OUT_EVENT, signOut);
+    };
+  }, [reloadBootstrap]);
 
   const reloadPrivateManifest = useCallback(async () => {
     if (authenticated !== true) {
@@ -165,7 +204,7 @@ function OperatorConsoleApp(): ReactElement {
   }, [authenticated, reloadPrivateManifest, reloadRuntimeContext]);
 
   useEffect(() => {
-    window.localStorage.setItem(RUNTIME_SELECTION_STORAGE_KEY, selectedRuntimeBindingId);
+    try { window.localStorage.setItem(RUNTIME_SELECTION_STORAGE_KEY, selectedRuntimeBindingId); } catch { /* Storage may be disabled. */ }
   }, [selectedRuntimeBindingId]);
 
   const pages = useMemo(() => allPages(manifest), [manifest]);
@@ -197,7 +236,7 @@ function OperatorConsoleApp(): ReactElement {
     if (authenticated && location.pathname === '/login') {
       return <Navigate to="/" replace />;
     }
-    return <LoginPage />;
+    return <LoginPage signedOut={signedOut} />;
   }
 
   if (!manifest || !session) {

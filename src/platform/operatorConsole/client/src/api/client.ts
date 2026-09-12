@@ -1,3 +1,4 @@
+import { AUTH_INVALID_EVENT, SIGNED_OUT_EVENT, authenticationLocale } from "./browser-auth";
 import { OPERATOR_CONSOLE_FRONTEND_BUILD_ID } from '../buildInfo';
 
 const FRONTEND_BUILD_REQUEST_HEADER = 'x-operator-console-frontend-build-id';
@@ -68,12 +69,13 @@ export async function api<T>(path: string, options: ApiOptions = {}): Promise<T>
     notifyFrontendStale();
   }
 
-  if (response.status === 401 && authOptional) {
-    throw new ApiError('Authentication required.', 401, null);
-  }
-
   if (!response.ok) {
     const payload = await readPayload(response);
+    if (response.status === 401) {
+      const code = payload && typeof payload === 'object' && 'code' in payload ? payload.code : null;
+      if (code === 'session_signed_out') window.dispatchEvent(new Event(SIGNED_OUT_EVENT));
+      else if (!authOptional) window.dispatchEvent(new Event(AUTH_INVALID_EVENT));
+    }
     const message = payload && typeof payload === 'object' && 'error' in payload
       ? String((payload as { error?: unknown }).error)
       : response.statusText || `HTTP ${response.status}`;
@@ -96,6 +98,7 @@ export function centralLoginUrl(returnTo: string): string {
     : '/';
   const url = new URL('/api/v1/auth/login', window.location.origin);
   url.searchParams.set('returnTo', safeReturnTo);
+  url.searchParams.set('locale', authenticationLocale());
   return `${url.pathname}${url.search}`;
 }
 

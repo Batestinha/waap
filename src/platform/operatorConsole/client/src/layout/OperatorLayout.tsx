@@ -1,3 +1,4 @@
+import { authCopy } from "../api/browser-auth";
 import type { ReactElement, ReactNode } from 'react';
 import { useCallback, useMemo, useState } from 'react';
 import { Button, Divider, Drawer, Grid, Layout, Menu, Space, Typography } from 'antd';
@@ -106,7 +107,8 @@ export function OperatorLayout(props: {
             ) : null}
             <NotificationBell pages={props.pages} />
             <Divider type="vertical" className="operator-header-divider" />
-            <Button type="text" icon={<LogOut size={18} />} onClick={props.logout} aria-label="Log out" />
+            <Button type="text" icon={<Home size={18} />} href="/api/v1/auth/hub">{authCopy().hub}</Button>
+            <Button type="text" icon={<LogOut size={18} />} onClick={props.logout}>{authCopy().logout}</Button>
           </Space>
         </Header>
         <Content className="operator-content">
