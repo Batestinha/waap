@@ -19,8 +19,8 @@
       ],
       "versions": [
         {
-          "version": "0.2.0",
-          "coreApiRange": ">=0.2.0",
+          "version": "0.2.1",
+          "coreApiRange": "^0.3.0",
           "source": {
             "kind": "directory",
             "uri": "file:///app/src/plugins/official-catalog/address-book-sync"
@@ -471,8 +471,8 @@
       ],
       "versions": [
         {
-          "version": "0.1.0",
-          "coreApiRange": ">=0.2.0",
+          "version": "0.1.1",
+          "coreApiRange": "^0.3.0",
           "source": {
             "kind": "directory",
             "uri": "file:///app/src/plugins/official-catalog/community-permanent-member-tag"

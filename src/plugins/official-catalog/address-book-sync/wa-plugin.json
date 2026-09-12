@@ -4,8 +4,8 @@
   "name": "Address Book Sync",
   "description": "Save unknown arriving group members using push name, username, or phone number, plus a configured suffix.",
   "kind": "managed_group",
-  "version": "0.2.0",
-  "coreApiRange": ">=0.2.0",
+  "version": "0.2.1",
+  "coreApiRange": "^0.3.0",
   "entrypoint": "index.js",
   "messageNamespace": "official.address-book-sync",
   "descriptionKey": "official.address-book-sync.description",
@@ -15,15 +15,30 @@
     "titleKey": "official.address-book-sync.help.feature.title",
     "summaryKey": "official.address-book-sync.help.feature.summary",
     "order": 80,
-    "aliases": ["contacts", "address book"],
-    "topics": [{
-      "topicId": "sync-address-book",
-      "titleKey": "official.address-book-sync.help.sync.title",
-      "summaryKey": "official.address-book-sync.help.sync.summary",
-      "instructionKeys": ["official.address-book-sync.help.sync.instruction"],
-      "keywords": ["contacts", "join", "member", "sync"],
-      "availability": { "invocation": "either", "permission": "plugin.configure" }
-    }]
+    "aliases": [
+      "contacts",
+      "address book"
+    ],
+    "topics": [
+      {
+        "topicId": "sync-address-book",
+        "titleKey": "official.address-book-sync.help.sync.title",
+        "summaryKey": "official.address-book-sync.help.sync.summary",
+        "instructionKeys": [
+          "official.address-book-sync.help.sync.instruction"
+        ],
+        "keywords": [
+          "contacts",
+          "join",
+          "member",
+          "sync"
+        ],
+        "availability": {
+          "invocation": "either",
+          "permission": "plugin.configure"
+        }
+      }
+    ]
   },
   "eventSubscriptions": [
     "participant.change"

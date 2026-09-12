@@ -1,0 +1,381 @@
+import type { GroupHistoryMessageCount, PrivateDeliveryFallback, QuotePolicy, ScheduledEventInput, TransportFile } from './transport';
+
+export interface PluginActionAuditRecord {
+  action: string;
+  targetJson?: Record<string, unknown> | undefined;
+  metadataJson?: Record<string, unknown> | undefined;
+}
+
+export type PluginActionPrivateDeliveryFallback = PrivateDeliveryFallback;
+
+export type PluginAction =
+  | {
+      type: 'message.sendText';
+      chatId: string;
+      text: string;
+      idempotencyKey?: string | undefined;
+      quotePolicy?: QuotePolicy | undefined;
+      quotedMessageId?: string | undefined;
+      requiredRemoteChatId?: string | undefined;
+      privateDeliveryFallback?: PluginActionPrivateDeliveryFallback | undefined;
+      abortBatchOnFailure?: boolean | undefined;
+    }
+  | {
+      type: 'message.sendPoll';
+      chatId: string;
+      question: string;
+      options: string[];
+      allowMultipleAnswers?: boolean | undefined;
+    }
+  | {
+      type: 'message.sendScheduledEvent';
+      chatId: string;
+      event: ScheduledEventInput;
+    }
+  | {
+      type: 'message.sendDocument';
+      chatId: string;
+      file: TransportFile;
+      idempotencyKey?: string | undefined;
+      quotePolicy?: QuotePolicy | undefined;
+      quotedMessageId?: string | undefined;
+      requiredRemoteChatId?: string | undefined;
+      privateDeliveryFallback?: PluginActionPrivateDeliveryFallback | undefined;
+    }
+  | {
+      type: 'message.sendMedia';
+      chatId: string;
+      file: TransportFile;
+      idempotencyKey?: string | undefined;
+      caption?: string | undefined;
+      quotePolicy?: QuotePolicy | undefined;
+      quotedMessageId?: string | undefined;
+      waitUntilMsgSent?: boolean | undefined;
+      requiredRemoteChatId?: string | undefined;
+      privateDeliveryFallback?: PluginActionPrivateDeliveryFallback | undefined;
+      abortBatchOnFailure?: boolean | undefined;
+    }
+  | {
+      type: 'message.sendTextAndDocument';
+      chatId: string;
+      text?: string | undefined;
+      file: TransportFile;
+      idempotencyKey?: string | undefined;
+      quotePolicy?: QuotePolicy | undefined;
+      quotedMessageId?: string | undefined;
+      requiredRemoteChatId?: string | undefined;
+      privateDeliveryFallback?: PluginActionPrivateDeliveryFallback | undefined;
+      successAudit?: PluginActionAuditRecord | undefined;
+      failureAudit?: PluginActionAuditRecord | undefined;
+      abortBatchOnFailure?: boolean | undefined;
+    }
+  | {
+      type: 'message.delete';
+      messageId: string;
+      reason: string;
+    }
+  | {
+      type: 'message.pin';
+      messageId: string;
+      durationSeconds: number;
+      reason: string;
+    }
+  | {
+      type: 'message.unpin';
+      messageId: string;
+      reason: string;
+    }
+  | {
+      type: 'group.addParticipant';
+      groupWid: string;
+      userWid: string;
+      reason: string;
+    }
+  | {
+      type: 'group.addParticipantsWithHistory';
+      groupWid: string;
+      userWids: string[];
+      selectedMessageCount: GroupHistoryMessageCount;
+      autoSendInviteV4?: boolean | undefined;
+      comment?: string | undefined;
+      reason: string;
+    }
+  | {
+      type: 'group.removeParticipant';
+      groupWid: string;
+      userWid: string;
+      reason: string;
+    }
+  | {
+      type: 'group.promoteParticipant';
+      groupWid: string;
+      userWid: string;
+      reason: string;
+    }
+  | {
+      type: 'group.demoteParticipant';
+      groupWid: string;
+      userWid: string;
+      reason: string;
+    }
+  | {
+      type: 'group.setMemberTag';
+      groupWid: string;
+      tag: string;
+      reason: string;
+    }
+  | {
+      type: 'group.lockMessages';
+      groupWid: string;
+      reason: string;
+    }
+  | {
+      type: 'group.unlockMessages';
+      groupWid: string;
+      reason: string;
+    }
+  | {
+      type: 'group.lockInfo';
+      groupWid: string;
+      reason: string;
+    }
+  | {
+      type: 'group.unlockInfo';
+      groupWid: string;
+      reason: string;
+    }
+  | {
+      type: 'group.revokeInvite';
+      groupWid: string;
+      reason: string;
+    }
+  | {
+      type: 'group.setSubject';
+      groupWid: string;
+      subject: string;
+      reason: string;
+    }
+  | {
+      type: 'group.setDescription';
+      groupWid: string;
+      description: string;
+      reason: string;
+    }
+  | {
+      type: 'group.setAddMembersAdminsOnly';
+      groupWid: string;
+      enabled: boolean;
+      reason: string;
+    }
+  | {
+      type: 'group.setMembershipApprovalMode';
+      groupWid: string;
+      enabled: boolean;
+      reason: string;
+    }
+  | {
+      type: 'group.setDisappearingMessages';
+      groupWid: string;
+      durationSeconds: number;
+      reason: string;
+    }
+  | {
+      type: 'group.setReportToAdminMode';
+      groupWid: string;
+      enabled: boolean;
+      reason: string;
+    }
+  | {
+      type: 'group.setPicture';
+      groupWid: string;
+      file: TransportFile;
+      reason: string;
+    }
+  | {
+      type: 'group.deletePicture';
+      groupWid: string;
+      reason: string;
+    }
+  | {
+      type: 'group.approveMembershipRequest';
+      groupWid: string;
+      userWid: string;
+      reason: string;
+    }
+  | {
+      type: 'group.rejectMembershipRequest';
+      groupWid: string;
+      userWid: string;
+      reason: string;
+    }
+  | {
+      type: 'community.unlinkGroup';
+      groupWid: string;
+      parentCommunityWid: string;
+      reason: string;
+    }
+  | {
+      type: 'group.leave';
+      groupWid: string;
+      reason: string;
+    }
+  | {
+      type: 'group.create';
+      title: string;
+      participantWids: string[];
+      autoSendInviteV4?: boolean | undefined;
+      reason: string;
+    }
+  | {
+      type: 'community.create';
+      title: string;
+      description?: string | undefined;
+      reason: string;
+    }
+  | {
+      type: 'community.createChildGroup';
+      parentCommunityWid: string;
+      title: string;
+      participantWids: string[];
+      reason: string;
+    }
+  | {
+      type: 'community.setGroupCreateEveryoneAllowed';
+      communityWid: string;
+      enabled: boolean;
+      reason: string;
+    }
+  | {
+      type: 'group.dismantle';
+      groupWid: string;
+      reason: string;
+    }
+  | {
+      type: 'community.dismantle';
+      groupWid: string;
+      reason: string;
+    }
+  | {
+      type: 'chat.delete';
+      chatId: string;
+      reason: string;
+    }
+  | {
+      type: 'contact.saveToAddressBook';
+      wid: string;
+      contactName: string;
+      reason: string;
+      sourceGroupWid?: string | undefined;
+    }
+  | {
+      type: 'plugin.enqueueJob';
+      pluginId: string;
+      jobName: string;
+      scopeId?: string | undefined;
+      runAt: Date;
+      payload: unknown;
+      dedupeKey?: string | undefined;
+      abortBatchOnFailure?: boolean | undefined;
+    }
+  | {
+      type: 'audit.record';
+      action: string;
+      targetJson?: unknown | undefined;
+      metadataJson?: unknown | undefined;
+    };
+
+export const DANGEROUS_PLUGIN_ACTION_TYPES = [
+  'message.delete',
+  'message.pin',
+  'message.unpin',
+  'group.addParticipant',
+  'group.addParticipantsWithHistory',
+  'group.removeParticipant',
+  'group.promoteParticipant',
+  'group.demoteParticipant',
+  'group.setMemberTag',
+  'group.lockMessages',
+  'group.unlockMessages',
+  'group.lockInfo',
+  'group.unlockInfo',
+  'group.revokeInvite',
+  'group.setSubject',
+  'group.setDescription',
+  'group.setAddMembersAdminsOnly',
+  'group.setMembershipApprovalMode',
+  'group.setDisappearingMessages',
+  'group.setReportToAdminMode',
+  'group.setPicture',
+  'group.deletePicture',
+  'group.approveMembershipRequest',
+  'group.rejectMembershipRequest',
+  'community.unlinkGroup',
+  'group.leave',
+  'group.create',
+  'community.create',
+  'community.createChildGroup',
+  'community.setGroupCreateEveryoneAllowed',
+  'group.dismantle',
+  'community.dismantle',
+  'chat.delete',
+  'contact.saveToAddressBook'
+] as const satisfies readonly PluginAction['type'][];
+
+const KNOWN_PLUGIN_ACTION_TYPES = new Set<string>([
+  'message.sendText',
+  'message.sendPoll',
+  'message.sendScheduledEvent',
+  'message.sendDocument',
+  'message.sendMedia',
+  'message.sendTextAndDocument',
+  'message.delete',
+  'message.pin',
+  'message.unpin',
+  'group.addParticipant',
+  'group.addParticipantsWithHistory',
+  'group.removeParticipant',
+  'group.promoteParticipant',
+  'group.demoteParticipant',
+  'group.setMemberTag',
+  'group.lockMessages',
+  'group.unlockMessages',
+  'group.lockInfo',
+  'group.unlockInfo',
+  'group.revokeInvite',
+  'group.setSubject',
+  'group.setDescription',
+  'group.setAddMembersAdminsOnly',
+  'group.setMembershipApprovalMode',
+  'group.setDisappearingMessages',
+  'group.setReportToAdminMode',
+  'group.setPicture',
+  'group.deletePicture',
+  'group.approveMembershipRequest',
+  'group.rejectMembershipRequest',
+  'community.unlinkGroup',
+  'group.leave',
+  'group.create',
+  'community.create',
+  'community.createChildGroup',
+  'community.setGroupCreateEveryoneAllowed',
+  'group.dismantle',
+  'community.dismantle',
+  'chat.delete',
+  'contact.saveToAddressBook',
+  'plugin.enqueueJob',
+  'audit.record'
+]);
+
+export function isDangerousPluginActionType(actionType: string): boolean {
+  return (DANGEROUS_PLUGIN_ACTION_TYPES as readonly string[]).includes(actionType);
+}
+
+export function isKnownPluginAction(value: unknown): value is PluginAction {
+  return Boolean(
+    value &&
+    typeof value === 'object' &&
+    'type' in value &&
+    typeof (value as { type?: unknown }).type === 'string' &&
+    KNOWN_PLUGIN_ACTION_TYPES.has((value as { type: string }).type)
+  );
+}

@@ -1,3 +1,4 @@
+import type { PluginCoveredGroup } from '../../../../packages/plugin-sdk/src/hook-plugin';
 import type { ScopeClock, ScopeClockContext } from '../../governance/scopes/scopeClock';
 import type { Logger } from 'pino';
 import type { AuditLogger } from '../../audit/auditLog';
@@ -98,13 +99,7 @@ export interface PluginRuntimeCatalog {
   configFor(pluginId: string, scopeId: string, actorIdentityId?: string | undefined): Promise<Record<string, unknown>>;
 }
 
-export interface PluginCoveredGroup {
-  scopeId: string;
-  groupId: string;
-  groupWid: string;
-  groupDisplayName?: string | undefined;
-  managementMode: 'OBSERVE' | 'ASSIST' | 'MANAGE';
-}
+export type { PluginCoveredGroup } from '../../../../packages/plugin-sdk/src/hook-plugin';
 
 export interface PluginEnabledScope {
   scopeId: string;

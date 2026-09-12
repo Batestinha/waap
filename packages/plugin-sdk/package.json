@@ -1,6 +1,6 @@
 {
   "name": "@wabs/plugin-sdk",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Portable contracts and helpers for WABP plugins.",
   "license": "MIT",
   "type": "commonjs",
@@ -75,6 +75,38 @@
     "./version": {
       "types": "./dist/version.d.ts",
       "default": "./dist/version.js"
+    },
+    "./participant-evidence": {
+      "types": "./dist/participant-evidence.d.ts",
+      "default": "./dist/participant-evidence.js"
+    },
+    "./transport": {
+      "types": "./dist/transport.d.ts",
+      "default": "./dist/transport.js"
+    },
+    "./actions": {
+      "types": "./dist/actions.d.ts",
+      "default": "./dist/actions.js"
+    },
+    "./identity": {
+      "types": "./dist/identity.d.ts",
+      "default": "./dist/identity.js"
+    },
+    "./message-actor": {
+      "types": "./dist/message-actor.d.ts",
+      "default": "./dist/message-actor.js"
+    },
+    "./group-lifecycle": {
+      "types": "./dist/group-lifecycle.d.ts",
+      "default": "./dist/group-lifecycle.js"
+    },
+    "./hooks": {
+      "types": "./dist/hooks.d.ts",
+      "default": "./dist/hooks.js"
+    },
+    "./hook-plugin": {
+      "types": "./dist/hook-plugin.d.ts",
+      "default": "./dist/hook-plugin.js"
     }
   },
   "typesVersions": {
@@ -123,6 +155,30 @@
       ],
       "version": [
         "dist/version.d.ts"
+      ],
+      "participant-evidence": [
+        "dist/participant-evidence.d.ts"
+      ],
+      "transport": [
+        "dist/transport.d.ts"
+      ],
+      "actions": [
+        "dist/actions.d.ts"
+      ],
+      "identity": [
+        "dist/identity.d.ts"
+      ],
+      "message-actor": [
+        "dist/message-actor.d.ts"
+      ],
+      "group-lifecycle": [
+        "dist/group-lifecycle.d.ts"
+      ],
+      "hooks": [
+        "dist/hooks.d.ts"
+      ],
+      "hook-plugin": [
+        "dist/hook-plugin.d.ts"
       ]
     }
   },

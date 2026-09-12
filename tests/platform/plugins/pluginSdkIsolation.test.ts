@@ -3,6 +3,8 @@ import { runInNewContext } from 'node:vm';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { isPluginServiceNotInvokedError, PluginServiceNotInvokedError } from '../../../src/platform/pluginRuntime/pluginServices';
+import type { HookPlugin } from '../../../packages/plugin-sdk/src/hook-plugin';
+import { MemoryPluginEphemeralStore } from '../../../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
 
 describe('independently bundled plugin SDK', () => {
   it('recognizes a pre-invocation failure across package copies without class identity', async () => {
@@ -33,9 +35,42 @@ describe('independently bundled plugin SDK', () => {
     expect(plugin.canonicalTimezone(' Europe/Lisbon ')).toBe('Europe/Lisbon');
     expect(plugin.scopeClockMetadataSchema.safeParse({ timezoneConfigPaths: ['__proto__.timezone'] }).success).toBe(false);
   });
+
+  it('bundles member-tag hooks with only their own source and the SDK, preserving inherited scope settings', async () => {
+    const bundled = await isolatedBundle(`export { default as plugin } from './src/plugins/official/community-permanent-member-tag';`, ['src/plugins/official/community-permanent-member-tag/']) as { plugin: HookPlugin };
+    const hooks = bundled.plugin.registerHooks({
+      pluginId: bundled.plugin.manifest.pluginId,
+      manifest: bundled.plugin.manifest,
+      ephemeralStore: new MemoryPluginEphemeralStore(bundled.plugin.manifest.pluginId),
+      enabledFor: async () => true,
+      configFor: async scopeId => scopeId === 'child-scope' ? { memberTag: 'Child customization' } : { memberTag: 'Parent customization' },
+      coveredGroupsForScope: async () => [
+        { scopeId: 'child-scope', groupId: 'child', groupWid: 'child@g.us', managementMode: 'MANAGE' },
+        { scopeId: 'parent-scope', groupId: 'parent', groupWid: 'parent@g.us', managementMode: 'MANAGE' }
+      ]
+    });
+    expect(await hooks?.onPluginJob?.({ pluginId: bundled.plugin.manifest.pluginId, scopeId: 'parent-scope', jobName: 'reconcile-covered-groups', payload: {}, runAt: new Date(), receivedAt: new Date() })).toEqual([
+      { type: 'group.setMemberTag', groupWid: 'child@g.us', tag: 'Child customization', reason: bundled.plugin.manifest.pluginId },
+      { type: 'group.setMemberTag', groupWid: 'parent@g.us', tag: 'Parent customization', reason: bundled.plugin.manifest.pluginId }
+    ]);
+  });
+
+  it('bundles address-book hooks without a host database or resolver implementation', async () => {
+    const bundled = await isolatedBundle(`export { default as plugin } from './src/plugins/official/address-book-sync';`, ['src/plugins/official/address-book-sync/']) as { plugin: HookPlugin };
+    const scopes: string[] = [];
+    const hooks = bundled.plugin.registerHooks({
+      pluginId: bundled.plugin.manifest.pluginId,
+      manifest: bundled.plugin.manifest,
+      ephemeralStore: new MemoryPluginEphemeralStore(bundled.plugin.manifest.pluginId),
+      enabledFor: async () => true,
+      configFor: async scopeId => { scopes.push(scopeId); return { enabled: false, suffix: 'Preserved customization' }; }
+    });
+    expect(await hooks?.onParticipantChange?.({ pluginId: bundled.plugin.manifest.pluginId, scopeId: 'own-scope', eventId: 'fixture-event', chatId: 'fixture@g.us', action: 'join', receivedAt: new Date(), affectedIdentities: [], botIdentityIds: [] })).toBeUndefined();
+    expect(scopes).toEqual(['own-scope']);
+  });
 });
 
-async function isolatedBundle(contents: string): Promise<unknown> {
+async function isolatedBundle(contents: string, ownPluginRoots: string[] = []): Promise<unknown> {
   const result = await build({
     stdin: { contents, resolveDir: process.cwd(), loader: 'ts' },
     bundle: true,
@@ -46,7 +81,7 @@ async function isolatedBundle(contents: string): Promise<unknown> {
     metafile: true
   });
   // An extracted helper must not pull in host configuration or implementation.
-  expect(Object.keys(result.metafile.inputs).filter((file) => file.replaceAll('\\', '/').startsWith('src/'))).toEqual([]);
+  expect(Object.keys(result.metafile.inputs).map(file => file.replaceAll('\\', '/')).filter(file => file.startsWith('src/') && !ownPluginRoots.some(root => file.startsWith(root)))).toEqual([]);
   const module = { exports: {} };
   runInNewContext(result.outputFiles[0]!.text, { module, exports: module.exports }, { timeout: 5_000 });
   return module.exports;

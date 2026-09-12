@@ -4,8 +4,8 @@
   "name": "Permanent Member Tag",
   "description": "Keeps the bot group member tag aligned with a configured scope value.",
   "kind": "managed_group",
-  "version": "0.1.0",
-  "coreApiRange": ">=0.2.0",
+  "version": "0.1.1",
+  "coreApiRange": "^0.3.0",
   "entrypoint": "index.js",
   "messageNamespace": "official.community-permanent-member-tag",
   "descriptionKey": "official.community-permanent-member-tag.description",
@@ -15,15 +15,30 @@
     "titleKey": "official.community-permanent-member-tag.help.feature.title",
     "summaryKey": "official.community-permanent-member-tag.help.feature.summary",
     "order": 90,
-    "aliases": ["member tag", "community tag"],
-    "topics": [{
-      "topicId": "sync-member-tag",
-      "titleKey": "official.community-permanent-member-tag.help.sync.title",
-      "summaryKey": "official.community-permanent-member-tag.help.sync.summary",
-      "instructionKeys": ["official.community-permanent-member-tag.help.sync.instruction"],
-      "keywords": ["tag", "label", "community", "bot"],
-      "availability": { "invocation": "either", "permission": "plugin.configure" }
-    }]
+    "aliases": [
+      "member tag",
+      "community tag"
+    ],
+    "topics": [
+      {
+        "topicId": "sync-member-tag",
+        "titleKey": "official.community-permanent-member-tag.help.sync.title",
+        "summaryKey": "official.community-permanent-member-tag.help.sync.summary",
+        "instructionKeys": [
+          "official.community-permanent-member-tag.help.sync.instruction"
+        ],
+        "keywords": [
+          "tag",
+          "label",
+          "community",
+          "bot"
+        ],
+        "availability": {
+          "invocation": "either",
+          "permission": "plugin.configure"
+        }
+      }
+    ]
   },
   "eventSubscriptions": [
     "participant.change",
