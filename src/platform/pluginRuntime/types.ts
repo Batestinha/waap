@@ -1,3 +1,5 @@
+import type { PluginCancellationRegistration } from '../../../packages/plugin-sdk/src/cancellations';
+export type { PluginCancellationRequest, PluginCancellationResult, PluginCancellationRegistration } from '../../../packages/plugin-sdk/src/cancellations';
 import type { PluginRuntimeHooks } from '../../../packages/plugin-sdk/src/hooks';
 import type { ScopeClock, ScopeClockContext } from '../governance/scopes/scopeClock';
 import type { Logger } from 'pino';
@@ -319,27 +321,6 @@ export interface PluginGroupDismantleResult {
   communityDeactivateFailed?: string | undefined;
   managementMarkedLeft: boolean;
   managementMarkLeftFailed?: string | undefined;
-}
-
-export interface PluginCancellationRequest {
-  message: NormalizedMessage;
-  actor: MessageActor;
-  actorIdentityId: string;
-  actorWid: string;
-  scopeIds: string[];
-  cancelledFlows: FlowSessionSnapshot[];
-}
-
-export interface PluginCancellationResult {
-  workflowId: string;
-  cancelled: boolean;
-  text?: string | undefined;
-  reason?: string | undefined;
-}
-
-export interface PluginCancellationRegistration {
-  workflowId: string;
-  cancel(input: PluginCancellationRequest): Promise<PluginCancellationResult | undefined> | PluginCancellationResult | undefined;
 }
 
 export interface BotPlugin {

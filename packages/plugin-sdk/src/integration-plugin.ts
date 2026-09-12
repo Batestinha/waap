@@ -1,0 +1,62 @@
+import type { PluginCommandContext, PluginDiagnosticLogger } from './command-plugin';
+import type { PluginStateContext } from './stateful-plugin';
+import { requirePluginStateContext } from './stateful-plugin';
+import type { ServicePluginContext } from './service-plugin';
+import type { PluginCoveredGroup } from './hook-plugin';
+import type { PluginRuntimeHooks } from './hooks';
+import type { PluginManifest } from './manifest';
+import type { PluginServiceRegistration } from './services';
+import type { PluginDataStore } from './data-store';
+import type { PluginMediaStore } from './media-store';
+import type { PluginJobContext } from './jobs';
+import type { PluginCancellationRegistration } from './cancellations';
+import type { StableIdentityAddressResolution } from './identity';
+import type { OutboundSendResult, SendTextOptions, SendMediaOptions, TransportFile } from './transport';
+import type { TranslateFn, ResolvedLocale } from './i18n';
+
+export interface PluginIdentityI18n {
+  translator(locale: string): TranslateFn;
+  translatorForIdentity(identityId: string, scopeId?: string): Promise<TranslateFn>;
+  resolveIdentityLocale(identityId: string, scopeId?: string): Promise<ResolvedLocale>;
+}
+
+export interface PluginEnabledScope { scopeId: string; kind: string; name: string }
+
+export interface IntegrationCommandContext<Configuration> extends PluginCommandContext, PluginStateContext, PluginJobContext {
+  config: Configuration;
+  i18n: PluginIdentityI18n;
+  mediaStore?: PluginMediaStore | undefined;
+  coveredGroupsForScope?: ((scopeId: string) => Promise<PluginCoveredGroup[]>) | undefined;
+}
+
+export interface IntegrationServiceContext<Configuration> extends ServicePluginContext {
+  config: Configuration;
+}
+
+export interface IntegrationRuntimeContext<Configuration> extends IntegrationServiceContext<Configuration> {
+  logger: PluginDiagnosticLogger;
+  dataStore: PluginDataStore;
+  i18n: PluginIdentityI18n;
+  mediaStore?: PluginMediaStore | undefined;
+  enqueuePluginJob?: PluginJobContext['enqueuePluginJob'] | undefined;
+  coveredGroupsForScope?(scopeId: string): Promise<PluginCoveredGroup[]>;
+  listEnabledScopes?(): Promise<PluginEnabledScope[]>;
+  currentMemberIdentityIdsForScope?(scopeId: string): Promise<string[]>;
+  resolveStableIdentityById?(identityId: string): Promise<StableIdentityAddressResolution>;
+  sendText?(chatId: string, text: string, options?: SendTextOptions): Promise<OutboundSendResult>;
+  sendMedia?(chatId: string, file: TransportFile, options?: SendMediaOptions): Promise<OutboundSendResult>;
+}
+
+export function requireIntegrationCommandContext<Configuration>(context: IntegrationCommandContext<Configuration>) {
+  const state = requirePluginStateContext(context);
+  if (!context.enqueuePluginJob) throw new Error('Plugin commands require host-bound job scheduling.');
+  return { ...state, config: context.config, enqueuePluginJob: context.enqueuePluginJob };
+}
+
+export interface IntegrationPlugin<Configuration> {
+  manifest: PluginManifest;
+  registerCommands?(context: IntegrationCommandContext<Configuration>): void | Promise<void>;
+  registerCancellations?(context: IntegrationCommandContext<Configuration>): PluginCancellationRegistration[] | void;
+  registerHooks?(context: IntegrationRuntimeContext<Configuration>): PluginRuntimeHooks | void;
+  registerServices?(context: IntegrationServiceContext<Configuration>): PluginServiceRegistration[] | void;
+}

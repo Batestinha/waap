@@ -1,12 +1,8 @@
 import type { NormalizedMessage } from '../transport/transportTypes';
 import type { MessageActor } from '../identity/messageActor';
 
-export type LocalePreferenceSubjectKind = 'GLOBAL' | 'SCOPE' | 'GROUP' | 'IDENTITY';
-
-export interface LanguagePackScope {
-  kind: LocalePreferenceSubjectKind;
-  subjectId: string;
-}
+import type { LanguagePackScope } from '../../../packages/plugin-sdk/src/i18n';
+export type { LocalePreferenceSubjectKind, LanguagePackScope, ResolvedLocale } from '../../../packages/plugin-sdk/src/i18n';
 
 import type { MessageCatalog } from '../../../packages/plugin-sdk/src/i18n';
 export type { MessageValue, MessageParams, MessageCatalog, TranslateFn } from '../../../packages/plugin-sdk/src/i18n';
@@ -30,11 +26,4 @@ export interface LocaleResolutionContext {
   message: NormalizedMessage;
   actor?: MessageActor | undefined;
   scopeId?: string | undefined;
-}
-
-export interface ResolvedLocale {
-  locale: string;
-  source: LocalePreferenceSubjectKind | 'DEFAULT';
-  subjectId?: string | undefined;
-  languagePackScopes: LanguagePackScope[];
 }

@@ -7,7 +7,8 @@ import type { I18nService } from '../../i18n';
 import type { MessageActor } from '../../identity/messageActor';
 import type { StableIdentityAddressResolution } from '../../identity/identityAddressService';
 import type { AppConfig } from '../../config/runtimeConfig';
-import type { BotJobQueue } from '../../jobs/queue';
+import { enqueuePluginJob, type BotJobQueue } from '../../jobs/queue';
+import type { PluginJobInput } from '../../../../packages/plugin-sdk/src/jobs';
 import type {
   CommunityGroupSuggestion,
   CommunityGroupSuggestionRejectionResult,
@@ -922,6 +923,7 @@ export class PluginEventDispatcher {
       ...(databases ? { databases } : {}),
       ...(this.deps.services ? { services: this.deps.services.forPlugin(pluginId) } : {}),
       queue: this.deps.queue,
+      enqueuePluginJob: (input: PluginJobInput) => enqueuePluginJob(this.deps.queue, { ...input, pluginId }),
       i18n: this.deps.i18n,
       ...(this.deps.flowEngine ? { flowEngine: this.deps.flowEngine } : {}),
       ...(this.deps.executeCommand ? { executeCommand: this.deps.executeCommand } : {}),

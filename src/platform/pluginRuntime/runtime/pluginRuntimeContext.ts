@@ -103,11 +103,8 @@ export interface PluginRuntimeCatalog {
 
 export type { PluginCoveredGroup } from '../../../../packages/plugin-sdk/src/hook-plugin';
 
-export interface PluginEnabledScope {
-  scopeId: string;
-  kind: string;
-  name: string;
-}
+export type { PluginEnabledScope } from '../../../../packages/plugin-sdk/src/integration-plugin';
+import type { PluginEnabledScope } from '../../../../packages/plugin-sdk/src/integration-plugin';
 
 export interface PluginRuntimeContext {
   clockFor?(scopeId: string, context?: ScopeClockContext): Promise<ScopeClock>;
@@ -122,6 +119,7 @@ export interface PluginRuntimeContext {
   databases?: PluginDatabaseRegistry | undefined;
   services?: PluginServiceCaller | undefined;
   queue: BotJobQueue;
+  enqueuePluginJob?(input: import('../../../../packages/plugin-sdk/src/jobs').PluginJobInput): Promise<void>;
   i18n: I18nService;
   flowEngine?: FlowEngine | undefined;
 

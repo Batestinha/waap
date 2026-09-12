@@ -1,6 +1,6 @@
 {
   "name": "@wabs/plugin-sdk",
-  "version": "0.3.5",
+  "version": "0.3.6",
   "description": "Portable contracts and helpers for WABP plugins.",
   "license": "MIT",
   "type": "commonjs",
@@ -183,6 +183,26 @@
     "./stateful-plugin": {
       "types": "./dist/stateful-plugin.d.ts",
       "default": "./dist/stateful-plugin.js"
+    },
+    "./client-credentials": {
+      "types": "./dist/client-credentials.d.ts",
+      "default": "./dist/client-credentials.js"
+    },
+    "./media-store": {
+      "types": "./dist/media-store.d.ts",
+      "default": "./dist/media-store.js"
+    },
+    "./jobs": {
+      "types": "./dist/jobs.d.ts",
+      "default": "./dist/jobs.js"
+    },
+    "./cancellations": {
+      "types": "./dist/cancellations.d.ts",
+      "default": "./dist/cancellations.js"
+    },
+    "./integration-plugin": {
+      "types": "./dist/integration-plugin.d.ts",
+      "default": "./dist/integration-plugin.js"
     }
   },
   "typesVersions": {
@@ -312,6 +332,21 @@
       ],
       "stateful-plugin": [
         "dist/stateful-plugin.d.ts"
+      ],
+      "client-credentials": [
+        "dist/client-credentials.d.ts"
+      ],
+      "media-store": [
+        "dist/media-store.d.ts"
+      ],
+      "jobs": [
+        "dist/jobs.d.ts"
+      ],
+      "cancellations": [
+        "dist/cancellations.d.ts"
+      ],
+      "integration-plugin": [
+        "dist/integration-plugin.d.ts"
       ]
     }
   },

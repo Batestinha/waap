@@ -10,8 +10,26 @@ import type { PluginScopeResolver } from '../../../src/platform/pluginRuntime/ru
 import type { BotPlugin } from '../../../src/platform/pluginRuntime/types';
 import type { NormalizedMessage } from '../../../src/platform/transport/transportTypes';
 import { identityAddressResolution } from '../../identityAddressTestDouble';
+import { enqueuePluginJob } from '../../../packages/plugin-sdk/src/jobs';
 
 describe('PluginEventDispatcher', () => {
+  it('binds queued plugin work to its owner and preserves the payload and deduplication key', async () => {
+    const dispatcher = dispatcherFor({
+      plugins: [plugin('owner.plugin', [], {})],
+      manager: managerMock({ enabled: { 'owner.plugin': true } }), actionExecutor: actionExecutorMock()
+    });
+    const context = dispatcher.runtimeContextForPlugin('owner.plugin');
+    await expect(enqueuePluginJob(context, { pluginId: 'other.plugin', jobName: 'fixture', payload: {} })).rejects.toThrow('matching host-bound');
+    expect(context.queue.add).not.toHaveBeenCalled();
+    await enqueuePluginJob(context, { pluginId: 'owner.plugin', jobName: 'fixture', scopeId: 'scope-1',
+      payload: { acceptedReceipt: 'receipt-1' }, delayMs: 7, dedupeKey: 'fixture:receipt-1' });
+    expect(context.queue.add).toHaveBeenCalledWith('plugin.job', { type: 'plugin.job', payload: {
+      pluginId: 'owner.plugin', jobName: 'fixture', scopeId: 'scope-1', payload: { acceptedReceipt: 'receipt-1' }
+    } }, expect.objectContaining({ delay: 7, jobId: 'fixture%3Areceipt-1' }));
+    await context.enqueuePluginJob?.({ pluginId: 'forged.plugin', jobName: 'fixture', payload: {} } as never);
+    expect(context.queue.add).toHaveBeenLastCalledWith('plugin.job', expect.objectContaining({ payload: expect.objectContaining({ pluginId: 'owner.plugin' }) }), expect.anything());
+  });
+
   it('exposes configured message deletion to plugin runtime contexts', async () => {
     const deleteMessage = vi.fn().mockResolvedValue(undefined);
     const dispatcher = dispatcherFor({
