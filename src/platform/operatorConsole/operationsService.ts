@@ -1,3 +1,4 @@
+import { scopeTimezoneSchema } from '../governance/scopes/scopeClock';
 import type { Dirent } from 'node:fs';
 import {
   readdir,
@@ -593,6 +594,11 @@ const actionSchemas = {
     scopeId: z.string().trim().min(1),
     confirm: z.boolean().optional()
   }),
+  scopeTimezone: z.object({
+    scopeId: z.string().trim().min(1),
+    timezone: scopeTimezoneSchema.nullable(),
+    runtimeBindingId: z.string().trim().min(1).optional()
+  }).strict(),
   scopeRename: z.object({
     scopeId: z.string().trim().min(1),
     name: z.string().trim().min(1),
@@ -1823,6 +1829,13 @@ export class OperatorConsoleOperationsService {
           }
           throw error;
         }
+      }
+      case 'scope.timezone': {
+        const input = actionSchemas.scopeTimezone.parse(body);
+        const context = await this.runtimeContextFromBody(input);
+        const result = await this.scopeManagerForRuntime(context).setTimezone(input.scopeId, input.timezone);
+        if (!result) throw httpError(404, `Unknown scope: ${input.scopeId}`);
+        return result;
       }
       case 'scope.rename': {
         const context = await this.runtimeContextFromBody(body);

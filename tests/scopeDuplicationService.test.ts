@@ -16,6 +16,15 @@ const DESTINATION_ID = 'scope-copy';
 const NOW = new Date('2026-07-27T12:00:00.000Z');
 
 describe('ScopeDuplicationService', () => {
+  it('copies configured timezone with language and leaves it inherited when language copying is disabled', async () => {
+    const source = { id: SOURCE_ID, whatsAppAccountId: ACCOUNT_ID, parentScopeId: null, kind: ScopeKind.SINGLE_GROUP, name: 'Source', timezone: 'Europe/Lisbon' };
+    for (const copyLanguage of [true, false]) {
+      const harness = createHarness({ source });
+      await harness.service.duplicate({ ...defaultInput(), copyLanguage }, defaultContext());
+      expect(harness.tx.scope.create.mock.calls[0]?.[0].data).toMatchObject({ timezone: copyLanguage ? 'Europe/Lisbon' : null });
+    }
+  });
+
   it('duplicates the default configuration categories without copying identity or runtime data', async () => {
     const harness = createHarness({
       pluginInstances: [
@@ -349,6 +358,7 @@ interface HarnessOptions {
 }
 
 interface ScopeFixture {
+  timezone?: string | null;
   id: string;
   whatsAppAccountId: string;
   parentScopeId: string | null;

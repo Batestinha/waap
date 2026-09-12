@@ -1,3 +1,4 @@
+import type { ScopeClock, ScopeClockContext } from '../../governance/scopes/scopeClock';
 import type { Logger } from 'pino';
 import type { AuditLogger } from '../../audit/auditLog';
 import type {
@@ -124,6 +125,7 @@ export interface PluginChatArchiveExportInput {
 }
 
 export interface PluginRuntimeContext {
+  clockFor?(scopeId: string, context?: ScopeClockContext): Promise<ScopeClock>;
   pluginId: string;
   manifest: PluginManifest;
   config: AppConfig;

@@ -30,6 +30,7 @@ export interface SchemaEnumOption {
 }
 
 export interface ControlSchemaMetadata {
+  nullable?: boolean | undefined;
   type: 'string' | 'number' | 'boolean' | 'array' | 'object' | 'enum' | 'secret';
   enum?: SchemaEnumOption[] | undefined;
   format?: 'url' | 'path' | 'phone' | 'json' | 'token' | 'timezone' | undefined;

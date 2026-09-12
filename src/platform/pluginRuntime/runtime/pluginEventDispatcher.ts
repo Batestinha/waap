@@ -1,3 +1,5 @@
+import type { ScopeClockContext } from '../../governance/scopes/scopeClock';
+import { withScopeClockContext } from '../../governance/scopes/scopeClockContext';
 import type { Logger } from 'pino';
 import type { AuditLogger } from '../../audit/auditLog';
 import type { ChatArchiveExportDocument, ChatArchiveExportDocumentSet, ChatArchivePolicy } from '../../chatArchive';
@@ -755,7 +757,8 @@ export class PluginEventDispatcher {
     }
     const dispatchConfigs = await this.deps.pluginManager.resolveDispatchConfigs({
       pluginIds: candidatePlugins.map((plugin) => plugin.manifest.pluginId),
-      scopeIds: input.scopes.map((scope) => scope.scopeId)
+      scopeIds: input.scopes.map((scope) => scope.scopeId),
+      clockContexts: new Map(input.scopes.map((scope) => [scope.scopeId, { scopeId: scope.scopeId, groupWid: scope.groupWid }]))
     });
       for (const scope of input.scopes) {
       for (const plugin of candidatePlugins) {
@@ -781,14 +784,15 @@ export class PluginEventDispatcher {
           if (configResolution?.kind === 'invalid-config') {
             throw configResolution.error;
           }
-          const invokeHook = async () => hook(input.buildEvent(plugin, scope) as never);
+          const clockContext = { scopeId: scope.scopeId, groupWid: scope.groupWid };
+          const invokeHook = async () => withScopeClockContext(clockContext, () => hook(input.buildEvent(plugin, scope) as never));
           const hookResult = installedJobDispatch
             && input.targetJobName
             && this.deps.services?.runWithInstalledJob
             ? await this.deps.services.runWithInstalledJob(pluginId, input.targetJobName, invokeHook)
             : await invokeHook();
           const actions = normalizeActions(hookResult);
-          await this.deps.actionExecutor.executeMany({
+          await withScopeClockContext(clockContext, () => this.deps.actionExecutor.executeMany({
             pluginId,
             manifest: plugin.manifest,
             scopeId: scope.scopeId,
@@ -798,7 +802,7 @@ export class PluginEventDispatcher {
             ...(scope.managementMode ? { managementMode: scope.managementMode } : {}),
             ...(input.sourceMessage ? { sourceMessage: input.sourceMessage } : {}),
             actions
-          });
+          }));
         } catch (error) {
           this.deps.logger.error({ error, pluginId, hook: input.hookName }, 'Plugin hook failed');
           await this.deps.audit.record({
@@ -934,6 +938,7 @@ export class PluginEventDispatcher {
       ...(this.deps.sendMedia ? { sendMedia: this.deps.sendMedia } : {}),
       ...(this.deps.deleteMessage ? { deleteMessage: this.deps.deleteMessage } : {}),
       ...(this.deps.setGroupSubject ? { setGroupSubject: this.deps.setGroupSubject } : {}),
+      clockFor: (scopeId: string, context?: ScopeClockContext) => this.deps.pluginManager.clockFor(scopeId, context),
       configFor: async (scopeId: string, actorIdentityId?: string | undefined) =>
         (await this.deps.pluginManager.resolveConfig(pluginId, scopeId, actorIdentityId)).config,
       enabledFor: (scopeId: string) => this.deps.pluginManager.isEnabled(pluginId, scopeId),

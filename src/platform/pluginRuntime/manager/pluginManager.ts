@@ -1,3 +1,5 @@
+import { currentScopeClockContext } from '../../governance/scopes/scopeClockContext';
+import { ScopeClockService, bindScopeClockDefaults, type ScopeClockContext, type GroupTimezoneResolver } from '../../governance/scopes/scopeClock';
 import {
   rm,
   stat
@@ -266,6 +268,22 @@ export interface PluginReloadResult {
 }
 
 export class PluginManager {
+  private groupTimezoneResolver?: GroupTimezoneResolver;
+
+  setGroupTimezoneResolver(resolver: GroupTimezoneResolver): void { this.groupTimezoneResolver = resolver; }
+
+  clockFor(scopeId: string, context: ScopeClockContext = currentScopeClockContext(scopeId)) {
+    return new ScopeClockService(this.db, this.whatsAppAccountId, this.groupTimezoneResolver).clockFor(scopeId, context);
+  }
+
+  private async resolvedConfig(manifest: PluginManifest, scopeId: string, merged: Record<string, unknown>, clockContext?: ScopeClockContext): Promise<Record<string, unknown>> {
+    const paths = manifest.scopeClock?.timezoneConfigPaths;
+    const config = paths?.length
+      ? bindScopeClockDefaults(merged, manifest.scopeClock!, (await this.clockFor(scopeId, clockContext)).timezone)
+      : merged;
+    return manifest.configSchema.parse(config);
+  }
+
   private readonly manifests: readonly PluginManifest[];
   private readonly runtimePluginSources: Map<string, PluginRuntimeSource>;
   private readonly identityAddresses: IdentityAddressService;
@@ -402,6 +420,7 @@ export class PluginManager {
   }
 
   async resolveDispatchConfigs(input: {
+    clockContexts?: Map<string, ScopeClockContext>;
     pluginIds: string[];
     scopeIds: string[];
   }): Promise<Map<string, Map<string, PluginDispatchConfigResolution>>> {
@@ -476,7 +495,7 @@ export class PluginManager {
             kind: 'enabled',
             pluginId,
             scopeId,
-            config: manifest.configSchema.parse(merged),
+            config: await this.resolvedConfig(manifest, scopeId, merged, input.clockContexts?.get(scopeId)),
             sources
           });
         } catch (error) {
@@ -1293,7 +1312,7 @@ export class PluginManager {
     }
 
     return {
-      config: manifest.configSchema.parse(merged),
+      config: await this.resolvedConfig(manifest, scopeId, merged),
       sources
     };
   }
@@ -2952,7 +2971,8 @@ function packageManifestFromRuntime(manifest: PluginManifest): PluginPackageMani
     ownedData: manifest.ownedData ?? [],
     ...(manifest.assistant ? { assistant: manifest.assistant } : {}),
     ...(manifest.help ? { help: manifest.help } : {}),
-    ...(manifest.dataVersion ? { dataVersion: manifest.dataVersion } : {})
+    ...(manifest.dataVersion ? { dataVersion: manifest.dataVersion } : {}),
+    ...(manifest.scopeClock ? { scopeClock: manifest.scopeClock } : {})
   });
 }
 
@@ -3017,6 +3037,7 @@ function storedManifestFromRuntime(manifest: PluginManifest): Record<string, unk
     databases: manifest.databases ?? [],
     ownedData: manifest.ownedData ?? [],
     dataVersion: manifest.dataVersion,
+    scopeClock: manifest.scopeClock,
     assistant: manifest.assistant,
     help: manifest.help
   };

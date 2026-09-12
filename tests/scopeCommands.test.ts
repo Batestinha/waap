@@ -274,6 +274,7 @@ describe('scope inspection commands', () => {
 function scopeRouter(records: unknown[]): CommandRouter {
   const manager = new ScopeManager({
     scope: {
+      findFirst: vi.fn(async ({ where }: { where: { id: string; whatsAppAccountId: string } }) => records.find((row) => { const scope = row as { id: string; whatsAppAccountId: string }; return scope.id === where.id && scope.whatsAppAccountId === where.whatsAppAccountId; }) ?? null),
       findMany: vi.fn(async (args?: { where?: { id?: string } }) =>
         args?.where?.id ? records.filter((record) => (record as { id: string }).id === args.where?.id) : records
       ),
@@ -331,6 +332,8 @@ function scopeRecord(input: {
   const groups = (input.groups ?? []).map((group) => ({ group }));
   return {
     id: input.id,
+    whatsAppAccountId: 'vitest-account',
+    timezone: null,
     kind: input.kind,
     name: input.name,
     parentScopeId: input.parentScopeId ?? null,

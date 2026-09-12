@@ -143,6 +143,7 @@ export class ScopeDuplicationService {
         select: {
           id: true,
           parentScopeId: true,
+          timezone: true,
           kind: true
         }
       });
@@ -165,6 +166,7 @@ export class ScopeDuplicationService {
         data: {
           whatsAppAccountId: this.whatsAppAccountId,
           parentScopeId: transactionSource.parentScopeId,
+          timezone: input.copyLanguage ? transactionSource.timezone : null,
           kind: transactionSource.kind,
           name: input.name,
           createdByIdentityId: transactionActor.id
@@ -173,6 +175,7 @@ export class ScopeDuplicationService {
           id: true,
           whatsAppAccountId: true,
           parentScopeId: true,
+          timezone: true,
           kind: true,
           name: true
         }

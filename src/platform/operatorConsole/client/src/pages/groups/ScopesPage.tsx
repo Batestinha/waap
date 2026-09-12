@@ -1,3 +1,4 @@
+import { TimezoneInput } from '../../components/TimezoneInput';
 import type { Key, ReactElement } from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, App, Button, Card, Checkbox, Drawer, Empty, Form, Input, InputNumber, List, Select, Space, Tabs, Tag, Tree, Typography } from 'antd';
@@ -410,7 +411,7 @@ function DuplicateScopeDrawer(props: {
           <Checkbox>Plugin enablement and scope configuration</Checkbox>
         </Form.Item>
         <Form.Item name="copyLanguage" valuePropName="checked">
-          <Checkbox>Language-pack installations and locale preference</Checkbox>
+          <Checkbox>Language-pack installations, locale and timezone</Checkbox>
         </Form.Item>
         <Form.Item name="copyArchivePolicy" valuePropName="checked">
           <Checkbox>Scope-specific archive policy and explicit enrollment</Checkbox>
@@ -1293,6 +1294,35 @@ async function saveScopeRole(input: { runAction: ReturnType<typeof useOperatorAc
   }
 }
 
+function ScopeTimezoneSetting(props: { scope: JsonRecord; runAction: ReturnType<typeof useOperatorActionRunner>['runAction'] }): ReactElement {
+  const [value, setValue] = useState<string | null>(stringValue(props.scope.configuredTimezone ?? props.scope.timezone) || null);
+  const [resolution, setResolution] = useState(props.scope);
+  const [saving, setSaving] = useState(false);
+  const source = asRecord(resolution.timezoneSource);
+  return <Space direction="vertical">
+    <Typography.Text>Scope timezone</Typography.Text>
+    <TimezoneInput value={value} disabled={saving} loading={saving} onChange={(timezone) => {
+      const previous = value;
+      setValue(timezone);
+      setSaving(true);
+      void props.runAction<JsonRecord>({
+        actionId: 'scope.timezone',
+        body: { scopeId: stringValue(props.scope.id), timezone },
+        refreshOnSuccess: false,
+        successMessage: 'Scope timezone saved.'
+      }).then((result) => {
+        if (result) setResolution(result);
+        else setValue(previous);
+      }).finally(() => setSaving(false));
+    }} />
+    <Typography.Text type="secondary">
+      Effective timezone: {stringValue(resolution.effectiveTimezone) || 'UTC'}
+      {source.kind === 'ancestor' ? ' (inherited)' : source.kind === 'default' ? ' (platform default)' : ''}.
+      Clear the selection to inherit. Existing deadlines stay fixed.
+    </Typography.Text>
+  </Space>;
+}
+
 function ScopeLanguagePanel(props: { scope: JsonRecord; languageData: JsonRecord; runAction: ReturnType<typeof useOperatorActionRunner>['runAction'] }): ReactElement {
   const scopeId = stringValue(props.scope.id);
   const choices = languageChoices(props.languageData);
@@ -1307,6 +1337,7 @@ function ScopeLanguagePanel(props: { scope: JsonRecord; languageData: JsonRecord
         options={choices.map((choice) => ({ value: choice.locale, label: choice.label }))}
         onChange={(locale) => void props.runAction({ actionId: 'language.set', body: { subjectKind: 'SCOPE', subjectId: scopeId, locale }, confirm: true, successMessage: 'Scope language saved.' })}
       />
+      <ScopeTimezoneSetting key={scopeId} scope={props.scope} runAction={props.runAction} />
       <ResourceList
         rows={sourcePacks}
         preferredColumns={['displayName', 'locale', 'packId', 'version', 'valid', 'relativePath']}

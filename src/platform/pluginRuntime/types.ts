@@ -1,3 +1,4 @@
+import type { ScopeClock, ScopeClockContext } from '../governance/scopes/scopeClock';
 import type { Logger } from 'pino';
 import type { AuditLogger } from '../audit/auditLog';
 import type { ChatArchivePolicy, ChatArchiveReplayResult } from '../chatArchive';
@@ -55,6 +56,7 @@ import type {
 } from './runtime/pluginRuntimeContext';
 
 export interface PluginCommandContext {
+  clockFor?(scopeId: string, context?: ScopeClockContext): Promise<ScopeClock>;
   router: CommandRouter;
   permissions: PermissionManager;
   config: AppConfig;
@@ -191,6 +193,7 @@ export interface PluginCommandContext {
 export type PluginOperationContext = Omit<PluginCommandContext, 'router' | 'permissions'>;
 
 export interface PluginServiceRegistrationContext {
+  clockFor?(scopeId: string, context?: ScopeClockContext): Promise<ScopeClock>;
   flowEngine?: FlowEngine | undefined;
   pluginId: string;
   manifest: PluginManifest;
@@ -339,6 +342,12 @@ export interface PluginCancellationRegistration {
 
 export interface BotPlugin {
   manifest: PluginManifest;
+  /** Read the explicit resource clock for this group, using only this plugin's account database. */
+  resolveGroupTimezone?(context: {
+    scopeId: string;
+    groupWid: string;
+    databases?: PluginDatabaseRegistry | undefined;
+  }): { timezone: string; resourceId: string } | undefined | Promise<{ timezone: string; resourceId: string } | undefined>;
   registerCommands?(context: PluginCommandContext): void | Promise<void>;
   registerCancellations?(context: PluginCommandContext): PluginCancellationRegistration[] | void;
   registerHooks?(context: PluginRuntimeContext): PluginRuntimeHooks | void;

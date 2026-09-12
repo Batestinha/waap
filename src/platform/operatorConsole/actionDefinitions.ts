@@ -434,6 +434,26 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
     confirmation: { required: true }
   }),
   action({
+    id: 'scope.timezone',
+    title: 'Set scope timezone',
+    description: 'Set an IANA timezone, or clear it to inherit from the nearest configured ancestor and then UTC.',
+    domain: 'scopes',
+    commands: [],
+    mutation: 'durable',
+    dangerous: false,
+    permission: 'group.scope.manage',
+    runtime: 'operator-console',
+    status: 'implemented',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        runtimeBindingId: { type: 'string', required: true },
+        scopeId: { type: 'string', required: true },
+        timezone: { type: 'string', nullable: true }
+      }
+    }
+  }),
+  action({
     id: 'scope.rename',
     title: 'Rename scope',
     description: 'Update the display name for a selected non-GLOBAL scope.',

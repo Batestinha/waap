@@ -1,3 +1,4 @@
+import { withScopeClockContext } from '../../platform/governance/scopes/scopeClockContext';
 import type { ParsedCommand } from './commandParser';
 import type { NormalizedMessage, TransportAdapter } from '../../platform/transport/transportTypes';
 import { logger } from '../../platform/logging/logger';
@@ -290,7 +291,7 @@ export class CommandRouter {
     throwIfAborted(context.signal);
     let result: CommandResult;
     try {
-      result = await registration.handler({
+      result = await withScopeClockContext({ scopeId: effectiveScopeId, groupWid: decision.groupWid }, () => registration.handler({
         ...actorContext,
         ...(effectiveScopeId ? { scopeId: effectiveScopeId } : {}),
         ...(decision.groupId ? { groupId: decision.groupId } : {}),
@@ -298,7 +299,7 @@ export class CommandRouter {
         ...(decision.managementMode ? { managementMode: decision.managementMode } : {}),
         targets: decision.targets ?? {},
         remainingArgs: decision.remainingArgs ?? context.command.args
-      });
+      }));
     } catch (error) {
       if (isAssistantCancellation(error)) {
         throw error;

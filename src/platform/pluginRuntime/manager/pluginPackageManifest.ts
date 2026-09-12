@@ -1,3 +1,4 @@
+import { scopeClockMetadataSchema } from '../../governance/scopes/scopeClock';
 import { constants as fsConstants } from 'node:fs';
 import { access, lstat, readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
@@ -269,6 +270,7 @@ export const pluginPackageManifestSchema = z.object({
   databases: z.array(pluginDatabaseManifestSchema).default([]),
   ownedData: z.array(pluginOwnedDataDeclarationSchema).default([]),
   dataVersion: z.string().min(1).optional(),
+  scopeClock: scopeClockMetadataSchema.optional(),
   assistant: pluginAssistantMetadataSchema.optional(),
   help: pluginHelpMetadataSchema.optional(),
   operatorConsole: pluginOperatorConsoleMetadataSchema.default({
@@ -464,6 +466,7 @@ export function packageManifestToStoredManifest(packageManifest: PluginPackageMa
     databases: packageManifest.databases,
     ownedData: packageManifest.ownedData,
     dataVersion: packageManifest.dataVersion,
+    scopeClock: packageManifest.scopeClock,
     assistant: packageManifest.assistant,
     help: packageManifest.help,
     operatorConsole: packageManifest.operatorConsole
@@ -515,6 +518,7 @@ export function assertRuntimeManifestMatchesPackage(
   compareJson('databases', runtimeManifest.databases ?? [], packageManifest.databases);
   compareJson('ownedData', runtimeManifest.ownedData ?? [], packageManifest.ownedData);
   compareField('dataVersion', runtimeManifest.dataVersion ?? '', packageManifest.dataVersion ?? '');
+  compareJson('scopeClock', runtimeManifest.scopeClock ?? null, packageManifest.scopeClock ?? null);
   compareJson('assistant', runtimeManifest.assistant ?? null, packageManifest.assistant ?? null);
   compareJson('help', runtimeManifest.help ?? null, packageManifest.help ?? null);
 }

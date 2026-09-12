@@ -9,6 +9,8 @@ export interface OperatorActionRunOptions<T = unknown> {
   confirmTitle?: string;
   confirmContent?: string;
   successMessage?: string;
+  /** Autosave updates the local draft without reloading or remounting the editor. */
+  refreshOnSuccess?: boolean;
   onSuccess?: (result: T) => void;
   validateResult?: (result: T) => string | null | undefined;
 }
@@ -34,7 +36,7 @@ export function useOperatorActionRunner(defaultOnSuccess?: () => void, runtimeBi
         setResult(payload);
         message.success(options.successMessage ?? 'Action completed.');
         options.onSuccess?.(payload);
-        defaultOnSuccess?.();
+        if (options.refreshOnSuccess !== false) defaultOnSuccess?.();
         return payload;
       } catch (error) {
         const text = errorMessage(error);

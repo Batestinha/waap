@@ -1,3 +1,4 @@
+import { scopeClockMetadataSchema } from '../../governance/scopes/scopeClock';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
@@ -42,6 +43,7 @@ export const registryPluginVersionSchema = z.object({
   version: semverSchema,
   coreApiRange: semverRangeSchema,
   dataVersion: z.string().min(1).optional(),
+  scopeClock: scopeClockMetadataSchema.optional(),
   source: registrySourceSchema,
   checksumSha256: z.string().regex(/^[a-f0-9]{64}$/i).optional(),
   signature: pluginSignatureSchema.optional(),

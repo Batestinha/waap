@@ -113,7 +113,8 @@ describe('PluginEventDispatcher', () => {
     expect(actionExecutor.executeMany.mock.calls[0]?.[0]).not.toHaveProperty('deliveryClass');
     expect(manager.resolveDispatchConfigs).toHaveBeenCalledWith({
       pluginIds: ['owner.plugin'],
-      scopeIds: ['scope-1']
+      scopeIds: ['scope-1'],
+      clockContexts: new Map([['scope-1', { scopeId: 'scope-1', groupWid: 'group@g.us' }]])
     });
   });
 
@@ -153,7 +154,8 @@ describe('PluginEventDispatcher', () => {
     }));
     expect(manager.resolveDispatchConfigs).toHaveBeenCalledWith({
       pluginIds: ['direct.plugin'],
-      scopeIds: ['direct:installation-1']
+      scopeIds: ['direct:installation-1'],
+      clockContexts: new Map([['direct:installation-1', { scopeId: 'direct:installation-1', groupWid: undefined }]])
     });
   });
 
@@ -385,7 +387,8 @@ describe('PluginEventDispatcher', () => {
     }));
     expect(manager.resolveDispatchConfigs).toHaveBeenCalledWith({
       pluginIds: ['enabled.plugin', 'disabled.plugin'],
-      scopeIds: ['scope-1']
+      scopeIds: ['scope-1'],
+      clockContexts: new Map([['scope-1', { scopeId: 'scope-1', groupWid: 'group@g.us' }]])
     });
     expect(manager.isEnabled).not.toHaveBeenCalled();
     expect(manager.resolveConfig).not.toHaveBeenCalled();

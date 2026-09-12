@@ -1,3 +1,5 @@
+import type { ScopeClockContext } from '../../platform/governance/scopes/scopeClock';
+import { createPluginGroupTimezoneResolver } from '../../platform/pluginRuntime/runtime/pluginGroupTimezones';
 import { basename, extname } from 'node:path';
 import { z } from 'zod';
 import {
@@ -660,10 +662,13 @@ async function main(): Promise<void> {
     return projectAssistantHelpSnapshot(catalog);
   };
   const pluginDatabaseRegistries = new Set<ReturnType<typeof createPluginDatabaseRegistry>>();
+  const pluginDatabaseRegistryById = new Map<string, ReturnType<typeof createPluginDatabaseRegistry>>();
   const databaseRegistryFor = (plugin: (typeof loadedPlugins)[number]) => {
     if ((plugin.manifest.databases ?? []).length === 0) {
       return undefined;
     }
+    const existing = pluginDatabaseRegistryById.get(plugin.manifest.pluginId);
+    if (existing) return existing;
     const registry = createPluginDatabaseRegistry({
         rootDir: config.PLUGIN_DATABASE_DIR,
         whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID,
@@ -672,8 +677,14 @@ async function main(): Promise<void> {
         logger
       });
     pluginDatabaseRegistries.add(registry);
+    pluginDatabaseRegistryById.set(plugin.manifest.pluginId, registry);
     return registry;
   };
+  pluginManager.setGroupTimezoneResolver(createPluginGroupTimezoneResolver({
+    plugins: loadedPlugins,
+    isEnabled: (pluginId, scopeId) => pluginManager.isEnabled(pluginId, scopeId),
+    databasesFor: databaseRegistryFor
+  }));
   const pluginServiceRegistry = new PluginServiceRegistry({
     pluginManager,
     identityAddresses,
@@ -2373,6 +2384,7 @@ async function main(): Promise<void> {
       mediaStore: pluginMediaStore.forPlugin(pluginId),
       ...(databases ? { databases } : {}),
       services: pluginServiceRegistry.forPlugin(pluginId),
+      clockFor: (scopeId: string, context?: ScopeClockContext) => pluginManager.clockFor(scopeId, context),
       configFor: async (scopeId: string, actorIdentityId?: string | undefined) => (await pluginManager.resolveConfig(pluginId, scopeId, actorIdentityId)).config,
       enabledFor: (scopeId: string) => pluginManager.isEnabled(pluginId, scopeId),
       catalog: {
@@ -2484,6 +2496,7 @@ async function main(): Promise<void> {
       services: pluginServiceRegistry.forPlugin(pluginId),
       queue,
       i18n,
+      clockFor: (scopeId: string, context?: ScopeClockContext) => pluginManager.clockFor(scopeId, context),
       configFor: async (scopeId: string, actorIdentityId?: string | undefined) =>
         (await pluginManager.resolveConfig(pluginId, scopeId, actorIdentityId)).config,
       enabledFor: (scopeId: string) => pluginManager.isEnabled(pluginId, scopeId),

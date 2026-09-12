@@ -1,3 +1,4 @@
+import { ScopeClockService, ScopeClockResolutionError, scopeTimezoneSchema, type ScopeTimezoneResolution } from './scopeClock';
 import { LocalePreferenceSubjectKind, Prisma, ScopeKind, type EnrollmentStatus, type ManagementMode, type PrismaClient } from '@prisma/client';
 import type { ChatArchivePolicy } from '../../chatArchive';
 import { CHAT_ARCHIVE_POLICY_SETTING_KEY } from '../../config/configModel';
@@ -229,6 +230,11 @@ export interface ScopeChildSummary {
 }
 
 export interface ScopeSummary {
+  timezoneError?: string | undefined;
+  timezone?: string | null | undefined;
+  configuredTimezone?: string | null | undefined;
+  effectiveTimezone?: string | undefined;
+  timezoneSource?: ScopeTimezoneResolution['timezoneSource'] | undefined;
   id: string;
   kind: ScopeKind;
   name: string;
@@ -486,7 +492,29 @@ export class ScopeManager {
 
   async listScopes(): Promise<ScopeSummary[]> {
     const scopes = await this.loadScopes();
-    return sortScopes(scopes.map(toSummary));
+    return Promise.all(sortScopes(scopes.map(toSummary)).map(async (scope) => ({ ...scope, ...await this.timezoneMetadata(scope.id) })));
+  }
+
+  private clock() { return new ScopeClockService(this.db, this.whatsAppAccountId); }
+
+  private async timezoneMetadata(scopeId: string): Promise<ScopeTimezoneResolution | { timezoneError: string }> {
+    try { return await this.clock().resolve(scopeId); }
+    catch (error) {
+      // Keep damaged hierarchies inspectable while clock-dependent actions fail closed.
+      if (error instanceof ScopeClockResolutionError) return { timezoneError: error.message };
+      throw error;
+    }
+  }
+
+
+  async setTimezone(scopeId: string, value: string | null): Promise<ScopeTimezoneResolution | null> {
+    const timezone = value === null ? null : scopeTimezoneSchema.parse(value);
+    const updated = await this.db.scope.updateMany({
+      where: { id: scopeId, whatsAppAccountId: this.whatsAppAccountId },
+      data: { timezone }
+    });
+    if (updated.count !== 1) return null;
+    return this.clock().resolve(scopeId);
   }
 
   async getScope(scopeId: string): Promise<ScopeDetail | null> {
@@ -499,6 +527,7 @@ export class ScopeManager {
     }
     return {
       ...toSummary(scope),
+      ...await this.timezoneMetadata(scope.id),
       children: [...scope.children].sort(compareScopeLike).map((child) => ({
         id: child.id,
         kind: child.kind,
@@ -664,20 +693,20 @@ export class ScopeManager {
     const localePreferencesByScope = groupBy(localePreferences, (row) => row.subjectId);
     const actionRateLimitsByScope = groupBy(actionRateLimits, (row) => row.scopeId ?? '');
 
-    return sortScopes(scopes.map(toSummary)).map((summary) => {
+    return Promise.all(sortScopes(scopes.map(toSummary)).map(async (summary) => {
       const scope = scopes.find((candidate) => candidate.id === summary.id)!;
-      return toDump(
+      return { ...toDump(
         scope,
         pluginDataByScope.get(scope.id) ?? [],
         languagePacksByScope.get(scope.id) ?? [],
         localePreferencesByScope.get(scope.id) ?? [],
         actionRateLimitsByScope.get(scope.id) ?? []
-      );
-    });
+      ), ...await this.timezoneMetadata(scope.id) };
+    }));
   }
 
   async buildTree(rootScopeId?: string | undefined): Promise<ScopeTree | null> {
-    const scopes = sortScopes((await this.loadScopes()).map(toSummary));
+    const scopes = await this.listScopes();
     const byId = new Map(scopes.map((scope) => [scope.id, scope]));
     if (rootScopeId && !byId.has(rootScopeId)) {
       return null;
@@ -1014,6 +1043,8 @@ function toSummary(scope: ScopeRecord): ScopeSummary {
     id: scope.id,
     kind: scope.kind,
     name: scope.name,
+    timezone: scope.timezone ?? null,
+    configuredTimezone: scope.timezone ?? null,
     parentScopeId: scope.parentScopeId ?? undefined,
     parentName: scope.parent?.name,
     groupCount: scope._count.groups,

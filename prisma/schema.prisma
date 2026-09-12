@@ -644,6 +644,7 @@ model OtpToken {
 }
 
 model Scope {
+  timezone               String?
   id                      String                   @id @default(cuid())
   whatsAppAccountId       String
   parentScopeId           String?

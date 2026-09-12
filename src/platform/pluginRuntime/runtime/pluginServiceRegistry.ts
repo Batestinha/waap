@@ -1,3 +1,4 @@
+import { currentScopeClockContext, withScopeClockContext } from '../../governance/scopes/scopeClockContext';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { Logger } from 'pino';
 import type { AuditLogger } from '../../audit/auditLog';
@@ -184,10 +185,13 @@ export class PluginServiceRegistry implements PluginServiceRegistryProvider {
       const output = await this.withCancellation(
         () => {
           handlerEntered = true;
-          return record.method.handler(parsedInput, {
+          return withScopeClockContext({
+            ...(context.groupWid ? { groupWid: context.groupWid } : currentScopeClockContext(context.scopeId)),
+            scopeId: context.scopeId
+          }, () => record.method.handler(parsedInput, {
             ...context,
             signal: cancellation.signal
-          });
+          }));
         },
         cancellation
       );
