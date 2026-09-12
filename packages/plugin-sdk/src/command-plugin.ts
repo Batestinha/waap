@@ -18,9 +18,9 @@ export interface PluginCommandContext {
   clockFor?(scopeId: string, context?: ScopeClockContext): Promise<ScopeClock>;
 }
 
-export interface CommandPlugin {
+export interface CommandPlugin<C extends PluginCommandContext = PluginCommandContext, S extends ServicePluginContext = ServicePluginContext> {
   manifest: PluginManifest;
-  registerCommands?(context: PluginCommandContext): void | Promise<void>;
-  registerAssistantTools?(context: PluginCommandContext): AssistantTool[] | void;
-  registerServices?(context: ServicePluginContext): PluginServiceRegistration[] | void;
+  registerCommands?(context: C): void | Promise<void>;
+  registerAssistantTools?(context: C): AssistantTool[] | void;
+  registerServices?(context: S): PluginServiceRegistration[] | void;
 }

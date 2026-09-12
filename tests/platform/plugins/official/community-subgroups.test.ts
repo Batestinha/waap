@@ -1,3 +1,4 @@
+import type { PluginCommandContext as HostPluginCommandContext, PluginServiceRegistrationContext as HostPluginServiceContext } from '../../../../src/platform/pluginRuntime/types';
 import { describe, expect, it, vi } from 'vitest';
 import { PollSelectionRule } from '@prisma/client';
 import type { FlowDefinition } from '../../../../src/adminBot/flows/flowTypes';
@@ -389,7 +390,7 @@ describe('official.community-subgroups', () => {
         intendedParentCommunityJid: input.parentCommunityWid
       }
     }));
-    const services = communitySubgroupsPlugin.registerServices?.({
+    const serviceContext: HostPluginServiceContext = {
       pluginId: communitySubgroupsPlugin.manifest.pluginId,
       manifest: communitySubgroupsPlugin.manifest,
       config: {} as never,
@@ -416,7 +417,8 @@ describe('official.community-subgroups', () => {
           createManagedCommunitySubgroupCandidate
         } as never
       }
-    });
+     };
+    const services = communitySubgroupsPlugin.registerServices?.(serviceContext);
     const method = services?.[0]?.methods[0];
     if (!method) {
       throw new Error('Expected subgroup creation service method.');
@@ -460,7 +462,7 @@ describe('official.community-subgroups', () => {
       },
       participantCount: input.participantWids.length
     }));
-    const services = communitySubgroupsPlugin.registerServices?.({
+    const serviceContext: HostPluginServiceContext = {
       pluginId: communitySubgroupsPlugin.manifest.pluginId,
       manifest: communitySubgroupsPlugin.manifest,
       config: {} as never,
@@ -487,7 +489,8 @@ describe('official.community-subgroups', () => {
           completeManagedCommunitySubgroup
         } as never
       }
-    });
+     };
+    const services = communitySubgroupsPlugin.registerServices?.(serviceContext);
     const method = services?.[0]?.methods.find(({ name }) => name === COMMUNITY_SUBGROUPS_COMPLETE_METHOD);
     if (!method) {
       throw new Error('Expected subgroup resume service method.');
@@ -607,7 +610,7 @@ function createHarness(input: {
   const createSubgroupServiceCall = input.createSubgroupServiceCall ?? vi.fn();
   const eventOwnershipServiceCall = input.eventOwnershipServiceCall ?? vi.fn(async () => ({ kind: 'unowned' as const }));
   const eventsEnabledFor = vi.fn(async () => input.eventsPluginEnabled ?? true);
-  communitySubgroupsPlugin.registerCommands?.({
+  const commandContext: HostPluginCommandContext = {
     router,
     permissions: {} as never,
     config: {} as never,
@@ -646,7 +649,8 @@ function createHarness(input: {
       const metadata = currentMetadata();
       return Boolean(metadata.linkedParent && metadata.linkedParent !== metadata.chatId && metadata.isCommunity !== true);
     })
-  });
+  };
+  communitySubgroupsPlugin.registerCommands?.(commandContext);
   return {
     router,
     dataStore,

@@ -1,3 +1,5 @@
+import type { ManagedCommunitySubgroupProvisioningResult, ManagedCommunitySubgroupCandidateResult, ManagedCommunitySubgroupConfigurationResult, CompleteManagedCommunitySubgroupInput, ConfigureManagedCommunitySubgroupInput, ReconcileManagedCommunitySubgroupCreatorInput, ManagedCommunitySubgroupCreationPolicy, PluginCommunitySubgroupOperations } from '../../../../packages/plugin-sdk/src/community-operations';
+export type { ManagedCommunitySubgroupProvisioningResult, ManagedCommunitySubgroupCandidateResult, ManagedCommunitySubgroupConfigurationResult, CompleteManagedCommunitySubgroupInput, ConfigureManagedCommunitySubgroupInput, ReconcileManagedCommunitySubgroupCreatorInput, ManagedCommunitySubgroupCreationPolicy } from '../../../../packages/plugin-sdk/src/community-operations';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { PrismaClient } from '@prisma/client';
 import { EnrollmentStatus } from '@prisma/client';
@@ -52,51 +54,6 @@ export interface PluginCommunityOperationsDeps {
     | 'correlateGroupParticipantEvidence'
   >;
   chatArchive: ChatArchiveService;
-}
-
-export interface ManagedCommunitySubgroupProvisioningResult {
-  created: ManagedCommunitySubgroup;
-  participantCount?: number | undefined;
-}
-
-export interface ManagedCommunitySubgroupCandidateResult {
-  created: CreatedCommunitySubgroupCandidate;
-}
-
-export interface ManagedCommunitySubgroupConfigurationResult {
-  created: ManagedCommunitySubgroup;
-}
-
-export interface CompleteManagedCommunitySubgroupInput {
-  scopeId: string;
-  chatId: string;
-  title: string;
-  requiredCreator: RequiredCreatorBinding;
-  description?: string | undefined;
-  participantWids: string[];
-  participants?: CreatedGroup['participants'] | undefined;
-  parentCommunityWid: string;
-  creationPolicy: ManagedCommunitySubgroupCreationPolicy;
-}
-
-export interface ConfigureManagedCommunitySubgroupInput {
-  scopeId: string;
-  chatId: string;
-  title: string;
-  requiredCreator: RequiredCreatorBinding;
-  description?: string | undefined;
-  participants?: CreatedGroup['participants'] | undefined;
-  parentCommunityWid: string;
-  creationPolicy: ManagedCommunitySubgroupCreationPolicy;
-}
-
-export interface ReconcileManagedCommunitySubgroupCreatorInput {
-  scopeId: string;
-  chatId: string;
-  title: string;
-  requiredCreator: PersistedRequiredCreatorReference;
-  participants?: CreatedGroup['participants'] | undefined;
-  parentCommunityWid: string;
 }
 
 export type ManagedCommunitySubgroupProvisioningStage =
@@ -197,28 +154,13 @@ export function isManagedCommunitySubgroupPreCreateError(
   return error instanceof ManagedCommunitySubgroupPreCreateError;
 }
 
-export interface PluginCommunityOperations {
+export interface PluginCommunityOperations extends PluginCommunitySubgroupOperations {
   communityGroupWidForScope(scopeId: string): Promise<string | undefined>;
   communityAnnouncementGroupWidForScope(scopeId: string): Promise<string | undefined>;
   resolveCommunitySuggestionTarget(input: CommunitySuggestionTargetInput): Promise<CommunitySuggestionTarget>;
   communityParentGroupWidForGroup(groupWid: string): Promise<string | undefined>;
   isCommunityChildGroup(groupWid: string): Promise<boolean>;
   ensureChatArchivePolicyForScope(scopeId: string): Promise<ChatArchivePolicy>;
-  createManagedCommunitySubgroupCandidate(input: {
-    scopeId: string;
-    title: string;
-    parentCommunityWid: string;
-    creatorIdentityId: string;
-  }): Promise<ManagedCommunitySubgroupCandidateResult>;
-  reconcileManagedCommunitySubgroupCreator(
-    input: ReconcileManagedCommunitySubgroupCreatorInput
-  ): Promise<ManagedCommunitySubgroupConfigurationResult>;
-  configureManagedCommunitySubgroup(
-    input: ConfigureManagedCommunitySubgroupInput
-  ): Promise<ManagedCommunitySubgroupConfigurationResult>;
-  completeManagedCommunitySubgroup(
-    input: CompleteManagedCommunitySubgroupInput
-  ): Promise<ManagedCommunitySubgroupProvisioningResult>;
   createGroup(input: {
     title: string;
     participantWids: string[];
@@ -258,16 +200,6 @@ export interface PluginCommunityOperations {
     managementMarkedLeft: boolean;
     managementMarkLeftFailed?: string | undefined;
   }>;
-}
-
-export interface ManagedCommunitySubgroupCreationPolicy {
-  infoEditPermission: 'all_members' | 'admins_only';
-  sendMessagesPermission: 'all_members' | 'admins_only';
-  memberAddPermission: 'all_members' | 'admins_only';
-  joinApproval: boolean;
-  disappearingMessages: 'off' | '24h' | '7d' | '90d';
-  parentGroupCreatePermission: 'everyone' | 'community_admins';
-  parentMemberAddPermission: 'everyone' | 'community_admins';
 }
 
 export function createPluginCommunityOperations(

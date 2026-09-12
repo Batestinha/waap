@@ -1,6 +1,8 @@
 # WABS plugin SDK
 
-Version 0.3.3 supplies portable plugin manifests, service declarations, command parsing and registration, assistant tool contracts, archive export contracts, metadata-driven console controls, conditional templates, workflows, ephemeral storage and IANA timezone validation. Runtime services, account ownership and persistence stay in WABP and are passed through plugin contexts. The SDK never imports host source, production configuration or optional plugins.
+Version 0.3.4 supplies portable plugin manifests, service declarations, command parsing and registration, assistant tool contracts, archive export contracts, durable flow and state interfaces, metadata-driven console controls, conditional templates, workflows, ephemeral storage and IANA timezone validation. Runtime services, account ownership and persistence stay in WABP and are passed through plugin contexts. The SDK never imports host source, production configuration or optional plugins.
+
+Stateful commands receive `StatefulPluginCommandContext`, with plugin-owned storage and a host flow engine. Flow definitions, snapshots, prompt locks and delivery metadata share canonical types with WABP. `CommunityCommandPluginContext` and `CommunityServicePluginContext` expose subgroup lookup and creation capabilities; account ownership, authoritative creator identity, lifecycle transactions and transport mutations stay in the host. The host retains the assistant execution context; the SDK only carries its ownership schema and pure helpers.
 
 Archive consumers use `ArchiveHookPluginContext` with `HookPlugin<ArchiveHookPluginContext>`. The host supplies archive exports, recipient locale resolution and diagnostics. The SDK contains document metadata and bounded-delivery contracts; archive queries, authorization, rendering and filesystem access stay in WABP. Oversize export errors remain recognizable across independently installed SDK copies.
 

@@ -1,0 +1,87 @@
+import type { ManagedCommunitySubgroup, CreatedCommunitySubgroupCandidate, CreatedGroup, RequiredCreatorBinding, PersistedRequiredCreatorReference, GroupCapabilities } from './transport';
+import type { ServicePluginContext } from './service-plugin';
+import type { StatefulPluginCommandContext } from './stateful-plugin';
+
+export interface ManagedCommunitySubgroupProvisioningResult {
+  created: ManagedCommunitySubgroup;
+  participantCount?: number | undefined;
+}
+
+export interface ManagedCommunitySubgroupCandidateResult {
+  created: CreatedCommunitySubgroupCandidate;
+}
+
+export interface ManagedCommunitySubgroupConfigurationResult {
+  created: ManagedCommunitySubgroup;
+}
+
+export interface CompleteManagedCommunitySubgroupInput {
+  scopeId: string;
+  chatId: string;
+  title: string;
+  requiredCreator: RequiredCreatorBinding;
+  description?: string | undefined;
+  participantWids: string[];
+  participants?: CreatedGroup['participants'] | undefined;
+  parentCommunityWid: string;
+  creationPolicy: ManagedCommunitySubgroupCreationPolicy;
+}
+
+export interface ConfigureManagedCommunitySubgroupInput {
+  scopeId: string;
+  chatId: string;
+  title: string;
+  requiredCreator: RequiredCreatorBinding;
+  description?: string | undefined;
+  participants?: CreatedGroup['participants'] | undefined;
+  parentCommunityWid: string;
+  creationPolicy: ManagedCommunitySubgroupCreationPolicy;
+}
+
+export interface ReconcileManagedCommunitySubgroupCreatorInput {
+  scopeId: string;
+  chatId: string;
+  title: string;
+  requiredCreator: PersistedRequiredCreatorReference;
+  participants?: CreatedGroup['participants'] | undefined;
+  parentCommunityWid: string;
+}
+
+export interface ManagedCommunitySubgroupCreationPolicy {
+  infoEditPermission: 'all_members' | 'admins_only';
+  sendMessagesPermission: 'all_members' | 'admins_only';
+  memberAddPermission: 'all_members' | 'admins_only';
+  joinApproval: boolean;
+  disappearingMessages: 'off' | '24h' | '7d' | '90d';
+  parentGroupCreatePermission: 'everyone' | 'community_admins';
+  parentMemberAddPermission: 'everyone' | 'community_admins';
+}
+
+export interface PluginCommunitySubgroupOperations {
+  createManagedCommunitySubgroupCandidate(input: {
+    scopeId: string;
+    title: string;
+    parentCommunityWid: string;
+    creatorIdentityId: string;
+  }): Promise<ManagedCommunitySubgroupCandidateResult>;
+  reconcileManagedCommunitySubgroupCreator(
+    input: ReconcileManagedCommunitySubgroupCreatorInput
+  ): Promise<ManagedCommunitySubgroupConfigurationResult>;
+  configureManagedCommunitySubgroup(
+    input: ConfigureManagedCommunitySubgroupInput
+  ): Promise<ManagedCommunitySubgroupConfigurationResult>;
+  completeManagedCommunitySubgroup(
+    input: CompleteManagedCommunitySubgroupInput
+  ): Promise<ManagedCommunitySubgroupProvisioningResult>;
+}
+
+export interface CommunityServicePluginContext extends ServicePluginContext {
+  platform: { communityOperations?: PluginCommunitySubgroupOperations | undefined };
+}
+
+export interface CommunityCommandPluginContext extends StatefulPluginCommandContext {
+  botCapabilitiesFor?(groupWid: string): Promise<GroupCapabilities | undefined>;
+  communityGroupWidForScope?(scopeId: string): Promise<string | undefined>;
+  communityParentGroupWidForGroup?(groupWid: string): Promise<string | undefined>;
+  isCommunityChildGroup?(groupWid: string): Promise<boolean>;
+}

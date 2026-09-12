@@ -9,9 +9,47 @@ import type { CommandPlugin } from '../../../packages/plugin-sdk/src/command-plu
 import { AssistantCancelledError, isAssistantCancellation } from '../../../src/platform/nlAssistant/cancellation';
 import { ChatArchiveExportTooLargeError, isChatArchiveExportTooLargeError } from '../../../src/platform/chatArchive/chatArchiveExportService';
 import type { ArchiveHookPluginContext } from '../../../packages/plugin-sdk/src/archive-hook-plugin';
+import type { CommunityCommandPluginContext, CommunityServicePluginContext } from '../../../packages/plugin-sdk/src/community-operations';
+import { testMessageActor } from '../../identityAddressTestDouble';
 import { MemoryPluginEphemeralStore } from '../../../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
 
 describe('independently bundled plugin SDK', () => {
+  it('bundles subgroup flows with portable state capabilities and retains disabled settings and actor checks', async () => {
+    const bundled = await isolatedBundle(`export { default as plugin } from './src/plugins/official/community-subgroups';`, ['src/plugins/official/community-subgroups/']) as {
+      plugin: CommandPlugin<CommunityCommandPluginContext, CommunityServicePluginContext>;
+    };
+    const registrations: unknown[][] = [];
+    const context: CommunityCommandPluginContext = {
+      pluginId: bundled.plugin.manifest.pluginId, manifest: bundled.plugin.manifest,
+      router: { register: (...args: unknown[]) => { registrations.push(args); }, listCommands: () => [], replaceNamespaceAliasesAtomically: () => {} },
+      i18n: { translator: () => (key: string) => key },
+      configFor: async () => ({ enabled: false, maxParticipants: 7, creationPolicy: { joinApproval: true } }),
+      dataStore: { get: async () => undefined, list: async () => [], set: async () => {}, delete: async () => 0 },
+      flowEngine: {
+        startFlow: async () => { throw new Error('Unexpected flow while subgroup plugin is disabled'); },
+        getSessionSnapshot: async () => undefined,
+        registerPromptHandler: () => { throw new Error('Unexpected prompt handler while disabled'); }
+      }
+    };
+    await bundled.plugin.registerCommands?.(context);
+    const create = registrations.find(args => args[0] === 'subgroup' && args[1] === 'create');
+    expect(create).toBeDefined();
+    const handler = create![3] as (context: unknown) => Promise<unknown>;
+    expect(await handler({ actor: testMessageActor('fixture@c.us'), scopeId: 'fixture-scope', t: (key: string) => key })).toMatchObject({ handled: true, text: 'official.community-subgroups.disabled' });
+    expect(bundled.plugin.manifest.configSchema.parse({ maxParticipants: 7, creationPolicy: { joinApproval: true } })).toMatchObject({ maxParticipants: 7, creationPolicy: { joinApproval: true } });
+    let mutationCalls = 0;
+    const services = bundled.plugin.registerServices?.({
+      pluginId: bundled.plugin.manifest.pluginId, manifest: bundled.plugin.manifest,
+      configFor: async () => ({}), enabledFor: async () => true,
+      ephemeralStore: new MemoryPluginEphemeralStore(bundled.plugin.manifest.pluginId),
+      platform: { communityOperations: { createManagedCommunitySubgroupCandidate: async () => { mutationCalls += 1; throw new Error('Unexpected mutation'); } } as never }
+    });
+    const method = services?.[0]?.methods[0];
+    expect(method).toBeDefined();
+    await expect(method!.handler({ title: 'Fixture subgroup', parentCommunityWid: 'fixture@g.us' }, { scopeId: 'fixture-scope' } as never)).rejects.toThrow('requires an actor');
+    expect(mutationCalls).toBe(0);
+  });
+
   it('recognizes archive export limits across independent SDK copies', async () => {
     const bundled = await isolatedBundle(`export { ChatArchiveExportTooLargeError } from './packages/plugin-sdk/src/chat-archive';`) as { ChatArchiveExportTooLargeError: typeof ChatArchiveExportTooLargeError };
     const error = new bundled.ChatArchiveExportTooLargeError({ filename: 'fixture.pdf', mimeType: 'application/pdf', sizeBytes: 101, maxBytes: 100, messageCount: 2, chatTitle: 'Fixture group', format: 'pdf' });

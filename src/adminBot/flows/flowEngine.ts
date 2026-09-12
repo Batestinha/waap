@@ -1,3 +1,5 @@
+import type { FlowPromptLockHandler, FlowPromptLockHandlerOptions, FlowSessionSnapshot, FlowDefinitionResolverRegistration, FlowStartResult, FlowStartOrigin, FlowStartOptions, FlowStartInput, FlowPrivateContinuationStartInput, FlowIdentityStartInput, FlowIdentityStartInspection } from '../../../packages/plugin-sdk/src/flow-engine';
+export type { FlowPromptLockHandler, FlowPromptLockHandlerOptions, FlowSessionSnapshot, FlowDefinitionResolverRegistration, FlowStartResult, FlowStartOrigin, FlowStartOptions, FlowStartInput, FlowPrivateContinuationStartInput, FlowIdentityStartInput, FlowIdentityStartInspection } from '../../../packages/plugin-sdk/src/flow-engine';
 import {
   ChatContext,
   FlowPromptStatus,
@@ -64,25 +66,6 @@ import { promptSubjectBelongsToRuntime, runtimeBoundPromptSubjectType } from './
 
 export type { FlowPromptLock, FlowPromptObservationResult, FlowPromptPromptInput, FlowPromptPromptResult } from './flowPromptManager';
 
-export type FlowPromptLockHandler = (
-  lock: FlowPromptLock,
-  transport: TransportAdapter
-) => boolean | void | Promise<boolean | void>;
-
-export interface FlowPromptLockHandlerOptions {
-  /**
-   * Re-dispatch persisted locks during recovery and retry a lock after a
-   * handler failure. Recovery is purpose-wide: every handler registered for a
-   * purpose must opt in. A recoverable handler must own acknowledgement: it
-   * can acknowledge after idempotent durable work, or acknowledge before a
-   * non-idempotent effect to claim at-most-once execution. Changing an existing
-   * purpose from ordinary to recoverable requires a versioned purpose or an
-   * audited cleanup of its older ambiguous locks.
-   */
-  recoverLocked?: boolean | undefined;
-  retryDelaysMs?: readonly number[] | undefined;
-}
-
 export interface FlowPromptLockRecoveryResult {
   discovered: number;
   handled: number;
@@ -126,93 +109,11 @@ export interface FlowSessionTranslatorInput {
 
 export type FlowSessionTranslator = (input: FlowSessionTranslatorInput) => Promise<TranslateFn | undefined>;
 
-export interface FlowSessionSnapshot {
-  id: string;
-  flowType: string;
-  status: FlowSessionStatus;
-  chatId: string;
-  originChatId?: string | undefined;
-  conversationChatId?: string | undefined;
-  identityId: string;
-  scopeId?: string | undefined;
-  state: FlowState;
-  expiresAt: Date;
-}
-
-/**
- * Owns durable flow definitions whose exact flow types share a namespace.
- * Prefixes are exclusive so a persisted session can never be claimed by two
- * independent definition factories.
- */
-export interface FlowDefinitionResolverRegistration {
-  ownerId: string;
-  flowTypePrefix: string;
-  resolve(session: FlowSessionSnapshot): Promise<FlowDefinition | undefined>;
-}
-
 export type FlowSessionExpirationResult =
   | { status: 'expired'; flowSessionId: string }
   | { status: 'deferred'; flowSessionId: string; expiresAt: Date }
   | { status: 'inactive'; flowSessionId: string }
   | { status: 'missing'; flowSessionId: string };
-
-export interface FlowStartResult {
-  flowSessionId: string;
-  privateDeliveryFallback?: PrivateDeliveryFallbackResult | undefined;
-  deduplicated?: boolean | undefined;
-}
-
-export interface FlowStartOrigin {
-  chatId: string;
-  context: 'private' | 'group';
-}
-
-export interface FlowStartOptions {
-  definition: FlowDefinition;
-  /** Optional validated entry step for a new session using this definition. */
-  startStepId?: string | undefined;
-  /** Translator for the first prompt; later delivery resolves from the durable session. */
-  initialPromptTranslator?: TranslateFn | undefined;
-  /** Immutable text delivered immediately before the first prompt. */
-  initialPromptPreface?: string | undefined;
-  scopeId?: string | undefined;
-  /** Validated opaque choice ids for callers that already resolved a scope. */
-  preselectedScopeChoiceIds?: string[] | undefined;
-  initialData?: Record<string, unknown> | undefined;
-  initialHistory?: string[] | undefined;
-  privateDeliveryFallback?: PrivateDeliveryFallback | undefined;
-  /** Runs after the session is durable but before its first prompt is sent. */
-  onSessionCreated?: ((session: FlowSessionSnapshot) => void | Promise<void>) | undefined;
-  /** Rolls back caller-owned state only when preparation fails before a durable prompt intent. */
-  onSessionStartFailed?: ((session: FlowSessionSnapshot, error: unknown) => void | Promise<void>) | undefined;
-}
-
-export interface FlowStartInput extends FlowStartOptions {
-  message: NormalizedMessage;
-  conversationChatId?: string | undefined;
-  conversationContext?: 'private' | 'group' | undefined;
-}
-
-export interface FlowPrivateContinuationStartInput extends FlowStartOptions {
-  originMessage: NormalizedMessage;
-  recipientWid: string;
-}
-
-/**
- * Starts a new private flow from an already-authoritative identity principal.
- * The flow engine resolves only current delivery metadata for that identity;
- * callers must not manufacture or re-derive WhatsApp addresses.
- */
-export interface FlowIdentityStartInput extends FlowStartOptions {
-  actorIdentityId: string;
-  origin: FlowStartOrigin;
-  externalIdempotencyKey: string;
-}
-
-export type FlowIdentityStartInspection =
-  | { kind: 'available' }
-  | { kind: 'duplicate'; session: FlowSessionSnapshot }
-  | { kind: 'conflict'; session: FlowSessionSnapshot };
 
 export class ActivePrivateFlowConflictError extends Error {
   readonly code = 'ACTIVE_PRIVATE_FLOW_CONFLICT';

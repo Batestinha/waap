@@ -1,6 +1,6 @@
 {
   "name": "@wabs/plugin-sdk",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "description": "Portable contracts and helpers for WABP plugins.",
   "license": "MIT",
   "type": "commonjs",
@@ -155,6 +155,34 @@
     "./archive-hook-plugin": {
       "types": "./dist/archive-hook-plugin.d.ts",
       "default": "./dist/archive-hook-plugin.js"
+    },
+    "./flow-types": {
+      "types": "./dist/flow-types.d.ts",
+      "default": "./dist/flow-types.js"
+    },
+    "./assistant-flow": {
+      "types": "./dist/assistant-flow.d.ts",
+      "default": "./dist/assistant-flow.js"
+    },
+    "./flow-prompts": {
+      "types": "./dist/flow-prompts.d.ts",
+      "default": "./dist/flow-prompts.js"
+    },
+    "./flow-engine": {
+      "types": "./dist/flow-engine.d.ts",
+      "default": "./dist/flow-engine.js"
+    },
+    "./data-store": {
+      "types": "./dist/data-store.d.ts",
+      "default": "./dist/data-store.js"
+    },
+    "./community-operations": {
+      "types": "./dist/community-operations.d.ts",
+      "default": "./dist/community-operations.js"
+    },
+    "./stateful-plugin": {
+      "types": "./dist/stateful-plugin.d.ts",
+      "default": "./dist/stateful-plugin.js"
     }
   },
   "typesVersions": {
@@ -263,6 +291,27 @@
       ],
       "archive-hook-plugin": [
         "dist/archive-hook-plugin.d.ts"
+      ],
+      "flow-types": [
+        "dist/flow-types.d.ts"
+      ],
+      "assistant-flow": [
+        "dist/assistant-flow.d.ts"
+      ],
+      "flow-prompts": [
+        "dist/flow-prompts.d.ts"
+      ],
+      "flow-engine": [
+        "dist/flow-engine.d.ts"
+      ],
+      "data-store": [
+        "dist/data-store.d.ts"
+      ],
+      "community-operations": [
+        "dist/community-operations.d.ts"
+      ],
+      "stateful-plugin": [
+        "dist/stateful-plugin.d.ts"
       ]
     }
   },
