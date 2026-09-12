@@ -4,8 +4,8 @@
   "name": "Geocoder",
   "description": "Provider-neutral geocoding and map-link services for other plugins.",
   "kind": "managed_group",
-  "version": "0.1.0",
-  "coreApiRange": ">=0.2.0",
+  "version": "0.2.0",
+  "coreApiRange": "^0.3.0",
   "entrypoint": "index.js",
   "messageNamespace": "official.geocoder",
   "descriptionKey": "official.geocoder.description",
@@ -15,15 +15,30 @@
     "titleKey": "official.geocoder.help.feature.title",
     "summaryKey": "official.geocoder.help.feature.summary",
     "order": 100,
-    "aliases": ["maps", "location lookup"],
-    "topics": [{
-      "topicId": "location-lookup",
-      "titleKey": "official.geocoder.help.lookup.title",
-      "summaryKey": "official.geocoder.help.lookup.summary",
-      "instructionKeys": ["official.geocoder.help.lookup.instruction"],
-      "keywords": ["place", "address", "coordinates", "map"],
-      "availability": { "invocation": "either", "permission": "plugin.configure" }
-    }]
+    "aliases": [
+      "maps",
+      "location lookup"
+    ],
+    "topics": [
+      {
+        "topicId": "location-lookup",
+        "titleKey": "official.geocoder.help.lookup.title",
+        "summaryKey": "official.geocoder.help.lookup.summary",
+        "instructionKeys": [
+          "official.geocoder.help.lookup.instruction"
+        ],
+        "keywords": [
+          "place",
+          "address",
+          "coordinates",
+          "map"
+        ],
+        "availability": {
+          "invocation": "either",
+          "permission": "plugin.configure"
+        }
+      }
+    ]
   },
   "eventSubscriptions": [],
   "services": [
@@ -31,6 +46,10 @@
       "serviceId": "official.geocoder.v1",
       "description": "Provider-neutral forward geocoding, reverse geocoding, and map links.",
       "methods": [
+        {
+          "name": "timezoneForPoint",
+          "access": "read"
+        },
         {
           "name": "geocode",
           "access": "read",

@@ -65,6 +65,7 @@ import {
 } from '../../../../src/plugins/official/poll-assistant/lifecycleServiceApi';
 import {
   GEOCODER_GEOCODE_METHOD,
+  GEOCODER_TIMEZONE_METHOD,
   GEOCODER_SERVICE_ID
 } from '../../../../src/plugins/official/geocoder/serviceApi';
 import { MemoryPluginDataStore, normalizedMessage } from './testUtils';
@@ -126,6 +127,7 @@ describe('official.community-events command flow startup', () => {
       const profile = parseEventsConfig({}).eventProfiles[0]!;
       const harness = await createCreationHarness(rootDir, parseEventsConfig({
         enabled: true,
+        timezone: 'America/New_York',
         eventProfiles: [{
           ...profile,
           questions: profile.questions.map((question) => question.key === profile.startsAtTimeQuestionKey ? { ...question, required: false } : question),
@@ -136,7 +138,8 @@ describe('official.community-events command flow startup', () => {
         await harness.completeEventFlow(96, { spanKind, pollPhase });
         const events = listCalendarEvents(eventsDatabase(harness.registry), 'scope-1', 'events');
         expect(events).toHaveLength(1);
-        expect(events[0]).toMatchObject({ spanKind, origin: pollPhase === 'poll' ? 'created' : 'unplanned' });
+        expect(events[0]).toMatchObject({ spanKind, origin: pollPhase === 'poll' ? 'created' : 'unplanned', timezone: 'Europe/Lisbon', eventLocation: { timezone: 'Europe/Lisbon' } });
+        expect(harness.flowEngine.startFlow.mock.calls[0]?.[0].definition.steps).not.toHaveProperty('event-timezone');
         if (spanKind === 'multi_day') expect(events[0]?.localTime).toBeUndefined();
         else expect(events[0]?.localTime).toBeTruthy();
         expect(getEventStartTimeAgreement(eventsDatabase(harness.registry), events[0]!.id)).toBeUndefined();
@@ -149,6 +152,36 @@ describe('official.community-events command flow startup', () => {
         }
       } finally { harness.registry.closeAll(); }
     } finally { rmSync(rootDir, { recursive: true, force: true }); }
+  });
+
+  it.each([true, false])('resumes a legacy location selection with an inferred timezone available=%s', async (available) => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-legacy-location-timezone-'));
+    const harness = await createCreationHarness(rootDir, parseEventsConfig({ enabled: true, timezone: 'America/New_York' }));
+    try {
+      const originalCall = harness.pluginServiceCall.getMockImplementation()!;
+      harness.pluginServiceCall.mockImplementation(async (request) => {
+        if (request.serviceId === GEOCODER_SERVICE_ID && request.method === GEOCODER_TIMEZONE_METHOD) {
+          return available ? { timezone: 'Europe/Lisbon', candidates: ['Europe/Lisbon'] } : { timezone: null, candidates: [] };
+        }
+        if (request.serviceId === GEOCODER_SERVICE_ID && request.method === GEOCODER_GEOCODE_METHOD) {
+          const result = sintraGeocodeOutput();
+          return { ...result, results: result.results.map(({ timezone: _timezone, ...place }) => place) };
+        }
+        return originalCall(request);
+      });
+      await harness.completeEventFlow(96);
+      const events = listCalendarEvents(eventsDatabase(harness.registry), 'scope-1', 'events');
+      expect(events).toHaveLength(available ? 1 : 0);
+      if (available) expect(events[0]).toMatchObject({ timezone: 'Europe/Lisbon', eventLocation: { timezone: 'Europe/Lisbon' } });
+      else expect(harness.pollAssistantLifecycleServiceCall).not.toHaveBeenCalled();
+      expect(harness.pluginServiceCall).toHaveBeenCalledWith(expect.objectContaining({
+        serviceId: GEOCODER_SERVICE_ID, method: GEOCODER_TIMEZONE_METHOD,
+        scopeId: 'scope-1', input: { latitude: 38.8029, longitude: -9.3817 }
+      }));
+    } finally {
+      harness.registry.closeAll();
+      rmSync(rootDir, { recursive: true, force: true });
+    }
   });
 
   it.each(['selected', 'wrong_actor', 'no_longer_open'] as const)('disambiguates creator polls and rechecks the selected event (%s)', async (outcome) => {
@@ -5653,6 +5686,7 @@ function sintraGeocodeOutput() {
     results: [{
       label: 'Sintra, Lisbon, Portugal',
       name: 'Sintra',
+      timezone: 'Europe/Lisbon',
       point: {
         latitude: 38.8029,
         longitude: -9.3817
@@ -5671,6 +5705,7 @@ function sintraGeocodeOutput() {
     }, {
       label: 'Portela de Sintra, Sintra, Lisbon, Portugal',
       name: 'Portela de Sintra',
+      timezone: 'Europe/Lisbon',
       point: {
         latitude: 38.7992,
         longitude: -9.367
@@ -5697,6 +5732,7 @@ function cascaisGeocodeOutput() {
     results: [{
       label: 'Cascais, Lisbon, Portugal',
       name: 'Cascais',
+      timezone: 'Europe/Lisbon',
       point: {
         latitude: 38.6968,
         longitude: -9.4215
@@ -5723,6 +5759,7 @@ function colaresGeocodeOutput() {
     results: [{
       label: 'Colares, Sintra, Lisbon, 2705-190, Portugal',
       name: 'Colares',
+      timezone: 'Europe/Lisbon',
       point: {
         latitude: 38.7991,
         longitude: -9.4469

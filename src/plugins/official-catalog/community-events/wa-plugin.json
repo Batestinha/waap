@@ -4,7 +4,7 @@
   "name": "Community Events",
   "description": "Guided event polls, unplanned event groups, event subgroup lifecycle, and scoped calendar export for managed communities.",
   "kind": "managed_group",
-  "version": "0.14.2",
+  "version": "0.15.0",
   "coreApiRange": "^0.3.0",
   "entrypoint": "index.js",
   "messageNamespace": "official.community-events",
@@ -393,7 +393,7 @@
     },
     {
       "pluginId": "official.geocoder",
-      "versionRange": ">=0.1.0"
+      "versionRange": "^0.2.0"
     },
     {
       "pluginId": "official.poll-assistant",

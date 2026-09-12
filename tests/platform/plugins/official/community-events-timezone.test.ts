@@ -5,12 +5,28 @@ import { describe, expect, it } from 'vitest';
 import { createPluginDatabaseRegistry, migratePluginDatabases } from '../../../../src/platform/pluginRuntime/runtime/pluginDatabase';
 import { EVENTS_PLUGIN_ID, eventsDatabases } from '../../../../src/plugins/official/community-events/manifest';
 import { eventsDatabase, getEvent, getEventTimezoneForGroup, insertEvent } from '../../../../src/plugins/official/community-events/store';
-import { parseEventPrefillArgs } from '../../../../src/plugins/official/community-events/eventCreationFlowStarter';
+import { eventAnswersInTimezone } from '../../../../src/plugins/official/community-events/locationTimezone';
+import { eventFlowAnswersFromRaw } from '../../../../src/plugins/official/community-events/flow';
+import { parseEventsConfig } from '../../../../src/plugins/official/community-events/config';
 
 describe('event timezone declarations', () => {
-  it('accepts explicit IANA command input and rejects an invalid declaration', () => {
-    expect(parseEventPrefillArgs(['--timezone', 'Asia/Tokyo'], [])).toEqual({ answers: {}, timezone: 'Asia/Tokyo' });
-    expect(() => parseEventPrefillArgs(['--timezone=pt-PT'], [])).toThrow('IANA');
+  it('derives UTC scheduling from the selected place without changing the entered local time', () => {
+    const answers = eventFlowAnswersFromRaw({ profile: parseEventsConfig({}).eventProfiles[0]!,
+      answers: { place: 'Tokyo', startDate: '2026-07-18', startTime: '09:30', style: 'Bouldering' },
+      timezone: 'Europe/Lisbon', locale: 'en', spanKind: 'day_trip', allowPast: true })!;
+    const inferred = eventAnswersInTimezone(answers, 'Asia/Tokyo');
+    expect(inferred.startsAt.toISOString()).toBe('2026-07-18T00:30:00.000Z');
+    expect(inferred.localTime).toBe('09:30');
+    expect(inferred.endsAt.getTime() - inferred.startsAt.getTime()).toBe(answers.endsAt.getTime() - answers.startsAt.getTime());
+    expect(eventAnswersInTimezone(inferred, 'Asia/Tokyo')).toEqual(inferred);
+    expect(answers.startsAt.toISOString()).toBe('2026-07-18T08:30:00.000Z');
+  });
+
+  it('rejects a local time skipped by daylight saving at the selected location', () => {
+    const answers = eventFlowAnswersFromRaw({ profile: parseEventsConfig({}).eventProfiles[0]!,
+      answers: { place: 'Lisbon', startDate: '2026-03-29', startTime: '01:30', style: 'Bouldering' },
+      timezone: 'UTC', locale: 'en', spanKind: 'day_trip', allowPast: true })!;
+    expect(() => eventAnswersInTimezone(answers, 'Europe/Lisbon')).toThrow('does not exist');
   });
 
   it('resolves only the live event group in its owning scope and retains stored timezone snapshots', async () => {

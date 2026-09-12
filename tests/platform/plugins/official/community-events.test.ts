@@ -497,7 +497,7 @@ describe('official.community-events', () => {
     expect(englishNoResults).toContain('/cancel, or /stop');
 
     expect(portugueseSelect).toBe(
-      'Este pedido continua em curso — nada falhou. Este passo serve apenas para confirmar as coordenadas usadas na previsão meteorológica; não altera o nome nem o local apresentado no evento.\n\n' +
+      'Este pedido continua em curso — nada falhou. Este passo confirma as coordenadas usadas na previsão meteorológica e determina automaticamente o fuso horário do evento; não altera o nome nem o local apresentado no evento.\n\n' +
       'Qual destes resultados corresponde a “{displayPlace}”? Pesquisa usada: “{searchQuery}”. Responde com o número correto. Se nenhum corresponder, escreve uma pesquisa mais específica, como a localidade ou o concelho.'
     );
     expect(portugueseNoResults).toContain('continua em curso — nada falhou');

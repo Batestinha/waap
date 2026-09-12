@@ -977,7 +977,7 @@
       ],
       "versions": [
         {
-          "version": "0.14.2",
+          "version": "0.15.0",
           "coreApiRange": "^0.3.0",
           "dataVersion": "18",
           "source": {
@@ -1368,7 +1368,7 @@
             },
             {
               "pluginId": "official.geocoder",
-              "versionRange": ">=0.1.0"
+              "versionRange": "^0.2.0"
             },
             {
               "pluginId": "official.poll-assistant",
@@ -2363,8 +2363,8 @@
       ],
       "versions": [
         {
-          "version": "0.1.0",
-          "coreApiRange": ">=0.2.0",
+          "version": "0.2.0",
+          "coreApiRange": "^0.3.0",
           "source": {
             "kind": "directory",
             "uri": "file:///app/src/plugins/official-catalog/geocoder"
@@ -2376,6 +2376,10 @@
               "serviceId": "official.geocoder.v1",
               "description": "Provider-neutral forward geocoding, reverse geocoding, and map links.",
               "methods": [
+                {
+                  "name": "timezoneForPoint",
+                  "access": "read"
+                },
                 {
                   "name": "geocode",
                   "access": "read",

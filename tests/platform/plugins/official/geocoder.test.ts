@@ -1,3 +1,4 @@
+import { timezoneForPoint } from '../../../../src/plugins/official/geocoder/timezone';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { assistantCoverageIssues } from '../../../../src/platform/nlAssistant';
 import type { PluginServiceCallContext } from '../../../../src/platform/pluginRuntime/pluginServices';
@@ -16,6 +17,16 @@ import {
 describe('official.geocoder', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
+  });
+
+  it.each([
+    [38.7223, -9.1393, 'Europe/Lisbon'],
+    [41.1579, -8.6291, 'Europe/Lisbon'],
+    [32.6669, -16.9241, 'Atlantic/Madeira'],
+    [37.7412, -25.6756, 'Atlantic/Azores'],
+    [35.6762, 139.6503, 'Asia/Tokyo']
+  ] as const)('infers %s,%s as %s without a country or timezone choice', (latitude, longitude, timezone) => {
+    expect(timezoneForPoint({ latitude, longitude })).toEqual({ timezone, candidates: [timezone] });
   });
 
   it('is a service-only plugin with a strict public contract', () => {
@@ -68,6 +79,7 @@ describe('official.geocoder', () => {
       results: [{
         label: 'Praia da Ursa, Sintra, Portugal',
         name: 'Praia da Ursa',
+        timezone: 'Europe/Lisbon',
         point: {
           latitude: 38.7904,
           longitude: -9.4923

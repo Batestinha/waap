@@ -51,42 +51,17 @@ describe('Community Events duration-first creation', () => {
     expect(materialized.localTime).toBeUndefined();
   });
 
-  it('declares an explicit event timezone before dates and restores it independently of the scope default', () => {
-    const profile = parseEventsConfig({}).eventProfiles[0]!;
-    const profiles = [profile];
-    let definition = createEventFlowDefinition({ t, profiles, timezone: 'Europe/Lisbon', askTimezone: true, now });
-    let state: FlowState = { currentStepId: definition.initialStepId, history: [], data: eventInitialFlowData(profiles, undefined) };
-    const answer = (value: string) => {
-      const result = resolveFlowStepInput(definition, state, value);
-      expect(result.status, JSON.stringify(result)).toBe('continue');
-      state = result.state;
-    };
-    answer('1'); // Day trip
-    answer('1'); // Poll
-    expect(state.currentStepId).toBe('event-timezone');
-    expect(resolveFlowStepInput(definition, state, 'pt-PT').status).toBe('error');
-    answer('Asia/Tokyo');
-    answer('Tokyo');
-    answer('2026-07-18');
-    definition = restoreEventFlowDefinition({ flowType: definition.flowType, t, profiles, timezone: 'America/New_York', initialData: structuredClone(state.data) });
-    answer('09:30');
-    answer('Bouldering');
-    const result = eventFlowAnswers({ flowType: definition.flowType, state } as never, profile, 'America/New_York')!;
-    expect(result.startsAt.toISOString()).toBe('2026-07-18T00:30:00.000Z');
-    expect(definition.steps[state.currentStepId]?.promptForState?.(state)).toContain('Timezone: Asia/Tokyo');
-    expect(state.data['event-timezone']).toBe('Asia/Tokyo');
-  });
-
-  it('offers the explicit fixed-location timezone and persists accepting that default', () => {
+  it('uses the fixed location timezone without adding a timezone question', () => {
     const source = parseEventsConfig({}).eventProfiles[0]!;
     const profile = { ...source, location: { source: 'fixed' as const, label: 'Tokyo', latitude: 35, longitude: 139, timezone: 'Asia/Tokyo' } };
-    const definition = createEventFlowDefinition({ t, profiles: [profile], timezone: 'Europe/Lisbon', askTimezone: true, now });
-    let state: FlowState = { currentStepId: definition.initialStepId, history: [], data: eventInitialFlowData([profile], undefined) };
-    state = resolveFlowStepInput(definition, state, '1').state;
-    state = resolveFlowStepInput(definition, state, '1').state;
-    expect(definition.steps[state.currentStepId]?.promptForState?.(state)).toContain('Asia/Tokyo');
-    state = resolveFlowStepInput(definition, state, '=').state;
-    expect(state.data['event-timezone']).toBe('Asia/Tokyo');
+    const prefill = { answers: { place: 'Tokyo', startDate: '2026-07-18', startTime: '09:30', style: 'Bouldering' }, spanKind: 'day_trip' as const, pollPhase: 'poll' as const };
+    const data = eventInitialFlowData([profile], prefill, { timezone: 'Europe/Lisbon', locale: 'en', now: now() });
+    const definition = createEventFlowDefinition({ t, profiles: [profile], timezone: 'Europe/Lisbon', initialData: data, now });
+    expect(definition.steps).not.toHaveProperty('event-timezone');
+    const result = eventFlowAnswers({ flowType: definition.flowType, state: { data } } as never, profile, 'Europe/Lisbon')!;
+    expect(result.startsAt.toISOString()).toBe('2026-07-18T00:30:00.000Z');
+    const restored = restoreEventFlowDefinition({ flowType: definition.flowType, t, profiles: [profile], timezone: 'America/New_York', initialData: structuredClone(data) });
+    expect(restored.steps).not.toHaveProperty('event-timezone');
   });
 
   it.each([undefined, '19:30'])('restores a legacy multi-day selection with its existing start time %s', (startTime) => {
