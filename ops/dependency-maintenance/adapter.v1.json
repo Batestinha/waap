@@ -3,6 +3,8 @@
   "application": "wabp",
   "repository": "https://github.com/Batestinha/wabp",
   "channels": {
+    "go:golang.org/x/tools/go/expect": "prerelease",
+    "go:golang.org/x/tools/go/packages/packagestest": "prerelease",
     "npm:@prisma/engines-version": "prerelease",
     "npm:@rolldown/pluginutils": "prerelease",
     "npm:@topomare/contracts": "prerelease",

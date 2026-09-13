@@ -5,6 +5,14 @@ WORKDIR /src
 
 COPY src/platform/transport/whatsmeow/go.mod src/platform/transport/whatsmeow/go.sum ./
 COPY src/platform/transport/whatsmeow/internal/third_party/whatsmeow ./internal/third_party/whatsmeow
+COPY ops/vendor/whatsmeow /vendor-verification
+ADD --checksum=sha256:42d71e2e2d6e8caf80c611094916bc636726f5b761594ffec5ee7066ef59ffaf https://proxy.golang.org/go.mau.fi/whatsmeow/@v/v0.0.0-20260713112832-d8960d9575d2.zip /vendor-verification/upstream.zip
+RUN GOTOOLCHAIN=local go run /vendor-verification/verify.go --provenance /vendor-verification/provenance.json \
+    --upstream-zip /vendor-verification/upstream.zip --source /src/internal/third_party/whatsmeow
+RUN WABP_VENDOR_TEST_ARCHIVE=/vendor-verification/upstream.zip \
+    WABP_VENDOR_TEST_PROVENANCE=/vendor-verification/provenance.json \
+    WABP_VENDOR_TEST_SOURCE=/src/internal/third_party/whatsmeow GOTOOLCHAIN=local \
+    go test /vendor-verification/verify.go /vendor-verification/verify_test.go
 RUN go mod download
 
 COPY src/platform/transport/whatsmeow ./
