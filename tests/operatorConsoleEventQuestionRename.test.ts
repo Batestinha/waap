@@ -8,9 +8,9 @@ import {
   migratePluginDatabases,
   type PluginDatabaseRegistry
 } from '../src/platform/pluginRuntime/runtime/pluginDatabase';
-import { parseEventsConfig, type EventsConfig } from '../src/plugins/official/community-events/config';
-import { eventsDatabases, EVENTS_PLUGIN_ID } from '../src/plugins/official/community-events/manifest';
-import { eventProfileQuestionSchemaRevision } from '../src/plugins/official/community-events/profileRevision';
+import { parseEventsConfig, type EventsConfig } from '../.cache/official-plugin-tests/community-events/src/config';
+import { eventsDatabases, EVENTS_PLUGIN_ID } from '../.cache/official-plugin-tests/community-events/src/manifest';
+import { eventProfileQuestionSchemaRevision } from '../.cache/official-plugin-tests/community-events/src/profileRevision';
 import {
   beginEventQuestionKeyRename,
   eventsDatabase,
@@ -20,9 +20,9 @@ import {
   settleEventQuestionKeyRename,
   updateEventStructuredData,
   type NewStoredEventRecord
-} from '../src/plugins/official/community-events/store';
-import { recoverEventQuestionKeyRenames } from '../src/plugins/official/community-events/questionKeyRenameRecovery';
-import { EventsConsoleOperations } from '../src/plugins/official/community-events/consoleOperations';
+} from '../.cache/official-plugin-tests/community-events/src/store';
+import { recoverEventQuestionKeyRenames } from '../.cache/official-plugin-tests/community-events/src/questionKeyRenameRecovery';
+import { EventsConsoleOperations } from '../.cache/official-plugin-tests/community-events/src/consoleOperations';
 import { installEventsConsoleFixture } from './eventsConsoleFixture';
 import { IdentityAddressTestDouble } from './identityAddressTestDouble';
 
@@ -469,7 +469,7 @@ async function renameFixture() {
     whatsAppAccountId: 'account-1',
     pluginId: EVENTS_PLUGIN_ID,
     declarations: eventsDatabases,
-    packageDir: path.resolve('src/plugins/official/community-events')
+    packageDir: path.resolve('.cache/official-plugin-tests/community-events/src')
   };
   await migratePluginDatabases(options);
   const registry = createPluginDatabaseRegistry(options);

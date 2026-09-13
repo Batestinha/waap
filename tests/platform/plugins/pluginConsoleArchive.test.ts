@@ -4,7 +4,7 @@ import { PluginConsoleScopeDirectory } from '../../../src/platform/operatorConso
 import { PluginConsoleGroupDirectory } from '../../../src/platform/operatorConsole/pluginConsoleGroupDirectory';
 import { OUTBOUND_DOCUMENT_MAX_BYTES } from '../../../packages/plugin-sdk/src/transport-limits';
 import type { ChatArchivePolicy } from '../../../packages/plugin-sdk/src/archive-policy';
-import { SendGroupHistoryConsoleOperations } from '../../../src/plugins/official/send-group-history/consoleOperations';
+import { SendGroupHistoryConsoleOperations } from '../../../.cache/official-plugin-tests/send-group-history/src/consoleOperations';
 
 function fixture() {
   let policy: ChatArchivePolicy = { archiveAllManagedGroups: false, archivePrivateChats: false,

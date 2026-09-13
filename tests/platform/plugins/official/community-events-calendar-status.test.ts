@@ -13,17 +13,17 @@ import {
 import {
   eventCalendarPublicationConfigFingerprint,
   writePublishAndRecordScopeCalendar
-} from '../../../../src/plugins/official/community-events/calendarStatus';
-import { parseEventsConfig } from '../../../../src/plugins/official/community-events/config';
+} from '../../../../.cache/official-plugin-tests/community-events/src/calendarStatus';
+import { parseEventsConfig } from '../../../../.cache/official-plugin-tests/community-events/src/config';
 import {
   discardPreparedScopeCalendar,
   prepareScopeCalendar,
   scopeCalendarPath
-} from '../../../../src/plugins/official/community-events/ics';
+} from '../../../../.cache/official-plugin-tests/community-events/src/ics';
 import {
   eventsDatabases,
   EVENTS_PLUGIN_ID
-} from '../../../../src/plugins/official/community-events/manifest';
+} from '../../../../.cache/official-plugin-tests/community-events/src/manifest';
 import {
   eventsDatabase,
   claimEventCalendarPublication,
@@ -37,7 +37,7 @@ import {
   releaseEventCalendarPublicationClaim,
   type EventCalendarStatus,
   type NewStoredEventRecord
-} from '../../../../src/plugins/official/community-events/store';
+} from '../../../../.cache/official-plugin-tests/community-events/src/store';
 
 describe('official.community-events authoritative calendar publication', () => {
   const roots: string[] = [];
@@ -58,7 +58,7 @@ describe('official.community-events authoritative calendar publication', () => {
     ));
     roots.push(rootDir, preOwnershipPackageDir);
     const sourceMigrationDir = path.resolve(
-      'src/plugins/official/community-events/migrations/events'
+      '.cache/official-plugin-tests/community-events/migrations/events'
     );
     const preOwnershipMigrationDir = path.join(preOwnershipPackageDir, 'migrations', 'events');
     await mkdir(preOwnershipMigrationDir, { recursive: true });
@@ -84,7 +84,7 @@ describe('official.community-events authoritative calendar publication', () => {
 
     await migratePluginDatabases({
       ...migrationOptions,
-      packageDir: path.resolve('src/plugins/official/community-events')
+      packageDir: path.resolve('.cache/official-plugin-tests/community-events/src')
     });
     const registry = createPluginDatabaseRegistry(migrationOptions);
     registries.push(registry);
@@ -121,7 +121,7 @@ describe('official.community-events authoritative calendar publication', () => {
       whatsAppAccountId: 'account-1',
       pluginId: EVENTS_PLUGIN_ID,
       declarations: eventsDatabases,
-      packageDir: path.resolve('src/plugins/official/community-events')
+      packageDir: path.resolve('.cache/official-plugin-tests/community-events/src')
     };
     await migratePluginDatabases(migrationOptions);
     const registry = createPluginDatabaseRegistry(migrationOptions);
@@ -194,7 +194,7 @@ describe('official.community-events authoritative calendar publication', () => {
       whatsAppAccountId: 'account-1',
       pluginId: EVENTS_PLUGIN_ID,
       declarations: eventsDatabases,
-      packageDir: path.resolve('src/plugins/official/community-events')
+      packageDir: path.resolve('.cache/official-plugin-tests/community-events/src')
     };
     await migratePluginDatabases(migrationOptions);
     const firstRegistry = createPluginDatabaseRegistry(migrationOptions);
@@ -290,7 +290,7 @@ describe('official.community-events authoritative calendar publication', () => {
       whatsAppAccountId: 'account-1',
       pluginId: EVENTS_PLUGIN_ID,
       declarations: eventsDatabases,
-      packageDir: path.resolve('src/plugins/official/community-events')
+      packageDir: path.resolve('.cache/official-plugin-tests/community-events/src')
     };
     await migratePluginDatabases(migrationOptions);
     const registry = createPluginDatabaseRegistry(migrationOptions);
@@ -357,7 +357,7 @@ describe('official.community-events authoritative calendar publication', () => {
       whatsAppAccountId: 'account-1',
       pluginId: EVENTS_PLUGIN_ID,
       declarations: eventsDatabases,
-      packageDir: path.resolve('src/plugins/official/community-events')
+      packageDir: path.resolve('.cache/official-plugin-tests/community-events/src')
     };
     await migratePluginDatabases(migrationOptions);
     const registry = createPluginDatabaseRegistry(migrationOptions);
@@ -417,7 +417,7 @@ describe('official.community-events authoritative calendar publication', () => {
       whatsAppAccountId: 'account-1',
       pluginId: EVENTS_PLUGIN_ID,
       declarations: eventsDatabases,
-      packageDir: path.resolve('src/plugins/official/community-events')
+      packageDir: path.resolve('.cache/official-plugin-tests/community-events/src')
     };
     await migratePluginDatabases(migrationOptions);
     const firstRegistry = createPluginDatabaseRegistry(migrationOptions);
@@ -510,7 +510,7 @@ describe('official.community-events authoritative calendar publication', () => {
     const rootDir = await mkdtemp(path.join(os.tmpdir(), 'community-events-calendar-backfill-'));
     const preFencePackageDir = await mkdtemp(path.join(os.tmpdir(), 'community-events-pre-fence-'));
     roots.push(rootDir, preFencePackageDir);
-    const sourceMigrationDir = path.resolve('src/plugins/official/community-events/migrations/events');
+    const sourceMigrationDir = path.resolve('.cache/official-plugin-tests/community-events/migrations/events');
     const preFenceMigrationDir = path.join(preFencePackageDir, 'migrations', 'events');
     await mkdir(preFenceMigrationDir, { recursive: true });
     const migrations = (await readdir(sourceMigrationDir))
@@ -574,7 +574,7 @@ describe('official.community-events authoritative calendar publication', () => {
 
     await migratePluginDatabases({
       ...migrationOptions,
-      packageDir: path.resolve('src/plugins/official/community-events')
+      packageDir: path.resolve('.cache/official-plugin-tests/community-events/src')
     });
     const registry = createPluginDatabaseRegistry(migrationOptions);
     registries.push(registry);
@@ -596,7 +596,7 @@ describe('official.community-events authoritative calendar publication', () => {
       whatsAppAccountId: 'account-1',
       pluginId: EVENTS_PLUGIN_ID,
       declarations: eventsDatabases,
-      packageDir: path.resolve('src/plugins/official/community-events')
+      packageDir: path.resolve('.cache/official-plugin-tests/community-events/src')
     };
     await migratePluginDatabases(migrationOptions);
     const registry = createPluginDatabaseRegistry(migrationOptions);
@@ -658,7 +658,7 @@ describe('official.community-events authoritative calendar publication', () => {
       whatsAppAccountId: 'account-1',
       pluginId: EVENTS_PLUGIN_ID,
       declarations: eventsDatabases,
-      packageDir: path.resolve('src/plugins/official/community-events')
+      packageDir: path.resolve('.cache/official-plugin-tests/community-events/src')
     };
     await migratePluginDatabases(migrationOptions);
     const registry = createPluginDatabaseRegistry(migrationOptions);
@@ -718,7 +718,7 @@ describe('official.community-events authoritative calendar publication', () => {
       whatsAppAccountId: 'account-1',
       pluginId: EVENTS_PLUGIN_ID,
       declarations: eventsDatabases,
-      packageDir: path.resolve('src/plugins/official/community-events')
+      packageDir: path.resolve('.cache/official-plugin-tests/community-events/src')
     };
     await migratePluginDatabases(migrationOptions);
     const registry = createPluginDatabaseRegistry(migrationOptions);
@@ -774,7 +774,7 @@ describe('official.community-events authoritative calendar publication', () => {
       whatsAppAccountId: 'account-1',
       pluginId: EVENTS_PLUGIN_ID,
       declarations: eventsDatabases,
-      packageDir: path.resolve('src/plugins/official/community-events')
+      packageDir: path.resolve('.cache/official-plugin-tests/community-events/src')
     };
     await migratePluginDatabases(migrationOptions);
     const registry = createPluginDatabaseRegistry(migrationOptions);

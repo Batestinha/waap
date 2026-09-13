@@ -33,12 +33,12 @@ import type {
   RequiredGroupCreatorAddResult,
   TransportAdapter
 } from '../../../../src/platform/transport/transportTypes';
-import { parseEventsConfig } from '../../../../src/plugins/official/community-events/config';
+import { parseEventsConfig } from '../../../../.cache/official-plugin-tests/community-events/src/config';
 import {
   EVENT_PROVISIONING_LINK_MUTATION_ALLOWED_DELAY_MS,
   EVENT_PROVISIONING_LINK_VERIFY_ONLY_DELAY_MS,
   resumeEventProvisioningFromOperator
-} from '../../../../src/plugins/official/community-events/provisioningRecovery';
+} from '../../../../.cache/official-plugin-tests/community-events/src/provisioningRecovery';
 import {
   eventsDatabase,
   getEvent,
@@ -47,19 +47,19 @@ import {
   saveCreatedGroupParticipants,
   upsertVote,
   type NewStoredEventRecord
-} from '../../../../src/plugins/official/community-events/store';
+} from '../../../../.cache/official-plugin-tests/community-events/src/store';
 import {
   EVENTS_JOBS,
   EVENTS_PLUGIN_ID,
   eventsDatabases,
   eventsManifest
-} from '../../../../src/plugins/official/community-events/manifest';
+} from '../../../../.cache/official-plugin-tests/community-events/src/manifest';
 import {
   COMMUNITY_SUBGROUPS_CANDIDATE_METHOD,
   COMMUNITY_SUBGROUPS_COMPLETE_METHOD,
   COMMUNITY_SUBGROUPS_CONFIGURE_METHOD,
   COMMUNITY_SUBGROUPS_RECONCILE_CREATOR_METHOD
-} from '../../../../src/plugins/official/community-subgroups/serviceApi';
+} from '../../../../.cache/official-plugin-tests/community-subgroups/src/serviceApi';
 import { MemoryPluginDataStore } from './testUtils';
 
 describe('operator event provisioning resume recovery', () => {
@@ -78,7 +78,7 @@ describe('operator event provisioning resume recovery', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -337,7 +337,7 @@ describe('operator event provisioning resume recovery', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,

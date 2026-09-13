@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { parseEventsConfig } from '../../../../src/plugins/official/community-events/config';
-import { renderEventTemplate } from '../../../../src/plugins/official/community-events/flow';
+import { parseEventsConfig } from '../../../../.cache/official-plugin-tests/community-events/src/config';
+import { renderEventTemplate } from '../../../../.cache/official-plugin-tests/community-events/src/flow';
 import {
   renameEventTemplateToken,
   renderEventTemplateText,
   validateEventTemplateText
-} from '../../../../src/plugins/official/community-events/template';
+} from '../../../../.cache/official-plugin-tests/community-events/src/template';
 
 describe('Community Events conditional templates', () => {
   it('includes formatted local end dates only for the selected multi-day option', () => {

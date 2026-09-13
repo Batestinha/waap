@@ -14,8 +14,8 @@ import type {
   RequiredGroupCreatorAddResult,
   TransportAdapter
 } from '../../../../src/platform/transport/transportTypes';
-import { replaceRejectedEventChildFromOperator } from '../../../../src/plugins/official/community-events/legacyChildReplacement';
-import { recoverEventProvisioningJobs } from '../../../../src/plugins/official/community-events/hooks';
+import { replaceRejectedEventChildFromOperator } from '../../../../.cache/official-plugin-tests/community-events/src/legacyChildReplacement';
+import { recoverEventProvisioningJobs } from '../../../../.cache/official-plugin-tests/community-events/src/hooks';
 import {
   appendEventLog,
   authorizeClaimedRejectedEventChildDismantle,
@@ -27,13 +27,13 @@ import {
   resumeHaltedKnownChildEventProvisioning,
   saveCreatedGroupParticipants,
   type NewStoredEventRecord
-} from '../../../../src/plugins/official/community-events/store';
+} from '../../../../.cache/official-plugin-tests/community-events/src/store';
 import {
   EVENTS_JOBS,
   EVENTS_PLUGIN_ID,
   eventsDatabases,
   eventsManifest
-} from '../../../../src/plugins/official/community-events/manifest';
+} from '../../../../.cache/official-plugin-tests/community-events/src/manifest';
 import { runtimeContext } from './testUtils';
 
 const originalChild = '120363429783989533@g.us';
@@ -399,7 +399,7 @@ describe('rejected legacy event child replacement', () => {
       whatsAppAccountId: 'profile-1',
       pluginId: EVENTS_PLUGIN_ID,
       declarations: eventsDatabases,
-      packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+      packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
     });
     const registry = createPluginDatabaseRegistry({
       rootDir: root,

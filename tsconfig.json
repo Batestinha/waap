@@ -19,7 +19,16 @@
     "types": [
       "node",
       "vitest/globals"
-    ]
+    ],
+    "baseUrl": ".",
+    "paths": {
+      "@wabs/plugin-sdk": [
+        "packages/plugin-sdk/src/index.ts"
+      ],
+      "@wabs/plugin-sdk/*": [
+        "packages/plugin-sdk/src/*"
+      ]
+    }
   },
   "include": [
     "src",

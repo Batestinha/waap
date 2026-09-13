@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parseAppConfigInput } from '../src/platform/config/runtimeConfig';
 import { loadOperatorConsoleConfig } from '../src/platform/operatorConsole/config';
 import { ControlCatalogService } from '../src/platform/operatorConsole/controlCatalog';
@@ -12,6 +12,7 @@ import {
 } from '../src/platform/operatorConsole/accountRuntimeService';
 import { OperatorConsoleOperationsService } from '../src/platform/operatorConsole/operationsService';
 import { TRAFFIC_PRESETS } from '../src/platform/operatorConsole/trafficPolicy';
+import { officialPluginInstallation } from './officialPluginInstallationsFixture';
 
 const tempDirs: string[] = [];
 const originalBotEnvFile = process.env.BOT_ENV_FILE;
@@ -24,9 +25,16 @@ const DOCKER_COMMAND = process.platform === 'win32' ? 'docker.exe' : 'docker';
 type SpawnProcess = NonNullable<ConstructorParameters<typeof OperatorConsoleAccountRuntimeService>[1]>['spawnProcess'];
 
 describe('operator console container runtime catalog', () => {
+  beforeEach(() => {
+    // Runtime fixtures own their env files; the test runner's URLs must not override them.
+    vi.stubEnv('DATABASE_URL', undefined);
+    vi.stubEnv('REDIS_URL', undefined);
+    vi.stubEnv('BOT_ENV_FILE', undefined);
+  });
   afterEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
     for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
     if (originalBotEnvFile === undefined) {
       delete process.env.BOT_ENV_FILE;
@@ -195,7 +203,7 @@ describe('operator console container runtime catalog', () => {
       scopes: [{ id: 'scope-1', whatsAppAccountId: 'docker-local' }],
       pluginInstallations: [{
         pluginId: 'official.piwigo-gallery',
-        packageManifestJson: JSON.parse(readFileSync(path.resolve('src/plugins/official-catalog/piwigo-gallery/wa-plugin.json'), 'utf8'))
+        packageManifestJson: JSON.parse(readFileSync(path.resolve('.cache/official-plugin-tests/piwigo-gallery/wa-plugin.json'), 'utf8'))
       }]
     });
     const { service } = fixture({ db });
@@ -236,7 +244,7 @@ describe('operator console container runtime catalog', () => {
       scopes: [{ id: 'scope-1', whatsAppAccountId: 'docker-local' }],
       pluginInstallations: [{
         pluginId: 'official.community-events',
-        packageManifestJson: JSON.parse(readFileSync(path.resolve('src/plugins/official-catalog/community-events/wa-plugin.json'), 'utf8'))
+        packageManifestJson: JSON.parse(readFileSync(path.resolve('.cache/official-plugin-tests/community-events/wa-plugin.json'), 'utf8'))
       }]
     });
     const { service } = fixture({
@@ -329,13 +337,13 @@ describe('operator console container runtime catalog', () => {
       })
     });
     expect(db.state.pluginInstances[0]?.configJson).not.toHaveProperty('suggestedTitle');
-    expect(fetchMock).toHaveBeenCalledWith(
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledWith(
       new URL('http://localhost:3000/internal/admin/actions/official.community-events.recoverJobs'),
       expect.objectContaining({
         method: 'POST',
         headers: expect.objectContaining({ 'x-wa-bot-admin-token': 'bridge-token' })
       })
-    );
+    ));
     await expect(service.patchControl(controlId, {
       ...SELECTED_RUNTIME,
       scopeId: 'scope-1',
@@ -349,7 +357,7 @@ describe('operator console container runtime catalog', () => {
       scopes: [{ id: 'scope-1', whatsAppAccountId: 'docker-local' }],
       pluginInstallations: [{
         pluginId: 'official.piwigo-gallery',
-        packageManifestJson: JSON.parse(readFileSync(path.resolve('src/plugins/official-catalog/piwigo-gallery/wa-plugin.json'), 'utf8'))
+        packageManifestJson: JSON.parse(readFileSync(path.resolve('.cache/official-plugin-tests/piwigo-gallery/wa-plugin.json'), 'utf8'))
       }],
       pluginInstances: [{
         pluginId: 'official.piwigo-gallery',
@@ -371,7 +379,7 @@ describe('operator console container runtime catalog', () => {
       scopes: [{ id: 'scope-1', whatsAppAccountId: 'docker-local' }],
       pluginInstallations: [{
         pluginId: 'official.piwigo-gallery',
-        packageManifestJson: JSON.parse(readFileSync(path.resolve('src/plugins/official-catalog/piwigo-gallery/wa-plugin.json'), 'utf8'))
+        packageManifestJson: JSON.parse(readFileSync(path.resolve('.cache/official-plugin-tests/piwigo-gallery/wa-plugin.json'), 'utf8'))
       }]
     });
     const { service } = fixture({ db });
@@ -398,7 +406,7 @@ describe('operator console container runtime catalog', () => {
       scopes: [{ id: 'scope-1', whatsAppAccountId: 'docker-local' }],
       pluginInstallations: [{
         pluginId: 'official.piwigo-gallery',
-        packageManifestJson: JSON.parse(readFileSync(path.resolve('src/plugins/official-catalog/piwigo-gallery/wa-plugin.json'), 'utf8'))
+        packageManifestJson: JSON.parse(readFileSync(path.resolve('.cache/official-plugin-tests/piwigo-gallery/wa-plugin.json'), 'utf8'))
       }]
     });
     const { service } = fixture({ db });
@@ -427,7 +435,7 @@ describe('operator console container runtime catalog', () => {
       scopes: [{ id: 'scope-1', whatsAppAccountId: 'docker-local' }],
       pluginInstallations: [{
         pluginId: 'official.piwigo-gallery',
-        packageManifestJson: JSON.parse(readFileSync(path.resolve('src/plugins/official-catalog/piwigo-gallery/wa-plugin.json'), 'utf8'))
+        packageManifestJson: JSON.parse(readFileSync(path.resolve('.cache/official-plugin-tests/piwigo-gallery/wa-plugin.json'), 'utf8'))
       }]
     });
     const { service } = fixture({ db });
@@ -461,7 +469,7 @@ describe('operator console container runtime catalog', () => {
     });
   });
 
-  it('hydrates installed official catalog controls from current descriptors when install metadata is stale', async () => {
+  it('uses installed package metadata for controls and refreshes them after package adoption', async () => {
     const db = fakeDb({
       scopes: [{ id: 'scope-1', whatsAppAccountId: 'docker-local' }],
       pluginInstallations: [
@@ -477,10 +485,18 @@ describe('operator console container runtime catalog', () => {
     });
     const { service } = fixture({ db });
 
-    const controls = await service.listControls();
+    const stalePaths = pluginControlPathsByPlugin(await service.listControls());
+    expect(stalePaths.get('official.send-group-history') ?? []).toEqual([]);
+    expect(stalePaths.get('official.piwigo-gallery')).not.toContain('announcementGroupWid');
+    for (const installation of db.state.pluginInstallations) {
+      installation.packageManifestJson = officialPluginInstallation(installation.pluginId).packageManifestJson;
+    }
+    const { service: adoptedService } = fixture({ db });
+
+    const controls = await adoptedService.listControls();
     const pathsByPlugin = pluginControlPathsByPlugin(controls);
-    const archiveSendOnJoin = await service.controlValue('plugin.official.send-group-history.sendOnJoin', { ...SELECTED_RUNTIME, scopeId: 'scope-1' });
-    const piwigoAnnouncementGroup = await service.controlValue('plugin.official.piwigo-gallery.announcementGroupWid', { ...SELECTED_RUNTIME, scopeId: 'scope-1' });
+    const archiveSendOnJoin = await adoptedService.controlValue('plugin.official.send-group-history.sendOnJoin', { ...SELECTED_RUNTIME, scopeId: 'scope-1' });
+    const piwigoAnnouncementGroup = await adoptedService.controlValue('plugin.official.piwigo-gallery.announcementGroupWid', { ...SELECTED_RUNTIME, scopeId: 'scope-1' });
 
     expect(pathsByPlugin.get('official.send-group-history')).toEqual(expect.arrayContaining([
       'sendOnJoin',
@@ -524,7 +540,7 @@ describe('operator console container runtime catalog', () => {
       ],
       pluginInstallations: [{
         pluginId: 'official.piwigo-gallery',
-        packageManifestJson: JSON.parse(readFileSync(path.resolve('src/plugins/official-catalog/piwigo-gallery/wa-plugin.json'), 'utf8'))
+        packageManifestJson: JSON.parse(readFileSync(path.resolve('.cache/official-plugin-tests/piwigo-gallery/wa-plugin.json'), 'utf8'))
       }]
     });
     const { service } = fixture({ db });
@@ -2377,7 +2393,7 @@ function runtimeBridgeStatusFixture(): Record<string, unknown> {
 }
 
 function officialCatalogPackageWithControlPaths(packageDir: string, paths: string[]): Record<string, unknown> {
-  const manifest = JSON.parse(readFileSync(path.resolve('src/plugins/official-catalog', packageDir, 'wa-plugin.json'), 'utf8')) as Record<string, unknown>;
+  const manifest = JSON.parse(readFileSync(path.resolve('.cache/official-plugin-tests', packageDir, 'wa-plugin.json'), 'utf8')) as Record<string, unknown>;
   const operatorConsole = manifest.operatorConsole as Record<string, unknown>;
   const selectedPaths = new Set(paths);
   operatorConsole.configPaths = paths;
@@ -2573,6 +2589,7 @@ function fakeDb(seed: {
       status: string;
       sourceKind: string;
       trustLevel: string;
+      installedPath?: string | undefined;
       compatibilityJson: Record<string, unknown>;
       dependencyJson: Array<Record<string, unknown>>;
       removalStateJson: Record<string, unknown> | null;
@@ -2608,10 +2625,11 @@ function fakeDb(seed: {
     })),
     pluginInstallations: (seed.pluginInstallations ?? []).map((installation) => ({
       id: `installation-${installation.pluginId}`,
+      ...(installation.pluginId === 'official.doas' ? {} : officialPluginInstallation(installation.pluginId)),
       ...installation,
       version: String(installation.packageManifestJson.version ?? '0.1.0'),
       status: installation.status ?? 'INSTALLED',
-      sourceKind: 'BUNDLED',
+      sourceKind: installation.pluginId === 'official.doas' ? 'BUNDLED' : 'SIGNED_BUNDLE',
       trustLevel: 'OFFICIAL',
       compatibilityJson: { coreApiRange: String(installation.packageManifestJson.coreApiRange ?? '*'), compatible: true },
       dependencyJson: Array.isArray(installation.packageManifestJson.dependencies)
@@ -2625,6 +2643,13 @@ function fakeDb(seed: {
   };
   const db = {
     state,
+    permission: { upsert: vi.fn(async ({ create }: { create: { action: string; description: string } }) => create) },
+    pluginDefinition: { findMany: vi.fn(async () => []) },
+    pluginIdentityConfig: { findMany: vi.fn(async () => []) },
+    pluginDataRecord: { findMany: vi.fn(async () => []) },
+    pluginDataMigration: { findMany: vi.fn(async () => []) },
+    pluginQuotaUsage: { findMany: vi.fn(async () => []) },
+    pluginRegistrySource: { findMany: vi.fn(async () => []) },
     whatsAppSession: {
       upsert: async (input: {
         where: { id: string };
@@ -3002,6 +3027,8 @@ function fakeDb(seed: {
       }
     },
     pluginInstance: {
+      findMany: async ({ where }: { where?: { pluginId?: string } } = {}) =>
+        state.pluginInstances.filter(instance => !where?.pluginId || instance.pluginId === where.pluginId),
       findUnique: async (input: { where: { pluginId_scopeId: { pluginId: string; scopeId: string } }; select?: unknown }) => {
         const key = input.where.pluginId_scopeId;
         return state.pluginInstances.find((instance) => instance.pluginId === key.pluginId && instance.scopeId === key.scopeId) ?? null;
@@ -3036,9 +3063,12 @@ function fakeDb(seed: {
           (!input.where?.pluginId || installation.pluginId === input.where.pluginId) &&
           (!input.where?.status || installation.status === input.where.status)
         ) ?? null,
-      findMany: async (input?: { where?: { status?: string | undefined }; orderBy?: unknown }) =>
+      findMany: async (input?: { where?: { pluginId?: string; status?: string | { in: string[] } | undefined }; orderBy?: unknown }) =>
         state.pluginInstallations.filter((installation) =>
-          !input?.where?.status || installation.status === input.where.status
+          (!input?.where?.pluginId || installation.pluginId === input.where.pluginId) &&
+          (!input?.where?.status || (typeof input.where.status === 'string'
+            ? installation.status === input.where.status
+            : input.where.status.in.includes(installation.status)))
         )
     },
     topomareMfaWhatsappReceipt: {

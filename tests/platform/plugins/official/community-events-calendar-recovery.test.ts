@@ -9,18 +9,18 @@ import {
   type PluginDatabaseRegistry
 } from '../../../../src/platform/pluginRuntime/runtime/pluginDatabase';
 import type { PluginRuntimeContext } from '../../../../src/platform/pluginRuntime/runtime/pluginRuntimeContext';
-import { parseEventsConfig } from '../../../../src/plugins/official/community-events/config';
-import { recoverDirtyEventCalendarPublications } from '../../../../src/plugins/official/community-events/hooks';
+import { parseEventsConfig } from '../../../../.cache/official-plugin-tests/community-events/src/config';
+import { recoverDirtyEventCalendarPublications } from '../../../../.cache/official-plugin-tests/community-events/src/hooks';
 import {
   eventsDatabases,
   EVENTS_PLUGIN_ID
-} from '../../../../src/plugins/official/community-events/manifest';
+} from '../../../../.cache/official-plugin-tests/community-events/src/manifest';
 import {
   eventsDatabase,
   getEventCalendarPublicationGeneration,
   insertEvent,
   type NewStoredEventRecord
-} from '../../../../src/plugins/official/community-events/store';
+} from '../../../../.cache/official-plugin-tests/community-events/src/store';
 
 describe('official.community-events dirty calendar startup recovery', () => {
   const roots: string[] = [];
@@ -44,7 +44,7 @@ describe('official.community-events dirty calendar startup recovery', () => {
       whatsAppAccountId: 'account-1',
       pluginId: EVENTS_PLUGIN_ID,
       declarations: eventsDatabases,
-      packageDir: path.resolve('src/plugins/official/community-events')
+      packageDir: path.resolve('.cache/official-plugin-tests/community-events/src')
     };
     await migratePluginDatabases(migrationOptions);
     const registry = createPluginDatabaseRegistry(migrationOptions);
@@ -119,7 +119,7 @@ describe('official.community-events dirty calendar startup recovery', () => {
       whatsAppAccountId: 'account-1',
       pluginId: EVENTS_PLUGIN_ID,
       declarations: eventsDatabases,
-      packageDir: path.resolve('src/plugins/official/community-events')
+      packageDir: path.resolve('.cache/official-plugin-tests/community-events/src')
     };
     await migratePluginDatabases(migrationOptions);
     const registry = createPluginDatabaseRegistry(migrationOptions);

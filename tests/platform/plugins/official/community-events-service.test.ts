@@ -8,11 +8,11 @@ import {
   migratePluginDatabases,
   type PluginDatabaseRegistry
 } from '../../../../src/platform/pluginRuntime/runtime/pluginDatabase';
-import { eventsPlugin } from '../../../../src/plugins/official/community-events';
+import { eventsPlugin } from '../../../../.cache/official-plugin-tests/community-events/src';
 import {
   eventsDatabases,
   EVENTS_PLUGIN_ID
-} from '../../../../src/plugins/official/community-events/manifest';
+} from '../../../../.cache/official-plugin-tests/community-events/src/manifest';
 import {
   EVENT_ALBUM_SOURCE_LIST_METHOD,
   EVENT_ALBUM_SOURCE_RESOLVE_METHOD,
@@ -21,12 +21,12 @@ import {
   EVENT_SUBGROUP_OWNERSHIP_SERVICE_ID,
   type EventAlbumSourceListOutput,
   type EventAlbumSourceResolveOutput
-} from '../../../../src/plugins/official/community-events/serviceApi';
+} from '../../../../.cache/official-plugin-tests/community-events/src/serviceApi';
 import {
   eventsDatabase,
   insertEvent,
   type NewStoredEventRecord
-} from '../../../../src/plugins/official/community-events/store';
+} from '../../../../.cache/official-plugin-tests/community-events/src/store';
 
 describe('official.community-events album-source service', () => {
   const roots: string[] = [];
@@ -164,7 +164,7 @@ describe('official.community-events album-source service', () => {
       whatsAppAccountId: 'profile-1',
       pluginId: EVENTS_PLUGIN_ID,
       declarations: eventsDatabases,
-      packageDir: path.resolve('src/plugins/official/community-events')
+      packageDir: path.resolve('.cache/official-plugin-tests/community-events/src')
     };
     await migratePluginDatabases(options);
     const registry = createPluginDatabaseRegistry(options);

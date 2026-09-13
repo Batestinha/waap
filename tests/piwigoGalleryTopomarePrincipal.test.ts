@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { FederatedTopomareGalleryPrincipalResolver } from '../src/plugins/official/piwigo-gallery/topomarePrincipal';
+import { FederatedTopomareGalleryPrincipalResolver } from '../.cache/official-plugin-tests/piwigo-gallery/src/topomarePrincipal';
 
 const ISSUER = 'https://id.topomare.de/realms/topomare';
 const TOPOMARE_USER_ID = '22222222-2222-4222-8222-222222222222';

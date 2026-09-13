@@ -87,7 +87,6 @@ COPY docs ./docs
 COPY language-packs ./language-packs
 COPY scripts ./scripts
 COPY src ./src
-COPY tests ./tests
 COPY --from=whatsmeow-daemon /out/wabp-whatsmeow-daemon /usr/local/bin/wabp-whatsmeow-daemon
 COPY --from=whatsmeow-daemon /out/wabp-lifecycle-broker /usr/local/bin/wabp-lifecycle-broker
 
@@ -97,6 +96,7 @@ RUN npm run prisma:generate \
   && NODE_OPTIONS=--max-old-space-size=1024 npm run operator-console:build
 
 RUN NODE_OPTIONS=--max-old-space-size=1536 ./node_modules/.bin/tsc -p tsconfig.build.json \
+  && node scripts/check-plugin-bundle.mjs --image \
   && test "$(id -u topomare-wabp)" = 62003 \
   && test "$(id -g topomare-wabp)" = 62003 \
   && mkdir -p /app/data/wwebjs_auth /app/data/baileys_auth /app/data/operator-console-whatsapp-web /app/data/media-storage /app/data/plugin-installations /app/data/plugin-databases /app/logs /app/tmp /app/backups \

@@ -9,10 +9,10 @@ import {
   type PluginDatabaseRegistry
 } from '../src/platform/pluginRuntime/runtime/pluginDatabase';
 import type { PluginRuntimeContext } from '../src/platform/pluginRuntime/runtime/pluginRuntimeContext';
-import { parseEventsConfig } from '../src/plugins/official/community-events/config';
-import { EVENTS_PLUGIN_ID, eventsDatabases } from '../src/plugins/official/community-events/manifest';
-import { eventsDatabase, getCalendarPublicationStatus, insertEvent } from '../src/plugins/official/community-events/store';
-import { publishEventCalendarFromOperator } from '../src/plugins/official/community-events/eventCalendarPublication';
+import { parseEventsConfig } from '../.cache/official-plugin-tests/community-events/src/config';
+import { EVENTS_PLUGIN_ID, eventsDatabases } from '../.cache/official-plugin-tests/community-events/src/manifest';
+import { eventsDatabase, getCalendarPublicationStatus, insertEvent } from '../.cache/official-plugin-tests/community-events/src/store';
+import { publishEventCalendarFromOperator } from '../.cache/official-plugin-tests/community-events/src/eventCalendarPublication';
 
 const resources: Array<{ rootDir: string; registry: PluginDatabaseRegistry }> = [];
 
@@ -28,7 +28,7 @@ async function fixture() {
   const rootDir = await mkdtemp(path.join(os.tmpdir(), 'runtime-calendar-publication-'));
   const options = {
     rootDir, whatsAppAccountId: 'account-1', pluginId: EVENTS_PLUGIN_ID,
-    declarations: eventsDatabases, packageDir: path.resolve('src/plugins/official/community-events')
+    declarations: eventsDatabases, packageDir: path.resolve('.cache/official-plugin-tests/community-events/src')
   };
   await migratePluginDatabases(options);
   const registry = createPluginDatabaseRegistry(options);

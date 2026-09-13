@@ -414,6 +414,7 @@ function createI18nDb(seed: {
     packs,
     preferences,
     db: {
+      pluginInstallation: { findMany: vi.fn(async () => []) },
       languagePackInstallation: {
         upsert: vi.fn(async ({ where, create, update }) => {
           const key = where.whatsAppAccountId_scopeKind_scopeId_packId_version_locale ?? where.scopeKind_scopeId_packId_version_locale;

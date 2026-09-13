@@ -5,7 +5,7 @@ import {
   pollAssistantAutomationPolicySnapshotSchema,
   pollAssistantWorkingHoursSchema,
   pollAssistantPolicyNotBefore
-} from '../../../../src/plugins/official/poll-assistant/workingHours';
+} from '../../../../.cache/official-plugin-tests/poll-assistant/src/workingHours';
 
 describe('Poll Assistant automation working hours', () => {
   it('supports default overnight windows without extending past their following-day end', () => {

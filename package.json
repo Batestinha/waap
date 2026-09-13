@@ -14,7 +14,6 @@
     "backup:scheduler": "node scripts/backup-scheduler.mjs",
     "chat-archive:replay": "tsx scripts/replay-chat-archive.ts",
     "events:repair-poll-receipts": "tsx src/tools/repairEventPollReceiptHistory.ts",
-    "gallery:workspace-cutover": "tsx src/tools/cutoverLegacyPiwigoGallery.ts",
     "config:import-env": "tsx scripts/import-env-config.ts",
     "config:sync-topomare-mfa-runtime-binding": "node dist/src/tools/syncTopomareMfaRuntimeBindingConfig.js",
     "operator-console": "docker compose up operator-console",
@@ -47,7 +46,7 @@
     "test:release-boundary": "node --test scripts/tests/release-image-manifest.test.mjs",
     "test:topomare-mfa-postgres:predeploy": "node scripts/require-topomare-mfa-postgres-test-url.mjs && vitest run tests/topomareMfaWhatsappReceiptStore.postgres.test.ts tests/topomareMfaRuntimeBindingConfigSync.postgres.test.ts",
     "test:production-container-contract": "node scripts/check-production-container-contract.mjs && vitest run tests/piwigoGalleryUploadOnlyBoundary.test.ts tests/piwigoGalleryCatalogParity.test.ts",
-    "pretest": "npm run operator-console:build",
+    "pretest": "npm run test:fixtures && npm run operator-console:build",
     "test": "vitest run",
     "posttest": "npm run language-pack:completeness",
     "topomare:port-plan:check": "node scripts/check-topomare-port-plan.mjs",
@@ -60,7 +59,8 @@
     "language-pack:completeness": "tsx src/tools/checkLanguagePackCompleteness.ts",
     "language-pack:baselines": "tsx src/tools/languagePackBaselines.ts",
     "plugin-sdk:build": "tsc -p packages/plugin-sdk/tsconfig.json && node scripts/check-plugin-sdk-exports.mjs",
-    "contracts:verify": "node scripts/verify-vendored-contracts.mjs"
+    "contracts:verify": "node scripts/verify-vendored-contracts.mjs",
+    "test:fixtures": "node scripts/prepare-official-plugin-tests.mjs"
   },
   "dependencies": {
     "@ant-design/pro-components": "^2.8.10",
@@ -74,20 +74,19 @@
     "@refinedev/core": "^5.0.12",
     "@refinedev/react-router": "^2.0.4",
     "@topomare/contracts": "file:vendor/topomare/topomare-contracts-0.1.0-wabp.e6616d6.tgz",
+    "@wabp/plugin-module-loader": "file:packages/plugin-module-loader",
     "@whiskeysockets/baileys": "file:vendor/baileys/whiskeysockets-baileys-7.0.0-rc13.tgz",
     "antd": "^5.29.3",
     "bullmq": "^5.56.0",
     "chrono-node": "^2.9.1",
     "dotenv": "^17.4.2",
     "fastify": "^5.3.3",
-    "geo-tz": "8.1.8",
     "ioredis": "^5.6.1",
     "pino": "^9.7.0",
     "qrcode-terminal": "^0.12.0",
     "react-router-dom": "^7.18.0",
     "whatsapp-web.js": "^1.31.0",
-    "zod": "^3.25.0",
-    "@wabp/plugin-module-loader": "file:packages/plugin-module-loader"
+    "zod": "^3.25.0"
   },
   "devDependencies": {
     "@types/node": "^22.15.0",

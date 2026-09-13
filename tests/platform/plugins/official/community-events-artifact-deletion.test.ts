@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { PluginDatabase } from '../../../../src/platform/pluginRuntime/runtime/pluginDatabase';
-import { deleteEventArtifacts } from '../../../../src/plugins/official/community-events/eventArtifactDeletion';
+import { deleteEventArtifacts } from '../../../../.cache/official-plugin-tests/community-events/src/eventArtifactDeletion';
 
 describe('community events artifact deletion', () => {
   it('limits replacement cleanup to the captured artifact ids in the event scope', async () => {

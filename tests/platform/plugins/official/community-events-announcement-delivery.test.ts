@@ -9,17 +9,17 @@ import {
   migratePluginDatabases,
   type PluginDatabaseRegistry
 } from '../../../../src/platform/pluginRuntime/runtime/pluginDatabase';
-import { sendClaimedEventAnnouncement } from '../../../../src/plugins/official/community-events/announcementDelivery';
-import { repairEventEdit } from '../../../../src/plugins/official/community-events/editRepair';
+import { sendClaimedEventAnnouncement } from '../../../../.cache/official-plugin-tests/community-events/src/announcementDelivery';
+import { repairEventEdit } from '../../../../.cache/official-plugin-tests/community-events/src/editRepair';
 import {
   DEFAULT_EVENT_EDIT_ANNOUNCEMENT_TEMPLATE,
   localizeDefaultEventProfiles,
   parseEventsConfig
-} from '../../../../src/plugins/official/community-events/config';
+} from '../../../../.cache/official-plugin-tests/community-events/src/config';
 import {
   eventsDatabases,
   EVENTS_PLUGIN_ID
-} from '../../../../src/plugins/official/community-events/manifest';
+} from '../../../../.cache/official-plugin-tests/community-events/src/manifest';
 import {
   eventsDatabase,
   claimEventAnnouncementDelivery,
@@ -33,7 +33,7 @@ import {
   updateEventStructuredData,
   type NewStoredEventRecord,
   type StoredEventRecord
-} from '../../../../src/plugins/official/community-events/store';
+} from '../../../../.cache/official-plugin-tests/community-events/src/store';
 
 describe('official.community-events edit-announcement persistence', () => {
   const roots: string[] = [];
@@ -48,7 +48,7 @@ describe('official.community-events edit-announcement persistence', () => {
     const rootDir = await mkdtemp(path.join(os.tmpdir(), 'community-events-announcement-upgrade-'));
     const preDeliveryKeyPackageDir = await mkdtemp(path.join(os.tmpdir(), 'community-events-pre-delivery-key-'));
     roots.push(rootDir, preDeliveryKeyPackageDir);
-    const sourceMigrationDir = path.resolve('src/plugins/official/community-events/migrations/events');
+    const sourceMigrationDir = path.resolve('.cache/official-plugin-tests/community-events/migrations/events');
     const oldMigrationDir = path.join(preDeliveryKeyPackageDir, 'migrations', 'events');
     await mkdir(oldMigrationDir, { recursive: true });
     const oldMigrations = (await readdir(sourceMigrationDir))
@@ -129,7 +129,7 @@ describe('official.community-events edit-announcement persistence', () => {
 
     await migratePluginDatabases({
       ...options,
-      packageDir: path.resolve('src/plugins/official/community-events')
+      packageDir: path.resolve('.cache/official-plugin-tests/community-events/src')
     });
     const registry = createPluginDatabaseRegistry(options);
     registries.push(registry);
@@ -210,7 +210,7 @@ describe('official.community-events edit-announcement persistence', () => {
     })).toThrow(/unknown template variable/i);
 
     const ptCatalog = JSON.parse(readFileSync(
-      path.resolve('language-packs/pt-PT/official.community-events.json'),
+      path.resolve('.cache/official-plugin-tests/community-events/locales/pt-PT/official.community-events.json'),
       'utf8'
     )) as Record<string, string>;
     const localized = localizeDefaultEventProfiles([profile], (key) => ptCatalog[key] ?? key)[0]!;
@@ -231,7 +231,7 @@ describe('official.community-events edit-announcement persistence', () => {
     };
     await migratePluginDatabases({
       ...options,
-      packageDir: path.resolve('src/plugins/official/community-events')
+      packageDir: path.resolve('.cache/official-plugin-tests/community-events/src')
     });
     const initialRegistry = createPluginDatabaseRegistry(options);
     const initialDb = eventsDatabase(initialRegistry);
@@ -317,7 +317,7 @@ describe('official.community-events edit-announcement persistence', () => {
     };
     await migratePluginDatabases({
       ...options,
-      packageDir: path.resolve('src/plugins/official/community-events')
+      packageDir: path.resolve('.cache/official-plugin-tests/community-events/src')
     });
     const registry = createPluginDatabaseRegistry(options);
     registries.push(registry);
@@ -430,7 +430,7 @@ describe('official.community-events edit-announcement persistence', () => {
     };
     await migratePluginDatabases({
       ...options,
-      packageDir: path.resolve('src/plugins/official/community-events')
+      packageDir: path.resolve('.cache/official-plugin-tests/community-events/src')
     });
     const registry = createPluginDatabaseRegistry(options);
     registries.push(registry);
@@ -489,7 +489,7 @@ describe('official.community-events edit-announcement persistence', () => {
     };
     await migratePluginDatabases({
       ...options,
-      packageDir: path.resolve('src/plugins/official/community-events')
+      packageDir: path.resolve('.cache/official-plugin-tests/community-events/src')
     });
     const registry = createPluginDatabaseRegistry(options);
     registries.push(registry);
@@ -557,7 +557,7 @@ describe('official.community-events edit-announcement persistence', () => {
     };
     await migratePluginDatabases({
       ...options,
-      packageDir: path.resolve('src/plugins/official/community-events')
+      packageDir: path.resolve('.cache/official-plugin-tests/community-events/src')
     });
     const registry = createPluginDatabaseRegistry(options);
     registries.push(registry);
@@ -645,7 +645,7 @@ describe('official.community-events edit-announcement persistence', () => {
     };
     await migratePluginDatabases({
       ...options,
-      packageDir: path.resolve('src/plugins/official/community-events')
+      packageDir: path.resolve('.cache/official-plugin-tests/community-events/src')
     });
     const registry = createPluginDatabaseRegistry(options);
     registries.push(registry);

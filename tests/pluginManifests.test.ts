@@ -17,7 +17,7 @@ import { assertHelpCoverage } from '../src/adminBot/router/helpCoverage';
 import { MemoryPluginEphemeralStore } from '../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
 import { MemoryPluginDataStore } from './platform/plugins/official/testUtils';
 import { assertAssistantCoverage } from '../src/platform/nlAssistant';
-import { OFFICIAL_PLUGINS, OFFICIAL_PLUGIN_CONTROLS } from '../src/plugins/official';
+import { OFFICIAL_PLUGINS, OFFICIAL_PLUGIN_CONTROLS } from './officialPluginsFixture';
 
 describe('plugin manifests', () => {
   it('declares valid installed plugin IDs and commands', () => {

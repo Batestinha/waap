@@ -54,7 +54,7 @@ describe('independently bundled plugin SDK', () => {
   });
 
   it('bundles subgroup flows with portable state capabilities and retains disabled settings and actor checks', async () => {
-    const bundled = await isolatedBundle(`export { default as plugin } from './src/plugins/official/community-subgroups';`, ['src/plugins/official/community-subgroups/']) as {
+    const bundled = await isolatedBundle(`export { default as plugin } from './.cache/official-plugin-tests/community-subgroups/src';`, ['.cache/official-plugin-tests/community-subgroups/src/']) as {
       plugin: CommandPlugin<CommunityCommandPluginContext, CommunityServicePluginContext>;
     };
     const registrations: unknown[][] = [];
@@ -100,7 +100,7 @@ describe('independently bundled plugin SDK', () => {
   });
 
   it('bundles history delivery without the host archive renderer or account database', async () => {
-    const bundled = await isolatedBundle(`export { default as plugin } from './src/plugins/official/send-group-history';`, ['src/plugins/official/send-group-history/']) as { plugin: HookPlugin<ArchiveHookPluginContext> };
+    const bundled = await isolatedBundle(`export { default as plugin } from './.cache/official-plugin-tests/send-group-history/src';`, ['.cache/official-plugin-tests/send-group-history/src/']) as { plugin: HookPlugin<ArchiveHookPluginContext> };
     const scopes: string[] = [];
     const hooks = bundled.plugin.registerHooks({
       pluginId: bundled.plugin.manifest.pluginId, manifest: bundled.plugin.manifest,
@@ -136,7 +136,7 @@ describe('independently bundled plugin SDK', () => {
   });
 
   it('bundles weather commands, assistant tools and service contracts without host or provider implementations', async () => {
-    const bundled = await isolatedBundle(`export { default as plugin } from './src/plugins/official/weather';`, ['src/plugins/official/weather/']) as { plugin: CommandPlugin };
+    const bundled = await isolatedBundle(`export { default as plugin } from './.cache/official-plugin-tests/weather/src';`, ['.cache/official-plugin-tests/weather/src/']) as { plugin: CommandPlugin };
     const registrations: unknown[][] = [];
     const context = {
       router: {
@@ -193,7 +193,7 @@ describe('independently bundled plugin SDK', () => {
   });
 
   it('bundles member-tag hooks with only their own source and the SDK, preserving inherited scope settings', async () => {
-    const bundled = await isolatedBundle(`export { default as plugin } from './src/plugins/official/community-permanent-member-tag';`, ['src/plugins/official/community-permanent-member-tag/']) as { plugin: HookPlugin };
+    const bundled = await isolatedBundle(`export { default as plugin } from './.cache/official-plugin-tests/community-permanent-member-tag/src';`, ['.cache/official-plugin-tests/community-permanent-member-tag/src/']) as { plugin: HookPlugin };
     const hooks = bundled.plugin.registerHooks({
       pluginId: bundled.plugin.manifest.pluginId,
       manifest: bundled.plugin.manifest,
@@ -212,7 +212,7 @@ describe('independently bundled plugin SDK', () => {
   });
 
   it('bundles address-book hooks without a host database or resolver implementation', async () => {
-    const bundled = await isolatedBundle(`export { default as plugin } from './src/plugins/official/address-book-sync';`, ['src/plugins/official/address-book-sync/']) as { plugin: HookPlugin };
+    const bundled = await isolatedBundle(`export { default as plugin } from './.cache/official-plugin-tests/address-book-sync/src';`, ['.cache/official-plugin-tests/address-book-sync/src/']) as { plugin: HookPlugin };
     const scopes: string[] = [];
     const hooks = bundled.plugin.registerHooks({
       pluginId: bundled.plugin.manifest.pluginId,

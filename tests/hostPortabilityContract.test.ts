@@ -45,7 +45,8 @@ describe('portable WABP host contract', () => {
     const backup = read('scripts/backup.mjs');
 
     expect(production).toContain('  backup:');
-    expect(production).toContain('runtime-config:/runtime-bindings:ro');
+    const backupService = production.slice(production.indexOf('  backup:'), production.indexOf('\nvolumes:'));
+    expect(backupService).toContain('source: runtime-config, target: /runtime-bindings, read_only: true, volume: { nocopy: true }');
     expect(production).toContain('redis:\n    pull_policy: never\n    user: "62003:62003"');
     expect(coordinator).toContain('inspect_quiesced_wabp_authorities');
     expect(coordinator).toContain('writersRemainStopped');

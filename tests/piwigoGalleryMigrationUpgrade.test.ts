@@ -12,7 +12,7 @@ import {
   PIWIGO_GALLERY_PLUGIN_ID,
   PIWIGO_GALLERY_SUBJECT_CUTOVER_APPROVAL,
   piwigoGalleryDatabases
-} from '../src/plugins/official/piwigo-gallery/manifest';
+} from '../.cache/official-plugin-tests/piwigo-gallery/src/manifest';
 
 const MIGRATIONS_001_TO_010 = [
   '001_init.sql',
@@ -57,7 +57,7 @@ describe('Piwigo Gallery schema-011 subject cutover', () => {
     await expect(migratePluginDatabases({
       ...fixture.options,
       declarations: piwigoGalleryDatabases,
-      packageDir: path.resolve('src/plugins/official/piwigo-gallery'),
+      packageDir: path.resolve('.cache/official-plugin-tests/piwigo-gallery/src'),
       operatorMigrationApprovals: [PIWIGO_GALLERY_SUBJECT_CUTOVER_APPROVAL]
     })).rejects.toThrow(/active_or_legacy_runtime_rows/);
 
@@ -80,7 +80,7 @@ describe('Piwigo Gallery schema-011 subject cutover', () => {
     await expect(migratePluginDatabases({
       ...fixture.options,
       declarations: piwigoGalleryDatabases,
-      packageDir: path.resolve('src/plugins/official/piwigo-gallery')
+      packageDir: path.resolve('.cache/official-plugin-tests/piwigo-gallery/src')
     })).rejects.toThrow(/requires coordinated operator migration 011_topomare_subject_cutover\.sql/);
 
     const inspected = createPluginDatabaseRegistry(fixture.options);
@@ -99,7 +99,7 @@ describe('Piwigo Gallery schema-011 subject cutover', () => {
     await migratePluginDatabases({
       ...fixture.options,
       declarations: piwigoGalleryDatabases,
-      packageDir: path.resolve('src/plugins/official/piwigo-gallery'),
+      packageDir: path.resolve('.cache/official-plugin-tests/piwigo-gallery/src'),
       operatorMigrationApprovals: [PIWIGO_GALLERY_SUBJECT_CUTOVER_APPROVAL]
     });
     const upgradedRegistry = createPluginDatabaseRegistry(fixture.options);
@@ -152,7 +152,7 @@ describe('Piwigo Gallery schema-011 subject cutover', () => {
     await expect(migratePluginDatabases({
       ...fixture.options,
       declarations: piwigoGalleryDatabases,
-      packageDir: path.resolve('src/plugins/official/piwigo-gallery'),
+      packageDir: path.resolve('.cache/official-plugin-tests/piwigo-gallery/src'),
       operatorMigrationApprovals: [PIWIGO_GALLERY_SUBJECT_CUTOVER_APPROVAL]
     })).resolves.toBeUndefined();
 
@@ -171,7 +171,7 @@ describe('Piwigo Gallery schema-011 subject cutover', () => {
     await migratePluginDatabases({
       ...fixture.options,
       declarations: piwigoGalleryDatabases,
-      packageDir: path.resolve('src/plugins/official/piwigo-gallery'),
+      packageDir: path.resolve('.cache/official-plugin-tests/piwigo-gallery/src'),
       operatorMigrationApprovals: [PIWIGO_GALLERY_SUBJECT_CUTOVER_APPROVAL]
     });
     const upgradedRegistry = createPluginDatabaseRegistry(fixture.options);
@@ -194,7 +194,7 @@ describe('Piwigo Gallery schema-011 subject cutover', () => {
     await mkdir(migrationDir, { recursive: true });
     for (const migration of MIGRATIONS_001_TO_010) {
       await copyFile(
-        path.resolve('src/plugins/official/piwigo-gallery/migrations/gallery', migration),
+        path.resolve('.cache/official-plugin-tests/piwigo-gallery/migrations/gallery', migration),
         path.join(migrationDir, migration)
       );
     }

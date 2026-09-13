@@ -1,9 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
-import { parsePollAssistantConfig, pollAssistantConfigSchema } from '../../../../src/plugins/official/poll-assistant/config';
-import { paginatePollText, pollTemplateDefinitions, pollTemplateSamples, renderPollTemplate, type PollTemplateKind } from '../../../../src/plugins/official/poll-assistant/templates';
+import { parsePollAssistantConfig, pollAssistantConfigSchema } from '../../../../.cache/official-plugin-tests/poll-assistant/src/config';
+import { paginatePollText, pollTemplateDefinitions, pollTemplateSamples, renderPollTemplate, type PollTemplateKind } from '../../../../.cache/official-plugin-tests/poll-assistant/src/templates';
 
-const portuguese = JSON.parse(readFileSync('language-packs/pt-PT/official.poll-assistant.json', 'utf8')) as Record<string, string>;
+const portuguese = JSON.parse(readFileSync('.cache/official-plugin-tests/poll-assistant/locales/pt-PT/official.poll-assistant.json', 'utf8')) as Record<string, string>;
 const t = (key: string, params?: Record<string, unknown>) => (portuguese[key] ?? key)
   .replace(/\{(\w+)\}/g, (token, name: string) => String(params?.[name] ?? token));
 

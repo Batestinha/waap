@@ -6,12 +6,12 @@ import {
   PIWIGO_GALLERY_PLUGIN_ID,
   PIWIGO_GALLERY_SUBJECT_CUTOVER_MIGRATION,
   piwigoGalleryManifest
-} from '../src/plugins/official/piwigo-gallery/manifest';
+} from '../.cache/official-plugin-tests/piwigo-gallery/src/manifest';
 
 describe('official Piwigo Gallery catalog parity', () => {
   it('packages the exact runtime version, data epoch, database contract, and schema-011 bytes', async () => {
-    const sourceRoot = path.resolve('src/plugins/official/piwigo-gallery');
-    const catalogRoot = path.resolve('src/plugins/official-catalog/piwigo-gallery');
+    const sourceRoot = path.resolve('.cache/official-plugin-tests/piwigo-gallery/src');
+    const catalogRoot = path.resolve('.cache/official-plugin-tests/piwigo-gallery');
     const packageManifest = pluginPackageManifestSchema.parse(JSON.parse(
       await readFile(path.join(catalogRoot, 'wa-plugin.json'), 'utf8')
     ));
@@ -38,7 +38,7 @@ describe('official Piwigo Gallery catalog parity', () => {
 
   it('publishes the same version contract in the official registry index', async () => {
     const registry = JSON.parse(await readFile(
-      path.resolve('src/plugins/official-catalog/index.json'),
+      path.resolve('.cache/official-plugin-tests/index.json'),
       'utf8'
     )) as {
       plugins?: Array<{

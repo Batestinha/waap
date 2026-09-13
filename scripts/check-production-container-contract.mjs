@@ -12,14 +12,8 @@ const topomareOperatorRuntime = read('ops/release/topomare-operator-runtime.mjs'
 const topomareOperatorUnit = read('ops/release/topomare-operator-console.service');
 const releaseTool = read('ops/release/image_manifest.py');
 const inputs = JSON.parse(read('ops/container/production-inputs.json'));
-const galleryBoundarySource = read('src/plugins/official/piwigo-gallery/upload-only-boundary.v1.json');
-const galleryBoundaryCatalog = read('src/plugins/official-catalog/piwigo-gallery/upload-only-boundary.v1.json');
+const galleryBoundarySource = read('src/platform/integrations/piwigoGalleryCallback/contracts/upload-only-boundary.v1.json');
 const galleryBoundary = JSON.parse(galleryBoundarySource);
-const galleryBoundaryRuntime = read('src/plugins/official/piwigo-gallery/uploadOnlyBoundary.ts');
-const galleryClient = read('src/plugins/official/piwigo-gallery/piwigoClient.ts');
-const galleryCommands = read('src/plugins/official/piwigo-gallery/commands.ts');
-const galleryExternalActions = read('src/plugins/official/piwigo-gallery/externalActions.ts');
-const galleryPluginIndex = read('src/plugins/official/piwigo-gallery/index.ts');
 const galleryCallback = read('src/platform/integrations/piwigoGalleryCallback/service.ts');
 
 assert.equal(inputs.schemaVersion, 1, 'unsupported production-input manifest schema');
@@ -157,11 +151,6 @@ for (const requiredToken of [
 }
 
 assert.equal(
-  galleryBoundaryCatalog,
-  galleryBoundarySource,
-  'official-catalog Gallery boundary must be byte-identical to the runtime contract'
-);
-assert.equal(
   galleryBoundarySource,
   `${JSON.stringify(sortValue(galleryBoundary), null, 2)}\n`,
   'Gallery upload-only boundary must use canonical sorted JSON bytes'
@@ -227,23 +216,8 @@ assert.deepEqual(galleryBoundary, {
   schemaVersion: 1
 });
 assert.match(dockerfile, /^COPY src \.\/src$/mu);
-assert.match(
-  galleryClient,
-  /assertPiwigoGalleryOutboundMethod\(method\);\s+const bearer = await this\.#tokens\.accessToken\(\);/u
-);
-assert.match(galleryPluginIndex, /assertPiwigoGalleryPluginManifestBoundary\(piwigoGalleryManifest\);/u);
+// Plugin-side upload boundaries are verified by the standalone Gallery repository.
 assert.match(galleryCallback, /piwigoGalleryUploadOnlyBoundary\.inboundPiwigoCallback\.path/u);
-assert.match(galleryBoundaryRuntime, /Piwigo Gallery method is outside the upload-only integration boundary/u);
-assert.match(
-  galleryExternalActions,
-  /assertPiwigoGalleryExternalAction\(PIWIGO_GALLERY_EXTERNAL_ACTIONS\.albumUploadObserved\);/u
-);
-assert.deepEqual(
-  [...galleryCommands.matchAll(/router\.register\('([^']+)', '([^']+)'/gu)]
-    .map((match) => `/${match[1]} ${match[2]}`),
-  galleryBoundary.commands,
-  'Gallery implementation command registrations must equal the boundary'
-);
 
 const galleryBoundarySha256 = createHash('sha256')
   .update(JSON.stringify(sortValue(galleryBoundary)))

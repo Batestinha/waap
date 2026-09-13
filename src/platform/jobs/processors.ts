@@ -19,7 +19,6 @@ import { PluginManager } from '../pluginRuntime/manager/pluginManager';
 import { createDurablePluginRemovalCoordinator } from '../pluginRuntime/manager/pluginRemovalState';
 import { pluginLoadPolicyFromConfig, pluginManagerOptionsFromConfig } from '../pluginRuntime/manager/pluginConfig';
 import { PluginRuntimeLoader } from '../pluginRuntime/manager/pluginRuntimeLoader';
-import { installedOfficialCatalogPluginSources } from '../pluginRuntime/manager/officialCatalogRuntime';
 import { migrateOfficialPluginIds } from '../pluginRuntime/manager/officialPluginIdMigration';
 import { BUNDLED_PLUGIN_SOURCES } from '../pluginRuntime/registry';
 import { PluginActionExecutor } from '../pluginRuntime/runtime/pluginActionExecutor';
@@ -104,10 +103,10 @@ async function main(): Promise<void> {
     logger
   });
   startupPluginRuntimeActivation = activePluginRuntime;
-  const officialCatalogPlugins = await installedOfficialCatalogPluginSources(prisma);
+
   const pluginRuntime = await new PluginRuntimeLoader({
     db: prisma,
-    bundledPlugins: [...BUNDLED_PLUGIN_SOURCES, ...officialCatalogPlugins],
+    bundledPlugins: BUNDLED_PLUGIN_SOURCES,
     policy: pluginLoadPolicyFromConfig(config)
   }).loadPlugins();
   for (const plugin of pluginRuntime.plugins) {

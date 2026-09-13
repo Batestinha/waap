@@ -14,48 +14,48 @@ import {
   type PluginDatabase,
   type PluginDatabaseRegistry
 } from '../../../../src/platform/pluginRuntime/runtime/pluginDatabase';
-import { mapPluginPollVoteToBallot } from '../../../../src/plugins/official/poll-assistant/ballotMapping';
+import { mapPluginPollVoteToBallot } from '../../../../.cache/official-plugin-tests/poll-assistant/src/ballotMapping';
 import {
   POLL_ASSISTANT_PLUGIN_ID,
   pollAssistantDatabases
-} from '../../../../src/plugins/official/poll-assistant/database';
+} from '../../../../.cache/official-plugin-tests/poll-assistant/src/database';
 import {
   cleanupPollBallots,
   deliverPollMessage
-} from '../../../../src/plugins/official/poll-assistant/delivery';
+} from '../../../../.cache/official-plugin-tests/poll-assistant/src/delivery';
 import {
   ensurePollActivationAnnouncement,
   ensurePollPublicationAnnouncement
-} from '../../../../src/plugins/official/poll-assistant/announcements';
+} from '../../../../.cache/official-plugin-tests/poll-assistant/src/announcements';
 import {
   pollBallotSchema,
   pollDefinitionSchema,
   type PollDefinition,
   type PollElector
-} from '../../../../src/plugins/official/poll-assistant/domain';
-import { finalizePollRound } from '../../../../src/plugins/official/poll-assistant/finalization';
+} from '../../../../.cache/official-plugin-tests/poll-assistant/src/domain';
+import { finalizePollRound } from '../../../../.cache/official-plugin-tests/poll-assistant/src/finalization';
 import {
   handlePollAssistantParticipantChange,
   handlePollAssistantVote
-} from '../../../../src/plugins/official/poll-assistant/hooks';
+} from '../../../../.cache/official-plugin-tests/poll-assistant/src/hooks';
 import {
   enqueuePollFinalizeJob,
   enqueuePollPublishJob
-} from '../../../../src/plugins/official/poll-assistant/jobs';
-import { publishPollRound } from '../../../../src/plugins/official/poll-assistant/publication';
-import { publishPrivatePollIssuance } from '../../../../src/plugins/official/poll-assistant/privatePublication';
-import { pollAssistantManifest } from '../../../../src/plugins/official/poll-assistant/manifest';
-import { registerPollAssistantServices } from '../../../../src/plugins/official/poll-assistant/service';
+} from '../../../../.cache/official-plugin-tests/poll-assistant/src/jobs';
+import { publishPollRound } from '../../../../.cache/official-plugin-tests/poll-assistant/src/publication';
+import { publishPrivatePollIssuance } from '../../../../.cache/official-plugin-tests/poll-assistant/src/privatePublication';
+import { pollAssistantManifest } from '../../../../.cache/official-plugin-tests/poll-assistant/src/manifest';
+import { registerPollAssistantServices } from '../../../../.cache/official-plugin-tests/poll-assistant/src/service';
 import {
   pollAssistantSourceSurveyDefinitionSchema
-} from '../../../../src/plugins/official/poll-assistant/lifecycleServiceApi';
-import { recoverPollAssistantJobs } from '../../../../src/plugins/official/poll-assistant/recovery';
-import { calculatePollResult } from '../../../../src/plugins/official/poll-assistant/resultCalculator';
+} from '../../../../.cache/official-plugin-tests/poll-assistant/src/lifecycleServiceApi';
+import { recoverPollAssistantJobs } from '../../../../.cache/official-plugin-tests/poll-assistant/src/recovery';
+import { calculatePollResult } from '../../../../.cache/official-plugin-tests/poll-assistant/src/resultCalculator';
 import {
   POLL_RESULT_MESSAGE_MAX_CODEPOINTS,
   renderPollResult,
   renderPollResultMessages
-} from '../../../../src/plugins/official/poll-assistant/resultRendering';
+} from '../../../../.cache/official-plugin-tests/poll-assistant/src/resultRendering';
 import {
   capturePollElectorate,
   cancelPoll,
@@ -79,7 +79,7 @@ import {
   processPollRoundActivation,
   recordPollVoteEvent,
   startPollRoundPublicationAttempt
-} from '../../../../src/plugins/official/poll-assistant/store';
+} from '../../../../.cache/official-plugin-tests/poll-assistant/src/store';
 import { doasManifest } from '../../../../src/plugins/official/doas/manifest';
 import { registerDoasServices } from '../../../../src/plugins/official/doas/service';
 import { identityAddressResolution } from '../../../identityAddressTestDouble';
@@ -3006,7 +3006,7 @@ async function openDatabase(
   };
   await migratePluginDatabases({
     ...options,
-    packageDir: path.resolve('src/plugins/official/poll-assistant')
+    packageDir: path.resolve('.cache/official-plugin-tests/poll-assistant/src')
   });
   const registry = createPluginDatabaseRegistry(options);
   registries.push(registry);

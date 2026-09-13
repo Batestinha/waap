@@ -6,8 +6,8 @@ import {
   eventDraftKey,
   registerEventCreationFlowDefinitionResolver,
   type EventDraft
-} from '../../../../src/plugins/official/community-events/eventCreationFlowStarter';
-import { eventsManifest, EVENTS_PLUGIN_ID } from '../../../../src/plugins/official/community-events/manifest';
+} from '../../../../.cache/official-plugin-tests/community-events/src/eventCreationFlowStarter';
+import { eventsManifest, EVENTS_PLUGIN_ID } from '../../../../.cache/official-plugin-tests/community-events/src/manifest';
 import { identityAddressResolution } from '../../../identityAddressTestDouble';
 import { MemoryPluginDataStore } from './testUtils';
 

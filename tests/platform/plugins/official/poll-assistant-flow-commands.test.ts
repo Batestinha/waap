@@ -6,7 +6,7 @@ import type { PluginJobInput } from '../../../../packages/plugin-sdk/src/jobs';
 import { enqueuePluginJob } from '../../../../src/platform/jobs/queue';
 import type { FlowSessionSnapshot } from '../../../../src/adminBot/flows/flowEngine';
 import type { FlowEngine } from '../../../../src/adminBot/flows/flowEngine';
-import { attachPollOutcomeFlow } from '../../../../src/plugins/official/poll-assistant/outcomeFlow';
+import { attachPollOutcomeFlow } from '../../../../.cache/official-plugin-tests/poll-assistant/src/outcomeFlow';
 import { workflowProgramSchema } from '../../../../src/platform/workflows/contracts';
 import type { FlowState } from '../../../../src/adminBot/flows/flowTypes';
 import type { CommandContext, CommandHandler } from '../../../../src/adminBot/router/commandRouter';
@@ -25,12 +25,12 @@ import {
   POLL_CREATION_CANCELLATION_WORKFLOW_ID,
   registerPollAssistantCancellations,
   registerPollAssistantCommands
-} from '../../../../src/plugins/official/poll-assistant/commands';
+} from '../../../../.cache/official-plugin-tests/poll-assistant/src/commands';
 import {
   POLL_ASSISTANT_PLUGIN_ID,
   pollAssistantDatabases
-} from '../../../../src/plugins/official/poll-assistant/database';
-import { pollDefinitionSchema } from '../../../../src/plugins/official/poll-assistant/domain';
+} from '../../../../.cache/official-plugin-tests/poll-assistant/src/database';
+import { pollDefinitionSchema } from '../../../../.cache/official-plugin-tests/poll-assistant/src/domain';
 import {
   createPollCreationFlowDefinition,
   pollCreationPresetInitialData,
@@ -38,20 +38,20 @@ import {
   restorePollCreationFlowDefinition,
   type PollCreationAnswers,
   type PollCreationFlowPreferences
-} from '../../../../src/plugins/official/poll-assistant/flow';
+} from '../../../../.cache/official-plugin-tests/poll-assistant/src/flow';
 import {
   POLL_CREATION_RECIPE_DATA_KEY,
   pollCreationRecipeFromSnapshot,
   pollCreationRecipeSchema,
   type PollCreationRecipe
-} from '../../../../src/plugins/official/poll-assistant/flowStarter';
+} from '../../../../.cache/official-plugin-tests/poll-assistant/src/flowStarter';
 import {
   createPoll,
   getPollAggregate,
   getPollDelivery,
   PollActiveLimitReachedError,
   pollsDatabase
-} from '../../../../src/plugins/official/poll-assistant/store';
+} from '../../../../.cache/official-plugin-tests/poll-assistant/src/store';
 
 const SCOPE_ID = 'scope-1';
 const GROUP_ID = 'group-stable-1';
@@ -1351,7 +1351,7 @@ async function openDatabase(
   };
   await migratePluginDatabases({
     ...options,
-    packageDir: path.resolve('src/plugins/official/poll-assistant')
+    packageDir: path.resolve('.cache/official-plugin-tests/poll-assistant/src')
   });
   const registry = createPluginDatabaseRegistry(options);
   registries.push(registry);

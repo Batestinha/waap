@@ -26,11 +26,11 @@ import {
   renderPiwigoAlbumAnnouncementTemplate,
   renderPiwigoMediaDumpDocumentsHint,
   resolvePiwigoUploadMaxBytes
-} from '../src/plugins/official/piwigo-gallery/config';
-import { selectAuthorizedPrivateGalleryScope } from '../src/plugins/official/piwigo-gallery/commands';
-import { type ConfiguredPiwigoGalleryScope } from '../src/plugins/official/piwigo-gallery/eligibility';
-import { piwigoGalleryPlugin } from '../src/plugins/official/piwigo-gallery';
-import { createPiwigoGalleryHooks } from '../src/plugins/official/piwigo-gallery/hooks';
+} from '../.cache/official-plugin-tests/piwigo-gallery/src/config';
+import { selectAuthorizedPrivateGalleryScope } from '../.cache/official-plugin-tests/piwigo-gallery/src/commands';
+import { type ConfiguredPiwigoGalleryScope } from '../.cache/official-plugin-tests/piwigo-gallery/src/eligibility';
+import { piwigoGalleryPlugin } from '../.cache/official-plugin-tests/piwigo-gallery/src';
+import { createPiwigoGalleryHooks } from '../.cache/official-plugin-tests/piwigo-gallery/src/hooks';
 import {
   PIWIGO_GALLERY_ANNOUNCE_NEW_ALBUM_JOB,
   PIWIGO_GALLERY_PLUGIN_ID,
@@ -38,10 +38,10 @@ import {
   PIWIGO_GALLERY_MEDIA_DUMP_HINT_JOB,
   PIWIGO_GALLERY_SUBJECT_CUTOVER_APPROVAL,
   piwigoGalleryDatabases
-} from '../src/plugins/official/piwigo-gallery/manifest';
-import { piwigoGalleryMessages } from '../src/plugins/official/piwigo-gallery/messages';
-import { PiwigoGalleryClient } from '../src/plugins/official/piwigo-gallery/piwigoClient';
-import { FederatedTopomareGalleryPrincipalResolver } from '../src/plugins/official/piwigo-gallery/topomarePrincipal';
+} from '../.cache/official-plugin-tests/piwigo-gallery/src/manifest';
+import { piwigoGalleryMessages } from '../.cache/official-plugin-tests/piwigo-gallery/src/messages';
+import { PiwigoGalleryClient } from '../.cache/official-plugin-tests/piwigo-gallery/src/piwigoClient';
+import { FederatedTopomareGalleryPrincipalResolver } from '../.cache/official-plugin-tests/piwigo-gallery/src/topomarePrincipal';
 import {
   claimBatchFinalization,
   clearActiveBatch,
@@ -54,7 +54,7 @@ import {
   resolveGalleryConnection,
   saveAlbumAnnouncement,
   type NewGalleryUploadBatch
-} from '../src/plugins/official/piwigo-gallery/store';
+} from '../.cache/official-plugin-tests/piwigo-gallery/src/store';
 import { MemoryPluginDataStore } from './platform/plugins/official/testUtils';
 
 let databaseRoot: string;
@@ -72,7 +72,7 @@ describe('Piwigo gallery scoped contract', () => {
       whatsAppAccountId: 'account-1',
       pluginId: PIWIGO_GALLERY_PLUGIN_ID,
       declarations: piwigoGalleryDatabases,
-      packageDir: path.resolve('src/plugins/official/piwigo-gallery'),
+      packageDir: path.resolve('.cache/official-plugin-tests/piwigo-gallery/src'),
       operatorMigrationApprovals: [PIWIGO_GALLERY_SUBJECT_CUTOVER_APPROVAL]
     };
     await migratePluginDatabases(options);

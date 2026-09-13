@@ -1,13 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   eventSubgroupAttendeeCoverage
-} from '../../../../src/plugins/official/community-events/attendance';
+} from '../../../../.cache/official-plugin-tests/community-events/src/attendance';
 import {
   eventAttendanceLifecycleRequest,
   preflightEventAttendanceLifecycle
-} from '../../../../src/plugins/official/community-events/attendanceLifecycle';
-import { EVENTS_PLUGIN_ID } from '../../../../src/plugins/official/community-events/manifest';
-import type { PollAssistantLifecycleEnsureInput } from '../../../../src/plugins/official/poll-assistant/lifecycleServiceApi';
+} from '../../../../.cache/official-plugin-tests/community-events/src/attendanceLifecycle';
+import { EVENTS_PLUGIN_ID } from '../../../../.cache/official-plugin-tests/community-events/src/manifest';
+import type { PollAssistantLifecycleEnsureInput } from '../../../../.cache/official-plugin-tests/poll-assistant/src/lifecycleServiceApi';
 import { identityAddressResolution } from '../../../identityAddressTestDouble';
 
 function address(wid: string, identityId: string, aliases: string[] = [wid]) {

@@ -12,7 +12,7 @@ import {
   eventsDatabases,
   eventsManifest,
   EVENTS_PLUGIN_ID
-} from '../../../../src/plugins/official/community-events/manifest';
+} from '../../../../.cache/official-plugin-tests/community-events/src/manifest';
 import { registerDoasServices } from '../../../../src/plugins/official/doas/service';
 import { MockTransportAdapter } from '../../../support/transportTypes';
 import { TransportDeliveryError } from '../../../../src/platform/transport/transportErrors';
@@ -20,13 +20,13 @@ import {
   eventPollReplacementPublishIdempotencyKey,
   releaseEligibleEventPollReplacementReceipts,
   runEventPollReplacement
-} from '../../../../src/plugins/official/community-events/pollReplacement';
-import { eventAttendanceLifecycleRequest } from '../../../../src/plugins/official/community-events/attendanceLifecycle';
+} from '../../../../.cache/official-plugin-tests/community-events/src/pollReplacement';
+import { eventAttendanceLifecycleRequest } from '../../../../.cache/official-plugin-tests/community-events/src/attendanceLifecycle';
 import {
   POLL_ASSISTANT_LIFECYCLE_ENSURE_METHOD,
   POLL_ASSISTANT_LIFECYCLE_SERVICE_ID,
   type PollAssistantLifecycleEnsureInput
-} from '../../../../src/plugins/official/poll-assistant/lifecycleServiceApi';
+} from '../../../../.cache/official-plugin-tests/poll-assistant/src/lifecycleServiceApi';
 import {
   abortEventPollReplacement,
   beginEventPollReplacement,
@@ -58,7 +58,7 @@ import {
   upsertVoteForOpenPollGeneration,
   type EventPollReplacementTarget,
   type NewStoredEventRecord
-} from '../../../../src/plugins/official/community-events/store';
+} from '../../../../.cache/official-plugin-tests/community-events/src/store';
 
 const roots: string[] = [];
 const registries: PluginDatabaseRegistry[] = [];
@@ -1399,7 +1399,7 @@ async function eventDatabase() {
     whatsAppAccountId: 'profile-1',
     pluginId: EVENTS_PLUGIN_ID,
     declarations: eventsDatabases,
-    packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+    packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
   });
   const registry = createPluginDatabaseRegistry({
     rootDir,

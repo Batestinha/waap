@@ -16,23 +16,23 @@ import {
   COMMUNITY_SUBGROUPS_CONFIGURE_METHOD,
   COMMUNITY_SUBGROUPS_RECONCILE_CREATOR_METHOD,
   COMMUNITY_SUBGROUPS_SERVICE_ID
-} from '../../../../src/plugins/official/community-subgroups/serviceApi';
-import { parseEventsConfig } from '../../../../src/plugins/official/community-events/config';
+} from '../../../../.cache/official-plugin-tests/community-subgroups/src/serviceApi';
+import { parseEventsConfig } from '../../../../.cache/official-plugin-tests/community-events/src/config';
 import {
   createEventsHooks,
   recoverEventJobs,
   recoverUnplannedEventFinalizationJobs
-} from '../../../../src/plugins/official/community-events/hooks';
+} from '../../../../.cache/official-plugin-tests/community-events/src/hooks';
 import {
   EVENTS_JOBS,
   EVENTS_PLUGIN_ID,
   eventsDatabases,
   eventsManifest
-} from '../../../../src/plugins/official/community-events/manifest';
+} from '../../../../.cache/official-plugin-tests/community-events/src/manifest';
 import {
   WORKSPACE_CONNECTOR_PROJECTION_REPLACE_METHOD,
   WORKSPACE_CONNECTOR_PROJECTION_SERVICE_ID
-} from '../../../../src/plugins/official/workspace-connector/serviceApi';
+} from '../../../../.cache/official-plugin-tests/workspace-connector/src/serviceApi';
 import {
   eventsDatabase,
   getEvent,
@@ -41,7 +41,7 @@ import {
   markEventCalendarPublicationDirty,
   saveCreatedGroupParticipants,
   type NewStoredEventRecord
-} from '../../../../src/plugins/official/community-events/store';
+} from '../../../../.cache/official-plugin-tests/community-events/src/store';
 import { identityAddressResolution } from '../../../identityAddressTestDouble';
 import { MemoryPluginDataStore } from './testUtils';
 
@@ -70,7 +70,7 @@ describe('official.community-events unplanned recovery hooks', () => {
       whatsAppAccountId: 'profile-1',
       pluginId: EVENTS_PLUGIN_ID,
       declarations: eventsDatabases,
-      packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+      packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
     });
     const registry = createPluginDatabaseRegistry({
       rootDir,
@@ -333,7 +333,7 @@ describe('official.community-events unplanned recovery hooks', () => {
       whatsAppAccountId: 'profile-1',
       pluginId: EVENTS_PLUGIN_ID,
       declarations: eventsDatabases,
-      packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+      packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
     });
     const registry = createPluginDatabaseRegistry({
       rootDir,
@@ -402,7 +402,7 @@ describe('official.community-events unplanned recovery hooks', () => {
       whatsAppAccountId: 'profile-1',
       pluginId: EVENTS_PLUGIN_ID,
       declarations: eventsDatabases,
-      packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+      packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
     });
     const registry = createPluginDatabaseRegistry({
       rootDir,

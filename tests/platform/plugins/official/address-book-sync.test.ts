@@ -2,19 +2,19 @@ import { describe, expect, it, vi } from 'vitest';
 import { identityAddressResolution } from '../../../identityAddressTestDouble';
 import type { PluginAction } from '../../../../src/platform/pluginRuntime/runtime/pluginActionTypes';
 import type { PluginParticipantChangeEvent } from '../../../../src/platform/pluginRuntime/types';
-import { createAddressBookSyncHooks } from '../../../../src/plugins/official/address-book-sync/hooks';
-import { addressBookSyncManifest } from '../../../../src/plugins/official/address-book-sync/manifest';
-import { parseAddressBookSyncConfig } from '../../../../src/plugins/official/address-book-sync/config';
+import { createAddressBookSyncHooks } from '../../../../.cache/official-plugin-tests/address-book-sync/src/hooks';
+import { addressBookSyncManifest } from '../../../../.cache/official-plugin-tests/address-book-sync/src/manifest';
+import { parseAddressBookSyncConfig } from '../../../../.cache/official-plugin-tests/address-book-sync/src/config';
 import {
   planAddressBookSync,
   selectAddressBookContactName
-} from '../../../../src/plugins/official/address-book-sync/sync';
+} from '../../../../.cache/official-plugin-tests/address-book-sync/src/sync';
 import {
   findAddressBookSyncRepairCandidates,
   historicalAddressBookContactSaveAuditSchema,
   historicalPhoneFallbackSuffix,
   planAddressBookSyncRepairs
-} from '../../../../src/plugins/official/address-book-sync/repair';
+} from '../../../../.cache/official-plugin-tests/address-book-sync/src/repair';
 import { MemoryPluginEphemeralStore } from '../../../../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
 import { pluginParticipantIdentity } from '../../../../src/platform/pluginRuntime/runtime/pluginParticipantIdentity';
 import { runtimeContext } from './testUtils';

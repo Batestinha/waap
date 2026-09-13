@@ -7,17 +7,17 @@ import type { PluginAction } from '../../../../src/platform/pluginRuntime/runtim
 import type { PluginParticipantChangeEvent } from '../../../../src/platform/pluginRuntime/types';
 import { MemoryPluginEphemeralStore } from '../../../../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
 import { pluginParticipantIdentity } from '../../../../src/platform/pluginRuntime/runtime/pluginParticipantIdentity';
-import { createSendGroupHistoryHooks } from '../../../../src/plugins/official/send-group-history/hooks';
+import { createSendGroupHistoryHooks } from '../../../../.cache/official-plugin-tests/send-group-history/src/hooks';
 import {
   normalizeSendGroupHistoryDocumentSet,
   prepareSendGroupHistoryDocuments
-} from '../../../../src/plugins/official/send-group-history/delivery';
-import { sendGroupHistoryManifest } from '../../../../src/plugins/official/send-group-history/manifest';
-import { parseSendGroupHistoryConfig } from '../../../../src/plugins/official/send-group-history/config';
+} from '../../../../.cache/official-plugin-tests/send-group-history/src/delivery';
+import { sendGroupHistoryManifest } from '../../../../.cache/official-plugin-tests/send-group-history/src/manifest';
+import { parseSendGroupHistoryConfig } from '../../../../.cache/official-plugin-tests/send-group-history/src/config';
 import {
   isSendGroupHistorySystemMessageType,
   sendableGroupHistoryMessageCount
-} from '../../../../src/plugins/official/send-group-history/systemMessages';
+} from '../../../../.cache/official-plugin-tests/send-group-history/src/systemMessages';
 import { runtimeContext } from './testUtils';
 import { identityAddressResolution } from '../../../identityAddressTestDouble';
 import { OUTBOUND_DOCUMENT_MAX_BYTES } from '../../../../src/platform/transport/transportFileLoader';

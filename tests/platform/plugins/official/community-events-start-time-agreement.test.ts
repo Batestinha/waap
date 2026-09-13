@@ -14,26 +14,26 @@ import type { PluginParticipantChangeEvent } from '../../../../src/platform/plug
 import {
   parseEventsConfig,
   type EventProfile
-} from '../../../../src/plugins/official/community-events/config';
-import { renderIcs } from '../../../../src/plugins/official/community-events/ics';
+} from '../../../../.cache/official-plugin-tests/community-events/src/config';
+import { renderIcs } from '../../../../.cache/official-plugin-tests/community-events/src/ics';
 import {
   EVENTS_JOBS,
   EVENTS_PLUGIN_ID,
   eventsDatabases,
   eventsManifest
-} from '../../../../src/plugins/official/community-events/manifest';
-import { wakeStartTimeAgreementForParticipant } from '../../../../src/plugins/official/community-events/hooks';
-import { materializeEventLifecycle } from '../../../../src/plugins/official/community-events/materialize';
+} from '../../../../.cache/official-plugin-tests/community-events/src/manifest';
+import { wakeStartTimeAgreementForParticipant } from '../../../../.cache/official-plugin-tests/community-events/src/hooks';
+import { materializeEventLifecycle } from '../../../../.cache/official-plugin-tests/community-events/src/materialize';
 import {
   handleEventStartTimeAgreementJob
-} from '../../../../src/plugins/official/community-events/startTimeAgreement';
+} from '../../../../.cache/official-plugin-tests/community-events/src/startTimeAgreement';
 import {
   claimEventStartTimeAgreement,
   createEventStartTimeAgreement,
   getEventStartTimeAgreement,
   saveClaimedEventStartTimeAgreement,
   wakeEventStartTimeAgreementForParticipant
-} from '../../../../src/plugins/official/community-events/startTimeAgreementStore';
+} from '../../../../.cache/official-plugin-tests/community-events/src/startTimeAgreementStore';
 import {
   eventsDatabase,
   getEvent,
@@ -41,16 +41,16 @@ import {
   skipEventWeatherDelivery,
   type NewStoredEventRecord,
   type StoredEventRecord
-} from '../../../../src/plugins/official/community-events/store';
+} from '../../../../.cache/official-plugin-tests/community-events/src/store';
 import {
   eventWeatherForecastJobRequests
-} from '../../../../src/plugins/official/community-events/weather';
+} from '../../../../.cache/official-plugin-tests/community-events/src/weather';
 import {
   POLL_ASSISTANT_AUTOMATION_SERVICE_ID,
   POLL_ASSISTANT_CANCEL_POLL_METHOD,
   POLL_ASSISTANT_ENSURE_POLL_METHOD,
   type PollAssistantEnsurePollInput
-} from '../../../../src/plugins/official/poll-assistant/serviceApi';
+} from '../../../../.cache/official-plugin-tests/poll-assistant/src/serviceApi';
 import { runtimeContext as baseRuntimeContext } from './testUtils';
 import { identityAddressResolution } from '../../../identityAddressTestDouble';
 
@@ -656,7 +656,7 @@ async function database(rootDir: string): Promise<PluginDatabaseRegistry> {
   };
   await migratePluginDatabases({
     ...options,
-    packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+    packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
   });
   const registry = createPluginDatabaseRegistry(options);
   return registry;

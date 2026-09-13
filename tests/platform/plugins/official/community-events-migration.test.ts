@@ -11,7 +11,7 @@ import {
   eventsDatabases,
   EVENTS_JOBS,
   EVENTS_PLUGIN_ID
-} from '../../../../src/plugins/official/community-events/manifest';
+} from '../../../../.cache/official-plugin-tests/community-events/src/manifest';
 import {
   assignUnassignedEventCalendarOwnershipBatch,
   bindEventPollAssistantAttendanceLifecycle,
@@ -27,14 +27,14 @@ import {
   type EventGroupLifecycleStatus,
   type EventStatus,
   type NewStoredEventRecord
-} from '../../../../src/plugins/official/community-events/store';
+} from '../../../../.cache/official-plugin-tests/community-events/src/store';
 import {
   eventAttendanceLifecycleRequest,
   eventAttendanceSnapshotSha256
-} from '../../../../src/plugins/official/community-events/attendanceLifecycle';
-import { recoverUnplannedEventFinalizationJobs } from '../../../../src/plugins/official/community-events/hooks';
-import { finalizeEventIdentityMigration } from '../../../../src/plugins/official/community-events/identityMigration';
-import { eventsPlugin } from '../../../../src/plugins/official/community-events';
+} from '../../../../.cache/official-plugin-tests/community-events/src/attendanceLifecycle';
+import { recoverUnplannedEventFinalizationJobs } from '../../../../.cache/official-plugin-tests/community-events/src/hooks';
+import { finalizeEventIdentityMigration } from '../../../../.cache/official-plugin-tests/community-events/src/identityMigration';
+import { eventsPlugin } from '../../../../.cache/official-plugin-tests/community-events/src';
 
 const openRegistries = new Set<ReturnType<typeof createDatabaseRegistry>>();
 function createPluginDatabaseRegistry(options: Parameters<typeof createDatabaseRegistry>[0]) {
@@ -60,7 +60,7 @@ describe('official.community-events event-record migrations', () => {
       whatsAppAccountId: 'profile-1',
       pluginId: EVENTS_PLUGIN_ID,
       declarations: eventsDatabases,
-      packageDir: path.resolve('src/plugins/official/community-events')
+      packageDir: path.resolve('.cache/official-plugin-tests/community-events/src')
     };
     await migratePluginDatabases(migrationOptions);
 
@@ -121,7 +121,7 @@ describe('official.community-events event-record migrations', () => {
     const preCursorPackageDir = await mkdtemp(path.join(os.tmpdir(), 'community-events-pre-cursor-'));
     roots.push(rootDir, preCursorPackageDir);
     const sourceMigrationDir = path.resolve(
-      'src/plugins/official/community-events/migrations/events'
+      '.cache/official-plugin-tests/community-events/migrations/events'
     );
     const preCursorMigrationDir = path.join(preCursorPackageDir, 'migrations', 'events');
     await mkdir(preCursorMigrationDir, { recursive: true });
@@ -187,7 +187,7 @@ describe('official.community-events event-record migrations', () => {
 
     await migratePluginDatabases({
       ...migrationOptions,
-      packageDir: path.resolve('src/plugins/official/community-events')
+      packageDir: path.resolve('.cache/official-plugin-tests/community-events/src')
     });
     const migratedRegistry = createPluginDatabaseRegistry(migrationOptions);
     const migratedDb = eventsDatabase(migratedRegistry);
@@ -229,7 +229,7 @@ describe('official.community-events event-record migrations', () => {
     ));
     roots.push(rootDir, preDurableWeatherPackageDir);
     const sourceMigrationDir = path.resolve(
-      'src/plugins/official/community-events/migrations/events'
+      '.cache/official-plugin-tests/community-events/migrations/events'
     );
     const preDurableWeatherMigrationDir = path.join(
       preDurableWeatherPackageDir,
@@ -307,7 +307,7 @@ describe('official.community-events event-record migrations', () => {
 
     await migratePluginDatabases({
       ...migrationOptions,
-      packageDir: path.resolve('src/plugins/official/community-events')
+      packageDir: path.resolve('.cache/official-plugin-tests/community-events/src')
     });
     const migratedRegistry = createPluginDatabaseRegistry(migrationOptions);
     const migratedDb = eventsDatabase(migratedRegistry);
@@ -384,7 +384,7 @@ describe('official.community-events event-record migrations', () => {
     ));
     roots.push(rootDir, preCalendarOwnershipPackageDir);
     const sourceMigrationDir = path.resolve(
-      'src/plugins/official/community-events/migrations/events'
+      '.cache/official-plugin-tests/community-events/migrations/events'
     );
     const preCalendarOwnershipMigrationDir = path.join(
       preCalendarOwnershipPackageDir,
@@ -435,7 +435,7 @@ describe('official.community-events event-record migrations', () => {
 
     await migratePluginDatabases({
       ...migrationOptions,
-      packageDir: path.resolve('src/plugins/official/community-events')
+      packageDir: path.resolve('.cache/official-plugin-tests/community-events/src')
     });
     const migratedRegistry = createPluginDatabaseRegistry(migrationOptions);
     const migratedDb = eventsDatabase(migratedRegistry);
@@ -581,7 +581,7 @@ describe('official.community-events event-record migrations', () => {
     ));
     roots.push(rootDir, preFinalizationPackageDir);
     const sourceMigrationDir = path.resolve(
-      'src/plugins/official/community-events/migrations/events'
+      '.cache/official-plugin-tests/community-events/migrations/events'
     );
     const preFinalizationMigrationDir = path.join(
       preFinalizationPackageDir,
@@ -622,7 +622,7 @@ describe('official.community-events event-record migrations', () => {
 
     await migratePluginDatabases({
       ...migrationOptions,
-      packageDir: path.resolve('src/plugins/official/community-events')
+      packageDir: path.resolve('.cache/official-plugin-tests/community-events/src')
     });
     const migratedRegistry = createPluginDatabaseRegistry(migrationOptions);
     const migratedDb = eventsDatabase(migratedRegistry);
@@ -670,7 +670,7 @@ describe('official.community-events event-record migrations', () => {
     );
     roots.push(rootDir, prePrincipalPackageDir);
     const sourceMigrationDir = path.resolve(
-      'src/plugins/official/community-events/migrations/events'
+      '.cache/official-plugin-tests/community-events/migrations/events'
     );
     const prePrincipalMigrationDir = path.join(prePrincipalPackageDir, 'migrations', 'events');
     await mkdir(prePrincipalMigrationDir, { recursive: true });
@@ -732,7 +732,7 @@ describe('official.community-events event-record migrations', () => {
 
     await migratePluginDatabases({
       ...migrationOptions,
-      packageDir: path.resolve('src/plugins/official/community-events')
+      packageDir: path.resolve('.cache/official-plugin-tests/community-events/src')
     });
     const migratedRegistry = createPluginDatabaseRegistry(migrationOptions);
     const migratedDb = eventsDatabase(migratedRegistry);
@@ -769,7 +769,7 @@ describe('official.community-events event-record migrations', () => {
     const rootDir = await mkdtemp(path.join(os.tmpdir(), 'community-events-span-migration-'));
     const preSpanPackageDir = await mkdtemp(path.join(os.tmpdir(), 'community-events-pre-span-'));
     roots.push(rootDir, preSpanPackageDir);
-    const sourceMigrationDir = path.resolve('src/plugins/official/community-events/migrations/events');
+    const sourceMigrationDir = path.resolve('.cache/official-plugin-tests/community-events/migrations/events');
     const preSpanMigrationDir = path.join(preSpanPackageDir, 'migrations', 'events');
     await mkdir(preSpanMigrationDir, { recursive: true });
     const preSpanMigrations = (await readdir(sourceMigrationDir))
@@ -797,7 +797,7 @@ describe('official.community-events event-record migrations', () => {
 
     await migratePluginDatabases({
       ...migrationOptions,
-      packageDir: path.resolve('src/plugins/official/community-events')
+      packageDir: path.resolve('.cache/official-plugin-tests/community-events/src')
     });
     const migratedRegistry = createPluginDatabaseRegistry(migrationOptions);
     const migratedDb = eventsDatabase(migratedRegistry);
@@ -835,7 +835,7 @@ describe('official.community-events event-record migrations', () => {
     const preIdentityPackageDir = await mkdtemp(path.join(os.tmpdir(), 'community-events-pre-identity-'));
     roots.push(rootDir, preIdentityPackageDir);
     const sourceMigrationDir = path.resolve(
-      'src/plugins/official/community-events/migrations/events'
+      '.cache/official-plugin-tests/community-events/migrations/events'
     );
     const preIdentityMigrationDir = path.join(preIdentityPackageDir, 'migrations', 'events');
     await mkdir(preIdentityMigrationDir, { recursive: true });
@@ -885,7 +885,7 @@ describe('official.community-events event-record migrations', () => {
 
     await migratePluginDatabases({
       ...migrationOptions,
-      packageDir: path.resolve('src/plugins/official/community-events')
+      packageDir: path.resolve('.cache/official-plugin-tests/community-events/src')
     });
     const migratedRegistry = createPluginDatabaseRegistry(migrationOptions);
     const migratedDb = eventsDatabase(migratedRegistry);
@@ -1069,7 +1069,7 @@ describe('official.community-events event-record migrations', () => {
     const preCutoffPackageDir = await mkdtemp(path.join(os.tmpdir(), 'community-events-pre-cutoff-'));
     roots.push(rootDir, preCutoffPackageDir);
     const sourceMigrationDir = path.resolve(
-      'src/plugins/official/community-events/migrations/events'
+      '.cache/official-plugin-tests/community-events/migrations/events'
     );
     const preCutoffMigrationDir = path.join(preCutoffPackageDir, 'migrations', 'events');
     await mkdir(preCutoffMigrationDir, { recursive: true });
@@ -1111,7 +1111,7 @@ describe('official.community-events event-record migrations', () => {
 
     await migratePluginDatabases({
       ...migrationOptions,
-      packageDir: path.resolve('src/plugins/official/community-events')
+      packageDir: path.resolve('.cache/official-plugin-tests/community-events/src')
     });
     const migratedRegistry = createPluginDatabaseRegistry(migrationOptions);
     const migratedDb = eventsDatabase(migratedRegistry);
@@ -1175,7 +1175,7 @@ describe('official.community-events event-record migrations', () => {
     ));
     roots.push(rootDir, preLifecyclePackageDir);
     const sourceMigrationDir = path.resolve(
-      'src/plugins/official/community-events/migrations/events'
+      '.cache/official-plugin-tests/community-events/migrations/events'
     );
     const preLifecycleMigrationDir = path.join(
       preLifecyclePackageDir,
@@ -1211,7 +1211,7 @@ describe('official.community-events event-record migrations', () => {
 
     await migratePluginDatabases({
       ...migrationOptions,
-      packageDir: path.resolve('src/plugins/official/community-events')
+      packageDir: path.resolve('.cache/official-plugin-tests/community-events/src')
     });
     const migratedRegistry = createPluginDatabaseRegistry(migrationOptions);
     const migratedDb = eventsDatabase(migratedRegistry);

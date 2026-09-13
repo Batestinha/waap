@@ -15,7 +15,7 @@ const forbiddenBusinessTerms = [
 describe('official.workspace-connector neutrality', () => {
   it('contains no Workspace-vendor or application business imports/literals', async () => {
     const roots = [
-      path.resolve('src/plugins/official/workspace-connector'),
+      path.resolve('.cache/official-plugin-tests/workspace-connector/src'),
       path.resolve('packages/workspace-connector-contracts/src')
     ];
     const files = (await Promise.all(roots.map(sourceFiles))).flat();

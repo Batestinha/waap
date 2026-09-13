@@ -12,7 +12,7 @@ import {
   TransportCommunitySubgroupPreCreateError,
   TransportGroupNotFoundError
 } from '../../../src/platform/transport/transportErrors';
-import { defaultCommunitySubgroupCreationPolicy } from '../../../src/plugins/official/community-subgroups/creationPolicy';
+import { defaultCommunitySubgroupCreationPolicy } from '../../../.cache/official-plugin-tests/community-subgroups/src/creationPolicy';
 import { buildGroupParticipantIdentityEvidence } from '../../../src/platform/identity/groupParticipantIdentityEvidence';
 import type { RequiredGroupCreatorAddResult } from '../../../src/platform/transport/transportTypes';
 import { requiredCreatorAddIdempotencyKey } from '../../../src/platform/pluginRuntime/runtime/requiredCommunitySubgroupCreator';

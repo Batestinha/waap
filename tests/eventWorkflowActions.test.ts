@@ -6,17 +6,19 @@ import { createPluginDatabaseRegistry, migratePluginDatabases, type PluginDataba
 import type { PluginServiceRegistrationContext } from '../src/platform/pluginRuntime/types';
 import type { WorkflowActionResult, PreparedAction } from '../src/platform/workflows/contracts';
 import { I18nService } from '../src/platform/i18n';
-import { parseEventsConfig } from '../src/plugins/official/community-events/config';
-import { eventsDatabases, eventsManifest } from '../src/plugins/official/community-events/manifest';
-import { registerEventWorkflowServices } from '../src/plugins/official/community-events/workflowActions';
-import { EVENT_WORKFLOW_SERVICE_ID } from '../src/plugins/official/community-events/workflowActionApi';
-import { eventsDatabase, getEvent, insertEvent } from '../src/plugins/official/community-events/store';
-import { materializeEventLifecycle } from '../src/plugins/official/community-events/materialize';
-import { eventFlowAnswersFromRaw } from '../src/plugins/official/community-events/flow';
-import { eventProfileQuestionSchemaRevision } from '../src/plugins/official/community-events/profileRevision';
+import { parseEventsConfig } from '../.cache/official-plugin-tests/community-events/src/config';
+import { eventsDatabases, eventsManifest } from '../.cache/official-plugin-tests/community-events/src/manifest';
+import { registerEventWorkflowServices } from '../.cache/official-plugin-tests/community-events/src/workflowActions';
+import { EVENT_WORKFLOW_SERVICE_ID } from '../.cache/official-plugin-tests/community-events/src/workflowActionApi';
+import { eventsDatabase, getEvent, insertEvent } from '../.cache/official-plugin-tests/community-events/src/store';
+import { materializeEventLifecycle } from '../.cache/official-plugin-tests/community-events/src/materialize';
+import { eventFlowAnswersFromRaw } from '../.cache/official-plugin-tests/community-events/src/flow';
+import { eventProfileQuestionSchemaRevision } from '../.cache/official-plugin-tests/community-events/src/profileRevision';
 import { MemoryPluginDataStore } from './platform/plugins/official/testUtils';
 import { MemoryPluginEphemeralStore } from '../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
 import { identityAddressResolution } from './identityAddressTestDouble';
+import { enqueuePluginJob } from '../src/platform/jobs/queue';
+import { officialPluginInstallation } from './officialPluginInstallationsFixture';
 
 const cleanup: { root: string; registry: PluginDatabaseRegistry }[] = [];
 afterEach(async () => {
@@ -29,7 +31,7 @@ afterEach(async () => {
 
 async function fixture() {
   const root = await mkdtemp(path.join(os.tmpdir(), 'event-workflow-'));
-  const options = { rootDir: root, whatsAppAccountId: 'account', pluginId: eventsManifest.pluginId, declarations: eventsDatabases, packageDir: path.resolve('src/plugins/official/community-events') };
+  const options = { rootDir: root, whatsAppAccountId: 'account', pluginId: eventsManifest.pluginId, declarations: eventsDatabases, packageDir: officialPluginInstallation(eventsManifest.pluginId).installedPath };
   await migratePluginDatabases(options);
   const registry = createPluginDatabaseRegistry(options);
   cleanup.push({ root, registry });
@@ -53,10 +55,12 @@ async function fixture() {
   const i18n = new I18nService();
   i18n.registerDefaultCatalog('en', eventsManifest.messageNamespace, eventsManifest.defaultMessages);
   const sender = { sendText: vi.fn(async () => ({ messageId: 'message' })), deleteMessage: vi.fn(), setGroupSubject: vi.fn(async () => undefined) };
+  const queue = { add: vi.fn(async () => undefined) } as never;
   const context = {
     pluginId: eventsManifest.pluginId, manifest: eventsManifest, config: { MEDIA_STORAGE_DIR: root } as never,
     flowEngine: {} as never, dataStore: new MemoryPluginDataStore(), ephemeralStore: new MemoryPluginEphemeralStore(eventsManifest.pluginId), databases: registry,
-    logger: {} as never, audit: { record: vi.fn(async () => undefined) }, queue: { add: vi.fn(async () => undefined) } as never,
+    logger: {} as never, audit: { record: vi.fn(async () => undefined) }, queue,
+    enqueuePluginJob: (input) => enqueuePluginJob(queue, { ...input, pluginId: eventsManifest.pluginId }),
     i18n, configFor: async () => config, setConfig: async () => undefined, enabledFor: async () => true,
     resolveStableIdentityById: async () => actor, explainPermission: vi.fn(async () => ({ allowed: false, reasons: [] })),
     platform: { transport: {} as never, workflowTransport: sender }

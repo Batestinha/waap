@@ -4,12 +4,12 @@ import { TransportCommunityLinkPreconditionError } from '../../../../src/platfor
 import {
   eventCreatorMembershipPauseKindForFailure,
   renderEventCreatorMembershipNotice
-} from '../../../../src/plugins/official/community-events/creatorMembershipNotice';
-import { eventsMessages } from '../../../../src/plugins/official/community-events/messages';
+} from '../../../../.cache/official-plugin-tests/community-events/src/creatorMembershipNotice';
+import { eventsMessages } from '../../../../.cache/official-plugin-tests/community-events/src/messages';
 import {
   EVENT_PROVISIONING_CREATOR_MEMBERSHIP_DELAYS_MS,
   eventCommunityLinkRecoveryRunAt
-} from '../../../../src/plugins/official/community-events/provisioningRecovery';
+} from '../../../../.cache/official-plugin-tests/community-events/src/provisioningRecovery';
 
 describe('community event creator membership notice', () => {
   it('uses only structured creator outcomes and precondition reasons', () => {

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { PluginIdentityAccess } from '../packages/plugin-sdk/src/identity-access';
-import { assertPiwigoGalleryEligibleIdentity, isPiwigoGalleryEligibleIdentity, listConfiguredPiwigoGalleryEligibleScopes } from '../src/plugins/official/piwigo-gallery/eligibility';
+import { assertPiwigoGalleryEligibleIdentity, isPiwigoGalleryEligibleIdentity, listConfiguredPiwigoGalleryEligibleScopes } from '../.cache/official-plugin-tests/piwigo-gallery/src/eligibility';
 
 const defaults = {
   piwigoBaseUrl: 'https://gallery.example', topomareOidcIssuer: 'https://id.example/realms/topomare',

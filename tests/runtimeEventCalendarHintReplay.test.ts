@@ -10,21 +10,21 @@ import {
 } from '../src/platform/pluginRuntime/runtime/pluginDatabase';
 import type { PluginCommandContext } from '../src/platform/pluginRuntime/types';
 import type { GroupCapabilities } from '../src/platform/transport/transportTypes';
-import { eventAnnouncementTransportIdempotencyKey } from '../src/plugins/official/community-events/announcementDelivery';
-import { parseEventsConfig, type EventsConfig } from '../src/plugins/official/community-events/config';
+import { eventAnnouncementTransportIdempotencyKey } from '../.cache/official-plugin-tests/community-events/src/announcementDelivery';
+import { parseEventsConfig, type EventsConfig } from '../.cache/official-plugin-tests/community-events/src/config';
 import {
   EVENTS_PLUGIN_ID,
   eventsDatabases,
   eventsManifest
-} from '../src/plugins/official/community-events/manifest';
+} from '../.cache/official-plugin-tests/community-events/src/manifest';
 import {
   eventsDatabase,
   getEventAnnouncementDeliveryClaim,
   insertEvent,
   prepareEventCalendarHintDelivery,
   type NewStoredEventRecord
-} from '../src/plugins/official/community-events/store';
-import { replayInitialEventCalendarHint } from '../src/plugins/official/community-events/eventCalendarHintReplay';
+} from '../.cache/official-plugin-tests/community-events/src/store';
+import { replayInitialEventCalendarHint } from '../.cache/official-plugin-tests/community-events/src/eventCalendarHintReplay';
 
 describe('runtime event calendar-hint replay', () => {
   const roots: string[] = [];
@@ -305,7 +305,7 @@ describe('runtime event calendar-hint replay', () => {
     };
     await migratePluginDatabases({
       ...options,
-      packageDir: path.resolve('src/plugins/official/community-events')
+      packageDir: path.resolve('.cache/official-plugin-tests/community-events/src')
     });
     const registry = createPluginDatabaseRegistry(options);
     registries.push(registry);

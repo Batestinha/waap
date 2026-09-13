@@ -1,5 +1,5 @@
 import { readFileSync, readdirSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { join, relative, sep } from 'node:path';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 
@@ -130,7 +130,7 @@ describe('authoritative identity architecture', () => {
 
 function sourceFilesOutsideIdentity(): SourceFileEntry[] {
   cachedSourceFiles ??= sourcePaths(SOURCE_ROOT)
-    .filter((path) => !path.startsWith(`${IDENTITY_ROOT}/`))
+    .filter((path) => !path.startsWith(`${IDENTITY_ROOT}${sep}`))
     .map((path) => ({
       path,
       sourceFile: ts.createSourceFile(

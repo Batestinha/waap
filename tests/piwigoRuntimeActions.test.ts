@@ -15,20 +15,20 @@ import type { PluginExternalActionRegistrationContext } from '../src/platform/pl
 import { MemoryPluginDataStore } from './platform/plugins/official/testUtils';
 import {
   createPiwigoGalleryExternalActions
-} from '../src/plugins/official/piwigo-gallery/externalActions';
+} from '../.cache/official-plugin-tests/piwigo-gallery/src/externalActions';
 import {
   PIWIGO_GALLERY_EXTERNAL_ACTIONS,
   PIWIGO_GALLERY_PLUGIN_ID,
   PIWIGO_GALLERY_SUBJECT_CUTOVER_APPROVAL,
   piwigoGalleryDatabases,
   piwigoGalleryManifest
-} from '../src/plugins/official/piwigo-gallery/manifest';
+} from '../.cache/official-plugin-tests/piwigo-gallery/src/manifest';
 import {
   galleryDatabase,
   getAlbumAnnouncement,
   getAlbumAnnouncementByDedupeKey,
   saveAlbumAnnouncement
-} from '../src/plugins/official/piwigo-gallery/store';
+} from '../.cache/official-plugin-tests/piwigo-gallery/src/store';
 
 const roots: string[] = [];
 const databaseRegistries: PluginDatabaseRegistry[] = [];
@@ -791,7 +791,7 @@ async function createHarness(options: HarnessOptions = {}) {
     whatsAppAccountId: 'account-1',
     pluginId: PIWIGO_GALLERY_PLUGIN_ID,
     declarations: piwigoGalleryDatabases,
-    packageDir: path.resolve('src/plugins/official/piwigo-gallery'),
+    packageDir: path.resolve('.cache/official-plugin-tests/piwigo-gallery/src'),
     operatorMigrationApprovals: [PIWIGO_GALLERY_SUBJECT_CUTOVER_APPROVAL]
   };
   await migratePluginDatabases(databaseOptions);

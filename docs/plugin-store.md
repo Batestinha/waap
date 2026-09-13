@@ -11,7 +11,7 @@ Per-plugin management detail also reports declared plugin-owned SQLite database 
 ## Architecture
 
 - Local operator console: owns install, update, remove, trust, config, and scope enablement.
-- Official registry: the default JSON index configured by `PLUGIN_OFFICIAL_REGISTRY_URL`, currently the in-image index at `file:///app/src/plugins/official-catalog/index.json` for Docker deployments.
+- Official registry: WABS at `https://batestinha.github.io/wabs/index.json`, configured by `PLUGIN_OFFICIAL_REGISTRY_URL` in the runtime policy.
 - Static registries: JSON indexes hosted anywhere the owner can reach, such as GitHub Pages.
 - Package assets: archives or signed bundles hosted by plugin authors, commonly on GitHub Releases.
 - Local authority: registry metadata is advisory; the bot verifies package manifests and trust policy locally.
@@ -36,10 +36,16 @@ The bot owner adds the GitHub Pages URL under Plugins -> Plugin Catalog in their
 The platform loads an official registry by default from:
 
 ```env
-PLUGIN_OFFICIAL_REGISTRY_URL=file:///app/src/plugins/official-catalog/index.json
+PLUGIN_OFFICIAL_REGISTRY_URL=https://batestinha.github.io/wabs/index.json
 ```
 
 Set `PLUGIN_DISABLE_OFFICIAL_REGISTRY=true` to hide and stop loading the official source. Custom and bootstrap registries remain explicit owner-controlled sources. The official registry can offer first-party plugins that are not bundled or installed by default. Its metadata is still advisory: local install, trust, configuration, and scope enablement remain operator decisions.
+
+Only DOAS and NL Assistant are included in WABP. Each optional plugin has its own source repository, lockfile, tests, localization catalogs, and signed release archive. Opening the catalog downloads metadata; installing a plugin downloads its archive and verifies its SHA-256 digest and Ed25519 signature before publishing an immutable local installation. The official publisher key is pinned in the host policy; a registry response cannot add a trusted key. Existing policy overrides remain authoritative during upgrades.
+
+An existing installation must migrate in place before using an image that removes the old catalog files. Keep plugin IDs, scope instances, raw configuration JSON, enabled flags, plugin databases, and queued deliveries. Stage verified replacement packages first, then adopt installation references under the release recovery transaction. Never uninstall and reinstall to perform this migration. If staging, compatibility, state checks, or recovery evidence fails, retain the current release.
+
+Integration tests prepare exact external source commits and signed archives with `npm run test:fixtures`. They are stored under ignored `.cache/official-plugin-tests` and excluded from production builds and images. `node scripts/check-plugin-bundle.mjs --image` enforces that exclusion.
 
 ## Registry Index Example
 

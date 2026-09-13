@@ -11,10 +11,6 @@ import type { AppConfig } from '../config/runtimeConfig';
 import { PLUGIN_CORE_API_VERSION } from '../pluginRuntime/coreApiVersion';
 import type { PluginCancellationManifest, PluginDependency, PluginManifest } from '../pluginRuntime/manifest';
 import { BUNDLED_PLUGIN_SOURCES, BUNDLED_PLUGINS } from '../pluginRuntime/registry';
-import {
-  OFFICIAL_CATALOG_PLUGINS,
-  OFFICIAL_CATALOG_PLUGIN_SOURCES
-} from '../../plugins/official';
 import { compareSemver, satisfiesSemverRange } from '../pluginRuntime/semver';
 import { PrismaAuditLogger } from '../audit/auditLog';
 import {
@@ -34,7 +30,6 @@ import {
   PluginRuntimeLoader,
   type LoadedPluginRecord
 } from '../pluginRuntime/manager/pluginRuntimeLoader';
-import { installedOfficialCatalogPluginSources } from '../pluginRuntime/manager/officialCatalogRuntime';
 import {
   PluginManager
 } from '../pluginRuntime/manager/pluginManager';
@@ -735,10 +730,10 @@ export class PluginStoreService {
     context?: PluginStoreRuntimeContext | undefined,
     selectedConfig: AppConfig = this.configForContext(context)
   ): Promise<RuntimeCatalog> {
-    const officialCatalogPlugins = await installedOfficialCatalogPluginSources(this.db);
+
     const loader = new PluginRuntimeLoader({
       db: this.db,
-      bundledPlugins: [...BUNDLED_PLUGIN_SOURCES, ...officialCatalogPlugins],
+      bundledPlugins: BUNDLED_PLUGIN_SOURCES,
       policy: pluginLoadPolicyFromConfig(selectedConfig)
     });
     const runtime = await loader.loadPlugins();
@@ -752,7 +747,6 @@ export class PluginStoreService {
     const lifecycleSources = new Map(
       [
         ...BUNDLED_PLUGIN_SOURCES,
-        ...OFFICIAL_CATALOG_PLUGIN_SOURCES,
         ...removingSources,
         ...runtime.pluginRecords
       ].map((source) => [source.plugin.manifest.pluginId, source])

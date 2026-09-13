@@ -2758,7 +2758,7 @@ function config(): AppConfig {
     MEDIA_STORAGE_DIR: '/app/data/media-storage',
     PLUGIN_INSTALL_DIR: '/app/data/plugin-installations',
     PLUGIN_DATABASE_DIR: '/app/data/plugin-databases',
-    PLUGIN_OFFICIAL_REGISTRY_URL: 'file:///app/src/plugins/official-catalog/index.json',
+    PLUGIN_OFFICIAL_REGISTRY_URL: 'file:///app/.cache/official-plugin-tests/index.json',
     PLUGIN_DISABLE_OFFICIAL_REGISTRY: false,
     PLUGIN_REGISTRY_INDEX_PATHS: [],
     PLUGIN_ALLOW_SIDELOAD: false,

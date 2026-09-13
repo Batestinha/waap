@@ -5,9 +5,9 @@ import { FlowEngine, resolveFlowStepInput } from '../src/adminBot/flows/flowEngi
 import type { FlowDefinition, FlowState } from '../src/adminBot/flows/flowTypes';
 import { MockTransportAdapter, type NormalizedMessage } from './support/transportTypes';
 import { IdentityAddressTestDouble, testMessageActor } from './identityAddressTestDouble';
-import { parseEventsConfig } from '../src/plugins/official/community-events/config';
-import { createEventFlowDefinition, eventFlowAnswers, eventInitialFlowData } from '../src/plugins/official/community-events/flow';
-import { eventsMessages } from '../src/plugins/official/community-events/messages';
+import { parseEventsConfig } from '../.cache/official-plugin-tests/community-events/src/config';
+import { createEventFlowDefinition, eventFlowAnswers, eventInitialFlowData } from '../.cache/official-plugin-tests/community-events/src/flow';
+import { eventsMessages } from '../.cache/official-plugin-tests/community-events/src/messages';
 
 const t = (key: string, params?: Record<string, unknown>) => {
   if (key === 'core.flow.startHelp') return 'To leave this guided setup before it finishes, send /cancel.';

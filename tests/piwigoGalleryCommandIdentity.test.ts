@@ -6,10 +6,10 @@ import { I18nService } from '../src/platform/i18n';
 import type { StableIdentityAddressResolution } from '../src/platform/identity/identityAddressService';
 import { messageActorSchema } from '../src/platform/identity/messageActor';
 import { MemoryPluginEphemeralStore } from '../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
-import { piwigoGalleryPlugin } from '../src/plugins/official/piwigo-gallery';
-import { registerPiwigoGalleryCommands } from '../src/plugins/official/piwigo-gallery/commands';
-import { PIWIGO_GALLERY_PLUGIN_ID } from '../src/plugins/official/piwigo-gallery/manifest';
-import { piwigoGalleryMessages } from '../src/plugins/official/piwigo-gallery/messages';
+import { piwigoGalleryPlugin } from '../.cache/official-plugin-tests/piwigo-gallery/src';
+import { registerPiwigoGalleryCommands } from '../.cache/official-plugin-tests/piwigo-gallery/src/commands';
+import { PIWIGO_GALLERY_PLUGIN_ID } from '../.cache/official-plugin-tests/piwigo-gallery/src/manifest';
+import { piwigoGalleryMessages } from '../.cache/official-plugin-tests/piwigo-gallery/src/messages';
 import { identityAddressResolution } from './identityAddressTestDouble';
 import { MemoryPluginDataStore } from './platform/plugins/official/testUtils';
 import { MockTransportAdapter, type NormalizedMessage } from './support/transportTypes';
@@ -18,8 +18,8 @@ const eligibilityMocks = vi.hoisted(() => ({
   listConfiguredScopes: vi.fn()
 }));
 
-vi.mock('../src/plugins/official/piwigo-gallery/eligibility', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../src/plugins/official/piwigo-gallery/eligibility')>();
+vi.mock('../.cache/official-plugin-tests/piwigo-gallery/src/eligibility', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../.cache/official-plugin-tests/piwigo-gallery/src/eligibility')>();
   return {
     ...actual,
     listConfiguredPiwigoGalleryEligibleScopes: eligibilityMocks.listConfiguredScopes

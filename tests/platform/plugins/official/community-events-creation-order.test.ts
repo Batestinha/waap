@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resolveFlowStepInput } from '../../../../src/adminBot/flows/flowEngine';
 import type { FlowState } from '../../../../src/adminBot/flows/flowTypes';
-import { parseEventsConfig } from '../../../../src/plugins/official/community-events/config';
-import { createEventFlowDefinition, eventFlowAnswers, eventInitialFlowData, restoreEventFlowDefinition } from '../../../../src/plugins/official/community-events/flow';
-import { eventsMessages } from '../../../../src/plugins/official/community-events/messages';
-import { materializeEventLifecycle } from '../../../../src/plugins/official/community-events/materialize';
+import { parseEventsConfig } from '../../../../.cache/official-plugin-tests/community-events/src/config';
+import { createEventFlowDefinition, eventFlowAnswers, eventInitialFlowData, restoreEventFlowDefinition } from '../../../../.cache/official-plugin-tests/community-events/src/flow';
+import { eventsMessages } from '../../../../.cache/official-plugin-tests/community-events/src/messages';
+import { materializeEventLifecycle } from '../../../../.cache/official-plugin-tests/community-events/src/materialize';
 
 const t = (key: string, params?: Record<string, unknown>) => (eventsMessages[key as keyof typeof eventsMessages] ?? key)
   .replace(/\{(\w+)\}/g, (token, name: string) => String(params?.[name] ?? token));

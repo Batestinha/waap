@@ -8,9 +8,9 @@ import { parseCommand } from '../../../../src/adminBot/router/commandParser';
 import { I18nService } from '../../../../src/platform/i18n';
 import { MockTransportAdapter, type GroupMetadataSnapshot, type NormalizedMessage } from '../../../support/transportTypes';
 import { MemoryPluginDataStore, normalizedMessage } from './testUtils';
-import { communitySubgroupsPlugin } from '../../../../src/plugins/official/community-subgroups';
-import { defaultCommunitySubgroupCreationPolicy } from '../../../../src/plugins/official/community-subgroups/creationPolicy';
-import { PIN_DURATION_OPTIONS, parseParticipantReferences } from '../../../../src/plugins/official/community-subgroups/flow';
+import { communitySubgroupsPlugin } from '../../../../.cache/official-plugin-tests/community-subgroups/src';
+import { defaultCommunitySubgroupCreationPolicy } from '../../../../.cache/official-plugin-tests/community-subgroups/src/creationPolicy';
+import { PIN_DURATION_OPTIONS, parseParticipantReferences } from '../../../../.cache/official-plugin-tests/community-subgroups/src/flow';
 import { transportCapabilitySet } from '../../../../src/platform/transport/capabilities';
 import { createTransportRouter } from '../../../../src/platform/transport/router';
 import {
@@ -22,12 +22,12 @@ import {
   COMMUNITY_SUBGROUPS_RECONCILE_CREATOR_METHOD,
   COMMUNITY_SUBGROUPS_RECONCILE_CREATOR_TIMEOUT_MS,
   COMMUNITY_SUBGROUPS_SERVICE_ID
-} from '../../../../src/plugins/official/community-subgroups/serviceApi';
+} from '../../../../.cache/official-plugin-tests/community-subgroups/src/serviceApi';
 import {
   EVENT_SUBGROUP_OWNERSHIP_RESOLVE_METHOD,
   EVENT_SUBGROUP_OWNERSHIP_SERVICE_ID
-} from '../../../../src/plugins/official/community-events/serviceApi';
-import { eventsMessages } from '../../../../src/plugins/official/community-events/messages';
+} from '../../../../.cache/official-plugin-tests/community-events/src/serviceApi';
+import { eventsMessages } from '../../../../.cache/official-plugin-tests/community-events/src/messages';
 import { identityAddressResolution, testMessageActor } from '../../../identityAddressTestDouble';
 import { createTestGroupControlGovernorRuntime } from '../../../support/groupControlGovernor';
 

@@ -11,19 +11,19 @@ import {
 import {
   parsePollAssistantConfig,
   pollAssistantConfigSchema
-} from '../../../../src/plugins/official/poll-assistant/config';
+} from '../../../../.cache/official-plugin-tests/poll-assistant/src/config';
 import {
   POLL_ASSISTANT_PLUGIN_ID,
   pollAssistantDatabases
-} from '../../../../src/plugins/official/poll-assistant/database';
+} from '../../../../.cache/official-plugin-tests/poll-assistant/src/database';
 import {
   pollBallotSchema,
   pollDefinitionSchema,
   type PollBallot,
   type PollDefinition,
   type PollElector
-} from '../../../../src/plugins/official/poll-assistant/domain';
-import { calculatePollResult } from '../../../../src/plugins/official/poll-assistant/resultCalculator';
+} from '../../../../.cache/official-plugin-tests/poll-assistant/src/domain';
+import { calculatePollResult } from '../../../../.cache/official-plugin-tests/poll-assistant/src/resultCalculator';
 import {
   claimNextPollDelivery,
   claimPollDeliveryById,
@@ -57,7 +57,7 @@ import {
   replacePollBallotsFromAuthoritativeReadback,
   requestPollRoundClose,
   resolvePollTie
-} from '../../../../src/plugins/official/poll-assistant/store';
+} from '../../../../.cache/official-plugin-tests/poll-assistant/src/store';
 
 const CREATED_AT = '2026-08-10T09:00:00.000Z';
 const CLOSES_AT = '2026-08-10T10:00:00.000Z';
@@ -1160,7 +1160,7 @@ async function openDatabase(
   };
   await migratePluginDatabases({
     ...options,
-    packageDir: path.resolve('src/plugins/official/poll-assistant')
+    packageDir: path.resolve('.cache/official-plugin-tests/poll-assistant/src')
   });
   const registry = createPluginDatabaseRegistry(options);
   registries.push(registry);

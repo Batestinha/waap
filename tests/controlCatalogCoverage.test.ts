@@ -1,6 +1,7 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { officialPluginInstallation } from './officialPluginInstallationsFixture';
 import { appConfigSchema, APP_CONFIG_ENV_BOOTSTRAP_KEYS } from '../src/platform/config/runtimeConfig';
 import {
   RUNTIME_BINDING_BOOTSTRAP_KEYS,
@@ -23,7 +24,7 @@ import {
   OFFICIAL_PLUGINS,
   OFFICIAL_PLUGIN_CONTROLS,
   OFFICIAL_PLUGIN_INTERNAL_CONFIG_PATHS
-} from '../src/plugins/official';
+} from './officialPluginsFixture';
 import {
   assertPluginOperatorConsoleRuntimeCoverage
 } from '../src/platform/pluginRuntime/manager/pluginOperatorConsoleMetadata';
@@ -138,7 +139,7 @@ describe('operator console control catalog coverage', () => {
 
   it('keeps official catalog package metadata aligned with curated controls', () => {
     const index = pluginRegistryIndexSchema.parse(JSON.parse(readFileSync(
-      path.join(process.cwd(), 'src/plugins/official-catalog/index.json'),
+      path.join(process.cwd(), '.cache/official-plugin-tests/index.json'),
       'utf8'
     )));
     expect(index.plugins.map((plugin) => plugin.pluginId).sort()).toEqual(
@@ -147,8 +148,9 @@ describe('operator console control catalog coverage', () => {
 
     for (const plugin of OFFICIAL_CATALOG_PLUGINS) {
       const packageDir = plugin.manifest.pluginId.replace(/^official\./, '');
+      const installedPackageDir = officialPluginInstallation(plugin.manifest.pluginId).installedPath;
       const packageManifest = pluginPackageManifestSchema.parse(JSON.parse(readFileSync(
-        path.join(process.cwd(), 'src/plugins/official-catalog', packageDir, 'wa-plugin.json'),
+        path.join(installedPackageDir, 'wa-plugin.json'),
         'utf8'
       )));
       expect(packageManifest.pluginId).toBe(plugin.manifest.pluginId);
@@ -174,27 +176,23 @@ describe('operator console control catalog coverage', () => {
       for (const database of packageManifest.databases) {
         const sourceMigrations = readdirSync(path.join(
           process.cwd(),
-          'src/plugins/official',
+          '.cache/official-plugin-tests',
           packageDir,
           database.migrations
         )).sort();
         const packagedMigrations = readdirSync(path.join(
-          process.cwd(),
-          'src/plugins/official-catalog',
-          packageDir,
+          installedPackageDir,
           database.migrations
         )).sort();
         expect(packagedMigrations, `${packageManifest.pluginId}:${database.name}`).toEqual(sourceMigrations);
         for (const migration of sourceMigrations) {
           expect(readFileSync(path.join(
-            process.cwd(),
-            'src/plugins/official-catalog',
-            packageDir,
+            installedPackageDir,
             database.migrations,
             migration
           ), 'utf8'), `${packageManifest.pluginId}:${database.name}:${migration}`).toBe(readFileSync(path.join(
             process.cwd(),
-            'src/plugins/official',
+            '.cache/official-plugin-tests',
             packageDir,
             database.migrations,
             migration
@@ -215,11 +213,11 @@ describe('operator console control catalog coverage', () => {
       control.id === 'plugin.official.community-events.eventsPanel'
     );
     const packageManifest = pluginPackageManifestSchema.parse(JSON.parse(readFileSync(
-      path.join(process.cwd(), 'src/plugins/official-catalog/community-events/wa-plugin.json'),
+      path.join(process.cwd(), '.cache/official-plugin-tests/community-events/wa-plugin.json'),
       'utf8'
     )));
     const registry = pluginRegistryIndexSchema.parse(JSON.parse(readFileSync(
-      path.join(process.cwd(), 'src/plugins/official-catalog/index.json'),
+      path.join(process.cwd(), '.cache/official-plugin-tests/index.json'),
       'utf8'
     )));
     const registryVersion = registry.plugins

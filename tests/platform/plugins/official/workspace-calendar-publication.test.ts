@@ -1,13 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { AppConfig } from '../../../../src/platform/config/runtimeConfig';
-import { defaultEventsCalendarResource } from '../../../../src/plugins/official/community-events/config';
+import { defaultEventsCalendarResource } from '../../../../.cache/official-plugin-tests/community-events/src/config';
 import {
   publishWorkspaceCalendarProjection,
   workspaceCalendarProjectionEvent
-} from '../../../../src/plugins/official/community-events/workspaceCalendarPublication';
-import { WORKSPACE_CONNECTOR_PROJECTION_SERVICE_ID } from '../../../../src/plugins/official/workspace-connector/serviceApi';
+} from '../../../../.cache/official-plugin-tests/community-events/src/workspaceCalendarPublication';
+import { WORKSPACE_CONNECTOR_PROJECTION_SERVICE_ID } from '../../../../.cache/official-plugin-tests/workspace-connector/src/serviceApi';
 import { PluginServiceNotInvokedError } from '../../../../src/platform/pluginRuntime/pluginServices';
-import type { StoredEventRecord } from '../../../../src/plugins/official/community-events/store';
+import type { StoredEventRecord } from '../../../../.cache/official-plugin-tests/community-events/src/store';
 
 const configuredApp = {
   WORKSPACE_CONNECTOR_BASE_URL: 'https://workspace.example',

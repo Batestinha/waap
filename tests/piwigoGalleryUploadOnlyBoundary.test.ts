@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { GalleryConnection } from '../src/plugins/official/piwigo-gallery/config';
-import { piwigoGalleryPlugin } from '../src/plugins/official/piwigo-gallery';
-import { PiwigoGalleryClient } from '../src/plugins/official/piwigo-gallery/piwigoClient';
+import type { GalleryConnection } from '../.cache/official-plugin-tests/piwigo-gallery/src/config';
+import { piwigoGalleryPlugin } from '../.cache/official-plugin-tests/piwigo-gallery/src';
+import { PiwigoGalleryClient } from '../.cache/official-plugin-tests/piwigo-gallery/src/piwigoClient';
 import {
   PIWIGO_GALLERY_UPLOAD_ONLY_BOUNDARY_SHA256,
   PiwigoGalleryBoundaryError,
@@ -10,7 +10,7 @@ import {
   assertPiwigoGalleryOutboundMethod,
   assertPiwigoGalleryPluginManifestBoundary,
   piwigoGalleryUploadOnlyBoundary
-} from '../src/plugins/official/piwigo-gallery/uploadOnlyBoundary';
+} from '../.cache/official-plugin-tests/piwigo-gallery/src/uploadOnlyBoundary';
 import { parseAppConfigInput } from '../src/platform/config/runtimeConfig';
 import type { PiwigoGalleryCallbackService } from '../src/platform/integrations/piwigoGalleryCallback/service';
 import { createServer } from '../src/runtime/accountRuntime/httpServer';

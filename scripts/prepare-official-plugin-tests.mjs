@@ -1,0 +1,80 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { readFile, mkdir, lstat, writeFile, access } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
+
+const root = fileURLToPath(new URL('..', import.meta.url));
+const lock = JSON.parse(await readFile(path.join(root, 'tests/fixtures/official-plugins.lock.json'), 'utf8'));
+const destination = path.join(root, '.cache/official-plugin-tests');
+const hash = value => createHash('sha256').update(value).digest('hex');
+const environment = { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never', GIT_NO_REPLACE_OBJECTS: '1' };
+const git = (cwd, args) => execFileSync('git', ['-c', `core.hooksPath=${process.platform === 'win32' ? 'NUL' : '/dev/null'}`,
+  '-c', 'core.autocrlf=false', '-c', 'protocol.file.allow=never', ...args], { cwd, env: environment, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 120_000 }).trim();
+
+assert.equal(lock.schemaVersion, 1);
+assert.equal(lock.plugins.length, 10);
+assert.equal(new Set(lock.plugins.map(plugin => plugin.directory)).size, lock.plugins.length);
+await mkdir(destination, { recursive: true });
+assert.equal((await lstat(destination)).isSymbolicLink(), false);
+for (const plugin of lock.plugins) {
+  assert.match(plugin.directory, /^[a-z]+(?:-[a-z]+)*$/u);
+  assert.equal(plugin.pluginId, `official.${plugin.directory}`);
+  assert.equal(plugin.repository, `https://github.com/Batestinha/wabp-plugin-${plugin.directory}.git`);
+  assert.match(plugin.commit, /^[a-f0-9]{40}$/u);
+  assert.match(plugin.tree, /^[a-f0-9]{40}$/u);
+  assert.match(plugin.packageLockSha256, /^[a-f0-9]{64}$/u);
+  const checkout = path.join(destination, plugin.directory);
+  await mkdir(checkout, { recursive: true });
+  assert.equal((await lstat(checkout)).isSymbolicLink(), false);
+  try { await access(path.join(checkout, '.git')); }
+  catch {
+    git(checkout, ['init', '--quiet']);
+    git(checkout, ['fetch', '--quiet', '--no-tags', '--no-recurse-submodules', '--depth=1', plugin.repository, plugin.commit]);
+    assert.equal(git(checkout, ['rev-parse', 'FETCH_HEAD']), plugin.commit);
+    git(checkout, ['checkout', '--quiet', '--detach', plugin.commit]);
+  }
+  assert.equal(git(checkout, ['rev-parse', 'HEAD']), plugin.commit, `Fixture ${plugin.directory} has a different commit; retain it and prepare a new cache for the new lock`);
+  assert.equal(git(checkout, ['rev-parse', 'HEAD^{tree}']), plugin.tree);
+  assert.equal(git(checkout, ['status', '--porcelain', '--untracked-files=no']), '', `Fixture ${plugin.directory} has edited source`);
+  assert.equal(hash(await readFile(path.join(checkout, 'package-lock.json'))), plugin.packageLockSha256);
+  const marker = path.join(checkout, 'node_modules/.wabs-fixture-lock');
+  let prepared = false;
+  try { prepared = (await readFile(marker, 'utf8')).trim() === plugin.packageLockSha256; } catch { /* First preparation. */ }
+  if (!prepared) {
+    // npm's own CLI avoids shell command composition on Windows. Script hooks are disabled.
+    const npmCli = process.env.npm_execpath;
+    assert.ok(npmCli?.endsWith('npm-cli.js'), 'Run this script through npm run test:fixtures');
+    execFileSync(process.execPath, [npmCli, 'ci', '--ignore-scripts', '--no-fund', '--no-audit'],
+      { cwd: checkout, env: environment, stdio: ['ignore', 'pipe', 'pipe'], timeout: 120_000 });
+    await writeFile(marker, plugin.packageLockSha256+'\n');
+  }
+  console.log(`Prepared ${plugin.pluginId} ${plugin.version} at ${plugin.commit.slice(0, 12)}`);
+}
+assert.match(lock.registry.commit, /^[a-f0-9]{40}$/u);
+assert.equal(lock.registry.url, `https://raw.githubusercontent.com/Batestinha/wabs/${lock.registry.commit}/index.json`);
+const index = path.join(destination, 'index.json');
+let bytes;
+try { bytes = await readFile(index); } catch { /* First preparation. */ }
+if (!bytes || hash(bytes) !== lock.registry.sha256) {
+  const response = await fetch(lock.registry.url, { redirect: 'error', signal: AbortSignal.timeout(30_000) });
+  assert.equal(response.status, 200);
+  const chunks = []; let size = 0;
+  for await (const chunk of response.body) {
+    size += chunk.length; assert.ok(size <= 8 * 1024 * 1024, 'Registry fixture exceeds its byte budget');
+    chunks.push(chunk);
+  }
+  bytes = Buffer.concat(chunks);
+  assert.equal(hash(bytes), lock.registry.sha256);
+  await writeFile(index, bytes);
+}
+assert.equal(hash(bytes), lock.registry.sha256);
+const npmCli = process.env.npm_execpath;
+assert.ok(npmCli?.endsWith('npm-cli.js'), 'Run this script through npm run test:fixtures');
+execFileSync(process.execPath, [npmCli, 'exec', '--', 'tsx', 'scripts/prepare-official-plugin-test-archives.ts'], {
+  cwd: root, stdio: 'inherit', timeout: 300_000,
+  env: { ...environment, DATABASE_URL: 'postgresql://fixture:fixture@127.0.0.1:1/fixture', REDIS_URL: 'redis://127.0.0.1:1',
+    SECRET_ENCRYPTION_KEY: '0'.repeat(64), BOT_ENV_FILE: '/dev/null' }
+});
+console.log('Official plugin integration inputs are ready outside the production bundle.');

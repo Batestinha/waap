@@ -14,12 +14,13 @@ import {
 interface OfficialPluginIdRename {
   oldPluginId: string;
   newPluginId: string;
-  catalogDirectory: string;
 }
 
 export interface OfficialPluginIdMigrationOptions {
   pluginDatabaseDir?: string | undefined;
   whatsAppAccountId?: string | undefined;
+  /** Offline migration adapters may supply an already verified package; never fetch during startup. */
+  packageDirectoryFor?: ((pluginId: string) => Promise<string | undefined>) | undefined;
 }
 
 export interface OfficialPluginIdMigrationResult {
@@ -59,13 +60,11 @@ type MigrationDb = Pick<
 const OFFICIAL_PLUGIN_ID_RENAMES: OfficialPluginIdRename[] = [
   {
     oldPluginId: 'official.archive-history-on-join',
-    newPluginId: 'official.send-group-history',
-    catalogDirectory: 'send-group-history'
+    newPluginId: 'official.send-group-history'
   },
   {
     oldPluginId: 'official.events',
-    newPluginId: 'official.community-events',
-    catalogDirectory: 'community-events'
+    newPluginId: 'official.community-events'
   }
 ];
 
@@ -74,9 +73,16 @@ export async function migrateOfficialPluginIds(
   options: OfficialPluginIdMigrationOptions = {}
 ): Promise<OfficialPluginIdMigrationResult[]> {
   const results: OfficialPluginIdMigrationResult[] = [];
-  for (const rename of OFFICIAL_PLUGIN_ID_RENAMES) {
-    const metadata = await officialCatalogMetadata(rename);
+  // Resolve every required package before changing rows or moving database files.
+  const pending = await Promise.all(OFFICIAL_PLUGIN_ID_RENAMES.map(async rename => ({
+    rename,
+    metadata: await hasLegacyPluginRows(db, rename.oldPluginId)
+      ? await installedPackageMetadata(db, rename, options)
+      : undefined
+  })));
+  for (const { rename, metadata } of pending) {
     const result = emptyResult(rename);
+    if (!metadata) { results.push(result); continue; }
     await migratePluginInstallations(db, rename, metadata, result);
     await migratePluginDefinitions(db, rename, metadata.packageManifest, result);
     await migratePluginInstances(db, rename, result);
@@ -248,7 +254,7 @@ function migratedEventLocation(
 async function migratePluginInstallations(
   db: MigrationDb,
   rename: OfficialPluginIdRename,
-  metadata: OfficialCatalogMetadata,
+  metadata: InstalledPackageMetadata,
   result: OfficialPluginIdMigrationResult
 ): Promise<void> {
   const rows = await db.pluginInstallation.findMany({
@@ -533,7 +539,7 @@ async function migratePluginDatabaseDirectory(
   return { directoriesMoved: 0, filesMoved, fileConflicts };
 }
 
-interface OfficialCatalogMetadata {
+interface InstalledPackageMetadata {
   catalogPath: string;
   catalogUri: string;
   packageManifest: PluginPackageManifest;
@@ -543,9 +549,31 @@ interface OfficialCatalogMetadata {
   dependencyJson: Prisma.InputJsonValue;
 }
 
-async function officialCatalogMetadata(rename: OfficialPluginIdRename): Promise<OfficialCatalogMetadata> {
-  const catalogPath = path.resolve(process.cwd(), 'src/plugins/official-catalog', rename.catalogDirectory);
+async function hasLegacyPluginRows(db: MigrationDb, pluginId: string): Promise<boolean> {
+  const where = { pluginId };
+  const rows = await Promise.all([
+    db.pluginInstallation.findMany({ where, select: { id: true } }),
+    db.pluginDefinition.findMany({ where, select: { id: true } }),
+    db.pluginInstance.findMany({ where, select: { id: true } }),
+    db.pluginIdentityConfig.findMany({ where, select: { id: true } }),
+    db.pluginDataRecord.findMany({ where, select: { id: true } }),
+    db.pluginDataMigration.findMany({ where, select: { id: true } }),
+    db.pluginQuotaUsage.findMany({ where, select: { id: true } })
+  ]);
+  return rows.some(entries => entries.length > 0);
+}
+
+async function installedPackageMetadata(db: MigrationDb, rename: OfficialPluginIdRename,
+  options: OfficialPluginIdMigrationOptions): Promise<InstalledPackageMetadata> {
+  const supplied = await options.packageDirectoryFor?.(rename.newPluginId);
+  const installation = supplied ? undefined : await db.pluginInstallation.findFirst({
+    where: { pluginId: rename.newPluginId, status: PluginInstallationStatus.INSTALLED,
+      sourceKind: 'SIGNED_BUNDLE', trustLevel: { in: ['OFFICIAL', 'VERIFIED'] } }, orderBy: { installedAt: 'desc' }
+  });
+  const catalogPath = supplied ?? installation?.installedPath;
+  if (!catalogPath) throw new Error(`Legacy plugin ${rename.oldPluginId} requires a verified ${rename.newPluginId} package before state adoption. Existing state was retained.`);
   const packageManifest = await readPluginPackageManifest(catalogPath);
+  if (packageManifest.pluginId !== rename.newPluginId) throw new Error('Legacy migration package owner mismatch.');
   return {
     catalogPath,
     catalogUri: pathToFileURL(catalogPath).href,

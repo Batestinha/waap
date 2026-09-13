@@ -8,7 +8,7 @@ import type {
 import {
   deliverWorkspaceDelivery,
   deliverWorkspaceDeliveryV2
-} from '../src/plugins/official/workspace-connector/hooks';
+} from '../.cache/official-plugin-tests/workspace-connector/src/hooks';
 
 const future = '2099-01-01T00:00:00.000Z';
 

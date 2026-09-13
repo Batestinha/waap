@@ -1,10 +1,10 @@
-import { timezoneForPoint } from '../../../../src/plugins/official/geocoder/timezone';
+import { timezoneForPoint } from '../../../../.cache/official-plugin-tests/geocoder/src/timezone';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { assistantCoverageIssues } from '../../../../src/platform/nlAssistant';
 import type { PluginServiceCallContext } from '../../../../src/platform/pluginRuntime/pluginServices';
 import { MemoryPluginEphemeralStore } from '../../../../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
-import { geocoderPlugin } from '../../../../src/plugins/official/geocoder';
-import { mapLinks } from '../../../../src/plugins/official/geocoder/service';
+import { geocoderPlugin } from '../../../../.cache/official-plugin-tests/geocoder/src';
+import { mapLinks } from '../../../../.cache/official-plugin-tests/geocoder/src/service';
 import {
   GEOCODER_GEOCODE_METHOD,
   GEOCODER_REVERSE_GEOCODE_METHOD,
@@ -12,7 +12,7 @@ import {
   type ReverseGeocodeOutput,
   geocodeInputSchema,
   mapLinksInputSchema
-} from '../../../../src/plugins/official/geocoder/serviceApi';
+} from '../../../../.cache/official-plugin-tests/geocoder/src/serviceApi';
 
 describe('official.geocoder', () => {
   afterEach(() => {

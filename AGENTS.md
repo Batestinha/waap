@@ -75,14 +75,14 @@ This is a TypeScript/Node.js WhatsApp bot hosting platform. whatsmeow owns the l
 
 ## Adding A Plugin
 
-1. Add a folder under `src/plugins/<pluginName>`.
+1. Optional plugins belong in their own repository and are registered in WABS. Only DOAS and NL Assistant are bundled under `src/plugins/official`. Use `packages/plugin-sdk` for host capabilities and declare compatibility in `wa-plugin.json`.
 2. Export a `BotPlugin` with a manifest containing `pluginId`, kind, version, commands, permissions, capabilities, dangerous actions, jobs, and config schema.
 3. Put all plugin-facing default text in `messages.ts` / `manifest.defaultMessages`, keep keys under the plugin `messageNamespace`, and add corresponding language-pack entries.
 4. Add command handlers through the command router instead of coupling to the adapter.
 5. Add policy checks before state changes or transport operations.
 6. Add tests for parser, authorization, flow, manifest behavior, and localization coverage where the plugin emits user-facing text.
 7. Update `README.md` when commands or setup change.
-8. Register first-party plugins through `src/plugins/official/index.ts` and `src/platform/pluginRuntime/registry.ts`; do not wire optional behavior directly in `src/runtime/botInstance/main.ts`.
+8. Publish a signed, immutable package version through WABS. Do not add optional implementations to `src/plugins/official/index.ts` or runtime entrypoints. Prepare pinned external integration sources with `npm run test:fixtures`; these live under ignored `.cache/official-plugin-tests` and must never enter the production image.
 
 ## Adding A Prisma Migration
 

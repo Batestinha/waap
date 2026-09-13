@@ -1493,7 +1493,7 @@ export class PluginManager {
         prepared,
         previous,
         fromDataVersion,
-        isCurrentRepositoryOfficialCatalogPackage(prepared)
+        false
       );
       try {
         if (previous) {
@@ -3013,18 +3013,6 @@ function isOfficialCatalogDirectoryInstallation(installation: PluginInstallation
   return [installation.sourceUri, installation.installedPath]
     .filter((value): value is string => Boolean(value))
     .some((value) => value.includes('/src/plugins/official-catalog/'));
-}
-
-function isCurrentRepositoryOfficialCatalogPackage(prepared: PreparedPluginPackage): boolean {
-  if (prepared.sourceKind !== 'DIRECTORY' || !prepared.packageManifest.pluginId.startsWith('official.')) {
-    return false;
-  }
-  const directory = prepared.packageManifest.pluginId.slice('official.'.length);
-  if (!directory || directory.includes('/') || directory.includes('\\')) {
-    return false;
-  }
-  const catalogRoot = path.resolve(process.cwd(), 'src/plugins/official-catalog');
-  return path.resolve(prepared.packageDir) === path.resolve(catalogRoot, directory);
 }
 
 function storedManifestFromRuntime(manifest: PluginManifest): Record<string, unknown> {

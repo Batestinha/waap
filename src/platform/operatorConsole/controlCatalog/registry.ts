@@ -12,8 +12,8 @@ import { prisma } from '../../db/prisma';
 import { type AppConfig, loadConfig } from '../../config/runtimeConfig';
 import { GROUP_CONTROL_GOVERNOR_SETTING_KEY, validateRuntimeSettingValue } from '../../config/configModel';
 import { BotSettingsService } from '../../settings';
-import { BUNDLED_OFFICIAL_PLUGIN_CONTROLS, OFFICIAL_CATALOG_PLUGIN_CONTROLS } from '../../../plugins/official';
-import { BUNDLED_PLUGIN_SOURCES, getOfficialPluginManifest, getPluginManifest } from '../../pluginRuntime/registry';
+import { BUNDLED_OFFICIAL_PLUGIN_CONTROLS } from '../../../plugins/official';
+import { BUNDLED_PLUGIN_SOURCES, getPluginManifest } from '../../pluginRuntime/registry';
 import type { PluginManifest } from '../../pluginRuntime/manifest';
 import { PluginManager } from '../../pluginRuntime/manager/pluginManager';
 import { pluginLoadPolicyFromConfig, pluginManagerOptionsFromConfig } from '../../pluginRuntime/manager/pluginConfig';
@@ -844,16 +844,11 @@ export class ControlCatalogService {
       });
       const controls: ControlDescriptor[] = [];
       const seenPlugins = new Set<string>();
-      const officialCatalogPluginIds = officialCatalogControlPluginIds();
       for (const installation of installations) {
         if (seenPlugins.has(installation.pluginId)) {
           continue;
         }
         seenPlugins.add(installation.pluginId);
-        if (officialCatalogPluginIds.has(installation.pluginId)) {
-          controls.push(...officialCatalogControlsForPlugin(installation.pluginId).filter((control) => !isDerivedClockControl(control, getOfficialPluginManifest)));
-          continue;
-        }
         const packageManifest = pluginPackageManifestSchema.safeParse(installation.packageManifestJson);
         if (!packageManifest.success || packageManifest.data.operatorConsole.controls.length === 0) {
           continue;
@@ -872,7 +867,7 @@ export class ControlCatalogService {
   }
 
   private async pluginManifest(pluginId: string): Promise<PluginManifest | undefined> {
-    const local = getPluginManifest(pluginId) ?? getOfficialPluginManifest(pluginId);
+    const local = getPluginManifest(pluginId);
     if (local) {
       return local;
     }
@@ -1072,19 +1067,6 @@ function dedupeControls(controls: ControlDescriptor[]): ControlDescriptor[] {
     deduped.push(control);
   }
   return deduped;
-}
-
-function officialCatalogControlPluginIds(): Set<string> {
-  return new Set(OFFICIAL_CATALOG_PLUGIN_CONTROLS.flatMap((control) =>
-    control.storage.kind === 'plugin-scope-config' ? [control.storage.pluginId] : []
-  ));
-}
-
-function officialCatalogControlsForPlugin(pluginId: string): ControlDescriptor[] {
-  return OFFICIAL_CATALOG_PLUGIN_CONTROLS.filter((control) =>
-    (control.storage.kind === 'plugin-scope-config' && control.storage.pluginId === pluginId) ||
-    control.id.startsWith(`plugin.${pluginId}.`)
-  );
 }
 
 function isTopLevelPluginEnablementControl(control: ControlDescriptor): boolean {

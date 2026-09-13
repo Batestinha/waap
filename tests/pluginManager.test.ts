@@ -6,7 +6,7 @@ import type { PluginLifecycleContext, BotPlugin } from '../src/platform/pluginRu
 import { PluginManager } from '../src/platform/pluginRuntime/manager/pluginManager';
 import { validatePluginManifest } from '../src/platform/pluginRuntime/manifest';
 import { assistantManifest } from '../src/plugins/official/nl-assistant/manifest';
-import { eventsPlugin } from '../src/plugins/official/community-events';
+import { eventsPlugin } from '../.cache/official-plugin-tests/community-events/src';
 import { createPluginDb } from './pluginLifecycleTestUtils';
 
 const TEST_PLUGIN_MANIFESTS = [
@@ -159,7 +159,7 @@ describe('PluginManager', () => {
       status: 'INSTALLED',
       sourceKind: 'DIRECTORY',
       sourceUri: 'file:///app/src/plugins/official-catalog/community-events',
-      installedPath: path.resolve('src/plugins/official-catalog/community-events'),
+      installedPath: path.resolve('.cache/official-plugin-tests/community-events'),
       packageName: null,
       checksumSha256: null,
       signatureJson: null,
@@ -311,8 +311,8 @@ describe('PluginManager', () => {
     store.pluginInstallations.push({
       ...sourceBackedInstallation(plugin, '7'),
       sourceKind: 'DIRECTORY',
-      sourceUri: '/app/src/plugins/official-catalog/catalog-identity-migration',
-      installedPath: '/app/src/plugins/official-catalog/catalog-identity-migration',
+      sourceUri: '/app/.cache/official-plugin-tests/catalog-identity-migration',
+      installedPath: '/app/.cache/official-plugin-tests/catalog-identity-migration',
       trustLevel: 'VERIFIED'
     });
     const manager = new PluginManager(store.db, [plugin.manifest], undefined, {
@@ -341,8 +341,8 @@ describe('PluginManager', () => {
     store.pluginInstallations.push({
       ...sourceBackedInstallation(plugin, '7'),
       sourceKind: 'DIRECTORY',
-      sourceUri: '/tmp/untrusted/src/plugins/official-catalog/path-spoof',
-      installedPath: '/tmp/untrusted/src/plugins/official-catalog/path-spoof',
+      sourceUri: '/tmp/untrusted/.cache/official-plugin-tests/path-spoof',
+      installedPath: '/tmp/untrusted/.cache/official-plugin-tests/path-spoof',
       trustLevel: 'VERIFIED'
     });
     const manager = new PluginManager(store.db, [plugin.manifest], undefined, {

@@ -15,18 +15,18 @@ import { MemoryPluginDataStore } from './testUtils';
 import { MemoryPluginEphemeralStore } from '../../../../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
 import type { PluginRuntimeContext } from '../../../../src/platform/pluginRuntime/runtime/pluginRuntimeContext';
 import type { GroupCapabilities } from '../../../../src/platform/transport/transportTypes';
-import { sendEventCalendarHint } from '../../../../src/plugins/official/community-events/calendarHint';
-import { parseEventsConfig } from '../../../../src/plugins/official/community-events/config';
+import { sendEventCalendarHint } from '../../../../.cache/official-plugin-tests/community-events/src/calendarHint';
+import { parseEventsConfig } from '../../../../.cache/official-plugin-tests/community-events/src/config';
 import {
   createEventsHooks,
   recoverEventAnnouncementDeliveryJobs
-} from '../../../../src/plugins/official/community-events/hooks';
+} from '../../../../.cache/official-plugin-tests/community-events/src/hooks';
 import {
   eventsDatabases,
   eventsManifest,
   EVENTS_JOBS,
   EVENTS_PLUGIN_ID
-} from '../../../../src/plugins/official/community-events/manifest';
+} from '../../../../.cache/official-plugin-tests/community-events/src/manifest';
 import {
   eventsDatabase,
   getEventAnnouncementDeliveryClaim,
@@ -35,7 +35,7 @@ import {
   recordCalendarPublicationStatus,
   type NewStoredEventRecord,
   type StoredEventRecord
-} from '../../../../src/plugins/official/community-events/store';
+} from '../../../../.cache/official-plugin-tests/community-events/src/store';
 
 describe('official.community-events durable calendar-hint recovery', () => {
   const roots: string[] = [];
@@ -426,7 +426,7 @@ async function recoveryFixture(): Promise<RecoveryFixture> {
   };
   await migratePluginDatabases({
     ...options,
-    packageDir: path.resolve('src/plugins/official/community-events')
+    packageDir: path.resolve('.cache/official-plugin-tests/community-events/src')
   });
   const registry = createPluginDatabaseRegistry(options);
   const db = eventsDatabase(registry);

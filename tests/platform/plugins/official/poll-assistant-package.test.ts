@@ -11,12 +11,12 @@ import {
   BUNDLED_OFFICIAL_PLUGINS,
   OFFICIAL_CATALOG_PLUGINS,
   OFFICIAL_PLUGINS
-} from '../../../../src/plugins/official';
-import { pollAssistantPlugin } from '../../../../src/plugins/official/poll-assistant';
-import { pollAssistantMessages } from '../../../../src/plugins/official/poll-assistant/messages';
+} from '../../../officialPluginsFixture';
+import { pollAssistantPlugin } from '../../../../.cache/official-plugin-tests/poll-assistant/src';
+import { pollAssistantMessages } from '../../../../.cache/official-plugin-tests/poll-assistant/src/messages';
 
 const repoRoot = process.cwd();
-const packageRoot = path.join(repoRoot, 'src/plugins/official-catalog/poll-assistant');
+const packageRoot = path.join(repoRoot, '.cache/official-plugin-tests/poll-assistant');
 
 describe('official.poll-assistant package integration', () => {
   it('registers as an official catalog plugin without becoming bundled', () => {
@@ -41,7 +41,7 @@ describe('official.poll-assistant package integration', () => {
     expect(packageManifest.dataVersion).toBe('6');
 
     const registry = pluginRegistryIndexSchema.parse(readJson(
-      path.join(repoRoot, 'src/plugins/official-catalog/index.json')
+      path.join(repoRoot, '.cache/official-plugin-tests/index.json')
     ));
     const registryVersion = registry.plugins
       .find((plugin) => plugin.pluginId === packageManifest.pluginId)
@@ -74,7 +74,7 @@ describe('official.poll-assistant package integration', () => {
     ]) {
       const sourceMigration = readFileSync(path.join(
         repoRoot,
-        'src/plugins/official/poll-assistant/migrations/polls',
+        '.cache/official-plugin-tests/poll-assistant/migrations/polls',
         migration
       ), 'utf8');
       const packagedMigration = readFileSync(path.join(
@@ -87,7 +87,7 @@ describe('official.poll-assistant package integration', () => {
 
     const translation = readJson(path.join(
       repoRoot,
-      'language-packs/pt-PT/official.poll-assistant.json'
+      '.cache/official-plugin-tests/poll-assistant/locales/pt-PT/official.poll-assistant.json'
     )) as Record<string, string>;
     expect(Object.keys(pollAssistantMessages)).toEqual(expect.arrayContaining([
       'official.poll-assistant.failure.publication',

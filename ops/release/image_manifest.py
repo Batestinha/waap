@@ -87,10 +87,7 @@ TOPOMARE_MFA_RUNTIME_DEPLOYMENT_KEYS = (
     "TOPOMARE_MFA_WHATSAPP_SEND_TIMEOUT_MS",
 )
 PIWIGO_GALLERY_BOUNDARY_PATH = Path(
-    "src/plugins/official/piwigo-gallery/upload-only-boundary.v1.json"
-)
-PIWIGO_GALLERY_CATALOG_BOUNDARY_PATH = Path(
-    "src/plugins/official-catalog/piwigo-gallery/upload-only-boundary.v1.json"
+    "src/platform/integrations/piwigoGalleryCallback/contracts/upload-only-boundary.v1.json"
 )
 REGISTRY_DIGEST_RE = re.compile(
     r"^[a-z0-9.-]+(?::[0-9]+)?/[a-z0-9._/-]+@sha256:[0-9a-f]{64}$"
@@ -422,12 +419,7 @@ def load_manifest(path: Path) -> tuple[dict[str, Any], bytes]:
 
 
 def piwigo_gallery_upload_boundary_evidence(repo_root: Path) -> dict[str, str]:
-    boundary, boundary_bytes = load_manifest(repo_root / PIWIGO_GALLERY_BOUNDARY_PATH)
-    catalog_boundary, catalog_bytes = load_manifest(
-        repo_root / PIWIGO_GALLERY_CATALOG_BOUNDARY_PATH
-    )
-    if boundary != catalog_boundary or boundary_bytes != catalog_bytes:
-        fail("Runtime and official-catalog Piwigo Gallery boundaries differ.")
+    boundary, _boundary_bytes = load_manifest(repo_root / PIWIGO_GALLERY_BOUNDARY_PATH)
     expected_top_level = {
         "allowedCapabilities",
         "boundaryPurpose",

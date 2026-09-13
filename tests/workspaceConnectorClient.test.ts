@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import { workspaceConnectorCanonicalJson } from '../packages/workspace-connector-contracts/src';
 import type { ClientCredentialsTokenProvider } from '../src/platform/identity/clientCredentialsTokenProvider';
-import { WorkspaceConnectorClient } from '../src/plugins/official/workspace-connector/client';
+import { WorkspaceConnectorClient } from '../.cache/official-plugin-tests/workspace-connector/src/client';
 
 const connection = {
   baseUrl: 'https://workspace.example',

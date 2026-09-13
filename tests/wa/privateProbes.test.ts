@@ -910,7 +910,7 @@ describe('WhatsApp private probes', () => {
 
   it('keeps raw Puppeteer page evaluation inside the private probe layer', () => {
     const offenders = sourceFiles(join(process.cwd(), 'src/platform/transport'))
-      .filter((filePath) => !filePath.includes('/privateProbes/'))
+      .filter((filePath) => !filePath.replaceAll('\\', '/').includes('/privateProbes/'))
       .flatMap((filePath) => {
         const source = readFileSync(filePath, 'utf8');
         return /(?:pupPage|page|client\.pupPage)\.evaluate\s*\(/.test(source)

@@ -6,7 +6,7 @@ import {
   parseEventDateInput,
   parseEventDateTimeInput,
   parseEventTimeInput
-} from '../../../../src/plugins/official/community-events/datetime';
+} from '../../../../.cache/official-plugin-tests/community-events/src/datetime';
 import {
   isNaturalDateParserReadyForLocale,
   readyNaturalDateParserForLocale

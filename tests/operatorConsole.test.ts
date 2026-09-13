@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { ScopeKind } from '@prisma/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { officialPluginInstallation } from './officialPluginInstallationsFixture';
 import {
   assertAllowedBind,
   loadOperatorConsoleConfig,
@@ -17,7 +18,7 @@ import {
   durableDismantleResultComplete
 } from '../src/platform/operatorConsole/operationsService';
 import { runtimeBridgeErrorMessage } from '../src/platform/operatorConsole/runtimeBridgeClient';
-import { publishEventCalendarFromOperator } from '../src/plugins/official/community-events/eventCalendarPublication';
+import { publishEventCalendarFromOperator } from '../.cache/official-plugin-tests/community-events/src/eventCalendarPublication';
 import type { PluginRuntimeContext } from '../src/platform/pluginRuntime/runtime/pluginRuntimeContext';
 import { OPERATOR_CONSOLE_ACTIONS } from '../src/platform/operatorConsole/actionDefinitions';
 import { OperatorConsoleAccountRuntimeService } from '../src/platform/operatorConsole/accountRuntimeService';
@@ -47,13 +48,13 @@ import {
   DEFAULT_EVENT_EDIT_ANNOUNCEMENT_TEMPLATE,
   DEFAULT_EVENT_WEATHER_TEMPLATE,
   parseEventsConfig
-} from '../src/plugins/official/community-events/config';
+} from '../.cache/official-plugin-tests/community-events/src/config';
 import {
   eventAttendanceLifecycleRequest,
   eventAttendanceSnapshotSha256
-} from '../src/plugins/official/community-events/attendanceLifecycle';
-import { EVENTS_PLUGIN_ID, eventsDatabases } from '../src/plugins/official/community-events/manifest';
-import type { PollAssistantLifecycleSnapshot } from '../src/plugins/official/poll-assistant/lifecycleServiceApi';
+} from '../.cache/official-plugin-tests/community-events/src/attendanceLifecycle';
+import { EVENTS_PLUGIN_ID, eventsDatabases } from '../.cache/official-plugin-tests/community-events/src/manifest';
+import type { PollAssistantLifecycleSnapshot } from '../.cache/official-plugin-tests/poll-assistant/src/lifecycleServiceApi';
 import {
   eventsDatabase,
   getEvent,
@@ -61,10 +62,10 @@ import {
   recordCalendarPublicationStatus,
   type NewStoredEventRecord,
   type StoredEventRecord
-} from '../src/plugins/official/community-events/store';
-import { EventsConsoleOperations } from '../src/plugins/official/community-events/consoleOperations';
-import { sendGroupHistoryPlugin } from '../src/plugins/official/send-group-history';
-import { parseSendGroupHistoryConfig } from '../src/plugins/official/send-group-history/config';
+} from '../.cache/official-plugin-tests/community-events/src/store';
+import { EventsConsoleOperations } from '../.cache/official-plugin-tests/community-events/src/consoleOperations';
+import { sendGroupHistoryPlugin } from '../.cache/official-plugin-tests/send-group-history/src';
+import { parseSendGroupHistoryConfig } from '../.cache/official-plugin-tests/send-group-history/src/config';
 import { installEventsConsoleFixture } from './eventsConsoleFixture';
 import { IdentityAddressTestDouble } from './identityAddressTestDouble';
 
@@ -1204,9 +1205,7 @@ describe('operator console', () => {
     const db = {
       pluginInstallation: {
         findMany: vi.fn(async () => [{
-          pluginId: 'official.community-events',
-          status: 'INSTALLED',
-          installedAt: new Date('2026-07-01T00:00:00.000Z')
+          ...officialPluginInstallation('official.community-events')
         }])
       },
       runtimeBinding: {
@@ -2452,7 +2451,7 @@ describe('operator console', () => {
       whatsAppAccountId: 'account-1',
       pluginId: EVENTS_PLUGIN_ID,
       declarations: eventsDatabases,
-      packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+      packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
     });
     const calendarPath = path.join(repoRoot, 'account-1', 'official.community-events', 'calendar-exports', 'calendar', 'scope-1', 'events.ics');
     mkdirSync(path.dirname(calendarPath), { recursive: true });
@@ -2775,7 +2774,7 @@ describe('operator console', () => {
       whatsAppAccountId: 'account-1',
       pluginId: EVENTS_PLUGIN_ID,
       declarations: eventsDatabases,
-      packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+      packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
     });
     const eventRegistry = createPluginDatabaseRegistry({
       rootDir: repoRoot,
@@ -2889,7 +2888,7 @@ describe('operator console', () => {
       whatsAppAccountId: 'account-1',
       pluginId: EVENTS_PLUGIN_ID,
       declarations: eventsDatabases,
-      packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+      packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
     });
     const event = operatorCalendarEventFixture({
       id: 'evt-poll-assistant-summary',
@@ -3005,7 +3004,7 @@ describe('operator console', () => {
       whatsAppAccountId: 'account-1',
       pluginId: EVENTS_PLUGIN_ID,
       declarations: eventsDatabases,
-      packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+      packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
     });
     const eventRegistry = createPluginDatabaseRegistry({
       rootDir: repoRoot,
@@ -3528,7 +3527,7 @@ describe('operator console', () => {
   it('splits plugin acquisition and installed-plugin management surfaces', () => {
     const app = operatorClientSource();
     const css = operatorClientStyles();
-    const eventsControls = readFileSync(path.resolve('src/plugins/official/community-events/controls.ts'), 'utf8');
+    const eventsControls = readFileSync(path.resolve('.cache/official-plugin-tests/community-events/src/controls.ts'), 'utf8');
     const assistantControls = readFileSync(path.resolve('src/plugins/official/nl-assistant/controls.ts'), 'utf8');
     const schemaForm = readFileSync(path.resolve('src/platform/operatorConsole/client/src/components/SchemaForm.tsx'), 'utf8');
     const guidedBuilder = readFileSync(path.resolve('src/platform/operatorConsole/client/src/components/GuidedBuilder.tsx'), 'utf8');
@@ -3537,7 +3536,7 @@ describe('operator console', () => {
     const builderHost = readFileSync(path.resolve('src/platform/operatorConsole/client/src/builders/OperatorControlBuilderHost.tsx'), 'utf8');
     const builderRegistry = readFileSync(path.resolve('src/platform/operatorConsole/client/src/builders/operatorControlBuilderRegistry.tsx'), 'utf8');
     const operationsService = readFileSync(path.resolve('src/platform/operatorConsole/operationsService.ts'), 'utf8');
-    const eventsConsoleProvider = readFileSync(path.resolve('src/plugins/official/community-events/consoleOperations.ts'), 'utf8');
+    const eventsConsoleProvider = readFileSync(path.resolve('.cache/official-plugin-tests/community-events/src/consoleOperations.ts'), 'utf8');
     const pluginGroupDirectory = readFileSync(path.resolve('src/platform/operatorConsole/pluginConsoleGroupDirectory.ts'), 'utf8');
     const botRuntimeMain = readFileSync(path.resolve('src/runtime/accountRuntime/main.ts'), 'utf8');
     const agents = readFileSync(path.resolve('AGENTS.md'), 'utf8');
@@ -3958,7 +3957,7 @@ describe('operator console', () => {
     const app = operatorClientSource();
     const css = operatorClientStyles();
     const actions = readFileSync(path.resolve('src/platform/operatorConsole/actionDefinitions.ts'), 'utf8');
-    const controls = readFileSync(path.resolve('src/plugins/official/send-group-history/controls.ts'), 'utf8');
+    const controls = readFileSync(path.resolve('.cache/official-plugin-tests/send-group-history/src/controls.ts'), 'utf8');
     const modules = readFileSync(path.resolve('src/platform/operatorConsole/defaultModules.ts'), 'utf8');
 
     expect(app).toContain("withQueryParams('/api/v1/groups/tree', { runtimeBindingId, includeInactive: true })");
@@ -6421,7 +6420,7 @@ async function legacyOperatorCalendarOwnershipHarness(eventIds: string[]): Promi
   const repoRoot = makeTempDir();
   const preOwnershipPackageDir = makeTempDir();
   const sourceMigrationsDir = path.resolve(
-    'src/plugins/official/community-events/migrations/events'
+    '.cache/official-plugin-tests/community-events/migrations/events'
   );
   const preOwnershipMigrationsDir = path.join(
     preOwnershipPackageDir,
@@ -6458,7 +6457,7 @@ async function legacyOperatorCalendarOwnershipHarness(eventIds: string[]): Promi
   }
   await migratePluginDatabases({
     ...migrationOptions,
-    packageDir: path.resolve('src/plugins/official/community-events')
+    packageDir: path.resolve('.cache/official-plugin-tests/community-events/src')
   });
 
   const eventsConfig = parseEventsConfig({ enabled: true, timezone: 'UTC' });
@@ -6705,7 +6704,7 @@ function remoteAccessDb() {
 
 function historyConsoleHarness(groups: Array<{ chatId: string; displayName: string }>): OperatorConsoleOperationsService {
   vi.spyOn(PluginStoreService.prototype, 'consolePlugin').mockResolvedValue({
-    source: { plugin: sendGroupHistoryPlugin, packageDir: path.resolve('src/plugins/official/send-group-history') },
+    source: { plugin: sendGroupHistoryPlugin, packageDir: path.resolve('.cache/official-plugin-tests/send-group-history/src') },
     manager: { resolveConfig: async () => ({ config: parseSendGroupHistoryConfig({}) }), isEnabled: async () => true } as never
   });
   const operations = new OperatorConsoleOperationsService({

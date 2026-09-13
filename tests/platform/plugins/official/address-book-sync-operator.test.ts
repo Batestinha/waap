@@ -2,8 +2,8 @@ import { expect, it, vi } from 'vitest';
 import type { PluginOperatorCapabilities } from '../../../../packages/plugin-sdk/src/operator-actions';
 import { PluginExternalActionRegistry } from '../../../../src/platform/pluginRuntime/runtime/pluginExternalActionRegistry';
 import { logger } from '../../../../src/platform/logging/logger';
-import { addressBookSyncManifest } from '../../../../src/plugins/official/address-book-sync/manifest';
-import { registerAddressBookSyncExternalActions } from '../../../../src/plugins/official/address-book-sync/externalActions';
+import { addressBookSyncManifest } from '../../../../.cache/official-plugin-tests/address-book-sync/src/manifest';
+import { registerAddressBookSyncExternalActions } from '../../../../.cache/official-plugin-tests/address-book-sync/src/externalActions';
 import { identityAddressResolution } from '../../../identityAddressTestDouble';
 import { runtimeContext } from './testUtils';
 

@@ -97,7 +97,6 @@ import { registerChatArchiveCommands } from '../../adminBot/commands/chatArchive
 import { BUNDLED_PLUGIN_SOURCES } from '../../platform/pluginRuntime/registry';
 import { pluginLoadPolicyFromConfig, pluginManagerOptionsFromConfig } from '../../platform/pluginRuntime/manager/pluginConfig';
 import { PluginRuntimeLoader } from '../../platform/pluginRuntime/manager/pluginRuntimeLoader';
-import { installedOfficialCatalogPluginSources } from '../../platform/pluginRuntime/manager/officialCatalogRuntime';
 import { migrateOfficialPluginIds } from '../../platform/pluginRuntime/manager/officialPluginIdMigration';
 import type { PluginAction } from '../../platform/pluginRuntime/runtime/pluginActionTypes';
 import { PluginActionExecutor } from '../../platform/pluginRuntime/runtime/pluginActionExecutor';
@@ -293,10 +292,10 @@ async function main(): Promise<void> {
     logger
   });
   startupPluginRuntimeActivation = activePluginRuntime;
-  const officialCatalogPlugins = await installedOfficialCatalogPluginSources(prisma);
+
   const pluginRuntime = await new PluginRuntimeLoader({
     db: prisma,
-    bundledPlugins: [...BUNDLED_PLUGIN_SOURCES, ...officialCatalogPlugins],
+    bundledPlugins: BUNDLED_PLUGIN_SOURCES,
     policy: pluginLoadPolicyFromConfig(config)
   }).loadPlugins();
   const loadedPlugins = pluginRuntime.plugins;

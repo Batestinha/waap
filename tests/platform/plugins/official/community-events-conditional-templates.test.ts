@@ -3,14 +3,14 @@ import type { FlowState } from '../../../../src/adminBot/flows/flowTypes';
 import {
   parseEventsConfig,
   type EventProfile
-} from '../../../../src/plugins/official/community-events/config';
+} from '../../../../.cache/official-plugin-tests/community-events/src/config';
 import {
   createEventFlowDefinition,
   eventFlowAnswersFromRaw,
   eventInitialFlowData
-} from '../../../../src/plugins/official/community-events/flow';
-import { materializeEventLifecycle } from '../../../../src/plugins/official/community-events/materialize';
-import { EventConditionalTextConfigurationError } from '../../../../src/plugins/official/community-events/template';
+} from '../../../../.cache/official-plugin-tests/community-events/src/flow';
+import { materializeEventLifecycle } from '../../../../.cache/official-plugin-tests/community-events/src/materialize';
+import { EventConditionalTextConfigurationError } from '../../../../.cache/official-plugin-tests/community-events/src/template';
 
 const now = new Date('2026-08-23T12:00:00.000Z');
 const flowT = (key: string, params?: Record<string, unknown>): string => {

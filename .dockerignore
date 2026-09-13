@@ -13,3 +13,6 @@ ops/identity-cutover
 tmp
 .DS_Store
 *.log
+tests
+!tests/fixtures/normalized-message-payloads.json
+ops/historical

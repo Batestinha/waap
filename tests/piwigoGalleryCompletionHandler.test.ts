@@ -10,25 +10,25 @@ import {
   type PluginDatabaseRegistry
 } from '../src/platform/pluginRuntime/runtime/pluginDatabase';
 import { MemoryPluginEphemeralStore } from '../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
-import { piwigoGalleryPlugin } from '../src/plugins/official/piwigo-gallery';
+import { piwigoGalleryPlugin } from '../.cache/official-plugin-tests/piwigo-gallery/src';
 import {
   galleryConfirmPurpose,
   PIWIGO_GALLERY_UPLOAD_FLOW_TYPE
-} from '../src/plugins/official/piwigo-gallery/flow';
+} from '../.cache/official-plugin-tests/piwigo-gallery/src/flow';
 import {
   PIWIGO_GALLERY_FINALIZE_JOB,
   PIWIGO_GALLERY_PLUGIN_ID,
   PIWIGO_GALLERY_SUBJECT_CUTOVER_APPROVAL,
   piwigoGalleryDatabases
-} from '../src/plugins/official/piwigo-gallery/manifest';
-import { piwigoGalleryMessages } from '../src/plugins/official/piwigo-gallery/messages';
-import { PiwigoGalleryClient } from '../src/plugins/official/piwigo-gallery/piwigoClient';
-import { FederatedTopomareGalleryPrincipalResolver } from '../src/plugins/official/piwigo-gallery/topomarePrincipal';
+} from '../.cache/official-plugin-tests/piwigo-gallery/src/manifest';
+import { piwigoGalleryMessages } from '../.cache/official-plugin-tests/piwigo-gallery/src/messages';
+import { PiwigoGalleryClient } from '../.cache/official-plugin-tests/piwigo-gallery/src/piwigoClient';
+import { FederatedTopomareGalleryPrincipalResolver } from '../.cache/official-plugin-tests/piwigo-gallery/src/topomarePrincipal';
 import {
   galleryDatabase,
   getDraft,
   saveDraft
-} from '../src/plugins/official/piwigo-gallery/store';
+} from '../.cache/official-plugin-tests/piwigo-gallery/src/store';
 import { MemoryPluginDataStore } from './platform/plugins/official/testUtils';
 import { MockTransportAdapter } from './support/transportTypes';
 
@@ -414,7 +414,7 @@ describe('Piwigo gallery upload-flow completion handler', () => {
       whatsAppAccountId: 'account-diogo',
       pluginId: PIWIGO_GALLERY_PLUGIN_ID,
       declarations: piwigoGalleryDatabases,
-      packageDir: path.resolve('src/plugins/official/piwigo-gallery'),
+      packageDir: path.resolve('.cache/official-plugin-tests/piwigo-gallery/src'),
       operatorMigrationApprovals: [PIWIGO_GALLERY_SUBJECT_CUTOVER_APPROVAL]
     };
     await migratePluginDatabases(options);

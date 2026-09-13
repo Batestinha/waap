@@ -32,20 +32,13 @@ async function fixture() {
   // This fixture models the editable checkout path. Immutable staged trees are
   // accepted only below /opt/topomare/wabp/releases/<commit> on Linux.
   await mkdir(path.join(repo, '.git'));
-  const runtimeBoundaryDir = path.join(repo, 'src/plugins/official/piwigo-gallery');
-  const catalogBoundaryDir = path.join(repo, 'src/plugins/official-catalog/piwigo-gallery');
-  await Promise.all([
-    mkdir(runtimeBoundaryDir, { recursive: true }),
-    mkdir(catalogBoundaryDir, { recursive: true })
-  ]);
+  const runtimeBoundaryDir = path.join(repo, 'src/platform/integrations/piwigoGalleryCallback/contracts');
+  await mkdir(runtimeBoundaryDir, { recursive: true });
   const galleryBoundaryBytes = await readFile(path.join(
     sourceRoot,
-    'src/plugins/official/piwigo-gallery/upload-only-boundary.v1.json'
+    'src/platform/integrations/piwigoGalleryCallback/contracts/upload-only-boundary.v1.json'
   ));
-  await Promise.all([
-    writeFile(path.join(runtimeBoundaryDir, 'upload-only-boundary.v1.json'), galleryBoundaryBytes),
-    writeFile(path.join(catalogBoundaryDir, 'upload-only-boundary.v1.json'), galleryBoundaryBytes)
-  ]);
+  await writeFile(path.join(runtimeBoundaryDir, 'upload-only-boundary.v1.json'), galleryBoundaryBytes);
 
   const windows = process.platform === 'win32';
   const git = path.join(bin, windows ? 'git.cmd' : 'git');
@@ -938,7 +931,7 @@ test('emits only an exact account-scoped Topomare MFA release receipt and Compos
   assert.equal(receipt.componentEvidence.imageManifestSha256, receipt.artifactSha256);
   const galleryBoundary = JSON.parse(await readFile(path.join(
     sourceRoot,
-    'src/plugins/official/piwigo-gallery/upload-only-boundary.v1.json'
+    'src/platform/integrations/piwigoGalleryCallback/contracts/upload-only-boundary.v1.json'
   ), 'utf8'));
   assert.equal(
     receipt.componentEvidence.piwigoGalleryBoundaryContractId,
@@ -1476,18 +1469,18 @@ test('canonical Compose and documentation expose only the reviewed release bound
   for (const reference of Object.values(externalRefs)) {
     assert.ok(compose.includes(`:-${reference}}`), `missing pinned ${reference}`);
   }
-  assert.ok(compose.includes(`image: ${retiredTailscaleRef}`));
-  assert.match(productionCompose, /tailscale-operator-console:\n\s+profiles: \[retired-tailscale\]/u);
+  assert.ok(!compose.includes(`image: ${retiredTailscaleRef}`));
+  assert.doesNotMatch(compose + productionCompose, /tailscale-operator-console:/u);
   assert.doesNotMatch(compose, /^\s*image:\s+(?:postgres:16-alpine|redis:7-alpine)\s*$/mu);
   assert.match(productionCompose, /build: !reset null/u);
   assert.match(productionCompose, /extra_hosts: !reset \[\]/u);
-  assert.equal(productionCompose.match(/pull_policy: never/gu)?.length, 4);
-  assert.equal(productionCompose.match(/^\s{4}restart: "no"$/gmu)?.length, 8);
+  assert.equal(productionCompose.match(/pull_policy: never/gu)?.length, 3);
+  assert.equal(productionCompose.match(/^\s{4}restart: "no"$/gmu)?.length, 7);
   assert.doesNotMatch(productionCompose, /restart: (?:unless-stopped|always|on-failure)/u);
-  for (const limit of ["128m", "192m", "256m", "384m", "512m", "768m", "1g", "1536m"]) {
+  for (const limit of ["256m", "384m", "512m", "768m", "1g", "1536m"]) {
     assert.match(productionCompose, new RegExp(`(?:mem_limit|memswap_limit): ${limit}`, "u"));
   }
-  for (const quota of ["0.25", "0.5", "1.0"]) {
+  for (const quota of ["0.5", "1.0"]) {
     assert.match(productionCompose, new RegExp(`cpus: ${quota.replace(".", "\\.")}`, "u"));
   }
   assert.doesNotMatch(productionCompose, /host\.docker\.internal|host-gateway/u);

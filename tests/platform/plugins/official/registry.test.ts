@@ -1,17 +1,18 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { PluginInstallationStatus } from '@prisma/client';
 import {
   BUNDLED_PLUGINS,
   DEFAULT_PLUGINS,
   PLUGIN_MANIFESTS,
   getPluginManifest
 } from '../../../../src/platform/pluginRuntime/registry';
-import { BUNDLED_OFFICIAL_PLUGINS, OFFICIAL_PLUGINS } from '../../../../src/plugins/official';
+import { BUNDLED_OFFICIAL_PLUGINS, OFFICIAL_PLUGINS as BUNDLED_SOURCE_PLUGINS } from '../../../../src/plugins/official';
+import { OFFICIAL_PLUGINS } from '../../../officialPluginsFixture';
 import { DANGEROUS_PLUGIN_ACTION_TYPES } from '../../../../src/platform/pluginRuntime/runtime/pluginActionTypes';
 import { validatePluginManifest } from '../../../../src/platform/pluginRuntime/manifest';
-import { installedOfficialCatalogPlugins } from '../../../../src/platform/pluginRuntime/manager/officialCatalogRuntime';
+import { PluginRuntimeLoader } from '../../../../src/platform/pluginRuntime/manager/pluginRuntimeLoader';
+import { BUNDLED_PLUGIN_SOURCES } from '../../../../src/platform/pluginRuntime/registry';
 import {
   defineOfficialPlugins,
   validateOfficialPluginLanguageCatalog
@@ -40,7 +41,8 @@ const bundledOfficialPluginIds = [
 describe('official plugin registry', () => {
   it('validates all official manifests and keeps bundled official plugins discoverable', () => {
     expect(DEFAULT_PLUGINS).toEqual([]);
-    expect(OFFICIAL_PLUGINS.map((plugin) => plugin.manifest.pluginId)).toEqual(officialPluginIds);
+    expect(OFFICIAL_PLUGINS.map((plugin) => plugin.manifest.pluginId).sort()).toEqual([...officialPluginIds].sort());
+    expect(BUNDLED_SOURCE_PLUGINS.map(plugin => plugin.manifest.pluginId)).toEqual(bundledOfficialPluginIds);
     expect(BUNDLED_OFFICIAL_PLUGINS.map((plugin) => plugin.manifest.pluginId)).toEqual(bundledOfficialPluginIds);
     expect(BUNDLED_PLUGINS.map((plugin) => plugin.manifest.pluginId)).toEqual(bundledOfficialPluginIds);
     expect(PLUGIN_MANIFESTS.map((manifest) => manifest.pluginId)).toEqual(bundledOfficialPluginIds);
@@ -214,69 +216,15 @@ describe('official plugin registry', () => {
     ])).toThrow('Duplicate official plugin message namespace');
   });
 
-  it('selects installed official catalog plugins for runtime loading', async () => {
-    let runtimeSelectionQueried = false;
-    const emptyModel = {
-      findMany: async () => [],
-      findFirst: async () => null,
-      update: async () => {
-        throw new Error('Unexpected update');
-      },
-      delete: async () => {
-        throw new Error('Unexpected delete');
-      }
-    };
-    const db = {
-      pluginInstallation: {
-        findMany: async (input: { where: { status: string; pluginId: string | { in: string[] } }; select?: { pluginId: true } }) => {
-          if (!input.select) {
-            return [];
-          }
-          runtimeSelectionQueried = true;
-          expect(input).toMatchObject({
-            where: {
-              status: PluginInstallationStatus.INSTALLED,
-              pluginId: {
-                in: [
-                  'official.address-book-sync',
-                  'official.send-group-history',
-                  'official.community-permanent-member-tag',
-                  'official.community-subgroups',
-                  'official.community-events',
-                  'official.geocoder',
-                  'official.piwigo-gallery',
-                  'official.poll-assistant',
-                  'official.weather',
-                  'official.workspace-connector'
-                ]
-              }
-            },
-            select: { pluginId: true }
-          });
-          return [
-            { pluginId: 'official.community-events' },
-            { pluginId: 'vendor.other' },
-            { pluginId: 'official.piwigo-gallery' }
-          ];
-        },
-        findFirst: async () => null,
-        update: async () => {
-          throw new Error('Unexpected update');
-        }
-      },
-      pluginDefinition: emptyModel,
-      pluginInstance: emptyModel,
-      pluginIdentityConfig: emptyModel,
-      pluginDataRecord: emptyModel,
-      pluginDataMigration: emptyModel,
-      pluginQuotaUsage: emptyModel
-    };
-
-    await expect(installedOfficialCatalogPlugins(db as never)).resolves.toEqual([
-      expect.objectContaining({ manifest: expect.objectContaining({ pluginId: 'official.community-events' }) }),
-      expect.objectContaining({ manifest: expect.objectContaining({ pluginId: 'official.piwigo-gallery' }) })
-    ]);
-    expect(runtimeSelectionQueried).toBe(true);
+  it('requires an installed package and never substitutes an embedded optional implementation', async () => {
+    const pluginId = 'official.community-events';
+    const db = { pluginInstallation: { findMany: async () => [{
+      pluginId, version: '0.15.1', status: 'INSTALLED', trustLevel: 'OFFICIAL', installedPath: null, packageManifestJson: {}
+    }] } };
+    const runtime = await new PluginRuntimeLoader({ db: db as never, bundledPlugins: BUNDLED_PLUGIN_SOURCES,
+      policy: { allowLocalDev: false, allowUnverifiedLoad: false, trustedPublicKeys: [] } }).loadPlugins();
+    expect(runtime.plugins.map(plugin => plugin.manifest.pluginId)).toEqual(bundledOfficialPluginIds);
+    expect(runtime.skipped).toEqual([{ pluginId, reason: 'not loadable by trust or compatibility policy' }]);
   });
 
   it('does not import transport or old plugin paths from official plugins', () => {

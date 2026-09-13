@@ -9,7 +9,7 @@ import {
   galleryUploadBatchId,
   galleryUploadFlowInitialData,
   PIWIGO_GALLERY_UPLOAD_FLOW_TYPE
-} from '../src/plugins/official/piwigo-gallery/flow';
+} from '../.cache/official-plugin-tests/piwigo-gallery/src/flow';
 
 const persistedCopy = {
   'official.piwigo-gallery.flow.where': 'Onde foram tiradas as fotografias?',

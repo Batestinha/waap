@@ -22,11 +22,11 @@ import {
   listPendingUnplannedEventFinalizations,
   listCreatedGroupParticipants,
   markClaimedEventReadyForCommunityLink
-} from '../../../../src/plugins/official/community-events/store';
+} from '../../../../.cache/official-plugin-tests/community-events/src/store';
 import {
   EVENTS_PLUGIN_ID,
   eventsDatabases
-} from '../../../../src/plugins/official/community-events/manifest';
+} from '../../../../.cache/official-plugin-tests/community-events/src/manifest';
 
 describe('official.community-events unplanned provisioning store', () => {
   it('binds a failed intent to one exact subgroup and completes that same record atomically', async () => {
@@ -37,7 +37,7 @@ describe('official.community-events unplanned provisioning store', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,

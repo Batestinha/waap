@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AppConfig } from '../../../../src/platform/config/runtimeConfig';
-import { publishCalendarBody } from '../../../../src/plugins/official/community-events/calendarPublication';
-import { parseEventsConfig } from '../../../../src/plugins/official/community-events/config';
+import { publishCalendarBody } from '../../../../.cache/official-plugin-tests/community-events/src/calendarPublication';
+import { parseEventsConfig } from '../../../../.cache/official-plugin-tests/community-events/src/config';
 
 describe('official.community-events scoped calendar publication', () => {
   afterEach(() => {

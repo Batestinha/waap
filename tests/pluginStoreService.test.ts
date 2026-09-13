@@ -5,9 +5,10 @@ import { pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AppConfig } from '../src/platform/config/runtimeConfig';
 import { PluginStoreService } from '../src/platform/operatorConsole/pluginStoreService';
-import { piwigoGalleryManifest } from '../src/plugins/official/piwigo-gallery/manifest';
+import { piwigoGalleryManifest } from '../.cache/official-plugin-tests/piwigo-gallery/src/manifest';
 import { PluginManager } from '../src/platform/pluginRuntime/manager/pluginManager';
 import { createArchiveFromDirectory, createPluginDb, createPluginPackage } from './pluginLifecycleTestUtils';
+import { officialPluginInstallation } from './officialPluginInstallationsFixture';
 
 const tempDirs: string[] = [];
 const OPERATOR_IDENTITY_ID = 'identity-operator-console';
@@ -280,15 +281,10 @@ describe('PluginStoreService', () => {
     });
   });
 
-  it('enables installed official catalog plugins through local runtime manifests', async () => {
+  it('enables an official plugin using its installed signed package manifest', async () => {
     const store = createPluginDb();
     addPluginStoreDbModels(store);
-    store.pluginInstallations.push(installedPlugin('official.piwigo-gallery', {
-      version: '0.1.0',
-      sourceKind: 'BUNDLED',
-      sourceUri: null,
-      trustLevel: 'OFFICIAL'
-    }));
+    store.pluginInstallations.push(installedPlugin('official.piwigo-gallery', officialPluginInstallation('official.piwigo-gallery')));
     const service = new PluginStoreService(store.db, config({
       PLUGIN_OFFICIAL_REGISTRY_URL: officialCatalogPath()
     }));
@@ -605,7 +601,7 @@ function installedPlugin(pluginId: string, overrides: Record<string, unknown> = 
 }
 
 function officialCatalogPath(): string {
-  return path.join(process.cwd(), 'src/plugins/official-catalog/index.json');
+  return path.join(process.cwd(), '.cache/official-plugin-tests/index.json');
 }
 
 function registryFile(value: unknown): string {

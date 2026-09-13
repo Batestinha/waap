@@ -5,7 +5,6 @@ import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { resolveFlowStepInput } from '../../../../src/adminBot/flows/flowEngine';
 import { I18nService } from '../../../../src/platform/i18n';
-import { sourceTextHash } from '../../../../src/platform/i18n/languagePackTranslation';
 import { logger } from '../../../../src/platform/logging/logger';
 import type { PluginServiceCallInput } from '../../../../src/platform/pluginRuntime/pluginServices';
 import {
@@ -42,20 +41,20 @@ import {
   COMMUNITY_SUBGROUPS_COMPLETE_METHOD,
   COMMUNITY_SUBGROUPS_RECONCILE_CREATOR_METHOD,
   COMMUNITY_SUBGROUPS_SERVICE_ID
-} from '../../../../src/plugins/official/community-subgroups/serviceApi';
+} from '../../../../.cache/official-plugin-tests/community-subgroups/src/serviceApi';
 import {
   adoptEventLifecycle,
   sendAdoptedEventGroupHint
-} from '../../../../src/plugins/official/community-events/adoption';
-import { voterWidsForResponseBehavior } from '../../../../src/plugins/official/community-events/attendance';
+} from '../../../../.cache/official-plugin-tests/community-events/src/adoption';
+import { voterWidsForResponseBehavior } from '../../../../.cache/official-plugin-tests/community-events/src/attendance';
 import {
   eventAttendanceLifecycleRequest,
   eventAttendanceSnapshotSha256
-} from '../../../../src/plugins/official/community-events/attendanceLifecycle';
-import { sendClaimedEventAnnouncement } from '../../../../src/plugins/official/community-events/announcementDelivery';
-import { cancelEventLifecycle } from '../../../../src/plugins/official/community-events/cancellation';
-import { sendEventCalendarHint } from '../../../../src/plugins/official/community-events/calendarHint';
-import { eventsCalendarSubscriptionUrl } from '../../../../src/plugins/official/community-events/calendarSubscription';
+} from '../../../../.cache/official-plugin-tests/community-events/src/attendanceLifecycle';
+import { sendClaimedEventAnnouncement } from '../../../../.cache/official-plugin-tests/community-events/src/announcementDelivery';
+import { cancelEventLifecycle } from '../../../../.cache/official-plugin-tests/community-events/src/cancellation';
+import { sendEventCalendarHint } from '../../../../.cache/official-plugin-tests/community-events/src/calendarHint';
+import { eventsCalendarSubscriptionUrl } from '../../../../.cache/official-plugin-tests/community-events/src/calendarSubscription';
 import {
   DEFAULT_EVENT_SUBGROUP_SUGGESTION_PRE_FLOW_NOTICE_TEMPLATE,
   EVENT_SYSTEM_TEMPLATE_TOKENS,
@@ -63,7 +62,7 @@ import {
   localizeDefaultEventProfiles,
   localizeSubgroupSuggestionPreFlowNotice,
   parseEventsConfig
-} from '../../../../src/plugins/official/community-events/config';
+} from '../../../../.cache/official-plugin-tests/community-events/src/config';
 import {
   createEventsHooks,
   recoverEventAnnouncementDeliveryJobs,
@@ -73,8 +72,8 @@ import {
   recoverEventCloseJobs,
   recoverEventProvisioningJobs,
   recoverEventWeatherForecastJobs
-} from '../../../../src/plugins/official/community-events/hooks';
-import { eventsManifest, EVENTS_DATABASE, EVENTS_JOBS, EVENTS_PLUGIN_ID, eventsDatabases } from '../../../../src/plugins/official/community-events/manifest';
+} from '../../../../.cache/official-plugin-tests/community-events/src/hooks';
+import { eventsManifest, EVENTS_DATABASE, EVENTS_JOBS, EVENTS_PLUGIN_ID, eventsDatabases } from '../../../../.cache/official-plugin-tests/community-events/src/manifest';
 import {
   createEventFlowDefinition,
   restoreEventFlowDefinition,
@@ -82,11 +81,11 @@ import {
   eventFlowPastCompletionConfirmed,
   eventInitialFlowData,
   renderEventTemplate
-} from '../../../../src/plugins/official/community-events/flow';
-import { parseEventDateTime } from '../../../../src/plugins/official/community-events/datetime';
-import { eventJsonLogPath } from '../../../../src/plugins/official/community-events/log';
-import { renderIcs, renderScopeCalendar } from '../../../../src/plugins/official/community-events/ics';
-import { materializeEventLifecycle } from '../../../../src/plugins/official/community-events/materialize';
+} from '../../../../.cache/official-plugin-tests/community-events/src/flow';
+import { parseEventDateTime } from '../../../../.cache/official-plugin-tests/community-events/src/datetime';
+import { eventJsonLogPath } from '../../../../.cache/official-plugin-tests/community-events/src/log';
+import { renderIcs, renderScopeCalendar } from '../../../../.cache/official-plugin-tests/community-events/src/ics';
+import { materializeEventLifecycle } from '../../../../.cache/official-plugin-tests/community-events/src/materialize';
 import {
   attemptUnplannedEventFinalization,
   enqueueEventPreCreateProvisioningRecovery,
@@ -94,12 +93,12 @@ import {
   EVENT_PROVISIONING_LINK_VERIFY_ONLY_DELAY_MS,
   EVENT_PROVISIONING_PRECREATE_MAX_ATTEMPTS,
   resumeEventProvisioning
-} from '../../../../src/plugins/official/community-events/provisioningRecovery';
+} from '../../../../.cache/official-plugin-tests/community-events/src/provisioningRecovery';
 import {
   eventLocationQuery,
   fixedEventLocation,
   geocodedEventLocation
-} from '../../../../src/plugins/official/community-events/eventLocation';
+} from '../../../../.cache/official-plugin-tests/community-events/src/eventLocation';
 import {
   EVENT_WEATHER_FORECAST_POLL_CLOSE_KIND,
   eventWeatherForecastJobRequests,
@@ -107,7 +106,7 @@ import {
   selectEventWeatherForecastDays,
   renderEventWeatherForecastDays,
   renderEventWeatherForecast
-} from '../../../../src/plugins/official/community-events/weather';
+} from '../../../../.cache/official-plugin-tests/community-events/src/weather';
 import {
   bindClaimedInitialPlannedEventProvisioningChild,
   claimEventAnnouncementDelivery,
@@ -149,20 +148,20 @@ import {
   upsertVote,
   type NewStoredEventRecord,
   type StoredEventRecord
-} from '../../../../src/plugins/official/community-events/store';
+} from '../../../../.cache/official-plugin-tests/community-events/src/store';
 import {
   WEATHER_QUERY_METHOD,
   WEATHER_SERVICE_ID,
   type WeatherForecastOutput
-} from '../../../../src/plugins/official/weather/serviceApi';
-import { weatherManifest } from '../../../../src/plugins/official/weather/manifest';
+} from '../../../../.cache/official-plugin-tests/weather/src/serviceApi';
+import { weatherManifest } from '../../../../.cache/official-plugin-tests/weather/src/manifest';
 import {
   POLL_ASSISTANT_LIFECYCLE_ENSURE_METHOD,
   POLL_ASSISTANT_LIFECYCLE_CANCEL_METHOD,
   POLL_ASSISTANT_LIFECYCLE_FINALIZE_METHOD,
   POLL_ASSISTANT_LIFECYCLE_SERVICE_ID,
   type PollAssistantLifecycleEnsureInput
-} from '../../../../src/plugins/official/poll-assistant/lifecycleServiceApi';
+} from '../../../../.cache/official-plugin-tests/poll-assistant/src/lifecycleServiceApi';
 
 const eventFlowTestT = (key: string, params?: Record<string, unknown>) => {
   if (key === 'official.community-events.flow.datePrompt') return `${params?.prompt} (date?)`;
@@ -235,7 +234,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -421,7 +420,7 @@ describe('official.community-events', () => {
 
   it('ships and resolves localized subgroup suggestion text without title prefill tokens', () => {
     const ptCatalog = JSON.parse(readFileSync(
-      path.resolve('language-packs/pt-PT/official.community-events.json'),
+      path.resolve('.cache/official-plugin-tests/community-events/locales/pt-PT/official.community-events.json'),
       'utf8'
     )) as Record<string, string>;
     const keys = [
@@ -452,7 +451,7 @@ describe('official.community-events', () => {
 
   it('localizes waiting and terminal no-child provisioning notices in English and pt-PT', () => {
     const ptCatalog = JSON.parse(readFileSync(
-      path.resolve('language-packs/pt-PT/official.community-events.json'),
+      path.resolve('.cache/official-plugin-tests/community-events/locales/pt-PT/official.community-events.json'),
       'utf8'
     )) as Record<string, string>;
 
@@ -472,13 +471,9 @@ describe('official.community-events', () => {
 
   it('reassures and guides weather-location disambiguation in English and pt-PT', () => {
     const ptCatalog = JSON.parse(readFileSync(
-      path.resolve('language-packs/pt-PT/official.community-events.json'),
+      path.resolve('.cache/official-plugin-tests/community-events/locales/pt-PT/official.community-events.json'),
       'utf8'
     )) as Record<string, string>;
-    const translationMetadata = JSON.parse(readFileSync(
-      path.resolve('language-packs/pt-PT/_translation-meta.json'),
-      'utf8'
-    )) as Record<string, { sourceHash?: string }>;
     const selectKey = 'official.community-events.location.select';
     const noResultsKey = 'official.community-events.location.noResults';
     const englishSelect = eventsManifest.defaultMessages[selectKey] ?? '';
@@ -512,12 +507,7 @@ describe('official.community-events', () => {
     expect(messagePlaceholders(portugueseSelect)).toEqual(['{displayPlace}', '{searchQuery}']);
     expect(messagePlaceholders(englishNoResults)).toEqual(['{searchQuery}']);
     expect(messagePlaceholders(portugueseNoResults)).toEqual(['{searchQuery}']);
-    expect(translationMetadata[
-      `official.community-events.${noResultsKey}`
-    ]?.sourceHash).toBe(sourceTextHash(englishNoResults));
-    expect(translationMetadata[
-      `official.community-events.${selectKey}`
-    ]?.sourceHash).toBe(sourceTextHash(englishSelect));
+    expect(englishSelect).toContain('automatically determines the event timezone');
   });
 
   it('validates its manifest and renders the default climbing profile', () => {
@@ -1333,7 +1323,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -1587,7 +1577,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -1668,7 +1658,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -2432,7 +2422,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -2909,7 +2899,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -3240,7 +3230,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -3341,7 +3331,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -3429,7 +3419,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -3513,7 +3503,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -3593,7 +3583,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -3759,7 +3749,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -3877,7 +3867,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -3976,7 +3966,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -4141,7 +4131,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -4288,7 +4278,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -4571,7 +4561,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -4829,7 +4819,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -5010,7 +5000,7 @@ describe('official.community-events', () => {
     const rootDir = mkdtempSync(path.join(tmpdir(), 'events-weather-cadence-'));
     try {
       await migratePluginDatabases({ rootDir, whatsAppAccountId: 'profile-1', pluginId: EVENTS_PLUGIN_ID,
-        declarations: eventsDatabases, packageDir: path.join(process.cwd(), 'src/plugins/official/community-events') });
+        declarations: eventsDatabases, packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src') });
       const registry = createPluginDatabaseRegistry({ rootDir, whatsAppAccountId: 'profile-1', pluginId: EVENTS_PLUGIN_ID, declarations: eventsDatabases });
       try {
         const db = eventsDatabase(registry);
@@ -5089,7 +5079,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -5293,7 +5283,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -5523,7 +5513,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -5767,7 +5757,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -5910,7 +5900,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -6050,7 +6040,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -6179,7 +6169,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -6353,7 +6343,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -6457,7 +6447,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -6569,7 +6559,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -6751,7 +6741,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -6942,7 +6932,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -7233,7 +7223,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -7415,7 +7405,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -7541,7 +7531,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -7653,7 +7643,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -7761,7 +7751,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -7922,7 +7912,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -8030,7 +8020,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -8159,7 +8149,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -8266,7 +8256,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -8556,7 +8546,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -8701,7 +8691,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -8772,7 +8762,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -8848,7 +8838,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -8935,7 +8925,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -9115,7 +9105,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -9208,7 +9198,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -9294,7 +9284,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -9410,7 +9400,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -9603,7 +9593,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -9799,7 +9789,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -9888,7 +9878,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -9965,7 +9955,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -10079,7 +10069,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -10185,7 +10175,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -10296,7 +10286,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -10382,7 +10372,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -10464,7 +10454,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -10543,7 +10533,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -10668,7 +10658,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -10779,7 +10769,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -10853,7 +10843,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -10962,7 +10952,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -11077,7 +11067,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -11181,7 +11171,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -11233,7 +11223,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -11314,7 +11304,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -11424,7 +11414,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -11501,7 +11491,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -11740,7 +11730,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -11806,7 +11796,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -11888,7 +11878,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -11947,7 +11937,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -12098,7 +12088,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -12148,7 +12138,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -12203,7 +12193,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -12431,7 +12421,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -12519,7 +12509,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -12618,7 +12608,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -12693,7 +12683,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -12783,7 +12773,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -12885,7 +12875,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -13024,7 +13014,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -13155,7 +13145,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -13251,7 +13241,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -13321,7 +13311,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -13395,7 +13385,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -13523,7 +13513,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -13633,7 +13623,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -13747,7 +13737,7 @@ describe('official.community-events', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,

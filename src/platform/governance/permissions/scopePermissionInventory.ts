@@ -45,14 +45,16 @@ export async function scopePermissionInventory(db: PrismaClient, input: {
       select: { displayName: true, participantSyncStatus: true, participantsSyncedAt: true }
     })
   ]);
-  const owner = session?.wid ? await new IdentityAddressService(db).findByWid(session.wid) : null;
+  const addresses = new IdentityAddressService(db);
+  const owner = session?.wid ? await addresses.findByWid(session.wid) : null;
   const identities = await db.waIdentity.findMany({
     where: { id: { in: [...new Set([...memberIds, ...overrides.map(x => x.identityId), ...assignments.map(x => x.identityId)])] } },
     include: {
-      aliases: { select: { wid: true } },
       subowners: { where: { whatsAppAccountId }, select: { status: true }, take: 1 }
     }
   });
+  const resolvedAddresses = await addresses.resolvePersistedStableIdentities(identities.map(identity => identity.wid));
+  const lidByIdentityId = new Map(resolvedAddresses.map(({ resolution }) => [resolution.identityId, resolution.lidWid ?? '']));
   const memberSet = new Set(memberIds);
   const administratorSet = new Set(administrators.map(row => row.identityId));
   return {
@@ -66,7 +68,7 @@ export async function scopePermissionInventory(db: PrismaClient, input: {
         identityId: identity.id,
         displayName: identity.displayName,
         wid: identity.wid,
-        lid: [identity.wid, ...identity.aliases.map(alias => alias.wid)].find(wid => wid.endsWith('@lid')) ?? '',
+        lid: lidByIdentityId.get(identity.id) ?? '',
         currentManagedGroupMember: memberSet.has(identity.id),
         actorIsOwner: owner?.id === identity.id,
         actorIsSubowner: identity.subowners.some(row => row.status === 'ACTIVE'),

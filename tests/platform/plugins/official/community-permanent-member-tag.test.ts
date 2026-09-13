@@ -2,8 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   COMMUNITY_MEMBER_TAG_RECONCILE_JOB,
   createCommunityPermanentMemberTagHooks
-} from '../../../../src/plugins/official/community-permanent-member-tag/hooks';
-import { communityPermanentMemberTagManifest } from '../../../../src/plugins/official/community-permanent-member-tag/manifest';
+} from '../../../../.cache/official-plugin-tests/community-permanent-member-tag/src/hooks';
+import { communityPermanentMemberTagManifest } from '../../../../.cache/official-plugin-tests/community-permanent-member-tag/src/manifest';
 import { runtimeContext } from './testUtils';
 import { identityAddressResolution } from '../../../identityAddressTestDouble';
 import { pluginParticipantIdentity } from '../../../../src/platform/pluginRuntime/runtime/pluginParticipantIdentity';

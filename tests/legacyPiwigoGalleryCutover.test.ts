@@ -2,9 +2,9 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-const sourcePath = path.resolve('src/tools/cutoverLegacyPiwigoGallery.ts');
-const installerPath = path.resolve('src/tools/installWorkspaceConnectorForGalleryCutover.ts');
-const composePath = path.resolve('docker-compose.gallery-cutover.yml');
+const sourcePath = path.resolve('ops/historical/gallery-workspace-cutover/cutoverLegacyPiwigoGallery.ts');
+const installerPath = path.resolve('ops/historical/gallery-workspace-cutover/installWorkspaceConnectorForGalleryCutover.ts');
+const composePath = path.resolve('ops/historical/gallery-workspace-cutover/docker-compose.gallery-cutover.yml');
 
 describe('legacy Piwigo Gallery cutover operator', () => {
   it('requires stopped runtimes and an exact plan before destructive changes', async () => {

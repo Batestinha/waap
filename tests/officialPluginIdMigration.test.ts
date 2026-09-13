@@ -6,7 +6,30 @@ import { describe, expect, it } from 'vitest';
 import { migrateOfficialPluginIds } from '../src/platform/pluginRuntime/manager/officialPluginIdMigration';
 import { pluginDatabaseDirectory } from '../src/platform/pluginRuntime/runtime/pluginDatabase';
 
+const packageDirectoryFor = async (pluginId: string) => path.resolve('.cache/official-plugin-tests', pluginId.slice('official.'.length));
+
 describe('official plugin id migration', () => {
+  it('does not need optional source packages when legacy IDs are absent', async () => {
+    const state = migrationState();
+    for (const rows of Object.values(state)) rows.splice(0);
+    const result = await migrateOfficialPluginIds(fakeDb(state), {
+      packageDirectoryFor: async () => { throw new Error('No package should be requested'); }
+    });
+    expect(result).toHaveLength(2);
+    expect(result.every(entry => entry.pluginInstallationsPromoted === 0 && entry.pluginConfigsMigrated === 0)).toBe(true);
+    expect(Object.values(state).every(rows => rows.length === 0)).toBe(true);
+  });
+
+  it('retains every legacy row if any required verified package is unavailable', async () => {
+    const state = migrationState();
+    const before = JSON.stringify(state);
+    await expect(migrateOfficialPluginIds(fakeDb(state), {
+      packageDirectoryFor: async pluginId => pluginId === 'official.send-group-history'
+        ? packageDirectoryFor(pluginId) : undefined
+    })).rejects.toThrow('requires a verified official.community-events package');
+    expect(JSON.stringify(state)).toBe(before);
+  });
+
   it('renames persisted old official plugin ids and moves plugin database files', async () => {
     const pluginDatabaseDir = await mkdtemp(path.join(os.tmpdir(), 'official-plugin-id-migration-'));
     try {
@@ -16,6 +39,7 @@ describe('official plugin id migration', () => {
 
       const state = migrationState();
       const result = await migrateOfficialPluginIds(fakeDb(state), {
+        packageDirectoryFor,
         pluginDatabaseDir,
         whatsAppAccountId: 'profile-1'
       });
@@ -122,7 +146,7 @@ describe('official plugin id migration', () => {
       } as never
     });
 
-    const result = await migrateOfficialPluginIds(fakeDb(state));
+    const result = await migrateOfficialPluginIds(fakeDb(state), { packageDirectoryFor });
     expect(result.find((entry) => entry.pluginId === 'official.community-events')).toMatchObject({
       pluginConfigsMigrated: 1
     });
@@ -167,7 +191,7 @@ describe('official plugin id migration', () => {
       } as never
     });
 
-    const result = await migrateOfficialPluginIds(fakeDb(state));
+    const result = await migrateOfficialPluginIds(fakeDb(state), { packageDirectoryFor });
 
     expect(result.find((entry) => entry.pluginId === 'official.community-events')).toMatchObject({
       pluginConfigsMigrated: 1

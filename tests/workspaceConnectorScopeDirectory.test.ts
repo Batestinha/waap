@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { PluginRuntimeContext } from '../src/platform/pluginRuntime/runtime/pluginRuntimeContext';
-import { workspaceConnectorManifest } from '../src/plugins/official/workspace-connector/manifest';
-import { refreshWorkspaceScopeDirectory } from '../src/plugins/official/workspace-connector/scopeDirectory';
+import { workspaceConnectorManifest } from '../.cache/official-plugin-tests/workspace-connector/src/manifest';
+import { refreshWorkspaceScopeDirectory } from '../.cache/official-plugin-tests/workspace-connector/src/scopeDirectory';
 import { MemoryPluginDataStore, runtimeContext } from './platform/plugins/official/testUtils';
 
 describe('Workspace connector v2 scope directory', () => {

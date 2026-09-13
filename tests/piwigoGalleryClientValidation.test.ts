@@ -3,8 +3,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   PiwigoApiError,
   PiwigoGalleryClient
-} from '../src/plugins/official/piwigo-gallery/piwigoClient';
-import type { GalleryConnection } from '../src/plugins/official/piwigo-gallery/config';
+} from '../.cache/official-plugin-tests/piwigo-gallery/src/piwigoClient';
+import type { GalleryConnection } from '../.cache/official-plugin-tests/piwigo-gallery/src/config';
 
 const TOPOMARE_USER_ID = '0198b63a-c716-7ced-a969-7e11f03a9085';
 

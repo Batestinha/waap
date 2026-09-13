@@ -5,9 +5,9 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { createPluginDatabaseRegistry, migratePluginDatabases, type PluginDatabaseRegistry } from '../../../../src/platform/pluginRuntime/runtime/pluginDatabase';
 import { PluginExternalActionRegistry } from '../../../../src/platform/pluginRuntime/runtime/pluginExternalActionRegistry';
 import { logger } from '../../../../src/platform/logging/logger';
-import { eventsDatabases, eventsManifest } from '../../../../src/plugins/official/community-events/manifest';
-import { registerEventsExternalActions } from '../../../../src/plugins/official/community-events/externalActions';
-import { startRecoverySweep } from '../../../../src/plugins/official/community-events/recoverySweep';
+import { eventsDatabases, eventsManifest } from '../../../../.cache/official-plugin-tests/community-events/src/manifest';
+import { registerEventsExternalActions } from '../../../../.cache/official-plugin-tests/community-events/src/externalActions';
+import { startRecoverySweep } from '../../../../.cache/official-plugin-tests/community-events/src/recoverySweep';
 import { bindHostPluginJobs, runtimeContext } from './testUtils';
 
 const fixtures: Array<{ rootDir: string; database: PluginDatabaseRegistry }> = [];
@@ -22,7 +22,7 @@ afterEach(async () => {
 it('retains event recovery action URLs and scope fences through the generic host registry', async () => {
   const rootDir = await mkdtemp(path.join(os.tmpdir(), 'events-external-'));
   const options = { rootDir, whatsAppAccountId: 'fixture-account', pluginId: eventsManifest.pluginId,
-    declarations: eventsDatabases, packageDir: path.resolve('src/plugins/official/community-events') };
+    declarations: eventsDatabases, packageDir: path.resolve('.cache/official-plugin-tests/community-events/src') };
   await migratePluginDatabases(options);
   const database = createPluginDatabaseRegistry(options);
   fixtures.push({ rootDir, database });

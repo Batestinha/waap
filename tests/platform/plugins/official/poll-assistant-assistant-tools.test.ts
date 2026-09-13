@@ -10,12 +10,12 @@ import {
   migratePluginDatabases,
   type PluginDatabaseRegistry
 } from '../../../../src/platform/pluginRuntime/runtime/pluginDatabase';
-import { pollAssistantPlugin } from '../../../../src/plugins/official/poll-assistant';
+import { pollAssistantPlugin } from '../../../../.cache/official-plugin-tests/poll-assistant/src';
 import {
   POLL_ASSISTANT_PLUGIN_ID,
   pollAssistantDatabases
-} from '../../../../src/plugins/official/poll-assistant/database';
-import { pollBallotSchema, pollDefinitionSchema } from '../../../../src/plugins/official/poll-assistant/domain';
+} from '../../../../.cache/official-plugin-tests/poll-assistant/src/database';
+import { pollBallotSchema, pollDefinitionSchema } from '../../../../.cache/official-plugin-tests/poll-assistant/src/domain';
 import {
   capturePollElectorate,
   claimPollRoundPublication,
@@ -25,7 +25,7 @@ import {
   pollsDatabase,
   recordPollVoteEvent,
   startPollRoundPublicationAttempt
-} from '../../../../src/plugins/official/poll-assistant/store';
+} from '../../../../.cache/official-plugin-tests/poll-assistant/src/store';
 import { testMessageActor } from '../../../identityAddressTestDouble';
 
 const CREATED_AT = '2026-08-14T09:00:00.000Z';
@@ -252,7 +252,7 @@ async function openRegistry(
   };
   await migratePluginDatabases({
     ...options,
-    packageDir: path.resolve('src/plugins/official/poll-assistant')
+    packageDir: path.resolve('.cache/official-plugin-tests/poll-assistant/src')
   });
   const registry = createPluginDatabaseRegistry(options);
   registries.push(registry);

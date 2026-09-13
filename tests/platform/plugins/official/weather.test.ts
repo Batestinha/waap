@@ -5,14 +5,14 @@ import { I18nService } from '../../../../src/platform/i18n';
 import type { PluginServiceCallInput } from '../../../../src/platform/pluginRuntime/pluginServices';
 import { MemoryPluginEphemeralStore } from '../../../../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
 import { MockTransportAdapter } from '../../../support/transportTypes';
-import { weatherPlugin } from '../../../../src/plugins/official/weather';
-import { parseWeatherRequest } from '../../../../src/plugins/official/weather/commands';
-import { renderMarineForecast } from '../../../../src/plugins/official/weather/marineForecast';
+import { weatherPlugin } from '../../../../.cache/official-plugin-tests/weather/src';
+import { parseWeatherRequest } from '../../../../.cache/official-plugin-tests/weather/src/commands';
+import { renderMarineForecast } from '../../../../.cache/official-plugin-tests/weather/src/marineForecast';
 import {
   WEATHER_QUERY_METHOD,
   WEATHER_SERVICE_ID,
   type WeatherQueryOutput
-} from '../../../../src/plugins/official/weather/serviceApi';
+} from '../../../../.cache/official-plugin-tests/weather/src/serviceApi';
 import { normalizedMessage } from './testUtils';
 import { testMessageActor } from '../../../identityAddressTestDouble';
 

@@ -13,14 +13,14 @@ import {
   PIWIGO_GALLERY_PLUGIN_ID,
   PIWIGO_GALLERY_SUBJECT_CUTOVER_APPROVAL,
   piwigoGalleryDatabases
-} from '../src/plugins/official/piwigo-gallery/manifest';
+} from '../.cache/official-plugin-tests/piwigo-gallery/src/manifest';
 import {
   type GalleryRuntimeRecoveryJob,
   prepareAndReconcileGalleryDatabase,
   preparedGalleryDatabase,
   reconcileGalleryAnnouncementJobs,
   reconcileGalleryUploadDrafts
-} from '../src/plugins/official/piwigo-gallery/storageRuntime';
+} from '../.cache/official-plugin-tests/piwigo-gallery/src/storageRuntime';
 import {
   beginBatchFileUpload,
   claimBatchFinalization,
@@ -33,7 +33,7 @@ import {
   saveAlbumAnnouncement,
   saveDraft,
   type NewGalleryUploadBatch
-} from '../src/plugins/official/piwigo-gallery/store';
+} from '../.cache/official-plugin-tests/piwigo-gallery/src/store';
 
 describe('preparedGalleryDatabase subject runtime', () => {
   const roots: string[] = [];
@@ -439,7 +439,7 @@ describe('preparedGalleryDatabase subject runtime', () => {
       whatsAppAccountId: 'account-diogo',
       pluginId: PIWIGO_GALLERY_PLUGIN_ID,
       declarations: piwigoGalleryDatabases,
-      packageDir: path.resolve('src/plugins/official/piwigo-gallery'),
+      packageDir: path.resolve('.cache/official-plugin-tests/piwigo-gallery/src'),
       operatorMigrationApprovals: [PIWIGO_GALLERY_SUBJECT_CUTOVER_APPROVAL]
     };
     await migratePluginDatabases(options);

@@ -13,19 +13,19 @@ import type { CommunityGroupSuggestion } from '../../../../src/platform/transpor
 import {
   eventsDatabases,
   EVENTS_PLUGIN_ID
-} from '../../../../src/plugins/official/community-events/manifest';
-import { eventsDatabase } from '../../../../src/plugins/official/community-events/store';
+} from '../../../../.cache/official-plugin-tests/community-events/src/manifest';
+import { eventsDatabase } from '../../../../.cache/official-plugin-tests/community-events/src/store';
 import {
   getEventSuggestionConversion
-} from '../../../../src/plugins/official/community-events/suggestionConversionStore';
+} from '../../../../.cache/official-plugin-tests/community-events/src/suggestionConversionStore';
 import {
   handleEventSuggestionReconcileJob,
   recoverEventSuggestionConversionJobs,
   reconcileEventSuggestionsForScope
-} from '../../../../src/plugins/official/community-events/suggestionConversion';
+} from '../../../../.cache/official-plugin-tests/community-events/src/suggestionConversion';
 import type {
   AutomaticEventCreationStartInput
-} from '../../../../src/plugins/official/community-events/eventCreationFlowStarter';
+} from '../../../../.cache/official-plugin-tests/community-events/src/eventCreationFlowStarter';
 
 describe('official.community-events subgroup suggestion conversion', () => {
   let rootDir: string;
@@ -41,7 +41,7 @@ describe('official.community-events subgroup suggestion conversion', () => {
     };
     await migratePluginDatabases({
       ...options,
-      packageDir: path.resolve('src/plugins/official/community-events')
+      packageDir: path.resolve('.cache/official-plugin-tests/community-events/src')
     });
     registry = createPluginDatabaseRegistry(options);
   });

@@ -3,11 +3,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { createPluginDatabaseRegistry, migratePluginDatabases } from '../../../../src/platform/pluginRuntime/runtime/pluginDatabase';
-import { EVENTS_PLUGIN_ID, eventsDatabases } from '../../../../src/plugins/official/community-events/manifest';
-import { eventsDatabase, getEvent, getEventTimezoneForGroup, insertEvent } from '../../../../src/plugins/official/community-events/store';
-import { eventAnswersInTimezone } from '../../../../src/plugins/official/community-events/locationTimezone';
-import { eventFlowAnswersFromRaw } from '../../../../src/plugins/official/community-events/flow';
-import { parseEventsConfig } from '../../../../src/plugins/official/community-events/config';
+import { EVENTS_PLUGIN_ID, eventsDatabases } from '../../../../.cache/official-plugin-tests/community-events/src/manifest';
+import { eventsDatabase, getEvent, getEventTimezoneForGroup, insertEvent } from '../../../../.cache/official-plugin-tests/community-events/src/store';
+import { eventAnswersInTimezone } from '../../../../.cache/official-plugin-tests/community-events/src/locationTimezone';
+import { eventFlowAnswersFromRaw } from '../../../../.cache/official-plugin-tests/community-events/src/flow';
+import { parseEventsConfig } from '../../../../.cache/official-plugin-tests/community-events/src/config';
 
 describe('event timezone declarations', () => {
   it('derives UTC scheduling from the selected place without changing the entered local time', () => {
@@ -65,7 +65,7 @@ describe('event timezone declarations', () => {
     const options = { rootDir, whatsAppAccountId: 'account-1', pluginId: EVENTS_PLUGIN_ID, declarations: eventsDatabases };
     const registry = createPluginDatabaseRegistry(options);
     try {
-      await migratePluginDatabases({ ...options, packageDir: path.resolve('src/plugins/official/community-events') });
+      await migratePluginDatabases({ ...options, packageDir: path.resolve('.cache/official-plugin-tests/community-events/src') });
       const db = eventsDatabase(registry);
       const event = {
         id: 'event-tokyo', scopeId: 'scope-1', groupId: 'source-group', groupWid: 'source@g.us', profileId: 'climbing',

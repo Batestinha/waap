@@ -14,16 +14,16 @@ import { MemoryPluginEphemeralStore } from '../src/platform/pluginRuntime/runtim
 import { normalizeBullMqJobId } from '../src/platform/jobs/queue';
 import type { PluginAction } from '../src/platform/pluginRuntime/runtime/pluginActionTypes';
 import type { PluginJobEvent } from '../src/platform/pluginRuntime/types';
-import { createPiwigoGalleryHooks } from '../src/plugins/official/piwigo-gallery/hooks';
-import { piwigoGalleryPlugin } from '../src/plugins/official/piwigo-gallery';
+import { createPiwigoGalleryHooks } from '../.cache/official-plugin-tests/piwigo-gallery/src/hooks';
+import { piwigoGalleryPlugin } from '../.cache/official-plugin-tests/piwigo-gallery/src';
 import {
   PIWIGO_GALLERY_ANNOUNCE_NEW_ALBUM_JOB,
   PIWIGO_GALLERY_FINALIZE_JOB,
   PIWIGO_GALLERY_PLUGIN_ID,
   PIWIGO_GALLERY_SUBJECT_CUTOVER_APPROVAL,
   piwigoGalleryDatabases
-} from '../src/plugins/official/piwigo-gallery/manifest';
-import { piwigoGalleryMessages } from '../src/plugins/official/piwigo-gallery/messages';
+} from '../.cache/official-plugin-tests/piwigo-gallery/src/manifest';
+import { piwigoGalleryMessages } from '../.cache/official-plugin-tests/piwigo-gallery/src/messages';
 import {
   appendBatchFile,
   beginBatchFileUpload,
@@ -39,12 +39,12 @@ import {
   renewBatchFinalizationClaim,
   saveAlbumAnnouncement,
   type NewGalleryUploadBatch
-} from '../src/plugins/official/piwigo-gallery/store';
+} from '../.cache/official-plugin-tests/piwigo-gallery/src/store';
 import { MemoryPluginDataStore } from './platform/plugins/official/testUtils';
 import { identityAddressResolution } from './identityAddressTestDouble';
 import { OidcClientCredentialsTokenProvider } from '../src/platform/identity/clientCredentialsTokenProvider';
-import { FederatedTopomareGalleryPrincipalResolver } from '../src/plugins/official/piwigo-gallery/topomarePrincipal';
-import { PiwigoGalleryClient } from '../src/plugins/official/piwigo-gallery/piwigoClient';
+import { FederatedTopomareGalleryPrincipalResolver } from '../.cache/official-plugin-tests/piwigo-gallery/src/topomarePrincipal';
+import { PiwigoGalleryClient } from '../.cache/official-plugin-tests/piwigo-gallery/src/piwigoClient';
 
 const PHOTO_SHA256 = createHash('sha256').update('photo').digest('hex');
 const NOW = new Date('2026-08-03T12:00:00.000Z');
@@ -63,7 +63,7 @@ describe('Piwigo gallery worker recovery', () => {
       whatsAppAccountId: 'account-1',
       pluginId: PIWIGO_GALLERY_PLUGIN_ID,
       declarations: piwigoGalleryDatabases,
-      packageDir: path.resolve('src/plugins/official/piwigo-gallery'),
+      packageDir: path.resolve('.cache/official-plugin-tests/piwigo-gallery/src'),
       operatorMigrationApprovals: [PIWIGO_GALLERY_SUBJECT_CUTOVER_APPROVAL]
     };
     await migratePluginDatabases(options);

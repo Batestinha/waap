@@ -3,18 +3,18 @@ import type { Logger } from 'pino';
 import { describe, expect, it, vi } from 'vitest';
 import type { PluginRuntimeContext } from '../src/platform/pluginRuntime/runtime/pluginRuntimeContext';
 import type { PluginCommandContext, PluginMessageEvent } from '../src/platform/pluginRuntime/types';
-import { registerWorkspaceConnectorCancellations } from '../src/plugins/official/workspace-connector/cancellations';
+import { registerWorkspaceConnectorCancellations } from '../.cache/official-plugin-tests/workspace-connector/src/cancellations';
 import {
   handleWorkspaceSessionMessage,
   handleWorkspaceSessionTimer
-} from '../src/plugins/official/workspace-connector/hooks';
-import { workspaceConnectorManifest } from '../src/plugins/official/workspace-connector/manifest';
+} from '../.cache/official-plugin-tests/workspace-connector/src/hooks';
+import { workspaceConnectorManifest } from '../.cache/official-plugin-tests/workspace-connector/src/manifest';
 import {
   findWorkspaceMediaSession,
   rememberWorkspaceSession,
   rememberWorkspaceSessionV2,
   reserveWorkspaceMediaFile
-} from '../src/plugins/official/workspace-connector/mediaSessions';
+} from '../.cache/official-plugin-tests/workspace-connector/src/mediaSessions';
 import { testMessageActor } from './identityAddressTestDouble';
 import {
   MemoryPluginDataStore,

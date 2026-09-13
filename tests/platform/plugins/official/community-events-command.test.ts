@@ -23,18 +23,18 @@ import {
   TransportCommunitySubgroupPreCreateError,
   TransportProviderUnavailableError
 } from '../../../../src/platform/transport/transportErrors';
-import { eventsPlugin } from '../../../../src/plugins/official/community-events';
-import { parseEventsConfig } from '../../../../src/plugins/official/community-events/config';
+import { eventsPlugin } from '../../../../.cache/official-plugin-tests/community-events/src';
+import { parseEventsConfig } from '../../../../.cache/official-plugin-tests/community-events/src/config';
 import {
   createEventsHooks,
   EVENT_QUEUE_HANDOFF_RECOVERY_SWEEP_MS,
   recoverEventQueueHandoffs
-} from '../../../../src/plugins/official/community-events/hooks';
-import { eventJsonLogPath } from '../../../../src/plugins/official/community-events/log';
-import { eventsManifest, EVENTS_JOBS, EVENTS_PLUGIN_ID, eventsDatabases } from '../../../../src/plugins/official/community-events/manifest';
-import { materializeEventLifecycle } from '../../../../src/plugins/official/community-events/materialize';
-import { getEventStartTimeAgreement } from '../../../../src/plugins/official/community-events/startTimeAgreementStore';
-import { resumeEventProvisioning } from '../../../../src/plugins/official/community-events/provisioningRecovery';
+} from '../../../../.cache/official-plugin-tests/community-events/src/hooks';
+import { eventJsonLogPath } from '../../../../.cache/official-plugin-tests/community-events/src/log';
+import { eventsManifest, EVENTS_JOBS, EVENTS_PLUGIN_ID, eventsDatabases } from '../../../../.cache/official-plugin-tests/community-events/src/manifest';
+import { materializeEventLifecycle } from '../../../../.cache/official-plugin-tests/community-events/src/materialize';
+import { getEventStartTimeAgreement } from '../../../../.cache/official-plugin-tests/community-events/src/startTimeAgreementStore';
+import { resumeEventProvisioning } from '../../../../.cache/official-plugin-tests/community-events/src/provisioningRecovery';
 import {
   bindEventPollAssistantAttendanceLifecycle,
   eventsDatabase,
@@ -52,25 +52,25 @@ import {
   newEventId,
   recordEventAnnouncementMessage,
   type NewStoredEventRecord
-} from '../../../../src/plugins/official/community-events/store';
+} from '../../../../.cache/official-plugin-tests/community-events/src/store';
 import {
   COMMUNITY_SUBGROUPS_CANDIDATE_METHOD,
   COMMUNITY_SUBGROUPS_COMPLETE_METHOD,
   COMMUNITY_SUBGROUPS_CONFIGURE_METHOD,
   COMMUNITY_SUBGROUPS_RECONCILE_CREATOR_METHOD,
   COMMUNITY_SUBGROUPS_SERVICE_ID
-} from '../../../../src/plugins/official/community-subgroups/serviceApi';
+} from '../../../../.cache/official-plugin-tests/community-subgroups/src/serviceApi';
 import {
   POLL_ASSISTANT_LIFECYCLE_ENSURE_METHOD,
   POLL_ASSISTANT_LIFECYCLE_INSPECT_METHOD,
   POLL_ASSISTANT_LIFECYCLE_SERVICE_ID,
   type PollAssistantLifecycleEnsureInput
-} from '../../../../src/plugins/official/poll-assistant/lifecycleServiceApi';
+} from '../../../../.cache/official-plugin-tests/poll-assistant/src/lifecycleServiceApi';
 import {
   GEOCODER_GEOCODE_METHOD,
   GEOCODER_TIMEZONE_METHOD,
   GEOCODER_SERVICE_ID
-} from '../../../../src/plugins/official/geocoder/serviceApi';
+} from '../../../../.cache/official-plugin-tests/geocoder/src/serviceApi';
 import { MemoryPluginDataStore, normalizedMessage } from './testUtils';
 import { identityAddressResolution } from '../../../identityAddressTestDouble';
 
@@ -667,7 +667,7 @@ describe('official.community-events command flow startup', () => {
         whatsAppAccountId: 'profile-1',
         pluginId: EVENTS_PLUGIN_ID,
         declarations: eventsDatabases,
-        packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+        packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
       });
       const registry = createPluginDatabaseRegistry({
         rootDir,
@@ -5155,7 +5155,7 @@ async function createCreationHarness(
     whatsAppAccountId: 'profile-1',
     pluginId: EVENTS_PLUGIN_ID,
     declarations: eventsDatabases,
-    packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+    packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
   });
   const registry = createPluginDatabaseRegistry({
     rootDir,
@@ -5427,7 +5427,7 @@ async function createCancellationHarness(rootDir: string, overrides: {
     whatsAppAccountId: 'profile-1',
     pluginId: EVENTS_PLUGIN_ID,
     declarations: eventsDatabases,
-    packageDir: path.join(process.cwd(), 'src/plugins/official/community-events')
+    packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
   });
   const registry = createPluginDatabaseRegistry({
     rootDir,

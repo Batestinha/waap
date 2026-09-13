@@ -10,25 +10,25 @@ import { MemoryWorkflowRunStore } from '../src/platform/workflows/memoryStore';
 import { WorkflowActionCatalog } from '../src/platform/workflows/actionCatalog';
 import { WorkflowExecutor } from '../src/platform/workflows/executor';
 import { workflowActionDeclarationSchema, workflowProgramSchema, workflowDigest } from '../src/platform/workflows/contracts';
-import { pollAssistantDatabases } from '../src/plugins/official/poll-assistant/database';
-import { pollDefinitionSchema } from '../src/plugins/official/poll-assistant/domain';
-import { createPoll, completePollRoundFinalization, getPollAggregate, getPollResult, resolvePollTie } from '../src/plugins/official/poll-assistant/store';
-import { calculatePollResult } from '../src/plugins/official/poll-assistant/resultCalculator';
-import { canonicalPollOutcomeProgram, freezePollOutcome, pollOutcomeConfigurationSchema } from '../src/plugins/official/poll-assistant/outcomeConfig';
-import { getPollOutcomeConfiguration, listPollOutcomeHandoffs, savePollOutcomeConfiguration } from '../src/plugins/official/poll-assistant/outcomeStore';
-import { recoverPollOutcomes } from '../src/plugins/official/poll-assistant/outcomes';
-import { pollCreationPresetSchema } from '../src/plugins/official/poll-assistant/config';
+import { pollAssistantDatabases } from '../.cache/official-plugin-tests/poll-assistant/src/database';
+import { pollDefinitionSchema } from '../.cache/official-plugin-tests/poll-assistant/src/domain';
+import { createPoll, completePollRoundFinalization, getPollAggregate, getPollResult, resolvePollTie } from '../.cache/official-plugin-tests/poll-assistant/src/store';
+import { calculatePollResult } from '../.cache/official-plugin-tests/poll-assistant/src/resultCalculator';
+import { canonicalPollOutcomeProgram, freezePollOutcome, pollOutcomeConfigurationSchema } from '../.cache/official-plugin-tests/poll-assistant/src/outcomeConfig';
+import { getPollOutcomeConfiguration, listPollOutcomeHandoffs, savePollOutcomeConfiguration } from '../.cache/official-plugin-tests/poll-assistant/src/outcomeStore';
+import { recoverPollOutcomes } from '../.cache/official-plugin-tests/poll-assistant/src/outcomes';
+import { pollCreationPresetSchema } from '../.cache/official-plugin-tests/poll-assistant/src/config';
 import { I18nService } from '../src/platform/i18n';
-import { pollAssistantMessages } from '../src/plugins/official/poll-assistant/messages';
-import { registerPollCreateAction } from '../src/plugins/official/poll-assistant/createAction';
+import { pollAssistantMessages } from '../.cache/official-plugin-tests/poll-assistant/src/messages';
+import { registerPollCreateAction } from '../.cache/official-plugin-tests/poll-assistant/src/createAction';
 import type { PluginServiceRegistrationContext } from '../src/platform/pluginRuntime/types';
 import type { PreparedAction, WorkflowActionResult } from '../src/platform/workflows/contracts';
 import { testMessageActor } from './identityAddressTestDouble';
 import type { FlowEngine } from '../src/adminBot/flows/flowEngine';
 import type { FlowState } from '../src/adminBot/flows/flowTypes';
-import { attachPollOutcomeFlow } from '../src/plugins/official/poll-assistant/outcomeFlow';
-import { createPollCreationFlowDefinition, pollCreationPresetInitialData } from '../src/plugins/official/poll-assistant/flow';
-import type { PollCreationRecipe } from '../src/plugins/official/poll-assistant/flowStarter';
+import { attachPollOutcomeFlow } from '../.cache/official-plugin-tests/poll-assistant/src/outcomeFlow';
+import { createPollCreationFlowDefinition, pollCreationPresetInitialData } from '../.cache/official-plugin-tests/poll-assistant/src/flow';
+import type { PollCreationRecipe } from '../.cache/official-plugin-tests/poll-assistant/src/flowStarter';
 
 const roots: { path: string; registry: PluginDatabaseRegistry }[] = [];
 afterEach(async () => {
@@ -41,7 +41,7 @@ afterEach(async () => {
 const timestamp = '2026-09-12T10:00:00.000Z';
 async function fixture(policy: 'automatic' | 'requester_confirmation' = 'automatic', purpose: 'count' | 'decide' = 'count') {
   const root = await mkdtemp(path.join(os.tmpdir(), 'poll-outcomes-'));
-  const options = { rootDir: root, whatsAppAccountId: 'account', pluginId: 'official.poll-assistant', declarations: pollAssistantDatabases, packageDir: path.resolve('src/plugins/official/poll-assistant') };
+  const options = { rootDir: root, whatsAppAccountId: 'account', pluginId: 'official.poll-assistant', declarations: pollAssistantDatabases, packageDir: path.resolve('.cache/official-plugin-tests/poll-assistant/src') };
   await migratePluginDatabases(options);
   const registry = createPluginDatabaseRegistry(options);
   roots.push({ path: root, registry });

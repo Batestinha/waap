@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import ptMessages from '../../../../language-packs/pt-PT/official.community-events.json';
+import ptMessages from '../../../../.cache/official-plugin-tests/community-events/locales/pt-PT/official.community-events.json';
 import { resolveFlowStepInput } from '../../../../src/adminBot/flows/flowEngine';
 import type { FlowState } from '../../../../src/adminBot/flows/flowTypes';
 import type { TranslateFn } from '../../../../src/platform/i18n';
-import { parseEventsConfig, type EventProfile } from '../../../../src/plugins/official/community-events/config';
-import { createEventFlowDefinition, eventFlowAnswers, eventInitialFlowData, type EventFlowPrefill } from '../../../../src/plugins/official/community-events/flow';
-import { eventsMessages } from '../../../../src/plugins/official/community-events/messages';
+import { parseEventsConfig, type EventProfile } from '../../../../.cache/official-plugin-tests/community-events/src/config';
+import { createEventFlowDefinition, eventFlowAnswers, eventInitialFlowData, type EventFlowPrefill } from '../../../../.cache/official-plugin-tests/community-events/src/flow';
+import { eventsMessages } from '../../../../.cache/official-plugin-tests/community-events/src/messages';
 
 const now = () => new Date('2026-07-01T00:00:00Z');
 const original = parseEventsConfig({}).eventProfiles[0]!;

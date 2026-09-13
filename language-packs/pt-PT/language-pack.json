@@ -6,17 +6,7 @@
   "fallbackLocale": "pt",
   "namespaces": [
     "core",
-    "official.address-book-sync",
-    "official.send-group-history",
-    "official.community-permanent-member-tag",
-    "official.community-subgroups",
     "official.doas",
-    "official.community-events",
-    "official.geocoder",
-    "official.piwigo-gallery",
-    "official.poll-assistant",
-    "official.nl-assistant",
-    "official.weather",
-    "official.workspace-connector"
+    "official.nl-assistant"
   ]
 }

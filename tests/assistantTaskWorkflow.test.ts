@@ -7,8 +7,8 @@ import type { AssistantModelTurn } from '../src/platform/nlAssistant/assistant';
 import { matchAssistantTask, runConfirmedAssistant } from '../src/plugins/official/nl-assistant/taskWorkflow';
 import { testMessageActor } from './identityAddressTestDouble';
 import { previewAssistantFlow } from '../src/adminBot/flows/assistantFlowPreview';
-import { createPollCreationFlowDefinition } from '../src/plugins/official/poll-assistant/flow';
-import { pollAssistantMessages } from '../src/plugins/official/poll-assistant/messages';
+import { createPollCreationFlowDefinition } from '../.cache/official-plugin-tests/poll-assistant/src/flow';
+import { pollAssistantMessages } from '../.cache/official-plugin-tests/poll-assistant/src/messages';
 import type { WorkflowNode } from '../src/platform/workflows/contracts';
 
 const specification = { summary: 'Collect crashpad counts for Saturday.', steps: [

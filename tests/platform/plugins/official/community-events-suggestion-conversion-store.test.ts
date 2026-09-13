@@ -9,11 +9,11 @@ import {
 } from '../../../../src/platform/pluginRuntime/runtime/pluginDatabase';
 import {
   eventsDatabase
-} from '../../../../src/plugins/official/community-events/store';
+} from '../../../../.cache/official-plugin-tests/community-events/src/store';
 import {
   eventsDatabases,
   EVENTS_PLUGIN_ID
-} from '../../../../src/plugins/official/community-events/manifest';
+} from '../../../../.cache/official-plugin-tests/community-events/src/manifest';
 import {
   bindEventSuggestionCreatorIdentity,
   claimEventSuggestionConversion,
@@ -26,7 +26,7 @@ import {
   observeEventSuggestionConversion,
   releaseEventSuggestionConversionClaim,
   releaseExpiredEventSuggestionConversionClaims
-} from '../../../../src/plugins/official/community-events/suggestionConversionStore';
+} from '../../../../.cache/official-plugin-tests/community-events/src/suggestionConversionStore';
 
 describe('official.community-events suggestion conversion store', () => {
   let rootDir: string;
@@ -42,7 +42,7 @@ describe('official.community-events suggestion conversion store', () => {
     };
     await migratePluginDatabases({
       ...options,
-      packageDir: path.resolve('src/plugins/official/community-events')
+      packageDir: path.resolve('.cache/official-plugin-tests/community-events/src')
     });
     registry = createPluginDatabaseRegistry(options);
   });

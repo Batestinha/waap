@@ -19,7 +19,7 @@ import {
 import {
   PIWIGO_GALLERY_UPLOAD_ONLY_BOUNDARY_SHA256,
   piwigoGalleryUploadOnlyBoundary
-} from '../src/plugins/official/piwigo-gallery/uploadOnlyBoundary';
+} from '../.cache/official-plugin-tests/piwigo-gallery/src/uploadOnlyBoundary';
 
 const directories: string[] = [];
 const SOURCE_COMMIT = 'a'.repeat(40);

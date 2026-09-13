@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { parseEventsConfig } from '../../../../src/plugins/official/community-events/config';
-import { renderEventTemplate } from '../../../../src/plugins/official/community-events/flow';
+import { parseEventsConfig } from '../../../../.cache/official-plugin-tests/community-events/src/config';
+import { renderEventTemplate } from '../../../../.cache/official-plugin-tests/community-events/src/flow';
 import { eventTemplatePreviewValues, renderEventsTemplatePreview } from '../../../../src/platform/operatorConsole/client/src/builders/eventsTemplatePreview';
-import { eventDateTemplateTokens } from '../../../../src/plugins/official/community-events/templateDates';
+import { eventDateTemplateTokens } from '../../../../.cache/official-plugin-tests/community-events/src/templateDates';
 
 describe('Community Events date previews', () => {
   const profile = parseEventsConfig({}).eventProfiles[0]!;
