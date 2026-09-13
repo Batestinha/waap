@@ -87,6 +87,7 @@ COPY docs ./docs
 COPY language-packs ./language-packs
 COPY scripts ./scripts
 COPY src ./src
+COPY --chmod=0644 src/platform/integrations/piwigoGalleryCallback/contracts/upload-only-boundary.v1.json ./src/platform/integrations/piwigoGalleryCallback/contracts/upload-only-boundary.v1.json
 COPY --from=whatsmeow-daemon /out/wabp-whatsmeow-daemon /usr/local/bin/wabp-whatsmeow-daemon
 COPY --from=whatsmeow-daemon /out/wabp-lifecycle-broker /usr/local/bin/wabp-lifecycle-broker
 

@@ -38,7 +38,7 @@ async function fixture() {
     sourceRoot,
     'src/platform/integrations/piwigoGalleryCallback/contracts/upload-only-boundary.v1.json'
   ));
-  await writeFile(path.join(runtimeBoundaryDir, 'upload-only-boundary.v1.json'), galleryBoundaryBytes);
+  await writeFile(path.join(runtimeBoundaryDir, 'upload-only-boundary.v1.json'), galleryBoundaryBytes, { mode: 0o644 });
 
   const windows = process.platform === 'win32';
   const git = path.join(bin, windows ? 'git.cmd' : 'git');
