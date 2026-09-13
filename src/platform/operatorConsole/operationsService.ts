@@ -91,9 +91,7 @@ import {
   ChatArchiveService,
   LocalChatArchiveMediaStore,
   isSafeInlineArchiveMediaMimeType,
-  isChatArchiveExportTooLargeError,
   normalizedArchiveMediaMimeType,
-  type ChatArchiveExportCoverage,
   type ChatArchivePolicy,
   type ChatArchiveExportFormat
 } from '../chatArchive';
@@ -127,12 +125,6 @@ import {
   parseNativeControlValue
 } from '../whatsappControls/nativeControls';
 import { createPluginDatabaseRegistry } from '../pluginRuntime/runtime/pluginDatabase';
-import {
-  SEND_GROUP_HISTORY_EXPORT_FORMATS,
-  parseSendGroupHistoryConfig
-} from '../../plugins/official/send-group-history/config';
-import { normalizeSendGroupHistoryDocumentSet } from '../../plugins/official/send-group-history/delivery';
-import { sendableGroupHistoryMessageCount } from '../../plugins/official/send-group-history/systemMessages';
 import { migrateOfficialPluginIds } from '../pluginRuntime/manager/officialPluginIdMigration';
 import { OUTBOUND_DOCUMENT_MAX_BYTES } from '../transport/transportFileLoader';
 import {
@@ -155,9 +147,6 @@ const REQUIRED_OPERATOR_CONSOLE_TABLES = [
   'WaMessageSearchDocument',
   'WaMessageMedia'
 ] as const;
-
-const SEND_GROUP_HISTORY_PLUGIN_ID = 'official.send-group-history';
-const SEND_GROUP_HISTORY_DAY_MS = 24 * 60 * 60 * 1000;
 
 const optionalRuntimeBindingIdSchema = z.preprocess(firstQueryValue, z.string().trim().min(1).optional())
   .transform((value) => value || undefined);
@@ -261,16 +250,6 @@ const chatArchiveMediaParamsSchema = z.object({
   mediaId: z.string().trim().min(1),
   runtimeBindingId: requiredRuntimeBindingIdSchema,
   disposition: z.preprocess(firstQueryValue, z.enum(['inline', 'attachment']).optional()).optional()
-}).strict();
-const sendGroupHistoryScopeParamsSchema = z.object({
-  scopeId: z.string().trim().min(1)
-});
-const sendGroupHistoryScopeContextSchema = sendGroupHistoryScopeParamsSchema.merge(selectedRuntimeSchema);
-const sendGroupHistoryPreflightInputSchema = sendGroupHistoryScopeContextSchema.extend({
-  chatId: groupChatIdSchema,
-  formats: z.array(z.enum(SEND_GROUP_HISTORY_EXPORT_FORMATS)).min(1)
-    .transform((formats) => [...new Set(formats)]),
-  historyDays: z.number().int().positive().max(3650).nullable()
 }).strict();
 
 type ChatArchiveBrowseInput = z.infer<typeof chatArchiveBrowseInputSchema>;
@@ -1383,35 +1362,12 @@ export class OperatorConsoleOperationsService {
     const context = await this.resolveRuntimeContext(input);
     const result = await this.pluginStore.enable(input.pluginId, input.scopeId, context);
     const configurationEffect = await this.runPluginConfigurationAction(context.runtimeBindingId, input.pluginId);
-    if (configurationEffect !== undefined) return { ...result, configurationEffect };
-    if (input.pluginId !== SEND_GROUP_HISTORY_PLUGIN_ID) {
-      return result;
-    }
-
-    const manager = await this.pluginStore.createPluginManager(context);
-    const config = parseSendGroupHistoryConfig((await manager.resolveConfig(input.pluginId, input.scopeId)).config);
-    if (!config.ensureArchivePolicy) {
-      return {
-        ...result,
-        archiveHistoryPreparation: await this.sendGroupHistoryPreparationState({
-          runtimeBindingId: context.runtimeBindingId,
-          scopeId: input.scopeId
-        })
-      };
-    }
-
-    const archivePolicy = await this.ensureSendGroupHistoryPolicy({
-      runtimeBindingId: context.runtimeBindingId,
-      scopeId: input.scopeId
-    });
-    return {
-      ...result,
-      archivePolicy,
-      archiveHistoryPreparation: await this.sendGroupHistoryPreparationState({
-        runtimeBindingId: context.runtimeBindingId,
-        scopeId: input.scopeId
-      })
-    };
+    const loaded = await this.pluginStore.consolePlugin(input.pluginId, context);
+    const operationId = loaded?.source.plugin.manifest.configuration?.scopeEnabledOperationId;
+    const scopeEnabledResult = loaded && operationId ? await this.invokeLoadedPluginConsoleOperation(loaded, context,
+      operationId, { scopeId: input.scopeId, runtimeBindingId: context.runtimeBindingId }, 'operator') : undefined;
+    return { ...result, ...(configurationEffect !== undefined ? { configurationEffect } : {}),
+      ...(scopeEnabledResult !== undefined ? { scopeEnabledResult } : {}) };
   }
 
   async disablePluginScope(input: { pluginId: string; scopeId: string; runtimeBindingId?: string | undefined }) {
@@ -1935,7 +1891,7 @@ export class OperatorConsoleOperationsService {
         return { text: await (await this.pluginStore.createPluginManager(context)).status(input.pluginId, input.scopeId) };
       }
       case 'official.send-group-history.ensureArchivePolicy':
-        return this.ensureSendGroupHistoryPolicy(sendGroupHistoryScopeContextSchema.parse(body ?? {}));
+        return this.ensureSendGroupHistoryPolicy(body ?? {});
       case 'plugin.verify':
         return this.verifyPlugin(actionSchemas.pluginId.parse(body));
       case 'plugin.trust':
@@ -2140,101 +2096,6 @@ export class OperatorConsoleOperationsService {
     if (!scope) {
       throw httpError(404, `Unknown scope: ${scopeId}`);
     }
-  }
-
-  private async scopeLineageIds(context: SelectedRuntimeContext, scopeId: string): Promise<string[]> {
-    const lineage: string[] = [];
-    const visited = new Set<string>();
-    let currentScopeId: string | null = scopeId;
-
-    while (currentScopeId) {
-      if (visited.has(currentScopeId)) {
-        throw httpError(409, `Scope tree cycle detected at ${currentScopeId}`);
-      }
-      visited.add(currentScopeId);
-      const scope: { id: string; parentScopeId: string | null } | null = await this.db.scope.findFirst({
-        where: { id: currentScopeId, whatsAppAccountId: context.whatsAppAccountId },
-        select: { id: true, parentScopeId: true }
-      });
-      if (!scope) {
-        throw httpError(404, `Unknown scope: ${currentScopeId}`);
-      }
-      lineage.unshift(scope.id);
-      currentScopeId = scope.parentScopeId;
-    }
-
-    return lineage;
-  }
-
-  private async scopeDescendantIds(context: SelectedRuntimeContext, scopeId: string): Promise<string[]> {
-    await this.assertScopeForRuntime(context, scopeId);
-    const result = [scopeId];
-    let frontier = [scopeId];
-    while (frontier.length > 0) {
-      const children = await this.db.scope.findMany({
-        where: {
-          whatsAppAccountId: context.whatsAppAccountId,
-          parentScopeId: { in: frontier }
-        },
-        select: { id: true }
-      });
-      frontier = children.map((scope) => scope.id);
-      result.push(...frontier);
-    }
-    return uniqueStrings(result);
-  }
-
-  private async sendGroupHistoryGroups(context: SelectedRuntimeContext, scopeIds: string[]) {
-    const communityGroups = await this.db.groupRegistry.findMany({
-      where: {
-        runtimeBindingId: context.runtimeBindingId,
-        enrollmentStatus: EnrollmentStatus.ENROLLED,
-        communityPolicy: {
-          is: {
-            enabled: true
-          }
-        },
-        scopes: {
-          some: {
-            scopeId: { in: scopeIds },
-            directlyAttached: true
-          }
-        }
-      },
-      select: { chatId: true }
-    });
-    const communityChatIds = communityGroups.map((group) => group.chatId);
-    return this.db.groupRegistry.findMany({
-      where: {
-        runtimeBindingId: context.runtimeBindingId,
-        enrollmentStatus: EnrollmentStatus.ENROLLED,
-        OR: [
-          { scopes: { some: { scopeId: { in: scopeIds } } } },
-          ...(communityChatIds.length > 0
-            ? [{ communityMetadata: { is: { linkedParentChatId: { in: communityChatIds } } } }]
-            : [])
-        ]
-      },
-      include: {
-        communityMetadata: true,
-        scopes: {
-          orderBy: { id: 'asc' },
-          include: {
-            scope: {
-              select: {
-                id: true,
-                name: true,
-                kind: true
-              }
-            }
-          }
-        }
-      },
-      orderBy: [
-        { displayName: 'asc' },
-        { chatId: 'asc' }
-      ]
-    });
   }
 
   private groupManagerForBinding(binding: GroupBindingOption): GroupManager {
@@ -2912,12 +2773,30 @@ export class OperatorConsoleOperationsService {
     const runtime = await this.resolveRuntimeContext(selectedRuntimeSchema.parse(selection ?? {}));
     const loaded = await this.pluginStore.consolePlugin(pluginId, runtime);
     if (!loaded) throw httpError(404, 'The requested plugin is not installed for this console.');
+    return this.invokeLoadedPluginConsoleOperation(loaded, runtime, `${pluginId}.${name}`, payload, authorization);
+  }
+
+  private async invokeLoadedPluginConsoleOperation(
+    loaded: NonNullable<Awaited<ReturnType<PluginStoreService['consolePlugin']>>>, runtime: SelectedRuntimeContext,
+    operationId: string, payload: unknown, authorization: PluginConsoleOperationDeclaration['authorization']
+  ): Promise<unknown> {
     const config = this.configForRuntime(runtime);
     return executePluginConsoleOperation({ plugin: loaded.source.plugin,
-      operationId: `${pluginId}.${name}`, authorization, payload,
+      operationId, authorization, payload,
       createContext: async declaration => createPluginConsoleContext({
         db: this.db, manifest: loaded.source.plugin.manifest, declaration, runtime,
         databaseRoot: config.PLUGIN_DATABASE_DIR, publicOrigin: this.operatorConsolePublicOrigin(), manager: loaded.manager,
+        archive: {
+          status: () => this.databaseStatus(),
+          readPolicy: () => this.runtimeConfigForRuntime(runtime).chatArchivePolicy(config),
+          setPolicy: policy => this.runtimeConfigForRuntime(runtime).setChatArchivePolicy(policy),
+          archive: {
+            listChats: input => this.chatArchiveForRuntime(runtime).listChats(input),
+            summarizeMessageTypes: input => this.chatArchiveForRuntime(runtime).summarizeMessageTypes(input)
+          },
+          exporter: { exportChatSet: input => new ChatArchiveExportService(
+            this.chatArchiveForRuntime(runtime), this.chatArchiveAccessForRuntime(runtime)).exportChatSet(input) }
+        },
         localeFor: async scopeId => {
           const i18n = new I18nService({ db: this.db, whatsAppAccountId: runtime.whatsAppAccountId });
           await i18n.loadInstalledLanguagePacks();
@@ -2997,258 +2876,15 @@ export class OperatorConsoleOperationsService {
   }
 
   async sendGroupHistoryPreparationState(input: unknown = {}) {
-    const parsed = sendGroupHistoryScopeContextSchema.parse(input ?? {});
-    const context = await this.resolveRuntimeContext(parsed);
-    const database = await this.databaseStatus();
-    if (!database.ok) {
-      return {
-        pluginId: SEND_GROUP_HISTORY_PLUGIN_ID,
-        scopeId: parsed.scopeId,
-        enabled: false,
-        ensureArchivePolicy: true,
-        archivePolicy: { active: false, source: 'database-unavailable' },
-        maxDocumentBytes: OUTBOUND_DOCUMENT_MAX_BYTES,
-        groups: [],
-        warnings: ['Archive database is unavailable.'],
-        database
-      };
-    }
-
-    const manager = await this.pluginStore.createPluginManager(context);
-    const config = parseSendGroupHistoryConfig(
-      (await manager.resolveConfig(SEND_GROUP_HISTORY_PLUGIN_ID, parsed.scopeId)).config
-    );
-    const runtimeConfig = this.runtimeConfigForRuntime(context);
-    const policy = await runtimeConfig.chatArchivePolicy(this.configForRuntime(context));
-    const lineageScopeIds = await this.scopeLineageIds(context, parsed.scopeId);
-    const targetScopeIds = await this.scopeDescendantIds(context, parsed.scopeId);
-    const policyStatus = archivePolicyStatus(policy, lineageScopeIds);
-    const groups = await this.sendGroupHistoryGroups(context, targetScopeIds);
-    const archive = this.chatArchiveForRuntime(context);
-    const archiveSummaries = new Map((await archive.listChats({
-      chatIds: groups.map((group) => group.chatId)
-    })).map((summary) => [summary.chatId, summary]));
-    const historySince = sendGroupHistorySince(config.historyDays);
-
-    const groupRows = [];
-    for (const group of groups) {
-      const archiveSummary = archiveSummaries.get(group.chatId);
-      const archivedMessageCount = archiveSummary?.archivedMessageCount ?? 0;
-      const deliverySummary = archivedMessageCount > 0
-        ? await archive.summarizeMessageTypes({
-          chatId: group.chatId,
-          ...(historySince ? { since: historySince } : {}),
-          includeExpired: false
-        })
-        : {
-            messageCount: 0,
-            messageTypeCounts: {},
-            placeholderMessageTypeCounts: {}
-          };
-      const deliveryMessageCount = sendableGroupHistoryMessageCount(deliverySummary);
-
-      groupRows.push({
-        chatId: group.chatId,
-        displayName: group.displayName,
-        groupId: group.id,
-        scopes: group.scopes.map((link) => ({
-          id: link.scope.id,
-          name: link.scope.name,
-          kind: link.scope.kind
-        })),
-        inheritedFromCommunity: Boolean(
-          group.communityMetadata?.linkedParentChatId &&
-          group.communityMetadata.linkedParentChatId !== group.chatId
-        ),
-        archivedMessageCount,
-        deliveryMessageCount,
-        deliveryMessageTypeCounts: deliverySummary.messageTypeCounts,
-        deliveryPlaceholderMessageTypeCounts: deliverySummary.placeholderMessageTypeCounts,
-        firstMessageAt: archiveSummary?.firstMessageAt ?? null,
-        lastMessageAt: archiveSummary?.lastMessageAt ?? null,
-        empty: deliveryMessageCount === 0
-      });
-    }
-
-    return {
-      pluginId: SEND_GROUP_HISTORY_PLUGIN_ID,
-      scopeId: parsed.scopeId,
-      enabled: await manager.isEnabled(SEND_GROUP_HISTORY_PLUGIN_ID, parsed.scopeId),
-      ensureArchivePolicy: config.ensureArchivePolicy,
-      formats: config.formats,
-      historyDays: config.historyDays,
-      historySince: historySince?.toISOString() ?? null,
-      maxDocumentBytes: OUTBOUND_DOCUMENT_MAX_BYTES,
-      archivePolicy: policyStatus,
-      groups: groupRows,
-      warnings: archiveHistoryPreparationWarnings(policyStatus.active === true, groupRows),
-      database
-    };
+    return this.invokePluginConsoleOperation('official.send-group-history', 'sendGroupHistoryPreparationState', input);
   }
 
   async sendGroupHistoryExportPreflight(input: unknown = {}) {
-    const parsed = sendGroupHistoryPreflightInputSchema.parse(input ?? {});
-    const context = await this.resolveRuntimeContext(parsed);
-    const database = await this.databaseStatus();
-    if (!database.ok) {
-      throw httpError(503, 'Archive database is unavailable.');
-    }
-
-    const targetScopeIds = await this.scopeDescendantIds(context, parsed.scopeId);
-    const group = (await this.sendGroupHistoryGroups(context, targetScopeIds))
-      .find((candidate) => candidate.chatId === parsed.chatId);
-    if (!group) {
-      throw httpError(404, `Managed group ${parsed.chatId} is not covered by scope ${parsed.scopeId}.`);
-    }
-
-    const historySince = sendGroupHistorySince(parsed.historyDays);
-    const exporter = new ChatArchiveExportService(
-      this.chatArchiveForRuntime(context),
-      this.chatArchiveAccessForRuntime(context)
-    );
-    const results = [];
-    for (const format of parsed.formats) {
-      try {
-        const documentSet = normalizeSendGroupHistoryDocumentSet(
-          format,
-          await exporter.exportChatSet({
-            actorWid: this.operatorConsoleActorWid,
-            chatId: parsed.chatId,
-            format,
-            ...(historySince ? { since: historySince } : {}),
-            maxBytes: OUTBOUND_DOCUMENT_MAX_BYTES,
-            overflowStrategy: 'truncate_oldest',
-            skipAuthorization: true
-          })
-        );
-        const aggregateBytes = documentSet.documents.reduce((sum, document) => sum + document.buffer.length, 0);
-        const largestDocumentBytes = documentSet.documents.reduce(
-          (largest, document) => Math.max(largest, document.buffer.length),
-          0
-        );
-        const oversizedDocument = documentSet.documents.find(
-          (document) => document.buffer.length > OUTBOUND_DOCUMENT_MAX_BYTES
-        );
-        if (oversizedDocument) {
-          results.push({
-            status: 'too_large',
-            reason: 'archive-document-too-large',
-            phase: 'preflight',
-            format: documentSet.format,
-            filename: oversizedDocument.filename,
-            sizeBytes: largestDocumentBytes,
-            aggregateBytes,
-            largestDocumentBytes,
-            documentCount: documentSet.documents.length,
-            maxBytes: OUTBOUND_DOCUMENT_MAX_BYTES,
-            messageCount: documentSet.messageCount
-          });
-          continue;
-        }
-        const firstDocument = documentSet.documents[0];
-        const coverage = documentSet.coverage ?? firstDocument?.coverage;
-        results.push({
-          status: 'ready',
-          format: documentSet.format,
-          filename: documentSet.documents.length === 1 ? firstDocument?.filename ?? null : null,
-          sizeBytes: largestDocumentBytes,
-          aggregateBytes,
-          largestDocumentBytes,
-          documentCount: documentSet.documents.length,
-          maxBytes: OUTBOUND_DOCUMENT_MAX_BYTES,
-          messageCount: documentSet.messageCount,
-          ...(coverage ? { coverage: sendGroupHistoryCoverageResult(coverage) } : {})
-        });
-      } catch (error) {
-        if (isChatArchiveExportTooLargeError(error)) {
-          results.push({
-            status: 'too_large',
-            reason: 'archive-document-too-large',
-            phase: 'preflight',
-            format: error.format,
-            filename: error.filename,
-            sizeBytes: error.sizeBytes,
-            aggregateBytes: null,
-            largestDocumentBytes: error.sizeBytes,
-            documentCount: null,
-            maxBytes: error.maxBytes,
-            messageCount: error.messageCount
-          });
-          continue;
-        }
-        results.push({
-          status: 'failed',
-          phase: 'export',
-          format,
-          filename: null,
-          sizeBytes: null,
-          aggregateBytes: null,
-          largestDocumentBytes: null,
-          documentCount: null,
-          maxBytes: OUTBOUND_DOCUMENT_MAX_BYTES,
-          messageCount: null,
-          reason: errorMessageText(error)
-        });
-      }
-    }
-
-    return {
-      pluginId: SEND_GROUP_HISTORY_PLUGIN_ID,
-      scopeId: parsed.scopeId,
-      chatId: parsed.chatId,
-      displayName: group.displayName,
-      historyDays: parsed.historyDays,
-      historySince: historySince?.toISOString() ?? null,
-      maxDocumentBytes: OUTBOUND_DOCUMENT_MAX_BYTES,
-      results
-    };
+    return this.invokePluginConsoleOperation('official.send-group-history', 'sendGroupHistoryExportPreflight', input);
   }
 
   async ensureSendGroupHistoryPolicy(input: unknown = {}) {
-    const parsed = sendGroupHistoryScopeContextSchema.parse(input ?? {});
-    const context = await this.resolveRuntimeContext(parsed);
-    await this.assertScopeForRuntime(context, parsed.scopeId);
-    const runtimeConfig = this.runtimeConfigForRuntime(context);
-    const current = await runtimeConfig.chatArchivePolicy(this.configForRuntime(context));
-    const lineageScopeIds = await this.scopeLineageIds(context, parsed.scopeId);
-    const currentStatus = archivePolicyStatus(current, lineageScopeIds);
-
-    if (current.archiveAllManagedGroups !== false || currentStatus.active) {
-      return {
-        changed: false,
-        restartRequirement: 'no restart',
-        archivePolicy: currentStatus,
-        policy: current
-      };
-    }
-
-    const next: ChatArchivePolicy = {
-      ...current,
-      scopeIds: uniqueStrings([...(current.scopeIds ?? []), parsed.scopeId].map((scopeId) => scopeId.trim()).filter(Boolean))
-    };
-    const policy = await runtimeConfig.setChatArchivePolicy(next);
-    const archivePolicy = archivePolicyStatus(policy, lineageScopeIds);
-    await new PrismaAuditLogger(this.db).record({
-      scopeId: parsed.scopeId,
-      action: 'send-group-history.policy-ensured',
-      targetJson: {
-        pluginId: SEND_GROUP_HISTORY_PLUGIN_ID,
-        scopeId: parsed.scopeId,
-        runtimeBindingId: context.runtimeBindingId
-      },
-      metadataJson: {
-        source: 'operator-console',
-        previousScopeIds: current.scopeIds ?? [],
-        nextScopeIds: policy.scopeIds ?? []
-      }
-    });
-
-    return {
-      changed: true,
-      restartRequirement: 'no restart',
-      archivePolicy,
-      policy
-    };
+    return this.invokePluginConsoleOperation('official.send-group-history', 'ensureSendGroupHistoryPolicy', input);
   }
 
   private operatorConsolePublicOrigin(): string {
@@ -3886,72 +3522,6 @@ function historyCandidateSortOrder(candidate: ArchiveHistoryCandidate): number {
     default:
       return 4;
   }
-}
-
-function archivePolicyStatus(policy: ChatArchivePolicy, scopeLineageIds: string[]): Record<string, unknown> {
-  if (policy.archiveAllManagedGroups !== false) {
-    return {
-      active: true,
-      source: 'archiveAllManagedGroups',
-      retentionDays: policy.retentionDays ?? null,
-      configuredScopeIds: policy.scopeIds ?? [],
-      matchedScopeIds: []
-    };
-  }
-  const configuredScopeIds = uniqueStrings((policy.scopeIds ?? []).map((scopeId) => scopeId.trim()).filter(Boolean));
-  const matchedScopeIds = scopeLineageIds.filter((scopeId) => configuredScopeIds.includes(scopeId));
-  return {
-    active: matchedScopeIds.length > 0,
-    source: matchedScopeIds.length > 0 ? 'scopeIds' : 'inactive',
-    retentionDays: policy.retentionDays ?? null,
-    configuredScopeIds,
-    matchedScopeIds
-  };
-}
-
-function sendGroupHistorySince(historyDays: number | null): Date | undefined {
-  return historyDays ? new Date(Date.now() - historyDays * SEND_GROUP_HISTORY_DAY_MS) : undefined;
-}
-
-function sendGroupHistoryCoverageResult(coverage: ChatArchiveExportCoverage) {
-  return {
-    completeness: coverage.completeness,
-    totalMessageCount: coverage.totalMessageCount,
-    includedMessageCount: coverage.includedMessageCount,
-    omittedMessageCount: coverage.omittedMessageCount,
-    includedRange: coverage.includedRange ? {
-      firstMessageAt: coverage.includedRange.firstMessageAt.toISOString(),
-      lastMessageAt: coverage.includedRange.lastMessageAt.toISOString()
-    } : null,
-    omittedRange: coverage.omittedRange ? {
-      firstMessageAt: coverage.omittedRange.firstMessageAt.toISOString(),
-      lastMessageAt: coverage.omittedRange.lastMessageAt.toISOString()
-    } : null,
-    overflowStrategy: coverage.overflowStrategy
-  };
-}
-
-function archiveHistoryPreparationWarnings(
-  archivePolicyActive: boolean,
-  groups: Array<{
-    empty: boolean;
-    exportError?: string | undefined;
-  }>
-): string[] {
-  const warnings: string[] = [];
-  if (!archivePolicyActive) {
-    warnings.push('Archive policy is inactive for this scope.');
-  }
-  if (groups.length === 0) {
-    warnings.push('No enrolled managed groups resolve to this scope.');
-  }
-  if (groups.some((group) => group.empty)) {
-    warnings.push('One or more groups have no retained archive messages.');
-  }
-  if (groups.some((group) => group.exportError)) {
-    warnings.push('One or more PDF export estimates could not be generated.');
-  }
-  return warnings;
 }
 
 function isPathInside(root: string, candidate: string): boolean {

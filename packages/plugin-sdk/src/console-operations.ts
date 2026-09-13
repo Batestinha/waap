@@ -1,6 +1,8 @@
 import { z } from 'zod';
 import type { ScopeClock } from './clock';
 import type { PluginDatabaseRegistry } from './database';
+import type { ChatArchivePolicy } from './archive-policy';
+import type { ChatArchiveExportDocumentSet, PluginChatArchiveExportInput } from './chat-archive';
 import { PLUGIN_EXTERNAL_ACTION_ID_PATTERN } from './external-actions';
 
 export const pluginConsoleOperationDeclarationSchema = z.object({
@@ -43,6 +45,32 @@ export interface PluginConsoleConfigSnapshot {
   updatedAt: Date;
 }
 
+export interface PluginConsoleArchivedGroup {
+  chatId: string;
+  displayName: string;
+  groupId: string;
+  scopes: Array<{ id: string; name: string; kind: string }>;
+  inheritedFromCommunity: boolean;
+  archivedMessageCount: number;
+  firstMessageAt: Date | null;
+  lastMessageAt: Date | null;
+  deliverySummary: {
+    messageCount: number;
+    messageTypeCounts: Record<string, number>;
+    placeholderMessageTypeCounts: Record<string, number>;
+  };
+}
+
+/** Available only through authenticated operator routes; never through a resource token. */
+export interface PluginConsoleArchive {
+  status(): Promise<{ ok: boolean; connected?: boolean | undefined; migrated?: boolean | undefined; reason?: string | undefined; message?: string | undefined; missingTables?: string[] | undefined }>;
+  policy(): Promise<ChatArchivePolicy>;
+  ensureScopeCapture(scopeId: string): Promise<{ changed: boolean; previous: ChatArchivePolicy; policy: ChatArchivePolicy }>;
+  groups(scopeId: string, since?: Date): Promise<PluginConsoleArchivedGroup[]>;
+  group(scopeId: string, chatId: string): Promise<{ chatId: string; displayName: string } | undefined>;
+  exportChatSet(input: Omit<PluginChatArchiveExportInput, 'actorWid' | 'skipAuthorization'>): Promise<ChatArchiveExportDocumentSet>;
+}
+
 /** Server-side capabilities, bound by the host to one account, plugin and invocation. */
 export interface PluginConsoleContext {
   readonly pluginId: string;
@@ -54,7 +82,13 @@ export interface PluginConsoleContext {
   localeFor(scopeId: string): Promise<string>;
   clockFor(scopeId: string): Promise<ScopeClock>;
   openDatabases(): PluginDatabaseRegistry;
+  scopes: {
+    lineage(scopeId: string): Promise<string[]>;
+    descendants(scopeId: string): Promise<string[]>;
+  };
+  archive?: PluginConsoleArchive | undefined;
   configuration: {
+    enabled(scopeId: string): Promise<boolean>;
     resolve(scopeId: string): Promise<Record<string, unknown>>;
     read(scopeId: string): Promise<PluginConsoleConfigSnapshot | null>;
     configure(scopeId: string, config: unknown): Promise<void>;

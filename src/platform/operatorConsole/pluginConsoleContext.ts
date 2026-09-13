@@ -6,6 +6,8 @@ import type { PluginDatabaseRegistry } from '../../../packages/plugin-sdk/src/da
 import { createPluginDatabaseRegistry, pluginDatabaseDirectory } from '../pluginRuntime/runtime/pluginDatabase';
 import { ScopeClockService, bindScopeClockDefaults, preserveStoredScopeClockDefaults } from '../governance/scopes/scopeClock';
 import { PluginConsoleGroupDirectory } from './pluginConsoleGroupDirectory';
+import { PluginConsoleScopeDirectory } from './pluginConsoleScopeDirectory';
+import { createPluginConsoleArchive, type PluginConsoleArchiveDependencies } from './pluginConsoleArchive';
 
 export function createPluginConsoleContext(input: {
   db: PrismaClient;
@@ -14,7 +16,8 @@ export function createPluginConsoleContext(input: {
   runtime: { runtimeBindingId: string; whatsAppAccountId: string };
   databaseRoot: string;
   publicOrigin: string;
-  manager: Pick<PluginManager, 'resolveConfig' | 'configure'>;
+  manager: Pick<PluginManager, 'resolveConfig' | 'configure' | 'isEnabled'>;
+  archive?: PluginConsoleArchiveDependencies | undefined;
   localeFor(scopeId: string): Promise<string>;
   executeRuntimeAction: PluginConsoleContext['executeRuntimeAction'];
   actorWid(): string;
@@ -22,6 +25,8 @@ export function createPluginConsoleContext(input: {
   audit: PluginConsoleContext['audit'];
 }): { context: PluginConsoleContext; close(): void } {
   const registries: PluginDatabaseRegistry[] = [];
+  const scopes = new PluginConsoleScopeDirectory(input.db, input.runtime.whatsAppAccountId);
+  const groups = new PluginConsoleGroupDirectory(input.db, input.runtime);
   const clock = new ScopeClockService(input.db, input.runtime.whatsAppAccountId);
   const assertScope = async (scopeId: string) => {
     const scope = await input.db.scope.findFirst({ where: { id: scopeId, whatsAppAccountId: input.runtime.whatsAppAccountId }, select: { id: true } });
@@ -45,6 +50,9 @@ export function createPluginConsoleContext(input: {
     whatsAppAccountId: input.runtime.whatsAppAccountId,
     publicOrigin: input.publicOrigin,
     dataDirectory: pluginDatabaseDirectory(input.databaseRoot, input.runtime.whatsAppAccountId, input.manifest.pluginId),
+    scopes,
+    ...(input.archive ? { archive: createPluginConsoleArchive({ ...input.archive,
+      assertOperator, assertMutation, actorWid: input.actorWid, scopes, groups }) } : {}),
     assertScope,
     localeFor: async scopeId => { await assertScope(scopeId); return input.localeFor(scopeId); },
     clockFor: async scopeId => { await assertScope(scopeId); return clock.clockFor(scopeId); },
@@ -56,6 +64,7 @@ export function createPluginConsoleContext(input: {
       return registry;
     },
     configuration: {
+      enabled: async scopeId => { await assertScope(scopeId); return input.manager.isEnabled(input.manifest.pluginId, scopeId); },
       read,
       resolve: async scopeId => {
         await assertScope(scopeId);
@@ -79,7 +88,7 @@ export function createPluginConsoleContext(input: {
           data: { configJson: preserved as Prisma.InputJsonObject } });
       }
     },
-    groups: new PluginConsoleGroupDirectory(input.db, input.runtime),
+    groups,
     async executeRuntimeAction(actionId, payload, options) {
       assertOperator();
       const action = input.manifest.externalActions?.find(candidate => candidate.actionId === actionId);

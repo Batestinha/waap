@@ -6,6 +6,7 @@ const configPath = z.string().regex(/^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*$/);
 /** Declarative configuration effects; these never grant a permission to a principal. */
 export const pluginConfigurationMetadataSchema = z.object({
   changedActionId: z.string().min(1).optional(),
+  scopeEnabledOperationId: z.string().min(1).optional(),
   permissionDeclarations: z.array(z.object({
     arrayPath: configPath,
     prefix: z.string().regex(/^[a-z][a-z0-9.-]*\.$/),
@@ -16,15 +17,23 @@ export const pluginConfigurationMetadataSchema = z.object({
 export type PluginConfigurationMetadata = z.infer<typeof pluginConfigurationMetadataSchema>;
 
 export function validatePluginConfigurationMetadata(
-  manifest: Pick<PluginManifest, 'pluginId' | 'configuration' | 'externalActions'>
+  manifest: Pick<PluginManifest, 'pluginId' | 'configuration' | 'externalActions' | 'consoleOperations'>
 ): void {
   if (!manifest.configuration) return;
   const metadata = pluginConfigurationMetadataSchema.parse(manifest.configuration);
-  if (!metadata.changedActionId) return;
-  const declaration = manifest.externalActions?.find(action => action.actionId === metadata.changedActionId);
-  if (!metadata.changedActionId.startsWith(`${manifest.pluginId}.`) ||
-    !declaration || declaration.access !== 'mutation' || declaration.scope !== 'account') {
-    throw new Error('Configuration changes require an owned, declared account mutation action.');
+  if (metadata.changedActionId) {
+    const declaration = manifest.externalActions?.find(action => action.actionId === metadata.changedActionId);
+    if (!metadata.changedActionId.startsWith(`${manifest.pluginId}.`) ||
+      !declaration || declaration.access !== 'mutation' || declaration.scope !== 'account') {
+      throw new Error('Configuration changes require an owned, declared account mutation action.');
+    }
+  }
+  if (metadata.scopeEnabledOperationId) {
+    const declaration = manifest.consoleOperations?.find(operation => operation.operationId === metadata.scopeEnabledOperationId);
+    if (!metadata.scopeEnabledOperationId.startsWith(`${manifest.pluginId}.`) ||
+      !declaration || declaration.access !== 'mutation' || declaration.authorization !== 'operator') {
+      throw new Error('Scope enablement requires an owned, declared operator mutation operation.');
+    }
   }
 }
 

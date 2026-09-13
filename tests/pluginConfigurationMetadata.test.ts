@@ -27,6 +27,21 @@ function fixture() {
 }
 
 describe('plugin configuration metadata', () => {
+  it('binds scope enablement to the installed provider\'s declared operator mutation', () => {
+    const packaged = fixture();
+    const operation = { operationId: 'fixture.garden.scopeEnabled', access: 'mutation', authorization: 'operator', description: 'Prepare garden' };
+    const candidate = { ...packaged, consoleOperations: [operation],
+      configuration: { ...packaged.configuration, scopeEnabledOperationId: operation.operationId } };
+    expect(() => pluginPackageManifestSchema.parse(candidate)).not.toThrow();
+    for (const scopeEnabledOperationId of ['other.plugin.scopeEnabled', 'fixture.garden.undeclared']) {
+      expect(() => pluginPackageManifestSchema.parse({ ...candidate,
+        configuration: { ...candidate.configuration, scopeEnabledOperationId } })).toThrow('owned, declared');
+    }
+    for (const overrides of [{ access: 'read' }, { authorization: 'resource-token' }]) {
+      expect(() => pluginPackageManifestSchema.parse({ ...candidate, consoleOperations: [{ ...operation, ...overrides }] })).toThrow();
+    }
+  });
+
   it('binds changes to an owned declared account action and binds that metadata to signed packages', () => {
     const packaged = fixture();
     const runtime = { ...packaged, configSchema: z.object({}), defaultMessages: { 'fixture.garden.description': 'Garden' } };

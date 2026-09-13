@@ -63,6 +63,8 @@ import {
   type StoredEventRecord
 } from '../src/plugins/official/community-events/store';
 import { EventsConsoleOperations } from '../src/plugins/official/community-events/consoleOperations';
+import { sendGroupHistoryPlugin } from '../src/plugins/official/send-group-history';
+import { parseSendGroupHistoryConfig } from '../src/plugins/official/send-group-history/config';
 import { installEventsConsoleFixture } from './eventsConsoleFixture';
 import { IdentityAddressTestDouble } from './identityAddressTestDouble';
 
@@ -4049,26 +4051,7 @@ describe('operator console', () => {
   });
 
   it('preflights configured history formats sequentially for groups covered by the selected scope', async () => {
-    const operations = new OperatorConsoleOperationsService(
-      {} as never,
-      appConfig({ WHATSAPP_ACCOUNT_ID: 'docker-local' })
-    );
-    const internals = operations as unknown as {
-      resolveRuntimeContext(input: unknown): Promise<{ runtimeBindingId: string }>;
-      scopeDescendantIds(context: unknown, scopeId: string): Promise<string[]>;
-      sendGroupHistoryGroups(context: unknown, scopeIds: string[]): Promise<Array<{ chatId: string; displayName: string }>>;
-      chatArchiveForRuntime(context: unknown): unknown;
-      chatArchiveAccessForRuntime(context: unknown): unknown;
-    };
-    vi.spyOn(operations, 'databaseStatus').mockResolvedValue({ ok: true } as never);
-    vi.spyOn(internals, 'resolveRuntimeContext').mockResolvedValue({ runtimeBindingId: 'runtime-1' });
-    vi.spyOn(internals, 'scopeDescendantIds').mockResolvedValue(['scope-1', 'scope-child']);
-    vi.spyOn(internals, 'sendGroupHistoryGroups').mockResolvedValue([{
-      chatId: 'group@g.us',
-      displayName: 'Principal'
-    }]);
-    vi.spyOn(internals, 'chatArchiveForRuntime').mockReturnValue({});
-    vi.spyOn(internals, 'chatArchiveAccessForRuntime').mockReturnValue({});
+    const operations = historyConsoleHarness([{ chatId: 'group@g.us', displayName: 'Principal' }]);
     const renderedFormats: string[] = [];
     vi.spyOn(ChatArchiveExportService.prototype, 'exportChatSet').mockImplementation(async (input) => {
       renderedFormats.push(input.format ?? 'pdf');
@@ -4180,19 +4163,7 @@ describe('operator console', () => {
   });
 
   it('refuses send-history preflight outside the selected scope before rendering exports', async () => {
-    const operations = new OperatorConsoleOperationsService(
-      {} as never,
-      appConfig({ WHATSAPP_ACCOUNT_ID: 'docker-local' })
-    );
-    const internals = operations as unknown as {
-      resolveRuntimeContext(input: unknown): Promise<{ runtimeBindingId: string }>;
-      scopeDescendantIds(context: unknown, scopeId: string): Promise<string[]>;
-      sendGroupHistoryGroups(context: unknown, scopeIds: string[]): Promise<Array<{ chatId: string; displayName: string }>>;
-    };
-    vi.spyOn(operations, 'databaseStatus').mockResolvedValue({ ok: true } as never);
-    vi.spyOn(internals, 'resolveRuntimeContext').mockResolvedValue({ runtimeBindingId: 'runtime-1' });
-    vi.spyOn(internals, 'scopeDescendantIds').mockResolvedValue(['scope-1']);
-    vi.spyOn(internals, 'sendGroupHistoryGroups').mockResolvedValue([]);
+    const operations = historyConsoleHarness([]);
     const exportChatSet = vi.spyOn(ChatArchiveExportService.prototype, 'exportChatSet');
 
     await expect(operations.sendGroupHistoryExportPreflight({
@@ -6729,4 +6700,26 @@ function remoteAccessDb() {
       })
     }
   };
+}
+
+
+function historyConsoleHarness(groups: Array<{ chatId: string; displayName: string }>): OperatorConsoleOperationsService {
+  vi.spyOn(PluginStoreService.prototype, 'consolePlugin').mockResolvedValue({
+    source: { plugin: sendGroupHistoryPlugin, packageDir: path.resolve('src/plugins/official/send-group-history') },
+    manager: { resolveConfig: async () => ({ config: parseSendGroupHistoryConfig({}) }), isEnabled: async () => true } as never
+  });
+  const operations = new OperatorConsoleOperationsService({
+    ...runtimeBindingDb({ runtimeBindingId: 'runtime-1', whatsAppSessionId: 'session-1', whatsAppAccountId: 'account-1', envFile: null }),
+    scope: {
+      findFirst: vi.fn(async ({ where }: { where: { id: string; whatsAppAccountId: string } }) =>
+        ['scope-1', 'scope-child'].includes(where.id) && where.whatsAppAccountId === 'account-1'
+          ? { id: where.id, parentScopeId: where.id === 'scope-child' ? 'scope-1' : null } : null),
+      findMany: vi.fn(async ({ where }: { where: { parentScopeId: { in: string[] } } }) =>
+        where.parentScopeId.in.includes('scope-1') ? [{ id: 'scope-child' }] : [])
+    },
+    groupRegistry: { findMany: vi.fn(async ({ where }: { where: { communityPolicy?: unknown } }) =>
+      where.communityPolicy ? [] : groups) }
+  } as never, appConfig({ WHATSAPP_ACCOUNT_ID: 'account-1', PLUGIN_DATABASE_DIR: makeTempDir() }));
+  vi.spyOn(operations, 'databaseStatus').mockResolvedValue({ ok: true, connected: true, migrated: true });
+  return operations;
 }

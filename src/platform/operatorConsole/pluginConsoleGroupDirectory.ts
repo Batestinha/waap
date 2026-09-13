@@ -183,6 +183,62 @@ async children(communityGroup: PluginConsoleChoice | null): Promise<PluginConsol
     });
     return groups.map((group) => groupOption(group.chatId, group.displayName));
   }
+
+  async covered(scopeIds: string[]) {
+    const context = this.context;
+    if (!scopeIds.length) return [];
+    for (const scopeId of scopeIds) await this.assertScope(scopeId);
+    const communityGroups = await this.db.groupRegistry.findMany({
+      where: {
+        runtimeBindingId: context.runtimeBindingId,
+        enrollmentStatus: EnrollmentStatus.ENROLLED,
+        communityPolicy: {
+          is: {
+            enabled: true
+          }
+        },
+        scopes: {
+          some: {
+            scopeId: { in: scopeIds },
+            directlyAttached: true
+          }
+        }
+      },
+      select: { chatId: true }
+    });
+    const communityChatIds = communityGroups.map((group) => group.chatId);
+    return this.db.groupRegistry.findMany({
+      where: {
+        runtimeBindingId: context.runtimeBindingId,
+        enrollmentStatus: EnrollmentStatus.ENROLLED,
+        OR: [
+          { scopes: { some: { scopeId: { in: scopeIds } } } },
+          ...(communityChatIds.length > 0
+            ? [{ communityMetadata: { is: { linkedParentChatId: { in: communityChatIds } } } }]
+            : [])
+        ]
+      },
+      include: {
+        communityMetadata: true,
+        scopes: {
+          orderBy: { id: 'asc' },
+          include: {
+            scope: {
+              select: {
+                id: true,
+                name: true,
+                kind: true
+              }
+            }
+          }
+        }
+      },
+      orderBy: [
+        { displayName: 'asc' },
+        { chatId: 'asc' }
+      ]
+    });
+  }
 }
 function groupOption(chatId: string, displayName: string): PluginConsoleChoice {
   const label = displayName?.trim() || chatId;
