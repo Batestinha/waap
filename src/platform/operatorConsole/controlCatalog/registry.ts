@@ -63,6 +63,10 @@ interface ConfigurationActionState {
   rerunRequested: boolean;
 }
 
+interface PluginManifestReadSession {
+  runtime?: ReturnType<PluginRuntimeLoader['loadPlugins']>;
+}
+
 const PLATFORMS = [
   'compose-bootstrap',
   'container-runtime',
@@ -149,6 +153,12 @@ export class ControlCatalogService {
     context: ControlReadContext = {}
   ): Promise<ControlValueResponse> {
     return this.readDescriptor(descriptor, context);
+  }
+
+  /** Share one verified runtime catalog across a bulk read, never across requests or mutations. */
+  createReadSession(context: ControlReadContext): (descriptor: ControlDescriptor) => Promise<ControlValueResponse> {
+    const session: PluginManifestReadSession = {};
+    return (descriptor) => this.readDescriptor(descriptor, context, session);
   }
 
   async patchControl(id: string, body: unknown): Promise<ControlValueResponse> {
@@ -305,7 +315,7 @@ export class ControlCatalogService {
     return normalizeComposeInfraMode(envMap.COMPOSE_INFRA_MODE);
   }
 
-  private async readDescriptor(descriptor: ControlDescriptor, context: ControlReadContext = {}): Promise<ControlValueResponse> {
+  private async readDescriptor(descriptor: ControlDescriptor, context: ControlReadContext = {}, session?: PluginManifestReadSession): Promise<ControlValueResponse> {
     switch (descriptor.storage.kind) {
       case 'compose-env':
         return this.readComposeEnv(descriptor);
@@ -316,7 +326,7 @@ export class ControlCatalogService {
       case 'bot-setting':
         return this.readBotSetting(descriptor);
       case 'plugin-scope-config':
-        return this.readPluginScopeConfig(descriptor, context);
+        return this.readPluginScopeConfig(descriptor, context, session);
       default:
         return {
           descriptor,
@@ -390,14 +400,14 @@ export class ControlCatalogService {
     });
   }
 
-  private async readPluginScopeConfig(descriptor: ControlDescriptor, context: ControlReadContext): Promise<ControlValueResponse> {
+  private async readPluginScopeConfig(descriptor: ControlDescriptor, context: ControlReadContext, session?: PluginManifestReadSession): Promise<ControlValueResponse> {
     if (descriptor.storage.kind !== 'plugin-scope-config') {
       return this.valueResponse(descriptor, descriptor.defaultValue, 'internal', {});
     }
     const runtime = await this.runtimeControlContext(context);
     const scopeId = context.scopeId;
     const topLevelEnablement = isTopLevelPluginEnablementControl(descriptor);
-    const defaultConfig = await this.pluginDefaultConfig(descriptor.storage.pluginId);
+    const defaultConfig = await this.pluginDefaultConfig(descriptor.storage.pluginId, session);
     const staticDefaultValue = topLevelEnablement ? false : getPath(defaultConfig, descriptor.storage.path) ?? descriptor.defaultValue;
     if (!scopeId) {
       return this.valueResponse(descriptor, staticDefaultValue, 'default', {
@@ -817,8 +827,8 @@ export class ControlCatalogService {
     throw httpError(404, `Unknown scope: ${scopeId}`);
   }
 
-  private async pluginDefaultConfig(pluginId: string): Promise<Record<string, unknown>> {
-    const manifest = await this.pluginManifest(pluginId);
+  private async pluginDefaultConfig(pluginId: string, session?: PluginManifestReadSession): Promise<Record<string, unknown>> {
+    const manifest = await this.pluginManifest(pluginId, session);
     if (!manifest) {
       return {};
     }
@@ -866,7 +876,7 @@ export class ControlCatalogService {
     }
   }
 
-  private async pluginManifest(pluginId: string): Promise<PluginManifest | undefined> {
+  private async pluginManifest(pluginId: string, session?: PluginManifestReadSession): Promise<PluginManifest | undefined> {
     const local = getPluginManifest(pluginId);
     if (local) {
       return local;
@@ -875,11 +885,12 @@ export class ControlCatalogService {
       return undefined;
     }
     try {
-      const runtime = await new PluginRuntimeLoader({
+      const load = () => new PluginRuntimeLoader({
         db: this.db,
         bundledPlugins: BUNDLED_PLUGIN_SOURCES,
         policy: pluginLoadPolicyFromConfig(this.appConfig)
       }).loadPlugins();
+      const runtime = await (session ? session.runtime ??= load() : load());
       return runtime.plugins.find((plugin) => plugin.manifest.pluginId === pluginId)?.manifest;
     } catch {
       return undefined;

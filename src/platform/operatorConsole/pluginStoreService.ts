@@ -194,6 +194,30 @@ export class PluginStoreService {
     this.audit = new PrismaAuditLogger(db);
   }
 
+  /** Scope configuration needs local inventory, without registry I/O or executing plugin packages. */
+  async getInstalledStore(context: PluginStoreRuntimeContext) {
+    const [installations, instances] = await Promise.all([
+      this.activeInstallations(),
+      this.db.pluginInstance.findMany({
+        where: { scope: { whatsAppAccountId: context.whatsAppAccountId } },
+        orderBy: [{ pluginId: 'asc' }, { scopeId: 'asc' }]
+      })
+    ]);
+    return {
+      generatedAt: new Date().toISOString(),
+      plugins: buildPluginRows({
+        bundledManifests: BUNDLED_PLUGINS.map((plugin) => plugin.manifest),
+        runtimeManifests: [],
+        registryIndexes: [],
+        installations,
+        instances,
+        policy: pluginLoadPolicyFromConfig(this.configForContext(context))
+      }),
+      installations,
+      instances
+    };
+  }
+
   async getStore(context?: PluginStoreRuntimeContext | undefined): Promise<PluginStoreResponse> {
     await this.migrateOfficialPluginIds(context);
     await this.syncBundledDefinitions();

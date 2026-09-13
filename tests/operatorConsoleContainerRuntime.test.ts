@@ -13,6 +13,7 @@ import {
 import { OperatorConsoleOperationsService } from '../src/platform/operatorConsole/operationsService';
 import { TRAFFIC_PRESETS } from '../src/platform/operatorConsole/trafficPolicy';
 import { officialPluginInstallation } from './officialPluginInstallationsFixture';
+import { PluginRuntimeLoader } from '../src/platform/pluginRuntime/manager/pluginRuntimeLoader';
 
 const tempDirs: string[] = [];
 const originalBotEnvFile = process.env.BOT_ENV_FILE;
@@ -197,6 +198,49 @@ describe('operator console container runtime catalog', () => {
       }
     });
   });
+
+  it('shares one verified plugin catalog across concurrent bulk controls and reloads it for the next request', async () => {
+    const db = fakeDb({
+      pluginInstallations: [{
+        pluginId: 'official.piwigo-gallery',
+        packageManifestJson: JSON.parse(readFileSync(path.resolve('.cache/official-plugin-tests/piwigo-gallery/wa-plugin.json'), 'utf8'))
+      }]
+    });
+    const { service } = fixture({ db });
+    const descriptor = await service.getControlDescriptor('plugin.official.piwigo-gallery.maxFileBytes');
+    const load = vi.spyOn(PluginRuntimeLoader.prototype, 'loadPlugins');
+    const read = service.createReadSession(SELECTED_RUNTIME);
+
+    const values = await Promise.all(Array.from({ length: 8 }, () => read(descriptor)));
+    expect(load).toHaveBeenCalledTimes(1);
+    expect(values[0]?.effectiveValue).toBeTypeOf('number');
+    expect(values.every((value) => value.effectiveValue === values[0]?.effectiveValue)).toBe(true);
+
+    db.state.pluginInstallations[0]!.status = 'REMOVED';
+    const nextRead = service.createReadSession(SELECTED_RUNTIME);
+    const afterRemoval = await nextRead(descriptor);
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(afterRemoval.effectiveValue).toBeUndefined();
+  }, 30_000);
+
+  it('retries a failed runtime catalog in a new controls request', async () => {
+    const db = fakeDb({
+      pluginInstallations: [{
+        pluginId: 'official.piwigo-gallery',
+        packageManifestJson: JSON.parse(readFileSync(path.resolve('.cache/official-plugin-tests/piwigo-gallery/wa-plugin.json'), 'utf8'))
+      }]
+    });
+    const { service } = fixture({ db });
+    const descriptor = await service.getControlDescriptor('plugin.official.piwigo-gallery.maxFileBytes');
+    const load = vi.spyOn(PluginRuntimeLoader.prototype, 'loadPlugins').mockRejectedValueOnce(new Error('Temporary load failure'));
+    const read = service.createReadSession(SELECTED_RUNTIME);
+
+    await Promise.all([read(descriptor), read(descriptor)]);
+    expect(load).toHaveBeenCalledTimes(1);
+    const retried = await service.createReadSession(SELECTED_RUNTIME)(descriptor);
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(retried.effectiveValue).toBeTypeOf('number');
+  }, 30_000);
 
   // These integrations rehash real signed packages before each runtime import.
   it('patches installed official plugin controls with verified installed manifests', async () => {

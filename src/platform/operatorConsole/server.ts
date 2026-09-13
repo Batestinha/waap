@@ -277,11 +277,12 @@ function createControlReadCoordinator(catalog: ControlCatalogService) {
     const scheduled = queue.then(async () => {
       const descriptors = (await catalog.listControls())
         .filter((control) => query.runtimeBindingId || !controlRequiresRuntime(control));
+      const readControl = catalog.createReadSession(query);
       const controls: OperatorConsoleControlValue[] = [];
       for (let offset = 0; offset < descriptors.length; offset += CONTROL_READ_BATCH_SIZE) {
         controls.push(...await Promise.all(
           descriptors.slice(offset, offset + CONTROL_READ_BATCH_SIZE)
-            .map((control) => catalog.listedControlValue(control, query))
+            .map(readControl)
         ));
       }
       const value = { controls };

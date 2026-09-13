@@ -279,6 +279,7 @@ describe('operator-console central authorization boundary', () => {
     const controlCatalog = {
       listControls: vi.fn(async () => descriptors),
       listedControlValue,
+      createReadSession: vi.fn(() => listedControlValue),
       catalog: vi.fn(async () => ({})),
       search: vi.fn(async () => ({})),
       getActionDescriptor: vi.fn()
@@ -301,6 +302,7 @@ describe('operator-console central authorization boundary', () => {
 
     expect([...responses, cached].map((response) => response.statusCode)).toEqual([200, 200, 200]);
     expect(controlCatalog.listControls).toHaveBeenCalledTimes(1);
+    expect(controlCatalog.createReadSession).toHaveBeenCalledExactlyOnceWith({ runtimeBindingId: 'runtime-1', scopeId: 'scope-1' });
     expect(listedControlValue).toHaveBeenCalledTimes(descriptors.length);
     expect(maximumActiveReads).toBe(4);
   });
@@ -713,6 +715,7 @@ function testServer(
     catalog: vi.fn(async () => ({})),
     search: vi.fn(async () => ({})),
     listControls: vi.fn(async () => []),
+    createReadSession: vi.fn(() => vi.fn()),
     controlValue: vi.fn(),
     getActionDescriptor: vi.fn()
   } as never

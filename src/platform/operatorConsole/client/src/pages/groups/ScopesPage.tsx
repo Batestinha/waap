@@ -627,7 +627,7 @@ function ScopeDetail(props: {
   const [activeDrawer, setActiveDrawer] = useState<ScopeConfigDrawer | null>(null);
   const scopeId = stringValue(props.scope.id);
   const pluginStore = useOptionalPageData<JsonRecord>(activeDrawer === 'plugins'
-    ? withQueryParams('/api/v1/plugin-store', { runtimeBindingId: props.runtimeBindingId })
+    ? withQueryParams('/api/v1/plugin-store/installed', { runtimeBindingId: props.runtimeBindingId })
     : null, props.refreshKey, props.onAuthLost);
   const language = useOptionalPageData<JsonRecord>(activeDrawer === 'language'
     ? withQueryParams('/api/v1/language-packs/control-panel', { runtimeBindingId: props.runtimeBindingId })

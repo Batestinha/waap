@@ -1010,6 +1010,7 @@ function pluginsModule(): OperatorConsoleModule {
     },
     registerRoutes(server, deps) {
       server.get('/api/v1/plugin-store', async (request) => deps.operations.pluginStoreOverview(optionalRuntimeBindingQuerySchema.parse(request.query ?? {})));
+      server.get('/api/v1/plugin-store/installed', async (request) => deps.operations.installedPluginsOverview(request.query ?? {}));
       server.get('/api/v1/plugin-store/registries', async () => deps.operations.pluginRegistrySources());
       server.post('/api/v1/plugin-store/registries', async (request) =>
         deps.operations.addPluginRegistrySource(pluginRegistryCreateSchema.parse(request.body))

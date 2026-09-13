@@ -7,6 +7,7 @@ import type { AppConfig } from '../src/platform/config/runtimeConfig';
 import { PluginStoreService } from '../src/platform/operatorConsole/pluginStoreService';
 import { piwigoGalleryManifest } from '../.cache/official-plugin-tests/piwigo-gallery/src/manifest';
 import { PluginManager } from '../src/platform/pluginRuntime/manager/pluginManager';
+import { PluginRuntimeLoader } from '../src/platform/pluginRuntime/manager/pluginRuntimeLoader';
 import { createArchiveFromDirectory, createPluginDb, createPluginPackage } from './pluginLifecycleTestUtils';
 import { officialPluginInstallation } from './officialPluginInstallationsFixture';
 import { WABS_OFFICIAL_PUBLISHER } from '../src/platform/pluginRuntime/manager/wabsOfficialRegistry';
@@ -16,9 +17,30 @@ const OPERATOR_IDENTITY_ID = 'identity-operator-console';
 
 describe('PluginStoreService', () => {
   afterEach(() => {
+    vi.restoreAllMocks();
     for (const dir of tempDirs.splice(0)) {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it('lists installed scope plugins from local metadata without loading registries or plugin code', async () => {
+    const store = createPluginDb();
+    addPluginStoreDbModels(store);
+    store.pluginInstallations.push(installedPlugin('vendor.installed'));
+    const runtimeLoad = vi.spyOn(PluginRuntimeLoader.prototype, 'loadPlugins').mockRejectedValue(new Error('Runtime unavailable'));
+    const registryRead = vi.spyOn(store.db.pluginRegistrySource, 'findMany');
+    const instanceRead = vi.spyOn(store.db.pluginInstance, 'findMany').mockResolvedValue([]);
+    const service = new PluginStoreService(store.db, config({
+      PLUGIN_OFFICIAL_REGISTRY_URL: 'https://unavailable.example.test/index.json'
+    }));
+
+    const response = await service.getInstalledStore({ runtimeBindingId: 'runtime-1', whatsAppAccountId: 'account-1' });
+
+    expect(response.plugins).toContainEqual(expect.objectContaining({ pluginId: 'vendor.installed', installed: true }));
+    expect(response.installations).toHaveLength(1);
+    expect(instanceRead).toHaveBeenCalledWith(expect.objectContaining({ where: { scope: { whatsAppAccountId: 'account-1' } } }));
+    expect(runtimeLoad).not.toHaveBeenCalled();
+    expect(registryRead).not.toHaveBeenCalled();
   });
 
   it('merges bundled, installed, and registry plugins while isolating registry failures', async () => {

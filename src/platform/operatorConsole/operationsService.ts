@@ -1225,6 +1225,12 @@ export class OperatorConsoleOperationsService {
     return this.scopeManagerForRuntime(context).buildTree(parsed.rootScopeId);
   }
 
+  async installedPluginsOverview(input: unknown = {}) {
+    const parsed = selectedRuntimeSchema.parse(input ?? {});
+    const context = await this.resolveRuntimeContext(parsed);
+    return this.pluginStore.getInstalledStore(context);
+  }
+
   async pluginStoreOverview(input: unknown = {}) {
     const parsed = z.object({ runtimeBindingId: optionalRuntimeBindingIdSchema }).parse(input ?? {});
     const context = parsed.runtimeBindingId ? await this.resolveRuntimeContext(parsed) : undefined;
