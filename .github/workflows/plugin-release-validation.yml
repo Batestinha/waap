@@ -23,6 +23,20 @@ jobs:
   checks:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    services:
+      postgres:
+        image: docker.io/library/postgres@sha256:cf78e76683b9ca8c5733cbbdce6c9262b45b6767934dd0a95e671f9a0fc20685
+        env:
+          POSTGRES_DB: wabp_plugin_adoption_test
+          POSTGRES_USER: fixture
+          POSTGRES_PASSWORD: fixture
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U fixture -d wabp_plugin_adoption_test"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      WABP_PLUGIN_ADOPTION_POSTGRES_TEST_DATABASE_URL: postgresql://fixture:fixture@127.0.0.1:5432/wabp_plugin_adoption_test
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
