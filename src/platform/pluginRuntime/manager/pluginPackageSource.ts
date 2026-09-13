@@ -72,6 +72,26 @@ export interface PluginPackageSourceOptions {
 export const DEFAULT_PLUGIN_MAX_PACKAGE_BYTES = 50 * 1024 * 1024;
 export const DEFAULT_PLUGIN_MAX_EXPANDED_BYTES = 256 * 1024 * 1024;
 
+/** Recheck a persisted content-addressed package before executing any of its code. */
+export async function verifyImmutablePluginDirectory(input: {
+  packageDir: string; pluginId: string; version: string; checksumSha256: string;
+}): Promise<void> {
+  const directory = path.resolve(input.packageDir);
+  const versionDirectory = path.dirname(directory);
+  const pluginDirectory = path.dirname(versionDirectory);
+  const artifactsDirectory = path.dirname(pluginDirectory);
+  const identity = /^([a-f0-9]{64})-([a-f0-9]{64})$/.exec(path.basename(directory));
+  if (!identity || identity[1] !== input.checksumSha256 || path.basename(artifactsDirectory) !== '.artifacts' ||
+      path.basename(pluginDirectory) !== input.pluginId || path.basename(versionDirectory) !== input.version) {
+    throw new Error('Installed plugin artifact identity does not match its recorded package');
+  }
+  for (const target of [artifactsDirectory, pluginDirectory, versionDirectory, directory]) {
+    const stat = await lstat(target);
+    if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('Installed plugin artifact path contains a non-directory or symbolic link');
+  }
+  if (await hashDirectory(directory) !== identity[2]) throw new Error('Installed plugin artifact content changed');
+}
+
 const defaultExecFile: ExecFile = async (file, args, options) => {
   const execFile = promisify(execFileCallback);
   const result = await execFile(file, [...args], {

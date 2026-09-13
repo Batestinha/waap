@@ -5,7 +5,7 @@ import { BUNDLED_PLUGIN_SOURCES } from '../registry';
 import { PLUGIN_CORE_API_VERSION } from '../coreApiVersion';
 import { satisfiesSemverRange } from '../semver';
 import { isPackageCompatibleWithCore, packageManifestToStoredManifest } from './pluginPackageManifest';
-import { PluginPackageSourceService, type PreparedPluginPackage } from './pluginPackageSource';
+import type { PreparedPluginPackage } from './pluginPackageSource';
 import { PluginRuntimeLoader } from './pluginRuntimeLoader';
 import type { PluginLoadPolicy } from './pluginTrust';
 
@@ -78,7 +78,6 @@ export async function capturePluginAdoptionSnapshot(db: Prisma.TransactionClient
 export async function preparePluginAdoption(input: {
   snapshot: PluginAdoptionSnapshot;
   packages: PreparedPluginPackage[];
-  packageSource: PluginPackageSourceService;
   policy: PluginLoadPolicy;
   previousSourceCommit: string; sourceCommit: string;
   coordinatedReleaseSha256: string; recoveryReceiptSha256: string;
@@ -121,9 +120,10 @@ export async function preparePluginAdoption(input: {
       !['OFFICIAL', 'VERIFIED'].includes(prepared.trustLevel) || !isPackageCompatibleWithCore(prepared.packageManifest)) {
       throw new Error(`Plugin ${installation.pluginId} needs a compatible verified signed package`);
     }
-    await assertPreparedArtifact(prepared, input.packageSource, input.policy);
     const loaded = await loader.loadInstallation({ ...installation, version: prepared.packageManifest.version,
-      installedPath: prepared.packageDir, trustLevel: prepared.trustLevel, packageManifestJson: cleanJson(prepared.packageManifest) as Prisma.JsonValue });
+      installedPath: prepared.packageDir, trustLevel: prepared.trustLevel, sourceKind: prepared.sourceKind,
+      checksumSha256: prepared.checksumSha256, signatureJson: cleanJson(prepared.signature) as Prisma.JsonValue,
+      signerKeyId: prepared.signerKeyId ?? null, packageManifestJson: cleanJson(prepared.packageManifest) as Prisma.JsonValue });
     if (!loaded || loaded.plugin.manifest.pluginId !== installation.pluginId) throw new Error('Adoption runtime package did not load');
     const after = packageReferenceSchema.parse({
       version: prepared.packageManifest.version, sourceKind: prepared.sourceKind, sourceUri: prepared.sourceUri,
@@ -207,15 +207,6 @@ export async function rollbackPluginRelease(db: PrismaClient, rawPlan: unknown, 
     await tx.botSetting.update({ where: { key }, data: { valueJson: toJson({ ...journal, state: 'rolled-back', rolledBackAt: new Date().toISOString() }) } });
     return { planSha256, state: 'rolled-back' as const, changed: true };
   }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, maxWait: 5_000, timeout: 30_000 });
-}
-
-async function assertPreparedArtifact(prepared: PreparedPluginPackage, source: PluginPackageSourceService, policy: PluginLoadPolicy): Promise<void> {
-  const { verifyEd25519ChecksumSignature } = await import('./pluginTrust');
-  const signature = prepared.signature!;
-  const verified = verifyEd25519ChecksumSignature({ checksumSha256: prepared.checksumSha256, signatureBase64: signature.signature,
-    keyId: signature.keyId, trustedKeys: policy.trustedPublicKeys });
-  if (!verified.verified || (prepared.trustLevel === 'OFFICIAL' && !verified.official) ||
-    await source.checksumPath(prepared.packageDir) !== prepared.checksumSha256) throw new Error('Prepared package signature or content changed');
 }
 
 async function lockAdoptionState(tx: Prisma.TransactionClient) {

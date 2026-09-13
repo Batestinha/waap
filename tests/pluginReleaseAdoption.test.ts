@@ -3,13 +3,12 @@ import path from 'node:path';
 import { Prisma, type PluginInstallation, type PrismaClient } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
 import { adoptPluginRelease, adoptionDigest, capturePluginAdoptionSnapshot, preparePluginAdoption, rollbackPluginRelease } from '../src/platform/pluginRuntime/manager/pluginReleaseAdoption';
-import { PluginPackageSourceService, type PreparedPluginPackage } from '../src/platform/pluginRuntime/manager/pluginPackageSource';
+import type { PreparedPluginPackage } from '../src/platform/pluginRuntime/manager/pluginPackageSource';
 import { WABS_OFFICIAL_PUBLISHER } from '../src/platform/pluginRuntime/manager/wabsOfficialRegistry';
 
 const packages = JSON.parse(readFileSync(path.resolve('.cache/official-plugin-tests/installed-packages.json'), 'utf8')) as PreparedPluginPackage[];
 const poll = packages.find(prepared => prepared.packageManifest.pluginId === 'official.poll-assistant')!;
 const policy = { allowLocalDev: false, allowUnverifiedLoad: false, trustedPublicKeys: [WABS_OFFICIAL_PUBLISHER] };
-const packageSource = new PluginPackageSourceService({ installDir: path.resolve('.cache/official-plugin-tests/packages'), policy, requireVerifiedSignature: true });
 const verifyArtifacts = vi.fn(async () => undefined);
 
 function installation(): PluginInstallation {
@@ -67,7 +66,7 @@ function database() {
 async function fixture() {
   const state = database();
   const snapshot = await capturePluginAdoptionSnapshot(state.db);
-  const input = { snapshot, packages: [poll], packageSource, policy, previousSourceCommit: '1'.repeat(40), sourceCommit: '2'.repeat(40),
+  const input = { snapshot, packages: [poll], policy, previousSourceCommit: '1'.repeat(40), sourceCommit: '2'.repeat(40),
     coordinatedReleaseSha256: '3'.repeat(64), recoveryReceiptSha256: '4'.repeat(64) };
   const plan = await preparePluginAdoption(input);
   return { ...state, snapshot, input, plan };
@@ -136,7 +135,7 @@ describe('in-place plugin package adoption', () => {
   it('rejects an untrusted publisher even when prepared metadata claims official trust', async () => {
     const { input } = await fixture();
     await expect(preparePluginAdoption({ ...input, policy: { ...policy, trustedPublicKeys: [] } }))
-      .rejects.toThrow('signature or content changed');
+      .rejects.toThrow('publisher is no longer trusted');
   });
 
   it('rolls back the database transaction if an installation disappears during the write', async () => {

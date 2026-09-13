@@ -198,7 +198,8 @@ describe('operator console container runtime catalog', () => {
     });
   });
 
-  it('patches installed official catalog plugin controls with local official manifests', async () => {
+  // These integrations rehash real signed packages before each runtime import.
+  it('patches installed official plugin controls with verified installed manifests', async () => {
     const db = fakeDb({
       scopes: [{ id: 'scope-1', whatsAppAccountId: 'docker-local' }],
       pluginInstallations: [{
@@ -224,7 +225,7 @@ describe('operator console container runtime catalog', () => {
         maxFileBytes: 1024
       })
     });
-  });
+  }, 30_000);
 
   it('persists the strict Community Events subgroup suggestion conversion policy per scope', async () => {
     const fetchMock = vi.fn(async (url: URL) => new Response(JSON.stringify(
@@ -350,7 +351,7 @@ describe('operator console container runtime catalog', () => {
       value: 'legacy_enabled',
       confirm: true
     })).rejects.toThrow(/one of: off, auto_convert/i);
-  });
+  }, 30_000);
 
   it('reads top-level plugin enabled controls from runtime enablement state', async () => {
     const db = fakeDb({
@@ -513,7 +514,7 @@ describe('operator console container runtime catalog', () => {
     ]));
     expect(archiveSendOnJoin).toMatchObject({ effectiveValue: true, source: 'default' });
     expect(piwigoAnnouncementGroup).toMatchObject({ effectiveValue: '', source: 'default' });
-  });
+  }, 30_000);
 
   it('defaults Piwigo announcement group to the scoped community announcement group', async () => {
     const db = fakeDb({

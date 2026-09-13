@@ -9,6 +9,7 @@ import { piwigoGalleryManifest } from '../.cache/official-plugin-tests/piwigo-ga
 import { PluginManager } from '../src/platform/pluginRuntime/manager/pluginManager';
 import { createArchiveFromDirectory, createPluginDb, createPluginPackage } from './pluginLifecycleTestUtils';
 import { officialPluginInstallation } from './officialPluginInstallationsFixture';
+import { WABS_OFFICIAL_PUBLISHER } from '../src/platform/pluginRuntime/manager/wabsOfficialRegistry';
 
 const tempDirs: string[] = [];
 const OPERATOR_IDENTITY_ID = 'identity-operator-console';
@@ -733,7 +734,7 @@ function config(overrides: Partial<AppConfig> = {}): AppConfig {
     PLUGIN_ALLOW_LOCAL_DEV: false,
     PLUGIN_ALLOW_UNVERIFIED_LOAD: false,
     PLUGIN_MAX_PACKAGE_BYTES: 52428800,
-    PLUGIN_TRUSTED_PUBLIC_KEYS_JSON: '[]',
+    PLUGIN_TRUSTED_PUBLIC_KEYS_JSON: JSON.stringify([WABS_OFFICIAL_PUBLISHER]),
     CHAT_ARCHIVE_RETENTION_DAYS: 90,
     LOG_LEVEL: 'silent',
     ...overrides
