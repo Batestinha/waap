@@ -173,6 +173,7 @@ interface RegistryLoadResult {
 
 interface RuntimeCatalog {
   manifests: PluginManifest[];
+  loadedPluginSources: LoadedPluginRecord[];
   pluginSources: LoadedPluginRecord[];
   skipped: Array<{ pluginId: string; reason: string }>;
 }
@@ -501,6 +502,10 @@ export class PluginStoreService {
     await this.migrateOfficialPluginIds(context);
     const selectedConfig = this.configForContext(context);
     const runtime = await this.loadRuntimeCatalog(context, selectedConfig);
+    return this.managerForCatalog(runtime, selectedConfig);
+  }
+
+  private async managerForCatalog(runtime: RuntimeCatalog, selectedConfig: AppConfig): Promise<PluginManager> {
     return new PluginManager(
       this.db,
       runtime.manifests,
@@ -514,6 +519,14 @@ export class PluginStoreService {
         requestRuntimeActivation: createPluginRuntimeActivationRequester({ db: this.db })
       }
     );
+  }
+
+  async consolePlugin(pluginId: string, context: PluginStoreRuntimeContext): Promise<{ source: LoadedPluginRecord; manager: PluginManager } | undefined> {
+    await this.migrateOfficialPluginIds(context);
+    const selectedConfig = this.configForContext(context);
+    const runtime = await this.loadRuntimeCatalog(context, selectedConfig);
+    const source = runtime.loadedPluginSources.find(candidate => candidate.plugin.manifest.pluginId === pluginId);
+    return source ? { source, manager: await this.managerForCatalog(runtime, selectedConfig) } : undefined;
   }
 
   private async pluginRuntimeActivationSummary(
@@ -738,14 +751,15 @@ export class PluginStoreService {
     ).filter((source): source is LoadedPluginRecord => Boolean(source));
     const lifecycleSources = new Map(
       [
-        ...runtime.pluginRecords,
-        ...removingSources,
         ...BUNDLED_PLUGIN_SOURCES,
-        ...OFFICIAL_CATALOG_PLUGIN_SOURCES
+        ...OFFICIAL_CATALOG_PLUGIN_SOURCES,
+        ...removingSources,
+        ...runtime.pluginRecords
       ].map((source) => [source.plugin.manifest.pluginId, source])
     );
     return {
       manifests: runtime.plugins.map((plugin) => plugin.manifest),
+      loadedPluginSources: runtime.pluginRecords,
       pluginSources: [...lifecycleSources.values()],
       skipped: runtime.skipped
     };

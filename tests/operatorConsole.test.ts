@@ -62,6 +62,8 @@ import {
   type NewStoredEventRecord,
   type StoredEventRecord
 } from '../src/plugins/official/community-events/store';
+import { EventsConsoleOperations } from '../src/plugins/official/community-events/consoleOperations';
+import { installEventsConsoleFixture } from './eventsConsoleFixture';
 import { IdentityAddressTestDouble } from './identityAddressTestDouble';
 
 const tempDirs: string[] = [];
@@ -2499,8 +2501,9 @@ describe('operator console', () => {
       })),
       configure: vi.fn(async () => undefined)
     };
-    vi.spyOn(PluginStoreService.prototype, 'createPluginManager').mockResolvedValue(manager as never);
+    installEventsConsoleFixture(manager);
     const db = {
+      scope: { findFirst: vi.fn(async ({ where }: { where: { id: string } }) => ({ id: where.id })) },
       runtimeBinding: {
         findUnique: vi.fn(async () => ({
           id: 'runtime-1',
@@ -2585,7 +2588,7 @@ describe('operator console', () => {
       })
     );
     expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(PluginStoreService.prototype.createPluginManager).toHaveBeenCalledWith(expect.objectContaining({
+    expect(PluginStoreService.prototype.consolePlugin).toHaveBeenCalledWith(EVENTS_PLUGIN_ID, expect.objectContaining({
       runtimeBindingId: 'runtime-1',
       whatsAppAccountId: 'account-1'
     }));
@@ -2610,14 +2613,16 @@ describe('operator console', () => {
     );
     mkdirSync(path.dirname(calendarPath), { recursive: true });
     writeFileSync(calendarPath, 'SENTINEL-CALENDAR', 'utf8');
-    const operations = new OperatorConsoleOperationsService(
-      {} as never,
-      appConfig({
-        WHATSAPP_ACCOUNT_ID: 'operator-console',
-        PLUGIN_DATABASE_DIR: repoRoot
-      }),
-      repoRoot
-    );
+    const databaseOptions = {
+      rootDir: repoRoot, whatsAppAccountId: 'account-1', pluginId: EVENTS_PLUGIN_ID,
+      declarations: eventsDatabases
+    };
+    const writer = createPluginDatabaseRegistry(databaseOptions);
+    eventsDatabase(writer).exec('PRAGMA user_version = 0;');
+    writer.closeAll();
+    const operations = new EventsConsoleOperations({
+      openDatabases: () => createPluginDatabaseRegistry({ ...databaseOptions, readOnly: true })
+    } as never);
     const refresh = operations as unknown as {
       renderEventsCalendarDocumentState(
         context: {
@@ -2815,7 +2820,7 @@ describe('operator console', () => {
         }
       }))
     };
-    vi.spyOn(PluginStoreService.prototype, 'createPluginManager').mockResolvedValue(manager as never);
+    installEventsConsoleFixture(manager);
     const db = {
       ...runtimeBindingDb({
         runtimeBindingId: 'runtime-1',
@@ -2962,9 +2967,9 @@ describe('operator console', () => {
     }
 
     const eventsConfig = parseEventsConfig({ enabled: true, timezone: 'UTC' });
-    vi.spyOn(PluginStoreService.prototype, 'createPluginManager').mockResolvedValue({
+    installEventsConsoleFixture({
       resolveConfig: vi.fn(async () => ({ config: eventsConfig }))
-    } as never);
+    });
     const operations = new OperatorConsoleOperationsService({
       ...runtimeBindingDb({
         runtimeBindingId: 'runtime-1',
@@ -3021,8 +3026,9 @@ describe('operator console', () => {
     const manager = {
       resolveConfig: vi.fn(async () => ({ config: eventsConfig }))
     };
-    vi.spyOn(PluginStoreService.prototype, 'createPluginManager').mockResolvedValue(manager as never);
+    installEventsConsoleFixture(manager);
     const db = {
+      scope: { findFirst: vi.fn(async ({ where }: { where: { id: string } }) => ({ id: where.id })) },
       runtimeBinding: {
         findUnique: vi.fn(async () => ({
           id: 'runtime-1',
@@ -3529,6 +3535,8 @@ describe('operator console', () => {
     const builderHost = readFileSync(path.resolve('src/platform/operatorConsole/client/src/builders/OperatorControlBuilderHost.tsx'), 'utf8');
     const builderRegistry = readFileSync(path.resolve('src/platform/operatorConsole/client/src/builders/operatorControlBuilderRegistry.tsx'), 'utf8');
     const operationsService = readFileSync(path.resolve('src/platform/operatorConsole/operationsService.ts'), 'utf8');
+    const eventsConsoleProvider = readFileSync(path.resolve('src/plugins/official/community-events/consoleOperations.ts'), 'utf8');
+    const pluginGroupDirectory = readFileSync(path.resolve('src/platform/operatorConsole/pluginConsoleGroupDirectory.ts'), 'utf8');
     const botRuntimeMain = readFileSync(path.resolve('src/runtime/accountRuntime/main.ts'), 'utf8');
     const agents = readFileSync(path.resolve('AGENTS.md'), 'utf8');
     const modules = readFileSync(path.resolve('src/platform/operatorConsole/defaultModules.ts'), 'utf8');
@@ -3720,16 +3728,18 @@ describe('operator console', () => {
     expect(builderHost).not.toContain('Poll message ID');
     expect(builderHost).not.toContain('Event group ID');
     expect(builderHost).not.toContain('Poll and group');
-    expect(operationsService).toContain("mode: z.enum(['poll', 'group'])");
+    expect(eventsConsoleProvider).toContain("mode: z.enum(['poll', 'group'])");
     expect(operationsService).toContain('officialEventsAdoptionOptions');
-    expect(operationsService).toContain('const reconciliationAuditTarget = parsed.eventId ? { eventId: parsed.eventId } : {}');
-    expect(operationsService).toContain("event.origin !== 'adopted_group'");
+    expect(eventsConsoleProvider).toContain('const reconciliationAuditTarget = parsed.eventId ? { eventId: parsed.eventId } : {}');
+    expect(eventsConsoleProvider).toContain("event.origin !== 'adopted_group'");
     expect(operationsService).toContain('officialEventsProfileOptions');
     expect(operationsService).toContain('terminateOfficialEvent');
     expect(operationsService).toContain('retryOfficialEventCancellationCleanup');
     expect(operationsService).toContain('replayOfficialEventCalendarHint');
     expect(operationsService).toContain('setOfficialEventCalendarDisposition');
-    expect(operationsService).toContain("messageType: 'poll_creation'");
+    expect(pluginGroupDirectory).toContain("messageType: 'poll_creation'");
+    expect(operationsService).not.toContain("plugins/official/community-events/");
+    expect(operationsService).toContain("executePluginConsoleOperation");
     expect(operationsService).not.toContain("mode: z.enum(['poll', 'group', 'pair'])");
     expect(botRuntimeMain).not.toContain('plugins/official/community-events/');
     expect(botRuntimeMain).toContain('input.pluginExternalActions.execute(actionId, body)');
@@ -5901,6 +5911,7 @@ describe('operator console', () => {
   });
 
   it('terminates official events through the selected account bridge', async () => {
+    installEventsConsoleFixture();
     const fetchMock = vi.fn(async (url: URL) => new Response(JSON.stringify(
       String(url).includes('/internal/runtime/status')
         ? runtimeBridgeStatusFixture('account-a', 'binding-a', 'bot-a')
@@ -5935,6 +5946,7 @@ describe('operator console', () => {
       WHATSAPP_SESSION_ID: 'docker-local',
       RUNTIME_BINDING_ID: 'docker-local',
       WHATSAPP_ACCOUNT_ID: 'docker-local',
+      PLUGIN_DATABASE_DIR: makeTempDir(),
       APP_BASE_URL: 'http://localhost:3000',
       BOT_INTERNAL_ADMIN_TOKEN: 'default-token'
     } as never, process.cwd(), {
@@ -5979,6 +5991,7 @@ describe('operator console', () => {
   });
 
   it('replays and audits an initial event calendar hint through a ready selected account bridge', async () => {
+    installEventsConsoleFixture();
     const fetchMock = vi.fn(async (url: URL) => new Response(JSON.stringify(
       String(url).includes('/internal/runtime/status')
         ? runtimeBridgeStatusFixture('account-a', 'binding-a', 'bot-a')
@@ -6018,6 +6031,7 @@ describe('operator console', () => {
       WHATSAPP_SESSION_ID: 'docker-local',
       RUNTIME_BINDING_ID: 'docker-local',
       WHATSAPP_ACCOUNT_ID: 'docker-local',
+      PLUGIN_DATABASE_DIR: makeTempDir(),
       APP_BASE_URL: 'http://localhost:3000',
       BOT_INTERNAL_ADMIN_TOKEN: 'default-token'
     } as never, process.cwd(), {
@@ -6069,6 +6083,7 @@ describe('operator console', () => {
   });
 
   it('sends and audits the exact event ID when completing an adopted event lifecycle', async () => {
+    installEventsConsoleFixture();
     const fetchMock = vi.fn(async (url: URL, _init?: RequestInit) => new Response(JSON.stringify(
       String(url).includes('/internal/runtime/status')
         ? runtimeBridgeStatusFixture('account-a', 'binding-a', 'bot-a')
@@ -6104,6 +6119,7 @@ describe('operator console', () => {
       WHATSAPP_SESSION_ID: 'docker-local',
       RUNTIME_BINDING_ID: 'docker-local',
       WHATSAPP_ACCOUNT_ID: 'docker-local',
+      PLUGIN_DATABASE_DIR: makeTempDir(),
       APP_BASE_URL: 'http://localhost:3000',
       BOT_INTERNAL_ADMIN_TOKEN: 'default-token'
     } as never, process.cwd(), {
@@ -6475,10 +6491,11 @@ async function legacyOperatorCalendarOwnershipHarness(eventIds: string[]): Promi
   });
 
   const eventsConfig = parseEventsConfig({ enabled: true, timezone: 'UTC' });
-  vi.spyOn(PluginStoreService.prototype, 'createPluginManager').mockResolvedValue({
+  installEventsConsoleFixture({
     resolveConfig: vi.fn(async () => ({ config: eventsConfig }))
-  } as never);
+  });
   const db = {
+    scope: { findFirst: vi.fn(async () => ({ id: 'scope-1' })) },
     runtimeBinding: {
       findUnique: vi.fn(async () => ({
         id: 'runtime-1',

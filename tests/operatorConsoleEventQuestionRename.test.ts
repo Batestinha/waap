@@ -22,6 +22,8 @@ import {
   type NewStoredEventRecord
 } from '../src/plugins/official/community-events/store';
 import { recoverEventQuestionKeyRenames } from '../src/plugins/official/community-events/questionKeyRenameRecovery';
+import { EventsConsoleOperations } from '../src/plugins/official/community-events/consoleOperations';
+import { installEventsConsoleFixture } from './eventsConsoleFixture';
 import { IdentityAddressTestDouble } from './identityAddressTestDouble';
 
 const roots: string[] = [];
@@ -29,6 +31,7 @@ const registries: PluginDatabaseRegistry[] = [];
 
 describe('operator-console event question key rename', () => {
   afterEach(async () => {
+    vi.restoreAllMocks();
     registries.splice(0).forEach((registry) => registry.closeAll());
     await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
   });
@@ -369,7 +372,8 @@ describe('operator-console event question key rename', () => {
     const failedRecovery = await recoverEventQuestionKeyRenames({
       databases: fixture.registry,
       configFor: vi.fn().mockRejectedValue(new Error('config unavailable')),
-      queue: { add: queueAdd },
+      pluginId: EVENTS_PLUGIN_ID,
+      enqueuePluginJob: queueAdd,
       logger: { warn: vi.fn(), error: vi.fn(), info: vi.fn() }
     } as never, { now: new Date('2026-08-04T09:00:00.000Z') });
 
@@ -392,7 +396,8 @@ describe('operator-console event question key rename', () => {
     const recovered = await recoverEventQuestionKeyRenames({
       databases: fixture.registry,
       configFor: vi.fn().mockResolvedValue(newConfig),
-      queue: { add: vi.fn().mockResolvedValue(undefined) },
+      pluginId: EVENTS_PLUGIN_ID,
+      enqueuePluginJob: vi.fn().mockResolvedValue(undefined),
       audit: { record: auditRecord },
       logger: { warn: vi.fn(), error: vi.fn(), info: vi.fn() }
     } as never, { now: new Date('2026-08-04T09:02:00.000Z') });
@@ -421,7 +426,13 @@ describe('operator-console event question key rename', () => {
       createdAt: '2026-08-04T08:00:00.000Z',
       leaseExpiresAt: '2026-08-04T08:05:00.000Z'
     });
-    const inspect = (fixture.operations as unknown as {
+    const provider = new EventsConsoleOperations({
+      openDatabases: () => createPluginDatabaseRegistry({
+        rootDir: fixture.rootDir, whatsAppAccountId: 'account-1', pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases, readOnly: true
+      })
+    } as never);
+    const inspect = (provider as unknown as {
       inspectOfficialEventQuestionKeyRenames: (
         context: {
           runtimeBindingId: string;
@@ -432,7 +443,7 @@ describe('operator-console event question key rename', () => {
         config: EventsConfig,
         now: Date
       ) => { warnings: string[] };
-    }).inspectOfficialEventQuestionKeyRenames.bind(fixture.operations);
+    }).inspectOfficialEventQuestionKeyRenames.bind(provider);
 
     const result = inspect({
       runtimeBindingId: 'runtime-1',
@@ -542,7 +553,7 @@ async function renameFixture() {
       }))
     },
     scope: {
-      findFirst: vi.fn(async () => ({ id: 'scope-1' }))
+      findFirst: vi.fn(async () => ({ id: 'scope-1', whatsAppAccountId: 'account-1', parentScopeId: null, timezone: 'UTC' }))
     },
     pluginInstance: {
       findUnique: vi.fn(async () => ({
@@ -557,6 +568,7 @@ async function renameFixture() {
     },
     auditLog: { create: auditCreate }
   };
+  installEventsConsoleFixture({ resolveConfig: vi.fn(async () => ({ config: persistedConfig })) });
   const operations = new OperatorConsoleOperationsService(prisma as never, {
     WHATSAPP_SESSION_ID: 'session-1',
     RUNTIME_BINDING_ID: 'runtime-1',
@@ -578,7 +590,8 @@ async function renameFixture() {
     registry,
     db,
     config,
-    operations,
+    operations: operations as Omit<OperatorConsoleOperationsService, 'renameOfficialEventProfileQuestion'> &
+      Pick<EventsConsoleOperations, 'renameOfficialEventProfileQuestion'>,
     updateMany,
     auditCreate,
     currentConfig: () => persistedConfig,

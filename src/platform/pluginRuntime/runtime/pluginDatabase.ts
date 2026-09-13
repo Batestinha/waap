@@ -13,6 +13,7 @@ export interface PluginDatabaseRegistryOptions {
   pluginId: string;
   declarations: readonly PluginDatabaseManifest[];
   logger?: Logger | undefined;
+  readOnly?: boolean | undefined;
 }
 
 export interface PluginDatabaseMigrationOptions extends PluginDatabaseRegistryOptions {
@@ -33,7 +34,7 @@ type RawStatementSync = {
   run(...params: PluginDatabaseValue[]): PluginDatabaseRunResult;
 };
 
-type DatabaseSyncConstructor = new (location: string) => RawDatabaseSync;
+type DatabaseSyncConstructor = new (location: string, options?: { readOnly?: boolean }) => RawDatabaseSync;
 
 const MIGRATION_TABLE = '_plugin_database_migrations';
 let cachedSqliteConstructor: DatabaseSyncConstructor | undefined;
@@ -107,8 +108,9 @@ class SqlitePluginDatabaseRegistry implements PluginDatabaseRegistry {
     if (existing) {
       return existing;
     }
-    const filePath = ensureDatabaseFilePath(this.options.rootDir, this.options.whatsAppAccountId, this.options.pluginId, declaration);
-    const database = new NodeSqlitePluginDatabase(name, filePath);
+    const filePath = (this.options.readOnly ? pluginDatabaseFilePath : ensureDatabaseFilePath)(
+      this.options.rootDir, this.options.whatsAppAccountId, this.options.pluginId, declaration);
+    const database = new NodeSqlitePluginDatabase(name, filePath, this.options.readOnly);
     this.opened.set(name, database);
     return database;
   }
@@ -126,12 +128,13 @@ class NodeSqlitePluginDatabase implements PluginDatabase {
 
   constructor(
     readonly name: string,
-    readonly filePath: string
+    readonly filePath: string,
+    private readonly readOnly = false
   ) {
-    this.raw = new (loadDatabaseSync())(filePath);
+    this.raw = new (loadDatabaseSync())(filePath, { readOnly });
     this.exec('PRAGMA foreign_keys = ON;');
     this.exec('PRAGMA busy_timeout = 5000;');
-    this.exec('PRAGMA journal_mode = WAL;');
+    if (!readOnly) this.exec('PRAGMA journal_mode = WAL;');
   }
 
   exec(sql: string): void {
@@ -166,7 +169,7 @@ class NodeSqlitePluginDatabase implements PluginDatabase {
   }
 
   transaction<T>(operation: () => T): T {
-    this.exec('BEGIN IMMEDIATE;');
+    this.exec(this.readOnly ? 'BEGIN;' : 'BEGIN IMMEDIATE;');
     try {
       const result = operation();
       this.exec('COMMIT;');

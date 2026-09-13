@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AppConfig } from '../src/platform/config/runtimeConfig';
 import { PluginStoreService } from '../src/platform/operatorConsole/pluginStoreService';
+import { piwigoGalleryManifest } from '../src/plugins/official/piwigo-gallery/manifest';
 import { PluginManager } from '../src/platform/pluginRuntime/manager/pluginManager';
 import { createArchiveFromDirectory, createPluginDb, createPluginPackage } from './pluginLifecycleTestUtils';
 
@@ -147,7 +148,7 @@ describe('PluginStoreService', () => {
     expect(store.pluginInstallations.find((row) => row.pluginId === 'official.piwigo-gallery'))
       .toMatchObject({ status: 'INSTALLED', sourceKind: 'BUNDLED', removedAt: null });
     expect(response.plugins.find((plugin) => plugin.pluginId === 'official.piwigo-gallery'))
-      .toMatchObject({ installed: true, sourceSummary: 'mixed', latestCompatibleVersion: '0.17.1' });
+      .toMatchObject({ installed: true, sourceSummary: 'mixed', latestCompatibleVersion: piwigoGalleryManifest.version });
   });
 
   it('keeps a removing installation visible with retry-safe purge metadata', async () => {

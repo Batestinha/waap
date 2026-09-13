@@ -1,3 +1,4 @@
+import { pluginConsoleOperationDeclarationSchema, validatePluginConsoleOperations } from '../../../../packages/plugin-sdk/src/console-operations';
 import { pluginConfigurationMetadataSchema, validatePluginConfigurationMetadata } from '../../../../packages/plugin-sdk/src/configuration';
 import { scopeClockMetadataSchema } from '../../governance/scopes/scopeClock';
 import { constants as fsConstants } from 'node:fs';
@@ -265,6 +266,7 @@ export const pluginPackageManifestSchema = z.object({
   backgroundJobAvailability: z.enum(PLUGIN_BACKGROUND_JOB_AVAILABILITY).default('enabled'),
   cancellation: pluginCancellationManifestSchema,
   externalActions: z.array(pluginExternalActionDeclarationSchema).default([]),
+  consoleOperations: z.array(pluginConsoleOperationDeclarationSchema).default([]),
   services: z.array(pluginServiceDeclarationSchema).default([]),
   workflowActions: z.array(workflowActionDeclarationSchema).default([]),
   dependencies: z.array(pluginDependencySchema).default([]),
@@ -282,6 +284,9 @@ export const pluginPackageManifestSchema = z.object({
     internalConfigPaths: []
   })
 }).superRefine((manifest, ctx) => {
+  try { validatePluginConsoleOperations(manifest); } catch (error) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['consoleOperations'], message: error instanceof Error ? error.message : String(error) });
+  }
   try { validatePluginConfigurationMetadata(manifest); } catch (error) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['configuration'], message: error instanceof Error ? error.message : String(error) });
   }
@@ -305,7 +310,7 @@ export const pluginPackageManifestSchema = z.object({
     manifest.commands.length === 0 &&
     manifest.eventSubscriptions.length === 0 &&
     manifest.services.length === 0 &&
-    manifest.externalActions.length === 0
+    manifest.externalActions.length === 0 && manifest.consoleOperations.length === 0
   ) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
@@ -465,6 +470,7 @@ export function packageManifestToStoredManifest(packageManifest: PluginPackageMa
     backgroundJobAvailability: packageManifest.backgroundJobAvailability,
     cancellation: packageManifest.cancellation,
     externalActions: packageManifest.externalActions,
+    consoleOperations: packageManifest.consoleOperations,
     services: packageManifest.services,
     workflowActions: packageManifest.workflowActions,
     dependencies: packageManifest.dependencies,
@@ -530,6 +536,7 @@ export function assertRuntimeManifestMatchesPackage(
   compareJson('ownedData', runtimeManifest.ownedData ?? [], packageManifest.ownedData);
   compareField('dataVersion', runtimeManifest.dataVersion ?? '', packageManifest.dataVersion ?? '');
   compareJson('scopeClock', runtimeManifest.scopeClock ?? null, packageManifest.scopeClock ?? null);
+  compareJson('consoleOperations', runtimeManifest.consoleOperations ?? [], packageManifest.consoleOperations);
   compareJson('configuration', runtimeManifest.configuration ? pluginConfigurationMetadataSchema.parse(runtimeManifest.configuration) : null, packageManifest.configuration ?? null);
   compareJson('assistant', runtimeManifest.assistant ?? null, packageManifest.assistant ?? null);
   compareJson('help', runtimeManifest.help ?? null, packageManifest.help ?? null);

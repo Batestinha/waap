@@ -127,6 +127,7 @@ export function pluginWorkflowOperationContext<Configuration>(context: ManagedGr
     } };
 }
 export interface ManagedGroupPlugin<Configuration = unknown> {
+  registerConsoleOperations?: import('./console-operations').ConsolePlugin['registerConsoleOperations'];
   manifest: PluginManifest;
   resolveGroupTimezone?(context: { scopeId: string; groupWid: string; databases?: PluginDatabaseRegistry | undefined }):
     { timezone: string; resourceId: string } | undefined | Promise<{ timezone: string; resourceId: string } | undefined>;

@@ -26,6 +26,7 @@ export interface PluginHookContext extends ServicePluginContext {
 }
 
 export interface HookPlugin<C extends PluginHookContext = PluginHookContext> {
+  registerConsoleOperations?: import('./console-operations').ConsolePlugin['registerConsoleOperations'];
   manifest: PluginManifest;
   registerHooks(context: C): PluginRuntimeHooks | void;
   registerExternalActions?(context: PluginOperatorActionContext): PluginExternalActionRegistration<any, any>[] | void;

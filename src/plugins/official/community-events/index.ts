@@ -1,4 +1,5 @@
 import { registerEventsExternalActions } from './externalActions';
+import { registerEventsConsoleOperations } from './consoleOperations';
 import { eventsDatabase, getEventTimezoneForGroup } from './store';
 import type { BotPlugin } from './runtime';
 import { registerEventsCancellations, registerEventsCommands } from './commands';
@@ -10,6 +11,7 @@ import { registerEventWorkflowServices } from './workflowActions';
 
 export const eventsPlugin: BotPlugin = {
   manifest: eventsManifest,
+  registerConsoleOperations: registerEventsConsoleOperations,
   resolveGroupTimezone({ databases, scopeId, groupWid }) {
     return getEventTimezoneForGroup(eventsDatabase(databases), scopeId, groupWid);
   },

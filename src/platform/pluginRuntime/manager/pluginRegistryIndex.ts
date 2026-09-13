@@ -1,3 +1,4 @@
+import { pluginConsoleOperationDeclarationSchema, validatePluginConsoleOperations } from '../../../../packages/plugin-sdk/src/console-operations';
 import { scopeClockMetadataSchema } from '../../governance/scopes/scopeClock';
 import { pluginConfigurationMetadataSchema, validatePluginConfigurationMetadata } from '../../../../packages/plugin-sdk/src/configuration';
 import { readFile } from 'node:fs/promises';
@@ -46,6 +47,7 @@ export const registryPluginVersionSchema = z.object({
   dataVersion: z.string().min(1).optional(),
   scopeClock: scopeClockMetadataSchema.optional(),
   configuration: pluginConfigurationMetadataSchema.optional(),
+  consoleOperations: z.array(pluginConsoleOperationDeclarationSchema).optional(),
   source: registrySourceSchema,
   checksumSha256: z.string().regex(/^[a-f0-9]{64}$/i).optional(),
   signature: pluginSignatureSchema.optional(),
@@ -120,6 +122,9 @@ export const registryPluginSchema = z.object({
   versions: z.array(registryPluginVersionSchema).min(1)
 }).superRefine((plugin, ctx) => {
   for (const [index, version] of plugin.versions.entries()) {
+    try { validatePluginConsoleOperations({ pluginId: plugin.pluginId, ...version }); } catch (error) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['versions', index, 'consoleOperations'], message: error instanceof Error ? error.message : String(error) });
+    }
     try { validatePluginConfigurationMetadata({ pluginId: plugin.pluginId, ...version }); } catch (error) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['versions', index, 'configuration'],
         message: error instanceof Error ? error.message : String(error) });

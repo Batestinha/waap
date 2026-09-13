@@ -1,0 +1,84 @@
+import { z } from 'zod';
+import type { ScopeClock } from './clock';
+import type { PluginDatabaseRegistry } from './database';
+import { PLUGIN_EXTERNAL_ACTION_ID_PATTERN } from './external-actions';
+
+export const pluginConsoleOperationDeclarationSchema = z.object({
+  operationId: z.string().regex(PLUGIN_EXTERNAL_ACTION_ID_PATTERN),
+  access: z.enum(['read', 'mutation']),
+  authorization: z.enum(['operator', 'resource-token']),
+  description: z.string().min(1)
+}).strict().superRefine((operation, context) => {
+  if (operation.authorization === 'resource-token' && operation.access !== 'read') {
+    context.addIssue({ code: z.ZodIssueCode.custom, message: 'Resource-token operations must be read-only.' });
+  }
+});
+
+export type PluginConsoleOperationDeclaration = z.infer<typeof pluginConsoleOperationDeclarationSchema>;
+
+export function validatePluginConsoleOperations(manifest: {
+  pluginId: string;
+  consoleOperations?: PluginConsoleOperationDeclaration[] | undefined;
+}): void {
+  const seen = new Set<string>();
+  for (const candidate of manifest.consoleOperations ?? []) {
+    const operation = pluginConsoleOperationDeclarationSchema.parse(candidate);
+    if (!operation.operationId.startsWith(`${manifest.pluginId}.`) || seen.has(operation.operationId)) {
+      throw new Error('Console operations must be uniquely declared by their owning plugin.');
+    }
+    seen.add(operation.operationId);
+  }
+}
+
+export interface PluginConsoleChoice {
+  value: string;
+  label: string;
+  chatId?: string | undefined;
+  timestamp?: string | undefined;
+}
+
+export interface PluginConsoleConfigSnapshot {
+  id: string;
+  configJson: unknown;
+  updatedAt: Date;
+}
+
+/** Server-side capabilities, bound by the host to one account, plugin and invocation. */
+export interface PluginConsoleContext {
+  readonly pluginId: string;
+  readonly runtimeBindingId: string;
+  readonly whatsAppAccountId: string;
+  readonly publicOrigin: string;
+  readonly dataDirectory: string;
+  assertScope(scopeId: string): Promise<void>;
+  localeFor(scopeId: string): Promise<string>;
+  clockFor(scopeId: string): Promise<ScopeClock>;
+  openDatabases(): PluginDatabaseRegistry;
+  configuration: {
+    resolve(scopeId: string): Promise<Record<string, unknown>>;
+    read(scopeId: string): Promise<PluginConsoleConfigSnapshot | null>;
+    configure(scopeId: string, config: unknown): Promise<void>;
+    compareAndSet(scopeId: string, expected: Pick<PluginConsoleConfigSnapshot, 'id' | 'updatedAt'>, config: unknown): Promise<{ count: number }>;
+  };
+  groups: {
+    communityForScope(scopeId: string): Promise<PluginConsoleChoice | null>;
+    lookup(chatId: string, fallbackLabel: string): Promise<PluginConsoleChoice | null>;
+    announcementForCommunity(community: PluginConsoleChoice | null): Promise<PluginConsoleChoice | null>;
+    archivedPolls(group: PluginConsoleChoice | null): Promise<PluginConsoleChoice[]>;
+    nonAnnouncementChildren(community: PluginConsoleChoice | null, announcement: PluginConsoleChoice | null): Promise<PluginConsoleChoice[]>;
+    children(community: PluginConsoleChoice | null): Promise<PluginConsoleChoice[]>;
+  };
+  executeRuntimeAction(actionId: string, input: unknown, options?: { requireWhatsappReady?: boolean | undefined }): Promise<unknown>;
+  actorWid(): string;
+  actorIdentityId(): Promise<string>;
+  audit(action: string, input: unknown, target?: Record<string, unknown>): Promise<void>;
+}
+
+export interface PluginConsoleOperationRegistration {
+  operationId: string;
+  handler(input: unknown): Promise<unknown> | unknown;
+}
+
+export interface ConsolePlugin {
+  registerConsoleOperations?: ((context: PluginConsoleContext) => PluginConsoleOperationRegistration[]) | undefined;
+}

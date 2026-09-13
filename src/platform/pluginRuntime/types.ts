@@ -333,6 +333,7 @@ export interface PluginGroupDismantleResult {
 }
 
 export interface BotPlugin {
+  registerConsoleOperations?: import('../../../packages/plugin-sdk/src/console-operations').ConsolePlugin['registerConsoleOperations'];
   manifest: PluginManifest;
   /** Read the explicit resource clock for this group, using only this plugin's account database. */
   resolveGroupTimezone?(context: {

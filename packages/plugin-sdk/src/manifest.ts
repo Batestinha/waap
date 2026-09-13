@@ -1,4 +1,5 @@
 import type { z } from 'zod';
+import { validatePluginConsoleOperations, type PluginConsoleOperationDeclaration } from './console-operations';
 import { validatePluginConfigurationMetadata, type PluginConfigurationMetadata } from './configuration';
 import { scopeClockMetadataSchema, type ScopeClockMetadata } from './clock';
 import { workflowActionDeclarationSchema, type WorkflowActionDeclaration } from './workflows';
@@ -153,6 +154,7 @@ export interface PluginDatabaseManifest {
 }
 
 export interface PluginManifest {
+  consoleOperations?: PluginConsoleOperationDeclaration[] | undefined;
   configuration?: PluginConfigurationMetadata | undefined;
   scopeClock?: ScopeClockMetadata | undefined;
   pluginId: string;
@@ -186,6 +188,7 @@ export interface PluginManifest {
 }
 
 export function validatePluginManifest(manifest: PluginManifest): PluginManifest {
+  validatePluginConsoleOperations(manifest);
   validatePluginConfigurationMetadata(manifest);
   if (manifest.scopeClock) scopeClockMetadataSchema.parse(manifest.scopeClock);
   if (!/^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)+$/.test(manifest.pluginId)) {
@@ -222,7 +225,8 @@ export function validatePluginManifest(manifest: PluginManifest): PluginManifest
     manifest.commands.length === 0 &&
     eventSubscriptions.length === 0 &&
     (manifest.services ?? []).length === 0 &&
-    (manifest.externalActions ?? []).length === 0
+    (manifest.externalActions ?? []).length === 0 &&
+    (manifest.consoleOperations ?? []).length === 0
   ) {
     throw new Error(`Plugin ${manifest.pluginId} must declare at least one command, event subscription, service, or external action.`);
   }

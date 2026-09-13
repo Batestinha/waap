@@ -1,4 +1,5 @@
 import { eventOperatorActionDeclarations } from './operatorActions';
+import { eventConsoleOperationDeclarations } from './consoleOperationDeclarations';
 import type { PluginManifest } from '../../../../packages/plugin-sdk/src/manifest';
 import { POLL_HISTORY_OWNED_DATA_RESOURCE } from '../../../../packages/plugin-sdk/src/owned-data';
 import { eventsConfigSchema } from './config';
@@ -49,7 +50,8 @@ export const eventsManifest: PluginManifest = {
   pluginId: EVENTS_PLUGIN_ID,
   kind: 'managed_group',
   version: '0.15.1',
-  coreApiRange: '^0.3.3',
+  coreApiRange: '^0.3.4',
+  consoleOperations: eventConsoleOperationDeclarations,
   configuration: {
     changedActionId: 'official.community-events.recoverJobs',
     permissionDeclarations: [{ arrayPath: 'eventProfiles', prefix: 'events.create.', valuePaths: ['permissionSuffix', 'id'] }]

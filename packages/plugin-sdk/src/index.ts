@@ -12,4 +12,5 @@ export * from './command-plugin';
 export * from './date-template';
 export * from './operator-actions';
 export * from './configuration';
+export * from './console-operations';
 export * from './participant-identity';

@@ -1,6 +1,6 @@
 {
   "name": "@wabs/plugin-sdk",
-  "version": "0.3.12",
+  "version": "0.3.13",
   "description": "Portable contracts and helpers for WABP plugins.",
   "license": "MIT",
   "type": "commonjs",
@@ -311,6 +311,10 @@
     "./configuration": {
       "types": "./dist/configuration.d.ts",
       "default": "./dist/configuration.js"
+    },
+    "./console-operations": {
+      "types": "./dist/console-operations.d.ts",
+      "default": "./dist/console-operations.js"
     }
   },
   "typesVersions": {
@@ -527,6 +531,9 @@
       ],
       "configuration": [
         "dist/configuration.d.ts"
+      ],
+      "console-operations": [
+        "dist/console-operations.d.ts"
       ]
     }
   },
