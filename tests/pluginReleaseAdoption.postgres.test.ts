@@ -7,6 +7,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { adoptPluginRelease, adoptionDigest, capturePluginAdoptionSnapshot, preparePluginAdoption, rollbackPluginRelease } from '../src/platform/pluginRuntime/manager/pluginReleaseAdoption';
 import type { PreparedPluginPackage } from '../src/platform/pluginRuntime/manager/pluginPackageSource';
 import { WABS_OFFICIAL_PUBLISHER } from '../src/platform/pluginRuntime/manager/wabsOfficialRegistry';
+import { PluginRuntimeLoader } from '../src/platform/pluginRuntime/manager/pluginRuntimeLoader';
 
 const databaseUrl = process.env.WABP_PLUGIN_ADOPTION_POSTGRES_TEST_DATABASE_URL?.trim();
 const integration = databaseUrl ? describe : describe.skip;
@@ -86,6 +87,9 @@ integration('plugin adoption PostgreSQL atomicity and accepted-state preservatio
     expect((await capturePluginAdoptionSnapshot(db)).protectedStateSha256).toBe(plan.protectedStateSha256);
     const restarted = new PrismaClient({ datasourceUrl: scopedUrl });
     try {
+      const loaded = await new PluginRuntimeLoader({ db: restarted, policy }).loadPlugins();
+      expect(loaded.skipped).toEqual([]);
+      expect(loaded.plugins.map(plugin => plugin.manifest.pluginId)).toEqual([poll.packageManifest.pluginId]);
       expect(await adoptPluginRelease(restarted, plan, admittedFixture)).toMatchObject({ changed: false });
       expect(await restarted.botSetting.count({ where: { key: { startsWith: 'plugin-release-adoption.v1.' } } })).toBe(1);
     } finally { await restarted.$disconnect(); }

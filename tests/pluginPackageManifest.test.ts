@@ -407,6 +407,29 @@ describe('plugin package manifest', () => {
     expect(() => assertRuntimeManifestMatchesPackage(runtime as never, hierarchical)).toThrow('help');
   });
 
+  it('accepts JSON object key reordering while preserving workflow metadata values and array order', () => {
+    const safe = pluginPackageManifestSchema.parse(packageManifest({ workflowActions: [{
+      actionId: 'vendor.plugin.run', version: 1, titleKey: 'vendor.plugin.run.title',
+      descriptionKey: 'vendor.plugin.run.description', sources: ['assistant'], serviceId: 'vendor.plugin.actions',
+      methods: { describe: 'describe', prepare: 'prepare', execute: 'execute', inspect: 'inspect' },
+      inputSchema: { type: 'object', properties: { choice: { type: 'string', enum: ['first', 'second'] } }, required: ['choice'] },
+      outputSchema: { type: 'object', properties: { done: { type: 'boolean' } } }
+    }] }));
+    const reordered = (value: unknown): unknown => Array.isArray(value) ? value.map(reordered)
+      : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).reverse()
+        .map(([key, item]) => [key, reordered(item)])) : value;
+    const stored = pluginPackageManifestSchema.parse(reordered(safe));
+    expect(() => assertRuntimeManifestMatchesPackage(safe as never, stored)).not.toThrow();
+    for (const schema of [
+      { type: 'number', enum: ['first', 'second'] },
+      { type: 'string', enum: ['second', 'first'] }
+    ]) {
+      const altered = structuredClone(stored);
+      altered.workflowActions[0]!.inputSchema.properties = { choice: schema };
+      expect(() => assertRuntimeManifestMatchesPackage(safe as never, altered)).toThrow('workflowActions');
+    }
+  });
+
   it('keeps npm and git source resolution behind mockable execFile resolvers', async () => {
     const calls: Array<{ file: string; args: readonly string[] }> = [];
     const execFile: ExecFile = async (file, args) => {

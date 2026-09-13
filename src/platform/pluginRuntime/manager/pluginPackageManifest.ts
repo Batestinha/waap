@@ -2,6 +2,7 @@ import { pluginConsoleOperationDeclarationSchema, validatePluginConsoleOperation
 import { pluginConfigurationMetadataSchema, validatePluginConfigurationMetadata } from '../../../../packages/plugin-sdk/src/configuration';
 import { scopeClockMetadataSchema } from '../../governance/scopes/scopeClock';
 import { constants as fsConstants } from 'node:fs';
+import { isDeepStrictEqual } from 'node:util';
 import { access, lstat, readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
@@ -599,7 +600,13 @@ function compareDependencies(runtimeValue: PluginDependency[], packageValue: Plu
 }
 
 function compareJson(field: string, runtimeValue: unknown, packageValue: unknown): void {
-  if (JSON.stringify(runtimeValue) !== JSON.stringify(packageValue)) {
+  // PostgreSQL JSONB reorders object keys. Compare JSON values, retaining array
+  // order and the existing omission of undefined optional metadata fields.
+  const runtimeJson = JSON.stringify(runtimeValue);
+  const packageJson = JSON.stringify(packageValue);
+  const matches = runtimeJson === packageJson || (runtimeJson !== undefined && packageJson !== undefined &&
+    isDeepStrictEqual(JSON.parse(runtimeJson), JSON.parse(packageJson)));
+  if (!matches) {
     throw new Error(`Runtime plugin manifest ${field} does not match package manifest.`);
   }
 }
