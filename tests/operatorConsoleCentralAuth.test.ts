@@ -18,6 +18,27 @@ const sessionToken = 's'.repeat(43);
 const csrfToken = 'c'.repeat(43);
 
 describe('operator-console central authorization boundary', () => {
+  it('brokers Hub navigation and CSRF-protected shared logout without credentials in the URL', async () => {
+    const logoutUrl = 'https://auth.example.test/realms/test/protocol/openid-connect/logout?client_id=wabp&post_logout_redirect_uri=https%3A%2F%2Fhub.example.test%2Fsigned-out';
+    const central = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input));
+      if (url.pathname === '/v1/auth/hub') return responseWithCookies(302, 'https://hub.example.test/', []);
+      expect(url.pathname).toBe('/v1/auth/logout/workspace');
+      expect(new Headers(init?.headers).get('x-topomare-csrf')).toBe(csrfToken);
+      return new Response(JSON.stringify({ logoutUrl }), { headers: { 'content-type': 'application/json' } });
+    });
+    const server = testServer(testConfig(), central as typeof fetch);
+    const hub = await server.inject({ url: '/api/v1/auth/hub', headers: { host: new URL(canonicalOrigin).host } });
+    expect(hub.statusCode).toBe(302); expect(hub.headers.location).toBe('https://hub.example.test/');
+    const missingCsrf = await server.inject({ method: 'POST', url: '/api/v1/auth/logout/workspace', headers: { host: new URL(canonicalOrigin).host, origin: canonicalOrigin } });
+    expect(missingCsrf.statusCode).toBe(403); expect(central).toHaveBeenCalledTimes(1);
+    const logout = await server.inject({ method: 'POST', url: '/api/v1/auth/logout/workspace', headers: authenticatedHeaders(canonicalOrigin) });
+    expect(logout.statusCode).toBe(200); expect(logout.json()).toEqual({ logoutUrl });
+    const notification = await server.inject({ method: 'POST', url: '/api/v1/auth/backchannel-logout', headers: { host: new URL(canonicalOrigin).host } });
+    expect(notification.statusCode).not.toBe(200); expect(central).toHaveBeenCalledTimes(2);
+    await server.close();
+  });
+
   it('refuses requests outside the exact internal route, method, and header contract', async () => {
     const centralFetch = createOperatorConsoleCentralFetch();
 
@@ -204,40 +225,19 @@ describe('operator-console central authorization boundary', () => {
     expect(projectionFetch).toHaveBeenCalledTimes(1);
   });
 
-  it('coalesces each concurrent authorization burst and revalidates after one second', async () => {
-    let now = 10_000;
-    const projectionFetch = vi.fn(async () => {
-      await new Promise<void>((resolve) => setImmediate(resolve));
-      return projectionResponse(canonicalOrigin);
-    });
-    const server = testServer(testConfig(), projectionFetch as typeof fetch, () => now);
-
-    const responses = await Promise.all([
-      server.inject({ method: 'GET', url: '/api/settings', headers: authenticatedHeaders(canonicalOrigin) }),
-      server.inject({ method: 'GET', url: '/api/v1/operator-console/session', headers: authenticatedHeaders(canonicalOrigin) }),
-      server.inject({ method: 'GET', url: '/api/v1/operator-console/manifest', headers: authenticatedHeaders(canonicalOrigin) })
-    ]);
+  it('revalidates each request and rejects revocation immediately without a cached projection', async () => {
+    const projectionFetch = vi.fn(async () => projectionResponse(canonicalOrigin));
+    const server = testServer(testConfig(), projectionFetch as typeof fetch);
+    const request = { method: 'GET' as const, url: '/api/settings', headers: authenticatedHeaders(canonicalOrigin) };
+    const responses = await Promise.all([server.inject(request), server.inject(request), server.inject(request)]);
     expect(responses.map((response) => response.statusCode)).toEqual([200, 200, 200]);
-    expect(projectionFetch).toHaveBeenCalledTimes(1);
-
-    const cached = await server.inject({
-      method: 'GET',
-      url: '/api/settings',
-      headers: authenticatedHeaders(canonicalOrigin)
-    });
-    expect(cached.statusCode).toBe(200);
-    expect(projectionFetch).toHaveBeenCalledTimes(1);
-
-    now += 1_001;
-    const revalidated = await server.inject({
-      method: 'GET',
-      url: '/api/settings',
-      headers: authenticatedHeaders(canonicalOrigin)
-    });
+    expect(projectionFetch).toHaveBeenCalledTimes(3);
+    projectionFetch.mockImplementation(async () => new Response('{"error":"session_signed_out"}', { status: 401 }));
+    const revoked = await server.inject(request);
+    expect(revoked.statusCode).toBe(401);
+    expect(revoked.json()).toMatchObject({ code: 'session_signed_out' });
+    expect(projectionFetch).toHaveBeenCalledTimes(4);
     await server.close();
-
-    expect(revalidated.statusCode).toBe(200);
-    expect(projectionFetch).toHaveBeenCalledTimes(2);
   });
 
   it('never serves an expired projection when Central becomes unavailable', async () => {

@@ -94,3 +94,9 @@ This is a TypeScript/Node.js WhatsApp bot hosting platform. whatsmeow owns the l
 ## Git Requirement
 
 Commit changes with meaningful messages after each milestone. Check `git status` after every commit.
+
+## Brand wording
+
+User-facing Portuguese uses “Topo & Maré” without an article: “de Topo & Maré”,
+“em Topo & Maré”, and “para Topo & Maré”. Use “Hub” as the Hub header subtitle.
+Presentation names do not change stable application identifiers.

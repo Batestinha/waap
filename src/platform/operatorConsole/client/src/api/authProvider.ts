@@ -1,3 +1,4 @@
+import { SIGNED_OUT_EVENT } from "./browser-auth";
 import type { AuthProvider } from '@refinedev/core';
 import type { OperatorConsoleManifest, OperatorConsoleSession } from '../types';
 import { api, centralLoginUrl, checkSession } from './client';
@@ -9,13 +10,15 @@ export function createOperatorAuthProvider(input: {
 }): AuthProvider {
   return {
     async login() {
-      window.location.assign(centralLoginUrl(`${window.location.pathname}${window.location.search}`));
+      window.location.assign(centralLoginUrl(`${window.location.pathname}${window.location.search}${window.location.hash}`));
       return { success: true };
     },
     async logout() {
-      await api('/api/v1/auth/logout', { method: 'POST' });
+      const { logoutUrl } = await api<{ logoutUrl: string }>('/api/v1/auth/logout/workspace', { method: 'POST' });
+      window.dispatchEvent(new Event(SIGNED_OUT_EVENT));
       input.onAuthenticatedChange(false);
-      return { success: true, redirectTo: '/login?signedOut=1' };
+      window.location.assign(logoutUrl);
+      return { success: true };
     },
     async check() {
       const authenticated = await checkSession();
@@ -23,7 +26,8 @@ export function createOperatorAuthProvider(input: {
     },
     async onError(error) {
       if (error && typeof error === 'object' && 'status' in error && error.status === 401) {
-        return { logout: true, redirectTo: '/login' };
+        window.dispatchEvent(new Event('topomare:auth-invalid'));
+        return {};
       }
       return {};
     },

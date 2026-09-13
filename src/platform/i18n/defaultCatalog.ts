@@ -445,6 +445,6 @@ export const CORE_EN_MESSAGES: MessageCatalog = {
 };
 
 export const CORE_PT_PT_SECURITY_MESSAGES: MessageCatalog = {
-  'mfa.topomareLoginOtp': 'Código de início de sessão no Topomare: {code}\n\nExpira dentro de 5 minutos. Se não pediste este código, ignora esta mensagem.',
-  'mfa.topomarePasswordRecoveryOtp': 'Código de recuperação da palavra-passe do Topomare: {code}\n\nExpira dentro de 5 minutos. Se não pediste este código, ignora esta mensagem.'
+  'mfa.topomareLoginOtp': 'Código de início de sessão em Topo & Maré: {code}\n\nExpira dentro de 5 minutos. Se não pediste este código, ignora esta mensagem.',
+  'mfa.topomarePasswordRecoveryOtp': 'Código de recuperação da palavra-passe de Topo & Maré: {code}\n\nExpira dentro de 5 minutos. Se não pediste este código, ignora esta mensagem.'
 };

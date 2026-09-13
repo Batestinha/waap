@@ -1,4 +1,4 @@
-import { createHash, timingSafeEqual } from 'node:crypto';
+import { timingSafeEqual } from 'node:crypto';
 import { Agent, request as httpRequest, type RequestOptions } from 'node:http';
 import type { FastifyRequest } from 'fastify';
 import { z } from 'zod';
@@ -40,7 +40,7 @@ export interface OperatorConsolePrincipal {
   };
 }
 
-export type OperatorConsoleAuthBrokerKind = 'login' | 'callback' | 'logout';
+export type OperatorConsoleAuthBrokerKind = 'login' | 'callback' | 'logout' | 'workspace-logout' | 'hub';
 
 export interface OperatorConsoleAuthBrokerResponse {
   statusCode: number;
@@ -55,7 +55,6 @@ export interface OperatorConsoleCentralFetchOptions {
 }
 
 const CENTRAL_RESPONSE_TRANSPORT_MAX_BYTES = 64 * 1024;
-const AUTHORIZATION_BURST_CACHE_MS = 1_000;
 const CENTRAL_REQUEST_HEADERS = new Set([
   'accept',
   'cookie',
@@ -67,7 +66,9 @@ const CENTRAL_ROUTE_METHODS = new Map<string, 'GET' | 'POST'>([
   ['/v1/integrations/operator-console/session', 'GET'],
   ['/v1/auth/login', 'GET'],
   ['/v1/auth/callback', 'GET'],
-  ['/v1/auth/logout', 'POST']
+  ['/v1/auth/logout', 'POST'],
+  ['/v1/auth/logout/workspace', 'POST'],
+  ['/v1/auth/hub', 'GET']
 ]);
 
 /**
@@ -92,7 +93,7 @@ export function createOperatorConsoleCentralFetch(
       expectedMethod === undefined ||
       method !== expectedMethod ||
       ((target.pathname === '/v1/integrations/operator-console/session' ||
-        target.pathname === '/v1/auth/logout') && target.search)
+        target.pathname === '/v1/auth/logout' || target.pathname === '/v1/auth/logout/workspace' || target.pathname === '/v1/auth/hub') && target.search)
     ) {
       throw new Error(
         `Refusing a request outside the Central browser-control contract rooted at ${OPERATOR_CONSOLE_SESSION_URL}.`
@@ -191,8 +192,9 @@ const operatorConsoleCentralFetch = createOperatorConsoleCentralFetch({
 
 export class OperatorConsoleAuthenticationError extends Error {
   constructor(
-    readonly statusCode: 401 | 503,
-    message: string
+    readonly statusCode: 401 | 403 | 503,
+    message: string,
+    readonly code?: string
   ) {
     super(message);
     this.name = 'OperatorConsoleAuthenticationError';
@@ -200,18 +202,10 @@ export class OperatorConsoleAuthenticationError extends Error {
 }
 
 export class OperatorConsoleAuth {
-  private readonly inFlightProjections = new Map<string, Promise<OperatorConsolePrincipal>>();
-  private projectionGeneration = 0;
-  private cachedProjection: {
-    key: string;
-    expiresAt: number;
-    principal: OperatorConsolePrincipal;
-  } | null = null;
-
   constructor(
     private readonly config: OperatorConsoleConfig,
     private readonly fetchImpl: typeof fetch = operatorConsoleCentralFetch,
-    private readonly now: () => number = Date.now
+    _now: () => number = Date.now
   ) {}
 
   async authenticateRequest(request: FastifyRequest): Promise<OperatorConsolePrincipal> {
@@ -226,40 +220,9 @@ export class OperatorConsoleAuth {
       throw new OperatorConsoleAuthenticationError(401, 'Authentication required.');
     }
 
-    const projectionKey = `${origin}\n${createHash('sha256').update(sessionToken.data).digest('base64url')}`;
-    const cached = this.cachedProjection;
-    if (
-      cached !== null &&
-      cached.key === projectionKey &&
-      cached.expiresAt > this.now()
-    ) {
-      return cached.principal;
-    }
-    const inFlight = this.inFlightProjections.get(projectionKey);
-    if (inFlight) {
-      return inFlight;
-    }
-
-    const projectionGeneration = this.projectionGeneration;
-    const projection = this.fetchCentralProjection(origin, sessionToken.data)
-      .then((principal) => {
-        if (projectionGeneration === this.projectionGeneration) {
-          this.cachedProjection = {
-            key: projectionKey,
-            expiresAt: this.now() + AUTHORIZATION_BURST_CACHE_MS,
-            principal
-          };
-        }
-        return principal;
-      });
-    this.inFlightProjections.set(projectionKey, projection);
-    try {
-      return await projection;
-    } finally {
-      if (this.inFlightProjections.get(projectionKey) === projection) {
-        this.inFlightProjections.delete(projectionKey);
-      }
-    }
+    // A completed projection is never reused for a subsequent request: shared
+    // logout can arrive at Platform through another application at any time.
+    return this.fetchCentralProjection(origin, sessionToken.data);
   }
 
   private async fetchCentralProjection(
@@ -287,7 +250,9 @@ export class OperatorConsoleAuth {
     }
 
     if (response.status === 401 || response.status === 403) {
-      throw new OperatorConsoleAuthenticationError(401, 'Authentication required.');
+      const body = await readBoundedJson(response, 8 * 1024).catch(() => null) as { error?: string; code?: string } | null;
+      const code = body?.code === 'session_signed_out' || body?.error === 'session_signed_out' ? 'session_signed_out' : undefined;
+      throw new OperatorConsoleAuthenticationError(response.status, response.status === 403 ? 'Access denied.' : 'Authentication required.', code);
     }
     if (response.status !== 200) {
       throw new OperatorConsoleAuthenticationError(
@@ -324,17 +289,12 @@ export class OperatorConsoleAuth {
     request: FastifyRequest,
     input: {
       kind: OperatorConsoleAuthBrokerKind;
-      centralPath: '/v1/auth/login' | '/v1/auth/callback' | '/v1/auth/logout';
+      centralPath: '/v1/auth/login' | '/v1/auth/callback' | '/v1/auth/logout' | '/v1/auth/logout/workspace' | '/v1/auth/hub';
     }
   ): Promise<OperatorConsoleAuthBrokerResponse> {
     const origin = this.originForHost(request.headers.host);
     if (!origin) {
       throw new OperatorConsoleAuthenticationError(503, 'Topomare authentication is unavailable.');
-    }
-    if (input.kind === 'logout') {
-      this.projectionGeneration += 1;
-      this.cachedProjection = null;
-      this.inFlightProjections.clear();
     }
     const target = new URL(this.config.sessionProjectionUrl);
     target.pathname = input.centralPath;
@@ -349,7 +309,7 @@ export class OperatorConsoleAuth {
     if (cookie) {
       headers.set('cookie', cookie);
     }
-    if (input.kind === 'logout') {
+    if (input.kind === 'logout' || input.kind === 'workspace-logout') {
       if (request.headers.origin) {
         headers.set('origin', request.headers.origin);
       }
@@ -488,7 +448,7 @@ function browserAuthCookieHeader(
 ): string {
   const names = kind === 'callback'
     ? [TOPOMARE_LOGIN_COOKIE]
-    : kind === 'logout'
+    : kind === 'logout' || kind === 'workspace-logout'
       ? [TOPOMARE_SESSION_COOKIE, TOPOMARE_CSRF_COOKIE]
       : [];
   return names.flatMap((name) => {
@@ -578,7 +538,7 @@ function assertBrokerResponseContract(
   kind: OperatorConsoleAuthBrokerKind,
   response: OperatorConsoleAuthBrokerResponse
 ): void {
-  const expectedSuccessStatus = kind === 'logout' ? 204 : 302;
+  const expectedSuccessStatus = kind === 'logout' ? 204 : kind === 'workspace-logout' ? 200 : 302;
   if (response.statusCode < 400 && response.statusCode !== expectedSuccessStatus) {
     throw new Error('central authentication returned an unexpected success response');
   }
@@ -586,6 +546,21 @@ function assertBrokerResponseContract(
     return;
   }
 
+  if (kind === 'workspace-logout') {
+    const body = z.object({ logoutUrl: z.string().url() }).strict().parse(JSON.parse(response.body.toString('utf8')));
+    const url = new URL(body.logoutUrl);
+    if (!isSafeExternalLoginLocation(body.logoutUrl) || !url.pathname.endsWith('/protocol/openid-connect/logout') ||
+        !url.searchParams.has('client_id') || url.searchParams.has('id_token_hint') || response.setCookies.length) {
+      throw new Error('central workspace logout response is invalid');
+    }
+    return;
+  }
+  if (kind === 'hub') {
+    if (!isSafeExternalLoginLocation(response.location) || new URL(response.location!).pathname !== '/' || response.setCookies.length) {
+      throw new Error('central Hub redirect is invalid');
+    }
+    return;
+  }
   const cookies = new Map(response.setCookies.map((value) => {
     const parsed = parseBrokerCookie(value);
     return [parsed.name, parsed] as const;
