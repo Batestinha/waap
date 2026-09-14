@@ -1,7 +1,118 @@
-import { describe, expect, it, vi } from 'vitest';
+import { EventEmitter } from 'node:events';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import puppeteer from 'puppeteer';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { OperatorConsoleWhatsAppWebSessionService } from '../src/platform/operatorConsole/whatsappWebSessionService';
 
 describe('OperatorConsoleWhatsAppWebSessionService', () => {
+  const temporaryRoots: string[] = [];
+  afterEach(() => {
+    vi.restoreAllMocks();
+    for (const root of temporaryRoots.splice(0)) {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  function browserFixture() {
+    const root = mkdtempSync(path.join(tmpdir(), 'wabp-browser-test-'));
+    temporaryRoots.push(root);
+    const db = whatsappWebDbFixture({ localAuthPaths: { 'session-a': root } });
+    const service = new OperatorConsoleWhatsAppWebSessionService({} as never, db as never);
+    const cdp = Object.assign(new EventEmitter(), {
+      send: vi.fn(async () => undefined),
+      detach: vi.fn(async () => undefined)
+    });
+    const page = Object.assign(new EventEmitter(), {
+      setViewport: vi.fn(async () => undefined),
+      goto: vi.fn(async (): Promise<void> => undefined),
+      url: vi.fn(() => 'https://web.whatsapp.com/'),
+      createCDPSession: vi.fn(async () => cdp)
+    });
+    const browser = Object.assign(new EventEmitter(), {
+      pages: vi.fn(async () => [page]),
+      userAgent: vi.fn(async () => 'Chrome/151.0.0.0'),
+      version: vi.fn(async () => 'Chrome/151.0.0.0'),
+      close: vi.fn(async () => { browser.emit('disconnected'); })
+    });
+    const launch = vi.spyOn(puppeteer, 'launch').mockResolvedValue(browser as never);
+    return { service, db, page, browser, cdp, launch, root };
+  }
+
+  it('reports a renderer crash, releases control and stale frames, and retries with the saved profile', async () => {
+    const { service, db, page, browser, cdp, launch, root } = browserFixture();
+    await service.start({ whatsAppSessionId: 'session-a' });
+    const retainedFile = path.join(root, 'operator-console-browser', 'saved-profile');
+    writeFileSync(retainedFile, 'retained');
+    await service.setControl({ whatsAppSessionId: 'session-a', viewerId: 'viewer-a', mode: 'interactive' });
+    cdp.emit('Page.screencastFrame', { data: 'AA==', sessionId: 1 });
+    expect((await service.status()).lastFrameAt).not.toBeNull();
+
+    page.emit('error', new Error('Page crashed!'));
+    // A queued frame from the dead renderer must not repopulate the splash.
+    cdp.emit('Page.screencastFrame', { data: 'AA==', sessionId: 2 });
+    await expect(service.status({ whatsAppSessionId: 'session-a' })).resolves.toMatchObject({
+      state: 'failed', running: false, controllerViewerId: null, interactiveSurface: null,
+      lastFrameAt: null, activeWhatsAppSessionId: 'session-a', lastError: expect.stringContaining('crashed')
+    });
+    expect(browser.close).toHaveBeenCalledTimes(1);
+    expect(existsSync(retainedFile)).toBe(true);
+    await vi.waitFor(() => expect(db.auditLog.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ action: 'operator_console.whatsapp_web.failed' })
+    })));
+
+    const replacementPage = Object.assign(new EventEmitter(), {
+      setViewport: vi.fn(async () => undefined), goto: vi.fn(async () => undefined),
+      url: page.url, createCDPSession: page.createCDPSession
+    });
+    const replacementBrowser = Object.assign(new EventEmitter(), {
+      pages: vi.fn(async () => [replacementPage]), userAgent: browser.userAgent,
+      version: browser.version, close: vi.fn(async () => undefined)
+    });
+    launch.mockResolvedValue(replacementBrowser as never);
+    await expect(service.start({ whatsAppSessionId: 'session-a' })).resolves.toMatchObject({
+      state: 'running', running: true, lastError: null
+    });
+    page.emit('error', new Error('Late error from previous renderer'));
+    await expect(service.status()).resolves.toMatchObject({ state: 'running', lastError: null });
+    expect(launch).toHaveBeenLastCalledWith(expect.objectContaining({
+      userDataDir: path.join(root, 'operator-console-browser')
+    }));
+    expect(existsSync(retainedFile)).toBe(true);
+    await service.shutdown();
+  });
+
+  it('distinguishes unexpected browser disconnection from an intentional stop', async () => {
+    const { service, browser } = browserFixture();
+    await service.start({ whatsAppSessionId: 'session-a' });
+    browser.emit('disconnected');
+    await expect(service.status()).resolves.toMatchObject({
+      state: 'failed', running: false, lastError: expect.stringContaining('disconnected unexpectedly')
+    });
+    await service.start({ whatsAppSessionId: 'session-a' });
+    await expect(service.stop({ whatsAppSessionId: 'session-a' })).resolves.toMatchObject({
+      state: 'stopped', running: false, lastError: null
+    });
+  });
+
+  it('does not report successful startup after the renderer crashes during navigation', async () => {
+    const { service, page, cdp, db } = browserFixture();
+    let finishNavigation!: () => void;
+    page.goto.mockImplementation(() => new Promise<void>((resolve) => { finishNavigation = resolve; }));
+    const starting = service.start({ whatsAppSessionId: 'session-a' });
+    const rejected = expect(starting).rejects.toThrow('WhatsApp Web crashed');
+    await vi.waitFor(() => expect(page.goto).toHaveBeenCalled());
+    page.emit('error', new Error('Page crashed!'));
+    await expect(service.status()).resolves.toMatchObject({ state: 'failed', running: false });
+    finishNavigation();
+    await rejected;
+    expect(cdp.send).not.toHaveBeenCalledWith('Page.startScreencast', expect.anything());
+    expect(db.auditLog.create).not.toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ action: 'operator_console.whatsapp_web.started' })
+    }));
+  });
+
   it('reports a per-session browser profile path from the default LocalAuth root', async () => {
     const db = whatsappWebDbFixture();
     const service = new OperatorConsoleWhatsAppWebSessionService({} as never, db as never);

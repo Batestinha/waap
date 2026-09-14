@@ -46,6 +46,9 @@ export function RemoteWhatsAppWeb(props: {
 
   const updateStatus = useCallback((next: WhatsAppWebStatus) => {
     setStatus(next);
+    if (next.state === 'failed' || next.state === 'stopped') {
+      setFrame(null);
+    }
     props.onStatus?.(next);
   }, [props.onStatus]);
 

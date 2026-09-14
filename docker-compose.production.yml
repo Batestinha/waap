@@ -107,9 +107,10 @@ services:
     extra_hosts: !reset []
     image: ${WABP_OPERATOR_CONSOLE_IMAGE:?WABP_OPERATOR_CONSOLE_IMAGE is release-manifest-owned}
     restart: "no"
-    mem_limit: 512m
-    memswap_limit: 768m
-    cpus: 0.5
+    # The console backend and its on-demand WhatsApp Web Chromium share this budget.
+    mem_limit: 1536m
+    memswap_limit: 2g
+    cpus: 2.0
     # Docker control exists only in the root-owned host lifecycle broker.
     group_add:
       - "${PIWIGO_WABP_CONFIG_GID:?PIWIGO_WABP_CONFIG_GID is required for Gallery integration secret-file access}"

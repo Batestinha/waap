@@ -399,45 +399,43 @@ export class OperatorConsoleWhatsAppWebSessionService {
     this.browserWhatsAppSessionId = whatsAppSessionId;
     this.activeWhatsAppSessionId = whatsAppSessionId;
     browser.on('disconnected', () => {
-      if (this.browser !== browser) {
-        return;
-      }
-      this.browser = null;
-      this.page = null;
-      this.cdp = null;
-      this.controllerViewerId = null;
-      this.interactiveSurface = null;
-      this.activeWhatsAppSessionId = null;
-      this.browserWhatsAppSessionId = null;
-      this.currentDisplayViewport = null;
-      this.currentViewport = null;
-      this.broadcastStatus();
+      this.failBrowser(browser, 'WhatsApp Web disconnected unexpectedly. Close and reopen the window to restart it.');
+    });
+    page.on('error', () => {
+      this.failBrowser(browser, 'WhatsApp Web crashed. Close and reopen the window to restart it.');
     });
     page.on('close', () => {
-      if (this.page !== page) {
-        return;
-      }
-      this.page = null;
-      this.cdp = null;
-      this.currentDisplayViewport = null;
-      this.currentViewport = null;
-      this.broadcastStatus();
+      this.failBrowser(browser, 'WhatsApp Web closed unexpectedly. Close and reopen the window to restart it.');
     });
     await configureWhatsAppWebUserAgent(page, browser);
     await this.applyViewport(this.preferredViewportForSession(whatsAppSessionId, viewport));
     await page.goto('https://web.whatsapp.com', { waitUntil: 'domcontentloaded', timeout: 60000 }).catch((error) => {
-      this.lastError = errorMessage(error);
+      if (this.page === page) {
+        this.lastError = errorMessage(error);
+      }
     });
+    if (this.page !== page) {
+      throw new Error(this.lastError ?? 'WhatsApp Web stopped during startup.');
+    }
     await this.startScreencast(page);
+    if (this.page !== page) {
+      throw new Error(this.lastError ?? 'WhatsApp Web stopped during startup.');
+    }
     await this.auditEvent('operator_console.whatsapp_web.started', { source, whatsAppSessionId });
   }
 
   private async startScreencast(page: Page): Promise<void> {
     const cdp = await page.createCDPSession();
+    if (this.page !== page) {
+      await cdp.detach().catch(() => undefined);
+      return;
+    }
     this.cdp = cdp;
     await cdp.send('Page.enable');
     cdp.on('Page.screencastFrame', (event) => {
-      void this.handleScreencastFrame(event as ScreencastFrameEvent);
+      if (this.cdp === cdp) {
+        void this.handleScreencastFrame(event as ScreencastFrameEvent);
+      }
     });
     await cdp.send('Page.startScreencast', {
       format: 'jpeg',
@@ -603,7 +601,26 @@ export class OperatorConsoleWhatsAppWebSessionService {
     }
   }
 
-  private async closeBrowser(): Promise<void> {
+  private failBrowser(browser: Browser, message: string): void {
+    if (this.browser !== browser) {
+      return;
+    }
+    this.detachBrowser();
+    this.controllerViewerId = null;
+    this.interactiveSurface = null;
+    this.lastFrame = null;
+    this.lastError = message;
+    // Preserve the selected session so status exposes the failure and a retry
+    // reuses its saved profile. Closing intentionally detaches before emitting events.
+    void browser.close().catch(() => undefined);
+    this.broadcastStatus();
+    void this.auditEvent('operator_console.whatsapp_web.failed', {
+      whatsAppSessionId: this.activeWhatsAppSessionId,
+      error: message
+    }).catch(() => undefined);
+  }
+
+  private detachBrowser(): Browser | null {
     const browser = this.browser;
     this.browser = null;
     this.page = null;
@@ -611,6 +628,11 @@ export class OperatorConsoleWhatsAppWebSessionService {
     this.currentDisplayViewport = null;
     this.currentViewport = null;
     this.browserWhatsAppSessionId = null;
+    return browser;
+  }
+
+  private async closeBrowser(): Promise<void> {
+    const browser = this.detachBrowser();
     if (browser) {
       await browser.close().catch((error) => {
         this.lastError = errorMessage(error);
@@ -640,7 +662,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
       await this.rejectMismatchedBrowserIdentity(selectedWhatsAppSessionId, identity.observedWid ?? null);
     }
     return {
-      state: selectedSessionIsActive && starting ? 'starting' : running ? 'running' : selectedSessionIsActive && this.lastError ? 'failed' : 'stopped',
+      state: selectedSessionIsActive && this.lastError && !running ? 'failed' : selectedSessionIsActive && starting ? 'starting' : running ? 'running' : 'stopped',
       running,
       starting: selectedSessionIsActive && starting,
       whatsAppSessionId: selectedWhatsAppSessionId,
