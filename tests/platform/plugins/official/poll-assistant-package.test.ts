@@ -38,7 +38,7 @@ describe('official.poll-assistant package integration', () => {
       pollAssistantPlugin.manifest,
       packageManifest
     )).not.toThrow();
-    expect(packageManifest.dataVersion).toBe('7');
+    expect(packageManifest.dataVersion).toBe('8');
 
     const registry = pluginRegistryIndexSchema.parse(readJson(
       path.join(repoRoot, '.cache/official-plugin-tests/index.json')
