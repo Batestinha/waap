@@ -104,7 +104,7 @@ RUN npm run prisma:generate \
   && npm run plugin-sdk:build \
   && NODE_OPTIONS=--max-old-space-size=1024 npm run operator-console:build
 
-RUN NODE_OPTIONS=--max-old-space-size=1536 ./node_modules/.bin/tsc -p tsconfig.build.json \
+RUN NODE_OPTIONS=--max-old-space-size=3072 ./node_modules/.bin/tsc -p tsconfig.build.json \
   && rm -rf /app/.cache \
   && node scripts/check-plugin-bundle.mjs --image \
   && test "$(id -u topomare-wabp)" = 62003 \
