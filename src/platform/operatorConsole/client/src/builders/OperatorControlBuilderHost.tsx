@@ -4072,19 +4072,6 @@ function OfficialEventsProfileBuilder(props: {
                   onChange={(value) => setDraft((current) => ({ ...current, announcementGroupWid: value ?? '' }))}
                 />
               </label>
-              <BuilderTokenTemplateInput
-                label="Optional question instruction"
-                mentionSupport={!draft.questions.some(question => question.type === 'choice' && !question.required)}
-                value={draft.optionalPromptSuffix}
-                variables={eventOptionalPromptTemplateVariables(draft.questions)}
-                conditionVariables={eventOptionalPromptTemplateVariables(draft.questions)}
-                templateActivation="when-used"
-                emptyResult="suppress"
-                multiline
-                maxLength={500}
-                placeholder="Leave blank to use the localized default. This text is used for every optional event question."
-                onChange={(optionalPromptSuffix) => setDraft((current) => ({ ...current, optionalPromptSuffix }))}
-              />
             </div>
 
             <BuilderSection title="Event creation access">

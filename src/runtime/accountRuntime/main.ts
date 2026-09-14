@@ -2837,13 +2837,13 @@ async function main(): Promise<void> {
             if (await handleCancelCommand(actorMessage, actor)) {
               return;
             }
-            if (coreFlowControlCommand(actorMessage.body) === 'back') {
+            if (['back', 'skip', 'keep'].includes(coreFlowControlCommand(actorMessage.body) ?? '')) {
               const locale = await i18n.resolveLocale({
                 message: actorMessage,
                 actor
               });
               const t = i18n.translator(locale.locale, locale.languagePackScopes);
-              if (await flowEngine.handleBackCommand(actorMessage, { actor, t })) {
+              if (await flowEngine.handleNavigationCommand(actorMessage, { actor, t })) {
                 return;
               }
             }

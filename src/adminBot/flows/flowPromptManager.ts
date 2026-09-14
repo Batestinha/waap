@@ -37,6 +37,7 @@ import { requireCompletePollVotes } from '../../platform/transport/pollVoteReadb
 import { splitTransportText, transportIdempotencyKeyForPart } from '../../platform/transport/textChunking';
 import { logger } from '../../platform/logging/logger';
 import { coreFlowControlCommand } from '../../platform/commands/reservedCommands';
+import { FLOW_NAVIGATION_OPTION_IDS, isSymbolOnlyFlowInput } from '../../../packages/plugin-sdk/src/flow-input';
 import {
   resolveFlowPromptPresentation,
   type FlowPromptPresentationDecision
@@ -209,7 +210,7 @@ export class FlowPromptManager {
     const deliveryKey = normalized.questionSendOptions?.idempotencyKey?.trim() || `flow-prompt:${randomUUID()}`;
     let flowPrompt: FlowPromptWithMessages;
     if (normalized.flowSessionId) {
-      const backControlSubject = normalized.visibleOptions.some((option) => option.control === 'back')
+      const backControlSubject = normalized.visibleOptions.some((option) => option.control)
         ? parseRuntimeBoundPromptSubjectType(normalized.subjectType)
         : undefined;
       const deliveryPlan = await buildFlowPromptDeliveryPlan(
@@ -906,8 +907,10 @@ export class FlowPromptManager {
     fromMe?: boolean | undefined;
     transport?: TransportAdapter | undefined;
     t?: TranslateFn | undefined;
+    /** Only the engine may route named navigation to its exact active session. */
+    navigationSessionId?: string | undefined;
   }): Promise<FlowPromptObservationResult> {
-    if (coreFlowControlCommand(input.body)) {
+    if (coreFlowControlCommand(input.body) && !input.navigationSessionId) {
       return { handled: false };
     }
     const flowPromptMessage = (this.db as unknown as {
@@ -922,6 +925,7 @@ export class FlowPromptManager {
         chatId: { in: chatIds },
         flowPrompt: {
           status: FlowPromptStatus.OPEN,
+          ...(input.navigationSessionId ? { flowSessionId: input.navigationSessionId } : {}),
           OR: [
             { expiresAt: null },
             { expiresAt: { gt: new Date() } }
@@ -934,6 +938,7 @@ export class FlowPromptManager {
     }) as FlowPromptMessageWithPoll[];
     const seenFlowPromptIds = new Set<string>();
     for (const message of messages) {
+      if (input.navigationSessionId && message.flowPrompt.flowSessionId !== input.navigationSessionId) continue;
       if (!promptSubjectBelongsToRuntime(message.flowPrompt.subjectType, this.runtimeBindingId)) {
         continue;
       }
@@ -1356,8 +1361,12 @@ function normalizeOptions(
     const exclusive = typeof option === 'string' ? undefined : option.exclusive;
     const suppressLockNotice = typeof option === 'string' ? undefined : option.suppressLockNotice;
     const replyAliases = typeof option === 'string' ? [] : (option.replyAliases ?? []).map((alias) => alias.trim()).filter(Boolean);
-    if (id === FLOW_PROMPT_BACK_OPTION_ID && control !== 'back') {
-      throw new Error(`FlowPrompt option id ${FLOW_PROMPT_BACK_OPTION_ID} is reserved for the Back control.`);
+    const reservedControl = Object.entries(FLOW_NAVIGATION_OPTION_IDS).find(([, reserved]) => reserved === id)?.[0];
+    if (reservedControl && control !== reservedControl) {
+      throw new Error(`FlowPrompt option id ${id} is reserved for the ${reservedControl === 'back' ? 'Back' : reservedControl} control.`);
+    }
+    if (control && control !== 'back' && (id !== FLOW_NAVIGATION_OPTION_IDS[control] || exclusive !== true || suppressLockNotice !== true)) {
+      throw new Error('FlowPrompt navigation controls require their reserved id, exclusive selection and suppressed lock notice.');
     }
     if (control === 'back') {
       if (id !== FLOW_PROMPT_BACK_OPTION_ID) {
@@ -1376,7 +1385,7 @@ function normalizeOptions(
       label,
       number: index + 1,
       ...(replyAliases.length ? { replyAliases } : {}),
-      ...(control === 'back' ? { control: 'back' as const } : {}),
+      ...(control ? { control } : {}),
       ...(exclusive === true ? { exclusive: true as const } : {}),
       ...(suppressLockNotice === true
         ? { suppressLockNotice: true as const }
@@ -1396,8 +1405,8 @@ function normalizeFreeTextOption(
   if (!id) {
     throw new Error('FlowPrompt free text option id is required.');
   }
-  if (id === FLOW_PROMPT_BACK_OPTION_ID) {
-    throw new Error(`FlowPrompt option id ${FLOW_PROMPT_BACK_OPTION_ID} is reserved for the Back control.`);
+  if (Object.values(FLOW_NAVIGATION_OPTION_IDS).some(reserved => reserved === id)) {
+    throw new Error(`FlowPrompt option id ${id} is reserved for ${id === FLOW_PROMPT_BACK_OPTION_ID ? 'the Back control' : 'navigation'}.`);
   }
   if (existingOptions.some((option) => option.id === id)) {
     throw new Error(`Duplicate FlowPrompt option id: ${id}`);
@@ -1415,7 +1424,7 @@ function validateBackControlOwnership(
   options: FlowPromptOption[],
   runtimeBindingId: string | undefined
 ): void {
-  if (!options.some((option) => option.control === 'back')) {
+  if (!options.some((option) => option.control)) {
     return;
   }
   const flowSessionId = input.flowSessionId?.trim();
@@ -1538,7 +1547,7 @@ function readOptions(flowPrompt: Pick<FlowPrompt, 'optionsJson'>): FlowPromptOpt
       number,
       ...(replyAliases.length ? { replyAliases } : {}),
       ...(row.isFreeText === true ? { isFreeText: true } : {}),
-      ...(row.control === 'back' ? { control: 'back' as const } : {}),
+      ...(row.control === 'back' || row.control === 'skip' || row.control === 'keep' ? { control: row.control } : {}),
       ...(row.exclusive === true ? { exclusive: true } : {}),
       ...(row.suppressLockNotice === true ? { suppressLockNotice: true } : {})
     }];
@@ -1596,6 +1605,10 @@ function parseFlowPromptReply(
   const freeTextOption = options.find((option) => option.isFreeText);
   const visibleOptions = options.filter((option) => !option.isFreeText);
   const label = body.trim();
+  const requestedControl = label === '=' || label.toLowerCase() === '/keep' ? 'keep'
+    : label.toLowerCase() === '/skip' ? 'skip' : undefined;
+  const controlOption = requestedControl && visibleOptions.find(option => option.control === requestedControl);
+  if (controlOption) return { ok: true, selectedOptions: [controlOption] };
   const parsed = parseChoiceReply(body, {
     options: visibleOptions,
     minSelections: flowPrompt.minSelections,
@@ -1609,6 +1622,10 @@ function parseFlowPromptReply(
         return option ? [option] : [];
       })
     };
+  }
+  if (parsed.error.code === 'unrecognized' && label !== '=' && isSymbolOnlyFlowInput(label)) {
+    const skip = visibleOptions.find(option => option.control === 'skip');
+    if (skip) return { ok: true, selectedOptions: [skip] };
   }
   if (freeTextOption && label && parsed.error.code === 'unrecognized') {
     return { ok: true, selectedOptions: [{ ...freeTextOption, label }] };

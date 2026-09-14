@@ -13,6 +13,13 @@ export const CORE_EN_MESSAGES: MessageCatalog = {
 
   'flow.startHelp': 'To leave this guided setup before it finishes, send /cancel.',
   'flow.backChoice': 'Go back',
+  'flow.skipChoice': 'Skip this question',
+  'flow.keepChoice': 'Keep: {current}',
+  'flow.skipHelp': 'To skip, send /skip or an unused symbol such as . or -. Registered shortcuts take precedence.',
+  'flow.keepHelp': 'Previously selected: {current}\nSend /keep or = to keep it, or enter a new answer.',
+  'flow.skipUnavailable': 'This question cannot be skipped. Enter an answer, or use /back or /stop.',
+  'flow.keepUnavailable': 'There is no saved answer to keep for this question. Enter an answer, or use /skip if the question is optional.',
+  'flow.navigationNoActive': 'There is no active guided flow for this command.',
   'flow.choice.instruction.poll': 'Vote for one option in the poll above. Your first valid choice is final. You can also reply with the option number.',
   'flow.choice.instruction.splitPoll': 'Vote for one option in any poll above. Your first valid choice is final. You can also reply with the option number.',
   'flow.choice.instruction.pollFreeText': 'Vote for one option in the poll above, reply with the option number, or type another answer. Your first valid choice is final.',
@@ -49,7 +56,7 @@ export const CORE_EN_MESSAGES: MessageCatalog = {
   'flow.choice.outOfRange': 'Out-of-range choice(s): {choices}. Use a number from 1 to {count}.',
   'flow.choice.minSelections': 'Select at least {count} option(s).',
   'flow.choice.maxSelections': 'Select at most {count} option(s).',
-  'flow.choice.exclusiveSelection': 'To go back, select option {choice} by itself.',
+  'flow.choice.exclusiveSelection': 'Select navigation option {choice} by itself.',
   'flow.choiceLocked': '{voter} locked choice: {choices}.',
 
   'guard.privateOnly': 'Use this command in private chat.',

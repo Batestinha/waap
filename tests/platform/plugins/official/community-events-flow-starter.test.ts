@@ -58,7 +58,7 @@ describe('community-events creation flow starter', () => {
         expiresAt: new Date('2026-08-05T12:30:00.000Z')
       });
       expect(await dataStore.get(eventDraftKey('scope-1', 'flow-session-1'))).toMatchObject({
-        schemaVersion: 1,
+        schemaVersion: 2,
         actorIdentityId: 'identity-creator',
         prefill: { answers: {} },
         initialData: { profile: 'climbing' }

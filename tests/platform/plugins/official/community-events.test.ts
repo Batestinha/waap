@@ -1860,7 +1860,7 @@ describe('official.community-events', () => {
 
     expect(definition.initialStepId).toBe('q-climbing-style');
     expect(profile.optionalPromptSuffix).toBe('Send any symbol\n\n* to skip this question.\n');
-    expect(definition.steps['q-climbing-style']?.prompt).toBe('Climbing style\nSend any symbol\n\n* to skip this question.\n');
+    expect(definition.steps['q-climbing-style']?.prompt).toBe('Climbing style');
 
     const skipped = resolveFlowStepInput(definition, {
       currentStepId: definition.initialStepId,
@@ -1963,7 +1963,7 @@ describe('official.community-events', () => {
     expect(choiceDefinition.steps['q-climbing-style']).toMatchObject({
       kind: 'choice',
       minSelections: 0,
-      prompt: 'Climbing style\nUse symbols to skip.'
+      prompt: 'Climbing style', navigation: { skip: 'unreserved-symbols' }
     });
     const skippedChoice = resolveFlowStepInput(choiceDefinition, {
       currentStepId: choiceDefinition.initialStepId,
@@ -2010,7 +2010,7 @@ describe('official.community-events', () => {
       now: () => now
     });
     expect(dateDefinition.initialStepId).toBe('q-climbing-rainDate');
-    expect(dateDefinition.steps['q-climbing-rainDate']?.prompt).toBe('Backup date (date?)\nReply with punctuation to skip.');
+    expect(dateDefinition.steps['q-climbing-rainDate']?.prompt).toBe('Backup date (date?)');
     const skippedDate = resolveFlowStepInput(dateDefinition, {
       currentStepId: dateDefinition.initialStepId,
       history: [],
@@ -2118,7 +2118,7 @@ describe('official.community-events', () => {
       locale: 'en',
       now
     });
-    const definition = createEventFlowDefinition({
+    const definition = createEventFlowDefinition({ flowVersion: 1,
       t: eventFlowTestT,
       profiles: [profile],
       timezone: 'Europe/Lisbon',
@@ -2140,7 +2140,7 @@ describe('official.community-events', () => {
     expect(pollPhase.status).toBe('continue');
     if (pollPhase.status !== 'continue') return;
     expect(pollPhase.state.currentStepId).toBe('end-date-climbing');
-    const restored = restoreEventFlowDefinition({
+    const restored = restoreEventFlowDefinition({ flowVersion: 1,
       flowType: definition.flowType,
       t: eventFlowTestT,
       profiles: [profile],
@@ -2222,8 +2222,8 @@ describe('official.community-events', () => {
     expect(definition.initialStepId).toBe('end-time-climbing');
     expect(definition.steps['end-time-climbing']).toMatchObject({
       kind: 'text',
-      skipOnSymbolInput: true,
-      prompt: 'official.community-events.flow.endTime\nUse a symbol to skip.'
+      navigation: { skip: 'unreserved-symbols' },
+      prompt: 'official.community-events.flow.endTime'
     });
 
     const skipped = resolveFlowStepInput(definition, {
@@ -2387,7 +2387,7 @@ describe('official.community-events', () => {
   it('skips one-option profile selection for a single configured profile', () => {
     const profile = parseEventsConfig({}).eventProfiles[0]!;
     const initialData = eventInitialFlowData([profile], undefined);
-    const definition = createEventFlowDefinition({
+    const definition = createEventFlowDefinition({ flowVersion: 1,
       t: (key, params) => {
         if (key === 'official.community-events.flow.datePrompt') return `${params?.prompt}`;
         if (key === 'official.community-events.flow.timePrompt') return `${params?.prompt}`;

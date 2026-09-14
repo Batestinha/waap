@@ -25,6 +25,17 @@ describe('FlowPromptManager', () => {
     vi.useRealTimers();
   });
 
+  it.each(['keep', 'skip'] as const)('requires owned, canonical, exclusive %s controls', async control => {
+    const fixture = createFlowPromptFixture();
+    const option = { id: `core-flow-control-${control}`, label: control, control, exclusive: true as const, suppressLockNotice: true as const };
+    const base = { purpose: 'test.navigation', question: 'Choose', recipientWids: ['owner@c.us'], eligibleVoterIdentityIds: ['identity:owner@c.us'] };
+    await expect(fixture.manager.prompt({ ...base, options: [option] }, new MockTransportAdapter())).rejects.toThrow();
+    for (const invalid of [{ ...option, id: 'business' }, { ...option, control: undefined }, { ...option, exclusive: undefined }]) {
+      await expect(fixture.manager.prompt({ ...base, ...flowSessionPromptOwnership(), options: [invalid] }, new MockTransportAdapter())).rejects.toThrow();
+    }
+    expect(fixture.flowPrompts).toEqual([]);
+  });
+
   it.each([
     { exclusive: undefined, suppressLockNotice: true },
     { exclusive: true, suppressLockNotice: undefined }
@@ -649,7 +660,7 @@ describe('FlowPromptManager', () => {
     expect(transport.sentMessages.at(-1)).toMatchObject({
       kind: 'text',
       payload: {
-        text: 'To go back, select option 1 by itself.\n\nSend between 2 and 2 numbers in one message, for example 2 3.\n\nChoose “Go back” by itself to return to the previous step.'
+        text: 'Select navigation option 1 by itself.\n\nSend between 2 and 2 numbers in one message, for example 2 3.\n\nChoose “Go back” by itself to return to the previous step.'
       }
     });
 

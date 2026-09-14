@@ -119,6 +119,32 @@ function testCandidateCreatorParticipant() {
 }
 
 describe('official.community-events command flow startup', () => {
+  it('explains an expired poll deadline when the creator answers the final choice late', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-09-01T12:00:00Z'));
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-final-deadline-'));
+    const harness = await createCreationHarness(rootDir, parseEventsConfig({ enabled: true, timezone: 'Europe/Lisbon' }));
+    try {
+      const { promptInput } = await harness.startEventFlowToLocationPrompt(48);
+      await locationSelectionHandler(harness.flowEngine)({
+        flowPromptId: 'location-prompt', purpose: 'official.community-events.location.select',
+        subjectType: 'CommunityEventLocation', subjectId: promptInput.subjectId,
+        voterIdentityId: 'identity-creator', voterWid: 'creator@lid',
+        selectedOptions: [{ id: '0', label: 'Sintra, Lisbon, Portugal', number: 1 }], selectionRule: PollSelectionRule.SINGLE
+      }, harness.activeTransport);
+      const finalStart = harness.flowEngine.startFlow.mock.calls.at(-1)?.[0];
+      expect(finalStart.definition.flowType).toContain('.publish.');
+      expect(harness.pollAssistantLifecycleServiceCall).not.toHaveBeenCalled();
+      expect(harness.createSubgroupServiceCall).not.toHaveBeenCalled();
+      vi.setSystemTime(new Date(Date.parse(finalStart.initialData.__eventPublication.closeAt) + 1));
+      await completePublicationChoice(harness.flowEngine, harness.activeTransport, 'poll');
+      const stored = eventsDatabase(harness.registry).get<{ origin: string }>('SELECT origin FROM event_records');
+      expect(stored?.origin).toBe('unplanned');
+      expect(harness.activeTransport.sentMessages.some(entry => sentTextIncludes(entry, 'poll deadline'))).toBe(true);
+      expect(harness.pollAssistantLifecycleServiceCall).not.toHaveBeenCalled();
+    } finally { harness.registry.closeAll(); rmSync(rootDir, { recursive: true, force: true }); vi.useRealTimers(); }
+  });
+
   it.each([
     { spanKind: 'day_trip', pollPhase: 'poll' },
     { spanKind: 'day_trip', pollPhase: 'unplanned' },
@@ -281,6 +307,7 @@ describe('official.community-events command flow startup', () => {
     } as never, undefined, false, i18nForEvents());
     const startFlow = eventFlowStartMock({ flowSessionId: 'flow-session-1' });
     const flowEngine = {
+    registerDefinitionResolver: vi.fn(),
       startFlow,
       startFlowForIdentity: startFlow,
       registerPromptHandler: vi.fn(),
@@ -372,6 +399,7 @@ describe('official.community-events command flow startup', () => {
     const dataStore = new MemoryPluginDataStore();
     const startFlow = eventFlowStartMock({ flowSessionId: 'flow-session-1' });
     const flowEngine = {
+    registerDefinitionResolver: vi.fn(),
       startFlow,
       startFlowForIdentity: startFlow,
       registerPromptHandler: vi.fn(),
@@ -470,7 +498,7 @@ describe('official.community-events command flow startup', () => {
       history: [],
       data: startInput.initialData
     };
-    for (const answer of ['1', '1', 'Sintra', ...eventInputDateHoursFromNow(24), 'Bouldering', '1']) {
+    for (const answer of ['1', 'Sintra', ...eventInputDateHoursFromNow(24), 'Bouldering', '1']) {
       const resolution = resolveFlowStepInput(definition, state, answer);
       expect(['continue', 'complete']).toContain(resolution.status);
       state = resolution.state;
@@ -605,6 +633,7 @@ describe('official.community-events command flow startup', () => {
         }
       });
     const flowEngine = {
+    registerDefinitionResolver: vi.fn(),
       startFlow,
       startFlowForIdentity: startFlow,
       registerPromptHandler: vi.fn(),
@@ -687,6 +716,7 @@ describe('official.community-events command flow startup', () => {
         } as never, undefined, false, i18nForEvents());
         const startFlow = eventFlowStartMock({ flowSessionId: 'flow-session-1' });
         const flowEngine = {
+    registerDefinitionResolver: vi.fn(),
           startFlow,
           startFlowForIdentity: startFlow,
           registerPromptHandler: vi.fn(),
@@ -781,7 +811,7 @@ describe('official.community-events command flow startup', () => {
           history: [],
           data: startInput.initialData
         };
-        for (const answer of ['1', '1', 'Sintra', ...eventInputDateHoursFromNow(2), 'Bouldering', '1']) {
+        for (const answer of ['1', 'Sintra', ...eventInputDateHoursFromNow(2), 'Bouldering', '1']) {
           const resolution = resolveFlowStepInput(definition, state, answer);
           expect(['continue', 'complete']).toContain(resolution.status);
           state = resolution.state;
@@ -2093,6 +2123,7 @@ describe('official.community-events command flow startup', () => {
           voterWid: 'creator@lid'
         }, harness.activeTransport))
           .resolves.toBe(true);
+        await completePublicationChoice(harness.flowEngine, harness.activeTransport);
         expect(harness.pollAssistantLifecycleServiceCall.mock.calls.filter(
           ([request]) => request.method === POLL_ASSISTANT_LIFECYCLE_ENSURE_METHOD
         )).toHaveLength(1);
@@ -5174,6 +5205,7 @@ async function createCreationHarness(
   } as never, undefined, false, i18nForEvents());
   const startFlow = eventFlowStartMock({ flowSessionId: 'flow-session-1' });
   const flowEngine = {
+    registerDefinitionResolver: vi.fn(),
     startFlow,
     startFlowForIdentity: startFlow,
     registerPromptHandler: vi.fn(),
@@ -5310,8 +5342,8 @@ async function createCreationHarness(
     };
     const place = options.place ?? 'Sintra';
     const creationAnswers = options.spanKind === 'multi_day'
-      ? ['2', options.pollPhase === 'poll' ? '1' : '2', place, eventInputDateHoursFromNow(hours)[0]!, 'Bouldering', ...eventInputDateHoursFromNow(hours + 48), '1']
-      : ['1', options.pollPhase === 'unplanned' ? '2' : '1', place, ...eventInputDateHoursFromNow(hours), 'Bouldering', '1'];
+      ? ['2', place, eventInputDateHoursFromNow(hours)[0]!, 'Bouldering', ...eventInputDateHoursFromNow(hours + 48), '1']
+      : ['1', place, ...eventInputDateHoursFromNow(hours), 'Bouldering', '1'];
     for (const answer of creationAnswers) {
       const resolution = resolveFlowStepInput(definition, state, answer);
       expect(['continue', 'complete']).toContain(resolution.status);
@@ -5373,6 +5405,7 @@ async function createCreationHarness(
     await startEventFlowToLocationPrompt(hours, options);
     await completeLocationSelection(flowEngine, activeTransport, options.locationSelectedOptions, {
       place: options.place,
+      pollPhase: options.pollPhase ?? (options.spanKind === 'multi_day' ? 'unplanned' : 'poll'),
       ...(options.expectedLocationOptions ? { optionLabels: options.expectedLocationOptions } : {}),
       ...(options.expectedLocationQuestionKey ? { questionKey: options.expectedLocationQuestionKey } : {})
     });
@@ -5447,6 +5480,7 @@ async function createCancellationHarness(rootDir: string, overrides: {
   const dataStore = new MemoryPluginDataStore();
   const startFlow = eventFlowStartMock({ flowSessionId: 'flow-session-1' });
   const flowEngine = {
+    registerDefinitionResolver: vi.fn(),
     startFlow,
     startFlowForIdentity: startFlow,
     registerPromptHandler: vi.fn(),
@@ -5624,6 +5658,7 @@ async function completeLocationSelection(
     searchQuery?: string | undefined;
     optionLabels?: string[] | undefined;
     questionKey?: string | undefined;
+    pollPhase?: 'poll' | 'unplanned' | undefined;
   } = {}
 ): Promise<void> {
   const promptInput = flowEngine.promptChoice.mock.calls.at(-1)?.[0];
@@ -5659,6 +5694,19 @@ async function completeLocationSelection(
     selectedOptions,
     selectionRule: PollSelectionRule.SINGLE
   }, activeTransport)).resolves.toBe(true);
+  await completePublicationChoice(flowEngine, activeTransport, expected.pollPhase);
+}
+
+async function completePublicationChoice(flowEngine: { registerPromptHandler: ReturnType<typeof vi.fn> }, activeTransport: MockTransportAdapter, pollPhase?: 'poll' | 'unplanned'): Promise<void> {
+  const engine = flowEngine as typeof flowEngine & { startFlowForIdentity: ReturnType<typeof vi.fn>; getSessionSnapshot: ReturnType<typeof vi.fn> };
+  const finalStart = engine.startFlowForIdentity?.mock.calls.at(-1)?.[0];
+  if (finalStart?.definition.flowType.startsWith('official.community-events.publish.')) {
+    const definition = finalStart.definition;
+    const resolution = resolveFlowStepInput(definition, { currentStepId: definition.initialStepId, history: [], data: finalStart.initialData }, pollPhase === 'unplanned' ? '2' : '1');
+    expect(resolution.status).toBe('complete');
+    engine.getSessionSnapshot.mockResolvedValue({ id: 'publication-session', flowType: definition.flowType, identityId: 'identity-creator', scopeId: 'scope-1', status: 'COMPLETED', chatId: finalStart.initialData.__eventPublication.responseChatId, state: resolution.state });
+    await expect(flowCompletionHandler(engine, definition.flowType)({ flowSessionId: 'publication-session', flowPromptId: 'publication-prompt', voterIdentityId: 'identity-creator' }, activeTransport)).resolves.toBe(true);
+  }
 }
 
 function renderEventLocationQuestion(

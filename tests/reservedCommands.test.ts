@@ -6,7 +6,7 @@ import {
 } from '../src/platform/commands/reservedCommands';
 
 describe('reserved core command namespaces', () => {
-  it.each(['back', 'cancel', 'stop', 'chatarchive'] as const)('reserves /%s for core', (namespace) => {
+  it.each(['back', 'skip', 'keep', 'cancel', 'stop', 'chatarchive'] as const)('reserves /%s for core', (namespace) => {
     expect(isReservedCoreCommandNamespace(namespace)).toBe(true);
     expect(reservedCoreCommandNamespace(`/${namespace} anything`)).toBe(namespace);
   });
@@ -22,6 +22,8 @@ describe('reserved core command namespaces', () => {
 describe('core flow control commands', () => {
   it.each([
     ['/back', 'back'],
+    ['/skip', 'skip'],
+    ['  /KEEP  ', 'keep'],
     ['/cancel', 'cancel'],
     ['/stop', 'stop'],
     ['  /BACK  ', 'back'],
@@ -33,6 +35,10 @@ describe('core flow control commands', () => {
 
   it.each([
     '/back now',
+    '/skip now',
+    '/keep now',
+    'skip',
+    'keep',
     '/cancel now',
     '/stop please',
     '/chatarchive',

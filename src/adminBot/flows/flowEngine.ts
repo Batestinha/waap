@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { TemplateMessageMentions } from '../../../packages/plugin-sdk/src/templates';
 import { canNavigateBack, resolveFlowStepInput, resolveFlowStepInputForEngine, isSymbolOnlyFlowInput, resolveChoiceControlInput, recordStepAndAdvance, preserveInitialPromptDelivery, nextStepIdFor, flowValueKey, continueToStep, flowStepForState, isFlowCancelCommand, isFlowBackCommand } from '../../../packages/plugin-sdk/src/flow-input';
 export { resolveFlowStepInput } from '../../../packages/plugin-sdk/src/flow-input';
+import { FLOW_NAVIGATION_OPTION_IDS, flowNavigationInput, flowNavigationHelp, flowSavedAnswer, initializeFlowNavigationData } from '../../../packages/plugin-sdk/src/flow-input';
 import type { FlowPromptLockHandler, FlowPromptLockHandlerOptions, FlowSessionSnapshot, FlowDefinitionResolverRegistration, FlowStartResult, FlowStartOrigin, FlowStartOptions, FlowStartInput, FlowPrivateContinuationStartInput, FlowIdentityStartInput, FlowIdentityStartInspection } from '../../../packages/plugin-sdk/src/flow-engine';
 export type { FlowPromptLockHandler, FlowPromptLockHandlerOptions, FlowSessionSnapshot, FlowDefinitionResolverRegistration, FlowStartResult, FlowStartOrigin, FlowStartOptions, FlowStartInput, FlowPrivateContinuationStartInput, FlowIdentityStartInput, FlowIdentityStartInspection } from '../../../packages/plugin-sdk/src/flow-engine';
 import {
@@ -857,7 +858,7 @@ export class FlowEngine {
       const step = flowStepForState(rawStep, state);
       if (step.kind === 'choice') continue;
       inputs.push({ id: session.id, type: 'session', purpose: session.flowType, stepId: step.id,
-        kind: step.kind, question: step.promptForState?.(state) ?? step.prompt,
+        kind: step.kind, question: [step.promptForState?.(state) ?? step.prompt, flowNavigationHelp(step, state, definition.t)].filter(Boolean).join('\n\n'),
         options: [], minSelections: 1, maxSelections: 1, revision: workflowDigest(state) });
     }
     const pendingHandlers = await this.db.flowPrompt.count({ where: { status: FlowPromptStatus.LOCKED, deliveryRoute: 'assistant',
@@ -1181,6 +1182,7 @@ export class FlowEngine {
     if (!promptSubjectBelongsToRuntime(lock.subjectType, this.runtimeBindingId)) {
       return false;
     }
+    if (await this.acknowledgeRejectedNavigationLock(lock)) return true;
     if (lock.selectedOptions.some(hasBackControlMarker)) {
       return lock.selectedOptions.length === 1 && isBackControlOption(lock.selectedOptions[0]!)
         ? this.applyBackPromptLock(lock, transport)
@@ -1222,6 +1224,7 @@ export class FlowEngine {
     let handled = deliveryBarrier === 'consumed'
       ? true
       : await this.advanceFlowFromPromptLock(lock, transport);
+    if (await this.acknowledgeRejectedNavigationLock(lock)) return true;
     let handledByRegistration = false;
 
     if (
@@ -1632,7 +1635,7 @@ export class FlowEngine {
     const baseState: FlowState = {
       currentStepId: requestedStartStepId,
       history: input.initialHistory ?? [],
-      data: { ...flowInitialData(input.initialData, input.privateDeliveryFallback), ...(owner ? { [ASSISTANT_FLOW_OWNER]: owner } : {}) },
+      data: initializeFlowNavigationData(input.definition, { ...flowInitialData(input.initialData, input.privateDeliveryFallback), ...(owner ? { [ASSISTANT_FLOW_OWNER]: owner } : {}) }),
       navigationStack: []
     };
     const initialScope = initialFlowScopeSelection({
@@ -1860,6 +1863,19 @@ export class FlowEngine {
     return true;
   }
 
+  async handleNavigationCommand(message: NormalizedMessage, context?: FlowLookupContext): Promise<boolean> {
+    const command = message.body.trim().toLowerCase();
+    if (command === '/back') return this.handleBackCommand(message, context);
+    if (command !== '/skip' && command !== '/keep') return false;
+    const session = await this.findLatestActiveSession(message, context);
+    if (!session) {
+      await this.transport.sendText(message.chatId, (context?.t ?? this.fallbackT)('core.flow.navigationNoActive'));
+      return true;
+    }
+    await this.handleFlowInputForSession(session, message, command, context);
+    return true;
+  }
+
   async cancelActiveFlow(message: NormalizedMessage, context?: FlowLookupContext | undefined): Promise<FlowSessionSnapshot | undefined> {
     const session = await this.findLatestActiveSession(message, context);
     if (!session) {
@@ -1964,10 +1980,16 @@ export class FlowEngine {
         return;
       }
 
-      const result = await this.observePlainReply({
+      const navigation = flowNavigationInput(definition, step, input);
+      if (navigation && (navigation === 'skip' ? !step.navigation?.skip : !flowSavedAnswer(step, state))) {
+        await this.applyFlowResolution(session, definition, state, await resolveFlowStepInputForEngine(definition, state, input, message));
+        return;
+      }
+      const result = await this.prompts.observePlainReply({
         chatId: message.chatId,
         voterWid: message.senderWid,
         body: input,
+        ...(navigation ? { navigationSessionId: session.id } : {}),
         fromMe: message.fromMe,
         transport: this.transport,
         t: definition.t
@@ -2154,6 +2176,39 @@ export class FlowEngine {
       return false;
     }
 
+    const navigation = lock.selectedOptions.find(option => option.control === 'skip' || option.control === 'keep');
+    if (navigation) {
+      const control = navigation.control as 'skip' | 'keep';
+      if (lock.selectedOptions.length !== 1 || navigation.id !== FLOW_NAVIGATION_OPTION_IDS[control]
+        || navigation.exclusive !== true || navigation.suppressLockNotice !== true
+        || lock.voterIdentityId !== session.identityId || lock.subjectId !== session.id
+        || lock.subjectType !== runtimeBoundPromptSubjectType({ runtimeBindingId: this.runtimeBindingId, subjectType: 'FlowSession' })) return false;
+      const persisted = await this.db.flowPrompt.findUnique({ where: { id: lock.flowPromptId } });
+      const delivery = currentStepPromptDelivery(state);
+      if (!persisted || persisted.status !== FlowPromptStatus.LOCKED || !persisted.deliveryCompletedAt
+        || persisted.lockedByIdentityId !== session.identityId || persisted.flowSessionId !== session.id
+        || persisted.stepId !== step.id || persisted.deliveryKey !== delivery?.deliveryKey
+        || JSON.stringify(persisted.lockedOptionIdsJson) !== JSON.stringify([navigation.id])
+        || !Array.isArray(persisted.optionsJson) || !persisted.optionsJson.some(option => {
+          const row = option as unknown as { id: string; control: string; number: number; exclusive: boolean; suppressLockNotice: boolean };
+          return row?.id === navigation.id && row.control === control && row.number === navigation.number && row.exclusive === true && row.suppressLockNotice === true;
+        })) return false;
+      const resolution = await resolveFlowStepInputForEngine(definition, state, `/${control}`);
+      if (resolution.status === 'error') {
+        // A rejected restored answer must leave a usable, fresh prompt behind.
+        if (!assistantFlowOwner(state.data)) await _transport.sendText(session.chatId, resolution.reply, { idempotencyKey: `${persisted.deliveryKey}:navigation-error` });
+        const rejected = rejectedNavigationDeliveries(state);
+        await this.applyFlowResolution(session, definition, state, {
+          status: 'continue', nextStep: step,
+          state: { ...resolution.state, data: { ...resolution.state.data,
+            __coreRejectedNavigationDeliveries: [...rejected, persisted.deliveryKey] } }
+        });
+      } else {
+        await this.applyFlowResolution(session, definition, state, resolution);
+      }
+      return true;
+    }
+
     const values: unknown[] = [];
     for (const selected of lock.selectedOptions) {
       const optionIndex = businessFlowOptionIndex(selected.id);
@@ -2167,6 +2222,18 @@ export class FlowEngine {
     }
     const resolution = recordStepAndAdvance(definition, state, step, values);
     await this.applyFlowResolution(session, definition, state, resolution);
+    return true;
+  }
+
+  private async acknowledgeRejectedNavigationLock(lock: FlowPromptLock): Promise<boolean> {
+    if (!lock.flowSessionId || !lock.selectedOptions.some(option => option.control === 'keep' || option.control === 'skip')) return false;
+    const session = await this.db.flowSession.findUnique({ where: { id: lock.flowSessionId } });
+    if (!session || session.runtimeBindingId !== this.runtimeBindingId || session.identityId !== lock.voterIdentityId) return false;
+    const prompt = await this.db.flowPrompt.findUnique({ where: { id: lock.flowPromptId } });
+    if (!prompt?.deliveryKey || prompt.flowSessionId !== session.id
+      || !rejectedNavigationDeliveries(parseFlowState(session.stateJson)).includes(prompt.deliveryKey)) return false;
+    if (!await this.ensureSessionStepPromptDelivered(session.id)) return false;
+    await this.acknowledgePromptLock(lock.flowPromptId);
     return true;
   }
 
@@ -2336,8 +2403,8 @@ export class FlowEngine {
   ): Promise<void> {
     await client.menuOption.deleteMany({ where: { flowSessionId } });
     const options = flowPromptOptionsForStep(step, state, t).map((option, index) => {
-      const value = option.id === FLOW_PROMPT_BACK_OPTION_ID
-        ? { id: FLOW_PROMPT_BACK_OPTION_ID, control: 'back' }
+      const value = 'control' in option && option.control
+        ? { id: option.id, control: option.control }
         : step.options![businessFlowOptionIndex(option.id)!]!.value;
       return {
         flowSessionId,
@@ -3120,7 +3187,7 @@ export class FlowEngine {
       if (step.kind !== 'choice' && step.promptMessageForState && !dispatchingState.promptDelivery!.resolvedMessage) {
         const message = await step.promptMessageForState(state);
         dispatchingState.promptDelivery!.resolvedMessage = resolvedTemplateMessageSchema.parse({ ...message,
-          text: renderStepPrompt({ ...step, prompt: message.text }, definition.t, canNavigateBack(state)) });
+          text: renderStepPrompt({ ...step, prompt: message.text }, definition.t, canNavigateBack(state), state) });
       }
       if (!await this.compareAndSetFlowState(session.id, state, dispatchingState)) {
         return { status: 'skipped' };
@@ -3296,7 +3363,7 @@ export class FlowEngine {
           subjectType: 'FlowSession'
         }),
         subjectId: session.id,
-        question: prompt,
+        question: [prompt, flowNavigationHelp(step, state, definition.t)].filter(Boolean).join('\n\n'),
         ...(promptDelivery?.prefaceText ? { prefaceText: promptDelivery.prefaceText, prefaceMentions: promptDelivery.prefaceMentions } : {}),
         options: flowPromptOptionsForStep(step, state, definition.t),
         recipientWids: [session.chatId],
@@ -3305,7 +3372,7 @@ export class FlowEngine {
         ...(privateDeliveryFallback ? { privateDeliveryFallback } : {}),
         eligibleVoterIdentityIds: [session.identityId],
         selectionRule: (step.maxSelections ?? 1) > 1 ? PollSelectionRule.MULTIPLE : PollSelectionRule.SINGLE,
-        minSelections: step.minSelections,
+        minSelections: step.navigation?.skip && (step.maxSelections ?? 1) === 1 ? 1 : step.minSelections,
         maxSelections: step.maxSelections,
         expiresAt: session.expiresAt,
         t: definition.t
@@ -3330,7 +3397,7 @@ export class FlowEngine {
     };
     const sent = await transport.sendText(
       session.chatId,
-      frozenMessage?.text ?? renderStepPrompt({ ...step, prompt }, definition.t, canNavigateBack(state)),
+      frozenMessage?.text ?? renderStepPrompt({ ...step, prompt }, definition.t, canNavigateBack(state), state),
       promptDelivery?.prefaceText
         ? {
             ...(directPromptOptions ?? {}),
@@ -3689,7 +3756,12 @@ function initialPromptDeliveryAcknowledgesStep(
   // A different delivery key is valid only after the original step has
   // already been consumed. This covers later steps and explicit loops without
   // accepting a mismatched key for an unadvanced initial prompt.
-  return state.history.length > 0;
+  return state.history.length > 0 || rejectedNavigationDeliveries(state).includes(initial.deliveryKey);
+}
+
+function rejectedNavigationDeliveries(state: FlowState): string[] {
+  const value = state.data.__coreRejectedNavigationDeliveries;
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
 }
 
 function flowStateConsumedPromptLock(
@@ -3836,7 +3908,12 @@ function flowPromptOptionsForStep(
     ...(option.replyAliases?.length ? { replyAliases: option.replyAliases } : {}),
     ...(option.exclusive ? { exclusive: true as const } : {})
   }));
-  if (step.kind !== 'choice' || !canNavigateBack(state)) return businessOptions;
+  const saved = flowSavedAnswer(step, state);
+  const controls = [
+    ...(saved ? [{ id: FLOW_NAVIGATION_OPTION_IDS.keep, label: t('core.flow.keepChoice', { current: saved.label }), control: 'keep' as const, replyAliases: ['/keep', '='], exclusive: true as const, suppressLockNotice: true as const }] : []),
+    ...(step.navigation?.skip ? [{ id: FLOW_NAVIGATION_OPTION_IDS.skip, label: t('core.flow.skipChoice'), control: 'skip' as const, replyAliases: ['/skip'], exclusive: true as const, suppressLockNotice: true as const }] : [])
+  ];
+  if (step.kind !== 'choice' || !canNavigateBack(state)) return [...businessOptions, ...controls];
   const backOption = {
     id: FLOW_PROMPT_BACK_OPTION_ID,
     label: t('core.flow.backChoice'),
@@ -3845,8 +3922,8 @@ function flowPromptOptionsForStep(
     suppressLockNotice: true as const
   };
   return step.backOptionPosition === 'last'
-    ? [...businessOptions, backOption]
-    : [backOption, ...businessOptions];
+    ? [...businessOptions, ...controls, backOption]
+    : [backOption, ...businessOptions, ...controls];
 }
 
 function businessFlowOptionIndex(optionId: string): number | undefined {

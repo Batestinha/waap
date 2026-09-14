@@ -8,6 +8,7 @@ import { IdentityAddressTestDouble, testMessageActor } from './identityAddressTe
 import { parseEventsConfig } from '../.cache/official-plugin-tests/community-events/src/config';
 import { createEventFlowDefinition, eventFlowAnswers, eventInitialFlowData } from '../.cache/official-plugin-tests/community-events/src/flow';
 import { eventsMessages } from '../.cache/official-plugin-tests/community-events/src/messages';
+import { initializeFlowNavigationData, resolveFlowStepInputForEngine } from '../packages/plugin-sdk/src/flow-input';
 
 const t = (key: string, params?: Record<string, unknown>) => {
   if (key === 'core.flow.startHelp') return 'To leave this guided setup before it finishes, send /cancel.';
@@ -68,6 +69,92 @@ afterEach(() => {
 });
 
 describe('flow step resolution', () => {
+  it.each(['/skip', '.', '-', '🙂'])('skips an eligible delivered choice using %s', async (input) => {
+    const fixture = createChoiceFlowEngineFixture();
+    const flow: FlowDefinition = { ...definition, navigationControls: true, steps: {
+      ...definition.steps, menu: { ...definition.steps.menu!, minSelections: 0, navigation: { skip: 'unreserved-symbols' } }
+    } };
+    await fixture.engine.startFlow({ definition: flow, message: message('/start') });
+    await fixture.engine.handleFlowInput(message(input), input);
+    expect(fixture.session.stateJson.currentStepId).toBe('confirm');
+    expect(fixture.session.stateJson.data.menu).toEqual([]);
+    expect(fixture.flowPrompts[0].status).toBe('CANCELLED');
+  });
+
+  it('keeps unavailable controls and ambiguous symbolic choices on the current step', async () => {
+    const fixture = createChoiceFlowEngineFixture();
+    const flow: FlowDefinition = { ...definition, navigationControls: true, steps: {
+      ...definition.steps, menu: { ...definition.steps.menu!, navigation: { skip: 'unreserved-symbols' },
+        options: [{ label: '.', value: 'first' }, { label: '.', value: 'second' }] }
+    } };
+    await fixture.engine.startFlow({ definition: flow, message: message('/start') });
+    for (const input of ['=', '/keep', '.', '', 'hello']) {
+      await fixture.engine.handleFlowInput(message(input), input);
+      expect(fixture.session.stateJson.currentStepId).toBe('menu');
+      expect(fixture.flowPrompts[0].status).toBe('OPEN');
+    }
+    const required: FlowDefinition = { ...flow, steps: { ...flow.steps, menu: { ...flow.steps.menu!, navigation: {} } } };
+    expect(resolveFlowStepInput(required, state, '/skip')).toMatchObject({ status: 'error', state });
+  });
+
+  it('lets declared symbolic labels and aliases take precedence over optional skipping', async () => {
+    for (const input of ['.', '-']) {
+      const fixture = createChoiceFlowEngineFixture();
+      const flow: FlowDefinition = { ...definition, navigationControls: true, steps: { ...definition.steps,
+        menu: { ...definition.steps.menu!, navigation: { skip: 'unreserved-symbols' }, options: [{ label: '.', replyAliases: ['-'], value: 'claimed' }] }
+      } };
+      await fixture.engine.startFlow({ definition: flow, message: message('/start') });
+      await fixture.engine.handleFlowInput(message(input), input);
+      expect(fixture.session.stateJson.data.menu).toEqual(['claimed']);
+    }
+  });
+
+  it('restores an original omission after an edit and serializing the session', async () => {
+    const fixture = createChoiceFlowEngineFixture();
+    const flow: FlowDefinition = { ...definition, navigationControls: true, steps: { ...definition.steps,
+      menu: { ...definition.steps.menu!, navigation: { skip: 'unreserved-symbols', keep: { value: [], label: 'Unset' } } }
+    } };
+    await fixture.engine.startFlow({ definition: flow, message: message('/start') });
+    await fixture.engine.handleFlowInput(message('1'), '1');
+    await fixture.engine.handleFlowInput(message('/back'), '/back');
+    fixture.session.stateJson = JSON.parse(JSON.stringify(fixture.session.stateJson));
+    flow.steps.menu!.navigation!.keep = { value: ['b'], label: 'Changed configuration' };
+    await fixture.engine.handleFlowInput(message('/keep'), '/keep');
+    expect(fixture.session.stateJson.data.menu).toEqual([]);
+  });
+
+  it('revalidates kept text asynchronously and keeps the original snapshot immutable', async () => {
+    const validate = vi.fn(async ({ input }: { input: string }) => ({ status: 'error' as const, reply: `Unavailable: ${input}` }));
+    const flow: FlowDefinition = { ...definition, navigationControls: true, initialStepId: 'text', steps: {
+      text: { id: 'text', kind: 'text', prompt: 'Date', navigation: { keep: { value: '2026-07-18', label: '18 July' } }, resolveInputAsync: validate }
+    } };
+    const data = initializeFlowNavigationData(flow, { text: '2026-08-01' });
+    const inputState = { currentStepId: 'text', history: [], data };
+    flow.steps.text!.navigation!.keep!.value = '2026-08-03';
+    expect(await resolveFlowStepInputForEngine(flow, inputState, '=')).toMatchObject({ status: 'error', state: inputState, reply: 'Unavailable: 2026-07-18' });
+    expect(validate).toHaveBeenCalledOnce();
+    expect(inputState.data.text).toBe('2026-08-01');
+  });
+
+  it('reopens a delivered choice when keeping fails validation, without invoking its business handler', async () => {
+    const fixture = createChoiceFlowEngineFixture();
+    const handler = vi.fn(async () => true);
+    const flow: FlowDefinition = { ...definition, navigationControls: true, steps: { ...definition.steps,
+      menu: { ...definition.steps.menu!, navigation: { keep: { value: ['b'], label: 'B' } },
+        resolveKeptInput: () => ({ status: 'error', reply: 'That original answer is no longer valid.' }) }
+    } };
+    fixture.engine.registerPromptHandler(`flow.${flow.flowType}.menu`, handler);
+    await fixture.engine.startFlow({ definition: flow, message: message('/start') });
+    await fixture.engine.handleFlowInput(message('='), '=');
+    expect(fixture.session.stateJson.currentStepId).toBe('menu');
+    expect(fixture.session.stateJson.history).toEqual([]);
+    expect(fixture.flowPrompts[0].status).toBe('CANCELLED');
+    expect(fixture.flowPrompts.at(-1).status).toBe('OPEN');
+    expect(handler).not.toHaveBeenCalled();
+    await fixture.engine.handleFlowInput(message('1'), '1');
+    expect(fixture.session.stateJson.currentStepId).toBe('confirm');
+  });
+
   it('routes using the newly recorded answer without mutating the prior state', () => {
     const nextStepIdForState = vi.fn((answered: FlowState) => Array.isArray(answered.data.menu) && answered.data.menu[0] === 'a' ? 'confirm' : undefined);
     const branching: FlowDefinition = {
@@ -740,15 +827,17 @@ describe('flow step resolution', () => {
     expect(fixture.session.stateJson.currentStepId).toBe('q-climbing-style');
     expect(fixture.flowPrompts.at(-1)?.optionsJson).toEqual([
       expect.objectContaining({ id: 'option-1', number: 1, label: 'Sport' }),
-      expect.objectContaining({ id: 'option-2', number: 2, label: 'Trad', replyAliases: ['='] }),
-      expect.objectContaining({ id: 'core-flow-control-back', number: 3, control: 'back' })
+      expect.objectContaining({ id: 'option-2', number: 2, label: 'Trad' }),
+      expect.objectContaining({ id: 'core-flow-control-keep', number: 3, control: 'keep', replyAliases: ['/keep', '='] }),
+      expect.objectContaining({ id: 'core-flow-control-back', number: 4, control: 'back' })
     ]);
     expect(fixture.menuOptions).toEqual([
       expect.objectContaining({ optionNumber: 1, valueJson: 'sport' }),
       expect.objectContaining({ optionNumber: 2, valueJson: 'trad' }),
-      expect.objectContaining({ optionNumber: 3, valueJson: { id: 'core-flow-control-back', control: 'back' } })
+      expect.objectContaining({ optionNumber: 3, valueJson: { id: 'core-flow-control-keep', control: 'keep' } }),
+      expect.objectContaining({ optionNumber: 4, valueJson: { id: 'core-flow-control-back', control: 'back' } })
     ]);
-    await fixture.engine.handleFlowInput(message('3'), '3');
+    await fixture.engine.handleFlowInput(message('4'), '4');
     expect(fixture.session.stateJson.currentStepId).toBe('q-climbing-startDate');
     await fixture.engine.handleFlowInput(message('='), '=');
     expect(fixture.session.stateJson.currentStepId).toBe('q-climbing-style');

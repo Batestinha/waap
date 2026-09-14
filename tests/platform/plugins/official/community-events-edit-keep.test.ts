@@ -1,5 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import ptMessages from '../../../../.cache/official-plugin-tests/community-events/locales/pt-PT/official.community-events.json';
+import { flowNavigationHelp, initializeFlowNavigationData } from '../../../../packages/plugin-sdk/src/flow-input';
+import { CORE_EN_MESSAGES } from '../../../../src/platform/i18n/defaultCatalog';
+import corePt from '../../../../language-packs/pt-PT/core.json';
 import { resolveFlowStepInput } from '../../../../src/adminBot/flows/flowEngine';
 import type { FlowState } from '../../../../src/adminBot/flows/flowTypes';
 import type { TranslateFn } from '../../../../src/platform/i18n';
@@ -27,16 +30,16 @@ const multiPrefill: EventFlowPrefill = {
 };
 
 function edit(prefill = dayPrefill, selectedProfile = profile, locale = 'en') {
-  const catalog: Record<string, string> = locale === 'pt-PT' ? ptMessages : eventsMessages;
+  const catalog: Record<string, string> = locale === 'pt-PT' ? { ...corePt, ...ptMessages } : { ...CORE_EN_MESSAGES, ...eventsMessages };
   const t: TranslateFn = (key, params) => Object.entries(params ?? {}).reduce(
-    (text, [name, value]) => text.replaceAll(`{${name}}`, String(value)), catalog[key] ?? key
+    (text, [name, value]) => text.replaceAll(`{${name}}`, String(value)), catalog[key] ?? catalog[key.replace(/^core\./, '')] ?? key
   );
   const initialData = eventInitialFlowData([selectedProfile], prefill, { timezone: 'Europe/Lisbon', locale, now: now() });
   const definition = createEventFlowDefinition({
     t, profiles: [selectedProfile], prefill, initialData, askPrefilledQuestions: true,
     flowTypePrefix: 'official.community-events.update', timezone: 'Europe/Lisbon', locale, now
   });
-  return { definition, initialData, t };
+  return { definition, initialData: initializeFlowNavigationData(definition, initialData), t };
 }
 
 describe('Community Events saved edit answers', () => {
@@ -63,10 +66,10 @@ describe('Community Events saved edit answers', () => {
     for (let index = 0; index < 14 && state.currentStepId !== 'confirm-climbing'; index++) {
       const step = definition.steps[state.currentStepId]!;
       const label = expectedLabels[step.id] ?? t('official.community-events.flow.unset');
-      const prompt = step.promptForState?.(state) ?? step.prompt;
+      const prompt = flowNavigationHelp(step, state, t);
       expect(prompt).toContain(label);
       expect(prompt).toContain('=');
-      if (step.kind === 'choice') expect((step.optionsForState?.(state) ?? step.options)?.find(option => option.replyAliases?.includes('='))?.label).toBe(label);
+      expect(step.navigation?.keep?.label).toBe(label);
       const result = resolveFlowStepInput(definition, state, '=');
       expect(result.status, JSON.stringify(result)).toBe('continue');
       state = result.state;
@@ -91,7 +94,7 @@ describe('Community Events saved edit answers', () => {
     expect(resolveFlowStepInput(definition, state, '1').state.data[state.currentStepId]).toEqual(['bouldering']);
     expect(resolveFlowStepInput(definition, state, 'Trad').state.data[state.currentStepId]).toEqual(['trad']);
     const place = { ...state, currentStepId: 'q-climbing-place', data: { ...state.data, 'q-climbing-place': 'Cascais' } };
-    expect(definition.steps[place.currentStepId]?.promptForState?.(place)).toContain('= Keep: Sintra');
+    expect(definition.steps[place.currentStepId]?.navigation?.keep?.label).toBe('Sintra');
     expect(resolveFlowStepInput(definition, place, '=').state.data[place.currentStepId]).toBe('Sintra');
     expect(resolveFlowStepInput(definition, place, '1').state.data[place.currentStepId]).toBe('1');
   });
@@ -120,7 +123,7 @@ describe('Community Events saved edit answers', () => {
     const { definition, initialData } = edit({ ...dayPrefill, answers: { ...dayPrefill.answers, startDate: 'tomorrow' } });
     vi.setSystemTime(new Date('2026-07-02T00:00:00Z'));
     const state: FlowState = { currentStepId: 'q-climbing-startDate', history: [], data: initialData };
-    expect(definition.steps[state.currentStepId]?.promptForState?.(state)).toContain('= Keep: 2026-07-02');
+    expect(definition.steps[state.currentStepId]?.navigation?.keep?.label).toBe('2026-07-02');
     expect(resolveFlowStepInput(definition, state, ' = ').state.data[state.currentStepId]).toMatchObject({ normalized: '2026-07-02' });
   });
 
@@ -134,7 +137,7 @@ describe('Community Events saved edit answers', () => {
       expect(JSON.stringify(kept.state.data[stepId!])).toContain(saved === 'Trad' ? 'trad' : saved!);
       const cleared = resolveFlowStepInput(definition, state, '-');
       expect(cleared.status).toBe('continue');
-      expect(cleared.state.data[stepId!]).toEqual(stepId === 'q-climbing-style' ? [null] : null);
+      expect(cleared.state.data[stepId!]).toEqual(stepId === 'q-climbing-style' ? [] : null);
     }
   });
 });

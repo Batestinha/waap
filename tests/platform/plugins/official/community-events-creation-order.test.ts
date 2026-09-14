@@ -10,7 +10,7 @@ const t = (key: string, params?: Record<string, unknown>) => (eventsMessages[key
   .replace(/\{(\w+)\}/g, (token, name: string) => String(params?.[name] ?? token));
 const now = () => new Date('2026-07-01T00:00:00Z');
 
-describe('Community Events duration-first creation', () => {
+describe('Community Events legacy duration-first creation', () => {
   beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(now()); });
   afterEach(() => { vi.useRealTimers(); });
   it.each(['poll', 'unplanned'] as const)('asks duration before profile selection and skips required start time for the %s route', (phase) => {
@@ -19,7 +19,7 @@ describe('Community Events duration-first creation', () => {
     const renamed: typeof first = JSON.parse(JSON.stringify(first).replace(/\bstartTime\b/g, 'meetingTime'));
     const profile = { ...renamed, id: 'second', questions: renamed.questions.map(q => q.key === 'meetingTime' ? { ...q, required: true } : q) };
     const profiles = [first, profile];
-    let definition = createEventFlowDefinition({ t, profiles, timezone: 'Europe/Lisbon', locale: 'pt-PT', now });
+    let definition = createEventFlowDefinition({ flowVersion: 1, t, profiles, timezone: 'Europe/Lisbon', locale: 'pt-PT', now });
     let state: FlowState = { currentStepId: definition.initialStepId, history: [], data: eventInitialFlowData(profiles, undefined) };
     const answer = (value: string) => {
       const result = resolveFlowStepInput(definition, state, value);
@@ -36,7 +36,7 @@ describe('Community Events duration-first creation', () => {
     answer('Sintra');
     answer('2026-07-18');
     expect(state.currentStepId).toBe('q-second-style');
-    definition = restoreEventFlowDefinition({ flowType: definition.flowType, t, profiles, timezone: 'Europe/Lisbon', locale: 'pt-PT', initialData: JSON.parse(JSON.stringify(state.data)) });
+    definition = restoreEventFlowDefinition({ flowVersion: 1, flowType: definition.flowType, t, profiles, timezone: 'Europe/Lisbon', locale: 'pt-PT', initialData: JSON.parse(JSON.stringify(state.data)) });
     expect(definition.initialStepId).toBe('q-second-style');
     answer('Bloco');
     expect(state.currentStepId).toBe('end-date-second');
@@ -58,11 +58,11 @@ describe('Community Events duration-first creation', () => {
     const profile = { ...source, location: { source: 'fixed' as const, label: 'Tokyo', latitude: 35, longitude: 139, timezone: 'Asia/Tokyo' } };
     const prefill = { answers: { place: 'Tokyo', startDate: '2026-07-18', startTime: '09:30', style: 'Bouldering' }, spanKind: 'day_trip' as const, pollPhase: 'poll' as const };
     const data = eventInitialFlowData([profile], prefill, { timezone: 'Europe/Lisbon', locale: 'en', now: now() });
-    const definition = createEventFlowDefinition({ t, profiles: [profile], timezone: 'Europe/Lisbon', initialData: data, now });
+    const definition = createEventFlowDefinition({ flowVersion: 1, t, profiles: [profile], timezone: 'Europe/Lisbon', initialData: data, now });
     expect(definition.steps).not.toHaveProperty('event-timezone');
     const result = eventFlowAnswers({ flowType: definition.flowType, state: { data } } as never, profile, 'Europe/Lisbon')!;
     expect(result.startsAt.toISOString()).toBe('2026-07-18T00:30:00.000Z');
-    const restored = restoreEventFlowDefinition({ flowType: definition.flowType, t, profiles: [profile], timezone: 'America/New_York', initialData: structuredClone(data) });
+    const restored = restoreEventFlowDefinition({ flowVersion: 1, flowType: definition.flowType, t, profiles: [profile], timezone: 'America/New_York', initialData: structuredClone(data) });
     expect(restored.steps).not.toHaveProperty('event-timezone');
   });
 
@@ -72,7 +72,7 @@ describe('Community Events duration-first creation', () => {
       answers: { place: 'Sintra', startDate: '2026-07-18', style: 'Bloco', ...(startTime ? { startTime } : {}) },
       spanKind: 'multi_day', pollPhase: 'poll', endLocalDate: '2026-07-20', endLocalTime: '23:59'
     }, { timezone: 'Europe/Lisbon', locale: 'pt-PT', now: now() });
-    const definition = restoreEventFlowDefinition({
+    const definition = restoreEventFlowDefinition({ flowVersion: 1,
       flowType: 'official.community-events.create.legacy', t, profiles: [profile],
       timezone: 'Europe/Lisbon', locale: 'pt-PT', initialData: JSON.parse(JSON.stringify(data))
     });
@@ -85,7 +85,7 @@ describe('Community Events duration-first creation', () => {
   it('keeps the start-time question for day trips and ignores a prefilled time after selecting multiple days', () => {
     const profile = parseEventsConfig({}).eventProfiles[0]!;
     const initialData = eventInitialFlowData([profile], { answers: { place: 'Sintra', startDate: '2026-07-18', style: 'Bloco' } }, { timezone: 'Europe/Lisbon', locale: 'pt-PT', now: now() });
-    const definition = createEventFlowDefinition({ t, profiles: [profile], initialData, timezone: 'Europe/Lisbon', locale: 'pt-PT', now });
+    const definition = createEventFlowDefinition({ flowVersion: 1, t, profiles: [profile], initialData, timezone: 'Europe/Lisbon', locale: 'pt-PT', now });
     expect(definition.initialStepId).toBe('event-span');
     const original: FlowState = { currentStepId: definition.initialStepId, history: [], data: initialData };
     const dayTrip = resolveFlowStepInput(definition, original, '1');
@@ -107,7 +107,7 @@ describe('Community Events duration-first creation', () => {
     const first = parseEventsConfig({}).eventProfiles[0]!;
     const profile = { ...first, id: 'second' };
     const profiles = [first, profile];
-    let definition = createEventFlowDefinition({ t, profiles, timezone: 'Europe/Lisbon', locale: 'pt-PT', now });
+    let definition = createEventFlowDefinition({ flowVersion: 1, t, profiles, timezone: 'Europe/Lisbon', locale: 'pt-PT', now });
     let state: FlowState = { currentStepId: definition.initialStepId, history: [], data: eventInitialFlowData(profiles, undefined) };
     const answer = (value: string) => {
       const result = resolveFlowStepInput(definition, state, value);
@@ -119,7 +119,7 @@ describe('Community Events duration-first creation', () => {
     expect(definition.steps[state.currentStepId]?.options?.map(option => option.value)).toEqual(['poll', 'unplanned']);
     answer(phase === 'poll' ? '1' : '2');
     expect(state.currentStepId).toBe('profile');
-    definition = restoreEventFlowDefinition({ flowType: definition.flowType, t, profiles, timezone: 'Europe/Lisbon', locale: 'pt-PT', initialData: JSON.parse(JSON.stringify(state.data)) });
+    definition = restoreEventFlowDefinition({ flowVersion: 1, flowType: definition.flowType, t, profiles, timezone: 'Europe/Lisbon', locale: 'pt-PT', initialData: JSON.parse(JSON.stringify(state.data)) });
     expect(definition.initialStepId).toBe('profile');
     answer('2');
     answer('Sintra');
@@ -133,5 +133,27 @@ describe('Community Events duration-first creation', () => {
     expect(eventFlowAnswers({ state } as never, profile, 'Europe/Lisbon', 'pt-PT'))
       .toMatchObject({ spanKind: 'day_trip', pollPhase: phase, localDate: '2026-07-18', localTime: '09:30' });
     expect(state.history).not.toContain('end-date-second');
+  });
+});
+
+
+describe('Community Events final publication choice', () => {
+  beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(now()); });
+  afterEach(() => vi.useRealTimers());
+  it.each(['day_trip', 'multi_day'] as const)('collects all %s details without an early mode question, including after recovery', span => {
+    const profile = parseEventsConfig({}).eventProfiles[0]!;
+    const definition = createEventFlowDefinition({ t, profiles: [profile], timezone: 'Europe/Lisbon', now });
+    expect(definition.steps).not.toHaveProperty('event-poll-phase');
+    let state: FlowState = { currentStepId: definition.initialStepId, history: [], data: eventInitialFlowData([profile]) };
+    const answers = span === 'multi_day' ? ['2', 'Sintra', '2026-07-18', 'Bouldering', '2026-07-20', '.', '1'] : ['1', 'Sintra', '2026-07-18', '09:30', 'Bouldering', '1'];
+    for (const answer of answers) {
+      const restored = restoreEventFlowDefinition({ flowType: definition.flowType, t, profiles: [profile], timezone: 'Europe/Lisbon', initialData: JSON.parse(JSON.stringify(state.data)) });
+      expect(restored.steps).not.toHaveProperty('event-poll-phase');
+      const resolution = resolveFlowStepInput(restored, state, answer);
+      expect(['continue', 'complete'], JSON.stringify(resolution)).toContain(resolution.status);
+      state = resolution.state;
+    }
+    expect(state.history.at(-1)).toBe('confirm-climbing');
+    expect(eventFlowAnswers({ state } as never, profile, 'Europe/Lisbon')?.pollPhase).toBeUndefined();
   });
 });
