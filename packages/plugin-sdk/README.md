@@ -1,6 +1,6 @@
 # WABS plugin SDK
 
-Version 0.3.16 supplies portable plugin manifests, service declarations, command parsing and registration, assistant tool contracts, archive export contracts, durable flow and state interfaces, metadata-driven console controls, conditional templates, workflows, ephemeral storage and IANA timezone validation. Runtime services, account ownership and persistence stay in WABP and are passed through plugin contexts. The SDK never imports host source, production configuration or optional plugins.
+Version 0.3.17 supplies portable plugin manifests, service declarations, command parsing and registration, assistant tool contracts, archive export contracts, durable flow and state interfaces, metadata-driven console controls, conditional templates, workflows, ephemeral storage and IANA timezone validation. Runtime services, account ownership and persistence stay in WABP and are passed through plugin contexts. The SDK never imports host source, production configuration or optional plugins.
 
 Console providers declare `consoleOperations` in signed package metadata and register their handlers through `registerConsoleOperations`. `PluginConsoleContext` fixes the account, runtime and owning plugin for each invocation. It supplies owned configuration reads, updates and compare-and-set, declared databases, account group lookup, scope clocks, audit and declared runtime actions. Read operations open SQLite in native read-only mode; resource-token routes cannot acquire operator or mutation authority. The provider validates its resource token and payload. WABP loads the installed provider and manager from the same catalog snapshot and keeps database resources open until the operation settles. Plugins using this interface require core API `^0.3.4` or a later compatible range.
 
@@ -86,3 +86,9 @@ Lifecycle-only `migrateConfiguration` transforms owned configuration layers in a
 serializable transaction. The host backs up original scope and identity layers
 with the migration key before applying changes; repeating that key is a no-op.
 It does not grant runtime hooks or console resources migration authority.
+
+## Shared flow navigation (core API 0.3.7)
+
+Set `navigationControls: true` on new definitions and declare `navigation.skip: 'unreserved-symbols'` on optional steps. The platform renders localized help and a separate menu control, accepts `/skip`, and skips symbol-only replies such as `.` unless a registered shortcut, label or alias owns the reply. `/keep` and `=` are reserved for keeping and never skip. An unavailable control reports an error and leaves the question open. Legacy `skipOnSymbolInput` definitions retain their old behavior.
+
+For edits, declare `navigation.keep: { value, label }` with the original saved answer; use `null` for an omitted text answer and `[]` for an omitted choice. The host snapshots these descriptors when the session starts and retains them through edits, Back and reload. Ordinary text validators run on kept strings; use `resolveKeptInput` or `resolveKeptInputAsync` for typed answers and cross-field validation. A rejected saved value keeps the step open. Keep/Skip options are exclusive controls with reserved IDs, scoped to the owning flow, runtime and identity; business choice numbers keep their order. Persist a definition recipe and register a resolver for flows that must recover after process restart.

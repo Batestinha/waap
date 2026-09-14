@@ -1,6 +1,6 @@
-export const RESERVED_CORE_COMMAND_NAMESPACES = ['back', 'cancel', 'stop', 'chatarchive'] as const;
+export const RESERVED_CORE_COMMAND_NAMESPACES = ['back', 'cancel', 'stop', 'skip', 'keep', 'chatarchive'] as const;
 
-export const CORE_FLOW_CONTROL_COMMAND_NAMESPACES = ['back', 'cancel', 'stop'] as const;
+export const CORE_FLOW_CONTROL_COMMAND_NAMESPACES = ['back', 'cancel', 'stop', 'skip', 'keep'] as const;
 
 export type ReservedCoreCommandNamespace = (typeof RESERVED_CORE_COMMAND_NAMESPACES)[number];
 export type CoreFlowControlCommandNamespace = (typeof CORE_FLOW_CONTROL_COMMAND_NAMESPACES)[number];

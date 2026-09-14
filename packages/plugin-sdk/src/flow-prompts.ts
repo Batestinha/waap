@@ -8,7 +8,7 @@ export type FlowPromptOptionInput = string | {
   id: string;
   label: string;
   replyAliases?: string[] | undefined;
-  control?: 'back' | undefined;
+  control?: 'back' | 'skip' | 'keep' | undefined;
   exclusive?: true | undefined;
   suppressLockNotice?: true | undefined;
 };
@@ -19,7 +19,7 @@ export interface FlowPromptOption {
   number: number;
   replyAliases?: string[] | undefined;
   isFreeText?: boolean | undefined;
-  control?: 'back' | undefined;
+  control?: 'back' | 'skip' | 'keep' | undefined;
   exclusive?: true | undefined;
   suppressLockNotice?: true | undefined;
 }
@@ -93,4 +93,3 @@ export type FlowPromptObservationResult =
   | { handled: false }
   | { handled: true; locked: false; reason: 'already_closed' | 'expired' | 'ineligible_voter' | 'invalid_selection' | 'lost_race' | 'unsupported_multiple_poll' }
   | { handled: true; locked: true; lock: FlowPromptLock };
-

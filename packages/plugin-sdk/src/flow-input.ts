@@ -1,9 +1,69 @@
-import type { FlowDefinition, FlowState, FlowStep, FlowInputResolution, FlowNavigationCheckpoint } from './flow-types';
+import type { FlowDefinition, FlowState, FlowStep, FlowInputResolution, FlowNavigationCheckpoint, FlowSavedAnswer } from './flow-types';
+import type { TranslateFn } from './i18n';
 import type { NormalizedMessage } from './transport';
 import { matchesChoiceReplyAlias, parseChoiceReply, renderChoiceReplyError } from './choice-parser';
 
 export function canNavigateBack(state: FlowState): boolean {
   return (state.navigationStack?.length ?? 0) > 0;
+}
+
+const SAVED_ANSWERS_KEY = '__coreFlowSavedAnswers';
+export const FLOW_NAVIGATION_OPTION_IDS = {
+  back: 'core-flow-control-back', skip: 'core-flow-control-skip', keep: 'core-flow-control-keep'
+} as const;
+
+export function initializeFlowNavigationData(definition: FlowDefinition, data: Record<string, unknown>): Record<string, unknown> {
+  if (!definition.navigationControls && !Object.values(definition.steps).some(step => step.navigation)) return data;
+  const saved = Object.fromEntries(Object.values(definition.steps)
+    .filter(step => step.navigation?.keep)
+    .map(step => [step.id, structuredClone(step.navigation!.keep!)]));
+  return { ...data, [SAVED_ANSWERS_KEY]: saved };
+}
+
+export function flowSavedAnswer(step: FlowStep, state: FlowState): FlowSavedAnswer | undefined {
+  if (!step.navigation?.keep) return undefined;
+  const saved = state.data[SAVED_ANSWERS_KEY] as Record<string, FlowSavedAnswer> | undefined;
+  return saved && Object.hasOwn(saved, step.id) ? saved[step.id] : step.navigation.keep;
+}
+
+export function flowNavigationInput(definition: FlowDefinition, step: FlowStep, input: string): 'skip' | 'keep' | undefined {
+  const normalized = input.trim();
+  if (normalized.toLowerCase() === '/skip') return 'skip';
+  if (normalized.toLowerCase() === '/keep') return 'keep';
+  if (normalized === '=' && (definition.navigationControls || step.navigation)) return 'keep';
+  if (step.navigation?.skip !== 'unreserved-symbols' || !isSymbolOnlyFlowInput(normalized)) return undefined;
+  const normalize = (value: string) => value.normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
+  const claimed = step.kind === 'choice' && step.options?.some(option =>
+    normalize(option.label) === normalize(normalized) || matchesChoiceReplyAlias(normalized, option));
+  return claimed ? undefined : 'skip';
+}
+
+export function flowNavigationHelp(step: FlowStep, state: FlowState, t: TranslateFn): string {
+  const saved = flowSavedAnswer(step, state);
+  return [
+    saved ? t('core.flow.keepHelp', { current: saved.label }) : '',
+    step.navigation?.skip ? t('core.flow.skipHelp') : ''
+  ].filter(Boolean).join('\n');
+}
+
+function resolveNavigationInput(
+  definition: FlowDefinition, state: FlowState, step: FlowStep, input: string,
+  control: 'skip' | 'keep', message?: NormalizedMessage,
+  resolved?: { provided: true; value: ReturnType<NonNullable<FlowStep['resolveInput']>> }
+): FlowInputResolution {
+  const savedAnswer = flowSavedAnswer(step, state);
+  if (control === 'skip' ? !step.navigation?.skip : !savedAnswer) {
+    return { status: 'error', state, reply: definition.t(`core.flow.${control}Unavailable`) };
+  }
+  const args = { definition, state, step, input, message };
+  const resolution = resolved?.provided ? resolved.value : control === 'skip'
+    ? step.resolveSkippedInput?.(args)
+    : step.resolveKeptInput ? step.resolveKeptInput({ ...args, savedAnswer: savedAnswer! })
+    : typeof savedAnswer!.value === 'string' ? step.resolveInput?.({ ...args, input: savedAnswer!.value }) : undefined;
+  if (resolution?.status === 'error') return { status: 'error', state: preserveInitialPromptDelivery(state, resolution.state ?? state), reply: resolution.reply };
+  const value = resolution?.status === 'use-value' ? resolution.value
+    : control === 'keep' ? structuredClone(savedAnswer!.value) : step.kind === 'choice' ? [] : null;
+  return recordStepAndAdvance(definition, state, step, value);
 }
 
 export function resolveFlowStepInput(
@@ -37,6 +97,9 @@ export function resolveFlowStepInput(
   if (step.groupOnly && message?.context === 'private') {
     return { status: 'error', state, reply: definition.t('core.flow.groupOnly') };
   }
+
+  const navigation = flowNavigationInput(definition, step, normalized);
+  if (navigation) return resolveNavigationInput(definition, state, step, normalized, navigation, message, asyncStepResolution);
 
   const choiceAlias = step.kind === 'choice' && step.options?.some((option) => matchesChoiceReplyAlias(normalized, option));
   if (step.skipOnSymbolInput && isSymbolOnlyFlowInput(normalized) && !choiceAlias) {
@@ -111,6 +174,19 @@ export async function resolveFlowStepInputForEngine(
 ): Promise<FlowInputResolution> {
   const rawStep = definition.steps[state.currentStepId];
   const step = rawStep ? flowStepForState(rawStep, state) : undefined;
+  const control = step ? flowNavigationInput(definition, step, input) : undefined;
+  const savedAnswer = step ? flowSavedAnswer(step, state) : undefined;
+  if (control === 'keep' && savedAnswer && step
+    && !(step.privateOnly && message?.context === 'group') && !(step.groupOnly && message?.context === 'private')) {
+    const args = { definition, state, step, input: input.trim(), message, savedAnswer };
+    if (step.resolveKeptInputAsync) {
+      return resolveFlowStepInput(definition, state, input, message, { provided: true, value: await step.resolveKeptInputAsync(args) });
+    }
+    if (!step.resolveKeptInput && typeof savedAnswer.value === 'string' && step.resolveInputAsync) {
+      return resolveFlowStepInput(definition, state, input, message, { provided: true, value: await step.resolveInputAsync({ ...args, input: savedAnswer.value }) });
+    }
+  }
+  if (control) return resolveFlowStepInput(definition, state, input, message);
   if (!step?.resolveInputAsync) {
     return resolveFlowStepInput(definition, state, input, message);
   }

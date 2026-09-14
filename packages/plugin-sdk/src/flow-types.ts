@@ -22,6 +22,18 @@ export interface FlowOption {
   exclusive?: true | undefined;
 }
 
+export interface FlowSavedAnswer {
+  /** JSON-serializable original answer, including null or [] for a saved omission. */
+  value: unknown;
+  label: string;
+}
+
+export interface FlowStepNavigation {
+  skip?: 'unreserved-symbols' | undefined;
+  /** Reconstruct this from the original draft, never from the current edited answer. */
+  keep?: FlowSavedAnswer | undefined;
+}
+
 export interface FlowStep {
   id: string;
   kind: FlowStepKind;
@@ -53,6 +65,10 @@ export interface FlowStep {
   nextStepIdForState?: ((state: FlowState) => string | undefined) | undefined;
   privateOnly?: boolean | undefined;
   groupOnly?: boolean | undefined;
+  navigation?: FlowStepNavigation | undefined;
+  resolveKeptInput?: ((input: FlowStepInputResolutionInput & { savedAnswer: FlowSavedAnswer }) => FlowStepInputHandlerResult | undefined) | undefined;
+  resolveKeptInputAsync?: ((input: FlowStepInputResolutionInput & { savedAnswer: FlowSavedAnswer }) => Promise<FlowStepInputHandlerResult | undefined>) | undefined;
+  /** Legacy symbol skipping. New flows should declare navigation.skip instead. */
   skipOnSymbolInput?: boolean | undefined;
   resolveSkippedInput?: ((input: FlowStepInputResolutionInput) => FlowStepInputHandlerResult | undefined) | undefined;
 }
@@ -96,6 +112,8 @@ export interface FlowScopeDisambiguation {
 
 export interface FlowDefinition {
   flowType: string;
+  /** Enables core skip/keep commands, reserved shortcuts and shared navigation help. */
+  navigationControls?: true | undefined;
   t: TranslateFn;
   initialStepId: string;
   context: FlowContextRequirement;
